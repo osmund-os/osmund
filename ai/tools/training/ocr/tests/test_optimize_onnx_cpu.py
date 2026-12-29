@@ -106,6 +106,37 @@ class OptimizeOnnxCpuTests(unittest.TestCase):
             par = OPT.verify_quantized_parity(src, dst, samples[:3], runs=5)
             self.assertGreater(par["min_cosine"], 0.98)
 
+    def test_quant_pre_process_falls_back_when_sympy_missing(self):
+        calls: list[dict[str, object]] = []
+
+        def fake_qpp(src, dst, **kwargs):
+            calls.append({"src": src, "dst": dst, **kwargs})
+            if not kwargs.get("skip_symbolic_shape"):
+                raise ImportError("sympy is required for symbolic shape inference")
+
+        fake_mod = types.ModuleType("onnxruntime.quantization")
+        fake_mod.quant_pre_process = fake_qpp  # type: ignore[attr-defined]
+        fake_root = types.ModuleType("onnxruntime")
+        fake_root.quantization = fake_mod  # type: ignore[attr-defined]
+        prev_root = sys.modules.get("onnxruntime")
+        prev_q = sys.modules.get("onnxruntime.quantization")
+        try:
+            sys.modules["onnxruntime"] = fake_root
+            sys.modules["onnxruntime.quantization"] = fake_mod
+            OPT._run_quant_pre_process(pathlib.Path("in.onnx"), pathlib.Path("out.onnx"))
+        finally:
+            if prev_root is None:
+                sys.modules.pop("onnxruntime", None)
+            else:
+                sys.modules["onnxruntime"] = prev_root
+            if prev_q is None:
+                sys.modules.pop("onnxruntime.quantization", None)
+            else:
+                sys.modules["onnxruntime.quantization"] = prev_q
+        self.assertEqual(len(calls), 2)
+        self.assertNotIn("skip_symbolic_shape", calls[0])
+        self.assertTrue(calls[1]["skip_symbolic_shape"])
+
 
 if __name__ == "__main__":
     unittest.main()

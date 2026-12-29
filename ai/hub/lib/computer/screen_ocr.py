@@ -28,7 +28,11 @@ PAD = 2
 
 
 def disabled() -> bool:
-    return os.environ.get("OBUNTU_SCREEN_OCR", "").strip().lower() in ("0", "off", "no", "false")
+    for var in ("OSMUND_SCREEN_OCR", "OBUNTU_SCREEN_OCR"):
+        val = os.environ.get(var, "").strip().lower()
+        if val:
+            return val in ("0", "off", "no", "false")
+    return False
 
 
 def model_paths() -> list[pathlib.Path]:

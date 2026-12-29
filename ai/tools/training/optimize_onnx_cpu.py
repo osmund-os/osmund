@@ -76,6 +76,18 @@ def prepare_rgb_image(
     return np.transpose(norm, (2, 0, 1))[None, ...].astype(np.float32, copy=False)
 
 
+def _run_quant_pre_process(src_onnx: pathlib.Path, prep_onnx: pathlib.Path) -> None:
+    """Run ONNX Runtime quantization pre-processing, falling back when optional `sympy` is absent."""
+    from onnxruntime.quantization import quant_pre_process
+
+    try:
+        quant_pre_process(str(src_onnx), str(prep_onnx))
+    except ImportError as exc:
+        if "sympy" not in str(exc).lower():
+            raise
+        quant_pre_process(str(src_onnx), str(prep_onnx), skip_symbolic_shape=True)
+
+
 def quantize_vision_qdq(
     src_onnx: pathlib.Path,
     dst_onnx: pathlib.Path,
@@ -96,13 +108,12 @@ def quantize_vision_qdq(
         CalibrationMethod,
         QuantFormat,
         QuantType,
-        quant_pre_process,
         quantize_static,
     )
 
     dst_onnx.parent.mkdir(parents=True, exist_ok=True)
     prep = dst_onnx.with_suffix(".prep.onnx")
-    quant_pre_process(str(src_onnx), str(prep))
+    _run_quant_pre_process(src_onnx, prep)
 
     mo = onnx.load(str(prep))
     inp_name = mo.graph.input[0].name
@@ -222,7 +233,6 @@ def quantize_ocr_qdq(
         CalibrationMethod,
         QuantFormat,
         QuantType,
-        quant_pre_process,
         quantize_static,
     )
 
@@ -230,7 +240,7 @@ def quantize_ocr_qdq(
     mean, std = float(meta["mean"]), float(meta["std"])
     dst_onnx.parent.mkdir(parents=True, exist_ok=True)
     prep = dst_onnx.with_suffix(".prep.onnx")
-    quant_pre_process(str(src_onnx), str(prep))
+    _run_quant_pre_process(src_onnx, prep)
 
     mo = onnx.load(str(prep))
     inp_name = mo.graph.input[0].name
