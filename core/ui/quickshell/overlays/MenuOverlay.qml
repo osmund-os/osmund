@@ -17,6 +17,7 @@ import "SpotlightHelpers.js" as Spot
 //                       = calculator   / files in ~
 PanelWindow {
     id: overlay
+    objectName: "osmund.launcher"
     required property var theme
     property var actions: null          // LauncherActions: favourites, pins, copy, shortcuts, uninstall (shared with the All apps screen)
     signal askAiRequested(string query)

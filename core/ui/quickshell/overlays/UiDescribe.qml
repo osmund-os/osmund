@@ -3,18 +3,22 @@ import Quickshell.Io
 import Quickshell.Wayland   // without it w.WlrLayershell is undefined below: every window was "quickshell"
 import QtQuick
 
-// Obuntu's own UI, described for agents: `qs -p shell.qml ipc call ui describe` returns JSON listing every
+// OSmund's own UI, described for agents: `qs -p shell.qml ipc call ui describe` returns JSON listing every
 // visible shell window (layer namespace, screen, size) and its controls (role, name, stable id,
-// rect inside the window, state). Layer-shell surfaces give no usable accessibility tree, so
-// computer/perception.py merges this as its first element source ("obuntu-ui"), placing each
-// window with `hyprctl layers` (namespace + size).
+// rect inside the window, state, deterministic actions). Layer-shell surfaces give no usable accessibility tree, so
+// computer/perception.py and osmund-shell mcp merge this as their first zero-vision element source ("osmund-ui").
 //
 // Never described: the Pilot HUD and approval card (an AI must never press Approve), script
 // forms (they confirm what a script is about to do) and the screensaver. Password fields and key/token fields never carry their text.
 Scope {
     id: ui
 
-    readonly property var skipNamespaces: ["obuntu-computer-hud", "obuntu-screensaver", "obuntu-panel-backdrop", "obuntu-form"]
+    readonly property var skipNamespaces: [
+        "osmund-computer-hud", "obuntu-computer-hud",
+        "osmund-screensaver", "obuntu-screensaver",
+        "osmund-panel-backdrop", "obuntu-panel-backdrop",
+        "osmund-form", "obuntu-form"
+    ]
     readonly property int maxControls: 120
 
     // Accessible.Role -> short role names (the ones Obuntu's controls use)
@@ -73,6 +77,14 @@ Scope {
     function slug(s) { return String(s || "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 40); }
     function secretish(name) { return /pass(word|phrase)|token|secret|api.?key|pre-?shared|\bpin\b|\bkey\b/i.test(name || ""); }
 
+    function actionsFor(role) {
+        if (role === "entry") return ["click", "focus", "type", "key"];
+        if (role === "check box" || role === "radio button") return ["click", "focus", "set_prop"];
+        if (role === "slider" || role === "spin button") return ["click", "focus", "set_prop", "scroll"];
+        if (ui.interactive.indexOf(role) >= 0) return ["click", "focus"];
+        return [];
+    }
+
     function controlsOf(w, ns) {
         const out = [], ids = {};
         const W = w.width, H = w.height;
@@ -82,10 +94,11 @@ Scope {
             const x = Math.round(p.x), y = Math.round(p.y), cw = Math.round(it.width), ch = Math.round(it.height);
             if (cw < 4 || ch < 4 || x + cw <= 0 || y + ch <= 0 || x >= W || y >= H) return;   // scrolled away
             for (const c of out) if (c.x === x && c.y === y && c.w === cw && c.h === ch) return;  // same box
-            let base = it.objectName || (ns.replace(/^obuntu-/, "") + "/" + role.replace(/ /g, "-") + "/" + ui.slug(ui.clean(name)));
+            const semId = (typeof it.semanticId === "string" && it.semanticId) ? it.semanticId : it.objectName;
+            let base = semId || (ns.replace(/^(?:osmund|obuntu)-/, "") + "/" + role.replace(/ /g, "-") + "/" + ui.slug(ui.clean(name)));
             ids[base] = (ids[base] || 0) + 1;
             const id = ids[base] > 1 ? base + "#" + ids[base] : base;
-            out.push(Object.assign({ id: id, role: role, name: ui.clean(name).slice(0, 80), x: x, y: y, w: cw, h: ch }, extra || {}));
+            out.push(Object.assign({ id: id, role: role, name: ui.clean(name).slice(0, 80), x: x, y: y, w: cw, h: ch, actions: ui.actionsFor(role) }, extra || {}));
         }
         function visible(it) { return it.visible && it.opacity > 0.01 && it.width > 0 && it.height > 0; }
         function walk(it, depth, covered) {

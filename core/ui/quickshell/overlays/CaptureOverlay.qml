@@ -767,7 +767,13 @@ Scope {
                             // Region mode pill button
                             Rectangle {
                                 id: btnRegion
+                                objectName: "capture.mode.region"
                                 readonly property bool active: cap.pickTool === "region"
+                                Accessible.role: Accessible.Button
+                                Accessible.name: "Capture region"
+                                Accessible.checkable: true
+                                Accessible.checked: active
+                                Accessible.onPressAction: cap.pickTool = "region"
                                 implicitWidth: txtRegion.implicitWidth + Theme.space3 * 2
                                 implicitHeight: Theme.chipH + Theme.space1
                                 radius: height / 2
@@ -795,7 +801,13 @@ Scope {
                             // Window mode pill button
                             Rectangle {
                                 id: btnWindow
+                                objectName: "capture.mode.window"
                                 readonly property bool active: cap.pickTool === "window"
+                                Accessible.role: Accessible.Button
+                                Accessible.name: "Capture window"
+                                Accessible.checkable: true
+                                Accessible.checked: active
+                                Accessible.onPressAction: cap.pickTool = "window"
                                 implicitWidth: txtWindow.implicitWidth + Theme.space3 * 2
                                 implicitHeight: Theme.chipH + Theme.space1
                                 radius: height / 2
@@ -823,6 +835,10 @@ Scope {
                             // Full screen immediate capture button
                             Rectangle {
                                 id: btnFull
+                                objectName: "capture.mode.fullscreen"
+                                Accessible.role: Accessible.Button
+                                Accessible.name: "Capture full screen"
+                                Accessible.onPressAction: win.captureFullMonitor()
                                 implicitWidth: txtFull.implicitWidth + Theme.space3 * 2
                                 implicitHeight: Theme.chipH + Theme.space1
                                 radius: height / 2
@@ -857,6 +873,10 @@ Scope {
                             // Cancel (Esc) button
                             Rectangle {
                                 id: btnCancel
+                                objectName: "capture.cancel"
+                                Accessible.role: Accessible.Button
+                                Accessible.name: "Cancel capture"
+                                Accessible.onPressAction: cap.cancel("button")
                                 implicitWidth: txtCancel.implicitWidth + Theme.space3 * 2
                                 implicitHeight: Theme.chipH + Theme.space1
                                 radius: height / 2

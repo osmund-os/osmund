@@ -9,7 +9,9 @@ Item {
     property real value: 0          // 0..1
     property string label: ""       // screen-reader name, e.g. "Volume"
     property real step: 0.05
+    property string semanticId: ""
     signal moved(real v)
+    objectName: s.semanticId !== "" ? s.semanticId : s.label
     Layout.fillWidth: true
     implicitWidth: 200
     implicitHeight: 22

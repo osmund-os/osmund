@@ -6,6 +6,7 @@
 
 pub mod hud;
 pub mod protocol;
+pub mod semantic;
 pub mod sensitive;
 
 use osmund_core::redact_pii;
@@ -16,6 +17,12 @@ pub use protocol::{
     render_mcp_server_entry_json, tool_descriptor, McpJsonRpcServer, McpToolDescriptor,
     JSONRPC_INTERNAL_ERROR, JSONRPC_INVALID_PARAMS, JSONRPC_INVALID_REQUEST,
     JSONRPC_METHOD_NOT_FOUND, JSONRPC_PARSE_ERROR, MAX_MCP_MESSAGE_BYTES,
+};
+pub use semantic::{
+    new_semantic_mcp_provider, serve_semantic_mcp_stdio, system_unix_secs, SemanticAction,
+    SemanticActionKind, SemanticMcpProvider, SemanticNode, SemanticQuery, SemanticRect,
+    SemanticRole, SemanticState, SemanticTree, SemanticUiBackend, OSMUND_UI_SERVER,
+    OSMUND_UI_TOOLS,
 };
 pub use sensitive::{classify_sensitive_action, SensitiveCategory};
 

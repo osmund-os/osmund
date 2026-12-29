@@ -14,7 +14,10 @@ Rectangle {
     property bool grouped: false           // one of a radio row: arrows and Home/End move between chips
     property bool tabStop: clickable       // a radio row sets this on the chosen chip only (roving Tab stop)
     property string accessibleName: ""
+    property string semanticId: ""
     signal clicked()
+
+    objectName: c.semanticId !== "" ? c.semanticId : (c.accessibleName !== "" ? c.accessibleName : c.text)
     signal step(int dir)                   // grouped: Right/Down = 1, Left/Up = -1
     signal jump(bool last)                 // grouped: Home = false, End = true
 

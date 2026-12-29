@@ -373,6 +373,11 @@ PopupWindow {
                     readonly property bool kbSelected: pv.selectedIndex === index
                     width: pv.cardW
                     height: pv.cardH
+                    objectName: "dock.preview." + (card.win.address || card.index)
+                    Accessible.role: Accessible.Button
+                    Accessible.name: card.win.title
+                    Accessible.focusable: true
+                    Accessible.onPressAction: pv.activateWin(card.win)
 
                     HoverHandler {
                         id: cardHover
@@ -488,6 +493,10 @@ PopupWindow {
 
                         Rectangle {
                             id: closeBtn
+                            objectName: "dock.preview.close." + (card.win.address || card.index)
+                            Accessible.role: Accessible.Button
+                            Accessible.name: "Close " + card.win.title
+                            Accessible.onPressAction: pv.closeWin(card.win)
                             anchors.right: parent.right
                             anchors.verticalCenter: parent.verticalCenter
                             width: 18

@@ -12,6 +12,7 @@ import "BatteryHelper.js" as BatteryHelper
 // Zero pill boxes, pure monochrome Nerd Font glyphs, silent-until-needed status dots
 PanelWindow {
     id: bar
+    objectName: "osmund.topbar"
     required property var theme
     required property var diagState
     required property var monState

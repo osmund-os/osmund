@@ -21,8 +21,11 @@ Item {
     property bool chevron: false
     property color tint: Theme.c.fg
     property int height_: sublabel !== "" ? 46 : Theme.rowH
+    property string semanticId: ""
     signal clicked()
     signal hovered()
+
+    objectName: r.semanticId !== "" ? r.semanticId : r.label
 
     activeFocusOnTab: r.focusable
     Accessible.role: Accessible.ListItem
