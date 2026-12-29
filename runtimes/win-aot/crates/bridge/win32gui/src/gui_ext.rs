@@ -97,6 +97,157 @@ pub extern "win64" fn AppendMenuW(hmenu: usize, flags: u32, id: usize, item: *co
     crate::menu_append(hmenu, flags, id, text);
     1
 }
+pub extern "win64" fn GetMenuItemID(hmenu: usize, pos: i32) -> u32 {
+    if pos < 0 { return 0xFFFF_FFFF; }
+    let Some(rec) = crate::menu_get_item(hmenu, pos as u32, true) else {
+        return 0xFFFF_FFFF;
+    };
+    if rec.submenu != 0 {
+        0xFFFF_FFFF
+    } else {
+        rec.id as u32
+    }
+}
+
+static DC_MAP_MODES: OnceLock<Mutex<HashMap<usize, i32>>> = OnceLock::new();
+
+pub extern "win64" fn SetMapMode(hdc: usize, mode: i32) -> i32 {
+    let map = DC_MAP_MODES.get_or_init(|| Mutex::new(HashMap::new()));
+    let mut g = map.lock().unwrap();
+    let prev = g.get(&hdc).copied().unwrap_or(1 /* MM_TEXT */);
+    g.insert(hdc, if mode == 0 { 1 } else { mode });
+    prev
+}
+
+pub extern "win64" fn GetMapMode(hdc: usize) -> i32 {
+    let map = DC_MAP_MODES.get_or_init(|| Mutex::new(HashMap::new()));
+    map.lock().unwrap().get(&hdc).copied().unwrap_or(1)
+}
+
+#[repr(C)]
+pub struct WinSize {
+    pub cx: i32,
+    pub cy: i32,
+}
+
+pub extern "win64" fn GetTextExtentExPointW(
+    _hdc: usize,
+    text: *const u16,
+    cch: i32,
+    max_extent: i32,
+    lpn_fit: *mut i32,
+    alp_dx: *mut i32,
+    lp_size: *mut WinSize,
+) -> i32 {
+    let n = if cch < 0 || text.is_null() { 0usize } else { cch as usize };
+    let char_w = 8i32;
+    let char_h = 16i32;
+    let mut fit = 0i32;
+    for i in 0..n {
+        let cur_w = ((i as i32) + 1) * char_w;
+        if !alp_dx.is_null() {
+            unsafe { *alp_dx.add(i) = cur_w };
+        }
+        if max_extent <= 0 || cur_w <= max_extent {
+            fit = (i as i32) + 1;
+        }
+    }
+    if !lpn_fit.is_null() {
+        unsafe { *lpn_fit = fit };
+    }
+    if !lp_size.is_null() {
+        unsafe {
+            (*lp_size).cx = (n as i32) * char_w;
+            (*lp_size).cy = char_h;
+        }
+    }
+    1
+}
+
+pub extern "win64" fn GetTextExtentExPointA(
+    hdc: usize,
+    text: *const u8,
+    cch: i32,
+    max_extent: i32,
+    lpn_fit: *mut i32,
+    alp_dx: *mut i32,
+    lp_size: *mut WinSize,
+) -> i32 {
+    let n = if cch < 0 || text.is_null() { 0 } else { cch };
+    GetTextExtentExPointW(hdc, text as *const u16, n, max_extent, lpn_fit, alp_dx, lp_size)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub extern "win64" fn CreateToolbarEx(
+    hwnd_parent: usize,
+    ws: u32,
+    w_id: u32,
+    _n_bitmaps: i32,
+    _h_bm_inst: usize,
+    _w_bm_id: usize,
+    _lp_buttons: *const c_void,
+    _i_num_buttons: i32,
+    _dx_btn: i32,
+    dy_btn: i32,
+    _dx_bmp: i32,
+    _dy_bmp: i32,
+    _u_struct_size: u32,
+) -> usize {
+    let cls: Vec<u16> = "ToolbarWindow32\0".encode_utf16().collect();
+    let title: [u16; 1] = [0];
+    let h = if dy_btn > 0 { dy_btn + 8 } else { 28 };
+    crate::CreateWindowExW(
+        0,
+        cls.as_ptr(),
+        title.as_ptr(),
+        ws | 0x4000_0000, // WS_CHILD
+        0,
+        0,
+        800,
+        h,
+        hwnd_parent,
+        w_id as usize,
+        0,
+        0,
+    )
+}
+
+pub extern "win64" fn CreateStatusWindowW(
+    style: i32,
+    text: *const u16,
+    hwnd_parent: usize,
+    w_id: u32,
+) -> usize {
+    let cls: Vec<u16> = "msctls_statusbar32\0".encode_utf16().collect();
+    let empty: [u16; 1] = [0];
+    let tptr = if text.is_null() { empty.as_ptr() } else { text };
+    crate::CreateWindowExW(
+        0,
+        cls.as_ptr(),
+        tptr,
+        (style as u32) | 0x4000_0000,
+        0,
+        576,
+        800,
+        24,
+        hwnd_parent,
+        w_id as usize,
+        0,
+        0,
+    )
+}
+
+pub extern "win64" fn CreateStatusWindowA(
+    style: i32,
+    text: *const u8,
+    hwnd_parent: usize,
+    w_id: u32,
+) -> usize {
+    let s = if text.is_null() { String::new() } else { unsafe { obuntu_win_runtime::vfs::read_cstr(text) } };
+    let wide: Vec<u16> = s.encode_utf16().chain(std::iter::once(0)).collect();
+    CreateStatusWindowW(style, wide.as_ptr(), hwnd_parent, w_id)
+}
+
 pub extern "win64" fn InsertMenuItemW(_hmenu: usize, _item: u32, _by_pos: i32, _mii: *const c_void) -> i32 { 1 }
 pub extern "win64" fn GetMenuItemInfoW(hmenu: usize, item: u32, by_pos: i32, mii: *mut c_void) -> i32 {
     if mii.is_null() { return 0; }
@@ -180,8 +331,8 @@ pub extern "win64" fn CreateDialogParamW(
     dlg_proc: usize,
     init_param: isize,
 ) -> usize {
-    let title: Vec<u16> = "Obuntu Windows Dialog\0".encode_utf16().collect();
-    let cls: Vec<u16> = "ObuntuDialog\0".encode_utf16().collect();
+    let title: Vec<u16> = "OSmund Windows Dialog\0".encode_utf16().collect();
+    let cls: Vec<u16> = "OSmundDialog\0".encode_utf16().collect();
     let hwnd = crate::CreateWindowExW(0, cls.as_ptr(), title.as_ptr(), 0, 0, 0, 560, 440, 0, 0, 0, 0);
     if dlg_proc != 0 {
         let f: extern "win64" fn(usize, u32, usize, isize) -> isize = unsafe { std::mem::transmute(dlg_proc) };
@@ -941,12 +1092,16 @@ pub fn register_symbols(reg: &SymbolRegistry) {
             ("SetWindowsHookExW", SetWindowsHookExW as *const () as usize),
             ("UnhookWindowsHookEx", UnhookWindowsHookEx as *const () as usize),
             ("CallNextHookEx", CallNextHookEx as *const () as usize),
+            ("GetMenuItemID", GetMenuItemID as *const () as usize),
         ],
     );
     reg.register_many(
         "comctl32.dll",
         &[
             ("InitCommonControls", InitCommonControls as *const () as usize),
+            ("CreateToolbarEx", CreateToolbarEx as *const () as usize),
+            ("CreateStatusWindowW", CreateStatusWindowW as *const () as usize),
+            ("CreateStatusWindowA", CreateStatusWindowA as *const () as usize),
             ("ImageList_Create", ImageList_Create as *const () as usize),
             ("ImageList_Destroy", ImageList_Destroy as *const () as usize),
             ("ImageList_GetImageCount", ImageList_GetImageCount as *const () as usize),
@@ -1056,6 +1211,10 @@ pub fn register_symbols(reg: &SymbolRegistry) {
             ("CreateFontIndirectA", CreateFontIndirectW as *const () as usize),
             ("GetTextExtentPoint32W", GetTextExtentPoint32W as *const () as usize),
             ("GetTextExtentPoint32A", GetTextExtentPoint32W as *const () as usize),
+            ("GetTextExtentExPointW", GetTextExtentExPointW as *const () as usize),
+            ("GetTextExtentExPointA", GetTextExtentExPointA as *const () as usize),
+            ("SetMapMode", SetMapMode as *const () as usize),
+            ("GetMapMode", GetMapMode as *const () as usize),
             ("CreateDIBSection", CreateDIBSection as *const () as usize),
             ("CreateBitmap", CreateBitmap as *const () as usize),
             ("CreatePatternBrush", CreatePatternBrush as *const () as usize),

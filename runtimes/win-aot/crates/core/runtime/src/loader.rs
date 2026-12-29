@@ -88,7 +88,7 @@ extern "win64" fn report_missing_import(idx: usize) -> usize {
             .get(idx)
             .cloned()
             .unwrap_or_else(|| format!("unknown#{idx}"));
-        eprintln!("[obuntu-win-aot] MISSING IMPORT CALLED: {name}");
+        eprintln!("[osmund-win-aot] MISSING IMPORT CALLED: {name}");
     }
     0
 }
@@ -134,6 +134,7 @@ pub struct LoadedModule {
     pub host_path: PathBuf,
     pub arch: PeArch,
     pub base: usize,
+    pub image_base: u64,
     pub size_of_image: usize,
     pub entry_va: usize,
     pub is_dll: bool,
@@ -143,6 +144,23 @@ pub struct LoadedModule {
     pub unresolved_imports: Vec<String>,
     pub aot_entry_ptr: Option<usize>,
 }
+
+/// Registered 32-bit x86 (WoW64) PE32 IAT slot metadata -> native Win64 shim address.
+#[derive(Clone)]
+struct Wow64ImportEntry {
+    dll: String,
+    name: String,
+    win64_addr: usize,
+}
+
+static WOW64_IAT_TABLE: OnceLock<Mutex<HashMap<u32, Wow64ImportEntry>>> = OnceLock::new();
+
+fn wow64_iat_table() -> &'static Mutex<HashMap<u32, Wow64ImportEntry>> {
+    WOW64_IAT_TABLE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+const WOW64_STACK_SIZE: usize = 0x10_0000; // 1 MiB guest stack
+const WOW64_TEB_SIZE: usize = 0x1000;      // 4 KiB TEB32 page
 
 #[derive(Debug, Clone)]
 pub enum ExportTarget {
@@ -221,16 +239,23 @@ impl ModuleLoader {
         let arch = pe.arch();
         let page_size = 4096usize;
         let image_size = align_up(pe.optional.size_of_image as usize, page_size).max(page_size);
+        let preferred_image_base = pe.optional.image_base;
 
-        // 1. Reserve contiguous VA region (prefer PE's ImageBase for zero-reloc native x64)
+        // 1. Reserve contiguous VA region (prefer PE's ImageBase for zero-reloc native x64;
+        //    for 32-bit x86 WoW64, reserve image + 1 MiB guest stack + 4 KiB TEB32 contiguously!)
         let hint = if arch == PeArch::X86_64 {
-            pe.optional.image_base as usize
+            preferred_image_base as usize
         } else {
             0
         };
-        let base_ptr = LinuxPlatform.map_memory(hint, image_size, MemProt::ReadWrite)?;
+        let alloc_size = if arch == PeArch::X86 {
+            image_size + WOW64_STACK_SIZE + WOW64_TEB_SIZE
+        } else {
+            image_size
+        };
+        let base_ptr = LinuxPlatform.map_memory(hint, alloc_size, MemProt::ReadWrite)?;
         let base = base_ptr as usize;
-        let delta = (base as i64).wrapping_sub(pe.optional.image_base as i64);
+        let delta = (base as i64).wrapping_sub(preferred_image_base as i64);
 
         // 2. Map headers & sections at exact RVAs.
         //    When loaded at preferred ImageBase (delta == 0) and a non-writable section is
@@ -360,7 +385,9 @@ impl ModuleLoader {
         }
 
         // 3. Apply base relocations if loaded at a different address than preferred ImageBase
-        if delta != 0 {
+        //    (Skip for 32-bit x86 WoW64: AOT guest code runs in its original 32-bit VA space
+        //     with `guest_base = base - preferred_image_base`, keeping all 32-bit pointers valid!)
+        if delta != 0 && arch != PeArch::X86 {
             if let Ok(relocs) = pe.relocations() {
                 for rel in relocs {
                     let off = rel.rva as usize;
@@ -423,6 +450,10 @@ impl ModuleLoader {
 
             for entry in imp_mod.entries {
                 let iat_off = entry.iat_rva as usize;
+                let sym_name_opt = match &entry.symbol {
+                    ImportSymbol::Name { name, .. } => Some(name.clone()),
+                    ImportSymbol::Ordinal(ord) => Some(format!("#{ord}")),
+                };
                 match self.resolve_import(rt, &dll_lower, &entry.symbol) {
                     Some(target_addr) => {
                         resolved_imports += 1;
@@ -433,8 +464,19 @@ impl ModuleLoader {
                                 }
                             }
                         } else if iat_off + 4 <= image_size {
+                            let iat_va32 = (preferred_image_base as u32).wrapping_add(entry.iat_rva);
                             unsafe {
-                                (base_ptr.add(iat_off) as *mut u32).write_unaligned(target_addr as u32);
+                                (base_ptr.add(iat_off) as *mut u32).write_unaligned(iat_va32);
+                            }
+                            if let Some(sym_name) = sym_name_opt {
+                                wow64_iat_table().lock().unwrap().insert(
+                                    iat_va32,
+                                    Wow64ImportEntry {
+                                        dll: dll_lower.clone(),
+                                        name: sym_name,
+                                        win64_addr: target_addr,
+                                    },
+                                );
                             }
                         }
                     }
@@ -495,8 +537,8 @@ impl ModuleLoader {
                     .map(PathBuf::from)
                     .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".cache")))
                     .unwrap_or_else(|| PathBuf::from("/tmp"))
-                    .join("obuntu-win-aot/aot");
-                let cache_file = cache_dir.join(format!("{}-{h:016x}.aot.elf", arch.as_str()));
+                    .join("osmund/win-aot/aot");
+                let cache_file = cache_dir.join(format!("v2-{}-{h:016x}.aot.elf", arch.as_str()));
                 if let Some((code_base, entry_off)) = self.aot_pool.map_aot_elf_rx(&cache_file) {
                     Some(code_base + (entry_off as usize))
                 } else {
@@ -575,6 +617,7 @@ impl ModuleLoader {
             host_path: path.to_path_buf(),
             arch,
             base,
+            image_base: preferred_image_base,
             size_of_image: image_size,
             entry_va,
             is_dll: is_dll_flag,
@@ -654,7 +697,21 @@ impl ModuleLoader {
                 if let Some(a) = self.resolve_export_in_loaded(rt, dll, name) {
                     return Some(a);
                 }
-                rt.symbols.resolve(dll, name)
+                if let Some(a) = rt.symbols.resolve(dll, name) {
+                    return Some(a);
+                }
+                // 32-bit x86 WoW64 stdcall decoration fallback: `_WriteFile@20` / `WriteFile@20` -> `WriteFile`
+                if name.contains('@') {
+                    let stripped = name.trim_start_matches('_');
+                    if let Some(bare) = stripped.split('@').next() {
+                        if !bare.is_empty() {
+                            return self
+                                .resolve_export_in_loaded(rt, dll, bare)
+                                .or_else(|| rt.symbols.resolve(dll, bare));
+                        }
+                    }
+                }
+                None
             }
             ImportSymbol::Ordinal(ord) => self
                 .resolve_export_by_ordinal(rt, dll, *ord)
@@ -764,8 +821,23 @@ pub fn execute_loaded_module(module: &LoadedModule) -> Result<i32, String> {
             let entry_ptr = module
                 .aot_entry_ptr
                 .ok_or_else(|| "missing x86 AOT entry point".to_string())?;
+            let guest_base = (module.base as u64).wrapping_sub(module.image_base);
+            let stack_top_va = (module.image_base as u32)
+                .wrapping_add(module.size_of_image as u32)
+                .wrapping_add((WOW64_STACK_SIZE - 16) as u32);
+            let teb32_va = (module.image_base as u32)
+                .wrapping_add(module.size_of_image as u32)
+                .wrapping_add(WOW64_STACK_SIZE as u32);
+            // Initialize TEB32 Self pointer at fs:[0x18]
+            unsafe {
+                let teb_host = (module.base + module.size_of_image + WOW64_STACK_SIZE) as *mut u32;
+                teb_host.add(0x18 / 4).write(teb32_va);
+            }
             let mut ctx = X86GuestContext {
-                guest_base: module.base as u64,
+                regs: [0, 0, 0, 0, stack_top_va, stack_top_va, 0, 0],
+                guest_base,
+                host_import_trampoline: wow64_import_dispatch as *const () as u64,
+                teb32_addr: teb32_va,
                 ..Default::default()
             };
             let f: extern "C" fn(*mut X86GuestContext) = unsafe { std::mem::transmute(entry_ptr) };
@@ -783,6 +855,103 @@ pub fn execute_loaded_module(module: &LoadedModule) -> Result<i32, String> {
         }
         other => Err(format!("unsupported architecture {other:?}")),
     }
+}
+
+extern "C" fn wow64_import_dispatch(ctx: *mut X86GuestContext) {
+    let c = unsafe { &mut *ctx };
+    let entry = { wow64_iat_table().lock().unwrap().get(&c.iat_target).cloned() };
+    let Some(imp) = entry else {
+        eprintln!("[osmund-win-aot] WoW64 unknown IAT target 0x{:08x}", c.iat_target);
+        c.regs[0] = 0;
+        return;
+    };
+
+    let esp = c.regs[4];
+    let guest_base = c.guest_base;
+    let read_arg = |idx: u32| -> u32 {
+        let va = esp.wrapping_add(idx * 4) as u64;
+        let host = va.wrapping_add(guest_base) as *const u32;
+        unsafe { host.read_unaligned() }
+    };
+    let guest_ptr = |va32: u32| -> usize {
+        if va32 == 0 {
+            0
+        } else {
+            (va32 as u64).wrapping_add(guest_base) as usize
+        }
+    };
+
+    // Strip leading underscore & `@N` stdcall decoration if present (e.g. `_WriteFile@20`)
+    let raw_name = imp.name.trim_start_matches('_');
+    let bare = raw_name.split('@').next().unwrap_or(raw_name);
+    let addr = imp.win64_addr;
+
+    let (ret, pop_bytes): (u32, u32) = match bare {
+        "ExitProcess" => {
+            let code = read_arg(0);
+            let f: extern "win64" fn(u32) = unsafe { std::mem::transmute(addr) };
+            f(code);
+            (0, 4)
+        }
+        "GetStdHandle" => {
+            let kind = read_arg(0) as i32;
+            let f: extern "win64" fn(i32) -> usize = unsafe { std::mem::transmute(addr) };
+            (f(kind) as u32, 4)
+        }
+        "WriteFile" | "ReadFile" => {
+            let h = read_arg(0) as usize;
+            let buf = guest_ptr(read_arg(1));
+            let len = read_arg(2);
+            let out_n = guest_ptr(read_arg(3));
+            let ov = guest_ptr(read_arg(4));
+            let f: extern "win64" fn(usize, usize, u32, usize, usize) -> i32 =
+                unsafe { std::mem::transmute(addr) };
+            (f(h, buf, len, out_n, ov) as u32, 20)
+        }
+        "CloseHandle" | "Sleep" | "SetLastError" => {
+            let a0 = read_arg(0) as usize;
+            let f: extern "win64" fn(usize) -> usize = unsafe { std::mem::transmute(addr) };
+            (f(a0) as u32, 4)
+        }
+        "GetTickCount" | "GetCurrentProcessId" | "GetCurrentThreadId" | "GetLastError"
+        | "GetProcessHeap" => {
+            let f: extern "win64" fn() -> usize = unsafe { std::mem::transmute(addr) };
+            (f() as u32, 0)
+        }
+        "GetModuleHandleA" | "GetModuleHandleW" | "DeleteFileA" | "DeleteFileW"
+        | "OutputDebugStringA" | "lstrlenA" => {
+            let p0 = guest_ptr(read_arg(0));
+            let f: extern "win64" fn(usize) -> usize = unsafe { std::mem::transmute(addr) };
+            (f(p0) as u32, 4)
+        }
+        "MessageBoxA" | "MessageBoxW" => {
+            let hwnd = read_arg(0) as usize;
+            let text = guest_ptr(read_arg(1));
+            let cap = guest_ptr(read_arg(2));
+            let ty = read_arg(3);
+            let f: extern "win64" fn(usize, usize, usize, u32) -> i32 =
+                unsafe { std::mem::transmute(addr) };
+            (f(hwnd, text, cap, ty) as u32, 16)
+        }
+        "ShowWindow" => {
+            let hwnd = read_arg(0) as usize;
+            let cmd = read_arg(1) as i32;
+            let f: extern "win64" fn(usize, i32) -> i32 = unsafe { std::mem::transmute(addr) };
+            (f(hwnd, cmd) as u32, 8)
+        }
+        "DestroyWindow" | "PostQuitMessage" => {
+            let a0 = read_arg(0) as usize;
+            let f: extern "win64" fn(usize) -> i32 = unsafe { std::mem::transmute(addr) };
+            (f(a0) as u32, 4)
+        }
+        _ => {
+            eprintln!("[osmund-win-aot] WoW64 unhandled stdcall import: {}!{}", imp.dll, imp.name);
+            (0, 0)
+        }
+    };
+
+    c.regs[0] = ret;
+    c.regs[4] = esp.wrapping_add(pop_bytes);
 }
 
 extern "win64" fn unresolved_stub() -> usize {

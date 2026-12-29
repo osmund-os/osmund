@@ -167,6 +167,17 @@ impl WinRuntime {
 }
 
 pub fn default_prefix_dir() -> PathBuf {
-    let home = std::env::var("HOME").unwrap_or_else(|_| "/tmp".to_string());
-    PathBuf::from(home).join(".local/share/obuntu-win-aot/prefixes/default")
+    let data_home = std::env::var_os("XDG_DATA_HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| {
+            let home = std::env::var("HOME").unwrap_or_else(|_| "/tmp".to_string());
+            PathBuf::from(home).join(".local/share")
+        });
+    let osmund = data_home.join("osmund/win-aot/prefixes/default");
+    let legacy = data_home.join("obuntu-win-aot/prefixes/default");
+    if osmund.exists() || !legacy.exists() {
+        osmund
+    } else {
+        legacy
+    }
 }

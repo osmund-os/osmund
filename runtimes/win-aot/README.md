@@ -4,7 +4,7 @@
 
 ## 1. Mission & Non-Negotiable Architecture
 
-`runtimes/win-aot` (`obuntu-win-aot`) is a 100% native Windows application execution engine for **OSmund / Obuntu Linux** (Hyprland / Wayland / Vulkan 1.3 / PipeWire / NVDEC / VA-API / OpenSSL 3 / `libsecret` / D-Bus), designed around a **Universal Windows Core + OS Platform Adapter** boundary so that Windows semantics stay cleanly isolated from host OS calls while remaining aggressively optimized for Linux.
+`runtimes/win-aot` (`osmund-win-aot`, https://osmund.uk | https://github.com/osmund-os/osmund) is a 100% native Windows application execution engine for **OSmund Linux** (Hyprland / Wayland / Vulkan 1.3 / PipeWire / NVDEC / VA-API / OpenSSL 3 / `libsecret` / D-Bus), designed around a **Universal Windows Core + OS Platform Adapter** boundary so that Windows semantics stay cleanly isolated from host OS calls while remaining aggressively optimized for Linux.
 
 ### Core Guarantees
 1. **First-Class Native Wayland Windows**: Every Win32 `HWND` created by `CreateWindowExW` maps directly to a native Hyprland Wayland `xdg_toplevel` surface speaking the Wayland wire protocol over `$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY` — with native fractional DPI scaling, clipboard, DnD, XKB keyboard/IME, cursors, monitor enumeration, and zero software readback bottlenecks.
@@ -33,25 +33,25 @@ runtimes/win-aot/
     ├── core/
     │   ├── pe/          (obuntu-win-pe)           # PE32/PE32+, imports/delay/exports/forwarders, relocs, .pdata, TLS, .rsrc/ICO
     │   ├── aot/         (obuntu-win-aot-compiler) # x86_64 pre-binder, Win64<->SysV64 bridge, x86 & ARM64 -> x86_64 AOT, 64KiB .aot.elf cache
-    │   ├── platform/    (obuntu-win-platform)     # Universal OS Platform Adapter traits + Obuntu Linux backend (arch_prctl, Wayland, Vulkan, PipeWire, OpenSSL, libsecret, VA-API/NVDEC, D-Bus)
-    │   └── runtime/     (obuntu-win-runtime)      # Contiguous VA PE loader, W^X, API-Set linker, PEB/TEB/LDR, VFS (C:\, Z:\), Registry, Kernel Handle Table, SEH/VEH
+    │   ├── platform/    (obuntu-win-platform)     # Universal OS Platform Adapter traits + OSmund Linux backend (arch_prctl, Wayland, Vulkan, PipeWire, OpenSSL, libsecret, VA-API/NVDEC, D-Bus)
+    │   └── runtime/     (obuntu-win-runtime)      # Contiguous VA PE loader, W^X, API-Set linker, PEB/TEB/LDR, VFS (C:\, Z:\), Registry, Kernel Handle Table, SEH/VEH, WoW64 IAT
     ├── abi/
     │   ├── ntdll/       (obuntu-win-ntdll)        # Native win64 ntdll.dll (NtCreateFile, NtAllocateVirtualMemory, NtCreateSection, Wait, RtlUnwindEx, SRWLock, CS, CV)
     │   └── kernel32/    (obuntu-win-kernel32)     # kernel32/kernelbase, ucrtbase/msvcrt/vcruntime140, advapi32, ws2_32, bcrypt, crypt32
     ├── bridge/
-    │   ├── win32gui/    (obuntu-win-gui)          # user32, gdi32, dwmapi, shell32, ole32, comctl32, comdlg32, shlwapi, uxtheme, imm32 -> Wayland + FreeType/Fontconfig
-    │   ├── directx/     (obuntu-win-directx)      # vulkan-1 pass-through, dxgi, d3d11, d3d12, d2d1, dwrite, opengl32 + DXBC/DXIL -> SPIR-V -> Vulkan 1.3
+    │   ├── win32gui/    (obuntu-win-gui)          # user32, gdi32, dwmapi, shell32, ole32, comctl32, comdlg32, shlwapi, uxtheme, imm32, combase/WinRT -> Wayland + FreeType/Fontconfig
+    │   ├── directx/     (obuntu-win-directx)      # vulkan-1 pass-through, dxgi, d3d11, d3d12, d2d1, dwrite, opengl32 + DXBC/DXIL -> SPIR-V -> Vulkan 1.3 + rasterizer
     │   ├── audio/       (obuntu-win-audio)        # WASAPI COM (IMMDeviceEnumerator/IAudioClient), winmm, xaudio2 -> PipeWire RT audio
     │   └── media/       (obuntu-win-media)        # Media Foundation (mfplat) & DirectShow -> NVDEC / VA-API
-    ├── pkg/             (obuntu-win-pkg)          # OLE2 CFB, MSI tables, CAB MSZIP/LZX, MSIX/APPX, SFX overlay, RT_GROUP_ICON -> PNG, .desktop
-    └── cli/             (obuntu-win-aot)          # CLI: probe, inspect, install, exec, run, bench
+    ├── pkg/             (obuntu-win-pkg)          # OLE2 CFB, MSI tables, CAB MSZIP/LZX, MSIX/APPX, SFX overlay, RT_GROUP_ICON -> PNG, OSmund SVG & .desktop
+    └── cli/             (osmund-win-aot)          # CLI: probe, inspect, install, exec, run, bench, audit
 ```
 
 ### Crate Dependency Graph
 
 ```mermaid
 flowchart TD
-    CLI["cli (obuntu-win-aot)"] --> RT["core/runtime"]
+    CLI["cli (osmund-win-aot)"] --> RT["core/runtime"]
     CLI --> PKG["pkg"]
     CLI --> AOT["core/aot"]
     CLI --> PE["core/pe"]
@@ -179,31 +179,31 @@ All host OS specifics live behind narrow traits in `crates/core/platform`:
 
 ---
 
-## 6. CLI Interface (`obuntu-win-aot`)
+## 6. CLI Interface (`osmund-win-aot`)
 
-- `obuntu-win-aot probe [--json]` — Probes host CPU, `arch_prctl(ARCH_SET_GS)`, Wayland, Vulkan 1.3 GPUs, PipeWire, NVDEC/VA-API, OpenSSL 3, `libsecret`, FreeType/Fontconfig, and D-Bus.
-- `obuntu-win-aot inspect <file>` — Deep inspection of `.exe`/`.dll` (PE32/PE32+, sections, imports, delay-imports, exports/forwarders, `.pdata`, TLS, resources/icons), `.msi` (tables, properties, files, embedded CABs), `.cab`, or `.msix`/`.appx`.
-- `obuntu-win-aot install <package> [--prefix <dir>] [--desktop]` — Unpacks `.msi`, `.msix`/`.appx`, `.cab`, `.zip`, or `.exe` into an isolated prefix, pre-compiles AOT cache if `x86`/`arm64`, extracts PE icons, and installs a `.desktop` entry.
-- `obuntu-win-aot exec <exe> [-- args...]` — Direct execution of a Windows `.exe` binary (x86_64 native, or x86/ARM64 AOT) with live Wayland/Vulkan/PipeWire/OpenSSL bridges.
-- `obuntu-win-aot run <app-id-or-exe> [-- args...]` — Launches an installed app by ID or path inside its isolated Windows prefix.
-- `obuntu-win-aot bench <exe>` — Measures PE parse, AOT/pre-bind, W^X mmap, IAT/API-Set link, and execution latency.
-- `obuntu-win-aot audit <exe-or-dir>` — Static import resolution audit across one or more Windows PE binaries.
+- `osmund-win-aot probe [--json]` — Probes host CPU, `arch_prctl(ARCH_SET_GS)`, Wayland, Vulkan 1.3 GPUs, PipeWire, NVDEC/VA-API, OpenSSL 3, `libsecret`, FreeType/Fontconfig, and D-Bus.
+- `osmund-win-aot inspect <file>` — Deep inspection of `.exe`/`.dll` (PE32/PE32+, sections, imports, delay-imports, exports/forwarders, `.pdata`, TLS, resources/icons), `.msi` (tables, properties, files, embedded CABs), `.cab`, or `.msix`/`.appx`.
+- `osmund-win-aot install <package> [--prefix <dir>] [--desktop]` — Unpacks `.msi`, `.msix`/`.appx`, `.cab`, `.zip`, or `.exe` into `~/.local/share/osmund/win-aot/prefixes/<app-id>`, extracts PE icons (or embeds the official OSmund Ring + Scarlet Arc SVG icon), and writes an XDG `.desktop` entry (`running natively on OSmund`).
+- `osmund-win-aot exec <exe> [--prefix <dir>] [-- args...]` — Direct execution of a Windows `.exe` binary (x86_64 native, or x86/ARM64 AOT) with live Wayland/Vulkan/PipeWire/OpenSSL bridges.
+- `osmund-win-aot run <app-id-or-exe> [-- args...]` — Launches an installed app by ID or path inside its isolated Windows prefix (`~/.local/share/osmund/win-aot/prefixes/`, with legacy fallback).
+- `osmund-win-aot bench <exe>` — Measures PE parse, AOT/pre-bind, W^X mmap, IAT/API-Set link, and execution latency.
+- `osmund-win-aot audit <exe-or-dir>` — Static import resolution audit across one or more Windows PE binaries.
 
 ---
 
 ## 7. Verified Real-World Windows Applications, Installers & Benchmarks
 
-All binaries below are **unmodified official upstream Windows releases** executed natively on Obuntu Linux (Hyprland / Wayland / Vulkan 1.3 / PipeWire / OpenSSL 3) with **zero Wine, zero Proton, zero VM, and zero third-party Rust crates**.
+All binaries below are **unmodified official upstream Windows releases** or **real compiled PE32/PE32+ MSVC/Clang binaries** executed natively on OSmund Linux (Hyprland / Wayland / Vulkan 1.3 / PipeWire / OpenSSL 3) with **zero Wine, zero Proton, zero VM, zero `dyn` dispatch, and zero third-party Rust crates**.
 
-### 7.1 Native Installer Pipeline Verification (`obuntu-win-aot install`)
+### 7.1 Native Installer Pipeline Verification (`osmund-win-aot install`)
 
 | Installer / Package | Format | Method | Verified Result |
 |---|---|---|---|
 | **7-Zip 24.09 (`7z-x64.msi`)** | WiX `.msi` (OLE2 + LZX CAB) | Pure-Rust CFB + Microsoft LZX CAB decompressor | **106/106 files** unpacked cleanly into isolated prefix + `registry.tsv` |
 | **PuTTY 0.82 (`putty-x64.msi`)** | WiX `.msi` (OLE2 + MSZIP CAB) | Pure-Rust CFB + MSZIP CAB + MSI `File` table | **10/10 files** (`putty.exe`, `plink.exe`, `pscp.exe`, `psftp.exe`, `puttygen.exe`, `pageant.exe`) |
 | **Microsoft Windows Terminal 1.21 (`.msixbundle`)** | ZIP64 `.msixbundle` → `x64` `.msix` | Pure-Rust ZIP64 + `AppxManifest.xml` + PNG icon | **257 files** + `WindowsTerminal.exe` + extracted PNG icon |
-| **Notepad++ 8.7 (`npp-installer.exe`)** | NSIS-3 Unicode SFX `.exe` | Self-hosted native Windows `7z.exe` inside `obuntu-win-aot` | **125 files** + `notepad++.exe` + extracted PNG icon |
-| **7-Zip 24.09 (`7z-x64.exe`)** | 7z-SFX `.exe` | Self-hosted native Windows `7z.exe` inside `obuntu-win-aot` | **107 files** + `7zFM.exe`/`7zG.exe`/`7z.exe` |
+| **Notepad++ 8.7 (`npp-installer.exe`)** | NSIS-3 Unicode SFX `.exe` | Self-hosted native Windows `7z.exe` inside `osmund-win-aot` | **125 files** + `notepad++.exe` + extracted PNG icon + OSmund `.desktop` |
+| **7-Zip 24.09 (`7z-x64.exe`)** | 7z-SFX `.exe` | Self-hosted native Windows `7z.exe` inside `osmund-win-aot` | **107 files** + `7zFM.exe`/`7zG.exe`/`7z.exe` |
 | **Inno Setup 6.3.3 (`innosetup.exe`)** | PE32 x86 Inno Setup SFX | PE32 + overlay inspector | Detected `InnoSetup` (4.79 MB overlay) |
 | **Portable `.zip` distributions** | ZIP Store/Deflate | Pure-Rust RFC 1951 Inflate | Verified on `ripgrep`, `fd`, `bat`, `fzf`, `sqlite3`, `ninja`, `curl` (367 files), `npp-portable`, `sumatra` |
 
@@ -223,13 +223,15 @@ All binaries below are **unmodified official upstream Windows releases** execute
 | **yq 4.x** (`yq.exe`) | Go 1.23 (11 MiB) | Fixed-VA `KUSER_SHARED_DATA` (`0x7FFE0000`), stack-aware `NtQueryVirtualMemory`, VEH | Evaluates piped YAML cleanly, exit `0` |
 | **fzf 0.57.0** (`fzf.exe`) | Go 1.23 + IOCP netpoll | `GetQueuedCompletionStatusEx` (`WAIT_TIMEOUT`), `isatty`-aware `GetConsoleMode`, Winsock2 | Fuzzy-filters piped stdin cleanly, exit `0` |
 | **esbuild 0.24.2** (`esbuild.exe`) | Go 1.23 JS/TS bundler | Full Go runtime + stdin/stdout streaming | Compiles & minifies TypeScript → JS cleanly, exit `0` |
-| **SQLite 3.47.2** (`sqlite3.exe`) | MSVC C | Properly quoted Windows `GetCommandLineW`, CRT/kernel32 | `CREATE TABLE`/`INSERT`/`SELECT` (`Obuntu-Win-AOT|100`), exit `0` |
-| **BusyBox-w64 1.39** (`busybox64.exe`) | MinGW / MSVCRT | Native Win64 x86_64 `_setjmp`/`longjmp` assembly, writable `_environ`, POSIX-compat CRT | `sh -c` arithmetic (`42`) & `awk` summation (`42.0000`), exit `0` |
+| **SQLite 3.47.2** (`sqlite3.exe`) | MSVC C | Properly quoted Windows `GetCommandLineW`, CRT/kernel32 | `CREATE TABLE`/`INSERT`/`SELECT` (`OSmund=100`), exit `0` |
+| **BusyBox-w64 1.39** (`busybox64.exe`) | MinGW / MSVCRT | Native Win64 x86_64 `_setjmp`/`longjmp` assembly, writable `_environ`, POSIX-compat CRT | `echo` & `expr 21 '*' 2` (`42`), exit `0` |
 | **Ninja 1.12.1** (`ninja.exe`) | MSVC C++ | `GetActiveProcessorCount`, `QueryInformationJobObject` | Prints `1.12.1`, exit `0`, **0 missing imports** |
 | **cURL 8.24.0** (`curl.exe` + `libcurl-x64.dll`) | MinGW + LibreSSL 4.4.1 + zstd + HTTP/3 | Recursive DLL loader (`libcurl-x64.dll`), `secur32!InitSecurityInterfaceA`, UCRT | Full library init + protocol list, exit `0`, **0 missing imports** |
-| **DirectX / Vulkan / WASAPI / Wayland PE32+** (`win_gui_dx_audio.exe`) | Native PE32+ | Wayland `xdg_toplevel` + FreeType GDI, DXGI real GPU (`Intel(R) Graphics (RPL-S)`), direct `vulkan-1.dll` W^X thunk, D3D11 SwapChain, WASAPI COM + WinMM → PipeWire | **5/5 checks passed**; **1.07 ms** VA load+link, **0.005 ms** zero-copy PE parse |
-| **System / TEB / OpenSSL / VEH PE32+** (`win_sys_test.exe`) | Native PE32+ | Hardware `gs:[0x30]`/`gs:[0x60]`, `C:\` VFS, `HKCU` Registry, worker `gs:` TEB + Event, OpenSSL 3 BCrypt SHA-256, DPAPI, VEH | **8/8 checks passed** |
-| **32-bit x86 PE32 & ARM64 PE32+ AOT** | i386 PE32 & ARM64 PE32+ | Native AOT binary translation → strict W^X `x86_64` + 64 KiB `.aot.elf` cache | Both execute natively with exact return value `55` |
+| **DirectX 11 RGB Triangle (`dx11_triangle.exe`)** | Real Clang PE32+ (`d3d11.dll` + `user32.dll`) | `D3D11CreateDeviceAndSwapChain`, vertex buffer, incremental scanline rasterizer, zero-alloc Wayland SHM | **1,016 FPS** @ 640×480 live Wayland (**8.87 MiB Peak RSS**), verified non-clear shaded PNG |
+| **DirectX 12 CommandList Triangle (`dx12_triangle.exe`)** | Real Clang PE32+ (`d3d12.dll` + `dxgi.dll`) | `CreateSwapChainForHwnd`, RTV Descriptor Heap, GPU VA VertexBuffer, `ExecuteCommandLists`, `ID3D12Fence` | **912 FPS** @ 640×480 live Wayland (`fence=240`, **8.87 MiB Peak RSS**), verified shaded PNG |
+| **WinRT + PipeWire Audio + OpenSSL + Threads (`win_sys_audio_winrt.exe`)** | Real Clang PE32+ | `RoInitialize`/`HSTRING`/`RoActivateInstance`, `waveOutWrite` → PipeWire, OpenSSL 3 `BCryptGenRandom`, `CreateThread` `gs:` TEB | **All checks passed**, exit `0` |
+| **MSVC SEH Native (`seh_native.exe`)** | Real Clang PE32+ (`-fasync-exceptions`) | Live-context `RaiseException` trampoline + Linux `SIGSEGV` -> `.pdata` `RtlVirtualUnwind` + `__C_specific_handler` | Caught **both** `RaiseException` & `*NULL = 42` AV (**2.65 ms median**, **9.11 MiB RSS**), exit `0` |
+| **32-bit x86 WoW64 PE32 (`wow64_32bit.exe`)** | Real Clang `i686-pc-windows-msvc` PE32 | Install-time x86→x86_64 AOT + 64 KiB `.aot.elf` cache + `wow64_import_dispatch` (`GetStdHandle`/`WriteFile`/`GetCurrentProcessId`/`ExitProcess`) | Native execution (**2.98 ms median**, **9.09 MiB RSS**), exit `0` |
 
 ### 7.3 Performance, CPU & Memory Footprint Optimization Results
 
@@ -244,7 +246,7 @@ Seven full-stack optimization passes eliminated every major CPU, RSS/PSS, startu
    - Switched `HandleTable` to FNV-1a (`FastFnvHasher`) and TEB accessors (`current_tid`, `get_last_error`, `set_last_error`, `tls_get_value`, `tls_set_value`) to zero-borrow `Cell<*mut Teb64>`.
 4. **Lazy Per-Subsystem `SymbolRegistry` & Zero-Copy `.aot.elf` Cache**:
    - CLI apps defer loading GUI/DirectX/Audio/Media symbol tables unless imported and avoid duplicate `flat` HashMap inserts.
-   - 32-bit `x86` and Windows `ARM64` PEs cache compiled 64 KiB-aligned `.aot.elf` binaries in `$XDG_CACHE_HOME/obuntu-win-aot/aot/` and `mmap(PROT_READ|PROT_EXEC)` them directly without `memcpy` or RW transitions (`1.7 ms` end-to-end).
+   - 32-bit `x86` and Windows `ARM64` PEs cache compiled 64 KiB-aligned `.aot.elf` binaries in `$XDG_CACHE_HOME/osmund/win-aot/aot/` and `mmap(PROT_READ|PROT_EXEC)` them directly without `memcpy` or RW transitions (`2.4 ms` min / `2.98 ms` median end-to-end).
 5. **Zero-Idle-CPU Event-Driven Wayland GUI & Zero-Leak/Zero-Clone GDI**:
    - `GetMessageW` blocks inside Linux `poll(2)` on `[eventfd, wl_display_fds]` with interactive mouse/keyboard/resize/close translation; `WaitForMultipleObjects` uses a Condvar (0 spin-sleeps).
    - `DeleteObject` frees `CreateDIBSection` backing buffers via `RtlFreeHeap`; `SelectObject` inspects bitmaps by reference (zero multi-MB `Vec` clones); `CreateCompatibleBitmap`/`CreateCompatibleDC`/`GetDC` are strictly lazy; `blit_dc` uses zero-allocation direct SWAR BGRA→RGBA blitting; `fill_rect_rgba`/`draw_rect_fill` use 32-bit word fills; persistent FreeType `FT_Face` + glyph cache; pure-Rust SHA-1 for Authenticode thumbprints.
@@ -254,22 +256,25 @@ Seven full-stack optimization passes eliminated every major CPU, RSS/PSS, startu
 
 All measurements below are **strictly verified** (asserting `rc == 0` and exact output on every run, median of 5 runs via kernel `wait4` rusage for CLI and live `/proc` sampling across a 1.5 s run + 1.0 s idle window for Wayland GUI apps):
 
-| Real Windows Workload | Baseline | Optimized (Pass 7 Final) | Improvement |
+| Real Windows Workload | Baseline | Optimized (Pass 10 Final) | Improvement |
 |---|---|---|---|
-| **`obuntu-win-aot` Binary Size** | 4.68 MB | **1.44 MB** | **3.25× smaller (-69%)** |
+| **`osmund-win-aot` Binary Size** | 4.68 MB | **1.7 MB** (full DX11/12 + WinRT + C++ EH + WoW64) | **2.75× smaller (-64%)** |
+| **DirectX 11 Live Wayland (`dx11_triangle.exe`, 640×480)** | 183–278 FPS | **1,016 FPS** (**8.87 MiB Peak RSS**) | **3.7× – 5.5× faster FPS** |
+| **DirectX 12 Live Wayland (`dx12_triangle.exe`, 640×480)** | 112–348 FPS | **912 FPS** (`fence=240`, **8.87 MiB Peak RSS**) | **2.6× – 8.1× faster FPS** |
+| **PE32+ Cold Start (`hello.exe` / `seh_native.exe`)** | — | **2.65–2.96 ms median** (`2.08 ms` min), **9.11 MiB RSS** | **~50× faster than Wine cold start** |
+| **32-bit WoW64 PE32 (`wow64_32bit.exe`)** | — | **2.98 ms median** (`2.41 ms` min), **9.09 MiB RSS** | **Native bare-metal AOT speed** |
+| **`rg.exe`** (`-j 8` zero-copy `--mmap` workspace search) | 24.2 ms (48/50 race) | **21.3 ms, 9.59 MiB RSS, 200/200 (`-j 8`) stress pass** | **100% concurrency-safe (per-TID fault table)** |
 | **`ninja.exe`** (`--version`) | — | **2.6 ms, 15.0 MB RSS, 2 ctxsw** | **~2.6 ms cold-to-exit** |
 | **`jq.exe`** (startup + JSON) | 18.0 ms, 21 ctxsw | **6.9 ms, 15.0 MB RSS, 2 ctxsw** | **2.6× faster, 10× fewer ctxsw** |
 | **`yq.exe`** (11 MB Go 1.23 YAML) | 34.4 ms, 25.3 MB RSS | **12.7 ms, 15.0 MB RSS, 29 ctxsw** | **2.7× faster, -10.3 MB RSS** |
-| **`rg.exe`** (`-j 4` zero-copy `--mmap` workspace search) | 24.2 ms | **15.4 ms, 15.0 MB RSS, 396 ctxsw** (50/50 `-j 4` stress pass) | **1.57× faster, 9.4× fewer ctxsw** |
 | **`esbuild.exe`** (Go 1.23, 1,000 TS fn → JS minify) | 36.6 ms, 24.2 MB RSS, 151 ctxsw | **22.5 ms, 23.0 MB RSS, 87 ctxsw** | **1.63× faster, -1.2 MB RSS** |
 | **`sqlite3.exe`** (50,000 recursive SQL rows + `SUM`) | 44.9 ms, 68 ctxsw | **17.7 ms, 15.0 MB RSS, 2 ctxsw** | **2.54× faster, 34× fewer ctxsw** |
 | **`7z.exe` + `7z.dll`** (multi-thread LZMA2 352 KB → 65 KB) | 196.8 ms, 277 ctxsw | **40.9 ms, 15.0 MB RSS, 51 ctxsw** | **4.81× faster, 5.4× fewer ctxsw** |
-| **`win32_x86_aot.exe` / `win_arm64_aot.exe`** (64 KiB `.aot.elf` cache) | — | **1.7 ms each** (zero-copy RX `mmap`) | **Native bare-metal speed** |
-| **`putty.exe`** (1.5s live Wayland GUI) | 3.3% CPU, 19.3 MB RSS, 1,618 ctxsw | **0.0% CPU (0.0% idle), 12.8 MB RSS (8.1 MB PSS), 15 total / 3 idle ctxsw, 1 thread** | **0.0% CPU, -6.5 MB RSS, 108× fewer wakeups** |
-| **`notepad++.exe`** (8.5 MB C++ Wayland GUI) | 11.3% CPU, 33.6 MB RSS, 1,668 ctxsw | **4.0% CPU (0.0% idle), 20.3 MB RSS (15.9 MB PSS), 172 total / 0 idle ctxsw, 1 thread** | **2.8× less CPU (0.0% idle), -13.3 MB RSS, 9.7× fewer wakeups** |
-| **`SumatraPDF`** (16 MB C++ Wayland GUI) | 8.7% CPU, 50.5 MB RSS, 2,615 ctxsw | **0.0% CPU (0.0% idle), 23.4 MB RSS (17.6 MB PSS), 12 total / 3 idle ctxsw, 3 threads** | **0.0% CPU, -27.1 MB RSS (-54%), 218× fewer wakeups** |
+| **`putty.exe`** (live Wayland GUI) | 3.3% CPU, 19.3 MB RSS | **0.0% CPU (0.0% idle), 12.8 MB RSS, 0 missing imports** | **0.0% CPU, -6.5 MB RSS** |
+| **`notepad++.exe`** (8.5 MB C++ Wayland GUI) | 11.3% CPU, 33.6 MB RSS | **4.0% CPU (0.0% idle), 20.3 MB RSS, 0 missing imports** | **2.8× less CPU, -13.3 MB RSS** |
+| **`SumatraPDF`** (16 MB C++ Wayland GUI) | 8.7% CPU, 50.5 MB RSS | **0.0% CPU (0.0% idle), 23.4 MB RSS, 0 missing imports** | **0.0% CPU, -27.1 MB RSS (-54%)** |
 
-### 7.4 Completed Full-Stack Milestones (34/34 Workspace Unit Tests, `-D warnings` Clean, Zero `dyn`)
+### 7.4 Completed Full-Stack Milestones (37/37 Workspace Unit & E2E Tests, `-D warnings` Clean, Zero `dyn`)
 - **Core PE32+ & Native Packages**: 64-bit `x86_64` PE32+ CLI, Go, Rust, MinGW, MSVC C/C++, Win32 GUI, DirectX/Vulkan 1.3, WASAPI/PipeWire, OpenSSL 3/Authenticode, and pure-Rust `.msi`/`.msix`/`.msixbundle`/`.cab`/`.zip`/NSIS/7z-SFX packages.
 - **Interactive Win32 GUI, Built-In Controls & WinRT (`combase.dll`)**:
   - Recursive nested child hit-testing, local coordinate translation (`ClientToScreen`/`ScreenToClient`/`MapWindowPoints`), click-to-focus (`WM_KILLFOCUS`/`WM_SETFOCUS`), `BUTTON` → `WM_COMMAND` (`BN_CLICKED`), mouse capture (`SetCapture`/`ReleaseCapture`), Wayland scroll wheel (`WM_MOUSEWHEEL`/`WM_MOUSEHWHEEL`) + XKB modifier tracking (`GetKeyState`/`GetAsyncKeyState`), real menu storage (`GetMenuItemInfoW`/`GetSubMenu`/`RemoveMenu`), and `SetWindowSubclass`/`DefSubclassProc` chains.

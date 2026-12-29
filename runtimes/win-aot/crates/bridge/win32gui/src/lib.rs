@@ -734,15 +734,23 @@ fn gui() -> &'static Mutex<GuiState> {
 
 /// Presents an RGBA framebuffer directly to a window's Wayland surface (zero per-frame heap alloc).
 pub fn present_window_rgba(hwnd: usize, width: u32, height: u32, rgba: &[u8]) -> bool {
+    static CAPTURE_ENABLED: OnceLock<bool> = OnceLock::new();
+    let capture = *CAPTURE_ENABLED.get_or_init(|| {
+        std::env::var_os("OSMUND_WIN_CAPTURE_PNG").is_some()
+            || std::env::var_os("OBUNTU_WIN_CAPTURE_PNG").is_some()
+    });
     let mut g = gui().lock().unwrap();
     let Some(win) = g.windows.get_mut(&hwnd) else { return false };
     win.width = width;
     win.height = height;
-    if win.rgba.len() == rgba.len() {
-        win.rgba.copy_from_slice(rgba);
-    } else {
-        win.rgba.clear();
-        win.rgba.extend_from_slice(rgba);
+    // Skip redundant 1.2+ MB CPU shadow copy when presenting live to Wayland without PNG capture!
+    if capture || win.wayland.is_none() {
+        if win.rgba.len() == rgba.len() {
+            win.rgba.copy_from_slice(rgba);
+        } else {
+            win.rgba.clear();
+            win.rgba.extend_from_slice(rgba);
+        }
     }
     if let Some(wl) = win.wayland.as_mut() {
         let _ = wl.present_rgba(width, height, rgba);
@@ -903,9 +911,9 @@ fn create_window_internal(
     // Lazy native Wayland xdg_toplevel: open immediately ONLY for visible real top-level app windows!
     // Hidden/tool/tooltip/helper windows defer opening a Wayland socket & RGBA buffer until ShowWindow!
     let wayland = if real_toplevel && is_initially_visible {
-        let app_id = format!("obuntu-win-{}", cls.to_ascii_lowercase().replace(' ', "-"));
+        let app_id = format!("osmund-win-{}", cls.to_ascii_lowercase().replace(' ', "-"));
         NativeWaylandWindow::open(
-            if title.is_empty() { "Obuntu Windows App" } else { title },
+            if title.is_empty() { "OSmund Windows App" } else { title },
             &app_id,
             w,
             h,
@@ -1010,9 +1018,9 @@ pub extern "win64" fn ShowWindow(hwnd: usize, cmd: i32) -> i32 {
     // Open native Hyprland Wayland xdg_toplevel lazily on first ShowWindow(SW_SHOW)!
     if need_wayland {
         drop(g);
-        let app_id = format!("obuntu-win-{}", cls.to_ascii_lowercase().replace(' ', "-"));
+        let app_id = format!("osmund-win-{}", cls.to_ascii_lowercase().replace(' ', "-"));
         let wl = NativeWaylandWindow::open(
-            if title.is_empty() { "Obuntu Windows App" } else { &title },
+            if title.is_empty() { "OSmund Windows App" } else { &title },
             &app_id,
             w,
             h,
@@ -1041,7 +1049,7 @@ pub extern "win64" fn ShowWindow(hwnd: usize, cmd: i32) -> i32 {
     drop(g);
     if cmd != 0 && is_toplevel {
         signal_gui_wakeup();
-        if let Ok(path) = std::env::var("OBUNTU_WIN_CAPTURE_PNG") {
+        if let Ok(path) = std::env::var("OSMUND_WIN_CAPTURE_PNG").or_else(|_| std::env::var("OBUNTU_WIN_CAPTURE_PNG")) {
             if let Some((_, _, png)) = capture_window_png(hwnd) {
                 let _ = std::fs::write(&path, png);
             }
@@ -1077,7 +1085,7 @@ pub extern "win64" fn DestroyWindow(hwnd: usize) -> i32 {
         }
     }
     // Optional screenshot export via env var for automated visual verification
-    if let Ok(path) = std::env::var("OBUNTU_WIN_CAPTURE_PNG") {
+    if let Ok(path) = std::env::var("OSMUND_WIN_CAPTURE_PNG").or_else(|_| std::env::var("OBUNTU_WIN_CAPTURE_PNG")) {
         if let Some((_, _, png)) = capture_window_png(hwnd) {
             let _ = std::fs::write(&path, png);
         }
@@ -2249,7 +2257,7 @@ pub extern "win64" fn EndPaint(hwnd: usize, ps: *const PaintStruct) -> i32 {
     }
     // Optional PNG capture on paint for live visual verification (top-level window only)
     if is_toplevel {
-        if let Ok(path) = std::env::var("OBUNTU_WIN_CAPTURE_PNG") {
+        if let Ok(path) = std::env::var("OSMUND_WIN_CAPTURE_PNG").or_else(|_| std::env::var("OBUNTU_WIN_CAPTURE_PNG")) {
             if let Some((_, _, png)) = capture_window_png(hwnd) {
                 let _ = std::fs::write(&path, png);
             }

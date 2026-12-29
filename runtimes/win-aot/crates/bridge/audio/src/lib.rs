@@ -380,7 +380,7 @@ pub extern "win64" fn waveOutGetDevCapsW(_dev: usize, caps: *mut WaveOutCapsW, _
     if !caps.is_null() {
         unsafe {
             std::ptr::write_bytes(caps as *mut u8, 0, std::mem::size_of::<WaveOutCapsW>());
-            write_utf16z((*caps).sz_pname.as_mut_ptr(), 32, "Obuntu PipeWire Native");
+            write_utf16z((*caps).sz_pname.as_mut_ptr(), 32, "OSmund PipeWire Native");
             (*caps).w_channels = 2;
             (*caps).dw_formats = 0x0FFF;
         }

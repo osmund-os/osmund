@@ -353,10 +353,10 @@ fn materialize_chunk(sec: &LazyPeSection, chunk_idx: usize) -> bool {
     }
 }
 
-/// Async-signal-safe fault handler for lazy 64 KiB PE chunks. Returns `true` if the fault
+/// Async-signal-safe fault handler for lazy 16 KiB PE chunks. Returns `true` if the fault
 /// was resolved and execution should immediately resume at the faulting instruction.
 #[inline]
-fn try_fault_in_lazy_pe_page(fault_addr: usize, rip: u64) -> bool {
+fn try_fault_in_lazy_pe_page(fault_addr: usize, rip: u64, is_write: bool) -> bool {
     let n = LAZY_SECTIONS.count.load(Ordering::Acquire);
     if n == 0 {
         return false;
@@ -368,13 +368,30 @@ fn try_fault_in_lazy_pe_page(fault_addr: usize, rip: u64) -> bool {
             if materialize_chunk(sec, chunk_idx) {
                 return true;
             }
-            // Chunk was already state==2: distinguish a benign 2-thread PROT_NONE race (retry once)
-            // from a genuine access violation (e.g. writing to read-only .rdata).
-            static LAST_RACE_ADDR: AtomicUsize = AtomicUsize::new(0);
-            static LAST_RACE_RIP: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-            let prev_a = LAST_RACE_ADDR.swap(fault_addr, Ordering::Relaxed);
-            let prev_r = LAST_RACE_RIP.swap(rip, Ordering::Relaxed);
-            return prev_a != fault_addr || prev_r != rip;
+            // Chunk is already state==2 (materialized with final_prot):
+            // A write to a non-writable section (.rdata / .text) is always a real AV!
+            if is_write && sec.final_prot != 3 {
+                return false;
+            }
+            // Distinguish a benign N-thread concurrent PROT_NONE race (per-thread single retry)
+            // from any persistent fault using a lock-free, async-signal-safe 64-slot table keyed by TID.
+            extern "C" {
+                fn syscall(num: std::ffi::c_long, ...) -> std::ffi::c_long;
+            }
+            const SYS_GETTID: std::ffi::c_long = 186;
+            const SLOTS: usize = 64;
+            static LAST_TID: [std::sync::atomic::AtomicU64; SLOTS] =
+                [const { std::sync::atomic::AtomicU64::new(0) }; SLOTS];
+            static LAST_ADDR: [AtomicUsize; SLOTS] = [const { AtomicUsize::new(0) }; SLOTS];
+            static LAST_RIP: [std::sync::atomic::AtomicU64; SLOTS] =
+                [const { std::sync::atomic::AtomicU64::new(0) }; SLOTS];
+
+            let tid = unsafe { syscall(SYS_GETTID) } as u64;
+            let slot = (tid as usize) & (SLOTS - 1);
+            let prev_t = LAST_TID[slot].swap(tid, Ordering::Relaxed);
+            let prev_a = LAST_ADDR[slot].swap(fault_addr, Ordering::Relaxed);
+            let prev_r = LAST_RIP[slot].swap(rip, Ordering::Relaxed);
+            return prev_t != tid || prev_a != fault_addr || prev_r != rip;
         }
     }
     false
@@ -1152,6 +1169,7 @@ const REG_RCX: usize = 14;
 const REG_RSP: usize = 15;
 const REG_RIP: usize = 16;
 const REG_EFL: usize = 17;
+const REG_ERR: usize = 19;
 
 extern "C" fn linux_fault_handler(sig: c_int, info: *const LinuxSigInfo, uctx_raw: *mut c_void) {
     if uctx_raw.is_null() {
@@ -1169,8 +1187,9 @@ extern "C" fn linux_fault_handler(sig: c_int, info: *const LinuxSigInfo, uctx_ra
     } else {
         unsafe { (*info).si_addr as u64 }
     };
-    // Lock-free, async-signal-safe fast path: demand-page 64 KiB PE sections before VEH/SEH!
-    if sig == SIGSEGV && try_fault_in_lazy_pe_page(fault_addr as usize, uctx.gregs[REG_RIP]) {
+    // Lock-free, async-signal-safe fast path: demand-page 16 KiB PE sections before VEH/SEH!
+    let is_write = (uctx.gregs[REG_ERR] & 2) != 0;
+    if sig == SIGSEGV && try_fault_in_lazy_pe_page(fault_addr as usize, uctx.gregs[REG_RIP], is_write) {
         return;
     }
     let mut rec = ExceptionRecord {
@@ -1252,10 +1271,10 @@ extern "C" fn linux_fault_handler(sig: c_int, info: *const LinuxSigInfo, uctx_ra
         String::new()
     };
     eprintln!(
-        "[obuntu-win-aot] unhandled Windows exception 0x{code:08x} at RIP=0x{:016x} addr=0x{fault_addr:016x} {sym_hint}",
+        "[osmund-win-aot] unhandled Windows exception 0x{code:08x} at RIP=0x{:016x} addr=0x{fault_addr:016x} {sym_hint}",
         uctx.gregs[REG_RIP]
     );
-    if std::env::var_os("OBUNTU_WIN_TRACE").is_some() {
+    if std::env::var_os("OSMUND_WIN_TRACE").is_some() || std::env::var_os("OBUNTU_WIN_TRACE").is_some() {
         eprintln!(
             "  RAX=0x{:016x} RCX=0x{:016x} RDX=0x{:016x} RBX=0x{:016x} RSP=0x{:016x} RBP=0x{:016x}",
             uctx.gregs[REG_RAX], uctx.gregs[REG_RCX], uctx.gregs[REG_RDX],

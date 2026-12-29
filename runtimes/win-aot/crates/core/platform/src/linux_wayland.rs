@@ -255,13 +255,24 @@ impl ShmBuffer {
     #[inline]
     pub fn write_rgba(&mut self, rgba: &[u8]) {
         let pixels = (rgba.len() / 4).min(self.byte_len / 4);
-        let src = rgba.as_ptr() as *const u32;
-        let dst = self.ptr as *mut u32;
-        for i in 0..pixels {
+        let pairs = pixels / 2;
+        let src64 = rgba.as_ptr() as *const u64;
+        let dst64 = self.ptr as *mut u64;
+        for i in 0..pairs {
             unsafe {
-                let px = src.add(i).read_unaligned();
+                let p = src64.add(i).read_unaligned();
+                let swapped = (p & 0xFF00_FF00_FF00_FF00)
+                    | ((p & 0x00FF_0000_00FF_0000) >> 16)
+                    | ((p & 0x0000_00FF_0000_00FF) << 16);
+                dst64.add(i).write_unaligned(swapped);
+            }
+        }
+        if (pixels & 1) != 0 {
+            let i = pixels - 1;
+            unsafe {
+                let px = (rgba.as_ptr() as *const u32).add(i).read_unaligned();
                 let bgra = (px & 0xFF00_FF00) | ((px & 0x00FF_0000) >> 16) | ((px & 0x0000_00FF) << 16);
-                dst.add(i).write_unaligned(bgra);
+                (self.ptr as *mut u32).add(i).write_unaligned(bgra);
             }
         }
     }
@@ -503,20 +514,25 @@ impl NativeWaylandWindow {
         if let Some(shm) = self.shm.as_mut() {
             shm.write_rgba(rgba);
         }
-        // Coalesce attach + damage_buffer + commit into a SINGLE socket write syscall per frame!
-        let mut batch = Vec::with_capacity(64);
-        let mut att = WireEnc::new(self.surface_id, WL_SURFACE_ATTACH);
-        att.u32(self.buffer_id).i32(0).i32(0);
-        batch.extend_from_slice(&att.finish());
-
-        let mut dmgb = WireEnc::new(self.surface_id, WL_SURFACE_DAMAGE_BUFFER);
-        dmgb.i32(0).i32(0).i32(w as i32).i32(h as i32);
-        batch.extend_from_slice(&dmgb.finish());
-
-        let commit = WireEnc::new(self.surface_id, WL_SURFACE_COMMIT).finish();
-        batch.extend_from_slice(&commit);
+        // Coalesce attach (20B) + damage_buffer (24B) + commit (8B) into ONE 52-byte stack buffer
+        // with ZERO heap allocations and a SINGLE socket write syscall per frame!
+        let mut pkt = [0u8; 52];
+        // wl_surface::attach (id, (20 << 16) | op=1, buffer_id, x=0, y=0)
+        pkt[0..4].copy_from_slice(&self.surface_id.to_ne_bytes());
+        pkt[4..8].copy_from_slice(&((20u32 << 16) | (WL_SURFACE_ATTACH as u32)).to_ne_bytes());
+        pkt[8..12].copy_from_slice(&self.buffer_id.to_ne_bytes());
+        // pkt[12..20] already 0 (x=0, y=0)
+        // wl_surface::damage_buffer (id, (24 << 16) | op=9, x=0, y=0, w, h)
+        pkt[20..24].copy_from_slice(&self.surface_id.to_ne_bytes());
+        pkt[24..28].copy_from_slice(&((24u32 << 16) | (WL_SURFACE_DAMAGE_BUFFER as u32)).to_ne_bytes());
+        // pkt[28..36] already 0 (x=0, y=0)
+        pkt[36..40].copy_from_slice(&(w as i32).to_ne_bytes());
+        pkt[40..44].copy_from_slice(&(h as i32).to_ne_bytes());
+        // wl_surface::commit (id, (8 << 16) | op=6)
+        pkt[44..48].copy_from_slice(&self.surface_id.to_ne_bytes());
+        pkt[48..52].copy_from_slice(&((8u32 << 16) | (WL_SURFACE_COMMIT as u32)).to_ne_bytes());
         let _ = WL_SURFACE_DAMAGE;
-        self.send(&batch)?;
+        self.send(&pkt)?;
         Ok(())
     }
 

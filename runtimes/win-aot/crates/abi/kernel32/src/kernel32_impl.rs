@@ -352,8 +352,8 @@ pub extern "win64" fn GetProcAddress(hmod: usize, proc_name: *const u8) -> usize
     if let Some(addr) = rt.symbols.resolve(&dll, &sym) {
         addr
     } else {
-        if std::env::var_os("OBUNTU_WIN_TRACE_GPA").is_some() {
-            eprintln!("[obuntu-win-aot] GetProcAddress MISS: {dll}!{sym}");
+        if std::env::var_os("OSMUND_WIN_TRACE_GPA").is_some() || std::env::var_os("OBUNTU_WIN_TRACE_GPA").is_some() {
+            eprintln!("[osmund-win-aot] GetProcAddress MISS: {dll}!{sym}");
         }
         peb_teb::set_last_error(ERROR_PROC_NOT_FOUND);
         0
@@ -1591,10 +1591,66 @@ pub extern "win64" fn RemoveVectoredExceptionHandler(h: usize) -> u32 {
 pub extern "win64" fn SetUnhandledExceptionFilter(h: Option<VectoredHandlerFn>) -> Option<VectoredHandlerFn> {
     seh::set_unhandled_exception_filter(h)
 }
-pub extern "win64" fn RaiseException(code: u32, flags: u32, nparams: u32, params: *const u64) {
+std::arch::global_asm!(
+    ".globl osmund_raise_exception_trampoline",
+    "osmund_raise_exception_trampoline:",
+    "mov r10, [rsp]",
+    "lea r11, [rsp + 8]",
+    "sub rsp, 0x508",
+    "mov [rsp + 0x78], rax",
+    "mov [rsp + 0x80], rcx",
+    "mov [rsp + 0x88], rdx",
+    "mov [rsp + 0x90], rbx",
+    "mov [rsp + 0x98], r11",
+    "mov [rsp + 0xA0], rbp",
+    "mov [rsp + 0xA8], rsi",
+    "mov [rsp + 0xB0], rdi",
+    "mov [rsp + 0xB8], r8",
+    "mov [rsp + 0xC0], r9",
+    "mov [rsp + 0xD8], r12",
+    "mov [rsp + 0xE0], r13",
+    "mov [rsp + 0xE8], r14",
+    "mov [rsp + 0xF0], r15",
+    "sub r10, 1",
+    "mov [rsp + 0xF8], r10",
+    "mov rdi, rcx",
+    "mov rsi, rdx",
+    "mov rdx, r8",
+    "mov rcx, r9",
+    "mov r8, rsp",
+    "call osmund_raise_exception_inner",
+    "mov rbx, [rsp + 0x90]",
+    "mov rbp, [rsp + 0xA0]",
+    "mov rsi, [rsp + 0xA8]",
+    "mov rdi, [rsp + 0xB0]",
+    "mov r12, [rsp + 0xD8]",
+    "mov r13, [rsp + 0xE0]",
+    "mov r14, [rsp + 0xE8]",
+    "mov r15, [rsp + 0xF0]",
+    "add rsp, 0x508",
+    "ret",
+);
+
+extern "win64" {
+    #[link_name = "osmund_raise_exception_trampoline"]
+    pub fn RaiseException(code: u32, flags: u32, nparams: u32, params: *const u64);
+}
+
+#[no_mangle]
+extern "C" fn osmund_raise_exception_inner(
+    code: u32,
+    flags: u32,
+    nparams: u32,
+    params: *const u64,
+    ctx_ptr: *mut Win64Context,
+) {
+    let ctx = unsafe { &mut *ctx_ptr };
+    ctx.context_flags = 0x0010_000F;
+    let orig_rip = ctx.rip;
     let mut rec = ExceptionRecord {
         exception_code: code,
         exception_flags: flags,
+        exception_address: orig_rip,
         number_parameters: nparams.min(15),
         ..Default::default()
     };
@@ -1603,13 +1659,12 @@ pub extern "win64" fn RaiseException(code: u32, flags: u32, nparams: u32, params
             rec.exception_information[i] = unsafe { *params.add(i) };
         }
     }
-    if std::env::var_os("OBUNTU_WIN_TRACE").is_some() {
+    if std::env::var_os("OSMUND_WIN_TRACE").is_some() || std::env::var_os("OBUNTU_WIN_TRACE").is_some() {
         eprintln!(
-            "[obuntu-win-aot] RaiseException code=0x{code:08x} flags=0x{flags:x} nparams={nparams} p0=0x{:x} p1=0x{:x} p2=0x{:x}",
+            "[osmund-win-aot] RaiseException code=0x{code:08x} flags=0x{flags:x} nparams={nparams} rip=0x{orig_rip:x} p0=0x{:x} p1=0x{:x} p2=0x{:x}",
             rec.exception_information[0], rec.exception_information[1], rec.exception_information[2]
         );
         if code == 0xE06D_7363 && rec.exception_information[1] > 0x10000 {
-            // MSVC std::exception layout: [0]=vtable, [8]=const char* _What
             let obj = rec.exception_information[1] as *const usize;
             let what_ptr = unsafe { *obj.add(1) };
             if what_ptr > 0x10000 && what_ptr < 0x7fff_ffff_ffff {
@@ -1620,8 +1675,9 @@ pub extern "win64" fn RaiseException(code: u32, flags: u32, nparams: u32, params
             }
         }
     }
-    let mut ctx = Win64Context::default();
-    let _ = seh::dispatch_exception(&mut rec, &mut ctx);
+    if seh::dispatch_exception(&mut rec, ctx) && ctx.rip != orig_rip {
+        unsafe { seh::restore_context(ctx) };
+    }
 }
 
 pub extern "win64" fn FormatMessageW(
