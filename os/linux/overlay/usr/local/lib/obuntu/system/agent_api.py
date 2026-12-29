@@ -1213,6 +1213,27 @@ register(Capability(
 ))
 
 
+def _display_safe_areas(ctx: Ctx) -> dict[str, Any]:
+    for p in (ctx.config / "osmund/display-safe-areas.json", ctx.config / "obuntu/display-safe-areas.json"):
+        raw = Ctx.read_text(p)
+        if raw:
+            try:
+                data = json.loads(raw)
+                if isinstance(data, dict) and isinstance(data.get("monitors"), dict):
+                    return data["monitors"]
+            except Exception:
+                pass
+    return {}
+
+
+register(Capability(
+    "display.safe_area",
+    "Per-monitor safe-area insets masking damaged/dead screen edges (top/bottom/left/right px).",
+    {"type": "object"},
+    _display_safe_areas,
+))
+
+
 # ---------------------------------------------------------------------------
 # Reading
 # ---------------------------------------------------------------------------

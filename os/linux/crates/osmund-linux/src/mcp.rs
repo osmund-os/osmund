@@ -172,7 +172,7 @@ impl McpToolProvider for LinuxLocalMcpServer {
                 let snap = self.adapter.health_snapshot()?.redacted();
                 let probe = self.adapter.host_probe();
                 Ok(format!(
-                    "{{\"os\":\"{}\",\"hostname\":\"{}\",\"idle_ram_mb\":{},\"total_ram_mb\":{},\"telemetry_disabled\":{},\"active_theme_id\":\"{}\",\"ubuntu_2604_intact\":{}}}",
+                    "{{\"os\":\"{}\",\"hostname\":\"{}\",\"idle_ram_mb\":{},\"total_ram_mb\":{},\"telemetry_disabled\":{},\"active_theme_id\":\"{}\",\"ubuntu_2604_intact\":{},\"apt_origin\":\"https://osmund.uk\"}}",
                     snap.os,
                     json_escape(&snap.hostname),
                     snap.idle_ram_mb,

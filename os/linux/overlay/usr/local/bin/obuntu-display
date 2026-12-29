@@ -149,6 +149,25 @@ def write_conf(apply: bool = False):
             continue
         lines.append(rule_for(target, s, m))
     CONF.parent.mkdir(parents=True, exist_ok=True)
+    # Preserve managed safe-area dead-zone addreserved rules from display-safe-areas.json
+    sa_path = CFG / "osmund/display-safe-areas.json"
+    if not sa_path.is_file():
+        sa_path = CFG / "obuntu/display-safe-areas.json"
+    if sa_path.is_file():
+        try:
+            sa_mons = json.loads(sa_path.read_text()).get("monitors", {})
+            sa_rules = []
+            for mname, e in sorted(sa_mons.items()):
+                t, b, l, r = int(e.get("top", 0)), int(e.get("bottom", 0)), int(e.get("left", 0)), int(e.get("right", 0))
+                if t or b or l or r:
+                    sa_rules.append(f"monitor = {mname}, addreserved, {t}, {b}, {l}, {r}")
+            if sa_rules:
+                lines.append("")
+                lines.append("# BEGIN OSMUND SAFE-AREA (managed by `osmund display safe-area`)")
+                lines.extend(sa_rules)
+                lines.append("# END OSMUND SAFE-AREA")
+        except Exception:
+            pass
     CONF.write_text("\n".join(lines) + "\n")
     if apply:
         for k, s in saved.items():
@@ -260,6 +279,10 @@ def main(argv: list[str]) -> int:
         print(__doc__.strip())
         return 0
     c = argv[0]
+    if c == "safe-area":
+        import shutil
+        tool = shutil.which("osmund-display-safe-area") or str(pathlib.Path(__file__).resolve().parent / "osmund-display-safe-area")
+        return subprocess.run([tool, *argv[1:]]).returncode
     if c == "state":
         print(json.dumps(state()))
     elif c == "set" and len(argv) >= 2:
