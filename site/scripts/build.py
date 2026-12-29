@@ -311,6 +311,7 @@ def render_page(meta: dict, body_html: str) -> str:
           <ul>
             <li><a href="/ai/">Local AI &amp; 2.5s MCP Safety</a></li>
             <li><a href="/security/">Cyber Essentials Plus v3.3.1</a></li>
+            <li><a href="https://github.com/osmund-os/osmund/blob/main/TRUST.md" rel="noopener noreferrer">Trust &amp; Zero-Backdoor Charter</a></li>
             <li><a href="/security/#doctor">OSmund Doctor Self-Healing</a></li>
             <li><a href="/#runtimes">Zero-Wine App Runtimes</a></li>
           </ul>
