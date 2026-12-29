@@ -11,7 +11,7 @@ IMAGE="${IMAGE:-public.ecr.aws/docker/library/ubuntu:26.04}"   # AWS public mirr
 CONTAINER="${CONTAINER:-$(command -v docker >/dev/null 2>&1 && echo docker || echo podman)}"
 
 # Packages that come from obuntu.dev or third-party repos aren't in the Ubuntu archive.
-NOT_IN_UBUNTU='^(quickshell|waypilot-core|obuntu-.*|hyprland-plugin-hyprbars|ghostty|tuigreet)$'
+NOT_IN_UBUNTU='^(osmund-.*|quickshell|waypilot-core|obuntu-.*|hyprland-plugin-hyprbars|ghostty|tuigreet)$'
 mapfile -t PKGS < <("${ROOT}/scripts/install-obuntu-overlay.sh" --print-packages amd64 all "$TIER" | grep -vE "$NOT_IN_UBUNTU")
 
 net=()

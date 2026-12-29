@@ -80,12 +80,12 @@ EOF
       /repo/dists/resolute/main/binary-arm64
 
     shopt -s nullglob
-    qs_debs=(/debs/quickshell_*.deb)
+    qs_debs=(/debs/osmund-shell_*.deb /debs/quickshell_*.deb)
     wp_debs=(/debs/waypilot-core_*.deb)
     os_debs=(/debs/osmund-*.deb)
     ob_debs=(/debs/obuntu-*.deb)
     if [[ ${#qs_debs[@]} -eq 0 ]]; then
-      echo "ERROR: no quickshell_*.deb packages found in /debs" >&2
+      echo "ERROR: no osmund-shell_*.deb or quickshell_*.deb packages found in /debs" >&2
       exit 1
     fi
     if [[ ${#wp_debs[@]} -eq 0 ]]; then

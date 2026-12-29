@@ -79,6 +79,12 @@ class WlsunsetInPackageLists(unittest.TestCase):
         self.assertIsNotNone(m, "osmund-core depends string not found")
         self.assertRegex(m.group(1), r"(?<![\w-])cpio(?![\w-])")
 
+    def test_osmund_shell_is_default_in_package_lists(self):
+        for rel in LISTS:
+            with self.subTest(file=rel):
+                text = (ROOT / rel).read_text()
+                self.assertRegex(text, r"(?<![\w-])osmund-shell(?![\w-])", f"{rel} does not list osmund-shell")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -85,6 +85,7 @@ profile obuntu-polkit-agent /usr/local/bin/obuntu-polkit-agent {
   /usr/local/bin/obuntu-form PUx,
   /usr/bin/zenity PUx,
   /usr/bin/qs PUx,
+  /usr/bin/osmund-shell PUx,
   /usr/bin/quickshell PUx,
   /usr/bin/nmcli PUx,
   /usr/bin/loginctl ix,

@@ -81,7 +81,7 @@ def _quickshell_pids() -> set[int]:
             if not p.name.isdigit():
                 continue
             try:
-                if (p / "comm").read_text().strip() == "quickshell":
+                if (p / "comm").read_text().strip() in ("osmund-shell", "quickshell"):
                     pids.add(int(p.name))
             except Exception:
                 pass
@@ -611,11 +611,12 @@ def _atspi_node_safe(node: Any) -> bool:
         pid = int(app.get_process_id() or 0)
         if pid > 0:
             try:
-                if pathlib.Path(f"/proc/{pid}/comm").read_text().strip() == "quickshell":
+                if pathlib.Path(f"/proc/{pid}/comm").read_text().strip() in ("osmund-shell", "quickshell"):
                     return False
             except Exception:
                 pass
-        if "quickshell" in (app.get_name() or "").lower():
+        app_l = (app.get_name() or "").lower()
+        if "quickshell" in app_l or "osmund-shell" in app_l:
             return False
         return True
     except Exception:

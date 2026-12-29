@@ -205,7 +205,7 @@ native_picker_ready() {
   command -v qs >/dev/null 2>&1 || return 1
   command -v python3 >/dev/null 2>&1 || return 1
   if [[ "${OBUNTU_CAPTURE_BACKEND:-auto}" != "native" ]]; then
-    pgrep -x quickshell >/dev/null 2>&1 || return 1
+    pgrep -x osmund-shell >/dev/null 2>&1 || pgrep -x quickshell >/dev/null 2>&1 || return 1
   fi
   local r
   r="$(timeout 1 qs -p "$SHELL_QML" ipc call capturePicker isReady 2>/dev/null | tr -d '"\r\n ' || true)"
@@ -406,8 +406,8 @@ PY
       break
     fi
     if (( tick > 0 && tick % 35 == 0 )) && [[ "${OBUNTU_CAPTURE_BACKEND:-auto}" != "native" ]]; then
-      if ! pgrep -x quickshell >/dev/null 2>&1; then
-        log "quickshell exited while native capture picker was open" warning
+      if ! pgrep -x osmund-shell >/dev/null 2>&1 && ! pgrep -x quickshell >/dev/null 2>&1; then
+        log "shell exited while native capture picker was open" warning
         native_cleanup
         return 1
       fi
