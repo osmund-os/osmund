@@ -19,8 +19,11 @@ class SystemGi(unittest.TestCase):
         (d / "gi" / "__init__.py").write_text("MARK = 'ubuntu'\n")
         (d / "numpy_from_ubuntu.py").write_text("")
         self.dist = str(d)
-        # an environment that has no gi of its own
-        self.path = mock.patch.object(sys, "path", [p for p in sys.path if not p.endswith("dist-packages")])
+        # an environment that has no gi of its own (strip both dist-packages and any site-packages containing gi)
+        self.path = mock.patch.object(
+            sys, "path",
+            [p for p in sys.path if not p.endswith("dist-packages") and not (pathlib.Path(p) / "gi").exists()],
+        )
         self.mods = mock.patch.dict(sys.modules)
         self.path.start()
         self.mods.start()
