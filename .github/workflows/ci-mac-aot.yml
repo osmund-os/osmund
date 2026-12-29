@@ -183,24 +183,23 @@ jobs:
           if ($LASTEXITCODE -ne 0) {
             throw "7z extraction failed with exit code $LASTEXITCODE"
           }
-          $lvpDll = Get-ChildItem -Path "C:\Mesa" -Filter "vulkan_lvp.dll" -Recurse | Select-Object -First 1
+          $lvpDll = Get-ChildItem -Path "C:\Mesa" -Filter "vulkan_lvp.dll" -Recurse | Where-Object { $_.DirectoryName -match "\\x64$" } | Select-Object -First 1
           if (-not $lvpDll) {
-            throw "vulkan_lvp.dll not found under C:\Mesa"
+            throw "x64/vulkan_lvp.dll not found under C:\Mesa"
           }
           $lvpDir = $lvpDll.DirectoryName
-          $icdFile = "$lvpDir\lvp_icd.x86_64.json"
-          if (-not (Test-Path $icdFile)) {
-            $escaped = $lvpDll.FullName.Replace('\', '\\')
-            @"
+          $icdFile = "C:\Temp\lvp_icd.x86_64.json"
+          $escaped = $lvpDll.FullName.Replace('\', '\\')
+          @"
           {
               "file_format_version": "1.0.0",
               "ICD": {
                   "library_path": "$escaped",
-                  "api_version": "1.3.255"
+                  "api_version": "1.4.304"
               }
           }
           "@ | Set-Content -Path $icdFile -Encoding Ascii
-          }
+          Get-Content $icdFile
           echo "Installed Lavapipe: $($lvpDll.FullName) (ICD: $icdFile)"
           echo "MAC_AOT_WIN_VK_ICD=$icdFile" >> $env:GITHUB_ENV
           echo "MAC_AOT_WIN_VK_BIN=$lvpDir" >> $env:GITHUB_ENV
@@ -217,9 +216,10 @@ jobs:
           $env:PATH = "$env:MAC_AOT_WIN_VK_BIN;$env:PATH"
           $env:VK_ICD_FILENAMES = $env:MAC_AOT_WIN_VK_ICD
           $env:VK_DRIVER_FILES = $env:MAC_AOT_WIN_VK_ICD
-          $probeOut = .\target\debug\obuntu-mac-aot.exe probe
-          $probeOut | Write-Host
-          if ($probeOut -match "GPUs:\s*0\b") {
+          $probeOut = (.\target\debug\obuntu-mac-aot.exe probe | Out-String)
+          Write-Host $probeOut
+          if ($probeOut -match "GPU:\s+0\b") {
+            Write-Host "=== Retrying probe with VK_LOADER_DEBUG=error,warn,info ==="
             $env:VK_LOADER_DEBUG = "error,warn,info"
             .\target\debug\obuntu-mac-aot.exe probe
             throw "Vulkan Lavapipe ICD failed to enumerate any GPU"
