@@ -27,24 +27,26 @@ DEFAULT_RICH_EDGE = 768
 RICH_TREE_MIN = 8
 THUMB_SIZE = (320, 180)
 PIXEL_DIFF_THRESH = 14     # ignores minor JPEG/anti-aliasing jitter
+_DIFF_LUT = [255 if p > PIXEL_DIFF_THRESH else 0 for p in range(256)]
 UNCHANGED_MAX_RATIO = 0.003
 LOCALIZED_MAX_RATIO = 0.30
 
 
 def enabled(policy: dict[str, Any] | None = None) -> bool:
-    """Opt-in flag: OBUNTU_PILOT_ADAPTIVE_VISION=1/0, else policy computer.adaptive_vision, default False."""
-    env = (os.environ.get("OBUNTU_PILOT_ADAPTIVE_VISION") or "").strip().lower()
-    if env in ("1", "on", "yes", "true"):
-        return True
-    if env in ("0", "off", "no", "false"):
-        return False
+    """Opt-in flag: OSMUND_PILOT_ADAPTIVE_VISION / OBUNTU_PILOT_ADAPTIVE_VISION=1/0, else policy, default False."""
+    for var in ("OSMUND_PILOT_ADAPTIVE_VISION", "OBUNTU_PILOT_ADAPTIVE_VISION"):
+        env = (os.environ.get(var) or "").strip().lower()
+        if env in ("1", "on", "yes", "true"):
+            return True
+        if env in ("0", "off", "no", "false"):
+            return False
     v = ((policy or {}).get("computer") or {}).get("adaptive_vision")
     return bool(v) if isinstance(v, bool) else False
 
 
 def rich_edge() -> int:
     try:
-        raw = int(os.environ.get("OBUNTU_PILOT_RICH_EDGE", DEFAULT_RICH_EDGE))
+        raw = int(os.environ.get("OSMUND_PILOT_RICH_EDGE", os.environ.get("OBUNTU_PILOT_RICH_EDGE", DEFAULT_RICH_EDGE)))
         return max(384, min(1280, raw))
     except (TypeError, ValueError):
         return DEFAULT_RICH_EDGE
@@ -97,7 +99,7 @@ class FrameTracker:
             return DiffSummary(changed_ratio=1.0, bbox_norm=None, has_prev=False)
 
         diff = ImageChops.difference(prev, cur)
-        mask = diff.point(lambda p: 255 if p > PIXEL_DIFF_THRESH else 0)
+        mask = diff.point(_DIFF_LUT)
         hist = mask.histogram()
         total = max(1, cur.width * cur.height)
         changed = hist[255] if len(hist) > 255 else 0
