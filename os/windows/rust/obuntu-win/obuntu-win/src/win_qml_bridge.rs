@@ -101,6 +101,7 @@ pub fn dispatch_qml_shim(cmd: &str, args: &[String]) -> Option<Result<(), String
         "obuntu-window" => Some(handle_obuntu_window(args)),
         "obuntu-dock" => Some(handle_obuntu_dock(args)),
         "obuntu-theme-set" => Some(handle_obuntu_theme_set(args)),
+        "osmund-layout" | "obuntu-layout" => Some(handle_osmund_layout(args)),
         "obuntu-mem" => Some(handle_obuntu_mem()),
         "pkill" => Some(handle_pkill(args)),
         "obuntu-menu" => Some(handle_obuntu_menu(args)),
@@ -1747,6 +1748,38 @@ fn handle_obuntu_bar(args: &[String]) -> Result<(), String> {
         _ => {}
     }
     println!("{}", serde_json::to_string(&cfg).unwrap_or_else(|_| "{}".into()));
+    Ok(())
+}
+
+fn handle_osmund_layout(args: &[String]) -> Result<(), String> {
+    use obuntu_win_core::osmund_adapter::{resolve_layout_spec, WindowsOsAdapter};
+    use osmund_core::ShellLayoutAdapter;
+
+    let sub = args.first().map(String::as_str).unwrap_or("current");
+    let adapter = WindowsOsAdapter::for_live_system();
+    match sub {
+        "list" => {
+            let layouts = adapter.list_layouts()?;
+            let arr: Vec<serde_json::Value> = layouts
+                .iter()
+                .filter_map(|l| serde_json::from_str(&l.to_layout_json()).ok())
+                .collect();
+            println!("{}", serde_json::to_string(&arr).unwrap_or_else(|_| "[]".into()));
+        }
+        "set" => {
+            let id = args
+                .get(1)
+                .map(String::as_str)
+                .ok_or_else(|| "missing layout id".to_string())?;
+            let spec = win_ops::apply_layout_live(id, false)?;
+            println!("{}", spec.to_layout_json());
+        }
+        _ => {
+            let cur_id = adapter.current_layout_id().unwrap_or_else(|_| "osmund".into());
+            let spec = resolve_layout_spec(&adapter, &cur_id)?;
+            println!("{}", spec.to_layout_json());
+        }
+    }
     Ok(())
 }
 

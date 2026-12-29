@@ -11,7 +11,8 @@
 //! Reloaded live via `Alt+Shift+R`.
 
 use crate::layout::{LayoutConfig, LayoutMode, DEFAULT_GAPS_IN, DEFAULT_GAPS_OUT, DEFAULT_TOP_BAR_HEIGHT};
-use crate::obuntu_config::{hypr_config_dir, obuntu_config_dir, user_home_dir};
+use crate::obuntu_config::{hypr_config_dir, obuntu_config_dir, osmund_config_dir, user_home_dir};
+use crate::osmund_adapter::{compute_workarea_insets, load_active_layout};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -73,6 +74,8 @@ pub struct WmUserConfig {
     pub top_bar_height: i32,
     #[serde(default = "default_bottom_dock")]
     pub bottom_dock_height: i32,
+    #[serde(default)]
+    pub left_dock_width: i32,
     #[serde(default = "default_master_pct")]
     pub master_ratio_pct: i32,
     #[serde(default = "default_layout_name")]
@@ -141,6 +144,7 @@ impl Default for WmUserConfig {
             rounding: default_rounding(),
             top_bar_height: default_top_bar(),
             bottom_dock_height: default_bottom_dock(),
+            left_dock_width: 0,
             master_ratio_pct: default_master_pct(),
             default_layout: default_layout_name(),
             titlebars_enabled: default_titlebars_enabled(),
@@ -545,12 +549,13 @@ impl WmUserConfig {
             }
         }
 
-        // 2. Canonical Obuntu Linux Hyprland `.conf` files always take precedence!
+        // 2. Canonical OSmund / Obuntu Linux Hyprland `.conf` files always take precedence!
         let hypr_dir = hypr_config_dir();
         let mut visited = HashSet::new();
         for p in [
             hypr_dir.join("hyprland.conf"),
             obuntu_config_dir().join("window-layout.conf"),
+            osmund_config_dir().join("window-layout.conf"),
             hypr_dir.join("windowrules.conf"),
             hypr_dir.join("bindings.conf"),
             hypr_dir.join("obuntu-keys.conf"),
@@ -563,31 +568,39 @@ impl WmUserConfig {
             }
         }
 
-        // Sync global window chrome / titlebar setting from `~/.config/obuntu/titlebars.json`
-        let tb_path = obuntu_config_dir().join("titlebars.json");
-        if let Ok(raw) = std::fs::read_to_string(&tb_path) {
-            if let Ok(v) = serde_json::from_str::<serde_json::Value>(&raw) {
-                if let Some(en) = v.get("enabled").and_then(|b| b.as_bool()) {
-                    cfg.titlebars_enabled = en;
+        // Sync global window chrome / titlebar setting from `~/.config/osmund/titlebars.json`
+        // (with transitional fallback to `~/.config/obuntu/titlebars.json`).
+        for tb_path in [
+            osmund_config_dir().join("titlebars.json"),
+            obuntu_config_dir().join("titlebars.json"),
+        ] {
+            if let Ok(raw) = std::fs::read_to_string(&tb_path) {
+                if let Ok(v) = serde_json::from_str::<serde_json::Value>(&raw) {
+                    if let Some(en) = v.get("enabled").and_then(|b| b.as_bool()) {
+                        cfg.titlebars_enabled = en;
+                        break;
+                    }
                 }
             }
         }
 
-        // Keep top_bar / bottom_dock in sync with `~/.config/obuntu/bar.json` & `dock-settings.json`
+        // Sync top bar / bottom taskbar / left rail reservations from active `LayoutSpec`
+        // (`~/.config/osmund/current/layout.json`), `bar.json`, and `dock-settings.json`.
+        let active_layout = load_active_layout(Some(state_current_dir));
         let bar_cfg = crate::obuntu_config::BarConfig::load();
-        cfg.top_bar_height = if bar_cfg.visible && !bar_cfg.autohide {
-            DEFAULT_TOP_BAR_HEIGHT
-        } else {
-            0
-        };
         let dock_cfg = crate::obuntu_config::DockSettings::load();
-        cfg.bottom_dock_height = if !crate::obuntu_config::DockSettings::is_hidden()
-            && dock_cfg.autohide.eq_ignore_ascii_case("off")
-        {
-            dock_cfg.pixel_height() + 6
-        } else {
-            0
-        };
+        let dock_visible = !crate::obuntu_config::DockSettings::is_hidden()
+            && dock_cfg.autohide.eq_ignore_ascii_case("off");
+        let (left_w, top_h, bottom_h) = compute_workarea_insets(
+            &active_layout,
+            bar_cfg.visible,
+            bar_cfg.autohide,
+            dock_visible,
+            dock_cfg.pixel_height(),
+        );
+        cfg.left_dock_width = left_w;
+        cfg.top_bar_height = top_h;
+        cfg.bottom_dock_height = bottom_h;
 
         cfg
     }

@@ -382,6 +382,36 @@ class OsmundWindowsTests(unittest.TestCase):
                         f"Use OnceLock ::shared() instead of ::embedded() at {rs}:{idx}: {line}",
                     )
 
+    def test_shell_layout_adapter_and_windows_11_preset(self) -> None:
+        win11_json = REPO_ROOT / "core/layouts/windows-11.json"
+        self.assertTrue(win11_json.is_file(), "core/layouts/windows-11.json missing")
+        win11 = json.loads(win11_json.read_text(encoding="utf-8"))
+        self.assertEqual(win11["id"], "windows-11")
+        self.assertEqual(win11["bar"], "bottom")
+        self.assertEqual(win11["bar_height_px"], 48)
+        self.assertEqual(win11["taskbar"], "centered")
+        self.assertEqual(win11["dock"], "hidden")
+        self.assertEqual(win11["window_layout"], "freedom")
+
+        adapter_rs = (
+            OS_WIN_ROOT / "rust/obuntu-win/obuntu-win-core/src/osmund_adapter.rs"
+        ).read_text(encoding="utf-8")
+        self.assertIn("impl ShellLayoutAdapter for WindowsOsAdapter", adapter_rs)
+        self.assertIn("compute_workarea_insets", adapter_rs)
+        self.assertIn("wm_layout_mode_for_spec", adapter_rs)
+
+        main_rs = (
+            OS_WIN_ROOT / "rust/obuntu-win/obuntu-win/src/main.rs"
+        ).read_text(encoding="utf-8")
+        self.assertIn('"layout" =>', main_rs)
+        self.assertIn("osmund-win layout list|current|set", main_rs)
+
+        ops_rs = (
+            OS_WIN_ROOT / "rust/obuntu-win/obuntu-win/src/win_ops.rs"
+        ).read_text(encoding="utf-8")
+        self.assertIn("pub fn apply_layout_live", ops_rs)
+        self.assertIn("SPI_SETWORKAREA", ops_rs)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

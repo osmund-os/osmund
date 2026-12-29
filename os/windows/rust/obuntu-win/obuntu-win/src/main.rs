@@ -92,6 +92,7 @@ USAGE:
   osmund-win open <path-or-url>
   osmund-win shell status|replace|overlay|restart|restore [--kill-waste] [--dry-run]
   osmund-win theme list|current|dark|light|set <dark|light|theme-id> [--dry-run]
+  osmund-win layout list|current|set <osmund|windows-11|omarchy|ubuntu|macos|id>|install <file.json>|remove <id> [--dry-run] [--json]
   obuntu-win snapshot create [label]|restore <latest|path> [--dry-run]
   obuntu-win kill-waste [--dry-run]
   obuntu-win trim-ram [--dry-run]
@@ -257,6 +258,155 @@ fn main() {
             #[cfg(not(windows))]
             {
                 println!("[linux] setup (tui={want_tui}) launches Native Rust GUI Setup App or PowerShell TUI on Windows");
+            }
+        }
+        "layout" => {
+            use obuntu_win_core::osmund_adapter::{resolve_layout_spec, WindowsOsAdapter};
+            use osmund_core::{install_validated_addon_layout, ShellLayoutAdapter};
+
+            let sub = args.get(1).map(String::as_str).unwrap_or("current");
+            let adapter = WindowsOsAdapter::for_live_system();
+            match sub {
+                "list" => {
+                    let layouts = adapter.list_layouts().unwrap_or_else(|e| {
+                        eprintln!("layout error: {e}");
+                        std::process::exit(1);
+                    });
+                    if as_json {
+                        let arr: Vec<serde_json::Value> = layouts
+                            .iter()
+                            .filter_map(|l| serde_json::from_str(&l.to_layout_json()).ok())
+                            .collect();
+                        println!("{}", serde_json::to_string_pretty(&arr).unwrap());
+                    } else {
+                        let current = adapter.current_layout_id().unwrap_or_default();
+                        for l in &layouts {
+                            let mark = if l.id == current { "*" } else { " " };
+                            println!(
+                                "{mark} {:<14} {:<12} bar={:<6}({:>2}px) dock={:<11} wm={:<8} {}",
+                                l.id,
+                                l.display_name,
+                                l.bar.as_str(),
+                                l.bar_height_px,
+                                l.dock.as_str(),
+                                l.window_layout.as_str(),
+                                l.description
+                            );
+                        }
+                    }
+                }
+                "current" => {
+                    let cur_id = adapter.current_layout_id().unwrap_or_else(|_| "osmund".into());
+                    let spec = resolve_layout_spec(&adapter, &cur_id).unwrap_or_else(|_| {
+                        osmund_core::builtin_layout("osmund").expect("builtin osmund")
+                    });
+                    if as_json {
+                        println!("{}", spec.to_layout_json());
+                    } else {
+                        println!(
+                            "{} ({} — bar={} {}px, dock={}, wm={})",
+                            spec.id,
+                            spec.display_name,
+                            spec.bar.as_str(),
+                            spec.bar_height_px,
+                            spec.dock.as_str(),
+                            spec.window_layout.as_str()
+                        );
+                    }
+                }
+                "install" => {
+                    let Some(src) = args.get(2) else {
+                        eprintln!("usage: osmund-win layout install <path/to/layout.json>");
+                        std::process::exit(2);
+                    };
+                    let raw = std::fs::read_to_string(src).unwrap_or_else(|e| {
+                        eprintln!("layout install error reading '{src}': {e}");
+                        std::process::exit(1);
+                    });
+                    if dry_run {
+                        let parsed = osmund_core::LayoutSpec::from_layout_json(&raw).unwrap_or_else(|e| {
+                            eprintln!("layout install validation error: {e}");
+                            std::process::exit(1);
+                        });
+                        println!("[dry-run] Validated add-on layout '{}' ({}).", parsed.display_name, parsed.id);
+                    } else {
+                        let spec = install_validated_addon_layout(&adapter, &raw).unwrap_or_else(|e| {
+                            eprintln!("layout install error: {e}");
+                            std::process::exit(1);
+                        });
+                        if as_json {
+                            println!("{}", spec.to_layout_json());
+                        } else {
+                            println!("[layout] Installed add-on layout '{}' ({}).", spec.display_name, spec.id);
+                        }
+                    }
+                }
+                "remove" => {
+                    let Some(id) = args.get(2) else {
+                        eprintln!("usage: osmund-win layout remove <addon-id>");
+                        std::process::exit(2);
+                    };
+                    if dry_run {
+                        println!("[dry-run] Would remove add-on layout '{id}'.");
+                    } else {
+                        if let Err(e) = adapter.remove_addon_layout(id) {
+                            eprintln!("layout remove error: {e}");
+                            std::process::exit(1);
+                        }
+                        println!("[layout] Removed add-on layout '{id}'.");
+                    }
+                }
+                other => {
+                    let target = if other == "set" {
+                        match args.get(2) {
+                            Some(t) => t.as_str(),
+                            None => {
+                                eprintln!("usage: osmund-win layout set <osmund|windows-11|omarchy|ubuntu|macos|id>");
+                                std::process::exit(2);
+                            }
+                        }
+                    } else {
+                        other
+                    };
+                    #[cfg(windows)]
+                    {
+                        match win_ops::apply_layout_live(target, dry_run) {
+                            Ok(spec) => {
+                                if as_json {
+                                    println!("{}", spec.to_layout_json());
+                                }
+                            }
+                            Err(e) => {
+                                eprintln!("layout error: {e}");
+                                std::process::exit(1);
+                            }
+                        }
+                    }
+                    #[cfg(not(windows))]
+                    {
+                        match resolve_layout_spec(&adapter, target) {
+                            Ok(spec) => {
+                                if as_json {
+                                    println!("{}", spec.to_layout_json());
+                                } else {
+                                    println!(
+                                        "[linux-preview] Layout '{}' ({}) valid (bar={} {}px, dock={}, wm={})",
+                                        spec.display_name,
+                                        spec.id,
+                                        spec.bar.as_str(),
+                                        spec.bar_height_px,
+                                        spec.dock.as_str(),
+                                        spec.window_layout.as_str()
+                                    );
+                                }
+                            }
+                            Err(e) => {
+                                eprintln!("layout error: {e}");
+                                std::process::exit(1);
+                            }
+                        }
+                    }
+                }
             }
         }
         "theme" => {

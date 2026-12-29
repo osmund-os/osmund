@@ -837,16 +837,17 @@ fn enumerate_monitor_work_areas(cfg: &WmUserConfig) -> Vec<(isize, Rect)> {
         if GetMonitorInfoW(hmon, &mut mi) != 0 {
             let full = mi.rcMonitor;
             let work = mi.rcWork;
+            let left = work.left.max(full.left + ctx.cfg.left_dock_width.max(0));
             let top = work.top.max(full.top + ctx.cfg.top_bar_height.max(0));
             let bottom = work
                 .bottom
-                .min((full.bottom - ctx.cfg.bottom_dock_height - 6).max(top + 240));
+                .min((full.bottom - ctx.cfg.bottom_dock_height.max(0)).max(top + 240));
             ctx.out.push((
                 hmon as isize,
                 Rect::new(
-                    work.left,
+                    left,
                     top,
-                    (work.right - work.left).max(320),
+                    (work.right - left).max(320),
                     (bottom - top).max(240),
                 ),
             ));
@@ -881,14 +882,15 @@ fn get_work_area_for_hwnd(hwnd: HWND, cfg: &WmUserConfig) -> Rect {
         if unsafe { GetMonitorInfoW(hmon, &mut mi) } != 0 {
             let full = mi.rcMonitor;
             let work = mi.rcWork;
+            let left = work.left.max(full.left + cfg.left_dock_width.max(0));
             let top = work.top.max(full.top + cfg.top_bar_height.max(0));
             let bottom = work
                 .bottom
-                .min((full.bottom - cfg.bottom_dock_height - 6).max(top + 240));
+                .min((full.bottom - cfg.bottom_dock_height.max(0)).max(top + 240));
             return Rect::new(
-                work.left,
+                left,
                 top,
-                (work.right - work.left).max(320),
+                (work.right - left).max(320),
                 (bottom - top).max(240),
             );
         }
@@ -905,14 +907,15 @@ fn get_work_area_for_point(x: i32, y: i32, cfg: &WmUserConfig) -> Rect {
         if unsafe { GetMonitorInfoW(hmon, &mut mi) } != 0 {
             let full = mi.rcMonitor;
             let work = mi.rcWork;
+            let left = work.left.max(full.left + cfg.left_dock_width.max(0));
             let top = work.top.max(full.top + cfg.top_bar_height.max(0));
             let bottom = work
                 .bottom
-                .min((full.bottom - cfg.bottom_dock_height - 6).max(top + 240));
+                .min((full.bottom - cfg.bottom_dock_height.max(0)).max(top + 240));
             return Rect::new(
-                work.left,
+                left,
                 top,
-                (work.right - work.left).max(320),
+                (work.right - left).max(320),
                 (bottom - top).max(240),
             );
         }
@@ -931,14 +934,15 @@ fn get_work_area_for_cfg(cfg: &WmUserConfig) -> Rect {
         SystemParametersInfoW(SPI_GETWORKAREA, 0, &mut rc as *mut RECT as *mut _, 0);
     }
     let screen_h = unsafe { GetSystemMetrics(SM_CYSCREEN) }.max(600);
+    let left = rc.left.max(cfg.left_dock_width.max(0));
     let top = rc.top.max(cfg.top_bar_height.max(0));
     let bottom = rc
         .bottom
-        .min((screen_h - cfg.bottom_dock_height - 6).max(top + 240));
+        .min((screen_h - cfg.bottom_dock_height.max(0)).max(top + 240));
     Rect::new(
-        rc.left,
+        left,
         top,
-        (rc.right - rc.left).max(320),
+        (rc.right - left).max(320),
         (bottom - top).max(240),
     )
 }
@@ -3448,6 +3452,7 @@ fn drain_pending_ipc_cmds() {
                         rt.theme = load_active_theme(Some(&cur_dir));
                         rt.user_cfg = WmUserConfig::load_or_create(&cur_dir);
                         rt.manager.config = rt.user_cfg.to_layout_config();
+                        rt.manager.layout = rt.user_cfg.parsed_layout_mode();
                         rt.refresh_monitors();
                         install_runtime_keymap(&rt.user_cfg);
                         need_apply = true;

@@ -134,11 +134,16 @@ impl BarConfig {
     }
 
     pub fn load() -> Self {
-        let cfg_dir = obuntu_config_dir();
-        if cfg_dir.join("bar.json").is_file() {
-            return Self::load_from(&cfg_dir);
+        for dir in [
+            osmund_config_dir(),
+            obuntu_config_dir(),
+            crate::theme::default_state_root(),
+        ] {
+            if dir.join("bar.json").is_file() {
+                return Self::load_from(&dir);
+            }
         }
-        Self::load_from(&crate::theme::default_state_root())
+        Self::default()
     }
 }
 
@@ -195,11 +200,16 @@ impl DockSettings {
     }
 
     pub fn load() -> Self {
-        let cfg_dir = obuntu_config_dir();
-        if cfg_dir.join("dock-settings.json").is_file() {
-            return Self::load_from(&cfg_dir);
+        for dir in [
+            osmund_config_dir(),
+            obuntu_config_dir(),
+            crate::theme::default_state_root(),
+        ] {
+            if dir.join("dock-settings.json").is_file() {
+                return Self::load_from(&dir);
+            }
         }
-        Self::load_from(&crate::theme::default_state_root())
+        Self::default()
     }
 
     /// Exact scale factor `k` from `Dock.qml` (`small=1.0`, `medium=1.25`, `large=1.55`).
@@ -222,7 +232,8 @@ impl DockSettings {
     }
 
     pub fn is_hidden() -> bool {
-        Self::is_hidden_by_file(&obuntu_config_dir())
+        Self::is_hidden_by_file(&osmund_config_dir())
+            || Self::is_hidden_by_file(&obuntu_config_dir())
             || Self::is_hidden_by_file(&crate::theme::default_state_root())
     }
 }

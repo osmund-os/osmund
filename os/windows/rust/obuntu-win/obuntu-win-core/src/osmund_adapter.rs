@@ -6,11 +6,17 @@ use crate::ai_control::{
     load_control_state, mcp_tools_list, now_unix, save_control_state,
     write_file_atomic_windows_safe, AiPolicy, DEFAULT_TAKEOVER_GRACE_MS,
 };
+use crate::layout::LayoutMode;
 use crate::manifests::{CePlusManifest, PrivacyManifest, ServicesManifest};
-use crate::theme::{load_active_theme, Theme, ThemeCatalog};
+use crate::obuntu_config::{
+    obuntu_current_dir, osmund_current_dir, xdg_config_root, BarConfig, DockSettings,
+};
+use crate::theme::{default_state_root, load_active_theme, Theme, ThemeCatalog};
 use osmund_core::{
-    AuditFinding, AuditReport, CePlusControl, ControlStatus, HealthSnapshot, OsAdapter, OsKind,
-    SecurityAuditor, SystemSnapshot, ThemePalette, ThemeTarget, CE_PLUS_STANDARD,
+    builtin_layout, builtin_layouts, is_safe_path_segment, AuditFinding, AuditReport, BarPosition,
+    CePlusControl, ControlStatus, DockMode, HealthSnapshot, LayoutSpec, OsAdapter, OsKind,
+    SecurityAuditor, ShellLayoutAdapter, SystemSnapshot, ThemePalette, ThemeTarget,
+    TitlebarButtons, WindowLayoutMode, BUILTIN_LAYOUT_IDS, CE_PLUS_STANDARD, DEFAULT_LAYOUT_ID,
     OSMUND_ADMIRALTY,
 };
 use osmund_doctor_core::probes::WindowsEventLogProbe;
@@ -27,11 +33,13 @@ use osmund_mcp::{
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 
-/// Static-dispatch OSmund Windows OS adapter implementing `osmund_core::{OsAdapter, ThemeTarget, SecurityAuditor}`.
+/// Static-dispatch OSmund Windows OS adapter implementing
+/// `osmund_core::{OsAdapter, ThemeTarget, SecurityAuditor, ShellLayoutAdapter}`.
 #[derive(Debug, Clone)]
 pub struct WindowsOsAdapter {
     hostname: String,
     state_dir: PathBuf,
+    xdg_config_root: Option<PathBuf>,
     idle_ram_mb: u64,
 }
 
@@ -40,8 +48,23 @@ impl WindowsOsAdapter {
         Self {
             hostname: hostname.into(),
             state_dir: state_dir.into(),
+            xdg_config_root: None,
             idle_ram_mb: 0,
         }
+    }
+
+    /// Constructs an adapter bound to the live Windows state root (`%LOCALAPPDATA%\OSmund`)
+    /// and XDG config root (`~/.config/{osmund,obuntu}`) for real desktop layout & theme switching.
+    pub fn for_live_system() -> Self {
+        let hostname = std::env::var("COMPUTERNAME")
+            .or_else(|_| std::env::var("HOSTNAME"))
+            .unwrap_or_else(|_| "osmund-windows".into());
+        Self::new(hostname, default_state_root()).with_xdg_config_root(xdg_config_root())
+    }
+
+    pub fn with_xdg_config_root(mut self, root: impl Into<PathBuf>) -> Self {
+        self.xdg_config_root = Some(root.into());
+        self
     }
 
     pub fn with_idle_ram_mb(mut self, mb: u64) -> Self {
@@ -52,6 +75,287 @@ impl WindowsOsAdapter {
     pub fn state_dir(&self) -> &PathBuf {
         &self.state_dir
     }
+
+    /// Target config roots written atomically by `apply_layout` (config-only, zero bloat).
+    fn layout_config_roots(&self) -> Vec<PathBuf> {
+        let mut roots = vec![self.state_dir.clone()];
+        if let Some(xdg) = &self.xdg_config_root {
+            roots.push(xdg.join("osmund"));
+            roots.push(xdg.join("obuntu"));
+        }
+        roots
+    }
+
+    fn addon_layout_dirs(&self) -> Vec<PathBuf> {
+        let mut dirs = vec![self.state_dir.join("layouts")];
+        if let Some(xdg) = &self.xdg_config_root {
+            dirs.push(xdg.join("osmund").join("layouts"));
+        }
+        dirs
+    }
+}
+
+/// Maps declarative `osmund_core::WindowLayoutMode` onto `obuntu-win-wm`'s `LayoutMode`.
+#[inline]
+pub const fn wm_layout_mode_for_spec(spec: &LayoutSpec) -> LayoutMode {
+    match spec.window_layout {
+        WindowLayoutMode::Freedom => LayoutMode::Floating,
+        WindowLayoutMode::Master => LayoutMode::Master,
+        WindowLayoutMode::Tiling | WindowLayoutMode::Dwindle => LayoutMode::Dwindle,
+    }
+}
+
+/// Computes `(left_px, top_px, bottom_px)` Windows desktop workarea reservations for `spec`.
+///
+/// - `windows-11` (`bar = bottom`, `bar_height_px = 48`, `dock = hidden`) -> `(0, 0, 48)`
+/// - `osmund` (`bar = top`, `bar_height_px = 24`, `dock = bottom-pill`) -> `(0, 24, 42)`
+/// - `ubuntu` (`bar = top`, `bar_height_px = 24`, `dock = left-rail`) -> `(52, 24, 0)`
+/// - `omarchy` (`bar = top`, `bar_height_px = 24`, `dock = hidden`) -> `(0, 24, 0)`
+pub fn compute_workarea_insets(
+    spec: &LayoutSpec,
+    bar_visible: bool,
+    bar_autohide: bool,
+    dock_visible: bool,
+    dock_pixel_height: i32,
+) -> (i32, i32, i32) {
+    let mut left = 0i32;
+    let mut top = 0i32;
+    let mut bottom = 0i32;
+    let bar_h = i32::from(spec.bar_height_px).clamp(0, 96);
+
+    if bar_visible && !bar_autohide {
+        match spec.bar {
+            BarPosition::Top => top = bar_h,
+            BarPosition::Bottom => bottom = bar_h,
+            BarPosition::Hidden => {}
+        }
+    }
+
+    if dock_visible {
+        match spec.dock {
+            DockMode::BottomPill if spec.bar != BarPosition::Bottom => {
+                bottom = bottom.max(dock_pixel_height.clamp(24, 96) + 6);
+            }
+            DockMode::LeftRail => {
+                left = 52;
+            }
+            DockMode::BottomPill | DockMode::Hidden => {}
+        }
+    }
+
+    (left, top, bottom)
+}
+
+/// Loads the active `LayoutSpec` from `~/.config/osmund/current/layout.json`, falling back
+/// to `<state_current_dir>/layout.json`, `~/.config/obuntu/current/layout.json`, and the
+/// canonical built-in `"osmund"` preset.
+pub fn load_active_layout(state_current_dir: Option<&Path>) -> LayoutSpec {
+    let mut candidates = Vec::with_capacity(3);
+    candidates.push(osmund_current_dir().join("layout.json"));
+    if let Some(dir) = state_current_dir {
+        candidates.push(dir.join("layout.json"));
+    }
+    candidates.push(obuntu_current_dir().join("layout.json"));
+
+    for path in candidates {
+        if let Ok(raw) = std::fs::read_to_string(&path) {
+            if let Ok(spec) = LayoutSpec::from_layout_json(&raw) {
+                if spec.is_valid() {
+                    return spec;
+                }
+            }
+        }
+    }
+    builtin_layout(DEFAULT_LAYOUT_ID).expect("default osmund layout must exist")
+}
+
+fn write_layout_config_files(root: &Path, spec: &LayoutSpec, layout_json: &[u8]) -> Result<(), String> {
+    // 1. Canonical declarative layout.json (watched live by Theme.qml / TopBar.qml / Dock.qml)
+    write_file_atomic_windows_safe(&root.join("current").join("layout.json"), layout_json)?;
+
+    // 2. bar.json (preserve user clock/date/battery/notifications while adapting visibility)
+    let mut bar = BarConfig::load_from(root);
+    bar.visible = spec.bar != BarPosition::Hidden;
+    bar.autohide = false;
+    let bar_bytes = serde_json::to_vec_pretty(&bar).map_err(|e| format!("bar.json: {e}"))?;
+    write_file_atomic_windows_safe(&root.join("bar.json"), &bar_bytes)?;
+
+    // 3. dock-settings.json & dock-hidden (hide floating pill dock in Windows-11 / Omarchy)
+    let mut dock = DockSettings::load_from(root);
+    match spec.dock {
+        DockMode::Hidden => {
+            dock.autohide = "on".into();
+            write_file_atomic_windows_safe(&root.join("dock-hidden"), b"1\n")?;
+        }
+        DockMode::BottomPill => {
+            dock.autohide = "off".into();
+            dock.size = "small".into();
+            let _ = std::fs::remove_file(root.join("dock-hidden"));
+        }
+        DockMode::LeftRail => {
+            dock.autohide = "off".into();
+            dock.size = "medium".into();
+            let _ = std::fs::remove_file(root.join("dock-hidden"));
+        }
+    }
+    let dock_bytes =
+        serde_json::to_vec_pretty(&dock).map_err(|e| format!("dock-settings.json: {e}"))?;
+    write_file_atomic_windows_safe(&root.join("dock-settings.json"), &dock_bytes)?;
+
+    // 4. window-layout.conf (Hyprland-parity config consumed by obuntu-win-wm)
+    let wm_layout = match wm_layout_mode_for_spec(spec) {
+        LayoutMode::Floating => "floating",
+        LayoutMode::Master => "master",
+        LayoutMode::Dwindle => "dwindle",
+    };
+    let wm_conf = format!(
+        "# Managed by OSmund ShellLayoutAdapter (layout: {})\ngeneral {{\n    layout = {}\n    gaps_in = {}\n    gaps_out = {}\n    border_size = {}\n}}\n",
+        spec.id, wm_layout, spec.gaps_in_px, spec.gaps_out_px, spec.border_px
+    );
+    write_file_atomic_windows_safe(&root.join("window-layout.conf"), wm_conf.as_bytes())?;
+
+    // 5. titlebars.json (right-icons for Windows 11, none for borderless Omarchy, left-dots for macOS)
+    let titlebars = serde_json::json!({
+        "enabled": spec.titlebar_buttons != TitlebarButtons::None,
+        "buttons": spec.titlebar_buttons.as_str(),
+    });
+    let tb_bytes =
+        serde_json::to_vec_pretty(&titlebars).map_err(|e| format!("titlebars.json: {e}"))?;
+    write_file_atomic_windows_safe(&root.join("titlebars.json"), &tb_bytes)?;
+
+    Ok(())
+}
+
+impl ShellLayoutAdapter for WindowsOsAdapter {
+    fn apply_layout(&self, spec: &LayoutSpec) -> Result<(), String> {
+        if !spec.is_valid() {
+            return Err(format!("invalid layout specification '{}'", spec.id));
+        }
+        let layout_json = spec.to_layout_json();
+        for root in self.layout_config_roots() {
+            write_layout_config_files(&root, spec, layout_json.as_bytes())?;
+        }
+        Ok(())
+    }
+
+    fn current_layout_id(&self) -> Result<String, String> {
+        let mut candidates = Vec::with_capacity(3);
+        if let Some(xdg) = &self.xdg_config_root {
+            candidates.push(xdg.join("osmund").join("current").join("layout.json"));
+        }
+        candidates.push(self.state_dir.join("current").join("layout.json"));
+        if let Some(xdg) = &self.xdg_config_root {
+            candidates.push(xdg.join("obuntu").join("current").join("layout.json"));
+        }
+        for path in candidates {
+            if let Ok(raw) = std::fs::read_to_string(&path) {
+                if let Ok(spec) = LayoutSpec::from_layout_json(&raw) {
+                    if spec.is_valid() {
+                        return Ok(spec.id);
+                    }
+                }
+            }
+        }
+        Ok(DEFAULT_LAYOUT_ID.to_string())
+    }
+
+    fn list_layouts(&self) -> Result<Vec<LayoutSpec>, String> {
+        let mut out = builtin_layouts();
+        let mut seen: Vec<String> = out.iter().map(|s| s.id.clone()).collect();
+        let mut addons = Vec::new();
+        for dir in self.addon_layout_dirs() {
+            let Ok(rd) = std::fs::read_dir(&dir) else {
+                continue;
+            };
+            for entry in rd.flatten() {
+                let path = entry.path();
+                if path.extension().and_then(|e| e.to_str()) != Some("json") {
+                    continue;
+                }
+                if let Ok(raw) = std::fs::read_to_string(&path) {
+                    if let Ok(spec) = LayoutSpec::from_layout_json(&raw) {
+                        if spec.is_valid() && !seen.iter().any(|s| s == &spec.id) {
+                            seen.push(spec.id.clone());
+                            addons.push(spec);
+                        }
+                    }
+                }
+            }
+        }
+        addons.sort_by(|a, b| a.id.cmp(&b.id));
+        out.extend(addons);
+        Ok(out)
+    }
+
+    fn install_addon_layout(&self, spec: &LayoutSpec) -> Result<(), String> {
+        if !spec.is_valid() {
+            return Err(format!("invalid add-on layout '{}'", spec.id));
+        }
+        if BUILTIN_LAYOUT_IDS
+            .iter()
+            .any(|b| b.eq_ignore_ascii_case(&spec.id))
+        {
+            return Err(format!(
+                "cannot overwrite built-in layout '{}' with an add-on",
+                spec.id
+            ));
+        }
+        let payload = spec.to_layout_json();
+        for dir in self.addon_layout_dirs() {
+            write_file_atomic_windows_safe(
+                &dir.join(format!("{}.json", spec.id)),
+                payload.as_bytes(),
+            )?;
+        }
+        Ok(())
+    }
+
+    fn remove_addon_layout(&self, id: &str) -> Result<(), String> {
+        let trimmed = id.trim();
+        if !is_safe_path_segment(trimmed) {
+            return Err(format!("invalid layout id '{id}'"));
+        }
+        if BUILTIN_LAYOUT_IDS
+            .iter()
+            .any(|b| b.eq_ignore_ascii_case(trimmed))
+        {
+            return Err(format!("cannot remove built-in layout '{trimmed}'"));
+        }
+        let mut removed = false;
+        for dir in self.addon_layout_dirs() {
+            let path = dir.join(format!("{trimmed}.json"));
+            if path.is_file() {
+                std::fs::remove_file(&path)
+                    .map_err(|e| format!("remove add-on layout '{}': {e}", path.display()))?;
+                removed = true;
+            }
+        }
+        if !removed {
+            return Err(format!("add-on layout '{trimmed}' is not installed"));
+        }
+        if self.current_layout_id().ok().as_deref() == Some(trimmed) {
+            if let Some(default_spec) = builtin_layout(DEFAULT_LAYOUT_ID) {
+                let _ = self.apply_layout(&default_spec);
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Resolves a layout by built-in ID/alias (e.g. `win11` -> `windows-11`) or installed add-on.
+pub fn resolve_layout_spec<A: ShellLayoutAdapter>(
+    adapter: &A,
+    id_or_alias: &str,
+) -> Result<LayoutSpec, String> {
+    if let Some(spec) = builtin_layout(id_or_alias) {
+        return Ok(spec);
+    }
+    let needle = id_or_alias.trim();
+    adapter
+        .list_layouts()?
+        .into_iter()
+        .find(|s| s.id.eq_ignore_ascii_case(needle))
+        .ok_or_else(|| format!("unknown layout '{id_or_alias}' (run 'osmund-win layout list')"))
 }
 
 impl ThemeTarget for WindowsOsAdapter {
@@ -824,5 +1128,95 @@ mod tests {
         }
         let clean = r#"{"window":"Visual Studio Code","status":"active"}"#;
         assert_eq!(redact_secrets(clean), (clean.to_string(), 0));
+    }
+
+    #[test]
+    fn windows_shell_layout_adapter_supports_windows_11_all_builtins_and_addons_zero_bloat() {
+        use osmund_core::{
+            apply_builtin_layout, install_validated_addon_layout, TaskbarMode,
+        };
+
+        let tmp = std::env::temp_dir().join(format!("osmund-win-layout-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        let state_dir = tmp.join("state");
+        let xdg_dir = tmp.join("xdg");
+        let adapter =
+            WindowsOsAdapter::new("win11-host", &state_dir).with_xdg_config_root(&xdg_dir);
+
+        // Default before any layout write is canonical "osmund"
+        assert_eq!(adapter.current_layout_id().unwrap(), "osmund");
+        assert_eq!(adapter.list_layouts().unwrap().len(), 5);
+
+        // Apply Windows 11 1:1 layout via alias ("win11" -> "windows-11")
+        let win11 = apply_builtin_layout(&adapter, "win11").expect("apply windows-11");
+        assert_eq!(win11.id, "windows-11");
+        assert_eq!(win11.bar, BarPosition::Bottom);
+        assert_eq!(win11.bar_height_px, 48);
+        assert_eq!(win11.taskbar, TaskbarMode::Centered);
+        assert_eq!(win11.dock, DockMode::Hidden);
+        assert_eq!(win11.window_layout, WindowLayoutMode::Freedom);
+        assert_eq!(wm_layout_mode_for_spec(&win11), LayoutMode::Floating);
+        assert_eq!(compute_workarea_insets(&win11, true, false, false, 36), (0, 0, 48));
+        assert_eq!(adapter.current_layout_id().unwrap(), "windows-11");
+
+        // Verify config-only files written to state + canonical osmund + compat obuntu dirs
+        for root in [
+            state_dir.clone(),
+            xdg_dir.join("osmund"),
+            xdg_dir.join("obuntu"),
+        ] {
+            let layout_raw = std::fs::read_to_string(root.join("current/layout.json")).unwrap();
+            let parsed = LayoutSpec::from_layout_json(&layout_raw).unwrap();
+            assert_eq!(parsed, win11);
+            assert!(BarConfig::load_from(&root).visible);
+            assert!(DockSettings::is_hidden_by_file(&root));
+            let wm_conf = std::fs::read_to_string(root.join("window-layout.conf")).unwrap();
+            assert!(wm_conf.contains("layout = floating"));
+            assert!(wm_conf.contains("gaps_in = 0"));
+            assert!(wm_conf.contains("gaps_out = 0"));
+            let tb: serde_json::Value =
+                serde_json::from_str(&std::fs::read_to_string(root.join("titlebars.json")).unwrap())
+                    .unwrap();
+            assert_eq!(tb["enabled"], serde_json::Value::Bool(true));
+            assert_eq!(tb["buttons"], serde_json::Value::String("right-icons".into()));
+        }
+
+        // Stock Flea config MUST remain untouched (zero Flea fork divergence)
+        assert!(!xdg_dir.join("flea/config.toml").exists());
+
+        // Switch to Omarchy (dwindle tiling, borderless titlebars, hidden dock)
+        let omarchy = apply_builtin_layout(&adapter, "omarchy").expect("apply omarchy");
+        assert_eq!(wm_layout_mode_for_spec(&omarchy), LayoutMode::Dwindle);
+        assert_eq!(compute_workarea_insets(&omarchy, true, false, false, 36), (0, 24, 0));
+        let tb_om: serde_json::Value = serde_json::from_str(
+            &std::fs::read_to_string(xdg_dir.join("osmund/titlebars.json")).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(tb_om["enabled"], serde_json::Value::Bool(false));
+
+        // Switch to Ubuntu (left-rail 52px dock + 28px top bar)
+        let ubuntu = apply_builtin_layout(&adapter, "ubuntu").expect("apply ubuntu");
+        assert!(!DockSettings::is_hidden_by_file(&xdg_dir.join("osmund")));
+        assert_eq!(compute_workarea_insets(&ubuntu, true, false, true, 45), (52, 28, 0));
+
+        // Switch to macOS (left-dots titlebars + 26px top menu bar + bottom pill dock)
+        let macos = apply_builtin_layout(&adapter, "macos").expect("apply macos");
+        assert_eq!(macos.titlebar_buttons, TitlebarButtons::LeftDots);
+        assert_eq!(compute_workarea_insets(&macos, true, false, true, 36), (0, 26, 42));
+
+        // Custom add-on install, resolve, apply, and remove (auto-reverting to osmund)
+        let custom_json = r#"{"id":"win11-left","display_name":"Windows 11 Classic Left","description":"48px left-aligned bottom taskbar","bar":"bottom","bar_height_px":48,"taskbar":"left","dock":"hidden","launcher":"start-menu-left","window_layout":"freedom","titlebar_buttons":"right-icons","gaps_in_px":0,"gaps_out_px":0,"border_px":1,"addon_id":"community-win11-left"}"#;
+        let addon = install_validated_addon_layout(&adapter, custom_json).expect("install addon");
+        assert_eq!(addon.id, "win11-left");
+        assert_eq!(adapter.list_layouts().unwrap().len(), 6);
+        let resolved = resolve_layout_spec(&adapter, "win11-left").unwrap();
+        adapter.apply_layout(&resolved).unwrap();
+        assert_eq!(adapter.current_layout_id().unwrap(), "win11-left");
+        assert!(adapter.remove_addon_layout("windows-11").is_err());
+        adapter.remove_addon_layout("win11-left").unwrap();
+        assert_eq!(adapter.current_layout_id().unwrap(), "osmund");
+        assert_eq!(adapter.list_layouts().unwrap().len(), 5);
+
+        let _ = std::fs::remove_dir_all(&tmp);
     }
 }
