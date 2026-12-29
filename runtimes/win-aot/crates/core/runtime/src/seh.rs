@@ -207,11 +207,11 @@ pub type LanguageHandlerFn = extern "win64" fn(
 
 pub type VectoredHandlerFn = extern "win64" fn(*mut ExceptionPointers) -> i32;
 
-#[derive(Clone)]
 struct RegisteredModulePdata {
     image_base: u64,
     image_end: u64,
-    entries: Vec<RuntimeFunction>,
+    /// Pinned boxed slice so `lookup_function_entry_ptr` returns stable zero-leak pointers!
+    entries: Box<[RuntimeFunction]>,
     /// Zero-copy raw `.pdata` slice in pinned `MmapPeFile` (avoids allocating/sorting 10k-50k structs on startup).
     raw_ptr: usize,
     raw_count: usize,
@@ -431,11 +431,13 @@ fn state() -> &'static Mutex<SehState> {
 
 pub fn register_pdata(image_base: u64, size_of_image: u32, mut entries: Vec<RuntimeFunction>) {
     entries.sort_by_key(|f| f.begin_address);
+    let image_end = image_base.saturating_add(size_of_image as u64);
     let mut g = state().lock().unwrap();
+    g.pdata_tables.retain(|m| m.image_end <= image_base || m.image_base >= image_end);
     g.pdata_tables.push(RegisteredModulePdata {
         image_base,
-        image_end: image_base.saturating_add(size_of_image as u64),
-        entries,
+        image_end,
+        entries: entries.into_boxed_slice(),
         raw_ptr: 0,
         raw_count: 0,
     });
@@ -447,19 +449,29 @@ pub fn register_pdata_raw(image_base: u64, size_of_image: u32, raw_ptr: usize, r
     if raw_ptr == 0 || raw_count == 0 {
         return;
     }
+    let image_end = image_base.saturating_add(size_of_image as u64);
     let mut g = state().lock().unwrap();
+    g.pdata_tables.retain(|m| m.image_end <= image_base || m.image_base >= image_end);
     g.pdata_tables.push(RegisteredModulePdata {
         image_base,
-        image_end: image_base.saturating_add(size_of_image as u64),
-        entries: Vec::new(),
+        image_end,
+        entries: Box::new([]),
         raw_ptr,
         raw_count,
     });
 }
 
-pub fn lookup_function_entry(control_pc: u64) -> Option<(u64, RuntimeFunction)> {
+/// Removes a module's `.pdata` entries on unload (`FreeLibrary` / unmap).
+pub fn unregister_pdata(image_base: u64) {
+    let mut g = state().lock().unwrap();
+    g.pdata_tables.retain(|m| m.image_base != image_base);
+}
+
+/// Zero-allocation, zero-leak `.pdata` lookup returning a stable pointer to `RUNTIME_FUNCTION`
+/// (directly inside the pinned PE `.pdata` table or pinned boxed slice).
+pub fn lookup_function_entry_ptr(control_pc: u64) -> Option<(u64, *const RuntimeFunction)> {
     let g = state().lock().unwrap();
-    for m in &g.pdata_tables {
+    for m in g.pdata_tables.iter().rev() {
         if control_pc >= m.image_base && control_pc < m.image_end {
             let rva = (control_pc - m.image_base) as u32;
             if m.raw_count > 0 && m.raw_ptr != 0 {
@@ -475,35 +487,31 @@ pub fn lookup_function_entry(control_pc: u64) -> Option<(u64, RuntimeFunction)> 
                     } else if rva >= end {
                         lo = mid + 1;
                     } else {
-                        let unwind = unsafe { base_p.add(mid * 3 + 2).read_unaligned() };
-                        return Some((
-                            m.image_base,
-                            RuntimeFunction {
-                                begin_address: begin,
-                                end_address: end,
-                                unwind_info_rva: unwind,
-                            },
-                        ));
+                        let rf_ptr = unsafe { base_p.add(mid * 3) as *const RuntimeFunction };
+                        return Some((m.image_base, rf_ptr));
                     }
                 }
-                return None;
+                continue;
             }
-            let idx = m
-                .entries
-                .binary_search_by(|f| {
-                    if rva < f.begin_address {
-                        std::cmp::Ordering::Greater
-                    } else if rva >= f.end_address {
-                        std::cmp::Ordering::Less
-                    } else {
-                        std::cmp::Ordering::Equal
-                    }
-                })
-                .ok()?;
-            return Some((m.image_base, m.entries[idx]));
+            if let Ok(idx) = m.entries.binary_search_by(|f| {
+                if rva < f.begin_address {
+                    std::cmp::Ordering::Greater
+                } else if rva >= f.end_address {
+                    std::cmp::Ordering::Less
+                } else {
+                    std::cmp::Ordering::Equal
+                }
+            }) {
+                return Some((m.image_base, &m.entries[idx] as *const RuntimeFunction));
+            }
         }
     }
     None
+}
+
+pub fn lookup_function_entry(control_pc: u64) -> Option<(u64, RuntimeFunction)> {
+    let (base, ptr) = lookup_function_entry_ptr(control_pc)?;
+    Some((base, unsafe { ptr.read_unaligned() }))
 }
 
 pub fn add_vectored_exception_handler(first: u32, handler: VectoredHandlerFn) -> usize {
@@ -1476,6 +1484,7 @@ mod tests {
         assert_ne!(live.rsp, 0);
         assert_ne!(live.rip, 0);
 
+        unregister_pdata(base);
         unsafe { munmap(img_ptr as *mut c_void, 0x8000) };
     }
 }

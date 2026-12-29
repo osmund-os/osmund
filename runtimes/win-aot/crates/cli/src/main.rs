@@ -23,7 +23,7 @@ fn register_all_win_subsystems(rt: &WinRuntime) {
             "user32", "gdi32", "comctl32", "comdlg32", "shell32", "shlwapi", "ole32", "oleaut32",
             "dwmapi", "uxtheme", "imm32", "gdiplus", "msimg32", "winspool", "version", "dbghelp",
             "imagehlp", "psapi", "shcore", "propsys", "urlmon", "wininet", "winhttp", "oleacc",
-            "uiautomationcore", "riched20", "msftedit", "sensapi",
+            "uiautomationcore", "riched20", "msftedit", "sensapi", "combase", "roapi",
         ],
         obuntu_win_gui::register_symbols,
     );

@@ -1180,11 +1180,11 @@ pub extern "win64" fn RtlLookupFunctionEntry(
     image_base: *mut u64,
     _history: *mut c_void,
 ) -> *const obuntu_win_pe::RuntimeFunction {
-    if let Some((base, rf)) = seh::lookup_function_entry(control_pc) {
+    if let Some((base, rf_ptr)) = seh::lookup_function_entry_ptr(control_pc) {
         if !image_base.is_null() {
             unsafe { *image_base = base };
         }
-        Box::into_raw(Box::new(rf))
+        rf_ptr
     } else {
         std::ptr::null()
     }

@@ -797,8 +797,35 @@ pub extern "win64" fn _beginthreadex(
 pub extern "win64" fn _endthreadex(_code: u32) {}
 pub extern "win64" fn _purecall() {}
 pub extern "win64" fn _XcptFilter(_code: u32, _ep: usize) -> i32 { 0 }
-pub extern "win64" fn __CxxFrameHandler() -> i32 { 1 }
-pub extern "win64" fn _CxxThrowException(_obj: usize, _info: usize) {}
+pub extern "win64" fn __CxxFrameHandler(
+    exception_record: *mut obuntu_win_runtime::seh::ExceptionRecord,
+    establisher_frame: u64,
+    context_record: *mut obuntu_win_runtime::seh::Win64Context,
+    dispatcher_ctx: *mut obuntu_win_runtime::seh::DispatcherContext,
+) -> i32 {
+    obuntu_win_runtime::cxx_eh::cxx_frame_handler3(
+        exception_record,
+        establisher_frame,
+        context_record,
+        dispatcher_ctx,
+    )
+}
+pub extern "win64" fn __CxxFrameHandler4(
+    exception_record: *mut obuntu_win_runtime::seh::ExceptionRecord,
+    establisher_frame: u64,
+    context_record: *mut obuntu_win_runtime::seh::Win64Context,
+    dispatcher_ctx: *mut obuntu_win_runtime::seh::DispatcherContext,
+) -> i32 {
+    obuntu_win_runtime::cxx_eh::cxx_frame_handler4(
+        exception_record,
+        establisher_frame,
+        context_record,
+        dispatcher_ctx,
+    )
+}
+pub extern "win64" fn _CxxThrowException(obj: usize, info: usize) {
+    obuntu_win_runtime::cxx_eh::cxx_throw_exception(obj, info);
+}
 pub extern "win64" fn crt_terminate() -> ! { std::process::exit(3) }
 pub extern "win64" fn crt_type_info_dtor(_this: usize) {}
 
@@ -1831,6 +1858,7 @@ pub fn register_symbols(reg: &SymbolRegistry) {
         ("_XcptFilter", _XcptFilter as *const () as usize),
         ("__CxxFrameHandler", __CxxFrameHandler as *const () as usize),
         ("__CxxFrameHandler3", __CxxFrameHandler as *const () as usize),
+        ("__CxxFrameHandler4", __CxxFrameHandler4 as *const () as usize),
         ("_CxxThrowException", _CxxThrowException as *const () as usize),
         ("?terminate@@YAXXZ", crt_terminate as *const () as usize),
         ("??1type_info@@UEAA@XZ", crt_type_info_dtor as *const () as usize),

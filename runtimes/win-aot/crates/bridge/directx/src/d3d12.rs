@@ -123,7 +123,14 @@ pub enum D3d12Command {
     ClearRenderTargetView { rtv_cpu_handle: usize, color: [f32; 4] },
     ClearDepthStencilView { dsv_cpu_handle: usize, depth: f32, stencil: u8 },
     CopyBufferRegion { dst: usize, dst_off: u64, src: usize, src_off: u64, bytes: u64 },
+    CopyTextureRegion { dst_res: usize, src_res: usize },
     CopyResource { dst: usize, src: usize },
+    SetDescriptorHeaps { count: u32 },
+    SetRoot32BitConstants { root_idx: u32, num_values: u32, first_val: u32 },
+    SetRootCbv { root_idx: u32, gpu_va: u64 },
+    SetVertexBuffers { start_slot: u32, num_views: u32 },
+    SetIndexBuffer { gpu_va: u64, size_bytes: u32 },
+    SetRenderTargets { num_rtvs: u32, first_rtv: usize },
     DrawInstanced { vertex_count: u32, instance_count: u32, start_vertex: u32, start_instance: u32 },
     DrawIndexedInstanced { index_count: u32, instance_count: u32, start_index: u32, base_vertex: i32, start_instance: u32 },
     Dispatch { x: u32, y: u32, z: u32 },
@@ -577,6 +584,49 @@ extern "win64" fn cl_copy_buffer_region(
         bytes,
     });
 }
+extern "win64" fn cl_copy_texture_region(
+    this: *mut D3d12CmdListObj,
+    dst_loc: *const usize,
+    _dx: u32,
+    _dy: u32,
+    _dz: u32,
+    src_loc: *const usize,
+    _src_box: *const c_void,
+) {
+    let dst_res = if dst_loc.is_null() { 0 } else { unsafe { *dst_loc } };
+    let src_res = if src_loc.is_null() { 0 } else { unsafe { *src_loc } };
+    unsafe { &*this }.commands.lock().unwrap().push(D3d12Command::CopyTextureRegion { dst_res, src_res });
+}
+extern "win64" fn cl_set_descriptor_heaps(this: *mut D3d12CmdListObj, count: u32, _heaps: *const *mut c_void) {
+    unsafe { &*this }.commands.lock().unwrap().push(D3d12Command::SetDescriptorHeaps { count });
+}
+extern "win64" fn cl_set_root_32bit_const(this: *mut D3d12CmdListObj, root_idx: u32, val: u32, _dest_off: u32) {
+    unsafe { &*this }.commands.lock().unwrap().push(D3d12Command::SetRoot32BitConstants { root_idx, num_values: 1, first_val: val });
+}
+extern "win64" fn cl_set_root_32bit_consts(this: *mut D3d12CmdListObj, root_idx: u32, num: u32, src: *const u32, _dest_off: u32) {
+    let first = if num > 0 && !src.is_null() { unsafe { *src } } else { 0 };
+    unsafe { &*this }.commands.lock().unwrap().push(D3d12Command::SetRoot32BitConstants { root_idx, num_values: num, first_val: first });
+}
+extern "win64" fn cl_set_root_cbv(this: *mut D3d12CmdListObj, root_idx: u32, gpu_va: u64) {
+    unsafe { &*this }.commands.lock().unwrap().push(D3d12Command::SetRootCbv { root_idx, gpu_va });
+}
+extern "win64" fn cl_ia_set_index_buffer(this: *mut D3d12CmdListObj, view: *const u64) {
+    let (va, sz) = if view.is_null() { (0, 0) } else { unsafe { (*view, *(view.add(1) as *const u32)) } };
+    unsafe { &*this }.commands.lock().unwrap().push(D3d12Command::SetIndexBuffer { gpu_va: va, size_bytes: sz });
+}
+extern "win64" fn cl_ia_set_vertex_buffers(this: *mut D3d12CmdListObj, start_slot: u32, num_views: u32, _views: *const c_void) {
+    unsafe { &*this }.commands.lock().unwrap().push(D3d12Command::SetVertexBuffers { start_slot, num_views });
+}
+extern "win64" fn cl_om_set_render_targets(
+    this: *mut D3d12CmdListObj,
+    num_rtvs: u32,
+    rtvs: *const D3d12CpuDescriptorHandle,
+    _single_range: i32,
+    _dsv: *const D3d12CpuDescriptorHandle,
+) {
+    let first_rtv = if num_rtvs > 0 && !rtvs.is_null() { unsafe { (*rtvs).ptr } } else { 0 };
+    unsafe { &*this }.commands.lock().unwrap().push(D3d12Command::SetRenderTargets { num_rtvs, first_rtv });
+}
 extern "win64" fn cl_copy_resource(this: *mut D3d12CmdListObj, dst: *mut c_void, src: *mut c_void) {
     unsafe { &*this }.commands.lock().unwrap().push(D3d12Command::CopyResource {
         dst: dst as usize,
@@ -654,14 +704,25 @@ fn cmd_list_vtbl() -> &'static D3d12CmdListVtbl {
         s[13] = cl_draw_indexed_instanced as *const () as usize;
         s[14] = cl_dispatch as *const () as usize;
         s[15] = cl_copy_buffer_region as *const () as usize;
+        s[16] = cl_copy_texture_region as *const () as usize;
         s[17] = cl_copy_resource as *const () as usize;
         s[20] = cl_ia_set_topology as *const () as usize;
         s[21] = cl_rs_set_viewports as *const () as usize;
         s[22] = cl_rs_set_scissors as *const () as usize;
         s[25] = cl_set_pso as *const () as usize;
         s[26] = cl_resource_barrier as *const () as usize;
+        s[28] = cl_set_descriptor_heaps as *const () as usize;
         s[29] = cl_set_compute_root_sig as *const () as usize;
         s[30] = cl_set_graphics_root_sig as *const () as usize;
+        s[33] = cl_set_root_32bit_const as *const () as usize;
+        s[34] = cl_set_root_32bit_const as *const () as usize;
+        s[35] = cl_set_root_32bit_consts as *const () as usize;
+        s[36] = cl_set_root_32bit_consts as *const () as usize;
+        s[37] = cl_set_root_cbv as *const () as usize;
+        s[38] = cl_set_root_cbv as *const () as usize;
+        s[43] = cl_ia_set_index_buffer as *const () as usize;
+        s[44] = cl_ia_set_vertex_buffers as *const () as usize;
+        s[46] = cl_om_set_render_targets as *const () as usize;
         s[47] = cl_clear_dsv as *const () as usize;
         s[48] = cl_clear_rtv as *const () as usize;
         D3d12CmdListVtbl { slots: s }
@@ -699,6 +760,45 @@ extern "win64" fn cq_release(this: *mut D3d12CmdQueueObj) -> u32 {
     let prev = unsafe { (*this).refs.fetch_sub(1, Ordering::AcqRel) };
     if prev <= 1 { let _ = unsafe { Box::from_raw(this) }; 0 } else { prev - 1 }
 }
+fn copy_resource_bytes_zero_alloc(dst: usize, dst_off: usize, src: usize, src_off: usize, max_bytes: usize) {
+    if dst == 0 || src == 0 || max_bytes == 0 {
+        return;
+    }
+    if dst == src {
+        let obj = unsafe { &*(dst as *const D3d12ResourceObj) };
+        let mut g = obj.backing.lock().unwrap();
+        let avail_s = g.len().saturating_sub(src_off);
+        let avail_d = g.len().saturating_sub(dst_off);
+        let n = max_bytes.min(avail_s).min(avail_d);
+        if n > 0 {
+            g.copy_within(src_off..src_off + n, dst_off);
+        }
+        return;
+    }
+    let d_obj = unsafe { &*(dst as *const D3d12ResourceObj) };
+    let s_obj = unsafe { &*(src as *const D3d12ResourceObj) };
+    // Lock in deterministic address order to guarantee zero deadlocks and zero heap clones!
+    if dst < src {
+        let mut dg = d_obj.backing.lock().unwrap();
+        let sg = s_obj.backing.lock().unwrap();
+        let n = max_bytes
+            .min(sg.len().saturating_sub(src_off))
+            .min(dg.len().saturating_sub(dst_off));
+        if n > 0 {
+            dg[dst_off..dst_off + n].copy_from_slice(&sg[src_off..src_off + n]);
+        }
+    } else {
+        let sg = s_obj.backing.lock().unwrap();
+        let mut dg = d_obj.backing.lock().unwrap();
+        let n = max_bytes
+            .min(sg.len().saturating_sub(src_off))
+            .min(dg.len().saturating_sub(dst_off));
+        if n > 0 {
+            dg[dst_off..dst_off + n].copy_from_slice(&sg[src_off..src_off + n]);
+        }
+    }
+}
+
 extern "win64" fn cq_execute_command_lists(
     this: *mut D3d12CmdQueueObj,
     num_lists: u32,
@@ -712,35 +812,20 @@ extern "win64" fn cq_execute_command_lists(
         let cl_ptr = unsafe { *lists.add(i) };
         if cl_ptr.is_null() { continue; }
         let cl = unsafe { &*cl_ptr };
-        let cmds = cl.commands.lock().unwrap().clone();
+        let cmds = cl.commands.lock().unwrap();
         q.submitted_lists.fetch_add(1, Ordering::Relaxed);
-        for cmd in cmds {
-            match cmd {
+        for cmd in cmds.iter() {
+            match *cmd {
                 D3d12Command::CopyBufferRegion { dst, dst_off, src, src_off, bytes } => {
                     if dst != 0 && src != 0 && bytes > 0 {
-                        let d_obj = unsafe { &*(dst as *const D3d12ResourceObj) };
-                        let s_obj = unsafe { &*(src as *const D3d12ResourceObj) };
-                        let src_copy = {
-                            let sg = s_obj.backing.lock().unwrap();
-                            let so = src_off as usize;
-                            let n = (bytes as usize).min(sg.len().saturating_sub(so));
-                            sg[so..so + n].to_vec()
-                        };
-                        let mut dg = d_obj.backing.lock().unwrap();
-                        let doff = dst_off as usize;
-                        let n = src_copy.len().min(dg.len().saturating_sub(doff));
-                        dg[doff..doff + n].copy_from_slice(&src_copy[..n]);
+                        copy_resource_bytes_zero_alloc(dst, dst_off as usize, src, src_off as usize, bytes as usize);
                         q.executed_copies.fetch_add(1, Ordering::Relaxed);
                     }
                 }
-                D3d12Command::CopyResource { dst, src } => {
+                D3d12Command::CopyResource { dst, src }
+                | D3d12Command::CopyTextureRegion { dst_res: dst, src_res: src } => {
                     if dst != 0 && src != 0 {
-                        let d_obj = unsafe { &*(dst as *const D3d12ResourceObj) };
-                        let s_obj = unsafe { &*(src as *const D3d12ResourceObj) };
-                        let src_copy = s_obj.backing.lock().unwrap().clone();
-                        let mut dg = d_obj.backing.lock().unwrap();
-                        let n = src_copy.len().min(dg.len());
-                        dg[..n].copy_from_slice(&src_copy[..n]);
+                        copy_resource_bytes_zero_alloc(dst, 0, src, 0, usize::MAX);
                         q.executed_copies.fetch_add(1, Ordering::Relaxed);
                     }
                 }
@@ -854,12 +939,30 @@ extern "win64" fn dev_create_cmd_alloc(
     unsafe { *out = Box::into_raw(obj) as *mut c_void };
     S_OK
 }
+fn fnv1a_shader_key(stage: ShaderStage, bytes: &[u8]) -> u64 {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325 ^ (stage as u64);
+    for &b in bytes {
+        h ^= b as u64;
+        h = h.wrapping_mul(0x0100_0000_01b3);
+    }
+    h
+}
+
+static SHADER_SPIRV_CACHE: OnceLock<Mutex<HashMap<u64, CompiledSpirv>>> = OnceLock::new();
+
 fn compile_bytecode_opt(bc: D3d12ShaderBytecode, stage: ShaderStage) -> Option<CompiledSpirv> {
     if bc.p_shader_bytecode.is_null() || bc.bytecode_length == 0 {
         return None;
     }
     let slice = unsafe { std::slice::from_raw_parts(bc.p_shader_bytecode, bc.bytecode_length) };
-    Some(compile_shader_to_spirv(slice, stage))
+    let key = fnv1a_shader_key(stage, slice);
+    let cache = SHADER_SPIRV_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    if let Some(hit) = cache.lock().unwrap().get(&key) {
+        return Some(hit.clone());
+    }
+    let compiled = compile_shader_to_spirv(slice, stage);
+    cache.lock().unwrap().insert(key, compiled.clone());
+    Some(compiled)
 }
 extern "win64" fn dev_create_graphics_pso(
     _this: *mut D3d12DeviceObj,

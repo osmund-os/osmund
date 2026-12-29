@@ -44,6 +44,12 @@ pub fn resolve_api_set(raw_dll: &str) -> String {
     if stem == "msvcrt" {
         return "msvcrt.dll".to_string();
     }
+    if stem.starts_with("api-ms-win-core-winrt-")
+        || stem.starts_with("api-ms-win-core-com-")
+        || stem == "combase"
+    {
+        return "combase.dll".to_string();
+    }
     if stem.starts_with("api-ms-win-core-registry-")
         || stem.starts_with("api-ms-win-security-")
         || stem.starts_with("api-ms-win-service-")
@@ -291,6 +297,7 @@ mod tests {
     #[test]
     fn resolves_windows_api_sets() {
         assert_eq!(resolve_api_set("api-ms-win-core-heap-l1-1-0.dll"), "kernel32.dll");
+        assert_eq!(resolve_api_set("api-ms-win-core-winrt-string-l1-1-0.dll"), "combase.dll");
         assert_eq!(resolve_api_set("api-ms-win-crt-stdio-l1-1-0.dll"), "ucrtbase.dll");
         assert_eq!(resolve_api_set("api-ms-win-core-registry-l1-1-0.dll"), "advapi32.dll");
         assert_eq!(resolve_api_set("KERNELBASE.dll"), "kernel32.dll");

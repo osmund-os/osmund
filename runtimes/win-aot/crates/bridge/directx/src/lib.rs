@@ -283,6 +283,7 @@ pub struct SwapChainObj {
     pub height: u32,
     pub clear_rgba: [u8; 4],
     pub frames_presented: u64,
+    frame_buf: Vec<u8>,
 }
 
 extern "win64" fn sc_qi(this: *mut SwapChainObj, _: *const c_void, out: *mut *mut c_void) -> i32 {
@@ -301,11 +302,15 @@ extern "win64" fn sc_noop(_: *mut SwapChainObj) -> i32 { S_OK }
 extern "win64" fn sc_present(this: *mut SwapChainObj, _sync: u32, _flags: u32) -> i32 {
     let sc = unsafe { &mut *this };
     sc.frames_presented += 1;
-    let mut buf = vec![0u8; (sc.width * sc.height * 4) as usize];
-    for px in buf.chunks_exact_mut(4) {
-        px.copy_from_slice(&sc.clear_rgba);
+    let pixels = (sc.width as usize).saturating_mul(sc.height as usize);
+    let byte_len = pixels.saturating_mul(4);
+    if sc.frame_buf.len() != byte_len {
+        sc.frame_buf.resize(byte_len, 0);
     }
-    present_window_rgba(sc.hwnd, sc.width, sc.height, &buf);
+    let px = u32::from_ne_bytes(sc.clear_rgba);
+    let words = unsafe { std::slice::from_raw_parts_mut(sc.frame_buf.as_mut_ptr() as *mut u32, pixels) };
+    words.fill(px);
+    present_window_rgba(sc.hwnd, sc.width, sc.height, &sc.frame_buf);
     S_OK
 }
 extern "win64" fn sc_get_buffer(this: *mut SwapChainObj, _idx: u32, _: *const c_void, out: *mut *mut c_void) -> i32 {
@@ -350,6 +355,7 @@ extern "win64" fn factory_create_swapchain(
         height: h,
         clear_rgba: [20, 40, 80, 255],
         frames_presented: 0,
+        frame_buf: Vec::new(),
     });
     unsafe { *out = Box::into_raw(sc) as *mut c_void };
     S_OK
@@ -428,11 +434,96 @@ extern "win64" fn d3d11_clear_rtv(_this: *mut D3d11ContextObj, rtv: *mut SwapCha
     }
 }
 
+#[repr(C)]
+struct D3d11ResourceVtbl {
+    qi: extern "win64" fn(*mut D3d11ResourceObj, *const c_void, *mut *mut c_void) -> i32,
+    add_ref: extern "win64" fn(*mut D3d11ResourceObj) -> u32,
+    release: extern "win64" fn(*mut D3d11ResourceObj) -> u32,
+    slots: [usize; 16],
+}
+
+#[repr(C)]
+struct D3d11ResourceObj {
+    vtbl: *const D3d11ResourceVtbl,
+    refs: AtomicU32,
+    backing: Mutex<Vec<u8>>,
+    compiled_spirv: Option<CompiledSpirv>,
+}
+
+extern "win64" fn d3d11_res_qi(this: *mut D3d11ResourceObj, _: *const c_void, out: *mut *mut c_void) -> i32 {
+    if out.is_null() { return E_INVALIDARG; }
+    d3d11_res_addref(this);
+    unsafe { *out = this as *mut c_void };
+    S_OK
+}
+extern "win64" fn d3d11_res_addref(this: *mut D3d11ResourceObj) -> u32 {
+    unsafe { (*this).refs.fetch_add(1, Ordering::Relaxed) + 1 }
+}
+extern "win64" fn d3d11_res_release(this: *mut D3d11ResourceObj) -> u32 {
+    let prev = unsafe { (*this).refs.fetch_sub(1, Ordering::AcqRel) };
+    if prev <= 1 { let _ = unsafe { Box::from_raw(this) }; 0 } else { prev - 1 }
+}
+
+fn d3d11_res_vtbl() -> &'static D3d11ResourceVtbl {
+    static VTBL: OnceLock<D3d11ResourceVtbl> = OnceLock::new();
+    VTBL.get_or_init(|| D3d11ResourceVtbl {
+        qi: d3d11_res_qi,
+        add_ref: d3d11_res_addref,
+        release: d3d11_res_release,
+        slots: [d3d11_ctx_noop as *const () as usize; 16],
+    })
+}
+
+#[repr(C)]
+struct D3d11MappedSubresource {
+    p_data: *mut c_void,
+    row_pitch: u32,
+    depth_pitch: u32,
+}
+
+extern "win64" fn d3d11_map(
+    _this: *mut D3d11ContextObj,
+    res: *mut D3d11ResourceObj,
+    _subres: u32,
+    _map_type: u32,
+    _flags: u32,
+    mapped: *mut D3d11MappedSubresource,
+) -> i32 {
+    if res.is_null() || mapped.is_null() { return E_INVALIDARG; }
+    let r = unsafe { &*res };
+    let mut g = r.backing.lock().unwrap();
+    unsafe {
+        (*mapped).p_data = g.as_mut_ptr() as *mut c_void;
+        (*mapped).row_pitch = g.len() as u32;
+        (*mapped).depth_pitch = g.len() as u32;
+    }
+    S_OK
+}
+extern "win64" fn d3d11_unmap(_this: *mut D3d11ContextObj, _res: *mut D3d11ResourceObj, _subres: u32) {}
+extern "win64" fn d3d11_update_subresource(
+    _this: *mut D3d11ContextObj,
+    res: *mut D3d11ResourceObj,
+    _subres: u32,
+    _box: *const c_void,
+    src_data: *const u8,
+    src_row_pitch: u32,
+    _src_depth_pitch: u32,
+) {
+    if res.is_null() || src_data.is_null() { return; }
+    let r = unsafe { &*res };
+    let mut g = r.backing.lock().unwrap();
+    let n = if src_row_pitch > 0 { (src_row_pitch as usize).min(g.len()) } else { g.len() };
+    unsafe { std::ptr::copy_nonoverlapping(src_data, g.as_mut_ptr(), n) };
+}
+
 fn d3d11_ctx_vtbl() -> &'static D3d11ContextVtbl {
     static VTBL: OnceLock<D3d11ContextVtbl> = OnceLock::new();
     VTBL.get_or_init(|| {
         let mut slots = [d3d11_ctx_noop as *const () as usize; 64];
-        // ID3D11DeviceContext::ClearRenderTargetView is vtable index 50 (slot 47 after IUnknown's 3)
+        // Map=14 (slot 11), Unmap=15 (slot 12), UpdateSubresource=48 (slot 45), ClearRenderTargetView=50 (slot 47)
+        slots[11] = d3d11_map as *const () as usize;
+        slots[12] = d3d11_unmap as *const () as usize;
+        slots[45] = d3d11_update_subresource as *const () as usize;
         slots[47] = d3d11_clear_rtv as *const () as usize;
         D3d11ContextVtbl {
             qi: d3d11_ctx_qi,
@@ -479,12 +570,105 @@ extern "win64" fn d3d11_create_rtv(
     S_OK
 }
 
+extern "win64" fn d3d11_create_buffer(
+    _: *mut D3d11DeviceObj,
+    desc: *const u32,
+    init_data: *const *const u8,
+    out: *mut *mut c_void,
+) -> i32 {
+    if out.is_null() { return E_INVALIDARG; }
+    let sz = if desc.is_null() { 256 } else { (unsafe { *desc } as usize).clamp(16, 64 * 1024 * 1024) };
+    let mut buf = vec![0u8; sz];
+    if !init_data.is_null() {
+        let src = unsafe { *init_data };
+        if !src.is_null() {
+            unsafe { std::ptr::copy_nonoverlapping(src, buf.as_mut_ptr(), sz) };
+        }
+    }
+    let obj = Box::new(D3d11ResourceObj {
+        vtbl: d3d11_res_vtbl(),
+        refs: AtomicU32::new(1),
+        backing: Mutex::new(buf),
+        compiled_spirv: None,
+    });
+    unsafe { *out = Box::into_raw(obj) as *mut c_void };
+    S_OK
+}
+extern "win64" fn d3d11_create_shader_vs(
+    _: *mut D3d11DeviceObj,
+    bytecode: *const u8,
+    len: usize,
+    _linkage: *mut c_void,
+    out: *mut *mut c_void,
+) -> i32 {
+    if out.is_null() { return E_INVALIDARG; }
+    let spv = if !bytecode.is_null() && len > 0 {
+        let s = unsafe { std::slice::from_raw_parts(bytecode, len) };
+        Some(compile_shader_to_spirv(s, ShaderStage::Vertex))
+    } else {
+        None
+    };
+    let obj = Box::new(D3d11ResourceObj {
+        vtbl: d3d11_res_vtbl(),
+        refs: AtomicU32::new(1),
+        backing: Mutex::new(Vec::new()),
+        compiled_spirv: spv,
+    });
+    unsafe { *out = Box::into_raw(obj) as *mut c_void };
+    S_OK
+}
+extern "win64" fn d3d11_create_shader_ps(
+    _: *mut D3d11DeviceObj,
+    bytecode: *const u8,
+    len: usize,
+    _linkage: *mut c_void,
+    out: *mut *mut c_void,
+) -> i32 {
+    if out.is_null() { return E_INVALIDARG; }
+    let spv = if !bytecode.is_null() && len > 0 {
+        let s = unsafe { std::slice::from_raw_parts(bytecode, len) };
+        Some(compile_shader_to_spirv(s, ShaderStage::Pixel))
+    } else {
+        None
+    };
+    let obj = Box::new(D3d11ResourceObj {
+        vtbl: d3d11_res_vtbl(),
+        refs: AtomicU32::new(1),
+        backing: Mutex::new(Vec::new()),
+        compiled_spirv: spv,
+    });
+    unsafe { *out = Box::into_raw(obj) as *mut c_void };
+    S_OK
+}
+extern "win64" fn d3d11_create_state_obj(_: *mut D3d11DeviceObj, _: *const c_void, out: *mut *mut c_void) -> i32 {
+    if !out.is_null() {
+        let obj = Box::new(D3d11ResourceObj {
+            vtbl: d3d11_res_vtbl(),
+            refs: AtomicU32::new(1),
+            backing: Mutex::new(Vec::new()),
+            compiled_spirv: None,
+        });
+        unsafe { *out = Box::into_raw(obj) as *mut c_void };
+    }
+    S_OK
+}
+
 fn d3d11_dev_vtbl() -> &'static D3d11DeviceVtbl {
     static VTBL: OnceLock<D3d11DeviceVtbl> = OnceLock::new();
     VTBL.get_or_init(|| {
         let mut slots = [d3d11_ctx_noop as *const () as usize; 48];
-        // ID3D11Device::CreateRenderTargetView is vtable index 9 (slot 6 after IUnknown's 3)
+        // CreateBuffer=3(slot 0), CreateTexture2D=5(slot 2), CreateRTV=9(slot 6),
+        // CreateVS=12(slot 9), CreatePS=15(slot 12), CreateBlend=20(slot 17),
+        // CreateDS=21(slot 18), CreateRasterizer=22(slot 19), CreateSampler=23(slot 20)
+        slots[0] = d3d11_create_buffer as *const () as usize;
+        slots[2] = d3d11_create_buffer as *const () as usize;
         slots[6] = d3d11_create_rtv as *const () as usize;
+        slots[9] = d3d11_create_shader_vs as *const () as usize;
+        slots[12] = d3d11_create_shader_ps as *const () as usize;
+        slots[17] = d3d11_create_state_obj as *const () as usize;
+        slots[18] = d3d11_create_state_obj as *const () as usize;
+        slots[19] = d3d11_create_state_obj as *const () as usize;
+        slots[20] = d3d11_create_state_obj as *const () as usize;
         D3d11DeviceVtbl {
             qi: d3d11_dev_qi,
             add_ref: d3d11_dev_addref,

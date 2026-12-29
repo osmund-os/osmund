@@ -3,6 +3,7 @@
 //! Kernel Handle Table, API-Set Symbol Registry, and Contiguous VA W^X PE Loader.
 
 pub mod apiset;
+pub mod cxx_eh;
 pub mod handles;
 pub mod loader;
 pub mod peb_teb;
@@ -45,6 +46,10 @@ impl WinRuntime {
         *rt.command_line_utf8.lock().unwrap() = cmdline;
         *rt.argv_utf8.lock().unwrap() = argv;
         rt
+    }
+
+    pub fn try_global() -> Option<&'static Self> {
+        GLOBAL_RUNTIME.get()
     }
 
     pub fn global() -> &'static Self {

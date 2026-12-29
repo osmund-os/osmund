@@ -251,9 +251,24 @@ pub extern "win64" fn SendDlgItemMessageW(hdlg: usize, id: i32, m: u32, wp: usiz
 pub extern "win64" fn SendDlgItemMessageA(hdlg: usize, id: i32, m: u32, wp: usize, lp: isize) -> isize {
     SendDlgItemMessageW(hdlg, id, m, wp, lp)
 }
-pub extern "win64" fn CheckDlgButton(_hdlg: usize, _id: i32, _chk: u32) -> i32 { 1 }
-pub extern "win64" fn CheckRadioButton(_hdlg: usize, _first: i32, _last: i32, _chk: i32) -> i32 { 1 }
-pub extern "win64" fn IsDlgButtonChecked(_hdlg: usize, _id: i32) -> u32 { 0 }
+pub extern "win64" fn CheckDlgButton(hdlg: usize, id: i32, chk: u32) -> i32 {
+    if let Some(child) = crate::find_child_by_ctrl_id(hdlg, id as usize) {
+        crate::SendMessageW(child, 0x00F1 /* BM_SETCHECK */, chk as usize, 0);
+    }
+    1
+}
+pub extern "win64" fn CheckRadioButton(hdlg: usize, first: i32, last: i32, chk: i32) -> i32 {
+    for id in first..=last {
+        CheckDlgButton(hdlg, id, if id == chk { 1 } else { 0 });
+    }
+    1
+}
+pub extern "win64" fn IsDlgButtonChecked(hdlg: usize, id: i32) -> u32 {
+    if let Some(child) = crate::find_child_by_ctrl_id(hdlg, id as usize) {
+        return crate::SendMessageW(child, 0x00F0 /* BM_GETCHECK */, 0, 0) as u32;
+    }
+    0
+}
 pub extern "win64" fn ImageList_AddMasked(_himl: usize, _hbm: usize, _mask: u32) -> i32 { 0 }
 
 pub extern "win64" fn GetActiveWindow() -> usize { crate::get_active_hwnd() }
@@ -263,7 +278,13 @@ pub extern "win64" fn GetDialogBaseUnits() -> i32 { (16 << 16) | 8 }
 pub extern "win64" fn RegisterClipboardFormatW(_name: *const u16) -> u32 { 0xC200 }
 pub extern "win64" fn LoadBitmapW(_hinst: usize, _name: usize) -> usize { 1 }
 pub extern "win64" fn LoadAcceleratorsW(_hinst: usize, _name: usize) -> usize { 0 }
-pub extern "win64" fn TranslateAcceleratorW(_hwnd: usize, _hacc: usize, _msg: *const c_void) -> i32 { 0 }
+pub extern "win64" fn TranslateAcceleratorW(hwnd: usize, hacc: usize, msg: *const c_void) -> i32 {
+    if hacc == 0 || msg.is_null() {
+        return 0;
+    }
+    let m = unsafe { &*(msg as *const crate::Msg) };
+    if crate::accel_translate(hwnd, hacc, m) { 1 } else { 0 }
+}
 pub extern "win64" fn GetClassInfoW(_hinst: usize, _cls: *const u16, _wc: *mut c_void) -> i32 { 0 }
 pub extern "win64" fn GetWindowPlacement(_hwnd: usize, wp: *mut u8) -> i32 {
     if !wp.is_null() {
@@ -388,10 +409,17 @@ static NEXT_ACCEL: AtomicUsize = AtomicUsize::new(0xAC00_0001);
 static NEXT_FONT: AtomicUsize = AtomicUsize::new(0xF000_0001);
 static NEXT_DIB: AtomicUsize = AtomicUsize::new(0xD1B0_0001);
 
-pub extern "win64" fn CreateAcceleratorTableW(_paccel: *const c_void, _c: i32) -> usize {
-    NEXT_ACCEL.fetch_add(4, Ordering::Relaxed)
+pub extern "win64" fn CreateAcceleratorTableW(paccel: *const c_void, c: i32) -> usize {
+    let h = NEXT_ACCEL.fetch_add(4, Ordering::Relaxed);
+    if !paccel.is_null() && c > 0 {
+        let slice = unsafe { std::slice::from_raw_parts(paccel as *const crate::AccelEntry, (c as usize).min(2048)) };
+        crate::accel_create(h, slice.to_vec());
+    }
+    h
 }
-pub extern "win64" fn DestroyAcceleratorTable(_h: usize) -> i32 { 1 }
+pub extern "win64" fn DestroyAcceleratorTable(h: usize) -> i32 {
+    if crate::accel_destroy(h) { 1 } else { 0 }
+}
 pub extern "win64" fn ShowScrollBar(_hwnd: usize, _bar: i32, _show: i32) -> i32 { 1 }
 pub extern "win64" fn GetMenuItemCount(hmenu: usize) -> i32 { crate::menu_count(hmenu) }
 pub extern "win64" fn RemoveMenu(hmenu: usize, pos: u32, flags: u32) -> i32 {
@@ -464,8 +492,12 @@ pub extern "win64" fn GetCursorPos(pt: *mut i32) -> i32 {
     1
 }
 pub extern "win64" fn GetKeyState(vk: i32) -> i16 { crate::get_key_state_vk(vk) }
-pub extern "win64" fn SetTimer(_hwnd: usize, id: usize, _ms: u32, _proc: usize) -> usize { id.max(1) }
-pub extern "win64" fn KillTimer(_hwnd: usize, _id: usize) -> i32 { 1 }
+pub extern "win64" fn SetTimer(hwnd: usize, id: usize, ms: u32, proc: usize) -> usize {
+    crate::timer_set(hwnd, id, ms, proc)
+}
+pub extern "win64" fn KillTimer(hwnd: usize, id: usize) -> i32 {
+    if crate::timer_kill(hwnd, id) { 1 } else { 0 }
+}
 pub extern "win64" fn MonitorFromWindow(_hwnd: usize, _flags: u32) -> usize { 0x4D00_0001 }
 pub extern "win64" fn MonitorFromRect(_rc: *const Rect, _flags: u32) -> usize { 0x4D00_0001 }
 pub extern "win64" fn GetMonitorInfoW(_hmon: usize, mi: *mut u8) -> i32 {
