@@ -78,9 +78,11 @@ jobs:
             libsqlite3-0 \
             libgl1 \
             libegl1 \
+            libgl1-mesa-dri \
             libwayland-client0 \
             libxkbcommon0 \
             libvulkan1 \
+            mesa-vulkan-drivers \
             libflite1 \
             librsvg2-2 \
             libpoppler-glib-dev
