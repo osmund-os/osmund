@@ -39,9 +39,23 @@ PanelWindow {
     readonly property bool autohide: bar.cfg.autohide === true
     property bool hovering: false
     readonly property bool shown: !autohide || hovering || kbActive || (bar.panel && bar.panel.section !== "")
-    implicitHeight: shown ? 24 : 2
-    exclusiveZone: autohide ? 0 : 24
-    color: shown ? bar.theme.bg : "transparent"
+    margins.top: Theme.isGlass && shown ? 6 : 0
+    margins.left: Theme.isGlass && shown ? 10 : 0
+    margins.right: Theme.isGlass && shown ? 10 : 0
+    implicitHeight: shown ? (Theme.isGlass ? 28 : 24) : 2
+    exclusiveZone: autohide ? 0 : (Theme.isGlass ? 34 : 24)
+    color: (shown && !Theme.isGlass) ? Theme.barBg : "transparent"
+    surfaceFormat.opaque: false        // a bar that starts solid could otherwise never turn to glass
+    // Floating sculpted liquid-glass capsule (strictly for glass themes; solid themes keep the 24px flush strip)
+    Rectangle {
+        visible: Theme.isGlass && bar.shown
+        anchors.fill: parent
+        radius: height / 2
+        color: Theme.barBg
+        border.width: 1
+        border.color: Theme.panelBorder
+        GlassRim {}
+    }
     visible: bar.cfg.visible !== false
     MouseArea {
         id: edgeHover
@@ -149,6 +163,18 @@ PanelWindow {
     }
     // the file appears when hands-free starts: look again now and then
     Timer { interval: 10000; repeat: true; running: !bar.voiceListen.on; onTriggered: voiceListenFile.reload() }
+    // The phone that sees this screen right now, or null (companion/view.py writes the file and removes it at the end)
+    property var phoneView: null
+    FileView {
+        id: phoneViewFile
+        path: (Quickshell.env("XDG_RUNTIME_DIR") || "/tmp") + "/obuntu/phone/view.json"
+        printErrors: false
+        watchChanges: true
+        onFileChanged: reload()
+        onLoaded: { try { const j = JSON.parse(text()); bar.phoneView = j && j.name ? j : null; } catch (e) {} }
+        onLoadFailed: bar.phoneView = null
+    }
+    Timer { interval: 1500; repeat: true; running: true; onTriggered: phoneViewFile.reload() }   // it appears and disappears
     property bool aiLive: false
 
     // AI quota: tightest subscription window (obuntu-ai-usage bar --json; cached, ~0.1 s)
@@ -355,8 +381,9 @@ PanelWindow {
         else if (alt && Theme.isMenuKey(ev)) { bar.kbRelease(); alt(it); ev.accepted = true; }
     }
 
-    // Crisp 1px bottom hairline
+    // Crisp 1px bottom hairline (solid full-width bar only — glass uses floating capsule + GlassRim)
     Rectangle {
+        visible: !Theme.isGlass && bar.shown
         anchors.left: parent.left
         anchors.right: parent.right
         anchors.bottom: parent.bottom
@@ -401,24 +428,48 @@ PanelWindow {
             ev.accepted = true;
         }
 
-        // LEFT: Obuntu mark (ring + tiled window, drawn in theme colours) + dynamic Workspaces
+        // LEFT: OSmund Ring + Scarlet Arc mark (matches core/brand/svg/osmund-logo-*.svg) + dynamic Workspaces
         Canvas {
             id: logoMark
-            Layout.preferredWidth: 15
-            Layout.preferredHeight: 15
-            property color ink: menuMa.containsMouse ? bar.theme.cyan : bar.theme.accent
-            onInkChanged: requestPaint()
+            Layout.preferredWidth: 18
+            Layout.preferredHeight: 16
+            property color ringInk: menuMa.containsMouse ? bar.theme.cyan : bar.theme.fg
+            property color arcInk: bar.theme.accent
+            onRingInkChanged: requestPaint()
+            onArcInkChanged: requestPaint()
             onPaint: {
-                const c = getContext("2d"), s = width / 64;
+                const c = getContext("2d");
+                const s = Math.min(width / 100.0, height / 86.0);
+                const ox = (width - 100.0 * s) / 2.0;
+                const oy = (height - 86.0 * s) / 2.0;
                 c.reset();
-                c.strokeStyle = ink; c.fillStyle = ink;
-                c.lineWidth = 7 * s; c.lineCap = "round";
+                c.save();
+                c.translate(ox, oy);
+                c.scale(s, s);
+                // OSmund circle
                 c.beginPath();
-                c.arc(30 * s, 35 * s, 15 * s, 0, 1.5 * Math.PI, false);
+                c.arc(46, 43, 29, 0, 2 * Math.PI, false);
+                c.lineWidth = 12;
+                c.strokeStyle = ringInk;
                 c.stroke();
+                // Clean mask cutout along the Scarlet sweep
+                c.globalCompositeOperation = "destination-out";
                 c.beginPath();
-                c.roundedRect(38.5 * s, 11.5 * s, 14 * s, 14 * s, 3.5 * s, 3.5 * s);
+                c.moveTo(2, 66);
+                c.bezierCurveTo(30, 50, 58, 44, 96, 46);
+                c.lineWidth = 14.5;
+                c.strokeStyle = Qt.rgba(0, 0, 0, 1);
+                c.stroke();
+                // British Scarlet sweeping arc
+                c.globalCompositeOperation = "source-over";
+                c.beginPath();
+                c.moveTo(6, 64);
+                c.bezierCurveTo(30, 48, 58, 42, 94, 44);
+                c.bezierCurveTo(72, 54, 44, 61, 14, 70);
+                c.closePath();
+                c.fillStyle = arcInk;
                 c.fill();
+                c.restore();
             }
             activeFocusOnTab: bar.kbActive
             Keys.onPressed: ev => bar.itemKey(ev, it => bar.runCmd("obuntu-menu"), null)
@@ -591,6 +642,30 @@ PanelWindow {
                 anchors.fill: parent
                 cursorShape: Qt.PointingHandCursor
                 onClicked: bar.runCmd("obuntu-voice always-on off")
+            }
+        }
+
+        // A phone is seeing this screen: always said, for as long as it lasts. Click: stop it.
+        Text {
+            id: viewItem
+            readonly property var v: bar.phoneView
+            visible: v !== null
+            text: viewMa.containsMouse ? "󰅖 Stop" : "󰄜 " + (v ? v.name : "") + (v && v.control ? " is using this screen" : " sees this screen")
+            color: Theme.redText
+            font.family: Theme.mono
+            font.pixelSize: Theme.textSm
+            font.bold: true
+            activeFocusOnTab: bar.kbActive && visible
+            Keys.onPressed: ev => bar.itemKey(ev, it => bar.runCmd("obuntu-phone view stop"), null)
+            Accessible.role: Accessible.Button
+            Accessible.name: (v ? v.name : "A phone") + " sees this screen. Stop"
+            FocusRing {}
+            MouseArea {
+                id: viewMa
+                anchors.fill: parent
+                hoverEnabled: true
+                cursorShape: Qt.PointingHandCursor
+                onClicked: bar.runCmd("obuntu-phone view stop")
             }
         }
 

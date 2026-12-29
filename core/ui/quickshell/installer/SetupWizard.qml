@@ -25,7 +25,7 @@ FloatingWindow {
     property string profile: mode === "install" ? "bare" : "standard"
     property string appSet: mode === "install" ? "bare" : "standard"
     property string windowLayout: "freedom"
-    property string themeName: "obuntu-obsidian"
+    property string themeName: "osmund-admiralty"
     property string dockStyle: "obuntu"
     property string barStyle: "default"
     property string fileManager: "flea"

@@ -13,6 +13,13 @@ install -Dm0644 "$BRAND/obuntu-mark-dark.svg" /usr/share/icons/hicolor/scalable/
 install -Dm0644 "$BRAND/obuntu-logo-512.png" /usr/share/icons/hicolor/512x512/apps/obuntu.png
 install -Dm0644 "$BRAND/obuntu-logo-128.png" /usr/share/icons/hicolor/128x128/apps/obuntu.png
 install -Dm0644 "$BRAND/obuntu-logo-512.png" /usr/share/pixmaps/obuntu-logo.png
+# Canonical OSmund icon names (same OSmund Ring + Scarlet Arc mark)
+install -Dm0644 "$BRAND/osmund-logo.svg" /usr/share/icons/hicolor/scalable/apps/osmund.svg 2>/dev/null || install -Dm0644 "$BRAND/obuntu-logo.svg" /usr/share/icons/hicolor/scalable/apps/osmund.svg
+install -Dm0644 "$BRAND/osmund-logo-dark.svg" /usr/share/icons/hicolor/scalable/apps/osmund-dark.svg 2>/dev/null || true
+install -Dm0644 "$BRAND/osmund-logo-light.svg" /usr/share/icons/hicolor/scalable/apps/osmund-light.svg 2>/dev/null || true
+install -Dm0644 "$BRAND/osmund-logo-512.png" /usr/share/icons/hicolor/512x512/apps/osmund.png 2>/dev/null || install -Dm0644 "$BRAND/obuntu-logo-512.png" /usr/share/icons/hicolor/512x512/apps/osmund.png
+install -Dm0644 "$BRAND/osmund-logo-128.png" /usr/share/icons/hicolor/128x128/apps/osmund.png 2>/dev/null || install -Dm0644 "$BRAND/obuntu-logo-128.png" /usr/share/icons/hicolor/128x128/apps/osmund.png
+install -Dm0644 "$BRAND/osmund-logo-512.png" /usr/share/pixmaps/osmund-logo.png 2>/dev/null || install -Dm0644 "$BRAND/obuntu-logo-512.png" /usr/share/pixmaps/osmund-logo.png
 gtk-update-icon-cache -q /usr/share/icons/hicolor 2>/dev/null || true
 
 # Build ONLY the default Obuntu open-tip Droplet cursor set (~3 MB, zero bibata bloat by default).

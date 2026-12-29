@@ -633,7 +633,7 @@ mod tests {
 
     #[test]
     fn windows_adapter_implements_osmund_core_traits_and_theme_parity() {
-        assert_eq!(verify_core_theme_parity().expect("theme parity"), 29);
+        assert_eq!(verify_core_theme_parity().expect("theme parity"), 33);
 
         let tmp = std::env::temp_dir().join(format!("osmund-win-adapter-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&tmp);

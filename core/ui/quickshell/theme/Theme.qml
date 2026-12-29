@@ -25,6 +25,36 @@ Singleton {
     })
     property bool dark: true
 
+    // Glass surfaces: a theme's optional [glass] table (obuntu-theme-set cleans it and leaves it out in Power
+    // saver or with Reduce transparency). null = solid surfaces, and every token below is then exactly
+    // the plain colour, radius or border the surfaces always had.
+    property var glass: null
+    readonly property bool isGlass: !!t.glass
+    readonly property color panelBg: t.isGlass ? t.alpha(c.bg, t.glass.panel_opacity) : c.bg     // panels, dialogs, menus
+    readonly property color barBg: t.isGlass ? t.alpha(c.bg, t.glass.bar_opacity) : c.bg         // top bar, dock
+    readonly property color windowBg: t.isGlass ? t.alpha(c.bg, t.glass.window_opacity) : c.bg   // OSmund's own windows
+    // Something that opens over other text in the same window: the blur can't reach that text, so nearly solid
+    readonly property color sheetBg: t.isGlass ? t.alpha(c.bg, 0.96) : c.bg
+    // On glass, GlassRim draws the single crisp 1px optical specular rim — no double border
+    readonly property color panelBorder: t.isGlass ? "transparent" : c.border
+    function panelRadius(n) { return t.isGlass ? t.glass.radius : n; }
+    function menuRadius(n) { return t.isGlass ? Math.round(t.glass.radius * 0.68) : n; }
+    function glassLight(share) { return Qt.rgba(1, 1, 1, t.isGlass ? Math.min(1, t.glass.edge * share) : 0); }
+    function glassWorst(colors, glass, isDark) {
+        const q = Qt.color(String(colors.bg)), a = Math.min(glass.panel_opacity, glass.bar_opacity);
+        const w = isDark ? Math.min(1, glass.blur_brightness) * (1 - a) : 0;
+        return Qt.rgba(q.r * a + w, q.g * a + w, q.b * a + w, 1);
+    }
+    // shell.json -> the palette the shell uses. On glass, cards and hairlines are translucent too.
+    function palette(parsed) {
+        const g = parsed.glass, isDark = parsed.appearance !== "light";
+        if (!g) return t.readable(parsed.colors);
+        const out = Object.assign({}, t.readable(parsed.colors, t.glassWorst(parsed.colors, g, isDark)));
+        out.surface = t.alpha(out.surface, g.card_opacity).toString();
+        out.border = t.alpha(out.fg, isDark ? 0.11 : 0.12).toString();
+        return out;
+    }
+
     // Typography: UI text in Inter, glyph icons and code in JetBrains Mono (Nerd Font).
     // Your picks from Appearance > Fonts (obuntu-font) override them.
     property string font: "Inter"
@@ -92,8 +122,8 @@ Singleton {
     readonly property color onAccent: onColor(c.accent)
     readonly property color onRed: onColor(c.red)
 
-    // Overlay backdrop dim
-    readonly property color scrim: Qt.rgba(0, 0, 0, t.dark ? 0.45 : 0.25)
+    // Overlay backdrop dim (airy 0.12 on glass so scrim + elevation shadow stays strictly below Hyprland ignore_alpha)
+    readonly property color scrim: Qt.rgba(0, 0, 0, t.isGlass ? 0.12 : t.dark ? 0.45 : 0.25)
 
     function alpha(col, a) {
         const q = Qt.color(col);
@@ -115,9 +145,10 @@ Singleton {
     // hard to read at the bar's 10-11px. Panels and cards sit on `surface`, so the
     // check is against the lower of bg and surface. Nudge muted toward fg just far
     // enough; themes that already pass keep their exact colour.
-    function readable(colors) {
+    // `behind` (optional) is one more background to check against.
+    function readable(colors, behind) {
         if (!colors || !colors.muted || !colors.bg || !colors.fg) return colors;
-        const worst = m => Math.min(contrast(m, colors.bg), colors.surface ? contrast(m, colors.surface) : 99);
+        const worst = m => Math.min(contrast(m, colors.bg), colors.surface ? contrast(m, colors.surface) : 99, behind ? contrast(m, behind) : 99);
         if (worst(colors.muted) >= 4.5) return colors;
         const m = Qt.color(String(colors.muted)), f = Qt.color(String(colors.fg));
         let out = colors.muted;
@@ -136,7 +167,8 @@ Singleton {
     // Use these for words and glyphs; keep Theme.c.* for dots, bars and fills.
     function textTone(col) {
         const bg = c.bg, sf = c.surface || c.bg;
-        const worst = x => Math.min(contrast(x, bg), contrast(x, sf));
+        const gw = t.isGlass ? t.glassWorst(c, t.glass, t.dark) : bg;
+        const worst = x => Math.min(contrast(x, bg), contrast(x, sf), contrast(x, gw));
         const m = Qt.color(String(col));
         if (worst(m) >= 4.5) return m;
         // shade toward black on a light theme, white on a dark one: the hue stays recognisable
@@ -226,8 +258,11 @@ Singleton {
     function _applyShellTheme(raw) {
         try {
             const parsed = JSON.parse(raw);
-            if (parsed && parsed.colors) t.c = t.readable(parsed.colors);
             if (parsed && parsed.appearance) t.dark = parsed.appearance !== "light";
+            if (parsed && parsed.colors) {
+                t.glass = parsed.glass || null;
+                t.c = t.palette(parsed);
+            }
         } catch (e) {}
     }
 

@@ -45,7 +45,7 @@ ShellRoot {
         onLoaded: {
             try {
                 const parsed = JSON.parse(text());
-                if (parsed && parsed.colors) root.theme = Theme.readable(parsed.colors);
+                if (parsed && parsed.colors) root.theme = Theme.palette(parsed);
             } catch (e) {}
         }
     }
@@ -59,7 +59,7 @@ ShellRoot {
         onLoaded: {
             try {
                 const parsed = JSON.parse(text());
-                if (parsed && parsed.colors) root.theme = Theme.readable(parsed.colors);
+                if (parsed && parsed.colors) root.theme = Theme.palette(parsed);
             } catch (e) {}
         }
     }

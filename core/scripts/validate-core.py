@@ -2,7 +2,7 @@
 """Validate OSmund Core invariants across QML, JSON specs, brand assets, and Rust crates.
 
 Checks:
-  1. All 72 shared Quickshell QML files exist, have balanced delimiters (comment/string aware),
+  1. All 73 shared Quickshell QML files exist, have balanced delimiters (comment/string aware),
      contain valid imports, and carry zero stale legacy fallback palette tokens.
   2. Theme fallback singletons (`Theme.qml`, `shell.qml`, `spacedock/Commons/Color.qml`,
      `RichTextRender.js`) match `osmund-admiralty` in `core/themes/manifest.json`.
@@ -21,7 +21,7 @@ import sys
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[2]
 CORE_ROOT = REPO_ROOT / "core"
 QUICKSHELL_DIR = CORE_ROOT / "ui" / "quickshell"
-EXPECTED_QML_COUNT = 72
+EXPECTED_QML_COUNT = 73
 LEGACY_HEX_TOKENS = (
     "#0b0e14",
     "#0b0f17",
