@@ -1,0 +1,16 @@
+{
+  "id": "windows-11",
+  "display_name": "Windows 11",
+  "description": "1:1 Windows 11 look & feel — 48px centered bottom taskbar with Start menu, right tray/clock, and floating/Snap windows.",
+  "bar": "bottom",
+  "bar_height_px": 48,
+  "taskbar": "centered",
+  "dock": "hidden",
+  "launcher": "start-menu-center",
+  "window_layout": "freedom",
+  "titlebar_buttons": "right-icons",
+  "gaps_in_px": 0,
+  "gaps_out_px": 0,
+  "border_px": 1,
+  "addon_id": "osmund-layout-windows-11"
+}

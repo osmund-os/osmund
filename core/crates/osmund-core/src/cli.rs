@@ -14,6 +14,7 @@ pub enum CliCommand {
     Doctor,
     Audit,
     Theme,
+    Layout,
     Mcp,
     Computer,
     Ai,
@@ -21,11 +22,12 @@ pub enum CliCommand {
 }
 
 impl CliCommand {
-    pub const ALL: [CliCommand; 8] = [
+    pub const ALL: [CliCommand; 9] = [
         CliCommand::Status,
         CliCommand::Doctor,
         CliCommand::Audit,
         CliCommand::Theme,
+        CliCommand::Layout,
         CliCommand::Mcp,
         CliCommand::Computer,
         CliCommand::Ai,
@@ -39,6 +41,7 @@ impl CliCommand {
             CliCommand::Doctor => "doctor",
             CliCommand::Audit => "audit",
             CliCommand::Theme => "theme",
+            CliCommand::Layout => "layout",
             CliCommand::Mcp => "mcp",
             CliCommand::Computer => "computer",
             CliCommand::Ai => "ai",
@@ -60,6 +63,9 @@ impl CliCommand {
             }
             CliCommand::Theme => {
                 "Switch coordinated dark/light themes (osmund theme dark | light | <id>)."
+            }
+            CliCommand::Layout => {
+                "Switch or manage declarative desktop layouts (osmund layout list | set <id> | current | install <url|path> | remove <id>)."
             }
             CliCommand::Mcp => {
                 "Start local/computer MCP servers or register across AI clients (osmund mcp register)."
@@ -92,6 +98,7 @@ impl FromStr for CliCommand {
             "doctor" => Ok(CliCommand::Doctor),
             "audit" => Ok(CliCommand::Audit),
             "theme" => Ok(CliCommand::Theme),
+            "layout" => Ok(CliCommand::Layout),
             "mcp" => Ok(CliCommand::Mcp),
             "computer" => Ok(CliCommand::Computer),
             "ai" => Ok(CliCommand::Ai),
@@ -148,7 +155,7 @@ where
 
     let cmd_str = iter
         .next()
-        .ok_or_else(|| "missing osmund subcommand (expected status|doctor|audit|theme|mcp|computer|ai|snapshot)".to_string())?;
+        .ok_or_else(|| "missing osmund subcommand (expected status|doctor|audit|theme|layout|mcp|computer|ai|snapshot)".to_string())?;
     let command = CliCommand::from_str(&cmd_str)?;
     let args = iter.collect();
     Ok(CliInvocation {

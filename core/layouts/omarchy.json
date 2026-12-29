@@ -1,0 +1,17 @@
+{
+  "id": "omarchy",
+  "display_name": "Omarchy",
+  "description": "Keyboard-first tiling — flush top bar, zero dock, pure dwindle tiling, no titlebars, and Spotlight.",
+  "bar": "top",
+  "bar_height_px": 24,
+  "taskbar": "none",
+  "dock": "hidden",
+  "launcher": "spotlight",
+  "window_layout": "dwindle",
+  "titlebar_buttons": "none",
+  "gaps_in_px": 4,
+  "gaps_out_px": 8,
+  "border_px": 2,
+  "preferred_theme": "osmund-admiralty",
+  "addon_id": "osmund-layout-omarchy"
+}

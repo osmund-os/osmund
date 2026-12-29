@@ -168,6 +168,9 @@ def validate_quickshell(admiralty: dict[str, str]) -> list[str]:
             errors.append(f"Theme.qml missing Admiralty fallback {k}={hex_val}")
         if f'{k}: "{hex_val}"' not in shell_qml:
             errors.append(f"shell.qml missing Admiralty fallback {k}={hex_val}")
+    for layout_token in ("/osmund/current/layout.json", "barPosition", "dockMode", "launcherStyle"):
+        if layout_token not in theme_qml:
+            errors.append(f"Theme.qml missing declarative layout token {layout_token!r}")
 
     color_map = {
         "background": admiralty["bg"],
@@ -253,9 +256,41 @@ def validate_specs() -> tuple[list[str], dict[str, str]]:
     cli = json.loads((CORE_ROOT / "cli-spec" / "commands.json").read_text(encoding="utf-8"))
     if cli.get("cli") != "osmund":
         errors.append("commands.json cli must be 'osmund'")
-    for cmd in ("status", "doctor", "audit", "theme", "mcp", "computer", "ai", "snapshot"):
+    for cmd in ("status", "doctor", "audit", "theme", "layout", "mcp", "computer", "ai", "snapshot"):
         if cmd not in cli.get("commands", {}):
             errors.append(f"commands.json missing command '{cmd}'")
+
+    layouts_dir = CORE_ROOT / "layouts"
+    expected_layouts = ("osmund", "windows-11", "omarchy", "ubuntu", "macos")
+    valid_bar = {"top", "bottom", "hidden"}
+    valid_taskbar = {"none", "centered", "left"}
+    valid_dock = {"bottom-pill", "left-rail", "hidden"}
+    valid_launcher = {"spotlight", "start-menu-center", "start-menu-left"}
+    valid_win = {"freedom", "tiling", "dwindle", "master"}
+    valid_tb = {"none", "right-icons", "left-dots"}
+    for lid in expected_layouts:
+        lp = layouts_dir / f"{lid}.json"
+        if not lp.is_file():
+            errors.append(f"core/layouts/{lid}.json missing")
+            continue
+        spec = json.loads(lp.read_text(encoding="utf-8"))
+        if spec.get("id") != lid:
+            errors.append(f"core/layouts/{lid}.json id mismatch: {spec.get('id')!r}")
+        if spec.get("bar") not in valid_bar:
+            errors.append(f"core/layouts/{lid}.json invalid bar: {spec.get('bar')!r}")
+        if spec.get("taskbar") not in valid_taskbar:
+            errors.append(f"core/layouts/{lid}.json invalid taskbar: {spec.get('taskbar')!r}")
+        if spec.get("dock") not in valid_dock:
+            errors.append(f"core/layouts/{lid}.json invalid dock: {spec.get('dock')!r}")
+        if spec.get("launcher") not in valid_launcher:
+            errors.append(f"core/layouts/{lid}.json invalid launcher: {spec.get('launcher')!r}")
+        if spec.get("window_layout") not in valid_win:
+            errors.append(f"core/layouts/{lid}.json invalid window_layout: {spec.get('window_layout')!r}")
+        if spec.get("titlebar_buttons") not in valid_tb:
+            errors.append(f"core/layouts/{lid}.json invalid titlebar_buttons: {spec.get('titlebar_buttons')!r}")
+        if "flea_layout" in spec and spec["flea_layout"] is not None:
+            if not isinstance(spec["flea_layout"], str) or not spec["flea_layout"].strip():
+                errors.append(f"core/layouts/{lid}.json invalid optional flea_layout: {spec.get('flea_layout')!r}")
 
     return errors, admiralty
 

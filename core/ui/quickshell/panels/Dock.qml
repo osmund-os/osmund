@@ -143,13 +143,21 @@ PanelWindow {
     // after the real setting loaded, so windows stopped short of the bottom and the
     // hidden dock's trigger strip sat above the screen edge (never revealed).
     property bool settingsLoaded: false
-    visible: settingsLoaded && !hiddenByUser && dockStyle !== "spacedock"
-    anchors.bottom: true
-    margins.bottom: autohide === "off" ? 6 : 0
-    exclusiveZone: (visible && autohide === "off") ? (implicitHeight + 6) : 0
-    implicitWidth: Math.ceil((row.implicitWidth + 16) * k)
+    readonly property bool leftRail: Theme.isLeftDock
+    visible: settingsLoaded && !hiddenByUser && dockStyle !== "spacedock" && Theme.dockMode !== "hidden"
+    anchors.bottom: !leftRail
+    anchors.left: leftRail
+    anchors.top: leftRail
+    margins.bottom: (!leftRail && autohide === "off") ? 6 : 0
+    margins.left: (leftRail && autohide === "off") ? 4 : 0
+    exclusiveZone: (visible && autohide === "off") ? ((leftRail ? implicitWidth : implicitHeight) + (leftRail ? 4 : 6)) : 0
+    implicitWidth: leftRail
+        ? (shown ? Math.ceil(44 * k) : 3)
+        : Math.ceil((row.implicitWidth + 16) * k)
     // When hidden only a thin strip stays at the screen edge to catch the mouse
-    implicitHeight: shown ? Math.ceil(36 * k) + (autohide === "off" ? 0 : 6) : 3
+    implicitHeight: leftRail
+        ? Math.ceil((row.implicitHeight + 16) * k)
+        : (shown ? Math.ceil(36 * k) + (autohide === "off" ? 0 : 6) : 3)
 
     FileView {
         path: Quickshell.env("HOME") + "/.config/obuntu/dock-settings.json"
@@ -593,7 +601,7 @@ PanelWindow {
             }
         }
         id: content
-        width: row.implicitWidth + 16
+        width: dock.leftRail ? 44 : (row.implicitWidth + 16)
         Item { id: kbSink }
         // Last child, on top: sees every press first, closes another open popup
         // (the dock is let through popups' focus grabs, see FocusGuard) and passes
@@ -604,18 +612,20 @@ PanelWindow {
             acceptedButtons: Qt.AllButtons
             onPressed: mouse => { FocusGuard.barPressed(dock); mouse.accepted = false; }
         }
-        height: 36
+        height: dock.leftRail ? (row.implicitHeight + 16) : 36
         scale: dock.k
         transformOrigin: Item.TopLeft
-        y: dock.shown ? 0 : dock.implicitHeight + 8
+        x: dock.leftRail ? (dock.shown ? 0 : -(dock.implicitWidth + 8)) : 0
+        y: dock.leftRail ? 0 : (dock.shown ? 0 : dock.implicitHeight + 8)
         opacity: dock.shown ? 1 : 0
+        Behavior on x { NumberAnimation { duration: Theme.normal; easing.type: Theme.easing } }
         Behavior on y { NumberAnimation { duration: Theme.normal; easing.type: Theme.easing } }
         Behavior on opacity { NumberAnimation { duration: Theme.normal } }
 
         // Crisp flat obsidian strip (or sculpted full-capsule liquid glass pill on glass themes)
         Rectangle {
             anchors.fill: parent
-            radius: Theme.isGlass ? height / 2 : Theme.menuRadius(4)
+            radius: Theme.isGlass ? (dock.leftRail ? 14 : height / 2) : Theme.menuRadius(4)
             color: Theme.isGlass ? Theme.barBg : Theme.panelBg
             opacity: Theme.isGlass ? 1.0 : 0.96
             border.width: 1
@@ -623,10 +633,12 @@ PanelWindow {
             GlassRim {}
         }
 
-        RowLayout {
+        GridLayout {
             id: row
             anchors.centerIn: parent
-            spacing: 2
+            columns: dock.leftRail ? 1 : 128
+            rowSpacing: 2
+            columnSpacing: 2
 
             // Obuntu mark launcher (left anchor, mirrors TopBar -> Go... Super+Space)
             Item {

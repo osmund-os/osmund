@@ -78,6 +78,18 @@ impl OsPaths {
         self.legacy_config_dir.join("current").join("shell.json")
     }
 
+    pub fn layout_json(&self) -> PathBuf {
+        self.config_dir.join("current").join("layout.json")
+    }
+
+    pub fn legacy_layout_json(&self) -> PathBuf {
+        self.legacy_config_dir.join("current").join("layout.json")
+    }
+
+    pub fn addon_layouts_dir(&self) -> PathBuf {
+        self.config_dir.join("layouts")
+    }
+
     pub fn appearance_json(&self) -> PathBuf {
         self.config_dir.join("appearance.json")
     }

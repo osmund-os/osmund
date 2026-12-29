@@ -573,6 +573,37 @@ fn companion_protocol_parser_matches_shared_mobile_test_vectors() {
 }
 
 #[test]
+fn declarative_layout_manifests_match_rust_presets_and_paths() {
+    let layouts_dir = repo_root().join("core").join("layouts");
+    for id in osmund_core::BUILTIN_LAYOUT_IDS {
+        let raw = fs::read_to_string(layouts_dir.join(format!("{id}.json")))
+            .unwrap_or_else(|e| panic!("missing core/layouts/{id}.json: {e}"))
+            .replace("\r\n", "\n");
+        let parsed = osmund_core::LayoutSpec::from_layout_json(&raw)
+            .unwrap_or_else(|e| panic!("failed parsing core/layouts/{id}.json: {e}"));
+        let expected = osmund_core::builtin_layout(id).expect("builtin layout preset");
+        assert_eq!(parsed, expected, "core/layouts/{id}.json drifted from Rust preset");
+    }
+
+    let inv = parse_cli_invocation(["osmund", "layout", "set", "windows-11"]).unwrap();
+    assert_eq!(inv.command, CliCommand::Layout);
+    assert_eq!(inv.args, vec!["set", "windows-11"]);
+
+    let paths = OsPaths::resolve(OsKind::Linux, "/home/alice", None, None, None);
+    assert!(paths.layout_json().ends_with("osmund/current/layout.json"));
+    assert!(paths.legacy_layout_json().ends_with("obuntu/current/layout.json"));
+    assert!(paths.addon_layouts_dir().ends_with("osmund/layouts"));
+
+    // Zero-bloat enum size checks
+    assert_eq!(std::mem::size_of::<osmund_core::BarPosition>(), 1);
+    assert_eq!(std::mem::size_of::<osmund_core::TaskbarMode>(), 1);
+    assert_eq!(std::mem::size_of::<osmund_core::DockMode>(), 1);
+    assert_eq!(std::mem::size_of::<osmund_core::LauncherStyle>(), 1);
+    assert_eq!(std::mem::size_of::<osmund_core::WindowLayoutMode>(), 1);
+    assert_eq!(std::mem::size_of::<osmund_core::TitlebarButtons>(), 1);
+}
+
+#[test]
 #[ignore = "run with `cargo test --release -- --ignored --nocapture` to print hot-path throughput"]
 fn bench_redact_pii_throughput() {
     use std::hint::black_box;
