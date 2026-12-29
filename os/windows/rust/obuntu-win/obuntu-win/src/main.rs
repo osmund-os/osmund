@@ -101,7 +101,7 @@ USAGE:
   obuntu-win purge-replaced [--include-capabilities] [--dry-run]
   obuntu-win ai status|models|enable [--mcp]|disable|pause|resume|stop|purge-windows-ai|diagnose [--ask] [--dry-run] [--json]
   obuntu-win computer observe|click|hover|drag|type|key|scroll|focus|open-app|open-url|screenshot|stop [--json]
-  obuntu-win mcp [--computer] [--print-config] [--self-test] | register [--enable-control] [--dry-run] [--json]
+  osmund-win mcp [--ui | --computer] [--print-config] [--self-test] | register [--enable-control] [--dry-run] [--json]  (zero-vision semantic UI + deterministic JSON-RPC 2.0 MCP stdio server)
   obuntu-win plugin list|new <name>|enable <id>|disable <id>|test <id>|dir [--json]
   obuntu-win elevate [args...]   (triggers official Windows UAC consent prompt for admin apply/shell)
   obuntu-win replacements [--json]
@@ -1616,6 +1616,7 @@ fn main() {
         }
         "mcp" => {
             let include_computer = has_flag(&args, "--computer");
+            let ui_server_mode = has_flag(&args, "--ui");
             let is_register = args.get(1).map(String::as_str) == Some("register")
                 || has_flag(&args, "--register");
             #[cfg(windows)]
@@ -1636,6 +1637,11 @@ fn main() {
                             std::process::exit(1);
                         }
                     }
+                } else if ui_server_mode {
+                    if let Err(e) = win_ai::run_semantic_ui_mcp_stdio() {
+                        eprintln!("mcp --ui error: {e}");
+                        std::process::exit(1);
+                    }
                 } else if let Err(e) = win_ai::run_mcp_stdio(include_computer) {
                     eprintln!("mcp error: {e}");
                     std::process::exit(1);
@@ -1644,8 +1650,54 @@ fn main() {
             #[cfg(not(windows))]
             {
                 let _ = is_register;
-                let tools = obuntu_win_core::ai_control::mcp_tools_list(include_computer);
-                println!("[linux] obuntu-win mcp exposes {} tools (computer={include_computer})", tools.len());
+                use obuntu_win_core::semantic_ui::{
+                    serve_windows_semantic_ui_stdio, WindowsSemanticMcpProvider,
+                    WindowsSemanticUiBackend,
+                };
+                use osmund_mcp::{McpJsonRpcServer, SafetyPolicy};
+
+                if ui_server_mode {
+                    let backend = WindowsSemanticUiBackend::for_live_preview();
+                    let stdin = std::io::stdin();
+                    let stdout = std::io::stdout();
+                    if let Err(e) = serve_windows_semantic_ui_stdio(
+                        backend,
+                        SafetyPolicy::default(),
+                        stdin.lock(),
+                        stdout.lock(),
+                    ) {
+                        eprintln!("mcp --ui stdio error: {e}");
+                        std::process::exit(1);
+                    }
+                    return;
+                }
+
+                let provider = WindowsSemanticMcpProvider::for_live_preview(include_computer);
+                let server = McpJsonRpcServer::new(provider);
+                if has_flag(&args, "--self-test") {
+                    let t0 = std::time::Instant::now();
+                    let obs = server
+                        .handle_message(r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"observe","arguments":{}}}"#)
+                        .unwrap_or_default();
+                    let us = t0.elapsed().as_micros();
+                    let ok = obs.contains(r#"\"vision_tokens\":0"#) && obs.contains(r#""isError":false"#);
+                    if !ok {
+                        eprintln!("mcp self-test failed: {obs}");
+                        std::process::exit(1);
+                    }
+                    let tools = obuntu_win_core::ai_control::mcp_tools_list(include_computer).len()
+                        + obuntu_win_core::semantic_ui::semantic_mcp_tools_list().len();
+                    println!(
+                        "MCP self-test PASS (tools={tools}, computer={include_computer}, semantic_observe={us}us, vision_tokens=0)"
+                    );
+                } else {
+                    let stdin = std::io::stdin();
+                    let stdout = std::io::stdout();
+                    if let Err(e) = server.serve_stdio(stdin.lock(), stdout.lock()) {
+                        eprintln!("mcp stdio error: {e}");
+                        std::process::exit(1);
+                    }
+                }
             }
         }
         "plugin" => {

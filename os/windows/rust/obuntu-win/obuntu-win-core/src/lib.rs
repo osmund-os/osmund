@@ -24,6 +24,7 @@ pub mod plugins;
 pub mod qml_bridge;
 pub mod redact;
 pub mod replacements;
+pub mod semantic_ui;
 pub mod simd_ops;
 pub mod subsystems;
 pub mod theme;

@@ -25,6 +25,12 @@ use obuntu_win_core::plugins::{
     set_plugin_enabled, DiscoveredPlugin, PluginOutput,
 };
 use obuntu_win_core::redact::redact_secrets;
+use obuntu_win_core::semantic_ui::{
+    build_semantic_tree, default_actions_for_role, find_nodes, map_win32_class_to_role,
+    resolve_node, sanitize_semantic_text, semantic_mcp_tools_list, synthesize_osmund_shell_nodes,
+    to_core_semantic_tree, SemanticNode, SemanticQuery, SemanticRect, SemanticState,
+    SemanticTreeSnapshot,
+};
 use obuntu_win_core::theme::{default_bin_dir, default_state_root, load_active_theme};
 use serde::Serialize;
 use serde_json::{json, Value};
@@ -554,6 +560,259 @@ pub fn computer_observe(include_clipboard: bool) -> DesktopObservation {
     }
 }
 
+/// Builds a complete zero-vision (`vision_tokens: 0`) semantic UI + window tree snapshot
+/// across OSmund shell / Quickshell widgets, `obuntu-win-wm` windows, and live Win32 UIA controls.
+pub fn observe_semantic_tree() -> SemanticTreeSnapshot {
+    let obs = computer_observe(false);
+    let cur_dir = default_state_root().join("current");
+    let layout = obuntu_win_core::osmund_adapter::load_active_layout(Some(&cur_dir));
+    let theme = load_active_theme(Some(&cur_dir));
+    let bar_cfg = obuntu_win_core::obuntu_config::BarConfig::load();
+    let dock_cfg = obuntu_win_core::obuntu_config::DockSettings::load();
+    let pins = obuntu_win_core::obuntu_config::load_dock_pins();
+    let wm_state = match send_wm_ipc(&WmCommand::GetState) {
+        Some(WmResponse::Ok { state }) => state,
+        _ => None,
+    };
+
+    let mut nodes = synthesize_osmund_shell_nodes(
+        (obs.screen_w, obs.screen_h),
+        &layout,
+        &theme,
+        &bar_cfg,
+        &dock_cfg,
+        &pins,
+        wm_state.as_ref(),
+    );
+
+    // Enrich WM window nodes with exact live Win32 rects or append unmanaged top-level windows
+    let mut active_hwnd: Option<u64> = None;
+    for win in &obs.windows {
+        if win.active {
+            active_hwnd = Some(win.hwnd);
+        }
+        let wid = format!("wm:win:{}", win.hwnd);
+        if let Some(existing) = nodes.iter_mut().find(|n| n.id == wid) {
+            existing.rect = SemanticRect::new(win.x, win.y, win.w, win.h);
+            existing.state.focused = win.active;
+            existing.state.visible = true;
+        } else {
+            let role = map_win32_class_to_role(&win.class_name);
+            nodes.push(SemanticNode {
+                id: wid,
+                source: "win32-uia".into(),
+                role: role.into(),
+                name: win.title.clone(),
+                text: format!("class={}", win.class_name),
+                rect: SemanticRect::new(win.x, win.y, win.w, win.h),
+                state: SemanticState {
+                    visible: true,
+                    enabled: true,
+                    focused: win.active,
+                    selected: win.active,
+                    ..SemanticState::default()
+                },
+                actions: default_actions_for_role(role),
+                ipc: Some(format!("wm://focus_window/{}", win.hwnd)),
+                hwnd: Some(win.hwnd),
+                parent_id: None,
+                children: Vec::new(),
+            });
+        }
+    }
+
+    // Append foreground Win32 / UIA child controls (`uia:<hwnd>:<idx>`)
+    let parent_win_id = active_hwnd.map(|h| format!("wm:win:{h}"));
+    for (idx, el) in obs.elements.iter().enumerate() {
+        let role = map_win32_class_to_role(&el.role);
+        let nid = format!("uia:{}:{}", active_hwnd.unwrap_or(0), idx + 1);
+        nodes.push(SemanticNode {
+            id: nid,
+            source: "win32-uia".into(),
+            role: role.into(),
+            name: el.label.clone(),
+            text: el.role.clone(),
+            rect: SemanticRect::new(el.x, el.y, el.w, el.h),
+            state: SemanticState::default(),
+            actions: default_actions_for_role(role),
+            ipc: None,
+            hwnd: active_hwnd,
+            parent_id: parent_win_id.clone(),
+            children: Vec::new(),
+        });
+    }
+
+    build_semantic_tree(obs.screen_w, obs.screen_h, obs.locked, &layout, &theme, nodes)
+}
+
+/// Directly executes a deterministic local OSmund IPC target (`qs://`, `wm://`, `osmund://`)
+/// in <1 ms with zero pointer movement or vision tokens.
+pub fn dispatch_semantic_ipc_call(target: &str, args: &[String]) -> Result<String, String> {
+    let trimmed = target.trim();
+    if let Some(rest) = trimmed.strip_prefix("qs://") {
+        let (panel, method) = rest
+            .split_once('/')
+            .ok_or_else(|| format!("invalid qs:// target '{trimmed}' (expected qs://<target>/<method>)"))?;
+        let arg_refs: Vec<&str> = args.iter().map(String::as_str).collect();
+        let ok = crate::win_qml_bridge::try_qs_ipc_pub(panel, method, &arg_refs);
+        return Ok(json!({
+            "ok": ok,
+            "ipc": trimmed,
+            "vision_tokens": 0,
+        })
+        .to_string());
+    }
+    if let Some(rest) = trimmed.strip_prefix("wm://") {
+        let parts: Vec<&str> = rest.split('/').collect();
+        let cmd = match parts.as_slice() {
+            ["focus_workspace", ws] => {
+                let n: u8 = ws.parse().map_err(|_| format!("invalid workspace '{ws}'"))?;
+                WmCommand::FocusWorkspace { workspace: n }
+            }
+            ["focus_window", hwnd] => {
+                let h: u64 = hwnd.parse().map_err(|_| format!("invalid hwnd '{hwnd}'"))?;
+                WmCommand::FocusWindow { hwnd: h }
+            }
+            ["reload_config"] => WmCommand::ReloadConfig,
+            ["cycle_layout"] => WmCommand::CycleLayout,
+            ["set_layout", mode] => {
+                let parsed = match mode.to_ascii_lowercase().as_str() {
+                    "master" => obuntu_win_core::layout::LayoutMode::Master,
+                    "float" | "floating" | "freedom" => obuntu_win_core::layout::LayoutMode::Floating,
+                    _ => obuntu_win_core::layout::LayoutMode::Dwindle,
+                };
+                WmCommand::SetLayout { mode: parsed }
+            }
+            _ => return Err(format!("unsupported wm:// target '{trimmed}'")),
+        };
+        let resp = send_wm_ipc(&cmd);
+        return Ok(json!({
+            "ok": resp.is_some(),
+            "ipc": trimmed,
+            "vision_tokens": 0,
+        })
+        .to_string());
+    }
+    if let Some(rest) = trimmed.strip_prefix("osmund://") {
+        let (domain, val) = rest
+            .split_once('/')
+            .ok_or_else(|| format!("invalid osmund:// target '{trimmed}'"))?;
+        match domain {
+            "layout" => {
+                let spec = crate::win_ops::apply_layout_live(val, false)?;
+                return Ok(spec.to_layout_json());
+            }
+            "theme" => {
+                let resolved = osmund_core::resolve_theme(val)
+                    .map(|p| p.id)
+                    .unwrap_or(val);
+                let theme = crate::win_ops::apply_theme(resolved, false)?;
+                return Ok(json!({"ok": true, "theme": theme.id, "vision_tokens": 0}).to_string());
+            }
+            "launch" => {
+                let launch_args = vec![val.to_string()];
+                if let Some(res) =
+                    crate::win_qml_bridge::dispatch_qml_shim("obuntu-launch", &launch_args)
+                {
+                    res?;
+                    return Ok(json!({"ok": true, "launched": val, "vision_tokens": 0}).to_string());
+                }
+                return computer_open_app(val, true);
+            }
+            _ => return Err(format!("unsupported osmund:// domain '{domain}'")),
+        }
+    }
+    Err(format!(
+        "unsupported ipc_call target '{trimmed}' (expected qs://, wm://, or osmund://)"
+    ))
+}
+
+/// Deterministically updates an OSmund desktop/shell property (`theme`, `layout`, `bar.*`,
+/// `dock.*`, `titlebars.enabled`) via config + live IPC.
+pub fn apply_semantic_set_prop(target: &str, prop: &str, value: &str) -> Result<String, String> {
+    if let Some(reason) = detect_sensitive_action("set_prop", value) {
+        return Err(format!("BLOCKED sensitive set_prop: {reason}"));
+    }
+    let key = prop.trim().to_ascii_lowercase();
+    match key.as_str() {
+        "layout" | "layout_id" => {
+            let spec = crate::win_ops::apply_layout_live(value, false)?;
+            return Ok(spec.to_layout_json());
+        }
+        "theme" | "theme_id" => {
+            let resolved = osmund_core::resolve_theme(value)
+                .map(|p| p.id)
+                .unwrap_or(value);
+            let theme = crate::win_ops::apply_theme(resolved, false)?;
+            return Ok(json!({"ok": true, "target": target, "prop": prop, "value": theme.id, "vision_tokens": 0}).to_string());
+        }
+        "bar.visible" | "bar.autohide" | "bar.clock" | "bar.date" | "bar.seconds" => {
+            let field = key.strip_prefix("bar.").unwrap_or("");
+            let mut cfg = obuntu_win_core::obuntu_config::BarConfig::load();
+            match field {
+                "visible" => cfg.visible = value == "true" || value == "1",
+                "autohide" => cfg.autohide = value == "true" || value == "1",
+                "clock" => cfg.clock = value.to_string(),
+                "date" => cfg.date = value.to_string(),
+                "seconds" => cfg.seconds = value == "true" || value == "1",
+                _ => {}
+            }
+            let bytes = serde_json::to_vec_pretty(&cfg).map_err(|e| e.to_string())?;
+            for dir in [
+                obuntu_win_core::obuntu_config::osmund_config_dir(),
+                obuntu_win_core::obuntu_config::obuntu_config_dir(),
+            ] {
+                let _ = write_file_atomic_windows_safe(&dir.join("bar.json"), &bytes);
+            }
+            let _ = send_wm_ipc(&WmCommand::ReloadConfig);
+        }
+        "dock.size" | "dock.autohide" | "dock.previews" | "dock.style" => {
+            let field = key.strip_prefix("dock.").unwrap_or("");
+            let mut cfg = obuntu_win_core::obuntu_config::DockSettings::load();
+            match field {
+                "size" => cfg.size = value.to_string(),
+                "autohide" => cfg.autohide = value.to_string(),
+                "previews" => cfg.previews = value.to_string(),
+                "style" => cfg.style = value.to_string(),
+                _ => {}
+            }
+            let bytes = serde_json::to_vec_pretty(&cfg).map_err(|e| e.to_string())?;
+            for dir in [
+                obuntu_win_core::obuntu_config::osmund_config_dir(),
+                obuntu_win_core::obuntu_config::obuntu_config_dir(),
+            ] {
+                let _ = write_file_atomic_windows_safe(&dir.join("dock-settings.json"), &bytes);
+            }
+            let _ = send_wm_ipc(&WmCommand::ReloadConfig);
+        }
+        "titlebars.enabled" => {
+            let en = value == "true" || value == "1";
+            let bytes = serde_json::to_vec_pretty(&json!({"enabled": en}))
+                .map_err(|e| e.to_string())?;
+            for dir in [
+                obuntu_win_core::obuntu_config::osmund_config_dir(),
+                obuntu_win_core::obuntu_config::obuntu_config_dir(),
+            ] {
+                let _ = write_file_atomic_windows_safe(&dir.join("titlebars.json"), &bytes);
+            }
+            let _ = send_wm_ipc(&WmCommand::ReloadConfig);
+        }
+        _ => {
+            return Err(format!(
+                "unsupported set_prop '{prop}' (supported: layout, theme, bar.*, dock.*, titlebars.enabled)"
+            ));
+        }
+    }
+    Ok(json!({
+        "ok": true,
+        "target": target,
+        "prop": prop,
+        "value": sanitize_semantic_text(value),
+        "vision_tokens": 0,
+    })
+    .to_string())
+}
+
 /// Checks every safety invariant before an AI actuation call:
 /// 1. Opt-in policy (`enabled` + `allow_mcp_control` when `from_mcp`)
 /// 2. Lock screen guard
@@ -733,6 +992,11 @@ fn resolve_target_xy(target: &str) -> Result<(i32, i32), String> {
         .find(|e| e.label.to_ascii_lowercase().contains(&low))
     {
         return Ok((el.x + el.w / 2, el.y + el.h / 2));
+    }
+    // Match by semantic UI node ID / IPC / name (e.g. `qs:bar:start`, `wm:win:1234`, `uia:1234:1`)
+    let tree = observe_semantic_tree();
+    if let Some(node) = resolve_node(&tree, t) {
+        return Ok(node.rect.center());
     }
     // Match by window title center
     if let Some(w) = obs
@@ -1573,6 +1837,112 @@ fn handle_mcp_tool_call(name: &str, args: &Value, allow_computer_tools: bool) ->
             }))
             .unwrap_or_default())
         }
+        // Native zero-vision semantic UI + deterministic window control actions (0 vision tokens, <1 ms)
+        "observe" => {
+            let tree = observe_semantic_tree();
+            serde_json::to_string_pretty(&tree).map_err(|e| e.to_string())
+        }
+        "find" => {
+            let q: SemanticQuery = serde_json::from_value(args.clone()).unwrap_or_default();
+            let tree = observe_semantic_tree();
+            let hits = find_nodes(&tree, &q);
+            Ok(serde_json::to_string_pretty(&json!({
+                "vision_tokens": 0,
+                "count": hits.len(),
+                "nodes": hits,
+            }))
+            .unwrap_or_default())
+        }
+        "set_layout" => {
+            let id = args
+                .get("layout_id")
+                .or_else(|| args.get("id"))
+                .and_then(Value::as_str)
+                .unwrap_or("osmund");
+            crate::win_ops::apply_layout_live(id, false).map(|spec| spec.to_layout_json())
+        }
+        "set_prop" => {
+            let target = args.get("target").and_then(Value::as_str).unwrap_or("osmund");
+            let prop = args.get("prop").and_then(Value::as_str).unwrap_or("");
+            let value = args.get("value").and_then(Value::as_str).unwrap_or("");
+            apply_semantic_set_prop(target, prop, value)
+        }
+        "ipc_call" => {
+            let target = args.get("target").and_then(Value::as_str).unwrap_or("");
+            let ipc_args: Vec<String> = args
+                .get("args")
+                .and_then(Value::as_array)
+                .map(|a| {
+                    a.iter()
+                        .filter_map(|v| v.as_str().map(String::from))
+                        .collect()
+                })
+                .unwrap_or_default();
+            dispatch_semantic_ipc_call(target, &ipc_args)
+        }
+        "click" => {
+            let target = args.get("target").and_then(Value::as_str).unwrap_or("");
+            let dbl = args.get("double").and_then(Value::as_bool).unwrap_or(false);
+            let right = args.get("right").and_then(Value::as_bool).unwrap_or(false);
+            let cap = args.get("caption").and_then(Value::as_str).unwrap_or("Click");
+            // Prefer zero-pointer direct IPC when clicking an OSmund shell node with an IPC target
+            let direct_ipc = if !dbl && !right {
+                let tree = observe_semantic_tree();
+                resolve_node(&tree, target)
+                    .and_then(|n| n.ipc.clone())
+                    .filter(|ipc| ipc.starts_with("qs://") || ipc.starts_with("wm://"))
+            } else {
+                None
+            };
+            if let Some(ipc) = direct_ipc {
+                check_control_gate("osmund-mcp", cap, true)
+                    .and_then(|_| dispatch_semantic_ipc_call(&ipc, &[]))
+            } else {
+                computer_click(target, dbl, right, cap, true)
+            }
+        }
+        "right_click" => {
+            let target = args.get("target").and_then(Value::as_str).unwrap_or("");
+            let cap = args.get("caption").and_then(Value::as_str).unwrap_or("Right Click");
+            computer_click(target, false, true, cap, true)
+        }
+        "hover" => {
+            let target = args.get("target").and_then(Value::as_str).unwrap_or("");
+            let cap = args.get("caption").and_then(Value::as_str).unwrap_or("Hover");
+            computer_hover(target, cap, true)
+        }
+        "type" => {
+            let text = args.get("text").and_then(Value::as_str).unwrap_or("");
+            let target = args.get("target").and_then(Value::as_str);
+            let submit = args.get("submit").and_then(Value::as_bool).unwrap_or(false);
+            let cap = args.get("caption").and_then(Value::as_str).unwrap_or("Type");
+            computer_type(text, target, submit, cap, true)
+        }
+        "key" => {
+            let combo = args.get("combo").and_then(Value::as_str).unwrap_or("");
+            let cap = args.get("caption").and_then(Value::as_str).unwrap_or("Key");
+            computer_key(combo, cap, true)
+        }
+        "scroll" => {
+            let dir = args.get("direction").and_then(Value::as_str).unwrap_or("down");
+            let amt = args.get("amount").and_then(Value::as_i64).unwrap_or(4) as i32;
+            computer_scroll(dir, amt, true)
+        }
+        "focus" => {
+            let target = args
+                .get("target")
+                .or_else(|| args.get("query"))
+                .and_then(Value::as_str)
+                .unwrap_or("");
+            let tree = observe_semantic_tree();
+            let direct_hwnd = resolve_node(&tree, target).and_then(|n| n.hwnd);
+            if let Some(hwnd) = direct_hwnd {
+                check_control_gate("osmund-mcp", "Focus Window", true)
+                    .and_then(|_| dispatch_semantic_ipc_call(&format!("wm://focus_window/{hwnd}"), &[]))
+            } else {
+                computer_focus_window(target, true)
+            }
+        }
         _ if allow_computer_tools && name.starts_with("computer_") => match name {
             "computer_observe" => {
                 let inc_clip = args.get("include_clipboard").and_then(Value::as_bool).unwrap_or(false);
@@ -1652,7 +2022,7 @@ fn handle_mcp_tool_call(name: &str, args: &Value, allow_computer_tools: bool) ->
 
     match result {
         Ok(raw) => {
-            let (safe, _) = redact_secrets(&raw);
+            let safe = sanitize_semantic_text(&raw);
             append_audit_entry(&ai_dir, name, "ok", "mcp call");
             (false, safe)
         }
@@ -1683,7 +2053,7 @@ pub fn dispatch_mcp_jsonrpc(req: &Value, include_computer: bool) -> Option<Value
                 "protocolVersion": negotiated,
                 "capabilities": { "tools": {} },
                 "serverInfo": {
-                    "name": if include_computer { "obuntu-computer" } else { "obuntu-local" },
+                    "name": if include_computer { "osmund-computer" } else { "osmund-local" },
                     "version": env!("CARGO_PKG_VERSION"),
                 }
             })
@@ -1692,7 +2062,11 @@ pub fn dispatch_mcp_jsonrpc(req: &Value, include_computer: bool) -> Option<Value
         "ping" => json!({}),
         "resources/list" => json!({ "resources": [] }),
         "prompts/list" => json!({ "prompts": [] }),
-        "tools/list" => json!({ "tools": mcp_tools_list(include_computer) }),
+        "tools/list" => {
+            let mut tools = mcp_tools_list(include_computer);
+            tools.extend(semantic_mcp_tools_list());
+            json!({ "tools": tools })
+        }
         "tools/call" => {
             let name = params.get("name").and_then(Value::as_str).unwrap_or("");
             let args = params.get("arguments").cloned().unwrap_or(json!({}));
@@ -1716,17 +2090,155 @@ pub fn dispatch_mcp_jsonrpc(req: &Value, include_computer: bool) -> Option<Value
     id.map(|id_v| json!({ "jsonrpc": "2.0", "id": id_v, "result": result }))
 }
 
+/// Live Win32/UIA + Quickshell + `obuntu-win-wm` implementation of Core's canonical
+/// `osmund_mcp::semantic::SemanticUiBackend` (`servers.osmund-ui`, 13 `ui_*` tools, 0 vision tokens).
+pub struct LiveWindowsSemanticUiBackend;
+
+impl osmund_mcp::semantic::SemanticUiBackend for LiveWindowsSemanticUiBackend {
+    fn observe_tree(&self) -> Result<osmund_mcp::semantic::SemanticTree, String> {
+        Ok(to_core_semantic_tree(&observe_semantic_tree()))
+    }
+
+    fn execute_action(&self, action: &osmund_mcp::semantic::SemanticAction) -> Result<String, String> {
+        use osmund_mcp::semantic::SemanticAction;
+        match action {
+            SemanticAction::Observe { .. } | SemanticAction::Find(_) => {
+                Ok(to_core_semantic_tree(&observe_semantic_tree()).to_json_redacted())
+            }
+            SemanticAction::Click { target_id } => {
+                let tree = observe_semantic_tree();
+                if let Some(ipc) = resolve_node(&tree, target_id)
+                    .and_then(|n| n.ipc.clone())
+                    .filter(|i| i.starts_with("qs://") || i.starts_with("wm://"))
+                {
+                    return dispatch_semantic_ipc_call(&ipc, &[]);
+                }
+                computer_click(target_id, false, false, "UI Click", true)
+            }
+            SemanticAction::RightClick { target_id } => {
+                computer_click(target_id, false, true, "UI Right Click", true)
+            }
+            SemanticAction::Hover { target_id } => computer_hover(target_id, "UI Hover", true),
+            SemanticAction::Type {
+                target_id,
+                text,
+                submit,
+            } => computer_type(text, Some(target_id.as_str()), *submit, "UI Type", true),
+            SemanticAction::Key { combo, .. } => computer_key(combo, "UI Key", true),
+            SemanticAction::Scroll { delta_y, .. } => {
+                let dir = if *delta_y >= 0 { "up" } else { "down" };
+                let amt = (delta_y.abs() / 30).clamp(1, 20);
+                computer_scroll(dir, amt, true)
+            }
+            SemanticAction::Focus { target_id } => {
+                let tree = observe_semantic_tree();
+                if let Some(hwnd) = resolve_node(&tree, target_id).and_then(|n| n.hwnd) {
+                    return dispatch_semantic_ipc_call(&format!("wm://focus_window/{hwnd}"), &[]);
+                }
+                computer_focus_window(target_id, true)
+            }
+            SemanticAction::SetProp {
+                target_id,
+                property,
+                value,
+            } => apply_semantic_set_prop(target_id, property, value),
+            SemanticAction::IpcCall { target, method, .. } => {
+                let uri = if target.contains("://") {
+                    target.clone()
+                } else {
+                    format!("qs://{target}/{method}")
+                };
+                dispatch_semantic_ipc_call(&uri, &[])
+            }
+            SemanticAction::SetLayout { layout_id } => {
+                crate::win_ops::apply_layout_live(layout_id, false).map(|s| s.to_layout_json())
+            }
+        }
+    }
+
+    fn is_screen_locked(&self) -> bool {
+        is_workstation_locked()
+    }
+
+    fn on_stop(&self) {
+        let _ = computer_stop(false);
+    }
+}
+
+/// Runs Core's canonical `osmund-ui` JSON-RPC 2.0 MCP stdio server (`osmund mcp --ui`)
+/// directly via `osmund_mcp::semantic::serve_semantic_mcp_stdio`.
+pub fn run_semantic_ui_mcp_stdio() -> Result<(), String> {
+    ensure_per_monitor_dpi_aware();
+    let policy = load_ai_policy(&default_ai_dir()).to_safety_policy();
+    let stdin = io::stdin();
+    let stdout = io::stdout();
+    let _ = osmund_mcp::semantic::serve_semantic_mcp_stdio(
+        LiveWindowsSemanticUiBackend,
+        policy,
+        stdin.lock(),
+        stdout.lock(),
+    )?;
+    Ok(())
+}
+
 pub fn run_mcp_stdio(include_computer: bool) -> Result<(), String> {
+    use std::io::Read;
     ensure_per_monitor_dpi_aware();
     let stdin = io::stdin();
+    let mut reader = stdin.lock();
     let mut stdout = io::stdout();
-    for line in stdin.lock().lines() {
-        let Ok(raw) = line else { break };
-        let trimmed = raw.trim();
+    let mut line = String::new();
+    loop {
+        line.clear();
+        let Ok(n) = reader.read_line(&mut line) else {
+            break;
+        };
+        if n == 0 {
+            break;
+        }
+        let trimmed = line.trim();
         if trimmed.is_empty() {
             continue;
         }
-        let Ok(req) = serde_json::from_str::<Value>(trimmed) else {
+        // Support both LSP-style `Content-Length: N` framing and newline-delimited JSON
+        let payload = if trimmed.len() >= 15
+            && trimmed.as_bytes()[..15].eq_ignore_ascii_case(b"content-length:")
+        {
+            let Ok(content_len) = trimmed[15..].trim().parse::<usize>() else {
+                continue;
+            };
+            if content_len > osmund_mcp::MAX_MCP_MESSAGE_BYTES {
+                continue;
+            }
+            loop {
+                line.clear();
+                let Ok(hn) = reader.read_line(&mut line) else {
+                    break;
+                };
+                if hn == 0 || line.trim().is_empty() {
+                    break;
+                }
+            }
+            let mut body = vec![0u8; content_len];
+            if reader.read_exact(&mut body).is_err() {
+                break;
+            }
+            let Ok(s) = String::from_utf8(body) else {
+                continue;
+            };
+            let Ok(req) = serde_json::from_str::<Value>(&s) else {
+                continue;
+            };
+            if let Some(resp) = dispatch_mcp_jsonrpc(&req, include_computer) {
+                let wire = resp.to_string();
+                let _ = write!(stdout, "Content-Length: {}\r\n\r\n{}", wire.len(), wire);
+                let _ = stdout.flush();
+            }
+            continue;
+        } else {
+            trimmed.to_string()
+        };
+        let Ok(req) = serde_json::from_str::<Value>(&payload) else {
             continue;
         };
         if let Some(resp) = dispatch_mcp_jsonrpc(&req, include_computer) {
@@ -1779,6 +2291,26 @@ pub fn run_mcp_self_test(include_computer: bool) -> Result<String, String> {
         return Err(format!("obuntu_journal_errors returned error: {journal}"));
     }
 
+    // 3b. Zero-vision semantic UI observe + find benchmark (0 vision tokens)
+    let t_obs = Instant::now();
+    let sem_obs = dispatch_mcp_jsonrpc(
+        &json!({"jsonrpc":"2.0","id":32,"method":"tools/call","params":{"name":"observe","arguments":{}}}),
+        include_computer,
+    )
+    .ok_or("missing semantic observe response")?;
+    let obs_us = t_obs.elapsed().as_micros();
+    if sem_obs["result"]["isError"].as_bool() == Some(true) {
+        return Err(format!("semantic observe returned error: {sem_obs}"));
+    }
+    let sem_find = dispatch_mcp_jsonrpc(
+        &json!({"jsonrpc":"2.0","id":33,"method":"tools/call","params":{"name":"find","arguments":{"role":"button"}}}),
+        include_computer,
+    )
+    .ok_or("missing semantic find response")?;
+    if sem_find["result"]["isError"].as_bool() == Some(true) {
+        return Err(format!("semantic find returned error: {sem_find}"));
+    }
+
     // 4. Computer-use read-only observation + safety gate check
     if include_computer {
         let obs = dispatch_mcp_jsonrpc(
@@ -1812,7 +2344,7 @@ pub fn run_mcp_self_test(include_computer: bool) -> Result<String, String> {
     }
 
     Ok(format!(
-        "MCP self-test PASS (protocol={MCP_PROTOCOL_VERSION}, tools={count}, computer={include_computer}, safety_gate=verified)"
+        "MCP self-test PASS (protocol={MCP_PROTOCOL_VERSION}, tools={count}, computer={include_computer}, semantic_observe={obs_us}us, vision_tokens=0, safety_gate=verified)"
     ))
 }
 

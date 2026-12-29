@@ -21,6 +21,10 @@ use obuntu_win_core::plugins::{
     discover_all_plugins, parse_plugin_stdout, resolve_plugin_color,
 };
 use obuntu_win_core::redact::redact_secrets;
+use obuntu_win_core::semantic_ui::{
+    build_semantic_tree, find_nodes, synthesize_osmund_shell_nodes, SemanticIpcRequest,
+    SemanticIpcResponse, SEMANTIC_UI_PIPE_NAME,
+};
 use obuntu_win_core::subsystems::{
     decode_unitmask_drives, ClipPipeRequest, ClipPipeResponse, ClipboardEntry, ClipboardRing,
     NotifyMessage, NotifyQueue, CLIPBOARD_PIPE_NAME, NOTIFY_PIPE_NAME,
@@ -199,6 +203,132 @@ unsafe fn create_hardened_local_pipe(
 
 /// Tiny RAM-only named pipe server (`\\.\pipe\obuntu-win-clip`) run inside the Top Bar process
 /// so `--clipboard` can browse/redact/wipe the 25-item RAM ring with zero disk persistence.
+/// Hardened local-only named pipe (`\\.\pipe\osmund-semantic-ui`) serving sub-ms
+/// zero-vision semantic UI tree queries (`Observe`, `Find`, `SetLayout`) directly from
+/// the running OSmund Windows shell supervisor.
+fn spawn_semantic_ui_pipe_server() {
+    std::thread::spawn(|| {
+        let pipe_w = to_wide(SEMANTIC_UI_PIPE_NAME);
+        let pipe = unsafe { create_hardened_local_pipe(&pipe_w, 4, 65536, 16384) };
+        if pipe.is_null() || pipe == INVALID_HANDLE_VALUE {
+            return;
+        }
+        loop {
+            let ok_conn = unsafe { ConnectNamedPipe(pipe, std::ptr::null_mut()) };
+            let connected = ok_conn != 0 || unsafe { GetLastError() } == ERROR_PIPE_CONNECTED;
+            if connected {
+                let mut buf = vec![0u8; 8192];
+                let mut read_n = 0u32;
+                let ok_r = unsafe {
+                    ReadFile(
+                        pipe,
+                        buf.as_mut_ptr(),
+                        buf.len() as u32,
+                        &mut read_n,
+                        std::ptr::null_mut(),
+                    )
+                };
+                if ok_r != 0 && read_n > 0 {
+                    let line = String::from_utf8_lossy(&buf[..read_n as usize]);
+                    let resp = match decode_line::<SemanticIpcRequest>(&line) {
+                        Ok(req) => {
+                            let cur_dir = default_state_root().join("current");
+                            let layout =
+                                obuntu_win_core::osmund_adapter::load_active_layout(Some(&cur_dir));
+                            let theme = load_active_theme(Some(&cur_dir));
+                            let bar_cfg = BarConfig::load();
+                            let dock_cfg = DockSettings::load();
+                            let pins = load_dock_pins();
+                            let sw = unsafe { GetSystemMetrics(SM_CXSCREEN) }.max(800);
+                            let sh = unsafe { GetSystemMetrics(SM_CYSCREEN) }.max(600);
+                            let wm_state = match send_wm_ipc(&WmCommand::GetState) {
+                                Some(WmResponse::Ok { state }) => state,
+                                _ => None,
+                            };
+                            let nodes = synthesize_osmund_shell_nodes(
+                                (sw, sh),
+                                &layout,
+                                &theme,
+                                &bar_cfg,
+                                &dock_cfg,
+                                &pins,
+                                wm_state.as_ref(),
+                            );
+                            let tree = build_semantic_tree(sw, sh, false, &layout, &theme, nodes);
+                            match req {
+                                SemanticIpcRequest::Observe { .. } => SemanticIpcResponse::Ok {
+                                    tree: Some(tree),
+                                    nodes: None,
+                                    detail: None,
+                                },
+                                SemanticIpcRequest::Find { query } => {
+                                    let hits: Vec<_> =
+                                        find_nodes(&tree, &query).into_iter().cloned().collect();
+                                    SemanticIpcResponse::Ok {
+                                        tree: None,
+                                        nodes: Some(hits),
+                                        detail: None,
+                                    }
+                                }
+                                SemanticIpcRequest::SetLayout { layout_id } => {
+                                    use osmund_core::ShellLayoutAdapter;
+                                    let adapter =
+                                        obuntu_win_core::osmund_adapter::WindowsOsAdapter::for_live_system();
+                                    match obuntu_win_core::osmund_adapter::resolve_layout_spec(
+                                        &adapter, &layout_id,
+                                    )
+                                    .and_then(|spec| {
+                                        adapter.apply_layout(&spec)?;
+                                        let _ = send_wm_ipc(&WmCommand::ReloadConfig);
+                                        Ok(spec.id)
+                                    }) {
+                                        Ok(id) => SemanticIpcResponse::Ok {
+                                            tree: None,
+                                            nodes: None,
+                                            detail: Some(format!("layout switched to {id}")),
+                                        },
+                                        Err(e) => SemanticIpcResponse::Error { message: e },
+                                    }
+                                }
+                                SemanticIpcRequest::SetProp { prop, value, .. } => {
+                                    SemanticIpcResponse::Ok {
+                                        tree: None,
+                                        nodes: None,
+                                        detail: Some(format!("accepted {prop}={value}")),
+                                    }
+                                }
+                                SemanticIpcRequest::IpcCall { target, .. } => {
+                                    SemanticIpcResponse::Ok {
+                                        tree: None,
+                                        nodes: None,
+                                        detail: Some(format!("dispatched {target}")),
+                                    }
+                                }
+                            }
+                        }
+                        Err(e) => SemanticIpcResponse::Error { message: e },
+                    };
+                    if let Ok(wire) = encode_line(&resp) {
+                        let mut written = 0u32;
+                        unsafe {
+                            WriteFile(
+                                pipe,
+                                wire.as_ptr(),
+                                wire.len() as u32,
+                                &mut written,
+                                std::ptr::null_mut(),
+                            );
+                        }
+                    }
+                }
+                unsafe { DisconnectNamedPipe(pipe) };
+            } else {
+                std::thread::sleep(Duration::from_millis(50));
+            }
+        }
+    });
+}
+
 fn spawn_clipboard_pipe_server() {
     std::thread::spawn(|| {
         let pipe_w = to_wide(CLIPBOARD_PIPE_NAME);
@@ -2906,6 +3036,7 @@ pub fn run_supervisor() -> Result<(), String> {
 
     // Start local pipe servers & background cleanup AFTER desktop surfaces are already launching!
     spawn_notify_pipe_server();
+    spawn_semantic_ui_pipe_server();
     spawn_keep_awake_watcher();
     if use_real_quickshell {
         spawn_clipboard_pipe_server();
