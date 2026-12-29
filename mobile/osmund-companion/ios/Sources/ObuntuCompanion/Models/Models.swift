@@ -38,7 +38,7 @@ public struct QrPairingPayload: Equatable, Sendable {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, let comps = URLComponents(string: trimmed) else { return nil }
         switch comps.scheme?.lowercased() {
-        case "osm1", "obp1":
+        case "osm1", "osmund", "obp1":
             let params = Dictionary(uniqueKeysWithValues: (comps.queryItems ?? []).compactMap { item -> (String, String)? in
                 guard let v = item.value else { return nil }
                 return (item.name, v)
@@ -251,7 +251,7 @@ public struct CompanionCard: Codable, Identifiable, Equatable, Sendable {
         case "os-permission": return "Permission needed"
         case "secret", "password": return "Password needed"
         case "access": return (client?.isEmpty == false) ? "\(client!) wants access" : "Access request"
-        default: return "Please confirm"
+        default: return (client?.isEmpty == false) ? "\(client!) needs your OK" : "Please confirm"
         }
     }
 }

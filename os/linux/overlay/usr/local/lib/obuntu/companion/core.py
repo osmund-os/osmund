@@ -1242,12 +1242,19 @@ def _int(v: Any, default: int = 0) -> int:
 
 
 def is_obuntu_alert(row: dict[str, Any]) -> bool:
-    """Obuntu's own alerts: the system, Doctor, security and malware checks, updates, backups, password and permission
-    requests. They are sent as "Obuntu ..." (obuntu_notify, obuntu-doctor) or by an obuntu-* program. App messages
+    """OSmund / Obuntu's own alerts: the system, Doctor, security and malware checks, updates, backups, password and
+    permission requests. They are sent as "OSmund ..." / "Obuntu ..." or by an osmund-*/obuntu-* program. App messages
     (chat, mail, browsers) are not: the phone has its own apps for those."""
     app = str(row.get("app", "")).strip().lower()
     entry = str(row.get("desktop_entry", "")).strip().lower()
-    return app.startswith("obuntu") or entry.startswith("obuntu") or entry.startswith("dev.obuntu")
+    return (
+        app.startswith("osmund")
+        or app.startswith("obuntu")
+        or entry.startswith("osmund")
+        or entry.startswith("obuntu")
+        or entry.startswith("uk.osmund")
+        or entry.startswith("dev.obuntu")
+    )
 
 
 def clean_notifications(rows: Any, redactor: Callable[[str], str] = redact_text, limit: int = 30,

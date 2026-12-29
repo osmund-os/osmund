@@ -24,8 +24,9 @@ pub use cli::{
 };
 pub use companion::{
     is_private_or_tailscale_host, parse_pairing_uri, CompanionCardKind, PairingPayload,
-    COMPANION_DEFAULT_PORT, PAIR_SCHEME_CANONICAL, PAIR_SCHEME_LEGACY, PW_HKDF_INFO_V1,
-    PW_HKDF_INFO_V2_PQ, VIEW_HANDSHAKE_BODY, VIEW_HKDF_INFO_V1,
+    COMPANION_DEFAULT_PORT, PAIR_SCHEME_ALT, PAIR_SCHEME_CANONICAL, PAIR_SCHEME_LEGACY,
+    PW_HKDF_INFO_V1, PW_HKDF_INFO_V2_PQ, VIEW_HANDSHAKE_BODY, VIEW_HANDSHAKE_BODY_CANONICAL,
+    VIEW_HKDF_INFO_V1,
 };
 pub use glass::{
     glass_spec_for_theme, render_shell_json_with_glass, GlassSpec, GLASS_MAX_SHADOW_ALPHA,

@@ -33,7 +33,7 @@ struct ObuntuCompanionApp: App {
             }
             .onOpenURL { url in
                 let scheme = url.scheme?.lowercased()
-                if scheme == "osm1" || scheme == "obp1" {
+                if scheme == "osm1" || scheme == "osmund" || scheme == "obp1" {
                     pendingPairingUri = url.absoluteString
                     showPairingSheet = true
                 }

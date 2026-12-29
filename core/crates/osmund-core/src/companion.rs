@@ -10,11 +10,13 @@ use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
 pub const COMPANION_DEFAULT_PORT: u16 = 47800;
 pub const PAIR_SCHEME_CANONICAL: &str = "osm1";
+pub const PAIR_SCHEME_ALT: &str = "osmund";
 pub const PAIR_SCHEME_LEGACY: &str = "obp1";
 pub const PW_HKDF_INFO_V1: &str = "obuntu-phone/pw/v1|";
 pub const PW_HKDF_INFO_V2_PQ: &str = "obuntu-phone/pw/v2-mlkem768-p256|";
 pub const VIEW_HKDF_INFO_V1: &str = "obuntu-phone/view/v1|";
 pub const VIEW_HANDSHAKE_BODY: &str = "obuntu-view";
+pub const VIEW_HANDSHAKE_BODY_CANONICAL: &str = "osmund-view";
 pub const MAX_ALTERNATE_HOSTS: usize = 6;
 
 /// Canonical companion approval / authentication card kinds.
@@ -38,10 +40,10 @@ impl CompanionCardKind {
         CompanionCardKind::OsPermission,
     ];
 
-    /// Parses both canonical (`approval`, `password`) and legacy PWA (`plain`, `secret`) wire tags.
+    /// Parses canonical (`approval`, `computer-approval`, `password`) and legacy PWA (`plain`, `secret`) wire tags.
     pub fn from_wire(s: &str) -> Option<Self> {
         match s.trim() {
-            "approval" | "plain" => Some(Self::Approval),
+            "approval" | "plain" | "computer" | "computer-approval" => Some(Self::Approval),
             "access" => Some(Self::Access),
             "password" | "secret" => Some(Self::Password),
             "system-auth" => Some(Self::SystemAuth),
@@ -224,6 +226,7 @@ pub fn parse_pairing_uri(raw: &str) -> Option<PairingPayload> {
     let trimmed = raw.trim();
     if let Some(rest) = trimmed
         .strip_prefix("osm1://pair?")
+        .or_else(|| trimmed.strip_prefix("osmund://pair?"))
         .or_else(|| trimmed.strip_prefix("obp1://pair?"))
     {
         let params = parse_query_params(rest);
@@ -301,6 +304,12 @@ mod tests {
         )
         .expect("valid legacy obp1 URI");
         assert_eq!(osm, obp);
+
+        let osmund = parse_pairing_uri(
+            "osmund://pair?u=https%3A%2F%2F100.64.0.10%3A47800&t=pairTok_0123456789&k=abcdefghijklmnopqrstuv&pin=spkiPin123&h=192.168.1.9:47800",
+        )
+        .expect("valid osmund:// URI");
+        assert_eq!(osm, osmund);
 
         let pwa = parse_pairing_uri(
             "https://my-pc.tail123.ts.net:47800/pair#t=pairTok_0123456789&k=abcdefghijklmnopqrstuv",
