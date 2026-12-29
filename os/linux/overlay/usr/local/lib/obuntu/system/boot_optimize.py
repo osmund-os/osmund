@@ -23,9 +23,8 @@ import shutil
 import subprocess
 import sys
 import tempfile
-from typing import Any, Callable
 
-Run = Callable[[list[str], int], tuple[int, str]]
+Run = "Callable[[list[str], int], tuple[int, str]]"
 
 HOSTONLY_DROPIN = pathlib.Path("/etc/dracut.conf.d/55-obuntu-hostonly.conf")
 FASTBOOT_DROPIN = pathlib.Path("/etc/dracut.conf.d/50-obuntu-fastboot.conf")

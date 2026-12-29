@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/python3 -S
 """obuntu-bar: top bar settings (the bar reloads them live).
 
   obuntu-bar get [key]                    settings as JSON (or one value)

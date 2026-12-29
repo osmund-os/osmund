@@ -70,7 +70,14 @@ enable_nvidia_powerd() {
   # Enable NVIDIA Dynamic Boost daemon on supported RTX laptops when available
   [[ "$(id -u)" -eq 0 ]] || return 0
   [[ -d /run/systemd/system ]] || return 0
-  lspci 2>/dev/null | grep -qi "NVIDIA" || return 0
+  # Fast-path: if already active & enabled, skip lspci + systemctl enable daemon-reload (~3s win on boot)
+  if systemctl is-active --quiet nvidia-powerd.service 2>/dev/null \
+     && systemctl is-enabled --quiet nvidia-powerd.service 2>/dev/null; then
+    RESULTS+=("nvidia-powerd active")
+    return 0
+  fi
+  local pci_info="${OBUNTU_LSPCI_CACHE:-$(lspci 2>/dev/null || true)}"
+  grep -qi "NVIDIA" <<< "$pci_info" || return 0
   if systemctl list-unit-files nvidia-powerd.service >/dev/null 2>&1; then
     if systemctl enable --now nvidia-powerd.service >/dev/null 2>&1; then
       RESULTS+=("nvidia-powerd active")
@@ -86,6 +93,10 @@ write_atomic_file() {
   tmp="$(mktemp "${dest}.XXXXXX")"
   cat > "$tmp"
   chmod 0644 "$tmp"
+  if [[ -f "$dest" ]] && cmp -s "$tmp" "$dest"; then
+    rm -f "$tmp"
+    return 0
+  fi
   mv -f "$tmp" "$dest"
 }
 
@@ -364,9 +375,12 @@ apply_tuning() {
     echo "HW_ARCH=\"${ARCH}\""
   } > /etc/obuntu/hardware.env
 
+  # Cache lspci once for the whole apply pass instead of spawning it repeatedly
+  OBUNTU_LSPCI_CACHE="$(lspci 2>/dev/null || true)"
+
   # Dell Precision 7680 / Intel AX211 Wi-Fi 6E stability + Dell battery health
-  if lspci 2>/dev/null | grep -qiE 'Intel.*WiFi|AX211|AX210|BE200'; then
-    cat > /etc/modprobe.d/99-obuntu-intel-wifi.conf <<'EOF'
+  if grep -qiE 'Intel.*WiFi|AX211|AX210|BE200' <<< "$OBUNTU_LSPCI_CACHE"; then
+    write_atomic_file /etc/modprobe.d/99-obuntu-intel-wifi.conf <<'EOF'
 # Improve Intel AX210/AX211/CNVi Wi-Fi 6E stability on laptops (prevent sleep dropouts)
 options iwlwifi uapsd_disable=1
 EOF

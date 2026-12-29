@@ -24,7 +24,6 @@ import subprocess
 import sys
 import threading
 import time
-from typing import Any, Callable
 
 from desktop import window_layout as wl
 

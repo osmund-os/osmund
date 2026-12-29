@@ -284,4 +284,13 @@ if command -v systemd-analyze >/dev/null 2>&1; then
   fi
 fi
 
+# 14) Idempotent write_atomic_file (no redundant rewrite when unchanged) & nvidia-powerd fast-path
+printf 'MemTotal:       67108864 kB\n' > "$MEMINFO"
+run_profile
+inode_before="$(stat -c '%i' "$WATERMARK_CONF")"
+run_profile
+inode_after="$(stat -c '%i' "$WATERMARK_CONF")"
+[[ "$inode_before" == "$inode_after" ]] || { echo "FAIL: write_atomic_file rewrote unchanged watermark conf" >&2; exit 1; }
+grep -Fq 'systemctl is-active --quiet nvidia-powerd.service' "$ROOT/overlay/usr/local/bin/obuntu-hardware-tune"
+
 echo "ok - memory-profile, SSD/I/O, desktop, CE+ security, and systemd drop-in tests passed"

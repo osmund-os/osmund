@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/python3 -S
 """obuntu-dock: dock size, auto-hide and pinned apps.
 
   obuntu-dock get [key]                   settings as JSON (or one value)
@@ -16,7 +16,6 @@
 Pins live in ~/.config/obuntu/dock.json (the dock reloads it live); you can also
 right-click any app in the dock, or an app in Super+Space search, to pin it.
 """
-import configparser
 import json
 import os
 import pathlib
@@ -85,6 +84,7 @@ def find_desktop(ref: str) -> tuple[str, pathlib.Path] | None:
 
 
 def read_entry(f: pathlib.Path) -> dict | None:
+    import configparser
     cp = configparser.ConfigParser(interpolation=None, strict=False)
     cp.optionxform = str.lower
     try:
