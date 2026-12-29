@@ -153,6 +153,18 @@ class CdpObservationTests(unittest.TestCase):
         self.assertAlmostEqual(sx_d, 1.0, places=3)
         self.assertAlmostEqual(sy_d, 1.0, places=3)
 
+    def test_live_wayland_ozone_brave_125_scale_partial_outer_height_5px(self):
+        # Exact geometry observed on Hyprland Wayland eDP-1 (scale=1.25, dpr=1.25):
+        # Brave reports outerH = vh + 5 (775 vs 770) while actual top chrome is wh - vh = 80px.
+        # Old code took outerH - vh = 5 and shifted HUD overlays 75px too high.
+        win = {"class": "brave-browser", "x": 8, "y": 54, "w": 1520, "h": 850}
+        val = {"vw": 1520, "vh": 770, "outerW": 1520, "outerH": 775, "dpr": 1.25, "vvScale": 1.0}
+        ox, oy, sx, sy, vvs, vox, voy = B._viewport_transform(win, val)
+        self.assertEqual((round(ox), round(oy)), (8, 134))
+        self.assertAlmostEqual(sx, 1.0, places=3)
+        self.assertAlmostEqual(sy, 1.0, places=3)
+        self.assertEqual((vvs, vox, voy), (1.0, 0.0, 0.0))
+
 
 if __name__ == "__main__":
     unittest.main()

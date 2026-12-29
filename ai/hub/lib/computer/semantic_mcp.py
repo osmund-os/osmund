@@ -2,13 +2,15 @@
 
 Routes UI observation and widget/window actions directly to native OSmund JSON-RPC 2.0
 MCP servers (`osmund-shell mcp`, `osmund-wm mcp`, `osmund mcp`, `osmund-doctor mcp`,
-`osmund-mobile mcp`, `osmund-headless mcp`) over UNIX sockets or persistent stdio pipes:
+`osmund-mobile mcp`, `osmund-headless mcp`) implementing the canonical `servers.osmund-ui`
+contract (`core/mcp-spec/osmund-mcp-contract.json` & `core/crates/osmund-mcp/src/semantic.rs`):
   - < 1 ms round-trip latency and 0 vision tokens (no grim screenshot, no OCR, no VLM)
-  - Supports all 12 native semantic UI tools:
-      observe, find, click, right_click, hover, type (+ submit), key, scroll,
-      focus, set_prop, ipc_call, set_layout
-  - Enforces `TakeoverGate` before mutating actions, strips opaque reasoning blobs
-    (arXiv:2608.09867), and redacts PII/secrets on every response.
+  - Canonical 13 `ui_*` tools (with automatic fallback for legacy short-name servers):
+      ui_observe, ui_find, ui_click, ui_right_click, ui_hover, ui_type (+ submit),
+      ui_key, ui_scroll, ui_focus, ui_set_prop, ui_ipc_call, ui_set_layout, ui_stop
+  - Parses both canonical nested `SemanticTree` (`root` + `state` + `actions` + `children`)
+    and flat `nodes` payloads, enforcing `TakeoverGate`, opaque reasoning stripping
+    (arXiv:2608.09867), password masking, and PII/secret redaction on every call.
   - Falls back cleanly to AT-SPI2 / OCR / Set-of-Mark / VLM only for opaque canvas or
     legacy surfaces with no semantic nodes.
 """
@@ -32,12 +34,38 @@ from . import Rect, UIElement
 from .takeover_gate import CancelReason, SafetyPolicy, TakeoverGate
 
 PROTOCOL_VERSION = "2025-06-18"
-SUPPORTED_TOOLS: frozenset[str] = frozenset({
-    "observe", "find", "click", "right_click", "hover", "type",
-    "key", "scroll", "focus", "set_prop", "ipc_call", "set_layout",
-})
-READ_ONLY_SEMANTIC_TOOLS: frozenset[str] = frozenset({"observe", "find"})
-MUTATING_SEMANTIC_TOOLS: frozenset[str] = SUPPORTED_TOOLS - READ_ONLY_SEMANTIC_TOOLS
+OSMUND_UI_SERVER = "osmund-ui"
+
+# Exact 13 canonical tools published by `core/mcp-spec/osmund-mcp-contract.json` (`servers.osmund-ui`)
+# and `core/crates/osmund-mcp/src/semantic.rs` (`OSMUND_UI_TOOLS`).
+CANONICAL_UI_TOOLS: tuple[str, ...] = (
+    "ui_observe",
+    "ui_find",
+    "ui_click",
+    "ui_right_click",
+    "ui_hover",
+    "ui_type",
+    "ui_key",
+    "ui_scroll",
+    "ui_focus",
+    "ui_set_prop",
+    "ui_ipc_call",
+    "ui_set_layout",
+    "ui_stop",
+)
+
+CANONICAL_TO_SHORT: dict[str, str] = {
+    tool: tool[3:] for tool in CANONICAL_UI_TOOLS
+}
+TOOL_ALIAS_TO_CANONICAL: dict[str, str] = {
+    **{tool: tool for tool in CANONICAL_UI_TOOLS},
+    **{short: tool for tool, short in CANONICAL_TO_SHORT.items()},
+}
+
+SUPPORTED_TOOLS: frozenset[str] = frozenset(TOOL_ALIAS_TO_CANONICAL.keys())
+READ_ONLY_SEMANTIC_TOOLS: frozenset[str] = frozenset({"ui_observe", "ui_find", "observe", "find"})
+EMERGENCY_STOP_TOOLS: frozenset[str] = frozenset({"ui_stop", "stop"})
+MUTATING_SEMANTIC_TOOLS: frozenset[str] = SUPPORTED_TOOLS - READ_ONLY_SEMANTIC_TOOLS - EMERGENCY_STOP_TOOLS
 
 # Discovery priority: shell/wm UI trees first, then OS pillar servers.
 NATIVE_MCP_BINARIES: tuple[str, ...] = (
@@ -51,6 +79,23 @@ NATIVE_MCP_BINARIES: tuple[str, ...] = (
 
 # Typical vision token cost of a single 1024px+ VLM screenshot observation (for telemetry/benchmarks).
 LEGACY_VISION_TOKENS_PER_SCREENSHOT = 1024
+
+_CONTAINER_ROLES: frozenset[str] = frozenset({
+    "window", "panel", "dialog", "toolbar", "dock", "menu", "scroll_area",
+})
+_CLICKABLE_ROLES: frozenset[str] = frozenset({
+    "button", "push button", "toggle", "checkbox", "radio", "radio_button",
+    "menuitem", "menu_item", "menu item", "tab", "page tab", "link",
+    "listitem", "list_item", "list item", "icon", "switch", "chip",
+})
+_EDITABLE_ROLES: frozenset[str] = frozenset({
+    "entry", "textbox", "text", "text_field", "input", "password", "password_field", "search",
+})
+
+
+def canonicalize_tool_name(name: str) -> str | None:
+    """Normalize any canonical `ui_*` or legacy short semantic tool name to canonical `ui_*`."""
+    return TOOL_ALIAS_TO_CANONICAL.get((name or "").strip().lower())
 
 
 @dataclasses.dataclass(frozen=True)
@@ -156,6 +201,37 @@ def discover_servers(
     return found
 
 
+def _normalize_wire_args(
+    canonical_tool: str,
+    args: dict[str, Any],
+    *,
+    server_name: str = "",
+) -> dict[str, Any]:
+    """Normalize caller kwargs to match `core/crates/osmund-mcp/src/semantic.rs` wire schema."""
+    out = dict(args)
+    if canonical_tool == "ui_find":
+        q = out.pop("query", None)
+        if isinstance(q, str) and q.strip() and "name_contains" not in out and "name" not in out:
+            out["name_contains"] = q.strip()
+    elif canonical_tool == "ui_scroll":
+        if "dx" in out and "delta_x" not in out:
+            out["delta_x"] = int(out.pop("dx"))
+        if "dy" in out and "delta_y" not in out:
+            out["delta_y"] = int(out.pop("dy"))
+    elif canonical_tool == "ui_set_prop":
+        if "prop" in out and "property" not in out:
+            out["property"] = str(out.pop("prop"))
+    elif canonical_tool == "ui_ipc_call":
+        if "args" in out and "payload" not in out:
+            out["payload"] = out.pop("args")
+        if "target" not in out and server_name:
+            out["target"] = server_name
+    elif canonical_tool == "ui_set_layout":
+        if "layout" in out and "layout_id" not in out:
+            out["layout_id"] = str(out.pop("layout"))
+    return out
+
+
 class SemanticMcpClient:
     """Persistent, low-latency JSON-RPC 2.0 MCP client for a single OSmund semantic server."""
 
@@ -166,6 +242,7 @@ class SemanticMcpClient:
         self._req_id = 0
         self._initialized = False
         self._tools: set[str] | None = None
+        self._prefer_short_names = False
         self._sock: socket.socket | None = None
         self._sock_rfile: Any = None
         self._proc: subprocess.Popen[str] | None = None
@@ -256,10 +333,25 @@ class SemanticMcpClient:
             tools_raw = ((resp or {}).get("result") or {}).get("tools") or []
             names = {str(t.get("name", "")) for t in tools_raw if isinstance(t, dict) and t.get("name")}
             self._tools = names
+            if names and not any(n.startswith("ui_") for n in names) and any(n in CANONICAL_TO_SHORT.values() for n in names):
+                self._prefer_short_names = True
             return set(names)
 
+    def _wire_tool_name(self, canonical_name: str) -> str:
+        short = CANONICAL_TO_SHORT.get(canonical_name, canonical_name)
+        if self._tools is not None:
+            if canonical_name in self._tools:
+                return canonical_name
+            if short in self._tools:
+                return short
+        if self._prefer_short_names:
+            return short
+        return canonical_name
+
     def call_tool(self, name: str, arguments: dict[str, Any] | None = None) -> tuple[dict[str, Any], float]:
-        """Invoke a native semantic MCP tool; returns (parsed_result_dict, round_trip_ms)."""
+        """Invoke a native semantic MCP tool (canonical `ui_*` first, auto-fallback to legacy short name)."""
+        canonical = canonicalize_tool_name(name) or name
+        wire_name = self._wire_tool_name(canonical)
         t0 = time.perf_counter()
         with self._lock:
             self._ensure_initialized()
@@ -267,15 +359,39 @@ class SemanticMcpClient:
                 "jsonrpc": "2.0",
                 "id": self._next_id(),
                 "method": "tools/call",
-                "params": {"name": name, "arguments": arguments or {}},
+                "params": {"name": wire_name, "arguments": arguments or {}},
             })
+            # Seamless fallback for older servers advertising only unprefixed tool names
+            if (
+                isinstance(resp, dict)
+                and "error" in resp
+                and wire_name == canonical
+                and canonical in CANONICAL_TO_SHORT
+            ):
+                err_obj = resp.get("error") or {}
+                err_msg = str(err_obj.get("message", "")).lower()
+                err_code = err_obj.get("code")
+                if err_code == -32601 or "unknown tool" in err_msg or "not found" in err_msg:
+                    short_name = CANONICAL_TO_SHORT[canonical]
+                    resp2 = self._send_rpc({
+                        "jsonrpc": "2.0",
+                        "id": self._next_id(),
+                        "method": "tools/call",
+                        "params": {"name": short_name, "arguments": arguments or {}},
+                    })
+                    if isinstance(resp2, dict) and "error" not in resp2:
+                        self._prefer_short_names = True
+                        resp = resp2
         dt_ms = (time.perf_counter() - t0) * 1000.0
         if not isinstance(resp, dict):
             raise RuntimeError(f"Invalid JSON-RPC response from {self.endpoint.name}")
         if "error" in resp:
             err = resp["error"]
-            raise RuntimeError(f"MCP tool {name} failed on {self.endpoint.name}: {err}")
+            raise RuntimeError(f"MCP tool {wire_name} failed on {self.endpoint.name}: {err}")
         result = resp.get("result") or {}
+        if result.get("isError"):
+            parsed_err = _extract_tool_payload(result)
+            raise RuntimeError(f"MCP tool {wire_name} returned error on {self.endpoint.name}: {parsed_err}")
         parsed = _extract_tool_payload(result)
         return parsed, dt_ms
 
@@ -337,6 +453,42 @@ def _extract_tool_payload(result: dict[str, Any]) -> dict[str, Any]:
     return {}
 
 
+def _flatten_semantic_tree(root: dict[str, Any], out: list[dict[str, Any]], *, max_nodes: int) -> None:
+    """Pre-order flatten of canonical Rust `osmund-mcp` `SemanticNode` trees (`root` + `children`)."""
+    if len(out) >= max_nodes or not isinstance(root, dict):
+        return
+    state = root.get("state") if isinstance(root.get("state"), dict) else {}
+    if state.get("visible") is False:
+        return
+    role_l = str(root.get("role") or root.get("kind") or "").lower()
+    children = root.get("children") if isinstance(root.get("children"), list) else []
+    actions = root.get("actions") if isinstance(root.get("actions"), list) else []
+    # Emit every non-container node, plus containers only when they expose explicit interactive actions.
+    if actions or role_l not in _CONTAINER_ROLES:
+        out.append(root)
+        if len(out) >= max_nodes:
+            return
+    for ch in children:
+        if len(out) >= max_nodes:
+            break
+        if isinstance(ch, dict):
+            _flatten_semantic_tree(ch, out, max_nodes=max_nodes)
+
+
+def _extract_observe_nodes(payload: dict[str, Any], *, max_nodes: int) -> list[dict[str, Any]]:
+    """Extract normalized node dicts from either canonical `SemanticTree` (`root`) or flat `nodes`."""
+    if isinstance(payload.get("root"), dict):
+        flat: list[dict[str, Any]] = []
+        _flatten_semantic_tree(payload["root"], flat, max_nodes=max_nodes)
+        return flat
+    nodes = payload.get("nodes") or payload.get("elements") or payload.get("tree") or []
+    if isinstance(nodes, dict):
+        flat = []
+        _flatten_semantic_tree(nodes, flat, max_nodes=max_nodes)
+        return flat
+    return [n for n in nodes if isinstance(n, dict)][:max_nodes]
+
+
 def _node_to_ui_element(
     node: dict[str, Any],
     idx: int,
@@ -344,12 +496,23 @@ def _node_to_ui_element(
     *,
     redact_pii: bool = True,
 ) -> UIElement:
-    """Convert a native OSmund semantic node into a standard OSmund `UIElement`."""
+    """Convert a canonical `osmund-ui` `SemanticNode` or flat node dict into a `UIElement`."""
     sem_id = str(node.get("id") or node.get("node_id") or f"{server_name}:{idx}")
     role = str(node.get("role") or node.get("kind") or "widget")
+    state = node.get("state") if isinstance(node.get("state"), dict) else {}
+    actions_raw = node.get("actions") if isinstance(node.get("actions"), list) else []
+    actions_set = {str(a).lower() for a in actions_raw}
+
     raw_name = str(node.get("label") or node.get("name") or node.get("text") or "")
-    raw_val = str(node.get("value") or "")
-    sensitive = bool(node.get("sensitive") or node.get("password") or "password" in role.lower())
+    raw_val = str(state.get("value") if state.get("value") is not None else (node.get("value") or ""))
+    role_l = role.lower()
+    sensitive = bool(
+        node.get("sensitive")
+        or node.get("password")
+        or state.get("sensitive")
+        or state.get("password")
+        or "password" in role_l
+    )
     if sensitive:
         raw_val = ""
     elif redact_pii:
@@ -372,12 +535,21 @@ def _node_to_ui_element(
     else:
         rect = Rect(0, 0, 1, 1)
 
-    role_l = role.lower()
-    clickable = bool(node.get("clickable", role_l in (
-        "button", "push button", "toggle", "checkbox", "radio", "menuitem",
-        "menu item", "tab", "page tab", "link", "listitem", "list item", "icon", "switch",
-    )))
-    editable = bool(node.get("editable", role_l in ("entry", "textbox", "text", "input", "password", "search")))
+    focused = bool(state.get("focused", node.get("focused", False)))
+    checked = state.get("checked") if "checked" in state else node.get("checked")
+    clickable = bool(
+        node.get(
+            "clickable",
+            bool(actions_set & {"click", "right_click", "ui_click", "ui_right_click"})
+            or role_l in _CLICKABLE_ROLES,
+        )
+    )
+    editable = bool(
+        node.get(
+            "editable",
+            bool(actions_set & {"type", "ui_type"}) or role_l in _EDITABLE_ROLES,
+        )
+    )
     return UIElement(
         id=f"s{idx}",
         role=role,
@@ -385,8 +557,8 @@ def _node_to_ui_element(
         rect=rect,
         source="semantic-mcp",
         value=raw_val[:120],
-        focused=bool(node.get("focused", False)),
-        checked=node.get("checked"),
+        focused=focused,
+        checked=checked,
         sensitive=sensitive,
         clickable=clickable,
         editable=editable,
@@ -396,7 +568,7 @@ def _node_to_ui_element(
 
 
 class SemanticMcpRouter:
-    """Unified Zero-Vision Semantic MCP orchestrator with TakeoverGate & privacy enforcement."""
+    """Unified Zero-Vision Semantic MCP orchestrator (`servers.osmund-ui`) with TakeoverGate & privacy."""
 
     def __init__(
         self,
@@ -444,9 +616,11 @@ class SemanticMcpRouter:
         self,
         *,
         max_elements: int = 80,
+        max_depth: int | None = None,
+        include_hidden: bool = False,
         redact_pii: bool | None = None,
     ) -> tuple[list[UIElement], dict[str, Any]]:
-        """Query all discovered native semantic MCP servers (0 vision tokens, <1 ms target)."""
+        """Query all discovered native `osmund-ui` MCP servers via `ui_observe` (0 vision tokens, <1 ms)."""
         redact = self.redact_pii if redact_pii is None else bool(redact_pii)
         elements: list[UIElement] = []
         self._node_map.clear()
@@ -456,27 +630,54 @@ class SemanticMcpRouter:
             "vision_tokens": 0,
             "active_window": {},
             "windows": [],
+            "surfaces": [],
         }
+        obs_args: dict[str, Any] = {}
+        if max_depth is not None:
+            obs_args["max_depth"] = int(max_depth)
+        if include_hidden:
+            obs_args["include_hidden"] = True
+
         idx = 0
         for ep in self._endpoints():
             try:
                 cli = self._client_for(ep)
-                payload, dt_ms = cli.call_tool("observe", {"max_nodes": max_elements})
+                payload, dt_ms = cli.call_tool("ui_observe", obs_args)
             except Exception:
                 continue
             meta["servers"].append(ep.name)
             meta["round_trip_ms"] = round(meta["round_trip_ms"] + dt_ms, 3)
-            if not meta["active_window"] and isinstance(payload.get("active_window"), dict):
-                meta["active_window"] = _sanitize_value(payload["active_window"]) if redact else payload["active_window"]
+
+            if payload.get("surface_id") or payload.get("app_id"):
+                surf_info = {
+                    "server": ep.name,
+                    "surface_id": str(payload.get("surface_id", "")),
+                    "app_id": str(payload.get("app_id", "")),
+                    "layout_id": str(payload.get("layout_id", "")),
+                    "focused_node_id": payload.get("focused_node_id"),
+                }
+                meta["surfaces"].append(_sanitize_value(surf_info) if redact else surf_info)
+
+            if not meta["active_window"]:
+                if isinstance(payload.get("active_window"), dict):
+                    meta["active_window"] = _sanitize_value(payload["active_window"]) if redact else payload["active_window"]
+                elif isinstance(payload.get("root"), dict):
+                    root = payload["root"]
+                    rr = root.get("rect") if isinstance(root.get("rect"), dict) else {}
+                    aw = {
+                        "class": str(payload.get("app_id") or ep.name),
+                        "title": str(root.get("name") or payload.get("surface_id") or ep.name),
+                        "x": int(rr.get("x", 0)),
+                        "y": int(rr.get("y", 0)),
+                        "w": int(rr.get("w", 0)),
+                        "h": int(rr.get("h", 0)),
+                    }
+                    meta["active_window"] = _sanitize_value(aw) if redact else aw
             if isinstance(payload.get("windows"), list) and not meta["windows"]:
                 meta["windows"] = _sanitize_value(payload["windows"]) if redact else payload["windows"]
 
-            nodes = payload.get("nodes") or payload.get("elements") or payload.get("tree") or []
-            if isinstance(nodes, dict):
-                nodes = [nodes]
+            nodes = _extract_observe_nodes(payload, max_nodes=max(1, max_elements - len(elements)))
             for node in nodes:
-                if not isinstance(node, dict):
-                    continue
                 idx += 1
                 el = _node_to_ui_element(node, idx, ep.name, redact_pii=redact)
                 sem_id = str(node.get("id") or node.get("node_id") or f"{ep.name}:{idx}")
@@ -493,8 +694,15 @@ class SemanticMcpRouter:
             self.stats["last_round_trip_ms"] = meta["round_trip_ms"]
         return elements, meta
 
-    def find(self, query: str, *, role: str = "", server: str = "") -> tuple[list[dict[str, Any]], float]:
-        """Zero-vision semantic node query via native `find` tool."""
+    def find(
+        self,
+        query: str,
+        *,
+        role: str = "",
+        server: str = "",
+        max_results: int = 32,
+    ) -> tuple[list[dict[str, Any]], float]:
+        """Zero-vision semantic node query via canonical `ui_find` tool."""
         matches: list[dict[str, Any]] = []
         tot_ms = 0.0
         for ep in self._endpoints():
@@ -502,10 +710,10 @@ class SemanticMcpRouter:
                 continue
             try:
                 cli = self._client_for(ep)
-                args: dict[str, Any] = {"query": query}
+                args: dict[str, Any] = {"name_contains": query, "query": query, "max_results": int(max_results)}
                 if role:
                     args["role"] = role
-                payload, dt_ms = cli.call_tool("find", args)
+                payload, dt_ms = cli.call_tool("ui_find", args)
                 tot_ms += dt_ms
                 items = payload.get("matches") or payload.get("nodes") or payload.get("elements") or []
                 for it in items if isinstance(items, list) else []:
@@ -516,6 +724,31 @@ class SemanticMcpRouter:
             except Exception:
                 continue
         return matches, round(tot_ms, 3)
+
+    def stop(self, *, server: str = "") -> dict[str, Any]:
+        """Immediately disarm local TakeoverGate and broadcast `ui_stop` to connected semantic server(s)."""
+        self.gate.cancel(CancelReason.HUD_STOP_CLICKED)
+        stopped: list[str] = []
+        tot_ms = 0.0
+        for ep in self._endpoints():
+            if server and ep.name != server:
+                continue
+            if not server and ep.name not in self._clients and self._explicit_endpoints is None:
+                continue
+            try:
+                cli = self._client_for(ep)
+                _, dt_ms = cli.call_tool("ui_stop", {})
+                tot_ms += dt_ms
+                stopped.append(ep.name)
+            except Exception:
+                continue
+        return {
+            "ok": True,
+            "stopped": True,
+            "servers": stopped,
+            "round_trip_ms": round(tot_ms, 3),
+            "vision_tokens": 0,
+        }
 
     def resolve_semantic_target(self, target: str, el: UIElement | None = None) -> tuple[str, str] | None:
         """Map a UIElement or target ID (`s1` or `osmund-shell:btn-save`) to `(server_name, semantic_id)`."""
@@ -547,9 +780,14 @@ class SemanticMcpRouter:
         check_cancel: Callable[[], CancelReason | None] | None = None,
         sleep_fn: Callable[[float], None] = time.sleep,
     ) -> dict[str, Any]:
-        """Execute a native semantic MCP tool with TakeoverGate, privacy & PII enforcement."""
-        if tool not in SUPPORTED_TOOLS:
+        """Execute a native `servers.osmund-ui` MCP tool with TakeoverGate, privacy & PII enforcement."""
+        canonical = canonicalize_tool_name(tool)
+        if canonical is None:
             return {"ok": False, "error": f"Unsupported semantic MCP tool: {tool!r}", "vision_tokens": 0}
+
+        # Emergency stop (`ui_stop`) ALWAYS executes immediately — never blocked by lock screen or grace.
+        if canonical == "ui_stop":
+            return self.stop(server=server)
 
         if screen_locked and self.policy.pause_on_lock_screen:
             self.gate.cancel(CancelReason.SCREEN_LOCKED)
@@ -557,7 +795,9 @@ class SemanticMcpRouter:
 
         args = dict(arguments or {})
         resolved_server = server
-        if target_el is not None or isinstance(args.get("id"), str) or isinstance(args.get("target"), str):
+        if canonical != "ui_ipc_call" and (
+            target_el is not None or isinstance(args.get("id"), str) or isinstance(args.get("target"), str)
+        ):
             raw_t = str(args.get("id") or args.get("target") or "")
             mapped = self.resolve_semantic_target(raw_t, target_el)
             if mapped is not None:
@@ -566,7 +806,7 @@ class SemanticMcpRouter:
                 args["id"] = sid
                 args.pop("target", None)
 
-        if tool in MUTATING_SEMANTIC_TOOLS:
+        if canonical in MUTATING_SEMANTIC_TOOLS:
             if not self.policy.allow_mcp_control:
                 return {"ok": False, "blocked": True, "reason": "allow_mcp_control_disabled", "vision_tokens": 0}
             cancelled = self.gate.run_grace_countdown(
@@ -586,17 +826,18 @@ class SemanticMcpRouter:
         if chosen is None:
             return {"ok": False, "error": "No native OSmund semantic MCP server available", "vision_tokens": 0}
 
+        wire_args = _normalize_wire_args(canonical, args, server_name=chosen.name)
         # Scrub any accidental opaque reasoning blobs from outbound arguments
-        clean_args = _rg.strip_opaque_reasoning_obj(args)
+        clean_args = _rg.strip_opaque_reasoning_obj(wire_args)
         cli = self._client_for(chosen)
-        payload, dt_ms = cli.call_tool(tool, clean_args)
+        payload, dt_ms = cli.call_tool(canonical, clean_args)
         safe_payload = _sanitize_value(payload) if self.redact_pii else _rg.strip_opaque_reasoning_obj(payload)
         self.stats["semantic_actions"] += 1
         self.stats["last_round_trip_ms"] = round(dt_ms, 3)
         return {
             "ok": bool(safe_payload.get("ok", True)),
             "server": chosen.name,
-            "tool": tool,
+            "tool": canonical,
             "round_trip_ms": round(dt_ms, 3),
             "vision_tokens": 0,
             "result": safe_payload,

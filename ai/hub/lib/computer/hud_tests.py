@@ -240,6 +240,78 @@ class ConfirmQueueTests(unittest.TestCase):
         finally:
             holder.release()
 
+    def test_confirmation_exposes_keyboard_shortcuts_mobile_channel_and_phone_first_wins(self):
+        # Simulate mobile companion paired + responding first via confirm.resp.json
+        def phone_answer():
+            for _ in range(100):
+                if CONFIRM_REQ_PATH.is_file():
+                    req = json.loads(CONFIRM_REQ_PATH.read_text())
+                    self.assertTrue(req["allow_keyboard_approve"])
+                    self.assertEqual(req["shortcuts"]["approve"], "Alt+A")
+                    self.assertTrue(req["mobile_sent"])
+                    self.assertEqual(req["channels"], ["desktop", "mobile"])
+                    CONFIRM_RESP_PATH.write_text(json.dumps({
+                        "nonce": req["nonce"],
+                        "decision": "approve",
+                        "via": "phone",
+                        "device": "Jordan Pixel",
+                    }))
+                    return
+                time.sleep(0.02)
+
+        detail: dict = {}
+        t = threading.Thread(target=phone_answer, daemon=True)
+        t.start()
+        with mock.patch.object(hud, "mobile_companion_available", return_value=True):
+            dec = hud.HudController("mcp").request_confirmation(
+                "Click Publish", "Irreversible or sensitive button ('Publish')", timeout_s=5, detail_out=detail
+            )
+        t.join(5)
+        self.assertEqual(dec, "approve")
+        self.assertEqual(detail["via"], "phone")
+        self.assertEqual(detail["device"], "Jordan Pixel")
+        self.assertFalse(detail["timed_out"])
+
+    def test_headless_mobile_companion_and_fuzzel_mobile_race_first_wins(self):
+        # 1. Headless (no Quickshell, no fuzzel, no tty) WITH paired mobile companion -> phone approves!
+        def phone_answer_once():
+            for _ in range(100):
+                if CONFIRM_REQ_PATH.is_file():
+                    req = json.loads(CONFIRM_REQ_PATH.read_text())
+                    CONFIRM_RESP_PATH.write_text(json.dumps({
+                        "nonce": req["nonce"],
+                        "decision": "approve",
+                        "via": "phone",
+                        "device": "Work Phone",
+                    }))
+                    return
+                time.sleep(0.02)
+
+        detail: dict = {}
+        t = threading.Thread(target=phone_answer_once, daemon=True)
+        t.start()
+        with mock.patch.object(hud, "_quickshell_running", return_value=False), \
+             mock.patch.object(hud, "mobile_companion_available", return_value=True), \
+             mock.patch.object(hud.os, "isatty", return_value=False), \
+             mock.patch.dict(os.environ, {"WAYLAND_DISPLAY": ""}, clear=False):
+            dec = hud.HudController("mcp").request_confirmation("Publish post", "sensitive", timeout_s=5, detail_out=detail)
+        t.join(5)
+        self.assertEqual(dec, "approve")
+        self.assertEqual(detail["via"], "phone")
+
+        # 2. Timeout sets clear timed_out + via="timeout" metadata (never misreported as user deny)
+        t_detail: dict = {}
+        with mock.patch.object(hud, "mobile_companion_available", return_value=True):
+            dec_to = hud.HudController("mcp").request_confirmation("Publish post", "sensitive", timeout_s=0.12, detail_out=t_detail)
+        self.assertEqual(dec_to, "deny")
+        self.assertTrue(t_detail["timed_out"])
+        self.assertEqual(t_detail["via"], "timeout")
+
+        # 3. Default timeout is generous (120s with mobile companion, 90s desktop-only)
+        with mock.patch.object(hud, "mobile_companion_available", return_value=True):
+            self.assertGreaterEqual(hud._resolve_confirm_timeout(None, mobile_avail=True), 120.0)
+        self.assertGreaterEqual(hud._resolve_confirm_timeout(None, mobile_avail=False), 90.0)
+
 
 if __name__ == "__main__":
     unittest.main()

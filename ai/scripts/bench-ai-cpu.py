@@ -236,14 +236,37 @@ int main() {{
 
 
 def bench_zero_vision_semantic_mcp(iters: int) -> dict[str, Any]:
-    """Measure real UNIX-socket Zero-Vision Semantic MCP (<1 ms, 0 vision tokens) vs legacy screenshot+OCR."""
+    """Measure real UNIX-socket `servers.osmund-ui` Zero-Vision MCP (<1 ms, 0 vision tokens) vs legacy OCR."""
     import socket
     import threading
 
-    nodes = [
-        {"id": f"shell.btn.{i}", "role": "button", "label": f"Action {i}", "rect": {"x": 20 * i, "y": 40, "w": 80, "h": 28}}
-        for i in range(16)
-    ]
+    tree = {
+        "surface_id": "osmund-shell.primary",
+        "app_id": "osmund-shell",
+        "layout_id": "macos",
+        "timestamp_unix_ms": 1735500000000,
+        "root": {
+            "id": "root",
+            "role": "window",
+            "name": "OSmund Shell",
+            "rect": {"x": 0, "y": 0, "w": 1920, "h": 1080},
+            "state": {"enabled": True, "visible": True, "focused": False},
+            "actions": [],
+            "children": [
+                {
+                    "id": f"shell.btn.{i}",
+                    "role": "button",
+                    "name": f"Action {i}",
+                    "rect": {"x": 20 * i, "y": 40, "w": 80, "h": 28},
+                    "state": {"enabled": True, "visible": True, "focused": False},
+                    "actions": ["click", "hover", "focus"],
+                    "children": [],
+                }
+                for i in range(16)
+            ],
+        },
+    }
+    tree_json = json.dumps(tree, separators=(",", ":"))
 
     def _handle(req: dict[str, Any]) -> dict[str, Any] | None:
         if "id" not in req:
@@ -254,8 +277,8 @@ def bench_zero_vision_semantic_mcp(iters: int) -> dict[str, Any]:
             return {"jsonrpc": "2.0", "id": rid, "result": {"protocolVersion": "2025-06-18", "capabilities": {"tools": {}}}}
         if m == "tools/call":
             name = (req.get("params") or {}).get("name")
-            if name == "observe":
-                return {"jsonrpc": "2.0", "id": rid, "result": {"structuredContent": {"nodes": nodes}}}
+            if name in ("ui_observe", "observe"):
+                return {"jsonrpc": "2.0", "id": rid, "result": {"content": [{"type": "text", "text": tree_json}]}}
             return {"jsonrpc": "2.0", "id": rid, "result": {"structuredContent": {"ok": True}}}
         return {"jsonrpc": "2.0", "id": rid, "result": {}}
 
@@ -292,7 +315,7 @@ def bench_zero_vision_semantic_mcp(iters: int) -> dict[str, Any]:
         try:
             # Warmup handshake
             router.observe()
-            router.act("click", {"id": "s1"})
+            router.act("ui_click", {"id": "s1"})
             n = max(40, iters * 20)
             t0 = time.perf_counter()
             for _ in range(n):
@@ -301,7 +324,7 @@ def bench_zero_vision_semantic_mcp(iters: int) -> dict[str, Any]:
 
             t1 = time.perf_counter()
             for _ in range(n):
-                router.act("click", {"id": "s1"})
+                router.act("ui_click", {"id": "s1"})
             act_ms = (time.perf_counter() - t1) * 1000.0 / n
         finally:
             router.close()
@@ -310,6 +333,7 @@ def bench_zero_vision_semantic_mcp(iters: int) -> dict[str, Any]:
             th.join(timeout=2.0)
 
     return {
+        "contract": "servers.osmund-ui",
         "semantic_observe_ms": round(obs_ms, 3),
         "semantic_click_ms": round(act_ms, 3),
         "semantic_vision_tokens": 0,

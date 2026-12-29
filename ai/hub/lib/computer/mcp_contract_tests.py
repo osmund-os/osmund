@@ -123,6 +123,14 @@ class McpContractParityTests(unittest.TestCase):
             f"Missing osmund-computer tools in MCP server: {expected_comp - comp_names}",
         )
 
+        # Zero-Vision Semantic UI (`servers.osmund-ui`, Core PR #58) contract parity
+        self.assertTrue(spec["safety_policy"].get("zero_vision_semantic_ui"))
+        from computer import semantic_mcp as SM
+        expected_ui = list(spec["servers"]["osmund-ui"]["tools"])
+        self.assertEqual(list(SM.CANONICAL_UI_TOOLS), expected_ui)
+        self.assertEqual(SM.OSMUND_UI_SERVER, "osmund-ui")
+        self.assertTrue(set(expected_ui) <= SM.SUPPORTED_TOOLS)
+
     def test_policy_toml_declares_takeover_grace_ms(self):
         import tomllib
 
