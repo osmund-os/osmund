@@ -334,6 +334,20 @@ class OsmundWindowsTests(unittest.TestCase):
         for key in ("OSMUND_FAST_LOGIN_POLICIES", "SyncForegroundPolicy", "WaitForNetwork", "DelayedDesktopSwitchTimeout"):
             self.assertIn(key, boot_rs)
 
+    def test_zero_redundant_runtime_embedded_json_reparses(self) -> None:
+        emb_re = re.compile(
+            r"\b(ThemeCatalog|ServicesManifest|BloatAppxManifest|PrivacyManifest|CePlusManifest)::embedded\(\)"
+        )
+        rust_ws = OS_WIN_ROOT / "rust/obuntu-win"
+        for crate in ("obuntu-win", "obuntu-win-shell", "obuntu-win-wm", "obuntu-win-files"):
+            for rs in (rust_ws / crate / "src").rglob("*.rs"):
+                for idx, line in enumerate(rs.read_text(encoding="utf-8").splitlines(), start=1):
+                    code = line.split("//", 1)[0]
+                    self.assertIsNone(
+                        emb_re.search(code),
+                        f"Use OnceLock ::shared() instead of ::embedded() at {rs}:{idx}: {line}",
+                    )
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
