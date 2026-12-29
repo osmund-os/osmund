@@ -27,13 +27,17 @@ test("detects APT, GPG keyring, overlay, backports, and /fix endpoints accuratel
     "/",
     "/linux/",
     "/windows/",
+    "/mobile/",
+    "/mobile/install/",
     "/headless/",
+    "/cloud/",
     "/ai/",
     "/security/",
     "/download/",
     "/sitemap.xml",
     "/robots.txt",
     "/assets/css/site.css",
+    "/assets/web-installer/fastboot-webusb.js",
   ]) {
     assert.equal(isAptOrBinaryEndpoint(p), false, `expected non-APT endpoint: ${p}`);
   }

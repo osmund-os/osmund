@@ -21,6 +21,18 @@
 /windows11 /windows/ 301
 /windows-11 /windows/ 301
 
+# Mobile & WebUSB Installer aliases
+/phone /mobile/ 301
+/phone/ /mobile/ 301
+/pixel /mobile/ 301
+/pixel/ /mobile/ 301
+/mobile/web-installer /mobile/install/ 301
+/mobile/web-installer/ /mobile/install/ 301
+/flash /mobile/install/ 301
+/flash/ /mobile/install/ 301
+/web-install /mobile/install/ 301
+/web-install/ /mobile/install/ 301
+
 # Headless flavour aliases
 /server /headless/ 301
 /server/ /headless/ 301
@@ -28,17 +40,25 @@
 /vps/ /headless/ 301
 /agents /headless/ 301
 
+# Cloud flavour aliases
+/fleet /cloud/ 301
+/fleet/ /cloud/ 301
+/deploy /cloud/ 301
+/selfhost /cloud/ 301
+
 # AI & Computer Use aliases
 /local-ai /ai/ 301
 /mcp /ai/ 301
 /computer-use /ai/ 301
 /llm /ai/ 301
 
-# Security & Compliance aliases
+# Security, Trust & Compliance aliases
 /ce-plus /security/ 301
 /ce+ /security/ 301
 /cyber-essentials /security/ 301
 /compliance /security/ 301
+/trust /security/#trust 301
+/trust/ /security/#trust 301
 /doctor /security/#doctor 301
 
 # Download & Browser Demo aliases

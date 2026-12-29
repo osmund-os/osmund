@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Build the static OSmund website (https://osmund.uk) into site/dist/.
 
-Pulls canonical design tokens from core/themes/web/tokens.css and real brand assets
-from core/brand/ so there is zero drift and zero duplicated binary bloat in Git.
+Pulls canonical design tokens from core/themes/web/tokens.css, real brand assets
+from core/brand/, and the live WebUSB Fastboot driver + device catalog straight from
+os/mobile/web-installer/ so there is zero drift and zero duplicated binary bloat in Git.
 """
 from __future__ import annotations
 
@@ -10,6 +11,7 @@ import datetime
 import html
 import json
 import pathlib
+import re
 import shutil
 import sys
 
@@ -25,8 +27,8 @@ PAGES = [
         "src": "index.html",
         "out": "index.html",
         "nav": "home",
-        "title": "OSmund — No ads. No telemetry. Local AI. Built for you. Approved for work.",
-        "description": "Proudly British shared-core OS layer for Ubuntu 26.04 LTS, Explorer-free Windows 11, and <400 MB Headless AI nodes. £0, zero telemetry, local AI, Cyber Essentials Plus v3.3.1.",
+        "title": "OSmund — One Sovereign OS. Every Device. Linux, Windows 11, Mobile, Headless & Cloud.",
+        "description": "Proudly British, £0 open-source OS ecosystem across Ubuntu 26.04 LTS, Explorer-free Windows 11, Native Linux smartphones (with WebUSB browser install), <400 MB Headless nodes & OSmund Cloud.",
         "priority": "1.0",
         "changefreq": "weekly",
     },
@@ -35,8 +37,8 @@ PAGES = [
         "src": "linux.html",
         "out": "linux/index.html",
         "nav": "linux",
-        "title": "OSmund for Linux (Ubuntu 26.04 LTS) — 1.2 GB Idle RAM, Hyprland & Btrfs Rollback",
-        "description": "Untouched Ubuntu 26.04 LTS enhanced with Hyprland + 72-component Quickshell, 1.2 GB idle RAM, atomic Btrfs GRUB rollback, osmund-* APT packages, and <2 GiB ISO.",
+        "title": "OSmund for Linux (Ubuntu 26.04 LTS) — Bloodlang Shell, Liquid Glass & <50ms Layouts",
+        "description": "Untouched Ubuntu 26.04 LTS enhanced with pure-Bloodlang osmund-shell, 73 Liquid Glass QML components, <50ms declarative layouts, 1.2 GB idle RAM, Btrfs GRUB rollback, and osmund-* APT packages.",
         "priority": "0.9",
         "changefreq": "weekly",
     },
@@ -45,9 +47,31 @@ PAGES = [
         "src": "windows.html",
         "out": "windows/index.html",
         "nav": "windows",
-        "title": "OSmund for Windows 11 — Explorer-Free, 0 MB Explorer RAM, Telemetry Stripped",
-        "description": "Explorer-free Windows 11 desktop with native Rust WM, Quickshell & Flea, 22+ Windows AI/Recall/Copilot/telemetry policies stripped, Inno/WinGet installer, 100% reversible.",
+        "title": "OSmund for Windows 11 — Explorer-Free, Optional 1:1 Layout & Telemetry Stripped",
+        "description": "Explorer-free Windows 11 desktop with native Rust WM, 73-QML Liquid Glass shell, optional 1:1 Windows 11 layout, 22+ Recall/Copilot/telemetry policies stripped, 100% reversible.",
         "priority": "0.9",
+        "changefreq": "weekly",
+    },
+    {
+        "slug": "mobile/",
+        "src": "mobile.html",
+        "out": "mobile/index.html",
+        "nav": "mobile",
+        "title": "OSmund Mobile — Native ARM64 Linux Phone OS, WebUSB Install & Honest UK Tap-to-Pay",
+        "description": "Native Linux on Pixel 6 Pro (raven), Fairphone 5, Pixel 8/9/10 & PinePhone Pro. Zero-emulation Apple & Android AOT sandboxes, Liquid Glass shell, honest UK Tap-to-Pay & WebUSB browser install.",
+        "priority": "0.95",
+        "changefreq": "weekly",
+    },
+    {
+        "slug": "mobile/install/",
+        "src": "mobile-install.html",
+        "out": "mobile/install/index.html",
+        "nav": "mobile",
+        "parent": ("Mobile", "mobile/"),
+        "crumb": "WebUSB Installer",
+        "title": "Install OSmund Mobile via Browser (WebUSB Fastboot) — Zero CLI | OSmund",
+        "description": "Download and install Native Linux OSmund Mobile directly from Chromium, Brave, Vanadium, or Edge over WebUSB with Web Crypto SHA-256 verification and Custom AVB relock.",
+        "priority": "0.95",
         "changefreq": "weekly",
     },
     {
@@ -61,12 +85,22 @@ PAGES = [
         "changefreq": "weekly",
     },
     {
+        "slug": "cloud/",
+        "src": "cloud.html",
+        "out": "cloud/index.html",
+        "nav": "cloud",
+        "title": "OSmund Cloud — Self-Hosted App Deploys, S3 Backups & Cyber Essentials Fleet Proof",
+        "description": "Optional self-hosted SQLite or Cloudflare Workers + D1 console for zero-SSH rootless Podman app deploys, live browser terminals, S3 backups, and signed Cyber Essentials Plus fleet compliance.",
+        "priority": "0.9",
+        "changefreq": "weekly",
+    },
+    {
         "slug": "ai/",
         "src": "ai.html",
         "out": "ai/index.html",
         "nav": "ai",
         "title": "Local AI & Agent Safety — 0% Idle, 4-Tier LLM Tuner & 2.5s Takeover Grace | OSmund",
-        "description": "Local AI that sleeps at 0% idle, 4-tier VRAM/RAM/NVMe hardware tuner, and built-in MCP Computer Use guarded by a 2.5s pre-takeover grace countdown, mouse-yank override, and Esc×2 kill switch.",
+        "description": "Local AI sleeping at 0% idle, 4-tier VRAM/RAM/NVMe hardware tuner, Falcon hybrid attention, and built-in MCP Computer Use guarded by a 2.5s grace countdown, mouse-yank override & Esc×2.",
         "priority": "0.9",
         "changefreq": "weekly",
     },
@@ -75,8 +109,8 @@ PAGES = [
         "src": "security.html",
         "out": "security/index.html",
         "nav": "security",
-        "title": "Cyber Essentials Plus v3.3.1 & Work Compliance — OSmund",
-        "description": "Untouched Ubuntu 26.04 LTS and Windows 11 bases with Qualys compatibility, live Cyber Essentials Plus v3.3.1 audit evidence, #![forbid(unsafe_code)] Rust core, and OSmund Doctor self-healing.",
+        "title": "Cyber Essentials Plus v3.3.1, Zero-Backdoor Charter & OSmund Doctor — OSmund",
+        "description": "Untouched Ubuntu 26.04 LTS and Windows 11 bases with Qualys compatibility, live Cyber Essentials Plus v3.3.1 evidence across all 5 platforms, TRUST.md zero-backdoor charter & OSmund Doctor.",
         "priority": "0.9",
         "changefreq": "weekly",
     },
@@ -85,8 +119,8 @@ PAGES = [
         "src": "download.html",
         "out": "download/index.html",
         "nav": "download",
-        "title": "Download OSmund — Ubuntu ISO, Existing Ubuntu, Windows 11, Headless & Browser Try",
-        "description": "Get OSmund for £0: <2 GiB Ubuntu 26.04 LTS ISO, existing Ubuntu APT install, Explorer-free Windows 11 installer, Headless VPS one-liner, or try in your browser.",
+        "title": "Download & Browser-Install OSmund — Linux, Windows 11, Mobile WebUSB, Headless & Cloud",
+        "description": "Get OSmund for £0 across every device: Ubuntu 26.04 LTS ISO & APT (v1.0.0), Explorer-free Windows 11 (windows-v0.3.0), Mobile WebUSB browser installer, Headless VPS one-liner & OSmund Cloud.",
         "priority": "0.95",
         "changefreq": "weekly",
     },
@@ -105,8 +139,10 @@ ERROR_PAGE = {
 NAV_ITEMS = [
     ("linux", "/linux/", "Linux"),
     ("windows", "/windows/", "Windows"),
+    ("mobile", "/mobile/", "Mobile"),
     ("headless", "/headless/", "Headless"),
-    ("ai", "/ai/", "Local AI"),
+    ("cloud", "/cloud/", "Cloud"),
+    ("ai", "/ai/", "AI"),
     ("security", "/security/", "Security"),
 ]
 
@@ -124,6 +160,12 @@ BRAND_ASSETS = [
     ("icons/osmund-icon-dark-512.png", "assets/brand/icons/osmund-icon-dark-512.png"),
     ("icons/osmund-icon-light-512.png", "assets/brand/icons/osmund-icon-light-512.png"),
     ("social/og-card-1280x640.png", "assets/brand/social/og-card-1280x640.png"),
+]
+
+# Canonical Mobile WebUSB installer assets synced directly from os/mobile/web-installer/
+MOBILE_INSTALLER_ASSETS = [
+    ("fastboot-webusb.js", "assets/web-installer/fastboot-webusb.js"),
+    ("devices-catalog.json", "assets/web-installer/devices-catalog.json"),
 ]
 
 # Optimized WebP previews (52x lighter than 4K PNGs for instant Core Web Vitals LCP)
@@ -154,15 +196,18 @@ def render_nav_links(active_nav: str) -> str:
 
 
 def render_mobile_links(active_nav: str) -> str:
+    extra = [
+        ("mobile-install", "/mobile/install/", "Mobile WebUSB Installer"),
+        ("download", "/download/", "Download OSmund"),
+    ]
     items = []
-    for key, href, label in NAV_ITEMS + [("download", "/download/", "Download OSmund")]:
+    for key, href, label in NAV_ITEMS + extra:
         current = ' aria-current="page"' if key == active_nav else ""
         items.append(f'        <li><a href="{href}"{current}>{html.escape(label)}</a></li>')
     return "\n".join(items)
 
 
 def minify_css(css: str) -> str:
-    import re
     css = re.sub(r"/\*.*?\*/", "", css, flags=re.S)
     css = re.sub(r"\s+", " ", css)
     css = re.sub(r"\s*([{:;,}])\s*", r"\1", css)
@@ -190,7 +235,7 @@ def render_page(meta: dict, body_html: str, inline_tokens_css: str) -> str:
             "name": "OSmund",
             "alternateName": "OSmund OS",
             "url": f"{CANONICAL_ORIGIN}/",
-            "operatingSystem": "Ubuntu 26.04 LTS, Windows 11, Headless Linux",
+            "operatingSystem": "Ubuntu 26.04 LTS, Windows 11, ARM64 Mobile Linux, Headless Linux, OSmund Cloud",
             "applicationCategory": "OperatingSystem",
             "offers": {"@type": "Offer", "price": "0", "priceCurrency": "GBP"},
             "publisher": {
@@ -216,18 +261,26 @@ def render_page(meta: dict, body_html: str, inline_tokens_css: str) -> str:
                 "mainEntity": [
                     {
                         "@type": "Question",
-                        "name": "Is OSmund free and open source?",
+                        "name": "Is OSmund just another Linux distro?",
                         "acceptedAnswer": {
                             "@type": "Answer",
-                            "text": "Yes. OSmund is 100% open source under the MIT License and costs £0 forever, with zero ads, zero paywalls, and every line auditable on GitHub.",
+                            "text": "No. OSmund is a sovereign multi-OS ecosystem sharing one zero-unsafe Rust core across Ubuntu 26.04 LTS, Explorer-free Windows 11, Native Linux smartphones (Pixel 6 Pro, Fairphone 5 & more), <400 MB Headless agent nodes, and optional self-hosted OSmund Cloud.",
                         },
                     },
                     {
                         "@type": "Question",
-                        "name": "Does OSmund replace Ubuntu or Windows underneath?",
+                        "name": "Can I install OSmund Mobile directly from osmund.uk?",
                         "acceptedAnswer": {
                             "@type": "Answer",
-                            "text": "No. OSmund keeps official upstream Ubuntu 26.04 LTS and Windows 11 intact underneath, adding a lean, zero-bloat Rust and Quickshell layer on top.",
+                            "text": "Yes. Visit https://osmund.uk/mobile/install/ in Chromium, Brave, Vanadium, or Edge to connect your phone over WebUSB, verify every image SHA-256 digest in-browser via Web Crypto, flash OSmund Mobile, and optionally relock Custom AVB.",
+                        },
+                    },
+                    {
+                        "@type": "Question",
+                        "name": "Can Windows 11 still look like Windows 11 without Explorer bloat?",
+                        "acceptedAnswer": {
+                            "@type": "Answer",
+                            "text": "Yes. Run 'osmund layout set windows-11' for a 1:1 Windows 11 centered taskbar with 0 MB Explorer RAM, or restore stock Windows Explorer anytime via 'osmund shell --restore-explorer'.",
                         },
                     },
                     {
@@ -235,23 +288,15 @@ def render_page(meta: dict, body_html: str, inline_tokens_css: str) -> str:
                         "name": "Will OSmund pass Cyber Essentials Plus and work security audits?",
                         "acceptedAnswer": {
                             "@type": "Answer",
-                            "text": "Yes. Because upstream Ubuntu 26.04 LTS and Windows 11 stay intact, Qualys Cloud Agent, Intune, Defender, and enterprise vulnerability scanners recognise official security feeds while OSmund enforces Cyber Essentials Plus v3.3.1 defaults.",
+                            "text": "Yes. Upstream Ubuntu 26.04 LTS and Windows 11 remain untouched underneath so Qualys Cloud Agent, Intune, and Defender see official security feeds while OSmund enforces Cyber Essentials Plus v3.3.1 defaults.",
                         },
                     },
                     {
                         "@type": "Question",
-                        "name": "Does OSmund have telemetry, user accounts, or backdoors?",
+                        "name": "Is OSmund free, open source, and free of backdoors?",
                         "acceptedAnswer": {
                             "@type": "Answer",
-                            "text": "Never. OSmund is local-first with zero telemetry, no central user server, and a public Trust & Zero-Backdoor Charter (TRUST.md) committing to reject any request to weaken security or insert backdoors.",
-                        },
-                    },
-                    {
-                        "@type": "Question",
-                        "name": "Can I revert OSmund for Windows 11 back to stock Windows Explorer?",
-                        "acceptedAnswer": {
-                            "@type": "Answer",
-                            "text": "Yes. OSmund for Windows 11 is 100% reversible at any time via 'osmund shell --restore-explorer' or standard Windows uninstall.",
+                            "text": "Yes. OSmund is 100% open source (MIT), costs £0 forever, has zero telemetry or central user server, and follows our public Trust & Zero-Backdoor Charter (TRUST.md).",
                         },
                     },
                 ],
@@ -260,16 +305,16 @@ def render_page(meta: dict, body_html: str, inline_tokens_css: str) -> str:
         )
         extra_ld = f'\n  <script type="application/ld+json">{faq_ld}</script>'
     elif not is_noindex:
-        crumb_label = next((lbl for k, _, lbl in NAV_ITEMS if k == meta["nav"]), "Download")
+        crumbs = [{"@type": "ListItem", "position": 1, "name": "OSmund", "item": f"{CANONICAL_ORIGIN}/"}]
+        if "parent" in meta:
+            p_name, p_slug = meta["parent"]
+            crumbs.append({"@type": "ListItem", "position": 2, "name": p_name, "item": f"{CANONICAL_ORIGIN}/{p_slug}"})
+            crumbs.append({"@type": "ListItem", "position": 3, "name": meta.get("crumb", "Install"), "item": canonical_url})
+        else:
+            crumb_label = next((lbl for k, _, lbl in NAV_ITEMS if k == meta["nav"]), "Download")
+            crumbs.append({"@type": "ListItem", "position": 2, "name": crumb_label, "item": canonical_url})
         crumb_ld = json.dumps(
-            {
-                "@context": "https://schema.org",
-                "@type": "BreadcrumbList",
-                "itemListElement": [
-                    {"@type": "ListItem", "position": 1, "name": "OSmund", "item": f"{CANONICAL_ORIGIN}/"},
-                    {"@type": "ListItem", "position": 2, "name": crumb_label, "item": canonical_url},
-                ],
-            },
+            {"@context": "https://schema.org", "@type": "BreadcrumbList", "itemListElement": crumbs},
             ensure_ascii=False,
         )
         extra_ld = f'\n  <script type="application/ld+json">{crumb_ld}</script>'
@@ -299,7 +344,7 @@ def render_page(meta: dict, body_html: str, inline_tokens_css: str) -> str:
   <meta property="og:image" content="{og_image}">
   <meta property="og:image:width" content="1280">
   <meta property="og:image:height" content="640">
-  <meta property="og:image:alt" content="OSmund — Built for you. Approved for work.">
+  <meta property="og:image:alt" content="OSmund — One Sovereign OS. Every Device.">
 
   <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:site" content="@OSmundDev">
@@ -325,8 +370,8 @@ def render_page(meta: dict, body_html: str, inline_tokens_css: str) -> str:
   <header class="site-header">
     <div class="container nav-inner">
       <a class="brand-link" href="/" aria-label="OSmund Home">
-        <img class="brand-wordmark only-dark" src="/assets/brand/svg/osmund-wordmark-dark.svg" alt="OSmund" width="126" height="30">
-        <img class="brand-wordmark only-light" src="/assets/brand/svg/osmund-wordmark-light.svg" alt="OSmund" width="126" height="30">
+        <img class="brand-wordmark only-dark" src="/assets/brand/svg/osmund-wordmark-dark.svg" alt="OSmund" width="118" height="28">
+        <img class="brand-wordmark only-light" src="/assets/brand/svg/osmund-wordmark-light.svg" alt="OSmund" width="118" height="28">
       </a>
 
       <nav aria-label="Primary navigation">
@@ -367,41 +412,45 @@ def render_page(meta: dict, body_html: str, inline_tokens_css: str) -> str:
       <div class="footer-grid">
         <div class="footer-col">
           <a class="brand-link" href="/" aria-label="OSmund Home">
-            <img class="brand-wordmark only-dark" src="/assets/brand/svg/osmund-wordmark-dark.svg" alt="OSmund" width="126" height="30">
-            <img class="brand-wordmark only-light" src="/assets/brand/svg/osmund-wordmark-light.svg" alt="OSmund" width="126" height="30">
+            <img class="brand-wordmark only-dark" src="/assets/brand/svg/osmund-wordmark-dark.svg" alt="OSmund" width="118" height="28">
+            <img class="brand-wordmark only-light" src="/assets/brand/svg/osmund-wordmark-light.svg" alt="OSmund" width="118" height="28">
           </a>
-          <p class="lead" style="font-size: 0.92rem; margin: 14px 0 12px;">
-            No ads. No telemetry. Local AI. Built for you. Approved for work.
+          <p class="lead" style="font-size: 0.9rem; margin: 14px 0 10px;">
+            One Sovereign OS. Every Device. Built for you. Approved for work.
           </p>
-          <p style="font-size: 0.84rem; color: var(--osmund-fg-1); margin: 0;">
-            Old English <em>Ōsmund</em> (&ldquo;Sovereign Protector&rdquo;). Proudly British open-source OS layer &mdash; &pound;0 forever.
+          <p style="font-size: 0.83rem; color: var(--osmund-fg-1); margin: 0;">
+            Old English <em>Ōsmund</em> (&ldquo;Sovereign Protector&rdquo;). Proudly British open-source OS platform &mdash; &pound;0 forever.
           </p>
         </div>
 
         <div class="footer-col">
-          <h3>Flavours</h3>
+          <h3>Platforms</h3>
           <ul>
             <li><a href="/linux/">OSmund for Linux (Ubuntu 26.04 LTS)</a></li>
             <li><a href="/windows/">OSmund for Windows 11</a></li>
+            <li><a href="/mobile/">OSmund Mobile (Native ARM64)</a></li>
+            <li><a href="/mobile/install/">Mobile WebUSB Browser Installer</a></li>
             <li><a href="/headless/">OSmund Headless (&lt;400 MB)</a></li>
-            <li><a href="/download/">Unified OS Picker &amp; Downloads</a></li>
+            <li><a href="/cloud/">OSmund Cloud (Self-Host)</a></li>
           </ul>
         </div>
 
         <div class="footer-col">
-          <h3>Platform</h3>
+          <h3>Architecture</h3>
           <ul>
+            <li><a href="/#layouts">Liquid Glass &amp; &lt;50ms Layouts</a></li>
+            <li><a href="/#runtimes">Zero-Wine App Runtimes (AOT)</a></li>
             <li><a href="/ai/">Local AI &amp; 2.5s MCP Safety</a></li>
             <li><a href="/security/">Cyber Essentials Plus v3.3.1</a></li>
-            <li><a href="https://github.com/osmund-os/osmund/blob/main/TRUST.md" rel="noopener noreferrer">Trust &amp; Zero-Backdoor Charter</a></li>
             <li><a href="/security/#doctor">OSmund Doctor Self-Healing</a></li>
-            <li><a href="/#runtimes">Zero-Wine App Runtimes</a></li>
+            <li><a href="https://github.com/osmund-os/osmund/blob/main/TRUST.md" rel="noopener noreferrer">Trust &amp; Zero-Backdoor Charter</a></li>
           </ul>
         </div>
 
         <div class="footer-col">
           <h3>Community &amp; Source</h3>
           <ul>
+            <li><a href="/download/">Unified Download &amp; Install Hub</a></li>
             <li><a href="https://github.com/osmund-os/osmund" rel="noopener noreferrer">GitHub &mdash; osmund-os/osmund</a></li>
             <li><a href="https://x.com/OSmundDev" rel="noopener noreferrer">X / Twitter &mdash; @OSmundDev</a></li>
             <li><a href="/feed.xml">RSS / Atom Feed</a></li>
@@ -462,16 +511,31 @@ def main() -> int:
     # 2. Minify bespoke site CSS & copy JS cleanly
     raw_css = (SRC_DIR / "assets" / "css" / "site.css").read_text(encoding="utf-8")
     (DIST_DIR / "assets" / "css" / "site.css").write_text(minify_css(raw_css) + "\n", encoding="utf-8")
-    js_dst = DIST_DIR / "assets" / "js" / "site.js"
-    js_dst.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copy2(SRC_DIR / "assets" / "js" / "site.js", js_dst)
+    js_dir = DIST_DIR / "assets" / "js"
+    js_dir.mkdir(parents=True, exist_ok=True)
+    for js_file in ("site.js", "web-installer-ui.js"):
+        src_js = SRC_DIR / "assets" / "js" / js_file
+        if not src_js.is_file():
+            print(f"ERROR: missing site JS {src_js}", file=sys.stderr)
+            return 1
+        shutil.copy2(src_js, js_dir / js_file)
 
-    # 3. Copy real brand assets from core/brand/ + optimized WebP previews
+    # 3. Copy real brand assets from core/brand/, WebUSB installer from os/mobile/web-installer/ & WebP previews
     brand_root = REPO_ROOT / "core" / "brand"
     for rel_src, rel_dst in BRAND_ASSETS:
         src_path = brand_root / rel_src
         if not src_path.is_file():
             print(f"ERROR: missing brand asset {src_path}", file=sys.stderr)
+            return 1
+        dst_path = DIST_DIR / rel_dst
+        dst_path.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(src_path, dst_path)
+
+    mobile_installer_root = REPO_ROOT / "os" / "mobile" / "web-installer"
+    for rel_src, rel_dst in MOBILE_INSTALLER_ASSETS:
+        src_path = mobile_installer_root / rel_src
+        if not src_path.is_file():
+            print(f"ERROR: missing mobile web-installer asset {src_path}", file=sys.stderr)
             return 1
         dst_path = DIST_DIR / rel_dst
         dst_path.parent.mkdir(parents=True, exist_ok=True)
@@ -502,7 +566,7 @@ def main() -> int:
         dst_cfg.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(src_cfg, dst_cfg)
 
-    # 5. Render all 7 canonical pages + 404.html
+    # 5. Render all 10 canonical pages + 404.html
     for meta in PAGES + [ERROR_PAGE]:
         page_src = SRC_DIR / "pages" / meta["src"]
         if not page_src.is_file():
@@ -520,7 +584,7 @@ def main() -> int:
 
     print(
         f"Built {len(PAGES) + 1} HTML pages + {len(BRAND_ASSETS)} brand assets + "
-        f"{len(WEB_IMAGES)} WebP previews into {DIST_DIR}"
+        f"{len(MOBILE_INSTALLER_ASSETS)} WebUSB assets + {len(WEB_IMAGES)} WebP previews into {DIST_DIR}"
     )
     return 0
 

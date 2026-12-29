@@ -5,12 +5,14 @@ on:
     branches: [main]
     paths:
       - 'site/**'
+      - 'os/mobile/web-installer/**'
       - 'core/brand/**'
       - 'core/themes/**'
       - '.github/workflows/ci-site.yml'
   pull_request:
     paths:
       - 'site/**'
+      - 'os/mobile/web-installer/**'
       - 'core/brand/**'
       - 'core/themes/**'
       - '.github/workflows/ci-site.yml'

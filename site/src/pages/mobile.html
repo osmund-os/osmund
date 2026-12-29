@@ -1,0 +1,179 @@
+<section class="subhero">
+  <div class="container subhero-inner">
+    <span class="eyebrow">OSmund Mobile &middot; Native ARM64 Linux &middot; WebUSB</span>
+    <h1 class="page-title">Native Linux on Your Phone. Flash Directly From Your Browser.</h1>
+    <p class="lead">
+      <strong>NOT base Android.</strong> OSmund Mobile boots pure <strong>ARM64 Linux</strong>
+      (<code>systemd</code>, LUKS2, Btrfs, <code>osmund-wm</code> + Apple-grade Liquid Glass
+      <code>osmund-shell</code>, 0 MiB idle local AI) on Pixel 6 Pro (<code>raven</code>),
+      Fairphone 5, Pixel 8/9/10 &amp; PinePhone Pro &mdash; with zero-emulation Apple &amp; Android
+      AOT sandboxes and 100% honest UK Tap-to-Pay support.
+    </p>
+    <div class="hero-actions">
+      <a class="btn btn--primary" href="/mobile/install/">Open WebUSB Browser Installer</a>
+      <a class="btn btn--secondary" href="/download/#mobile-install">Download Images &amp; Companion</a>
+      <a class="btn btn--secondary" href="#tap-to-pay">UK Tap-to-Pay Truth Table</a>
+    </div>
+  </div>
+</section>
+
+<section class="section section--tight">
+  <div class="container">
+    <div class="metric-strip">
+      <div class="metric-tile">
+        <strong>WebUSB</strong>
+        <span>Zero-CLI browser flashing + SHA-256 verify</span>
+      </div>
+      <div class="metric-tile">
+        <strong>0% CPU</strong>
+        <span>Inverted Android sandbox frozen when idle</span>
+      </div>
+      <div class="metric-tile">
+        <strong>0 MiB</strong>
+        <span>Idle local AI memory footprint</span>
+      </div>
+      <div class="metric-tile">
+        <strong>QEMU CI</strong>
+        <span>Real bootable ARM64 images verified on every PR</span>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="section section--surface">
+  <div class="container">
+    <div class="section-heading">
+      <span class="eyebrow">Universal Architecture &middot; Supporting Any Phone</span>
+      <h2>Four Honest Tracks &mdash; Native Linux First</h2>
+      <p>
+        We never hide hardware trade-offs or spoof Play Integrity (forbidden by <code>TRUST.md</code>).
+        Choose the track that fits your device today, with Pixel 6 Pro (<code>google-raven</code>)
+        and Fairphone 5 leading Native Linux bring-up.
+      </p>
+    </div>
+
+    <div class="table-wrap">
+      <table class="data-table">
+        <thead>
+          <tr>
+            <th>Track</th>
+            <th>Target Devices</th>
+            <th>Host OS</th>
+            <th>Apps &amp; Isolation</th>
+            <th>UK Contactless Tap-to-Pay</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td class="col-highlight"><code>native-mainline</code><br><span class="pill pill--pass" style="margin-top:6px;">Primary</span></td>
+            <td>Fairphone 4/5, SHIFTphone 8, OnePlus 6/6T, PinePhone Pro, Librem 5, Pixel 6 Pro (<code>google-raven</code> GS101 dev)</td>
+            <td>Pure Mainline Linux ARM64 + <code>osmund-wm</code> + Liquid Glass <code>osmund-shell</code> + LUKS2</td>
+            <td>Zero-emulation Apple <code>.ipa</code> &amp; Android <code>.apk</code> AOT Bubblewrap/seccomp sandboxes (0% idle CPU)</td>
+            <td><strong>Garmin Pay</strong> (direct UK banks: Starling, Monzo, Chase UK, Revolut) or <strong>Fidesmo</strong> ring + Apple <code>.pkpass</code> / Google passes native</td>
+          </tr>
+          <tr>
+            <td class="col-highlight"><code>native-halium</code><br><span class="pill" style="margin-top:6px;">Universal</span></td>
+            <td>Any unlockable ARM64 phone with Halium vendor-kernel tree (Pixel 8/9/10, Xperia 10, Volla, Xiaomi)</td>
+            <td>Native Linux ARM64 userspace over thin containerized vendor HAL</td>
+            <td>Same inverted <code>osmund-android-sandbox</code> (Waydroid LXC freezer) &amp; Bubblewrap PWAs</td>
+            <td>Same decoupled EMV wearable (Garmin Pay / Fidesmo) + native <code>.pkpass</code> wallet</td>
+          </tr>
+          <tr>
+            <td class="col-highlight"><code>transitional-avb</code></td>
+            <td>Custom-AVB relockable phones (e.g., Pixel 6 Pro <code>raven</code> when daily telephony/camera is required today)</td>
+            <td>Hardened relocked-AVB (<code>avb_custom_key</code>) + pKVM/AVF OSmund Linux</td>
+            <td>Native Linux inside AVF + isolated Android apps</td>
+            <td>Curve Pay host HCE or Garmin / Fidesmo wearable</td>
+          </tr>
+          <tr>
+            <td class="col-highlight"><code>companion-locked</code></td>
+            <td>Factory-locked corporate / OEM phones blocking bootloader unlock</td>
+            <td>Stock OEM locked OS + OSmund Companion (<code>osm1://</code> QR pairing)</td>
+            <td>Companion control, Tailscale mesh &amp; AVF Linux</td>
+            <td>Stock Google Wallet / Apple Pay factory attestation untouched</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+</section>
+
+<section id="tap-to-pay" class="section">
+  <div class="container">
+    <div class="section-heading">
+      <span class="eyebrow">100% Technical Honesty &middot; Zero Spoofing</span>
+      <h2>Zero-Emulation Apps, Unified Wallet &amp; UK Tap-to-Pay</h2>
+      <p>
+        Built on the same zero-<code>dyn</code> <code>osmund-abi-core</code> traits as desktop Linux
+        and Windows, OSmund Mobile brings native ARM64 speed, Apple-grade Liquid Glass touch physics,
+        and crystal-clear security boundaries.
+      </p>
+    </div>
+
+    <div class="grid-3">
+      <article class="card">
+        <span class="pill pill--pass">Zero CPU Emulation</span>
+        <h3>Apple <code>.ipa</code> &amp; Android <code>.apk</code> AOT</h3>
+        <p>
+          ARM64 binaries execute natively on your phone&rsquo;s CPU inside per-app Bubblewrap/seccomp
+          W^X sandboxes with zero host <code>/home</code> access and <code>cgroup v2</code> freezing to
+          0% background CPU.
+        </p>
+      </article>
+      <article class="card">
+        <span class="pill">osmund-wallet</span>
+        <h3>Apple <code>.pkpass</code> &amp; Google Passes</h3>
+        <p>
+          Boarding passes, rail tickets, loyalty cards, and event QR codes render natively in Liquid
+          Glass without Google Play Services. For UK EMV tap-to-pay on pure Linux, pair a decoupled
+          Secure Element (Garmin Pay or Fidesmo ring) &mdash; zero Play Integrity spoofing ever.
+        </p>
+      </article>
+      <article class="card">
+        <span class="pill pill--scarlet">Custom AVB Relock</span>
+        <h3>Hardware Verified Boot</h3>
+        <p>
+          Supported Pixel &amp; Fairphone devices flash <code>avb_custom_key</code> directly through
+          our WebUSB installer so your Titan M2 / hardware root of trust verifies your own OSmund
+          boot chain at power-on.
+        </p>
+      </article>
+    </div>
+  </div>
+</section>
+
+<section class="section section--surface">
+  <div class="container grid-2" style="align-items: center;">
+    <div>
+      <span class="eyebrow">Ready When You Are</span>
+      <h2 style="font-size: clamp(1.65rem, 2.8vw, 2.25rem); margin-top: 14px;">
+        Install OSmund Mobile Right From Your Browser
+      </h2>
+      <p class="lead" style="margin-top: 12px;">
+        No <code>adb</code>, no <code>fastboot</code> terminal tools to install. Connect your phone
+        over USB-C and our WebUSB installer auto-detects your device, checks official
+        <code>mobile-v*</code> releases on GitHub, verifies every SHA-256 digest via Web Crypto,
+        and flashes cleanly &mdash; or test the entire workflow safely with our built-in Pixel 6 Pro
+        Dry-Run Simulator.
+      </p>
+      <div class="hero-actions" style="margin-top: 22px;">
+        <a class="btn btn--primary" href="/mobile/install/">Launch WebUSB Browser Installer</a>
+        <a class="btn btn--secondary" href="https://github.com/osmund-os/osmund/tree/main/os/mobile" rel="noopener noreferrer">Inspect Mobile Source &amp; QEMU CI</a>
+      </div>
+    </div>
+
+    <div class="code-block">
+      <div class="code-block-header">
+        <span>Build &amp; QEMU-Verify Real Bootable ARM64 Mobile Image Locally</span>
+        <button type="button" class="copy-btn" data-copy-target="mobile-build-cmd">Copy</button>
+      </div>
+      <pre id="mobile-build-cmd"># Build Android Boot Image v4 + vendor_boot + ext4 rootfs
+bash os/mobile/image/build-osmund-mobile-os.sh \
+  --device google-raven --arch aarch64
+
+# Boot and verify the real ARM64 OS inside QEMU
+bash os/mobile/scripts/qemu-boot-test.sh \
+  --device google-raven --arch aarch64</pre>
+    </div>
+  </div>
+</section>

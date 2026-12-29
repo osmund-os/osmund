@@ -1,0 +1,117 @@
+<section class="subhero">
+  <div class="container subhero-inner">
+    <span class="eyebrow">OSmund Cloud &middot; Self-Host or Cloudflare Workers + D1</span>
+    <h1 class="page-title">Run Apps on Your Own Servers. Look After Your Fleet.</h1>
+    <p class="lead">
+      <strong>100% optional</strong> &mdash; every OSmund laptop, desktop, phone, and headless node
+      works completely without it. When you want one clean console for self-hosted app deployments,
+      off-site S3 backups, browser terminals, and Cyber Essentials Plus fleet proof, OSmund Cloud
+      runs on your own SQLite server or Cloudflare Workers + D1.
+    </p>
+    <div class="hero-actions">
+      <a class="btn btn--primary" href="/download/#cloud-install">Self-Host OSmund Cloud</a>
+      <a class="btn btn--secondary" href="https://github.com/osmund-os/osmund/tree/main/cloud" rel="noopener noreferrer">Browse Cloud Source (MIT)</a>
+    </div>
+  </div>
+</section>
+
+<section class="section section--tight">
+  <div class="container">
+    <div class="metric-strip">
+      <div class="metric-tile">
+        <strong>0 SSH</strong>
+        <span>Outbound deploy agent &mdash; no keys stored, no open ports</span>
+      </div>
+      <div class="metric-tile">
+        <strong>Rootless</strong>
+        <span>Podman containers under isolated non-sudo user</span>
+      </div>
+      <div class="metric-tile">
+        <strong>S3 Backups</strong>
+        <span>R2, Backblaze B2, AWS S3, MinIO &amp; Hetzner</span>
+      </div>
+      <div class="metric-tile">
+        <strong>CE+ Proof</strong>
+        <span>Signed 5-control assessor reports &amp; TPM2/Ed25519</span>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="section section--surface">
+  <div class="container">
+    <div class="section-heading">
+      <span class="eyebrow">Sovereign PaaS + Fleet Compliance</span>
+      <h2>Two Capabilities. Zero Vendor Lock-In.</h2>
+      <p>
+        Deploy modern apps across your own Ubuntu servers and manage work fleets with cryptographic
+        policy waves &mdash; without handing SSH keys or user telemetry to a third-party cloud.
+      </p>
+    </div>
+
+    <div class="grid-3">
+      <article class="card">
+        <span class="pill pill--pass">Zero-Downtime Deploys</span>
+        <h3>Git Push, Containers &amp; Databases</h3>
+        <p>
+          Auto-detects Dockerfiles, Node.js, Python, Go, static sites, PostgreSQL, MariaDB, Valkey,
+          MongoDB, Grafana, Forgejo, Vaultwarden &amp; n8n. New versions go live only once healthy,
+          with one-click rollback.
+        </p>
+      </article>
+      <article class="card">
+        <span class="pill">Multi-Server &amp; S3 Backups</span>
+        <h3>HTTPS, Live Terminal &amp; Off-Site Restore</h3>
+        <p>
+          Automatic HTTPS domains, encrypted environment secrets with audit logging, live browser
+          terminal inside any running container, multi-server replicas, and scheduled S3 backups
+          with Discord/Slack/ntfy alerts.
+        </p>
+      </article>
+      <article class="card">
+        <span class="pill pill--pass">Enterprise Fleet</span>
+        <h3>Signed Policies &amp; CE+ Assessor Proof</h3>
+        <p>
+          Enrol OSmund machines via one-time code with Ed25519 or TPM 2.0 keys. Roll out signed
+          firewall, USB, screen-lock &amp; browser rules in waves, integrate OIDC / SCIM 2.0, and
+          export signed Cyber Essentials reports.
+        </p>
+      </article>
+    </div>
+  </div>
+</section>
+
+<section class="section">
+  <div class="container grid-2" style="align-items: start;">
+    <div>
+      <span class="eyebrow">Deploy Anywhere</span>
+      <h2 style="font-size: clamp(1.6rem, 2.8vw, 2.2rem); margin-top: 14px;">
+        Single-Service SQLite Self-Host or Edge Workers + D1
+      </h2>
+      <p class="lead" style="margin-top: 12px;">
+        Zero runtime npm bloat for local testing (Node.js 22+ built-in SQLite), strict multi-org
+        isolation, safe Compose validation (refusing host escapes with clear reasons), and
+        human-confirmed remote wipes.
+      </p>
+      <ul class="check-list" style="margin-top: 18px;">
+        <li><strong>No SSH keys held by Cloud:</strong> your servers connect outwards with zero open management ports.</li>
+        <li><strong>Bring your own signing key</strong> for fleet policy waves and compliance evidence.</li>
+        <li><strong>100% open source (MIT)</strong> inside <code>cloud/</code> in the OSmund monorepo.</li>
+      </ul>
+    </div>
+
+    <div class="code-block">
+      <div class="code-block-header">
+        <span>Run OSmund Cloud Tests &amp; Self-Host Locally</span>
+        <button type="button" class="copy-btn" data-copy-target="cloud-selfhost-cmd">Copy</button>
+      </div>
+      <pre id="cloud-selfhost-cmd">git clone https://github.com/osmund-os/osmund
+cd osmund/cloud
+
+# Zero-dependency Node 22+ test suite &amp; typecheck
+npm test &amp;&amp; npm run typecheck
+
+# Self-host with SQLite (selfhost/) or deploy via wrangler.toml</pre>
+    </div>
+  </div>
+</section>
