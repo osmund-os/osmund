@@ -44,6 +44,9 @@ jobs:
             git \
             build-essential \
             openssl \
+            python3 \
+            locales \
+            tzdata \
             libquickjs \
             libc++1 \
             libc++abi1 \
@@ -53,7 +56,12 @@ jobs:
             libfontconfig1 \
             libharfbuzz0b \
             fonts-noto-core \
+            fonts-noto-color-emoji \
             fonts-liberation \
+            adwaita-icon-theme \
+            xkb-data \
+            libhunspell-1.7-0 \
+            hunspell-en-us \
             libbrotli1 \
             liblz4-1 \
             libbz2-1.0 \
@@ -68,6 +76,7 @@ jobs:
             libxkbcommon0 \
             libvulkan1 \
             mesa-vulkan-drivers \
+            ffmpeg \
             libavcodec62 \
             libavformat62 \
             libavutil60 \
@@ -78,6 +87,7 @@ jobs:
             libsecret-1-0 \
             gnome-keyring \
             dbus
+          locale-gen en_US.UTF-8 en_GB.UTF-8
 
       - name: Install Rust stable toolchain
         shell: bash
