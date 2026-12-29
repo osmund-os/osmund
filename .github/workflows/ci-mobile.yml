@@ -99,6 +99,7 @@ jobs:
 
           cargo run --manifest-path os/mobile/Cargo.toml --quiet -- nfcd-selftest
           cargo run --manifest-path os/mobile/Cargo.toml --release --quiet -- mcp-selftest --device google-raven
+          cargo run --manifest-path os/mobile/Cargo.toml --quiet -- safe-area set --device google-raven --preset cracked-bottom --json | jq -e '.displays[0].output == "DSI-1" and (.displays[0].dead_zones | length) == 1' >/dev/null
           cargo run --manifest-path os/mobile/Cargo.toml --quiet -- runtimes --device google-raven >/dev/null
           cargo run --manifest-path os/mobile/Cargo.toml --quiet -- wallet --device google-raven >/dev/null
           cargo run --manifest-path os/mobile/Cargo.toml --quiet -- app-sandbox --ecosystem apple --app uk.osmund.notes --device google-raven >/dev/null

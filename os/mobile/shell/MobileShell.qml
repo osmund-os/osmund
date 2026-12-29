@@ -31,6 +31,47 @@ ShellRoot {
     property bool showAppLauncher: false
     property bool showKeyboard: false
 
+    // Shared cross-OS Display Safe Area / Broken-Screen Dead-Zone Masking (`~/.config/osmund/display-safe-areas.json`)
+    property var displaySafeArea: ({
+        output: "DSI-1",
+        enabled: true,
+        mask_oled_black: true,
+        auto_collapse_dead_zones: true,
+        insets: { top: 0, bottom: 0, left: 0, right: 0 },
+        dead_zones: []
+    })
+
+    function applySafeAreaPayload(rawText) {
+        try {
+            const parsed = JSON.parse(rawText);
+            if (!parsed) return;
+            const entry = (Array.isArray(parsed.displays) && parsed.displays.length > 0)
+                ? parsed.displays[0]
+                : parsed;
+            if (entry && (entry.insets || entry.dead_zones || typeof entry.enabled === "boolean")) {
+                root.displaySafeArea = {
+                    output: entry.output || "DSI-1",
+                    enabled: entry.enabled !== false,
+                    mask_oled_black: entry.mask_oled_black !== false,
+                    auto_collapse_dead_zones: entry.auto_collapse_dead_zones !== false,
+                    insets: entry.insets || {
+                        top: Number(entry.top || 0),
+                        bottom: Number(entry.bottom || 0),
+                        left: Number(entry.left || 0),
+                        right: Number(entry.right || 0)
+                    },
+                    dead_zones: Array.isArray(entry.dead_zones) ? entry.dead_zones : []
+                };
+            }
+        } catch (e) {}
+    }
+
+    readonly property var healthyViewport: GesturePhysics.computeHealthyViewport(
+        viewport.width,
+        viewport.height,
+        root.displaySafeArea
+    )
+
     readonly property string brandLogoPath: root.dark
         ? "/usr/share/osmund/brand/svg/osmund-logo-dark.svg"
         : "/usr/share/osmund/brand/svg/osmund-logo-light.svg"
@@ -105,6 +146,26 @@ ShellRoot {
         }
     }
 
+    // Shared `~/.config/osmund/display-safe-areas.json` contract for cracked edges, dead touch
+    // strips, OLED green lines, and camera cutouts (hot-reloads instantly without restart).
+    FileView {
+        id: userSafeAreaFile
+        path: Quickshell.env("HOME") + "/.config/osmund/display-safe-areas.json"
+        printErrors: false
+        watchChanges: true
+        onFileChanged: reload()
+        onLoaded: root.applySafeAreaPayload(text())
+    }
+
+    FileView {
+        id: runSafeAreaFile
+        path: "/run/osmund/display-safe-areas.json"
+        printErrors: false
+        watchChanges: true
+        onFileChanged: reload()
+        onLoaded: root.applySafeAreaPayload(text())
+    }
+
     // Live sub-ms local IPC listener synced with `osmund-mobile mcp` (/run/osmund/mobile-ipc-cmd.json)
     // Strictly ignored while LockScreen is active (MCP can never unlock or arm NFC payments!).
     FileView {
@@ -143,8 +204,24 @@ ShellRoot {
         width: 480
         height: 1040
 
+        // Pure #000000 OLED blackout canvas behind masked cracked/dead screen edges
         Rectangle {
             anchors.fill: parent
+            color: root.displaySafeArea.mask_oled_black ? "#000000" : root.theme.bg
+        }
+
+        // Healthy Screen Safe Viewport: shifts the ENTIRE touch shell, dock, keyboard,
+        // Quick Settings, Wallet, and LockScreen PIN pad cleanly away from broken glass!
+        Rectangle {
+            id: safeViewport
+            objectName: "safe-viewport"
+            Accessible.role: Accessible.Pane
+            Accessible.name: "Healthy Display Safe Area"
+            x: root.healthyViewport.x
+            y: root.healthyViewport.y
+            width: root.healthyViewport.width
+            height: root.healthyViewport.height
+            clip: true
             color: root.theme.bg
 
             // Subtle British Admiralty backdrop depth gradient so Liquid Glass rims shine
@@ -466,6 +543,30 @@ ShellRoot {
                 onUnlocked: {
                     root.showLockScreen = false;
                     root.mobileState.screen_unlocked = true;
+                }
+            }
+        }
+
+        // Explicit OLED Black Dead-Zone Overlays (swallow phantom ghost touches on broken digitizers)
+        Repeater {
+            model: root.displaySafeArea.enabled ? (root.displaySafeArea.dead_zones || []) : []
+            delegate: Rectangle {
+                required property var modelData
+                objectName: "dead-zone-mask"
+                Accessible.role: Accessible.Pane
+                Accessible.name: "Masked Broken Screen Zone"
+                x: Number(modelData.x || 0)
+                y: Number(modelData.y || 0)
+                width: Number(modelData.width !== undefined ? modelData.width : (modelData.w || 0))
+                height: Number(modelData.height !== undefined ? modelData.height : (modelData.h || 0))
+                color: modelData.mask_black === false ? "transparent" : "#000000"
+                z: 999
+
+                MouseArea {
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    preventStealing: true
+                    onPressed: mouse => { mouse.accepted = true; }
                 }
             }
         }

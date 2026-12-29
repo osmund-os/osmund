@@ -27,6 +27,7 @@ use osmund_mobile::mcp_server::{
 };
 use osmund_mobile::nfcd::run_nfcd_selftest;
 use osmund_mobile::payments::{evaluate_uk_payments, UK_BANK_COMPATIBILITY};
+use osmund_mobile::safe_area::{parse_dead_zone_spec, DisplaySafeArea, EdgeInsets};
 use osmund_mobile::sandbox::{
     assess_android_sandbox, render_sandbox_nftables_rules, render_sandbox_systemd_slice,
     AndroidSandboxBackend, AndroidSandboxPolicy,
@@ -82,6 +83,7 @@ fn run(args: Vec<String>) -> Result<(), String> {
             println!("{msg}");
             Ok(())
         }
+        "safe-area" => cmd_safe_area(rest),
         "daemon" => cmd_daemon(rest),
         "audit" => {
             let parsed = parse_device_args(rest)?;
@@ -735,6 +737,182 @@ fn cmd_plan_flash(device: &DeviceProfile, track: MobileTrack) -> Result<(), Stri
     Ok(())
 }
 
+fn cmd_safe_area(args: &[String]) -> Result<(), String> {
+    let sub = args.first().map(String::as_str).unwrap_or("show");
+    let rest = if args.is_empty() { &[][..] } else { &args[1..] };
+
+    let mut device = DeviceProfile::pixel_6_pro();
+    let mut file_path: Option<String> = None;
+    let mut write_path: Option<String> = None;
+    let mut preset: Option<String> = None;
+    let mut top: Option<u32> = None;
+    let mut bottom: Option<u32> = None;
+    let mut left: Option<u32> = None;
+    let mut right: Option<u32> = None;
+    let mut dead_zones = Vec::new();
+    let mut json_mode = false;
+
+    let mut i = 0;
+    while i < rest.len() {
+        match rest[i].as_str() {
+            "--device" => {
+                i += 1;
+                let name = rest
+                    .get(i)
+                    .ok_or_else(|| "--device requires a codename".to_string())?;
+                device = resolve_builtin_device(name)
+                    .ok_or_else(|| format!("unknown device '{name}'"))?;
+            }
+            "--file" => {
+                i += 1;
+                file_path = Some(
+                    rest.get(i)
+                        .ok_or_else(|| "--file requires a JSON file path".to_string())?
+                        .clone(),
+                );
+            }
+            "--write" => {
+                i += 1;
+                write_path = Some(
+                    rest.get(i)
+                        .ok_or_else(|| "--write requires an output JSON path".to_string())?
+                        .clone(),
+                );
+            }
+            "--preset" => {
+                i += 1;
+                preset = Some(
+                    rest.get(i)
+                        .ok_or_else(|| "--preset requires a preset name".to_string())?
+                        .clone(),
+                );
+            }
+            "--top" => {
+                i += 1;
+                top = Some(
+                    rest.get(i)
+                        .ok_or_else(|| "--top requires an integer dp".to_string())?
+                        .parse::<u32>()
+                        .map_err(|_| "invalid --top integer".to_string())?,
+                );
+            }
+            "--bottom" => {
+                i += 1;
+                bottom = Some(
+                    rest.get(i)
+                        .ok_or_else(|| "--bottom requires an integer dp".to_string())?
+                        .parse::<u32>()
+                        .map_err(|_| "invalid --bottom integer".to_string())?,
+                );
+            }
+            "--left" => {
+                i += 1;
+                left = Some(
+                    rest.get(i)
+                        .ok_or_else(|| "--left requires an integer dp".to_string())?
+                        .parse::<u32>()
+                        .map_err(|_| "invalid --left integer".to_string())?,
+                );
+            }
+            "--right" => {
+                i += 1;
+                right = Some(
+                    rest.get(i)
+                        .ok_or_else(|| "--right requires an integer dp".to_string())?
+                        .parse::<u32>()
+                        .map_err(|_| "invalid --right integer".to_string())?,
+                );
+            }
+            "--dead-zone" => {
+                i += 1;
+                let spec = rest
+                    .get(i)
+                    .ok_or_else(|| "--dead-zone requires x,y,w,h[,label]".to_string())?;
+                dead_zones.push(parse_dead_zone_spec(spec)?);
+            }
+            "--json" => json_mode = true,
+            other => return Err(format!("unrecognized safe-area flag: {other}")),
+        }
+        i += 1;
+    }
+
+    let sw = device.display.logical_width_dp();
+    let sh = device.display.logical_height_dp();
+
+    let mut area = if sub == "reset" {
+        DisplaySafeArea::for_device(&device)
+    } else if let Some(ref p) = preset {
+        DisplaySafeArea::apply_preset(p, sw, sh)?
+    } else if let Some(ref path) = file_path {
+        DisplaySafeArea::load_from_file(path)?
+    } else {
+        DisplaySafeArea::for_device(&device)
+    };
+
+    if top.is_some() || bottom.is_some() || left.is_some() || right.is_some() {
+        area.insets = EdgeInsets::new(
+            top.unwrap_or(area.insets.top),
+            bottom.unwrap_or(area.insets.bottom),
+            left.unwrap_or(area.insets.left),
+            right.unwrap_or(area.insets.right),
+        );
+    }
+    area.dead_zones.extend(dead_zones);
+
+    if let Some(dest) = write_path {
+        area.save_atomic(&dest)?;
+    }
+
+    match sub {
+        "render-wm" => {
+            print!("{}", area.render_wm_safe_area_rules(&device));
+            Ok(())
+        }
+        "show" | "set" | "reset" => {
+            if json_mode {
+                print!("{}", area.render_json());
+                return Ok(());
+            }
+            let hv = area.compute_healthy_viewport(sw, sh);
+            println!(
+                "OSmund Mobile Display Safe Area — {} ({}x{} dp)",
+                device.codename, sw, sh
+            );
+            println!(
+                "  Output           : {} (enabled={})",
+                area.output, area.enabled
+            );
+            println!(
+                "  Edge Insets (dp) : top={} bottom={} left={} right={}",
+                area.insets.top, area.insets.bottom, area.insets.left, area.insets.right
+            );
+            println!("  Dead Zones       : {}", area.dead_zones.len());
+            for dz in &area.dead_zones {
+                println!(
+                    "    - {} ({},{} {}x{} dp, mask_black={})",
+                    dz.label, dz.x, dz.y, dz.width, dz.height, dz.mask_black
+                );
+            }
+            println!(
+                "  Healthy Viewport : {}x{} dp @ ({},{}) [effective: T={} B={} L={} R={}, clamped={}]",
+                hv.width,
+                hv.height,
+                hv.x,
+                hv.y,
+                hv.effective_insets.top,
+                hv.effective_insets.bottom,
+                hv.effective_insets.left,
+                hv.effective_insets.right,
+                hv.clamped_for_usability
+            );
+            Ok(())
+        }
+        other => Err(format!(
+            "unknown safe-area action '{other}' (expected: show, set, reset, render-wm)"
+        )),
+    }
+}
+
 fn cmd_mcp(args: &[String]) -> Result<(), String> {
     let mut device = DeviceProfile::pixel_6_pro();
     let mut unlocked = false;
@@ -968,6 +1146,7 @@ USAGE:\n\
   osmund-mobile plan-flash [--device <codename> | --profile <toml>] [--track ...]\n\
   osmund-mobile mcp [--device <codename> | --profile <toml>] [--unlocked] [--arm-now] [--ipc-dir <dir>] [--socket <path>]\n\
   osmund-mobile mcp-selftest [--device <codename> | --profile <toml>]\n\
+  osmund-mobile safe-area show|set|reset|render-wm [--device <codename>] [--top N] [--bottom N] [--left N] [--right N] [--dead-zone x,y,w,h[,label]] [--preset <name>] [--write <path>] [--json]\n\
   osmund-mobile nfcd-selftest\n\
   osmund-mobile daemon [--device <codename>] [--track ...] [--state-out <path>] [--once]\n\
   osmund-mobile bench [--device <codename> | --profile <toml>] [--track ...] [--json]"

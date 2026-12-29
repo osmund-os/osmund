@@ -15,6 +15,7 @@ pub mod mcp_server;
 pub mod nfcd;
 pub mod payments;
 pub mod power;
+pub mod safe_area;
 pub mod sandbox;
 pub mod semantic_ui;
 pub mod shell_wm;

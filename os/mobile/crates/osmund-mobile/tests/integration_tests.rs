@@ -390,7 +390,7 @@ fn power_ltpo_compositor_and_benchmarks_verify_across_all_profiles() {
 
         let bench = run_mobile_benchmarks(&device, track, 500);
         assert!(bench.all_budgets_pass);
-        assert_eq!(bench.cases.len(), 11);
+        assert_eq!(bench.cases.len(), 12);
         let mcp_budget_ns = if cfg!(debug_assertions) {
             5_000_000.0
         } else {
@@ -848,4 +848,93 @@ fn canonical_core_osmund_ui_semantic_backend_and_serve_stdio_pass_all_13_tools()
         .handle_message(r#"{"jsonrpc":"2.0","id":24,"method":"tools/call","params":{"name":"ui_stop","arguments":{}}}"#)
         .unwrap();
     assert!(stopped.contains("stopped"));
+}
+
+#[test]
+fn display_safe_area_and_broken_screen_dead_zone_masking_shift_wm_and_mcp_cleanly() {
+    use osmund_mobile::safe_area::{
+        parse_dead_zone_spec, DeadZoneRect, DisplaySafeArea, EdgeInsets, MIN_HEALTHY_HEIGHT_DP,
+        MIN_HEALTHY_WIDTH_DP,
+    };
+    use osmund_mobile::semantic_ui::MobileUiScene;
+    use osmund_mobile::shell_wm::render_wm_mobile_config_with_safe_area;
+
+    let raven = DeviceProfile::pixel_6_pro();
+    let sw = raven.display.logical_width_dp();
+    let sh = raven.display.logical_height_dp();
+
+    // 1. Cracked bottom + OLED vertical green line on right edge -> healthy viewport avoids both
+    let mut area = DisplaySafeArea::apply_preset("cracked-bottom", sw, sh).unwrap();
+    area.dead_zones
+        .push(parse_dead_zone_spec(&format!("{},0,60,{},Right green line", sw - 60, sh)).unwrap());
+
+    let hv = area.compute_healthy_viewport(sw, sh);
+    assert!(!hv.clamped_for_usability);
+    assert!(hv.width <= sw - 60);
+    assert!(hv.height <= sh - 120);
+    assert!(area.is_point_in_dead_zone(sw - 10, sh / 2, sw, sh));
+    assert!(area.is_point_in_dead_zone(sw / 2, sh - 10, sw, sh));
+    assert!(!area.is_point_in_dead_zone(hv.x + 20, hv.y + 40, sw, sh));
+
+    let (cx, cy) = area.clamp_touch_to_healthy(sw as i32 - 5, sh as i32 - 5, sw, sh);
+    assert!(cx < (hv.x + hv.width) as i32);
+    assert!(cy < (hv.y + hv.height) as i32);
+
+    // 2. Extreme/corrupt insets must clamp to >= 240x320dp so user is never locked out of phone
+    let extreme = DisplaySafeArea {
+        insets: EdgeInsets::new(900, 900, 400, 400),
+        ..Default::default()
+    };
+    let clamped_hv = extreme.compute_healthy_viewport(sw, sh);
+    assert!(clamped_hv.clamped_for_usability);
+    assert!(clamped_hv.width >= MIN_HEALTHY_WIDTH_DP);
+    assert!(clamped_hv.height >= MIN_HEALTHY_HEIGHT_DP);
+
+    // 3. Shared ~/.config/osmund/display-safe-areas.json round-trip + atomic save/load
+    let tmp_path = std::env::temp_dir().join(format!(
+        "osmund-mobile-safe-area-test-{}.json",
+        std::process::id()
+    ));
+    area.save_atomic(&tmp_path).unwrap();
+    let loaded = DisplaySafeArea::load_from_file(&tmp_path).unwrap();
+    let _ = std::fs::remove_file(&tmp_path);
+    assert_eq!(loaded.output, "DSI-1");
+    assert_eq!(loaded.insets, area.insets);
+    assert_eq!(loaded.dead_zones.len(), 2);
+    assert_eq!(
+        loaded.dead_zones[1],
+        DeadZoneRect::new(sw - 60, 0, 60, sh, "Right green line")
+    );
+
+    // 4. osmund-wm compositor rules emit exact `addreserved` matching effective safe insets
+    let wm_cfg = render_wm_mobile_config_with_safe_area(&raven, &OSMUND_ADMIRALTY, &area);
+    let expected_reserved = format!(
+        "monitor = DSI-1, addreserved, {}, {}, {}, {}",
+        hv.effective_insets.top,
+        hv.effective_insets.bottom,
+        hv.effective_insets.left,
+        hv.effective_insets.right
+    );
+    assert!(
+        wm_cfg.contains(&expected_reserved),
+        "missing expected addreserved line: {expected_reserved}"
+    );
+
+    // 5. Semantic UI tree & MCP `ui_ipc_call` shift all touch UI rects strictly into healthy area
+    let srv = osmund_mobile::mcp_server::build_canonical_mobile_ui_mcp_server(
+        MobileUiScene::unlocked_for_device(&raven),
+        SafetyPolicy::default(),
+        1_767_000_300,
+    );
+    srv.provider().arm_at(1_767_000_300);
+    let resp = srv
+        .handle_message(r#"{"jsonrpc":"2.0","id":30,"method":"tools/call","params":{"name":"ui_ipc_call","arguments":{"target":"safeArea","method":"applyPreset","payload":{"payload":"dead-left-strip"}}}}"#)
+        .unwrap();
+    assert!(!resp.contains("\"isError\":true"), "preset failed: {resp}");
+    let tree = srv.provider().backend().scene_snapshot().build_tree();
+    assert!(
+        tree.rect.x >= 48,
+        "expected healthy mobile-shell x >= 48 after dead-left-strip preset, got {}",
+        tree.rect.x
+    );
 }

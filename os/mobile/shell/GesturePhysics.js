@@ -5,10 +5,147 @@ const EDGE_THRESHOLD_DP = 24;
 const SWIPE_COMMIT_DP = 56;
 const QUICK_FLING_VELOCITY_DP_S = 650;
 const HOLD_OVERVIEW_MS = 280;
+const MIN_HEALTHY_WIDTH_DP = 240;
+const MIN_HEALTHY_HEIGHT_DP = 320;
+
+/**
+ * Computes the largest unobstructed healthy viewport rectangle from a shared
+ * `~/.config/osmund/display-safe-areas.json` DisplaySafeArea object
+ * (`{ enabled, insets: { top, bottom, left, right }, dead_zones: [{ x, y, width, height, mask_black }] }`).
+ * Guarantees at least 240x320dp usable area so broken-screen masks can never brick touch control.
+ */
+function computeHealthyViewport(screenWidthDp, screenHeightDp, safeArea) {
+    const w = Math.max(MIN_HEALTHY_WIDTH_DP, Number(screenWidthDp || 480));
+    const h = Math.max(MIN_HEALTHY_HEIGHT_DP, Number(screenHeightDp || 1040));
+
+    if (!safeArea || safeArea.enabled === false) {
+        return {
+            x: 0,
+            y: 0,
+            width: w,
+            height: h,
+            insets: { top: 0, bottom: 0, left: 0, right: 0 },
+            clamped: false,
+        };
+    }
+
+    const rawInsets = safeArea.insets || safeArea;
+    let left = Math.max(0, Math.round(Number(rawInsets.left || 0)));
+    let rightInset = Math.max(0, Math.round(Number(rawInsets.right || 0)));
+    let top = Math.max(0, Math.round(Number(rawInsets.top || 0)));
+    let bottomInset = Math.max(0, Math.round(Number(rawInsets.bottom || 0)));
+    let clamped = false;
+
+    const maxH = Math.max(0, w - MIN_HEALTHY_WIDTH_DP);
+    if (left + rightInset > maxH) {
+        clamped = true;
+        const sum = Math.max(1, left + rightInset);
+        left = Math.floor((left * maxH) / sum);
+        rightInset = maxH - left;
+    }
+
+    const maxV = Math.max(0, h - MIN_HEALTHY_HEIGHT_DP);
+    if (top + bottomInset > maxV) {
+        clamped = true;
+        const sum = Math.max(1, top + bottomInset);
+        top = Math.floor((top * maxV) / sum);
+        bottomInset = maxV - top;
+    }
+
+    let rx0 = left;
+    let ry0 = top;
+    let rx1 = w - rightInset;
+    let ry1 = h - bottomInset;
+
+    const autoCollapse = safeArea.auto_collapse_dead_zones !== false;
+    const deadZones = Array.isArray(safeArea.dead_zones) ? safeArea.dead_zones : [];
+    if (autoCollapse) {
+        for (let i = 0; i < deadZones.length; i++) {
+            const dz = deadZones[i];
+            if (!dz) continue;
+            const dzW = Math.max(0, Number(dz.width !== undefined ? dz.width : dz.w || 0));
+            const dzH = Math.max(0, Number(dz.height !== undefined ? dz.height : dz.h || 0));
+            if (dzW <= 0 || dzH <= 0) continue;
+            const dzX0 = Math.max(0, Number(dz.x || 0));
+            const dzY0 = Math.max(0, Number(dz.y || 0));
+            const dzX1 = Math.min(w, dzX0 + dzW);
+            const dzY1 = Math.min(h, dzY0 + dzH);
+
+            if (dzX1 <= rx0 || dzX0 >= rx1 || dzY1 <= ry0 || dzY0 >= ry1) continue;
+
+            const candidates = [
+                [rx0, ry0, Math.min(dzX0, rx1), ry1],
+                [Math.max(dzX1, rx0), ry0, rx1, ry1],
+                [rx0, ry0, rx1, Math.min(dzY0, ry1)],
+                [rx0, Math.max(dzY1, ry0), rx1, ry1],
+            ];
+            let best = null;
+            for (let c = 0; c < candidates.length; c++) {
+                const cand = candidates[c];
+                const cw = cand[2] - cand[0];
+                const ch = cand[3] - cand[1];
+                if (cw >= MIN_HEALTHY_WIDTH_DP && ch >= MIN_HEALTHY_HEIGHT_DP) {
+                    const area = cw * ch;
+                    if (!best || area > best.area) {
+                        best = { x0: cand[0], y0: cand[1], x1: cand[2], y1: cand[3], area: area };
+                    }
+                }
+            }
+            if (best) {
+                rx0 = best.x0;
+                ry0 = best.y0;
+                rx1 = best.x1;
+                ry1 = best.y1;
+            } else {
+                clamped = true;
+            }
+        }
+    }
+
+    return {
+        x: rx0,
+        y: ry0,
+        width: Math.max(MIN_HEALTHY_WIDTH_DP, rx1 - rx0),
+        height: Math.max(MIN_HEALTHY_HEIGHT_DP, ry1 - ry0),
+        insets: {
+            top: ry0,
+            bottom: Math.max(0, h - ry1),
+            left: rx0,
+            right: Math.max(0, w - rx1),
+        },
+        clamped: clamped,
+    };
+}
+
+/**
+ * Returns true if logical touch coordinate (px, py) lies inside a masked edge or dead zone.
+ */
+function isPointInDeadZone(px, py, screenWidthDp, screenHeightDp, safeArea) {
+    if (!safeArea || safeArea.enabled === false) return false;
+    const hv = computeHealthyViewport(screenWidthDp, screenHeightDp, safeArea);
+    if (px < hv.x || px >= hv.x + hv.width || py < hv.y || py >= hv.y + hv.height) {
+        return true;
+    }
+    const deadZones = Array.isArray(safeArea.dead_zones) ? safeArea.dead_zones : [];
+    for (let i = 0; i < deadZones.length; i++) {
+        const dz = deadZones[i];
+        if (!dz) continue;
+        const x = Number(dz.x || 0);
+        const y = Number(dz.y || 0);
+        const w = Number(dz.width !== undefined ? dz.width : dz.w || 0);
+        const h = Number(dz.height !== undefined ? dz.height : dz.h || 0);
+        if (w > 0 && h > 0 && px >= x && px < x + w && py >= y && py < y + h) {
+            return true;
+        }
+    }
+    return false;
+}
 
 /**
  * Classifies a touch gesture from start/end coordinates (in density-independent pixels)
  * and duration (milliseconds) across any phone screen dimension.
+ * When `opts.safeArea` is supplied, phantom touches inside dead zones are rejected and
+ * edge gestures remap automatically to the healthy screen boundaries!
  */
 function classifyGesture(opts) {
     const startX = Number(opts.startX || 0);
@@ -19,6 +156,14 @@ function classifyGesture(opts) {
     const screenHeightDp = Math.max(480, Number(opts.screenHeightDp || 1040));
     const durationMs = Math.max(1, Number(opts.durationMs || 150));
 
+    if (opts.safeArea && isPointInDeadZone(startX, startY, screenWidthDp, screenHeightDp, opts.safeArea)) {
+        return { action: "blocked-dead-zone", committed: false, velocityDpS: 0 };
+    }
+
+    const hv = opts.safeArea
+        ? computeHealthyViewport(screenWidthDp, screenHeightDp, opts.safeArea)
+        : { x: 0, y: 0, width: screenWidthDp, height: screenHeightDp };
+
     const dx = endX - startX;
     const dy = endY - startY;
     const absDx = Math.abs(dx);
@@ -26,17 +171,17 @@ function classifyGesture(opts) {
     const velocityX = (absDx / durationMs) * 1000;
     const velocityY = (absDy / durationMs) * 1000;
 
-    // 1. Bottom edge upward swipe -> Home or Overview (hold)
-    if (startY >= screenHeightDp - EDGE_THRESHOLD_DP && dy <= -SWIPE_COMMIT_DP && absDy > absDx) {
+    // 1. Healthy bottom edge upward swipe -> Home or Overview (hold)
+    if (startY >= hv.y + hv.height - EDGE_THRESHOLD_DP && dy <= -SWIPE_COMMIT_DP && absDy > absDx) {
         if (durationMs >= HOLD_OVERVIEW_MS && velocityY < QUICK_FLING_VELOCITY_DP_S) {
             return { action: "overview", committed: true, velocityDpS: Math.round(velocityY) };
         }
         return { action: "home", committed: true, velocityDpS: Math.round(velocityY) };
     }
 
-    // 2. Top edge downward pull -> Left = Notifications, Right = Privacy & Quick Toggles
-    if (startY <= EDGE_THRESHOLD_DP && dy >= SWIPE_COMMIT_DP && absDy > absDx) {
-        const rightHalf = startX >= screenWidthDp * 0.5;
+    // 2. Healthy top edge downward pull -> Left = Notifications, Right = Privacy & Quick Toggles
+    if (startY <= hv.y + EDGE_THRESHOLD_DP && dy >= SWIPE_COMMIT_DP && absDy > absDx) {
+        const rightHalf = startX >= hv.x + hv.width * 0.5;
         return {
             action: rightHalf ? "quick-privacy" : "notifications",
             committed: true,
@@ -44,9 +189,9 @@ function classifyGesture(opts) {
         };
     }
 
-    // 3. Left or Right edge inward horizontal swipe -> Back navigation
-    const fromLeftEdge = startX <= EDGE_THRESHOLD_DP && dx >= SWIPE_COMMIT_DP;
-    const fromRightEdge = startX >= screenWidthDp - EDGE_THRESHOLD_DP && dx <= -SWIPE_COMMIT_DP;
+    // 3. Healthy left or right edge inward horizontal swipe -> Back navigation
+    const fromLeftEdge = startX <= hv.x + EDGE_THRESHOLD_DP && dx >= SWIPE_COMMIT_DP;
+    const fromRightEdge = startX >= hv.x + hv.width - EDGE_THRESHOLD_DP && dx <= -SWIPE_COMMIT_DP;
     if ((fromLeftEdge || fromRightEdge) && absDx > absDy) {
         return { action: "back", committed: true, velocityDpS: Math.round(velocityX) };
     }
@@ -98,6 +243,10 @@ if (typeof module !== "undefined" && module.exports) {
         SWIPE_COMMIT_DP,
         QUICK_FLING_VELOCITY_DP_S,
         HOLD_OVERVIEW_MS,
+        MIN_HEALTHY_WIDTH_DP,
+        MIN_HEALTHY_HEIGHT_DP,
+        computeHealthyViewport,
+        isPointInDeadZone,
         classifyGesture,
         selectRefreshRateHz,
         layoutModeForViewport,

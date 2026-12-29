@@ -27,6 +27,7 @@ use crate::bench::default_boot_state_for_track;
 use crate::device::{DeviceProfile, MobileTrack};
 use crate::mcp::is_payment_or_banking_surface;
 use crate::payments::evaluate_uk_payments;
+use crate::safe_area::{parse_dead_zone_spec, DisplaySafeArea};
 
 /// Bounding rectangle in logical density-independent pixels (`dp`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -383,6 +384,7 @@ pub struct MobileUiScene {
     pub payment_rail: String,
     pub boot_state: String,
     pub active_window: Option<ActiveAppWindow>,
+    pub safe_area: DisplaySafeArea,
     pub focused_node_id: String,
     pub hovered_node_id: Option<String>,
     pub scroll_x: i32,
@@ -437,6 +439,7 @@ impl MobileUiScene {
             payment_rail: pay.primary_recommendation.display_name().to_string(),
             boot_state: boot.label().to_string(),
             active_window: None,
+            safe_area: DisplaySafeArea::for_device(device),
             focused_node_id: "lock-screen".to_string(),
             hovered_node_id: None,
             scroll_x: 0,
@@ -507,14 +510,20 @@ impl MobileUiScene {
         };
     }
 
-    /// Builds the complete structured live semantic mobile UI tree.
+    /// Builds the complete structured live semantic mobile UI tree shifted strictly into
+    /// the healthy screen area computed from `self.safe_area` (`DisplaySafeArea`).
     pub fn build_tree(&self) -> SemanticNode {
-        let w = self.logical_width_dp;
-        let h = self.logical_height_dp;
+        let hv = self
+            .safe_area
+            .compute_healthy_viewport(self.logical_width_dp as u32, self.logical_height_dp as u32);
+        let ox = hv.x as i32;
+        let oy = hv.y as i32;
+        let w = hv.width as i32;
+        let h = hv.height as i32;
         let unlocked = !self.screen_locked;
         let focused = |id: &str| self.focused_node_id == id;
 
-        // 1. Top Floating Liquid Glass Status Pill
+        // 1. Top Floating Liquid Glass Status Pill (anchored inside healthy safe area)
         let status_bar = SemanticNode {
             id: "status-bar".into(),
             role: "bar",
@@ -523,7 +532,7 @@ impl MobileUiScene {
                 "OSmund • {} • {}Hz • AI {}MB • {}%",
                 self.device_codename, self.refresh_hz, self.ai_ram_mb, self.battery_pct
             ),
-            rect: Rect::new(14, 12, w - 28, 46),
+            rect: Rect::new(ox + 14, oy + 12, (w - 28).max(160), 46),
             state: NodeState::interactive(unlocked, unlocked, focused("status-bar")),
             actions: &["tap", "click", "swipe", "focus"],
             ipc: Some("quickSettings.toggle"),
@@ -537,7 +546,7 @@ impl MobileUiScene {
                     } else {
                         "osmund-logo-light.svg".into()
                     },
-                    rect: Rect::new(28, 25, 20, 20),
+                    rect: Rect::new(ox + 28, oy + 25, 20, 20),
                     state: NodeState::interactive(unlocked, false, false),
                     actions: &[],
                     ipc: None,
@@ -551,7 +560,7 @@ impl MobileUiScene {
                         "{}Hz • AI {}MB • {}% • {}MiB",
                         self.refresh_hz, self.ai_ram_mb, self.battery_pct, self.idle_ram_mb
                     ),
-                    rect: Rect::new(200, 24, (w - 228).max(120), 22),
+                    rect: Rect::new(ox + 160, oy + 24, (w - 188).max(80), 22),
                     state: NodeState::interactive(unlocked, false, false),
                     actions: &[],
                     ipc: None,
@@ -572,7 +581,7 @@ impl MobileUiScene {
             } else {
                 "OSmund Wallet • NFC Hardware Blocked".into()
             },
-            rect: Rect::new(16, 72, w - 32, 192),
+            rect: Rect::new(ox + 16, oy + 72, (w - 32).max(160), 192),
             state: NodeState {
                 visible: unlocked,
                 enabled: unlocked,
@@ -589,7 +598,7 @@ impl MobileUiScene {
                     role: "list",
                     name: "Native Wallet Passes".into(),
                     text: "Apple .pkpass + Google Wallet Passes (Native)".into(),
-                    rect: Rect::new(34, 118, w - 68, 22),
+                    rect: Rect::new(ox + 34, oy + 118, (w - 68).max(120), 22),
                     state: NodeState::interactive(unlocked, unlocked, focused("wallet-passes")),
                     actions: &["tap", "click", "focus"],
                     ipc: Some("wallet.openPasses"),
@@ -604,7 +613,7 @@ impl MobileUiScene {
                     } else {
                         "Open Passes / Arm Contactless (15s)".into()
                     },
-                    rect: Rect::new(34, 198, w - 68, 48),
+                    rect: Rect::new(ox + 34, oy + 198, (w - 68).max(120), 48),
                     state: NodeState {
                         visible: unlocked,
                         enabled: unlocked,
@@ -963,14 +972,14 @@ impl MobileUiScene {
             ],
         };
 
-        // 7. Floating Liquid Glass Mobile Dock
+        // 7. Floating Liquid Glass Mobile Dock (shifted inside healthy safe area)
         let dock_vis = unlocked && !self.show_keyboard;
         let mobile_dock = SemanticNode {
             id: "mobile-dock".into(),
             role: "bar",
             name: "Liquid Glass Mobile Dock".into(),
             text: "Apps • Privacy • Keys • Lock".into(),
-            rect: Rect::new(18, h - 99, w - 36, 70),
+            rect: Rect::new(ox + 18, oy + h - 99, (w - 36).max(180), 70),
             state: NodeState::interactive(dock_vis, dock_vis, focused("mobile-dock")),
             actions: &["swipe"],
             ipc: None,
@@ -980,7 +989,7 @@ impl MobileUiScene {
                     role: "button",
                     name: "Apps".into(),
                     text: "Apps • AOT/ELF".into(),
-                    rect: Rect::new(38, h - 88, 92, 48),
+                    rect: Rect::new(ox + 38, oy + h - 88, 92, 48),
                     state: NodeState::interactive(dock_vis, dock_vis, focused("dock-apps")),
                     actions: &["tap", "click", "long_press", "focus"],
                     ipc: Some("appLauncher.toggle"),
@@ -991,7 +1000,7 @@ impl MobileUiScene {
                     role: "button",
                     name: "Privacy".into(),
                     text: "Privacy • Kills".into(),
-                    rect: Rect::new(142, h - 88, 92, 48),
+                    rect: Rect::new(ox + 142, oy + h - 88, 92, 48),
                     state: NodeState::interactive(dock_vis, dock_vis, focused("dock-privacy")),
                     actions: &["tap", "click", "long_press", "focus"],
                     ipc: Some("quickSettings.toggle"),
@@ -1002,7 +1011,7 @@ impl MobileUiScene {
                     role: "button",
                     name: "Keys".into(),
                     text: "Keys • Offline".into(),
-                    rect: Rect::new(246, h - 88, 92, 48),
+                    rect: Rect::new(ox + 246, oy + h - 88, 92, 48),
                     state: NodeState::interactive(dock_vis, dock_vis, focused("dock-keys")),
                     actions: &["tap", "click", "focus"],
                     ipc: Some("keyboard.toggle"),
@@ -1013,7 +1022,7 @@ impl MobileUiScene {
                     role: "button",
                     name: "Lock".into(),
                     text: "Lock • PIN".into(),
-                    rect: Rect::new(350, h - 88, 92, 48),
+                    rect: Rect::new(ox + 350, oy + h - 88, 92, 48),
                     state: NodeState::interactive(dock_vis, dock_vis, focused("dock-lock")),
                     actions: &["tap", "click", "focus"],
                     ipc: Some("shell.lock"),
@@ -1022,20 +1031,27 @@ impl MobileUiScene {
             ],
         };
 
-        // 8. Bottom Edge Gesture Pill
+        // 8. Bottom Edge Gesture Pill (anchored to bottom of healthy viewport)
         let gesture_bar = SemanticNode {
             id: "gesture-bar".into(),
             role: "bar",
             name: "Bottom Gesture Pill".into(),
-            text: format!("Layout: {}", self.layout_mode.as_str()),
-            rect: Rect::new((w - 132) / 2, h - 15, 132, 5),
+            text: format!(
+                "Layout: {} • SafeArea: {}x{}@({},{})",
+                self.layout_mode.as_str(),
+                w,
+                h,
+                ox,
+                oy
+            ),
+            rect: Rect::new(ox + (w - 132) / 2, oy + h - 15, 132, 5),
             state: NodeState::interactive(unlocked, unlocked, focused("gesture-bar")),
             actions: &["swipe", "tap", "long_press"],
             ipc: Some("gesture.home"),
             children: Vec::new(),
         };
 
-        // 9. Lock Screen Overlay (PIN strictly redacted, zero MCP actions!)
+        // 9. Lock Screen Overlay (PIN strictly redacted, shifted cleanly inside healthy safe area!)
         let lock_screen = SemanticNode {
             id: "lock-screen".into(),
             role: "panel",
@@ -1045,7 +1061,7 @@ impl MobileUiScene {
             } else {
                 "Unlocked".into()
             },
-            rect: Rect::new(0, 0, w, h),
+            rect: Rect::new(ox, oy, w, h),
             state: NodeState {
                 visible: self.screen_locked,
                 enabled: self.screen_locked,
@@ -1061,7 +1077,12 @@ impl MobileUiScene {
                 role: "keypad",
                 name: "PIN Keypad (MCP Blocked)".into(),
                 text: "<REDACTED_PIN_SURFACE>".into(),
-                rect: Rect::new((w - 252) / 2, 340, 252, 330),
+                rect: Rect::new(
+                    ox + ((w - 252).max(0)) / 2,
+                    oy + (h / 3).min(340),
+                    252.min(w),
+                    330.min(h),
+                ),
                 state: NodeState {
                     visible: self.screen_locked,
                     enabled: false,
@@ -1148,13 +1169,17 @@ impl MobileUiScene {
             role: "window",
             name: format!("OSmund Mobile Shell ({})", self.device_name),
             text: format!(
-                "host=native-linux track={} layout={} theme={} glass={}",
+                "host=native-linux track={} layout={} theme={} glass={} safe_area={}x{}@({},{})",
                 self.track.as_str(),
                 self.layout_mode.as_str(),
                 self.theme_id,
-                self.effective_glass()
+                self.effective_glass(),
+                w,
+                h,
+                ox,
+                oy
             ),
-            rect: Rect::new(0, 0, w, h),
+            rect: Rect::new(ox, oy, w, h),
             state: NodeState {
                 visible: true,
                 enabled: unlocked,
@@ -1612,6 +1637,30 @@ impl MobileUiScene {
                 self.theme_id = pal.id.to_string();
                 self.dark = pal.appearance == ThemeAppearance::Dark;
             }
+            "safeAreaEnabled" | "safe_area_enabled" => self.safe_area.enabled = parse_bool(val)?,
+            "safeAreaMaskOledBlack" | "safe_area_mask_oled_black" => {
+                self.safe_area.mask_oled_black = parse_bool(val)?
+            }
+            "safeAreaTop" | "safe_area_top" => {
+                self.safe_area.insets.top = val
+                    .parse::<u32>()
+                    .map_err(|_| format!("invalid safeAreaTop '{val}'"))?;
+            }
+            "safeAreaBottom" | "safe_area_bottom" => {
+                self.safe_area.insets.bottom = val
+                    .parse::<u32>()
+                    .map_err(|_| format!("invalid safeAreaBottom '{val}'"))?;
+            }
+            "safeAreaLeft" | "safe_area_left" => {
+                self.safe_area.insets.left = val
+                    .parse::<u32>()
+                    .map_err(|_| format!("invalid safeAreaLeft '{val}'"))?;
+            }
+            "safeAreaRight" | "safe_area_right" => {
+                self.safe_area.insets.right = val
+                    .parse::<u32>()
+                    .map_err(|_| format!("invalid safeAreaRight '{val}'"))?;
+            }
             other => {
                 return Err(format!(
                     "unknown or read-only mobile shell property '{other}'"
@@ -1687,6 +1736,36 @@ impl MobileUiScene {
                 self.show_quick_settings = false;
                 self.show_app_launcher = false;
                 self.show_keyboard = false;
+            }
+            "safeArea.applyPreset" => {
+                let preset = payload.trim();
+                self.safe_area = DisplaySafeArea::apply_preset(
+                    preset,
+                    self.logical_width_dp as u32,
+                    self.logical_height_dp as u32,
+                )?;
+                if let Some(ref dir) = self.ipc_dir {
+                    let _ = self
+                        .safe_area
+                        .save_atomic(dir.join("display-safe-areas.json"));
+                }
+            }
+            "safeArea.addDeadZone" => {
+                let dz = parse_dead_zone_spec(payload)?;
+                self.safe_area.dead_zones.push(dz);
+                if let Some(ref dir) = self.ipc_dir {
+                    let _ = self
+                        .safe_area
+                        .save_atomic(dir.join("display-safe-areas.json"));
+                }
+            }
+            "safeArea.reset" => {
+                self.safe_area = DisplaySafeArea::default();
+                if let Some(ref dir) = self.ipc_dir {
+                    let _ = self
+                        .safe_area
+                        .save_atomic(dir.join("display-safe-areas.json"));
+                }
             }
             other => {
                 return Err(format!("unknown mobile IPC target '{other}'"));
