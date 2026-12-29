@@ -70,7 +70,7 @@ USAGE:
   osmund-win greeter status|apply|preview|enable|install|uninstall [--dry-run] [--json]
   obuntu-win startup list|disable <name>|enable <name>|prune-bloat [--dry-run] [--json]
   obuntu-win logs [errors|system|application|security] [--limit N] [--json]
-  obuntu-win display list|brightness [0..100]|night-light [on|off|deep|<K>] [--json]
+  osmund-win display list|brightness [0..100]|night-light [on|off|deep|<K>]|safe-area show|set --left N [--right N --top N --bottom N --monitor NAME]|reset|calibrate [--json]
   obuntu-win netstat [--listening] [--established] [--json]
   obuntu-win storage scan|clean|dupes [dir] [--min-mb N] [--dry-run] [--json]
   obuntu-win service list|start|stop|disable|demand <name> [--dry-run] [--json]
@@ -1099,7 +1099,72 @@ fn main() {
             }
             #[cfg(not(windows))]
             {
-                println!("[linux] display (monitors, brightness & Kelvin Night Light) runs on Windows");
+                if matches!(args.get(1).map(String::as_str), Some("safe-area" | "safearea" | "dead-zone")) {
+                    use obuntu_win_core::display_safe_area::{
+                        load_display_safe_areas, save_display_safe_areas, usable_rect, EdgeInsets,
+                        DEFAULT_MONITOR_KEY,
+                    };
+                    use obuntu_win_core::layout::Rect;
+                    use obuntu_win_core::obuntu_config::xdg_config_root;
+                    use obuntu_win_core::theme::default_state_root;
+
+                    let action = args.get(2).map(String::as_str).unwrap_or("show");
+                    let monitor = flag_val(&args, "--monitor")
+                        .unwrap_or_else(|| DEFAULT_MONITOR_KEY.to_string());
+                    let mut cfg = load_display_safe_areas(Some(&default_state_root()));
+                    match action {
+                        "set" => {
+                            let prev = cfg.for_monitor_or_primary(&monitor);
+                            let insets = EdgeInsets::new(
+                                flag_val(&args, "--top").and_then(|v| v.parse().ok()).unwrap_or(prev.top),
+                                flag_val(&args, "--bottom").and_then(|v| v.parse().ok()).unwrap_or(prev.bottom),
+                                flag_val(&args, "--left").and_then(|v| v.parse().ok()).unwrap_or(prev.left),
+                                flag_val(&args, "--right").and_then(|v| v.parse().ok()).unwrap_or(prev.right),
+                            );
+                            let blackout = !has_flag(&args, "--no-blackout");
+                            cfg.set_monitor_insets(&monitor, insets, blackout, Some((1920, 1080)));
+                            if !dry_run {
+                                if let Err(e) = save_display_safe_areas(
+                                    &cfg,
+                                    &default_state_root(),
+                                    Some(&xdg_config_root()),
+                                ) {
+                                    eprintln!("display safe-area error: {e}");
+                                    std::process::exit(1);
+                                }
+                            }
+                            println!("{}", cfg.to_canonical_json().unwrap_or_default());
+                        }
+                        "reset" | "clear" => {
+                            cfg.reset(flag_val(&args, "--monitor").as_deref());
+                            if !dry_run {
+                                let _ = save_display_safe_areas(
+                                    &cfg,
+                                    &default_state_root(),
+                                    Some(&xdg_config_root()),
+                                );
+                            }
+                            println!("{}", cfg.to_canonical_json().unwrap_or_default());
+                        }
+                        "calibrate" => {
+                            println!("[linux-preview] Opens shared Quickshell Scarlet edge-drag calibration overlay (qs://safearea/toggle)");
+                        }
+                        _ => {
+                            let m = cfg.for_monitor_or_primary(&monitor);
+                            let u = usable_rect(Rect::new(0, 0, 1920, 1080), &m);
+                            if as_json {
+                                println!("{}", cfg.to_canonical_json().unwrap_or_default());
+                            } else {
+                                println!(
+                                    "[safe-area] {monitor}: L={} R={} T={} B={} -> usable {}x{} at ({},{})",
+                                    m.left, m.right, m.top, m.bottom, u.width, u.height, u.x, u.y
+                                );
+                            }
+                        }
+                    }
+                } else {
+                    println!("[linux] display (monitors, brightness, Night Light & safe-area) runs on Windows");
+                }
             }
         }
         "netstat" => {
@@ -1795,7 +1860,7 @@ fn main() {
             #[cfg(windows)]
             {
                 match sub {
-                    "restore" => {
+                    "restore" | "--restore-explorer" => {
                         if let Err(e) = win_ops::restore_shell_only(dry_run) {
                             eprintln!("error: {e}");
                             std::process::exit(1);

@@ -5,6 +5,7 @@ use obuntu_win_core::ai_control::{default_installed_ai_policy, now_unix};
 use obuntu_win_core::boot_greeter::{
     analyze_login_speed, parse_boot_event100_xml, render_greeter_theme_ini, BootAuditReport,
 };
+use obuntu_win_core::display_safe_area::{usable_rect, EdgeInsets, MonitorSafeArea};
 use obuntu_win_core::launcher::{builtin_palette_items, fuzzy_score, search_palette};
 use obuntu_win_core::layout::{solve_dwindle, solve_master, LayoutConfig, Rect};
 use obuntu_win_core::manifests::{BloatAppxManifest, Profile, ServicesManifest};
@@ -228,5 +229,13 @@ fn main() {
     bench("Core osmund-ui::ui_click(qs:bar:start)", 20_000, || {
         black_box(core_ui_srv.handle_message(black_box(req_ui_click)));
     });
+    let safe_160 = MonitorSafeArea {
+        left: 160,
+        ..MonitorSafeArea::default()
+    };
+    bench("display_safe_area::usable_rect(160px)", 500_000, || {
+        black_box(usable_rect(black_box(Rect::new(0, 0, 1920, 1080)), black_box(&safe_160)));
+    });
+    let _ = EdgeInsets::new(0, 0, 160, 0);
     let _ = std::fs::remove_dir_all(&sem_tmp);
 }

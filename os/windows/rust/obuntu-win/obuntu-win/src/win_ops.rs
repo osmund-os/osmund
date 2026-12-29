@@ -767,9 +767,127 @@ pub fn restore_shell_only(dry_run: bool) -> Result<(), String> {
     let _ = Command::new("taskkill.exe")
         .args(["/IM", "obuntu-win-shell.exe", "/F"])
         .output();
+    // Restore full primary monitor work area so Explorer & maximized windows reclaim full screen
+    reset_windows_workarea_full();
     let _ = Command::new("explorer.exe").spawn();
-    println!("[restore] Restored default Windows shell (explorer.exe) and folder handler.");
+    println!("[restore] Restored default Windows shell (explorer.exe), full monitor work area, and folder handler.");
     Ok(())
+}
+
+/// Resets the Windows desktop work area (`SPI_SETWORKAREA`) back to the full primary monitor bounds.
+pub fn reset_windows_workarea_full() {
+    use windows_sys::Win32::Foundation::RECT;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        SystemParametersInfoW, SM_CXSCREEN, SM_CYSCREEN, SPIF_SENDCHANGE, SPI_SETWORKAREA,
+    };
+    let sw = unsafe { GetSystemMetrics(SM_CXSCREEN) }.max(800);
+    let sh = unsafe { GetSystemMetrics(SM_CYSCREEN) }.max(600);
+    let mut full = RECT {
+        left: 0,
+        top: 0,
+        right: sw,
+        bottom: sh,
+    };
+    unsafe {
+        let _ = SystemParametersInfoW(
+            SPI_SETWORKAREA,
+            0,
+            &mut full as *mut RECT as *mut _,
+            SPIF_SENDCHANGE,
+        );
+    }
+}
+
+/// Applies the combined Display Safe Area (damaged-screen dead-zone insets) + active layout
+/// bar/dock work area to Windows via `SPI_SETWORKAREA` so EVERY maximized & floating Win32 app
+/// stays 100% inside healthy pixels.
+pub fn apply_windows_workarea_live(
+    layout: &osmund_core::LayoutSpec,
+    safe_cfg: &obuntu_win_core::display_safe_area::DisplaySafeAreaConfig,
+) -> obuntu_win_core::layout::Rect {
+    use obuntu_win_core::display_safe_area::usable_rect;
+    use obuntu_win_core::layout::Rect;
+    use obuntu_win_core::obuntu_config::{BarConfig, DockSettings};
+    use obuntu_win_core::osmund_adapter::compute_workarea_insets;
+    use windows_sys::Win32::Foundation::RECT;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        SystemParametersInfoW, SM_CXSCREEN, SM_CYSCREEN, SPIF_SENDCHANGE, SPI_SETWORKAREA,
+    };
+
+    let sw = unsafe { GetSystemMetrics(SM_CXSCREEN) }.max(800);
+    let sh = unsafe { GetSystemMetrics(SM_CYSCREEN) }.max(600);
+    let safe = usable_rect(
+        Rect::new(0, 0, sw, sh),
+        &safe_cfg.for_monitor_or_primary("primary"),
+    );
+    let bar_cfg = BarConfig::load();
+    let dock_cfg = DockSettings::load();
+    let dock_visible = !DockSettings::is_hidden() && dock_cfg.autohide.eq_ignore_ascii_case("off");
+    let (left_w, top_h, bottom_h) = compute_workarea_insets(
+        layout,
+        bar_cfg.visible,
+        bar_cfg.autohide,
+        dock_visible,
+        dock_cfg.pixel_height(),
+    );
+    let safe_right = safe.x + safe.width;
+    let safe_bottom = safe.y + safe.height;
+    let left = (safe.x + left_w).min((safe_right - 320).max(safe.x));
+    let top = (safe.y + top_h).min((safe_bottom - 240).max(safe.y));
+    let bottom = (safe_bottom - bottom_h).max(top + 240);
+    let mut work_rc = RECT {
+        left,
+        top,
+        right: safe_right.max(left + 320),
+        bottom,
+    };
+    unsafe {
+        let _ = SystemParametersInfoW(
+            SPI_SETWORKAREA,
+            0,
+            &mut work_rc as *mut RECT as *mut _,
+            SPIF_SENDCHANGE,
+        );
+    }
+    Rect::new(
+        work_rc.left,
+        work_rc.top,
+        (work_rc.right - work_rc.left).max(320),
+        (work_rc.bottom - work_rc.top).max(240),
+    )
+}
+
+/// Persists `safe_cfg` to `~/.config/osmund/display-safe-areas.json` (plus state & compat mirrors),
+/// applies `SPI_SETWORKAREA`, reloads `obuntu-win-wm`, and spawns/updates the optional blackout mask.
+pub fn apply_display_safe_area_live(
+    safe_cfg: &obuntu_win_core::display_safe_area::DisplaySafeAreaConfig,
+) -> Result<obuntu_win_core::layout::Rect, String> {
+    use obuntu_win_core::display_safe_area::save_display_safe_areas;
+    use obuntu_win_core::obuntu_config::xdg_config_root;
+    use obuntu_win_core::osmund_adapter::load_active_layout;
+
+    let state_root = default_state_root();
+    let _ = save_display_safe_areas(safe_cfg, &state_root, Some(&xdg_config_root()))?;
+    let layout = load_active_layout(Some(&state_root.join("current")));
+    let work = apply_windows_workarea_live(&layout, safe_cfg);
+    let _ = send_wm_ipc(&WmCommand::ReloadConfig);
+
+    // Spawn or refresh click-through pure-black mask if blackout_mask is enabled with non-zero insets
+    let primary = safe_cfg.for_monitor_or_primary("primary");
+    if primary.blackout_mask && !primary.insets().is_zero() {
+        let cur_dir = std::env::current_exe()
+            .ok()
+            .and_then(|p| p.parent().map(Path::to_path_buf))
+            .unwrap_or_else(|| state_root.join("bin"));
+        let shell_exe = cur_dir.join("obuntu-win-shell.exe");
+        if shell_exe.is_file() {
+            let _ = Command::new(&shell_exe)
+                .arg("--safe-area-mask")
+                .creation_flags(CREATE_NO_WINDOW)
+                .spawn();
+        }
+    }
+    Ok(work)
 }
 
 pub fn restore_snapshot(target: &str, dry_run: bool) -> Result<(), String> {
@@ -3465,15 +3583,10 @@ pub fn apply_theme(theme_id: &str, dry_run: bool) -> Result<Theme, String> {
 /// zero bloat), updates the Windows desktop workarea (`SPI_SETWORKAREA`) for bottom/top/left
 /// bars, and live-reloads `obuntu-win-wm` over IPC.
 pub fn apply_layout_live(id_or_alias: &str, dry_run: bool) -> Result<osmund_core::LayoutSpec, String> {
-    use obuntu_win_core::obuntu_config::{BarConfig, DockSettings};
     use obuntu_win_core::osmund_adapter::{
-        compute_workarea_insets, resolve_layout_spec, wm_layout_mode_for_spec, WindowsOsAdapter,
+        resolve_layout_spec, wm_layout_mode_for_spec, WindowsOsAdapter,
     };
     use osmund_core::ShellLayoutAdapter;
-    use windows_sys::Win32::Foundation::RECT;
-    use windows_sys::Win32::UI::WindowsAndMessaging::{
-        SystemParametersInfoW, SM_CXSCREEN, SM_CYSCREEN, SPIF_SENDCHANGE, SPI_SETWORKAREA,
-    };
 
     let adapter = WindowsOsAdapter::for_live_system();
     let spec = resolve_layout_spec(&adapter, id_or_alias)?;
@@ -3492,33 +3605,8 @@ pub fn apply_layout_live(id_or_alias: &str, dry_run: bool) -> Result<osmund_core
 
     adapter.apply_layout(&spec)?;
 
-    let bar_cfg = BarConfig::load();
-    let dock_cfg = DockSettings::load();
-    let dock_visible = !DockSettings::is_hidden() && dock_cfg.autohide.eq_ignore_ascii_case("off");
-    let (left_w, top_h, bottom_h) = compute_workarea_insets(
-        &spec,
-        bar_cfg.visible,
-        bar_cfg.autohide,
-        dock_visible,
-        dock_cfg.pixel_height(),
-    );
-
-    let sw = unsafe { GetSystemMetrics(SM_CXSCREEN) }.max(800);
-    let sh = unsafe { GetSystemMetrics(SM_CYSCREEN) }.max(600);
-    let mut work_rc = RECT {
-        left: left_w,
-        top: top_h,
-        right: sw,
-        bottom: (sh - bottom_h).max(top_h + 240),
-    };
-    unsafe {
-        let _ = SystemParametersInfoW(
-            SPI_SETWORKAREA,
-            0,
-            &mut work_rc as *mut RECT as *mut _,
-            SPIF_SENDCHANGE,
-        );
-    }
+    let safe_cfg = obuntu_win_core::display_safe_area::load_display_safe_areas(Some(&default_state_root()));
+    let _ = apply_windows_workarea_live(&spec, &safe_cfg);
 
     let _ = send_wm_ipc(&WmCommand::ReloadConfig);
     let _ = send_wm_ipc(&WmCommand::SetLayout {

@@ -429,6 +429,131 @@ pub fn apply_night_light_kelvin(kelvin: u32) -> Result<usize, String> {
 pub fn display_cli(args: &[String], as_json: bool) -> Result<(), String> {
     let sub = args.get(1).map(String::as_str).unwrap_or("list");
     match sub {
+        "safe-area" | "safearea" | "dead-zone" => {
+            use obuntu_win_core::display_safe_area::{
+                load_display_safe_areas, usable_rect, EdgeInsets, DEFAULT_MONITOR_KEY,
+            };
+            use obuntu_win_core::layout::Rect;
+            use obuntu_win_core::theme::default_state_root;
+
+            let action = args.get(2).map(String::as_str).unwrap_or("show");
+            let flag_i32 = |flag: &str| -> Option<i32> {
+                args.iter()
+                    .position(|a| a == flag)
+                    .and_then(|i| args.get(i + 1))
+                    .and_then(|v| v.parse::<i32>().ok())
+            };
+            let flag_str = |flag: &str| -> Option<String> {
+                args.iter()
+                    .position(|a| a == flag)
+                    .and_then(|i| args.get(i + 1))
+                    .cloned()
+            };
+            let dry_run = args.iter().any(|a| a == "--dry-run");
+            let monitor = flag_str("--monitor").unwrap_or_else(|| DEFAULT_MONITOR_KEY.to_string());
+            let displays = enumerate_displays();
+            let target_disp = displays
+                .iter()
+                .find(|d| d.name.eq_ignore_ascii_case(&monitor))
+                .or_else(|| displays.iter().find(|d| d.primary))
+                .or_else(|| displays.first());
+            let dims = target_disp
+                .map(|d| (d.width as i32, d.height as i32))
+                .unwrap_or((1920, 1080));
+
+            let mut cfg = load_display_safe_areas(Some(&default_state_root()));
+            match action {
+                "set" => {
+                    let prev = cfg.for_monitor_or_primary(&monitor);
+                    let insets = EdgeInsets::new(
+                        flag_i32("--top").unwrap_or(prev.top),
+                        flag_i32("--bottom").unwrap_or(prev.bottom),
+                        flag_i32("--left").unwrap_or(prev.left),
+                        flag_i32("--right").unwrap_or(prev.right),
+                    );
+                    let blackout = if args.iter().any(|a| a == "--no-blackout") {
+                        false
+                    } else if args.iter().any(|a| a == "--blackout") {
+                        true
+                    } else {
+                        prev.blackout_mask
+                    };
+                    cfg.set_monitor_insets(&monitor, insets, blackout, Some(dims));
+                    if dry_run {
+                        let m = cfg.for_monitor_or_primary(&monitor);
+                        let u = usable_rect(Rect::new(0, 0, dims.0, dims.1), &m);
+                        if as_json {
+                            println!("{}", cfg.to_canonical_json()?);
+                        } else {
+                            println!(
+                                "[dry-run] Would set safe-area for '{monitor}': L={} R={} T={} B={} blackout={} -> usable {}x{} at ({},{})",
+                                m.left, m.right, m.top, m.bottom, m.blackout_mask, u.width, u.height, u.x, u.y
+                            );
+                        }
+                        return Ok(());
+                    }
+                    let work = crate::win_ops::apply_display_safe_area_live(&cfg)?;
+                    let m = cfg.for_monitor_or_primary(&monitor);
+                    if as_json {
+                        println!("{}", cfg.to_canonical_json()?);
+                    } else {
+                        println!(
+                            "[display] Safe area updated for '{monitor}': left={}px right={}px top={}px bottom={}px blackout={} -> live work area ({},{}) {}x{}",
+                            m.left, m.right, m.top, m.bottom, m.blackout_mask, work.x, work.y, work.width, work.height
+                        );
+                    }
+                }
+                "reset" | "clear" => {
+                    let target_mon = flag_str("--monitor");
+                    cfg.reset(target_mon.as_deref());
+                    if !dry_run {
+                        let work = crate::win_ops::apply_display_safe_area_live(&cfg)?;
+                        if as_json {
+                            println!("{}", cfg.to_canonical_json()?);
+                        } else {
+                            println!(
+                                "[display] Safe area reset -> full work area ({},{}) {}x{}",
+                                work.x, work.y, work.width, work.height
+                            );
+                        }
+                    } else {
+                        println!("[dry-run] Would reset display safe area.");
+                    }
+                }
+                "calibrate" => {
+                    let opened = crate::win_qml_bridge::try_qs_ipc_pub("safearea", "toggle", &[]);
+                    if as_json {
+                        println!(
+                            "{}",
+                            serde_json::json!({ "opened_overlay": opened, "ipc": "qs://safearea/toggle" })
+                        );
+                    } else if opened {
+                        println!("[display] Opened interactive Scarlet edge-drag Safe Area calibration overlay.");
+                    } else {
+                        println!("[display] Quickshell Safe Area overlay not running; set insets directly via: osmund display safe-area set --left 160");
+                    }
+                }
+                _ => {
+                    let m = cfg.for_monitor_or_primary(&monitor);
+                    let u = usable_rect(Rect::new(0, 0, dims.0, dims.1), &m);
+                    if as_json {
+                        println!("{}", cfg.to_canonical_json()?);
+                    } else {
+                        println!("=== OSmund Display Safe Area ({monitor}) ===");
+                        println!(
+                            "  Insets:    left={}px  right={}px  top={}px  bottom={}px",
+                            m.left, m.right, m.top, m.bottom
+                        );
+                        println!("  Blackout:  {}", m.blackout_mask);
+                        println!(
+                            "  Usable:    {}x{} at ({},{}) [screen {}x{}]",
+                            u.width, u.height, u.x, u.y, dims.0, dims.1
+                        );
+                    }
+                }
+            }
+            Ok(())
+        }
         "night-light" | "nightlight" | "temp" => {
             let mode = args.get(2).map(String::as_str).unwrap_or("on");
             let kelvin: u32 = match mode.to_ascii_lowercase().as_str() {

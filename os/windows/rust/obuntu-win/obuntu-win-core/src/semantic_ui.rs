@@ -15,7 +15,9 @@
 //! lock-screen pause, sensitive-action guard).
 
 use crate::ai_control::{default_installed_ai_policy, detect_sensitive_action, now_unix, AiPolicy};
+use crate::display_safe_area::{usable_rect, MonitorSafeArea};
 use crate::ipc::WmStateSnapshot;
+use crate::layout::Rect;
 use crate::obuntu_config::{BarConfig, DockPin, DockSettings};
 use crate::osmund_adapter::{resolve_layout_spec, WindowsOsAdapter};
 use crate::redact::redact_secrets;
@@ -316,12 +318,42 @@ pub fn synthesize_osmund_shell_nodes(
     dock_pins: &[DockPin],
     wm_state: Option<&WmStateSnapshot>,
 ) -> Vec<SemanticNode> {
+    synthesize_osmund_shell_nodes_in_safe_area(
+        screen,
+        &MonitorSafeArea::default(),
+        layout,
+        theme,
+        bar_cfg,
+        dock_cfg,
+        dock_pins,
+        wm_state,
+    )
+}
+
+/// Same as `synthesize_osmund_shell_nodes`, shifting all UI rects cleanly inside `safe_area`
+/// (`usable_rect`) so zero-vision MCP targets match damaged-screen safe-area offsets 1:1.
+#[allow(clippy::too_many_arguments)]
+pub fn synthesize_osmund_shell_nodes_in_safe_area(
+    screen: (i32, i32),
+    safe_area: &MonitorSafeArea,
+    layout: &LayoutSpec,
+    theme: &Theme,
+    bar_cfg: &BarConfig,
+    dock_cfg: &DockSettings,
+    dock_pins: &[DockPin],
+    wm_state: Option<&WmStateSnapshot>,
+) -> Vec<SemanticNode> {
     let mut nodes = Vec::with_capacity(32);
     let sw = screen.0.max(800);
     let sh = screen.1.max(600);
+    let safe = usable_rect(Rect::new(0, 0, sw, sh), safe_area);
+    let sx = safe.x;
+    let sy = safe.y;
+    let uw = safe.width;
+    let uh = safe.height;
     let bar_h = i32::from(layout.bar_height_px).clamp(24, 96);
     let is_bottom = layout.bar == BarPosition::Bottom;
-    let bar_y = if is_bottom { (sh - bar_h).max(0) } else { 0 };
+    let bar_y = if is_bottom { (sy + uh - bar_h).max(sy) } else { sy };
 
     // 1. TopBar or 48px Windows 11 Bottom Taskbar + its interactive child controls
     if layout.bar != BarPosition::Hidden && bar_cfg.visible {
@@ -333,13 +365,13 @@ pub fn synthesize_osmund_shell_nodes(
         };
         let mut bar_children = Vec::new();
 
-        // Start / OSmund launcher button (centered in windows-11, left otherwise)
+        // Start / OSmund launcher button (centered in windows-11, left otherwise, shifted past safe area)
         let start_w = if is_bottom { 40 } else { 32 };
         let start_x = if is_bottom && layout.taskbar == TaskbarMode::Centered {
             let group_w = (dock_pins.len() as i32 + 1) * 44;
-            ((sw - group_w) / 2).max(8)
+            sx + ((uw - group_w) / 2).max(8)
         } else {
-            8
+            sx + 8
         };
         bar_children.push("qs:bar:start".to_string());
         nodes.push(SemanticNode {
@@ -417,10 +449,11 @@ pub fn synthesize_osmund_shell_nodes(
             });
         }
 
-        // Right-side Quick Settings, Notifications, and Clock
-        let quick_x = (sw - 220).max(0);
-        let notif_x = (sw - 140).max(0);
-        let clock_x = (sw - 108).max(0);
+        // Right-side Quick Settings, Notifications, and Clock (inside safe usable rect)
+        let right_edge = sx + uw;
+        let quick_x = (right_edge - 220).max(sx);
+        let notif_x = (right_edge - 140).max(sx);
+        let clock_x = (right_edge - 108).max(sx);
         bar_children.push("qs:bar:quick-settings".into());
         bar_children.push("qs:bar:notifications".into());
         bar_children.push("qs:bar:clock".into());
@@ -483,7 +516,7 @@ pub fn synthesize_osmund_shell_nodes(
                     bar_h,
                     layout.taskbar.as_str()
                 ),
-                rect: SemanticRect::new(0, bar_y, sw, bar_h),
+                rect: SemanticRect::new(sx, bar_y, uw, bar_h),
                 state: SemanticState::default(),
                 actions: vec!["right_click".into(), "set_prop".into(), "ipc_call".into()],
                 ipc: Some("qs://barsettings/toggle".into()),
@@ -499,10 +532,10 @@ pub fn synthesize_osmund_shell_nodes(
         let is_left = layout.dock == DockMode::LeftRail;
         let dock_h = dock_cfg.pixel_height().clamp(32, 64);
         let dock_rect = if is_left {
-            SemanticRect::new(4, bar_h + 4, 48, (sh - bar_h - 8).max(200))
+            SemanticRect::new(sx + 4, sy + bar_h + 4, 48, (uh - bar_h - 8).max(200))
         } else {
-            let w = ((dock_pins.len() as i32 + 1) * 44).min(sw - 32).max(160);
-            SemanticRect::new((sw - w) / 2, (sh - dock_h - 6).max(0), w, dock_h)
+            let w = ((dock_pins.len() as i32 + 1) * 44).min(uw - 32).max(160);
+            SemanticRect::new(sx + (uw - w) / 2, (sy + uh - dock_h - 6).max(sy), w, dock_h)
         };
         let mut dock_children = Vec::with_capacity(dock_pins.len());
         let mut pin_nodes = Vec::with_capacity(dock_pins.len());
