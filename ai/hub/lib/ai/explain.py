@@ -37,7 +37,9 @@ CAP_JOURNAL_CHARS = 2800
 CAP_LINE = 300
 CAP_TOTAL = 8000
 JOURNAL_MINUTES = 10
-DIAG_FILE = pathlib.Path("/run/obuntu/diagnostics.json")
+import osmund_paths as _op
+
+DIAG_FILE = _op.resolve_read("diagnostics.json", kind="run")
 NOTIFY_CTL = "obuntu-notify-ctl"
 
 # A notification from any app "looks like an error" when it is critical or says so. The same words are

@@ -41,11 +41,13 @@ _EXCLUDED_NS = ("obuntu-notify", "notify", "notifications", "mako", "lock", "hyp
 
 
 def _cfg_path() -> pathlib.Path:
-    return pathlib.Path(os.environ.get("XDG_CONFIG_HOME", pathlib.Path.home() / ".config")) / "obuntu" / "ai-training.json"
+    import osmund_paths as _op
+    return _op.resolve_read("ai-training.json", kind="config")
 
 
 def data_dir() -> pathlib.Path:
-    return pathlib.Path(os.environ.get("XDG_DATA_HOME", pathlib.Path.home() / ".local/share")) / "obuntu" / "training"
+    import osmund_paths as _op
+    return _op.resolve_read("training", kind="data")
 
 
 def episodes_path() -> pathlib.Path:

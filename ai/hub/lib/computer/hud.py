@@ -294,8 +294,9 @@ class HudController:
             atexit.register(self._exit_clear)     # the pill never outlives this process
             self._atexit = True
         self._seq += 1
-        if self.active and self.idle_after_s:
-            self._arm_idle(self._seq)
+        if self._idle_timer is not None:
+            self._idle_timer.cancel()
+            self._idle_timer = None
         if self.active:
             try:
                 get_runtime_dir()
@@ -340,6 +341,8 @@ class HudController:
                 _atomic_write(HUD_STATE_PATH, state)
             except Exception:
                 pass
+        if self.active and self.idle_after_s:
+            self._arm_idle(self._seq)
 
     def hide_for_capture(self, hide: bool) -> None:
         """Briefly hides the HUD layer during grim capture so HUD boxes/text never leak into OCR/SoM."""

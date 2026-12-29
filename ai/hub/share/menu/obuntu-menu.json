@@ -2766,8 +2766,8 @@
         {
           "id": "lrn_obuntu",
           "icon": "󰈙",
-          "label": "Obuntu guide",
-          "action": "xdg-open https://obuntu.dev/"
+          "label": "OSmund guide",
+          "action": "xdg-open https://osmund.uk/"
         },
         {
           "id": "lrn_ceplus",
@@ -2784,14 +2784,14 @@
         {
           "id": "lrn_repo",
           "icon": "󰊤",
-          "label": "Obuntu on GitHub",
-          "action": "xdg-open https://github.com/obuntu-os/obuntu"
+          "label": "OSmund on GitHub",
+          "action": "xdg-open https://github.com/osmund-os/osmund"
         },
         {
           "id": "lrn_share",
           "icon": "󰒖",
-          "label": "Share Obuntu (card maker)",
-          "action": "xdg-open https://obuntu.dev/share/"
+          "label": "Share OSmund (card maker)",
+          "action": "xdg-open https://osmund.uk/share/"
         },
         {
           "id": "help_adv",

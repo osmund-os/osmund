@@ -43,9 +43,13 @@ DEFAULTS: dict[str, Any] = {
 
 def model_dirs() -> list[pathlib.Path]:
     out = []
-    if os.environ.get("OBUNTU_TURN_DIR"):
-        out.append(pathlib.Path(os.environ["OBUNTU_TURN_DIR"]))
-    out.append(pathlib.Path.home() / ".local/share/obuntu/models/turn")
+    for var in ("OSMUND_TURN_DIR", "OBUNTU_TURN_DIR"):
+        if os.environ.get(var):
+            out.append(pathlib.Path(os.environ[var]))
+    data = pathlib.Path(os.environ.get("XDG_DATA_HOME", str(pathlib.Path.home() / ".local/share")))
+    out.append(data / "osmund/models/turn")
+    out.append(data / "obuntu/models/turn")
+    out.append(pathlib.Path("/usr/share/osmund/models/turn"))
     out.append(pathlib.Path("/usr/share/obuntu/models/turn"))
     return out
 

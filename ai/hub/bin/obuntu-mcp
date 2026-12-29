@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """
-Obuntu Security-First Local MCP Server (stdio JSON-RPC 2.0)
+OSmund Security-First Local MCP Server (stdio JSON-RPC 2.0)
 
 Modes:
-  1. Default (`obuntu-mcp`): STRICTLY READ-ONLY system inspection tools (health, security,
-     hardware, Btrfs snapshots, redacted journal errors, AI inventory & providers).
-  2. Computer Control (`obuntu-mcp --computer`): Adds policy-gated, HUD-visualized,
+  1. Default (`osmund-mcp` / legacy `obuntu-mcp`): STRICTLY READ-ONLY system inspection tools
+     (health, security, hardware, Btrfs snapshots, redacted journal errors, AI inventory & providers).
+  2. Computer Control (`osmund-mcp --computer`): Adds policy-gated, HUD-visualized,
      semantic-first desktop control tools (AT-SPI2 + local OCR + Set-of-Mark + visual grounder)
      so ANY external AI agent (Claude Code, Codex, OpenCode, Gemini CLI, T3 Code, Cursor,
      local Ollama agents) gets effortless, safe, low-token computer control!
@@ -16,13 +16,13 @@ Security guarantees:
   - Computer tools require `[computer].enabled = true` AND `[computer].allow_mcp_control = true`
   - Every computer action shows the live Quickshell HUD border/highlight, respects physical
     mouse takeover & Double-Escape abort, and gates sensitive actions for human confirmation!
-  - Full audit trail in ~/.local/state/obuntu/ai-audit.jsonl & computer-audit.jsonl
+  - Full audit trail in ~/.local/state/osmund/ai-audit.jsonl & computer-audit.jsonl
 
 Usage:
-  obuntu-mcp                              # Start read-only stdio MCP server
-  obuntu-mcp --computer                   # Start stdio MCP server WITH computer-control tools
-  obuntu-mcp --print-config [--computer]  # Print ready-to-paste MCP client JSON config
-  obuntu-mcp --self-test [--computer]     # Run offline self-test of MCP handshake & tools/list
+  osmund-mcp                              # Start read-only stdio MCP server
+  osmund-mcp --computer                   # Start stdio MCP server WITH computer-control tools
+  osmund-mcp --print-config [--computer]  # Print ready-to-paste MCP client JSON config
+  osmund-mcp --self-test [--computer]     # Run offline self-test of MCP handshake & tools/list
 """
 import datetime
 import json
@@ -58,9 +58,9 @@ class _LazyProviders:
 
 ap = _LazyProviders()
 
-SERVER_INFO = {"name": "obuntu-local", "version": "1.1.0"}
+SERVER_INFO = {"name": "osmund-local", "title": "OSmund Local AI & Computer Use MCP", "version": "1.2.0"}
 PROTOCOL_VERSION = "2024-11-05"
-AUDIT_LOG = pathlib.Path(os.environ.get("XDG_STATE_HOME", pathlib.Path.home() / ".local/state")) / "obuntu/ai-audit.jsonl"
+AUDIT_LOG = pathlib.Path(os.environ.get("XDG_STATE_HOME", pathlib.Path.home() / ".local/state")) / "osmund/ai-audit.jsonl"
 
 READONLY_TOOLS = [
     {
@@ -70,7 +70,7 @@ READONLY_TOOLS = [
     },
     {
         "name": "obuntu_security_audit",
-        "description": "Read-only Obuntu security posture and hardening audit status (PII-redacted).",
+        "description": "Read-only OSmund security posture and hardening audit status (PII-redacted).",
         "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
     },
     {
@@ -131,7 +131,7 @@ READONLY_TOOLS = [
 
 READONLY_TOOLS.append({
     "name": "obuntu_state",
-    "description": "Read-only Obuntu settings and desktop state as typed JSON (Obuntu Agent API): theme, dark/light "
+    "description": "Read-only OSmund settings and desktop state as typed JSON (OSmund Agent API): theme, dark/light "
                    "mode, volume, mute, brightness, do not disturb, dock, top bar, night light, power profile, "
                    "battery, Wi-Fi/Bluetooth/VPN state, open windows, workspace, running and default apps. "
                    "Personal names (networks, VPNs, window titles, devices) are always hidden here. "
@@ -297,7 +297,7 @@ COMPUTER_TOOLS = [
     },
     {
         "name": "computer_locate_visual",
-        "description": "Borrow Obuntu's local/hybrid vision grounder on a Set-of-Mark + Grid screenshot to find an unlabeled icon or canvas element — works even when you are a text-only model!",
+        "description": "Borrow OSmund's local/hybrid vision grounder on a Set-of-Mark + Grid screenshot to find an unlabeled icon or canvas element — works even when you are a text-only model!",
         "inputSchema": {
             "type": "object",
             "properties": {"description": {"type": "string"}},
@@ -353,7 +353,7 @@ COMPUTER_TOOLS = [
     },
     {
         "name": "obuntu_set",
-        "description": "Change one Obuntu OS setting directly (no clicking) and verify it: returns {ok, before, after, "
+        "description": "Change one OSmund OS setting directly (no clicking) and verify it: returns {ok, before, after, "
                        "verified}. Use instead of clicking through settings panels. Settings marked confirm "
                        "(Wi-Fi/Bluetooth off, airplane, VPN, touchpad off, screen scale) show the person an approval "
                        "card first. List settings with obuntu_state(ids=['?']).",

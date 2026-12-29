@@ -26,12 +26,15 @@ import onnx_quiet
 RATE = 16000
 MIN_SECONDS = 0.8           # shorter phrases are not identified (the session's last speaker is kept)
 MAX_SECONDS = 8.0           # longer phrases: the middle 8 s is plenty and keeps it fast
+_XDG_DATA = pathlib.Path(os.environ.get("XDG_DATA_HOME", str(pathlib.Path.home() / ".local/share")))
 MODEL_DIRS = (
-    pathlib.Path(os.environ.get("XDG_DATA_HOME", str(pathlib.Path.home() / ".local/share"))) / "obuntu/models/speaker",
+    _XDG_DATA / "osmund/models/speaker",
+    _XDG_DATA / "obuntu/models/speaker",
+    pathlib.Path("/usr/share/osmund/models/speaker"),
     pathlib.Path("/usr/share/obuntu/models/speaker"),
 )
 MODEL_NAME = "WeSpeaker CAM++ (VoxCeleb2)"
-THREADS = max(1, min(2, int(os.environ.get("OBUNTU_SPEAKER_THREADS", "2") or 2)))   # never more than 2 cores
+THREADS = max(1, min(2, int(os.environ.get("OSMUND_SPEAKER_THREADS") or os.environ.get("OBUNTU_SPEAKER_THREADS", "2") or 2)))   # never more than 2 cores
 
 _mel_cache: dict = {}
 

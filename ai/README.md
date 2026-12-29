@@ -1,6 +1,12 @@
+<p align="left">
+  <img src="../core/brand/svg/osmund-logo-scarlet.svg" alt="OSmund Ring &amp; Scarlet Arc" width="48" height="48" />
+</p>
+
 # OSmund Local AI (`ai/`)
 
-Local-first AI hub, S1/S2 planner, grounder, OCR v2, 4-tier VRAM/RAM/NVMe/RPC LLM hardware tuner (`osmund-llm-tune`), offline practice Gym, and dataset/evaluation harnesses for **OSmund**.
+Local-first AI hub, S1/S2 planner, grounder, OCR v2, 4-tier VRAM/RAM/NVMe/RPC LLM hardware tuner (`osmund-llm-tune`), offline practice Gym, and dataset/evaluation harnesses for **OSmund** ([osmund.uk](https://osmund.uk) · [github.com/osmund-os/osmund](https://github.com/osmund-os/osmund)).
+
+Primary paths: `~/.config/osmund`, `~/.local/share/osmund`, `/etc/osmund`, `/usr/share/osmund`, `/run/osmund` (legacy `obuntu` paths remain supported as read-only compatibility fallbacks via [`ai/hub/lib/osmund_paths.py`](./hub/lib/osmund_paths.py)).
 
 > **Zero Weights in Git:** This directory contains **code, configs, and documentation only**. Multi-GB model weights (`.gguf`, `.onnx`, `.safetensors`, `.pt`, `.pth`) and training datasets live on [`huggingface.co/osmund-os`](https://huggingface.co/osmund-os) and are strictly excluded from Git (enforced by [`ai/.gitignore`](./.gitignore) and [`.github/workflows/ci-ai.yml`](../.github/workflows/ci-ai.yml)).
 

@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# Package the latest locally exported Obuntu open-weight models into:
-#   1. APT .deb packages (<out>/debs/obuntu-model-*.deb) for the obuntu.dev APT repository
+# Package the latest locally exported OSmund open-weight models into:
+#   1. APT .deb packages (<out>/debs/osmund-model-*.deb) for the osmund.uk APT repository
 #   2. Standalone industry-standard model files (<out>/release/*) (GGUF, ONNX, Modelfiles, SHA256SUMS)
 #      suitable for GitHub Releases, llama.cpp, Ollama, LM Studio, and ONNX Runtime.
 #
-# Never commits anything to git. Always writes outside the repo (default: $OBUNTU_MODELS_DIR/dist).
+# Never commits anything to git. Always writes outside the repo (default: $OSMUND_MODELS_DIR/dist).
 #
 # Usage:
 #   scripts/package-models.sh [--version 0.1.0] [--models-dir DIR] [--out DIR] [MODEL...]

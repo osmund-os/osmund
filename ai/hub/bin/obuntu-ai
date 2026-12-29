@@ -53,11 +53,13 @@ import tempfile
 import time
 import urllib.request
 
-# Allow running both from /usr/local/bin and directly from repo checkout
-for _lib in (
-    pathlib.Path("/usr/local/lib/obuntu"),
+# Allow running both from /usr/local/bin and directly from repo checkout (OSmund-first)
+for _lib in reversed((
+    pathlib.Path(__file__).resolve().parent.parent / "lib",
     pathlib.Path(__file__).resolve().parent.parent / "lib/obuntu",
-):
+    pathlib.Path("/usr/local/lib/osmund"),
+    pathlib.Path("/usr/local/lib/obuntu"),
+)):
     if _lib.is_dir() and str(_lib) not in sys.path:
         sys.path.insert(0, str(_lib))
 
