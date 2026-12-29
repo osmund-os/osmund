@@ -31,6 +31,10 @@ use crate::redact::{redact_text, Redactor};
 use crate::report::{
     developer_bundle, draft_issue, draft_upstream, reporting_allowed_system, upstream_target,
 };
+use crate::storage::{
+    collect_open_paths_under, execute_cleanup, scan_cleanup_targets, CleanupOptions,
+    LinuxStorageIoProbe,
+};
 use crate::store::{now_unix_f64, user_home_dir, DoctorPaths, ProblemStore};
 use crate::webhook::{
     dispatch_hooks, format_diagnostics_json, test_hooks, HookTransport, HooksConfig,
@@ -56,7 +60,9 @@ Usage:
   osmund-doctor hook add --name N --url URL [--secret S --min-delta N --min-seconds N --disabled]
   osmund-doctor hook remove NAME
   osmund-doctor hook test [ID] [--name N --json]
-  osmund-doctor probe [--os linux|windows|headless|auto] [--record] [--json]
+  osmund-doctor probe [--os linux|windows|headless|auto] [--record] [--fix [--yes]] [--json]
+  osmund-doctor cleanup [--dry-run] [--yes] [--min-age-mins N] [--include-system] [--json]
+  osmund-doctor --fix [--dry-run] [--yes] [--include-system] [--json]
   osmund-doctor daemon [--catchup] [--once]
   osmund-doctor migrate [--dry-run] [--to-root DIR] [--json]
   osmund-doctor focus
@@ -136,6 +142,8 @@ pub fn run_cli(args: &[String], ctx: &mut CliContext<'_>) -> i32 {
         "hook" => cmd_hook(&args[1..], ctx),
         "migrate" => cmd_migrate(&args[1..], ctx),
         "probe" => cmd_probe(&args[1..], ctx),
+        "cleanup" => cmd_cleanup(&args[1..], ctx),
+        "--fix" => cmd_cleanup(&args[1..], ctx),
         "daemon" => cmd_daemon(&args[1..], ctx),
         "focus" => cmd_focus(ctx),
         "redact" => {
@@ -978,18 +986,103 @@ fn collect_live_events_for_os(os: OsKind, redactor: &Redactor) -> Vec<ProblemEve
             let mut events = LinuxSystemdProbe::collect_live(redactor.clone()).collect_events();
             events.extend(LinuxBootHealthProbe::collect_live().collect_events());
             events.extend(LinuxSleepLidProbe::collect_live(redactor.clone()).collect_events());
+            events.extend(LinuxStorageIoProbe::collect_live(redactor.clone()).collect_events());
             events
         }
         OsKind::Windows => WindowsEventLogProbe::collect_live(redactor.clone()).collect_events(),
-        OsKind::Headless => HeadlessDaemonProbe::collect_live(
-            &[
-                "osmund-headless.service",
-                "osmund-mcp.service",
-                "tailscaled.service",
-            ],
-            redactor.clone(),
-        )
-        .collect_events(),
+        OsKind::Headless => {
+            let mut events = HeadlessDaemonProbe::collect_live(
+                &[
+                    "osmund-headless.service",
+                    "osmund-mcp.service",
+                    "tailscaled.service",
+                ],
+                redactor.clone(),
+            )
+            .collect_events();
+            events.extend(LinuxStorageIoProbe::collect_live(redactor.clone()).collect_events());
+            events
+        }
+    }
+}
+
+fn cmd_cleanup(args: &[String], ctx: &mut CliContext<'_>) -> i32 {
+    let cwd = std::env::current_dir().ok();
+    let mut opts = CleanupOptions::host_default(&ctx.home_dir, cwd);
+    if let Some(mins) = opt_value(args, "--min-age-mins").and_then(|s| s.parse::<u64>().ok()) {
+        opts.min_temp_age_secs = mins.saturating_mul(60);
+    }
+    let open = collect_open_paths_under(&opts.tmp_dir);
+    run_cleanup_cli(args, &opts, &open, ctx)
+}
+
+/// Testable cleanup CLI entry point with injectable [`CleanupOptions`] and open-path set.
+pub fn run_cleanup_cli(
+    args: &[String],
+    opts: &CleanupOptions,
+    open_paths: &std::collections::HashSet<PathBuf>,
+    ctx: &mut CliContext<'_>,
+) -> i32 {
+    let as_json = has_flag(args, "--json");
+    let approved = has_flag(args, "--yes");
+    let dry_run = has_flag(args, "--dry-run") || !approved;
+    let include_system = has_flag(args, "--include-system");
+
+    let plan = scan_cleanup_targets(opts, open_paths);
+    let exec_report = execute_cleanup(
+        &plan,
+        &opts.tmp_dir,
+        open_paths,
+        dry_run,
+        include_system,
+        |step| (ctx.exec_step)(step),
+    );
+
+    if as_json {
+        let mut o = JsonObject::new();
+        o.insert("plan", plan.to_json(ctx.redactor));
+        o.insert("execution", exec_report.to_json(ctx.redactor));
+        o.insert("approval_required", JsonValue::Bool(!approved && !has_flag(args, "--dry-run")));
+        ctx.say(&JsonValue::Object(o).to_pretty_string(2));
+    } else {
+        let auto_mib = plan.auto_reclaimable_bytes() as f64 / (1024.0 * 1024.0);
+        let adv_mib = plan.advisory_reclaimable_bytes() as f64 / (1024.0 * 1024.0);
+        ctx.say(&format!(
+            "OSmund Doctor cleanup ({}): {:.1} MiB auto-reclaimable, {:.1} MiB advisory (skipped: {} in-use, {} fresh, {} unsafe)",
+            if dry_run { "preview/dry-run" } else { "applied" },
+            auto_mib,
+            adv_mib,
+            plan.skipped_in_use,
+            plan.skipped_too_fresh,
+            plan.skipped_unsafe
+        ));
+        for t in &plan.targets {
+            let mib = t.bytes as f64 / (1024.0 * 1024.0);
+            let tag = if t.auto_removable { "auto" } else { "advisory" };
+            ctx.say(&format!(
+                "  [{tag}] {} ({mib:.1} MiB) — {}",
+                ctx.redactor.redact(&t.path.to_string_lossy()),
+                ctx.redactor.redact(&t.reason)
+            ));
+        }
+        if dry_run && !has_flag(args, "--dry-run") && plan.auto_reclaimable_bytes() > 0 {
+            ctx.say("Re-run with --yes to remove stale temp directories (nothing was changed).");
+        } else if !dry_run {
+            let rec_mib = exec_report.reclaimed_bytes as f64 / (1024.0 * 1024.0);
+            ctx.say(&format!(
+                "Removed {} stale directory(ies), reclaimed {:.1} MiB.",
+                exec_report.removed_count, rec_mib
+            ));
+        }
+        for e in &exec_report.errors {
+            ctx.warn(&format!("cleanup warning: {}", ctx.redactor.redact(e)));
+        }
+    }
+
+    if exec_report.errors.is_empty() {
+        0
+    } else {
+        1
     }
 }
 
@@ -1166,6 +1259,9 @@ fn cmd_probe(args: &[String], ctx: &mut CliContext<'_>) -> i32 {
                 f.severity, f.code, f.summary, f.auto_fixable
             ));
         }
+    }
+    if has_flag(args, "--fix") {
+        return cmd_cleanup(args, ctx);
     }
     0
 }
@@ -1378,6 +1474,7 @@ const VALUE_OPTS: &[&str] = &[
     "--scope",
     "--kind",
     "--attempt",
+    "--min-age-mins",
 ];
 
 fn positionals(args: &[String]) -> Vec<&str> {

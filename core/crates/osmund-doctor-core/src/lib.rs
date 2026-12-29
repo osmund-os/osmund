@@ -18,6 +18,7 @@ pub mod playbooks;
 pub mod probes;
 pub mod redact;
 pub mod report;
+pub mod storage;
 pub mod store;
 pub mod webhook;
 

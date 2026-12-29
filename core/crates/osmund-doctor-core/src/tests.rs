@@ -2287,3 +2287,321 @@ fn cli_ai_fix_and_cloud_local_only_settings_isolation_work_end_to_end() {
 
     let _ = fs::remove_dir_all(&root);
 }
+
+// --------------------------------------------------------------------------- Disk I/O Stall Probe & Safe Auto-Cleanup tests
+
+#[test]
+fn storage_io_probe_parses_psi_nvme_df_proc_io_and_flags_qlc_stall_posture() {
+    use crate::storage::{
+        parse_block_scheduler, parse_df_posix_bytes, parse_human_size_bytes,
+        parse_journal_disk_usage_bytes, parse_proc_io_bytes, parse_proc_stat_comm_state,
+        DiskWriterProcess, IoPressure, LinuxStorageIoInput, LinuxStorageIoProbe,
+    };
+
+    // 1. Real Linux /proc/pressure/io format
+    let psi_raw = "\
+some avg10=94.53 avg60=94.23 avg300=90.47 total=2475837968
+full avg10=72.84 avg60=81.56 avg300=76.62 total=1729372460
+";
+    let psi = IoPressure::parse_proc_pressure_io(psi_raw).expect("parse psi");
+    assert!((psi.some_avg60 - 94.23).abs() < 0.001);
+    assert!((psi.full_avg60 - 81.56).abs() < 0.001);
+    assert_eq!(psi.full_total_us, 1_729_372_460);
+    assert!(IoPressure::parse_proc_pressure_io("garbage").is_none());
+
+    // 2. NVMe scheduler sysfs parsing
+    let s0 = parse_block_scheduler("nvme0n1", "[none] mq-deadline \n").expect("sched");
+    assert_eq!(s0.active, "none");
+    assert_eq!(s0.available, vec!["none", "mq-deadline"]);
+    let s1 = parse_block_scheduler("nvme1n1", "none [mq-deadline]\n").expect("sched");
+    assert_eq!(s1.active, "mq-deadline");
+
+    // 3. df -P -B1 parsing
+    let df_raw = "\
+Filesystem 1-blocks Used Available Capacity Mounted on
+/dev/mapper/ubuntu--vg-ubuntu--lv 1965155901440 1454197587968 429964148736 78% /
+/dev/mapper/ubuntu--vg-ubuntu--lv 1965155901440 1454197587968 429964148736 78% /tmp
+";
+    let mounts = parse_df_posix_bytes(df_raw);
+    assert_eq!(mounts.len(), 2);
+    assert_eq!(mounts[0].mount_point, "/");
+    assert_eq!(mounts[0].used_percent, 78);
+
+    // 4. /proc/<pid>/io, /proc/<pid>/stat & journalctl --disk-usage
+    let (rb, wb) = parse_proc_io_bytes("rchar: 1\nread_bytes: 4096\nwrite_bytes: 104857600\n");
+    assert_eq!(rb, 4096);
+    assert_eq!(wb, 104_857_600);
+    assert_eq!(
+        parse_proc_stat_comm_state("1234 (kworker/u16:2) D 2 0 0"),
+        Some(("kworker/u16:2".to_string(), 'D'))
+    );
+    assert_eq!(
+        parse_journal_disk_usage_bytes("Archived and active journals take up 1.5G in the file system."),
+        Some((1.5 * 1024.0 * 1024.0 * 1024.0) as u64)
+    );
+    assert_eq!(parse_human_size_bytes("256M"), Some(256 * 1024 * 1024));
+
+    // 5. Full LinuxStorageIoProbe detects stall + QLC >75% + NVMe none + disabled fstrim + oversized journal
+    let probe = LinuxStorageIoProbe::new(LinuxStorageIoInput {
+        pressure: Some(psi),
+        d_state_processes: 56,
+        top_writers: vec![DiskWriterProcess {
+            pid: 4242,
+            comm: "rustc-alice@osmund.uk".into(),
+            state: 'D',
+            write_bytes: 800 * 1024 * 1024,
+            read_bytes: 12 * 1024 * 1024,
+            cmdline: "/home/alice/.cargo/bin/rustc".into(),
+        }],
+        root_usage: Some(mounts[0].clone()),
+        tmp_on_tmpfs: Some(false),
+        nvme_schedulers: vec![s0],
+        fstrim_timer_enabled: Some(false),
+        fstrim_timer_active: Some(false),
+        journal_bytes: Some(1024 * 1024 * 1024),
+        redactor: Redactor::default(),
+    });
+    let events = probe.collect_events();
+    assert_eq!(events.len(), 5);
+
+    let stall = events.iter().find(|e| e.finding_code == "linux-io-stall").unwrap();
+    assert_eq!(stall.severity, Severity::Critical);
+    assert!(stall.auto_fixable);
+    assert!(!stall.title.contains("alice@osmund.uk"));
+
+    let qlc = events
+        .iter()
+        .find(|e| e.finding_code == "linux-storage-qlc-threshold")
+        .unwrap();
+    assert_eq!(qlc.severity, Severity::Warn);
+    assert!(qlc.auto_fixable);
+
+    let sched = events
+        .iter()
+        .find(|e| e.finding_code == "linux-nvme-scheduler-none")
+        .unwrap();
+    assert_eq!(sched.severity, Severity::Warn);
+
+    let fstrim = events
+        .iter()
+        .find(|e| e.finding_code == "linux-fstrim-disabled")
+        .unwrap();
+    assert!(fstrim.auto_fixable);
+
+    assert!(events
+        .iter()
+        .any(|e| e.finding_code == "linux-journal-oversized" && e.auto_fixable));
+
+    // Playbooks & advice match storage findings
+    let cleanup_plans = propose_playbooks(&PlaybookContext {
+        os: OsKind::Linux,
+        kind: "health".into(),
+        subject: "linux-io-stall".into(),
+        ..Default::default()
+    });
+    assert!(cleanup_plans.iter().any(|p| p.id == "linux-storage-cleanup"));
+
+    let trim_plans = propose_playbooks(&PlaybookContext {
+        os: OsKind::Linux,
+        kind: "health".into(),
+        subject: "fstrim.timer".into(),
+        unit: "fstrim.timer".into(),
+        ..Default::default()
+    });
+    let tp = trim_plans
+        .iter()
+        .find(|p| p.id == "linux-enable-fstrim")
+        .expect("fstrim playbook");
+    assert!(tp.is_reversible());
+
+    let advice = diagnose_advice("Sustained Disk I/O stall (PSI full avg60=81.6%)");
+    assert!(advice.iter().any(|a| a.contains("osmund-doctor cleanup")));
+}
+
+#[test]
+fn safe_auto_cleanup_removes_only_stale_unheld_temp_dirs_and_never_touches_active_workspaces() {
+    use crate::cli::{run_cleanup_cli, CliContext};
+    use crate::context::OfflineNoAiAdvisor;
+    use crate::ingest::NoopNotifier;
+    use crate::storage::{execute_cleanup, scan_cleanup_targets, CleanupKind, CleanupOptions};
+    use crate::webhook::HookTransport;
+    use std::collections::{HashMap, HashSet};
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    struct DummyTransport;
+    impl HookTransport for DummyTransport {
+        fn post_webhook(&mut self, _u: &str, _h: &[(String, String)], _b: &[u8]) -> Result<u16, String> {
+            Ok(204)
+        }
+        fn spawn_command(&mut self, _a: &[String], _e: &HashMap<String, String>) -> Result<(), String> {
+            Ok(())
+        }
+    }
+
+    let root = temp_dir("storage-cleanup");
+    let tmp_dir = root.join("tmp");
+    let apt_dir = root.join("apt-archives");
+    let ws_root = root.join("workspaces");
+    let active_ws = ws_root.join("active-repo");
+    let stale_ws = ws_root.join("stale-repo");
+    fs::create_dir_all(&tmp_dir).unwrap();
+    fs::create_dir_all(&apt_dir).unwrap();
+    fs::create_dir_all(active_ws.join("target").join("debug")).unwrap();
+    fs::create_dir_all(stale_ws.join("target").join("debug")).unwrap();
+    fs::write(active_ws.join("Cargo.toml"), "[package]\nname = \"a\"\n").unwrap();
+    fs::write(stale_ws.join("Cargo.toml"), "[package]\nname = \"s\"\n").unwrap();
+    fs::write(active_ws.join("target").join("debug").join("blob.bin"), vec![0u8; 4096]).unwrap();
+    fs::write(stale_ws.join("target").join("debug").join("blob.bin"), vec![0u8; 4096]).unwrap();
+
+    // Populate /tmp sandbox:
+    // 1. Stale osmund-* dir -> MUST be selected & removed
+    let stale_osmund = tmp_dir.join("osmund-build-old");
+    fs::create_dir_all(&stale_osmund).unwrap();
+    fs::write(stale_osmund.join("artifact.o"), vec![7u8; 2048]).unwrap();
+
+    // 2. Stale obuntu-* dir held open by a live process -> MUST be skipped
+    let held_obuntu = tmp_dir.join("obuntu-eval-live");
+    fs::create_dir_all(&held_obuntu).unwrap();
+    fs::write(held_obuntu.join("lock"), b"busy").unwrap();
+
+    // 3. Live runtime file (not a dir) -> MUST be skipped (e.g. obuntu-awake.active)
+    let live_file = tmp_dir.join("obuntu-awake.active");
+    fs::write(&live_file, b"active\n").unwrap();
+
+    // 4. Unrelated /tmp dir -> MUST be ignored
+    let other_dir = tmp_dir.join("user-notes");
+    fs::create_dir_all(&other_dir).unwrap();
+
+    // 5. Symlink pretending to be osmund-* dir -> MUST be skipped on Unix
+    #[cfg(unix)]
+    let evil_link = {
+        let link = tmp_dir.join("osmund-symlink-escape");
+        std::os::unix::fs::symlink(&other_dir, &link).unwrap();
+        link
+    };
+
+    let mut open_paths = HashSet::new();
+    open_paths.insert(held_obuntu.join("lock"));
+
+    let now_secs = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+
+    // Simulate "2 hours later" so stale dirs pass the 1h threshold deterministically without touching mtimes
+    let opts = CleanupOptions {
+        tmp_dir: tmp_dir.clone(),
+        apt_archives_dir: apt_dir,
+        cargo_scan_roots: vec![ws_root.clone()],
+        active_workspace_roots: vec![active_ws.clone()],
+        min_temp_age_secs: 3600,
+        journal_bytes: Some(900 * 1024 * 1024),
+        journal_warn_bytes: 512 * 1024 * 1024,
+        cargo_min_bytes: 1024,
+        cargo_min_age_secs: 3600,
+        now_unix_secs: now_secs + 7200,
+    };
+
+    let plan = scan_cleanup_targets(&opts, &open_paths);
+    assert_eq!(plan.skipped_in_use, 1);
+    assert!(plan.skipped_unsafe >= 1); // live file (+ symlink on unix)
+    assert!(plan
+        .targets
+        .iter()
+        .any(|t| t.kind == CleanupKind::StaleTempDir && t.path == stale_osmund && t.auto_removable));
+    assert!(!plan.targets.iter().any(|t| t.path == held_obuntu));
+    assert!(!plan.targets.iter().any(|t| t.path == live_file));
+    assert!(!plan.targets.iter().any(|t| t.path == other_dir));
+
+    // Advisory Cargo target: stale_ws surfaced (auto_removable=false), active_ws NEVER surfaced!
+    assert!(plan.targets.iter().any(|t| {
+        t.kind == CleanupKind::AdvisoryCargoTarget
+            && t.path == stale_ws.join("target")
+            && !t.auto_removable
+    }));
+    assert!(!plan
+        .targets
+        .iter()
+        .any(|t| t.path.starts_with(&active_ws)));
+
+    // Oversized journal surfaced as advisory system step
+    assert!(plan
+        .targets
+        .iter()
+        .any(|t| t.kind == CleanupKind::JournalLogs && !t.auto_removable));
+
+    // Dry-run changes NOTHING
+    let dry = execute_cleanup(&plan, &tmp_dir, &open_paths, true, true, |_| (0, "ok".into()));
+    assert!(dry.dry_run);
+    assert_eq!(dry.removed_count, 0);
+    assert!(stale_osmund.exists());
+
+    // CLI dry-run & real execution (--yes --include-system --json)
+    let store = ProblemStore::new(DoctorPaths::under(&root));
+    let legacy = DoctorPaths::under(&root.join("legacy"));
+    let redactor = Redactor::default();
+    let advisor = OfflineNoAiAdvisor;
+    let fake_run = |_: &[&str]| String::new();
+    let policy = || (true, String::new());
+
+    let mut out = Vec::new();
+    let mut err = Vec::new();
+    let mut transport = DummyTransport;
+    let mut notifier = NoopNotifier;
+    let mut sys_cmds: Vec<Vec<String>> = Vec::new();
+    let mut exec = |step: &[String]| {
+        sys_cmds.push(step.to_vec());
+        (0, "cleaned".into())
+    };
+    let mut ctx = CliContext {
+        os: OsKind::Linux,
+        store: &store,
+        legacy_source: &legacy,
+        redactor: &redactor,
+        run_cmd: &fake_run,
+        exec_step: &mut exec,
+        advisor: &advisor,
+        transport: &mut transport,
+        notifier: &mut notifier,
+        reporting_policy: &policy,
+        history_path: &root.join("no-history"),
+        release_path: &root.join("no-release"),
+        home_dir: root.clone(),
+        runtime_dir: Some(root.join("run")),
+        out: &mut out,
+        err: &mut err,
+    };
+
+    let code = run_cleanup_cli(
+        &["--yes".into(), "--include-system".into(), "--json".into()],
+        &opts,
+        &open_paths,
+        &mut ctx,
+    );
+    assert_eq!(code, 0);
+    let json_out = String::from_utf8_lossy(&out);
+    let parsed = parse_json(&json_out).expect("cleanup json");
+    assert_eq!(
+        parsed
+            .as_object()
+            .unwrap()
+            .get_object("execution")
+            .unwrap()
+            .get_i64("removed_count"),
+        Some(1)
+    );
+
+    // Exact post-conditions:
+    assert!(!stale_osmund.exists(), "stale osmund dir must be removed");
+    assert!(held_obuntu.exists(), "held-open dir must be preserved");
+    assert!(live_file.exists(), "live runtime file must be preserved");
+    assert!(other_dir.exists(), "unrelated /tmp dir must be preserved");
+    #[cfg(unix)]
+    assert!(evil_link.symlink_metadata().is_ok(), "symlink must never be followed/removed");
+    assert!(stale_ws.join("target").exists(), "advisory cargo target must NEVER be auto-deleted");
+    assert!(active_ws.join("target").exists(), "active workspace must NEVER be touched");
+    assert_eq!(sys_cmds.len(), 1);
+    assert_eq!(sys_cmds[0], vec!["pkexec", "journalctl", "--vacuum-size=256M"]);
+
+    let _ = fs::remove_dir_all(&root);
+}

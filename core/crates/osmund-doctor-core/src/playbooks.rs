@@ -477,6 +477,12 @@ pub fn propose_playbooks(ctx: &PlaybookContext) -> Vec<RepairPlan> {
             if let Some(p) = rule_linux_lid_reset(ctx) {
                 plans.push(p);
             }
+            if let Some(p) = rule_linux_storage_cleanup(ctx) {
+                plans.push(p);
+            }
+            if let Some(p) = rule_linux_enable_fstrim(ctx) {
+                plans.push(p);
+            }
             plans.extend(rule_linux_rollback_update(ctx));
         }
         OsKind::Windows => {
@@ -542,6 +548,16 @@ pub fn diagnose_advice(log_text: &str) -> Vec<String> {
     if low.contains("shallow s2idle") || low.contains("sleep battery drain") || low.contains("usb attached:") {
         out.push(
             "Unplug external USB docks/dongles before closing the lid and run `osmund-sleep status` to verify deep S0ix/S3 residency."
+                .to_string(),
+        );
+    }
+    if low.contains("psi full avg60")
+        || low.contains("disk i/o stall")
+        || low.contains("qlc slc cache")
+        || low.contains("nvme scheduler is 'none'")
+    {
+        out.push(
+            "Sustained SSD I/O pressure detected: run `osmund-doctor cleanup --dry-run` to reclaim stale temp/cache space below 75% QLC threshold, prefer `mq-deadline` on NVMe, and verify `fstrim.timer` is active."
                 .to_string(),
         );
     }
@@ -970,6 +986,51 @@ fn rule_linux_lid_reset(ctx: &PlaybookContext) -> Option<RepairPlan> {
         undo: Some(UndoAction::Move {
             from: backup,
             to: lock.to_string(),
+        }),
+        risk: RiskLevel::None,
+    })
+}
+
+fn rule_linux_storage_cleanup(ctx: &PlaybookContext) -> Option<RepairPlan> {
+    if !matches!(
+        ctx.subject.as_str(),
+        "linux-io-stall"
+            | "linux-storage-cleanup"
+            | "linux-storage-qlc-threshold"
+            | "linux-journal-oversized"
+    ) {
+        return None;
+    }
+    Some(RepairPlan {
+        id: "linux-storage-cleanup".to_string(),
+        rule: "linux-storage-cleanup".to_string(),
+        os: OsKind::Linux,
+        title: "Clean stale OSmund temp directories and reclaim SSD space".to_string(),
+        why: "Removes expired, unheld /tmp/osmund-* and /tmp/obuntu-* build temp dirs (never touching active workspaces or open files) and surfaces stale caches to relieve QLC NVMe writeback stalls."
+            .to_string(),
+        steps: vec![s(&["osmund-doctor", "cleanup", "--yes"])],
+        requires_elevation: false,
+        undo: None,
+        risk: RiskLevel::None,
+    })
+}
+
+fn rule_linux_enable_fstrim(ctx: &PlaybookContext) -> Option<RepairPlan> {
+    if ctx.subject != "fstrim.timer" && ctx.unit != "fstrim.timer" {
+        return None;
+    }
+    Some(RepairPlan {
+        id: "linux-enable-fstrim".to_string(),
+        rule: "linux-enable-fstrim".to_string(),
+        os: OsKind::Linux,
+        title: "Enable weekly SSD TRIM (fstrim.timer)".to_string(),
+        why: "Periodic TRIM keeps QLC/TLC NVMe SLC write caches healthy and prevents sustained writeback stalls (reversible by disabling fstrim.timer)."
+            .to_string(),
+        steps: vec![s(&["pkexec", "systemctl", "enable", "--now", "fstrim.timer"])],
+        requires_elevation: true,
+        undo: Some(UndoAction::DisableUnit {
+            unit: "fstrim.timer".to_string(),
+            scope: "system".to_string(),
         }),
         risk: RiskLevel::None,
     })

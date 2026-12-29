@@ -332,4 +332,47 @@ fn bench_redaction_json_fingerprint_and_journal_pipeline() {
         "[bench fp+hmac256]     {:.2} ns/op",
         c_el.as_nanos() as f64 / c_iters as f64
     );
+
+    // Storage PSI + NVMe + df + probe evaluation
+    use osmund_doctor_core::storage::{
+        parse_block_scheduler, parse_df_posix_bytes, DiskWriterProcess, IoPressure,
+        LinuxStorageIoInput, LinuxStorageIoProbe,
+    };
+    let psi_sample = "some avg10=94.53 avg60=94.23 avg300=90.47 total=2475837968\nfull avg10=72.84 avg60=81.56 avg300=76.62 total=1729372460\n";
+    let df_sample = "Filesystem 1-blocks Used Available Capacity Mounted on\n/dev/nvme0n1p2 1965155901440 1454197587968 429964148736 78% /\n";
+    let sched_sample = "[none] mq-deadline \n";
+    let s_iters = 50_000u64;
+    let t5 = Instant::now();
+    let mut s_ev = 0usize;
+    for _ in 0..s_iters {
+        let p = IoPressure::parse_proc_pressure_io(black_box(psi_sample));
+        let m = parse_df_posix_bytes(black_box(df_sample));
+        let sc = parse_block_scheduler("nvme0n1", black_box(sched_sample)).unwrap();
+        let probe = LinuxStorageIoProbe::new(LinuxStorageIoInput {
+            pressure: p,
+            d_state_processes: 56,
+            top_writers: vec![DiskWriterProcess {
+                pid: 4242,
+                comm: "rustc".into(),
+                state: 'D',
+                write_bytes: 512 * 1024 * 1024,
+                read_bytes: 0,
+                cmdline: "rustc".into(),
+            }],
+            root_usage: m.into_iter().next(),
+            tmp_on_tmpfs: Some(false),
+            nvme_schedulers: vec![sc],
+            fstrim_timer_enabled: Some(true),
+            fstrim_timer_active: Some(true),
+            journal_bytes: Some(200 * 1024 * 1024),
+            redactor: Redactor::default(),
+        });
+        s_ev += black_box(probe.collect_events().len());
+    }
+    let s_el = t5.elapsed();
+    assert!(s_ev > 0);
+    eprintln!(
+        "[bench storage-io]    {:.2} us/probe",
+        s_el.as_micros() as f64 / s_iters as f64
+    );
 }
