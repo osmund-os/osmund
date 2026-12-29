@@ -20,7 +20,7 @@
 # before anything is unpacked.
 set -euo pipefail
 
-REPO_URL="https://github.com/obuntu-os/obuntu/releases/download"
+REPO_URL="https://github.com/osmund-os/osmund/releases/download"
 # name|release tag|file|sha256
 MODELS=(
   "s1|model-s1-v4|obuntu-model-s1-v4.tar.gz|ee90774d0d6783fa1ea8b1fe37d8a58bb1378e08f9369a60990cb3498a25f659"

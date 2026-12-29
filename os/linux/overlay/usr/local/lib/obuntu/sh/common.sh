@@ -1,7 +1,11 @@
 #!/usr/bin/env bash
-# Shared helper library for Obuntu utilities
+# Shared helper library for OSmund utilities (keeps OBUNTU_* vars for backward compatibility)
 set -euo pipefail
 
+OSMUND_SHARE="/usr/share/osmund"
+OSMUND_ETC="/etc/osmund"
+OSMUND_LIB="/usr/local/lib/osmund"
+OSMUND_RUN="/run/osmund"
 OBUNTU_SHARE="/usr/share/obuntu"
 OBUNTU_ETC="/etc/obuntu"
 OBUNTU_LIB="/usr/local/lib/obuntu"
@@ -12,6 +16,9 @@ if [[ -z "${HOME:-}" ]]; then
   HOME="$(getent passwd "$(id -u)" | cut -d: -f6)"
   export HOME="${HOME:-/root}"
 fi
+OSMUND_USER_CONFIG="${XDG_CONFIG_HOME:-$HOME/.config}/osmund"
+OSMUND_USER_STATE="${XDG_STATE_HOME:-$HOME/.local/state}/osmund"
+OSMUND_USER_DATA="${XDG_DATA_HOME:-$HOME/.local/share}/osmund"
 OBUNTU_USER_CONFIG="${XDG_CONFIG_HOME:-$HOME/.config}/obuntu"
 OBUNTU_USER_STATE="${XDG_STATE_HOME:-$HOME/.local/state}/obuntu"
 OBUNTU_USER_DATA="${XDG_DATA_HOME:-$HOME/.local/share}/obuntu"
@@ -118,11 +125,11 @@ obuntu_notify() {
     # shows what would be shared before anything is sent. Waits for the click in the background.
     if [[ "$urgency" == critical && -z "${OBUNTU_NO_ASK_AI:-}" && ! "$title" =~ [Rr]eboot|[Rr]estart ]] \
        && command -v obuntu-ai >/dev/null 2>&1; then
-      ( act="$(timeout 900 notify-send -a "Obuntu" -u critical -A "default=Ask AI" "$title" "${body:+$body$'\n\n'}Click to ask AI what went wrong" 2>/dev/null)" || exit 0
+      ( act="$(timeout 900 notify-send -a "OSmund" -u critical -A "default=Ask AI" "$title" "${body:+$body$'\n\n'}Click to ask AI what went wrong" 2>/dev/null)" || exit 0
         [[ "$act" == default ]] && obuntu-ai explain --from notification --title "$title" --body "$body" --component "$component" ) >/dev/null 2>&1 &
       disown 2>/dev/null || true
     else
-      notify-send -a "Obuntu" -u "$urgency" "$title" "$body" || true
+      notify-send -a "OSmund" -u "$urgency" "$title" "$body" || true
     fi
   fi
 }
@@ -152,4 +159,9 @@ obuntu_ensure_user_dirs() {
     "${XDG_CONFIG_HOME:-$HOME/.config}/mako" \
     "${XDG_CONFIG_HOME:-$HOME/.config}/fuzzel" \
     "${XDG_CONFIG_HOME:-$HOME/.config}/btop/themes"
+  # Expose canonical ~/.config/osmund, ~/.local/state/osmund & ~/.local/share/osmund paths
+  # transparently backed by the same directory so upgraded & fresh installs stay in sync.
+  [[ -e "${OSMUND_USER_CONFIG}" || -L "${OSMUND_USER_CONFIG}" ]] || ln -s obuntu "${OSMUND_USER_CONFIG}" 2>/dev/null || true
+  [[ -e "${OSMUND_USER_STATE}" || -L "${OSMUND_USER_STATE}" ]] || ln -s obuntu "${OSMUND_USER_STATE}" 2>/dev/null || true
+  [[ -e "${OSMUND_USER_DATA}" || -L "${OSMUND_USER_DATA}" ]] || ln -s obuntu "${OSMUND_USER_DATA}" 2>/dev/null || true
 }

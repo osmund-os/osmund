@@ -25,7 +25,7 @@ import urllib.parse
 import zlib
 
 SCHEMA = 1
-REPO = "https://github.com/obuntu-os/obuntu"
+REPO = "https://github.com/osmund-os/osmund"
 
 # Allow-list of desktop shell, compositor, audio and portal process names.
 # User apps (browsers, editors, chat) are never read or named.

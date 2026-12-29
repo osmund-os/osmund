@@ -2,7 +2,7 @@
 Type=Application
 Version=1.0
 Name=Install as a Windows app
-Comment=Add this Windows program to Obuntu
+Comment=Add this Windows program to OSmund
 Exec=obuntu-winapp install-file %f
 Icon=application-x-executable
 Terminal=false
