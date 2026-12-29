@@ -18,6 +18,8 @@ use std::sync::{Mutex, OnceLock};
 pub const WM_CREATE: u32 = 0x0001;
 pub const WM_DESTROY: u32 = 0x0002;
 pub const WM_SIZE: u32 = 0x0005;
+pub const WM_SETFOCUS: u32 = 0x0007;
+pub const WM_KILLFOCUS: u32 = 0x0008;
 pub const WM_PAINT: u32 = 0x000F;
 pub const WM_CLOSE: u32 = 0x0010;
 pub const WM_QUIT: u32 = 0x0012;
@@ -25,10 +27,32 @@ pub const WM_ERASEBKGND: u32 = 0x0014;
 pub const WM_KEYDOWN: u32 = 0x0100;
 pub const WM_KEYUP: u32 = 0x0101;
 pub const WM_CHAR: u32 = 0x0102;
+pub const WM_COMMAND: u32 = 0x0111;
 pub const WM_TIMER: u32 = 0x0113;
 pub const WM_MOUSEMOVE: u32 = 0x0200;
 pub const WM_LBUTTONDOWN: u32 = 0x0201;
 pub const WM_LBUTTONUP: u32 = 0x0202;
+pub const WM_RBUTTONDOWN: u32 = 0x0204;
+pub const WM_RBUTTONUP: u32 = 0x0205;
+pub const WM_MBUTTONDOWN: u32 = 0x0207;
+pub const WM_MBUTTONUP: u32 = 0x0208;
+pub const WM_MOUSEWHEEL: u32 = 0x020A;
+pub const WM_MOUSEHWHEEL: u32 = 0x020E;
+
+const MK_LBUTTON: usize = 0x0001;
+const MK_RBUTTON: usize = 0x0002;
+const MK_SHIFT: usize = 0x0004;
+const MK_CONTROL: usize = 0x0008;
+const MK_MBUTTON: usize = 0x0010;
+const BN_CLICKED: usize = 0;
+
+const VK_LBUTTON: usize = 0x01;
+const VK_RBUTTON: usize = 0x02;
+const VK_MBUTTON: usize = 0x04;
+const VK_SHIFT: usize = 0x10;
+const VK_CONTROL: usize = 0x11;
+const VK_MENU: usize = 0x12;
+const VK_CAPITAL: usize = 0x14;
 
 pub type WndProcFn = extern "win64" fn(usize, u32, usize, isize) -> isize;
 
@@ -560,17 +584,47 @@ struct DcState {
     selected_bitmap: usize,
 }
 
+#[derive(Clone, Copy)]
+pub(crate) struct SubclassEntry {
+    pub proc: usize,
+    pub uid: usize,
+    pub ref_data: usize,
+}
+
+#[derive(Clone, Default)]
+pub(crate) struct MenuItemRecord {
+    pub id: usize,
+    pub flags: u32,
+    pub text: String,
+    pub submenu: usize,
+}
+
+#[derive(Clone, Default)]
+pub(crate) struct MenuRecord {
+    pub items: Vec<MenuItemRecord>,
+}
+
 struct GuiState {
     next_hwnd: usize,
     next_gdi: usize,
     classes: HashMap<String, WindowClass>,
     windows: HashMap<usize, WindowState>,
+    window_order: Vec<usize>,
     dcs: HashMap<usize, DcState>,
     gdi_objs: HashMap<usize, GdiObject>,
     msg_queue: VecDeque<Msg>,
     quit_posted: bool,
     quit_code: usize,
     clipboard_text: String,
+    focused_hwnd: usize,
+    active_hwnd: usize,
+    capture_hwnd: usize,
+    cursor_pos: (i32, i32),
+    key_states: [u8; 256],
+    modifiers: u32,
+    subclasses: HashMap<usize, Vec<SubclassEntry>>,
+    menus: HashMap<usize, MenuRecord>,
+    window_menus: HashMap<usize, usize>,
 }
 
 static GUI: OnceLock<Mutex<GuiState>> = OnceLock::new();
@@ -604,12 +658,22 @@ fn gui() -> &'static Mutex<GuiState> {
             next_gdi: 0x0005_0000,
             classes: HashMap::new(),
             windows: HashMap::new(),
+            window_order: Vec::new(),
             dcs: HashMap::new(),
             gdi_objs,
             msg_queue: VecDeque::new(),
             quit_posted: false,
             quit_code: 0,
             clipboard_text: String::new(),
+            focused_hwnd: 0,
+            active_hwnd: 0,
+            capture_hwnd: 0,
+            cursor_pos: (0, 0),
+            key_states: [0u8; 256],
+            modifiers: 0,
+            subclasses: HashMap::new(),
+            menus: HashMap::new(),
+            window_menus: HashMap::new(),
         })
     })
 }
@@ -826,7 +890,7 @@ fn create_window_internal(
                 y: if y == i32::MIN { 0 } else { y },
                 width: w,
                 height: h,
-                visible: false,
+                visible: is_initially_visible,
                 needs_paint: true,
                 user_data: 0,
                 extra_longs: HashMap::new(),
@@ -834,6 +898,14 @@ fn create_window_internal(
                 wayland,
             },
         );
+        g.window_order.push(hwnd);
+        if !is_child && menu != 0 {
+            g.window_menus.insert(hwnd, menu);
+        }
+        if real_toplevel && g.active_hwnd == 0 {
+            g.active_hwnd = hwnd;
+            g.focused_hwnd = hwnd;
+        }
         (hwnd, wnd_proc)
     };
 
@@ -951,7 +1023,16 @@ pub extern "win64" fn DestroyWindow(hwnd: usize) -> i32 {
             let _ = std::fs::write(&path, png);
         }
     }
-    gui().lock().unwrap().windows.remove(&hwnd);
+    {
+        let mut g = gui().lock().unwrap();
+        g.windows.remove(&hwnd);
+        g.window_order.retain(|&h| h != hwnd);
+        g.subclasses.remove(&hwnd);
+        g.window_menus.remove(&hwnd);
+        if g.focused_hwnd == hwnd { g.focused_hwnd = 0; }
+        if g.active_hwnd == hwnd { g.active_hwnd = 0; }
+        if g.capture_hwnd == hwnd { g.capture_hwnd = 0; }
+    }
     1
 }
 
@@ -1030,60 +1111,76 @@ pub extern "win64" fn InvalidateRect(hwnd: usize, _rc: *const Rect, _erase: i32)
     }
 }
 
-const WM_RBUTTONDOWN: u32 = 0x0204;
-const WM_RBUTTONUP: u32 = 0x0205;
-const WM_MBUTTONDOWN: u32 = 0x0207;
-const WM_MBUTTONUP: u32 = 0x0208;
-
-/// Converts Linux evdev keycodes (from Wayland `wl_keyboard::key`) into `(VK_*, optional ASCII char)`.
-fn evdev_to_win_vk(evdev: u32) -> (usize, Option<u16>) {
+/// Converts Linux evdev keycodes (from Wayland `wl_keyboard::key`) into `(VK_*, optional UTF-16 char)`
+/// respecting active Shift and CapsLock modifier state.
+fn evdev_to_win_vk(evdev: u32, shift: bool, caps: bool) -> (usize, Option<u16>) {
+    let alpha = |lo: u8, vk: u8| -> (usize, Option<u16>) {
+        let upper = shift ^ caps;
+        (vk as usize, Some((if upper { lo.to_ascii_uppercase() } else { lo }) as u16))
+    };
+    let pair = |vk: usize, normal: u8, shifted: u8| -> (usize, Option<u16>) {
+        (vk, Some((if shift { shifted } else { normal }) as u16))
+    };
     match evdev {
         1 => (0x1B, Some(0x1B)), // ESC
-        2 => (b'1' as usize, Some(b'1' as u16)),
-        3 => (b'2' as usize, Some(b'2' as u16)),
-        4 => (b'3' as usize, Some(b'3' as u16)),
-        5 => (b'4' as usize, Some(b'4' as u16)),
-        6 => (b'5' as usize, Some(b'5' as u16)),
-        7 => (b'6' as usize, Some(b'6' as u16)),
-        8 => (b'7' as usize, Some(b'7' as u16)),
-        9 => (b'8' as usize, Some(b'8' as u16)),
-        10 => (b'9' as usize, Some(b'9' as u16)),
-        11 => (b'0' as usize, Some(b'0' as u16)),
-        12 => (0xBD, Some(b'-' as u16)),
-        13 => (0xBB, Some(b'=' as u16)),
+        2 => pair(b'1' as usize, b'1', b'!'),
+        3 => pair(b'2' as usize, b'2', b'@'),
+        4 => pair(b'3' as usize, b'3', b'#'),
+        5 => pair(b'4' as usize, b'4', b'$'),
+        6 => pair(b'5' as usize, b'5', b'%'),
+        7 => pair(b'6' as usize, b'6', b'^'),
+        8 => pair(b'7' as usize, b'7', b'&'),
+        9 => pair(b'8' as usize, b'8', b'*'),
+        10 => pair(b'9' as usize, b'9', b'('),
+        11 => pair(b'0' as usize, b'0', b')'),
+        12 => pair(0xBD, b'-', b'_'),
+        13 => pair(0xBB, b'=', b'+'),
         14 => (0x08, Some(0x08)), // BACKSPACE
         15 => (0x09, Some(b'\t' as u16)), // TAB
-        16 => (b'Q' as usize, Some(b'q' as u16)),
-        17 => (b'W' as usize, Some(b'w' as u16)),
-        18 => (b'E' as usize, Some(b'e' as u16)),
-        19 => (b'R' as usize, Some(b'r' as u16)),
-        20 => (b'T' as usize, Some(b't' as u16)),
-        21 => (b'Y' as usize, Some(b'y' as u16)),
-        22 => (b'U' as usize, Some(b'u' as u16)),
-        23 => (b'I' as usize, Some(b'i' as u16)),
-        24 => (b'O' as usize, Some(b'o' as u16)),
-        25 => (b'P' as usize, Some(b'p' as u16)),
+        16 => alpha(b'q', b'Q'),
+        17 => alpha(b'w', b'W'),
+        18 => alpha(b'e', b'E'),
+        19 => alpha(b'r', b'R'),
+        20 => alpha(b't', b'T'),
+        21 => alpha(b'y', b'Y'),
+        22 => alpha(b'u', b'U'),
+        23 => alpha(b'i', b'I'),
+        24 => alpha(b'o', b'O'),
+        25 => alpha(b'p', b'P'),
+        26 => pair(0xDB, b'[', b'{'),
+        27 => pair(0xDD, b']', b'}'),
         28 => (0x0D, Some(b'\r' as u16)), // ENTER
-        30 => (b'A' as usize, Some(b'a' as u16)),
-        31 => (b'S' as usize, Some(b's' as u16)),
-        32 => (b'D' as usize, Some(b'd' as u16)),
-        33 => (b'F' as usize, Some(b'f' as u16)),
-        34 => (b'G' as usize, Some(b'g' as u16)),
-        35 => (b'H' as usize, Some(b'h' as u16)),
-        36 => (b'J' as usize, Some(b'j' as u16)),
-        37 => (b'K' as usize, Some(b'k' as u16)),
-        38 => (b'L' as usize, Some(b'l' as u16)),
-        44 => (b'Z' as usize, Some(b'z' as u16)),
-        45 => (b'X' as usize, Some(b'x' as u16)),
-        46 => (b'C' as usize, Some(b'c' as u16)),
-        47 => (b'V' as usize, Some(b'v' as u16)),
-        48 => (b'B' as usize, Some(b'b' as u16)),
-        49 => (b'N' as usize, Some(b'n' as u16)),
-        50 => (b'M' as usize, Some(b'm' as u16)),
-        51 => (0xBC, Some(b',' as u16)),
-        52 => (0xBE, Some(b'.' as u16)),
-        53 => (0xBF, Some(b'/' as u16)),
+        29 | 97 => (VK_CONTROL, None),
+        30 => alpha(b'a', b'A'),
+        31 => alpha(b's', b'S'),
+        32 => alpha(b'd', b'D'),
+        33 => alpha(b'f', b'F'),
+        34 => alpha(b'g', b'G'),
+        35 => alpha(b'h', b'H'),
+        36 => alpha(b'j', b'J'),
+        37 => alpha(b'k', b'K'),
+        38 => alpha(b'l', b'L'),
+        39 => pair(0xBA, b';', b':'),
+        40 => pair(0xDE, b'\'', b'"'),
+        41 => pair(0xC0, b'`', b'~'),
+        42 | 54 => (VK_SHIFT, None),
+        43 => pair(0xDC, b'\\', b'|'),
+        44 => alpha(b'z', b'Z'),
+        45 => alpha(b'x', b'X'),
+        46 => alpha(b'c', b'C'),
+        47 => alpha(b'v', b'V'),
+        48 => alpha(b'b', b'B'),
+        49 => alpha(b'n', b'N'),
+        50 => alpha(b'm', b'M'),
+        51 => pair(0xBC, b',', b'<'),
+        52 => pair(0xBE, b'.', b'>'),
+        53 => pair(0xBF, b'/', b'?'),
+        56 | 100 => (VK_MENU, None),
         57 => (0x20, Some(b' ' as u16)), // SPACE
+        58 => (VK_CAPITAL, None),
+        59..=68 => (0x70 + (evdev - 59) as usize, None), // F1..F10
+        87 => (0x7A, None), // F11
+        88 => (0x7B, None), // F12
         102 => (0x24, None), // HOME
         103 => (0x26, None), // UP
         104 => (0x21, None), // PRIOR/PGUP
@@ -1092,9 +1189,502 @@ fn evdev_to_win_vk(evdev: u32) -> (usize, Option<u16>) {
         107 => (0x23, None), // END
         108 => (0x28, None), // DOWN
         109 => (0x22, None), // NEXT/PGDN
+        110 => (0x2D, None), // INSERT
         111 => (0x2E, None), // DELETE
         other => (other as usize, None),
     }
+}
+
+/// Computes cumulative `(origin_x, origin_y)` of `hwnd` relative to its root top-level window.
+fn window_origin_in_root(g: &GuiState, hwnd: usize) -> (i32, i32) {
+    let mut ox = 0i32;
+    let mut oy = 0i32;
+    let mut cur = hwnd;
+    for _ in 0..32 {
+        let Some(w) = g.windows.get(&cur) else { break };
+        if w.parent == 0 {
+            break;
+        }
+        ox += w.x;
+        oy += w.y;
+        cur = w.parent;
+    }
+    (ox, oy)
+}
+
+/// Checks whether `hwnd` equals `root` or descends from `root`.
+fn belongs_to_root(g: &GuiState, root: usize, hwnd: usize) -> bool {
+    if hwnd == 0 {
+        return false;
+    }
+    if hwnd == root {
+        return true;
+    }
+    let mut cur = hwnd;
+    for _ in 0..32 {
+        let Some(w) = g.windows.get(&cur) else { return false };
+        if w.parent == 0 {
+            return false;
+        }
+        if w.parent == root {
+            return true;
+        }
+        cur = w.parent;
+    }
+    false
+}
+
+/// Recursively hit-tests visible child windows inside `parent_hwnd` in reverse creation (topmost-first)
+/// order, returning `(target_hwnd, local_x, local_y)`.
+fn hit_test_descendant(g: &GuiState, parent_hwnd: usize, local_x: i32, local_y: i32) -> (usize, i32, i32) {
+    for &child_hwnd in g.window_order.iter().rev() {
+        let Some(cw) = g.windows.get(&child_hwnd) else { continue };
+        if cw.parent != parent_hwnd || !cw.visible {
+            continue;
+        }
+        if local_x >= cw.x
+            && local_y >= cw.y
+            && local_x < cw.x + cw.width as i32
+            && local_y < cw.y + cw.height as i32
+        {
+            let cx = local_x - cw.x;
+            let cy = local_y - cw.y;
+            return hit_test_descendant(g, child_hwnd, cx, cy);
+        }
+    }
+    (parent_hwnd, local_x, local_y)
+}
+
+fn mouse_wparam_flags(g: &GuiState) -> usize {
+    let mut flags = 0usize;
+    if (g.key_states[VK_LBUTTON] & 0x80) != 0 { flags |= MK_LBUTTON; }
+    if (g.key_states[VK_RBUTTON] & 0x80) != 0 { flags |= MK_RBUTTON; }
+    if (g.key_states[VK_MBUTTON] & 0x80) != 0 { flags |= MK_MBUTTON; }
+    if (g.key_states[VK_SHIFT] & 0x80) != 0 { flags |= MK_SHIFT; }
+    if (g.key_states[VK_CONTROL] & 0x80) != 0 { flags |= MK_CONTROL; }
+    flags
+}
+
+#[inline]
+fn pack_xy_lparam(x: i32, y: i32) -> isize {
+    ((((y as i16) as u16 as u32) << 16) | ((x as i16) as u16 as u32)) as isize
+}
+
+fn resolve_pointer_target(g: &GuiState, toplevel_hwnd: usize, x: i32, y: i32) -> (usize, i32, i32) {
+    if g.capture_hwnd != 0 && belongs_to_root(g, toplevel_hwnd, g.capture_hwnd) {
+        let (ox, oy) = window_origin_in_root(g, g.capture_hwnd);
+        return (g.capture_hwnd, x - ox, y - oy);
+    }
+    hit_test_descendant(g, toplevel_hwnd, x, y)
+}
+
+/// Translates a single Wayland/native window event into Win32 messages (with nested child hit-testing,
+/// focus transitions, mouse capture, modifier state, scroll wheel, and `BUTTON` `WM_COMMAND` synthesis).
+fn translate_native_event(g: &mut GuiState, hwnd: usize, ev: NativeWindowEvent, out: &mut Vec<Msg>) {
+    match ev {
+        NativeWindowEvent::Configure { width, height } => {
+            if let Some(win) = g.windows.get_mut(&hwnd) {
+                if width > 0 && height > 0 && (width != win.width || height != win.height) {
+                    win.width = width;
+                    win.height = height;
+                    if win.parent == 0 {
+                        win.rgba.resize((width * height * 4) as usize, 255);
+                    }
+                    let lparam = ((height as usize) << 16) | (width as usize & 0xFFFF);
+                    out.push(Msg { hwnd, message: WM_SIZE, lparam: lparam as isize, ..Default::default() });
+                    out.push(Msg { hwnd, message: WM_PAINT, ..Default::default() });
+                }
+            }
+        }
+        NativeWindowEvent::Close => {
+            out.push(Msg { hwnd, message: WM_CLOSE, ..Default::default() });
+        }
+        NativeWindowEvent::PointerMotion { x, y } => {
+            g.cursor_pos = (x, y);
+            let (target, lx, ly) = resolve_pointer_target(g, hwnd, x, y);
+            let wp = mouse_wparam_flags(g);
+            out.push(Msg {
+                hwnd: target,
+                message: WM_MOUSEMOVE,
+                wparam: wp,
+                lparam: pack_xy_lparam(lx, ly),
+                pt: Point { x, y },
+                ..Default::default()
+            });
+        }
+        NativeWindowEvent::PointerButton { button, pressed } => {
+            let (vk, msg_id) = match (button, pressed) {
+                (0x111, true) => (VK_RBUTTON, WM_RBUTTONDOWN),
+                (0x111, false) => (VK_RBUTTON, WM_RBUTTONUP),
+                (0x112, true) => (VK_MBUTTON, WM_MBUTTONDOWN),
+                (0x112, false) => (VK_MBUTTON, WM_MBUTTONUP),
+                (_, true) => (VK_LBUTTON, WM_LBUTTONDOWN),
+                (_, false) => (VK_LBUTTON, WM_LBUTTONUP),
+            };
+            if pressed {
+                g.key_states[vk] |= 0x80;
+            } else {
+                g.key_states[vk] &= !0x80;
+            }
+            let (px, py) = g.cursor_pos;
+            let (target, lx, ly) = resolve_pointer_target(g, hwnd, px, py);
+            g.active_hwnd = hwnd;
+            if msg_id == WM_LBUTTONDOWN && g.focused_hwnd != target {
+                let prev = g.focused_hwnd;
+                g.focused_hwnd = target;
+                if prev != 0 {
+                    out.push(Msg { hwnd: prev, message: WM_KILLFOCUS, wparam: target, pt: Point { x: px, y: py }, ..Default::default() });
+                }
+                out.push(Msg { hwnd: target, message: WM_SETFOCUS, wparam: prev, pt: Point { x: px, y: py }, ..Default::default() });
+            }
+            let wp = mouse_wparam_flags(g);
+            out.push(Msg {
+                hwnd: target,
+                message: msg_id,
+                wparam: wp,
+                lparam: pack_xy_lparam(lx, ly),
+                pt: Point { x: px, y: py },
+                ..Default::default()
+            });
+            // Synthesize parent WM_COMMAND (BN_CLICKED) when releasing left button over a Win32 BUTTON control.
+            if msg_id == WM_LBUTTONUP {
+                if let Some(tw) = g.windows.get(&target) {
+                    if tw.parent != 0 && tw.class_name.eq_ignore_ascii_case("button") {
+                        let cmd_wp = (BN_CLICKED << 16) | (tw.ctrl_id & 0xFFFF);
+                        out.push(Msg {
+                            hwnd: tw.parent,
+                            message: WM_COMMAND,
+                            wparam: cmd_wp,
+                            lparam: target as isize,
+                            pt: Point { x: px, y: py },
+                            ..Default::default()
+                        });
+                    }
+                }
+            }
+        }
+        NativeWindowEvent::PointerAxis { axis, value_120 } => {
+            let (px, py) = g.cursor_pos;
+            let (target, _, _) = resolve_pointer_target(g, hwnd, px, py);
+            let wp = (((value_120 as i16) as u16 as usize) << 16) | (mouse_wparam_flags(g) & 0xFFFF);
+            out.push(Msg {
+                hwnd: target,
+                message: if axis == 0 { WM_MOUSEWHEEL } else { WM_MOUSEHWHEEL },
+                wparam: wp,
+                lparam: pack_xy_lparam(px, py),
+                pt: Point { x: px, y: py },
+                ..Default::default()
+            });
+        }
+        NativeWindowEvent::KeyModifiers { depressed, latched: _, locked } => {
+            g.modifiers = depressed;
+            let set_key = |ks: &mut [u8; 256], vk: usize, down: bool| {
+                if down { ks[vk] |= 0x80; } else { ks[vk] &= !0x80; }
+            };
+            set_key(&mut g.key_states, VK_SHIFT, (depressed & 0x01) != 0);
+            set_key(&mut g.key_states, VK_CONTROL, (depressed & 0x04) != 0);
+            set_key(&mut g.key_states, VK_MENU, (depressed & 0x08) != 0);
+            if (locked & 0x02) != 0 {
+                g.key_states[VK_CAPITAL] |= 0x01;
+            } else {
+                g.key_states[VK_CAPITAL] &= !0x01;
+            }
+        }
+        NativeWindowEvent::Key { keycode, pressed } => {
+            let shift = (g.key_states[VK_SHIFT] & 0x80) != 0;
+            let caps = (g.key_states[VK_CAPITAL] & 0x01) != 0;
+            let (vk, ch_opt) = evdev_to_win_vk(keycode, shift, caps);
+            if vk < 256 {
+                if pressed {
+                    g.key_states[vk] |= 0x80;
+                    if vk == VK_CAPITAL {
+                        g.key_states[vk] ^= 0x01;
+                    }
+                } else {
+                    g.key_states[vk] &= !0x80;
+                }
+            }
+            let target = if g.focused_hwnd != 0 && belongs_to_root(g, hwnd, g.focused_hwnd) {
+                g.focused_hwnd
+            } else {
+                hwnd
+            };
+            let (px, py) = g.cursor_pos;
+            let lp_key = if pressed { 1isize } else { 0xC000_0001u32 as isize };
+            out.push(Msg {
+                hwnd: target,
+                message: if pressed { WM_KEYDOWN } else { WM_KEYUP },
+                wparam: vk,
+                lparam: lp_key,
+                pt: Point { x: px, y: py },
+                ..Default::default()
+            });
+            if pressed {
+                if let Some(ch) = ch_opt {
+                    // Only synthesize WM_CHAR when Ctrl/Alt are not held (standard Win32 TranslateMessage rule)
+                    let ctrl = (g.key_states[VK_CONTROL] & 0x80) != 0;
+                    let alt = (g.key_states[VK_MENU] & 0x80) != 0;
+                    if !ctrl && !alt {
+                        out.push(Msg {
+                            hwnd: target,
+                            message: WM_CHAR,
+                            wparam: ch as usize,
+                            lparam: 1,
+                            pt: Point { x: px, y: py },
+                            ..Default::default()
+                        });
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Injects a native Wayland/input event directly into the Win32 message queue (for tests & automation).
+pub fn inject_native_event(toplevel_hwnd: usize, ev: NativeWindowEvent) {
+    let mut g = gui().lock().unwrap();
+    let mut msgs = Vec::new();
+    translate_native_event(&mut g, toplevel_hwnd, ev, &mut msgs);
+    for m in msgs {
+        g.msg_queue.push_back(m);
+    }
+    drop(g);
+    signal_gui_wakeup();
+}
+
+pub(crate) fn set_focus_hwnd(hwnd: usize) -> usize {
+    let prev = {
+        let mut g = gui().lock().unwrap();
+        let prev = g.focused_hwnd;
+        if hwnd == 0 || g.windows.contains_key(&hwnd) {
+            g.focused_hwnd = hwnd;
+        }
+        prev
+    };
+    if prev != hwnd {
+        if prev != 0 {
+            SendMessageW(prev, WM_KILLFOCUS, hwnd, 0);
+        }
+        if hwnd != 0 {
+            SendMessageW(hwnd, WM_SETFOCUS, prev, 0);
+        }
+    }
+    prev
+}
+
+pub(crate) fn get_focus_hwnd() -> usize {
+    gui().lock().unwrap().focused_hwnd
+}
+
+pub(crate) fn set_active_hwnd(hwnd: usize) -> usize {
+    let mut g = gui().lock().unwrap();
+    let prev = g.active_hwnd;
+    if hwnd == 0 || g.windows.contains_key(&hwnd) {
+        g.active_hwnd = hwnd;
+    }
+    prev
+}
+
+pub(crate) fn get_active_hwnd() -> usize {
+    gui().lock().unwrap().active_hwnd
+}
+
+pub(crate) fn get_cursor_pos_xy() -> (i32, i32) {
+    gui().lock().unwrap().cursor_pos
+}
+
+pub(crate) fn get_key_state_vk(vk: i32) -> i16 {
+    if !(0..256).contains(&vk) {
+        return 0;
+    }
+    let st = gui().lock().unwrap().key_states[vk as usize];
+    let mut res = (st & 0x01) as i16;
+    if (st & 0x80) != 0 {
+        res |= -32768i16; // high bit (0x8000) = key currently down
+    }
+    res
+}
+
+pub(crate) fn client_to_screen_pt(hwnd: usize, x: i32, y: i32) -> (i32, i32) {
+    let g = gui().lock().unwrap();
+    let (ox, oy) = window_origin_in_root(&g, hwnd);
+    (x + ox, y + oy)
+}
+
+pub(crate) fn screen_to_client_pt(hwnd: usize, x: i32, y: i32) -> (i32, i32) {
+    let g = gui().lock().unwrap();
+    let (ox, oy) = window_origin_in_root(&g, hwnd);
+    (x - ox, y - oy)
+}
+
+pub(crate) fn find_child_by_ctrl_id(parent: usize, ctrl_id: usize) -> Option<usize> {
+    let g = gui().lock().unwrap();
+    g.windows
+        .values()
+        .find(|w| w.parent == parent && w.ctrl_id == ctrl_id)
+        .map(|w| w.hwnd)
+}
+
+pub(crate) fn set_window_subclass_entry(hwnd: usize, proc: usize, uid: usize, ref_data: usize) -> bool {
+    if hwnd == 0 || proc == 0 {
+        return false;
+    }
+    let mut g = gui().lock().unwrap();
+    let stack = g.subclasses.entry(hwnd).or_default();
+    if let Some(existing) = stack.iter_mut().find(|e| e.proc == proc && e.uid == uid) {
+        existing.ref_data = ref_data;
+    } else {
+        stack.push(SubclassEntry { proc, uid, ref_data });
+    }
+    true
+}
+
+pub(crate) fn get_window_subclass_entry(hwnd: usize, proc: usize, uid: usize) -> Option<usize> {
+    let g = gui().lock().unwrap();
+    g.subclasses
+        .get(&hwnd)?
+        .iter()
+        .find(|e| e.proc == proc && e.uid == uid)
+        .map(|e| e.ref_data)
+}
+
+pub(crate) fn remove_window_subclass_entry(hwnd: usize, proc: usize, uid: usize) -> bool {
+    let mut g = gui().lock().unwrap();
+    let Some(stack) = g.subclasses.get_mut(&hwnd) else { return false };
+    let before = stack.len();
+    stack.retain(|e| !(e.proc == proc && e.uid == uid));
+    stack.len() < before
+}
+
+pub(crate) fn dispatch_subclass_next(hwnd: usize, msg: u32, wp: usize, lp: isize) -> isize {
+    let next_entry = SUBCLASS_DEPTH.with(|cell| {
+        let idx = cell.get();
+        let g = gui().lock().unwrap();
+        let stack = g.subclasses.get(&hwnd)?;
+        if idx < stack.len() {
+            Some(stack[stack.len() - 1 - idx])
+        } else {
+            None
+        }
+    });
+    if let Some(entry) = next_entry {
+        SUBCLASS_DEPTH.with(|cell| cell.set(cell.get() + 1));
+        type SubclassProcFn = extern "win64" fn(usize, u32, usize, isize, usize, usize) -> isize;
+        let f: SubclassProcFn = unsafe { std::mem::transmute(entry.proc) };
+        let res = f(hwnd, msg, wp, lp, entry.uid, entry.ref_data);
+        SUBCLASS_DEPTH.with(|cell| cell.set(cell.get().saturating_sub(1)));
+        res
+    } else {
+        send_to_base_wndproc(hwnd, msg, wp, lp)
+    }
+}
+
+thread_local! {
+    static SUBCLASS_DEPTH: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+fn send_to_base_wndproc(hwnd: usize, message: u32, wparam: usize, lparam: isize) -> isize {
+    let wp = {
+        let g = gui().lock().unwrap();
+        g.windows.get(&hwnd).map(|w| w.wnd_proc).unwrap_or(0)
+    };
+    if wp != 0 {
+        let f: WndProcFn = unsafe { std::mem::transmute(wp) };
+        f(hwnd, message, wparam, lparam)
+    } else {
+        DefWindowProcW(hwnd, message, wparam, lparam)
+    }
+}
+
+pub(crate) fn menu_create(id: usize) {
+    gui().lock().unwrap().menus.insert(id, MenuRecord::default());
+}
+pub(crate) fn menu_destroy(id: usize) {
+    gui().lock().unwrap().menus.remove(&id);
+}
+pub(crate) fn menu_append(hmenu: usize, flags: u32, id: usize, text: String) {
+    let mut g = gui().lock().unwrap();
+    let submenu = if (flags & 0x0010) != 0 { id } else { 0 }; // MF_POPUP = 0x10
+    g.menus.entry(hmenu).or_default().items.push(MenuItemRecord { id, flags, text, submenu });
+}
+pub(crate) fn menu_count(hmenu: usize) -> i32 {
+    gui().lock().unwrap().menus.get(&hmenu).map(|m| m.items.len() as i32).unwrap_or(0)
+}
+pub(crate) fn menu_get_sub(hmenu: usize, pos: i32) -> usize {
+    if pos < 0 { return 0; }
+    gui().lock().unwrap().menus.get(&hmenu)
+        .and_then(|m| m.items.get(pos as usize))
+        .map(|it| it.submenu)
+        .unwrap_or(0)
+}
+pub(crate) fn menu_remove(hmenu: usize, pos: u32, flags: u32) -> bool {
+    let mut g = gui().lock().unwrap();
+    let Some(m) = g.menus.get_mut(&hmenu) else { return false };
+    if (flags & 0x0400) != 0 {
+        // MF_BYPOSITION
+        if (pos as usize) < m.items.len() {
+            m.items.remove(pos as usize);
+            return true;
+        }
+    } else {
+        let before = m.items.len();
+        m.items.retain(|it| it.id != pos as usize);
+        return m.items.len() < before;
+    }
+    false
+}
+pub(crate) fn menu_get_item(hmenu: usize, item: u32, by_pos: bool) -> Option<MenuItemRecord> {
+    let g = gui().lock().unwrap();
+    let m = g.menus.get(&hmenu)?;
+    if by_pos {
+        m.items.get(item as usize).cloned()
+    } else {
+        m.items.iter().find(|it| it.id == item as usize).cloned()
+    }
+}
+pub(crate) fn window_set_menu(hwnd: usize, hmenu: usize) {
+    let mut g = gui().lock().unwrap();
+    if hmenu == 0 {
+        g.window_menus.remove(&hwnd);
+    } else {
+        g.window_menus.insert(hwnd, hmenu);
+    }
+}
+pub(crate) fn window_get_menu(hwnd: usize) -> usize {
+    gui().lock().unwrap().window_menus.get(&hwnd).copied().unwrap_or(0)
+}
+
+pub extern "win64" fn SetCapture(hwnd: usize) -> usize {
+    let mut g = gui().lock().unwrap();
+    let prev = g.capture_hwnd;
+    if hwnd == 0 || g.windows.contains_key(&hwnd) {
+        g.capture_hwnd = hwnd;
+    }
+    prev
+}
+pub extern "win64" fn ReleaseCapture() -> i32 {
+    gui().lock().unwrap().capture_hwnd = 0;
+    1
+}
+pub extern "win64" fn GetCapture() -> usize {
+    gui().lock().unwrap().capture_hwnd
+}
+pub extern "win64" fn GetAsyncKeyState(vk: i32) -> i16 {
+    get_key_state_vk(vk)
+}
+pub extern "win64" fn ChildWindowFromPoint(parent: usize, pt_packed: u64) -> usize {
+    let x = (pt_packed & 0xFFFF_FFFF) as i32;
+    let y = (pt_packed >> 32) as i32;
+    let g = gui().lock().unwrap();
+    hit_test_descendant(&g, parent, x, y).0
+}
+pub extern "win64" fn WindowFromPoint(pt_packed: u64) -> usize {
+    let x = (pt_packed & 0xFFFF_FFFF) as i32;
+    let y = (pt_packed >> 32) as i32;
+    let g = gui().lock().unwrap();
+    let root = g.active_hwnd;
+    if root == 0 { return 0; }
+    hit_test_descendant(&g, root, x, y).0
 }
 
 #[repr(C)]
@@ -1140,64 +1730,18 @@ fn drain_gui_wakeup() {
 
 fn pump_all_wayland_into_win32_queue() {
     let mut g = gui().lock().unwrap();
-    let mut new_msgs = Vec::new();
+    let mut drained: Vec<(usize, NativeWindowEvent)> = Vec::new();
     for (&hwnd, win) in g.windows.iter_mut() {
         if let Some(wl) = win.wayland.as_mut() {
             wl.pump_events();
             while let Some(ev) = wl.events.pop_front() {
-                match ev {
-                    NativeWindowEvent::Configure { width, height } => {
-                        if width > 0 && height > 0 && (width != win.width || height != win.height) {
-                            win.width = width;
-                            win.height = height;
-                            if win.parent == 0 {
-                                win.rgba.resize((width * height * 4) as usize, 255);
-                            }
-                            let lparam = ((height as usize) << 16) | (width as usize & 0xFFFF);
-                            new_msgs.push(Msg { hwnd, message: WM_SIZE, lparam: lparam as isize, ..Default::default() });
-                            new_msgs.push(Msg { hwnd, message: WM_PAINT, ..Default::default() });
-                        }
-                    }
-                    NativeWindowEvent::Close => {
-                        new_msgs.push(Msg { hwnd, message: WM_CLOSE, ..Default::default() });
-                    }
-                    NativeWindowEvent::PointerMotion { x, y } => {
-                        let lp = (((y as u32) & 0xFFFF) << 16) | ((x as u32) & 0xFFFF);
-                        new_msgs.push(Msg { hwnd, message: WM_MOUSEMOVE, lparam: lp as isize, ..Default::default() });
-                    }
-                    NativeWindowEvent::PointerButton { button, pressed } => {
-                        let msg_id = match (button, pressed) {
-                            (0x111, true) => WM_RBUTTONDOWN,
-                            (0x111, false) => WM_RBUTTONUP,
-                            (0x112, true) => WM_MBUTTONDOWN,
-                            (0x112, false) => WM_MBUTTONUP,
-                            (_, true) => WM_LBUTTONDOWN,
-                            (_, false) => WM_LBUTTONUP,
-                        };
-                        new_msgs.push(Msg { hwnd, message: msg_id, ..Default::default() });
-                    }
-                    NativeWindowEvent::Key { keycode, pressed } => {
-                        let (vk, ch_opt) = evdev_to_win_vk(keycode);
-                        new_msgs.push(Msg {
-                            hwnd,
-                            message: if pressed { WM_KEYDOWN } else { WM_KEYUP },
-                            wparam: vk,
-                            ..Default::default()
-                        });
-                        if pressed {
-                            if let Some(ch) = ch_opt {
-                                new_msgs.push(Msg {
-                                    hwnd,
-                                    message: WM_CHAR,
-                                    wparam: ch as usize,
-                                    ..Default::default()
-                                });
-                            }
-                        }
-                    }
-                }
+                drained.push((hwnd, ev));
             }
         }
+    }
+    let mut new_msgs = Vec::new();
+    for (hwnd, ev) in drained {
+        translate_native_event(&mut g, hwnd, ev, &mut new_msgs);
     }
     for m in new_msgs {
         g.msg_queue.push_back(m);
@@ -1267,15 +1811,17 @@ pub extern "win64" fn DispatchMessageW(msg: *const Msg) -> isize {
 }
 
 pub extern "win64" fn SendMessageW(hwnd: usize, message: u32, wparam: usize, lparam: isize) -> isize {
-    let wp = {
+    let has_subclass = {
         let g = gui().lock().unwrap();
-        g.windows.get(&hwnd).map(|w| w.wnd_proc).unwrap_or(0)
+        g.subclasses.get(&hwnd).map(|s| !s.is_empty()).unwrap_or(false)
     };
-    if wp != 0 {
-        let f: WndProcFn = unsafe { std::mem::transmute(wp) };
-        f(hwnd, message, wparam, lparam)
+    if has_subclass {
+        let saved = SUBCLASS_DEPTH.with(|c| c.replace(0));
+        let res = dispatch_subclass_next(hwnd, message, wparam, lparam);
+        SUBCLASS_DEPTH.with(|c| c.set(saved));
+        res
     } else {
-        DefWindowProcW(hwnd, message, wparam, lparam)
+        send_to_base_wndproc(hwnd, message, wparam, lparam)
     }
 }
 
@@ -2073,6 +2619,12 @@ pub fn register_symbols(reg: &SymbolRegistry) {
             ("FindWindowW", FindWindowW as *const () as usize),
             ("IsIconic", IsIconic as *const () as usize),
             ("FindWindowA", FindWindowW as *const () as usize),
+            ("SetCapture", SetCapture as *const () as usize),
+            ("ReleaseCapture", ReleaseCapture as *const () as usize),
+            ("GetCapture", GetCapture as *const () as usize),
+            ("GetAsyncKeyState", GetAsyncKeyState as *const () as usize),
+            ("ChildWindowFromPoint", ChildWindowFromPoint as *const () as usize),
+            ("WindowFromPoint", WindowFromPoint as *const () as usize),
         ],
     );
     reg.register_many(
@@ -2181,5 +2733,116 @@ mod tests {
         assert_eq!((w, h), (320, 120));
         assert!(png.starts_with(b"\x89PNG\r\n\x1a\n"));
         DestroyWindow(hwnd);
+    }
+
+    #[test]
+    fn interactive_nested_child_input_focus_button_command_and_subclass() {
+        use std::sync::atomic::{AtomicI32, AtomicUsize, Ordering};
+        static LAST_CMD_ID: AtomicUsize = AtomicUsize::new(0);
+        static LAST_EDIT_CHAR: AtomicUsize = AtomicUsize::new(0);
+        static LAST_EDIT_WHEEL: AtomicI32 = AtomicI32::new(0);
+        static LAST_SUBCLASS_MSG: AtomicUsize = AtomicUsize::new(0);
+        static LAST_LOCAL_X: AtomicI32 = AtomicI32::new(-1);
+
+        extern "win64" fn parent_proc(hwnd: usize, msg: u32, wp: usize, lp: isize) -> isize {
+            if msg == WM_COMMAND {
+                LAST_CMD_ID.store(wp & 0xFFFF, Ordering::SeqCst);
+                return 0;
+            }
+            DefWindowProcW(hwnd, msg, wp, lp)
+        }
+
+        extern "win64" fn edit_proc(hwnd: usize, msg: u32, wp: usize, lp: isize) -> isize {
+            match msg {
+                WM_CHAR => { LAST_EDIT_CHAR.store(wp, Ordering::SeqCst); 0 }
+                WM_MOUSEWHEEL => { LAST_EDIT_WHEEL.store(((wp >> 16) as u16) as i16 as i32, Ordering::SeqCst); 0 }
+                WM_MOUSEMOVE => { LAST_LOCAL_X.store((lp as u32 & 0xFFFF) as i16 as i32, Ordering::SeqCst); 0 }
+                _ => DefWindowProcW(hwnd, msg, wp, lp),
+            }
+        }
+
+        extern "win64" fn edit_subclass(
+            hwnd: usize,
+            msg: u32,
+            wp: usize,
+            lp: isize,
+            _uid: usize,
+            ref_data: usize,
+        ) -> isize {
+            if msg == WM_CHAR {
+                LAST_SUBCLASS_MSG.store(ref_data, Ordering::SeqCst);
+            }
+            gui_ext::DefSubclassProc(hwnd, msg, wp, lp)
+        }
+
+        let p_cls: Vec<u16> = "InputTestTop\0".encode_utf16().collect();
+        let e_cls: Vec<u16> = "InputTestEdit\0".encode_utf16().collect();
+        let b_cls: Vec<u16> = "BUTTON\0".encode_utf16().collect();
+        let title: Vec<u16> = "Interactive\0".encode_utf16().collect();
+
+        let wc_p = WndClassW {
+            style: 0, _pad: 0, lpfn_wnd_proc: parent_proc as *const () as usize,
+            cb_cls_extra: 0, cb_wnd_extra: 0, h_instance: 0, h_icon: 0, h_cursor: 0,
+            hbr_background: 0, lpsz_menu_name: std::ptr::null(), lpsz_class_name: p_cls.as_ptr(),
+        };
+        let wc_e = WndClassW {
+            style: 0, _pad: 0, lpfn_wnd_proc: edit_proc as *const () as usize,
+            cb_cls_extra: 0, cb_wnd_extra: 0, h_instance: 0, h_icon: 0, h_cursor: 0,
+            hbr_background: 0, lpsz_menu_name: std::ptr::null(), lpsz_class_name: e_cls.as_ptr(),
+        };
+        RegisterClassW(&wc_p);
+        RegisterClassW(&wc_e);
+
+        const WS_VISIBLE: u32 = 0x1000_0000;
+        let top = CreateWindowExW(0, p_cls.as_ptr(), title.as_ptr(), WS_VISIBLE, 0, 0, 640, 480, 0, 0, 0, 0);
+        // Nested container -> Edit control at (100+20, 50+10) = (120, 60)
+        let panel = CreateWindowExW(0, p_cls.as_ptr(), title.as_ptr(), WS_CHILD | WS_VISIBLE, 100, 50, 300, 200, top, 10, 0, 0);
+        let edit = CreateWindowExW(0, e_cls.as_ptr(), title.as_ptr(), WS_CHILD | WS_VISIBLE, 20, 10, 200, 80, panel, 201, 0, 0);
+        let btn = CreateWindowExW(0, b_cls.as_ptr(), title.as_ptr(), WS_CHILD | WS_VISIBLE, 10, 300, 100, 32, top, 42, 0, 0);
+
+        assert_eq!(gui_ext::GetDlgItem(top, 42), btn);
+        assert_eq!(gui_ext::SetWindowSubclass(edit, edit_subclass as *const () as usize, 7, 0xCAFE), 1);
+
+        // 1. Move + click inside nested edit control (top-level coords 135, 75 -> edit local x=15)
+        inject_native_event(top, NativeWindowEvent::PointerMotion { x: 135, y: 75 });
+        inject_native_event(top, NativeWindowEvent::PointerButton { button: 0x110, pressed: true });
+        inject_native_event(top, NativeWindowEvent::PointerButton { button: 0x110, pressed: false });
+        // 2. Shift + 'a' -> should route uppercase 'A' (65) to focused edit AND trigger subclass!
+        inject_native_event(top, NativeWindowEvent::KeyModifiers { depressed: 0x01, latched: 0, locked: 0 });
+        assert!(gui_ext::GetKeyState(VK_SHIFT as i32) < 0);
+        inject_native_event(top, NativeWindowEvent::Key { keycode: 30 /* A */, pressed: true });
+        inject_native_event(top, NativeWindowEvent::Key { keycode: 30, pressed: false });
+        // 3. Scroll wheel over edit
+        inject_native_event(top, NativeWindowEvent::PointerAxis { axis: 0, value_120: -120 });
+        // 4. Click BUTTON (id 42) at (50, 315) -> synthesizes WM_COMMAND(42) to top!
+        inject_native_event(top, NativeWindowEvent::PointerMotion { x: 50, y: 315 });
+        inject_native_event(top, NativeWindowEvent::PointerButton { button: 0x110, pressed: true });
+        inject_native_event(top, NativeWindowEvent::PointerButton { button: 0x110, pressed: false });
+
+        let mut msg = Msg::default();
+        while PeekMessageW(&mut msg, 0, 0, 0, 1) != 0 {
+            DispatchMessageW(&msg);
+        }
+
+        assert_eq!(LAST_LOCAL_X.load(Ordering::SeqCst), 15);
+        assert_eq!(LAST_EDIT_CHAR.load(Ordering::SeqCst), b'A' as usize);
+        assert_eq!(LAST_SUBCLASS_MSG.load(Ordering::SeqCst), 0xCAFE);
+        assert_eq!(LAST_EDIT_WHEEL.load(Ordering::SeqCst), -120);
+        assert_eq!(LAST_CMD_ID.load(Ordering::SeqCst), 42);
+        assert_eq!(gui_ext::GetFocus(), btn);
+
+        // 5. Capture routes out-of-bounds motion directly to captured edit control
+        SetCapture(edit);
+        inject_native_event(top, NativeWindowEvent::PointerMotion { x: 500, y: 400 });
+        while PeekMessageW(&mut msg, 0, 0, 0, 1) != 0 {
+            DispatchMessageW(&msg);
+        }
+        assert_eq!(LAST_LOCAL_X.load(Ordering::SeqCst), 500 - 120);
+        ReleaseCapture();
+
+        DestroyWindow(btn);
+        DestroyWindow(edit);
+        DestroyWindow(panel);
+        DestroyWindow(top);
     }
 }

@@ -70,15 +70,59 @@ pub extern "win64" fn LoadStringA(hinst: usize, id: u32, buf: *mut u8, max: i32)
 
 // ---------- Menus, Window Positioning, Focus, ClassInfo, Dialogs, Accelerators ----------
 
-pub extern "win64" fn CreateMenu() -> usize { NEXT_MENU.fetch_add(4, Ordering::Relaxed) }
-pub extern "win64" fn CreatePopupMenu() -> usize { NEXT_MENU.fetch_add(4, Ordering::Relaxed) }
-pub extern "win64" fn DestroyMenu(_h: usize) -> i32 { 1 }
-pub extern "win64" fn GetMenu(_hwnd: usize) -> usize { 0 }
-pub extern "win64" fn SetMenu(_hwnd: usize, _hmenu: usize) -> i32 { 1 }
-pub extern "win64" fn GetSubMenu(_hmenu: usize, _pos: i32) -> usize { 0 }
-pub extern "win64" fn AppendMenuW(_hmenu: usize, _flags: u32, _id: usize, _item: *const u16) -> i32 { 1 }
+pub extern "win64" fn CreateMenu() -> usize {
+    let h = NEXT_MENU.fetch_add(4, Ordering::Relaxed);
+    crate::menu_create(h);
+    h
+}
+pub extern "win64" fn CreatePopupMenu() -> usize {
+    let h = NEXT_MENU.fetch_add(4, Ordering::Relaxed);
+    crate::menu_create(h);
+    h
+}
+pub extern "win64" fn DestroyMenu(h: usize) -> i32 {
+    crate::menu_destroy(h);
+    1
+}
+pub extern "win64" fn GetMenu(hwnd: usize) -> usize { crate::window_get_menu(hwnd) }
+pub extern "win64" fn SetMenu(hwnd: usize, hmenu: usize) -> i32 {
+    crate::window_set_menu(hwnd, hmenu);
+    1
+}
+pub extern "win64" fn GetSubMenu(hmenu: usize, pos: i32) -> usize {
+    crate::menu_get_sub(hmenu, pos)
+}
+pub extern "win64" fn AppendMenuW(hmenu: usize, flags: u32, id: usize, item: *const u16) -> i32 {
+    let text = if item.is_null() { String::new() } else { unsafe { obuntu_win_runtime::vfs::read_utf16z(item) } };
+    crate::menu_append(hmenu, flags, id, text);
+    1
+}
 pub extern "win64" fn InsertMenuItemW(_hmenu: usize, _item: u32, _by_pos: i32, _mii: *const c_void) -> i32 { 1 }
-pub extern "win64" fn GetMenuItemInfoW(_hmenu: usize, _item: u32, _by_pos: i32, _mii: *mut c_void) -> i32 { 0 }
+pub extern "win64" fn GetMenuItemInfoW(hmenu: usize, item: u32, by_pos: i32, mii: *mut c_void) -> i32 {
+    if mii.is_null() { return 0; }
+    let Some(rec) = crate::menu_get_item(hmenu, item, by_pos != 0) else { return 0 };
+    unsafe {
+        // MENUITEMINFOW (x64): cbSize@0, fMask@4, fType@8, fState@12, wID@16, hSubMenu@24, ..., dwTypeData@56, cch@64
+        let base = mii as *mut u8;
+        let cb = (base as *const u32).read_unaligned();
+        if cb >= 48 {
+            (base.add(8) as *mut u32).write_unaligned(rec.flags);
+            (base.add(16) as *mut u32).write_unaligned(rec.id as u32);
+            (base.add(24) as *mut usize).write_unaligned(rec.submenu);
+        }
+        if cb >= 68 {
+            let buf = (base.add(56) as *const *mut u16).read_unaligned();
+            let cch = (base.add(64) as *const u32).read_unaligned() as usize;
+            if !buf.is_null() && cch > 0 {
+                let written = write_utf16z(buf, cch, &rec.text);
+                (base.add(64) as *mut u32).write_unaligned(written as u32);
+            } else {
+                (base.add(64) as *mut u32).write_unaligned(rec.text.encode_utf16().count() as u32);
+            }
+        }
+    }
+    1
+}
 pub extern "win64" fn EnableMenuItem(_hmenu: usize, _id: u32, _en: u32) -> i32 { 0 }
 pub extern "win64" fn CheckMenuItem(_hmenu: usize, _id: u32, _chk: u32) -> u32 { 0 }
 
@@ -92,8 +136,8 @@ pub extern "win64" fn SetWindowPos(hwnd: usize, _after: usize, x: i32, y: i32, c
     crate::update_window_rect(hwnd, x, y, cx, cy, move_xy, resize_wh);
     1
 }
-pub extern "win64" fn SetFocus(hwnd: usize) -> usize { hwnd }
-pub extern "win64" fn GetFocus() -> usize { 0 }
+pub extern "win64" fn SetFocus(hwnd: usize) -> usize { crate::set_focus_hwnd(hwnd) }
+pub extern "win64" fn GetFocus() -> usize { crate::get_focus_hwnd() }
 pub extern "win64" fn GetDesktopWindow() -> usize { 0x0001_0000 }
 pub extern "win64" fn MapDialogRect(_hdlg: usize, rc: *mut Rect) -> i32 {
     if !rc.is_null() {
@@ -106,7 +150,11 @@ pub extern "win64" fn MapDialogRect(_hdlg: usize, rc: *mut Rect) -> i32 {
     }
     1
 }
-pub extern "win64" fn AppendMenuA(_hmenu: usize, _flags: u32, _id: usize, _item: *const u8) -> i32 { 1 }
+pub extern "win64" fn AppendMenuA(hmenu: usize, flags: u32, id: usize, item: *const u8) -> i32 {
+    let text = if item.is_null() { String::new() } else { unsafe { obuntu_win_runtime::vfs::read_cstr(item) } };
+    crate::menu_append(hmenu, flags, id, text);
+    1
+}
 pub extern "win64" fn GetTextMetricsA(_hdc: usize, tm: *mut u8) -> i32 {
     if !tm.is_null() {
         unsafe {
@@ -121,7 +169,7 @@ pub extern "win64" fn GetTextMetricsA(_hdc: usize, tm: *mut u8) -> i32 {
     1
 }
 
-pub extern "win64" fn SetActiveWindow(hwnd: usize) -> usize { hwnd }
+pub extern "win64" fn SetActiveWindow(hwnd: usize) -> usize { crate::set_active_hwnd(hwnd) }
 pub extern "win64" fn IsDialogMessageA(_hdlg: usize, _msg: *const c_void) -> i32 { 0 }
 pub extern "win64" fn IsDialogMessageW(_hdlg: usize, _msg: *const c_void) -> i32 { 0 }
 
@@ -177,19 +225,39 @@ pub extern "win64" fn EndDialog(hdlg: usize, result: isize) -> i32 {
 }
 
 pub extern "win64" fn GetDlgItem(hdlg: usize, id: i32) -> usize {
+    if let Some(child) = crate::find_child_by_ctrl_id(hdlg, id as usize) {
+        return child;
+    }
     hdlg.wrapping_add((id as usize).wrapping_mul(16) + 1)
 }
-pub extern "win64" fn SetDlgItemTextW(_hdlg: usize, _id: i32, _s: *const u16) -> i32 { 1 }
-pub extern "win64" fn SetDlgItemTextA(_hdlg: usize, _id: i32, _s: *const u8) -> i32 { 1 }
-pub extern "win64" fn SendDlgItemMessageW(_hdlg: usize, _id: i32, _m: u32, _wp: usize, _lp: isize) -> isize { 0 }
-pub extern "win64" fn SendDlgItemMessageA(_hdlg: usize, _id: i32, _m: u32, _wp: usize, _lp: isize) -> isize { 0 }
+pub extern "win64" fn SetDlgItemTextW(hdlg: usize, id: i32, s: *const u16) -> i32 {
+    if let Some(child) = crate::find_child_by_ctrl_id(hdlg, id as usize) {
+        return crate::SetWindowTextW(child, s);
+    }
+    1
+}
+pub extern "win64" fn SetDlgItemTextA(hdlg: usize, id: i32, s: *const u8) -> i32 {
+    if let Some(child) = crate::find_child_by_ctrl_id(hdlg, id as usize) {
+        return crate::SetWindowTextA(child, s);
+    }
+    1
+}
+pub extern "win64" fn SendDlgItemMessageW(hdlg: usize, id: i32, m: u32, wp: usize, lp: isize) -> isize {
+    if let Some(child) = crate::find_child_by_ctrl_id(hdlg, id as usize) {
+        return crate::SendMessageW(child, m, wp, lp);
+    }
+    0
+}
+pub extern "win64" fn SendDlgItemMessageA(hdlg: usize, id: i32, m: u32, wp: usize, lp: isize) -> isize {
+    SendDlgItemMessageW(hdlg, id, m, wp, lp)
+}
 pub extern "win64" fn CheckDlgButton(_hdlg: usize, _id: i32, _chk: u32) -> i32 { 1 }
 pub extern "win64" fn CheckRadioButton(_hdlg: usize, _first: i32, _last: i32, _chk: i32) -> i32 { 1 }
 pub extern "win64" fn IsDlgButtonChecked(_hdlg: usize, _id: i32) -> u32 { 0 }
 pub extern "win64" fn ImageList_AddMasked(_himl: usize, _hbm: usize, _mask: u32) -> i32 { 0 }
 
-pub extern "win64" fn GetActiveWindow() -> usize { 0 }
-pub extern "win64" fn GetForegroundWindow() -> usize { 0 }
+pub extern "win64" fn GetActiveWindow() -> usize { crate::get_active_hwnd() }
+pub extern "win64" fn GetForegroundWindow() -> usize { crate::get_active_hwnd() }
 pub extern "win64" fn EnableWindow(_hwnd: usize, _en: i32) -> i32 { 0 }
 pub extern "win64" fn GetDialogBaseUnits() -> i32 { (16 << 16) | 8 }
 pub extern "win64" fn RegisterClipboardFormatW(_name: *const u16) -> u32 { 0xC200 }
@@ -325,8 +393,10 @@ pub extern "win64" fn CreateAcceleratorTableW(_paccel: *const c_void, _c: i32) -
 }
 pub extern "win64" fn DestroyAcceleratorTable(_h: usize) -> i32 { 1 }
 pub extern "win64" fn ShowScrollBar(_hwnd: usize, _bar: i32, _show: i32) -> i32 { 1 }
-pub extern "win64" fn GetMenuItemCount(_hmenu: usize) -> i32 { 0 }
-pub extern "win64" fn RemoveMenu(_hmenu: usize, _pos: u32, _flags: u32) -> i32 { 1 }
+pub extern "win64" fn GetMenuItemCount(hmenu: usize) -> i32 { crate::menu_count(hmenu) }
+pub extern "win64" fn RemoveMenu(hmenu: usize, pos: u32, flags: u32) -> i32 {
+    if crate::menu_remove(hmenu, pos, flags) { 1 } else { 0 }
+}
 pub extern "win64" fn GetParent(hwnd: usize) -> usize { crate::window_parent(hwnd) }
 pub extern "win64" fn SetRectEmpty(rc: *mut Rect) -> i32 {
     if rc.is_null() { return 0; }
@@ -354,14 +424,46 @@ pub extern "win64" fn GetWindowThreadProcessId(_hwnd: usize, pid: *mut u32) -> u
     if !pid.is_null() { unsafe { *pid = std::process::id() }; }
     1
 }
-pub extern "win64" fn ClientToScreen(_hwnd: usize, _pt: *mut i32) -> i32 { 1 }
-pub extern "win64" fn ScreenToClient(_hwnd: usize, _pt: *mut i32) -> i32 { 1 }
-pub extern "win64" fn MapWindowPoints(_from: usize, _to: usize, _pts: *mut i32, _c: u32) -> i32 { 0 }
-pub extern "win64" fn GetCursorPos(pt: *mut i32) -> i32 {
-    if !pt.is_null() { unsafe { *pt = 0; *pt.add(1) = 0; } }
+pub extern "win64" fn ClientToScreen(hwnd: usize, pt: *mut i32) -> i32 {
+    if pt.is_null() { return 0; }
+    unsafe {
+        let (sx, sy) = crate::client_to_screen_pt(hwnd, *pt, *pt.add(1));
+        *pt = sx;
+        *pt.add(1) = sy;
+    }
     1
 }
-pub extern "win64" fn GetKeyState(_vk: i32) -> i16 { 0 }
+pub extern "win64" fn ScreenToClient(hwnd: usize, pt: *mut i32) -> i32 {
+    if pt.is_null() { return 0; }
+    unsafe {
+        let (cx, cy) = crate::screen_to_client_pt(hwnd, *pt, *pt.add(1));
+        *pt = cx;
+        *pt.add(1) = cy;
+    }
+    1
+}
+pub extern "win64" fn MapWindowPoints(from: usize, to: usize, pts: *mut i32, c: u32) -> i32 {
+    if pts.is_null() || c == 0 { return 0; }
+    let (fx, fy) = if from != 0 { crate::client_to_screen_pt(from, 0, 0) } else { (0, 0) };
+    let (tx, ty) = if to != 0 { crate::client_to_screen_pt(to, 0, 0) } else { (0, 0) };
+    let dx = fx - tx;
+    let dy = fy - ty;
+    for i in 0..(c as usize) {
+        unsafe {
+            *pts.add(i * 2) += dx;
+            *pts.add(i * 2 + 1) += dy;
+        }
+    }
+    ((dy & 0xFFFF) << 16) | (dx & 0xFFFF)
+}
+pub extern "win64" fn GetCursorPos(pt: *mut i32) -> i32 {
+    if !pt.is_null() {
+        let (x, y) = crate::get_cursor_pos_xy();
+        unsafe { *pt = x; *pt.add(1) = y; }
+    }
+    1
+}
+pub extern "win64" fn GetKeyState(vk: i32) -> i16 { crate::get_key_state_vk(vk) }
 pub extern "win64" fn SetTimer(_hwnd: usize, id: usize, _ms: u32, _proc: usize) -> usize { id.max(1) }
 pub extern "win64" fn KillTimer(_hwnd: usize, _id: usize) -> i32 { 1 }
 pub extern "win64" fn MonitorFromWindow(_hwnd: usize, _flags: u32) -> usize { 0x4D00_0001 }
@@ -676,11 +778,22 @@ pub extern "win64" fn SHDeleteValueW(_h: usize, _s: *const u16, _v: *const u16) 
 pub extern "win64" fn SHDeleteKeyW(_h: usize, _s: *const u16) -> i32 { 0 }
 
 // ComCtl32 Window Subclassing (also exported by ordinals #410, #411, #412, #413!)
-pub extern "win64" fn SetWindowSubclass(_hwnd: usize, _proc: usize, _uid: usize, _ref: usize) -> i32 { 1 }
-pub extern "win64" fn GetWindowSubclass(_hwnd: usize, _proc: usize, _uid: usize, _ref: *mut usize) -> i32 { 0 }
-pub extern "win64" fn RemoveWindowSubclass(_hwnd: usize, _proc: usize, _uid: usize) -> i32 { 1 }
+pub extern "win64" fn SetWindowSubclass(hwnd: usize, proc: usize, uid: usize, ref_data: usize) -> i32 {
+    if crate::set_window_subclass_entry(hwnd, proc, uid, ref_data) { 1 } else { 0 }
+}
+pub extern "win64" fn GetWindowSubclass(hwnd: usize, proc: usize, uid: usize, ref_out: *mut usize) -> i32 {
+    if let Some(val) = crate::get_window_subclass_entry(hwnd, proc, uid) {
+        if !ref_out.is_null() { unsafe { *ref_out = val }; }
+        1
+    } else {
+        0
+    }
+}
+pub extern "win64" fn RemoveWindowSubclass(hwnd: usize, proc: usize, uid: usize) -> i32 {
+    if crate::remove_window_subclass_entry(hwnd, proc, uid) { 1 } else { 0 }
+}
 pub extern "win64" fn DefSubclassProc(hwnd: usize, msg: u32, wp: usize, lp: isize) -> isize {
-    DefWindowProcW(hwnd, msg, wp, lp)
+    crate::dispatch_subclass_next(hwnd, msg, wp, lp)
 }
 
 pub fn register_symbols(reg: &SymbolRegistry) {

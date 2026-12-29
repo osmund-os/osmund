@@ -10,6 +10,24 @@ use std::sync::{Mutex, OnceLock};
 pub const EXCEPTION_CONTINUE_EXECUTION: i32 = -1;
 pub const EXCEPTION_CONTINUE_SEARCH: i32 = 0;
 
+// Win64 EXCEPTION_DISPOSITION values returned by language-specific handlers
+pub const DISPOSITION_CONTINUE_EXECUTION: i32 = 0;
+pub const DISPOSITION_CONTINUE_SEARCH: i32 = 1;
+pub const DISPOSITION_NESTED_EXCEPTION: i32 = 2;
+pub const DISPOSITION_COLLIDED_UNWIND: i32 = 3;
+
+// UNWIND_INFO flags
+pub const UNW_FLAG_NHANDLER: u8 = 0x0;
+pub const UNW_FLAG_EHANDLER: u8 = 0x1;
+pub const UNW_FLAG_UHANDLER: u8 = 0x2;
+pub const UNW_FLAG_CHAININFO: u8 = 0x4;
+
+// EXCEPTION_RECORD.ExceptionFlags
+pub const EXCEPTION_UNWINDING: u32 = 0x02;
+pub const EXCEPTION_EXIT_UNWIND: u32 = 0x04;
+pub const EXCEPTION_TARGET_UNWIND: u32 = 0x20;
+pub const EXCEPTION_UNWIND_MASK: u32 = 0x66;
+
 pub const STATUS_ACCESS_VIOLATION: u32 = 0xC000_0005;
 pub const STATUS_INTEGER_DIVIDE_BY_ZERO: u32 = 0xC000_0094;
 pub const STATUS_ILLEGAL_INSTRUCTION: u32 = 0xC000_001D;
@@ -92,11 +110,100 @@ impl Default for Win64Context {
     }
 }
 
+impl Win64Context {
+    #[inline]
+    pub fn gpr(&self, reg: u8) -> u64 {
+        match reg & 0xF {
+            0 => self.rax,
+            1 => self.rcx,
+            2 => self.rdx,
+            3 => self.rbx,
+            4 => self.rsp,
+            5 => self.rbp,
+            6 => self.rsi,
+            7 => self.rdi,
+            8 => self.r8,
+            9 => self.r9,
+            10 => self.r10,
+            11 => self.r11,
+            12 => self.r12,
+            13 => self.r13,
+            14 => self.r14,
+            _ => self.r15,
+        }
+    }
+
+    #[inline]
+    pub fn set_gpr(&mut self, reg: u8, val: u64) {
+        match reg & 0xF {
+            0 => self.rax = val,
+            1 => self.rcx = val,
+            2 => self.rdx = val,
+            3 => self.rbx = val,
+            4 => self.rsp = val,
+            5 => self.rbp = val,
+            6 => self.rsi = val,
+            7 => self.rdi = val,
+            8 => self.r8 = val,
+            9 => self.r9 = val,
+            10 => self.r10 = val,
+            11 => self.r11 = val,
+            12 => self.r12 = val,
+            13 => self.r13 = val,
+            14 => self.r14 = val,
+            _ => self.r15 = val,
+        }
+    }
+
+    /// Writes 16 bytes into XMM register `0..=15` (`CONTEXT` offset `0x1A0 + reg * 16`).
+    #[inline]
+    pub fn set_xmm(&mut self, reg: u8, bytes: [u8; 16]) {
+        let off = 0xA0usize + ((reg & 0xF) as usize) * 16;
+        if off + 16 <= self._xmm_and_rest.len() {
+            self._xmm_and_rest[off..off + 16].copy_from_slice(&bytes);
+        }
+    }
+
+    /// Reads 16 bytes from XMM register `0..=15`.
+    #[inline]
+    pub fn xmm(&self, reg: u8) -> [u8; 16] {
+        let off = 0xA0usize + ((reg & 0xF) as usize) * 16;
+        let mut out = [0u8; 16];
+        if off + 16 <= self._xmm_and_rest.len() {
+            out.copy_from_slice(&self._xmm_and_rest[off..off + 16]);
+        }
+        out
+    }
+}
+
 #[repr(C)]
 pub struct ExceptionPointers {
     pub exception_record: *mut ExceptionRecord,
     pub context_record: *mut Win64Context,
 }
+
+/// Windows x64 `DISPATCHER_CONTEXT` passed to language-specific exception/unwind handlers.
+#[repr(C)]
+pub struct DispatcherContext {
+    pub control_pc: u64,
+    pub image_base: u64,
+    pub function_entry: *const RuntimeFunction,
+    pub establisher_frame: u64,
+    pub target_ip: u64,
+    pub context_record: *mut Win64Context,
+    pub language_handler: usize,
+    pub handler_data: *mut c_void,
+    pub history_table: *mut c_void,
+    pub scope_index: u32,
+    pub _pad: u32,
+}
+
+pub type LanguageHandlerFn = extern "win64" fn(
+    *mut ExceptionRecord,
+    u64,
+    *mut Win64Context,
+    *mut DispatcherContext,
+) -> i32;
 
 pub type VectoredHandlerFn = extern "win64" fn(*mut ExceptionPointers) -> i32;
 
@@ -425,9 +532,492 @@ pub fn set_unhandled_exception_filter(handler: Option<VectoredHandlerFn>) -> Opt
     std::mem::replace(&mut g.unhandled_filter, handler)
 }
 
-/// Dispatches a software or hardware Windows exception through the VEH chain.
-/// Returns `true` if a handler returned `EXCEPTION_CONTINUE_EXECUTION`.
+/// Captures the live x86_64 CPU register state into `ctx` (`RtlCaptureContext`).
+pub fn capture_context(ctx: &mut Win64Context) {
+    *ctx = Win64Context::default();
+    ctx.context_flags = 0x0010_000F; // CONTEXT_AMD64 | CONTROL | INTEGER | SEGMENTS
+    #[cfg(target_arch = "x86_64")]
+    unsafe {
+        let (rax, rcx, rdx, rbx, rsp, rbp, rsi, rdi): (u64, u64, u64, u64, u64, u64, u64, u64);
+        let (r8, r9, r10, r11, r12, r13, r14, r15, rip): (u64, u64, u64, u64, u64, u64, u64, u64, u64);
+        std::arch::asm!(
+            "mov {rax}, rax",
+            "mov {rcx}, rcx",
+            "mov {rdx}, rdx",
+            "mov {rbx}, rbx",
+            "mov {rsp_o}, rsp",
+            "mov {rbp_o}, rbp",
+            "mov {rsi}, rsi",
+            "mov {rdi}, rdi",
+            rax = out(reg) rax,
+            rcx = out(reg) rcx,
+            rdx = out(reg) rdx,
+            rbx = out(reg) rbx,
+            rsp_o = out(reg) rsp,
+            rbp_o = out(reg) rbp,
+            rsi = out(reg) rsi,
+            rdi = out(reg) rdi,
+            options(nomem, nostack, preserves_flags)
+        );
+        std::arch::asm!(
+            "mov {r8}, r8",
+            "mov {r9}, r9",
+            "mov {r10}, r10",
+            "mov {r11}, r11",
+            "mov {r12}, r12",
+            "mov {r13}, r13",
+            "mov {r14}, r14",
+            "mov {r15}, r15",
+            "lea {rip}, [rip + 0]",
+            r8 = out(reg) r8,
+            r9 = out(reg) r9,
+            r10 = out(reg) r10,
+            r11 = out(reg) r11,
+            r12 = out(reg) r12,
+            r13 = out(reg) r13,
+            r14 = out(reg) r14,
+            r15 = out(reg) r15,
+            rip = out(reg) rip,
+            options(nomem, nostack, preserves_flags)
+        );
+        ctx.rax = rax;
+        ctx.rcx = rcx;
+        ctx.rdx = rdx;
+        ctx.rbx = rbx;
+        ctx.rsp = rsp;
+        ctx.rbp = rbp;
+        ctx.rsi = rsi;
+        ctx.rdi = rdi;
+        ctx.r8 = r8;
+        ctx.r9 = r9;
+        ctx.r10 = r10;
+        ctx.r11 = r11;
+        ctx.r12 = r12;
+        ctx.r13 = r13;
+        ctx.r14 = r14;
+        ctx.r15 = r15;
+        ctx.rip = rip;
+    }
+}
+
+/// Restores non-volatile + return registers from `ctx` and jumps directly to `ctx.rip` (`RtlRestoreContext`).
+#[cfg(target_arch = "x86_64")]
+pub unsafe fn restore_context(ctx: &Win64Context) -> ! {
+    let p = ctx as *const Win64Context as *const u8;
+    // Win64Context offsets: rax=0x78, rcx=0x80, rdx=0x88, rbx=0x90, rsp=0x98, rbp=0xA0,
+    // rsi=0xA8, rdi=0xB0, r8=0xB8, r9=0xC0, r10=0xC8, r11=0xD0, r12=0xD8, r13=0xE0, r14=0xE8, r15=0xF0, rip=0xF8
+    unsafe {
+        std::arch::asm!(
+            "mov rbx, [rax + 0x90]",
+            "mov rbp, [rax + 0xA0]",
+            "mov rsi, [rax + 0xA8]",
+            "mov rdi, [rax + 0xB0]",
+            "mov r12, [rax + 0xD8]",
+            "mov r13, [rax + 0xE0]",
+            "mov r14, [rax + 0xE8]",
+            "mov r15, [rax + 0xF0]",
+            "mov rcx, [rax + 0x80]",
+            "mov rdx, [rax + 0x88]",
+            "mov r8,  [rax + 0xB8]",
+            "mov r9,  [rax + 0xC0]",
+            "mov r10, [rax + 0xF8]", // target RIP
+            "mov rsp, [rax + 0x98]",
+            "mov rax, [rax + 0x78]",
+            "jmp r10",
+            in("rax") p,
+            options(noreturn)
+        );
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct VirtualUnwindResult {
+    pub handler: usize,
+    pub handler_data: *mut c_void,
+    pub establisher_frame: u64,
+}
+
+/// Full Microsoft x64 `.pdata` `UNWIND_INFO` / `UNWIND_CODE` virtual stack unwinder (`RtlVirtualUnwind`).
+/// Unwinds one stack frame in `ctx`, supporting all standard x64 unwind opcodes (`UWOP_PUSH_NONVOL`,
+/// `UWOP_ALLOC_LARGE`, `UWOP_ALLOC_SMALL`, `UWOP_SET_FPREG`, `UWOP_SAVE_NONVOL`, `UWOP_SAVE_NONVOL_FAR`,
+/// `UWOP_EPILOG`, `UWOP_SAVE_XMM128`, `UWOP_SAVE_XMM128_FAR`, `UWOP_PUSH_MACHFRAME`) and `UNW_FLAG_CHAININFO`.
+pub fn virtual_unwind(
+    handler_type: u32,
+    image_base: u64,
+    control_pc: u64,
+    rf: &RuntimeFunction,
+    ctx: &mut Win64Context,
+) -> VirtualUnwindResult {
+    virtual_unwind_inner(handler_type, image_base, control_pc, rf, ctx, 0)
+}
+
+fn virtual_unwind_inner(
+    handler_type: u32,
+    image_base: u64,
+    control_pc: u64,
+    rf: &RuntimeFunction,
+    ctx: &mut Win64Context,
+    depth: u32,
+) -> VirtualUnwindResult {
+    if depth > 16 || image_base == 0 || rf.unwind_info_rva == 0 {
+        return VirtualUnwindResult {
+            handler: 0,
+            handler_data: std::ptr::null_mut(),
+            establisher_frame: ctx.rsp,
+        };
+    }
+    let info_va = image_base.wrapping_add(rf.unwind_info_rva as u64) as *const u8;
+    let b0 = unsafe { info_va.read() };
+    let size_of_prolog = unsafe { info_va.add(1).read() } as u64;
+    let count_of_codes = unsafe { info_va.add(2).read() } as usize;
+    let b3 = unsafe { info_va.add(3).read() };
+    let flags = b0 >> 3;
+    let frame_reg = b3 & 0x0F;
+    let frame_offset = ((b3 >> 4) as u64) * 16;
+
+    let pc_in_fn = control_pc.saturating_sub(image_base.wrapping_add(rf.begin_address as u64));
+    let in_prolog = pc_in_fn < size_of_prolog;
+
+    // Base address for UWOP_SAVE_NONVOL / UWOP_SAVE_XMM128 relative offsets
+    let save_base = if frame_reg != 0 {
+        ctx.gpr(frame_reg).saturating_sub(frame_offset)
+    } else {
+        ctx.rsp
+    };
+
+    let codes_ptr = unsafe { info_va.add(4) } as *const u16;
+    let mut popped_rip = false;
+    let mut i = 0usize;
+    while i < count_of_codes {
+        let word = unsafe { codes_ptr.add(i).read_unaligned() };
+        let code_off = (word & 0xFF) as u64;
+        let op = ((word >> 8) & 0x0F) as u8;
+        let op_info = ((word >> 12) & 0x0F) as u8;
+
+        let slots_used: usize = match op {
+            0 => 1, // UWOP_PUSH_NONVOL
+            1 => if op_info == 0 { 2 } else { 3 }, // UWOP_ALLOC_LARGE
+            2 => 1, // UWOP_ALLOC_SMALL
+            3 => 1, // UWOP_SET_FPREG
+            4 => 2, // UWOP_SAVE_NONVOL
+            5 => 3, // UWOP_SAVE_NONVOL_FAR
+            6 => 1, // UWOP_EPILOG
+            8 => 2, // UWOP_SAVE_XMM128
+            9 => 3, // UWOP_SAVE_XMM128_FAR
+            10 => 1, // UWOP_PUSH_MACHFRAME
+            _ => 1,
+        };
+        if i + slots_used > count_of_codes {
+            break;
+        }
+
+        // Only unwind operations whose prolog instruction has already executed
+        if !in_prolog || pc_in_fn >= code_off {
+            match op {
+                0 => {
+                    // UWOP_PUSH_NONVOL: pop GPR from [rsp]
+                    if ctx.rsp > 0x10000 {
+                        let val = unsafe { (ctx.rsp as *const u64).read_unaligned() };
+                        ctx.set_gpr(op_info, val);
+                        ctx.rsp = ctx.rsp.wrapping_add(8);
+                    }
+                }
+                1 => {
+                    // UWOP_ALLOC_LARGE
+                    let alloc_sz = if op_info == 0 {
+                        (unsafe { codes_ptr.add(i + 1).read_unaligned() } as u64) * 8
+                    } else {
+                        let lo = unsafe { codes_ptr.add(i + 1).read_unaligned() } as u64;
+                        let hi = unsafe { codes_ptr.add(i + 2).read_unaligned() } as u64;
+                        lo | (hi << 16)
+                    };
+                    ctx.rsp = ctx.rsp.wrapping_add(alloc_sz);
+                }
+                2 => {
+                    // UWOP_ALLOC_SMALL
+                    let alloc_sz = ((op_info as u64) + 1) * 8;
+                    ctx.rsp = ctx.rsp.wrapping_add(alloc_sz);
+                }
+                3 => {
+                    // UWOP_SET_FPREG
+                    ctx.rsp = ctx.gpr(frame_reg).saturating_sub(frame_offset);
+                }
+                4 => {
+                    // UWOP_SAVE_NONVOL
+                    let off = (unsafe { codes_ptr.add(i + 1).read_unaligned() } as u64) * 8;
+                    let addr = save_base.wrapping_add(off);
+                    if addr > 0x10000 {
+                        let val = unsafe { (addr as *const u64).read_unaligned() };
+                        ctx.set_gpr(op_info, val);
+                    }
+                }
+                5 => {
+                    // UWOP_SAVE_NONVOL_FAR
+                    let lo = unsafe { codes_ptr.add(i + 1).read_unaligned() } as u64;
+                    let hi = unsafe { codes_ptr.add(i + 2).read_unaligned() } as u64;
+                    let addr = save_base.wrapping_add(lo | (hi << 16));
+                    if addr > 0x10000 {
+                        let val = unsafe { (addr as *const u64).read_unaligned() };
+                        ctx.set_gpr(op_info, val);
+                    }
+                }
+                8 => {
+                    // UWOP_SAVE_XMM128
+                    let off = (unsafe { codes_ptr.add(i + 1).read_unaligned() } as u64) * 16;
+                    let addr = save_base.wrapping_add(off);
+                    if addr > 0x10000 {
+                        let mut bytes = [0u8; 16];
+                        unsafe { std::ptr::copy_nonoverlapping(addr as *const u8, bytes.as_mut_ptr(), 16) };
+                        ctx.set_xmm(op_info, bytes);
+                    }
+                }
+                9 => {
+                    // UWOP_SAVE_XMM128_FAR
+                    let lo = unsafe { codes_ptr.add(i + 1).read_unaligned() } as u64;
+                    let hi = unsafe { codes_ptr.add(i + 2).read_unaligned() } as u64;
+                    let addr = save_base.wrapping_add(lo | (hi << 16));
+                    if addr > 0x10000 {
+                        let mut bytes = [0u8; 16];
+                        unsafe { std::ptr::copy_nonoverlapping(addr as *const u8, bytes.as_mut_ptr(), 16) };
+                        ctx.set_xmm(op_info, bytes);
+                    }
+                }
+                10 => {
+                    // UWOP_PUSH_MACHFRAME
+                    let err_adj = if op_info != 0 { 8u64 } else { 0u64 };
+                    if ctx.rsp > 0x10000 {
+                        ctx.rip = unsafe { ((ctx.rsp + err_adj) as *const u64).read_unaligned() };
+                        ctx.rsp = unsafe { ((ctx.rsp + err_adj + 24) as *const u64).read_unaligned() };
+                        popped_rip = true;
+                    }
+                }
+                _ => {}
+            }
+        }
+        i += slots_used;
+    }
+
+    let padded_codes = (count_of_codes + 1) & !1;
+    let tail_va = unsafe { info_va.add(4 + padded_codes * 2) };
+
+    if (flags & UNW_FLAG_CHAININFO) != 0 {
+        let chained = unsafe {
+            let p = tail_va as *const u32;
+            RuntimeFunction {
+                begin_address: p.read_unaligned(),
+                end_address: p.add(1).read_unaligned(),
+                unwind_info_rva: p.add(2).read_unaligned(),
+            }
+        };
+        return virtual_unwind_inner(handler_type, image_base, control_pc, &chained, ctx, depth + 1);
+    }
+
+    let establisher_frame = if frame_reg != 0 { save_base } else { ctx.rsp };
+
+    let mut handler = 0usize;
+    let mut handler_data = std::ptr::null_mut();
+    if (flags & (handler_type as u8)) != 0 {
+        let handler_rva = unsafe { (tail_va as *const u32).read_unaligned() };
+        if handler_rva != 0 {
+            handler = image_base.wrapping_add(handler_rva as u64) as usize;
+            handler_data = unsafe { tail_va.add(4) as *mut c_void };
+        }
+    }
+
+    // Pop return address into caller RIP (unless UWOP_PUSH_MACHFRAME already restored RIP/RSP)
+    if !popped_rip && ctx.rsp > 0x10000 {
+        ctx.rip = unsafe { (ctx.rsp as *const u64).read_unaligned() };
+        ctx.rsp = ctx.rsp.wrapping_add(8);
+    }
+
+    VirtualUnwindResult {
+        handler,
+        handler_data,
+        establisher_frame,
+    }
+}
+
+/// Executes a full `.pdata` stack unwind (`RtlUnwindEx`): walks frames from `ctx`, invoking
+/// every `UNW_FLAG_UHANDLER` termination/C++ destructor handler up to `target_frame`, sets
+/// `ctx.rax = return_value`, and sets `ctx.rip = target_ip` when non-zero.
+/// Returns the number of unwind handlers invoked.
+pub fn unwind_ex_walk(
+    target_frame: u64,
+    target_ip: u64,
+    exception_record: *mut ExceptionRecord,
+    return_value: u64,
+    ctx: &mut Win64Context,
+    history_table: *mut c_void,
+) -> usize {
+    let mut local_rec = if exception_record.is_null() {
+        ExceptionRecord {
+            exception_code: 0xC000_0027, // STATUS_UNWIND
+            exception_flags: EXCEPTION_UNWINDING,
+            ..Default::default()
+        }
+    } else {
+        unsafe { *exception_record }
+    };
+    local_rec.exception_flags |= EXCEPTION_UNWINDING;
+    if target_frame == 0 {
+        local_rec.exception_flags |= EXCEPTION_EXIT_UNWIND;
+    }
+
+    let rec_ptr = if exception_record.is_null() {
+        &mut local_rec as *mut ExceptionRecord
+    } else {
+        unsafe { (*exception_record).exception_flags = local_rec.exception_flags };
+        exception_record
+    };
+
+    let mut invoked = 0usize;
+    for _ in 0..256 {
+        let cur_pc = ctx.rip;
+        let Some((image_base, rf)) = lookup_function_entry(cur_pc) else {
+            break;
+        };
+        let mut frame_ctx = *ctx;
+        let res = virtual_unwind(UNW_FLAG_UHANDLER as u32, image_base, cur_pc, &rf, &mut frame_ctx);
+        let at_target = target_frame != 0 && res.establisher_frame == target_frame;
+        if at_target {
+            unsafe { (*rec_ptr).exception_flags |= EXCEPTION_TARGET_UNWIND };
+        }
+        if res.handler != 0 {
+            let mut disp = DispatcherContext {
+                control_pc: cur_pc,
+                image_base,
+                function_entry: &rf as *const RuntimeFunction,
+                establisher_frame: res.establisher_frame,
+                target_ip,
+                context_record: ctx as *mut Win64Context,
+                language_handler: res.handler,
+                handler_data: res.handler_data,
+                history_table,
+                scope_index: 0,
+                _pad: 0,
+            };
+            let hfn: LanguageHandlerFn = unsafe { std::mem::transmute(res.handler) };
+            let _disp_rc = hfn(rec_ptr, res.establisher_frame, ctx as *mut Win64Context, &mut disp);
+            invoked += 1;
+        }
+        if at_target {
+            break;
+        }
+        if frame_ctx.rsp <= ctx.rsp && frame_ctx.rip == ctx.rip {
+            break;
+        }
+        *ctx = frame_ctx;
+    }
+
+    ctx.rax = return_value;
+    if target_ip != 0 {
+        ctx.rip = target_ip;
+    }
+    invoked
+}
+
+/// Authentic MSVC x64 `__C_specific_handler` implementation for `__try`/`__except`/`__finally`
+/// `SCOPE_TABLE` records embedded directly after `UNWIND_INFO`.
+pub extern "win64" fn c_specific_handler(
+    exception_record: *mut ExceptionRecord,
+    establisher_frame: u64,
+    context_record: *mut Win64Context,
+    dispatcher_ctx: *mut DispatcherContext,
+) -> i32 {
+    if exception_record.is_null() || dispatcher_ctx.is_null() {
+        return DISPOSITION_CONTINUE_SEARCH;
+    }
+    let rec = unsafe { &*exception_record };
+    let disp = unsafe { &mut *dispatcher_ctx };
+    if disp.handler_data.is_null() {
+        return DISPOSITION_CONTINUE_SEARCH;
+    }
+    let image_base = disp.image_base;
+    let control_rva = disp.control_pc.saturating_sub(image_base) as u32;
+    let scope_ptr = disp.handler_data as *const u32;
+    let scope_count = unsafe { scope_ptr.read_unaligned() }.min(1024);
+
+    if (rec.exception_flags & EXCEPTION_UNWIND_MASK) == 0 {
+        // Phase 1: Exception search (evaluate __except filters)
+        let mut idx = disp.scope_index;
+        while idx < scope_count {
+            let base = unsafe { scope_ptr.add(1 + (idx as usize) * 4) };
+            let begin = unsafe { base.read_unaligned() };
+            let end = unsafe { base.add(1).read_unaligned() };
+            let handler = unsafe { base.add(2).read_unaligned() };
+            let jump_target = unsafe { base.add(3).read_unaligned() };
+            if control_rva >= begin && control_rva < end && jump_target != 0 {
+                let eval = if handler == 1 {
+                    1i32 // EXCEPTION_EXECUTE_HANDLER constant filter
+                } else if handler != 0 {
+                    let mut ptrs = ExceptionPointers {
+                        exception_record,
+                        context_record,
+                    };
+                    let filter_va = image_base.wrapping_add(handler as u64) as usize;
+                    type FilterFn = extern "win64" fn(*mut ExceptionPointers, u64) -> i32;
+                    let f: FilterFn = unsafe { std::mem::transmute(filter_va) };
+                    f(&mut ptrs, establisher_frame)
+                } else {
+                    0
+                };
+                if eval < 0 {
+                    return DISPOSITION_CONTINUE_EXECUTION;
+                }
+                if eval > 0 {
+                    // Found matching __except block: unwind all inner __finally handlers and redirect to jump_target!
+                    let target_ip = image_base.wrapping_add(jump_target as u64);
+                    if !context_record.is_null() {
+                        let ctx = unsafe { &mut *context_record };
+                        unwind_ex_walk(
+                            establisher_frame,
+                            target_ip,
+                            exception_record,
+                            rec.exception_code as u64,
+                            ctx,
+                            disp.history_table,
+                        );
+                        return DISPOSITION_CONTINUE_EXECUTION;
+                    }
+                }
+            }
+            idx += 1;
+            disp.scope_index = idx;
+        }
+    } else {
+        // Phase 2: Unwind (invoke __finally termination handlers whose scope exits)
+        let target_rva = disp.target_ip.saturating_sub(image_base) as u32;
+        let is_target_frame = (rec.exception_flags & EXCEPTION_TARGET_UNWIND) != 0;
+        let mut idx = disp.scope_index;
+        while idx < scope_count {
+            let base = unsafe { scope_ptr.add(1 + (idx as usize) * 4) };
+            let begin = unsafe { base.read_unaligned() };
+            let end = unsafe { base.add(1).read_unaligned() };
+            let handler = unsafe { base.add(2).read_unaligned() };
+            let jump_target = unsafe { base.add(3).read_unaligned() };
+            if control_rva >= begin && control_rva < end && jump_target == 0 && handler != 0 {
+                // If target_ip lies inside the same __finally scope, do not terminate it
+                if is_target_frame && target_rva >= begin && target_rva < end {
+                    break;
+                }
+                disp.scope_index = idx + 1;
+                let term_va = image_base.wrapping_add(handler as u64) as usize;
+                type FinallyFn = extern "win64" fn(u8, u64);
+                let f: FinallyFn = unsafe { std::mem::transmute(term_va) };
+                f(1 /* abnormal_termination */, establisher_frame);
+            }
+            idx += 1;
+            disp.scope_index = idx;
+        }
+    }
+
+    DISPOSITION_CONTINUE_SEARCH
+}
+
+/// Dispatches a software or hardware Windows exception through VEH -> `.pdata` frame-based SEH -> unhandled filter.
+/// Returns `true` if a handler resolved the exception (`EXCEPTION_CONTINUE_EXECUTION` or `__except` target).
 pub fn dispatch_exception(rec: &mut ExceptionRecord, ctx: &mut Win64Context) -> bool {
+    // 1. Vectored Exception Handlers (VEH)
     let handlers: Vec<VectoredHandlerFn> = {
         let g = state().lock().unwrap();
         g.veh_handlers.iter().map(|&(_, f)| f).collect()
@@ -441,6 +1031,48 @@ pub fn dispatch_exception(rec: &mut ExceptionRecord, ctx: &mut Win64Context) -> 
             return true;
         }
     }
+
+    // 2. Frame-based Structured Exception Handling (`.pdata` + `UNW_FLAG_EHANDLER`)
+    let mut walk_ctx = *ctx;
+    for _ in 0..128 {
+        let pc = walk_ctx.rip;
+        let Some((image_base, rf)) = lookup_function_entry(pc) else {
+            break;
+        };
+        let mut next_ctx = walk_ctx;
+        let res = virtual_unwind(UNW_FLAG_EHANDLER as u32, image_base, pc, &rf, &mut next_ctx);
+        if res.handler != 0 {
+            let mut disp = DispatcherContext {
+                control_pc: pc,
+                image_base,
+                function_entry: &rf as *const RuntimeFunction,
+                establisher_frame: res.establisher_frame,
+                target_ip: 0,
+                context_record: ctx as *mut Win64Context,
+                language_handler: res.handler,
+                handler_data: res.handler_data,
+                history_table: std::ptr::null_mut(),
+                scope_index: 0,
+                _pad: 0,
+            };
+            let hfn: LanguageHandlerFn = unsafe { std::mem::transmute(res.handler) };
+            let disposition = hfn(
+                rec as *mut ExceptionRecord,
+                res.establisher_frame,
+                ctx as *mut Win64Context,
+                &mut disp,
+            );
+            if disposition == DISPOSITION_CONTINUE_EXECUTION {
+                return true;
+            }
+        }
+        if next_ctx.rsp <= walk_ctx.rsp && next_ctx.rip == walk_ctx.rip {
+            break;
+        }
+        walk_ctx = next_ctx;
+    }
+
+    // 3. Unhandled Exception Filter
     let filter = { state().lock().unwrap().unhandled_filter };
     if let Some(f) = filter {
         if f(&mut ptrs) == EXCEPTION_CONTINUE_EXECUTION {
@@ -698,5 +1330,152 @@ mod tests {
         assert!(dispatch_exception(&mut rec, &mut ctx));
         assert_eq!(CAUGHT_CODE.load(Ordering::SeqCst), 0xE06D_7363);
         assert_eq!(remove_vectored_exception_handler(h), 1);
+    }
+
+    static FINALLY_CALLED: AtomicU32 = AtomicU32::new(0);
+    static FILTER_CALLED: AtomicU32 = AtomicU32::new(0);
+
+    extern "win64" fn test_finally_handler(abnormal: u8, _frame: u64) {
+        if abnormal != 0 {
+            FINALLY_CALLED.fetch_add(1, Ordering::SeqCst);
+        }
+    }
+
+    extern "win64" fn test_except_filter(ep: *mut ExceptionPointers, _frame: u64) -> i32 {
+        let code = unsafe { (*(*ep).exception_record).exception_code };
+        if code == 0xDEAD_BEEF {
+            FILTER_CALLED.fetch_add(1, Ordering::SeqCst);
+            1 // EXCEPTION_EXECUTE_HANDLER
+        } else {
+            0
+        }
+    }
+
+    #[test]
+    fn pdata_virtual_unwind_c_specific_handler_and_rtl_unwind_ex_work() {
+        // Build a synthetic strict-W^X in-memory PE image containing two functions:
+        // - Inner function (RVA 0x1000..0x1080): pushes RBX, allocates 32 bytes, has __finally scope
+        // - Outer function (RVA 0x2000..0x2080): allocates 16 bytes, has __except filter -> jump_target 0x2060
+        let write_tramp = |buf: &mut [u8], rva: usize, target: usize| {
+            buf[rva] = 0x48;
+            buf[rva + 1] = 0xB8;
+            buf[rva + 2..rva + 10].copy_from_slice(&(target as u64).to_le_bytes());
+            buf[rva + 10] = 0xFF;
+            buf[rva + 11] = 0xE0;
+        };
+        extern "C" {
+            fn mmap(addr: *mut c_void, len: usize, prot: c_int, flags: c_int, fd: c_int, off: i64) -> *mut c_void;
+            fn munmap(addr: *mut c_void, len: usize) -> c_int;
+        }
+        let img_ptr = unsafe { mmap(std::ptr::null_mut(), 0x8000, 3 /* PROT_READ | PROT_WRITE */, 0x22, -1, 0) } as *mut u8;
+        assert!(!img_ptr.is_null() && img_ptr as isize != -1);
+        let img = unsafe { std::slice::from_raw_parts_mut(img_ptr, 0x8000) };
+        let base = img_ptr as u64;
+
+        write_tramp(img, 0x3000, c_specific_handler as *const () as usize);
+        write_tramp(img, 0x3020, test_finally_handler as *const () as usize);
+        write_tramp(img, 0x3040, test_except_filter as *const () as usize);
+
+        // Inner UNWIND_INFO at RVA 0x4000:
+        // flags = EHANDLER | UHANDLER (3), prolog=8, count_of_codes=2:
+        //   code 0: off=8, UWOP_ALLOC_SMALL(info=3 => 32 bytes)
+        //   code 1: off=4, UWOP_PUSH_NONVOL(reg=3 => RBX)
+        // handler RVA = 0x3000 (__C_specific_handler)
+        // SCOPE_TABLE: 1 __finally scope (0x1000..0x1080, handler=0x3020, jump=0)
+        let inner_ui = 0x4000usize;
+        img[inner_ui] = 1 | ((UNW_FLAG_EHANDLER | UNW_FLAG_UHANDLER) << 3);
+        img[inner_ui + 1] = 8;
+        img[inner_ui + 2] = 2;
+        img[inner_ui + 3] = 0;
+        fn w16(buf: &mut [u8], off: usize, v: u16) { buf[off..off + 2].copy_from_slice(&v.to_le_bytes()); }
+        fn w32(buf: &mut [u8], off: usize, v: u32) { buf[off..off + 4].copy_from_slice(&v.to_le_bytes()); }
+        w16(img, inner_ui + 4, (3u16 << 12) | (2u16 << 8) | 8); // ALLOC_SMALL 32 bytes
+        w16(img, inner_ui + 6, (3u16 << 12) | (0u16 << 8) | 4); // PUSH_NONVOL RBX
+        w32(img, inner_ui + 8, 0x3000); // __C_specific_handler
+        w32(img, inner_ui + 12, 1);     // scope count
+        w32(img, inner_ui + 16, 0x1000);
+        w32(img, inner_ui + 20, 0x1080);
+        w32(img, inner_ui + 24, 0x3020); // __finally handler
+        w32(img, inner_ui + 28, 0);      // jump_target = 0 => __finally
+
+        // Outer UNWIND_INFO at RVA 0x4100:
+        // flags = EHANDLER | UHANDLER (3), prolog=4, count_of_codes=1:
+        //   code 0: off=4, UWOP_ALLOC_SMALL(info=1 => 16 bytes)
+        // SCOPE_TABLE: 1 __except scope (0x2000..0x2080, filter=0x3040, jump=0x2060)
+        let outer_ui = 0x4100usize;
+        img[outer_ui] = 1 | ((UNW_FLAG_EHANDLER | UNW_FLAG_UHANDLER) << 3);
+        img[outer_ui + 1] = 4;
+        img[outer_ui + 2] = 1;
+        img[outer_ui + 3] = 0;
+        w16(img, outer_ui + 4, (1u16 << 12) | (2u16 << 8) | 4); // ALLOC_SMALL 16 bytes
+        w16(img, outer_ui + 6, 0); // padding to even
+        w32(img, outer_ui + 8, 0x3000); // __C_specific_handler
+        w32(img, outer_ui + 12, 1);     // scope count
+        w32(img, outer_ui + 16, 0x2000);
+        w32(img, outer_ui + 20, 0x2080);
+        w32(img, outer_ui + 24, 0x3040); // __except filter
+        w32(img, outer_ui + 28, 0x2060); // __except landing pad RVA
+
+        // Flip synthetic image to strict W^X (PROT_READ | PROT_EXEC) before executing trampolines!
+        assert_eq!(unsafe { mprotect(img_ptr as *mut c_void, 0x8000, 5) }, 0);
+
+        register_pdata(
+            base,
+            0x8000,
+            vec![
+                RuntimeFunction { begin_address: 0x1000, end_address: 0x1080, unwind_info_rva: inner_ui as u32 },
+                RuntimeFunction { begin_address: 0x2000, end_address: 0x2080, unwind_info_rva: outer_ui as u32 },
+            ],
+        );
+
+        // Construct a synthetic 2-frame stack:
+        // stack[0..4]: 32-byte alloc of inner frame
+        // stack[4]: saved RBX = 0x1122334455667788
+        // stack[5]: return address into outer frame (base + 0x2020)
+        // stack[6..8]: 16-byte alloc of outer frame
+        // stack[8]: caller return address (0x9999)
+        let mut fake_stack = [0u64; 16];
+        fake_stack[4] = 0x1122_3344_5566_7788;
+        fake_stack[5] = base + 0x2020;
+        fake_stack[8] = 0x9999;
+
+        let mut ctx = Win64Context {
+            rip: base + 0x1040,
+            rsp: fake_stack.as_ptr() as u64,
+            rbx: 0xAAAA,
+            ..Default::default()
+        };
+        let mut rec = ExceptionRecord {
+            exception_code: 0xDEAD_BEEF,
+            exception_address: ctx.rip,
+            ..Default::default()
+        };
+
+        // 1. Verify single-step virtual_unwind restores RBX and caller RIP accurately
+        let mut probe_ctx = ctx;
+        let (_, inner_rf) = lookup_function_entry(probe_ctx.rip).unwrap();
+        let ures = virtual_unwind(UNW_FLAG_EHANDLER as u32, base, probe_ctx.rip, &inner_rf, &mut probe_ctx);
+        assert_eq!(probe_ctx.rbx, 0x1122_3344_5566_7788);
+        assert_eq!(probe_ctx.rip, base + 0x2020);
+        assert_eq!(ures.handler, (base + 0x3000) as usize);
+
+        // 2. Dispatch exception across both frames: outer __except filter accepts,
+        //    RtlUnwindEx unwinds inner frame (running __finally!) and redirects ctx.rip to outer __except pad!
+        FINALLY_CALLED.store(0, Ordering::SeqCst);
+        FILTER_CALLED.store(0, Ordering::SeqCst);
+        assert!(dispatch_exception(&mut rec, &mut ctx));
+        assert_eq!(FILTER_CALLED.load(Ordering::SeqCst), 1);
+        assert_eq!(FINALLY_CALLED.load(Ordering::SeqCst), 1);
+        assert_eq!(ctx.rip, base + 0x2060);
+        assert_eq!(ctx.rax, 0xDEAD_BEEF);
+        assert_eq!(ctx.rbx, 0x1122_3344_5566_7788);
+
+        // 3. Verify capture_context populates live RSP and RIP
+        let mut live = Win64Context::default();
+        capture_context(&mut live);
+        assert_ne!(live.rsp, 0);
+        assert_ne!(live.rip, 0);
+
+        unsafe { munmap(img_ptr as *mut c_void, 0x8000) };
     }
 }

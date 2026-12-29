@@ -81,7 +81,11 @@ pub enum NativeWindowEvent {
     Close,
     PointerMotion { x: i32, y: i32 },
     PointerButton { button: u32, pressed: bool },
+    /// `axis`: 0 = vertical scroll, 1 = horizontal scroll; `value_120`: Win32 wheel units (+120 up, -120 down).
+    PointerAxis { axis: u32, value_120: i32 },
     Key { keycode: u32, pressed: bool },
+    /// XKB modifier masks (`depressed`: bit 0 = Shift, bit 2 = Ctrl, bit 3 = Alt; `locked`: bit 1 = CapsLock).
+    KeyModifiers { depressed: u32, latched: u32, locked: u32 },
 }
 
 /// Wire protocol message encoder.
@@ -550,6 +554,12 @@ impl NativeWaylandWindow {
                     width: pending_w,
                     height: pending_h,
                 });
+            } else if obj == self.pointer_id && op == 0 && payload.len() >= 16 {
+                // wl_pointer::enter(serial, surface, sx, sy) (24.8 fixed)
+                let sx = i32::from_le_bytes(payload[8..12].try_into().unwrap()) >> 8;
+                let sy = i32::from_le_bytes(payload[12..16].try_into().unwrap()) >> 8;
+                self.events
+                    .push_back(NativeWindowEvent::PointerMotion { x: sx, y: sy });
             } else if obj == self.pointer_id && op == 2 && payload.len() >= 12 {
                 // wl_pointer::motion(time, sx, sy) (24.8 fixed)
                 let sx = i32::from_le_bytes(payload[4..8].try_into().unwrap()) >> 8;
@@ -563,12 +573,38 @@ impl NativeWaylandWindow {
                     button,
                     pressed: state != 0,
                 });
+            } else if obj == self.pointer_id && op == 4 && payload.len() >= 12 {
+                // wl_pointer::axis(time, axis, value_24_8): positive Wayland vertical = scroll down = negative Win32 delta
+                let axis = u32::from_le_bytes(payload[4..8].try_into().unwrap());
+                let val_fixed = i32::from_le_bytes(payload[8..12].try_into().unwrap());
+                let steps = (val_fixed / 256).clamp(-10, 10);
+                let delta = if steps == 0 {
+                    if val_fixed > 0 { -120 } else if val_fixed < 0 { 120 } else { 0 }
+                } else {
+                    -steps * 12
+                };
+                if delta != 0 {
+                    self.events.push_back(NativeWindowEvent::PointerAxis {
+                        axis,
+                        value_120: delta,
+                    });
+                }
             } else if obj == self.keyboard_id && op == 3 && payload.len() >= 16 {
                 let key = u32::from_le_bytes(payload[8..12].try_into().unwrap());
                 let state = u32::from_le_bytes(payload[12..16].try_into().unwrap());
                 self.events.push_back(NativeWindowEvent::Key {
                     keycode: key,
                     pressed: state != 0,
+                });
+            } else if obj == self.keyboard_id && op == 4 && payload.len() >= 16 {
+                // wl_keyboard::modifiers(serial, mods_depressed, mods_latched, mods_locked, group)
+                let depressed = u32::from_le_bytes(payload[4..8].try_into().unwrap());
+                let latched = u32::from_le_bytes(payload[8..12].try_into().unwrap());
+                let locked = u32::from_le_bytes(payload[12..16].try_into().unwrap());
+                self.events.push_back(NativeWindowEvent::KeyModifiers {
+                    depressed,
+                    latched,
+                    locked,
                 });
             }
         }

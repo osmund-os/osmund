@@ -378,16 +378,25 @@ pub extern "win64" fn RtlPcToFileHeader(pc: usize, base_out: *mut usize) -> usiz
 }
 
 pub extern "win64" fn RtlVirtualUnwind(
-    _htype: u32,
-    _base: usize,
-    _pc: usize,
-    _rf: *const c_void,
-    _ctx: *mut c_void,
-    _hdata: *mut *mut c_void,
-    _frame: *mut usize,
-    _ctx_ptrs: *mut c_void,
+    htype: u32,
+    base: usize,
+    pc: usize,
+    rf: *const c_void,
+    ctx: *mut c_void,
+    hdata: *mut *mut c_void,
+    frame: *mut usize,
+    ctx_ptrs: *mut c_void,
 ) -> usize {
-    0
+    obuntu_win_ntdll::RtlVirtualUnwind(
+        htype,
+        base as u64,
+        pc as u64,
+        rf as *const _,
+        ctx as *mut _,
+        hdata,
+        frame as *mut u64,
+        ctx_ptrs,
+    )
 }
 
 pub extern "win64" fn UnhandledExceptionFilter(_ep: *mut c_void) -> i32 { 1 }
