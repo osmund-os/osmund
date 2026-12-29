@@ -1801,8 +1801,11 @@ extern "C-unwind" fn k_note(this: Id, _: Sel, d: Id) {
         send(this, "noteNewRecentDocumentURL:", &[url as usize]);
     }
 }
+static RECENT_LOCK: Mutex<()> = Mutex::new(());
+
 extern "C-unwind" fn k_note_url(this: Id, _: Sel, url: Id) {
     let Some(u) = string(send(url, "absoluteString", &[])) else { return };
+    let _g = RECENT_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let mut all = recents();
     all.retain(|a| *a != u);
     all.insert(0, u);
@@ -1810,6 +1813,7 @@ extern "C-unwind" fn k_note_url(this: Id, _: Sel, url: Id) {
     set_recents(all);
 }
 extern "C-unwind" fn k_clear_recents(_: Id, _: Sel, _: Id) {
+    let _g = RECENT_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     set_recents(Vec::new());
 }
 extern "C-unwind" fn k_open_recent(_: Id, _: Sel, item: Id) {

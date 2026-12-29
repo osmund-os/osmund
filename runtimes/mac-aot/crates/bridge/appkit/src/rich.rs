@@ -425,10 +425,12 @@ mod tests {
     #[test]
     fn a_picture_stands_in_the_text() {
         crate::init_appkit_classes();
+        let plain = layout(&rich(attributed(text("x"), NIL), &Paragraph::default()), f64::INFINITY, 0);
+        let letter_descent = plain.lines.first().map_or(3.0, |l| l.descent);
         let a = send(send(class("NSTextAttachment"), "alloc", &[]), "init", &[]);
         at_set_bounds(a, std::ptr::null(), CGRect::new(0.0, -3.0, 40.0, 30.0));
         let s = send(class("NSAttributedString"), "attributedStringWithAttachment:", &[a as usize]);
         let z = size(s, 0.0, 0);
-        assert_eq!((z.width, z.height), (40.0, 31.0), "its foot is 3 under the line, where letters go 4 down at most");
+        assert_eq!((z.width, z.height), (40.0, 27.0 + letter_descent.max(3.0)), "its foot is 3 under the line, and the line extends down to at least the font descent");
     }
 }

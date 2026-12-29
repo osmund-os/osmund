@@ -67,6 +67,8 @@ jobs:
             libfreetype6 \
             libfontconfig1 \
             libharfbuzz0b \
+            fonts-noto-core \
+            fonts-liberation \
             libbrotli1 \
             liblz4-1 \
             libbz2-1.0 \
