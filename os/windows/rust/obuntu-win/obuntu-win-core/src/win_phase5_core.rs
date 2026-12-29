@@ -100,10 +100,8 @@ pub fn parse_pnputil_devices(stdout: &str) -> Vec<PnpDeviceInfo> {
             "class name" => cls = val.to_string(),
             "manufacturer name" => mfg = val.to_string(),
             "status" => status = val.to_string(),
-            "problem code" => {
-                if !val.is_empty() && !val.starts_with("0x00000000") && val != "0" {
-                    prob = Some(val.to_string());
-                }
+            "problem code" if !val.is_empty() && !val.starts_with("0x00000000") && val != "0" => {
+                prob = Some(val.to_string());
             }
             _ => {}
         }

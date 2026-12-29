@@ -575,7 +575,7 @@ pub fn match_running_processes_for_app(
     let mut pids = Vec::new();
     for (pid, exe) in running_procs {
         let exe_low = exe.to_ascii_lowercase();
-        if target_exes.iter().any(|t| *t == exe_low) {
+        if target_exes.contains(&exe_low) {
             pids.push(*pid);
         }
     }

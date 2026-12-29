@@ -73,6 +73,8 @@ Name: "launchsetup"; Description: "Open interactive {#MyShortName} Setup Wizard 
 [Files]
 ; Core OSmund for Windows native Rust binaries (built in os\windows\dist\windows\)
 Source: "..\..\dist\windows\osmund-win.exe"; DestDir: "{app}\bin"; Flags: ignoreversion
+; Native `osmund.exe` PE alias (invoked directly by `osmund-doctor-core` playbooks & CLI spec)
+Source: "..\..\dist\windows\osmund.exe"; DestDir: "{app}\bin"; Flags: ignoreversion
 ; Backward-compatible `obuntu-win.exe` alias binary for existing scripts/scheduled tasks/MCP configs
 Source: "..\..\dist\windows\obuntu-win.exe"; DestDir: "{app}\bin"; Flags: ignoreversion
 Source: "..\..\dist\windows\obuntu-win-shell.exe"; DestDir: "{app}\bin"; Flags: ignoreversion

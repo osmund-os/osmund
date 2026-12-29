@@ -56,6 +56,7 @@ if command -v xorriso >/dev/null 2>&1 && [[ -d "$DIST_WIN" ]]; then
   STAGE="$(mktemp -d)"
   trap 'rm -rf "$STAGE"' EXIT
   cp -a "$DIST_WIN/." "$STAGE/" 2>/dev/null || true
+  cp -a "$ROOT_DIR/scripts/osmund-windows.ps1" "$STAGE/" 2>/dev/null || true
   cp -a "$ROOT_DIR/scripts/obuntu-windows.ps1" "$STAGE/" 2>/dev/null || true
   xorriso -as mkisofs -R -J -V OBUNTU_WIN_TOOLS -o "$HELPER_ISO" "$STAGE" >/dev/null 2>&1 || true
 fi

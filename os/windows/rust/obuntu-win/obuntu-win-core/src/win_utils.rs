@@ -425,7 +425,7 @@ pub fn find_duplicate_files(root: &Path, min_bytes: u64, max_groups: usize) -> V
         }
     }
 
-    groups.sort_by(|a, b| b.wasted_bytes.cmp(&a.wasted_bytes));
+    groups.sort_by_key(|g| std::cmp::Reverse(g.wasted_bytes));
     groups.truncate(max_groups);
     groups
 }

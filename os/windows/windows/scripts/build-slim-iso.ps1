@@ -31,8 +31,8 @@ param(
     [string]$Profile = "workstation",
     [ValidateSet("overlay", "replace")]
     [string]$ShellMode = "overlay",
-    [string]$Theme = "obuntu-obsidian",
-    [string]$WorkDir = "$env:TEMP\obuntu-win-iso-work",
+    [string]$Theme = "osmund-admiralty",
+    [string]$WorkDir = "$env:TEMP\osmund-win-iso-work",
     [switch]$KeepXbox,
     [switch]$DryRun
 )
@@ -162,9 +162,10 @@ try {
     }
     Write-Host "  - stripped $removed provisioned consumer AppX packages from offline image" -ForegroundColor Yellow
 
-    # Stage Obuntu Windows scripts + manifests into C:\Obuntu inside the offline image
+    # Stage OSmund Windows scripts (primary + compat alias) + manifests into C:\Obuntu inside the offline image
     $stageObuntu = Join-Path $MountDir "Obuntu"
     New-Item -ItemType Directory -Force -Path (Join-Path $stageObuntu "scripts") | Out-Null
+    Copy-Item -Path (Join-Path $RepoRoot "scripts\osmund-windows.ps1") -Destination (Join-Path $stageObuntu "scripts\osmund-windows.ps1") -Force
     Copy-Item -Path (Join-Path $RepoRoot "scripts\obuntu-windows.ps1") -Destination (Join-Path $stageObuntu "scripts\obuntu-windows.ps1") -Force
     Copy-Item -Path $WindowsRoot -Destination (Join-Path $stageObuntu "windows") -Recurse -Force
 

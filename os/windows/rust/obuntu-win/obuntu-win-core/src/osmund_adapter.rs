@@ -1,20 +1,31 @@
 //! Zero-`dyn` adapters wiring OSmund for Windows into the shared monorepo traits
-//! (`osmund-core` & `osmund-mcp`) with zero dynamic dispatch overhead.
+//! (`osmund-core`, `osmund-mcp`, and `osmund-doctor-core`) with zero dynamic dispatch overhead.
 
 use crate::ai_control::{
-    detect_sensitive_action, mcp_tools_list, AiPolicy, DEFAULT_TAKEOVER_GRACE_MS,
+    apply_computer_stop, build_idle_computer_hud_json, detect_sensitive_action,
+    load_control_state, mcp_tools_list, now_unix, save_control_state,
+    write_file_atomic_windows_safe, AiPolicy, DEFAULT_TAKEOVER_GRACE_MS,
 };
 use crate::manifests::{CePlusManifest, PrivacyManifest, ServicesManifest};
 use crate::theme::{load_active_theme, Theme, ThemeCatalog};
 use osmund_core::{
     AuditFinding, AuditReport, CePlusControl, ControlStatus, HealthSnapshot, OsAdapter, OsKind,
-    SecurityAuditor, SystemSnapshot, ThemePalette, ThemeTarget,
+    SecurityAuditor, SystemSnapshot, ThemePalette, ThemeTarget, CE_PLUS_STANDARD,
+    OSMUND_ADMIRALTY,
+};
+use osmund_doctor_core::probes::WindowsEventLogProbe;
+use osmund_doctor_core::redact::Redactor;
+use osmund_doctor_core::{
+    sort_by_severity_desc, DoctorFinding, DoctorFixer, DoctorProbe, RedactedCrashReport,
+    RepairOutcome, Severity, StaticDoctorRunner,
 };
 use osmund_mcp::{
     CancelReason, ComputerDriver, McpToolProvider, Observation, TakeoverGate, UiElement,
+    OSMUND_COMPUTER_LEGACY_ALIAS, OSMUND_COMPUTER_SERVER, OSMUND_LOCAL_LEGACY_ALIAS,
+    OSMUND_LOCAL_SERVER,
 };
 use std::cell::RefCell;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// Static-dispatch OSmund Windows OS adapter implementing `osmund_core::{OsAdapter, ThemeTarget, SecurityAuditor}`.
 #[derive(Debug, Clone)]
@@ -64,12 +75,12 @@ impl OsAdapter for WindowsOsAdapter {
     fn health_snapshot(&self) -> Result<HealthSnapshot, String> {
         let active_theme_id = self
             .current_theme_id()
-            .unwrap_or_else(|_| osmund_core::OSMUND_ADMIRALTY.id.to_string());
+            .unwrap_or_else(|_| OSMUND_ADMIRALTY.id.to_string());
         Ok(HealthSnapshot {
             os: OsKind::Windows,
             hostname: self.hostname.clone(),
             idle_ram_mb: self.idle_ram_mb,
-            telemetry_disabled: PrivacyManifest::embedded().is_ok(),
+            telemetry_disabled: PrivacyManifest::shared().is_ok(),
             active_theme_id,
         })
     }
@@ -102,7 +113,7 @@ impl OsAdapter for WindowsOsAdapter {
     fn create_snapshot(&self, description: &str) -> Result<SystemSnapshot, String> {
         let snap_dir = self.state_dir.join("snapshots");
         std::fs::create_dir_all(&snap_dir).map_err(|e| format!("mkdir snapshots: {e}"))?;
-        let now = crate::ai_control::now_unix();
+        let now = now_unix();
         let id = format!("win-snap-{now}");
         let created_utc = format!("{now}");
         let payload = serde_json::json!({
@@ -113,7 +124,7 @@ impl OsAdapter for WindowsOsAdapter {
         });
         let dst = snap_dir.join(format!("{id}.json"));
         let bytes = serde_json::to_vec_pretty(&payload).map_err(|e| e.to_string())?;
-        crate::ai_control::write_file_atomic_windows_safe(&dst, &bytes)?;
+        write_file_atomic_windows_safe(&dst, &bytes)?;
         Ok(SystemSnapshot {
             id,
             created_utc,
@@ -124,9 +135,9 @@ impl OsAdapter for WindowsOsAdapter {
 
 impl SecurityAuditor for WindowsOsAdapter {
     fn audit_ce_plus(&self) -> Result<AuditReport, String> {
-        let ce = CePlusManifest::embedded()?;
-        let svcs = ServicesManifest::embedded()?;
-        let priv_m = PrivacyManifest::embedded()?;
+        let ce = CePlusManifest::shared()?;
+        let svcs = ServicesManifest::shared()?;
+        let priv_m = PrivacyManifest::shared()?;
 
         let firewall_ok = svcs.is_protected("mpssvc") && svcs.is_protected("BFE");
         let encryption_ok = svcs.is_protected("BDESVC");
@@ -140,7 +151,7 @@ impl SecurityAuditor for WindowsOsAdapter {
         let status = |ok: bool| if ok { ControlStatus::Pass } else { ControlStatus::Fail };
         Ok(AuditReport {
             os: OsKind::Windows,
-            standard: "Cyber Essentials Plus v3.3.1",
+            standard: CE_PLUS_STANDARD,
             findings: vec![
                 AuditFinding {
                     control: CePlusControl::Firewall,
@@ -175,6 +186,227 @@ impl SecurityAuditor for WindowsOsAdapter {
     }
 }
 
+/// Zero-`dyn` Windows state diagnostic probe implementing `osmund_doctor_core::DoctorProbe`.
+/// Inspects stale Computer Use HUD overlays, stale AI control locks, theme parity, and
+/// embedded CE+ service safety guards.
+#[derive(Debug, Clone)]
+pub struct WindowsDoctorProbe {
+    state_dir: PathBuf,
+    now: u64,
+}
+
+impl WindowsDoctorProbe {
+    pub fn new(state_dir: impl Into<PathBuf>, now: u64) -> Self {
+        Self {
+            state_dir: state_dir.into(),
+            now,
+        }
+    }
+
+    fn hud_path(&self) -> PathBuf {
+        self.state_dir
+            .join("run")
+            .join("obuntu")
+            .join("computer")
+            .join("hud.json")
+    }
+}
+
+impl DoctorProbe for WindowsDoctorProbe {
+    fn probe_name(&self) -> &'static str {
+        "windows-osmund-health"
+    }
+
+    fn run(&self) -> Vec<DoctorFinding> {
+        let mut findings = Vec::new();
+
+        // 1. Verify canonical osmund-core theme parity
+        if let Err(err) = verify_core_theme_parity() {
+            findings.push(DoctorFinding {
+                code: "theme-drifted".into(),
+                severity: Severity::Warn,
+                summary: format!("Windows theme catalog drifted from osmund-core: {err}"),
+                auto_fixable: true,
+            });
+        }
+
+        // 2. Detect stale active Computer Use HUD file (older than 5 minutes while still active)
+        let hud_path = self.hud_path();
+        if let Ok(raw) = std::fs::read_to_string(&hud_path) {
+            if let Ok(v) = serde_json::from_str::<serde_json::Value>(&raw) {
+                let active = v.get("active").and_then(serde_json::Value::as_bool).unwrap_or(false);
+                let ts = v.get("ts").and_then(serde_json::Value::as_f64).unwrap_or(0.0) as u64;
+                if active && self.now.saturating_sub(ts) > 300 {
+                    findings.push(DoctorFinding {
+                        code: "hud-stale".into(),
+                        severity: Severity::Warn,
+                        summary: "Stale active Computer Use HUD state detected (>5m old)".into(),
+                        auto_fixable: true,
+                    });
+                }
+            }
+        }
+
+        // 3. Detect stale AI control lock (owner still held after >5 minutes)
+        let ai_dir = self.state_dir.join("ai");
+        let ctrl = load_control_state(&ai_dir);
+        if ctrl.owner.is_some() && self.now.saturating_sub(ctrl.updated_unix) > 300 {
+            findings.push(DoctorFinding {
+                code: "ai-control-stale".into(),
+                severity: Severity::Warn,
+                summary: "Stale AI control lock detected; human handback recommended".into(),
+                auto_fixable: true,
+            });
+        }
+
+        // 4. Verify embedded CE+ safety guards remain intact
+        let adapter = WindowsOsAdapter::new("windows-host", &self.state_dir);
+        match adapter.audit_ce_plus() {
+            Ok(report) if !report.passed() => {
+                findings.push(DoctorFinding {
+                    code: "ce-plus-guard-regression".into(),
+                    severity: Severity::Critical,
+                    summary: "Cyber Essentials Plus protected service/policy guard failed".into(),
+                    auto_fixable: false,
+                });
+            }
+            Err(err) => {
+                findings.push(DoctorFinding {
+                    code: "ce-plus-manifest-error".into(),
+                    severity: Severity::Error,
+                    summary: format!("Failed to evaluate CE+ manifest: {err}"),
+                    auto_fixable: false,
+                });
+            }
+            Ok(_) => {}
+        }
+
+        findings
+    }
+}
+
+/// Zero-`dyn` Windows safe auto-repair handler implementing `osmund_doctor_core::DoctorFixer`.
+#[derive(Debug, Clone)]
+pub struct WindowsDoctorFixer {
+    state_dir: PathBuf,
+    now: u64,
+}
+
+impl WindowsDoctorFixer {
+    pub fn new(state_dir: impl Into<PathBuf>, now: u64) -> Self {
+        Self {
+            state_dir: state_dir.into(),
+            now,
+        }
+    }
+}
+
+impl DoctorFixer for WindowsDoctorFixer {
+    fn can_fix(&self, code: &str) -> bool {
+        matches!(code, "hud-stale" | "ai-control-stale" | "theme-drifted")
+    }
+
+    fn fix(&self, code: &str) -> RepairOutcome {
+        match code {
+            "hud-stale" => {
+                let dst = self
+                    .state_dir
+                    .join("run")
+                    .join("obuntu")
+                    .join("computer")
+                    .join("hud.json");
+                let payload = build_idle_computer_hud_json(self.now);
+                let res = serde_json::to_vec(&payload)
+                    .map_err(|e| e.to_string())
+                    .and_then(|bytes| write_file_atomic_windows_safe(&dst, &bytes));
+                match res {
+                    Ok(()) => RepairOutcome {
+                        code: code.into(),
+                        fixed: true,
+                        detail: "Reset stale hud.json atomically to idle".into(),
+                    },
+                    Err(err) => RepairOutcome {
+                        code: code.into(),
+                        fixed: false,
+                        detail: format!("Failed to reset hud.json: {err}"),
+                    },
+                }
+            }
+            "ai-control-stale" => {
+                let ai_dir = self.state_dir.join("ai");
+                let mut st = load_control_state(&ai_dir);
+                apply_computer_stop(&mut st, false, self.now);
+                match save_control_state(&ai_dir, &st) {
+                    Ok(()) => RepairOutcome {
+                        code: code.into(),
+                        fixed: true,
+                        detail: "Cleared stale AI control lock and rearmed grace gate".into(),
+                    },
+                    Err(err) => RepairOutcome {
+                        code: code.into(),
+                        fixed: false,
+                        detail: format!("Failed to clear AI control lock: {err}"),
+                    },
+                }
+            }
+            "theme-drifted" => {
+                let adapter = WindowsOsAdapter::new("windows-host", &self.state_dir);
+                match adapter.apply_theme(&OSMUND_ADMIRALTY) {
+                    Ok(()) => RepairOutcome {
+                        code: code.into(),
+                        fixed: true,
+                        detail: "Restored canonical osmund-admiralty theme state".into(),
+                    },
+                    Err(err) => RepairOutcome {
+                        code: code.into(),
+                        fixed: false,
+                        detail: format!("Failed to restore theme state: {err}"),
+                    },
+                }
+            }
+            _ => RepairOutcome {
+                code: code.into(),
+                fixed: false,
+                detail: "no safe Windows auto-repair rule for this finding".into(),
+            },
+        }
+    }
+}
+
+/// Runs the zero-`dyn` `osmund-doctor-core` static diagnostic + Event Log pipeline for Windows.
+pub fn diagnose_windows_static(
+    state_dir: &Path,
+    event_log_json: Option<&str>,
+    apply_fixes: bool,
+    now: u64,
+) -> Result<(Vec<DoctorFinding>, Vec<RepairOutcome>), String> {
+    let state_probe = WindowsDoctorProbe::new(state_dir, now);
+    let event_probe = match event_log_json {
+        Some(raw) if !raw.trim().is_empty() => {
+            WindowsEventLogProbe::from_powershell_json(raw, Redactor::default())?
+        }
+        _ => WindowsEventLogProbe::default(),
+    };
+    let fixer = WindowsDoctorFixer::new(state_dir, now);
+    let runner = StaticDoctorRunner::new((state_probe, event_probe), fixer);
+    let (mut findings, outcomes) = if apply_fixes {
+        runner.diagnose_and_repair()
+    } else {
+        (runner.diagnose(), Vec::new())
+    };
+    sort_by_severity_desc(&mut findings);
+    Ok((findings, outcomes))
+}
+
+/// Produces a PII-redacted, UTF-8-bounded Windows crash report via `osmund-doctor-core`.
+pub fn build_windows_crash_report(
+    component: &str,
+    raw_log: &str,
+    max_excerpt_bytes: usize,
+) -> RedactedCrashReport {
+    RedactedCrashReport::from_raw_bounded(OsKind::Windows, component, raw_log, max_excerpt_bytes)
+}
+
 /// Canonical `osmund-mcp` tool provider for Windows (`osmund-local` / `obuntu-local` 9 tools,
 /// `osmund-computer` / `obuntu-computer` 23 tools). Zero `dyn` overhead.
 #[derive(Debug, Clone, Copy)]
@@ -197,9 +429,9 @@ impl WindowsMcpProvider {
 
     pub const fn legacy_server_name(&self) -> &'static str {
         if self.include_computer {
-            "obuntu-computer"
+            OSMUND_COMPUTER_LEGACY_ALIAS
         } else {
-            "obuntu-local"
+            OSMUND_LOCAL_LEGACY_ALIAS
         }
     }
 }
@@ -207,9 +439,9 @@ impl WindowsMcpProvider {
 impl McpToolProvider for WindowsMcpProvider {
     fn server_name(&self) -> &'static str {
         if self.include_computer {
-            "osmund-computer"
+            OSMUND_COMPUTER_SERVER
         } else {
-            "osmund-local"
+            OSMUND_LOCAL_SERVER
         }
     }
 
@@ -268,7 +500,8 @@ impl McpToolProvider for WindowsMcpProvider {
 }
 
 /// Pure-Rust `osmund_mcp::ComputerDriver` enforcing `TakeoverGate` (`takeover_grace_ms = 2500`,
-/// mouse-yank override, lock-screen guard, and sensitive-action gate) with zero `dyn`.
+/// mouse-yank override, lock-screen guard, clock-rollback safety, and sensitive-action gate)
+/// with zero `dyn`.
 #[derive(Debug)]
 pub struct WindowsComputerDriver {
     gate: RefCell<TakeoverGate>,
@@ -290,7 +523,7 @@ impl WindowsComputerDriver {
     pub fn set_screen_locked(&mut self, locked: bool) {
         self.screen_locked = locked;
         if locked {
-            self.gate.borrow_mut().cancel(CancelReason::ScreenLocked);
+            let _ = self.gate.borrow_mut().on_lock_screen();
         }
     }
 
@@ -304,8 +537,20 @@ impl WindowsComputerDriver {
         self.gate.borrow().requires_grace_countdown(now_unix)
     }
 
+    pub fn is_armed(&self, now_unix: u64) -> bool {
+        self.gate.borrow().is_armed(now_unix)
+    }
+
     pub fn arm_session(&self, now_unix: u64) {
         self.gate.borrow_mut().mark_armed(now_unix);
+    }
+
+    pub fn touch_activity(&self, now_unix: u64) -> bool {
+        self.gate.borrow_mut().touch_activity(now_unix)
+    }
+
+    pub fn on_mouse_yank(&self) -> bool {
+        self.gate.borrow_mut().on_mouse_yank()
     }
 
     pub fn cancel_takeover(&self, reason: CancelReason) {
@@ -375,7 +620,7 @@ impl ComputerDriver for WindowsComputerDriver {
 
 /// Validates that the embedded Windows theme catalog and `osmund-core` canonical themes match 1:1.
 pub fn verify_core_theme_parity() -> Result<usize, String> {
-    let cat = ThemeCatalog::embedded()?;
+    let cat = ThemeCatalog::shared()?;
     cat.verify_osmund_core_parity()?;
     Ok(cat.themes.len())
 }
@@ -383,7 +628,8 @@ pub fn verify_core_theme_parity() -> Result<usize, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ai_control::default_installed_ai_policy;
+    use crate::ai_control::{default_installed_ai_policy, AiControlState};
+    use osmund_core::{apply_builtin_theme, health_snapshot_redacted};
 
     #[test]
     fn windows_adapter_implements_osmund_core_traits_and_theme_parity() {
@@ -391,17 +637,22 @@ mod tests {
 
         let tmp = std::env::temp_dir().join(format!("osmund-win-adapter-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&tmp);
-        let adapter = WindowsOsAdapter::new("osmund-win-test", &tmp).with_idle_ram_mb(1800);
+        let adapter =
+            WindowsOsAdapter::new("workstation-alice@osmund.uk", &tmp).with_idle_ram_mb(1800);
 
         assert_eq!(adapter.os_kind(), OsKind::Windows);
-        adapter
-            .apply_theme(&osmund_core::OSMUND_ADMIRALTY)
-            .expect("apply admiralty");
+        let applied = apply_builtin_theme(&adapter, "dark").expect("apply dark");
+        assert_eq!(applied.id, "osmund-admiralty");
         assert_eq!(adapter.current_theme_id().unwrap(), "osmund-admiralty");
 
-        let health = adapter.health_snapshot().expect("health");
+        let light = apply_builtin_theme(&adapter, "light").expect("apply light");
+        assert_eq!(light.id, "osmund-dover-chalk");
+        assert_eq!(adapter.current_theme_id().unwrap(), "osmund-dover-chalk");
+
+        let health = health_snapshot_redacted(&adapter).expect("redacted health");
         assert_eq!(health.os, OsKind::Windows);
-        assert_eq!(health.active_theme_id, "osmund-admiralty");
+        assert!(!health.hostname.contains("alice@osmund.uk"));
+        assert_eq!(health.active_theme_id, "osmund-dover-chalk");
         assert!(health.telemetry_disabled);
 
         let snap = adapter.create_snapshot("pre-apply").expect("snapshot");
@@ -410,6 +661,62 @@ mod tests {
 
         let audit = adapter.audit_ce_plus().expect("ce+ audit");
         assert!(audit.passed());
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn windows_doctor_static_runner_detects_event_logs_and_repairs_stale_state() {
+        let tmp = std::env::temp_dir().join(format!("osmund-win-doc-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+
+        // Seed stale HUD + stale AI lock (>5m old)
+        let hud_path = tmp.join("run/obuntu/computer/hud.json");
+        let stale_hud = serde_json::json!({
+            "active": true,
+            "status": "active",
+            "ts": 100.0
+        });
+        write_file_atomic_windows_safe(&hud_path, stale_hud.to_string().as_bytes()).unwrap();
+        let stale_ctrl = AiControlState {
+            owner: Some("obuntu-pilot".into()),
+            updated_unix: 100,
+            ..AiControlState::default()
+        };
+        save_control_state(&tmp.join("ai"), &stale_ctrl).unwrap();
+
+        let sample_win_event = r#"[{
+            "LogName": "Application",
+            "ProviderName": "Application Error",
+            "Id": 1000,
+            "LevelDisplayName": "Error",
+            "TimeCreated": "2026-12-29T16:00:00Z",
+            "Message": "Faulting application name: osmund-win.exe, version: 0.2.0\nFaulting application path: C:\\Program Files\\OSmund\\bin\\osmund-win.exe\nException code: 0xc0000005"
+        }]"#;
+
+        let (findings, outcomes) =
+            diagnose_windows_static(&tmp, Some(sample_win_event), true, 1000).expect("diagnose");
+        assert!(findings.iter().any(|f| f.code == "hud-stale"));
+        assert!(findings.iter().any(|f| f.code == "ai-control-stale"));
+        assert!(findings
+            .iter()
+            .any(|f| f.code == "win-app-crash:osmund-win.exe"));
+        assert!(outcomes.iter().any(|o| o.code == "hud-stale" && o.fixed));
+        assert!(outcomes
+            .iter()
+            .any(|o| o.code == "ai-control-stale" && o.fixed));
+
+        // Re-running without events must report zero stale state findings
+        let (after, _) = diagnose_windows_static(&tmp, None, false, 1001).expect("re-diagnose");
+        assert!(after.is_empty(), "expected clean state after auto-repair: {after:?}");
+
+        let crash = build_windows_crash_report(
+            "osmund-win.exe",
+            "panic for alice@osmund.uk token ghp_secret1234567890",
+            256,
+        );
+        assert_eq!(crash.os, OsKind::Windows);
+        assert!(!crash.sanitized_excerpt.contains("alice@osmund.uk"));
+        assert!(!crash.sanitized_excerpt.contains("ghp_secret1234567890"));
         let _ = std::fs::remove_dir_all(&tmp);
     }
 
@@ -451,21 +758,71 @@ mod tests {
             }],
         );
         assert!(driver.requires_grace_countdown(1000));
+        assert!(!driver.is_armed(1000));
+
         driver.arm_session(1000);
+        assert!(driver.is_armed(1010));
         assert!(!driver.requires_grace_countdown(1010));
-        assert!(driver.requires_grace_countdown(1031));
+        assert!(driver.touch_activity(1020));
+        assert!(!driver.requires_grace_countdown(1045));
+        assert!(driver.requires_grace_countdown(1055));
+        // Clock rollback must fail safe and require grace countdown
+        assert!(driver.requires_grace_countdown(999));
 
         let obs = driver.observe(false).unwrap();
         assert!(obs.active_window.contains("<REDACTED_EMAIL>"));
         assert!(driver.click("e1", false).is_ok());
         assert!(driver.type_text(Some("e1"), "format c:", true).is_err());
 
-        driver.cancel_takeover(CancelReason::MouseMoved);
+        assert!(driver.on_mouse_yank());
         assert!(driver.click("e1", false).is_err());
         driver.stop().unwrap();
         assert!(driver.requires_grace_countdown(1011));
 
         driver.set_screen_locked(true);
         assert!(driver.press_key("Ctrl+S").is_err());
+    }
+
+    #[test]
+    fn optimized_simd_path_search_and_bigram_redactor_preserve_exact_semantics() {
+        use crate::ntfs_index::FlatFileIndex;
+        use crate::redact::redact_secrets;
+        use crate::simd_ops::find_path_subslice_ci_simd;
+
+        // Mixed-case & mixed-slash AVX2 path search across >64-byte arena
+        let hay = br"C:\Users\Dev\Projects\OSmund\Core\Repo_42\Src\OSmund_Config_42.TOML";
+        assert_eq!(find_path_subslice_ci_simd(hay, br"repo_42\src\osmund"), Some(34));
+        assert_eq!(find_path_subslice_ci_simd(hay, br"missing\path"), None);
+
+        let mut idx = FlatFileIndex::with_capacity("C", 16);
+        idx.add_entry(r"C:\Users\Dev\Repo_1\alpha.rs", "alpha.rs", 10, false);
+        idx.add_entry(r"C:\Users\Dev\Repo_42\Src\OSmund_Config.toml", "OSmund_Config.toml", 42, false);
+        idx.add_entry(r"C:\Users\Dev\Repo_43\beta.rs", "beta.rs", 20, false);
+        let hits = idx.search("repo_42/src/osmund", 5);
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].name, "OSmund_Config.toml");
+
+        // All secret families must still redact accurately via bigram pre-filter
+        let cases = [
+            "sk-ant-api03-1234567890abcdef",
+            "ghp_1234567890abcdef",
+            "github_pat_1234567890abcdef",
+            "AIzaSyD1234567890abcdef",
+            "AKIAIOSFODNN7EXAMPLE1",
+            "xoxb-1234567890-abcdef",
+            "glpat-1234567890abcdef",
+            "rk_live_1234567890abcdef",
+            "sk_live_1234567890abcdef",
+            "Bearer eyJhbGciOiJIUzI1NiJ9.payload",
+            "PASSWORD=supersecret",
+            "contact alice@osmund.uk today",
+        ];
+        for sample in cases {
+            let (out, n) = redact_secrets(sample);
+            assert!(n >= 1, "expected redaction for '{sample}', got '{out}'");
+            assert_ne!(out, sample);
+        }
+        let clean = r#"{"window":"Visual Studio Code","status":"active"}"#;
+        assert_eq!(redact_secrets(clean), (clean.to_string(), 0));
     }
 }

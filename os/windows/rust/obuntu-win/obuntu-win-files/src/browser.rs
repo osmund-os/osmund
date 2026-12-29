@@ -247,7 +247,7 @@ pub fn list_directory(dir: &Path, show_hidden: bool) -> Vec<FileEntry> {
             continue;
         }
         let meta = item.metadata().ok();
-        let is_dir = meta.as_ref().map_or(false, |m| m.is_dir());
+        let is_dir = meta.as_ref().is_some_and(|m| m.is_dir());
         let size_bytes = if is_dir {
             0
         } else {

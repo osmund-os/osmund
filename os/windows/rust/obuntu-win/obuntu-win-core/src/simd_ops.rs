@@ -13,13 +13,13 @@ pub fn active_simd_tier() -> &'static str {
         let avx2 = std::arch::is_x86_feature_detected!("avx2");
         let sse42 = std::arch::is_x86_feature_detected!("sse4.2");
         let sse2 = std::arch::is_x86_feature_detected!("sse2");
-        return match (avx2, sse42, sse2) {
+        match (avx2, sse42, sse2) {
             (true, true, _) => "avx2+sse4.2",
             (true, false, _) => "avx2",
             (false, true, _) => "sse4.2+sse2",
             (false, false, true) => "sse2",
             _ => "scalar",
-        };
+        }
     }
     #[cfg(not(any(target_arch = "x86", target_arch = "x86_64")))]
     {
@@ -268,15 +268,32 @@ pub fn utf16le_ascii_to_lower_bytes(src: &[u16], dst: &mut Vec<u8>) -> bool {
 // 4. Vectorized Dual-Anchor Subslice Search (AVX2 / SSE2)
 // ============================================================================
 
-/// Scalar reference subslice finder.
+/// Fast dual-anchor scalar subslice finder.
+#[inline]
 pub fn find_subslice_scalar(haystack: &[u8], needle: &[u8]) -> Option<usize> {
-    if needle.is_empty() {
+    let nlen = needle.len();
+    if nlen == 0 {
         return Some(0);
     }
-    if needle.len() > haystack.len() {
+    if nlen > haystack.len() {
         return None;
     }
-    haystack.windows(needle.len()).position(|w| w == needle)
+    let first = needle[0];
+    if nlen == 1 {
+        return haystack.iter().position(|&b| b == first);
+    }
+    let last_idx = nlen - 1;
+    let last = needle[last_idx];
+    let limit = haystack.len() - nlen;
+    let mid = &needle[1..last_idx];
+    let mut i = 0usize;
+    while i <= limit {
+        if haystack[i] == first && haystack[i + last_idx] == last && haystack[i + 1..i + last_idx] == *mid {
+            return Some(i);
+        }
+        i += 1;
+    }
+    None
 }
 
 #[cfg(target_arch = "x86_64")]
@@ -301,7 +318,7 @@ unsafe fn find_subslice_avx2(haystack: &[u8], needle: &[u8]) -> Option<usize> {
         while mask != 0 {
             let bit = mask.trailing_zeros() as usize;
             let pos = i + bit;
-            if nlen <= 2 || &haystack[pos + 1..pos + nlen - 1] == &needle[1..nlen - 1] {
+            if nlen <= 2 || haystack[pos + 1..pos + nlen - 1] == needle[1..nlen - 1] {
                 return Some(pos);
             }
             mask &= mask - 1;
@@ -333,7 +350,7 @@ unsafe fn find_subslice_sse2(haystack: &[u8], needle: &[u8]) -> Option<usize> {
         while mask != 0 {
             let bit = mask.trailing_zeros() as usize;
             let pos = i + bit;
-            if nlen <= 2 || &haystack[pos + 1..pos + nlen - 1] == &needle[1..nlen - 1] {
+            if nlen <= 2 || haystack[pos + 1..pos + nlen - 1] == needle[1..nlen - 1] {
                 return Some(pos);
             }
             mask &= mask - 1;
@@ -364,6 +381,134 @@ pub fn find_subslice_simd(haystack: &[u8], needle: &[u8]) -> Option<usize> {
     find_subslice_scalar(haystack, needle)
 }
 
+/// Case-insensitive + slash-normalized (`/` == `\`) subslice search where `needle_lower`
+/// is already lowercased ASCII with `/` normalized to `\`.
+/// Uses AVX2 32-byte dual-anchor filtering across contiguous path arenas (>10 GB/s).
+#[inline]
+fn path_byte_eq_lower(raw: u8, needle_lower: u8) -> bool {
+    let norm = if raw == b'/' { b'\\' } else { raw.to_ascii_lowercase() };
+    norm == needle_lower
+}
+
+#[inline]
+fn find_path_subslice_ci_scalar(haystack: &[u8], needle_lower: &[u8]) -> Option<usize> {
+    let nlen = needle_lower.len();
+    if nlen == 0 {
+        return Some(0);
+    }
+    if nlen > haystack.len() {
+        return None;
+    }
+    let first = needle_lower[0];
+    let last_idx = nlen - 1;
+    let last = needle_lower[last_idx];
+    let limit = haystack.len() - nlen;
+    let mut i = 0usize;
+    while i <= limit {
+        if path_byte_eq_lower(haystack[i], first)
+            && path_byte_eq_lower(haystack[i + last_idx], last)
+        {
+            let mut ok = true;
+            let mut j = 1;
+            while j < last_idx {
+                if !path_byte_eq_lower(haystack[i + j], needle_lower[j]) {
+                    ok = false;
+                    break;
+                }
+                j += 1;
+            }
+            if ok {
+                return Some(i);
+            }
+        }
+        i += 1;
+    }
+    None
+}
+
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+unsafe fn find_path_subslice_ci_avx2(haystack: &[u8], needle_lower: &[u8]) -> Option<usize> {
+    use core::arch::x86_64::*;
+    let nlen = needle_lower.len();
+    let hlen = haystack.len();
+    let limit = hlen - nlen;
+    // Choose a non-slash anchor byte inside needle_lower when possible so AVX2 checks
+    // exact (b | 0x20) folding without needing separate `/` vs `\` masks.
+    let anchor_off = needle_lower
+        .iter()
+        .position(|&b| b != b'\\' && b != b'/')
+        .unwrap_or(0);
+    let anchor_byte = needle_lower[anchor_off];
+    let last_off = needle_lower
+        .iter()
+        .rposition(|&b| b != b'\\' && b != b'/')
+        .unwrap_or(nlen - 1);
+    let last_byte = needle_lower[last_off];
+
+    let bit20 = _mm256_set1_epi8(0x20);
+    let v_first = _mm256_set1_epi8((anchor_byte | 0x20) as i8);
+    let v_last = _mm256_set1_epi8((last_byte | 0x20) as i8);
+    let mut i = 0usize;
+
+    while i + 32 <= limit + 1 {
+        let blk_a = _mm256_or_si256(
+            _mm256_loadu_si256(haystack.as_ptr().add(i + anchor_off) as *const __m256i),
+            bit20,
+        );
+        let blk_b = _mm256_or_si256(
+            _mm256_loadu_si256(haystack.as_ptr().add(i + last_off) as *const __m256i),
+            bit20,
+        );
+        let eq = _mm256_and_si256(
+            _mm256_cmpeq_epi8(blk_a, v_first),
+            _mm256_cmpeq_epi8(blk_b, v_last),
+        );
+        let mut mask = _mm256_movemask_epi8(eq) as u32;
+        while mask != 0 {
+            let bit = mask.trailing_zeros() as usize;
+            let pos = i + bit;
+            let mut ok = true;
+            let mut j = 0usize;
+            while j < nlen {
+                if !path_byte_eq_lower(haystack[pos + j], needle_lower[j]) {
+                    ok = false;
+                    break;
+                }
+                j += 1;
+            }
+            if ok {
+                return Some(pos);
+            }
+            mask &= mask - 1;
+        }
+        i += 32;
+    }
+    find_path_subslice_ci_scalar(&haystack[i..], needle_lower).map(|off| i + off)
+}
+
+/// Finds `needle_lower` (lowercased ASCII, `/` normalized to `\`) inside a raw Windows/POSIX
+/// path slice using AVX2 case-folding dual-anchor SIMD.
+pub fn find_path_subslice_ci_simd(haystack: &[u8], needle_lower: &[u8]) -> Option<usize> {
+    if needle_lower.is_empty() {
+        return Some(0);
+    }
+    if needle_lower.len() > haystack.len() {
+        return None;
+    }
+    #[cfg(target_arch = "x86_64")]
+    {
+        let span = haystack.len() - needle_lower.len() + 1;
+        if span >= 32
+            && needle_lower.iter().any(|&b| b != b'\\' && b != b'/')
+            && std::arch::is_x86_feature_detected!("avx2")
+        {
+            return unsafe { find_path_subslice_ci_avx2(haystack, needle_lower) };
+        }
+    }
+    find_path_subslice_ci_scalar(haystack, needle_lower)
+}
+
 // ============================================================================
 // 5. Vectorized BGRA32 Framebuffer Dimming (4K Snip Overlay Hot Path)
 // ============================================================================
@@ -371,7 +516,8 @@ pub fn find_subslice_simd(haystack: &[u8], needle: &[u8]) -> Option<usize> {
 /// Portable scalar reference: scales B, G, R by `(ch * scale_256) >> 8`, keeping alpha unchanged.
 pub fn darken_bgra32_scale_scalar(buf: &mut [u8], scale_256: u8) {
     let s = scale_256 as u16;
-    for px in buf.chunks_exact_mut(4) {
+    let (chunks, _) = buf.as_chunks_mut::<4>();
+    for px in chunks {
         px[0] = ((px[0] as u16 * s) >> 8) as u8;
         px[1] = ((px[1] as u16 * s) >> 8) as u8;
         px[2] = ((px[2] as u16 * s) >> 8) as u8;

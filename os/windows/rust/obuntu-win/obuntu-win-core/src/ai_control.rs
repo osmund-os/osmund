@@ -439,6 +439,7 @@ impl GraceCountdownOutcome {
 /// Polls cancel signals every `step_ms` (e.g. 100ms), invokes `on_tick(remaining_ms)` when the
 /// displayed countdown changes or every ~250ms, and aborts IMMEDIATELY before any input if the
 /// human moves the mouse, presses `Esc×2`, clicks `[Stop]`, or locks the screen.
+#[allow(clippy::too_many_arguments)]
 pub fn run_takeover_countdown_loop<FLock, FStop, FMouse, FEsc, FTick, FSleep>(
     grace_ms: u64,
     step_ms: u64,

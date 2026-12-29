@@ -6,6 +6,7 @@
 //!   - `~/.config/hypr/bindings.conf`
 //!   - `~/.config/obuntu/window-layout.conf`
 //!   - `~/.config/hypr/user.conf` (user overrides always win)
+//!
 //! Falls back to legacy `%LOCALAPPDATA%\Obuntu\current\wm.json` if present.
 //! Reloaded live via `Alt+Shift+R`.
 
@@ -347,24 +348,22 @@ pub fn parse_hyprland_conf_str(cfg: &mut WmUserConfig, raw: &str, visited: &mut 
                 if sec == "windowrule" {
                     let rule = std::mem::take(&mut pending_rule);
                     if rule.match_class.is_some() || rule.match_title.is_some() {
-                        for pat_opt in [&rule.match_class, &rule.match_title] {
-                            if let Some(pat) = pat_opt {
-                                for part in pat.split('|') {
-                                    let cleaned = clean_regex_pattern(part);
-                                    if cleaned.is_empty() || cleaned == "." {
-                                        continue;
-                                    }
-                                    if rule.float
-                                        && !cfg
-                                            .floating_rules
-                                            .iter()
-                                            .any(|r| r.eq_ignore_ascii_case(&cleaned))
-                                    {
-                                        cfg.floating_rules.push(cleaned.clone());
-                                    }
-                                    if let Some(ws) = rule.workspace {
-                                        cfg.workspace_rules.insert(cleaned, ws);
-                                    }
+                        for pat in [&rule.match_class, &rule.match_title].into_iter().flatten() {
+                            for part in pat.split('|') {
+                                let cleaned = clean_regex_pattern(part);
+                                if cleaned.is_empty() || cleaned == "." {
+                                    continue;
+                                }
+                                if rule.float
+                                    && !cfg
+                                        .floating_rules
+                                        .iter()
+                                        .any(|r| r.eq_ignore_ascii_case(&cleaned))
+                                {
+                                    cfg.floating_rules.push(cleaned.clone());
+                                }
+                                if let Some(ws) = rule.workspace {
+                                    cfg.workspace_rules.insert(cleaned, ws);
                                 }
                             }
                         }

@@ -28,10 +28,13 @@ function Set-ObuntuWindowsTheme {
     [CmdletBinding()]
     param(
         [Parameter(Mandatory = $true)][string]$WindowsRoot,
-        [string]$ThemeId = "obuntu-obsidian",
+        [string]$ThemeId = "osmund-admiralty",
         [switch]$IncludeVsCode,
         [switch]$DryRun
     )
+
+    if ($ThemeId -ieq "dark") { $ThemeId = "osmund-admiralty" }
+    elseif ($ThemeId -ieq "light") { $ThemeId = "osmund-dover-chalk" }
 
     $catalog = Get-ObuntuWindowsThemes -WindowsRoot $WindowsRoot
     $theme = $catalog.themes.PSObject.Properties[$ThemeId].Value
