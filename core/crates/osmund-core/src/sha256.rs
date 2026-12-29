@@ -21,14 +21,11 @@ const INITIAL_H: [u32; 8] = [
 pub fn sha256(data: &[u8]) -> [u8; 32] {
     let mut state = INITIAL_H;
 
-    let mut chunks = data.chunks_exact(64);
-    for block in &mut chunks {
-        if let Ok(arr) = <&[u8; 64]>::try_from(block) {
-            compress(&mut state, arr);
-        }
+    let (blocks, rem) = data.as_chunks::<64>();
+    for block in blocks {
+        compress(&mut state, block);
     }
 
-    let rem = chunks.remainder();
     let bit_len = (data.len() as u64).wrapping_mul(8);
     let mut tail = [0u8; 128];
     tail[..rem.len()].copy_from_slice(rem);
@@ -37,11 +34,9 @@ pub fn sha256(data: &[u8]) -> [u8; 32] {
     let padded_len = if rem.len() < 56 { 64 } else { 128 };
     tail[padded_len - 8..padded_len].copy_from_slice(&bit_len.to_be_bytes());
 
-    let first: &[u8; 64] = (&tail[..64]).try_into().unwrap();
-    compress(&mut state, first);
-    if padded_len == 128 {
-        let second: &[u8; 64] = (&tail[64..128]).try_into().unwrap();
-        compress(&mut state, second);
+    let (tail_blocks, _) = tail[..padded_len].as_chunks::<64>();
+    for block in tail_blocks {
+        compress(&mut state, block);
     }
 
     let mut out = [0u8; 32];
@@ -66,8 +61,9 @@ pub fn sha256_hex(data: &[u8]) -> String {
 #[inline]
 fn compress(state: &mut [u32; 8], block: &[u8; 64]) {
     let mut w = [0u32; 64];
-    for (dst, chunk) in w[..16].iter_mut().zip(block.chunks_exact(4)) {
-        *dst = u32::from_be_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]);
+    let (words, _) = block.as_chunks::<4>();
+    for (dst, &chunk) in w[..16].iter_mut().zip(words.iter()) {
+        *dst = u32::from_be_bytes(chunk);
     }
     for i in 16..64 {
         let w15 = w[i - 15];
