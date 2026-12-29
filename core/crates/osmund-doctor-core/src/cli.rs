@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 
 use osmund_core::OsKind;
 
+use crate::ai_fix::{compile_ai_fix_step, execute_ai_fix_with_rollback, AiFixStep, AppDataKind};
 use crate::context::{
     ai_explain, ai_preview, build_context, parse_os_kind, AiAdvisor, CommandRunner,
     ContextBuildOptions, APT_HISTORY_PATH, OSMUND_RELEASE_PATH,
@@ -23,7 +24,8 @@ use crate::playbooks::{
     PlaybookContext, RepairPlan, UndoAction,
 };
 use crate::probes::{
-    detect_host_os, HeadlessDaemonProbe, LinuxSystemdProbe, ProblemEvent, WindowsEventLogProbe,
+    detect_host_os, HeadlessDaemonProbe, LinuxBootHealthProbe, LinuxSleepLidProbe,
+    LinuxSystemdProbe, ProblemEvent, WindowsEventLogProbe,
 };
 use crate::redact::{redact_text, Redactor};
 use crate::report::{
@@ -34,7 +36,6 @@ use crate::webhook::{
     dispatch_hooks, format_diagnostics_json, test_hooks, HookTransport, HooksConfig,
     WebhookEndpoint, DEFAULT_MIN_REPEAT_DELTA, DEFAULT_MIN_REPEAT_SECONDS,
 };
-use crate::DoctorProbe;
 
 pub const CLI_USAGE: &str = "\
 osmund-doctor — cross-OS diagnostics, PII redaction, playbooks, webhooks, and obuntu-doctor migration
@@ -46,6 +47,7 @@ Usage:
   osmund-doctor show ID [--json|--markdown]
   osmund-doctor diagnose ID [--preview] [--ai] [--allow-cloud] [--json]
   osmund-doctor fix ID [FIXID] [--yes] [--dry-run] [--json]
+  osmund-doctor ai-fix ACTION TARGET [--scope user|system] [--kind cache|settings] [--attempt N] [--yes] [--dry-run] [--json]
   osmund-doctor undo ID FIXID [--yes] [--dry-run] [--json]
   osmund-doctor report ID [--upstream|--bundle [--out FILE]] [--json]
   osmund-doctor forget ID | --all
@@ -126,6 +128,7 @@ pub fn run_cli(args: &[String], ctx: &mut CliContext<'_>) -> i32 {
         "show" => cmd_show(&args[1..], ctx),
         "diagnose" => cmd_diagnose(&args[1..], ctx),
         "fix" => cmd_fix(&args[1..], ctx),
+        "ai-fix" => cmd_ai_fix(&args[1..], ctx),
         "undo" => cmd_undo(&args[1..], ctx),
         "report" => cmd_report(&args[1..], ctx),
         "forget" => cmd_forget(&args[1..], ctx),
@@ -172,6 +175,24 @@ fn cmd_status(args: &[String], ctx: &mut CliContext<'_>) -> i32 {
         obj.insert(
             "state_dir",
             JsonValue::from(ctx.store.paths.state_dir.to_string_lossy().into_owned()),
+        );
+        obj.insert(
+            "config_dir",
+            JsonValue::from(ctx.store.paths.config_dir.to_string_lossy().into_owned()),
+        );
+        obj.insert(
+            "runtime_dir",
+            JsonValue::from(
+                ctx.runtime_dir
+                    .clone()
+                    .unwrap_or_else(DoctorPaths::osmund_runtime_dir)
+                    .to_string_lossy()
+                    .into_owned(),
+            ),
+        );
+        obj.insert(
+            "log_dir",
+            JsonValue::from(DoctorPaths::osmund_log_dir().to_string_lossy().into_owned()),
         );
         obj.insert("legacy_obuntu_state_detected", JsonValue::Bool(legacy_present));
         ctx.say(&JsonValue::Object(obj).to_pretty_string(2));
@@ -951,6 +972,163 @@ fn cmd_migrate(args: &[String], ctx: &mut CliContext<'_>) -> i32 {
     }
 }
 
+fn collect_live_events_for_os(os: OsKind, redactor: &Redactor) -> Vec<ProblemEvent> {
+    match os {
+        OsKind::Linux => {
+            let mut events = LinuxSystemdProbe::collect_live(redactor.clone()).collect_events();
+            events.extend(LinuxBootHealthProbe::collect_live().collect_events());
+            events.extend(LinuxSleepLidProbe::collect_live(redactor.clone()).collect_events());
+            events
+        }
+        OsKind::Windows => WindowsEventLogProbe::collect_live(redactor.clone()).collect_events(),
+        OsKind::Headless => HeadlessDaemonProbe::collect_live(
+            &[
+                "osmund-headless.service",
+                "osmund-mcp.service",
+                "tailscaled.service",
+            ],
+            redactor.clone(),
+        )
+        .collect_events(),
+    }
+}
+
+fn cmd_ai_fix(args: &[String], ctx: &mut CliContext<'_>) -> i32 {
+    let as_json = has_flag(args, "--json");
+    let approved = has_flag(args, "--yes");
+    let dry_run = has_flag(args, "--dry-run");
+    let scope = opt_value(args, "--scope").unwrap_or("user").to_string();
+    let kind_opt = opt_value(args, "--kind").unwrap_or("cache");
+    let attempt = opt_value(args, "--attempt")
+        .and_then(|s| s.parse::<usize>().ok())
+        .unwrap_or(1);
+
+    let pos = positionals(args);
+    let action = pos.first().copied().unwrap_or("");
+    let target = pos.get(1).copied().unwrap_or("");
+
+    let step = match action {
+        "restart-service" => AiFixStep::RestartService {
+            unit: target.to_string(),
+            scope: scope.clone(),
+        },
+        "restart-component" => AiFixStep::RestartComponent {
+            target: target.to_string(),
+        },
+        "enable-service" => AiFixStep::EnableService {
+            unit: target.to_string(),
+            scope: scope.clone(),
+        },
+        "install-package" => AiFixStep::InstallPackage {
+            pkg: target.to_string(),
+        },
+        "reinstall-package" => AiFixStep::ReinstallPackage {
+            pkg: target.to_string(),
+        },
+        "move-app-data" => {
+            let kind = if kind_opt.eq_ignore_ascii_case("settings") {
+                AppDataKind::Settings
+            } else {
+                AppDataKind::Cache
+            };
+            AiFixStep::MoveAppData {
+                app: target.to_string(),
+                kind,
+            }
+        }
+        "boot-optimize" => AiFixStep::ApplyBootOptimize {
+            binary: if target.is_empty() {
+                "osmund-boot-optimize".to_string()
+            } else {
+                target.to_string()
+            },
+        },
+        _ => {
+            ctx.warn(
+                "osmund-doctor ai-fix: expected ACTION in {restart-service, restart-component, enable-service, install-package, reinstall-package, move-app-data, boot-optimize}",
+            );
+            return 2;
+        }
+    };
+
+    let plan = match compile_ai_fix_step(ctx.os, &step, &ctx.home_dir, now_unix_f64() as i64) {
+        Ok(p) => p,
+        Err(e) => {
+            if as_json {
+                let mut o = JsonObject::new();
+                o.insert("ok", JsonValue::Bool(false));
+                o.insert("error", JsonValue::from(e));
+                ctx.say(&JsonValue::Object(o).to_pretty_string(2));
+            } else {
+                ctx.warn(&format!("osmund-doctor ai-fix: {e}"));
+            }
+            return 2;
+        }
+    };
+
+    if dry_run || !approved {
+        if as_json {
+            let mut o = plan.to_json();
+            if let JsonValue::Object(ref mut m) = o {
+                m.insert("dry_run", JsonValue::Bool(dry_run));
+                m.insert("approval_required", JsonValue::Bool(!approved));
+            }
+            ctx.say(&o.to_pretty_string(2));
+        } else {
+            ctx.say(&format!("{} [{}]", plan.title, plan.id));
+            ctx.say(&format!("  why: {}", plan.why));
+            ctx.say(&format!("  approval hash: {}", plan.approval_hash()));
+            for s in &plan.steps {
+                ctx.say(&format!("  step: {}", s.join(" ")));
+            }
+            if !dry_run {
+                ctx.say("Refused without --yes (nothing was changed).");
+            }
+        }
+        return if dry_run { 0 } else { 2 };
+    }
+
+    let pb_ctx = PlaybookContext {
+        os: ctx.os,
+        unit: target.to_string(),
+        scope,
+        ..Default::default()
+    };
+    let hash = plan.approval_hash();
+    let run_cmd = ctx.run_cmd;
+    match execute_ai_fix_with_rollback(
+        &plan,
+        &pb_ctx,
+        attempt,
+        true,
+        &hash,
+        |s| (ctx.exec_step)(s),
+        |argv| run_cmd(argv),
+    ) {
+        Ok(outcome) => {
+            if as_json {
+                ctx.say(&outcome.to_json().to_pretty_string(2));
+            } else if outcome.execution.ok && outcome.verified != Some(false) {
+                ctx.say(&format!("AI fix succeeded: {}", plan.title));
+            } else {
+                ctx.say(&format!(
+                    "AI fix failed (exit {}, rolled_back={}): {}",
+                    outcome.execution.exit_code, outcome.rolled_back, plan.title
+                ));
+            }
+            if outcome.execution.ok && outcome.verified != Some(false) {
+                0
+            } else {
+                1
+            }
+        }
+        Err(e) => {
+            ctx.warn(&format!("osmund-doctor ai-fix: {e}"));
+            2
+        }
+    }
+}
+
 fn cmd_probe(args: &[String], ctx: &mut CliContext<'_>) -> i32 {
     let as_json = has_flag(args, "--json");
     let record = has_flag(args, "--record");
@@ -958,23 +1136,8 @@ fn cmd_probe(args: &[String], ctx: &mut CliContext<'_>) -> i32 {
         .and_then(|s| if s == "auto" { None } else { parse_os_kind(s) })
         .unwrap_or(ctx.os);
 
-    let (findings, events): (Vec<crate::DoctorFinding>, Vec<ProblemEvent>) = match target_os {
-        OsKind::Linux => {
-            let probe = LinuxSystemdProbe::collect_live(ctx.redactor.clone());
-            (probe.run(), probe.collect_events())
-        }
-        OsKind::Windows => {
-            let probe = WindowsEventLogProbe::collect_live(ctx.redactor.clone());
-            (probe.run(), probe.collect_events())
-        }
-        OsKind::Headless => {
-            let probe = HeadlessDaemonProbe::collect_live(
-                &["osmund-headless.service", "osmund-mcp.service", "tailscaled.service"],
-                ctx.redactor.clone(),
-            );
-            (probe.run(), probe.collect_events())
-        }
-    };
+    let events = collect_live_events_for_os(target_os, ctx.redactor);
+    let findings: Vec<crate::DoctorFinding> = events.iter().map(ProblemEvent::to_finding).collect();
 
     if record {
         let store = ctx.store;
@@ -1013,17 +1176,7 @@ fn cmd_daemon(args: &[String], ctx: &mut CliContext<'_>) -> i32 {
 
     if catchup {
         let target_os = ctx.os;
-        let events: Vec<ProblemEvent> = match target_os {
-            OsKind::Linux => LinuxSystemdProbe::collect_live(ctx.redactor.clone()).collect_events(),
-            OsKind::Windows => {
-                WindowsEventLogProbe::collect_live(ctx.redactor.clone()).collect_events()
-            }
-            OsKind::Headless => HeadlessDaemonProbe::collect_live(
-                &["osmund-headless.service", "osmund-mcp.service", "tailscaled.service"],
-                ctx.redactor.clone(),
-            )
-            .collect_events(),
-        };
+        let events = collect_live_events_for_os(target_os, ctx.redactor);
         let store = ctx.store;
         let transport = &mut *ctx.transport;
         let mut count = 0usize;
@@ -1222,6 +1375,9 @@ const VALUE_OPTS: &[&str] = &[
     "--min-seconds",
     "--to-root",
     "--os",
+    "--scope",
+    "--kind",
+    "--attempt",
 ];
 
 fn positionals(args: &[String]) -> Vec<&str> {
