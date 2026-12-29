@@ -95,6 +95,9 @@ dependencies = [
 [[package]]
 name = "obuntu-win-platform"
 version = "0.1.0"
+dependencies = [
+ "osmund-abi-core",
+]
 
 [[package]]
 name = "obuntu-win-runtime"
@@ -104,3 +107,14 @@ dependencies = [
  "obuntu-win-pe",
  "obuntu-win-platform",
 ]
+
+[[package]]
+name = "osmund-abi-core"
+version = "0.1.0"
+dependencies = [
+ "osmund-core",
+]
+
+[[package]]
+name = "osmund-core"
+version = "0.1.0"

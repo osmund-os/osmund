@@ -2,12 +2,15 @@
 //! (arch_prctl GS TEB, strict W^X mmap/mprotect, Wayland wire client, FreeType/Fontconfig,
 //! Vulkan 1.3, PipeWire, NVDEC/VA-API, OpenSSL 3, libsecret, D-Bus). Zero third-party crates.
 
+pub mod abi_core_bridge;
 pub mod linux_audio;
 pub mod linux_exec;
 pub mod linux_media;
 pub mod linux_security;
 pub mod linux_vulkan;
 pub mod linux_wayland;
+
+pub use osmund_abi_core;
 
 use std::ffi::{c_char, c_void, CString};
 

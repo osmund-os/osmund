@@ -227,9 +227,10 @@ All binaries below are **unmodified official upstream Windows releases** or **re
 | **BusyBox-w64 1.39** (`busybox64.exe`) | MinGW / MSVCRT | Native Win64 x86_64 `_setjmp`/`longjmp` assembly, writable `_environ`, POSIX-compat CRT | `echo` & `expr 21 '*' 2` (`42`), exit `0` |
 | **Ninja 1.12.1** (`ninja.exe`) | MSVC C++ | `GetActiveProcessorCount`, `QueryInformationJobObject` | Prints `1.12.1`, exit `0`, **0 missing imports** |
 | **cURL 8.24.0** (`curl.exe` + `libcurl-x64.dll`) | MinGW + LibreSSL 4.4.1 + zstd + HTTP/3 | Recursive DLL loader (`libcurl-x64.dll`), `secur32!InitSecurityInterfaceA`, UCRT | Full library init + protocol list, exit `0`, **0 missing imports** |
-| **DirectX 11 RGB Triangle (`dx11_triangle.exe`)** | Real Clang PE32+ (`d3d11.dll` + `user32.dll`) | `D3D11CreateDeviceAndSwapChain`, vertex buffer, incremental scanline rasterizer, zero-alloc Wayland SHM | **1,016 FPS** @ 640×480 live Wayland (**8.87 MiB Peak RSS**), verified non-clear shaded PNG |
+| **DirectX 11 RGB Triangle (`dx11_triangle.exe`)** | Real Clang PE32+ (`d3d11.dll` + `user32.dll`) | `D3D11CreateDeviceAndSwapChain`, vertex buffer, 2D textures/MVP/alpha blend, incremental scanline rasterizer, zero-alloc Wayland SHM | **1,081 FPS** @ 640×480 live Wayland (**8.87 MiB Peak RSS**), verified non-clear shaded PNG |
 | **DirectX 12 CommandList Triangle (`dx12_triangle.exe`)** | Real Clang PE32+ (`d3d12.dll` + `dxgi.dll`) | `CreateSwapChainForHwnd`, RTV Descriptor Heap, GPU VA VertexBuffer, `ExecuteCommandLists`, `ID3D12Fence` | **912 FPS** @ 640×480 live Wayland (`fence=240`, **8.87 MiB Peak RSS**), verified shaded PNG |
 | **WinRT + PipeWire Audio + OpenSSL + Threads (`win_sys_audio_winrt.exe`)** | Real Clang PE32+ | `RoInitialize`/`HSTRING`/`RoActivateInstance`, `waveOutWrite` → PipeWire, OpenSSL 3 `BCryptGenRandom`, `CreateThread` `gs:` TEB | **All checks passed**, exit `0` |
+| **MSVC C++ EH Native (`cxx_eh_native.exe`)** | Real Clang++ PE32+ (`-fexceptions -fcxx-exceptions`) | Zero-prologue `_CxxThrowException` trampoline + `.pdata` `__CxxFrameHandler3` + RTTI `TypeDescriptor` + `??_7type_info@@6B@` | Caught typed `MyError{77}` + unwound 2 RAII destructors (`123`), exit `0` |
 | **MSVC SEH Native (`seh_native.exe`)** | Real Clang PE32+ (`-fasync-exceptions`) | Live-context `RaiseException` trampoline + Linux `SIGSEGV` -> `.pdata` `RtlVirtualUnwind` + `__C_specific_handler` | Caught **both** `RaiseException` & `*NULL = 42` AV (**2.65 ms median**, **9.11 MiB RSS**), exit `0` |
 | **32-bit x86 WoW64 PE32 (`wow64_32bit.exe`)** | Real Clang `i686-pc-windows-msvc` PE32 | Install-time x86→x86_64 AOT + 64 KiB `.aot.elf` cache + `wow64_import_dispatch` (`GetStdHandle`/`WriteFile`/`GetCurrentProcessId`/`ExitProcess`) | Native execution (**2.98 ms median**, **9.09 MiB RSS**), exit `0` |
 
@@ -259,7 +260,7 @@ All measurements below are **strictly verified** (asserting `rc == 0` and exact 
 | Real Windows Workload | Baseline | Optimized (Pass 10 Final) | Improvement |
 |---|---|---|---|
 | **`osmund-win-aot` Binary Size** | 4.68 MB | **1.7 MB** (full DX11/12 + WinRT + C++ EH + WoW64) | **2.75× smaller (-64%)** |
-| **DirectX 11 Live Wayland (`dx11_triangle.exe`, 640×480)** | 183–278 FPS | **1,016 FPS** (**8.87 MiB Peak RSS**) | **3.7× – 5.5× faster FPS** |
+| **DirectX 11 Live Wayland (`dx11_triangle.exe`, 640×480)** | 183–278 FPS | **1,081 FPS** (**8.87 MiB Peak RSS**) | **3.9× – 5.9× faster FPS** |
 | **DirectX 12 Live Wayland (`dx12_triangle.exe`, 640×480)** | 112–348 FPS | **912 FPS** (`fence=240`, **8.87 MiB Peak RSS**) | **2.6× – 8.1× faster FPS** |
 | **PE32+ Cold Start (`hello.exe` / `seh_native.exe`)** | — | **2.65–2.96 ms median** (`2.08 ms` min), **9.11 MiB RSS** | **~50× faster than Wine cold start** |
 | **32-bit WoW64 PE32 (`wow64_32bit.exe`)** | — | **2.98 ms median** (`2.41 ms` min), **9.09 MiB RSS** | **Native bare-metal AOT speed** |
@@ -274,7 +275,7 @@ All measurements below are **strictly verified** (asserting `rc == 0` and exact 
 | **`notepad++.exe`** (8.5 MB C++ Wayland GUI) | 11.3% CPU, 33.6 MB RSS | **4.0% CPU (0.0% idle), 20.3 MB RSS, 0 missing imports** | **2.8× less CPU, -13.3 MB RSS** |
 | **`SumatraPDF`** (16 MB C++ Wayland GUI) | 8.7% CPU, 50.5 MB RSS | **0.0% CPU (0.0% idle), 23.4 MB RSS, 0 missing imports** | **0.0% CPU, -27.1 MB RSS (-54%)** |
 
-### 7.4 Completed Full-Stack Milestones (37/37 Workspace Unit & E2E Tests, `-D warnings` Clean, Zero `dyn`)
+### 7.4 Completed Full-Stack Milestones (39/39 Workspace Unit & E2E Tests, `-D warnings` Clean, Zero `dyn`)
 - **Core PE32+ & Native Packages**: 64-bit `x86_64` PE32+ CLI, Go, Rust, MinGW, MSVC C/C++, Win32 GUI, DirectX/Vulkan 1.3, WASAPI/PipeWire, OpenSSL 3/Authenticode, and pure-Rust `.msi`/`.msix`/`.msixbundle`/`.cab`/`.zip`/NSIS/7z-SFX packages.
 - **Interactive Win32 GUI, Built-In Controls & WinRT (`combase.dll`)**:
   - Recursive nested child hit-testing, local coordinate translation (`ClientToScreen`/`ScreenToClient`/`MapWindowPoints`), click-to-focus (`WM_KILLFOCUS`/`WM_SETFOCUS`), `BUTTON` → `WM_COMMAND` (`BN_CLICKED`), mouse capture (`SetCapture`/`ReleaseCapture`), Wayland scroll wheel (`WM_MOUSEWHEEL`/`WM_MOUSEHWHEEL`) + XKB modifier tracking (`GetKeyState`/`GetAsyncKeyState`), real menu storage (`GetMenuItemInfoW`/`GetSubMenu`/`RemoveMenu`), and `SetWindowSubclass`/`DefSubclassProc` chains.

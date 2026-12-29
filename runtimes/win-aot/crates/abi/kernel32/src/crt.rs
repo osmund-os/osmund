@@ -823,11 +823,9 @@ pub extern "win64" fn __CxxFrameHandler4(
         dispatcher_ctx,
     )
 }
-pub extern "win64" fn _CxxThrowException(obj: usize, info: usize) {
-    obuntu_win_runtime::cxx_eh::cxx_throw_exception(obj, info);
-}
 pub extern "win64" fn crt_terminate() -> ! { std::process::exit(3) }
 pub extern "win64" fn crt_type_info_dtor(_this: usize) {}
+static TYPE_INFO_VTBL: [extern "win64" fn(usize); 2] = [crt_type_info_dtor, crt_type_info_dtor];
 
 pub extern "win64" fn crt_strchr(s: *const u8, ch: i32) -> *const u8 {
     if s.is_null() { return std::ptr::null(); }
@@ -1859,7 +1857,8 @@ pub fn register_symbols(reg: &SymbolRegistry) {
         ("__CxxFrameHandler", __CxxFrameHandler as *const () as usize),
         ("__CxxFrameHandler3", __CxxFrameHandler as *const () as usize),
         ("__CxxFrameHandler4", __CxxFrameHandler4 as *const () as usize),
-        ("_CxxThrowException", _CxxThrowException as *const () as usize),
+        ("_CxxThrowException", obuntu_win_runtime::cxx_eh::cxx_throw_exception as *const () as usize),
+        ("??_7type_info@@6B@", TYPE_INFO_VTBL.as_ptr() as usize),
         ("?terminate@@YAXXZ", crt_terminate as *const () as usize),
         ("??1type_info@@UEAA@XZ", crt_type_info_dtor as *const () as usize),
         ("fputc", crt_fputc as *const () as usize),

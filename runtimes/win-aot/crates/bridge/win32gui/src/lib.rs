@@ -2802,8 +2802,83 @@ pub extern "win64" fn DwmIsCompositionEnabled(out: *mut i32) -> i32 {
     if !out.is_null() { unsafe { *out = 1 }; }
     0
 }
-pub extern "win64" fn DwmExtendFrameIntoClientArea(_hwnd: usize, _margins: *const c_void) -> i32 { 0 }
-pub extern "win64" fn DwmSetWindowAttribute(_hwnd: usize, _attr: u32, _val: *const c_void, _sz: u32) -> i32 { 0 }
+static WINDOW_MATERIALS: OnceLock<Mutex<HashMap<usize, obuntu_win_platform::osmund_abi_core::SurfaceMaterial>>> =
+    OnceLock::new();
+
+pub fn window_surface_material(hwnd: usize) -> obuntu_win_platform::osmund_abi_core::SurfaceMaterial {
+    let m = WINDOW_MATERIALS.get_or_init(|| Mutex::new(HashMap::new()));
+    m.lock()
+        .unwrap()
+        .get(&hwnd)
+        .copied()
+        .unwrap_or(obuntu_win_platform::osmund_abi_core::SurfaceMaterial::Solid)
+}
+
+pub extern "win64" fn DwmExtendFrameIntoClientArea(hwnd: usize, margins: *const c_void) -> i32 {
+    if hwnd != 0 && !margins.is_null() {
+        let m = unsafe { std::slice::from_raw_parts(margins as *const i32, 4) };
+        if m.iter().any(|&v| v < 0 || v > 0) {
+            let map = WINDOW_MATERIALS.get_or_init(|| Mutex::new(HashMap::new()));
+            let dark = matches!(
+                map.lock().unwrap().get(&hwnd),
+                Some(obuntu_win_platform::osmund_abi_core::SurfaceMaterial::LiquidGlass { dark: true, .. })
+            );
+            map.lock().unwrap().insert(
+                hwnd,
+                obuntu_win_platform::osmund_abi_core::SurfaceMaterial::LiquidGlass {
+                    radius_px: 20,
+                    dark,
+                },
+            );
+        }
+    }
+    0
+}
+
+pub extern "win64" fn DwmSetWindowAttribute(hwnd: usize, attr: u32, val: *const c_void, sz: u32) -> i32 {
+    if hwnd != 0 && !val.is_null() && sz >= 4 {
+        let v = unsafe { *(val as *const u32) };
+        let map = WINDOW_MATERIALS.get_or_init(|| Mutex::new(HashMap::new()));
+        let mut g = map.lock().unwrap();
+        match attr {
+            // DWMWA_USE_IMMERSIVE_DARK_MODE (19 / 20)
+            19 | 20 => {
+                let dark = v != 0;
+                let next = match g.get(&hwnd).copied() {
+                    Some(obuntu_win_platform::osmund_abi_core::SurfaceMaterial::LiquidGlass { radius_px, .. }) => {
+                        obuntu_win_platform::osmund_abi_core::SurfaceMaterial::LiquidGlass { radius_px, dark }
+                    }
+                    _ => obuntu_win_platform::osmund_abi_core::SurfaceMaterial::LiquidGlass {
+                        radius_px: 16,
+                        dark,
+                    },
+                };
+                g.insert(hwnd, next);
+            }
+            // DWMWA_SYSTEMBACKDROP_TYPE (38): 1=None, 2=Mica, 3=Acrylic, 4=Tabbed
+            38 => {
+                let dark = matches!(
+                    g.get(&hwnd),
+                    Some(obuntu_win_platform::osmund_abi_core::SurfaceMaterial::LiquidGlass { dark: true, .. })
+                );
+                let next = match v {
+                    2 | 4 => obuntu_win_platform::osmund_abi_core::SurfaceMaterial::LiquidGlass {
+                        radius_px: 24,
+                        dark,
+                    },
+                    3 => obuntu_win_platform::osmund_abi_core::SurfaceMaterial::LiquidGlass {
+                        radius_px: 18,
+                        dark,
+                    },
+                    _ => obuntu_win_platform::osmund_abi_core::SurfaceMaterial::Solid,
+                };
+                g.insert(hwnd, next);
+            }
+            _ => {}
+        }
+    }
+    0
+}
 pub extern "win64" fn DwmFlush() -> i32 { 0 }
 
 pub extern "win64" fn OleInitialize(_res: *mut c_void) -> i32 { 0 }
