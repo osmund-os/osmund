@@ -1192,8 +1192,40 @@ pub extern "win64" fn RtlLookupFunctionEntry(
 
 pub extern "win64" fn RtlCaptureContext(ctx: *mut Win64Context) {
     if !ctx.is_null() {
-        unsafe { *ctx = Win64Context::default() };
+        seh::capture_context(unsafe { &mut *ctx });
     }
+}
+
+pub extern "win64" fn RtlRestoreContext(ctx: *const Win64Context, _rec: *mut ExceptionRecord) {
+    if !ctx.is_null() {
+        #[cfg(target_arch = "x86_64")]
+        unsafe { seh::restore_context(&*ctx) };
+    }
+}
+
+pub extern "win64" fn RtlVirtualUnwind(
+    handler_type: u32,
+    image_base: u64,
+    control_pc: u64,
+    function_entry: *const obuntu_win_pe::RuntimeFunction,
+    context_record: *mut Win64Context,
+    handler_data: *mut *mut c_void,
+    establisher_frame: *mut u64,
+    _context_pointers: *mut c_void,
+) -> usize {
+    if function_entry.is_null() || context_record.is_null() {
+        return 0;
+    }
+    let rf = unsafe { &*function_entry };
+    let ctx = unsafe { &mut *context_record };
+    let res = seh::virtual_unwind(handler_type, image_base, control_pc, rf, ctx);
+    if !handler_data.is_null() {
+        unsafe { *handler_data = res.handler_data };
+    }
+    if !establisher_frame.is_null() {
+        unsafe { *establisher_frame = res.establisher_frame };
+    }
+    res.handler
 }
 
 pub extern "win64" fn RtlRaiseException(rec: *mut ExceptionRecord) {
@@ -1201,6 +1233,7 @@ pub extern "win64" fn RtlRaiseException(rec: *mut ExceptionRecord) {
         return;
     }
     let mut ctx = Win64Context::default();
+    seh::capture_context(&mut ctx);
     let handled = unsafe { seh::dispatch_exception(&mut *rec, &mut ctx) };
     if !handled {
         eprintln!(
@@ -1212,14 +1245,50 @@ pub extern "win64" fn RtlRaiseException(rec: *mut ExceptionRecord) {
 }
 
 pub extern "win64" fn RtlUnwindEx(
-    _target_frame: usize,
-    _target_ip: usize,
-    _exception_record: *mut ExceptionRecord,
-    _return_value: usize,
-    _context: *mut Win64Context,
-    _history: *mut c_void,
+    target_frame: usize,
+    target_ip: usize,
+    exception_record: *mut ExceptionRecord,
+    return_value: usize,
+    context: *mut Win64Context,
+    history: *mut c_void,
 ) {
-    // Non-local SEH unwind notification hook
+    if context.is_null() {
+        return;
+    }
+    let ctx = unsafe { &mut *context };
+    if ctx.rip == 0 {
+        seh::capture_context(ctx);
+    }
+    seh::unwind_ex_walk(
+        target_frame as u64,
+        target_ip as u64,
+        exception_record,
+        return_value as u64,
+        ctx,
+        history,
+    );
+    if target_ip != 0 {
+        #[cfg(target_arch = "x86_64")]
+        unsafe { seh::restore_context(ctx) };
+    }
+}
+
+pub extern "win64" fn RtlUnwind(
+    target_frame: usize,
+    target_ip: usize,
+    exception_record: *mut ExceptionRecord,
+    return_value: usize,
+) {
+    let mut ctx = Win64Context::default();
+    seh::capture_context(&mut ctx);
+    RtlUnwindEx(
+        target_frame,
+        target_ip,
+        exception_record,
+        return_value,
+        &mut ctx,
+        std::ptr::null_mut(),
+    );
 }
 
 pub extern "win64" fn RtlMoveMemory(dst: *mut u8, src: *const u8, len: usize) {
@@ -1315,9 +1384,13 @@ pub fn register_symbols(reg: &SymbolRegistry) {
             ("RtlAddVectoredExceptionHandler", RtlAddVectoredExceptionHandler as *const () as usize),
             ("RtlRemoveVectoredExceptionHandler", RtlRemoveVectoredExceptionHandler as *const () as usize),
             ("RtlLookupFunctionEntry", RtlLookupFunctionEntry as *const () as usize),
+            ("RtlVirtualUnwind", RtlVirtualUnwind as *const () as usize),
             ("RtlCaptureContext", RtlCaptureContext as *const () as usize),
+            ("RtlRestoreContext", RtlRestoreContext as *const () as usize),
             ("RtlRaiseException", RtlRaiseException as *const () as usize),
+            ("RtlUnwind", RtlUnwind as *const () as usize),
             ("RtlUnwindEx", RtlUnwindEx as *const () as usize),
+            ("__C_specific_handler", seh::c_specific_handler as *const () as usize),
             ("RtlMoveMemory", RtlMoveMemory as *const () as usize),
             ("RtlCopyMemory", RtlCopyMemory as *const () as usize),
             ("RtlZeroMemory", RtlZeroMemory as *const () as usize),

@@ -1607,7 +1607,19 @@ pub extern "win64" fn crt_abort() -> ! {
     unsafe { _exit(3) }
 }
 pub extern "win64" fn crt_cexit() {}
-pub extern "win64" fn __C_specific_handler() -> i32 { 1 }
+pub extern "win64" fn __C_specific_handler(
+    exception_record: *mut obuntu_win_runtime::seh::ExceptionRecord,
+    establisher_frame: u64,
+    context_record: *mut obuntu_win_runtime::seh::Win64Context,
+    dispatcher_ctx: *mut obuntu_win_runtime::seh::DispatcherContext,
+) -> i32 {
+    obuntu_win_runtime::seh::c_specific_handler(
+        exception_record,
+        establisher_frame,
+        context_record,
+        dispatcher_ctx,
+    )
+}
 pub extern "win64" fn __chkstk() {}
 pub extern "win64" fn __security_check_cookie(_c: usize) {}
 

@@ -7,6 +7,18 @@
 
 #![allow(non_snake_case, non_camel_case_types)]
 
+pub mod d3d12;
+pub mod shader;
+
+pub use d3d12::{
+    D3D12CreateDevice, D3D12GetDebugInterface, D3D12SerializeRootSignature,
+    D3D12SerializeVersionedRootSignature,
+};
+pub use shader::{
+    compile_shader_to_spirv, parse_dxbc, translate_dxbc_to_spirv, validate_spirv_module,
+    CompiledSpirv, DxbcChunk, ShaderBytecodeKind, ShaderStage,
+};
+
 use obuntu_win_aot_compiler::WxThunkPool;
 use obuntu_win_gui::{present_window_rgba, window_dimensions};
 use obuntu_win_platform::linux_vulkan::{probe_vulkan, VulkanLoader};
@@ -21,76 +33,7 @@ const S_OK: i32 = 0;
 const E_INVALIDARG: i32 = 0x8007_0057u32 as i32;
 const DXGI_ERROR_NOT_FOUND: i32 = 0x887A_0002u32 as i32;
 
-// ---------- DXBC Container Parser & Minimal SM4/5 -> SPIR-V Translator ----------
-
-#[derive(Debug, Clone)]
-pub struct DxbcChunk {
-    pub tag: [u8; 4],
-    pub data: Vec<u8>,
-}
-
-/// Parses a Microsoft DXBC shader container (`DXBC` magic + chunk offset table).
-pub fn parse_dxbc(bytes: &[u8]) -> Option<Vec<DxbcChunk>> {
-    if bytes.len() < 32 || &bytes[0..4] != b"DXBC" {
-        return None;
-    }
-    let chunk_count = u32::from_le_bytes(bytes[28..32].try_into().unwrap()) as usize;
-    if 32 + chunk_count * 4 > bytes.len() {
-        return None;
-    }
-    let mut chunks = Vec::with_capacity(chunk_count);
-    for i in 0..chunk_count {
-        let off = u32::from_le_bytes(bytes[32 + i * 4..36 + i * 4].try_into().unwrap()) as usize;
-        if off + 8 > bytes.len() { continue; }
-        let tag: [u8; 4] = bytes[off..off + 4].try_into().unwrap();
-        let sz = u32::from_le_bytes(bytes[off + 4..off + 8].try_into().unwrap()) as usize;
-        if off + 8 + sz > bytes.len() { continue; }
-        chunks.push(DxbcChunk {
-            tag,
-            data: bytes[off + 8..off + 8 + sz].to_vec(),
-        });
-    }
-    Some(chunks)
-}
-
-/// Translates a DXBC/DXIL shader (or passthrough stage) into a valid SPIR-V 1.3 binary word stream.
-pub fn translate_dxbc_to_spirv(dxbc: &[u8], is_fragment: bool) -> Vec<u32> {
-    let _chunks = parse_dxbc(dxbc);
-    // Valid SPIR-V 1.3 header + OpCapability Shader + OpMemoryModel Logical GLSL450 + OpEntryPoint + void main()
-    let exec_model: u32 = if is_fragment { 4 } else { 0 }; // Fragment = 4, Vertex = 0
-    let mut spv: Vec<u32> = vec![
-        0x0723_0203, // SPIR-V magic
-        0x0001_0300, // Version 1.3
-        0x004F_4255, // Generator: Obuntu DXBC->SPIR-V
-        6,           // Bound
-        0,           // Schema
-        // OpCapability Shader (len 2, op 17)
-        (2 << 16) | 17, 1,
-        // OpMemoryModel Logical Simple (len 3, op 14)
-        (3 << 16) | 14, 0, 0,
-        // OpEntryPoint <model> %4 "main" (len 5, op 15)
-        (5 << 16) | 15, exec_model, 4, u32::from_le_bytes(*b"main"), 0,
-    ];
-    if is_fragment {
-        // OpExecutionMode %4 OriginUpperLeft (len 3, op 16)
-        spv.extend_from_slice(&[(3 << 16) | 16, 4, 7]);
-    }
-    spv.extend_from_slice(&[
-        // %1 = OpTypeVoid (len 2, op 19)
-        (2 << 16) | 19, 1,
-        // %2 = OpTypeFunction %1 (len 3, op 33)
-        (3 << 16) | 33, 2, 1,
-        // %4 = OpFunction %1 None %2 (len 5, op 54)
-        (5 << 16) | 54, 1, 4, 0, 2,
-        // %5 = OpLabel (len 2, op 248)
-        (2 << 16) | 248, 5,
-        // OpReturn (len 1, op 253)
-        (1 << 16) | 253,
-        // OpFunctionEnd (len 1, op 56)
-        (1 << 16) | 56,
-    ]);
-    spv
-}
+// Shader parser & DXBC/DXIL -> SPIR-V compiler live in `crate::shader`.
 
 // ---------- Direct Vulkan 1.3 Pass-Through (`vulkan-1.dll`) ----------
 
@@ -608,21 +551,7 @@ pub extern "win64" fn D3D11CreateDeviceAndSwapChain(
     S_OK
 }
 
-pub extern "win64" fn D3D12CreateDevice(
-    _adapter: *mut c_void,
-    _min_level: u32,
-    _riid: *const c_void,
-    out_dev: *mut *mut c_void,
-) -> i32 {
-    if !out_dev.is_null() {
-        let dev = Box::new(D3d11DeviceObj {
-            vtbl: d3d11_dev_vtbl(),
-            refs: AtomicU32::new(1),
-        });
-        unsafe { *out_dev = Box::into_raw(dev) as *mut c_void };
-    }
-    S_OK
-}
+// `D3D12CreateDevice` and full D3D12 COM objects live in `crate::d3d12`.
 
 const E_NOTIMPL_HR: i32 = 0x8000_4001u32 as i32;
 
@@ -726,7 +655,15 @@ pub fn register_symbols(reg: &SymbolRegistry) {
             ("D3D11CreateDeviceAndSwapChain", D3D11CreateDeviceAndSwapChain as *const () as usize),
         ],
     );
-    reg.register_many("d3d12.dll", &[("D3D12CreateDevice", D3D12CreateDevice as *const () as usize)]);
+    reg.register_many(
+        "d3d12.dll",
+        &[
+            ("D3D12CreateDevice", D3D12CreateDevice as *const () as usize),
+            ("D3D12SerializeRootSignature", D3D12SerializeRootSignature as *const () as usize),
+            ("D3D12SerializeVersionedRootSignature", D3D12SerializeVersionedRootSignature as *const () as usize),
+            ("D3D12GetDebugInterface", D3D12GetDebugInterface as *const () as usize),
+        ],
+    );
     reg.register_many("d2d1.dll", &[("D2D1CreateFactory", D2D1CreateFactory as *const () as usize)]);
     reg.register_many("dwrite.dll", &[("DWriteCreateFactory", DWriteCreateFactory as *const () as usize)]);
     reg.register_many(
