@@ -50,6 +50,15 @@ class ObuntuRouterTests(unittest.TestCase):
         cmd = R.route_request(s1_route="command", hw=self.low_hw)
         self.assertEqual(cmd.specialist, "obuntu-s1")
 
+    def test_executive_cortex_route_tiers_and_osmund_alias(self):
+        import osmund_router as OR
+        g = OR.route_request(s1_route="executive", hw=self.gpu_hw)
+        self.assertEqual(g.specialist, "osmund-cortex-4b")
+        c = OR.route_request(s1_route="cortex", hw=self.cpu_hw)
+        self.assertEqual(c.specialist, "obuntu-s2")
+        l = OR.route_request(s1_route="dual_pilot", hw=self.low_hw)
+        self.assertEqual(l.specialist, "obuntu-actor-lite")
+
 
 if __name__ == "__main__":
     unittest.main()

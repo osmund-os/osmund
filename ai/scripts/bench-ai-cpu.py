@@ -1,0 +1,254 @@
+#!/usr/bin/env python3
+"""Reproducible CPU-only benchmark harness for OSmund Local AI (`ai/`).
+
+Zero GPU/CUDA execution (`CUDA_VISIBLE_DEVICES=""`), zero network, zero model weight downloads.
+Profiles hot paths across C++ SIMD/cache kernels, OCR v2 decode/normalization, Dual Pilot v2
+screen-diff & JSON repair, osmund-llm-tune 4-tier split planning, osmund-router, and TakeoverGate.
+"""
+from __future__ import annotations
+
+import argparse
+import io
+import json
+import os
+import pathlib
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+from typing import Any
+
+import numpy as np
+from PIL import Image
+
+os.environ["CUDA_VISIBLE_DEVICES"] = ""
+
+AI_ROOT = pathlib.Path(__file__).resolve().parents[1]
+HUB_LIB = AI_ROOT / "hub/lib"
+ROUTER_DIR = AI_ROOT / "tools/router"
+OSWORLD_DIR = AI_ROOT / "tools/bench/osworld"
+
+for p in (HUB_LIB, ROUTER_DIR, OSWORLD_DIR):
+    if str(p) not in sys.path:
+        sys.path.insert(0, str(p))
+
+from ai import llm_engine as le  # noqa: E402
+from computer import screen_det as sd  # noqa: E402
+from computer import screen_ocr as so  # noqa: E402
+from computer.takeover_gate import SafetyPolicy, TakeoverGate  # noqa: E402
+import dual_pilot as dp  # noqa: E402
+import osmund_router as rt  # noqa: E402
+
+
+def bench_ocr(iters: int) -> dict[str, Any]:
+    rng = np.random.default_rng(42)
+    charset = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 .-_/"
+    logits = []
+    for _ in range(50):
+        lg = rng.normal(-3.0, 0.5, (64, len(charset) + 1)).astype(np.float32)
+        lg[:, 0] = 3.0
+        for pos in range(4, 56, 6):
+            lg[pos, 0] = -3.0
+            lg[pos, int(rng.integers(1, len(charset) + 1))] = 5.0
+        logits.append(lg)
+
+    t0 = time.perf_counter()
+    for _ in range(iters):
+        for lg in logits:
+            so.ctc_decode(lg, charset)
+    dt_ctc = (time.perf_counter() - t0) * 1e6 / (iters * len(logits))
+
+    crops = [rng.integers(0, 256, (32, 160), dtype=np.uint8) for _ in range(50)]
+    inv_scale = np.float32(1.0 / (255.0 * 0.25))
+    bias = np.float32(-0.5 / 0.25)
+    t1 = time.perf_counter()
+    for _ in range(iters):
+        for a in crops:
+            x = np.empty((1, 1, 32, 160), np.float32)
+            dst = x[0, 0]
+            np.multiply(a, inv_scale, out=dst, casting="unsafe")
+            dst += bias
+    dt_norm = (time.perf_counter() - t1) * 1e6 / (iters * len(crops))
+
+    heat = rng.normal(-4.0, 1.5, (10, 108, 192)).astype(np.float32)
+    for _ in range(120):
+        c, y, x = int(rng.integers(0, 10)), int(rng.integers(2, 106)), int(rng.integers(2, 190))
+        heat[c, y - 1 : y + 2, x - 1 : x + 2] = rng.uniform(0.0, 2.5, (3, 3))
+    size_m = rng.uniform(1.0, 3.0, (2, 108, 192)).astype(np.float32)
+    off_m = rng.uniform(0.0, 1.0, (2, 108, 192)).astype(np.float32)
+    n_det = max(5, iters * 2)
+    t2 = time.perf_counter()
+    for _ in range(n_det):
+        sd.decode(heat, size_m, off_m, stride=4, thresh=0.34, k=300)
+    dt_det = (time.perf_counter() - t2) * 1000.0 / n_det
+    return {
+        "ctc_decode_us": round(dt_ctc, 2),
+        "crop_norm_fma_us": round(dt_norm, 2),
+        "screen_det_decode_ms": round(dt_det, 2),
+    }
+
+
+def bench_dual_pilot(iters: int) -> dict[str, Any]:
+    buf1, buf2 = io.BytesIO(), io.BytesIO()
+    Image.new("RGB", (640, 360), (30, 35, 45)).save(buf1, format="PNG")
+    Image.new("RGB", (640, 360), (45, 55, 65)).save(buf2, format="PNG")
+    b1, b2 = buf1.getvalue(), buf2.getvalue()
+
+    n_diff = max(5, iters * 2)
+    t0 = time.perf_counter()
+    for _ in range(n_diff):
+        dp._screen_diff_ratio(b1, b2)
+    dt_diff = (time.perf_counter() - t0) * 1000.0 / n_diff
+
+    sample = '<think>check dialog</think>{"action":"click","element_id":"e4","say":"Save","facts":{"saved=true"},}'
+    n_json = max(200, iters * 200)
+    t1 = time.perf_counter()
+    for _ in range(n_json):
+        dp._parse_json_object(sample)
+    dt_json = (time.perf_counter() - t1) * 1e6 / n_json
+    return {"screen_diff_ms": round(dt_diff, 3), "json_repair_us": round(dt_json, 2)}
+
+
+def bench_router_and_gate(iters: int) -> dict[str, Any]:
+    hw = rt.HardwareProfile(vram_mib=8188, ram_gib=64.0, cpu_cores=28, arch="x86_64", simd=("avx_vnni", "avx2"))
+    n = max(500, iters * 500)
+    t0 = time.perf_counter()
+    for _ in range(n):
+        rt.route_request(s1_route="executive", hw=hw)
+        rt.route_request(s1_route="act", hw=hw, needs_vision=True, screen_width=3840)
+    dt_rt = (time.perf_counter() - t0) * 1e6 / (2 * n)
+
+    gate = TakeoverGate(SafetyPolicy())
+    gate.mark_armed(1000.0)
+    t1 = time.perf_counter()
+    for i in range(n):
+        gate.requires_grace_countdown(1000.0 + (i & 15))
+    dt_gate = (time.perf_counter() - t1) * 1e6 / n
+    return {"route_request_us": round(dt_rt, 3), "takeover_gate_check_us": round(dt_gate, 3)}
+
+
+def bench_llm_tune() -> dict[str, Any]:
+    hw = le.probe_hardware(allow_wake_gpu=False, run_bench=False)
+    prof, _ = le.load_effective_profile(hw)
+    with tempfile.TemporaryDirectory(prefix="osmund-bench-gguf-") as td:
+        p = pathlib.Path(td) / "moe-35b-q4k.gguf"
+        le._write_synthetic_gguf(
+            p,
+            {
+                "general.architecture": (8, "qwen3moe"),
+                "qwen3moe.block_count": (4, 40),
+                "qwen3moe.embedding_length": (4, 2048),
+                "qwen3moe.attention.head_count": (4, 16),
+                "qwen3moe.attention.head_count_kv": (4, 4),
+                "qwen3moe.expert_count": (4, 128),
+                "qwen3moe.expert_used_count": (4, 8),
+            },
+            [("token_embd.weight", [2048, 151936], 12), ("output.weight", [2048, 151936], 12)]
+            + [(f"blk.{i}.attn_q.weight", [2048, 2048], 12) for i in range(40)]
+            + [(f"blk.{i}.ffn_gate_exps.weight", [2048, 1024, 128], 12) for i in range(40)],
+        )
+        t0 = time.perf_counter()
+        ana = le.inspect_gguf(str(p))
+        plan = le.plan_model(hw, prof, ana, ctx=16384, speed="fast")
+        dt_ms = (time.perf_counter() - t0) * 1000.0
+    return {"gguf_inspect_and_plan_ms": round(dt_ms, 2), "planned_tier": plan["tier"]}
+
+
+def bench_cpp_kernels(quick: bool) -> dict[str, Any]:
+    if not shutil.which("g++"):
+        return {"skipped": "g++ not installed"}
+    iters_gemv = 25000 if quick else 100000
+    iters_cache = 100000 if quick else 400000
+    src = f"""
+#include <chrono>
+#include <iostream>
+#include <vector>
+#include "patches/avx_vnni_iq1_gemv.hpp"
+#include "patches/engram_hot_cache.hpp"
+
+int main() {{
+    using namespace obuntu_llm;
+    const size_t n_bytes = 4096;
+    std::vector<uint8_t> w0(n_bytes, 0xE4), w1(n_bytes, 0x1B), w2(n_bytes, 0xB1), w3(n_bytes, 0x4E);
+    std::vector<uint8_t> a(n_bytes * 4, 7);
+    const int8_t lut[4] = {{-3, -1, 1, 3}};
+    volatile int64_t sink = 0;
+
+    auto t0 = std::chrono::steady_clock::now();
+    for (int it = 0; it < {iters_gemv}; ++it) {{
+        sink += dot_2bit_lut_u8_block(w0.data(), a.data(), n_bytes, lut);
+    }}
+    double ms1 = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+    double gops1 = ({float(iters_gemv)} * n_bytes * 4.0) / (ms1 * 1e6);
+
+    int32_t out4[4];
+    auto q0 = std::chrono::steady_clock::now();
+    for (int it = 0; it < {iters_gemv // 4}; ++it) {{
+        dot_2bit_lut_u8_4row(w0.data(), w1.data(), w2.data(), w3.data(), a.data(), n_bytes, lut, out4);
+        sink += out4[0] + out4[1] + out4[2] + out4[3];
+    }}
+    double ms4 = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - q0).count();
+    double gops4 = ({float((iters_gemv // 4) * 4)} * n_bytes * 4.0) / (ms4 * 1e6);
+
+    SparseRowHotCache cache(4 * 1024 * 1024, 256, 64);
+    std::vector<uint8_t> row(256, 42), dst(256);
+    for (uint64_t i = 0; i < 4096; ++i) cache.insert(i, row.data());
+    auto c0 = std::chrono::steady_clock::now();
+    size_t hits = 0;
+    for (int it = 0; it < {iters_cache}; ++it) {{
+        hits += cache.try_get(static_cast<uint64_t>(it & 4095), dst.data()) ? 1 : 0;
+    }}
+    double cms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - c0).count();
+    double mlps = ({float(iters_cache)} / (cms * 1e3));
+
+    std::cout << "{{\\"gemv_1row_gops\\": " << gops1
+              << ", \\"gemv_4row_gops\\": " << gops4
+              << ", \\"gemv_4row_speedup\\": " << (gops4 / gops1)
+              << ", \\"engram_cache_m_lookups_s\\": " << mlps
+              << ", \\"sink\\": " << (sink & 1) << ", \\"hits\\": " << hits << "}}\\n";
+    return 0;
+}}
+"""
+    with tempfile.TemporaryDirectory(prefix="osmund-cpp-bench-") as td:
+        cpp = pathlib.Path(td) / "bench.cpp"
+        exe = pathlib.Path(td) / "bench"
+        cpp.write_text(src, encoding="utf-8")
+        native_dir = AI_ROOT / "llm-tune/native"
+        r = subprocess.run(
+            ["g++", "-O3", "-march=native", "-std=c++17", "-pthread", f"-I{native_dir}", str(cpp), "-o", str(exe)],
+            capture_output=True, text=True, timeout=30,
+        )
+        if r.returncode != 0:
+            subprocess.run(
+                ["g++", "-O3", "-std=c++17", "-pthread", f"-I{native_dir}", str(cpp), "-o", str(exe)],
+                check=True, capture_output=True, text=True, timeout=30,
+            )
+        out = subprocess.check_output([str(exe)], text=True, timeout=30).strip()
+        data = json.loads(out)
+        return {
+            "gemv_1row_gops": round(data["gemv_1row_gops"], 2),
+            "gemv_4row_gops": round(data["gemv_4row_gops"], 2),
+            "gemv_4row_speedup": round(data["gemv_4row_speedup"], 2),
+            "engram_cache_m_lookups_s": round(data["engram_cache_m_lookups_s"], 2),
+        }
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("--quick", action="store_true", help="Fast CI/smoke iteration counts")
+    a = ap.parse_args(argv)
+    iters = 5 if a.quick else 20
+    report = {
+        "ocr_v2": bench_ocr(iters),
+        "dual_pilot_v2": bench_dual_pilot(iters),
+        "router_and_gate": bench_router_and_gate(iters),
+        "llm_tune": bench_llm_tune(),
+        "cpp_native_kernels": bench_cpp_kernels(a.quick),
+    }
+    print(json.dumps(report, indent=2))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

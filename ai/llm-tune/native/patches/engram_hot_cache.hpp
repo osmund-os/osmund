@@ -27,10 +27,23 @@ namespace obuntu_llm {
 class SparseRowHotCache {
 public:
     SparseRowHotCache(size_t max_bytes, size_t row_bytes, size_t num_shards = 64)
-        : row_bytes_(row_bytes), num_shards_(num_shards) {
+        : row_bytes_(row_bytes) {
+        // Round num_shards_ to a power of two so shard lookup uses a 1-cycle bitmask instead of divq
+        size_t s = 1;
+        while (s < num_shards && s < (1u << 14)) s <<= 1;
+        num_shards_ = s;
+        shard_mask_ = num_shards_ - 1;
+
         size_t total_slots = (row_bytes > 0) ? (max_bytes / row_bytes) : 0;
-        slots_per_shard_ = (num_shards_ > 0) ? (total_slots / num_shards_) : 0;
-        if (slots_per_shard_ < 4) slots_per_shard_ = 4;
+        size_t raw_slots = (num_shards_ > 0) ? (total_slots / num_shards_) : 0;
+        // Round num_sets to a power of two (4-way associative) to avoid modulo division on hot lookup
+        size_t raw_sets = raw_slots / 4;
+        size_t sets = 1;
+        while ((sets << 1) <= raw_sets) sets <<= 1;
+        num_sets_ = sets;
+        set_mask_ = num_sets_ - 1;
+        slots_per_shard_ = num_sets_ * 4;
+
         shards_.resize(num_shards_);
         for (auto &sh : shards_) {
             sh.keys.assign(slots_per_shard_, UINT64_MAX);
@@ -46,10 +59,10 @@ public:
 
     bool try_get(uint64_t row_id, void *dst) {
         uint64_t h = splitmix64(row_id);
-        Shard &sh = shards_[static_cast<size_t>(h % num_shards_)];
+        Shard &sh = shards_[static_cast<size_t>(h & shard_mask_)];
         size_t base = bucket_base(h);
         std::lock_guard<std::mutex> lk(sh.mu);
-        for (size_t w = 0; w < 4 && (base + w) < slots_per_shard_; ++w) {
+        for (size_t w = 0; w < 4; ++w) {
             size_t slot = base + w;
             if (sh.keys[slot] == row_id) {
                 if (sh.freq[slot] < 255) sh.freq[slot]++;
@@ -63,11 +76,11 @@ public:
 
     void insert(uint64_t row_id, const void *src) {
         uint64_t h = splitmix64(row_id);
-        Shard &sh = shards_[static_cast<size_t>(h % num_shards_)];
+        Shard &sh = shards_[static_cast<size_t>(h & shard_mask_)];
         size_t base = bucket_base(h);
         std::lock_guard<std::mutex> lk(sh.mu);
         /* Deduplicate if another thread already inserted row_id while we were reading disk */
-        for (size_t w = 0; w < 4 && (base + w) < slots_per_shard_; ++w) {
+        for (size_t w = 0; w < 4; ++w) {
             size_t slot = base + w;
             if (sh.keys[slot] == row_id) {
                 if (sh.freq[slot] < 255) sh.freq[slot]++;
@@ -76,7 +89,7 @@ public:
         }
         size_t victim = base;
         uint8_t min_f = 255;
-        for (size_t w = 0; w < 4 && (base + w) < slots_per_shard_; ++w) {
+        for (size_t w = 0; w < 4; ++w) {
             size_t slot = base + w;
             if (sh.keys[slot] == UINT64_MAX) { victim = slot; break; }
             if (sh.freq[slot] < min_f) { min_f = sh.freq[slot]; victim = slot; }
@@ -142,17 +155,15 @@ public:
     }
 
 private:
-    struct Shard {
+    struct alignas(64) Shard {
         std::mutex mu;
         std::vector<uint64_t> keys;
         std::vector<uint8_t> freq;
         std::vector<uint8_t> data;
     };
 
-    size_t bucket_base(uint64_t h) const {
-        size_t num_sets = slots_per_shard_ / 4;
-        if (num_sets == 0) num_sets = 1;
-        return static_cast<size_t>((h >> 12) % num_sets) * 4;
+    inline size_t bucket_base(uint64_t h) const {
+        return static_cast<size_t>((h >> 12) & set_mask_) << 2;
     }
 
     static uint64_t splitmix64(uint64_t x) {
@@ -164,6 +175,9 @@ private:
 
     size_t row_bytes_;
     size_t num_shards_;
+    size_t shard_mask_;
+    size_t num_sets_;
+    size_t set_mask_;
     size_t slots_per_shard_;
     std::deque<Shard> shards_;
     std::atomic<uint64_t> hits_{0};

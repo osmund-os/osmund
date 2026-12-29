@@ -32,6 +32,8 @@ enabled = true
 require_confirmation = true
 # Deliberate physical mouse movement override for Pilot (yields control when user yanks the mouse)
 mouse_takeover = true
+# Mandatory visible pre-takeover countdown (ms) before first physical mouse/keyboard input (0..10000)
+takeover_grace_ms = 2500
 # Co-Pilot mode for external MCP agents: false lets you move your mouse freely while an agent works
 # (use HUD Pause / Super+Alt+Enter to pause, or Esc Esc to stop). true enables deliberate mouse-yank pause.
 mcp_mouse_takeover = false

@@ -51,9 +51,9 @@ _INFERD_CAPS_CACHE: dict[tuple[str, int], bool] = {}
 
 
 def configured_engine() -> str:
-    """OBUNTU_PILOT_ENGINE, else the saved choice, else the default."""
+    """OSMUND_PILOT_ENGINE / OBUNTU_PILOT_ENGINE, else the saved choice, else the default."""
     saved = (ap.load_user_providers().get("providers", {}).get("local-openai") or {}).get("engine", "")
-    for name in (os.environ.get("OBUNTU_PILOT_ENGINE", ""), str(saved)):
+    for name in (os.environ.get("OSMUND_PILOT_ENGINE", ""), os.environ.get("OBUNTU_PILOT_ENGINE", ""), str(saved)):
         if name.strip().lower() in ENGINES:
             return name.strip().lower()
     return DEFAULT_ENGINE
@@ -69,14 +69,15 @@ def set_engine(name: str) -> None:
 
 def configured_idle_timeout() -> int:
     """Seconds of idleness before unloading the pilot model from VRAM (0 = always loaded)."""
-    env_raw = os.environ.get("OBUNTU_PILOT_IDLE_TIMEOUT", "").strip()
-    if env_raw:
-        try:
-            v = int(env_raw)
-            if v >= 0:
-                return v
-        except ValueError:
-            pass
+    for var in ("OSMUND_PILOT_IDLE_TIMEOUT", "OBUNTU_PILOT_IDLE_TIMEOUT"):
+        env_raw = os.environ.get(var, "").strip()
+        if env_raw:
+            try:
+                v = int(env_raw)
+                if v >= 0:
+                    return v
+            except ValueError:
+                pass
     saved = (ap.load_user_providers().get("providers", {}).get("local-openai") or {}).get("idle_timeout")
     if saved is not None and not isinstance(saved, bool):
         try:
@@ -482,7 +483,7 @@ class OnDemandPilotProxy:
                 parsed = urllib.parse.urlsplit(self.path)
                 if self.command == "GET" and self._handle_probe(parsed.path):
                     return
-                if self.command == "POST" and parsed.path == "/obuntu/unload":
+                if self.command == "POST" and parsed.path in ("/obuntu/unload", "/osmund/unload"):
                     qs = urllib.parse.parse_qs(parsed.query)
                     force = (qs.get("force", ["0"])[0]).lower() in ("1", "true", "yes")
                     ok, msg = proxy.unload(force=force, reason="manual unload")

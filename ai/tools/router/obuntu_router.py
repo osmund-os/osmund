@@ -66,33 +66,75 @@ def detect_simd() -> tuple[str, ...]:
     return tuple(flags)
 
 
-def detect_hardware() -> HardwareProfile:
-    vram = 0
-    try:
-        out = subprocess.check_output(
-            ["nvidia-smi", "--query-gpu=memory.total", "--format=csv,noheader,nounits"],
-            text=True, stderr=subprocess.DEVNULL, timeout=3,
-        ).strip().splitlines()
-        if out:
-            vram = max(int(line.strip()) for line in out if line.strip().isdigit())
-    except Exception:
-        vram = 0
+def _nvidia_gpu_sleeping() -> bool:
+    """Return True if an NVIDIA PCI GPU is currently in RTD3 D3cold/suspended state."""
+    pci_root = pathlib.Path("/sys/bus/pci/devices")
+    if not pci_root.is_dir():
+        return False
+    saw_nvidia = False
+    for dev in pci_root.iterdir():
+        try:
+            vendor = (dev / "vendor").read_text(encoding="utf-8").strip().lower()
+            cls = (dev / "class").read_text(encoding="utf-8").strip().lower()
+        except OSError:
+            continue
+        if vendor == "0x10de" and (cls.startswith("0x0300") or cls.startswith("0x0302")):
+            saw_nvidia = True
+            try:
+                st = (dev / "power/runtime_status").read_text(encoding="utf-8").strip().lower()
+                if st != "suspended":
+                    return False
+            except OSError:
+                return False
+    return saw_nvidia
 
+
+def detect_hardware(*, allow_wake_gpu: bool = False) -> HardwareProfile:
+    """Probe local CPU/RAM/VRAM across Linux, macOS (Apple Silicon unified memory), and Windows.
+
+    Respects OSmund's RTD3 D3cold 0 W idle rule: never wakes a suspended NVIDIA GPU unless
+    `allow_wake_gpu=True` is explicitly requested.
+    """
+    sys_name = platform.system().lower()
+    arch = platform.machine().lower()
+    vram = 0
     ram_gib = 8.0
-    try:
-        for line in pathlib.Path("/proc/meminfo").read_text(encoding="utf-8").splitlines():
-            if line.startswith("MemTotal:"):
-                ram_gib = round(int(line.split()[1]) / (1024 * 1024), 1)
-                break
-    except OSError:
-        pass
+
+    if sys_name == "darwin":
+        try:
+            raw = subprocess.check_output(["sysctl", "-n", "hw.memsize"], text=True, stderr=subprocess.DEVNULL, timeout=2).strip()
+            if raw.isdigit():
+                ram_gib = round(int(raw) / (1024 ** 3), 1)
+                if arch in ("arm64", "aarch64"):
+                    # Apple Silicon unified memory: ~70% safely allocatable to Metal GPU
+                    vram = int(ram_gib * 1024 * 0.70)
+        except Exception:
+            pass
+    else:
+        try:
+            for line in pathlib.Path("/proc/meminfo").read_text(encoding="utf-8").splitlines():
+                if line.startswith("MemTotal:"):
+                    ram_gib = round(int(line.split()[1]) / (1024 * 1024), 1)
+                    break
+        except OSError:
+            pass
+        if allow_wake_gpu or not _nvidia_gpu_sleeping():
+            try:
+                out = subprocess.check_output(
+                    ["nvidia-smi", "--query-gpu=memory.total", "--format=csv,noheader,nounits"],
+                    text=True, stderr=subprocess.DEVNULL, timeout=3,
+                ).strip().splitlines()
+                if out:
+                    vram = max(int(line.strip()) for line in out if line.strip().isdigit())
+            except Exception:
+                vram = 0
 
     cores = max(1, os.cpu_count() or 4)
     return HardwareProfile(
         vram_mib=vram,
         ram_gib=ram_gib,
         cpu_cores=cores,
-        arch=platform.machine().lower(),
+        arch=arch,
         simd=detect_simd(),
     )
 
@@ -226,6 +268,34 @@ def route_request(
             engine_flags=("pure-cpu",),
         )
 
+    if route in ("executive", "cortex", "dual_pilot"):
+        if tier == "gpu_pro":
+            return RouteDecision(
+                specialist="osmund-cortex-4b",
+                tier=tier,
+                reason="Dual-Model Pilot v2 local executive planner (Qwen3-4B QLoRA) paired with Actor Pro 4B grounder",
+                cascade_stages=1,
+                engine="llama-server",
+                engine_flags=llama_kernel_flags(hw, vision=False),
+            )
+        if tier == "cpu_standard":
+            return RouteDecision(
+                specialist="obuntu-s2",
+                tier=tier,
+                reason="CPU standard executive fallback to 1.0 GiB English-pruned S2 planner",
+                cascade_stages=1,
+                engine="llama-server",
+                engine_flags=llama_kernel_flags(hw, vision=False),
+            )
+        return RouteDecision(
+            specialist="obuntu-actor-lite",
+            tier=tier,
+            reason="Ultra-low RAM (<540 MB) executive fallback to 332 MiB English-pruned Actor Lite",
+            cascade_stages=1,
+            engine="llama-server",
+            engine_flags=llama_kernel_flags(hw, vision=False),
+        )
+
     if route in ("plan", "s2", "multi_step"):
         if tier == "ultra_low":
             return RouteDecision(
@@ -271,7 +341,7 @@ def route_request(
         return RouteDecision(
             specialist="obuntu-actor-pro",
             tier=tier,
-            reason="4B MIT IQ4_XS visual actor + 3-stage GroundCascade (63.2% ScreenSpot-Pro, 67.5% OSWorld-G)",
+            reason="4B MIT IQ4_XS visual actor + 3-stage GroundCascade (65.15% ScreenSpot-Pro, 71.37% OSWorld-G, GRPO v7)",
             cascade_stages=stages,
             engine="llama-server",
             engine_flags=llama_kernel_flags(hw, vision=True),

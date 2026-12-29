@@ -30,6 +30,16 @@ SAMPLE_XML = """<desktop>
 
 class DualPilotTests(unittest.TestCase):
     def test_exact_element_id_skips_grounder(self):
+        # Also verify hardened JSON repair (trailing commas + unclosed <think>) and vectorized diff parity
+        parsed = dp._parse_json_object('<think>reasoning cut off... {"action":"click","element_id":"e1",}')
+        self.assertIsNotNone(parsed)
+        self.assertEqual(parsed["action"], "click")
+        self.assertEqual(parsed["element_id"], "e1")
+        same = _png_bytes((40, 40, 40), (320, 180))
+        diff = _png_bytes((120, 120, 120), (320, 180))
+        self.assertEqual(dp._screen_diff_ratio(same, same), 0.0)
+        self.assertGreater(dp._screen_diff_ratio(same, diff), 0.99)
+
         calls = []
 
         def fake_http(url, payload, timeout=120.0):

@@ -51,10 +51,12 @@ Return ONLY ONE valid JSON object for the single next action (always keep `subgo
 
 High-scoring Ubuntu GNOME strategy:
 1. Choose the cleanest modality: use `run_in_terminal` (`open_new:true` first time) for OS configs, file search/edits, VSCode settings/code, spreadsheet/document scripting (or inspecting files before/after GUI edits); use `element_id` / visual `target` / `sequence` for browser, GIMP, VLC, Thunderbird, or GUI-only state.
-2. If an app (LibreOffice, VSCode, GIMP, etc.) already has a file open and you modify that file via terminal, either save/close the app first or reload it so the open GUI doesn't overwrite your changes!
-3. Desktop and file-manager icons require `double_click`, never single `click`.
-4. NEVER repeat anything listed in FAILED ATTEMPTS. Switch strategy immediately.
-5. Before returning `done`, verify every requirement is actually saved on disk (`ctrl+s` or terminal check) and mark all `subgoals` as `[DONE]`."""
+2. DISCOVERY FIRST — NEVER guess file paths, config files, or `gsettings` schemas! Before editing a file or setting via terminal, inspect what actually exists (`find ~ -maxdepth 3 -not -path '*/.*'`, `ls ~/.config/`, `dconf dump /org/gnome/terminal/`, `gsettings list-schemas | grep -i ...`).
+3. OFFLINE SAFE — NEVER run `pip install` or invent fake CLI flags (e.g. `libreoffice --macro=` does NOT exist). Check available Python libs first or use stdlib (`zipfile`, `xml.etree.ElementTree`, `csv`, `json`, `configparser`, `sqlite3`). For open LibreOffice Calc/Writer/Impress sheets, either use real GUI shortcuts (`Ctrl+D` Fill Down in Calc, `Ctrl+S` Save) OR close the app (`Ctrl+Q`) before editing the file on disk.
+4. Desktop and file-manager icons require `double_click`, never single `click`.
+5. NEVER repeat anything listed in FAILED ATTEMPTS. Switch strategy immediately.
+6. Before returning `done`, verify every requirement is actually saved on disk (`ctrl+s` or terminal check) and mark all `subgoals` as `[DONE]`.
+7. INFEASIBLE TASKS: If the requested operation is genuinely impossible or natively unsupported in the installed software/environment (e.g. GIMP native CMYK color mode, missing irreplaceable files/accounts), IMMEDIATELY return {"action":"fail","say":"exact reason"} — NEVER keep clicking dialogs or return "done"."""
 
 VALID_ACTIONS = frozenset({
     "click", "double_click", "right_click", "type", "key", "scroll",

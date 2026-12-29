@@ -63,6 +63,8 @@ class TestOsmundLlmTune(unittest.TestCase):
         ids = {p["profile_id"] for p in profiles}
         self.assertIn("adaptive-generic", ids)
         self.assertIn("dell-precision-7680", ids)
+        self.assertIn("headless-cpu-node", ids)
+        self.assertIn("workstation-gpu-16g", ids)
 
     def test_cli_self_test_flag(self):
         env = dict(os.environ, CUDA_VISIBLE_DEVICES="", PYTHONDONTWRITEBYTECODE="1")

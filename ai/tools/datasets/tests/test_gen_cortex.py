@@ -176,6 +176,14 @@ class GenCortexTests(unittest.TestCase):
         for k, v in seen.items():
             self.assertTrue(v, f"Missing expected discovery/offline episode: {k}")
 
+    def test_cortex_system_prompt_matches_dual_pilot_verbatim(self):
+        osworld_dir = pathlib.Path(__file__).resolve().parents[2] / "bench/osworld"
+        if str(osworld_dir) not in sys.path:
+            sys.path.insert(0, str(osworld_dir))
+        import dual_pilot as dp
+
+        self.assertEqual(gc.CORTEX_SYSTEM, dp.PLANNER_SYSTEM)
+
 
 if __name__ == "__main__":
     unittest.main()

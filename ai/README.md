@@ -8,12 +8,12 @@ Local-first AI hub, S1/S2 planner, grounder, OCR v2, 4-tier VRAM/RAM/NVMe/RPC LL
 
 | Path | What Lives Here |
 | :--- | :--- |
-| [`ai/hub/`](./hub/) | Local AI hub runtime (`ai/`, `computer/`, `voice/`, `system/agent_api.py`), S1/S2 planner, OCR v2 (`screen_ocr.py`), grounder, step verifier, CLI entrypoints, and `ai-policy.toml` / `cascade.json` defaults |
-| [`ai/llm-tune/`](./llm-tune/) | **4-Tier LLM Hardware Tuner (`osmund-llm-tune`)** — hardware prober, model-agnostic GGUF splitter (`VRAM -> RAM -> NVMe -> LAN/Tailscale RPC`), RTD3 D3cold 0 W idle socket proxy, machine profiles (`adaptive-generic.toml`, `dell-precision-7680.toml`), C/C++ roofline & MoE/Engram patches (`native/`), and [`SKILL.md`](./llm-tune/SKILL.md) |
-| [`ai/crates/`](./crates/) | Dedicated Rust workspace for `osmund-ai-core` (AI threads contract) and `osmund-s1` (on-device MiniLM 4-head CPU router via dynamic ONNX Runtime) |
-| [`ai/tools/`](./tools/) | Training, export, evaluation, and CPU INT8 ONNX optimisation pipelines (`training/`, `datasets/`, `gym/`, `bench/`, `router/`, `inferd/`, `longctx/`, `llamacpp/`, `kaggle/`) |
-| [`ai/docs/models/`](./docs/models/) | Open-weight model catalog, architecture notes, cascade policy, evaluation scorecards, and upstream licences |
-| [`ai/scripts/`](./scripts/) | Unified CPU-only test runner (`run-ai-tests.sh`) and `.deb` model packaging scripts (`build-model-deb.sh`, `package-models.sh`) |
+| [`ai/hub/`](./hub/) | Local AI hub runtime (`ai/`, `computer/`, `voice/`, `system/agent_api.py`, `system/agent_layer.py`), `TakeoverGate` (`takeover_grace_ms = 2500`, 100% `osmund-mcp-contract.json` parity), S1/S2 planner, OCR v2 (`screen_ocr.py`), grounder, step verifier, canonical `osmund-*` CLI entrypoints, and `ai-policy.toml` / `cascade.json` defaults |
+| [`ai/llm-tune/`](./llm-tune/) | **4-Tier LLM Hardware Tuner (`osmund-llm-tune`)** — hardware prober, model-agnostic GGUF splitter (`VRAM -> RAM -> NVMe -> LAN/Tailscale RPC`), RTD3 D3cold 0 W idle socket proxy, machine profiles (`adaptive-generic.toml`, `dell-precision-7680.toml`, `headless-cpu-node.toml`, `workstation-gpu-16g.toml`), C/C++ roofline & 4-row AVX-VNNI/NEON GEMV / MoE / Engram hot-cache patches (`native/`), and [`SKILL.md`](./llm-tune/SKILL.md) |
+| [`ai/crates/`](./crates/) | Dedicated Rust workspace for `osmund-ai-core` (AI threads contract, OSmund-first paths) and `osmund-s1` (on-device MiniLM 4-head CPU router via dynamic ONNX Runtime) |
+| [`ai/tools/`](./tools/) | Training, export, evaluation, unified `osmund-router` (RTD3-safe cross-OS hardware detection + `osmund-cortex-4b` Dual Pilot v2 routing), and lossless 7-bit Static QDQ INT8 CPU ONNX optimisation (`training/`, `datasets/`, `gym/`, `bench/`, `router/`, `inferd/`, `longctx/`, `llamacpp/`, `kaggle/`) |
+| [`ai/docs/models/`](./docs/models/) | Canonical machine-readable model registry ([`registry.json`](./docs/models/registry.json)), architecture notes, cascade policy, evaluation scorecards, and upstream licences |
+| [`ai/scripts/`](./scripts/) | Unified CPU-only test runner (`run-ai-tests.sh`), reproducible CPU benchmark harness (`bench-ai-cpu.py`), and `.deb` model packaging scripts (`build-model-deb.sh`, `package-models.sh`) |
 
 ## CPU-Only Verification
 
