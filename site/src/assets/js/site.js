@@ -167,7 +167,7 @@
       var ua = (navigator.userAgent || "").toLowerCase();
       var targetHash = "";
       var label = "";
-      if (ua.indexOf("android") !== -1) { targetHash = "mobile-install"; label = "Android Phone detected — OSmund Mobile WebUSB & Companion ready."; }
+      if (ua.indexOf("android") !== -1) { targetHash = "mobile-install"; label = "Android Phone detected — OSmund Mobile is Coming Soon (preview roadmap & WebUSB dry-run)."; }
       else if (ua.indexOf("windows") !== -1) { targetHash = "windows-installer"; label = "Windows detected — Explorer-free Windows 11 installer selected."; }
       else if (ua.indexOf("linux") !== -1) { targetHash = "ubuntu-iso"; label = "Linux detected — Ubuntu 26.04 LTS ISO & signed APT selected."; }
       var banner = document.querySelector("[data-os-detect-msg]");

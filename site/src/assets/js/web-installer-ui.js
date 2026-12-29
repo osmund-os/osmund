@@ -91,9 +91,9 @@
     if (!downloadLinksEl) return;
     if (!rel || !rel.assets || !rel.assets.length) {
       downloadLinksEl.innerHTML =
-        '<span>Official prebuilt <code>mobile-v*</code> bundles appear here automatically as soon as published on ' +
+        '<span><strong>Coming Soon:</strong> Official prebuilt <code>mobile-v*</code> bundles will appear here automatically once published on ' +
         '<a href="https://github.com/osmund-os/osmund/releases" rel="noopener noreferrer" style="text-decoration:underline;">GitHub Releases</a>. ' +
-        "You can also select local <code>boot.img</code> / <code>vendor_boot.img</code> / <code>rootfs.img</code> + <code>SHA256SUMS</code> files above right now.</span>";
+        "Developers can load local <code>boot.img</code> / <code>vendor_boot.img</code> / <code>rootfs.img</code> + <code>SHA256SUMS</code> files or run the Dry-Run Demo today.</span>";
       return;
     }
     var links = rel.assets
@@ -145,9 +145,9 @@
         renderReleaseDownloads(mobileReleases[0]);
         log("Discovered " + mobileReleases.length + " official OSmund Mobile release(s) on GitHub.");
       } else {
-        releaseSelect.innerHTML = '<option value="local">Local Build / Dry-Run Demo (awaiting first mobile-v* release)</option>';
+        releaseSelect.innerHTML = '<option value="local">Coming Soon — Dry-Run Demo / Local Developer Builds</option>';
         if (releaseStatus) {
-          releaseStatus.textContent = "Auto-linked to osmund-os/osmund mobile-v* releases. Load local built .img files or run the Safe Pixel 6 Pro Dry-Run Demo today.";
+          releaseStatus.textContent = "OSmund Mobile is Coming Soon (awaiting first public mobile-v* release). Try the Safe Pixel 6 Pro Dry-Run Demo or load local developer .img builds.";
         }
         renderReleaseDownloads(null);
       }

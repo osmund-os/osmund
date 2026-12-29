@@ -13,11 +13,11 @@
   </author>
 
   <entry>
-    <title>OSmund Platform Redesign &amp; Live Mobile WebUSB Browser Installer on osmund.uk</title>
-    <link href="https://osmund.uk/mobile/install/"/>
+    <title>OSmund Platform Redesign &amp; Mobile Preview (Coming Soon) on osmund.uk</title>
+    <link href="https://osmund.uk/mobile/"/>
     <id>https://osmund.uk/mobile/install/#launch-2026-12-29</id>
     <updated>2026-12-29T20:40:00Z</updated>
-    <summary>osmund.uk now showcases the full 5-platform OSmund ecosystem — Linux (v1.0.0, pure-Bloodlang osmund-shell, &lt;50ms layouts), Explorer-free Windows 11 (windows-v0.3.0), Native Linux OSmund Mobile with live WebUSB Fastboot browser flashing, &lt;400 MB Headless nodes, and self-hosted OSmund Cloud.</summary>
+    <summary>osmund.uk now showcases the full 5-platform OSmund ecosystem — Linux (v1.0.0, pure-Bloodlang osmund-shell, &lt;50ms layouts), Explorer-free Windows 11 (windows-v0.3.0), OSmund Mobile (Coming Soon — Native ARM64 Linux + WebUSB dry-run preview), &lt;400 MB Headless nodes, and self-hosted OSmund Cloud.</summary>
   </entry>
 
   <entry>
