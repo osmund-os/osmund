@@ -1,0 +1,14 @@
+[package]
+name = "osmund-mcp"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+homepage.workspace = true
+repository.workspace = true
+description = "Shared MCP protocol traits and human-first Computer Use safety gates (2.5s grace countdown, mouse-yank override) for OSmund."
+
+[dependencies]
+osmund-core = { path = "../osmund-core" }
+
+[lints]
+workspace = true

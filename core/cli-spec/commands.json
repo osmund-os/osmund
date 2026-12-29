@@ -1,0 +1,14 @@
+{
+  "cli": "osmund",
+  "legacy_aliases": ["obuntu", "obuntu-win"],
+  "commands": {
+    "status": "Show OS delta status, RAM/idle metrics, active theme, and security posture.",
+    "doctor": "Diagnose and repair (--fix) shell, MCP registration, themes, and policies.",
+    "audit": "Run Cyber Essentials Plus v3.3.1 checks (--ce-plus) and export evidence.",
+    "theme": "Switch coordinated dark/light themes (osmund theme dark | light | <id>).",
+    "mcp": "Start local/computer MCP servers or register across AI clients (osmund mcp register).",
+    "computer": "Semantic desktop control & pilot safety commands (observe, stop, resume).",
+    "ai": "Local-first LLM planner, hardware probe, and idle-sleep model manager.",
+    "snapshot": "Manage whole-OS rollback snapshots (Btrfs/Snapper on Linux, restore points on Windows)."
+  }
+}

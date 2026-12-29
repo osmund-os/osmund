@@ -1,0 +1,20 @@
+[workspace]
+resolver = "2"
+members = [
+    "core/crates/osmund-core",
+    "core/crates/osmund-mcp",
+    "core/crates/osmund-doctor-core",
+    "runtimes/abi-core",
+    "os/headless/crates/osmund-headless",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+homepage = "https://osmund.uk"
+repository = "https://github.com/osmund-os/osmund"
+authors = ["OSmund Contributors <hello@osmund.uk>"]
+
+[workspace.lints.rust]
+unsafe_code = "forbid"

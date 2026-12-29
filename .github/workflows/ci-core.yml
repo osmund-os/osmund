@@ -1,0 +1,38 @@
+name: CI Core & Shared Traits
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'Cargo.toml'
+      - 'core/**'
+      - 'runtimes/abi-core/**'
+      - 'os/headless/**'
+      - '.github/workflows/ci-core.yml'
+  pull_request:
+    paths:
+      - 'Cargo.toml'
+      - 'core/**'
+      - 'runtimes/abi-core/**'
+      - 'os/headless/**'
+      - '.github/workflows/ci-core.yml'
+
+jobs:
+  rust-traits:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Run shared trait workspace tests (zero unsafe)
+        run: cargo test --workspace --all-targets
+
+  theme-manifest-check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify generated Linux/Windows/Web themes match manifest.json
+        run: python3 core/scripts/generate-themes.py --check

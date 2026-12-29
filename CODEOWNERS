@@ -1,0 +1,11 @@
+# Strict pillar ownership so parallel worktree threads & delegates never collide
+/core/                @osmund-os/core
+/core/crates/osmund-doctor-core/ @osmund-os/doctor
+/os/linux/            @osmund-os/linux
+/os/windows/          @osmund-os/windows
+/os/headless/         @osmund-os/headless
+/runtimes/            @osmund-os/runtimes
+/ai/                  @osmund-os/ai
+/cloud/               @osmund-os/site-cloud
+/site/                @osmund-os/site-cloud
+/core/brand/social/   @osmund-os/social

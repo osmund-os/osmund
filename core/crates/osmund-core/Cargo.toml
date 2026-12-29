@@ -1,0 +1,11 @@
+[package]
+name = "osmund-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+homepage.workspace = true
+repository.workspace = true
+description = "Shared OS-agnostic traits, themes, Cyber Essentials Plus audit types, and PII redaction for OSmund (Linux, Windows, Headless)."
+
+[lints]
+workspace = true

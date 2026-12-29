@@ -1,0 +1,40 @@
+{
+  "standard": "Cyber Essentials Plus v3.3.1",
+  "controls": [
+    {
+      "id": "ce-firewall",
+      "title": "Host Firewall Enabled & Default-Deny Inbound",
+      "linux": "ufw status verbose (default deny incoming)",
+      "windows": "Windows Defender Firewall enabled across Domain/Private/Public profiles",
+      "headless": "nftables/ufw default deny incoming; SSH/Tailscale allowlist only"
+    },
+    {
+      "id": "ce-encryption",
+      "title": "Full Disk Encryption Active",
+      "linux": "LUKS2 root volume active + Canonical UEFI Secure Boot",
+      "windows": "BitLocker / Device Encryption active + UEFI Secure Boot",
+      "headless": "LUKS2 root + encrypted state partition"
+    },
+    {
+      "id": "ce-updates",
+      "title": "Automatic Security Updates & Supported Upstream Base",
+      "linux": "Untouched Ubuntu 26.04 LTS base + unattended-upgrades + Trivy USN/KEV",
+      "windows": "Windows Update security channel preserved + WinGet package hygiene",
+      "headless": "Untouched Ubuntu 26.04 LTS minimal server + unattended-upgrades"
+    },
+    {
+      "id": "ce-telemetry",
+      "title": "Zero Consumer Ads & Telemetry",
+      "linux": "apport/whoopsie/ubuntu-report/popularity-contest purged & pinned out; browser & CLI opt-outs",
+      "windows": "22+ Windows AI/Recall/Copilot/DiagTrack policies enforced; Explorer-free shell",
+      "headless": "No GUI, no telemetry daemons, loopback-only local AI endpoints"
+    },
+    {
+      "id": "ce-isolation",
+      "title": "Least Privilege & Agent Sandboxing",
+      "linux": "AppArmor enforcing + Bubblewrap sandbox + human-in-the-loop MCP gates",
+      "windows": "Standard non-admin session + explicit UAC + human-in-the-loop MCP gates",
+      "headless": "Dedicated unprivileged agent user + Bubblewrap/systemd DynamicUser sandboxing"
+    }
+  ]
+}

@@ -1,0 +1,60 @@
+{
+  "schema_version": "1.0.0",
+  "protocol_versions": ["2024-11-05", "2025-03-26", "2025-06-18"],
+  "servers": {
+    "osmund-local": {
+      "legacy_alias": "obuntu-local",
+      "description": "Read-only system health, hardware, security audit, snapshot, and LLM planning tools shared identically across Ubuntu, Windows, and Headless nodes.",
+      "tools": [
+        "obuntu_state",
+        "obuntu_set",
+        "obuntu_system_health",
+        "obuntu_hardware_info",
+        "obuntu_journal_errors",
+        "obuntu_security_audit",
+        "obuntu_snapshots_list",
+        "obuntu_ai_models",
+        "obuntu_llm_probe",
+        "obuntu_llm_plan"
+      ]
+    },
+    "osmund-computer": {
+      "legacy_alias": "obuntu-computer",
+      "description": "Human-first semantic desktop automation (AT-SPI2/UI Automation + local OCR + loopback CDP + live HUD safety gates).",
+      "tools": [
+        "computer_observe",
+        "computer_click",
+        "computer_hover",
+        "computer_drag",
+        "computer_scroll",
+        "computer_type",
+        "computer_type_secret",
+        "computer_key",
+        "computer_extract_text",
+        "computer_locate_visual",
+        "computer_annotate",
+        "computer_focus_window",
+        "computer_open_app",
+        "computer_open_url",
+        "computer_browser",
+        "computer_macro",
+        "computer_recipe",
+        "computer_request_access",
+        "computer_request_secret",
+        "computer_run_with_secret",
+        "computer_stop"
+      ]
+    }
+  },
+  "safety_policy": {
+    "takeover_grace_ms": 2500,
+    "takeover_grace_description": "Mandatory visible pre-takeover countdown before the first physical mouse or keyboard input so the human owner always has time to notice and cancel via mouse movement, Esc Esc, or clicking Stop.",
+    "mouse_yank_override": true,
+    "require_confirm_sensitive": true,
+    "allow_clipboard_read": false,
+    "pause_on_lock_screen": true,
+    "loopback_only_cdp": "127.0.0.1",
+    "pii_redaction": true,
+    "hud_clear_on_stop": true
+  }
+}

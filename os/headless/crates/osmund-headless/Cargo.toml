@@ -1,0 +1,16 @@
+[package]
+name = "osmund-headless"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+homepage.workspace = true
+repository.workspace = true
+description = "OSmund Headless: minimal agent-only OS adapter implementing osmund-core & osmund-doctor-core traits (<400 MB idle RAM, zero GUI)."
+
+[dependencies]
+osmund-core = { path = "../../../../core/crates/osmund-core" }
+osmund-doctor-core = { path = "../../../../core/crates/osmund-doctor-core" }
+osmund-mcp = { path = "../../../../core/crates/osmund-mcp" }
+
+[lints]
+workspace = true
