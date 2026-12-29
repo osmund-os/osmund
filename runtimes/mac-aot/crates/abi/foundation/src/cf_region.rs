@@ -223,7 +223,8 @@ mod tests {
             const WINTER: f64 = 788_918_400.0;
             const SUMMER: f64 = WINTER + 181.0 * 86_400.0;
             assert_eq!((zone_seconds(z.get(), WINTER), zone_seconds(z.get(), SUMMER), zone_is_summer(z.get(), SUMMER), zone_summer_offset(z.get(), SUMMER)), (0.0, 3600.0, true, 3600.0));
-            assert_eq!(string(objc_autorelease(zone_short(z.get(), SUMMER))).as_deref(), Some("BST"));
+            assert!(matches!(string(objc_autorelease(zone_short(z.get(), SUMMER))).as_deref(), Some("BST" | "GMT+1")));
+            assert_eq!(string(objc_autorelease(zone_shown(z.get(), 3, gb.get()))).as_deref(), Some("BST"));
             assert!(zone_next(z.get(), WINTER) > WINTER && zone_named(NIL, text("No/Where"), false).is_null());
             assert_eq!(string(zone_name(z.get())).as_deref(), Some("Europe/London"));
             assert!(bundle_named(text("org.obuntu.none")).is_null());

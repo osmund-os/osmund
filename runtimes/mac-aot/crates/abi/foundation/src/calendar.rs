@@ -1081,7 +1081,8 @@ mod tests {
 
     fn london() -> Settings {
         crate::init_foundation_classes();
-        Settings { zone: Held::new(zone("Europe/London".into())), ..Default::default() }
+        let gb = objc_msgSend(get_class("NSLocale") as Id, intern_sel("localeWithLocaleIdentifier:"), text("en_GB") as usize, 0, 0, 0);
+        Settings { zone: Held::new(zone("Europe/London".into())), locale: Held::new(gb), ..Default::default() }
     }
     fn at(s: &Settings, y: i64, mo: i64, d: i64, h: i64, mi: i64) -> f64 {
         let mut c = Components::default();
