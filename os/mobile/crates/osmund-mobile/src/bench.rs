@@ -12,6 +12,7 @@ use crate::device::{classify_any_phone, ArbitraryPhoneCapabilities, DeviceProfil
 use crate::mcp_server::build_canonical_mobile_ui_mcp_server;
 use crate::payments::{evaluate_uk_payments, AvbBootState};
 use crate::power::{evaluate_power_budget, select_ltpo_refresh_hz, PowerTelemetry};
+use crate::safe_area::DisplaySafeArea;
 use crate::sandbox::{assess_android_sandbox, AndroidSandboxPolicy};
 use crate::semantic_ui::MobileUiScene;
 use crate::shell_wm::render_wm_mobile_config;
@@ -56,7 +57,7 @@ pub fn run_mobile_benchmarks(
     let apple_sandbox =
         PerAppSandboxSpec::hardened_default(AppEcosystem::AppleIosAot, "uk.osmund.demo");
 
-    let mut cases = Vec::with_capacity(11);
+    let mut cases = Vec::with_capacity(12);
 
     let cap = ArbitraryPhoneCapabilities {
         soc_family: device.soc_family,
@@ -146,6 +147,19 @@ pub fn run_mobile_benchmarks(
     cases.push(measure("mcp_find_and_tap_rt", iters, || {
         black_box(mcp_server.handle_message(black_box(find_req)));
         black_box(mcp_server.handle_message(black_box(tap_req)));
+    }));
+
+    let cracked_safe_area = DisplaySafeArea::apply_preset(
+        "cracked-bottom",
+        device.display.logical_width_dp(),
+        device.display.logical_height_dp(),
+    )
+    .unwrap_or_default();
+    cases.push(measure("compute_healthy_viewport", iters * 10, || {
+        black_box(cracked_safe_area.compute_healthy_viewport(
+            black_box(device.display.logical_width_dp()),
+            black_box(device.display.logical_height_dp()),
+        ));
     }));
 
     MobileBenchmarkSuite {

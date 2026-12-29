@@ -48,6 +48,8 @@ cargo run --manifest-path os/mobile/Cargo.toml -- sandbox --device qualcomm-fair
 cargo run --manifest-path os/mobile/Cargo.toml -- payments --device google-raven
 cargo run --manifest-path os/mobile/Cargo.toml -- classify --soc qualcomm --mainline-ready
 cargo run --manifest-path os/mobile/Cargo.toml -- mcp-selftest --device google-raven
+# Configure Display Safe Area / broken-screen dead-zone masking (~/.config/osmund/display-safe-areas.json):
+cargo run --manifest-path os/mobile/Cargo.toml -- safe-area set --device google-raven --preset cracked-bottom --json
 # Start native JSON-RPC 2.0 MCP stdio server (0 vision tokens, <1 ms local round-trip):
 cargo run --manifest-path os/mobile/Cargo.toml -- mcp --device google-raven
 

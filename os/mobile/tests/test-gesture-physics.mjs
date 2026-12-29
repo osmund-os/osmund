@@ -110,4 +110,77 @@ const gp = require("../shell/GesturePhysics.js");
   assert.equal(gp.layoutModeForViewport(480, 1040, true).mode, "desktop-tiling");
 }
 
-console.log("OK: GesturePhysics.js touch, edge gestures, LTPO VRR, and convergent layout tests passed.");
+// 7. Display Safe Area / Broken Screen Dead-Zone Masking + remapped edge gestures
+{
+  const brokenScreen = {
+    output: "DSI-1",
+    enabled: true,
+    mask_oled_black: true,
+    auto_collapse_dead_zones: true,
+    insets: { top: 36, bottom: 180, left: 0, right: 0 },
+    dead_zones: [
+      { x: 0, y: 860, width: 480, height: 180, mask_black: true, label: "Cracked bottom" },
+      { x: 420, y: 0, width: 60, height: 1040, mask_black: true, label: "Dead right strip" },
+    ],
+  };
+
+  const hv = gp.computeHealthyViewport(480, 1040, brokenScreen);
+  assert.equal(hv.x, 0);
+  assert.equal(hv.y, 36);
+  assert.equal(hv.width, 420);
+  assert.equal(hv.height, 824);
+  assert.equal(hv.clamped, false);
+
+  // Ghost touch starting in shattered bottom dead zone MUST be rejected
+  const ghost = gp.classifyGesture({
+    startX: 200,
+    startY: 980,
+    endX: 200,
+    endY: 750,
+    screenWidthDp: 480,
+    screenHeightDp: 1040,
+    durationMs: 120,
+    safeArea: brokenScreen,
+  });
+  assert.equal(ghost.action, "blocked-dead-zone");
+  assert.equal(ghost.committed, false);
+
+  // Swipe up from the NEW healthy bottom edge (y=850, inside healthy 36..860) -> Home!
+  const remappedHome = gp.classifyGesture({
+    startX: 200,
+    startY: 850,
+    endX: 200,
+    endY: 700,
+    screenWidthDp: 480,
+    screenHeightDp: 1040,
+    durationMs: 120,
+    safeArea: brokenScreen,
+  });
+  assert.equal(remappedHome.action, "home");
+  assert.equal(remappedHome.committed, true);
+
+  // Swipe inward from the NEW healthy right edge (x=410, inside healthy 0..420) -> Back!
+  const remappedBack = gp.classifyGesture({
+    startX: 410,
+    startY: 400,
+    endX: 300,
+    endY: 400,
+    screenWidthDp: 480,
+    screenHeightDp: 1040,
+    durationMs: 120,
+    safeArea: brokenScreen,
+  });
+  assert.equal(remappedBack.action, "back");
+  assert.equal(remappedBack.committed, true);
+
+  // Extreme insets clamp cleanly to >= 240x320dp
+  const extreme = gp.computeHealthyViewport(480, 1040, {
+    enabled: true,
+    insets: { top: 900, bottom: 900, left: 400, right: 400 },
+  });
+  assert.equal(extreme.clamped, true);
+  assert.ok(extreme.width >= gp.MIN_HEALTHY_WIDTH_DP);
+  assert.ok(extreme.height >= gp.MIN_HEALTHY_HEIGHT_DP);
+}
+
+console.log("OK: GesturePhysics.js touch, edge gestures, safe-area dead-zone masking, LTPO VRR, and convergent layout tests passed.");

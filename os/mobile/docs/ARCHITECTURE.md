@@ -74,3 +74,14 @@ For the full sandbox, `cgroup v2` freezer, `nftables` netns, and NFC passthrough
   - **Payment / Banking / NFC Hard Block:** `nfc-arm-button`, `wallet.armNfc`, `qs-nfc-toggle`, and any active banking/wallet window are redacted (`<REDACTED_PAYMENT_SURFACE>`) and hard-blocked from AI automation.
   - **Automatic PII Redaction:** All tool outputs pass through `osmund_core::redact_pii_cow` (redacting emails, secrets, tokens, PEM keys, and Luhn payment card numbers).
 
+---
+
+## 6. Display Safe Area & Broken-Screen Dead-Zone Masking
+
+Shares the cross-OS **`~/.config/osmund/display-safe-areas.json`** contract (`DisplaySafeArea`, `EdgeInsets { top, bottom, left, right }`, `DeadZoneRect`) across Linux, Windows, and Mobile (`os/mobile/crates/osmund-mobile/src/safe_area.rs`):
+
+- **Compositor (`osmund-wm`):** `osmund-mobile safe-area render-wm` and `render_wm_mobile_config_with_safe_area()` emit `monitor = DSI-1, addreserved, <top>, <bottom>, <left>, <right>` so every native Linux, Apple `.ipa` AOT, and Android `.apk` AOT app window tiles strictly inside the unobstructed healthy screen area.
+- **Liquid Glass Touch Shell (`MobileShell.qml` + `GesturePhysics.js`):** Live-watches `~/.config/osmund/display-safe-areas.json`, anchors the entire touch shell (StatusBar, Wallet, Quick Settings, App Launcher, Virtual Keyboard, Dock, Gesture Pill, and LockScreen PIN pad) inside `safeViewport`, paints masked broken regions pure `#000000` OLED black, swallows phantom digitizer ghost touches, and remaps edge gestures (`home`, `overview`, `back`, `quick-privacy`) to the new healthy screen borders.
+- **Usability Safety Clamp:** Always guarantees `>= 240×320 dp` minimum usable viewport so misconfigured insets can never lock the user out of their phone.
+
+
