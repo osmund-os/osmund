@@ -15,7 +15,11 @@ use osmund_core::{
 };
 use osmund_doctor_core::json::{parse_json, JsonObject, JsonValue};
 use osmund_doctor_core::RedactedCrashReport;
-use osmund_mcp::{is_supported_protocol_version, McpToolProvider, SUPPORTED_PROTOCOL_VERSIONS};
+use osmund_mcp::semantic::OSMUND_UI_TOOLS;
+use osmund_mcp::{
+    is_supported_protocol_version, McpJsonRpcServer, McpToolProvider, SafetyPolicy,
+    SUPPORTED_PROTOCOL_VERSIONS,
+};
 
 use crate::btrfs::{evaluate_boot_health, BootRollbackDecision};
 use crate::doctor::propose_headless_playbooks;
@@ -25,22 +29,46 @@ use crate::sandbox::{
     build_bwrap_plan, build_isolated_browser_plan, build_virtual_wayland_plan, SandboxConfig,
     SandboxNetworkMode, VirtualSessionAllocator,
 };
+use crate::semantic::{
+    new_system_semantic_provider, HeadlessSemanticBackend, SystemSemanticMcpProvider,
+};
 use crate::HeadlessNode;
 
-/// Local MCP tool provider exposing OSmund Headless operations with zero external dependencies.
+/// Local MCP tool provider exposing OSmund Headless OS tools + all 13 canonical Zero-Vision
+/// Semantic UI `ui_*` tools (`osmund_mcp::semantic::SemanticUiBackend`) with zero external deps.
 pub struct HeadlessMcpServer {
     node: HeadlessNode,
     sessions: Mutex<VirtualSessionAllocator>,
+    semantic: Mutex<SystemSemanticMcpProvider>,
     now_unix: u64,
 }
 
 impl HeadlessMcpServer {
     pub fn new(node: HeadlessNode, now_unix: u64) -> Self {
+        let policy = SafetyPolicy::default()
+            .with_grace_ms(0)
+            .with_idle_rearm_secs(3600);
+        let provider =
+            new_system_semantic_provider("default", policy.clone()).unwrap_or_else(|_| {
+                osmund_mcp::semantic::new_semantic_mcp_provider(
+                    HeadlessSemanticBackend::new_default(),
+                    policy,
+                )
+            });
+        provider.arm_at(osmund_mcp::semantic::system_unix_secs());
         Self {
             node,
             sessions: Mutex::new(VirtualSessionAllocator::new()),
+            semantic: Mutex::new(provider),
             now_unix,
         }
+    }
+
+    /// Wraps this provider in the shared zero-`dyn` `osmund_mcp::McpJsonRpcServer`
+    /// supporting both NDJSON and LSP `Content-Length` framing, 4 MiB DoS cap, and
+    /// MCP 2025-06-18 tool annotations.
+    pub fn into_jsonrpc_server(self) -> McpJsonRpcServer<Self> {
+        McpJsonRpcServer::new(self).with_server_version(env!("CARGO_PKG_VERSION"))
     }
 
     /// Processes a single JSON-RPC 2.0 request line (for `osmund-headless mcp-stdio`)
@@ -141,8 +169,9 @@ impl HeadlessMcpServer {
             "headless_state" | "obuntu_state" => {
                 let snap = self.node.health_snapshot()?.redacted();
                 let st = self.node.state();
+                let charter_ok = self.node.trust_posture().is_charter_compliant();
                 Ok(format!(
-                    "{{\"os\":\"{}\",\"hostname\":\"{}\",\"os_version\":\"{}\",\"arch\":\"{}\",\"idle_ram_mb\":{},\"total_ram_mb\":{},\"disk_usage_percent\":{},\"telemetry_disabled\":{},\"tailscale_connected\":{},\"bwrap_available\":{},\"active_leases\":{}}}",
+                    "{{\"os\":\"{}\",\"hostname\":\"{}\",\"os_version\":\"{}\",\"arch\":\"{}\",\"idle_ram_mb\":{},\"total_ram_mb\":{},\"disk_usage_percent\":{},\"telemetry_disabled\":{},\"tailscale_connected\":{},\"bwrap_available\":{},\"charter_compliant\":{},\"active_leases\":{}}}",
                     snap.os,
                     json_escape(&snap.hostname),
                     json_escape(&st.os_version),
@@ -153,6 +182,7 @@ impl HeadlessMcpServer {
                     snap.telemetry_disabled,
                     st.tailscale_connected,
                     st.bwrap_available,
+                    charter_ok,
                     st.active_leases.len(),
                 ))
             }
@@ -469,7 +499,7 @@ impl McpToolProvider for HeadlessMcpServer {
     }
 
     fn tool_names(&self) -> Vec<&'static str> {
-        vec![
+        let mut names = vec![
             "headless_state",
             "headless_security_audit",
             "headless_doctor_diagnose",
@@ -490,10 +520,19 @@ impl McpToolProvider for HeadlessMcpServer {
             "obuntu_security_audit",
             "obuntu_snapshots_list",
             "obuntu_llm_plan",
-        ]
+        ];
+        names.extend_from_slice(&OSMUND_UI_TOOLS);
+        names
     }
 
     fn call_tool(&self, name: &str, args_json: &str) -> Result<String, String> {
+        if OSMUND_UI_TOOLS.contains(&name) {
+            let provider = self
+                .semantic
+                .lock()
+                .map_err(|_| "semantic MCP provider lock poisoned".to_string())?;
+            return provider.call_tool(name, args_json);
+        }
         let trimmed = args_json.trim();
         let parsed_obj = if trimmed.is_empty() {
             JsonObject::new()
@@ -556,6 +595,27 @@ fn tool_description(name: &str) -> &'static str {
         "headless_redact_crash_report" => {
             "Redact secrets and PII from raw crash logs before export."
         }
+        "ui_observe" => {
+            "Observe per-agent headless virtual Wayland/GPUI/browser semantic tree (0 vision tokens, PII-redacted)."
+        }
+        "ui_find" => "Find semantic UI nodes by id, role, or text substring with 0 vision tokens.",
+        "ui_click" => "Click/activate a semantic UI node (guarded by TakeoverGate).",
+        "ui_right_click" => "Context-click a semantic UI node (guarded by TakeoverGate).",
+        "ui_hover" => "Move virtual pointer over a semantic UI node (guarded by TakeoverGate).",
+        "ui_type" => {
+            "Type text into a semantic UI node with optional submit=true (TakeoverGate + PII redaction)."
+        }
+        "ui_key" => "Send a key or chord to the active virtual session (guarded by TakeoverGate).",
+        "ui_scroll" => "Scroll a semantic viewport in the virtual session (guarded by TakeoverGate).",
+        "ui_focus" => "Focus a semantic UI node or surface in the virtual session.",
+        "ui_set_prop" => "Set a structured property on a semantic UI node (PII-redacted).",
+        "ui_ipc_call" => {
+            "Bridge a deterministic local UNIX-socket JSON-RPC call to osmund-wm, osmund-shell, browser, or headless GPUI."
+        }
+        "ui_set_layout" => {
+            "Switch headless virtual session declarative layout preset (osmund-default, mac-liquid, win11, etc.)."
+        }
+        "ui_stop" => "Immediately abort automation and disarm TakeoverGate.",
         _ => "OSmund Headless tool",
     }
 }

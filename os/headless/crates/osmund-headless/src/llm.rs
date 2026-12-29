@@ -6,6 +6,10 @@
 //! - RTD3 D3cold 0 W / 0 MB VRAM idle sleep via `systemd-socket-proxyd --exit-idle-time=300s`
 //! - Local inference API binds strictly to `127.0.0.1`; optional RPC peers bind strictly to Tailscale IPs
 
+use std::io::{Read, Write};
+use std::net::{TcpListener, TcpStream};
+use std::time::{Duration, Instant};
+
 use crate::delta::{AGENT_DAEMON_MEMORY_LOW_MB, IDLE_RAM_BUDGET_MB};
 use crate::network::is_tailscale_ip;
 use crate::provision::RenderedFile;
@@ -246,12 +250,13 @@ User={}\n\
 Group={}\n\
 Slice=osmund-agent.slice\n\
 Environment=OS_TELEMETRY=0\n\
-ExecStart=/usr/local/bin/osmund-llm-tune serve --host 127.0.0.1 --port {}\n\
+ExecStart=/bin/sh -c 'if [ -x /usr/local/bin/osmund-llm-tune ]; then exec /usr/local/bin/osmund-llm-tune serve --host 127.0.0.1 --port {}; else exec /usr/local/bin/osmund-headless llm serve-router --port {}; fi'\n\
+ExecStartPost=/usr/local/bin/osmund-headless llm wait-ready --port {} --timeout-ms 5000\n\
 NoNewPrivileges=yes\n\
 ProtectSystem=strict\n\
 ProtectHome=read-only\n\
 PrivateTmp=yes\n",
-        cfg.agent_user, cfg.agent_user, cfg.backend_port
+        cfg.agent_user, cfg.agent_user, cfg.backend_port, cfg.backend_port, cfg.backend_port
     );
 
     let mut files = vec![
@@ -305,6 +310,117 @@ WantedBy=multi-user.target\n",
     }
 
     Ok(files)
+}
+
+/// Polls `http://127.0.0.1:<port>/health` until it responds `200 OK` or `timeout_ms` elapses.
+///
+/// Used as `ExecStartPost=` on `osmund-llm-worker.service` so `systemd-socket-proxyd` never
+/// races ahead of the worker's `TcpListener::bind()` on cold-wake.
+pub fn wait_loopback_ready(port: u16, timeout_ms: u64) -> Result<u64, String> {
+    if port == 0 {
+        return Err("port must be non-zero".into());
+    }
+    let addr = format!("127.0.0.1:{port}");
+    let deadline = Instant::now() + Duration::from_millis(timeout_ms.max(50));
+    let start = Instant::now();
+    loop {
+        if let Ok(mut stream) = TcpStream::connect(&addr) {
+            let _ = stream.set_read_timeout(Some(Duration::from_millis(200)));
+            let _ = stream.set_write_timeout(Some(Duration::from_millis(200)));
+            if stream
+                .write_all(b"GET /health HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n")
+                .is_ok()
+            {
+                let mut buf = [0u8; 64];
+                if let Ok(n) = stream.read(&mut buf) {
+                    if std::str::from_utf8(&buf[..n]).is_ok_and(|s| s.contains("200 OK")) {
+                        return Ok(start.elapsed().as_millis() as u64);
+                    }
+                }
+            }
+        }
+        if Instant::now() >= deadline {
+            return Err(format!(
+                "timed out waiting {timeout_ms}ms for loopback LLM worker on {addr}"
+            ));
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+/// Pure-std, zero-unsafe loopback-only HTTP/1.1 router backend designed to sit behind
+/// `systemd-socket-proxyd --exit-idle-time=300s` (0% CPU / 0 MB VRAM at idle).
+///
+/// Serves `/health` and `/v1/models` strictly on `127.0.0.1:<port>` (never `0.0.0.0`).
+pub fn serve_loopback_router(
+    port: u16,
+    hw: &HardwareProfile,
+    max_requests: Option<u32>,
+) -> Result<u32, String> {
+    if port == 0 {
+        return Err("loopback router port must be non-zero".into());
+    }
+    let addr = format!("127.0.0.1:{port}");
+    let listener = TcpListener::bind(&addr).map_err(|e| format!("failed to bind {addr}: {e}"))?;
+    serve_loopback_on_listener(&listener, hw, max_requests)
+}
+
+/// Serves loopback HTTP requests on an already-bound `TcpListener` (supports ephemeral port 0 in tests).
+pub fn serve_loopback_on_listener(
+    listener: &TcpListener,
+    hw: &HardwareProfile,
+    max_requests: Option<u32>,
+) -> Result<u32, String> {
+    let default_plan = compute_four_tier_plan(hw, "osmund-local-coder-7b-q4", 4_500)?;
+    let health_body = format!(
+        "{{\"status\":\"ready\",\"mode\":\"4-tier-rtd3\",\"idle_vram_mb\":0,\"vram_mb\":{},\"total_ram_mb\":{},\"nvme_free_mb\":{},\"primary_tier\":\"{}\"}}",
+        hw.vram_mb,
+        hw.total_ram_mb,
+        hw.nvme_free_mb,
+        default_plan.primary_tier.as_str()
+    );
+    let models_body = format!(
+        "{{\"object\":\"list\",\"data\":[{{\"id\":\"{}\",\"object\":\"model\",\"owned_by\":\"osmund-local\",\"tier0_vram_mb\":{},\"tier1_ram_mb\":{},\"tier2_nvme_mb\":{},\"tier3_rpc_mb\":{},\"idle_vram_mb\":0}}]}}",
+        default_plan.model_name,
+        default_plan.tier0_vram_mb,
+        default_plan.tier1_ram_mb,
+        default_plan.tier2_nvme_mb,
+        default_plan.tier3_rpc_mb
+    );
+
+    let mut served: u32 = 0;
+    for stream_res in listener.incoming() {
+        let Ok(mut stream) = stream_res else {
+            continue;
+        };
+        let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+        let mut buf = [0u8; 2048];
+        let n = stream.read(&mut buf).unwrap_or(0);
+        let req = std::str::from_utf8(&buf[..n]).unwrap_or("");
+        let first_line = req.lines().next().unwrap_or("");
+        let path = first_line.split_whitespace().nth(1).unwrap_or("/");
+
+        let (status, body) = match path {
+            "/health" | "/" => ("200 OK", health_body.as_str()),
+            "/v1/models" => ("200 OK", models_body.as_str()),
+            _ => ("404 Not Found", "{\"error\":\"not_found\"}"),
+        };
+
+        let resp = format!(
+            "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        );
+        let _ = stream.write_all(resp.as_bytes());
+        let _ = stream.flush();
+
+        served += 1;
+        if let Some(limit) = max_requests {
+            if served >= limit {
+                break;
+            }
+        }
+    }
+    Ok(served)
 }
 
 #[cfg(test)]
@@ -369,5 +485,49 @@ mod tests {
         assert!(units[1].content.contains("--exit-idle-time=300s"));
         assert!(units[2].content.contains("StopWhenUnneeded=yes"));
         assert!(units[3].content.contains("--host 100.64.5.9"));
+    }
+
+    #[test]
+    fn loopback_router_serves_health_and_models_strictly_on_localhost() {
+        let hw = HardwareProfile {
+            gpu_name: None,
+            vram_mb: 0,
+            total_ram_mb: 8_192,
+            nvme_free_mb: 32_768,
+            tailscale_rpc_peers: Vec::new(),
+        };
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let hw_clone = hw.clone();
+        let handle = std::thread::spawn(move || {
+            serve_loopback_on_listener(&listener, &hw_clone, Some(2)).unwrap()
+        });
+
+        let mut c1 = std::net::TcpStream::connect(addr).unwrap();
+        c1.write_all(b"GET /health HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n")
+            .unwrap();
+        let mut r1 = String::new();
+        c1.read_to_string(&mut r1).unwrap();
+        assert!(r1.contains("200 OK"));
+        assert!(r1.contains("\"idle_vram_mb\":0"));
+
+        let mut c2 = std::net::TcpStream::connect(addr).unwrap();
+        c2.write_all(b"GET /v1/models HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n")
+            .unwrap();
+        let mut r2 = String::new();
+        c2.read_to_string(&mut r2).unwrap();
+        assert!(r2.contains("osmund-local-coder-7b-q4"));
+
+        assert_eq!(handle.join().unwrap(), 2);
+
+        // Verify wait_loopback_ready succeeds against a live listener
+        let l2 = TcpListener::bind("127.0.0.1:0").unwrap();
+        let p2 = l2.local_addr().unwrap().port();
+        let hw2 = hw;
+        let h2 =
+            std::thread::spawn(move || serve_loopback_on_listener(&l2, &hw2, Some(1)).unwrap());
+        let elapsed_ms = wait_loopback_ready(p2, 2000).unwrap();
+        assert!(elapsed_ms < 2000);
+        assert_eq!(h2.join().unwrap(), 1);
     }
 }

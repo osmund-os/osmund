@@ -34,6 +34,13 @@ jobs:
             exit 1
           fi
 
+      - name: Verify zero legacy obuntu.dev URLs or paths in os/headless
+        run: |
+          if grep -rnE 'obuntu\.dev|/etc/obuntu|/usr/share/obuntu|/run/obuntu|/var/lib/obuntu' os/headless/; then
+            echo "ERROR: legacy obuntu paths/URLs are forbidden in os/headless" >&2
+            exit 1
+          fi
+
       - name: Check formatting (osmund-headless)
         run: cargo fmt -p osmund-headless -- --check
 
@@ -63,10 +70,14 @@ jobs:
           bash -n os/headless/scripts/install-headless.sh
           bash -n os/headless/scripts/build-autoinstall-seed.sh
           bash -n os/headless/scripts/build-headless-deb.sh
+          bash -n os/headless/scripts/build-headless-image.sh
+          bash -n os/headless/scripts/verify-qemu-boot.sh
           shellcheck \
             os/headless/scripts/install-headless.sh \
             os/headless/scripts/build-autoinstall-seed.sh \
-            os/headless/scripts/build-headless-deb.sh
+            os/headless/scripts/build-headless-deb.sh \
+            os/headless/scripts/build-headless-image.sh \
+            os/headless/scripts/verify-qemu-boot.sh
 
           # Dry-run single-command VPS provisioner with 0%-idle LLM units enabled
           os/headless/scripts/install-headless.sh \
@@ -89,6 +100,10 @@ jobs:
           test -f "$TMPDIR/vps-out/etc/systemd/system/osmund-boot-health.service"
           test -f "$TMPDIR/vps-out/etc/systemd/system/osmund-llm-proxy.socket"
           test -f "$TMPDIR/vps-out/etc/grub.d/41_osmund_headless_snapshots"
+          test -f "$TMPDIR/vps-out/etc/motd"
+          test -f "$TMPDIR/vps-out/etc/osmund/headless.conf"
+          grep -q 'https://osmund.uk' "$TMPDIR/vps-out/etc/motd"
+          grep -q 'OS_TELEMETRY=0' "$TMPDIR/vps-out/etc/osmund/headless.conf"
 
           # Bare-metal LUKS2 + Btrfs + TPM2 autoinstall seed smoke test
           os/headless/scripts/build-autoinstall-seed.sh \
@@ -109,3 +124,14 @@ jobs:
           dpkg-deb --info "$TMPDIR"/deb-out/osmund-headless_*.deb
           dpkg-deb --contents "$TMPDIR"/deb-out/osmund-headless_*.deb
           (cd "$TMPDIR/deb-out" && sha256sum -c SHA256SUMS)
+
+          # Bootable QCOW2 image builder & QEMU verifier dry-run smoke tests
+          if command -v qemu-img >/dev/null 2>&1 && command -v xorriso >/dev/null 2>&1; then
+            os/headless/scripts/build-headless-image.sh \
+              --deb "$TMPDIR"/deb-out/osmund-headless_*.deb \
+              --out-dir "$TMPDIR/img-dry-run" \
+              --dry-run
+            test -f "$TMPDIR/img-dry-run/builder-cidata.iso"
+            test -f "$TMPDIR/img-dry-run/builder-osmundpkg.iso"
+            os/headless/scripts/verify-qemu-boot.sh --dry-run
+          fi

@@ -5,7 +5,7 @@
 //! MCP JSON-RPC 2.0 over stdio, and run micro-benchmarks.
 
 use std::env;
-use std::io::{self, BufRead, Write};
+use std::io;
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::time::Instant;
@@ -20,7 +20,10 @@ use osmund_headless::doctor::{
 use osmund_headless::lifecycle::{
     run_reboot_gate, LeaseStore, RebootDecision, DEFAULT_LEASE_TTL_SECS,
 };
-use osmund_headless::llm::{compute_four_tier_plan, render_llm_rtd3_units, LlmServiceConfig};
+use osmund_headless::llm::{
+    compute_four_tier_plan, render_llm_rtd3_units, serve_loopback_router, wait_loopback_ready,
+    LlmServiceConfig, DEFAULT_LLM_BACKEND_PORT,
+};
 use osmund_headless::mcp::json_escape;
 use osmund_headless::provision::{
     render_provision_bundle, write_provision_bundle, CpuArch, DiskEncryptionMode, ProvisionConfig,
@@ -30,8 +33,9 @@ use osmund_headless::sandbox::{
     build_bwrap_plan, build_isolated_browser_plan, build_virtual_wayland_plan, execute_bwrap_plan,
     SandboxConfig, SandboxNetworkMode, SessionStore,
 };
+use osmund_headless::semantic::{serve_headless_semantic_stdio, serve_mcp_unix_socket};
 use osmund_headless::{current_unix_secs, HeadlessNode};
-use osmund_mcp::McpToolProvider;
+use osmund_mcp::{McpToolProvider, SafetyPolicy};
 
 fn main() -> ExitCode {
     let args: Vec<String> = env::args().skip(1).collect();
@@ -604,6 +608,27 @@ fn run_cli(args: &[String]) -> Result<ExitCode, String> {
                         }
                     }
                 }
+                "serve-router" => {
+                    let port = get_opt(sub_rest, "--port")
+                        .and_then(|v| v.parse::<u16>().ok())
+                        .unwrap_or(DEFAULT_LLM_BACKEND_PORT);
+                    let max_requests =
+                        get_opt(sub_rest, "--max-requests").and_then(|v| v.parse::<u32>().ok());
+                    let hw = node.state().hardware_profile.clone();
+                    serve_loopback_router(port, &hw, max_requests)?;
+                }
+                "wait-ready" => {
+                    let port = get_opt(sub_rest, "--port")
+                        .and_then(|v| v.parse::<u16>().ok())
+                        .unwrap_or(DEFAULT_LLM_BACKEND_PORT);
+                    let timeout_ms = get_opt(sub_rest, "--timeout-ms")
+                        .and_then(|v| v.parse::<u64>().ok())
+                        .unwrap_or(5_000);
+                    let ms = wait_loopback_ready(port, timeout_ms)?;
+                    if as_json {
+                        println!("{{\"ready\":true,\"port\":{port},\"waited_ms\":{ms}}}");
+                    }
+                }
                 other => return Err(format!("unknown llm subcommand '{other}'")),
             }
             Ok(ExitCode::SUCCESS)
@@ -661,20 +686,28 @@ fn run_cli(args: &[String]) -> Result<ExitCode, String> {
             }
             Ok(ExitCode::SUCCESS)
         }
-        "mcp-stdio" => {
-            let mcp = node.mcp_server(now);
-            let stdin = io::stdin();
-            let mut stdout = io::stdout();
-            for line in stdin.lock().lines() {
-                let line = line.map_err(|e| format!("stdin read failed: {e}"))?;
-                if line.trim().is_empty() {
-                    continue;
+        "mcp" | "mcp-stdio" => {
+            if has_flag(rest, "--ui-only") {
+                let agent = get_opt(rest, "--agent").unwrap_or_else(|| "default".into());
+                let stdin = io::stdin();
+                let stdout = io::stdout();
+                serve_headless_semantic_stdio(
+                    &agent,
+                    SafetyPolicy::default(),
+                    stdin.lock(),
+                    stdout.lock(),
+                )?;
+            } else {
+                let server = node.mcp_server(now).into_jsonrpc_server();
+                if let Some(sock_path) = get_opt(rest, "--unix-socket") {
+                    let max_conns =
+                        get_opt(rest, "--max-connections").and_then(|v| v.parse::<usize>().ok());
+                    serve_mcp_unix_socket(&server, &PathBuf::from(sock_path), max_conns)?;
+                } else {
+                    let stdin = io::stdin();
+                    let stdout = io::stdout();
+                    server.serve_stdio(stdin.lock(), stdout.lock())?;
                 }
-                let resp = mcp.handle_jsonrpc_line(&line);
-                writeln!(stdout, "{resp}").map_err(|e| format!("stdout write failed: {e}"))?;
-                stdout
-                    .flush()
-                    .map_err(|e| format!("stdout flush failed: {e}"))?;
             }
             Ok(ExitCode::SUCCESS)
         }
@@ -692,7 +725,7 @@ fn run_cli(args: &[String]) -> Result<ExitCode, String> {
 
 fn run_benchmarks(iters: u32, as_json: bool) -> Result<(), String> {
     let sim = HeadlessNode::new("agent-bench-01", 260);
-    let mcp = sim.mcp_server(10_000);
+    let mcp_rpc = sim.mcp_server(10_000).into_jsonrpc_server();
     let static_doc = sim.static_doctor(10_000, true);
     let dyn_doc = sim.doctor_engine(10_000, true);
     let sandbox_cfg = SandboxConfig::minimal(
@@ -707,6 +740,8 @@ fn run_benchmarks(iters: u32, as_json: bool) -> Result<(), String> {
         "100.64.0.10",
     );
     let rpc_req = r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"headless_security_audit","arguments":{}}}"#;
+    let semantic_obs_req = r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"ui_observe","arguments":{}}}"#;
+    let semantic_find_req = r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"ui_find","arguments":{"role":"text_field","name_contains":"address"}}}"#;
 
     let mut sink: usize = 0;
 
@@ -736,7 +771,7 @@ fn run_benchmarks(iters: u32, as_json: bool) -> Result<(), String> {
 
     let t4 = Instant::now();
     for _ in 0..iters {
-        sink ^= mcp.handle_jsonrpc_line(rpc_req).len();
+        sink ^= mcp_rpc.handle_message(rpc_req).map_or(0, |s| s.len());
     }
     let mcp_ns = t4.elapsed().as_nanos() / u128::from(iters);
 
@@ -749,9 +784,25 @@ fn run_benchmarks(iters: u32, as_json: bool) -> Result<(), String> {
     }
     let prov_ns = t5.elapsed().as_nanos() / u128::from(iters);
 
+    let t6 = Instant::now();
+    for _ in 0..iters {
+        sink ^= mcp_rpc
+            .handle_message(semantic_obs_req)
+            .map_or(0, |s| s.len());
+    }
+    let sem_obs_ns = t6.elapsed().as_nanos() / u128::from(iters);
+
+    let t7 = Instant::now();
+    for _ in 0..iters {
+        sink ^= mcp_rpc
+            .handle_message(semantic_find_req)
+            .map_or(0, |s| s.len());
+    }
+    let sem_find_ns = t7.elapsed().as_nanos() / u128::from(iters);
+
     if as_json {
         println!(
-            "{{\"iterations\":{iters},\"audit_ce_plus_ns\":{audit_ns},\"static_doctor_ns\":{static_doc_ns},\"dyn_doctor_ns\":{dyn_doc_ns},\"bwrap_plan_ns\":{bwrap_ns},\"mcp_jsonrpc_audit_ns\":{mcp_ns},\"render_provision_ns\":{prov_ns},\"sink\":{sink}}}"
+            "{{\"iterations\":{iters},\"audit_ce_plus_ns\":{audit_ns},\"static_doctor_ns\":{static_doc_ns},\"dyn_doctor_ns\":{dyn_doc_ns},\"bwrap_plan_ns\":{bwrap_ns},\"mcp_jsonrpc_audit_ns\":{mcp_ns},\"render_provision_ns\":{prov_ns},\"semantic_observe_ns\":{sem_obs_ns},\"semantic_find_ns\":{sem_find_ns},\"sink\":{sink}}}"
         );
     } else {
         println!("OSmund Headless Micro-Benchmarks ({iters} iterations, sink={sink}):");
@@ -761,6 +812,14 @@ fn run_benchmarks(iters: u32, as_json: bool) -> Result<(), String> {
         println!("  build_bwrap_plan:      {:>8} ns/op", bwrap_ns);
         println!("  mcp_jsonrpc_audit:     {:>8} ns/op", mcp_ns);
         println!("  render_provision:      {:>8} ns/op", prov_ns);
+        println!(
+            "  semantic_observe:      {:>8} ns/op (0 vision tokens)",
+            sem_obs_ns
+        );
+        println!(
+            "  semantic_find:         {:>8} ns/op (0 vision tokens)",
+            sem_find_ns
+        );
     }
     Ok(())
 }
@@ -787,8 +846,9 @@ USAGE:\n\
   osmund-headless lease <acquire|release|list|reap> [--agent <id>] [--summary <text>] [--ttl-secs <n>] [--state-dir <dir>] [--json]\n\
   osmund-headless reboot-gate [--execute] [--sla-hours <h>] [--state-dir <dir>] [--synthetic-pending] [--json]\n\
   osmund-headless boot-verify [--synthetic] [--json]\n\
-  osmund-headless llm <plan|render-units> [--model <name>] [--size-mb <n>] [--vram-mb <n>] [--ram-mb <n>] [--tailscale-ipv4 <ip>] [--output-dir <dir>] [--json]\n\
+  osmund-headless llm <plan|render-units|serve-router> [--model <name>] [--size-mb <n>] [--vram-mb <n>] [--ram-mb <n>] [--port <p>] [--tailscale-ipv4 <ip>] [--output-dir <dir>] [--json]\n\
   osmund-headless render-config --hostname <name> --admin-user <user> --ssh-pubkey <key> --tailscale-ipv4 <100.x.y.z> [--target vps|bare-metal] [--arch amd64|arm64] [--tpm2-luks] [--enable-llm] [--output-dir <dir>]\n\
+  osmund-headless mcp [--unix-socket <path>] [--ui-only --agent <id>] [--max-connections <n>] [--synthetic]\n\
   osmund-headless mcp-stdio [--synthetic]\n\
   osmund-headless bench [--iterations <n>] [--json]",
         env!("CARGO_PKG_VERSION")

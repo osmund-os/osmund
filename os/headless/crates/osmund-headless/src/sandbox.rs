@@ -442,6 +442,37 @@ pub fn build_virtual_wayland_plan(
     }
 }
 
+/// Zero-display headless GPUI visual-verification environment plan (compatible with
+/// `headless_app_context`, `BgraImage` readback, and `scene_snapshot` with zero GPU/compositor).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HeadlessGpuiPlan {
+    pub agent_id: String,
+    pub snapshot_dir: String,
+    pub env: Vec<(String, String)>,
+}
+
+/// Builds a deterministic zero-display headless GPUI environment for running GUI/GPUI apps
+/// and automated visual readback (`BgraImage` / `scene_snapshot`) with zero compositor overhead.
+pub fn build_headless_gpui_plan(
+    session: &AgentVirtualSession,
+    width: u32,
+    height: u32,
+) -> HeadlessGpuiPlan {
+    let snapshot_dir = format!("/var/lib/osmund-agents/{}/gpui-snapshots", session.agent_id);
+    HeadlessGpuiPlan {
+        agent_id: session.agent_id.clone(),
+        snapshot_dir: snapshot_dir.clone(),
+        env: vec![
+            ("OSMUND_GPUI_HEADLESS".into(), "1".into()),
+            ("OSMUND_GPUI_BACKEND".into(), "zero-display".into()),
+            ("OSMUND_GPUI_VIEWPORT".into(), format!("{width}x{height}")),
+            ("OSMUND_GPUI_SNAPSHOT_DIR".into(), snapshot_dir),
+            ("XDG_RUNTIME_DIR".into(), session.xdg_runtime_dir.clone()),
+            ("OS_TELEMETRY".into(), "0".into()),
+        ],
+    }
+}
+
 /// Launch specification for an isolated per-agent Chromium/Brave browser bound strictly to loopback CDP.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct IsolatedBrowserPlan {
@@ -812,6 +843,13 @@ mod tests {
             .env
             .iter()
             .any(|(k, v)| k == "WLR_BACKENDS" && v == "headless"));
+
+        let gpui = build_headless_gpui_plan(&s1, 1280, 720);
+        assert!(gpui
+            .env
+            .iter()
+            .any(|(k, v)| k == "OSMUND_GPUI_BACKEND" && v == "zero-display"));
+        assert!(gpui.snapshot_dir.ends_with("/agent-a/gpui-snapshots"));
 
         let browser = build_isolated_browser_plan(&s1, "chromium").unwrap();
         assert!(is_loopback_cdp_endpoint(&browser.cdp_endpoint));
