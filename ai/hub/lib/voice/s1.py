@@ -38,10 +38,20 @@ URL_RE = re.compile(r"\b((?:https?://)?[a-z0-9-]+(?:\s?(?:\.|dot)\s?[a-z0-9-]+)+
 
 def model_dirs() -> list[pathlib.Path]:
     out = []
-    if os.environ.get("OBUNTU_S1_DIR"):
-        out.append(pathlib.Path(os.environ["OBUNTU_S1_DIR"]))
-    out.append(pathlib.Path.home() / ".local/share/obuntu/models/s1")
-    out.append(pathlib.Path("/usr/share/obuntu/models/s1"))
+    for var in ("OSMUND_S1_DIR", "OBUNTU_S1_DIR"):
+        if os.environ.get(var):
+            p = pathlib.Path(os.environ[var])
+            if p not in out:
+                out.append(p)
+    home = pathlib.Path.home()
+    for p in (
+        home / ".local/share/osmund/models/s1",
+        home / ".local/share/obuntu/models/s1",
+        pathlib.Path("/usr/share/osmund/models/s1"),
+        pathlib.Path("/usr/share/obuntu/models/s1"),
+    ):
+        if p not in out:
+            out.append(p)
     return out
 
 
@@ -198,12 +208,17 @@ DAEMON_RETRY_S = 30.0         # after a failed start, don't try again for this l
 
 
 def socket_path() -> pathlib.Path:
-    """The shared per-user model daemon (`obuntu-s1 daemon`): one resident model for the voice listener,
-    Pilot, the task router and every CLI -- instead of ~400 ms of model loading in each new process."""
-    if os.environ.get("OBUNTU_S1_SOCKET"):
-        return pathlib.Path(os.environ["OBUNTU_S1_SOCKET"])
-    rt = os.environ.get("XDG_RUNTIME_DIR", "").strip() or f"/run/user/{os.getuid()}"
-    return pathlib.Path(rt) / "obuntu/s1.sock"
+    """The shared per-user model daemon (`osmund-s1 daemon` / `obuntu-s1 daemon`): one resident model for
+    the voice listener, Pilot, the task router and every CLI -- instead of ~400 ms of model loading."""
+    for var in ("OSMUND_S1_SOCKET", "OBUNTU_S1_SOCKET"):
+        if os.environ.get(var):
+            return pathlib.Path(os.environ[var])
+    rt = pathlib.Path(os.environ.get("XDG_RUNTIME_DIR", "").strip() or f"/run/user/{os.getuid()}")
+    osmund_sock = rt / "osmund/s1.sock"
+    legacy_sock = rt / "obuntu/s1.sock"
+    if osmund_sock.exists() or not legacy_sock.exists():
+        return osmund_sock
+    return legacy_sock
 
 
 def _socket_trusted(p: pathlib.Path) -> bool:
@@ -358,13 +373,15 @@ def shared() -> S1 | None:
     global _shared, _shared_failed
     if _shared is not None or _shared_failed:
         return _shared
-    binary = shutil.which("obuntu-s1")
+    binary = shutil.which("osmund-s1") or shutil.which("obuntu-s1")
     d = find_model()
-    if not binary or not d or os.environ.get("OBUNTU_S1_OFF"):
+    disabled = bool(os.environ.get("OSMUND_S1_OFF") or os.environ.get("OBUNTU_S1_OFF"))
+    if not binary or not d or disabled:
         _shared_failed = True
         return None
     try:
-        _shared = S1(d, binary, daemon=os.environ.get("OBUNTU_S1_DAEMON", "") != "0")
+        use_daemon = os.environ.get("OSMUND_S1_DAEMON", os.environ.get("OBUNTU_S1_DAEMON", "")) != "0"
+        _shared = S1(d, binary, daemon=use_daemon)
     except Exception:  # noqa: BLE001
         _shared_failed = True
     return _shared
