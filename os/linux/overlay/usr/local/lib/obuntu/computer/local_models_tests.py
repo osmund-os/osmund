@@ -362,7 +362,7 @@ class ModelFetchAndCliTests(unittest.TestCase):
         res = subprocess.run(["bash", self.fetch_bin, "screen"], capture_output=True, text=True, env=env)
         self.assertNotEqual(res.returncode, 0)
         self.assertIn("checksum mismatch", res.stderr)
-        self.assertRegex((self.base / "url").read_text(), r"^https://github\.com/obuntu-os/obuntu/releases/download/model-vision-v\d")
+        self.assertRegex((self.base / "url").read_text(), r"^https://github\.com/osmund-os/osmund/releases/download/model-vision-v\d")
         self.assertEqual((existing / "keep").read_text(), "old")
 
     def test_model_fetch_vision_and_pilot_from_local_list_and_remove(self) -> None:
