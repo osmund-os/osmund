@@ -7,6 +7,10 @@ members = [
     "runtimes/abi-core",
     "os/headless/crates/osmund-headless",
 ]
+# Native AOT runtimes own dedicated workspaces with targeted unsafe FFI/syscall boundaries.
+exclude = [
+    "runtimes/win-aot",
+]
 
 [workspace.package]
 version = "0.1.0"

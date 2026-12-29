@@ -1,0 +1,11 @@
+[package]
+name = "obuntu-win-aot-compiler"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+obuntu-win-pe = { path = "../pe" }
+
+[lints]
+workspace = true

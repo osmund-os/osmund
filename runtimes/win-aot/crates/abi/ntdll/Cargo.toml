@@ -1,0 +1,13 @@
+[package]
+name = "obuntu-win-ntdll"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+obuntu-win-pe = { path = "../../core/pe" }
+obuntu-win-platform = { path = "../../core/platform" }
+obuntu-win-runtime = { path = "../../core/runtime" }
+
+[lints]
+workspace = true

@@ -1,0 +1,13 @@
+[package]
+name = "obuntu-win-audio"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+obuntu-win-platform = { path = "../../core/platform" }
+obuntu-win-runtime = { path = "../../core/runtime" }
+obuntu-win-gui = { path = "../win32gui" }
+
+[lints]
+workspace = true

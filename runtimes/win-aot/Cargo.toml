@@ -1,0 +1,32 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/core/pe",
+    "crates/core/aot",
+    "crates/core/platform",
+    "crates/core/runtime",
+    "crates/abi/ntdll",
+    "crates/abi/kernel32",
+    "crates/bridge/win32gui",
+    "crates/bridge/directx",
+    "crates/bridge/audio",
+    "crates/bridge/media",
+    "crates/pkg",
+    "crates/cli",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+
+[workspace.lints.rust]
+unsafe_op_in_unsafe_fn = "warn"
+unused_must_use = "deny"
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = "symbols"
