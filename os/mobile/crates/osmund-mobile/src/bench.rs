@@ -5,12 +5,15 @@ use std::hint::black_box;
 use std::time::Instant;
 
 use osmund_core::{OsAdapter, SecurityAuditor, OSMUND_ADMIRALTY};
+use osmund_mcp::SafetyPolicy;
 
 use crate::app_runtime::{AppEcosystem, MobileNativeAotHost, PerAppSandboxSpec};
 use crate::device::{classify_any_phone, ArbitraryPhoneCapabilities, DeviceProfile, MobileTrack};
+use crate::mcp_server::build_canonical_mobile_ui_mcp_server;
 use crate::payments::{evaluate_uk_payments, AvbBootState};
 use crate::power::{evaluate_power_budget, select_ltpo_refresh_hz, PowerTelemetry};
 use crate::sandbox::{assess_android_sandbox, AndroidSandboxPolicy};
+use crate::semantic_ui::MobileUiScene;
 use crate::shell_wm::render_wm_mobile_config;
 use crate::wallet::evaluate_google_and_apple_wallet;
 use crate::MobileAdapter;
@@ -53,7 +56,7 @@ pub fn run_mobile_benchmarks(
     let apple_sandbox =
         PerAppSandboxSpec::hardened_default(AppEcosystem::AppleIosAot, "uk.osmund.demo");
 
-    let mut cases = Vec::with_capacity(9);
+    let mut cases = Vec::with_capacity(11);
 
     let cap = ArbitraryPhoneCapabilities {
         soc_family: device.soc_family,
@@ -122,6 +125,27 @@ pub fn run_mobile_benchmarks(
             black_box(device),
             black_box(&OSMUND_ADMIRALTY),
         ));
+    }));
+
+    // Live zero-vision semantic UI MCP JSON-RPC 2.0 round-trip benchmarks via Core PR #58
+    // `osmund_mcp::semantic::SemanticMcpProvider<MobileSemanticBackend>` (< 1 ms budget)
+    let mcp_server = build_canonical_mobile_ui_mcp_server(
+        MobileUiScene::unlocked_for_device(device),
+        SafetyPolicy::default(),
+        1_767_000_000,
+    );
+    mcp_server.provider().arm_at(1_767_000_000);
+
+    let observe_req = r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"ui_observe","arguments":{}}}"#;
+    cases.push(measure("mcp_observe_jsonrpc", iters, || {
+        black_box(mcp_server.handle_message(black_box(observe_req)));
+    }));
+
+    let find_req = r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"ui_find","arguments":{"role":"button","name":"Privacy"}}}"#;
+    let tap_req = r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"ui_click","arguments":{"id":"dock-privacy"}}}"#;
+    cases.push(measure("mcp_find_and_tap_rt", iters, || {
+        black_box(mcp_server.handle_message(black_box(find_req)));
+        black_box(mcp_server.handle_message(black_box(tap_req)));
     }));
 
     MobileBenchmarkSuite {

@@ -5,6 +5,9 @@ import QtQuick
 
 Rectangle {
     id: kbd
+    objectName: "virtual-keyboard"
+    Accessible.role: Accessible.Pane
+    Accessible.name: "OSmund Zero-Telemetry Keyboard"
 
     property var theme: ({
         bg: "#040b1c",

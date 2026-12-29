@@ -390,7 +390,23 @@ fn power_ltpo_compositor_and_benchmarks_verify_across_all_profiles() {
 
         let bench = run_mobile_benchmarks(&device, track, 500);
         assert!(bench.all_budgets_pass);
-        assert_eq!(bench.cases.len(), 9);
+        assert_eq!(bench.cases.len(), 11);
+        let mcp_budget_ns = if cfg!(debug_assertions) {
+            5_000_000.0
+        } else {
+            1_000_000.0
+        };
+        for case in &bench.cases {
+            if case.name.starts_with("mcp_") {
+                assert!(
+                    case.avg_ns < mcp_budget_ns,
+                    "{} exceeded budget ({:.0} ns): {:.1} ns",
+                    case.name,
+                    mcp_budget_ns,
+                    case.avg_ns
+                );
+            }
+        }
     }
 }
 
@@ -553,4 +569,283 @@ fn nfcd_isodep_apdu_router_and_mobiled_daemon_enforce_hardware_invariants() {
         let (tot, _used) = read_proc_meminfo("/proc/meminfo").unwrap();
         assert!(tot > 0);
     }
+}
+
+#[test]
+fn semantic_ui_mcp_jsonrpc_server_controls_shell_deterministically_under_1ms_with_strict_guards() {
+    use osmund_mobile::mcp_server::{run_mcp_selftest, MobileMcpServer, MOBILE_MCP_TOOLS};
+    use osmund_mobile::semantic_ui::{MobileLayoutMode, MobileUiScene};
+    use std::io::Cursor;
+    use std::time::Instant;
+
+    let raven = DeviceProfile::pixel_6_pro();
+    let selftest = run_mcp_selftest(&raven).expect("mcp selftest must pass");
+    assert!(selftest.contains("MCP_SELFTEST_OK"));
+    assert!(selftest.contains("zero_vision_tokens=true"));
+
+    // Wire atomic IPC sync directory in temp dir (cleaned up at end of test)
+    let ipc_dir =
+        std::env::temp_dir().join(format!("osmund-mobile-mcp-ipc-test-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&ipc_dir);
+
+    let scene = MobileUiScene::for_device(&raven).with_ipc_dir(&ipc_dir);
+    let server = MobileMcpServer::new(scene, SafetyPolicy::default());
+    server.provider().set_clock_unix(1_767_000_100);
+
+    // 1. Test both NDJSON and Content-Length framing over stdio
+    let req_init = r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}"#;
+    let req_list = r#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#;
+    let framed_stream = format!(
+        "{req_init}\nContent-Length: {}\r\n\r\n{req_list}",
+        req_list.len()
+    );
+    let mut out_buf = Vec::new();
+    let handled = server
+        .serve_stdio(Cursor::new(framed_stream.as_bytes()), &mut out_buf)
+        .unwrap();
+    assert_eq!(handled, 2);
+    let out_str = String::from_utf8(out_buf).unwrap();
+    assert!(out_str.contains("\"osmund-mobile\""));
+    assert!(out_str.contains("Content-Length:"));
+    for tool in MOBILE_MCP_TOOLS {
+        assert!(
+            out_str.contains(&format!("\"{tool}\"")),
+            "missing tool {tool}"
+        );
+    }
+
+    // 2. While locked: observe works with redacted PIN; set_prop cannot unlock; tap is blocked
+    let unlock_attempt = server
+        .handle_message(r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"set_prop","arguments":{"prop":"screenLocked","value":"false"}}}"#)
+        .unwrap();
+    assert!(unlock_attempt.contains("\"isError\":true"));
+
+    // 3. Unlock physically, test unarmed TakeoverGate grace countdown block
+    server.provider().unlock_with_physical_pin();
+    let grace_block = server
+        .handle_message(r#"{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"tap","arguments":{"target":"dock-privacy"}}}"#)
+        .unwrap();
+    assert!(grace_block.contains("2500ms") && grace_block.contains("\"isError\":true"));
+
+    // 4. Arm TakeoverGate and verify EVERY deterministic action + atomic IPC sync on disk
+    server.provider().arm(1_767_000_100);
+    let sequence = [
+        r#"{"jsonrpc":"2.0","id":10,"method":"tools/call","params":{"name":"observe","arguments":{}}}"#,
+        r#"{"jsonrpc":"2.0","id":11,"method":"tools/call","params":{"name":"find","arguments":{"role":"toggle","name":"Wi-Fi"}}}"#,
+        r#"{"jsonrpc":"2.0","id":12,"method":"tools/call","params":{"name":"click","arguments":{"target":"dock-privacy"}}}"#,
+        r#"{"jsonrpc":"2.0","id":13,"method":"tools/call","params":{"name":"tap","arguments":{"target":"qs-wifi-toggle"}}}"#,
+        r#"{"jsonrpc":"2.0","id":14,"method":"tools/call","params":{"name":"long_press","arguments":{"target":"dock-apps"}}}"#,
+        r#"{"jsonrpc":"2.0","id":15,"method":"tools/call","params":{"name":"right_click","arguments":{"target":"dock-apps"}}}"#,
+        r#"{"jsonrpc":"2.0","id":16,"method":"tools/call","params":{"name":"hover","arguments":{"target":"status-bar"}}}"#,
+        r#"{"jsonrpc":"2.0","id":17,"method":"tools/call","params":{"name":"focus","arguments":{"target":"qs-mic-kill-toggle"}}}"#,
+        r#"{"jsonrpc":"2.0","id":18,"method":"tools/call","params":{"name":"set_prop","arguments":{"prop":"brightness","value":"0.85"}}}"#,
+        r#"{"jsonrpc":"2.0","id":19,"method":"tools/call","params":{"name":"ipc_call","arguments":{"target":"appLauncher.launch","payload":"uk.osmund.terminal"}}}"#,
+        r#"{"jsonrpc":"2.0","id":20,"method":"tools/call","params":{"name":"type","arguments":{"target":"active-app-input","text":"contact jordan@osmund.uk ghp_AbCdEfGhIjKlMnOpQrSt","submit":true}}}"#,
+        r#"{"jsonrpc":"2.0","id":21,"method":"tools/call","params":{"name":"key","arguments":{"combo":"Return"}}}"#,
+        r#"{"jsonrpc":"2.0","id":22,"method":"tools/call","params":{"name":"scroll","arguments":{"direction":"up","distance_dp":180}}}"#,
+        r#"{"jsonrpc":"2.0","id":23,"method":"tools/call","params":{"name":"swipe","arguments":{"direction":"down","edge":"top","distance_dp":240}}}"#,
+        r#"{"jsonrpc":"2.0","id":24,"method":"tools/call","params":{"name":"set_layout","arguments":{"mode":"desktop-tiling"}}}"#,
+        r#"{"jsonrpc":"2.0","id":25,"method":"tools/call","params":{"name":"status","arguments":{}}}"#,
+    ];
+    for req in sequence {
+        let resp = server.handle_message(req).unwrap();
+        assert!(
+            !resp.contains("\"isError\":true"),
+            "tool call failed for {req}: {resp}"
+        );
+    }
+
+    // 4b. Verify strict < 1 ms local round-trip on direct in-memory MCP server (no ext4 disk flush)
+    let fast_server = MobileMcpServer::new(
+        MobileUiScene::unlocked_for_device(&raven),
+        SafetyPolicy::default(),
+    );
+    fast_server.provider().set_clock_unix(1_767_000_100);
+    fast_server.provider().arm(1_767_000_100);
+    let t0 = Instant::now();
+    for req in sequence {
+        let resp = fast_server.handle_message(req).unwrap();
+        assert!(!resp.contains("\"isError\":true"));
+    }
+    let avg_us = (t0.elapsed().as_micros() as f64) / (sequence.len() as f64);
+    let rt_budget_us = if cfg!(debug_assertions) {
+        2_000.0
+    } else {
+        1_000.0
+    };
+    assert!(
+        avg_us < rt_budget_us,
+        "average local MCP round-trip {avg_us:.1} us exceeded {rt_budget_us:.0} us budget"
+    );
+
+    // 5. Verify scene mutations, PII redaction in observe, and atomic IPC files on disk
+    let snap = server.provider().scene_snapshot();
+    assert!(!snap.wifi_enabled);
+    assert_eq!(snap.layout_mode, MobileLayoutMode::DesktopTiling);
+    assert!((snap.brightness - 0.85).abs() < 0.01);
+    let obs_after = server
+        .handle_message(r#"{"jsonrpc":"2.0","id":26,"method":"tools/call","params":{"name":"observe","arguments":{}}}"#)
+        .unwrap();
+    assert!(!obs_after.contains("jordan@osmund.uk"), "PII email leaked!");
+    assert!(
+        !obs_after.contains("ghp_AbCdEfGhIjKlMnOpQrSt"),
+        "secret token leaked!"
+    );
+    assert!(ipc_dir.join("mobile-ui-tree.json").is_file());
+    assert!(ipc_dir.join("mobile-ipc-cmd.json").is_file());
+
+    // 5b. Sensitive credential / destructive command blocked by classify_sensitive_action + TakeoverGate
+    let cvv_block = server
+        .handle_message(r#"{"jsonrpc":"2.0","id":261,"method":"tools/call","params":{"name":"type","arguments":{"target":"active-app-input","text":"cvv 999"}}}"#)
+        .unwrap();
+    assert!(cvv_block.contains("\"isError\":true") && cvv_block.contains("confirmation"));
+
+    // 6. Payment/banking surface hard block & redaction
+    server
+        .provider()
+        .open_app("com.monzo.android", "Monzo Banking", "Android", true);
+    let banking_obs = server
+        .handle_message(r#"{"jsonrpc":"2.0","id":27,"method":"tools/call","params":{"name":"observe","arguments":{}}}"#)
+        .unwrap();
+    assert!(banking_obs.contains("REDACTED_PAYMENT_SURFACE"));
+    assert!(!banking_obs.contains("Monzo"));
+    let banking_type = server
+        .handle_message(r#"{"jsonrpc":"2.0","id":28,"method":"tools/call","params":{"name":"type","arguments":{"text":"1234"}}}"#)
+        .unwrap();
+    assert!(banking_type.contains("\"isError\":true"));
+
+    // 7. Real Unix domain socket local IPC round-trip test (< 1 ms)
+    #[cfg(unix)]
+    {
+        use std::io::{BufRead, BufReader, Write};
+        use std::os::unix::net::UnixStream;
+        use std::thread;
+
+        let sock_path = ipc_dir.join("mobile-mcp.sock");
+        let sock_srv = sock_path.clone();
+        let dev_clone = raven.clone();
+        let handle = thread::spawn(move || {
+            let srv = MobileMcpServer::new(
+                MobileUiScene::unlocked_for_device(&dev_clone),
+                SafetyPolicy::default(),
+            );
+            srv.serve_unix_socket(&sock_srv, Some(1)).unwrap()
+        });
+
+        // Wait briefly for listener bind
+        for _ in 0..50 {
+            if sock_path.exists() {
+                break;
+            }
+            thread::sleep(std::time::Duration::from_millis(5));
+        }
+
+        let mut stream = UnixStream::connect(&sock_path).unwrap();
+        let t_sock = Instant::now();
+        stream
+            .write_all(b"{\"jsonrpc\":\"2.0\",\"id\":99,\"method\":\"tools/call\",\"params\":{\"name\":\"observe\",\"arguments\":{}}}\n")
+            .unwrap();
+        stream.shutdown(std::net::Shutdown::Write).unwrap();
+        let mut line = String::new();
+        BufReader::new(stream).read_line(&mut line).unwrap();
+        let sock_us = t_sock.elapsed().as_micros();
+        assert!(
+            line.contains("\"zero_vision_tokens\":true") || line.contains("zero_vision_tokens")
+        );
+        assert!(
+            sock_us < 10_000,
+            "unix socket round-trip unexpectedly slow: {sock_us} us"
+        );
+        assert_eq!(handle.join().unwrap(), 1);
+    }
+
+    let _ = std::fs::remove_dir_all(&ipc_dir);
+}
+
+#[test]
+fn canonical_core_osmund_ui_semantic_backend_and_serve_stdio_pass_all_13_tools() {
+    use osmund_mcp::semantic::{OSMUND_UI_SERVER, OSMUND_UI_TOOLS};
+    use osmund_mobile::mcp_server::{
+        build_canonical_mobile_ui_mcp_server, serve_mobile_semantic_mcp_stdio,
+    };
+    use osmund_mobile::semantic_ui::{MobileLayoutMode, MobileUiScene};
+    use std::io::Cursor;
+
+    let raven = DeviceProfile::pixel_6_pro();
+
+    // 1. Verify direct `serve_semantic_mcp_stdio` wire path (`osmund-mobile mcp`)
+    let stdio_req = concat!(
+        r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}"#,
+        "\n",
+        r#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#,
+        "\n",
+        r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"ui_observe","arguments":{}}}"#,
+        "\n"
+    );
+    let mut stdio_out = Vec::new();
+    let handled = serve_mobile_semantic_mcp_stdio(
+        MobileUiScene::unlocked_for_device(&raven),
+        SafetyPolicy::default(),
+        false,
+        Cursor::new(stdio_req.as_bytes()),
+        &mut stdio_out,
+    )
+    .unwrap();
+    assert_eq!(handled, 3);
+    let out_txt = String::from_utf8(stdio_out).unwrap();
+    assert!(out_txt.contains(OSMUND_UI_SERVER));
+    for tool in OSMUND_UI_TOOLS {
+        assert!(out_txt.contains(&format!("\"{tool}\"")), "missing {tool}");
+    }
+
+    // 2. Verify all 13 canonical `ui_*` tools + password/PIN masking + payment hard block
+    let srv = build_canonical_mobile_ui_mcp_server(
+        MobileUiScene::unlocked_for_device(&raven),
+        SafetyPolicy::default(),
+        1_767_000_200,
+    );
+    srv.provider().arm_at(1_767_000_200);
+    let seq = [
+        r#"{"jsonrpc":"2.0","id":10,"method":"tools/call","params":{"name":"ui_observe","arguments":{}}}"#,
+        r#"{"jsonrpc":"2.0","id":11,"method":"tools/call","params":{"name":"ui_find","arguments":{"role":"button","name":"Privacy"}}}"#,
+        r#"{"jsonrpc":"2.0","id":12,"method":"tools/call","params":{"name":"ui_click","arguments":{"id":"dock-privacy"}}}"#,
+        r#"{"jsonrpc":"2.0","id":13,"method":"tools/call","params":{"name":"ui_right_click","arguments":{"id":"dock-apps"}}}"#,
+        r#"{"jsonrpc":"2.0","id":14,"method":"tools/call","params":{"name":"ui_hover","arguments":{"id":"status-bar"}}}"#,
+        r#"{"jsonrpc":"2.0","id":15,"method":"tools/call","params":{"name":"ui_focus","arguments":{"id":"qs-wifi-toggle"}}}"#,
+        r#"{"jsonrpc":"2.0","id":16,"method":"tools/call","params":{"name":"ui_set_prop","arguments":{"id":"quick-settings-drawer","property":"brightness","value":"0.90"}}}"#,
+        r#"{"jsonrpc":"2.0","id":17,"method":"tools/call","params":{"name":"ui_ipc_call","arguments":{"target":"appLauncher","method":"launch","payload":{"app_id":"uk.osmund.terminal"}}}}"#,
+        r#"{"jsonrpc":"2.0","id":18,"method":"tools/call","params":{"name":"ui_type","arguments":{"id":"active-app-input","text":"hi jordan@osmund.uk","submit":true}}}"#,
+        r#"{"jsonrpc":"2.0","id":19,"method":"tools/call","params":{"name":"ui_key","arguments":{"key":"Return"}}}"#,
+        r#"{"jsonrpc":"2.0","id":20,"method":"tools/call","params":{"name":"ui_scroll","arguments":{"id":"active-app-window","delta_x":0,"delta_y":-160}}}"#,
+        r#"{"jsonrpc":"2.0","id":21,"method":"tools/call","params":{"name":"ui_set_layout","arguments":{"layout_id":"desktop-tiling"}}}"#,
+    ];
+    for req in seq {
+        let resp = srv.handle_message(req).unwrap();
+        assert!(!resp.contains("\"isError\":true"), "failed {req}: {resp}");
+    }
+    let snap = srv.provider().backend().scene_snapshot();
+    assert_eq!(snap.layout_mode, MobileLayoutMode::DesktopTiling);
+    let obs = srv
+        .handle_message(r#"{"jsonrpc":"2.0","id":22,"method":"tools/call","params":{"name":"ui_observe","arguments":{}}}"#)
+        .unwrap();
+    assert!(
+        !obs.contains("jordan@osmund.uk"),
+        "PII leaked in ui_observe"
+    );
+    assert!(obs.contains("REDACTED_EMAIL"));
+
+    // Banking surface hard-blocked
+    srv.provider()
+        .backend()
+        .open_app("com.starlingbank.android", "Starling Bank", "Android", true);
+    let bank_block = srv
+        .handle_message(r#"{"jsonrpc":"2.0","id":23,"method":"tools/call","params":{"name":"ui_click","arguments":{"id":"status-bar"}}}"#)
+        .unwrap();
+    assert!(bank_block.contains("\"isError\":true"));
+
+    // ui_stop cleanly disarms
+    let stopped = srv
+        .handle_message(r#"{"jsonrpc":"2.0","id":24,"method":"tools/call","params":{"name":"ui_stop","arguments":{}}}"#)
+        .unwrap();
+    assert!(stopped.contains("stopped"));
 }

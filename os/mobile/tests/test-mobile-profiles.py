@@ -60,7 +60,14 @@ def validate_themes_and_qml() -> None:
     assert_true("rounding = 22" in wm_text, "osmund-wm-mobile.conf must align with Liquid Glass radius 22")
     assert_true(GLASS_RIM_QML.is_file(), "missing Apple-grade MobileGlassRim.qml")
     for req_qml in ("LockScreen.qml", "QuickSettingsDrawer.qml", "VirtualKeyboard.qml", "AppLauncherGrid.qml"):
-        assert_true((MOBILE_ROOT / "shell" / req_qml).is_file(), f"missing mobile shell screen: {req_qml}")
+        qml_path = MOBILE_ROOT / "shell" / req_qml
+        assert_true(qml_path.is_file(), f"missing mobile shell screen: {req_qml}")
+        qml_txt = qml_path.read_text(encoding="utf-8")
+        assert_true("Accessible.name:" in qml_txt, f"{req_qml} must expose semantic Accessible.name for zero-vision MCP")
+        assert_true("objectName:" in qml_txt, f"{req_qml} must expose deterministic semantic objectName")
+    assert_true("Accessible.name:" in shell_text, "MobileShell.qml must expose semantic Accessible.name")
+    assert_true("mobile-ipc-cmd.json" in shell_text, "MobileShell.qml must wire live MCP local IPC FileView")
+    assert_true("Accessible.name:" in pay_text, "PaymentSandboxCard.qml must expose semantic Accessible.name")
     assert_true("MobileGlassRim" in shell_text, "MobileShell.qml must render MobileGlassRim")
     assert_true("LockScreen" in shell_text, "MobileShell.qml must integrate LockScreen")
     assert_true("QuickSettingsDrawer" in shell_text, "MobileShell.qml must integrate QuickSettingsDrawer")

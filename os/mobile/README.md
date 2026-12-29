@@ -41,12 +41,15 @@
 # 1. Build & test zero-unsafe Rust crate
 cargo test --manifest-path os/mobile/Cargo.toml --all-targets
 
-# 2. Inspect Native Linux status, inverted Android sandbox, payments & universal classifier
+# 2. Inspect Native Linux status, inverted Android sandbox, payments, universal classifier & native MCP server
 cargo run --manifest-path os/mobile/Cargo.toml -- devices
 cargo run --manifest-path os/mobile/Cargo.toml -- status --device google-raven
 cargo run --manifest-path os/mobile/Cargo.toml -- sandbox --device qualcomm-fairphone5
 cargo run --manifest-path os/mobile/Cargo.toml -- payments --device google-raven
 cargo run --manifest-path os/mobile/Cargo.toml -- classify --soc qualcomm --mainline-ready
+cargo run --manifest-path os/mobile/Cargo.toml -- mcp-selftest --device google-raven
+# Start native JSON-RPC 2.0 MCP stdio server (0 vision tokens, <1 ms local round-trip):
+cargo run --manifest-path os/mobile/Cargo.toml -- mcp --device google-raven
 
 # 3. Run reproducible RAM, startup, compositor & deep-sleep benchmarks
 bash os/mobile/scripts/bench-mobile.sh --all

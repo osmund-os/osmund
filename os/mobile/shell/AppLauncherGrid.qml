@@ -5,6 +5,9 @@ import QtQuick
 
 Rectangle {
     id: launcher
+    objectName: "app-launcher-grid"
+    Accessible.role: Accessible.Grouping
+    Accessible.name: "All Apps Zero CPU Emulation"
 
     property var theme: ({
         bg: "#040b1c",
@@ -96,6 +99,9 @@ Rectangle {
                 model: launcher.apps
                 delegate: Rectangle {
                     required property var modelData
+                    objectName: "app-tile-" + modelData.id
+                    Accessible.role: Accessible.Button
+                    Accessible.name: modelData.name + " (" + modelData.eco + ")"
                     width: (parent.width - 20) / 3
                     height: 92
                     radius: launcher.liquidGlass ? 18 : 12

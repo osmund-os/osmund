@@ -105,9 +105,41 @@ ShellRoot {
         }
     }
 
+    // Live sub-ms local IPC listener synced with `osmund-mobile mcp` (/run/osmund/mobile-ipc-cmd.json)
+    // Strictly ignored while LockScreen is active (MCP can never unlock or arm NFC payments!).
+    FileView {
+        id: mcpIpcFile
+        path: "/run/osmund/mobile-ipc-cmd.json"
+        printErrors: false
+        watchChanges: true
+        onFileChanged: reload()
+        onLoaded: {
+            if (root.showLockScreen) return;
+            try {
+                const cmd = JSON.parse(text());
+                if (!cmd || typeof cmd.seq !== "number") return;
+                if (typeof cmd.show_quick_settings === "boolean") root.showQuickSettings = cmd.show_quick_settings;
+                if (typeof cmd.show_app_launcher === "boolean") root.showAppLauncher = cmd.show_app_launcher;
+                if (typeof cmd.show_keyboard === "boolean") root.showKeyboard = cmd.show_keyboard;
+                if (typeof cmd.liquid_glass === "boolean") root.mobileState.liquid_glass = cmd.liquid_glass;
+                if (typeof cmd.dark === "boolean" && cmd.dark !== root.dark) root.toggleThemePalette();
+                if (typeof cmd.wifi_enabled === "boolean") quickSettingsDrawer.wifiEnabled = cmd.wifi_enabled;
+                if (typeof cmd.cellular_5g_enabled === "boolean") quickSettingsDrawer.cellular5gEnabled = cmd.cellular_5g_enabled;
+                if (typeof cmd.mic_kill_enabled === "boolean") quickSettingsDrawer.micKillEnabled = cmd.mic_kill_enabled;
+                if (typeof cmd.cam_kill_enabled === "boolean") quickSettingsDrawer.camKillEnabled = cmd.cam_kill_enabled;
+                if (typeof cmd.high_refresh_120hz === "boolean") quickSettingsDrawer.highRefresh120Hz = cmd.high_refresh_120hz;
+                if (typeof cmd.sandbox_frozen === "boolean") quickSettingsDrawer.sandboxFrozen = cmd.sandbox_frozen;
+                if (typeof cmd.brightness === "number") quickSettingsDrawer.brightness = Math.max(0.10, Math.min(1.0, cmd.brightness));
+            } catch (e) {}
+        }
+    }
+
     // Touch-first viewport shell container (adapts cleanly to any phone aspect ratio)
     Item {
         id: viewport
+        objectName: "mobile-shell"
+        Accessible.role: Accessible.Window
+        Accessible.name: "OSmund Mobile Shell"
         width: 480
         height: 1040
 
@@ -129,6 +161,9 @@ ShellRoot {
             // Top Floating Liquid Glass Status Pill (tap to open Quick Settings)
             Rectangle {
                 id: statusBar
+                objectName: "status-bar"
+                Accessible.role: Accessible.StatusBar
+                Accessible.name: "Status Pill"
                 anchors.top: parent.top
                 anchors.topMargin: 12
                 anchors.left: parent.left
@@ -271,6 +306,7 @@ ShellRoot {
 
             // Quick Settings Liquid Glass Overlay (Top-Right Pull)
             QuickSettingsDrawer {
+                id: quickSettingsDrawer
                 visible: root.showQuickSettings && !root.showLockScreen
                 anchors.top: statusBar.bottom
                 anchors.topMargin: 10
@@ -320,6 +356,9 @@ ShellRoot {
             // Floating Apple-Grade Liquid Glass Mobile Dock
             Rectangle {
                 id: mobileDock
+                objectName: "mobile-dock"
+                Accessible.role: Accessible.ToolBar
+                Accessible.name: "Liquid Glass Mobile Dock"
                 visible: !root.showKeyboard
                 anchors.bottom: gestureBar.top
                 anchors.bottomMargin: 14
@@ -354,6 +393,9 @@ ShellRoot {
 
                         delegate: Rectangle {
                             required property var modelData
+                            objectName: "dock-" + modelData.key
+                            Accessible.role: Accessible.Button
+                            Accessible.name: modelData.title
                             width: 92
                             height: 48
                             radius: 14
@@ -399,6 +441,9 @@ ShellRoot {
             // Bottom Edge Gesture Pill (Swipe up = Home/Apps, Hold = Overview)
             Rectangle {
                 id: gestureBar
+                objectName: "gesture-bar"
+                Accessible.role: Accessible.Pane
+                Accessible.name: "Bottom Gesture Pill"
                 anchors.bottom: parent.bottom
                 anchors.bottomMargin: 10
                 anchors.horizontalCenter: parent.horizontalCenter
