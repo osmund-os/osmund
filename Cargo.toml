@@ -14,7 +14,6 @@ edition = "2021"
 license = "MIT"
 homepage = "https://osmund.uk"
 repository = "https://github.com/osmund-os/osmund"
-authors = ["OSmund Contributors <hello@osmund.uk>"]
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
