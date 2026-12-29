@@ -111,6 +111,12 @@ if dup_qs.exists():
         f"ERROR: duplicate Quickshell directory found at {dup_qs}; "
         f"os/linux must consume shared {quickshell_src} directly."
     )
+dup_layouts = overlay_dir / "usr/share/obuntu/layouts"
+if dup_layouts.exists():
+    raise SystemExit(
+        f"ERROR: duplicate layouts directory found at {dup_layouts}; "
+        f"os/linux must consume shared {core_dir / 'layouts'} directly."
+    )
 for tid in canonical_themes:
     dup_theme = overlay_dir / "usr/share/obuntu/themes" / tid
     if dup_theme.exists():
@@ -265,6 +271,7 @@ def classify(rel: str) -> str | None:
         "etc/systemd/system/obuntu-diagnostics.timer",
         "etc/systemd/system/obuntu-instant-update.service",
         "etc/systemd/system/obuntu-instant-update.timer",
+        "usr/local/lib/obuntu/sh/run-unattended-upgrade.sh",
         "etc/systemd/system/obuntu-trivy-always.service",
         "etc/systemd/system/obuntu-trivy-always.timer",
         "etc/systemd/system/obuntu-trivy-boot.service",
@@ -318,6 +325,8 @@ def classify(rel: str) -> str | None:
         "etc/systemd/system/NetworkManager-wait-online.service.d/10-osmund-fast-boot.conf",
         "etc/systemd/user/obuntu-appimage-watch.path",
         "etc/systemd/user/obuntu-appimage-watch.service",
+        "etc/systemd/user/xdg-desktop-portal-gtk.service.d/obuntu.conf",
+        "usr/local/bin/osmund-layout",
         "usr/local/bin/obuntu-appimage",
         "usr/local/bin/obuntu-awake",
         "usr/local/bin/obuntu-capture",
@@ -796,11 +805,25 @@ with tempfile.TemporaryDirectory(prefix="osmund-debs-") as td:
                     pkg_file_count += 1
                     shared_core_files += 1
 
+            # Inject shared declarative layouts from core/layouts/*.json when present
+            layouts_src = core_dir / "layouts"
+            if layouts_src.is_dir():
+                for lsrc in sorted(layouts_src.glob("*.json")):
+                    if not lsrc.is_file():
+                        continue
+                    ldst = pkg_root / "usr/share/obuntu/layouts" / lsrc.name
+                    ldst.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copy2(lsrc, ldst)
+                    os.chmod(ldst, 0o644)
+                    installed_bytes += lsrc.stat().st_size
+                    pkg_file_count += 1
+                    shared_core_files += 1
+
             # Expose canonical /usr/share/osmund/* symlinks for all OSmund desktop assets
             osmund_share = pkg_root / "usr/share/osmund"
             osmund_share.mkdir(parents=True, exist_ok=True)
             for sub in (
-                "quickshell", "themes", "branding", "hypr", "menu", "greeter", "greetd",
+                "quickshell", "themes", "layouts", "branding", "hypr", "menu", "greeter", "greetd",
                 "foot", "fuzzel", "mako", "waybar", "flea", "thunar", "android", "winapp", "migrations",
             ):
                 link_dst = osmund_share / sub

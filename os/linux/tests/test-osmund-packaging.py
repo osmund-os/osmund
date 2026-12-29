@@ -81,6 +81,10 @@ class OsmundPackagingTests(unittest.TestCase):
             (OVERLAY_DIR / "usr/share/obuntu/quickshell").exists(),
             "os/linux/overlay must not duplicate core/ui/quickshell",
         )
+        self.assertFalse(
+            (OVERLAY_DIR / "usr/share/obuntu/layouts").exists(),
+            "os/linux/overlay must not duplicate core/layouts",
+        )
         manifest = json.loads((CORE_DIR / "themes/manifest.json").read_text(encoding="utf-8"))
         for tid in manifest["themes"]:
             self.assertFalse(
@@ -140,11 +144,15 @@ class OsmundPackagingTests(unittest.TestCase):
 
         self.assertIn("./usr/share/osmund/quickshell", contents)
         self.assertIn("./usr/share/osmund/themes", contents)
+        self.assertIn("./usr/share/osmund/layouts", contents)
         self.assertIn("./usr/share/osmund/branding", contents)
         self.assertIn("./usr/share/osmund/hypr", contents)
         self.assertIn("./usr/share/wayland-sessions/osmund.desktop", contents)
         self.assertIn("./usr/local/bin/osmund-session", contents)
         self.assertIn("./usr/local/bin/osmund-theme-set", contents)
+        self.assertIn("./usr/local/bin/osmund-layout", contents)
+        self.assertIn("./etc/systemd/user/xdg-desktop-portal-gtk.service.d/obuntu.conf", contents)
+        self.assertIn("./usr/local/lib/obuntu/sh/run-unattended-upgrade.sh", deb_files(self.debs["osmund-security"]))
 
     def test_core_postinst_triggers_domain_migration_and_permissions_are_clean(self) -> None:
         core_deb = self.debs["osmund-core"]

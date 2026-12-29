@@ -21,7 +21,7 @@ cp "$OBUNTU_BIN" "$MOCK_BIN/obuntu"
 chmod +x "$MOCK_BIN/osmund" "$MOCK_BIN/obuntu"
 
 LOG="$TMP/calls.log"
-for tool in osmund-doctor obuntu-diag obuntu-theme-set obuntu-mcp obuntu-computer obuntu-ai obuntu-llm obuntu-recovery obuntu-menu obuntu-privacy obuntu-mem obuntu-update; do
+for tool in osmund-doctor osmund-layout obuntu-diag obuntu-theme-set obuntu-mcp obuntu-computer obuntu-ai obuntu-llm obuntu-recovery obuntu-menu obuntu-privacy obuntu-mem obuntu-update; do
   cat > "$MOCK_BIN/$tool" <<EOF
 #!/usr/bin/env bash
 printf '%s %s\n' "$tool" "\$*" >> "$LOG"
@@ -59,6 +59,8 @@ OSMUND_BIN_DIR="$MOCK_BIN" "$MOCK_BIN/osmund" audit --ce-plus
 OSMUND_BIN_DIR="$MOCK_BIN" "$MOCK_BIN/osmund" theme dark
 OSMUND_BIN_DIR="$MOCK_BIN" "$MOCK_BIN/osmund" theme light
 OSMUND_BIN_DIR="$MOCK_BIN" "$MOCK_BIN/osmund" theme list
+OSMUND_BIN_DIR="$MOCK_BIN" "$MOCK_BIN/osmund" layout list
+OSMUND_BIN_DIR="$MOCK_BIN" "$MOCK_BIN/osmund" layout set windows-11
 OSMUND_BIN_DIR="$MOCK_BIN" "$MOCK_BIN/osmund" mcp register
 OSMUND_BIN_DIR="$MOCK_BIN" "$MOCK_BIN/osmund" computer stop
 OSMUND_BIN_DIR="$MOCK_BIN" "$MOCK_BIN/osmund" ai status
@@ -70,6 +72,8 @@ grep -Fqx "obuntu-diag " "$LOG"
 grep -Fqx "obuntu-theme-set --mode dark" "$LOG"
 grep -Fqx "obuntu-theme-set --mode light" "$LOG"
 grep -Fqx "obuntu-theme-set --list" "$LOG"
+grep -Fqx "osmund-layout list" "$LOG"
+grep -Fqx "osmund-layout set windows-11" "$LOG"
 grep -Fqx "obuntu-mcp register" "$LOG"
 grep -Fqx "obuntu-computer stop" "$LOG"
 grep -Fqx "obuntu-ai status" "$LOG"
