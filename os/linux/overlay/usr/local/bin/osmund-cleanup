@@ -1,0 +1,317 @@
+#!/usr/bin/python3 -S
+"""osmund-cleanup: automatic safe SSD cache/temp cleanup & QLC headroom guard.
+
+Usage:
+  osmund cleanup status [--json]
+  osmund cleanup run [--dry-run] [--trim] [--json] [--quiet]
+
+Safely reclaims only transient system/build caches (never touches user source
+trees, git repos, or active worktrees):
+  - Stale /tmp/osmund-* and /tmp/obuntu-* build/temp directories (>24h untouched)
+  - Superseded APT archive files (`apt-get autoclean`, when root)
+  - Oversized systemd journal logs (`journalctl --vacuum-size=128M`, when root)
+  - Expired systemd coredumps (>7 days old, when root)
+  - Optional SSD TRIM pass (`fstrim -a`, when --trim & root)
+  - Reports (read-only) large stale `target/` build directories and warns when
+    root SSD usage exceeds 70% (critical threshold for QLC/TLC pSLC write cache).
+"""
+from __future__ import annotations
+
+import json
+import os
+import pathlib
+import shutil
+import sys
+import time
+
+STALE_TMP_AGE_S = 24 * 3600
+STALE_COREDUMP_AGE_S = 7 * 24 * 3600
+STALE_TARGET_AGE_S = 7 * 24 * 3600
+STALE_TARGET_MIN_BYTES = 500 * 1024 * 1024
+SSD_HEADROOM_WARN_PCT = 70.0
+JOURNAL_CAP_MIB = 128
+TMP_PREFIXES = ("osmund-", "obuntu-")
+
+
+def _dir_size(path: pathlib.Path) -> int:
+    total = 0
+    if path.is_symlink():
+        return 0
+    if path.is_file():
+        try:
+            return path.stat().st_size
+        except OSError:
+            return 0
+    for root, dirs, files in os.walk(path, onerror=lambda _: None):
+        for fname in files:
+            fp = os.path.join(root, fname)
+            try:
+                if not os.path.islink(fp):
+                    total += os.path.getsize(fp)
+            except OSError:
+                pass
+    return total
+
+
+def _root_disk_stats(target_path: str = "/") -> dict[str, object]:
+    st = os.statvfs(target_path)
+    total = st.f_blocks * st.f_frsize
+    avail = st.f_bavail * st.f_frsize
+    used = max(0, total - st.f_bfree * st.f_frsize)
+    pct = round((used / total) * 100.0, 1) if total > 0 else 0.0
+    return {
+        "mount": target_path,
+        "total_gib": round(total / (1024 ** 3), 1),
+        "used_gib": round(used / (1024 ** 3), 1),
+        "avail_gib": round(avail / (1024 ** 3), 1),
+        "used_pct": pct,
+        "low_headroom": pct >= SSD_HEADROOM_WARN_PCT,
+    }
+
+
+def _find_stale_tmp(tmp_dir: pathlib.Path, now: float, min_age_s: float = STALE_TMP_AGE_S) -> list[tuple[pathlib.Path, int]]:
+    hits: list[tuple[pathlib.Path, int]] = []
+    if not tmp_dir.is_dir():
+        return hits
+    try:
+        entries = sorted(tmp_dir.iterdir())
+    except OSError:
+        return hits
+    for entry in entries:
+        if entry.is_symlink() or not entry.name.startswith(TMP_PREFIXES):
+            continue
+        try:
+            st = entry.stat()
+        except OSError:
+            continue
+        if now - st.st_mtime < min_age_s:
+            continue
+        hits.append((entry, _dir_size(entry)))
+    return hits
+
+
+def _find_stale_coredumps(coredump_dir: pathlib.Path, now: float, min_age_s: float = STALE_COREDUMP_AGE_S) -> list[tuple[pathlib.Path, int]]:
+    hits: list[tuple[pathlib.Path, int]] = []
+    if not coredump_dir.is_dir():
+        return hits
+    try:
+        entries = sorted(coredump_dir.iterdir())
+    except OSError:
+        return hits
+    for entry in entries:
+        if entry.is_symlink() or not entry.is_file():
+            continue
+        try:
+            st = entry.stat()
+        except OSError:
+            continue
+        if now - st.st_mtime < min_age_s:
+            continue
+        hits.append((entry, st.st_size))
+    return hits
+
+
+def _report_stale_targets(scan_roots: list[pathlib.Path], now: float) -> list[dict[str, object]]:
+    """Read-only scan (max depth 4) for large stale Rust/Cargo `target/` build caches."""
+    reports: list[dict[str, object]] = []
+    for root in scan_roots:
+        if not root.is_dir():
+            continue
+        base_depth = len(root.parts)
+        for cur, dirs, _ in os.walk(root, onerror=lambda _: None):
+            cur_p = pathlib.Path(cur)
+            depth = len(cur_p.parts) - base_depth
+            if depth >= 4:
+                dirs[:] = []
+                continue
+            # Never descend into hidden dirs (except .t3/worktrees) or node_modules/target
+            next_dirs = []
+            for d in dirs:
+                if d == "target":
+                    tp = cur_p / d
+                    if (cur_p / "Cargo.toml").is_file() and not tp.is_symlink():
+                        try:
+                            age_s = now - tp.stat().st_mtime
+                        except OSError:
+                            age_s = 0
+                        if age_s >= STALE_TARGET_AGE_S:
+                            sz = _dir_size(tp)
+                            if sz >= STALE_TARGET_MIN_BYTES:
+                                reports.append({
+                                    "path": str(tp),
+                                    "size_mib": round(sz / (1024 * 1024), 1),
+                                    "age_days": round(age_s / 86400.0, 1),
+                                })
+                    continue
+                if d in ("node_modules", ".git", "__pycache__", "build", "dist"):
+                    continue
+                if d.startswith(".") and d != ".t3":
+                    continue
+                next_dirs.append(d)
+            dirs[:] = next_dirs
+    reports.sort(key=lambda r: float(r["size_mib"]), reverse=True)
+    return reports[:10]
+
+
+def _run_cmd(argv: list[str], timeout: int = 30) -> tuple[int, str]:
+    import subprocess
+    try:
+        res = subprocess.run(argv, capture_output=True, text=True, timeout=timeout, stdin=subprocess.DEVNULL)
+        return res.returncode, (res.stdout + res.stderr).strip()
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return 127, str(exc)
+
+
+def collect_status() -> dict[str, object]:
+    now = time.time()
+    tmp_dir = pathlib.Path(os.environ.get("OSMUND_CLEANUP_TMP_DIR", "/tmp"))
+    coredump_dir = pathlib.Path(os.environ.get("OSMUND_CLEANUP_COREDUMP_DIR", "/var/lib/systemd/coredump"))
+    apt_cache_dir = pathlib.Path(os.environ.get("OSMUND_CLEANUP_APT_DIR", "/var/cache/apt/archives"))
+    root_path = os.environ.get("OSMUND_CLEANUP_ROOT", "/")
+
+    stale_tmp = _find_stale_tmp(tmp_dir, now)
+    stale_cores = _find_stale_coredumps(coredump_dir, now)
+    apt_bytes = _dir_size(apt_cache_dir) if apt_cache_dir.is_dir() else 0
+
+    scan_env = os.environ.get("OSMUND_CLEANUP_SCAN_DIR")
+    scan_roots = [pathlib.Path(scan_env)] if scan_env else []
+    if not scan_roots and os.environ.get("OSMUND_CLEANUP_SCAN_TARGETS") == "1":
+        home = pathlib.Path(os.environ.get("HOME") or os.path.expanduser("~"))
+        scan_roots = [home]
+
+    return {
+        "disk": _root_disk_stats(root_path),
+        "reclaimable": {
+            "stale_tmp_count": len(stale_tmp),
+            "stale_tmp_mib": round(sum(sz for _, sz in stale_tmp) / (1024 * 1024), 2),
+            "stale_coredumps_count": len(stale_cores),
+            "stale_coredumps_mib": round(sum(sz for _, sz in stale_cores) / (1024 * 1024), 2),
+            "apt_archives_mib": round(apt_bytes / (1024 * 1024), 2),
+        },
+        "stale_target_reports": _report_stale_targets(scan_roots, now) if scan_roots else [],
+    }
+
+
+def run_cleanup(*, dry_run: bool = False, do_trim: bool = False) -> dict[str, object]:
+    now = time.time()
+    is_root = os.geteuid() == 0
+    tmp_dir = pathlib.Path(os.environ.get("OSMUND_CLEANUP_TMP_DIR", "/tmp"))
+    coredump_dir = pathlib.Path(os.environ.get("OSMUND_CLEANUP_COREDUMP_DIR", "/var/lib/systemd/coredump"))
+    root_path = os.environ.get("OSMUND_CLEANUP_ROOT", "/")
+
+    removed_tmp: list[str] = []
+    freed_tmp_bytes = 0
+    for entry, sz in _find_stale_tmp(tmp_dir, now):
+        removed_tmp.append(str(entry))
+        freed_tmp_bytes += sz
+        if not dry_run:
+            try:
+                if entry.is_dir():
+                    shutil.rmtree(entry, ignore_errors=True)
+                else:
+                    entry.unlink(missing_ok=True)
+            except OSError:
+                pass
+
+    removed_cores: list[str] = []
+    freed_core_bytes = 0
+    if is_root or "OSMUND_CLEANUP_COREDUMP_DIR" in os.environ:
+        for entry, sz in _find_stale_coredumps(coredump_dir, now):
+            removed_cores.append(str(entry))
+            freed_core_bytes += sz
+            if not dry_run:
+                try:
+                    entry.unlink(missing_ok=True)
+                except OSError:
+                    pass
+
+    actions: list[str] = []
+    if is_root and os.environ.get("OBUNTU_TESTING") != "1":
+        if shutil.which("apt-get"):
+            if dry_run:
+                actions.append("would run: apt-get -qq autoclean")
+            else:
+                rc, _ = _run_cmd(["apt-get", "-qq", "autoclean"], timeout=60)
+                if rc == 0:
+                    actions.append("apt-get autoclean")
+        if shutil.which("journalctl"):
+            if dry_run:
+                actions.append(f"would run: journalctl --vacuum-size={JOURNAL_CAP_MIB}M")
+            else:
+                rc, _ = _run_cmd(["journalctl", f"--vacuum-size={JOURNAL_CAP_MIB}M"], timeout=30)
+                if rc == 0:
+                    actions.append(f"journalctl --vacuum-size={JOURNAL_CAP_MIB}M")
+        if do_trim and shutil.which("fstrim"):
+            if dry_run:
+                actions.append("would run: fstrim -a")
+            else:
+                rc, out = _run_cmd(["fstrim", "-a"], timeout=300)
+                if rc == 0:
+                    actions.append("fstrim -a")
+                elif out:
+                    actions.append(f"fstrim skipped ({out.splitlines()[0]})")
+
+    return {
+        "dry_run": dry_run,
+        "disk": _root_disk_stats(root_path),
+        "removed_tmp_count": len(removed_tmp),
+        "freed_tmp_mib": round(freed_tmp_bytes / (1024 * 1024), 2),
+        "removed_coredumps_count": len(removed_cores),
+        "freed_coredumps_mib": round(freed_core_bytes / (1024 * 1024), 2),
+        "system_actions": actions,
+    }
+
+
+def main(argv: list[str]) -> int:
+    flags = {a for a in argv if a.startswith("-")}
+    pos = [a for a in argv if not a.startswith("-")]
+    as_json = "--json" in flags
+    dry_run = "--dry-run" in flags
+    do_trim = "--trim" in flags
+    quiet = "--quiet" in flags
+
+    if "-h" in flags or "--help" in flags or (pos and pos[0] == "help"):
+        print(__doc__.strip())
+        return 0
+
+    cmd = pos[0] if pos else "status"
+    if cmd == "status":
+        data = collect_status()
+        if as_json:
+            print(json.dumps(data, indent=2))
+        elif not quiet:
+            d = data["disk"]
+            r = data["reclaimable"]
+            warn = "  [WARNING: >70% full — QLC/TLC pSLC write cache may throttle]" if d["low_headroom"] else ""
+            print(f"Root SSD ({d['mount']}): {d['used_gib']} / {d['total_gib']} GiB ({d['used_pct']}% used, {d['avail_gib']} GiB free){warn}")
+            print(f"  Stale /tmp dirs (>24h): {r['stale_tmp_count']} ({r['stale_tmp_mib']} MiB)")
+            print(f"  Stale coredumps (>7d):  {r['stale_coredumps_count']} ({r['stale_coredumps_mib']} MiB)")
+            print(f"  APT archive cache:      {r['apt_archives_mib']} MiB")
+            for t in data["stale_target_reports"]:
+                print(f"  Stale build dir (report only): {t['path']} ({t['size_mib']} MiB, {t['age_days']}d old)")
+        return 0
+
+    if cmd == "run":
+        res = run_cleanup(dry_run=dry_run, do_trim=do_trim)
+        if as_json:
+            print(json.dumps(res, indent=2))
+        elif not quiet:
+            mode = "[dry-run] " if dry_run else ""
+            print(
+                f"{mode}osmund-cleanup: removed {res['removed_tmp_count']} stale /tmp entries "
+                f"({res['freed_tmp_mib']} MiB), {res['removed_coredumps_count']} old coredumps "
+                f"({res['freed_coredumps_mib']} MiB)"
+            )
+            if res["system_actions"]:
+                print("  System actions: " + ", ".join(res["system_actions"]))
+            d = res["disk"]
+            if d["low_headroom"]:
+                print(f"  WARNING: {d['mount']} is {d['used_pct']}% full ({d['avail_gib']} GiB free); keep <70% for peak QLC NVMe write speed.")
+        return 0
+
+    print(f"osmund cleanup: unknown subcommand {cmd!r} (use status|run)", file=sys.stderr)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

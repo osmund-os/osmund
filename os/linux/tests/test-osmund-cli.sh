@@ -21,7 +21,7 @@ cp "$OBUNTU_BIN" "$MOCK_BIN/obuntu"
 chmod +x "$MOCK_BIN/osmund" "$MOCK_BIN/obuntu"
 
 LOG="$TMP/calls.log"
-for tool in osmund-doctor osmund-layout obuntu-diag obuntu-theme-set obuntu-mcp obuntu-computer obuntu-ai obuntu-llm obuntu-recovery obuntu-menu obuntu-privacy obuntu-mem obuntu-update; do
+for tool in osmund-doctor osmund-layout osmund-cleanup obuntu-diag obuntu-theme-set obuntu-mcp obuntu-computer obuntu-ai obuntu-llm obuntu-recovery obuntu-menu obuntu-privacy obuntu-mem obuntu-update; do
   cat > "$MOCK_BIN/$tool" <<EOF
 #!/usr/bin/env bash
 printf '%s %s\n' "$tool" "\$*" >> "$LOG"
@@ -84,10 +84,12 @@ grep -Fqx "obuntu-recovery list" "$LOG"
 OSMUND_BIN_DIR="$MOCK_BIN" "$MOCK_BIN/obuntu" menu
 OSMUND_BIN_DIR="$MOCK_BIN" "$MOCK_BIN/obuntu" privacy status
 OSMUND_BIN_DIR="$MOCK_BIN" "$MOCK_BIN/obuntu" mem status
+OSMUND_BIN_DIR="$MOCK_BIN" "$MOCK_BIN/osmund" cleanup status
 OSMUND_BIN_DIR="$MOCK_BIN" "$MOCK_BIN/obuntu" update
 grep -Fqx "obuntu-menu " "$LOG"
 grep -Fqx "obuntu-privacy status" "$LOG"
 grep -Fqx "obuntu-mem status" "$LOG"
+grep -Fqx "osmund-cleanup status" "$LOG"
 grep -Fqx "obuntu-update " "$LOG"
 
 # 5. Unknown command fails with exit 2

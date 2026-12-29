@@ -57,6 +57,7 @@ Desktop & System Commands (100% compatible with legacy `obuntu`):
   update [args]      Run instant upstream security & desktop updates
   diag [args]        Run system, CE+, Qualys & AI diagnostics (--ai, --json, --evidence)
   mem [status|trim]  Show live RAM / ZRAM footprint or trim caches
+  cleanup [args]     Safe SSD cache cleanup, TRIM & QLC headroom check (status, run, --dry-run)
   dictate [args]     Control local AI voice dictation (toggle, start, stop, status, setup)
   capture [mode]     Screenshot, screen recording, OCR, colour picker
   webapp [args]      Create/manage isolated desktop web applications
@@ -212,6 +213,7 @@ case "$cmd" in
   update)        exec_tool obuntu-update "$@" ;;
   diag)          exec_tool obuntu-diag "$@" ;;
   mem)           exec_tool obuntu-mem "$@" ;;
+  cleanup)       exec_tool osmund-cleanup "$@" ;;
   dictate)       exec_tool obuntu-dictate "$@" ;;
   capture)       exec_tool obuntu-capture "$@" ;;
   webapp)        exec_tool obuntu-webapp "$@" ;;
