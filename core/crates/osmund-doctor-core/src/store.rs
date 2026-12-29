@@ -370,6 +370,37 @@ impl DoctorPaths {
         }
     }
 
+    /// Primary OSmund runtime directory (`$OSMUND_RUNTIME_DIR` -> `$XDG_RUNTIME_DIR/osmund` -> `/run/osmund`).
+    pub fn osmund_runtime_dir() -> PathBuf {
+        env_nonempty("OSMUND_RUNTIME_DIR")
+            .map(PathBuf::from)
+            .or_else(|| env_nonempty("XDG_RUNTIME_DIR").map(|d| PathBuf::from(d).join("osmund")))
+            .unwrap_or_else(|| {
+                if cfg!(windows) {
+                    env_nonempty("LOCALAPPDATA")
+                        .map(PathBuf::from)
+                        .unwrap_or_else(|| user_home_dir().join("AppData").join("Local"))
+                        .join("osmund")
+                        .join("run")
+                } else {
+                    PathBuf::from("/run/osmund")
+                }
+            })
+    }
+
+    /// Primary OSmund log directory (`/var/log/osmund` on Linux/Headless, `%LOCALAPPDATA%\osmund\logs` on Windows).
+    pub fn osmund_log_dir() -> PathBuf {
+        if cfg!(windows) {
+            env_nonempty("LOCALAPPDATA")
+                .map(PathBuf::from)
+                .unwrap_or_else(|| user_home_dir().join("AppData").join("Local"))
+                .join("osmund")
+                .join("logs")
+        } else {
+            PathBuf::from("/var/log/osmund")
+        }
+    }
+
     pub fn problems_file(&self) -> PathBuf {
         self.state_dir.join("problems.json")
     }

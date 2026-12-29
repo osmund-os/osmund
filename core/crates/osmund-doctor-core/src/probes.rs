@@ -253,6 +253,8 @@ pub fn classify_origin(
                 || exe_low.contains("/osmund/")
                 || comp_low.starts_with("osmund")
                 || unit_low.starts_with("osmund")
+                || comp_low == "osmund-shell.exe"
+                || comp_low == "osmund-shell"
                 || comp_low == "quickshell.exe"
                 || comp_low == "quickshell";
             let is_obuntu = exe_low.contains("\\obuntu\\")
@@ -1156,7 +1158,11 @@ impl WindowsEventLogProbe {
             };
             let is_shell = matches!(
                 app_clean.to_ascii_lowercase().as_str(),
-                "osmund-win.exe" | "obuntu-win.exe" | "quickshell.exe" | "osmund-mcp.exe"
+                "osmund-shell.exe"
+                    | "osmund-win.exe"
+                    | "obuntu-win.exe"
+                    | "quickshell.exe"
+                    | "osmund-mcp.exe"
             );
             return Some(ProblemEvent {
                 fp: fingerprint("crash", &app_clean, &extra),
@@ -1776,4 +1782,428 @@ fn read_proc_meminfo_mb() -> Option<(u64, u64)> {
     }
     let used_mb = total_kb.saturating_sub(avail_kb) / 1024;
     Some((total_kb / 1024, used_mb))
+}
+
+// --------------------------------------------------------------------------- Linux Boot & Sleep/Lid Probes (PR #31 integration)
+
+pub const SLEEP_SHORT_SECS: f64 = 600.0;
+pub const SLEEP_DEEP_GOOD_SHARE: f64 = 0.80;
+pub const SLEEP_SHALLOW_BAD_SHARE: f64 = 0.50;
+pub const SLEEP_DRAIN_WARN_PCT_HR: f64 = 0.8;
+pub const SLEEP_DRAIN_ERROR_PCT_HR: f64 = 1.5;
+pub const BOOT_WARN_SECS: f64 = 20.0;
+pub const BOOT_ERROR_SECS: f64 = 45.0;
+pub const OSMUND_SLEEP_HISTORY_PATH: &str = "/var/lib/osmund/sleep/history.json";
+pub const LEGACY_OBUNTU_SLEEP_HISTORY_PATH: &str = "/var/lib/obuntu/sleep/history.json";
+pub const OSMUND_LIDWAIT_LOCK_PATH: &str = "/run/osmund/lidwait.lock";
+pub const LEGACY_OBUNTU_LIDWAIT_LOCK_PATH: &str = "/run/obuntu/lidwait.lock";
+
+/// Snapshot of Linux boot optimization posture (from `osmund-boot-optimize status --json`,
+/// with read-only legacy fallback to `obuntu-boot-optimize status --json`).
+#[derive(Debug, Clone, Default)]
+pub struct LinuxBootInput {
+    pub is_live_or_container: bool,
+    pub uses_network_boot: bool,
+    pub keep_generic_initrd: bool,
+    pub hostonly_dropin_present: bool,
+    pub fastboot_dropin_present: bool,
+    pub boot_automount_configured: bool,
+    pub no_crashkernel_present: bool,
+    pub lazy_iscsi_present: bool,
+    pub total_boot_secs: Option<f64>,
+}
+
+/// Probe auditing OSmund Linux boot speed optimizations (dracut hostonly/fastboot,
+/// on-demand `/boot` automount, crashkernel skip, lazy iSCSI, and `systemd-analyze` timing).
+#[derive(Debug, Clone)]
+pub struct LinuxBootHealthProbe {
+    input: LinuxBootInput,
+}
+
+impl LinuxBootHealthProbe {
+    pub fn new(input: LinuxBootInput) -> Self {
+        Self { input }
+    }
+
+    /// Parse JSON emitted by `osmund-boot-optimize status --json` (or legacy `obuntu-boot-optimize status --json`).
+    pub fn from_status_json(json_text: &str) -> Result<Self, String> {
+        let parsed = parse_json(json_text.trim()).map_err(|e| e.to_string())?;
+        let Some(obj) = parsed.as_object() else {
+            return Err("expected JSON object from boot-optimize status".to_string());
+        };
+        let is_live = obj
+            .get_str("skip_reason")
+            .is_some_and(|s| !s.trim().is_empty())
+            || obj.get_bool("is_live_or_container").unwrap_or(false);
+        let net_boot = obj.get_bool("uses_network_boot").unwrap_or(false);
+        let keep_generic = obj.get_bool("keep_generic_initrd").unwrap_or(false);
+        let hostonly = obj
+            .get_bool("hostonly_dropin")
+            .or_else(|| obj.get_bool("hostonly"))
+            .unwrap_or(false);
+        let fastboot = obj
+            .get_bool("fastboot_dropin")
+            .or_else(|| obj.get_bool("fastboot"))
+            .unwrap_or(false);
+        let automount = obj
+            .get_bool("boot_automount")
+            .or_else(|| obj.get_bool("automount"))
+            .unwrap_or(false);
+        let no_crashkernel = obj.get_bool("no_crashkernel").unwrap_or(true);
+        let lazy_iscsi = obj.get_bool("lazy_iscsi").unwrap_or(true);
+        let total_boot_secs = obj.get_f64("total_boot_secs");
+
+        Ok(Self::new(LinuxBootInput {
+            is_live_or_container: is_live,
+            uses_network_boot: net_boot,
+            keep_generic_initrd: keep_generic,
+            hostonly_dropin_present: hostonly,
+            fastboot_dropin_present: fastboot,
+            boot_automount_configured: automount,
+            no_crashkernel_present: no_crashkernel,
+            lazy_iscsi_present: lazy_iscsi,
+            total_boot_secs,
+        }))
+    }
+
+    /// Collect live read-only Linux boot status, preferring `osmund-boot-optimize` with
+    /// legacy `obuntu-boot-optimize` read-only fallback.
+    pub fn collect_live() -> Self {
+        let primary = run_readonly_command(&["osmund-boot-optimize", "status", "--json"]);
+        let raw = if primary.trim().is_empty() {
+            run_readonly_command(&["obuntu-boot-optimize", "status", "--json"])
+        } else {
+            primary
+        };
+        Self::from_status_json(&raw).unwrap_or_else(|_| Self::new(LinuxBootInput::default()))
+    }
+
+    pub fn collect_events(&self) -> Vec<ProblemEvent> {
+        let mut events = Vec::new();
+        let i = &self.input;
+        let eligible_for_apply =
+            !i.is_live_or_container && !i.uses_network_boot && !i.keep_generic_initrd;
+
+        if eligible_for_apply && (!i.hostonly_dropin_present || !i.boot_automount_configured) {
+            let mut missing = Vec::new();
+            if !i.hostonly_dropin_present {
+                missing.push("dracut hostonly drop-in");
+            }
+            if !i.boot_automount_configured {
+                missing.push("/boot on-demand automount");
+            }
+            let summary = format!(
+                "Linux boot optimization not applied (missing: {})",
+                missing.join(", ")
+            );
+            events.push(ProblemEvent {
+                fp: fingerprint("health", "linux-boot-optimize", "unoptimized"),
+                os: OsKind::Linux,
+                kind: "health".to_string(),
+                subject: "linux-boot-optimize".to_string(),
+                unit: String::new(),
+                title: summary,
+                origin: OriginInfo {
+                    origin: "osmund".to_string(),
+                    component: "osmund-boot-optimize".to_string(),
+                    path: "/usr/local/bin/osmund-boot-optimize".to_string(),
+                    package: "osmund-core".to_string(),
+                },
+                source: "boot-probe".to_string(),
+                evidence: vec![
+                    ("hostonly".to_string(), i.hostonly_dropin_present.to_string()),
+                    (
+                        "boot_automount".to_string(),
+                        i.boot_automount_configured.to_string(),
+                    ),
+                ],
+                severity: Severity::Info,
+                finding_code: "linux-boot-unoptimized".to_string(),
+                auto_fixable: true,
+                quiet: true,
+                no_hooks: true,
+            });
+        }
+
+        if let Some(secs) = i.total_boot_secs {
+            if secs > BOOT_WARN_SECS {
+                let sev = if secs > BOOT_ERROR_SECS {
+                    Severity::Error
+                } else {
+                    Severity::Warn
+                };
+                events.push(ProblemEvent {
+                    fp: fingerprint("health", "linux-boot-time", "slow-boot"),
+                    os: OsKind::Linux,
+                    kind: "health".to_string(),
+                    subject: "linux-boot-time".to_string(),
+                    unit: String::new(),
+                    title: format!("Slow Linux boot time detected ({secs:.1}s)"),
+                    origin: OriginInfo {
+                        origin: "osmund".to_string(),
+                        component: "osmund-boot-optimize".to_string(),
+                        path: String::new(),
+                        package: "osmund-core".to_string(),
+                    },
+                    source: "boot-probe".to_string(),
+                    evidence: vec![("total_boot_secs".to_string(), format!("{secs:.1}"))],
+                    severity: sev,
+                    finding_code: "linux-boot-slow".to_string(),
+                    auto_fixable: eligible_for_apply
+                        && (!i.hostonly_dropin_present || !i.boot_automount_configured),
+                    quiet: false,
+                    no_hooks: false,
+                });
+            }
+        }
+
+        events
+    }
+}
+
+impl DoctorProbe for LinuxBootHealthProbe {
+    fn probe_name(&self) -> &'static str {
+        "linux-boot-optimize"
+    }
+
+    fn run(&self) -> Vec<DoctorFinding> {
+        self.collect_events()
+            .into_iter()
+            .map(|e| e.to_finding())
+            .collect()
+    }
+}
+
+/// One measured suspend cycle (matching PR #31's `sleepcheck.py` history format).
+#[derive(Debug, Clone, PartialEq)]
+pub struct SleepMeasurement {
+    pub mode: String,
+    pub duration_secs: f64,
+    pub ac_plugged: bool,
+    pub deep_share: Option<f64>,
+    pub drain_pct_per_hour: Option<f64>,
+    pub usb_devices: Vec<String>,
+}
+
+/// Snapshot of Linux laptop sleep-drain measurements and lid-switch suspend health.
+#[derive(Debug, Clone, Default)]
+pub struct LinuxSleepLidInput {
+    pub recent_sleeps: Vec<SleepMeasurement>,
+    pub lid_polkit_rule_present: bool,
+    pub stale_lidwait_lock: Option<String>,
+    pub redactor: Redactor,
+}
+
+/// Probe diagnosing shallow S0ix/s2idle sleep, heavy overnight battery drain, USB wakeup
+/// culprits, missing lid-switch polkit policy, and stale `lidwait` lock files.
+#[derive(Debug, Clone)]
+pub struct LinuxSleepLidProbe {
+    input: LinuxSleepLidInput,
+}
+
+impl LinuxSleepLidProbe {
+    pub fn new(input: LinuxSleepLidInput) -> Self {
+        Self { input }
+    }
+
+    /// Parse `/var/lib/osmund/sleep/history.json` (with read-only fallback to `/var/lib/obuntu/sleep/history.json`).
+    pub fn parse_sleep_history_json(json_text: &str) -> Result<Vec<SleepMeasurement>, String> {
+        let parsed = parse_json(json_text.trim()).map_err(|e| e.to_string())?;
+        let Some(arr) = parsed.as_array() else {
+            return Err("expected JSON array in sleep history".to_string());
+        };
+        let mut out = Vec::with_capacity(arr.len());
+        for item in arr {
+            let Some(obj) = item.as_object() else {
+                continue;
+            };
+            let usb = obj
+                .get_array("usb")
+                .map(|u| {
+                    u.iter()
+                        .filter_map(JsonValue::as_str)
+                        .map(str::to_string)
+                        .collect()
+                })
+                .unwrap_or_default();
+            out.push(SleepMeasurement {
+                mode: obj.get_str("mode").unwrap_or("s2idle").to_string(),
+                duration_secs: obj
+                    .get_f64("duration")
+                    .or_else(|| obj.get_f64("duration_secs"))
+                    .unwrap_or(0.0),
+                ac_plugged: obj.get_bool("ac").unwrap_or(false),
+                deep_share: obj.get_f64("deep_share").or_else(|| obj.get_f64("hw_share")),
+                drain_pct_per_hour: obj
+                    .get_f64("drain_pct_hr")
+                    .or_else(|| obj.get_f64("pct_per_hour")),
+                usb_devices: usb,
+            });
+        }
+        Ok(out)
+    }
+
+    /// Collect live read-only Linux sleep/lid state from primary `/var/lib/osmund` & `/run/osmund`
+    /// paths, falling back read-only to legacy `/var/lib/obuntu` & `/run/obuntu` paths.
+    pub fn collect_live(redactor: Redactor) -> Self {
+        let hist_raw = std::fs::read_to_string(OSMUND_SLEEP_HISTORY_PATH)
+            .or_else(|_| std::fs::read_to_string(LEGACY_OBUNTU_SLEEP_HISTORY_PATH))
+            .unwrap_or_default();
+        let recent_sleeps = Self::parse_sleep_history_json(&hist_raw).unwrap_or_default();
+        let lid_polkit_rule_present = [
+            "/etc/polkit-1/rules.d/50-osmund-lid.rules",
+            "/etc/polkit-1/rules.d/50-obuntu-lid.rules",
+        ]
+        .iter()
+        .any(|p| std::path::Path::new(p).exists());
+        let stale_lidwait_lock = [OSMUND_LIDWAIT_LOCK_PATH, LEGACY_OBUNTU_LIDWAIT_LOCK_PATH]
+            .iter()
+            .find(|p| std::path::Path::new(p).exists())
+            .map(|p| (*p).to_string());
+        Self::new(LinuxSleepLidInput {
+            recent_sleeps,
+            lid_polkit_rule_present,
+            stale_lidwait_lock,
+            redactor,
+        })
+    }
+
+    pub fn collect_events(&self) -> Vec<ProblemEvent> {
+        let mut events = Vec::new();
+        let r = &self.input.redactor;
+
+        // Inspect most recent non-AC sleep >= 10 minutes
+        if let Some(last) = self
+            .input
+            .recent_sleeps
+            .iter()
+            .rev()
+            .find(|s| !s.ac_plugged && s.duration_secs >= SLEEP_SHORT_SECS)
+        {
+            let usb_note = if last.usb_devices.is_empty() {
+                String::new()
+            } else {
+                format!(" (USB attached: {})", last.usb_devices.join(", "))
+            };
+            if let Some(share) = last.deep_share {
+                if share < SLEEP_DEEP_GOOD_SHARE {
+                    let sev = if share < SLEEP_SHALLOW_BAD_SHARE {
+                        Severity::Error
+                    } else {
+                        Severity::Warn
+                    };
+                    events.push(ProblemEvent {
+                        fp: fingerprint("health", "linux-sleep-depth", &last.mode),
+                        os: OsKind::Linux,
+                        kind: "health".to_string(),
+                        subject: "linux-sleep".to_string(),
+                        unit: String::new(),
+                        title: format!(
+                            "Shallow {} sleep detected ({:.0}% deep state){}",
+                            last.mode,
+                            share * 100.0,
+                            r.redact(&usb_note)
+                        ),
+                        origin: OriginInfo {
+                            origin: "osmund".to_string(),
+                            component: "osmund-sleep".to_string(),
+                            path: "/usr/local/bin/osmund-sleep".to_string(),
+                            package: "osmund-core".to_string(),
+                        },
+                        source: "sleep-probe".to_string(),
+                        evidence: vec![
+                            ("mode".to_string(), last.mode.clone()),
+                            ("deep_share".to_string(), format!("{share:.2}")),
+                            ("usb".to_string(), r.redact(&last.usb_devices.join(", "))),
+                        ],
+                        severity: sev,
+                        finding_code: "linux-sleep-shallow".to_string(),
+                        auto_fixable: false,
+                        quiet: false,
+                        no_hooks: false,
+                    });
+                }
+            }
+
+            if let Some(drain) = last.drain_pct_per_hour {
+                if drain >= SLEEP_DRAIN_WARN_PCT_HR {
+                    let sev = if drain >= SLEEP_DRAIN_ERROR_PCT_HR {
+                        Severity::Error
+                    } else {
+                        Severity::Warn
+                    };
+                    events.push(ProblemEvent {
+                        fp: fingerprint("health", "linux-sleep-drain", &last.mode),
+                        os: OsKind::Linux,
+                        kind: "health".to_string(),
+                        subject: "linux-sleep".to_string(),
+                        unit: String::new(),
+                        title: format!(
+                            "High sleep battery drain ({drain:.1}%/hr in {}){}",
+                            last.mode,
+                            r.redact(&usb_note)
+                        ),
+                        origin: OriginInfo {
+                            origin: "osmund".to_string(),
+                            component: "osmund-sleep".to_string(),
+                            path: "/usr/local/bin/osmund-sleep".to_string(),
+                            package: "osmund-core".to_string(),
+                        },
+                        source: "sleep-probe".to_string(),
+                        evidence: vec![
+                            ("mode".to_string(), last.mode.clone()),
+                            ("drain_pct_hr".to_string(), format!("{drain:.2}")),
+                            ("usb".to_string(), r.redact(&last.usb_devices.join(", "))),
+                        ],
+                        severity: sev,
+                        finding_code: "linux-sleep-drain".to_string(),
+                        auto_fixable: false,
+                        quiet: false,
+                        no_hooks: false,
+                    });
+                }
+            }
+        }
+
+        if let Some(ref lock) = self.input.stale_lidwait_lock {
+            if !lock.trim().is_empty() {
+                events.push(ProblemEvent {
+                    fp: fingerprint("health", "linux-lidwait-lock", "stale"),
+                    os: OsKind::Linux,
+                    kind: "health".to_string(),
+                    subject: "osmund-lid".to_string(),
+                    unit: String::new(),
+                    title: format!("Stale lid-suspend wait state: {}", r.redact(lock)),
+                    origin: OriginInfo {
+                        origin: "osmund".to_string(),
+                        component: "osmund-lid".to_string(),
+                        path: "/usr/local/bin/osmund-lid".to_string(),
+                        package: "osmund-core".to_string(),
+                    },
+                    source: "lid-probe".to_string(),
+                    evidence: vec![("file".to_string(), r.redact(lock))],
+                    severity: Severity::Warn,
+                    finding_code: "linux-lid-stale-lock".to_string(),
+                    auto_fixable: true,
+                    quiet: false,
+                    no_hooks: false,
+                });
+            }
+        }
+
+        events
+    }
+}
+
+impl DoctorProbe for LinuxSleepLidProbe {
+    fn probe_name(&self) -> &'static str {
+        "linux-sleep-lid-health"
+    }
+
+    fn run(&self) -> Vec<DoctorFinding> {
+        self.collect_events()
+            .into_iter()
+            .map(|e| e.to_finding())
+            .collect()
+    }
 }

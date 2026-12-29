@@ -80,15 +80,23 @@ impl Sha1Hasher {
 
 #[inline]
 fn sha1_compress(state: &mut [u32; 5], block: &[u8; 64]) {
-    let mut w = [0u32; 80];
-    for (i, word) in block.as_chunks::<4>().0.iter().enumerate() {
-        w[i] = u32::from_be_bytes(*word);
+    let mut w = [0u32; 16];
+    let (words, _) = block.as_chunks::<4>();
+    for (dst, &chunk) in w.iter_mut().zip(words.iter()) {
+        *dst = u32::from_be_bytes(chunk);
     }
-    for i in 16..80 {
-        w[i] = (w[i - 3] ^ w[i - 8] ^ w[i - 14] ^ w[i - 16]).rotate_left(1);
-    }
+
     let [mut a, mut b, mut c, mut d, mut e] = *state;
-    for (i, &wi) in w.iter().enumerate() {
+    for i in 0..80 {
+        let wi = if i < 16 {
+            w[i]
+        } else {
+            let idx = i & 15;
+            let next = (w[(idx + 13) & 15] ^ w[(idx + 8) & 15] ^ w[(idx + 2) & 15] ^ w[idx])
+                .rotate_left(1);
+            w[idx] = next;
+            next
+        };
         let (f, k) = match i {
             0..=19 => ((b & c) | ((!b) & d), 0x5A82_7999u32),
             20..=39 => (b ^ c ^ d, 0x6ED9_EBA1u32),
@@ -215,31 +223,58 @@ impl Sha256Hasher {
 
 #[inline]
 fn sha256_compress(h: &mut [u32; 8], block: &[u8; 64]) {
-    let mut w = [0u32; 64];
-    for (i, word) in block.as_chunks::<4>().0.iter().enumerate() {
-        w[i] = u32::from_be_bytes(*word);
-    }
-    for i in 16..64 {
-        let s0 = w[i - 15].rotate_right(7) ^ w[i - 15].rotate_right(18) ^ (w[i - 15] >> 3);
-        let s1 = w[i - 2].rotate_right(17) ^ w[i - 2].rotate_right(19) ^ (w[i - 2] >> 10);
-        w[i] = w[i - 16]
-            .wrapping_add(s0)
-            .wrapping_add(w[i - 7])
-            .wrapping_add(s1);
+    let mut w = [0u32; 16];
+    let (words, _) = block.as_chunks::<4>();
+    for (dst, &chunk) in w.iter_mut().zip(words.iter()) {
+        *dst = u32::from_be_bytes(chunk);
     }
 
     let [mut a, mut b, mut c, mut d, mut e, mut f, mut g, mut hh] = *h;
-    for i in 0..64 {
+
+    for (&k, &wi) in SHA256_K[..16].iter().zip(w.iter()) {
         let s1 = e.rotate_right(6) ^ e.rotate_right(11) ^ e.rotate_right(25);
         let ch = (e & f) ^ ((!e) & g);
         let temp1 = hh
             .wrapping_add(s1)
             .wrapping_add(ch)
-            .wrapping_add(SHA256_K[i])
-            .wrapping_add(w[i]);
+            .wrapping_add(k)
+            .wrapping_add(wi);
         let s0 = a.rotate_right(2) ^ a.rotate_right(13) ^ a.rotate_right(22);
         let maj = (a & b) ^ (a & c) ^ (b & c);
         let temp2 = s0.wrapping_add(maj);
+
+        hh = g;
+        g = f;
+        f = e;
+        e = d.wrapping_add(temp1);
+        d = c;
+        c = b;
+        b = a;
+        a = temp1.wrapping_add(temp2);
+    }
+
+    for (offset, &k) in SHA256_K[16..].iter().enumerate() {
+        let idx = offset & 15;
+        let w15 = w[(idx + 1) & 15];
+        let w2 = w[(idx + 14) & 15];
+        let s0 = w15.rotate_right(7) ^ w15.rotate_right(18) ^ (w15 >> 3);
+        let s1 = w2.rotate_right(17) ^ w2.rotate_right(19) ^ (w2 >> 10);
+        let wi = w[idx]
+            .wrapping_add(s0)
+            .wrapping_add(w[(idx + 9) & 15])
+            .wrapping_add(s1);
+        w[idx] = wi;
+
+        let sr1 = e.rotate_right(6) ^ e.rotate_right(11) ^ e.rotate_right(25);
+        let ch = (e & f) ^ ((!e) & g);
+        let temp1 = hh
+            .wrapping_add(sr1)
+            .wrapping_add(ch)
+            .wrapping_add(k)
+            .wrapping_add(wi);
+        let sr0 = a.rotate_right(2) ^ a.rotate_right(13) ^ a.rotate_right(22);
+        let maj = (a & b) ^ (a & c) ^ (b & c);
+        let temp2 = sr0.wrapping_add(maj);
 
         hh = g;
         g = f;

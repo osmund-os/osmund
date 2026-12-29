@@ -61,6 +61,13 @@ pub enum UndoAction {
         owner: String,
         mode: String,
     },
+    DisableUnit {
+        unit: String,
+        scope: String,
+    },
+    BootOptimizeRevert {
+        binary: String,
+    },
 }
 
 impl UndoAction {
@@ -107,6 +114,25 @@ impl UndoAction {
                     mode,
                 ])])
             }
+            UndoAction::DisableUnit { unit, scope } => {
+                if !unit.ends_with(".service")
+                    || !is_valid_linux_unit(unit)
+                    || is_protected_linux_unit(unit)
+                {
+                    return None;
+                }
+                if scope == "user" {
+                    Some(vec![s(&["systemctl", "--user", "disable", "--now", unit])])
+                } else {
+                    Some(vec![s(&["pkexec", "systemctl", "disable", "--now", unit])])
+                }
+            }
+            UndoAction::BootOptimizeRevert { binary } => {
+                if !matches!(binary.as_str(), "osmund-boot-optimize" | "obuntu-boot-optimize") {
+                    return None;
+                }
+                Some(vec![s(&["pkexec", binary, "revert"])])
+            }
         }
     }
 
@@ -132,6 +158,15 @@ impl UndoAction {
                 o.insert("path", JsonValue::from(path.as_str()));
                 o.insert("owner", JsonValue::from(owner.as_str()));
                 o.insert("mode", JsonValue::from(mode.as_str()));
+            }
+            UndoAction::DisableUnit { unit, scope } => {
+                o.insert("type", JsonValue::from("disable-unit"));
+                o.insert("unit", JsonValue::from(unit.as_str()));
+                o.insert("scope", JsonValue::from(scope.as_str()));
+            }
+            UndoAction::BootOptimizeRevert { binary } => {
+                o.insert("type", JsonValue::from("boot-optimize-revert"));
+                o.insert("binary", JsonValue::from(binary.as_str()));
             }
         }
         JsonValue::Object(o)
@@ -436,6 +471,12 @@ pub fn propose_playbooks(ctx: &PlaybookContext) -> Vec<RepairPlan> {
             if let Some(p) = rule_linux_reinstall_package(ctx) {
                 plans.push(p);
             }
+            if let Some(p) = rule_linux_boot_optimize(ctx) {
+                plans.push(p);
+            }
+            if let Some(p) = rule_linux_lid_reset(ctx) {
+                plans.push(p);
+            }
             plans.extend(rule_linux_rollback_update(ctx));
         }
         OsKind::Windows => {
@@ -449,6 +490,9 @@ pub fn propose_playbooks(ctx: &PlaybookContext) -> Vec<RepairPlan> {
                 plans.push(p);
             }
             if let Some(p) = rule_windows_reregister_mcp(ctx) {
+                plans.push(p);
+            }
+            if let Some(p) = rule_windows_boot_optimize(ctx) {
                 plans.push(p);
             }
         }
@@ -492,6 +536,12 @@ pub fn diagnose_advice(log_text: &str) -> Vec<String> {
     {
         out.push(
             "The process ran out of memory. Close heavy workloads or check memory limits before restarting."
+                .to_string(),
+        );
+    }
+    if low.contains("shallow s2idle") || low.contains("sleep battery drain") || low.contains("usb attached:") {
+        out.push(
+            "Unplug external USB docks/dongles before closing the lid and run `osmund-sleep status` to verify deep S0ix/S3 residency."
                 .to_string(),
         );
     }
@@ -575,7 +625,7 @@ fn rule_linux_restart_component(ctx: &PlaybookContext) -> Option<RepairPlan> {
         .unwrap_or(&ctx.subject)
         .to_ascii_lowercase();
     let target = match key.as_str() {
-        "quickshell" | "qs" => "bar",
+        "osmund-shell" | "quickshell" | "qs" => "bar",
         "pipewire" | "wireplumber" | "pipewire-pulse" => "audio",
         "networkmanager" => "wifi",
         "bluetoothd" | "bluetooth" => "bluetooth",
@@ -876,13 +926,86 @@ fn rule_linux_rollback_update(ctx: &PlaybookContext) -> Vec<RepairPlan> {
     out
 }
 
+fn rule_linux_boot_optimize(ctx: &PlaybookContext) -> Option<RepairPlan> {
+    if !matches!(
+        ctx.subject.as_str(),
+        "linux-boot-optimize" | "linux-boot-time" | "osmund-boot-optimize" | "obuntu-boot-optimize"
+    ) {
+        return None;
+    }
+    Some(RepairPlan {
+        id: "linux-boot-optimize".to_string(),
+        rule: "linux-boot-optimize".to_string(),
+        os: OsKind::Linux,
+        title: "Apply OSmund Linux boot speed optimizations".to_string(),
+        why: "Applies host-only dracut initramfs and on-demand /boot automount while preserving CE+ kernel hardening (reversible via revert)."
+            .to_string(),
+        steps: vec![s(&["pkexec", "osmund-boot-optimize", "apply"])],
+        requires_elevation: true,
+        undo: Some(UndoAction::BootOptimizeRevert {
+            binary: "osmund-boot-optimize".to_string(),
+        }),
+        risk: RiskLevel::Low,
+    })
+}
+
+fn rule_linux_lid_reset(ctx: &PlaybookContext) -> Option<RepairPlan> {
+    if !matches!(ctx.subject.as_str(), "osmund-lid" | "obuntu-lid" | "linux-lidwait-lock") {
+        return None;
+    }
+    let lock = ctx.stale_runtime_file.as_deref()?;
+    if lock.trim().is_empty() {
+        return None;
+    }
+    let backup = format!("{lock}.osmund-doctor-{}", ctx.now_unix);
+    Some(RepairPlan {
+        id: "linux-lid-reset".to_string(),
+        rule: "linux-lid-reset".to_string(),
+        os: OsKind::Linux,
+        title: "Clear stale lid-suspend wait state".to_string(),
+        why: "Moves the stale lidwait lock file aside reversibly so laptop lid suspend works normally again."
+            .to_string(),
+        steps: vec![s(&["mv", "--", lock, &backup])],
+        requires_elevation: false,
+        undo: Some(UndoAction::Move {
+            from: backup,
+            to: lock.to_string(),
+        }),
+        risk: RiskLevel::None,
+    })
+}
+
+fn rule_windows_boot_optimize(ctx: &PlaybookContext) -> Option<RepairPlan> {
+    if !matches!(ctx.subject.as_str(), "windows-boot-optimize" | "osmund-win-boot") {
+        return None;
+    }
+    Some(RepairPlan {
+        id: "win-boot-optimize".to_string(),
+        rule: "win-boot-optimize".to_string(),
+        os: OsKind::Windows,
+        title: "Apply OSmund Windows fast-boot optimization".to_string(),
+        why: "Trims non-essential autologgers and startup overhead while keeping all CE+ security services intact."
+            .to_string(),
+        steps: vec![s(&["osmund.exe", "boot", "optimize"])],
+        requires_elevation: true,
+        undo: None,
+        risk: RiskLevel::Low,
+    })
+}
+
 // --------------------------------------------------------------------------- Windows rules
 
 fn rule_windows_restart_shell(ctx: &PlaybookContext) -> Option<RepairPlan> {
     let subj = ctx.subject.to_ascii_lowercase();
     if !matches!(
         subj.as_str(),
-        "osmund-win.exe" | "obuntu-win.exe" | "quickshell.exe" | "osmund-win" | "quickshell"
+        "osmund-shell.exe"
+            | "osmund-shell"
+            | "osmund-win.exe"
+            | "obuntu-win.exe"
+            | "quickshell.exe"
+            | "osmund-win"
+            | "quickshell"
     ) {
         return None;
     }

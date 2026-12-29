@@ -95,20 +95,17 @@ impl Redactor {
             }
         }
         if flags.network_quote {
-            let next = redact_network_quotes(&cur);
-            if next != cur.as_ref() {
+            if let Some(next) = redact_network_quotes(&cur) {
                 cur = std::borrow::Cow::Owned(next);
             }
         }
         if flags.kv_secret {
-            let next = redact_kv_secrets(&cur);
-            if next != cur.as_ref() {
+            if let Some(next) = redact_kv_secrets(&cur) {
                 cur = std::borrow::Cow::Owned(next);
             }
         }
         if flags.path {
-            let next = redact_paths(&cur);
-            if next != cur.as_ref() {
+            if let Some(next) = redact_paths(&cur) {
                 cur = std::borrow::Cow::Owned(next);
             }
         }
@@ -122,8 +119,7 @@ impl Redactor {
             }
         }
         if flags.machine_or_env {
-            let next = redact_machine_ids_and_env(&cur);
-            if next != cur.as_ref() {
+            if let Some(next) = redact_machine_ids_and_env(&cur) {
                 cur = std::borrow::Cow::Owned(next);
             }
         }
@@ -256,8 +252,7 @@ fn redact_headers_and_urls_line(line: &str, flags: PassFlags) -> Option<String> 
         }
     }
     if flags.bearer_basic {
-        let next = redact_bearer_basic(&cur);
-        if next != cur.as_ref() {
+        if let Some(next) = redact_bearer_basic(&cur) {
             cur = std::borrow::Cow::Owned(next);
         }
     }
@@ -268,8 +263,7 @@ fn redact_headers_and_urls_line(line: &str, flags: PassFlags) -> Option<String> 
         }
     }
     if flags.url_query && cur.as_bytes().iter().any(|&b| matches!(b, b'?' | b'&' | b';')) {
-        let next = redact_url_query_secrets(&cur);
-        if next != cur.as_ref() {
+        if let Some(next) = redact_url_query_secrets(&cur) {
             cur = std::borrow::Cow::Owned(next);
         }
     }
@@ -304,41 +298,48 @@ fn redact_http_headers_line(line: &str) -> Option<String> {
     None
 }
 
-fn redact_bearer_basic(line: &str) -> String {
-    let mut out = String::with_capacity(line.len());
+fn redact_bearer_basic(line: &str) -> Option<String> {
+    let mut out: Option<String> = None;
+    let mut copied = 0usize;
     let bytes = line.as_bytes();
     let mut i = 0;
     while i < bytes.len() {
-        let matched = if starts_word_ci(line, i, "bearer") {
-            Some("bearer".len())
-        } else if starts_word_ci(line, i, "basic") {
-            Some("basic".len())
-        } else {
-            None
-        };
-        if let Some(kw_len) = matched {
-            let mut j = i + kw_len;
-            if j < bytes.len() && (bytes[j] == b' ' || bytes[j] == b'\t') {
-                while j < bytes.len() && (bytes[j] == b' ' || bytes[j] == b'\t') {
-                    j += 1;
-                }
-                let tok_start = j;
-                while j < bytes.len() && is_bearer_token_byte(bytes[j]) {
-                    j += 1;
-                }
-                if j - tok_start >= 8 {
-                    out.push_str(&line[i..i + kw_len]);
-                    out.push_str(" <hidden>");
-                    i = j;
-                    continue;
+        let b = bytes[i];
+        if (b == b'b' || b == b'B') && (i == 0 || !is_word_byte(bytes[i - 1])) {
+            let matched = if starts_word_ci(line, i, "bearer") {
+                Some("bearer".len())
+            } else if starts_word_ci(line, i, "basic") {
+                Some("basic".len())
+            } else {
+                None
+            };
+            if let Some(kw_len) = matched {
+                let mut j = i + kw_len;
+                if j < bytes.len() && (bytes[j] == b' ' || bytes[j] == b'\t') {
+                    while j < bytes.len() && (bytes[j] == b' ' || bytes[j] == b'\t') {
+                        j += 1;
+                    }
+                    let tok_start = j;
+                    while j < bytes.len() && is_bearer_token_byte(bytes[j]) {
+                        j += 1;
+                    }
+                    if j - tok_start >= 8 {
+                        let buf = out.get_or_insert_with(|| String::with_capacity(line.len()));
+                        buf.push_str(&line[copied..i + kw_len]);
+                        buf.push_str(" <hidden>");
+                        copied = j;
+                        i = j;
+                        continue;
+                    }
                 }
             }
         }
-        let ch = line[i..].chars().next().unwrap();
-        out.push(ch);
-        i += ch.len_utf8();
+        i += 1;
     }
-    out
+    out.map(|mut buf| {
+        buf.push_str(&line[copied..]);
+        buf
+    })
 }
 
 fn redact_url_credentials(line: &str) -> String {
@@ -377,7 +378,7 @@ fn redact_url_credentials(line: &str) -> String {
     out
 }
 
-fn redact_url_query_secrets(line: &str) -> String {
+fn redact_url_query_secrets(line: &str) -> Option<String> {
     const KEYS: &[&str] = &[
         "access_token",
         "accesstoken",
@@ -392,7 +393,8 @@ fn redact_url_query_secrets(line: &str) -> String {
         "key",
         "sig",
     ];
-    let mut out = String::with_capacity(line.len());
+    let mut out: Option<String> = None;
+    let mut copied = 0usize;
     let bytes = line.as_bytes();
     let mut i = 0;
     while i < bytes.len() {
@@ -415,23 +417,26 @@ fn redact_url_query_secrets(line: &str) -> String {
                     val_end += 1;
                 }
                 if val_end > eq_pos + 1 {
-                    out.push_str(&line[i..=eq_pos]);
-                    out.push_str("<hidden>");
+                    let buf = out.get_or_insert_with(|| String::with_capacity(line.len()));
+                    buf.push_str(&line[copied..=eq_pos]);
+                    buf.push_str("<hidden>");
+                    copied = val_end;
                     i = val_end;
                     continue;
                 }
             }
         }
-        let ch = line[i..].chars().next().unwrap();
-        out.push(ch);
-        i += ch.len_utf8();
+        i += 1;
     }
-    out
+    out.map(|mut buf| {
+        buf.push_str(&line[copied..]);
+        buf
+    })
 }
 
 // --------------------------------------------------------------------------- Pass 3: Wi-Fi / VPN names
 
-fn redact_network_quotes(input: &str) -> String {
+fn redact_network_quotes(input: &str) -> Option<String> {
     const WORDS: &[&str] = &[
         "connection",
         "hotspot",
@@ -444,84 +449,89 @@ fn redact_network_quotes(input: &str) -> String {
         "ssid",
         "vpn",
     ];
-    let mut out = String::with_capacity(input.len());
+    let mut out: Option<String> = None;
+    let mut copied = 0usize;
     let bytes = input.as_bytes();
     let mut i = 0;
     while i < bytes.len() {
-        let mut matched_word = None;
-        for w in WORDS {
-            if starts_word_ci(input, i, w) {
-                matched_word = Some(*w);
-                break;
+        let b = bytes[i];
+        if (i == 0 || !is_word_byte(bytes[i - 1])) && b.is_ascii_alphabetic() {
+            let mut matched_word = None;
+            for w in WORDS {
+                if starts_word_ci(input, i, w) {
+                    matched_word = Some(*w);
+                    break;
+                }
             }
-        }
-        if let Some(w) = matched_word {
-            let mut j = i + w.len();
-            // optional spaces + optional "name"|"profile" + optional spaces/:/=
-            let mut k = j;
-            while k < bytes.len() && (bytes[k] == b' ' || bytes[k] == b'\t') {
-                k += 1;
-            }
-            if starts_word_ci(input, k, "name") {
-                k += 4;
-            } else if starts_word_ci(input, k, "profile") {
-                k += 7;
-            }
-            while k < bytes.len() && (bytes[k] == b' ' || bytes[k] == b'\t') {
-                k += 1;
-            }
-            let has_sep = k < bytes.len() && (bytes[k] == b':' || bytes[k] == b'=');
-            if has_sep {
-                k += 1;
+            if let Some(w) = matched_word {
+                let j = i + w.len();
+                let mut k = j;
                 while k < bytes.len() && (bytes[k] == b' ' || bytes[k] == b'\t') {
                     k += 1;
                 }
-            }
-            // Quoted network name
-            if k < bytes.len() && matches!(bytes[k], b'\'' | b'"') {
-                let q = bytes[k];
-                if let Some(rel_end) = input[k + 1..].find([q as char, '\n', '\r']) {
-                    let end_idx = k + 1 + rel_end;
-                    if bytes.get(end_idx) == Some(&q) && (1..=64).contains(&rel_end) {
-                        out.push_str(&input[i..=k]);
-                        out.push_str("<network>");
-                        out.push(q as char);
-                        i = end_idx + 1;
+                if starts_word_ci(input, k, "name") {
+                    k += 4;
+                } else if starts_word_ci(input, k, "profile") {
+                    k += 7;
+                }
+                while k < bytes.len() && (bytes[k] == b' ' || bytes[k] == b'\t') {
+                    k += 1;
+                }
+                let has_sep = k < bytes.len() && (bytes[k] == b':' || bytes[k] == b'=');
+                if has_sep {
+                    k += 1;
+                    while k < bytes.len() && (bytes[k] == b' ' || bytes[k] == b'\t') {
+                        k += 1;
+                    }
+                }
+                if k < bytes.len() && matches!(bytes[k], b'\'' | b'"') {
+                    let q = bytes[k];
+                    if let Some(rel_end) = input[k + 1..].find([q as char, '\n', '\r']) {
+                        let end_idx = k + 1 + rel_end;
+                        if bytes.get(end_idx) == Some(&q) && (1..=64).contains(&rel_end) {
+                            let buf = out.get_or_insert_with(|| String::with_capacity(input.len()));
+                            buf.push_str(&input[copied..=k]);
+                            buf.push_str("<network>");
+                            buf.push(q as char);
+                            copied = end_idx + 1;
+                            i = end_idx + 1;
+                            continue;
+                        }
+                    }
+                } else if matches!(w, "ssid" | "essid") && has_sep && k < bytes.len() {
+                    let mut end = k;
+                    while end < bytes.len()
+                        && !bytes[end].is_ascii_whitespace()
+                        && !matches!(bytes[end], b',' | b';' | b'\'' | b'"')
+                    {
+                        end += 1;
+                    }
+                    if end > k {
+                        let buf = out.get_or_insert_with(|| String::with_capacity(input.len()));
+                        buf.push_str(&input[copied..j]);
+                        buf.push_str("=<network>");
+                        copied = end;
+                        i = end;
                         continue;
                     }
                 }
-            } else if matches!(w, "ssid" | "essid") && has_sep && k < bytes.len() {
-                // Unquoted ssid=MyWifi
-                let mut end = k;
-                while end < bytes.len()
-                    && !bytes[end].is_ascii_whitespace()
-                    && !matches!(bytes[end], b',' | b';' | b'\'' | b'"')
-                {
-                    end += 1;
-                }
-                if end > k {
-                    out.push_str(&input[i..j]);
-                    out.push_str("=<network>");
-                    i = end;
-                    continue;
-                }
+                i = j;
+                continue;
             }
-            j = i + w.len();
-            out.push_str(&input[i..j]);
-            i = j;
-            continue;
         }
-        let ch = input[i..].chars().next().unwrap();
-        out.push(ch);
-        i += ch.len_utf8();
+        i += 1;
     }
-    out
+    out.map(|mut buf| {
+        buf.push_str(&input[copied..]);
+        buf
+    })
 }
 
 // --------------------------------------------------------------------------- Pass 4: Key=value secrets
 
-fn redact_kv_secrets(input: &str) -> String {
-    let mut out = String::with_capacity(input.len());
+fn redact_kv_secrets(input: &str) -> Option<String> {
+    let mut out: Option<String> = None;
+    let mut copied = 0usize;
     let bytes = input.as_bytes();
     let mut i = 0;
     while i < bytes.len() {
@@ -585,106 +595,130 @@ fn redact_kv_secrets(input: &str) -> String {
                 }
                 let val_str = &input[val_start..val_end];
                 if val_str.len() >= 3 && !val_str.starts_with('<') {
-                    out.push_str(&input[i..sep_start]);
-                    out.push_str("=<REDACTED>");
+                    let buf = out.get_or_insert_with(|| String::with_capacity(input.len()));
+                    buf.push_str(&input[copied..sep_start]);
+                    buf.push_str("=<REDACTED>");
                     if let Some(q) = quote {
                         if bytes.get(val_end) == Some(&q) {
                             val_end += 1;
                         }
                     }
+                    copied = val_end;
                     i = val_end;
                     continue;
                 }
             }
         }
-        let ch = input[i..].chars().next().unwrap();
-        out.push(ch);
-        i += ch.len_utf8();
+        i += 1;
     }
-    out
+    out.map(|mut buf| {
+        buf.push_str(&input[copied..]);
+        buf
+    })
 }
 
 // --------------------------------------------------------------------------- Pass 5: Linux & Windows home paths
 
-fn redact_paths(input: &str) -> String {
-    let mut out = String::with_capacity(input.len());
+fn redact_paths(input: &str) -> Option<String> {
+    let mut out: Option<String> = None;
+    let mut copied = 0usize;
     let bytes = input.as_bytes();
+    let len = bytes.len();
     let mut i = 0;
-    while i < bytes.len() {
-        // /home/<user> -> ~
-        if input[i..].starts_with("/home/") {
-            let mut j = i + 6;
-            while j < bytes.len()
-                && !matches!(bytes[j], b'/' | b':' | b'"' | b'\'')
-                && !bytes[j].is_ascii_whitespace()
+    while i < len {
+        let b = bytes[i];
+        if b == b'/' {
+            // /home/<user> -> ~
+            if i + 6 <= len && &bytes[i..i + 6] == b"/home/" {
+                let mut j = i + 6;
+                while j < len
+                    && !matches!(bytes[j], b'/' | b':' | b'"' | b'\'')
+                    && !bytes[j].is_ascii_whitespace()
+                {
+                    j += 1;
+                }
+                if j > i + 6 {
+                    let buf = out.get_or_insert_with(|| String::with_capacity(len));
+                    buf.push_str(&input[copied..i]);
+                    buf.push('~');
+                    copied = j;
+                    i = j;
+                    continue;
+                }
+            }
+            // /root\b -> ~
+            if i + 5 <= len && &bytes[i..i + 5] == b"/root" {
+                let end = i + 5;
+                if end == len || !is_word_byte(bytes[end]) {
+                    let buf = out.get_or_insert_with(|| String::with_capacity(len));
+                    buf.push_str(&input[copied..i]);
+                    buf.push('~');
+                    copied = end;
+                    i = end;
+                    continue;
+                }
+            }
+            // /run/user/<digits> -> /run/user/<uid>
+            if i + 10 <= len && &bytes[i..i + 10] == b"/run/user/" {
+                let mut j = i + 10;
+                while j < len && bytes[j].is_ascii_digit() {
+                    j += 1;
+                }
+                if j > i + 10 {
+                    let buf = out.get_or_insert_with(|| String::with_capacity(len));
+                    buf.push_str(&input[copied..i]);
+                    buf.push_str("/run/user/<uid>");
+                    copied = j;
+                    i = j;
+                    continue;
+                }
+            }
+        } else if b.is_ascii_alphabetic() {
+            // Windows C:\Users\<name> or C:/Users/<name> -> ~
+            if i + 9 <= len
+                && bytes[i + 1] == b':'
+                && (bytes[i + 2] == b'\\' || bytes[i + 2] == b'/')
+                && starts_ci(input, i + 3, "users")
+                && matches!(bytes[i + 8], b'\\' | b'/')
             {
-                j += 1;
+                let mut j = i + 9;
+                while j < len
+                    && !matches!(bytes[j], b'\\' | b'/' | b':' | b'"' | b'\'')
+                    && !bytes[j].is_ascii_whitespace()
+                {
+                    j += 1;
+                }
+                if j > i + 9 {
+                    let buf = out.get_or_insert_with(|| String::with_capacity(len));
+                    buf.push_str(&input[copied..i]);
+                    buf.push('~');
+                    copied = j;
+                    i = j;
+                    continue;
+                }
             }
-            if j > i + 6 {
-                out.push('~');
-                i = j;
-                continue;
-            }
-        }
-        // /root\b -> ~
-        if input[i..].starts_with("/root") {
-            let end = i + 5;
-            if end == bytes.len() || !is_word_byte(bytes[end]) {
-                out.push('~');
-                i = end;
-                continue;
-            }
-        }
-        // /run/user/<digits> -> /run/user/<uid>
-        if input[i..].starts_with("/run/user/") {
-            let mut j = i + 10;
-            while j < bytes.len() && bytes[j].is_ascii_digit() {
-                j += 1;
-            }
-            if j > i + 10 {
-                out.push_str("/run/user/<uid>");
-                i = j;
-                continue;
-            }
-        }
-        // Windows C:\Users\<name> or C:/Users/<name> -> ~
-        if i + 9 <= bytes.len()
-            && bytes[i].is_ascii_alphabetic()
-            && bytes[i + 1] == b':'
-            && (bytes[i + 2] == b'\\' || bytes[i + 2] == b'/')
-            && starts_ci(input, i + 3, "users")
-            && bytes.get(i + 8).is_some_and(|&c| c == b'\\' || c == b'/')
-        {
-            let mut j = i + 9;
-            while j < bytes.len()
-                && !matches!(bytes[j], b'\\' | b'/' | b':' | b'"' | b'\'')
-                && !bytes[j].is_ascii_whitespace()
-            {
-                j += 1;
-            }
-            if j > i + 9 {
-                out.push('~');
-                i = j;
-                continue;
+            // Windows SID S-1-5-21-<digits>-<digits>-<digits>-<digits>
+            if b == b'S' && i + 9 <= len && &bytes[i..i + 9] == b"S-1-5-21-" {
+                let mut j = i + 9;
+                while j < len && (bytes[j].is_ascii_digit() || bytes[j] == b'-') {
+                    j += 1;
+                }
+                if j > i + 15 {
+                    let buf = out.get_or_insert_with(|| String::with_capacity(len));
+                    buf.push_str(&input[copied..i]);
+                    buf.push_str("<REDACTED_SID>");
+                    copied = j;
+                    i = j;
+                    continue;
+                }
             }
         }
-        // Windows SID S-1-5-21-<digits>-<digits>-<digits>-<digits>
-        if input[i..].starts_with("S-1-5-21-") {
-            let mut j = i + 9;
-            while j < bytes.len() && (bytes[j].is_ascii_digit() || bytes[j] == b'-') {
-                j += 1;
-            }
-            if j > i + 15 {
-                out.push_str("<REDACTED_SID>");
-                i = j;
-                continue;
-            }
-        }
-        let ch = input[i..].chars().next().unwrap();
-        out.push(ch);
-        i += ch.len_utf8();
+        i += 1;
     }
-    out
+    out.map(|mut buf| {
+        buf.push_str(&input[copied..]);
+        buf
+    })
 }
 
 // --------------------------------------------------------------------------- Pass 6: Tokens, emails, IPs, MACs, UUIDs, internal hosts
@@ -1109,71 +1143,80 @@ fn redact_private_names(input: &str, names: &[String]) -> String {
 
 // --------------------------------------------------------------------------- Pass 8: Machine IDs & Env vars
 
-fn redact_machine_ids_and_env(input: &str) -> String {
-    let mut out = String::with_capacity(input.len());
+fn redact_machine_ids_and_env(input: &str) -> Option<String> {
+    let mut out: Option<String> = None;
+    let mut copied = 0usize;
     let bytes = input.as_bytes();
     let mut i = 0;
     while i < bytes.len() {
-        // USER= / LOGNAME= / HOSTNAME= / USERNAME= / COMPUTERNAME=
-        let mut env_matched = None;
-        for var in ["COMPUTERNAME", "HOSTNAME", "USERNAME", "LOGNAME", "USER"] {
-            if starts_word_ci(input, i, var) && bytes.get(i + var.len()) == Some(&b'=') {
-                env_matched = Some(var.len());
-                break;
-            }
-        }
-        if let Some(vlen) = env_matched {
-            let eq = i + vlen;
-            let mut end = eq + 1;
-            while end < bytes.len() && !bytes[end].is_ascii_whitespace() {
-                end += 1;
-            }
-            if end > eq + 1 {
-                out.push_str(&input[i..=eq]);
-                out.push_str("<name>");
-                i = end;
-                continue;
-            }
-        }
-
-        // machine-id / boot_id / serial number
-        let mut id_matched = None;
-        for key in ["serial number", "machine-id", "machineid", "boot_id", "bootid", "serial"] {
-            if starts_word_ci(input, i, key) {
-                id_matched = Some(key.len());
-                break;
-            }
-        }
-        if let Some(klen) = id_matched {
-            let mut j = i + klen;
-            while j < bytes.len() && (bytes[j] == b' ' || bytes[j] == b'\t') {
-                j += 1;
-            }
-            if j < bytes.len() && (bytes[j] == b'=' || bytes[j] == b':') {
-                j += 1;
-                while j < bytes.len() && (bytes[j] == b' ' || bytes[j] == b'\t') {
-                    j += 1;
+        let b = bytes[i];
+        if (i == 0 || !is_word_byte(bytes[i - 1])) && b.is_ascii_alphabetic() {
+            let env_matched = match b.to_ascii_lowercase() {
+                b'c' if starts_word_ci(input, i, "computername") && bytes.get(i + 12) == Some(&b'=') => Some(12),
+                b'h' if starts_word_ci(input, i, "hostname") && bytes.get(i + 8) == Some(&b'=') => Some(8),
+                b'u' if starts_word_ci(input, i, "username") && bytes.get(i + 8) == Some(&b'=') => Some(8),
+                b'l' if starts_word_ci(input, i, "logname") && bytes.get(i + 7) == Some(&b'=') => Some(7),
+                b'u' if starts_word_ci(input, i, "user") && bytes.get(i + 4) == Some(&b'=') => Some(4),
+                _ => None,
+            };
+            if let Some(vlen) = env_matched {
+                let eq = i + vlen;
+                let mut end = eq + 1;
+                while end < bytes.len() && !bytes[end].is_ascii_whitespace() {
+                    end += 1;
                 }
-                let val_start = j;
-                while j < bytes.len()
-                    && (bytes[j].is_ascii_alphanumeric() || bytes[j] == b'-')
-                {
-                    j += 1;
-                }
-                if j - val_start >= 8 {
-                    out.push_str(&input[i..i + klen]);
-                    out.push_str("=<id>");
-                    i = j;
+                if end > eq + 1 {
+                    let buf = out.get_or_insert_with(|| String::with_capacity(input.len()));
+                    buf.push_str(&input[copied..=eq]);
+                    buf.push_str("<name>");
+                    copied = end;
+                    i = end;
                     continue;
                 }
             }
-        }
 
-        let ch = input[i..].chars().next().unwrap();
-        out.push(ch);
-        i += ch.len_utf8();
+            let id_matched = match b.to_ascii_lowercase() {
+                b's' if starts_word_ci(input, i, "serial number") => Some(13),
+                b's' if starts_word_ci(input, i, "serial") => Some(6),
+                b'm' if starts_word_ci(input, i, "machine-id") => Some(10),
+                b'm' if starts_word_ci(input, i, "machineid") => Some(9),
+                b'b' if starts_word_ci(input, i, "boot_id") => Some(7),
+                b'b' if starts_word_ci(input, i, "bootid") => Some(6),
+                _ => None,
+            };
+            if let Some(klen) = id_matched {
+                let mut j = i + klen;
+                while j < bytes.len() && (bytes[j] == b' ' || bytes[j] == b'\t') {
+                    j += 1;
+                }
+                if j < bytes.len() && (bytes[j] == b'=' || bytes[j] == b':') {
+                    j += 1;
+                    while j < bytes.len() && (bytes[j] == b' ' || bytes[j] == b'\t') {
+                        j += 1;
+                    }
+                    let val_start = j;
+                    while j < bytes.len()
+                        && (bytes[j].is_ascii_alphanumeric() || bytes[j] == b'-')
+                    {
+                        j += 1;
+                    }
+                    if j - val_start >= 8 {
+                        let buf = out.get_or_insert_with(|| String::with_capacity(input.len()));
+                        buf.push_str(&input[copied..i + klen]);
+                        buf.push_str("=<id>");
+                        copied = j;
+                        i = j;
+                        continue;
+                    }
+                }
+            }
+        }
+        i += 1;
     }
-    out
+    out.map(|mut buf| {
+        buf.push_str(&input[copied..]);
+        buf
+    })
 }
 
 // --------------------------------------------------------------------------- Single-pass pre-scanner
