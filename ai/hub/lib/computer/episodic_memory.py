@@ -109,29 +109,32 @@ _WORD_RE = re.compile(r"[a-z0-9]{2,}")
 
 
 def enabled(policy: dict[str, Any] | None = None) -> bool:
-    """Opt-in flag: OBUNTU_PILOT_MEMORY=1/0, else policy computer.episodic_memory, default False until A/B decides."""
-    env = (os.environ.get("OBUNTU_PILOT_MEMORY") or "").strip().lower()
-    if env in ("1", "on", "yes", "true"):
-        return True
-    if env in ("0", "off", "no", "false"):
-        return False
+    """Opt-in flag: OSMUND_PILOT_MEMORY / OBUNTU_PILOT_MEMORY=1/0, else policy computer.episodic_memory."""
+    for var in ("OSMUND_PILOT_MEMORY", "OBUNTU_PILOT_MEMORY"):
+        env = (os.environ.get(var) or "").strip().lower()
+        if env in ("1", "on", "yes", "true"):
+            return True
+        if env in ("0", "off", "no", "false"):
+            return False
     v = ((policy or {}).get("computer") or {}).get("episodic_memory")
     return bool(v) if isinstance(v, bool) else False
 
 
 def min_similarity() -> float:
     try:
-        return max(0.1, min(0.99, float(os.environ.get("OBUNTU_PILOT_MEMORY_MIN_SIM", DEFAULT_MIN_SIM))))
+        raw = os.environ.get("OSMUND_PILOT_MEMORY_MIN_SIM") or os.environ.get("OBUNTU_PILOT_MEMORY_MIN_SIM") or DEFAULT_MIN_SIM
+        return max(0.1, min(0.99, float(raw)))
     except ValueError:
         return DEFAULT_MIN_SIM
 
 
 def store_dir() -> pathlib.Path:
-    override = (os.environ.get("OBUNTU_PILOT_MEMORY_DIR") or "").strip()
-    if override:
-        return pathlib.Path(override)
-    base = os.environ.get("XDG_DATA_HOME") or str(pathlib.Path.home() / ".local" / "share")
-    return pathlib.Path(base) / "obuntu" / "pilot-memory"
+    for var in ("OSMUND_PILOT_MEMORY_DIR", "OBUNTU_PILOT_MEMORY_DIR"):
+        override = (os.environ.get(var) or "").strip()
+        if override:
+            return pathlib.Path(override)
+    from ai import osmund_paths as _op
+    return _op.resolve_read("pilot-memory", kind="data")
 
 
 def store_path(*, create_dir: bool = False) -> pathlib.Path | None:

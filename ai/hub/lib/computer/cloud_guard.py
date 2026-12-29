@@ -78,8 +78,8 @@ _TITLE_RE: tuple[tuple[str, bool, re.Pattern[str]], ...] = (
     ("Authentication prompt", True, re.compile(r"\bauthenticat(e|ion)\s+required\b|\bpinentry\b", re.IGNORECASE)),
 )
 
-# Obuntu's own windows: their titles are ours (a task goal may mention Teams), so titles are not matched.
-_OBUNTU_OWN = re.compile(r"^(dev\.obuntu\.|quickshell|obuntu-(?!webapp))", re.IGNORECASE)
+# OSmund's own windows (plus legacy Obuntu IDs): their titles are ours, so titles are not matched.
+_OBUNTU_OWN = re.compile(r"^(dev\.(?:osmund|obuntu)\.|quickshell|(?:osmund|obuntu)-(?!webapp))", re.IGNORECASE)
 
 PREFS_KEY = "cloud_screenshot_block_apps"
 UNBLOCK_KEY = "cloud_screenshot_unblock_apps"
@@ -87,8 +87,8 @@ REDACTED_CLASS = "[blocked sensitive app]"
 
 
 def _prefs_path() -> pathlib.Path:
-    base = os.environ.get("XDG_CONFIG_HOME") or str(pathlib.Path.home() / ".config")
-    return pathlib.Path(base) / "obuntu" / "pilot.json"
+    from ai import osmund_paths as _op
+    return _op.resolve_read("pilot.json", kind="config")
 
 
 def load_prefs() -> dict[str, Any]:
