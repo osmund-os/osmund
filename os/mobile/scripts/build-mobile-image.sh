@@ -125,10 +125,8 @@ mkdir -p \
 "${OSMUND_MOBILE_BIN}" payments "${CLI_ARGS[@]}" \
   > "${STAGE_DIR}/etc/osmund/mobile/uk-payments-report.txt"
 
-cp "${MOBILE_ROOT}/shell/MobileShell.qml" "${STAGE_DIR}/usr/share/osmund/mobile/shell/"
-cp "${MOBILE_ROOT}/shell/MobileGlassRim.qml" "${STAGE_DIR}/usr/share/osmund/mobile/shell/"
-cp "${MOBILE_ROOT}/shell/GesturePhysics.js" "${STAGE_DIR}/usr/share/osmund/mobile/shell/"
-cp "${MOBILE_ROOT}/shell/PaymentSandboxCard.qml" "${STAGE_DIR}/usr/share/osmund/mobile/shell/"
+cp "${MOBILE_ROOT}/shell/"*.qml "${STAGE_DIR}/usr/share/osmund/mobile/shell/"
+cp "${MOBILE_ROOT}/shell/"*.js "${STAGE_DIR}/usr/share/osmund/mobile/shell/"
 cp "${REPO_ROOT}/core/brand/svg/osmund-logo-dark.svg" "${STAGE_DIR}/usr/share/osmund/brand/svg/"
 cp "${REPO_ROOT}/core/brand/svg/osmund-logo-light.svg" "${STAGE_DIR}/usr/share/osmund/brand/svg/"
 cp "${MOBILE_ROOT}/profiles/uk-payment-sandbox.toml" "${STAGE_DIR}/etc/osmund/mobile/"

@@ -6,17 +6,21 @@
 use std::env;
 use std::process::ExitCode;
 use std::str::FromStr;
+use std::thread;
+use std::time::Duration;
 
 use osmund_abi_core::{AudioBackend, GuestBinaryFormat, RuntimeHostAdapter, SurfaceBackend};
 use osmund_core::{resolve_theme, OsAdapter, SecurityAuditor, ThemeTarget};
 use osmund_doctor_core::{DoctorEngine, DoctorProbe};
 use osmund_mobile::app_runtime::{AppEcosystem, MobileNativeAotHost, PerAppSandboxSpec};
 use osmund_mobile::bench::{default_boot_state_for_track, run_mobile_benchmarks};
+use osmund_mobile::daemon::run_daemon_once;
 use osmund_mobile::device::{
     builtin_device_profiles, classify_any_phone, resolve_builtin_device,
     ArbitraryPhoneCapabilities, DeviceProfile, MobileTrack, SocFamily,
 };
 use osmund_mobile::doctor::{MobileDoctor, MobileRuntimeState};
+use osmund_mobile::nfcd::run_nfcd_selftest;
 use osmund_mobile::payments::{evaluate_uk_payments, UK_BANK_COMPATIBILITY};
 use osmund_mobile::sandbox::{
     assess_android_sandbox, render_sandbox_nftables_rules, render_sandbox_systemd_slice,
@@ -60,6 +64,12 @@ fn run(args: Vec<String>) -> Result<(), String> {
             let parsed = parse_device_args(rest)?;
             cmd_wallet(&parsed.device, parsed.track)
         }
+        "nfcd-selftest" => {
+            let msg = run_nfcd_selftest()?;
+            println!("{msg}");
+            Ok(())
+        }
+        "daemon" => cmd_daemon(rest),
         "audit" => {
             let parsed = parse_device_args(rest)?;
             cmd_audit(&parsed.device, parsed.track, parsed.sandbox_backend)
@@ -708,6 +718,74 @@ fn cmd_plan_flash(device: &DeviceProfile, track: MobileTrack) -> Result<(), Stri
                 "  2. Deploy OSmund ARM64 Linux inside AVF Linux Terminal / sandboxed userland."
             );
         }
+    }
+    Ok(())
+}
+
+fn cmd_daemon(args: &[String]) -> Result<(), String> {
+    let mut device = DeviceProfile::pixel_6_pro();
+    let mut track_override: Option<MobileTrack> = None;
+    let mut state_out = "/run/osmund/mobile-state.json".to_string();
+    let mut once = false;
+    let mut interval_secs = 5u64;
+
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--device" => {
+                i += 1;
+                let name = args
+                    .get(i)
+                    .ok_or_else(|| "--device requires a codename".to_string())?;
+                device = resolve_builtin_device(name)
+                    .ok_or_else(|| format!("unknown device '{name}'"))?;
+            }
+            "--track" => {
+                i += 1;
+                let raw = args
+                    .get(i)
+                    .ok_or_else(|| "--track requires a value".to_string())?;
+                track_override = Some(MobileTrack::from_str(raw)?);
+            }
+            "--state-out" => {
+                i += 1;
+                state_out = args
+                    .get(i)
+                    .ok_or_else(|| "--state-out requires a file path".to_string())?
+                    .clone();
+            }
+            "--interval-secs" => {
+                i += 1;
+                interval_secs = args
+                    .get(i)
+                    .ok_or_else(|| "--interval-secs requires an integer".to_string())?
+                    .parse::<u64>()
+                    .map_err(|_| "invalid --interval-secs value".to_string())?
+                    .max(1);
+            }
+            "--once" => once = true,
+            other => return Err(format!("unrecognized daemon flag: {other}")),
+        }
+        i += 1;
+    }
+
+    let track = track_override.unwrap_or(device.default_track);
+    loop {
+        let live = run_daemon_once(&device, track, &state_out)?;
+        println!(
+            "osmund-mobiled: arch={} kernel={} mem={}/{}MiB batt={}% temp={}C state={}",
+            live.arch,
+            live.kernel_release,
+            live.mem_used_mb,
+            live.mem_total_mb,
+            live.battery_pct,
+            live.skin_temp_c,
+            state_out
+        );
+        if once {
+            break;
+        }
+        thread::sleep(Duration::from_secs(interval_secs));
     }
     Ok(())
 }

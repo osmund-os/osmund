@@ -7,9 +7,11 @@
 
 pub mod app_runtime;
 pub mod bench;
+pub mod daemon;
 pub mod device;
 pub mod doctor;
 pub mod mcp;
+pub mod nfcd;
 pub mod payments;
 pub mod power;
 pub mod sandbox;

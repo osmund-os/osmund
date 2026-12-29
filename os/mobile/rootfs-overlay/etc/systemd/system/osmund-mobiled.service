@@ -1,0 +1,18 @@
+[Unit]
+Description=OSmund Mobile Hardware, Power & Shell Telemetry Daemon (osmund-mobiled)
+After=local-fs.target systemd-udevd.service
+Before=osmund-wm-mobile.service
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/osmund-mobile daemon --state-out /run/osmund/mobile-state.json --interval-secs 5
+Restart=on-failure
+RestartSec=2
+NoNewPrivileges=true
+ProtectSystem=strict
+ReadWritePaths=/run/osmund
+PrivateTmp=true
+MemoryMax=24M
+
+[Install]
+WantedBy=multi-user.target

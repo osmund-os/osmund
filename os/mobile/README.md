@@ -25,6 +25,7 @@
 
 | Document | Contents |
 | :--- | :--- |
+| [`web-installer/index.html`](./web-installer/index.html) | **GrapheneOS-style Zero-CLI WebUSB Browser Installer (`https://osmund.uk/mobile/install`):** real WebUSB Android Fastboot bulk driver (`fastboot-webusb.js`), auto-detects connected phones, verifies every SHA-256 digest via Web Crypto before flashing, and supports custom AVB relock |
 | [`docs/APPLE-ANDROID-AOT-AND-WALLET.md`](./docs/APPLE-ANDROID-AOT-AND-WALLET.md) | **Zero-Emulation Apple iOS & Android AOT Sandboxes + Unified Wallet (`osmund-wallet`):** `osmund-abi-core` static Wayland/Vulkan/PipeWire bridge, Bubblewrap/seccomp/W^X per-app isolation, Apple `.pkpass` + Google Wallet passes, Google Wallet EMV OEM/eSE roadmap & Apple-grade Liquid Glass alignment |
 | [`docs/NATIVE-LINUX-ANDROID-SANDBOX.md`](./docs/NATIVE-LINUX-ANDROID-SANDBOX.md) | **Inverted Sandbox Blueprint:** Native Linux host + Waydroid LXC (`cgroup v2` freezer) / KVM microVM / Bubblewrap PWA, `nftables` netns isolation, `osmund-nfcd` experimental NCI passthrough & honest UK payment boundaries |
 | [`docs/ARCHITECTURE.md`](./docs/ARCHITECTURE.md) | Universal phone abstraction, shared `osmund-core` / `osmund-mcp` / `osmund-doctor-core` traits, `osmund-shell` QML touch UI, `osmund-wm` mobile compositor, and `0 MiB` idle local AI |
@@ -50,11 +51,13 @@ cargo run --manifest-path os/mobile/Cargo.toml -- classify --soc qualcomm --main
 # 3. Run reproducible RAM, startup, compositor & deep-sleep benchmarks
 bash os/mobile/scripts/bench-mobile.sh --all
 
-# 4. Dry-run build (stages WM config, QML shell, systemd freezer slice, nftables netns & SHA256SUMS)
-bash os/mobile/scripts/build-mobile-image.sh --device qualcomm-fairphone5 --dry-run
-bash os/mobile/scripts/flash-mobile-device.sh --device google-raven --dry-run
+# 4. Build REAL bootable OS images (Android Boot Image v4 boot.img, vendor_boot.img + DTB, ext4 rootfs.img, zstd rootfs.squashfs)
+bash os/mobile/image/build-osmund-mobile-os.sh --device google-raven --arch aarch64
 
-# 5. Validate all manifests, canonical theme parity, QML tokens & touch gesture physics
+# 5. Boot and verify the real ARM64 OSmund Mobile OS inside QEMU ARM64 (executed automatically in CI!)
+bash os/mobile/scripts/qemu-boot-test.sh --device google-raven --arch aarch64
+
+# 6. Validate all manifests, canonical theme parity, Liquid Glass QML screens & touch gesture physics
 python3 os/mobile/tests/test-mobile-profiles.py
 node os/mobile/tests/test-gesture-physics.mjs
 ```

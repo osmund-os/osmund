@@ -2,22 +2,31 @@
 
 use std::path::PathBuf;
 
-use osmund_abi_core::{AudioBackend, GuestBinaryFormat, RuntimeHostAdapter, SurfaceBackend};
+use osmund_abi_core::{
+    AudioBackend, GuestBinaryFormat, InputEvent, RuntimeHostAdapter, SurfaceBackend,
+    SurfaceMaterial, TouchPhase,
+};
 use osmund_core::{
     apply_builtin_theme, audit_ce_plus_redacted, health_snapshot_redacted, CePlusControl,
-    ControlStatus, OsAdapter, OsKind, SecurityAuditor, OSMUND_ADMIRALTY, OSMUND_WHITE_CLIFFS,
+    ControlStatus, OsAdapter, OsKind, SecurityAuditor, ThemeAppearance, OSMUND_ADMIRALTY,
+    OSMUND_WHITE_CLIFFS,
 };
 use osmund_doctor_core::{DoctorEngine, DoctorProbe};
 use osmund_mcp::{ComputerDriver, SafetyPolicy};
 
 use osmund_mobile::app_runtime::{AppEcosystem, MobileNativeAotHost, PerAppSandboxSpec};
 use osmund_mobile::bench::{default_boot_state_for_track, run_mobile_benchmarks};
+use osmund_mobile::daemon::{read_proc_meminfo, run_daemon_once};
 use osmund_mobile::device::{
     builtin_device_profiles, classify_any_phone, resolve_builtin_device,
     ArbitraryPhoneCapabilities, DeviceProfile, MobileTrack, SocFamily, SupportLevel,
 };
 use osmund_mobile::doctor::{MobileDoctor, MobileRuntimeState};
 use osmund_mobile::mcp::{is_payment_or_banking_surface, MobileTouchDriver};
+use osmund_mobile::nfcd::{
+    build_select_aid_apdu, run_nfcd_selftest, NfcHceRouter, NfcRouteDecision, AID_APPLE_VAS,
+    AID_GOOGLE_SMART_TAP, AID_PPSE, SW_CONDITIONS_NOT_SATISFIED, SW_FILE_NOT_FOUND, SW_OK,
+};
 use osmund_mobile::payments::{
     evaluate_uk_payments, AvbBootState, PaymentSandboxPolicy, PlayIntegrityLevel, UkPaymentRail,
 };
@@ -27,7 +36,8 @@ use osmund_mobile::sandbox::{
     AndroidSandboxBackend, AndroidSandboxPolicy, NfcPassthroughMode,
 };
 use osmund_mobile::shell_wm::{
-    render_shell_state_json, render_wm_mobile_config, MobileLiquidGlassSpec,
+    canonical_mobile_glass_spec, render_mobile_theme_shell_json, render_shell_state_json,
+    render_wm_mobile_config, MobileLiquidGlassSpec,
 };
 use osmund_mobile::wallet::{
     evaluate_google_and_apple_wallet, GoogleWalletEmvStatus, WalletPassFormat,
@@ -414,6 +424,19 @@ fn zero_emulation_apple_and_android_aot_sandboxes_wire_abi_core_cleanly() {
     host.surface().destroy_surface(h).unwrap();
     assert_eq!(host.surface().active_surfaces(), 0);
 
+    // Core PR #35 abi-core shared WindowSurfaceOptions (LiquidGlass), TouchEvent & AppSandboxPolicy
+    let surf_opts = host.surface_options_for(&raven, true, true);
+    assert!(surf_opts.is_valid());
+    assert_eq!(
+        surf_opts.material,
+        SurfaceMaterial::LiquidGlass {
+            radius_px: 22,
+            dark: true
+        }
+    );
+    let touch = MobileNativeAotHost::touch_event(0, TouchPhase::Began, 240_000, 960_000, 512);
+    assert!(matches!(touch, InputEvent::Touch(_)));
+
     for eco in AppEcosystem::ALL {
         assert!(
             !eco.uses_cpu_emulation(),
@@ -422,11 +445,19 @@ fn zero_emulation_apple_and_android_aot_sandboxes_wire_abi_core_cleanly() {
         );
         let sb = PerAppSandboxSpec::hardened_default(eco, "uk.osmund.test");
         assert!(sb.is_zero_trust_compliant());
+        assert!(sb.to_abi_sandbox_policy().is_ce_plus_compliant());
         let script = sb.render_bwrap_launch_profile(&raven);
         assert!(script.contains("bwrap"));
         assert!(script.contains("--unshare-all"));
         assert!(script.contains("--seccomp"));
     }
+
+    // Core PR #35 osmund_core::glass halo-safety & shell.json parity
+    let dark_glass = canonical_mobile_glass_spec(ThemeAppearance::Dark, false).unwrap();
+    assert!(dark_glass.is_halo_safe());
+    let shell_json = render_mobile_theme_shell_json(ThemeAppearance::Dark, false);
+    assert!(shell_json.contains("\"glass\""));
+    assert!(shell_json.contains("#040b1c"));
 }
 
 #[test]
@@ -470,4 +501,56 @@ fn unified_wallet_passes_google_wallet_honesty_and_liquid_glass_power_saver() {
     let saver_glass = MobileLiquidGlassSpec::canonical_mobile(true);
     assert!(active_glass.enabled && active_glass.radius_px == 22 && active_glass.blur_passes == 2);
     assert!(!saver_glass.enabled && saver_glass.blur_passes == 0);
+}
+
+#[test]
+fn nfcd_isodep_apdu_router_and_mobiled_daemon_enforce_hardware_invariants() {
+    let selftest = run_nfcd_selftest().expect("nfcd selftest must pass");
+    assert!(selftest.contains("NFCD_SELFTEST_OK"));
+
+    let mut router = NfcHceRouter {
+        hardware_ese_present: true,
+        ..Default::default()
+    };
+    let ppse = build_select_aid_apdu(AID_PPSE);
+    // Locked screen still rejects even with hardware eSE present
+    let (dec_locked, resp_locked) = router.handle_apdu(&ppse, 500);
+    assert_eq!(dec_locked, NfcRouteDecision::BlockedLockedOrDisarmed);
+    assert_eq!(resp_locked.sw, SW_CONDITIONS_NOT_SATISFIED);
+
+    // Unlocked + armed delegates EMV PPSE to certified eSE and passes natively
+    router.set_screen_locked(false);
+    router.arm(500).unwrap();
+    let (dec_ese, resp_ese) = router.handle_apdu(&ppse, 505);
+    assert_eq!(dec_ese, NfcRouteDecision::HardwareEseEmv);
+    assert_eq!(resp_ese.sw, SW_OK);
+
+    let (dec_gt, _) = router.handle_apdu(&build_select_aid_apdu(AID_GOOGLE_SMART_TAP), 506);
+    let (dec_av, _) = router.handle_apdu(&build_select_aid_apdu(AID_APPLE_VAS), 506);
+    assert_eq!(dec_gt, NfcRouteDecision::NativeWalletPass);
+    assert_eq!(dec_av, NfcRouteDecision::NativeWalletPass);
+
+    // Unknown AID cleanly returns 6A82
+    let (dec_unk, resp_unk) = router.handle_apdu(&build_select_aid_apdu(b"UNKNOWN"), 507);
+    assert_eq!(dec_unk, NfcRouteDecision::UnknownAid);
+    assert_eq!(resp_unk.sw, SW_FILE_NOT_FOUND);
+
+    // Live daemon atomic state write + /proc/meminfo probe
+    let tmp_state = std::env::temp_dir().join(format!(
+        "osmund-mobile-daemon-test-{}.json",
+        std::process::id()
+    ));
+    let raven = DeviceProfile::pixel_6_pro();
+    let live = run_daemon_once(&raven, MobileTrack::NativeMainline, &tmp_state).unwrap();
+    assert!(live.mem_total_mb > 0);
+    let raw = std::fs::read_to_string(&tmp_state).unwrap();
+    assert!(raw.contains("\"host_os\": \"native-linux\""));
+    assert!(raw.contains("\"ai_ram_mb\": 0"));
+    let _ = std::fs::remove_file(&tmp_state);
+
+    // Validate /proc/meminfo parser on Linux
+    if std::path::Path::new("/proc/meminfo").is_file() {
+        let (tot, _used) = read_proc_meminfo("/proc/meminfo").unwrap();
+        assert!(tot > 0);
+    }
 }
