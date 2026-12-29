@@ -1,0 +1,118 @@
+<section class="subhero">
+  <div class="container subhero-inner">
+    <span class="eyebrow">OSmund for Windows &middot; Windows 11</span>
+    <h1 class="page-title">Explorer-Free Windows 11. Zero Ads. Zero Recall.</h1>
+    <p class="lead">
+      Keep every Windows app, game, corporate VPN, and BitLocker policy &mdash; ditch
+      <code>explorer.exe</code> bloat, Copilot nagware, Recall snapshots, and Start-menu ads.
+      Powered by a native Rust window manager, shared Quickshell, and Flea. <strong>100% reversible.</strong>
+    </p>
+    <div class="hero-actions">
+      <a class="btn btn--primary" href="/download/#windows-installer">Download Windows 11 Installer</a>
+      <a class="btn btn--secondary" href="/security/">Audit Enterprise Controls</a>
+    </div>
+  </div>
+</section>
+
+<section class="section section--tight">
+  <div class="container">
+    <div class="metric-strip">
+      <div class="metric-tile">
+        <strong>0 MB</strong>
+        <span><code>explorer.exe</code> shell RAM at idle</span>
+      </div>
+      <div class="metric-tile">
+        <strong>22+</strong>
+        <span>AI, Recall, Copilot &amp; telemetry policies stripped</span>
+      </div>
+      <div class="metric-tile">
+        <strong>Rust WM</strong>
+        <span><code>osmund.exe</code> + shared Quickshell + Flea</span>
+      </div>
+      <div class="metric-tile">
+        <strong>100%</strong>
+        <span>Cleanly reversible back to stock Explorer</span>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="section section--surface">
+  <div class="container">
+    <div class="section-heading">
+      <span class="eyebrow">Native Windows Delta</span>
+      <h2>Not a Skin. A Clean Sovereign Shell on Official Windows 11.</h2>
+      <p>
+        OSmund Windows implements <code>osmund-core</code>, <code>osmund-mcp</code>, and
+        <code>osmund-doctor-core</code> natively on Win32, consuming the exact same
+        <code>core/ui/quickshell</code> and Admiralty/White Cliffs themes as Linux.
+      </p>
+    </div>
+
+    <div class="grid-3">
+      <article class="card">
+        <span class="pill">0 MB Explorer RAM</span>
+        <h3>Native Rust WM + Quickshell + Flea</h3>
+        <p>
+          Replaces the bloated Windows Explorer shell cleanly with <code>osmund.exe</code>
+          (shipping an <code>obuntu-win.exe</code> compatibility shim), fast keyboard tiling,
+          the shared 72-QML Quickshell bar, and the Flea instant app launcher.
+        </p>
+      </article>
+      <article class="card">
+        <span class="pill pill--scarlet">22+ Policies Stripped</span>
+        <h3>Recall, Copilot &amp; Telemetry Excised</h3>
+        <p>
+          Audited Group Policy and registry hardening disables Windows Recall, Copilot sidebars,
+          Start-menu Bing web search, lock-screen ads, Widgets, Spotlight promos, and diagnostic
+          telemetry &mdash; without breaking Windows Update or Defender.
+        </p>
+      </article>
+      <article class="card">
+        <span class="pill pill--pass">Win32 / UIA / WinRT-OCR</span>
+        <h3>Identical 2.5s MCP Safety Gate</h3>
+        <p>
+          Native Win32 UI Automation and WinRT-OCR power local Computer Use with the exact same
+          <code>TakeoverGate</code> as Linux: 2.5-second pre-takeover grace countdown, mouse-yank
+          override, and <code>Esc&times;2</code> kill switch.
+        </p>
+      </article>
+    </div>
+  </div>
+</section>
+
+<section class="section">
+  <div class="container grid-2" style="align-items: start;">
+    <div>
+      <span class="eyebrow">Inno Setup &amp; WinGet</span>
+      <h2 style="font-size: clamp(1.6rem, 2.8vw, 2.2rem); margin-top: 14px;">
+        Install in One Minute. Revert in Ten Seconds.
+      </h2>
+      <p class="lead" style="margin-top: 12px;">
+        OSmund never corrupts system files or strips Windows servicing. Install via our signed
+        Inno Setup installer or WinGet, and revert to stock <code>explorer.exe</code> cleanly at
+        any moment via <code>osmund shell --restore-explorer</code> or Windows Add/Remove Programs.
+      </p>
+      <ul class="check-list" style="margin-top: 18px;">
+        <li><strong>BitLocker, Defender &amp; Intune/EDR stay untouched</strong> for work laptops.</li>
+        <li><strong>Admiralty Dark &amp; White Cliffs Light</strong> sync natively across DWM, Quickshell &amp; Windows Terminal.</li>
+        <li><strong>Zero Wine required</strong> &mdash; run native DirectX games, Adobe, and Office at full hardware speed.</li>
+      </ul>
+    </div>
+
+    <div class="code-block">
+      <div class="code-block-header">
+        <span>Windows 11 &mdash; PowerShell / WinGet</span>
+        <button type="button" class="copy-btn" data-copy-target="win-winget-cmd">Copy</button>
+      </div>
+      <pre id="win-winget-cmd"># Install via WinGet
+winget install OSmund.OSmund
+
+# Verify Explorer-free shell &amp; CE+ hardening
+osmund doctor --audit
+
+# Revert cleanly to stock Windows Explorer anytime
+osmund shell --restore-explorer</pre>
+    </div>
+  </div>
+</section>

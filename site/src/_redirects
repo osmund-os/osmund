@@ -1,0 +1,51 @@
+# OSmund Cloudflare Pages path-level redirects (301 permanent -> canonical https://osmund.uk routes)
+# Hostname-level SEO consolidation (www.osmund.uk, osmund.org, osmund.dev, obuntu.dev -> https://osmund.uk)
+# with APT passthrough (/dists/*, /pool/*, /*.gpg, /fix -> 200 OK) is enforced in site/functions/_middleware.js.
+
+/index.html / 301
+/home / 301
+/home/ / 301
+
+# Linux flavour aliases
+/ubuntu /linux/ 301
+/ubuntu/ /linux/ 301
+/desktop /linux/ 301
+/desktop/ /linux/ 301
+/iso /download/#ubuntu-iso 301
+/iso/ /download/#ubuntu-iso 301
+
+# Windows flavour aliases
+/win /windows/ 301
+/win/ /windows/ 301
+/win11 /windows/ 301
+/windows11 /windows/ 301
+/windows-11 /windows/ 301
+
+# Headless flavour aliases
+/server /headless/ 301
+/server/ /headless/ 301
+/vps /headless/ 301
+/vps/ /headless/ 301
+/agents /headless/ 301
+
+# AI & Computer Use aliases
+/local-ai /ai/ 301
+/mcp /ai/ 301
+/computer-use /ai/ 301
+/llm /ai/ 301
+
+# Security & Compliance aliases
+/ce-plus /security/ 301
+/ce+ /security/ 301
+/cyber-essentials /security/ 301
+/compliance /security/ 301
+/doctor /security/#doctor 301
+
+# Download & Browser Demo aliases
+/install /download/ 301
+/install/ /download/ 301
+/get /download/ 301
+/get/ /download/ 301
+/downloads /download/ 301
+/try /download/#browser-demo 301
+/demo /download/#browser-demo 301

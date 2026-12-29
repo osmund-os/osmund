@@ -1,0 +1,88 @@
+name: CI Site & Cloudflare Pages Deploy
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'site/**'
+      - 'core/brand/**'
+      - 'core/themes/**'
+      - '.github/workflows/ci-site.yml'
+  pull_request:
+    paths:
+      - 'site/**'
+      - 'core/brand/**'
+      - 'core/themes/**'
+      - '.github/workflows/ci-site.yml'
+
+permissions:
+  contents: read
+  deployments: write
+
+concurrency:
+  group: ci-site-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  validate-site:
+    name: Validate HTML, Links, Canonicals & Edge Routing
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Verify generated theme tokens match core/themes/manifest.json
+        run: python3 core/scripts/generate-themes.py --check
+
+      - name: Build static site into site/dist
+        run: python3 site/scripts/build.py
+
+      - name: Validate HTML, internal links, canonicals, sitemap, _redirects & _headers
+        run: python3 site/scripts/validate.py
+
+      - name: Test Cloudflare Pages SEO & APT passthrough middleware
+        run: node --test site/tests/middleware.test.mjs
+
+  deploy-cloudflare-pages:
+    name: Deploy to Cloudflare Pages (obuntu)
+    needs: validate-site
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Build static site into site/dist
+        run: python3 site/scripts/build.py
+
+      - name: Verify Cloudflare Pages credentials are configured
+        id: cf-check
+        env:
+          CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CF_ACCOUNT: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          if [ -n "$CF_TOKEN" ] && [ -n "$CF_ACCOUNT" ]; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::CLOUDFLARE_API_TOKEN or CLOUDFLARE_ACCOUNT_ID secret is not set; skipping deploy."
+          fi
+
+      - name: Deploy site/dist and site/functions to Cloudflare Pages project 'obuntu'
+        if: steps.cf-check.outputs.ready == 'true'
+        uses: cloudflare/wrangler-action@v3
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          workingDirectory: site
+          command: pages deploy dist --project-name=obuntu --branch=main
