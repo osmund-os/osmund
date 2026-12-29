@@ -303,6 +303,14 @@ class GuardTests(unittest.TestCase):
 # The running daemon over a real unix socket (GLib loop in a thread, all backends fake)
 # ---------------------------------------------------------------------------
 
+try:
+    import gi  # noqa: F401
+    _HAVE_GI = True
+except ImportError:
+    _HAVE_GI = False
+
+
+@unittest.skipUnless(_HAVE_GI, "PyGObject (gi) not installed")
 class DaemonTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
