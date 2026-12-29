@@ -153,8 +153,10 @@ fn enum_run_hive(
         let name = String::from_utf16_lossy(&name_buf[..name_len as usize]);
         let cmd = if data_len >= 2 {
             let u16s: Vec<u16> = data_buf[..data_len as usize]
-                .chunks_exact(2)
-                .map(|c| u16::from_le_bytes([c[0], c[1]]))
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|c| u16::from_le_bytes(*c))
                 .collect();
             String::from_utf16_lossy(&u16s)
                 .trim_end_matches('\0')
@@ -263,10 +265,12 @@ pub fn startup_cli(args: &[String], dry_run: bool, as_json: bool) -> Result<(), 
             let entries = collect_startup_entries();
             let mut count = 0usize;
             for e in entries {
-                if e.bloat_candidate && e.enabled && !e.protected {
-                    if toggle_startup_entry(&e.name, false, dry_run).is_ok() {
-                        count += 1;
-                    }
+                if e.bloat_candidate
+                    && e.enabled
+                    && !e.protected
+                    && toggle_startup_entry(&e.name, false, dry_run).is_ok()
+                {
+                    count += 1;
                 }
             }
             println!(
@@ -612,8 +616,8 @@ pub fn netstat_cli(args: &[String], as_json: bool) -> Result<(), String> {
     } else {
         println!("=== Obuntu TCP Connections & Ports ({} sockets — replaces resmon.exe) ===", conns.len());
         println!(
-            "  {:<12} {:<22} {:<22} {:<7} {}",
-            "STATE", "LOCAL", "REMOTE", "PID", "PROCESS"
+            "  {:<12} {:<22} {:<22} {:<7} PROCESS",
+            "STATE", "LOCAL", "REMOTE", "PID"
         );
         for c in &conns {
             println!(

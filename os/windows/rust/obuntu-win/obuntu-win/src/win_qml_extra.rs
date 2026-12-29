@@ -1089,7 +1089,7 @@ pub fn handle_obuntu_form(args: &[String]) -> Result<(), String> {
         let flags = if first == "--confirm" {
             0x0000_0001 | 0x0000_0020 // MB_OKCANCEL | MB_ICONQUESTION
         } else {
-            0x0000_0000 | 0x0000_0040 // MB_OK | MB_ICONINFORMATION
+            0x0000_0040 // MB_OK | MB_ICONINFORMATION
         };
         let rc = unsafe {
             windows_sys::Win32::UI::WindowsAndMessaging::MessageBoxW(

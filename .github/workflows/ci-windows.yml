@@ -64,12 +64,15 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
 
       - name: Build & test native Rust OSmund Windows suite (`osmund-win` + `osmund` + `obuntu-win` compat aliases)
         shell: pwsh
         working-directory: os/windows/rust/obuntu-win
         run: |
           $ErrorActionPreference = "Stop"
+          cargo clippy --workspace --all-targets -- -D warnings
           cargo test --workspace --all-targets
           cargo build --release --workspace
           New-Item -ItemType Directory -Force -Path ..\..\dist\windows | Out-Null

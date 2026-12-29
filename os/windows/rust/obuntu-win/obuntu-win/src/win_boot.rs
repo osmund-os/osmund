@@ -73,8 +73,10 @@ fn enum_hklm_runonce_values() -> Vec<(String, String)> {
         let name = String::from_utf16_lossy(&name_buf[..name_len as usize]);
         let cmd = if data_len >= 2 {
             let u16s: Vec<u16> = data_buf[..data_len as usize]
-                .chunks_exact(2)
-                .map(|c| u16::from_le_bytes([c[0], c[1]]))
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|c| u16::from_le_bytes(*c))
                 .collect();
             String::from_utf16_lossy(&u16s)
                 .trim_end_matches('\0')
@@ -182,7 +184,7 @@ pub fn run_boot_optimize(dry_run: bool, enable_fast_startup: bool) -> Result<Boo
     }
 
     // 2. Optimize SvcHostSplitThresholdInKB (collapses ~90 svchost.exe -> ~25-30 on boot)
-    let svchost_split_kb_set = ((fp.total_ram_mb as u64).saturating_mul(1024))
+    let svchost_split_kb_set = (fp.total_ram_mb.saturating_mul(1024))
         .max(33_554_432)
         .min(u32::MAX as u64) as u32;
     if !dry_run {

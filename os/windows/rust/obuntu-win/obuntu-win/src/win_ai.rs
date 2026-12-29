@@ -1299,7 +1299,7 @@ pub fn computer_open_url(url: &str, from_mcp: bool) -> Result<String, String> {
     check_control_gate("obuntu-pilot", "Open URL", from_mcp)?;
     smart_open(url)?;
     append_audit_entry(&ai_dir, "computer_open_url", "ok", url);
-    Ok(format!("Opened URL in chosen browser"))
+    Ok("Opened URL in chosen browser".into())
 }
 
 /// Exact `hud.json` path watched by `shell.qml`, `TopBar.qml`, `ComputerOverlay.qml`, and `PilotPanel.qml`

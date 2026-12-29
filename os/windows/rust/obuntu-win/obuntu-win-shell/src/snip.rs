@@ -106,7 +106,7 @@ unsafe fn copy_and_save_crop(full_bmp: HBITMAP, x: i32, y: i32, w: i32, h: i32, 
     SelectObject(hdc_dst, old_dst);
     SelectObject(hdc_src, old_src);
 
-    let stride = ((w as usize * 3 + 3) & !3) as usize;
+    let stride = (w as usize * 3 + 3) & !3;
     let pixel_bytes = stride * h as usize;
     let mut bi: BITMAPINFO = std::mem::zeroed();
     bi.bmiHeader.biSize = std::mem::size_of::<BITMAPINFOHEADER>() as u32;

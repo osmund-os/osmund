@@ -739,12 +739,11 @@ fn handle_obuntu_launch(args: &[String]) -> Result<(), String> {
                     return Ok(());
                 }
             }
-            if admin {
-                if shell_execute_verb("runas", "pwsh.exe", &params)
-                    || shell_execute_verb("runas", "powershell.exe", &params)
-                {
-                    return Ok(());
-                }
+            if admin
+                && (shell_execute_verb("runas", "pwsh.exe", &params)
+                    || shell_execute_verb("runas", "powershell.exe", &params))
+            {
+                return Ok(());
             }
             // Fallback to native console shell with CREATE_NEW_CONSOLE (never DETACHED_PROCESS!).
             let ps_args: Vec<&str> = if !inner.is_empty() && inner[0] != "bash" && inner[0] != "sh" {
@@ -2410,7 +2409,7 @@ pub fn handle_obuntu_awake(args: &[String]) -> Result<(), String> {
                 println!("{}", serde_json::to_string_pretty(&st).unwrap_or_default());
             }
         }
-        "list" | "status" | _ => {
+        _ => {
             let st = eval_live_awake_status(&paths);
             signal_awake_watcher();
             if as_json {
@@ -3338,7 +3337,7 @@ fn install_from_github_release(repo: &str) -> Result<(), String> {
         if low.contains("x64") || low.contains("x86_64") || low.contains("win64") || low.contains("windows") {
             score += 10;
         }
-        if best.as_ref().map_or(true, |(bs, _, _)| score > *bs) {
+        if best.as_ref().is_none_or(|(bs, _, _)| score > *bs) {
             best = Some((score, name.to_string(), url.to_string()));
         }
     }
@@ -3805,10 +3804,13 @@ fn handle_obuntu_webapp(args: &[String]) -> Result<(), String> {
     let target_low = target.to_ascii_lowercase();
 
     // On Windows, always prefer the native desktop app over a browser web-app wrapper!
-    if sub == "launch" && !target_low.is_empty() && !target_low.starts_with("http://") && !target_low.starts_with("https://") {
-        if try_launch_native_windows_app(&target_low) {
-            return Ok(());
-        }
+    if sub == "launch"
+        && !target_low.is_empty()
+        && !target_low.starts_with("http://")
+        && !target_low.starts_with("https://")
+        && try_launch_native_windows_app(&target_low)
+    {
+        return Ok(());
     }
     if (sub == "install" || sub == "add") && !target_low.is_empty() {
         return handle_obuntu_install_item(&[target.to_string()]);

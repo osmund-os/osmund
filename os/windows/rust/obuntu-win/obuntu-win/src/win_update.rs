@@ -105,7 +105,7 @@ fn sha256_bytes(data: &[u8]) -> [u8; 32] {
     }
     buf.extend_from_slice(&bit_len.to_be_bytes());
 
-    for chunk in buf.chunks_exact(64) {
+    for chunk in buf.as_chunks::<64>().0 {
         let mut w = [0u32; 64];
         for i in 0..16 {
             w[i] = u32::from_be_bytes([
@@ -177,10 +177,10 @@ pub fn cleanup_old_hotswap_binaries(dir: &Path) -> usize {
     if let Ok(rd) = std::fs::read_dir(dir) {
         for entry in rd.flatten() {
             let name = entry.file_name().to_string_lossy().to_string();
-            if name.contains(".old.") || name.contains(".new.") {
-                if std::fs::remove_file(entry.path()).is_ok() {
-                    removed += 1;
-                }
+            if (name.contains(".old.") || name.contains(".new."))
+                && std::fs::remove_file(entry.path()).is_ok()
+            {
+                removed += 1;
             }
         }
     }
@@ -193,6 +193,7 @@ pub fn cleanup_old_hotswap_binaries(dir: &Path) -> usize {
 /// 1. Stage copy to `<dst>.new.<pid>` and verify SHA-256 matches `src`.
 /// 2. Rename live running `<dst>` -> `<dst>.old.<ts>` (permitted by NTFS on mapped images).
 /// 3. Promote `<dst>.new.<pid>` -> `<dst>` atomically (rolls back `<dst>.old.<ts>` on error).
+///
 /// Returns `Ok(true)` if swapped, `Ok(false)` if already identical (same SHA-256).
 pub fn hot_swap_binary(src: &Path, dst: &Path) -> Result<bool, String> {
     if !src.is_file() {
@@ -486,7 +487,7 @@ fn reg_hklm_query_multi_sz(subkey: &str, value_name: &str) -> Vec<String> {
         unsafe { RegCloseKey(hkey) };
         return Vec::new();
     }
-    let mut buf = vec![0u16; (size as usize + 1) / 2];
+    let mut buf = vec![0u16; (size as usize).div_ceil(2)];
     let mut size2 = (buf.len() * 2) as u32;
     let rc2 = unsafe {
         RegQueryValueExW(
@@ -1202,8 +1203,9 @@ pub fn watch_and_apply_staged_apps(max_wait_secs: u64, dry_run: bool) -> Result<
                 .saturating_sub(now_unix())
                 .min(300)
                 .saturating_mul(1000) as u32;
+            let handle_count = handles.len() as u32;
             let rc = unsafe {
-                WaitForMultipleObjects(handles.len() as u32, handles.as_ptr(), 0, rem_ms)
+                WaitForMultipleObjects(handle_count, handles.as_ptr(), 0, rem_ms)
             };
             for h in handles {
                 unsafe { CloseHandle(h) };
@@ -1211,7 +1213,7 @@ pub fn watch_and_apply_staged_apps(max_wait_secs: u64, dry_run: bool) -> Result<
             if rc == WAIT_TIMEOUT_VAL {
                 continue;
             }
-            if rc >= WAIT_OBJECT_0_VAL {
+            if rc < WAIT_OBJECT_0_VAL + handle_count {
                 // Brief settle so child processes/file locks release completely
                 std::thread::sleep(std::time::Duration::from_millis(800));
             }

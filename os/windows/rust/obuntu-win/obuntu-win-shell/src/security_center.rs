@@ -369,7 +369,7 @@ fn fill_rrect(hdc: HDC, rc: &RECT, radius: i32, fill_hex: &str, border_hex: Opti
     unsafe {
         let br = CreateSolidBrush(hex_to_colorref(fill_hex));
         let pen = CreatePen(
-            PS_SOLID as i32,
+            PS_SOLID,
             1,
             hex_to_colorref(border_hex.unwrap_or(fill_hex)),
         );

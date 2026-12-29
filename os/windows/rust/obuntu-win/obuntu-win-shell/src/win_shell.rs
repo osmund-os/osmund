@@ -679,10 +679,11 @@ fn format_clock_with_cfg(cfg: &BarConfig) -> String {
 
 fn query_battery_info() -> Option<(u8, bool)> {
     let mut sps: SYSTEM_POWER_STATUS = unsafe { std::mem::zeroed() };
-    if unsafe { GetSystemPowerStatus(&mut sps) } != 0 {
-        if sps.BatteryLifePercent <= 100 && (sps.BatteryFlag & 128) == 0 {
-            return Some((sps.BatteryLifePercent, sps.ACLineStatus == 1));
-        }
+    if unsafe { GetSystemPowerStatus(&mut sps) } != 0
+        && sps.BatteryLifePercent <= 100
+        && (sps.BatteryFlag & 128) == 0
+    {
+        return Some((sps.BatteryLifePercent, sps.ACLineStatus == 1));
     }
     None
 }
@@ -713,7 +714,7 @@ fn fill_round_rect_shell(hdc: HDC, rc: &RECT, r: i32, fill_hex: &str, border_hex
     unsafe {
         let br = CreateSolidBrush(hex_to_colorref(fill_hex));
         let pen = CreatePen(
-            PS_SOLID as i32,
+            PS_SOLID,
             1,
             hex_to_colorref(border_hex.unwrap_or(fill_hex)),
         );
@@ -729,7 +730,7 @@ fn fill_round_rect_shell(hdc: HDC, rc: &RECT, r: i32, fill_hex: &str, border_hex
 
 fn stroke_line(hdc: HDC, x1: i32, y1: i32, x2: i32, y2: i32, col: u32, w: i32) {
     unsafe {
-        let pen = CreatePen(PS_SOLID as i32, w, col);
+        let pen = CreatePen(PS_SOLID, w, col);
         let op = SelectObject(hdc, pen as _);
         MoveToEx(hdc, x1, y1, std::ptr::null_mut());
         LineTo(hdc, x2, y2);
@@ -748,7 +749,7 @@ fn draw_obuntu_logo_mark(hdc: HDC, x: i32, y: i32, sz: i32, ring_hex: &str, _til
     let r = ((sz * 34) / 100).max(4);
     unsafe {
         // Upper and lower ring arcs separated by the Scarlet sweep channel
-        let pen = CreatePen(PS_SOLID as i32, 2, ring_col);
+        let pen = CreatePen(PS_SOLID, 2, ring_col);
         let op = SelectObject(hdc, pen as _);
         // Upper arc (~205 deg to ~350 deg)
         Arc(
@@ -801,7 +802,7 @@ fn draw_dock_vector_glyph(hdc: HDC, cx: i32, cy: i32, glyph: &str, stroke_hex: &
         "browser" => {
             // Globe outline + equator + meridian matching `Dock.qml`
             unsafe {
-                let pen = CreatePen(PS_SOLID as i32, 1, col);
+                let pen = CreatePen(PS_SOLID, 1, col);
                 let br = CreateSolidBrush(hex_to_colorref(bg_hex));
                 let op = SelectObject(hdc, pen as _);
                 let ob = SelectObject(hdc, br as _);
@@ -882,7 +883,7 @@ fn draw_volume_icon(hdc: HDC, x: i32, cy: i32, col_hex: &str) {
 fn draw_power_icon(hdc: HDC, cx: i32, cy: i32, col_hex: &str) {
     let col = hex_to_colorref(col_hex);
     unsafe {
-        let pen = CreatePen(PS_SOLID as i32, 1, col);
+        let pen = CreatePen(PS_SOLID, 1, col);
         let op = SelectObject(hdc, pen as _);
         Arc(hdc, cx - 5, cy - 5, cx + 6, cy + 6, cx - 2, cy - 5, cx + 3, cy - 5);
         SelectObject(hdc, op);
@@ -911,7 +912,7 @@ fn draw_cpu_icon(hdc: HDC, cx: i32, cy: i32, col_hex: &str, bg_hex: &str) {
 fn draw_wifi_icon(hdc: HDC, cx: i32, cy: i32, col_hex: &str, tunnel_up: bool, green_hex: &str) {
     let col = hex_to_colorref(col_hex);
     unsafe {
-        let pen = CreatePen(PS_SOLID as i32, 1, col);
+        let pen = CreatePen(PS_SOLID, 1, col);
         let op = SelectObject(hdc, pen as _);
         Arc(hdc, cx - 6, cy - 4, cx + 7, cy + 9, cx + 5, cy - 1, cx - 5, cy - 1);
         Arc(hdc, cx - 4, cy - 1, cx + 5, cy + 8, cx + 3, cy + 1, cx - 3, cy + 1);
@@ -1098,10 +1099,8 @@ fn pick_obuntu_font(preferred: &str, fallback: &str) -> &'static str {
         if *INTER_OK.get_or_init(|| has_font("inter")) {
             return "Inter";
         }
-    } else if preferred == "JetBrains Mono" {
-        if *JB_OK.get_or_init(|| has_font("jetbrains")) {
-            return "JetBrains Mono";
-        }
+    } else if preferred == "JetBrains Mono" && *JB_OK.get_or_init(|| has_font("jetbrains")) {
+        return "JetBrains Mono";
     }
     if fallback == "Consolas" { "Consolas" } else { "Segoe UI" }
 }
@@ -2138,7 +2137,7 @@ fn collect_lnk_recursive(dir: &Path, out: &mut Vec<PaletteItem>, depth: usize) {
         } else if path
             .extension()
             .and_then(|e| e.to_str())
-            .map_or(false, |e| e.eq_ignore_ascii_case("lnk"))
+            .is_some_and(|e| e.eq_ignore_ascii_case("lnk"))
         {
             if let Some(stem) = path.file_stem().and_then(|s| s.to_str()) {
                 if stem.to_ascii_lowercase().contains("uninstall") {
@@ -3979,7 +3978,7 @@ fn sample_top_processes(limit: usize, sort_mode: PerfSortMode) -> PerfSample {
                 .cmp(&b.name.to_ascii_lowercase())
                 .then_with(|| b.ws_mb.cmp(&a.ws_mb))
         }),
-        PerfSortMode::Pid => rows.sort_by(|a, b| a.pid.cmp(&b.pid)),
+        PerfSortMode::Pid => rows.sort_by_key(|a| a.pid),
     }
     rows.truncate(limit);
     PerfSample {

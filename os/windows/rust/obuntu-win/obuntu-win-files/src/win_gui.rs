@@ -252,8 +252,8 @@ fn fill_round_rect(hdc: HDC, rc: &RECT, radius: i32, fill_hex: &str, border_hex:
     unsafe {
         let brush = CreateSolidBrush(hex_to_colorref(fill_hex));
         let pen = match border_hex {
-            Some(bh) => CreatePen(PS_SOLID as i32, 1, hex_to_colorref(bh)),
-            None => CreatePen(PS_SOLID as i32, 1, hex_to_colorref(fill_hex)),
+            Some(bh) => CreatePen(PS_SOLID, 1, hex_to_colorref(bh)),
+            None => CreatePen(PS_SOLID, 1, hex_to_colorref(fill_hex)),
         };
         let old_b = SelectObject(hdc, brush as _);
         let old_p = SelectObject(hdc, pen as _);
@@ -267,7 +267,7 @@ fn fill_round_rect(hdc: HDC, rc: &RECT, radius: i32, fill_hex: &str, border_hex:
 
 fn draw_line(hdc: HDC, x1: i32, y1: i32, x2: i32, y2: i32, color: u32, width: i32) {
     unsafe {
-        let pen = CreatePen(PS_SOLID as i32, width, color);
+        let pen = CreatePen(PS_SOLID, width, color);
         let old = SelectObject(hdc, pen as _);
         MoveToEx(hdc, x1, y1, std::ptr::null_mut());
         LineTo(hdc, x2, y2);
@@ -325,7 +325,7 @@ fn draw_tag_dot(hdc: HDC, cx: i32, cy: i32, r: i32, color_hex: &str) {
     unsafe {
         let c = hex_to_colorref(color_hex);
         let br = CreateSolidBrush(c);
-        let pen = CreatePen(PS_SOLID as i32, 1, c);
+        let pen = CreatePen(PS_SOLID, 1, c);
         let ob = SelectObject(hdc, br as _);
         let op = SelectObject(hdc, pen as _);
         Ellipse(hdc, cx - r, cy - r, cx + r, cy + r);
@@ -500,7 +500,7 @@ fn draw_inline_image_preview(hdc: HDC, path: &Path, area: &RECT) -> bool {
     macro_rules! sym {
         ($name:expr, $ty:ty) => {{
             match unsafe { GetProcAddress(dll, concat!($name, "\0").as_ptr()) } {
-                Some(f) => unsafe { std::mem::transmute::<_, $ty>(f) },
+                Some(f) => unsafe { std::mem::transmute::<unsafe extern "system" fn() -> isize, $ty>(f) },
                 None => return false,
             }
         }};
@@ -863,10 +863,7 @@ fn draw_pane_entries(
 
         unsafe {
             SelectObject(hdc, font_ui as _);
-            SetTextColor(
-                hdc,
-                hex_to_colorref(if sel || entry.is_dir { &c.fg } else { &c.fg }),
-            );
+            SetTextColor(hdc, hex_to_colorref(&c.fg));
             let mut nrc = RECT {
                 left: text_left,
                 top: rrc.top,
@@ -2203,7 +2200,7 @@ pub fn run_image_viewer(path: PathBuf) -> Result<(), String> {
         ($name:expr, $ty:ty) => {{
             let sym = unsafe { GetProcAddress(dll, concat!($name, "\0").as_ptr()) };
             match sym {
-                Some(f) => unsafe { std::mem::transmute::<_, $ty>(f) },
+                Some(f) => unsafe { std::mem::transmute::<unsafe extern "system" fn() -> isize, $ty>(f) },
                 None => return Err(format!("gdiplus missing {}", $name)),
             }
         }};
