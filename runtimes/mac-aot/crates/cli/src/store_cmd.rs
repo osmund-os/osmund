@@ -553,7 +553,7 @@ fn install_store_app(
             let icon_out = ddir
                 .parent()
                 .unwrap_or(ddir)
-                .join("obuntu/mac-icons")
+                .join("osmund/mac-icons")
                 .join(format!("{safe_id}.png"));
             let icon = extract_bundle_icon_png(
                 &dest_app,

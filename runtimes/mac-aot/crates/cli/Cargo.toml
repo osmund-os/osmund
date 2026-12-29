@@ -3,7 +3,7 @@ name = "obuntu-mac-cli"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Obuntu Mac AOT CLI: install (.dmg/.pkg/.zip/.tar/.app/brew), compile, inspect, run, and bench"
+description = "OSmund Mac AOT CLI: install (.dmg/.pkg/.zip/.tar/.app/brew), cross-build, sign, package, compile, inspect, run, and bench"
 
 [[bin]]
 name = "obuntu-mac-aot"
@@ -19,6 +19,7 @@ obuntu-bridge-gpu = { path = "../bridge/gpu" }
 obuntu-bridge-security = { path = "../bridge/security" }
 obuntu-bridge-wayland = { path = "../bridge/wayland" }
 obuntu-macho = { path = "../core/macho" }
+obuntu-mac-builder = { path = "../builder" }
 obuntu-mac-pkg = { path = "../pkg" }
 obuntu-mac-runtime = { path = "../core/runtime" }
 obuntu-platform = { path = "../core/platform" }

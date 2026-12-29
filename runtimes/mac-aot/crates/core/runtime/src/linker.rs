@@ -2310,14 +2310,18 @@ fn swift_runtime_dirs() -> Vec<PathBuf> {
             dirs.push(parent.join("swift"));
         }
     }
+    dirs.push(PathBuf::from("/usr/share/osmund/mac-aot/swift"));
+    dirs.push(PathBuf::from("/usr/local/share/osmund/mac-aot/swift"));
     dirs.push(PathBuf::from("/usr/share/obuntu/mac-aot/swift"));
     dirs.push(PathBuf::from("/usr/local/share/obuntu/mac-aot/swift"));
     if let Ok(xdg) = std::env::var("XDG_DATA_HOME") {
         let t = xdg.trim();
         if !t.is_empty() {
+            dirs.push(PathBuf::from(t).join("osmund/mac-aot/swift"));
             dirs.push(PathBuf::from(t).join("obuntu/mac-aot/swift"));
         }
     } else if let Ok(home) = std::env::var("HOME") {
+        dirs.push(PathBuf::from(&home).join(".local/share/osmund/mac-aot/swift"));
         dirs.push(PathBuf::from(home).join(".local/share/obuntu/mac-aot/swift"));
     }
     dirs
