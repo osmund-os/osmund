@@ -28,7 +28,7 @@ PAGES = [
         "out": "index.html",
         "nav": "home",
         "title": "OSmund — One Sovereign OS. Every Device. Linux, Windows 11, Mobile, Headless & Cloud.",
-        "description": "Proudly British, £0 open-source OS ecosystem across Ubuntu 26.04 LTS, Explorer-free Windows 11, Native Linux smartphones (with WebUSB browser install), <400 MB Headless nodes & OSmund Cloud.",
+        "description": "Proudly British, £0 open-source OS ecosystem across Ubuntu 26.04 LTS, Explorer-free Windows 11, Native Linux smartphones (Coming Soon), <400 MB Headless nodes & OSmund Cloud.",
         "priority": "1.0",
         "changefreq": "weekly",
     },
@@ -57,8 +57,8 @@ PAGES = [
         "src": "mobile.html",
         "out": "mobile/index.html",
         "nav": "mobile",
-        "title": "OSmund Mobile — Native ARM64 Linux Phone OS, WebUSB Install & Honest UK Tap-to-Pay",
-        "description": "Native Linux on Pixel 6 Pro (raven), Fairphone 5, Pixel 8/9/10 & PinePhone Pro. Zero-emulation Apple & Android AOT sandboxes, Liquid Glass shell, honest UK Tap-to-Pay & WebUSB browser install.",
+        "title": "OSmund Mobile (Coming Soon) — Native ARM64 Linux Phone OS & Honest UK Tap-to-Pay",
+        "description": "Coming Soon: Native Linux for Pixel 6 Pro (raven), Fairphone 5, Pixel 8/9/10 & PinePhone Pro. Zero-emulation Apple & Android AOT sandboxes, Liquid Glass shell, honest UK Tap-to-Pay & WebUSB preview.",
         "priority": "0.95",
         "changefreq": "weekly",
     },
@@ -69,8 +69,8 @@ PAGES = [
         "nav": "mobile",
         "parent": ("Mobile", "mobile/"),
         "crumb": "WebUSB Installer",
-        "title": "Install OSmund Mobile via Browser (WebUSB Fastboot) — Zero CLI | OSmund",
-        "description": "Download and install Native Linux OSmund Mobile directly from Chromium, Brave, Vanadium, or Edge over WebUSB with Web Crypto SHA-256 verification and Custom AVB relock.",
+        "title": "OSmund Mobile WebUSB Installer (Coming Soon) — Developer Preview | OSmund",
+        "description": "Coming Soon: Browser-based WebUSB Fastboot installer for Native Linux OSmund Mobile with Web Crypto SHA-256 verification, Custom AVB relock & safe Pixel 6 Pro Dry-Run preview.",
         "priority": "0.95",
         "changefreq": "weekly",
     },
@@ -119,8 +119,8 @@ PAGES = [
         "src": "download.html",
         "out": "download/index.html",
         "nav": "download",
-        "title": "Download & Browser-Install OSmund — Linux, Windows 11, Mobile WebUSB, Headless & Cloud",
-        "description": "Get OSmund for £0 across every device: Ubuntu 26.04 LTS ISO & APT (v1.0.0), Explorer-free Windows 11 (windows-v0.3.0), Mobile WebUSB browser installer, Headless VPS one-liner & OSmund Cloud.",
+        "title": "Download & Install OSmund — Linux, Windows 11, Mobile (Coming Soon), Headless & Cloud",
+        "description": "Get OSmund for £0 across every device: Ubuntu 26.04 LTS ISO & APT (v1.0.0), Explorer-free Windows 11 (windows-v0.3.0), OSmund Mobile (Coming Soon), Headless VPS one-liner & OSmund Cloud.",
         "priority": "0.95",
         "changefreq": "weekly",
     },
@@ -197,7 +197,7 @@ def render_nav_links(active_nav: str) -> str:
 
 def render_mobile_links(active_nav: str) -> str:
     extra = [
-        ("mobile-install", "/mobile/install/", "Mobile WebUSB Installer"),
+        ("mobile-install", "/mobile/install/", "Mobile WebUSB Preview (Coming Soon)"),
         ("download", "/download/", "Download OSmund"),
     ]
     items = []
@@ -269,10 +269,10 @@ def render_page(meta: dict, body_html: str, inline_tokens_css: str) -> str:
                     },
                     {
                         "@type": "Question",
-                        "name": "Can I install OSmund Mobile directly from osmund.uk?",
+                        "name": "When will OSmund Mobile be available to install?",
                         "acceptedAnswer": {
                             "@type": "Answer",
-                            "text": "Yes. Visit https://osmund.uk/mobile/install/ in Chromium, Brave, Vanadium, or Edge to connect your phone over WebUSB, verify every image SHA-256 digest in-browser via Web Crypto, flash OSmund Mobile, and optionally relock Custom AVB.",
+                            "text": "OSmund Mobile is Coming Soon and currently in active Native Linux development. Once public mobile-v* releases ship, you will be able to flash directly from https://osmund.uk/mobile/install/ over WebUSB with Web Crypto SHA-256 verification. Developers can preview the safe Dry-Run Simulator today.",
                         },
                     },
                     {
@@ -428,8 +428,8 @@ def render_page(meta: dict, body_html: str, inline_tokens_css: str) -> str:
           <ul>
             <li><a href="/linux/">OSmund for Linux (Ubuntu 26.04 LTS)</a></li>
             <li><a href="/windows/">OSmund for Windows 11</a></li>
-            <li><a href="/mobile/">OSmund Mobile (Native ARM64)</a></li>
-            <li><a href="/mobile/install/">Mobile WebUSB Browser Installer</a></li>
+            <li><a href="/mobile/">OSmund Mobile (Coming Soon)</a></li>
+            <li><a href="/mobile/install/">Mobile WebUSB Preview (Coming Soon)</a></li>
             <li><a href="/headless/">OSmund Headless (&lt;400 MB)</a></li>
             <li><a href="/cloud/">OSmund Cloud (Self-Host)</a></li>
           </ul>

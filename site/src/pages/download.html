@@ -4,7 +4,7 @@
     <h1 class="page-title">Download or Browser-Install OSmund on Every Device.</h1>
     <p class="lead">
       Pick your platform below: <strong>Ubuntu 26.04 LTS ISO &amp; APT</strong>,
-      <strong>Explorer-free Windows 11</strong>, <strong>OSmund Mobile WebUSB Browser Installer</strong>,
+      <strong>Explorer-free Windows 11</strong>, <strong>OSmund Mobile (Coming Soon)</strong>,
       <strong>Headless VPS one-liner</strong>, <strong>OSmund Cloud</strong>, or an instant
       <strong>Browser Preview</strong>.
     </p>
@@ -21,7 +21,7 @@
       <div style="display:flex; flex-wrap:wrap; gap:8px;">
         <a class="pill pill--pass" data-release-tag="linux" href="https://github.com/osmund-os/osmund/releases/tag/v1.0.0" rel="noopener noreferrer">Linux v1.0.0</a>
         <a class="pill pill--scarlet" data-release-tag="windows" href="https://github.com/osmund-os/osmund/releases/tag/windows-v0.3.0" rel="noopener noreferrer">Win windows-v0.3.0</a>
-        <a class="pill" data-release-tag="mobile" href="/mobile/install/">Mobile WebUSB</a>
+        <a class="pill" data-release-tag="mobile" href="/mobile/">Mobile &mdash; Coming Soon</a>
       </div>
     </div>
 
@@ -33,7 +33,7 @@
         Windows 11
       </button>
       <button id="pick-tab-mobile" class="picker-tab" type="button" role="tab" aria-selected="false" aria-controls="mobile-install" data-hash="mobile-install,mobile,pixel" tabindex="-1">
-        Mobile (WebUSB + Images)
+        Mobile (Coming Soon)
       </button>
       <button id="pick-tab-headless" class="picker-tab" type="button" role="tab" aria-selected="false" aria-controls="headless-install" data-hash="headless-install,headless" tabindex="-1">
         Headless (&lt;400 MB)
@@ -134,23 +134,23 @@ osmund doctor --audit</pre>
     <section id="mobile-install" class="picker-panel" role="tabpanel" aria-labelledby="pick-tab-mobile" hidden>
       <div class="grid-2" style="align-items: start;">
         <div>
-          <span class="pill pill--pass">WebUSB Browser Installer &middot; Native Linux ARM64</span>
-          <h2 style="font-size: 1.7rem; margin-top: 12px;">OSmund Mobile &mdash; Install Straight From Your Browser</h2>
+          <span class="pill pill--scarlet">Coming Soon &middot; Native Linux ARM64</span>
+          <h2 style="font-size: 1.7rem; margin-top: 12px;">OSmund Mobile &mdash; Coming Soon</h2>
           <p class="lead" style="margin-top: 10px;">
-            Flash Native Linux ARM64 directly onto <strong>Google Pixel 6 Pro (<code>raven</code>)</strong>,
-            <strong>Fairphone 5</strong>, <strong>SHIFTphone 8</strong>, or <strong>Pixel 8/9/10</strong>
-            via our zero-CLI WebUSB Fastboot installer &mdash; with Web Crypto SHA-256 verification
-            and optional Custom AVB relock.
+            OSmund Mobile is currently in active Native Linux development for
+            <strong>Google Pixel 6 Pro (<code>raven</code>)</strong>, <strong>Fairphone 5</strong>,
+            <strong>SHIFTphone 8</strong>, and <strong>Pixel 8/9/10</strong>. Public images and
+            zero-CLI WebUSB browser flashing are coming soon.
           </p>
           <ul class="check-list" style="margin-top: 14px;">
-            <li><strong>Auto-detects live <code>mobile-v*</code> GitHub Releases</strong> as soon as published + supports local <code>.img</code> bundles today.</li>
+            <li><strong>Public <code>mobile-v*</code> releases coming soon</strong> &mdash; preview the safe WebUSB Dry-Run Simulator today.</li>
             <li><strong>Zero CPU emulation:</strong> Apple <code>.ipa</code> &amp; Android <code>.apk</code> AOT Bubblewrap/seccomp sandboxes.</li>
-            <li><strong>Locked corporate phone?</strong> Pair OSmund Companion via <code>osm1://</code> QR without unlocking your bootloader.</li>
+            <li><strong>Developers:</strong> build &amp; boot ARM64 images locally in QEMU using the commands on the right.</li>
           </ul>
           <div class="hero-actions" style="margin-top: 20px;">
-            <a class="btn btn--primary" href="/mobile/install/">Launch WebUSB Browser Installer</a>
-            <a class="btn btn--secondary" href="/mobile/">Explore Mobile &amp; Tap-to-Pay</a>
-            <a class="btn btn--secondary" href="https://github.com/osmund-os/osmund/releases" rel="noopener noreferrer">Browse Image Releases</a>
+            <a class="btn btn--primary" href="/mobile/">Explore Mobile Roadmap (Coming Soon)</a>
+            <a class="btn btn--secondary" href="/mobile/install/">Preview WebUSB Dry-Run</a>
+            <a class="btn btn--secondary" href="https://github.com/osmund-os/osmund/tree/main/os/mobile" rel="noopener noreferrer">Follow on GitHub</a>
           </div>
         </div>
 
