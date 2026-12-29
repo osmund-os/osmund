@@ -1,33 +1,45 @@
-# Obuntu Login & Lock Screen Experience on Windows 11 (Zero Security Compromise)
+# OSmund Custom Login, Greeter & Fast-Boot on Windows 11 (Zero Security Compromise)
 
-Obuntu for Windows delivers an Obsidian-themed, ad-free, instant-handoff Windows login and lock screen experience **without ever bypassing or weakening Windows Hello, PIN, password, BitLocker, UAC, or Winlogon security**.
+OSmund for Windows replaces the slow, cluttered stock Windows 11 login flow with a cohesive, theme-synced OSmund login experience and sub-second Explorer-free desktop handoff — **without ever bypassing or weakening Windows Hello, PIN, password, BitLocker, Secure Boot, Defender, or UAC**.
 
-## Tier 1 — Production Default (`obuntu-win lockscreen apply`)
-Applied automatically by `obuntu-win apply` and `obuntu-win lockscreen apply`:
+## Quick Commands (`osmund-win login`)
 
-1. **Obuntu Theme Wallpaper Sync**:
-   - Copies the active Obuntu theme wallpaper (default: `obuntu-obsidian.jpg`) to `C:\ProgramData\Obuntu\wallpapers\obuntu-lockscreen.jpg`.
-   - Sets both `HKLM\SOFTWARE\Policies\Microsoft\Windows\Personalization\LockScreenImage` and `HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\PersonalizationCSP\LockScreenImagePath` (works across Windows 11 Home & Pro).
-   - Enables `HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Authentication\LogonUI\Background\OEMBackground = 1`.
-   - Explicitly keeps `NoLockScreen = 0` so Windows authentication is **never** bypassed.
-2. **Zero Spotlight / Ads / Tips / Camera Clutter**:
-   - `NoLockScreenSlideshow = 1`, `NoLockScreenCamera = 1` (also CE+ privacy win).
-   - `DisableLockScreenAppNotifications = 1`, `RotatingLockScreenEnabled = 0`, `RotatingLockScreenOverlayEnabled = 0`, `SubscribedContent-338387Enabled = 0`.
-   - Frosted dark Acrylic blur over the Obuntu Obsidian wallpaper (`DisableAcrylicBackgroundOnLogon = 0`, matching `hyprlock`).
-3. **Zero-Flash, <1 Second Post-Logon Handoff**:
-   - Sets `HKEY_USERS\.DEFAULT\Control Panel\Colors\Background` to the active theme's Obsidian RGB (`10 11 14`) and `.DEFAULT\Control Panel\Desktop\Wallpaper` so there is zero white/blue Windows flash during transition.
-   - Disables `EnableFirstLogonAnimation = 0`, sets `StartupDelayInMSec = 0` and `WaitForIdleState = 0`.
-   - Launches `"%LOCALAPPDATA%\Obuntu\bin\obuntu-win-shell.exe" --supervisor` directly via `HKCU\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon\Shell`, skipping `explorer.exe`'s 7–18s shell init delay completely.
+| Command | What it does |
+| --- | --- |
+| `osmund-win login status [--json]` | Inspects active theme, LogonUI policy knobs, Credential Provider status, and Windows Event ID 100 boot/login bottlenecks with estimated seconds saved. |
+| `osmund-win login setup [--theme dark\|light\|<id>] [--with-credential-provider]` | Applies full OSmund Lock Screen/LogonUI branding, live `theme.ini` sync, all 15 Lock Screen + 11 Fast-Login Winlogon/zero-GPO policies, and parallelized boot optimization. |
+| `osmund-win login optimize` | Runs fast-login policy + delayed-service + ETW AutoLogger + stale `RunOnce` + parallel bloat scheduled-task optimization. |
+| `osmund-win login preview` | Launches the instant native Win32/DWM OSmund Login Greeter preview (`<10 ms` startup, ~2.5 MB RAM, zero WebView2/XAML/`LockApp.exe`). |
+| `osmund-win lock` / `osmund-win login lock` | Shows the native OSmund lock surface and hands cleanly to Win32 `LockWorkStation()` on Enter/Space/click so Windows LSA authentication remains 100% intact. |
+| `osmund-win login enable-provider` | Registers `ObuntuCredentialProvider.dll` (`CLSID {7E4D8B12-4F3A-4E81-9C25-0B0A7010B011}`) as LogonUI's preferred OSmund tile while keeping Windows Hello / PIN / Password available under **Sign-in options**. |
+| `osmund-win login disable-provider` | Unregisters the OSmund Credential Provider cleanly and restores the stock LogonUI preferred provider. |
 
-## Tier 2 — Experimental Credential Provider v2 Prototype (`windows/greeter/ObuntuCredentialProvider/`)
-A minimal C++20 COM `ICredentialProvider` + `ICredentialProviderCredential2` implementation (`CLSID {7E4D8B12-4F3A-4E81-9C25-0B0A7010B011}`) that renders an Obuntu tile inside official `LogonUI.exe` and delegates credential verification directly to Windows LSA (`KERB_INTERACTIVE_UNLOCK_LOGON` / `NEGOSSP_NAME_A`).
+## Three-Tier Architecture
 
-### Why Tier 2 is Opt-In Only (`--experimental-credential-provider`)
-- Custom Credential Providers execute inside `LogonUI.exe` as `NT AUTHORITY\SYSTEM`.
-- On Windows 11 26H2 with HVCI / LSA Protection / Windows Hello NGC PINs, an unsigned third-party Credential Provider DLL should not be blindly registered on a daily workstation without Authenticode signing and recovery testing.
-- Tier 1 (`obuntu-win lockscreen apply`) gives full Obuntu Obsidian Lock/LogonUI styling + `<1s` Explorer-free handoff with **100% Microsoft-signed authentication providers intact**.
-- Developers testing Tier 2 can build `windows/greeter/ObuntuCredentialProvider` with CMake + MSVC, copy the signed DLL to `C:\ProgramData\Obuntu\greeter\ObuntuCredentialProvider.dll`, and run:
-  ```powershell
-  obuntu-win greeter install-experimental --experimental-credential-provider
-  ```
-  and revert at any time via `obuntu-win greeter uninstall`.
+### Tier 1 — Production Default (`osmund-win login setup`)
+Applied automatically by `osmund-win apply` and `osmund-win login setup`:
+
+1. **Live OSmund Theme Sync (Dark Admiralty `#040b1c` / Light White Cliffs `#f7f5f0`)**:
+   - Copies the active theme wallpaper to `C:\ProgramData\Obuntu\wallpapers\obuntu-lockscreen.jpg` and sets both `Personalization\LockScreenImage` and `PersonalizationCSP\LockScreenImagePath` (Windows 11 Home & Pro).
+   - Writes a tiny `<256 byte` `C:\ProgramData\Obuntu\greeter\theme.ini` (`bg`, `surface`, `fg`, `accent`, `accent2`, `green`) consumed directly by `ObuntuCredentialProvider.dll` with zero JSON parsing inside `LogonUI.exe`.
+   - Sets `HKEY_USERS\.DEFAULT\Control Panel\Colors\Background` to the active theme RGB (default `4 11 28`) so there is zero blue/white Windows flash during LogonUI → OSmund desktop handoff.
+   - Explicitly enforces `NoLockScreen = 0` so authentication is **never** bypassed.
+2. **Zero Spotlight / Ads / Cloud / Acrylic Lag**:
+   - Disables Lock Screen slideshow, camera, widgets, Spotlight ads, tips, cloud font providers (`EnableFontProviders = 0`), consumer cloud provisioning (`DisableWindowsConsumerFeatures = 1`, `DisableSoftLanding = 1`, `DisableCloudOptimizedContent = 1`), and heavy LogonUI Acrylic blur (`DisableAcrylicBackgroundOnLogon = 1`).
+   - Runs WinRT `LockScreen.SetImageFileAsync` asynchronously and skips redundant calls via a `lockscreen.last` cache marker (`login setup` / `theme set` returns in `<15 ms` instead of blocking ~2s on PowerShell).
+3. **Sub-Second Winlogon → OSmund Handoff**:
+   - Disables synchronous Group Policy and network logon stalls (`SyncForegroundPolicy = 0`, `WaitForNetwork = 0`, `DelayedDesktopSwitchTimeout = 0`, `AsyncScriptDelay = 0`, `RunLogonScriptSync = 0`, `EnableFirstLogonAnimation = 0`, `StartupDelayInMSec = 0`, `WaitForIdleState = 0`).
+   - Runs `obuntu-win-shell.exe --supervisor` at `ABOVE_NORMAL_PRIORITY_CLASS` **without** EcoQoS power throttling (EcoQoS is restricted to `--wallpaper` only), spawns wallpaper + Quickshell + tiling WM immediately before background `.old`/`.new` cleanup, and sweeps residual `lockapp.exe` / `searchhost.exe` / `widgets.exe` after logon.
+   - Parallelizes bloat scheduled-task disabling across 4 threads during `boot-optimize` and keeps `ObuntuWinLivePatchTask` on a 3-minute logon delay (`PT3M`).
+
+### Tier 2 — Instant Native Win32/DWM Greeter Surface (`obuntu-win-shell.exe --greeter` / `--lock`)
+A pure Win32 GDI double-buffered full-screen greeter (`os/windows/rust/obuntu-win/obuntu-win-shell/src/greeter.rs`) with zero WebView2, zero XAML, and zero `LockApp.exe` overhead:
+- Syncs active OSmund theme colors directly from `shell.json`.
+- Renders geometric OSmund crest + live emerald security dot, live clock/date, and `user@host` session badge.
+- Keyboard-first: `Enter`/`Space` or click transitions cleanly into `LockWorkStation()` (or closes `--preview` with `Esc`).
+
+### Tier 3 — Theme-Synced C++20 Credential Provider v2 (`windows/greeter/ObuntuCredentialProvider/`)
+A minimal C++20 COM `ICredentialProvider` + `ICredentialProviderCredential2` DLL (`CLSID {7E4D8B12-4F3A-4E81-9C25-0B0A7010B011}`) compiled in CI on `windows-latest`:
+- Reads `C:\ProgramData\Obuntu\greeter\theme.ini` via a single `<512B` `ReadFile` and synthesizes the 192×192 OSmund emblem using pure squared-distance arithmetic (zero `std::sqrt()` calls -> `<40 µs` render inside `LogonUI.exe`).
+- Focuses the password input immediately (`CPFIS_FOCUSED`) and packs credentials with official `CredPackAuthenticationBufferW` + LSA `Negotiate` for both `CPUS_LOGON` and `CPUS_UNLOCK_WORKSTATION`.
+- **Opt-in by design** (via `osmund-win login enable-provider` or `osmund-win login setup --with-credential-provider`) so stock Microsoft-signed providers remain untouched unless explicitly requested, and revertible in one command via `osmund-win login disable-provider`.

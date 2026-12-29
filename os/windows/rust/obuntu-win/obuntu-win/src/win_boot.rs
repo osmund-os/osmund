@@ -3,8 +3,9 @@
 
 use crate::{win_native, win_ops};
 use obuntu_win_core::boot_greeter::{
-    build_live_patch_task_xml, is_safe_stale_runonce_bloat, parse_boot_event100_xml,
-    parse_slow_boot_events_xml, BootAuditReport, BootOptimizeReport,
+    analyze_login_speed, build_live_patch_task_xml, is_safe_stale_runonce_bloat,
+    parse_boot_event100_xml, parse_slow_boot_events_xml, BootAuditReport, BootOptimizeReport,
+    OSMUND_FAST_LOGIN_POLICIES,
 };
 use obuntu_win_core::manifests::ServicesManifest;
 use std::ffi::OsStr;
@@ -130,7 +131,7 @@ pub fn collect_boot_audit() -> BootAuditReport {
 
     let mut non_delayed_candidates = Vec::new();
     let mut active_telemetry_autologgers = Vec::new();
-    if let Ok(svcs) = ServicesManifest::embedded() {
+    if let Ok(svcs) = ServicesManifest::shared() {
         for &svc in &svcs.safe_boot_delayed_services() {
             let key = format!(r"HKLM\SYSTEM\CurrentControlSet\Services\{svc}");
             let start = win_ops::reg_query_dword(&key, "Start");
@@ -163,7 +164,7 @@ pub fn collect_boot_audit() -> BootAuditReport {
 }
 
 pub fn run_boot_optimize(dry_run: bool, enable_fast_startup: bool) -> Result<BootOptimizeReport, String> {
-    let svcs = ServicesManifest::embedded()?;
+    let svcs = ServicesManifest::shared()?;
     let fp = win_ops::collect_footprint();
 
     // 1. Set DelayedAutostart=1 on non-boot-critical Automatic services (keeps services intact!)
@@ -220,6 +221,9 @@ pub fn run_boot_optimize(dry_run: bool, enable_fast_startup: bool) -> Result<Boo
         let _ = win_ops::reg_set_sz(r"HKCU\Control Panel\Desktop", "AutoEndTasks", "1");
         let _ = win_ops::reg_set_sz(r"HKCU\Control Panel\Desktop", "HungAppTimeout", "2000");
         let _ = win_ops::reg_set_sz(r"HKCU\Control Panel\Desktop", "WaitToKillAppTimeout", "2000");
+        for p in OSMUND_FAST_LOGIN_POLICIES {
+            let _ = win_ops::reg_set_dword(p.path, p.name, p.value);
+        }
         shell_handoff_fast_tuned = true;
     }
 
@@ -256,30 +260,39 @@ pub fn run_boot_optimize(dry_run: bool, enable_fast_startup: bool) -> Result<Boo
         }
     }
 
-    // 6. Disable bloat boot/logon scheduled tasks natively via schtasks.exe (zero PowerShell!)
-    let mut bloat_tasks_disabled = 0usize;
-    for task in &svcs.scheduled_tasks_disable {
-        if dry_run {
-            bloat_tasks_disabled += 1;
-        } else {
-            let ok = Command::new("schtasks.exe")
-                .args(["/Change", "/TN", task, "/Disable"])
-                .creation_flags(CREATE_NO_WINDOW)
-                .output()
-                .map(|o| o.status.success())
-                .unwrap_or(false);
-            if ok {
-                bloat_tasks_disabled += 1;
+    // 6. Disable bloat boot/logon scheduled tasks natively in parallel (4 worker threads, ~4x faster!)
+    let bloat_tasks_disabled = if dry_run {
+        svcs.scheduled_tasks_disable.len()
+    } else {
+        let tasks = &svcs.scheduled_tasks_disable;
+        let chunk_size = (tasks.len() / 4).max(1);
+        std::thread::scope(|scope| {
+            let mut handles = Vec::new();
+            for chunk in tasks.chunks(chunk_size) {
+                handles.push(scope.spawn(move || {
+                    let mut disabled = 0usize;
+                    for task in chunk {
+                        let ok = Command::new("schtasks.exe")
+                            .args(["/Change", "/TN", task, "/Disable"])
+                            .creation_flags(CREATE_NO_WINDOW)
+                            .output()
+                            .map(|o| o.status.success())
+                            .unwrap_or(false);
+                        if ok {
+                            disabled += 1;
+                        }
+                    }
+                    disabled
+                }));
             }
-        }
-    }
+            handles.into_iter().map(|h| h.join().unwrap_or(0)).sum()
+        })
+    };
 
     // 7. Re-register ObuntuWinLivePatchTask (if present) with PT3M logon delay so login is instant!
     let mut live_patch_task_delayed_logon = false;
     if win_native::scheduled_task_exists_native("ObuntuWinLivePatchTask") {
-        let exe = obuntu_win_core::theme::default_state_root()
-            .join("bin")
-            .join("obuntu-win.exe");
+        let exe = obuntu_win_core::theme::resolve_sibling_exe("osmund-win.exe", "obuntu-win.exe");
         let user = std::env::var("USERNAME").unwrap_or_else(|_| "SYSTEM".into());
         let xml = build_live_patch_task_xml(
             &user,
@@ -431,11 +444,13 @@ pub fn boot_audit_cli(as_json: bool) {
             );
         }
     }
+    let speed = analyze_login_speed(&rep);
     println!(
-        "  Optimizable Now:      {} non-delayed Auto services, {} stale RunOnce bloat, {} active telemetry AutoLoggers",
+        "  Optimizable Now:      {} non-delayed Auto services, {} stale RunOnce bloat, {} active telemetry AutoLoggers (~{:.1}s est. savings)",
         rep.non_delayed_candidates.len(),
         rep.stale_runonce_bloat.len(),
-        rep.active_telemetry_autologgers.len()
+        rep.active_telemetry_autologgers.len(),
+        speed.estimated_savings_ms as f64 / 1000.0
     );
 }
 

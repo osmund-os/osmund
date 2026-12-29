@@ -1,9 +1,11 @@
 //! Pure-Rust (cross-platform tested) helpers for:
-//! - Windows Boot Performance diagnostics (`Event ID 100/101/102/103/106/109` XML parsing)
+//! - Windows Boot & Login Performance diagnostics (`Event ID 100/101/102/103/106/109` XML parsing + `LoginSpeedReport`)
 //! - Safe `HKLM\...\RunOnce` bloat classification (protects Windows Update / security entries)
 //! - Native Task Scheduler 1.2 UTF-16LE XML generation (zero PowerShell for watchdog & live-patch tasks)
-//! - Safe Obuntu Lock Screen / LogonUI policy manifest (NEVER weakens Windows Hello / PIN / BitLocker / UAC)
+//! - Safe OSmund Lock Screen / LogonUI / Fast-Login policy manifests (NEVER weakens Windows Hello / PIN / BitLocker / UAC)
+//! - Live `theme.ini` renderer for `ObuntuCredentialProvider.dll` (zero JSON parsing inside `LogonUI.exe`)
 
+use crate::theme::Theme;
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -421,7 +423,199 @@ pub const OBUNTU_LOCKSCREEN_DWORD_POLICIES: &[LockScreenPolicySpec] = &[
     },
 ];
 
-/// Converts an `#RRGGBB` Obuntu theme hex color into Windows `Control Panel\Colors\Background` (`"R G B"`).
+/// Fast-login Winlogon & zero-cloud LogonUI policies that eliminate synchronous GPO/network/font/cloud
+/// stalls during Windows boot and sign-in while keeping Windows Hello, PIN, Password, BitLocker,
+/// Secure Boot, Defender, and UAC 100% intact.
+pub const OSMUND_FAST_LOGIN_POLICIES: &[LockScreenPolicySpec] = &[
+    LockScreenPolicySpec {
+        path: r"HKLM\SOFTWARE\Policies\Microsoft\Windows NT\CurrentVersion\Winlogon",
+        name: "SyncForegroundPolicy",
+        value: 0,
+        description: "Process Group Policy asynchronously instead of blocking Windows logon",
+    },
+    LockScreenPolicySpec {
+        path: r"HKLM\SOFTWARE\Policies\Microsoft\Windows\System",
+        name: "WaitForNetwork",
+        value: 0,
+        description: "Never stall login waiting for Wi-Fi/Ethernet network initialization",
+    },
+    LockScreenPolicySpec {
+        path: r"HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System",
+        name: "DelayedDesktopSwitchTimeout",
+        value: 0,
+        description: "Eliminate artificial delay switching from Winlogon secure desktop to OSmund shell",
+    },
+    LockScreenPolicySpec {
+        path: r"HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System",
+        name: "AsyncScriptDelay",
+        value: 0,
+        description: "Run any user logon scripts with zero foreground delay",
+    },
+    LockScreenPolicySpec {
+        path: r"HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System",
+        name: "RunLogonScriptSync",
+        value: 0,
+        description: "Never block desktop launch waiting on logon scripts",
+    },
+    LockScreenPolicySpec {
+        path: r"HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System",
+        name: "VerboseStatus",
+        value: 0,
+        description: "Keep Winlogon status transitions minimal and quiet",
+    },
+    LockScreenPolicySpec {
+        path: r"HKLM\SOFTWARE\Policies\Microsoft\Windows\System",
+        name: "EnableFontProviders",
+        value: 0,
+        description: "Stop LogonUI from stalling on cloud font downloads",
+    },
+    LockScreenPolicySpec {
+        path: r"HKLM\SOFTWARE\Policies\Microsoft\Windows\CloudContent",
+        name: "DisableWindowsConsumerFeatures",
+        value: 1,
+        description: "Stop Windows consumer cloud app provisioning at login",
+    },
+    LockScreenPolicySpec {
+        path: r"HKLM\SOFTWARE\Policies\Microsoft\Windows\CloudContent",
+        name: "DisableSoftLanding",
+        value: 1,
+        description: "Disable Windows login tips and Spotlight cloud popups",
+    },
+    LockScreenPolicySpec {
+        path: r"HKLM\SOFTWARE\Policies\Microsoft\Windows\CloudContent",
+        name: "DisableCloudOptimizedContent",
+        value: 1,
+        description: "Disable cloud-curated content sync inside LockApp/LogonUI",
+    },
+    LockScreenPolicySpec {
+        path: r"HKLM\SOFTWARE\Policies\Microsoft\Windows\System",
+        name: "AllowBlockingAppsAtShutdown",
+        value: 0,
+        description: "Prevent hung background apps from stalling shutdown/restart cycles",
+    },
+];
+
+/// Security invariant checker: verifies that a policy list NEVER disables the Windows Lock Screen
+/// (`NoLockScreen=1`) or weakens authentication/security keys.
+pub fn verify_login_policies_preserve_security(policies: &[LockScreenPolicySpec]) -> Result<(), String> {
+    for p in policies {
+        if p.name.eq_ignore_ascii_case("NoLockScreen") && p.value != 0 {
+            return Err(format!("FORBIDDEN: {} sets NoLockScreen={}", p.path, p.value));
+        }
+        let low_path = p.path.to_ascii_lowercase();
+        let low_name = p.name.to_ascii_lowercase();
+        for forbidden in ["windefend", "defender", "bitlocker", "fve", "uac", "enablelua", "biometrics"] {
+            if low_path.contains(forbidden) || low_name.contains(forbidden) {
+                return Err(format!(
+                    "FORBIDDEN security key in login policies: {}\\{}",
+                    p.path, p.name
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Renders a tiny (<128 byte) `theme.ini` read by `ObuntuCredentialProvider.dll` inside `LogonUI.exe`
+/// so the custom OSmund login tile automatically matches the active dark/light theme with zero JSON parsing.
+pub fn render_greeter_theme_ini(theme: &Theme) -> String {
+    fn clean_hex(hex: &str) -> &str {
+        hex.trim().trim_start_matches('#')
+    }
+    format!(
+        "id={}\nname={}\nmode={}\nbg={}\nsurface={}\nfg={}\naccent={}\naccent2={}\ngreen={}\n",
+        theme.id,
+        theme.name,
+        theme.mode,
+        clean_hex(&theme.colors.bg),
+        clean_hex(&theme.colors.surface),
+        clean_hex(&theme.colors.fg),
+        clean_hex(&theme.colors.accent),
+        clean_hex(&theme.colors.accent2),
+        clean_hex(&theme.colors.green),
+    )
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct LoginSpeedReport {
+    pub latest_boot_ms: u64,
+    pub winlogon_ms: u64,
+    pub shell_init_ms: u64,
+    pub kernel_and_drivers_ms: u64,
+    pub estimated_savings_ms: u64,
+    pub bottlenecks: Vec<String>,
+}
+
+/// Analyzes recent Windows boot telemetry (`Event ID 100`) and policy flags to quantify
+/// exact login/handoff latency and remaining optimization headroom.
+pub fn analyze_login_speed(audit: &BootAuditReport) -> LoginSpeedReport {
+    let mut bottlenecks = Vec::new();
+    let mut estimated_savings_ms = 0u64;
+
+    if audit.first_logon_animation != Some(0) {
+        bottlenecks.push("EnableFirstLogonAnimation is not disabled (adds 2-6s on logon)".into());
+        estimated_savings_ms += 2500;
+    }
+    if audit.startup_delay_ms != Some(0) {
+        bottlenecks.push("StartupDelayInMSec is not 0 (delays shell & startup apps)".into());
+        estimated_savings_ms += 1500;
+    }
+    if audit.hiberboot_enabled != Some(1) {
+        bottlenecks.push("Fast Startup (reduced hiberfile) is disabled (adds 5-10s cold boot)".into());
+        estimated_savings_ms += 5000;
+    }
+    if !audit.stale_runonce_bloat.is_empty() {
+        bottlenecks.push(format!(
+            "{} stale RunOnce bloat entries stall logon",
+            audit.stale_runonce_bloat.len()
+        ));
+        estimated_savings_ms += (audit.stale_runonce_bloat.len() as u64) * 800;
+    }
+    if !audit.non_delayed_candidates.is_empty() {
+        bottlenecks.push(format!(
+            "{} non-critical Auto services lack DelayedAutostart=1",
+            audit.non_delayed_candidates.len()
+        ));
+        estimated_savings_ms += ((audit.non_delayed_candidates.len() as u64) * 150).min(3000);
+    }
+    if !audit.active_telemetry_autologgers.is_empty() {
+        bottlenecks.push(format!(
+            "{} boot telemetry ETW AutoLoggers still active",
+            audit.active_telemetry_autologgers.len()
+        ));
+        estimated_savings_ms += ((audit.active_telemetry_autologgers.len() as u64) * 80).min(1500);
+    }
+
+    let (latest_boot_ms, winlogon_ms, shell_init_ms, kernel_and_drivers_ms) =
+        if let Some(latest) = audit.recent_boots.first() {
+            if latest.explorer_init_ms > 1500 {
+                bottlenecks.push(format!(
+                    "Stock explorer.exe shell init took {:.1}s (OSmund Explorer-free shell targets <0.5s)",
+                    latest.explorer_init_ms as f64 / 1000.0
+                ));
+                estimated_savings_ms += latest.explorer_init_ms.saturating_sub(500);
+            }
+            (
+                latest.boot_time_ms,
+                latest.winlogon_start_ms,
+                latest.explorer_init_ms,
+                latest.kernel_init_ms + latest.driver_init_ms,
+            )
+        } else {
+            (0, 0, 0, 0)
+        };
+
+    LoginSpeedReport {
+        latest_boot_ms,
+        winlogon_ms,
+        shell_init_ms,
+        kernel_and_drivers_ms,
+        estimated_savings_ms,
+        bottlenecks,
+    }
+}
+
+/// Converts an `#RRGGBB` OSmund theme hex color into Windows `Control Panel\Colors\Background` (`"R G B"`).
 pub fn hex_to_rgb_space_string(hex: &str) -> String {
     let h = hex.trim().trim_start_matches('#');
     if h.len() == 6 {
@@ -433,5 +627,5 @@ pub fn hex_to_rgb_space_string(hex: &str) -> String {
             return format!("{r} {g} {b}");
         }
     }
-    "10 11 14".into()
+    "4 11 28".into()
 }

@@ -1,6 +1,8 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 #[cfg(windows)]
+mod greeter;
+#[cfg(windows)]
 mod security_center;
 #[cfg(windows)]
 mod setup_app;
@@ -48,11 +50,18 @@ fn main() {
 
     #[cfg(windows)]
     {
-        let is_bg_daemon = args.iter().any(|a| a == "--supervisor" || a == "--wallpaper");
+        // NEVER apply EcoQoS execution-speed throttling to `--supervisor`: it runs on the critical
+        // post-logon handoff path spawning the WM, Quickshell, and desktop surfaces!
+        let is_bg_daemon = args.iter().any(|a| a == "--wallpaper");
         apply_power_throttling(is_bg_daemon);
         win_shell::enable_dpi_awareness();
         let res = if args.iter().any(|a| a == "--supervisor") {
             win_shell::run_supervisor()
+        } else if args.iter().any(|a| a == "--greeter") {
+            let preview = args.iter().any(|a| a == "--preview");
+            greeter::run_greeter_screen(preview)
+        } else if args.iter().any(|a| a == "--lock") {
+            greeter::run_greeter_screen(false)
         } else if args.iter().any(|a| a == "--security") {
             security_center::run_security_center_popup()
         } else if args.iter().any(|a| a == "--setup") {

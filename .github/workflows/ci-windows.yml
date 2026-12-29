@@ -78,6 +78,18 @@ jobs:
           Copy-Item target\release\obuntu-win*.exe ..\..\dist\windows\ -Force
           Get-ChildItem ..\..\dist\windows\*.exe | Format-Table Name, Length
 
+      - name: Build native C++20 OSmund Credential Provider DLL (`ObuntuCredentialProvider.dll`)
+        shell: pwsh
+        working-directory: os/windows/windows/greeter/ObuntuCredentialProvider
+        run: |
+          $ErrorActionPreference = "Stop"
+          cmake -S . -B build -A x64
+          cmake --build build --config Release
+          $dll = "build\Release\ObuntuCredentialProvider.dll"
+          if (-not (Test-Path $dll)) { throw "Expected $dll to be built" }
+          Copy-Item $dll ..\..\..\dist\windows\ -Force
+          Get-Item ..\..\..\dist\windows\ObuntuCredentialProvider.dll | Format-Table Name, Length
+
       - name: Run full disposable-VM proof (CLI parity -> 14/14 vm-verify -> slim -> linux enable -> Explorer-free apply -> rollback)
         shell: pwsh
         working-directory: os/windows
@@ -97,6 +109,10 @@ jobs:
           Invoke-Checked @(".\dist\windows\osmund-win.exe", "theme", "set", "dark", "--dry-run")
           Invoke-Checked @(".\dist\windows\osmund-win.exe", "theme", "set", "light", "--dry-run")
           Invoke-Checked @(".\dist\windows\osmund-win.exe", "shell", "restart", "--dry-run")
+          Invoke-Checked @(".\dist\windows\osmund-win.exe", "login", "status", "--json")
+          Invoke-Checked @(".\dist\windows\osmund-win.exe", "login", "setup", "--dry-run", "--json")
+          Invoke-Checked @(".\dist\windows\osmund-win.exe", "boot-audit", "--json")
+          Invoke-Checked @(".\dist\windows\osmund-win.exe", "boot-optimize", "--dry-run", "--json")
           Write-Host "=== 2. Automated vm-verify (MUST pass 14/14) ==="
           Invoke-Checked @(".\dist\windows\osmund-win.exe", "vm-verify")
           Write-Host "=== 3. Slimmer Dry-Run, Browser, AI/MCP (9 + 23 tools), Zero-VM Linux Layer & Doctor ==="
@@ -145,6 +161,8 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: osmund-windows-x64-exes
-          path: os/windows/dist/windows/*.exe
+          name: osmund-windows-x64-binaries
+          path: |
+            os/windows/dist/windows/*.exe
+            os/windows/dist/windows/*.dll
           retention-days: 1

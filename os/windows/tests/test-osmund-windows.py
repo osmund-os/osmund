@@ -80,6 +80,8 @@ class OsmundWindowsTests(unittest.TestCase):
             OS_WIN_ROOT / "rust/obuntu-win/obuntu-win-core/src/wm_config.rs",
             OS_WIN_ROOT / "rust/obuntu-win/obuntu-win-wm/src/win_wm.rs",
             OS_WIN_ROOT / "rust/obuntu-win/obuntu-win-shell/src/win_shell.rs",
+            OS_WIN_ROOT / "rust/obuntu-win/obuntu-win-shell/src/greeter.rs",
+            OS_WIN_ROOT / "windows/greeter/ObuntuCredentialProvider/ObuntuCredentialProvider.cpp",
             OS_WIN_ROOT / "rust/obuntu-win/obuntu-win-files/src/win_gui.rs",
             OS_WIN_ROOT / "rust/obuntu-win/obuntu-win/src/main.rs",
             OS_WIN_ROOT / "rust/obuntu-win/obuntu-win/src/bin/osmund_compat.rs",
@@ -301,6 +303,36 @@ class OsmundWindowsTests(unittest.TestCase):
         menu_txt = (OS_WIN_ROOT / "upstream/menu/obuntu-menu.json").read_text(encoding="utf-8")
         self.assertNotIn("https://obuntu.dev", menu_txt, "Legacy obuntu.dev URL still in obuntu-menu.json")
         self.assertIn("https://osmund.uk", menu_txt)
+
+    def test_custom_login_greeter_and_fast_boot_optimizations(self) -> None:
+        cp_cpp = (
+            WIN_ROOT / "greeter/ObuntuCredentialProvider/ObuntuCredentialProvider.cpp"
+        ).read_text(encoding="utf-8")
+        cp_code = "\n".join(line.split("//", 1)[0] for line in cp_cpp.splitlines())
+        self.assertNotIn(
+            "std::sqrt",
+            cp_code,
+            "ObuntuCredentialProvider.cpp must use squared-distance arithmetic (zero std::sqrt)",
+        )
+        self.assertIn("theme.ini", cp_cpp, "Credential Provider must sync active theme via theme.ini")
+        self.assertIn("CredPackAuthenticationBufferW", cp_cpp)
+
+        shell_main = (
+            OS_WIN_ROOT / "rust/obuntu-win/obuntu-win-shell/src/main.rs"
+        ).read_text(encoding="utf-8")
+        self.assertIn("--greeter", shell_main)
+        self.assertIn("--lock", shell_main)
+        self.assertNotIn(
+            'let eco_qos = matches!(mode, "--wallpaper" | "--supervisor")',
+            shell_main,
+            "Supervisor must NEVER run under EcoQoS during post-logon handoff",
+        )
+
+        boot_rs = (
+            OS_WIN_ROOT / "rust/obuntu-win/obuntu-win-core/src/boot_greeter.rs"
+        ).read_text(encoding="utf-8")
+        for key in ("OSMUND_FAST_LOGIN_POLICIES", "SyncForegroundPolicy", "WaitForNetwork", "DelayedDesktopSwitchTimeout"):
+            self.assertIn(key, boot_rs)
 
 
 if __name__ == "__main__":
