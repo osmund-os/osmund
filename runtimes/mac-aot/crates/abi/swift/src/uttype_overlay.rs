@@ -31,10 +31,10 @@ fn types() -> (u64, u64) {
         (define("UTType", TYPE, metadata::make_class_existential_vwt(8)), define("UTTagClass", TAG_CLASS, crate::value_witness::string_vwt()))
     })
 }
-extern "C" fn m_type(_request: usize) -> MetadataResponse {
+extern "sysv64" fn m_type(_request: usize) -> MetadataResponse {
     MetadataResponse { value: types().0 as *const c_void, state: 0 }
 }
-extern "C" fn m_tag_class(_request: usize) -> MetadataResponse {
+extern "sysv64" fn m_tag_class(_request: usize) -> MetadataResponse {
     MetadataResponse { value: types().1 as *const c_void, state: 0 }
 }
 

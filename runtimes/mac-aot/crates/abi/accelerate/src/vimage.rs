@@ -30,11 +30,29 @@ pub const NO_ALLOCATE: u32 = 512;
 /// Row alignment used for buffers this library allocates.
 const ROW_ALIGN: usize = 64;
 
-/// `vImageBuffer_Init(buf, height, width, pixelBits, flags)`.
-pub extern "C" fn vimage_buffer_init(buf: *mut Buffer, height: usize, width: usize, pixel_bits: u32, flags: u32) -> VImageError {
+#[cfg(not(windows))]
+fn alloc_aligned(align: usize, size: usize) -> *mut c_void {
     extern "C" {
         fn posix_memalign(out: *mut *mut c_void, align: usize, size: usize) -> i32;
     }
+    let mut data = std::ptr::null_mut();
+    if unsafe { posix_memalign(&mut data, align, size) } != 0 {
+        std::ptr::null_mut()
+    } else {
+        data
+    }
+}
+
+#[cfg(windows)]
+fn alloc_aligned(align: usize, size: usize) -> *mut c_void {
+    extern "C" {
+        fn _aligned_malloc(size: usize, alignment: usize) -> *mut c_void;
+    }
+    unsafe { _aligned_malloc(size, align) }
+}
+
+/// `vImageBuffer_Init(buf, height, width, pixelBits, flags)`.
+pub extern "C" fn vimage_buffer_init(buf: *mut Buffer, height: usize, width: usize, pixel_bits: u32, flags: u32) -> VImageError {
     let Some(b) = (unsafe { buf.as_mut() }) else { return NULL_POINTER_ARGUMENT };
     if pixel_bits == 0 || height == 0 || width == 0 {
         return INVALID_PARAMETER;
@@ -58,8 +76,8 @@ pub extern "C" fn vimage_buffer_init(buf: *mut Buffer, height: usize, width: usi
         b.row_bytes = row_bytes;
         return ROW_ALIGN as VImageError;
     }
-    let mut data = std::ptr::null_mut();
-    if unsafe { posix_memalign(&mut data, ROW_ALIGN, total_bytes) } != 0 {
+    let data = alloc_aligned(ROW_ALIGN, total_bytes);
+    if data.is_null() {
         return MEMORY_ALLOCATION_ERROR;
     }
     b.data = data;
@@ -192,12 +210,25 @@ mod tests {
         let ptrs: Vec<*mut usize> = h.iter_mut().map(|v| v.as_mut_ptr()).collect();
         vimage_histogram_calculation_argb8888(&src, ptrs.as_ptr(), 0);
         assert_eq!((h[0][255], h[1][0], h[1][90]), (9, 8, 1));
-        extern "C" {
-            fn free(p: *mut c_void);
+        #[cfg(not(windows))]
+        {
+            extern "C" {
+                fn free(p: *mut c_void);
+            }
+            unsafe {
+                free(src.data);
+                free(dst.data);
+            }
         }
-        unsafe {
-            free(src.data);
-            free(dst.data);
+        #[cfg(windows)]
+        {
+            extern "C" {
+                fn _aligned_free(p: *mut c_void);
+            }
+            unsafe {
+                _aligned_free(src.data);
+                _aligned_free(dst.data);
+            }
         }
     }
 

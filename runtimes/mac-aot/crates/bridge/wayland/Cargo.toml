@@ -6,6 +6,7 @@ license.workspace = true
 description = "100% Linux-native Hyprland Wayland surface, xkbcommon, FreeType/HarfBuzz/Fontconfig text, and xdg-desktop-portal bridge"
 
 [dependencies]
+obuntu-platform = { path = "../../core/platform" }
 obuntu-telemetry = { path = "../../core/telemetry" }
 
 [lints]

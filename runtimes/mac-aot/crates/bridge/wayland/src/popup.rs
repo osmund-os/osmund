@@ -1,29 +1,50 @@
 //! Surfaces that belong to a window and go over it, such as menus (`xdg_popup`). They share
 //! their window's connection and its pointer and keyboard.
 
+#[cfg(unix)]
 use crate::shm::ShmBuffer;
+#[cfg(unix)]
 use crate::window::{NativeWaylandWindow, WaylandEvent};
+#[cfg(unix)]
 use crate::wire::*;
+#[cfg(unix)]
 use std::time::{Duration, Instant};
 
+#[cfg(unix)]
 const XDG_WM_BASE_CREATE_POSITIONER: u16 = 1;
+#[cfg(unix)]
 const POSITIONER_DESTROY: u16 = 0;
+#[cfg(unix)]
 const POSITIONER_SET_SIZE: u16 = 1;
+#[cfg(unix)]
 const POSITIONER_SET_ANCHOR_RECT: u16 = 2;
+#[cfg(unix)]
 const POSITIONER_SET_ANCHOR: u16 = 3;
+#[cfg(unix)]
 const POSITIONER_SET_GRAVITY: u16 = 4;
+#[cfg(unix)]
 const POSITIONER_SET_CONSTRAINT_ADJUSTMENT: u16 = 5;
+#[cfg(unix)]
 const POSITIONER_SET_OFFSET: u16 = 6;
+#[cfg(unix)]
 const XDG_SURFACE_GET_POPUP: u16 = 2;
+#[cfg(unix)]
 const POPUP_DESTROY: u16 = 0;
+#[cfg(unix)]
 const POPUP_GRAB: u16 = 1;
+#[cfg(unix)]
 const POPUP_EV_CONFIGURE: u16 = 0;
+#[cfg(unix)]
 const POPUP_EV_DONE: u16 = 1;
 /// `xdg_positioner` anchors and gravities.
+#[cfg(unix)]
 const TOP_LEFT: u32 = 5;
+#[cfg(unix)]
 const TOP_RIGHT: u32 = 7;
+#[cfg(unix)]
 const BOTTOM_RIGHT: u32 = 8;
 
+#[cfg(unix)]
 pub(crate) struct Popup {
     surface: u32,
     xdg_surface: u32,
@@ -39,6 +60,7 @@ pub(crate) struct Popup {
     grabs: bool,
 }
 
+#[cfg(unix)]
 impl Popup {
     pub(crate) fn surface(&self) -> u32 {
         self.surface
@@ -60,6 +82,7 @@ pub struct Place {
     pub grab: bool,
 }
 
+#[cfg(unix)]
 impl NativeWaylandWindow {
     fn request(&self, id: u32, op: u16, args: &[i32]) -> Result<(), String> {
         let mut e = WireEncoder::new(id, op);

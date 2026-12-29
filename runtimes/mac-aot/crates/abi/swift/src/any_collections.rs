@@ -239,7 +239,7 @@ pub fn any_index_meta() -> *const c_void {
     }) as *const c_void
 }
 
-extern "C" fn any_index_accessor(_req: usize) -> MetadataResponse {
+extern "sysv64" fn any_index_accessor(_req: usize) -> MetadataResponse {
     MetadataResponse { value: any_index_meta(), state: 0 }
 }
 
@@ -619,16 +619,16 @@ pub fn descriptors() -> [u64; 4] {
     })
 }
 
-extern "C" fn any_seq_accessor(_req: usize, elem: usize) -> MetadataResponse {
+extern "sysv64" fn any_seq_accessor(_req: usize, elem: usize) -> MetadataResponse {
     gtype::access(descriptors()[0], [elem, 0, 0])
 }
-extern "C" fn any_iter_accessor(_req: usize, elem: usize) -> MetadataResponse {
+extern "sysv64" fn any_iter_accessor(_req: usize, elem: usize) -> MetadataResponse {
     gtype::access(descriptors()[1], [elem, 0, 0])
 }
-extern "C" fn any_coll_accessor(_req: usize, elem: usize) -> MetadataResponse {
+extern "sysv64" fn any_coll_accessor(_req: usize, elem: usize) -> MetadataResponse {
     gtype::access(descriptors()[2], [elem, 0, 0])
 }
-extern "C" fn any_rac_accessor(_req: usize, elem: usize) -> MetadataResponse {
+extern "sysv64" fn any_rac_accessor(_req: usize, elem: usize) -> MetadataResponse {
     gtype::access(descriptors()[3], [elem, 0, 0])
 }
 

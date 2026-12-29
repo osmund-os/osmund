@@ -501,11 +501,11 @@ fn register_extra_format_styles(syms: &mut HashMap<&'static str, usize>) {
             .collect()
     });
 
-    extern "C" fn pod_ma<const I: usize>(_req: usize) -> MetadataResponse {
+    extern "sysv64" fn pod_ma<const I: usize>(_req: usize) -> MetadataResponse {
         let m = POD_METAS.get().and_then(|v| v.get(I)).copied().unwrap_or(0);
         MetadataResponse { value: m as *const c_void, state: 0 }
     }
-    let pod_accessors: [extern "C" fn(usize) -> MetadataResponse; 18] = [
+    let pod_accessors: [extern "sysv64" fn(usize) -> MetadataResponse; 18] = [
         pod_ma::<0>, pod_ma::<1>, pod_ma::<2>, pod_ma::<3>, pod_ma::<4>, pod_ma::<5>,
         pod_ma::<6>, pod_ma::<7>, pod_ma::<8>, pod_ma::<9>, pod_ma::<10>,
         pod_ma::<11>, pod_ma::<12>, pod_ma::<13>, pod_ma::<14>, pod_ma::<15>,
@@ -1032,7 +1032,7 @@ fn hash(style: &Iso) -> u64 {
 
 macro_rules! accessors {
     ($($name:ident => $field:ident),*) => {
-        $(extern "C" fn $name(_request: usize) -> MetadataResponse {
+        $(extern "sysv64" fn $name(_request: usize) -> MetadataResponse {
             MetadataResponse { value: types().$field as *const c_void, state: 0 }
         })*
     };

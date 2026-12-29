@@ -97,6 +97,13 @@ pub extern "C" fn mach_port_allocate(_task: u32, right: u32, name_out: *mut u32)
         return KERN_INVALID_ARGUMENT;
     }
     let Some(b) = broker() else {
+        #[cfg(windows)]
+        {
+            static LOCAL_WIN_PORT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0x4000_0001);
+            unsafe { *name_out = LOCAL_WIN_PORT.fetch_add(1, std::sync::atomic::Ordering::Relaxed) };
+            return KERN_SUCCESS;
+        }
+        #[cfg(not(windows))]
         return mach_ipc_broker::KERN_FAILURE;
     };
     match b.port_allocate_right(right) {

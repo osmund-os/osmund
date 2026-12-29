@@ -2,6 +2,7 @@
 //! and Intel `x86_64` pre-bound ELF64).
 
 pub mod a64_decode;
+pub mod abi_bridge;
 pub mod context;
 pub mod elf_emit;
 pub mod lower;
@@ -9,9 +10,15 @@ pub mod prebind_x64;
 pub mod simd_exec;
 pub mod x64_asm;
 
+pub use abi_bridge::{
+    emit_sysv_to_win64_thunk, emit_win64_to_sysv_thunk, entry_trampoline_for_abi, TargetAbi,
+};
 pub use context::Arm64Context;
 pub use elf_emit::{emit_elf64, OmaImportRecord, OmaMetaHeader, ParsedAotElf, OMA_ELF_MAGIC, OMA_ELF_VERSION};
-pub use lower::{entry_trampoline, translate_arm64_text, AotCodeOutput, AotTranslationStats, AOT_EXIT_SENTINEL};
+pub use lower::{
+    entry_trampoline, translate_arm64_text, translate_arm64_text_for_abi, AotCodeOutput,
+    AotTranslationStats, AOT_EXIT_SENTINEL,
+};
 pub use prebind_x64::{analyze_x64_text, may_have_raw_syscalls, X64PrebindReport};
 
 use obuntu_macho::fat::{select_slice, ArchPreference};
@@ -227,34 +234,55 @@ fn collect_writable_segments(img: &MachOImage, slice: &[u8]) -> (u64, Vec<u8>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(target_os = "linux")]
+    use obuntu_platform::{platform, MemProt};
     use std::collections::HashMap;
 
-    extern "C" {
-        fn mmap(addr: *mut u8, len: usize, prot: i32, flags: i32, fd: i32, off: i64) -> *mut u8;
-        fn mprotect(addr: *mut u8, len: usize, prot: i32) -> i32;
-        fn munmap(addr: *mut u8, len: usize) -> i32;
+    #[cfg(target_os = "windows")]
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn VirtualAlloc(addr: *mut u8, len: usize, alloc_type: u32, protect: u32) -> *mut u8;
+        fn VirtualProtect(addr: *mut u8, len: usize, new_protect: u32, old_protect: *mut u32) -> i32;
+        fn VirtualFree(addr: *mut u8, len: usize, free_type: u32) -> i32;
     }
 
     /// Execute AOT-emitted native x86_64 code under strict W^X (`RW` write -> `RX` execute).
     unsafe fn run_aot_native(code: &[u8], ctx: &mut Arm64Context) {
-        let len = (code.len() + 4095) & !4095;
-        let ptr = unsafe { mmap(std::ptr::null_mut(), len, 3, 0x22, -1, 0) }; // PROT_RW | MAP_PRIVATE|ANON
-        assert!(!ptr.is_null() && ptr as usize != usize::MAX);
-        unsafe {
-            std::ptr::copy_nonoverlapping(code.as_ptr(), ptr, code.len());
-            assert_eq!(mprotect(ptr, len, 5), 0); // PROT_READ | PROT_EXEC (strict W^X!)
-        }
-
+        let len = (code.len().max(1) + 4095) & !4095;
         let tramp = entry_trampoline();
         let tlen = 4096;
-        let tptr = unsafe { mmap(std::ptr::null_mut(), tlen, 3, 0x22, -1, 0) };
+
+        #[cfg(target_os = "linux")]
+        {
+            let exec = &platform().exec;
+            let ptr = exec.alloc_pages(len, MemProt::ReadWrite).unwrap();
+            let tptr = exec.alloc_pages(tlen, MemProt::ReadWrite).unwrap();
+            unsafe {
+                std::ptr::copy_nonoverlapping(code.as_ptr(), ptr, code.len());
+                exec.protect_pages(ptr, len, MemProt::ReadExec).unwrap();
+                std::ptr::copy_nonoverlapping(tramp.as_ptr(), tptr, tramp.len());
+                exec.protect_pages(tptr, tlen, MemProt::ReadExec).unwrap();
+                let entry: extern "C" fn(*mut Arm64Context, *const u8) = std::mem::transmute(tptr);
+                entry(ctx as *mut Arm64Context, ptr);
+                let _ = exec.free_pages(tptr, tlen);
+                let _ = exec.free_pages(ptr, len);
+            }
+        }
+
+        #[cfg(target_os = "windows")]
         unsafe {
+            let ptr = VirtualAlloc(std::ptr::null_mut(), len, 0x3000, 0x04);
+            let tptr = VirtualAlloc(std::ptr::null_mut(), tlen, 0x3000, 0x04);
+            assert!(!ptr.is_null() && !tptr.is_null());
+            std::ptr::copy_nonoverlapping(code.as_ptr(), ptr, code.len());
+            let mut old = 0u32;
+            assert_ne!(VirtualProtect(ptr, len, 0x20, &mut old), 0);
             std::ptr::copy_nonoverlapping(tramp.as_ptr(), tptr, tramp.len());
-            assert_eq!(mprotect(tptr, tlen, 5), 0);
-            let entry: extern "C" fn(*mut Arm64Context, *const u8) = std::mem::transmute(tptr);
+            assert_ne!(VirtualProtect(tptr, tlen, 0x20, &mut old), 0);
+            let entry: extern "win64" fn(*mut Arm64Context, *const u8) = std::mem::transmute(tptr);
             entry(ctx as *mut Arm64Context, ptr);
-            munmap(tptr, tlen);
-            munmap(ptr, len);
+            VirtualFree(tptr, 0, 0x8000);
+            VirtualFree(ptr, 0, 0x8000);
         }
     }
 

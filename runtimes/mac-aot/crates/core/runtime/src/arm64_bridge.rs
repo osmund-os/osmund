@@ -59,6 +59,7 @@ pub(crate) struct Call {
 }
 
 /// Makes the call that `c` describes.
+#[cfg(not(windows))]
 #[unsafe(naked)]
 pub(crate) unsafe extern "C" fn make(c: *mut Call) {
     std::arch::naked_asm!(
@@ -110,6 +111,101 @@ pub(crate) unsafe extern "C" fn make(c: *mut Call) {
         "pop r14",
         "pop r13",
         "pop r12",
+        "pop rbx",
+        "pop rbp",
+        "ret",
+        gp = const std::mem::offset_of!(Call, gp),
+        rax = const std::mem::offset_of!(Call, rax),
+        r13 = const std::mem::offset_of!(Call, r13),
+        r12 = const std::mem::offset_of!(Call, r12),
+        r14 = const std::mem::offset_of!(Call, r14),
+        stack = const std::mem::offset_of!(Call, stack),
+        words = const std::mem::offset_of!(Call, words),
+        xmm = const std::mem::offset_of!(Call, xmm),
+        ret = const std::mem::offset_of!(Call, ret),
+        fret = const std::mem::offset_of!(Call, fret),
+    );
+}
+
+/// Win64 version of `make`: saves Win64 callee-saved GPRs (`rsi`, `rdi`) and `xmm6..xmm15`,
+/// reads `c` from `rcx`, and invokes the SysV64 / `swiftcc` target in `c.f`.
+#[cfg(windows)]
+#[unsafe(naked)]
+pub(crate) unsafe extern "C" fn make(c: *mut Call) {
+    std::arch::naked_asm!(
+        "push rbp",
+        "mov rbp, rsp",
+        "push rbx",
+        "push rsi",
+        "push rdi",
+        "push r12",
+        "push r13",
+        "push r14",
+        // 6 pushes = 48 bytes -> rsp is 0 mod 16. Reserve 160 bytes for xmm6..xmm15.
+        "sub rsp, 160",
+        "movups [rbp - 64], xmm6",
+        "movups [rbp - 80], xmm7",
+        "movups [rbp - 96], xmm8",
+        "movups [rbp - 112], xmm9",
+        "movups [rbp - 128], xmm10",
+        "movups [rbp - 144], xmm11",
+        "movups [rbp - 160], xmm12",
+        "movups [rbp - 176], xmm13",
+        "movups [rbp - 192], xmm14",
+        "movups [rbp - 208], xmm15",
+        "mov rbx, rcx",
+        "mov rcx, [rbx + {words}]",
+        "lea rax, [rcx * 8 + 15]",
+        "and rax, -16",
+        "sub rsp, rax",
+        "mov rsi, [rbx + {stack}]",
+        "mov rdi, rsp",
+        "cld",
+        "rep movsq",
+        "movups xmm0, [rbx + {xmm}]",
+        "movups xmm1, [rbx + {xmm} + 16]",
+        "movups xmm2, [rbx + {xmm} + 32]",
+        "movups xmm3, [rbx + {xmm} + 48]",
+        "movups xmm4, [rbx + {xmm} + 64]",
+        "movups xmm5, [rbx + {xmm} + 80]",
+        "movups xmm6, [rbx + {xmm} + 96]",
+        "movups xmm7, [rbx + {xmm} + 112]",
+        "mov rdi, [rbx + {gp}]",
+        "mov rsi, [rbx + {gp} + 8]",
+        "mov rdx, [rbx + {gp} + 16]",
+        "mov rcx, [rbx + {gp} + 24]",
+        "mov r8, [rbx + {gp} + 32]",
+        "mov r9, [rbx + {gp} + 40]",
+        "mov rax, [rbx + {rax}]",
+        "mov r13, [rbx + {r13}]",
+        "mov r12, [rbx + {r12}]",
+        "mov r14, [rbx + {r14}]",
+        "call [rbx]",
+        "mov [rbx + {ret}], rax",
+        "mov [rbx + {ret} + 8], rdx",
+        "mov [rbx + {ret} + 16], rcx",
+        "mov [rbx + {ret} + 24], r8",
+        "mov [rbx + {r12}], r12",
+        "movups [rbx + {fret}], xmm0",
+        "movups [rbx + {fret} + 16], xmm1",
+        "movups [rbx + {fret} + 32], xmm2",
+        "movups [rbx + {fret} + 48], xmm3",
+        "movups xmm6, [rbp - 64]",
+        "movups xmm7, [rbp - 80]",
+        "movups xmm8, [rbp - 96]",
+        "movups xmm9, [rbp - 112]",
+        "movups xmm10, [rbp - 128]",
+        "movups xmm11, [rbp - 144]",
+        "movups xmm12, [rbp - 160]",
+        "movups xmm13, [rbp - 176]",
+        "movups xmm14, [rbp - 192]",
+        "movups xmm15, [rbp - 208]",
+        "lea rsp, [rbp - 48]",
+        "pop r14",
+        "pop r13",
+        "pop r12",
+        "pop rdi",
+        "pop rsi",
         "pop rbx",
         "pop rbp",
         "ret",
@@ -398,7 +494,7 @@ mod tests {
 
     #[test]
     fn rectangles_and_points_go_in_and_come_out() {
-        extern "C" fn f(a: u64, b: u64, r: R, p: P2, by: f64, n: u64) -> R {
+        extern "sysv64" fn f(a: u64, b: u64, r: R, p: P2, by: f64, n: u64) -> R {
             assert_eq!((a, b, n), (1, 2, 3));
             R(r.0 + p.0, r.1 + p.1, r.2 * by, r.3)
         }
@@ -410,7 +506,7 @@ mod tests {
     #[test]
     fn structures_that_find_no_register_are_on_the_stack() {
         // A rectangle after six doubles, then a small structure after seven whole numbers.
-        extern "C" fn f(_: P2, _: P2, _: P2, r: R, _: u64, _: u64, _: u64, _: u64, _: u64, _: u64, g: u64, n: N, last: u8, w: i32) -> N {
+        extern "sysv64" fn f(_: P2, _: P2, _: P2, r: R, _: u64, _: u64, _: u64, _: u64, _: u64, _: u64, g: u64, n: N, last: u8, w: i32) -> N {
             assert_eq!((g, r.0, r.3, last, w), (7, 1.0, 4.0, 9, -5));
             N(n.0 + 1, n.1 + 1)
         }
@@ -423,7 +519,7 @@ mod tests {
 
     #[test]
     fn large_structures_go_by_their_address() {
-        extern "C" fn f(m: M, a: u64) -> M {
+        extern "sysv64" fn f(m: M, a: u64) -> M {
             M(m.0.map(|x| x * a as f64))
         }
         let (m, mut out) = ([1.0, 2.0, 3.0, 4.0, 5.0, 6.0], [0.0f64; 6]);
@@ -435,14 +531,14 @@ mod tests {
 
     #[test]
     fn floats_and_narrow_results() {
-        extern "C" fn f(r: F3) -> F3 {
+        extern "sysv64" fn f(r: F3) -> F3 {
             F3(r.2, r.1, r.0)
         }
         let mut c = context(&[0; 12]);
         (0..3).for_each(|i| c.v[i] = [(i as f32).to_bits() as u64, 0]);
         call(&mut c, f as *const () as usize, Some("UU"), false);
         assert_eq!([0, 1, 2].map(|i| f32::from_bits(c.v[i][0] as u32)), [2.0, 1.0, 0.0]);
-        extern "C" fn full(_: u64) -> u64 {
+        extern "sysv64" fn full(_: u64) -> u64 {
             0xffff_ff01
         }
         call(&mut c, full as *const () as usize, Some("bp"), false);
@@ -451,7 +547,7 @@ mod tests {
 
     #[test]
     fn other_calls_pass_all_registers_and_the_stack() {
-        extern "C" fn f(a: u64, _: u64, _: u64, _: u64, _: u64, _: u64, g: u64, h: u64, i: u64, j: u64, x: f64, y: f64) -> f64 {
+        extern "sysv64" fn f(a: u64, _: u64, _: u64, _: u64, _: u64, _: u64, g: u64, h: u64, i: u64, j: u64, x: f64, y: f64) -> f64 {
             (a + g * 10 + h * 100 + i * 1000 + j * 10000) as f64 + x + y
         }
         let stack = [9, 6, 0, 0, 0, 0, 0, 0];

@@ -739,7 +739,7 @@ struct Delegate {
 }
 impl Delegate {
     fn ask(&self) -> [f64; 3] {
-        self.asks.map(|f| if f == 0 { 0.0 } else { obuntu_abi_darwin::guest_call::call_c_for_pair(f, &[self.context], &[]).0 })
+        self.asks.map(|f| if f == 0 { 0.0 } else { obuntu_abi_darwin::guest_call::call_c_for_f64(f, &[self.context], &[]) })
     }
 }
 impl Drop for Delegate {
@@ -1068,6 +1068,7 @@ mod tests {
         assert!(short.height <= 40.0 && fit.length < 65);
     }
 
+    #[cfg(unix)]
     #[test]
     fn text_is_drawn_where_it_is_said_to_be() {
         let mut c = CGContext::new(200, 100);

@@ -118,7 +118,7 @@ fn class_type(class: usize, args: &[u64]) -> u64 {
 fn new_object(md: u64) -> u64 {
     alloc_object(md, INSTANCE_BYTES as usize)
 }
-extern "C" fn class_accessor<const CLASS: usize>(_request: usize, a: usize, b: usize, c: usize) -> MetadataResponse {
+extern "sysv64" fn class_accessor<const CLASS: usize>(_request: usize, a: usize, b: usize, c: usize) -> MetadataResponse {
     gtype::access(descriptors()[CLASS], [a, b, c])
 }
 
@@ -737,7 +737,7 @@ crate::swift_entry!(obuntu_aot_comb_any_publisher_init, body_any_publisher_init)
 
 pub static SPECS: &[&Spec] = &[&ANY_PUBLISHER];
 
-extern "C" fn publisher_box_accessor(_request: usize, a: usize, b: usize, c: usize) -> MetadataResponse {
+extern "sysv64" fn publisher_box_accessor(_request: usize, a: usize, b: usize, c: usize) -> MetadataResponse {
     gtype::access(PUBLISHER_BOX.descriptor(), [a, b, c])
 }
 /// Position of the classes' own members in their metadata, and its extents.

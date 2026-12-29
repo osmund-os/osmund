@@ -772,7 +772,7 @@ pub extern "C" fn darwin_sysctlnametomib(name: *const c_char, mibp: *mut c_int, 
     0
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
 
@@ -840,6 +840,7 @@ mod tests {
         assert_eq!(darwin_sysctlbyname(c"hw.machine".as_ptr(), four.as_mut_ptr().cast(), &mut len, std::ptr::null_mut(), 0), -1);
     }
 
+    #[cfg(unix)]
     #[test]
     fn kern_proc_pid_reports_this_process() {
         let pid = std::process::id() as i32;

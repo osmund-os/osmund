@@ -263,25 +263,25 @@ fn config_types() -> &'static ConfigTypes {
     })
 }
 
-extern "C" fn ma_grouping(_: usize) -> MetadataResponse {
+extern "sysv64" fn ma_grouping(_: usize) -> MetadataResponse {
     MetadataResponse { value: config_types().grouping as *const c_void, state: 0 }
 }
-extern "C" fn ma_notation(_: usize) -> MetadataResponse {
+extern "sysv64" fn ma_notation(_: usize) -> MetadataResponse {
     MetadataResponse { value: config_types().notation as *const c_void, state: 0 }
 }
-extern "C" fn ma_precision(_: usize) -> MetadataResponse {
+extern "sysv64" fn ma_precision(_: usize) -> MetadataResponse {
     MetadataResponse { value: config_types().precision as *const c_void, state: 0 }
 }
-extern "C" fn ma_int_style(_: usize, val: usize, wt: usize) -> MetadataResponse {
+extern "sysv64" fn ma_int_style(_: usize, val: usize, wt: usize) -> MetadataResponse {
     gtype::access(config_types().int_style_desc, [val, wt, 0])
 }
-extern "C" fn ma_fp_style(_: usize, val: usize, wt: usize) -> MetadataResponse {
+extern "sysv64" fn ma_fp_style(_: usize, val: usize, wt: usize) -> MetadataResponse {
     gtype::access(config_types().fp_style_desc, [val, wt, 0])
 }
-extern "C" fn ma_fp_percent(_: usize, val: usize, wt: usize) -> MetadataResponse {
+extern "sysv64" fn ma_fp_percent(_: usize, val: usize, wt: usize) -> MetadataResponse {
     gtype::access(config_types().fp_percent_desc, [val, wt, 0])
 }
-extern "C" fn ma_fp_currency(_: usize, val: usize, wt: usize) -> MetadataResponse {
+extern "sysv64" fn ma_fp_currency(_: usize, val: usize, wt: usize) -> MetadataResponse {
     gtype::access(config_types().fp_currency_desc, [val, wt, 0])
 }
 

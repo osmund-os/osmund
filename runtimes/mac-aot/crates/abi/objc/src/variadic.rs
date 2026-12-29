@@ -43,6 +43,13 @@ pub struct VaArgs {
 impl VaArgs {
     /// The arguments after the first `named` integer ones.
     pub fn after(frame: &EntryFrame, named: usize) -> VaArgs {
+        #[cfg(windows)]
+        {
+            // On Win64, `variadic_entry!` spills `rcx/rdx/r8/r9` into the caller's 32-byte home
+            // area right before stack arg 4, forming one contiguous 8-byte slot array at `frame.stack`.
+            return VaArgs::in_slots(frame.stack.wrapping_add(named));
+        }
+        #[cfg(not(windows))]
         VaArgs {
             gp: frame.gp[named..].as_ptr(),
             gp_left: 6 - named,
@@ -179,7 +186,7 @@ fn arm64_message_stack() -> Option<*const u64> {
 #[macro_export]
 macro_rules! variadic_entry {
     ($vis:vis $name:ident, $body:path) => {
-        #[cfg(target_arch = "x86_64")]
+        #[cfg(all(target_arch = "x86_64", unix))]
         #[unsafe(naked)]
         $vis unsafe extern "C-unwind" fn $name() {
             std::arch::naked_asm!(
@@ -212,6 +219,46 @@ macro_rules! variadic_entry {
                 ".cfi_def_cfa rsp, 8",
                 "ret",
                 ".cfi_endproc",
+                body = sym $body,
+            )
+        }
+        #[cfg(all(target_arch = "x86_64", windows))]
+        #[unsafe(naked)]
+        $vis unsafe extern "C-unwind" fn $name() {
+            std::arch::naked_asm!(
+                "push rbp",
+                "mov rbp, rsp",
+                // Spill Win64 register args into the caller-reserved 32-byte home space so
+                // `[rbp + 16]` is a contiguous array of all arguments (both int and float!).
+                "mov [rbp + 16], rcx",
+                "mov [rbp + 24], rdx",
+                "mov [rbp + 32], r8",
+                "mov [rbp + 40], r9",
+                // 32-byte Win64 shadow space `[rsp..rsp+32]` + 128-byte EntryFrame `[rsp+32..rsp+160]`
+                "sub rsp, 160",
+                "mov [rsp + 32], rcx",
+                "mov [rsp + 40], rdx",
+                "mov [rsp + 48], r8",
+                "mov [rsp + 56], r9",
+                "mov rax, [rbp + 48]",
+                "mov [rsp + 64], rax",
+                "mov rax, [rbp + 56]",
+                "mov [rsp + 72], rax",
+                "movsd [rsp + 80], xmm0",
+                "movsd [rsp + 88], xmm1",
+                "movsd [rsp + 96], xmm2",
+                "movsd [rsp + 104], xmm3",
+                "xor eax, eax",
+                "mov [rsp + 112], rax",
+                "mov [rsp + 120], rax",
+                "mov [rsp + 128], rax",
+                "mov [rsp + 136], rax",
+                "lea rax, [rbp + 16]",
+                "mov [rsp + 144], rax",
+                "lea rcx, [rsp + 32]",
+                "call {body}",
+                "leave",
+                "ret",
                 body = sym $body,
             )
         }

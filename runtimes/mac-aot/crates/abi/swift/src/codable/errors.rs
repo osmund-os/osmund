@@ -165,7 +165,7 @@ extern "C" fn context_init(f: &mut crate::swiftcc::SwiftFrame) {
 }
 crate::swift_entry!(obuntu_aot_codable_context_init, context_init);
 
-extern "C" fn ma<const N: usize>(_request: usize) -> metadata::MetadataResponse {
+extern "sysv64" fn ma<const N: usize>(_request: usize) -> metadata::MetadataResponse {
     let e = errors();
     let md = [e.decoding, e.decoding_context, e.encoding, e.encoding_context][N];
     metadata::MetadataResponse { value: md as *const c_void, state: 0 }

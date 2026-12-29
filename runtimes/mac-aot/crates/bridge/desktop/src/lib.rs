@@ -89,5 +89,5 @@ pub fn register_symbols(syms: &mut HashMap<&'static str, usize>) {
     tray::register(syms);
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests;

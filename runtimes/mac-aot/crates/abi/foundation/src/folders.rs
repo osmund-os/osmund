@@ -89,6 +89,9 @@ impl Walk {
     fn shown(&self, p: &Path) -> Id {
         let own = p.strip_prefix(&self.root).unwrap_or(p);
         if self.names {
+            #[cfg(windows)]
+            return text(&own.to_string_lossy().replace('\\', "/"));
+            #[cfg(not(windows))]
             return text(&own.to_string_lossy());
         }
         let is_folder = p.is_dir();

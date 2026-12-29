@@ -4,6 +4,7 @@
 use obuntu_bridge_desktop::bus::{Bus, Value};
 use obuntu_bridge_desktop::portal::{self, Refused};
 use std::collections::BTreeMap;
+#[cfg(unix)]
 use std::os::fd::AsRawFd;
 use std::sync::Arc;
 
@@ -196,6 +197,7 @@ pub fn choose(title: &str, s: &Settings, f: &Format) -> Result<(Settings, Format
     Ok((s, f))
 }
 /// Prints a PDF, as was chosen; asks if nothing was.
+#[cfg(unix)]
 pub fn print(title: &str, token: Option<u32>, pdf: &[u8]) -> Result<(), Refused> {
     let failed = |e: std::io::Error| Refused::Failed(e.to_string());
     let path = std::env::temp_dir().join(format!("print-{}-{:x}.pdf", std::process::id(), pdf.as_ptr() as usize));
@@ -205,6 +207,44 @@ pub fn print(title: &str, token: Option<u32>, pdf: &[u8]) -> Result<(), Refused>
     std::fs::remove_file(&path).map_err(failed)?;
     let options = token.map(|t| ("token", Value::U32(t))).into_iter().collect();
     portal::ask(&bus()?, PORTAL, "Print", vec!["".into(), title.into(), Value::File(file.as_raw_fd())], options, None).map(|_| ())
+}
+
+/// Prints a PDF on Windows via native `ShellExecuteW(..., L"print", ...)`.
+#[cfg(not(unix))]
+pub fn print(_title: &str, _token: Option<u32>, pdf: &[u8]) -> Result<(), Refused> {
+    let failed = |e: std::io::Error| Refused::Failed(e.to_string());
+    let path = std::env::temp_dir().join(format!("print-{}-{:x}.pdf", std::process::id(), pdf.as_ptr() as usize));
+    std::fs::write(&path, pdf).map_err(failed)?;
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::ffi::OsStrExt;
+        #[link(name = "shell32")]
+        extern "system" {
+            fn ShellExecuteW(
+                hwnd: isize,
+                lp_operation: *const u16,
+                lp_file: *const u16,
+                lp_parameters: *const u16,
+                lp_directory: *const u16,
+                n_show_cmd: i32,
+            ) -> isize;
+        }
+        let op: Vec<u16> = "print\0".encode_utf16().collect();
+        let file_w: Vec<u16> = path.as_os_str().encode_wide().chain(std::iter::once(0)).collect();
+        let rc = unsafe {
+            ShellExecuteW(0, op.as_ptr(), file_w.as_ptr(), std::ptr::null(), std::ptr::null(), 0)
+        };
+        if rc > 32 {
+            Ok(())
+        } else {
+            Err(Refused::Failed(format!("ShellExecuteW(print) failed with code {rc}")))
+        }
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = path;
+        Err(Refused::Failed("printing is unsupported on this host OS".into()))
+    }
 }
 
 #[cfg(test)]

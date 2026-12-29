@@ -2,17 +2,18 @@
 //! front. A process that is sent the file has all of the same.
 
 use crate::formats::{self, Plane, BGRA};
+#[cfg(not(windows))]
 use obuntu_abi_darwin::mach_ipc::{fileport_makefd, fileport_makeport};
 use obuntu_abi_foundation::support::*;
 use obuntu_abi_objc::runtime::{class_createInstance, class_getMethodImplementation, objc_getClass};
+use obuntu_platform::{platform, SharedHandle};
 use std::collections::HashMap;
-use std::ffi::{c_char, c_int, c_void};
+use std::ffi::{c_int, c_void};
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
 
+#[cfg(not(windows))]
 extern "C" {
-    fn memfd_create(name: *const c_char, flags: u32) -> c_int;
-    fn ftruncate(fd: c_int, length: i64) -> c_int;
     fn lseek(fd: c_int, offset: i64, whence: c_int) -> i64;
     fn mmap(at: *mut c_void, n: usize, prot: c_int, flags: c_int, fd: c_int, from: i64) -> *mut c_void;
     fn munmap(at: *mut c_void, n: usize) -> c_int;
@@ -50,6 +51,8 @@ pub struct Surface {
     at: *mut Shared,
     mapped: usize,
     fd: c_int,
+    #[cfg(windows)]
+    win_handle: usize,
     purgeable: AtomicU32,
     /// What the app says of it: a dictionary.
     values: Mutex<usize>,
@@ -160,17 +163,28 @@ pub fn new(mut w: Wanted) -> *mut c_void {
     }
     static IDS: AtomicU32 = AtomicU32::new(1);
     let mapped = IN_FRONT + needed;
+    let Ok(shared_buf) = platform().surface.create_shared_buffer("obuntu-iosurf", mapped) else {
+        return null;
+    };
+    let (ptr, len, handle) = shared_buf.into_raw();
+    let made = surface_alloc(surface_class(), std::ptr::null());
+    let s = unsafe { &mut *(made as *mut Surface) };
+    #[cfg(windows)]
+    {
+        s.at = ptr as *mut Shared;
+        s.mapped = len;
+        s.fd = -1;
+        s.win_handle = handle.raw();
+    }
+    #[cfg(not(windows))]
+    {
+        let fd = match handle {
+            SharedHandle::UnixFd(fd) => fd,
+            SharedHandle::WinHandle(h) => h as c_int,
+        };
+        (s.at, s.mapped, s.fd) = (ptr as *mut Shared, len, fd);
+    }
     unsafe {
-        const CLOSE_ON_EXEC: u32 = 1;
-        let fd = memfd_create(c"obuntu-iosurf".as_ptr(), CLOSE_ON_EXEC);
-        if fd < 0 {
-            return null;
-        }
-        if ftruncate(fd, mapped as i64) != 0 {
-            close(fd);
-            return null;
-        }
-        let made = map(fd, mapped);
         if let Some(s) = of(made) {
             let mut plane = [Plane::default(); MOST_PLANES];
             plane[..w.planes.len()].copy_from_slice(&w.planes);
@@ -192,6 +206,7 @@ pub fn new(mut w: Wanted) -> *mut c_void {
     }
 }
 /// An object for a file with a surface in it, which it closes when it goes.
+#[cfg(not(windows))]
 fn map(fd: c_int, mapped: usize) -> *mut c_void {
     const READ_WRITE: c_int = 3;
     const SHARED: c_int = 1;
@@ -253,6 +268,19 @@ extern "C-unwind" fn surface_alloc(c: Id, _: Sel) -> Id {
 extern "C-unwind" fn surface_dealloc(o: Id, sel: Sel) {
     let s = unsafe { &mut *(o as *mut Surface) };
     if !s.at.is_null() {
+        #[cfg(windows)]
+        {
+            #[link(name = "kernel32")]
+            extern "system" {
+                fn UnmapViewOfFile(base: *const c_void) -> i32;
+            }
+            unsafe { UnmapViewOfFile(s.at.cast()) };
+            if s.win_handle != 0 {
+                platform().surface.close_handle(SharedHandle::WinHandle(s.win_handle));
+                s.win_handle = 0;
+            }
+        }
+        #[cfg(not(windows))]
         unsafe {
             munmap(s.at as *mut c_void, s.mapped);
             close(s.fd);
@@ -458,61 +486,123 @@ extern "C" fn iosurface_remove_all_values(s: S) {
 // ---------------------------------------------------------------- To other processes
 
 /// Ports given out where there is no broker to have them from.
+#[cfg(not(windows))]
 static OWN_PORTS: Mutex<Option<HashMap<u32, c_int>>> = Mutex::new(None);
+
+#[cfg(windows)]
+static WIN_OWN_PORTS: Mutex<Option<HashMap<u32, (usize, usize)>>> = Mutex::new(None);
 
 pub extern "C" fn iosurface_create_mach_port(s: S) -> u32 {
     let Some(s) = of(s) else { return 0 };
-    let mut port = 0;
-    if fileport_makeport(s.fd, &mut port) == 0 && port != 0 {
+    static NEXT: AtomicU32 = AtomicU32::new(0x7000_0001);
+    #[cfg(windows)]
+    {
+        if s.win_handle == 0 || s.mapped <= IN_FRONT {
+            return 0;
+        }
+        let Ok(dup) = platform().surface.duplicate_handle(SharedHandle::WinHandle(s.win_handle)) else {
+            return 0;
+        };
+        let port = NEXT.fetch_add(1, Ordering::Relaxed);
+        WIN_OWN_PORTS
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get_or_insert_default()
+            .insert(port, (dup.raw(), s.mapped));
         return port;
     }
-    static NEXT: AtomicU32 = AtomicU32::new(0x7000_0001);
-    extern "C" {
-        fn dup(fd: c_int) -> c_int;
+    #[cfg(not(windows))]
+    {
+        let mut port = 0;
+        if fileport_makeport(s.fd, &mut port) == 0 && port != 0 {
+            return port;
+        }
+        extern "C" {
+            fn dup(fd: c_int) -> c_int;
+        }
+        let fd = unsafe { dup(s.fd) };
+        if fd < 0 {
+            return 0;
+        }
+        let port = NEXT.fetch_add(1, Ordering::Relaxed);
+        OWN_PORTS.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_default().insert(port, fd);
+        port
     }
-    let fd = unsafe { dup(s.fd) };
-    if fd < 0 {
-        return 0;
-    }
-    let port = NEXT.fetch_add(1, Ordering::Relaxed);
-    OWN_PORTS.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_default().insert(port, fd);
-    port
 }
 pub extern "C" fn iosurface_lookup_from_mach_port(port: u32) -> *mut c_void {
     let null = std::ptr::null_mut();
     if port == 0 {
         return null;
     }
-    extern "C" {
-        fn dup(fd: c_int) -> c_int;
+    #[cfg(windows)]
+    {
+        let entry = WIN_OWN_PORTS
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+            .and_then(|p| p.get(&port).copied());
+        let Some((handle, there)) = entry else { return null };
+        if handle == 0 || there <= IN_FRONT {
+            return null;
+        }
+        let Ok(dup) = platform().surface.duplicate_handle(SharedHandle::WinHandle(handle)) else {
+            return null;
+        };
+        let Ok(buf) = platform().surface.import_shared_buffer(dup, there) else {
+            return null;
+        };
+        let (ptr, len, owned) = buf.into_raw();
+        let made = surface_alloc(surface_class(), std::ptr::null());
+        let s = unsafe { &mut *(made as *mut Surface) };
+        s.at = ptr as *mut Shared;
+        s.mapped = len;
+        s.fd = -1;
+        s.win_handle = owned.raw();
+        let fits = of(made).is_some_and(|s| {
+            let h = s.shared();
+            let end = |p: &Plane| p.offset as u64 + p.bytes_per_row as u64 * p.height as u64;
+            let room = (there - IN_FRONT) as u64;
+            h.magic == MAGIC && h.planes as usize <= MOST_PLANES && h.width <= LARGEST && h.height <= LARGEST && h.size as u64 <= room && h.plane[..(h.planes as usize).max(1)].iter().all(|p| end(p) <= room)
+        });
+        if !fits && !made.is_null() {
+            obuntu_abi_objc::dispatch::objc_release(made);
+            return null;
+        }
+        return made;
     }
-    let mut fd = fileport_makefd(port);
-    if fd < 0 {
-        let own = OWN_PORTS.lock().unwrap_or_else(|e| e.into_inner()).as_ref().and_then(|p| p.get(&port).copied());
-        fd = own.map_or(-1, |f| unsafe { dup(f) });
+    #[cfg(not(windows))]
+    {
+        extern "C" {
+            fn dup(fd: c_int) -> c_int;
+        }
+        let mut fd = fileport_makefd(port);
+        if fd < 0 {
+            let own = OWN_PORTS.lock().unwrap_or_else(|e| e.into_inner()).as_ref().and_then(|p| p.get(&port).copied());
+            fd = own.map_or(-1, |f| unsafe { dup(f) });
+        }
+        if fd < 0 {
+            return null;
+        }
+        const FROM_END: c_int = 2;
+        let there = unsafe { lseek(fd, 0, FROM_END) }.max(0) as usize;
+        if there <= IN_FRONT {
+            unsafe { close(fd) };
+            return null;
+        }
+        let made = map(fd, there);
+        // Another process wrote it: all it says has to fit in the file.
+        let fits = of(made).is_some_and(|s| {
+            let h = s.shared();
+            let end = |p: &Plane| p.offset as u64 + p.bytes_per_row as u64 * p.height as u64;
+            let room = (there - IN_FRONT) as u64;
+            h.magic == MAGIC && h.planes as usize <= MOST_PLANES && h.width <= LARGEST && h.height <= LARGEST && h.size as u64 <= room && h.plane[..(h.planes as usize).max(1)].iter().all(|p| end(p) <= room)
+        });
+        if !fits && !made.is_null() {
+            obuntu_abi_objc::dispatch::objc_release(made);
+            return null;
+        }
+        made
     }
-    if fd < 0 {
-        return null;
-    }
-    const FROM_END: c_int = 2;
-    let there = unsafe { lseek(fd, 0, FROM_END) }.max(0) as usize;
-    if there <= IN_FRONT {
-        unsafe { close(fd) };
-        return null;
-    }
-    let made = map(fd, there);
-    // Another process wrote it: all it says has to fit in the file.
-    let fits = of(made).is_some_and(|s| {
-        let h = s.shared();
-        let end = |p: &Plane| p.offset as u64 + p.bytes_per_row as u64 * p.height as u64;
-        let room = (there - IN_FRONT) as u64;
-        h.magic == MAGIC && h.planes as usize <= MOST_PLANES && h.width <= LARGEST && h.height <= LARGEST && h.size as u64 <= room && h.plane[..(h.planes as usize).max(1)].iter().all(|p| end(p) <= room)
-    });
-    if !fits && !made.is_null() {
-        obuntu_abi_objc::dispatch::objc_release(made);
-        return null;
-    }
-    made
 }
 
 // ---------------------------------------------------------------- Messages

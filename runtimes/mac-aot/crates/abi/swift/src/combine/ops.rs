@@ -708,7 +708,7 @@ pub(super) fn prefetch_type() -> (u64, u64) {
     static T: OnceLock<(u64, u64)> = OnceLock::new();
     *T.get_or_init(|| plain_enum("7Combine10PublishersO16PrefetchStrategyO", "PrefetchStrategy", &[], 2))
 }
-extern "C" fn prefetch_accessor(_request: usize) -> MetadataResponse {
+extern "sysv64" fn prefetch_accessor(_request: usize) -> MetadataResponse {
     MetadataResponse { value: prefetch_type().1 as *const c_void, state: 0 }
 }
 

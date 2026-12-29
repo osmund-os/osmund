@@ -328,7 +328,7 @@ pub fn collection_types() -> &'static CollectionTypes {
     })
 }
 
-pub extern "C" fn ma_contiguous_array_storage(req: usize, elem: *const c_void) -> MetadataResponse {
+pub extern "sysv64" fn ma_contiguous_array_storage(req: usize, elem: *const c_void) -> MetadataResponse {
     if elem.is_null() {
         return MetadataResponse {
             value: collection_types().t_contiguous_array_storage.meta,
@@ -343,7 +343,7 @@ pub extern "C" fn ma_contiguous_array_storage(req: usize, elem: *const c_void) -
     )
 }
 
-pub extern "C" fn ma_contiguous_array_storage_base(_req: usize) -> MetadataResponse {
+pub extern "sysv64" fn ma_contiguous_array_storage_base(_req: usize) -> MetadataResponse {
     MetadataResponse {
         value: collection_types().t_contiguous_array_storage_base.meta,
         state: 0,
@@ -361,7 +361,7 @@ extern "C" fn body_array_storage_static_element_type(f: &mut SwiftFrame) {
 }
 crate::swift_entry!(obuntu_aot_arr_storage_static_elem, body_array_storage_static_element_type);
 
-pub extern "C" fn ma_dict_storage(
+pub extern "sysv64" fn ma_dict_storage(
     req: usize,
     k: *const c_void,
     v: *const c_void,
@@ -380,7 +380,7 @@ pub extern "C" fn ma_dict_storage(
     )
 }
 
-pub extern "C" fn ma_set_storage(req: usize, elem: *const c_void) -> MetadataResponse {
+pub extern "sysv64" fn ma_set_storage(req: usize, elem: *const c_void) -> MetadataResponse {
     if elem.is_null() {
         return MetadataResponse {
             value: collection_types().t_set_storage.meta,
@@ -395,21 +395,21 @@ pub extern "C" fn ma_set_storage(req: usize, elem: *const c_void) -> MetadataRes
     )
 }
 
-pub extern "C" fn ma_raw_dict_storage(_req: usize) -> MetadataResponse {
+pub extern "sysv64" fn ma_raw_dict_storage(_req: usize) -> MetadataResponse {
     MetadataResponse {
         value: collection_types().t_raw_dict_storage.meta,
         state: 0,
     }
 }
 
-pub extern "C" fn ma_raw_set_storage(_req: usize) -> MetadataResponse {
+pub extern "sysv64" fn ma_raw_set_storage(_req: usize) -> MetadataResponse {
     MetadataResponse {
         value: collection_types().t_raw_set_storage.meta,
         state: 0,
     }
 }
 
-pub extern "C" fn ma_native_dict(
+pub extern "sysv64" fn ma_native_dict(
     req: usize,
     k: *const c_void,
     v: *const c_void,
@@ -428,7 +428,7 @@ pub extern "C" fn ma_native_dict(
     )
 }
 
-pub extern "C" fn ma_native_set(req: usize, elem: *const c_void) -> MetadataResponse {
+pub extern "sysv64" fn ma_native_set(req: usize, elem: *const c_void) -> MetadataResponse {
     if elem.is_null() {
         return MetadataResponse {
             value: collection_types().t_native_set.meta,
@@ -443,7 +443,7 @@ pub extern "C" fn ma_native_set(req: usize, elem: *const c_void) -> MetadataResp
     )
 }
 
-pub extern "C" fn ma_managed_buffer(
+pub extern "sysv64" fn ma_managed_buffer(
     _req: usize,
     hdr: *const c_void,
     elem: *const c_void,
@@ -466,7 +466,7 @@ pub extern "C" fn ma_managed_buffer(
     }
 }
 
-pub extern "C" fn ma_managed_buffer_ptr(
+pub extern "sysv64" fn ma_managed_buffer_ptr(
     req: usize,
     hdr: *const c_void,
     elem: *const c_void,

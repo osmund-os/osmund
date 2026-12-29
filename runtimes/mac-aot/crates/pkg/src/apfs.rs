@@ -1,10 +1,9 @@
 //! Reads the files out of an APFS container: the newest checkpoint, each volume's object map, and
 //! its file system tree.
 
-use crate::{decmpfs, safe_write_entry};
+use crate::{decmpfs, read_exact_at, safe_write_entry};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs::File;
-use std::os::unix::fs::FileExt;
 use std::path::Path;
 
 const NODE_ROOT: u16 = 1;
@@ -56,8 +55,7 @@ impl Container {
     fn block(&self, at: u64) -> Result<Vec<u8>, String> {
         let mut b = vec![0u8; self.block_size];
         let place = at.checked_mul(self.block_size as u64).and_then(|p| p.checked_add(self.base));
-        self.f
-            .read_exact_at(&mut b, place.ok_or("damaged APFS container")?)
+        read_exact_at(&self.f, &mut b, place.ok_or("damaged APFS container")?)
             .map_err(|e| format!("reading APFS block {at}: {e}"))?;
         Ok(b)
     }
@@ -241,9 +239,7 @@ impl Volume<'_> {
                 continue;
             }
             let len = (len as usize).min(size - from);
-            self.c
-                .f
-                .read_exact_at(&mut out[from..from + len], self.c.base + block * self.c.block_size as u64)
+            read_exact_at(&self.c.f, &mut out[from..from + len], self.c.base + block * self.c.block_size as u64)
                 .map_err(|e| format!("reading APFS data: {e}"))?;
         }
         Ok(out)

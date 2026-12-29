@@ -1,0 +1,11 @@
+[package]
+name = "obuntu-platform"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Universal OS platform adapter traits, global Platform registry, and native Linux delegates for obuntu-mac-aot"
+
+[dependencies]
+
+[lints]
+workspace = true

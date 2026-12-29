@@ -1,11 +1,13 @@
 //! The disks of this computer and what is mounted: read from what the kernel and udev tell, with
 //! word of what comes, goes and changes.
 
+#[cfg(unix)]
 use crate::cf_fd::{poll, PollFd};
 pub use crate::system_more::Mount;
 pub use crate::system_more::kind_of as kind_name;
 use crate::system_more::{kind_of, mounts, NETWORK};
 use std::collections::HashMap;
+#[cfg(unix)]
 use std::ffi::{c_int, c_void};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -247,8 +249,14 @@ pub fn space(at: &Path) -> Option<[u64; 3]> {
     Some([s.f_blocks, s.f_bfree, s.f_bavail].map(|n| n * s.f_bsize as u64))
 }
 pub fn file_system(at: &Path) -> Option<crate::posix::DarwinStatFs> {
-    use std::os::unix::ffi::OsStrExt;
-    let at = std::ffi::CString::new(at.as_os_str().as_bytes()).ok()?;
+    #[cfg(unix)]
+    let raw = {
+        use std::os::unix::ffi::OsStrExt;
+        at.as_os_str().as_bytes().to_vec()
+    };
+    #[cfg(not(unix))]
+    let raw = at.to_string_lossy().into_owned().into_bytes();
+    let at = std::ffi::CString::new(raw).ok()?;
     let mut s = std::mem::MaybeUninit::zeroed();
     // SAFETY: zeroes are one, and it was filled in.
     (crate::posix::darwin_statfs(at.as_ptr(), s.as_mut_ptr()) == 0).then(|| unsafe { s.assume_init() })
@@ -274,12 +282,14 @@ pub fn on_change(f: impl Fn() + Send + Sync + 'static) {
         }
     }
 }
+#[cfg(unix)]
 extern "C" {
     fn socket(family: c_int, kind: c_int, protocol: c_int) -> c_int;
     fn bind(fd: c_int, to: *const u8, n: u32) -> c_int;
     fn recv(fd: c_int, at: *mut c_void, n: usize, flags: c_int) -> isize;
 }
 /// What udev tells once it knows a device; -1 if it cannot be heard.
+#[cfg(unix)]
 fn udev() -> c_int {
     const NETLINK: c_int = 16;
     const RAW_CLOSED_ON_EXEC: c_int = 3 | 0o2000000;
@@ -291,6 +301,7 @@ fn udev() -> c_int {
     }
     fd
 }
+#[cfg(unix)]
 fn watch() {
     use std::os::fd::AsRawFd;
     const READ: i16 = 1;
@@ -324,7 +335,10 @@ fn watch() {
     }
 }
 
-#[cfg(test)]
+#[cfg(not(unix))]
+fn watch() {}
+
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
 

@@ -1,17 +1,9 @@
 //! Direct `libwayland-client.so.0` and `libxkbcommon.so.0` dynamic bindings for native Hyprland surfaces.
 
+use obuntu_platform::{try_platform, LibHandle};
 use obuntu_telemetry::global as telemetry;
 use std::ffi::{c_char, c_int, c_void, CStr};
 use std::time::Instant;
-
-const RTLD_LAZY: c_int = 1;
-const RTLD_LOCAL: c_int = 0;
-
-extern "C" {
-    fn dlopen(filename: *const c_char, flags: c_int) -> *mut c_void;
-    fn dlsym(handle: *mut c_void, symbol: *const c_char) -> *mut c_void;
-    fn dlclose(handle: *mut c_void) -> c_int;
-}
 
 #[derive(Debug, Clone)]
 pub struct WaylandCapabilities {
@@ -32,7 +24,7 @@ pub struct NativeSurfaceDesc {
 }
 
 pub struct WaylandSession {
-    lib_handle: *mut c_void,
+    lib_handle: Option<LibHandle>,
     display: *mut c_void,
     disconnect_fn: Option<extern "C" fn(*mut c_void)>,
     get_fd_fn: Option<extern "C" fn(*mut c_void) -> c_int>,
@@ -44,16 +36,21 @@ unsafe impl Send for WaylandSession {}
 
 impl WaylandSession {
     pub fn probe_capabilities() -> WaylandCapabilities {
-        let wl = unsafe { dlopen(b"libwayland-client.so.0\0".as_ptr() as *const c_char, RTLD_LAZY | RTLD_LOCAL) };
-        let has_wl = !wl.is_null();
-        if has_wl {
-            unsafe { dlclose(wl); }
-        }
-        let xkb = unsafe { dlopen(b"libxkbcommon.so.0\0".as_ptr() as *const c_char, RTLD_LAZY | RTLD_LOCAL) };
-        let has_xkb = !xkb.is_null();
-        if has_xkb {
-            unsafe { dlclose(xkb); }
-        }
+        let (has_wl, has_xkb) = if let Some(p) = try_platform() {
+            let wl = p.exec.open_library("libwayland-client.so.0", false).ok();
+            let has_wl = wl.is_some();
+            if let Some(h) = wl {
+                p.exec.close_library(h);
+            }
+            let xkb = p.exec.open_library("libxkbcommon.so.0", false).ok();
+            let has_xkb = xkb.is_some();
+            if let Some(h) = xkb {
+                p.exec.close_library(h);
+            }
+            (has_wl, has_xkb)
+        } else {
+            (false, false)
+        };
         WaylandCapabilities {
             has_libwayland_client: has_wl,
             has_libxkbcommon: has_xkb,
@@ -64,30 +61,28 @@ impl WaylandSession {
 
     /// Connect directly to the active Hyprland Wayland compositor (`WAYLAND_DISPLAY`).
     pub fn connect() -> Result<Self, String> {
-        let lib = unsafe { dlopen(b"libwayland-client.so.0\0".as_ptr() as *const c_char, RTLD_LAZY | RTLD_LOCAL) };
-        if lib.is_null() {
-            return Err("failed to load libwayland-client.so.0".into());
-        }
-        let connect_sym = unsafe { dlsym(lib, b"wl_display_connect\0".as_ptr() as *const c_char) };
-        let disconnect_sym = unsafe { dlsym(lib, b"wl_display_disconnect\0".as_ptr() as *const c_char) };
-        let get_fd_sym = unsafe { dlsym(lib, b"wl_display_get_fd\0".as_ptr() as *const c_char) };
-        let roundtrip_sym = unsafe { dlsym(lib, b"wl_display_roundtrip\0".as_ptr() as *const c_char) };
-        if connect_sym.is_null() {
-            unsafe { dlclose(lib); }
+        let p = try_platform().ok_or("platform not initialized")?;
+        let lib = p.exec.open_library("libwayland-client.so.0", false)?;
+        let connect_sym = p.exec.get_symbol(lib, "wl_display_connect");
+        let disconnect_sym = p.exec.get_symbol(lib, "wl_display_disconnect");
+        let get_fd_sym = p.exec.get_symbol(lib, "wl_display_get_fd");
+        let roundtrip_sym = p.exec.get_symbol(lib, "wl_display_roundtrip");
+        let Some(connect_addr) = connect_sym else {
+            p.exec.close_library(lib);
             return Err("wl_display_connect symbol missing".into());
-        }
-        let wl_connect: extern "C" fn(*const c_char) -> *mut c_void = unsafe { std::mem::transmute(connect_sym) };
+        };
+        let wl_connect: extern "C" fn(*const c_char) -> *mut c_void = unsafe { std::mem::transmute(connect_addr) };
         let display = wl_connect(std::ptr::null());
         if display.is_null() {
-            unsafe { dlclose(lib); }
+            p.exec.close_library(lib);
             return Err("wl_display_connect(NULL) returned NULL (no active Wayland display)".into());
         }
         Ok(Self {
-            lib_handle: lib,
+            lib_handle: Some(lib),
             display,
-            disconnect_fn: if disconnect_sym.is_null() { None } else { Some(unsafe { std::mem::transmute(disconnect_sym) }) },
-            get_fd_fn: if get_fd_sym.is_null() { None } else { Some(unsafe { std::mem::transmute(get_fd_sym) }) },
-            roundtrip_fn: if roundtrip_sym.is_null() { None } else { Some(unsafe { std::mem::transmute(roundtrip_sym) }) },
+            disconnect_fn: disconnect_sym.map(|a| unsafe { std::mem::transmute(a) }),
+            get_fd_fn: get_fd_sym.map(|a| unsafe { std::mem::transmute(a) }),
+            roundtrip_fn: roundtrip_sym.map(|a| unsafe { std::mem::transmute(a) }),
             last_frame: Instant::now(),
         })
     }
@@ -127,8 +122,10 @@ impl Drop for WaylandSession {
                 f(self.display);
             }
         }
-        if !self.lib_handle.is_null() {
-            unsafe { dlclose(self.lib_handle); }
+        if let Some(h) = self.lib_handle.take() {
+            if let Some(p) = try_platform() {
+                p.exec.close_library(h);
+            }
         }
     }
 }

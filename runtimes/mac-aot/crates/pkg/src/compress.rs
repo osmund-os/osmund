@@ -1,14 +1,23 @@
-//! Native Linux shared-library decompression (`libz.so.1`, `libbz2.so.1.0`, `liblzma.so.5`, `libzstd.so.1`).
+//! Native host shared-library decompression (`libz.so.1`/`zlib1.dll`, `libbz2.so.1.0`/`bz2.dll`,
+//! `liblzma.so.5`/`liblzma.dll`, `libzstd.so.1`/`libzstd.dll`) via `obuntu-platform` `HostExec`.
 //! Zero pure-Rust codec bloat, C-speed hardware-optimized decompression.
 
+use obuntu_platform::{try_platform, LibHandle};
 use std::ffi::{c_char, c_int, c_uint, c_ulong, c_void};
 use std::sync::OnceLock;
 
-const RTLD_LAZY: c_int = 1;
+fn open_any_lib(names: &[&str]) -> Option<LibHandle> {
+    let p = try_platform()?;
+    for name in names {
+        if let Ok(h) = p.exec.open_library(name, false) {
+            return Some(h);
+        }
+    }
+    None
+}
 
-extern "C" {
-    fn dlopen(filename: *const c_char, flags: c_int) -> *mut c_void;
-    fn dlsym(handle: *mut c_void, symbol: *const c_char) -> *mut c_void;
+fn sym_addr(lib: LibHandle, name: &str) -> Option<usize> {
+    try_platform()?.exec.get_symbol(lib, name)
 }
 
 #[repr(C)]
@@ -36,23 +45,29 @@ struct ZlibFns {
     compress2: extern "C" fn(*mut u8, *mut c_ulong, *const u8, c_ulong, c_int) -> c_int,
 }
 
-static ZLIB: OnceLock<ZlibFns> = OnceLock::new();
+static ZLIB: OnceLock<Option<ZlibFns>> = OnceLock::new();
 
-fn zlib() -> &'static ZlibFns {
+fn zlib() -> Result<&'static ZlibFns, String> {
     ZLIB.get_or_init(|| unsafe {
-        let lib = dlopen(b"libz.so.1\0".as_ptr() as *const c_char, RTLD_LAZY);
-        assert!(!lib.is_null(), "libz.so.1 required");
-        ZlibFns {
-            inflate_init2: std::mem::transmute(dlsym(lib, b"inflateInit2_\0".as_ptr() as *const c_char)),
-            inflate: std::mem::transmute(dlsym(lib, b"inflate\0".as_ptr() as *const c_char)),
-            inflate_end: std::mem::transmute(dlsym(lib, b"inflateEnd\0".as_ptr() as *const c_char)),
-            compress2: std::mem::transmute(dlsym(lib, b"compress2\0".as_ptr() as *const c_char)),
-        }
+        let names: &[&str] = if cfg!(target_os = "windows") {
+            &["zlib1.dll", "zlib.dll", "libz.dll"]
+        } else {
+            &["libz.so.1", "libz.so"]
+        };
+        let lib = open_any_lib(names)?;
+        Some(ZlibFns {
+            inflate_init2: std::mem::transmute(sym_addr(lib, "inflateInit2_")?),
+            inflate: std::mem::transmute(sym_addr(lib, "inflate")?),
+            inflate_end: std::mem::transmute(sym_addr(lib, "inflateEnd")?),
+            compress2: std::mem::transmute(sym_addr(lib, "compress2")?),
+        })
     })
+    .as_ref()
+    .ok_or_else(|| "host zlib shared library not available".to_string())
 }
 
 fn inflate_with_wbits(input: &[u8], window_bits: c_int) -> Result<Vec<u8>, String> {
-    let f = zlib();
+    let f = zlib()?;
     let mut zs: ZStream = unsafe { std::mem::zeroed() };
     zs.next_in = input.as_ptr();
     zs.avail_in = input.len() as c_uint;
@@ -89,22 +104,36 @@ fn inflate_with_wbits(input: &[u8], window_bits: c_int) -> Result<Vec<u8>, Strin
 
 /// Decompress zlib-wrapped stream (e.g., xar TOC, UDIF zlib chunk, HFS+ decmpfs).
 pub fn decompress_zlib(input: &[u8]) -> Result<Vec<u8>, String> {
-    inflate_with_wbits(input, 15)
+    if zlib().is_ok() {
+        inflate_with_wbits(input, 15)
+    } else {
+        crate::deflate_fallback::decompress_zlib(input)
+    }
 }
 
 /// Decompress raw deflate stream (ZIP method 8).
 pub fn decompress_raw_deflate(input: &[u8]) -> Result<Vec<u8>, String> {
-    inflate_with_wbits(input, -15)
+    if zlib().is_ok() {
+        inflate_with_wbits(input, -15)
+    } else {
+        crate::deflate_fallback::inflate_raw(input)
+    }
 }
 
 /// Decompress gzip stream (`.pkg` gzip Payload, `.gz`).
 pub fn decompress_gzip(input: &[u8]) -> Result<Vec<u8>, String> {
-    inflate_with_wbits(input, 16 + 15)
+    if zlib().is_ok() {
+        inflate_with_wbits(input, 16 + 15)
+    } else {
+        crate::deflate_fallback::decompress_gzip(input)
+    }
 }
 
 /// Compress bytes with zlib (useful for generating real test `.dmg`/`.pkg` archives).
 pub fn compress_zlib(input: &[u8]) -> Result<Vec<u8>, String> {
-    let f = zlib();
+    let Ok(f) = zlib() else {
+        return Ok(crate::deflate_fallback::compress_zlib(input));
+    };
     let mut dst_len = (input.len() + input.len() / 100 + 64) as c_ulong;
     let mut dst = vec![0u8; dst_len as usize];
     let rc = (f.compress2)(dst.as_mut_ptr(), &mut dst_len, input.as_ptr(), input.len() as c_ulong, 6);
@@ -115,16 +144,15 @@ pub fn compress_zlib(input: &[u8]) -> Result<Vec<u8>, String> {
     Ok(dst)
 }
 
-/// Decompress bzip2 stream via `libbz2.so.1.0` (UDIF bzip2 chunks, `.tar.bz2`).
+/// Decompress bzip2 stream via host libbz2 (UDIF bzip2 chunks, `.tar.bz2`).
 pub fn decompress_bzip2(input: &[u8]) -> Result<Vec<u8>, String> {
-    let lib = unsafe { dlopen(b"libbz2.so.1.0\0".as_ptr() as *const c_char, RTLD_LAZY) };
-    if lib.is_null() {
-        return Err("libbz2.so.1.0 not found".into());
-    }
-    let sym = unsafe { dlsym(lib, b"BZ2_bzBuffToBuffDecompress\0".as_ptr() as *const c_char) };
-    if sym.is_null() {
-        return Err("BZ2_bzBuffToBuffDecompress missing".into());
-    }
+    let names: &[&str] = if cfg!(target_os = "windows") {
+        &["bz2.dll", "libbz2.dll", "libbz2-1.dll"]
+    } else {
+        &["libbz2.so.1.0", "libbz2.so.1"]
+    };
+    let lib = open_any_lib(names).ok_or_else(|| "host libbz2 not found".to_string())?;
+    let sym = sym_addr(lib, "BZ2_bzBuffToBuffDecompress").ok_or("BZ2_bzBuffToBuffDecompress missing")?;
     let bz2: extern "C" fn(*mut u8, *mut c_uint, *const u8, c_uint, c_int, c_int) -> c_int =
         unsafe { std::mem::transmute(sym) };
     let mut cap = input.len().saturating_mul(6).max(65536);
@@ -146,16 +174,15 @@ pub fn decompress_bzip2(input: &[u8]) -> Result<Vec<u8>, String> {
     Err("bzip2 output buffer limit exceeded".into())
 }
 
-/// Decompress XZ / LZMA2 stream via `liblzma.so.5` (`.pkg` pbzx chunks, UDIF LZMA chunks).
+/// Decompress XZ / LZMA2 stream via host liblzma (`.pkg` pbzx chunks, UDIF LZMA chunks).
 pub fn decompress_xz(input: &[u8]) -> Result<Vec<u8>, String> {
-    let lib = unsafe { dlopen(b"liblzma.so.5\0".as_ptr() as *const c_char, RTLD_LAZY) };
-    if lib.is_null() {
-        return Err("liblzma.so.5 not found".into());
-    }
-    let sym = unsafe { dlsym(lib, b"lzma_stream_buffer_decode\0".as_ptr() as *const c_char) };
-    if sym.is_null() {
-        return Err("lzma_stream_buffer_decode missing".into());
-    }
+    let names: &[&str] = if cfg!(target_os = "windows") {
+        &["liblzma.dll", "liblzma-5.dll", "lzma.dll"]
+    } else {
+        &["liblzma.so.5", "liblzma.so"]
+    };
+    let lib = open_any_lib(names).ok_or_else(|| "host liblzma not found".to_string())?;
+    let sym = sym_addr(lib, "lzma_stream_buffer_decode").ok_or("lzma_stream_buffer_decode missing")?;
     let decode: extern "C" fn(
         *mut u64,
         u32,
@@ -199,18 +226,20 @@ pub fn decompress_xz(input: &[u8]) -> Result<Vec<u8>, String> {
     Err("xz output buffer limit exceeded".into())
 }
 
-/// Decompress Zstandard stream via `libzstd.so.1` (`.tar.zst`).
+/// Decompress Zstandard stream via host libzstd (`.tar.zst`).
 pub fn decompress_zstd(input: &[u8]) -> Result<Vec<u8>, String> {
-    let lib = unsafe { dlopen(b"libzstd.so.1\0".as_ptr() as *const c_char, RTLD_LAZY) };
-    if lib.is_null() {
-        return Err("libzstd.so.1 not found".into());
-    }
+    let names: &[&str] = if cfg!(target_os = "windows") {
+        &["libzstd.dll", "zstd.dll"]
+    } else {
+        &["libzstd.so.1", "libzstd.so"]
+    };
+    let lib = open_any_lib(names).ok_or_else(|| "host libzstd not found".to_string())?;
     let get_sz: extern "C" fn(*const u8, usize) -> u64 =
-        unsafe { std::mem::transmute(dlsym(lib, b"ZSTD_getFrameContentSize\0".as_ptr() as *const c_char)) };
+        unsafe { std::mem::transmute(sym_addr(lib, "ZSTD_getFrameContentSize").ok_or("ZSTD_getFrameContentSize missing")?) };
     let decomp: extern "C" fn(*mut u8, usize, *const u8, usize) -> usize =
-        unsafe { std::mem::transmute(dlsym(lib, b"ZSTD_decompress\0".as_ptr() as *const c_char)) };
+        unsafe { std::mem::transmute(sym_addr(lib, "ZSTD_decompress").ok_or("ZSTD_decompress missing")?) };
     let is_err: extern "C" fn(usize) -> c_uint =
-        unsafe { std::mem::transmute(dlsym(lib, b"ZSTD_isError\0".as_ptr() as *const c_char)) };
+        unsafe { std::mem::transmute(sym_addr(lib, "ZSTD_isError").ok_or("ZSTD_isError missing")?) };
 
     let hint = get_sz(input.as_ptr(), input.len());
     let cap = if hint == u64::MAX || hint == u64::MAX - 1 || hint == 0 {

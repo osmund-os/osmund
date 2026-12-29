@@ -22,7 +22,7 @@ pub mod engine;
 pub mod object;
 pub mod qjs;
 pub mod roots;
-#[cfg(test)]
+#[cfg(all(test, has_quickjs))]
 mod tests;
 pub mod typed;
 

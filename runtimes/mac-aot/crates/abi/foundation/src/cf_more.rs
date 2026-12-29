@@ -372,6 +372,7 @@ pub fn register(syms: &mut HashMap<&'static str, usize>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(unix)]
     use std::ffi::c_void;
 
     #[test]
@@ -408,6 +409,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(unix)]
     fn a_socket_tells_its_run_loop_what_arrives() {
         use std::io::Write as _;
         use std::os::fd::IntoRawFd as _;

@@ -80,8 +80,11 @@ pub fn keyring() {
         for name in ["home", "data", "run"] {
             std::fs::create_dir_all(root.join(name)).expect("keyring directory");
         }
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(root.join("run"), std::fs::Permissions::from_mode(0o700)).expect("permissions");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(root.join("run"), std::fs::Permissions::from_mode(0o700)).expect("permissions");
+        }
         let environment = [("HOME", root.join("home")), ("XDG_DATA_HOME", root.join("data")), ("XDG_RUNTIME_DIR", root.join("run"))];
         let mut child = Command::new("/bin/sh")
             .args(["-c", SUPERVISOR, "keyring"])

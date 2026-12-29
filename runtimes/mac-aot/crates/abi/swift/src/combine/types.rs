@@ -52,12 +52,12 @@ pub struct Spec {
     pub ma: Accessor,
 }
 
-pub type Accessor = extern "C" fn(usize, usize, usize, usize) -> MetadataResponse;
+pub type Accessor = extern "sysv64" fn(usize, usize, usize, usize) -> MetadataResponse;
 
 /// Metadata accessor of a spec'd type.
 macro_rules! combine_accessor {
     ($name:ident, $spec:path) => {
-        extern "C" fn $name(_request: usize, a: usize, b: usize, c: usize) -> $crate::metadata::MetadataResponse {
+        extern "sysv64" fn $name(_request: usize, a: usize, b: usize, c: usize) -> $crate::metadata::MetadataResponse {
             $crate::gtype::access($crate::combine::types::descriptor(&$spec), [a, b, c])
         }
     };
@@ -289,7 +289,7 @@ fn completion_descriptor() -> u64 {
 pub fn completion_type(failure: u64) -> u64 {
     gtype::instantiate(completion_descriptor(), &[failure])
 }
-extern "C" fn completion_accessor(_request: usize, a: usize, b: usize, c: usize) -> MetadataResponse {
+extern "sysv64" fn completion_accessor(_request: usize, a: usize, b: usize, c: usize) -> MetadataResponse {
     gtype::access(completion_descriptor(), [a, b, c])
 }
 

@@ -17,6 +17,10 @@ use obuntu_macho::{Arch, ObjcMetadataSections};
 pub const OMA_ELF_MAGIC: [u8; 8] = *b"OMAELF01";
 pub const OMA_ELF_VERSION: u32 = 1;
 
+/// 64 KiB segment alignment satisfies both Linux 4 KiB `mmap` AND Windows 64 KiB
+/// `MapViewOfFile` (`dwAllocationGranularity`) for true zero-copy file-backed W^X mapping
+/// on every OS without copy fallbacks.
+const SEGMENT_ALIGN: usize = 65536;
 const PAGE_ALIGN: usize = 4096;
 
 #[derive(Debug, Clone)]
@@ -223,16 +227,16 @@ pub fn emit_elf64(input: &ElfBuildInput) -> Vec<u8> {
         shstrtab.push(0);
     }
 
-    // Layout:
-    // 0x0000: Elf64_Ehdr (64) + 3 * Elf64_Phdr (3*56 = 168)
-    // 0x1000: PT_LOAD #0 (PF_R | PF_X): .text
-    // next page: PT_LOAD #1 (PF_R): .rodata + .oma.*
-    // next page: PT_LOAD #2 (PF_R | PF_W): .data + .got.oma
-    // trailing: .shstrtab + Elf64_Shdr table
-    let text_off = PAGE_ALIGN;
+    // Layout (64 KiB PT_LOAD alignment for zero-copy mmap on Linux AND MapViewOfFile on Windows):
+    // 0x00000: Elf64_Ehdr (64) + 3 * Elf64_Phdr (3*56 = 168)
+    // 0x10000: PT_LOAD #0 (PF_R | PF_X): .text
+    // next 64KiB: PT_LOAD #1 (PF_R): .rodata + .oma.*
+    // next 64KiB: PT_LOAD #2 (PF_R | PF_W): .data + .got.oma
+    // trailing: .shstrtab + Elf64_Shdr table (padded to 4KiB page boundary)
+    let text_off = SEGMENT_ALIGN;
     let text_size = input.text.len();
 
-    let ro_start = align_up(text_off + text_size.max(1), PAGE_ALIGN);
+    let ro_start = align_up(text_off + text_size.max(1), SEGMENT_ALIGN);
     let rodata_off = ro_start;
     let meta_off = align_up(rodata_off + input.rodata.len(), 16);
     let pcmap_off = align_up(meta_off + meta_bytes.len(), 16);
@@ -241,7 +245,7 @@ pub fn emit_elf64(input: &ElfBuildInput) -> Vec<u8> {
     let objc_off = align_up(rebases_off + rebases_bytes.len(), 16);
     let ro_end = objc_off + objc_bytes.len();
 
-    let rw_start = align_up(ro_end.max(ro_start + 1), PAGE_ALIGN);
+    let rw_start = align_up(ro_end.max(ro_start + 1), SEGMENT_ALIGN);
     let data_off = rw_start;
     let got_off = align_up(data_off + input.data.len(), 16);
     let rw_end = got_off + got_bytes.len();
@@ -249,7 +253,7 @@ pub fn emit_elf64(input: &ElfBuildInput) -> Vec<u8> {
     let shstrtab_off = align_up(rw_end, 16);
     let shdr_off = align_up(shstrtab_off + shstrtab.len(), 8);
     let num_shdrs = section_names.len();
-    let total_size = shdr_off + num_shdrs * 64;
+    let total_size = align_up(shdr_off + num_shdrs * 64, PAGE_ALIGN);
 
     let mut elf = vec![0u8; total_size];
 

@@ -40,10 +40,26 @@ one_shot! {
     cc_md4 => MD4;
     cc_md5 => MD5;
     cc_sha1 => SHA1;
-    cc_sha224 => SHA224;
-    cc_sha256 => SHA256;
-    cc_sha384 => SHA384;
-    cc_sha512 => SHA512;
+}
+
+macro_rules! sha2_one_shot {
+    ($($name:ident => $state:ident $initial:ident $length:literal;)*) => {$(
+        pub extern "C" fn $name(data: *const u8, length: u32, out: *mut u8) -> *mut u8 {
+            if out.is_null() {
+                return out;
+            }
+            let mut s = $state::new(sha2::$initial);
+            s.update(bytes(data, length as usize));
+            s.finish(unsafe { std::slice::from_raw_parts_mut(out, $length) });
+            out
+        }
+    )*};
+}
+sha2_one_shot! {
+    cc_sha224 => Sha256 SHA224_INITIAL 28;
+    cc_sha256 => Sha256 SHA256_INITIAL 32;
+    cc_sha384 => Sha512 SHA384_INITIAL 48;
+    cc_sha512 => Sha512 SHA512_INITIAL 64;
 }
 
 // --- Streaming digests whose OpenSSL state has Apple's layout ---
@@ -508,22 +524,45 @@ pub extern "C" fn cc_cryptor_create_with_mode(
 #[allow(clippy::too_many_arguments)]
 pub extern "C" fn cc_key_derivation_pbkdf(algorithm: u32, word: *const u8, word_length: usize, salt: *const u8, salt_length: usize, hash: u32, rounds: u32, out: *mut u8, out_length: usize) -> i32 {
     const PBKDF2: u32 = 2;
-    let md = unsafe {
-        match hash {
-            1 => ossl::EVP_sha1(),
-            2 => ossl::EVP_sha224(),
-            3 => ossl::EVP_sha256(),
-            4 => ossl::EVP_sha384(),
-            5 => ossl::EVP_sha512(),
-            _ => return PARAM_ERROR,
-        }
-    };
     let (Ok(w), Ok(s), Ok(n), Ok(o)) = (i32::try_from(word_length), i32::try_from(salt_length), i32::try_from(rounds), i32::try_from(out_length)) else { return PARAM_ERROR };
     if algorithm != PBKDF2 || out.is_null() || o == 0 || n == 0 || word.is_null() && w != 0 {
         return PARAM_ERROR;
     }
-    let word = if word.is_null() { c"".as_ptr().cast() } else { word };
-    if unsafe { ossl::PKCS5_PBKDF2_HMAC(word, w, salt, s, n, md, o, out) } == 1 { SUCCESS } else { MEMORY_FAILURE }
+    #[cfg(windows)]
+    {
+        let _ = s;
+        let alg = match hash {
+            1 => obuntu_platform::HashAlg::Sha1,
+            3 => obuntu_platform::HashAlg::Sha256,
+            4 => obuntu_platform::HashAlg::Sha384,
+            5 => obuntu_platform::HashAlg::Sha512,
+            _ => return PARAM_ERROR,
+        };
+        let pw = bytes(word, word_length);
+        let sl = bytes(salt, salt_length);
+        return match obuntu_platform::platform().security.pbkdf2_hmac(alg, pw, sl, rounds, out_length) {
+            Ok(derived) if derived.len() == out_length => {
+                unsafe { std::ptr::copy_nonoverlapping(derived.as_ptr(), out, out_length) };
+                SUCCESS
+            }
+            _ => MEMORY_FAILURE,
+        };
+    }
+    #[cfg(not(windows))]
+    {
+        let md = unsafe {
+            match hash {
+                1 => ossl::EVP_sha1(),
+                2 => ossl::EVP_sha224(),
+                3 => ossl::EVP_sha256(),
+                4 => ossl::EVP_sha384(),
+                5 => ossl::EVP_sha512(),
+                _ => return PARAM_ERROR,
+            }
+        };
+        let word = if word.is_null() { c"".as_ptr().cast() } else { word };
+        if unsafe { ossl::PKCS5_PBKDF2_HMAC(word, w, salt, s, n, md, o, out) } == 1 { SUCCESS } else { MEMORY_FAILURE }
+    }
 }
 
 pub extern "C" fn cc_cryptor_update(
@@ -620,7 +659,15 @@ pub extern "C" fn cc_random_generate_bytes(out: *mut u8, length: usize) -> i32 {
     if out.is_null() {
         return PARAM_ERROR;
     }
-    if ossl::random(unsafe { std::slice::from_raw_parts_mut(out, length) }) { SUCCESS } else { RNG_FAILURE }
+    #[cfg(windows)]
+    {
+        let buf = unsafe { std::slice::from_raw_parts_mut(out, length) };
+        return if obuntu_platform::platform().security.random_bytes(buf).is_ok() { SUCCESS } else { RNG_FAILURE };
+    }
+    #[cfg(not(windows))]
+    {
+        if ossl::random(unsafe { std::slice::from_raw_parts_mut(out, length) }) { SUCCESS } else { RNG_FAILURE }
+    }
 }
 
 #[cfg(test)]
@@ -636,6 +683,20 @@ mod tests_modes {
         assert_eq!(cc_key_derivation_pbkdf(2, b"p".as_ptr(), 1, b"s".as_ptr(), 1, 9, 2, key.as_mut_ptr(), 20), PARAM_ERROR);
     }
 
+    #[test]
+    fn sha2_hmac_and_rng_work_natively() {
+        let mut d = [0u8; 32];
+        cc_sha256(b"abc".as_ptr(), 3, d.as_mut_ptr());
+        assert_eq!(d[0..4], [0xba, 0x78, 0x16, 0xbf]);
+        let mut mac = [0u8; 32];
+        cc_hmac(2, b"key".as_ptr(), 3, b"The quick brown fox jumps over the lazy dog".as_ptr(), 43, mac.as_mut_ptr());
+        assert_eq!(mac[0..4], [0xf7, 0xbc, 0x83, 0xf4]);
+        let mut rnd = [0u8; 32];
+        assert_eq!(cc_random_generate_bytes(rnd.as_mut_ptr(), 32), SUCCESS);
+        assert!(rnd.iter().any(|&b| b != 0));
+    }
+
+    #[cfg(unix)]
     #[test]
     fn a_counter_makes_a_stream() {
         // NIST SP 800-38A, F.5.1, cut off in the middle of a block.

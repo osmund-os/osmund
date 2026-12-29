@@ -48,7 +48,7 @@ impl Default for CallFrame {
     }
 }
 
-#[cfg(target_arch = "x86_64")]
+#[cfg(all(target_arch = "x86_64", unix))]
 macro_rules! load_arguments {
     ($base:literal) => {
         concat!(
@@ -63,7 +63,7 @@ macro_rules! load_arguments {
     };
 }
 
-#[cfg(target_arch = "x86_64")]
+#[cfg(all(target_arch = "x86_64", unix))]
 macro_rules! forward_entry {
     ($name:literal, $stret:literal) => {
         concat!(
@@ -94,7 +94,7 @@ macro_rules! forward_entry {
     };
 }
 
-#[cfg(target_arch = "x86_64")]
+#[cfg(all(target_arch = "x86_64", unix))]
 std::arch::global_asm!(
     ".text",
     ".globl obuntu_call_frame",
@@ -139,6 +139,86 @@ std::arch::global_asm!(
     ".size obuntu_call_frame, . - obuntu_call_frame",
     forward_entry!("obuntu_msg_forward", "0"),
     forward_entry!("obuntu_msg_forward_stret", "1"),
+    handler = sym forward_message,
+);
+
+// COFF/Win64-compatible forwarding & frame-call trampolines (zero ELF directives).
+// `obuntu_call_frame(rcx=frame, rdx=imp)` dispatches into Win64 `imp(rcx, rdx, r8, r9, [rsp+32..])`
+// using the first 4 GP/FP slots from `CallFrame` with 32-byte Win64 shadow space.
+#[cfg(all(target_arch = "x86_64", windows))]
+macro_rules! win_forward_entry {
+    ($name:literal, $stret:literal) => {
+        concat!(
+            ".globl ", $name, "\n", $name, ":\n",
+            "push rbp\n",
+            "mov rbp, rsp\n",
+            "sub rsp, 320\n",
+            "mov [rsp + 32], rcx\nmov [rsp + 40], rdx\nmov [rsp + 48], r8\nmov [rsp + 56], r9\n",
+            "mov qword ptr [rsp + 64], 0\nmov qword ptr [rsp + 72], 0\n",
+            "movups [rsp + 80], xmm0\nmovups [rsp + 96], xmm1\n",
+            "movups [rsp + 112], xmm2\nmovups [rsp + 128], xmm3\n",
+            "lea rax, [rbp + 48]\nmov [rsp + 208], rax\n",
+            "xor eax, eax\n",
+            "mov [rsp + 216], rax\nmov [rsp + 224], rax\nmov [rsp + 232], rax\n",
+            "mov [rsp + 240], rax\nmov [rsp + 248], rax\nmov [rsp + 256], rax\nmov [rsp + 264], rax\n",
+            "mov [rsp + 288], rax\n",
+            "lea rcx, [rsp + 32]\nmov edx, ", $stret, "\ncall {handler}\n",
+            "test rax, rax\njnz 3f\n",
+            "mov rax, [rsp + 224]\nmov rdx, [rsp + 232]\n",
+            "movups xmm0, [rsp + 240]\nmovups xmm1, [rsp + 256]\n",
+            "leave\nret\n",
+            "3:\nmov r11, rax\n",
+            "mov rcx, [rsp + 32]\nmov rdx, [rsp + 40]\nmov r8, [rsp + 48]\nmov r9, [rsp + 56]\n",
+            "movups xmm0, [rsp + 80]\nmovups xmm1, [rsp + 96]\n",
+            "movups xmm2, [rsp + 112]\nmovups xmm3, [rsp + 128]\n",
+            "leave\njmp r11\n",
+        )
+    };
+}
+
+#[cfg(all(target_arch = "x86_64", windows))]
+std::arch::global_asm!(
+    ".text",
+    ".globl obuntu_call_frame",
+    "obuntu_call_frame:",
+    "push rbp",
+    "mov rbp, rsp",
+    "push rbx",
+    "push rsi",
+    "push rdi",
+    "sub rsp, 40",
+    "mov rbx, rcx",
+    "mov r11, rdx",
+    "mov rcx, [rbx + 184]",
+    "lea rax, [rcx + 1]",
+    "and rax, -2",
+    "shl rax, 3",
+    "sub rsp, rax",
+    "mov rsi, [rbx + 176]",
+    "lea rdi, [rsp + 32]",
+    "cld",
+    "rep movsq",
+    "movups xmm0, [rbx + 48]",
+    "movups xmm1, [rbx + 64]",
+    "movups xmm2, [rbx + 80]",
+    "movups xmm3, [rbx + 96]",
+    "mov rcx, [rbx + 0]",
+    "mov rdx, [rbx + 8]",
+    "mov r8, [rbx + 16]",
+    "mov r9, [rbx + 24]",
+    "call r11",
+    "mov [rbx + 192], rax",
+    "mov [rbx + 200], rdx",
+    "movups [rbx + 208], xmm0",
+    "movups [rbx + 224], xmm1",
+    "lea rsp, [rbp - 24]",
+    "pop rdi",
+    "pop rsi",
+    "pop rbx",
+    "pop rbp",
+    "ret",
+    win_forward_entry!("obuntu_msg_forward", "0"),
+    win_forward_entry!("obuntu_msg_forward_stret", "1"),
     handler = sym forward_message,
 );
 

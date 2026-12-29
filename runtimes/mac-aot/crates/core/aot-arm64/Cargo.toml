@@ -9,5 +9,8 @@ description = "Install-time ARM64-to-x86_64 AOT binary translator, x86_64 Mach-O
 obuntu-macho = { path = "../macho" }
 obuntu-telemetry = { path = "../telemetry" }
 
+[dev-dependencies]
+obuntu-platform = { path = "../platform" }
+
 [lints]
 workspace = true

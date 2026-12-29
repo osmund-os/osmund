@@ -1020,7 +1020,7 @@ pub fn host_descriptor_name(desc: usize) -> Option<String> {
     Some(unsafe { std::ffi::CStr::from_ptr(name_ptr) }.to_string_lossy().into_owned())
 }
 
-pub(crate) extern "C" fn host_descriptor_metadata_accessor(desc: usize, _request: usize) -> MetadataResponse {
+pub(crate) extern "sysv64" fn host_descriptor_metadata_accessor(desc: usize, _request: usize) -> MetadataResponse {
     if let Some(&meta) = meta_reg().lock().unwrap().desc_to_meta.get(&desc) {
         return MetadataResponse {
             value: meta as *const c_void,
@@ -2291,12 +2291,67 @@ pub(crate) fn invoke_generic_callback4(
             return Some(res);
         }
     }
-    #[cfg(target_arch = "x86_64")]
+    #[cfg(all(target_arch = "x86_64", unix))]
     {
         if is_native_code(fn_addr) {
             let f: extern "C" fn(usize, usize, usize, usize) -> MetadataResponse =
                 unsafe { std::mem::transmute(fn_addr) };
             let r = f(a0, a1, a2, a3);
+            return Some((r.value as usize, r.state));
+        }
+    }
+    #[cfg(all(target_arch = "x86_64", windows))]
+    {
+        // On Win64, a 16-byte struct return (`MetadataResponse`) would pass a hidden `sret` in `rcx`,
+        // shifting all 4 arguments right and breaking VWT callbacks like `initWithCopy(dst, src, meta)`.
+        // Call `fn_addr(rcx=a0, rdx=a1, r8=a2, r9=a3)` directly without `sret` and capture `(rax, rdx)`.
+        if is_native_code(fn_addr) {
+            let r0: usize;
+            let r1: usize;
+            unsafe {
+                std::arch::asm!(
+                    "sub rsp, 32",
+                    "call {f}",
+                    "add rsp, 32",
+                    f = in(reg) fn_addr,
+                    in("rcx") a0,
+                    in("rdx") a1,
+                    in("r8") a2,
+                    in("r9") a3,
+                    lateout("rax") r0,
+                    lateout("rdx") r1,
+                    lateout("rcx") _,
+                    lateout("r8") _,
+                    lateout("r9") _,
+                    lateout("r10") _,
+                    lateout("r11") _,
+                    clobber_abi("win64"),
+                );
+            }
+            return Some((r0, r1));
+        }
+    }
+    None
+}
+
+/// Invoke a Swift metadata accessor function (which always uses SysV64 / `swiftcc` `(rdi, rsi, rdx, rcx) -> (rax, rdx)`).
+pub(crate) fn invoke_metadata_accessor(fn_addr: usize, a0: usize, a1: usize, a2: usize) -> Option<(usize, usize)> {
+    if !is_valid_user_ptr(fn_addr, 1) {
+        return None;
+    }
+    let hook_ptr = SWIFT_GENERIC_INVOKER.load(Ordering::Acquire);
+    if hook_ptr != 0 {
+        let hook: SwiftGenericInvoker = unsafe { std::mem::transmute(hook_ptr) };
+        if let Some(res) = hook(fn_addr, a0, a1, a2, 0) {
+            return Some(res);
+        }
+    }
+    #[cfg(target_arch = "x86_64")]
+    {
+        if is_native_code(fn_addr) {
+            let f: extern "sysv64" fn(usize, usize, usize, usize) -> MetadataResponse =
+                unsafe { std::mem::transmute(fn_addr) };
+            let r = f(a0, a1, a2, 0);
             return Some((r.value as usize, r.state));
         }
     }
@@ -2362,7 +2417,7 @@ pub(crate) fn resolve_descriptor_metadata(desc: *const c_void) -> Option<*const 
         return None;
     }
     let access_fn = (addr + 12).wrapping_add_signed(access_off as isize);
-    let resolved = invoke_generic_callback(access_fn, 0, 0, 0)
+    let resolved = invoke_metadata_accessor(access_fn, 0, 0, 0)
         .map(|(r0, _)| r0)
         .filter(|&p| is_valid_user_ptr(p, 8))
         .or_else(|| decode_arm64_adrp_add_accessor(access_fn))
@@ -2652,7 +2707,7 @@ fn step_of(ran: (usize, usize)) -> Step {
     if is_valid_user_ptr(ran.0, 8) { Step::Needs(ran.0) } else { Step::Done }
 }
 
-pub extern "C" fn swift_getGenericMetadata(
+pub extern "sysv64" fn swift_getGenericMetadata(
     _request: usize,
     args: *const *const c_void,
     description: *const c_void,
@@ -2676,7 +2731,7 @@ pub extern "C" fn swift_getGenericMetadata(
 
     // The instantiation function allocates the metadata and stores the arguments.
     let allocated = if info.instantiation_fn != 0 {
-        invoke_generic_callback(info.instantiation_fn, description as usize, args as usize, info.pattern as usize)
+        invoke_metadata_accessor(info.instantiation_fn, description as usize, args as usize, info.pattern as usize)
             .map(|(r0, _)| r0)
             .filter(|&p| is_valid_user_ptr(p, 8))
     } else {
@@ -2707,7 +2762,7 @@ pub extern "C" fn swift_getGenericMetadata(
     let mut context = [0usize; 4];
     let state = unfinished::finish(meta, Box::new(move || {
         if completion_fn != 0 {
-            match invoke_generic_callback(completion_fn, meta, context.as_mut_ptr() as usize, pattern) {
+            match invoke_metadata_accessor(completion_fn, meta, context.as_mut_ptr() as usize, pattern) {
                 Some(ran) => return step_of(ran),
                 None => {
                     report_type_error("generic type could not be completed", &describe_descriptor(description as *const c_void));
@@ -3210,7 +3265,7 @@ pub extern "C" fn swift_getWitnessTable(
     std::ptr::null()
 }
 
-pub extern "C" fn swift_getAssociatedTypeWitness(
+pub extern "sysv64" fn swift_getAssociatedTypeWitness(
     request: usize,
     wtable: *const c_void,
     conforming_type: *const c_void,
@@ -3225,7 +3280,7 @@ pub extern "C" fn swift_getAssociatedTypeWitness(
     {
         #[cfg(target_arch = "x86_64")]
         {
-            let f: extern "C" fn(
+            let f: extern "sysv64" fn(
                 usize,
                 *const c_void,
                 *const c_void,
@@ -3547,7 +3602,7 @@ fn trace_types() -> bool {
     *ON.get_or_init(|| std::env::var_os("OBUNTU_MAC_TRACE_TYPES").is_some())
 }
 
-pub extern "C" fn swift_getOpaqueTypeMetadata2(
+pub extern "sysv64" fn swift_getOpaqueTypeMetadata2(
     request: usize,
     arguments: *const *const c_void,
     descriptor: *const c_void,
@@ -3559,7 +3614,7 @@ pub extern "C" fn swift_getOpaqueTypeMetadata2(
         if ext != 0 {
             #[cfg(target_arch = "x86_64")]
             {
-                let f: extern "C" fn(usize, *const *const c_void, *const c_void, usize) -> MetadataResponse =
+                let f: extern "sysv64" fn(usize, *const *const c_void, *const c_void, usize) -> MetadataResponse =
                     unsafe { std::mem::transmute(ext as usize) };
                 return f(request, arguments, descriptor, index);
             }
@@ -3590,7 +3645,7 @@ pub extern "C" fn swift_getOpaqueTypeMetadata2(
     MetadataResponse { value: std::ptr::null(), state: 0 }
 }
 
-pub extern "C" fn swift_getOpaqueTypeMetadata(
+pub extern "sysv64" fn swift_getOpaqueTypeMetadata(
     request: usize,
     arguments: *const *const c_void,
     descriptor: *const c_void,
@@ -3632,7 +3687,7 @@ pub extern "C" fn swift_getOpaqueTypeConformance(
     swift_getOpaqueTypeConformance2(arguments, descriptor, index)
 }
 
-pub extern "C" fn swift_getForeignTypeMetadata(
+pub extern "sysv64" fn swift_getForeignTypeMetadata(
     _request: usize,
     non_unique: *mut c_void,
 ) -> MetadataResponse {
@@ -3749,7 +3804,7 @@ pub fn found(value: *const c_void) -> MetadataResponse {
     MetadataResponse { value, state: unfinished::state(value as usize) }
 }
 
-pub extern "C" fn swift_getTupleTypeMetadata(
+pub extern "sysv64" fn swift_getTupleTypeMetadata(
     _request: usize,
     flags: usize,
     elements: *const *const c_void,
@@ -3765,7 +3820,7 @@ pub extern "C" fn swift_getTupleTypeMetadata(
     found(crate::tuple_meta::labelled_tuple_metadata(&elems, &tuple_labels(labels)))
 }
 
-pub extern "C" fn swift_getTupleTypeMetadata2(
+pub extern "sysv64" fn swift_getTupleTypeMetadata2(
     _request: usize,
     elt0: *const c_void,
     elt1: *const c_void,
@@ -3775,7 +3830,7 @@ pub extern "C" fn swift_getTupleTypeMetadata2(
     found(crate::tuple_meta::labelled_tuple_metadata(&[elt0 as usize, elt1 as usize], &tuple_labels(labels)))
 }
 
-pub extern "C" fn swift_getTupleTypeMetadata3(
+pub extern "sysv64" fn swift_getTupleTypeMetadata3(
     _request: usize,
     elt0: *const c_void,
     elt1: *const c_void,
@@ -4397,7 +4452,7 @@ fn layout_class_metadata_fields(
     }
 }
 
-pub extern "C" fn swift_initClassMetadata2(
+pub extern "sysv64" fn swift_initClassMetadata2(
     self_meta: *mut c_void,
     _flags: usize,
     num_fields: usize,
@@ -4407,7 +4462,7 @@ pub extern "C" fn swift_initClassMetadata2(
     layout_class_metadata_fields(self_meta, num_fields, field_types, field_offsets)
 }
 
-pub extern "C" fn swift_updateClassMetadata2(
+pub extern "sysv64" fn swift_updateClassMetadata2(
     self_meta: *mut c_void,
     _flags: usize,
     num_fields: usize,
@@ -4897,7 +4952,7 @@ pub extern "C" fn swift_storeEnumTagMultiPayload(
     }
 }
 
-pub extern "C" fn swift_checkMetadataState(_request: usize, meta: *const c_void) -> MetadataResponse {
+pub extern "sysv64" fn swift_checkMetadataState(_request: usize, meta: *const c_void) -> MetadataResponse {
     MetadataResponse { value: meta, state: unfinished::state(meta as usize) }
 }
 
@@ -4912,7 +4967,7 @@ pub extern "C" fn swift_getTypeByMangledNameInContextInMetadataState(
     crate::demangle::resolve_mangled_type(name, name_len, context, generic_args)
 }
 
-pub extern "C" fn swift_getSingletonMetadata(
+pub extern "sysv64" fn swift_getSingletonMetadata(
     _request: usize,
     desc: *const c_void,
 ) -> MetadataResponse {
@@ -4975,7 +5030,7 @@ pub extern "C" fn swift_getSingletonMetadata(
                             let mut context = [0usize; 4];
                             let state = unfinished::finish(meta_ptr, Box::new(move || {
                                 if comp_fn != 0 {
-                                    if let Some(Step::Needs(other)) = invoke_generic_callback(comp_fn, meta_ptr, context.as_mut_ptr() as usize, base).map(step_of) {
+                                    if let Some(Step::Needs(other)) = invoke_metadata_accessor(comp_fn, meta_ptr, context.as_mut_ptr() as usize, base).map(step_of) {
                                         return Step::Needs(other);
                                     }
                                 }
@@ -5219,7 +5274,7 @@ mod pointer_xi_tests {
         // UnsafeContinuation<Int, Never> wraps `Sv`; Optional<UnsafeContinuation> must store nil as 0.
         let int_m = lookup_known_mangled_type("Si").unwrap();
         let never_m = lookup_known_mangled_type("s5NeverO").unwrap();
-        let acc: extern "C" fn(usize, usize, usize, usize) -> MetadataResponse =
+        let acc: extern "sysv64" fn(usize, usize, usize, usize) -> MetadataResponse =
             unsafe { std::mem::transmute(syms["_$sSccMa"]) };
         let cont_m = acc(0, int_m as usize, never_m as usize, 0).value;
         assert_eq!(metadata_size(cont_m), 8);
@@ -5268,7 +5323,7 @@ mod pointer_xi_tests {
             pat: FakePattern,
             name: [u8; 16],
         }
-        extern "C" fn slow_complete(meta: *mut c_void, _ctx: *mut c_void, _pat: *const c_void) -> usize {
+        extern "sysv64" fn slow_complete(meta: *mut c_void, _ctx: *mut c_void, _pat: *const c_void) -> usize {
             std::thread::sleep(std::time::Duration::from_millis(30));
             let tl = TypeLayout { size: 24, stride: 24, flags: 7, extra_inhabitant_count: 0x7fff_ffff };
             swift_initEnumMetadataSingleCase(meta, 0, &tl);
@@ -5362,7 +5417,7 @@ mod pointer_xi_tests {
             &[],
         );
         static BASE_WT: [usize; 2] = [0x1111_2222, 0x3333_4444];
-        extern "C" fn base_accessor(_self_ty: *const c_void, _conforming_ty: *const c_void, wt: *const c_void) -> *const c_void {
+        extern "sysv64" fn base_accessor(_self_ty: *const c_void, _conforming_ty: *const c_void, wt: *const c_void) -> *const c_void {
             // Verify negative private slot `wt[-1]` was already populated from `instantiation_args[0]`
             let cond = unsafe { *((wt as *const usize).sub(1)) };
             assert_eq!(cond, 0xCAFE_BABE);
@@ -5522,7 +5577,7 @@ mod pointer_xi_tests {
     #[test]
     fn opaque_type_conformance_ff09_accessor_is_invoked() {
         static FAKE_WT: [usize; 2] = [0x1111, 0x2222];
-        extern "C" fn test_opaque_conf_accessor(args: *const *const c_void) -> *const c_void {
+        extern "sysv64" fn test_opaque_conf_accessor(args: *const *const c_void) -> *const c_void {
             let arg0 = unsafe { *args as usize };
             assert_eq!(arg0, 0xdead_beef);
             FAKE_WT.as_ptr() as *const c_void

@@ -10,6 +10,7 @@ use obuntu_abi_foundation::extras::nserror_new;
 use obuntu_abi_foundation::props::{define_class, load, properties, store, Kind};
 use obuntu_abi_foundation::support::*;
 use std::collections::HashMap;
+#[cfg(unix)]
 use std::os::fd::AsRawFd;
 
 const MAIL: &str = "com.apple.share.Mail.compose";
@@ -80,10 +81,14 @@ fn mail(to: Vec<String>, subject: String, s: &Shared) -> Result<(), Refused> {
     let failed = |e: std::io::Error| Refused::Failed(e.to_string());
     let files: Vec<std::fs::File> = s.files.iter().map(std::fs::File::open).collect::<Result<_, _>>().map_err(failed)?;
     let to: Vec<&str> = to.iter().map(String::as_str).collect();
+    #[cfg_attr(not(unix), allow(unused_mut))]
     let mut options = vec![("addresses", Value::strings(&to)), ("subject", subject.as_str().into()), ("body", s.words.join("\n").as_str().into())];
+    #[cfg(unix)]
     if !files.is_empty() {
         options.push(("attachment_fds", Value::Array("h".into(), files.iter().map(|f| Value::File(f.as_raw_fd())).collect())));
     }
+    #[cfg(not(unix))]
+    let _ = files;
     portal::ask(&bus, PORTAL, "ComposeEmail", vec!["".into()], options, None).map(|_| ())
 }
 /// Tells the delegate, if it listens.

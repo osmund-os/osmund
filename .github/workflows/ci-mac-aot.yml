@@ -125,11 +125,36 @@ jobs:
             echo "ERROR: todo!() or unimplemented!() found in runtimes/mac-aot/crates/"
             exit 1
           fi
-          # 3. Verify zero dyn platform-backend wrappers on hot GPU/window/surface/audio paths
-          if grep -rnE 'dyn\s+(SurfaceBackend|AudioBackend|GpuBackend|WindowBackend|RuntimeHostAdapter|Host[A-Z])' crates/bridge/gpu crates/bridge/wayland crates/bridge/surface crates/bridge/audio; then
+          # 3. Verify zero dyn platform-backend wrappers on hot GPU/window/surface/audio & platform paths
+          if grep -rnE 'dyn\s+(SurfaceBackend|AudioBackend|GpuBackend|WindowBackend|RuntimeHostAdapter|Host[A-Z]|FsWatcher|EventPoller|IpcChannel|SignalEvent|AudioStream|HardwareVideoDecoder)' crates/core/platform crates/platform/windows crates/bridge/gpu crates/bridge/wayland crates/bridge/surface crates/bridge/audio; then
             echo "ERROR: Dynamic dyn backend wrapper detected on hot path"
             exit 1
           fi
 
       - name: Build & test mac-aot workspace (zero warnings)
         run: cargo test --workspace --all-targets --no-fail-fast -- -q
+
+  windows-x86_64:
+    name: Windows x86_64 Build & Test (MSVC)
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: runtimes/mac-aot
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo build artifacts
+        uses: actions/cache@v4
+        with:
+          path: runtimes/mac-aot/target
+          key: cargo-mac-aot-windows-x64-${{ hashFiles('runtimes/mac-aot/Cargo.lock') }}
+          restore-keys: |
+            cargo-mac-aot-windows-x64-
+
+      - name: Build full 29-crate Windows workspace (zero warnings)
+        run: cargo build --workspace --all-targets
+
+      - name: Run Windows workspace unit tests (zero warnings)
+        run: cargo test --workspace --lib --no-fail-fast -- -q

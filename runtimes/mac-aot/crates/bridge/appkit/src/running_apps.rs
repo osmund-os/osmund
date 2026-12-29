@@ -305,7 +305,7 @@ pub fn register() {
     add_method(workspace, "menuBarOwningApplication", frontmost_application as *const c_void);
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
 

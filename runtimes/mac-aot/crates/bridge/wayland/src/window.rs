@@ -1,13 +1,23 @@
 //! Real native Wayland client speaking the Wayland wire protocol directly over
 //! `$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY` for Hyprland / xdg-shell windows.
 
+#[cfg(unix)]
 use crate::shm::{self, ShmBuffer};
+#[cfg(unix)]
 use crate::wire::*;
+#[cfg(unix)]
 use obuntu_telemetry::global as telemetry;
+#[cfg(unix)]
 use std::os::fd::AsRawFd;
+#[cfg(unix)]
 use std::os::unix::net::UnixStream;
+#[cfg(unix)]
 use std::path::{Path, PathBuf};
+#[cfg(unix)]
 use std::time::{Duration, Instant};
+
+#[cfg(not(unix))]
+pub use crate::win_window::NativeWaylandWindow;
 
 /// A key press or release, translated through the compositor's keymap.
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -52,6 +62,7 @@ pub enum WaylandEvent {
     DragDone { action: u32 },
 }
 
+#[cfg(unix)]
 extern "C" {
     #[link_name = "close"]
     fn libc_close(fd: i32) -> i32;
@@ -60,6 +71,7 @@ extern "C" {
 }
 
 /// Reads the XKB keymap text the compositor shares through a file descriptor.
+#[cfg(unix)]
 fn read_keymap(fd: i32, size: usize) -> Option<String> {
     let p = unsafe { mmap(std::ptr::null_mut(), size, 1, 2, fd, 0) }; // PROT_READ, MAP_PRIVATE
     if p as isize == -1 || p.is_null() {
@@ -72,6 +84,7 @@ fn read_keymap(fd: i32, size: usize) -> Option<String> {
     Some(text)
 }
 
+#[cfg(unix)]
 #[derive(Default)]
 struct GlobalIds {
     compositor: Option<(u32, u32)>,
@@ -83,6 +96,7 @@ struct GlobalIds {
     activation: Option<(u32, u32)>,
 }
 
+#[cfg(unix)]
 #[derive(Default)]
 pub(crate) struct WlIds {
     registry: u32, pub(crate) compositor: u32, pub(crate) shm: u32, pub(crate) xdg_wm_base: u32,
@@ -98,6 +112,7 @@ pub struct SizeLimits {
     pub max: (u32, u32),
 }
 
+#[cfg(unix)]
 impl SizeLimits {
     fn clamp(&self, w: u32, h: u32) -> (u32, u32) {
         let one = |v: u32, min: u32, max: u32| if v == 0 { 0 } else { v.max(min).min(if max == 0 { u32::MAX } else { max.max(min) }) };
@@ -106,6 +121,7 @@ impl SizeLimits {
 }
 
 /// Real native Hyprland Wayland top-level window backed by `memfd_create` `wl_shm` buffers.
+#[cfg(unix)]
 pub struct NativeWaylandWindow {
     stream: UnixStream, recv_buf: Vec<u8>, next_id: u32, pub(crate) ids: WlIds,
     pub(crate) recv_fds: std::collections::VecDeque<i32>,
@@ -221,6 +237,7 @@ pub fn app_id() -> String {
         .unwrap_or_default()
 }
 
+#[cfg(unix)]
 impl NativeWaylandWindow {
     pub fn socket_path() -> Result<PathBuf, String> {
         let display = std::env::var("WAYLAND_DISPLAY").unwrap_or_else(|_| "wayland-0".into());
@@ -897,6 +914,7 @@ impl NativeWaylandWindow {
     }
 }
 
+#[cfg(unix)]
 impl Drop for NativeWaylandWindow {
     fn drop(&mut self) {
         while let Some(p) = self.popups.last().map(|p| p.surface()) {
@@ -927,7 +945,7 @@ mod app_id_tests {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
     use crate::clipboard::tests::Compositor;

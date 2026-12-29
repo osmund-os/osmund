@@ -599,7 +599,7 @@ fn keyed_descriptor() -> u64 {
         d
     })
 }
-extern "C" fn keyed_accessor(_request: usize, key: usize, table: usize) -> MetadataResponse {
+extern "sysv64" fn keyed_accessor(_request: usize, key: usize, table: usize) -> MetadataResponse {
     crate::gtype::access(keyed_descriptor(), [key, table, 0])
 }
 fn keyed_self(f: &SwiftFrame) -> &'static Keyed {

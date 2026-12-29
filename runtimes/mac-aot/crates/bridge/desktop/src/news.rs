@@ -213,6 +213,7 @@ fn watch_lock() {
 /// How often each process was seen to be something else.
 type Seen = std::collections::HashMap<u32, u8>;
 /// Whether a program that locks the screen is running, for this person.
+#[cfg(unix)]
 fn lock_screen_runs(processes: &std::path::Path, others: &mut Seen) -> bool {
     use std::os::unix::fs::MetadataExt;
     const PROGRAMS: [&str; 5] = ["hyprlock", "swaylock", "gtklock", "waylock", "i3lock"];
@@ -235,6 +236,11 @@ fn lock_screen_runs(processes: &std::path::Path, others: &mut Seen) -> bool {
     }
     *others = still;
     runs
+}
+
+#[cfg(not(unix))]
+fn lock_screen_runs(_processes: &std::path::Path, _others: &mut Seen) -> bool {
+    false
 }
 
 /// `CGSessionCopyCurrentDictionary`: who sits at the screen, and whether it is locked.
@@ -266,7 +272,7 @@ pub fn register(syms: &mut std::collections::HashMap<&'static str, usize>) {
     notify::set_carrier(carry_name, wanted_name);
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
 

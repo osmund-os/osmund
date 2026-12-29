@@ -42,9 +42,15 @@ fn parse_arch(s: &str) -> ArchPreference {
 
 fn default_cache_dir() -> PathBuf {
     let base = env::var("XDG_CACHE_HOME")
+        .or_else(|_| env::var("LOCALAPPDATA"))
         .map(PathBuf::from)
         .unwrap_or_else(|_| {
-            PathBuf::from(env::var("HOME").unwrap_or_else(|_| "/tmp".into())).join(".cache")
+            PathBuf::from(
+                env::var("HOME")
+                    .or_else(|_| env::var("USERPROFILE"))
+                    .unwrap_or_else(|_| env::temp_dir().to_string_lossy().into_owned()),
+            )
+            .join(".cache")
         });
     base.join("obuntu-mac-aot")
 }
@@ -69,6 +75,12 @@ fn usage() {
 }
 
 fn main() {
+    #[cfg(target_os = "windows")]
+    {
+        obuntu_abi_darwin::win_posix_compat::init_win_posix_stdio();
+        let _ = obuntu_platform_windows::register();
+    }
+
     let args: Vec<String> = env::args().collect();
     if args.len() < 2 {
         usage();
@@ -110,57 +122,126 @@ fn main() {
 /// `__mach-broker`: serves the per-user Mach IPC namespace on the listening socket the
 /// starting app passed as fd 3, until no app has been connected for a few seconds.
 fn run_mach_broker_daemon() -> ! {
-    extern "C" {
-        fn prctl(option: i32, arg2: usize, arg3: usize, arg4: usize, arg5: usize) -> i32;
+    #[cfg(target_os = "linux")]
+    {
+        extern "C" {
+            fn prctl(option: i32, arg2: usize, arg3: usize, arg4: usize, arg5: usize) -> i32;
+        }
+        unsafe { prctl(15, c"mach-broker".as_ptr() as usize, 0, 0, 0) };
     }
-    unsafe { prctl(15, c"mach-broker".as_ptr() as usize, 0, 0, 0) };
     obuntu_abi_darwin::mach_ipc_broker::run_broker_daemon(3, std::time::Duration::from_secs(5));
     std::process::exit(0);
 }
 
 fn cmd_probe() -> Result<(), String> {
-    let wl = obuntu_bridge_wayland::WaylandSession::probe_capabilities();
-    let gpu = obuntu_bridge_gpu::probe_gpu_capabilities();
-    let pw = obuntu_bridge_audio::probe_pipewire();
-    let txt = obuntu_bridge_wayland::TextEngine::global();
-    let mem = sample_process_memory();
+    #[cfg(target_os = "windows")]
+    {
+        let p = obuntu_platform::platform();
+        let sys = p.os.system_info();
+        let mem = p.os.process_memory_stats();
+        let gpus = p.gpu.probe_gpu_adapters();
+        let media = p.media.probe_capabilities();
+        let web = p.web.probe_capabilities();
+        let displays = p.window.enumerate_displays();
 
-    println!("=== Obuntu Mac AOT Host Capability Probe ===");
-    println!(
-        "Wayland:   libwayland-client={} libxkbcommon={} WAYLAND_DISPLAY={:?} Hyprland={:?}",
-        wl.has_libwayland_client, wl.has_libxkbcommon, wl.wayland_display_env, wl.hyprland_signature
-    );
-    println!(
-        "Text:      FreeType+HarfBuzz+Fontconfig={} sans-serif={:?}",
-        txt.is_available(),
-        txt.resolve_font_path("sans-serif")
-    );
-    println!(
-        "GPU:       {} Vulkan device(s), NVDEC={}, VA-API={}",
-        gpu.vulkan_devices.len(),
-        gpu.has_nvdec,
-        gpu.has_vaapi
-    );
-    for d in &gpu.vulkan_devices {
+        println!("=== Obuntu Mac AOT Host Capability Probe (Windows Native) ===");
         println!(
-            "           - {} [{}] Vulkan {}.{} (vendor={:#06x} dev={:#06x})",
-            d.name, d.device_type, d.api_major, d.api_minor, d.vendor_id, d.device_id
+            "Host:      {} {} ({}) | {} CPUs | RAM {:.1} GiB | ABI {:?}",
+            sys.os_name,
+            sys.os_version,
+            sys.arch,
+            sys.logical_cpus,
+            sys.total_memory_bytes as f64 / (1024.0 * 1024.0 * 1024.0),
+            p.exec.native_abi()
         );
+        println!(
+            "Window:    Win32 + DWM + DirectComposition ({} display(s))",
+            displays.len()
+        );
+        for d in &displays {
+            println!(
+                "           - {} {}x{} @{:.0}Hz scale={:.2} primary={}",
+                d.name, d.width, d.height, d.refresh_hz, d.scale_factor, d.is_primary
+            );
+        }
+        println!(
+            "GPU:       {} Vulkan/DXGI device(s) | Media: {} (NVDEC={} D3D11VA={} MF={})",
+            gpus.len(),
+            media.backend_name,
+            media.has_nvdec,
+            media.has_d3d11va,
+            media.has_media_foundation
+        );
+        for d in &gpus {
+            println!(
+                "           - {} [{}] {} (vendor={:#06x} dev={:#06x} vram={:.1} GiB)",
+                d.name,
+                if d.is_discrete { "Discrete" } else { "Integrated" },
+                d.api_version,
+                d.vendor_id,
+                d.device_id,
+                d.dedicated_vram_bytes as f64 / (1024.0 * 1024.0 * 1024.0)
+            );
+        }
+        println!("Audio:     {}", p.audio.backend_name());
+        println!("Security:  {}", p.security.backend_name());
+        println!(
+            "WebView:   {} (available={} version='{}')",
+            web.engine_name, web.available, web.version
+        );
+        println!(
+            "ABI Table: {} registered Darwin/ObjC/Swift/Bridge symbols",
+            abi_host::symbol_table().len()
+        );
+        println!("Memory:    RSS={} KiB (Working Set)", mem.rss_bytes / 1024);
+        return Ok(());
     }
-    println!("Audio:     PipeWire={} version={:?}", pw.available, pw.library_version);
-    println!(
-        "Security:  OpenSSL 3 (libcrypto.so.3)=true libsecret={}",
-        obuntu_bridge_security::has_secret_service()
-    );
-    println!(
-        "ABI Table: {} registered Darwin/ObjC/Swift/Bridge symbols",
-        abi_host::symbol_table().len()
-    );
-    println!(
-        "Memory:    RSS={} KiB, PSS={} KiB, PrivateDirty={} KiB",
-        mem.rss_kib, mem.pss_kib, mem.private_dirty_kib
-    );
-    Ok(())
+
+    #[cfg(not(target_os = "windows"))]
+    {
+        let wl = obuntu_bridge_wayland::WaylandSession::probe_capabilities();
+        let gpu = obuntu_bridge_gpu::probe_gpu_capabilities();
+        let pw = obuntu_bridge_audio::probe_pipewire();
+        let txt = obuntu_bridge_wayland::TextEngine::global();
+        let mem = sample_process_memory();
+
+        println!("=== Obuntu Mac AOT Host Capability Probe ===");
+        println!(
+            "Wayland:   libwayland-client={} libxkbcommon={} WAYLAND_DISPLAY={:?} Hyprland={:?}",
+            wl.has_libwayland_client, wl.has_libxkbcommon, wl.wayland_display_env, wl.hyprland_signature
+        );
+        println!(
+            "Text:      FreeType+HarfBuzz+Fontconfig={} sans-serif={:?}",
+            txt.is_available(),
+            txt.resolve_font_path("sans-serif")
+        );
+        println!(
+            "GPU:       {} Vulkan device(s), NVDEC={}, VA-API={}",
+            gpu.vulkan_devices.len(),
+            gpu.has_nvdec,
+            gpu.has_vaapi
+        );
+        for d in &gpu.vulkan_devices {
+            println!(
+                "           - {} [{}] Vulkan {}.{} (vendor={:#06x} dev={:#06x})",
+                d.name, d.device_type, d.api_major, d.api_minor, d.vendor_id, d.device_id
+            );
+        }
+        println!("Audio:     PipeWire={} version={:?}", pw.available, pw.library_version);
+        println!(
+            "Security:  OpenSSL 3 (libcrypto.so.3)=true libsecret={}",
+            obuntu_bridge_security::has_secret_service()
+        );
+        println!(
+            "ABI Table: {} registered Darwin/ObjC/Swift/Bridge symbols",
+            abi_host::symbol_table().len()
+        );
+        println!(
+            "Memory:    RSS={} KiB, PSS={} KiB, PrivateDirty={} KiB",
+            mem.rss_kib, mem.pss_kib, mem.private_dirty_kib
+        );
+        Ok(())
+    }
 }
 
 fn cmd_inspect(args: &[String]) -> Result<(), String> {
@@ -342,11 +423,22 @@ fn default_swift_runtime_dir() -> PathBuf {
 }
 
 fn copy_dir_recursive(src: &Path, dst: &Path) -> Result<(), String> {
-    use std::os::unix::fs::symlink;
     let meta = fs::symlink_metadata(src).map_err(|e| format!("{}: {e}", src.display()))?;
     if meta.is_symlink() {
         let target = fs::read_link(src).map_err(|e| e.to_string())?;
-        return symlink(target, dst).map_err(|e| e.to_string());
+        #[cfg(unix)]
+        return std::os::unix::fs::symlink(target, dst).map_err(|e| e.to_string());
+        #[cfg(windows)]
+        {
+            if target.is_dir() {
+                return std::os::windows::fs::symlink_dir(&target, dst)
+                    .or_else(|_| copy_dir_recursive(src, dst).map_err(std::io::Error::other))
+                    .map_err(|e| e.to_string());
+            }
+            return std::os::windows::fs::symlink_file(&target, dst)
+                .or_else(|_| fs::copy(src, dst).map(|_| ()))
+                .map_err(|e| e.to_string());
+        }
     }
     if meta.is_dir() {
         fs::create_dir_all(dst).map_err(|e| format!("{}: {e}", dst.display()))?;
@@ -965,6 +1057,16 @@ fn cmd_exec(args: &[String]) -> Result<(), String> {
     } else {
         macho_path
     };
+
+    #[cfg(target_os = "windows")]
+    if !link_only && !is_app {
+        let code = obuntu_platform_windows::macho_exec::run_macho_binary_with_pref(
+            &macho_path,
+            &prog_args,
+            pref,
+        )?;
+        std::process::exit(code);
+    }
 
     let tel = TelemetrySink::counting();
     let prog = load_macho_program(&macho_path, pref, &lib_dirs, &tel)?;

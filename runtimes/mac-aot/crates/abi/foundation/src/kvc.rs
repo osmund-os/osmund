@@ -930,15 +930,23 @@ fn teller(n: usize) -> usize {
     const WRITE: i32 = 2;
     const RUN: i32 = 4;
     const PRIVATE_MEMORY: i32 = 0x22;
+    #[cfg(all(target_arch = "x86_64", windows))]
+    let target = obuntu_kvc_win_trampoline as *const () as u64;
+    #[cfg(not(all(target_arch = "x86_64", windows)))]
+    let target = told_setter as *const () as u64;
     let mut pages = PAGES.lock().unwrap_or_else(|e| e.into_inner());
     while pages.len() <= n / (PAGE / SIZE) {
         let from = pages.len() * (PAGE / SIZE);
         let code: Vec<u8> = (from..from + PAGE / SIZE)
             .flat_map(|n| {
+                // On SysV64 r8 is arg 5; on Win64 r8 is arg 3, so pass `n` in volatile `r10`.
+                #[cfg(all(target_arch = "x86_64", windows))]
+                let mut c = vec![0x49, 0xba]; // mov r10, n
+                #[cfg(not(all(target_arch = "x86_64", windows)))]
                 let mut c = vec![0x49, 0xb8]; // mov r8, n
                 c.extend((n as u64).to_le_bytes());
-                c.extend([0x48, 0xb8]); // mov rax, told_setter
-                c.extend((told_setter as *const () as u64).to_le_bytes());
+                c.extend([0x48, 0xb8]); // mov rax, target
+                c.extend(target.to_le_bytes());
                 c.extend([0xff, 0xe0]); // jmp rax
                 c.resize(SIZE, 0xcc);
                 c
@@ -955,9 +963,111 @@ fn teller(n: usize) -> usize {
     }
     pages[n / (PAGE / SIZE)] + n % (PAGE / SIZE) * SIZE
 }
+
+#[cfg(all(target_arch = "x86_64", windows))]
+#[repr(C)]
+struct WinKvcArgs {
+    rcx: u64,
+    rdx: u64,
+    r8: u64,
+    r9: u64,
+    xmm2: f64,
+    xmm3: f64,
+}
+
+#[cfg(all(target_arch = "x86_64", windows))]
+std::arch::global_asm!(
+    ".text",
+    ".globl obuntu_kvc_win_trampoline",
+    "obuntu_kvc_win_trampoline:",
+    "sub rsp, 88",
+    "mov [rsp + 32], rcx",
+    "mov [rsp + 40], rdx",
+    "mov [rsp + 48], r8",
+    "mov [rsp + 56], r9",
+    "movsd [rsp + 64], xmm2",
+    "movsd [rsp + 72], xmm3",
+    "mov rcx, r10",
+    "lea rdx, [rsp + 32]",
+    "call {handler}",
+    "add rsp, 88",
+    "ret",
+    handler = sym told_setter_win,
+);
+
+#[cfg(all(target_arch = "x86_64", windows))]
+unsafe extern "C-unwind" {
+    fn obuntu_kvc_win_trampoline();
+}
+
+#[cfg(all(target_arch = "x86_64", windows))]
+extern "C-unwind" fn told_setter_win(n: usize, args: *const WinKvcArgs) -> u64 {
+    let a = unsafe { &*args };
+    let o = a.rcx as Id;
+    let sel = a.rdx as Sel;
+    let s = {
+        let g = watches();
+        g.setters[n].clone()
+    };
+    let go = || {
+        let of = crate::invocation::argument_type(&s.kind, 2);
+        let first_ch = first(&of);
+        let sz = size_of_type(&of);
+        if !guest_imps_are_hooked() {
+            match (first_ch, sz) {
+                (b'd', _) => {
+                    let f: extern "C-unwind" fn(Id, Sel, f64) -> u64 = unsafe { std::mem::transmute(s.was) };
+                    return f(o, sel, a.xmm2);
+                }
+                (b'f', _) => {
+                    let f: extern "C-unwind" fn(Id, Sel, f32) -> u64 = unsafe { std::mem::transmute(s.was) };
+                    return f(o, sel, f32::from_bits(a.xmm2.to_bits() as u32));
+                }
+                (b'{', 32) if a.r8 >= 0x1000 => {
+                    let rect = unsafe { *(a.r8 as *const GuestRect) };
+                    let f: extern "C-unwind" fn(Id, Sel, GuestRect) -> u64 = unsafe { std::mem::transmute(s.was) };
+                    return f(o, sel, rect);
+                }
+                _ => {
+                    let f: extern "C-unwind" fn(Id, Sel, u64, u64) -> u64 = unsafe { std::mem::transmute(s.was) };
+                    return f(o, sel, a.r8, a.r9);
+                }
+            }
+        }
+        let mut arg_bytes = Vec::new();
+        match (first_ch, sz) {
+            (b'f' | b'd', _) => arg_bytes.extend_from_slice(&a.xmm2.to_le_bytes()[..sz.min(8)]),
+            (b'{', n_sz) if n_sz > 8 && a.r8 >= 0x1000 => {
+                arg_bytes.extend_from_slice(unsafe { std::slice::from_raw_parts(a.r8 as *const u8, n_sz) });
+            }
+            _ => arg_bytes.extend_from_slice(&a.r8.to_le_bytes()[..sz.min(8)]),
+        }
+        let mut call_args = vec![arg_bytes];
+        if s.change == INSERTION {
+            call_args.push(a.r9.to_le_bytes().to_vec());
+        }
+        call_typed(o, sel, s.was as P, &s.kind, &call_args);
+        0
+    };
+    if observers_of(o, &s.key).is_empty() {
+        return go();
+    }
+    let which = match s.change {
+        INSERTION => indexes(a.r9 as usize),
+        REMOVAL => indexes(a.r8 as usize),
+        _ => NIL,
+    };
+    will(o, &s.key, s.change, which);
+    let r = go();
+    did(o, &s.key, s.change, which);
+    r
+}
+
+#[cfg(not(all(target_arch = "x86_64", windows)))]
 type Set = extern "C-unwind" fn(Id, Sel, u64, u64, usize, usize, f64, f64, f64, f64, GuestRect) -> u64;
 /// Every way a value can arrive at once: in one or two registers of either kind, or on the
 /// stack. All are handed on as they came.
+#[cfg(not(all(target_arch = "x86_64", windows)))]
 #[allow(clippy::too_many_arguments)]
 extern "C-unwind" fn told_setter(o: Id, sel: Sel, a: u64, b: u64, n: usize, _: usize, x: f64, y: f64, z: f64, t: f64, r: GuestRect) -> u64 {
     // Code of another processor's has a rectangle in four registers, not on the stack.

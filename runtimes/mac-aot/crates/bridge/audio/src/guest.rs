@@ -22,6 +22,7 @@ fn page_cache() -> &'static RwLock<HashMap<u64, bool>> {
     CACHE.get_or_init(Default::default)
 }
 
+#[cfg(unix)]
 fn mapped_executable(addr: u64) -> Option<bool> {
     let maps = std::fs::read_to_string("/proc/self/maps").ok()?;
     maps.lines().find_map(|line| {
@@ -31,6 +32,36 @@ fn mapped_executable(addr: u64) -> Option<bool> {
         let hi = u64::from_str_radix(hi, 16).ok()?;
         (addr >= lo && addr < hi).then(|| rest.as_bytes().get(2) == Some(&b'x'))
     })
+}
+
+#[cfg(windows)]
+fn mapped_executable(addr: u64) -> Option<bool> {
+    #[repr(C)]
+    struct MemoryBasicInformation {
+        base_address: *mut c_void,
+        allocation_base: *mut c_void,
+        allocation_protect: u32,
+        partition_id: u16,
+        _pad: u16,
+        region_size: usize,
+        state: u32,
+        protect: u32,
+        kind: u32,
+    }
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn VirtualQuery(addr: *const c_void, buf: *mut MemoryBasicInformation, len: usize) -> usize;
+    }
+    let mut mbi = std::mem::MaybeUninit::<MemoryBasicInformation>::zeroed();
+    let n = unsafe {
+        VirtualQuery(addr as *const c_void, mbi.as_mut_ptr(), std::mem::size_of::<MemoryBasicInformation>())
+    };
+    if n == 0 {
+        return Some(false);
+    }
+    let mbi = unsafe { mbi.assume_init() };
+    // PAGE_EXECUTE (0x10) | PAGE_EXECUTE_READ (0x20) | PAGE_EXECUTE_READWRITE (0x40) | PAGE_EXECUTE_WRITECOPY (0x80)
+    Some((mbi.protect & 0xF0) != 0)
 }
 
 /// Whether `func` is host-architecture code (compiled for x86_64, or part of the runtime).

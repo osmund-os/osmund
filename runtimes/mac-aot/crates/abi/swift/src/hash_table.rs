@@ -43,7 +43,7 @@ impl Table {
         let class = if is_set {
             #[cfg(target_arch = "x86_64")]
             if ext.ma_set_storage != 0 {
-                let f: extern "C" fn(usize, *const c_void, *const c_void) -> crate::metadata::MetadataResponse =
+                let f: extern "sysv64" fn(usize, *const c_void, *const c_void) -> crate::metadata::MetadataResponse =
                     unsafe { std::mem::transmute(ext.ma_set_storage as usize) };
                 f(0, key as *const c_void, hashable as *const c_void).value
             } else {
@@ -56,7 +56,7 @@ impl Table {
         } else {
             #[cfg(target_arch = "x86_64")]
             if ext.ma_dict_storage != 0 {
-                let f: extern "C" fn(usize, *const c_void, *const c_void, *const c_void) -> crate::metadata::MetadataResponse =
+                let f: extern "sysv64" fn(usize, *const c_void, *const c_void, *const c_void) -> crate::metadata::MetadataResponse =
                     unsafe { std::mem::transmute(ext.ma_dict_storage as usize) };
                 f(0, key as *const c_void, value as *const c_void, hashable as *const c_void).value
             } else {

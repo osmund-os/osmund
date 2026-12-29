@@ -186,6 +186,16 @@ extern "C-unwind" fn app_icon_image(app: *mut c_void, _: *const c_char) -> *mut 
             return load(app, "applicationIconImage") as *mut c_void;
         }
     }
+    // Synthesize a clean generic 64x64 application icon when no desktop icon theme is present (e.g. Windows).
+    let png = obuntu_bridge_wayland::png_bytes(64, 64, &vec![0x4au8; 64 * 64 * 4]);
+    let data = obuntu_abi_foundation::collections::nsdata_from_bytes(&png);
+    let img = send(send(image_cls, "alloc", 0), "initWithData:", data as usize);
+    objc_release(data);
+    if !img.is_null() {
+        store(app, "applicationIconImage", Kind::Strong, img as u64);
+        objc_release(img);
+        return load(app, "applicationIconImage") as *mut c_void;
+    }
     std::ptr::null_mut()
 }
 

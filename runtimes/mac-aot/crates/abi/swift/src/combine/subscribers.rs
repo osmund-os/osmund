@@ -338,7 +338,7 @@ fn word_types() -> &'static [(u64, u64); 2] {
         )
     })
 }
-extern "C" fn word_accessor<const I: usize>(_request: usize) -> MetadataResponse {
+extern "sysv64" fn word_accessor<const I: usize>(_request: usize) -> MetadataResponse {
     MetadataResponse { value: word_types()[I].1 as *const c_void, state: 0 }
 }
 
@@ -426,7 +426,7 @@ extern "C" fn body_subscriber_box_init(f: &mut SwiftFrame) {
     f.ret1(SUBSCRIBER_BOX.make_of(f.self_, |at| init_take(base, at, f.arg(0))));
 }
 crate::swift_entry!(obuntu_aot_comb_subscriber_box_init, body_subscriber_box_init);
-extern "C" fn subscriber_box_accessor(_request: usize, a: usize, b: usize, c: usize) -> MetadataResponse {
+extern "sysv64" fn subscriber_box_accessor(_request: usize, a: usize, b: usize, c: usize) -> MetadataResponse {
     gtype::access(SUBSCRIBER_BOX.descriptor(), [a, b, c])
 }
 
@@ -483,7 +483,7 @@ fn any_subscriber_conformance() -> u64 {
 
 // ---------------------------------------------------------------- symbols
 
-extern "C" fn cancellable_accessor(_request: usize) -> MetadataResponse {
+extern "sysv64" fn cancellable_accessor(_request: usize) -> MetadataResponse {
     MetadataResponse { value: cancellable_type() as *const c_void, state: 0 }
 }
 

@@ -1,7 +1,9 @@
 //! Text in the encodings there were before Unicode, converted by the C library.
 
+#[cfg(not(windows))]
 use std::ffi::{c_char, c_int, c_void, CString};
 
+#[cfg(not(windows))]
 extern "C" {
     fn iconv_open(to: *const c_char, from: *const c_char) -> *mut c_void;
     fn iconv(cd: *mut c_void, from: *mut *const u8, left: *mut usize, to: *mut *mut u8, room: *mut usize) -> usize;
@@ -48,10 +50,12 @@ pub(crate) const ENCODINGS: &[(u32, usize, &str)] = &[
     (0x0940, 0x8000_0940, "euc-kr"),
 ];
 
+#[cfg(not(windows))]
 fn name(encoding: usize) -> Option<CString> {
     ENCODINGS.iter().find(|e| e.1 == encoding).and_then(|e| CString::new(e.2.to_uppercase()).ok())
 }
 /// What does not convert is a question mark if that may be, or else there is no result.
+#[cfg(not(windows))]
 fn convert(bytes: &[u8], from: &CString, to: &CString, unit: impl Fn(&[u8]) -> usize, lossy: bool) -> Option<Vec<u8>> {
     let cd = unsafe { iconv_open(to.as_ptr(), from.as_ptr()) };
     if cd as isize == -1 {
@@ -96,9 +100,99 @@ fn convert(bytes: &[u8], from: &CString, to: &CString, unit: impl Fn(&[u8]) -> u
     out.truncate(at);
     ok.then_some(out)
 }
+#[cfg(not(windows))]
 fn utf8() -> CString {
     CString::from(c"UTF-8")
 }
+
+#[cfg(windows)]
+fn win_codepage(encoding: usize) -> Option<u32> {
+    Some(match encoding {
+        4 => 65001,          // utf-8
+        1 => 20127,          // us-ascii
+        5 => 28591,          // iso-8859-1
+        9 => 28592,          // iso-8859-2
+        12 => 1252,          // windows-1252
+        15 => 1250,          // windows-1250
+        11 => 1251,          // windows-1251
+        13 => 1253,          // windows-1253
+        14 => 1254,          // windows-1254
+        30 => 10000,         // macintosh (MacRoman)
+        8 => 932,            // shift_jis
+        3 => 20932,          // euc-jp
+        21 => 50220,         // iso-2022-jp
+        0x8000_0203 => 28593,
+        0x8000_0204 => 28594,
+        0x8000_0205 => 28595,
+        0x8000_0206 => 28596,
+        0x8000_0207 => 28597,
+        0x8000_0208 => 28598,
+        0x8000_0209 => 28599,
+        0x8000_020F => 28605,
+        0x8000_0505 => 1255,
+        0x8000_0506 => 1256,
+        0x8000_0507 => 1257,
+        0x8000_0508 => 1258,
+        0x8000_0A02 => 20866, // koi8-r
+        0x8000_0A03 => 950,   // big5
+        0x8000_0632 => 54936, // gb18030
+        0x8000_0930 => 936,   // gb2312
+        0x8000_0940 => 51949, // euc-kr
+        _ => return None,
+    })
+}
+
+#[cfg(windows)]
+#[link(name = "kernel32")]
+extern "system" {
+    fn MultiByteToWideChar(cp: u32, flags: u32, src: *const u8, src_len: i32, dst: *mut u16, dst_len: i32) -> i32;
+    fn WideCharToMultiByte(cp: u32, flags: u32, src: *const u16, src_len: i32, dst: *mut u8, dst_len: i32, def_ch: *const u8, used_def: *mut i32) -> i32;
+}
+
+#[cfg(windows)]
+fn win_encode(s: &str, cp: u32, lossy: bool) -> Option<Vec<u8>> {
+    if s.is_empty() {
+        return Some(Vec::new());
+    }
+    let wide: Vec<u16> = s.encode_utf16().collect();
+    // WC_NO_BEST_FIT_CHARS (0x400) is invalid on 50220/54936/65001.
+    let flags = if matches!(cp, 50220 | 54936 | 65001) { 0 } else { 0x0400 };
+    let mut used_def = 0i32;
+    let used_ptr = if matches!(cp, 50220 | 54936 | 65001) { std::ptr::null_mut() } else { &mut used_def };
+    let need = unsafe { WideCharToMultiByte(cp, flags, wide.as_ptr(), wide.len() as i32, std::ptr::null_mut(), 0, std::ptr::null(), used_ptr) };
+    if need <= 0 {
+        return None;
+    }
+    let mut out = vec![0u8; need as usize];
+    used_def = 0;
+    let n = unsafe { WideCharToMultiByte(cp, flags, wide.as_ptr(), wide.len() as i32, out.as_mut_ptr(), need, std::ptr::null(), used_ptr) };
+    if n <= 0 || (!lossy && used_def != 0) {
+        return None;
+    }
+    out.truncate(n as usize);
+    Some(out)
+}
+
+#[cfg(windows)]
+fn win_decode(b: &[u8], cp: u32) -> Option<String> {
+    if b.is_empty() {
+        return Some(String::new());
+    }
+    // MB_ERR_INVALID_CHARS (0x0008) is invalid on 50220.
+    let flags = if cp == 50220 { 0 } else { 0x0008 };
+    let need = unsafe { MultiByteToWideChar(cp, flags, b.as_ptr(), b.len() as i32, std::ptr::null_mut(), 0) };
+    if need <= 0 {
+        return None;
+    }
+    let mut wide = vec![0u16; need as usize];
+    let n = unsafe { MultiByteToWideChar(cp, flags, b.as_ptr(), b.len() as i32, wide.as_mut_ptr(), need) };
+    if n <= 0 {
+        return None;
+    }
+    wide.truncate(n as usize);
+    String::from_utf16(&wide).ok()
+}
+
 const ASCII: usize = 1;
 const UTF8: usize = 4;
 /// Text in an encoding other than one of 16 or 32 bits; `None` if it has characters that are
@@ -109,8 +203,15 @@ pub(crate) fn encode(s: &str, encoding: usize, lossy: bool) -> Option<Vec<u8>> {
         ASCII if s.is_ascii() => Some(s.as_bytes().to_vec()),
         ASCII => lossy.then(|| s.chars().map(|c| if c.is_ascii() { c as u8 } else { b'?' }).collect()),
         _ => {
-            let width = |b: &[u8]| 1 + b.iter().skip(1).take_while(|b| **b & 0xc0 == 0x80).count();
-            convert(s.as_bytes(), &utf8(), &name(encoding)?, width, lossy)
+            #[cfg(windows)]
+            {
+                win_encode(s, win_codepage(encoding)?, lossy)
+            }
+            #[cfg(not(windows))]
+            {
+                let width = |b: &[u8]| 1 + b.iter().skip(1).take_while(|b| **b & 0xc0 == 0x80).count();
+                convert(s.as_bytes(), &utf8(), &name(encoding)?, width, lossy)
+            }
         }
     }
 }
@@ -118,7 +219,16 @@ pub(crate) fn decode(b: &[u8], encoding: usize) -> Option<String> {
     match encoding {
         UTF8 => String::from_utf8(b.to_vec()).ok(),
         ASCII => b.is_ascii().then(|| String::from_utf8_lossy(b).into_owned()),
-        _ => String::from_utf8(convert(b, &name(encoding)?, &utf8(), |_| 1, false)?).ok(),
+        _ => {
+            #[cfg(windows)]
+            {
+                win_decode(b, win_codepage(encoding)?)
+            }
+            #[cfg(not(windows))]
+            {
+                String::from_utf8(convert(b, &name(encoding)?, &utf8(), |_| 1, false)?).ok()
+            }
+        }
     }
 }
 

@@ -2234,7 +2234,7 @@ mod tests {
         }
 
         static COMPLETION_CALLS: AtomicUsize = AtomicUsize::new(0);
-        extern "C" fn test_inst_fn(
+        extern "sysv64" fn test_inst_fn(
             desc: *const c_void,
             args: *const *const c_void,
             pat: *const c_void,
@@ -2242,7 +2242,7 @@ mod tests {
             let m = metadata::swift_allocateGenericValueMetadata(desc, args, pat, 0x18);
             metadata::MetadataResponse { value: m, state: 0 }
         }
-        extern "C" fn test_comp_fn(
+        extern "sysv64" fn test_comp_fn(
             meta: *mut c_void,
             _ctx: *mut c_void,
             _pat: *const c_void,
@@ -2790,7 +2790,7 @@ mod tests {
         extern "C" fn custom_noop(_v: *mut c_void, _m: *const c_void) {}
         extern "C" fn custom_noop_tag(_v: *mut c_void, _t: u32, _m: *const c_void) {}
 
-        extern "C" fn singleton_completion_fn(
+        extern "sysv64" fn singleton_completion_fn(
             meta: *mut c_void,
             _ctx: *mut c_void,
             desc: *const c_void,
@@ -3102,7 +3102,7 @@ mod tests {
 
         // 1. Exact ChatGPT.framework 0x175b2c..0x175b68 path:
         //    __DataStorageCMa -> read +0x30/+0x34 -> swift_allocObject -> init(bytes:length:) -> InlineSlice
-        let ma_fn: extern "C" fn(usize) -> metadata::MetadataResponse =
+        let ma_fn: extern "sysv64" fn(usize) -> metadata::MetadataResponse =
             unsafe { std::mem::transmute(syms["_$s10Foundation13__DataStorageCMa"]) };
         let resp = ma_fn(0);
         assert!(!resp.value.is_null());

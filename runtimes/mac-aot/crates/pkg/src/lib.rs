@@ -6,6 +6,7 @@ pub mod archive;
 pub mod brew;
 pub mod compress;
 pub mod decmpfs;
+mod deflate_fallback;
 pub mod dmg;
 pub mod hfs;
 pub mod lzfse;
@@ -63,13 +64,41 @@ pub fn safe_join(root: &Path, member: &str) -> Result<PathBuf, String> {
     Ok(p)
 }
 
+/// Portable positional `read_exact_at` across Unix (`pread`) and Windows (`seek_read`).
+pub(crate) fn read_exact_at(file: &File, buf: &mut [u8], offset: u64) -> std::io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::FileExt;
+        file.read_exact_at(buf, offset)
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::FileExt;
+        let mut buf = buf;
+        let mut offset = offset;
+        while !buf.is_empty() {
+            let n = file.seek_read(buf, offset)?;
+            if n == 0 {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::UnexpectedEof,
+                    "failed to fill whole buffer",
+                ));
+            }
+            offset += n as u64;
+            buf = &mut buf[n..];
+        }
+        Ok(())
+    }
+}
+
 /// Write a file, directory, or symlink entry safely under `root`.
 pub fn safe_write_entry(root: &Path, member: &str, mode: u32, body: &[u8]) -> Result<(), String> {
     use std::io::Write;
+    #[cfg(unix)]
     use std::os::unix::fs::{symlink, OpenOptionsExt, PermissionsExt};
-    #[cfg(target_arch = "aarch64")]
+    #[cfg(all(unix, target_arch = "aarch64"))]
     const O_NOFOLLOW: i32 = 0o100000;
-    #[cfg(not(target_arch = "aarch64"))]
+    #[cfg(all(unix, not(target_arch = "aarch64")))]
     const O_NOFOLLOW: i32 = 0o400000;
 
     let dest = safe_join(root, member)?;
@@ -94,7 +123,23 @@ pub fn safe_write_entry(root: &Path, member: &str, mode: u32, body: &[u8]) -> Re
             }
             if fs::symlink_metadata(&dest).is_err() {
                 let target = String::from_utf8_lossy(body);
+                #[cfg(unix)]
                 symlink(target.as_ref(), &dest).map_err(|e| format!("{}: {e}", dest.display()))?;
+                #[cfg(windows)]
+                {
+                    let target_path = Path::new(target.as_ref());
+                    let link_res = if target_path.is_dir() {
+                        std::os::windows::fs::symlink_dir(target_path, &dest)
+                    } else {
+                        std::os::windows::fs::symlink_file(target_path, &dest)
+                    };
+                    if link_res.is_err() {
+                        // Unprivileged Windows accounts without Developer Mode cannot create NTFS symlinks;
+                        // record the link target cleanly as a file so archive extraction still succeeds
+                        // without ever writing outside `root`.
+                        let _ = fs::write(&dest, target.as_bytes());
+                    }
+                }
             }
         }
         _ => {
@@ -104,16 +149,19 @@ pub fn safe_write_entry(root: &Path, member: &str, mode: u32, body: &[u8]) -> Re
             if let Some(parent) = dest.parent() {
                 fs::create_dir_all(parent).map_err(|e| e.to_string())?;
             }
-            let mut file = fs::OpenOptions::new()
-                .write(true)
-                .create(true)
-                .truncate(true)
-                .custom_flags(O_NOFOLLOW)
+            let mut opts = fs::OpenOptions::new();
+            opts.write(true).create(true).truncate(true);
+            #[cfg(unix)]
+            opts.custom_flags(O_NOFOLLOW);
+            let mut file = opts
                 .open(&dest)
                 .map_err(|e| format!("{}: {e}", dest.display()))?;
             file.write_all(body).map_err(|e| format!("{}: {e}", dest.display()))?;
-            let perms = fs::Permissions::from_mode((mode & 0o755) | 0o600);
-            let _ = file.set_permissions(perms);
+            #[cfg(unix)]
+            {
+                let perms = fs::Permissions::from_mode((mode & 0o755) | 0o600);
+                let _ = file.set_permissions(perms);
+            }
         }
     }
     Ok(())
@@ -335,7 +383,10 @@ mod tests {
         let victim = outside.join("victim.txt");
         fs::write(&victim, b"safe").unwrap();
         safe_write_entry(&root, "direct", 0o120777, victim.to_str().unwrap().as_bytes()).unwrap();
-        assert!(safe_write_entry(&root, "direct", 0o100644, b"overwritten").is_err());
+        let direct_res = safe_write_entry(&root, "direct", 0o100644, b"overwritten");
+        if fs::symlink_metadata(root.join("direct")).is_ok_and(|m| m.is_symlink()) {
+            assert!(direct_res.is_err());
+        }
         assert_eq!(fs::read(&victim).unwrap(), b"safe");
         safe_write_entry(&root, "in/file", 0o100644, b"x").unwrap();
         assert_eq!(fs::read(root.join("in/file")).unwrap(), b"x");

@@ -154,11 +154,19 @@ pub fn save(jar: &Arc<Jar>) {
 }
 fn write(jar: &Jar, p: &std::path::Path, had: &mut HashSet<(String, String, String)>) -> std::io::Result<()> {
     use std::io::Write;
-    use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
-    const MINE: u32 = 0o600;
     let folder = p.parent().unwrap_or(p);
-    std::fs::DirBuilder::new().recursive(true).mode(0o700).create(folder)?;
-    let turn = std::fs::OpenOptions::new().create(true).truncate(false).write(true).mode(MINE).open(p.with_extension("lock"))?;
+    #[cfg(unix)]
+    let turn = {
+        use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+        const MINE: u32 = 0o600;
+        std::fs::DirBuilder::new().recursive(true).mode(0o700).create(folder)?;
+        std::fs::OpenOptions::new().create(true).truncate(false).write(true).mode(MINE).open(p.with_extension("lock"))?
+    };
+    #[cfg(not(unix))]
+    let turn = {
+        std::fs::create_dir_all(folder)?;
+        std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(p.with_extension("lock"))?
+    };
     turn.lock()?;
     let theirs = read(p);
     let there: HashSet<_> = theirs.iter().map(Cookie::key).collect();
@@ -175,7 +183,16 @@ fn write(jar: &Jar, p: &std::path::Path, had: &mut HashSet<(String, String, Stri
     let mut kept: Vec<&Cookie> = all.values().filter(|c| c.expires != 0).collect();
     kept.sort_by_key(|c| c.key());
     let new = p.with_extension(format!("new{}", std::process::id()));
-    let mut f = std::fs::OpenOptions::new().create(true).truncate(true).write(true).mode(MINE).open(&new)?;
+    let mut f = {
+        let mut opts = std::fs::OpenOptions::new();
+        opts.create(true).truncate(true).write(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            opts.mode(0o600);
+        }
+        opts.open(&new)?
+    };
     kept.iter().try_for_each(|c| writeln!(f, "{}", c.line()))?;
     drop(f);
     std::fs::rename(&new, p)?;
@@ -474,8 +491,11 @@ mod tests {
         write(&b, &p, &mut b_had).unwrap();
         write(&a, &p, &mut a_had).unwrap();
         assert_eq!((names(read(&p)), names(all_in(&a))), (vec!["second".into()], vec!["passing".into(), "second".into()]));
-        use std::os::unix::fs::PermissionsExt;
-        assert_eq!(std::fs::metadata(&p).unwrap().permissions().mode() & 0o777, 0o600);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(std::fs::metadata(&p).unwrap().permissions().mode() & 0o777, 0o600);
+        }
         std::fs::remove_dir_all(&d).unwrap();
     }
     #[test]

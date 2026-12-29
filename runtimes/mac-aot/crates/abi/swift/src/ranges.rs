@@ -62,19 +62,19 @@ fn range_expression_proto() -> u64 {
     })
 }
 
-extern "C" fn range_accessor(_request: usize, bound: usize, comparable: usize) -> MetadataResponse {
+extern "sysv64" fn range_accessor(_request: usize, bound: usize, comparable: usize) -> MetadataResponse {
     gtype::access(all_descriptors()[0], [bound, comparable, 0])
 }
-extern "C" fn closed_range_accessor(_request: usize, bound: usize, comparable: usize) -> MetadataResponse {
+extern "sysv64" fn closed_range_accessor(_request: usize, bound: usize, comparable: usize) -> MetadataResponse {
     gtype::access(all_descriptors()[1], [bound, comparable, 0])
 }
-extern "C" fn partial_from_accessor(_request: usize, bound: usize, comparable: usize) -> MetadataResponse {
+extern "sysv64" fn partial_from_accessor(_request: usize, bound: usize, comparable: usize) -> MetadataResponse {
     gtype::access(all_descriptors()[2], [bound, comparable, 0])
 }
-extern "C" fn partial_up_to_accessor(_request: usize, bound: usize, comparable: usize) -> MetadataResponse {
+extern "sysv64" fn partial_up_to_accessor(_request: usize, bound: usize, comparable: usize) -> MetadataResponse {
     gtype::access(all_descriptors()[3], [bound, comparable, 0])
 }
-extern "C" fn partial_through_accessor(_request: usize, bound: usize, comparable: usize) -> MetadataResponse {
+extern "sysv64" fn partial_through_accessor(_request: usize, bound: usize, comparable: usize) -> MetadataResponse {
     gtype::access(all_descriptors()[4], [bound, comparable, 0])
 }
 

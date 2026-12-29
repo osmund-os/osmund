@@ -10,6 +10,10 @@ pub mod block_calls;
 pub mod commpage;
 mod mach_threads;
 pub mod compression;
+#[cfg(unix)]
+pub mod copyfile;
+#[cfg(not(unix))]
+#[path = "copyfile_win.rs"]
 pub mod copyfile;
 pub mod counted;
 pub mod fast;
@@ -18,12 +22,24 @@ pub mod threads;
 pub mod tidy;
 pub mod disks;
 pub mod marks;
+#[cfg(unix)]
+pub mod message_port;
+#[cfg(not(unix))]
+#[path = "message_port_win.rs"]
 pub mod message_port;
 pub mod oslog;
 pub mod pcsc;
 pub mod power;
+#[cfg(unix)]
+pub mod programs;
+#[cfg(not(unix))]
+#[path = "programs_win.rs"]
 pub mod programs;
 mod terminals;
+#[cfg(unix)]
+pub mod fs_events;
+#[cfg(not(unix))]
+#[path = "fs_events_win.rs"]
 pub mod fs_events;
 pub mod notify;
 pub mod signals;
@@ -63,6 +79,8 @@ pub mod stdio;
 pub mod stdio_ext;
 pub mod sync;
 pub mod sysconfig;
+#[cfg(windows)]
+pub mod win_posix_compat;
 pub mod sysctl;
 pub mod sysctl_db;
 pub mod sysctl_route;
@@ -90,11 +108,11 @@ extern "C" {
     fn geteuid() -> u32;
     fn getgid() -> u32;
     fn getegid() -> u32;
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     fn read(fd: c_int, buf: *mut c_void, count: usize) -> isize;
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     fn write(fd: c_int, buf: *const c_void, count: usize) -> isize;
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     fn close(fd: c_int) -> c_int;
     fn usleep(usec: u32) -> c_int;
     fn clock_gettime(clk_id: c_int, tp: *mut c_void) -> c_int;
@@ -411,6 +429,7 @@ mod tests {
     use super::*;
     use std::ffi::CString;
 
+    #[cfg(unix)]
     #[test]
     fn darwin_stdio_mach_kqueue_sysctl_and_cf_work_natively() {
         // Test sysctlbyname on real host
@@ -455,6 +474,7 @@ mod tests {
         sysctl::cf_release(cf);
     }
 
+    #[cfg(unix)]
     #[test]
     fn all_expanded_darwin_symbols_are_registered() {
         let mut syms = HashMap::new();
@@ -500,6 +520,7 @@ mod tests {
         }
     }
 
+    #[cfg(unix)]
     #[test]
     fn darwin_math_fortified_env_and_arch_info() {
         let sc = posix::darwin_sincos_stret(std::f64::consts::FRAC_PI_6);
@@ -1029,6 +1050,7 @@ mod tests {
         sysctl::cf_release(missing_k);
     }
 
+    #[cfg(unix)]
     #[test]
     fn gcd_data_context_pthread_mach_and_io_ax_work() {
         use std::sync::atomic::{AtomicBool, Ordering};
@@ -1291,6 +1313,7 @@ mod tests {
         sync::dispatch_release(sq);
     }
 
+    #[cfg(unix)]
     #[test]
     fn cross_client_mach_ipc_broker_bootstrap_complex_ports_and_ool() {
         use mach_ipc_broker::{
@@ -1409,6 +1432,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&tmp_dir);
     }
 
+    #[cfg(unix)]
     #[test]
     fn chromium_waitable_event_mach_port_lifecycle_and_concurrency() {
         use crate::mach_ipc::{
@@ -1547,6 +1571,7 @@ mod tests {
         );
     }
 
+    #[cfg(unix)]
     #[test]
     fn darwin_xattr_and_strerror_errno_translation() {
         // 1. Errno bidirectional mapping for xattr & common BSD errors
@@ -1630,6 +1655,7 @@ mod tests {
         let _ = std::fs::remove_file(&test_path);
     }
 
+    #[cfg(unix)]
     #[test]
     fn mach_port_set_insert_extract_move_and_multiplexed_recv() {
         use crate::mach_ipc::{
@@ -1789,6 +1815,7 @@ mod tests {
         assert_eq!(mach_port_destruct(1, port_b, -1, 0), KERN_SUCCESS);
     }
 
+    #[cfg(unix)]
     #[test]
     fn mach_audit_trailer_dispatch_source_mach_recv_and_crt_pthread_attr() {
         use crate::mach_ipc::{
@@ -2023,6 +2050,7 @@ mod tests {
         assert_eq!(unsafe { pthread_attr_destroy(attr.as_mut_ptr()) }, 0);
     }
 
+    #[cfg(unix)]
     #[test]
     fn cross_client_mach_memory_entry_zero_copy_and_ro_protection() {
         use crate::mach_ipc_broker::{
@@ -2195,6 +2223,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&tmp_dir);
     }
 
+    #[cfg(unix)]
     #[test]
     fn cross_client_fileport_makeport_makefd_and_task_self_trap() {
         use crate::mach_ipc_broker::{
@@ -2272,6 +2301,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&tmp_dir);
     }
 
+    #[cfg(unix)]
     #[test]
     fn iokit_gpu_pci_cscheckfix_fcntl_getpath_and_gs_tls() {
         // 1. __CSCheckFixDisable registered and callable
@@ -2496,6 +2526,7 @@ mod tests {
         sync::dispatch_release(q);
     }
 
+    #[cfg(unix)]
     #[test]
     fn darwin_getaddrinfo_freeaddrinfo_getnameinfo_and_socket_connect() {
         use crate::socket::{
@@ -2671,6 +2702,7 @@ mod tests {
         darwin_freeaddrinfo(res_udp);
     }
 
+    #[cfg(unix)]
     #[test]
     fn cf_runloop_before_after_waiting_observers_hook_and_mach_port_source() {
         use std::sync::atomic::{AtomicUsize, Ordering};
@@ -3397,6 +3429,7 @@ mod tests {
         assert_eq!(LIVE_REFS.load(Ordering::Acquire), 0);
     }
 
+    #[cfg(unix)]
     #[test]
     fn mach_waitable_event_concurrent_signal_and_broker_fd_gc_and_shm_entries() {
         use crate::mach_ipc_broker::{

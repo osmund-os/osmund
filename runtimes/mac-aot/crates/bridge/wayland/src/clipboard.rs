@@ -1,31 +1,51 @@
 //! The desktop's clipboard (`wl_data_device`): what other programs copied, and what this one
 //! has for them.
 
+#[cfg(unix)]
 use crate::window::NativeWaylandWindow;
+#[cfg(unix)]
 use crate::wire::*;
+#[cfg(unix)]
 use std::collections::HashMap;
+#[cfg(unix)]
 use std::io::{Read, Write};
+#[cfg(unix)]
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+#[cfg(unix)]
 use std::sync::atomic::{AtomicU64, Ordering::SeqCst};
 use std::sync::Arc;
+#[cfg(unix)]
 use std::time::{Duration, Instant};
 
+#[cfg(unix)]
 const MANAGER_CREATE_SOURCE: u16 = 0;
+#[cfg(unix)]
 const MANAGER_GET_DEVICE: u16 = 1;
+#[cfg(unix)]
 const DEVICE_SET_SELECTION: u16 = 1;
+#[cfg(unix)]
 const DEVICE_EV_OFFER: u16 = 0;
+#[cfg(unix)]
 const DEVICE_EV_SELECTION: u16 = 5;
+#[cfg(unix)]
 const SOURCE_OFFER: u16 = 0;
+#[cfg(unix)]
 const SOURCE_DESTROY: u16 = 1;
+#[cfg(unix)]
 const SOURCE_EV_SEND: u16 = 1;
+#[cfg(unix)]
 const SOURCE_EV_CANCELLED: u16 = 2;
+#[cfg(unix)]
 const OFFER_RECEIVE: u16 = 1;
+#[cfg(unix)]
 const OFFER_DESTROY: u16 = 2;
+#[cfg(unix)]
 const OFFER_EV_OFFER: u16 = 0;
 
 /// Kinds of content, by their MIME type, with what they are.
 pub type Contents = Arc<Vec<(String, Vec<u8>)>>;
 
+#[cfg(unix)]
 #[derive(Default)]
 pub(crate) struct Clipboard {
     pub manager: u32,
@@ -38,8 +58,10 @@ pub(crate) struct Clipboard {
     /// When the desktop's clipboard last became another program's, among all windows.
     changed: u64,
 }
+#[cfg(unix)]
 static CHANGES: AtomicU64 = AtomicU64::new(0);
 
+#[cfg(unix)]
 impl NativeWaylandWindow {
     pub(crate) fn open_clipboard(&mut self) -> Result<(), String> {
         if self.clipboard.manager == 0 || self.ids.seat == 0 {
@@ -192,6 +214,7 @@ impl NativeWaylandWindow {
 }
 
 /// Writes what was asked for. Whoever reads it may be slow, or be waiting for this program.
+#[cfg(unix)]
 pub(crate) fn hand_over(to: OwnedFd, given: Contents, kind: String) {
     let mut file = std::fs::File::from(to);
     std::thread::spawn(move || {
@@ -201,6 +224,7 @@ pub(crate) fn hand_over(to: OwnedFd, given: Contents, kind: String) {
     });
 }
 
+#[cfg(unix)]
 fn pipe() -> std::io::Result<(OwnedFd, OwnedFd)> {
     extern "C" {
         fn pipe2(fds: *mut i32, flags: i32) -> i32;
@@ -213,7 +237,7 @@ fn pipe() -> std::io::Result<(OwnedFd, OwnedFd)> {
     Ok(unsafe { (OwnedFd::from_raw_fd(fds[0]), OwnedFd::from_raw_fd(fds[1])) })
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 pub(crate) mod tests {
     use super::*;
     use crate::window::SizeLimits;

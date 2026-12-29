@@ -8,6 +8,7 @@ use std::ffi::{c_char, c_int, c_void, CStr, CString};
 use std::sync::Mutex;
 
 const DARWIN_AT_FDCWD: c_int = -2;
+#[cfg(unix)]
 const LINUX_AT_FDCWD: c_int = -100;
 const DARWIN_EINVAL: c_int = 22;
 const DARWIN_ENOTSUP: c_int = 45;
@@ -22,6 +23,7 @@ pub fn errno_ptr() -> *mut c_int {
     unsafe { __errno_location() }
 }
 
+#[cfg(any(unix, test))]
 fn errno() -> c_int {
     unsafe { *__errno_location() }
 }
@@ -33,10 +35,12 @@ fn fail(darwin_errno: c_int) -> c_int {
 }
 
 /// Converts the current Linux errno to Darwin numbering and returns -1.
+#[cfg(unix)]
 fn fail_from_linux() -> c_int {
     fail(linux_to_darwin_errno(errno()))
 }
 
+#[cfg(unix)]
 fn at_fd(fd: c_int) -> c_int {
     if fd == DARWIN_AT_FDCWD { LINUX_AT_FDCWD } else { fd }
 }
@@ -179,7 +183,9 @@ pub extern "C" fn darwin_sigwait(set: *const u32, sig: *mut c_int) -> c_int {
 
 const DARWIN_RENAME_SWAP: u32 = 0x2;
 const DARWIN_RENAME_EXCL: u32 = 0x4;
+#[cfg(unix)]
 const LINUX_RENAME_NOREPLACE: u32 = 1;
+#[cfg(unix)]
 const LINUX_RENAME_EXCHANGE: u32 = 2;
 
 pub extern "C" fn darwin_renameatx_np(
@@ -189,22 +195,67 @@ pub extern "C" fn darwin_renameatx_np(
     to: *const c_char,
     flags: u32,
 ) -> c_int {
-    extern "C" {
-        fn renameat2(olddirfd: c_int, oldpath: *const c_char, newdirfd: c_int, newpath: *const c_char, flags: u32) -> c_int;
-    }
     if flags & !(DARWIN_RENAME_SWAP | DARWIN_RENAME_EXCL) != 0
         || flags == DARWIN_RENAME_SWAP | DARWIN_RENAME_EXCL
     {
         return fail(DARWIN_EINVAL);
     }
-    let mut lflags = 0;
-    if flags & DARWIN_RENAME_SWAP != 0 {
-        lflags |= LINUX_RENAME_EXCHANGE;
+    #[cfg(windows)]
+    {
+        let _ = (fromfd, tofd);
+        if from.is_null() || to.is_null() {
+            return fail(DARWIN_EINVAL);
+        }
+        let Ok(src) = unsafe { CStr::from_ptr(from) }.to_str() else { return fail(DARWIN_EINVAL) };
+        let Ok(dst) = unsafe { CStr::from_ptr(to) }.to_str() else { return fail(DARWIN_EINVAL) };
+        let (sp, dp) = (std::path::Path::new(src), std::path::Path::new(dst));
+        if flags & DARWIN_RENAME_EXCL != 0 {
+            if dp.exists() {
+                return fail(17); // EEXIST
+            }
+            return match std::fs::rename(sp, dp) {
+                Ok(()) => 0,
+                Err(_) => fail(2), // ENOENT
+            };
+        }
+        if flags & DARWIN_RENAME_SWAP != 0 {
+            if !sp.exists() || !dp.exists() {
+                return fail(2); // ENOENT
+            }
+            let tmp = dp.with_extension(format!("omac_swap_{}", std::process::id()));
+            if std::fs::rename(sp, &tmp).is_err() {
+                return fail(5);
+            }
+            if std::fs::rename(dp, sp).is_err() {
+                let _ = std::fs::rename(&tmp, sp);
+                return fail(5);
+            }
+            if std::fs::rename(&tmp, dp).is_err() {
+                let _ = std::fs::rename(sp, dp);
+                let _ = std::fs::rename(&tmp, sp);
+                return fail(5);
+            }
+            return 0;
+        }
+        return match std::fs::rename(sp, dp) {
+            Ok(()) => 0,
+            Err(_) => fail(2),
+        };
     }
-    if flags & DARWIN_RENAME_EXCL != 0 {
-        lflags |= LINUX_RENAME_NOREPLACE;
+    #[cfg(not(windows))]
+    {
+        extern "C" {
+            fn renameat2(olddirfd: c_int, oldpath: *const c_char, newdirfd: c_int, newpath: *const c_char, flags: u32) -> c_int;
+        }
+        let mut lflags = 0;
+        if flags & DARWIN_RENAME_SWAP != 0 {
+            lflags |= LINUX_RENAME_EXCHANGE;
+        }
+        if flags & DARWIN_RENAME_EXCL != 0 {
+            lflags |= LINUX_RENAME_NOREPLACE;
+        }
+        if unsafe { renameat2(at_fd(fromfd), from, at_fd(tofd), to, lflags) } == 0 { 0 } else { fail_from_linux() }
     }
-    if unsafe { renameat2(at_fd(fromfd), from, at_fd(tofd), to, lflags) } == 0 { 0 } else { fail_from_linux() }
 }
 
 pub extern "C" fn darwin_renamex_np(from: *const c_char, to: *const c_char, flags: u32) -> c_int {
@@ -214,14 +265,17 @@ pub extern "C" fn darwin_renamex_np(from: *const c_char, to: *const c_char, flag
 // --- clonefile: copy-on-write clones via FICLONE (ENOTSUP where the filesystem cannot clone) ---
 
 const CLONE_NOFOLLOW: u32 = 0x1;
+#[cfg(unix)]
 const FICLONE: u64 = 0x4004_9409;
 
+#[cfg(unix)]
 #[repr(C)]
 pub(crate) struct Timespec {
     sec: i64,
     nsec: i64,
 }
 
+#[cfg(unix)]
 extern "C" {
     fn openat(dirfd: c_int, path: *const c_char, flags: c_int, mode: u32) -> c_int;
     fn close(fd: c_int) -> c_int;
@@ -231,13 +285,20 @@ extern "C" {
     fn unlinkat(dirfd: c_int, path: *const c_char, flags: c_int) -> c_int;
 }
 
+#[cfg(unix)]
 const O_RDONLY: c_int = 0;
+#[cfg(unix)]
 const O_WRONLY: c_int = 1;
+#[cfg(unix)]
 const O_CREAT: c_int = 0o100;
+#[cfg(unix)]
 const O_EXCL: c_int = 0o200;
+#[cfg(unix)]
 const O_NOFOLLOW: c_int = 0o400000;
+#[cfg(unix)]
 const O_CLOEXEC: c_int = 0o2000000;
 
+#[cfg(unix)]
 fn clone_regular(src: &std::path::Path, dst: &std::path::Path, meta: &std::fs::Metadata) -> Result<(), c_int> {
     use std::os::unix::fs::MetadataExt;
     let (cs, cd) = (path_c(src)?, path_c(dst)?);
@@ -274,9 +335,25 @@ fn clone_regular(src: &std::path::Path, dst: &std::path::Path, meta: &std::fs::M
     }
 }
 
+#[cfg(not(unix))]
+fn clone_regular(src: &std::path::Path, dst: &std::path::Path, _meta: &std::fs::Metadata) -> Result<(), c_int> {
+    if dst.exists() {
+        return Err(17); // EEXIST
+    }
+    std::fs::copy(src, dst)
+        .map(|_| ())
+        .map_err(|e| linux_to_darwin_errno(e.raw_os_error().unwrap_or(5)))
+}
+
 fn path_c(p: &std::path::Path) -> Result<CString, c_int> {
-    use std::os::unix::ffi::OsStrExt;
-    CString::new(p.as_os_str().as_bytes()).map_err(|_| DARWIN_EINVAL)
+    #[cfg(unix)]
+    let raw = {
+        use std::os::unix::ffi::OsStrExt;
+        p.as_os_str().as_bytes().to_vec()
+    };
+    #[cfg(not(unix))]
+    let raw = p.to_string_lossy().into_owned().into_bytes();
+    CString::new(raw).map_err(|_| DARWIN_EINVAL)
 }
 
 fn clone_tree(src: &std::path::Path, dst: &std::path::Path, follow: bool) -> Result<(), c_int> {
@@ -285,14 +362,24 @@ fn clone_tree(src: &std::path::Path, dst: &std::path::Path, follow: bool) -> Res
     let ft = meta.file_type();
     if ft.is_symlink() {
         let target = std::fs::read_link(src).map_err(|e| linux_to_darwin_errno(e.raw_os_error().unwrap_or(2)))?;
+        #[cfg(unix)]
         return std::os::unix::fs::symlink(target, dst).map_err(|e| linux_to_darwin_errno(e.raw_os_error().unwrap_or(5)));
+        #[cfg(not(unix))]
+        return std::fs::copy(target, dst).map(|_| ()).map_err(|e| linux_to_darwin_errno(e.raw_os_error().unwrap_or(5)));
     }
     if ft.is_dir() {
-        use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
-        std::fs::DirBuilder::new()
-            .mode(meta.permissions().mode() & 0o7777)
-            .create(dst)
-            .map_err(|e| linux_to_darwin_errno(e.raw_os_error().unwrap_or(5)))?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+            std::fs::DirBuilder::new()
+                .mode(meta.permissions().mode() & 0o7777)
+                .create(dst)
+                .map_err(|e| linux_to_darwin_errno(e.raw_os_error().unwrap_or(5)))?;
+        }
+        #[cfg(not(unix))]
+        {
+            std::fs::create_dir(dst).map_err(|e| linux_to_darwin_errno(e.raw_os_error().unwrap_or(5)))?;
+        }
         let entries = std::fs::read_dir(src).map_err(|e| linux_to_darwin_errno(e.raw_os_error().unwrap_or(5)))?;
         for entry in entries {
             let entry = entry.map_err(|e| linux_to_darwin_errno(e.raw_os_error().unwrap_or(5)))?;

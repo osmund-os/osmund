@@ -206,10 +206,18 @@ fn eightbytes(l: &Layout) -> Option<Vec<Scalar>> {
 }
 
 fn returned_in_memory(l: &Layout) -> bool {
-    l.size > 16 || (l.size > 0 && eightbytes(l).is_none() && l.scalars.len() != 1)
+    #[cfg(windows)]
+    {
+        l.size > 8 || (l.size > 0 && !matches!(l.size, 1 | 2 | 4 | 8))
+    }
+    #[cfg(not(windows))]
+    {
+        l.size > 16 || (l.size > 0 && eightbytes(l).is_none() && l.scalars.len() != 1)
+    }
 }
 
 /// Where every eightbyte of every argument goes, and how many are on the stack.
+#[cfg(not(windows))]
 fn place_arguments(args: &[TypedValue], stret: bool) -> (Vec<Vec<Place>>, usize) {
     let (mut int, mut vector, mut stack) = (stret as usize, 0usize, 0usize);
     let places = args
@@ -236,6 +244,33 @@ fn place_arguments(args: &[TypedValue], stret: bool) -> (Vec<Vec<Place>>, usize)
             (stack - words..stack).map(Place::Stack).collect()
         })
         .collect();
+    (places, stack)
+}
+
+#[cfg(windows)]
+fn win64_arg_by_ref(l: &Layout) -> bool {
+    l.size > 8 || (l.size > 0 && !matches!(l.size, 1 | 2 | 4 | 8))
+}
+
+#[cfg(windows)]
+fn place_arguments(args: &[TypedValue], stret: bool) -> (Vec<Vec<Place>>, usize) {
+    let mut slot = stret as usize;
+    let places = args
+        .iter()
+        .map(|a| {
+            let is_fp = !win64_arg_by_ref(&a.layout)
+                && a.layout.scalars.len() == 1
+                && a.layout.scalars[0].1 == Scalar::Float;
+            let place = if slot < 4 {
+                if is_fp { Place::Vector(slot) } else { Place::Int(slot) }
+            } else {
+                Place::Stack(slot - 4)
+            };
+            slot += 1;
+            vec![place]
+        })
+        .collect();
+    let stack = slot.saturating_sub(4);
     (places, stack)
 }
 
@@ -297,6 +332,7 @@ fn result_to_frame(l: &Layout, bytes: &[u8], frame: &mut CallFrame) {
 }
 
 /// The types of a signature: what a method gives, then the object, the selector and the rest.
+#[cfg(unix)]
 pub(crate) fn result_and_arguments(signature_object: *mut c_void) -> Vec<Vec<u8>> {
     let Some(s) = signature(signature_object) else { return Vec::new() };
     std::iter::once(&s.result).chain(&s.args).map(|t| t.encoding.to_bytes().to_vec()).collect()
@@ -320,6 +356,29 @@ pub fn call_typed(o: *mut c_void, sel: *const c_char, imp: *const c_void, types:
     let stret = returned_in_memory(&result.layout);
     let (places, words) = place_arguments(&types, stret);
     let (mut frame, mut stack) = (CallFrame::new(), vec![0u64; words.next_multiple_of(2)]);
+    #[cfg(windows)]
+    let _by_ref_copies: Vec<Vec<u8>> = args
+        .iter()
+        .zip(&types)
+        .zip(&places)
+        .map(|((arg, ty), ps)| {
+            let copy = arg.clone();
+            if let Some(&p) = ps.first() {
+                let w = if win64_arg_by_ref(&ty.layout) {
+                    copy.as_ptr() as u64
+                } else {
+                    word_of(&copy)
+                };
+                match p {
+                    Place::Int(n) => frame.ints[n] = w,
+                    Place::Vector(n) => frame.vectors[n][0] = w,
+                    Place::Stack(n) => stack[n] = w,
+                }
+            }
+            copy
+        })
+        .collect();
+    #[cfg(not(windows))]
     for (arg, places) in args.iter().zip(places) {
         for (p, w) in places.into_iter().zip(words_of(arg)) {
             match p {
@@ -602,6 +661,8 @@ fn invoke(obj: *mut c_void) {
     let Some(m) = invocation(obj) else { return };
     let mut g = m.lock().unwrap();
     let Some(sig) = signature(g.signature as *const c_void) else { return };
+    #[cfg(windows)]
+    let mut _by_ref_copies: Vec<Vec<u8>> = Vec::new();
     let (mut frame, mut stack, stret) = match (&g.arrived, sig.typed) {
         // Our methods without types: the registers as they came, with the receiver changed.
         (Some(a), false) => {
@@ -615,6 +676,32 @@ fn invoke(obj: *mut c_void) {
             let stret = returned_in_memory(&sig.result.layout);
             let (places, words) = place_arguments(&sig.args, stret);
             let (mut f, mut stack) = (CallFrame::new(), vec![0u64; words]);
+            #[cfg(windows)]
+            {
+                _by_ref_copies = g
+                    .args
+                    .iter()
+                    .zip(&sig.args)
+                    .zip(&places)
+                    .map(|((arg, ty), ps)| {
+                        let copy = arg.clone();
+                        if let Some(&p) = ps.first() {
+                            let w = if win64_arg_by_ref(&ty.layout) {
+                                copy.as_ptr() as u64
+                            } else {
+                                word_of(&copy)
+                            };
+                            match p {
+                                Place::Int(n) => f.ints[n] = w,
+                                Place::Vector(n) => f.vectors[n][0] = w,
+                                Place::Stack(n) => stack[n] = w,
+                            }
+                        }
+                        copy
+                    })
+                    .collect();
+            }
+            #[cfg(not(windows))]
             for (arg, places) in g.args.iter().zip(places) {
                 for (p, w) in places.into_iter().zip(words_of(arg)) {
                     match p {
@@ -697,7 +784,23 @@ fn forward(frame: &mut CallFrame, stret: bool) -> bool {
         let words = if sig.typed { words } else { 8 };
         let given = if frame.stack_words == 0 { words } else { words.min(frame.stack_words) };
         let stack: Vec<u64> = (0..given).map(|n| unsafe { *frame.stack.add(n) }).collect();
-        for (arg, places) in g.args.iter_mut().zip(places) {
+        for ((arg, ty), places) in g.args.iter_mut().zip(&sig.args).zip(places) {
+            #[cfg(windows)]
+            if win64_arg_by_ref(&ty.layout) {
+                if let Some(&p) = places.first() {
+                    let ptr = match p {
+                        Place::Int(i) => frame.ints[i],
+                        Place::Vector(i) => frame.vectors[i][0],
+                        Place::Stack(i) => stack.get(i).copied().unwrap_or(0),
+                    } as *const u8;
+                    if !ptr.is_null() {
+                        let len = arg.len();
+                        unsafe { std::ptr::copy_nonoverlapping(ptr, arg.as_mut_ptr(), len) };
+                    }
+                }
+                continue;
+            }
+            let _ = ty;
             for (n, p) in places.into_iter().enumerate() {
                 let w = match p {
                     Place::Int(i) => frame.ints[i],
@@ -797,7 +900,7 @@ pub fn register() {
 }
 
 #[cfg(test)]
-#[cfg(target_arch = "x86_64")]
+#[cfg(all(target_arch = "x86_64", unix))]
 mod tests {
     use super::*;
     use obuntu_abi_objc::runtime::{class_addMethod, class_createInstance, objc_allocateClassPair, objc_getClass};

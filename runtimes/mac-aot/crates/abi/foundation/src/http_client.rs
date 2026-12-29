@@ -188,8 +188,57 @@ impl Drop for Jar {
 }
 /// The seconds since 1970 of a date in any of the ways that servers write one.
 pub fn date_of(words: &str) -> Option<i64> {
-    let words = CString::new(words).ok()?;
-    Some((curl()?.getdate)(words.as_ptr(), std::ptr::null())).filter(|t| *t > 0)
+    if let Some(c) = curl() {
+        let cs = CString::new(words).ok()?;
+        let t = (c.getdate)(cs.as_ptr(), std::ptr::null());
+        if t > 0 {
+            return Some(t);
+        }
+    }
+    parse_http_date(words)
+}
+
+/// Pure-Rust RFC 1123 / RFC 850 / asctime HTTP date parser (UTC seconds since 1970-01-01).
+fn parse_http_date(words: &str) -> Option<i64> {
+    let s = words.trim();
+    let rest = s.split_once(',').map_or(s, |(_, r)| r).trim();
+    let tokens: Vec<&str> = rest.split(|c: char| c.is_ascii_whitespace() || c == '-').filter(|t| !t.is_empty()).collect();
+    if tokens.len() < 4 {
+        return None;
+    }
+    let month_of = |m: &str| -> Option<i64> {
+        match m.get(..3)?.to_ascii_lowercase().as_str() {
+            "jan" => Some(1), "feb" => Some(2), "mar" => Some(3), "apr" => Some(4),
+            "may" => Some(5), "jun" => Some(6), "jul" => Some(7), "aug" => Some(8),
+            "sep" => Some(9), "oct" => Some(10), "nov" => Some(11), "dec" => Some(12),
+            _ => None,
+        }
+    };
+    let (day, month, year, time_str) = if let Some(mo) = month_of(tokens[1]) {
+        let d: i64 = tokens[0].parse().ok()?;
+        let mut y: i64 = tokens[2].parse().ok()?;
+        if y < 70 { y += 2000; } else if y < 100 { y += 1900; }
+        (d, mo, y, tokens[3])
+    } else if let Some(mo) = month_of(tokens[0]) {
+        let d: i64 = tokens[1].parse().ok()?;
+        let y: i64 = tokens.get(3)?.parse().ok()?;
+        (d, mo, y, tokens[2])
+    } else {
+        return None;
+    };
+    let mut hms = time_str.split(':');
+    let h: i64 = hms.next()?.parse().ok()?;
+    let m: i64 = hms.next()?.parse().ok()?;
+    let sec: i64 = hms.next()?.parse().ok()?;
+    // Howard Hinnant's civil-from-days inverse (exact proleptic Gregorian calendar)
+    let y = year - if month <= 2 { 1 } else { 0 };
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let doy = (153 * (month + if month > 2 { -3 } else { 9 }) + 2) / 5 + day - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    let days = era * 146097 + doe - 719468;
+    let total = days * 86400 + h * 3600 + m * 60 + sec;
+    (total > 0).then_some(total)
 }
 
 /// One lock per shared data kind, as libcurl's share interface requires.

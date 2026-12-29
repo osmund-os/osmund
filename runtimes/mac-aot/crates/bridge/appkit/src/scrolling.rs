@@ -555,7 +555,7 @@ extern "C-unwind" fn sv_wheel(this: Id, _: Sel, event: Id) {
     let delta = |m: &str| {
         let sel = intern_sel(m);
         let f = class_getMethodImplementation(object_getClass(event), sel) as usize;
-        if f == 0 { 0.0 } else { obuntu_abi_darwin::guest_call::call_c_for_pair(f, &[event as u64, sel as u64], &[]).0 }
+        if f == 0 { 0.0 } else { obuntu_abi_darwin::guest_call::call_c_for_f64(f, &[event as u64, sel as u64], &[]) }
     };
     // A wheel counts lines, a touchpad points.
     let fine = yes(event, "hasPreciseScrollingDeltas");

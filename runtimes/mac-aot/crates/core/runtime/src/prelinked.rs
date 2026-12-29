@@ -5,14 +5,23 @@
 //! common. Where the place is taken, a library is loaded as it always was.
 
 use obuntu_macho::{MachOImage, RebaseEntry};
-use std::fs::{self, File};
+use std::fs::File;
+#[cfg(unix)]
+use std::fs;
+#[cfg(unix)]
 use std::io::{Read, Write};
+#[cfg(unix)]
 use std::os::unix::fs::{DirBuilderExt, FileExt, MetadataExt, OpenOptionsExt};
-use std::path::{Path, PathBuf};
+use std::path::Path;
+#[cfg(unix)]
+use std::path::PathBuf;
 
+#[cfg(unix)]
 const PAGE: usize = 4096;
+#[cfg(unix)]
 const MAGIC: &[u8; 8] = b"OMACPRE1";
 /// Fewer addresses than this are as quickly filled in.
+#[cfg(unix)]
 const WORTH_IT: usize = 4096;
 
 /// The data of a library as it is at its place.
@@ -44,10 +53,12 @@ impl Ready {
     }
 }
 
+#[cfg(unix)]
 fn folder() -> Option<PathBuf> {
     Some(crate::arm64_cache::cache_dir()?.with_file_name("linked-v1"))
 }
 /// What tells one version of a library from another.
+#[cfg(unix)]
 fn mark(path: &Path, file: &File, slice_at: usize) -> Option<Vec<u8>> {
     let m = file.metadata().ok()?;
     let mut all = Vec::new();
@@ -57,16 +68,19 @@ fn mark(path: &Path, file: &File, slice_at: usize) -> Option<Vec<u8>> {
     all.extend(path.as_os_str().as_encoded_bytes());
     Some(all)
 }
+#[cfg(unix)]
 fn name_of(mark: &[u8]) -> String {
     let h = |seed: u64| mark.iter().fold(seed, |h, b| (h ^ *b as u64).wrapping_mul(0x100_0000_01b3));
     format!("{:016x}{:016x}.linked", h(0xcbf2_9ce4_8422_2325), h(0x9e37_79b9_7f4a_7c15))
 }
 /// A number in the head of a file.
+#[cfg(unix)]
 fn number(head: &[u8], i: usize) -> Option<u64> {
     let at = i.checked_mul(8)?.checked_add(8)?;
     Some(u64::from_le_bytes(head.get(at..at.checked_add(8)?)?.try_into().ok()?))
 }
 /// The mark in the head of a file, after its segments.
+#[cfg(unix)]
 fn marked(head: &[u8]) -> Option<&[u8]> {
     let (count, long) = (number(head, 1)? as usize, number(head, 2)? as usize);
     let from = count.checked_mul(3)?.checked_add(4)?.checked_mul(8)?;
@@ -74,10 +88,16 @@ fn marked(head: &[u8]) -> Option<&[u8]> {
 }
 
 /// What was made ready for a library before.
+#[cfg(unix)]
 pub(crate) fn find(path: &Path, file: &File, slice_at: usize) -> Option<Ready> {
     let mark = mark(path, file, slice_at)?;
     read(&folder()?.join(name_of(&mark)), &mark)
 }
+#[cfg(not(unix))]
+pub(crate) fn find(_path: &Path, _file: &File, _slice_at: usize) -> Option<Ready> {
+    None
+}
+#[cfg(unix)]
 fn read(at: &Path, mark: &[u8]) -> Option<Ready> {
     extern "C" {
         fn getuid() -> u32;
@@ -103,6 +123,7 @@ fn read(at: &Path, mark: &[u8]) -> Option<Ready> {
 
 /// Makes a library ready at a place of its own, for this process and those to come. `lowest` is
 /// the first address the library asks for.
+#[cfg(unix)]
 pub(crate) fn make(path: &Path, file: &File, slice_at: usize, macho: &MachOImage, slice: &[u8], rebases: &[RebaseEntry], lowest: u64) -> Option<Ready> {
     if rebases.len() < WORTH_IT {
         return None;
@@ -167,7 +188,13 @@ pub(crate) fn moved(to: u64, slide: u64) -> u64 {
     const TAG: u64 = 0xff00_0000_0000_0000;
     (to & TAG) | ((to & !TAG).wrapping_add(slide) & !TAG)
 }
+
+#[cfg(not(unix))]
+pub(crate) fn make(_path: &Path, _file: &File, _slice_at: usize, _macho: &MachOImage, _slice: &[u8], _rebases: &[RebaseEntry], _lowest: u64) -> Option<Ready> {
+    None
+}
 /// Takes away what was for libraries that have since changed or gone.
+#[cfg(unix)]
 fn forget_old(folder: &Path) {
     use std::os::unix::ffi::OsStrExt;
     /// The numbers before the path in a mark.
@@ -198,6 +225,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(unix)]
     fn what_was_made_ready_is_only_for_that_library() {
         let dir = std::env::temp_dir().join(format!("linked-{}", std::process::id()));
         fs::create_dir_all(&dir).unwrap();
@@ -224,6 +252,7 @@ mod tests {
         fs::remove_dir_all(&dir).unwrap();
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_place_that_is_taken_is_left_alone() {
         let r = Ready { base: 0x6fff_0000_0000, file: File::open("/dev/null").unwrap(), parts: Vec::new() };

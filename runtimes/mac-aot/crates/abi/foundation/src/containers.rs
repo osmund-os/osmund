@@ -686,15 +686,15 @@ extern "C-unwind" fn is_empty_set(class: Id, _: Sel) -> Id {
 extern "C-unwind" fn is_one(class: Id, _: Sel, i: usize) -> Id {
     make(class, range(i, 1))
 }
-extern "C-unwind" fn is_range(class: Id, _: Sel, r: NSRange) -> Id {
-    make(class, range(r.location, r.length))
+extern "C-unwind" fn is_range(class: Id, _: Sel, location: usize, length: usize) -> Id {
+    make(class, range(location, length))
 }
 extern "C-unwind" fn is_init_one(this: Id, _: Sel, i: usize) -> Id {
     with::<Indexes, _>(this, |s| *s = range(i, 1));
     this
 }
-extern "C-unwind" fn is_init_range(this: Id, _: Sel, r: NSRange) -> Id {
-    with::<Indexes, _>(this, |s| *s = range(r.location, r.length));
+extern "C-unwind" fn is_init_range(this: Id, _: Sel, location: usize, length: usize) -> Id {
+    with::<Indexes, _>(this, |s| *s = range(location, length));
     this
 }
 extern "C-unwind" fn is_init_set(this: Id, _: Sel, other: Id) -> Id {
@@ -726,18 +726,18 @@ extern "C-unwind" fn is_less_or(this: Id, _: Sel, i: usize) -> usize {
 extern "C-unwind" fn is_contains(this: Id, _: Sel, i: usize) -> bool {
     index_set(this).contains(i, i.saturating_add(1))
 }
-extern "C-unwind" fn is_contains_range(this: Id, _: Sel, r: NSRange) -> bool {
-    r.length > 0 && index_set(this).contains(r.location, r.location + r.length)
+extern "C-unwind" fn is_contains_range(this: Id, _: Sel, location: usize, length: usize) -> bool {
+    length > 0 && index_set(this).contains(location, location + length)
 }
 extern "C-unwind" fn is_contains_set(this: Id, _: Sel, other: Id) -> bool {
     let own = index_set(this);
     index_set(other).ranges().all(|(s, e)| own.contains(s, e))
 }
-extern "C-unwind" fn is_intersects(this: Id, _: Sel, r: NSRange) -> bool {
-    index_set(this).at_or_after(r.location).is_some_and(|i| i < r.location + r.length)
+extern "C-unwind" fn is_intersects(this: Id, _: Sel, location: usize, length: usize) -> bool {
+    index_set(this).at_or_after(location).is_some_and(|i| i < location + length)
 }
-extern "C-unwind" fn is_count_in(this: Id, _: Sel, r: NSRange) -> usize {
-    let (a, b) = (r.location, r.location + r.length);
+extern "C-unwind" fn is_count_in(this: Id, _: Sel, location: usize, length: usize) -> usize {
+    let (a, b) = (location, location + length);
     index_set(this).ranges().map(|(s, e)| e.min(b).saturating_sub(s.max(a))).sum()
 }
 extern "C-unwind" fn is_equal(this: Id, _: Sel, other: Id) -> bool {
@@ -781,8 +781,8 @@ extern "C-unwind" fn is_enumerate(this: Id, _: Sel, block: Id) {
 extern "C-unwind" fn is_enumerate_options(this: Id, _: Sel, options: usize, block: Id) {
     enumerate(this, EVERYTHING, options, block);
 }
-extern "C-unwind" fn is_enumerate_in(this: Id, _: Sel, within: NSRange, options: usize, block: Id) {
-    enumerate(this, within, options, block);
+extern "C-unwind" fn is_enumerate_in(this: Id, _: Sel, location: usize, length: usize, options: usize, block: Id) {
+    enumerate(this, NSRange { location, length }, options, block);
 }
 fn enumerate_ranges(this: Id, within: NSRange, options: usize, block: Id) {
     let (a, b) = (within.location, within.location.saturating_add(within.length));
@@ -795,8 +795,8 @@ fn enumerate_ranges(this: Id, within: NSRange, options: usize, block: Id) {
 extern "C-unwind" fn is_ranges(this: Id, _: Sel, block: Id) {
     enumerate_ranges(this, EVERYTHING, 0, block);
 }
-extern "C-unwind" fn is_ranges_in(this: Id, _: Sel, within: NSRange, options: usize, block: Id) {
-    enumerate_ranges(this, within, options, block);
+extern "C-unwind" fn is_ranges_in(this: Id, _: Sel, location: usize, length: usize, options: usize, block: Id) {
+    enumerate_ranges(this, NSRange { location, length }, options, block);
 }
 extern "C-unwind" fn is_passing(this: Id, _: Sel, block: Id) -> Id {
     let mut out = Indexes::default();
@@ -839,8 +839,8 @@ fn edit(this: Id, f: impl FnOnce(&mut Indexes)) {
 extern "C-unwind" fn mi_add(this: Id, _: Sel, i: usize) {
     edit(this, |s| s.insert(i, i + 1));
 }
-extern "C-unwind" fn mi_add_range(this: Id, _: Sel, r: NSRange) {
-    edit(this, |s| s.insert(r.location, r.location + r.length));
+extern "C-unwind" fn mi_add_range(this: Id, _: Sel, location: usize, length: usize) {
+    edit(this, |s| s.insert(location, location + length));
 }
 extern "C-unwind" fn mi_add_set(this: Id, _: Sel, other: Id) {
     let o = index_set(other);
@@ -849,8 +849,8 @@ extern "C-unwind" fn mi_add_set(this: Id, _: Sel, other: Id) {
 extern "C-unwind" fn mi_remove(this: Id, _: Sel, i: usize) {
     edit(this, |s| s.remove(i, i + 1));
 }
-extern "C-unwind" fn mi_remove_range(this: Id, _: Sel, r: NSRange) {
-    edit(this, |s| s.remove(r.location, r.location + r.length));
+extern "C-unwind" fn mi_remove_range(this: Id, _: Sel, location: usize, length: usize) {
+    edit(this, |s| s.remove(location, location + length));
 }
 extern "C-unwind" fn mi_remove_set(this: Id, _: Sel, other: Id) {
     let o = index_set(other);

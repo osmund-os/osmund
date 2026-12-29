@@ -382,13 +382,13 @@ fn types() -> &'static SortTypes {
     })
 }
 
-extern "C" fn ma_str_comp(_req: usize) -> MetadataResponse {
+extern "sysv64" fn ma_str_comp(_req: usize) -> MetadataResponse {
     MetadataResponse { value: types().str_comp_meta as *const c_void, state: 0 }
 }
-extern "C" fn ma_str_std_comp(_req: usize) -> MetadataResponse {
+extern "sysv64" fn ma_str_std_comp(_req: usize) -> MetadataResponse {
     MetadataResponse { value: types().str_std_comp_meta as *const c_void, state: 0 }
 }
-extern "C" fn ma_kp_comp(_req: usize, compared: *const c_void) -> MetadataResponse {
+extern "sysv64" fn ma_kp_comp(_req: usize, compared: *const c_void) -> MetadataResponse {
     gtype::access(types().kp_comp_desc, [compared as usize, 0, 0])
 }
 

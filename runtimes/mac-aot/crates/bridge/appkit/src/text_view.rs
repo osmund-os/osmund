@@ -388,7 +388,7 @@ fn write(v: Id, r: NSRange, new: Id, goes_on: bool) -> bool {
     let added = number(new, "length");
     remember(v, r, added, goes_on);
     let typing_now = editor(v, |e| e.typing.clone());
-    send(s, "replaceCharactersInRange:withAttributedString:", &[r.location, r.length, new as usize]);
+    send_range_id(s, "replaceCharactersInRange:withAttributedString:", r, new);
     editor(v, |e| e.typed = if goes_on { e.typed.clone() } else { Held::default() });
     let typed = editor(v, |e| e.typed.clone());
     caret_to(v, r.location + added);
@@ -415,7 +415,7 @@ fn remember(v: Id, r: NSRange, added: usize, goes_on: bool) {
             return;
         }
     }
-    let old = send(storage(v), "attributedSubstringFromRange:", &[r.location, r.length]);
+    let old = send_range_arg(storage(v), "attributedSubstringFromRange:", r);
     let d = send(class("NSMutableDictionary"), "dictionary", &[]);
     for (k, o) in [("at", whole(r.location)), ("long", whole(added)), ("old", old as usize)] {
         send(d, "setObject:forKey:", &[o, key(k)]);
@@ -442,7 +442,7 @@ extern "C-unwind" fn tv_put_back(this: Id, _: Sel, d: Id) {
     }
     let n = number(old, "length");
     remember(this, r, n, false);
-    send(storage(this), "replaceCharactersInRange:withAttributedString:", &[at, long, old as usize]);
+    send_range_id(storage(this), "replaceCharactersInRange:withAttributedString:", range(at, long), old);
     select(this, range(at, n), at);
     show(this, range(at + n, 0));
     send(this, "didChangeText", &[]);
@@ -702,7 +702,7 @@ extern "C-unwind" fn tv_up(this: Id, _: Sel, event: Id) {
 const PLAIN: &str = "public.utf8-plain-text";
 fn chosen(v: Id) -> String {
     let r = editor(v, |e| e.selected);
-    string(send(send(storage(v), "string", &[]), "substringWithRange:", &[r.location, r.length])).unwrap_or_default()
+    string(send_range_arg(send(storage(v), "string", &[]), "substringWithRange:", r)).unwrap_or_default()
 }
 extern "C-unwind" fn tv_copy(this: Id, _: Sel, _: Id) {
     let t = chosen(this);
@@ -884,13 +884,13 @@ extern "C-unwind" fn tv_set_string(this: Id, _: Sel, s: Id) {
         typing(this)
     };
     let new = styled(if s.is_null() { text("") } else { s }, a);
-    send(storage(this), "replaceCharactersInRange:withAttributedString:", &[0, n, new as usize]);
+    send_range_id(storage(this), "replaceCharactersInRange:withAttributedString:", range(0, n), new);
     let n = length(this);
     select(this, range(n, 0), n);
 }
 extern "C-unwind" fn tv_replace(this: Id, _: Sel, r: NSRange, s: Id) {
     let new = styled(s, if r.length > 0 { send(storage(this), "attributesAtIndex:effectiveRange:", &[r.location, 0]) } else { typing(this) });
-    send(storage(this), "replaceCharactersInRange:withAttributedString:", &[r.location, r.length, new as usize]);
+    send_range_id(storage(this), "replaceCharactersInRange:withAttributedString:", r, new);
 }
 extern "C-unwind" fn tv_container(this: Id, _: Sel) -> Id {
     container(this)
@@ -915,7 +915,7 @@ extern "C-unwind" fn tv_select_more(this: Id, _: Sel, r: NSRange, _affinity: usi
 }
 extern "C-unwind" fn tv_ranges(this: Id, _: Sel) -> Id {
     let r = editor(this, |e| e.selected);
-    array(vec![send(class("NSValue"), "valueWithRange:", &[r.location, r.length])])
+    array(vec![send_range_arg(class("NSValue"), "valueWithRange:", r)])
 }
 extern "C-unwind" fn tv_select_ranges(this: Id, _: Sel, all: Id) {
     if let Some(&v) = list(all).first() {
@@ -1045,7 +1045,7 @@ extern "C-unwind" fn tv_part(this: Id, _: Sel, r: NSRange, out: *mut NSRange) ->
     if !out.is_null() {
         unsafe { *out = r };
     }
-    send(storage(this), "attributedSubstringFromRange:", &[r.location, r.length])
+    send_range_arg(storage(this), "attributedSubstringFromRange:", r)
 }
 extern "C-unwind" fn r_undo(this: Id, _: Sel) -> Id {
     if is_a(this, "NSWindow") {
@@ -1321,7 +1321,7 @@ mod tests {
     fn should_change_text_in_ranges_respects_editable() {
         let v = new();
         send(v, "setString:", &[text("hello world") as usize]);
-        let r = send(class("NSValue"), "valueWithRange:", &[6, 5]);
+        let r = send_range_arg(class("NSValue"), "valueWithRange:", range(6, 5));
         let ranges = array(vec![r]);
         let strings = array(vec![text("obuntu")]);
         assert!(asks(v, "shouldChangeTextInRanges:replacementStrings:", &[ranges as usize, strings as usize]));

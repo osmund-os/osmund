@@ -52,7 +52,7 @@ fn types() -> &'static StoreKitTypes {
 
 macro_rules! ma_fn {
     ($fn_name:ident, $field:ident) => {
-        extern "C" fn $fn_name(_req: usize) -> MetadataResponse {
+        extern "sysv64" fn $fn_name(_req: usize) -> MetadataResponse {
             MetadataResponse {
                 value: types().$field.0 as *const c_void,
                 state: 0,
@@ -82,7 +82,7 @@ static TAG_FAILURE: u32 = 2;
 
 pub fn register_symbols(syms: &mut HashMap<&'static str, usize>) {
     let t = types();
-    let pairs: &[(&str, &str, &str, (usize, usize), extern "C" fn(usize) -> MetadataResponse)] = &[
+    let pairs: &[(&str, &str, &str, (usize, usize), extern "sysv64" fn(usize) -> MetadataResponse)] = &[
         ("_$s8StoreKit7ProductVMa", "_$s8StoreKit7ProductVMn", "_$s8StoreKit7ProductVN", t.product, ma_product),
         (
             "_$s8StoreKit7ProductV16SubscriptionInfoVMa",

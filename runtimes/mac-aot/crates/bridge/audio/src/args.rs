@@ -182,7 +182,7 @@ mod tests {
 
     #[test]
     fn intel_convention() {
-        type F = extern "C" fn(u64, Three, f64, Three, u64) -> Three;
+        type F = extern "sysv64" fn(u64, Three, f64, Three, u64) -> Three;
         let f: F = unsafe { std::mem::transmute(swift_entry_addr!(obuntu_test_mixed)) };
         assert_eq!(f(5, A, 7.0, B, 6), WANT);
     }

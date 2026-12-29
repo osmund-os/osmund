@@ -913,11 +913,13 @@ mod tests {
     use super::*;
     use crate::sysctl::cf_release;
 
+    #[cfg(unix)]
     extern "C" {
         fn pipe(fds: *mut c_int) -> c_int;
         fn write(fd: c_int, buf: *const c_void, count: usize) -> isize;
     }
 
+    #[cfg(unix)]
     #[test]
     fn cf_file_descriptor_delivers_real_pipe_read_callback_via_runloop() {
         let mut fds = [-1 as c_int; 2];

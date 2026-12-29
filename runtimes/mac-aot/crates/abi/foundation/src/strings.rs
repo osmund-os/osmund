@@ -659,7 +659,16 @@ extern "C-unwind" fn str_deleting_path_extension(obj: *const c_void, _sel: *cons
     let s = nsstring_to_string(obj).unwrap_or_default();
     let p = Path::new(&s);
     let out = match (p.parent(), p.file_stem()) {
-        (Some(dir), Some(stem)) if !dir.as_os_str().is_empty() => dir.join(stem).to_string_lossy().into_owned(),
+        (Some(dir), Some(stem)) if !dir.as_os_str().is_empty() => {
+            #[cfg(windows)]
+            {
+                dir.join(stem).to_string_lossy().replace('\\', "/")
+            }
+            #[cfg(not(windows))]
+            {
+                dir.join(stem).to_string_lossy().into_owned()
+            }
+        }
         (_, Some(stem)) => stem.to_string_lossy().into_owned(),
         _ => s,
     };
@@ -815,32 +824,68 @@ pub enum Normalization {
     CompatibilityComposed = 3,
 }
 
-/// `text` in a normalization form, by GLib's Unicode tables; unchanged when they are missing.
+/// `text` in a normalization form, by GLib's Unicode tables (or native Win32 `Normaliz.dll` on Windows).
 pub fn normalize(text: &str, form: Normalization) -> String {
-    type NormalizeFn = extern "C" fn(*const c_char, isize, i32) -> *mut c_char;
-    type FreeFn = extern "C" fn(*mut c_char);
-    unsafe extern "C" {
-        fn dlopen(name: *const c_char, flags: i32) -> *mut c_void;
-        fn dlsym(handle: *mut c_void, name: *const c_char) -> *mut c_void;
-    }
-    static GLIB: std::sync::OnceLock<Option<(NormalizeFn, FreeFn)>> = std::sync::OnceLock::new();
-    let glib = GLIB.get_or_init(|| unsafe {
-        const RTLD_NOW: i32 = 2;
-        let h = dlopen(c"libglib-2.0.so.0".as_ptr(), RTLD_NOW);
-        if h.is_null() {
-            return None;
-        }
-        let (n, f) = (dlsym(h, c"g_utf8_normalize".as_ptr()), dlsym(h, c"g_free".as_ptr()));
-        (!n.is_null() && !f.is_null()).then(|| (std::mem::transmute::<*mut c_void, NormalizeFn>(n), std::mem::transmute::<*mut c_void, FreeFn>(f)))
-    });
-    let Some((normalize, free)) = glib.filter(|_| !text.is_ascii()) else { return text.to_owned() };
-    let out = normalize(text.as_ptr() as *const c_char, text.len() as isize, form as i32);
-    if out.is_null() {
+    if text.is_ascii() {
         return text.to_owned();
     }
-    let s = unsafe { CStr::from_ptr(out) }.to_string_lossy().into_owned();
-    free(out);
-    s
+    #[cfg(windows)]
+    {
+        #[link(name = "normaliz")]
+        extern "system" {
+            fn NormalizeString(
+                norm_form: i32,
+                src: *const u16,
+                src_len: i32,
+                dst: *mut u16,
+                dst_len: i32,
+            ) -> i32;
+        }
+        // Windows NORM_FORM: NormalizationC=1, NormalizationD=2, NormalizationKC=5, NormalizationKD=6
+        let win_form = match form {
+            Normalization::Decomposed => 2,
+            Normalization::Composed => 1,
+            Normalization::CompatibilityDecomposed => 6,
+            Normalization::CompatibilityComposed => 5,
+        };
+        let src: Vec<u16> = text.encode_utf16().collect();
+        let est = unsafe { NormalizeString(win_form, src.as_ptr(), src.len() as i32, std::ptr::null_mut(), 0) };
+        if est > 0 {
+            let mut dst = vec![0u16; (est as usize) + 8];
+            let n = unsafe { NormalizeString(win_form, src.as_ptr(), src.len() as i32, dst.as_mut_ptr(), dst.len() as i32) };
+            if n > 0 {
+                return String::from_utf16_lossy(&dst[..n as usize]);
+            }
+        }
+        return text.to_owned();
+    }
+    #[cfg(not(windows))]
+    {
+        type NormalizeFn = extern "C" fn(*const c_char, isize, i32) -> *mut c_char;
+        type FreeFn = extern "C" fn(*mut c_char);
+        unsafe extern "C" {
+            fn dlopen(name: *const c_char, flags: i32) -> *mut c_void;
+            fn dlsym(handle: *mut c_void, name: *const c_char) -> *mut c_void;
+        }
+        static GLIB: std::sync::OnceLock<Option<(NormalizeFn, FreeFn)>> = std::sync::OnceLock::new();
+        let glib = GLIB.get_or_init(|| unsafe {
+            const RTLD_NOW: i32 = 2;
+            let h = dlopen(c"libglib-2.0.so.0".as_ptr(), RTLD_NOW);
+            if h.is_null() {
+                return None;
+            }
+            let (n, f) = (dlsym(h, c"g_utf8_normalize".as_ptr()), dlsym(h, c"g_free".as_ptr()));
+            (!n.is_null() && !f.is_null()).then(|| (std::mem::transmute::<*mut c_void, NormalizeFn>(n), std::mem::transmute::<*mut c_void, FreeFn>(f)))
+        });
+        let Some((normalize, free)) = glib else { return text.to_owned() };
+        let out = normalize(text.as_ptr() as *const c_char, text.len() as isize, form as i32);
+        if out.is_null() {
+            return text.to_owned();
+        }
+        let s = unsafe { CStr::from_ptr(out) }.to_string_lossy().into_owned();
+        free(out);
+        s
+    }
 }
 
 extern "C-unwind" fn str_normalized<const FORM: u8>(obj: *const c_void, _sel: *const c_char) -> *mut c_void {
@@ -892,11 +937,11 @@ extern "C-unwind" fn str_substring_to(obj: *const c_void, _sel: *const c_char, i
     nsstring_from_str(&String::from_utf16_lossy(&u16s[..end]))
 }
 
-extern "C-unwind" fn str_substring_with_range(obj: *const c_void, _sel: *const c_char, location: usize, length: usize) -> *mut c_void {
+extern "C-unwind" fn str_substring_with_range(obj: *const c_void, _sel: *const c_char, range: crate::attributed::NSRange) -> *mut c_void {
     let base = nsstring_to_string(obj).unwrap_or_default();
     let u16s: Vec<u16> = base.encode_utf16().collect();
-    let start = location.min(u16s.len());
-    let end = start.saturating_add(length).min(u16s.len());
+    let start = range.location.min(u16s.len());
+    let end = start.saturating_add(range.length).min(u16s.len());
     nsstring_from_str(&String::from_utf16_lossy(&u16s[start..end]))
 }
 

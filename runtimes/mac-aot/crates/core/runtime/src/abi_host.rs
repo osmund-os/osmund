@@ -3,18 +3,14 @@
 //! `libz.so.1`, `libbz2.so.1.0`, `liblzma.so.5`, `libsqlite3.so.0`, `libxml2.so.16`, `libGL.so.1`,
 //! `libEGL.so.1`, `libm.so.6`, and ABI-safe `libc.so.6` functions).
 
+use obuntu_platform::{platform, LibHandle};
 use std::collections::HashMap;
 use std::ffi::{c_char, c_int, c_void, CString};
 use std::sync::{Mutex, OnceLock};
 
-extern "C" {
-    fn dlopen(filename: *const c_char, flags: c_int) -> *mut c_void;
-    fn dlsym(handle: *mut c_void, symbol: *const c_char) -> *mut c_void;
-}
-
 static UNIFIED_SYMS: OnceLock<HashMap<&'static str, usize>> = OnceLock::new();
 static REVERSE_SYMS: OnceLock<HashMap<usize, &'static str>> = OnceLock::new();
-static HOST_LIBS: OnceLock<Vec<usize>> = OnceLock::new();
+static HOST_LIBS: OnceLock<Vec<LibHandle>> = OnceLock::new();
 static DYNAMIC_CACHE: OnceLock<Mutex<HashMap<String, Option<usize>>>> = OnceLock::new();
 
 /// Darwin functions whose struct/flag/handle ABI differs from Linux glibc and MUST NEVER
@@ -45,40 +41,38 @@ const DARWIN_INCOMPATIBLE_LIBC: &[&str] = &[
     "socket", "socketpair", "bind", "connect", "accept", "getsockname", "getpeername", "getsockopt", "setsockopt",
 ];
 
-fn host_libs() -> &'static [usize] {
+fn host_libs() -> &'static [LibHandle] {
     HOST_LIBS.get_or_init(|| {
-        const LIB_NAMES: &[&[u8]] = &[
-            b"libc++.so.1\0",
-            b"libc++abi.so.1\0",
-            b"libz.so.1\0",
-            b"libbz2.so.1.0\0",
-            b"liblzma.so.5\0",
-            b"libsqlite3.so.0\0",
-            b"libxml2.so.16\0",
-            b"libcurl.so.4\0",
-            b"libssl.so.3\0",
-            b"libcrypto.so.3\0",
-            b"libexpat.so.1\0",
-            b"libGL.so.1\0",
-            b"libEGL.so.1\0",
-            b"libopenal.so.1\0",
-            b"libcups.so.2\0",
-            b"libm.so.6\0",
-            b"libc.so.6\0",
+        const LIB_NAMES: &[&str] = &[
+            "libc++.so.1",
+            "libc++abi.so.1",
+            "libz.so.1",
+            "libbz2.so.1.0",
+            "liblzma.so.5",
+            "libsqlite3.so.0",
+            "libxml2.so.16",
+            "libcurl.so.4",
+            "libssl.so.3",
+            "libcrypto.so.3",
+            "libexpat.so.1",
+            "libGL.so.1",
+            "libEGL.so.1",
+            "libopenal.so.1",
+            "libcups.so.2",
+            "libm.so.6",
+            "libc.so.6",
         ];
+        let exec = &platform().exec;
         let mut handles = Vec::new();
         for &name in LIB_NAMES {
-            let h = unsafe { dlopen(name.as_ptr() as *const c_char, 0x101) }; // RTLD_LAZY | RTLD_GLOBAL
-            if !h.is_null() {
-                handles.push(h as usize);
+            if let Ok(h) = exec.open_library(name, true) {
+                handles.push(h);
             }
         }
         if let Some(major) = icu_major() {
             for lib in ["libicuuc", "libicui18n"] {
-                let Ok(name) = CString::new(format!("{lib}.so.{major}")) else { continue };
-                let h = unsafe { dlopen(name.as_ptr(), 0x101) };
-                if !h.is_null() {
-                    handles.push(h as usize);
+                if let Ok(h) = exec.open_library(&format!("{lib}.so.{major}"), true) {
+                    handles.push(h);
                 }
             }
         }
@@ -170,11 +164,10 @@ pub fn symbol_name_for_addr(addr: usize) -> Option<&'static str> {
 fn icu_major() -> Option<u32> {
     static MAJOR: OnceLock<Option<u32>> = OnceLock::new();
     *MAJOR.get_or_init(|| {
-        (60..=120).rev().find(|m| {
-            let Ok(name) = CString::new(format!("libicuuc.so.{m}")) else { return false };
-            let h = unsafe { dlopen(name.as_ptr(), 0x101) };
-            !h.is_null()
-        })
+        let exec = &platform().exec;
+        (60..=120)
+            .rev()
+            .find(|m| exec.open_library(&format!("libicuuc.so.{m}"), true).is_ok())
     })
 }
 
@@ -204,19 +197,15 @@ fn resolve_via_host_so(darwin_base: &str) -> Option<usize> {
         return None;
     }
     let lookup = |name: &str| -> Option<usize> {
-        let cname = CString::new(name).ok()?;
+        let exec = &platform().exec;
         if INTERPOSABLE_ALLOCATOR.contains(&name) {
             // The process-global definition, so an LD_PRELOAD allocator (jemalloc, mimalloc,
             // sanitizers) serves guest and host frees alike.
-            let p = unsafe { dlsym(std::ptr::null_mut::<c_void>(), cname.as_ptr()) };
-            if !p.is_null() {
-                return Some(p as usize);
+            if let Some(addr) = exec.get_symbol(LibHandle::NULL, name) {
+                return Some(addr);
             }
         }
-        host_libs().iter().find_map(|&h| {
-            let p = unsafe { dlsym(h as *mut c_void, cname.as_ptr()) };
-            (!p.is_null()).then_some(p as usize)
-        })
+        host_libs().iter().find_map(|&h| exec.get_symbol(h, name))
     };
     lookup(linux_name).or_else(|| {
         let major = icu_major().filter(|_| is_icu_c_api(linux_name))?;
@@ -232,22 +221,17 @@ fn resolve_newlapack(raw: &str) -> Option<usize> {
     if linux_name.is_empty() {
         return None;
     }
-    static BLAS_LAPACK: OnceLock<Vec<usize>> = OnceLock::new();
+    static BLAS_LAPACK: OnceLock<Vec<LibHandle>> = OnceLock::new();
     let libs = BLAS_LAPACK.get_or_init(|| {
-        [c"libblas.so.3", c"liblapack.so.3"]
+        let p = platform();
+        ["libblas.so.3", "liblapack.so.3"]
             .into_iter()
-            .filter_map(|name| {
-                let h = unsafe { dlopen(name.as_ptr(), 1) }; // RTLD_LAZY | RTLD_LOCAL
-                (!h.is_null()).then_some(h as usize)
-            })
+            .filter_map(|name| p.exec.open_library(name, false).ok())
             .collect()
     });
+    let p = platform();
     let try_sym = |sym: &str| -> Option<usize> {
-        let cname = CString::new(sym).ok()?;
-        libs.iter().find_map(|&h| {
-            let p = unsafe { dlsym(h as *mut c_void, cname.as_ptr()) };
-            (!p.is_null()).then_some(p as usize)
-        })
+        libs.iter().find_map(|&h| p.exec.get_symbol(h, sym))
     };
     try_sym(linux_name).or_else(|| try_sym(&format!("{linux_name}_")))
 }
@@ -257,22 +241,17 @@ fn resolve_newlapack(raw: &str) -> Option<usize> {
 fn resolve_extra_host_so(darwin_base: &str) -> Option<usize> {
     let linux_name = darwin_base.strip_prefix('_').unwrap_or(darwin_base);
     let lib_name = if linux_name.starts_with("dbm_") {
-        c"libgdbm_compat.so.4"
+        "libgdbm_compat.so.4"
     } else if linux_name.starts_with("__gss_") || linux_name.starts_with("gss_") {
-        c"libgssapi_krb5.so.2"
+        "libgssapi_krb5.so.2"
     } else {
         return None;
     };
-    static GDBM: OnceLock<usize> = OnceLock::new();
-    static GSS: OnceLock<usize> = OnceLock::new();
+    static GDBM: OnceLock<Option<LibHandle>> = OnceLock::new();
+    static GSS: OnceLock<Option<LibHandle>> = OnceLock::new();
     let slot = if linux_name.starts_with("dbm_") { &GDBM } else { &GSS };
-    let h = *slot.get_or_init(|| unsafe { dlopen(lib_name.as_ptr(), 1) } as usize) as *mut c_void;
-    if h.is_null() {
-        return None;
-    }
-    let cname = CString::new(linux_name).ok()?;
-    let p = unsafe { dlsym(h, cname.as_ptr()) };
-    (!p.is_null()).then_some(p as usize)
+    let h = (*slot.get_or_init(|| platform().exec.open_library(lib_name, false).ok()))?;
+    platform().exec.get_symbol(h, linux_name)
 }
 
 /// Resolve an imported Mach-O symbol name across:

@@ -306,10 +306,24 @@ extern "C" fn provider_of_file(path: *const c_char) -> *mut c_void {
     if path.is_null() {
         return std::ptr::null_mut();
     }
-    use std::os::unix::ffi::OsStrExt;
-    // SAFETY: the caller's text.
-    let path = std::path::Path::new(std::ffi::OsStr::from_bytes(unsafe { std::ffi::CStr::from_ptr(path) }.to_bytes()));
-    let Ok(bytes) = std::fs::read(path) else { return std::ptr::null_mut() };
+    #[cfg(unix)]
+    let bytes = {
+        use std::os::unix::ffi::OsStrExt;
+        // SAFETY: the caller's text.
+        let path = std::path::Path::new(std::ffi::OsStr::from_bytes(unsafe { std::ffi::CStr::from_ptr(path) }.to_bytes()));
+        match std::fs::read(path) {
+            Ok(b) => b,
+            Err(_) => return std::ptr::null_mut(),
+        }
+    };
+    #[cfg(not(unix))]
+    let bytes = {
+        let s = unsafe { std::ffi::CStr::from_ptr(path) }.to_string_lossy();
+        match std::fs::read(s.as_ref()) {
+            Ok(b) => b,
+            Err(_) => return std::ptr::null_mut(),
+        }
+    };
     let data = obuntu_abi_darwin::sysctl::cf_data_create(std::ptr::null(), bytes.as_ptr(), bytes.len() as isize);
     let made = crate::ct_font::cg_data_provider_create_with_cfdata(data);
     release(data);

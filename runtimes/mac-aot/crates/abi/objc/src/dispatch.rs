@@ -434,7 +434,7 @@ extern "C-unwind" fn resolve_objc_super_imp_x64(
 /// Spec-accurate x86_64 `objc_msgSend` tail-call trampoline: preserves ALL caller integer
 /// (`rdi..r9`), XMM (`xmm0..xmm7`), variadic, and stack arguments (`CGRect` / 8+ args at `[rsp+8..]`)
 /// and tail-jumps directly into `IMP` so return registers (`rax`, `rdx`, `xmm0`, `xmm1`) are never clobbered!
-#[cfg(target_arch = "x86_64")]
+#[cfg(all(target_arch = "x86_64", unix))]
 #[unsafe(naked)]
 pub unsafe extern "C-unwind" fn objc_msgSend_x64_trampoline() {
     std::arch::naked_asm!(
@@ -490,9 +490,54 @@ pub unsafe extern "C-unwind" fn objc_msgSend_x64_trampoline() {
     );
 }
 
+#[cfg(all(target_arch = "x86_64", windows))]
+#[unsafe(naked)]
+pub unsafe extern "C-unwind" fn objc_msgSend_x64_trampoline() {
+    std::arch::naked_asm!(
+        "test rcx, rcx",
+        "jz 2f",
+        "test rdx, rdx",
+        "jz 2f",
+        "sub rsp, 200",
+        "mov [rsp + 48], rcx",
+        "mov [rsp + 56], rdx",
+        "mov [rsp + 64], r8",
+        "mov [rsp + 72], r9",
+        "movdqu [rsp + 80], xmm0",
+        "movdqu [rsp + 96], xmm1",
+        "movdqu [rsp + 112], xmm2",
+        "movdqu [rsp + 128], xmm3",
+        "lea rcx, [rsp + 48]",
+        "mov rdx, [rsp + 56]",
+        "lea r8, [rsp + 240]",
+        "lea r9, [rsp + 80]",
+        "mov dword ptr [rsp + 32], 0",
+        "call {resolver}",
+        "movdqu xmm0, [rsp + 80]",
+        "movdqu xmm1, [rsp + 96]",
+        "movdqu xmm2, [rsp + 112]",
+        "movdqu xmm3, [rsp + 128]",
+        "mov rcx, [rsp + 48]",
+        "mov rdx, [rsp + 56]",
+        "mov r8,  [rsp + 64]",
+        "mov r9,  [rsp + 72]",
+        "add rsp, 200",
+        "test rax, rax",
+        "jz 2f",
+        "jmp rax",
+        "2:",
+        "xor eax, eax",
+        "xor edx, edx",
+        "pxor xmm0, xmm0",
+        "pxor xmm1, xmm1",
+        "ret",
+        resolver = sym resolve_objc_imp_x64_tagged,
+    );
+}
+
 /// Spec-accurate x86_64 `objc_msgSend_fpret` tail-call trampoline: identical to `objc_msgSend`
 /// except nil/missing IMP returns `0.0` in `xmm0`, `xmm1`, AND x87 `st(0)` (`fldz`).
-#[cfg(target_arch = "x86_64")]
+#[cfg(all(target_arch = "x86_64", unix))]
 #[unsafe(naked)]
 pub unsafe extern "C-unwind" fn objc_msgSend_fpret_x64_trampoline() {
     std::arch::naked_asm!(
@@ -549,10 +594,56 @@ pub unsafe extern "C-unwind" fn objc_msgSend_fpret_x64_trampoline() {
     );
 }
 
+#[cfg(all(target_arch = "x86_64", windows))]
+#[unsafe(naked)]
+pub unsafe extern "C-unwind" fn objc_msgSend_fpret_x64_trampoline() {
+    std::arch::naked_asm!(
+        "test rcx, rcx",
+        "jz 2f",
+        "test rdx, rdx",
+        "jz 2f",
+        "sub rsp, 200",
+        "mov [rsp + 48], rcx",
+        "mov [rsp + 56], rdx",
+        "mov [rsp + 64], r8",
+        "mov [rsp + 72], r9",
+        "movdqu [rsp + 80], xmm0",
+        "movdqu [rsp + 96], xmm1",
+        "movdqu [rsp + 112], xmm2",
+        "movdqu [rsp + 128], xmm3",
+        "lea rcx, [rsp + 48]",
+        "mov rdx, [rsp + 56]",
+        "lea r8, [rsp + 240]",
+        "lea r9, [rsp + 80]",
+        "mov dword ptr [rsp + 32], 0",
+        "call {resolver}",
+        "movdqu xmm0, [rsp + 80]",
+        "movdqu xmm1, [rsp + 96]",
+        "movdqu xmm2, [rsp + 112]",
+        "movdqu xmm3, [rsp + 128]",
+        "mov rcx, [rsp + 48]",
+        "mov rdx, [rsp + 56]",
+        "mov r8,  [rsp + 64]",
+        "mov r9,  [rsp + 72]",
+        "add rsp, 200",
+        "test rax, rax",
+        "jz 2f",
+        "jmp rax",
+        "2:",
+        "xor eax, eax",
+        "xor edx, edx",
+        "pxor xmm0, xmm0",
+        "pxor xmm1, xmm1",
+        "fldz",
+        "ret",
+        resolver = sym resolve_objc_imp_x64_tagged,
+    );
+}
+
 /// Spec-accurate x86_64 `objc_msgSend_stret` tail-call trampoline (`rdi = sret`, `rsi = target`,
 /// `rdx = sel`, `rcx/r8/r9`, `xmm0..xmm7`, caller stack args like `CGRect` at exact `[rsp+8..]`).
 /// Zeroes 32 bytes at `[rdi]` and returns `rax = rdi` on nil target or missing IMP.
-#[cfg(target_arch = "x86_64")]
+#[cfg(all(target_arch = "x86_64", unix))]
 #[unsafe(naked)]
 pub unsafe extern "C-unwind" fn objc_msgSend_stret_x64_trampoline() {
     std::arch::naked_asm!(
@@ -612,8 +703,56 @@ pub unsafe extern "C-unwind" fn objc_msgSend_stret_x64_trampoline() {
     );
 }
 
+#[cfg(all(target_arch = "x86_64", windows))]
+#[unsafe(naked)]
+pub unsafe extern "C-unwind" fn objc_msgSend_stret_x64_trampoline() {
+    std::arch::naked_asm!(
+        "test rdx, rdx",
+        "jz 2f",
+        "test r8, r8",
+        "jz 2f",
+        "sub rsp, 200",
+        "mov [rsp + 48], rcx",
+        "mov [rsp + 56], rdx",
+        "mov [rsp + 64], r8",
+        "mov [rsp + 72], r9",
+        "movdqu [rsp + 80], xmm0",
+        "movdqu [rsp + 96], xmm1",
+        "movdqu [rsp + 112], xmm2",
+        "movdqu [rsp + 128], xmm3",
+        "lea rcx, [rsp + 56]",
+        "mov rdx, [rsp + 64]",
+        "lea r8, [rsp + 240]",
+        "lea r9, [rsp + 80]",
+        "mov dword ptr [rsp + 32], 1",
+        "call {resolver}",
+        "movdqu xmm0, [rsp + 80]",
+        "movdqu xmm1, [rsp + 96]",
+        "movdqu xmm2, [rsp + 112]",
+        "movdqu xmm3, [rsp + 128]",
+        "mov rcx, [rsp + 48]",
+        "mov rdx, [rsp + 56]",
+        "mov r8,  [rsp + 64]",
+        "mov r9,  [rsp + 72]",
+        "add rsp, 200",
+        "test rax, rax",
+        "jz 2f",
+        "jmp rax",
+        "2:",
+        "mov rax, rcx",
+        "test rcx, rcx",
+        "jz 3f",
+        "pxor xmm0, xmm0",
+        "movdqu [rcx], xmm0",
+        "movdqu [rcx + 16], xmm0",
+        "3:",
+        "ret",
+        resolver = sym resolve_objc_imp_x64_tagged,
+    );
+}
+
 /// Spec-accurate x86_64 `objc_msgSendSuper` tail-call trampoline (`rdi = *const ObjcSuper`, `rsi = sel`).
-#[cfg(target_arch = "x86_64")]
+#[cfg(all(target_arch = "x86_64", unix))]
 #[unsafe(naked)]
 pub unsafe extern "C-unwind" fn objc_msgSendSuper_x64_trampoline() {
     std::arch::naked_asm!(
@@ -670,8 +809,54 @@ pub unsafe extern "C-unwind" fn objc_msgSendSuper_x64_trampoline() {
     );
 }
 
+#[cfg(all(target_arch = "x86_64", windows))]
+#[unsafe(naked)]
+pub unsafe extern "C-unwind" fn objc_msgSendSuper_x64_trampoline() {
+    std::arch::naked_asm!(
+        "test rcx, rcx",
+        "jz 2f",
+        "test rdx, rdx",
+        "jz 2f",
+        "sub rsp, 200",
+        "mov [rsp + 48], rcx",
+        "mov [rsp + 56], rdx",
+        "mov [rsp + 64], r8",
+        "mov [rsp + 72], r9",
+        "movdqu [rsp + 80], xmm0",
+        "movdqu [rsp + 96], xmm1",
+        "movdqu [rsp + 112], xmm2",
+        "movdqu [rsp + 128], xmm3",
+        "lea rcx, [rsp + 48]",
+        "mov rdx, [rsp + 56]",
+        "lea r8, [rsp + 240]",
+        "lea r9, [rsp + 80]",
+        "mov dword ptr [rsp + 32], 0",
+        "mov dword ptr [rsp + 40], 0",
+        "call {resolver}",
+        "movdqu xmm0, [rsp + 80]",
+        "movdqu xmm1, [rsp + 96]",
+        "movdqu xmm2, [rsp + 112]",
+        "movdqu xmm3, [rsp + 128]",
+        "mov rcx, [rsp + 48]",
+        "mov rdx, [rsp + 56]",
+        "mov r8,  [rsp + 64]",
+        "mov r9,  [rsp + 72]",
+        "add rsp, 200",
+        "test rax, rax",
+        "jz 2f",
+        "jmp rax",
+        "2:",
+        "xor eax, eax",
+        "xor edx, edx",
+        "pxor xmm0, xmm0",
+        "pxor xmm1, xmm1",
+        "ret",
+        resolver = sym resolve_objc_super_imp_x64,
+    );
+}
+
 /// Spec-accurate x86_64 `objc_msgSendSuper2` tail-call trampoline (`rdi = *const ObjcSuper`, `rsi = sel`).
-#[cfg(target_arch = "x86_64")]
+#[cfg(all(target_arch = "x86_64", unix))]
 #[unsafe(naked)]
 pub unsafe extern "C-unwind" fn objc_msgSendSuper2_x64_trampoline() {
     std::arch::naked_asm!(
@@ -728,9 +913,55 @@ pub unsafe extern "C-unwind" fn objc_msgSendSuper2_x64_trampoline() {
     );
 }
 
+#[cfg(all(target_arch = "x86_64", windows))]
+#[unsafe(naked)]
+pub unsafe extern "C-unwind" fn objc_msgSendSuper2_x64_trampoline() {
+    std::arch::naked_asm!(
+        "test rcx, rcx",
+        "jz 2f",
+        "test rdx, rdx",
+        "jz 2f",
+        "sub rsp, 200",
+        "mov [rsp + 48], rcx",
+        "mov [rsp + 56], rdx",
+        "mov [rsp + 64], r8",
+        "mov [rsp + 72], r9",
+        "movdqu [rsp + 80], xmm0",
+        "movdqu [rsp + 96], xmm1",
+        "movdqu [rsp + 112], xmm2",
+        "movdqu [rsp + 128], xmm3",
+        "lea rcx, [rsp + 48]",
+        "mov rdx, [rsp + 56]",
+        "lea r8, [rsp + 240]",
+        "lea r9, [rsp + 80]",
+        "mov dword ptr [rsp + 32], 1",
+        "mov dword ptr [rsp + 40], 0",
+        "call {resolver}",
+        "movdqu xmm0, [rsp + 80]",
+        "movdqu xmm1, [rsp + 96]",
+        "movdqu xmm2, [rsp + 112]",
+        "movdqu xmm3, [rsp + 128]",
+        "mov rcx, [rsp + 48]",
+        "mov rdx, [rsp + 56]",
+        "mov r8,  [rsp + 64]",
+        "mov r9,  [rsp + 72]",
+        "add rsp, 200",
+        "test rax, rax",
+        "jz 2f",
+        "jmp rax",
+        "2:",
+        "xor eax, eax",
+        "xor edx, edx",
+        "pxor xmm0, xmm0",
+        "pxor xmm1, xmm1",
+        "ret",
+        resolver = sym resolve_objc_super_imp_x64,
+    );
+}
+
 /// Spec-accurate x86_64 `objc_msgSendSuper_stret` tail-call trampoline
 /// (`rdi = sret`, `rsi = *const ObjcSuper`, `rdx = sel`, stack args preserved intact).
-#[cfg(target_arch = "x86_64")]
+#[cfg(all(target_arch = "x86_64", unix))]
 #[unsafe(naked)]
 pub unsafe extern "C-unwind" fn objc_msgSendSuper_stret_x64_trampoline() {
     std::arch::naked_asm!(
@@ -791,9 +1022,58 @@ pub unsafe extern "C-unwind" fn objc_msgSendSuper_stret_x64_trampoline() {
     );
 }
 
+#[cfg(all(target_arch = "x86_64", windows))]
+#[unsafe(naked)]
+pub unsafe extern "C-unwind" fn objc_msgSendSuper_stret_x64_trampoline() {
+    std::arch::naked_asm!(
+        "test rdx, rdx",
+        "jz 2f",
+        "test r8, r8",
+        "jz 2f",
+        "sub rsp, 200",
+        "mov [rsp + 48], rcx",
+        "mov [rsp + 56], rdx",
+        "mov [rsp + 64], r8",
+        "mov [rsp + 72], r9",
+        "movdqu [rsp + 80], xmm0",
+        "movdqu [rsp + 96], xmm1",
+        "movdqu [rsp + 112], xmm2",
+        "movdqu [rsp + 128], xmm3",
+        "lea rcx, [rsp + 56]",
+        "mov rdx, [rsp + 64]",
+        "lea r8, [rsp + 240]",
+        "lea r9, [rsp + 80]",
+        "mov dword ptr [rsp + 32], 0",
+        "mov dword ptr [rsp + 40], 1",
+        "call {resolver}",
+        "movdqu xmm0, [rsp + 80]",
+        "movdqu xmm1, [rsp + 96]",
+        "movdqu xmm2, [rsp + 112]",
+        "movdqu xmm3, [rsp + 128]",
+        "mov rcx, [rsp + 48]",
+        "mov rdx, [rsp + 56]",
+        "mov r8,  [rsp + 64]",
+        "mov r9,  [rsp + 72]",
+        "add rsp, 200",
+        "test rax, rax",
+        "jz 2f",
+        "jmp rax",
+        "2:",
+        "mov rax, rcx",
+        "test rcx, rcx",
+        "jz 3f",
+        "pxor xmm0, xmm0",
+        "movdqu [rcx], xmm0",
+        "movdqu [rcx + 16], xmm0",
+        "3:",
+        "ret",
+        resolver = sym resolve_objc_super_imp_x64,
+    );
+}
+
 /// Spec-accurate x86_64 `objc_msgSendSuper2_stret` tail-call trampoline
 /// (`rdi = sret`, `rsi = *const ObjcSuper`, `rdx = sel`, stack args preserved intact).
-#[cfg(target_arch = "x86_64")]
+#[cfg(all(target_arch = "x86_64", unix))]
 #[unsafe(naked)]
 pub unsafe extern "C-unwind" fn objc_msgSendSuper2_stret_x64_trampoline() {
     std::arch::naked_asm!(
@@ -848,6 +1128,55 @@ pub unsafe extern "C-unwind" fn objc_msgSendSuper2_stret_x64_trampoline() {
         "pxor xmm0, xmm0",
         "movdqu [rdi], xmm0",
         "movdqu [rdi + 16], xmm0",
+        "3:",
+        "ret",
+        resolver = sym resolve_objc_super_imp_x64,
+    );
+}
+
+#[cfg(all(target_arch = "x86_64", windows))]
+#[unsafe(naked)]
+pub unsafe extern "C-unwind" fn objc_msgSendSuper2_stret_x64_trampoline() {
+    std::arch::naked_asm!(
+        "test rdx, rdx",
+        "jz 2f",
+        "test r8, r8",
+        "jz 2f",
+        "sub rsp, 200",
+        "mov [rsp + 48], rcx",
+        "mov [rsp + 56], rdx",
+        "mov [rsp + 64], r8",
+        "mov [rsp + 72], r9",
+        "movdqu [rsp + 80], xmm0",
+        "movdqu [rsp + 96], xmm1",
+        "movdqu [rsp + 112], xmm2",
+        "movdqu [rsp + 128], xmm3",
+        "lea rcx, [rsp + 56]",
+        "mov rdx, [rsp + 64]",
+        "lea r8, [rsp + 240]",
+        "lea r9, [rsp + 80]",
+        "mov dword ptr [rsp + 32], 1",
+        "mov dword ptr [rsp + 40], 1",
+        "call {resolver}",
+        "movdqu xmm0, [rsp + 80]",
+        "movdqu xmm1, [rsp + 96]",
+        "movdqu xmm2, [rsp + 112]",
+        "movdqu xmm3, [rsp + 128]",
+        "mov rcx, [rsp + 48]",
+        "mov rdx, [rsp + 56]",
+        "mov r8,  [rsp + 64]",
+        "mov r9,  [rsp + 72]",
+        "add rsp, 200",
+        "test rax, rax",
+        "jz 2f",
+        "jmp rax",
+        "2:",
+        "mov rax, rcx",
+        "test rcx, rcx",
+        "jz 3f",
+        "pxor xmm0, xmm0",
+        "movdqu [rcx], xmm0",
+        "movdqu [rcx + 16], xmm0",
         "3:",
         "ret",
         resolver = sym resolve_objc_super_imp_x64,

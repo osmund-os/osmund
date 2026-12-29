@@ -13,6 +13,15 @@ pub fn symbol(name: &str) -> Option<usize> {
     static LIBRARY: OnceLock<Option<(usize, u32)>> = OnceLock::new();
     let &(library, version) = LIBRARY
         .get_or_init(|| {
+            #[cfg(windows)]
+            {
+                // Windows 10 1903+ and Windows 11 ship the unified system ICU (`icu.dll`) in System32
+                // with unversioned exports (e.g. `ucal_open`, `ucol_open`, `udat_open`, `unum_open`).
+                let h = unsafe { dlopen(c"icu.dll".as_ptr(), 2) };
+                if !h.is_null() {
+                    return Some((h as usize, 0));
+                }
+            }
             (60..=99).rev().find_map(|v| {
                 let file = CString::new(format!("libicui18n.so.{v}")).ok()?;
                 let h = unsafe { dlopen(file.as_ptr(), 2) };
@@ -21,7 +30,12 @@ pub fn symbol(name: &str) -> Option<usize> {
         })
         .as_ref()?;
     // Functions of libicuuc are found too: it is a dependency of this library.
-    [format!("{name}_{version}"), name.to_owned()].into_iter().find_map(|n| {
+    let candidates: Vec<String> = if version == 0 {
+        vec![name.to_owned()]
+    } else {
+        vec![format!("{name}_{version}"), name.to_owned()]
+    };
+    candidates.into_iter().find_map(|n| {
         let n = CString::new(n).ok()?;
         let p = unsafe { dlsym(library as *mut c_void, n.as_ptr()) };
         (!p.is_null()).then_some(p as usize)

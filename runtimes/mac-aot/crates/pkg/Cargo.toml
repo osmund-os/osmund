@@ -6,8 +6,8 @@ license.workspace = true
 description = "macOS distribution format extractors (.dmg UDIF/HFS+/APFS, .pkg xar/pbzx/cpio, .zip, .tar.*, .app, Mach-O) and Homebrew Cask/Formula resolver"
 
 [dependencies]
-obuntu-bridge-security = { path = "../bridge/security" }
 obuntu-macho = { path = "../core/macho" }
+obuntu-platform = { path = "../core/platform" }
 
 [lints]
 workspace = true

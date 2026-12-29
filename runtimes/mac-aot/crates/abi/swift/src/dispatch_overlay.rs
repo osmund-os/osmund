@@ -216,7 +216,7 @@ pub fn dispatch_types() -> &'static DispatchTypes {
 
 macro_rules! def_dispatch_accessor {
     ($fn_name:ident, $field:ident) => {
-        pub extern "C" fn $fn_name(_request: usize) -> MetadataResponse {
+        pub extern "sysv64" fn $fn_name(_request: usize) -> MetadataResponse {
             MetadataResponse {
                 value: dispatch_types().$field.meta,
                 state: 0,
@@ -267,7 +267,7 @@ fn specific_key_descriptor() -> u64 {
     })
 }
 
-pub extern "C" fn ma_specific_key(_request: usize, val_meta: *const c_void) -> MetadataResponse {
+pub extern "sysv64" fn ma_specific_key(_request: usize, val_meta: *const c_void) -> MetadataResponse {
     if val_meta.is_null() {
         return MetadataResponse {
             value: dispatch_types().t_specific_key.meta,
@@ -676,6 +676,44 @@ fn futex_wake_all_u32(addr: *const std::sync::atomic::AtomicU32) {
         let _ = syscall(SYS_FUTEX, addr as *const u32, FUTEX_WAKE_PRIVATE, i32::MAX);
     }
 }
+
+#[cfg(not(target_os = "linux"))]
+mod portable_futex {
+    use std::sync::atomic::{AtomicU32, Ordering};
+    use std::sync::{Condvar, Mutex, OnceLock};
+    use std::time::Duration;
+
+    fn table() -> &'static (Mutex<u64>, Condvar) {
+        static T: OnceLock<(Mutex<u64>, Condvar)> = OnceLock::new();
+        T.get_or_init(|| (Mutex::new(0), Condvar::new()))
+    }
+
+    pub fn futex_wait_u32(addr: *const AtomicU32, expected: u32) {
+        let (mu, cv) = table();
+        let mut g = mu.lock().unwrap_or_else(|e| e.into_inner());
+        while unsafe { &*addr }.load(Ordering::Acquire) == expected {
+            g = cv.wait(g).unwrap_or_else(|e| e.into_inner());
+        }
+    }
+
+    pub fn futex_wait_u32_timeout(addr: *const AtomicU32, expected: u32, timeout_ns: u64) {
+        let (mu, cv) = table();
+        let g = mu.lock().unwrap_or_else(|e| e.into_inner());
+        if unsafe { &*addr }.load(Ordering::Acquire) == expected {
+            let _ = cv.wait_timeout(g, Duration::from_nanos(timeout_ns));
+        }
+    }
+
+    pub fn futex_wake_all_u32(_addr: *const AtomicU32) {
+        let (mu, cv) = table();
+        let mut g = mu.lock().unwrap_or_else(|e| e.into_inner());
+        *g = g.wrapping_add(1);
+        cv.notify_all();
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+use portable_futex::{futex_wait_u32, futex_wait_u32_timeout, futex_wake_all_u32};
 
 fn mark_work_item_done(item: u64) {
     if valid_ptr(item) {

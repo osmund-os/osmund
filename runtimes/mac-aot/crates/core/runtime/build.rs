@@ -189,7 +189,11 @@ fn sources(dir: &Path, out: &mut Vec<PathBuf>) {
             if !p.ends_with("tests") && !p.ends_with("target") {
                 sources(&p, out);
             }
-        } else if p.extension().is_some_and(|e| e == "rs") && !p.ends_with("tests.rs") && p.components().any(|c| c.as_os_str() == "src") {
+        } else if p.extension().is_some_and(|e| e == "rs")
+            && !p.ends_with("tests.rs")
+            && !p.ends_with("win_posix_compat.rs")
+            && p.components().any(|c| c.as_os_str() == "src")
+        {
             out.push(p);
         }
     }

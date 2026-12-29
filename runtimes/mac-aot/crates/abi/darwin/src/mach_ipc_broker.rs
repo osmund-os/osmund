@@ -2248,6 +2248,7 @@ pub fn run_broker_daemon(listen_fd: c_int, idle: Duration) {
 
 /// Starts `exe __mach-broker` with the listening socket as fd 3. Returns false if the
 /// daemon could not be started (the caller then serves in-process).
+#[cfg(unix)]
 fn spawn_broker_daemon(listen_fd: c_int) -> bool {
     let Some(exe) = DAEMON_EXE.get() else { return false };
     use std::os::unix::process::CommandExt;
@@ -2279,6 +2280,11 @@ fn spawn_broker_daemon(listen_fd: c_int) -> bool {
         }
         Err(_) => false,
     }
+}
+
+#[cfg(not(unix))]
+fn spawn_broker_daemon(_listen_fd: c_int) -> bool {
+    false
 }
 
 fn spawn_broker_listener(listen_fd: c_int) {

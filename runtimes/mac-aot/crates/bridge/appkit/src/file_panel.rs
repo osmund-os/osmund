@@ -484,6 +484,7 @@ mod tests {
     }
 
     /// A desktop that answers with what it was asked, on a bus of its own.
+    #[cfg(unix)]
     const DESKTOP: &str = r#"
 import dbus, dbus.service, sys
 from dbus.mainloop.glib import DBusGMainLoop
@@ -513,6 +514,7 @@ GLib.MainLoop().run()
 "#;
 
     #[test]
+    #[cfg(unix)]
     fn panels_ask_the_desktop() {
         let _key = crate::KEY_WINDOW.lock().unwrap_or_else(|e| e.into_inner());
         use std::io::BufRead;

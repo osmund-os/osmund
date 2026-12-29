@@ -397,35 +397,35 @@ pub extern "C" fn swift_data_bridge_from_objc(nsdata: *const c_void) -> SwiftDat
 
 // --- Metadata accessors ---
 
-extern "C" fn ma_data_storage(_req: usize) -> MetadataResponse {
+extern "sysv64" fn ma_data_storage(_req: usize) -> MetadataResponse {
     MetadataResponse {
         value: data_overlay_types().storage_meta,
         state: 0,
     }
 }
 
-extern "C" fn ma_data_range_ref(_req: usize) -> MetadataResponse {
+extern "sysv64" fn ma_data_range_ref(_req: usize) -> MetadataResponse {
     MetadataResponse {
         value: data_overlay_types().range_ref_meta,
         state: 0,
     }
 }
 
-extern "C" fn ma_data_repr(_req: usize) -> MetadataResponse {
+extern "sysv64" fn ma_data_repr(_req: usize) -> MetadataResponse {
     MetadataResponse {
         value: data_overlay_types().repr_meta,
         state: 0,
     }
 }
 
-extern "C" fn ma_data_deallocator(_req: usize) -> MetadataResponse {
+extern "sysv64" fn ma_data_deallocator(_req: usize) -> MetadataResponse {
     MetadataResponse {
         value: data_overlay_types().dealloc_meta,
         state: 0,
     }
 }
 
-extern "C" fn ma_data_iterator(_req: usize) -> MetadataResponse {
+extern "sysv64" fn ma_data_iterator(_req: usize) -> MetadataResponse {
     MetadataResponse {
         value: data_overlay_types().iter_meta,
         state: 0,

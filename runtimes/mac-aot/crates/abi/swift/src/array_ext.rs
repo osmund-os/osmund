@@ -510,7 +510,7 @@ pub fn contiguous_array_desc() -> *const c_void {
     }) as *const c_void
 }
 
-extern "C" fn ma_contiguous_array(req: usize, elem: *const c_void) -> MetadataResponse {
+extern "sysv64" fn ma_contiguous_array(req: usize, elem: *const c_void) -> MetadataResponse {
     if elem.is_null() {
         return ma_array(req, elem);
     }
@@ -527,7 +527,7 @@ pub fn array_slice_desc() -> *const c_void {
     }) as *const c_void
 }
 
-extern "C" fn ma_array_slice(req: usize, elem: *const c_void) -> MetadataResponse {
+extern "sysv64" fn ma_array_slice(req: usize, elem: *const c_void) -> MetadataResponse {
     if elem.is_null() {
         return ma_array(req, elem);
     }

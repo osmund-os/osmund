@@ -404,12 +404,27 @@ pub fn verify(path: &Path, anchors: &[[u8; 32]], flags: u32) -> Result<CodeInfo,
 /// resources, which macOS checks only for static code. Results are kept while the
 /// executable is unchanged.
 pub fn verify_running(path: &Path, anchors: &[[u8; 32]]) -> Result<CodeInfo, i32> {
-    use std::os::unix::fs::MetadataExt;
     type Key = (PathBuf, [i64; 5], Vec<[u8; 32]>);
     static CHECKED: Mutex<Vec<(Key, Result<CodeInfo, i32>)>> = Mutex::new(Vec::new());
     let bundle = Bundle::at(path).ok_or(status::CS_STATIC_CODE_NOT_FOUND)?;
     let file = std::fs::metadata(&bundle.executable).map_err(|_| status::CS_STATIC_CODE_NOT_FOUND)?;
-    let stamp = [file.ino() as i64, file.size() as i64, file.mtime(), file.mtime_nsec(), file.ctime_nsec()];
+    #[cfg(unix)]
+    let stamp = {
+        use std::os::unix::fs::MetadataExt;
+        [file.ino() as i64, file.size() as i64, file.mtime(), file.mtime_nsec(), file.ctime_nsec()]
+    };
+    #[cfg(not(unix))]
+    let stamp = {
+        let mt = file.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok());
+        let ct = file.created().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok());
+        [
+            0,
+            file.len() as i64,
+            mt.map_or(0, |d| d.as_secs() as i64),
+            mt.map_or(0, |d| d.subsec_nanos() as i64),
+            ct.map_or(0, |d| d.subsec_nanos() as i64),
+        ]
+    };
     let key = (bundle.executable.clone(), stamp, anchors.to_vec());
     let mut checked = CHECKED.lock().unwrap_or_else(|e| e.into_inner());
     if let Some((_, result)) = checked.iter().find(|(k, _)| *k == key) {

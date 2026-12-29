@@ -88,13 +88,13 @@ fn mirror_types() -> &'static MirrorTypes {
     })
 }
 
-extern "C" fn ma_mirror(_req: usize) -> MetadataResponse {
+extern "sysv64" fn ma_mirror(_req: usize) -> MetadataResponse {
     MetadataResponse { value: mirror_types().mirror_meta, state: 0 }
 }
-extern "C" fn ma_display_style(_req: usize) -> MetadataResponse {
+extern "sysv64" fn ma_display_style(_req: usize) -> MetadataResponse {
     MetadataResponse { value: mirror_types().ds_meta, state: 0 }
 }
-extern "C" fn ma_ancestor_rep(_req: usize) -> MetadataResponse {
+extern "sysv64" fn ma_ancestor_rep(_req: usize) -> MetadataResponse {
     MetadataResponse { value: mirror_types().anc_meta, state: 0 }
 }
 

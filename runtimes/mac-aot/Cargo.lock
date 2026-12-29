@@ -11,6 +11,7 @@ name = "obuntu-abi-darwin"
 version = "0.1.0"
 dependencies = [
  "obuntu-aot-arm64",
+ "obuntu-platform",
  "obuntu-telemetry",
 ]
 
@@ -45,6 +46,7 @@ name = "obuntu-aot-arm64"
 version = "0.1.0"
 dependencies = [
  "obuntu-macho",
+ "obuntu-platform",
  "obuntu-telemetry",
 ]
 
@@ -69,6 +71,7 @@ name = "obuntu-bridge-assets"
 version = "0.1.0"
 dependencies = [
  "obuntu-mac-pkg",
+ "obuntu-platform",
 ]
 
 [[package]]
@@ -124,6 +127,7 @@ dependencies = [
  "obuntu-abi-foundation",
  "obuntu-abi-objc",
  "obuntu-bridge-surface",
+ "obuntu-platform",
 ]
 
 [[package]]
@@ -178,6 +182,7 @@ dependencies = [
  "obuntu-abi-foundation",
  "obuntu-abi-objc",
  "obuntu-macho",
+ "obuntu-platform",
 ]
 
 [[package]]
@@ -187,6 +192,7 @@ dependencies = [
  "obuntu-abi-darwin",
  "obuntu-abi-foundation",
  "obuntu-abi-objc",
+ "obuntu-platform",
 ]
 
 [[package]]
@@ -205,6 +211,7 @@ dependencies = [
 name = "obuntu-bridge-wayland"
 version = "0.1.0"
 dependencies = [
+ "obuntu-platform",
  "obuntu-telemetry",
 ]
 
@@ -236,6 +243,8 @@ dependencies = [
  "obuntu-mac-pkg",
  "obuntu-mac-runtime",
  "obuntu-macho",
+ "obuntu-platform",
+ "obuntu-platform-windows",
  "obuntu-telemetry",
 ]
 
@@ -243,8 +252,8 @@ dependencies = [
 name = "obuntu-mac-pkg"
 version = "0.1.0"
 dependencies = [
- "obuntu-bridge-security",
  "obuntu-macho",
+ "obuntu-platform",
 ]
 
 [[package]]
@@ -272,13 +281,34 @@ dependencies = [
  "obuntu-bridge-wayland",
  "obuntu-bridge-webkit",
  "obuntu-macho",
+ "obuntu-platform",
  "obuntu-telemetry",
 ]
 
 [[package]]
 name = "obuntu-macho"
 version = "0.1.0"
+dependencies = [
+ "obuntu-platform",
+]
+
+[[package]]
+name = "obuntu-platform"
+version = "0.1.0"
+
+[[package]]
+name = "obuntu-platform-windows"
+version = "0.1.0"
+dependencies = [
+ "obuntu-aot-arm64",
+ "obuntu-macho",
+ "obuntu-platform",
+ "obuntu-telemetry",
+]
 
 [[package]]
 name = "obuntu-telemetry"
 version = "0.1.0"
+dependencies = [
+ "obuntu-platform",
+]

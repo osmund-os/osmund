@@ -3,12 +3,15 @@
 
 use crate::engine::{Engine, Hear, News, Service};
 use crate::packet::Packet;
+#[cfg(unix)]
 use std::ffi::{c_char, c_int, c_void, CStr};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, UdpSocket};
+#[cfg(unix)]
 use std::os::fd::{AsRawFd, FromRawFd};
 use std::sync::{Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
 
+#[cfg(unix)]
 extern "C" {
     fn socket(family: c_int, kind: c_int, protocol: c_int) -> c_int;
     fn setsockopt(fd: c_int, level: c_int, what: c_int, value: *const c_void, size: u32) -> c_int;
@@ -22,6 +25,7 @@ extern "C" {
     fn freeifaddrs(all: *mut Interface);
     fn gethostname(at: *mut c_char, n: usize) -> c_int;
 }
+#[cfg(unix)]
 #[repr(C)]
 struct Interface {
     next: *mut Interface,
@@ -34,7 +38,9 @@ struct Interface {
 }
 const PORT: u16 = 5353;
 const GROUP: Ipv4Addr = Ipv4Addr::new(224, 0, 0, 251);
+#[cfg(unix)]
 const CLOSED_BY_EXEC: c_int = 0o2000000;
+#[cfg(unix)]
 const NON_BLOCKING: c_int = 0o4000;
 
 struct Shared {
@@ -51,92 +57,125 @@ fn shared() -> MutexGuard<'static, Shared> {
     .lock().unwrap_or_else(|e| e.into_inner())
 }
 pub fn host_name() -> String {
-    let mut b = [0 as c_char; 256];
-    unsafe { gethostname(b.as_mut_ptr(), b.len() - 1) };
-    let n = unsafe { CStr::from_ptr(b.as_ptr()) }.to_string_lossy().into_owned();
-    let n = n.split('.').next().unwrap_or_default().to_owned();
-    if n.is_empty() { "computer".into() } else { n }
+    #[cfg(unix)]
+    {
+        let mut b = [0 as c_char; 256];
+        unsafe { gethostname(b.as_mut_ptr(), b.len() - 1) };
+        let n = unsafe { CStr::from_ptr(b.as_ptr()) }.to_string_lossy().into_owned();
+        let n = n.split('.').next().unwrap_or_default().to_owned();
+        if n.is_empty() { "computer".into() } else { n }
+    }
+    #[cfg(not(unix))]
+    {
+        std::env::var("COMPUTERNAME").unwrap_or_else(|_| "computer".into())
+    }
 }
 /// What the thread is woken with.
+#[cfg(unix)]
 fn waker() -> c_int {
     static W: OnceLock<c_int> = OnceLock::new();
     *W.get_or_init(|| unsafe { eventfd(0, CLOSED_BY_EXEC | NON_BLOCKING) })
 }
 fn wake() {
-    let one = 1u64;
-    unsafe { write(waker(), &raw const one as *const c_void, 8) };
+    #[cfg(unix)]
+    {
+        let one = 1u64;
+        unsafe { write(waker(), &raw const one as *const c_void, 8) };
+    }
 }
 /// The addresses here of networks others are on too: not a tunnel, nor this computer alone.
 fn networks() -> Vec<Ipv4Addr> {
-    const UP: u32 = 1;
-    const LOOPBACK: u32 = 8;
-    const POINT_TO_POINT: u32 = 0x10;
-    const MULTICAST: u32 = 0x1000;
-    let (mut all, mut out) = (std::ptr::null_mut(), Vec::new());
-    if unsafe { getifaddrs(&mut all) } != 0 {
-        return out;
-    }
-    let mut at = all;
-    while let Some(i) = unsafe { at.as_ref() } {
-        let fit = i.flags & (UP | MULTICAST | LOOPBACK | POINT_TO_POINT) == UP | MULTICAST;
-        if fit && !i.address.is_null() {
-            let a = unsafe { std::slice::from_raw_parts(i.address, 8) };
-            const INET: u16 = 2;
-            if u16::from_ne_bytes([a[0], a[1]]) == INET {
-                out.push(Ipv4Addr::new(a[4], a[5], a[6], a[7]));
-            }
+    #[cfg(unix)]
+    {
+        const UP: u32 = 1;
+        const LOOPBACK: u32 = 8;
+        const POINT_TO_POINT: u32 = 0x10;
+        const MULTICAST: u32 = 0x1000;
+        let (mut all, mut out) = (std::ptr::null_mut(), Vec::new());
+        if unsafe { getifaddrs(&mut all) } != 0 {
+            return out;
         }
-        at = i.next;
+        let mut at = all;
+        while let Some(i) = unsafe { at.as_ref() } {
+            let fit = i.flags & (UP | MULTICAST | LOOPBACK | POINT_TO_POINT) == UP | MULTICAST;
+            if fit && !i.address.is_null() {
+                let a = unsafe { std::slice::from_raw_parts(i.address, 8) };
+                const INET: u16 = 2;
+                if u16::from_ne_bytes([a[0], a[1]]) == INET {
+                    out.push(Ipv4Addr::new(a[4], a[5], a[6], a[7]));
+                }
+            }
+            at = i.next;
+        }
+        unsafe { freeifaddrs(all) };
+        if out.is_empty() {
+            // Without a network, programs here still find each other.
+            out.push(Ipv4Addr::LOCALHOST);
+        }
+        out
     }
-    unsafe { freeifaddrs(all) };
-    if out.is_empty() {
-        // Without a network, programs here still find each other.
-        out.push(Ipv4Addr::LOCALHOST);
+    #[cfg(not(unix))]
+    {
+        vec![Ipv4Addr::LOCALHOST]
     }
-    out
 }
 fn open() -> Option<UdpSocket> {
-    const INET: c_int = 2;
-    const DATAGRAMS: c_int = 2;
-    const SOCKET: c_int = 1;
-    const SHARE_ADDRESS: c_int = 2;
-    const SHARE_PORT: c_int = 15;
-    unsafe {
-        let fd = socket(INET, DATAGRAMS | CLOSED_BY_EXEC, 0);
-        if fd < 0 {
-            return None;
+    #[cfg(unix)]
+    {
+        const INET: c_int = 2;
+        const DATAGRAMS: c_int = 2;
+        const SOCKET: c_int = 1;
+        const SHARE_ADDRESS: c_int = 2;
+        const SHARE_PORT: c_int = 15;
+        unsafe {
+            let fd = socket(INET, DATAGRAMS | CLOSED_BY_EXEC, 0);
+            if fd < 0 {
+                return None;
+            }
+            let yes = 1i32;
+            // Others here may listen as well.
+            for what in [SHARE_ADDRESS, SHARE_PORT] {
+                setsockopt(fd, SOCKET, what, &raw const yes as *const c_void, 4);
+            }
+            // Not what only others here asked for.
+            const IP: c_int = 0;
+            const ALL_GROUPS: c_int = 49;
+            let no = 0i32;
+            setsockopt(fd, IP, ALL_GROUPS, &raw const no as *const c_void, 4);
+            let mut to = [0u8; 16];
+            to[..2].copy_from_slice(&(INET as u16).to_ne_bytes());
+            to[2..4].copy_from_slice(&PORT.to_be_bytes());
+            if bind(fd, to.as_ptr() as *const c_void, 16) != 0 {
+                close(fd);
+                return None;
+            }
+            let s = UdpSocket::from_raw_fd(fd);
+            s.set_nonblocking(true).ok()?;
+            const FAR: u32 = 255;
+            s.set_multicast_ttl_v4(FAR).ok()?;
+            Some(s)
         }
-        let yes = 1i32;
-        // Others here may listen as well.
-        for what in [SHARE_ADDRESS, SHARE_PORT] {
-            setsockopt(fd, SOCKET, what, &raw const yes as *const c_void, 4);
-        }
-        // Not what only others here asked for.
-        const IP: c_int = 0;
-        const ALL_GROUPS: c_int = 49;
-        let no = 0i32;
-        setsockopt(fd, IP, ALL_GROUPS, &raw const no as *const c_void, 4);
-        let mut to = [0u8; 16];
-        to[..2].copy_from_slice(&(INET as u16).to_ne_bytes());
-        to[2..4].copy_from_slice(&PORT.to_be_bytes());
-        if bind(fd, to.as_ptr() as *const c_void, 16) != 0 {
-            close(fd);
-            return None;
-        }
-        let s = UdpSocket::from_raw_fd(fd);
+    }
+    #[cfg(not(unix))]
+    {
+        let s = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, PORT)).ok()?;
         s.set_nonblocking(true).ok()?;
-        const FAR: u32 = 255;
-        s.set_multicast_ttl_v4(FAR).ok()?;
+        let _ = s.set_multicast_ttl_v4(255);
         Some(s)
     }
 }
 fn send(s: &UdpSocket, networks: &[Ipv4Addr], p: &Packet) {
     let b = p.bytes();
     for n in networks {
-        const IP: c_int = 0;
-        const FROM: c_int = 32;
-        let from = n.octets();
-        unsafe { setsockopt(s.as_raw_fd(), IP, FROM, from.as_ptr() as *const c_void, 4) };
+        #[cfg(unix)]
+        {
+            const IP: c_int = 0;
+            const FROM: c_int = 32;
+            let from = n.octets();
+            unsafe { setsockopt(s.as_raw_fd(), IP, FROM, from.as_ptr() as *const c_void, 4) };
+        }
+        #[cfg(not(unix))]
+        let _ = n;
         let _ = s.send_to(&b, (GROUP, PORT));
     }
 }
@@ -165,12 +204,20 @@ fn run() {
         };
         out.iter().for_each(|p| send(&s, &on, p));
         news.iter().for_each(|(h, n)| h(n));
-        const IN: i32 = 1;
-        let mut wait = [[s.as_raw_fd(), IN], [waker(), IN]];
-        let ms = next.saturating_duration_since(Instant::now()).min(OFTEN).as_millis() as c_int + 1;
-        unsafe { poll(wait.as_mut_ptr(), 2, ms) };
-        let mut n = 0u64;
-        unsafe { read(waker(), &raw mut n as *mut c_void, 8) };
+        #[cfg(unix)]
+        {
+            const IN: i32 = 1;
+            let mut wait = [[s.as_raw_fd(), IN], [waker(), IN]];
+            let ms = next.saturating_duration_since(Instant::now()).min(OFTEN).as_millis() as c_int + 1;
+            unsafe { poll(wait.as_mut_ptr(), 2, ms) };
+            let mut n = 0u64;
+            unsafe { read(waker(), &raw mut n as *mut c_void, 8) };
+        }
+        #[cfg(not(unix))]
+        {
+            let wait_dur = next.saturating_duration_since(Instant::now()).min(Duration::from_millis(25));
+            std::thread::sleep(wait_dur);
+        }
         let mut b = [0u8; 9000];
         while let Ok((n, from)) = s.recv_from(&mut b) {
             // Answers are only those of the port that is for this.

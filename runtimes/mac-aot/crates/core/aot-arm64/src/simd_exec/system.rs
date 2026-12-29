@@ -12,6 +12,7 @@ const COUNTER_HZ: u64 = 1_000_000_000;
 const FLOAT_CONTROL: u32 = 0x5a20;
 const FLOAT_STATUS: u32 = 0x5a21;
 
+#[cfg(not(windows))]
 fn counter() -> u64 {
     #[repr(C)]
     struct Time {
@@ -26,6 +27,26 @@ fn counter() -> u64 {
     // SAFETY: fills in `t`.
     unsafe { clock_gettime(MONOTONIC, &mut t) };
     t.seconds as u64 * COUNTER_HZ + t.nanos as u64
+}
+
+#[cfg(windows)]
+fn counter() -> u64 {
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn QueryPerformanceCounter(count: *mut i64) -> i32;
+        fn QueryPerformanceFrequency(freq: *mut i64) -> i32;
+    }
+    let mut count = 0i64;
+    let mut freq = 0i64;
+    // SAFETY: both pointers reference valid stack integers.
+    unsafe {
+        QueryPerformanceCounter(&mut count);
+        QueryPerformanceFrequency(&mut freq);
+    }
+    if freq <= 0 {
+        return 0;
+    }
+    ((count as u128 * COUNTER_HZ as u128) / freq as u128) as u64
 }
 
 /// Give this processor the rounding and the treatment of tiny numbers the program asked for.
