@@ -1,0 +1,14 @@
+[package]
+name = "obuntu-win-core"
+description = "Shared Rust core for OSmund for Windows: osmund-core/osmund-mcp trait adapters, 29-theme engine, debloat/CE+ manifests with compile/runtime safety guards, Hyprland Dwindle/Master tiling layout solver, footprint accounting, snapshots, and IPC protocol"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+homepage.workspace = true
+repository.workspace = true
+
+[dependencies]
+osmund-core.workspace = true
+osmund-mcp.workspace = true
+serde.workspace = true
+serde_json.workspace = true

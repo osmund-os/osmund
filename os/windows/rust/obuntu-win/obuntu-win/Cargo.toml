@@ -1,0 +1,24 @@
+[package]
+name = "obuntu-win"
+description = "OSmund for Windows native Rust orchestrator (`osmund-win` primary CLI + `obuntu-win` compat alias): deep RAM/Explorer/bloat stripper, CE+ hardener & auditor, 29-theme sync, Explorer-free shell manager, snapshot/rollback, BYO-ISO slimmer, and vm-verify"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+homepage.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "osmund-win"
+path = "src/main.rs"
+
+[[bin]]
+name = "obuntu-win"
+path = "src/bin/obuntu_win_compat.rs"
+
+[dependencies]
+obuntu-win-core = { path = "../obuntu-win-core" }
+serde.workspace = true
+serde_json.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows-sys.workspace = true

@@ -1,0 +1,298 @@
+#!/usr/bin/env python3
+"""Unit tests for OSmund for Windows (`os/windows/`) inside `osmund-os/osmund`:
+manifests, safety guards, shared `core/ui/quickshell/` & `core/themes/` 1:1 wiring
+(zero manual sync scripts), `osmund-win` + `obuntu-win` alias migration, zero `dyn`
+enforcement, PowerShell StrictMode safety, and native Rust workspace tests (`-D warnings`).
+"""
+from __future__ import annotations
+
+import json
+import os
+import pathlib
+import re
+import shutil
+import subprocess
+import unittest
+
+OS_WIN_ROOT = pathlib.Path(__file__).resolve().parents[1]
+REPO_ROOT = OS_WIN_ROOT.parents[1]
+WIN_ROOT = OS_WIN_ROOT / "windows"
+MANIFESTS = WIN_ROOT / "manifests"
+CORE_QS = REPO_ROOT / "core" / "ui" / "quickshell"
+CORE_WIN_THEMES = REPO_ROOT / "core" / "themes" / "windows" / "osmund-themes.json"
+
+
+class OsmundWindowsTests(unittest.TestCase):
+    def test_required_files_and_shared_core_quickshell_exist(self) -> None:
+        expected = [
+            OS_WIN_ROOT / "README.md",
+            OS_WIN_ROOT / "PRIVACY.md",
+            OS_WIN_ROOT / "scripts/osmund-windows.ps1",
+            OS_WIN_ROOT / "scripts/obuntu-windows.ps1",
+            OS_WIN_ROOT / "scripts/build-osmund-windows.sh",
+            OS_WIN_ROOT / "scripts/build-obuntu-windows.sh",
+            WIN_ROOT / "manifests/bloat-appx.json",
+            WIN_ROOT / "manifests/services.json",
+            WIN_ROOT / "manifests/privacy-policies.json",
+            WIN_ROOT / "manifests/ceplus-hardening.json",
+            WIN_ROOT / "manifests/packages.json",
+            WIN_ROOT / "modules/Snapshot.psm1",
+            WIN_ROOT / "modules/Debloat.psm1",
+            WIN_ROOT / "modules/PrivacyAndSecurity.psm1",
+            WIN_ROOT / "modules/Desktop.psm1",
+            WIN_ROOT / "modules/ThemeSync.psm1",
+            WIN_ROOT / "flea/PORTING-PLAN.md",
+            WIN_ROOT / "scripts/build-slim-iso.ps1",
+            WIN_ROOT / "scripts/run-win-vm.sh",
+            WIN_ROOT / "themes/themes.json",
+            OS_WIN_ROOT / "upstream/SOURCE.json",
+            OS_WIN_ROOT / "upstream/hypr/hyprland.conf",
+            OS_WIN_ROOT / "upstream/menu/obuntu-menu.json",
+            # Canonical shared Quickshell consumed 1:1 from core/ui/quickshell/ (zero copies!)
+            CORE_QS / "shell.qml",
+            CORE_QS / "security-center.qml",
+            CORE_QS / "theme/Theme.qml",
+            CORE_QS / "panels/TopBar.qml",
+            CORE_QS / "panels/Dock.qml",
+            CORE_QS / "overlays/SecurityCenter.qml",
+            CORE_QS / "overlays/ComputerOverlay.qml",
+            CORE_WIN_THEMES,
+            # Rust workspace & shared trait wiring
+            OS_WIN_ROOT / "rust/obuntu-win/Cargo.toml",
+            OS_WIN_ROOT / "rust/obuntu-win/obuntu-win-core/src/lib.rs",
+            OS_WIN_ROOT / "rust/obuntu-win/obuntu-win-core/src/osmund_adapter.rs",
+            OS_WIN_ROOT / "rust/obuntu-win/obuntu-win-core/src/ai_control.rs",
+            OS_WIN_ROOT / "rust/obuntu-win/obuntu-win-core/src/browsers.rs",
+            OS_WIN_ROOT / "rust/obuntu-win/obuntu-win-core/src/driver_prune.rs",
+            OS_WIN_ROOT / "rust/obuntu-win/obuntu-win-core/src/flea_compat.rs",
+            OS_WIN_ROOT / "rust/obuntu-win/obuntu-win-core/src/linux_compat.rs",
+            OS_WIN_ROOT / "rust/obuntu-win/obuntu-win-core/src/ntfs_index.rs",
+            OS_WIN_ROOT / "rust/obuntu-win/obuntu-win-core/src/obuntu_config.rs",
+            OS_WIN_ROOT / "rust/obuntu-win/obuntu-win-core/src/plugins.rs",
+            OS_WIN_ROOT / "rust/obuntu-win/obuntu-win-core/src/qml_bridge.rs",
+            OS_WIN_ROOT / "rust/obuntu-win/obuntu-win-core/src/redact.rs",
+            OS_WIN_ROOT / "rust/obuntu-win/obuntu-win-core/src/replacements.rs",
+            OS_WIN_ROOT / "rust/obuntu-win/obuntu-win-core/src/simd_ops.rs",
+            OS_WIN_ROOT / "rust/obuntu-win/obuntu-win-core/src/subsystems.rs",
+            OS_WIN_ROOT / "rust/obuntu-win/obuntu-win-core/src/updates.rs",
+            OS_WIN_ROOT / "rust/obuntu-win/obuntu-win-core/src/win_phase5_core.rs",
+            OS_WIN_ROOT / "rust/obuntu-win/obuntu-win-core/src/win_utils.rs",
+            OS_WIN_ROOT / "rust/obuntu-win/obuntu-win-core/src/wm_config.rs",
+            OS_WIN_ROOT / "rust/obuntu-win/obuntu-win-wm/src/win_wm.rs",
+            OS_WIN_ROOT / "rust/obuntu-win/obuntu-win-shell/src/win_shell.rs",
+            OS_WIN_ROOT / "rust/obuntu-win/obuntu-win-files/src/win_gui.rs",
+            OS_WIN_ROOT / "rust/obuntu-win/obuntu-win/src/main.rs",
+            OS_WIN_ROOT / "rust/obuntu-win/obuntu-win/src/bin/obuntu_win_compat.rs",
+            OS_WIN_ROOT / "rust/obuntu-win/obuntu-win/src/win_ai.rs",
+            OS_WIN_ROOT / "rust/obuntu-win/obuntu-win/src/win_index.rs",
+            OS_WIN_ROOT / "rust/obuntu-win/obuntu-win/src/win_linux.rs",
+            OS_WIN_ROOT / "rust/obuntu-win/obuntu-win/src/win_ops.rs",
+            OS_WIN_ROOT / "rust/obuntu-win/obuntu-win/src/win_phase4.rs",
+            OS_WIN_ROOT / "rust/obuntu-win/obuntu-win/src/win_phase5.rs",
+            OS_WIN_ROOT / "rust/obuntu-win/obuntu-win/src/win_qml_bridge.rs",
+            OS_WIN_ROOT / "rust/obuntu-win/obuntu-win/src/win_sys.rs",
+            OS_WIN_ROOT / "rust/obuntu-win/obuntu-win/src/win_update.rs",
+            OS_WIN_ROOT / "docs/OBUNTU-WINDOWS.md",
+            OS_WIN_ROOT / "docs/OSMUND-REBRAND-PLAN.md",
+            OS_WIN_ROOT / "docs/REBOOTLESS-PATCHING.md",
+            OS_WIN_ROOT / "docs/RUST-SUBSYSTEMS-AND-EXTREME-SLIM-PLAN.md",
+            # OSmund packaging + backward-compat shims
+            OS_WIN_ROOT / "packaging/shims/osmund.cmd",
+            OS_WIN_ROOT / "packaging/shims/obuntu-win.cmd",
+            OS_WIN_ROOT / "packaging/inno/osmund-windows.iss",
+            OS_WIN_ROOT / "packaging/inno/obuntu-windows.iss",
+            OS_WIN_ROOT / "packaging/dsc/osmund.dsc.yaml",
+            OS_WIN_ROOT / "packaging/winget/OSmund.OSmundForWindows.yaml",
+            OS_WIN_ROOT / "packaging/winget/OSmund.OSmundForWindows.installer.yaml",
+            OS_WIN_ROOT / "packaging/winget/OSmund.OSmundForWindows.locale.en-US.yaml",
+            OS_WIN_ROOT / "packaging/winget/Obuntu.ObuntuWindows.yaml",
+        ]
+        for path in expected:
+            self.assertTrue(path.is_file(), f"Missing required file: {path}")
+
+    def test_zero_manual_sync_scripts_and_zero_duplicate_quickshell(self) -> None:
+        self.assertFalse(
+            (OS_WIN_ROOT / "upstream/quickshell").exists(),
+            "os/windows/upstream/quickshell must not exist; consume core/ui/quickshell/ directly",
+        )
+        self.assertFalse(
+            (OS_WIN_ROOT / "scripts/sync-from-obuntu.py").exists(),
+            "Manual sync-from-obuntu.py script must not exist inside monorepo",
+        )
+        self.assertFalse(
+            (WIN_ROOT / "scripts/sync-themes.py").exists(),
+            "Manual sync-themes.py script must not exist inside monorepo",
+        )
+
+    def test_zero_dyn_dispatch_in_windows_rust_crates(self) -> None:
+        dyn_re = re.compile(r"(^|[^A-Za-z0-9_])dyn\s+")
+        rust_root = OS_WIN_ROOT / "rust"
+        for rs in rust_root.rglob("*.rs"):
+            for idx, line in enumerate(rs.read_text(encoding="utf-8").splitlines(), start=1):
+                code = line.split("//", 1)[0]
+                self.assertIsNone(
+                    dyn_re.search(code),
+                    f"Dynamic dispatch 'dyn' forbidden in os/windows/rust: {rs}:{idx}: {line}",
+                )
+
+    def test_appx_never_removes_protected_packages(self) -> None:
+        data = json.loads((MANIFESTS / "bloat-appx.json").read_text(encoding="utf-8"))
+        protected = [p.lower() for p in data["protected_never_remove"]]
+        self.assertIn("microsoft.sechealthui", protected)
+        self.assertIn("microsoft.vclibs", protected)
+        self.assertIn("microsoft.windowsappruntime", protected)
+
+        for cat_name, cat in data["categories"].items():
+            for pkg in cat["packages"]:
+                low = pkg.lower()
+                for guard in protected:
+                    self.assertNotIn(
+                        guard,
+                        low,
+                        f"Removable AppX '{pkg}' in '{cat_name}' collides with protected guard '{guard}'",
+                    )
+
+    def test_services_never_touch_critical_security_or_update_services(self) -> None:
+        data = json.loads((MANIFESTS / "services.json").read_text(encoding="utf-8"))
+        protected = {s.lower() for s in data["protected_never_touch"]}
+        for critical in (
+            "wuauserv",
+            "usosvc",
+            "windefend",
+            "mpssvc",
+            "bdesvc",
+            "securityhealthservice",
+            "trustedinstaller",
+            "clipsvc",
+            "webthreatdefsvc",
+        ):
+            self.assertIn(critical, protected, f"Critical service {critical} must be protected")
+
+        for svc in data["services"]:
+            self.assertNotIn(svc["name"].lower(), protected)
+            self.assertIn(svc["target_startup"], ("Disabled", "Manual"))
+
+        prot_al = {a.lower() for a in data.get("protected_autologgers", [])}
+        self.assertIn("defenderapilogger", prot_al)
+        self.assertIn("eventlog-security", prot_al)
+        for al in data.get("safe_autologgers_disable", []):
+            self.assertNotIn(al.lower(), prot_al)
+
+        waste = {p.lower() for p in data.get("ram_waste_processes_kill_in_shell_replace", [])}
+        for must_kill in ("explorer", "searchhost", "widgets", "msedgewebview2", "onedrive"):
+            self.assertIn(must_kill, waste)
+
+    def test_themes_match_core_osmund_palettes_and_privacy_optouts_present(self) -> None:
+        themes = json.loads((WIN_ROOT / "themes/themes.json").read_text(encoding="utf-8"))
+        core_themes = json.loads(CORE_WIN_THEMES.read_text(encoding="utf-8"))
+        self.assertGreaterEqual(themes["count"], 29)
+        self.assertIn("obuntu-obsidian", themes["themes"])
+        for tid in ("osmund-admiralty", "osmund-dover-chalk"):
+            self.assertIn(tid, themes["themes"])
+            self.assertEqual(
+                themes["themes"][tid]["colors"],
+                core_themes["themes"][tid]["colors"],
+                f"Windows theme '{tid}' drifted from core/themes/windows/osmund-themes.json",
+            )
+
+        privacy = json.loads((MANIFESTS / "privacy-policies.json").read_text(encoding="utf-8"))
+        self.assertGreaterEqual(len(privacy["cli_env_optouts"]), 17)
+
+    def test_rust_workspace_unit_tests_pass_with_deny_warnings(self) -> None:
+        rust_ws = OS_WIN_ROOT / "rust/obuntu-win"
+        env = dict(os.environ)
+        env["RUSTFLAGS"] = "-D warnings"
+        cargo_bin = shutil.which("cargo")
+        if not cargo_bin:
+            self.skipTest("cargo toolchain not installed in this container")
+        cargo_home = pathlib.Path(cargo_bin).resolve().parents[1]
+        if cargo_home.name == ".cargo":
+            env.setdefault("CARGO_HOME", str(cargo_home))
+            rustup_home = cargo_home.parent / ".rustup"
+            if rustup_home.is_dir():
+                env.setdefault("RUSTUP_HOME", str(rustup_home))
+        res = subprocess.run(
+            ["cargo", "test", "--workspace", "--all-targets"],
+            cwd=rust_ws,
+            env=env,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(res.returncode, 0, f"Rust workspace tests failed:\n{res.stdout}\n{res.stderr}")
+
+    def test_ceplus_manifest_and_packages_schema(self) -> None:
+        ce = json.loads((MANIFESTS / "ceplus-hardening.json").read_text(encoding="utf-8"))
+        ids = {r["id"] for r in ce["registry_hardening"]}
+        for req in ("uac-secure-desktop", "disable-autorun", "disable-smbv1", "defender-pua"):
+            self.assertIn(req, ids)
+
+        pkgs = json.loads((MANIFESTS / "packages.json").read_text(encoding="utf-8"))["packages"]
+        for req in ("windows-terminal", "ripgrep", "fd"):
+            self.assertIn(req, pkgs)
+            self.assertTrue(pkgs[req]["winget_id"])
+
+    def test_powershell_scripts_safety_and_no_iso_redistribution(self) -> None:
+        entry = (OS_WIN_ROOT / "scripts/obuntu-windows.ps1").read_text(encoding="utf-8")
+        for required_flag in ("-DryRun", "-Restore", "-RestoreShell", "-Audit", "-BackupOnly"):
+            self.assertIn(required_flag.lstrip("-"), entry)
+
+        ps_files = (
+            list(WIN_ROOT.rglob("*.ps1"))
+            + list(WIN_ROOT.rglob("*.psm1"))
+            + list((OS_WIN_ROOT / "scripts").glob("*.ps1"))
+            + list((OS_WIN_ROOT / "packaging").rglob("*.ps1"))
+        )
+        for ps in ps_files:
+            text = ps.read_text(encoding="utf-8")
+            self.assertIn("Set-StrictMode -Version Latest", text, f"{ps} missing StrictMode")
+            self.assertNotRegex(
+                text,
+                r"https?://[^\s\"']+\.iso\b",
+                f"{ps} must never hardcode or redistribute a Windows ISO URL",
+            )
+
+    def test_osmund_brand_inno_winget_and_compat_aliases(self) -> None:
+        for brand_file in ("packaging/brand.json", "packaging/brand.osmund.json"):
+            brand_path = OS_WIN_ROOT / brand_file
+            self.assertTrue(brand_path.is_file(), f"{brand_file} missing")
+            brand = json.loads(brand_path.read_text(encoding="utf-8"))
+            self.assertEqual(brand["package_identifier"], "OSmund.OSmundForWindows")
+            self.assertEqual(brand["primary_exe"], "osmund-win.exe")
+            self.assertEqual(brand["legacy_alias_exe"], "obuntu-win.exe")
+            for key in (
+                "app_name",
+                "short_name",
+                "publisher",
+                "package_identifier",
+                "install_dir_name",
+                "installer_base_prefix",
+                "app_guid",
+                "privacy_url",
+                "store_switches",
+                "azure_trusted_signing",
+            ):
+                self.assertIn(key, brand, f"{brand_file} missing {key}")
+
+        iss = (OS_WIN_ROOT / "packaging/inno/osmund-windows.iss").read_text(encoding="utf-8")
+        for req in (
+            "#ifndef MyAppName",
+            "#ifndef MyInstallerPrefix",
+            "osmund-win.exe",
+            "obuntu-win.exe",
+            r"..\..\..\..\core\ui\quickshell\*",
+            "skipifsilent",
+            "greeter uninstall",
+            "shell restore",
+        ):
+            self.assertIn(req, iss, f"Inno Setup OSmund / Store hook missing: {req}")
+
+        winget_inst = (
+            OS_WIN_ROOT / "packaging/winget/OSmund.OSmundForWindows.installer.yaml"
+        ).read_text(encoding="utf-8")
+        for cmd in ("osmund-win", "osmund", "obuntu-win"):
+            self.assertIn(f"  - {cmd}", winget_inst)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

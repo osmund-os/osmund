@@ -1,0 +1,18 @@
+{
+  "monorepo": "osmund-os/osmund",
+  "imported_from": "https://github.com/osmund-os/obuntu-windows",
+  "imported_commit": "5324a36f2830c29d8856d789e8a96fb51eec1eac",
+  "shared_quickshell_path": "../../core/ui/quickshell",
+  "shared_themes_path": "../../core/themes/windows/osmund-themes.json",
+  "flea_windows_repo": "osmund-os/flea",
+  "flea_windows_ref": "feat/windows-layer",
+  "quickshell_windows_repo": "osmund-os/quickshell",
+  "themes_count": 29,
+  "wallpapers_count": 14,
+  "cli_privacy_optouts_count": 17,
+  "flea_plugins": [
+    "obuntu.android",
+    "obuntu.appimage",
+    "obuntu.tailscale"
+  ]
+}

@@ -1,0 +1,120 @@
+name: CI OSmund Windows
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'os/windows/**'
+      - 'core/crates/osmund-core/**'
+      - 'core/crates/osmund-mcp/**'
+      - 'core/ui/quickshell/**'
+      - 'core/themes/**'
+      - '.github/workflows/ci-windows.yml'
+  pull_request:
+    paths:
+      - 'os/windows/**'
+      - 'core/crates/osmund-core/**'
+      - 'core/crates/osmund-mcp/**'
+      - 'core/ui/quickshell/**'
+      - 'core/themes/**'
+      - '.github/workflows/ci-windows.yml'
+  workflow_dispatch:
+
+jobs:
+  windows-core-and-manifest-tests:
+    runs-on: ubuntu-latest
+    env:
+      RUSTFLAGS: "-D warnings"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Verify zero dynamic dispatch (no `dyn`) in os/windows/rust
+        run: |
+          if grep -rnE '(^|[^[:alnum:]_])dyn[[:space:]]' os/windows/rust/ --include='*.rs'; then
+            echo "ERROR: dynamic 'dyn' dispatch is forbidden in os/windows/rust" >&2
+            exit 1
+          fi
+
+      - name: Verify zero duplicate Quickshell copy or manual sync scripts
+        run: |
+          test ! -e os/windows/upstream/quickshell
+          test ! -e os/windows/scripts/sync-from-obuntu.py
+          test ! -e os/windows/windows/scripts/sync-themes.py
+
+      - name: Run Python manifest, safety guard, theme parity & Rust (-D warnings) unit tests
+        run: python3 os/windows/tests/test-osmund-windows.py
+
+      - name: Run Windows Rust workspace unit tests (-D warnings)
+        working-directory: os/windows/rust/obuntu-win
+        run: cargo test --workspace --all-targets
+
+  windows-native-build-and-verify:
+    runs-on: windows-latest
+    env:
+      RUSTFLAGS: "-D warnings"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Build & test native Rust OSmund Windows suite (`osmund-win` + `obuntu-win` compat alias)
+        shell: pwsh
+        working-directory: os/windows/rust/obuntu-win
+        run: |
+          $ErrorActionPreference = "Stop"
+          cargo test --workspace --all-targets
+          cargo build --release --workspace
+          New-Item -ItemType Directory -Force -Path ..\..\dist\windows | Out-Null
+          Copy-Item target\release\osmund-win.exe ..\..\dist\windows\ -Force
+          Copy-Item target\release\obuntu-win*.exe ..\..\dist\windows\ -Force
+          Get-ChildItem ..\..\dist\windows\*.exe | Format-Table Name, Length
+
+      - name: Verify osmund-win primary CLI, obuntu-win compat alias & disposable-VM suite
+        shell: pwsh
+        working-directory: os/windows
+        run: |
+          $ErrorActionPreference = "Stop"
+          function Invoke-Checked([string[]]$Cmd) {
+            & $Cmd[0] $Cmd[1..($Cmd.Length - 1)]
+            if ($LASTEXITCODE -ne 0) { throw "Command failed (exit $LASTEXITCODE): $($Cmd -join ' ')" }
+          }
+          Write-Host "=== 1. Primary CLI & backward-compat alias smoke check ==="
+          Invoke-Checked @(".\dist\windows\osmund-win.exe", "--version")
+          Invoke-Checked @(".\dist\windows\obuntu-win.exe", "--version")
+          Invoke-Checked @(".\dist\windows\osmund-win.exe", "audit")
+          Write-Host "=== 2. Automated vm-verify (MUST pass 14/14) ==="
+          Invoke-Checked @(".\dist\windows\osmund-win.exe", "vm-verify")
+          Write-Host "=== 3. Slimmer Dry-Run, Browser, AI/MCP (9 + 23 tools), Native Layer & Doctor ==="
+          Invoke-Checked @(".\dist\windows\osmund-win.exe", "slim", "--compact-os", "--winsxs", "--dry-run")
+          Invoke-Checked @(".\dist\windows\osmund-win.exe", "browser", "list")
+          Invoke-Checked @(".\dist\windows\osmund-win.exe", "replacements")
+          Invoke-Checked @(".\dist\windows\osmund-win.exe", "ai", "status")
+          Invoke-Checked @(".\dist\windows\osmund-win.exe", "mcp", "--self-test", "--computer")
+          Invoke-Checked @(".\dist\windows\osmund-win.exe", "plugin", "list")
+          Invoke-Checked @(".\dist\windows\osmund-win.exe", "doctor")
+
+      - name: Parse-check all PowerShell scripts & modules (AST validation)
+        shell: pwsh
+        working-directory: os/windows
+        run: |
+          $files = Get-ChildItem -Path scripts, windows, packaging -Include *.ps1,*.psm1 -Recurse
+          $errors = @()
+          foreach ($f in $files) {
+            $tokens = $null; $parseErrors = $null
+            [void][System.Management.Automation.Language.Parser]::ParseFile($f.FullName, [ref]$tokens, [ref]$parseErrors)
+            if ($parseErrors -and $parseErrors.Count -gt 0) {
+              foreach ($e in $parseErrors) {
+                $errors += "$($f.FullName):$($e.Extent.StartLineNumber): $($e.Message)"
+              }
+            }
+          }
+          if ($errors.Count -gt 0) {
+            $errors | ForEach-Object { Write-Error $_ }
+            exit 1
+          }
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: osmund-windows-x64-exes
+          path: os/windows/dist/windows/*.exe
+          retention-days: 1
