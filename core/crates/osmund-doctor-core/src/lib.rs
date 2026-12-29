@@ -7,6 +7,7 @@
 //! Hot paths provide zero-`dyn` static composition (`StaticDoctorRunner`, tuple probes/fixers,
 //! and monomorphised helpers), while `DoctorEngine` remains available for dynamic plugin registries.
 
+pub mod ai_fix;
 pub mod cli;
 pub mod context;
 pub mod crypto;

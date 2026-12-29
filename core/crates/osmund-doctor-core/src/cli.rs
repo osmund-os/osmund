@@ -676,6 +676,13 @@ fn undo_action_from_json(u: &JsonObject) -> Option<UndoAction> {
             owner: u.get_str("owner")?.to_string(),
             mode: u.get_str("mode")?.to_string(),
         }),
+        "disable-unit" => Some(UndoAction::DisableUnit {
+            unit: u.get_str("unit")?.to_string(),
+            scope: u.get_str("scope")?.to_string(),
+        }),
+        "boot-optimize-revert" => Some(UndoAction::BootOptimizeRevert {
+            binary: u.get_str("binary")?.to_string(),
+        }),
         _ => None,
     }
 }
@@ -1107,12 +1114,18 @@ fn cmd_daemon(args: &[String], ctx: &mut CliContext<'_>) -> i32 {
 
 fn cmd_focus(ctx: &mut CliContext<'_>) -> i32 {
     if let Some(ref rt) = ctx.runtime_dir {
-        let focus_file = rt.join("osmund-doctor-focus");
-        if let Ok(text) = fs::read_to_string(&focus_file) {
-            let _ = fs::remove_file(&focus_file);
-            let trimmed = text.trim();
-            if !trimmed.is_empty() {
-                ctx.say(trimmed);
+        for candidate in [
+            rt.join("osmund").join("doctor-focus"),
+            rt.join("doctor-focus"),
+            rt.join("osmund-doctor-focus"),
+        ] {
+            if let Ok(text) = fs::read_to_string(&candidate) {
+                let _ = fs::remove_file(&candidate);
+                let trimmed = text.trim();
+                if !trimmed.is_empty() {
+                    ctx.say(trimmed);
+                }
+                break;
             }
         }
     }
@@ -1143,10 +1156,16 @@ pub fn run_system_cli(args: &[String]) -> i32 {
     };
     let advisor = crate::context::OfflineNoAiAdvisor;
     let mut transport = crate::webhook::SystemHookTransport;
-    let mut notifier = crate::ingest::NoopNotifier;
+    let mut desktop_notifier = crate::ingest::DesktopNotifier;
+    let mut noop_notifier = crate::ingest::NoopNotifier;
+    let notifier: &mut dyn DoctorNotifier = if os == OsKind::Linux {
+        &mut desktop_notifier
+    } else {
+        &mut noop_notifier
+    };
     let mut stdout = std::io::stdout();
     let mut stderr = std::io::stderr();
-    let runtime_dir = std::env::var("XDG_RUNTIME_DIR").ok().map(PathBuf::from);
+    let runtime_dir = Some(DoctorPaths::osmund_runtime_dir());
 
     let mut ctx = CliContext {
         os,
@@ -1157,7 +1176,7 @@ pub fn run_system_cli(args: &[String]) -> i32 {
         exec_step: &mut exec_step,
         advisor: &advisor,
         transport: &mut transport,
-        notifier: &mut notifier,
+        notifier,
         reporting_policy: &reporting_allowed_system,
         history_path: Path::new(APT_HISTORY_PATH),
         release_path: Path::new(OSMUND_RELEASE_PATH),

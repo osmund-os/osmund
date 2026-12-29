@@ -117,6 +117,51 @@ impl DoctorNotifier for NoopNotifier {
     fn show(&mut self, _title: &str, _body: &str, _problem_id: &str) {}
 }
 
+/// Resolve the OSmund Ring + Scarlet Arc icon path (falling back to freedesktop icon `"osmund"`).
+pub fn resolve_osmund_icon() -> String {
+    for p in crate::report::OSMUND_BRAND_ICON_PATHS {
+        if std::path::Path::new(p).is_file() {
+            return (*p).to_string();
+        }
+    }
+    crate::report::OSMUND_ICON_NAME.to_string()
+}
+
+/// Build the `notify-send` argv for an OSmund Doctor desktop notification using the OSmund
+/// Ring + Scarlet Arc icon and `"OSmund Doctor"` app title.
+pub fn build_desktop_notify_argv(title: &str, body: &str, icon: &str) -> Vec<String> {
+    vec![
+        "notify-send".to_string(),
+        "--app-name=OSmund Doctor".to_string(),
+        format!("--icon={icon}"),
+        "--urgency=normal".to_string(),
+        title.to_string(),
+        body.to_string(),
+    ]
+}
+
+/// Linux desktop notifier using `notify-send` with the OSmund Ring + Scarlet Arc brand icon.
+#[derive(Debug, Default)]
+pub struct DesktopNotifier;
+
+impl DoctorNotifier for DesktopNotifier {
+    fn show(&mut self, title: &str, body: &str, _problem_id: &str) {
+        if cfg!(windows) {
+            return;
+        }
+        let icon = resolve_osmund_icon();
+        let argv = build_desktop_notify_argv(title, body, &icon);
+        if let Some((prog, args)) = argv.split_first() {
+            let _ = std::process::Command::new(prog)
+                .args(args)
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .spawn();
+        }
+    }
+}
+
 /// Enforce the calm notification policy:
 /// at most `NOTIFY_MAX_IN_WINDOW` (2) individual pop-ups per 10 minutes; subsequent new problems
 /// fold into `"N more problems found"` (emitted on the 1st and every 5th held problem).

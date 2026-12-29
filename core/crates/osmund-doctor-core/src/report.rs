@@ -17,6 +17,15 @@ use crate::playbooks::is_valid_pkg_name;
 use crate::redact::{take_chars, Redactor};
 
 pub const OSMUND_REPO: &str = "osmund-os/osmund";
+pub const OSMUND_URL: &str = "https://osmund.uk";
+pub const OSMUND_REPO_URL: &str = "https://github.com/osmund-os/osmund";
+/// Primary freedesktop icon name / bundled OSmund Ring + Scarlet Arc logo asset.
+pub const OSMUND_ICON_NAME: &str = "osmund";
+pub const OSMUND_BRAND_ICON_PATHS: &[&str] = &[
+    "/usr/share/icons/hicolor/scalable/apps/osmund.svg",
+    "/usr/share/osmund/brand/svg/osmund-logo-scarlet.svg",
+    "/usr/share/osmund/brand/icons/osmund-icon-dark-128.png",
+];
 pub const MAX_PATCH_FILES: usize = 3;
 pub const MAX_PATCH_LINES: usize = 60;
 pub const ALLOWED_PATCH_ROOTS: &[&str] = &["core/", "os/", "overlay/", "tests/"];
@@ -24,7 +33,7 @@ pub const MANAGED_AI_OSMUND_PATH: &str = "/etc/osmund/managed/ai.json";
 pub const MANAGED_AI_OBUNTU_PATH: &str = "/etc/obuntu/managed/ai.json";
 pub const MANAGED_AI_WINDOWS_PATH: &str = r"C:\ProgramData\OSmund\managed\ai.json";
 
-pub const REPORT_FOOTER: &str = "_Prepared by OSmund Doctor on the reporter's computer. Logs are redacted (names, addresses, tokens, home folder). The reporter read and approved this text before it was sent._";
+pub const REPORT_FOOTER: &str = "_Prepared by [OSmund Doctor](https://osmund.uk) ([osmund-os/osmund](https://github.com/osmund-os/osmund)) on the reporter's computer. Logs are redacted (names, addresses, tokens, home folder). The reporter read and approved this text before it was sent._";
 
 /// Check managed organisation policy JSON (`{"managed": true, "org": "...", "ai": {"allow_problem_reports": false}}`).
 pub fn reporting_allowed_from(managed: Option<&JsonObject>) -> (bool, String) {
@@ -410,7 +419,10 @@ pub fn draft_upstream(
             "OSmund Doctor recorded this problem",
             "This problem was recorded on OSmund",
         )
-        .replace("Prepared by OSmund Doctor", "Prepared locally");
+        .replace(
+            REPORT_FOOTER,
+            "_Prepared locally on the reporter's computer. Logs are redacted (names, addresses, tokens, home folder). The reporter read and approved this text before it was sent._",
+        );
     draft.hash = text_hash(&format!("{}\n{}", draft.title, draft.body));
     draft.upstream = Some(target);
     draft
@@ -544,7 +556,7 @@ pub fn developer_bundle(
     }
 
     lines.push(
-        "_Redacted on the reporter's computer: names, addresses, tokens, Wi-Fi/VPN names and the home folder are hidden._"
+        "_Prepared by OSmund Doctor (https://osmund.uk · https://github.com/osmund-os/osmund). Redacted on the reporter's computer: names, addresses, tokens, Wi-Fi/VPN names and the home folder are hidden._"
             .to_string(),
     );
     lines.push(String::new());

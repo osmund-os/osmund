@@ -267,8 +267,26 @@ impl JsonValue {
             JsonValue::Null | JsonValue::Bool(_) => 5,
             JsonValue::Int(_) | JsonValue::Float(_) => 16,
             JsonValue::Str(s) => s.len() + 2,
-            JsonValue::Array(a) => a.len().saturating_mul(16) + 2,
-            JsonValue::Object(o) => o.len().saturating_mul(48) + 2,
+            JsonValue::Array(a) => a.len().saturating_mul(24) + 2,
+            JsonValue::Object(o) => {
+                let mut total = o.len().saturating_mul(24) + 2;
+                for (k, v) in o.iter() {
+                    total = total.saturating_add(k.len() + 4);
+                    match v {
+                        JsonValue::Object(inner) => {
+                            total = total.saturating_add(inner.len().saturating_mul(160));
+                        }
+                        JsonValue::Array(arr) => {
+                            total = total.saturating_add(arr.len().saturating_mul(32));
+                        }
+                        JsonValue::Str(s) => {
+                            total = total.saturating_add(s.len() + 2);
+                        }
+                        _ => {}
+                    }
+                }
+                total
+            }
         }
     }
 
@@ -400,9 +418,12 @@ impl From<JsonObject> for JsonValue {
     }
 }
 
-fn push_spaces(out: &mut String, n: usize) {
-    for _ in 0..n {
-        out.push(' ');
+fn push_spaces(out: &mut String, mut n: usize) {
+    const SPACES: &str = "                                                                ";
+    while n > 0 {
+        let take = n.min(SPACES.len());
+        out.push_str(&SPACES[..take]);
+        n -= take;
     }
 }
 
@@ -452,6 +473,7 @@ impl std::error::Error for JsonError {}
 /// Parse an RFC 8259 JSON document.
 pub fn parse_json(input: &str) -> Result<JsonValue, JsonError> {
     let mut parser = Parser {
+        src: input,
         bytes: input.as_bytes(),
         pos: 0,
         depth: 0,
@@ -468,6 +490,7 @@ pub fn parse_json(input: &str) -> Result<JsonValue, JsonError> {
 const MAX_NESTING_DEPTH: usize = 128;
 
 struct Parser<'a> {
+    src: &'a str,
     bytes: &'a [u8],
     pos: usize,
     depth: usize,
@@ -605,14 +628,14 @@ impl<'a> Parser<'a> {
         if self.next() != Some(b'"') {
             return Err(self.err("expected opening '\"'"));
         }
-        // Fast path: scan unescaped string in one slice without intermediate buffer
+        // Fast path: scan unescaped string in one slice without intermediate buffer or UTF-8 rescan
+        // (start and self.pos are guaranteed ASCII '"' / '\\' char boundaries within valid UTF-8 `self.src`).
         let start = self.pos;
         let bytes = self.bytes;
         while self.pos < bytes.len() {
             let b = bytes[self.pos];
             if b == b'"' {
-                let s = std::str::from_utf8(&bytes[start..self.pos])
-                    .map_err(|_| self.err("invalid UTF-8 in string"))?;
+                let s = &self.src[start..self.pos];
                 self.pos += 1;
                 return Ok(s.to_string());
             }
@@ -629,23 +652,17 @@ impl<'a> Parser<'a> {
         }
 
         let mut out = String::with_capacity((self.pos - start) + 16);
-        let prefix = std::str::from_utf8(&bytes[start..self.pos])
-            .map_err(|_| self.err("invalid UTF-8 in string"))?;
-        out.push_str(prefix);
+        out.push_str(&self.src[start..self.pos]);
         let mut chunk_start = self.pos;
         while let Some(b) = self.peek() {
             match b {
                 b'"' => {
-                    let s = std::str::from_utf8(&self.bytes[chunk_start..self.pos])
-                        .map_err(|_| self.err("invalid UTF-8 in string"))?;
-                    out.push_str(s);
+                    out.push_str(&self.src[chunk_start..self.pos]);
                     self.pos += 1;
                     return Ok(out);
                 }
                 b'\\' => {
-                    let s = std::str::from_utf8(&self.bytes[chunk_start..self.pos])
-                        .map_err(|_| self.err("invalid UTF-8 in string"))?;
-                    out.push_str(s);
+                    out.push_str(&self.src[chunk_start..self.pos]);
                     self.pos += 1;
                     let esc = self.next().ok_or_else(|| self.err("unterminated escape"))?;
                     match esc {
@@ -767,8 +784,7 @@ impl<'a> Parser<'a> {
                 return Ok(JsonValue::Int(acc.wrapping_neg() as i64));
             }
         }
-        let raw = std::str::from_utf8(&self.bytes[start..self.pos])
-            .map_err(|_| self.err("invalid UTF-8 in number"))?;
+        let raw = &self.src[start..self.pos];
         let f = raw.parse::<f64>().map_err(|_| self.err("invalid float"))?;
         if !f.is_finite() {
             return Err(self.err("non-finite float"));
