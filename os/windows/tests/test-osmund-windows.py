@@ -412,6 +412,46 @@ class OsmundWindowsTests(unittest.TestCase):
         self.assertIn("pub fn apply_layout_live", ops_rs)
         self.assertIn("SPI_SETWORKAREA", ops_rs)
 
+    def test_zero_vision_semantic_ui_and_native_mcp(self) -> None:
+        sem_rs = (
+            OS_WIN_ROOT / "rust/obuntu-win/obuntu-win-core/src/semantic_ui.rs"
+        ).read_text(encoding="utf-8")
+        self.assertIn("#![forbid(unsafe_code)]", sem_rs)
+        self.assertIn("osmund.semantic-ui/v1", sem_rs)
+        self.assertIn("osmund-semantic-ui", sem_rs)
+        self.assertIn("TakeoverGate", sem_rs)
+        self.assertIn("redact_pii", sem_rs)
+        self.assertIn("impl SemanticUiBackend for WindowsSemanticUiBackend", sem_rs)
+        self.assertIn("serve_semantic_mcp_stdio", sem_rs)
+        for tool in (
+            '"observe"',
+            '"find"',
+            '"click"',
+            '"right_click"',
+            '"hover"',
+            '"type"',
+            '"key"',
+            '"scroll"',
+            '"focus"',
+            '"set_prop"',
+            '"ipc_call"',
+            '"set_layout"',
+        ):
+            self.assertIn(tool, sem_rs, f"semantic_ui.rs missing canonical tool {tool}")
+
+        win_ai_rs = (
+            OS_WIN_ROOT / "rust/obuntu-win/obuntu-win/src/win_ai.rs"
+        ).read_text(encoding="utf-8")
+        self.assertIn("pub fn observe_semantic_tree", win_ai_rs)
+        self.assertIn("pub fn dispatch_semantic_ipc_call", win_ai_rs)
+        self.assertIn("pub fn apply_semantic_set_prop", win_ai_rs)
+        self.assertIn("content-length:", win_ai_rs)
+
+        shell_rs = (
+            OS_WIN_ROOT / "rust/obuntu-win/obuntu-win-shell/src/win_shell.rs"
+        ).read_text(encoding="utf-8")
+        self.assertIn("spawn_semantic_ui_pipe_server", shell_rs)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

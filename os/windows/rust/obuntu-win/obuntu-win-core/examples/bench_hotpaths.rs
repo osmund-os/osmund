@@ -1,6 +1,7 @@
 //! Release-mode microbenchmark suite for OSmund Windows hot paths (zero external deps, zero `dyn`).
 //! Run via: `cargo run --release -p obuntu-win-core --example bench_hotpaths`
 
+use obuntu_win_core::ai_control::{default_installed_ai_policy, now_unix};
 use obuntu_win_core::boot_greeter::{
     analyze_login_speed, parse_boot_event100_xml, render_greeter_theme_ini, BootAuditReport,
 };
@@ -8,11 +9,18 @@ use obuntu_win_core::launcher::{builtin_palette_items, fuzzy_score, search_palet
 use obuntu_win_core::layout::{solve_dwindle, solve_master, LayoutConfig, Rect};
 use obuntu_win_core::manifests::{BloatAppxManifest, Profile, ServicesManifest};
 use obuntu_win_core::ntfs_index::FlatFileIndex;
+use obuntu_win_core::obuntu_config::{default_dock_pins, BarConfig, DockSettings};
 use obuntu_win_core::osmund_adapter::{diagnose_windows_static, WindowsOsAdapter};
 use obuntu_win_core::redact::redact_secrets;
+use obuntu_win_core::semantic_ui::{
+    build_semantic_tree, find_nodes, synthesize_osmund_shell_nodes, SemanticQuery,
+    WindowsSemanticMcpProvider, WindowsSemanticUiBackend,
+};
 use obuntu_win_core::simd_ops::{active_simd_tier, darken_bgra32_scale_simd};
 use obuntu_win_core::theme::ThemeCatalog;
-use osmund_core::SecurityAuditor;
+use osmund_core::{builtin_layout, SecurityAuditor};
+use osmund_mcp::semantic::new_semantic_mcp_provider;
+use osmund_mcp::{McpJsonRpcServer, SafetyPolicy};
 use std::hint::black_box;
 use std::time::Instant;
 
@@ -157,4 +165,68 @@ fn main() {
     bench("analyze_login_speed(optimized)", 100_000, || {
         black_box(analyze_login_speed(black_box(&audit)));
     });
+
+    // 9. Zero-Vision Semantic UI & Native JSON-RPC 2.0 MCP Dispatch (<1 ms target, 0 vision tokens)
+    let win11 = builtin_layout("windows-11").unwrap();
+    let bar_cfg = BarConfig::default();
+    let dock_cfg = DockSettings::default();
+    let pins = default_dock_pins();
+    bench("synthesize_osmund_shell_nodes(win11)", 20_000, || {
+        black_box(synthesize_osmund_shell_nodes(
+            (1920, 1080), &win11, adm, &bar_cfg, &dock_cfg, &pins, None,
+        ));
+    });
+    let sample_nodes =
+        synthesize_osmund_shell_nodes((1920, 1080), &win11, adm, &bar_cfg, &dock_cfg, &pins, None);
+    let snap = build_semantic_tree(1920, 1080, false, &win11, adm, sample_nodes);
+    let btn_query = SemanticQuery {
+        role: Some("button".into()),
+        action: Some("click".into()),
+        ..SemanticQuery::default()
+    };
+    bench("find_nodes(win11 buttons)", 100_000, || {
+        black_box(find_nodes(black_box(&snap), black_box(&btn_query)));
+    });
+    let sem_tmp = std::env::temp_dir().join(format!("osmund-bench-sem-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&sem_tmp);
+    let sem_provider = WindowsSemanticMcpProvider::new(
+        WindowsOsAdapter::new("bench-win11", &sem_tmp),
+        &default_installed_ai_policy(),
+        snap.clone(),
+        true,
+    );
+    sem_provider.arm_session(now_unix());
+    let mcp_srv = McpJsonRpcServer::new(sem_provider);
+    let req_obs = r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"observe","arguments":{}}}"#;
+    let req_find = r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"find","arguments":{"role":"button","name":"Start"}}}"#;
+    let req_click = r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"click","arguments":{"target":"qs:bar:start"}}}"#;
+    bench("McpJsonRpcServer::observe(0 vision)", 10_000, || {
+        black_box(mcp_srv.handle_message(black_box(req_obs)));
+    });
+    bench("McpJsonRpcServer::find(Start)", 20_000, || {
+        black_box(mcp_srv.handle_message(black_box(req_find)));
+    });
+    bench("McpJsonRpcServer::click(qs:bar:start)", 20_000, || {
+        black_box(mcp_srv.handle_message(black_box(req_click)));
+    });
+
+    // Core canonical osmund-ui SemanticMcpProvider (serve_semantic_mcp_stdio backend)
+    let core_ui_backend =
+        WindowsSemanticUiBackend::new(WindowsOsAdapter::new("bench-core-ui", &sem_tmp), snap);
+    let core_ui_provider = new_semantic_mcp_provider(core_ui_backend, SafetyPolicy::default());
+    core_ui_provider.arm_at(now_unix());
+    let core_ui_srv = McpJsonRpcServer::new(core_ui_provider);
+    let req_ui_obs = r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"ui_observe","arguments":{}}}"#;
+    let req_ui_find = r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"ui_find","arguments":{"role":"button","name":"Start"}}}"#;
+    let req_ui_click = r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"ui_click","arguments":{"id":"qs:bar:start"}}}"#;
+    bench("Core osmund-ui::ui_observe(0 vision)", 10_000, || {
+        black_box(core_ui_srv.handle_message(black_box(req_ui_obs)));
+    });
+    bench("Core osmund-ui::ui_find(Start)", 20_000, || {
+        black_box(core_ui_srv.handle_message(black_box(req_ui_find)));
+    });
+    bench("Core osmund-ui::ui_click(qs:bar:start)", 20_000, || {
+        black_box(core_ui_srv.handle_message(black_box(req_ui_click)));
+    });
+    let _ = std::fs::remove_dir_all(&sem_tmp);
 }
