@@ -39,7 +39,7 @@ $Today = (Get-Date).ToUniversalTime().ToString("yyyy-MM-dd")
 Write-Host "[winget] SHA256: $Sha" -ForegroundColor Green
 
 $ManifestDir = Join-Path $RepoRoot "packaging\winget"
-foreach ($f in @("OSmund.OSmundForWindows.yaml", "OSmund.OSmundForWindows.installer.yaml", "OSmund.OSmundForWindows.locale.en-US.yaml")) {
+foreach ($f in @("OSmund.OSmund.yaml", "OSmund.OSmund.installer.yaml", "OSmund.OSmund.locale.en-US.yaml")) {
     $p = Join-Path $ManifestDir $f
     $txt = Get-Content -Raw -Path $p
     $txt = $txt -replace '(?m)^PackageVersion: .*$', "PackageVersion: $Version"
@@ -59,4 +59,4 @@ Write-Host ""
 Write-Host "[winget] Ready to publish:" -ForegroundColor Green
 Write-Host "  1. Sign $OutExe with Authenticode (Azure Trusted Signing)"
 Write-Host "  2. gh release create windows-v$Version $OutExe -R osmund-os/osmund --title 'OSmund for Windows v$Version'"
-Write-Host "  3. Submit packaging/winget/OSmund.OSmundForWindows*.yaml to https://github.com/microsoft/winget-pkgs (manifests/o/OSmund/OSmundForWindows/$Version/)"
+Write-Host "  3. Submit packaging/winget/OSmund.OSmund*.yaml to https://github.com/microsoft/winget-pkgs (manifests/o/OSmund/OSmund/$Version/)"
