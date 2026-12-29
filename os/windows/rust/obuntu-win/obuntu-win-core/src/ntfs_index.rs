@@ -5,8 +5,8 @@
 //! AVX2/SSE2 SIMD substring search (<3 ms across 500k files), and hardware SSE4.2 CRC32C binary persistence.
 
 use crate::simd_ops::{
-    active_simd_tier, ascii_lowercase_into, crc32c_fast, find_subslice_simd,
-    utf16le_ascii_to_lower_bytes,
+    active_simd_tier, ascii_lowercase_into, crc32c_fast, find_path_subslice_ci_simd,
+    find_subslice_simd, utf16le_ascii_to_lower_bytes,
 };
 use serde::Serialize;
 
@@ -194,62 +194,183 @@ impl FlatFileIndex {
             return Vec::new();
         }
         let match_path = tokens.iter().any(|t| t.contains(&b'\\') || t.contains(&b'/'));
-        let mut scratch_path = Vec::with_capacity(260);
         let mut hits: Vec<(i32, usize)> = Vec::new();
 
-        for (idx, e) in self.entries.iter().enumerate() {
-            let name = self.entry_name_lower(e);
-            let mut score = 0i32;
-            let mut matched = true;
-
-            if !match_path {
-                for &tok in &tokens {
-                    if let Some(pos) = find_subslice_simd(name, tok) {
-                        if pos == 0 && name.len() == tok.len() {
-                            score += 500;
-                        } else if pos == 0 {
-                            score += 250;
-                        } else {
-                            score += 100 - (pos as i32).min(60);
-                        }
-                    } else {
-                        matched = false;
+        if !match_path {
+            // Pick the longest query token as the primary contiguous AVX2/SSE2 arena anchor.
+            // Scanning `self.lower_names` contiguously runs AVX2 across the entire arena (>10 GB/s)
+            // instead of calling SIMD setup per 18-byte entry!
+            let anchor_tok = tokens.iter().copied().max_by_key(|t| t.len()).unwrap_or(&[]);
+            if anchor_tok.len() >= 3 && !self.entries.is_empty() && !self.lower_names.is_empty() {
+                let mut cursor = 0usize;
+                let mut last_scored_entry: Option<usize> = None;
+                let arena = self.lower_names.as_slice();
+                while cursor + anchor_tok.len() <= arena.len() {
+                    let Some(rel) = find_subslice_simd(&arena[cursor..], anchor_tok) else {
                         break;
+                    };
+                    let hit_abs = cursor + rel;
+                    // Binary search the entry whose [name_offset, name_offset + name_len) contains hit_abs
+                    let idx = self
+                        .entries
+                        .partition_point(|e| (e.name_offset as usize) <= hit_abs)
+                        .saturating_sub(1);
+                    let e = &self.entries[idx];
+                    let e_start = e.name_offset as usize;
+                    let e_end = e_start + e.name_len as usize;
+
+                    // Reject false hits straddling two adjacent entries in the arena
+                    if hit_abs >= e_start && hit_abs + anchor_tok.len() <= e_end {
+                        if last_scored_entry != Some(idx) {
+                            last_scored_entry = Some(idx);
+                            let name = &arena[e_start..e_end];
+                            let mut score = 0i32;
+                            let mut matched = true;
+                            for &tok in &tokens {
+                                if let Some(pos) = find_subslice_simd(name, tok) {
+                                    if pos == 0 && name.len() == tok.len() {
+                                        score += 500;
+                                    } else if pos == 0 {
+                                        score += 250;
+                                    } else {
+                                        score += 100 - (pos as i32).min(60);
+                                    }
+                                } else {
+                                    matched = false;
+                                    break;
+                                }
+                            }
+                            if matched {
+                                score -= (e.path_len as i32) / 4;
+                                if !e.is_dir {
+                                    score += 10;
+                                }
+                                hits.push((score, idx));
+                            }
+                        }
+                        // Jump straight to the next entry so we never rescan the same filename
+                        cursor = e_end;
+                    } else {
+                        cursor = hit_abs + 1;
                     }
                 }
             } else {
-                scratch_path.clear();
-                let raw_path = &self.paths[e.path_offset as usize..e.path_offset as usize + e.path_len as usize];
-                ascii_lowercase_into(raw_path, &mut scratch_path);
-                // Normalize forward slashes to backslashes for cross-style search
-                for b in &mut scratch_path {
-                    if *b == b'/' {
-                        *b = b'\\';
+                for (idx, e) in self.entries.iter().enumerate() {
+                    let name = self.entry_name_lower(e);
+                    let mut score = 0i32;
+                    let mut matched = true;
+                    for &tok in &tokens {
+                        if let Some(pos) = find_subslice_simd(name, tok) {
+                            if pos == 0 && name.len() == tok.len() {
+                                score += 500;
+                            } else if pos == 0 {
+                                score += 250;
+                            } else {
+                                score += 100 - (pos as i32).min(60);
+                            }
+                        } else {
+                            matched = false;
+                            break;
+                        }
                     }
-                }
-                for &tok in &tokens {
-                    let norm_tok: Vec<u8> = tok.iter().map(|&b| if b == b'/' { b'\\' } else { b }).collect();
-                    if let Some(pos) = find_subslice_simd(&scratch_path, &norm_tok) {
-                        score += 120 - (pos as i32).min(80);
-                    } else {
-                        matched = false;
-                        break;
+                    if matched {
+                        score -= (e.path_len as i32) / 4;
+                        if !e.is_dir {
+                            score += 10;
+                        }
+                        hits.push((score, idx));
                     }
                 }
             }
+        } else {
+            // Pre-normalize path tokens ONCE before scanning (zero per-entry Vec allocations!)
+            let norm_tokens: Vec<Vec<u8>> = tokens
+                .iter()
+                .map(|tok| tok.iter().map(|&b| if b == b'/' { b'\\' } else { b }).collect())
+                .collect();
+            let anchor_tok = norm_tokens
+                .iter()
+                .max_by_key(|t| t.len())
+                .map(Vec::as_slice)
+                .unwrap_or(&[]);
 
-            if matched {
-                // Favor shorter paths and files over deeply nested entries
-                score -= (e.path_len as i32) / 4;
-                if !e.is_dir {
-                    score += 10;
+            // Contiguous AVX2 case-insensitive scan directly across `self.paths` arena!
+            if anchor_tok.len() >= 3 && !self.entries.is_empty() && !self.paths.is_empty() {
+                let arena = self.paths.as_slice();
+                let mut cursor = 0usize;
+                let mut last_scored_entry: Option<usize> = None;
+                while cursor + anchor_tok.len() <= arena.len() {
+                    let Some(rel) = find_path_subslice_ci_simd(&arena[cursor..], anchor_tok) else {
+                        break;
+                    };
+                    let hit_abs = cursor + rel;
+                    let idx = self
+                        .entries
+                        .partition_point(|e| (e.path_offset as usize) <= hit_abs)
+                        .saturating_sub(1);
+                    let e = &self.entries[idx];
+                    let e_start = e.path_offset as usize;
+                    let e_end = e_start + e.path_len as usize;
+
+                    if hit_abs >= e_start && hit_abs + anchor_tok.len() <= e_end {
+                        if last_scored_entry != Some(idx) {
+                            last_scored_entry = Some(idx);
+                            let raw_path = &arena[e_start..e_end];
+                            let mut score = 0i32;
+                            let mut matched = true;
+                            for norm_tok in &norm_tokens {
+                                if let Some(pos) = find_path_subslice_ci_simd(raw_path, norm_tok) {
+                                    score += 120 - (pos as i32).min(80);
+                                } else {
+                                    matched = false;
+                                    break;
+                                }
+                            }
+                            if matched {
+                                score -= (e.path_len as i32) / 4;
+                                if !e.is_dir {
+                                    score += 10;
+                                }
+                                hits.push((score, idx));
+                            }
+                        }
+                        cursor = e_end;
+                    } else {
+                        cursor = hit_abs + 1;
+                    }
                 }
-                hits.push((score, idx));
+            } else {
+                for (idx, e) in self.entries.iter().enumerate() {
+                    let raw_path = &self.paths
+                        [e.path_offset as usize..e.path_offset as usize + e.path_len as usize];
+                    let mut score = 0i32;
+                    let mut matched = true;
+                    for norm_tok in &norm_tokens {
+                        if let Some(pos) = find_path_subslice_ci_simd(raw_path, norm_tok) {
+                            score += 120 - (pos as i32).min(80);
+                        } else {
+                            matched = false;
+                            break;
+                        }
+                    }
+                    if matched {
+                        score -= (e.path_len as i32) / 4;
+                        if !e.is_dir {
+                            score += 10;
+                        }
+                        hits.push((score, idx));
+                    }
+                }
             }
         }
 
+        if hits.len() > limit {
+            hits.select_nth_unstable_by(limit, |a, b| {
+                b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1))
+            });
+            hits.truncate(limit);
+        }
         hits.sort_unstable_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
-        hits.truncate(limit);
 
         hits.into_iter()
             .map(|(score, idx)| {

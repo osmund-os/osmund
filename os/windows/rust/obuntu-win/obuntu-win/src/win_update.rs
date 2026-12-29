@@ -283,7 +283,7 @@ pub fn hot_swap_binary(src: &Path, dst: &Path) -> Result<bool, String> {
 }
 
 /// Signals `Local\ObuntuWinHotSwapReload` if an active `obuntu-win-shell.exe --supervisor` is listening.
-fn signal_shell_hotswap_event() {
+pub fn signal_shell_hotswap_event() {
     let ev_w = to_wide(HOT_SWAP_EVENT_NAME);
     unsafe {
         let h = OpenEventW(EVENT_MODIFY_STATE, 0, ev_w.as_ptr());
@@ -307,6 +307,7 @@ pub fn hot_swap_obuntu_suite(src_dir: Option<&Path>, dry_run: bool) -> Result<(u
 
     let bins = [
         "osmund-win.exe",
+        "osmund.exe",
         "obuntu-win.exe",
         "obuntu-win-wm.exe",
         "obuntu-win-shell.exe",

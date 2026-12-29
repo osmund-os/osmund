@@ -3001,6 +3001,7 @@ pub fn install_native_binaries(dry_run: bool) -> Result<PathBuf, String> {
 
     let bins = [
         "osmund-win.exe",
+        "osmund.exe",
         "obuntu-win.exe",
         "obuntu-win-wm.exe",
         "obuntu-win-shell.exe",

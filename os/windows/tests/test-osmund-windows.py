@@ -82,7 +82,11 @@ class OsmundWindowsTests(unittest.TestCase):
             OS_WIN_ROOT / "rust/obuntu-win/obuntu-win-shell/src/win_shell.rs",
             OS_WIN_ROOT / "rust/obuntu-win/obuntu-win-files/src/win_gui.rs",
             OS_WIN_ROOT / "rust/obuntu-win/obuntu-win/src/main.rs",
+            OS_WIN_ROOT / "rust/obuntu-win/obuntu-win/src/bin/osmund_compat.rs",
             OS_WIN_ROOT / "rust/obuntu-win/obuntu-win/src/bin/obuntu_win_compat.rs",
+            OS_WIN_ROOT / "rust/obuntu-win/obuntu-win-core/examples/bench_hotpaths.rs",
+            REPO_ROOT / ".github/workflows/ci-windows.yml",
+            REPO_ROOT / ".github/workflows/release-windows.yml",
             OS_WIN_ROOT / "rust/obuntu-win/obuntu-win/src/win_ai.rs",
             OS_WIN_ROOT / "rust/obuntu-win/obuntu-win/src/win_index.rs",
             OS_WIN_ROOT / "rust/obuntu-win/obuntu-win/src/win_linux.rs",
@@ -279,6 +283,7 @@ class OsmundWindowsTests(unittest.TestCase):
             "#ifndef MyAppName",
             "#ifndef MyInstallerPrefix",
             "osmund-win.exe",
+            "osmund.exe",
             "obuntu-win.exe",
             r"..\..\..\..\core\ui\quickshell\*",
             "skipifsilent",
@@ -292,6 +297,10 @@ class OsmundWindowsTests(unittest.TestCase):
         ).read_text(encoding="utf-8")
         for cmd in ("osmund-win", "osmund", "obuntu-win"):
             self.assertIn(f"  - {cmd}", winget_inst)
+
+        menu_txt = (OS_WIN_ROOT / "upstream/menu/obuntu-menu.json").read_text(encoding="utf-8")
+        self.assertNotIn("https://obuntu.dev", menu_txt, "Legacy obuntu.dev URL still in obuntu-menu.json")
+        self.assertIn("https://osmund.uk", menu_txt)
 
 
 if __name__ == "__main__":

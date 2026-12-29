@@ -2475,7 +2475,7 @@
           "id": "lrn_obuntu",
           "icon": "󰈙",
           "label": "Obuntu guide",
-          "action": "xdg-open https://obuntu.dev/"
+          "action": "xdg-open https://osmund.uk/"
         },
         {
           "id": "lrn_ceplus",
@@ -2499,7 +2499,7 @@
           "id": "lrn_share",
           "icon": "󰒖",
           "label": "Share Obuntu (card maker)",
-          "action": "xdg-open https://obuntu.dev/share/"
+          "action": "xdg-open https://osmund.uk/share/"
         },
         {
           "id": "help_adv",

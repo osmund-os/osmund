@@ -1,8 +1,10 @@
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
 const EMBEDDED_THEMES_JSON: &str = include_str!("../../../../windows/themes/themes.json");
+static CACHED_THEME_CATALOG: OnceLock<Result<ThemeCatalog, String>> = OnceLock::new();
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct ThemeColors {
@@ -35,9 +37,19 @@ pub struct ThemeCatalog {
 }
 
 impl ThemeCatalog {
+    /// Returns a zero-allocation `OnceLock`-cached reference to the embedded 29-theme catalog.
+    pub fn shared() -> Result<&'static Self, String> {
+        CACHED_THEME_CATALOG
+            .get_or_init(|| {
+                serde_json::from_str(EMBEDDED_THEMES_JSON)
+                    .map_err(|e| format!("invalid embedded themes.json: {e}"))
+            })
+            .as_ref()
+            .map_err(Clone::clone)
+    }
+
     pub fn embedded() -> Result<Self, String> {
-        serde_json::from_str(EMBEDDED_THEMES_JSON)
-            .map_err(|e| format!("invalid embedded themes.json: {e}"))
+        Self::shared().cloned()
     }
 
     pub fn get(&self, id: &str) -> Option<&Theme> {
@@ -353,7 +365,7 @@ pub fn load_active_theme(state_dir: Option<&Path>) -> Theme {
                 let mtime = std::fs::metadata(&p)
                     .and_then(|m| m.modified())
                     .unwrap_or(std::time::UNIX_EPOCH);
-                if best.as_ref().map_or(true, |(bt, _)| mtime >= *bt) {
+                if best.as_ref().is_none_or(|(bt, _)| mtime >= *bt) {
                     best = Some((mtime, t));
                 }
             }
@@ -362,7 +374,7 @@ pub fn load_active_theme(state_dir: Option<&Path>) -> Theme {
     if let Some((_, t)) = best {
         return t;
     }
-    ThemeCatalog::embedded()
+    ThemeCatalog::shared()
         .ok()
         .and_then(|c| c.default_or_first().cloned())
         .expect("embedded obuntu-obsidian theme must exist")

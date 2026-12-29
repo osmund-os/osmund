@@ -35,13 +35,21 @@ use obuntu_win_core::manifests::Profile;
 use obuntu_win_core::replacements::REPLACED_COMPONENTS;
 use obuntu_win_core::theme::ThemeCatalog;
 
+fn resolve_theme_arg(raw: &str) -> &str {
+    match osmund_core::resolve_theme(raw) {
+        Some(palette) => palette.id,
+        None => raw,
+    }
+}
+
 fn print_help() {
     println!(
-        "osmund-win {} (obuntu-win compat) — OSmund for Windows Native Rust Orchestrator (Zero ISO Redistribution)
+        "osmund-win {} (osmund / obuntu-win compat) — OSmund for Windows Native Rust Orchestrator (Zero ISO Redistribution)
 
 USAGE:
+  osmund-win status [--json]
   osmund-win setup [--gui | --tui]   (launch Native Rust GUI Setup App or interactive PowerShell TUI)
-  osmund-win audit [--json]
+  osmund-win audit [--ce-plus] [--json]
   obuntu-win debloat [--profile minimal|workstation|enterprise] [--keep-xbox] [--keep-onedrive] [--dry-run]
   obuntu-win slim [--max] [--compact-os] [--winsxs] [--no-reserved-storage] [--prune-drivers] [--no-hiberfil] [--cap-pagefile [MB]] [--no-capabilities] [--no-autologgers] [--no-defender-tune] [--dry-run] [--json]
   obuntu-win index build|status|clear [--drive C] [--root <dir>] [--json]
@@ -78,10 +86,10 @@ USAGE:
   obuntu-win browser list|auto|pick|set <id>|purge-edge [--force] [--no-install] [--dry-run]
   obuntu-win terminal status|set <auto|ghostty|noctty|ghostwin|wt|pwsh>|install ghostty|uninstall ghostty [--json]
   obuntu-win install <app|winget-id|owner/repo|--bootstrap-winget>  (native Windows installer: winget + direct fallback)
-  obuntu-win doctor [--fix] [--json]
-  obuntu-win open <path-or-url>
-  obuntu-win shell status|replace|overlay|restore [--kill-waste] [--dry-run]
-  obuntu-win theme list|set <theme-id> [--dry-run]
+  osmund-win doctor [--fix] [--crash-report <log>] [--json]
+  osmund-win open <path-or-url>
+  osmund-win shell status|replace|overlay|restart|restore [--kill-waste] [--dry-run]
+  osmund-win theme list|current|dark|light|set <dark|light|theme-id> [--dry-run]
   obuntu-win snapshot create [label]|restore <latest|path> [--dry-run]
   obuntu-win kill-waste [--dry-run]
   obuntu-win trim-ram [--dry-run]
@@ -126,7 +134,7 @@ fn main() {
             .and_then(|s| s.to_str())
             .unwrap_or("")
             .to_ascii_lowercase();
-        if stem != "osmund-win" && stem != "obuntu-win" && !stem.is_empty() {
+        if stem != "osmund-win" && stem != "osmund" && stem != "obuntu-win" && !stem.is_empty() {
             if let Some(&(_, target)) = obuntu_win_core::linux_compat::NATIVE_LINUX_SHIMS
                 .iter()
                 .find(|&&(s, _)| s.eq_ignore_ascii_case(&stem))
@@ -158,6 +166,47 @@ fn main() {
         .unwrap_or(Profile::Workstation);
 
     match args[0].as_str() {
+        "status" => {
+            use obuntu_win_core::osmund_adapter::WindowsOsAdapter;
+            use osmund_core::{health_snapshot_redacted, SecurityAuditor};
+            let state_root = obuntu_win_core::theme::default_state_root();
+            let hostname = std::env::var("COMPUTERNAME")
+                .or_else(|_| std::env::var("HOSTNAME"))
+                .unwrap_or_else(|_| "osmund-windows".into());
+            #[cfg(windows)]
+            let used_mb = win_ops::collect_footprint().used_ram_mb;
+            #[cfg(not(windows))]
+            let used_mb = 0u64;
+            let adapter = WindowsOsAdapter::new(hostname, &state_root).with_idle_ram_mb(used_mb);
+            let snap = health_snapshot_redacted(&adapter).unwrap_or_else(|e| {
+                eprintln!("status error: {e}");
+                std::process::exit(1);
+            });
+            let ce_passed = adapter.audit_ce_plus().map(|r| r.passed()).unwrap_or(false);
+            if as_json {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&serde_json::json!({
+                        "os": snap.os.as_str(),
+                        "hostname": snap.hostname,
+                        "idle_ram_mb": snap.idle_ram_mb,
+                        "telemetry_disabled": snap.telemetry_disabled,
+                        "active_theme_id": snap.active_theme_id,
+                        "ce_plus_guards_passed": ce_passed,
+                        "version": env!("CARGO_PKG_VERSION"),
+                    }))
+                    .unwrap()
+                );
+            } else {
+                println!("=== OSmund for Windows — Status ===");
+                println!("  OS:                 {}", snap.os);
+                println!("  Hostname:           {}", snap.hostname);
+                println!("  RAM Used:           {} MB", snap.idle_ram_mb);
+                println!("  Active Theme:       {}", snap.active_theme_id);
+                println!("  Zero Telemetry:     {}", snap.telemetry_disabled);
+                println!("  CE+ v3.3.1 Guards:  {}", if ce_passed { "PASS" } else { "FAIL" });
+            }
+        }
         "setup" => {
             let want_tui = has_flag(&args, "--tui");
             #[cfg(windows)]
@@ -219,12 +268,24 @@ fn main() {
                 }
                 return;
             }
+            if sub == "current" {
+                let active = obuntu_win_core::theme::load_active_theme(Some(
+                    &obuntu_win_core::theme::default_state_root().join("current"),
+                ));
+                if as_json {
+                    println!("{}", serde_json::to_string_pretty(&active).unwrap());
+                } else {
+                    println!("{} ({}, {})", active.id, active.mode, active.name);
+                }
+                return;
+            }
             if sub == "install-assets" {
-                let id = args.get(2).map(String::as_str).unwrap_or("obuntu-obsidian");
+                let raw_id = args.get(2).map(String::as_str).unwrap_or("osmund-admiralty");
+                let id = resolve_theme_arg(raw_id);
                 #[cfg(windows)]
                 {
                     win_ops::install_obuntu_wallpapers_and_fonts(id, true, true, dry_run);
-                    println!("[theme] Installed Obuntu wallpapers & fonts, hid desktop icons, and replaced stock Windows backgrounds.");
+                    println!("[theme] Installed OSmund wallpapers & fonts, hid desktop icons, and replaced stock Windows backgrounds.");
                 }
                 #[cfg(not(windows))]
                 {
@@ -232,29 +293,80 @@ fn main() {
                 }
                 return;
             }
-            if sub == "set" {
-                let id = args.get(2).map(String::as_str).unwrap_or("obuntu-obsidian");
-                #[cfg(windows)]
-                {
-                    if let Err(e) = win_ops::apply_theme(id, dry_run) {
-                        eprintln!("error: {e}");
-                        std::process::exit(1);
-                    }
+            let target_raw = if sub == "set" {
+                args.get(2).map(String::as_str).unwrap_or("osmund-admiralty")
+            } else {
+                sub
+            };
+            let id = resolve_theme_arg(target_raw);
+            #[cfg(windows)]
+            {
+                if let Err(e) = win_ops::apply_theme(id, dry_run) {
+                    eprintln!("error: {e}");
+                    std::process::exit(1);
                 }
-                #[cfg(not(windows))]
-                {
-                    let cat = ThemeCatalog::embedded().expect("themes");
-                    match cat.get(id) {
-                        Some(t) => println!("[linux-preview] Theme '{}' ({}) valid (accent {})", t.name, t.id, t.colors.accent),
-                        None => {
-                            eprintln!("error: unknown theme '{id}'");
-                            std::process::exit(1);
-                        }
+            }
+            #[cfg(not(windows))]
+            {
+                let cat = ThemeCatalog::embedded().expect("themes");
+                match cat.get(id) {
+                    Some(t) => println!(
+                        "[linux-preview] Theme '{}' ({}) valid (mode={}, accent={})",
+                        t.name, t.id, t.mode, t.colors.accent
+                    ),
+                    None => {
+                        eprintln!("error: unknown theme '{id}'");
+                        std::process::exit(1);
                     }
                 }
             }
         }
         "audit" => {
+            if has_flag(&args, "--ce-plus") {
+                use obuntu_win_core::osmund_adapter::WindowsOsAdapter;
+                use osmund_core::SecurityAuditor;
+                let adapter = WindowsOsAdapter::new(
+                    "osmund-windows",
+                    obuntu_win_core::theme::default_state_root(),
+                );
+                let report = adapter.audit_ce_plus().unwrap_or_else(|e| {
+                    eprintln!("ce-plus audit error: {e}");
+                    std::process::exit(1);
+                });
+                if as_json {
+                    let findings: Vec<serde_json::Value> = report
+                        .findings
+                        .iter()
+                        .map(|f| {
+                            serde_json::json!({
+                                "control": format!("{:?}", f.control),
+                                "status": format!("{:?}", f.status),
+                                "evidence": f.evidence,
+                            })
+                        })
+                        .collect();
+                    println!(
+                        "{}",
+                        serde_json::to_string_pretty(&serde_json::json!({
+                            "os": report.os.as_str(),
+                            "standard": report.standard,
+                            "passed": report.passed(),
+                            "findings": findings,
+                        }))
+                        .unwrap()
+                    );
+                } else {
+                    println!("=== {} ({}) ===", report.standard, report.os);
+                    for f in &report.findings {
+                        println!("  [{:<4?}] {:<24?} {}", f.status, f.control, f.evidence);
+                    }
+                    println!("  Result: {}", if report.passed() { "PASS" } else { "FAIL" });
+                }
+                if !report.passed() {
+                    std::process::exit(1);
+                }
+                return;
+            }
             #[cfg(windows)]
             {
                 let fp = win_ops::collect_footprint();
@@ -1129,6 +1241,39 @@ fn main() {
         }
         "doctor" => {
             let fix = has_flag(&args, "--fix");
+            if let Some(raw_log) = flag_val(&args, "--crash-report") {
+                let report = obuntu_win_core::osmund_adapter::build_windows_crash_report(
+                    "osmund-win.exe",
+                    &raw_log,
+                    4096,
+                );
+                if as_json {
+                    println!(
+                        "{}",
+                        serde_json::to_string_pretty(&serde_json::json!({
+                            "os": report.os.as_str(),
+                            "component": report.component,
+                            "sanitized_excerpt": report.sanitized_excerpt,
+                        }))
+                        .unwrap()
+                    );
+                } else {
+                    println!("=== OSmund Doctor — Redacted Crash Report ({}) ===", report.os);
+                    println!("  Component: {}", report.component);
+                    println!("  Excerpt:   {}", report.sanitized_excerpt);
+                }
+                return;
+            }
+            let state_root = obuntu_win_core::theme::default_state_root();
+            let now = obuntu_win_core::ai_control::now_unix();
+            let (core_findings, core_outcomes) =
+                obuntu_win_core::osmund_adapter::diagnose_windows_static(
+                    &state_root,
+                    None,
+                    fix && !dry_run,
+                    now,
+                )
+                .unwrap_or_else(|_| (Vec::new(), Vec::new()));
             #[cfg(windows)]
             {
                 if fix {
@@ -1136,9 +1281,38 @@ fn main() {
                 }
                 let rep = win_ops::run_doctor(fix);
                 if as_json {
-                    println!("{}", serde_json::to_string_pretty(&rep).unwrap());
+                    let df: Vec<serde_json::Value> = core_findings
+                        .iter()
+                        .map(|f| {
+                            serde_json::json!({
+                                "code": f.code,
+                                "severity": format!("{:?}", f.severity),
+                                "summary": f.summary,
+                                "auto_fixable": f.auto_fixable,
+                            })
+                        })
+                        .collect();
+                    let dr: Vec<serde_json::Value> = core_outcomes
+                        .iter()
+                        .map(|o| {
+                            serde_json::json!({
+                                "code": o.code,
+                                "fixed": o.fixed,
+                                "detail": o.detail,
+                            })
+                        })
+                        .collect();
+                    println!(
+                        "{}",
+                        serde_json::to_string_pretty(&serde_json::json!({
+                            "windows_doctor": rep,
+                            "doctor_core_findings": df,
+                            "doctor_core_repairs": dr,
+                        }))
+                        .unwrap()
+                    );
                 } else {
-                    println!("=== Obuntu Doctor for Windows ===");
+                    println!("=== OSmund Doctor for Windows ===");
                     println!("  OS:                {}", rep.footprint.os_name);
                     println!(
                         "  RAM Used / Total:  {} MB / {} MB ({} MB free)",
@@ -1153,7 +1327,7 @@ fn main() {
                         rep.active_browser
                             .as_ref()
                             .map(|b| format!("{} ({})", b.name, b.exe_path))
-                            .unwrap_or_else(|| "none selected — run `obuntu-win browser pick`".into()),
+                            .unwrap_or_else(|| "none selected — run `osmund-win browser pick`".into()),
                         if rep.edge_still_present { "yes" } else { "no" }
                     );
                     println!(
@@ -1161,6 +1335,10 @@ fn main() {
                         rep.reclaimable_cache_files, rep.reclaimable_cache_mb
                     );
                     println!("  Replaced Groups:   {} native Rust replacements", rep.replaced_groups);
+                    println!("  Doctor-Core State: {} finding(s), {} repair(s)", core_findings.len(), core_outcomes.len());
+                    for f in &core_findings {
+                        println!("    [{:?}] {} — {}", f.severity, f.code, f.summary);
+                    }
                     println!("\n=== Security & Integrity ===");
                     for c in &rep.security_checks {
                         println!("  [{:<4}] {:<26} {}", c.status, c.id, c.detail);
@@ -1169,7 +1347,45 @@ fn main() {
             }
             #[cfg(not(windows))]
             {
-                println!("[linux] doctor (fix={fix}) runs on Windows");
+                if as_json {
+                    let df: Vec<serde_json::Value> = core_findings
+                        .iter()
+                        .map(|f| {
+                            serde_json::json!({
+                                "code": f.code,
+                                "severity": format!("{:?}", f.severity),
+                                "summary": f.summary,
+                                "auto_fixable": f.auto_fixable,
+                            })
+                        })
+                        .collect();
+                    let dr: Vec<serde_json::Value> = core_outcomes
+                        .iter()
+                        .map(|o| {
+                            serde_json::json!({
+                                "code": o.code,
+                                "fixed": o.fixed,
+                                "detail": o.detail,
+                            })
+                        })
+                        .collect();
+                    println!(
+                        "{}",
+                        serde_json::to_string_pretty(&serde_json::json!({
+                            "os": "windows",
+                            "fix": fix,
+                            "doctor_core_findings": df,
+                            "doctor_core_repairs": dr,
+                        }))
+                        .unwrap()
+                    );
+                } else {
+                    println!(
+                        "[linux] doctor (fix={fix}): {} osmund-doctor-core finding(s), {} repair(s)",
+                        core_findings.len(),
+                        core_outcomes.len()
+                    );
+                }
             }
         }
         "open" => {
@@ -1350,6 +1566,23 @@ fn main() {
                             std::process::exit(1);
                         }
                     }
+                    "restart" => {
+                        if dry_run {
+                            println!("[dry-run] Would signal OSmund shell hot-swap reload or start supervisor.");
+                        } else {
+                            win_update::signal_shell_hotswap_event();
+                            if win_native::count_processes_by_exe("obuntu-win-shell.exe") == 0 {
+                                let bin_dir = obuntu_win_core::theme::default_bin_dir();
+                                let shell_exe = bin_dir.join("obuntu-win-shell.exe");
+                                if shell_exe.is_file() {
+                                    let _ = std::process::Command::new(&shell_exe)
+                                        .arg("--supervisor")
+                                        .spawn();
+                                }
+                            }
+                            println!("[shell] Signaled OSmund Windows shell restart.");
+                        }
+                    }
                     "replace" | "overlay" => {
                         let bin_dir = win_ops::install_native_binaries(dry_run).unwrap();
                         let kill_now = has_flag(&args, "--kill-waste");
@@ -1401,7 +1634,8 @@ fn main() {
         }
         "apply" => {
             let shell_mode = flag_val(&args, "--shell").unwrap_or_else(|| "replace".into());
-            let theme_id = flag_val(&args, "--theme").unwrap_or_else(|| "obuntu-obsidian".into());
+            let raw_theme = flag_val(&args, "--theme").unwrap_or_else(|| "osmund-admiralty".into());
+            let theme_id = resolve_theme_arg(&raw_theme).to_string();
             let browser_choice = flag_val(&args, "--browser").unwrap_or_else(|| "auto".into());
             #[cfg(windows)]
             {

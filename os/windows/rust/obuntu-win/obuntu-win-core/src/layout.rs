@@ -336,7 +336,7 @@ pub fn find_neighbor_monitor(monitors: &[Rect], current_idx: usize, dir: Directi
             Direction::Left | Direction::Right => dx.abs() + dy.abs() * 3,
             Direction::Up | Direction::Down => dy.abs() + dx.abs() * 3,
         };
-        if best.map_or(true, |(bs, _)| score < bs) {
+        if best.is_none_or(|(bs, _)| score < bs) {
             best = Some((score, idx));
         }
     }
@@ -370,7 +370,7 @@ pub fn find_neighbor(placements: &[(u64, Rect)], focused_id: u64, dir: Direction
             Direction::Left | Direction::Right => dx.abs() + dy.abs() * 3,
             Direction::Up | Direction::Down => dy.abs() + dx.abs() * 3,
         };
-        if best.map_or(true, |(b_score, _)| score < b_score) {
+        if best.is_none_or(|(b_score, _)| score < b_score) {
             best = Some((score, id));
         }
     }

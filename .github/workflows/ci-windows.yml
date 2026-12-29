@@ -7,6 +7,7 @@ on:
       - 'os/windows/**'
       - 'core/crates/osmund-core/**'
       - 'core/crates/osmund-mcp/**'
+      - 'core/crates/osmund-doctor-core/**'
       - 'core/ui/quickshell/**'
       - 'core/themes/**'
       - '.github/workflows/ci-windows.yml'
@@ -15,6 +16,7 @@ on:
       - 'os/windows/**'
       - 'core/crates/osmund-core/**'
       - 'core/crates/osmund-mcp/**'
+      - 'core/crates/osmund-doctor-core/**'
       - 'core/ui/quickshell/**'
       - 'core/themes/**'
       - '.github/workflows/ci-windows.yml'
@@ -28,6 +30,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
 
       - name: Verify zero dynamic dispatch (no `dyn`) in os/windows/rust
         run: |
@@ -41,6 +45,10 @@ jobs:
           test ! -e os/windows/upstream/quickshell
           test ! -e os/windows/scripts/sync-from-obuntu.py
           test ! -e os/windows/windows/scripts/sync-themes.py
+
+      - name: Run Clippy across os/windows Rust workspace (-D warnings)
+        working-directory: os/windows/rust/obuntu-win
+        run: cargo clippy --workspace --all-targets -- -D warnings
 
       - name: Run Python manifest, safety guard, theme parity & Rust (-D warnings) unit tests
         run: python3 os/windows/tests/test-osmund-windows.py
@@ -57,7 +65,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
 
-      - name: Build & test native Rust OSmund Windows suite (`osmund-win` + `obuntu-win` compat alias)
+      - name: Build & test native Rust OSmund Windows suite (`osmund-win` + `osmund` + `obuntu-win` compat aliases)
         shell: pwsh
         working-directory: os/windows/rust/obuntu-win
         run: |
@@ -66,10 +74,11 @@ jobs:
           cargo build --release --workspace
           New-Item -ItemType Directory -Force -Path ..\..\dist\windows | Out-Null
           Copy-Item target\release\osmund-win.exe ..\..\dist\windows\ -Force
+          Copy-Item target\release\osmund.exe ..\..\dist\windows\ -Force
           Copy-Item target\release\obuntu-win*.exe ..\..\dist\windows\ -Force
           Get-ChildItem ..\..\dist\windows\*.exe | Format-Table Name, Length
 
-      - name: Verify osmund-win primary CLI, obuntu-win compat alias & disposable-VM suite
+      - name: Run full disposable-VM proof (CLI parity -> 14/14 vm-verify -> slim -> linux enable -> Explorer-free apply -> rollback)
         shell: pwsh
         working-directory: os/windows
         run: |
@@ -78,20 +87,41 @@ jobs:
             & $Cmd[0] $Cmd[1..($Cmd.Length - 1)]
             if ($LASTEXITCODE -ne 0) { throw "Command failed (exit $LASTEXITCODE): $($Cmd -join ' ')" }
           }
-          Write-Host "=== 1. Primary CLI & backward-compat alias smoke check ==="
+          Write-Host "=== 1. Primary CLI, osmund.exe & obuntu-win.exe compat alias parity ==="
           Invoke-Checked @(".\dist\windows\osmund-win.exe", "--version")
+          Invoke-Checked @(".\dist\windows\osmund.exe", "--version")
           Invoke-Checked @(".\dist\windows\obuntu-win.exe", "--version")
+          Invoke-Checked @(".\dist\windows\osmund-win.exe", "status", "--json")
           Invoke-Checked @(".\dist\windows\osmund-win.exe", "audit")
+          Invoke-Checked @(".\dist\windows\osmund-win.exe", "audit", "--ce-plus", "--json")
+          Invoke-Checked @(".\dist\windows\osmund-win.exe", "theme", "set", "dark", "--dry-run")
+          Invoke-Checked @(".\dist\windows\osmund-win.exe", "theme", "set", "light", "--dry-run")
+          Invoke-Checked @(".\dist\windows\osmund-win.exe", "shell", "restart", "--dry-run")
           Write-Host "=== 2. Automated vm-verify (MUST pass 14/14) ==="
           Invoke-Checked @(".\dist\windows\osmund-win.exe", "vm-verify")
-          Write-Host "=== 3. Slimmer Dry-Run, Browser, AI/MCP (9 + 23 tools), Native Layer & Doctor ==="
+          Write-Host "=== 3. Slimmer Dry-Run, Browser, AI/MCP (9 + 23 tools), Zero-VM Linux Layer & Doctor ==="
           Invoke-Checked @(".\dist\windows\osmund-win.exe", "slim", "--compact-os", "--winsxs", "--dry-run")
           Invoke-Checked @(".\dist\windows\osmund-win.exe", "browser", "list")
           Invoke-Checked @(".\dist\windows\osmund-win.exe", "replacements")
           Invoke-Checked @(".\dist\windows\osmund-win.exe", "ai", "status")
           Invoke-Checked @(".\dist\windows\osmund-win.exe", "mcp", "--self-test", "--computer")
           Invoke-Checked @(".\dist\windows\osmund-win.exe", "plugin", "list")
+          Invoke-Checked @(".\dist\windows\osmund-win.exe", "linux", "enable")
+          Invoke-Checked @(".\dist\windows\osmund-win.exe", "linux", "status")
+          Invoke-Checked @(".\dist\windows\osmund-win.exe", "linux", "shell", "uname -a && free && dpkg -l")
+          Invoke-Checked @(".\dist\windows\osmund-win.exe", "apt", "search", "ripgrep")
           Invoke-Checked @(".\dist\windows\osmund-win.exe", "doctor")
+          Invoke-Checked @(".\dist\windows\osmund-win.exe", "doctor", "--crash-report", "panic alice@osmund.uk ghp_secret123456", "--json")
+          Write-Host "=== 4. Live Explorer-Free Apply inside disposable VM ==="
+          Invoke-Checked @(".\dist\windows\osmund-win.exe", "apply", "--profile", "workstation", "--shell", "replace", "--theme", "osmund-admiralty")
+          Start-Sleep -Seconds 3
+          Write-Host "=== 5. Post-Apply Audit (verify 0 MB explorer.exe & RAM delta) ==="
+          $afterJson = .\dist\windows\osmund-win.exe audit --json | ConvertFrom-Json
+          .\dist\windows\osmund-win.exe audit
+          if ($afterJson.footprint.explorer_running) { throw "Expected explorer.exe to NOT be running after apply --shell replace!" }
+          Write-Host "=== 6. Full Rollback Verification ==="
+          Invoke-Checked @(".\dist\windows\osmund-win.exe", "snapshot", "restore", "latest")
+          Invoke-Checked @(".\dist\windows\osmund-win.exe", "audit")
 
       - name: Parse-check all PowerShell scripts & modules (AST validation)
         shell: pwsh

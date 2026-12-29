@@ -68,6 +68,7 @@ function Invoke-AzureTrustedSign {
 if ($Sign) {
     $payloadBins = @(
         (Join-Path $RepoRoot "dist\windows\osmund-win.exe"),
+        (Join-Path $RepoRoot "dist\windows\osmund.exe"),
         (Join-Path $RepoRoot "dist\windows\obuntu-win.exe"),
         (Join-Path $RepoRoot "dist\windows\obuntu-win-shell.exe"),
         (Join-Path $RepoRoot "dist\windows\obuntu-win-wm.exe"),

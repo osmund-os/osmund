@@ -19,12 +19,123 @@ pub struct PaletteItem {
     pub action: PaletteAction,
 }
 
-/// Returns a subsequence fuzzy score (higher is better), or `None` if no match.
-pub fn fuzzy_score(query: &str, candidate: &str) -> Option<i32> {
-    let q = query.trim().to_ascii_lowercase();
+/// Zero-allocation ASCII subsequence fuzzy scorer given a pre-lowercased query slice.
+/// Uses single-pass first-char rejection so non-matching candidates bail in ~15 ns.
+#[inline]
+fn fuzzy_score_ascii_lower(q: &[u8], candidate: &str) -> Option<i32> {
     if q.is_empty() {
         return Some(1);
     }
+    let cb = candidate.as_bytes();
+    let clen = cb.len();
+    let qlen = q.len();
+    if qlen > clen {
+        return None;
+    }
+
+    let first = q[0];
+    let first_upper = first.to_ascii_uppercase();
+    let limit = clen - qlen;
+
+    // Fast locate first occurrence of q[0]; if absent in [0..=limit], impossible to match!
+    let mut first_pos = None;
+    let mut i = 0usize;
+    while i <= limit {
+        let b = cb[i];
+        if b == first || b == first_upper {
+            first_pos = Some(i);
+            break;
+        }
+        i += 1;
+    }
+    let first_pos = first_pos?;
+
+    // Check exact & prefix ONLY when first_pos == 0
+    if first_pos == 0 && cb[..qlen].iter().zip(q.iter()).all(|(&a, &b)| a.to_ascii_lowercase() == b) {
+        if clen == qlen {
+            return Some(10_000);
+        }
+        return Some(5_000 - clen as i32);
+    }
+
+    // Dual-anchor contiguous substring search starting at first_pos
+    let last_idx = qlen - 1;
+    let last = q[last_idx];
+    let last_upper = last.to_ascii_uppercase();
+    let mut pos = first_pos;
+    while pos <= limit {
+        let b0 = cb[pos];
+        if b0 == first || b0 == first_upper {
+            let bl = cb[pos + last_idx];
+            if bl == last || bl == last_upper {
+                let mut ok = true;
+                let mut j = 1;
+                while j < last_idx {
+                    if cb[pos + j].to_ascii_lowercase() != q[j] {
+                        ok = false;
+                        break;
+                    }
+                    j += 1;
+                }
+                if ok {
+                    return Some(2_500 - pos as i32 * 10 - clen as i32);
+                }
+            }
+        }
+        pos += 1;
+    }
+
+    // Subsequence match starting directly from first_pos
+    let mut score = 10i32;
+    if first_pos == 0 || matches!(cb[first_pos - 1], b' ' | b'-' | b'_' | b':') {
+        score += 20;
+    }
+    let mut prev_match = first_pos;
+    let mut ci = first_pos + 1;
+    for &qb in &q[1..] {
+        let qb_up = qb.to_ascii_uppercase();
+        let mut found = None;
+        while ci < clen {
+            let idx = ci;
+            ci += 1;
+            let b = cb[idx];
+            if b == qb || b == qb_up {
+                found = Some(idx);
+                break;
+            }
+        }
+        let idx = found?;
+        score += 10;
+        if idx == prev_match + 1 {
+            score += 15;
+        }
+        if matches!(cb[idx - 1], b' ' | b'-' | b'_' | b':') {
+            score += 20;
+        }
+        prev_match = idx;
+    }
+    Some(score - clen as i32)
+}
+
+/// Returns a subsequence fuzzy score (higher is better), or `None` if no match.
+pub fn fuzzy_score(query: &str, candidate: &str) -> Option<i32> {
+    let qt = query.trim();
+    if qt.is_empty() {
+        return Some(1);
+    }
+    if qt.is_ascii() && candidate.is_ascii() {
+        let mut stack_q = [0u8; 128];
+        if qt.len() <= stack_q.len() {
+            for (dst, &src) in stack_q.iter_mut().zip(qt.as_bytes().iter()) {
+                *dst = src.to_ascii_lowercase();
+            }
+            return fuzzy_score_ascii_lower(&stack_q[..qt.len()], candidate);
+        }
+        let owned = qt.to_ascii_lowercase();
+        return fuzzy_score_ascii_lower(owned.as_bytes(), candidate);
+    }
+
+    let q = qt.to_ascii_lowercase();
     let c = candidate.to_ascii_lowercase();
     if c == q {
         return Some(10_000);
@@ -382,13 +493,13 @@ pub fn builtin_palette_items() -> Vec<PaletteItem> {
         },
     ];
 
-    if let Ok(catalog) = ThemeCatalog::embedded() {
-        for (id, t) in catalog.themes {
+    if let Ok(catalog) = ThemeCatalog::shared() {
+        for (id, t) in &catalog.themes {
             items.push(PaletteItem {
                 title: format!("Theme: {}", t.name),
-                subtitle: format!("Switch live Obuntu theme ({id}, {})", t.mode),
+                subtitle: format!("Switch live OSmund theme ({id}, {})", t.mode),
                 category: "Theme".into(),
-                action: PaletteAction::SwitchTheme(id),
+                action: PaletteAction::SwitchTheme(id.clone()),
             });
         }
     }
@@ -398,8 +509,9 @@ pub fn builtin_palette_items() -> Vec<PaletteItem> {
 /// Queries `items` and prepends a live calculator result when `query` starts with `=`.
 pub fn search_palette(query: &str, items: &[PaletteItem], limit: usize) -> Vec<PaletteItem> {
     let mut results = Vec::new();
-    if query.trim_start().starts_with('=') {
-        if let Some(val) = eval_calc(query) {
+    let trimmed = query.trim();
+    if trimmed.starts_with('=') {
+        if let Some(val) = eval_calc(trimmed) {
             let formatted = if (val.fract()).abs() < 1e-9 {
                 format!("{}", val as i64)
             } else {
@@ -417,20 +529,45 @@ pub fn search_palette(query: &str, items: &[PaletteItem], limit: usize) -> Vec<P
         }
     }
 
+    let q_lower = trimmed.to_ascii_lowercase();
+    let q_ascii = trimmed.is_ascii();
+    let q_bytes = q_lower.as_bytes();
+
     let mut scored: Vec<(i32, &PaletteItem)> = items
         .iter()
         .filter_map(|item| {
-            let best = fuzzy_score(query, &item.title)
-                .into_iter()
-                .chain(fuzzy_score(query, &item.subtitle).map(|s| s - 50))
-                .chain(fuzzy_score(query, &item.category).map(|s| s - 80))
-                .max()?;
+            let s_title = if q_ascii && item.title.is_ascii() {
+                fuzzy_score_ascii_lower(q_bytes, &item.title)
+            } else {
+                fuzzy_score(trimmed, &item.title)
+            };
+            let s_sub = if q_ascii && item.subtitle.is_ascii() {
+                fuzzy_score_ascii_lower(q_bytes, &item.subtitle).map(|s| s - 50)
+            } else {
+                fuzzy_score(trimmed, &item.subtitle).map(|s| s - 50)
+            };
+            let s_cat = if q_ascii && item.category.is_ascii() {
+                fuzzy_score_ascii_lower(q_bytes, &item.category).map(|s| s - 80)
+            } else {
+                fuzzy_score(trimmed, &item.category).map(|s| s - 80)
+            };
+            let best = s_title.into_iter().chain(s_sub).chain(s_cat).max()?;
             Some((best, item))
         })
         .collect();
 
-    scored.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.title.cmp(&b.1.title)));
-    for (_, item) in scored.into_iter().take(limit.saturating_sub(results.len())) {
+    let need = limit.saturating_sub(results.len());
+    if need == 0 {
+        return results;
+    }
+    if scored.len() > need {
+        scored.select_nth_unstable_by(need, |a, b| {
+            b.0.cmp(&a.0).then_with(|| a.1.title.cmp(&b.1.title))
+        });
+        scored.truncate(need);
+    }
+    scored.sort_unstable_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.title.cmp(&b.1.title)));
+    for (_, item) in scored {
         results.push(item.clone());
     }
     results

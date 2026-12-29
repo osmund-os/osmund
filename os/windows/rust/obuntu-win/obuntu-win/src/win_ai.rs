@@ -1181,6 +1181,9 @@ pub fn computer_browser_cdp(
     from_mcp: bool,
 ) -> Result<Value, String> {
     let base = format!("http://127.0.0.1:{port}");
+    if !osmund_mcp::is_loopback_cdp_endpoint(&base) {
+        return Err(format!("refusing non-loopback CDP endpoint '{base}'"));
+    }
     let curl_get = |endpoint: &str, put: bool| -> Result<String, String> {
         let mut cmd = Command::new("curl.exe");
         cmd.args(["-fsS", "--max-time", "3"]);
@@ -1671,9 +1674,10 @@ pub fn dispatch_mcp_jsonrpc(req: &Value, include_computer: bool) -> Option<Value
                 .get("protocolVersion")
                 .and_then(Value::as_str)
                 .unwrap_or(MCP_PROTOCOL_VERSION);
-            let negotiated = match requested {
-                "2024-11-05" | "2025-03-26" | "2025-06-18" => requested,
-                _ => MCP_PROTOCOL_VERSION,
+            let negotiated = if osmund_mcp::is_supported_protocol_version(requested) {
+                requested
+            } else {
+                MCP_PROTOCOL_VERSION
             };
             json!({
                 "protocolVersion": negotiated,
@@ -1813,16 +1817,19 @@ pub fn run_mcp_self_test(include_computer: bool) -> Result<String, String> {
 }
 
 fn canonical_mcp_exe_path() -> String {
-    let sys_exe = default_bin_dir().join("obuntu-win.exe");
-    if sys_exe.is_file() {
-        return sys_exe.display().to_string();
+    let bin = default_bin_dir();
+    for candidate in ["osmund-win.exe", "obuntu-win.exe"] {
+        let sys_exe = bin.join(candidate);
+        if sys_exe.is_file() {
+            return sys_exe.display().to_string();
+        }
     }
     std::env::current_exe()
         .map(|p| p.display().to_string())
         .unwrap_or_else(|_| {
             default_state_root()
                 .join("bin")
-                .join("obuntu-win.exe")
+                .join("osmund-win.exe")
                 .display()
                 .to_string()
         })
@@ -1851,23 +1858,29 @@ pub fn register_mcp_clients(enable_control: bool, dry_run: bool, as_json: bool) 
     let mut shims_written = Vec::new();
     let mut clients_updated = Vec::new();
 
-    // 1. Expose `obuntu-mcp.cmd` and `obuntu-computer.cmd` on PATH (Program Files when writable + LocalAppData)
+    // 1. Expose primary `osmund-mcp.cmd` / `osmund-computer.cmd` AND backward-compatible
+    //    `obuntu-mcp.cmd` / `obuntu-computer.cmd` on PATH (Program Files when writable + LocalAppData)
     let mcp_cmd_body = format!("@echo off\r\n\"{exe}\" mcp %*\r\n");
     let comp_cmd_body = format!("@echo off\r\n\"{exe}\" mcp --computer %*\r\n");
+    let shim_specs = [
+        ("osmund-mcp.cmd", &mcp_cmd_body),
+        ("osmund-computer.cmd", &comp_cmd_body),
+        ("obuntu-mcp.cmd", &mcp_cmd_body),
+        ("obuntu-computer.cmd", &comp_cmd_body),
+    ];
     for bin_dir in [default_bin_dir(), default_state_root().join("bin")] {
         if dry_run {
-            shims_written.push(bin_dir.join("obuntu-mcp.cmd").display().to_string());
-            shims_written.push(bin_dir.join("obuntu-computer.cmd").display().to_string());
+            for (name, _) in &shim_specs {
+                shims_written.push(bin_dir.join(name).display().to_string());
+            }
             continue;
         }
         if std::fs::create_dir_all(&bin_dir).is_ok() {
-            let p1 = bin_dir.join("obuntu-mcp.cmd");
-            let p2 = bin_dir.join("obuntu-computer.cmd");
-            if std::fs::write(&p1, &mcp_cmd_body).is_ok() {
-                shims_written.push(p1.display().to_string());
-            }
-            if std::fs::write(&p2, &comp_cmd_body).is_ok() {
-                shims_written.push(p2.display().to_string());
+            for (name, body) in &shim_specs {
+                let p = bin_dir.join(name);
+                if std::fs::write(&p, body).is_ok() {
+                    shims_written.push(p.display().to_string());
+                }
             }
         }
     }

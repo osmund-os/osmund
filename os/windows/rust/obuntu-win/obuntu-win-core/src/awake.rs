@@ -346,6 +346,7 @@ pub fn format_topbar_label(reason: Option<&str>, keep_display: bool) -> String {
 }
 
 /// Pure policy evaluation: determines whether keep-awake should be active right now.
+#[allow(clippy::too_many_arguments)]
 pub fn evaluate_policy(
     mode: AwakeMode,
     on_ac: bool,

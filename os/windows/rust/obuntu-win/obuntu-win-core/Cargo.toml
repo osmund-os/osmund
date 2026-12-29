@@ -9,6 +9,7 @@ repository.workspace = true
 
 [dependencies]
 osmund-core.workspace = true
+osmund-doctor-core.workspace = true
 osmund-mcp.workspace = true
 serde.workspace = true
 serde_json.workspace = true
