@@ -268,6 +268,59 @@ Singleton {
 
     property bool _hasOsmundAppearance: false
     property bool _hasOsmundTheme: false
+    property bool _hasOsmundLayout: false
+
+    // Active declarative layout (~/.config/osmund/current/layout.json, ~/.config/obuntu fallback).
+    // Canonical default matches `core/layouts/osmund.json` 1:1.
+    readonly property var defaultLayout: ({
+        id: "osmund",
+        display_name: "OSmund",
+        bar: "top",
+        bar_height_px: 24,
+        taskbar: "none",
+        dock: "bottom-pill",
+        launcher: "spotlight",
+        window_layout: "freedom",
+        titlebar_buttons: "right-icons",
+        gaps_in_px: 6,
+        gaps_out_px: 10,
+        border_px: 1,
+        flea_layout: "flea"
+    })
+    property var layout: t.defaultLayout
+    readonly property string barPosition: String((t.layout && t.layout.bar) || "top")
+    readonly property int barHeightPx: Number((t.layout && t.layout.bar_height_px) || 24)
+    readonly property string taskbarMode: String((t.layout && t.layout.taskbar) || "none")
+    readonly property string dockMode: String((t.layout && t.layout.dock) || "bottom-pill")
+    readonly property string launcherStyle: String((t.layout && t.layout.launcher) || "spotlight")
+    readonly property string titlebarButtons: String((t.layout && t.layout.titlebar_buttons) || "right-icons")
+    readonly property bool isBottomTaskbar: t.barPosition === "bottom"
+    readonly property bool isLeftDock: t.dockMode === "left-rail"
+
+    function _applyLayout(raw) {
+        try {
+            const parsed = JSON.parse(raw);
+            if (parsed && typeof parsed === "object" && parsed.id) {
+                t.layout = Object.assign({}, t.defaultLayout, parsed);
+            }
+        } catch (e) {}
+    }
+
+    FileView {
+        path: (Quickshell.env("XDG_CONFIG_HOME") || (Quickshell.env("HOME") + "/.config")) + "/obuntu/current/layout.json"
+        printErrors: false   // transitional read fallback
+        watchChanges: true
+        onFileChanged: reload()
+        onLoaded: if (!t._hasOsmundLayout) t._applyLayout(text())
+    }
+
+    FileView {
+        path: (Quickshell.env("XDG_CONFIG_HOME") || (Quickshell.env("HOME") + "/.config")) + "/osmund/current/layout.json"
+        printErrors: false   // optional file: a missing one is normal, not log spam
+        watchChanges: true
+        onFileChanged: reload()
+        onLoaded: { t._hasOsmundLayout = true; t._applyLayout(text()); }
+    }
 
     FileView {
         path: (Quickshell.env("XDG_CONFIG_HOME") || (Quickshell.env("HOME") + "/.config")) + "/obuntu/appearance.json"

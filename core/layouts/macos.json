@@ -1,0 +1,18 @@
+{
+  "id": "macos",
+  "display_name": "macOS",
+  "description": "Apple-inspired layout — top menu bar, bottom floating Liquid Glass dock, left traffic-light titlebar dots, and Spotlight.",
+  "bar": "top",
+  "bar_height_px": 26,
+  "taskbar": "none",
+  "dock": "bottom-pill",
+  "launcher": "spotlight",
+  "window_layout": "freedom",
+  "titlebar_buttons": "left-dots",
+  "gaps_in_px": 8,
+  "gaps_out_px": 12,
+  "border_px": 1,
+  "flea_layout": "flea",
+  "preferred_theme": "osmund-liquid-glass",
+  "addon_id": "osmund-layout-macos"
+}

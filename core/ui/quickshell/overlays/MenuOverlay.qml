@@ -1223,8 +1223,14 @@ PanelWindow {
             : overlay.appsGridActive
                 ? Math.min(640, overlay.height - 80)
                 : (60 + 1 + Math.min(overlay.height * 0.62, Math.max(40, list.contentHeight)) + 16 + 1 + 34)
-        anchors.horizontalCenter: parent.horizontalCenter
-        y: overlay.appsGridActive ? Math.max(30, Math.round((overlay.height - height) / 2)) : Math.round(overlay.height * 0.16)
+        x: Theme.launcherStyle === "start-menu-left"
+            ? (Theme.isLeftDock ? 56 : 12)
+            : Math.round((overlay.width - width) / 2)
+        y: (Theme.launcherStyle === "start-menu-center" || (Theme.launcherStyle === "start-menu-left" && Theme.isBottomTaskbar))
+            ? Math.max(24, overlay.height - height - Theme.barHeightPx - 12)
+            : overlay.appsGridActive
+                ? Math.max(30, Math.round((overlay.height - height) / 2))
+                : Math.round(overlay.height * 0.16)
         radius: Theme.panelRadius(16)
         color: Theme.panelBg
         border.color: overlay.aiPrefixActive ? overlay.theme.cyan : Theme.panelBorder
@@ -1232,6 +1238,7 @@ PanelWindow {
         GlassRim { shadow: true }
         Behavior on width { NumberAnimation { duration: Theme.fast; easing.type: Theme.easing } }
         Behavior on height { NumberAnimation { duration: Theme.fast; easing.type: Theme.easing } }
+        Behavior on x { NumberAnimation { duration: Theme.fast; easing.type: Theme.easing } }
         Behavior on y { NumberAnimation { duration: Theme.fast; easing.type: Theme.easing } }
         MouseArea { anchors.fill: parent }
 

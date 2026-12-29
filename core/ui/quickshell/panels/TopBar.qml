@@ -30,33 +30,36 @@ PanelWindow {
     property var pilotState: ({ active: false, status: "idle", step: 0, max_steps: 0 })
 
     anchors {
-        top: true
+        top: !Theme.isBottomTaskbar
+        bottom: Theme.isBottomTaskbar
         left: true
         right: true
     }
-    // Auto-hide (Top Bar settings): only a thin strip stays at the top edge;
+    // Auto-hide (Top Bar settings): only a thin strip stays at the bar edge;
     // touching it (or having one of the bar's panels open) brings the bar back.
     readonly property bool autohide: bar.cfg.autohide === true
     property bool hovering: false
     readonly property bool shown: !autohide || hovering || kbActive || (bar.panel && bar.panel.section !== "")
-    margins.top: Theme.isGlass && shown ? 6 : 0
-    margins.left: Theme.isGlass && shown ? 10 : 0
-    margins.right: Theme.isGlass && shown ? 10 : 0
-    implicitHeight: shown ? (Theme.isGlass ? 28 : 24) : 2
-    exclusiveZone: autohide ? 0 : (Theme.isGlass ? 34 : 24)
+    readonly property int targetBarHeight: Math.max(Theme.barHeightPx, Theme.isGlass && !Theme.isBottomTaskbar ? 28 : 24)
+    margins.top: (!Theme.isBottomTaskbar && Theme.isGlass && shown) ? 6 : 0
+    margins.bottom: 0
+    margins.left: (!Theme.isBottomTaskbar && Theme.isGlass && shown) ? 10 : 0
+    margins.right: (!Theme.isBottomTaskbar && Theme.isGlass && shown) ? 10 : 0
+    implicitHeight: shown ? targetBarHeight : 2
+    exclusiveZone: autohide ? 0 : (targetBarHeight + ((!Theme.isBottomTaskbar && Theme.isGlass) ? 6 : 0))
     color: (shown && !Theme.isGlass) ? Theme.barBg : "transparent"
     surfaceFormat.opaque: false        // a bar that starts solid could otherwise never turn to glass
-    // Floating sculpted liquid-glass capsule (strictly for glass themes; solid themes keep the 24px flush strip)
+    // Floating sculpted liquid-glass capsule (or full-width frosted taskbar in bottom-taskbar layouts)
     Rectangle {
         visible: Theme.isGlass && bar.shown
         anchors.fill: parent
-        radius: height / 2
+        radius: Theme.isBottomTaskbar ? 0 : height / 2
         color: Theme.barBg
         border.width: 1
         border.color: Theme.panelBorder
         GlassRim {}
     }
-    visible: bar.cfg.visible !== false
+    visible: bar.cfg.visible !== false && Theme.barPosition !== "hidden"
     MouseArea {
         id: edgeHover
         anchors.fill: parent

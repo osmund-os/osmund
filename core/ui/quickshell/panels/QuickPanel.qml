@@ -1614,10 +1614,11 @@ Scope {
         screen: qp.targetScreen
         color: "transparent"
         readonly property int sw: qp.targetScreen ? qp.targetScreen.width : 1920
-        anchors { top: true; left: true }
-        // Drop down under the icon that was clicked, kept on screen
+        anchors { top: !Theme.isBottomTaskbar; bottom: Theme.isBottomTaskbar; left: true }
+        // Drop down under the top bar (or rise cleanly above the bottom taskbar in Windows-11 layout)
         margins {
-            top: 6
+            top: Theme.isBottomTaskbar ? 0 : 6
+            bottom: Theme.isBottomTaskbar ? 6 : 0
             left: qp.anchorX < 0 ? win.sw - win.implicitWidth - 8
                 : Math.max(8, Math.min(win.sw - win.implicitWidth - 8, Math.round(qp.anchorX - win.implicitWidth / 2)))
         }

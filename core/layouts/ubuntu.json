@@ -1,0 +1,17 @@
+{
+  "id": "ubuntu",
+  "display_name": "Ubuntu",
+  "description": "Classic Ubuntu workstation — 28px top bar, full-height left vertical dock rail, stacked/floating windows, and right controls.",
+  "bar": "top",
+  "bar_height_px": 28,
+  "taskbar": "none",
+  "dock": "left-rail",
+  "launcher": "start-menu-left",
+  "window_layout": "freedom",
+  "titlebar_buttons": "right-icons",
+  "gaps_in_px": 4,
+  "gaps_out_px": 6,
+  "border_px": 1,
+  "flea_layout": "flea",
+  "addon_id": "osmund-layout-ubuntu"
+}
