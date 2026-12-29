@@ -70,12 +70,27 @@ pub fn tool_descriptor(name: &str) -> Option<McpToolDescriptor> {
         "computer_request_secret" => ("Prompt the human owner to provide an opaque secret handle.", false, false, false),
         "computer_run_with_secret" => ("Run a scoped command using an opaque human-approved secret.", false, true, false),
         "computer_stop" => ("Immediately abort automation, disarm TakeoverGate, and clear HUD.", false, false, false),
+        // osmund-ui (13 zero-vision semantic UI tools)
+        "ui_observe" => ("Observe the live PII-redacted zero-vision semantic UI tree (0 vision tokens).", true, false, false),
+        "ui_find" => ("Find semantic UI widgets by id, role, name, text, or supported action.", true, false, false),
+        "ui_click" => ("Click a semantic UI widget deterministically by id (guarded by TakeoverGate).", false, false, true),
+        "ui_right_click" => ("Right-click a semantic UI widget by id to open its context menu.", false, false, true),
+        "ui_hover" => ("Hover a semantic UI widget by id (guarded by TakeoverGate).", false, false, true),
+        "ui_type" => ("Type text into a semantic UI input by id with optional submit.", false, false, true),
+        "ui_key" => ("Send a deterministic keyboard shortcut or key press to a semantic target.", false, false, true),
+        "ui_scroll" => ("Scroll a semantic UI container by delta_x/delta_y.", false, false, true),
+        "ui_focus" => ("Move keyboard focus to a semantic UI widget or window by id.", false, false, true),
+        "ui_set_prop" => ("Set a safe semantic widget property (e.g. checked, value, expanded).", false, false, true),
+        "ui_ipc_call" => ("Invoke a declared semantic IPC action on a shell or app target.", false, true, true),
+        "ui_set_layout" => ("Switch active declarative desktop layout (osmund, windows-11, omarchy, ubuntu, macos).", false, false, true),
+        "ui_stop" => ("Immediately abort semantic UI automation and disarm TakeoverGate.", false, false, false),
         _ => return None,
     };
     Some(McpToolDescriptor {
         name: crate::OSMUND_LOCAL_TOOLS
             .iter()
             .chain(crate::OSMUND_COMPUTER_TOOLS.iter())
+            .chain(crate::OSMUND_UI_TOOLS.iter())
             .copied()
             .find(|t| *t == name)
             .unwrap_or(""),
@@ -475,7 +490,7 @@ fn extract_tool_call_fields(obj: &str) -> (Option<&str>, Option<&str>) {
     (name, arguments)
 }
 
-fn extract_single_field<'a>(obj: &'a str, key: &str) -> Option<&'a str> {
+pub(crate) fn extract_single_field<'a>(obj: &'a str, key: &str) -> Option<&'a str> {
     let bytes = obj.as_bytes();
     let mut i = skip_ws(bytes, 0);
     if bytes.get(i).copied() != Some(b'{') {
@@ -581,7 +596,7 @@ fn scan_json_value_end(bytes: &[u8], start: usize) -> Option<usize> {
 
 /// Zero-allocation fast path when a JSON string literal contains no escape sequences.
 #[inline]
-fn parse_json_string_cow(raw: &str) -> Option<Cow<'_, str>> {
+pub(crate) fn parse_json_string_cow(raw: &str) -> Option<Cow<'_, str>> {
     if !raw.starts_with('"') || !raw.ends_with('"') || raw.len() < 2 {
         return None;
     }

@@ -44,6 +44,25 @@
         "computer_run_with_secret",
         "computer_stop"
       ]
+    },
+    "osmund-ui": {
+      "legacy_alias": "obuntu-ui",
+      "description": "Zero-vision native Semantic UI MCP server (<bin> mcp) for sub-millisecond deterministic widget/window/layout observation and control with 0 vision tokens.",
+      "tools": [
+        "ui_observe",
+        "ui_find",
+        "ui_click",
+        "ui_right_click",
+        "ui_hover",
+        "ui_type",
+        "ui_key",
+        "ui_scroll",
+        "ui_focus",
+        "ui_set_prop",
+        "ui_ipc_call",
+        "ui_set_layout",
+        "ui_stop"
+      ]
     }
   },
   "safety_policy": {
@@ -55,6 +74,7 @@
     "pause_on_lock_screen": true,
     "loopback_only_cdp": "127.0.0.1",
     "pii_redaction": true,
-    "hud_clear_on_stop": true
+    "hud_clear_on_stop": true,
+    "zero_vision_semantic_ui": true
   }
 }

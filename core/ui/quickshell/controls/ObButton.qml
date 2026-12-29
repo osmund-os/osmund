@@ -12,7 +12,10 @@ Rectangle {
     property bool enabled_: true
     property string accessibleName: ""
     property string description: ""
+    property string semanticId: ""
     signal clicked()
+
+    objectName: b.semanticId !== "" ? b.semanticId : (b.accessibleName !== "" ? b.accessibleName : b.text)
 
     activeFocusOnTab: b.enabled_
     Keys.onPressed: ev => {

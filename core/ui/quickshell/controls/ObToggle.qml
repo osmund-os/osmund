@@ -8,7 +8,9 @@ Item {
     property bool checked: false
     property string label: ""
     property string description: ""
+    property string semanticId: ""
     signal toggled()
+    objectName: t.semanticId !== "" ? t.semanticId : t.label
     implicitWidth: 36
     implicitHeight: 20
     readonly property real radius: height / 2          // for the focus ring

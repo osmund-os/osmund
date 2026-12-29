@@ -212,13 +212,35 @@ def validate_quickshell(admiralty: dict[str, str]) -> list[str]:
         '"Obuntu Dock"',
         '"Report to Obuntu"',
     )
+    interactive_re = re.compile(r"\b(MouseArea|TapHandler|TextInput|TextEdit)\b")
+    accessible_exempt = {
+        "controls/PointerSpy.qml",        # invisible pointer-position tracker
+        "controls/PopupDismiss.qml",      # invisible backdrop click-dismiss helper
+        "overlays/HotCornersOverlay.qml", # 3x3px invisible edge sensor
+        "overlays/ComputerOverlay.qml",   # intentionally Accessible.ignored so AI cannot approve itself
+    }
     for qml in qml_files:
         text = qml.read_text(encoding="utf-8")
+        rel_qs = qml.relative_to(QUICKSHELL_DIR).as_posix()
         if "//@ pragma AppId dev.obuntu." in text:
             errors.append(f"{qml.relative_to(REPO_ROOT)}: legacy AppId pragma must use uk.osmund.*")
         for stale in stale_ui_labels:
             if stale in text:
                 errors.append(f"{qml.relative_to(REPO_ROOT)}: stale user-facing brand string {stale}")
+        if rel_qs not in accessible_exempt and interactive_re.search(text):
+            if "Accessible.role" not in text or "Accessible.name" not in text:
+                errors.append(
+                    f"{qml.relative_to(REPO_ROOT)}: interactive QML must declare Accessible.role and Accessible.name for Zero-Vision Semantic UI"
+                )
+
+    for ctrl in ("ObButton.qml", "ObChip.qml", "ObField.qml", "ObRow.qml", "ObSlider.qml", "ObToggle.qml"):
+        ctrl_text = (QUICKSHELL_DIR / "controls" / ctrl).read_text(encoding="utf-8")
+        if "property string semanticId" not in ctrl_text or "objectName:" not in ctrl_text:
+            errors.append(f"controls/{ctrl} must expose semanticId and objectName for Zero-Vision Semantic UI")
+
+    ui_desc = (QUICKSHELL_DIR / "overlays" / "UiDescribe.qml").read_text(encoding="utf-8")
+    if "actionsFor(" not in ui_desc or "osmund-computer-hud" not in ui_desc:
+        errors.append("overlays/UiDescribe.qml must emit deterministic actions and exclude osmund-computer-hud")
 
     trust_md = REPO_ROOT / "TRUST.md"
     if not trust_md.is_file():
@@ -246,6 +268,17 @@ def validate_specs() -> tuple[list[str], dict[str, str]]:
         errors.append("osmund-mcp-contract.json pause_on_lock_screen must be true")
     if mcp.get("safety_policy", {}).get("loopback_only_cdp") != "127.0.0.1":
         errors.append("osmund-mcp-contract.json loopback_only_cdp must be 127.0.0.1")
+    if mcp.get("safety_policy", {}).get("zero_vision_semantic_ui") is not True:
+        errors.append("osmund-mcp-contract.json zero_vision_semantic_ui must be true")
+    ui_srv = mcp.get("servers", {}).get("osmund-ui", {})
+    expected_ui_tools = (
+        "ui_observe", "ui_find", "ui_click", "ui_right_click", "ui_hover",
+        "ui_type", "ui_key", "ui_scroll", "ui_focus", "ui_set_prop",
+        "ui_ipc_call", "ui_set_layout", "ui_stop",
+    )
+    for tool in expected_ui_tools:
+        if tool not in ui_srv.get("tools", []):
+            errors.append(f"osmund-mcp-contract.json servers.osmund-ui missing tool '{tool}'")
 
     ce = json.loads((CORE_ROOT / "security" / "ce-plus" / "controls-v3.3.1.json").read_text(encoding="utf-8"))
     if ce.get("standard") != "Cyber Essentials Plus v3.3.1":

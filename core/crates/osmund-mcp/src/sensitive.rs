@@ -78,7 +78,7 @@ pub fn classify_sensitive_action(tool_name: &str, args_json: &str) -> Option<Sen
     if bytes.len() < 3 {
         return None;
     }
-    let check_cred = tool_name == "computer_type";
+    let check_cred = matches!(tool_name, "computer_type" | "ui_type");
     let active_mask = if check_cred {
         FLAG_ALWAYS | FLAG_CRED
     } else {

@@ -12,7 +12,18 @@ Rectangle {
     property string pkgName: ""
     property bool checked: false
     property bool installed: false
+    property string semanticId: ""
     signal toggled()
+
+    objectName: row.semanticId !== "" ? row.semanticId : (row.pkgName !== "" ? ("module." + row.pkgName) : row.title)
+    Accessible.role: Accessible.CheckBox
+    Accessible.name: row.title
+    Accessible.description: row.summary
+    Accessible.checkable: true
+    Accessible.checked: row.checked
+    Accessible.focusable: true
+    Accessible.onPressAction: row.toggled()
+    Accessible.onToggleAction: row.toggled()
 
     Layout.fillWidth: true
     implicitHeight: Math.max(64, inner.implicitHeight + 2 * Theme.space3)

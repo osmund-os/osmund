@@ -24,6 +24,7 @@ import qs.theme
 // Off" in the dock options shows titles only.
 PanelWindow {
     id: dock
+    objectName: "osmund.dock"
     required property var theme
     property bool hiddenByUser: false
 

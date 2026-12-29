@@ -12,6 +12,8 @@ Rectangle {
     property bool password: false
     property int fontSize: Theme.text
     property string accessibleName: ""     // defaults to the placeholder
+    property string semanticId: ""
+    objectName: f.semanticId !== "" ? f.semanticId : (f.accessibleName !== "" ? f.accessibleName : f.placeholder)
     // Clicking a text box focuses it too: only Tab/keyboard focus gets the 2px ring
     property bool kbFocus: false
     HoverHandler { id: fieldHover }
@@ -52,6 +54,7 @@ Rectangle {
             Accessible.role: Accessible.EditableText
             Accessible.name: f.accessibleName !== "" ? f.accessibleName : f.placeholder
             Accessible.passwordEdit: f.password
+            objectName: f.semanticId !== "" ? (f.semanticId + ".input") : ""
             Text {
                 anchors.fill: parent
                 verticalAlignment: Text.AlignVCenter
