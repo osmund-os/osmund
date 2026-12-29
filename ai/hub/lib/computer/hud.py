@@ -44,6 +44,73 @@ def _atomic_write(path: pathlib.Path, data: dict[str, Any]) -> None:
 
 
 CONFIRM_STALE_S = 300.0
+DEFAULT_CONFIRM_TIMEOUT_S = 90.0
+DEFAULT_MOBILE_CONFIRM_TIMEOUT_S = 120.0
+MIN_CONFIRM_TIMEOUT_S = 15.0
+MAX_CONFIRM_TIMEOUT_S = 300.0
+
+
+def mobile_companion_available() -> bool:
+    """True when a paired OSmund/Obuntu mobile companion or live permission-bus socket is present."""
+    if os.environ.get("OSMUND_MOBILE_APPROVAL", "").strip().lower() in ("0", "off", "no", "false"):
+        return False
+    xdg_run = os.environ.get("XDG_RUNTIME_DIR", "").strip()
+    if xdg_run:
+        rbase = pathlib.Path(xdg_run)
+        for rel in ("osmund/phone/perm.sock", "obuntu/phone/perm.sock", "osmund/companion/perm.sock"):
+            if (rbase / rel).exists():
+                return True
+    xdg_cfg = pathlib.Path(os.environ.get("XDG_CONFIG_HOME", pathlib.Path.home() / ".config"))
+    xdg_data = pathlib.Path(os.environ.get("XDG_DATA_HOME", pathlib.Path.home() / ".local/share"))
+    for cand in (
+        xdg_cfg / "osmund/phone/devices.json",
+        xdg_cfg / "obuntu/phone/devices.json",
+        xdg_data / "osmund/phone/devices.json",
+        xdg_data / "obuntu/phone/devices.json",
+    ):
+        if cand.is_file():
+            try:
+                data = json.loads(cand.read_text(encoding="utf-8"))
+                if isinstance(data, dict) and data:
+                    return True
+                if isinstance(data, list) and data:
+                    return True
+            except Exception:
+                continue
+    return False
+
+
+def _resolve_confirm_timeout(timeout_s: float | None, *, mobile_avail: bool) -> float:
+    if timeout_s is not None:
+        return max(0.05, float(timeout_s))
+    try:
+        from ai import providers as ap
+        pol = ap.load_full_policy()
+        raw = (pol.get("computer") or {}).get("confirm_timeout_s")
+        if raw is not None:
+            return max(MIN_CONFIRM_TIMEOUT_S, min(MAX_CONFIRM_TIMEOUT_S, float(raw)))
+    except Exception:
+        pass
+    return DEFAULT_MOBILE_CONFIRM_TIMEOUT_S if mobile_avail else DEFAULT_CONFIRM_TIMEOUT_S
+
+
+def _notify_approval_needed(summary: str, reason: str, *, mobile_avail: bool, timeout_s: float) -> None:
+    """Non-blocking desktop + mobile companion alert when a safety confirmation card is waiting."""
+    if os.environ.get("OBUNTU_TESTING") == "1" or not os.environ.get("WAYLAND_DISPLAY"):
+        return
+    if not shutil.which("notify-send"):
+        return
+    where = "Press Alt+A, click Approve, or tap Allow on your phone" if mobile_avail else "Press Alt+A or click Approve"
+    body = f"{summary[:110]}\n{reason[:110]}\n{where} ({int(round(timeout_s))}s)"
+    try:
+        subprocess.Popen(
+            ["notify-send", "-a", "OSmund", "-u", "critical", "--", "OSmund Approval Needed", body],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+    except Exception:
+        pass
 
 
 def _pid_alive(pid: Any) -> bool:
@@ -412,43 +479,80 @@ class HudController:
             CONFIRM_REQ_PATH.unlink(missing_ok=True)
             CONFIRM_RESP_PATH.unlink(missing_ok=True)
 
-    def request_confirmation(self, summary: str, reason: str, target_rect: Rect | None = None, timeout_s: float = 40.0,
+    def _read_matching_resp(self, nonce: str, detail_out: dict | None) -> str | None:
+        if not CONFIRM_RESP_PATH.is_file():
+            return None
+        try:
+            resp = json.loads(CONFIRM_RESP_PATH.read_text())
+            if resp.get("nonce") == nonce:
+                if detail_out is not None:
+                    detail_out.update(resp)
+                    detail_out.setdefault("via", "desktop")
+                    detail_out["timed_out"] = False
+                dec = str(resp.get("decision", "deny")).lower()
+                return dec if dec in ("approve", "deny", "abort") else "deny"
+        except Exception:
+            pass
+        return None
+
+    def request_confirmation(self, summary: str, reason: str, target_rect: Rect | None = None,
+                             timeout_s: float | None = None,
                              extra: dict | None = None, detail_out: dict | None = None) -> str:
         """
         extra: more card fields (an access card: kind/client/scopes, see computer/grants.py).
-        detail_out: filled with the person's whole answer (scopes ticked, remember choice).
-        Fail-closed human confirmation gate using a 128-bit cryptographic nonce:
-          1. Native Quickshell ComputerOverlay card (pointer-only Approve, Esc=Abort)
-          2. Fuzzel dmenu fallback with 'Deny Action' as FIRST/default item (never Approve first!)
-          3. Interactive TTY prompt (default Deny)
-          4. Non-interactive -> Deny (fail-closed)
+        detail_out: filled with the person's whole answer (scopes ticked, remember choice, via, timed_out).
+        Fail-closed multi-channel human confirmation gate using a 128-bit cryptographic nonce:
+          1. Native Quickshell ComputerOverlay card (accessible keyboard shortcuts Alt+A / Alt+D / Esc
+             + mouse click) raced concurrently with OSmund Mobile Companion (`confirm.req.json` SSE)
+          2. Fuzzel keyboard dmenu fallback raced concurrently with Mobile Companion (first response wins)
+          3. Headless / remote Mobile Companion wait when paired phone is available
+          4. Interactive TTY prompt (default Deny)
+          5. Non-interactive without any channel -> Deny (fail-closed)
         Returns: 'approve' | 'deny' | 'abort'
         """
         nonce = secrets.token_hex(16)
+        qs_up = _quickshell_running()
+        mobile_avail = mobile_companion_available()
+        eff_timeout_s = _resolve_confirm_timeout(timeout_s, mobile_avail=mobile_avail)
+        channels = ["desktop", "mobile"] if mobile_avail else ["desktop"]
+        is_secret = (extra or {}).get("kind") == "secret"
 
-        if (extra or {}).get("kind") == "secret" and not _quickshell_running():
-            return "deny"          # a private password needs the masked card; fuzzel / a terminal cannot hide it from the agent
+        if is_secret and not qs_up and not mobile_avail:
+            if detail_out is not None:
+                detail_out.update({"timed_out": False, "via": "none", "channels": []})
+            return "deny"          # a private password needs the masked desktop card or E2E encrypted phone app
 
-        if _quickshell_running():
-            turn = _ConfirmTurn(wait_s=max(timeout_s * 3, 60.0))
-            got = turn.acquire()
-            if got != "ok":
-                turn.release()
-                return "abort" if got == "abort" else "deny"
-            self._my_nonce = nonce
-            CONFIRM_RESP_PATH.unlink(missing_ok=True)
-            confirm_obj = {
+        def _make_confirm_obj() -> dict[str, Any]:
+            return {
                 "nonce": nonce,
                 "summary": summary[:160],
                 "reason": reason[:160],
                 "pid": os.getpid(),                       # the overlay hides the card if this dies
-                "deadline": round(time.time() + timeout_s, 3),
+                "deadline": round(time.time() + eff_timeout_s, 3),
+                "timeout_s": round(eff_timeout_s, 1),
+                "channels": channels,
+                "mobile_sent": mobile_avail,
+                "allow_keyboard_approve": not is_secret,
+                "shortcuts": {"approve": "Alt+A", "deny": "Alt+D", "abort": "Esc"},
                 **(extra or {}),
             }
+
+        if qs_up:
+            turn = _ConfirmTurn(wait_s=max(eff_timeout_s * 3, 60.0))
+            got = turn.acquire()
+            if got != "ok":
+                turn.release()
+                if detail_out is not None:
+                    detail_out.update({"timed_out": got == "timeout", "via": got, "channels": channels})
+                return "abort" if got == "abort" else "deny"
+            self._my_nonce = nonce
+            CONFIRM_RESP_PATH.unlink(missing_ok=True)
+            confirm_obj = _make_confirm_obj()
             try:
                 _atomic_write(CONFIRM_REQ_PATH, confirm_obj)
             except Exception:
                 pass
+            _notify_approval_needed(summary, reason, mobile_avail=mobile_avail, timeout_s=eff_timeout_s)
             self.update(
                 status="confirm",
                 caption=f"Confirmation required: {summary}",
@@ -457,21 +561,23 @@ class HudController:
                 confirm=confirm_obj,
             )
             try:
-                deadline = time.monotonic() + timeout_s
+                deadline = time.monotonic() + eff_timeout_s
                 while time.monotonic() < deadline:
                     if ABORT_FLAG_PATH.exists():
+                        if detail_out is not None:
+                            detail_out.update({"timed_out": False, "via": "abort", "channels": channels})
                         return "abort"
-                    if CONFIRM_RESP_PATH.is_file():
-                        try:
-                            resp = json.loads(CONFIRM_RESP_PATH.read_text())
-                            if resp.get("nonce") == nonce:
-                                if detail_out is not None:
-                                    detail_out.update(resp)
-                                dec = str(resp.get("decision", "deny")).lower()
-                                return dec if dec in ("approve", "deny", "abort") else "deny"
-                        except Exception:
-                            pass
+                    dec = self._read_matching_resp(nonce, detail_out)
+                    if dec is not None:
+                        return dec
                     time.sleep(0.08)
+                if detail_out is not None:
+                    detail_out.update({
+                        "timed_out": True,
+                        "via": "timeout",
+                        "timeout_s": round(eff_timeout_s, 1),
+                        "channels": channels,
+                    })
                 return "deny"
             finally:
                 CONFIRM_RESP_PATH.unlink(missing_ok=True)
@@ -487,29 +593,135 @@ class HudController:
 
         access = (extra or {}).get("kind") == "access"
         offered = [x["id"] for x in (extra or {}).get("scopes", [])]
-        if access and os.environ.get("WAYLAND_DISPLAY") and shutil.which("fuzzel"):
-            who = (extra or {}).get("client", "this app")
-            opts = ["Deny", "Allow once (this session)"] + ([f"Always allow {who}"] if extra.get("can_remember") else [])
-            r = subprocess.run(["fuzzel", "--dmenu", f"--prompt={who}: {', '.join(offered)}"[:90], "--width=60", "--lines=3"],
-                               input="\n".join(opts) + "\n", text=True, capture_output=True)
-            ch = r.stdout.strip().lower()
-            if detail_out is not None:
-                detail_out.update({"scopes": offered, "remember": "always" if ch.startswith("always") else "once"})
-            return "approve" if ch.startswith(("allow", "always")) else "deny"
 
-        if os.environ.get("WAYLAND_DISPLAY") and shutil.which("fuzzel"):
-            # Fail-closed: Deny is FIRST so a stray/injected Return never approves!
-            prompt_opts = "Deny Action\nTake Over / Abort\nApprove Once\n"
-            r = subprocess.run(
-                ["fuzzel", "--dmenu", f"--prompt=Confirm ({reason[:32]}) ❯ ", "--width=54", "--lines=3"],
-                input=prompt_opts, text=True, capture_output=True,
-            )
-            ch = r.stdout.strip().lower()
-            if ch == "approve once":
-                return "approve"
-            if "abort" in ch or "take over" in ch:
-                return "abort"
-            return "deny"
+        # Fuzzel keyboard dmenu fallback — raced concurrently against Mobile Companion (`confirm.req.json`)
+        # so the FIRST response from desktop keyboard OR mobile phone wins!
+        if not is_secret and os.environ.get("WAYLAND_DISPLAY") and shutil.which("fuzzel"):
+            turn = _ConfirmTurn(wait_s=max(eff_timeout_s * 2, 60.0))
+            got = turn.acquire()
+            if got != "ok":
+                turn.release()
+                return "abort" if got == "abort" else "deny"
+            self._my_nonce = nonce
+            CONFIRM_RESP_PATH.unlink(missing_ok=True)
+            try:
+                _atomic_write(CONFIRM_REQ_PATH, _make_confirm_obj())
+            except Exception:
+                pass
+            _notify_approval_needed(summary, reason, mobile_avail=mobile_avail, timeout_s=eff_timeout_s)
+            if access:
+                who = (extra or {}).get("client", "this app")
+                opts = ["Deny", "Allow once (this session)"] + ([f"Always allow {who}"] if (extra or {}).get("can_remember") else [])
+                cmd = ["fuzzel", "--dmenu", f"--prompt={who}: {', '.join(offered)}"[:90], "--width=60", "--lines=3"]
+                stdin_data = "\n".join(opts) + "\n"
+            else:
+                # Fail-closed: Deny is FIRST so a stray/injected Return never approves!
+                cmd = ["fuzzel", "--dmenu", f"--prompt=Confirm ({reason[:32]}) ❯ ", "--width=54", "--lines=3"]
+                stdin_data = "Deny Action\nTake Over / Abort\nApprove Once\n"
+
+            proc: subprocess.Popen[str] | None = None
+            try:
+                proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+                if proc.stdin is not None:
+                    try:
+                        proc.stdin.write(stdin_data)
+                        proc.stdin.close()
+                    except Exception:
+                        pass
+                deadline = time.monotonic() + eff_timeout_s
+                while time.monotonic() < deadline:
+                    if ABORT_FLAG_PATH.exists():
+                        if detail_out is not None:
+                            detail_out.update({"timed_out": False, "via": "abort", "channels": channels})
+                        return "abort"
+                    dec = self._read_matching_resp(nonce, detail_out)
+                    if dec is not None:
+                        return dec
+                    if proc.poll() is not None:
+                        out_txt = (proc.stdout.read() if proc.stdout else "").strip().lower()
+                        if access:
+                            if detail_out is not None:
+                                detail_out.update({
+                                    "scopes": offered,
+                                    "remember": "always" if out_txt.startswith("always") else "once",
+                                    "via": "desktop",
+                                    "timed_out": False,
+                                })
+                            return "approve" if out_txt.startswith(("allow", "always")) else "deny"
+                        if detail_out is not None:
+                            detail_out.update({"via": "desktop", "timed_out": False})
+                        if out_txt == "approve once":
+                            return "approve"
+                        if "abort" in out_txt or "take over" in out_txt:
+                            return "abort"
+                        return "deny"
+                    time.sleep(0.08)
+                if detail_out is not None:
+                    detail_out.update({
+                        "timed_out": True,
+                        "via": "timeout",
+                        "timeout_s": round(eff_timeout_s, 1),
+                        "channels": channels,
+                    })
+                return "deny"
+            finally:
+                if proc is not None:
+                    try:
+                        if proc.poll() is None:
+                            proc.terminate()
+                            proc.wait(timeout=1.0)
+                    except Exception:
+                        try:
+                            proc.kill()
+                        except Exception:
+                            pass
+                    try:
+                        if proc.stdout:
+                            proc.stdout.close()
+                    except Exception:
+                        pass
+                CONFIRM_RESP_PATH.unlink(missing_ok=True)
+                CONFIRM_REQ_PATH.unlink(missing_ok=True)
+                self._my_nonce = ""
+                turn.release()
+
+        # Headless / non-Quickshell path WITH paired Mobile Companion: send card to phone and wait!
+        if mobile_avail and not os.isatty(0):
+            turn = _ConfirmTurn(wait_s=max(eff_timeout_s * 2, 60.0))
+            got = turn.acquire()
+            if got != "ok":
+                turn.release()
+                return "abort" if got == "abort" else "deny"
+            self._my_nonce = nonce
+            CONFIRM_RESP_PATH.unlink(missing_ok=True)
+            try:
+                _atomic_write(CONFIRM_REQ_PATH, _make_confirm_obj())
+            except Exception:
+                pass
+            try:
+                deadline = time.monotonic() + eff_timeout_s
+                while time.monotonic() < deadline:
+                    if ABORT_FLAG_PATH.exists():
+                        if detail_out is not None:
+                            detail_out.update({"timed_out": False, "via": "abort", "channels": ["mobile"]})
+                        return "abort"
+                    dec = self._read_matching_resp(nonce, detail_out)
+                    if dec is not None:
+                        return dec
+                    time.sleep(0.08)
+                if detail_out is not None:
+                    detail_out.update({
+                        "timed_out": True,
+                        "via": "timeout",
+                        "timeout_s": round(eff_timeout_s, 1),
+                        "channels": ["mobile"],
+                    })
+                return "deny"
+            finally:
+                CONFIRM_RESP_PATH.unlink(missing_ok=True)
+                CONFIRM_REQ_PATH.unlink(missing_ok=True)
+                self._my_nonce = ""
+                turn.release()
 
         if access and os.isatty(0):
             print(f"\n[ACCESS] {(extra or {}).get('client', 'An app')} asks to: {', '.join(offered)}")
@@ -518,7 +730,7 @@ class HudController:
             except EOFError:
                 return "deny"
             if detail_out is not None:
-                detail_out.update({"scopes": offered, "remember": "always" if ans.startswith("a") else "once"})
+                detail_out.update({"scopes": offered, "remember": "always" if ans.startswith("a") else "once", "via": "tty", "timed_out": False})
             return "approve" if ans[:1] in ("o", "a", "y") else "deny"
 
         if os.isatty(0):
@@ -528,12 +740,16 @@ class HudController:
                 ans = input("  [a]pprove once / [d]eny / [q]uit & take over? [d]: ").strip().lower()
             except EOFError:
                 return "deny"
+            if detail_out is not None:
+                detail_out.update({"via": "tty", "timed_out": False})
             if ans in ("a", "y", "yes", "approve"):
                 return "approve"
             if ans in ("q", "abort", "stop"):
                 return "abort"
             return "deny"
 
+        if detail_out is not None:
+            detail_out.update({"timed_out": False, "via": "none", "channels": []})
         return "deny"
 
 

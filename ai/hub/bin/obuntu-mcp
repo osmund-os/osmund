@@ -33,14 +33,19 @@ import subprocess
 import sys
 import time
 
-for _lib in reversed((
-    pathlib.Path(__file__).resolve().parent.parent / "lib",
+_LOCAL_LIB = pathlib.Path(__file__).resolve().parent.parent / "lib"
+if _LOCAL_LIB.is_dir():
+    _s = str(_LOCAL_LIB)
+    if _s in sys.path:
+        sys.path.remove(_s)
+    sys.path.insert(0, _s)
+for _lib in (
     pathlib.Path("/usr/local/lib/osmund"),
     pathlib.Path("/usr/local/lib/obuntu"),
-    pathlib.Path(__file__).resolve().parent.parent / "lib/obuntu",
-)):
+    _LOCAL_LIB / "obuntu",
+):
     if _lib.is_dir() and str(_lib) not in sys.path:
-        sys.path.insert(0, str(_lib))
+        sys.path.append(str(_lib))
 
 
 
@@ -812,6 +817,11 @@ class ComputerSession:
                     " in /etc/obuntu/ai-policy.toml ([computer].enabled / allow_mcp_control is false)."))
 
         if name == "computer_stop":
+            try:
+                from computer import semantic_mcp
+                semantic_mcp.shared_router().stop()
+            except Exception:
+                pass
             self.close()
             ABORT_FLAG_PATH.unlink(missing_ok=True)
             return "Cleared HUD and ended computer-control session."
@@ -1031,10 +1041,43 @@ class ComputerSession:
             if not needs:
                 return None
             summary = f"MCP {act_verb}: {params.get('target') or params.get('text') or params.get('url') or ''}"[:120]
-            dec = self._confirm(summary, reason, target_rect=(target_el.rect if target_el else None))
+            conf_detail: dict = {}
+            dec = self._confirm(
+                summary,
+                reason,
+                target_rect=(target_el.rect if target_el else None),
+                timeout_s=cpol.get("confirm_timeout_s"),
+                detail_out=conf_detail,
+            )
+            via = str(conf_detail.get("via") or "desktop")
+            dev = str(conf_detail.get("device") or "")
             if dec != "approve":
-                log_computer_audit(act_verb, params, source="obuntu-mcp", status=f"user-{dec}", window=aw.get("title", ""))
-                return f"Action {dec.upper()} by user at safety confirmation gate ({reason})."
+                timed_out = bool(conf_detail.get("timed_out"))
+                status_tag = "user-timeout" if timed_out else f"user-{dec}"
+                log_computer_audit(
+                    act_verb,
+                    {**params, "_confirm_via": via, **({"_confirm_device": dev} if dev else {})},
+                    source="obuntu-mcp",
+                    status=status_tag,
+                    window=aw.get("title", ""),
+                )
+                if timed_out:
+                    t_s = int(round(float(conf_detail.get("timeout_s") or cpol.get("confirm_timeout_s") or 120)))
+                    return (
+                        f"Action TIMED OUT after {t_s}s at safety confirmation gate ({reason}) — "
+                        "no response from desktop prompt (Alt+A / click) or OSmund mobile companion. "
+                        "Retry when ready or approve from desktop/phone."
+                    )
+                via_lbl = f" via {via}" + (f" ({dev})" if dev else "")
+                return f"Action {dec.upper()} by user{via_lbl} at safety confirmation gate ({reason})."
+            log_computer_audit(
+                act_verb,
+                {**params, "_confirm_via": via, **({"_confirm_device": dev} if dev else {})},
+                source="obuntu-mcp",
+                status="confirmed",
+                window=aw.get("title", ""),
+                confirmed=True,
+            )
             return None
 
         if name == "computer_click":
@@ -1066,7 +1109,7 @@ class ComputerSession:
             btn = "right" if args.get("right") else ("middle" if args.get("middle") else "left")
             if getattr(el, "source", "") == "semantic-mcp" and not args.get("double") and not args.get("triple") and btn in ("left", "right"):
                 from computer import semantic_mcp
-                sem_tool = "right_click" if btn == "right" else "click"
+                sem_tool = "ui_right_click" if btn == "right" else "ui_click"
                 sem_res = semantic_mcp.shared_router().act(sem_tool, {"id": el.id}, target_el=el)
                 ok = bool(sem_res.get("ok"))
                 msg = (
@@ -1107,11 +1150,11 @@ class ComputerSession:
             self._hud.update(status="active", caption=str(args.get("caption") or default_cap), target_rect=rect, target_label=lbl or app_name)
             if getattr(hover_el, "source", "") == "semantic-mcp":
                 from computer import semantic_mcp
-                sem_res = semantic_mcp.shared_router().act("hover", {"id": hover_el.id}, target_el=hover_el)
+                sem_res = semantic_mcp.shared_router().act("ui_hover", {"id": hover_el.id}, target_el=hover_el)
                 ok = bool(sem_res.get("ok"))
                 msg = (
-                    f"Semantic MCP hover {lbl or tgt} [{hover_el.id}] ({sem_res.get('round_trip_ms', 0):.2f} ms, 0 vision tokens)"
-                    if ok else f"Semantic MCP hover failed: {sem_res}"
+                    f"Semantic MCP ui_hover {lbl or tgt} [{hover_el.id}] ({sem_res.get('round_trip_ms', 0):.2f} ms, 0 vision tokens)"
+                    if ok else f"Semantic MCP ui_hover failed: {sem_res}"
                 )
             else:
                 ok, msg = self._act.hover(cx, cy)
@@ -1196,14 +1239,14 @@ class ComputerSession:
             if getattr(el, "source", "") == "semantic-mcp":
                 from computer import semantic_mcp
                 sem_res = semantic_mcp.shared_router().act(
-                    "type",
+                    "ui_type",
                     {"id": el.id, "text": str(args.get("text", "")), "submit": bool(args.get("submit"))},
                     target_el=el,
                 )
                 ok = bool(sem_res.get("ok"))
                 msg = (
-                    f"Semantic MCP typed into {getattr(el, 'name', '') or tgt} [{el.id}] ({sem_res.get('round_trip_ms', 0):.2f} ms, 0 vision tokens)"
-                    if ok else f"Semantic MCP type failed: {sem_res}"
+                    f"Semantic MCP ui_type into {getattr(el, 'name', '') or tgt} [{el.id}] ({sem_res.get('round_trip_ms', 0):.2f} ms, 0 vision tokens)"
+                    if ok else f"Semantic MCP ui_type failed: {sem_res}"
                 )
             else:
                 ok, msg = self._act.type_into_element(
@@ -1265,15 +1308,32 @@ class ComputerSession:
             pos = None
             rect = None
             lbl = ""
+            scroll_el = None
             if args.get("target"):
                 res = resolve_target(args["target"], st)
                 if res:
                     pos = (res[0], res[1])
                     rect = res[2]
                     lbl = res[3]
+                    scroll_el = res[4]
             default_cap = f"Scrolling {direction}" + (f' on "{lbl}"' if lbl else "") + (f" in {app_name}" if app_name else "")
             self._hud.update(status="active", caption=default_cap, target_rect=rect, target_label=lbl or app_name)
-            ok, msg = self._act.scroll(direction, int(args.get("amount", 4)), pos=pos)
+            amt = int(args.get("amount", 4))
+            if getattr(scroll_el, "source", "") == "semantic-mcp":
+                from computer import semantic_mcp
+                step = amt * 40
+                dx = -step if direction == "left" else (step if direction == "right" else 0)
+                dy = step if direction == "up" else (-step if direction == "down" else 0)
+                sem_res = semantic_mcp.shared_router().act(
+                    "ui_scroll", {"id": scroll_el.id, "delta_x": dx, "delta_y": dy}, target_el=scroll_el
+                )
+                ok = bool(sem_res.get("ok"))
+                msg = (
+                    f"Semantic MCP ui_scroll {direction} on {lbl or scroll_el.id} ({sem_res.get('round_trip_ms', 0):.2f} ms, 0 vision tokens)"
+                    if ok else f"Semantic MCP ui_scroll failed: {sem_res}"
+                )
+            else:
+                ok, msg = self._act.scroll(direction, amt, pos=pos)
             log_computer_audit("scroll", args, source="obuntu-mcp", status="ok" if ok else "err", window=live_win.get("title", ""))
             self._clear_last_state()
             return msg

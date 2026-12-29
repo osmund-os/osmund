@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Unit tests for Zero-Vision Semantic MCP client, discovery, safety, and perception routing."""
+"""Unit tests for Zero-Vision Semantic MCP client (`servers.osmund-ui`), discovery, safety, and routing."""
 from __future__ import annotations
 
 import pathlib as _pl
@@ -11,7 +11,6 @@ if str(_LIB) not in _sys.path:
 import obuntu_testenv  # noqa: E402,F401
 
 import json  # noqa: E402
-import os  # noqa: E402
 import socket  # noqa: E402
 import tempfile  # noqa: E402
 import threading  # noqa: E402
@@ -30,19 +29,55 @@ if str(_ROUTER_DIR) not in _sys.path:
 import osmund_router as ORT  # noqa: E402
 
 
-class _MockSemanticServer:
-    """In-memory JSON-RPC 2.0 native OSmund semantic MCP server (UNIX socket + handler)."""
+class _MockOsmundUiServer:
+    """In-memory JSON-RPC 2.0 `servers.osmund-ui` server matching `core/crates/osmund-mcp/src/semantic.rs`."""
 
-    def __init__(self, nodes: list[dict] | None = None) -> None:
-        self.nodes = list(nodes) if nodes is not None else [
-            {"id": "shell.btn.save", "role": "button", "label": "Save sk-proj-secret1234567890123456",
-             "rect": {"x": 120, "y": 40, "w": 90, "h": 32}},
-            {"id": "shell.input.search", "role": "textbox", "label": "Search apps",
-             "value": "", "rect": {"x": 20, "y": 40, "w": 200, "h": 32}},
-            {"id": "shell.input.pw", "role": "password", "label": "Password",
-             "value": "hunter2", "sensitive": True, "rect": {"x": 20, "y": 90, "w": 200, "h": 32}},
+    def __init__(self, *, children: list[dict] | None = None, legacy_short_names: bool = False) -> None:
+        self.legacy_short_names = legacy_short_names
+        self.children = list(children) if children is not None else [
+            {
+                "id": "shell.btn.save",
+                "role": "button",
+                "name": "Save sk-proj-secret1234567890123456",
+                "rect": {"x": 120, "y": 40, "w": 90, "h": 32},
+                "state": {"enabled": True, "visible": True, "focused": False},
+                "actions": ["click", "right_click", "hover", "focus"],
+                "children": [],
+            },
+            {
+                "id": "shell.input.search",
+                "role": "text_field",
+                "name": "Search apps",
+                "rect": {"x": 20, "y": 40, "w": 200, "h": 32},
+                "state": {"enabled": True, "visible": True, "focused": True, "value": ""},
+                "actions": ["click", "type", "focus"],
+                "children": [],
+            },
+            {
+                "id": "shell.input.pw",
+                "role": "password_field",
+                "name": "Password",
+                "rect": {"x": 20, "y": 90, "w": 200, "h": 32},
+                "state": {"enabled": True, "visible": True, "focused": False, "password": True, "sensitive": True, "value": "hunter2"},
+                "actions": ["focus"],
+                "children": [],
+            },
+            {
+                "id": "shell.hidden.debug",
+                "role": "button",
+                "name": "Hidden Debug",
+                "rect": {"x": 0, "y": 0, "w": 10, "h": 10},
+                "state": {"enabled": True, "visible": False, "focused": False},
+                "actions": ["click"],
+                "children": [],
+            },
         ]
         self.calls: list[tuple[str, dict]] = []
+
+    def _advertised_tools(self) -> list[str]:
+        if self.legacy_short_names:
+            return [SM.CANONICAL_TO_SHORT[t] for t in SM.CANONICAL_UI_TOOLS]
+        return list(SM.CANONICAL_UI_TOOLS)
 
     def handle(self, req: dict) -> dict | None:
         method = req.get("method")
@@ -52,34 +87,58 @@ class _MockSemanticServer:
         if method == "initialize":
             return {"jsonrpc": "2.0", "id": rid, "result": {
                 "protocolVersion": "2025-06-18",
-                "serverInfo": {"name": "osmund-shell", "version": "1.0.0"},
+                "serverInfo": {"name": "osmund-ui", "version": "1.0.0"},
                 "capabilities": {"tools": {}},
             }}
         if method == "tools/list":
             return {"jsonrpc": "2.0", "id": rid, "result": {
-                "tools": [{"name": t} for t in sorted(SM.SUPPORTED_TOOLS)]
+                "tools": [{"name": t} for t in self._advertised_tools()]
             }}
         if method == "tools/call":
             params = req.get("params") or {}
             name = str(params.get("name", ""))
             args = dict(params.get("arguments") or {})
+            if self.legacy_short_names and name.startswith("ui_"):
+                return {"jsonrpc": "2.0", "id": rid, "error": {"code": -32601, "message": f"unknown tool: {name}"}}
             self.calls.append((name, args))
-            if name == "observe":
-                payload = {
-                    "active_window": {"class": "osmund-shell", "title": "OSmund Shell", "x": 0, "y": 0, "w": 1920, "h": 1080},
-                    "nodes": self.nodes,
+            if name in ("ui_observe", "observe"):
+                # Exact canonical `SemanticTree::to_json_filtered()` structure (text content block)
+                tree = {
+                    "surface_id": "osmund-shell.primary",
+                    "app_id": "osmund-shell",
+                    "layout_id": "macos",
+                    "timestamp_unix_ms": 1735500000000,
+                    "focused_node_id": "shell.input.search",
+                    "root": {
+                        "id": "root",
+                        "role": "window",
+                        "name": "OSmund Shell",
+                        "rect": {"x": 0, "y": 0, "w": 1920, "h": 1080},
+                        "state": {"enabled": True, "visible": True, "focused": False},
+                        "actions": [],
+                        "children": self.children,
+                    },
                 }
-            elif name == "find":
-                q = str(args.get("query", "")).lower()
-                payload = {"matches": [n for n in self.nodes if q in str(n.get("label", "")).lower()]}
-            else:
-                payload = {
-                    "ok": True,
-                    "tool": name,
-                    "args": args,
-                    "encrypted_content": "gAAAAABmShouldBeStripped123456789",
-                    "thoughtSignature": "CiQBShouldBeStripped123456789",
-                }
+                return {"jsonrpc": "2.0", "id": rid, "result": {
+                    "content": [{"type": "text", "text": json.dumps(tree)}]
+                }}
+            if name in ("ui_find", "find"):
+                q = str(args.get("name_contains") or args.get("query") or "").lower()
+                matches = [n for n in self.children if n.get("state", {}).get("visible", True) and q in str(n.get("name", "")).lower()]
+                return {"jsonrpc": "2.0", "id": rid, "result": {
+                    "content": [{"type": "text", "text": json.dumps({"surface_id": "osmund-shell.primary", "count": len(matches), "matches": matches})}]
+                }}
+            if name in ("ui_stop", "stop"):
+                return {"jsonrpc": "2.0", "id": rid, "result": {
+                    "content": [{"type": "text", "text": json.dumps({"stopped": True, "reason": "hud_stop_clicked"})}]
+                }}
+            payload = {
+                "ok": True,
+                "tool": name,
+                "args": args,
+                "encrypted_content": "gAAAAABmShouldBeStripped123456789",
+                "thoughtSignature": "CiQBShouldBeStripped123456789",
+            }
             return {"jsonrpc": "2.0", "id": rid, "result": {"structuredContent": payload}}
         return {"jsonrpc": "2.0", "id": rid, "error": {"code": -32601, "message": "not found"}}
 
@@ -115,8 +174,8 @@ def _start_unix_mcp_server(sock_path: str, handler) -> tuple[socket.socket, thre
 
 
 class SemanticMcpTests(unittest.TestCase):
-    def test_unix_socket_discovery_all_12_tools_redaction_and_sub_ms_latency(self) -> None:
-        mock_srv = _MockSemanticServer()
+    def test_unix_socket_discovery_all_13_osmund_ui_tools_tree_redaction_and_arg_normalization(self) -> None:
+        mock_srv = _MockOsmundUiServer()
         with tempfile.TemporaryDirectory(prefix="osmund-sem-mcp-") as td:
             sock_dir = _pl.Path(td) / "mcp"
             sock_dir.mkdir(parents=True)
@@ -130,47 +189,79 @@ class SemanticMcpTests(unittest.TestCase):
                 router = SM.SemanticMcpRouter(eps, policy=SafetyPolicy(takeover_grace_ms=0))
                 self.addCleanup(router.close)
 
+                # 1. `ui_observe` parses nested Rust SemanticTree (skips invisible node, masks password, redacts secrets)
                 els, meta = router.observe()
-                self.assertEqual(len(els), 3)
+                self.assertEqual(len(els), 3)  # hidden node skipped cleanly!
                 self.assertEqual(meta["vision_tokens"], 0)
+                self.assertEqual(meta["surfaces"][0]["surface_id"], "osmund-shell.primary")
+                self.assertEqual(meta["surfaces"][0]["layout_id"], "macos")
                 self.assertEqual(els[0].id, "s1")
                 self.assertEqual(els[0].source, "semantic-mcp")
-                # PII/secret redaction & password masking enforced automatically
+                self.assertTrue(els[0].clickable)
+                self.assertTrue(els[1].focused)
+                self.assertTrue(els[1].editable)
                 self.assertNotIn("sk-proj-secret1234567890123456", els[0].name)
                 self.assertEqual(els[2].value, "")
                 self.assertTrue(els[2].sensitive)
 
-                # Exercise all remaining 11 semantic tools
+                # 2. `ui_find` sends canonical `name_contains`
                 matches, _ = router.find("search")
                 self.assertEqual(len(matches), 1)
+                self.assertEqual(matches[0]["id"], "shell.input.search")
 
+                # 3. Exercise all remaining 10 mutating `ui_*` tools + verify wire normalization!
                 for tool, args in (
-                    ("click", {"id": "s1"}),
-                    ("right_click", {"id": "s1"}),
-                    ("hover", {"id": "s1"}),
-                    ("type", {"id": "s2", "text": "hello", "submit": True}),
-                    ("key", {"combo": "Return"}),
-                    ("scroll", {"id": "s2", "dy": -3}),
-                    ("focus", {"id": "s2"}),
-                    ("set_prop", {"id": "s2", "prop": "visible", "value": True}),
-                    ("ipc_call", {"method": "settingsPage", "args": ["ai"]}),
-                    ("set_layout", {"layout": "dwindle"}),
+                    ("ui_click", {"id": "s1"}),
+                    ("ui_right_click", {"id": "s1"}),
+                    ("ui_hover", {"id": "s1"}),
+                    ("ui_type", {"id": "s2", "text": "hello", "submit": True}),
+                    ("ui_key", {"combo": "Return"}),
+                    ("ui_scroll", {"id": "s2", "dx": 0, "dy": -120}),
+                    ("ui_focus", {"id": "s2"}),
+                    ("ui_set_prop", {"id": "s2", "prop": "visible", "value": "true"}),
+                    ("ui_ipc_call", {"target": "osmund-shell", "method": "settingsPage", "args": ["ai"]}),
+                    ("ui_set_layout", {"layout": "kde"}),
                 ):
                     res = router.act(tool, args)
                     self.assertTrue(res["ok"], f"{tool} failed: {res}")
+                    self.assertEqual(res["tool"], tool)
                     self.assertEqual(res["vision_tokens"], 0)
-                    # Opaque reasoning blobs stripped from responses
                     dumped = json.dumps(res)
                     self.assertNotIn("gAAAAABmShouldBeStripped", dumped)
                     self.assertNotIn("CiQBShouldBeStripped", dumped)
 
-                # Mapped UIElement s1 -> native semantic ID `shell.btn.save`
-                click_call = next(a for n, a in mock_srv.calls if n == "click")
-                self.assertEqual(click_call["id"], "shell.btn.save")
+                # Verify exact canonical `osmund-mcp` wire names & normalized argument keys
+                calls_by_name = {n: a for n, a in mock_srv.calls}
+                self.assertEqual(calls_by_name["ui_click"]["id"], "shell.btn.save")
+                self.assertEqual(calls_by_name["ui_scroll"]["delta_y"], -120)
+                self.assertEqual(calls_by_name["ui_set_prop"]["property"], "visible")
+                self.assertEqual(calls_by_name["ui_set_layout"]["layout_id"], "kde")
+                self.assertEqual(calls_by_name["ui_ipc_call"]["payload"], ["ai"])
+
+                # 4. `ui_stop` always succeeds immediately even when screen is locked and disarms TakeoverGate
+                stop_res = router.act("ui_stop", {}, screen_locked=True)
+                self.assertTrue(stop_res["ok"])
+                self.assertTrue(stop_res["stopped"])
+                self.assertEqual(router.gate.aborted_reason, CancelReason.HUD_STOP_CLICKED)
+                self.assertIn("ui_stop", {n for n, _ in mock_srv.calls})
             finally:
                 stop.set()
                 srv_sock.close()
                 th.join(timeout=2.0)
+
+    def test_legacy_short_name_server_auto_fallback(self) -> None:
+        legacy_srv = _MockOsmundUiServer(legacy_short_names=True)
+        ep = SM.McpEndpoint(name="legacy-shell", transport="inproc", handler=legacy_srv.handle)
+        router = SM.SemanticMcpRouter([ep], policy=SafetyPolicy(takeover_grace_ms=0))
+        self.addCleanup(router.close)
+
+        els, meta = router.observe()
+        self.assertEqual(len(els), 3)
+        self.assertEqual(meta["vision_tokens"], 0)
+        res = router.act("ui_click", {"id": "s1"})
+        self.assertTrue(res["ok"])
+        # Client adapted seamlessly to short names on the legacy server
+        self.assertEqual(legacy_srv.calls[-1][0], "click")
 
     def test_stdio_subprocess_mcp_server_clean_roundtrip(self) -> None:
         script = (
@@ -180,7 +271,7 @@ class SemanticMcpTests(unittest.TestCase):
             "    if 'id' not in req: continue\n"
             "    m = req['method']\n"
             "    if m == 'initialize': res = {'protocolVersion': '2025-06-18', 'capabilities': {'tools': {}}}\n"
-            "    elif m == 'tools/list': res = {'tools': [{'name': 'observe'}, {'name': 'click'}]}\n"
+            "    elif m == 'tools/list': res = {'tools': [{'name': 'ui_observe'}, {'name': 'ui_click'}]}\n"
             "    else: res = {'structuredContent': {'ok': True, 'nodes': [{'id': 'wm.1', 'role': 'button', 'label': 'Close', 'rect': [0,0,40,24]}]}}\n"
             "    sys.stdout.write(json.dumps({'jsonrpc':'2.0','id':req['id'],'result':res}) + '\\n')\n"
             "    sys.stdout.flush()\n"
@@ -192,27 +283,27 @@ class SemanticMcpTests(unittest.TestCase):
             self.assertEqual(len(els), 1)
             self.assertEqual(els[0].name, "Close")
             self.assertEqual(meta["vision_tokens"], 0)
-            res = router.act("click", {"id": "s1"})
+            res = router.act("ui_click", {"id": "s1"})
             self.assertTrue(res["ok"])
             self.assertEqual(res["server"], "osmund-wm")
         finally:
             router.close()
 
     def test_takeover_gate_and_lock_screen_enforce_safety(self) -> None:
-        mock_srv = _MockSemanticServer()
+        mock_srv = _MockOsmundUiServer()
         ep = SM.McpEndpoint(name="osmund-shell", transport="inproc", handler=mock_srv.handle)
         router = SM.SemanticMcpRouter([ep], policy=SafetyPolicy(takeover_grace_ms=500))
         self.addCleanup(router.close)
 
         # Lock screen blocks mutating semantic actions
-        locked = router.act("click", {"id": "shell.btn.save"}, screen_locked=True)
+        locked = router.act("ui_click", {"id": "shell.btn.save"}, screen_locked=True)
         self.assertFalse(locked["ok"])
         self.assertTrue(locked["paused"])
 
         # Cancelling during grace countdown aborts without executing action
         ticks: list[int] = []
         cancelled = router.act(
-            "click",
+            "ui_click",
             {"id": "shell.btn.save"},
             on_grace_tick=ticks.append,
             check_cancel=lambda: CancelReason.MOUSE_MOVED,
@@ -224,12 +315,12 @@ class SemanticMcpTests(unittest.TestCase):
         self.assertEqual(len(mock_srv.calls), 0)
 
         # Completing grace countdown arms gate and executes action cleanly
-        ok = router.act("click", {"id": "shell.btn.save"}, on_grace_tick=ticks.append, sleep_fn=lambda _: None)
+        ok = router.act("ui_click", {"id": "shell.btn.save"}, on_grace_tick=ticks.append, sleep_fn=lambda _: None)
         self.assertTrue(ok["ok"])
         self.assertGreaterEqual(len(ticks), 1)
 
     def test_perception_cascade_and_router_prefer_zero_vision_first_and_fallback_on_canvas(self) -> None:
-        mock_srv = _MockSemanticServer()
+        mock_srv = _MockOsmundUiServer()
         ep = SM.McpEndpoint(name="osmund-shell", transport="inproc", handler=mock_srv.handle)
         rt = SM.SemanticMcpRouter([ep], policy=SafetyPolicy(takeover_grace_ms=0))
         self.addCleanup(rt.close)
@@ -254,7 +345,7 @@ class SemanticMcpTests(unittest.TestCase):
 
         # 2. Opaque canvas surface (0 semantic nodes) -> falls back cleanly to screenshot + OCR
         empty_rt = SM.SemanticMcpRouter(
-            [SM.McpEndpoint(name="osmund-shell", transport="inproc", handler=_MockSemanticServer(nodes=[]).handle)],
+            [SM.McpEndpoint(name="osmund-shell", transport="inproc", handler=_MockOsmundUiServer(children=[]).handle)],
             policy=SafetyPolicy(takeover_grace_ms=0),
         )
         self.addCleanup(empty_rt.close)

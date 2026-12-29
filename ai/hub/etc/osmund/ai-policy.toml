@@ -30,6 +30,8 @@ log_audit_trail = true
 enabled = true
 # Require explicit human approval overlay before sensitive actions (passwords, delete, send, sudo, pay)
 require_confirmation = true
+# Confirmation wait window (seconds, 15..300) across desktop keyboard/mouse AND paired OSmund mobile companion
+confirm_timeout_s = 120
 # Deliberate physical mouse movement override for Pilot (yields control when user yanks the mouse)
 mouse_takeover = true
 # Mandatory visible pre-takeover countdown (ms) before first physical mouse/keyboard input (0..10000)

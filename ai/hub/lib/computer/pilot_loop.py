@@ -1746,8 +1746,7 @@ def request_private_password() -> bool:
     if not isinstance(d, dict) or d.get("reason") != "handoff" or not d.get("secret_offer"):
         return False
     d["private"] = True
-    PAUSE_FLAG_PATH.write_text(json.dumps(d) + "\n")
-    os.chmod(PAUSE_FLAG_PATH, 0o600)
+    _write_json(PAUSE_FLAG_PATH, d)
     return True
 
 
@@ -1808,8 +1807,7 @@ def accept_handoff() -> bool:
     if not isinstance(d, dict) or d.get("reason") != "handoff":
         return False
     d["accepted"] = True
-    PAUSE_FLAG_PATH.write_text(json.dumps(d) + "\n")
-    os.chmod(PAUSE_FLAG_PATH, 0o600)
+    _write_json(PAUSE_FLAG_PATH, d)
     return True
 
 
@@ -1817,8 +1815,7 @@ def pause(reason: str = "user") -> None:
     from . import hud as _hud
     get_runtime_dir()
     control.yield_to_user("You took over" if reason == "takeover" else "Paused")
-    PAUSE_FLAG_PATH.write_text(json.dumps({"ts": time.time(), "reason": reason}) + "\n")
-    os.chmod(PAUSE_FLAG_PATH, 0o600)
+    _write_json(PAUSE_FLAG_PATH, {"ts": time.time(), "reason": reason})
     _hud.sync_external_pause(True, reason)
 
 
