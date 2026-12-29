@@ -1,0 +1,84 @@
+name: CI OSmund Linux (Ubuntu 26.04 LTS)
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'os/linux/**'
+      - 'core/ui/quickshell/**'
+      - 'core/themes/**'
+      - 'core/crates/**'
+      - '.github/workflows/ci-linux.yml'
+  pull_request:
+    paths:
+      - 'os/linux/**'
+      - 'core/ui/quickshell/**'
+      - 'core/themes/**'
+      - 'core/crates/**'
+      - '.github/workflows/ci-linux.yml'
+
+jobs:
+  linux-rust:
+    name: Rust Adapter & waypilot-core
+    runs-on: ubuntu-latest
+    env:
+      RUSTFLAGS: "-D warnings"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Test osmund-linux shared-trait adapter (zero unsafe)
+        run: cargo test --manifest-path os/linux/Cargo.toml --all-targets
+
+      - name: Build and self-test waypilot-core (zero unsafe, locked)
+        run: cargo run --manifest-path os/linux/rust/waypilot-core/Cargo.toml --locked -- self-test
+
+  linux-packaging-and-tests:
+    name: Debian Packaging, Themes & Unit Suites
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install packaging and test utilities
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            dpkg-dev \
+            jq \
+            python3 \
+            python3-yaml \
+            python3-cryptography \
+            python3-pil \
+            python3-gi \
+            python3-tomli-w \
+            gir1.2-glib-2.0 \
+            perl \
+            openssl \
+            curl
+
+      - name: Verify shared core themes manifest parity
+        run: python3 core/scripts/generate-themes.py --check
+
+      - name: Verify OSmund Debian packages & Obuntu transitional upgrades
+        run: python3 os/linux/tests/test-osmund-packaging.py -v
+
+      - name: Verify APT domain auto-migration (obuntu.dev -> osmund.uk)
+        run: bash os/linux/tests/test-domain-migration.sh
+
+      - name: Verify QML design tokens, theme WCAG contrast & JS helpers
+        run: |
+          python3 os/linux/tests/test-qml-design-tokens.py
+          node os/linux/tests/test-battery-helper.mjs
+          node os/linux/tests/test-spotlight-helpers.mjs
+          node os/linux/tests/test-qml-rich-render.mjs
+
+      - name: Verify package lists, system tuning, and security backports
+        run: |
+          python3 os/linux/tests/test-package-lists.py
+          python3 os/linux/tests/test-system-tuning.py
+          python3 os/linux/tests/test-safe-remove.py
+          bash os/linux/tests/test-needrestart-scans.sh
+          bash os/linux/tests/test-security-backports.sh
+
+      - name: Run full OSmund Linux unit test suite
+        run: bash os/linux/tests/run-unit-tests.sh

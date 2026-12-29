@@ -1,0 +1,55 @@
+// Obuntu Instant Upstream Patching Policy (Ubuntu Security + Updates + ESM + Obuntu Signed Repo)
+Unattended-Upgrade::Allowed-Origins {
+    "${distro_id}:${distro_codename}";
+    "${distro_id}:${distro_codename}-security";
+    "${distro_id}:${distro_codename}-updates";
+    "${distro_id}ESMApps:${distro_codename}-apps-security";
+    "${distro_id}ESM:${distro_codename}-infra-security";
+    "OSmund:${distro_codename}";
+    "OSmund:${distro_codename}-security-backports";
+    "Obuntu:${distro_codename}";
+    // Obuntu/OSmund security backports (only when enabled; the APT pin limits it to allow-listed packages)
+    "Obuntu:${distro_codename}-security-backports";
+};
+
+// Third-party repos Obuntu adds (only matched if you installed from them): keep
+// apps on their latest release automatically, not just Ubuntu packages.
+Unattended-Upgrade::Origins-Pattern {
+    "site=deb.nodesource.com";
+    "site=brave-browser-apt-release.s3.brave.com";
+    "site=pkgs.tailscale.com";
+    "site=dl.google.com";
+    "site=packages.microsoft.com";
+    "site=downloads.1password.com";
+    "site=aquasecurity.github.io";
+    "site=osmund.uk";
+    "site=osmund.dev";
+    "site=obuntu.dev";
+    "site=apt.ladybird.org";
+};
+
+Unattended-Upgrade::Package-Blacklist {
+};
+
+// Security fixes are never phased by Ubuntu, but a phased -updates release would otherwise sit
+// "kept back" on some machines for days. Obuntu's rule is: latest everything, no staggering.
+APT::Get::Always-Include-Phased-Updates "true";
+Unattended-Upgrade::AutoFixInterruptedDpkg "true";
+// Without these, unattended-upgrade skips any package with a locally changed config file
+// ("has conffile prompt and needs to be upgraded manually") and Obuntu's own packages
+// silently stop updating forever. Keep the local file, take the package's default otherwise.
+Dpkg::Options {
+    "--force-confdef";
+    "--force-confold";
+};
+// MinimalSteps "true" splits the run into one dpkg call per package set (made the
+// 4-hourly run take ~2 minutes); one transaction is faster for a security sync.
+Unattended-Upgrade::MinimalSteps "false";
+Unattended-Upgrade::InstallOnShutdown "false";
+Unattended-Upgrade::Remove-Unused-Kernel-Packages "true";
+Unattended-Upgrade::Remove-New-Unused-Dependencies "true";
+Unattended-Upgrade::Remove-Unused-Dependencies "true";
+Unattended-Upgrade::Automatic-Reboot "false";
+// Not sent to syslog as well: the systemd unit already captures stdout in the journal
+// and unattended-upgrades keeps its own /var/log/unattended-upgrades/ logs.
+Unattended-Upgrade::SyslogEnable "false";

@@ -1,0 +1,30 @@
+include=~/.config/obuntu/current/mako-colors
+font=Inter 11
+border-radius=8
+border-size=2
+default-timeout=5000
+margin=12
+padding=12
+# Keep recent notifications for the history panel (obuntu-notify-ctl / bell in the bar)
+max-history=50
+
+# Volume / brightness pop-ups replace each other and stay out of the history
+[app-name=obuntu-osd]
+history=0
+default-timeout=1500
+
+# Do not disturb (obuntu-notify-ctl dnd): pop-ups hidden, still listed in history
+[mode=do-not-disturb]
+invisible=1
+
+# Ask AI on an error pop-up: right-click opens the AI card (what would be shared, then Send) instead of
+# just closing it. Any app's critical pop-up, or one whose title or text names a failure. The words match
+# obuntu-ai's own list (ai/explain.py ERROR_RX); anything else keeps right-click = close.
+[urgency=critical]
+on-button-right=exec obuntu-notify-ctl ask-ai
+
+[summary~="[Ss]topped|[Cc]rash|[Ff]ailed|[Ff]ailure|[Ee]rror|[Ee]xception|[Tt]erminat|[Aa]borted|[Ff]atal|[Pp]anic|[Cc]ouldn.t|[Nn]ot responding"]
+on-button-right=exec obuntu-notify-ctl ask-ai
+
+[body~="[Ee]xception|[Tt]erminating|[Tt]erminated|[Cc]rash|[Ss]egmentation fault|[Aa]borted|[Ff]atal|[Pp]anic|[Ff]ailed"]
+on-button-right=exec obuntu-notify-ctl ask-ai

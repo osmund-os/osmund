@@ -1,0 +1,2332 @@
+#!/usr/bin/env python3
+"""obuntu-vpn: set up and use VPNs with NetworkManager, in native Obuntu forms.
+
+No vendor apps: WireGuard is built into NetworkManager; OpenVPN, work VPNs
+(Cisco AnyConnect, GlobalProtect, Fortinet, Pulse/Ivanti, F5, Array via
+OpenConnect), L2TP/IPsec, IKEv2 and PPTP use NetworkManager's official plugins,
+installed on demand. VPNs you add belong to you (connection.permissions), so
+adding and using them needs no admin password.
+
+  obuntu-vpn                       VPN list: the Network panel's VPN tab (forms without the shell)
+  obuntu-vpn add [TYPE]            add a VPN (file|wireguard|openconnect|l2tp|ikev2|pptp)
+  obuntu-vpn import [FILE]         add from a WireGuard .conf / OpenVPN .ovpn (picker if no FILE)
+                [--name N] [--dry-run]
+  obuntu-vpn list [--json]         your VPNs and their state
+  obuntu-vpn status --json         {"active": [names], "all": [{"name","type","active"}]}
+  obuntu-vpn up NAME | down NAME   connect / disconnect (asks for a password when needed)
+  obuntu-vpn toggle NAME           connect if off, disconnect if on (top-bar button)
+  obuntu-vpn remove NAME           delete a VPN (and any password Obuntu saved for it)
+  obuntu-vpn add-wireguard --name N --address A --peer-key K --endpoint H:P
+        [--private-key-file F | --generate] [--dns D] [--allowed-ips L]
+        [--psk-file F] [--keepalive S] [--dry-run]
+  obuntu-vpn add-openconnect --name N --protocol P --gateway G [--user U] [--sso] [--dry-run]
+  obuntu-vpn add-l2tp|add-ikev2|add-pptp --name N --gateway G --user U [--psk-file F] [--dry-run]
+  obuntu-vpn pqc-psk NAME [--psk-file F] [--peer PUB] [--out F] [--dry-run] [--json]
+        apply or rotate a 256-bit WireGuard PresharedKey (128-bit PQ symmetric)
+  obuntu-vpn pqc-status [--json]
+        report whether WireGuard profiles have a PresharedKey or Rosenpass configured
+
+For the top-bar Network panel (one JSON line out, answers as JSON on stdin, never a
+window; exit 0 done, 3 needs an answer, 1 failed with a plain-words reason):
+  obuntu-vpn panel                 VPN tab: every VPN, state, connected since, last error
+  obuntu-vpn files                 .conf / .ovpn files in Downloads, Desktop, Documents
+  obuntu-vpn connect NAME --panel  stdin: {"password","user","code","psk","remember","confirm"}
+  obuntu-vpn disconnect|details|clear-error|forget-password|remove NAME --panel
+  obuntu-vpn edit NAME [--new-name N] [--server S] [--user U] [--autoconnect yes|no] --panel
+  obuntu-vpn edit NAME --traffic all|own [--domains "corp.example"] --panel
+        all: all internet traffic; own: only the VPN's own network, so several can be on at once
+  obuntu-vpn add-quick --type wireguard|l2tp|ikev2|openconnect --name N --server S
+        [--user U] [--protocol P] [--peer-key K --address A] [--dry-run] --panel
+        stdin: {"psk", "password", "remember", "private_key"}
+  obuntu-vpn import FILE --name N --panel
+  obuntu-vpn install-plugin KIND   install NetworkManager's plugin (pkexec, password once)
+
+Secrets are never printed or put on a command line: they go to NetworkManager
+over D-Bus or in a 0600 file in $XDG_RUNTIME_DIR that is deleted right away.
+"""
+import argparse
+import base64
+import hashlib
+import ipaddress
+import json
+import os
+import pathlib
+import re
+import shlex
+import shutil
+import socket
+import struct
+import subprocess
+import sys
+import tempfile
+import time
+import uuid as uuidlib
+
+HOME = pathlib.Path.home()
+STATE = pathlib.Path(os.environ.get("XDG_CONFIG_HOME", str(HOME / ".config"))) / "obuntu/vpn.json"
+USER = os.environ.get("USER") or os.environ.get("LOGNAME") or ""
+if not USER:
+    import pwd
+    USER = pwd.getpwuid(os.getuid()).pw_name
+ICON = "󰖂"
+PLUGIN_DIRS = ("/usr/lib/NetworkManager/VPN", "/etc/NetworkManager/VPN")
+
+# kind -> (NetworkManager service type, packages, friendly name)
+KINDS = {
+    "openvpn": ("org.freedesktop.NetworkManager.openvpn", ["network-manager-openvpn"], "OpenVPN"),
+    "openconnect": ("org.freedesktop.NetworkManager.openconnect", ["network-manager-openconnect"], "Work VPN (OpenConnect)"),
+    "l2tp": ("org.freedesktop.NetworkManager.l2tp", ["network-manager-l2tp"], "L2TP/IPsec"),
+    "ikev2": ("org.freedesktop.NetworkManager.strongswan",
+              ["network-manager-strongswan", "libcharon-extauth-plugins", "libcharon-extra-plugins"], "IKEv2"),
+    "pptp": ("org.freedesktop.NetworkManager.pptp", ["network-manager-pptp"], "PPTP"),
+}
+SERVICE_KIND = {v[0]: k for k, v in KINDS.items()}
+OC_PROTOCOLS = [
+    ("anyconnect", "Cisco AnyConnect / Secure Client", "also ocserv"),
+    ("gp", "Palo Alto GlobalProtect", ""),
+    ("fortinet", "Fortinet FortiGate SSL VPN", ""),
+    ("pulse", "Pulse Secure / Ivanti Connect Secure", ""),
+    ("nc", "Juniper Network Connect (older Pulse)", ""),
+    ("f5", "F5 BIG-IP", ""),
+    ("array", "Array Networks AG", ""),
+]
+OC_NAMES = {p: n for p, n, _ in OC_PROTOCOLS}
+USER_KEY = {"openvpn": "username", "l2tp": "user", "ikev2": "user", "pptp": "user"}
+
+
+# ---------------------------------------------------------------- UI helpers
+def gui() -> bool:
+    return (not sys.stdin.isatty()) and bool(os.environ.get("WAYLAND_DISPLAY")) and bool(shutil.which("obuntu-form"))
+
+
+class NoShell(Exception):
+    pass
+
+
+def form(spec: dict) -> dict | None:
+    """Show an obuntu-form; values dict on OK, None on cancel. NoShell if it can't be shown."""
+    spec.setdefault("icon", ICON)
+    r = subprocess.run(["obuntu-form", json.dumps(spec)], capture_output=True, text=True)
+    if r.returncode == 2:
+        raise NoShell()
+    if r.returncode != 0:
+        return None
+    try:
+        return json.loads(r.stdout).get("values", {})
+    except ValueError:
+        return None
+
+
+# Panel mode (--panel): the top-bar Network panel drives us. Nothing may open a window
+# or a form: questions come back as JSON ("needs") and the panel asks them inline,
+# answers arrive as JSON on stdin (PANEL_IN), failures are plain words (explain()).
+PANEL = False
+PANEL_IN: dict = {}
+
+
+class PanelStop(Exception):
+    """Ends a panel-mode action: .result is the JSON the panel shows."""
+
+    def __init__(self, result: dict):
+        super().__init__(result.get("text", ""))
+        self.result = result
+
+
+def need(needs: list[str], text: str, code: str = "needs", **extra):
+    """Panel mode: stop and ask the panel for NEEDS (password, code, psk, user, install, trust)."""
+    raise PanelStop(dict({"ok": False, "code": code, "needs": needs, "text": text}, **extra))
+
+
+def notify(title: str, body: str = "", urgency: str = "normal"):
+    if PANEL:
+        return                       # the panel row and the top-bar chip show it
+    if shutil.which("notify-send") and (os.environ.get("WAYLAND_DISPLAY") or os.environ.get("DISPLAY")):
+        subprocess.run(["notify-send", "-a", "Obuntu VPN", "-u", urgency, title, body],
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+def say(title: str, text: str, mono: str = ""):
+    """Tell the user something: a form in the desktop, plain text in a terminal."""
+    if PANEL:
+        raise PanelStop({"ok": False, "code": "error", "text": f"{title}: {text}", "detail": mono[-1500:]})
+    if gui():
+        fields = [{"id": "o", "type": "info", "mono": True, "value": mono}] if mono else []
+        try:
+            form({"title": title, "text": text, "ok": "OK", "cancel": "", "fields": fields})
+            return
+        except NoShell:
+            notify(title, text)
+            return
+    print(f"{title}: {text}" + (f"\n{mono}" if mono else ""), file=sys.stderr)
+
+
+def confirm(title: str, text: str, ok: str = "OK", danger: bool = False) -> bool:
+    if PANEL:
+        if PANEL_IN.get("confirm") == title:
+            return True
+        need(["confirm"], text, code="confirm", confirm=title, ok=ok, danger=danger)
+    if gui():
+        return form({"title": title, "text": text, "ok": ok, "danger": danger, "fields": []}) is not None
+    if sys.stdin.isatty():
+        return input(f"{title}: {text} [y/N] ").strip().lower() in ("y", "yes")
+    return False
+
+
+def pick_file() -> str | None:
+    if not shutil.which("zenity"):
+        say("Choose a file", "zenity isn't installed, so a file can't be picked. Run: obuntu-vpn import /path/to/file")
+        return None
+    r = subprocess.run(["zenity", "--file-selection", "--title=Choose a VPN file (.conf or .ovpn)",
+                        "--file-filter=VPN files | *.conf *.ovpn *.CONF *.OVPN", "--file-filter=All files | *"],
+                       capture_output=True, text=True)
+    p = r.stdout.strip()
+    return p if r.returncode == 0 and p else None
+
+
+def run(cmd: list[str], **kw) -> subprocess.CompletedProcess:
+    kw.setdefault("capture_output", True)
+    kw.setdefault("text", True)
+    env = dict(os.environ, LC_ALL="C")
+    return subprocess.run(cmd, env=env, **kw)
+
+
+def state_load() -> dict:
+    try:
+        return json.loads(STATE.read_text())
+    except Exception:
+        return {}
+
+
+def state_save(st: dict):
+    STATE.parent.mkdir(parents=True, exist_ok=True)
+    STATE.write_text(json.dumps(st, indent=1))
+
+
+def runtime_dir() -> pathlib.Path:
+    d = pathlib.Path(os.environ.get("XDG_RUNTIME_DIR") or tempfile.gettempdir()) / "obuntu"
+    d.mkdir(parents=True, exist_ok=True, mode=0o700)
+    return d
+
+
+# ---------------------------------------------------------------- NetworkManager
+NM = "org.freedesktop.NetworkManager"
+
+
+def bus():
+    try:
+        import dbus  # python3-dbus
+    except ImportError:
+        raise RuntimeError("obuntu-vpn needs python3-dbus (sudo apt install python3-dbus)")
+    return dbus, dbus.SystemBus()
+
+
+def nm_conn(uuid: str):
+    dbus, b = bus()
+    s = dbus.Interface(b.get_object(NM, "/org/freedesktop/NetworkManager/Settings"), NM + ".Settings")
+    path = s.GetConnectionByUuid(uuid)
+    return dbus.Interface(b.get_object(NM, path), NM + ".Settings.Connection")
+
+
+def nm_settings(uuid: str) -> dict:
+    try:
+        return nm_conn(uuid).GetSettings()
+    except Exception:
+        return {}
+
+
+def nm_secrets(uuid: str, setting: str) -> dict:
+    try:
+        return nm_conn(uuid).GetSecrets(setting).get(setting, {})
+    except Exception:
+        return {}
+
+
+def split_t(line: str) -> list[str]:
+    """Split one `nmcli -t` line (':' separates fields; '\\:' and '\\\\' are escapes)."""
+    out, cur, i = [], "", 0
+    while i < len(line):
+        c = line[i]
+        if c == "\\" and i + 1 < len(line):
+            cur += line[i + 1]
+            i += 2
+            continue
+        if c == ":":
+            out.append(cur)
+            cur = ""
+        else:
+            cur += c
+        i += 1
+    out.append(cur)
+    return out
+
+
+def vpn_kind(uuid: str, ctype: str, settings: dict | None = None) -> str:
+    if ctype == "wireguard":
+        return "wireguard"
+    s = settings if settings is not None else nm_settings(uuid)
+    svc = str(s.get("vpn", {}).get("service-type", "")) if s else ""
+    if not svc:
+        r = run(["nmcli", "-g", "vpn.service-type", "connection", "show", "uuid", uuid])
+        svc = r.stdout.strip()
+    return SERVICE_KIND.get(svc, svc.rsplit(".", 1)[-1] if svc else "vpn")
+
+
+def list_vpns(detail: bool = True) -> list[dict]:
+    r = run(["nmcli", "-t", "-f", "NAME,UUID,TYPE,STATE", "connection", "show"])
+    out = []
+    for ln in r.stdout.splitlines():
+        f = split_t(ln)
+        if len(f) < 4 or f[2] not in ("vpn", "wireguard"):
+            continue
+        st = f[3]
+        item = {"name": f[0], "uuid": f[1], "type": f[2], "active": st == "activated",
+                "state": st or "off"}
+        if detail:
+            s = nm_settings(f[1])
+            item["type"] = vpn_kind(f[1], f[2], s)
+            if item["type"] == "openconnect":
+                item["protocol"] = str(s.get("vpn", {}).get("data", {}).get("protocol", "anyconnect"))
+        out.append(item)
+    out.sort(key=lambda x: (not x["active"], x["name"].lower()))
+    return out
+
+
+def find_vpn(name: str) -> dict | None:
+    vs = list_vpns()
+    return next((v for v in vs if v["name"] == name), None) or next((v for v in vs if v["uuid"] == name), None) \
+        or next((v for v in vs if v["name"].lower() == name.lower()), None)
+
+
+def kind_label(v: dict) -> str:
+    t = v.get("type", "vpn")
+    if t == "wireguard":
+        return "WireGuard"
+    if t == "openconnect":
+        return OC_NAMES.get(v.get("protocol", ""), "OpenConnect")
+    return KINDS[t][2] if t in KINDS else t
+
+
+def plugin_installed(kind: str) -> bool:
+    if kind in ("wireguard", "file"):
+        return True
+    svc = KINDS[kind][0]
+    for d in PLUGIN_DIRS:
+        p = pathlib.Path(d)
+        if not p.is_dir():
+            continue
+        for f in p.glob("*.name"):
+            try:
+                if re.search(r"^service\s*=\s*" + re.escape(svc) + r"\s*$", f.read_text(), re.M):
+                    if kind == "openconnect" and not shutil.which("openconnect"):
+                        return False
+                    return True
+            except OSError:
+                pass
+    return False
+
+
+def ensure_plugin(kind: str, resume: list[str]) -> bool:
+    """True when the plugin is there. Otherwise offer to install it (progress in the
+    top-bar panel) and re-run `obuntu-vpn RESUME...` afterwards; returns False."""
+    if plugin_installed(kind):
+        return True
+    pkgs = KINDS[kind][1]
+    name = KINDS[kind][2]
+    if PANEL:
+        need(["install"], f"{name} support isn't installed yet. Install it (your password is asked once), "
+             "then connect again.", code="plugin", install=kind)
+    if not gui():
+        print(f"{name} support isn't installed. Install it with:\n  sudo apt-get install {' '.join(pkgs)}", file=sys.stderr)
+        return False
+    if not confirm(f"Install {name} support?",
+                   f"This adds NetworkManager's official {name} plugin from Ubuntu ({', '.join(pkgs)}). "
+                   "You'll be asked for your password once; then setup carries on.", "Install"):
+        return False
+    resume_cmd = " ".join(shlex.quote(a) for a in ["obuntu-vpn", *resume])
+    cmd = (f"pkexec apt-get install -y {' '.join(pkgs)} && echo 'Installed. Continuing VPN setup…' && "
+           f"(setsid -f {resume_cmd} >/dev/null 2>&1 </dev/null)")
+    subprocess.Popen(["obuntu-task", f"Installing {name} support", cmd], stdin=subprocess.DEVNULL,
+                     start_new_session=True)
+    return False
+
+
+# ---------------------------------------------------------------- D-Bus settings builders
+def dbus_settings(d: dict):
+    """Turn {'setting': {'prop': value}} into typed dbus-python values."""
+    dbus, _ = bus()
+
+    def conv(k, v):
+        if isinstance(v, bool):
+            return dbus.Boolean(v)
+        if isinstance(v, tuple) and len(v) == 2 and v[0] in ("u", "i", "as", "a{ss}", "aa{sv}", "au", "aay"):
+            t, x = v
+            if t == "u":
+                return dbus.UInt32(x)
+            if t == "i":
+                return dbus.Int32(x)
+            if t == "as":
+                return dbus.Array([dbus.String(s) for s in x], signature="s")
+            if t == "a{ss}":
+                return dbus.Dictionary({dbus.String(a): dbus.String(b) for a, b in x.items()}, signature="ss")
+            if t == "au":
+                return dbus.Array([dbus.UInt32(n) for n in x], signature="u")
+            if t == "aay":
+                return dbus.Array([dbus.ByteArray(b) for b in x], signature="ay")
+            if t == "aa{sv}":
+                return dbus.Array([dbus.Dictionary({a: conv(a, b) for a, b in e.items()}, signature="sv") for e in x],
+                                  signature="a{sv}")
+        return dbus.String(v)
+
+    return dbus.Dictionary({s: dbus.Dictionary({k: conv(k, v) for k, v in props.items()}, signature="sv")
+                            for s, props in d.items()}, signature="sa{sv}")
+
+
+def redact(d):
+    secret = re.compile(r"(private-key|preshared-key|password|psk|secrets|cookie)$")
+    if isinstance(d, dict):
+        return {k: ("<hidden>" if secret.search(k) and not k.endswith("-flags") and d[k] not in ("", None, {})
+                    else redact(v)) for k, v in d.items()}
+    if isinstance(d, (list, tuple)):
+        return [redact(x) for x in d]
+    return d
+
+
+def plain(d):
+    """Typed tuples -> plain JSON for --dry-run."""
+    if isinstance(d, tuple) and len(d) == 2 and isinstance(d[0], str) and d[0] in ("u", "i", "as", "a{ss}", "aa{sv}", "au", "aay"):
+        if d[0] == "aay":
+            return [socket.inet_ntop(socket.AF_INET6, bytes(b)) for b in d[1]]
+        if d[0] == "au":
+            return [socket.inet_ntoa(struct.pack("=I", n)) for n in d[1]]
+        return plain(d[1])
+    if isinstance(d, dict):
+        return {k: plain(v) for k, v in d.items()}
+    if isinstance(d, list):
+        return [plain(x) for x in d]
+    return d
+
+
+def base_connection(name: str, ctype: str, autoconnect: bool = False, iface: str = "") -> dict:
+    c = {"id": name, "uuid": str(uuidlib.uuid4()), "type": ctype, "autoconnect": autoconnect,
+         "permissions": ("as", [f"user:{USER}:"])}
+    if iface:
+        c["interface-name"] = iface
+    return c
+
+
+def add_connection(settings: dict) -> str:
+    """AddConnection2 (to disk, autoconnect blocked until the user connects). Returns the UUID."""
+    dbus, b = bus()
+    s = dbus.Interface(b.get_object(NM, "/org/freedesktop/NetworkManager/Settings"), NM + ".Settings")
+    s.AddConnection2(dbus_settings(settings), dbus.UInt32(0x1 | 0x20), dbus.Dictionary({}, signature="sv"))
+    return settings["connection"]["uuid"]
+
+
+def update_vpn(uuid: str, data: dict | None = None, secrets: dict | None = None, user_name: str | None = None):
+    """Merge vpn.data / vpn.secrets into a VPN connection and save it."""
+    dbus, _ = bus()
+    c = nm_conn(uuid)
+    s = c.GetSettings()
+    vpn = s["vpn"]
+    d = dict(vpn.get("data", {}))
+    d.update(data or {})
+    vpn["data"] = dbus.Dictionary({dbus.String(k): dbus.String(v) for k, v in d.items()}, signature="ss")
+    sec = dict(nm_secrets(uuid, "vpn").get("secrets", {}))
+    for k, v in (secrets or {}).items():
+        if v is None:
+            sec.pop(k, None)
+        else:
+            sec[k] = v
+    vpn["secrets"] = dbus.Dictionary({dbus.String(k): dbus.String(v) for k, v in sec.items()}, signature="ss")
+    if user_name is not None:
+        vpn["user-name"] = dbus.String(user_name)
+    c.Update2(s, dbus.UInt32(0x1), dbus.Dictionary({}, signature="sv"))
+
+
+# ---------------------------------------------------------------- WireGuard
+def wg_valid_key(k: str) -> bool:
+    try:
+        return len(base64.b64decode(k.strip(), validate=True)) == 32
+    except Exception:
+        return False
+
+
+def wg_public(priv_b64: str) -> str:
+    raw = base64.b64decode(priv_b64)
+    try:
+        from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
+        from cryptography.hazmat.primitives import serialization as ser
+        pub = X25519PrivateKey.from_private_bytes(raw).public_key().public_bytes(ser.Encoding.Raw, ser.PublicFormat.Raw)
+    except ImportError:  # openssl, key passed on stdin (never argv)
+        der = bytes.fromhex("302e020100300506032b656e04220420") + raw
+        r = subprocess.run(["openssl", "pkey", "-inform", "DER", "-pubout", "-outform", "DER"], input=der,
+                           capture_output=True, check=True)
+        pub = r.stdout[-32:]
+    return base64.b64encode(pub).decode()
+
+
+def wg_genkey() -> str:
+    try:
+        from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
+        from cryptography.hazmat.primitives import serialization as ser
+        raw = X25519PrivateKey.generate().private_bytes(ser.Encoding.Raw, ser.PrivateFormat.Raw, ser.NoEncryption())
+    except ImportError:
+        r = subprocess.run(["openssl", "genpkey", "-algorithm", "X25519", "-outform", "DER"], capture_output=True, check=True)
+        raw = r.stdout[-32:]
+    return base64.b64encode(raw).decode()
+
+
+def wg_genpsk() -> str:
+    """Generate a cryptographically strong 256-bit WireGuard PresharedKey (44-char base64)."""
+    return base64.b64encode(os.urandom(32)).decode("ascii")
+
+
+def wg_psk_fingerprint(psk: str) -> str:
+    """Non-secret 16-hex-char SHA-256 fingerprint of a WireGuard PSK."""
+    raw = base64.b64decode(psk.strip(), validate=True)
+    return hashlib.sha256(raw).hexdigest()[:16]
+
+
+def _atomic_write_secret(path: str, content: str) -> None:
+    dest = pathlib.Path(path)
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(prefix=".obuntu-vpn-psk-", dir=str(dest.parent))
+    tmp_path = pathlib.Path(tmp_name)
+    try:
+        os.fchmod(fd, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(content)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp_path, dest)
+    except Exception:
+        try:
+            tmp_path.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise
+
+
+def _rosenpass_active() -> bool:
+    if not shutil.which("systemctl"):
+        return False
+    r = run(["systemctl", "is-active", "rosenpass"])
+    if r.returncode == 0 and r.stdout.strip() == "active":
+        return True
+    r2 = run(["systemctl", "list-units", "--type=service", "--state=active", "--no-legend", "rosenpass*"])
+    return r2.returncode == 0 and any(ln.strip().startswith("rosenpass") for ln in r2.stdout.splitlines())
+
+
+def _parse_nmcli_wg_psk(text: str) -> tuple[int, int]:
+    """Parse `nmcli [-s] connection show` output for WireGuard peer & PSK counts."""
+    peer_pub_matches = re.findall(r"(?:public-key|wireguard-peer\.)\s*[:=]?\s*([A-Za-z0-9+/]{43}=)", text)
+    psk_hits = 0
+    for line in text.splitlines():
+        m = re.search(r"preshared-key\s*[:=]\s*(\S+)", line, re.I)
+        if not m:
+            continue
+        val = m.group(1).strip().strip(",;\"'")
+        if not val or val.lower() in ("(none)", "none", "--", "unset", "null"):
+            continue
+        if val == "<hidden>" or wg_valid_key(val):
+            psk_hits += 1
+    peers_total = max(len(set(peer_pub_matches)), psk_hits)
+    return peers_total, psk_hits
+
+
+def wg_profile_psk_info(v: dict) -> dict:
+    """Inspect a NetworkManager WireGuard profile for PresharedKey configuration (never exposes the key)."""
+    s = nm_settings(v["uuid"])
+    sec = nm_secrets(v["uuid"], "wireguard")
+    peers = list(s.get("wireguard", {}).get("peers", []) or []) if s else []
+    sec_peers = list(sec.get("peers", []) or []) if isinstance(sec, dict) else []
+    sec_by_pub = {str(p.get("public-key", "")): p for p in sec_peers if isinstance(p, dict)}
+
+    peers_total = 0
+    peers_with_psk = 0
+    if peers:
+        peers_total = len(peers)
+        for p in peers:
+            pub = str(p.get("public-key", ""))
+            psk_val = str(p.get("preshared-key", "") or sec_by_pub.get(pub, {}).get("preshared-key", "")).strip()
+            if psk_val and psk_val not in ("(none)", "--") and (psk_val == "<hidden>" or wg_valid_key(psk_val)):
+                peers_with_psk += 1
+    else:
+        r = run(["nmcli", "-s", "connection", "show", "uuid", v["uuid"]])
+        if r.returncode != 0:
+            r = run(["nmcli", "connection", "show", "uuid", v["uuid"]])
+        if r.returncode == 0:
+            peers_total, peers_with_psk = _parse_nmcli_wg_psk(r.stdout)
+
+    has_psk = peers_with_psk > 0 and (peers_total == 0 or peers_with_psk >= peers_total)
+    return {
+        "name": v["name"],
+        "uuid": v["uuid"],
+        "active": bool(v["active"]),
+        "state": v["state"],
+        "peers_total": peers_total,
+        "peers_with_psk": peers_with_psk,
+        "has_psk": has_psk,
+        "pq_status": "pq-psk" if has_psk else ("partial" if peers_with_psk > 0 else "classical"),
+    }
+
+
+def wg_pqc_status() -> dict:
+    """Report post-quantum WireGuard PSK / Rosenpass readiness across NetworkManager profiles."""
+    wg_vpns = [v for v in list_vpns(detail=True) if v.get("type") == "wireguard"]
+    profiles = [wg_profile_psk_info(v) for v in wg_vpns]
+    active = [p for p in profiles if p["active"]]
+    active_with_psk = sum(1 for p in active if p["has_psk"])
+    total_with_psk = sum(1 for p in profiles if p["has_psk"])
+    rp_installed = bool(shutil.which("rosenpass"))
+    rp_active = _rosenpass_active()
+
+    if rp_active:
+        pqc_status = "pq-hybrid-rosenpass"
+    elif active:
+        if active_with_psk == len(active):
+            pqc_status = "pq-psk"
+        elif active_with_psk > 0:
+            pqc_status = "partial"
+        else:
+            pqc_status = "classical"
+    elif profiles and total_with_psk == len(profiles):
+        pqc_status = "pq-psk-configured"
+    else:
+        pqc_status = "classical"
+
+    return {
+        "wireguard_profiles": profiles,
+        "total_wireguard": len(profiles),
+        "active_wireguard": len(active),
+        "active_with_psk": active_with_psk,
+        "total_with_psk": total_with_psk,
+        "rosenpass_installed": rp_installed,
+        "rosenpass_active": rp_active,
+        "pqc_status": pqc_status,
+        "pq_ready": pqc_status in ("pq-hybrid-rosenpass", "pq-psk", "pq-psk-configured"),
+    }
+
+
+def update_wg_psk(uuid: str, psk: str, peer_pub: str = "") -> dict:
+    """Apply/rotate a 256-bit WireGuard PresharedKey over NetworkManager D-Bus (never in argv)."""
+    dbus, _ = bus()
+    c = nm_conn(uuid)
+    s = c.GetSettings()
+    wg = s.get("wireguard")
+    if wg is None:
+        raise ValueError("This connection has no WireGuard settings.")
+    sec = nm_secrets(uuid, "wireguard")
+    if "private-key" not in wg and isinstance(sec, dict) and sec.get("private-key"):
+        wg["private-key"] = dbus.String(str(sec["private-key"]))
+    peers = list(wg.get("peers", []) or [])
+    if not peers:
+        raise ValueError("This WireGuard profile has no peers configured.")
+    sec_peers = {str(p.get("public-key", "")): p for p in (sec.get("peers", []) or []) if isinstance(p, dict)}
+    updated_pubs = []
+    new_peers = []
+    for p in peers:
+        pd = dict(p)
+        pub = str(pd.get("public-key", ""))
+        if not peer_pub or pub == peer_pub:
+            pd["preshared-key"] = dbus.String(psk)
+            pd["preshared-key-flags"] = dbus.UInt32(0)
+            updated_pubs.append(pub)
+        elif "preshared-key" not in pd and pub in sec_peers and sec_peers[pub].get("preshared-key"):
+            pd["preshared-key"] = dbus.String(str(sec_peers[pub]["preshared-key"]))
+        new_peers.append(dbus.Dictionary(pd, signature="sv"))
+    if not updated_pubs:
+        raise ValueError(f"No WireGuard peer matching public key '{peer_pub}' was found on this profile.")
+    wg["peers"] = dbus.Array(new_peers, signature="a{sv}")
+    c.Update2(s, dbus.UInt32(0x1), dbus.Dictionary({}, signature="sv"))
+    return {"peers_updated": len(updated_pubs), "peer_keys": updated_pubs}
+
+
+def wg_pqc_psk(
+    name: str,
+    *,
+    psk_file: str | None = None,
+    peer_pub: str = "",
+    out_file: str | None = None,
+    dry_run: bool = False,
+) -> dict:
+    """Apply or rotate a 256-bit WireGuard PresharedKey on a NetworkManager WireGuard profile."""
+    v = find_vpn(name)
+    if not v:
+        raise ValueError(f"There's no VPN called '{name}'.")
+    if v.get("type") != "wireguard":
+        raise ValueError(f"'{v['name']}' is {kind_label(v)}, not a WireGuard connection.")
+
+    peer_pub = (peer_pub or "").strip()
+    if peer_pub and not wg_valid_key(peer_pub):
+        raise ValueError("The peer public key should be 44 characters of base64 (ending in '=').")
+
+    if psk_file:
+        psk = read_secret_file(psk_file)
+        if not wg_valid_key(psk):
+            raise ValueError("The preshared key should be 44 characters of base64 (32 bytes).")
+        psk_source = "file"
+    else:
+        psk = wg_genpsk()
+        psk_source = "generated"
+
+    fp = wg_psk_fingerprint(psk)
+    if dry_run:
+        return {
+            "ok": True,
+            "dry_run": True,
+            "name": v["name"],
+            "uuid": v["uuid"],
+            "action": "apply_preshared_key",
+            "peer_target": peer_pub or "all",
+            "psk_source": psk_source,
+            "psk_bits": 256,
+            "pq_symmetric_bits": 128,
+            "psk_fingerprint": fp,
+            "preshared_key": "<hidden>",
+            "reapply_active": bool(v["active"]),
+            "out_file": out_file,
+        }
+
+    upd = update_wg_psk(v["uuid"], psk, peer_pub=peer_pub)
+    if out_file:
+        _atomic_write_secret(out_file, f"{psk}\n")
+    reapplied = False
+    if v["active"]:
+        r = run(["nmcli", "connection", "up", "uuid", v["uuid"]], stdin=subprocess.DEVNULL)
+        reapplied = r.returncode == 0
+    return {
+        "ok": True,
+        "dry_run": False,
+        "name": v["name"],
+        "uuid": v["uuid"],
+        "action": "apply_preshared_key",
+        "peer_target": peer_pub or "all",
+        "peers_updated": upd.get("peers_updated", 0),
+        "psk_source": psk_source,
+        "psk_bits": 256,
+        "pq_symmetric_bits": 128,
+        "psk_fingerprint": fp,
+        "preshared_key": "<hidden>",
+        "reapply_active": bool(v["active"]),
+        "reapplied": reapplied,
+        "out_file": out_file,
+    }
+
+
+def iface_for(name: str) -> str:
+    s = re.sub(r"[^A-Za-z0-9_-]", "", name.replace(" ", "-"))[:15]
+    return s or "wg0"
+
+
+def split_list(s: str) -> list[str]:
+    return [x for x in re.split(r"[\s,]+", s or "") if x]
+
+
+def wg_settings(cfg: dict) -> dict:
+    """cfg: name, private_key, address(list), dns(list), peers[{public_key, endpoint, allowed_ips(list),
+    preshared_key, keepalive}], listen_port, mtu, autoconnect. Raises ValueError with a friendly message."""
+    name = cfg["name"].strip()
+    if not name:
+        raise ValueError("Give the VPN a name.")
+    if not wg_valid_key(cfg.get("private_key", "")):
+        raise ValueError("The private key should be 44 characters of base64 (ending in '=').")
+    v4, v6 = [], []
+    for a in cfg.get("address", []):
+        try:
+            i = ipaddress.ip_interface(a)
+        except ValueError:
+            raise ValueError(f"'{a}' isn't an address like 10.0.0.2/32.")
+        (v4 if i.version == 4 else v6).append({"address": str(i.ip), "prefix": ("u", i.network.prefixlen)})
+    if not v4 and not v6:
+        raise ValueError("Type the address your VPN gave you, e.g. 10.0.0.2/32.")
+    dns4, dns6 = [], []
+    for d in cfg.get("dns", []):
+        try:
+            ip = ipaddress.ip_address(d)
+        except ValueError:
+            continue  # search domains in DNS= lines are ignored
+        (dns4 if ip.version == 4 else dns6).append(ip)
+    peers, full = [], False
+    if not cfg.get("peers"):
+        raise ValueError("Add the server (peer) details.")
+    for p in cfg["peers"]:
+        if not wg_valid_key(p.get("public_key", "")):
+            raise ValueError("The server's public key should be 44 characters of base64.")
+        ep = (p.get("endpoint") or "").strip()
+        if ep and not re.match(r"^(\[[0-9A-Fa-f:.]+\]|[^:\s]+):\d{1,5}$", ep):
+            raise ValueError(f"The endpoint '{ep}' should look like vpn.example.com:51820.")
+        if not ep:
+            raise ValueError("Type the server address and port (endpoint), e.g. vpn.example.com:51820.")
+        ips = p.get("allowed_ips") or ["0.0.0.0/0", "::/0"]
+        for n in ips:
+            try:
+                net = ipaddress.ip_network(n, strict=False)
+            except ValueError:
+                raise ValueError(f"'{n}' in Allowed IPs isn't a network like 0.0.0.0/0.")
+            if net.prefixlen == 0:
+                full = True
+        peer = {"public-key": p["public_key"].strip(), "endpoint": ep, "allowed-ips": ("as", ips)}
+        if p.get("preshared_key"):
+            if not wg_valid_key(p["preshared_key"]):
+                raise ValueError("The preshared key should be 44 characters of base64.")
+            peer["preshared-key"] = p["preshared_key"].strip()
+            peer["preshared-key-flags"] = ("u", 0)
+        ka = int(p.get("keepalive") or 0)
+        if ka:
+            peer["persistent-keepalive"] = ("u", ka)
+        peers.append(peer)
+    wg = {"private-key": cfg["private_key"].strip(), "private-key-flags": ("u", 0), "peers": ("aa{sv}", peers)}
+    if cfg.get("listen_port"):
+        wg["listen-port"] = ("u", int(cfg["listen_port"]))
+    if cfg.get("mtu"):
+        wg["mtu"] = ("u", int(cfg["mtu"]))
+    ip4 = {"method": "manual", "address-data": ("aa{sv}", v4)} if v4 else {"method": "disabled"}
+    ip6 = {"method": "manual", "address-data": ("aa{sv}", v6)} if v6 else {"method": "disabled"}
+    if dns4 and v4:
+        ip4["dns"] = ("au", [struct.unpack("=I", d.packed)[0] for d in dns4])
+    if dns6 and v6:
+        ip6["dns"] = ("aay", [list(d.packed) for d in dns6])
+    if full:  # all traffic through the tunnel: use its DNS for everything (no DNS leaks)
+        for ip, has in ((ip4, dns4 and v4), (ip6, dns6 and v6)):
+            if has:
+                ip["dns-search"] = ("as", ["~"])
+                ip["dns-priority"] = ("i", -50)
+    return {"connection": base_connection(name, "wireguard", bool(cfg.get("autoconnect")), iface_for(name)),
+            "wireguard": wg, "ipv4": ip4, "ipv6": ip6}
+
+
+def parse_wg_conf(text: str) -> dict:
+    cfg = {"address": [], "dns": [], "peers": []}
+    sect, peer = None, None
+    for raw in text.splitlines():
+        ln = raw.split("#", 1)[0].strip()
+        if not ln:
+            continue
+        m = re.match(r"^\[(\w+)\]$", ln)
+        if m:
+            sect = m.group(1).lower()
+            if sect == "peer":
+                peer = {}
+                cfg["peers"].append(peer)
+            continue
+        if "=" not in ln:
+            continue
+        k, v = (x.strip() for x in ln.split("=", 1))
+        k = k.lower()
+        if sect == "interface":
+            if k == "privatekey":
+                cfg["private_key"] = v
+            elif k == "address":
+                cfg["address"] += split_list(v)
+            elif k == "dns":
+                cfg["dns"] += split_list(v)
+            elif k == "listenport":
+                cfg["listen_port"] = v
+            elif k == "mtu":
+                cfg["mtu"] = v
+        elif sect == "peer" and peer is not None:
+            if k == "publickey":
+                peer["public_key"] = v
+            elif k == "presharedkey":
+                peer["preshared_key"] = v
+            elif k == "endpoint":
+                peer["endpoint"] = v
+            elif k == "allowedips":
+                peer["allowed_ips"] = peer.get("allowed_ips", []) + split_list(v)
+            elif k == "persistentkeepalive":
+                peer["keepalive"] = 0 if v.lower() == "off" else v
+    return cfg
+
+
+def detect_file(path: str) -> str | None:
+    try:
+        text = pathlib.Path(path).read_text(errors="ignore")
+    except OSError:
+        return None
+    if re.search(r"^\s*\[Interface\]", text, re.M | re.I) and re.search(r"^\s*PrivateKey\s*=", text, re.M | re.I):
+        return "wireguard"
+    if re.search(r"^\s*(client|remote\s+\S+|dev\s+tun|dev\s+tap|<ca>|auth-user-pass)\b", text, re.M):
+        return "openvpn"
+    return None
+
+
+# ---------------------------------------------------------------- adding
+def created(name: str, uuid: str, connect_now: bool, extra: str = ""):
+    notify("VPN added", f"{name} is ready{extra}")
+    if connect_now:
+        connect(find_vpn(uuid) or {"name": name, "uuid": uuid})
+
+
+def form_loop(spec: dict, build):
+    """Show `spec` until build(values) succeeds; build raises ValueError(message) to re-ask."""
+    text = spec.get("text", "")
+    while True:
+        v = form(spec)
+        if v is None:
+            return None
+        try:
+            return build(v)
+        except ValueError as e:
+            for f in spec["fields"]:  # keep what was typed (but not secrets)
+                if f.get("id") in v and f.get("type") != "password":
+                    f["value"] = v[f["id"]]
+            spec["text"] = f"⚠ {e}\n\n{text}"
+
+
+def add_wireguard_form():
+    spec = {"title": "Add a WireGuard VPN", "ok": "Add",
+            "text": "Copy these from your VPN provider or admin. Got a .conf file instead? Use Add from a file.",
+            "fields": [
+                {"id": "name", "type": "text", "label": "Name", "value": "WireGuard"},
+                {"id": "key", "type": "password", "label": "Your private key",
+                 "placeholder": "leave empty to create a new key pair",
+                 "help": "Empty: Obuntu makes a key pair and shows you the public key to give your admin."},
+                {"id": "address", "type": "text", "label": "Your VPN address", "placeholder": "10.0.0.2/32"},
+                {"id": "dns", "type": "text", "label": "DNS servers (optional)", "placeholder": "10.0.0.1"},
+                {"id": "peer", "type": "text", "label": "Server public key"},
+                {"id": "endpoint", "type": "text", "label": "Server address and port", "placeholder": "vpn.example.com:51820"},
+                {"id": "allowed", "type": "text", "label": "Send through the VPN (Allowed IPs)", "value": "0.0.0.0/0, ::/0",
+                 "help": "0.0.0.0/0, ::/0 = all traffic. Or only some networks, e.g. 10.0.0.0/8"},
+                {"id": "psk", "type": "password", "label": "Preshared key (optional)"},
+                {"id": "keepalive", "type": "number", "label": "Keepalive seconds (optional, 25 behind NAT)", "value": ""},
+                {"id": "auto", "type": "toggle", "label": "Start automatically when online", "value": False},
+                {"id": "now", "type": "toggle", "label": "Connect now", "value": True},
+            ]}
+    generated = {}
+
+    def build(v):
+        key = str(v.get("key", "")).strip()
+        if not key:
+            key = generated.get("key") or wg_genkey()
+            generated["key"] = key
+        cfg = {"name": str(v.get("name", "")), "private_key": key, "address": split_list(v.get("address", "")),
+               "dns": split_list(v.get("dns", "")), "autoconnect": bool(v.get("auto")),
+               "peers": [{"public_key": str(v.get("peer", "")), "endpoint": str(v.get("endpoint", "")).strip(),
+                          "allowed_ips": split_list(v.get("allowed", "")),
+                          "preshared_key": str(v.get("psk", "")).strip(), "keepalive": v.get("keepalive") or 0}]}
+        s = wg_settings(cfg)
+        return s, bool(v.get("now")), key
+    res = form_loop(spec, build)
+    if not res:
+        return
+    s, now, key = res
+    uuid = add_connection(s)
+    name = s["connection"]["id"]
+    if generated:
+        pub = wg_public(key)
+        if shutil.which("wl-copy"):
+            subprocess.run(["wl-copy"], input=pub, text=True, stderr=subprocess.DEVNULL)
+        say("Your WireGuard public key",
+            f"{name} was added with a new key pair. Give this public key to your VPN admin or provider "
+            "(it's safe to share, and it's on your clipboard). Connect once they've added it.", pub)
+        now = False
+    created(name, uuid, now)
+
+
+def ovpn_own_network(text: str) -> bool:
+    """True when an .ovpn file says not to take all internet traffic (`route-nopull`, or the server's
+    redirect-gateway filtered out). NetworkManager's importer drops those lines and then sends everything
+    through the VPN."""
+    own, block = False, ""
+    for line in text.splitlines():
+        line = line.strip()
+        if block:
+            block = "" if line == f"</{block}>" else block
+            continue
+        m = re.fullmatch(r"<([a-z0-9-]+)>", line)
+        if m:
+            block = m.group(1)
+            continue
+        w = re.split(r"\s+", line.replace('"', " ").replace("'", " ").strip())
+        if w[0] == "redirect-gateway":
+            return False
+        if w[0] == "route-nopull" or (w[:2] == ["pull-filter", "ignore"] and w[2:3] == ["redirect-gateway"]):
+            own = True
+    return own
+
+
+def import_file(path: str | None, name: str = "", dry_run: bool = False):
+    if not path:
+        if not gui():
+            sys.exit("usage: obuntu-vpn import FILE")
+        path = pick_file()
+        if not path:
+            return
+    path = os.path.abspath(os.path.expanduser(path))
+    kind = detect_file(path)
+    if not kind:
+        say("Not a VPN file", f"{os.path.basename(path)} doesn't look like a WireGuard (.conf) or OpenVPN (.ovpn) file.")
+        return 1
+    stem = pathlib.Path(path).stem
+    if gui() and not name and not dry_run:
+        fields = [{"id": "name", "type": "text", "label": "Name", "value": stem}]
+        if kind == "wireguard":
+            fields.append({"id": "auto", "type": "toggle", "label": "Start automatically when online", "value": False})
+        fields.append({"id": "now", "type": "toggle", "label": "Connect now", "value": True})
+        v = form({"title": f"Add {'WireGuard' if kind == 'wireguard' else 'OpenVPN'} VPN", "ok": "Add",
+                  "text": f"From {os.path.basename(path)}.", "fields": fields})
+        if v is None:
+            return
+        name = str(v.get("name", "")).strip() or stem
+        now, auto = bool(v.get("now")), bool(v.get("auto"))
+    else:
+        name, now, auto = name or stem, False, False
+    if kind == "wireguard":
+        cfg = parse_wg_conf(pathlib.Path(path).read_text(errors="ignore"))
+        cfg.update(name=name, autoconnect=auto)
+        try:
+            s = wg_settings(cfg)
+        except ValueError as e:
+            say("Can't use this file", str(e))
+            return 1
+        if dry_run:
+            print(json.dumps(redact(plain(s)), indent=2))
+            return 0
+        uuid = add_connection(s)
+        print(f"Added WireGuard VPN '{name}' ({uuid})")
+        created(name, uuid, now)
+        return 0
+    # OpenVPN: NetworkManager's own importer (handles inline and referenced certificates)
+    own = ["ipv4.never-default", "yes", "ipv6.never-default", "yes"] \
+        if ovpn_own_network(pathlib.Path(path).read_text(errors="ignore")) else []
+    if dry_run:
+        print(json.dumps({"type": "openvpn", "file": path, "name": name,
+                          "plugin_installed": plugin_installed("openvpn"),
+                          "steps": [f"nmcli connection import type openvpn file {path}",
+                                    f"connection.id={name}, connection.permissions=user:{USER}, autoconnect=no"
+                                    + (", only its own network (as the file says)" if own else "")]}, indent=2))
+        return 0
+    if not ensure_plugin("openvpn", ["import", path]):
+        return 1
+    r = run(["nmcli", "connection", "import", "type", "openvpn", "file", path])
+    m = re.search(r"\(([0-9a-f-]{36})\)", r.stdout)
+    if r.returncode != 0 or not m:
+        say("Couldn't add the VPN", "NetworkManager couldn't read this OpenVPN file.", (r.stderr or r.stdout).strip()[-800:])
+        return 1
+    uuid = m.group(1)
+    r = run(["nmcli", "connection", "modify", "uuid", uuid, "connection.id", name,
+             "connection.permissions", f"user:{USER}", "connection.autoconnect", "no", *own])
+    if own and r.returncode != 0:       # never leave a VPN behind that would take all traffic against the file
+        run(["nmcli", "connection", "delete", "uuid", uuid])
+        say("Couldn't add the VPN", "Its traffic setting couldn't be saved.", (r.stderr or r.stdout).strip()[-800:])
+        return 1
+    print(f"Added OpenVPN '{name}' ({uuid})")
+    created(name, uuid, now)
+    return 0
+
+
+def vpn_settings(kind: str, name: str, gateway: str, user: str, extra: dict | None = None,
+                 secrets: dict | None = None, data: dict | None = None) -> dict:
+    vpn = {"service-type": KINDS[kind][0], "data": ("a{ss}", data or {}), "secrets": ("a{ss}", secrets or {})}
+    if user:
+        vpn["user-name"] = user
+    s = {"connection": base_connection(name, "vpn"), "vpn": vpn,
+         "ipv4": {"method": "auto"}, "ipv6": {"method": "auto"}}
+    if extra:
+        s.update(extra)
+    return s
+
+
+def build_openconnect(name, protocol, gateway, user, sso=False) -> dict:
+    if protocol not in OC_NAMES:
+        raise ValueError(f"Unknown type {protocol}.")
+    gateway = gateway.strip()
+    if not gateway:
+        raise ValueError("Type the VPN server address your IT team gave you.")
+    if not name.strip():
+        raise ValueError("Give the VPN a name.")
+    data = {"gateway": gateway, "protocol": protocol, "authtype": "password", "enable_csd_trojan": "no",
+            "pem_passphrase_fsid": "no", "prevent_invalid_cert": "no", "stoken_source": "disabled",
+            "cookie-flags": "2", "gateway-flags": "2", "gwcert-flags": "2", "resolve-flags": "2",
+            "autoconnect-flags": "0", "certsigs-flags": "0", "lasthost-flags": "0", "xmlconfig-flags": "0"}
+    return vpn_settings("openconnect", name.strip(), gateway, user.strip(), data=data)
+
+
+def build_pw_vpn(kind, name, gateway, user, password="", psk="", remember=False) -> dict:
+    name, gateway, user = name.strip(), gateway.strip(), user.strip()
+    if not name:
+        raise ValueError("Give the VPN a name.")
+    if not gateway:
+        raise ValueError("Type the VPN server address.")
+    if not user:
+        raise ValueError("Type your VPN user name.")
+    flags = "0" if (remember and password) else "2"
+    secrets = {"password": password} if (remember and password) else {}
+    if kind == "l2tp":
+        if not psk:
+            raise ValueError("Type the pre-shared key (shared secret) your admin gave you.")
+        data = {"gateway": gateway, "user": user, "password-flags": flags, "ipsec-enabled": "yes",
+                "ipsec-psk-flags": "0"}
+        secrets["ipsec-psk"] = psk
+    elif kind == "ikev2":
+        data = {"address": gateway, "user": user, "method": "eap", "virtual": "yes", "encap": "no",
+                "ipcomp": "no", "proposal": "no", "password-flags": flags}
+    elif kind == "pptp":
+        data = {"gateway": gateway, "user": user, "password-flags": flags, "require-mppe": "yes",
+                "refuse-eap": "yes", "refuse-pap": "yes", "refuse-chap": "yes"}
+    else:
+        raise ValueError(kind)
+    return vpn_settings(kind, name, gateway, user, data=data, secrets=secrets)
+
+
+def psk_note(psk: str) -> str:
+    """A plain warning when a pre-shared key looks like a copy-paste slip (never shows the key)."""
+    if not psk:
+        return ""
+    if psk != psk.strip():
+        return "The pre-shared key starts or ends with a space."
+    if psk[0] in "\\\"'" or psk[-1] in "\\\"'":
+        ch = psk[0] if psk[0] in "\\\"'" else psk[-1]
+        where = "starts" if psk[0] == ch else "ends"
+        what = {"\\": "a backslash (\\)", '"': "a quote mark (\")", "'": "a quote mark (')"}[ch]
+        return f"The pre-shared key {where} with {what}, which is usually left over from copying it."
+    return ""
+
+
+def change_psk(v: dict, why: str = "") -> bool:
+    """Ask for a new L2TP pre-shared key in a form and save it. True when saved."""
+    if not gui():
+        print("Change the pre-shared key from the VPN menu in the desktop (obuntu-vpn), "
+              "or remove the VPN and add it again with add-l2tp --psk-file.", file=sys.stderr)
+        return False
+    old = str(nm_secrets(v["uuid"], "vpn").get("secrets", {}).get("ipsec-psk", ""))
+    text = why or "Type the pre-shared key (shared secret) exactly as your admin gave it to you."
+    note = psk_note(old)
+    if note:
+        text += "\n\nThe saved one: " + note[0].lower() + note[1:]
+    spec = {"title": f"Pre-shared key for {v['name']}", "ok": "Save and connect" if why else "Save",
+            "icon": "󰌾", "text": text,
+            "fields": [{"id": "psk", "type": "password", "label": "Pre-shared key (shared secret)"}]}
+
+    def build(x):
+        psk = str(x.get("psk", ""))
+        if not psk:
+            raise ValueError("Type the pre-shared key.")
+        n = psk_note(psk)
+        if n and not confirm("Check the pre-shared key", n + " Keep it exactly as typed?", "Keep it"):
+            raise ValueError("Type the pre-shared key again.")
+        return psk
+    psk = form_loop(spec, build)
+    if not psk:
+        return False
+    update_vpn(v["uuid"], data={"ipsec-psk-flags": "0"}, secrets={"ipsec-psk": psk})
+    notify("Pre-shared key saved", v["name"])
+    return True
+
+
+def edit_details(v: dict):
+    """Change the server and user name of a password VPN (L2TP, IKEv2, PPTP)."""
+    kind = v.get("type")
+    s = nm_settings(v["uuid"])
+    d = dict(s.get("vpn", {}).get("data", {}))
+    gkey = "address" if kind == "ikev2" else "gateway"
+    spec = {"title": f"Edit {v['name']}", "ok": "Save",
+            "fields": [{"id": "gateway", "type": "text", "label": "Server", "value": str(d.get(gkey, ""))},
+                       {"id": "user", "type": "text", "label": "User name", "value": str(d.get(USER_KEY[kind], ""))}]}
+
+    def build(x):
+        g, u = str(x.get("gateway", "")).strip(), str(x.get("user", "")).strip()
+        if not g:
+            raise ValueError("Type the VPN server address.")
+        if not u:
+            raise ValueError("Type your VPN user name.")
+        return g, u
+    r = form_loop(spec, build)
+    if r:
+        update_vpn(v["uuid"], data={gkey: r[0], USER_KEY[kind]: r[1]}, user_name=r[1])
+        notify("VPN updated", v["name"])
+
+
+def oc_has_sso() -> bool:
+    if not shutil.which("openconnect"):
+        return False
+    r = run(["openconnect", "--help"])
+    return "--external-browser" in (r.stdout + r.stderr)
+
+
+def add_openconnect_form():
+    if not ensure_plugin("openconnect", ["add", "openconnect"]):
+        return
+    sso_ok = oc_has_sso()
+    fields = [
+        {"id": "name", "type": "text", "label": "Name", "value": "Work VPN"},
+        {"id": "protocol", "type": "choice", "label": "Type", "value": "anyconnect",
+         "options": [{"value": p, "label": n, "hint": h} for p, n, h in OC_PROTOCOLS]},
+        {"id": "gateway", "type": "text", "label": "Server", "placeholder": "vpn.company.com",
+         "help": "The address you'd type into the vendor app (for some gateways, add the group: vpn.company.com/sales)."},
+        {"id": "user", "type": "text", "label": "User name", "value": USER},
+    ]
+    if sso_ok:
+        fields.append({"id": "signin", "type": "choice", "label": "Sign-in", "value": "password", "options": [
+            {"value": "password", "label": "User name and password", "hint": "plus a code if your company uses one"},
+            {"value": "sso", "label": "In my web browser (SSO)", "hint": "Okta, Microsoft, Google… sign-in pages"}]})
+    fields.append({"id": "now", "type": "toggle", "label": "Connect now", "value": True})
+    text = "Connects to company VPNs with the open-source OpenConnect client: no vendor app needed."
+    if not sso_ok:
+        text += (" Note: this OpenConnect version can't do browser (SSO) sign-in; if your company "
+                 "only signs in through a web page, this won't work yet.")
+    spec = {"title": "Add a work VPN", "ok": "Add", "text": text, "fields": fields}
+
+    def build(v):
+        s = build_openconnect(str(v.get("name", "")), str(v.get("protocol", "anyconnect")),
+                              str(v.get("gateway", "")), str(v.get("user", "")))
+        return s, v.get("signin") == "sso", bool(v.get("now"))
+    res = form_loop(spec, build)
+    if not res:
+        return
+    s, sso, now = res
+    uuid = add_connection(s)
+    st = state_load()
+    st.setdefault(uuid, {})["sso"] = sso
+    state_save(st)
+    created(s["connection"]["id"], uuid, now)
+
+
+def add_pw_form(kind: str):
+    if not ensure_plugin(kind, ["add", kind]):
+        return
+    titles = {"l2tp": "Add an L2TP/IPsec VPN", "ikev2": "Add an IKEv2 VPN", "pptp": "Add a PPTP VPN"}
+    texts = {"l2tp": "For routers and firewalls (Meraki, Synology, UniFi, Windows Server…) using L2TP with a pre-shared key.",
+             "ikev2": "IKEv2 with user name and password (EAP), e.g. Windows Server, strongSwan or commercial VPN services. "
+                      "The server's certificate is checked against the usual trusted authorities.",
+             "pptp": "⚠ PPTP is broken and insecure: anyone on the network can read your traffic. "
+                     "Use it only to reach old equipment, and ask for something better."}
+    # Tab order follows the page: server details, then your sign-in, then the options
+    # ("Remember password" sits right under the password it remembers).
+    fields = [{"id": "name", "type": "text", "label": "Name", "value": KINDS[kind][2]},
+              {"id": "gateway", "type": "text", "label": "Server", "placeholder": "vpn.example.com"}]
+    if kind == "l2tp":
+        fields.append({"id": "psk", "type": "password", "label": "Pre-shared key (shared secret)",
+                       "help": "Type or paste it exactly as given to you."})
+    fields += [{"id": "user", "type": "text", "label": "User name"},
+               {"id": "password", "type": "password", "label": "Password",
+                "help": "Leave empty to be asked each time you connect."}]
+    fields += [{"id": "remember", "type": "toggle", "label": "Remember password", "value": False},
+               {"id": "now", "type": "toggle", "label": "Connect now", "value": True}]
+    spec = {"title": titles[kind], "ok": "Add", "text": texts[kind], "danger": kind == "pptp", "fields": fields}
+    once = {}
+
+    def build(v):
+        pw = str(v.get("password", ""))
+        psk = str(v.get("psk", ""))
+        note = psk_note(psk) if kind == "l2tp" else ""
+        if note and not confirm("Check the pre-shared key", note + " Keep it exactly as typed?", "Keep it"):
+            raise ValueError("Type the pre-shared key again.")
+        s = build_pw_vpn(kind, str(v.get("name", "")), str(v.get("gateway", "")), str(v.get("user", "")),
+                         pw, psk, bool(v.get("remember")))
+        once["pw"] = "" if v.get("remember") else pw
+        return s, bool(v.get("now"))
+    res = form_loop(spec, build)
+    if not res:
+        return
+    s, now = res
+    uuid = add_connection(s)
+    name = s["connection"]["id"]
+    notify("VPN added", f"{name} is ready")
+    if now:
+        connect(find_vpn(uuid) or {"name": name, "uuid": uuid, "type": kind}, password=once.get("pw") or None)
+
+
+def add_menu(kind: str | None = None):
+    if not kind:
+        opts = [{"value": "file", "label": "From a file…", "hint": "WireGuard .conf or OpenVPN .ovpn from your provider or IT"},
+                {"value": "wireguard", "label": "WireGuard", "hint": "type in the details"},
+                {"value": "openconnect", "label": "Work VPN", "hint": "Cisco AnyConnect, GlobalProtect, Fortinet, Pulse/Ivanti, F5"},
+                {"value": "l2tp", "label": "L2TP/IPsec", "hint": "user name, password and pre-shared key"},
+                {"value": "ikev2", "label": "IKEv2", "hint": "user name and password"}]
+        if plugin_installed("pptp"):
+            opts.append({"value": "pptp", "label": "PPTP", "hint": "old and insecure"})
+        v = form({"title": "Add a VPN", "ok": "Next", "fields": [{"id": "k", "type": "choice", "value": "file", "options": opts}],
+                  "text": "Uses NetworkManager's built-in support: no vendor apps."})
+        if v is None:
+            return
+        kind = str(v.get("k"))
+    if kind in ("file", "import"):
+        import_file(None)
+    elif kind == "wireguard":
+        add_wireguard_form()
+    elif kind == "openconnect":
+        add_openconnect_form()
+    elif kind in ("l2tp", "ikev2", "pptp"):
+        add_pw_form(kind)
+    else:
+        say("Add a VPN", f"Unknown VPN type '{kind}'.")
+
+
+# ---------------------------------------------------------------- connecting
+def secret_file(lines: list[str]) -> str:
+    fd, path = tempfile.mkstemp(prefix="vpn-", dir=runtime_dir())  # 0600
+    with os.fdopen(fd, "w") as f:
+        f.write("".join(ln.replace("\n", "") + "\n" for ln in lines))
+    return path
+
+
+def nm_up(v: dict, lines: list[str] | None = None, retries: int = 2) -> bool:
+    path = secret_file(lines) if lines else None
+    notify("Connecting…", v["name"])
+    started = int(__import__("time").time()) - 1
+    try:
+        cmd = ["nmcli", "--wait", "90", "connection", "up", "uuid", v["uuid"]]
+        if path:
+            cmd += ["passwd-file", path]
+        r = run(cmd, stdin=subprocess.DEVNULL)
+    finally:
+        if path:
+            os.unlink(path)
+    if r.returncode == 0:
+        notify("VPN connected", v["name"])
+        mark_state(v["uuid"], since=int(time.time()), error=None)
+        if not PANEL:
+            print(f"Connected: {v['name']}")
+        return True
+    err = (r.stderr or r.stdout).strip()
+    if PANEL:
+        kind = v.get("type") or vpn_kind(v["uuid"], "vpn")
+        res = explain(err, kind, ipsec_log(started) if kind in ("l2tp", "ikev2") else "")
+        if res["code"] == "psk":
+            note = psk_note(str(nm_secrets(v["uuid"], "vpn").get("secrets", {}).get("ipsec-psk", "")))
+            if note:
+                res["text"] += " " + note
+        raise PanelStop(dict(res, ok=False, detail=err[-1500:]))
+    hint = ""
+    if re.search(r"secrets were required|no secrets|password", err, re.I):
+        hint = " The password (or pre-shared key) was probably wrong."
+    ih = ipsec_hint(started)
+    hint = ih or hint
+    kind = v.get("type") or vpn_kind(v["uuid"], "vpn")
+    if ih == PSK_HINT and kind == "l2tp":
+        # Let the user fix the key right here, in a form, and try again
+        # (change_psk adds a note when the saved key starts with a backslash etc.)
+        if gui() and retries > 0:
+            if change_psk(v, f"{v['name']} didn't connect.{hint}"):
+                return nm_up(v, lines, retries - 1)
+            return False
+        note = psk_note(str(nm_secrets(v["uuid"], "vpn").get("secrets", {}).get("ipsec-psk", "")))
+        if note:
+            hint += " " + note
+    say("Couldn't connect", f"{v['name']} didn't connect.{hint}", err[-800:])
+    return False
+
+
+PSK_HINT = (" The VPN server didn't accept the pre-shared key (shared secret) — it isn't the same as the"
+            " server's. Re-enter it exactly as given to you; an extra or missing character, space or"
+            " backslash is the usual cause. Your user name and password weren't checked yet.")
+
+
+def ipsec_log(since: int) -> str:
+    """strongSwan / xl2tpd log lines since SINCE (needs journal access; "" otherwise)."""
+    r = run(["journalctl", "--since", f"@{since}", "--no-pager", "-o", "cat",
+             "-t", "charon", "-t", "charon-systemd", "-t", "charon-nm", "-t", "xl2tpd", "-t", "nm-l2tp-service"])
+    return r.stdout if r.returncode == 0 else ""
+
+
+def ipsec_hint(since: int, log: str | None = None) -> str:
+    """Explain an L2TP/IPsec or IKEv2 failure in plain words from strongSwan's log.
+
+    NetworkManager only says "Timeout was reached"; charon's log shows which step failed.
+    Needs journal access (adm / systemd-journal group); otherwise returns ""."""
+    log = ipsec_log(since) if log is None else log
+    if not log.strip():
+        return ""
+    # IKEv2 (charon-nm): the server's certificate was fine but the user name or password wasn't
+    if re.search(r"EAP-MS-CHAPv2 failed|EAP_\w+ method failed|received EAP_FAILURE|EAP method \w+ failed", log):
+        return (" The VPN server didn't accept your user name or password. Check them (they are often"
+                " your work account's), then try again.")
+    if re.search(r"no proposal chosen|NO_PROPOSAL_CHOSEN", log):
+        return (" The VPN server and this PC couldn't agree on encryption settings. Ask whoever runs the VPN"
+                " which IKE/ESP algorithms it uses, or try the other VPN type (IKEv2 vs L2TP).")
+    if re.search(r"AUTHENTICATION_FAILED|authentication of .* failed|INVALID_HASH_INFORMATION|"
+                 r"received retransmit of response with ID 0, but next request already sent", log):
+        return PSK_HINT
+    if "sending packet" in log and "received packet" not in log:
+        return (" The VPN server didn't answer at all. Check the server address, and that this network"
+                " allows VPNs (UDP ports 500 and 4500); some public or work Wi-Fi blocks them.")
+    if re.search(r"CHILD_SA .* established", log) and re.search(r"xl2tpd|l2tp", log, re.I):
+        return (" The secure tunnel worked, but the VPN login didn't: the user name or password is probably"
+                " wrong, or the server needs a different login method (MS-CHAPv2/PAP).")
+    return ""
+
+
+def keyring(op: str, uuid: str, value: str = "", label: str = "") -> str:
+    if not shutil.which("secret-tool"):
+        return ""
+    attrs = ["service", "obuntu-vpn", "uuid", uuid]
+    if op == "get":
+        r = run(["secret-tool", "lookup", *attrs])
+        return r.stdout.rstrip("\n") if r.returncode == 0 else ""
+    if op == "set":
+        r = run(["secret-tool", "store", f"--label={label or 'VPN password'}", *attrs], input=value)
+        return "ok" if r.returncode == 0 else ""
+    run(["secret-tool", "clear", *attrs])
+    return ""
+
+
+def ask_password(title: str, text: str, user: str | None, user_label: str = "User name",
+                 code: bool = False, remember: bool = True) -> dict | None:
+    if PANEL:
+        if PANEL_IN.get("password"):
+            return {"user": str(PANEL_IN.get("user") or user or ""), "password": str(PANEL_IN["password"]),
+                    "code": str(PANEL_IN.get("code", "")), "remember": bool(PANEL_IN.get("remember"))}
+        need(["password"] + (["code"] if code else []), f"{text}: type your password.",
+             code="password", user=user or "", remember_ok=remember)
+    if gui():
+        fields = []
+        if user is not None:
+            fields.append({"id": "user", "type": "text", "label": user_label, "value": user})
+        fields.append({"id": "password", "type": "password", "label": "Password"})
+        if code:
+            fields.append({"id": "code", "type": "text", "label": "Code from your app or SMS (if asked)",
+                           "placeholder": "leave empty if your VPN doesn't use one"})
+        if remember:
+            fields.append({"id": "remember", "type": "toggle", "label": "Remember password", "value": False})
+        return form({"title": title, "text": text, "ok": "Connect", "icon": "󰌾", "fields": fields})
+    if sys.stdin.isatty():
+        import getpass
+        out = {}
+        if user is not None:
+            out["user"] = input(f"{user_label} [{user}]: ").strip() or user
+        out["password"] = getpass.getpass("Password: ")
+        if code:
+            out["code"] = input("Code (empty if none): ").strip()
+        out["remember"] = False
+        return out
+    print(f"{title}: a password is needed. Connect from the desktop (VPN menu) or a terminal.", file=sys.stderr)
+    return None
+
+
+def oc_authenticate(v: dict, s: dict, password: str | None, code: str, sso: bool, servercert: str) -> tuple[dict, str]:
+    data = s["vpn"]["data"]
+    cmd = ["openconnect", "--authenticate", f"--protocol={data.get('protocol', 'anyconnect')}"]
+    user = str(s["vpn"].get("user-name", "") or data.get("username", ""))
+    if user and not sso:
+        cmd.append(f"--user={user}")
+    if servercert:
+        cmd.append(f"--servercert={servercert}")
+    stdin = ""
+    if sso:
+        opener = shutil.which("xdg-open") or "xdg-open"
+        cmd.append(f"--external-browser={opener}")
+    else:
+        cmd.append("--passwd-on-stdin")
+        stdin = (password or "") + "\n" + (code + "\n" if code else "")
+    cmd.append(str(data.get("gateway", "")))
+    try:
+        r = run(cmd, input=stdin, timeout=300 if sso else 120)
+    except subprocess.TimeoutExpired:
+        return {}, "Signing in took too long."
+    vals = {}
+    for ln in r.stdout.splitlines():
+        m = re.match(r"^(COOKIE|HOST|CONNECT_URL|FINGERPRINT|RESOLVE)=(.*)$", ln)
+        if m:
+            try:
+                vals[m.group(1)] = (shlex.split(m.group(2)) or [""])[0]
+            except ValueError:
+                vals[m.group(1)] = m.group(2).strip("'\"")
+    if r.returncode == 0 and vals.get("COOKIE"):
+        return vals, ""
+    return {}, (r.stderr or r.stdout)
+
+
+def connect_openconnect(v: dict):
+    if not ensure_plugin("openconnect", ["up", v["uuid"]]):
+        return False
+    s = nm_settings(v["uuid"])
+    st = state_load()
+    me = st.get(v["uuid"], {})
+    sso = bool(me.get("sso"))
+    if sso and not oc_has_sso():
+        say("Browser sign-in not available",
+            "This VPN signs in through a web page (SSO), but the installed OpenConnect can't open a browser for "
+            "sign-in. Update the system (newer OpenConnect adds it), or ask IT whether a password sign-in is allowed.")
+        return False
+    password, code, remember = None, "", False
+    saved = "" if sso else keyring("get", v["uuid"])
+    for attempt in range(3):
+        if not sso and not password:
+            if saved and attempt == 0:
+                password = saved
+            else:
+                a = ask_password(f"Connect to {v['name']}", f"Sign in to {OC_NAMES.get(s['vpn']['data'].get('protocol'), 'the VPN')}.",
+                                 str(s["vpn"].get("user-name", "")), code=True, remember=bool(shutil.which("secret-tool")))
+                if not a or not a.get("password"):
+                    return False
+                password, code, remember = str(a["password"]), str(a.get("code", "")).strip(), bool(a.get("remember"))
+                if a.get("user") and a["user"] != s["vpn"].get("user-name", ""):
+                    update_vpn(v["uuid"], user_name=str(a["user"]))
+                    s = nm_settings(v["uuid"])
+        if sso:
+            notify("Sign in in your browser", f"Finish signing in to {v['name']} in the browser window.")
+        vals, err = oc_authenticate(v, s, password, code, sso, me.get("servercert", ""))
+        if vals:
+            break
+        pin = re.search(r"--servercert[= ](pin-sha256:\S+)", err)
+        if pin and not me.get("servercert"):
+            if not confirm("Trust this VPN server?",
+                           f"The certificate of {s['vpn']['data'].get('gateway')} isn't signed by a trusted authority "
+                           f"(fingerprint {pin.group(1)}). Only continue if your IT team says this is expected.",
+                           "Trust it", danger=True):
+                return False
+            me["servercert"] = pin.group(1)
+            st[v["uuid"]] = me
+            state_save(st)
+            continue
+        tail = "\n".join([ln for ln in err.strip().splitlines() if ln.strip()][-8:])
+        if re.search(r"external.browser|SAML|SSO|single sign", err, re.I) and not sso:
+            say("This VPN uses browser sign-in",
+                "Your company signs in through a web page (SSO). Remove this VPN and add it again with "
+                "Sign-in: In my web browser." if oc_has_sso() else
+                "Your company signs in through a web page (SSO), which the installed OpenConnect can't do yet.", tail)
+            return False
+        if saved and password == saved:
+            saved, password = "", None  # saved password failed: ask
+            continue
+        say("Couldn't sign in", f"{v['name']}: the server didn't accept the sign-in.", tail)
+        return False
+    else:
+        return False
+    if remember and password:
+        keyring("set", v["uuid"], password, f"VPN {v['name']}")
+    lines = [f"vpn.secrets.cookie:{vals['COOKIE']}",
+             f"vpn.secrets.gateway:{vals.get('CONNECT_URL') or vals.get('HOST') or s['vpn']['data'].get('gateway')}",
+             f"vpn.secrets.gwcert:{vals.get('FINGERPRINT', '')}"]
+    if vals.get("RESOLVE"):
+        lines.append(f"vpn.secrets.resolve:{vals['RESOLVE']}")
+    return nm_up(v, lines)
+
+
+def connect(v: dict, password: str | None = None) -> bool:
+    kind = v.get("type") or vpn_kind(v["uuid"], "vpn")
+    if kind == "wireguard":
+        return nm_up(v)
+    if kind == "openconnect":
+        return connect_openconnect(v)
+    if kind not in KINDS:
+        return nm_up(v)
+    if not ensure_plugin(kind, ["up", v["uuid"]]):
+        return False
+    s = nm_settings(v["uuid"])
+    data = dict(s.get("vpn", {}).get("data", {}))
+    if kind == "openvpn" and data.get("connection-type", "tls") not in ("password", "password-tls"):
+        return nm_up(v)
+    stored = data.get("password-flags", "0") == "0" and nm_secrets(v["uuid"], "vpn").get("secrets", {}).get("password")
+    if stored and not password:
+        return nm_up(v)
+    if password:
+        return nm_up(v, [f"vpn.secrets.password:{password}"])
+    ukey = USER_KEY[kind]
+    a = ask_password(f"Connect to {v['name']}", f"{kind_label(v)} VPN", str(data.get(ukey, "")))
+    if not a or not a.get("password"):
+        return False
+    user = str(a.get("user", "")).strip()
+    if user and user != data.get(ukey, ""):
+        update_vpn(v["uuid"], data={ukey: user})
+    if a.get("remember"):
+        update_vpn(v["uuid"], data={"password-flags": "0"}, secrets={"password": str(a["password"])})
+        return nm_up(v)
+    if data.get("password-flags", "0") == "0":
+        update_vpn(v["uuid"], data={"password-flags": "2"}, secrets={"password": None})
+    return nm_up(v, [f"vpn.secrets.password:{a['password']}"])
+
+
+def disconnect(v: dict) -> bool:
+    r = run(["nmcli", "connection", "down", "uuid", v["uuid"]])
+    if r.returncode == 0:
+        notify("VPN disconnected", v["name"])
+        print(f"Disconnected: {v['name']}")
+        return True
+    say("Couldn't disconnect", v["name"], (r.stderr or r.stdout).strip()[-400:])
+    return False
+
+
+# where NetworkManager's importer writes the certificates and private key found inside an .ovpn file
+OVPN_FILES = pathlib.Path(os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share")) / "networkmanagement/certificates/nm-openvpn"
+
+
+def extracted_files(uuid: str) -> set[pathlib.Path]:
+    """The importer's own copies this OpenVPN uses. Never a file the user picked from somewhere else."""
+    data = nm_settings(uuid).get("vpn", {}).get("data", {}) or {}
+    return {pathlib.Path(str(x)) for x in dict(data).values() if pathlib.Path(str(x)).parent == OVPN_FILES}
+
+
+def remove(v: dict) -> bool:
+    files: set[pathlib.Path] = set()
+    if v.get("type") == "openvpn":
+        files = extracted_files(v["uuid"])
+        for o in list_vpns() if files else []:
+            if o["uuid"] != v["uuid"] and o["type"] == "openvpn":
+                files -= extracted_files(o["uuid"])
+    r = run(["nmcli", "connection", "delete", "uuid", v["uuid"]])
+    if r.returncode != 0:
+        say("Couldn't remove the VPN", v["name"], (r.stderr or r.stdout).strip()[-400:])
+        return False
+    for f in files:                     # the private key would otherwise stay on disk for good
+        f.unlink(missing_ok=True)
+    keyring("clear", v["uuid"])
+    st = state_load()
+    if st.pop(v["uuid"], None) is not None:
+        state_save(st)
+    print(f"Removed: {v['name']}")
+    notify("VPN removed", v["name"])
+    return True
+
+
+def has_saved_password(v: dict) -> bool:
+    if v.get("type") == "openconnect":
+        return bool(keyring("get", v["uuid"]))
+    if v.get("type") in KINDS:
+        d = nm_settings(v["uuid"]).get("vpn", {}).get("data", {})
+        return d.get("password-flags", "") == "0" and bool(nm_secrets(v["uuid"], "vpn").get("secrets", {}).get("password"))
+    return False
+
+
+def vpn_actions(v: dict):
+    opts = [{"value": "down", "label": "Disconnect"} if v["active"] else {"value": "up", "label": "Connect"},
+            {"value": "rename", "label": "Rename…"}]
+    if v["type"] == "wireguard":
+        auto = nm_settings(v["uuid"]).get("connection", {}).get("autoconnect", True)
+        opts.append({"value": "auto", "label": "Start automatically: " + ("on" if auto else "off"),
+                     "hint": "turn " + ("off" if auto else "on")})
+    if v["type"] == "l2tp":
+        opts.append({"value": "psk", "label": "Change pre-shared key…", "hint": "the shared secret"})
+    if v["type"] in ("l2tp", "ikev2", "pptp"):
+        opts.append({"value": "edit", "label": "Change server or user name…"})
+    if has_saved_password(v):
+        opts.append({"value": "forget", "label": "Forget saved password"})
+    opts.append({"value": "remove", "label": "Remove…"})
+    a = form({"title": v["name"], "text": f"{kind_label(v)} · {'connected' if v['active'] else v['state']}",
+              "ok": "OK", "fields": [{"id": "a", "type": "choice", "value": opts[0]["value"], "options": opts}]})
+    if a is None:
+        return
+    act = a.get("a")
+    if act == "up":
+        connect(v)
+    elif act == "down":
+        disconnect(v)
+    elif act == "rename":
+        n = form({"title": "Rename VPN", "ok": "Rename", "fields": [{"id": "n", "type": "text", "label": "Name", "value": v["name"]}]})
+        if n and str(n.get("n", "")).strip():
+            run(["nmcli", "connection", "modify", "uuid", v["uuid"], "connection.id", str(n["n"]).strip()])
+    elif act == "psk":
+        if change_psk(v) and not v["active"] and confirm(f"Connect to {v['name']}?", "Try the new key now.", "Connect"):
+            connect(v)
+    elif act == "edit":
+        edit_details(v)
+    elif act == "auto":
+        auto = nm_settings(v["uuid"]).get("connection", {}).get("autoconnect", True)
+        run(["nmcli", "connection", "modify", "uuid", v["uuid"], "connection.autoconnect", "no" if auto else "yes"])
+    elif act == "forget":
+        if v["type"] == "openconnect":
+            keyring("clear", v["uuid"])
+        else:
+            update_vpn(v["uuid"], data={"password-flags": "2"}, secrets={"password": None})
+        notify("Password forgotten", v["name"])
+    elif act == "remove":
+        if confirm(f"Remove {v['name']}?", "The VPN and any password saved for it are deleted.", "Remove", danger=True):
+            remove(v)
+
+
+def open_panel(action: str) -> bool:
+    """Open the top-bar Network panel's VPN tab (add / import / list) instead of forms."""
+    if not gui() or not shutil.which("qs"):
+        return False
+    cfg = "/usr/share/obuntu/quickshell/shell.qml"
+    user_cfg = pathlib.Path(os.environ.get("XDG_CONFIG_HOME", str(HOME / ".config"))) / "quickshell/obuntu/shell.qml"
+    if user_cfg.is_file():
+        cfg = str(user_cfg)
+    try:
+        r = subprocess.run(["qs", "-p", cfg, "ipc", "call", "panel", "vpn", action],
+                           capture_output=True, text=True, timeout=5)
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return r.returncode == 0
+
+
+def menu():
+    if open_panel("list"):
+        return
+    if not gui():
+        print(__doc__.strip())
+        return
+    vs = list_vpns()
+    if not vs:
+        return add_menu()
+    opts = [{"value": x["uuid"], "label": ("● " if x["active"] else "") + x["name"],
+             "hint": kind_label(x) + (" · connected" if x["active"] else (" · " + x["state"] if x["state"] != "off" else ""))}
+            for x in vs]
+    opts += [{"value": "__add", "label": "Add a VPN…"}, {"value": "__file", "label": "Add from a file…"}]
+    v = form({"title": "VPN", "text": "Your VPN connections.", "ok": "Open",
+              "fields": [{"id": "v", "type": "choice", "value": opts[0]["value"], "options": opts}]})
+    if v is None:
+        return
+    sel = v.get("v")
+    if sel == "__add":
+        add_menu()
+    elif sel == "__file":
+        import_file(None)
+    else:
+        x = next((y for y in vs if y["uuid"] == sel), None)
+        if x:
+            vpn_actions(x)
+
+
+# ---------------------------------------------------------------- panel API
+# Plain words for why a VPN didn't connect. Pure: tested in system/vpn_tests.py.
+# code: what went wrong; needs: what the panel should ask for right in the VPN's row.
+REASONS = [
+    # (code, needs, pattern over NetworkManager / openconnect output, words)
+    ("plugin", ["install"], r"VPN service .* (not available|could not be found|failed to start)|no VPN plugin|"
+     r"plugin .* not (found|installed)",
+     "Support for this VPN type isn't installed yet."),
+    ("offline", [], r"no (suitable|usable) device|not connected to any network|Network is unreachable|"
+     r"no network connection",
+     "This computer isn't online. Connect to Wi-Fi or a cable first."),
+    ("server", [], r"Could not resolve|Name or service not known|Temporary failure in name resolution|"
+     r"unknown host|getaddrinfo failed|No address associated",
+     "The server address couldn't be found. Check it for typos."),
+    ("refused", [], r"Connection refused|No route to host|Host is unreachable",
+     "The server refused the connection. Check the address and port, or ask whoever runs the VPN if it's up."),
+    ("cert", ["trust"], r"certificate verify failed|server certificate|unknown certificate|SSL connection failure|"
+     r"--servercert",
+     "The server's certificate isn't trusted. Only continue if whoever runs the VPN says this is expected."),
+    ("otp", ["code"], r"one.time|OTP|token code|verification code|second factor|2FA|MFA",
+     "The server wants a one-time code from your authenticator app or SMS."),
+    ("auth", ["password"], r"secrets were required|no secrets|Login failed|auth(entication)? failed|"
+     r"wrong password|Invalid (user|credentials|password)|AUTH_FAILED|401 Unauthori[sz]ed|"
+     r"password .*(rejected|incorrect)",
+     "The user name or password wasn't accepted."),
+    ("timeout", [], r"Timeout was reached|timed out|activation .* timed",
+     "The VPN server didn't answer in time. Check the server address, and that this network allows VPNs "
+     "(some public and work Wi-Fi block them)."),
+]
+IPSEC_REASONS = [
+    # IKEv2 (charon-nm): the server's certificate was accepted, the user name or password wasn't
+    ("auth", ["password"], r"EAP-MS-CHAPv2 failed|EAP_\w+ method failed|received EAP_FAILURE|EAP method \w+ failed",
+     "The VPN server didn't accept your user name or password. Check them (often your work account's) and try again."),
+    ("proposal", [], r"no proposal chosen|NO_PROPOSAL_CHOSEN",
+     "This computer and the VPN server couldn't agree on encryption settings. Ask whoever runs the VPN "
+     "which IKE/ESP algorithms it uses, or try the other type (IKEv2 or L2TP)."),
+    ("psk", ["psk"], r"AUTHENTICATION_FAILED|authentication of .* failed|INVALID_HASH_INFORMATION|"
+     r"received retransmit of response with ID 0, but next request already sent",
+     "The server didn't accept the pre-shared key. Re-enter it exactly as you were given it: a missing or "
+     "extra character, space or backslash is the usual cause. Your password wasn't checked yet."),
+    ("noanswer", [], r"sending packet(?![\s\S]*received packet)",
+     "The VPN server didn't answer at all. Check the server address, and that this network allows VPNs "
+     "(UDP ports 500 and 4500)."),
+    ("auth", ["password"], r"CHILD_SA .* established[\s\S]*(xl2tpd|l2tp)|(xl2tpd|l2tp)[\s\S]*CHILD_SA .* established",
+     "The secure tunnel worked, but the sign-in didn't: the user name or password is probably wrong."),
+]
+
+
+def explain(err: str, kind: str = "", ipsec: str = "") -> dict:
+    """{"code", "needs", "text"} in plain words for a failed connect."""
+    if ipsec.strip():
+        for code, needs, pat, words in IPSEC_REASONS:
+            if re.search(pat, ipsec, re.I if code != "noanswer" else 0):
+                return {"code": code, "needs": list(needs), "text": words}
+    for code, needs, pat, words in REASONS:
+        if re.search(pat, err or "", re.I):
+            if code == "auth" and kind == "wireguard":
+                code, needs, words = "key", [], ("The server didn't accept this computer's key. Check that whoever "
+                                                 "runs the VPN added your public key.")
+            return {"code": code, "needs": list(needs), "text": words}
+    return {"code": "unknown", "needs": [], "text": "The VPN didn't connect. Show details has what the system said."}
+
+
+def mark_state(uuid: str, **kv):
+    """Merge per-VPN panel state (since, error); a value of None removes the key."""
+    st = state_load()
+    me = st.get(uuid, {})
+    for k, v in kv.items():
+        if v is None:
+            me.pop(k, None)
+        else:
+            me[k] = v
+    if me:
+        st[uuid] = me
+    else:
+        st.pop(uuid, None)
+    state_save(st)
+
+
+TYPE_CHOICES = [
+    # id, label, hint shown under the form
+    ("wireguard", "WireGuard", "Easiest with the .conf file from your provider: use Import below. Or type the "
+     "server and its public key; Obuntu makes your key pair and shows the public key to send back."),
+    ("openvpn", "OpenVPN", "OpenVPN needs the .ovpn file from your provider or IT team: use Import below."),
+    ("l2tp", "L2TP/IPsec", "Needs the server, your user name and the pre-shared key (shared secret). "
+     "Your password is asked when you connect."),
+    ("ikev2", "IKEv2", "Needs the server and your user name. Your password is asked when you connect."),
+    ("openconnect", "Company (AnyConnect, GlobalProtect…)", "Cisco AnyConnect, GlobalProtect, Fortinet, Pulse, F5: "
+     "pick which one, then type the server. You sign in when you connect."),
+]
+
+
+# ---------------------------------------------------------------- several VPNs at once
+def _nets(values) -> list:
+    """Networks out of texts such as "10.1.0.0/16"; never a default route, a single address or link-local / multicast."""
+    out = []
+    for x in values:
+        try:
+            n = ipaddress.ip_network(str(x).strip(), strict=False)
+        except ValueError:
+            continue
+        if n.prefixlen and n.prefixlen < n.max_prefixlen and not n.is_link_local and not n.is_multicast:
+            out.append(n)
+    return out
+
+
+def _wg_allowed(s: dict) -> list[str]:
+    return [str(x) for p in s.get("wireguard", {}).get("peers", []) for x in p.get("allowed-ips", [])]
+
+
+def wants_all(s: dict, kind: str) -> bool:
+    """True when this VPN takes all internet traffic, False when it is only for its own network."""
+    parts = [s.get(k, {}) for k in ("ipv4", "ipv6")]
+    used = [p for p in parts if str(p.get("method", "auto")) not in ("disabled", "ignore")] or parts
+    if all(bool(p.get("never-default", False)) for p in used):
+        return False
+    if kind == "wireguard":          # the usual ways to write "everything": 0.0.0.0/0, or its two halves
+        return any(x.endswith("/0") or x in ("0.0.0.0/1", "128.0.0.0/1", "::/1", "8000::/1") for x in _wg_allowed(s))
+    return True
+
+
+def own_nets(v: dict, s: dict) -> list:
+    """The networks a VPN is for: what it really routes when connected, else what its settings say."""
+    if v.get("active"):
+        r = run(["nmcli", "-g", "IP4.ROUTE,IP6.ROUTE", "connection", "show", "uuid", v["uuid"]])
+        return _nets(re.findall(r"dst = ([0-9A-Fa-f:.\\]+/\d+)", r.stdout.replace("\\:", ":")))
+    vals = [f"{r.get('dest')}/{int(r.get('prefix', 0))}" for k in ("ipv4", "ipv6") for r in s.get(k, {}).get("route-data", [])]
+    if v.get("type") == "wireguard":
+        vals += _wg_allowed(s) + [f"{a.get('address')}/{int(a.get('prefix', 32))}" for k in ("ipv4", "ipv6") for a in s.get(k, {}).get("address-data", [])]
+        vals = [x for x in vals if x not in ("0.0.0.0/1", "128.0.0.0/1", "::/1", "8000::/1")]
+    return _nets(vals)
+
+
+def shared_net(a: list, b: list) -> str:
+    """The network two VPNs both claim, or ""."""
+    for x in a:
+        for y in b:
+            if x.version == y.version and x.overlaps(y):
+                return str(x if x.prefixlen >= y.prefixlen else y)
+    return ""
+
+
+def set_traffic(v: dict, mode: str = "", domains: str | None = None) -> None:
+    """mode "all" or "own"; domains: names that belong to this VPN ("corp.example"), so only they are asked there."""
+    s = nm_settings(v["uuid"])
+    mode = mode or ("all" if wants_all(s, v.get("type", "")) else "own")
+    no = "yes" if mode == "own" else "no"
+    args = ["ipv4.never-default", no, "ipv6.never-default", no]
+    old = [str(x) for x in s.get("ipv4", {}).get("dns-search", [])]
+    names = [x.strip().strip(".").lower() for x in split_list(domains)] if domains is not None else [x.lstrip("~") for x in old if x.strip("~")]
+    for n in names:
+        if not re.fullmatch(r"(?=.{1,253}$)([a-z0-9_]([a-z0-9_-]{0,61}[a-z0-9_])?\.)*[a-z0-9_]([a-z0-9_-]{0,61}[a-z0-9_])?", n):
+            raise ValueError(f"'{n}' isn't a name like corp.example.")
+    for fam in ("ipv4", "ipv6"):
+        if str(s.get(fam, {}).get("method", "auto")) in ("disabled", "ignore"):
+            continue
+        everything = mode == "all" and v.get("type") == "wireguard" and bool(s.get(fam, {}).get("dns"))
+        args += [f"{fam}.dns-search", ",".join(["~"] * everything + ["~" + n for n in names]), f"{fam}.dns-priority", "-50" if everything else "0"]
+    r = run(["nmcli", "connection", "modify", "uuid", v["uuid"], *args])
+    if r.returncode != 0:
+        raise PanelStop({"ok": False, "code": "error", "text": "Couldn't save that.", "detail": (r.stderr or r.stdout)[-600:]})
+
+
+def check_clash(v: dict) -> None:
+    """Panel mode, before connecting: ask when this VPN and a connected one can't both have what they want."""
+    others = [o for o in list_vpns() if o["active"] and o["uuid"] != v["uuid"]]
+    if not others:
+        return
+    s = nm_settings(v["uuid"])
+    mine = own_nets(v, s)
+    for o in others:
+        os_ = nm_settings(o["uuid"])
+        switch = {"id": "switch:" + o["uuid"], "label": f"Switch: turn off {o['name']}"}
+        if wants_all(s, v["type"]) and wants_all(os_, o["type"]):
+            text = f"{o['name']} already carries all your internet traffic, and only one VPN can."
+            # A WireGuard VPN that only says "everything" has no network of its own to keep
+            if mine or v["type"] != "wireguard":
+                need(["confirm"], text + f" {v['name']} can connect for its own network only.", code="confirm",
+                     choices=[{"id": "own", "label": "Connect for its own network"}, switch])
+            need(["confirm"], text, code="confirm", choices=[switch])
+        net = shared_net(mine, own_nets(o, os_))
+        if net:
+            need(["confirm"], f"{v['name']} and {o['name']} both use the addresses {net}. With both on, those reach only one of them.",
+                 code="confirm", choices=[switch, {"id": "both", "label": "Connect anyway"}])
+
+
+def panel_status() -> dict:
+    """Everything the Network panel's VPN tab shows, in one JSON."""
+    vs = list_vpns(detail=True)
+    st = state_load()
+    now = int(time.time())
+    changed = False
+    out = []
+    full = {v["uuid"]: nm_settings(v["uuid"]) for v in vs}
+    live = {v["uuid"]: own_nets(v, full[v["uuid"]]) for v in vs if v["active"]} if sum(v["active"] for v in vs) > 1 else {}
+    for v in vs:
+        me = st.get(v["uuid"], {})
+        if v["active"] and not me.get("since"):
+            me["since"] = now        # connected outside Obuntu: count from when we first saw it
+            st[v["uuid"]] = me
+            changed = True
+        elif not v["active"] and me.get("since") and v["state"] not in ("activating",):
+            me.pop("since", None)
+            changed = True
+        err = me.get("error") if not v["active"] else None
+        state = "on" if v["active"] else "connecting" if v["state"] == "activating" else "failed" if err else "off"
+        out.append({"name": v["name"], "uuid": v["uuid"], "type": v["type"], "label": kind_label(v),
+                    "state": state, "since": me.get("since") if v["active"] else None, "error": err,
+                    "sso": bool(me.get("sso")), "traffic": "all" if wants_all(full[v["uuid"]], v["type"]) else "own", "note": ""})
+        for o in vs:
+            net = shared_net(live[v["uuid"]], live[o["uuid"]]) if v["uuid"] in live and o["uuid"] in live and o is not v else ""
+            if net:
+                out[-1]["note"] = f"{o['name']} uses {net} too: those addresses reach only one of them."
+                break
+    if changed:
+        try:
+            state_save(st)
+        except OSError:
+            pass
+    types = [{"id": k, "label": lbl, "hint": h, "installed": plugin_installed(k)} for k, lbl, h in TYPE_CHOICES]
+    return {"vpns": out, "connected": sum(1 for x in out if x["state"] == "on"), "total": len(out),
+            "types": types, "protocols": [{"id": p, "label": n} for p, n, _ in OC_PROTOCOLS], "now": now}
+
+
+def panel_details(v: dict) -> dict:
+    """Show details: what's set (never secrets) and the last error in full."""
+    s = nm_settings(v["uuid"])
+    d = dict(s.get("vpn", {}).get("data", {})) if s else {}
+    kind = v.get("type")
+    server = str(d.get("address") if kind == "ikev2" else d.get("gateway") or d.get("remote") or "")
+    if kind == "wireguard" and s:
+        peers = s.get("wireguard", {}).get("peers", [])
+        server = ", ".join(str(p.get("endpoint", "")) for p in peers if p.get("endpoint"))
+    user = str(s.get("vpn", {}).get("user-name", "") or d.get(USER_KEY.get(kind, "user"), "")) if s else ""
+    auto = bool(s.get("connection", {}).get("autoconnect", False)) if s else False
+    me = state_load().get(v["uuid"], {})
+    return {"name": v["name"], "uuid": v["uuid"], "type": kind, "label": kind_label(v), "server": server,
+            "user": user, "autoconnect": auto, "saved_password": has_saved_password(v),
+            "traffic": "all" if wants_all(s, kind) else "own", "networks": [str(n) for n in own_nets(v, s)][:6],
+            "domains": " ".join(str(x).lstrip("~") for x in (s or {}).get("ipv4", {}).get("dns-search", []) if str(x).strip("~")),
+            "state": v["state"], "error": me.get("error"), "editable": kind in ("l2tp", "ikev2", "pptp", "openconnect")}
+
+
+def read_panel_in() -> dict:
+    """Answers from the panel: one JSON object on stdin (never argv, never a file)."""
+    if sys.stdin is None or sys.stdin.isatty():
+        return {}
+    raw = sys.stdin.readline()        # one line: the panel keeps its end open
+    try:
+        d = json.loads(raw) if raw.strip() else {}
+    except ValueError:
+        return {}
+    return d if isinstance(d, dict) else {}
+
+
+def panel_run(fn, uuid: str = "") -> int:
+    """Run a panel action and print exactly one JSON line. Exit 0 ok, 3 needs input, 1 failed."""
+    global PANEL
+    PANEL = True
+    try:
+        import contextlib
+        import io
+        with contextlib.redirect_stdout(io.StringIO()):     # one JSON line is all the panel reads
+            res = fn() or {}
+        res = dict({"ok": True}, **res) if isinstance(res, dict) else {"ok": bool(res)}
+        if not res["ok"] and "text" not in res:
+            res["text"] = "That didn't work."
+    except PanelStop as e:
+        res = e.result
+    except NoShell:
+        res = {"ok": False, "code": "error", "text": "Something needed a window; try again from the panel."}
+    except Exception as e:  # D-Bus errors etc.
+        msg = e.get_dbus_message() if hasattr(e, "get_dbus_message") else str(e)
+        if "Insufficient privileges" in str(msg) or "PermissionDenied" in str(msg):
+            msg = "NetworkManager didn't allow this from here (only from your own desktop session)."
+        res = {"ok": False, "code": "error", "text": str(msg)[-400:] or "Something went wrong."}
+    if uuid and res.get("code") not in ("needs", "password", "confirm", "plugin") and not res.get("ok"):
+        mark_state(uuid, error={"code": res.get("code", "error"), "text": res.get("text", ""),
+                                "needs": res.get("needs", []), "detail": res.get("detail", ""), "at": int(time.time())})
+    print(json.dumps(res))
+    return 0 if res.get("ok") else 3 if res.get("needs") else 1
+
+
+def panel_connect(v: dict):
+    kind = v.get("type") or vpn_kind(v["uuid"], "vpn")
+    if kind == "l2tp" and PANEL_IN.get("psk"):
+        update_vpn(v["uuid"], data={"ipsec-psk-flags": "0"}, secrets={"ipsec-psk": str(PANEL_IN["psk"])})
+    mark_state(v["uuid"], error=None)
+    choice = str(PANEL_IN.get("choice") or "")
+    if choice == "own":
+        set_traffic(v, "own")
+    elif choice.startswith("switch:"):
+        other = find_vpn(choice.split(":", 1)[1])
+        if other and other["active"]:
+            disconnect(other)
+    elif choice == "both":
+        mark_state(v["uuid"], both=int(time.time()))        # not asked again when a password question follows
+    if time.time() - state_load().get(v["uuid"], {}).get("both", 0) > 300:
+        check_clash(v)          # still something else in the way: ask about that too
+    password = str(PANEL_IN.get("password") or "") or None
+    if password and kind in KINDS and kind != "openvpn":
+        ukey = USER_KEY[kind]
+        if PANEL_IN.get("user"):
+            update_vpn(v["uuid"], data={ukey: str(PANEL_IN["user"]).strip()})
+        if PANEL_IN.get("remember"):
+            update_vpn(v["uuid"], data={"password-flags": "0"}, secrets={"password": password})
+            password = None
+    ok = connect(v, password)
+    if not ok:
+        raise PanelStop({"ok": False, "code": "unknown", "needs": [], "text": "The VPN didn't connect."})
+    return {"name": v["name"], "state": "on"}
+
+
+def panel_add(a) -> dict:
+    """Inline Add VPN form: build, save, and say whether to connect now."""
+    kind, name, server, user = a.type, a.name.strip(), a.server.strip(), (a.user or "").strip()
+    if kind in KINDS and not plugin_installed(kind):
+        need(["install"], f"{KINDS[kind][2]} support isn't installed yet. Install it, then save again.",
+             code="plugin", install=kind)
+    extra = {}
+    if kind == "wireguard":
+        key = str(PANEL_IN.get("private_key") or "").strip() or wg_genkey()
+        cfg = {"name": name, "private_key": key, "address": split_list(a.address or ""), "dns": split_list(a.dns or ""),
+               "autoconnect": False,
+               "peers": [{"public_key": (a.peer_key or "").strip(), "endpoint": server,
+                          "allowed_ips": split_list(a.allowed_ips or "0.0.0.0/0, ::/0"),
+                          "preshared_key": str(PANEL_IN.get("psk") or "").strip(), "keepalive": 25}]}
+        s = wg_settings(cfg)
+        if not PANEL_IN.get("private_key"):
+            extra = {"public_key": wg_public(key),
+                     "text": "Added. Send this public key to whoever runs the VPN, then connect."}
+    elif kind == "openconnect":
+        s = build_openconnect(name, a.protocol or "anyconnect", server, user)
+    elif kind in ("l2tp", "ikev2", "pptp"):
+        s = build_pw_vpn(kind, name, server, user, password=str(PANEL_IN.get("password") or ""),
+                         psk=str(PANEL_IN.get("psk") or ""), remember=bool(PANEL_IN.get("remember")))
+    elif kind == "openvpn":
+        raise ValueError("OpenVPN needs the .ovpn file from your provider: use Import.")
+    else:
+        raise ValueError("Pick a VPN type.")
+    if a.dry_run:
+        return dict({"dry_run": True, "settings": redact(plain(s))}, **extra)
+    uuid = add_connection(s)
+    return dict({"uuid": uuid, "name": s["connection"]["id"], "connect": "public_key" not in extra}, **extra)
+
+
+VPN_FILE_DIRS = ("Downloads", "Desktop", "Documents", ".")
+
+
+def _value_error_to_stop(fn):
+    """Form checks raise ValueError("plain words"): show them in the form, not as a crash."""
+    try:
+        return fn()
+    except ValueError as e:
+        raise PanelStop({"ok": False, "code": "invalid", "text": str(e)})
+
+
+def find_vpn_files(home: pathlib.Path | None = None, limit: int = 20) -> list[dict]:
+    """WireGuard .conf / OpenVPN .ovpn files in the usual places, newest first (for Import)."""
+    home = home or HOME
+    seen, out = set(), []
+    for d in VPN_FILE_DIRS:
+        base = home / d
+        if not base.is_dir():
+            continue
+        pats = ("*.conf", "*.ovpn", "*/*.conf", "*/*.ovpn") if d != "." else ("*.conf", "*.ovpn")
+        for pat in pats:
+            for f in base.glob(pat):
+                try:
+                    rp = f.resolve()
+                    if rp in seen or not f.is_file() or f.stat().st_size > 512 * 1024:
+                        continue
+                except OSError:
+                    continue
+                seen.add(rp)
+                kind = detect_file(str(f))
+                if kind:
+                    out.append({"path": str(f), "name": f.stem, "type": kind, "mtime": int(f.stat().st_mtime),
+                                "where": "~/" + str(f.relative_to(home)) if str(f).startswith(str(home)) else str(f)})
+    out.sort(key=lambda x: -x["mtime"])
+    return out[:limit]
+
+
+def read_secret_file(p: str | None) -> str:
+    if not p:
+        return ""
+    return (sys.stdin.read() if p == "-" else pathlib.Path(p).read_text()).strip()
+
+
+def emit(s: dict, dry: bool) -> int:
+    if dry:
+        print(json.dumps(redact(plain(s)), indent=2))
+        return 0
+    uuid = add_connection(s)
+    print(f"Added '{s['connection']['id']}' ({uuid})")
+    return 0
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(prog="obuntu-vpn", description="VPNs with NetworkManager, no vendor apps.")
+    sub = ap.add_subparsers(dest="cmd")
+    sub.add_parser("menu")
+    p = sub.add_parser("list"); p.add_argument("--json", action="store_true")
+    p = sub.add_parser("status"); p.add_argument("--json", action="store_true")
+    for c in ("up", "down", "toggle", "remove"):
+        p = sub.add_parser(c); p.add_argument("name"); p.add_argument("--panel", action="store_true")
+    p = sub.add_parser("import"); p.add_argument("file", nargs="?"); p.add_argument("--name", default="")
+    p.add_argument("--dry-run", action="store_true"); p.add_argument("--panel", action="store_true")
+    p = sub.add_parser("add"); p.add_argument("kind", nargs="?")
+    # Network panel (JSON in/out, never a window): see panel_* above
+    sub.add_parser("panel", help="VPN tab status as JSON")
+    sub.add_parser("files", help="VPN files found in Downloads, Desktop, Documents (JSON)")
+    for c in ("connect", "disconnect", "details", "clear-error", "forget-password"):
+        p = sub.add_parser(c); p.add_argument("name"); p.add_argument("--panel", action="store_true")
+    p = sub.add_parser("edit"); p.add_argument("name"); p.add_argument("--new-name", default="")
+    p.add_argument("--server", default=""); p.add_argument("--user", default="")
+    p.add_argument("--autoconnect", choices=["yes", "no"]); p.add_argument("--panel", action="store_true")
+    p.add_argument("--traffic", choices=["all", "own"], default=""); p.add_argument("--domains")
+    p = sub.add_parser("add-quick")
+    p.add_argument("--type", required=True, choices=[k for k, _, _ in TYPE_CHOICES] + ["pptp"])
+    p.add_argument("--name", required=True); p.add_argument("--server", default="")
+    p.add_argument("--user", default=""); p.add_argument("--protocol", default="anyconnect")
+    p.add_argument("--peer-key", default=""); p.add_argument("--address", default="")
+    p.add_argument("--dns", default=""); p.add_argument("--allowed-ips", default="")
+    p.add_argument("--dry-run", action="store_true"); p.add_argument("--panel", action="store_true")
+    p = sub.add_parser("install-plugin"); p.add_argument("kind", choices=list(KINDS))
+    p = sub.add_parser("add-wireguard")
+    p.add_argument("--name", required=True); p.add_argument("--address", required=True)
+    p.add_argument("--peer-key", required=True); p.add_argument("--endpoint", required=True)
+    p.add_argument("--private-key-file"); p.add_argument("--generate", action="store_true")
+    p.add_argument("--dns", default=""); p.add_argument("--allowed-ips", default="0.0.0.0/0, ::/0")
+    p.add_argument("--psk-file"); p.add_argument("--keepalive", type=int, default=0)
+    p.add_argument("--autoconnect", action="store_true"); p.add_argument("--dry-run", action="store_true")
+    p = sub.add_parser("add-openconnect")
+    p.add_argument("--name", required=True); p.add_argument("--protocol", default="anyconnect", choices=list(OC_NAMES))
+    p.add_argument("--gateway", required=True); p.add_argument("--user", default="")
+    p.add_argument("--sso", action="store_true"); p.add_argument("--dry-run", action="store_true")
+    for k in ("l2tp", "ikev2", "pptp"):
+        p = sub.add_parser(f"add-{k}")
+        p.add_argument("--name", required=True); p.add_argument("--gateway", required=True)
+        p.add_argument("--user", required=True); p.add_argument("--dry-run", action="store_true")
+        if k == "l2tp":
+            p.add_argument("--psk-file", required=True, help="file holding the pre-shared key ('-' = stdin)")
+    p = sub.add_parser("pqc-status", help="Report WireGuard PresharedKey / Rosenpass post-quantum status")
+    p.add_argument("--json", action="store_true")
+    p = sub.add_parser("pqc-psk", help="Apply or rotate a 256-bit WireGuard PresharedKey on an existing profile")
+    p.add_argument("name", help="Existing WireGuard connection name or UUID")
+    p.add_argument("--psk-file", default=None, help="Read 32-byte base64 WireGuard PSK from file ('-' = stdin); generates one if omitted")
+    p.add_argument("--peer", default="", help="Optional peer public key to update (default: all peers)")
+    p.add_argument("-o", "--out", default=None, help="Save applied PSK to a 0600 file for peer exchange")
+    p.add_argument("--dry-run", action="store_true", help="Preview changes without modifying NetworkManager")
+    p.add_argument("--json", action="store_true", help="Emit JSON output (never prints raw PSK)")
+    a = ap.parse_args()
+    c = a.cmd or "menu"
+    global PANEL_IN
+    if c == "panel":
+        print(json.dumps(panel_status()))
+        return 0
+    if c == "files":
+        print(json.dumps(find_vpn_files()))
+        return 0
+    if c == "install-plugin":
+        pk = KINDS[a.kind][1]
+        print(f"Installing {KINDS[a.kind][2]} support: {' '.join(pk)}", flush=True)
+        return subprocess.call(["pkexec", "env", "DEBIAN_FRONTEND=noninteractive", "apt-get", "install", "-y", *pk])
+    if getattr(a, "panel", False) or c in ("details", "clear-error", "forget-password", "add-quick"):
+        PANEL_IN = read_panel_in() if c in ("connect", "add-quick", "edit") else {}
+        if c == "add-quick":
+            def add():
+                return panel_add(a)
+            return panel_run(lambda: _value_error_to_stop(add))
+        if c == "import":
+            return panel_run(lambda: {"ok": (import_file(a.file, a.name or "", a.dry_run) or 0) == 0,
+                                      "name": a.name or pathlib.Path(a.file or "vpn").stem, "connect": True})
+        v = find_vpn(a.name)
+        if not v:
+            print(json.dumps({"ok": False, "code": "missing", "text": f"There's no VPN called {a.name} any more."}))
+            return 1
+        if c in ("connect", "up"):
+            return panel_run(lambda: panel_connect(v), v["uuid"])
+        if c in ("disconnect", "down"):
+            return panel_run(lambda: {"ok": disconnect(v)})
+        if c == "details":
+            return panel_run(lambda: panel_details(v))
+        if c == "clear-error":
+            return panel_run(lambda: mark_state(v["uuid"], error=None))
+        if c == "forget-password":
+            def forget():
+                if v["type"] == "openconnect":
+                    keyring("clear", v["uuid"])
+                else:
+                    update_vpn(v["uuid"], data={"password-flags": "2"}, secrets={"password": None})
+            return panel_run(forget)
+        if c == "remove":
+            return panel_run(lambda: {"ok": remove(v)})
+        if c == "edit":
+            def edit():
+                if a.new_name.strip() and a.new_name.strip() != v["name"]:
+                    r = run(["nmcli", "connection", "modify", "uuid", v["uuid"], "connection.id", a.new_name.strip()])
+                    if r.returncode != 0:
+                        raise PanelStop({"ok": False, "code": "error", "text": "Couldn't rename it.",
+                                         "detail": (r.stderr or r.stdout)[-600:]})
+                if a.traffic or a.domains is not None:
+                    try:
+                        set_traffic(v, a.traffic, a.domains)
+                    except ValueError as e:
+                        raise PanelStop({"ok": False, "code": "error", "text": str(e)})
+                if a.autoconnect:
+                    run(["nmcli", "connection", "modify", "uuid", v["uuid"], "connection.autoconnect", a.autoconnect])
+                kind = v.get("type")
+                if (a.server.strip() or a.user.strip()) and kind in ("l2tp", "ikev2", "pptp"):
+                    gkey = "address" if kind == "ikev2" else "gateway"
+                    d = {}
+                    if a.server.strip():
+                        d[gkey] = a.server.strip()
+                    if a.user.strip():
+                        d[USER_KEY[kind]] = a.user.strip()
+                    update_vpn(v["uuid"], data=d, user_name=a.user.strip() or None)
+                elif (a.server.strip() or a.user.strip()) and kind == "openconnect":
+                    update_vpn(v["uuid"], data={"gateway": a.server.strip()} if a.server.strip() else {},
+                               user_name=a.user.strip() or None)
+                if kind == "l2tp" and PANEL_IN.get("psk"):
+                    update_vpn(v["uuid"], data={"ipsec-psk-flags": "0"}, secrets={"ipsec-psk": str(PANEL_IN["psk"])})
+                return {"name": a.new_name.strip() or v["name"]}
+            return panel_run(edit)
+        print(json.dumps({"ok": False, "code": "error", "text": f"{c} has no panel mode."}))
+        return 2
+    try:
+        if c == "menu":
+            menu()
+        elif c in ("list", "status"):
+            vs = list_vpns(detail=True)
+            if c == "status" or a.json:
+                out = {"active": [v["name"] for v in vs if v["active"]],
+                       "all": [{"name": v["name"], "type": v["type"], "active": v["active"], "state": v["state"],
+                                "uuid": v["uuid"]} for v in vs]}
+                print(json.dumps(out if c == "status" else out["all"], indent=None if c == "status" else 2))
+            elif not vs:
+                print("No VPNs yet. Add one: obuntu-vpn add  (or obuntu-vpn import FILE)")
+            else:
+                for v in vs:
+                    print(f"  {'●' if v['active'] else '○'} {v['name']:<28} {kind_label(v):<36} {v['state']}")
+        elif c in ("up", "down", "toggle", "remove"):
+            v = find_vpn(a.name)
+            if not v:
+                say("No such VPN", f"There's no VPN called '{a.name}'.")
+                return 1
+            if c == "toggle":
+                c = "down" if v["active"] else "up"
+            ok = {"up": connect, "down": disconnect, "remove": remove}[c](v)
+            return 0 if ok else 1
+        elif c == "import":
+            if not a.file and open_panel("import"):
+                return 0
+            return import_file(a.file, a.name, a.dry_run) or 0
+        elif c == "add":
+            if not gui():
+                print("Adding a VPN opens a form in the desktop. From a terminal use: obuntu-vpn import FILE, "
+                      "or add-wireguard / add-openconnect / add-l2tp / add-ikev2 / add-pptp (see --help).", file=sys.stderr)
+                return 1
+            if a.kind in (None, "") and open_panel("add"):
+                return 0
+            add_menu(a.kind)
+        elif c == "add-wireguard":
+            if a.generate == bool(a.private_key_file):
+                sys.exit("give exactly one of --private-key-file FILE (or '-' for stdin) and --generate")
+            key = wg_genkey() if a.generate else read_secret_file(a.private_key_file)
+            cfg = {"name": a.name, "private_key": key, "address": split_list(a.address), "dns": split_list(a.dns),
+                   "autoconnect": a.autoconnect,
+                   "peers": [{"public_key": a.peer_key, "endpoint": a.endpoint, "allowed_ips": split_list(a.allowed_ips),
+                              "preshared_key": read_secret_file(a.psk_file), "keepalive": a.keepalive}]}
+            try:
+                s = wg_settings(cfg)
+            except ValueError as e:
+                sys.exit(str(e))
+            rc = emit(s, a.dry_run)
+            print(f"Your public key (give it to the VPN admin): {wg_public(key)}")
+            return rc
+        elif c == "add-openconnect":
+            try:
+                s = build_openconnect(a.name, a.protocol, a.gateway, a.user)
+            except ValueError as e:
+                sys.exit(str(e))
+            if not a.dry_run and not plugin_installed("openconnect"):
+                sys.exit("Install network-manager-openconnect first.")
+            rc = emit(s, a.dry_run)
+            if a.sso and not a.dry_run:
+                st = state_load(); st.setdefault(s["connection"]["uuid"], {})["sso"] = True; state_save(st)
+            return rc
+        elif c.startswith("add-"):
+            k = c[4:]
+            try:
+                s = build_pw_vpn(k, a.name, a.gateway, a.user, psk=read_secret_file(getattr(a, "psk_file", None)))
+            except ValueError as e:
+                sys.exit(str(e))
+            if not a.dry_run and not plugin_installed(k):
+                sys.exit(f"Install {' '.join(KINDS[k][1])} first.")
+            return emit(s, a.dry_run)
+        elif c == "pqc-status":
+            st = wg_pqc_status()
+            if a.json:
+                print(json.dumps(st, indent=2))
+            else:
+                print(f"Post-Quantum VPN status: {st['pqc_status']} (pq_ready={'yes' if st['pq_ready'] else 'no'})")
+                print(f"Rosenpass: {'active' if st['rosenpass_active'] else ('installed (inactive)' if st['rosenpass_installed'] else 'not installed')}")
+                if not st["wireguard_profiles"]:
+                    print("No WireGuard profiles configured.")
+                else:
+                    for p in st["wireguard_profiles"]:
+                        dot = "●" if p["active"] else "○"
+                        psk_label = (
+                            f"256-bit PSK ({p['peers_with_psk']}/{p['peers_total'] or p['peers_with_psk']} peers, 128-bit PQ)"
+                            if p["has_psk"]
+                            else "no PSK (classical Curve25519)"
+                        )
+                        print(f"  {dot} {p['name']:<28} {p['state']:<12} {psk_label}")
+            return 0
+        elif c == "pqc-psk":
+            try:
+                res = wg_pqc_psk(
+                    a.name,
+                    psk_file=a.psk_file,
+                    peer_pub=a.peer,
+                    out_file=a.out,
+                    dry_run=a.dry_run,
+                )
+            except ValueError as e:
+                print(f"obuntu-vpn: {e}", file=sys.stderr)
+                return 1
+            if a.json or a.dry_run:
+                print(json.dumps(res, indent=2))
+            else:
+                print(
+                    f"Applied 256-bit WireGuard PSK to '{res['name']}' "
+                    f"(fp={res['psk_fingerprint']}, peers={res.get('peers_updated', 0)}, 128-bit PQ symmetric)"
+                )
+                if res.get("out_file"):
+                    print(f"Saved PSK to {res['out_file']} (mode 0600)")
+                if res.get("reapply_active"):
+                    print("Active connection re-applied." if res.get("reapplied") else "Reconnect the VPN to activate the rotated PSK.")
+            return 0
+    except NoShell:
+        print("The Obuntu desktop shell isn't running, so the VPN form can't be shown. "
+              "Use the command-line options instead (obuntu-vpn --help).", file=sys.stderr)
+        return 2
+    except Exception as e:  # D-Bus errors etc.: say it in words, never a traceback in a GUI flow
+        msg = e.get_dbus_message() if hasattr(e, "get_dbus_message") else str(e)
+        if "PermissionDenied" in str(getattr(e, "get_dbus_name", lambda: "")()) or "Insufficient privileges" in str(msg):
+            msg = ("NetworkManager didn't allow this: VPNs can be added and changed from your own desktop "
+                   "session (not over SSH or sudo).")
+        if gui():
+            say("VPN", "Something went wrong.", str(msg)[-600:])
+            return 1
+        print(f"obuntu-vpn: {msg}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

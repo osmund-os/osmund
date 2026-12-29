@@ -1,0 +1,100 @@
+#!/usr/bin/env bash
+set -euo pipefail
+source /usr/local/lib/obuntu/sh/common.sh
+
+usage() {
+  cat <<'EOF'
+Obuntu — Stripped-back Ubuntu 26.04 LTS + Hyprland Desktop + CE+ Security
+
+Usage: obuntu <command> [args]
+
+Commands:
+  about              Show Obuntu, Ubuntu OS, Qualys & CE+ status
+  menu [section]     Open unified command menu
+  quick-actions      Open Quick Actions palette (Super+Ctrl+Alt+Space)
+  setup [module]     Open Setup menu (wifi, audio, bluetooth, display, keyboard, power, security, fido2, fingerprint, qualys)
+  security [action]  Open Security & Cyber Essentials Plus suite
+  privacy [action]   Manage zero-telemetry privacy shields (status, harden, toggle)
+  appimage [args]    Add, run, sync or remove AppImages with automatic icon extraction
+  remote [action]    One-toggle Remote Phone Dev Mode (AC stay-awake + Tailscale + lock)
+  connect [action]   Browse Tailscale peers, SMB/SFTP shares & pin to Files sidebar
+  sync [action]      Encrypted 30-second workstation state backup & restore
+  project [list]     Instant fuzzy git repo switcher (Super+P)
+  clipboard [action] Pick history, redact secrets/PII, or wipe clipboard
+  theme [args]       List, set, toggle dark/light or roll back themes
+  update [args]      Run instant upstream security & desktop updates
+  diag [args]        Run system, CE+, Qualys & AI diagnostics (--ai, --json, --evidence)
+  mem [status|trim]  Show live RAM / ZRAM footprint or trim caches
+  dictate [args]     Control local AI voice dictation (toggle, start, stop, status, setup)
+  ai [args]          Universal AI hub (local models, subscriptions, direct APIs & routing)
+  computer [args]    Model-agnostic desktop computer control, live HUD & visual co-pilot
+  capture [mode]     Screenshot, screen recording, OCR, colour picker
+  webapp [args]      Create/manage isolated desktop web applications
+  pkg [args]         Approved APT software catalogue (search, install, remove, list)
+  hotkeys            Show keyboard shortcut reference
+  recovery [args]    Configuration snapshot & rollback manager
+  profile [name]     Show or switch profile (standard, developer, enterprise)
+  init-user          Initialise/sync user dotfiles from packaged defaults
+EOF
+}
+
+cmd="${1:-help}"
+shift || true
+
+case "$cmd" in
+  about)
+    source /etc/obuntu/release
+    echo "${OBUNTU_NAME} ${OBUNTU_VERSION} (${OBUNTU_BASE_OS})"
+    [[ "$(cat /etc/obuntu/edition 2>/dev/null)" == server ]] && echo "Edition:    No desktop"
+    echo "Base OS:    $(grep '^PRETTY_NAME=' /etc/os-release | cut -d= -f2- | tr -d '\"')"
+    echo "Kernel:     $(uname -r)"
+    echo "Profile:    $(obuntu_profile)"
+    echo "GNOME:      Excluded (stripped-back official Ubuntu LTS)"
+    echo "Qualys ID:  $(grep '^ID=' /etc/os-release | cut -d= -f2) $(grep '^VERSION_ID=' /etc/os-release | cut -d= -f2- | tr -d '\"')"
+    ;;
+  menu)          exec obuntu-menu "$@" ;;
+  quick-actions) exec obuntu-quick-actions "$@" ;;
+  setup)         exec obuntu-setup "$@" ;;
+  security)      exec obuntu-security "$@" ;;
+  privacy)       exec obuntu-privacy "$@" ;;
+  appimage)      exec obuntu-appimage "$@" ;;
+  remote)        exec obuntu-remote "$@" ;;
+  connect)       exec obuntu-connect "$@" ;;
+  sync)          exec obuntu-sync "$@" ;;
+  project)       exec obuntu-project "$@" ;;
+  clipboard)     exec obuntu-clipboard "$@" ;;
+  theme)         exec obuntu-theme-set "$@" ;;
+  update)        exec obuntu-update "$@" ;;
+  diag)          exec obuntu-diag "$@" ;;
+  mem)           exec obuntu-mem "$@" ;;
+  dictate)       exec obuntu-dictate "$@" ;;
+  ai)            exec obuntu-ai "$@" ;;
+  computer)      exec obuntu-computer "$@" ;;
+  capture)       exec obuntu-capture "$@" ;;
+  webapp)        exec obuntu-webapp "$@" ;;
+  pkg)           exec obuntu-pkg "$@" ;;
+  hotkeys)       exec obuntu-hotkeys "$@" ;;
+  recovery)      exec obuntu-recovery "$@" ;;
+  profile)
+    if [[ $# -eq 0 ]]; then
+      obuntu_profile
+    else
+      case "$1" in
+        standard|developer|enterprise)
+          echo "$1" | sudo tee /etc/obuntu/profile >/dev/null
+          echo "Profile set to: $1"
+          ;;
+        *) echo "Invalid profile: $1 (use standard, developer, enterprise)" >&2; exit 1 ;;
+      esac
+    fi
+    ;;
+  init-user)
+    exec /usr/local/lib/obuntu/sh/init-user.sh "$@"
+    ;;
+  help|-h|--help) usage ;;
+  *)
+    echo "Unknown command: $cmd" >&2
+    usage
+    exit 1
+    ;;
+esac

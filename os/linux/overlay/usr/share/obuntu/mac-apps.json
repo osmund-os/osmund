@@ -1,0 +1,4 @@
+{
+  "_comment": "Base Obuntu ships zero bundled or hardcoded Mac apps. Install any macOS .dmg, .pkg, .zip, or .app directly with `obuntu-mac-aot install <file>`.",
+  "apps": []
+}

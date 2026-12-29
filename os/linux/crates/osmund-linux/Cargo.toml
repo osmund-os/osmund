@@ -1,0 +1,16 @@
+[package]
+name = "osmund-linux"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+homepage.workspace = true
+repository.workspace = true
+description = "OSmund Linux (Ubuntu 26.04 LTS) adapter implementing osmund-core, osmund-mcp, and osmund-doctor-core traits"
+
+[dependencies]
+osmund-core = { path = "../../../../core/crates/osmund-core" }
+osmund-mcp = { path = "../../../../core/crates/osmund-mcp" }
+osmund-doctor-core = { path = "../../../../core/crates/osmund-doctor-core" }
+
+[lints]
+workspace = true
