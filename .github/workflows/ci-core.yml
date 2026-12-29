@@ -10,12 +10,7 @@ on:
       - 'os/headless/**'
       - '.github/workflows/ci-core.yml'
   pull_request:
-    paths:
-      - 'Cargo.toml'
-      - 'core/**'
-      - 'runtimes/abi-core/**'
-      - 'os/headless/**'
-      - '.github/workflows/ci-core.yml'
+    branches: [main]
 
 jobs:
   rust-traits:
