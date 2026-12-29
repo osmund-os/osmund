@@ -249,6 +249,28 @@ class SemanticMcpTests(unittest.TestCase):
                 srv_sock.close()
                 th.join(timeout=2.0)
 
+    def test_root_pillar_socket_discovery_priority_and_router_cache(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="osmund-pillar-socks-") as td:
+            rt_dir = _pl.Path(td)
+            # Create canonical pillar sockets matching osmund-linux::SemanticSockets & osmund-doctor-core
+            for name in ("osmund-doctor.sock", "osmund-wm.sock", "osmund-shell.sock"):
+                (rt_dir / name).touch()
+            with mock.patch.dict("os.environ", {"XDG_RUNTIME_DIR": str(rt_dir), "OSMUND_SEMANTIC_MCP_SERVERS": ""}, clear=False):
+                eps = SM.discover_servers(include_path_bins=False)
+                # Priority order: osmund-shell -> osmund-wm -> osmund-doctor
+                self.assertEqual([e.name for e in eps[:3]], ["osmund-shell", "osmund-wm", "osmund-doctor"])
+                self.assertTrue(all(e.transport == "unix" for e in eps[:3]))
+
+                router = SM.SemanticMcpRouter()
+                self.addCleanup(router.close)
+                with mock.patch.object(SM, "discover_servers", wraps=SM.discover_servers) as spy:
+                    first = router._endpoints()
+                    second = router._endpoints()
+                    self.assertEqual([e.name for e in first], [e.name for e in second])
+                    self.assertEqual(spy.call_count, 1)  # TTL cache avoids repeated syscalls
+                    router.refresh_servers()
+                    self.assertEqual(spy.call_count, 2)
+
     def test_legacy_short_name_server_auto_fallback(self) -> None:
         legacy_srv = _MockOsmundUiServer(legacy_short_names=True)
         ep = SM.McpEndpoint(name="legacy-shell", transport="inproc", handler=legacy_srv.handle)

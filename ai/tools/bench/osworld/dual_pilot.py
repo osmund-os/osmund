@@ -242,22 +242,45 @@ def _rect_iou(a: Rect, b: Rect) -> float:
     return inter / float(max(1, ua))
 
 
+_SCREEN_THUMB_CACHE: dict[tuple[int, int], Any] = {}
+
+
+def _thumb_u8(raw_bytes: bytes) -> Any:
+    key = (len(raw_bytes), hash(raw_bytes))
+    cached = _SCREEN_THUMB_CACHE.get(key)
+    if cached is not None:
+        return cached
+    im = Image.open(io.BytesIO(raw_bytes)).convert("L").resize((240, 135), Image.Resampling.BILINEAR)
+    raw = im.tobytes()
+    try:
+        import numpy as np
+        arr: Any = np.frombuffer(raw, dtype=np.uint8)
+    except ImportError:
+        arr = raw
+    if len(_SCREEN_THUMB_CACHE) >= 4:
+        _SCREEN_THUMB_CACHE.pop(next(iter(_SCREEN_THUMB_CACHE)))
+    _SCREEN_THUMB_CACHE[key] = arr
+    return arr
+
+
 def _screen_diff_ratio(prev_bytes: bytes | None, curr_bytes: bytes | None) -> float:
     if not prev_bytes or not curr_bytes:
         return 1.0
+    if prev_bytes == curr_bytes:
+        return 0.0
     try:
-        a = Image.open(io.BytesIO(prev_bytes)).convert("L").resize((240, 135), Image.Resampling.BILINEAR)
-        b = Image.open(io.BytesIO(curr_bytes)).convert("L").resize((240, 135), Image.Resampling.BILINEAR)
-        pa, pb = a.tobytes(), b.tobytes()
+        aa = _thumb_u8(prev_bytes)
+        bb = _thumb_u8(curr_bytes)
         try:
             import numpy as np
-
-            aa = np.frombuffer(pa, dtype=np.int16) if len(pa) == 0 else np.frombuffer(pa, dtype=np.uint8).astype(np.int16)
-            bb = np.frombuffer(pb, dtype=np.int16) if len(pb) == 0 else np.frombuffer(pb, dtype=np.uint8).astype(np.int16)
-            return float(np.count_nonzero(np.abs(aa - bb) > 12)) / float(max(1, aa.size))
+            if isinstance(aa, np.ndarray) and isinstance(bb, np.ndarray):
+                # Unsigned uint8 |a - b| avoids int16 upcast allocation (2x SIMD width)
+                diff = np.maximum(aa, bb) - np.minimum(aa, bb)
+                return float(np.count_nonzero(diff > 12)) / float(max(1, aa.size))
         except ImportError:
-            changed = sum(1 for x, y in zip(pa, pb) if abs(x - y) > 12)
-            return changed / float(max(1, len(pa)))
+            pass
+        changed = sum(1 for x, y in zip(aa, bb) if abs(x - y) > 12)
+        return changed / float(max(1, len(aa)))
     except Exception:
         return 1.0
 
