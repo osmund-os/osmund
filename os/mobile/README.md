@@ -1,7 +1,7 @@
 # OSmund Mobile (`os/mobile/`)
 
 **Native Linux on ANY phone — NOT base Android.**  
-**No ads. No telemetry. Local AI (`0 MiB` idle). Zero-trust frozen Android app sandbox inside Linux.**
+**Zero CPU emulation for Apple iOS (`.ipa`) & Android (`.apk`) apps via per-app Bubblewrap/seccomp sandboxes. Apple-grade Liquid Glass UI. Unified Apple `.pkpass` & Google Wallet support. `0 MiB` idle local AI.**
 
 `os/mobile/` is the mobile pillar of the [OSmund](../../README.md) monorepo. Its primary architecture is **Native ARM64 Linux** (`systemd`, LUKS2 FDE, Btrfs snapshots, **`osmund-wm`** mobile Wayland compositor, **`osmund-shell`** Qt6/QML touch UI, `0 MiB` idle local AI, and shared `#![forbid(unsafe_code)]` Rust traits from `osmund-core`, `osmund-mcp`, and `osmund-doctor-core`). Whenever legacy Android apps are needed, OSmund runs them **inverted inside a frozen, zero-trust Linux sandbox** (`osmund-android-sandbox`: Waydroid LXC with `cgroup v2` freezer or KVM microVM) with zero access to host `/home` and `0%` background CPU.
 
@@ -25,6 +25,7 @@
 
 | Document | Contents |
 | :--- | :--- |
+| [`docs/APPLE-ANDROID-AOT-AND-WALLET.md`](./docs/APPLE-ANDROID-AOT-AND-WALLET.md) | **Zero-Emulation Apple iOS & Android AOT Sandboxes + Unified Wallet (`osmund-wallet`):** `osmund-abi-core` static Wayland/Vulkan/PipeWire bridge, Bubblewrap/seccomp/W^X per-app isolation, Apple `.pkpass` + Google Wallet passes, Google Wallet EMV OEM/eSE roadmap & Apple-grade Liquid Glass alignment |
 | [`docs/NATIVE-LINUX-ANDROID-SANDBOX.md`](./docs/NATIVE-LINUX-ANDROID-SANDBOX.md) | **Inverted Sandbox Blueprint:** Native Linux host + Waydroid LXC (`cgroup v2` freezer) / KVM microVM / Bubblewrap PWA, `nftables` netns isolation, `osmund-nfcd` experimental NCI passthrough & honest UK payment boundaries |
 | [`docs/ARCHITECTURE.md`](./docs/ARCHITECTURE.md) | Universal phone abstraction, shared `osmund-core` / `osmund-mcp` / `osmund-doctor-core` traits, `osmund-shell` QML touch UI, `osmund-wm` mobile compositor, and `0 MiB` idle local AI |
 | [`docs/RESEARCH-OMARCHY-MOBILE-LINUX.md`](./docs/RESEARCH-OMARCHY-MOBILE-LINUX.md) | Research on Omarchy Mobile (`Omamobile`, `Omdroid`, `Omalauncher`, `Portal`), postmarketOS (`linux-postmarketos-gs101`), Ubuntu Touch/Halium, Droidian, Mobian, Sailfish OS, Phosh/Plasma Mobile/Hyprland Mobile, and GrapheneOS |

@@ -5,9 +5,10 @@ edition.workspace = true
 license.workspace = true
 homepage.workspace = true
 repository.workspace = true
-description = "OSmund Mobile: hardware-agnostic privacy-first mobile OS adapter, Pixel 6 Pro (raven) & universal phone profiles, UK contactless payment sandbox, and zero-unsafe osmund-core/mcp/doctor integration."
+description = "OSmund Mobile: Native Linux hardware-agnostic mobile pillar with zero-emulation Apple iOS & Android ARM64 AOT sandboxes (via osmund-abi-core), unified Wallet/UK payment sandbox, and zero-unsafe osmund-core/mcp/doctor integration."
 
 [dependencies]
+osmund-abi-core = { path = "../../../../runtimes/abi-core" }
 osmund-core = { path = "../../../../core/crates/osmund-core" }
 osmund-doctor-core = { path = "../../../../core/crates/osmund-doctor-core" }
 osmund-mcp = { path = "../../../../core/crates/osmund-mcp" }

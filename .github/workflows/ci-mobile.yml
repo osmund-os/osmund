@@ -7,12 +7,16 @@ on:
       - 'os/mobile/**'
       - 'core/crates/**'
       - 'core/themes/**'
+      - 'core/brand/**'
+      - 'runtimes/abi-core/**'
       - '.github/workflows/ci-mobile.yml'
   pull_request:
     paths:
       - 'os/mobile/**'
       - 'core/crates/**'
       - 'core/themes/**'
+      - 'core/brand/**'
+      - 'runtimes/abi-core/**'
       - '.github/workflows/ci-mobile.yml'
 
 jobs:
@@ -74,12 +78,21 @@ jobs:
               --output-dir "$TMPDIR/out"
             test -f "$TMPDIR/out/$dev/SHA256SUMS"
             test -f "$TMPDIR/out/$dev/etc/osmund/mobile/osmund-wm-mobile.conf"
+            test -f "$TMPDIR/out/$dev/etc/osmund/mobile/app-runtimes.toml"
+            test -f "$TMPDIR/out/$dev/etc/osmund/mobile/wallet-report.txt"
             test -f "$TMPDIR/out/$dev/etc/systemd/system/osmund-android-sandbox.slice"
             test -f "$TMPDIR/out/$dev/etc/nftables.d/99-osmund-android-sandbox.nft"
-            jq -e '.host_os == "native-linux" and .ai_ram_mb == 0 and .telemetry_disabled == true' \
+            test -f "$TMPDIR/out/$dev/usr/share/osmund/mobile/shell/MobileGlassRim.qml"
+            test -f "$TMPDIR/out/$dev/usr/share/osmund/brand/svg/osmund-logo-dark.svg"
+            jq -e '.host_os == "native-linux" and .cpu_emulation == false and .liquid_glass == true and .ai_ram_mb == 0 and .telemetry_disabled == true' \
               "$TMPDIR/out/$dev/run/osmund/mobile-state.json" >/dev/null
             bash os/mobile/scripts/flash-mobile-device.sh --device "$dev" --dry-run
           done
+
+          cargo run --manifest-path os/mobile/Cargo.toml --quiet -- runtimes --device google-raven >/dev/null
+          cargo run --manifest-path os/mobile/Cargo.toml --quiet -- wallet --device google-raven >/dev/null
+          cargo run --manifest-path os/mobile/Cargo.toml --quiet -- app-sandbox --ecosystem apple --app uk.osmund.notes --device google-raven >/dev/null
+          cargo run --manifest-path os/mobile/Cargo.toml --quiet -- app-sandbox --ecosystem android --app org.signal.messenger --device qualcomm-fairphone5 >/dev/null
 
           # Run reproducible benchmarks across all device families
           bash os/mobile/scripts/bench-mobile.sh --all

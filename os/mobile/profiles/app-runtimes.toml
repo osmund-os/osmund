@@ -1,0 +1,44 @@
+# OSmund Mobile Zero-Emulation App Runtimes, Liquid Glass UI & Unified Wallet Policy
+schema_version = "1.0.0"
+
+[execution]
+cpu_emulation = false
+abi_core_contract = "osmund-abi-core"
+enforce_wx_memory = true
+graphics_api = "vulkan-1.3"
+audio_backend = "pipewire-48khz"
+
+[ecosystems.apple_ios_aot]
+format = "mach-o-arm64"
+runtime_bridge = "mac-aot-mobile-abi"
+sandbox = "bubblewrap-seccomp-cgroup-freezer"
+mount_host_home = false
+fairplay_drm_bypass = false
+
+[ecosystems.android_apk_aot]
+format = "elf64-art-aot"
+runtime_bridge = "dex2oat-bionic-jni-wayland"
+fallback_container = "waydroid-lxc-frozen"
+sandbox = "bubblewrap-seccomp-cgroup-freezer"
+mount_host_home = false
+allow_privileged_gms = false
+
+[wallet]
+apple_pkpass_native = true
+google_wallet_passes_native = true
+uk_rail_aztec_native = true
+forbid_integrity_spoofing = true
+google_wallet_emv_requires_oem_strong_integrity = true
+native_linux_uk_emv_primary = "garmin-pay-direct"
+native_linux_uk_emv_secondary = "fidesmo-pay-curve"
+
+[ui_brand]
+visual_system = "osmund-liquid-glass"
+solid_dark_fallback = "osmund-admiralty"
+solid_light_fallback = "osmund-dover-chalk"
+brand_logo_dark = "core/brand/svg/osmund-logo-dark.svg"
+brand_logo_light = "core/brand/svg/osmund-logo-light.svg"
+glass_radius_px = 22
+mobile_blur_passes = 2
+auto_solid_battery_pct = 20
+wcag_min_contrast = 4.5
