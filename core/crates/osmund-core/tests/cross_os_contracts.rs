@@ -93,6 +93,7 @@ fn pii_redaction_is_idempotent_and_preserves_multiline_crlf_and_lf() {
         "https://bob:s3cr3t@git.osmund.uk/osmund-os/osmund\n/home/jordan/.ssh/id_ed25519\nC:\\Users\\Jordan\\AppData\\Local",
         "-----BEGIN PRIVATE KEY-----\nMIIEvAIBADANBgkq\n-----END PRIVATE KEY-----\nafter",
         "mailto:security@osmund.uk (ops@osmund.uk), [AKIAIOSFODNN7EXAMPLE]",
+        r#"{"note":"alice@osmund.uk","token":"ghp_secret123","password":"hunter2","path":"/home/jordan/.ssh"}"#,
     ];
 
     for sample in samples {
@@ -101,6 +102,11 @@ fn pii_redaction_is_idempotent_and_preserves_multiline_crlf_and_lf() {
         assert_eq!(once, twice, "redact_pii must be idempotent for: {sample:?}");
         assert!(!once.contains("<<REDACTED"), "double-wrapped marker in: {once:?}");
     }
+
+    assert_eq!(
+        redact_pii(r#"{"note":"alice@osmund.uk","token":"ghp_secret123","path":"/home/jordan/.ssh"}"#),
+        r#"{"note":"<REDACTED_EMAIL>","token":"<REDACTED_SECRET>","path":"/home/<REDACTED_USER>/.ssh"}"#
+    );
 
     let crlf = "line1 alice@osmund.uk\r\nline2 ghp_abc123\r\n";
     assert_eq!(

@@ -596,6 +596,31 @@ fn redact_single_token(token: &str) -> Cow<'_, str> {
         return Cow::Borrowed(token);
     }
 
+    // Handle compact comma-separated payloads such as JSON objects/arrays (`{"a":"...","b":"..."}`)
+    // when commas appear inside the token (not just a single trailing comma).
+    if token.strip_suffix(',').unwrap_or(token).contains(',') {
+        let mut changed = false;
+        let mut parts: Vec<Cow<'_, str>> = Vec::new();
+        for seg in token.split(',') {
+            let redacted = redact_single_token(seg);
+            if matches!(redacted, Cow::Owned(_)) {
+                changed = true;
+            }
+            parts.push(redacted);
+        }
+        if changed {
+            let mut out = String::with_capacity(token.len());
+            for (idx, part) in parts.iter().enumerate() {
+                if idx > 0 {
+                    out.push(',');
+                }
+                out.push_str(part);
+            }
+            return Cow::Owned(out);
+        }
+        return Cow::Borrowed(token);
+    }
+
     // Handle inline `Authorization:Bearer` / `key=value` assignments first.
     if let Some((key, value)) = token.split_once('=') {
         let (_, clean_key, _) = split_wrappers(key);
@@ -616,21 +641,25 @@ fn redact_single_token(token: &str) -> Cow<'_, str> {
         }
     }
 
-    // Handle `mailto:<email>` and inline `header:secret` such as `token:ghp_...`
+    // Handle `mailto:<email>`, inline `header:secret` (`token:ghp_...`), and JSON `"key":"value"`.
     if let Some((prefix, rest)) = token.split_once(':') {
         let (p_lead, clean_prefix, p_trail) = split_wrappers(prefix);
-        if p_trail.is_empty()
+        let prefix_trail_ok =
+            p_trail.is_empty() || p_trail.bytes().all(|b| matches!(b, b'"' | b'\'' | b'`'));
+        if prefix_trail_ok
             && is_assignment_key(clean_prefix)
             && !rest.is_empty()
             && !rest.starts_with("//")
         {
-            if clean_prefix.eq_ignore_ascii_case("mailto") {
+            if clean_prefix.eq_ignore_ascii_case("mailto") && p_trail.is_empty() {
                 if is_already_redacted(rest) {
                     return Cow::Borrowed(token);
                 }
                 let (r_lead, r_core, r_trail) = split_wrappers(rest);
                 if is_email_address(r_core) {
-                    return Cow::Owned(format!("{p_lead}{clean_prefix}:{r_lead}{REDACTED_EMAIL}{r_trail}"));
+                    return Cow::Owned(format!(
+                        "{p_lead}{clean_prefix}:{r_lead}{REDACTED_EMAIL}{r_trail}"
+                    ));
                 }
             } else {
                 if is_already_redacted(rest) {
@@ -643,12 +672,22 @@ fn redact_single_token(token: &str) -> Cow<'_, str> {
                     && !r_core.eq_ignore_ascii_case("basic")
                 {
                     return Cow::Owned(format!(
-                        "{p_lead}{clean_prefix}:{r_lead}{REDACTED_SECRET}{r_trail}"
+                        "{p_lead}{clean_prefix}{p_trail}:{r_lead}{REDACTED_SECRET}{r_trail}"
                     ));
                 }
                 if is_email_address(r_core) {
                     return Cow::Owned(format!(
-                        "{p_lead}{clean_prefix}:{r_lead}{REDACTED_EMAIL}{r_trail}"
+                        "{p_lead}{clean_prefix}{p_trail}:{r_lead}{REDACTED_EMAIL}{r_trail}"
+                    ));
+                }
+                if let Some(redacted_url) = redact_url_credentials(r_core) {
+                    return Cow::Owned(format!(
+                        "{p_lead}{clean_prefix}{p_trail}:{r_lead}{redacted_url}{r_trail}"
+                    ));
+                }
+                if let Some(redacted_path) = redact_home_path(r_core) {
+                    return Cow::Owned(format!(
+                        "{p_lead}{clean_prefix}{p_trail}:{r_lead}{redacted_path}{r_trail}"
                     ));
                 }
             }
