@@ -28,10 +28,17 @@ fn code(large_result: bool) -> [u8; 17] {
     // mov r10, [rip + a page, less these 7 bytes]
     c[..3].copy_from_slice(&[0x4c, 0x8b, 0x15]);
     c[3..7].copy_from_slice(&((PAGE - 7) as u32).to_le_bytes());
+    #[cfg(windows)]
     c[7..13].copy_from_slice(if large_result {
-        &[0x48, 0x89, 0xf2, 0x4c, 0x89, 0xd6] // mov rdx, rsi; mov rsi, r10
+        &[0x49, 0x89, 0xd0, 0x4c, 0x89, 0xd2] // Win64 sret: mov r8, rdx; mov rdx, r10
     } else {
-        &[0x48, 0x89, 0xfe, 0x4c, 0x89, 0xd7] // mov rsi, rdi; mov rdi, r10
+        &[0x48, 0x89, 0xca, 0x4c, 0x89, 0xd1] // Win64: mov rdx, rcx; mov rcx, r10
+    });
+    #[cfg(not(windows))]
+    c[7..13].copy_from_slice(if large_result {
+        &[0x48, 0x89, 0xf2, 0x4c, 0x89, 0xd6] // SysV64 sret: mov rdx, rsi; mov rsi, r10
+    } else {
+        &[0x48, 0x89, 0xfe, 0x4c, 0x89, 0xd7] // SysV64: mov rsi, rdi; mov rdi, r10
     });
     c[13..].copy_from_slice(&[0x41, 0xff, 0x62, 0x10]); // jmp [r10 + 16]
     c

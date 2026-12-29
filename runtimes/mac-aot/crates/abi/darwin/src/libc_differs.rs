@@ -399,7 +399,9 @@ mod tests {
         fn mmap(p: *mut c_void, n: usize, prot: c_int, flags: c_int, fd: c_int, at: i64) -> *mut c_void;
         fn mprotect(p: *mut c_void, n: usize, prot: c_int) -> c_int;
         fn munmap(p: *mut c_void, n: usize) -> c_int;
+        #[cfg(unix)]
         fn posix_openpt(flags: c_int) -> c_int;
+        #[cfg(unix)]
         fn close(fd: c_int) -> c_int;
     }
 
@@ -432,6 +434,7 @@ mod tests {
         }
     }
 
+    #[cfg(unix)]
     #[test]
     fn patterns_find_their_groups() {
         let mut r: DarwinRegex = unsafe { std::mem::zeroed() };
@@ -447,6 +450,7 @@ mod tests {
         assert_eq!(fnmatch(c"*.c".as_ptr(), c"a/b.c".as_ptr(), 0), 0);
     }
 
+    #[cfg(unix)]
     #[test]
     fn structures_are_a_macs() {
         std::thread::spawn(|| {

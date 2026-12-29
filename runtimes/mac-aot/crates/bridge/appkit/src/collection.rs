@@ -1235,7 +1235,7 @@ extern "C-unwind" fn cv_set_pair<const MOST: bool>(v: Id, _: Sel, s: CGSize) {
     let l = props::load(v, "collectionViewLayout") as Id;
     if is_a(l, "NSCollectionViewGridLayout") {
         let f = method(l, if MOST { "setMaximumItemSize:" } else { "setMinimumItemSize:" });
-        obuntu_abi_darwin::guest_call::call_c_fp(f, &[l as u64, 0], &[s.width, s.height]);
+        obuntu_abi_darwin::guest_call::call_c_with_point(f, &[l as u64, 0], s.width, s.height);
     }
 }
 
@@ -1466,7 +1466,7 @@ mod tests {
     fn flow() -> Id {
         crate::init_appkit_classes();
         let l = new("NSCollectionViewFlowLayout");
-        obuntu_abi_darwin::guest_call::call_c_fp(method(l, "setItemSize:"), &[l as u64, 0], &[90.0, 40.0]);
+        obuntu_abi_darwin::guest_call::call_c_with_point(method(l, "setItemSize:"), &[l as u64, 0], 90.0, 40.0);
         l
     }
 

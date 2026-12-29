@@ -422,7 +422,7 @@ fn center_type() -> (u64, u64) {
         (d, md as u64)
     })
 }
-extern "C" fn center_accessor(_request: usize) -> MetadataResponse {
+extern "sysv64" fn center_accessor(_request: usize) -> MetadataResponse {
     MetadataResponse { value: center_type().1 as *const c_void, state: 0 }
 }
 

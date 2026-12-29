@@ -275,10 +275,16 @@ fn description(id: &str) -> Option<String> {
 }
 /// The type of what is at a path; nothing when nothing is.
 pub fn of_file(path: &Path) -> Option<String> {
-    use std::os::unix::fs::PermissionsExt;
     let meta = std::fs::symlink_metadata(path).ok()?;
     let ending = path.extension().and_then(|e| e.to_str()).unwrap_or_default();
     let kind = meta.file_type();
+    #[cfg(unix)]
+    let is_exec = {
+        use std::os::unix::fs::PermissionsExt;
+        meta.permissions().mode() & 0o111 != 0
+    };
+    #[cfg(not(unix))]
+    let is_exec = ending.eq_ignore_ascii_case("exe") || ending.eq_ignore_ascii_case("bat") || ending.eq_ignore_ascii_case("cmd");
     Some(if kind.is_symlink() {
         "public.symlink".into()
     } else if kind.is_dir() {
@@ -286,7 +292,7 @@ pub fn of_file(path: &Path) -> Option<String> {
         package.unwrap_or_else(|| if path.parent().is_none() { "public.volume" } else { "public.folder" }.into())
     } else if !ending.is_empty() {
         for_extension(ending)?
-    } else if meta.permissions().mode() & 0o111 != 0 {
+    } else if is_exec {
         "public.unix-executable".into()
     } else {
         DATA.into()

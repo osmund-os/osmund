@@ -162,7 +162,7 @@ pub fn proto_stdlib_types() -> &'static ProtoStdlibTypes {
     })
 }
 
-pub extern "C" fn ma_default_interp(_req: usize) -> MetadataResponse {
+pub extern "sysv64" fn ma_default_interp(_req: usize) -> MetadataResponse {
     MetadataResponse {
         value: proto_stdlib_types().t_default_interp.meta,
         state: 0,

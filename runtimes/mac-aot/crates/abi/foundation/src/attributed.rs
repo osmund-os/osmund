@@ -202,7 +202,8 @@ fn longest(this: Id, i: usize, within: NSRange, same: impl Fn(Id) -> bool) -> NS
     }
     NSRange { location: from, length: to - from }
 }
-extern "C-unwind" fn as_at_longest(this: Id, _: Sel, i: usize, range: *mut NSRange, within: NSRange) -> Id {
+extern "C-unwind" fn as_at_longest(this: Id, _: Sel, i: usize, range: *mut NSRange, location: usize, length: usize) -> Id {
+    let within = NSRange { location, length };
     let (a, _) = at(this, i);
     if !range.is_null() {
         unsafe { *range = longest(this, i, within, |b| same_attributes(a, b)) };
@@ -222,7 +223,8 @@ extern "C-unwind" fn as_one(this: Id, _: Sel, name: Id, i: usize, range: *mut NS
 fn same_value(a: Id, b: Id) -> bool {
     a == b || !a.is_null() && !b.is_null() && asks(a, "isEqual:", &[b as usize])
 }
-extern "C-unwind" fn as_one_longest(this: Id, _: Sel, name: Id, i: usize, range: *mut NSRange, within: NSRange) -> Id {
+extern "C-unwind" fn as_one_longest(this: Id, _: Sel, name: Id, i: usize, range: *mut NSRange, location: usize, length: usize) -> Id {
+    let within = NSRange { location, length };
     let v = value(at(this, i).0, name);
     if !range.is_null() {
         unsafe { *range = longest(this, i, within, |b| same_value(v, value(b, name))) };
@@ -262,11 +264,13 @@ fn each(this: Id, r: NSRange, options: usize, block: Id, name: Id) {
         }
     }
 }
-extern "C-unwind" fn as_each(this: Id, _: Sel, r: NSRange, options: usize, block: Id) {
+extern "C-unwind" fn as_each(this: Id, _: Sel, location: usize, length: usize, options: usize, block: Id) {
+    let r = NSRange { location, length };
     check(this, r, "enumerateAttributesInRange:options:usingBlock:");
     each(this, r, options, block, NIL);
 }
-extern "C-unwind" fn as_each_one(this: Id, _: Sel, name: Id, r: NSRange, options: usize, block: Id) {
+extern "C-unwind" fn as_each_one(this: Id, _: Sel, name: Id, location: usize, length: usize, options: usize, block: Id) {
+    let r = NSRange { location, length };
     check(this, r, "enumerateAttribute:inRange:options:usingBlock:");
     each(this, r, options, block, name);
 }
@@ -320,10 +324,10 @@ extern "C-unwind" fn ms_set(this: Id, _: Sel, attributes: Id, r: NSRange) {
     state(this, |s| s.set(r, attributes));
 }
 fn replace_text(this: Id, r: NSRange, new: Id) {
-    send(this, "replaceCharactersInRange:withString:", &[r.location, r.length, new as usize]);
+    send_range_id(this, "replaceCharactersInRange:withString:", r, new);
 }
 fn set_attributes(this: Id, a: Id, r: NSRange) {
-    send(this, "setAttributes:range:", &[a as usize, r.location, r.length]);
+    send_id_range(this, "setAttributes:range:", a, r);
 }
 /// Changes the attributes of a range, run by run.
 fn alter(this: Id, r: NSRange, f: impl Fn(Id)) {
@@ -432,7 +436,7 @@ extern "C-unwind" fn wi_set(this: Id, _: Sel, new: Id) {
 /// Each found is replaced by itself, so that what is around it keeps its attributes.
 extern "C-unwind" fn wi_replace_all(this: Id, _: Sel, old: Id, new: Id, options: usize, r: NSRange) -> usize {
     let w = whole(this);
-    let part = send(send(w, "string", &[]), "substringWithRange:", &[r.location, r.length]);
+    let part = send_range_arg(send(w, "string", &[]), "substringWithRange:", r);
     let (part, wanted) = (utf16(part), utf16(old));
     if wanted.is_empty() {
         return 0;
@@ -535,17 +539,17 @@ mod tests {
         // A range takes two words, more than `send` has room for with three others.
         let add = |k: &str, l: usize, n: usize| {
             let d = send(class("NSDictionary"), "dictionaryWithObject:forKey:", &[key("yes"), key(k)]);
-            send(s, "addAttributes:range:", &[d as usize, l, n]);
+            send_id_range(s, "addAttributes:range:", d, NSRange { location: l, length: n });
         };
         add("bold", 4, 3);
         is(&shape(s), &[("one ", 0), ("two", 1), (" three", 0)]);
         add("red", 0, 5);
         is(&shape(s), &[("one ", 1), ("t", 2), ("wo", 1), (" three", 0)]);
-        send(s, "replaceCharactersInRange:withString:", &[5, 1, key("WWW")]);
+        send_range_id(s, "replaceCharactersInRange:withString:", NSRange { location: 5, length: 1 }, key("WWW") as Id);
         is(&shape(s), &[("one ", 1), ("t", 2), ("WWWo", 1), (" three", 0)]);
-        send(s, "deleteCharactersInRange:", &[0, 5]);
+        send_range_arg(s, "deleteCharactersInRange:", NSRange { location: 0, length: 5 });
         is(&shape(s), &[("WWWo", 1), (" three", 0)]);
-        send(s, "removeAttribute:range:", &[key("bold"), 0, 10]);
+        send_id_range(s, "removeAttribute:range:", key("bold") as Id, NSRange { location: 0, length: 10 });
         is(&shape(s), &[("WWWo three", 0)]);
     }
 
@@ -556,7 +560,7 @@ mod tests {
         let t = send(send(class("NSAttributedString"), "alloc", &[]), "initWithString:attributes:", &[key("XY"), d as usize]);
         send(s, "insertAttributedString:atIndex:", &[t as usize, 1]);
         is(&shape(s), &[("a", 0), ("XY", 1), ("b", 0)]);
-        let part = send(s, "attributedSubstringFromRange:", &[2, 2]);
+        let part = send_range_arg(s, "attributedSubstringFromRange:", NSRange { location: 2, length: 2 });
         is(&shape(part), &[("Y", 1), ("b", 0)]);
         let copy = send(s, "copy", &[]);
         assert!(asks(copy, "isEqualToAttributedString:", &[s as usize]));

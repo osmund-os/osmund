@@ -258,7 +258,7 @@ extern "C-unwind" fn transform_in_place(o: Id, _: Sel, how: Id, back: bool, r: N
     let u = units(o);
     let Some(part) = checked(r, u.len(), "applyTransform:reverse:range:updatedRange:") else { return false };
     let Some(t) = crate::icu::transform(&String::from_utf16_lossy(&u[part]), &transform_id(&s(how)), back) else { return false };
-    send(o, "replaceCharactersInRange:withString:", &[r.location, r.length, text(&t) as usize]);
+    send_range_id(o, "replaceCharactersInRange:withString:", r, text(&t));
     if !new.is_null() {
         // SAFETY: a place of the caller's.
         unsafe { *new = NSRange { location: r.location, length: t.encode_utf16().count() } };
@@ -640,11 +640,14 @@ mod tests {
         assert_eq!(s(upper_in(text("straße"), std::ptr::null(), NIL)), "STRASSE");
         assert_eq!(parts("/usr//lib/"), ["/", "usr", "lib", "/"]);
         assert_eq!(s(with_components(NIL, std::ptr::null(), components(text("/usr/lib"), std::ptr::null()))), "/usr/lib");
-        let d = objc_autorelease(nsdata_from_bytes(&b"hello hello hello ".repeat(40)));
-        for how in 0..4 {
-            let small = compressed(d, std::ptr::null(), how, std::ptr::null_mut());
-            assert!(!small.is_null() && bytes(small).len() < 200, "{how}");
-            assert_eq!(bytes(decompressed(small, std::ptr::null(), how, std::ptr::null_mut())), bytes(d));
+        #[cfg(unix)]
+        {
+            let d = objc_autorelease(nsdata_from_bytes(&b"hello hello hello ".repeat(40)));
+            for how in 0..4 {
+                let small = compressed(d, std::ptr::null(), how, std::ptr::null_mut());
+                assert!(!small.is_null() && bytes(small).len() < 200, "{how}");
+                assert_eq!(bytes(decompressed(small, std::ptr::null(), how, std::ptr::null_mut())), bytes(d));
+            }
         }
     }
 }

@@ -1,8 +1,13 @@
 //! A small D-Bus client: calls, signals, and objects others can call.
+#![cfg_attr(not(unix), allow(dead_code))]
 
 use std::collections::HashMap;
-use std::io::{Error, ErrorKind, Read, Result as Io, Write};
+use std::io::{Error, ErrorKind, Read, Result as Io};
+#[cfg(unix)]
+use std::io::Write;
+#[cfg(unix)]
 use std::os::linux::net::SocketAddrExt;
+#[cfg(unix)]
 use std::os::unix::net::{SocketAddr, UnixStream};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{mpsc, Arc, Mutex, MutexGuard};
@@ -369,6 +374,7 @@ impl Message {
 }
 
 /// Sends the first of some bytes with files beside them; how many went.
+#[cfg(unix)]
 fn send_with(s: &UnixStream, bytes: &[u8], files: &[i32]) -> Io<usize> {
     use std::ffi::c_void;
     use std::os::fd::AsRawFd;
@@ -411,6 +417,7 @@ type OnSignal = Arc<dyn Fn(&Message) + Send + Sync>;
 type Object = Arc<dyn Fn(&Message) -> Option<Vec<Value>> + Send + Sync>;
 
 pub struct Bus {
+    #[cfg(unix)]
     out: Mutex<UnixStream>,
     serial: AtomicU32,
     waiting: Mutex<HashMap<u32, mpsc::Sender<Answer>>>,
@@ -423,6 +430,7 @@ fn locked<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+#[cfg(unix)]
 fn socket(address: &str) -> Io<UnixStream> {
     let mut last = Error::from(ErrorKind::AddrNotAvailable);
     for one in address.split(';') {
@@ -441,6 +449,7 @@ fn socket(address: &str) -> Io<UnixStream> {
     }
     Err(last)
 }
+#[cfg(unix)]
 fn unescaped(s: &str) -> String {
     let mut out = Vec::new();
     let mut b = s.bytes();
@@ -452,6 +461,7 @@ fn unescaped(s: &str) -> String {
 }
 
 impl Bus {
+    #[cfg(unix)]
     pub fn connect(address: &str) -> Io<Arc<Bus>> {
         extern "C" {
             fn getuid() -> u32;
@@ -499,6 +509,10 @@ impl Bus {
         bus.daemon("Hello", vec![]).map_err(Error::other)?;
         Ok(bus)
     }
+    #[cfg(not(unix))]
+    pub fn connect(_address: &str) -> Io<Arc<Bus>> {
+        Err(Error::from(ErrorKind::Unsupported))
+    }
     /// The desktop's bus; tried again when it was not there or went away.
     pub fn session() -> Option<Arc<Bus>> {
         static BUS: Mutex<Option<Arc<Bus>>> = Mutex::new(None);
@@ -514,20 +528,31 @@ impl Bus {
         Bus::connect(&address).ok()
     }
     pub fn end(&self) {
+        #[cfg(unix)]
         let _ = locked(&self.out).shutdown(std::net::Shutdown::Both);
+        self.gone.store(true, Ordering::Release);
     }
     fn send(&self, mut m: Message) -> Io<()> {
         if m.serial == 0 {
             m.serial = self.serial.fetch_add(1, Ordering::Relaxed);
         }
-        let (bytes, files) = m.bytes();
-        let mut out = locked(&self.out);
-        if files.is_empty() {
-            return out.write_all(&bytes);
+        #[cfg(unix)]
+        {
+            let (bytes, files) = m.bytes();
+            let mut out = locked(&self.out);
+            if files.is_empty() {
+                return out.write_all(&bytes);
+            }
+            let n = send_with(&out, &bytes, &files)?;
+            out.write_all(&bytes[n..])
         }
-        let n = send_with(&out, &bytes, &files)?;
-        out.write_all(&bytes[n..])
+        #[cfg(not(unix))]
+        {
+            let _ = m;
+            Err(Error::from(ErrorKind::Unsupported))
+        }
     }
+    #[cfg(unix)]
     fn handle(&self, m: Message) {
         match m.kind {
             ANSWER | ERROR => {
@@ -609,9 +634,9 @@ impl Bus {
 
 /// A bus of its own for a test, never the desktop's. It can start nothing: a second portal of
 /// the person's would unmount the first one's files and end it.
-#[cfg(any(test, feature = "testing"))]
+#[cfg(all(unix, any(test, feature = "testing")))]
 pub struct TestBus(std::process::Child, pub String, std::path::PathBuf);
-#[cfg(any(test, feature = "testing"))]
+#[cfg(all(unix, any(test, feature = "testing")))]
 impl TestBus {
     #[allow(clippy::new_without_default)]
     pub fn new() -> TestBus {
@@ -640,7 +665,7 @@ impl TestBus {
         TestBus(c, address.trim().into(), own)
     }
 }
-#[cfg(any(test, feature = "testing"))]
+#[cfg(all(unix, any(test, feature = "testing")))]
 impl Drop for TestBus {
     fn drop(&mut self) {
         drop(self.0.stdin.take());
@@ -654,6 +679,7 @@ mod tests {
     use super::*;
 
     /// The person's own portals must not be started a second time by a test.
+    #[cfg(unix)]
     #[test]
     fn a_tests_bus_can_start_nothing() {
         let t = TestBus::new();
@@ -683,6 +709,7 @@ mod tests {
         }
     }
 
+    #[cfg(unix)]
     #[test]
     fn two_talk_over_a_bus() {
         let t = TestBus::new();

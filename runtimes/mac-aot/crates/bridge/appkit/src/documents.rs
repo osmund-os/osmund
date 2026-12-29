@@ -682,6 +682,9 @@ extern "C-unwind" fn d_write_safely(this: Id, _: Sel, url: Id, kind: Id, operati
             }
             describe(&new);
             if new.is_file() {
+                #[cfg(windows)]
+                let _ = std::fs::OpenOptions::new().write(true).open(&new).and_then(|f| f.sync_all());
+                #[cfg(not(windows))]
                 std::fs::File::open(&new)?.sync_all()?;
             }
             take_place(&new, &path)
@@ -1225,9 +1228,18 @@ extern "C-unwind" fn d_locked(this: Id, _: Sel) -> bool {
 fn set_locked(d: Id, on: bool) {
     let Some(p) = path_of(url_of(d)) else { return };
     let set = || -> std::io::Result<()> {
-        use std::os::unix::fs::PermissionsExt;
-        let mode = p.metadata()?.permissions().mode();
-        std::fs::set_permissions(&p, std::fs::Permissions::from_mode(if on { mode & !0o222 } else { mode | 0o200 }))
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = p.metadata()?.permissions().mode();
+            std::fs::set_permissions(&p, std::fs::Permissions::from_mode(if on { mode & !0o222 } else { mode | 0o200 }))
+        }
+        #[cfg(not(unix))]
+        {
+            let mut perms = p.metadata()?.permissions();
+            perms.set_readonly(on);
+            std::fs::set_permissions(&p, perms)
+        }
     };
     if let Err(e) = set() {
         send(d, "presentError:", &[problem(&e, Some(&p.to_string_lossy()), true) as usize]);
@@ -2083,10 +2095,17 @@ mod tests {
         assert!(edited(d), "another way: what was saved cannot be undone to");
 
         // Only its owner may read it, and that stays so.
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&at, std::fs::Permissions::from_mode(0o600)).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&at, std::fs::Permissions::from_mode(0o600)).unwrap();
+        }
         assert!(save(d, &at, SAVE) && !edited(d));
-        assert_eq!(std::fs::metadata(&at).unwrap().permissions().mode() & 0o777, 0o600);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(std::fs::metadata(&at).unwrap().permissions().mode() & 0o777, 0o600);
+        }
 
         std::fs::write(&at, "from elsewhere").unwrap();
         let mut e = NIL;

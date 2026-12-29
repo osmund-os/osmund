@@ -138,7 +138,7 @@ pub(crate) fn register() {
     methods(c, &[("initWithMachPort:", init_name as P), ("initWithMachPort:options:", init_name_and as P), ("machPort", name as P)]);
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
     use obuntu_abi_darwin::mach_ipc_broker::{MACH_MSG_TYPE_COPY_SEND, MACH_SEND_MSG};

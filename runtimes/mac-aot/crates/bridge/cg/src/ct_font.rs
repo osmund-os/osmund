@@ -43,6 +43,8 @@ const SYSTEM_TTF_FALLBACKS: &[&str] = &[
     "/usr/share/fonts/truetype/ubuntu/Ubuntu-R.ttf",
     "/usr/share/fonts/truetype/freefont/FreeSans.ttf",
     "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",
+    r"C:\Windows\Fonts\segoeui.ttf",
+    r"C:\Windows\Fonts\arial.ttf",
 ];
 
 // --- Big-endian SFNT helpers ---

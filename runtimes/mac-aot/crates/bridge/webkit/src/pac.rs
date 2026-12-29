@@ -128,7 +128,7 @@ pub fn register() {
     obuntu_abi_foundation::proxies::set_runner(run);
 }
 
-#[cfg(test)]
+#[cfg(all(test, has_quickjs))]
 mod tests {
     use super::run;
 

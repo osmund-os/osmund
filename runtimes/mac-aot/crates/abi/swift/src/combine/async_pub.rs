@@ -50,16 +50,16 @@ fn types(flavour: Flavour) -> &'static Types {
     })
 }
 
-extern "C" fn ma_async_pub(_req: usize, p: usize, wt: usize) -> metadata::MetadataResponse {
+extern "sysv64" fn ma_async_pub(_req: usize, p: usize, wt: usize) -> metadata::MetadataResponse {
     gtype::access(types(Plain).seq, [p, wt, 0])
 }
-extern "C" fn ma_async_pub_iter(_req: usize, p: usize, wt: usize) -> metadata::MetadataResponse {
+extern "sysv64" fn ma_async_pub_iter(_req: usize, p: usize, wt: usize) -> metadata::MetadataResponse {
     gtype::access(types(Plain).iter, [p, wt, 0])
 }
-extern "C" fn ma_async_throwing_pub(_req: usize, p: usize, wt: usize) -> metadata::MetadataResponse {
+extern "sysv64" fn ma_async_throwing_pub(_req: usize, p: usize, wt: usize) -> metadata::MetadataResponse {
     gtype::access(types(Throwing).seq, [p, wt, 0])
 }
-extern "C" fn ma_async_throwing_pub_iter(_req: usize, p: usize, wt: usize) -> metadata::MetadataResponse {
+extern "sysv64" fn ma_async_throwing_pub_iter(_req: usize, p: usize, wt: usize) -> metadata::MetadataResponse {
     gtype::access(types(Throwing).iter, [p, wt, 0])
 }
 

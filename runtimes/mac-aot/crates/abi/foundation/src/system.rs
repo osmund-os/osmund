@@ -1084,19 +1084,27 @@ extern "C-unwind" fn fm_executable(_obj: *const c_void, _sel: *const c_char, pat
 }
 /// Removing an entry takes writing its folder, and in a sticky one owning either.
 extern "C-unwind" fn fm_deletable(_obj: *const c_void, _sel: *const c_char, path: *const c_void) -> bool {
-    use std::os::unix::fs::MetadataExt;
     let Some(p) = nsstring_to_string(path) else { return false };
     let p = Path::new(&p);
     let parent = p.parent().filter(|d| !d.as_os_str().is_empty()).unwrap_or(Path::new("."));
     let (Ok(item), Ok(folder)) = (std::fs::symlink_metadata(p), std::fs::metadata(parent)) else { return false };
-    unsafe extern "C" {
-        fn geteuid() -> u32;
-    }
-    let me = unsafe { geteuid() };
     let folder_path = nsstring_from_str(&parent.to_string_lossy());
     let writable = can_access(folder_path, 2 | 1);
     objc_release(folder_path);
-    writable && (folder.mode() & 0o1000 == 0 || me == 0 || item.uid() == me || folder.uid() == me)
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        unsafe extern "C" {
+            fn geteuid() -> u32;
+        }
+        let me = unsafe { geteuid() };
+        writable && (folder.mode() & 0o1000 == 0 || me == 0 || item.uid() == me || folder.uid() == me)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = folder;
+        writable && !item.permissions().readonly()
+    }
 }
 
 // NSDictionary (NSFileAttributes): named access to what `attributesOfItemAtPath:` returns.
@@ -1321,9 +1329,20 @@ fn apply_file_attributes(path: &Path, attrs: *const c_void) -> std::io::Result<(
             if let Some(key) = nsstring_to_string(k) {
                 if key == "NSFilePosixPermissions" {
                     if let Some(num) = crate::values::nsnumber_to_val(v) {
-                        use std::os::unix::fs::PermissionsExt;
-                        let mode = (num.as_u64() & 0o7777) as u32;
-                        std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode))?;
+                        #[cfg(unix)]
+                        {
+                            use std::os::unix::fs::PermissionsExt;
+                            let mode = (num.as_u64() & 0o7777) as u32;
+                            std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode))?;
+                        }
+                        #[cfg(not(unix))]
+                        {
+                            let readonly = (num.as_u64() & 0o200) == 0;
+                            if let Ok(mut perms) = std::fs::metadata(path).map(|m| m.permissions()) {
+                                perms.set_readonly(readonly);
+                                let _ = std::fs::set_permissions(path, perms);
+                            }
+                        }
                     }
                 }
             }
@@ -1553,7 +1572,15 @@ pub fn search_dir_paths(dir: usize, domain_mask: usize) -> Vec<String> {
     use search_dir::*;
     let mut out = Vec::new();
     if domain_mask & NS_USER_DOMAIN_MASK != 0 {
-        if let Some(home) = std::env::var("HOME").ok().filter(|h| h.starts_with('/')) {
+        #[cfg(windows)]
+        let home_opt = std::env::var("HOME")
+            .ok()
+            .filter(|h| !h.is_empty())
+            .or_else(|| std::env::var("USERPROFILE").ok().filter(|h| !h.is_empty()))
+            .map(|h| h.replace('\\', "/"));
+        #[cfg(not(windows))]
+        let home_opt = std::env::var("HOME").ok().filter(|h| h.starts_with('/'));
+        if let Some(home) = home_opt {
             let xdg = |var: &str, default: &str| {
                 std::env::var(var).ok().filter(|v| v.starts_with('/')).unwrap_or_else(|| format!("{home}/{default}"))
             };
@@ -1707,7 +1734,6 @@ extern "C-unwind" fn fm_attrs_of_item(
     path: *const c_void,
     err: *mut *mut c_void,
 ) -> *mut c_void {
-    use std::os::unix::fs::PermissionsExt;
     clear_fm_err(err);
     let Some(p) = nsstring_to_string(path) else {
         set_fm_err(err, 260, "Invalid path");
@@ -1735,7 +1761,13 @@ extern "C-unwind" fn fm_attrs_of_item(
     };
     let mtime = to_secs(meta.modified());
     let ctime = meta.created().map(|t| to_secs(Ok(t))).unwrap_or(mtime);
-    let perms = (meta.permissions().mode() & 0o7777) as i64;
+    #[cfg(unix)]
+    let perms = {
+        use std::os::unix::fs::PermissionsExt;
+        (meta.permissions().mode() & 0o7777) as i64
+    };
+    #[cfg(not(unix))]
+    let perms = if meta.permissions().readonly() { 0o444i64 } else { 0o644i64 };
     let pairs: Vec<(*mut c_void, *mut c_void)> = vec![
         (nsstring_from_str("NSFileSize"), nsnumber_int(meta.len() as i64)),
         (nsstring_from_str("NSFileType"), nsstring_from_str(ftype)),
@@ -1865,7 +1897,11 @@ fn collect_dir_rel_paths(root: &Path, dir: &Path, out: &mut Vec<usize>, depth: u
     for ent in rd.flatten() {
         let path = ent.path();
         if let Ok(rel) = path.strip_prefix(root) {
-            out.push(nsstring_from_str(&rel.to_string_lossy()) as usize);
+            #[cfg(windows)]
+            let s = rel.to_string_lossy().replace('\\', "/");
+            #[cfg(not(windows))]
+            let s = rel.to_string_lossy();
+            out.push(nsstring_from_str(&s) as usize);
         }
         if path.is_dir() && !path.is_symlink() {
             collect_dir_rel_paths(root, &path, out, depth + 1);
@@ -2770,6 +2806,7 @@ mod os_version_tests {
 mod search_path_tests {
     use super::*;
 
+    #[cfg(unix)]
     #[test]
     fn search_paths_never_fall_back_to_home_and_scratch_dirs_are_fresh() {
         let home = std::env::var("HOME").unwrap();

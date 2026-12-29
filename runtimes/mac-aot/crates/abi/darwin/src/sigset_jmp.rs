@@ -121,7 +121,7 @@ extern "C" fn darwin_jmp_save_mask(env: *mut u8, save: c_int) {
 
 // `setjmp` must return twice in its caller's frame, so these entry points only call the
 // mask helper (balanced push/pop) and then tail-jump to glibc `_setjmp`.
-#[cfg(target_arch = "x86_64")]
+#[cfg(all(target_arch = "x86_64", unix))]
 macro_rules! setjmp_entry {
     ($name:literal, $save:literal) => {
         std::arch::global_asm!(
@@ -139,12 +139,38 @@ macro_rules! setjmp_entry {
     };
 }
 
-#[cfg(target_arch = "x86_64")]
+#[cfg(all(target_arch = "x86_64", windows))]
+macro_rules! setjmp_entry {
+    ($name:literal, $save:literal) => {
+        std::arch::global_asm!(
+            concat!(".globl ", $name),
+            concat!($name, ":"),
+            "sub rsp, 40",
+            "mov [rsp + 32], rcx",
+            $save,
+            "call {save}",
+            "mov rcx, [rsp + 32]",
+            "add rsp, 40",
+            "xor eax, eax",
+            "ret",
+            save = sym darwin_jmp_save_mask,
+        );
+    };
+}
+
+#[cfg(all(target_arch = "x86_64", unix))]
 setjmp_entry!("obuntu_darwin_setjmp", "mov esi, 1");
-#[cfg(target_arch = "x86_64")]
+#[cfg(all(target_arch = "x86_64", unix))]
 setjmp_entry!("obuntu_darwin_underscore_setjmp", "xor esi, esi");
 // `sigsetjmp(env, savemask)`: `esi` already holds `savemask`.
-#[cfg(target_arch = "x86_64")]
+#[cfg(all(target_arch = "x86_64", unix))]
+setjmp_entry!("obuntu_darwin_sigsetjmp", "");
+
+#[cfg(all(target_arch = "x86_64", windows))]
+setjmp_entry!("obuntu_darwin_setjmp", "mov edx, 1");
+#[cfg(all(target_arch = "x86_64", windows))]
+setjmp_entry!("obuntu_darwin_underscore_setjmp", "xor edx, edx");
+#[cfg(all(target_arch = "x86_64", windows))]
 setjmp_entry!("obuntu_darwin_sigsetjmp", "");
 
 #[cfg(target_arch = "x86_64")]
@@ -201,7 +227,7 @@ pub fn register(syms: &mut HashMap<&'static str, usize>) {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
 

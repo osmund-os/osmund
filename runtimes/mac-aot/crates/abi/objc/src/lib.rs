@@ -488,6 +488,7 @@ mod tests {
         let mut syms = HashMap::new();
         register_symbols(&mut syms);
         assert_eq!(syms["___objc_personality_v0"], sync_eh::objc_personality_v0 as *const () as usize);
+        #[cfg(unix)]
         assert!(sync_eh::host_gxx_personality_ptr().is_some());
         // Safe fallback when called with null unwind context
         assert_eq!(sync_eh::objc_personality_v0(1, 0, 0, std::ptr::null_mut(), std::ptr::null_mut()), 8);

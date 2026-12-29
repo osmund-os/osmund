@@ -49,7 +49,7 @@ fn hint() -> u64 {
         enums::define(descriptor_of(url()), "DirectoryHint", "10Foundation3URLV13DirectoryHintO", &[], 4)
     })
 }
-extern "C" fn m_hint(_request: usize) -> MetadataResponse {
+extern "sysv64" fn m_hint(_request: usize) -> MetadataResponse {
     MetadataResponse { value: hint() as *const c_void, state: 0 }
 }
 static CASES: [u32; 4] = [0, 1, 2, 3];

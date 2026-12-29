@@ -14,7 +14,7 @@ pub mod export;
 pub mod managed;
 pub mod native;
 pub mod signature;
-#[cfg(test)]
+#[cfg(all(test, has_quickjs))]
 mod tests;
 pub mod value;
 

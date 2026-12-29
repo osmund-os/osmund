@@ -150,12 +150,39 @@ impl UrlData {
     }
     /// A file's URL; that of a folder ends in a slash.
     pub fn file(path: &str, folder: bool, base: Option<UrlData>) -> UrlData {
+        #[cfg(windows)]
+        let normalized_owned = {
+            let s = path.replace('\\', "/");
+            s.strip_prefix("//?/").unwrap_or(&s).to_owned()
+        };
+        #[cfg(windows)]
+        let path: &str = &normalized_owned;
+
         let slash = if folder && !path.ends_with('/') { "/" } else { "" };
         let path = format!("{}{slash}", escape(path, in_path));
         if path.starts_with('/') {
             return UrlData { text: format!("file://{path}"), base: None };
         }
-        let base = base.unwrap_or_else(|| UrlData::file(&std::env::current_dir().unwrap_or("/".into()).to_string_lossy(), true, None));
+        #[cfg(windows)]
+        if path.len() >= 2 && path.as_bytes()[0].is_ascii_alphabetic() && path.as_bytes()[1] == b':' {
+            return UrlData { text: format!("file:///{path}"), base: None };
+        }
+        let base = base.unwrap_or_else(|| {
+            let cwd = std::env::current_dir().unwrap_or("/".into()).to_string_lossy().into_owned();
+            #[cfg(windows)]
+            {
+                let norm = cwd.replace('\\', "/");
+                let norm = norm.strip_prefix("//?/").unwrap_or(&norm);
+                let tail = if norm.ends_with('/') { "" } else { "/" };
+                if norm.starts_with('/') {
+                    UrlData { text: format!("file://{}{tail}", escape(norm, in_path)), base: None }
+                } else {
+                    UrlData { text: format!("file:///{}{tail}", escape(norm, in_path)), base: None }
+                }
+            }
+            #[cfg(not(windows))]
+            UrlData::file(&cwd, true, None)
+        });
         // A colon before any slash would read as a scheme.
         let guard = if path.split('/').next().is_some_and(|p| p.contains(':')) { "./" } else { "" };
         UrlData { text: format!("{guard}{path}"), base: Some(Box::new(base)) }
@@ -305,7 +332,15 @@ impl UrlData {
 }
 fn plain_path(escaped: &str) -> Option<String> {
     let bare = if escaped.len() > 1 { escaped.trim_end_matches('/') } else { escaped };
-    unescape(if bare.is_empty() && !escaped.is_empty() { "/" } else { bare })
+    let out = unescape(if bare.is_empty() && !escaped.is_empty() { "/" } else { bare })?;
+    #[cfg(windows)]
+    {
+        let b = out.as_bytes();
+        if b.len() >= 3 && b[0] == b'/' && b[1].is_ascii_alphabetic() && b[2] == b':' {
+            return Some(out[1..].to_owned());
+        }
+    }
+    Some(out)
 }
 /// The ending of a name: letters after its last dot, if it does not begin with that.
 fn extension(name: &str) -> &str {
@@ -534,8 +569,18 @@ extern "C-unwind" fn u_stop(_: Id, _: Sel) {}
 // Bookmarks: where a file is and which file it is, so that another in its place is noticed.
 const MARK: &str = "obuntu-bookmark";
 fn identity(path: &str) -> Option<String> {
-    use std::os::unix::fs::MetadataExt;
-    std::fs::metadata(path).ok().map(|m| format!("{}:{}", m.dev(), m.ino()))
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        std::fs::metadata(path).ok().map(|m| format!("{}:{}", m.dev(), m.ino()))
+    }
+    #[cfg(not(unix))]
+    {
+        std::fs::metadata(path).ok().map(|m| {
+            let mtime = m.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_nanos());
+            format!("{}:{mtime}", m.len())
+        })
+    }
 }
 fn missing(path: &str, error: *mut Id) -> Id {
     if !error.is_null() {

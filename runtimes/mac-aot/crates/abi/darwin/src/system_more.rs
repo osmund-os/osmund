@@ -15,6 +15,7 @@ const INVALID: c_int = 22;
 // ----- processes -----
 
 /// Of a process: the one that started it, its group and its terminal.
+#[cfg(unix)]
 fn origin(pid: u32) -> Option<[i64; 3]> {
     let s = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
     let mut f = s[s.rfind(')')? + 1..].split_whitespace().skip(1).map(|v| v.parse().unwrap_or(0));
@@ -23,6 +24,7 @@ fn origin(pid: u32) -> Option<[i64; 3]> {
 }
 /// The processes of a kind, as `proc_listpids` names them: 1 all, 2 of a group, 3 at a terminal,
 /// 4 and 5 of a person, 6 started by one.
+#[cfg(unix)]
 fn processes(kind: u32, which: u32) -> Vec<u32> {
     use std::os::unix::fs::MetadataExt;
     let all = std::fs::read_dir("/proc").into_iter().flatten().flatten().filter_map(|e| e.file_name().to_str()?.parse::<u32>().ok());
@@ -37,6 +39,11 @@ fn processes(kind: u32, which: u32) -> Vec<u32> {
     // The newest comes first.
     found.sort_unstable_by(|a, b| b.cmp(a));
     found
+}
+
+#[cfg(not(unix))]
+fn processes(kind: u32, _which: u32) -> Vec<u32> {
+    if kind == 1 { vec![std::process::id()] } else { Vec::new() }
 }
 /// Fills in as many as there is room for; how many that were. Without room, how many there are.
 fn hand_over(all: &[u32], to: *mut u32, bytes: c_int) -> c_int {
@@ -542,7 +549,7 @@ unsafe extern "C" {
 extern "C" fn mb_cur_max() -> c_int {
     unsafe { __ctype_get_mb_cur_max() as c_int }
 }
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
 
@@ -607,6 +614,7 @@ mod tests {
         assert_eq!(all, ["~/Library/Caches", "/Library/Caches"]);
     }
 
+    #[cfg(unix)]
     #[test]
     fn the_other_end_is_ours() {
         let (a, _b) = std::os::unix::net::UnixStream::pair().unwrap();

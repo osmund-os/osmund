@@ -172,7 +172,7 @@ fn priority_type() -> u64 {
     static T: OnceLock<u64> = OnceLock::new();
     *T.get_or_init(|| plain("TaskPriority", "ScP", 1))
 }
-extern "C" fn priority_accessor(_request: usize) -> metadata::MetadataResponse {
+extern "sysv64" fn priority_accessor(_request: usize) -> metadata::MetadataResponse {
     metadata::MetadataResponse { value: priority_type() as *const c_void, state: 0 }
 }
 macro_rules! priorities {
@@ -218,7 +218,7 @@ fn cancellation_type() -> u64 {
         md
     })
 }
-extern "C" fn cancellation_accessor(_request: usize) -> metadata::MetadataResponse {
+extern "sysv64" fn cancellation_accessor(_request: usize) -> metadata::MetadataResponse {
     metadata::MetadataResponse { value: cancellation_type() as *const c_void, state: 0 }
 }
 /// A `CancellationError` (+1).
@@ -239,7 +239,7 @@ fn main_actor() -> (u64, u64) {
         (md as u64, alloc_object(md as u64, 32))
     })
 }
-extern "C" fn main_actor_accessor(_request: usize) -> metadata::MetadataResponse {
+extern "sysv64" fn main_actor_accessor(_request: usize) -> metadata::MetadataResponse {
     metadata::MetadataResponse { value: main_actor().0 as *const c_void, state: 0 }
 }
 // MainActor.shared (+1)
@@ -302,7 +302,7 @@ fn group_descriptors(throwing: bool) -> (u64, u64) {
 }
 macro_rules! group_accessors {
     ($($name:ident, $throwing:literal, $which:tt;)*) => {$(
-        extern "C" fn $name(_request: usize, a: usize, b: usize, c: usize) -> metadata::MetadataResponse {
+        extern "sysv64" fn $name(_request: usize, a: usize, b: usize, c: usize) -> metadata::MetadataResponse {
             gtype::access(group_descriptors($throwing).$which, [a, b, c])
         }
     )*};
@@ -398,13 +398,13 @@ fn continuation_descriptor(checked: bool) -> u64 {
         d
     })
 }
-extern "C" fn checked_accessor(_request: usize, a: usize, b: usize, c: usize) -> metadata::MetadataResponse {
+extern "sysv64" fn checked_accessor(_request: usize, a: usize, b: usize, c: usize) -> metadata::MetadataResponse {
     gtype::access(continuation_descriptor(true), [a, b, c])
 }
-extern "C" fn unsafe_accessor(_request: usize, a: usize, b: usize, c: usize) -> metadata::MetadataResponse {
+extern "sysv64" fn unsafe_accessor(_request: usize, a: usize, b: usize, c: usize) -> metadata::MetadataResponse {
     gtype::access(continuation_descriptor(false), [a, b, c])
 }
-extern "C" fn task_accessor(_request: usize, a: usize, b: usize, c: usize) -> metadata::MetadataResponse {
+extern "sysv64" fn task_accessor(_request: usize, a: usize, b: usize, c: usize) -> metadata::MetadataResponse {
     gtype::access(task_descriptor(), [a, b, c])
 }
 

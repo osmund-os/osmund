@@ -622,7 +622,7 @@ pub fn register_resolv_symbols(syms: &mut HashMap<&'static str, usize>) {
     syms.insert("_dns_configuration_free", dns_configuration_free as *const () as usize);
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
     use std::ffi::CStr;

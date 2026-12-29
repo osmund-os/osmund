@@ -43,10 +43,10 @@ fn types() -> &'static Types {
         }
     })
 }
-extern "C" fn m_index(_request: usize) -> MetadataResponse {
+extern "sysv64" fn m_index(_request: usize) -> MetadataResponse {
     MetadataResponse { value: types().index as *const c_void, state: 0 }
 }
-extern "C" fn m_ranges(_request: usize) -> MetadataResponse {
+extern "sysv64" fn m_ranges(_request: usize) -> MetadataResponse {
     MetadataResponse { value: types().ranges as *const c_void, state: 0 }
 }
 
@@ -532,7 +532,7 @@ fn indexing_iterator() -> u64 {
         d
     })
 }
-extern "C" fn m_iterator(_request: usize, c: usize, table: usize) -> MetadataResponse {
+extern "sysv64" fn m_iterator(_request: usize, c: usize, table: usize) -> MetadataResponse {
     crate::gtype::access(indexing_iterator(), [c, table, 0])
 }
 fn iterator_of(c: u64) -> u64 {

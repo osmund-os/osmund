@@ -3,8 +3,11 @@
 //! macOS answers this for any process. An app's helpers have no window and so no input of
 //! their own, so the process that gets events keeps the state in a file the others map.
 
+#[cfg(unix)]
 use crate::ca_context::ca_ipc_runtime_dir;
+#[cfg(unix)]
 use std::os::fd::AsRawFd;
+#[cfg(unix)]
 use std::os::unix::fs::OpenOptionsExt;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::OnceLock;
@@ -41,6 +44,7 @@ fn shared() -> &'static Shared {
     S.get_or_init(|| map_shared().unwrap_or_else(|| Box::leak(Box::new(NONE_HELD))))
 }
 
+#[cfg(unix)]
 fn map_shared() -> Option<&'static Shared> {
     let dir = ca_ipc_runtime_dir();
     std::fs::create_dir_all(&dir).ok()?;
@@ -52,6 +56,11 @@ fn map_shared() -> Option<&'static Shared> {
     let p = unsafe { crate::ca_context::mmap(std::ptr::null_mut(), len, PROT_READ_WRITE, MAP_SHARED, f.as_raw_fd(), 0) };
     // Every bit pattern is a valid state, and the mapping is never removed.
     (p as isize != -1).then(|| unsafe { &*(p as *const Shared) })
+}
+
+#[cfg(not(unix))]
+fn map_shared() -> Option<&'static Shared> {
+    None
 }
 
 fn now() -> u64 {

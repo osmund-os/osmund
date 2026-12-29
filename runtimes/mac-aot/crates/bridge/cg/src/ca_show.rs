@@ -1351,7 +1351,7 @@ pub(crate) fn convert(p: CGPoint, from: usize, to: usize) -> CGPoint {
 fn with_point(id: usize, m: &str, p: CGPoint) -> u64 {
     let sel = obuntu_abi_objc::selector::intern_sel(m);
     let f = obuntu_abi_objc::runtime::class_getMethodImplementation(obuntu_abi_objc::runtime::object_getClass(id as *const c_void), sel) as usize;
-    if f == 0 { 0 } else { obuntu_abi_darwin::guest_call::call_c_fp(f, &[id as u64, sel as u64], &[p.x, p.y]) }
+    if f == 0 { 0 } else { obuntu_abi_darwin::guest_call::call_c_with_point(f, &[id as u64, sel as u64], p.x, p.y) }
 }
 /// The deepest layer at a point of the one that `id` is in.
 pub(crate) fn hit(id: usize, p: CGPoint) -> usize {

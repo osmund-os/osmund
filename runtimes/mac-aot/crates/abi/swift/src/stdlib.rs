@@ -1560,7 +1560,7 @@ pub fn stdlib_types() -> &'static StdlibTypes {
 
 macro_rules! def_stdlib_accessor {
     ($fn_name:ident, $field:ident) => {
-        pub extern "C" fn $fn_name(_request: usize) -> MetadataResponse {
+        pub extern "sysv64" fn $fn_name(_request: usize) -> MetadataResponse {
             MetadataResponse {
                 value: stdlib_types().$field.meta,
                 state: 0,
@@ -1585,12 +1585,12 @@ def_stdlib_accessor!(ma_int8, t_int8);
 def_stdlib_accessor!(ma_selector, t_selector);
 def_stdlib_accessor!(ma_objc_bool, t_objc_bool);
 
-pub extern "C" fn ma_array(request: usize, elem: *const c_void) -> MetadataResponse {
+pub extern "sysv64" fn ma_array(request: usize, elem: *const c_void) -> MetadataResponse {
     #[cfg(target_arch = "x86_64")]
     {
         let ext = external_stdlib().ma_array;
         if ext != 0 {
-            let f: extern "C" fn(usize, *const c_void) -> MetadataResponse =
+            let f: extern "sysv64" fn(usize, *const c_void) -> MetadataResponse =
                 unsafe { std::mem::transmute(ext as usize) };
             return f(request, elem);
         }
@@ -1604,12 +1604,12 @@ pub extern "C" fn ma_array(request: usize, elem: *const c_void) -> MetadataRespo
 }
 
 /// `Dictionary<Key, Value>`; `hashable` is `Key: Hashable`.
-pub extern "C" fn ma_dict(request: usize, key: *const c_void, val: *const c_void, hashable: usize) -> MetadataResponse {
+pub extern "sysv64" fn ma_dict(request: usize, key: *const c_void, val: *const c_void, hashable: usize) -> MetadataResponse {
     #[cfg(target_arch = "x86_64")]
     {
         let ext = external_stdlib().ma_dict;
         if ext != 0 {
-            let f: extern "C" fn(usize, *const c_void, *const c_void, usize) -> MetadataResponse =
+            let f: extern "sysv64" fn(usize, *const c_void, *const c_void, usize) -> MetadataResponse =
                 unsafe { std::mem::transmute(ext as usize) };
             return f(request, key, val, hashable);
         }
@@ -1618,12 +1618,12 @@ pub extern "C" fn ma_dict(request: usize, key: *const c_void, val: *const c_void
 }
 
 /// `Set<Element>`; `hashable` is `Element: Hashable`.
-pub extern "C" fn ma_set(request: usize, elem: *const c_void, hashable: usize) -> MetadataResponse {
+pub extern "sysv64" fn ma_set(request: usize, elem: *const c_void, hashable: usize) -> MetadataResponse {
     #[cfg(target_arch = "x86_64")]
     {
         let ext = external_stdlib().ma_set;
         if ext != 0 {
-            let f: extern "C" fn(usize, *const c_void, usize) -> MetadataResponse =
+            let f: extern "sysv64" fn(usize, *const c_void, usize) -> MetadataResponse =
                 unsafe { std::mem::transmute(ext as usize) };
             return f(request, elem, hashable);
         }
@@ -1631,7 +1631,7 @@ pub extern "C" fn ma_set(request: usize, elem: *const c_void, hashable: usize) -
     crate::gtype::access(stdlib_types().t_set.desc as u64, [elem as usize, hashable, 0])
 }
 
-pub extern "C" fn ma_optional(_request: usize, wrapped: *const c_void) -> MetadataResponse {
+pub extern "sysv64" fn ma_optional(_request: usize, wrapped: *const c_void) -> MetadataResponse {
     crate::metadata::found(crate::metadata::make_optional_metadata(wrapped))
 }
 
@@ -1780,7 +1780,7 @@ pub extern "C" fn swift_type_name(ty: usize, qualified: bool) -> SwiftString {
     let name = if qualified { crate::type_names::qualified_name(ty) } else { crate::type_names::metadata_name(ty) };
     SwiftString::from_bytes(name.as_bytes())
 }
-extern "C" fn result_accessor(_request: usize, a: usize, b: usize, c: usize) -> crate::metadata::MetadataResponse {
+extern "sysv64" fn result_accessor(_request: usize, a: usize, b: usize, c: usize) -> crate::metadata::MetadataResponse {
     crate::gtype::access(result_descriptor() as u64, [a, b, c])
 }
 pub(crate) fn result_descriptor() -> usize {

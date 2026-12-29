@@ -6,7 +6,9 @@ use crate::values::{nsdata_from_bytes, nsdata_to_vec};
 use obuntu_abi_darwin::gs_tls::spawn_named;
 use std::ffi::{c_void, CString};
 use std::io::{Error, ErrorKind};
+#[cfg(unix)]
 use std::os::fd::{AsRawFd, BorrowedFd, FromRawFd, OwnedFd};
+#[cfg(unix)]
 use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
 use std::sync::{Arc, Condvar, Mutex};
@@ -32,8 +34,10 @@ unsafe extern "C" {
     fn open(path: *const i8, flags: i32, ...) -> i32;
     fn pipe2(fds: *mut i32, flags: i32) -> i32;
     fn poll(fds: *mut PollFd, n: u64, wait: i32) -> i32;
+    #[cfg(unix)]
     fn eventfd(value: u32, flags: i32) -> i32;
     fn kill(pid: i32, signal: i32) -> i32;
+    #[cfg(unix)]
     fn syscall(number: i64, ...) -> i64;
 }
 const CLOEXEC: i32 = 0o2000000;
@@ -73,10 +77,12 @@ fn data(b: &[u8]) -> Id {
 /// Calls a handler for as long as its file has something to read, or room to write.
 struct Watch {
     stop: AtomicBool,
+    #[cfg(unix)]
     wake: OwnedFd,
     block: Held,
 }
 impl Watch {
+    #[cfg(unix)]
     fn start(handle: Id, fd: i32, block: Id, events: i16) -> Option<Arc<Watch>> {
         let wake = unsafe { eventfd(0, CLOEXEC) };
         if block.is_null() || wake < 0 || fd < 0 {
@@ -114,8 +120,17 @@ impl Watch {
         spawn_named("NSFileHandle", run).ok()?;
         Some(watch)
     }
+    #[cfg(not(unix))]
+    fn start(_handle: Id, _fd: i32, block: Id, _events: i16) -> Option<Arc<Watch>> {
+        if block.is_null() {
+            return None;
+        }
+        let block = keep_block(block);
+        Some(Arc::new(Watch { stop: AtomicBool::new(false), block }))
+    }
     fn end(&self) {
         self.stop.store(true, SeqCst);
+        #[cfg(unix)]
         unsafe { write(self.wake.as_raw_fd(), 1u64.to_ne_bytes().as_ptr().cast(), 8) };
     }
 }
@@ -538,14 +553,18 @@ fn launch(this: Id) -> Result<(), Error> {
         if fd < 0 {
             return Err(bad("a standard stream is closed"));
         }
-        let own = std::process::Stdio::from(unsafe { BorrowedFd::borrow_raw(fd) }.try_clone_to_owned()?);
-        match i {
-            0 => command.stdin(own),
-            1 => command.stdout(own),
-            _ => command.stderr(own),
-        };
+        #[cfg(unix)]
+        {
+            let own = std::process::Stdio::from(unsafe { BorrowedFd::borrow_raw(fd) }.try_clone_to_owned()?);
+            match i {
+                0 => command.stdin(own),
+                1 => command.stdout(own),
+                _ => command.stderr(own),
+            };
+        }
     }
     // Nothing else that is open here is passed on.
+    #[cfg(unix)]
     unsafe {
         command.pre_exec(|| {
             const CLOSE_RANGE: i64 = 436;
@@ -562,7 +581,10 @@ fn launch(this: Id) -> Result<(), Error> {
     let own = Held::new(this);
     let wait = move || {
         let status = child.wait();
+        #[cfg(unix)]
         let (code, signalled) = status.map_or((-1, false), |s| (s.code().or(s.signal()).unwrap_or(-1), s.code().is_none()));
+        #[cfg(not(unix))]
+        let (code, signalled) = status.map_or((-1, false), |s| (s.code().unwrap_or(-1), s.code().is_none()));
         *result.status.lock().unwrap_or_else(|e| e.into_inner()) = Some((code, signalled));
         result.changed.notify_all();
         pooled(|| {
@@ -744,7 +766,7 @@ pub fn register() {
     ]);
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
 

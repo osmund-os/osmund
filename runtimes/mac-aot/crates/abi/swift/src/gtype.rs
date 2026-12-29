@@ -105,7 +105,7 @@ fn register(d: u64, params: u16, reqs: &Requirements, instantiate: metadata::Hos
     d
 }
 
-extern "C" fn gtype_accessor_dispatch(
+extern "sysv64" fn gtype_accessor_dispatch(
     request: usize,
     arg0: usize,
     arg1: usize,

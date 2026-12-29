@@ -1,11 +1,19 @@
 //! Native Wayland Unix socket wire protocol codec and `SCM_RIGHTS` FD passing.
 
+#[cfg(unix)]
 use std::ffi::{c_int, c_void};
+#[cfg(unix)]
 use std::io;
+#[cfg(unix)]
 use std::os::fd::RawFd;
+#[cfg(not(unix))]
+pub type RawFd = i32;
 
+#[cfg(unix)]
 const SOL_SOCKET: c_int = 1;
+#[cfg(unix)]
 const SCM_RIGHTS: c_int = 1;
+#[cfg(unix)]
 const POLLIN: i16 = 1;
 
 // Wayland protocol opcodes & constants
@@ -69,12 +77,14 @@ pub const WL_KEYBOARD_EV_KEY: u16 = 3;
 pub const WL_KEYBOARD_EV_MODIFIERS: u16 = 4;
 pub const WL_KEYBOARD_EV_REPEAT_INFO: u16 = 5;
 
+#[cfg(unix)]
 #[repr(C)]
 struct IoVec {
     iov_base: *mut c_void,
     iov_len: usize,
 }
 
+#[cfg(unix)]
 #[repr(C)]
 struct MsgHdr {
     msg_name: *mut c_void,
@@ -88,6 +98,7 @@ struct MsgHdr {
     _pad1: c_int,
 }
 
+#[cfg(unix)]
 #[repr(C)]
 struct CMsgHdr {
     cmsg_len: usize,
@@ -95,6 +106,7 @@ struct CMsgHdr {
     cmsg_type: c_int,
 }
 
+#[cfg(unix)]
 #[repr(C)]
 struct PollFd {
     fd: c_int,
@@ -102,6 +114,7 @@ struct PollFd {
     revents: i16,
 }
 
+#[cfg(unix)]
 extern "C" {
     fn close(fd: c_int) -> c_int;
     fn sendmsg(fd: c_int, msg: *const MsgHdr, flags: c_int) -> isize;
@@ -239,6 +252,7 @@ impl<'a> PayloadReader<'a> {
 }
 
 /// Send raw Wayland bytes with an optional file descriptor via `SCM_RIGHTS`.
+#[cfg(unix)]
 pub fn send_wire(sock_fd: RawFd, bytes: &[u8], fd: Option<RawFd>) -> io::Result<()> {
     let mut iov = IoVec { iov_base: bytes.as_ptr() as *mut c_void, iov_len: bytes.len() };
     let mut cmsg_buf = [0u64; 4];
@@ -270,6 +284,7 @@ pub fn send_wire(sock_fd: RawFd, bytes: &[u8], fd: Option<RawFd>) -> io::Result<
 }
 
 /// Poll socket for readability (`timeout_ms < 0` blocks, `0` non-blocking).
+#[cfg(unix)]
 pub fn poll_readable(sock_fd: RawFd, timeout_ms: i32) -> io::Result<bool> {
     let mut pfd = PollFd { fd: sock_fd, events: POLLIN, revents: 0 };
     let rc = unsafe { poll(&mut pfd, 1, timeout_ms) };
@@ -284,6 +299,7 @@ pub fn poll_readable(sock_fd: RawFd, timeout_ms: i32) -> io::Result<bool> {
 }
 
 /// Receive available bytes (draining and closing any ancillary FDs such as keymap FDs).
+#[cfg(unix)]
 pub fn recv_wire(sock_fd: RawFd, out: &mut Vec<u8>) -> io::Result<usize> {
     let mut fds = Vec::new();
     let n = recv_wire_fds(sock_fd, out, &mut fds)?;
@@ -295,6 +311,7 @@ pub fn recv_wire(sock_fd: RawFd, out: &mut Vec<u8>) -> io::Result<usize> {
 
 /// Receive available bytes, appending any file descriptors passed with them to `fds_out`
 /// (in order; the caller owns them).
+#[cfg(unix)]
 pub fn recv_wire_fds(sock_fd: RawFd, out: &mut Vec<u8>, fds_out: &mut Vec<RawFd>) -> io::Result<usize> {
     let mut tmp = [0u8; 4096];
     let mut iov = IoVec { iov_base: tmp.as_mut_ptr() as *mut c_void, iov_len: tmp.len() };

@@ -448,11 +448,13 @@ pub(crate) mod tests {
         CALLS.lock().unwrap().push((context, event_kind(e), own));
         DONE
     }
+    #[cfg(unix)]
     extern "C" fn passes_on(rest: *mut Rest, e: Id, context: u64) -> i32 {
         CALLS.lock().unwrap().push((context, event_kind(e), 0));
         call_next(rest, e)
     }
     /// Has a key registered, and says what it did when the desktop says it is pressed.
+    #[cfg(unix)]
     pub fn try_it(until: impl Fn(&str, &dyn Fn() -> bool), press: impl Fn(&str, &str)) {
         let wants = [[KEYBOARD, PRESSED], [KEYBOARD, RELEASED]];
         let mut handler = 0;

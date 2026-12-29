@@ -101,7 +101,7 @@ fn row_height(t: Id, row: usize) -> f64 {
         return usual;
     }
     let a = if outline { node(t, row) as u64 } else { row as u64 };
-    let h = obuntu_abi_darwin::guest_call::call_c_for_pair(method(d, m), &[d as u64, intern_sel(m) as u64, t as u64, a], &[]).0;
+    let h = obuntu_abi_darwin::guest_call::call_c_for_f64(method(d, m), &[d as u64, intern_sel(m) as u64, t as u64, a], &[]);
     if h > 0.0 { h } else { usual }
 }
 fn place(t: Id, n: usize) {
@@ -640,22 +640,26 @@ extern "C-unwind" fn tv_drag_mask(this: Id, _: Sel, _session: Id, inside: usize)
 extern "C-unwind" fn tv_set_drag_mask(this: Id, _: Sel, mask: usize, inside: bool) {
     props::store(this, if inside { "dragMaskInside" } else { "dragMaskOutside" }, Kind::Int, mask as u64);
 }
-fn tell_drag(t: Id, m: [&str; 2], ints: &[u64], p: CGPoint) {
+fn tell_drag(t: Id, m: [&str; 2], session: u64, tail: u64, p: CGPoint) {
     let s = source(t);
     let m = m[is_outline(t) as usize];
     if responds(s, m) {
-        let mut all = vec![s as u64, intern_sel(m) as u64, t as u64];
-        all.extend(ints);
-        obuntu_abi_darwin::guest_call::call_c_fp(method(s, m), &all, &[p.x, p.y]);
+        obuntu_abi_darwin::guest_call::call_c_with_point_tail(
+            method(s, m),
+            &[s as u64, intern_sel(m) as u64, t as u64, session],
+            p.x,
+            p.y,
+            &[tail],
+        );
     }
 }
 extern "C-unwind" fn tv_drag_begins(this: Id, _: Sel, session: Id, p: CGPoint) {
     let rows = table(this, |t| t.dragged.clone());
     let what = if is_outline(this) { array(rows.iter().map(|&r| node(this, r)).collect()) } else { index_set(&rows) };
-    tell_drag(this, ["tableView:draggingSession:willBeginAtPoint:forRowIndexes:", "outlineView:draggingSession:willBeginAtPoint:forItems:"], &[session as u64, what as u64], p);
+    tell_drag(this, ["tableView:draggingSession:willBeginAtPoint:forRowIndexes:", "outlineView:draggingSession:willBeginAtPoint:forItems:"], session as u64, what as u64, p);
 }
 extern "C-unwind" fn tv_drag_ends(this: Id, _: Sel, session: Id, p: CGPoint, does: usize) {
-    tell_drag(this, ["tableView:draggingSession:endedAtPoint:operation:", "outlineView:draggingSession:endedAtPoint:operation:"], &[session as u64, does as u64], p);
+    tell_drag(this, ["tableView:draggingSession:endedAtPoint:operation:", "outlineView:draggingSession:endedAtPoint:operation:"], session as u64, does as u64, p);
 }
 
 /// Where something would be dropped: a row, and whether on it or before it.

@@ -2,6 +2,7 @@
 //! SVG, both through cairo. They are loaded on first use, so nothing here is needed to
 //! start an app that has no vector artwork.
 
+use obuntu_platform::{try_platform, LibHandle};
 use std::ffi::{c_char, c_int, c_void, CStr};
 use std::sync::OnceLock;
 
@@ -12,15 +13,9 @@ pub struct Rendered {
     pub rgba: Vec<u8>,
 }
 
-extern "C" {
-    fn dlopen(name: *const c_char, flags: c_int) -> *mut c_void;
-    fn dlsym(handle: *mut c_void, name: *const c_char) -> *mut c_void;
-}
-const RTLD_NOW: c_int = 2;
-
-fn library(name: &CStr) -> Option<usize> {
-    let h = unsafe { dlopen(name.as_ptr(), RTLD_NOW) };
-    (!h.is_null()).then_some(h as usize)
+fn library(name: &CStr) -> Option<LibHandle> {
+    let s = name.to_str().ok()?;
+    try_platform()?.exec.open_library(s, false).ok()
 }
 
 macro_rules! functions {
@@ -31,15 +26,12 @@ macro_rules! functions {
             fn get() -> Option<&'static $table> {
                 static T: OnceLock<Option<$table>> = OnceLock::new();
                 T.get_or_init(|| {
-                    let lib = library($lib)? as *mut c_void;
+                    let lib = library($lib)?;
+                    let plat = try_platform()?;
                     Some($table { $($name: {
-                        let sym = concat!(stringify!($name), "\0");
-                        let p = unsafe { dlsym(lib, sym.as_ptr() as *const c_char) };
-                        if p.is_null() {
-                            return None;
-                        }
+                        let p = plat.exec.get_symbol(lib, stringify!($name))?;
                         // The declared signatures are the libraries' stable C ABI.
-                        unsafe { std::mem::transmute::<*mut c_void, unsafe extern "C" fn($($arg),*) $(-> $ret)?>(p) }
+                        unsafe { std::mem::transmute::<usize, unsafe extern "C" fn($($arg),*) $(-> $ret)?>(p) }
                     },)* })
                 }).as_ref()
             }

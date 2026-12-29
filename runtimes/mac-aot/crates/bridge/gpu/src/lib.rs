@@ -79,7 +79,10 @@ mod tests {
     #[test]
     fn a_large_buffer_takes_memory_once_it_is_used() {
         let device = default_metal_device();
+        #[cfg(not(windows))]
         let own = || std::fs::read_to_string("/proc/self/statm").unwrap().split(' ').nth(1).unwrap().parse::<usize>().unwrap() >> 8;
+        #[cfg(windows)]
+        let own = || (obuntu_platform::platform().os.process_memory_stats().rss_bytes >> 20) as usize;
         const MANY: usize = 20;
         const SIZE: usize = 32 << 20;
         let before = own();

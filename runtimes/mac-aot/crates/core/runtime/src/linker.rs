@@ -41,6 +41,7 @@ extern "C" {
 /// Puts a part of a file where a segment is to be. Its pages are the file's own until they are
 /// written to: all processes of an app have its code in memory once, and what is not used is not
 /// read. False if it does not begin at a page of the file.
+#[cfg(unix)]
 fn map_from_file(file: &fs::File, from: usize, to: *mut u8, len: usize) -> bool {
     use std::os::fd::AsRawFd;
     const PAGE: usize = 4096;
@@ -59,6 +60,11 @@ fn map_from_file(file: &fs::File, from: usize, to: *mut u8, len: usize) -> bool 
         unsafe { std::ptr::write_bytes(to.add(len), 0, rest) };
     }
     true
+}
+
+#[cfg(not(unix))]
+fn map_from_file(_file: &fs::File, _from: usize, _to: *mut u8, _len: usize) -> bool {
+    false
 }
 extern "C" fn crash_sigsegv_handler(sig: c_int, info: *const u8, uctx: *const u8) {
     if crate::arm64_nest::answer_fault(sig, info, uctx.cast_mut()) {
@@ -1830,12 +1836,14 @@ struct RecursiveLinker<'a> {
 
 /// Read-only zero-copy `mmap` of a Mach-O file on disk so universal (fat) binaries never read
 /// or heap-copy the unused CPU slice into RAM during recursive dylib loading.
+#[cfg(unix)]
 struct MmapFile {
     ptr: *mut u8,
     len: usize,
     file: fs::File,
 }
 
+#[cfg(unix)]
 impl MmapFile {
     fn open(path: &Path) -> Result<Self, String> {
         use std::os::unix::io::AsRawFd;
@@ -1864,10 +1872,51 @@ impl MmapFile {
     }
 }
 
+#[cfg(unix)]
 impl Drop for MmapFile {
     fn drop(&mut self) {
         if self.len > 0 && !self.ptr.is_null() {
             unsafe { munmap(self.ptr, self.len); }
+        }
+    }
+}
+
+#[cfg(not(unix))]
+enum MmapBacking {
+    Mapped(obuntu_platform::FileMapping, usize),
+    Owned(Vec<u8>),
+}
+
+#[cfg(not(unix))]
+struct MmapFile {
+    backing: MmapBacking,
+    file: fs::File,
+}
+
+#[cfg(not(unix))]
+impl MmapFile {
+    fn open(path: &Path) -> Result<Self, String> {
+        let file = fs::File::open(path).map_err(|e| format!("read {}: {e}", path.display()))?;
+        let len = file
+            .metadata()
+            .map_err(|e| format!("stat {}: {e}", path.display()))?
+            .len() as usize;
+        if len == 0 {
+            return Ok(Self { backing: MmapBacking::Owned(Vec::new()), file });
+        }
+        if let Some(p) = obuntu_platform::try_platform() {
+            if let Ok(map) = p.exec.map_file_view(&file, 0, len, obuntu_platform::MemProt::Read) {
+                return Ok(Self { backing: MmapBacking::Mapped(map, len), file });
+            }
+        }
+        let bytes = fs::read(path).map_err(|e| format!("read {}: {e}", path.display()))?;
+        Ok(Self { backing: MmapBacking::Owned(bytes), file })
+    }
+
+    fn as_slice(&self) -> &[u8] {
+        match &self.backing {
+            MmapBacking::Mapped(map, len) => &map.as_slice()[..(*len).min(map.len())],
+            MmapBacking::Owned(v) => v.as_slice(),
         }
     }
 }

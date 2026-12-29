@@ -237,15 +237,23 @@ fn fails(error: *mut Id, domain: &str, (code, words): (isize, &str)) -> bool {
     false
 }
 const DISK: (isize, &str) = (2, "The entry could not be written.");
+#[cfg(unix)]
 extern "C" {
     fn getuid() -> u32;
 }
 /// The home of whoever is signed in, which `HOME` need not say.
 fn own_home() -> Option<PathBuf> {
-    use std::os::unix::ffi::OsStrExt;
-    let p = obuntu_abi_darwin::pwd::darwin_getpwuid(unsafe { getuid() });
-    let dir = if p.is_null() { return None } else { unsafe { (*p).pw_dir } };
-    (!dir.is_null()).then(|| PathBuf::from(std::ffi::OsStr::from_bytes(unsafe { std::ffi::CStr::from_ptr(dir) }.to_bytes())))
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        let p = obuntu_abi_darwin::pwd::darwin_getpwuid(unsafe { getuid() });
+        let dir = if p.is_null() { return None } else { unsafe { (*p).pw_dir } };
+        (!dir.is_null()).then(|| PathBuf::from(std::ffi::OsStr::from_bytes(unsafe { std::ffi::CStr::from_ptr(dir) }.to_bytes())))
+    }
+    #[cfg(not(unix))]
+    {
+        std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME")).map(PathBuf::from)
+    }
 }
 /// Whether the person is to be told that this app adds itself: once for each app, whatever it adds,
 /// takes away and adds again, and only when it is their own desktop that starts it.
@@ -351,9 +359,13 @@ fn end(app: &Path) {
     }
 }
 fn start_now(command: &[String]) -> bool {
-    use std::os::unix::process::CommandExt;
     let mut c = Command::new(&command[0]);
-    c.args(&command[1..]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).process_group(0);
+    c.args(&command[1..]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        c.process_group(0);
+    }
     match c.spawn() {
         Ok(mut child) => {
             // Its end is taken note of, so it does not stay as a dead one.
@@ -738,6 +750,7 @@ pub fn register(syms: &mut HashMap<&'static str, usize>) {
 mod tests {
     use super::*;
 
+    #[cfg(unix)]
     #[test]
     fn what_starts_at_sign_in_is_an_entry_of_the_desktops() {
         obuntu_abi_foundation::init_foundation_classes();
@@ -777,6 +790,7 @@ mod tests {
         assert_eq!((whole_app(part), whole_app(Path::new("/x/y"))), (Some(Path::new("/x/A.app")), None));
         std::fs::remove_dir_all(&d).unwrap();
     }
+    #[cfg(unix)]
     #[test]
     fn a_job_is_told_to_systemd_as_the_app_wants_it() {
         obuntu_abi_foundation::init_foundation_classes();

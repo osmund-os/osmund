@@ -27,6 +27,7 @@ obuntu-bridge-swiftui = { path = "../../bridge/swiftui" }
 obuntu-bridge-wayland = { path = "../../bridge/wayland" }
 obuntu-bridge-webkit = { path = "../../bridge/webkit" }
 obuntu-macho = { path = "../macho" }
+obuntu-platform = { path = "../platform" }
 obuntu-telemetry = { path = "../telemetry" }
 
 [lints]

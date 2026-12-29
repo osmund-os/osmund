@@ -10,7 +10,7 @@ mod portal;
 mod quartz;
 mod sound;
 mod source;
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests;
 
 use std::collections::HashMap;

@@ -296,21 +296,21 @@ pub fn str_overlay_types() -> &'static StrOverlayTypes {
     })
 }
 
-pub extern "C" fn ma_encoding(_req: usize) -> MetadataResponse {
+pub extern "sysv64" fn ma_encoding(_req: usize) -> MetadataResponse {
     MetadataResponse {
         value: str_overlay_types().t_encoding.meta,
         state: 0,
     }
 }
 
-pub extern "C" fn ma_loc_value(_req: usize) -> MetadataResponse {
+pub extern "sysv64" fn ma_loc_value(_req: usize) -> MetadataResponse {
     MetadataResponse {
         value: str_overlay_types().t_loc_value.meta,
         state: 0,
     }
 }
 
-pub extern "C" fn ma_loc_interp(_req: usize) -> MetadataResponse {
+pub extern "sysv64" fn ma_loc_interp(_req: usize) -> MetadataResponse {
     MetadataResponse {
         value: str_overlay_types().t_loc_interp.meta,
         state: 0,

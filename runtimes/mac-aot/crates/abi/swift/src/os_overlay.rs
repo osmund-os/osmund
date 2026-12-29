@@ -103,7 +103,7 @@ pub fn os_types() -> &'static OSTypes {
 
 macro_rules! def_os_accessor {
     ($fn_name:ident, $field:ident) => {
-        pub extern "C" fn $fn_name(_request: usize) -> MetadataResponse {
+        pub extern "sysv64" fn $fn_name(_request: usize) -> MetadataResponse {
             MetadataResponse {
                 value: os_types().$field.meta,
                 state: 0,
@@ -122,7 +122,7 @@ def_os_accessor!(ma_signpost_id, t_signpost_id);
 def_os_accessor!(ma_signpost_error, t_signpost_error);
 def_os_accessor!(ma_signpost_state, t_signpost_state);
 
-pub extern "C" fn ma_unfair_lock(request: usize, state_meta: *const c_void) -> MetadataResponse {
+pub extern "sysv64" fn ma_unfair_lock(request: usize, state_meta: *const c_void) -> MetadataResponse {
     if state_meta.is_null() {
         return MetadataResponse {
             value: os_types().t_unfair_lock.meta,

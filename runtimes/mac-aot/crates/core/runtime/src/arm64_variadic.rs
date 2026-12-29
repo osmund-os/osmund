@@ -10,6 +10,7 @@
 
 use obuntu_aot_arm64::Arm64Context;
 
+#[cfg(not(windows))]
 #[repr(C)]
 struct X64VaList {
     gp_offset: u32,
@@ -18,9 +19,32 @@ struct X64VaList {
     reg_save_area: *mut u8,
 }
 
+#[cfg(not(windows))]
 impl X64VaList {
     fn over(args: u64) -> Self {
         X64VaList { gp_offset: 48, fp_offset: 304, overflow_arg_area: args as *mut u8, reg_save_area: std::ptr::null_mut() }
+    }
+}
+
+#[cfg(windows)]
+fn resolve_v_fn(v_name: &str) -> Option<usize> {
+    if let Some(addr) = crate::abi_host::resolve_symbol(v_name) {
+        return Some(addr);
+    }
+    extern "C" {
+        fn vsnprintf(buf: *mut u8, n: usize, fmt: *const i8, ap: *mut u8) -> i32;
+        fn vsprintf(buf: *mut u8, fmt: *const i8, ap: *mut u8) -> i32;
+        fn vfprintf(stream: *mut std::ffi::c_void, fmt: *const i8, ap: *mut u8) -> i32;
+        fn vprintf(fmt: *const i8, ap: *mut u8) -> i32;
+        fn vsscanf(s: *const i8, fmt: *const i8, ap: *mut u8) -> i32;
+    }
+    match v_name {
+        "_vsnprintf" => Some(vsnprintf as *const () as usize),
+        "_vsprintf" => Some(vsprintf as *const () as usize),
+        "_vfprintf" => Some(vfprintf as *const () as usize),
+        "_vprintf" => Some(vprintf as *const () as usize),
+        "_vsscanf" => Some(vsscanf as *const () as usize),
+        _ => None,
     }
 }
 
@@ -129,18 +153,39 @@ pub fn bridge(c: &mut Arm64Context, fn_addr: usize, symbol: &str) -> bool {
     let base_sym = symbol.split('$').next().unwrap_or(symbol);
     let sp = c.x[31];
     if let Some(&(_, named, v_name)) = FORMAT_VARIADICS.iter().find(|(n, _, _)| *n == base_sym) {
+        #[cfg(not(windows))]
         let Some(v_fn) = crate::abi_host::resolve_symbol(v_name) else { return false };
-        let mut va = X64VaList::over(sp);
+        #[cfg(windows)]
+        let Some(v_fn) = resolve_v_fn(v_name) else { return false };
         let mut a = named_args(c, named);
-        a[named] = &mut va as *mut X64VaList as u64;
-        c.x[0] = call6(v_fn, a);
+        #[cfg(not(windows))]
+        {
+            let mut va = X64VaList::over(sp);
+            a[named] = &mut va as *mut X64VaList as u64;
+            c.x[0] = call6(v_fn, a);
+        }
+        #[cfg(windows)]
+        {
+            // On Win64, `va_list` is already a plain pointer to consecutive 8-byte stack slots,
+            // matching Apple arm64's variadic stack layout directly!
+            a[named] = sp;
+            c.x[0] = call6(v_fn, a);
+        }
         return true;
     }
     if let Some(&(_, idx)) = VA_LIST_FUNCTIONS.iter().find(|(n, _)| *n == base_sym) {
-        let mut va = X64VaList::over(c.x[idx]);
         let mut a = named_args(c, idx);
-        a[idx] = &mut va as *mut X64VaList as u64;
-        c.x[0] = call6(fn_addr, a);
+        #[cfg(not(windows))]
+        {
+            let mut va = X64VaList::over(c.x[idx]);
+            a[idx] = &mut va as *mut X64VaList as u64;
+            c.x[0] = call6(fn_addr, a);
+        }
+        #[cfg(windows)]
+        {
+            a[idx] = c.x[idx];
+            c.x[0] = call6(fn_addr, a);
+        }
         return true;
     }
     if let Some(&(_, named, extra)) = SCALAR_VARIADICS.iter().find(|(n, _, _)| *n == base_sym) {

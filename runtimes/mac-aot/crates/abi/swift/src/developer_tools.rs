@@ -40,11 +40,11 @@ fn resource_types() -> &'static ResourceTypes {
     })
 }
 
-extern "C" fn ma_image_resource(_request: usize) -> MetadataResponse {
+extern "sysv64" fn ma_image_resource(_request: usize) -> MetadataResponse {
     MetadataResponse { value: resource_types().image as *const c_void, state: 0 }
 }
 
-extern "C" fn ma_color_resource(_request: usize) -> MetadataResponse {
+extern "sysv64" fn ma_color_resource(_request: usize) -> MetadataResponse {
     MetadataResponse { value: resource_types().color as *const c_void, state: 0 }
 }
 

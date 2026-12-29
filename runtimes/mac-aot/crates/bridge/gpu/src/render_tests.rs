@@ -576,6 +576,7 @@ fn a_buffer_can_be_the_apps_own_memory() {
 
 /// Files work too, whether they may be written to or not, and the app sees its own memory.
 #[test]
+#[cfg(unix)]
 fn a_buffer_can_be_a_file() {
     use crate::host_memory::PAGE;
     use std::os::fd::AsRawFd;

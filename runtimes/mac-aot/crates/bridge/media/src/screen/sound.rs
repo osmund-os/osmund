@@ -187,6 +187,7 @@ mod tests {
         }
     }
 
+    #[cfg(unix)]
     #[test]
     fn processes_know_whose_they_are() {
         let me = std::process::id();

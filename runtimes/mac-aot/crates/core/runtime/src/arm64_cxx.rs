@@ -662,6 +662,7 @@ mod tests {
 
     const CLASS: &str = "__ZNSt3__112basic_stringIcNS_11char_traitsIcEENS_9allocatorIcEEE";
     /// Calls a function of the library as an arm64 program does.
+    #[cfg(unix)]
     fn ask(name: &str, x: &[u64], to: u64) -> u64 {
         let f = symbol(name).unwrap_or_else(|| library(&name[1..]));
         assert_ne!(f, 0, "{name}");
@@ -671,13 +672,16 @@ mod tests {
         call(&mut c, f, rule_at(f, name).unwrap_or_else(|| panic!("{name}")));
         c.x[0]
     }
+    #[cfg(unix)]
     fn at<T>(t: &T) -> u64 {
         std::ptr::from_ref(t) as u64
     }
+    #[cfg(unix)]
     fn read(t: &Text) -> String {
         let (p, n) = if t[2] & LONG != 0 { (t[0] as *const u8, t[1] as usize) } else { (at(t) as *const u8, short_length(t)) };
         String::from_utf8(unsafe { std::slice::from_raw_parts(p, n) }.to_vec()).unwrap()
     }
+    #[cfg(unix)]
     fn end(t: &Text) {
         ask(&format!("{CLASS}D1Ev"), &[at(t)], 0);
     }
@@ -711,6 +715,7 @@ mod tests {
         }
     }
 
+    #[cfg(unix)]
     #[test]
     fn strings_keep_their_text_on_the_way() {
         let s: Text = [0; 3];
@@ -736,6 +741,7 @@ mod tests {
         [s, copy].iter().for_each(end);
     }
 
+    #[cfg(unix)]
     #[test]
     fn wide_strings_hold_four_short() {
         let class = CLASS.replace("Ic", "Iw");
@@ -748,6 +754,7 @@ mod tests {
         ask(&format!("{class}D1Ev"), &[at(&s)], 0);
     }
 
+    #[cfg(unix)]
     #[test]
     fn paths_go_there_and_their_parts_come_back() {
         let p: Text = [0; 3];
@@ -764,6 +771,7 @@ mod tests {
         assert_eq!((seen.path as u64, seen.at as u64, seen.length), (at(&p), at(&p) + 1, 3), "tmp");
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_stream_of_text_is_written_and_read() {
         // As a program makes one: empty, for writing at the end of what is short.

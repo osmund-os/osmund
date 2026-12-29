@@ -627,7 +627,7 @@ pub fn register_dir_sig_symbols(syms: &mut HashMap<&'static str, usize>) {
     syms.insert("_getsectiondata", darwin_getsectiondata as *const () as usize);
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod signal_sandbox_tests {
     use super::*;
 

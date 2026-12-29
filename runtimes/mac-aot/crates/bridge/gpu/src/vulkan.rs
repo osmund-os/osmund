@@ -213,14 +213,14 @@ macro_rules! vk_dev_fn {
 
 impl VulkanContext {
     pub fn create() -> Result<Self, String> {
-        let lib = unsafe { dlopen(b"libvulkan.so.1\0".as_ptr() as *const c_char, RTLD_LAZY) };
-        if lib.is_null() {
-            return Err("libvulkan.so.1 not found".into());
-        }
+        let p = obuntu_platform::platform();
+        let vk_name = p.gpu.vulkan_library_name();
+        let handle = p.exec.open_library(vk_name, false)?;
+        let lib = handle.0 as *mut c_void;
         match Self::create_inner(lib) {
             Ok(ctx) => Ok(ctx),
             Err(e) => {
-                unsafe { dlclose(lib); }
+                p.exec.close_library(handle);
                 Err(e)
             }
         }
@@ -1041,28 +1041,19 @@ fn vk_pipeline_cache_path(info: &VulkanDeviceInfo) -> Option<PathBuf> {
 }
 
 pub fn probe_gpu_capabilities() -> GpuCapabilities {
+    let media = obuntu_platform::platform().media.probe_capabilities();
     GpuCapabilities {
         vulkan_devices: enumerate_vulkan_devices().unwrap_or_default(),
-        has_nvdec: probe_lib(b"libnvcuvid.so.1\0"),
-        has_vaapi: probe_lib(b"libva.so.2\0"),
-    }
-}
-
-fn probe_lib(name: &[u8]) -> bool {
-    let h = unsafe { dlopen(name.as_ptr() as *const c_char, RTLD_LAZY) };
-    if h.is_null() {
-        false
-    } else {
-        unsafe { dlclose(h); }
-        true
+        has_nvdec: media.has_nvdec,
+        has_vaapi: media.has_vaapi || media.has_d3d11va,
     }
 }
 
 fn enumerate_vulkan_devices() -> Result<Vec<VulkanDeviceInfo>, String> {
-    let lib = unsafe { dlopen(b"libvulkan.so.1\0".as_ptr() as *const c_char, RTLD_LAZY) };
-    if lib.is_null() {
-        return Err("libvulkan.so.1 not found".into());
-    }
+    let p = obuntu_platform::platform();
+    let vk_name = p.gpu.vulkan_library_name();
+    let handle = p.exec.open_library(vk_name, false)?;
+    let lib = handle.0 as *mut c_void;
     unsafe {
         let vk_create_inst = vk_fn!(lib, "vkCreateInstance", extern "C" fn(*const VkInstanceCreateInfo, *const c_void, *mut *mut c_void) -> i32);
         let vk_destroy_inst = vk_fn!(lib, "vkDestroyInstance", extern "C" fn(*mut c_void, *const c_void));

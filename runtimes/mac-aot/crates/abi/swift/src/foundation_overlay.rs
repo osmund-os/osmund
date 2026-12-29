@@ -1526,7 +1526,7 @@ pub fn foundation_types() -> &'static FoundationTypes {
 
 macro_rules! def_fnd_accessor {
     ($fn_name:ident, $field:ident) => {
-        pub extern "C" fn $fn_name(_request: usize) -> MetadataResponse {
+        pub extern "sysv64" fn $fn_name(_request: usize) -> MetadataResponse {
             MetadataResponse {
                 value: foundation_types().$field.meta,
                 state: 0,
@@ -1885,7 +1885,7 @@ fn measurement_descriptor() -> *const c_void {
     }) as *const c_void
 }
 
-pub extern "C" fn ma_measurement(request: usize, unit_meta: *const c_void) -> MetadataResponse {
+pub extern "sysv64" fn ma_measurement(request: usize, unit_meta: *const c_void) -> MetadataResponse {
     let args = [unit_meta];
     crate::metadata::swift_getGenericMetadata(request, args.as_ptr(), measurement_descriptor())
 }
@@ -2022,7 +2022,7 @@ fn ws_message_meta() -> (*const c_void, *const c_void) {
     (meta as *const c_void, desc as *const c_void)
 }
 
-extern "C" fn ma_ws_message(_request: usize) -> MetadataResponse {
+extern "sysv64" fn ma_ws_message(_request: usize) -> MetadataResponse {
     MetadataResponse { value: ws_message_meta().0, state: 0 }
 }
 

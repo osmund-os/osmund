@@ -169,7 +169,7 @@ pub fn wrap_object(out: u64, object: u64) {
     wrap(out, holder.as_ptr() as u64, ty, crate::hash_table::hashable(ty));
 }
 
-extern "C" fn accessor(_request: usize) -> MetadataResponse {
+extern "sysv64" fn accessor(_request: usize) -> MetadataResponse {
     MetadataResponse { value: any_hashable_type() as *const c_void, state: 0 }
 }
 // init<H: Hashable>(_:): arg0 = &value (+1), arg1 = H, arg2 = its table

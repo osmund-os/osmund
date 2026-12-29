@@ -9,6 +9,8 @@ pub mod popup;
 pub mod shm;
 pub mod text;
 pub mod wayland;
+#[cfg(not(unix))]
+mod win_window;
 pub mod window;
 pub mod wire;
 
@@ -39,6 +41,7 @@ pub fn register_symbols(syms: &mut HashMap<&'static str, usize>) {
 mod tests {
     use super::*;
 
+    #[cfg(unix)]
     #[test]
     fn host_wayland_and_freetype_harfbuzz_fontconfig_probe_succeeds() {
         let caps = WaylandSession::probe_capabilities();
@@ -60,6 +63,7 @@ mod tests {
         assert!(non_zero_pixels > 50, "FreeType must rasterize crisp non-blank glyph pixels, got {non_zero_pixels}");
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_macs_fonts_are_known_by_their_full_names() {
         let e = TextEngine::global();
@@ -72,6 +76,7 @@ mod tests {
         assert_ne!(e.resolve_font_path("Menlo-Regular"), e.resolve_font_path("sans-serif"));
     }
 
+    #[cfg(unix)]
     #[test]
     fn characters_a_font_lacks_are_shown_in_another() {
         let e = TextEngine::global();

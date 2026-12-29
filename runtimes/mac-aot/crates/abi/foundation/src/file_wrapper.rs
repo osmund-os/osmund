@@ -3,6 +3,7 @@
 
 use crate::support::*;
 use std::fs;
+#[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
@@ -125,13 +126,23 @@ fn write(o: Id, path: &Path, keep_names: bool, error: *mut Id) -> bool {
                     }
                 }
             }
-            What::Link(to) => std::os::unix::fs::symlink(to, path)?,
+            What::Link(to) => {
+                #[cfg(unix)]
+                std::os::unix::fs::symlink(to, path)?;
+                #[cfg(not(unix))]
+                {
+                    let _ = fs::write(path, to.to_string_lossy().as_bytes());
+                }
+            }
             What::Nothing => return Err(std::io::ErrorKind::InvalidInput.into()),
         }
         let mode = send(state(o, |w| w.attributes.clone()).get(), "objectForKey:", &[text("NSFilePosixPermissions") as usize]);
+        #[cfg(unix)]
         if !mode.is_null() && !fs::symlink_metadata(path)?.is_symlink() {
             fs::set_permissions(path, fs::Permissions::from_mode(send(mode, "integerValue", &[]) as u32 & 0o7777))?;
         }
+        #[cfg(not(unix))]
+        let _ = mode;
         Ok(true)
     })();
     if keep_names && matches!(done, Ok(true)) {
@@ -215,26 +226,28 @@ pub fn take_place(new: &Path, old: &Path) -> std::io::Result<()> {
     if old.symlink_metadata().is_err() || new.is_file() && old.is_file() {
         return fs::rename(new, old);
     }
-    unsafe extern "C" {
-        fn renameat2(from_dir: i32, from: *const std::ffi::c_char, to_dir: i32, to: *const std::ffi::c_char, flags: u32) -> i32;
-    }
-    use std::os::unix::ffi::OsStrExt;
-    let c = |p: &Path| std::ffi::CString::new(p.as_os_str().as_bytes()).map_err(|_| std::io::Error::from(std::io::ErrorKind::InvalidInput));
-    const HERE: i32 = -100;
-    const EXCHANGE: u32 = 2;
-    let (from, to) = (c(new)?, c(old)?);
-    // SAFETY: two paths that end in nothing but their zero.
-    if unsafe { renameat2(HERE, from.as_ptr(), HERE, to.as_ptr(), EXCHANGE) } != 0 {
-        // Not every file system can change two over.
-        let aside = new.with_extension("old");
-        fs::rename(old, &aside)?;
-        if let Err(e) = fs::rename(new, old) {
-            let _ = fs::rename(&aside, old);
-            return Err(e);
+    #[cfg(unix)]
+    {
+        unsafe extern "C" {
+            fn renameat2(from_dir: i32, from: *const std::ffi::c_char, to_dir: i32, to: *const std::ffi::c_char, flags: u32) -> i32;
         }
-        return if aside.is_dir() { fs::remove_dir_all(aside) } else { fs::remove_file(aside) };
+        use std::os::unix::ffi::OsStrExt;
+        let c = |p: &Path| std::ffi::CString::new(p.as_os_str().as_bytes()).map_err(|_| std::io::Error::from(std::io::ErrorKind::InvalidInput));
+        const HERE: i32 = -100;
+        const EXCHANGE: u32 = 2;
+        let (from, to) = (c(new)?, c(old)?);
+        // SAFETY: two paths that end in nothing but their zero.
+        if unsafe { renameat2(HERE, from.as_ptr(), HERE, to.as_ptr(), EXCHANGE) } == 0 {
+            return if new.is_dir() && !new.is_symlink() { fs::remove_dir_all(new) } else { fs::remove_file(new) };
+        }
     }
-    if new.is_dir() && !new.is_symlink() { fs::remove_dir_all(new) } else { fs::remove_file(new) }
+    let aside = new.with_extension("old");
+    fs::rename(old, &aside)?;
+    if let Err(e) = fs::rename(new, old) {
+        let _ = fs::rename(&aside, old);
+        return Err(e);
+    }
+    if aside.is_dir() { fs::remove_dir_all(aside) } else { fs::remove_file(aside) }
 }
 extern "C-unwind" fn is_folder(this: Id, _: Sel) -> bool {
     matches!(what(this), What::Folder(_))

@@ -278,7 +278,7 @@ pub fn route_sysctl(mib: &[i32]) -> Option<Vec<u8>> {
     Some(msgs.concat())
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
 

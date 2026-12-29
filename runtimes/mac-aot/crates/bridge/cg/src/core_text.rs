@@ -93,8 +93,7 @@ fn source(whole: Id, base: usize, part: Option<NSRange>) -> Arc<Source> {
     Arc::new(Source { text: Held::new(s), rich, attributes, base })
 }
 fn part_of(s: Id, r: NSRange) -> Id {
-    let f = obuntu_abi_objc::runtime::class_getMethodImplementation(obuntu_abi_objc::runtime::object_getClass(s), obuntu_abi_objc::selector::intern_sel("attributedSubstringFromRange:"));
-    if f.is_null() { NIL } else { obuntu_abi_darwin::guest_call::call_c(f as usize, &[s as u64, obuntu_abi_objc::selector::intern_sel("attributedSubstringFromRange:") as u64, r.location as u64, r.length as u64]) as Id }
+    send_range_arg(s, "attributedSubstringFromRange:", r)
 }
 impl Source {
     fn utf16(&self, byte: usize) -> usize {
@@ -739,7 +738,7 @@ struct Delegate {
 }
 impl Delegate {
     fn ask(&self) -> [f64; 3] {
-        self.asks.map(|f| if f == 0 { 0.0 } else { obuntu_abi_darwin::guest_call::call_c_for_pair(f, &[self.context], &[]).0 })
+        self.asks.map(|f| if f == 0 { 0.0 } else { obuntu_abi_darwin::guest_call::call_c_for_f64(f, &[self.context], &[]) })
     }
 }
 impl Drop for Delegate {
@@ -846,21 +845,21 @@ fn as_attributes(d: Ref) -> Id {
     out
 }
 fn over(s: Id, r: CfRange, m: &str, args: &[usize]) {
-    let (location, length) = (r.location.max(0) as usize, r.length.max(0) as usize);
-    let sel = obuntu_abi_objc::selector::intern_sel(m);
-    let f = obuntu_abi_objc::runtime::class_getMethodImplementation(obuntu_abi_objc::runtime::object_getClass(s), sel) as usize;
-    let mut all = vec![s as u64, sel as u64];
-    // The range goes first where text is replaced, and last where attributes are.
-    let range = [location as u64, length as u64];
+    let range = NSRange { location: r.location.max(0) as usize, length: r.length.max(0) as usize };
     if m.starts_with("replace") {
-        all.extend(range);
-        all.extend(args.iter().map(|&a| a as u64));
+        if let Some(&arg) = args.first() {
+            send_range_id(s, m, range, arg as Id);
+        }
     } else {
-        all.extend(args.iter().map(|&a| a as u64));
-        all.extend(range);
-    }
-    if f != 0 {
-        obuntu_abi_darwin::guest_call::call_c(f, &all);
+        match args {
+            [a0] => {
+                send_id_range(s, m, *a0 as Id, range);
+            }
+            [a0, a1] => {
+                send_id_id_range(s, m, *a0 as Id, *a1 as Id, range);
+            }
+            _ => {}
+        }
     }
 }
 extern "C" fn as_create(_: Ref, s: Ref, attributes: Ref) -> *mut c_void {
@@ -1068,6 +1067,7 @@ mod tests {
         assert!(short.height <= 40.0 && fit.length < 65);
     }
 
+    #[cfg(unix)]
     #[test]
     fn text_is_drawn_where_it_is_said_to_be() {
         let mut c = CGContext::new(200, 100);

@@ -94,12 +94,18 @@ fn pid_of(task: u32) -> Option<u32> {
     }
 }
 
+#[cfg(unix)]
 fn same_user(pid: u32) -> bool {
     use std::os::unix::fs::MetadataExt;
     extern "C" {
         fn getuid() -> u32;
     }
     std::fs::metadata(format!("/proc/{pid}")).is_ok_and(|m| m.uid() == unsafe { getuid() })
+}
+
+#[cfg(not(unix))]
+fn same_user(pid: u32) -> bool {
+    pid == std::process::id()
 }
 
 pub extern "C" fn darwin_task_name_for_pid(_target: u32, pid: c_int, out: *mut u32) -> c_int {
@@ -322,7 +328,7 @@ pub fn register(syms: &mut HashMap<&'static str, usize>) {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
 

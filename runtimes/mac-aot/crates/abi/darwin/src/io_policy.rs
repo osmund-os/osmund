@@ -3,7 +3,7 @@
 
 use std::cell::RefCell;
 use std::collections::HashMap;
-use std::ffi::{c_int, c_long};
+use std::ffi::c_int;
 use std::sync::Mutex;
 
 const DISK: c_int = 0;
@@ -36,12 +36,20 @@ fn priority(policy: c_int) -> c_int {
     }
 }
 fn apply(thread: c_int, policy: c_int) -> bool {
-    unsafe extern "C" {
-        fn syscall(n: c_long, ...) -> c_long;
+    #[cfg(unix)]
+    {
+        unsafe extern "C" {
+            fn syscall(n: i64, ...) -> i64;
+        }
+        const IOPRIO_SET: i64 = if cfg!(target_arch = "x86_64") { 251 } else { 30 };
+        const ONE: c_int = 1;
+        unsafe { syscall(IOPRIO_SET, ONE, thread, priority(policy)) == 0 }
     }
-    const IOPRIO_SET: c_long = if cfg!(target_arch = "x86_64") { 251 } else { 30 };
-    const ONE: c_int = 1;
-    unsafe { syscall(IOPRIO_SET, ONE, thread, priority(policy)) == 0 }
+    #[cfg(not(unix))]
+    {
+        let _ = (thread, priority(policy));
+        true
+    }
 }
 fn fail(why: c_int) -> c_int {
     unsafe { *crate::darwin_error() = why };
@@ -88,9 +96,10 @@ pub fn register(syms: &mut HashMap<&'static str, usize>) {
     syms.insert("_getiopolicy_np", getiopolicy as *const () as usize);
 }
 
-#[cfg(test)]
+#[cfg(all(test, target_os = "linux"))]
 mod tests {
     use super::*;
+    use std::ffi::c_long;
 
     #[test]
     fn a_thread_that_does_not_mind_waits_for_the_others() {

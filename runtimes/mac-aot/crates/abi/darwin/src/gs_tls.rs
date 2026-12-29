@@ -93,20 +93,11 @@ thread_local! {
     static GS_GUARD: Cell<Option<ThreadGsGuard>> = const { Cell::new(None) };
 }
 
-#[cfg(target_arch = "x86_64")]
 fn arm_gs_base(base: *const usize) {
-    unsafe extern "C" {
-        fn syscall(num: i64, ...) -> i64;
-    }
-    const SYS_ARCH_PRCTL: i64 = 158;
-    const ARCH_SET_GS: i64 = 0x1001;
-    unsafe {
-        let _ = syscall(SYS_ARCH_PRCTL, ARCH_SET_GS, base as usize);
-    }
+    let _ = obuntu_platform::platform()
+        .exec
+        .set_darwin_tls_base(base as *mut usize);
 }
-
-#[cfg(not(target_arch = "x86_64"))]
-fn arm_gs_base(_base: *const usize) {}
 
 /// Ensure the current OS thread has an armed `%gs` Darwin TLS table and return its slot pointer.
 pub fn ensure_darwin_gs_tls() -> *mut usize {
@@ -372,7 +363,7 @@ pub fn register_gs_tls_symbols(syms: &mut HashMap<&'static str, usize>) {
     syms.insert("_pthread_create", darwin_pthread_create as *const () as usize);
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     /// Qt's `QThread::currentThreadId()` is this one instruction.
     #[test]

@@ -42,11 +42,22 @@ fn default_desktop_dir() -> PathBuf {
 }
 
 fn copy_dir_recursive(src: &Path, dst: &Path) -> Result<(), String> {
-    use std::os::unix::fs::symlink;
     let meta = fs::symlink_metadata(src).map_err(|e| format!("{}: {e}", src.display()))?;
     if meta.is_symlink() {
         let target = fs::read_link(src).map_err(|e| e.to_string())?;
-        return symlink(target, dst).map_err(|e| e.to_string());
+        #[cfg(unix)]
+        return std::os::unix::fs::symlink(target, dst).map_err(|e| e.to_string());
+        #[cfg(windows)]
+        {
+            if target.is_dir() {
+                return std::os::windows::fs::symlink_dir(&target, dst)
+                    .or_else(|_| copy_dir_recursive(src, dst).map_err(std::io::Error::other))
+                    .map_err(|e| e.to_string());
+            }
+            return std::os::windows::fs::symlink_file(&target, dst)
+                .or_else(|_| fs::copy(src, dst).map(|_| ()))
+                .map_err(|e| e.to_string());
+        }
     }
     if meta.is_dir() {
         fs::create_dir_all(dst).map_err(|e| format!("{}: {e}", dst.display()))?;

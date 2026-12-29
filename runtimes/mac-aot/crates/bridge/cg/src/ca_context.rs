@@ -21,8 +21,13 @@ use obuntu_abi_objc::runtime::{
 };
 use obuntu_abi_objc::selector::intern_sel;
 use std::collections::HashMap;
-use std::ffi::{c_char, c_int, c_void, CString};
+#[cfg(unix)]
+use std::ffi::c_int;
+use std::ffi::{c_char, c_void, CString};
+#[cfg(unix)]
 use std::os::unix::io::AsRawFd;
+#[cfg(windows)]
+use std::os::windows::io::AsRawHandle;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
@@ -34,10 +39,14 @@ const CA_SHM_MAX_W: u32 = 3840;
 const CA_SHM_MAX_H: u32 = 2160;
 const CA_SHM_MIN_SLOT_BYTES: usize = 64 * 64 * 4;
 
+#[cfg(unix)]
 const PROT_READ: c_int = 1;
+#[cfg(unix)]
 const PROT_WRITE: c_int = 2;
+#[cfg(unix)]
 const MAP_SHARED: c_int = 1;
 
+#[cfg(unix)]
 extern "C" {
     pub(crate) fn mmap(
         addr: *mut c_void,
@@ -48,6 +57,28 @@ extern "C" {
         offset: isize,
     ) -> *mut c_void;
     fn munmap(addr: *mut c_void, len: usize) -> c_int;
+}
+
+#[cfg(windows)]
+#[link(name = "kernel32")]
+extern "system" {
+    fn CreateFileMappingW(
+        file: *mut c_void,
+        attrs: *mut c_void,
+        protect: u32,
+        max_hi: u32,
+        max_lo: u32,
+        name: *const u16,
+    ) -> *mut c_void;
+    fn MapViewOfFile(
+        mapping: *mut c_void,
+        access: u32,
+        off_hi: u32,
+        off_lo: u32,
+        bytes: usize,
+    ) -> *mut c_void;
+    fn UnmapViewOfFile(base: *const c_void) -> i32;
+    fn CloseHandle(h: *mut c_void) -> i32;
 }
 
 /// 64-byte lock-free shared-memory header preceding `num_slots` BGRA8 frame buffers.
@@ -71,6 +102,8 @@ const _: () = assert!(std::mem::size_of::<CaShmHeader>() == CA_SHM_HEADER_BYTES)
 struct MappedShm {
     ptr: *mut u8,
     len: usize,
+    #[cfg(windows)]
+    mapping: *mut c_void,
 }
 
 unsafe impl Send for MappedShm {}
@@ -108,7 +141,15 @@ impl MappedShm {
 impl Drop for MappedShm {
     fn drop(&mut self) {
         if !self.ptr.is_null() && self.len > 0 {
+            #[cfg(unix)]
             unsafe { munmap(self.ptr as *mut c_void, self.len); }
+            #[cfg(windows)]
+            unsafe {
+                UnmapViewOfFile(self.ptr as *const c_void);
+                if !self.mapping.is_null() {
+                    CloseHandle(self.mapping);
+                }
+            }
         }
     }
 }
@@ -125,7 +166,14 @@ pub fn ca_ipc_runtime_dir() -> PathBuf {
             return PathBuf::from(xdg).join("obuntu-mac-aot-ipc");
         }
     }
-    PathBuf::from("/tmp/obuntu-mac-aot-ipc")
+    #[cfg(windows)]
+    {
+        std::env::temp_dir().join("obuntu-mac-aot-ipc")
+    }
+    #[cfg(not(windows))]
+    {
+        PathBuf::from("/tmp/obuntu-mac-aot-ipc")
+    }
 }
 
 pub fn ca_context_shm_path(cid: u32) -> PathBuf {
@@ -204,20 +252,44 @@ fn ensure_writer_shm<'a>(
         if cur_len < map_len {
             file.set_len(map_len as u64).ok()?;
         }
-        let ptr = unsafe {
-            mmap(
-                std::ptr::null_mut(),
-                map_len,
-                PROT_READ | PROT_WRITE,
-                MAP_SHARED,
-                file.as_raw_fd(),
-                0,
-            )
+        let mapped = {
+            #[cfg(unix)]
+            {
+                let p = unsafe {
+                    mmap(
+                        std::ptr::null_mut(),
+                        map_len,
+                        PROT_READ | PROT_WRITE,
+                        MAP_SHARED,
+                        file.as_raw_fd(),
+                        0,
+                    )
+                };
+                if p.is_null() || p == (-1isize as *mut c_void) {
+                    return None;
+                }
+                MappedShm { ptr: p as *mut u8, len: map_len }
+            }
+            #[cfg(windows)]
+            {
+                const PAGE_READWRITE: u32 = 0x04;
+                const FILE_MAP_ALL_ACCESS: u32 = 0x000F_001F;
+                let hi = ((map_len as u64) >> 32) as u32;
+                let lo = (map_len as u64) as u32;
+                let mapping = unsafe {
+                    CreateFileMappingW(file.as_raw_handle() as *mut c_void, std::ptr::null_mut(), PAGE_READWRITE, hi, lo, std::ptr::null())
+                };
+                if mapping.is_null() {
+                    return None;
+                }
+                let p = unsafe { MapViewOfFile(mapping, FILE_MAP_ALL_ACCESS, 0, 0, map_len) };
+                if p.is_null() {
+                    unsafe { CloseHandle(mapping) };
+                    return None;
+                }
+                MappedShm { ptr: p as *mut u8, len: map_len, mapping }
+            }
         };
-        if ptr.is_null() || ptr == (-1isize as *mut c_void) {
-            return None;
-        }
-        let mapped = MappedShm { ptr: ptr as *mut u8, len: map_len };
         let eff_slot_bytes = (map_len - CA_SHM_HEADER_BYTES) / CA_SHM_NUM_SLOTS;
         unsafe {
             let hdr = &mut *(mapped.ptr as *mut CaShmHeader);
@@ -246,20 +318,44 @@ fn ensure_reader_shm<'a>(
     if needs_remap {
         readers.remove(&cid);
         let file = std::fs::File::open(&path).ok()?;
-        let ptr = unsafe {
-            mmap(
-                std::ptr::null_mut(),
-                file_len,
-                PROT_READ,
-                MAP_SHARED,
-                file.as_raw_fd(),
-                0,
-            )
+        let mapped = {
+            #[cfg(unix)]
+            {
+                let p = unsafe {
+                    mmap(
+                        std::ptr::null_mut(),
+                        file_len,
+                        PROT_READ,
+                        MAP_SHARED,
+                        file.as_raw_fd(),
+                        0,
+                    )
+                };
+                if p.is_null() || p == (-1isize as *mut c_void) {
+                    return None;
+                }
+                MappedShm { ptr: p as *mut u8, len: file_len }
+            }
+            #[cfg(windows)]
+            {
+                const PAGE_READONLY: u32 = 0x02;
+                const FILE_MAP_READ: u32 = 0x0004;
+                let hi = ((file_len as u64) >> 32) as u32;
+                let lo = (file_len as u64) as u32;
+                let mapping = unsafe {
+                    CreateFileMappingW(file.as_raw_handle() as *mut c_void, std::ptr::null_mut(), PAGE_READONLY, hi, lo, std::ptr::null())
+                };
+                if mapping.is_null() {
+                    return None;
+                }
+                let p = unsafe { MapViewOfFile(mapping, FILE_MAP_READ, 0, 0, file_len) };
+                if p.is_null() {
+                    unsafe { CloseHandle(mapping) };
+                    return None;
+                }
+                MappedShm { ptr: p as *mut u8, len: file_len, mapping }
+            }
         };
-        if ptr.is_null() || ptr == (-1isize as *mut c_void) {
-            return None;
-        }
-        let mapped = MappedShm { ptr: ptr as *mut u8, len: file_len };
         if mapped.header().magic != CA_SHM_MAGIC {
             return None;
         }

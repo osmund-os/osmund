@@ -1197,7 +1197,7 @@ pub fn install_x64_xnu_seccomp_filter() -> bool {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
     use std::ffi::CString;

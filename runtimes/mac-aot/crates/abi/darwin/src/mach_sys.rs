@@ -211,25 +211,39 @@ fn mach_thread_map() -> &'static Mutex<std::collections::HashMap<u32, usize>> {
 
 /// A thread's number at the system; 0 if it is over.
 fn number_of(thread: *mut c_void) -> u32 {
-    unsafe extern "C" {
-        fn pthread_self() -> usize;
-        fn gettid() -> i32;
-        fn dlsym(from: *mut c_void, name: *const c_char) -> *mut c_void;
-    }
-    let thread = crate::threads::host_of(thread as usize) as *mut c_void;
-    if thread.is_null() || thread as usize == unsafe { pthread_self() } {
-        return unsafe { gettid() } as u32;
-    }
-    static ASK: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
-    match *ASK.get_or_init(|| unsafe { dlsym(std::ptr::null_mut(), c"pthread_gettid_np".as_ptr()) } as usize) {
-        0 => {
-            // Where glibc has kept it since before it had a function for it.
-            const PLACE: usize = 720;
-            unsafe { *((thread as usize + PLACE) as *const i32) }.max(0) as u32
+    #[cfg(windows)]
+    {
+        unsafe extern "C" {
+            fn gettid() -> i32;
         }
-        f => {
-            let f: extern "C" fn(*mut c_void) -> i32 = unsafe { std::mem::transmute(f) };
-            f(thread).max(0) as u32
+        let tid = crate::threads::host_of(thread as usize);
+        if tid == 0 {
+            return unsafe { gettid() } as u32;
+        }
+        return tid as u32;
+    }
+    #[cfg(not(windows))]
+    {
+        unsafe extern "C" {
+            fn pthread_self() -> usize;
+            fn gettid() -> i32;
+            fn dlsym(from: *mut c_void, name: *const c_char) -> *mut c_void;
+        }
+        let thread = crate::threads::host_of(thread as usize) as *mut c_void;
+        if thread.is_null() || thread as usize == unsafe { pthread_self() } {
+            return unsafe { gettid() } as u32;
+        }
+        static ASK: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+        match *ASK.get_or_init(|| unsafe { dlsym(std::ptr::null_mut(), c"pthread_gettid_np".as_ptr()) } as usize) {
+            0 => {
+                // Where glibc has kept it since before it had a function for it.
+                const PLACE: usize = 720;
+                unsafe { *((thread as usize + PLACE) as *const i32) }.max(0) as u32
+            }
+            f => {
+                let f: extern "C" fn(*mut c_void) -> i32 = unsafe { std::mem::transmute(f) };
+                f(thread).max(0) as u32
+            }
         }
     }
 }
@@ -244,12 +258,37 @@ pub extern "C" fn darwin_pthread_mach_thread_np(thread: *mut c_void) -> u32 {
     port
 }
 
+#[cfg(windows)]
+fn win_thread_alive(tid: u32) -> bool {
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn OpenThread(access: u32, inherit: i32, tid: u32) -> *mut c_void;
+        fn GetExitCodeThread(h: *mut c_void, code: *mut u32) -> i32;
+        fn CloseHandle(h: *mut c_void) -> i32;
+    }
+    const THREAD_QUERY_LIMITED_INFORMATION: u32 = 0x0800;
+    const STILL_ACTIVE: u32 = 259;
+    unsafe {
+        let h = OpenThread(THREAD_QUERY_LIMITED_INFORMATION, 0, tid);
+        if h.is_null() {
+            return false;
+        }
+        let mut code = 0u32;
+        let ok = GetExitCodeThread(h, &mut code) != 0 && code == STILL_ACTIVE;
+        CloseHandle(h);
+        ok
+    }
+}
+
 pub extern "C" fn darwin_pthread_from_mach_thread_np(port: u32) -> *mut c_void {
     if port == crate::mach_ipc::mach_thread_self() {
         return crate::threads::current().cast();
     }
     let mut all = mach_thread_map().lock().unwrap_or_else(|e| e.into_inner());
+    #[cfg(unix)]
     let lives = crate::mach_ipc::thread_of_port(port).is_some_and(|t| std::path::Path::new(&format!("/proc/self/task/{t}")).exists());
+    #[cfg(windows)]
+    let lives = crate::mach_ipc::thread_of_port(port).is_some_and(win_thread_alive);
     if !lives {
         all.remove(&port);
     }
@@ -500,6 +539,7 @@ pub extern "C" fn darwin_posix_spawn_addinherit(_fa: *mut c_void, _fd: c_int) ->
     0
 }
 
+#[cfg(unix)]
 pub(crate) fn unwrap_spawn_handle(ptr: *const c_void) -> *const c_void {
     if ptr.is_null() {
         std::ptr::null()
@@ -545,25 +585,54 @@ pub extern "C" fn darwin_thread_info(thread: u32, flavor: c_int, out: *mut u32, 
     };
     match flavor {
         BASIC => {
-            let Ok(stat) = std::fs::read_to_string(format!("/proc/self/task/{tid}/stat")) else { return INVALID_ARGUMENT };
-            // After the name, which may have anything in it: the state, and 11 on the times.
-            let rest: Vec<&str> = stat.rsplit_once(") ").map_or("", |s| s.1).split(' ').collect();
-            let time = |i: usize| {
-                const TICKS: u64 = 100;
-                let t: u64 = rest.get(i).and_then(|t| t.parse().ok()).unwrap_or(0);
-                [(t / TICKS) as u32, (t % TICKS * 10_000) as u32]
-            };
-            let ([us, uu], [ss, su]) = (time(11), time(12));
             const RUNNING: u32 = 1;
-            const STOPPED: u32 = 2;
             const WAITING: u32 = 3;
             const TIMESHARE: u32 = 1;
-            let state = match rest.first() {
-                Some(&"R") => RUNNING,
-                Some(&"T" | &"t") => STOPPED,
-                _ => WAITING,
-            };
-            give(&[us, uu, ss, su, 0, TIMESHARE, state, 0, 0, 0])
+            #[cfg(windows)]
+            {
+                if !win_thread_alive(tid) {
+                    return INVALID_ARGUMENT;
+                }
+                #[link(name = "kernel32")]
+                extern "system" {
+                    fn GetCurrentThreadId() -> u32;
+                    fn OpenThread(access: u32, inherit: i32, tid: u32) -> *mut c_void;
+                    fn GetThreadTimes(h: *mut c_void, c: *mut u64, e: *mut u64, k: *mut u64, u: *mut u64) -> i32;
+                    fn CloseHandle(h: *mut c_void) -> i32;
+                }
+                let (mut k100, mut u100) = (0u64, 0u64);
+                unsafe {
+                    let h = OpenThread(0x0800, 0, tid);
+                    if !h.is_null() {
+                        let (mut c, mut e) = (0u64, 0u64);
+                        let _ = GetThreadTimes(h, &mut c, &mut e, &mut k100, &mut u100);
+                        CloseHandle(h);
+                    }
+                }
+                let to_us = |t100: u64| [(t100 / 10_000_000) as u32, ((t100 % 10_000_000) / 10) as u32];
+                let ([us, uu], [ss, su]) = (to_us(u100), to_us(k100));
+                let state = if tid == unsafe { GetCurrentThreadId() } { RUNNING } else { WAITING };
+                return give(&[us, uu, ss, su, 0, TIMESHARE, state, 0, 0, 0]);
+            }
+            #[cfg(not(windows))]
+            {
+                let Ok(stat) = std::fs::read_to_string(format!("/proc/self/task/{tid}/stat")) else { return INVALID_ARGUMENT };
+                // After the name, which may have anything in it: the state, and 11 on the times.
+                let rest: Vec<&str> = stat.rsplit_once(") ").map_or("", |s| s.1).split(' ').collect();
+                let time = |i: usize| {
+                    const TICKS: u64 = 100;
+                    let t: u64 = rest.get(i).and_then(|t| t.parse().ok()).unwrap_or(0);
+                    [(t / TICKS) as u32, (t % TICKS * 10_000) as u32]
+                };
+                let ([us, uu], [ss, su]) = (time(11), time(12));
+                const STOPPED: u32 = 2;
+                let state = match rest.first() {
+                    Some(&"R") => RUNNING,
+                    Some(&"T" | &"t") => STOPPED,
+                    _ => WAITING,
+                };
+                give(&[us, uu, ss, su, 0, TIMESHARE, state, 0, 0, 0])
+            }
         }
         IDENTIFIER => {
             let known = mach_thread_map().lock().unwrap_or_else(|e| e.into_inner()).get(&thread).copied().unwrap_or(0);
@@ -1452,11 +1521,13 @@ pub extern "C" fn darwin_availability_version_check(_count: u32, _versions: *con
 }
 
 /// A guest `thread_local` destructor and its object.
+#[cfg(not(windows))]
 struct TlvDtor {
     dtor: usize,
     obj: usize,
 }
 
+#[cfg(not(windows))]
 extern "C" fn run_tlv_dtor(raw: *mut c_void) {
     let entry = unsafe { Box::from_raw(raw as *mut TlvDtor) };
     // Guest code: arm64 programs run through the translator's invoker.
@@ -1467,14 +1538,35 @@ extern "C" fn run_tlv_dtor(raw: *mut c_void) {
 /// list has Darwin's semantics: it runs in reverse order when the thread exits, and for the
 /// main thread from `exit()`, before `atexit` handlers.
 pub extern "C" fn darwin_tlv_atexit(dtor: *const c_void, obj: *mut c_void) {
-    extern "C" {
-        fn __cxa_thread_atexit_impl(f: extern "C" fn(*mut c_void), obj: *mut c_void, dso: *mut c_void) -> c_int;
-    }
     if dtor.is_null() {
         return;
     }
-    let entry = Box::into_raw(Box::new(TlvDtor { dtor: dtor as usize, obj: obj as usize }));
-    unsafe { __cxa_thread_atexit_impl(run_tlv_dtor, entry.cast(), std::ptr::null_mut()) };
+    #[cfg(windows)]
+    {
+        struct TlvList(std::cell::RefCell<Vec<(usize, usize)>>);
+        impl Drop for TlvList {
+            fn drop(&mut self) {
+                let items = std::mem::take(&mut *self.0.borrow_mut());
+                for (dtor_addr, obj_addr) in items.into_iter().rev() {
+                    let f: extern "C" fn(*mut c_void) = unsafe { std::mem::transmute(dtor_addr) };
+                    f(obj_addr as *mut c_void);
+                }
+            }
+        }
+        thread_local! {
+            static WIN_TLV_DTORS: TlvList = const { TlvList(std::cell::RefCell::new(Vec::new())) };
+        }
+        let _ = WIN_TLV_DTORS.try_with(|l| l.0.borrow_mut().push((dtor as usize, obj as usize)));
+        return;
+    }
+    #[cfg(not(windows))]
+    {
+        extern "C" {
+            fn __cxa_thread_atexit_impl(f: extern "C" fn(*mut c_void), obj: *mut c_void, dso: *mut c_void) -> c_int;
+        }
+        let entry = Box::into_raw(Box::new(TlvDtor { dtor: dtor as usize, obj: obj as usize }));
+        unsafe { __cxa_thread_atexit_impl(run_tlv_dtor, entry.cast(), std::ptr::null_mut()) };
+    }
 }
 
 pub extern "C" fn darwin_mach_vm_allocate(_task: u32, addr_inout: *mut u64, size: u64, flags: c_int) -> c_int {

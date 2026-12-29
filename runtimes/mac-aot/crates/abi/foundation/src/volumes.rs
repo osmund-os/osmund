@@ -3,6 +3,7 @@
 
 use crate::support::*;
 use obuntu_abi_darwin::disks::{self, Volume};
+#[cfg(unix)]
 use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 
@@ -22,6 +23,13 @@ pub fn folder_url(p: &Path) -> Id {
     send(class("NSURL"), "fileURLWithPath:isDirectory:", &[text(&p.to_string_lossy()) as usize, 1])
 }
 
+#[cfg(not(unix))]
+fn sys_time_parts(t: std::io::Result<std::time::SystemTime>) -> (i64, i64) {
+    t.ok()
+        .and_then(|st| st.duration_since(std::time::UNIX_EPOCH).ok())
+        .map_or((0, 0), |d| (d.as_secs() as i64, d.subsec_nanos() as i64))
+}
+
 /// What an address tells by a name, if it is one of those here; nil if it is not known.
 pub fn value(path: &str, key: &str) -> Option<Id> {
     let p = Path::new(path);
@@ -31,24 +39,42 @@ pub fn value(path: &str, key: &str) -> Option<Id> {
     let m = std::fs::symlink_metadata(p).ok()?;
     const BLOCK: u64 = 512;
     let last = || p.file_name().unwrap_or_default().to_string_lossy().into_owned();
+    #[cfg(unix)]
+    let (blocks, dev, ino, nlink, blksize, atime, atime_ns, ctime, ctime_ns) = (
+        m.blocks(), m.dev(), m.ino(), m.nlink(), m.blksize(),
+        m.atime(), m.atime_nsec(), m.ctime(), m.ctime_nsec(),
+    );
+    #[cfg(not(unix))]
+    let (blocks, dev, ino, nlink, blksize, atime, atime_ns, ctime, ctime_ns) = {
+        let (at, at_ns) = sys_time_parts(m.accessed());
+        let (ct, ct_ns) = sys_time_parts(m.created().or_else(|_| m.modified()));
+        ((m.len() + 511) / 512, 0u64, 0u64, 1u64, 4096u64, at, at_ns, ct, ct_ns)
+    };
     Some(match key {
         "NSURLIsVolumeKey" => yes(p.canonicalize().is_ok_and(|p| disks::volume_of(&p).is_some_and(|v| Path::new(&v.mount.at) == p))),
-        "NSURLFileAllocatedSizeKey" | "NSURLTotalFileAllocatedSizeKey" => count(m.blocks() * BLOCK),
-        "NSURLFileResourceIdentifierKey" => data(&[m.dev().to_le_bytes(), m.ino().to_le_bytes()].concat()),
-        "NSURLFileIdentifierKey" => count(m.ino()),
-        "NSURLGenerationIdentifierKey" => data(&[m.ctime().to_le_bytes(), m.ctime_nsec().to_le_bytes()].concat()),
-        "NSURLLinkCountKey" => count(m.nlink()),
-        "NSURLPreferredIOBlockSizeKey" => count(m.blksize()),
-        "NSURLContentAccessDateKey" => date(m.atime(), m.atime_nsec()),
-        "NSURLAttributeModificationDateKey" => date(m.ctime(), m.ctime_nsec()),
+        "NSURLFileAllocatedSizeKey" | "NSURLTotalFileAllocatedSizeKey" => count(blocks * BLOCK),
+        "NSURLFileResourceIdentifierKey" => data(&[dev.to_le_bytes(), ino.to_le_bytes()].concat()),
+        "NSURLFileIdentifierKey" => count(ino),
+        "NSURLGenerationIdentifierKey" => data(&[ctime.to_le_bytes(), ctime_ns.to_le_bytes()].concat()),
+        "NSURLLinkCountKey" => count(nlink),
+        "NSURLPreferredIOBlockSizeKey" => count(blksize),
+        "NSURLContentAccessDateKey" => date(atime, atime_ns),
+        "NSURLAttributeModificationDateKey" => date(ctime, ctime_ns),
         "NSURLParentDirectoryURLKey" => p.parent().map_or(NIL, folder_url),
         "NSURLCanonicalPathKey" => p.canonicalize().map_or(NIL, |p| text(&p.to_string_lossy())),
         "NSURLIsExecutableKey" => {
-            extern "C" {
-                fn access(path: *const std::ffi::c_char, how: i32) -> i32;
+            #[cfg(unix)]
+            {
+                extern "C" {
+                    fn access(path: *const std::ffi::c_char, how: i32) -> i32;
+                }
+                const RUN: i32 = 1;
+                yes(std::ffi::CString::new(path).is_ok_and(|p| unsafe { access(p.as_ptr(), RUN) } == 0))
             }
-            const RUN: i32 = 1;
-            yes(std::ffi::CString::new(path).is_ok_and(|p| unsafe { access(p.as_ptr(), RUN) } == 0))
+            #[cfg(not(unix))]
+            {
+                yes(p.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("exe") || e.eq_ignore_ascii_case("bat") || e.eq_ignore_ascii_case("cmd")))
+            }
         }
         "NSURLIsAliasFileKey" => yes(m.file_type().is_symlink()),
         // Names are shown in full here.
@@ -56,10 +82,15 @@ pub fn value(path: &str, key: &str) -> Option<Id> {
         // None is kept in a cloud, nor locked in the way of a Mac.
         "NSURLIsUbiquitousItemKey" | "NSURLIsUserImmutableKey" | "NSURLIsSystemImmutableKey" | "NSURLIsMountTriggerKey" => yes(false),
         "NSURLFileResourceTypeKey" => {
-            use std::os::unix::fs::FileTypeExt;
             let t = m.file_type();
-            let all = [(t.is_file(), "Regular"), (t.is_dir(), "Directory"), (t.is_symlink(), "SymbolicLink"), (t.is_fifo(), "NamedPipe"), (t.is_char_device(), "CharacterSpecial"), (t.is_block_device(), "BlockSpecial"), (t.is_socket(), "Socket")];
-            let kind = all.iter().find(|k| k.0).map_or("Unknown", |k| k.1);
+            #[cfg(unix)]
+            let kind = {
+                use std::os::unix::fs::FileTypeExt;
+                let all = [(t.is_file(), "Regular"), (t.is_dir(), "Directory"), (t.is_symlink(), "SymbolicLink"), (t.is_fifo(), "NamedPipe"), (t.is_char_device(), "CharacterSpecial"), (t.is_block_device(), "BlockSpecial"), (t.is_socket(), "Socket")];
+                all.iter().find(|k| k.0).map_or("Unknown", |k| k.1)
+            };
+            #[cfg(not(unix))]
+            let kind = if t.is_file() { "Regular" } else if t.is_dir() { "Directory" } else if t.is_symlink() { "SymbolicLink" } else { "Unknown" };
             text(&format!("NSURLFileResourceType{kind}"))
         }
         "NSURLLabelNumberKey" => count(0),
@@ -70,11 +101,11 @@ pub fn value(path: &str, key: &str) -> Option<Id> {
             if w.is_null() { NIL } else { send(send(w, "sharedWorkspace", &[]), "iconForFile:", &[text(path) as usize]) }
         }
         "NSURLLocalizedLabelKey" => NIL,
-        "NSURLFileContentIdentifierKey" => count(m.ino()),
+        "NSURLFileContentIdentifierKey" => count(ino),
         "NSURLMayHaveExtendedAttributesKey" => yes(true),
         "NSURLMayShareFileContentKey" | "NSURLIsPurgeableKey" => yes(false),
-        "NSURLIsSparseKey" => yes(m.is_file() && m.blocks() * BLOCK < m.len()),
-        "NSURLAddedToDirectoryDateKey" => date(m.ctime(), m.ctime_nsec()),
+        "NSURLIsSparseKey" => yes(m.is_file() && blocks * BLOCK < m.len()),
+        "NSURLAddedToDirectoryDateKey" => date(ctime, ctime_ns),
         "NSURLKeysOfUnsetValuesKey" => array(Vec::new()),
         "NSURLFileSecurityKey" => NIL,
         "NSURLLocalizedNameKey" => text(&last()),
@@ -137,7 +168,10 @@ extern "C-unwind" fn room(_: Id, _: Sel, path: Id, error: *mut Id) -> Id {
         return NIL;
     };
     let block = s.f_bsize as u64;
+    #[cfg(unix)]
     let device = std::fs::metadata(&p).map_or(0, |m| m.dev());
+    #[cfg(not(unix))]
+    let device: u64 = 0;
     let all = [("NSFileSystemSize", s.f_blocks * block), ("NSFileSystemFreeSize", s.f_bavail * block), ("NSFileSystemNodes", s.f_files), ("NSFileSystemFreeNodes", s.f_ffree), ("NSFileSystemNumber", device)];
     let d = send(class("NSMutableDictionary"), "dictionary", &[]);
     for (k, n) in all {
@@ -172,7 +206,7 @@ pub fn register_symbols(syms: &mut std::collections::HashMap<&'static str, usize
     syms.insert("_CFURLCopyResourcePropertyForKey", property as *const () as usize);
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
 

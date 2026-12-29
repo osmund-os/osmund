@@ -412,6 +412,40 @@ impl MachOImage {
         out
     }
 
+    /// Count function starts in `LC_FUNCTION_STARTS` without allocating a `Vec<u64>`.
+    pub fn count_function_starts(&self, data: &[u8]) -> usize {
+        let Some((off, size)) = self.function_starts else {
+            return 0;
+        };
+        let Some(slice) = data.get(off as usize..(off as usize).saturating_add(size as usize)) else {
+            return 0;
+        };
+        let mut count = 0usize;
+        let mut cursor = 0usize;
+        while cursor < slice.len() {
+            let delta = crate::exports::read_uleb128(slice, &mut cursor);
+            if delta == 0 {
+                break;
+            }
+            count += 1;
+        }
+        count
+    }
+
+    /// Zero-allocation O(1) lookup of symbol `idx`'s name from `LC_SYMTAB`.
+    pub fn symtab_name<'a>(&self, data: &'a [u8], idx: usize) -> Option<&'a str> {
+        let (symoff, nsyms, stroff, strsize) = self.symtab?;
+        if idx >= nsyms as usize {
+            return None;
+        }
+        let o = (symoff as usize).checked_add(idx.checked_mul(16)?)?;
+        let strx = read_u32_le(data, o).ok()? as usize;
+        let strtab = data.get(stroff as usize..(stroff as usize).saturating_add(strsize as usize))?;
+        let tail = strtab.get(strx..)?;
+        let end = tail.iter().position(|&b| b == 0).unwrap_or(tail.len());
+        std::str::from_utf8(&tail[..end]).ok()
+    }
+
     /// Parse `LC_SYMTAB` entries.
     pub fn parse_symtab(&self, data: &[u8]) -> Vec<SymtabEntry> {
         let Some((symoff, nsyms, stroff, strsize)) = self.symtab else {

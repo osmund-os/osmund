@@ -165,12 +165,19 @@ fn png_dimensions(b: &[u8]) -> Option<(u32, u32)> {
     }
 }
 
-/// Decodes an encoded image (any gdk-pixbuf format, or ICNS).
+/// Decodes an encoded image (any gdk-pixbuf format, Windows GDI+ codecs, or ICNS).
 pub fn decode_image(bytes: &[u8]) -> Option<DecodedImage> {
     if let Some(entry) = icns_best_entry(bytes) {
-        return decode_pixbuf(entry);
+        return decode_image(entry);
     }
-    decode_pixbuf(bytes)
+    if let Some(img) = decode_pixbuf(bytes) {
+        return Some(img);
+    }
+    #[cfg(windows)]
+    if let Some(img) = win_gdiplus::decode(bytes) {
+        return Some(img);
+    }
+    None
 }
 
 /// Pixel dimensions of an encoded image without decoding all of it where the header says.
@@ -179,9 +186,9 @@ pub fn image_dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
         return Some(d);
     }
     if let Some(entry) = icns_best_entry(bytes) {
-        return png_dimensions(entry).or_else(|| decode_pixbuf(entry).map(|d| (d.width, d.height)));
+        return png_dimensions(entry).or_else(|| decode_image(entry).map(|d| (d.width, d.height)));
     }
-    decode_pixbuf(bytes).map(|d| (d.width, d.height))
+    decode_image(bytes).map(|d| (d.width, d.height))
 }
 
 
@@ -190,13 +197,57 @@ pub fn encode_png(w: u32, h: u32, rgba: &[u8]) -> Vec<u8> {
     obuntu_bridge_wayland::png_bytes(w, h, rgba)
 }
 
-/// Writes a picture in one of the formats gdk-pixbuf writes (`png`, `jpeg`, `tiff`, `bmp`), from
+/// Pure-Rust 24-bit uncompressed BMP encoder (white-flattened for alpha).
+fn encode_bmp(w: u32, h: u32, rgba: &[u8]) -> Vec<u8> {
+    let row_bytes = (w as usize) * 3;
+    let stride = (row_bytes + 3) & !3;
+    let img_size = stride * (h as usize);
+    let file_size = 54 + img_size;
+    let mut out = vec![0u8; file_size];
+    out[0] = b'B';
+    out[1] = b'M';
+    out[2..6].copy_from_slice(&(file_size as u32).to_le_bytes());
+    out[10..14].copy_from_slice(&54u32.to_le_bytes());
+    out[14..18].copy_from_slice(&40u32.to_le_bytes());
+    out[18..22].copy_from_slice(&(w as i32).to_le_bytes());
+    out[22..26].copy_from_slice(&(h as i32).to_le_bytes());
+    out[26..28].copy_from_slice(&1u16.to_le_bytes());
+    out[28..30].copy_from_slice(&24u16.to_le_bytes());
+    out[34..38].copy_from_slice(&(img_size as u32).to_le_bytes());
+    for y in 0..h as usize {
+        let src_row = (h as usize - 1 - y) * (w as usize) * 4;
+        let dst_row = 54 + y * stride;
+        for x in 0..w as usize {
+            let p = &rgba[src_row + x * 4..src_row + x * 4 + 4];
+            let a = p[3] as u32;
+            let flat = |c: u8| ((c as u32 * a + 255 * (255 - a)) / 255) as u8;
+            out[dst_row + x * 3] = flat(p[2]);
+            out[dst_row + x * 3 + 1] = flat(p[1]);
+            out[dst_row + x * 3 + 2] = flat(p[0]);
+        }
+    }
+    out
+}
+
+/// Writes a picture in one of the formats gdk-pixbuf / Windows GDI+ writes (`png`, `jpeg`, `tiff`, `bmp`), from
 /// straight RGBA. `quality` is from 0 to 1 and only means something for JPEG.
 pub fn encode(format: &str, w: u32, h: u32, rgba: &[u8], quality: Option<f64>) -> Option<Vec<u8>> {
     if w == 0 || h == 0 || rgba.len() < w as usize * h as usize * 4 {
         return None;
     }
-    let p = pixbuf()?;
+    let Some(p) = pixbuf() else {
+        if format == "png" {
+            return Some(encode_png(w, h, rgba));
+        }
+        if format == "bmp" {
+            return Some(encode_bmp(w, h, rgba));
+        }
+        #[cfg(windows)]
+        if let Some(encoded) = win_gdiplus::encode(format, w, h, rgba) {
+            return Some(encoded);
+        }
+        return None;
+    };
     // JPEG has no see-through parts: what is behind them is white, as on a page.
     let flat = format == "jpeg" || format == "bmp";
     let bytes: Vec<u8> = if flat {
@@ -227,6 +278,227 @@ pub fn encode(format: &str, w: u32, h: u32, rgba: &[u8], quality: Option<f64>) -
         let all = std::slice::from_raw_parts(out, len).to_vec();
         (p.free)(out.cast());
         Some(all)
+    }
+}
+
+#[cfg(windows)]
+mod win_gdiplus {
+    use super::DecodedImage;
+    use std::ffi::{c_int, c_void};
+    use std::sync::OnceLock;
+
+    #[repr(C)]
+    struct GdiplusStartupInput {
+        version: u32,
+        debug_cb: *mut c_void,
+        suppress_bg: i32,
+        suppress_ext_codecs: i32,
+    }
+    #[repr(C)]
+    struct Rect {
+        x: i32,
+        y: i32,
+        w: i32,
+        h: i32,
+    }
+    #[repr(C)]
+    struct BitmapData {
+        width: u32,
+        height: u32,
+        stride: i32,
+        pixel_format: i32,
+        scan0: *mut u8,
+        reserved: usize,
+    }
+    #[repr(C)]
+    struct Clsid {
+        data1: u32,
+        data2: u16,
+        data3: u16,
+        data4: [u8; 8],
+    }
+
+    const PIXEL_FORMAT_32BPP_ARGB: i32 = 0x0026_200A;
+    const IMAGE_LOCK_MODE_READ: u32 = 1;
+    const GMEM_MOVEABLE: u32 = 0x0002;
+
+    const CLSID_PNG: Clsid = Clsid { data1: 0x557cf406, data2: 0x1a04, data3: 0x11d3, data4: [0x9a, 0x73, 0x00, 0x00, 0xf8, 0x1e, 0xf3, 0x2e] };
+    const CLSID_JPEG: Clsid = Clsid { data1: 0x557cf401, data2: 0x1a04, data3: 0x11d3, data4: [0x9a, 0x73, 0x00, 0x00, 0xf8, 0x1e, 0xf3, 0x2e] };
+    const CLSID_BMP: Clsid = Clsid { data1: 0x557cf400, data2: 0x1a04, data3: 0x11d3, data4: [0x9a, 0x73, 0x00, 0x00, 0xf8, 0x1e, 0xf3, 0x2e] };
+    const CLSID_TIFF: Clsid = Clsid { data1: 0x557cf405, data2: 0x1a04, data3: 0x11d3, data4: [0x9a, 0x73, 0x00, 0x00, 0xf8, 0x1e, 0xf3, 0x2e] };
+
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GlobalAlloc(flags: u32, bytes: usize) -> *mut c_void;
+        fn GlobalLock(hmem: *mut c_void) -> *mut u8;
+        fn GlobalUnlock(hmem: *mut c_void) -> i32;
+        fn GlobalSize(hmem: *mut c_void) -> usize;
+        fn GlobalFree(hmem: *mut c_void) -> *mut c_void;
+    }
+    #[link(name = "ole32")]
+    extern "system" {
+        fn CreateStreamOnHGlobal(hglobal: *mut c_void, delete_on_release: i32, ppstm: *mut *mut c_void) -> i32;
+        fn GetHGlobalFromStream(pstm: *mut c_void, phglobal: *mut *mut c_void) -> i32;
+    }
+
+    struct Api {
+        create_bitmap_from_stream: extern "system" fn(*mut c_void, *mut *mut c_void) -> c_int,
+        create_bitmap_from_scan0: extern "system" fn(i32, i32, i32, i32, *mut u8, *mut *mut c_void) -> c_int,
+        save_image_to_stream: extern "system" fn(*mut c_void, *mut c_void, *const Clsid, *const c_void) -> c_int,
+        get_width: extern "system" fn(*mut c_void, *mut u32) -> c_int,
+        get_height: extern "system" fn(*mut c_void, *mut u32) -> c_int,
+        lock_bits: extern "system" fn(*mut c_void, *const Rect, u32, i32, *mut BitmapData) -> c_int,
+        unlock_bits: extern "system" fn(*mut c_void, *mut BitmapData) -> c_int,
+        dispose_image: extern "system" fn(*mut c_void) -> c_int,
+    }
+    unsafe impl Send for Api {}
+    unsafe impl Sync for Api {}
+
+    fn api() -> Option<&'static Api> {
+        static API: OnceLock<Option<Api>> = OnceLock::new();
+        API.get_or_init(|| unsafe {
+            let h = super::dlopen(c"gdiplus.dll".as_ptr(), 2);
+            if h.is_null() {
+                return None;
+            }
+            macro_rules! sym {
+                ($n:literal) => {{
+                    let p = super::dlsym(h, concat!($n, "\0").as_ptr() as *const std::ffi::c_char);
+                    if p.is_null() { return None; }
+                    std::mem::transmute::<*mut c_void, _>(p)
+                }};
+            }
+            let startup: extern "system" fn(*mut usize, *const GdiplusStartupInput, *mut c_void) -> c_int = sym!("GdiplusStartup");
+            let mut token = 0usize;
+            let input = GdiplusStartupInput { version: 1, debug_cb: std::ptr::null_mut(), suppress_bg: 0, suppress_ext_codecs: 0 };
+            if startup(&mut token, &input, std::ptr::null_mut()) != 0 {
+                return None;
+            }
+            Some(Api {
+                create_bitmap_from_stream: sym!("GdipCreateBitmapFromStream"),
+                create_bitmap_from_scan0: sym!("GdipCreateBitmapFromScan0"),
+                save_image_to_stream: sym!("GdipSaveImageToStream"),
+                get_width: sym!("GdipGetImageWidth"),
+                get_height: sym!("GdipGetImageHeight"),
+                lock_bits: sym!("GdipBitmapLockBits"),
+                unlock_bits: sym!("GdipBitmapUnlockBits"),
+                dispose_image: sym!("GdipDisposeImage"),
+            })
+        }).as_ref()
+    }
+
+    unsafe fn release_com(p: *mut c_void) {
+        if !p.is_null() {
+            unsafe {
+                let vtbl = *(p as *const *const *const c_void);
+                let release: extern "system" fn(*mut c_void) -> u32 = std::mem::transmute(*vtbl.add(2));
+                release(p);
+            }
+        }
+    }
+
+    pub fn decode(bytes: &[u8]) -> Option<DecodedImage> {
+        let a = api()?;
+        if bytes.is_empty() {
+            return None;
+        }
+        unsafe {
+            let hmem = GlobalAlloc(GMEM_MOVEABLE, bytes.len());
+            if hmem.is_null() { return None; }
+            let dst = GlobalLock(hmem);
+            if dst.is_null() {
+                GlobalFree(hmem);
+                return None;
+            }
+            std::ptr::copy_nonoverlapping(bytes.as_ptr(), dst, bytes.len());
+            GlobalUnlock(hmem);
+            let mut stream = std::ptr::null_mut();
+            if CreateStreamOnHGlobal(hmem, 1, &mut stream) != 0 || stream.is_null() {
+                GlobalFree(hmem);
+                return None;
+            }
+            let mut bmp = std::ptr::null_mut();
+            let rc = (a.create_bitmap_from_stream)(stream, &mut bmp);
+            release_com(stream);
+            if rc != 0 || bmp.is_null() {
+                return None;
+            }
+            let (mut w, mut h) = (0u32, 0u32);
+            (a.get_width)(bmp, &mut w);
+            (a.get_height)(bmp, &mut h);
+            let mut out = None;
+            if w > 0 && h > 0 {
+                let rect = Rect { x: 0, y: 0, w: w as i32, h: h as i32 };
+                let mut bd = BitmapData { width: 0, height: 0, stride: 0, pixel_format: 0, scan0: std::ptr::null_mut(), reserved: 0 };
+                if (a.lock_bits)(bmp, &rect, IMAGE_LOCK_MODE_READ, PIXEL_FORMAT_32BPP_ARGB, &mut bd) == 0 && !bd.scan0.is_null() {
+                    let mut rgba = vec![0u8; (w as usize) * (h as usize) * 4];
+                    for y in 0..h as usize {
+                        let row = if bd.stride >= 0 {
+                            bd.scan0.add(y * bd.stride as usize)
+                        } else {
+                            bd.scan0.sub(y * (-bd.stride) as usize)
+                        };
+                        for x in 0..w as usize {
+                            // GDI+ 32bppARGB in memory (little-endian) is BGRA
+                            let di = (y * w as usize + x) * 4;
+                            rgba[di] = *row.add(x * 4 + 2);
+                            rgba[di + 1] = *row.add(x * 4 + 1);
+                            rgba[di + 2] = *row.add(x * 4);
+                            rgba[di + 3] = *row.add(x * 4 + 3);
+                        }
+                    }
+                    (a.unlock_bits)(bmp, &mut bd);
+                    out = Some(DecodedImage { width: w, height: h, rgba });
+                }
+            }
+            (a.dispose_image)(bmp);
+            out
+        }
+    }
+
+    pub fn encode(format: &str, w: u32, h: u32, rgba: &[u8]) -> Option<Vec<u8>> {
+        let a = api()?;
+        let clsid = match format {
+            "png" => &CLSID_PNG,
+            "jpeg" | "jpg" => &CLSID_JPEG,
+            "bmp" => &CLSID_BMP,
+            "tiff" | "tif" => &CLSID_TIFF,
+            _ => return None,
+        };
+        let mut bgra = vec![0u8; (w as usize) * (h as usize) * 4];
+        for (src, dst) in rgba.chunks_exact(4).zip(bgra.chunks_exact_mut(4)) {
+            dst[0] = src[2];
+            dst[1] = src[1];
+            dst[2] = src[0];
+            dst[3] = if format == "jpeg" || format == "jpg" { 255 } else { src[3] };
+        }
+        unsafe {
+            let mut bmp = std::ptr::null_mut();
+            if (a.create_bitmap_from_scan0)(w as i32, h as i32, (w * 4) as i32, PIXEL_FORMAT_32BPP_ARGB, bgra.as_mut_ptr(), &mut bmp) != 0 || bmp.is_null() {
+                return None;
+            }
+            let mut stream = std::ptr::null_mut();
+            if CreateStreamOnHGlobal(std::ptr::null_mut(), 1, &mut stream) != 0 || stream.is_null() {
+                (a.dispose_image)(bmp);
+                return None;
+            }
+            let ok = (a.save_image_to_stream)(bmp, stream, clsid, std::ptr::null()) == 0;
+            (a.dispose_image)(bmp);
+            let mut out = None;
+            if ok {
+                let mut hmem = std::ptr::null_mut();
+                if GetHGlobalFromStream(stream, &mut hmem) == 0 && !hmem.is_null() {
+                    let sz = GlobalSize(hmem);
+                    let ptr = GlobalLock(hmem);
+                    if !ptr.is_null() && sz > 0 {
+                        out = Some(std::slice::from_raw_parts(ptr, sz).to_vec());
+                        GlobalUnlock(hmem);
+                    }
+                }
+            }
+            release_com(stream);
+            out
+        }
     }
 }
 

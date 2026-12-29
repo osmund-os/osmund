@@ -508,7 +508,7 @@ pub fn register(syms: &mut HashMap<&'static str, usize>) {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
     use obuntu_abi_darwin::runloop;

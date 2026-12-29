@@ -19,12 +19,13 @@ env:
   CARGO_TERM_COLOR: always
   RUSTFLAGS: "-D warnings"
   DEBIAN_FRONTEND: noninteractive
-  VK_ICD_FILENAMES: "/usr/share/vulkan/icd.d/lvp_icd.json"
 
 jobs:
   linux-x86_64:
     name: Linux x86_64 Build & Test
     runs-on: ubuntu-latest
+    env:
+      VK_ICD_FILENAMES: "/usr/share/vulkan/icd.d/lvp_icd.json"
     container:
       image: ubuntu:26.04
       options: --security-opt seccomp=unconfined --security-opt apparmor=unconfined --cap-add=SYS_ADMIN
@@ -125,11 +126,106 @@ jobs:
             echo "ERROR: todo!() or unimplemented!() found in runtimes/mac-aot/crates/"
             exit 1
           fi
-          # 3. Verify zero dyn platform-backend wrappers on hot GPU/window/surface/audio paths
-          if grep -rnE 'dyn\s+(SurfaceBackend|AudioBackend|GpuBackend|WindowBackend|RuntimeHostAdapter|Host[A-Z])' crates/bridge/gpu crates/bridge/wayland crates/bridge/surface crates/bridge/audio; then
+          # 3. Verify zero dyn platform-backend wrappers on hot GPU/window/surface/audio & platform paths
+          if grep -rnE 'dyn\s+(SurfaceBackend|AudioBackend|GpuBackend|WindowBackend|RuntimeHostAdapter|Host[A-Z]|FsWatcher|EventPoller|IpcChannel|SignalEvent|AudioStream|HardwareVideoDecoder)' crates/core/platform crates/platform/windows crates/bridge/gpu crates/bridge/wayland crates/bridge/surface crates/bridge/audio; then
             echo "ERROR: Dynamic dyn backend wrapper detected on hot path"
             exit 1
           fi
 
       - name: Build & test mac-aot workspace (zero warnings)
         run: cargo test --workspace --all-targets --no-fail-fast -- -q
+
+  windows-x86_64:
+    name: Windows x86_64 Build & Test (MSVC)
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: runtimes/mac-aot
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo build artifacts
+        uses: actions/cache@v4
+        with:
+          path: runtimes/mac-aot/target
+          key: cargo-mac-aot-windows-x64-${{ hashFiles('runtimes/mac-aot/Cargo.lock') }}
+          restore-keys: |
+            cargo-mac-aot-windows-x64-
+
+      - name: Install LunarG Vulkan Runtime & MSVC Mesa Lavapipe (Vulkan 1.3+ software ICD)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          # 1. Official Khronos/LunarG Vulkan Loader (x64/vulkan-1.dll -> System32)
+          New-Item -ItemType Directory -Force -Path "C:\Temp\vkrt" | Out-Null
+          $rtZip = "C:\Temp\vulkan-runtime-components.zip"
+          Invoke-WebRequest -Uri "https://sdk.lunarg.com/sdk/download/latest/windows/vulkan-runtime-components.zip" -OutFile $rtZip
+          Expand-Archive -Path $rtZip -DestinationPath "C:\Temp\vkrt" -Force
+          $vkDll = Get-ChildItem -Path "C:\Temp\vkrt" -Filter "vulkan-1.dll" -Recurse | Where-Object { $_.DirectoryName -match "\\x64$" } | Select-Object -First 1
+          if (-not $vkDll) {
+            throw "x64/vulkan-1.dll not found in vulkan-runtime-components.zip"
+          }
+          Copy-Item $vkDll.FullName "C:\Windows\System32\vulkan-1.dll" -Force
+
+          # 2. Native MSVC Mesa3D Lavapipe software Vulkan 1.3+ ICD (pal1000/mesa-dist-win)
+          $headers = @{ "User-Agent" = "osmund-ci" }
+          if ($env:GITHUB_TOKEN) { $headers["Authorization"] = "Bearer $($env:GITHUB_TOKEN)" }
+          $release = Invoke-RestMethod -Uri "https://api.github.com/repos/pal1000/mesa-dist-win/releases/latest" -Headers $headers
+          $asset = $release.assets | Where-Object { $_.name -like "*-release-msvc.7z" } | Select-Object -First 1
+          if (-not $asset) {
+            throw "Could not find *-release-msvc.7z asset in pal1000/mesa-dist-win latest release"
+          }
+          $mesa7z = "C:\Temp\$($asset.name)"
+          Invoke-WebRequest -Uri $asset.browser_download_url -OutFile $mesa7z
+          & "C:\Program Files\7-Zip\7z.exe" x $mesa7z -oC:\Mesa -y | Out-Null
+          if ($LASTEXITCODE -ne 0) {
+            throw "7z extraction failed with exit code $LASTEXITCODE"
+          }
+          $lvpDll = Get-ChildItem -Path "C:\Mesa" -Filter "vulkan_lvp.dll" -Recurse | Where-Object { $_.DirectoryName -match "\\x64$" } | Select-Object -First 1
+          if (-not $lvpDll) {
+            throw "x64/vulkan_lvp.dll not found under C:\Mesa"
+          }
+          $lvpDir = $lvpDll.DirectoryName
+          $icdFile = "C:\Temp\lvp_icd.x86_64.json"
+          $escaped = $lvpDll.FullName.Replace('\', '\\')
+          @"
+          {
+              "file_format_version": "1.0.0",
+              "ICD": {
+                  "library_path": "$escaped",
+                  "api_version": "1.4.304"
+              }
+          }
+          "@ | Set-Content -Path $icdFile -Encoding Ascii
+          Get-Content $icdFile
+          # Register ICD in HKLM so Khronos vulkan-1.dll discovers Lavapipe even in elevated
+          # Administrator CI sessions (where loader_secure_getenv ignores VK_ICD_FILENAMES).
+          New-Item -Path "HKLM:\SOFTWARE\Khronos\Vulkan\Drivers" -Force | Out-Null
+          New-ItemProperty -Path "HKLM:\SOFTWARE\Khronos\Vulkan\Drivers" -Name $icdFile -Value 0 -PropertyType DWord -Force | Out-Null
+          echo "Installed & registered Lavapipe: $($lvpDll.FullName) (ICD: $icdFile)"
+          echo "MAC_AOT_WIN_VK_ICD=$icdFile" >> $env:GITHUB_ENV
+          echo "MAC_AOT_WIN_VK_BIN=$lvpDir" >> $env:GITHUB_ENV
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build full 29-crate Windows workspace (zero warnings)
+        run: cargo build --workspace --all-targets
+
+      - name: Run Windows workspace unit tests (zero warnings)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $env:PATH = "$env:MAC_AOT_WIN_VK_BIN;$env:PATH"
+          $env:VK_ICD_FILENAMES = $env:MAC_AOT_WIN_VK_ICD
+          $env:VK_DRIVER_FILES = $env:MAC_AOT_WIN_VK_ICD
+          $probeOut = (.\target\debug\obuntu-mac-aot.exe probe | Out-String)
+          Write-Host $probeOut
+          if ($probeOut -notmatch "llvmpipe") {
+            Write-Host "=== Retrying probe with VK_LOADER_DEBUG=error,warn,info ==="
+            $env:VK_LOADER_DEBUG = "error,warn,info"
+            .\target\debug\obuntu-mac-aot.exe probe
+            throw "Vulkan Lavapipe ICD (llvmpipe) was not enumerated by vulkan-1.dll"
+          }
+          cargo test --workspace --lib --no-fail-fast -- -q

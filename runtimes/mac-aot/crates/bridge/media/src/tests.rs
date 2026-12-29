@@ -29,18 +29,26 @@ macro_rules! c {
     }};
 }
 
+/// CoreMedia symbols exported via `swift_entry!` use the Darwin/SysV x86_64 calling convention.
+macro_rules! sc {
+    ($name:literal as fn($($t:ty),*) $(-> $r:ty)?) => {{
+        let f: extern "sysv64" fn($($t),*) $(-> $r)? = unsafe { std::mem::transmute(syms()[$name]) };
+        f
+    }};
+}
+
 fn t(v: i64, s: i32) -> CMTime {
     CMTime::new(v, s)
 }
 
 #[test]
 fn time_arithmetic_through_the_intel_convention() {
-    let add = c!("_CMTimeAdd" as fn(CMTime, CMTime) -> CMTime);
-    let seconds = c!("_CMTimeGetSeconds" as fn(CMTime) -> f64);
-    let make = c!("_CMTimeMake" as fn(i64, i32) -> CMTime);
-    let range = c!("_CMTimeRangeMake" as fn(CMTime, CMTime) -> CMTimeRange);
-    let contains = c!("_CMTimeRangeContainsTime" as fn(CMTimeRange, CMTime) -> u8);
-    let fold = c!("_CMTimeFoldIntoRange" as fn(CMTime, CMTimeRange) -> CMTime);
+    let add = sc!("_CMTimeAdd" as fn(CMTime, CMTime) -> CMTime);
+    let seconds = sc!("_CMTimeGetSeconds" as fn(CMTime) -> f64);
+    let make = sc!("_CMTimeMake" as fn(i64, i32) -> CMTime);
+    let range = sc!("_CMTimeRangeMake" as fn(CMTime, CMTime) -> CMTimeRange);
+    let contains = sc!("_CMTimeRangeContainsTime" as fn(CMTimeRange, CMTime) -> u8);
+    let fold = sc!("_CMTimeFoldIntoRange" as fn(CMTime, CMTimeRange) -> CMTime);
     assert_eq!(add(make(1, 2), make(1, 3)), t(5, 6));
     assert_eq!(seconds(make(90, 600)), 0.15);
     assert_eq!(make(1, 0), INVALID);
@@ -123,7 +131,7 @@ fn corefoundation_reference_counting_frees_block_memory_once() {
 fn sample_buffers_carry_images_timing_and_attachments() {
     let create = c!("_CMSampleBufferCreateReadyWithImageBuffer" as fn(CFTypeRef, CFTypeRef, CFTypeRef, *const Timing, *mut CFTypeRef) -> i32);
     let describe = c!("_CMVideoFormatDescriptionCreateForImageBuffer" as fn(CFTypeRef, CFTypeRef, *mut CFTypeRef) -> i32);
-    let pts = c!("_CMSampleBufferGetPresentationTimeStamp" as fn(CFTypeRef) -> CMTime);
+    let pts = sc!("_CMSampleBufferGetPresentationTimeStamp" as fn(CFTypeRef) -> CMTime);
     let image_of = c!("_CMSampleBufferGetImageBuffer" as fn(CFTypeRef) -> CFTypeRef);
     let list = c!("_CMSampleBufferGetSampleAttachmentsArray" as fn(CFTypeRef, u8) -> CFTypeRef);
     let set = c!("_CFDictionarySetValue" as fn(CFTypeRef, CFTypeRef, CFTypeRef));
@@ -177,15 +185,15 @@ fn timebases_run_at_their_rate() {
     let clock = c!("_CMClockGetHostTimeClock" as fn() -> CFTypeRef)();
     let mut tb: CFTypeRef = std::ptr::null();
     assert_eq!(c!("_CMTimebaseCreateWithSourceClock" as fn(CFTypeRef, CFTypeRef, *mut CFTypeRef) -> i32)(std::ptr::null(), clock, &mut tb), 0);
-    let set_rate = c!("_CMTimebaseSetRate" as fn(CFTypeRef, f64) -> i32);
-    let set_time = c!("_CMTimebaseSetTime" as fn(CFTypeRef, CMTime) -> i32);
-    let now = c!("_CMTimebaseGetTime" as fn(CFTypeRef) -> CMTime);
-    let anchored = c!("_CMTimebaseSetRateAndAnchorTime" as fn(CFTypeRef, f64, CMTime, CMTime) -> i32);
+    let set_rate = sc!("_CMTimebaseSetRate" as fn(CFTypeRef, f64) -> i32);
+    let set_time = sc!("_CMTimebaseSetTime" as fn(CFTypeRef, CMTime) -> i32);
+    let now = sc!("_CMTimebaseGetTime" as fn(CFTypeRef) -> CMTime);
+    let anchored = sc!("_CMTimebaseSetRateAndAnchorTime" as fn(CFTypeRef, f64, CMTime, CMTime) -> i32);
     assert_eq!(now(tb).seconds(), 0.0);
     assert_eq!(set_time(tb, t(100, 1)), 0);
     assert_eq!(now(tb).seconds(), 100.0);
     // Double speed from a known host time in the past.
-    let host = c!("_CMClockGetTime" as fn(CFTypeRef) -> CMTime);
+    let host = sc!("_CMClockGetTime" as fn(CFTypeRef) -> CMTime);
     let start = host(clock);
     assert_eq!(anchored(tb, 2.0, ZERO, t(start.value - 1_000_000_000, 1_000_000_000)), 0);
     let (before, got, after) = (host(clock), now(tb).seconds(), host(clock));

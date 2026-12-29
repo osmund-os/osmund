@@ -50,7 +50,7 @@ fn fast_enum_meta() -> &'static FastEnumMeta {
     })
 }
 
-extern "C" fn ma_fast_enum(_req: usize) -> MetadataResponse {
+extern "sysv64" fn ma_fast_enum(_req: usize) -> MetadataResponse {
     MetadataResponse { value: fast_enum_meta().meta, state: 0 }
 }
 

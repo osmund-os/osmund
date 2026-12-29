@@ -201,7 +201,7 @@ fn tipkit_types() -> &'static TipKitTypes {
 
 macro_rules! def_tip_ma {
     ($fn_name:ident, $field:ident) => {
-        extern "C" fn $fn_name(_req: usize) -> MetadataResponse {
+        extern "sysv64" fn $fn_name(_req: usize) -> MetadataResponse {
             MetadataResponse {
                 value: tipkit_types().$field.meta,
                 state: 0,

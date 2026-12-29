@@ -763,7 +763,7 @@ pub extern "C" fn darwin_vasprintf_l(
     unsafe { vasprintf(ret, fmt, ap) }
 }
 
-#[cfg(target_arch = "x86_64")]
+#[cfg(all(target_arch = "x86_64", unix))]
 std::arch::global_asm!(
     ".globl obuntu_darwin_snprintf_l",
     "obuntu_darwin_snprintf_l:",
@@ -824,6 +824,43 @@ std::arch::global_asm!(
     "mov [rsp + 24], r10",
     "call asprintf@PLT",
     "add rsp, 40",
+    "ret",
+);
+
+#[cfg(all(target_arch = "x86_64", windows))]
+std::arch::global_asm!(
+    ".globl obuntu_darwin_snprintf_l",
+    "obuntu_darwin_snprintf_l:",
+    // Win64: rcx=buf, rdx=size, r8=locale (drop), r9=fmt, [rsp+40..]=a0..
+    "sub rsp, 72",
+    "mov r8, r9",
+    "mov r9, [rsp + 112]",
+    "mov r10, [rsp + 120]",
+    "mov [rsp + 32], r10",
+    "mov r10, [rsp + 128]",
+    "mov [rsp + 40], r10",
+    "mov r10, [rsp + 136]",
+    "mov [rsp + 48], r10",
+    "call snprintf",
+    "add rsp, 72",
+    "ret",
+    ".globl obuntu_darwin_sscanf_l",
+    "obuntu_darwin_sscanf_l:",
+    // Win64: rcx=str, rdx=locale (drop), r8=fmt, r9=a0, [rsp+40..]=a1..
+    "sub rsp, 72",
+    "mov rdx, r8",
+    "mov r8, r9",
+    "mov r9, [rsp + 112]",
+    "mov r10, [rsp + 120]",
+    "mov [rsp + 32], r10",
+    "mov r10, [rsp + 128]",
+    "mov [rsp + 40], r10",
+    "call sscanf",
+    "add rsp, 72",
+    "ret",
+    ".globl obuntu_darwin_asprintf_l",
+    "obuntu_darwin_asprintf_l:",
+    "mov eax, -1",
     "ret",
 );
 
@@ -890,6 +927,7 @@ pub fn register_locale_symbols(syms: &mut HashMap<&'static str, usize>) {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(unix)]
     #[test]
     fn a_locale_is_set_and_told_as_on_a_mac() {
         let told = |c: c_int, l: *const c_char| unsafe { let p = super::darwin_setlocale(c, l); (!p.is_null()).then(|| std::ffi::CStr::from_ptr(p).to_str().unwrap()) };

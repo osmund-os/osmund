@@ -19,6 +19,58 @@ pub fn send(o: Id, m: &str, a: &[usize]) -> Id {
     let arg = |i: usize| a.get(i).copied().unwrap_or(0);
     objc_msgSend(o, intern_sel(m), arg(0), arg(1), arg(2), arg(3))
 }
+/// ABI-exact ObjC send taking a single `NSRange` by value (portable across SysV64 and Win64).
+pub fn send_range_arg(o: Id, m: &str, r: crate::attributed::NSRange) -> Id {
+    if o.is_null() {
+        return NIL;
+    }
+    let sel = intern_sel(m);
+    let imp = class_getMethodImplementation(object_getClass(o), sel);
+    if imp.is_null() {
+        return NIL;
+    }
+    let f: extern "C-unwind" fn(Id, Sel, crate::attributed::NSRange) -> Id = unsafe { std::mem::transmute(imp) };
+    f(o, sel, r)
+}
+/// ABI-exact ObjC send taking `(NSRange, Id)` by value (portable across SysV64 and Win64).
+pub fn send_range_id(o: Id, m: &str, r: crate::attributed::NSRange, arg: Id) -> Id {
+    if o.is_null() {
+        return NIL;
+    }
+    let sel = intern_sel(m);
+    let imp = class_getMethodImplementation(object_getClass(o), sel);
+    if imp.is_null() {
+        return NIL;
+    }
+    let f: extern "C-unwind" fn(Id, Sel, crate::attributed::NSRange, Id) -> Id = unsafe { std::mem::transmute(imp) };
+    f(o, sel, r, arg)
+}
+/// ABI-exact ObjC send taking `(Id, NSRange)` by value (portable across SysV64 and Win64).
+pub fn send_id_range(o: Id, m: &str, arg: Id, r: crate::attributed::NSRange) -> Id {
+    if o.is_null() {
+        return NIL;
+    }
+    let sel = intern_sel(m);
+    let imp = class_getMethodImplementation(object_getClass(o), sel);
+    if imp.is_null() {
+        return NIL;
+    }
+    let f: extern "C-unwind" fn(Id, Sel, Id, crate::attributed::NSRange) -> Id = unsafe { std::mem::transmute(imp) };
+    f(o, sel, arg, r)
+}
+/// ABI-exact ObjC send taking `(Id, Id, NSRange)` by value (portable across SysV64 and Win64).
+pub fn send_id_id_range(o: Id, m: &str, arg0: Id, arg1: Id, r: crate::attributed::NSRange) -> Id {
+    if o.is_null() {
+        return NIL;
+    }
+    let sel = intern_sel(m);
+    let imp = class_getMethodImplementation(object_getClass(o), sel);
+    if imp.is_null() {
+        return NIL;
+    }
+    let f: extern "C-unwind" fn(Id, Sel, Id, Id, crate::attributed::NSRange) -> Id = unsafe { std::mem::transmute(imp) };
+    f(o, sel, arg0, arg1, r)
+}
 /// The answer of a method that gives a BOOL.
 pub fn asks(o: Id, m: &str, a: &[usize]) -> bool {
     send(o, m, a) as usize & 0xff != 0
@@ -27,7 +79,7 @@ pub fn asks(o: Id, m: &str, a: &[usize]) -> bool {
 pub fn asks_real(o: Id, m: &str) -> f64 {
     let sel = intern_sel(m);
     let f = if o.is_null() { 0 } else { class_getMethodImplementation(object_getClass(o), sel) as usize };
-    if f == 0 { 0.0 } else { obuntu_abi_darwin::guest_call::call_c_for_pair(f, &[o as u64, sel as u64], &[]).0 }
+    if f == 0 { 0.0 } else { obuntu_abi_darwin::guest_call::call_c_for_f64(f, &[o as u64, sel as u64], &[]) }
 }
 pub fn class(name: &str) -> Id {
     get_class(name) as Id

@@ -5,5 +5,8 @@ edition.workspace = true
 license.workspace = true
 description = "Lock-free performance, frame-pacing, memory, syscall, and ABI coverage telemetry for Obuntu Mac AOT"
 
+[dependencies]
+obuntu-platform = { path = "../platform" }
+
 [lints]
 workspace = true

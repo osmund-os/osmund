@@ -10,26 +10,69 @@
 
 use crate::parser::{Arch, MH_MAGIC_64};
 use crate::{read_u32_le, read_u64_le, MachoError, Result};
+use obuntu_platform::{try_platform, FileMapping, MemProt};
 use std::collections::HashMap;
 use std::fs::File;
-use std::os::unix::io::AsRawFd;
 use std::path::{Path, PathBuf};
 
-extern "C" {
-    fn mmap(addr: *mut u8, len: usize, prot: i32, flags: i32, fd: i32, off: i64) -> *mut u8;
-    fn munmap(addr: *mut u8, len: usize) -> i32;
-}
+#[cfg(windows)]
+fn map_readonly_win32(file: &File, len: usize) -> std::result::Result<FileMapping, String> {
+    use std::ffi::c_void;
+    use std::os::windows::io::AsRawHandle;
 
-const PROT_READ: i32 = 1;
-const MAP_PRIVATE: i32 = 0x02;
+    const PAGE_READONLY: u32 = 0x02;
+    const FILE_MAP_READ: u32 = 0x0004;
+
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn CreateFileMappingW(
+            h_file: *mut c_void,
+            attrs: *mut c_void,
+            protect: u32,
+            max_high: u32,
+            max_low: u32,
+            name: *const u16,
+        ) -> *mut c_void;
+        fn MapViewOfFile(
+            h_map: *mut c_void,
+            access: u32,
+            off_high: u32,
+            off_low: u32,
+            bytes: usize,
+        ) -> *mut c_void;
+        fn UnmapViewOfFile(base: *const c_void) -> i32;
+        fn CloseHandle(h: *mut c_void) -> i32;
+        fn GetLastError() -> u32;
+    }
+
+    unsafe fn unmap_win_ro(ptr: *mut u8, _len: usize, mapping_handle: usize) {
+        if !ptr.is_null() {
+            unsafe { UnmapViewOfFile(ptr as *const c_void) };
+        }
+        if mapping_handle != 0 {
+            unsafe { CloseHandle(mapping_handle as *mut c_void) };
+        }
+    }
+
+    let handle = file.as_raw_handle() as *mut c_void;
+    let mapping = unsafe {
+        CreateFileMappingW(handle, std::ptr::null_mut(), PAGE_READONLY, 0, 0, std::ptr::null())
+    };
+    if mapping.is_null() {
+        return Err(format!("CreateFileMappingW failed: err {}", unsafe { GetLastError() }));
+    }
+    let view = unsafe { MapViewOfFile(mapping, FILE_MAP_READ, 0, 0, len) };
+    if view.is_null() {
+        let err = unsafe { GetLastError() };
+        unsafe { CloseHandle(mapping) };
+        return Err(format!("MapViewOfFile failed: err {err}"));
+    }
+    Ok(unsafe { FileMapping::from_raw(view as *mut u8, len, mapping as usize, unmap_win_ro) })
+}
 
 struct MmapRegion {
-    ptr: *mut u8,
-    len: usize,
+    mapping: FileMapping,
 }
-
-unsafe impl Send for MmapRegion {}
-unsafe impl Sync for MmapRegion {}
 
 impl MmapRegion {
     fn open(path: &Path) -> Result<Self> {
@@ -38,26 +81,30 @@ impl MmapRegion {
         if len == 0 {
             return Err(MachoError::TooShort { need: 32, have: 0 });
         }
-        let ptr = unsafe { mmap(std::ptr::null_mut(), len, PROT_READ, MAP_PRIVATE, file.as_raw_fd(), 0) };
-        if ptr.is_null() || ptr as isize == -1 {
-            return Err(MachoError::Io(format!("mmap failed for {}", path.display())));
-        }
-        Ok(Self { ptr, len })
+        let mapping = if let Some(p) = try_platform() {
+            p.exec
+                .map_file_view(&file, 0, len, MemProt::Read)
+                .map_err(|e| MachoError::Io(format!("map_file_view failed for {}: {e}", path.display())))?
+        } else {
+            #[cfg(windows)]
+            {
+                map_readonly_win32(&file, len)
+                    .map_err(|e| MachoError::Io(format!("map_file_view failed for {}: {e}", path.display())))?
+            }
+            #[cfg(not(windows))]
+            {
+                return Err(MachoError::Io(format!(
+                    "no host Platform registered while mapping {}",
+                    path.display()
+                )));
+            }
+        };
+        Ok(Self { mapping })
     }
 
     #[inline]
     fn as_slice(&self) -> &[u8] {
-        unsafe { std::slice::from_raw_parts(self.ptr, self.len) }
-    }
-}
-
-impl Drop for MmapRegion {
-    fn drop(&mut self) {
-        if self.len > 0 && !self.ptr.is_null() {
-            unsafe {
-                munmap(self.ptr, self.len);
-            }
-        }
+        self.mapping.as_slice()
     }
 }
 

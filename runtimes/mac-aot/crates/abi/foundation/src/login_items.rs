@@ -397,7 +397,10 @@ mod tests {
         let now = snapshot(l, std::ptr::null_mut());
         let kept = list(now);
         assert_eq!(kept.len(), 1);
-        assert_eq!(string(send(resolved(kept[0], 0, std::ptr::null_mut()), "path", &[])).as_deref(), app.to_str());
+        assert_eq!(
+            string(send(resolved(kept[0], 0, std::ptr::null_mut()), "path", &[])).map(std::path::PathBuf::from),
+            Some(app.clone())
+        );
         assert!(!asks(property(kept[0], text(ITEM_HIDDEN) as Ref), "boolValue", &[]));
         assert_eq!(set_property(kept[0], text(ITEM_HIDDEN) as Ref, send(class("NSNumber"), "numberWithBool:", &[1])), NO_ERROR);
         assert!(all()[0].hidden);

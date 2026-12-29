@@ -927,6 +927,7 @@ mod tests {
         assert_eq!(object_of("dm-0"), "/org/freedesktop/UDisks2/block_devices/dm_2d0");
     }
     /// By a service of the test's own: nothing here may touch a disk of this computer.
+    #[cfg(unix)]
     #[test]
     fn the_service_is_asked_as_it_wants_it() {
         let t = crate::bus::TestBus::new();

@@ -1031,7 +1031,7 @@ fn define_conformances(k: usize) -> [u64; 4] {
 
 // ---------------------------------------------------------------- symbols
 
-extern "C" fn type_accessor<const K: usize, const T: usize>(_request: usize) -> MetadataResponse {
+extern "sysv64" fn type_accessor<const K: usize, const T: usize>(_request: usize) -> MetadataResponse {
     let n = &natives()[K];
     let md = [n.time, n.stride, n.options][T].1;
     MetadataResponse { value: md as *const c_void, state: 0 }
