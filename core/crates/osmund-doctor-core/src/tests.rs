@@ -2109,3 +2109,181 @@ fn osmund_branding_primary_paths_notifications_and_report_links() {
     assert!(bundle.contains("https://osmund.uk"));
     assert!(bundle.contains("https://github.com/osmund-os/osmund"));
 }
+
+#[test]
+fn cli_ai_fix_and_cloud_local_only_settings_isolation_work_end_to_end() {
+    use crate::cli::{run_cli, CliContext};
+    use crate::context::{ai_explain, filter_sections_for_cloud, AiAdvisor, AiRoute, OfflineNoAiAdvisor};
+    use crate::ingest::NoopNotifier;
+    use crate::webhook::HookTransport;
+    use std::collections::HashMap;
+    use std::sync::{Arc, Mutex};
+
+    struct DummyTransport;
+    impl HookTransport for DummyTransport {
+        fn post_webhook(&mut self, _u: &str, _h: &[(String, String)], _b: &[u8]) -> Result<u16, String> {
+            Ok(204)
+        }
+        fn spawn_command(&mut self, _a: &[String], _e: &HashMap<String, String>) -> Result<(), String> {
+            Ok(())
+        }
+    }
+
+    let root = temp_dir("cli-aifix");
+    let store = ProblemStore::new(DoctorPaths::under(&root));
+    let legacy = DoctorPaths::under(&root.join("legacy"));
+    let redactor = Redactor::default();
+    let advisor = OfflineNoAiAdvisor;
+    let fake_run = |_: &[&str]| String::new();
+    let policy = || (true, String::new());
+
+    let run_one = |argv: &[&str], fail_first: bool| -> (i32, String, String, Vec<Vec<String>>) {
+        let mut out = Vec::new();
+        let mut err = Vec::new();
+        let mut transport = DummyTransport;
+        let mut notifier = NoopNotifier;
+        let mut steps_ran: Vec<Vec<String>> = Vec::new();
+        let mut exec = |step: &[String]| {
+            steps_ran.push(step.to_vec());
+            if fail_first && steps_ran.len() == 1 {
+                (1, "boom".to_string())
+            } else {
+                (0, "ok".to_string())
+            }
+        };
+        let mut ctx = CliContext {
+            os: OsKind::Linux,
+            store: &store,
+            legacy_source: &legacy,
+            redactor: &redactor,
+            run_cmd: &fake_run,
+            exec_step: &mut exec,
+            advisor: &advisor,
+            transport: &mut transport,
+            notifier: &mut notifier,
+            reporting_policy: &policy,
+            history_path: &root.join("no-history"),
+            release_path: &root.join("no-release"),
+            home_dir: root.clone(),
+            runtime_dir: Some(root.join("run")),
+            out: &mut out,
+            err: &mut err,
+        };
+        let args: Vec<String> = argv.iter().map(|s| (*s).to_string()).collect();
+        let code = run_cli(&args, &mut ctx);
+        (
+            code,
+            String::from_utf8_lossy(&out).into_owned(),
+            String::from_utf8_lossy(&err).into_owned(),
+            steps_ran,
+        )
+    };
+
+    // 1. status --json exposes canonical OSmund directories
+    let (c, st, _, _) = run_one(&["status", "--json"], false);
+    assert_eq!(c, 0);
+    let st_json = parse_json(&st).expect("status json");
+    let st_obj = st_json.as_object().unwrap();
+    assert!(st_obj.contains_key("config_dir"));
+    assert!(st_obj.contains_key("runtime_dir"));
+    assert!(st_obj.contains_key("log_dir"));
+
+    // 2. ai-fix refuses protected unit even with --yes
+    let (c, _, _, ran) = run_one(
+        &["ai-fix", "restart-service", "dbus.service", "--scope", "system", "--yes", "--json"],
+        false,
+    );
+    assert_eq!(c, 2);
+    assert!(ran.is_empty());
+
+    // 3. ai-fix refuses without --yes (preview only)
+    let (c, pv, _, ran) = run_one(
+        &["ai-fix", "enable-service", "osmund-mcp.service", "--scope", "user", "--json"],
+        false,
+    );
+    assert_eq!(c, 2);
+    assert!(pv.contains("\"approval_required\": true"));
+    assert!(ran.is_empty());
+
+    // 4. ai-fix --dry-run succeeds with exit 0 and zero execution
+    let (c, dr, _, ran) = run_one(&["ai-fix", "boot-optimize", "--dry-run", "--json"], false);
+    assert_eq!(c, 0);
+    assert!(dr.contains("osmund-boot-optimize"));
+    assert!(ran.is_empty());
+
+    // 5. ai-fix with --yes runs and auto-rolls back via DisableUnit on failure!
+    let (c, out, _, ran) = run_one(
+        &["ai-fix", "enable-service", "osmund-mcp.service", "--scope", "user", "--yes", "--json"],
+        true,
+    );
+    assert_eq!(c, 1);
+    assert!(out.contains("\"rolled_back\": true"));
+    assert_eq!(ran.len(), 2);
+    assert_eq!(
+        ran[1],
+        vec!["systemctl", "--user", "disable", "--now", "osmund-mcp.service"]
+    );
+
+    // 6. Cloud AI strips local-only settings sections (AI-FIX.md privacy guarantee)
+    let mut s_public = JsonObject::new();
+    s_public.insert("name", JsonValue::from("Recent log"));
+    s_public.insert("text", JsonValue::from("segfault at 0x10"));
+
+    let mut s_settings = JsonObject::new();
+    s_settings.insert("name", JsonValue::from("Settings file"));
+    s_settings.insert("path", JsonValue::from("/home/alice/.config/app/settings.toml"));
+    s_settings.insert("text", JsonValue::from("PRIVATE_LOCAL_CONFIG_VALUE=42"));
+
+    let sections = JsonValue::Array(vec![
+        JsonValue::Object(s_public),
+        JsonValue::Object(s_settings),
+    ]);
+    let (filtered, omitted) = filter_sections_for_cloud(&sections);
+    assert_eq!(omitted, 1);
+    assert_eq!(filtered.as_array().unwrap().len(), 1);
+
+    let captured_prompt = Arc::new(Mutex::new(String::new()));
+    struct CapturingCloudAi {
+        seen: Arc<Mutex<String>>,
+    }
+    impl AiAdvisor for CapturingCloudAi {
+        fn route(&self) -> AiRoute {
+            AiRoute {
+                ok: true,
+                local: false,
+                provider: "cloud".into(),
+                model: "test-cloud".into(),
+                label: "Cloud AI".into(),
+                note: String::new(),
+            }
+        }
+        fn explain(&self, prompt: &str, _sys: &str, _r: &AiRoute) -> Result<(String, String), String> {
+            *self.seen.lock().unwrap() = prompt.to_string();
+            Ok(("ok".into(), "cloud".into()))
+        }
+    }
+
+    let mut ev = JsonObject::new();
+    ev.insert("fp", JsonValue::from("feedface01"));
+    ev.insert("kind", JsonValue::from("crash"));
+    ev.insert("subject", JsonValue::from("demo"));
+    ev.insert("title", JsonValue::from("demo crashed"));
+    store.record(&ev, Some(1_798_550_000.0)).unwrap();
+    let mut diag = JsonObject::new();
+    diag.insert("context", sections);
+    let updated = store
+        .update_at("feedface01", vec![("diagnosis", JsonValue::Object(diag))], 1_798_550_000.0)
+        .unwrap();
+
+    let cloud = CapturingCloudAi {
+        seen: Arc::clone(&captured_prompt),
+    };
+    let res = ai_explain(&updated, &store, &cloud, &redactor, true, None);
+    assert_eq!(res.get_bool("ok"), Some(true));
+    assert_eq!(res.get_i64("cloud_omitted_local_sections"), Some(1));
+    let sent = captured_prompt.lock().unwrap().clone();
+    assert!(sent.contains("segfault"));
+    assert!(!sent.contains("PRIVATE_LOCAL_CONFIG_VALUE"));
+
+    let _ = fs::remove_dir_all(&root);
+}

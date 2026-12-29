@@ -4,7 +4,7 @@
 //! Every probe implements [`DoctorProbe`] so it plugs directly into [`crate::DoctorEngine`], and also
 //! emits structured, PII-redacted [`ProblemEvent`]s with `obuntu-doctor`-compatible fingerprints.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use osmund_core::OsKind;
 
@@ -662,18 +662,17 @@ impl LinuxSystemdProbe {
     /// Collect structured, PII-redacted [`ProblemEvent`]s from systemd, journald, and coredumpctl.
     pub fn collect_events(&self) -> Vec<ProblemEvent> {
         let mut events = Vec::new();
-        let mut seen_fps: Vec<String> = Vec::new();
-        let mut crashed_units: Vec<String> = Vec::new();
+        let mut seen_fps: HashSet<String> = HashSet::new();
+        let mut crashed_units: HashSet<String> = HashSet::new();
 
         // 1. Parse journald JSON lines (coredumps & unit failures)
         for line in &self.input.journal_json_lines {
             if let Some(entry) = parse_journal_json_line(line) {
                 if let Some(ev) = self.event_from_journal_entry(&entry) {
                     if ev.kind == "crash" && !ev.unit.is_empty() {
-                        crashed_units.push(ev.unit.clone());
+                        crashed_units.insert(ev.unit.clone());
                     }
-                    if !seen_fps.contains(&ev.fp) {
-                        seen_fps.push(ev.fp.clone());
+                    if seen_fps.insert(ev.fp.clone()) {
                         events.push(ev);
                     }
                 }
@@ -703,12 +702,11 @@ impl LinuxSystemdProbe {
                 if !unit.ends_with(".service") || is_ignored_systemd_unit(unit) {
                     continue;
                 }
-                if crashed_units.iter().any(|u| u == unit) {
+                if crashed_units.contains(unit) {
                     continue;
                 }
                 let ev = self.event_from_failed_unit(unit, scope, "failed", "");
-                if !seen_fps.contains(&ev.fp) {
-                    seen_fps.push(ev.fp.clone());
+                if seen_fps.insert(ev.fp.clone()) {
                     events.push(ev);
                 }
             }
@@ -717,8 +715,7 @@ impl LinuxSystemdProbe {
         // 3. Parse coredumpctl list summaries if journald didn't already report them
         for line in self.input.coredumpctl_output.lines() {
             if let Some(ev) = self.event_from_coredumpctl_line(line) {
-                if !seen_fps.contains(&ev.fp) {
-                    seen_fps.push(ev.fp.clone());
+                if seen_fps.insert(ev.fp.clone()) {
                     events.push(ev);
                 }
             }
@@ -1084,11 +1081,10 @@ impl WindowsEventLogProbe {
     /// Parse structured Windows Event Log events into redacted [`ProblemEvent`]s.
     pub fn collect_events(&self) -> Vec<ProblemEvent> {
         let mut events = Vec::new();
-        let mut seen_fps = Vec::new();
+        let mut seen_fps: HashSet<String> = HashSet::new();
         for rec in &self.records {
             if let Some(ev) = self.event_from_record(rec) {
-                if !seen_fps.contains(&ev.fp) {
-                    seen_fps.push(ev.fp.clone());
+                if seen_fps.insert(ev.fp.clone()) {
                     events.push(ev);
                 }
             }
@@ -1867,7 +1863,8 @@ impl LinuxBootHealthProbe {
     }
 
     /// Collect live read-only Linux boot status, preferring `osmund-boot-optimize` with
-    /// legacy `obuntu-boot-optimize` read-only fallback.
+    /// legacy `obuntu-boot-optimize` read-only fallback. Returns an inert probe (0 findings)
+    /// when neither tool is installed so non-OSmund hosts never emit false positives.
     pub fn collect_live() -> Self {
         let primary = run_readonly_command(&["osmund-boot-optimize", "status", "--json"]);
         let raw = if primary.trim().is_empty() {
@@ -1875,7 +1872,18 @@ impl LinuxBootHealthProbe {
         } else {
             primary
         };
-        Self::from_status_json(&raw).unwrap_or_else(|_| Self::new(LinuxBootInput::default()))
+        if raw.trim().is_empty() {
+            return Self::new(LinuxBootInput {
+                is_live_or_container: true,
+                ..Default::default()
+            });
+        }
+        Self::from_status_json(&raw).unwrap_or_else(|_| {
+            Self::new(LinuxBootInput {
+                is_live_or_container: true,
+                ..Default::default()
+            })
+        })
     }
 
     pub fn collect_events(&self) -> Vec<ProblemEvent> {

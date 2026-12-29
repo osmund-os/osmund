@@ -783,7 +783,35 @@ pub fn ai_preview<A: AiAdvisor + ?Sized>(
     out
 }
 
-/// Request a words-only AI explanation, enforcing cloud consent and double-redaction.
+/// Filter out local-only settings/config sections before sending context to a cloud AI route
+/// (per OSmund `AI-FIX.md`: settings files are strictly local-AI-only and never leave the device).
+pub fn filter_sections_for_cloud(sections: &JsonValue) -> (JsonValue, usize) {
+    let Some(arr) = sections.as_array() else {
+        return (sections.clone(), 0);
+    };
+    let mut kept = Vec::with_capacity(arr.len());
+    let mut omitted = 0usize;
+    for item in arr {
+        if let Some(obj) = item.as_object() {
+            let name_low = obj.get_str("name").unwrap_or("").to_ascii_lowercase();
+            let is_local_only = obj.get_bool("local_only").unwrap_or(false)
+                || name_low.contains("settings file")
+                || name_low.contains("config file")
+                || obj
+                    .get_str("path")
+                    .is_some_and(crate::ai_fix::is_local_only_settings_path);
+            if is_local_only {
+                omitted += 1;
+                continue;
+            }
+        }
+        kept.push(item.clone());
+    }
+    (JsonValue::Array(kept), omitted)
+}
+
+/// Request a words-only AI explanation, enforcing cloud consent, local-only settings isolation,
+/// and double-redaction.
 pub fn ai_explain<A: AiAdvisor + ?Sized>(
     prob: &JsonObject,
     store: &ProblemStore,
@@ -802,14 +830,20 @@ pub fn ai_explain<A: AiAdvisor + ?Sized>(
     if !route.local && !allow_cloud {
         return err_obj(&route.note, true, Some(route.to_json()));
     }
+    let ctx_val = diag
+        .get("context")
+        .cloned()
+        .unwrap_or_else(|| JsonValue::Array(Vec::new()));
+    let (effective_sections, omitted_local_only) = if route.local {
+        (ctx_val, 0)
+    } else {
+        filter_sections_for_cloud(&ctx_val)
+    };
     let raw = match edited_text {
         Some(t) => t.to_string(),
         None => format!(
             "{}\n\nQuestion: What most likely went wrong, and what should I try?",
-            render_sections_json(
-                diag.get("context")
-                    .unwrap_or(&JsonValue::Array(Vec::new()))
-            )
+            render_sections_json(&effective_sections)
         ),
     };
     let prompt = take_chars(&redactor.redact(&raw), AI_CAP_TOTAL + 600);
@@ -823,6 +857,12 @@ pub fn ai_explain<A: AiAdvisor + ?Sized>(
     rec.insert("answer", JsonValue::from(take_chars(&redactor.redact(&answer), 3000)));
     rec.insert("backend", JsonValue::from(backend));
     rec.insert("local", JsonValue::Bool(route.local));
+    if omitted_local_only > 0 {
+        rec.insert(
+            "cloud_omitted_local_sections",
+            JsonValue::from(omitted_local_only),
+        );
+    }
     diag.insert("ai", JsonValue::Object(rec.clone()));
     if let Some(pid) = prob.get_str("id") {
         store.update(pid, vec![("diagnosis", JsonValue::Object(diag))]);
