@@ -11,10 +11,11 @@ use crate::manifests::{
 use crate::theme::{hex_to_colorref, hex_to_dwm_abgr, on_color, ThemeCatalog};
 
 #[test]
-fn embedded_themes_load_all_29_with_osmund_admiralty_and_white_cliffs() {
+fn embedded_themes_load_all_33_with_osmund_admiralty_white_cliffs_and_liquid_glass() {
     let cat = ThemeCatalog::embedded().expect("embedded themes");
-    assert_eq!(cat.count, 29);
-    assert_eq!(cat.themes.len(), 29);
+    assert_eq!(cat.default_theme, "osmund-admiralty");
+    assert_eq!(cat.count, 33);
+    assert_eq!(cat.themes.len(), 33);
     let obs = cat.get("obuntu-obsidian").expect("obuntu-obsidian");
     assert_eq!(obs.colors.bg, "#0b0e14");
     assert_eq!(obs.colors.accent, "#3b6dff");
@@ -27,6 +28,12 @@ fn embedded_themes_load_all_29_with_osmund_admiralty_and_white_cliffs() {
     assert_eq!(dover.colors.bg, "#f7f5f0");
     assert_eq!(dover.colors.accent, "#c8102e");
     assert!(dover.is_light());
+    let lg = cat.get("osmund-liquid-glass").expect("osmund-liquid-glass");
+    assert_eq!(lg.colors.accent, "#c8102e");
+    assert!(!lg.is_light());
+    assert!(cat.get("liquid-glass").is_some());
+    assert!(cat.get("liquid-glass-light").is_some());
+    assert!(cat.get("osmund-liquid-glass-light").is_some());
     assert_eq!(hex_to_colorref("#3b6dff"), 0x00FF_6D3B);
     assert_eq!(hex_to_dwm_abgr("#3b6dff"), 0xFFFF_6D3B);
     assert_eq!(on_color("#0b0e14"), "#ffffff");

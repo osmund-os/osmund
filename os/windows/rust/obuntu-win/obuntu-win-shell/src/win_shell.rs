@@ -738,41 +738,54 @@ fn stroke_line(hdc: HDC, x1: i32, y1: i32, x2: i32, y2: i32, col: u32, w: i32) {
     }
 }
 
-/// Exact Obuntu vector logo mark (3/4 ring arc + top-right rounded tiled square)
-/// matching `TopBar.qml` (`logoMark`) and `Dock.qml` (`menuBtn`).
-fn draw_obuntu_logo_mark(hdc: HDC, x: i32, y: i32, sz: i32, ring_hex: &str, tile_hex: &str) {
+/// OSmund Ring + British Scarlet Arc vector logo mark matching
+/// `core/brand/svg/osmund-logo-*.svg`, `TopBar.qml` (`logoMark`), and `Dock.qml` (`menuBtn`).
+fn draw_obuntu_logo_mark(hdc: HDC, x: i32, y: i32, sz: i32, ring_hex: &str, _tile_hex: &str) {
     let ring_col = hex_to_colorref(ring_hex);
+    let scarlet_col = hex_to_colorref("#c8102e");
     let cx = x + (sz * 46) / 100;
-    let cy = y + (sz * 55) / 100;
+    let cy = y + (sz * 48) / 100;
     let r = ((sz * 34) / 100).max(4);
     unsafe {
+        // Upper and lower ring arcs separated by the Scarlet sweep channel
         let pen = CreatePen(PS_SOLID as i32, 2, ring_col);
         let op = SelectObject(hdc, pen as _);
-        // 270-degree open arc leaving top-right quadrant open for the floating tile
+        // Upper arc (~205 deg to ~350 deg)
         Arc(
             hdc,
             cx - r,
             cy - r,
             cx + r,
             cy + r,
-            cx,
+            cx + r,
+            cy - (r / 4),
+            cx - r,
+            cy + (r / 4),
+        );
+        // Lower arc (~15 deg to ~165 deg)
+        Arc(
+            hdc,
+            cx - r,
             cy - r,
             cx + r,
-            cy,
+            cy + r,
+            cx - (r * 3) / 4,
+            cy + (r * 2) / 3,
+            cx + (r * 3) / 4,
+            cy + (r / 3),
         );
         SelectObject(hdc, op);
         DeleteObject(pen as _);
     }
-    let tx = x + (sz * 56) / 100;
-    let ty = y + (sz * 10) / 100;
-    let tw = ((sz * 34) / 100).max(4);
-    let trc = RECT {
-        left: tx,
-        top: ty,
-        right: tx + tw,
-        bottom: ty + tw,
-    };
-    fill_round_rect_shell(hdc, &trc, 2, tile_hex, Some(tile_hex));
+    // Sweeping British Scarlet arc cutting cleanly across the ring
+    let ax1 = x + (sz * 6) / 100;
+    let ay1 = y + (sz * 74) / 100;
+    let amx = x + (sz * 46) / 100;
+    let amy = y + (sz * 54) / 100;
+    let ax2 = x + (sz * 94) / 100;
+    let ay2 = y + (sz * 50) / 100;
+    stroke_line(hdc, ax1, ay1, amx, amy, scarlet_col, 2);
+    stroke_line(hdc, amx, amy, ax2, ay2, scarlet_col, 2);
 }
 
 /// Draws the exact 6 minimal 1.75px-stroke monochrome vector icons from Obuntu `Dock.qml`.

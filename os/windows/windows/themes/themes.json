@@ -1,6 +1,6 @@
 {
-  "default_theme": "obuntu-obsidian",
-  "count": 29,
+  "default_theme": "osmund-admiralty",
+  "count": 33,
   "themes": {
     "catppuccin": {
       "id": "catppuccin",
@@ -144,6 +144,42 @@
         "green": "#76946a",
         "yellow": "#dca561",
         "cyan": "#6a9589"
+      }
+    },
+    "liquid-glass": {
+      "id": "liquid-glass",
+      "name": "Liquid Glass",
+      "mode": "dark",
+      "colors": {
+        "bg": "#0c1018",
+        "surface": "#1c2433",
+        "fg": "#f8fafc",
+        "muted": "#c8d3e3",
+        "accent": "#4da3ff",
+        "accent2": "#a5b4fc",
+        "border": "#364154",
+        "red": "#ff6b7a",
+        "green": "#4ade80",
+        "yellow": "#fbbf24",
+        "cyan": "#5eead4"
+      }
+    },
+    "liquid-glass-light": {
+      "id": "liquid-glass-light",
+      "name": "Liquid Glass Light",
+      "mode": "light",
+      "colors": {
+        "bg": "#f4f7fb",
+        "surface": "#ffffff",
+        "fg": "#0b1018",
+        "muted": "#364256",
+        "accent": "#0a5bd3",
+        "accent2": "#5b4fe0",
+        "border": "#c8d1df",
+        "red": "#c8102e",
+        "green": "#137333",
+        "yellow": "#8a5a00",
+        "cyan": "#0b6b80"
       }
     },
     "matte-black": {
@@ -425,6 +461,42 @@
         "surface": "#efece4",
         "fg": "#0d1b2a",
         "muted": "#4b5b6b",
+        "accent": "#c8102e",
+        "accent2": "#012169",
+        "border": "#d8d2c5",
+        "red": "#c8102e",
+        "green": "#2e5e4e",
+        "yellow": "#9a6b20",
+        "cyan": "#2b5f75"
+      }
+    },
+    "osmund-liquid-glass": {
+      "id": "osmund-liquid-glass",
+      "name": "OSmund Liquid Glass",
+      "mode": "dark",
+      "colors": {
+        "bg": "#040b1c",
+        "surface": "#0b1a38",
+        "fg": "#f8fafc",
+        "muted": "#c4d2e8",
+        "accent": "#c8102e",
+        "accent2": "#3b82f6",
+        "border": "#1e3e82",
+        "red": "#e11d48",
+        "green": "#4ade80",
+        "yellow": "#fbbf24",
+        "cyan": "#60a5fa"
+      }
+    },
+    "osmund-liquid-glass-light": {
+      "id": "osmund-liquid-glass-light",
+      "name": "OSmund Liquid Glass Light",
+      "mode": "light",
+      "colors": {
+        "bg": "#f7f5f0",
+        "surface": "#ffffff",
+        "fg": "#0d1b2a",
+        "muted": "#3b4b5c",
         "accent": "#c8102e",
         "accent2": "#012169",
         "border": "#d8d2c5",

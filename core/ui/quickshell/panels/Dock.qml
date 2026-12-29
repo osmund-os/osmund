@@ -612,14 +612,15 @@ PanelWindow {
         Behavior on y { NumberAnimation { duration: Theme.normal; easing.type: Theme.easing } }
         Behavior on opacity { NumberAnimation { duration: Theme.normal } }
 
-        // Crisp flat obsidian strip matching TopBar & Go... card
+        // Crisp flat obsidian strip (or sculpted full-capsule liquid glass pill on glass themes)
         Rectangle {
             anchors.fill: parent
-            radius: 4
-            color: dock.theme.bg
-            opacity: 0.96
+            radius: Theme.isGlass ? height / 2 : Theme.menuRadius(4)
+            color: Theme.isGlass ? Theme.barBg : Theme.panelBg
+            opacity: Theme.isGlass ? 1.0 : 0.96
             border.width: 1
-            border.color: dock.theme.border
+            border.color: Theme.panelBorder
+            GlassRim {}
         }
 
         RowLayout {
@@ -644,28 +645,53 @@ PanelWindow {
 
                 Rectangle {
                     anchors.fill: parent
-                    radius: 4
+                    radius: Theme.isGlass ? Theme.radius : Theme.radiusXs
                     color: menuMouse.containsMouse ? dock.theme.surface : "transparent"
+                    border.width: Theme.isGlass && menuMouse.containsMouse ? 1 : 0
+                    border.color: Theme.glassLight(0.55)
                     scale: menuMouse.containsMouse ? 1.12 : 1.0
                     Behavior on scale { NumberAnimation { duration: Theme.fast; easing.type: Easing.OutBack } }
                     Behavior on color { ColorAnimation { duration: Theme.fast } }
 
-                    Shape {
+                    Canvas {
+                        id: dockLogoMark
                         anchors.centerIn: parent
-                        width: 16
-                        height: 16
-                        preferredRendererType: Shape.CurveRenderer
-                        ShapePath {
-                            fillColor: "transparent"
-                            strokeColor: menuMouse.containsMouse ? dock.theme.cyan : dock.theme.accent
-                            strokeWidth: 2.2
-                            capStyle: ShapePath.RoundCap
-                            PathSvg { path: "M12.5 9.2A5.5 5.5 0 1 1 7.0 3.7" }
-                        }
-                        ShapePath {
-                            fillColor: menuMouse.containsMouse ? dock.theme.accent2 : dock.theme.accent
-                            strokeColor: "transparent"
-                            PathSvg { path: "M10.2 1.2h4.2a1 1 0 0 1 1 1v4.2a1 1 0 0 1-1 1h-4.2a1 1 0 0 1-1-1V2.2a1 1 0 0 1 1-1z" }
+                        width: 20
+                        height: 17
+                        property color ringInk: menuMouse.containsMouse ? dock.theme.accent : dock.theme.fg
+                        property color arcInk: "#c8102e"
+                        onRingInkChanged: requestPaint()
+                        onArcInkChanged: requestPaint()
+                        onPaint: {
+                            const c = getContext("2d");
+                            const s = Math.min(width / 100.0, height / 86.0);
+                            const ox = (width - 100.0 * s) / 2.0;
+                            const oy = (height - 86.0 * s) / 2.0;
+                            c.reset();
+                            c.save();
+                            c.translate(ox, oy);
+                            c.scale(s, s);
+                            c.beginPath();
+                            c.arc(46, 43, 29, 0, 2 * Math.PI, false);
+                            c.lineWidth = 12;
+                            c.strokeStyle = ringInk;
+                            c.stroke();
+                            c.globalCompositeOperation = "destination-out";
+                            c.beginPath();
+                            c.moveTo(2, 66);
+                            c.bezierCurveTo(30, 50, 58, 44, 96, 46);
+                            c.lineWidth = 14.5;
+                            c.strokeStyle = "#000000";
+                            c.stroke();
+                            c.globalCompositeOperation = "source-over";
+                            c.beginPath();
+                            c.moveTo(6, 64);
+                            c.bezierCurveTo(30, 48, 58, 42, 94, 44);
+                            c.bezierCurveTo(72, 54, 44, 61, 14, 70);
+                            c.closePath();
+                            c.fillStyle = arcInk;
+                            c.fill();
+                            c.restore();
                         }
                     }
                 }
@@ -688,10 +714,11 @@ PanelWindow {
                     color: "transparent"
                     Rectangle {
                         anchors.fill: parent
-                        radius: 2
-                        color: dock.theme.bg
+                        radius: Theme.menuRadius(2)
+                        color: Theme.panelBg
                         border.width: 1
-                        border.color: dock.theme.border
+                        border.color: Theme.panelBorder
+                        GlassRim {}
                         Text {
                             id: menuTip
                             anchors.centerIn: parent
@@ -741,8 +768,10 @@ PanelWindow {
                     Rectangle {
                         id: tile
                         anchors.fill: parent
-                        radius: 4
+                        radius: Theme.isGlass ? Theme.radius : Theme.radiusXs
                         color: mouse.containsMouse ? dock.theme.surface : "transparent"
+                        border.width: Theme.isGlass && mouse.containsMouse ? 1 : 0
+                        border.color: Theme.glassLight(0.55)
                         scale: mouse.containsMouse ? 1.12 : 1.0
                         Behavior on scale { NumberAnimation { duration: Theme.fast; easing.type: Easing.OutBack } }
                         Behavior on color { ColorAnimation { duration: Theme.fast } }
@@ -830,10 +859,11 @@ PanelWindow {
                         color: "transparent"
                         Rectangle {
                             anchors.fill: parent
-                            radius: 2
-                            color: dock.theme.bg
+                            radius: Theme.menuRadius(2)
+                            color: Theme.panelBg
                             border.width: 1
-                            border.color: dock.theme.border
+                            border.color: Theme.panelBorder
+                            GlassRim {}
                             Text {
                                 id: label
                                 anchors.centerIn: parent
@@ -881,8 +911,10 @@ PanelWindow {
                     Rectangle {
                         id: runTile
                         anchors.fill: parent
-                        radius: 4
+                        radius: Theme.isGlass ? Theme.radius : Theme.radiusXs
                         color: runMouse.containsMouse ? dock.theme.surface : "transparent"
+                        border.width: Theme.isGlass && runMouse.containsMouse ? 1 : 0
+                        border.color: Theme.glassLight(0.55)
                         scale: runMouse.containsMouse ? 1.12 : 1.0
                         Behavior on scale { NumberAnimation { duration: Theme.fast; easing.type: Easing.OutBack } }
                         Behavior on color { ColorAnimation { duration: Theme.fast } }
@@ -962,10 +994,11 @@ PanelWindow {
                         color: "transparent"
                         Rectangle {
                             anchors.fill: parent
-                            radius: 2
-                            color: dock.theme.bg
+                            radius: Theme.menuRadius(2)
+                            color: Theme.panelBg
                             border.width: 1
-                            border.color: dock.theme.border
+                            border.color: Theme.panelBorder
+                            GlassRim {}
                             Text {
                                 id: runLabel
                                 anchors.centerIn: parent
@@ -1138,10 +1171,11 @@ PanelWindow {
 
         Rectangle {
             anchors.fill: parent
-            radius: 2
-            color: dock.theme.bg
+            radius: Theme.menuRadius(2)
+            color: Theme.panelBg
             border.width: 1
-            border.color: dock.theme.border
+            border.color: Theme.panelBorder
+            GlassRim {}
             HoverHandler { id: menuHover }
             focus: true
             Keys.onPressed: ev => { if (!dock.kbActive && dock.menuKey(ev)) ev.accepted = true; }

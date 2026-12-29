@@ -28,14 +28,14 @@ fn count_qml_files(dir: &Path) -> usize {
 }
 
 #[test]
-fn shared_quickshell_contains_expected_72_qml_files_and_admiralty_fallback() {
+fn shared_quickshell_contains_expected_73_qml_files_and_admiralty_fallback() {
     let core_dir = Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
         .unwrap()
         .parent()
         .unwrap();
     let quickshell_dir = core_dir.join("ui").join("quickshell");
-    assert_eq!(count_qml_files(&quickshell_dir), 72);
+    assert_eq!(count_qml_files(&quickshell_dir), 73);
 
     let theme_qml = std::fs::read_to_string(quickshell_dir.join("theme").join("Theme.qml"))
         .expect("Theme.qml must exist");
