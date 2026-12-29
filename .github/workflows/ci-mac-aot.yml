@@ -158,7 +158,10 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
-          & C:\msys64\usr\bin\pacman.exe -Sy --noconfirm --needed mingw-w64-ucrt-x86_64-vulkan-loader mingw-w64-ucrt-x86_64-mesa mingw-w64-ucrt-x86_64-vulkan-tools
+          & C:\msys64\usr\bin\pacman.exe -Sy --noconfirm --needed mingw-w64-ucrt-x86_64-vulkan-loader mingw-w64-ucrt-x86_64-mesa
+          if ($LASTEXITCODE -ne 0) {
+            throw "pacman failed with exit code $LASTEXITCODE"
+          }
           $ucrtBin = "C:\msys64\ucrt64\bin"
           $lvp = "$ucrtBin\vulkan_lvp.dll"
           if (-not (Test-Path $lvp)) {
@@ -184,10 +187,6 @@ jobs:
               }
           }
           '@ | Set-Content -Path $icdFile -Encoding Ascii
-          $env:PATH = "$icdDir;$ucrtBin;$env:PATH"
-          $env:VK_ICD_FILENAMES = $icdFile
-          $env:VK_DRIVER_FILES = $icdFile
-          & "$ucrtBin\vulkaninfo.exe" --summary
           echo "MAC_AOT_WIN_VK_ICD=$icdFile" >> $env:GITHUB_ENV
           echo "MAC_AOT_WIN_VK_BIN=$icdDir;$ucrtBin" >> $env:GITHUB_ENV
 
@@ -198,7 +197,8 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
-          $env:PATH = "$env:PATH;$env:MAC_AOT_WIN_VK_BIN"
+          $env:PATH = "$env:MAC_AOT_WIN_VK_BIN;$env:PATH"
           $env:VK_ICD_FILENAMES = $env:MAC_AOT_WIN_VK_ICD
           $env:VK_DRIVER_FILES = $env:MAC_AOT_WIN_VK_ICD
+          .\target\debug\obuntu-mac-aot.exe probe
           cargo test --workspace --lib --no-fail-fast -- -q
