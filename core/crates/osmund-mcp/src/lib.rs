@@ -1,10 +1,23 @@
 #![forbid(unsafe_code)]
 //! `osmund-mcp`: shared human-first Computer Use safety gates (`takeover_grace_ms = 2500`,
-//! mouse-yank override, lock-screen pause) and OS-agnostic, zero-`dyn` `ComputerDriver` /
+//! mouse-yank override, lock-screen pause), HUD overlay state contract, sensitive-action
+//! classification, zero-`dyn` JSON-RPC 2.0 MCP server, and OS-agnostic `ComputerDriver` /
 //! `McpToolProvider` traits.
+
+pub mod hud;
+pub mod protocol;
+pub mod sensitive;
 
 use osmund_core::redact_pii;
 use std::fmt;
+
+pub use hud::{HudPausedReason, HudSnapshot, HudStatus, TakeoverCountdown};
+pub use protocol::{
+    render_mcp_server_entry_json, McpJsonRpcServer, JSONRPC_INTERNAL_ERROR,
+    JSONRPC_INVALID_PARAMS, JSONRPC_INVALID_REQUEST, JSONRPC_METHOD_NOT_FOUND,
+    JSONRPC_PARSE_ERROR, MAX_MCP_MESSAGE_BYTES,
+};
+pub use sensitive::{classify_sensitive_action, SensitiveCategory};
 
 pub const DEFAULT_TAKEOVER_GRACE_MS: u64 = 2500;
 pub const MAX_TAKEOVER_GRACE_MS: u64 = 10_000;

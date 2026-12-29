@@ -31,6 +31,13 @@ PanelWindow {
         onLoaded: { try { desk.light = JSON.parse(text()).appearance === "light"; } catch (e) {} }
     }
     FileView {
+        path: (Quickshell.env("XDG_CONFIG_HOME") || (Quickshell.env("HOME") + "/.config")) + "/osmund/current/shell.json"
+        printErrors: false   // optional file: a missing one is normal, not log spam
+        watchChanges: true
+        onFileChanged: reload()
+        onLoaded: { try { desk.light = JSON.parse(text()).appearance === "light"; } catch (e) {} }
+    }
+    FileView {
         path: (Quickshell.env("XDG_CONFIG_HOME") || (Quickshell.env("HOME") + "/.config")) + "/obuntu/window-layout.conf"
         printErrors: false
         watchChanges: true

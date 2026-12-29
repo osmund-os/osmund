@@ -10,14 +10,15 @@ import Quickshell.Io
 QtObject {
     id: colorRoot
 
-    property color background: "#0b0f17"
-    property color surface: "#161d2b"
-    property color foreground: "#e6edf3"
-    property color muted: "#9ca7b8"
-    property color accent: "#38bdf8"
-    property color warning: "#f59e0b"
-    property color urgent: "#f43f5e"
-    property color border: "#334155"
+    // Canonical fallback tokens match `osmund-admiralty` in `core/themes/manifest.json`.
+    property color background: "#040b1c"
+    property color surface: "#06132e"
+    property color foreground: "#f8fafc"
+    property color muted: "#94a3b8"
+    property color accent: "#c8102e"
+    property color warning: "#d97706"
+    property color urgent: "#c8102e"
+    property color border: "#1e3e82"
 
     function _luminance(col) {
         const q = typeof col === "string" ? Qt.color(col) : col;
@@ -79,28 +80,38 @@ QtObject {
         readonly property color text: colorRoot.foreground
     }
 
-    property var _themeWatcher: FileView {
+    function _applyShellJson(raw) {
+        try {
+            const parsed = JSON.parse(raw);
+            const c = parsed && parsed.colors ? parsed.colors : null;
+            if (!c) return;
+            const bg = c.bg ? Qt.color(c.bg) : colorRoot.background;
+            const sf = c.surface ? Qt.color(c.surface) : colorRoot.surface;
+            const fg = c.fg ? Qt.color(c.fg) : colorRoot.foreground;
+            colorRoot.background = Qt.rgba(bg.r, bg.g, bg.b, 1.0);
+            colorRoot.surface = Qt.rgba(sf.r, sf.g, sf.b, 1.0);
+            colorRoot.foreground = Qt.rgba(fg.r, fg.g, fg.b, 1.0);
+            colorRoot.muted = colorRoot._readableTone(c.muted || colorRoot.muted, fg, bg, sf, 5.5);
+            if (c.accent) colorRoot.accent = c.accent;
+            if (c.yellow) colorRoot.warning = c.yellow;
+            if (c.red) colorRoot.urgent = c.red;
+            colorRoot.border = colorRoot._readableTone(c.border || colorRoot.border, fg, bg, sf, 1.8);
+        } catch (e) {}
+    }
+
+    property var _legacyThemeWatcher: FileView {
         path: (Quickshell.env("XDG_CONFIG_HOME") || (Quickshell.env("HOME") + "/.config")) + "/obuntu/current/shell.json"
         printErrors: false
         watchChanges: true
         onFileChanged: reload()
-        onLoaded: {
-            try {
-                const parsed = JSON.parse(text());
-                const c = parsed && parsed.colors ? parsed.colors : null;
-                if (!c) return;
-                const bg = c.bg ? Qt.color(c.bg) : colorRoot.background;
-                const sf = c.surface ? Qt.color(c.surface) : colorRoot.surface;
-                const fg = c.fg ? Qt.color(c.fg) : colorRoot.foreground;
-                colorRoot.background = Qt.rgba(bg.r, bg.g, bg.b, 1.0);
-                colorRoot.surface = Qt.rgba(sf.r, sf.g, sf.b, 1.0);
-                colorRoot.foreground = Qt.rgba(fg.r, fg.g, fg.b, 1.0);
-                colorRoot.muted = colorRoot._readableTone(c.muted || colorRoot.muted, fg, bg, sf, 5.5);
-                if (c.accent) colorRoot.accent = c.accent;
-                if (c.yellow) colorRoot.warning = c.yellow;
-                if (c.red) colorRoot.urgent = c.red;
-                colorRoot.border = colorRoot._readableTone(c.border || colorRoot.border, fg, bg, sf, 1.8);
-            } catch (e) {}
-        }
+        onLoaded: colorRoot._applyShellJson(text())
+    }
+
+    property var _themeWatcher: FileView {
+        path: (Quickshell.env("XDG_CONFIG_HOME") || (Quickshell.env("HOME") + "/.config")) + "/osmund/current/shell.json"
+        printErrors: false
+        watchChanges: true
+        onFileChanged: reload()
+        onLoaded: colorRoot._applyShellJson(text())
     }
 }
