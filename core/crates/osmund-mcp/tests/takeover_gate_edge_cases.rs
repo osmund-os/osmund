@@ -1,12 +1,13 @@
 #![forbid(unsafe_code)]
 
 use osmund_mcp::{
-    classify_sensitive_action, render_mcp_server_entry_json, BlockReason, CancelReason,
-    ComputerDriver, GateDecision, GuardError, GuardedComputerDriver, HudPausedReason, HudSnapshot,
-    HudStatus, McpJsonRpcServer, McpToolProvider, Observation, SafetyPolicy, SensitiveCategory,
-    TakeoverCountdown, TakeoverGate, UiElement, DEFAULT_IDLE_REARM_SECS,
+    classify_sensitive_action, render_mcp_server_entry_json, tool_descriptor, BlockReason,
+    CancelReason, ComputerDriver, GateDecision, GuardError, GuardedComputerDriver, HudPausedReason,
+    HudSnapshot, HudStatus, McpJsonRpcServer, McpToolProvider, Observation, SafetyPolicy,
+    SensitiveCategory, TakeoverCountdown, TakeoverGate, UiElement, DEFAULT_IDLE_REARM_SECS,
     DEFAULT_TAKEOVER_GRACE_MS, JSONRPC_INVALID_PARAMS, JSONRPC_METHOD_NOT_FOUND,
-    JSONRPC_PARSE_ERROR, MAX_TAKEOVER_GRACE_MS, OSMUND_LOCAL_SERVER, OSMUND_LOCAL_TOOLS,
+    JSONRPC_PARSE_ERROR, MAX_TAKEOVER_GRACE_MS, OSMUND_COMPUTER_TOOLS, OSMUND_LOCAL_SERVER,
+    OSMUND_LOCAL_TOOLS,
 };
 use std::cell::Cell;
 use std::io::Cursor;
@@ -318,7 +319,25 @@ fn jsonrpc_mcp_server_handles_ndjson_content_length_negotiation_and_redaction() 
         .unwrap();
     for tool in OSMUND_LOCAL_TOOLS {
         assert!(list.contains(&format!("\"name\":\"{tool}\"")));
+        let desc = tool_descriptor(tool).expect("every local tool must have a descriptor");
+        assert_eq!(desc.name, tool);
+        assert!(list.contains(desc.description));
+        assert!(list.contains("\"readOnlyHint\":"));
     }
+    for tool in OSMUND_COMPUTER_TOOLS {
+        let desc = tool_descriptor(tool).expect("every computer tool must have a descriptor");
+        assert_eq!(desc.name, tool);
+        assert!(!desc.description.is_empty());
+    }
+    assert!(tool_descriptor("nonexistent_tool").is_none());
+
+    // Zero-bloat stack layout assertions
+    assert_eq!(std::mem::size_of::<CancelReason>(), 1);
+    assert_eq!(std::mem::size_of::<HudStatus>(), 1);
+    assert_eq!(std::mem::size_of::<HudPausedReason>(), 1);
+    assert_eq!(std::mem::size_of::<SensitiveCategory>(), 1);
+    assert!(std::mem::size_of::<TakeoverCountdown>() <= 32);
+    assert!(std::mem::size_of::<TakeoverGate>() <= 64);
 
     // 4. tools/call redacts PII in output & error paths, rejects unknown tools
     let call_ok = server

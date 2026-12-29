@@ -72,6 +72,8 @@ PanelWindow {
     property bool mouseFree: false     // Co-Pilot mode: casual mouse movement does not pause the agent
     property int hudPid: 0
     property real hudTs: 0
+    property int graceRemainingMs: 0
+    property int graceTotalMs: 0
     property var backendInfo: null     // {id,label,model,privacy}
 
     readonly property bool isVisible: status !== "idle" && (active || status === "done" || status === "aborted")
@@ -102,6 +104,7 @@ PanelWindow {
         if (status === "confirm") return hud.ownerName + " needs your OK";
         if (status === "paused") {
             if (pausedReason === "locked") return "Paused";          // the screen is locked: it resumes by itself after unlock
+            if (pausedReason === "takeover" && graceRemainingMs > 0) return hud.ownerName + " starting in " + (graceRemainingMs / 1000).toFixed(1) + "s — move mouse to cancel";
             if (hud.hudOwner === "pilot" && controlOwner !== "" && controlOwner !== "user" && controlOwner !== "pilot") return "Waiting";
             if (pausedReason === "handoff" && hud.handoff && !hud.handoff.accepted) return "Needs you";
             if (pausedReason === "needs_foreground") return "Needs the foreground";
@@ -201,6 +204,8 @@ PanelWindow {
                 hud.mouseFree = !!s.mouse_free;
                 hud.hudPid = s.pid || 0;
                 hud.hudTs = s.ts || 0;
+                hud.graceRemainingMs = s.grace_remaining_ms || 0;
+                hud.graceTotalMs = s.grace_total_ms || 0;
                 hud.backendInfo = s.backend || null;
                 const prevNonce = hud.confirmObj ? hud.confirmObj.nonce : "";
                 const nextConfirm = hud.cardLive(s.confirm) ? s.confirm : null;
@@ -217,6 +222,8 @@ PanelWindow {
             hud.capturing = false;
             hud.status = "idle";
             hud.mouseFree = false;
+            hud.graceRemainingMs = 0;
+            hud.graceTotalMs = 0;
             hud.confirmObj = null;
         }
     }
@@ -252,6 +259,8 @@ PanelWindow {
         hud.active = false;
         hud.status = "idle";
         hud.mouseFree = false;
+        hud.graceRemainingMs = 0;
+        hud.graceTotalMs = 0;
         hud.confirmObj = null;
         Quickshell.execDetached(["obuntu-computer", "clear-stale-card"]);
     }

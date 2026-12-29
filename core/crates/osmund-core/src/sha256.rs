@@ -1,6 +1,9 @@
 #![forbid(unsafe_code)]
 //! Minimal zero-dependency NIST FIPS 180-4 SHA-256 implementation for tamper-evident
 //! Cyber Essentials Plus evidence bundles and integrity digests.
+//!
+//! Uses `slice::as_chunks` and a rolling 16-word message schedule indexed with `& 15` so LLVM
+//! eliminates all bounds checks and keeps the working schedule hot in registers.
 
 const K: [u32; 64] = [
     0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
@@ -40,8 +43,8 @@ pub fn sha256(data: &[u8]) -> [u8; 32] {
     }
 
     let mut out = [0u8; 32];
-    for (idx, word) in state.iter().enumerate() {
-        out[idx * 4..idx * 4 + 4].copy_from_slice(&word.to_be_bytes());
+    for (dst, &word) in out.as_chunks_mut::<4>().0.iter_mut().zip(state.iter()) {
+        *dst = word.to_be_bytes();
     }
     out
 }
@@ -60,24 +63,16 @@ pub fn sha256_hex(data: &[u8]) -> String {
 
 #[inline]
 fn compress(state: &mut [u32; 8], block: &[u8; 64]) {
-    let mut w = [0u32; 64];
+    let mut w = [0u32; 16];
     let (words, _) = block.as_chunks::<4>();
-    for (dst, &chunk) in w[..16].iter_mut().zip(words.iter()) {
+    for (dst, &chunk) in w.iter_mut().zip(words.iter()) {
         *dst = u32::from_be_bytes(chunk);
-    }
-    for i in 16..64 {
-        let w15 = w[i - 15];
-        let w2 = w[i - 2];
-        let s0 = w15.rotate_right(7) ^ w15.rotate_right(18) ^ (w15 >> 3);
-        let s1 = w2.rotate_right(17) ^ w2.rotate_right(19) ^ (w2 >> 10);
-        w[i] = w[i - 16]
-            .wrapping_add(s0)
-            .wrapping_add(w[i - 7])
-            .wrapping_add(s1);
     }
 
     let [mut a, mut b, mut c, mut d, mut e, mut f, mut g, mut h] = *state;
-    for (&k, &wi) in K.iter().zip(w.iter()) {
+
+    // Rounds 0..16 consume initial block words directly without schedule expansion.
+    for (&k, &wi) in K[..16].iter().zip(w.iter()) {
         let s1 = e.rotate_right(6) ^ e.rotate_right(11) ^ e.rotate_right(25);
         let ch = (e & f) ^ ((!e) & g);
         let temp1 = h
@@ -88,6 +83,40 @@ fn compress(state: &mut [u32; 8], block: &[u8; 64]) {
         let s0 = a.rotate_right(2) ^ a.rotate_right(13) ^ a.rotate_right(22);
         let maj = (a & b) ^ (a & c) ^ (b & c);
         let temp2 = s0.wrapping_add(maj);
+
+        h = g;
+        g = f;
+        f = e;
+        e = d.wrapping_add(temp1);
+        d = c;
+        c = b;
+        b = a;
+        a = temp1.wrapping_add(temp2);
+    }
+
+    // Rounds 16..64 expand the rolling 16-word schedule in-place with `& 15` (zero bounds checks).
+    for (offset, &k) in K[16..].iter().enumerate() {
+        let idx = offset & 15;
+        let w15 = w[(idx + 1) & 15];
+        let w2 = w[(idx + 14) & 15];
+        let s0 = w15.rotate_right(7) ^ w15.rotate_right(18) ^ (w15 >> 3);
+        let s1 = w2.rotate_right(17) ^ w2.rotate_right(19) ^ (w2 >> 10);
+        let wi = w[idx]
+            .wrapping_add(s0)
+            .wrapping_add(w[(idx + 9) & 15])
+            .wrapping_add(s1);
+        w[idx] = wi;
+
+        let sr1 = e.rotate_right(6) ^ e.rotate_right(11) ^ e.rotate_right(25);
+        let ch = (e & f) ^ ((!e) & g);
+        let temp1 = h
+            .wrapping_add(sr1)
+            .wrapping_add(ch)
+            .wrapping_add(k)
+            .wrapping_add(wi);
+        let sr0 = a.rotate_right(2) ^ a.rotate_right(13) ^ a.rotate_right(22);
+        let maj = (a & b) ^ (a & c) ^ (b & c);
+        let temp2 = sr0.wrapping_add(maj);
 
         h = g;
         g = f;

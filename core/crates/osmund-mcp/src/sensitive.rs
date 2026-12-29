@@ -1,7 +1,7 @@
 #![forbid(unsafe_code)]
 //! Shared cross-OS sensitive-action classifier for `SafetyPolicy::require_confirm_sensitive`.
 //!
-//! Zero-allocation single-pass ASCII case-insensitive scanner with first-byte dispatch,
+//! Zero-allocation single-pass ASCII case-insensitive scanner with two-byte prefix rejection,
 //! designed strictly to gate high-impact OS/credential actions for explicit human approval
 //! (never to censor benign user text or lawful software — see `TRUST.md`).
 
@@ -75,6 +75,9 @@ pub fn classify_sensitive_action(tool_name: &str, args_json: &str) -> Option<Sen
     }
 
     let bytes = args_json.as_bytes();
+    if bytes.len() < 3 {
+        return None;
+    }
     let check_cred = tool_name == "computer_type";
     let active_mask = if check_cred {
         FLAG_ALWAYS | FLAG_CRED
@@ -82,170 +85,143 @@ pub fn classify_sensitive_action(tool_name: &str, args_json: &str) -> Option<Sen
         FLAG_ALWAYS
     };
     let mut best: Option<SensitiveCategory> = None;
+    let limit = bytes.len() - 2;
 
-    for i in 0..bytes.len() {
-        if (FIRST_BYTE_TABLE[bytes[i] as usize] & active_mask) == 0 {
+    for i in 0..limit {
+        let raw0 = bytes[i];
+        if (FIRST_BYTE_TABLE[raw0 as usize] & active_mask) == 0 {
             continue;
         }
-        let b = bytes[i].to_ascii_lowercase();
-        let matched = match b {
-            b'u' => {
-                if matches_ascii_icase(bytes, i, b"ufw disable") {
-                    Some(SensitiveCategory::SecurityPolicyTamper)
-                } else {
-                    None
-                }
+        let b0 = raw0.to_ascii_lowercase();
+        let b1 = bytes[i + 1].to_ascii_lowercase();
+        let matched = match (b0, b1) {
+            (b'u', b'f') if matches_ascii_icase(bytes, i, b"ufw disable") => {
+                Some(SensitiveCategory::SecurityPolicyTamper)
             }
-            b'n' => {
-                if matches_ascii_icase(bytes, i, b"nft flush ruleset")
-                    || matches_ascii_icase(bytes, i, b"netsh advfirewall set allprofiles state off")
-                {
-                    Some(SensitiveCategory::SecurityPolicyTamper)
-                } else {
-                    None
-                }
+            (b'n', b'f') if matches_ascii_icase(bytes, i, b"nft flush ruleset") => {
+                Some(SensitiveCategory::SecurityPolicyTamper)
             }
-            b'i' => {
-                if matches_ascii_icase(bytes, i, b"iptables -f") {
-                    Some(SensitiveCategory::SecurityPolicyTamper)
-                } else {
-                    None
-                }
+            (b'n', b'e')
+                if matches_ascii_icase(bytes, i, b"netsh advfirewall set allprofiles state off") =>
+            {
+                Some(SensitiveCategory::SecurityPolicyTamper)
             }
-            b's' => {
-                if matches_ascii_icase(bytes, i, b"set-mppreference")
-                    || matches_ascii_icase(bytes, i, b"systemctl stop auditd")
-                    || matches_ascii_icase(bytes, i, b"systemctl disable ufw")
-                {
+            (b'i', b'p') if matches_ascii_icase(bytes, i, b"iptables -f") => {
+                Some(SensitiveCategory::SecurityPolicyTamper)
+            }
+            (b's', b'e') => {
+                if matches_ascii_icase(bytes, i, b"set-mppreference") {
                     Some(SensitiveCategory::SecurityPolicyTamper)
-                } else if matches_ascii_icase(bytes, i, b"shred -") {
-                    Some(SensitiveCategory::DestructiveCommand)
-                } else if matches_ascii_icase(bytes, i, b"sudo ")
-                    || matches_ascii_icase(bytes, i, b"su -")
-                {
-                    Some(SensitiveCategory::PrivilegeEscalation)
                 } else if check_cred && matches_ascii_icase(bytes, i, b"secret") {
                     Some(SensitiveCategory::CredentialEntry)
                 } else {
                     None
                 }
             }
-            b'd' => {
+            (b's', b'y')
+                if matches_ascii_icase(bytes, i, b"systemctl stop auditd")
+                    || matches_ascii_icase(bytes, i, b"systemctl disable ufw") =>
+            {
+                Some(SensitiveCategory::SecurityPolicyTamper)
+            }
+            (b's', b'h') if matches_ascii_icase(bytes, i, b"shred -") => {
+                Some(SensitiveCategory::DestructiveCommand)
+            }
+            (b's', b'u')
+                if matches_ascii_icase(bytes, i, b"sudo ")
+                    || matches_ascii_icase(bytes, i, b"su -") =>
+            {
+                Some(SensitiveCategory::PrivilegeEscalation)
+            }
+            (b'd', b'i') => {
                 if matches_ascii_icase(bytes, i, b"disablerealtimemonitoring") {
                     Some(SensitiveCategory::SecurityPolicyTamper)
-                } else if matches_ascii_icase(bytes, i, b"dd if=")
-                    || matches_ascii_icase(bytes, i, b"diskpart")
-                {
+                } else if matches_ascii_icase(bytes, i, b"diskpart") {
                     Some(SensitiveCategory::DestructiveCommand)
                 } else {
                     None
                 }
             }
-            b'm' => {
-                if matches_ascii_icase(bytes, i, b"manage-bde -off") {
-                    Some(SensitiveCategory::SecurityPolicyTamper)
-                } else if matches_ascii_icase(bytes, i, b"mkfs.") {
-                    Some(SensitiveCategory::DestructiveCommand)
-                } else {
-                    None
-                }
+            (b'd', b'd') if matches_ascii_icase(bytes, i, b"dd if=") => {
+                Some(SensitiveCategory::DestructiveCommand)
             }
-            b'c' => {
+            (b'm', b'a') if matches_ascii_icase(bytes, i, b"manage-bde -off") => {
+                Some(SensitiveCategory::SecurityPolicyTamper)
+            }
+            (b'm', b'k') if matches_ascii_icase(bytes, i, b"mkfs.") => {
+                Some(SensitiveCategory::DestructiveCommand)
+            }
+            (b'c', b'r')
                 if matches_ascii_icase(bytes, i, b"cryptsetup lukserase")
-                    || matches_ascii_icase(bytes, i, b"cryptsetup luksremovekey")
-                {
-                    Some(SensitiveCategory::SecurityPolicyTamper)
-                } else if matches_ascii_icase(bytes, i, b"cipher /w") {
-                    Some(SensitiveCategory::DestructiveCommand)
-                } else if matches_ascii_icase(bytes, i, b"chmod 777")
-                    || matches_ascii_icase(bytes, i, b"chmod u+s")
-                {
-                    Some(SensitiveCategory::PrivilegeEscalation)
-                } else if check_cred && matches_ascii_icase(bytes, i, b"cvv") {
-                    Some(SensitiveCategory::CredentialEntry)
-                } else {
-                    None
-                }
+                    || matches_ascii_icase(bytes, i, b"cryptsetup luksremovekey") =>
+            {
+                Some(SensitiveCategory::SecurityPolicyTamper)
             }
-            b'a' => {
-                if matches_ascii_icase(bytes, i, b"aa-disable") {
-                    Some(SensitiveCategory::SecurityPolicyTamper)
-                } else if check_cred
+            (b'c', b'i') if matches_ascii_icase(bytes, i, b"cipher /w") => {
+                Some(SensitiveCategory::DestructiveCommand)
+            }
+            (b'c', b'h')
+                if matches_ascii_icase(bytes, i, b"chmod 777")
+                    || matches_ascii_icase(bytes, i, b"chmod u+s") =>
+            {
+                Some(SensitiveCategory::PrivilegeEscalation)
+            }
+            (b'c', b'v') if check_cred && matches_ascii_icase(bytes, i, b"cvv") => {
+                Some(SensitiveCategory::CredentialEntry)
+            }
+            (b'a', b'a') if matches_ascii_icase(bytes, i, b"aa-disable") => {
+                Some(SensitiveCategory::SecurityPolicyTamper)
+            }
+            (b'a', b'p')
+                if check_cred
                     && (matches_ascii_icase(bytes, i, b"api_key")
-                        || matches_ascii_icase(bytes, i, b"apikey"))
-                {
-                    Some(SensitiveCategory::CredentialEntry)
-                } else {
-                    None
-                }
+                        || matches_ascii_icase(bytes, i, b"apikey")) =>
+            {
+                Some(SensitiveCategory::CredentialEntry)
             }
-            b'r' => {
+            (b'r', b'm')
                 if matches_ascii_icase(bytes, i, b"rm -rf /")
-                    || matches_ascii_icase(bytes, i, b"rm -rf ~")
-                    || matches_ascii_icase(bytes, i, b"reg delete")
-                    || matches_ascii_icase(bytes, i, b"remove-item -recurse -force")
-                {
-                    Some(SensitiveCategory::DestructiveCommand)
-                } else if matches_ascii_icase(bytes, i, b"runas ") {
-                    Some(SensitiveCategory::PrivilegeEscalation)
-                } else {
-                    None
-                }
+                    || matches_ascii_icase(bytes, i, b"rm -rf ~") =>
+            {
+                Some(SensitiveCategory::DestructiveCommand)
             }
-            b'w' => {
-                if matches_ascii_icase(bytes, i, b"wipefs ") {
-                    Some(SensitiveCategory::DestructiveCommand)
-                } else {
-                    None
-                }
+            (b'r', b'e')
+                if matches_ascii_icase(bytes, i, b"reg delete")
+                    || matches_ascii_icase(bytes, i, b"remove-item -recurse -force") =>
+            {
+                Some(SensitiveCategory::DestructiveCommand)
             }
-            b'b' => {
-                if matches_ascii_icase(bytes, i, b"bcdedit") {
-                    Some(SensitiveCategory::DestructiveCommand)
-                } else {
-                    None
-                }
+            (b'r', b'u') if matches_ascii_icase(bytes, i, b"runas ") => {
+                Some(SensitiveCategory::PrivilegeEscalation)
             }
-            b'p' => {
-                if matches_ascii_icase(bytes, i, b"pkexec ") {
-                    Some(SensitiveCategory::PrivilegeEscalation)
-                } else if check_cred
+            (b'w', b'i') if matches_ascii_icase(bytes, i, b"wipefs ") => {
+                Some(SensitiveCategory::DestructiveCommand)
+            }
+            (b'b', b'c') if matches_ascii_icase(bytes, i, b"bcdedit") => {
+                Some(SensitiveCategory::DestructiveCommand)
+            }
+            (b'p', b'k') if matches_ascii_icase(bytes, i, b"pkexec ") => {
+                Some(SensitiveCategory::PrivilegeEscalation)
+            }
+            (b'p', b'a')
+                if check_cred
                     && (matches_ascii_icase(bytes, i, b"password")
                         || matches_ascii_icase(bytes, i, b"passphrase")
-                        || matches_ascii_icase(bytes, i, b"passwd"))
-                {
-                    Some(SensitiveCategory::CredentialEntry)
-                } else {
-                    None
-                }
+                        || matches_ascii_icase(bytes, i, b"passwd")) =>
+            {
+                Some(SensitiveCategory::CredentialEntry)
             }
-            b'-' => {
-                if matches_ascii_icase(bytes, i, b"-verb runas") {
-                    Some(SensitiveCategory::PrivilegeEscalation)
-                } else {
-                    None
-                }
+            (b'-', b'v') if matches_ascii_icase(bytes, i, b"-verb runas") => {
+                Some(SensitiveCategory::PrivilegeEscalation)
             }
-            b'v' => {
-                if matches_ascii_icase(bytes, i, b"visudo") {
-                    Some(SensitiveCategory::PrivilegeEscalation)
-                } else {
-                    None
-                }
+            (b'v', b'i') if matches_ascii_icase(bytes, i, b"visudo") => {
+                Some(SensitiveCategory::PrivilegeEscalation)
             }
-            b't' if check_cred => {
-                if matches_ascii_icase(bytes, i, b"totp") {
-                    Some(SensitiveCategory::CredentialEntry)
-                } else {
-                    None
-                }
+            (b't', b'o') if check_cred && matches_ascii_icase(bytes, i, b"totp") => {
+                Some(SensitiveCategory::CredentialEntry)
             }
-            b'o' if check_cred => {
-                if matches_ascii_icase(bytes, i, b"otp") {
-                    Some(SensitiveCategory::CredentialEntry)
-                } else {
-                    None
-                }
+            (b'o', b't') if check_cred && matches_ascii_icase(bytes, i, b"otp") => {
+                Some(SensitiveCategory::CredentialEntry)
             }
             _ => None,
         };
