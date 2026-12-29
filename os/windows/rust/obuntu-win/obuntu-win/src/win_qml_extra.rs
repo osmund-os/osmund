@@ -182,7 +182,8 @@ pub fn handle_obuntu_icons(args: &[String]) -> Result<(), String> {
     let mut themes = vec!["obuntu-mono".to_string(), "windows-native".to_string()];
     for root in [
         default_state_root().join("icons"),
-        PathBuf::from(r"C:\ProgramData\Obuntu\icons"),
+        obuntu_win_core::theme::default_program_data_root().join("icons"),
+        obuntu_win_core::theme::legacy_program_data_root().join("icons"),
     ] {
         if let Ok(rd) = std::fs::read_dir(&root) {
             for e in rd.flatten() {

@@ -327,7 +327,7 @@ fn trigger_action(hwnd: HWND, action: SetupAction) {
                     None
                 }
                 SetupAction::RunDryRun => Some(("Dry-Run Preview", build_commands_from_state(&st, true))),
-                SetupAction::RunApply => Some(("Apply Obuntu for Windows", build_commands_from_state(&st, false))),
+                SetupAction::RunApply => Some(("Apply OSmund for Windows", build_commands_from_state(&st, false))),
                 SetupAction::RunAudit => Some(("System & Security Audit", vec![vec!["audit".into()], vec!["doctor".into()]])),
                 SetupAction::UndoDeb => Some(("Undo Optional .deb Support", vec![vec!["linux".into(), "undo".into()]])),
                 SetupAction::RunRestore => Some(("Restore Explorer Shell", vec![vec!["shell".into(), "restore".into()]])),
@@ -482,7 +482,7 @@ unsafe extern "system" fn setup_wnd_proc(
                     SelectObject(hdc, f_title as _);
                     SetTextColor(hdc, hex_to_colorref(&c.fg));
                     let mut trc = RECT { left: 20, top: 14, right: w - 20, bottom: 40 };
-                    let tw = to_wide("Obuntu for Windows — Native Setup App");
+                    let tw = to_wide("OSmund for Windows — Native Setup App");
                     DrawTextW(hdc, tw.as_ptr(), -1, &mut trc, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
 
                     SelectObject(hdc, f_sub as _);
@@ -733,7 +733,7 @@ pub fn run_setup_app() -> Result<(), String> {
         running: false,
         status: "Ready — Click options or use Up/Down + Space, [A] Apply, [D] Dry-Run, [T] Open TUI, [Esc] Close".into(),
         log_lines: vec![
-            "Obuntu for Windows Native Setup App (Zero WebView2 / Zero Electron / Zero extra installs by default).".into(),
+            "OSmund for Windows Native Setup App (Zero WebView2 / Zero Electron / Zero extra installs by default).".into(),
             "Click 'Preview Dry-Run' to inspect every change, 'Apply Selected' to configure, or 'Open TUI' for the PowerShell TUI.".into(),
         ],
         sys_summary: query_sys_summary(),
@@ -758,7 +758,7 @@ pub fn run_setup_app() -> Result<(), String> {
         CreateWindowExW(
             0,
             class_name.as_ptr(),
-            to_wide("Obuntu for Windows — Setup").as_ptr(),
+            to_wide("OSmund for Windows — Setup").as_ptr(),
             WS_OVERLAPPEDWINDOW | WS_VISIBLE,
             wx,
             wy,

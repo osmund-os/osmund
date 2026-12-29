@@ -246,7 +246,7 @@ fn main() {
                         std::path::PathBuf::from("obuntu-win-shell.exe")
                     };
                     match std::process::Command::new(&shell).arg("--setup").spawn() {
-                        Ok(_) => println!("[setup] Launched native Obuntu for Windows GUI Setup App ({}).", shell.display()),
+                        Ok(_) => println!("[setup] Launched native OSmund for Windows GUI Setup App ({}).", shell.display()),
                         Err(e) => {
                             eprintln!("setup error: failed to launch {}: {e}", shell.display());
                             std::process::exit(1);
@@ -383,7 +383,7 @@ fn main() {
                         .unwrap()
                     );
                 } else {
-                    println!("=== Obuntu for Windows — Footprint ===");
+                    println!("=== OSmund for Windows — Footprint ===");
                     println!("  OS:             {}", fp.os_name);
                     println!(
                         "  RAM Used/Total: {} MB / {} MB ({} MB free)",
@@ -703,7 +703,7 @@ fn main() {
                 if as_json {
                     println!("{}", serde_json::to_string_pretty(&sec).unwrap_or_default());
                 } else {
-                    println!("=== Obuntu Security Center Status ({}) ===", sec.overall_status);
+                    println!("=== OSmund Security Center Status ({}) ===", sec.overall_status);
                     println!("  Defender Service:     {}", if sec.defender_service_ok { "ON" } else { "CHECK" });
                     println!("  Firewall Service:     {}", if sec.firewall_service_ok { "ON" } else { "CHECK" });
                     println!("  UAC (EnableLUA):      {}", if sec.uac_enabled { "ON" } else { "OFF" });
@@ -1732,7 +1732,7 @@ fn main() {
                 }
                 let after = win_ops::collect_footprint();
                 let delta = after.diff_since(&before);
-                println!("\n=== Obuntu for Windows Applied ({shell_mode} mode, theme: {theme_id}) ===");
+                println!("\n=== OSmund for Windows Applied ({shell_mode} mode, theme: {theme_id}) ===");
                 println!(
                     "  RAM freed now:       {} MB (explorer freed: {} MB, desktop waste freed: {} MB)",
                     delta.ram_freed_mb, delta.explorer_ram_freed_mb, delta.waste_ram_freed_mb

@@ -36,12 +36,22 @@ pub fn xdg_config_root() -> PathBuf {
     user_home_dir().join(".config")
 }
 
-/// `~/.config/obuntu`
+/// Canonical `~/.config/osmund`
+pub fn osmund_config_dir() -> PathBuf {
+    xdg_config_root().join("osmund")
+}
+
+/// Canonical `~/.config/osmund/current`
+pub fn osmund_current_dir() -> PathBuf {
+    osmund_config_dir().join("current")
+}
+
+/// Legacy compat `~/.config/obuntu`
 pub fn obuntu_config_dir() -> PathBuf {
     xdg_config_root().join("obuntu")
 }
 
-/// `~/.config/obuntu/current`
+/// Legacy compat `~/.config/obuntu/current`
 pub fn obuntu_current_dir() -> PathBuf {
     obuntu_config_dir().join("current")
 }

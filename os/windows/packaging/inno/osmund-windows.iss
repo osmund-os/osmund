@@ -57,7 +57,8 @@ SolidCompression=yes
 WizardStyle=modern
 ChangesEnvironment=yes
 DisableProgramGroupPage=yes
-UninstallDisplayIcon={app}\bin\{#MyAppExeName}
+SetupIconFile=..\..\..\..\core\brand\icons\osmund.ico
+UninstallDisplayIcon={app}\share\icons\osmund.ico
 UninstallDisplayName={#MyAppName}
 CloseApplications=yes
 RestartApplications=no
@@ -83,8 +84,11 @@ Source: "..\..\dist\windows\obuntu-win-files.exe"; DestDir: "{app}\bin"; Flags: 
 ; CLI shims (`osmund.cmd` for cross-OS CLI spec parity + `obuntu-win.cmd` legacy safety alias)
 Source: "..\shims\osmund.cmd"; DestDir: "{app}\bin"; Flags: ignoreversion
 Source: "..\shims\obuntu-win.cmd"; DestDir: "{app}\bin"; Flags: ignoreversion
-; Optional experimental LogonUI Credential Provider v2 DLL (never registered by default; opt-in via `osmund-win greeter install-experimental --experimental-credential-provider`)
+; Optional LogonUI Credential Provider v2 DLL (`OSmundCredentialProvider.dll`, opt-in via `osmund-win login enable-provider`)
+Source: "..\..\dist\windows\OSmundCredentialProvider.dll"; DestDir: "{app}\bin"; Flags: ignoreversion skipifsourcedoesntexist
 Source: "..\..\dist\windows\ObuntuCredentialProvider.dll"; DestDir: "{app}\bin"; Flags: ignoreversion skipifsourcedoesntexist
+; Canonical OSmund Ring + British Scarlet Arc application icon
+Source: "..\..\..\..\core\brand\icons\osmund.ico"; DestDir: "{app}\share\icons"; Flags: ignoreversion
 ; Optional bundled real Quickshell Qt6/QML + real GPUI Flea (staged under dist\bundle\ when present)
 Source: "..\..\dist\bundle\*"; DestDir: "{app}\bin"; Excludes: "vc_redist.x64.exe"; Flags: ignoreversion recursesubdirs createallsubdirs skipifsourcedoesntexist
 ; Quickshell, Qt and Flea need the Visual C++ runtime, which a clean Windows does not have
@@ -97,9 +101,9 @@ Source: "..\..\windows\fonts\*"; DestDir: "{app}\fonts"; Flags: ignoreversion re
 Source: "..\..\windows\fonts\SymbolsNerdFontMono-Regular.ttf"; DestDir: "{autofonts}"; FontInstall: "Symbols Nerd Font Mono"; Flags: onlyifdoesntexist uninsneveruninstall skipifsourcedoesntexist
 
 [Icons]
-Name: "{autoprograms}\{#MyAppName}\{#MyShortName} Setup"; Filename: "{app}\bin\{#MyAppExeName}"; Parameters: "setup"
-Name: "{autoprograms}\{#MyAppName}\{#MyShortName} Doctor"; Filename: "{app}\bin\{#MyAppExeName}"; Parameters: "doctor"
-Name: "{autoprograms}\{#MyAppName}\Restore Windows Explorer"; Filename: "{app}\bin\{#MyAppExeName}"; Parameters: "shell restore"
+Name: "{autoprograms}\{#MyAppName}\{#MyShortName} Setup"; Filename: "{app}\bin\{#MyAppExeName}"; Parameters: "setup"; IconFilename: "{app}\share\icons\osmund.ico"
+Name: "{autoprograms}\{#MyAppName}\{#MyShortName} Doctor"; Filename: "{app}\bin\{#MyAppExeName}"; Parameters: "doctor"; IconFilename: "{app}\share\icons\osmund.ico"
+Name: "{autoprograms}\{#MyAppName}\Restore Windows Explorer"; Filename: "{app}\bin\{#MyAppExeName}"; Parameters: "shell restore"; IconFilename: "{app}\share\icons\osmund.ico"
 
 [Run]
 ; Microsoft Store Win32 compliance: NEVER silently replace explorer.exe, modify services, or alter boot

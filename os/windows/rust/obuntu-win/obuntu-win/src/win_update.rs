@@ -1667,7 +1667,7 @@ pub fn run_update_cli(opts: UpdateOptions) -> Result<UpdateStateSnapshot, String
 }
 
 pub fn print_update_summary(snap: &UpdateStateSnapshot) {
-    println!("=== Obuntu for Windows — Live-Patch & Update Status ===");
+    println!("=== OSmund for Windows — Live-Patch & Update Status ===");
     println!("  OS Edition:        {}", snap.os_edition);
     println!(
         "  MS Hotpatch:       {} ({})",

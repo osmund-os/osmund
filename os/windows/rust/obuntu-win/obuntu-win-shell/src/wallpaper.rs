@@ -6,7 +6,10 @@
 //! - Holds no decoded bitmap at rest: DWM keeps the painted surface, a rare repaint decodes again
 //! - Hot-reloads automatically (directory change notification, no polling) whenever `obuntu-win theme set <id>` updates `current/shell.json`
 
-use obuntu_win_core::theme::{default_state_root, hex_to_colorref, load_active_theme, Theme};
+use obuntu_win_core::theme::{
+    default_program_data_root, default_state_root, hex_to_colorref, legacy_program_data_root,
+    load_active_theme, Theme,
+};
 use std::ffi::OsStr;
 use std::os::windows::ffi::OsStrExt;
 use std::os::windows::process::CommandExt;
@@ -74,7 +77,8 @@ fn to_wide(s: &str) -> Vec<u16> {
 
 fn find_wallpaper_path(theme_id: &str) -> Option<PathBuf> {
     let state_wp = default_state_root().join("wallpapers");
-    let prog_wp = PathBuf::from(r"C:\ProgramData\Obuntu\wallpapers");
+    let prog_wp = default_program_data_root().join("wallpapers");
+    let legacy_prog_wp = legacy_program_data_root().join("wallpapers");
     let cur_dir = std::env::current_exe()
         .ok()
         .and_then(|p| p.parent().map(Path::to_path_buf));
@@ -89,7 +93,7 @@ fn find_wallpaper_path(theme_id: &str) -> Option<PathBuf> {
         "osmund-admiralty.jpg".to_string(),
         "obuntu-obsidian.jpg".to_string(),
     ];
-    for dir in [Some(state_wp), installed_wp, Some(prog_wp), repo_wp]
+    for dir in [Some(state_wp), installed_wp, Some(prog_wp), Some(legacy_prog_wp), repo_wp]
         .into_iter()
         .flatten()
     {

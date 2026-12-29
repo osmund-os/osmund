@@ -326,10 +326,15 @@ impl Theme {
         };
 
         write_dir(state_dir)?;
-        // Mirror into canonical Linux-identical `~/.config/obuntu/current/` and `~/.config/flea/colors.toml`
-        let xdg_cur = crate::obuntu_config::obuntu_current_dir();
-        if xdg_cur != state_dir {
-            let _ = write_dir(&xdg_cur);
+        // Mirror into canonical `~/.config/osmund/current/` + legacy compat `~/.config/obuntu/current/`
+        // and `~/.config/flea/colors.toml`
+        for xdg_cur in [
+            crate::obuntu_config::osmund_current_dir(),
+            crate::obuntu_config::obuntu_current_dir(),
+        ] {
+            if xdg_cur != state_dir {
+                let _ = write_dir(&xdg_cur);
+            }
         }
         let xdg_flea = crate::obuntu_config::flea_config_dir();
         let _ = std::fs::create_dir_all(&xdg_flea);
@@ -345,18 +350,24 @@ impl Theme {
     }
 }
 
-/// Loads the currently active theme from `~/.config/obuntu/current/shell.json` or
-/// `%LOCALAPPDATA%\Obuntu\current\shell.json` (newest file wins, falling back to
-/// the embedded `obuntu-obsidian` default).
+/// Loads the currently active theme from `%LOCALAPPDATA%\OSmund\current\shell.json`,
+/// `~/.config/osmund/current/shell.json`, or legacy `%LOCALAPPDATA%\Obuntu` / `~/.config/obuntu`
+/// (newest file wins, falling back to the embedded `osmund-admiralty` default).
 pub fn load_active_theme(state_dir: Option<&Path>) -> Theme {
     let mut candidates: Vec<PathBuf> = Vec::new();
+    let mut push_unique = |p: PathBuf| {
+        if !candidates.contains(&p) {
+            candidates.push(p);
+        }
+    };
     if let Some(dir) = state_dir {
-        candidates.push(dir.join("shell.json"));
+        push_unique(dir.join("shell.json"));
     }
-    let xdg_shell = crate::obuntu_config::obuntu_current_dir().join("shell.json");
-    if !candidates.contains(&xdg_shell) {
-        candidates.push(xdg_shell);
-    }
+    push_unique(canonical_state_root().join("current").join("shell.json"));
+    push_unique(legacy_state_root().join("current").join("shell.json"));
+    push_unique(crate::obuntu_config::osmund_current_dir().join("shell.json"));
+    push_unique(crate::obuntu_config::obuntu_current_dir().join("shell.json"));
+
     // Prefer whichever existing shell.json was modified most recently
     let mut best: Option<(std::time::SystemTime, Theme)> = None;
     for p in candidates {
@@ -377,11 +388,23 @@ pub fn load_active_theme(state_dir: Option<&Path>) -> Theme {
     ThemeCatalog::shared()
         .ok()
         .and_then(|c| c.default_or_first().cloned())
-        .expect("embedded obuntu-obsidian theme must exist")
+        .expect("embedded osmund-admiralty theme must exist")
 }
 
-/// Default Obuntu Windows state directory (`%LOCALAPPDATA%\Obuntu`).
-pub fn default_state_root() -> PathBuf {
+/// Canonical OSmund Windows state directory (`%LOCALAPPDATA%\OSmund`).
+pub fn canonical_state_root() -> PathBuf {
+    if let Ok(local) = std::env::var("LOCALAPPDATA") {
+        PathBuf::from(local).join("OSmund")
+    } else if let Ok(home) = std::env::var("HOME") {
+        PathBuf::from(home).join(".local/state/osmund-win")
+    } else {
+        PathBuf::from(".osmund-win")
+    }
+}
+
+/// Legacy Obuntu Windows state directory (`%LOCALAPPDATA%\Obuntu`), kept strictly for
+/// seamless migration and backward-compatible fallback on pre-existing installs.
+pub fn legacy_state_root() -> PathBuf {
     if let Ok(local) = std::env::var("LOCALAPPDATA") {
         PathBuf::from(local).join("Obuntu")
     } else if let Ok(home) = std::env::var("HOME") {
@@ -389,6 +412,41 @@ pub fn default_state_root() -> PathBuf {
     } else {
         PathBuf::from(".obuntu-win")
     }
+}
+
+/// Canonical system-wide OSmund ProgramData directory (`C:\ProgramData\OSmund`).
+pub fn default_program_data_root() -> PathBuf {
+    if let Ok(pd) = std::env::var("ProgramData") {
+        PathBuf::from(pd).join("OSmund")
+    } else {
+        PathBuf::from(r"C:\ProgramData\OSmund")
+    }
+}
+
+/// Legacy system-wide Obuntu ProgramData directory (`C:\ProgramData\Obuntu`), kept strictly as
+/// compat fallback for pre-existing installs.
+pub fn legacy_program_data_root() -> PathBuf {
+    if let Ok(pd) = std::env::var("ProgramData") {
+        PathBuf::from(pd).join("Obuntu")
+    } else {
+        PathBuf::from(r"C:\ProgramData\Obuntu")
+    }
+}
+
+/// Resolves the active OSmund Windows state root:
+/// prefers canonical `%LOCALAPPDATA%\OSmund` on all fresh or migrated installs, and falls back
+/// seamlessly to `%LOCALAPPDATA%\Obuntu` ONLY when an unmigrated legacy install exists and
+/// `%LOCALAPPDATA%\OSmund` has not been created yet.
+pub fn default_state_root() -> PathBuf {
+    let canonical = canonical_state_root();
+    if canonical.is_dir() {
+        return canonical;
+    }
+    let legacy = legacy_state_root();
+    if legacy.is_dir() {
+        return legacy;
+    }
+    canonical
 }
 
 /// Resolves the canonical OSmund / Obuntu Windows binary directory:

@@ -11,7 +11,7 @@ OSmund for Windows replaces the slow, cluttered stock Windows 11 login flow with
 | `osmund-win login optimize` | Runs fast-login policy + delayed-service + ETW AutoLogger + stale `RunOnce` + parallel bloat scheduled-task optimization. |
 | `osmund-win login preview` | Launches the instant native Win32/DWM OSmund Login Greeter preview (`<10 ms` startup, ~2.5 MB RAM, zero WebView2/XAML/`LockApp.exe`). |
 | `osmund-win lock` / `osmund-win login lock` | Shows the native OSmund lock surface and hands cleanly to Win32 `LockWorkStation()` on Enter/Space/click so Windows LSA authentication remains 100% intact. |
-| `osmund-win login enable-provider` | Registers `ObuntuCredentialProvider.dll` (`CLSID {7E4D8B12-4F3A-4E81-9C25-0B0A7010B011}`) as LogonUI's preferred OSmund tile while keeping Windows Hello / PIN / Password available under **Sign-in options**. |
+| `osmund-win login enable-provider` | Registers `OSmundCredentialProvider.dll` (`CLSID {7E4D8B12-4F3A-4E81-9C25-0B0A7010B011}`, with legacy `ObuntuCredentialProvider.dll` fallback) as LogonUI's preferred OSmund tile while keeping Windows Hello / PIN / Password available under **Sign-in options**. |
 | `osmund-win login disable-provider` | Unregisters the OSmund Credential Provider cleanly and restores the stock LogonUI preferred provider. |
 
 ## Three-Tier Architecture
@@ -20,8 +20,8 @@ OSmund for Windows replaces the slow, cluttered stock Windows 11 login flow with
 Applied automatically by `osmund-win apply` and `osmund-win login setup`:
 
 1. **Live OSmund Theme Sync (Dark Admiralty `#040b1c` / Light White Cliffs `#f7f5f0`)**:
-   - Copies the active theme wallpaper to `C:\ProgramData\Obuntu\wallpapers\obuntu-lockscreen.jpg` and sets both `Personalization\LockScreenImage` and `PersonalizationCSP\LockScreenImagePath` (Windows 11 Home & Pro).
-   - Writes a tiny `<256 byte` `C:\ProgramData\Obuntu\greeter\theme.ini` (`bg`, `surface`, `fg`, `accent`, `accent2`, `green`) consumed directly by `ObuntuCredentialProvider.dll` with zero JSON parsing inside `LogonUI.exe`.
+   - Copies the active theme wallpaper to `C:\ProgramData\OSmund\wallpapers\osmund-lockscreen.jpg` and sets both `Personalization\LockScreenImage` and `PersonalizationCSP\LockScreenImagePath` (Windows 11 Home & Pro).
+   - Writes a tiny `<256 byte` `C:\ProgramData\OSmund\greeter\theme.ini` (`bg`, `surface`, `fg`, `accent`, `accent2`, `green`; mirrored to legacy `C:\ProgramData\Obuntu\greeter\theme.ini` when present) consumed directly by `OSmundCredentialProvider.dll` with zero JSON parsing inside `LogonUI.exe`.
    - Sets `HKEY_USERS\.DEFAULT\Control Panel\Colors\Background` to the active theme RGB (default `4 11 28`) so there is zero blue/white Windows flash during LogonUI → OSmund desktop handoff.
    - Explicitly enforces `NoLockScreen = 0` so authentication is **never** bypassed.
 2. **Zero Spotlight / Ads / Cloud / Acrylic Lag**:
@@ -40,6 +40,6 @@ A pure Win32 GDI double-buffered full-screen greeter (`os/windows/rust/obuntu-wi
 
 ### Tier 3 — Theme-Synced C++20 Credential Provider v2 (`windows/greeter/ObuntuCredentialProvider/`)
 A minimal C++20 COM `ICredentialProvider` + `ICredentialProviderCredential2` DLL (`CLSID {7E4D8B12-4F3A-4E81-9C25-0B0A7010B011}`) compiled in CI on `windows-latest`:
-- Reads `C:\ProgramData\Obuntu\greeter\theme.ini` via a single `<512B` `ReadFile` and synthesizes the 192×192 OSmund emblem using pure squared-distance arithmetic (zero `std::sqrt()` calls -> `<40 µs` render inside `LogonUI.exe`).
+- Reads `C:\ProgramData\OSmund\greeter\theme.ini` (falling back to legacy `C:\ProgramData\Obuntu\greeter\theme.ini`) via a single `<512B` `ReadFile` and synthesizes the 192×192 OSmund Ring + British Scarlet Arc emblem using pure squared-distance arithmetic (zero `std::sqrt()` calls -> `<40 µs` render inside `LogonUI.exe`).
 - Focuses the password input immediately (`CPFIS_FOCUSED`) and packs credentials with official `CredPackAuthenticationBufferW` + LSA `Negotiate` for both `CPUS_LOGON` and `CPUS_UNLOCK_WORKSTATION`.
 - **Opt-in by design** (via `osmund-win login enable-provider` or `osmund-win login setup --with-credential-provider`) so stock Microsoft-signed providers remain untouched unless explicitly requested, and revertible in one command via `osmund-win login disable-provider`.
