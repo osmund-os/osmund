@@ -16,10 +16,10 @@ use std::os::windows::ffi::OsStrExt;
 use std::sync::OnceLock;
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows_sys::Win32::Graphics::Gdi::{
-    BeginPaint, BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, CreateFontW, CreatePen,
-    CreateSolidBrush, DeleteDC, DeleteObject, DrawTextW, Ellipse, EndPaint, FillRect,
-    RoundRect, SelectObject, SetBkMode, SetTextColor, UpdateWindow, DT_CENTER, DT_SINGLELINE,
-    DT_VCENTER, HFONT, PAINTSTRUCT, PS_SOLID, SRCCOPY, TRANSPARENT,
+    Arc, BeginPaint, BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, CreateFontW, CreatePen,
+    CreateSolidBrush, DeleteDC, DeleteObject, DrawTextW, Ellipse, EndPaint, FillRect, LineTo,
+    MoveToEx, RoundRect, SelectObject, SetBkMode, SetTextColor, UpdateWindow, DT_CENTER,
+    DT_SINGLELINE, DT_VCENTER, HFONT, PAINTSTRUCT, PS_SOLID, SRCCOPY, TRANSPARENT,
 };
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::System::SystemInformation::GetLocalTime;
@@ -146,26 +146,57 @@ unsafe fn paint_greeter(hwnd: HWND) {
     let old_pen = SelectObject(mem_dc, border_pen as _);
     RoundRect(mem_dc, card_l, card_t, card_r, card_b, 20, 20);
 
-    // Crisp geometric OSmund emblem ring centered at top of card
+    // Crisp geometric OSmund Ring + British Scarlet Arc emblem centered at top of card
     let emb_y = card_t + 68;
-    let acc_pen = CreatePen(PS_SOLID, 6, accent);
+    let emb_r = 30i32;
+    let scarlet = hex_to_colorref("#c8102e");
+    let ring_pen = CreatePen(PS_SOLID, 6, fg);
+    let scarlet_pen = CreatePen(PS_SOLID, 6, scarlet);
     let bg_br2 = CreateSolidBrush(bg);
-    SelectObject(mem_dc, acc_pen as _);
     SelectObject(mem_dc, bg_br2 as _);
-    Ellipse(mem_dc, cx - 32, emb_y - 32, cx + 32, emb_y + 32);
+    SelectObject(mem_dc, ring_pen as _);
+    // Upper and lower OSmund ring arcs split by the Scarlet sweep channel
+    Arc(
+        mem_dc,
+        cx - emb_r,
+        emb_y - emb_r,
+        cx + emb_r,
+        emb_y + emb_r,
+        cx + emb_r,
+        emb_y - (emb_r / 4),
+        cx - emb_r,
+        emb_y + (emb_r / 4),
+    );
+    Arc(
+        mem_dc,
+        cx - emb_r,
+        emb_y - emb_r,
+        cx + emb_r,
+        emb_y + emb_r,
+        cx - (emb_r * 3) / 4,
+        emb_y + (emb_r * 2) / 3,
+        cx + (emb_r * 3) / 4,
+        emb_y + (emb_r / 3),
+    );
+    // Sweeping British Scarlet arc cutting across the ring
+    SelectObject(mem_dc, scarlet_pen as _);
+    MoveToEx(mem_dc, cx - 36, emb_y + 18, std::ptr::null_mut());
+    LineTo(mem_dc, cx, emb_y + 3);
+    LineTo(mem_dc, cx + 38, emb_y - 2);
 
     // Live emerald security dot (Windows Hello / BitLocker / Defender intact)
     let grn_br = CreateSolidBrush(green);
-    let grn_pen = CreatePen(PS_SOLID, 1, bg);
+    let grn_pen = CreatePen(PS_SOLID, 2, surface);
     SelectObject(mem_dc, grn_br as _);
     SelectObject(mem_dc, grn_pen as _);
-    Ellipse(mem_dc, cx + 16, emb_y - 26, cx + 28, emb_y - 14);
+    Ellipse(mem_dc, cx + 18, emb_y - 28, cx + 30, emb_y - 16);
 
     SelectObject(mem_dc, old_br);
     SelectObject(mem_dc, old_pen);
     DeleteObject(surf_br as _);
     DeleteObject(border_pen as _);
-    DeleteObject(acc_pen as _);
+    DeleteObject(ring_pen as _);
+    DeleteObject(scarlet_pen as _);
     DeleteObject(bg_br2 as _);
     DeleteObject(grn_br as _);
     DeleteObject(grn_pen as _);

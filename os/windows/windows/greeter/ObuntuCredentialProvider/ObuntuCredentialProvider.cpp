@@ -28,6 +28,7 @@ static LONG g_dllRefCount = 0;
 struct GreeterPalette {
     DWORD bg;
     DWORD surface;
+    DWORD fg;
     DWORD accent;
     DWORD green;
 };
@@ -63,7 +64,8 @@ static GreeterPalette loadGreeterPalette() {
     GreeterPalette pal{
         packBgra(0x04, 0x0B, 0x1C, 0xFF), // #040b1c OSmund Admiralty Abyssal Navy
         packBgra(0x06, 0x13, 0x2E, 0xFF), // #06132e OSmund Admiralty Surface
-        packBgra(0xC8, 0x10, 0x2E, 0xFF), // #c8102e Pantone 186C Scarlet
+        packBgra(0xF4, 0xF6, 0xFA, 0xFF), // #f4f6fa Crisp Admiralty Foreground Ring
+        packBgra(0xC8, 0x10, 0x2E, 0xFF), // #c8102e Pantone 186C British Scarlet Arc
         packBgra(0x22, 0xC5, 0x5E, 0xFF), // #22c55e Emerald status dot
     };
     HANDLE hFile = CreateFileW(
@@ -99,6 +101,7 @@ static GreeterPalette loadGreeterPalette() {
             const char* val = eq + 1;
             if (lstrcmpiA(line, "bg") == 0) parseHexColor6(val, &pal.bg);
             else if (lstrcmpiA(line, "surface") == 0) parseHexColor6(val, &pal.surface);
+            else if (lstrcmpiA(line, "fg") == 0) parseHexColor6(val, &pal.fg);
             else if (lstrcmpiA(line, "accent") == 0) parseHexColor6(val, &pal.accent);
             else if (lstrcmpiA(line, "green") == 0) parseHexColor6(val, &pal.green);
         }
@@ -132,19 +135,20 @@ static HBITMAP createObuntuEmblemBitmap() {
     const GreeterPalette pal = loadGreeterPalette();
     const DWORD colBg = pal.bg;
     const DWORD colSurface = pal.surface;
-    const DWORD colAccent = pal.accent;
+    const DWORD colRing = pal.fg;
+    const DWORD colScarlet = packBgra(0xC8, 0x10, 0x2E, 0xFF);
     const DWORD colGlow = pal.green;
 
-    constexpr float kDiscR2 = 74.0f * 74.0f;
-    constexpr float kRingIn2 = 42.0f * 42.0f;
-    constexpr float kRingOut2 = 56.0f * 56.0f;
+    constexpr float kDiscR2 = 76.0f * 76.0f;
+    constexpr float kRingIn2 = 41.0f * 41.0f;
+    constexpr float kRingOut2 = 55.0f * 55.0f;
     constexpr float kHaloR2 = 9.5f * 9.5f;
     constexpr float kDotR2 = 6.5f * 6.5f;
 
     for (int y = 0; y < kSize; ++y) {
         const float dy = static_cast<float>(y) - cy;
         const float dy2 = dy * dy;
-        const float ndy = dy + 34.5f;
+        const float ndy = dy + 35.0f;
         const float ndy2 = ndy * ndy;
         DWORD* row = px + (y * kSize);
         for (int x = 0; x < kSize; ++x) {
@@ -154,15 +158,24 @@ static HBITMAP createObuntuEmblemBitmap() {
             if (r2 <= kDiscR2) {
                 c = colSurface;
             }
-            // Crisp OSmund 'O' ring
-            if (r2 >= kRingIn2 && r2 <= kRingOut2) {
-                c = colAccent;
+            // Sweeping British Scarlet arc centerline: gentle upward curve cutting across the ring
+            const float arcY = 8.0f - (0.24f * dx) + (0.0016f * dx * dx);
+            const float dArc = dy - arcY;
+            const bool inSweepChannel = (dx >= -66.0f && dx <= 68.0f) && (dArc * dArc <= 100.0f);
+            const bool inScarletArc = (dx >= -64.0f && dx <= 66.0f) && (dArc * dArc <= 38.0f);
+
+            // Crisp OSmund Ring interrupted cleanly by the Scarlet sweep channel
+            if (r2 >= kRingIn2 && r2 <= kRingOut2 && !inSweepChannel) {
+                c = colRing;
+            }
+            if (inScarletArc) {
+                c = colScarlet;
             }
             // Subtle emerald security dot at top-right of the ring
-            const float ndx = dx - 34.5f;
+            const float ndx = dx - 35.0f;
             const float nr2 = ndx * ndx + ndy2;
             if (nr2 <= kHaloR2) {
-                c = colBg;
+                c = colSurface;
             }
             if (nr2 <= kDotR2) {
                 c = colGlow;
