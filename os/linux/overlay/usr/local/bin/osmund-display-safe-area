@@ -1,0 +1,601 @@
+#!/usr/bin/python3 -S
+"""osmund-display-safe-area: broken screen dead-zone masking & display safe-area insets (<50ms).
+
+Usage:
+  osmund display safe-area set <display> [--top N] [--bottom N] [--left N] [--right N]
+                                         [--edge top|bottom|left|right --px N]
+                                         [--width W --height H] [--no-reload] [--json]
+  osmund display safe-area show [display] [--json]
+  osmund display safe-area reset <display | --all> [--no-reload] [--json]
+  osmund display safe-area calibrate [display] [--step N] [--no-reload] [--json]
+
+Persists canonical per-monitor safe-area insets in:
+  - ~/.config/osmund/display-safe-areas.json (+ ~/.config/obuntu compat symlink)
+  - ~/.config/hypr/monitors.conf (managed `# BEGIN/END OSMUND SAFE-AREA` block)
+
+Hot-applies live in <50ms via:
+  - Hyprland `hyprctl keyword monitor "<name>,addreserved,<top>,<bottom>,<left>,<right>"`
+  - AF_UNIX JSON-RPC `set_safe_area` to `osmund-wm.sock` & `osmund-shell.sock` when listening
+"""
+from __future__ import annotations
+
+import datetime
+import json
+import os
+import pathlib
+import re
+import sys
+import time
+
+SAFE_DISPLAY_RE = re.compile(r"^[A-Za-z0-9._:-]{1,64}$")
+MAX_INSET_PX = 4096
+MIN_USABLE_W = 320
+MIN_USABLE_H = 240
+VALID_EDGES = ("top", "bottom", "left", "right")
+BLOCK_BEGIN = "# BEGIN OSMUND SAFE-AREA (managed by `osmund display safe-area`)"
+BLOCK_END = "# END OSMUND SAFE-AREA"
+
+
+def config_home() -> pathlib.Path:
+    xdg = os.environ.get("XDG_CONFIG_HOME")
+    if xdg:
+        return pathlib.Path(xdg)
+    return pathlib.Path(os.environ.get("HOME") or os.path.expanduser("~")) / ".config"
+
+
+def safe_areas_path() -> pathlib.Path:
+    return config_home() / "osmund" / "display-safe-areas.json"
+
+
+def compat_safe_areas_path() -> pathlib.Path:
+    return config_home() / "obuntu" / "display-safe-areas.json"
+
+
+def monitors_conf_path() -> pathlib.Path:
+    return config_home() / "hypr" / "monitors.conf"
+
+
+def runtime_dir() -> pathlib.Path:
+    rt = os.environ.get("OSMUND_SEMANTIC_RUNTIME_DIR") or os.environ.get("XDG_RUNTIME_DIR")
+    if rt:
+        return pathlib.Path(rt)
+    return pathlib.Path(f"/run/user/{os.getuid()}")
+
+
+def same_dir(a: pathlib.Path, b: pathlib.Path) -> bool:
+    try:
+        return a.resolve() == b.resolve()
+    except OSError:
+        return False
+
+
+def atomic_write(path: pathlib.Path, text: str) -> None:
+    try:
+        if path.is_file() and not path.is_symlink() and path.read_text(encoding="utf-8") == text:
+            return
+    except OSError:
+        pass
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+    tmp.write_text(text, encoding="utf-8")
+    os.replace(tmp, path)
+
+
+def validate_display_name(name: str) -> str:
+    s = (name or "").strip()
+    if not s or ".." in s or not SAFE_DISPLAY_RE.fullmatch(s):
+        raise ValueError(f"invalid display name {name!r}")
+    return s
+
+
+def validate_insets(
+    top: int,
+    bottom: int,
+    left: int,
+    right: int,
+    *,
+    width: int | None = None,
+    height: int | None = None,
+) -> tuple[int, int, int, int]:
+    for label, val in (("top", top), ("bottom", bottom), ("left", left), ("right", right)):
+        if isinstance(val, bool) or not isinstance(val, int) or not (0 <= val <= MAX_INSET_PX):
+            raise ValueError(f"{label} inset must be an integer in 0..={MAX_INSET_PX} (got {val!r})")
+    if width is not None and width > 0 and (width - left - right) < MIN_USABLE_W:
+        raise ValueError(
+            f"left ({left}) + right ({right}) leaves <{MIN_USABLE_W}px usable width on {width}px display"
+        )
+    if height is not None and height > 0 and (height - top - bottom) < MIN_USABLE_H:
+        raise ValueError(
+            f"top ({top}) + bottom ({bottom}) leaves <{MIN_USABLE_H}px usable height on {height}px display"
+        )
+    return top, bottom, left, right
+
+
+def load_store() -> dict[str, object]:
+    for p in (safe_areas_path(), compat_safe_areas_path()):
+        if p.is_file():
+            try:
+                raw = json.loads(p.read_text(encoding="utf-8"))
+                if isinstance(raw, dict) and isinstance(raw.get("monitors"), dict):
+                    return {"version": 1, "monitors": dict(raw["monitors"])}
+            except Exception:
+                pass
+    return {"version": 1, "monitors": {}}
+
+
+def save_store(store: dict[str, object]) -> None:
+    canonical = safe_areas_path()
+    payload = json.dumps(store, indent=2) + "\n"
+    atomic_write(canonical, payload)
+
+    compat = compat_safe_areas_path()
+    if not same_dir(canonical.parent, compat.parent):
+        compat.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            rel_target = os.path.relpath(canonical, compat.parent)
+            if not (compat.is_symlink() and os.readlink(compat) == rel_target):
+                if compat.exists() or compat.is_symlink():
+                    compat.unlink()
+                os.symlink(rel_target, compat)
+        except OSError:
+            atomic_write(compat, payload)
+
+
+def render_hypr_safe_area_lines(monitors: dict[str, dict[str, object]]) -> list[str]:
+    lines: list[str] = []
+    for name in sorted(monitors):
+        entry = monitors[name]
+        t = int(entry.get("top", 0))
+        b = int(entry.get("bottom", 0))
+        l = int(entry.get("left", 0))
+        r = int(entry.get("right", 0))
+        if t or b or l or r:
+            lines.append(f"monitor = {name}, addreserved, {t}, {b}, {l}, {r}")
+    return lines
+
+
+def sync_monitors_conf(monitors: dict[str, dict[str, object]]) -> None:
+    conf = monitors_conf_path()
+    existing = conf.read_text(encoding="utf-8", errors="replace").splitlines() if conf.is_file() else []
+    kept: list[str] = []
+    in_block = False
+    for ln in existing:
+        if ln.strip() == BLOCK_BEGIN:
+            in_block = True
+            continue
+        if ln.strip() == BLOCK_END:
+            in_block = False
+            continue
+        if not in_block:
+            kept.append(ln)
+    while kept and kept[-1] == "":
+        kept.pop()
+
+    rule_lines = render_hypr_safe_area_lines(monitors)
+    if rule_lines:
+        if kept:
+            kept.append("")
+        kept.append(BLOCK_BEGIN)
+        kept.extend(rule_lines)
+        kept.append(BLOCK_END)
+
+    if kept or conf.is_file():
+        atomic_write(conf, ("\n".join(kept) + "\n") if kept else "")
+
+
+def query_live_monitors() -> list[dict[str, object]]:
+    if os.environ.get("OBUNTU_TESTING") == "1" and not os.environ.get("OSMUND_ALLOW_MOCK_HYPRCTL"):
+        return []
+    import shutil
+    import subprocess
+    if not os.environ.get("HYPRLAND_INSTANCE_SIGNATURE") or not shutil.which("hyprctl"):
+        return []
+    try:
+        r = subprocess.run(["hyprctl", "-j", "monitors", "all"], capture_output=True, text=True, timeout=1.0)
+        data = json.loads(r.stdout or "[]")
+        return data if isinstance(data, list) else []
+    except Exception:
+        return []
+
+
+def live_dimensions_for(display: str) -> tuple[int | None, int | None]:
+    for m in query_live_monitors():
+        if m.get("name") == display:
+            w = int(m.get("width") or 0)
+            h = int(m.get("height") or 0)
+            scale = float(m.get("scale") or 1.0) or 1.0
+            if int(m.get("transform") or 0) % 2 == 1:
+                w, h = h, w
+            return round(w / scale), round(h / scale)
+    return None, None
+
+
+def _notify_unix_socket(sock_path: pathlib.Path, req: dict[str, object]) -> bool:
+    if not sock_path.exists():
+        return False
+    import socket
+    s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    s.settimeout(0.15)
+    try:
+        s.connect(str(sock_path))
+        s.sendall((json.dumps(req, separators=(",", ":")) + "\n").encode("utf-8"))
+        try:
+            s.recv(4096)
+        except OSError:
+            pass
+        return True
+    except OSError:
+        return False
+    finally:
+        s.close()
+
+
+def hot_apply_live(display: str, top: int, bottom: int, left: int, right: int) -> dict[str, bool]:
+    applied = {"hyprland": False, "osmund_wm": False, "osmund_shell": False}
+    if os.environ.get("OBUNTU_TESTING") == "1" and not os.environ.get("OSMUND_ALLOW_MOCK_HYPRCTL"):
+        return applied
+
+    import shutil
+    import subprocess
+
+    # 1. Hyprland live monitor reserved inset (single IPC call)
+    if (os.environ.get("HYPRLAND_INSTANCE_SIGNATURE") or os.environ.get("OSMUND_ALLOW_MOCK_HYPRCTL")) and shutil.which("hyprctl"):
+        try:
+            r = subprocess.run(
+                ["hyprctl", "keyword", "monitor", f"{display},addreserved,{top},{bottom},{left},{right}"],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=1.0,
+                check=False,
+            )
+            applied["hyprland"] = r.returncode == 0
+        except Exception:
+            pass
+
+    # 2. osmund-wm & osmund-shell AF_UNIX sub-ms notification
+    rt = runtime_dir()
+    req = {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "set_safe_area",
+        "params": {"display": display, "top": top, "bottom": bottom, "left": left, "right": right},
+    }
+    applied["osmund_wm"] = _notify_unix_socket(rt / "osmund-wm.sock", req)
+    applied["osmund_shell"] = _notify_unix_socket(rt / "osmund-shell.sock", req)
+    return applied
+
+
+def build_entry(display: str, top: int, bottom: int, left: int, right: int) -> dict[str, object]:
+    dead_zones = [
+        {"edge": edge, "px": px}
+        for edge, px in (("top", top), ("bottom", bottom), ("left", left), ("right", right))
+        if px > 0
+    ]
+    return {
+        "display": display,
+        "top": top,
+        "bottom": bottom,
+        "left": left,
+        "right": right,
+        "dead_zones": dead_zones,
+        "updated_at": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+    }
+
+
+def parse_set_args(args: list[str]) -> tuple[str, dict[str, int], int | None, int | None, bool, bool]:
+    as_json = "--json" in args
+    reload_live = "--no-reload" not in args
+    display = ""
+    insets: dict[str, int] = {}
+    edge_pending = ""
+    px_pending: int | None = None
+    width: int | None = None
+    height: int | None = None
+
+    i = 0
+    while i < len(args):
+        tok = args[i]
+        if tok in ("--json", "--no-reload"):
+            i += 1
+            continue
+        if tok in ("--top", "--bottom", "--left", "--right"):
+            if i + 1 >= len(args):
+                raise ValueError(f"{tok} requires an integer pixel value")
+            insets[tok[2:]] = int(args[i + 1])
+            i += 2
+            continue
+        if tok == "--edge":
+            if i + 1 >= len(args):
+                raise ValueError("--edge requires top|bottom|left|right")
+            edge_pending = args[i + 1].strip().lower()
+            if edge_pending not in VALID_EDGES:
+                raise ValueError(f"invalid --edge {edge_pending!r} (expected top|bottom|left|right)")
+            i += 2
+            continue
+        if tok == "--px":
+            if i + 1 >= len(args):
+                raise ValueError("--px requires an integer pixel value")
+            px_pending = int(args[i + 1])
+            i += 2
+            continue
+        if tok == "--width":
+            if i + 1 >= len(args):
+                raise ValueError("--width requires an integer")
+            width = int(args[i + 1])
+            i += 2
+            continue
+        if tok == "--height":
+            if i + 1 >= len(args):
+                raise ValueError("--height requires an integer")
+            height = int(args[i + 1])
+            i += 2
+            continue
+        if tok.startswith("-"):
+            raise ValueError(f"unknown option {tok!r}")
+        if not display:
+            display = tok
+            i += 1
+            continue
+        raise ValueError(f"unexpected argument {tok!r}")
+
+    if edge_pending:
+        if px_pending is None:
+            raise ValueError("--edge requires --px <pixels>")
+        insets[edge_pending] = px_pending
+
+    if not display:
+        live = query_live_monitors()
+        if live:
+            focused = next((m for m in live if m.get("focused")), live[0])
+            display = str(focused["name"])
+        else:
+            raise ValueError("missing display name (e.g. eDP-1, DP-1, HDMI-A-1)")
+
+    return validate_display_name(display), insets, width, height, reload_live, as_json
+
+
+def cmd_set(args: list[str]) -> int:
+    t0 = time.perf_counter()
+    try:
+        display, updates, width, height, reload_live, as_json = parse_set_args(args)
+    except ValueError as exc:
+        print(f"osmund display safe-area: {exc}", file=sys.stderr)
+        return 2
+
+    store = load_store()
+    monitors: dict[str, dict[str, object]] = store["monitors"]  # type: ignore[assignment]
+    prev = monitors.get(display, {})
+    top = updates.get("top", int(prev.get("top", 0)))
+    bottom = updates.get("bottom", int(prev.get("bottom", 0)))
+    left = updates.get("left", int(prev.get("left", 0)))
+    right = updates.get("right", int(prev.get("right", 0)))
+
+    if width is None and height is None:
+        width, height = live_dimensions_for(display)
+
+    try:
+        top, bottom, left, right = validate_insets(top, bottom, left, right, width=width, height=height)
+    except ValueError as exc:
+        print(f"osmund display safe-area: {exc}", file=sys.stderr)
+        return 1
+
+    if top == 0 and bottom == 0 and left == 0 and right == 0:
+        monitors.pop(display, None)
+        entry = build_entry(display, 0, 0, 0, 0)
+    else:
+        entry = build_entry(display, top, bottom, left, right)
+        monitors[display] = entry
+
+    save_store(store)
+    sync_monitors_conf(monitors)
+    applied = hot_apply_live(display, top, bottom, left, right) if reload_live else {"hyprland": False, "osmund_wm": False, "osmund_shell": False}
+    elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+
+    if as_json:
+        print(json.dumps({"ok": True, "safe_area": entry, "applied": applied, "elapsed_ms": elapsed_ms}, indent=2))
+    else:
+        print(f"Safe area set for {display}: top={top} bottom={bottom} left={left} right={right} px ({elapsed_ms:.1f}ms)")
+    return 0
+
+
+def cmd_show(args: list[str]) -> int:
+    as_json = "--json" in args
+    pos = [a for a in args if not a.startswith("-")]
+    store = load_store()
+    monitors: dict[str, dict[str, object]] = store["monitors"]  # type: ignore[assignment]
+
+    if pos:
+        try:
+            display = validate_display_name(pos[0])
+        except ValueError as exc:
+            print(f"osmund display safe-area: {exc}", file=sys.stderr)
+            return 2
+        entry = monitors.get(display, build_entry(display, 0, 0, 0, 0))
+        if as_json:
+            print(json.dumps(entry, indent=2))
+        else:
+            print(f"{display}: top={entry['top']} bottom={entry['bottom']} left={entry['left']} right={entry['right']} px")
+        return 0
+
+    if as_json:
+        print(json.dumps(store, indent=2))
+        return 0
+
+    if not monitors:
+        print("No display safe-area dead-zone masks configured (all edges 0 px).")
+        return 0
+    for name in sorted(monitors):
+        e = monitors[name]
+        print(f"{name:12s}  top={e['top']}  bottom={e['bottom']}  left={e['left']}  right={e['right']} px")
+    return 0
+
+
+def cmd_reset(args: list[str]) -> int:
+    t0 = time.perf_counter()
+    as_json = "--json" in args
+    reload_live = "--no-reload" not in args
+    reset_all = "--all" in args
+    pos = [a for a in args if not a.startswith("-")]
+
+    store = load_store()
+    monitors: dict[str, dict[str, object]] = store["monitors"]  # type: ignore[assignment]
+
+    targets: list[str] = []
+    if reset_all:
+        targets = sorted(monitors.keys())
+        monitors.clear()
+    else:
+        if not pos:
+            print("usage: osmund display safe-area reset <display | --all> [--no-reload] [--json]", file=sys.stderr)
+            return 2
+        try:
+            disp = validate_display_name(pos[0])
+        except ValueError as exc:
+            print(f"osmund display safe-area: {exc}", file=sys.stderr)
+            return 2
+        monitors.pop(disp, None)
+        targets = [disp]
+
+    save_store(store)
+    sync_monitors_conf(monitors)
+    if reload_live:
+        for disp in targets:
+            hot_apply_live(disp, 0, 0, 0, 0)
+    elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+
+    if as_json:
+        print(json.dumps({"ok": True, "reset": targets, "elapsed_ms": elapsed_ms}, indent=2))
+    else:
+        label = ", ".join(targets) if targets else "all displays"
+        print(f"Reset safe area to 0 px for {label} ({elapsed_ms:.1f}ms)")
+    return 0
+
+
+def cmd_calibrate(args: list[str]) -> int:
+    """Interactive or non-interactive safe-area calibration helper."""
+    as_json = "--json" in args
+    reload_live = "--no-reload" not in args
+    step = 16
+    display = ""
+    i = 0
+    while i < len(args):
+        tok = args[i]
+        if tok in ("--json", "--no-reload"):
+            i += 1
+        elif tok == "--step" and i + 1 < len(args):
+            step = max(1, min(256, int(args[i + 1])))
+            i += 2
+        elif not tok.startswith("-") and not display:
+            display = tok
+            i += 1
+        else:
+            i += 1
+
+    if not display:
+        live = query_live_monitors()
+        if live:
+            focused = next((m for m in live if m.get("focused")), live[0])
+            display = str(focused["name"])
+        else:
+            display = "eDP-1"
+    try:
+        display = validate_display_name(display)
+    except ValueError as exc:
+        print(f"osmund display safe-area: {exc}", file=sys.stderr)
+        return 2
+
+    store = load_store()
+    monitors: dict[str, dict[str, object]] = store["monitors"]  # type: ignore[assignment]
+    prev = monitors.get(display, {})
+    vals = {
+        "top": int(prev.get("top", 0)),
+        "bottom": int(prev.get("bottom", 0)),
+        "left": int(prev.get("left", 0)),
+        "right": int(prev.get("right", 0)),
+    }
+    orig = dict(vals)
+
+    # Non-interactive (scripted/piped/headless/JSON) returns calibration guidance & current state cleanly
+    if not sys.stdin.isatty() or as_json or os.environ.get("OBUNTU_TESTING") == "1":
+        out = {
+            "display": display,
+            "step_px": step,
+            "current": vals,
+            "interactive": False,
+            "commands": {
+                "set_example": f"osmund display safe-area set {display} --left 120",
+                "reset_example": f"osmund display safe-area reset {display}",
+            },
+        }
+        if as_json:
+            print(json.dumps(out, indent=2))
+        else:
+            print(f"Display safe-area calibration for {display} (current: {vals}, step={step}px)")
+            print(f"  Run interactively in a terminal, or set directly: {out['commands']['set_example']}")
+        return 0
+
+    edge = "left"
+    print(f"OSmund Display Safe-Area Calibration ({display}, step={step}px)")
+    print("  Commands: [t/b/l/r] select edge | [+ / -] nudge | [0] zero edge | [s] save | [q] cancel")
+    while True:
+        print(f"  Active edge: {edge:6s} | top={vals['top']} bottom={vals['bottom']} left={vals['left']} right={vals['right']} > ", end="", flush=True)
+        try:
+            cmd = input().strip().lower()
+        except (EOFError, KeyboardInterrupt):
+            cmd = "q"
+        if cmd in ("t", "top"):
+            edge = "top"
+        elif cmd in ("b", "bottom"):
+            edge = "bottom"
+        elif cmd in ("l", "left"):
+            edge = "left"
+        elif cmd in ("r", "right"):
+            edge = "right"
+        elif cmd in ("+", "u", "up"):
+            vals[edge] = min(MAX_INSET_PX, vals[edge] + step)
+            if reload_live:
+                hot_apply_live(display, vals["top"], vals["bottom"], vals["left"], vals["right"])
+        elif cmd in ("-", "d", "down"):
+            vals[edge] = max(0, vals[edge] - step)
+            if reload_live:
+                hot_apply_live(display, vals["top"], vals["bottom"], vals["left"], vals["right"])
+        elif cmd == "0":
+            vals[edge] = 0
+            if reload_live:
+                hot_apply_live(display, vals["top"], vals["bottom"], vals["left"], vals["right"])
+        elif cmd in ("s", "save"):
+            return cmd_set([
+                display,
+                "--top", str(vals["top"]),
+                "--bottom", str(vals["bottom"]),
+                "--left", str(vals["left"]),
+                "--right", str(vals["right"]),
+                *(["--no-reload"] if not reload_live else []),
+                *(["--json"] if as_json else []),
+            ])
+        elif cmd in ("q", "quit", "cancel"):
+            if reload_live:
+                hot_apply_live(display, orig["top"], orig["bottom"], orig["left"], orig["right"])
+            print("Calibration cancelled; restored previous insets.")
+            return 0
+
+
+def main(argv: list[str]) -> int:
+    if not argv or argv[0] in ("-h", "--help", "help"):
+        print(__doc__.strip())
+        return 0
+    cmd, rest = argv[0], argv[1:]
+    if cmd == "set":
+        return cmd_set(rest)
+    if cmd == "show":
+        return cmd_show(rest)
+    if cmd == "reset":
+        return cmd_reset(rest)
+    if cmd == "calibrate":
+        return cmd_calibrate(rest)
+    print(f"osmund display safe-area: unknown subcommand {cmd!r} (use set|show|reset|calibrate)", file=sys.stderr)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

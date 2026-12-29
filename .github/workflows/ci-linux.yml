@@ -73,6 +73,7 @@ jobs:
           python3 os/linux/tests/test-osmund-layout.py -v
           python3 os/linux/tests/test-osmund-cleanup.py -v
           python3 os/linux/tests/test-semantic-mcp.py -v
+          python3 os/linux/tests/test-display-safe-area.py -v
 
       - name: Verify QML design tokens, theme WCAG contrast & JS helpers
         run: |

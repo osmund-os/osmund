@@ -154,6 +154,7 @@ class OsmundPackagingTests(unittest.TestCase):
         self.assertIn("./usr/local/bin/osmund-session", contents)
         self.assertIn("./usr/local/bin/osmund-theme-set", contents)
         self.assertIn("./usr/local/bin/osmund-layout", contents)
+        self.assertIn("./usr/local/bin/osmund-display-safe-area", contents)
         self.assertIn("./etc/systemd/user/xdg-desktop-portal-gtk.service.d/obuntu.conf", contents)
         self.assertIn("./usr/local/lib/obuntu/sh/run-unattended-upgrade.sh", deb_files(self.debs["osmund-security"]))
 
