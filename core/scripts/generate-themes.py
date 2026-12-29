@@ -10,11 +10,45 @@ from __future__ import annotations
 import argparse
 import json
 import pathlib
+import re
 import sys
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 MANIFEST = ROOT / "themes" / "manifest.json"
 REQUIRED_KEYS = ("bg", "surface", "fg", "muted", "accent", "accent2", "border", "red", "green", "yellow", "cyan")
+HEX_COLOR_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
+
+
+def validate_manifest(manifest: dict) -> list[str]:
+    errors: list[str] = []
+    themes = manifest.get("themes")
+    if not isinstance(themes, dict) or not themes:
+        return ["manifest.json must contain a non-empty 'themes' object"]
+
+    for key, expected_appearance in (("default_dark", "dark"), ("default_light", "light")):
+        tid = manifest.get(key)
+        if tid not in themes:
+            errors.append(f"{key} '{tid}' not found in themes")
+        elif themes[tid].get("appearance") != expected_appearance:
+            errors.append(f"{key} '{tid}' must have appearance '{expected_appearance}'")
+
+    for tid, t in themes.items():
+        if t.get("id") != tid:
+            errors.append(f"theme '{tid}' has mismatched id '{t.get('id')}'")
+        if t.get("appearance") not in ("dark", "light"):
+            errors.append(f"theme '{tid}' has invalid appearance '{t.get('appearance')}'")
+        wallpaper = t.get("wallpaper")
+        if not wallpaper or not (ROOT / wallpaper).is_file():
+            errors.append(f"theme '{tid}' wallpaper missing: {wallpaper}")
+        colors = t.get("colors")
+        if not isinstance(colors, dict):
+            errors.append(f"theme '{tid}' missing 'colors' object")
+            continue
+        for k in REQUIRED_KEYS:
+            val = colors.get(k)
+            if not isinstance(val, str) or not HEX_COLOR_RE.match(val):
+                errors.append(f"theme '{tid}' colour '{k}' invalid hex: {val!r}")
+    return errors
 
 
 def render_linux_theme_toml(t: dict) -> str:
@@ -95,6 +129,11 @@ def main() -> int:
     args = parser.parse_args()
 
     manifest = json.loads(MANIFEST.read_text(encoding="utf-8"))
+    errors = validate_manifest(manifest)
+    if errors:
+        for err in errors:
+            print(f"INVALID MANIFEST: {err}", file=sys.stderr)
+        return 1
     outputs: dict[pathlib.Path, str] = {}
     for tid, t in manifest["themes"].items():
         outputs[ROOT / "themes" / "linux" / tid / "theme.toml"] = render_linux_theme_toml(t)

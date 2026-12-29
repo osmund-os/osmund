@@ -27,7 +27,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
-      - name: Run shared trait workspace tests (zero unsafe)
+      - name: Run shared trait workspace tests (zero unsafe, deny warnings)
+        env:
+          RUSTFLAGS: "-D warnings"
         run: cargo test --workspace --all-targets
 
   theme-manifest-check:

@@ -50,14 +50,14 @@ const BLOCK_HTML_START = /^<(?:!doctype|html|head|body|div|section|article|heade
 function defaultPalette(p) {
     p = p || {};
     return {
-        fg: p.fg || "#edf2f7",
-        muted: p.muted || "#8b98ad",
-        accent: p.accent || "#3b6dff",
-        bg: p.bg || "#0b0e14",
-        surface: p.surface || "#141a24",
-        border: p.border || "#263145",
-        codeBg: p.codeBg || p.surface || "#141a24",
-        linkColor: p.linkColor || p.accent || "#3b6dff",
+        fg: p.fg || "#f8fafc",
+        muted: p.muted || "#94a3b8",
+        accent: p.accent || "#c8102e",
+        bg: p.bg || "#040b1c",
+        surface: p.surface || "#06132e",
+        border: p.border || "#1e3e82",
+        codeBg: p.codeBg || p.surface || "#06132e",
+        linkColor: p.linkColor || p.accent || "#c8102e",
         font: p.font || "Inter",
         mono: p.mono || "JetBrains Mono",
         textSize: p.textSize || 13,
