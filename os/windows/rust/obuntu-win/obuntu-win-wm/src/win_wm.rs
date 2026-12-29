@@ -3462,7 +3462,7 @@ fn drain_pending_ipc_cmds() {
             WmCommand::ReloadTheme { theme_id } => {
                 if let Some(lock) = STATE.get() {
                     if let Ok(mut rt) = lock.lock() {
-                        if let Ok(cat) = obuntu_win_core::theme::ThemeCatalog::embedded() {
+                        if let Ok(cat) = obuntu_win_core::theme::ThemeCatalog::shared() {
                             if let Some(t) = cat.get(&theme_id) {
                                 rt.theme = t.clone();
                             } else {

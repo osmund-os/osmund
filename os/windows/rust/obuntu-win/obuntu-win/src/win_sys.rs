@@ -417,7 +417,7 @@ pub fn collect_bloat_audit() -> BloatAuditReport {
     let mut active_slimmable_services = Vec::new();
     let mut active_telemetry_autologgers = Vec::new();
 
-    if let Ok(svcs) = ServicesManifest::embedded() {
+    if let Ok(svcs) = ServicesManifest::shared() {
         // Query running services in one fast `sc.exe query state= active` call
         let running_set: std::collections::HashSet<String> = Command::new("sc.exe")
             .args(["query", "type=", "service", "state=", "active"])

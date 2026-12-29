@@ -166,7 +166,7 @@ pub fn check_windows_ai_status() -> WindowsAiStatus {
 /// Notepad AI Rewrite, Edge Copilot, AI Fabric/AugLoop/CoreAI/WorkloadManager/ShellAI/Cortana,
 /// optional `Recall` feature, and WindowsAI scheduled tasks) while keeping Defender & Updates intact.
 pub fn purge_windows_builtin_ai(dry_run: bool) -> Result<(), String> {
-    let appx_manifest = BloatAppxManifest::embedded()?;
+    let appx_manifest = BloatAppxManifest::shared()?;
     println!(
         "[ai-purge] Removing Windows built-in AI ({} policies, {} AppX targets, {} processes; security untouched)...",
         WINDOWS_AI_POLICIES.len(),

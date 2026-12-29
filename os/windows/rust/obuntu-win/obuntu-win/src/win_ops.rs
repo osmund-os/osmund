@@ -304,7 +304,7 @@ fn process_working_set_bytes(pid: u32) -> u64 {
 /// clears auto-restart recovery actions, and writes `HKLM\SYSTEM\CurrentControlSet\Services\<name>\Start`
 /// directly via Win32 Registry API as a fallback. Always refuses protected security/update/core services.
 pub fn set_service_start_mode(name: &str, mode: &str, stop_now: bool) -> bool {
-    if let Ok(svcs) = ServicesManifest::embedded() {
+    if let Ok(svcs) = ServicesManifest::shared() {
         if svcs.is_protected(name) {
             eprintln!("[security-guard] REFUSED protected service '{name}'");
             return false;
@@ -351,10 +351,10 @@ pub fn collect_footprint() -> SystemFootprint {
         (0, 0, 0)
     };
 
-    let waste_names: Vec<String> = ServicesManifest::embedded()
+    let waste_names: Vec<String> = ServicesManifest::shared()
         .map(|m| {
             m.ram_waste_processes_kill_in_shell_replace
-                .into_iter()
+                .iter()
                 .map(|s| s.to_ascii_lowercase())
                 .collect()
         })
@@ -468,7 +468,7 @@ pub fn collect_footprint() -> SystemFootprint {
 
 /// Kills running desktop RAM-waste processes (explorer.exe, SearchHost, Widgets, msedgewebview2, etc.).
 pub fn kill_ram_waste_processes(dry_run: bool) -> (usize, u64) {
-    let manifest = match ServicesManifest::embedded() {
+    let manifest = match ServicesManifest::shared() {
         Ok(m) => m,
         Err(_) => return (0, 0),
     };
@@ -709,7 +709,7 @@ pub fn create_snapshot(label: &str, dry_run: bool) -> Result<PathBuf, String> {
     .map_err(|e| format!("write shell.json: {e}"))?;
 
     // Capture existing ETW AutoLogger Start values for exact atomic rollback
-    if let Ok(svcs) = ServicesManifest::embedded() {
+    if let Ok(svcs) = ServicesManifest::shared() {
         let mut al_map = serde_json::Map::new();
         for name in svcs.safe_autologgers() {
             let key = format!(r"HKLM\SYSTEM\CurrentControlSet\Control\WMI\Autologger\{name}");
@@ -880,8 +880,8 @@ pub fn apply_registry_policy(p: &RegistryPolicy, dry_run: bool) -> Result<(), St
 }
 
 pub fn run_debloat(profile: Profile, keep_xbox: bool, keep_onedrive: bool, dry_run: bool) -> Result<(), String> {
-    let appx = BloatAppxManifest::embedded()?;
-    let svcs = ServicesManifest::embedded()?;
+    let appx = BloatAppxManifest::shared()?;
+    let svcs = ServicesManifest::shared()?;
 
     let removable = appx.removable_for_profile(profile, keep_xbox);
     println!(
@@ -1320,7 +1320,7 @@ pub struct SlimReport {
 /// Non-Paged Kernel Pool RAM & cutting background kernel trace wakeups on next boot.
 /// Strictly refuses every session in `protected_autologgers` (EventLog-Security, Defender*, NtfsLog, etc.).
 pub fn prune_safe_autologgers(dry_run: bool) -> usize {
-    let Ok(svcs) = ServicesManifest::embedded() else {
+    let Ok(svcs) = ServicesManifest::shared() else {
         return 0;
     };
     let safe = svcs.safe_autologgers();
@@ -1720,7 +1720,7 @@ impl Drop for SlimKeepAwakeGuard {
 /// WITHOUT touching Windows Update, Defender, Firewall, UAC, BitLocker, Secure Boot, or login.
 pub fn run_extreme_slim(opts: SlimOptions, dry_run: bool) -> Result<SlimReport, String> {
     let _awake_guard = SlimKeepAwakeGuard::acquire(dry_run);
-    let svcs = ServicesManifest::embedded()?;
+    let svcs = ServicesManifest::shared()?;
     let before = collect_footprint();
 
     if opts.create_snapshot {
@@ -1801,7 +1801,7 @@ pub fn run_extreme_slim(opts: SlimOptions, dry_run: bool) -> Result<SlimReport, 
     // 2b. Apply zero-security-loss RAM/telemetry policies (DoSvc HTTP-only DODownloadMode=0,
     //     deny idle UWP background wakeups LetAppsRunInBackground=2, Edge StartupBoost/BackgroundMode off,
     //     CrossDeviceResume/PCA/WER/ActivityFeed off)
-    if let Ok(privacy) = PrivacyManifest::embedded() {
+    if let Ok(privacy) = PrivacyManifest::shared() {
         let mut applied_pol = 0usize;
         for p in &privacy.registry_policies {
             if apply_registry_policy(p, dry_run).is_ok() {
@@ -2099,7 +2099,7 @@ pub fn run_extreme_slim(opts: SlimOptions, dry_run: bool) -> Result<SlimReport, 
             println!(
                 "[dry-run] [slim] Would uninstall OEM consumer bloatware AppX matching {oem_appx_count} patterns (GPU/Audio/Security packages protected)"
             );
-        } else if let Ok(appx) = BloatAppxManifest::embedded() {
+        } else if let Ok(appx) = BloatAppxManifest::shared() {
             let safe_pats_raw: Vec<&str> = svcs
                 .oem_bloat_appx_patterns
                 .iter()
@@ -2373,8 +2373,8 @@ pub fn run_extreme_slim(opts: SlimOptions, dry_run: bool) -> Result<SlimReport, 
 /// Actively removes every Windows inbox app, legacy capability (FOD), waste process,
 /// and disk cache that Obuntu for Windows natively replaces in Rust.
 pub fn run_purge_replaced(include_capabilities: bool, dry_run: bool) -> Result<(), String> {
-    let appx_manifest = BloatAppxManifest::embedded()?;
-    let svcs_manifest = ServicesManifest::embedded()?;
+    let appx_manifest = BloatAppxManifest::shared()?;
+    let svcs_manifest = ServicesManifest::shared()?;
 
     println!(
         "[purge-replaced] Removing Windows components natively replaced by Obuntu ({} replacement groups)...",
@@ -2927,8 +2927,8 @@ pub fn run_doctor(fix: bool) -> DoctorReport {
 }
 
 pub fn run_privacy_and_hardening(skip_hardening: bool, dry_run: bool) -> Result<(), String> {
-    let privacy = PrivacyManifest::embedded()?;
-    let ce = CePlusManifest::embedded()?;
+    let privacy = PrivacyManifest::shared()?;
+    let ce = CePlusManifest::shared()?;
 
     println!(
         "[privacy] Applying {} zero-telemetry / Copilot / Recall / browser policies...",
@@ -3174,12 +3174,15 @@ pub fn install_obuntu_wallpapers_and_fonts(
     let _ = reg_set_dword(cdm, "RotatingLockScreenOverlayEnabled", 0);
     let _ = reg_set_dword(cdm, "SubscribedContent-338387Enabled", 0);
 
-    // 3. Apply active Obuntu theme wallpaper to Desktop & Windows Lock Screen
+    // 3. Apply active OSmund theme wallpaper to Desktop & Windows Lock Screen
     let active_wp = {
         let exact = wp_dst.join(format!("{theme_id}.jpg"));
+        let admiralty = wp_dst.join("osmund-admiralty.jpg");
         let fallback = wp_dst.join("obuntu-obsidian.jpg");
         if exact.is_file() {
             Some(exact)
+        } else if admiralty.is_file() {
+            Some(admiralty)
         } else if fallback.is_file() {
             Some(fallback)
         } else {
@@ -3216,9 +3219,14 @@ pub fn install_obuntu_wallpapers_and_fonts(
         let _ = reg_set_sz(csp, "DesktopImageUrl", &lock_str);
     }
 
-    // 4. Strip stock Windows Bloom/Theme/4K/Screen wallpapers and place Obuntu Obsidian in img0.jpg (zero PowerShell!)
+    // 4. Strip stock Windows Bloom/Theme/4K/Screen wallpapers and place OSmund Admiralty in img0.jpg (zero PowerShell!)
     if strip_windows_wallpapers {
-        let ob_jpg = wp_dst.join("obuntu-obsidian.jpg");
+        let admiralty_jpg = wp_dst.join("osmund-admiralty.jpg");
+        let ob_jpg = if admiralty_jpg.is_file() {
+            admiralty_jpg
+        } else {
+            wp_dst.join("obuntu-obsidian.jpg")
+        };
         for dir_s in [
             r"C:\Windows\Web\Wallpaper\Windows",
             r"C:\Windows\Web\Wallpaper\Theme1",
@@ -3366,7 +3374,7 @@ fn copy_dir_tree_best_effort(src: &Path, dst: &Path) {
 }
 
 pub fn apply_theme(theme_id: &str, dry_run: bool) -> Result<Theme, String> {
-    let cat = ThemeCatalog::embedded()?;
+    let cat = ThemeCatalog::shared()?;
     let theme = cat
         .get(theme_id)
         .ok_or_else(|| format!("unknown theme '{theme_id}'"))?
@@ -4341,7 +4349,7 @@ pub fn run_vm_verify() -> (bool, Vec<VerifyStep>) {
         .map(|i| i.search("cargo", 5).len() == 1)
         .unwrap_or(false);
     let crc_ok = obuntu_win_core::simd_ops::crc32c_fast(b"123456789") == 0xE306_9283;
-    let al_ok = ServicesManifest::embedded()
+    let al_ok = ServicesManifest::shared()
         .map(|m| m.is_protected_autologger("DefenderApiLogger") && !m.safe_autologgers().is_empty())
         .unwrap_or(false);
     steps.push(VerifyStep {

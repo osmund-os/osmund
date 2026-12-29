@@ -2171,7 +2171,7 @@ fn execute_palette_action(action: &PaletteAction) {
             }
         }
         PaletteAction::SwitchTheme(id) => {
-            if let Ok(cat) = ThemeCatalog::embedded() {
+            if let Ok(cat) = ThemeCatalog::shared() {
                 if let Some(t) = cat.get(id) {
                     let cur = default_state_root().join("current");
                     let flea = std::env::var("APPDATA")
@@ -2321,6 +2321,15 @@ fn execute_palette_action(action: &PaletteAction) {
             "restore_shell" => {
                 let cli = sibling_exe("obuntu-win.exe");
                 let _ = Command::new(cli).args(["shell", "restore"]).spawn();
+            }
+            "greeter_preview" => {
+                if let Ok(self_exe) = std::env::current_exe() {
+                    let _ = Command::new(self_exe).args(["--greeter", "--preview"]).spawn();
+                }
+            }
+            "login_setup" => {
+                let cli = obuntu_win_core::theme::resolve_sibling_exe("osmund-win.exe", "obuntu-win.exe");
+                let _ = Command::new(cli).args(["login", "setup"]).spawn();
             }
             "lock" => unsafe {
                 LockWorkStation();
@@ -2835,9 +2844,9 @@ pub fn run_supervisor() -> Result<(), String> {
         c.spawn().ok()
     };
 
-    // Only seed Quickshell runtime files synchronously on first boot (when shell.json does not exist yet);
-    // on normal logons this is a single <5 us stat and background cleanup handles maintenance asynchronously.
-    if use_real_quickshell && !default_state_root().join("quickshell").join("shell.json").is_file() {
+    // Only seed Quickshell runtime files synchronously on first boot (when obuntu-menu.json does not exist yet);
+    // on normal logons this is a single <5 us stat and background cleanup refreshes diagnostics.json asynchronously.
+    if use_real_quickshell && !default_state_root().join("share/menu/obuntu-menu.json").is_file() {
         seed_quickshell_runtime_files();
     }
 

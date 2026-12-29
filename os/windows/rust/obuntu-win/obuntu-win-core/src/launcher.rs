@@ -468,6 +468,18 @@ pub fn builtin_palette_items() -> Vec<PaletteItem> {
             action: PaletteAction::BuiltIn("restore_shell".into()),
         },
         PaletteItem {
+            title: "Preview OSmund Login Greeter".into(),
+            subtitle: "Launch instant native Win32/DWM OSmund login greeter preview".into(),
+            category: "Session".into(),
+            action: PaletteAction::BuiltIn("greeter_preview".into()),
+        },
+        PaletteItem {
+            title: "Optimize Login & Fast Boot".into(),
+            subtitle: "Apply OSmund lockscreen, theme.ini, fast-login Winlogon policies & boot tune".into(),
+            category: "System".into(),
+            action: PaletteAction::BuiltIn("login_setup".into()),
+        },
+        PaletteItem {
             title: "Lock Screen".into(),
             subtitle: "Lock workstation immediately".into(),
             category: "Session".into(),
