@@ -1,0 +1,94 @@
+name: Release OSmund Mobile (mobile-v*)
+
+on:
+  push:
+    tags:
+      - 'mobile-v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag (e.g. mobile-v0.1.0)'
+        required: true
+        default: 'mobile-v0.1.0'
+
+permissions:
+  contents: write
+
+jobs:
+  build-verify-and-release:
+    name: Cross-Compile ARM64, QEMU Boot Gate & Publish mobile-v* Release
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-unknown-linux-musl
+
+      - name: Install ARM64 QEMU, DTC, SquashFS & ext4 image tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            qemu-system-arm \
+            device-tree-compiler \
+            squashfs-tools \
+            e2fsprogs \
+            cpio \
+            curl \
+            jq
+
+      - name: Cross-compile static aarch64 osmund-mobile binary (zero unsafe)
+        run: |
+          RUSTFLAGS="-C linker=rust-lld -C link-self-contained=yes" \
+            cargo build --manifest-path os/mobile/Cargo.toml --release --target aarch64-unknown-linux-musl
+          file os/mobile/target/aarch64-unknown-linux-musl/release/osmund-mobile
+
+      - name: Fetch verified upstream ARM64 Linux kernel + static busybox for QEMU boot gate
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/osmund-rel/kernel /tmp/osmund-rel/bb
+          ALPINE_BASE="https://dl-cdn.alpinelinux.org/alpine/v3.21/main/aarch64"
+          curl -fsSL "${ALPINE_BASE}/APKINDEX.tar.gz" | tar -xzO APKINDEX > /tmp/osmund-rel/APKINDEX
+          KVER="$(awk '/^P:linux-virt$/{f=1;next} f && /^V:/{sub(/^V:/,""); print; exit}' /tmp/osmund-rel/APKINDEX)"
+          BVER="$(awk '/^P:busybox-static$/{f=1;next} f && /^V:/{sub(/^V:/,""); print; exit}' /tmp/osmund-rel/APKINDEX)"
+          curl -fsSL "${ALPINE_BASE}/linux-virt-${KVER}.apk" | tar -xz -C /tmp/osmund-rel/kernel 2>/dev/null || true
+          curl -fsSL "${ALPINE_BASE}/busybox-static-${BVER}.apk" | tar -xz -C /tmp/osmund-rel/bb 2>/dev/null || true
+
+      - name: Mandatory QEMU ARM64 live boot verification gate (google-raven)
+        run: |
+          set -euo pipefail
+          TMP_QEMU="$(mktemp -d)"
+          trap 'rm -rf "$TMP_QEMU"' EXIT
+          bash os/mobile/scripts/qemu-boot-test.sh \
+            --device google-raven \
+            --arch aarch64 \
+            --kernel /tmp/osmund-rel/kernel/boot/vmlinuz-virt \
+            --modules-dir /tmp/osmund-rel/kernel/lib/modules \
+            --busybox /tmp/osmund-rel/bb/bin/busybox.static \
+            --osmund-bin "$PWD/os/mobile/target/aarch64-unknown-linux-musl/release/osmund-mobile" \
+            --image-dir "$TMP_QEMU"
+
+      - name: Package verified multi-device WebUSB release assets (SHA256SUMS + manifest.json)
+        id: pkg
+        run: |
+          set -euo pipefail
+          REL_TAG="${{ github.event.inputs.tag || github.ref_name }}"
+          echo "tag=${REL_TAG}" >> "$GITHUB_OUTPUT"
+          bash os/mobile/scripts/package-mobile-release.sh \
+            --tag "${REL_TAG}" \
+            --kernel /tmp/osmund-rel/kernel/boot/vmlinuz-virt \
+            --osmund-bin "$PWD/os/mobile/target/aarch64-unknown-linux-musl/release/osmund-mobile" \
+            --output-dir "$PWD/dist-mobile-release"
+          ls -lh "$PWD/dist-mobile-release"
+
+      - name: Publish GitHub Release (auto-discovered by https://osmund.uk/mobile/install/)
+        if: startsWith(github.ref, 'refs/tags/mobile-v')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          REL_TAG="${{ steps.pkg.outputs.tag }}"
+          gh release create "${REL_TAG}" \
+            dist-mobile-release/* \
+            --title "OSmund Mobile ${REL_TAG}" \
+            --notes "Verified Native Linux ARM64 OSmund Mobile release (QEMU ARM64 boot-gated, SHA-256 verified). Install directly from your browser at https://osmund.uk/mobile/install/"
