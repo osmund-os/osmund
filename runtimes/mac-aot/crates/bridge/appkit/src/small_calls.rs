@@ -255,9 +255,9 @@ extern "C-unwind" fn set_shadow(v: Id, _: Sel, s: Id) {
         let offset = typed_size(s.get(), "shadowOffset");
         one("setShadowOffset:", b"v@:{CGSize=dd}", bytes(&[offset.width, offset.height]));
         one("setShadowRadius:", b"v@:d", bytes(&[shape.blur]));
-        one("setShadowOpacity:", b"v@:f", 1f32.to_le_bytes().to_vec());
+        send(l, "setShadowOpacity:", &[1.0f32.to_bits() as usize]);
     } else {
-        one("setShadowOpacity:", b"v@:f", 0f32.to_le_bytes().to_vec());
+        send(l, "setShadowOpacity:", &[0]);
     }
     mark_window_of_view_dirty(v as usize);
 }

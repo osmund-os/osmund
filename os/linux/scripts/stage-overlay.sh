@@ -105,9 +105,42 @@ for tid, tmeta in sorted(manifest["themes"].items()):
         os.chmod(wdst, 0o644)
         copied += 1
 
+# Inject shared declarative layouts from core/layouts/*.json when present
+layouts_src = core_dir / "layouts"
+if layouts_src.is_dir():
+    for lsrc in sorted(layouts_src.glob("*.json")):
+        if not lsrc.is_file():
+            continue
+        ldst = dest / "usr/share/obuntu/layouts" / lsrc.name
+        ldst.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(lsrc, ldst)
+        os.chmod(ldst, 0o644)
+        copied += 1
+
 osmund_share = dest / "usr/share/osmund"
 osmund_share.mkdir(parents=True, exist_ok=True)
-os.symlink("../obuntu/quickshell", osmund_share / "quickshell")
-os.symlink("../obuntu/themes", osmund_share / "themes")
+for sub in (
+    "quickshell", "themes", "layouts", "branding", "hypr", "menu", "greeter", "greetd",
+    "foot", "fuzzel", "mako", "waybar", "flea", "thunar", "android", "winapp", "migrations",
+):
+    dst_link = osmund_share / sub
+    if not dst_link.exists() and not dst_link.is_symlink():
+        os.symlink(f"../obuntu/{sub}", dst_link)
+for link_rel, target in (
+    ("etc/osmund", "obuntu"),
+    ("usr/local/lib/osmund", "obuntu"),
+    ("usr/share/wayland-sessions/osmund.desktop", "obuntu.desktop"),
+):
+    lp = dest / link_rel
+    lp.parent.mkdir(parents=True, exist_ok=True)
+    if not lp.exists() and not lp.is_symlink():
+        os.symlink(target, lp)
+bin_dir = dest / "usr/local/bin"
+if bin_dir.is_dir():
+    for entry in sorted(bin_dir.iterdir()):
+        if entry.name.startswith("obuntu-"):
+            alias = bin_dir / ("osmund-" + entry.name.removeprefix("obuntu-"))
+            if not alias.exists() and not alias.is_symlink():
+                os.symlink(entry.name, alias)
 print(f"[stage-overlay] Staged {copied} files (os/linux/overlay + shared core/ui/quickshell + core/themes) into {dest}")
 PY

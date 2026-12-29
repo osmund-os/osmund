@@ -1,31 +1,55 @@
 //! Dragging between programs (`wl_data_device`): what is dragged over a window, and what is
 //! dragged out of one. A program that drags over its own window is told of it the same way.
 
+#[cfg(unix)]
 use crate::clipboard::Contents;
+#[cfg(unix)]
 use crate::shm::ShmBuffer;
+#[cfg(unix)]
 use crate::window::{NativeWaylandWindow, WaylandEvent};
+#[cfg(unix)]
 use crate::wire::*;
+#[cfg(unix)]
 use std::os::fd::{FromRawFd, OwnedFd};
 
+#[cfg(unix)]
 const MANAGER_CREATE_SOURCE: u16 = 0;
+#[cfg(unix)]
 const DEVICE_START_DRAG: u16 = 0;
+#[cfg(unix)]
 const DEVICE_EV_ENTER: u16 = 1;
+#[cfg(unix)]
 const DEVICE_EV_LEAVE: u16 = 2;
+#[cfg(unix)]
 const DEVICE_EV_MOTION: u16 = 3;
+#[cfg(unix)]
 const DEVICE_EV_DROP: u16 = 4;
+#[cfg(unix)]
 const SOURCE_OFFER: u16 = 0;
+#[cfg(unix)]
 const SOURCE_DESTROY: u16 = 1;
+#[cfg(unix)]
 const SOURCE_SET_ACTIONS: u16 = 2;
+#[cfg(unix)]
 const SOURCE_EV_SEND: u16 = 1;
+#[cfg(unix)]
 const SOURCE_EV_CANCELLED: u16 = 2;
+#[cfg(unix)]
 const SOURCE_EV_FINISHED: u16 = 4;
+#[cfg(unix)]
 const SOURCE_EV_ACTION: u16 = 5;
+#[cfg(unix)]
 const OFFER_ACCEPT: u16 = 0;
+#[cfg(unix)]
 const OFFER_DESTROY: u16 = 2;
+#[cfg(unix)]
 const OFFER_FINISH: u16 = 3;
+#[cfg(unix)]
 const OFFER_SET_ACTIONS: u16 = 4;
+#[cfg(unix)]
 pub(crate) const OFFER_EV_SOURCE_ACTIONS: u16 = 1;
 /// The version of `wl_data_device_manager` that knows what dropping does.
+#[cfg(unix)]
 const WITH_ACTIONS: u32 = 3;
 
 /// What dropping does (`wl_data_device_manager.dnd_action`), several of which may be allowed.
@@ -40,6 +64,7 @@ pub struct Icon<'a> {
     pub scale: u32,
     pub at: (i32, i32),
 }
+#[cfg(unix)]
 #[derive(Default)]
 pub(crate) struct Drag {
     /// What is over the window now, and the serial it came with.
@@ -55,6 +80,7 @@ pub(crate) struct Drag {
     icon: Option<(u32, u32, u32, ShmBuffer)>,
 }
 
+#[cfg(unix)]
 impl NativeWaylandWindow {
     /// The kinds of content being dragged over the window.
     pub fn drag_types(&self) -> Vec<String> {
@@ -232,7 +258,7 @@ impl NativeWaylandWindow {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
     use crate::clipboard::tests::{Compositor, OFFER};

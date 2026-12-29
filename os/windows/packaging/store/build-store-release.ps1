@@ -34,7 +34,13 @@ $Brand = Get-Content -Raw -Path $BrandPath | ConvertFrom-Json
 $IssPath = Join-Path $RepoRoot "packaging\inno\osmund-windows.iss"
 $InstallerFileName = "$($Brand.installer_base_prefix)-v$Version-x64.exe"
 $OutExe = Join-Path $RepoRoot "dist\installer\$InstallerFileName"
-$ReleaseUrl = "https://github.com/$($Brand.repo_owner)/$($Brand.repo_name)/releases/download/v$Version/$InstallerFileName"
+$ReleaseUrl = "https://github.com/$($Brand.repo_owner)/$($Brand.repo_name)/releases/download/windows-v$Version/$InstallerFileName"
+
+function Format-YamlDoubleQuoted {
+    param([Parameter(Mandatory = $true)][string]$Value)
+    $escaped = $Value.Replace('\', '\\').Replace('"', '\"')
+    return "`"$escaped`""
+}
 
 function Invoke-AzureTrustedSign {
     param([string[]]$Files)
@@ -73,6 +79,7 @@ if ($Sign) {
         (Join-Path $RepoRoot "dist\windows\obuntu-win-shell.exe"),
         (Join-Path $RepoRoot "dist\windows\obuntu-win-wm.exe"),
         (Join-Path $RepoRoot "dist\windows\obuntu-win-files.exe"),
+        (Join-Path $RepoRoot "dist\windows\OSmundCredentialProvider.dll"),
         (Join-Path $RepoRoot "dist\windows\ObuntuCredentialProvider.dll"),
         (Join-Path $RepoRoot "dist\bundle\quickshell.exe"),
         (Join-Path $RepoRoot "dist\bundle\qs.exe"),
@@ -186,21 +193,24 @@ ManifestVersion: 1.9.0
 "@
 
 $TagsLines = ($Brand.tags | ForEach-Object { "  - $_" }) -join "`n"
+$PublisherYaml = Format-YamlDoubleQuoted $Brand.publisher
+$PackageNameYaml = Format-YamlDoubleQuoted $Brand.app_name
+$ShortDescYaml = Format-YamlDoubleQuoted $Brand.short_description
 $LocaleYaml = @"
 # yaml-language-server: `$schema=https://aka.ms/winget-manifest.defaultLocale.1.9.0.schema.json
 PackageIdentifier: $PkgId
 PackageVersion: $Version
 PackageLocale: en-US
-Publisher: $($Brand.publisher)
+Publisher: $PublisherYaml
 PublisherUrl: $($Brand.publisher_url)
 PublisherSupportUrl: $($Brand.support_url)
 PrivacyUrl: $($Brand.privacy_url)
-Author: $($Brand.publisher)
-PackageName: $($Brand.app_name)
+Author: $PublisherYaml
+PackageName: $PackageNameYaml
 PackageUrl: $($Brand.website_url)
 License: $($Brand.license)
 LicenseUrl: $($Brand.license_url)
-ShortDescription: $($Brand.short_description)
+ShortDescription: $ShortDescYaml
 Description: >-
   $($Brand.description)
 Moniker: $($Brand.moniker)

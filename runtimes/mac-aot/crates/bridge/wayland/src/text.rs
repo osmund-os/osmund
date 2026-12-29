@@ -1,11 +1,11 @@
 //! Native FreeType 2 + HarfBuzz + Fontconfig text discovery, shaping & glyph rasterization
 //! for CoreText / CoreGraphics / AppKit ABI.
 
+use obuntu_platform::{try_platform, LibHandle};
 use std::collections::HashMap;
 use std::ffi::{c_char, c_int, c_long, c_uint, c_void, CStr, CString};
 use std::sync::{Mutex, OnceLock};
 
-const RTLD_LAZY: c_int = 1;
 const FT_LOAD_RENDER: i32 = 4;
 const FT_PIXEL_MODE_MONO: u8 = 1;
 
@@ -16,10 +16,33 @@ const FT_SLOT_BITMAP_OFFSET: usize = 152;
 const FT_SLOT_BITMAP_LEFT_OFFSET: usize = 192;
 const FT_SLOT_BITMAP_TOP_OFFSET: usize = 196;
 
-extern "C" {
-    fn dlopen(filename: *const c_char, flags: c_int) -> *mut c_void;
-    fn dlsym(handle: *mut c_void, symbol: *const c_char) -> *mut c_void;
+#[cfg(not(target_os = "windows"))]
+unsafe fn dlopen(name: *const c_char, _flags: c_int) -> *mut c_void {
+    if name.is_null() {
+        return std::ptr::null_mut();
+    }
+    let Ok(s) = unsafe { CStr::from_ptr(name) }.to_str() else {
+        return std::ptr::null_mut();
+    };
+    try_platform()
+        .and_then(|p| p.exec.open_library(s, false).ok())
+        .map_or(std::ptr::null_mut(), |h| h.0 as *mut c_void)
 }
+
+unsafe fn dlsym(handle: *mut c_void, symbol: *const c_char) -> *mut c_void {
+    if handle.is_null() || symbol.is_null() {
+        return std::ptr::null_mut();
+    }
+    let Ok(name) = unsafe { CStr::from_ptr(symbol) }.to_str() else {
+        return std::ptr::null_mut();
+    };
+    try_platform()
+        .and_then(|p| p.exec.get_symbol(LibHandle(handle as usize), name))
+        .map_or(std::ptr::null_mut(), |a| a as *mut c_void)
+}
+
+#[cfg(not(target_os = "windows"))]
+const RTLD_LAZY: c_int = 1;
 
 #[derive(Debug, Clone, Copy)]
 pub struct ShapedGlyph {
@@ -208,8 +231,17 @@ static TEXT_ENGINE: OnceLock<TextEngine> = OnceLock::new();
 impl TextEngine {
     pub fn global() -> &'static Self {
         TEXT_ENGINE.get_or_init(|| Self {
+            #[cfg(target_os = "windows")]
+            fc_lib: std::ptr::null_mut(),
+            #[cfg(target_os = "windows")]
+            ft_lib: std::ptr::null_mut(),
+            #[cfg(target_os = "windows")]
+            hb_lib: std::ptr::null_mut(),
+            #[cfg(not(target_os = "windows"))]
             fc_lib: unsafe { dlopen(b"libfontconfig.so.1\0".as_ptr() as *const c_char, RTLD_LAZY) },
+            #[cfg(not(target_os = "windows"))]
             ft_lib: unsafe { dlopen(b"libfreetype.so.6\0".as_ptr() as *const c_char, RTLD_LAZY) },
+            #[cfg(not(target_os = "windows"))]
             hb_lib: unsafe { dlopen(b"libharfbuzz.so.0\0".as_ptr() as *const c_char, RTLD_LAZY) },
             font_cache: Mutex::new(HashMap::new()),
             ft_state: Mutex::new(FtState {
@@ -232,6 +264,27 @@ impl TextEngine {
             }
         }
         if self.fc_lib.is_null() {
+            #[cfg(target_os = "windows")]
+            {
+                let (name, _style) = family.split_at(family.find(':').unwrap_or(family.len()));
+                let lower = name.to_ascii_lowercase();
+                let cand = if lower.contains("mono") || lower.contains("menlo") || lower.contains("courier") || lower.contains("consola") {
+                    r"C:\Windows\Fonts\consola.ttf"
+                } else if (lower.contains("serif") && !lower.contains("sans")) || lower.contains("times") {
+                    r"C:\Windows\Fonts\times.ttf"
+                } else if lower.contains("emoji") {
+                    r"C:\Windows\Fonts\seguiemj.ttf"
+                } else {
+                    r"C:\Windows\Fonts\segoeui.ttf"
+                };
+                if std::path::Path::new(cand).exists() {
+                    let s = cand.to_string();
+                    if let Ok(mut cache) = self.font_cache.lock() {
+                        cache.insert(family.to_string(), s.clone());
+                    }
+                    return Some(s);
+                }
+            }
             return None;
         }
         // A style can follow the family's name, as in "SF Pro:bold".
@@ -310,6 +363,37 @@ impl TextEngine {
     /// Every installed font face Fontconfig knows, sorted by family then style.
     pub fn installed_fonts(&self) -> Vec<InstalledFont> {
         if self.fc_lib.is_null() {
+            #[cfg(target_os = "windows")]
+            {
+                let entries = [
+                    ("Segoe UI", "Regular", "SegoeUI", 80, false, r"C:\Windows\Fonts\segoeui.ttf"),
+                    ("Segoe UI", "Bold", "SegoeUI-Bold", 200, false, r"C:\Windows\Fonts\segoeuib.ttf"),
+                    ("Arial", "Regular", "ArialMT", 80, false, r"C:\Windows\Fonts\arial.ttf"),
+                    ("Consolas", "Regular", "Consolas", 80, true, r"C:\Windows\Fonts\consola.ttf"),
+                    ("Courier New", "Regular", "CourierNewPSMT", 80, true, r"C:\Windows\Fonts\cour.ttf"),
+                    ("Times New Roman", "Regular", "TimesNewRomanPSMT", 80, false, r"C:\Windows\Fonts\times.ttf"),
+                    ("Calibri", "Regular", "Calibri", 80, false, r"C:\Windows\Fonts\calibri.ttf"),
+                    ("Verdana", "Regular", "Verdana", 80, false, r"C:\Windows\Fonts\verdana.ttf"),
+                    ("Georgia", "Regular", "Georgia", 80, false, r"C:\Windows\Fonts\georgia.ttf"),
+                    ("Tahoma", "Regular", "Tahoma", 80, false, r"C:\Windows\Fonts\tahoma.ttf"),
+                ];
+                let mut out: Vec<InstalledFont> = entries
+                    .iter()
+                    .filter(|e| std::path::Path::new(e.5).exists())
+                    .map(|e| InstalledFont {
+                        family: e.0.into(),
+                        style: e.1.into(),
+                        postscript_name: e.2.into(),
+                        weight: e.3,
+                        slant: 0,
+                        monospace: e.4,
+                        path: e.5.into(),
+                    })
+                    .collect();
+                out.sort_by(|a, b| a.family.cmp(&b.family).then(a.weight.cmp(&b.weight)));
+                return out;
+            }
+            #[cfg(not(target_os = "windows"))]
             return Vec::new();
         }
         let mut out = unsafe {
@@ -491,10 +575,20 @@ impl TextEngine {
         out
     }
 
-    /// Shape a UTF-8 string with a specific TTF/OTF font path via HarfBuzz.
+    /// Shape a UTF-8 string with a specific TTF/OTF font path via HarfBuzz (or native Win32 GDI32 on Windows).
     pub fn shape_text_with_font(&self, font_path: &str, text: &str, size_pt: f64) -> Vec<ShapedGlyph> {
-        if self.hb_lib.is_null() || text.is_empty() {
+        if text.is_empty() {
             return Vec::new();
+        }
+        if self.hb_lib.is_null() {
+            #[cfg(target_os = "windows")]
+            {
+                return win32_gdi_shape_text(font_path, text, size_pt);
+            }
+            #[cfg(not(target_os = "windows"))]
+            {
+                return Vec::new();
+            }
         }
         unsafe {
             macro_rules! hb { ($n:literal, $t:ty) => { std::mem::transmute::<_, $t>(dlsym(self.hb_lib, concat!($n, "\0").as_ptr() as *const c_char)) }; }
@@ -561,6 +655,11 @@ impl TextEngine {
     /// Rasterize a single glyph index via real FreeType 2 (`libfreetype.so.6`) into an 8-bit alpha bitmap.
     pub fn rasterize_glyph(&self, font_path: &str, glyph_index: u32, size_px: u32) -> Option<RasterizedGlyph> {
         if self.ft_lib.is_null() {
+            #[cfg(target_os = "windows")]
+            {
+                return win32_gdi_rasterize_glyph(font_path, glyph_index, size_px);
+            }
+            #[cfg(not(target_os = "windows"))]
             return None;
         }
         let mut state = self.ft_state.lock().ok()?;
@@ -689,4 +788,224 @@ impl TextEngine {
         }
         out
     }
+}
+
+/// Native Win32 GDI32 text shaper when HarfBuzz is not installed on Windows.
+/// Measures real Segoe UI / Consolas / Times New Roman proportional glyph advances via
+/// `GetTextExtentPoint32W` (`gdi32.dll`) into 26.6 fixed-point `ShapedGlyph` entries.
+#[cfg(target_os = "windows")]
+fn win32_gdi_shape_text(font_path: &str, text: &str, size_pt: f64) -> Vec<ShapedGlyph> {
+    #[repr(C)]
+    struct Size {
+        cx: i32,
+        cy: i32,
+    }
+    #[link(name = "gdi32")]
+    extern "system" {
+        fn CreateCompatibleDC(hdc: *mut c_void) -> *mut c_void;
+        fn DeleteDC(hdc: *mut c_void) -> i32;
+        fn CreateFontW(
+            height: i32,
+            width: i32,
+            esc: i32,
+            orient: i32,
+            weight: i32,
+            italic: u32,
+            underline: u32,
+            strike: u32,
+            charset: u32,
+            out_prec: u32,
+            clip_prec: u32,
+            quality: u32,
+            pitch_and_family: u32,
+            face: *const u16,
+        ) -> *mut c_void;
+        fn SelectObject(hdc: *mut c_void, obj: *mut c_void) -> *mut c_void;
+        fn DeleteObject(obj: *mut c_void) -> i32;
+        fn GetTextExtentPoint32W(hdc: *mut c_void, s: *const u16, len: i32, sz: *mut Size) -> i32;
+    }
+
+    let lower = font_path.to_ascii_lowercase();
+    let face_name = if lower.contains("consola") || lower.contains("mono") || lower.contains("courier") {
+        "Consolas"
+    } else if lower.contains("times") || (lower.contains("serif") && !lower.contains("sans")) {
+        "Times New Roman"
+    } else {
+        "Segoe UI"
+    };
+    let weight = if lower.contains("bold") { 700 } else { 400 };
+    let wide_face: Vec<u16> = face_name.encode_utf16().chain(std::iter::once(0)).collect();
+    // Measure at 4x pixel height for crisp sub-pixel 26.6 advances without rounding drift.
+    let scale_mul = 4.0;
+    let h_px = -((size_pt.max(6.0) * scale_mul).round() as i32);
+
+    let hdc = unsafe { CreateCompatibleDC(std::ptr::null_mut()) };
+    if hdc.is_null() {
+        return Vec::new();
+    }
+    let hfont = unsafe {
+        CreateFontW(h_px, 0, 0, 0, weight, 0, 0, 0, 1, 0, 0, 4, 0, wide_face.as_ptr())
+    };
+    let old = if !hfont.is_null() { unsafe { SelectObject(hdc, hfont) } } else { std::ptr::null_mut() };
+
+    let mut glyphs = Vec::with_capacity(text.len());
+    let mut u16_buf = [0u16; 2];
+    for (byte_idx, ch) in text.char_indices() {
+        let encoded = ch.encode_utf16(&mut u16_buf);
+        let mut sz = Size { cx: 0, cy: 0 };
+        let ok = unsafe { GetTextExtentPoint32W(hdc, encoded.as_ptr(), encoded.len() as i32, &mut sz) };
+        let adv_26_6 = if ok != 0 && sz.cx > 0 {
+            ((sz.cx as f64 / scale_mul) * 64.0).round() as i32
+        } else {
+            ((size_pt.max(6.0) * 0.55) * 64.0).round() as i32
+        };
+        glyphs.push(ShapedGlyph {
+            codepoint: ch as u32,
+            cluster: byte_idx as u32,
+            x_advance: adv_26_6,
+            y_advance: 0,
+            x_offset: 0,
+            y_offset: 0,
+        });
+    }
+
+    if !old.is_null() {
+        unsafe { SelectObject(hdc, old) };
+    }
+    if !hfont.is_null() {
+        unsafe { DeleteObject(hfont) };
+    }
+    unsafe { DeleteDC(hdc) };
+    glyphs
+}
+
+/// Native Win32 GDI32 antialiased glyph rasterizer (`GetGlyphOutlineW` with `GGO_GRAY8_BITMAP`)
+/// when FreeType is not installed on Windows.
+#[cfg(target_os = "windows")]
+fn win32_gdi_rasterize_glyph(font_path: &str, codepoint: u32, size_px: u32) -> Option<RasterizedGlyph> {
+    #[repr(C)]
+    #[derive(Default)]
+    struct Point {
+        x: i32,
+        y: i32,
+    }
+    #[repr(C)]
+    #[derive(Default)]
+    struct GlyphMetrics {
+        black_box_x: u32,
+        black_box_y: u32,
+        glyph_origin: Point,
+        cell_inc_x: i16,
+        cell_inc_y: i16,
+    }
+    #[repr(C)]
+    struct Fixed {
+        fract: u16,
+        value: i16,
+    }
+    #[repr(C)]
+    struct Mat2 {
+        e_m11: Fixed,
+        e_m12: Fixed,
+        e_m21: Fixed,
+        e_m22: Fixed,
+    }
+    #[link(name = "gdi32")]
+    extern "system" {
+        fn CreateCompatibleDC(hdc: *mut c_void) -> *mut c_void;
+        fn DeleteDC(hdc: *mut c_void) -> i32;
+        fn CreateFontW(
+            height: i32, width: i32, esc: i32, orient: i32, weight: i32,
+            italic: u32, underline: u32, strike: u32, charset: u32,
+            out_prec: u32, clip_prec: u32, quality: u32, pitch_and_family: u32,
+            face: *const u16,
+        ) -> *mut c_void;
+        fn SelectObject(hdc: *mut c_void, obj: *mut c_void) -> *mut c_void;
+        fn DeleteObject(obj: *mut c_void) -> i32;
+        fn GetGlyphOutlineW(
+            hdc: *mut c_void, ch: u32, format: u32, gm: *mut GlyphMetrics,
+            cb_buf: u32, buf: *mut u8, mat2: *const Mat2,
+        ) -> u32;
+    }
+
+    const GGO_GRAY8_BITMAP: u32 = 0x0006;
+    const GDI_ERROR: u32 = 0xFFFF_FFFF;
+
+    let lower = font_path.to_ascii_lowercase();
+    let face_name = if lower.contains("consola") || lower.contains("mono") || lower.contains("courier") {
+        "Consolas"
+    } else if lower.contains("times") || (lower.contains("serif") && !lower.contains("sans")) {
+        "Times New Roman"
+    } else {
+        "Segoe UI"
+    };
+    let weight = if lower.contains("bold") { 700 } else { 400 };
+    let wide_face: Vec<u16> = face_name.encode_utf16().chain(std::iter::once(0)).collect();
+    let px = size_px.max(6) as i32;
+
+    let hdc = unsafe { CreateCompatibleDC(std::ptr::null_mut()) };
+    if hdc.is_null() {
+        return None;
+    }
+    let hfont = unsafe { CreateFontW(-px, 0, 0, 0, weight, 0, 0, 0, 1, 0, 0, 4, 0, wide_face.as_ptr()) };
+    let old = if !hfont.is_null() { unsafe { SelectObject(hdc, hfont) } } else { std::ptr::null_mut() };
+
+    let mat = Mat2 {
+        e_m11: Fixed { fract: 0, value: 1 },
+        e_m12: Fixed { fract: 0, value: 0 },
+        e_m21: Fixed { fract: 0, value: 0 },
+        e_m22: Fixed { fract: 0, value: 1 },
+    };
+    let mut gm = GlyphMetrics::default();
+    let need = unsafe { GetGlyphOutlineW(hdc, codepoint, GGO_GRAY8_BITMAP, &mut gm, 0, std::ptr::null_mut(), &mat) };
+    let result = if need == GDI_ERROR {
+        None
+    } else if need == 0 || gm.black_box_x == 0 || gm.black_box_y == 0 {
+        Some(RasterizedGlyph {
+            glyph_index: codepoint,
+            width: 0,
+            height: 0,
+            left: gm.glyph_origin.x,
+            top: gm.glyph_origin.y,
+            advance_x_26_6: (gm.cell_inc_x as i32) * 64,
+            bitmap: Vec::new(),
+            color: None,
+        })
+    } else {
+        let mut raw = vec![0u8; need as usize];
+        let got = unsafe { GetGlyphOutlineW(hdc, codepoint, GGO_GRAY8_BITMAP, &mut gm, need, raw.as_mut_ptr(), &mat) };
+        if got == GDI_ERROR {
+            None
+        } else {
+            let w = gm.black_box_x as usize;
+            let h = gm.black_box_y as usize;
+            let pitch = (w + 3) & !3;
+            let mut bitmap = vec![0u8; w * h];
+            for row in 0..h {
+                for col in 0..w {
+                    let v = raw.get(row * pitch + col).copied().unwrap_or(0) as u32;
+                    bitmap[row * w + col] = ((v.min(64) * 255) / 64) as u8;
+                }
+            }
+            Some(RasterizedGlyph {
+                glyph_index: codepoint,
+                width: w as u32,
+                height: h as u32,
+                left: gm.glyph_origin.x,
+                top: gm.glyph_origin.y,
+                advance_x_26_6: (gm.cell_inc_x as i32) * 64,
+                bitmap,
+                color: None,
+            })
+        }
+    };
+
+    if !old.is_null() {
+        unsafe { SelectObject(hdc, old) };
+    }
+    if !hfont.is_null() {
+        unsafe { DeleteObject(hfont) };
+    }
+    unsafe { DeleteDC(hdc) };
+    result
 }

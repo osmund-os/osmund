@@ -285,7 +285,7 @@ fn float_parameters_reach_both_conventions() {
             assert_eq!(unit::AudioUnitGetParameter(au, 14, SCOPE_GLOBAL, 0, &mut v), 0);
             v
         };
-        let intel: extern "C" fn(u64, u32, u32, u32, f32, u32) -> i32 = std::mem::transmute(addr);
+        let intel: extern "sysv64" fn(u64, u32, u32, u32, f32, u32) -> i32 = std::mem::transmute(addr);
         assert_eq!(intel(au, 14, SCOPE_GLOBAL, 0, 0.25, 0), 0);
         assert_eq!(volume(), 0.25);
         let body = obuntu_abi_swift::swiftcc::swift_entry_body(addr).unwrap();

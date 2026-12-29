@@ -4,15 +4,49 @@
 //! & OSmund brand tokens (`osmund-liquid-glass`, `osmund-liquid-glass-light`, `osmund-admiralty`,
 //! `osmund-dover-chalk`).
 
+use osmund_core::glass::{
+    render_shell_json_with_glass, GlassSpec, OSMUND_LIQUID_GLASS_DARK,
+    OSMUND_LIQUID_GLASS_DARK_PALETTE, OSMUND_LIQUID_GLASS_LIGHT, OSMUND_LIQUID_GLASS_LIGHT_PALETTE,
+};
 use osmund_core::{ThemeAppearance, ThemePalette};
 
 use crate::device::{DeviceProfile, MobileTrack};
 use crate::payments::{AvbBootState, UkPaymentRail};
 use crate::sandbox::AndroidSandboxBackend;
 
-/// Apple-grade Liquid Glass optical parameters synchronized with `core/ui/quickshell/theme/Theme.qml`
-/// and `osmund-liquid-glass` (PR #25), with mobile-optimized blur passes (`blur_passes = 2`) to protect
-/// 120Hz LTPO frame budgets (`<= 8.33 ms`) and auto-disabling in Power Saver mode.
+/// Mobile-tuned Liquid Glass spec derived directly from `osmund_core::glass` (PR #35)
+/// with 2-pass mobile Kawase blur protecting 120Hz LTPO frame budgets (`<= 8.33 ms`)
+/// and halo-safety guaranteed (`is_halo_safe() == true`).
+#[inline]
+pub const fn canonical_mobile_glass_spec(
+    appearance: ThemeAppearance,
+    power_saver: bool,
+) -> Option<GlassSpec> {
+    if power_saver {
+        return None;
+    }
+    let base = match appearance {
+        ThemeAppearance::Dark => OSMUND_LIQUID_GLASS_DARK,
+        ThemeAppearance::Light => OSMUND_LIQUID_GLASS_LIGHT,
+    };
+    Some(GlassSpec {
+        blur_size: 8,
+        blur_passes: 2,
+        ..base
+    })
+}
+
+/// Renders `~/.config/osmund/current/shell.json` using Core's canonical `render_shell_json_with_glass`.
+pub fn render_mobile_theme_shell_json(appearance: ThemeAppearance, power_saver: bool) -> String {
+    let palette = match appearance {
+        ThemeAppearance::Dark => &OSMUND_LIQUID_GLASS_DARK_PALETTE,
+        ThemeAppearance::Light => &OSMUND_LIQUID_GLASS_LIGHT_PALETTE,
+    };
+    let glass = canonical_mobile_glass_spec(appearance, power_saver);
+    render_shell_json_with_glass(palette, glass.as_ref())
+}
+
+/// Apple-grade Liquid Glass optical parameters synchronized with `osmund_core::glass`.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct MobileLiquidGlassSpec {
     pub enabled: bool,
@@ -28,11 +62,23 @@ pub struct MobileLiquidGlassSpec {
 }
 
 impl MobileLiquidGlassSpec {
-    /// Canonical OSmund Liquid Glass mobile spec (matches desktop PR #25 optics, tuned for mobile GPU power).
+    /// Canonical OSmund Liquid Glass mobile spec derived from `osmund_core::glass::OSMUND_LIQUID_GLASS_DARK`.
     #[inline]
     pub const fn canonical_mobile(power_saver: bool) -> Self {
-        if power_saver {
-            Self {
+        match canonical_mobile_glass_spec(ThemeAppearance::Dark, power_saver) {
+            Some(g) => Self {
+                enabled: true,
+                panel_opacity: g.panel_opacity as f32,
+                bar_opacity: g.bar_opacity as f32,
+                card_opacity: g.card_opacity as f32,
+                edge: g.edge as f32,
+                shadow: g.shadow as f32,
+                radius_px: g.radius as u32,
+                blur_size: g.blur_size as u32,
+                blur_passes: g.blur_passes as u32,
+                blur_brightness: g.blur_brightness as f32,
+            },
+            None => Self {
                 enabled: false,
                 panel_opacity: 1.0,
                 bar_opacity: 1.0,
@@ -43,20 +89,7 @@ impl MobileLiquidGlassSpec {
                 blur_size: 0,
                 blur_passes: 0,
                 blur_brightness: 1.0,
-            }
-        } else {
-            Self {
-                enabled: true,
-                panel_opacity: 0.50,
-                bar_opacity: 0.48,
-                card_opacity: 0.22,
-                edge: 0.80,
-                shadow: 0.30,
-                radius_px: 22,
-                blur_size: 8,
-                blur_passes: 2,
-                blur_brightness: 0.60,
-            }
+            },
         }
     }
 }

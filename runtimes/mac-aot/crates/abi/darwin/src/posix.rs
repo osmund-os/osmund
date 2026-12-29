@@ -392,9 +392,14 @@ pub extern "C" fn darwin_fcntl(fd: c_int, cmd: c_int, arg: isize) -> c_int {
             let link = format!("/proc/self/fd/{fd}");
             match std::fs::read_link(&link) {
                 Ok(target) => {
-                    use std::os::unix::ffi::OsStrExt;
-                    let raw = target.as_os_str().as_bytes();
-                    let cleaned = raw.strip_suffix(b" (deleted)").unwrap_or(raw);
+                    #[cfg(unix)]
+                    let owned = {
+                        use std::os::unix::ffi::OsStrExt;
+                        target.as_os_str().as_bytes().to_vec()
+                    };
+                    #[cfg(not(unix))]
+                    let owned = target.to_string_lossy().into_owned().into_bytes();
+                    let cleaned = owned.strip_suffix(b" (deleted)").unwrap_or(&owned);
                     let n = cleaned.len().min(1023);
                     let dst = arg as *mut u8;
                     unsafe {
@@ -674,7 +679,7 @@ pub extern "C" fn obuntu_darwin_tlv_get_addr_impl(desc: *mut TlvDescriptor) -> *
 
 // Apple Darwin x86_64 `_tlv_get_addr` ABI wrapper: preserves ALL caller-saved GP registers
 // (`rcx, rdx, rsi, rdi, r8, r9, r10, r11`) and `xmm0..xmm7`, modifying ONLY `rax`!
-#[cfg(target_arch = "x86_64")]
+#[cfg(all(target_arch = "x86_64", unix))]
 std::arch::global_asm!(
     ".globl darwin_tlv_get_addr",
     ".type darwin_tlv_get_addr, @function",
@@ -706,6 +711,48 @@ std::arch::global_asm!(
     "movdqu xmm6, xmmword ptr [rsp + 96]",
     "movdqu xmm7, xmmword ptr [rsp + 112]",
     "add rsp, 136",
+    "pop r11",
+    "pop r10",
+    "pop r9",
+    "pop r8",
+    "pop rdi",
+    "pop rsi",
+    "pop rdx",
+    "pop rcx",
+    "ret",
+);
+
+#[cfg(all(target_arch = "x86_64", windows))]
+std::arch::global_asm!(
+    ".globl darwin_tlv_get_addr",
+    "darwin_tlv_get_addr:",
+    "push rcx",
+    "push rdx",
+    "push rsi",
+    "push rdi",
+    "push r8",
+    "push r9",
+    "push r10",
+    "push r11",
+    "sub rsp, 168",
+    "movdqu xmmword ptr [rsp + 32], xmm0",
+    "movdqu xmmword ptr [rsp + 48], xmm1",
+    "movdqu xmmword ptr [rsp + 64], xmm2",
+    "movdqu xmmword ptr [rsp + 80], xmm3",
+    "movdqu xmmword ptr [rsp + 96], xmm4",
+    "movdqu xmmword ptr [rsp + 112], xmm5",
+    "movdqu xmmword ptr [rsp + 128], xmm6",
+    "movdqu xmmword ptr [rsp + 144], xmm7",
+    "call obuntu_darwin_tlv_get_addr_impl",
+    "movdqu xmm0, xmmword ptr [rsp + 32]",
+    "movdqu xmm1, xmmword ptr [rsp + 48]",
+    "movdqu xmm2, xmmword ptr [rsp + 64]",
+    "movdqu xmm3, xmmword ptr [rsp + 80]",
+    "movdqu xmm4, xmmword ptr [rsp + 96]",
+    "movdqu xmm5, xmmword ptr [rsp + 112]",
+    "movdqu xmm6, xmmword ptr [rsp + 128]",
+    "movdqu xmm7, xmmword ptr [rsp + 144]",
+    "add rsp, 168",
     "pop r11",
     "pop r10",
     "pop r9",
@@ -909,15 +956,30 @@ const DARWIN_TO_LINUX_SC: &[(c_int, c_int)] = &[
 
 /// Darwin `sysconf`: translates the name to glibc's numbering and returns the host's answer.
 pub extern "C" fn darwin_sysconf(name: c_int) -> c_long {
-    extern "C" {
-        fn sysconf(name: c_int) -> c_long;
-        fn __errno_location() -> *mut c_int;
+    #[cfg(unix)]
+    {
+        extern "C" {
+            fn sysconf(name: c_int) -> i64;
+            fn __errno_location() -> *mut c_int;
+        }
+        match DARWIN_TO_LINUX_SC.iter().find(|(d, _)| *d == name) {
+            Some(&(_, linux)) => unsafe { sysconf(linux) as c_long },
+            None => {
+                unsafe { *__errno_location() = 22 }; // EINVAL
+                -1
+            }
+        }
     }
-    match DARWIN_TO_LINUX_SC.iter().find(|(d, _)| *d == name) {
-        Some(&(_, linux)) => unsafe { sysconf(linux) },
-        None => {
-            unsafe { *__errno_location() = 22 }; // EINVAL
-            -1
+    #[cfg(not(unix))]
+    {
+        let _ = DARWIN_TO_LINUX_SC;
+        match name {
+            29 => obuntu_platform::try_platform().map_or(4096, |p| p.exec.page_size() as c_long),
+            57 | 58 => obuntu_platform::try_platform().map_or(4, |p| p.os.system_info().logical_cpus as c_long),
+            200 => obuntu_platform::try_platform().map_or(4_194_304, |p| {
+                (p.os.system_info().total_memory_bytes / 4096).min(c_long::MAX as u64) as c_long
+            }),
+            _ => -1,
         }
     }
 }
@@ -2325,10 +2387,15 @@ fn ensure_darwin_argc_argv() {
         if !DARWIN_ARGV_STORAGE.is_null() {
             return;
         }
-        use std::os::unix::ffi::OsStrExt;
         let mut ptrs: Vec<*mut c_char> = Vec::new();
         for arg in std::env::args_os() {
-            let bytes = arg.as_bytes();
+            #[cfg(unix)]
+            let bytes = {
+                use std::os::unix::ffi::OsStrExt;
+                arg.as_bytes().to_vec()
+            };
+            #[cfg(not(unix))]
+            let bytes = arg.to_string_lossy().into_owned().into_bytes();
             let cs = std::ffi::CString::new(bytes).unwrap_or_else(|_| std::ffi::CString::new("").unwrap());
             ptrs.push(cs.into_raw());
         }

@@ -10,9 +10,10 @@ use std::fmt;
 use std::str::FromStr;
 
 use osmund_abi_core::{
-    create_validated_surface, AudioBackend, AudioFormat, AudioStreamSpec, GraphicsApi,
-    GuestBinaryFormat, HostCapabilities, MemProt, PixelFormat, RuntimeHostAdapter, SurfaceBackend,
-    SurfaceSpec,
+    create_validated_surface, AppSandboxPolicy, AudioBackend, AudioFormat, AudioStreamSpec,
+    GraphicsApi, GuestBinaryFormat, HostCapabilities, InputEvent, MemProt, PixelFormat,
+    RuntimeHostAdapter, SurfaceBackend, SurfaceMaterial, SurfaceSpec, TouchEvent, TouchPhase,
+    WindowChromeStyle, WindowSurfaceOptions,
 };
 use osmund_core::OsKind;
 
@@ -244,6 +245,50 @@ impl MobileNativeAotHost {
         create_validated_surface(self, app_id, spec)
     }
 
+    /// Builds a validated `osmund_abi_core::WindowSurfaceOptions` with Liquid Glass material for any phone.
+    pub fn surface_options_for(
+        &self,
+        device: &DeviceProfile,
+        dark: bool,
+        liquid_glass: bool,
+    ) -> WindowSurfaceOptions {
+        WindowSurfaceOptions {
+            spec: SurfaceSpec {
+                width: device.display.width_px,
+                height: device.display.height_px,
+                hidpi_scale_milli: (device.display.scale_factor * 1000.0).round().max(1000.0)
+                    as u32,
+            },
+            material: if liquid_glass {
+                SurfaceMaterial::LiquidGlass {
+                    radius_px: 22,
+                    dark,
+                }
+            } else {
+                SurfaceMaterial::Solid
+            },
+            chrome: WindowChromeStyle::Borderless,
+        }
+    }
+
+    /// Creates a zero-allocation `osmund_abi_core::InputEvent::Touch` for mobile AOT guest delivery.
+    #[inline]
+    pub const fn touch_event(
+        pointer_id: u16,
+        phase: TouchPhase,
+        x_milli: i32,
+        y_milli: i32,
+        pressure_milli: u16,
+    ) -> InputEvent {
+        InputEvent::Touch(TouchEvent {
+            pointer_id,
+            phase,
+            x_milli,
+            y_milli,
+            pressure_milli,
+        })
+    }
+
     /// Verifies W^X memory protection compliance (`MemProt`) for AOT code pages.
     #[inline]
     pub const fn verify_wx_policy() -> bool {
@@ -309,6 +354,19 @@ impl PerAppSandboxSpec {
             allow_microphone: false,
             allow_nfc: false,
             memory_max_mb: 768,
+        }
+    }
+
+    /// Projects this per-app sandbox into the shared `osmund_abi_core::AppSandboxPolicy` contract.
+    #[inline]
+    pub const fn to_abi_sandbox_policy(&self) -> AppSandboxPolicy {
+        AppSandboxPolicy {
+            enforce_wx_memory: self.enforce_wx_memory,
+            zero_telemetry: true,
+            allow_network_lan_only: self.isolated_netns,
+            allow_clipboard_read: false,
+            allow_camera: self.allow_camera,
+            allow_microphone: self.allow_microphone,
         }
     }
 

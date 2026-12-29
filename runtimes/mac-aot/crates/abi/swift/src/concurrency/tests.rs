@@ -255,7 +255,7 @@ fn task_locals_reach_the_tasks_made_inside() {
     assert_eq!(join(t), Ok(8));
 }
 fn symbol_type(accessor: &str, arg: u64) -> u64 {
-    let f: extern "C" fn(usize, u64) -> metadata::MetadataResponse = unsafe { std::mem::transmute(symbol(accessor) as usize) };
+    let f: extern "sysv64" fn(usize, u64) -> metadata::MetadataResponse = unsafe { std::mem::transmute(symbol(accessor) as usize) };
     f(0, arg).value as u64
 }
 
@@ -350,7 +350,7 @@ fn mapped_and_filtered_streams_are_sequences_too() {
     assert_eq!(join(start(0, move |ctx, to| sum(mapped_type, mapped, ctx, to))), Ok(120));
 }
 fn symbol_type_with(accessor: &str, args: &[u64]) -> u64 {
-    let f: extern "C" fn(usize, u64, u64, u64) -> metadata::MetadataResponse = unsafe { std::mem::transmute(symbol(accessor) as usize) };
+    let f: extern "sysv64" fn(usize, u64, u64, u64) -> metadata::MetadataResponse = unsafe { std::mem::transmute(symbol(accessor) as usize) };
     f(0, args[0], args[1], args.get(2).copied().unwrap_or(0)).value as u64
 }
 

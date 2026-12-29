@@ -226,10 +226,10 @@ crate::swift_entry!(obuntu_aot_seq_make_iterator, body_make_iterator);
 macro_rules! per_kind {
     ($(($kind:ident, $ma:ident, $mai:ident, $init:ident, $init_b:ident, $iinit:ident, $iinit_b:ident)),*) => {
         $(
-            extern "C" fn $ma(_request: usize, a: usize, b: usize, c: usize) -> metadata::MetadataResponse {
+            extern "sysv64" fn $ma(_request: usize, a: usize, b: usize, c: usize) -> metadata::MetadataResponse {
                 gtype::access(descriptors($kind).0, [a, b, c])
             }
-            extern "C" fn $mai(_request: usize, a: usize, b: usize, c: usize) -> metadata::MetadataResponse {
+            extern "sysv64" fn $mai(_request: usize, a: usize, b: usize, c: usize) -> metadata::MetadataResponse {
                 gtype::access(descriptors($kind).1, [a, b, c])
             }
             extern "C" fn $init_b(f: &mut SwiftFrame) {

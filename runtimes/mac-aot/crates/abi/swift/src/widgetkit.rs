@@ -30,10 +30,10 @@ fn info() -> u64 {
         md as u64
     })
 }
-extern "C" fn center_accessor(_request: usize) -> MetadataResponse {
+extern "sysv64" fn center_accessor(_request: usize) -> MetadataResponse {
     MetadataResponse { value: center().0 as *const c_void, state: 0 }
 }
-extern "C" fn info_accessor(_request: usize) -> MetadataResponse {
+extern "sysv64" fn info_accessor(_request: usize) -> MetadataResponse {
     MetadataResponse { value: info() as *const c_void, state: 0 }
 }
 extern "C" fn body_shared(f: &mut SwiftFrame) {

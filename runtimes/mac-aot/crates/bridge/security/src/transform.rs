@@ -436,6 +436,7 @@ pub extern "C" fn sec_transform_execute(transform: CFRef, error: *mut CFRef) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(unix)]
     use crate::key::{Key, RSA};
 
     #[test]
@@ -459,6 +460,7 @@ mod tests {
         cf::release(dtype);
     }
 
+    #[cfg(unix)]
     #[test]
     fn connected_group_digest_and_rsa_verify_succeeds_and_rejects_tamper() {
         let priv_key = Key::generate(RSA, 2048).unwrap();

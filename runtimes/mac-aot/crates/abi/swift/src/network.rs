@@ -168,35 +168,35 @@ fn network_types() -> &'static NetworkTypes {
     })
 }
 
-pub extern "C" fn ma_nw_path_monitor(_req: usize) -> MetadataResponse {
+pub extern "sysv64" fn ma_nw_path_monitor(_req: usize) -> MetadataResponse {
     MetadataResponse {
         value: network_types().monitor_meta,
         state: 0,
     }
 }
 
-pub extern "C" fn ma_nw_path(_req: usize) -> MetadataResponse {
+pub extern "sysv64" fn ma_nw_path(_req: usize) -> MetadataResponse {
     MetadataResponse {
         value: network_types().path_meta,
         state: 0,
     }
 }
 
-pub extern "C" fn ma_nw_path_status(_req: usize) -> MetadataResponse {
+pub extern "sysv64" fn ma_nw_path_status(_req: usize) -> MetadataResponse {
     MetadataResponse {
         value: network_types().status_meta,
         state: 0,
     }
 }
 
-pub extern "C" fn ma_nw_interface(_req: usize) -> MetadataResponse {
+pub extern "sysv64" fn ma_nw_interface(_req: usize) -> MetadataResponse {
     MetadataResponse {
         value: network_types().iface_meta,
         state: 0,
     }
 }
 
-pub extern "C" fn ma_nw_interface_type(_req: usize) -> MetadataResponse {
+pub extern "sysv64" fn ma_nw_interface_type(_req: usize) -> MetadataResponse {
     MetadataResponse {
         value: network_types().iface_type_meta,
         state: 0,

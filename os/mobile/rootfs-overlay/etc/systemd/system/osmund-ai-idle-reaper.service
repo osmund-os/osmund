@@ -1,0 +1,9 @@
+[Unit]
+Description=OSmund Mobile Local AI Idle Reaper (Enforces 0 MiB Idle RAM)
+After=osmund-mobiled.service
+
+[Service]
+Type=oneshot
+ExecStart=/bin/sh -c 'pkill -TERM -f osmund-ai-worker 2>/dev/null || true'
+NoNewPrivileges=true
+ProtectHome=true

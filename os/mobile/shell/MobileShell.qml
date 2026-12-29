@@ -1,8 +1,8 @@
 //@ pragma AppId uk.osmund.mobile.shell
-// OSmund Shell (`osmund-shell`) — Apple-Grade Liquid Glass Universal Touch & Gesture Shell
-// Consumes canonical brand SVG assets (`core/brand/svg/osmund-logo-*.svg`) and the exact
-// 11 colour tokens from `core/themes/manifest.json` + Liquid Glass tokens (PR #25).
-// Auto-switches to solid OLED Admiralty surfaces in Power Saver (battery <= 20%).
+// OSmund Shell (`osmund-shell`) — Complete Apple-Grade Liquid Glass Native Wayland Mobile Shell
+// Orchestrates LockScreen (PIN), QuickSettingsDrawer (hardware privacy/radios/120Hz/Glass),
+// AppLauncherGrid (Linux + zero-emulation Apple IPA AOT + Android APK AOT), PaymentSandboxCard
+// (Apple .pkpass + Google Wallet passes + NFC-on-unlock), and VirtualKeyboard (zero telemetry).
 import Quickshell
 import Quickshell.Io
 import QtQuick
@@ -26,11 +26,16 @@ ShellRoot {
         cyan: "#3b82f6"
     })
     property bool dark: true
+    property bool showLockScreen: true
+    property bool showQuickSettings: false
+    property bool showAppLauncher: false
+    property bool showKeyboard: false
+
     readonly property string brandLogoPath: root.dark
         ? "/usr/share/osmund/brand/svg/osmund-logo-dark.svg"
         : "/usr/share/osmund/brand/svg/osmund-logo-light.svg"
 
-    // Live device telemetry written by `osmund-mobile status --json` (event-driven, 0 idle polling)
+    // Live device telemetry written atomically by `osmund-mobiled` (/run/osmund/mobile-state.json)
     property var mobileState: ({
         device_codename: "google-raven",
         device_name: "Google Pixel 6 Pro",
@@ -47,7 +52,7 @@ ShellRoot {
         refresh_hz: 10,
         idle_ram_mb: 300,
         ai_ram_mb: 0,
-        screen_unlocked: true,
+        screen_unlocked: false,
         nfc_armed: false,
         payment_rail: "Garmin Pay (Decoupled Watch EMV SE — 100% Native Linux Ready)",
         boot_state: "NATIVE-LINUX (Signed Linux Boot + LUKS2 FDE)",
@@ -55,6 +60,19 @@ ShellRoot {
     })
 
     readonly property bool effectiveGlass: !!root.mobileState.liquid_glass && root.mobileState.battery_pct > 20
+
+    function toggleThemePalette() {
+        root.dark = !root.dark;
+        root.theme = root.dark ? ({
+            bg: "#040b1c", surface: "#06132e", fg: "#f8fafc", muted: "#94a3b8",
+            accent: "#c8102e", accent2: "#012169", border: "#1e3e82",
+            red: "#c8102e", green: "#22c55e", yellow: "#d97706", cyan: "#3b82f6"
+        }) : ({
+            bg: "#f7f5f0", surface: "#efece4", fg: "#0d1b2a", muted: "#4b5b6b",
+            accent: "#c8102e", accent2: "#012169", border: "#d8d2c5",
+            red: "#c8102e", green: "#2e5e4e", yellow: "#9a6b20", cyan: "#2b5f75"
+        });
+    }
 
     FileView {
         id: themeFile
@@ -108,7 +126,7 @@ ShellRoot {
                 }
             }
 
-            // Top Floating Liquid Glass Status Pill (respects camera punch-hole & safe insets)
+            // Top Floating Liquid Glass Status Pill (tap to open Quick Settings)
             Rectangle {
                 id: statusBar
                 anchors.top: parent.top
@@ -166,6 +184,11 @@ ShellRoot {
                         font.pixelSize: 11
                     }
                 }
+
+                MouseArea {
+                    anchors.fill: parent
+                    onClicked: root.showQuickSettings = !root.showQuickSettings
+                }
             }
 
             // Primary Calm Liquid Glass Home Surface
@@ -185,7 +208,7 @@ ShellRoot {
                     liquidGlass: root.effectiveGlass
                     paymentRailLabel: root.mobileState.payment_rail
                     attestationState: root.mobileState.boot_state
-                    screenUnlocked: root.mobileState.screen_unlocked
+                    screenUnlocked: !root.showLockScreen
                     nfcArmed: root.mobileState.nfc_armed
                     disarmSecondsRemaining: root.mobileState.nfc_armed ? 15 : 0
                     onToggleArmRequested: {
@@ -193,7 +216,7 @@ ShellRoot {
                     }
                 }
 
-                // Zero-Emulation Dual-Ecosystem Runtime & Privacy Telemetry Strip (48dp+ WCAG touch targets)
+                // Zero-Emulation Dual-Ecosystem Runtime & Privacy Telemetry Strip
                 Row {
                     width: parent.width
                     spacing: 10
@@ -246,9 +269,58 @@ ShellRoot {
                 }
             }
 
-            // Floating Apple-Grade Liquid Glass Mobile Dock (48dp touch targets: Linux, Apple AOT, Android AOT, Wallet)
+            // Quick Settings Liquid Glass Overlay (Top-Right Pull)
+            QuickSettingsDrawer {
+                visible: root.showQuickSettings && !root.showLockScreen
+                anchors.top: statusBar.bottom
+                anchors.topMargin: 10
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.leftMargin: 14
+                anchors.rightMargin: 14
+                theme: root.theme
+                dark: root.dark
+                liquidGlass: root.effectiveGlass
+                onCloseRequested: root.showQuickSettings = false
+                onToggleThemeRequested: root.toggleThemePalette()
+                onToggleLiquidGlassRequested: root.mobileState.liquid_glass = !root.mobileState.liquid_glass
+            }
+
+            // Unified App Launcher Overlay (Bottom Swipe Up)
+            AppLauncherGrid {
+                visible: root.showAppLauncher && !root.showLockScreen
+                anchors.bottom: mobileDock.top
+                anchors.bottomMargin: 12
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.leftMargin: 14
+                anchors.rightMargin: 14
+                theme: root.theme
+                dark: root.dark
+                liquidGlass: root.effectiveGlass
+                onCloseRequested: root.showAppLauncher = false
+                onAppLaunched: root.showAppLauncher = false
+            }
+
+            // Native Wayland Zero-Telemetry Virtual Keyboard Overlay
+            VirtualKeyboard {
+                visible: root.showKeyboard && !root.showLockScreen
+                anchors.bottom: gestureBar.top
+                anchors.bottomMargin: 10
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.leftMargin: 8
+                anchors.rightMargin: 8
+                theme: root.theme
+                dark: root.dark
+                liquidGlass: root.effectiveGlass
+                onHideRequested: root.showKeyboard = false
+            }
+
+            // Floating Apple-Grade Liquid Glass Mobile Dock
             Rectangle {
                 id: mobileDock
+                visible: !root.showKeyboard
                 anchors.bottom: gestureBar.top
                 anchors.bottomMargin: 14
                 anchors.horizontalCenter: parent.horizontalCenter
@@ -274,13 +346,14 @@ ShellRoot {
 
                     Repeater {
                         model: [
-                            { title: "Linux", badge: "ELF64" },
-                            { title: "Apple", badge: "IPA AOT" },
-                            { title: "Android", badge: "APK AOT" },
-                            { title: "Wallet", badge: "Passes" }
+                            { key: "apps", title: "Apps", badge: "AOT/ELF" },
+                            { key: "quick", title: "Privacy", badge: "Kills" },
+                            { key: "kbd", title: "Keys", badge: "Offline" },
+                            { key: "lock", title: "Lock", badge: "PIN" }
                         ]
 
                         delegate: Rectangle {
+                            required property var modelData
                             width: 92
                             height: 48
                             radius: 14
@@ -305,12 +378,25 @@ ShellRoot {
                                     font.pixelSize: 10
                                 }
                             }
+
+                            MouseArea {
+                                anchors.fill: parent
+                                onClicked: {
+                                    if (modelData.key === "apps") root.showAppLauncher = !root.showAppLauncher;
+                                    else if (modelData.key === "quick") root.showQuickSettings = !root.showQuickSettings;
+                                    else if (modelData.key === "kbd") root.showKeyboard = !root.showKeyboard;
+                                    else if (modelData.key === "lock") {
+                                        root.mobileState.nfc_armed = false;
+                                        root.showLockScreen = true;
+                                    }
+                                }
+                            }
                         }
                     }
                 }
             }
 
-            // Bottom Edge Gesture Pill (Swipe up = Home, Hold = Overview)
+            // Bottom Edge Gesture Pill (Swipe up = Home/Apps, Hold = Overview)
             Rectangle {
                 id: gestureBar
                 anchors.bottom: parent.bottom
@@ -321,6 +407,21 @@ ShellRoot {
                 radius: 3
                 color: root.theme.muted
                 opacity: 0.72
+            }
+
+            // Full-Screen Liquid Glass Lock Screen (PIN Gate, NFC Blocked)
+            LockScreen {
+                anchors.fill: parent
+                visible: root.showLockScreen
+                theme: root.theme
+                dark: root.dark
+                liquidGlass: root.effectiveGlass
+                brandLogoPath: root.brandLogoPath
+                deviceLabel: root.mobileState.device_name + " • Native Linux"
+                onUnlocked: {
+                    root.showLockScreen = false;
+                    root.mobileState.screen_unlocked = true;
+                }
             }
         }
     }

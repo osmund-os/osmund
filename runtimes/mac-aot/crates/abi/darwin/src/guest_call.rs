@@ -66,6 +66,66 @@ pub fn try_foreign_fp(fn_addr: usize, ints: &[u64], fps: &[f64]) -> Option<(u64,
     hook(fn_addr, ints, fps)
 }
 
+/// `CGPoint`/`CGSize` passed by value (2 doubles; passed in `xmm0, xmm1` on SysV64 and
+/// by hidden pointer in the positional register slot on Win64).
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct GuestPoint {
+    pub x: f64,
+    pub y: f64,
+}
+
+/// Calls `fn(ints..., point)` where `point` is a 16-byte `CGPoint`/`CGSize` struct passed by value.
+#[inline(never)]
+pub fn call_c_with_point(fn_addr: usize, ints: &[u64], x: f64, y: f64) -> u64 {
+    call_c_with_point_tail(fn_addr, ints, x, y, &[])
+}
+
+/// Calls a function taking `head_ints`, then a `CGPoint`/`NSPoint` by value, then `tail_ints`.
+#[inline(never)]
+pub fn call_c_with_point_tail(fn_addr: usize, head_ints: &[u64], x: f64, y: f64, tail_ints: &[u64]) -> u64 {
+    let hook = FP_INVOKER.load(Ordering::Acquire);
+    if hook != 0 {
+        let mut all_ints = Vec::with_capacity(head_ints.len() + tail_ints.len());
+        all_ints.extend_from_slice(head_ints);
+        all_ints.extend_from_slice(tail_ints);
+        let hook: GuestCFpInvoker = unsafe { std::mem::transmute(hook) };
+        if let Some(r) = hook(fn_addr, &all_ints, &[x, y]) {
+            return r.0;
+        }
+    }
+    let pt = GuestPoint { x, y };
+    #[cfg(not(windows))]
+    {
+        let mut all = [0u64; 6];
+        let mut k = 0;
+        for &v in head_ints.iter().chain(tail_ints.iter()) {
+            if k < 6 {
+                all[k] = v;
+                k += 1;
+            }
+        }
+        let f: extern "C-unwind" fn(u64, u64, u64, u64, u64, u64, GuestPoint) -> u64 = unsafe { std::mem::transmute(fn_addr) };
+        f(all[0], all[1], all[2], all[3], all[4], all[5], pt)
+    }
+    #[cfg(windows)]
+    {
+        let h = |i: usize| head_ints.get(i).copied().unwrap_or(0);
+        let t = |i: usize| tail_ints.get(i).copied().unwrap_or(0);
+        match (head_ints.len(), tail_ints.len()) {
+            (0, 0) => unsafe { std::mem::transmute::<usize, extern "C-unwind" fn(GuestPoint) -> u64>(fn_addr)(pt) },
+            (1, 0) => unsafe { std::mem::transmute::<usize, extern "C-unwind" fn(u64, GuestPoint) -> u64>(fn_addr)(h(0), pt) },
+            (2, 0) => unsafe { std::mem::transmute::<usize, extern "C-unwind" fn(u64, u64, GuestPoint) -> u64>(fn_addr)(h(0), h(1), pt) },
+            (3, 0) => unsafe { std::mem::transmute::<usize, extern "C-unwind" fn(u64, u64, u64, GuestPoint) -> u64>(fn_addr)(h(0), h(1), h(2), pt) },
+            (3, 1) => unsafe { std::mem::transmute::<usize, extern "C-unwind" fn(u64, u64, u64, GuestPoint, u64) -> u64>(fn_addr)(h(0), h(1), h(2), pt, t(0)) },
+            (4, 0) => unsafe { std::mem::transmute::<usize, extern "C-unwind" fn(u64, u64, u64, u64, GuestPoint) -> u64>(fn_addr)(h(0), h(1), h(2), h(3), pt) },
+            (4, 1) => unsafe { std::mem::transmute::<usize, extern "C-unwind" fn(u64, u64, u64, u64, GuestPoint, u64) -> u64>(fn_addr)(h(0), h(1), h(2), h(3), pt, t(0)) },
+            (5, 0) => unsafe { std::mem::transmute::<usize, extern "C-unwind" fn(u64, u64, u64, u64, u64, GuestPoint) -> u64>(fn_addr)(h(0), h(1), h(2), h(3), h(4), pt) },
+            _ => unsafe { std::mem::transmute::<usize, extern "C-unwind" fn(u64, u64, u64, u64, u64, u64, GuestPoint) -> u64>(fn_addr)(h(0), h(1), h(2), h(3), h(4), h(5), pt) },
+        }
+    }
+}
+
 /// `CGRect`/`NSRect` passed by value.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -79,6 +139,7 @@ pub struct GuestRect {
 /// Calls `fn(a0, a1, rect)` (two pointer arguments then a rect by value, as block
 /// invokes like `BOOL (^)(NSRect)` receive it) and returns the integer result. arm64 passes
 /// the rect in `d0..d3`; x86_64 passes it in memory on the stack.
+#[inline(never)]
 pub fn call_c_with_rect(fn_addr: usize, ints: &[u64], rect: GuestRect) -> u64 {
     let hook = FP_INVOKER.load(Ordering::Acquire);
     if hook != 0 {
@@ -89,9 +150,26 @@ pub fn call_c_with_rect(fn_addr: usize, ints: &[u64], rect: GuestRect) -> u64 {
     }
     let a = |i: usize| ints.get(i).copied().unwrap_or(0);
     fits(ints, 6);
-    // The rectangle is on the stack wherever it stands, and the rest are in registers.
-    let f: extern "C-unwind" fn(u64, u64, u64, u64, u64, u64, GuestRect) -> u64 = unsafe { std::mem::transmute(fn_addr) };
-    f(a(0), a(1), a(2), a(3), a(4), a(5), rect)
+    #[cfg(not(windows))]
+    {
+        // The rectangle is on the stack wherever it stands, and the rest are in registers.
+        let f: extern "C-unwind" fn(u64, u64, u64, u64, u64, u64, GuestRect) -> u64 = unsafe { std::mem::transmute(fn_addr) };
+        f(a(0), a(1), a(2), a(3), a(4), a(5), rect)
+    }
+    #[cfg(windows)]
+    {
+        // On Win64, a >8-byte struct (`GuestRect`) is passed by hidden pointer in the exact
+        // positional slot following the preceding integer arguments.
+        match ints.len() {
+            0 => unsafe { std::mem::transmute::<usize, extern "C-unwind" fn(GuestRect) -> u64>(fn_addr)(rect) },
+            1 => unsafe { std::mem::transmute::<usize, extern "C-unwind" fn(u64, GuestRect) -> u64>(fn_addr)(a(0), rect) },
+            2 => unsafe { std::mem::transmute::<usize, extern "C-unwind" fn(u64, u64, GuestRect) -> u64>(fn_addr)(a(0), a(1), rect) },
+            3 => unsafe { std::mem::transmute::<usize, extern "C-unwind" fn(u64, u64, u64, GuestRect) -> u64>(fn_addr)(a(0), a(1), a(2), rect) },
+            4 => unsafe { std::mem::transmute::<usize, extern "C-unwind" fn(u64, u64, u64, u64, GuestRect) -> u64>(fn_addr)(a(0), a(1), a(2), a(3), rect) },
+            5 => unsafe { std::mem::transmute::<usize, extern "C-unwind" fn(u64, u64, u64, u64, u64, GuestRect) -> u64>(fn_addr)(a(0), a(1), a(2), a(3), a(4), rect) },
+            _ => unsafe { std::mem::transmute::<usize, extern "C-unwind" fn(u64, u64, u64, u64, u64, u64, GuestRect) -> u64>(fn_addr)(a(0), a(1), a(2), a(3), a(4), a(5), rect) },
+        }
+    }
 }
 
 // --- Catching guest exceptions at top-level callouts ---
@@ -127,7 +205,7 @@ fn cxx_abi(name: &std::ffi::CStr) -> usize {
 
 /// Personality for the catching trampoline: the host C++ personality, so the trampoline's
 /// catch-all clause matches exceptions thrown through `__cxa_throw`.
-#[cfg(target_arch = "x86_64")]
+#[cfg(all(target_arch = "x86_64", unix))]
 extern "C" fn obuntu_try_personality(version: i32, actions: i32, class: u64, ue: *mut c_void, ctx: *mut c_void) -> i32 {
     static P: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
     let p = *P.get_or_init(|| cxx_abi(c"__gxx_personality_v0"));
@@ -140,7 +218,7 @@ extern "C" fn obuntu_try_personality(version: i32, actions: i32, class: u64, ue:
 
 // `obuntu_try_call(f, ctx)`: calls `f(ctx)`; returns 0, or the `_Unwind_Exception*` of an
 // exception that unwound out of `f` (a catch-all landing pad, as `catch (...)`).
-#[cfg(target_arch = "x86_64")]
+#[cfg(all(target_arch = "x86_64", unix))]
 std::arch::global_asm!(
     ".text",
     ".globl obuntu_try_call",
@@ -196,6 +274,18 @@ std::arch::global_asm!(
     ".text",
     personality = sym obuntu_try_personality,
 );
+
+#[cfg(all(target_arch = "x86_64", windows))]
+#[no_mangle]
+extern "C-unwind" fn obuntu_try_call(
+    f: unsafe extern "C-unwind" fn(*mut c_void),
+    ctx: *mut c_void,
+) -> *mut c_void {
+    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| unsafe { f(ctx) })) {
+        Ok(()) => std::ptr::null_mut(),
+        Err(_) => 1usize as *mut c_void,
+    }
+}
 
 /// Runs `f(ctx)` as a top-level callout: an exception escaping it is handed to the
 /// installed handler instead of unwinding into frames that cannot unwind. Returns false
@@ -280,6 +370,7 @@ fn fits<T>(args: &[T], most: usize) {
 /// Calls a function with up to eight plain arguments and up to eight doubles in
 /// floating-point registers (an Objective-C method taking a `CGPoint`/`CGSize`, or
 /// scalars), returning the integer result.
+#[inline(never)]
 pub fn call_c_fp(fn_addr: usize, ints: &[u64], fps: &[f64]) -> u64 {
     let hook = FP_INVOKER.load(Ordering::Acquire);
     if hook != 0 {
@@ -290,16 +381,69 @@ pub fn call_c_fp(fn_addr: usize, ints: &[u64], fps: &[f64]) -> u64 {
     }
     let a = |i: usize| ints.get(i).copied().unwrap_or(0);
     let d = |i: usize| fps.get(i).copied().unwrap_or(0.0);
-    // System V passes integer and floating-point arguments in separate register files, so
-    // unused trailing slots of either kind are ignored by the callee.
     fits(ints, 8);
     fits(fps, 8);
-    type F = extern "C-unwind" fn(u64, u64, u64, u64, u64, u64, f64, f64, f64, f64, f64, f64, f64, f64, u64, u64) -> u64;
-    let f: F = unsafe { std::mem::transmute(fn_addr) };
-    f(a(0), a(1), a(2), a(3), a(4), a(5), d(0), d(1), d(2), d(3), d(4), d(5), d(6), d(7), a(6), a(7))
+    #[cfg(not(windows))]
+    {
+        // System V passes integer and floating-point arguments in separate register files, so
+        // unused trailing slots of either kind are ignored by the callee.
+        type F = extern "C-unwind" fn(u64, u64, u64, u64, u64, u64, f64, f64, f64, f64, f64, f64, f64, f64, u64, u64) -> u64;
+        let f: F = unsafe { std::mem::transmute(fn_addr) };
+        f(a(0), a(1), a(2), a(3), a(4), a(5), d(0), d(1), d(2), d(3), d(4), d(5), d(6), d(7), a(6), a(7))
+    }
+    #[cfg(windows)]
+    {
+        // Win64 shares 4 positional register slots (`rcx/xmm0`, `rdx/xmm1`, `r8/xmm2`, `r9/xmm3`)
+        // followed by stack slots, so dispatch by the exact integer argument count.
+        match ints.len() {
+            0 => unsafe { std::mem::transmute::<usize, extern "C-unwind" fn(f64, f64, f64, f64, f64, f64, f64, f64) -> u64>(fn_addr)(d(0), d(1), d(2), d(3), d(4), d(5), d(6), d(7)) },
+            1 => unsafe { std::mem::transmute::<usize, extern "C-unwind" fn(u64, f64, f64, f64, f64, f64, f64, f64, f64) -> u64>(fn_addr)(a(0), d(0), d(1), d(2), d(3), d(4), d(5), d(6), d(7)) },
+            2 => unsafe { std::mem::transmute::<usize, extern "C-unwind" fn(u64, u64, f64, f64, f64, f64, f64, f64, f64, f64) -> u64>(fn_addr)(a(0), a(1), d(0), d(1), d(2), d(3), d(4), d(5), d(6), d(7)) },
+            3 => unsafe { std::mem::transmute::<usize, extern "C-unwind" fn(u64, u64, u64, f64, f64, f64, f64, f64, f64, f64, f64) -> u64>(fn_addr)(a(0), a(1), a(2), d(0), d(1), d(2), d(3), d(4), d(5), d(6), d(7)) },
+            4 => unsafe { std::mem::transmute::<usize, extern "C-unwind" fn(u64, u64, u64, u64, f64, f64, f64, f64, f64, f64, f64, f64) -> u64>(fn_addr)(a(0), a(1), a(2), a(3), d(0), d(1), d(2), d(3), d(4), d(5), d(6), d(7)) },
+            5 => unsafe { std::mem::transmute::<usize, extern "C-unwind" fn(u64, u64, u64, u64, u64, f64, f64, f64, f64, f64, f64, f64, f64) -> u64>(fn_addr)(a(0), a(1), a(2), a(3), a(4), d(0), d(1), d(2), d(3), d(4), d(5), d(6), d(7)) },
+            _ => unsafe { std::mem::transmute::<usize, extern "C-unwind" fn(u64, u64, u64, u64, u64, u64, f64, f64, f64, f64, f64, f64, f64, f64, u64, u64) -> u64>(fn_addr)(a(0), a(1), a(2), a(3), a(4), a(5), d(0), d(1), d(2), d(3), d(4), d(5), d(6), d(7), a(6), a(7)) },
+        }
+    }
+}
+
+/// Calls a method that gives back a single `f64` (e.g. `doubleValue`, `timeIntervalSinceReferenceDate`).
+/// Distinct from `call_c_for_pair` because Win64 returns a single `f64` directly in `xmm0`
+/// without a hidden `sret` pointer in `rcx`.
+#[inline(never)]
+pub fn call_c_for_f64(fn_addr: usize, ints: &[u64], fps: &[f64]) -> f64 {
+    let hook = FP_INVOKER.load(Ordering::Acquire);
+    if hook != 0 {
+        let hook: GuestCFpInvoker = unsafe { std::mem::transmute(hook) };
+        if let Some((_, d)) = hook(fn_addr, ints, fps) {
+            return d[0];
+        }
+    }
+    let a = |i: usize| ints.get(i).copied().unwrap_or(0);
+    let d = |i: usize| fps.get(i).copied().unwrap_or(0.0);
+    fits(ints, 6);
+    fits(fps, 4);
+    #[cfg(not(windows))]
+    {
+        let f: extern "C-unwind" fn(u64, u64, u64, u64, u64, u64, f64, f64, f64, f64) -> f64 = unsafe { std::mem::transmute(fn_addr) };
+        f(a(0), a(1), a(2), a(3), a(4), a(5), d(0), d(1), d(2), d(3))
+    }
+    #[cfg(windows)]
+    {
+        match ints.len() {
+            0 => unsafe { std::mem::transmute::<usize, extern "C-unwind" fn(f64, f64, f64, f64) -> f64>(fn_addr)(d(0), d(1), d(2), d(3)) },
+            1 => unsafe { std::mem::transmute::<usize, extern "C-unwind" fn(u64, f64, f64, f64, f64) -> f64>(fn_addr)(a(0), d(0), d(1), d(2), d(3)) },
+            2 => unsafe { std::mem::transmute::<usize, extern "C-unwind" fn(u64, u64, f64, f64, f64, f64) -> f64>(fn_addr)(a(0), a(1), d(0), d(1), d(2), d(3)) },
+            3 => unsafe { std::mem::transmute::<usize, extern "C-unwind" fn(u64, u64, u64, f64, f64, f64, f64) -> f64>(fn_addr)(a(0), a(1), a(2), d(0), d(1), d(2), d(3)) },
+            4 => unsafe { std::mem::transmute::<usize, extern "C-unwind" fn(u64, u64, u64, u64, f64, f64, f64, f64) -> f64>(fn_addr)(a(0), a(1), a(2), a(3), d(0), d(1), d(2), d(3)) },
+            5 => unsafe { std::mem::transmute::<usize, extern "C-unwind" fn(u64, u64, u64, u64, u64, f64, f64, f64, f64) -> f64>(fn_addr)(a(0), a(1), a(2), a(3), a(4), d(0), d(1), d(2), d(3)) },
+            _ => unsafe { std::mem::transmute::<usize, extern "C-unwind" fn(u64, u64, u64, u64, u64, u64, f64, f64, f64, f64) -> f64>(fn_addr)(a(0), a(1), a(2), a(3), a(4), a(5), d(0), d(1), d(2), d(3)) },
+        }
+    }
 }
 
 /// Calls a method that gives back two doubles, such as an `NSSize`.
+#[inline(never)]
 pub fn call_c_for_pair(fn_addr: usize, ints: &[u64], fps: &[f64]) -> (f64, f64) {
     let hook = FP_INVOKER.load(Ordering::Acquire);
     if hook != 0 {
@@ -314,12 +458,29 @@ pub fn call_c_for_pair(fn_addr: usize, ints: &[u64], fps: &[f64]) -> (f64, f64) 
     let d = |i: usize| fps.get(i).copied().unwrap_or(0.0);
     fits(ints, 6);
     fits(fps, 4);
-    let f: extern "C-unwind" fn(u64, u64, u64, u64, u64, u64, f64, f64, f64, f64) -> Pair = unsafe { std::mem::transmute(fn_addr) };
-    let p = f(a(0), a(1), a(2), a(3), a(4), a(5), d(0), d(1), d(2), d(3));
-    (p.0, p.1)
+    #[cfg(not(windows))]
+    {
+        let f: extern "C-unwind" fn(u64, u64, u64, u64, u64, u64, f64, f64, f64, f64) -> Pair = unsafe { std::mem::transmute(fn_addr) };
+        let p = f(a(0), a(1), a(2), a(3), a(4), a(5), d(0), d(1), d(2), d(3));
+        (p.0, p.1)
+    }
+    #[cfg(windows)]
+    {
+        let p = match ints.len() {
+            0 => unsafe { std::mem::transmute::<usize, extern "C-unwind" fn(f64, f64, f64, f64) -> Pair>(fn_addr)(d(0), d(1), d(2), d(3)) },
+            1 => unsafe { std::mem::transmute::<usize, extern "C-unwind" fn(u64, f64, f64, f64, f64) -> Pair>(fn_addr)(a(0), d(0), d(1), d(2), d(3)) },
+            2 => unsafe { std::mem::transmute::<usize, extern "C-unwind" fn(u64, u64, f64, f64, f64, f64) -> Pair>(fn_addr)(a(0), a(1), d(0), d(1), d(2), d(3)) },
+            3 => unsafe { std::mem::transmute::<usize, extern "C-unwind" fn(u64, u64, u64, f64, f64, f64, f64) -> Pair>(fn_addr)(a(0), a(1), a(2), d(0), d(1), d(2), d(3)) },
+            4 => unsafe { std::mem::transmute::<usize, extern "C-unwind" fn(u64, u64, u64, u64, f64, f64, f64, f64) -> Pair>(fn_addr)(a(0), a(1), a(2), a(3), d(0), d(1), d(2), d(3)) },
+            5 => unsafe { std::mem::transmute::<usize, extern "C-unwind" fn(u64, u64, u64, u64, u64, f64, f64, f64, f64) -> Pair>(fn_addr)(a(0), a(1), a(2), a(3), a(4), d(0), d(1), d(2), d(3)) },
+            _ => unsafe { std::mem::transmute::<usize, extern "C-unwind" fn(u64, u64, u64, u64, u64, u64, f64, f64, f64, f64) -> Pair>(fn_addr)(a(0), a(1), a(2), a(3), a(4), a(5), d(0), d(1), d(2), d(3)) },
+        };
+        (p.0, p.1)
+    }
 }
 
 /// Calls a method that gives back four doubles, such as an `NSEdgeInsets`.
+#[inline(never)]
 pub fn call_c_for_four(fn_addr: usize, ints: &[u64]) -> [f64; 4] {
     let hook = FP_INVOKER.load(Ordering::Acquire);
     if hook != 0 {
@@ -337,6 +498,7 @@ pub fn call_c_for_four(fn_addr: usize, ints: &[u64]) -> [f64; 4] {
 }
 
 /// Calls a method that takes a rectangle and gives one back.
+#[inline(never)]
 pub fn call_c_rect_for_rect(fn_addr: usize, ints: &[u64], r: GuestRect) -> GuestRect {
     let hook = FP_INVOKER.load(Ordering::Acquire);
     if hook != 0 {
@@ -347,8 +509,22 @@ pub fn call_c_rect_for_rect(fn_addr: usize, ints: &[u64], r: GuestRect) -> Guest
     }
     let a = |i: usize| ints.get(i).copied().unwrap_or(0);
     fits(ints, 5);
-    let f: extern "C-unwind" fn(u64, u64, u64, u64, u64, GuestRect) -> GuestRect = unsafe { std::mem::transmute(fn_addr) };
-    f(a(0), a(1), a(2), a(3), a(4), r)
+    #[cfg(not(windows))]
+    {
+        let f: extern "C-unwind" fn(u64, u64, u64, u64, u64, GuestRect) -> GuestRect = unsafe { std::mem::transmute(fn_addr) };
+        f(a(0), a(1), a(2), a(3), a(4), r)
+    }
+    #[cfg(windows)]
+    {
+        match ints.len() {
+            0 => unsafe { std::mem::transmute::<usize, extern "C-unwind" fn(GuestRect) -> GuestRect>(fn_addr)(r) },
+            1 => unsafe { std::mem::transmute::<usize, extern "C-unwind" fn(u64, GuestRect) -> GuestRect>(fn_addr)(a(0), r) },
+            2 => unsafe { std::mem::transmute::<usize, extern "C-unwind" fn(u64, u64, GuestRect) -> GuestRect>(fn_addr)(a(0), a(1), r) },
+            3 => unsafe { std::mem::transmute::<usize, extern "C-unwind" fn(u64, u64, u64, GuestRect) -> GuestRect>(fn_addr)(a(0), a(1), a(2), r) },
+            4 => unsafe { std::mem::transmute::<usize, extern "C-unwind" fn(u64, u64, u64, u64, GuestRect) -> GuestRect>(fn_addr)(a(0), a(1), a(2), a(3), r) },
+            _ => unsafe { std::mem::transmute::<usize, extern "C-unwind" fn(u64, u64, u64, u64, u64, GuestRect) -> GuestRect>(fn_addr)(a(0), a(1), a(2), a(3), a(4), r) },
+        }
+    }
 }
 
 /// Calls a block that takes two rectangles, with plain arguments before and after them.
@@ -369,17 +545,41 @@ pub fn call_c_with_two_rects(fn_addr: usize, before: u64, rects: [GuestRect; 2],
 mod argument_tests {
     use super::*;
 
-    extern "C" fn many(a: u64, _: u64, _: u64, p: f64, q: f64, b: u64, c: u64, d: u64, e: u64, g: u64) -> u64 {
-        a + 10 * (b + c + d) + 100 * e + 1000 * g + 10000 * (p + q) as u64
-    }
-    extern "C" fn after_rect(a: u64, _: u64, r: GuestRect, b: u64) -> u64 {
-        a + 10 * b + 100 * r.h as u64
-    }
-
-    /// No argument is lost, wherever it stands among the others.
+    #[cfg(unix)]
     #[test]
     fn every_argument_arrives() {
+        extern "C" fn many(a: u64, _: u64, _: u64, p: f64, q: f64, b: u64, c: u64, d: u64, e: u64, g: u64) -> u64 {
+            a + 10 * (b + c + d) + 100 * e + 1000 * g + 10000 * (p + q) as u64
+        }
+        extern "C" fn after_rect(a: u64, _: u64, r: GuestRect, b: u64) -> u64 {
+            a + 10 * b + 100 * r.h as u64
+        }
         assert_eq!(call_c_fp(many as *const () as usize, &[1, 0, 0, 1, 1, 1, 4, 5], &[2.0, 1.0]), 35431);
         assert_eq!(call_c_with_rect(after_rect as *const () as usize, &[1, 0, 2], GuestRect { x: 0.0, y: 0.0, w: 0.0, h: 3.0 }), 321);
+    }
+
+    #[test]
+    fn fp_pair_f64_and_rect_roundtrip() {
+        #[repr(C)]
+        struct Pair(f64, f64);
+        extern "C" fn add_fp(a: u64, b: u64, x: f64, y: f64) -> u64 {
+            a + b + (x * 10.0) as u64 + (y * 100.0) as u64
+        }
+        extern "C" fn ret_f64(a: u64, b: u64) -> f64 {
+            (a + b) as f64 + 0.5
+        }
+        extern "C" fn ret_pair(a: u64, b: u64, x: f64, y: f64) -> Pair {
+            Pair(a as f64 + x, b as f64 + y)
+        }
+        extern "C" fn shift_rect(_a: u64, _b: u64, r: GuestRect) -> GuestRect {
+            GuestRect { x: r.x + 1.0, y: r.y + 2.0, w: r.w + 3.0, h: r.h + 4.0 }
+        }
+        assert_eq!(call_c_fp(std::hint::black_box(add_fp as *const () as usize), &[1, 2], &[3.0, 4.0]), 433);
+        assert_eq!(call_c_for_f64(std::hint::black_box(ret_f64 as *const () as usize), &[10, 5], &[]), 15.5);
+        assert_eq!(call_c_for_pair(std::hint::black_box(ret_pair as *const () as usize), &[2, 3], &[0.25, 0.75]), (2.25, 3.75));
+        assert_eq!(
+            call_c_rect_for_rect(std::hint::black_box(shift_rect as *const () as usize), &[0, 0], GuestRect { x: 1.0, y: 2.0, w: 3.0, h: 4.0 }),
+            GuestRect { x: 2.0, y: 4.0, w: 6.0, h: 8.0 }
+        );
     }
 }

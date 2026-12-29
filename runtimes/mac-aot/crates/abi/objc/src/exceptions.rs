@@ -87,7 +87,8 @@ fn ensure_rtti() {
     }
     static RTTI: OnceLock<usize> = OnceLock::new();
     let rtti = *RTTI.get_or_init(|| {
-        let Some(vt) = cxx_abi("_ZTVN10__cxxabiv117__class_type_infoE") else { return 0 };
+        let vt = cxx_abi("_ZTVN10__cxxabiv117__class_type_infoE")
+            .unwrap_or(&OBJC_EHTYPE_VTABLE as *const EhtypeVtable as usize);
         let ti = Box::new(ClassTypeInfo { vtable: vt + 2 * std::mem::size_of::<usize>(), name: c"N4objc13objc_typeinfoE".as_ptr() });
         Box::leak(ti) as *const ClassTypeInfo as usize
     });

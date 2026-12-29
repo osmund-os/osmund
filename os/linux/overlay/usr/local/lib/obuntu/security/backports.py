@@ -22,7 +22,7 @@ import sys
 import time
 import urllib.request
 
-INDEX_URL = os.environ.get("OBUNTU_BACKPORTS_STATUS", "https://obuntu.dev/security-backports/status.json")
+INDEX_URL = os.environ.get("OSMUND_BACKPORTS_STATUS") or os.environ.get("OBUNTU_BACKPORTS_STATUS", "https://osmund.uk/security-backports/status.json")
 CACHE_USER = os.path.join(os.environ.get("XDG_CACHE_HOME", os.path.expanduser("~/.cache")), "obuntu", "security-backports.json")
 CACHE_SYSTEM = os.environ.get("OBUNTU_BACKPORTS_SYSCACHE", "/var/cache/obuntu/security-backports.json")
 # root (the updater) writes the system cache so obuntu-diag and every user read the same data

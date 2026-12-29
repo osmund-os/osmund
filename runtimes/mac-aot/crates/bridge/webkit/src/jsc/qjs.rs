@@ -94,6 +94,7 @@ pub struct JSClassDef {
     pub exotic: *mut JSClassExoticMethods,
 }
 
+#[cfg(has_quickjs)]
 extern "C" {
     pub fn JS_NewRuntime() -> *mut JSRuntime;
     pub fn JS_FreeRuntime(rt: *mut JSRuntime);
@@ -192,6 +193,215 @@ extern "C" {
     pub fn JS_MarkValue(rt: *mut JSRuntime, v: JSValue, mark: JSMarkFunc);
     pub fn JS_ComputeMemoryUsage(rt: *mut JSRuntime, usage: *mut JSMemoryUsage);
     pub fn JS_ToBigInt64(ctx: *mut JSContext, out: *mut i64, v: JSValue) -> c_int;
+}
+
+/// Link-safe fallback when building on hosts without static `libquickjs.a` (e.g. Windows, where
+/// `WKWebView` uses native Microsoft Edge WebView2 / V8 directly).
+#[cfg(not(has_quickjs))]
+pub unsafe fn JS_NewRuntime() -> *mut JSRuntime { std::ptr::null_mut() }
+#[cfg(not(has_quickjs))]
+pub unsafe fn JS_FreeRuntime(_rt: *mut JSRuntime) {}
+#[cfg(not(has_quickjs))]
+pub unsafe fn JS_SetMemoryLimit(_rt: *mut JSRuntime, _limit: usize) {}
+#[cfg(not(has_quickjs))]
+pub unsafe fn JS_SetMaxStackSize(_rt: *mut JSRuntime, _size: usize) {}
+#[cfg(not(has_quickjs))]
+pub unsafe fn JS_UpdateStackTop(_rt: *mut JSRuntime) {}
+#[cfg(not(has_quickjs))]
+pub unsafe fn JS_RunGC(_rt: *mut JSRuntime) {}
+#[cfg(not(has_quickjs))]
+pub unsafe fn JS_NewContext(_rt: *mut JSRuntime) -> *mut JSContext { std::ptr::null_mut() }
+#[cfg(not(has_quickjs))]
+pub unsafe fn JS_FreeContext(_ctx: *mut JSContext) {}
+#[cfg(not(has_quickjs))]
+pub unsafe fn JS_GetRuntime(_ctx: *mut JSContext) -> *mut JSRuntime { std::ptr::null_mut() }
+#[cfg(not(has_quickjs))]
+pub unsafe fn JS_SetContextOpaque(_ctx: *mut JSContext, _opaque: *mut c_void) {}
+#[cfg(not(has_quickjs))]
+pub unsafe fn JS_GetContextOpaque(_ctx: *mut JSContext) -> *mut c_void { std::ptr::null_mut() }
+#[cfg(not(has_quickjs))]
+pub unsafe fn JS_ExecutePendingJob(_rt: *mut JSRuntime, _pctx: *mut *mut JSContext) -> c_int { 0 }
+#[cfg(not(has_quickjs))]
+pub unsafe fn JS_IsJobPending(_rt: *mut JSRuntime) -> c_int { 0 }
+#[cfg(not(has_quickjs))]
+pub unsafe fn JS_NewClassID(pclass_id: *mut JSClassID) -> JSClassID {
+    static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(1);
+    let id = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    if !pclass_id.is_null() { unsafe { *pclass_id = id; } }
+    id
+}
+#[cfg(not(has_quickjs))]
+pub unsafe fn JS_NewClass(_rt: *mut JSRuntime, _class_id: JSClassID, _def: *const JSClassDef) -> c_int { 0 }
+#[cfg(not(has_quickjs))]
+pub unsafe fn JS_IsRegisteredClass(_rt: *mut JSRuntime, _class_id: JSClassID) -> c_int { 0 }
+#[cfg(not(has_quickjs))]
+pub unsafe fn JS_GetClassID(_v: JSValue) -> JSClassID { 0 }
+#[cfg(not(has_quickjs))]
+pub unsafe fn JS_SetOpaque(_obj: JSValue, _opaque: *mut c_void) {}
+#[cfg(not(has_quickjs))]
+pub unsafe fn JS_GetOpaque(_obj: JSValue, _class_id: JSClassID) -> *mut c_void { std::ptr::null_mut() }
+#[cfg(not(has_quickjs))]
+pub unsafe fn JS_GetAnyOpaque(_obj: JSValue, _class_id: *mut JSClassID) -> *mut c_void { std::ptr::null_mut() }
+#[cfg(not(has_quickjs))]
+pub unsafe fn JS_NewObjectProtoClass(_ctx: *mut JSContext, _proto: JSValue, _class_id: JSClassID) -> JSValue { UNDEFINED }
+#[cfg(not(has_quickjs))]
+pub unsafe fn JS_NewObject(_ctx: *mut JSContext) -> JSValue { UNDEFINED }
+#[cfg(not(has_quickjs))]
+pub unsafe fn JS_NewObjectProto(_ctx: *mut JSContext, _proto: JSValue) -> JSValue { UNDEFINED }
+#[cfg(not(has_quickjs))]
+pub unsafe fn JS_SetConstructorBit(_ctx: *mut JSContext, _func: JSValue, _val: c_int) -> c_int { 0 }
+#[cfg(not(has_quickjs))]
+pub unsafe fn __JS_FreeValue(_ctx: *mut JSContext, _v: JSValue) {}
+#[cfg(not(has_quickjs))]
+pub unsafe fn __JS_FreeValueRT(_rt: *mut JSRuntime, _v: JSValue) {}
+#[cfg(not(has_quickjs))]
+pub unsafe fn JS_FreeAtom(_ctx: *mut JSContext, _a: JSAtom) {}
+#[cfg(not(has_quickjs))]
+pub unsafe fn JS_DupAtom(_ctx: *mut JSContext, a: JSAtom) -> JSAtom { a }
+#[cfg(not(has_quickjs))]
+pub unsafe fn JS_NewAtomLen(_ctx: *mut JSContext, _s: *const c_char, _len: usize) -> JSAtom { 0 }
+#[cfg(not(has_quickjs))]
+pub unsafe fn JS_NewAtomUInt32(_ctx: *mut JSContext, _n: u32) -> JSAtom { 0 }
+#[cfg(not(has_quickjs))]
+pub unsafe fn JS_AtomToValue(_ctx: *mut JSContext, _a: JSAtom) -> JSValue { UNDEFINED }
+#[cfg(not(has_quickjs))]
+pub unsafe fn JS_AtomToString(_ctx: *mut JSContext, _a: JSAtom) -> JSValue { UNDEFINED }
+#[cfg(not(has_quickjs))]
+pub unsafe fn JS_ValueToAtom(_ctx: *mut JSContext, _v: JSValue) -> JSAtom { 0 }
+#[cfg(not(has_quickjs))]
+pub unsafe fn JS_Throw(_ctx: *mut JSContext, _obj: JSValue) -> JSValue { EXCEPTION }
+#[cfg(not(has_quickjs))]
+pub unsafe fn JS_GetException(_ctx: *mut JSContext) -> JSValue { NULL }
+#[cfg(not(has_quickjs))]
+pub unsafe fn JS_HasException(_ctx: *mut JSContext) -> c_int { 0 }
+#[cfg(not(has_quickjs))]
+pub unsafe fn JS_IsError(_ctx: *mut JSContext, _v: JSValue) -> c_int { 0 }
+#[cfg(not(has_quickjs))]
+pub unsafe fn JS_NewError(_ctx: *mut JSContext) -> JSValue { UNDEFINED }
+#[cfg(not(has_quickjs))]
+pub unsafe fn JS_ThrowTypeError(_ctx: *mut JSContext, _fmt: *const c_char) -> JSValue { EXCEPTION }
+#[cfg(not(has_quickjs))]
+pub unsafe fn JS_ToBool(_ctx: *mut JSContext, _v: JSValue) -> c_int { 0 }
+#[cfg(not(has_quickjs))]
+pub unsafe fn JS_ToFloat64(_ctx: *mut JSContext, pres: *mut f64, _v: JSValue) -> c_int {
+    if !pres.is_null() { unsafe { *pres = 0.0; } }
+    -1
+}
+#[cfg(not(has_quickjs))]
+pub unsafe fn JS_ToString(_ctx: *mut JSContext, _v: JSValue) -> JSValue { UNDEFINED }
+#[cfg(not(has_quickjs))]
+pub unsafe fn JS_ToCStringLen2(_ctx: *mut JSContext, plen: *mut usize, _v: JSValue, _cesu8: c_int) -> *const c_char {
+    if !plen.is_null() { unsafe { *plen = 0; } }
+    std::ptr::null()
+}
+#[cfg(not(has_quickjs))]
+pub unsafe fn JS_FreeCString(_ctx: *mut JSContext, _p: *const c_char) {}
+#[cfg(not(has_quickjs))]
+pub unsafe fn JS_NewStringLen(_ctx: *mut JSContext, _s: *const c_char, _len: usize) -> JSValue { UNDEFINED }
+#[cfg(not(has_quickjs))]
+pub unsafe fn JS_NewBigInt64(_ctx: *mut JSContext, _v: i64) -> JSValue { UNDEFINED }
+#[cfg(not(has_quickjs))]
+pub unsafe fn JS_NewBigUint64(_ctx: *mut JSContext, _v: u64) -> JSValue { UNDEFINED }
+#[cfg(not(has_quickjs))]
+pub unsafe fn JS_StrictEq(_ctx: *mut JSContext, a: JSValue, b: JSValue) -> c_int { (a.tag == b.tag && a.u == b.u) as c_int }
+#[cfg(not(has_quickjs))]
+pub unsafe fn JS_SameValue(_ctx: *mut JSContext, a: JSValue, b: JSValue) -> c_int { (a.tag == b.tag && a.u == b.u) as c_int }
+#[cfg(not(has_quickjs))]
+pub unsafe fn JS_GetPropertyInternal(_ctx: *mut JSContext, _obj: JSValue, _prop: JSAtom, _receiver: JSValue, _throw_ref: c_int) -> JSValue { UNDEFINED }
+#[cfg(not(has_quickjs))]
+pub unsafe fn JS_GetPropertyStr(_ctx: *mut JSContext, _obj: JSValue, _prop: *const c_char) -> JSValue { UNDEFINED }
+#[cfg(not(has_quickjs))]
+pub unsafe fn JS_GetPropertyUint32(_ctx: *mut JSContext, _obj: JSValue, _idx: u32) -> JSValue { UNDEFINED }
+#[cfg(not(has_quickjs))]
+pub unsafe fn JS_SetPropertyInternal(_ctx: *mut JSContext, _obj: JSValue, _prop: JSAtom, _val: JSValue, _this: JSValue, _flags: c_int) -> c_int { -1 }
+#[cfg(not(has_quickjs))]
+pub unsafe fn JS_SetPropertyUint32(_ctx: *mut JSContext, _obj: JSValue, _idx: u32, _val: JSValue) -> c_int { -1 }
+#[cfg(not(has_quickjs))]
+pub unsafe fn JS_SetPropertyStr(_ctx: *mut JSContext, _obj: JSValue, _prop: *const c_char, _val: JSValue) -> c_int { -1 }
+#[cfg(not(has_quickjs))]
+pub unsafe fn JS_HasProperty(_ctx: *mut JSContext, _obj: JSValue, _prop: JSAtom) -> c_int { 0 }
+#[cfg(not(has_quickjs))]
+pub unsafe fn JS_DeleteProperty(_ctx: *mut JSContext, _obj: JSValue, _prop: JSAtom, _flags: c_int) -> c_int { 0 }
+#[cfg(not(has_quickjs))]
+pub unsafe fn JS_DefinePropertyValue(_ctx: *mut JSContext, _obj: JSValue, _prop: JSAtom, _val: JSValue, _flags: c_int) -> c_int { -1 }
+#[cfg(not(has_quickjs))]
+pub unsafe fn JS_DefinePropertyGetSet(_ctx: *mut JSContext, _obj: JSValue, _prop: JSAtom, _getter: JSValue, _setter: JSValue, _flags: c_int) -> c_int { -1 }
+#[cfg(not(has_quickjs))]
+pub unsafe fn JS_GetOwnProperty(_ctx: *mut JSContext, _desc: *mut JSPropertyDescriptor, _obj: JSValue, _prop: JSAtom) -> c_int { 0 }
+#[cfg(not(has_quickjs))]
+pub unsafe fn JS_GetOwnPropertyNames(_ctx: *mut JSContext, ptab: *mut *mut JSPropertyEnum, plen: *mut u32, _obj: JSValue, _flags: c_int) -> c_int {
+    if !ptab.is_null() { unsafe { *ptab = std::ptr::null_mut(); } }
+    if !plen.is_null() { unsafe { *plen = 0; } }
+    0
+}
+#[cfg(not(has_quickjs))]
+pub unsafe fn JS_SetPrototype(_ctx: *mut JSContext, _obj: JSValue, _proto: JSValue) -> c_int { -1 }
+#[cfg(not(has_quickjs))]
+pub unsafe fn JS_GetPrototype(_ctx: *mut JSContext, _v: JSValue) -> JSValue { NULL }
+#[cfg(not(has_quickjs))]
+pub unsafe fn JS_IsInstanceOf(_ctx: *mut JSContext, _v: JSValue, _ctor: JSValue) -> c_int { 0 }
+#[cfg(not(has_quickjs))]
+pub unsafe fn JS_IsFunction(_ctx: *mut JSContext, _v: JSValue) -> c_int { 0 }
+#[cfg(not(has_quickjs))]
+pub unsafe fn JS_IsConstructor(_ctx: *mut JSContext, _v: JSValue) -> c_int { 0 }
+#[cfg(not(has_quickjs))]
+pub unsafe fn JS_IsArray(_ctx: *mut JSContext, _v: JSValue) -> c_int { 0 }
+#[cfg(not(has_quickjs))]
+pub unsafe fn JS_NewArray(_ctx: *mut JSContext) -> JSValue { UNDEFINED }
+#[cfg(not(has_quickjs))]
+pub unsafe fn JS_NewDate(_ctx: *mut JSContext, _ms: f64) -> JSValue { UNDEFINED }
+#[cfg(not(has_quickjs))]
+pub unsafe fn JS_GetGlobalObject(_ctx: *mut JSContext) -> JSValue { UNDEFINED }
+#[cfg(not(has_quickjs))]
+pub unsafe fn JS_Call(_ctx: *mut JSContext, _func: JSValue, _this: JSValue, _argc: c_int, _argv: *mut JSValue) -> JSValue { UNDEFINED }
+#[cfg(not(has_quickjs))]
+pub unsafe fn JS_CallConstructor(_ctx: *mut JSContext, _func: JSValue, _argc: c_int, _argv: *mut JSValue) -> JSValue { UNDEFINED }
+#[cfg(not(has_quickjs))]
+pub unsafe fn JS_Eval(_ctx: *mut JSContext, _input: *const c_char, _len: usize, _filename: *const c_char, _flags: c_int) -> JSValue { UNDEFINED }
+#[cfg(not(has_quickjs))]
+pub unsafe fn JS_EvalThis(_ctx: *mut JSContext, _this: JSValue, _input: *const c_char, _len: usize, _filename: *const c_char, _flags: c_int) -> JSValue { UNDEFINED }
+#[cfg(not(has_quickjs))]
+pub unsafe fn JS_ParseJSON(_ctx: *mut JSContext, _buf: *const c_char, _len: usize, _filename: *const c_char) -> JSValue { UNDEFINED }
+#[cfg(not(has_quickjs))]
+pub unsafe fn JS_JSONStringify(_ctx: *mut JSContext, _obj: JSValue, _replacer: JSValue, _space: JSValue) -> JSValue { UNDEFINED }
+#[cfg(not(has_quickjs))]
+pub unsafe fn JS_NewArrayBuffer(_ctx: *mut JSContext, _buf: *mut u8, _len: usize, _free_func: Option<JSFreeArrayBufferData>, _opaque: *mut c_void, _shared: c_int) -> JSValue { UNDEFINED }
+#[cfg(not(has_quickjs))]
+pub unsafe fn JS_NewArrayBufferCopy(_ctx: *mut JSContext, _buf: *const u8, _len: usize) -> JSValue { UNDEFINED }
+#[cfg(not(has_quickjs))]
+pub unsafe fn JS_GetArrayBuffer(_ctx: *mut JSContext, psize: *mut usize, _obj: JSValue) -> *mut u8 {
+    if !psize.is_null() { unsafe { *psize = 0; } }
+    std::ptr::null_mut()
+}
+#[cfg(not(has_quickjs))]
+pub unsafe fn JS_NewTypedArray(_ctx: *mut JSContext, _argc: c_int, _argv: *mut JSValue, _kind: c_int) -> JSValue { UNDEFINED }
+#[cfg(not(has_quickjs))]
+pub unsafe fn JS_GetTypedArrayBuffer(_ctx: *mut JSContext, _obj: JSValue, off: *mut usize, len: *mut usize, bpe: *mut usize) -> JSValue {
+    if !off.is_null() { unsafe { *off = 0; } }
+    if !len.is_null() { unsafe { *len = 0; } }
+    if !bpe.is_null() { unsafe { *bpe = 0; } }
+    UNDEFINED
+}
+#[cfg(not(has_quickjs))]
+pub unsafe fn JS_NewPromiseCapability(_ctx: *mut JSContext, _resolving_funcs: *mut JSValue) -> JSValue { UNDEFINED }
+#[cfg(not(has_quickjs))]
+pub unsafe fn js_free(_ctx: *mut JSContext, _p: *mut c_void) {}
+#[cfg(not(has_quickjs))]
+pub unsafe fn js_malloc(_ctx: *mut JSContext, _size: usize) -> *mut c_void { std::ptr::null_mut() }
+#[cfg(not(has_quickjs))]
+pub unsafe fn JS_SetRuntimeOpaque(_rt: *mut JSRuntime, _opaque: *mut c_void) {}
+#[cfg(not(has_quickjs))]
+pub unsafe fn JS_GetRuntimeOpaque(_rt: *mut JSRuntime) -> *mut c_void { std::ptr::null_mut() }
+#[cfg(not(has_quickjs))]
+pub unsafe fn JS_MarkValue(_rt: *mut JSRuntime, _v: JSValue, _mark: JSMarkFunc) {}
+#[cfg(not(has_quickjs))]
+pub unsafe fn JS_ComputeMemoryUsage(_rt: *mut JSRuntime, usage: *mut JSMemoryUsage) {
+    if !usage.is_null() { unsafe { *usage = JSMemoryUsage::default(); } }
+}
+#[cfg(not(has_quickjs))]
+pub unsafe fn JS_ToBigInt64(_ctx: *mut JSContext, out: *mut i64, _v: JSValue) -> c_int {
+    if !out.is_null() { unsafe { *out = 0; } }
+    -1
 }
 
 /// `JS_MarkFunc`, handed to `gc_mark` hooks and passed on to `JS_MarkValue`.

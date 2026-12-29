@@ -21,7 +21,11 @@ obuntu-bridge-wayland = { path = "../bridge/wayland" }
 obuntu-macho = { path = "../core/macho" }
 obuntu-mac-pkg = { path = "../pkg" }
 obuntu-mac-runtime = { path = "../core/runtime" }
+obuntu-platform = { path = "../core/platform" }
 obuntu-telemetry = { path = "../core/telemetry" }
+
+[target.'cfg(target_os = "windows")'.dependencies]
+obuntu-platform-windows = { path = "../platform/windows" }
 
 [lints]
 workspace = true

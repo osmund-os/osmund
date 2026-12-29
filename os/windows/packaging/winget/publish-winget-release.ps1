@@ -44,7 +44,7 @@ foreach ($f in @("OSmund.OSmundForWindows.yaml", "OSmund.OSmundForWindows.instal
     $txt = Get-Content -Raw -Path $p
     $txt = $txt -replace '(?m)^PackageVersion: .*$', "PackageVersion: $Version"
     $txt = $txt -replace '(?m)^ReleaseDate: .*$', "ReleaseDate: $Today"
-    $txt = $txt -replace 'releases/download/v[^/]+/OSmund-Windows-Setup-v[^-]+-x64\.exe', "releases/download/v$Version/OSmund-Windows-Setup-v$Version-x64.exe"
+    $txt = $txt -replace 'releases/download/(windows-)?v[^/]+/OSmund-Windows-Setup-v[^-]+-x64\.exe', "releases/download/windows-v$Version/OSmund-Windows-Setup-v$Version-x64.exe"
     $txt = $txt -replace '(?m)^    InstallerSha256: .*$', "    InstallerSha256: $Sha"
     [System.IO.File]::WriteAllText($p, $txt, (New-Object System.Text.UTF8Encoding($false)))
 }
@@ -58,5 +58,5 @@ if ($Winget) {
 Write-Host ""
 Write-Host "[winget] Ready to publish:" -ForegroundColor Green
 Write-Host "  1. Sign $OutExe with Authenticode (Azure Trusted Signing)"
-Write-Host "  2. gh release create v$Version $OutExe -R osmund-os/osmund --title 'OSmund for Windows v$Version'"
+Write-Host "  2. gh release create windows-v$Version $OutExe -R osmund-os/osmund --title 'OSmund for Windows v$Version'"
 Write-Host "  3. Submit packaging/winget/OSmund.OSmundForWindows*.yaml to https://github.com/microsoft/winget-pkgs (manifests/o/OSmund/OSmundForWindows/$Version/)"

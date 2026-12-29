@@ -570,12 +570,12 @@ fn analyze_stubs(img: &MachOImage, data: &[u8], out: &mut FixupAnalysis) {
         }
     }
     if let Some((ind_off, ind_count)) = img.indirect_symtab {
-        let syms = img.parse_symtab(data);
-        if !syms.is_empty() {
-            // Build symbol -> GOT VA lookup from parsed binds + indirect pointer sections.
-            let mut got_by_sym = std::collections::HashMap::<String, u64>::new();
+        if img.symtab.is_some() {
+            // Build symbol -> GOT VA lookup using zero-alloc O(1) symtab lookups (avoids
+            // allocating Strings for hundreds of thousands of unrelated local/debug symbols).
+            let mut got_by_sym = std::collections::HashMap::<&str, u64>::with_capacity(out.binds.len());
             for b in &out.binds {
-                got_by_sym.entry(b.symbol.clone()).or_insert(b.address);
+                got_by_sym.entry(b.symbol.as_str()).or_insert(b.address);
             }
             for seg in &img.segments {
                 for sec in &seg.sections {
@@ -590,9 +590,9 @@ fn analyze_stubs(img: &MachOImage, data: &[u8], out: &mut FixupAnalysis) {
                             let Ok(sym_idx) = read_u32_le(data, ind_off as usize + (base_idx + i) * 4) else {
                                 break;
                             };
-                            if let Some(sym) = syms.get(sym_idx as usize) {
+                            if let Some(name) = img.symtab_name(data, sym_idx as usize) {
                                 got_by_sym
-                                    .entry(sym.name.clone())
+                                    .entry(name)
                                     .or_insert(sec.addr + (i as u64) * 8);
                             }
                         }
@@ -615,13 +615,13 @@ fn analyze_stubs(img: &MachOImage, data: &[u8], out: &mut FixupAnalysis) {
                         let Ok(sym_idx) = read_u32_le(data, ind_off as usize + (base_idx + i) * 4) else {
                             break;
                         };
-                        if let Some(sym) = syms.get(sym_idx as usize) {
-                            if !sym.name.is_empty() {
+                        if let Some(name) = img.symtab_name(data, sym_idx as usize) {
+                            if !name.is_empty() {
                                 out.stubs.push(StubMapping {
                                     stub_va: sec.addr + (i as u64) * stride,
                                     stub_size: sec.reserved2,
-                                    got_va: got_by_sym.get(&sym.name).copied(),
-                                    symbol: sym.name.clone(),
+                                    got_va: got_by_sym.get(name).copied(),
+                                    symbol: name.to_owned(),
                                 });
                             }
                         }

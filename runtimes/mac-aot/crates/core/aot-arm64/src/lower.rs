@@ -4,8 +4,9 @@
 use crate::a64_decode::{
     decode, A64Insn, AddrMode, AtomicOp, MemWidth, ShiftKind, VecArith,
 };
+use crate::abi_bridge::{entry_trampoline_for_abi, TargetAbi};
 use crate::context::{
-    cond_truth_mask, NO_ADDRESS, OFF_ABI_CALL, OFF_EXCL_ADDR, OFF_EXCL_VAL, OFF_EXCL_VAL2, OFF_GUEST_BASE, OFF_HOST_BASE, OFF_IBR_DISPATCH, OFF_NZCV,
+    cond_truth_mask, NO_ADDRESS, OFF_ABI_CALL, OFF_EXCL_ADDR, OFF_EXCL_VAL, OFF_EXCL_VAL2, OFF_HOST_BASE, OFF_IBR_DISPATCH, OFF_NZCV,
     OFF_PC, OFF_SIMD_EXEC, OFF_SVC_DISPATCH, OFF_TPIDR, OFF_TPIDRRO, OFF_V, OFF_X,
 };
 use crate::x64_asm::{Cc, Reg, X64Emitter, Xmm};
@@ -192,6 +193,8 @@ fn compute_branch_targets(text_bytes: &[u8], insn_count: usize) -> Vec<u64> {
 }
 
 /// Translate an ARM64 `__TEXT,__text` byte slice into native x86_64 machine code.
+/// Translate an ARM64 `__TEXT,__text` section to native x86_64 machine code for the current
+/// host ABI (`SysV64` on Linux, `Win64` on Windows).
 ///
 /// - `text_va`: guest virtual address of the start of `text_bytes`.
 /// - `image_base`: preferred guest image base (`__TEXT` vmaddr) so PC-relative addresses are slide-independent.
@@ -202,13 +205,25 @@ pub fn translate_arm64_text(
     image_base: u64,
     stub_targets: &HashMap<u64, u32>,
 ) -> AotCodeOutput {
+    translate_arm64_text_for_abi(text_bytes, text_va, image_base, stub_targets, TargetAbi::host())
+}
+
+/// Translate an ARM64 `__TEXT,__text` section to native x86_64 machine code targeting `abi`
+/// (`TargetAbi::SysV64` for Linux or `TargetAbi::Win64` for native Windows).
+pub fn translate_arm64_text_for_abi(
+    text_bytes: &[u8],
+    text_va: u64,
+    image_base: u64,
+    stub_targets: &HashMap<u64, u32>,
+    abi: TargetAbi,
+) -> AotCodeOutput {
     let insn_count = text_bytes.len() / 4;
     let text_end_va = text_va.wrapping_add((insn_count as u64) * 4);
     let target_bits = compute_branch_targets(text_bytes, insn_count);
     let is_target = |i: usize| -> bool {
         i < insn_count && ((target_bits[i >> 6] >> (i & 63)) & 1) != 0
     };
-    let mut asm = X64Emitter::with_capacity(insn_count.saturating_mul(12).max(256));
+    let mut asm = X64Emitter::with_capacity(insn_count.saturating_mul(24).max(256));
     let mut pc_map = Vec::<(u64, u32)>::with_capacity(insn_count);
     let mut pending = Vec::<PendingBranch>::with_capacity(insn_count / 6);
     let mut pending_slow_rets = Vec::<usize>::with_capacity(insn_count / 16);
@@ -237,8 +252,20 @@ pub fn translate_arm64_text(
             stats.decoded_insns += 1;
         }
 
-        // Peephole fusion when the following instruction is not a branch target.
-        if idx + 1 < insn_count && !is_target(idx + 1) {
+        // Peephole fusion when `insn` is a fusible head and the next instruction is not a branch target.
+        let peephole_head = matches!(
+            insn,
+            A64Insn::Adrp { rd, .. } if rd < 31
+        ) || matches!(
+            insn,
+            A64Insn::SubImm { set_flags: true, rd: 31, .. }
+                | A64Insn::SubReg { set_flags: true, rd: 31, .. }
+                | A64Insn::AddImm { set_flags: true, rd: 31, .. }
+                | A64Insn::AddReg { set_flags: true, rd: 31, .. }
+                | A64Insn::LogicImm { op: 3, rd: 31, .. }
+                | A64Insn::LogicReg { op: 3, invert: false, rd: 31, .. }
+        );
+        if peephole_head && idx + 1 < insn_count && !is_target(idx + 1) {
             let off2 = (idx + 1) * 4;
             let word2 = u32::from_le_bytes([
                 text_bytes[off2],
@@ -366,6 +393,7 @@ pub fn translate_arm64_text(
             &mut pending,
             &mut pending_slow_rets,
             &mut stats,
+            abi,
         );
         idx += 1;
     }
@@ -382,10 +410,7 @@ pub fn translate_arm64_text(
     asm.ret();
     let dispatch_pos = asm.pos();
     asm.patch_rel32(not_exit, dispatch_pos);
-    asm.mov_rr(Reg::Rdi, Reg::R15);
-    asm.sub_ri(Reg::Rsp, 8, true);
-    asm.call_m(Reg::R15, OFF_IBR_DISPATCH);
-    asm.add_ri(Reg::Rsp, 8, true);
+    emit_host_call_ctx_rsi(&mut asm, OFF_IBR_DISPATCH, abi, false);
     asm.test_rr(Reg::Rax, Reg::Rax, true);
     let ret_done = asm.jcc_rel32_placeholder(Cc::E);
     asm.jmp_r(Reg::Rax);
@@ -395,11 +420,8 @@ pub fn translate_arm64_text(
 
     // Emit shared fallback trap/ibr tail if a branch leaves `__text`.
     let fallback_ibr_off = asm.pos();
-    // Expects target guest VA in rsi; calls `ibr_dispatch(ctx: rdi=r15, target: rsi)` and jumps to result.
-    asm.mov_rr(Reg::Rdi, Reg::R15);
-    asm.sub_ri(Reg::Rsp, 8, true);
-    asm.call_m(Reg::R15, OFF_IBR_DISPATCH);
-    asm.add_ri(Reg::Rsp, 8, true);
+    // Expects target guest VA in rsi; calls `ibr_dispatch(ctx, target)` and jumps to result.
+    emit_host_call_ctx_rsi(&mut asm, OFF_IBR_DISPATCH, abi, false);
     asm.test_rr(Reg::Rax, Reg::Rax, true);
     let zero_ret = asm.jcc_rel32_placeholder(Cc::E);
     asm.jmp_r(Reg::Rax);
@@ -444,28 +466,56 @@ pub fn translate_arm64_text(
     }
 }
 
-/// The way in: `fn(ctx, native code)`. Keeps the registers a function must, and notes where the
-/// stack was, for returns that do not match a call.
+/// The way in: `fn(ctx, native code)` for the current host ABI. Keeps the registers a function
+/// must, and notes where the stack was, for returns that do not match a call.
 pub fn entry_trampoline() -> Vec<u8> {
-    let mut asm = X64Emitter::with_capacity(96);
-    let kept = [Reg::Rbx, Reg::Rbp, Reg::R12, Reg::R13, Reg::R14, Reg::R15];
-    kept.iter().for_each(|&r| asm.push(r));
-    asm.mov_rr(Reg::R15, Reg::Rdi);
-    asm.mov_rm(Reg::R14, Reg::R15, OFF_GUEST_BASE);
-    asm.mov_rm(Reg::Rax, Reg::R15, OFF_HOST_BASE);
-    asm.push(Reg::Rax);
-    asm.sub_ri(Reg::Rsp, 8, true);
-    asm.mov_ri64(Reg::Rax, AOT_EXIT_SENTINEL);
-    asm.mov_mr(Reg::R15, OFF_X + 30 * 8, Reg::Rax);
-    asm.push(Reg::Rax);
-    asm.mov_mr(Reg::R15, OFF_HOST_BASE, Reg::Rsp);
-    asm.call_r(Reg::Rsi);
-    asm.add_ri(Reg::Rsp, 16, true);
-    asm.pop(Reg::Rax);
-    asm.mov_mr(Reg::R15, OFF_HOST_BASE, Reg::Rax);
-    kept.iter().rev().for_each(|&r| asm.pop(r));
-    asm.ret();
-    asm.into_bytes()
+    entry_trampoline_for_abi(TargetAbi::host())
+}
+
+/// Emit a native host runtime helper call `fn(ctx: *mut Arm64Context, arg1: u64)` where `arg1`
+/// is already in `rsi`. If `rsp_aligned16` is false (`RSP = 16n+8`), aligns to 16 bytes; on Win64
+/// also reserves the mandatory 32-byte shadow space.
+fn emit_host_call_ctx_rsi(asm: &mut X64Emitter, helper_off: i32, abi: TargetAbi, rsp_aligned16: bool) {
+    match abi {
+        TargetAbi::SysV64 => {
+            asm.mov_rr(Reg::Rdi, Reg::R15);
+            if !rsp_aligned16 {
+                asm.sub_ri(Reg::Rsp, 8, true);
+            }
+            asm.call_m(Reg::R15, helper_off);
+            if !rsp_aligned16 {
+                asm.add_ri(Reg::Rsp, 8, true);
+            }
+        }
+        TargetAbi::Win64 => {
+            asm.mov_rr(Reg::Rdx, Reg::Rsi);
+            asm.mov_rr(Reg::Rcx, Reg::R15);
+            let adj = if rsp_aligned16 { 32 } else { 40 };
+            asm.sub_ri(Reg::Rsp, adj, true);
+            asm.call_m(Reg::R15, helper_off);
+            asm.add_ri(Reg::Rsp, adj, true);
+        }
+    }
+}
+
+/// Emit a native host runtime helper call `fn(ctx: *mut Arm64Context, imm: u32)`.
+fn emit_host_call_ctx_imm32(asm: &mut X64Emitter, helper_off: i32, imm: u32, abi: TargetAbi) {
+    match abi {
+        TargetAbi::SysV64 => {
+            asm.mov_rr(Reg::Rdi, Reg::R15);
+            asm.mov32_ri(Reg::Rsi, imm);
+            asm.sub_ri(Reg::Rsp, 8, true);
+            asm.call_m(Reg::R15, helper_off);
+            asm.add_ri(Reg::Rsp, 8, true);
+        }
+        TargetAbi::Win64 => {
+            asm.mov_rr(Reg::Rcx, Reg::R15);
+            asm.mov32_ri(Reg::Rdx, imm);
+            asm.sub_ri(Reg::Rsp, 40, true);
+            asm.call_m(Reg::R15, helper_off);
+            asm.add_ri(Reg::Rsp, 40, true);
+        }
+    }
 }
 
 #[inline]
@@ -622,6 +672,7 @@ fn lower_insn(
     pending: &mut Vec<PendingBranch>,
     pending_slow_rets: &mut Vec<usize>,
     stats: &mut AotTranslationStats,
+    abi: TargetAbi,
 ) {
     match insn {
         A64Insn::Nop | A64Insn::PacStrip => {}
@@ -641,17 +692,13 @@ fn lower_insn(
         A64Insn::Brk(_) => asm.ud2(),
         // An illegal instruction, as on a processor that does not have it.
         A64Insn::Udf(_) => asm.ud2(),
-        A64Insn::Unknown(word) => call_simd_exec(asm, word),
-        A64Insn::SimdExec(word) => call_simd_exec(asm, word),
+        A64Insn::Unknown(word) => call_simd_exec(asm, word, abi),
+        A64Insn::SimdExec(word) => call_simd_exec(asm, word, abi),
 
         A64Insn::Svc(imm) => {
             emit_guest_va(asm, Reg::Rax, guest_va + 4, image_base);
             asm.mov_mr(Reg::R15, OFF_PC, Reg::Rax);
-            asm.mov_rr(Reg::Rdi, Reg::R15);
-            asm.mov32_ri(Reg::Rsi, imm as u32);
-            asm.sub_ri(Reg::Rsp, 8, true);
-            asm.call_m(Reg::R15, OFF_SVC_DISPATCH);
-            asm.add_ri(Reg::Rsp, 8, true);
+            emit_host_call_ctx_imm32(asm, OFF_SVC_DISPATCH, imm as u32, abi);
         }
 
         A64Insn::Mrs { rt, sysreg } => {
@@ -694,11 +741,7 @@ fn lower_insn(
             if let Some(&import_idx) = stub_targets.get(&target) {
                 // Tail call into external Darwin/ObjC/Swift ABI function
                 stats.stub_calls_bound += 1;
-                asm.mov_rr(Reg::Rdi, Reg::R15);
-                asm.mov32_ri(Reg::Rsi, import_idx);
-                asm.sub_ri(Reg::Rsp, 8, true);
-                asm.call_m(Reg::R15, OFF_ABI_CALL);
-                asm.add_ri(Reg::Rsp, 8, true);
+                emit_host_call_ctx_imm32(asm, OFF_ABI_CALL, import_idx, abi);
                 emit_ret_reg(asm, 30, pending_slow_rets);
             } else {
                 let patch = asm.jmp_rel32_placeholder();
@@ -716,11 +759,7 @@ fn lower_insn(
 
             if let Some(&import_idx) = stub_targets.get(&target) {
                 stats.stub_calls_bound += 1;
-                asm.mov_rr(Reg::Rdi, Reg::R15);
-                asm.mov32_ri(Reg::Rsi, import_idx);
-                asm.sub_ri(Reg::Rsp, 8, true);
-                asm.call_m(Reg::R15, OFF_ABI_CALL);
-                asm.add_ri(Reg::Rsp, 8, true);
+                emit_host_call_ctx_imm32(asm, OFF_ABI_CALL, import_idx, abi);
             } else {
                 // Push expected guest return PC (keeps host RSP 16-byte aligned before `call`)
                 asm.push(Reg::Rax);
@@ -778,10 +817,7 @@ fn lower_insn(
 
         A64Insn::Br { rn } => {
             load_xr(asm, Reg::Rsi, rn, true);
-            asm.mov_rr(Reg::Rdi, Reg::R15);
-            asm.sub_ri(Reg::Rsp, 8, true);
-            asm.call_m(Reg::R15, OFF_IBR_DISPATCH);
-            asm.add_ri(Reg::Rsp, 8, true);
+            emit_host_call_ctx_rsi(asm, OFF_IBR_DISPATCH, abi, false);
             asm.test_rr(Reg::Rax, Reg::Rax, true);
             let done_jump = asm.jcc_rel32_placeholder(Cc::E);
             asm.jmp_r(Reg::Rax);
@@ -796,9 +832,8 @@ fn lower_insn(
             emit_guest_va(asm, Reg::Rax, ret_va, image_base);
             asm.mov_mr(Reg::R15, x_off(30), Reg::Rax);
             asm.push(Reg::Rax); // expected guest return PC for callee's RSB-paired RET
-            asm.mov_rr(Reg::Rdi, Reg::R15);
-            // Note: RSP is 16n right after `push rax`, so `call_m` sees 16n -> callee gets 16n+8!
-            asm.call_m(Reg::R15, OFF_IBR_DISPATCH);
+            // Note: RSP is 16n right after `push rax`!
+            emit_host_call_ctx_rsi(asm, OFF_IBR_DISPATCH, abi, true);
             asm.test_rr(Reg::Rax, Reg::Rax, true);
             let skip_call = asm.jcc_rel32_placeholder(Cc::E);
             asm.call_r(Reg::Rax);
@@ -1533,7 +1568,7 @@ fn lower_insn(
                 asm.movss_load(Xmm::Xmm1, Reg::R15, v_off(rm));
             }
             asm.sse_binop(prefix, opcode, Xmm::Xmm0, Xmm::Xmm1);
-            store_unless_nan(asm, word, rd, Xmm::Xmm0, is64);
+            store_unless_nan(asm, word, rd, Xmm::Xmm0, is64, abi);
         }
 
         A64Insn::FpUnary { is64, op, rd, rn } => match op {
@@ -1575,7 +1610,7 @@ fn lower_insn(
                     asm.movss_load(Xmm::Xmm0, Reg::R15, v_off(rn));
                     asm.sse_binop(Some(0xf3), 0x51, Xmm::Xmm0, Xmm::Xmm0);
                 }
-                store_unless_nan(asm, word, rd, Xmm::Xmm0, is64);
+                store_unless_nan(asm, word, rd, Xmm::Xmm0, is64, abi);
             }
             3 => {
                 // FCVT D, S (cvtss2sd)
@@ -1593,7 +1628,7 @@ fn lower_insn(
 
         A64Insn::FpMadd { is64, neg, sub, rd, rn, rm, ra } => {
             if !std::arch::is_x86_feature_detected!("fma") {
-                call_simd_exec(asm, word);
+                call_simd_exec(asm, word, abi);
                 return;
             }
             for (x, r) in [(Xmm::Xmm0, rn), (Xmm::Xmm1, rm), (Xmm::Xmm2, ra)] {
@@ -1607,7 +1642,7 @@ fn lower_insn(
                 (true, true) => 0xbb,
             };
             asm.emit_slice(&[0xc4, 0xe2, if is64 { 0xf9 } else { 0x79 }, op, 0xd1]);
-            store_unless_nan(asm, word, rd, Xmm::Xmm2, is64);
+            store_unless_nan(asm, word, rd, Xmm::Xmm2, is64, abi);
         }
 
         A64Insn::Fcmp { is64, zero, rn, rm } => {
@@ -1692,7 +1727,7 @@ fn lower_insn(
                 }
             };
             store_xr(asm, rd, Reg::Rax, int64);
-            or_simd_exec(asm, word, too_large);
+            or_simd_exec(asm, word, too_large, abi);
         }
 
         A64Insn::IntToFp { fp64, int64, unsigned, rd, rn } => {
@@ -1711,7 +1746,7 @@ fn lower_insn(
             }
             store_scalar_fp(asm, rd, Xmm::Xmm0, fp64);
             if let Some(too_large) = too_large {
-                or_simd_exec(asm, word, too_large);
+                or_simd_exec(asm, word, too_large, abi);
             }
         }
 
@@ -1860,7 +1895,7 @@ fn lower_insn(
                 asm.mov_mr(Reg::R15, v_off(vd) + 8, Reg::Rcx);
             }
             if let Some(found_nan) = found_nan {
-                or_simd_exec(asm, word, found_nan);
+                or_simd_exec(asm, word, found_nan, abi);
             }
         }
 
@@ -1896,31 +1931,27 @@ fn lower_insn(
     }
 }
 
-fn call_simd_exec(asm: &mut X64Emitter, word: u32) {
-    asm.mov_rr(Reg::Rdi, Reg::R15);
-    asm.mov32_ri(Reg::Rsi, word);
-    asm.sub_ri(Reg::Rsp, 8, true);
-    asm.call_m(Reg::R15, OFF_SIMD_EXEC);
-    asm.add_ri(Reg::Rsp, 8, true);
+fn call_simd_exec(asm: &mut X64Emitter, word: u32, abi: TargetAbi) {
+    emit_host_call_ctx_imm32(asm, OFF_SIMD_EXEC, word, abi);
 }
 
 /// End an instruction: what the quick code before it could not do, jumping here from `slow`, is
 /// done by `simd_exec` instead.
-fn or_simd_exec(asm: &mut X64Emitter, word: u32, slow: usize) {
+fn or_simd_exec(asm: &mut X64Emitter, word: u32, slow: usize, abi: TargetAbi) {
     let done = asm.jmp_rel32_placeholder();
     let here = asm.pos();
     asm.patch_rel32(slow, here);
-    call_simd_exec(asm, word);
+    call_simd_exec(asm, word, abi);
     let end = asm.pos();
     asm.patch_rel32(done, end);
 }
 
 /// Store a result. Arm and Intel make different NaNs, so those are worked out again.
-fn store_unless_nan(asm: &mut X64Emitter, word: u32, rd: u8, src: Xmm, is64: bool) {
+fn store_unless_nan(asm: &mut X64Emitter, word: u32, rd: u8, src: Xmm, is64: bool, abi: TargetAbi) {
     if is64 { asm.ucomisd(src, src) } else { asm.ucomiss(src, src) }
     let nan = asm.jcc_rel32_placeholder(Cc::P);
     store_scalar_fp(asm, rd, src, is64);
-    or_simd_exec(asm, word, nan);
+    or_simd_exec(asm, word, nan, abi);
 }
 
 /// Before an exclusive store: goes to what is returned if this thread's last exclusive load was

@@ -143,7 +143,7 @@ fn strategies() -> &'static Strategies {
         }
     })
 }
-extern "C" fn strategy_type<const N: usize>(_request: usize) -> MetadataResponse {
+extern "sysv64" fn strategy_type<const N: usize>(_request: usize) -> MetadataResponse {
     let s = strategies();
     let md = [s.decode_dates, s.encode_dates, s.decode_keys, s.encode_keys][N];
     MetadataResponse { value: md as *const c_void, state: 0 }
@@ -349,7 +349,7 @@ fn formatting_type() -> u64 {
         crate::metadata::intern_mangled_type("10Foundation11JSONEncoderC16OutputFormattingV", crate::metadata::KIND_STRUCT, 8, 8, d).0 as u64
     })
 }
-extern "C" fn formatting_accessor(_request: usize) -> MetadataResponse {
+extern "sysv64" fn formatting_accessor(_request: usize) -> MetadataResponse {
     MetadataResponse { value: formatting_type() as *const c_void, state: 0 }
 }
 extern "C" fn formatting<const BITS: u64>(f: &mut SwiftFrame) {
@@ -388,7 +388,7 @@ entries! {
     obuntu_codable_format_slashes = formatting::<PLAIN_SLASHES>;
 }
 
-extern "C" fn coder_type<const N: usize>(_request: usize) -> MetadataResponse {
+extern "sysv64" fn coder_type<const N: usize>(_request: usize) -> MetadataResponse {
     MetadataResponse { value: classes()[N].md as *const c_void, state: 0 }
 }
 

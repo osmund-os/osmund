@@ -10,6 +10,7 @@ use crate::support::*;
 use obuntu_abi_objc::blocks::{block_release, host_block};
 use obuntu_abi_objc::runtime::objc_release;
 use std::collections::{BTreeMap, HashMap};
+#[cfg(unix)]
 use std::os::unix::fs::MetadataExt;
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -649,14 +650,23 @@ extern "C-unwind" fn fv_computer_name(_: Id, _: Sel) -> Id {
 extern "C-unwind" fn fv_mod_date(this: Id, _: Sel) -> Id {
     let url = fv_url(this, std::ptr::null());
     let Some(meta) = url_path(url).and_then(|p| std::fs::metadata(p).ok()) else { return NIL };
+    #[cfg(unix)]
     let secs = meta.mtime() as f64 + meta.mtime_nsec() as f64 * 1e-9;
+    #[cfg(not(unix))]
+    let secs = meta.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0.0, |d| d.as_secs_f64());
     objc_autorelease(crate::url_date::nsdate_from_unix_secs(secs))
 }
 extern "C-unwind" fn fv_persistent_id(this: Id, _: Sel) -> Id {
     let url = fv_url(this, std::ptr::null());
     let Some(path) = url_path(url) else { return NIL };
     let key = match std::fs::metadata(&path) {
+        #[cfg(unix)]
         Ok(m) => format!("{}:{}:{}:{}", m.dev(), m.ino(), m.mtime(), m.mtime_nsec()),
+        #[cfg(not(unix))]
+        Ok(m) => {
+            let ns = m.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_nanos());
+            format!("{}:{ns}", m.len())
+        }
         Err(_) => path.to_string_lossy().into_owned(),
     };
     text(&key)

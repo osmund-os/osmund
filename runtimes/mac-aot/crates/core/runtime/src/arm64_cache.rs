@@ -16,6 +16,7 @@ use obuntu_aot_arm64::translate_arm64_text;
 use std::collections::HashMap;
 use std::fs::{self, File};
 use std::io::{Read, Seek, SeekFrom, Write};
+#[cfg(unix)]
 use std::os::unix::io::AsRawFd;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -32,6 +33,7 @@ extern "C" {
 const PROT_READ: i32 = 1;
 const PROT_WRITE: i32 = 2;
 const PROT_EXEC: i32 = 4;
+#[cfg(unix)]
 const MAP_PRIVATE: i32 = 0x02;
 const MAP_PRIVATE_ANON: i32 = 0x22;
 const MADV_HUGEPAGE: i32 = 14;
@@ -231,7 +233,13 @@ pub(crate) fn cache_dir() -> Option<PathBuf> {
             return Some(PathBuf::from(trimmed).join("obuntu-mac-aot").join("arm64-v2"));
         }
     }
-    let home = std::env::var("HOME").ok()?;
+    if let Ok(local) = std::env::var("LOCALAPPDATA") {
+        let trimmed = local.trim();
+        if !trimmed.is_empty() {
+            return Some(PathBuf::from(trimmed).join("obuntu-mac-aot").join("arm64-v2"));
+        }
+    }
+    let home = std::env::var("HOME").or_else(|_| std::env::var("USERPROFILE")).ok()?;
     if home.trim().is_empty() {
         return None;
     }
@@ -307,7 +315,8 @@ fn read_cache_file_mapped(path: &Path) -> Option<MappedArm64Code> {
         return None;
     }
 
-    // Zero-copy demand-paged read+exec mapping directly from Linux page cache!
+    // Zero-copy demand-paged read+exec mapping directly from page cache on Unix!
+    #[cfg(unix)]
     let mut native_ptr = unsafe {
         mmap(
             std::ptr::null_mut(),
@@ -318,8 +327,11 @@ fn read_cache_file_mapped(path: &Path) -> Option<MappedArm64Code> {
             PAGE_SIZE as i64,
         )
     };
+    #[cfg(not(unix))]
+    let mut native_ptr: *mut u8 = std::ptr::null_mut();
+
     if native_ptr.is_null() || native_ptr as isize == -1 {
-        // Fallback if cache filesystem is mounted `noexec`.
+        // Fallback if cache filesystem is mounted `noexec` or non-Unix host.
         file.seek(SeekFrom::Start(PAGE_SIZE as u64)).ok()?;
         let mut buf = vec![0u8; emitted_bytes as usize];
         file.read_exact(&mut buf).ok()?;
@@ -337,7 +349,7 @@ fn read_cache_file_mapped(path: &Path) -> Option<MappedArm64Code> {
     let pc_offsets = if pcmap_bytes == 0 {
         PcOffsets::Owned(Vec::new())
     } else {
-        #[cfg(target_endian = "little")]
+        #[cfg(all(unix, target_endian = "little"))]
         let mapped = unsafe {
             mmap(
                 std::ptr::null_mut(),
@@ -348,7 +360,7 @@ fn read_cache_file_mapped(path: &Path) -> Option<MappedArm64Code> {
                 pc_file_off,
             )
         };
-        #[cfg(target_endian = "big")]
+        #[cfg(not(all(unix, target_endian = "little")))]
         let mapped = std::ptr::null_mut::<u8>();
 
         if !mapped.is_null() && mapped as isize != -1 {

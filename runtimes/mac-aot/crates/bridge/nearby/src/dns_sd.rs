@@ -31,6 +31,7 @@ struct Reference {
 }
 extern "C" {
     fn eventfd(from: u32, flags: c_int) -> c_int;
+    #[cfg(unix)]
     fn read(fd: c_int, at: *mut c_void, n: usize) -> isize;
     fn write(fd: c_int, at: *const c_void, n: usize) -> isize;
     fn close(fd: c_int) -> c_int;
@@ -199,11 +200,14 @@ extern "C" fn file(r: usize) -> c_int {
 }
 extern "C" fn process(r: usize) -> i32 {
     let Some(mail) = all().get(&r).map(|r| r.mail.clone()) else { return BAD_REFERENCE };
-    // It waits until there is something, as apps that call this without looking expect.
-    const IN: i32 = 1;
-    unsafe { crate::net::poll(&mut [mail.1, IN], 1, -1) };
-    let mut n = 0u64;
-    unsafe { read(mail.1, &raw mut n as *mut c_void, 8) };
+    #[cfg(unix)]
+    {
+        // It waits until there is something, as apps that call this without looking expect.
+        const IN: i32 = 1;
+        unsafe { crate::net::poll(&mut [mail.1, IN], 1, -1) };
+        let mut n = 0u64;
+        unsafe { read(mail.1, &raw mut n as *mut c_void, 8) };
+    }
     let f = mail.0.lock().unwrap_or_else(|e| e.into_inner()).waiting.pop_front();
     if let Some(f) = f {
         f(r);

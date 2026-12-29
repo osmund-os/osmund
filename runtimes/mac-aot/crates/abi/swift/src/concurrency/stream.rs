@@ -496,7 +496,7 @@ fn stream_next() -> u64 {
 
 macro_rules! accessors {
     ($($name:ident, $flavour:ident, $field:ident;)*) => {$(
-        extern "C" fn $name(_request: usize, a: usize, b: usize, c: usize) -> metadata::MetadataResponse {
+        extern "sysv64" fn $name(_request: usize, a: usize, b: usize, c: usize) -> metadata::MetadataResponse {
             gtype::access(types($flavour).$field, [a, b, c])
         }
     )*};
@@ -514,7 +514,7 @@ pub fn register_symbols(syms: &mut HashMap<&'static str, usize>) {
     let mut add = |name: String, v: usize| {
         syms.insert(name.leak(), v);
     };
-    type Accessor = extern "C" fn(usize, usize, usize, usize) -> metadata::MetadataResponse;
+    type Accessor = extern "sysv64" fn(usize, usize, usize, usize) -> metadata::MetadataResponse;
     let accessors: [[Accessor; 6]; 2] = [[ma_s, ma_sc, ma_si, ma_sp, ma_sy, ma_st], [ma_t, ma_tc, ma_ti, ma_tp, ma_ty, ma_tt]];
     for flavour in [Plain, Throwing] {
         let t = types(flavour);

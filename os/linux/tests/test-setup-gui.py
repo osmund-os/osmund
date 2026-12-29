@@ -116,7 +116,7 @@ class ObuntuPhonePackageSplitTests(unittest.TestCase):
 
     def test_desktop_file_has_required_keys(self):
         desktop = (ROOT / "overlay/usr/share/applications/obuntu-setup-gui.desktop").read_text(encoding="utf-8")
-        for key in ("Type=Application", "Name=Obuntu Setup Customizer", "Exec=obuntu-setup-gui", "StartupWMClass=dev.obuntu.setup"):
+        for key in ("Type=Application", "Name=OSmund Setup Customizer", "Exec=obuntu-setup-gui", "StartupWMClass=dev.obuntu.setup"):
             self.assertIn(key, desktop)
 
 

@@ -1,0 +1,2371 @@
+//! Real Native Windows Mach-O Dynamic Linker & Execution Engine (`arm64` AOT + `x86_64` Direct).
+//!
+//! Executes **unmodified macOS binaries** (`CPU_TYPE_ARM64` and `CPU_TYPE_X86_64`) natively on
+//! Windows 11 with zero Wine, zero VM, zero WSL:
+//! - Contiguous VA-faithful Mach-O segment mapping (`VirtualAlloc`) with strict W^X (`VirtualProtect`)
+//! - Full `LC_DYLD_CHAINED_FIXUPS` + `LC_DYLD_INFO` rebases, binds, lazy binds, and Darwin TLV (`__thread_vars`)
+//! - For **ARM64**: translates `__TEXT,__text` to native **Win64 x86_64** (`TargetAbi::Win64`) via
+//!   `obuntu-aot-arm64` and executes through `entry_trampoline_for_abi(TargetAbi::Win64)`
+//! - For **x86_64**: executes unmodified macOS x86_64 instructions directly on the Windows CPU,
+//!   bridging host UCRT functions via zero-overhead `emit_sysv_to_win64_thunk` machine-code thunks
+//!   and native `extern "sysv64"` Darwin `libSystem.B.dylib` ABI shims.
+
+#![allow(non_snake_case, non_camel_case_types)]
+
+use crate::win32_ffi::{get_proc, load_dll, DWORD};
+use obuntu_aot_arm64::abi_bridge::{
+    emit_sysv_to_win64_thunk, emit_win64_to_sysv_thunk, entry_trampoline_for_abi, TargetAbi,
+};
+use obuntu_aot_arm64::simd_exec::obuntu_a64_simd_exec;
+use obuntu_aot_arm64::{translate_arm64_text_for_abi, Arm64Context, AOT_EXIT_SENTINEL};
+use obuntu_macho::fat::{select_slice, ArchPreference};
+use obuntu_macho::fixups::analyze_fixups;
+use obuntu_macho::{Arch, MachOImage};
+use obuntu_platform::{platform, MemProt};
+use std::cell::Cell;
+use std::collections::HashMap;
+use std::ffi::{c_char, c_int, c_void, CStr, CString};
+use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Mutex, OnceLock};
+
+type LPVOID = *mut c_void;
+
+#[link(name = "kernel32")]
+unsafe extern "system" {
+    fn VirtualAlloc(addr: LPVOID, size: usize, alloc_type: DWORD, prot: DWORD) -> LPVOID;
+    fn VirtualProtect(addr: LPVOID, size: usize, new_prot: DWORD, old_prot: *mut DWORD) -> i32;
+    fn VirtualFree(addr: LPVOID, size: usize, free_type: DWORD) -> i32;
+    fn TlsAlloc() -> DWORD;
+    fn TlsGetValue(idx: DWORD) -> LPVOID;
+    fn TlsSetValue(idx: DWORD, val: LPVOID) -> i32;
+    fn GetSystemTimePreciseAsFileTime(ft: *mut u64);
+    fn GetFullPathNameA(
+        lpFileName: *const c_char,
+        nBufferLength: DWORD,
+        lpBuffer: *mut c_char,
+        lpFilePart: *mut *mut c_char,
+    ) -> DWORD;
+}
+
+unsafe extern "C" {
+    fn malloc(n: usize) -> *mut c_void;
+    fn calloc(nmemb: usize, size: usize) -> *mut c_void;
+    fn realloc(p: *mut c_void, n: usize) -> *mut c_void;
+    fn free(p: *mut c_void);
+    fn memcpy(dst: *mut c_void, src: *const c_void, n: usize) -> *mut c_void;
+    fn memmove(dst: *mut c_void, src: *const c_void, n: usize) -> *mut c_void;
+    fn memset(dst: *mut c_void, c: c_int, n: usize) -> *mut c_void;
+    fn memcmp(a: *const c_void, b: *const c_void, n: usize) -> c_int;
+    fn memchr(s: *const c_void, c: c_int, n: usize) -> *mut c_void;
+    fn strlen(s: *const c_char) -> usize;
+    fn strcmp(a: *const c_char, b: *const c_char) -> c_int;
+    fn strncmp(a: *const c_char, b: *const c_char, n: usize) -> c_int;
+    fn strcpy(dst: *mut c_char, src: *const c_char) -> *mut c_char;
+    fn strncpy(dst: *mut c_char, src: *const c_char, n: usize) -> *mut c_char;
+    fn strchr(s: *const c_char, c: c_int) -> *mut c_char;
+    fn strrchr(s: *const c_char, c: c_int) -> *mut c_char;
+    fn strstr(haystack: *const c_char, needle: *const c_char) -> *mut c_char;
+    fn strspn(s: *const c_char, accept: *const c_char) -> usize;
+    fn strtol(s: *const c_char, end: *mut *mut c_char, base: c_int) -> i32;
+    fn atoi(s: *const c_char) -> c_int;
+    fn rand() -> c_int;
+    fn srand(seed: u32);
+    fn _strdup(s: *const c_char) -> *mut c_char;
+    fn getenv(name: *const c_char) -> *mut c_char;
+    fn _putenv_s(name: *const c_char, val: *const c_char) -> c_int;
+    fn _errno() -> *mut c_int;
+    fn __acrt_iob_func(idx: u32) -> *mut c_void;
+    fn fopen(path: *const c_char, mode: *const c_char) -> *mut c_void;
+    fn _fdopen(fd: c_int, mode: *const c_char) -> *mut c_void;
+    fn fclose(f: *mut c_void) -> c_int;
+    fn fread(ptr: *mut c_void, sz: usize, n: usize, f: *mut c_void) -> usize;
+    fn fwrite(ptr: *const c_void, sz: usize, n: usize, f: *mut c_void) -> usize;
+    fn fgetc(f: *mut c_void) -> c_int;
+    fn fputc(c: c_int, f: *mut c_void) -> c_int;
+    fn fputs(s: *const c_char, f: *mut c_void) -> c_int;
+    fn fgets(s: *mut c_char, n: c_int, f: *mut c_void) -> *mut c_char;
+    fn puts(s: *const c_char) -> c_int;
+    fn putchar(c: c_int) -> c_int;
+    fn fflush(f: *mut c_void) -> c_int;
+    fn feof(f: *mut c_void) -> c_int;
+    fn ferror(f: *mut c_void) -> c_int;
+    fn clearerr(f: *mut c_void);
+    fn _fileno(f: *mut c_void) -> c_int;
+    fn _isatty(fd: c_int) -> c_int;
+    fn _open(path: *const c_char, oflag: c_int, pmode: c_int) -> c_int;
+    fn _close(fd: c_int) -> c_int;
+    fn strerror(errnum: c_int) -> *mut c_char;
+    fn perror(s: *const c_char);
+    fn setlocale(cat: c_int, loc: *const c_char) -> *mut c_char;
+    fn raise(sig: c_int) -> c_int;
+    fn abort() -> !;
+    fn _time64(t: *mut i64) -> i64;
+    fn _gmtime64_s(tm_out: *mut c_void, t: *const i64) -> c_int;
+    fn _localtime64_s(tm_out: *mut c_void, t: *const i64) -> c_int;
+    fn _mktime64(tm_in: *mut c_void) -> i64;
+    fn _mkgmtime64(tm_in: *mut c_void) -> i64;
+    fn strftime(buf: *mut c_char, max: usize, fmt: *const c_char, tm_in: *const c_void) -> usize;
+    fn erf(x: f64) -> f64;
+    fn erfc(x: f64) -> f64;
+    fn fdim(x: f64, y: f64) -> f64;
+    fn frexp(x: f64, exp: *mut c_int) -> f64;
+    fn ldexp(x: f64, exp: c_int) -> f64;
+    fn lgamma(x: f64) -> f64;
+    fn logb(x: f64) -> f64;
+    fn modf(x: f64, iptr: *mut f64) -> f64;
+    fn nextafter(x: f64, y: f64) -> f64;
+    fn remainder(x: f64, y: f64) -> f64;
+    fn scalbln(x: f64, n: i32) -> f64;
+    fn tgamma(x: f64) -> f64;
+}
+
+const MEM_COMMIT: DWORD = 0x1000;
+const MEM_RESERVE: DWORD = 0x2000;
+const MEM_RELEASE: DWORD = 0x8000;
+const PAGE_READONLY: DWORD = 0x02;
+const PAGE_READWRITE: DWORD = 0x04;
+const PAGE_EXECUTE_READ: DWORD = 0x20;
+
+// ---------------------------------------------------------------------------
+// Exact Darwin ABI Data Structures (__sFILE, _RuneLocale, struct stat, tm, TLV)
+// ---------------------------------------------------------------------------
+
+#[repr(C)]
+struct DarwinFile {
+    _p: *mut u8,        // +0: null forces inline getc/putc into slow path
+    _r: i32,            // +8: 0
+    _w: i32,            // +12: 0
+    _flags: i16,        // +16
+    _file: i16,         // +18: fd
+    _rest: [u8; 132],   // +20..152 (exact macOS 64-bit struct __sFILE size)
+    host_file: *mut c_void,
+}
+
+impl DarwinFile {
+    const fn empty(fd: i16) -> Self {
+        Self {
+            _p: std::ptr::null_mut(),
+            _r: 0,
+            _w: 0,
+            _flags: 0,
+            _file: fd,
+            _rest: [0; 132],
+            host_file: std::ptr::null_mut(),
+        }
+    }
+}
+
+static mut DARWIN_STDIN: DarwinFile = DarwinFile::empty(0);
+static mut DARWIN_STDOUT: DarwinFile = DarwinFile::empty(1);
+static mut DARWIN_STDERR: DarwinFile = DarwinFile::empty(2);
+static mut DARWIN_STDIN_PTR: *mut DarwinFile = std::ptr::addr_of_mut!(DARWIN_STDIN);
+static mut DARWIN_STDOUT_PTR: *mut DarwinFile = std::ptr::addr_of_mut!(DARWIN_STDOUT);
+static mut DARWIN_STDERR_PTR: *mut DarwinFile = std::ptr::addr_of_mut!(DARWIN_STDERR);
+static STACK_CHK_GUARD: u64 = 0x00A1_B2C3_D4E5_F600;
+static mut DARWIN_ENVIRON_PTR: *mut *mut c_char = std::ptr::null_mut();
+
+fn init_darwin_stdio_and_env() {
+    static ONCE: OnceLock<()> = OnceLock::new();
+    ONCE.get_or_init(|| unsafe {
+        DARWIN_STDIN.host_file = __acrt_iob_func(0);
+        DARWIN_STDOUT.host_file = __acrt_iob_func(1);
+        DARWIN_STDERR.host_file = __acrt_iob_func(2);
+        let mut env_ptrs: Vec<*mut c_char> = Vec::new();
+        for (k, v) in std::env::vars() {
+            if let Ok(cs) = CString::new(format!("{k}={v}")) {
+                env_ptrs.push(cs.into_raw());
+            }
+        }
+        env_ptrs.push(std::ptr::null_mut());
+        let leaked = env_ptrs.into_boxed_slice();
+        DARWIN_ENVIRON_PTR = Box::leak(leaked).as_mut_ptr();
+    });
+}
+
+#[inline]
+unsafe fn host_file_of(df: *mut c_void) -> *mut c_void {
+    if df.is_null() {
+        return std::ptr::null_mut();
+    }
+    unsafe { (*(df as *mut DarwinFile)).host_file }
+}
+
+unsafe fn wrap_host_file(hf: *mut c_void) -> *mut c_void {
+    if hf.is_null() {
+        return std::ptr::null_mut();
+    }
+    let fd = unsafe { _fileno(hf) } as i16;
+    let b = Box::new(DarwinFile {
+        _p: std::ptr::null_mut(),
+        _r: 0,
+        _w: 0,
+        _flags: 0,
+        _file: fd,
+        _rest: [0; 132],
+        host_file: hf,
+    });
+    Box::into_raw(b) as *mut c_void
+}
+
+// Exact Darwin `<runetype.h>` `_RuneLocale`
+#[repr(C)]
+struct DarwinRuneLocale {
+    magic: [u8; 8],
+    encoding: [u8; 32],
+    sgetrune: usize,
+    sputrune: usize,
+    invalid_rune: i32,
+    runetype: [u32; 256],
+    maplower: [i32; 256],
+    mapupper: [i32; 256],
+    _pad_ext: i32,
+    runetype_ext: [usize; 2],
+    maplower_ext: [usize; 2],
+    mapupper_ext: [usize; 2],
+    variable: usize,
+    variable_len: i32,
+    ncharclasses: i32,
+    charclasses: usize,
+}
+
+const fn build_rune_locale() -> DarwinRuneLocale {
+    let mut rt = [0u32; 256];
+    let mut lo = [0i32; 256];
+    let mut up = [0i32; 256];
+    let mut i = 0usize;
+    while i < 256 {
+        lo[i] = i as i32;
+        up[i] = i as i32;
+        let b = i as u8;
+        let mut f = 0u32;
+        if b <= 0x1f || b == 0x7f { f |= 0x0000_0200; }
+        if b == b' ' || b == b'\t' { f |= 0x0002_0000; }
+        if b == b' ' || (b >= 0x09 && b <= 0x0d) { f |= 0x0000_4000; }
+        if b >= b'0' && b <= b'9' {
+            f |= 0x0000_0400 | 0x0001_0000 | 0x0000_0800 | 0x0004_0000 | ((b - b'0') as u32);
+        }
+        if b >= b'A' && b <= b'Z' {
+            f |= 0x0000_0100 | 0x0000_8000 | 0x0000_0800 | 0x0004_0000;
+            lo[i] = (b + 32) as i32;
+            if b <= b'F' { f |= 0x0001_0000 | ((b - b'A' + 10) as u32); }
+        }
+        if b >= b'a' && b <= b'z' {
+            f |= 0x0000_0100 | 0x0000_1000 | 0x0000_0800 | 0x0004_0000;
+            up[i] = (b - 32) as i32;
+            if b <= b'f' { f |= 0x0001_0000 | ((b - b'a' + 10) as u32); }
+        }
+        if b == b' ' { f |= 0x0004_0000; }
+        if (b >= 0x21 && b <= 0x2f) || (b >= 0x3a && b <= 0x40) || (b >= 0x5b && b <= 0x60) || (b >= 0x7b && b <= 0x7e) {
+            f |= 0x0000_2000 | 0x0000_0800 | 0x0004_0000;
+        }
+        rt[i] = f;
+        i += 1;
+    }
+    let mut enc = [0u8; 32];
+    enc[0] = b'U'; enc[1] = b'T'; enc[2] = b'F'; enc[3] = b'-'; enc[4] = b'8';
+    DarwinRuneLocale {
+        magic: *b"RuneMagA",
+        encoding: enc,
+        sgetrune: 0,
+        sputrune: 0,
+        invalid_rune: -3,
+        runetype: rt,
+        maplower: lo,
+        mapupper: up,
+        _pad_ext: 0,
+        runetype_ext: [0; 2],
+        maplower_ext: [0; 2],
+        mapupper_ext: [0; 2],
+        variable: 0,
+        variable_len: 0,
+        ncharclasses: 0,
+        charclasses: 0,
+    }
+}
+
+static DEFAULT_RUNE_LOCALE: DarwinRuneLocale = build_rune_locale();
+
+#[repr(C)]
+struct DarwinStat {
+    st_dev: i32,
+    st_mode: u16,
+    st_nlink: u16,
+    st_ino: u64,
+    st_uid: u32,
+    st_gid: u32,
+    st_rdev: i32,
+    _pad0: i32,
+    st_atimespec: [i64; 2],
+    st_mtimespec: [i64; 2],
+    st_ctimespec: [i64; 2],
+    st_birthtimespec: [i64; 2],
+    st_size: i64,
+    st_blocks: i64,
+    st_blksize: i32,
+    st_flags: u32,
+    st_gen: u32,
+    st_lspare: i32,
+    st_qspare: [i64; 2],
+}
+
+#[repr(C)]
+struct DarwinTm {
+    tm_sec: i32,
+    tm_min: i32,
+    tm_hour: i32,
+    tm_mday: i32,
+    tm_mon: i32,
+    tm_year: i32,
+    tm_wday: i32,
+    tm_yday: i32,
+    tm_isdst: i32,
+    _pad: i32,
+    tm_gmtoff: i64,
+    tm_zone: *const c_char,
+}
+
+#[repr(C)]
+struct DarwinTimeval {
+    tv_sec: i64,
+    tv_usec: i32,
+    _pad: i32,
+}
+
+#[repr(C)]
+struct TlvDescriptor {
+    thunk: u64,
+    key: u64,
+    offset: u64,
+}
+
+// ---------------------------------------------------------------------------
+// Darwin TLV (`__thread_vars`) Backed Directly by Win32 TLS (`TlsAlloc`)
+// ---------------------------------------------------------------------------
+
+struct TlvTemplate {
+    tls_slot: DWORD,
+    init_bytes: Vec<u8>,
+    total_size: usize,
+}
+
+static TLV_TEMPLATES: OnceLock<Mutex<HashMap<u64, TlvTemplate>>> = OnceLock::new();
+
+fn tlv_templates() -> &'static Mutex<HashMap<u64, TlvTemplate>> {
+    TLV_TEMPLATES.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+unsafe fn tlv_resolve_common(desc: *mut TlvDescriptor) -> *mut c_void {
+    if desc.is_null() {
+        return std::ptr::null_mut();
+    }
+    let (key, offset) = unsafe { ((*desc).key, (*desc).offset as usize) };
+    let (slot, init_len, total_size, init_copy) = {
+        let map = tlv_templates().lock().unwrap();
+        let Some(t) = map.get(&key) else {
+            return std::ptr::null_mut();
+        };
+        (t.tls_slot, t.init_bytes.len(), t.total_size, t.init_bytes.clone())
+    };
+    let mut base = unsafe { TlsGetValue(slot) } as *mut u8;
+    if base.is_null() {
+        let sz = total_size.max(offset + 64).max(64);
+        base = unsafe { calloc(1, sz) } as *mut u8;
+        if !base.is_null() && init_len > 0 {
+            unsafe { std::ptr::copy_nonoverlapping(init_copy.as_ptr(), base, init_len.min(sz)) };
+        }
+        unsafe { TlsSetValue(slot, base as LPVOID) };
+    }
+    if base.is_null() {
+        std::ptr::null_mut()
+    } else {
+        unsafe { base.add(offset) as *mut c_void }
+    }
+}
+
+extern "sysv64" fn win_tlv_get_addr_sysv(desc: *mut TlvDescriptor) -> *mut c_void {
+    unsafe { tlv_resolve_common(desc) }
+}
+
+const ARM64_TLV_THUNK_SENTINEL: u64 = 0x7FFF_0000_0001_0000;
+
+// ---------------------------------------------------------------------------
+// Portable printf Engine (Used by Both Apple ARM64 & Darwin SysV64 Guests)
+// ---------------------------------------------------------------------------
+
+trait VaSource {
+    fn next_u64(&mut self) -> u64;
+    fn next_f64(&mut self) -> f64;
+}
+
+struct Arm64VaSource {
+    ptr: *const u64,
+}
+
+impl VaSource for Arm64VaSource {
+    fn next_u64(&mut self) -> u64 {
+        let v = unsafe { *self.ptr };
+        self.ptr = unsafe { self.ptr.add(1) };
+        v
+    }
+    fn next_f64(&mut self) -> f64 {
+        f64::from_bits(self.next_u64())
+    }
+}
+
+#[repr(C)]
+struct SysVVaList {
+    gp_offset: u32,
+    fp_offset: u32,
+    overflow_arg_area: *const u64,
+    reg_save_area: *const u8,
+}
+
+struct SysVVaSource {
+    gp_off: u32,
+    fp_off: u32,
+    overflow: *const u64,
+    reg_save: *const u8,
+}
+
+impl SysVVaSource {
+    unsafe fn from_va_list(vl: *const SysVVaList) -> Self {
+        let v = unsafe { &*vl };
+        Self {
+            gp_off: v.gp_offset,
+            fp_off: v.fp_offset,
+            overflow: v.overflow_arg_area,
+            reg_save: v.reg_save_area,
+        }
+    }
+}
+
+impl VaSource for SysVVaSource {
+    fn next_u64(&mut self) -> u64 {
+        if self.gp_off <= 40 && !self.reg_save.is_null() {
+            let v = unsafe { *(self.reg_save.add(self.gp_off as usize) as *const u64) };
+            self.gp_off += 8;
+            v
+        } else {
+            let v = unsafe { *self.overflow };
+            self.overflow = unsafe { self.overflow.add(1) };
+            v
+        }
+    }
+    fn next_f64(&mut self) -> f64 {
+        if self.fp_off <= 160 && !self.reg_save.is_null() {
+            let v = unsafe { *(self.reg_save.add(self.fp_off as usize) as *const f64) };
+            self.fp_off += 16;
+            v
+        } else {
+            let v = unsafe { *(self.overflow as *const f64) };
+            self.overflow = unsafe { self.overflow.add(1) };
+            v
+        }
+    }
+}
+
+fn format_printf(fmt: *const c_char, va: &mut dyn VaSource) -> Vec<u8> {
+    if fmt.is_null() {
+        return Vec::new();
+    }
+    let bytes = unsafe { CStr::from_ptr(fmt) }.to_bytes();
+    let mut out = Vec::with_capacity(bytes.len() + 32);
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] != b'%' {
+            out.push(bytes[i]);
+            i += 1;
+            continue;
+        }
+        i += 1;
+        if i >= bytes.len() {
+            break;
+        }
+        if bytes[i] == b'%' {
+            out.push(b'%');
+            i += 1;
+            continue;
+        }
+        let mut left = false;
+        let mut plus = false;
+        let mut space = false;
+        let mut zero = false;
+        let mut alt = false;
+        while i < bytes.len() {
+            match bytes[i] {
+                b'-' => left = true,
+                b'+' => plus = true,
+                b' ' => space = true,
+                b'0' => zero = true,
+                b'#' => alt = true,
+                _ => break,
+            }
+            i += 1;
+        }
+        let width: usize = if i < bytes.len() && bytes[i] == b'*' {
+            i += 1;
+            let w = va.next_u64() as i32;
+            if w < 0 {
+                left = true;
+                (-w) as usize
+            } else {
+                w as usize
+            }
+        } else {
+            let mut w = 0usize;
+            while i < bytes.len() && bytes[i].is_ascii_digit() {
+                w = w * 10 + (bytes[i] - b'0') as usize;
+                i += 1;
+            }
+            w
+        };
+        let prec: Option<usize> = if i < bytes.len() && bytes[i] == b'.' {
+            i += 1;
+            if i < bytes.len() && bytes[i] == b'*' {
+                i += 1;
+                let p = va.next_u64() as i32;
+                if p < 0 { None } else { Some(p as usize) }
+            } else {
+                let mut p = 0usize;
+                while i < bytes.len() && bytes[i].is_ascii_digit() {
+                    p = p * 10 + (bytes[i] - b'0') as usize;
+                    i += 1;
+                }
+                Some(p)
+            }
+        } else {
+            None
+        };
+        let mut long_cnt = 0u8;
+        let mut is_size = false;
+        while i < bytes.len() {
+            match bytes[i] {
+                b'l' => long_cnt += 1,
+                b'h' => {}
+                b'z' | b't' | b'j' => is_size = true,
+                _ => break,
+            }
+            i += 1;
+        }
+        if i >= bytes.len() {
+            break;
+        }
+        let spec = bytes[i];
+        i += 1;
+        let piece;
+        match spec {
+            b's' => {
+                let p = va.next_u64() as *const c_char;
+                let sl = if p.is_null() {
+                    b"(null)".as_slice()
+                } else {
+                    unsafe { CStr::from_ptr(p) }.to_bytes()
+                };
+                let take = prec.map_or(sl.len(), |pr| pr.min(sl.len()));
+                let pad = width.saturating_sub(take);
+                if !left {
+                    for _ in 0..pad { out.push(b' '); }
+                }
+                out.extend_from_slice(&sl[..take]);
+                if left {
+                    for _ in 0..pad { out.push(b' '); }
+                }
+                continue;
+            }
+            b'c' => {
+                let ch = (va.next_u64() & 0xff) as u8;
+                let pad = width.saturating_sub(1);
+                if !left {
+                    for _ in 0..pad { out.push(b' '); }
+                }
+                out.push(ch);
+                if left {
+                    for _ in 0..pad { out.push(b' '); }
+                }
+                continue;
+            }
+            b'd' | b'i' => {
+                let raw = va.next_u64();
+                let val: i64 = if long_cnt > 0 || is_size { raw as i64 } else { (raw as i32) as i64 };
+                if val >= 0 && plus {
+                    piece = format!("+{val}");
+                } else if val >= 0 && space {
+                    piece = format!(" {val}");
+                } else {
+                    piece = format!("{val}");
+                }
+            }
+            b'u' => {
+                let raw = va.next_u64();
+                let val: u64 = if long_cnt > 0 || is_size { raw } else { raw as u32 as u64 };
+                piece = format!("{val}");
+            }
+            b'x' | b'X' => {
+                let raw = va.next_u64();
+                let val: u64 = if long_cnt > 0 || is_size { raw } else { raw as u32 as u64 };
+                let pfx = if alt && val != 0 { if spec == b'X' { "0X" } else { "0x" } } else { "" };
+                if spec == b'X' {
+                    piece = format!("{pfx}{val:X}");
+                } else {
+                    piece = format!("{pfx}{val:x}");
+                }
+            }
+            b'o' => {
+                let raw = va.next_u64();
+                let val: u64 = if long_cnt > 0 || is_size { raw } else { raw as u32 as u64 };
+                piece = format!("{val:o}");
+            }
+            b'p' => {
+                let raw = va.next_u64();
+                piece = format!("{raw:#x}");
+            }
+            b'f' | b'F' | b'e' | b'E' | b'g' | b'G' => {
+                let val = va.next_f64();
+                let p = prec.unwrap_or(6);
+                piece = match spec {
+                    b'f' | b'F' => format!("{val:.p$}"),
+                    b'e' => format!("{val:.p$e}"),
+                    b'E' => format!("{val:.p$E}"),
+                    b'g' | b'G' => {
+                        if val == 0.0 {
+                            "0".to_string()
+                        } else {
+                            let abs = val.abs();
+                            let p_sig = p.max(1);
+                            let exp = abs.log10().floor() as i32;
+                            if exp < -4 || exp >= p_sig as i32 {
+                                let d = p_sig.saturating_sub(1);
+                                let s = if spec == b'G' { format!("{val:.d$E}") } else { format!("{val:.d$e}") };
+                                trim_g_exp(s)
+                            } else {
+                                let frac = (p_sig as i32 - 1 - exp).max(0) as usize;
+                                let mut s = format!("{val:.frac$}");
+                                if s.contains('.') && !alt {
+                                    while s.ends_with('0') { s.pop(); }
+                                    if s.ends_with('.') { s.pop(); }
+                                }
+                                s
+                            }
+                        }
+                    }
+                    _ => format!("{val}"),
+                };
+            }
+            _ => {
+                out.push(b'%');
+                out.push(spec);
+                continue;
+            }
+        }
+        let pb = piece.as_bytes();
+        let pad = width.saturating_sub(pb.len());
+        let pad_ch = if zero && !left { b'0' } else { b' ' };
+        if !left {
+            for _ in 0..pad { out.push(pad_ch); }
+        }
+        out.extend_from_slice(pb);
+        if left {
+            for _ in 0..pad { out.push(b' '); }
+        }
+    }
+    out
+}
+
+fn trim_g_exp(s: String) -> String {
+    if let Some(pos) = s.find(['e', 'E']) {
+        let (mant, exp) = s.split_at(pos);
+        let mut m = mant.to_string();
+        if m.contains('.') {
+            while m.ends_with('0') { m.pop(); }
+            if m.ends_with('.') { m.pop(); }
+        }
+        let e_ch = &exp[..1];
+        let e_num: i32 = exp[1..].parse().unwrap_or(0);
+        format!("{m}{e_ch}{e_num:+03}")
+    } else {
+        s
+    }
+}
+
+unsafe fn write_snprintf(buf: *mut c_char, size: usize, formatted: &[u8]) -> c_int {
+    if !buf.is_null() && size > 0 {
+        let copy = formatted.len().min(size - 1);
+        unsafe {
+            std::ptr::copy_nonoverlapping(formatted.as_ptr(), buf as *mut u8, copy);
+            *buf.add(copy) = 0;
+        }
+    }
+    formatted.len() as c_int
+}
+
+// ---------------------------------------------------------------------------
+// Darwin C/POSIX/Math Shared Helpers (Win64 Native)
+// ---------------------------------------------------------------------------
+
+fn ucrt_bessel_fn(name: &str) -> Option<usize> {
+    let h = load_dll("ucrtbase.dll")?;
+    get_proc(h, name).map(|p| p as usize)
+}
+
+fn call_bessel1(name: &str, x: f64) -> f64 {
+    if let Some(a) = ucrt_bessel_fn(name) {
+        let f: extern "C" fn(f64) -> f64 = unsafe { std::mem::transmute(a) };
+        f(x)
+    } else {
+        0.0
+    }
+}
+
+fn call_bessel2(name: &str, n: c_int, x: f64) -> f64 {
+    if let Some(a) = ucrt_bessel_fn(name) {
+        let f: extern "C" fn(c_int, f64) -> f64 = unsafe { std::mem::transmute(a) };
+        f(n, x)
+    } else {
+        0.0
+    }
+}
+
+unsafe fn fill_darwin_stat_path(path: *const c_char, st: *mut DarwinStat) -> c_int {
+    if path.is_null() || st.is_null() {
+        return -1;
+    }
+    let Ok(s) = unsafe { CStr::from_ptr(path) }.to_str() else { return -1 };
+    let Ok(md) = std::fs::metadata(s) else {
+        unsafe { *_errno() = 2 }; // ENOENT
+        return -1;
+    };
+    unsafe {
+        std::ptr::write_bytes(st, 0, 1);
+        (*st).st_mode = if md.is_dir() { 0o040755 } else { 0o100644 };
+        (*st).st_nlink = 1;
+        (*st).st_size = md.len() as i64;
+        (*st).st_blksize = 4096;
+        (*st).st_blocks = ((md.len() + 511) / 512) as i64;
+    }
+    0
+}
+
+unsafe fn fill_darwin_fstat(fd: c_int, st: *mut DarwinStat) -> c_int {
+    if st.is_null() || fd < 0 {
+        return -1;
+    }
+    unsafe {
+        std::ptr::write_bytes(st, 0, 1);
+        (*st).st_mode = if _isatty(fd) != 0 { 0o020666 } else { 0o100644 };
+        (*st).st_nlink = 1;
+        (*st).st_blksize = 4096;
+    }
+    0
+}
+
+unsafe fn darwin_gettimeofday_impl(tv: *mut DarwinTimeval) -> c_int {
+    if !tv.is_null() {
+        let mut ft = 0u64;
+        unsafe { GetSystemTimePreciseAsFileTime(&mut ft) };
+        // Windows FILETIME epoch (1601-01-01) -> Unix epoch (1970-01-01): 11644473600 seconds
+        let unix_100ns = ft.saturating_sub(116_444_736_000_000_000);
+        unsafe {
+            (*tv).tv_sec = (unix_100ns / 10_000_000) as i64;
+            (*tv).tv_usec = ((unix_100ns % 10_000_000) / 10) as i32;
+        }
+    }
+    0
+}
+
+unsafe fn darwin_arc4random_impl() -> u32 {
+    let mut b = [0u8; 4];
+    let _ = platform().security.random_bytes(&mut b);
+    u32::from_le_bytes(b)
+}
+
+unsafe fn darwin_memmem_impl(
+    hay: *const u8,
+    hlen: usize,
+    ndl: *const u8,
+    nlen: usize,
+) -> *mut c_void {
+    if nlen == 0 {
+        return hay as *mut c_void;
+    }
+    if hay.is_null() || ndl.is_null() || nlen > hlen {
+        return std::ptr::null_mut();
+    }
+    let hs = unsafe { std::slice::from_raw_parts(hay, hlen) };
+    let ns = unsafe { std::slice::from_raw_parts(ndl, nlen) };
+    if let Some(pos) = hs.windows(nlen).position(|w| w == ns) {
+        unsafe { hay.add(pos) as *mut c_void }
+    } else {
+        std::ptr::null_mut()
+    }
+}
+
+unsafe fn darwin_memset_pattern16_impl(b: *mut u8, pat: *const u8, len: usize) {
+    if b.is_null() || pat.is_null() || len == 0 {
+        return;
+    }
+    let mut p = [0u8; 16];
+    unsafe { std::ptr::copy_nonoverlapping(pat, p.as_mut_ptr(), 16) };
+    let mut off = 0;
+    while off < len {
+        let take = (len - off).min(16);
+        unsafe { std::ptr::copy_nonoverlapping(p.as_ptr(), b.add(off), take) };
+        off += take;
+    }
+}
+
+unsafe fn darwin_dirname_impl(path: *mut c_char) -> *mut c_char {
+    static mut BUF: [u8; 4096] = [0; 4096];
+    if path.is_null() {
+        return c".".as_ptr() as *mut c_char;
+    }
+    let s = unsafe { CStr::from_ptr(path) }.to_bytes();
+    let mut end = s.len();
+    while end > 1 && (s[end - 1] == b'/' || s[end - 1] == b'\\') {
+        end -= 1;
+    }
+    let slash = s[..end].iter().rposition(|&c| c == b'/' || c == b'\\');
+    let res: &[u8] = match slash {
+        None => b".",
+        Some(0) => b"/",
+        Some(pos) => &s[..pos],
+    };
+    let n = res.len().min(4095);
+    unsafe {
+        let p = std::ptr::addr_of_mut!(BUF) as *mut u8;
+        std::ptr::copy_nonoverlapping(res.as_ptr(), p, n);
+        *p.add(n) = 0;
+        p as *mut c_char
+    }
+}
+
+unsafe fn darwin_realpath_impl(path: *const c_char, resolved: *mut c_char) -> *mut c_char {
+    if path.is_null() {
+        return std::ptr::null_mut();
+    }
+    let mut tmp = [0u8; 4096];
+    let n = unsafe { GetFullPathNameA(path, 4095, tmp.as_mut_ptr() as *mut c_char, std::ptr::null_mut()) };
+    if n == 0 || n >= 4095 {
+        return std::ptr::null_mut();
+    }
+    let dst = if resolved.is_null() {
+        unsafe { malloc((n as usize) + 1) as *mut c_char }
+    } else {
+        resolved
+    };
+    if !dst.is_null() {
+        unsafe {
+            std::ptr::copy_nonoverlapping(tmp.as_ptr(), dst as *mut u8, (n as usize) + 1);
+        }
+    }
+    dst
+}
+
+unsafe fn darwin_strptime_impl(s: *const c_char, fmt: *const c_char, tm: *mut DarwinTm) -> *mut c_char {
+    if s.is_null() || fmt.is_null() || tm.is_null() {
+        return std::ptr::null_mut();
+    }
+    let input = unsafe { CStr::from_ptr(s) }.to_bytes();
+    let f = unsafe { CStr::from_ptr(fmt) }.to_bytes();
+    let mut ip = 0usize;
+    let mut fp = 0usize;
+    let parse_num = |buf: &[u8], pos: &mut usize, max_d: usize| -> Option<i32> {
+        let mut v = 0i32;
+        let mut d = 0usize;
+        while *pos < buf.len() && d < max_d && buf[*pos].is_ascii_digit() {
+            v = v * 10 + (buf[*pos] - b'0') as i32;
+            *pos += 1;
+            d += 1;
+        }
+        if d == 0 { None } else { Some(v) }
+    };
+    while fp < f.len() {
+        if f[fp] != b'%' {
+            if ip >= input.len() || input[ip] != f[fp] {
+                return std::ptr::null_mut();
+            }
+            ip += 1;
+            fp += 1;
+            continue;
+        }
+        fp += 1;
+        if fp >= f.len() { break; }
+        match f[fp] {
+            b'Y' => {
+                let Some(y) = parse_num(input, &mut ip, 4) else { return std::ptr::null_mut() };
+                unsafe { (*tm).tm_year = y - 1900 };
+            }
+            b'm' => {
+                let Some(m) = parse_num(input, &mut ip, 2) else { return std::ptr::null_mut() };
+                unsafe { (*tm).tm_mon = m - 1 };
+            }
+            b'd' => {
+                let Some(d) = parse_num(input, &mut ip, 2) else { return std::ptr::null_mut() };
+                unsafe { (*tm).tm_mday = d };
+            }
+            b'H' => {
+                let Some(h) = parse_num(input, &mut ip, 2) else { return std::ptr::null_mut() };
+                unsafe { (*tm).tm_hour = h };
+            }
+            b'M' => {
+                let Some(m) = parse_num(input, &mut ip, 2) else { return std::ptr::null_mut() };
+                unsafe { (*tm).tm_min = m };
+            }
+            b'S' => {
+                let Some(sec) = parse_num(input, &mut ip, 2) else { return std::ptr::null_mut() };
+                unsafe { (*tm).tm_sec = sec };
+            }
+            b'Z' => {
+                while ip < input.len() && input[ip].is_ascii_alphabetic() { ip += 1; }
+            }
+            _ => {}
+        }
+        fp += 1;
+    }
+    unsafe { s.add(ip) as *mut c_char }
+}
+
+// Generic in-place heapsort so qsort works with ANY comparator closure (no global state!)
+fn generic_qsort(base: *mut u8, nmemb: usize, size: usize, mut cmp: impl FnMut(*const c_void, *const c_void) -> i32) {
+    if nmemb < 2 || size == 0 || base.is_null() {
+        return;
+    }
+    let mut tmp = vec![0u8; size];
+    let swap = |i: usize, j: usize, tmp: &mut [u8]| unsafe {
+        if i == j { return; }
+        let pi = base.add(i * size);
+        let pj = base.add(j * size);
+        std::ptr::copy_nonoverlapping(pi, tmp.as_mut_ptr(), size);
+        std::ptr::copy_nonoverlapping(pj, pi, size);
+        std::ptr::copy_nonoverlapping(tmp.as_ptr(), pj, size);
+    };
+    let sift = |mut root: usize, end: usize, tmp: &mut [u8], cmp: &mut dyn FnMut(*const c_void, *const c_void) -> i32| {
+        while 2 * root + 1 < end {
+            let child = 2 * root + 1;
+            let mut swap_idx = root;
+            if cmp(unsafe { base.add(swap_idx * size) as *const c_void }, unsafe { base.add(child * size) as *const c_void }) < 0 {
+                swap_idx = child;
+            }
+            if child + 1 < end
+                && cmp(unsafe { base.add(swap_idx * size) as *const c_void }, unsafe { base.add((child + 1) * size) as *const c_void }) < 0
+            {
+                swap_idx = child + 1;
+            }
+            if swap_idx == root {
+                return;
+            }
+            swap(root, swap_idx, tmp);
+            root = swap_idx;
+        }
+    };
+    for start in (0..nmemb / 2).rev() {
+        sift(start, nmemb, &mut tmp, &mut cmp);
+    }
+    for end in (1..nmemb).rev() {
+        swap(0, end, &mut tmp);
+        sift(0, end, &mut tmp, &mut cmp);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Native SysV64 Shims for x86_64 Mach-O Guests
+// ---------------------------------------------------------------------------
+
+#[repr(C)]
+struct SysVRegSave {
+    gp: [u64; 6],
+    xmm: [[u64; 2]; 8],
+}
+
+extern "sysv64" fn sysv_printf_dispatch(kind: u64, save: *const SysVRegSave, overflow: *const u64) -> c_int {
+    let s = unsafe { &*save };
+    match kind {
+        0 => {
+            // printf(fmt, ...)
+            let mut va = SysVVaSource {
+                gp_off: 8,
+                fp_off: 48,
+                overflow,
+                reg_save: save as *const u8,
+            };
+            let out = format_printf(s.gp[0] as *const c_char, &mut va);
+            unsafe {
+                let hf = DARWIN_STDOUT.host_file;
+                fwrite(out.as_ptr() as *const c_void, 1, out.len(), hf);
+            }
+            out.len() as c_int
+        }
+        1 => {
+            // fprintf(file, fmt, ...)
+            let mut va = SysVVaSource {
+                gp_off: 16,
+                fp_off: 48,
+                overflow,
+                reg_save: save as *const u8,
+            };
+            let out = format_printf(s.gp[1] as *const c_char, &mut va);
+            unsafe {
+                let hf = host_file_of(s.gp[0] as *mut c_void);
+                if !hf.is_null() {
+                    fwrite(out.as_ptr() as *const c_void, 1, out.len(), hf);
+                }
+            }
+            out.len() as c_int
+        }
+        _ => {
+            // snprintf(buf, size, fmt, ...)
+            let mut va = SysVVaSource {
+                gp_off: 24,
+                fp_off: 48,
+                overflow,
+                reg_save: save as *const u8,
+            };
+            let out = format_printf(s.gp[2] as *const c_char, &mut va);
+            unsafe { write_snprintf(s.gp[0] as *mut c_char, s.gp[1] as usize, &out) }
+        }
+    }
+}
+
+/// Emit a tiny SysV64 variadic collector stub that saves `rdi..r9` and `xmm0..xmm7` into a
+/// `SysVRegSave` on stack and calls `sysv_printf_dispatch(kind, &save, caller_overflow)`.
+fn emit_sysv_variadic_stub(kind: u8) -> Vec<u8> {
+    let mut c = Vec::with_capacity(128);
+    // Entry RSP = 16n+8; caller overflow starts at [rsp+8].
+    // lea r10, [rsp+8]
+    c.extend_from_slice(&[0x4c, 0x8d, 0x54, 0x24, 0x08]);
+    // sub rsp, 184 (176 for SysVRegSave + 8 align -> RSP = 16n)
+    c.extend_from_slice(&[0x48, 0x81, 0xec, 184, 0, 0, 0]);
+    // Save gp: rdi, rsi, rdx, rcx, r8, r9 at [rsp + 0..48]
+    c.extend_from_slice(&[0x48, 0x89, 0x7c, 0x24, 0]);  // mov [rsp+0], rdi
+    c.extend_from_slice(&[0x48, 0x89, 0x74, 0x24, 8]);  // mov [rsp+8], rsi
+    c.extend_from_slice(&[0x48, 0x89, 0x54, 0x24, 16]); // mov [rsp+16], rdx
+    c.extend_from_slice(&[0x48, 0x89, 0x4c, 0x24, 24]); // mov [rsp+24], rcx
+    c.extend_from_slice(&[0x4c, 0x89, 0x44, 0x24, 32]); // mov [rsp+32], r8
+    c.extend_from_slice(&[0x4c, 0x89, 0x4c, 0x24, 40]); // mov [rsp+40], r9
+    // Save xmm0..xmm7 at [rsp + 48 + i*16] using disp32 (offsets 48..160 exceed signed disp8!)
+    for i in 0..8u8 {
+        let off = 48i32 + (i as i32) * 16;
+        c.extend_from_slice(&[0xf3, 0x0f, 0x7f, 0x84 | (i << 3), 0x24]);
+        c.extend_from_slice(&off.to_le_bytes());
+    }
+    // Call sysv_printf_dispatch(rdi=kind, rsi=rsp, rdx=r10)
+    c.extend_from_slice(&[0xbf, kind, 0, 0, 0]); // mov edi, kind
+    c.extend_from_slice(&[0x48, 0x89, 0xe6]);    // mov rsi, rsp
+    c.extend_from_slice(&[0x4c, 0x89, 0xd2]);    // mov rdx, r10
+    c.extend_from_slice(&[0x48, 0xb8]);          // movabs rax, target
+    c.extend_from_slice(&(sysv_printf_dispatch as *const () as usize as u64).to_le_bytes());
+    c.extend_from_slice(&[0xff, 0xd0]);          // call rax
+    c.extend_from_slice(&[0x48, 0x81, 0xc4, 184, 0, 0, 0]); // add rsp, 184
+    c.push(0xc3); // ret
+    c
+}
+
+/// Emit Darwin x86_64 `____chkstk_darwin`: probes `rax` bytes down from `rsp` in 4 KiB steps
+/// preserving all registers (including `rax`, `rcx`, `r11`, flags).
+fn emit_x64_chkstk_darwin() -> Vec<u8> {
+    let mut c = Vec::with_capacity(48);
+    c.push(0x9c); // pushfq
+    c.push(0x50); // push rax
+    c.push(0x51); // push rcx
+    // lea rcx, [rsp + 32] (caller rsp before call + 3 pushes)
+    c.extend_from_slice(&[0x48, 0x8d, 0x4c, 0x24, 32]);
+    // loop: cmp rax, 0x1000; jb done; sub rcx, 0x1000; test byte ptr [rcx], 0; sub rax, 0x1000; jmp loop
+    let loop_pos = c.len();
+    c.extend_from_slice(&[0x48, 0x3d, 0x00, 0x10, 0x00, 0x00]); // cmp rax, 0x1000
+    c.extend_from_slice(&[0x72, 0x00]); // jb done (patched dynamically below)
+    let jb_disp_idx = c.len() - 1;
+    let after_jb = c.len();
+    c.extend_from_slice(&[0x48, 0x81, 0xe9, 0x00, 0x10, 0x00, 0x00]); // sub rcx, 0x1000 (7B)
+    c.extend_from_slice(&[0xf6, 0x01, 0x00]); // test byte ptr [rcx], 0 (3B)
+    c.extend_from_slice(&[0x48, 0x2d, 0x00, 0x10, 0x00, 0x00]); // sub rax, 0x1000 (6B)
+    let rel = (loop_pos as isize) - ((c.len() + 2) as isize);
+    c.extend_from_slice(&[0xeb, rel as i8 as u8]); // jmp loop (2B)
+    let done_pos = c.len();
+    c[jb_disp_idx] = (done_pos - after_jb) as u8;
+    // done: probe final partial page [rcx - rax] so Windows stack guard pages never get skipped
+    c.extend_from_slice(&[0x48, 0x29, 0xc1]); // sub rcx, rax
+    c.extend_from_slice(&[0xf6, 0x01, 0x00]); // test byte ptr [rcx], 0
+    c.push(0x59); // pop rcx
+    c.push(0x58); // pop rax
+    c.push(0x9d); // popfq
+    c.push(0xc3); // ret
+    c
+}
+
+extern "sysv64" fn sysv_vsnprintf(buf: *mut c_char, sz: usize, fmt: *const c_char, vl: *const SysVVaList) -> c_int {
+    let mut va = unsafe { SysVVaSource::from_va_list(vl) };
+    let out = format_printf(fmt, &mut va);
+    unsafe { write_snprintf(buf, sz, &out) }
+}
+extern "sysv64" fn sysv_fopen(p: *const c_char, m: *const c_char) -> *mut c_void {
+    unsafe { wrap_host_file(fopen(p, m)) }
+}
+extern "sysv64" fn sysv_fdopen(fd: c_int, m: *const c_char) -> *mut c_void {
+    unsafe { wrap_host_file(_fdopen(fd, m)) }
+}
+extern "sysv64" fn sysv_fclose(f: *mut c_void) -> c_int {
+    let hf = unsafe { host_file_of(f) };
+    if hf.is_null() { return -1; }
+    unsafe { fclose(hf) }
+}
+extern "sysv64" fn sysv_fread(p: *mut c_void, sz: usize, n: usize, f: *mut c_void) -> usize {
+    let hf = unsafe { host_file_of(f) };
+    if hf.is_null() { return 0; }
+    unsafe { fread(p, sz, n, hf) }
+}
+extern "sysv64" fn sysv_fwrite(p: *const c_void, sz: usize, n: usize, f: *mut c_void) -> usize {
+    let hf = unsafe { host_file_of(f) };
+    if hf.is_null() { return 0; }
+    unsafe { fwrite(p, sz, n, hf) }
+}
+extern "sysv64" fn sysv_fgetc(f: *mut c_void) -> c_int {
+    let hf = unsafe { host_file_of(f) };
+    if hf.is_null() { return -1; }
+    unsafe { fgetc(hf) }
+}
+extern "sysv64" fn sysv_fputc(c: c_int, f: *mut c_void) -> c_int {
+    let hf = unsafe { host_file_of(f) };
+    if hf.is_null() { return -1; }
+    unsafe { fputc(c, hf) }
+}
+extern "sysv64" fn sysv_fputs(s: *const c_char, f: *mut c_void) -> c_int {
+    let hf = unsafe { host_file_of(f) };
+    if hf.is_null() { return -1; }
+    unsafe { fputs(s, hf) }
+}
+extern "sysv64" fn sysv_fgets(s: *mut c_char, n: c_int, f: *mut c_void) -> *mut c_char {
+    let hf = unsafe { host_file_of(f) };
+    if hf.is_null() { return std::ptr::null_mut(); }
+    unsafe { fgets(s, n, hf) }
+}
+extern "sysv64" fn sysv_fflush(f: *mut c_void) -> c_int {
+    let hf = if f.is_null() { std::ptr::null_mut() } else { unsafe { host_file_of(f) } };
+    unsafe { fflush(hf) }
+}
+extern "sysv64" fn sysv_feof(f: *mut c_void) -> c_int {
+    let hf = unsafe { host_file_of(f) };
+    if hf.is_null() { 1 } else { unsafe { feof(hf) } }
+}
+extern "sysv64" fn sysv_ferror(f: *mut c_void) -> c_int {
+    let hf = unsafe { host_file_of(f) };
+    if hf.is_null() { 1 } else { unsafe { ferror(hf) } }
+}
+extern "sysv64" fn sysv_clearerr(f: *mut c_void) {
+    let hf = unsafe { host_file_of(f) };
+    if !hf.is_null() { unsafe { clearerr(hf) }; }
+}
+extern "sysv64" fn sysv_fileno(f: *mut c_void) -> c_int {
+    if f.is_null() { -1 } else { unsafe { (*(f as *mut DarwinFile))._file as c_int } }
+}
+extern "sysv64" fn sysv_exit(code: c_int) -> ! {
+    unsafe { fflush(std::ptr::null_mut()) };
+    std::process::exit(code)
+}
+extern "sysv64" fn sysv_maskrune(c: i32, f: u64) -> i32 {
+    if (0..256).contains(&c) {
+        ((DEFAULT_RUNE_LOCALE.runetype[c as usize] as u64) & f) as i32
+    } else {
+        0
+    }
+}
+extern "sysv64" fn sysv_bzero(p: *mut c_void, n: usize) {
+    if !p.is_null() && n > 0 { unsafe { memset(p, 0, n); } }
+}
+extern "sysv64" fn sysv_memcpy_chk(d: *mut c_void, s: *const c_void, n: usize, _dl: usize) -> *mut c_void {
+    unsafe { memcpy(d, s, n) }
+}
+extern "sysv64" fn sysv_memmem(h: *const u8, hl: usize, n: *const u8, nl: usize) -> *mut c_void {
+    unsafe { darwin_memmem_impl(h, hl, n, nl) }
+}
+extern "sysv64" fn sysv_memset_pattern16(b: *mut u8, pat: *const u8, len: usize) {
+    unsafe { darwin_memset_pattern16_impl(b, pat, len) }
+}
+extern "sysv64" fn sysv_arc4random() -> u32 {
+    unsafe { darwin_arc4random_impl() }
+}
+extern "sysv64" fn sysv_stat(p: *const c_char, st: *mut DarwinStat) -> c_int {
+    unsafe { fill_darwin_stat_path(p, st) }
+}
+extern "sysv64" fn sysv_fstat(fd: c_int, st: *mut DarwinStat) -> c_int {
+    unsafe { fill_darwin_fstat(fd, st) }
+}
+extern "sysv64" fn sysv_open(p: *const c_char, flags: c_int, mode: c_int) -> c_int {
+    let mut wf = 0x8000; // _O_BINARY
+    if (flags & 3) == 1 { wf |= 1; } else if (flags & 3) == 2 { wf |= 2; }
+    if (flags & 0x200) != 0 { wf |= 0x0100; } // O_CREAT
+    if (flags & 0x400) != 0 { wf |= 0x0200; } // O_TRUNC
+    if (flags & 0x008) != 0 { wf |= 0x0008; } // O_APPEND
+    unsafe { _open(p, wf, mode & 0o600) }
+}
+extern "sysv64" fn sysv_dirname(p: *mut c_char) -> *mut c_char {
+    unsafe { darwin_dirname_impl(p) }
+}
+extern "sysv64" fn sysv_realpath(p: *const c_char, r: *mut c_char) -> *mut c_char {
+    unsafe { darwin_realpath_impl(p, r) }
+}
+extern "sysv64" fn sysv_pathconf(_p: *const c_char, _n: c_int) -> i64 { 4096 }
+extern "sysv64" fn sysv_setenv(n: *const c_char, v: *const c_char, _ow: c_int) -> c_int {
+    unsafe { _putenv_s(n, v) }
+}
+extern "sysv64" fn sysv_unsetenv(n: *const c_char) -> c_int {
+    unsafe { _putenv_s(n, c"".as_ptr()) }
+}
+extern "sysv64" fn sysv_gettimeofday(tv: *mut DarwinTimeval, _tz: *mut c_void) -> c_int {
+    unsafe { darwin_gettimeofday_impl(tv) }
+}
+extern "sysv64" fn sysv_time(t: *mut i64) -> i64 { unsafe { _time64(t) } }
+extern "sysv64" fn sysv_gmtime_r(t: *const i64, out: *mut DarwinTm) -> *mut DarwinTm {
+    if t.is_null() || out.is_null() { return std::ptr::null_mut(); }
+    unsafe {
+        std::ptr::write_bytes(out, 0, 1);
+        if _gmtime64_s(out as *mut c_void, t) != 0 { return std::ptr::null_mut(); }
+        (*out).tm_zone = c"UTC".as_ptr();
+    }
+    out
+}
+extern "sysv64" fn sysv_localtime_r(t: *const i64, out: *mut DarwinTm) -> *mut DarwinTm {
+    if t.is_null() || out.is_null() { return std::ptr::null_mut(); }
+    unsafe {
+        std::ptr::write_bytes(out, 0, 1);
+        if _localtime64_s(out as *mut c_void, t) != 0 { return std::ptr::null_mut(); }
+        (*out).tm_zone = c"LOC".as_ptr();
+    }
+    out
+}
+extern "sysv64" fn sysv_mktime(tm: *mut DarwinTm) -> i64 { unsafe { _mktime64(tm as *mut c_void) } }
+extern "sysv64" fn sysv_timegm(tm: *mut DarwinTm) -> i64 { unsafe { _mkgmtime64(tm as *mut c_void) } }
+extern "sysv64" fn sysv_strptime(s: *const c_char, f: *const c_char, tm: *mut DarwinTm) -> *mut c_char {
+    unsafe { darwin_strptime_impl(s, f, tm) }
+}
+extern "sysv64" fn sysv_qsort(base: *mut u8, nmemb: usize, size: usize, cmp: usize) {
+    if cmp == 0 { return; }
+    let f: extern "sysv64" fn(*const c_void, *const c_void) -> i32 = unsafe { std::mem::transmute(cmp) };
+    generic_qsort(base, nmemb, size, |a, b| f(a, b));
+}
+extern "sysv64" fn sysv_atexit(_f: usize) -> c_int { 0 }
+extern "sysv64" fn sysv_assert_rtn(func: *const c_char, file: *const c_char, line: c_int, expr: *const c_char) -> ! {
+    let f = if func.is_null() { "?" } else { unsafe { CStr::from_ptr(func).to_str().unwrap_or("?") } };
+    let fl = if file.is_null() { "?" } else { unsafe { CStr::from_ptr(file).to_str().unwrap_or("?") } };
+    let e = if expr.is_null() { "?" } else { unsafe { CStr::from_ptr(expr).to_str().unwrap_or("?") } };
+    eprintln!("Assertion failed: ({e}), function {f}, file {fl}, line {line}.");
+    unsafe { abort() }
+}
+extern "sysv64" fn sysv_stack_chk_fail() -> ! {
+    eprintln!("[obuntu-win-macho] stack protector failure");
+    unsafe { abort() }
+}
+extern "sysv64" fn sysv_pthread_key_create(key: *mut u64, _dtor: usize) -> c_int {
+    let slot = unsafe { TlsAlloc() };
+    if slot == u32::MAX { return 12; }
+    if !key.is_null() { unsafe { *key = slot as u64 }; }
+    0
+}
+extern "sysv64" fn sysv_pthread_getspecific(key: u64) -> *mut c_void {
+    unsafe { TlsGetValue(key as DWORD) }
+}
+extern "sysv64" fn sysv_pthread_setspecific(key: u64, val: *mut c_void) -> c_int {
+    if unsafe { TlsSetValue(key as DWORD, val) } != 0 { 0 } else { 22 }
+}
+// Darwin macOS `PTHREAD_ONCE_INIT` sets `pthread_once_t.__sig` to `_PTHREAD_ONCE_SIG_init` (0x30B1BCBA), not 0!
+const DARWIN_PTHREAD_ONCE_INIT: u64 = 0x30B1_BCBA;
+const PTHREAD_ONCE_RUNNING: u64 = 1;
+const PTHREAD_ONCE_DONE: u64 = 2;
+
+fn pthread_once_claim(a: &AtomicU64) -> bool {
+    loop {
+        let cur = a.load(Ordering::Acquire);
+        if cur == PTHREAD_ONCE_DONE {
+            return false;
+        }
+        if cur == 0 || cur == DARWIN_PTHREAD_ONCE_INIT {
+            if a.compare_exchange(cur, PTHREAD_ONCE_RUNNING, Ordering::AcqRel, Ordering::Acquire).is_ok() {
+                return true;
+            }
+            continue;
+        }
+        std::hint::spin_loop();
+    }
+}
+
+extern "sysv64" fn sysv_pthread_once(once: *mut AtomicU64, init_fn: usize) -> c_int {
+    if once.is_null() || init_fn == 0 { return 0; }
+    let a = unsafe { &*once };
+    if pthread_once_claim(a) {
+        let f: extern "sysv64" fn() = unsafe { std::mem::transmute(init_fn) };
+        f();
+        a.store(PTHREAD_ONCE_DONE, Ordering::Release);
+    }
+    0
+}
+extern "sysv64" fn sysv_pthread_create(tid: *mut usize, _attr: *const c_void, start: usize, arg: usize) -> c_int {
+    let h = std::thread::spawn(move || {
+        let f: extern "sysv64" fn(usize) -> usize = unsafe { std::mem::transmute(start) };
+        f(arg)
+    });
+    let boxed = Box::into_raw(Box::new(h)) as usize;
+    if !tid.is_null() { unsafe { *tid = boxed }; }
+    0
+}
+extern "sysv64" fn sysv_pthread_join(tid: usize, retval: *mut usize) -> c_int {
+    if tid == 0 { return 22; }
+    let h = unsafe { Box::from_raw(tid as *mut std::thread::JoinHandle<usize>) };
+    let r = h.join().unwrap_or(0);
+    if !retval.is_null() { unsafe { *retval = r }; }
+    0
+}
+extern "sysv64" fn sysv_strtol(s: *const c_char, end: *mut *mut c_char, base: c_int) -> i64 {
+    unsafe { strtol(s, end, base) as i64 }
+}
+// Mixed int+float & Darwin-only math wrappers (exact SysV64 ABI!)
+extern "sysv64" fn sysv_exp10(x: f64) -> f64 { 10.0f64.powf(x) }
+extern "sysv64" fn sysv_ldexp(x: f64, e: c_int) -> f64 { unsafe { ldexp(x, e) } }
+extern "sysv64" fn sysv_frexp(x: f64, e: *mut c_int) -> f64 { unsafe { frexp(x, e) } }
+extern "sysv64" fn sysv_modf(x: f64, ip: *mut f64) -> f64 { unsafe { modf(x, ip) } }
+extern "sysv64" fn sysv_scalbln(x: f64, n: i64) -> f64 { unsafe { scalbln(x, n as i32) } }
+extern "sysv64" fn sysv_scalb(x: f64, n: f64) -> f64 { x * 2.0f64.powf(n) }
+extern "sysv64" fn sysv_lgamma_r(x: f64, signp: *mut c_int) -> f64 {
+    if !signp.is_null() { unsafe { *signp = 1 }; }
+    unsafe { lgamma(x) }
+}
+extern "sysv64" fn sysv_nexttoward(x: f64, y: f64) -> f64 { unsafe { nextafter(x, y) } }
+extern "sysv64" fn sysv_j0(x: f64) -> f64 { call_bessel1("_j0", x) }
+extern "sysv64" fn sysv_j1(x: f64) -> f64 { call_bessel1("_j1", x) }
+extern "sysv64" fn sysv_jn(n: c_int, x: f64) -> f64 { call_bessel2("_jn", n, x) }
+extern "sysv64" fn sysv_y0(x: f64) -> f64 { call_bessel1("_y0", x) }
+extern "sysv64" fn sysv_y1(x: f64) -> f64 { call_bessel1("_y1", x) }
+extern "sysv64" fn sysv_yn(n: c_int, x: f64) -> f64 { call_bessel2("_yn", n, x) }
+// Rust std math (exact SysV64 ABI!)
+extern "sysv64" fn sysv_sin(x: f64) -> f64 { x.sin() }
+extern "sysv64" fn sysv_cos(x: f64) -> f64 { x.cos() }
+extern "sysv64" fn sysv_tan(x: f64) -> f64 { x.tan() }
+extern "sysv64" fn sysv_asin(x: f64) -> f64 { x.asin() }
+extern "sysv64" fn sysv_acos(x: f64) -> f64 { x.acos() }
+extern "sysv64" fn sysv_atan(x: f64) -> f64 { x.atan() }
+extern "sysv64" fn sysv_atan2(y: f64, x: f64) -> f64 { y.atan2(x) }
+extern "sysv64" fn sysv_sinh(x: f64) -> f64 { x.sinh() }
+extern "sysv64" fn sysv_cosh(x: f64) -> f64 { x.cosh() }
+extern "sysv64" fn sysv_tanh(x: f64) -> f64 { x.tanh() }
+extern "sysv64" fn sysv_asinh(x: f64) -> f64 { x.asinh() }
+extern "sysv64" fn sysv_acosh(x: f64) -> f64 { x.acosh() }
+extern "sysv64" fn sysv_atanh(x: f64) -> f64 { x.atanh() }
+extern "sysv64" fn sysv_exp(x: f64) -> f64 { x.exp() }
+extern "sysv64" fn sysv_exp2(x: f64) -> f64 { x.exp2() }
+extern "sysv64" fn sysv_expm1(x: f64) -> f64 { x.exp_m1() }
+extern "sysv64" fn sysv_log(x: f64) -> f64 { x.ln() }
+extern "sysv64" fn sysv_log10(x: f64) -> f64 { x.log10() }
+extern "sysv64" fn sysv_log1p(x: f64) -> f64 { x.ln_1p() }
+extern "sysv64" fn sysv_log2(x: f64) -> f64 { x.log2() }
+extern "sysv64" fn sysv_pow(x: f64, y: f64) -> f64 { x.powf(y) }
+extern "sysv64" fn sysv_hypot(x: f64, y: f64) -> f64 { x.hypot(y) }
+extern "sysv64" fn sysv_cbrt(x: f64) -> f64 { x.cbrt() }
+extern "sysv64" fn sysv_fma(a: f64, b: f64, c: f64) -> f64 { a.mul_add(b, c) }
+extern "sysv64" fn sysv_fmod(x: f64, y: f64) -> f64 { x % y }
+
+/// Allocates W^X SysV64->Win64 thunks + variadic/chkstk stubs in a single read-exec page slab.
+struct ThunkSlab {
+    buf: Vec<u8>,
+    offsets: HashMap<String, usize>,
+    exec_ptr: *mut u8,
+    exec_len: usize,
+}
+
+impl ThunkSlab {
+    fn new() -> Self {
+        Self {
+            buf: Vec::with_capacity(8192),
+            offsets: HashMap::new(),
+            exec_ptr: std::ptr::null_mut(),
+            exec_len: 0,
+        }
+    }
+
+    fn push_code(&mut self, name: &str, code: &[u8]) {
+        while (self.buf.len() & 15) != 0 {
+            self.buf.push(0x90);
+        }
+        let off = self.buf.len();
+        self.buf.extend_from_slice(code);
+        self.offsets.insert(name.to_string(), off);
+    }
+
+    fn push_win64_thunk(&mut self, name: &str, win64_fn_addr: usize) {
+        let code = emit_sysv_to_win64_thunk(win64_fn_addr as u64, 0);
+        self.push_code(name, &code);
+    }
+
+    fn finalize(&mut self) -> Result<(), String> {
+        if self.buf.is_empty() {
+            return Ok(());
+        }
+        let len = (self.buf.len() + 4095) & !4095;
+        let ptr = platform().exec.alloc_pages(len, MemProt::ReadWrite)?;
+        unsafe {
+            std::ptr::copy_nonoverlapping(self.buf.as_ptr(), ptr, self.buf.len());
+            platform().exec.protect_pages(ptr, len, MemProt::ReadExec)?;
+        }
+        self.exec_ptr = ptr;
+        self.exec_len = len;
+        Ok(())
+    }
+
+    fn addr(&self, name: &str) -> Option<usize> {
+        let off = *self.offsets.get(name)?;
+        Some(self.exec_ptr as usize + off)
+    }
+}
+
+impl Drop for ThunkSlab {
+    fn drop(&mut self) {
+        if !self.exec_ptr.is_null() && self.exec_len > 0 {
+            unsafe { let _ = platform().exec.free_pages(self.exec_ptr, self.exec_len); }
+        }
+    }
+}
+
+fn build_x64_symbol_table(slab: &mut ThunkSlab) -> Result<HashMap<String, usize>, String> {
+    init_darwin_stdio_and_env();
+    // Wrap host UCRT C functions using our live SysV64 -> Win64 machine-code thunks!
+    let ucrt_wrapped: &[(&str, usize)] = &[
+        ("_malloc", malloc as *const () as usize),
+        ("_calloc", calloc as *const () as usize),
+        ("_realloc", realloc as *const () as usize),
+        ("_free", free as *const () as usize),
+        ("_memcpy", memcpy as *const () as usize),
+        ("_memmove", memmove as *const () as usize),
+        ("_memset", memset as *const () as usize),
+        ("_memcmp", memcmp as *const () as usize),
+        ("_memchr", memchr as *const () as usize),
+        ("_strlen", strlen as *const () as usize),
+        ("_strcmp", strcmp as *const () as usize),
+        ("_strncmp", strncmp as *const () as usize),
+        ("_strcpy", strcpy as *const () as usize),
+        ("_strncpy", strncpy as *const () as usize),
+        ("_strchr", strchr as *const () as usize),
+        ("_strrchr", strrchr as *const () as usize),
+        ("_strstr", strstr as *const () as usize),
+        ("_strspn", strspn as *const () as usize),
+        ("_atoi", atoi as *const () as usize),
+        ("_rand", rand as *const () as usize),
+        ("_srand", srand as *const () as usize),
+        ("_strdup", _strdup as *const () as usize),
+        ("_getenv", getenv as *const () as usize),
+        ("___error", _errno as *const () as usize),
+        ("_puts", puts as *const () as usize),
+        ("_putchar", putchar as *const () as usize),
+        ("_isatty", _isatty as *const () as usize),
+        ("_close", _close as *const () as usize),
+        ("_strerror", strerror as *const () as usize),
+        ("_perror", perror as *const () as usize),
+        ("_setlocale", setlocale as *const () as usize),
+        ("_raise", raise as *const () as usize),
+        ("_abort", abort as *const () as usize),
+        ("_strftime", strftime as *const () as usize),
+        ("_erf", erf as *const () as usize),
+        ("_erfc", erfc as *const () as usize),
+        ("_fdim", fdim as *const () as usize),
+        ("_lgamma", lgamma as *const () as usize),
+        ("_logb", logb as *const () as usize),
+        ("_nextafter", nextafter as *const () as usize),
+        ("_remainder", remainder as *const () as usize),
+        ("_tgamma", tgamma as *const () as usize),
+    ];
+    for &(name, addr) in ucrt_wrapped {
+        slab.push_win64_thunk(name, addr);
+    }
+    slab.push_code("_printf", &emit_sysv_variadic_stub(0));
+    slab.push_code("_fprintf", &emit_sysv_variadic_stub(1));
+    slab.push_code("_snprintf", &emit_sysv_variadic_stub(2));
+    slab.push_code("____chkstk_darwin", &emit_x64_chkstk_darwin());
+    slab.finalize()?;
+
+    let mut syms: HashMap<String, usize> = HashMap::new();
+    for k in slab.offsets.keys() {
+        if let Some(a) = slab.addr(k) {
+            syms.insert(k.clone(), a);
+        }
+    }
+    // Data symbols (raw addresses — NEVER wrapped in thunks!)
+    syms.insert("___stdinp".into(), std::ptr::addr_of!(DARWIN_STDIN_PTR) as usize);
+    syms.insert("___stdoutp".into(), std::ptr::addr_of!(DARWIN_STDOUT_PTR) as usize);
+    syms.insert("___stderrp".into(), std::ptr::addr_of!(DARWIN_STDERR_PTR) as usize);
+    syms.insert("___stack_chk_guard".into(), std::ptr::addr_of!(STACK_CHK_GUARD) as usize);
+    syms.insert("__DefaultRuneLocale".into(), std::ptr::addr_of!(DEFAULT_RUNE_LOCALE) as usize);
+    syms.insert("_environ".into(), std::ptr::addr_of!(DARWIN_ENVIRON_PTR) as usize);
+    // Native extern "sysv64" Darwin shims
+    let direct: &[(&str, usize)] = &[
+        ("__tlv_bootstrap", win_tlv_get_addr_sysv as *const () as usize),
+        ("_vsnprintf", sysv_vsnprintf as *const () as usize),
+        ("_fopen", sysv_fopen as *const () as usize),
+        ("_fopen$DARWIN_EXTSN", sysv_fopen as *const () as usize),
+        ("_fdopen", sysv_fdopen as *const () as usize),
+        ("_fdopen$DARWIN_EXTSN", sysv_fdopen as *const () as usize),
+        ("_fclose", sysv_fclose as *const () as usize),
+        ("_fread", sysv_fread as *const () as usize),
+        ("_fwrite", sysv_fwrite as *const () as usize),
+        ("_getc", sysv_fgetc as *const () as usize),
+        ("_fgetc", sysv_fgetc as *const () as usize),
+        ("___srget", sysv_fgetc as *const () as usize),
+        ("_fputc", sysv_fputc as *const () as usize),
+        ("_putc", sysv_fputc as *const () as usize),
+        ("___swbuf", sysv_fputc as *const () as usize),
+        ("_fputs", sysv_fputs as *const () as usize),
+        ("_fgets", sysv_fgets as *const () as usize),
+        ("_fflush", sysv_fflush as *const () as usize),
+        ("_feof", sysv_feof as *const () as usize),
+        ("_ferror", sysv_ferror as *const () as usize),
+        ("_clearerr", sysv_clearerr as *const () as usize),
+        ("_fileno", sysv_fileno as *const () as usize),
+        ("_exit", sysv_exit as *const () as usize),
+        ("___maskrune", sysv_maskrune as *const () as usize),
+        ("___bzero", sysv_bzero as *const () as usize),
+        ("_bzero", sysv_bzero as *const () as usize),
+        ("___memcpy_chk", sysv_memcpy_chk as *const () as usize),
+        ("_memmem", sysv_memmem as *const () as usize),
+        ("_memset_pattern16", sysv_memset_pattern16 as *const () as usize),
+        ("_arc4random", sysv_arc4random as *const () as usize),
+        ("_stat", sysv_stat as *const () as usize),
+        ("_stat$INODE64", sysv_stat as *const () as usize),
+        ("_fstat", sysv_fstat as *const () as usize),
+        ("_fstat$INODE64", sysv_fstat as *const () as usize),
+        ("_open", sysv_open as *const () as usize),
+        ("_dirname", sysv_dirname as *const () as usize),
+        ("_realpath", sysv_realpath as *const () as usize),
+        ("_realpath$DARWIN_EXTSN", sysv_realpath as *const () as usize),
+        ("_pathconf", sysv_pathconf as *const () as usize),
+        ("_setenv", sysv_setenv as *const () as usize),
+        ("_unsetenv", sysv_unsetenv as *const () as usize),
+        ("_gettimeofday", sysv_gettimeofday as *const () as usize),
+        ("_time", sysv_time as *const () as usize),
+        ("_gmtime_r", sysv_gmtime_r as *const () as usize),
+        ("_localtime_r", sysv_localtime_r as *const () as usize),
+        ("_mktime", sysv_mktime as *const () as usize),
+        ("_timegm", sysv_timegm as *const () as usize),
+        ("_strptime", sysv_strptime as *const () as usize),
+        ("_qsort", sysv_qsort as *const () as usize),
+        ("_atexit", sysv_atexit as *const () as usize),
+        ("___assert_rtn", sysv_assert_rtn as *const () as usize),
+        ("___stack_chk_fail", sysv_stack_chk_fail as *const () as usize),
+        ("_pthread_key_create", sysv_pthread_key_create as *const () as usize),
+        ("_pthread_getspecific", sysv_pthread_getspecific as *const () as usize),
+        ("_pthread_setspecific", sysv_pthread_setspecific as *const () as usize),
+        ("_pthread_once", sysv_pthread_once as *const () as usize),
+        ("_pthread_create", sysv_pthread_create as *const () as usize),
+        ("_pthread_join", sysv_pthread_join as *const () as usize),
+        ("_strtol", sysv_strtol as *const () as usize),
+        ("___exp10", sysv_exp10 as *const () as usize),
+        ("_ldexp", sysv_ldexp as *const () as usize),
+        ("_frexp", sysv_frexp as *const () as usize),
+        ("_modf", sysv_modf as *const () as usize),
+        ("_scalbln", sysv_scalbln as *const () as usize),
+        ("_scalb", sysv_scalb as *const () as usize),
+        ("_lgamma_r", sysv_lgamma_r as *const () as usize),
+        ("_nexttoward", sysv_nexttoward as *const () as usize),
+        ("_j0", sysv_j0 as *const () as usize),
+        ("_j1", sysv_j1 as *const () as usize),
+        ("_jn", sysv_jn as *const () as usize),
+        ("_y0", sysv_y0 as *const () as usize),
+        ("_y1", sysv_y1 as *const () as usize),
+        ("_yn", sysv_yn as *const () as usize),
+        ("_sin", sysv_sin as *const () as usize),
+        ("_cos", sysv_cos as *const () as usize),
+        ("_tan", sysv_tan as *const () as usize),
+        ("_asin", sysv_asin as *const () as usize),
+        ("_acos", sysv_acos as *const () as usize),
+        ("_atan", sysv_atan as *const () as usize),
+        ("_atan2", sysv_atan2 as *const () as usize),
+        ("_sinh", sysv_sinh as *const () as usize),
+        ("_cosh", sysv_cosh as *const () as usize),
+        ("_tanh", sysv_tanh as *const () as usize),
+        ("_asinh", sysv_asinh as *const () as usize),
+        ("_acosh", sysv_acosh as *const () as usize),
+        ("_atanh", sysv_atanh as *const () as usize),
+        ("_exp", sysv_exp as *const () as usize),
+        ("_exp2", sysv_exp2 as *const () as usize),
+        ("_expm1", sysv_expm1 as *const () as usize),
+        ("_log", sysv_log as *const () as usize),
+        ("_log10", sysv_log10 as *const () as usize),
+        ("_log1p", sysv_log1p as *const () as usize),
+        ("_log2", sysv_log2 as *const () as usize),
+        ("_pow", sysv_pow as *const () as usize),
+        ("_hypot", sysv_hypot as *const () as usize),
+        ("_cbrt", sysv_cbrt as *const () as usize),
+        ("_fma", sysv_fma as *const () as usize),
+        ("_fmod", sysv_fmod as *const () as usize),
+    ];
+    for &(k, v) in direct {
+        syms.insert(k.to_string(), v);
+    }
+    Ok(syms)
+}
+
+// ---------------------------------------------------------------------------
+// ARM64 Win64-AOT Runtime State & AAPCS64 -> Windows ABI Dispatcher
+// ---------------------------------------------------------------------------
+
+struct Arm64ExecState {
+    text_live_start: u64,
+    text_live_end: u64,
+    native_text_ptr: usize,
+    pc_map_offsets: Vec<u32>,
+    import_names: Vec<String>,
+    stub_va_to_idx: HashMap<u64, u32>,
+}
+
+static ARM64_STATE: OnceLock<Mutex<Option<Arm64ExecState>>> = OnceLock::new();
+
+fn arm64_state() -> &'static Mutex<Option<Arm64ExecState>> {
+    ARM64_STATE.get_or_init(|| Mutex::new(None))
+}
+
+thread_local! {
+    static CURRENT_ARM64_TRAMP: Cell<usize> = const { Cell::new(0) };
+}
+
+fn arm64_lookup_native(target_live_va: u64) -> Option<usize> {
+    let guard = arm64_state().lock().unwrap();
+    let st = guard.as_ref()?;
+    if target_live_va >= st.text_live_start && target_live_va < st.text_live_end {
+        let diff = target_live_va - st.text_live_start;
+        if (diff & 3) == 0 {
+            let idx = (diff >> 2) as usize;
+            if let Some(&off) = st.pc_map_offsets.get(idx) {
+                return Some(st.native_text_ptr + off as usize);
+            }
+        }
+    }
+    None
+}
+
+unsafe fn call_arm64_guest_fn(ctx: *mut Arm64Context, guest_va: u64, a0: u64, a1: u64) -> u64 {
+    let Some(native) = arm64_lookup_native(guest_va) else { return 0 };
+    let tramp = CURRENT_ARM64_TRAMP.with(|c| c.get());
+    if tramp == 0 {
+        return 0;
+    }
+    let c = unsafe { &mut *ctx };
+    let saved_x = c.x;
+    let saved_v = c.v;
+    let saved_nzcv = c.nzcv;
+    // Carve 16-byte aligned sub-frame on guest stack
+    c.x[31] = (c.x[31] - 64) & !15;
+    c.x[0] = a0;
+    c.x[1] = a1;
+    let enter: extern "win64" fn(*mut Arm64Context, *const u8) = unsafe { std::mem::transmute(tramp) };
+    enter(ctx, native as *const u8);
+    let ret = c.x[0];
+    c.x = saved_x;
+    c.v = saved_v;
+    c.nzcv = saved_nzcv;
+    ret
+}
+
+extern "C" fn arm64_ibr_dispatch(ctx: *mut Arm64Context, target_va: u64) -> u64 {
+    if target_va == ARM64_TLV_THUNK_SENTINEL {
+        let c = unsafe { &mut *ctx };
+        c.x[0] = unsafe { tlv_resolve_common(c.x[0] as *mut TlvDescriptor) } as usize as u64;
+        return 0;
+    }
+    if let Some(native) = arm64_lookup_native(target_va) {
+        return native as u64;
+    }
+    // Check if target_va is a bound stub or synthetic import sentinel
+    let idx = {
+        let guard = arm64_state().lock().unwrap();
+        guard.as_ref().and_then(|st| st.stub_va_to_idx.get(&target_va).copied())
+    };
+    if let Some(i) = idx {
+        arm64_abi_dispatch(ctx, i);
+        return 0;
+    }
+    0
+}
+
+extern "C" fn arm64_svc_dispatch(ctx: *mut Arm64Context, imm: u32) {
+    let c = unsafe { &mut *ctx };
+    if imm == 0x80 {
+        match c.x[16] {
+            1 => {
+                unsafe { fflush(std::ptr::null_mut()) };
+                std::process::exit(c.x[0] as i32);
+            }
+            20 => c.x[0] = std::process::id() as u64,
+            _ => c.x[0] = u64::MAX,
+        }
+    }
+}
+
+extern "C" fn arm64_abi_dispatch(ctx: *mut Arm64Context, import_idx: u32) {
+    let name = {
+        let guard = arm64_state().lock().unwrap();
+        guard
+            .as_ref()
+            .and_then(|st| st.import_names.get(import_idx as usize).cloned())
+            .unwrap_or_default()
+    };
+    let c = unsafe { &mut *ctx };
+    let d0 = f64::from_bits(c.v[0][0]);
+    let d1 = f64::from_bits(c.v[1][0]);
+    let d2 = f64::from_bits(c.v[2][0]);
+    let set_d0 = |c: &mut Arm64Context, val: f64| {
+        c.v[0][0] = val.to_bits();
+        c.v[0][1] = 0;
+    };
+
+    unsafe {
+        match name.as_str() {
+            "___chkstk_darwin" => {} // guest 8 MiB stack already committed
+            "__tlv_bootstrap" => c.x[0] = tlv_resolve_common(c.x[0] as *mut TlvDescriptor) as usize as u64,
+            "_malloc" => c.x[0] = malloc(c.x[0] as usize) as usize as u64,
+            "_calloc" => c.x[0] = calloc(c.x[0] as usize, c.x[1] as usize) as usize as u64,
+            "_realloc" => c.x[0] = realloc(c.x[0] as *mut c_void, c.x[1] as usize) as usize as u64,
+            "_free" => free(c.x[0] as *mut c_void),
+            "_memcpy" | "___memcpy_chk" => c.x[0] = memcpy(c.x[0] as *mut c_void, c.x[1] as *const c_void, c.x[2] as usize) as usize as u64,
+            "_memmove" => c.x[0] = memmove(c.x[0] as *mut c_void, c.x[1] as *const c_void, c.x[2] as usize) as usize as u64,
+            "_memset" => c.x[0] = memset(c.x[0] as *mut c_void, c.x[1] as c_int, c.x[2] as usize) as usize as u64,
+            "_bzero" | "___bzero" => {
+                if c.x[0] != 0 && c.x[1] > 0 { memset(c.x[0] as *mut c_void, 0, c.x[1] as usize); }
+            }
+            "_memcmp" => c.x[0] = memcmp(c.x[0] as *const c_void, c.x[1] as *const c_void, c.x[2] as usize) as i64 as u64,
+            "_memchr" => c.x[0] = memchr(c.x[0] as *const c_void, c.x[1] as c_int, c.x[2] as usize) as usize as u64,
+            "_memmem" => c.x[0] = darwin_memmem_impl(c.x[0] as *const u8, c.x[1] as usize, c.x[2] as *const u8, c.x[3] as usize) as usize as u64,
+            "_memset_pattern16" => darwin_memset_pattern16_impl(c.x[0] as *mut u8, c.x[1] as *const u8, c.x[2] as usize),
+            "_strlen" => c.x[0] = strlen(c.x[0] as *const c_char) as u64,
+            "_strcmp" => c.x[0] = strcmp(c.x[0] as *const c_char, c.x[1] as *const c_char) as i64 as u64,
+            "_strncmp" => c.x[0] = strncmp(c.x[0] as *const c_char, c.x[1] as *const c_char, c.x[2] as usize) as i64 as u64,
+            "_strcpy" => c.x[0] = strcpy(c.x[0] as *mut c_char, c.x[1] as *const c_char) as usize as u64,
+            "_strncpy" => c.x[0] = strncpy(c.x[0] as *mut c_char, c.x[1] as *const c_char, c.x[2] as usize) as usize as u64,
+            "_strchr" => c.x[0] = strchr(c.x[0] as *const c_char, c.x[1] as c_int) as usize as u64,
+            "_strrchr" => c.x[0] = strrchr(c.x[0] as *const c_char, c.x[1] as c_int) as usize as u64,
+            "_strstr" => c.x[0] = strstr(c.x[0] as *const c_char, c.x[1] as *const c_char) as usize as u64,
+            "_strspn" => c.x[0] = strspn(c.x[0] as *const c_char, c.x[1] as *const c_char) as u64,
+            "_strtol" => c.x[0] = strtol(c.x[0] as *const c_char, c.x[1] as *mut *mut c_char, c.x[2] as c_int) as i64 as u64,
+            "_atoi" => c.x[0] = atoi(c.x[0] as *const c_char) as i64 as u64,
+            "_rand" => c.x[0] = rand() as i64 as u64,
+            "_srand" => srand(c.x[0] as u32),
+            "_strdup" => c.x[0] = _strdup(c.x[0] as *const c_char) as usize as u64,
+            "_getenv" => c.x[0] = getenv(c.x[0] as *const c_char) as usize as u64,
+            "_setenv" => c.x[0] = _putenv_s(c.x[0] as *const c_char, c.x[1] as *const c_char) as i64 as u64,
+            "_unsetenv" => c.x[0] = _putenv_s(c.x[0] as *const c_char, c"".as_ptr()) as i64 as u64,
+            "___error" => c.x[0] = _errno() as usize as u64,
+            "___maskrune" => {
+                let ch = c.x[0] as i32;
+                c.x[0] = if (0..256).contains(&ch) {
+                    ((DEFAULT_RUNE_LOCALE.runetype[ch as usize] as u64) & c.x[1]) as i32 as i64 as u64
+                } else { 0 };
+            }
+            "_fopen" | "_fopen$DARWIN_EXTSN" => c.x[0] = wrap_host_file(fopen(c.x[0] as *const c_char, c.x[1] as *const c_char)) as usize as u64,
+            "_fdopen" | "_fdopen$DARWIN_EXTSN" => c.x[0] = wrap_host_file(_fdopen(c.x[0] as c_int, c.x[1] as *const c_char)) as usize as u64,
+            "_fclose" => {
+                let hf = host_file_of(c.x[0] as *mut c_void);
+                c.x[0] = if hf.is_null() { (-1i64) as u64 } else { fclose(hf) as i64 as u64 };
+            }
+            "_fread" => {
+                let hf = host_file_of(c.x[3] as *mut c_void);
+                c.x[0] = if hf.is_null() { 0 } else { fread(c.x[0] as *mut c_void, c.x[1] as usize, c.x[2] as usize, hf) as u64 };
+            }
+            "_fwrite" => {
+                let hf = host_file_of(c.x[3] as *mut c_void);
+                c.x[0] = if hf.is_null() { 0 } else { fwrite(c.x[0] as *const c_void, c.x[1] as usize, c.x[2] as usize, hf) as u64 };
+            }
+            "_getc" | "_fgetc" | "___srget" => {
+                let hf = host_file_of(c.x[0] as *mut c_void);
+                c.x[0] = if hf.is_null() { (-1i64) as u64 } else { fgetc(hf) as i64 as u64 };
+            }
+            "_fputc" | "_putc" | "___swbuf" => {
+                let hf = host_file_of(c.x[1] as *mut c_void);
+                c.x[0] = if hf.is_null() { (-1i64) as u64 } else { fputc(c.x[0] as c_int, hf) as i64 as u64 };
+            }
+            "_fputs" => {
+                let hf = host_file_of(c.x[1] as *mut c_void);
+                c.x[0] = if hf.is_null() { (-1i64) as u64 } else { fputs(c.x[0] as *const c_char, hf) as i64 as u64 };
+            }
+            "_fgets" => {
+                let hf = host_file_of(c.x[2] as *mut c_void);
+                c.x[0] = if hf.is_null() { 0 } else { fgets(c.x[0] as *mut c_char, c.x[1] as c_int, hf) as usize as u64 };
+            }
+            "_puts" => c.x[0] = puts(c.x[0] as *const c_char) as i64 as u64,
+            "_putchar" => c.x[0] = putchar(c.x[0] as c_int) as i64 as u64,
+            "_fflush" => {
+                let hf = if c.x[0] == 0 { std::ptr::null_mut() } else { host_file_of(c.x[0] as *mut c_void) };
+                c.x[0] = fflush(hf) as i64 as u64;
+            }
+            "_feof" => {
+                let hf = host_file_of(c.x[0] as *mut c_void);
+                c.x[0] = if hf.is_null() { 1 } else { feof(hf) as i64 as u64 };
+            }
+            "_ferror" => {
+                let hf = host_file_of(c.x[0] as *mut c_void);
+                c.x[0] = if hf.is_null() { 1 } else { ferror(hf) as i64 as u64 };
+            }
+            "_clearerr" => {
+                let hf = host_file_of(c.x[0] as *mut c_void);
+                if !hf.is_null() { clearerr(hf); }
+            }
+            "_fileno" => {
+                c.x[0] = if c.x[0] == 0 { (-1i64) as u64 } else { (*(c.x[0] as *mut DarwinFile))._file as i64 as u64 };
+            }
+            "_printf" => {
+                // Apple ARM64 variadic ABI: all `...` args are on guest stack `[sp]`!
+                let mut va = Arm64VaSource { ptr: c.x[31] as *const u64 };
+                let out = format_printf(c.x[0] as *const c_char, &mut va);
+                fwrite(out.as_ptr() as *const c_void, 1, out.len(), DARWIN_STDOUT.host_file);
+                c.x[0] = out.len() as u64;
+            }
+            "_fprintf" => {
+                let mut va = Arm64VaSource { ptr: c.x[31] as *const u64 };
+                let out = format_printf(c.x[1] as *const c_char, &mut va);
+                let hf = host_file_of(c.x[0] as *mut c_void);
+                if !hf.is_null() {
+                    fwrite(out.as_ptr() as *const c_void, 1, out.len(), hf);
+                }
+                c.x[0] = out.len() as u64;
+            }
+            "_snprintf" => {
+                let mut va = Arm64VaSource { ptr: c.x[31] as *const u64 };
+                let out = format_printf(c.x[2] as *const c_char, &mut va);
+                c.x[0] = write_snprintf(c.x[0] as *mut c_char, c.x[1] as usize, &out) as i64 as u64;
+            }
+            "_vsnprintf" => {
+                let mut va = Arm64VaSource { ptr: c.x[3] as *const u64 };
+                let out = format_printf(c.x[2] as *const c_char, &mut va);
+                c.x[0] = write_snprintf(c.x[0] as *mut c_char, c.x[1] as usize, &out) as i64 as u64;
+            }
+            "_exit" => {
+                fflush(std::ptr::null_mut());
+                std::process::exit(c.x[0] as i32);
+            }
+            "_abort" => abort(),
+            "_raise" => c.x[0] = raise(c.x[0] as c_int) as i64 as u64,
+            "_atexit" => c.x[0] = 0,
+            "_isatty" => c.x[0] = _isatty(c.x[0] as c_int) as i64 as u64,
+            "_open" => {
+                let flags = c.x[1] as c_int;
+                let mut wf = 0x8000;
+                if (flags & 3) == 1 { wf |= 1; } else if (flags & 3) == 2 { wf |= 2; }
+                if (flags & 0x200) != 0 { wf |= 0x0100; }
+                if (flags & 0x400) != 0 { wf |= 0x0200; }
+                if (flags & 0x008) != 0 { wf |= 0x0008; }
+                let mode = if (flags & 0x200) != 0 { *(c.x[31] as *const u64) as c_int } else { 0o600 };
+                c.x[0] = _open(c.x[0] as *const c_char, wf, mode & 0o600) as i64 as u64;
+            }
+            "_close" => c.x[0] = _close(c.x[0] as c_int) as i64 as u64,
+            "_stat" | "_stat$INODE64" => c.x[0] = fill_darwin_stat_path(c.x[0] as *const c_char, c.x[1] as *mut DarwinStat) as i64 as u64,
+            "_fstat" | "_fstat$INODE64" => c.x[0] = fill_darwin_fstat(c.x[0] as c_int, c.x[1] as *mut DarwinStat) as i64 as u64,
+            "_dirname" => c.x[0] = darwin_dirname_impl(c.x[0] as *mut c_char) as usize as u64,
+            "_realpath" | "_realpath$DARWIN_EXTSN" => c.x[0] = darwin_realpath_impl(c.x[0] as *const c_char, c.x[1] as *mut c_char) as usize as u64,
+            "_pathconf" => c.x[0] = 4096,
+            "_strerror" => c.x[0] = strerror(c.x[0] as c_int) as usize as u64,
+            "_perror" => perror(c.x[0] as *const c_char),
+            "_setlocale" => c.x[0] = setlocale(c.x[0] as c_int, c.x[1] as *const c_char) as usize as u64,
+            "_arc4random" => c.x[0] = darwin_arc4random_impl() as u64,
+            "_gettimeofday" => c.x[0] = darwin_gettimeofday_impl(c.x[0] as *mut DarwinTimeval) as i64 as u64,
+            "_time" => c.x[0] = _time64(c.x[0] as *mut i64) as u64,
+            "_gmtime_r" => {
+                let out = c.x[1] as *mut DarwinTm;
+                if !out.is_null() {
+                    std::ptr::write_bytes(out, 0, 1);
+                    if _gmtime64_s(out as *mut c_void, c.x[0] as *const i64) == 0 {
+                        (*out).tm_zone = c"UTC".as_ptr();
+                        c.x[0] = out as usize as u64;
+                    } else {
+                        c.x[0] = 0;
+                    }
+                } else {
+                    c.x[0] = 0;
+                }
+            }
+            "_localtime_r" => {
+                let out = c.x[1] as *mut DarwinTm;
+                if !out.is_null() {
+                    std::ptr::write_bytes(out, 0, 1);
+                    if _localtime64_s(out as *mut c_void, c.x[0] as *const i64) == 0 {
+                        (*out).tm_zone = c"LOC".as_ptr();
+                        c.x[0] = out as usize as u64;
+                    } else {
+                        c.x[0] = 0;
+                    }
+                } else {
+                    c.x[0] = 0;
+                }
+            }
+            "_mktime" => c.x[0] = _mktime64(c.x[0] as *mut c_void) as u64,
+            "_timegm" => c.x[0] = _mkgmtime64(c.x[0] as *mut c_void) as u64,
+            "_strftime" => c.x[0] = strftime(c.x[0] as *mut c_char, c.x[1] as usize, c.x[2] as *const c_char, c.x[3] as *const c_void) as u64,
+            "_strptime" => c.x[0] = darwin_strptime_impl(c.x[0] as *const c_char, c.x[1] as *const c_char, c.x[2] as *mut DarwinTm) as usize as u64,
+            "_qsort" => {
+                let (base, nmemb, size, cmp_va) = (c.x[0] as *mut u8, c.x[1] as usize, c.x[2] as usize, c.x[3]);
+                generic_qsort(base, nmemb, size, |a, b| {
+                    call_arm64_guest_fn(ctx, cmp_va, a as usize as u64, b as usize as u64) as i32
+                });
+            }
+            "_pthread_key_create" => {
+                let slot = TlsAlloc();
+                if slot == u32::MAX {
+                    c.x[0] = 12;
+                } else {
+                    if c.x[0] != 0 { *(c.x[0] as *mut u64) = slot as u64; }
+                    c.x[0] = 0;
+                }
+            }
+            "_pthread_getspecific" => c.x[0] = TlsGetValue(c.x[0] as DWORD) as usize as u64,
+            "_pthread_setspecific" => c.x[0] = if TlsSetValue(c.x[0] as DWORD, c.x[1] as LPVOID) != 0 { 0 } else { 22 },
+            "_pthread_once" => {
+                let once = c.x[0] as *mut AtomicU64;
+                let init_va = c.x[1];
+                if !once.is_null() && init_va != 0 {
+                    let a = &*once;
+                    if pthread_once_claim(a) {
+                        call_arm64_guest_fn(ctx, init_va, 0, 0);
+                        a.store(PTHREAD_ONCE_DONE, Ordering::Release);
+                    }
+                }
+                c.x[0] = 0;
+            }
+            "_pthread_create" | "_pthread_join" => c.x[0] = 0,
+            "___assert_rtn" => {
+                sysv_assert_rtn(c.x[0] as *const c_char, c.x[1] as *const c_char, c.x[2] as c_int, c.x[3] as *const c_char)
+            }
+            "___stack_chk_fail" => sysv_stack_chk_fail(),
+            // Math (AAPCS64 d0..d2 -> d0)
+            "_sin" => set_d0(c, d0.sin()),
+            "_cos" => set_d0(c, d0.cos()),
+            "_tan" => set_d0(c, d0.tan()),
+            "_asin" => set_d0(c, d0.asin()),
+            "_acos" => set_d0(c, d0.acos()),
+            "_atan" => set_d0(c, d0.atan()),
+            "_atan2" => set_d0(c, d0.atan2(d1)),
+            "_sinh" => set_d0(c, d0.sinh()),
+            "_cosh" => set_d0(c, d0.cosh()),
+            "_tanh" => set_d0(c, d0.tanh()),
+            "_asinh" => set_d0(c, d0.asinh()),
+            "_acosh" => set_d0(c, d0.acosh()),
+            "_atanh" => set_d0(c, d0.atanh()),
+            "_exp" => set_d0(c, d0.exp()),
+            "_exp2" => set_d0(c, d0.exp2()),
+            "_expm1" => set_d0(c, d0.exp_m1()),
+            "___exp10" => set_d0(c, 10.0f64.powf(d0)),
+            "_log" => set_d0(c, d0.ln()),
+            "_log10" => set_d0(c, d0.log10()),
+            "_log1p" => set_d0(c, d0.ln_1p()),
+            "_log2" => set_d0(c, d0.log2()),
+            "_logb" => set_d0(c, logb(d0)),
+            "_pow" => set_d0(c, d0.powf(d1)),
+            "_hypot" => set_d0(c, d0.hypot(d1)),
+            "_cbrt" => set_d0(c, d0.cbrt()),
+            "_erf" => set_d0(c, erf(d0)),
+            "_erfc" => set_d0(c, erfc(d0)),
+            "_fdim" => set_d0(c, fdim(d0, d1)),
+            "_fma" => set_d0(c, d0.mul_add(d1, d2)),
+            "_fmod" => set_d0(c, d0 % d1),
+            "_frexp" => set_d0(c, frexp(d0, c.x[0] as *mut c_int)),
+            "_ldexp" => set_d0(c, ldexp(d0, c.x[0] as c_int)),
+            "_lgamma" => set_d0(c, lgamma(d0)),
+            "_lgamma_r" => {
+                if c.x[0] != 0 { *(c.x[0] as *mut c_int) = 1; }
+                set_d0(c, lgamma(d0));
+            }
+            "_modf" => set_d0(c, modf(d0, c.x[0] as *mut f64)),
+            "_nextafter" | "_nexttoward" => set_d0(c, nextafter(d0, d1)),
+            "_remainder" => set_d0(c, remainder(d0, d1)),
+            "_scalbln" => set_d0(c, scalbln(d0, c.x[0] as i32)),
+            "_scalb" => set_d0(c, d0 * 2.0f64.powf(d1)),
+            "_tgamma" => set_d0(c, tgamma(d0)),
+            "_j0" => set_d0(c, call_bessel1("_j0", d0)),
+            "_j1" => set_d0(c, call_bessel1("_j1", d0)),
+            "_jn" => set_d0(c, call_bessel2("_jn", c.x[0] as c_int, d0)),
+            "_y0" => set_d0(c, call_bessel1("_y0", d0)),
+            "_y1" => set_d0(c, call_bessel1("_y1", d0)),
+            "_yn" => set_d0(c, call_bessel2("_yn", c.x[0] as c_int, d0)),
+            other => {
+                eprintln!("[obuntu-win-macho] unresolved ARM64 import: {other}");
+                c.x[0] = 0;
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Unified Native Windows Mach-O Loader & Executor (ARM64 + x86_64)
+// ---------------------------------------------------------------------------
+
+fn page_align(n: usize) -> usize {
+    (n.max(1) + 4095) & !4095
+}
+
+fn init_tlv_sections(img: &MachOImage, base: *mut u8, min_va: u64, thunk_addr: u64) {
+    let mut init_bytes = Vec::new();
+    let mut total_size = 0usize;
+    let mut tdata_va = None;
+    for seg in &img.segments {
+        for sec in &seg.sections {
+            if sec.sectname == "__thread_data" {
+                tdata_va = Some(sec.addr);
+                let off = (sec.addr - min_va) as usize;
+                let sl = unsafe { std::slice::from_raw_parts(base.add(off), sec.size as usize) };
+                init_bytes.extend_from_slice(sl);
+                total_size = total_size.max(sec.size as usize);
+            } else if sec.sectname == "__thread_bss" {
+                let end = if let Some(tv) = tdata_va {
+                    (sec.addr - tv + sec.size) as usize
+                } else {
+                    sec.size as usize
+                };
+                total_size = total_size.max(end);
+            }
+        }
+    }
+    let mut has_tvars = false;
+    for seg in &img.segments {
+        for sec in &seg.sections {
+            if sec.sectname == "__thread_vars" && sec.size >= 24 {
+                has_tvars = true;
+            }
+        }
+    }
+    if !has_tvars {
+        return;
+    }
+    let tls_slot = unsafe { TlsAlloc() };
+    let key = (tls_slot as u64) + 1;
+    tlv_templates().lock().unwrap().insert(
+        key,
+        TlvTemplate {
+            tls_slot,
+            init_bytes,
+            total_size: total_size.max(64),
+        },
+    );
+    for seg in &img.segments {
+        for sec in &seg.sections {
+            if sec.sectname == "__thread_vars" {
+                let off = (sec.addr - min_va) as usize;
+                let count = (sec.size as usize) / 24;
+                for i in 0..count {
+                    let desc = unsafe { &mut *(base.add(off + i * 24) as *mut TlvDescriptor) };
+                    desc.thunk = thunk_addr;
+                    desc.key = key;
+                }
+            }
+        }
+    }
+}
+
+/// Load and execute an unmodified macOS Mach-O executable (`arm64` or `x86_64`) natively on Windows!
+/// Returns the program's exit code from `LC_MAIN(argc, argv, envp, apple)`.
+pub fn run_macho_binary(path: &Path, args: &[String]) -> Result<i32, String> {
+    run_macho_binary_with_pref(path, args, ArchPreference::Auto)
+}
+
+/// Load and execute an unmodified macOS Mach-O executable with an explicit architecture preference.
+pub fn run_macho_binary_with_pref(
+    path: &Path,
+    args: &[String],
+    pref: ArchPreference,
+) -> Result<i32, String> {
+    init_darwin_stdio_and_env();
+    let bytes = std::fs::read(path).map_err(|e| format!("read {}: {e}", path.display()))?;
+    let slice_info = select_slice(&bytes, pref).map_err(|e| e.to_string())?;
+    let slice = &bytes[slice_info.offset..slice_info.offset + slice_info.size];
+    let img = MachOImage::parse(slice).map_err(|e| e.to_string())?;
+    let fixups = analyze_fixups(&img, slice).map_err(|e| e.to_string())?;
+
+    // Compute contiguous VA span excluding __PAGEZERO
+    let mut min_va = u64::MAX;
+    let mut max_va = 0u64;
+    for seg in &img.segments {
+        if seg.name == "__PAGEZERO" || seg.vmsize == 0 {
+            continue;
+        }
+        min_va = min_va.min(seg.vmaddr);
+        max_va = max_va.max(seg.vmaddr + seg.vmsize);
+    }
+    if min_va == u64::MAX || max_va <= min_va {
+        return Err("Mach-O image has no loadable segments".into());
+    }
+    let span = page_align((max_va - min_va) as usize);
+    let base = unsafe { VirtualAlloc(std::ptr::null_mut(), span, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE) } as *mut u8;
+    if base.is_null() {
+        return Err(format!("VirtualAlloc({span}) failed"));
+    }
+    let slide = (base as u64).wrapping_sub(min_va);
+
+    // Copy segment file payloads into contiguous VA image
+    for seg in &img.segments {
+        if seg.name == "__PAGEZERO" || seg.filesize == 0 {
+            continue;
+        }
+        let dst_off = (seg.vmaddr - min_va) as usize;
+        let src_off = seg.fileoff as usize;
+        let copy_len = (seg.filesize as usize).min(slice.len().saturating_sub(src_off));
+        unsafe {
+            std::ptr::copy_nonoverlapping(slice.as_ptr().add(src_off), base.add(dst_off), copy_len);
+        }
+    }
+
+    // Apply all internal rebases (handles both chained fixups & classic dyld info)
+    for r in &fixups.rebases {
+        if r.address >= min_va && r.address + 8 <= max_va {
+            let off = (r.address - min_va) as usize;
+            unsafe { *(base.add(off) as *mut u64) = r.target_va.wrapping_add(slide); }
+        }
+    }
+
+    // Build C argc/argv/envp/apple arrays
+    let mut c_args: Vec<CString> = Vec::with_capacity(args.len() + 1);
+    c_args.push(CString::new(path.to_string_lossy().as_ref()).unwrap_or_else(|_| CString::new("mac-app").unwrap()));
+    for a in args {
+        c_args.push(CString::new(a.as_str()).unwrap_or_else(|_| CString::new("").unwrap()));
+    }
+    let mut argv: Vec<*const c_char> = c_args.iter().map(|s| s.as_ptr()).collect();
+    argv.push(std::ptr::null());
+    let exec_path_c = CString::new(format!("executable_path={}", path.display())).unwrap();
+    let apple = [exec_path_c.as_ptr(), std::ptr::null()];
+    let envp = unsafe { DARWIN_ENVIRON_PTR };
+
+    let entry_va = img.entry_va.ok_or("Mach-O missing LC_MAIN entry_va")?;
+
+    let exit_code = match img.arch {
+        Arch::X86_64 => {
+            let mut slab = ThunkSlab::new();
+            let syms = build_x64_symbol_table(&mut slab)?;
+            let mut missing: Vec<String> = Vec::new();
+            for b in &fixups.binds {
+                if b.address >= min_va && b.address + 8 <= max_va {
+                    if let Some(&addr) = syms.get(&b.symbol) {
+                        let target = (addr as isize).wrapping_add(b.addend as isize) as u64;
+                        let off = (b.address - min_va) as usize;
+                        unsafe { *(base.add(off) as *mut u64) = target; }
+                    } else if !b.weak_import && !missing.contains(&b.symbol) {
+                        missing.push(b.symbol.clone());
+                    }
+                }
+            }
+            if !missing.is_empty() {
+                return Err(format!("unresolved x86_64 Mach-O imports: {}", missing.join(", ")));
+            }
+            init_tlv_sections(&img, base, min_va, win_tlv_get_addr_sysv as *const () as usize as u64);
+
+            // Strict W^X: protect __TEXT as ReadExec and __DATA_CONST as ReadOnly!
+            for seg in &img.segments {
+                if seg.name == "__PAGEZERO" || seg.vmsize == 0 {
+                    continue;
+                }
+                let off = (seg.vmaddr - min_va) as usize;
+                let sz = page_align(seg.vmsize as usize);
+                let mut old = 0u32;
+                if seg.name == "__TEXT" {
+                    unsafe { VirtualProtect(base.add(off) as LPVOID, sz, PAGE_EXECUTE_READ, &mut old) };
+                } else if seg.name == "__DATA_CONST" {
+                    unsafe { VirtualProtect(base.add(off) as LPVOID, sz, PAGE_READONLY, &mut old) };
+                }
+            }
+
+            // Emit Win64 -> SysV64 entry bridge for calling __mod_init_func & LC_MAIN!
+            let run_sysv_fn = |fn_addr: u64, a0: u64, a1: u64, a2: u64, a3: u64| -> Result<i32, String> {
+                let code = emit_win64_to_sysv_thunk(fn_addr, 0);
+                let ptr = platform().exec.alloc_pages(4096, MemProt::ReadWrite)?;
+                let ret = unsafe {
+                    std::ptr::copy_nonoverlapping(code.as_ptr(), ptr, code.len());
+                    platform().exec.protect_pages(ptr, 4096, MemProt::ReadExec)?;
+                    let f: extern "win64" fn(u64, u64, u64, u64) -> i32 = std::mem::transmute(ptr);
+                    let r = f(a0, a1, a2, a3);
+                    let _ = platform().exec.free_pages(ptr, 4096);
+                    r
+                };
+                Ok(ret)
+            };
+
+            // Run __mod_init_func constructors
+            for seg in &img.segments {
+                for sec in &seg.sections {
+                    if sec.sectname == "__mod_init_func" {
+                        let off = (sec.addr - min_va) as usize;
+                        let count = (sec.size as usize) / 8;
+                        for i in 0..count {
+                            let ctor = unsafe { *(base.add(off + i * 8) as *const u64) };
+                            if ctor != 0 {
+                                let _ = run_sysv_fn(
+                                    ctor,
+                                    (argv.len() - 1) as u64,
+                                    argv.as_ptr() as u64,
+                                    envp as u64,
+                                    apple.as_ptr() as u64,
+                                )?;
+                            }
+                        }
+                    }
+                }
+            }
+
+            let rc = run_sysv_fn(
+                entry_va.wrapping_add(slide),
+                (argv.len() - 1) as u64,
+                argv.as_ptr() as u64,
+                envp as u64,
+                apple.as_ptr() as u64,
+            )?;
+            unsafe { fflush(std::ptr::null_mut()) };
+            rc
+        }
+        Arch::Arm64 => {
+            // Deduplicate imports & map stub VAs -> import indices
+            let mut sym_to_idx: HashMap<String, u32> = HashMap::new();
+            let mut import_names: Vec<String> = Vec::new();
+            let mut stub_targets: HashMap<u64, u32> = HashMap::new();
+            let mut stub_va_to_idx: HashMap<u64, u32> = HashMap::new();
+
+            let mut intern = |sym: &str| -> u32 {
+                if let Some(&idx) = sym_to_idx.get(sym) {
+                    idx
+                } else {
+                    let idx = import_names.len() as u32;
+                    sym_to_idx.insert(sym.to_string(), idx);
+                    import_names.push(sym.to_string());
+                    idx
+                }
+            };
+
+            const SYNTH_IMPORT_BASE: u64 = 0x7FFF_0000_1000_0000;
+            for st in &fixups.stubs {
+                let idx = intern(&st.symbol);
+                stub_targets.insert(st.stub_va, idx);
+                stub_va_to_idx.insert(st.stub_va.wrapping_add(slide), idx);
+                stub_va_to_idx.insert(SYNTH_IMPORT_BASE + (idx as u64) * 8, idx);
+            }
+
+            // Data symbols vs function binds in __DATA_CONST/__got
+            let data_addrs: HashMap<&str, u64> = HashMap::from([
+                ("___stdinp", std::ptr::addr_of!(DARWIN_STDIN_PTR) as u64),
+                ("___stdoutp", std::ptr::addr_of!(DARWIN_STDOUT_PTR) as u64),
+                ("___stderrp", std::ptr::addr_of!(DARWIN_STDERR_PTR) as u64),
+                ("___stack_chk_guard", std::ptr::addr_of!(STACK_CHK_GUARD) as u64),
+                ("__DefaultRuneLocale", std::ptr::addr_of!(DEFAULT_RUNE_LOCALE) as u64),
+                ("_environ", std::ptr::addr_of!(DARWIN_ENVIRON_PTR) as u64),
+            ]);
+
+            for b in &fixups.binds {
+                if b.address >= min_va && b.address + 8 <= max_va {
+                    let off = (b.address - min_va) as usize;
+                    if let Some(&daddr) = data_addrs.get(b.symbol.as_str()) {
+                        unsafe { *(base.add(off) as *mut u64) = daddr.wrapping_add(b.addend as u64); }
+                    } else {
+                        let idx = intern(&b.symbol);
+                        let synth = SYNTH_IMPORT_BASE + (idx as u64) * 8;
+                        stub_va_to_idx.insert(synth, idx);
+                        unsafe { *(base.add(off) as *mut u64) = synth; }
+                    }
+                }
+            }
+            init_tlv_sections(&img, base, min_va, ARM64_TLV_THUNK_SENTINEL);
+
+            let text_sec = img.section("__TEXT", "__text").ok_or("ARM64 Mach-O missing __TEXT,__text")?;
+            let t_start = text_sec.offset as usize;
+            let t_end = t_start.saturating_add(text_sec.size as usize).min(slice.len());
+            let text_slice = &slice[t_start..t_end];
+
+            // Translate 100% of ARM64 __text into native Win64 x86_64 code!
+            let aot = translate_arm64_text_for_abi(
+                text_slice,
+                text_sec.addr,
+                min_va,
+                &stub_targets,
+                TargetAbi::Win64,
+            );
+            let native_len = page_align(aot.native_text.len());
+            let native_ptr = platform().exec.alloc_pages(native_len, MemProt::ReadWrite)?;
+            unsafe {
+                std::ptr::copy_nonoverlapping(aot.native_text.as_ptr(), native_ptr, aot.native_text.len());
+                platform().exec.protect_pages(native_ptr, native_len, MemProt::ReadExec)?;
+            }
+
+            let tramp_code = entry_trampoline_for_abi(TargetAbi::Win64);
+            let tramp_ptr = platform().exec.alloc_pages(4096, MemProt::ReadWrite)?;
+            unsafe {
+                std::ptr::copy_nonoverlapping(tramp_code.as_ptr(), tramp_ptr, tramp_code.len());
+                platform().exec.protect_pages(tramp_ptr, 4096, MemProt::ReadExec)?;
+            }
+
+            let pc_map_offsets: Vec<u32> = aot.pc_map.iter().map(|&(_, off)| off).collect();
+            let text_live_start = text_sec.addr.wrapping_add(slide);
+            let text_live_end = text_live_start + text_sec.size;
+            *arm64_state().lock().unwrap() = Some(Arm64ExecState {
+                text_live_start,
+                text_live_end,
+                native_text_ptr: native_ptr as usize,
+                pc_map_offsets,
+                import_names,
+                stub_va_to_idx,
+            });
+            CURRENT_ARM64_TRAMP.with(|c| c.set(tramp_ptr as usize));
+
+            // Strict W^X on guest image segments
+            for seg in &img.segments {
+                if seg.name == "__TEXT" || seg.name == "__DATA_CONST" {
+                    let off = (seg.vmaddr - min_va) as usize;
+                    let sz = page_align(seg.vmsize as usize);
+                    let mut old = 0u32;
+                    unsafe { VirtualProtect(base.add(off) as LPVOID, sz, PAGE_READONLY, &mut old) };
+                }
+            }
+
+            // Pre-commit 8 MiB guest ARM64 stack
+            let stack_len = 8 * 1024 * 1024;
+            let stack_ptr = platform().exec.alloc_pages(stack_len, MemProt::ReadWrite)?;
+            let sp = (stack_ptr as u64 + stack_len as u64 - 256) & !15;
+
+            let mut ctx = Arm64Context::default();
+            ctx.x[31] = sp;
+            ctx.x[30] = AOT_EXIT_SENTINEL;
+            ctx.guest_base = base as u64;
+            ctx.native_text = native_ptr as u64;
+            ctx.abi_call = arm64_abi_dispatch as *const () as usize as u64;
+            ctx.ibr_dispatch = arm64_ibr_dispatch as *const () as usize as u64;
+            ctx.svc_dispatch = arm64_svc_dispatch as *const () as usize as u64;
+            ctx.simd_exec = obuntu_a64_simd_exec as *const () as usize as u64;
+
+            let enter: extern "win64" fn(*mut Arm64Context, *const u8) = unsafe { std::mem::transmute(tramp_ptr) };
+
+            // Run __mod_init_func constructors
+            for seg in &img.segments {
+                for sec in &seg.sections {
+                    if sec.sectname == "__mod_init_func" {
+                        let off = (sec.addr - min_va) as usize;
+                        let count = (sec.size as usize) / 8;
+                        for i in 0..count {
+                            let ctor = unsafe { *(base.add(off + i * 8) as *const u64) };
+                            if let Some(native_ctor) = arm64_lookup_native(ctor) {
+                                ctx.x[0] = (argv.len() - 1) as u64;
+                                ctx.x[1] = argv.as_ptr() as u64;
+                                ctx.x[2] = envp as u64;
+                                ctx.x[3] = apple.as_ptr() as u64;
+                                enter(&mut ctx, native_ctor as *const u8);
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Execute LC_MAIN(argc, argv, envp, apple) natively via Win64 AOT!
+            let entry_native = arm64_lookup_native(entry_va.wrapping_add(slide))
+                .ok_or_else(|| format!("entry_va {entry_va:#x} not found in ARM64 __text pc_map"))?;
+            ctx.x[0] = (argv.len() - 1) as u64;
+            ctx.x[1] = argv.as_ptr() as u64;
+            ctx.x[2] = envp as u64;
+            ctx.x[3] = apple.as_ptr() as u64;
+            enter(&mut ctx, entry_native as *const u8);
+            let rc = ctx.x[0] as i32;
+
+            unsafe {
+                fflush(std::ptr::null_mut());
+                let _ = platform().exec.free_pages(stack_ptr, stack_len);
+                let _ = platform().exec.free_pages(tramp_ptr, 4096);
+                let _ = platform().exec.free_pages(native_ptr, native_len);
+            }
+            *arm64_state().lock().unwrap() = None;
+            rc
+        }
+    };
+
+    unsafe { VirtualFree(base as LPVOID, 0, MEM_RELEASE) };
+    Ok(exit_code)
+}

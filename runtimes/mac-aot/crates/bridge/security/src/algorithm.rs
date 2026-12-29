@@ -26,16 +26,32 @@ impl Hash {
     }
 
     pub fn digest(self, data: &[u8]) -> Vec<u8> {
-        use crate::ossl;
+        use crate::commoncrypto as cc;
         let mut out = vec![0; self.length()];
-        let function = match self {
-            Hash::Sha1 => ossl::SHA1,
-            Hash::Sha224 => ossl::SHA224,
-            Hash::Sha256 => ossl::SHA256,
-            Hash::Sha384 => ossl::SHA384,
-            Hash::Sha512 => ossl::SHA512,
-        };
-        unsafe { function(data.as_ptr(), data.len(), out.as_mut_ptr()) };
+        let len = data.len() as u32;
+        match self {
+            Hash::Sha1 => {
+                #[cfg(windows)]
+                {
+                    if let Ok(h) = obuntu_platform::platform().security.hash(obuntu_platform::HashAlg::Sha1, data) {
+                        return h;
+                    }
+                }
+                cc::cc_sha1(data.as_ptr(), len, out.as_mut_ptr());
+            }
+            Hash::Sha224 => {
+                cc::cc_sha224(data.as_ptr(), len, out.as_mut_ptr());
+            }
+            Hash::Sha256 => {
+                cc::cc_sha256(data.as_ptr(), len, out.as_mut_ptr());
+            }
+            Hash::Sha384 => {
+                cc::cc_sha384(data.as_ptr(), len, out.as_mut_ptr());
+            }
+            Hash::Sha512 => {
+                cc::cc_sha512(data.as_ptr(), len, out.as_mut_ptr());
+            }
+        }
         out
     }
 

@@ -11,6 +11,7 @@
 use super::bidi::Bidi;
 use super::driver::json::Json;
 use std::io::{BufRead, BufReader};
+#[cfg(unix)]
 use std::os::fd::AsRawFd;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -220,12 +221,19 @@ fn run_removals(profile: &Path) {
 
 /// Holds a profile for this process for as long as the file stays open.
 fn lock_profile(profile: &Path) -> Option<std::fs::File> {
-    extern "C" {
-        fn flock(fd: i32, op: i32) -> i32;
-    }
-    const LOCK_EX_NB: i32 = 2 | 4;
     let f = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(profile.join(".obuntu-profile.lock")).ok()?;
-    (unsafe { flock(f.as_raw_fd(), LOCK_EX_NB) } == 0).then_some(f)
+    #[cfg(unix)]
+    {
+        extern "C" {
+            fn flock(fd: i32, op: i32) -> i32;
+        }
+        const LOCK_EX_NB: i32 = 2 | 4;
+        (unsafe { flock(f.as_raw_fd(), LOCK_EX_NB) } == 0).then_some(f)
+    }
+    #[cfg(not(unix))]
+    {
+        f.try_lock().ok().map(|()| f)
+    }
 }
 
 /// The profile, or a sibling of its own for a second process of the same app: a browser
@@ -265,6 +273,7 @@ fn spawn_browser(profile: &Path, headless: bool) -> Result<(Child, String), Stri
         cmd.arg("--headless").env("MOZ_HEADLESS", "1");
     }
     cmd.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped());
+    #[cfg(unix)]
     unsafe {
         use std::os::unix::process::CommandExt;
         cmd.pre_exec(|| {

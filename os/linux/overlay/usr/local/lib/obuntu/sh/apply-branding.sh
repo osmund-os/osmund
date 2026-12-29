@@ -32,7 +32,7 @@ if [[ -f /usr/local/lib/obuntu/desktop/build-obuntu-cursor.py ]]; then
   # point at another theme's cursor.theme (e.g. Adwaita's): never write through
   # it. Register our own file as the x-cursor-theme alternative instead.
   mkdir -p /usr/share/icons/default /usr/share/obuntu/cursor
-  printf '[Icon Theme]\nName=Default\nComment=Obuntu Default Cursor Theme\nInherits=Obuntu-Cursor-Drop\n' > /usr/share/obuntu/cursor/index.theme
+  printf '[Icon Theme]\nName=Default\nComment=OSmund Default Cursor Theme\nInherits=Obuntu-Cursor-Drop\n' > /usr/share/obuntu/cursor/index.theme
   update-alternatives --install /usr/share/icons/default/index.theme x-cursor-theme \
     /usr/share/obuntu/cursor/index.theme 210 >/dev/null 2>&1 || true
   update-alternatives --set x-cursor-theme /usr/share/obuntu/cursor/index.theme >/dev/null 2>&1 || true
@@ -53,4 +53,4 @@ fi
 if [[ -d /boot/grub ]] && command -v update-grub >/dev/null 2>&1; then
   update-grub >/dev/null 2>&1 || true
 fi
-echo "Obuntu branding applied."
+echo "OSmund branding applied."

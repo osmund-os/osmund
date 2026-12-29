@@ -70,7 +70,7 @@ pub extern "C" fn swift_initStructMetadata(
     crate::metadata::swift_initStructMetadata(meta, layout, num_fields, types, offsets);
 }
 
-pub extern "C" fn swift_updateClassMetadata2(
+pub extern "sysv64" fn swift_updateClassMetadata2(
     meta: *mut c_void,
     layout: usize,
     num_fields: usize,

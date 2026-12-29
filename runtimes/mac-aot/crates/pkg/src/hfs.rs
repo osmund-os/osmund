@@ -1,9 +1,8 @@
 //! Reads the files out of an HFS+ or HFSX volume.
 
-use crate::{decmpfs, safe_write_entry};
+use crate::{decmpfs, read_exact_at, safe_write_entry};
 use std::collections::HashMap;
 use std::fs::File;
-use std::os::unix::fs::FileExt;
 use std::path::Path;
 
 const EXTENTS_FILE: u32 = 3;
@@ -58,8 +57,7 @@ impl Volume {
                 break;
             }
             let len = (count as u64 * self.block_size).min((size - at) as u64) as usize;
-            self.f
-                .read_exact_at(&mut out[at..at + len], self.base + start as u64 * self.block_size)
+            read_exact_at(&self.f, &mut out[at..at + len], self.base + start as u64 * self.block_size)
                 .map_err(|e| format!("reading HFS+ file {file}: {e}"))?;
             at += len;
         }
@@ -112,7 +110,7 @@ struct Entry {
 pub fn extract(raw_path: &Path, base: u64, out_dir: &Path) -> Result<usize, String> {
     let f = File::open(raw_path).map_err(|e| e.to_string())?;
     let mut header = [0u8; 512];
-    f.read_exact_at(&mut header, base + 1024).map_err(|e| e.to_string())?;
+    read_exact_at(&f, &mut header, base + 1024).map_err(|e| e.to_string())?;
     let block_size = be32(&header, 40).unwrap() as u64;
     if !block_size.is_power_of_two() || block_size < 512 {
         return Err("invalid HFS+ block size".into());

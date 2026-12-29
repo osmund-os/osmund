@@ -455,8 +455,8 @@ pub extern "C" fn darwin_sigaction(sig: c_int, new: *const DarwinSigaction, old:
         sa_flags: h.flags.load(Ordering::Acquire),
     };
     if !new.is_null() {
-        // SAFETY: the program's own structure.
-        let new = unsafe { *new };
+        // SAFETY: the program's own structure (Go runtimes may pass 4-byte-aligned stack pointers).
+        let new = unsafe { std::ptr::read_unaligned(new) };
         h.mask.store(new.sa_mask, Ordering::Release);
         h.flags.store(new.sa_flags, Ordering::Release);
         h.function.store(new.sa_handler, Ordering::Release);
@@ -472,8 +472,8 @@ pub extern "C" fn darwin_sigaction(sig: c_int, new: *const DarwinSigaction, old:
         }
     }
     if !old.is_null() {
-        // SAFETY: the program's own structure.
-        unsafe { *old = was };
+        // SAFETY: the program's own structure (may be 4-byte-aligned from Go/assembly callers).
+        unsafe { std::ptr::write_unaligned(old, was) };
     }
     0
 }
@@ -599,7 +599,7 @@ pub fn end(code: c_int) -> ! {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
 

@@ -7,6 +7,7 @@ use crate::cf_extra::{new_cf_string_from_str, K_CF_TYPE_ARRAY_CALLBACKS, K_CF_TY
 use crate::guest_call::call_c;
 use std::collections::HashMap;
 use std::ffi::{c_int, c_void};
+#[cfg(unix)]
 use std::io::{BufRead, BufReader};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
@@ -254,6 +255,7 @@ extern "C" {
     fn socket(domain: c_int, kind: c_int, protocol: c_int) -> c_int;
     fn bind(fd: c_int, at: *const u8, size: u32) -> c_int;
     fn recv(fd: c_int, to: *mut c_void, size: usize, flags: c_int) -> isize;
+    #[cfg(unix)]
     fn prctl(option: c_int, value: u64, a3: u64, a4: u64, a5: u64) -> c_int;
 }
 /// Hears of every change of a device from the kernel, and passes on those of power.
@@ -573,7 +575,9 @@ pub fn tell(port: usize, callback: usize, info: usize, from: u32, what: u32) {
 struct Sleeper {
     id: u32,
     port: usize,
+    #[allow(dead_code)]
     callback: usize,
+    #[allow(dead_code)]
     info: usize,
 }
 static SLEEPERS: Mutex<Vec<Sleeper>> = Mutex::new(Vec::new());
@@ -581,8 +585,11 @@ static SLEEPERS: Mutex<Vec<Sleeper>> = Mutex::new(Vec::new());
 static DELAY: Mutex<Option<Inhibitor>> = Mutex::new(None);
 /// The notices apps have yet to answer.
 static UNANSWERED: Mutex<Vec<usize>> = Mutex::new(Vec::new());
+#[cfg(unix)]
 const WILL_SLEEP: u32 = 0xe000_0280;
+#[cfg(unix)]
 const WILL_WAKE: u32 = 0xe000_0320;
+#[cfg(unix)]
 const AWAKE: u32 = 0xe000_0300;
 
 /// Called from a thread of its own with whether the computer goes to sleep.
@@ -593,6 +600,7 @@ pub fn on_sleep(f: Told) {
     locked(&ALSO).push(f);
     watch_sleep();
 }
+#[cfg(unix)]
 fn slept(asleep: bool) {
     for f in locked(&ALSO).clone() {
         f(asleep);
@@ -629,6 +637,7 @@ extern "C" fn may_sleep(_: u32, id: isize) -> i32 {
     SUCCESS
 }
 /// Listens to the login manager.
+#[cfg(unix)]
 fn watch_sleep() {
     static ONCE: Once = Once::new();
     ONCE.call_once(|| {
@@ -657,7 +666,11 @@ fn watch_sleep() {
         });
     });
 }
+
+#[cfg(not(unix))]
+fn watch_sleep() {}
 /// What a line of the listener's says of sleep.
+#[cfg(unix)]
 fn sleep_in(line: &str) -> Option<bool> {
     line.split_once("Manager.PrepareForSleep (").map(|l| l.1.starts_with("true"))
 }
@@ -768,6 +781,7 @@ mod tests {
     fn without_a_battery_it_is_the_mains() {
         assert!(power_in(std::path::Path::new("/nonexistent")).mains);
     }
+    #[cfg(unix)]
     #[test]
     fn sleep_is_told_from_other_news() {
         assert_eq!(sleep_in("/org/freedesktop/login1: org.freedesktop.login1.Manager.PrepareForSleep (true,)"), Some(true));

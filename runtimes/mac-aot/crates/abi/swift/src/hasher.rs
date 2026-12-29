@@ -8,6 +8,7 @@ use crate::stdlib::SwiftString;
 use crate::swiftcc::SwiftFrame;
 use std::borrow::Cow;
 use std::collections::HashMap;
+#[cfg(not(windows))]
 use std::ffi::{c_char, c_void};
 use std::hash::{BuildHasher, Hasher as _};
 use std::sync::OnceLock;
@@ -142,44 +143,78 @@ pub fn canonical(s: &str) -> Cow<'_, str> {
     }
 }
 
-/// NFC by GLib's Unicode tables.
+/// NFC by GLib's Unicode tables (or native Win32 `Normaliz.dll` on Windows).
 fn normalize(s: &str) -> Option<String> {
-    extern "C" {
-        fn dlopen(name: *const c_char, flags: i32) -> *mut c_void;
-        fn dlsym(handle: *mut c_void, name: *const c_char) -> *mut c_void;
+    #[cfg(windows)]
+    {
+        #[link(name = "normaliz")]
+        extern "system" {
+            fn NormalizeString(
+                norm_form: i32,
+                src: *const u16,
+                src_len: i32,
+                dst: *mut u16,
+                dst_len: i32,
+            ) -> i32;
+        }
+        const NORMALIZATION_C: i32 = 1;
+        let parts: Option<Vec<String>> = s
+            .split('\0')
+            .map(|part| {
+                if part.is_empty() {
+                    return Some(String::new());
+                }
+                let src: Vec<u16> = part.encode_utf16().collect();
+                let est = unsafe { NormalizeString(NORMALIZATION_C, src.as_ptr(), src.len() as i32, std::ptr::null_mut(), 0) };
+                if est <= 0 {
+                    return None;
+                }
+                let mut dst = vec![0u16; (est as usize) + 8];
+                let n = unsafe { NormalizeString(NORMALIZATION_C, src.as_ptr(), src.len() as i32, dst.as_mut_ptr(), dst.len() as i32) };
+                (n > 0).then(|| String::from_utf16_lossy(&dst[..n as usize]))
+            })
+            .collect();
+        return Some(parts?.join("\0"));
     }
-    const RTLD_NOW: i32 = 2;
-    /// `G_NORMALIZE_NFC`.
-    const NFC: i32 = 1;
-    type Normalize = unsafe extern "C" fn(*const c_char, isize, i32) -> *mut c_char;
-    type Free = unsafe extern "C" fn(*mut c_char);
-    static FUNCTIONS: OnceLock<Option<(Normalize, Free)>> = OnceLock::new();
-    let &(normalize, free) = FUNCTIONS
-        .get_or_init(|| unsafe {
-            let glib = dlopen(c"libglib-2.0.so.0".as_ptr(), RTLD_NOW);
-            let find = |name: &std::ffi::CStr| if glib.is_null() { std::ptr::null_mut() } else { dlsym(glib, name.as_ptr()) };
-            let (n, f) = (find(c"g_utf8_normalize"), find(c"g_free"));
-            if n.is_null() || f.is_null() {
-                eprintln!("[swift] libglib-2.0.so.0 is missing: strings are compared without canonical equivalence");
-                return None;
-            }
-            Some((std::mem::transmute::<*mut c_void, Normalize>(n), std::mem::transmute::<*mut c_void, Free>(f)))
-        })
-        .as_ref()?;
-    // GLib stops at a NUL, which a Swift string may contain.
-    let parts: Option<Vec<String>> = s
-        .split('\0')
-        .map(|part| unsafe {
-            let out = normalize(part.as_ptr() as *const c_char, part.len() as isize, NFC);
-            if out.is_null() {
-                return None;
-            }
-            let text = std::ffi::CStr::from_ptr(out).to_string_lossy().into_owned();
-            free(out);
-            Some(text)
-        })
-        .collect();
-    Some(parts?.join("\0"))
+    #[cfg(not(windows))]
+    {
+        extern "C" {
+            fn dlopen(name: *const c_char, flags: i32) -> *mut c_void;
+            fn dlsym(handle: *mut c_void, name: *const c_char) -> *mut c_void;
+        }
+        const RTLD_NOW: i32 = 2;
+        /// `G_NORMALIZE_NFC`.
+        const NFC: i32 = 1;
+        type Normalize = unsafe extern "C" fn(*const c_char, isize, i32) -> *mut c_char;
+        type Free = unsafe extern "C" fn(*mut c_char);
+        static FUNCTIONS: OnceLock<Option<(Normalize, Free)>> = OnceLock::new();
+        let &(normalize, free) = FUNCTIONS
+            .get_or_init(|| unsafe {
+                let glib = dlopen(c"libglib-2.0.so.0".as_ptr(), RTLD_NOW);
+                let find = |name: &std::ffi::CStr| if glib.is_null() { std::ptr::null_mut() } else { dlsym(glib, name.as_ptr()) };
+                let (n, f) = (find(c"g_utf8_normalize"), find(c"g_free"));
+                if n.is_null() || f.is_null() {
+                    eprintln!("[swift] libglib-2.0.so.0 is missing: strings are compared without canonical equivalence");
+                    return None;
+                }
+                Some((std::mem::transmute::<*mut c_void, Normalize>(n), std::mem::transmute::<*mut c_void, Free>(f)))
+            })
+            .as_ref()?;
+        // GLib stops at a NUL, which a Swift string may contain.
+        let parts: Option<Vec<String>> = s
+            .split('\0')
+            .map(|part| unsafe {
+                let out = normalize(part.as_ptr() as *const c_char, part.len() as isize, NFC);
+                if out.is_null() {
+                    return None;
+                }
+                let text = std::ffi::CStr::from_ptr(out).to_string_lossy().into_owned();
+                free(out);
+                Some(text)
+            })
+            .collect();
+        Some(parts?.join("\0"))
+    }
 }
 
 /// The order of two strings, equal when they are canonically equivalent.

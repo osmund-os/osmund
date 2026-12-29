@@ -1,10 +1,10 @@
 [Desktop Entry]
 Type=Application
-Name=Obuntu Setup Customizer
-GenericName=Customize Obuntu
+Name=OSmund Setup Customizer
+GenericName=Customize OSmund
 Comment=Customize window layout, theme, file manager, browser, and optional modules
 Exec=obuntu-setup-gui
-Icon=obuntu
+Icon=osmund
 Terminal=false
 Categories=System;Settings;
 Keywords=setup;installer;customize;layout;theme;apps;modules;phone;android;windows;

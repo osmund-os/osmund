@@ -15,7 +15,7 @@ fn takes_text(o: Id) -> bool {
 /// Gives text to whoever takes it.
 pub(crate) fn insert(to: Id, text: Id) {
     if takes_text(to) {
-        send(to, "insertText:replacementRange:", &[text as usize, NOWHERE.location, NOWHERE.length]);
+        send_id_range(to, "insertText:replacementRange:", text, NOWHERE);
     } else if responds(to, "insertText:") {
         send(to, "insertText:", &[text as usize]);
     }

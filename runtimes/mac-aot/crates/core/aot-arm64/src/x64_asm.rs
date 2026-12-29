@@ -513,17 +513,27 @@ impl X64Emitter {
     // --- SSE2 / SSE4.1 Scalar & 128-bit Vector ---
 
     pub fn movdqu_load(&mut self, dst: Xmm, base: Reg, disp: i32) {
-        self.emit(0xf3);
-        self.rex(false, 0, 0, base.hi());
-        self.emit_slice(&[0x0f, 0x6f]);
-        self.emit_modrm_disp(dst as u8, base, disp);
+        self.movdqu_load_idx(dst as u8, base, disp);
     }
 
     pub fn movdqu_store(&mut self, base: Reg, disp: i32, src: Xmm) {
+        self.movdqu_store_idx(base, disp, src as u8);
+    }
+
+    /// Load 128-bit XMM register `dst_idx` (0..=15) from `[base + disp]`.
+    pub fn movdqu_load_idx(&mut self, dst_idx: u8, base: Reg, disp: i32) {
         self.emit(0xf3);
-        self.rex(false, 0, 0, base.hi());
+        self.rex(false, (dst_idx >> 3) & 1, 0, base.hi());
+        self.emit_slice(&[0x0f, 0x6f]);
+        self.emit_modrm_disp(dst_idx & 7, base, disp);
+    }
+
+    /// Store 128-bit XMM register `src_idx` (0..=15) to `[base + disp]`.
+    pub fn movdqu_store_idx(&mut self, base: Reg, disp: i32, src_idx: u8) {
+        self.emit(0xf3);
+        self.rex(false, (src_idx >> 3) & 1, 0, base.hi());
         self.emit_slice(&[0x0f, 0x7f]);
-        self.emit_modrm_disp(src as u8, base, disp);
+        self.emit_modrm_disp(src_idx & 7, base, disp);
     }
 
     pub fn movsd_load(&mut self, dst: Xmm, base: Reg, disp: i32) {

@@ -5,9 +5,12 @@ use crate::cg_path::CGPath;
 use crate::context::{CGAffineTransform, CGContext, CGPoint};
 use crate::ct_font::SfntFont;
 use std::collections::HashMap;
-use std::ffi::{c_char, c_int, c_long, c_void};
+#[cfg(not(windows))]
+use std::ffi::c_char;
+use std::ffi::{c_int, c_long, c_void};
 use std::sync::{Arc, Mutex, OnceLock};
 
+#[cfg(not(windows))]
 extern "C" {
     fn dlopen(name: *const c_char, flags: c_int) -> *mut c_void;
     fn dlsym(lib: *mut c_void, name: *const c_char) -> *mut c_void;
@@ -48,26 +51,35 @@ struct FreeType {
 }
 
 fn freetype() -> Option<&'static FreeType> {
-    static F: OnceLock<Option<FreeType>> = OnceLock::new();
-    F.get_or_init(|| unsafe {
-        let lib = dlopen(c"libfreetype.so.6".as_ptr(), 2);
-        if lib.is_null() {
-            return None;
-        }
-        let find = |name: &std::ffi::CStr| Some(dlsym(lib, name.as_ptr())).filter(|p| !p.is_null());
-        let init: extern "C" fn(*mut *mut c_void) -> c_int = std::mem::transmute(find(c"FT_Init_FreeType")?);
-        let mut library = std::ptr::null_mut();
-        if init(&mut library) != 0 {
-            return None;
-        }
-        Some(FreeType {
-            library: library as usize,
-            new_memory_face: std::mem::transmute::<*mut c_void, _>(find(c"FT_New_Memory_Face")?),
-            load_glyph: std::mem::transmute::<*mut c_void, _>(find(c"FT_Load_Glyph")?),
-            decompose: std::mem::transmute::<*mut c_void, _>(find(c"FT_Outline_Decompose")?),
+    #[cfg(windows)]
+    {
+        // Linux 64-bit `c_long` struct offsets (FACE_GLYPH / SLOT_OUTLINE) do not apply to Win64 DLLs;
+        // always use the pure-Rust TrueType `glyf`+`loca` outline decoder on Windows.
+        return None;
+    }
+    #[cfg(not(windows))]
+    {
+        static F: OnceLock<Option<FreeType>> = OnceLock::new();
+        F.get_or_init(|| unsafe {
+            let lib = dlopen(c"libfreetype.so.6".as_ptr(), 2);
+            if lib.is_null() {
+                return None;
+            }
+            let find = |name: &std::ffi::CStr| Some(dlsym(lib, name.as_ptr())).filter(|p| !p.is_null());
+            let init: extern "C" fn(*mut *mut c_void) -> c_int = std::mem::transmute(find(c"FT_Init_FreeType")?);
+            let mut library = std::ptr::null_mut();
+            if init(&mut library) != 0 {
+                return None;
+            }
+            Some(FreeType {
+                library: library as usize,
+                new_memory_face: std::mem::transmute::<*mut c_void, _>(find(c"FT_New_Memory_Face")?),
+                load_glyph: std::mem::transmute::<*mut c_void, _>(find(c"FT_Load_Glyph")?),
+                decompose: std::mem::transmute::<*mut c_void, _>(find(c"FT_Outline_Decompose")?),
+            })
         })
-    })
-    .as_ref()
+        .as_ref()
+    }
 }
 
 /// An opened font: FreeType reads from its bytes for as long as it is open.
@@ -77,11 +89,215 @@ struct Face {
     outlines: HashMap<u16, Arc<CGPath>>,
 }
 
+/// Pure-Rust TrueType `glyf` + `loca` outline decoder used when FreeType is absent (e.g. Windows).
+fn ttf_outline(font: &SfntFont, glyph: u16, depth: u8) -> CGPath {
+    let mut path = CGPath::new();
+    if depth > 8 || glyph >= font.num_glyphs {
+        return path;
+    }
+    let (Some(loca), Some(glyf)) = (
+        font.table_slice(crate::ct_font::fourcc(b"loca")),
+        font.table_slice(crate::ct_font::fourcc(b"glyf")),
+    ) else {
+        return path;
+    };
+    let g = glyph as usize;
+    let (start, end) = if font.index_to_loc_format == 0 {
+        let Some(a) = loca.get(g * 2..g * 2 + 2) else { return path };
+        let Some(b) = loca.get(g * 2 + 2..g * 2 + 4) else { return path };
+        ((u16::from_be_bytes([a[0], a[1]]) as usize) * 2, (u16::from_be_bytes([b[0], b[1]]) as usize) * 2)
+    } else {
+        let Some(a) = loca.get(g * 4..g * 4 + 4) else { return path };
+        let Some(b) = loca.get(g * 4 + 4..g * 4 + 8) else { return path };
+        (u32::from_be_bytes([a[0], a[1], a[2], a[3]]) as usize, u32::from_be_bytes([b[0], b[1], b[2], b[3]]) as usize)
+    };
+    if start >= end || end > glyf.len() || end - start < 10 {
+        return path;
+    }
+    let data = &glyf[start..end];
+    let n_contours = i16::from_be_bytes([data[0], data[1]]);
+    if n_contours > 0 {
+        let nc = n_contours as usize;
+        if 10 + nc * 2 + 2 > data.len() {
+            return path;
+        }
+        let mut end_pts = Vec::with_capacity(nc);
+        for i in 0..nc {
+            let o = 10 + i * 2;
+            end_pts.push(u16::from_be_bytes([data[o], data[o + 1]]) as usize);
+        }
+        let n_pts = end_pts.last().copied().unwrap_or(0) + 1;
+        let ins_len_off = 10 + nc * 2;
+        let ins_len = u16::from_be_bytes([data[ins_len_off], data[ins_len_off + 1]]) as usize;
+        let mut pos = ins_len_off + 2 + ins_len;
+        if pos > data.len() {
+            return path;
+        }
+        let mut flags = Vec::with_capacity(n_pts);
+        while flags.len() < n_pts && pos < data.len() {
+            let f = data[pos];
+            pos += 1;
+            flags.push(f);
+            if f & 0x08 != 0 && pos < data.len() {
+                let rep = data[pos] as usize;
+                pos += 1;
+                for _ in 0..rep.min(n_pts - flags.len()) {
+                    flags.push(f);
+                }
+            }
+        }
+        if flags.len() < n_pts {
+            return path;
+        }
+        let mut xs = Vec::with_capacity(n_pts);
+        let mut cur_x = 0i32;
+        for &f in &flags {
+            let dx = if f & 0x02 != 0 {
+                if pos >= data.len() { return path; }
+                let v = data[pos] as i32;
+                pos += 1;
+                if f & 0x10 != 0 { v } else { -v }
+            } else if f & 0x10 != 0 {
+                0
+            } else {
+                if pos + 2 > data.len() { return path; }
+                let v = i16::from_be_bytes([data[pos], data[pos + 1]]) as i32;
+                pos += 2;
+                v
+            };
+            cur_x += dx;
+            xs.push(cur_x as f64);
+        }
+        let mut ys = Vec::with_capacity(n_pts);
+        let mut cur_y = 0i32;
+        for &f in &flags {
+            let dy = if f & 0x04 != 0 {
+                if pos >= data.len() { return path; }
+                let v = data[pos] as i32;
+                pos += 1;
+                if f & 0x20 != 0 { v } else { -v }
+            } else if f & 0x20 != 0 {
+                0
+            } else {
+                if pos + 2 > data.len() { return path; }
+                let v = i16::from_be_bytes([data[pos], data[pos + 1]]) as i32;
+                pos += 2;
+                v
+            };
+            cur_y += dy;
+            ys.push(cur_y as f64);
+        }
+        let mut c_start = 0usize;
+        for &c_end in &end_pts {
+            if c_end >= n_pts || c_end < c_start {
+                break;
+            }
+            let pts: Vec<(f64, f64, bool)> = (c_start..=c_end).map(|i| (xs[i], ys[i], (flags[i] & 1) != 0)).collect();
+            let len = pts.len();
+            if len >= 2 {
+                let (first_on, start_pt) = if pts[0].2 {
+                    (0, (pts[0].0, pts[0].1))
+                } else if pts[len - 1].2 {
+                    (len - 1, (pts[len - 1].0, pts[len - 1].1))
+                } else {
+                    (len, ((pts[0].0 + pts[len - 1].0) * 0.5, (pts[0].1 + pts[len - 1].1) * 0.5))
+                };
+                path.move_to(None, start_pt.0, start_pt.1);
+                let mut i = if first_on == 0 { 1 } else { 0 };
+                let limit = if first_on == len - 1 { len - 1 } else { len };
+                while i < limit {
+                    let p = pts[i];
+                    if p.2 {
+                        path.add_line_to(None, p.0, p.1);
+                        i += 1;
+                    } else if i + 1 < limit {
+                        let next = pts[i + 1];
+                        if next.2 {
+                            path.add_quad_curve_to(None, p.0, p.1, next.0, next.1);
+                            i += 2;
+                        } else {
+                            path.add_quad_curve_to(None, p.0, p.1, (p.0 + next.0) * 0.5, (p.1 + next.1) * 0.5);
+                            i += 1;
+                        }
+                    } else {
+                        path.add_quad_curve_to(None, p.0, p.1, start_pt.0, start_pt.1);
+                        i += 1;
+                    }
+                }
+                path.close_subpath();
+            }
+            c_start = c_end + 1;
+        }
+    } else if n_contours < 0 {
+        // Composite glyph
+        let mut pos = 10usize;
+        loop {
+            if pos + 4 > data.len() { break; }
+            let flags = u16::from_be_bytes([data[pos], data[pos + 1]]);
+            let comp_gid = u16::from_be_bytes([data[pos + 2], data[pos + 3]]);
+            pos += 4;
+            let (arg1, arg2) = if flags & 0x0001 != 0 {
+                if pos + 4 > data.len() { break; }
+                let a = i16::from_be_bytes([data[pos], data[pos + 1]]) as f64;
+                let b = i16::from_be_bytes([data[pos + 2], data[pos + 3]]) as f64;
+                pos += 4;
+                (a, b)
+            } else {
+                if pos + 2 > data.len() { break; }
+                let a = data[pos] as i8 as f64;
+                let b = data[pos + 1] as i8 as f64;
+                pos += 2;
+                (a, b)
+            };
+            let (mut a, mut b, mut c, mut d) = (1.0, 0.0, 0.0, 1.0);
+            if flags & 0x0008 != 0 {
+                if pos + 2 > data.len() { break; }
+                let s = i16::from_be_bytes([data[pos], data[pos + 1]]) as f64 / 16384.0;
+                pos += 2;
+                a = s;
+                d = s;
+            } else if flags & 0x0040 != 0 {
+                if pos + 4 > data.len() { break; }
+                a = i16::from_be_bytes([data[pos], data[pos + 1]]) as f64 / 16384.0;
+                d = i16::from_be_bytes([data[pos + 2], data[pos + 3]]) as f64 / 16384.0;
+                pos += 4;
+            } else if flags & 0x0080 != 0 {
+                if pos + 8 > data.len() { break; }
+                a = i16::from_be_bytes([data[pos], data[pos + 1]]) as f64 / 16384.0;
+                b = i16::from_be_bytes([data[pos + 2], data[pos + 3]]) as f64 / 16384.0;
+                c = i16::from_be_bytes([data[pos + 4], data[pos + 5]]) as f64 / 16384.0;
+                d = i16::from_be_bytes([data[pos + 6], data[pos + 7]]) as f64 / 16384.0;
+                pos += 8;
+            }
+            let (tx, ty) = if flags & 0x0002 != 0 { (arg1, arg2) } else { (0.0, 0.0) };
+            let sub = ttf_outline(font, comp_gid, depth + 1)
+                .transformed(&CGAffineTransform { a, b, c, d, tx, ty });
+            for el in &sub.elements {
+                path.elements.push(*el);
+            }
+            if flags & 0x0020 == 0 {
+                break;
+            }
+        }
+    }
+    path
+}
+
 /// The outline of a glyph in font units, y upwards; empty for a space.
 pub fn outline(font: &Arc<SfntFont>, glyph: u16) -> Arc<CGPath> {
     static FACES: OnceLock<Mutex<HashMap<usize, Face>>> = OnceLock::new();
     let mut faces = FACES.get_or_init(|| Mutex::new(HashMap::new())).lock().unwrap();
-    let Some(ft) = freetype() else { return Arc::default() };
+    let Some(ft) = freetype() else {
+        let face = faces
+            .entry(Arc::as_ptr(font) as usize)
+            .or_insert_with(|| Face { font: font.clone(), handle: 0, outlines: HashMap::new() });
+        if let Some(p) = face.outlines.get(&glyph) {
+            return p.clone();
+        }
+        let path = Arc::new(ttf_outline(font, glyph, 0));
+        face.outlines.insert(glyph, path.clone());
+        return path;
+    };
     let face = faces.entry(Arc::as_ptr(font) as usize).or_insert_with(|| {
         let mut handle = std::ptr::null_mut();
         let rc = (ft.new_memory_face)(ft.library as *mut c_void, font.raw.as_ptr(), font.raw.len() as c_long, 0, &mut handle);

@@ -385,6 +385,7 @@ mod tests {
         assert!(f.sfnt.glyph_for_codepoint('a' as u32) != 0);
         assert!(matching_descriptors(descriptor(&[("NSFontFamilyAttribute", "No Such Family")], None), std::ptr::null()).is_null());
     }
+    #[cfg(unix)]
     #[test]
     fn a_font_brought_along_is_found_by_name() {
         let from = installed().iter().find(|f| !f.stands_in && f.path.ends_with(".ttf")).unwrap();

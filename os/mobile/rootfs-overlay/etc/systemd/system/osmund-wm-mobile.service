@@ -1,0 +1,17 @@
+[Unit]
+Description=OSmund Mobile Native Wayland Compositor & Liquid Glass QML Shell
+After=osmund-mobiled.service seatd.service
+Wants=pipewire.service wireplumber.service ModemManager.service NetworkManager.service
+
+[Service]
+Type=simple
+Environment=XDG_SESSION_TYPE=wayland
+Environment=WLR_DRM_NO_ATOMIC=0
+Environment=QT_QPA_PLATFORM=wayland
+ExecStart=/usr/bin/Hyprland -c /etc/osmund/mobile/osmund-wm-mobile.conf
+Restart=on-failure
+RestartSec=1
+MemoryMax=280M
+
+[Install]
+WantedBy=graphical.target

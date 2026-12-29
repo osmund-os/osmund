@@ -102,7 +102,7 @@ pub fn init_std_streams() {
 
 // Lossless variadic `fprintf(DarwinFile*, fmt, ...)` shim: unwraps `rdi` in 4 instructions
 // without disturbing `rsi..r9`, `xmm0..xmm7`, `al`, or stack varargs, then tail-jumps to glibc `fprintf`.
-#[cfg(target_arch = "x86_64")]
+#[cfg(all(target_arch = "x86_64", unix))]
 std::arch::global_asm!(
     ".globl obuntu_darwin_fprintf",
     ".type obuntu_darwin_fprintf, @function",
@@ -117,6 +117,22 @@ std::arch::global_asm!(
     "mov rdi, qword ptr [rdi + 160]",
     "2:",
     "jmp fprintf@PLT",
+);
+
+#[cfg(all(target_arch = "x86_64", windows))]
+std::arch::global_asm!(
+    ".globl obuntu_darwin_fprintf",
+    "obuntu_darwin_fprintf:",
+    "cmp rcx, 0x1000",
+    "jb 2f",
+    "test cl, 7",
+    "jnz 2f",
+    "movabs r11, 0x4441525746494c45",
+    "cmp qword ptr [rcx + 152], r11",
+    "jne 2f",
+    "mov rcx, qword ptr [rcx + 160]",
+    "2:",
+    "jmp fprintf",
 );
 
 extern "C" {

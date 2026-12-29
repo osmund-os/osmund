@@ -8,7 +8,6 @@ use obuntu_abi_foundation::strings::{nsstring_from_str, nsstring_to_string};
 use obuntu_abi_objc::dispatch::objc_autorelease;
 use std::collections::HashMap;
 use std::ffi::{c_char, c_void};
-use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 
@@ -128,7 +127,7 @@ fn read_md_attr(state: &MdItemState, name: &str) -> Option<*mut c_void> {
             Some(new_cf_string_from_str(&n))
         }
         "kMDItemFSSize" => {
-            let sz = std::fs::metadata(&state.path).ok()?.size() as i64;
+            let sz = std::fs::metadata(&state.path).ok()?.len() as i64;
             Some(cf::cf_number_create(std::ptr::null(), 4, &sz as *const i64 as *const c_void) as *mut c_void)
         }
         _ => None,
@@ -183,7 +182,7 @@ extern "C-unwind" fn nsmd_value_for_attr(this: *mut c_void, _: *const c_char, at
             .unwrap_or(std::ptr::null_mut()),
         "kMDItemFSSize" => std::fs::metadata(&d.path)
             .ok()
-            .map(|m| obuntu_abi_foundation::support::send(get_class("NSNumber") as *mut c_void, "numberWithLongLong:", &[m.size() as usize]))
+            .map(|m| obuntu_abi_foundation::support::send(get_class("NSNumber") as *mut c_void, "numberWithLongLong:", &[m.len() as usize]))
             .unwrap_or(std::ptr::null_mut()),
         _ => std::ptr::null_mut(),
     }

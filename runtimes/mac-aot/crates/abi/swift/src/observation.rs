@@ -86,7 +86,7 @@ fn observable() -> u64 {
     })
 }
 
-extern "C" fn registrar_accessor(_request: usize) -> MetadataResponse {
+extern "sysv64" fn registrar_accessor(_request: usize) -> MetadataResponse {
     MetadataResponse { value: types().metadata as *const c_void, state: 0 }
 }
 // ObservationRegistrar(): the type is resilient, so its result is indirect

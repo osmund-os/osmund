@@ -10,6 +10,7 @@ use std::ffi::{c_int, c_void};
 use std::sync::atomic::{AtomicI32, AtomicIsize, AtomicU32, AtomicU64, Ordering};
 
 const SYS_FUTEX: i64 = 202;
+#[cfg(not(windows))]
 const SYS_GETTID: i64 = 186;
 const FUTEX_WAIT_PRIVATE: i32 = 128;
 const FUTEX_WAKE_PRIVATE: i32 = 129;
@@ -65,7 +66,18 @@ pub struct Timespec {
 
 #[inline]
 fn current_tid() -> u64 {
-    (unsafe { syscall(SYS_GETTID) }).max(1) as u64
+    #[cfg(windows)]
+    {
+        #[link(name = "kernel32")]
+        extern "system" {
+            fn GetCurrentThreadId() -> u32;
+        }
+        return (unsafe { GetCurrentThreadId() } as u64).max(1);
+    }
+    #[cfg(not(windows))]
+    {
+        (unsafe { syscall(SYS_GETTID) }).max(1) as u64
+    }
 }
 
 #[inline]

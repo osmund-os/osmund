@@ -11,7 +11,10 @@ use std::collections::{HashMap, VecDeque};
 use std::ffi::{c_int, c_void};
 use std::fs::File;
 use std::io::{Read, Seek, Write};
+#[cfg(unix)]
 use std::os::fd::RawFd;
+#[cfg(not(unix))]
+type RawFd = i32;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 
 const NOT_OPEN: usize = 0;
@@ -1127,5 +1130,5 @@ extern "C-unwind" fn init_plain(o: Id, _: Sel) -> Id {
     o
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests;

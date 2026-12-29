@@ -182,9 +182,9 @@ pub extern "C" fn darwin_vfwscanf(fp: *mut c_void, fmt: *const i32, ap: *mut c_v
     on(fp, |f| unsafe { glibc::vfwscanf(f, fmt, ap) })
 }
 
-// Variadic entry points: replace a Darwin `FILE*` in `rdi` with the real stream and tail-jump,
-// leaving every other argument register, `al` and stack arguments untouched.
-#[cfg(target_arch = "x86_64")]
+// Variadic entry points: replace a Darwin `FILE*` in arg0 with the real stream and tail-jump,
+// leaving every other argument register and stack arguments untouched.
+#[cfg(all(target_arch = "x86_64", unix))]
 macro_rules! file_tailcall {
     ($name:literal, $target:literal) => {
         std::arch::global_asm!(
@@ -201,6 +201,26 @@ macro_rules! file_tailcall {
             "mov rdi, qword ptr [rdi + 160]",
             "2:",
             concat!("jmp ", $target, "@PLT"),
+        );
+    };
+}
+
+#[cfg(all(target_arch = "x86_64", windows))]
+macro_rules! file_tailcall {
+    ($name:literal, $target:literal) => {
+        std::arch::global_asm!(
+            concat!(".globl ", $name),
+            concat!($name, ":"),
+            "cmp rcx, 0x1000",
+            "jb 2f",
+            "test cl, 7",
+            "jnz 2f",
+            "movabs r11, 0x4441525746494c45",
+            "cmp qword ptr [rcx + 152], r11",
+            "jne 2f",
+            "mov rcx, qword ptr [rcx + 160]",
+            "2:",
+            concat!("jmp ", $target),
         );
     };
 }
@@ -392,7 +412,7 @@ pub fn register(syms: &mut HashMap<&'static str, usize>) {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
 

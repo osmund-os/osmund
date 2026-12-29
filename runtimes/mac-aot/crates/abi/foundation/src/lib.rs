@@ -6,10 +6,18 @@ pub mod collections_ext;
 pub mod charset;
 mod cf_api;
 mod cf_http;
+#[cfg(unix)]
+mod cf_message_port;
+#[cfg(not(unix))]
+#[path = "cf_message_port_win.rs"]
 mod cf_message_port;
 mod cf_more;
 mod cf_region;
 mod cf_strings;
+#[cfg(unix)]
+mod connections;
+#[cfg(not(unix))]
+#[path = "connections_win.rs"]
 mod connections;
 mod text_converter;
 mod login_items;
@@ -636,11 +644,17 @@ mod tests {
         assert!((objc_msgSend(pi, intern_sel("processorCount"), 0, 0, 0, 0) as usize) >= 1);
 
         let fm = objc_msgSend(payload::get_class("NSFileManager") as *mut c_void, intern_sel("defaultManager"), 0, 0, 0, 0);
+        #[cfg(unix)]
         let root = strings::nsstring_from_str("/");
+        #[cfg(not(unix))]
+        let root = strings::nsstring_from_str(&std::env::temp_dir().to_string_lossy());
         assert_eq!(objc_msgSend(fm, intern_sel("fileExistsAtPath:"), root as usize, 0, 0, 0) as usize & 1, 1);
-        let ask = |sel: &str| objc_msgSend(fm, intern_sel(sel), root as usize, 0, 0, 0) as usize & 1;
-        let owner = std::os::unix::fs::MetadataExt::uid(&std::fs::metadata("/proc/self").unwrap()) == 0;
-        assert_eq!((ask("isReadableFileAtPath:"), ask("isWritableFileAtPath:")), (1, owner as usize));
+        #[cfg(unix)]
+        {
+            let ask = |sel: &str| objc_msgSend(fm, intern_sel(sel), root as usize, 0, 0, 0) as usize & 1;
+            let owner = std::os::unix::fs::MetadataExt::uid(&std::fs::metadata("/proc/self").unwrap()) == 0;
+            assert_eq!((ask("isReadableFileAtPath:"), ask("isWritableFileAtPath:")), (1, owner as usize));
+        }
 
         // NSNotificationCenter + NSTimer + NSRunLoop
         let obs_cls_name = CString::new("ObuntuFoundationObserver").unwrap();
@@ -1116,11 +1130,12 @@ mod tests {
         assert_eq!(r_back, strings::NSRange { location: 19, length: 6 });
         let r_miss = strings::str_range_of_string_opts(hay, intern_sel("rangeOfString:options:"), needle, 0);
         assert_eq!(r_miss, strings::NSRange { location: strings::NS_NOT_FOUND, length: 0 });
+        #[cfg(not(windows))]
         assert_eq!(
             objc_msgSend(hay, intern_sel("rangeOfString:options:"), needle as usize, 1, 0, 0) as usize,
             6
         );
-        let sub = objc_msgSend(hay, intern_sel("substringWithRange:"), 6, 6, 0, 0);
+        let sub = support::send_range_arg(hay, "substringWithRange:", attributed::NSRange { location: 6, length: 6 });
         assert_eq!(strings::nsstring_to_string(sub).as_deref(), Some("Sketch"));
         assert_eq!(objc_msgSend(sub, intern_sel("characterAtIndex:"), 0, 0, 0, 0) as usize, b'S' as usize);
 
@@ -2240,7 +2255,7 @@ mod tests {
         assert!(ok);
         assert!(fm_err.is_null());
         assert_eq!(std::fs::read(&orig_f).unwrap(), b"replaced");
-        assert_eq!(url_date::nsurl_to_path(res_url).as_deref(), Some(orig_f.to_string_lossy().as_ref()));
+        assert_eq!(url_date::nsurl_to_path(res_url).map(std::path::PathBuf::from), Some(orig_f.clone()));
         let _ = std::fs::remove_dir_all(&tmp_dir);
 
         // 9. NSURLSession sessionWithConfiguration:

@@ -475,7 +475,8 @@ pub(crate) fn init_image_from_rgba(obj: *mut c_void, w: u32, h: u32, rgba: Vec<u
 /// `+imageWithSize:flipped:drawingHandler:`: renders the handler into a bitmap of the
 /// image's size with an `NSGraphicsContext` current, as AppKit does when it first draws
 /// the image.
-extern "C-unwind" fn img_with_size_handler(cls: *mut c_void, _sel: *const c_char, w: f64, h: f64, flipped: bool, handler: *mut c_void) -> *mut c_void {
+extern "C-unwind" fn img_with_size_handler(cls: *mut c_void, _sel: *const c_char, size: obuntu_bridge_cg::CGSize, flipped: bool, handler: *mut c_void) -> *mut c_void {
+    let (w, h) = (size.width, size.height);
     let (wf, hf) = (if w.is_finite() { w.clamp(0.0, 8192.0) } else { 0.0 }, if h.is_finite() { h.clamp(0.0, 8192.0) } else { 0.0 });
     // Two pixels for each point, for screens that are that fine.
     let fine = if wf.max(hf) <= 4096.0 { 2.0 } else { 1.0 };

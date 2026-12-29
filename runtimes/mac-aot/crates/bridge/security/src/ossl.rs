@@ -1,7 +1,7 @@
 //! OpenSSL 3 (`libcrypto.so.3`): the calls Security and CommonCrypto use, and small
 //! owners for the objects they return.
 
-#![allow(non_camel_case_types)]
+#![allow(non_camel_case_types, dead_code)]
 
 use crate::ffi::dynlib;
 use std::ffi::{c_char, c_int, c_long, c_uint, c_void};

@@ -1131,7 +1131,7 @@ extern "C-unwind" fn styled_in(o: Id, _: Sel, c: Id) -> Id {
     for r in numbers.chunks_exact(2) {
         let len = r[0].min(n - at);
         if let Some(&a) = all.get(r[1]) {
-            send(made, "setAttributes:range:", &[a as usize, at, len]);
+            send_id_range(made, "setAttributes:range:", a, crate::attributed::NSRange { location: at, length: len });
         }
         at += len;
     }
@@ -1432,7 +1432,7 @@ mod tests {
         let rect = [1.0f64, 2.0, 3.0, 4.5];
         let value = send(class("NSValue"), "valueWithBytes:objCType:", &[rect.as_ptr() as usize, c"{CGRect={CGPoint=dd}{CGSize=dd}}".as_ptr() as usize]);
         let styled = objc_autorelease(send(send(class("NSMutableAttributedString"), "alloc", &[]), "initWithString:", &[text("red and blue") as usize]));
-        send(styled, "addAttribute:value:range:", &[text("color") as usize, text("red") as usize, 0, 3]);
+        send_id_id_range(styled, "addAttribute:value:range:", text("color"), text("red"), crate::attributed::NSRange { location: 0, length: 3 });
         let indexes = send(class("NSMutableIndexSet"), "indexSet", &[]);
         for i in [1, 2, 3, 900] {
             send(indexes, "addIndex:", &[i]);

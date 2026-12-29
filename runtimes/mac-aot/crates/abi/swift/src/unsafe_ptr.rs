@@ -71,27 +71,27 @@ fn ptr_types() -> &'static PtrTypes {
     })
 }
 
-pub extern "C" fn ma_unsafe_ptr(req: usize, elem: *const c_void) -> MetadataResponse {
+pub extern "sysv64" fn ma_unsafe_ptr(req: usize, elem: *const c_void) -> MetadataResponse {
     let args = [elem, std::ptr::null()];
     swift_getGenericMetadata(req, args.as_ptr(), ptr_types().sp_desc)
 }
 
-pub extern "C" fn ma_unsafe_mut_ptr(req: usize, elem: *const c_void) -> MetadataResponse {
+pub extern "sysv64" fn ma_unsafe_mut_ptr(req: usize, elem: *const c_void) -> MetadataResponse {
     let args = [elem, std::ptr::null()];
     swift_getGenericMetadata(req, args.as_ptr(), ptr_types().spm_desc)
 }
 
-pub extern "C" fn ma_unsafe_buf_ptr(req: usize, elem: *const c_void) -> MetadataResponse {
+pub extern "sysv64" fn ma_unsafe_buf_ptr(req: usize, elem: *const c_void) -> MetadataResponse {
     let args = [elem, std::ptr::null()];
     swift_getGenericMetadata(req, args.as_ptr(), ptr_types().sr_desc)
 }
 
-pub extern "C" fn ma_unsafe_mut_buf_ptr(req: usize, elem: *const c_void) -> MetadataResponse {
+pub extern "sysv64" fn ma_unsafe_mut_buf_ptr(req: usize, elem: *const c_void) -> MetadataResponse {
     let args = [elem, std::ptr::null()];
     swift_getGenericMetadata(req, args.as_ptr(), ptr_types().srm_desc)
 }
 
-pub extern "C" fn ma_unsafe_buf_iter(req: usize, elem: *const c_void) -> MetadataResponse {
+pub extern "sysv64" fn ma_unsafe_buf_iter(req: usize, elem: *const c_void) -> MetadataResponse {
     let args = [elem, std::ptr::null()];
     swift_getGenericMetadata(req, args.as_ptr(), ptr_types().sr_iter_desc)
 }

@@ -969,7 +969,7 @@ pub fn register(syms: &mut HashMap<&'static str, usize>) {
     syms.extend(functions.iter().map(|&(n, f)| (n, f as usize)));
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
     use crate::descriptor::tests::HEADSET;

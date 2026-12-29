@@ -576,8 +576,54 @@ pub extern "win64" fn cxx_frame_handler4(
     DISPOSITION_CONTINUE_SEARCH
 }
 
-/// Raises a genuine MSVC C++ exception (`0xE06D7363`) through VEH + `.pdata` `__CxxFrameHandler3/4`.
-pub extern "win64" fn cxx_throw_exception(obj: usize, throw_info: usize) {
+std::arch::global_asm!(
+    ".globl osmund_cxx_throw_trampoline",
+    "osmund_cxx_throw_trampoline:",
+    "mov r10, [rsp]",
+    "lea r11, [rsp + 8]",
+    "sub rsp, 0x508",
+    "mov [rsp + 0x78], rax",
+    "mov [rsp + 0x80], rcx",
+    "mov [rsp + 0x88], rdx",
+    "mov [rsp + 0x90], rbx",
+    "mov [rsp + 0x98], r11",
+    "mov [rsp + 0xA0], rbp",
+    "mov [rsp + 0xA8], rsi",
+    "mov [rsp + 0xB0], rdi",
+    "mov [rsp + 0xB8], r8",
+    "mov [rsp + 0xC0], r9",
+    "mov [rsp + 0xD8], r12",
+    "mov [rsp + 0xE0], r13",
+    "mov [rsp + 0xE8], r14",
+    "mov [rsp + 0xF0], r15",
+    "sub r10, 1",
+    "mov [rsp + 0xF8], r10",
+    "mov rdi, rcx",
+    "mov rsi, rdx",
+    "mov rdx, rsp",
+    "call osmund_cxx_throw_inner",
+    "mov rbx, [rsp + 0x90]",
+    "mov rbp, [rsp + 0xA0]",
+    "mov rsi, [rsp + 0xA8]",
+    "mov rdi, [rsp + 0xB0]",
+    "mov r12, [rsp + 0xD8]",
+    "mov r13, [rsp + 0xE0]",
+    "mov r14, [rsp + 0xE8]",
+    "mov r15, [rsp + 0xF0]",
+    "add rsp, 0x508",
+    "ret",
+);
+
+extern "win64" {
+    /// Raises a genuine MSVC C++ exception (`0xE06D7363`) with exact live caller CPU context.
+    #[link_name = "osmund_cxx_throw_trampoline"]
+    pub fn cxx_throw_exception(obj: usize, throw_info: usize);
+}
+
+#[no_mangle]
+extern "C" fn osmund_cxx_throw_inner(obj: usize, throw_info: usize, ctx_ptr: *mut Win64Context) {
+    let ctx = unsafe { &mut *ctx_ptr };
+    ctx.context_flags = 0x0010_000F;
     let active = if obj == 0 && throw_info == 0 {
         CURRENT_CXX_EXCEPTION.with(|c| c.borrow().unwrap_or_default())
     } else {
@@ -602,6 +648,7 @@ pub extern "win64" fn cxx_throw_exception(obj: usize, throw_info: usize) {
     let mut rec = ExceptionRecord {
         exception_code: EH_EXCEPTION_NUMBER,
         exception_flags: EXCEPTION_NONCONTINUABLE,
+        exception_address: ctx.rip,
         number_parameters: 4,
         ..Default::default()
     };
@@ -610,11 +657,9 @@ pub extern "win64" fn cxx_throw_exception(obj: usize, throw_info: usize) {
     rec.exception_information[2] = active.throw_info as u64;
     rec.exception_information[3] = active.throw_image_base;
 
-    let mut ctx = Win64Context::default();
-    seh::capture_context(&mut ctx);
-    if seh::dispatch_exception(&mut rec, &mut ctx) && ctx.rip != 0 {
+    if seh::dispatch_exception(&mut rec, ctx) && ctx.rip != 0 {
         #[cfg(target_arch = "x86_64")]
-        unsafe { seh::restore_context(&ctx) };
+        unsafe { seh::restore_context(ctx) };
     }
 }
 

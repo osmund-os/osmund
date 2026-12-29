@@ -23,7 +23,7 @@ mod status;
 mod transform;
 mod trust;
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests;
 
 pub use commoncrypto::cc_sha256;
@@ -49,28 +49,23 @@ const SESSION_HAS_TTY: u32 = 0x0020;
 const SESSION_IS_REMOTE: u32 = 0x1000;
 
 extern "C" fn session_get_info(session: u32, id: *mut u32, attributes: *mut u32) -> i32 {
-    extern "C" {
-        fn getsid(pid: i32) -> i32;
-        fn getuid() -> u32;
-        fn isatty(fd: i32) -> i32;
-    }
-    // `callerSecuritySession` is -1.
-    let own = unsafe { getsid(0) }.max(1) as u32;
+    let info = obuntu_platform::platform().security.session_info();
+    // `callerSecuritySession` is -1 (`u32::MAX`).
+    let own = info.session_id.max(1);
     if session != u32::MAX && session != own {
         return -60500; // errSessionInvalidId
     }
-    let set = |name: &str| std::env::var_os(name).is_some_and(|v| !v.is_empty());
     let mut bits = 0;
-    if unsafe { getuid() } == 0 {
+    if info.is_root {
         bits |= SESSION_IS_ROOT;
     }
-    if set("WAYLAND_DISPLAY") || set("DISPLAY") {
+    if info.has_graphics {
         bits |= SESSION_HAS_GRAPHICS;
     }
-    if unsafe { isatty(0) } == 1 {
+    if info.has_tty {
         bits |= SESSION_HAS_TTY;
     }
-    if set("SSH_CONNECTION") {
+    if info.is_remote {
         bits |= SESSION_IS_REMOTE;
     }
     unsafe {

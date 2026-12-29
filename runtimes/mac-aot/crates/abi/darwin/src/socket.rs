@@ -374,7 +374,7 @@ pub extern "C" fn darwin_sendto(
 // immediately after `_sendto` returns (XNU secondary syscall return contract); any non-zero
 // garbage in `%rdx` left by Rust's epilogue causes Chromium to abort TLS/socket writes with
 // `ERR_NETWORK_CHANGED (-21)`! Zero `%rdx` (x86_64) / `x1` (aarch64) before returning.
-#[cfg(target_arch = "x86_64")]
+#[cfg(all(target_arch = "x86_64", unix))]
 std::arch::global_asm!(
     ".global obuntu_darwin_sendto",
     "obuntu_darwin_sendto:",
@@ -382,6 +382,21 @@ std::arch::global_asm!(
     "call darwin_sendto",
     "xor edx, edx",
     "add rsp, 8",
+    "ret",
+);
+
+#[cfg(all(target_arch = "x86_64", windows))]
+std::arch::global_asm!(
+    ".global obuntu_darwin_sendto",
+    "obuntu_darwin_sendto:",
+    "sub rsp, 56",
+    "mov rax, [rsp + 96]",
+    "mov [rsp + 32], rax",
+    "mov rax, [rsp + 104]",
+    "mov [rsp + 40], rax",
+    "call darwin_sendto",
+    "xor edx, edx",
+    "add rsp, 56",
     "ret",
 );
 
@@ -966,7 +981,7 @@ pub fn register_socket_symbols(syms: &mut HashMap<&'static str, usize>) {
     syms.insert("_gai_strerror", darwin_gai_strerror as *const () as usize);
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
 

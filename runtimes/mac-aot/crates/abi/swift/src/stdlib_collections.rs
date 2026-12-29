@@ -854,11 +854,11 @@ pub fn collection_of_one_descriptors() -> [u64; 2] {
     })
 }
 
-extern "C" fn coo_accessor(_request: usize, elem: usize) -> crate::metadata::MetadataResponse {
+extern "sysv64" fn coo_accessor(_request: usize, elem: usize) -> crate::metadata::MetadataResponse {
     crate::gtype::access(collection_of_one_descriptors()[0], [elem, 0, 0])
 }
 
-extern "C" fn coo_iter_accessor(_request: usize, elem: usize) -> crate::metadata::MetadataResponse {
+extern "sysv64" fn coo_iter_accessor(_request: usize, elem: usize) -> crate::metadata::MetadataResponse {
     crate::gtype::access(collection_of_one_descriptors()[1], [elem, 0, 0])
 }
 

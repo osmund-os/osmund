@@ -50,11 +50,11 @@ fn types() -> &'static OverlayTypes {
     })
 }
 
-extern "C" fn ma_url_components(_request: usize) -> MetadataResponse {
+extern "sysv64" fn ma_url_components(_request: usize) -> MetadataResponse {
     MetadataResponse { value: types().components.0, state: 0 }
 }
 
-extern "C" fn ma_url_query_item(_request: usize) -> MetadataResponse {
+extern "sysv64" fn ma_url_query_item(_request: usize) -> MetadataResponse {
     MetadataResponse { value: types().query_item.0, state: 0 }
 }
 

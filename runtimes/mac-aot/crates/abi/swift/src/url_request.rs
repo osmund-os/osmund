@@ -22,7 +22,7 @@ fn request_type() -> u64 {
         md as u64
     })
 }
-extern "C" fn accessor(_request: usize) -> MetadataResponse {
+extern "sysv64" fn accessor(_request: usize) -> MetadataResponse {
     MetadataResponse { value: request_type() as *const c_void, state: 0 }
 }
 

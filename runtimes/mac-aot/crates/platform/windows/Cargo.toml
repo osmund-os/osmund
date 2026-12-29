@@ -1,0 +1,21 @@
+[package]
+name = "obuntu-platform-windows"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "100% native Windows host backend (Win32/DWM/DirectComposition/Vulkan/WASAPI/D3D11VA/CNG/DPAPI/CredManager/WebView2) for obuntu-mac-aot"
+
+[dependencies]
+obuntu-platform = { path = "../../core/platform" }
+
+[target.'cfg(target_os = "windows")'.dependencies]
+obuntu-aot-arm64 = { path = "../../core/aot-arm64" }
+obuntu-macho = { path = "../../core/macho" }
+
+[dev-dependencies]
+obuntu-aot-arm64 = { path = "../../core/aot-arm64" }
+obuntu-macho = { path = "../../core/macho" }
+obuntu-telemetry = { path = "../../core/telemetry" }
+
+[lints]
+workspace = true

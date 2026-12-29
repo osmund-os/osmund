@@ -175,6 +175,7 @@ enum Rights {
 
 /// What may be done with memory. A driver takes what the GPU cannot use all the same, and loses
 /// the GPU over it later.
+#[cfg(not(windows))]
 fn rights(at: usize, length: usize) -> Rights {
     let maps = std::fs::read_to_string("/proc/self/maps").unwrap_or_default();
     let (mut next, mut found) = (at, None);
@@ -203,6 +204,64 @@ fn rights(at: usize, length: usize) -> Rights {
         }
     }
     Rights::Other
+}
+
+#[cfg(windows)]
+fn rights(at: usize, length: usize) -> Rights {
+    #[repr(C)]
+    struct MemoryBasicInformation {
+        base_address: *mut c_void,
+        allocation_base: *mut c_void,
+        allocation_protect: u32,
+        partition_id: u16,
+        _pad: u16,
+        region_size: usize,
+        state: u32,
+        protect: u32,
+        mem_type: u32,
+    }
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn VirtualQuery(addr: *const c_void, buf: *mut MemoryBasicInformation, len: usize) -> usize;
+    }
+    const MEM_COMMIT: u32 = 0x1000;
+    const MEM_PRIVATE: u32 = 0x20000;
+    const PAGE_READONLY: u32 = 0x02;
+    const PAGE_READWRITE: u32 = 0x04;
+    const PAGE_WRITECOPY: u32 = 0x08;
+    const PAGE_EXECUTE_READ: u32 = 0x20;
+    const PAGE_EXECUTE_READWRITE: u32 = 0x40;
+    const PAGE_GUARD: u32 = 0x100;
+
+    let end = at.saturating_add(length);
+    let (mut next, mut found) = (at, None);
+    while next < end {
+        let mut mbi = std::mem::MaybeUninit::<MemoryBasicInformation>::zeroed();
+        let n = unsafe { VirtualQuery(next as *const c_void, mbi.as_mut_ptr(), std::mem::size_of::<MemoryBasicInformation>()) };
+        if n == 0 {
+            return Rights::Other;
+        }
+        let mbi = unsafe { mbi.assume_init() };
+        if mbi.state != MEM_COMMIT || mbi.region_size == 0 || (mbi.protect & PAGE_GUARD) != 0 {
+            return Rights::Other;
+        }
+        let base_prot = mbi.protect & 0xff;
+        let here = match base_prot {
+            PAGE_READONLY | PAGE_EXECUTE_READ => Rights::ReadOnly,
+            PAGE_READWRITE | PAGE_EXECUTE_READWRITE | PAGE_WRITECOPY if mbi.mem_type == MEM_PRIVATE => Rights::Write,
+            _ => return Rights::Other,
+        };
+        if found.is_some_and(|f| f != here) {
+            return Rights::Other;
+        }
+        found = Some(here);
+        let region_end = (mbi.base_address as usize).saturating_add(mbi.region_size);
+        if region_end <= next {
+            return Rights::Other;
+        }
+        next = region_end;
+    }
+    found.unwrap_or(Rights::Other)
 }
 
 /// `-newBufferWithBytesNoCopy:length:options:deallocator:`. As on a Mac the memory must start on a

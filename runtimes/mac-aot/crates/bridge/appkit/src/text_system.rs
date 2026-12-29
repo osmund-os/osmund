@@ -151,7 +151,7 @@ fn set_all(this: Id, name: &str, v: Id) {
     let r = whole(this);
     if r.length > 0 {
         let d = send(class("NSDictionary"), "dictionaryWithObject:forKey:", &[v as usize, text(name) as usize]);
-        send(this, "addAttributes:range:", &[d as usize, r.location, r.length]);
+        send_id_range(this, "addAttributes:range:", d, r);
     }
 }
 extern "C-unwind" fn ts_set_font(this: Id, _: Sel, f: Id) {

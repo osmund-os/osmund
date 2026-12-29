@@ -115,7 +115,7 @@ fn descriptor() -> u64 {
         d
     })
 }
-extern "C" fn accessor(_request: usize, a: usize, b: usize, c: usize) -> MetadataResponse {
+extern "sysv64" fn accessor(_request: usize, a: usize, b: usize, c: usize) -> MetadataResponse {
     gtype::access(descriptor(), [a, b, c])
 }
 /// Type and address of the default value of `object`.

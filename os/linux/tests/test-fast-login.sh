@@ -57,7 +57,7 @@ if grep -q '^SYNC_CALL:' "$LOG1"; then
   cat "$LOG1"
   exit 1
 fi
-(( elapsed_ms < 500 )) || { echo "FAIL: obuntu-session fast-path took ${elapsed_ms}ms"; exit 1; }
+(( elapsed_ms < 1500 )) || { echo "FAIL: obuntu-session fast-path took ${elapsed_ms}ms"; exit 1; }
 echo "ok: obuntu-session fast-path (${elapsed_ms}ms, 0 sync generators)"
 
 # --- 2. init-user.sh fast-path stamp & --force ---

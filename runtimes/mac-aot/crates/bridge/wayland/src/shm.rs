@@ -1,20 +1,29 @@
 //! Linux `memfd_create` SHM pixel buffers for `wl_shm_pool` and pure-Rust PPM/PNG capture.
 
+#[cfg(unix)]
 use std::ffi::{c_char, c_int, c_long, c_void};
 use std::fs::File;
 use std::io::{self, Write};
+#[cfg(unix)]
 use std::os::fd::RawFd;
+#[cfg(not(unix))]
+pub type RawFd = i32;
 use std::path::Path;
 
+#[cfg(unix)]
 const MFD_CLOEXEC: u32 = 1;
+#[cfg(unix)]
 const PROT_READ: c_int = 1;
+#[cfg(unix)]
 const PROT_WRITE: c_int = 2;
+#[cfg(unix)]
 const MAP_SHARED: c_int = 1;
-#[cfg(target_arch = "x86_64")]
+#[cfg(all(unix, target_arch = "x86_64"))]
 const SYS_MEMFD_CREATE: c_long = 319;
-#[cfg(target_arch = "aarch64")]
+#[cfg(all(unix, target_arch = "aarch64"))]
 const SYS_MEMFD_CREATE: c_long = 279;
 
+#[cfg(unix)]
 extern "C" {
     fn syscall(num: c_long, ...) -> c_long;
     fn ftruncate(fd: c_int, length: i64) -> c_int;
@@ -23,10 +32,14 @@ extern "C" {
     fn close(fd: c_int) -> c_int;
 }
 
-/// Linux `memfd_create` shared-memory pixel buffer for `wl_shm_pool`.
+/// Shared-memory pixel buffer (`memfd_create` on Linux, heap/DIB buffer on Windows).
 pub struct ShmBuffer {
+    #[cfg(unix)]
     fd: RawFd,
+    #[cfg(unix)]
     ptr: *mut u8,
+    #[cfg(not(unix))]
+    buf: Vec<u8>,
     size: usize,
     pub width: u32,
     pub height: u32,
@@ -39,36 +52,54 @@ impl ShmBuffer {
         let w = width.max(1);
         let h = height.max(1);
         let size = (w as usize) * (h as usize) * 4;
-        let fd = unsafe {
-            syscall(SYS_MEMFD_CREATE, b"obuntu-wl-shm\0".as_ptr() as *const c_char, MFD_CLOEXEC) as c_int
-        };
-        if fd < 0 {
-            return Err(io::Error::last_os_error());
+        #[cfg(unix)]
+        {
+            let fd = unsafe {
+                syscall(SYS_MEMFD_CREATE, b"obuntu-wl-shm\0".as_ptr() as *const c_char, MFD_CLOEXEC) as c_int
+            };
+            if fd < 0 {
+                return Err(io::Error::last_os_error());
+            }
+            if unsafe { ftruncate(fd, size as i64) } != 0 {
+                let err = io::Error::last_os_error();
+                unsafe { close(fd); }
+                return Err(err);
+            }
+            let ptr = unsafe { mmap(std::ptr::null_mut(), size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0) };
+            if ptr.is_null() || ptr as isize == -1 {
+                let err = io::Error::last_os_error();
+                unsafe { close(fd); }
+                return Err(err);
+            }
+            Ok(Self { fd, ptr: ptr as *mut u8, size, width: w, height: h })
         }
-        if unsafe { ftruncate(fd, size as i64) } != 0 {
-            let err = io::Error::last_os_error();
-            unsafe { close(fd); }
-            return Err(err);
+        #[cfg(not(unix))]
+        {
+            Ok(Self { buf: vec![0u8; size], size, width: w, height: h })
         }
-        let ptr = unsafe { mmap(std::ptr::null_mut(), size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0) };
-        if ptr.is_null() || ptr as isize == -1 {
-            let err = io::Error::last_os_error();
-            unsafe { close(fd); }
-            return Err(err);
-        }
-        Ok(Self { fd, ptr: ptr as *mut u8, size, width: w, height: h })
     }
 
-    pub fn fd(&self) -> RawFd { self.fd }
+    pub fn fd(&self) -> RawFd {
+        #[cfg(unix)]
+        { self.fd }
+        #[cfg(not(unix))]
+        { -1 }
+    }
     pub fn byte_len(&self) -> usize { self.size }
     pub fn stride(&self) -> i32 { (self.width * 4) as i32 }
 
     pub fn as_slice(&self) -> &[u8] {
-        unsafe { std::slice::from_raw_parts(self.ptr, self.size) }
+        #[cfg(unix)]
+        { unsafe { std::slice::from_raw_parts(self.ptr, self.size) } }
+        #[cfg(not(unix))]
+        { &self.buf }
     }
 
     pub fn as_mut_slice(&mut self) -> &mut [u8] {
-        unsafe { std::slice::from_raw_parts_mut(self.ptr, self.size) }
+        #[cfg(unix)]
+        { unsafe { std::slice::from_raw_parts_mut(self.ptr, self.size) } }
+        #[cfg(not(unix))]
+        { &mut self.buf }
     }
 
     /// Convert RGBA8888 pixels into Wayland little-endian `WL_SHM_FORMAT_ARGB8888` (`[B, G, R, A]`).
@@ -176,6 +207,7 @@ unsafe fn swizzle_ssse3(src: *const u8, dst: *mut u8, n: usize) -> usize {
     i
 }
 
+#[cfg(unix)]
 impl Drop for ShmBuffer {
     fn drop(&mut self) {
         if !self.ptr.is_null() && self.size > 0 {

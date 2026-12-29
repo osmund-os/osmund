@@ -463,7 +463,7 @@ pub fn register(syms: &mut HashMap<&'static str, usize>) {
     syms.extend(all.map(|(n, f)| (n, f as usize)));
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
 

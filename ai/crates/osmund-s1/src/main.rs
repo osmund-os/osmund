@@ -171,7 +171,13 @@ impl Drop for QuietStderr {
 
 impl S1 {
     fn load(dir: &Path) -> Result<Self, String> {
-        let _quiet = if std::env::var_os("OBUNTU_S1_DEBUG").is_some() { None } else { Some(QuietStderr::new()) };
+        let _quiet = if std::env::var_os("OSMUND_S1_DEBUG").is_some()
+            || std::env::var_os("OBUNTU_S1_DEBUG").is_some()
+        {
+            None
+        } else {
+            Some(QuietStderr::new())
+        };
         let env = runtime()?;
         let labels: Labels = serde_json::from_slice(
             &std::fs::read(dir.join("labels.json")).map_err(|e| format!("{}: {e}", dir.join("labels.json").display()))?,

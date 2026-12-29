@@ -163,6 +163,7 @@ pub fn register(syms: &mut HashMap<&'static str, usize>) {
 mod tests {
     use super::*;
 
+    #[cfg(unix)]
     #[test]
     fn glyphs_have_names_and_are_found_by_them() {
         assert_eq!(MAC.split(' ').count(), 258);
@@ -177,6 +178,7 @@ mod tests {
         assert_eq!(glyph_of_name(font, cf("adieresis")), g);
         assert_eq!(obuntu_abi_darwin::cf_extra::cf_get_type_id(font), FONT);
     }
+    #[cfg(unix)]
     #[test]
     fn a_glyph_stands_at_the_text_position() {
         let ink = |x: f64, y: f64| {

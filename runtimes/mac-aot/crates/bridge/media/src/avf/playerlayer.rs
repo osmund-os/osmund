@@ -157,7 +157,7 @@ mod tests {
     #[test]
     fn rectangles_keep_their_shape_in_both_conventions() {
         let addr = swift_entry_addr!(obuntu_av_make_rect);
-        let f: extern "C" fn(f64, f64, Rect) -> Rect = unsafe { std::mem::transmute(addr) };
+        let f: extern "sysv64" fn(f64, f64, Rect) -> Rect = unsafe { std::mem::transmute(addr) };
         let inside = Rect { x: 10.0, y: 20.0, w: 200.0, h: 200.0 };
         let want = Rect { x: 10.0, y: 70.0, w: 200.0, h: 100.0 };
         assert_eq!(f(16.0, 8.0, inside), want);

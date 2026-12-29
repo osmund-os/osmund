@@ -8,7 +8,7 @@ pub mod memory;
 pub mod report;
 pub mod span;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::Instant;
@@ -45,8 +45,8 @@ pub struct TelemetrySink {
     frames: FrameRing,
     phases: Mutex<Vec<TraceEvent>>,
     syscall_ring: Mutex<Vec<SyscallSample>>,
-    abi_hits: Mutex<BTreeMap<String, u64>>,
-    abi_misses: Mutex<BTreeMap<String, u64>>,
+    abi_hits: Mutex<HashMap<String, u64>>,
+    abi_misses: Mutex<HashMap<String, u64>>,
 }
 
 static GLOBAL_SINK: OnceLock<TelemetrySink> = OnceLock::new();
@@ -74,8 +74,8 @@ impl TelemetrySink {
             frames: FrameRing::new(),
             phases: Mutex::new(Vec::with_capacity(64)),
             syscall_ring: Mutex::new(Vec::with_capacity(SYSCALL_RING_CAP)),
-            abi_hits: Mutex::new(BTreeMap::new()),
-            abi_misses: Mutex::new(BTreeMap::new()),
+            abi_hits: Mutex::new(HashMap::new()),
+            abi_misses: Mutex::new(HashMap::new()),
         }
     }
 
@@ -138,7 +138,11 @@ impl TelemetrySink {
             return;
         }
         if let Ok(mut map) = self.abi_hits.lock() {
-            *map.entry(symbol.to_owned()).or_insert(0) += 1;
+            if let Some(c) = map.get_mut(symbol) {
+                *c += 1;
+            } else {
+                map.insert(symbol.to_owned(), 1);
+            }
         }
     }
 
@@ -149,7 +153,11 @@ impl TelemetrySink {
             return;
         }
         if let Ok(mut map) = self.abi_misses.lock() {
-            *map.entry(symbol.to_owned()).or_insert(0) += 1;
+            if let Some(c) = map.get_mut(symbol) {
+                *c += 1;
+            } else {
+                map.insert(symbol.to_owned(), 1);
+            }
         }
     }
 
@@ -157,8 +165,16 @@ impl TelemetrySink {
     pub fn snapshot(&self) -> TelemetryReport {
         let phases = self.phases.lock().map(|g| g.clone()).unwrap_or_default();
         let syscalls = self.syscall_ring.lock().map(|g| g.clone()).unwrap_or_default();
-        let abi_hits = self.abi_hits.lock().map(|g| g.clone()).unwrap_or_default();
-        let abi_misses = self.abi_misses.lock().map(|g| g.clone()).unwrap_or_default();
+        let abi_hits: BTreeMap<String, u64> = self
+            .abi_hits
+            .lock()
+            .map(|g| g.iter().map(|(k, &v)| (k.clone(), v)).collect())
+            .unwrap_or_default();
+        let abi_misses: BTreeMap<String, u64> = self
+            .abi_misses
+            .lock()
+            .map(|g| g.iter().map(|(k, &v)| (k.clone(), v)).collect())
+            .unwrap_or_default();
         TelemetryReport {
             uptime_ns: self.elapsed_ns(),
             memory: sample_process_memory(),

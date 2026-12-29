@@ -610,7 +610,7 @@ pub fn register_sysconfig_symbols(syms: &mut HashMap<&'static str, usize>) {
     syms.insert("_kSCDynamicStoreDomainSetup", (&K_SC_DOMAIN_SETUP as *const SyncConstPtr) as usize);
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
     use crate::cf::{cf_array_get_count, cf_array_get_value_at_index};

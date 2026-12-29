@@ -1,6 +1,6 @@
 [Desktop Entry]
 Type=Application
-Name=Obuntu AppImage Launcher
+Name=OSmund AppImage Launcher
 Comment=Quick-add to Applications (with icon) or run AppImages directly
 Exec=/usr/local/bin/obuntu-appimage quick %f
 Icon=application-x-executable

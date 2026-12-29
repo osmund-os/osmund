@@ -540,16 +540,16 @@ fn make_crypto_error(tag: u8) -> u64 {
     bx.object as u64
 }
 
-extern "C" fn ma_error(_r: usize) -> MetadataResponse { MetadataResponse { value: crypto_types().error_meta, state: 0 } }
-extern "C" fn ma_sym_key(_r: usize) -> MetadataResponse { MetadataResponse { value: crypto_types().sym_key_meta, state: 0 } }
-extern "C" fn ma_sym_key_size(_r: usize) -> MetadataResponse { MetadataResponse { value: crypto_types().sym_key_size_meta, state: 0 } }
-extern "C" fn ma_sha256(_r: usize) -> MetadataResponse { MetadataResponse { value: crypto_types().sha256_meta, state: 0 } }
-extern "C" fn ma_sha256_digest(_r: usize) -> MetadataResponse { MetadataResponse { value: crypto_types().sha256_digest_meta, state: 0 } }
-extern "C" fn ma_nonce(_r: usize) -> MetadataResponse { MetadataResponse { value: crypto_types().nonce_meta, state: 0 } }
-extern "C" fn ma_sealed_box(_r: usize) -> MetadataResponse { MetadataResponse { value: crypto_types().sealed_box_meta, state: 0 } }
-extern "C" fn ma_p256_priv(_r: usize) -> MetadataResponse { MetadataResponse { value: crypto_types().p256_priv_meta, state: 0 } }
-extern "C" fn ma_p256_pub(_r: usize) -> MetadataResponse { MetadataResponse { value: crypto_types().p256_pub_meta, state: 0 } }
-extern "C" fn ma_p256_sig(_r: usize) -> MetadataResponse { MetadataResponse { value: crypto_types().p256_sig_meta, state: 0 } }
+extern "sysv64" fn ma_error(_r: usize) -> MetadataResponse { MetadataResponse { value: crypto_types().error_meta, state: 0 } }
+extern "sysv64" fn ma_sym_key(_r: usize) -> MetadataResponse { MetadataResponse { value: crypto_types().sym_key_meta, state: 0 } }
+extern "sysv64" fn ma_sym_key_size(_r: usize) -> MetadataResponse { MetadataResponse { value: crypto_types().sym_key_size_meta, state: 0 } }
+extern "sysv64" fn ma_sha256(_r: usize) -> MetadataResponse { MetadataResponse { value: crypto_types().sha256_meta, state: 0 } }
+extern "sysv64" fn ma_sha256_digest(_r: usize) -> MetadataResponse { MetadataResponse { value: crypto_types().sha256_digest_meta, state: 0 } }
+extern "sysv64" fn ma_nonce(_r: usize) -> MetadataResponse { MetadataResponse { value: crypto_types().nonce_meta, state: 0 } }
+extern "sysv64" fn ma_sealed_box(_r: usize) -> MetadataResponse { MetadataResponse { value: crypto_types().sealed_box_meta, state: 0 } }
+extern "sysv64" fn ma_p256_priv(_r: usize) -> MetadataResponse { MetadataResponse { value: crypto_types().p256_priv_meta, state: 0 } }
+extern "sysv64" fn ma_p256_pub(_r: usize) -> MetadataResponse { MetadataResponse { value: crypto_types().p256_pub_meta, state: 0 } }
+extern "sysv64" fn ma_p256_sig(_r: usize) -> MetadataResponse { MetadataResponse { value: crypto_types().p256_sig_meta, state: 0 } }
 
 // --- Entrypoints ---
 
@@ -997,7 +997,7 @@ pub fn register_symbols(syms: &mut HashMap<&'static str, usize>) {
     }
 }
 
-#[cfg(all(test, target_arch = "x86_64"))]
+#[cfg(all(test, target_arch = "x86_64", unix))]
 mod tests {
     use super::*;
     use crate::combine::tests::symbols;

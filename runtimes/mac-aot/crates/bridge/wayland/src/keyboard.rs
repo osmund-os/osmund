@@ -1,13 +1,9 @@
 //! Keyboard layout handling with the system's xkbcommon (loaded at runtime): the
 //! compositor's keymap, modifier state, and the text and keysym each key produces.
 
+use obuntu_platform::try_platform;
 use std::ffi::{c_char, c_int, c_void, CString};
 use std::sync::OnceLock;
-
-extern "C" {
-    fn dlopen(filename: *const c_char, flags: c_int) -> *mut c_void;
-    fn dlsym(handle: *mut c_void, symbol: *const c_char) -> *mut c_void;
-}
 
 #[allow(clippy::type_complexity)]
 struct Xkb {
@@ -33,17 +29,12 @@ unsafe impl Sync for Xkb {}
 fn xkb() -> Option<&'static Xkb> {
     static X: OnceLock<Option<Xkb>> = OnceLock::new();
     X.get_or_init(|| unsafe {
-        let h = dlopen(c"libxkbcommon.so.0".as_ptr(), 2);
-        if h.is_null() {
-            return None;
-        }
+        let p = try_platform()?;
+        let h = p.exec.open_library("libxkbcommon.so.0", false).ok()?;
         macro_rules! sym {
             ($n:literal) => {{
-                let p = dlsym(h, concat!($n, "\0").as_ptr() as *const c_char);
-                if p.is_null() {
-                    return None;
-                }
-                std::mem::transmute::<*mut c_void, _>(p)
+                let addr = p.exec.get_symbol(h, $n)?;
+                std::mem::transmute::<usize, _>(addr)
             }};
         }
         Some(Xkb {
@@ -214,6 +205,7 @@ fn shared_keymap_file() -> Option<std::path::PathBuf> {
     Some(dir.join("keymap.xkb"))
 }
 
+#[cfg(unix)]
 pub(crate) fn set_desktop_keymap(text: &str) {
     DESKTOP.lock().unwrap().0 = Some(text.to_owned());
     // Without the file, helpers use the system's default layout.
@@ -224,6 +216,7 @@ pub(crate) fn set_desktop_keymap(text: &str) {
     }
 }
 
+#[cfg(unix)]
 pub(crate) fn set_desktop_group(group: u32) {
     DESKTOP.lock().unwrap().1 = group;
 }

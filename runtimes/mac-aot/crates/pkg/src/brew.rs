@@ -1,7 +1,8 @@
-//! First-class Homebrew (`brew` / Cask & Formula Bottle) resolver, SHA-256 verifier (OpenSSL 3),
-//! and native XDG `.desktop` launcher generator.
+//! First-class Homebrew (`brew` / Cask & Formula Bottle) resolver, SHA-256 verifier
+//! (`obuntu-platform` `HostSecurity`: OpenSSL 3 on Linux, Windows CNG `bcrypt.dll` on Windows),
+//! and native desktop launcher generator.
 
-use obuntu_bridge_security::cc_sha256;
+use obuntu_platform::{try_platform, HashAlg};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -182,14 +183,67 @@ pub fn sha256_file_hex(path: &Path) -> Result<String, String> {
 }
 
 pub fn sha256_bytes_hex(bytes: &[u8]) -> String {
-    let mut digest = [0u8; 32];
-    cc_sha256(bytes.as_ptr(), bytes.len() as u32, digest.as_mut_ptr());
+    let digest = if let Some(p) = try_platform() {
+        p.security.hash(HashAlg::Sha256, bytes).unwrap_or_else(|_| sha256_fallback(bytes))
+    } else {
+        sha256_fallback(bytes)
+    };
     let mut hex = String::with_capacity(64);
     for b in digest {
         use std::fmt::Write;
         let _ = write!(hex, "{b:02x}");
     }
     hex
+}
+
+#[cfg(target_os = "windows")]
+fn sha256_fallback(bytes: &[u8]) -> Vec<u8> {
+    use std::ffi::c_void;
+    #[link(name = "bcrypt")]
+    unsafe extern "system" {
+        fn BCryptOpenAlgorithmProvider(
+            phAlgorithm: *mut *mut c_void,
+            pszAlgId: *const u16,
+            pszImplementation: *const u16,
+            dwFlags: u32,
+        ) -> i32;
+        fn BCryptCloseAlgorithmProvider(hAlgorithm: *mut c_void, dwFlags: u32) -> i32;
+        fn BCryptCreateHash(
+            hAlgorithm: *mut c_void,
+            phHash: *mut *mut c_void,
+            pbHashObject: *mut u8,
+            cbHashObject: u32,
+            pbSecret: *const u8,
+            cbSecret: u32,
+            dwFlags: u32,
+        ) -> i32;
+        fn BCryptHashData(hHash: *mut c_void, pbInput: *const u8, cbInput: u32, dwFlags: u32) -> i32;
+        fn BCryptFinishHash(hHash: *mut c_void, pbOutput: *mut u8, cbOutput: u32, dwFlags: u32) -> i32;
+        fn BCryptDestroyHash(hHash: *mut c_void) -> i32;
+    }
+    let alg_name: Vec<u16> = "SHA256\0".encode_utf16().collect();
+    let mut alg = std::ptr::null_mut();
+    let mut hash = std::ptr::null_mut();
+    let mut out = vec![0u8; 32];
+    unsafe {
+        if BCryptOpenAlgorithmProvider(&mut alg, alg_name.as_ptr(), std::ptr::null(), 0) == 0 {
+            if BCryptCreateHash(alg, &mut hash, std::ptr::null_mut(), 0, std::ptr::null(), 0, 0) == 0 {
+                let _ = BCryptHashData(hash, bytes.as_ptr(), bytes.len() as u32, 0);
+                let _ = BCryptFinishHash(hash, out.as_mut_ptr(), 32, 0);
+                let _ = BCryptDestroyHash(hash);
+            }
+            let _ = BCryptCloseAlgorithmProvider(alg, 0);
+        }
+    }
+    out
+}
+
+#[cfg(not(target_os = "windows"))]
+fn sha256_fallback(bytes: &[u8]) -> Vec<u8> {
+    obuntu_platform::platform()
+        .security
+        .hash(HashAlg::Sha256, bytes)
+        .unwrap_or_else(|_| vec![0u8; 32])
 }
 
 /// Generate a native Linux XDG `.desktop` entry for an installed AOT macOS `.app` bundle

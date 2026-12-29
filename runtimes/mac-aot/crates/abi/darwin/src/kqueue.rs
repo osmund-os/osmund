@@ -1432,7 +1432,7 @@ pub extern "C" fn darwin_kevent64(
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
 

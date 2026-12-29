@@ -166,10 +166,16 @@ mod tests {
     /// Whether they go soon: another test's thread may be the one that is releasing them. Their
     /// addresses may be other objects' by then, so they are followed themselves.
     fn gone(all: &[Weak]) -> bool {
-        (0..200).any(|_| all.iter().all(|o| o.get().is_null()) || {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        loop {
+            if all.iter().all(|o| o.get().is_null()) {
+                return true;
+            }
+            if std::time::Instant::now() >= deadline {
+                return false;
+            }
             std::thread::sleep(std::time::Duration::from_millis(5));
-            false
-        })
+        }
     }
 
     /// A frame leaves nothing behind once it is shown and the pool is gone.
@@ -241,10 +247,13 @@ mod tests {
     fn a_surface_is_freed_with_the_last_that_keeps_it() {
         use obuntu_abi_darwin::sysctl::{cf_release, cf_retain};
         let surface = obuntu_bridge_surface::surface::new(obuntu_bridge_surface::surface::Wanted { width: 1231, height: 7, format: 0, element: 4, ..Default::default() });
-        let own = format!("{:08x}", 4096 + 1231 * 4 * 7);
-        let size = |l: &str| l.split_whitespace().next().and_then(|r| r.split_once('-')).map(|(a, b)| usize::from_str_radix(b, 16).unwrap() - usize::from_str_radix(a, 16).unwrap());
-        // Its memory is in the list of what is mapped, a page more at most.
-        let open = || std::fs::read_to_string("/proc/self/maps").unwrap().lines().any(|l| l.contains("obuntu-iosurf") && size(l) == Some(usize::from_str_radix(&own, 16).unwrap().next_multiple_of(4096)));
+        #[cfg(unix)]
+        let open = {
+            let own = format!("{:08x}", 4096 + 1231 * 4 * 7);
+            let size = |l: &str| l.split_whitespace().next().and_then(|r| r.split_once('-')).map(|(a, b)| usize::from_str_radix(b, 16).unwrap() - usize::from_str_radix(a, 16).unwrap());
+            move || std::fs::read_to_string("/proc/self/maps").unwrap().lines().any(|l| l.contains("obuntu-iosurf") && size(l) == Some(usize::from_str_radix(&own, 16).unwrap().next_multiple_of(4096)))
+        };
+        #[cfg(unix)]
         assert!(open());
         let dev = objc_system_default_metal_device();
         let texture = tell(dev, "newTextureWithDescriptor:iosurface:plane:", [0, surface as usize, 0, 0]);
@@ -253,6 +262,7 @@ mod tests {
         cf_release(surface);
         assert!(crate::video::iosurface_info(surface as usize, 0).is_some(), "the texture keeps it");
         objc_release(texture);
+        #[cfg(unix)]
         assert!((0..200).any(|_| !open() || { std::thread::sleep(std::time::Duration::from_millis(5)); false }));
     }
 }

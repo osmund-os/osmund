@@ -53,7 +53,9 @@ def _ensure_user_bin_on_path() -> None:
 
 _ensure_user_bin_on_path()
 
-POLICY_PATH = pathlib.Path("/etc/obuntu/ai-policy.toml")
+from ai import osmund_paths as _op
+
+POLICY_PATH = _op.resolve_read("ai-policy.toml", kind="etc")
 USER_CFG_DIR = pathlib.Path(os.environ.get("XDG_CONFIG_HOME", pathlib.Path.home() / ".config")) / "obuntu"
 USER_STATE_DIR = pathlib.Path(os.environ.get("XDG_STATE_HOME", pathlib.Path.home() / ".local/state")) / "obuntu"
 PROVIDERS_CFG_PATH = USER_CFG_DIR / "ai-providers.toml"
@@ -362,7 +364,7 @@ PROVIDER_CATALOG: dict[str, dict[str, Any]] = {
 # Policy, Redaction & Audit Helpers
 # ---------------------------------------------------------------------------
 
-MANAGED_AI_PATH = pathlib.Path("/etc/obuntu/managed/ai.json")   # written by obuntu-policy (enterprise/enforcers.py)
+MANAGED_AI_PATH = _op.resolve_read("managed/ai.json", kind="etc")   # written by osmund-policy / legacy obuntu-policy
 
 # managed key -> (section, key) in the effective policy
 _MANAGED_MAP = {

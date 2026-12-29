@@ -212,7 +212,7 @@ fn observation_class() -> &'static BoxClass<Mutex<Option<Observation>>> {
         c
     })
 }
-extern "C" fn observation_accessor(_request: usize) -> MetadataResponse {
+extern "sysv64" fn observation_accessor(_request: usize) -> MetadataResponse {
     MetadataResponse { value: observation_class().md as *const c_void, state: 0 }
 }
 

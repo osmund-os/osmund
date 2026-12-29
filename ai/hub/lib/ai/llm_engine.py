@@ -540,6 +540,7 @@ def _probe_engines() -> dict[str, str]:
     found: dict[str, str] = {}
     search_extra = [
         pathlib.Path.home() / ".local/bin",
+        pathlib.Path.home() / ".local/share/osmund/llm-engines/bin",
         pathlib.Path.home() / ".local/share/obuntu/llm-engines/bin",
     ]
     for name in ("llama-server", "llama-cli", "llama-bench", "rpc-server",
@@ -622,7 +623,9 @@ def probe_hardware(
     vendor = _read_text(pathlib.Path("/sys/class/dmi/id/sys_vendor"), "Unknown")
     product = _read_text(pathlib.Path("/sys/class/dmi/id/product_name"), "Unknown")
     hw_env_profile = ""
-    hw_env = pathlib.Path("/etc/obuntu/hardware.env")
+    hw_env = pathlib.Path("/etc/osmund/hardware.env")
+    if not hw_env.is_file():
+        hw_env = pathlib.Path("/etc/obuntu/hardware.env")
     if hw_env.is_file():
         m = re.search(r'HW_PROFILE="([^"]+)"', _read_text(hw_env))
         if m:
@@ -1284,7 +1287,7 @@ def inspect_gguf(target: str, quant_hint: str | None = None) -> dict[str, Any]:
     hf_repo = _parse_hf_target(target)
     if hf_repo:
         tree_url = f"https://huggingface.co/api/models/{hf_repo}/tree/main?recursive=true"
-        req = urllib.request.Request(tree_url, headers={"User-Agent": "obuntu-llm/1.1"})
+        req = urllib.request.Request(tree_url, headers={"User-Agent": "osmund-llm/1.2"})
         with urllib.request.urlopen(req, timeout=20) as r:
             items = json.loads(r.read().decode())
         gguf_files = [it for it in items if it.get("type") == "file" and it.get("path", "").endswith(".gguf")]
@@ -1994,7 +1997,7 @@ def build_offload_bundle(
         "current_profile": profile,
         "target_models": model_anatomies or [],
         "native_patches_dir": str(NATIVE_SRC_DIR / "patches"),
-        "apply_command": f"obuntu-llm profile apply ~/.config/obuntu/llm-profiles/{hw['machine']['slug']}.toml",
+        "apply_command": f"osmund-llm profile apply ~/.config/osmund/llm-profiles/{hw['machine']['slug']}.toml",
     }
 
 

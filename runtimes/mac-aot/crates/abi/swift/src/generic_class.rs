@@ -412,7 +412,7 @@ mod tests {
             value_copy(b, unsafe { (dst as *mut u8).add(off) }, unsafe { (src as *const u8).add(off) });
             dst
         }
-        extern "C" fn complete(meta: *mut c_void, _: *mut c_void, _: *const c_void) -> MetadataResponse {
+        extern "sysv64" fn complete(meta: *mut c_void, _: *mut c_void, _: *const c_void) -> MetadataResponse {
             let layout = |i: usize| (metadata_vwt(rd(meta as usize + 16 + 8 * i) as *const c_void) as usize + 0x40) as *const c_void;
             let fields = [layout(0), layout(1)];
             swift_initStructMetadata(meta, 0, 2, fields.as_ptr(), (meta as usize + 48) as *mut u32);
@@ -447,7 +447,7 @@ mod tests {
         };
         let (string, bool_, int) = (lookup_known_mangled_type("SS").unwrap(), swift_bool_metadata(), swift_int_metadata());
         // More than three key arguments reach the accessor by address.
-        extern "C" fn accessor(_request: usize, a: usize, b: usize, c: usize) -> MetadataResponse {
+        extern "sysv64" fn accessor(_request: usize, a: usize, b: usize, c: usize) -> MetadataResponse {
             let args = accessor_arguments(4, [a, b, c]);
             swift_getGenericMetadata(0, args.as_ptr() as *const *const c_void, &raw const BLOCK as *const c_void)
         }

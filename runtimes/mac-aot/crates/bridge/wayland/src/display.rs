@@ -1,7 +1,10 @@
 //! The displays the compositor has: position, size, scale, refresh rate and name.
 
+#[cfg(unix)]
 use crate::wire::*;
+#[cfg(unix)]
 use std::os::fd::AsRawFd;
+#[cfg(unix)]
 use std::os::unix::net::UnixStream;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -37,18 +40,30 @@ impl Display {
     }
 }
 
+#[cfg(unix)]
 const WL_OUTPUT_EV_GEOMETRY: u16 = 0;
+#[cfg(unix)]
 const WL_OUTPUT_EV_MODE: u16 = 1;
+#[cfg(unix)]
 const WL_OUTPUT_EV_SCALE: u16 = 3;
+#[cfg(unix)]
 const WL_OUTPUT_EV_NAME: u16 = 4;
+#[cfg(unix)]
 const WL_OUTPUT_EV_DESCRIPTION: u16 = 5;
+#[cfg(unix)]
 const XDG_OUTPUT_MANAGER_GET_XDG_OUTPUT: u16 = 1;
+#[cfg(unix)]
 const XDG_OUTPUT_EV_LOGICAL_POSITION: u16 = 0;
+#[cfg(unix)]
 const XDG_OUTPUT_EV_LOGICAL_SIZE: u16 = 1;
+#[cfg(unix)]
 const XDG_OUTPUT_EV_NAME: u16 = 3;
+#[cfg(unix)]
 const XDG_OUTPUT_EV_DESCRIPTION: u16 = 4;
+#[cfg(unix)]
 const MODE_CURRENT: u32 = 1;
 
+#[cfg(unix)]
 #[derive(Default)]
 struct Output {
     id: u32,
@@ -75,7 +90,10 @@ pub fn displays() -> Vec<Display> {
         }
     }
     let previous = cache.take().map(|(_, l)| l);
+    #[cfg(unix)]
     let list = if std::env::var_os("WAYLAND_DISPLAY").is_some() { query().ok().filter(|l| !l.is_empty()).or(previous) } else { None };
+    #[cfg(not(unix))]
+    let list = query_platform().filter(|l| !l.is_empty()).or(previous);
     let list = list.unwrap_or_else(|| vec![virtual_display()]);
     *cache = Some((Instant::now(), list.clone()));
     list
@@ -108,6 +126,32 @@ fn virtual_display() -> Display {
     }
 }
 
+#[cfg(not(unix))]
+fn query_platform() -> Option<Vec<Display>> {
+    let p = obuntu_platform::try_platform()?;
+    let list: Vec<Display> = p
+        .window
+        .enumerate_displays()
+        .into_iter()
+        .enumerate()
+        .map(|(i, d)| Display {
+            id: (i as u32) + 1,
+            name: d.name.clone(),
+            description: d.name,
+            x: d.x,
+            y: d.y,
+            width: d.width.max(1),
+            height: d.height.max(1),
+            pixel_width: ((d.width as f64) * d.scale_factor.max(1.0)).round() as u32,
+            pixel_height: ((d.height as f64) * d.scale_factor.max(1.0)).round() as u32,
+            refresh_hz: d.refresh_hz.max(1.0),
+            mm: (0, 0),
+        })
+        .collect();
+    Some(list)
+}
+
+#[cfg(unix)]
 fn query() -> Result<Vec<Display>, String> {
     let path = crate::window::NativeWaylandWindow::socket_path()?;
     let stream = UnixStream::connect(&path).map_err(|e| format!("wayland connect: {e}"))?;
@@ -215,6 +259,7 @@ fn query() -> Result<Vec<Display>, String> {
     Ok(outputs.into_iter().enumerate().map(|(i, o)| o.into_display(i as u32 + 1)).collect())
 }
 
+#[cfg(unix)]
 impl Output {
     fn into_display(self, id: u32) -> Display {
         let turn = |(w, h): (u32, u32)| if self.turned { (h, w) } else { (w, h) };
@@ -236,7 +281,7 @@ impl Output {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
 

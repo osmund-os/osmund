@@ -7,7 +7,7 @@ use crate::pasteboard;
 use crate::state::store;
 use crate::views::{convert_point, convert_rect, view_bounds_rect};
 use crate::window::windows;
-use obuntu_abi_darwin::guest_call::{call_c_for_four, call_c_fp};
+use obuntu_abi_darwin::guest_call::{call_c_for_four, call_c_with_point_tail};
 use obuntu_abi_foundation::props::{self, Kind};
 use obuntu_abi_foundation::support::*;
 use obuntu_abi_objc::runtime::{class_getMethodImplementation, object_getClass};
@@ -83,9 +83,7 @@ fn mask_of(source: Id, session: Id, inside: bool) -> usize {
 fn to_source(source: Id, m: &str, session: Id, p: CGPoint, more: &[u64]) {
     let f = method(source, m);
     if f != 0 {
-        let mut ints = vec![source as u64, intern_sel(m) as u64, session as u64];
-        ints.extend(more);
-        call_c_fp(f, &ints, &[p.x, p.y]);
+        call_c_with_point_tail(f, &[source as u64, intern_sel(m) as u64, session as u64], p.x, p.y, more);
     }
 }
 
@@ -209,7 +207,7 @@ fn ended(does: usize) {
     to_source(source, "draggingSession:endedAtPoint:operation:", session, p, &[does as u64]);
     let old = "draggedImage:endedAt:operation:";
     if responds(source, old) {
-        call_c_fp(method(source, old), &[source as u64, intern_sel(old) as u64, 0, does as u64], &[p.x, p.y]);
+        call_c_with_point_tail(method(source, old), &[source as u64, intern_sel(old) as u64, 0], p.x, p.y, &[does as u64]);
     }
     send(board(), "clearContents", &[]);
     if let Some(w) = windows().lock().unwrap().get_mut(&o.host) {
@@ -546,10 +544,10 @@ extern "C-unwind" fn tx_over(v: Id, _: Sel, i: Id) -> usize {
 }
 fn index_at(v: Id, p: CGPoint) -> usize {
     let m = "characterIndexForInsertionAtPoint:";
-    call_c_fp(method(v, m), &[v as u64, intern_sel(m) as u64], &[p.x, p.y]) as usize
+    call_c_with_point_tail(method(v, m), &[v as u64, intern_sel(m) as u64], p.x, p.y, &[]) as usize
 }
 fn send_range(v: Id, m: &str, at: usize) {
-    send(v, m, &[at, 0]);
+    send_range_arg(v, m, obuntu_abi_foundation::attributed::NSRange { location: at, length: 0 });
 }
 extern "C-unwind" fn tx_drop(v: Id, _: Sel, i: Id) -> bool {
     let b = send(i, "draggingPasteboard", &[]);

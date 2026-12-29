@@ -6,14 +6,19 @@
 //! rather than the runtime. Helper processes the app spawns go through the same path and get
 //! their own names.
 
+#[cfg(unix)]
 use std::ffi::CString;
+#[cfg(unix)]
 use std::os::unix::process::CommandExt;
 use std::path::Path;
 
 /// Linux `TASK_COMM_LEN` minus the terminating NUL.
+#[cfg(any(unix, test))]
 const TASK_COMM_MAX: usize = 15;
+#[cfg(unix)]
 const PR_SET_NAME: i32 = 15;
 
+#[cfg(unix)]
 extern "C" {
     fn prctl(option: i32, arg2: usize, arg3: usize, arg4: usize, arg5: usize) -> i32;
 }
@@ -24,6 +29,7 @@ pub fn app_process_name(macho: &Path) -> Option<String> {
 }
 
 /// Truncates `name` to the kernel task-name limit on a UTF-8 character boundary.
+#[cfg(any(unix, test))]
 pub fn task_comm(name: &str) -> &str {
     let mut end = name.len().min(TASK_COMM_MAX);
     while !name.is_char_boundary(end) {
@@ -34,6 +40,7 @@ pub fn task_comm(name: &str) -> &str {
 
 /// Makes this process carry the app's name. Re-execs at most once (when `argv[0]` is not yet
 /// the app name); returns normally in the renamed process.
+#[cfg(unix)]
 pub fn adopt(macho: &Path) {
     let Some(name) = app_process_name(macho) else { return };
     let mut args = std::env::args_os();
@@ -47,6 +54,21 @@ pub fn adopt(macho: &Path) {
     if let Ok(comm) = CString::new(task_comm(&name)) {
         unsafe { prctl(PR_SET_NAME, comm.as_ptr() as usize, 0, 0, 0) };
     }
+}
+
+#[cfg(not(unix))]
+pub fn adopt(macho: &Path) {
+    #[cfg(target_os = "windows")]
+    if let Some(name) = app_process_name(macho) {
+        #[link(name = "kernel32")]
+        extern "system" {
+            fn SetConsoleTitleW(title: *const u16) -> i32;
+        }
+        let wide: Vec<u16> = name.encode_utf16().chain(std::iter::once(0)).collect();
+        unsafe { SetConsoleTitleW(wide.as_ptr()) };
+    }
+    #[cfg(not(target_os = "windows"))]
+    let _ = macho;
 }
 
 #[cfg(test)]

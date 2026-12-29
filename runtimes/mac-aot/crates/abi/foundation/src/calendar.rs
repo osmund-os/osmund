@@ -183,7 +183,18 @@ extern "C-unwind" fn tz_offset_at(this: Id, _: Sel, at: Id) -> isize {
     offset_of(&zone_at(this, at))
 }
 fn abbreviation(c: &Calendar) -> Id {
-    text(&c.zone_name(&crate::system::current_locale_identifier(), true, c.is_daylight()))
+    let loc = crate::system::current_locale_identifier();
+    let daylight = c.is_daylight();
+    let mut abbr = c.zone_name(&loc, true, daylight);
+    // On en_US hosts (e.g. Windows ICU), European zones like Europe/London format DST as "GMT+1"
+    // rather than their Apple-canonical abbreviation ("BST"); prefer en_GB when available.
+    if daylight && (abbr.starts_with("GMT+") || abbr.starts_with("GMT-")) && loc.starts_with("en") {
+        let gb = c.zone_name("en_GB", true, true);
+        if !gb.is_empty() && !gb.starts_with("GMT") {
+            abbr = gb;
+        }
+    }
+    text(&abbr)
 }
 extern "C-unwind" fn tz_abbreviation(this: Id, _: Sel) -> Id {
     abbreviation(&zone_at(this, NIL))

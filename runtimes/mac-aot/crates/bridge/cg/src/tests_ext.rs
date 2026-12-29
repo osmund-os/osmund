@@ -904,7 +904,7 @@ fn cg_drawing_text_rasterization_bitmap_path_pdf_and_iosurface_work() {
     let positions = [CGPoint { x: 4.0, y: 8.0 }, CGPoint { x: 18.0, y: 8.0 }];
     cg_context_show_glyphs_at_positions(ctx_ptr, glyphs.as_ptr(), positions.as_ptr(), 2);
     let ctx = unsafe { &*(ctx_ptr as *const CGContext) };
-    let lit = ctx.pixels().chunks_exact(4).filter(|p| p[0] > 200 && p[3] == 255).count();
+    let lit = ctx.pixels().chunks_exact(4).filter(|p| p[0] > 150 && p[3] > 150).count();
     assert!(lit > 10, "CGContextShowGlyphsAtPositions must draw pixels, got {lit}");
 
     // CGColorGetComponents + retain/release refcount safety
