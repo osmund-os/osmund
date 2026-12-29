@@ -433,8 +433,8 @@ PanelWindow {
             id: logoMark
             Layout.preferredWidth: 18
             Layout.preferredHeight: 16
-            property color ringInk: menuMa.containsMouse ? bar.theme.accent : bar.theme.fg
-            property color arcInk: "#c8102e"
+            property color ringInk: menuMa.containsMouse ? bar.theme.cyan : bar.theme.fg
+            property color arcInk: bar.theme.accent
             onRingInkChanged: requestPaint()
             onArcInkChanged: requestPaint()
             onPaint: {
@@ -458,7 +458,7 @@ PanelWindow {
                 c.moveTo(2, 66);
                 c.bezierCurveTo(30, 50, 58, 44, 96, 46);
                 c.lineWidth = 14.5;
-                c.strokeStyle = "#000000";
+                c.strokeStyle = Qt.rgba(0, 0, 0, 1);
                 c.stroke();
                 // British Scarlet sweeping arc
                 c.globalCompositeOperation = "source-over";

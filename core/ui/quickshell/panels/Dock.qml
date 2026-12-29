@@ -658,8 +658,8 @@ PanelWindow {
                         anchors.centerIn: parent
                         width: 20
                         height: 17
-                        property color ringInk: menuMouse.containsMouse ? dock.theme.accent : dock.theme.fg
-                        property color arcInk: "#c8102e"
+                        property color ringInk: menuMouse.containsMouse ? dock.theme.cyan : dock.theme.fg
+                        property color arcInk: dock.theme.accent
                         onRingInkChanged: requestPaint()
                         onArcInkChanged: requestPaint()
                         onPaint: {
@@ -681,7 +681,7 @@ PanelWindow {
                             c.moveTo(2, 66);
                             c.bezierCurveTo(30, 50, 58, 44, 96, 46);
                             c.lineWidth = 14.5;
-                            c.strokeStyle = "#000000";
+                            c.strokeStyle = Qt.rgba(0, 0, 0, 1);
                             c.stroke();
                             c.globalCompositeOperation = "source-over";
                             c.beginPath();

@@ -4,15 +4,15 @@ display_name = "Liquid Glass Light"
 appearance = "light"
 
 [glass]
-panel_opacity = 0.56
-bar_opacity = 0.50
-card_opacity = 0.28
+panel_opacity = 0.64
+bar_opacity = 0.60
+card_opacity = 0.36
 window_opacity = 0.82
-edge = 0.90
+edge = 0.88
 shadow = 0.22
 radius = 22
 blur_size = 11
 blur_passes = 4
-blur_brightness = 1.06
-blur_contrast = 1.06
-blur_vibrancy = 0.52
+blur_brightness = 1.08
+blur_contrast = 1.08
+blur_vibrancy = 0.55
