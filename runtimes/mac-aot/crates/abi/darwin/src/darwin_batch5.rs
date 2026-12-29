@@ -16,7 +16,6 @@ use crate::guest_call::call_c;
 use std::collections::{BTreeSet, HashMap};
 use std::ffi::{c_char, c_int, c_void, CStr};
 use std::net::{IpAddr, ToSocketAddrs};
-use std::os::unix::fs::MetadataExt;
 use std::path::PathBuf;
 use std::sync::{Mutex, OnceLock};
 
@@ -487,7 +486,7 @@ pub extern "C" fn fs_get_catalog_info(
             std::ptr::write_bytes(catalog_info, 0, 144);
             let flags: u16 = if meta.is_dir() { 0x10 } else { 0x00 };
             std::ptr::copy_nonoverlapping(flags.to_le_bytes().as_ptr(), catalog_info, 2);
-            let sz: u64 = meta.size();
+            let sz: u64 = meta.len();
             std::ptr::copy_nonoverlapping(sz.to_le_bytes().as_ptr(), catalog_info.add(64), 8);
         }
     }

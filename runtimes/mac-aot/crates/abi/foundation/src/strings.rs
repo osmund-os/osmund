@@ -1091,6 +1091,9 @@ fn standardize_path_str(s: &str) -> String {
             other => out.push(other.as_os_str()),
         }
     }
+    #[cfg(windows)]
+    let res = out.to_string_lossy().replace('\\', "/");
+    #[cfg(not(windows))]
     let res = out.to_string_lossy().into_owned();
     if res.is_empty() && expanded.starts_with('/') { "/".into() } else { res }
 }
@@ -1109,7 +1112,23 @@ extern "C-unwind" fn str_resolving_symlinks(obj: *const c_void, _sel: *const c_c
     let s = nsstring_to_string(obj).unwrap_or_default();
     let expanded = expand_tilde_str(&s);
     let resolved = std::fs::canonicalize(&expanded)
-        .map(|p| p.to_string_lossy().into_owned())
+        .map(|p| {
+            let raw = p.to_string_lossy().into_owned();
+            #[cfg(windows)]
+            {
+                let stripped = raw.strip_prefix(r"\\?\").unwrap_or(&raw).replace('\\', "/");
+                if expanded.starts_with('/') && !expanded.starts_with("//") {
+                    if let Some(rest) = stripped.get(2..).filter(|r| stripped.as_bytes().get(1) == Some(&b':') && r.starts_with('/')) {
+                        return rest.to_owned();
+                    }
+                }
+                stripped
+            }
+            #[cfg(not(windows))]
+            {
+                raw
+            }
+        })
         .unwrap_or_else(|_| standardize_path_str(&expanded));
     nsstring_from_str(&resolved)
 }

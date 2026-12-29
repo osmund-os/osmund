@@ -2944,12 +2944,15 @@ mod tests {
             sub_ivar_global: usize, // simulates __DATA,__common direct field offset global (pre-slid to bogus 8!)
         }
 
-        extern "C" fn base_completion_fn(meta: *mut c_void, _ctx: *mut c_void, _desc: *const c_void) -> usize {
+        extern "sysv64" fn base_completion_fn(
+            meta: *mut c_void,
+            _ctx: *mut c_void,
+            _desc: *const c_void,
+        ) -> metadata::MetadataResponse {
             let uuid_layout = MockTypeLayout { size: 16, stride: 16, flags: 7, xi: 0 };
             let fields = [&uuid_layout as *const MockTypeLayout as *const c_void];
             let offsets_out = unsafe { (meta as *mut u8).add(0x50) as *mut usize };
-            let _ = metadata::swift_updateClassMetadata2(meta, 0x100, 1, fields.as_ptr(), offsets_out);
-            0
+            metadata::swift_updateClassMetadata2(meta, 0x100, 1, fields.as_ptr(), offsets_out)
         }
 
         static mut HIER: MockResilientHierarchy = MockResilientHierarchy {

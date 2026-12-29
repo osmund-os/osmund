@@ -74,7 +74,7 @@ pub fn parse_credential_target(target: &str) -> Option<(&str, &str)> {
 pub const WINDOWS_VULKAN_EXTENSIONS: &[&str] = &["VK_KHR_surface", "VK_KHR_win32_surface"];
 
 /// Native calling convention used by the Windows host backend.
-pub const WINDOWS_HOST_ABI: obuntu_platform::HostAbi = obuntu_platform::HostAbi::Win64;
+pub const WINDOWS_HOST_ABI: crate::HostAbi = crate::HostAbi::Win64;
 
 #[cfg(test)]
 mod tests {

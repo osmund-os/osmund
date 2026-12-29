@@ -117,6 +117,28 @@ fn split(all: &str) -> Vec<&str> {
 fn all_in(jar: &Jar) -> Vec<Cookie> {
     jar.lines().iter().filter_map(|l| Cookie::of_line(l)).filter(|c| !c.is_over()).collect()
 }
+/// Stores any cookies from a `Set-Cookie` response header into `jar`; returns whether any were stored.
+#[cfg(windows)]
+pub(crate) fn store_header(jar: &Jar, header_value: &str, host: &str, path: &str) -> bool {
+    let mut stored = false;
+    for part in split(header_value) {
+        if let Some(c) = Cookie::told(part, host, path) {
+            jar.put(&c.line());
+            stored = true;
+        }
+    }
+    stored
+}
+/// Builds a `Cookie` request header value for `(host, path, secure)` from `jar`.
+#[cfg(windows)]
+pub(crate) fn header_for(jar: &Jar, host: &str, path: &str, secure: bool) -> Option<String> {
+    let pairs: Vec<String> = all_in(jar)
+        .into_iter()
+        .filter(|c| c.is_for(host, path, secure))
+        .map(|c| format!("{}={}", c.name, c.value))
+        .collect();
+    (!pairs.is_empty()).then(|| pairs.join("; "))
+}
 
 // ---------------------------------------------------------------- The file
 

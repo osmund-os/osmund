@@ -12,6 +12,7 @@ pub mod media;
 pub mod os;
 pub mod registry;
 pub mod security;
+pub mod spec;
 pub mod window;
 
 #[cfg(target_os = "linux")]

@@ -4,7 +4,7 @@
 //! alongside the Windows Vulkan 1.3 `VK_KHR_win32_surface` presenter (`vk_present`) and direct
 //! Mach-O executable runner (`macho_exec`).
 
-pub mod spec;
+pub use obuntu_platform::spec;
 
 #[cfg(target_os = "windows")]
 pub use obuntu_platform::windows::{

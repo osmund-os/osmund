@@ -935,7 +935,7 @@ fn over_all(v: Id, name: &str, o: Id) {
     let n = length(v);
     if n > 0 && !o.is_null() {
         let d = send(class("NSDictionary"), "dictionaryWithObject:forKey:", &[o as usize, text(name) as usize]);
-        send(storage(v), "addAttributes:range:", &[d as usize, 0, n]);
+        send_id_range(storage(v), "addAttributes:range:", d, NSRange { location: 0, length: n });
     }
     editor(v, |e| e.typing = Held::default());
 }
@@ -955,10 +955,10 @@ extern "C-unwind" fn tv_set_color(this: Id, _: Sel, c: Id) {
 }
 fn over_range(v: Id, name: &str, o: Id, r: NSRange) {
     if o.is_null() {
-        send(storage(v), "removeAttribute:range:", &[text(name) as usize, r.location, r.length]);
+        send_id_range(storage(v), "removeAttribute:range:", text(name), r);
     } else {
         let d = send(class("NSDictionary"), "dictionaryWithObject:forKey:", &[o as usize, text(name) as usize]);
-        send(storage(v), "addAttributes:range:", &[d as usize, r.location, r.length]);
+        send_id_range(storage(v), "addAttributes:range:", d, r);
     }
 }
 extern "C-unwind" fn tv_set_font_in(this: Id, _: Sel, f: Id, r: NSRange) {

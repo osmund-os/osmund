@@ -58,6 +58,19 @@ pub fn send_id_range(o: Id, m: &str, arg: Id, r: crate::attributed::NSRange) -> 
     let f: extern "C-unwind" fn(Id, Sel, Id, crate::attributed::NSRange) -> Id = unsafe { std::mem::transmute(imp) };
     f(o, sel, arg, r)
 }
+/// ABI-exact ObjC send taking `(Id, Id, NSRange)` by value (portable across SysV64 and Win64).
+pub fn send_id_id_range(o: Id, m: &str, arg0: Id, arg1: Id, r: crate::attributed::NSRange) -> Id {
+    if o.is_null() {
+        return NIL;
+    }
+    let sel = intern_sel(m);
+    let imp = class_getMethodImplementation(object_getClass(o), sel);
+    if imp.is_null() {
+        return NIL;
+    }
+    let f: extern "C-unwind" fn(Id, Sel, Id, Id, crate::attributed::NSRange) -> Id = unsafe { std::mem::transmute(imp) };
+    f(o, sel, arg0, arg1, r)
+}
 /// The answer of a method that gives a BOOL.
 pub fn asks(o: Id, m: &str, a: &[usize]) -> bool {
     send(o, m, a) as usize & 0xff != 0

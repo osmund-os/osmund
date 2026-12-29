@@ -112,10 +112,15 @@ fn curl() -> Option<&'static Curl> {
 
 /// The cookies that some transfers have in common, with the names and the secure sessions of the
 /// servers they went to.
-pub struct Jar(usize);
+pub struct Jar {
+    share: usize,
+    mem: Mutex<Vec<String>>,
+}
 impl Jar {
     pub fn new() -> Jar {
-        let Some(c) = curl() else { return Jar(0) };
+        let Some(c) = curl() else {
+            return Jar { share: 0, mem: Mutex::new(Vec::new()) };
+        };
         let share = (c.share_init)();
         if !share.is_null() {
             const LOCK: c_int = 3;
@@ -130,17 +135,17 @@ impl Jar {
                 }
             }
         }
-        Jar(share as usize)
+        Jar { share: share as usize, mem: Mutex::new(Vec::new()) }
     }
     fn with<R>(&self, f: impl FnOnce(&Curl, Easy) -> R) -> Option<R> {
-        let c = curl().filter(|_| self.0 != 0)?;
+        let c = curl().filter(|_| self.share != 0)?;
         let easy = (c.easy_init)();
         if easy.is_null() {
             return None;
         }
         unsafe {
             (c.easy_setopt)(easy, CURLOPT_COOKIEFILE, c"".as_ptr());
-            (c.easy_setopt)(easy, CURLOPT_SHARE, self.0 as *mut c_void);
+            (c.easy_setopt)(easy, CURLOPT_SHARE, self.share as *mut c_void);
         }
         let r = f(c, easy);
         (c.easy_cleanup)(easy);
@@ -154,7 +159,7 @@ impl Jar {
             data: *const c_char,
             next: *const Entry,
         }
-        self.with(|c, easy| {
+        if let Some(lines) = self.with(|c, easy| {
             let mut first: *mut c_void = std::ptr::null_mut();
             unsafe { (c.easy_getinfo)(easy, COOKIELIST, &mut first as *mut *mut c_void) };
             let (mut at, mut all) = (first as *const Entry, Vec::new());
@@ -164,14 +169,40 @@ impl Jar {
             }
             (c.slist_free_all)(first);
             all
-        })
-        .unwrap_or_default()
+        }) {
+            return lines;
+        }
+        self.mem.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
     /// Puts one in; one that is out of date takes the one like it out.
     pub fn put(&self, line: &str) {
         const COOKIELIST: c_int = 10135;
-        let Ok(line) = CString::new(line) else { return };
-        self.with(|c, easy| unsafe { (c.easy_setopt)(easy, COOKIELIST, line.as_ptr()) });
+        if self.share != 0 {
+            let Ok(c_line) = CString::new(line) else { return };
+            self.with(|c, easy| unsafe { (c.easy_setopt)(easy, COOKIELIST, c_line.as_ptr()) });
+            return;
+        }
+        let key_and_exp = |l: &str| -> Option<((String, String, String), i64)> {
+            let body = l.strip_prefix("#HttpOnly_").unwrap_or(l);
+            if body.starts_with('#') {
+                return None;
+            }
+            let f: Vec<&str> = body.split('\t').collect();
+            if f.len() < 6 {
+                return None;
+            }
+            let exp: i64 = f[4].parse().ok()?;
+            Some(((f[0].trim_start_matches('.').to_ascii_lowercase(), f[2].to_owned(), f[5].to_owned()), exp))
+        };
+        let Some((key, exp)) = key_and_exp(line) else { return };
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs() as i64);
+        let mut g = self.mem.lock().unwrap_or_else(|e| e.into_inner());
+        g.retain(|existing| key_and_exp(existing).map_or(true, |(k, _)| k != key));
+        if exp == 0 || exp > now {
+            g.push(line.to_owned());
+        }
     }
 }
 impl Default for Jar {
@@ -181,8 +212,8 @@ impl Default for Jar {
 }
 impl Drop for Jar {
     fn drop(&mut self) {
-        if let Some(c) = curl().filter(|_| self.0 != 0) {
-            (c.share_cleanup)(self.0 as *mut c_void);
+        if let Some(c) = curl().filter(|_| self.share != 0) {
+            (c.share_cleanup)(self.share as *mut c_void);
         }
     }
 }
@@ -281,6 +312,10 @@ extern "C" fn share_unlock(_h: *mut c_void, data: c_int, _u: *mut c_void) {
 }
 
 pub fn available() -> bool {
+    #[cfg(windows)]
+    if winhttp::available() {
+        return true;
+    }
     curl().is_some()
 }
 
@@ -494,6 +529,10 @@ pub fn perform(
     on_response: &mut dyn FnMut(&Response) -> bool,
     on_data: &mut dyn FnMut(&[u8]) -> bool,
 ) -> Result<Response, TransferError> {
+    #[cfg(windows)]
+    if curl().is_none() {
+        return winhttp::perform(req, cancel, on_response, on_data);
+    }
     let Some(c) = curl() else {
         return Err(TransferError { code: NSURL_ERROR_NOT_CONNECTED, message: "The network library (libcurl) is not installed.".into() });
     };
@@ -544,9 +583,9 @@ pub fn perform(
         (c.easy_setopt)(easy, CURLOPT_FOLLOWLOCATION, c_long::from(!req.stays));
         (c.easy_setopt)(easy, CURLOPT_MAXREDIRS, 16 as c_long);
         (c.easy_setopt)(easy, CURLOPT_ACCEPT_ENCODING, c"".as_ptr());
-        if let Some(jar) = req.jar.as_ref().filter(|j| j.0 != 0) {
+        if let Some(jar) = req.jar.as_ref().filter(|j| j.share != 0) {
             (c.easy_setopt)(easy, CURLOPT_COOKIEFILE, c"".as_ptr());
-            (c.easy_setopt)(easy, CURLOPT_SHARE, jar.0 as *mut c_void);
+            (c.easy_setopt)(easy, CURLOPT_SHARE, jar.share as *mut c_void);
         }
         if let Some(l) = &req.login {
             const USER: c_int = 10173;
@@ -781,6 +820,469 @@ impl Line {
 impl Drop for Line {
     fn drop(&mut self) {
         self.end(false);
+    }
+}
+
+#[cfg(windows)]
+mod winhttp {
+    use super::*;
+
+    type HInternet = *mut c_void;
+
+    struct WinHttpApi {
+        open: unsafe extern "system" fn(*const u16, u32, *const u16, *const u16, u32) -> HInternet,
+        set_timeouts: unsafe extern "system" fn(HInternet, i32, i32, i32, i32) -> i32,
+        connect: unsafe extern "system" fn(HInternet, *const u16, u16, u32) -> HInternet,
+        open_request: unsafe extern "system" fn(
+            HInternet,
+            *const u16,
+            *const u16,
+            *const u16,
+            *const u16,
+            *const *const u16,
+            u32,
+        ) -> HInternet,
+        set_option: unsafe extern "system" fn(HInternet, u32, *const c_void, u32) -> i32,
+        add_headers: unsafe extern "system" fn(HInternet, *const u16, u32, u32) -> i32,
+        send_request: unsafe extern "system" fn(
+            HInternet,
+            *const u16,
+            u32,
+            *const c_void,
+            u32,
+            u32,
+            usize,
+        ) -> i32,
+        receive_response: unsafe extern "system" fn(HInternet, *mut c_void) -> i32,
+        query_headers: unsafe extern "system" fn(
+            HInternet,
+            u32,
+            *const u16,
+            *mut c_void,
+            *mut u32,
+            *mut u32,
+        ) -> i32,
+        query_option: unsafe extern "system" fn(HInternet, u32, *mut c_void, *mut u32) -> i32,
+        query_data_available: unsafe extern "system" fn(HInternet, *mut u32) -> i32,
+        read_data: unsafe extern "system" fn(HInternet, *mut c_void, u32, *mut u32) -> i32,
+        close_handle: unsafe extern "system" fn(HInternet) -> i32,
+    }
+
+    unsafe impl Send for WinHttpApi {}
+    unsafe impl Sync for WinHttpApi {}
+
+    unsafe extern "system" {
+        fn LoadLibraryA(name: *const c_char) -> *mut c_void;
+        fn GetProcAddress(module: *mut c_void, name: *const c_char) -> *mut c_void;
+        fn GetLastError() -> u32;
+    }
+
+    fn api() -> Option<&'static WinHttpApi> {
+        static API: OnceLock<Option<WinHttpApi>> = OnceLock::new();
+        API.get_or_init(|| unsafe {
+            let h = LoadLibraryA(c"winhttp.dll".as_ptr());
+            if h.is_null() {
+                return None;
+            }
+            macro_rules! sym {
+                ($n:literal) => {{
+                    let p = GetProcAddress(h, concat!($n, "\0").as_ptr() as *const c_char);
+                    if p.is_null() {
+                        return None;
+                    }
+                    std::mem::transmute::<*mut c_void, _>(p)
+                }};
+            }
+            Some(WinHttpApi {
+                open: sym!("WinHttpOpen"),
+                set_timeouts: sym!("WinHttpSetTimeouts"),
+                connect: sym!("WinHttpConnect"),
+                open_request: sym!("WinHttpOpenRequest"),
+                set_option: sym!("WinHttpSetOption"),
+                add_headers: sym!("WinHttpAddRequestHeaders"),
+                send_request: sym!("WinHttpSendRequest"),
+                receive_response: sym!("WinHttpReceiveResponse"),
+                query_headers: sym!("WinHttpQueryHeaders"),
+                query_option: sym!("WinHttpQueryOption"),
+                query_data_available: sym!("WinHttpQueryDataAvailable"),
+                read_data: sym!("WinHttpReadData"),
+                close_handle: sym!("WinHttpCloseHandle"),
+            })
+        })
+        .as_ref()
+    }
+
+    pub fn available() -> bool {
+        api().is_some()
+    }
+
+    struct HandleGuard<'a> {
+        api: &'a WinHttpApi,
+        handle: HInternet,
+    }
+    impl Drop for HandleGuard<'_> {
+        fn drop(&mut self) {
+            if !self.handle.is_null() {
+                unsafe { (self.api.close_handle)(self.handle) };
+            }
+        }
+    }
+
+    fn to_wide(s: &str) -> Vec<u16> {
+        s.encode_utf16().chain(std::iter::once(0)).collect()
+    }
+
+    fn base64_encode(input: &[u8]) -> String {
+        const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+        let mut out = String::with_capacity(input.len().div_ceil(3) * 4);
+        for chunk in input.chunks(3) {
+            let b0 = chunk[0] as u32;
+            let b1 = chunk.get(1).copied().unwrap_or(0) as u32;
+            let b2 = chunk.get(2).copied().unwrap_or(0) as u32;
+            let n = (b0 << 16) | (b1 << 8) | b2;
+            out.push(TABLE[((n >> 18) & 63) as usize] as char);
+            out.push(TABLE[((n >> 12) & 63) as usize] as char);
+            out.push(if chunk.len() > 1 { TABLE[((n >> 6) & 63) as usize] as char } else { '=' });
+            out.push(if chunk.len() > 2 { TABLE[(n & 63) as usize] as char } else { '=' });
+        }
+        out
+    }
+
+    fn nsurl_error_for_winhttp(err: u32) -> i64 {
+        match err {
+            12002 => NSURL_ERROR_TIMED_OUT,
+            12005 => NSURL_ERROR_BAD_URL,
+            12006 => NSURL_ERROR_UNSUPPORTED_URL,
+            12007 => NSURL_ERROR_CANNOT_FIND_HOST,
+            12017 => NSURL_ERROR_CANCELLED,
+            12029 => NSURL_ERROR_CANNOT_CONNECT_TO_HOST,
+            12030 | 12031 => NSURL_ERROR_NETWORK_CONNECTION_LOST,
+            12038 | 12044 | 12045 | 12175 => NSURL_ERROR_SECURE_CONNECTION_FAILED,
+            12156 => NSURL_ERROR_TOO_MANY_REDIRECTS,
+            12152 => NSURL_ERROR_BAD_SERVER_RESPONSE,
+            _ => NSURL_ERROR_UNKNOWN,
+        }
+    }
+
+    fn last_err(cancel: &CancelToken) -> TransferError {
+        if cancel.is_cancelled() {
+            return TransferError { code: NSURL_ERROR_CANCELLED, message: "cancelled".into() };
+        }
+        let e = unsafe { GetLastError() };
+        TransferError { code: nsurl_error_for_winhttp(e), message: format!("WinHTTP error {e}") }
+    }
+
+    fn parse_url(raw: &str) -> Result<(bool, String, u16, String), TransferError> {
+        let (secure, rest) = if let Some(r) = raw.strip_prefix("https://") {
+            (true, r)
+        } else if let Some(r) = raw.strip_prefix("http://") {
+            (false, r)
+        } else {
+            return Err(TransferError { code: NSURL_ERROR_UNSUPPORTED_URL, message: "unsupported URL scheme".into() });
+        };
+        let rest = rest.split('#').next().unwrap_or(rest);
+        let (authority, path) = match rest.find('/') {
+            Some(i) => (&rest[..i], &rest[i..]),
+            None => match rest.find('?') {
+                Some(i) => (&rest[..i], &rest[i..]),
+                None => (rest, "/"),
+            },
+        };
+        let host_port = authority.rsplit('@').next().unwrap_or(authority);
+        if host_port.is_empty() {
+            return Err(TransferError { code: NSURL_ERROR_BAD_URL, message: "empty host".into() });
+        }
+        let default_port = if secure { 443 } else { 80 };
+        let (host, port) = if let Some(after_bracket) = host_port.strip_prefix('[') {
+            let end = after_bracket.find(']').ok_or_else(|| TransferError {
+                code: NSURL_ERROR_BAD_URL,
+                message: "malformed IPv6 host".into(),
+            })?;
+            let h = &after_bracket[..end];
+            let rem = &after_bracket[end + 1..];
+            let p = if let Some(ps) = rem.strip_prefix(':') {
+                ps.parse::<u16>().map_err(|_| TransferError { code: NSURL_ERROR_BAD_URL, message: "invalid port".into() })?
+            } else {
+                default_port
+            };
+            (h.to_owned(), p)
+        } else if let Some((h, ps)) = host_port.rsplit_once(':') {
+            let p = ps.parse::<u16>().map_err(|_| TransferError { code: NSURL_ERROR_BAD_URL, message: "invalid port".into() })?;
+            (h.to_owned(), p)
+        } else {
+            (host_port.to_owned(), default_port)
+        };
+        let obj = if path.starts_with('/') { path.to_owned() } else { format!("/{path}") };
+        Ok((secure, host, port, obj))
+    }
+
+    pub fn perform(
+        req: &Request,
+        cancel: &CancelToken,
+        on_response: &mut dyn FnMut(&Response) -> bool,
+        on_data: &mut dyn FnMut(&[u8]) -> bool,
+    ) -> Result<Response, TransferError> {
+        if cancel.is_cancelled() {
+            return Err(TransferError { code: NSURL_ERROR_CANCELLED, message: "cancelled".into() });
+        }
+        let Some(w) = api() else {
+            return Err(TransferError { code: NSURL_ERROR_NOT_CONNECTED, message: "WinHTTP (winhttp.dll) is unavailable.".into() });
+        };
+        let (secure, host, port, object_path) = parse_url(&req.url)?;
+        let method = if req.method.is_empty() { "GET".to_string() } else { req.method.to_ascii_uppercase() };
+        let ua = req
+            .headers
+            .iter()
+            .rev()
+            .find(|(k, _)| k.eq_ignore_ascii_case("user-agent"))
+            .map(|(_, v)| v.clone())
+            .unwrap_or_else(default_user_agent);
+        let ua_w = to_wide(&ua);
+        const WINHTTP_ACCESS_TYPE_NO_PROXY: u32 = 1;
+        const WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY: u32 = 4;
+        let is_local = host.eq_ignore_ascii_case("localhost") || host == "127.0.0.1" || host == "::1";
+        let access = if is_local { WINHTTP_ACCESS_TYPE_NO_PROXY } else { WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY };
+        let mut h_session = unsafe { (w.open)(ua_w.as_ptr(), access, std::ptr::null(), std::ptr::null(), 0) };
+        if h_session.is_null() && access != WINHTTP_ACCESS_TYPE_NO_PROXY {
+            h_session = unsafe { (w.open)(ua_w.as_ptr(), WINHTTP_ACCESS_TYPE_NO_PROXY, std::ptr::null(), std::ptr::null(), 0) };
+        }
+        if h_session.is_null() {
+            return Err(last_err(cancel));
+        }
+        let _g_session = HandleGuard { api: w, handle: h_session };
+
+        let timeout_ms = if req.timeout > 0.0 { ((req.timeout * 1000.0) as i32).max(100) } else { 60_000 };
+        unsafe { (w.set_timeouts)(h_session, timeout_ms, timeout_ms, timeout_ms, timeout_ms) };
+
+        let host_w = to_wide(&host);
+        let h_connect = unsafe { (w.connect)(h_session, host_w.as_ptr(), port, 0) };
+        if h_connect.is_null() {
+            return Err(last_err(cancel));
+        }
+        let _g_connect = HandleGuard { api: w, handle: h_connect };
+
+        let method_w = to_wide(&method);
+        let path_w = to_wide(&object_path);
+        const WINHTTP_FLAG_SECURE: u32 = 0x0080_0000;
+        let flags = if secure { WINHTTP_FLAG_SECURE } else { 0 };
+        let h_req = unsafe {
+            (w.open_request)(
+                h_connect,
+                method_w.as_ptr(),
+                path_w.as_ptr(),
+                std::ptr::null(),
+                std::ptr::null(),
+                std::ptr::null(),
+                flags,
+            )
+        };
+        if h_req.is_null() {
+            return Err(last_err(cancel));
+        }
+        let _g_req = HandleGuard { api: w, handle: h_req };
+
+        const WINHTTP_OPTION_REDIRECT_POLICY: u32 = 88;
+        const WINHTTP_OPTION_REDIRECT_POLICY_NEVER: u32 = 0;
+        const WINHTTP_OPTION_REDIRECT_POLICY_ALWAYS: u32 = 2;
+        let redir_policy = if req.stays { WINHTTP_OPTION_REDIRECT_POLICY_NEVER } else { WINHTTP_OPTION_REDIRECT_POLICY_ALWAYS };
+        unsafe {
+            (w.set_option)(
+                h_req,
+                WINHTTP_OPTION_REDIRECT_POLICY,
+                &redir_policy as *const u32 as *const c_void,
+                std::mem::size_of::<u32>() as u32,
+            );
+        }
+
+        const WINHTTP_ADDREQ_FLAG_ADD: u32 = 0x2000_0000;
+        const WINHTTP_ADDREQ_FLAG_REPLACE: u32 = 0x8000_0000;
+        let mut has_ct = false;
+        let mut has_cookie = false;
+        for (k, v) in &req.headers {
+            if k.eq_ignore_ascii_case("user-agent") {
+                continue;
+            }
+            if k.eq_ignore_ascii_case("content-type") {
+                has_ct = true;
+            }
+            if k.eq_ignore_ascii_case("cookie") {
+                has_cookie = true;
+            }
+            let line_w = to_wide(&format!("{k}: {v}\r\n"));
+            unsafe {
+                (w.add_headers)(
+                    h_req,
+                    line_w.as_ptr(),
+                    (line_w.len() - 1) as u32,
+                    WINHTTP_ADDREQ_FLAG_ADD | WINHTTP_ADDREQ_FLAG_REPLACE,
+                );
+            }
+        }
+        if !has_cookie {
+            if let Some(jar) = &req.jar {
+                let path_only = object_path.split('?').next().unwrap_or("/");
+                if let Some(cookie_hdr) = crate::cookies::header_for(jar, &host, path_only, secure) {
+                    let line_w = to_wide(&format!("Cookie: {cookie_hdr}\r\n"));
+                    unsafe {
+                        (w.add_headers)(
+                            h_req,
+                            line_w.as_ptr(),
+                            (line_w.len() - 1) as u32,
+                            WINHTTP_ADDREQ_FLAG_ADD | WINHTTP_ADDREQ_FLAG_REPLACE,
+                        );
+                    }
+                }
+            }
+        }
+        if let Some(login) = &req.login {
+            let hdr_name = if login.proxy { "Proxy-Authorization" } else { "Authorization" };
+            let creds = format!("{}:{}", login.user, login.password);
+            let encoded = base64_encode(creds.as_bytes());
+            let line_w = to_wide(&format!("{hdr_name}: Basic {encoded}\r\n"));
+            unsafe {
+                (w.add_headers)(
+                    h_req,
+                    line_w.as_ptr(),
+                    (line_w.len() - 1) as u32,
+                    WINHTTP_ADDREQ_FLAG_ADD | WINHTTP_ADDREQ_FLAG_REPLACE,
+                );
+            }
+        }
+        if req.body.is_some() && !has_ct {
+            let line_w = to_wide("Content-Type: application/x-www-form-urlencoded\r\n");
+            unsafe {
+                (w.add_headers)(
+                    h_req,
+                    line_w.as_ptr(),
+                    (line_w.len() - 1) as u32,
+                    WINHTTP_ADDREQ_FLAG_ADD | WINHTTP_ADDREQ_FLAG_REPLACE,
+                );
+            }
+        }
+
+        let (body_ptr, body_len) = match &req.body {
+            Some(b) if !b.is_empty() => (b.as_ptr() as *const c_void, b.len() as u32),
+            _ => (std::ptr::null(), 0u32),
+        };
+        if unsafe { (w.send_request)(h_req, std::ptr::null(), 0, body_ptr, body_len, body_len, 0) } == 0 {
+            return Err(last_err(cancel));
+        }
+        if cancel.is_cancelled() {
+            return Err(TransferError { code: NSURL_ERROR_CANCELLED, message: "cancelled".into() });
+        }
+        if unsafe { (w.receive_response)(h_req, std::ptr::null_mut()) } == 0 {
+            return Err(last_err(cancel));
+        }
+
+        const WINHTTP_QUERY_STATUS_CODE: u32 = 19;
+        const WINHTTP_QUERY_RAW_HEADERS_CRLF: u32 = 22;
+        const WINHTTP_QUERY_FLAG_NUMBER: u32 = 0x2000_0000;
+        let mut status_code: u32 = 0;
+        let mut status_len = std::mem::size_of::<u32>() as u32;
+        unsafe {
+            (w.query_headers)(
+                h_req,
+                WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
+                std::ptr::null(),
+                &mut status_code as *mut u32 as *mut c_void,
+                &mut status_len,
+                std::ptr::null_mut(),
+            );
+        }
+
+        let mut hdr_bytes: u32 = 0;
+        unsafe {
+            (w.query_headers)(
+                h_req,
+                WINHTTP_QUERY_RAW_HEADERS_CRLF,
+                std::ptr::null(),
+                std::ptr::null_mut(),
+                &mut hdr_bytes,
+                std::ptr::null_mut(),
+            );
+        }
+        let mut headers = Vec::new();
+        if hdr_bytes > 0 {
+            let mut buf = vec![0u16; (hdr_bytes as usize / 2) + 2];
+            if unsafe {
+                (w.query_headers)(
+                    h_req,
+                    WINHTTP_QUERY_RAW_HEADERS_CRLF,
+                    std::ptr::null(),
+                    buf.as_mut_ptr() as *mut c_void,
+                    &mut hdr_bytes,
+                    std::ptr::null_mut(),
+                )
+            } != 0
+            {
+                let count = (hdr_bytes as usize / 2).min(buf.len());
+                let raw_hdr = String::from_utf16_lossy(&buf[..count]);
+                let mut got_cookies = false;
+                let path_only = object_path.split('?').next().unwrap_or("/");
+                for line in raw_hdr.split("\r\n").skip(1) {
+                    if let Some((k, v)) = line.split_once(':') {
+                        let (kt, vt) = (k.trim(), v.trim());
+                        if kt.eq_ignore_ascii_case("set-cookie") {
+                            if let Some(jar) = &req.jar {
+                                got_cookies |= crate::cookies::store_header(jar, vt, &host, path_only);
+                            }
+                        }
+                        headers.push((kt.to_owned(), vt.to_owned()));
+                    }
+                }
+                if got_cookies {
+                    if let Some(jar) = &req.jar {
+                        crate::cookies::save(jar);
+                    }
+                }
+            }
+        }
+
+        const WINHTTP_OPTION_URL: u32 = 34;
+        let mut eff_url = req.url.clone();
+        let mut url_bytes: u32 = 0;
+        unsafe { (w.query_option)(h_req, WINHTTP_OPTION_URL, std::ptr::null_mut(), &mut url_bytes) };
+        if url_bytes > 0 {
+            let mut ubuf = vec![0u16; (url_bytes as usize / 2) + 2];
+            if unsafe { (w.query_option)(h_req, WINHTTP_OPTION_URL, ubuf.as_mut_ptr() as *mut c_void, &mut url_bytes) } != 0 {
+                let end = ubuf.iter().position(|&c| c == 0).unwrap_or((url_bytes as usize / 2).min(ubuf.len()));
+                eff_url = String::from_utf16_lossy(&ubuf[..end]);
+            }
+        }
+
+        let resp = Response { url: eff_url, status: status_code as i64, headers };
+        if !on_response(&resp) {
+            return Err(TransferError { code: NSURL_ERROR_CANCELLED, message: "cancelled".into() });
+        }
+
+        if method != "HEAD" {
+            let mut chunk = vec![0u8; 16384];
+            loop {
+                if cancel.is_cancelled() {
+                    return Err(TransferError { code: NSURL_ERROR_CANCELLED, message: "cancelled".into() });
+                }
+                let mut avail: u32 = 0;
+                if unsafe { (w.query_data_available)(h_req, &mut avail) } == 0 {
+                    return Err(last_err(cancel));
+                }
+                if avail == 0 {
+                    break;
+                }
+                let want = (avail as usize).min(chunk.len()) as u32;
+                let mut got: u32 = 0;
+                if unsafe { (w.read_data)(h_req, chunk.as_mut_ptr() as *mut c_void, want, &mut got) } == 0 {
+                    return Err(last_err(cancel));
+                }
+                if got == 0 {
+                    break;
+                }
+                if !on_data(&chunk[..got as usize]) {
+                    return Err(TransferError { code: NSURL_ERROR_CANCELLED, message: "cancelled".into() });
+                }
+            }
+        }
+
+        Ok(resp)
     }
 }
 

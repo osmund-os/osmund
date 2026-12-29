@@ -166,10 +166,16 @@ mod tests {
     /// Whether they go soon: another test's thread may be the one that is releasing them. Their
     /// addresses may be other objects' by then, so they are followed themselves.
     fn gone(all: &[Weak]) -> bool {
-        (0..200).any(|_| all.iter().all(|o| o.get().is_null()) || {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        loop {
+            if all.iter().all(|o| o.get().is_null()) {
+                return true;
+            }
+            if std::time::Instant::now() >= deadline {
+                return false;
+            }
             std::thread::sleep(std::time::Duration::from_millis(5));
-            false
-        })
+        }
     }
 
     /// A frame leaves nothing behind once it is shown and the pool is gone.

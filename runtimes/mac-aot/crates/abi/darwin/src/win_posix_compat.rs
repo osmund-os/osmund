@@ -625,6 +625,10 @@ pub unsafe extern "C" fn open(path: *const c_char, oflag: c_int, mode: c_int) ->
     if path.is_null() {
         return -1;
     }
+    let path = match unsafe { CStr::from_ptr(path) }.to_bytes() {
+        b"/dev/null" | b"/dev/null/" => c"NUL".as_ptr(),
+        _ => path,
+    };
     let mut wflags = oflag & 0x3; // O_RDONLY/O_WRONLY/O_RDWR
     if (oflag & 0o100) != 0 { wflags |= 0x0100; } // O_CREAT -> _O_CREAT
     if (oflag & 0o200) != 0 { wflags |= 0x0400; } // O_EXCL -> _O_EXCL
