@@ -158,13 +158,22 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
-          & C:\msys64\usr\bin\pacman.exe -Sy --noconfirm --needed mingw-w64-ucrt-x86_64-vulkan-loader mingw-w64-ucrt-x86_64-mesa
-          $lvp = "C:\msys64\ucrt64\bin\vulkan_lvp.dll"
+          & C:\msys64\usr\bin\pacman.exe -Sy --noconfirm --needed mingw-w64-ucrt-x86_64-vulkan-loader mingw-w64-ucrt-x86_64-mesa mingw-w64-ucrt-x86_64-vulkan-tools
+          $ucrtBin = "C:\msys64\ucrt64\bin"
+          $lvp = "$ucrtBin\vulkan_lvp.dll"
           if (-not (Test-Path $lvp)) {
             throw "vulkan_lvp.dll not found at $lvp"
           }
           $icdDir = "C:\Temp\vk-icd"
           New-Item -ItemType Directory -Force -Path $icdDir | Out-Null
+          # MSYS2 installs libvulkan-1.dll; provide standard Windows vulkan-1.dll alongside our ICD dir.
+          if (Test-Path "$ucrtBin\vulkan-1.dll") {
+            Copy-Item "$ucrtBin\vulkan-1.dll" "$icdDir\vulkan-1.dll" -Force
+          } elseif (Test-Path "$ucrtBin\libvulkan-1.dll") {
+            Copy-Item "$ucrtBin\libvulkan-1.dll" "$icdDir\vulkan-1.dll" -Force
+          } else {
+            throw "Neither vulkan-1.dll nor libvulkan-1.dll found in $ucrtBin"
+          }
           $icdFile = "$icdDir\lvp_icd.x86_64.json"
           @'
           {
@@ -175,7 +184,12 @@ jobs:
               }
           }
           '@ | Set-Content -Path $icdFile -Encoding Ascii
+          $env:PATH = "$icdDir;$ucrtBin;$env:PATH"
+          $env:VK_ICD_FILENAMES = $icdFile
+          $env:VK_DRIVER_FILES = $icdFile
+          & "$ucrtBin\vulkaninfo.exe" --summary
           echo "MAC_AOT_WIN_VK_ICD=$icdFile" >> $env:GITHUB_ENV
+          echo "MAC_AOT_WIN_VK_BIN=$icdDir;$ucrtBin" >> $env:GITHUB_ENV
 
       - name: Build full 29-crate Windows workspace (zero warnings)
         run: cargo build --workspace --all-targets
@@ -184,7 +198,7 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
-          $env:PATH = "$env:PATH;C:\msys64\ucrt64\bin"
+          $env:PATH = "$env:PATH;$env:MAC_AOT_WIN_VK_BIN"
           $env:VK_ICD_FILENAMES = $env:MAC_AOT_WIN_VK_ICD
           $env:VK_DRIVER_FILES = $env:MAC_AOT_WIN_VK_ICD
           cargo test --workspace --lib --no-fail-fast -- -q
