@@ -3460,6 +3460,82 @@ pub fn apply_theme(theme_id: &str, dry_run: bool) -> Result<Theme, String> {
     Ok(theme)
 }
 
+/// Applies a declarative `osmund_core::LayoutSpec` (`osmund`, `windows-11`, `omarchy`,
+/// `ubuntu`, `macos`, or installed add-on) purely via config rewrites (zero extra installs,
+/// zero bloat), updates the Windows desktop workarea (`SPI_SETWORKAREA`) for bottom/top/left
+/// bars, and live-reloads `obuntu-win-wm` over IPC.
+pub fn apply_layout_live(id_or_alias: &str, dry_run: bool) -> Result<osmund_core::LayoutSpec, String> {
+    use obuntu_win_core::obuntu_config::{BarConfig, DockSettings};
+    use obuntu_win_core::osmund_adapter::{
+        compute_workarea_insets, resolve_layout_spec, wm_layout_mode_for_spec, WindowsOsAdapter,
+    };
+    use osmund_core::ShellLayoutAdapter;
+    use windows_sys::Win32::Foundation::RECT;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        SystemParametersInfoW, SM_CXSCREEN, SM_CYSCREEN, SPIF_SENDCHANGE, SPI_SETWORKAREA,
+    };
+
+    let adapter = WindowsOsAdapter::for_live_system();
+    let spec = resolve_layout_spec(&adapter, id_or_alias)?;
+    if dry_run {
+        println!(
+            "[dry-run] Would switch layout to '{}' ({}, bar={} {}px, dock={}, wm={})",
+            spec.display_name,
+            spec.id,
+            spec.bar.as_str(),
+            spec.bar_height_px,
+            spec.dock.as_str(),
+            spec.window_layout.as_str()
+        );
+        return Ok(spec);
+    }
+
+    adapter.apply_layout(&spec)?;
+
+    let bar_cfg = BarConfig::load();
+    let dock_cfg = DockSettings::load();
+    let dock_visible = !DockSettings::is_hidden() && dock_cfg.autohide.eq_ignore_ascii_case("off");
+    let (left_w, top_h, bottom_h) = compute_workarea_insets(
+        &spec,
+        bar_cfg.visible,
+        bar_cfg.autohide,
+        dock_visible,
+        dock_cfg.pixel_height(),
+    );
+
+    let sw = unsafe { GetSystemMetrics(SM_CXSCREEN) }.max(800);
+    let sh = unsafe { GetSystemMetrics(SM_CYSCREEN) }.max(600);
+    let mut work_rc = RECT {
+        left: left_w,
+        top: top_h,
+        right: sw,
+        bottom: (sh - bottom_h).max(top_h + 240),
+    };
+    unsafe {
+        let _ = SystemParametersInfoW(
+            SPI_SETWORKAREA,
+            0,
+            &mut work_rc as *mut RECT as *mut _,
+            SPIF_SENDCHANGE,
+        );
+    }
+
+    let _ = send_wm_ipc(&WmCommand::ReloadConfig);
+    let _ = send_wm_ipc(&WmCommand::SetLayout {
+        mode: wm_layout_mode_for_spec(&spec),
+    });
+    println!(
+        "[layout] Active layout switched to '{}' ({}, bar={} {}px, dock={}, wm={}).",
+        spec.display_name,
+        spec.id,
+        spec.bar.as_str(),
+        spec.bar_height_px,
+        spec.dock.as_str(),
+        spec.window_layout.as_str()
+    );
+    Ok(spec)
+}
+
 /// Live BitLocker state of the Windows drive from the shell property
 /// `System.Volume.BitLockerProtection` (no elevation needed):
 /// 1 on, 2 off, 3 encrypting, 4 decrypting, 5 suspended, 6 locked, 7 unknown, 8 waiting activation.

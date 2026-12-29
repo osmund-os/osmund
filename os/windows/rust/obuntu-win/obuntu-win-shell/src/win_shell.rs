@@ -95,8 +95,8 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     VK_VOLUME_MUTE, VK_VOLUME_UP,
 };
 use windows_sys::Win32::UI::Shell::{
-    SHAppBarMessage, ShellExecuteW, ABE_TOP, ABM_NEW, ABM_QUERYPOS, ABM_REMOVE, ABM_SETPOS,
-    APPBARDATA,
+    SHAppBarMessage, ShellExecuteW, ABE_BOTTOM, ABE_TOP, ABM_NEW, ABM_QUERYPOS, ABM_REMOVE,
+    ABM_SETPOS, APPBARDATA,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, DestroyWindow,
@@ -518,12 +518,12 @@ pub fn enable_dpi_awareness() {
     }
 }
 
-fn reserve_os_workarea(screen_w: i32, screen_h: i32, top_h: i32, bottom_h: i32) {
+fn reserve_os_workarea(screen_w: i32, screen_h: i32, left_w: i32, top_h: i32, bottom_h: i32) {
     let mut rc = RECT {
-        left: 0,
-        top: top_h,
+        left: left_w.max(0),
+        top: top_h.max(0),
         right: screen_w,
-        bottom: (screen_h - bottom_h).max(top_h + 200),
+        bottom: (screen_h - bottom_h.max(0)).max(top_h + 200),
     };
     unsafe {
         SystemParametersInfoW(
@@ -1316,21 +1316,34 @@ fn refresh_bar_state() {
     }
 }
 
-fn register_appbar(hwnd: HWND, width: i32, height: i32) {
+fn register_appbar(hwnd: HWND, width: i32, screen_h: i32, height: i32, bottom_edge: bool) {
     let mut abd: APPBARDATA = unsafe { std::mem::zeroed() };
     abd.cbSize = std::mem::size_of::<APPBARDATA>() as u32;
     abd.hWnd = hwnd;
-    abd.uEdge = ABE_TOP;
-    abd.rc = RECT {
-        left: 0,
-        top: 0,
-        right: width,
-        bottom: height,
+    abd.uEdge = if bottom_edge { ABE_BOTTOM } else { ABE_TOP };
+    abd.rc = if bottom_edge {
+        RECT {
+            left: 0,
+            top: (screen_h - height).max(0),
+            right: width,
+            bottom: screen_h,
+        }
+    } else {
+        RECT {
+            left: 0,
+            top: 0,
+            right: width,
+            bottom: height,
+        }
     };
     unsafe {
         SHAppBarMessage(ABM_NEW, &mut abd);
         SHAppBarMessage(ABM_QUERYPOS, &mut abd);
-        abd.rc.bottom = abd.rc.top + height;
+        if bottom_edge {
+            abd.rc.top = (abd.rc.bottom - height).max(0);
+        } else {
+            abd.rc.bottom = abd.rc.top + height;
+        }
         SHAppBarMessage(ABM_SETPOS, &mut abd);
     }
 }
@@ -1968,7 +1981,7 @@ unsafe extern "system" fn topbar_wnd_proc(
             unregister_appbar(hwnd);
             let sw = GetSystemMetrics(SM_CXSCREEN).max(800);
             let sh = GetSystemMetrics(SM_CYSCREEN).max(600);
-            reserve_os_workarea(sw, sh, 0, 0);
+            reserve_os_workarea(sw, sh, 0, 0, 0);
             PostQuitMessage(0);
             0
         }
@@ -2028,14 +2041,24 @@ pub fn run_topbar() -> Result<(), String> {
 
     let screen_w = unsafe { GetSystemMetrics(SM_CXSCREEN) }.max(800);
     let screen_h = unsafe { GetSystemMetrics(SM_CYSCREEN) }.max(600);
-    // Exact 24px flush TopBar.qml height!
-    let bar_h = DEFAULT_TOP_BAR_HEIGHT;
-    let dock_cfg = DockSettings::load();
-    let dock_reserve = if !DockSettings::is_hidden() && dock_cfg.autohide.eq_ignore_ascii_case("off") {
-        dock_cfg.pixel_height() + 10
+    let active_layout = obuntu_win_core::osmund_adapter::load_active_layout(Some(&cur_dir));
+    let is_bottom_taskbar = active_layout.bar == osmund_core::BarPosition::Bottom;
+    let bar_h = i32::from(active_layout.bar_height_px).clamp(DEFAULT_TOP_BAR_HEIGHT, 96);
+    let bar_y = if is_bottom_taskbar {
+        (screen_h - bar_h).max(0)
     } else {
         0
     };
+    let dock_cfg = DockSettings::load();
+    let dock_visible = !DockSettings::is_hidden() && dock_cfg.autohide.eq_ignore_ascii_case("off");
+    let (left_reserve, top_reserve, bottom_reserve) =
+        obuntu_win_core::osmund_adapter::compute_workarea_insets(
+            &active_layout,
+            bar_cfg.visible,
+            bar_cfg.autohide,
+            dock_visible,
+            dock_cfg.pixel_height(),
+        );
     let hinst = unsafe { GetModuleHandleW(std::ptr::null()) };
     let class_name = to_wide("ObuntuTopBarClass");
     let wc = WNDCLASSW {
@@ -2051,10 +2074,10 @@ pub fn run_topbar() -> Result<(), String> {
         CreateWindowExW(
             WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
             class_name.as_ptr(),
-            to_wide("Obuntu Top Bar").as_ptr(),
+            to_wide("OSmund Bar").as_ptr(),
             WS_POPUP | WS_VISIBLE,
             0,
-            0,
+            bar_y,
             screen_w,
             bar_h,
             std::ptr::null_mut(),
@@ -2067,10 +2090,10 @@ pub fn run_topbar() -> Result<(), String> {
         return Err("CreateWindowExW for top bar failed".into());
     }
 
-    register_appbar(hwnd, screen_w, bar_h);
-    reserve_os_workarea(screen_w, screen_h, if bar_cfg.visible { bar_h } else { 0 }, dock_reserve);
+    register_appbar(hwnd, screen_w, screen_h, bar_h, is_bottom_taskbar);
+    reserve_os_workarea(screen_w, screen_h, left_reserve, top_reserve, bottom_reserve);
     refresh_bar_state();
-    force_topmost_visible(hwnd, 0, 0, screen_w, bar_h);
+    force_topmost_visible(hwnd, 0, bar_y, screen_w, bar_h);
     unsafe {
         AddClipboardFormatListener(hwnd);
         SetTimer(hwnd, TIMER_REFRESH, 1000, None);
