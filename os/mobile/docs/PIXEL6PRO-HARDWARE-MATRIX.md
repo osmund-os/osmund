@@ -28,13 +28,13 @@
 
 Every device family maps cleanly to an OSmund Mobile profile in [`os/mobile/profiles/devices/`](../profiles/devices/):
 
-| Device Family / Profile | Example Phones | SoC / GPU | Custom AVB Relock? | Mainline Linux Daily-Driver? | AVF / pKVM Linux VM? | Recommended OSmund Track | UK Tap-to-Pay Path |
-| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| **`google-raven`** *(Reference #1)* | Pixel 6 / 6 Pro / 6a | Tensor GS101 / Mali-G78 | ✅ Yes (Titan M2) | ❌ Dev lab only | ✅ Yes (EL2 pKVM) | **Track A** (daily) + **Track B** (lab) | Curve Pay HCE or Garmin/Fidesmo |
-| **`google-pixel-modern`** *(Long-Term Recommended)* | Pixel 8 / 8 Pro / 9 / 9 Pro / 10 | Tensor G3–G5 / Mali-G715+ | ✅ Yes (Titan M2, 7-yr updates) | ❌ Early bring-up | ✅ Full AVF + DisplayPort Alt Mode | **Track A** (full CE+ compliant daily driver) | Curve Pay HCE or Garmin/Fidesmo |
-| **`qualcomm-fairphone5`** *(Best Mainline + Relock)* | Fairphone 4/5, SHIFTphone 8, OnePlus 6/6T | Qualcomm QCM6490 / SM7225 / SDM845 / **Adreno (Turnip)** | ✅ Yes (Fairphone/SHIFTphone); ❌ No (OnePlus 6) | ✅ **Strong mainline** (GPU, Wi-Fi, audio, calls/data progressing well on pmOS) | 🟡 Depends on Android 15/16 vendor | **Track B** (pure Linux!) or **Track A** (relockable Fairphone/SHIFT) | Track B: Garmin/Fidesmo wearable; Track A: Curve Pay HCE |
-| **`linux-first-pinephonepro`** *(Zero-Android Purist)* | PinePhone Pro, Purism Librem 5, FuriPhone FLX1 | RK3399S / i.MX8MQ / Dimensity (Panfrost/Etnaviv) | N/A (open u-boot / Tow-Boot + LUKS2) | ✅ **Native mainline Linux** (hardware kill switches) | N/A (bare-metal Linux) | **Track B** (pure OSmund ARM64) | Decoupled EMV wearable (Garmin Pay / Fidesmo) or physical card |
-| **`generic-arm64-phone`** *(Any Other Android Phone)* | Samsung Galaxy S/A, Sony Xperia, Motorola, Xiaomi, Nothing | Snapdragon / Exynos / Dimensity | ❌ Usually No (relocking custom OS bricks or isn't supported) | ❌ Usually No | ✅ Android 15/16+ (if enabled by OEM) | **Track D** (Zero-Root Companion) or **Track C** (if mature Halium exists) | Track D: **Google Wallet + all UK banks work 100% natively** |
+| Device Family / Profile | Example Phones | SoC / GPU | Native Mainline Linux? | Halium Bridge? | Recommended OSmund Track (Native Linux First) | UK Tap-to-Pay Path |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| **`qualcomm-fairphone5`** *(Flagship Native Linux Daily Driver)* | Fairphone 4/5, SHIFTphone 8, OnePlus 6/6T | Qualcomm QCM6490 / SM7225 / SDM845 / **Adreno (Turnip)** | ✅ **Strong mainline** (GPU, Wi-Fi, audio, calls/data progressing well on pmOS) | ✅ Yes | **`native-mainline`** + frozen `osmund-android-sandbox` | Garmin Pay (direct Starling/Monzo/Chase/Revolut) or Fidesmo wearable |
+| **`linux-first-pinephonepro`** *(Zero-Android Purist)* | PinePhone Pro, Purism Librem 5, FuriPhone FLX1 | RK3399S / i.MX8MQ / Dimensity (Panfrost/Etnaviv) | ✅ **Native mainline Linux** (hardware kill switches) | N/A | **`native-mainline`** + optional frozen Waydroid sandbox | Garmin Pay / Fidesmo wearable or physical card |
+| **`google-raven`** *(Reference #1 / GS101 Lab)* | Pixel 6 / 6 Pro / 6a | Tensor GS101 / Mali-G78 | ❌ Dev bring-up only (`linux-postmarketos-gs101`) | ❌ WIP | **`native-mainline`** (GS101 lab) *(or `transitional-avb` temporarily until GS101 drivers complete)* | Native Linux: Garmin/Fidesmo; Transitional AVB: Curve Pay HCE |
+| **`google-pixel-modern`** | Pixel 8 / 8 Pro / 9 / 9 Pro / 10 | Tensor G3–G5 / Mali-G715+ | ❌ Early bring-up | 🟡 Community Halium 16 | **`native-halium`** + frozen `osmund-android-sandbox` | Garmin Pay / Fidesmo wearable |
+| **`generic-arm64-phone`** *(Any Other Smartphone)* | Sony Xperia, Motorola, Xiaomi, Nothing, OnePlus, Samsung | Snapdragon / Exynos / Dimensity | 🟡 Varies by SoC | ✅ Unlockable phones | **`native-halium`** (if unlockable) or **`companion-locked`** (if OEM locks bootloader) | Native Linux: Garmin/Fidesmo; Locked Companion: Google Wallet |
 
 ---
 

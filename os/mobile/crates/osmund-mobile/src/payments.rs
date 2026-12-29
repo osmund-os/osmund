@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
-//! Cryptographically honest UK contactless tap-to-pay & attestation evaluation engine.
+//! Cryptographically honest UK contactless tap-to-pay & attestation evaluation engine
+//! for **Native Linux phones** (with inverted `osmund-android-sandbox`) and transitional modes.
 //!
 //! Enforces OSmund's zero-spoofing charter (`TRUST.md`): never fakes Google Play Integrity
 //! via leaked OEM keyboxes or unlocked-bootloader root hooks.
@@ -28,13 +29,13 @@ impl PlayIntegrityLevel {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum AvbBootState {
-    /// Factory locked with OEM key (Stock OS / Track D).
-    GreenFactoryLocked,
+    /// Open/signed Native Linux boot (U-Boot / Tow-Boot / systemd-boot + LUKS2 FDE).
+    LinuxNativeLuks2,
     /// Relocked with user/OSmund custom AVB key (`avb_custom_key` + Titan M2 / StrongBox).
     YellowCustomAvbRelocked,
-    /// Open bootloader (U-Boot / Tow-Boot + LUKS2 on Linux-first hardware).
-    LinuxOpenBootLuks2,
-    /// Unlocked Android bootloader — weak physical integrity, rejected for on-phone payments.
+    /// Factory locked with OEM key (Companion locked-bootloader mode only).
+    GreenFactoryLocked,
+    /// Unlocked Android bootloader without LUKS2/Linux ownership — flagged by SecurityAuditor.
     OrangeUnlocked,
 }
 
@@ -42,11 +43,11 @@ impl AvbBootState {
     #[inline]
     pub const fn label(self) -> &'static str {
         match self {
-            AvbBootState::GreenFactoryLocked => "GREEN (OEM Factory Verified Boot)",
+            AvbBootState::LinuxNativeLuks2 => "NATIVE-LINUX (Signed Linux Boot + LUKS2 FDE)",
             AvbBootState::YellowCustomAvbRelocked => {
                 "YELLOW (Custom AVB Relocked + Hardware Root of Trust)"
             }
-            AvbBootState::LinuxOpenBootLuks2 => "LINUX-OPEN (U-Boot/Tow-Boot + LUKS2 FDE)",
+            AvbBootState::GreenFactoryLocked => "GREEN (OEM Factory Verified Boot)",
             AvbBootState::OrangeUnlocked => "ORANGE (Unlocked Bootloader — Unverified)",
         }
     }
@@ -63,9 +64,8 @@ impl AvbBootState {
     pub const fn expected_play_integrity(self) -> PlayIntegrityLevel {
         match self {
             AvbBootState::GreenFactoryLocked => PlayIntegrityLevel::Strong,
-            // Custom AVB relocked passes BASIC with Sandboxed Google Play, NEVER DEVICE/STRONG.
             AvbBootState::YellowCustomAvbRelocked => PlayIntegrityLevel::Basic,
-            AvbBootState::LinuxOpenBootLuks2 | AvbBootState::OrangeUnlocked => {
+            AvbBootState::LinuxNativeLuks2 | AvbBootState::OrangeUnlocked => {
                 PlayIntegrityLevel::None
             }
         }
@@ -74,9 +74,10 @@ impl AvbBootState {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum UkPaymentRail {
-    CurvePayHce,
     GarminPayDirect,
     FidesmoPayCurve,
+    SandboxCurveHceExperimental,
+    CurvePayHostHce,
     GoogleWalletStock,
     BarclaysContactlessMobile,
     DirectUkBankHce,
@@ -85,10 +86,11 @@ pub enum UkPaymentRail {
 }
 
 impl UkPaymentRail {
-    pub const ALL: [UkPaymentRail; 8] = [
-        UkPaymentRail::CurvePayHce,
+    pub const ALL: [UkPaymentRail; 9] = [
         UkPaymentRail::GarminPayDirect,
         UkPaymentRail::FidesmoPayCurve,
+        UkPaymentRail::SandboxCurveHceExperimental,
+        UkPaymentRail::CurvePayHostHce,
         UkPaymentRail::GoogleWalletStock,
         UkPaymentRail::BarclaysContactlessMobile,
         UkPaymentRail::DirectUkBankHce,
@@ -99,9 +101,10 @@ impl UkPaymentRail {
     #[inline]
     pub const fn id(self) -> &'static str {
         match self {
-            UkPaymentRail::CurvePayHce => "curve-pay-hce",
             UkPaymentRail::GarminPayDirect => "garmin-pay-direct",
             UkPaymentRail::FidesmoPayCurve => "fidesmo-pay-curve",
+            UkPaymentRail::SandboxCurveHceExperimental => "sandbox-curve-hce-experimental",
+            UkPaymentRail::CurvePayHostHce => "curve-pay-host-hce",
             UkPaymentRail::GoogleWalletStock => "google-wallet-stock",
             UkPaymentRail::BarclaysContactlessMobile => "barclays-contactless-mobile",
             UkPaymentRail::DirectUkBankHce => "direct-uk-bank-hce",
@@ -113,10 +116,21 @@ impl UkPaymentRail {
     #[inline]
     pub const fn display_name(self) -> &'static str {
         match self {
-            UkPaymentRail::CurvePayHce => "Curve Pay (UK Android HCE)",
-            UkPaymentRail::GarminPayDirect => "Garmin Pay (Decoupled Watch EMV SE)",
-            UkPaymentRail::FidesmoPayCurve => "Fidesmo Pay Passive Wearable (Ring/Strap via Curve)",
-            UkPaymentRail::GoogleWalletStock => "Google Wallet (Requires OEM STRONG_INTEGRITY)",
+            UkPaymentRail::GarminPayDirect => {
+                "Garmin Pay (Decoupled Watch EMV SE — 100% Native Linux Ready)"
+            }
+            UkPaymentRail::FidesmoPayCurve => {
+                "Fidesmo Pay Passive Wearable (Ring/Strap via Curve — 100% Native Linux Ready)"
+            }
+            UkPaymentRail::SandboxCurveHceExperimental => {
+                "Curve Pay inside Native-Linux Android Sandbox (Experimental NCI Bridge)"
+            }
+            UkPaymentRail::CurvePayHostHce => {
+                "Curve Pay (Host Android HCE — Transitional AVB Only)"
+            }
+            UkPaymentRail::GoogleWalletStock => {
+                "Google Wallet (Requires OEM STRONG_INTEGRITY — Locked Stock Only)"
+            }
             UkPaymentRail::BarclaysContactlessMobile => {
                 "Barclays Contactless Mobile (Discontinued)"
             }
@@ -201,52 +215,53 @@ pub fn evaluate_uk_payments(
     boot_state: AvbBootState,
 ) -> UkPaymentEvaluation {
     let integrity = boot_state.expected_play_integrity();
-    let has_on_phone_hce = match track {
-        MobileTrack::TrackA => device.hce_capable_track_a && boot_state.verified_for_on_phone_hce(),
-        MobileTrack::TrackD => boot_state == AvbBootState::GreenFactoryLocked,
-        MobileTrack::TrackB | MobileTrack::TrackC => false,
+    let has_host_hce = match track {
+        MobileTrack::TransitionalAvb => {
+            device.hce_capable_track_a && boot_state.verified_for_on_phone_hce()
+        }
+        MobileTrack::CompanionLocked => boot_state == AvbBootState::GreenFactoryLocked,
+        MobileTrack::NativeMainline | MobileTrack::NativeHalium => false,
     };
 
     let mut assessments = Vec::with_capacity(UkPaymentRail::ALL.len());
     for rail in UkPaymentRail::ALL {
         let (works, reason) = match rail {
-            UkPaymentRail::CurvePayHce => {
-                if has_on_phone_hce {
+            UkPaymentRail::GarminPayDirect => (
+                true,
+                "WORKS 100% ON NATIVE LINUX (ANY PHONE): discrete watch EMV Secure Element; direct UK banks include Starling, Monzo, Chase UK, Revolut, Santander & Curve (phone NFC stays OFF).".into(),
+            ),
+            UkPaymentRail::FidesmoPayCurve => (
+                true,
+                "WORKS 100% ON NATIVE LINUX (ANY PHONE): battery-free passive EMV ring/watch-strap; pairs via Curve in the UK today.".into(),
+            ),
+            UkPaymentRail::SandboxCurveHceExperimental => (
+                false,
+                "EXPERIMENTAL / NOT DAILY-READY: even with Waydroid/KVM + osmund-nfcd NCI ISO-DEP passthrough inside Native Linux, Curve's anti-tamper/container checks reject unspoofed sandboxes unpredictably, and OSmund forbids spoofing.".into(),
+            ),
+            UkPaymentRail::CurvePayHostHce => {
+                if has_host_hce {
                     (
                         true,
-                        "Works reliably in UK via Android HCE without Google Wallet or STRONG_INTEGRITY; isolate inside osmund-payments profile with NFC-on-unlock (Curve KYC intermediary trade-off).".into(),
-                    )
-                } else if !track.has_android_hce_runtime() {
-                    (
-                        false,
-                        "Requires Android HCE runtime (unavailable on pure mainline Linux / Halium).".into(),
+                        "Works in UK via host Android HCE (Transitional AVB / Companion modes only); isolate inside osmund-payments profile with NFC-on-unlock.".into(),
                     )
                 } else {
                     (
                         false,
-                        "Blocked by unlocked bootloader or missing on-phone HCE NFC support.".into(),
+                        "Requires host Android HCE runtime; on Native Linux host use decoupled Garmin Pay / Fidesmo wearable instead.".into(),
                     )
                 }
             }
-            UkPaymentRail::GarminPayDirect => (
-                true,
-                "Works reliably on ANY phone OS via discrete watch Secure Element; direct UK issuers include Starling, Monzo, Chase UK, Revolut, Santander & Curve (phone NFC stays OFF).".into(),
-            ),
-            UkPaymentRail::FidesmoPayCurve => (
-                true,
-                "Works reliably on ANY phone OS via battery-free passive EMV ring/strap; requires Curve bridge in the UK today.".into(),
-            ),
             UkPaymentRail::GoogleWalletStock => {
-                if track == MobileTrack::TrackD && integrity == PlayIntegrityLevel::Strong {
+                if track == MobileTrack::CompanionLocked && integrity == PlayIntegrityLevel::Strong {
                     (
                         true,
-                        "Works natively on Track D because OEM factory-locked STRONG_INTEGRITY is preserved (Google telemetry trade-off).".into(),
+                        "Works only on untouched stock factory-locked Companion mode (Google telemetry trade-off).".into(),
                     )
                 } else {
                     (
                         false,
                         format!(
-                            "Blocked: Google Wallet demands OEM-certified DEVICE/STRONG_INTEGRITY, whereas {} produces {}. OSmund forbids spoofing.",
+                            "Blocked: Google Wallet demands OEM-certified DEVICE/STRONG_INTEGRITY, whereas {} produces {}. Never works inside Waydroid/KVM or Native Linux; OSmund forbids spoofing.",
                             boot_state.label(),
                             integrity.as_str()
                         ),
@@ -255,11 +270,11 @@ pub fn evaluate_uk_payments(
             }
             UkPaymentRail::BarclaysContactlessMobile => (
                 false,
-                "Discontinued by Barclays (migrated to Google Pay; Barclays banking app still works in Track A Owner profile).".into(),
+                "Discontinued by Barclays (migrated to Google Pay).".into(),
             ),
             UkPaymentRail::DirectUkBankHce => (
                 false,
-                "No major UK bank (Monzo, Starling, Nationwide, NatWest, Lloyds, HSBC, Chase) ships standalone Android HCE tap-to-pay today.".into(),
+                "No major UK bank (Monzo, Starling, Nationwide, NatWest, Lloyds, HSBC, Chase) ships standalone HCE tap-to-pay today.".into(),
             ),
             UkPaymentRail::LinuxNeardLibnfcHce => (
                 false,
@@ -280,8 +295,9 @@ pub fn evaluate_uk_payments(
     }
 
     let primary_recommendation = match track {
-        MobileTrack::TrackA if has_on_phone_hce => UkPaymentRail::CurvePayHce,
-        MobileTrack::TrackD if integrity == PlayIntegrityLevel::Strong => {
+        MobileTrack::NativeMainline | MobileTrack::NativeHalium => UkPaymentRail::GarminPayDirect,
+        MobileTrack::TransitionalAvb if has_host_hce => UkPaymentRail::CurvePayHostHce,
+        MobileTrack::CompanionLocked if integrity == PlayIntegrityLevel::Strong => {
             UkPaymentRail::GoogleWalletStock
         }
         _ => UkPaymentRail::GarminPayDirect,
@@ -308,77 +324,75 @@ pub fn evaluate_uk_payments(
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UkBankAppStatus {
     pub bank: &'static str,
-    pub track_a_works: bool,
-    pub owner_profile_required: bool,
+    pub linux_web_pwa_works: bool,
+    pub sandbox_app_viability: &'static str,
     pub direct_garmin_pay: bool,
     pub notes: &'static str,
 }
 
-/// Verified 2026 UK banking app compatibility table for Track A (Hardened Relocked-AVB + Sandboxed Play).
+/// Verified 2026 UK banking compatibility on Native OSmund Mobile Linux (+ Bubblewrap Web PWA / Android Sandbox).
 pub const UK_BANK_COMPATIBILITY: [UkBankAppStatus; 9] = [
     UkBankAppStatus {
         bank: "Monzo",
-        track_a_works: true,
-        owner_profile_required: false,
+        linux_web_pwa_works: true,
+        sandbox_app_viability: "partial (microG)",
         direct_garmin_pay: true,
-        notes: "Works with Sandboxed Google Play; supports direct Garmin Pay & Curve Pay.",
+        notes: "Direct Garmin Pay works 100% independently of phone OS; emergency web access & sandboxed app.",
     },
     UkBankAppStatus {
         bank: "Starling Bank",
-        track_a_works: true,
-        owner_profile_required: false,
+        linux_web_pwa_works: true,
+        sandbox_app_viability: "partial (microG)",
         direct_garmin_pay: true,
-        notes: "Works with Sandboxed Google Play; supports direct Garmin Pay & Curve Pay.",
+        notes: "Direct Garmin Pay works 100% independently of phone OS; full online banking via Bubblewrap browser.",
     },
     UkBankAppStatus {
         bank: "Nationwide",
-        track_a_works: true,
-        owner_profile_required: false,
+        linux_web_pwa_works: true,
+        sandbox_app_viability: "partial (microG)",
         direct_garmin_pay: false,
-        notes: "Works with Sandboxed Google Play; use Curve Pay for on-phone contactless.",
+        notes: "Full web banking in Bubblewrap browser (card reader); use Fidesmo/Garmin via Curve for contactless.",
     },
     UkBankAppStatus {
         bank: "NatWest / RBS",
-        track_a_works: true,
-        owner_profile_required: false,
+        linux_web_pwa_works: true,
+        sandbox_app_viability: "partial (microG)",
         direct_garmin_pay: false,
-        notes: "Works with Sandboxed Google Play; use Curve Pay for on-phone contactless.",
+        notes: "Full web banking in Bubblewrap browser; use Fidesmo/Garmin via Curve for contactless.",
     },
     UkBankAppStatus {
         bank: "Chase UK",
-        track_a_works: true,
-        owner_profile_required: false,
+        linux_web_pwa_works: false,
+        sandbox_app_viability: "app-only (check microG)",
         direct_garmin_pay: true,
-        notes: "Works with Sandboxed Google Play; supports direct Garmin Pay & Curve Pay.",
+        notes: "App-only bank, but supports direct Garmin Pay once provisioned.",
     },
     UkBankAppStatus {
         bank: "Revolut",
-        track_a_works: true,
-        owner_profile_required: false,
+        linux_web_pwa_works: true,
+        sandbox_app_viability: "partial (microG)",
         direct_garmin_pay: true,
-        notes: "Works with Sandboxed Google Play; supports direct Garmin Pay & Curve Pay.",
+        notes: "Web portal + direct Garmin Pay support.",
     },
     UkBankAppStatus {
         bank: "Barclays",
-        track_a_works: true,
-        owner_profile_required: true,
+        linux_web_pwa_works: true,
+        sandbox_app_viability: "blocked in container",
         direct_garmin_pay: false,
-        notes:
-            "Requires Owner Profile + Sandboxed Google Play; Contactless Mobile was discontinued.",
+        notes: "Use Barclays web banking in Bubblewrap browser (PINsentry); Contactless Mobile discontinued.",
     },
     UkBankAppStatus {
         bank: "HSBC UK",
-        track_a_works: true,
-        owner_profile_required: true,
+        linux_web_pwa_works: true,
+        sandbox_app_viability: "blocked in container",
         direct_garmin_pay: false,
-        notes: "Requires Owner Profile + default system keyboard during login.",
+        notes: "Use HSBC web banking in Bubblewrap browser (physical Digital Secure Key).",
     },
     UkBankAppStatus {
         bank: "Lloyds / Halifax / Bank of Scotland",
-        track_a_works: false,
-        owner_profile_required: true,
+        linux_web_pwa_works: true,
+        sandbox_app_viability: "blocked in container",
         direct_garmin_pay: false,
-        notes:
-            "Frequently blocked on non-Google-certified OSes; use hardened mobile web or Track D.",
+        notes: "Strict anti-tamper blocks Linux containers; full web banking works cleanly in Bubblewrap browser.",
     },
 ];

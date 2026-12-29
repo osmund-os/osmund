@@ -74,7 +74,9 @@ jobs:
               --output-dir "$TMPDIR/out"
             test -f "$TMPDIR/out/$dev/SHA256SUMS"
             test -f "$TMPDIR/out/$dev/etc/osmund/mobile/osmund-wm-mobile.conf"
-            jq -e '.ai_ram_mb == 0 and .telemetry_disabled == true' \
+            test -f "$TMPDIR/out/$dev/etc/systemd/system/osmund-android-sandbox.slice"
+            test -f "$TMPDIR/out/$dev/etc/nftables.d/99-osmund-android-sandbox.nft"
+            jq -e '.host_os == "native-linux" and .ai_ram_mb == 0 and .telemetry_disabled == true' \
               "$TMPDIR/out/$dev/run/osmund/mobile-state.json" >/dev/null
             bash os/mobile/scripts/flash-mobile-device.sh --device "$dev" --dry-run
           done

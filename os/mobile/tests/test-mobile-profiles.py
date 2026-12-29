@@ -12,6 +12,7 @@ REPO_ROOT = pathlib.Path(__file__).resolve().parents[3]
 MOBILE_ROOT = REPO_ROOT / "os" / "mobile"
 DEVICES_DIR = MOBILE_ROOT / "profiles" / "devices"
 SANDBOX_TOML = MOBILE_ROOT / "profiles" / "uk-payment-sandbox.toml"
+ANDROID_SANDBOX_TOML = MOBILE_ROOT / "profiles" / "android-sandbox.toml"
 THEME_MANIFEST = REPO_ROOT / "core" / "themes" / "manifest.json"
 SHELL_QML = MOBILE_ROOT / "shell" / "MobileShell.qml"
 PAYMENT_QML = MOBILE_ROOT / "shell" / "PaymentSandboxCard.qml"
@@ -77,6 +78,10 @@ def validate_device_profiles() -> None:
             f"{fname}: theme IDs must exist in core/themes/manifest.json",
         )
         assert_true(
+            data["security"]["default_track"] in ("native-mainline", "native-halium"),
+            f"{fname}: default_track must be Native Linux (native-mainline or native-halium), not base Android",
+        )
+        assert_true(
             data["security"]["default_track"] in data["security"]["supported_tracks"],
             f"{fname}: default_track must be in supported_tracks",
         )
@@ -112,16 +117,32 @@ def validate_payment_sandbox() -> None:
     assert_true(sandbox["allow_microphone"] is False, "payment profile must deny microphone")
 
     rails = data["rails"]
-    assert_true("track-a" in rails["curve_pay_hce"]["tracks"], "Curve Pay works on Track A")
-    assert_true(rails["google_wallet_stock"]["tracks"] == ["track-d"], "Google Wallet is Track D only")
+    assert_true("native-mainline" in rails["garmin_pay_direct"]["tracks"], "Garmin Pay works on Native Mainline Linux")
+    assert_true("native-halium" in rails["garmin_pay_direct"]["tracks"], "Garmin Pay works on Native Halium Linux")
+    assert_true("transitional-avb" in rails["curve_pay_hce"]["tracks"], "Curve Pay host HCE works on transitional-avb")
+    assert_true(rails["sandbox_curve_hce_experimental"]["tracks"] == [], "Sandbox Curve HCE stays honestly experimental")
+    assert_true(rails["google_wallet_stock"]["tracks"] == ["companion-locked"], "Google Wallet is companion-locked only")
     assert_true(rails["linux_neard_hce"]["tracks"] == [], "neard/libnfc EMV HCE must honestly list zero tracks")
+
+
+def validate_android_sandbox() -> None:
+    assert_true(ANDROID_SANDBOX_TOML.is_file(), "missing android-sandbox.toml")
+    data = tomllib.loads(ANDROID_SANDBOX_TOML.read_text(encoding="utf-8"))
+    assert_true(data["sandbox"]["freeze_on_background"] is True, "sandbox must freeze on background")
+    zt = data["zero_trust_isolation"]
+    assert_true(zt["isolated_netns"] is True, "sandbox must use isolated netns")
+    assert_true(zt["mount_host_home"] is False, "sandbox must never mount host /home")
+    assert_true(zt["allow_privileged_gms"] is False, "sandbox must forbid privileged GMS")
+    assert_true(zt["forbid_integrity_spoofing"] is True, "sandbox must forbid Play Integrity spoofing")
+    assert_true(data["nfc_bridge"]["mode"] == "disabled", "sandbox NFC passthrough defaults to disabled")
 
 
 def main() -> int:
     validate_themes_and_qml()
     validate_device_profiles()
     validate_payment_sandbox()
-    print("OK: OSmund Mobile profiles, canonical theme parity, QML tokens, and UK payment sandbox validated.")
+    validate_android_sandbox()
+    print("OK: OSmund Mobile Native-Linux profiles, inverted Android sandbox, canonical theme parity, QML tokens, and UK payment sandbox validated.")
     return 0
 
 

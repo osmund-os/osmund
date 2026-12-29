@@ -1,7 +1,7 @@
 #![forbid(unsafe_code)]
 //! Universal smartphone hardware profile model, built-in cross-vendor registry
-//! (with Google Pixel 6 Pro `google-raven` as Reference Device #1), zero-dependency
-//! TOML profile parser, and automatic Track A/B/C/D device classifier for ANY phone.
+//! (Native Linux FIRST across ANY phone, with Google Pixel 6 Pro `google-raven` as
+//! Reference Device #1), zero-dependency TOML parser, and automatic Track classifier.
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -9,52 +9,77 @@ use std::fs;
 use std::path::Path;
 use std::str::FromStr;
 
-/// The four honest OSmund Mobile deployment tracks spanning any smartphone.
+/// OSmund Mobile deployment tracks — **Native Linux is the primary OS architecture**,
+/// hosting Android apps inside an inverted zero-trust sandbox (`osmund-android-sandbox`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum MobileTrack {
-    /// Track A: Hardened relocked-bootloader AOSP (`avb_custom_key` + hardware Verified Boot)
-    /// + native ARM64 OSmund Linux inside pKVM/AVF VM. Recommended daily driver for relockable phones.
-    TrackA,
-    /// Track B: Pure mainline Linux ARM64 (`osmund-wm` + `osmund-shell`, zero Android userland).
-    TrackB,
-    /// Track C: Halium / Project Treble hybrid bridge (`libhybris` + Linux userspace).
-    TrackC,
-    /// Track D: Zero-root OSmund Linux Companion on stock factory-locked Android
-    /// (preserves `MEETS_STRONG_INTEGRITY` & Google Wallet on non-relockable phones).
-    TrackD,
+    /// **Primary Architecture (`native-mainline`)**: Pure mainline Linux ARM64 host OS
+    /// (`osmund-wm` + `osmund-shell` QML + `0 MiB` idle AI) with optional `osmund-android-sandbox`
+    /// (Waydroid LXC / KVM microVM) running INSIDE Linux.
+    NativeMainline,
+    /// **Universal Linux Bridge (`native-halium`)**: Native OSmund ARM64 Linux host userspace
+    /// (`systemd`, `osmund-wm`, `osmund-shell`, `osmund-android-sandbox`) over a thin vendor-kernel
+    /// Halium/`libhybris` hardware bridge — brings Native Linux to phones lacking finished mainline drivers.
+    NativeHalium,
+    /// **Transitional Only (`transitional-avb`)**: Optional relocked custom-AVB hardened AOSP base
+    /// with a pKVM/AVF Linux VM for hardware like Pixel 6 Pro *only* while mainline/Halium drivers are WIP
+    /// or when on-phone Curve Pay Android HCE is temporarily required.
+    TransitionalAvb,
+    /// **Locked-Bootloader Fallback (`companion-locked`)**: Strictly for OEM phones that physically
+    /// forbid bootloader unlocking, running OSmund Linux inside stock AVF / sandboxed space.
+    CompanionLocked,
 }
 
 impl MobileTrack {
     pub const ALL: [MobileTrack; 4] = [
-        MobileTrack::TrackA,
-        MobileTrack::TrackB,
-        MobileTrack::TrackC,
-        MobileTrack::TrackD,
+        MobileTrack::NativeMainline,
+        MobileTrack::NativeHalium,
+        MobileTrack::TransitionalAvb,
+        MobileTrack::CompanionLocked,
     ];
 
     #[inline]
     pub const fn as_str(self) -> &'static str {
         match self {
-            MobileTrack::TrackA => "track-a",
-            MobileTrack::TrackB => "track-b",
-            MobileTrack::TrackC => "track-c",
-            MobileTrack::TrackD => "track-d",
+            MobileTrack::NativeMainline => "native-mainline",
+            MobileTrack::NativeHalium => "native-halium",
+            MobileTrack::TransitionalAvb => "transitional-avb",
+            MobileTrack::CompanionLocked => "companion-locked",
         }
     }
 
     #[inline]
     pub const fn label(self) -> &'static str {
         match self {
-            MobileTrack::TrackA => "Track A (Hardened Relocked-AVB + pKVM/AVF OSmund Linux)",
-            MobileTrack::TrackB => "Track B (Pure Mainline Linux ARM64)",
-            MobileTrack::TrackC => "Track C (Halium / Treble Hybrid Linux)",
-            MobileTrack::TrackD => "Track D (Zero-Root Companion on Stock Factory-Locked OS)",
+            MobileTrack::NativeMainline => {
+                "Native Mainline Linux ARM64 + Sandboxed Android Layer (Primary OSmund)"
+            }
+            MobileTrack::NativeHalium => {
+                "Native Linux Userspace over Thin Halium HAL Bridge + Sandboxed Android"
+            }
+            MobileTrack::TransitionalAvb => {
+                "Transitional Relocked Custom-AVB Base + pKVM/AVF OSmund Linux (Temporary Bridge)"
+            }
+            MobileTrack::CompanionLocked => {
+                "Locked-Bootloader Companion (Stock OEM + AVF OSmund Linux)"
+            }
         }
     }
 
     #[inline]
-    pub const fn has_android_hce_runtime(self) -> bool {
-        matches!(self, MobileTrack::TrackA | MobileTrack::TrackD)
+    pub const fn is_native_linux_host(self) -> bool {
+        matches!(
+            self,
+            MobileTrack::NativeMainline | MobileTrack::NativeHalium
+        )
+    }
+
+    #[inline]
+    pub const fn has_host_android_hce_runtime(self) -> bool {
+        matches!(
+            self,
+            MobileTrack::TransitionalAvb | MobileTrack::CompanionLocked
+        )
     }
 }
 
@@ -69,10 +94,16 @@ impl FromStr for MobileTrack {
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         match s.trim().to_ascii_lowercase().as_str() {
-            "a" | "track-a" | "track_a" | "hybrid" => Ok(MobileTrack::TrackA),
-            "b" | "track-b" | "track_b" | "mainline" => Ok(MobileTrack::TrackB),
-            "c" | "track-c" | "track_c" | "halium" => Ok(MobileTrack::TrackC),
-            "d" | "track-d" | "track_d" | "companion" => Ok(MobileTrack::TrackD),
+            "native-mainline" | "mainline" | "native" | "linux" | "1" | "track-b" | "b" => {
+                Ok(MobileTrack::NativeMainline)
+            }
+            "native-halium" | "halium" | "2" | "track-c" | "c" => Ok(MobileTrack::NativeHalium),
+            "transitional-avb" | "transitional" | "avb" | "3" | "track-a" | "a" => {
+                Ok(MobileTrack::TransitionalAvb)
+            }
+            "companion-locked" | "companion" | "locked" | "4" | "track-d" | "d" => {
+                Ok(MobileTrack::CompanionLocked)
+            }
             other => Err(format!("unknown OSmund mobile track: {other}")),
         }
     }
@@ -322,12 +353,16 @@ impl DeviceProfile {
 
     pub fn subsystem_matrix_for(&self, track: MobileTrack) -> &SubsystemMatrix {
         match track {
-            MobileTrack::TrackB => &self.track_b_mainline_hw,
-            MobileTrack::TrackA | MobileTrack::TrackC | MobileTrack::TrackD => &self.track_a_hw,
+            MobileTrack::NativeMainline => &self.track_b_mainline_hw,
+            MobileTrack::NativeHalium
+            | MobileTrack::TransitionalAvb
+            | MobileTrack::CompanionLocked => &self.track_a_hw,
         }
     }
 
     /// Reference Device #1: Google Pixel 6 Pro (`google-raven`, Tensor GS101).
+    /// Target architecture is Native Linux (`native-mainline` GS101 bring-up / `native-halium` bridge)
+    /// with `osmund-android-sandbox`, while honestly documenting `transitional-avb` until GS101 drivers complete.
     pub fn pixel_6_pro() -> Self {
         Self {
             codename: "google-raven".into(),
@@ -338,7 +373,7 @@ impl DeviceProfile {
             ram_mb: 12_288,
             battery_mah: 5003,
             vendor_eol_date: "2026-10-31".into(),
-            eol_advisory: "Google 5-year vendor firmware/baseband support ended October 2026; extended OS-only legacy support remains available, migrate long-term CE+ daily driver to Pixel 8/9/10 or Fairphone 5.".into(),
+            eol_advisory: "Google 5-year vendor firmware/baseband support ended October 2026; native GS101 mainline (linux-postmarketos-gs101) is active dev bring-up while Fairphone 5 / SHIFTphone 8 / OnePlus 6 lead daily-driver Native Linux today.".into(),
             display: DisplaySpec {
                 panel: "Samsung S6E3HC3 6.7-inch LTPO OLED".into(),
                 width_px: 1440,
@@ -357,8 +392,13 @@ impl DeviceProfile {
             avb_key_partition: "avb_custom_key".into(),
             supports_pkvm_avf: true,
             hardware_kill_switches: false,
-            default_track: MobileTrack::TrackA,
-            supported_tracks: vec![MobileTrack::TrackA, MobileTrack::TrackB, MobileTrack::TrackD],
+            default_track: MobileTrack::NativeMainline,
+            supported_tracks: vec![
+                MobileTrack::NativeMainline,
+                MobileTrack::NativeHalium,
+                MobileTrack::TransitionalAvb,
+                MobileTrack::CompanionLocked,
+            ],
             track_a_hw: SubsystemMatrix::all_full(),
             track_b_mainline_hw: SubsystemMatrix {
                 display: SupportLevel::Partial,
@@ -375,19 +415,19 @@ impl DeviceProfile {
             nfc_controller: "STMicroelectronics ST21NFC".into(),
             hce_capable_track_a: true,
             budgets: ResourceBudgets {
-                osmund_idle_ram_mb: 260,
+                osmund_idle_ram_mb: 340,
                 ai_idle_ram_mb: 0,
                 ai_active_peak_ram_mb: 2200,
                 target_frame_budget_ms: 8.33,
-                overnight_drain_pct_per_hour: 0.70,
-                cold_boot_ms: 1800,
+                overnight_drain_pct_per_hour: 0.90,
+                cold_boot_ms: 5200,
                 warm_vm_resume_ms: 250,
                 max_skin_temp_c: 42,
             },
         }
     }
 
-    /// Long-term Track A daily driver: Google Pixel 8 / 9 / 10 family (7-year vendor support).
+    /// Modern Google Pixel 8 / 9 / 10 family (Native Halium 16 / Mainline bring-up + optional Transitional AVB).
     pub fn pixel_modern() -> Self {
         Self {
             codename: "google-pixel-modern".into(),
@@ -398,7 +438,7 @@ impl DeviceProfile {
             ram_mb: 12_288,
             battery_mah: 5050,
             vendor_eol_date: "2031-10-31".into(),
-            eol_advisory: "Active 7-year vendor firmware and OS security support window.".into(),
+            eol_advisory: "Active 7-year vendor firmware window; supports Native Linux via Halium 16 bridge + osmund-android-sandbox (or transitional AVB).".into(),
             display: DisplaySpec {
                 panel: "LTPO Actua OLED".into(),
                 width_px: 1344,
@@ -417,11 +457,12 @@ impl DeviceProfile {
             avb_key_partition: "avb_custom_key".into(),
             supports_pkvm_avf: true,
             hardware_kill_switches: false,
-            default_track: MobileTrack::TrackA,
+            default_track: MobileTrack::NativeHalium,
             supported_tracks: vec![
-                MobileTrack::TrackA,
-                MobileTrack::TrackC,
-                MobileTrack::TrackD,
+                MobileTrack::NativeHalium,
+                MobileTrack::NativeMainline,
+                MobileTrack::TransitionalAvb,
+                MobileTrack::CompanionLocked,
             ],
             track_a_hw: SubsystemMatrix::all_full(),
             track_b_mainline_hw: SubsystemMatrix {
@@ -439,19 +480,19 @@ impl DeviceProfile {
             nfc_controller: "STMicroelectronics ST21NFC".into(),
             hce_capable_track_a: true,
             budgets: ResourceBudgets {
-                osmund_idle_ram_mb: 260,
+                osmund_idle_ram_mb: 340,
                 ai_idle_ram_mb: 0,
                 ai_active_peak_ram_mb: 2400,
                 target_frame_budget_ms: 8.33,
-                overnight_drain_pct_per_hour: 0.60,
-                cold_boot_ms: 1600,
+                overnight_drain_pct_per_hour: 0.85,
+                cold_boot_ms: 4800,
                 warm_vm_resume_ms: 220,
                 max_skin_temp_c: 42,
             },
         }
     }
 
-    /// Mainline-friendly Qualcomm family (Fairphone 5, SHIFTphone 8, OnePlus 6/6T).
+    /// Best Native Mainline Linux Daily-Driver Family: Qualcomm (Fairphone 5, SHIFTphone 8, OnePlus 6/6T).
     pub fn qualcomm_fairphone5() -> Self {
         Self {
             codename: "qualcomm-fairphone5".into(),
@@ -462,7 +503,7 @@ impl DeviceProfile {
             ram_mb: 8_192,
             battery_mah: 4200,
             vendor_eol_date: "2031-08-31".into(),
-            eol_advisory: "Long-term industrial QCM6490 support with active upstream Linux mainline enablement.".into(),
+            eol_advisory: "Flagship Native Mainline Linux target: Adreno/Turnip GPU, Wi-Fi, audio & upstream Linux kernel + Waydroid/KVM Android sandbox.".into(),
             display: DisplaySpec {
                 panel: "6.46-inch 90Hz OLED".into(),
                 width_px: 1224,
@@ -481,12 +522,12 @@ impl DeviceProfile {
             avb_key_partition: "avb_custom_key".into(),
             supports_pkvm_avf: false,
             hardware_kill_switches: false,
-            default_track: MobileTrack::TrackB,
+            default_track: MobileTrack::NativeMainline,
             supported_tracks: vec![
-                MobileTrack::TrackB,
-                MobileTrack::TrackA,
-                MobileTrack::TrackC,
-                MobileTrack::TrackD,
+                MobileTrack::NativeMainline,
+                MobileTrack::NativeHalium,
+                MobileTrack::TransitionalAvb,
+                MobileTrack::CompanionLocked,
             ],
             track_a_hw: SubsystemMatrix::all_full(),
             track_b_mainline_hw: SubsystemMatrix {
@@ -504,12 +545,12 @@ impl DeviceProfile {
             nfc_controller: "NXP SN110T NFC".into(),
             hce_capable_track_a: true,
             budgets: ResourceBudgets {
-                osmund_idle_ram_mb: 380,
+                osmund_idle_ram_mb: 360,
                 ai_idle_ram_mb: 0,
                 ai_active_peak_ram_mb: 1800,
                 target_frame_budget_ms: 11.11,
                 overnight_drain_pct_per_hour: 1.10,
-                cold_boot_ms: 6200,
+                cold_boot_ms: 6000,
                 warm_vm_resume_ms: 0,
                 max_skin_temp_c: 42,
             },
@@ -527,9 +568,7 @@ impl DeviceProfile {
             ram_mb: 4_096,
             battery_mah: 3000,
             vendor_eol_date: "2035-12-31".into(),
-            eol_advisory:
-                "Mainline-first open Linux hardware with continuous upstream kernel maintenance."
-                    .into(),
+            eol_advisory: "Pure mainline Linux hardware with physical kill-switches + optional frozen Waydroid sandbox.".into(),
             display: DisplaySpec {
                 panel: "6.0-inch 60Hz IPS LCD".into(),
                 width_px: 720,
@@ -548,8 +587,8 @@ impl DeviceProfile {
             avb_key_partition: "none-uboot-luks2".into(),
             supports_pkvm_avf: false,
             hardware_kill_switches: true,
-            default_track: MobileTrack::TrackB,
-            supported_tracks: vec![MobileTrack::TrackB],
+            default_track: MobileTrack::NativeMainline,
+            supported_tracks: vec![MobileTrack::NativeMainline],
             track_a_hw: SubsystemMatrix::all_unsupported(),
             track_b_mainline_hw: SubsystemMatrix {
                 display: SupportLevel::Full,
@@ -578,18 +617,19 @@ impl DeviceProfile {
         }
     }
 
-    /// Universal onboarding profile for ANY ARM64 Android phone (Samsung, Sony, Motorola, Xiaomi, Nothing).
+    /// Universal onboarding profile for ANY ARM64 smartphone (Sony, Motorola, Xiaomi, Nothing, OnePlus, Samsung).
+    /// Prefers Native Linux via Halium bridge whenever bootloader unlockable; falls back to Companion only if locked.
     pub fn generic_arm64_phone() -> Self {
         Self {
             codename: "generic-arm64-phone".into(),
-            display_name: "Generic ARM64 Smartphone (Universal Onboarding Profile)".into(),
+            display_name: "Generic ARM64 Smartphone (Universal Native Linux Onboarding)".into(),
             vendor: "Generic OEM".into(),
             soc: "ARM64 SoC (Snapdragon / Dimensity / Exynos / Tensor)".into(),
             soc_family: SocFamily::GenericArm64,
             ram_mb: 8_192,
             battery_mah: 4500,
             vendor_eol_date: "2029-12-31".into(),
-            eol_advisory: "Check OEM security bulletin schedule; Track D preserves stock factory Verified Boot and Google Wallet.".into(),
+            eol_advisory: "Defaults to Native Linux via Halium bridge (+ osmund-android-sandbox) on unlockable phones, or Companion mode if OEM locks bootloader.".into(),
             display: DisplaySpec {
                 panel: "Generic 1080p+ Touch Display".into(),
                 width_px: 1080,
@@ -605,23 +645,27 @@ impl DeviceProfile {
             },
             hardware_security_module: "OEM TEE / StrongBox".into(),
             supports_custom_avb_relock: false,
-            avb_key_partition: "stock-factory-locked".into(),
+            avb_key_partition: "stock-or-halium-unlocked".into(),
             supports_pkvm_avf: true,
             hardware_kill_switches: false,
-            default_track: MobileTrack::TrackD,
-            supported_tracks: vec![MobileTrack::TrackD, MobileTrack::TrackC],
-            track_a_hw: SubsystemMatrix::all_unsupported(),
+            default_track: MobileTrack::NativeHalium,
+            supported_tracks: vec![
+                MobileTrack::NativeHalium,
+                MobileTrack::NativeMainline,
+                MobileTrack::CompanionLocked,
+            ],
+            track_a_hw: SubsystemMatrix::all_full(),
             track_b_mainline_hw: SubsystemMatrix::all_unsupported(),
             mainline_kernel_package: "none".into(),
-            nfc_controller: "OEM Android NFC Controller".into(),
+            nfc_controller: "OEM NFC Controller".into(),
             hce_capable_track_a: false,
             budgets: ResourceBudgets {
-                osmund_idle_ram_mb: 220,
+                osmund_idle_ram_mb: 340,
                 ai_idle_ram_mb: 0,
                 ai_active_peak_ram_mb: 1800,
                 target_frame_budget_ms: 8.33,
-                overnight_drain_pct_per_hour: 0.80,
-                cold_boot_ms: 1900,
+                overnight_drain_pct_per_hour: 1.00,
+                cold_boot_ms: 5500,
                 warm_vm_resume_ms: 280,
                 max_skin_temp_c: 42,
             },
@@ -779,10 +823,11 @@ pub fn resolve_builtin_device(name: &str) -> Option<DeviceProfile> {
     }
 }
 
-/// Input attributes for classifying ANY smartphone that does not yet have a dedicated manifest.
+/// Input attributes for classifying ANY smartphone into a Native-Linux-first track.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ArbitraryPhoneCapabilities {
     pub soc_family: SocFamily,
+    pub bootloader_unlockable: bool,
     pub supports_custom_avb_relock: bool,
     pub supports_pkvm_avf: bool,
     pub mainline_daily_driver_ready: bool,
@@ -797,67 +842,65 @@ pub struct ClassificationOutcome {
     pub rationale: String,
 }
 
-/// Classifies ANY phone into the safest, highest-privacy viable OSmund Mobile track.
+/// Classifies ANY smartphone with **Native Linux ALWAYS preferred** over base Android.
 pub fn classify_any_phone(cap: &ArbitraryPhoneCapabilities) -> ClassificationOutcome {
     if cap.requires_google_wallet {
         return ClassificationOutcome {
-            recommended_track: MobileTrack::TrackD,
-            fallback_track: if cap.supports_custom_avb_relock {
-                Some(MobileTrack::TrackA)
+            recommended_track: MobileTrack::CompanionLocked,
+            fallback_track: if cap.mainline_daily_driver_ready {
+                Some(MobileTrack::NativeMainline)
+            } else if cap.halium_port_available {
+                Some(MobileTrack::NativeHalium)
             } else {
                 None
             },
-            rationale: "Google Wallet strictly requires untouched OEM factory-locked STRONG_INTEGRITY; Track D keeps stock verified boot intact while running OSmund Linux inside AVF/sandboxed userland with zero spoofing.".into(),
+            rationale: "Google Wallet cryptographically requires untouched OEM factory-locked STRONG_INTEGRITY; only Companion mode preserves it (for Native Linux + UK tap-to-pay, pair Garmin Pay / Fidesmo instead).".into(),
         };
     }
 
-    if cap.mainline_daily_driver_ready && !cap.supports_custom_avb_relock {
+    // 1. Primary OSmund Architecture: Pure Mainline Native Linux + Sandboxed Android inside Linux
+    if cap.mainline_daily_driver_ready {
         return ClassificationOutcome {
-            recommended_track: MobileTrack::TrackB,
+            recommended_track: MobileTrack::NativeMainline,
             fallback_track: if cap.halium_port_available {
-                Some(MobileTrack::TrackC)
+                Some(MobileTrack::NativeHalium)
             } else {
-                Some(MobileTrack::TrackD)
+                None
             },
             rationale: format!(
-                "SoC family '{}' has daily-driver mainline Linux drivers (GPU/Wi-Fi/audio/calls); Track B delivers pure zero-Android OSmund ARM64.",
+                "SoC family '{}' has working mainline Linux drivers; Native Mainline Linux + osmund-android-sandbox (Waydroid LXC / KVM microVM) delivers pure zero-Android-base OSmund.",
                 cap.soc_family.as_str()
             ),
         };
     }
 
-    if cap.supports_custom_avb_relock {
-        let fallback = if cap.mainline_daily_driver_ready {
-            Some(MobileTrack::TrackB)
-        } else {
-            Some(MobileTrack::TrackD)
-        };
-        let avf_note = if cap.supports_pkvm_avf {
-            "with hardware pKVM/AVF OSmund Linux VM"
-        } else {
-            "with hardened userspace OSmund Linux container"
-        };
+    // 2. Universal Native Linux Bridge: Native Linux userspace over thin Halium vendor-kernel HAL
+    if cap.bootloader_unlockable && cap.halium_port_available {
         return ClassificationOutcome {
-            recommended_track: MobileTrack::TrackA,
-            fallback_track: fallback,
-            rationale: format!(
-                "Device supports custom AVB bootloader relocking (hardware-verified boot); Track A ({avf_note}) delivers full hardware support + native UK Curve Pay HCE."
-            ),
+            recommended_track: MobileTrack::NativeHalium,
+            fallback_track: if cap.supports_custom_avb_relock {
+                Some(MobileTrack::TransitionalAvb)
+            } else {
+                Some(MobileTrack::CompanionLocked)
+            },
+            rationale: "Mainline drivers are still WIP, but a Halium HAL bridge enables real Native OSmund ARM64 Linux userspace (osmund-wm + osmund-shell + frozen osmund-android-sandbox) without running Android as host OS.".into(),
         };
     }
 
-    if cap.halium_port_available {
+    // 3. Transitional relocked-AVB bridge ONLY if bootloader is unlockable but neither mainline nor Halium is ready yet
+    if cap.bootloader_unlockable && cap.supports_custom_avb_relock {
         return ClassificationOutcome {
-            recommended_track: MobileTrack::TrackC,
-            fallback_track: Some(MobileTrack::TrackD),
-            rationale: "No custom AVB relock or mainline drivers, but a mature Halium port exists; Track C provides Linux userspace, or Track D keeps factory verified boot.".into(),
+            recommended_track: MobileTrack::TransitionalAvb,
+            fallback_track: Some(MobileTrack::NativeMainline),
+            rationale: "Neither mainline nor Halium daily-driver drivers exist yet for this SoC; use Native Mainline for lab bring-up and Transitional Custom-AVB + AVF Linux temporarily only until native drivers land.".into(),
         };
     }
 
+    // 4. Physically locked OEM bootloader -> Companion mode is the only safe non-bricking option
     ClassificationOutcome {
-        recommended_track: MobileTrack::TrackD,
+        recommended_track: MobileTrack::CompanionLocked,
         fallback_track: None,
-        rationale: "Bootloader cannot be relocked with custom AVB keys and mainline drivers are incomplete; Track D preserves hardware Verified Boot + UK banking/Google Wallet while running OSmund Linux safely in AVF/sandboxed space.".into(),
+        rationale: "Bootloader is locked or lacks Linux/Halium boot support; Companion mode runs OSmund Linux inside stock AVF/sandboxed userland without weakening factory Verified Boot.".into(),
     }
 }
 

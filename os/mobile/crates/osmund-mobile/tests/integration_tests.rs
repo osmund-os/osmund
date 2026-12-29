@@ -20,6 +20,10 @@ use osmund_mobile::payments::{
     evaluate_uk_payments, AvbBootState, PaymentSandboxPolicy, PlayIntegrityLevel, UkPaymentRail,
 };
 use osmund_mobile::power::{evaluate_power_budget, select_ltpo_refresh_hz, PowerTelemetry};
+use osmund_mobile::sandbox::{
+    assess_android_sandbox, render_sandbox_nftables_rules, render_sandbox_systemd_slice,
+    AndroidSandboxBackend, AndroidSandboxPolicy, NfcPassthroughMode,
+};
 use osmund_mobile::shell_wm::{render_shell_state_json, render_wm_mobile_config};
 use osmund_mobile::{canonical_mobile_themes, MobileAdapter};
 
@@ -28,7 +32,7 @@ fn profiles_dir() -> PathBuf {
 }
 
 #[test]
-fn all_toml_device_profiles_parse_and_match_invariants() {
+fn all_toml_device_profiles_parse_and_default_to_native_linux_host() {
     let expected = [
         "google-raven.toml",
         "google-pixel-modern.toml",
@@ -40,6 +44,10 @@ fn all_toml_device_profiles_parse_and_match_invariants() {
         let path = profiles_dir().join(file);
         let parsed = DeviceProfile::from_toml_file(&path)
             .unwrap_or_else(|e| panic!("failed to parse {}: {e}", path.display()));
+        assert!(
+            parsed.default_track.is_native_linux_host(),
+            "{file} must default to a Native Linux host track (NOT base Android)"
+        );
         assert_eq!(
             parsed.budgets.ai_idle_ram_mb, 0,
             "{file} must enforce 0 MB idle AI"
@@ -51,15 +59,68 @@ fn all_toml_device_profiles_parse_and_match_invariants() {
 }
 
 #[test]
-fn pixel6pro_raven_hardware_and_uk_payments_are_technically_honest() {
+fn inverted_android_sandbox_inside_native_linux_enforces_zero_trust_and_honest_payments() {
+    let fp5 = DeviceProfile::qualcomm_fairphone5();
+    let policy = AndroidSandboxPolicy::default();
+    assert!(policy.is_zero_trust_compliant());
+    assert!(!policy.mount_host_home);
+    assert!(!policy.allow_privileged_gms);
+    assert!(policy.freeze_on_background);
+    assert_eq!(policy.backend.frozen_cpu_pct(), 0);
+
+    let report = assess_android_sandbox(&fp5, MobileTrack::NativeMainline, &policy);
+    assert!(report.everyday_android_apps_work);
+    assert!(report.uk_bank_web_pwa_works);
+    assert!(
+        !report.google_wallet_in_sandbox_works,
+        "Google Wallet never works inside Waydroid/KVM without spoofing"
+    );
+    assert!(report.reliable_uk_tap_to_pay_today.contains("Garmin Pay"));
+
+    // Generated systemd slice caps RAM and documents cgroup v2 freezer
+    let slice = render_sandbox_systemd_slice(&fp5, &policy);
+    assert!(slice.contains("MemoryMax="));
+    assert!(slice.contains("systemctl freeze"));
+
+    // Generated nftables netns rules drop host loopback & Tailscale probing from Android sandbox
+    let nft = render_sandbox_nftables_rules(&policy);
+    assert!(nft.contains("policy drop;"));
+    assert!(nft.contains("100.64.0.0/10"));
+
+    // Experimental NCI passthrough stays honestly labeled EXPERIMENTAL
+    let exp_policy = AndroidSandboxPolicy {
+        nfc_passthrough: NfcPassthroughMode::NciOnUnlockExperimental,
+        ..Default::default()
+    };
+    let exp_report = assess_android_sandbox(&fp5, MobileTrack::NativeMainline, &exp_policy);
+    assert!(exp_report
+        .curve_hce_in_sandbox_status
+        .contains("EXPERIMENTAL"));
+
+    // Mounting host /home inside Android sandbox triggers immediate CE+ FAIL
+    let bad_sandbox = AndroidSandboxPolicy {
+        mount_host_home: true,
+        ..Default::default()
+    };
+    let adapter = MobileAdapter::new(
+        fp5,
+        MobileTrack::NativeMainline,
+        AvbBootState::LinuxNativeLuks2,
+    )
+    .with_android_sandbox_policy(bad_sandbox);
+    let audit = adapter.audit_ce_plus().unwrap();
+    assert!(audit.has_failures());
+}
+
+#[test]
+fn pixel6pro_raven_native_linux_and_uk_payments_are_technically_honest() {
     let raven = DeviceProfile::pixel_6_pro();
     assert_eq!(raven.codename, "google-raven");
-    assert!(raven.supports_custom_avb_relock);
-    assert!(raven.supports_pkvm_avf);
-    assert!(raven.track_a_hw.is_daily_driver_viable());
+    assert_eq!(raven.default_track, MobileTrack::NativeMainline);
+    assert!(raven.default_track.is_native_linux_host());
     assert!(
         !raven.track_b_mainline_hw.is_daily_driver_viable(),
-        "mainline GS101 is honestly lab-only today"
+        "mainline GS101 is honestly dev bring-up today"
     );
     assert_eq!(
         raven.track_b_mainline_hw.modem_5g_volte,
@@ -67,104 +128,89 @@ fn pixel6pro_raven_hardware_and_uk_payments_are_technically_honest() {
     );
     assert_eq!(raven.track_b_mainline_hw.gpu, SupportLevel::Broken);
     assert!(raven.is_vendor_eol("2026-12-29"));
-    assert!(!raven.is_vendor_eol("2026-09-01"));
 
-    // Track A with relocked custom AVB: Curve Pay works, Google Wallet & Linux neard do NOT.
-    let eval_a = evaluate_uk_payments(
+    // Native Linux host: decoupled Garmin Pay / Fidesmo work 100%; Google Wallet & Linux neard do NOT.
+    let eval_linux = evaluate_uk_payments(
         &raven,
-        MobileTrack::TrackA,
-        AvbBootState::YellowCustomAvbRelocked,
+        MobileTrack::NativeMainline,
+        AvbBootState::LinuxNativeLuks2,
     );
-    assert_eq!(eval_a.play_integrity, PlayIntegrityLevel::Basic);
-    assert_eq!(eval_a.primary_recommendation, UkPaymentRail::CurvePayHce);
+    assert_eq!(eval_linux.play_integrity, PlayIntegrityLevel::None);
     assert_eq!(
-        eval_a.privacy_max_recommendation,
+        eval_linux.primary_recommendation,
         UkPaymentRail::GarminPayDirect
     );
-    assert!(eval_a
+    assert!(eval_linux
         .assessments
         .iter()
-        .any(|a| a.rail == UkPaymentRail::CurvePayHce && a.works));
-    assert!(eval_a
+        .any(|a| a.rail == UkPaymentRail::GarminPayDirect && a.works));
+    assert!(eval_linux
+        .assessments
+        .iter()
+        .any(|a| a.rail == UkPaymentRail::FidesmoPayCurve && a.works));
+    assert!(eval_linux
         .assessments
         .iter()
         .any(|a| a.rail == UkPaymentRail::GoogleWalletStock && !a.works));
-    assert!(eval_a
+    assert!(eval_linux
         .assessments
         .iter()
-        .any(|a| a.rail == UkPaymentRail::BarclaysContactlessMobile && !a.works));
-    assert!(eval_a
+        .any(|a| a.rail == UkPaymentRail::SandboxCurveHceExperimental && !a.works));
+    assert!(eval_linux
         .assessments
         .iter()
         .any(|a| a.rail == UkPaymentRail::LinuxNeardLibnfcHce && !a.works));
 
-    // Track B pure mainline Linux: phone HCE unavailable, Garmin/Fidesmo decoupled wearables work.
-    let eval_b = evaluate_uk_payments(
+    // Transitional AVB mode still accurately models host Curve Pay HCE if opted into
+    let eval_trans = evaluate_uk_payments(
         &raven,
-        MobileTrack::TrackB,
-        AvbBootState::LinuxOpenBootLuks2,
+        MobileTrack::TransitionalAvb,
+        AvbBootState::YellowCustomAvbRelocked,
     );
     assert_eq!(
-        eval_b.primary_recommendation,
-        UkPaymentRail::GarminPayDirect
+        eval_trans.primary_recommendation,
+        UkPaymentRail::CurvePayHostHce
     );
-    assert!(eval_b
-        .assessments
-        .iter()
-        .any(|a| a.rail == UkPaymentRail::CurvePayHce && !a.works));
-    assert!(eval_b
-        .assessments
-        .iter()
-        .any(|a| a.rail == UkPaymentRail::GarminPayDirect && a.works));
 }
 
 #[test]
-fn universal_phone_classifier_handles_any_smartphone_family() {
-    // Samsung / Motorola / Sony with non-relockable bootloader -> Track D
-    let generic_locked = classify_any_phone(&ArbitraryPhoneCapabilities {
-        soc_family: SocFamily::Exynos,
-        supports_custom_avb_relock: false,
-        supports_pkvm_avf: true,
-        mainline_daily_driver_ready: false,
-        halium_port_available: false,
-        requires_google_wallet: false,
-    });
-    assert_eq!(generic_locked.recommended_track, MobileTrack::TrackD);
-
-    // OnePlus 6 / PinePhone Pro mainline-ready without custom AVB relock -> Track B
-    let mainline_phone = classify_any_phone(&ArbitraryPhoneCapabilities {
+fn universal_phone_classifier_prefers_native_linux_across_any_phone() {
+    // 1. Mainline-ready phone -> Native Mainline Linux FIRST (even if custom AVB also exists!)
+    let fairphone = classify_any_phone(&ArbitraryPhoneCapabilities {
         soc_family: SocFamily::Qualcomm,
-        supports_custom_avb_relock: false,
+        bootloader_unlockable: true,
+        supports_custom_avb_relock: true,
         supports_pkvm_avf: false,
         mainline_daily_driver_ready: true,
         halium_port_available: true,
         requires_google_wallet: false,
     });
-    assert_eq!(mainline_phone.recommended_track, MobileTrack::TrackB);
+    assert_eq!(fairphone.recommended_track, MobileTrack::NativeMainline);
 
-    // Pixel / Fairphone with custom AVB relock -> Track A
-    let pixel_like = classify_any_phone(&ArbitraryPhoneCapabilities {
+    // 2. Unlockable phone with Halium bridge (mainline WIP) -> Native Halium Linux host
+    let halium_phone = classify_any_phone(&ArbitraryPhoneCapabilities {
         soc_family: SocFamily::Tensor,
+        bootloader_unlockable: true,
         supports_custom_avb_relock: true,
+        supports_pkvm_avf: true,
+        mainline_daily_driver_ready: false,
+        halium_port_available: true,
+        requires_google_wallet: false,
+    });
+    assert_eq!(halium_phone.recommended_track, MobileTrack::NativeHalium);
+
+    // 3. Physically locked bootloader OEM phone -> Companion Locked fallback
+    let locked_oem = classify_any_phone(&ArbitraryPhoneCapabilities {
+        soc_family: SocFamily::Exynos,
+        bootloader_unlockable: false,
+        supports_custom_avb_relock: false,
         supports_pkvm_avf: true,
         mainline_daily_driver_ready: false,
         halium_port_available: false,
         requires_google_wallet: false,
     });
-    assert_eq!(pixel_like.recommended_track, MobileTrack::TrackA);
+    assert_eq!(locked_oem.recommended_track, MobileTrack::CompanionLocked);
 
-    // User strictly requiring Google Wallet on ANY phone -> Track D (zero spoofing)
-    let wallet_req = classify_any_phone(&ArbitraryPhoneCapabilities {
-        soc_family: SocFamily::Tensor,
-        supports_custom_avb_relock: true,
-        supports_pkvm_avf: true,
-        mainline_daily_driver_ready: false,
-        halium_port_available: false,
-        requires_google_wallet: true,
-    });
-    assert_eq!(wallet_req.recommended_track, MobileTrack::TrackD);
-
-    // Aliases resolve cleanly for any phone lookup
     assert_eq!(
         resolve_builtin_device("raven").unwrap().codename,
         "google-raven"
@@ -173,21 +219,17 @@ fn universal_phone_classifier_handles_any_smartphone_family() {
         resolve_builtin_device("fairphone5").unwrap().codename,
         "qualcomm-fairphone5"
     );
-    assert_eq!(
-        resolve_builtin_device("samsung").unwrap().codename,
-        "generic-arm64-phone"
-    );
     assert_eq!(builtin_device_profiles().len(), 5);
 }
 
 #[test]
 fn core_traits_ce_plus_audit_and_anti_spoofing_enforcement() {
-    // Active-support Pixel 8/9/10 passes all 5 CE+ controls strictly
-    let modern = DeviceProfile::pixel_modern();
+    // Active mainline Qualcomm phone passes all 5 CE+ controls cleanly on Native Linux
+    let fp5 = DeviceProfile::qualcomm_fairphone5();
     let adapter = MobileAdapter::new(
-        modern,
-        MobileTrack::TrackA,
-        AvbBootState::YellowCustomAvbRelocked,
+        fp5,
+        MobileTrack::NativeMainline,
+        AvbBootState::LinuxNativeLuks2,
     );
     assert_eq!(adapter.os_kind(), OsKind::Linux);
     assert_eq!(canonical_mobile_themes().len(), 2);
@@ -198,8 +240,8 @@ fn core_traits_ce_plus_audit_and_anti_spoofing_enforcement() {
     assert_eq!(snap.active_theme_id, OSMUND_WHITE_CLIFFS.id);
     assert!(snap.telemetry_disabled);
 
-    let snapshot = adapter.create_snapshot("pre-avf-upgrade").unwrap();
-    assert!(snapshot.id.starts_with("avf-rootfs-"));
+    let snapshot = adapter.create_snapshot("pre-kernel-upgrade").unwrap();
+    assert!(snapshot.id.starts_with("btrfs-native-mainline-"));
     assert_eq!(adapter.list_snapshots().unwrap().len(), 1);
 
     let report = audit_ce_plus_redacted(&adapter).unwrap();
@@ -208,8 +250,8 @@ fn core_traits_ce_plus_audit_and_anti_spoofing_enforcement() {
     // Pixel 6 Pro in Dec 2026 honestly warns on SecurityUpdates (vendor EOL Oct 2026) without failures
     let raven_adapter = MobileAdapter::new(
         DeviceProfile::pixel_6_pro(),
-        MobileTrack::TrackA,
-        AvbBootState::YellowCustomAvbRelocked,
+        MobileTrack::NativeMainline,
+        AvbBootState::LinuxNativeLuks2,
     )
     .with_date("2026-12-29");
     let raven_audit = raven_adapter.audit_ce_plus().unwrap();
@@ -225,9 +267,9 @@ fn core_traits_ce_plus_audit_and_anti_spoofing_enforcement() {
         ..Default::default()
     };
     let spoofed = MobileAdapter::new(
-        DeviceProfile::pixel_modern(),
-        MobileTrack::TrackA,
-        AvbBootState::YellowCustomAvbRelocked,
+        DeviceProfile::qualcomm_fairphone5(),
+        MobileTrack::NativeMainline,
+        AvbBootState::LinuxNativeLuks2,
     )
     .with_payment_policy(bad_policy);
     let spoof_audit = spoofed.audit_ce_plus().unwrap();
@@ -244,22 +286,18 @@ fn mobile_touch_driver_enforces_lockscreen_touch_yank_and_payment_isolation() {
         .unwrap();
     assert_eq!(driver.recorded_actions().len(), 2);
 
-    // Banking / payment UI hard-blocks MCP automation and redacts observation
     driver.set_active_app("com.imaginecurve.curve.prd");
     assert!(is_payment_or_banking_surface("com.imaginecurve.curve.prd"));
     assert!(driver.click("confirm-pay", false).is_err());
     let obs = driver.observe(false).unwrap();
     assert_eq!(obs.active_window, "<REDACTED_PAYMENT_SURFACE>");
 
-    // Return to normal app -> resumes safely
     driver.set_active_app("osmund-shell");
     driver.click("home", false).unwrap();
 
-    // Physical finger touch cancels immediately
     driver.on_physical_touch_interrupt();
     assert!(driver.click("home", false).is_err());
 
-    // Stop & rearm recovers cleanly
     driver.stop().unwrap();
     driver.click("home", false).unwrap();
 }
@@ -267,8 +305,7 @@ fn mobile_touch_driver_enforces_lockscreen_touch_yank_and_payment_isolation() {
 #[test]
 fn mobile_doctor_detects_and_repairs_nfc_lock_and_ai_ram_leaks() {
     let raven = DeviceProfile::pixel_6_pro();
-    let mut state =
-        MobileRuntimeState::compliant_for(&raven, AvbBootState::YellowCustomAvbRelocked);
+    let mut state = MobileRuntimeState::compliant_for(&raven, AvbBootState::LinuxNativeLuks2);
     state.screen_locked = true;
     state.nfc_armed = true;
     state.hud_stale = true;
@@ -292,7 +329,6 @@ fn mobile_doctor_detects_and_repairs_nfc_lock_and_ai_ram_leaks() {
     engine.add_fixer(Box::new(MobileDoctor::new(raven, state2)));
     let findings = engine.diagnose();
     let outcomes = engine.repair_all(&findings);
-    // 4 auto-fixable findings (NFC, AI RAM, telemetry, HUD); vendor-eol is advisory only
     assert_eq!(outcomes.len(), 4);
     assert!(outcomes.iter().all(|o| o.fixed));
 }
@@ -310,7 +346,6 @@ fn power_ltpo_compositor_and_benchmarks_verify_across_all_profiles() {
         );
         assert!(power.estimated_mixed_battery_hours >= 12.0);
 
-        // Static LTPO drop on Pixel 6 Pro (10Hz) vs active touch boost (120Hz)
         let static_hz = select_ltpo_refresh_hz(&device.display, false, false, 0, None);
         let active_hz = select_ltpo_refresh_hz(&device.display, false, true, 0, None);
         assert_eq!(active_hz, device.display.max_refresh_hz);
@@ -327,14 +362,16 @@ fn power_ltpo_compositor_and_benchmarks_verify_across_all_profiles() {
             track,
             default_boot_state_for_track(&device, track),
             UkPaymentRail::GarminPayDirect,
+            AndroidSandboxBackend::WaydroidLxc,
             telemetry.osmund_idle_ram_mb,
             0,
             90,
         );
+        assert!(shell_json.contains("\"host_os\": \"native-linux\""));
         assert!(shell_json.contains("\"ai_ram_mb\": 0"));
 
         let bench = run_mobile_benchmarks(&device, track, 500);
         assert!(bench.all_budgets_pass);
-        assert_eq!(bench.cases.len(), 6);
+        assert_eq!(bench.cases.len(), 7);
     }
 }

@@ -1,9 +1,8 @@
 #![forbid(unsafe_code)]
-//! `osmund-mobile`: hardware-agnostic OSmund Mobile pillar implementing shared traits from
-//! `osmund-core`, `osmund-mcp`, and `osmund-doctor-core` for **any smartphone** — with
-//! Google Pixel 6 Pro (`google-raven`, Tensor GS101) as Reference Device #1 alongside
-//! Pixel 8/9/10, Qualcomm mainline devices (Fairphone 5 / SHIFTphone 8 / OnePlus 6),
-//! open-hardware Linux phones (PinePhone Pro / Librem 5), and universal ARM64 onboarding.
+//! `osmund-mobile`: hardware-agnostic **Native Linux** OSmund Mobile pillar implementing
+//! shared traits from `osmund-core`, `osmund-mcp`, and `osmund-doctor-core` for **any smartphone** —
+//! with Native Linux as the primary host OS and an inverted zero-trust Android app sandbox
+//! (`osmund-android-sandbox`: Waydroid LXC / KVM microVM / Bubblewrap PWA) running INSIDE Linux.
 
 pub mod bench;
 pub mod device;
@@ -11,6 +10,7 @@ pub mod doctor;
 pub mod mcp;
 pub mod payments;
 pub mod power;
+pub mod sandbox;
 pub mod shell_wm;
 
 use std::cell::RefCell;
@@ -26,6 +26,7 @@ use crate::payments::{
     evaluate_uk_payments, AvbBootState, PaymentSandboxPolicy, UkPaymentEvaluation,
 };
 use crate::power::{evaluate_power_budget, PowerBudgetReport, PowerTelemetry};
+use crate::sandbox::{assess_android_sandbox, AndroidSandboxPolicy, SandboxCapabilityAssessment};
 
 /// Canonical OSmund Mobile device adapter implementing `OsAdapter`, `ThemeTarget`, and `SecurityAuditor`.
 pub struct MobileAdapter {
@@ -38,6 +39,7 @@ pub struct MobileAdapter {
     firewall_enabled: bool,
     disk_encryption_active: bool,
     payment_policy: PaymentSandboxPolicy,
+    android_sandbox_policy: AndroidSandboxPolicy,
     power_telemetry: PowerTelemetry,
     snapshots: RefCell<Vec<SystemSnapshot>>,
 }
@@ -57,6 +59,7 @@ impl MobileAdapter {
             firewall_enabled: true,
             disk_encryption_active: true,
             payment_policy: PaymentSandboxPolicy::default(),
+            android_sandbox_policy: AndroidSandboxPolicy::default(),
             power_telemetry,
             snapshots: RefCell::new(Vec::new()),
         }
@@ -69,6 +72,11 @@ impl MobileAdapter {
 
     pub fn with_payment_policy(mut self, policy: PaymentSandboxPolicy) -> Self {
         self.payment_policy = policy;
+        self
+    }
+
+    pub fn with_android_sandbox_policy(mut self, policy: AndroidSandboxPolicy) -> Self {
+        self.android_sandbox_policy = policy;
         self
     }
 
@@ -94,8 +102,16 @@ impl MobileAdapter {
         self.boot_state
     }
 
+    pub fn android_sandbox_policy(&self) -> &AndroidSandboxPolicy {
+        &self.android_sandbox_policy
+    }
+
     pub fn evaluate_payments(&self) -> UkPaymentEvaluation {
         evaluate_uk_payments(&self.device, self.track, self.boot_state)
+    }
+
+    pub fn evaluate_android_sandbox(&self) -> SandboxCapabilityAssessment {
+        assess_android_sandbox(&self.device, self.track, &self.android_sandbox_policy)
     }
 
     pub fn evaluate_power(&self) -> PowerBudgetReport {
@@ -124,7 +140,6 @@ impl ThemeTarget for MobileAdapter {
 
 impl OsAdapter for MobileAdapter {
     fn os_kind(&self) -> OsKind {
-        // OSmund Mobile runs a Linux kernel across all tracks (AVF ARM64 VM or bare-metal mainline).
         OsKind::Linux
     }
 
@@ -146,9 +161,9 @@ impl OsAdapter for MobileAdapter {
         let mut snaps = self.snapshots.borrow_mut();
         let next = snaps.len() + 1;
         let prefix = match self.track {
-            MobileTrack::TrackA | MobileTrack::TrackD => "avf-rootfs",
-            MobileTrack::TrackB => "ab-slot-btrfs",
-            MobileTrack::TrackC => "halium-rootfs",
+            MobileTrack::NativeMainline => "btrfs-native-mainline",
+            MobileTrack::NativeHalium => "btrfs-native-halium",
+            MobileTrack::TransitionalAvb | MobileTrack::CompanionLocked => "avf-rootfs",
         };
         let snap = SystemSnapshot {
             id: format!("{prefix}-{next:04}"),
@@ -162,7 +177,7 @@ impl OsAdapter for MobileAdapter {
 
 impl SecurityAuditor for MobileAdapter {
     fn audit_ce_plus(&self) -> Result<AuditReport, String> {
-        let fw_status = if self.firewall_enabled {
+        let fw_status = if self.firewall_enabled && self.android_sandbox_policy.isolated_netns {
             ControlStatus::Pass
         } else {
             ControlStatus::Fail
@@ -191,9 +206,14 @@ impl SecurityAuditor for MobileAdapter {
 
         let sandbox_status = if !self.payment_policy.forbid_integrity_spoofing
             || self.payment_policy.spoofing_modules_detected
+            || !self.android_sandbox_policy.forbid_integrity_spoofing
+            || self.android_sandbox_policy.mount_host_home
+            || self.android_sandbox_policy.allow_privileged_gms
         {
             ControlStatus::Fail
-        } else if self.payment_policy.is_strictly_compliant() {
+        } else if self.payment_policy.is_strictly_compliant()
+            && self.android_sandbox_policy.is_zero_trust_compliant()
+        {
             ControlStatus::Pass
         } else {
             ControlStatus::Warn
@@ -207,7 +227,7 @@ impl SecurityAuditor for MobileAdapter {
                     control: CePlusControl::Firewall,
                     status: fw_status,
                     evidence: format!(
-                        "Default-deny mobile firewall + Tailscale-only MCP ({})",
+                        "Default-deny nftables firewall + isolated Android sandbox netns + Tailscale-only MCP ({})",
                         self.track.as_str()
                     ),
                 },
@@ -215,7 +235,7 @@ impl SecurityAuditor for MobileAdapter {
                     control: CePlusControl::DiskEncryption,
                     status: enc_status,
                     evidence: format!(
-                        "FBE/LUKS2 active; boot={}, HSM={}",
+                        "LUKS2/FBE active; boot={}, HSM={}",
                         self.boot_state.label(),
                         self.device.hardware_security_module
                     ),
@@ -230,7 +250,7 @@ impl SecurityAuditor for MobileAdapter {
                         )
                     } else {
                         format!(
-                            "Active vendor & OSmund security update stream until {}",
+                            "Active kernel & OSmund security update stream until {}",
                             self.device.vendor_eol_date
                         )
                     },
@@ -238,9 +258,8 @@ impl SecurityAuditor for MobileAdapter {
                 AuditFinding {
                     control: CePlusControl::ZeroTelemetry,
                     status: telemetry_status,
-                    evidence:
-                        "Zero analytics, zero central account, local AI sleeping at 0 MiB idle"
-                            .into(),
+                    evidence: "Zero analytics, zero central account, local AI sleeping at 0 MiB idle"
+                        .into(),
                 },
                 AuditFinding {
                     control: CePlusControl::LeastPrivilegeSandbox,
@@ -248,11 +267,14 @@ impl SecurityAuditor for MobileAdapter {
                     evidence: if self.payment_policy.spoofing_modules_detected {
                         "FAIL: Play Integrity spoofing / leaked keybox module detected (forbidden by TRUST.md)"
                             .into()
+                    } else if self.android_sandbox_policy.mount_host_home {
+                        "FAIL: Android sandbox must never mount host /home directory".into()
                     } else {
                         format!(
-                            "Isolated payment profile (NFC-on-unlock={}, auto-disarm={}s, MCP blocked on payment UI)",
-                            self.payment_policy.require_device_unlock_for_nfc,
-                            self.payment_policy.auto_disarm_after_secs
+                            "Native Linux host + isolated osmund-android-sandbox (backend={}, freezer={}, host_home=false, nfc={})",
+                            self.android_sandbox_policy.backend.as_str(),
+                            self.android_sandbox_policy.freeze_on_background,
+                            self.android_sandbox_policy.nfc_passthrough.as_str()
                         )
                     },
                 },

@@ -34,8 +34,8 @@ supports_custom_avb_relock = false
 avb_key_partition = "stock-factory-locked"
 supports_pkvm_avf = true
 hardware_kill_switches = false
-default_track = "track-d"
-supported_tracks = ["track-d", "track-c"]
+default_track = "native-halium"
+supported_tracks = ["native-halium", "native-mainline", "companion-locked"]
 
 [hardware_track_a]
 display = "unsupported"
@@ -63,7 +63,7 @@ deep_sleep = "unsupported"
 [nfc_payments]
 controller = "OEM Android NFC Controller"
 hce_capable_track_a = false
-recommended_uk_rail = "google-wallet-stock-track-d"
+recommended_uk_rail = "garmin-pay-direct"
 decoupled_uk_rails = ["garmin-pay-direct", "fidesmo-pay-curve", "physical-card"]
 google_wallet_on_custom_avb = false
 
