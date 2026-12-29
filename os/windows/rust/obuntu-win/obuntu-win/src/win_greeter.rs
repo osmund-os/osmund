@@ -12,7 +12,8 @@ use obuntu_win_core::boot_greeter::{
     OBUNTU_LOCKSCREEN_DWORD_POLICIES, OSMUND_FAST_LOGIN_POLICIES,
 };
 use obuntu_win_core::theme::{
-    default_bin_dir, default_state_root, load_active_theme, ThemeCatalog,
+    default_bin_dir, default_program_data_root, default_state_root, legacy_program_data_root,
+    load_active_theme, ThemeCatalog,
 };
 use serde::Serialize;
 use std::ffi::OsStr;
@@ -149,12 +150,13 @@ pub struct LockScreenStatus {
 }
 
 fn resolve_theme_wallpaper_path(theme_id: &str) -> PathBuf {
-    let prog_wp = PathBuf::from(r"C:\ProgramData\Obuntu\wallpapers");
+    let prog_wp = default_program_data_root().join("wallpapers");
+    let legacy_prog_wp = legacy_program_data_root().join("wallpapers");
     let user_wp = default_state_root().join("wallpapers");
     let installed_wp = std::env::current_exe()
         .ok()
         .and_then(|p| p.parent().map(|d| d.join(r"..\wallpapers")));
-    let mut dirs = vec![prog_wp.clone(), user_wp];
+    let mut dirs = vec![prog_wp.clone(), user_wp, legacy_prog_wp];
     if let Some(iw) = installed_wp {
         dirs.push(iw);
     }
@@ -258,9 +260,10 @@ pub fn apply_obuntu_lockscreen(theme_override: Option<&str>, dry_run: bool) -> R
     };
 
     let src_wp = resolve_theme_wallpaper_path(&theme.id);
-    let prog_dir = PathBuf::from(r"C:\ProgramData\Obuntu\wallpapers");
-    let greeter_dir = PathBuf::from(r"C:\ProgramData\Obuntu\greeter");
-    let lock_wp = prog_dir.join("obuntu-lockscreen.jpg");
+    let prog_dir = default_program_data_root().join("wallpapers");
+    let greeter_dir = default_program_data_root().join("greeter");
+    let legacy_greeter_dir = legacy_program_data_root().join("greeter");
+    let lock_wp = prog_dir.join("osmund-lockscreen.jpg");
     let bg_rgb = hex_to_rgb_space_string(&theme.colors.bg);
 
     if dry_run {
@@ -278,9 +281,12 @@ pub fn apply_obuntu_lockscreen(theme_override: Option<&str>, dry_run: bool) -> R
     let _ = std::fs::create_dir_all(&prog_dir);
     let _ = std::fs::create_dir_all(&greeter_dir);
 
-    // 0. Write tiny live `theme.ini` (<128 bytes) read by `ObuntuCredentialProvider.dll` in LogonUI (<15 us)
+    // 0. Write tiny live `theme.ini` (<128 bytes) read by `OSmundCredentialProvider.dll` in LogonUI (<15 us)
     let ini = render_greeter_theme_ini(&theme);
     let _ = write_file_atomic_windows_safe(&greeter_dir.join("theme.ini"), ini.as_bytes());
+    if legacy_greeter_dir.is_dir() {
+        let _ = write_file_atomic_windows_safe(&legacy_greeter_dir.join("theme.ini"), ini.as_bytes());
+    }
 
     let effective_wp = if src_wp.is_file() {
         if std::fs::copy(&src_wp, &lock_wp).is_ok() {
@@ -425,21 +431,29 @@ pub fn register_credential_provider(dry_run: bool) -> Result<(), String> {
         r"HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Authentication\Credential Providers\{clsid}"
     );
     let com_reg = format!(r"HKLM\SOFTWARE\Classes\CLSID\{clsid}\InprocServer32");
-    let cur_bin_dll = std::env::current_exe()
+    let exe_dir = std::env::current_exe()
         .ok()
-        .and_then(|p| p.parent().map(|d| d.join("ObuntuCredentialProvider.dll")));
-    let bin_dll = default_bin_dir().join("ObuntuCredentialProvider.dll");
-    let progdata_dll = PathBuf::from(r"C:\ProgramData\Obuntu\greeter\ObuntuCredentialProvider.dll");
-    let src_dll = cur_bin_dll
-        .filter(|p| p.is_file())
-        .or_else(|| bin_dll.is_file().then_some(bin_dll))
-        .or_else(|| progdata_dll.is_file().then_some(progdata_dll.clone()))
-        .ok_or_else(|| {
-            format!(
-                "Built DLL not found in <bin>\\ObuntuCredentialProvider.dll or {} (build windows/greeter/ObuntuCredentialProvider first)",
-                progdata_dll.display()
-            )
-        })?;
+        .and_then(|p| p.parent().map(Path::to_path_buf));
+    let bin_dir = default_bin_dir();
+    let progdata_greeter = default_program_data_root().join("greeter");
+    let legacy_greeter = legacy_program_data_root().join("greeter");
+    let progdata_dll = progdata_greeter.join("OSmundCredentialProvider.dll");
+
+    let mut search_paths: Vec<PathBuf> = Vec::new();
+    for dll_name in ["OSmundCredentialProvider.dll", "ObuntuCredentialProvider.dll"] {
+        if let Some(ref d) = exe_dir {
+            search_paths.push(d.join(dll_name));
+        }
+        search_paths.push(bin_dir.join(dll_name));
+        search_paths.push(progdata_greeter.join(dll_name));
+        search_paths.push(legacy_greeter.join(dll_name));
+    }
+    let src_dll = search_paths.into_iter().find(|p| p.is_file()).ok_or_else(|| {
+        format!(
+            "Built DLL not found in <bin>\\OSmundCredentialProvider.dll or {} (build windows/greeter/ObuntuCredentialProvider first)",
+            progdata_dll.display()
+        )
+    })?;
     if dry_run {
         println!(
             "[dry-run] [login] Would register {} under CLSID {clsid} (keeping Windows Hello/PIN/Password intact)",
@@ -448,7 +462,7 @@ pub fn register_credential_provider(dry_run: bool) -> Result<(), String> {
         return Ok(());
     }
     let _ = win_ops::create_snapshot("pre-greeter-cp", false);
-    let _ = std::fs::create_dir_all(r"C:\ProgramData\Obuntu\greeter");
+    let _ = std::fs::create_dir_all(&progdata_greeter);
     let dll = if src_dll != progdata_dll && std::fs::copy(&src_dll, &progdata_dll).is_ok() {
         progdata_dll
     } else {
@@ -598,7 +612,7 @@ pub fn lockscreen_cli(args: &[String], dry_run: bool, as_json: bool) -> Result<(
     if as_json {
         println!("{}", serde_json::to_string_pretty(&st).unwrap_or_default());
     } else {
-        println!("=== Obuntu Windows Lock Screen & LogonUI Experience ===");
+        println!("=== OSmund Windows Lock Screen & LogonUI Experience ===");
         println!("  Theme:               {}", st.theme_id);
         println!("  Wallpaper:           {} (exists={})", st.wallpaper_path, st.wallpaper_exists);
         println!("  Policy LockImage:    {:?}", st.policy_lock_image);

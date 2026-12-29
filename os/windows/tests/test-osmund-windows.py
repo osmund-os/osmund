@@ -287,6 +287,8 @@ class OsmundWindowsTests(unittest.TestCase):
             "osmund-win.exe",
             "osmund.exe",
             "obuntu-win.exe",
+            "OSmundCredentialProvider.dll",
+            r"core\brand\icons\osmund.ico",
             r"..\..\..\..\core\ui\quickshell\*",
             "skipifsilent",
             "greeter uninstall",
@@ -315,7 +317,13 @@ class OsmundWindowsTests(unittest.TestCase):
             "ObuntuCredentialProvider.cpp must use squared-distance arithmetic (zero std::sqrt)",
         )
         self.assertIn("theme.ini", cp_cpp, "Credential Provider must sync active theme via theme.ini")
+        self.assertIn(r"ProgramData\\OSmund\\greeter\\theme.ini", cp_cpp)
         self.assertIn("CredPackAuthenticationBufferW", cp_cpp)
+        cp_cmake = (
+            WIN_ROOT / "greeter/ObuntuCredentialProvider/CMakeLists.txt"
+        ).read_text(encoding="utf-8")
+        self.assertIn('OUTPUT_NAME "OSmundCredentialProvider"', cp_cmake)
+        self.assertTrue((REPO_ROOT / "core/brand/icons/osmund.ico").is_file())
 
         shell_main = (
             OS_WIN_ROOT / "rust/obuntu-win/obuntu-win-shell/src/main.rs"

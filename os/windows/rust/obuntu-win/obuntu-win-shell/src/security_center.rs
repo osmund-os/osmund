@@ -178,7 +178,7 @@ fn build_findings(s: &SecurityCenterSummary) -> Vec<Finding> {
             } else {
                 "Windows Update appears disabled — re-enable it so security patches keep arriving.".into()
             },
-            why: "Obuntu for Windows never disables wuauserv so zero-day patches stay intact.".into(),
+            why: "OSmund for Windows never disables wuauserv so zero-day patches stay intact.".into(),
             fix_args: if s.windows_update_ok { None } else { Some(vec!["harden"]) },
         },
         Finding {

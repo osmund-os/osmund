@@ -2069,8 +2069,12 @@ fn boot_optimize_greeter_zero_powershell_and_expanded_service_guards() {
     assert_eq!(compute_primary_card_center(-1920, 0, 1920, 1080, 3840, 1080), (2880, 540));
 
     // 6. Security: LeastPrivilege watchdog XML & .deb path-traversal rejection
-    let wd_least = build_watchdog_task_xml("Jordan", r"C:\Program Files\Obuntu\bin\obuntu-win-shell.exe", "--supervisor", false);
+    let wd_least = build_watchdog_task_xml("Jordan", r"C:\Program Files\OSmund\bin\obuntu-win-shell.exe", "--supervisor", false);
     assert!(wd_least.contains("<RunLevel>LeastPrivilege</RunLevel>"));
+    assert!(wd_least.contains("<Author>OSmund for Windows</Author>"));
+    assert!(crate::theme::canonical_state_root().ends_with("osmund-win") || crate::theme::canonical_state_root().ends_with("OSmund"));
+    assert!(crate::theme::default_program_data_root().to_string_lossy().ends_with("OSmund"));
+    assert!(crate::obuntu_config::osmund_current_dir().ends_with("osmund/current") || crate::obuntu_config::osmund_current_dir().ends_with(r"osmund\current"));
     assert!(crate::linux_compat::validate_safe_deb_member("data.tar.zst").is_ok());
     assert!(crate::linux_compat::validate_safe_deb_member("../evil.tar").is_err());
     assert!(crate::linux_compat::validate_safe_archive_entry("./usr/bin/jq").is_ok());

@@ -369,7 +369,7 @@ pub fn handle_terminal_cli(args: &[String], as_json: bool) -> Result<(), String>
                     .unwrap()
                 );
             } else {
-                println!("=== Obuntu for Windows — Terminal ===");
+                println!("=== OSmund for Windows — Terminal ===");
                 println!("  Preferred: {}", pref);
                 println!("  Active:    {}", active);
                 println!(
@@ -3481,11 +3481,11 @@ pub fn install_native_app_cli(raw_item: &str) -> Result<(), String> {
     // Built-in Obuntu for Windows equivalents (already active natively — never error!)
     match low.as_str() {
         "aide" | "lynis" => {
-            println!("[install] Obuntu for Windows already provides native security auditing & integrity protection via Windows Defender + `obuntu-win audit`.");
+            println!("[install] OSmund for Windows already provides native security auditing & integrity protection via Windows Defender + `osmund-win audit`.");
             return Ok(());
         }
         "usbguard" => {
-            println!("[install] Obuntu for Windows includes native USB device protection via `obuntu-win usb` + Defender Device Control.");
+            println!("[install] OSmund for Windows includes native USB device protection via `osmund-win usb` + Defender Device Control.");
             return Ok(());
         }
         "hyprscrolling" => {
@@ -3493,7 +3493,7 @@ pub fn install_native_app_cli(raw_item: &str) -> Result<(), String> {
             return Ok(());
         }
         "obuntu-console" | "obuntu-gliff" => {
-            println!("[install] '{item}' is already built into Obuntu for Windows (`obuntu-win terminal` / `obuntu-win-shell`).");
+            println!("[install] '{item}' is already built into OSmund for Windows (`osmund-win terminal` / `obuntu-win-shell`).");
             return Ok(());
         }
         "aider" | "ansible" => {
@@ -3829,7 +3829,7 @@ fn handle_obuntu_webapp(args: &[String]) -> Result<(), String> {
         ("install-presets", _) => {
             spawn_terminal_cmd(
                 "Install Native Windows Apps",
-                "Write-Host 'Obuntu for Windows installs native Windows apps (winget + direct fallback):' -ForegroundColor Cyan; \
+                "Write-Host 'OSmund for Windows installs native Windows apps (winget + direct fallback):' -ForegroundColor Cyan; \
                  Write-Host '  obuntu-win install brave'; \
                  Write-Host '  obuntu-win install teams'; \
                  Write-Host '  obuntu-win install notion'; \

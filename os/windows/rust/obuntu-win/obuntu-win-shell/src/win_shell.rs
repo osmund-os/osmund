@@ -4105,7 +4105,7 @@ unsafe extern "system" fn perf_wnd_proc(
 
                     let (used, total, pct) = query_memory_mb();
                     let hdr = format!(
-                        "Obuntu Task Manager — RAM {used}/{total} MB ({pct}%) · {} procs · svchost: {} ({} MB)",
+                        "OSmund Task Manager — RAM {used}/{total} MB ({pct}%) · {} procs · svchost: {} ({} MB)",
                         st.total_procs, st.svchost_count, st.svchost_ram_mb
                     );
                     SelectObject(hdc, f_hdr as _);
@@ -4171,7 +4171,7 @@ pub fn run_perf_overlay() -> Result<(), String> {
         selected: 0,
         status: "Top RAM processes".into(),
     }));
-    run_centered_popup("ObuntuPerfClass", "Obuntu Task Manager", 640, 476, perf_wnd_proc, &theme)
+    run_centered_popup("ObuntuPerfClass", "OSmund Task Manager", 640, 476, perf_wnd_proc, &theme)
 }
 
 // ============================================================================
@@ -4876,7 +4876,7 @@ unsafe extern "system" fn cheat_wnd_proc(
                 SelectObject(hdc, f_hdr as _);
                 SetTextColor(hdc, hex_to_colorref(&c.accent2));
                 let mut hrc = RECT { left: 18, top: 12, right: rc.right - 18, bottom: 38 };
-                let hw = to_wide("Obuntu for Windows — Shortcut Cheat Sheet  (Esc to close)");
+                let hw = to_wide("OSmund for Windows — Shortcut Cheat Sheet  (Esc to close)");
                 DrawTextW(hdc, hw.as_ptr(), -1, &mut hrc, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
 
                 let mut y = 46;
@@ -5095,7 +5095,7 @@ pub fn run_power_overlay() -> Result<(), String> {
     let cur_dir = default_state_root().join("current");
     let theme = load_active_theme(Some(&cur_dir));
     let _ = POWER_THEME.set(theme.clone());
-    run_centered_popup("ObuntuPowerClass", "Obuntu Power", 420, 280, power_wnd_proc, &theme)
+    run_centered_popup("ObuntuPowerClass", "OSmund Power", 420, 280, power_wnd_proc, &theme)
 }
 
 // ============================================================================
@@ -5428,7 +5428,7 @@ unsafe extern "system" fn updates_panel_wnd_proc(
                     SelectObject(hdc, f_hdr as _);
                     SetTextColor(hdc, hex_to_colorref(&c.accent2));
                     let mut hrc = RECT { left: 16, top: 12, right: rc.right - 16, bottom: 38 };
-                    let hw = to_wide("Obuntu Security & Live-Patch Center  (Alt+Shift+U)");
+                    let hw = to_wide("OSmund Security & Live-Patch Center  (Alt+Shift+U)");
                     DrawTextW(hdc, hw.as_ptr(), -1, &mut hrc, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
 
                     let lines: Vec<(String, &str)> = if let Some(ref s) = st.snap {
@@ -5537,7 +5537,7 @@ pub fn run_updates_overlay() -> Result<(), String> {
     }));
     run_centered_popup(
         "ObuntuUpdatesPanelClass",
-        "Obuntu Security & Live-Patch Center",
+        "OSmund Security & Live-Patch Center",
         580,
         450,
         updates_panel_wnd_proc,

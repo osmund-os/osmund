@@ -2485,7 +2485,7 @@ pub fn list_browsers() {
     let cur_dir = default_state_root().join("current");
     let active = resolve_preferred_browser(&cur_dir);
     let installed = detect_installed_browsers();
-    println!("=== Obuntu for Windows — Browser Selector ===");
+    println!("=== OSmund for Windows — Browser Selector ===");
     for spec in BROWSER_CATALOG {
         let is_inst = installed.iter().any(|b| b.id == spec.id);
         let is_act = active.as_ref().is_some_and(|a| a.id == spec.id);
@@ -3138,7 +3138,7 @@ pub fn install_obuntu_wallpapers_and_fonts(
     }
 
     let _ = std::fs::create_dir_all(&wp_dst);
-    let prog_wp = PathBuf::from(r"C:\ProgramData\Obuntu\wallpapers");
+    let prog_wp = obuntu_win_core::theme::default_program_data_root().join("wallpapers");
     let _ = std::fs::create_dir_all(&prog_wp);
 
     // 1. Copy all synced Obuntu theme wallpapers

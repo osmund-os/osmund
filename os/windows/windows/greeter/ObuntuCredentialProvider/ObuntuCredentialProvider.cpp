@@ -58,8 +58,9 @@ static bool parseHexColor6(const char* s, DWORD* out) {
     return true;
 }
 
-/// Reads optional `C:\ProgramData\Obuntu\greeter\theme.ini` (<256 bytes) with zero heap churn
-/// so the LogonUI tile automatically matches OSmund Admiralty Dark, White Cliffs Light, or any theme.
+/// Reads optional `C:\ProgramData\OSmund\greeter\theme.ini` (falling back to legacy
+/// `C:\ProgramData\Obuntu\greeter\theme.ini`) with zero heap churn so the LogonUI tile
+/// automatically matches OSmund Admiralty Dark, White Cliffs Light, or any active theme.
 static GreeterPalette loadGreeterPalette() {
     GreeterPalette pal{
         packBgra(0x04, 0x0B, 0x1C, 0xFF), // #040b1c OSmund Admiralty Abyssal Navy
@@ -69,13 +70,23 @@ static GreeterPalette loadGreeterPalette() {
         packBgra(0x22, 0xC5, 0x5E, 0xFF), // #22c55e Emerald status dot
     };
     HANDLE hFile = CreateFileW(
-        L"C:\\ProgramData\\Obuntu\\greeter\\theme.ini",
+        L"C:\\ProgramData\\OSmund\\greeter\\theme.ini",
         GENERIC_READ,
         FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
         nullptr,
         OPEN_EXISTING,
         FILE_ATTRIBUTE_NORMAL,
         nullptr);
+    if (hFile == INVALID_HANDLE_VALUE) {
+        hFile = CreateFileW(
+            L"C:\\ProgramData\\Obuntu\\greeter\\theme.ini",
+            GENERIC_READ,
+            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+            nullptr,
+            OPEN_EXISTING,
+            FILE_ATTRIBUTE_NORMAL,
+            nullptr);
+    }
     if (hFile == INVALID_HANDLE_VALUE) {
         return pal;
     }

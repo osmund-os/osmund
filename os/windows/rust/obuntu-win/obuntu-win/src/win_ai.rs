@@ -2326,7 +2326,7 @@ pub fn run_ai_diagnose(ask_ai: bool, as_json: bool) -> Result<(), String> {
     if ask_ai {
         let inv = collect_ai_inventory();
         let prompt = format!(
-            "Diagnose this redacted Obuntu for Windows health/crash bundle and suggest concrete fixes:\n{}",
+            "Diagnose this redacted OSmund for Windows health/crash bundle and suggest concrete fixes:\n{}",
             serde_json::to_string(&rep).unwrap_or_default()
         );
         if let Some(model) = inv.ollama_models.first() {

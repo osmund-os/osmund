@@ -279,8 +279,8 @@ pub fn build_watchdog_task_xml(
         r#"<?xml version="1.0" encoding="UTF-16"?>
 <Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
   <RegistrationInfo>
-    <Author>Obuntu for Windows</Author>
-    <Description>Self-healing Explorer-free Obuntu desktop supervisor watchdog (zero PowerShell)</Description>
+    <Author>OSmund for Windows</Author>
+    <Description>Self-healing Explorer-free OSmund desktop supervisor watchdog (zero PowerShell)</Description>
   </RegistrationInfo>
   <Triggers>
     <LogonTrigger>
@@ -338,7 +338,7 @@ pub fn build_live_patch_task_xml(user_id: &str, exe_path: &str, args: &str) -> S
         r#"<?xml version="1.0" encoding="UTF-16"?>
 <Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
   <RegistrationInfo>
-    <Author>Obuntu for Windows</Author>
+    <Author>OSmund for Windows</Author>
     <Description>Zero-idle-RAM background security/app update check (delayed logon + every 4h, zero PowerShell)</Description>
   </RegistrationInfo>
   <Triggers>

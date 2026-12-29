@@ -81,17 +81,17 @@ jobs:
           Copy-Item target\release\obuntu-win*.exe ..\..\dist\windows\ -Force
           Get-ChildItem ..\..\dist\windows\*.exe | Format-Table Name, Length
 
-      - name: Build native C++20 OSmund Credential Provider DLL (`ObuntuCredentialProvider.dll`)
+      - name: Build native C++20 OSmund Credential Provider DLL (`OSmundCredentialProvider.dll`)
         shell: pwsh
         working-directory: os/windows/windows/greeter/ObuntuCredentialProvider
         run: |
           $ErrorActionPreference = "Stop"
           cmake -S . -B build -A x64
           cmake --build build --config Release
-          $dll = "build\Release\ObuntuCredentialProvider.dll"
+          $dll = "build\Release\OSmundCredentialProvider.dll"
           if (-not (Test-Path $dll)) { throw "Expected $dll to be built" }
-          Copy-Item $dll ..\..\..\dist\windows\ -Force
-          Get-Item ..\..\..\dist\windows\ObuntuCredentialProvider.dll | Format-Table Name, Length
+          Copy-Item $dll ..\..\..\dist\windows\OSmundCredentialProvider.dll -Force
+          Get-Item ..\..\..\dist\windows\OSmundCredentialProvider.dll | Format-Table Name, Length
 
       - name: Run full disposable-VM proof (CLI parity -> 14/14 vm-verify -> slim -> linux enable -> Explorer-free apply -> rollback)
         shell: pwsh
