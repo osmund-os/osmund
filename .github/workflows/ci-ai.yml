@@ -66,3 +66,5 @@ jobs:
           python3 -m pip install --quiet pillow numpy onnx onnxruntime PyGObject
       - name: Run OSmund AI hub, llm-tune, OCR v2, datasets, and Gym CPU unit tests
         run: bash ai/scripts/run-ai-tests.sh
+      - name: Run reproducible CPU microbenchmark smoke check
+        run: python3 ai/scripts/bench-ai-cpu.py --quick

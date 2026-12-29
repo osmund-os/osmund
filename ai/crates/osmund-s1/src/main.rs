@@ -28,7 +28,8 @@ use ort::value::Tensor;
 use serde::{Deserialize, Serialize};
 use tokenizers::Tokenizer;
 
-const DEFAULT_DIR: &str = "/usr/share/obuntu/models/s1";
+const OSMUND_DEFAULT_DIR: &str = "/usr/share/osmund/models/s1";
+const LEGACY_DEFAULT_DIR: &str = "/usr/share/obuntu/models/s1";
 const ORT_CANDIDATES: &[&str] = &[
     "/usr/lib/x86_64-linux-gnu/libonnxruntime.so",
     "/usr/lib/aarch64-linux-gnu/libonnxruntime.so",
@@ -81,25 +82,35 @@ fn runtime() -> Result<ort::environment::Environment, String> {
     let lib = ort_library().ok_or("ONNX Runtime not found: install libonnxruntime1.23 (or set ORT_DYLIB_PATH)")?;
     let new = ort::init_from(&lib)
         .map_err(|e| format!("could not load ONNX Runtime from {}: {e}", lib.display()))?
-        .with_name("obuntu-s1")
+        .with_name("osmund-s1")
         .build()
         .map_err(|e| format!("ONNX Runtime: {e}"))?;
     Ok(env.insert(new).clone())
 }
 
-/// $OBUNTU_S1_DIR, else the user's own copy (~/.local/share/obuntu/models/s1, what `obuntu-model-fetch s1`
-/// installs), else the system one.
+/// Resolve S1 model directory: $OSMUND_S1_DIR -> $OBUNTU_S1_DIR -> ~/.local/share/osmund/models/s1
+/// -> ~/.local/share/obuntu/models/s1 -> /usr/share/osmund/models/s1 -> /usr/share/obuntu/models/s1.
 fn model_dir() -> PathBuf {
-    if let Some(d) = std::env::var_os("OBUNTU_S1_DIR") {
-        return PathBuf::from(d);
-    }
-    if let Some(home) = std::env::var_os("HOME") {
-        let mine = Path::new(&home).join(".local/share/obuntu/models/s1");
-        if mine.join("s1.int8.onnx").exists() {
-            return mine;
+    for var in ["OSMUND_S1_DIR", "OBUNTU_S1_DIR"] {
+        if let Some(d) = std::env::var_os(var) {
+            if !d.is_empty() {
+                return PathBuf::from(d);
+            }
         }
     }
-    PathBuf::from(DEFAULT_DIR)
+    if let Some(home) = std::env::var_os("HOME") {
+        for sub in [".local/share/osmund/models/s1", ".local/share/obuntu/models/s1"] {
+            let mine = Path::new(&home).join(sub);
+            if mine.join("s1.int8.onnx").exists() {
+                return mine;
+            }
+        }
+    }
+    let osmund_sys = PathBuf::from(OSMUND_DEFAULT_DIR);
+    if osmund_sys.join("s1.int8.onnx").exists() {
+        return osmund_sys;
+    }
+    PathBuf::from(LEGACY_DEFAULT_DIR)
 }
 
 fn ort_library() -> Option<PathBuf> {
@@ -223,13 +234,24 @@ impl S1 {
 
 // ------------------------------------------------------------------ resident daemon
 
-/// `$OBUNTU_S1_SOCKET`, else `$XDG_RUNTIME_DIR/obuntu/s1.sock`.
+/// `$OSMUND_S1_SOCKET`, else `$OBUNTU_S1_SOCKET`, else `$XDG_RUNTIME_DIR/osmund/s1.sock`
+/// (falling back to `$XDG_RUNTIME_DIR/obuntu/s1.sock` if a legacy daemon is running).
 fn socket_path() -> Option<PathBuf> {
-    if let Some(p) = std::env::var_os("OBUNTU_S1_SOCKET") {
-        return Some(PathBuf::from(p));
+    for var in ["OSMUND_S1_SOCKET", "OBUNTU_S1_SOCKET"] {
+        if let Some(p) = std::env::var_os(var) {
+            if !p.is_empty() {
+                return Some(PathBuf::from(p));
+            }
+        }
     }
     let rt = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from).filter(|p| p.is_dir())?;
-    Some(rt.join("obuntu/s1.sock"))
+    let osmund_sock = rt.join("osmund/s1.sock");
+    let legacy_sock = rt.join("obuntu/s1.sock");
+    if osmund_sock.exists() || !legacy_sock.exists() {
+        Some(osmund_sock)
+    } else {
+        Some(legacy_sock)
+    }
 }
 
 /// Reply to a control message (`{"op":"ping"}`), or None when the line is request text.

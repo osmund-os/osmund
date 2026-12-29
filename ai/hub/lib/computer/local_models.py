@@ -380,34 +380,42 @@ def _pick_s2_in_dir(directory: pathlib.Path) -> pathlib.Path | None:
 
 def _pilot_search_roots() -> list[tuple[str, pathlib.Path]]:
     home = pathlib.Path.home()
-    sys_dir = pathlib.Path(os.environ.get("OBUNTU_SYSTEM_MODELS_DIR", "/usr/share/obuntu/models"))
+    sys_dir = pathlib.Path(os.environ.get("OSMUND_SYSTEM_MODELS_DIR", os.environ.get("OBUNTU_SYSTEM_MODELS_DIR", "/usr/share/osmund/models")))
     roots: list[tuple[str, pathlib.Path]] = []
+
+    def _add(scope: str, p: pathlib.Path) -> None:
+        if all(existing != p for _, existing in roots):
+            roots.append((scope, p))
 
     xdg = os.environ.get("XDG_DATA_HOME", "").strip()
     if xdg:
-        xdg_models = pathlib.Path(xdg).expanduser() / "obuntu/models"
-        roots.append(("user", xdg_models / "pilot"))
-        roots.append(("user", xdg_models / "actor-pro"))
-        roots.append(("user", xdg_models / "actor"))
+        for base in ("osmund/models", "obuntu/models"):
+            xdg_models = pathlib.Path(xdg).expanduser() / base
+            for sub in ("pilot", "actor-pro", "actor"):
+                _add("user", xdg_models / sub)
 
-    home_models = home / ".local/share/obuntu/models"
-    for p in (home_models / "pilot", home_models / "actor-pro", home_models / "actor"):
-        if all(existing != p for _, existing in roots):
-            roots.append(("user", p))
+    for base in (".local/share/osmund/models", ".local/share/obuntu/models"):
+        home_models = home / base
+        for sub in ("pilot", "actor-pro", "actor"):
+            _add("user", home_models / sub)
 
-    for p in (sys_dir / "pilot", sys_dir / "actor-pro", sys_dir / "actor"):
-        if all(existing != p for _, existing in roots):
-            roots.append(("system", p))
+    for sdir in (sys_dir, pathlib.Path("/usr/share/obuntu/models")):
+        for sub in ("pilot", "actor-pro", "actor"):
+            _add("system", sdir / sub)
 
-    for rel in (home / "obuntu-models/release/obuntu-actor-pro", home / "obuntu-models/release/obuntu-actor"):
-        if all(existing != rel for _, existing in roots):
-            roots.append(("release", rel))
+    for rel in (
+        home / "osmund-models/release/osmund-actor-pro",
+        home / "osmund-models/release/osmund-actor",
+        home / "obuntu-models/release/obuntu-actor-pro",
+        home / "obuntu-models/release/obuntu-actor",
+    ):
+        _add("release", rel)
     return roots
 
 
 def _s2_search_dirs(env_pilot: pathlib.Path | None) -> list[pathlib.Path]:
     home = pathlib.Path.home()
-    sys_dir = pathlib.Path(os.environ.get("OBUNTU_SYSTEM_MODELS_DIR", "/usr/share/obuntu/models"))
+    sys_dir = pathlib.Path(os.environ.get("OSMUND_SYSTEM_MODELS_DIR", os.environ.get("OBUNTU_SYSTEM_MODELS_DIR", "/usr/share/osmund/models")))
     dirs: list[pathlib.Path] = []
 
     if env_pilot is not None:
@@ -416,15 +424,19 @@ def _s2_search_dirs(env_pilot: pathlib.Path | None) -> list[pathlib.Path]:
 
     xdg = os.environ.get("XDG_DATA_HOME", "").strip()
     if xdg:
-        xdg_models = pathlib.Path(xdg).expanduser() / "obuntu/models"
-        dirs.extend([xdg_models / "pilot", xdg_models / "s2"])
+        for base in ("osmund/models", "obuntu/models"):
+            xdg_models = pathlib.Path(xdg).expanduser() / base
+            dirs.extend([xdg_models / "pilot", xdg_models / "s2"])
 
-    home_models = home / ".local/share/obuntu/models"
+    for base in (".local/share/osmund/models", ".local/share/obuntu/models"):
+        home_models = home / base
+        dirs.extend([home_models / "pilot", home_models / "s2"])
+
+    for sdir in (sys_dir, pathlib.Path("/usr/share/obuntu/models")):
+        dirs.extend([sdir / "pilot", sdir / "s2"])
+
     dirs.extend([
-        home_models / "pilot",
-        home_models / "s2",
-        sys_dir / "pilot",
-        sys_dir / "s2",
+        home / "osmund-models/release/osmund-s2",
         home / "obuntu-models/release/obuntu-s2",
     ])
     deduped: list[pathlib.Path] = []

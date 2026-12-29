@@ -1,0 +1,209 @@
+{
+  "schema_version": 1,
+  "hosting_policy": {
+    "canonical_hf_org": "huggingface.co/osmund-os",
+    "transitional_hf_org": "huggingface.co/obuntu-os",
+    "weights_in_git_forbidden": true,
+    "idle_vram_target_mb": 0,
+    "rtd3_d3cold_idle_sec": 300
+  },
+  "tiers": {
+    "ultra_low": {
+      "description": "Low-end pure-CPU devices (< 8 GB RAM, no GPU)",
+      "max_ram_gib": 7.5,
+      "min_vram_mib": 0
+    },
+    "cpu_standard": {
+      "description": "Standard laptops & headless nodes (8-16+ GB RAM, CPU/iGPU)",
+      "min_ram_gib": 7.5,
+      "min_vram_mib": 0
+    },
+    "gpu_pro": {
+      "description": "Workstations & laptops with >= 6 GB VRAM (CUDA/ROCm/Metal unified)",
+      "min_ram_gib": 8.0,
+      "min_vram_mib": 5500
+    }
+  },
+  "models": [
+    {
+      "id": "osmund-s1",
+      "legacy_id": "obuntu-s1",
+      "role": "router",
+      "format": "onnx-int8",
+      "runtime_size_mb": 17.5,
+      "min_tier": "ultra_low",
+      "hf_repo": "osmund-os/osmund-s1",
+      "legacy_hf_repo": "obuntu-os/obuntu-s1",
+      "licence": "MIT",
+      "from_scratch": true,
+      "cpu_latency_ms": 0.85,
+      "verified_eval": {
+        "suite": "7-set macro (Obuntu+SLURP+MASSIVE+HWU64+CLINC150+Snips+OOS)",
+        "score": "90.82% macro (v4 MiniLM-KD: 91.16% 6-set macro)"
+      }
+    },
+    {
+      "id": "osmund-actor-pointer",
+      "legacy_id": "obuntu-actor-pointer",
+      "role": "structured_click",
+      "format": "onnx-int8",
+      "runtime_size_mb": 17.2,
+      "min_tier": "ultra_low",
+      "hf_repo": "osmund-os/osmund-actor-pointer",
+      "legacy_hf_repo": "obuntu-os/obuntu-actor-pointer",
+      "licence": "MIT",
+      "from_scratch": true,
+      "cpu_latency_ms": 23.7,
+      "verified_eval": {
+        "suite": "GroundCUA held-out 6 unseen Linux apps (n=684)",
+        "score": "100.0% (684/684)"
+      }
+    },
+    {
+      "id": "osmund-ocr",
+      "legacy_id": "obuntu-ocr",
+      "role": "screen_ocr",
+      "format": "onnx-qdq-int8-7bit",
+      "runtime_size_mb": 3.19,
+      "min_tier": "ultra_low",
+      "hf_repo": "osmund-os/osmund-ocr",
+      "legacy_hf_repo": "obuntu-os/obuntu-ocr",
+      "licence": "MIT",
+      "from_scratch": true,
+      "cpu_latency_ms": 1.65,
+      "verified_eval": {
+        "suite": "5,226 held-out UI crops (VNNI + no-VNNI parity)",
+        "score": "90.16% word_acc, 1.71% CER (5,226/5,226 parity)"
+      }
+    },
+    {
+      "id": "osmund-screen-det",
+      "legacy_id": "obuntu-screen-det",
+      "role": "screen_detector",
+      "format": "onnx-fp32",
+      "runtime_size_mb": 6.0,
+      "min_tier": "ultra_low",
+      "hf_repo": "osmund-os/osmund-screen-det",
+      "legacy_hf_repo": "obuntu-os/obuntu-screen-det",
+      "licence": "MIT",
+      "from_scratch": true,
+      "verified_eval": {
+        "suite": "1,322 held-out desktop screens",
+        "score": "0.8316 F1"
+      }
+    },
+    {
+      "id": "osmund-verifier",
+      "legacy_id": "obuntu-verifier",
+      "role": "step_verifier",
+      "format": "json-linear",
+      "runtime_size_mb": 0.005,
+      "min_tier": "ultra_low",
+      "hf_repo": "osmund-os/osmund-verifier",
+      "legacy_hf_repo": "obuntu-os/obuntu-verifier",
+      "licence": "MIT",
+      "from_scratch": true,
+      "cpu_latency_ms": 0.5,
+      "verified_eval": {
+        "suite": "Held-out Gym step/goal deltas",
+        "score": "0.9557 goal AUC / 0.9387 step AUC (98.0% neg. precision)"
+      }
+    },
+    {
+      "id": "osmund-stt-en",
+      "legacy_id": "obuntu-stt-en",
+      "role": "speech_to_text",
+      "format": "ctranslate2-int8",
+      "runtime_size_mb": 161.0,
+      "min_tier": "ultra_low",
+      "hf_repo": "osmund-os/osmund-stt-en",
+      "legacy_hf_repo": "obuntu-os/obuntu-stt-en",
+      "licence": "MIT",
+      "from_scratch": false,
+      "verified_eval": {
+        "suite": "AA-WER LibriSpeech clean/other + Big Bench Audio (n=200)",
+        "score": "4.66% clean WER (3.9-4.1x RT CPU), 69.0% BBA"
+      }
+    },
+    {
+      "id": "osmund-actor-lite",
+      "legacy_id": "obuntu-actor-lite",
+      "role": "cpu_actor",
+      "format": "gguf-q4_k_m",
+      "runtime_size_mb": 333.0,
+      "min_tier": "ultra_low",
+      "hf_repo": "osmund-os/osmund-actor-lite-GGUF",
+      "legacy_hf_repo": "obuntu-os/obuntu-actor-lite-GGUF",
+      "licence": "Apache-2.0",
+      "from_scratch": false,
+      "verified_eval": {
+        "suite": "public-elements / gym-steps / type_acc",
+        "score": "100.0% / 71.64% / 93.53% (1.30 s/step CPU)"
+      }
+    },
+    {
+      "id": "osmund-s2",
+      "legacy_id": "obuntu-s2",
+      "role": "planner",
+      "format": "gguf-q4_k_m",
+      "runtime_size_mb": 1044.0,
+      "min_tier": "cpu_standard",
+      "hf_repo": "osmund-os/osmund-s2-GGUF",
+      "legacy_hf_repo": "obuntu-os/obuntu-s2-GGUF",
+      "licence": "Apache-2.0",
+      "from_scratch": false,
+      "verified_eval": {
+        "suite": "400 real held-out multi-step tasks",
+        "score": "98.75% ask_ok, 96% hand_pass"
+      }
+    },
+    {
+      "id": "osmund-actor",
+      "legacy_id": "obuntu-actor",
+      "role": "visual_actor_2b",
+      "format": "gguf-q5_k_m+mmproj-q8_0",
+      "runtime_size_mb": 1541.0,
+      "min_tier": "cpu_standard",
+      "hf_repo": "osmund-os/osmund-actor-2b-GGUF",
+      "legacy_hf_repo": "obuntu-os/obuntu-actor-2b-GGUF",
+      "licence": "Apache-2.0",
+      "from_scratch": false,
+      "verified_eval": {
+        "suite": "ScreenSpot-Pro / OSWorld-G / ScreenSpot-v2",
+        "score": "54.52% / 57.06% / 88.29%"
+      }
+    },
+    {
+      "id": "osmund-actor-pro",
+      "legacy_id": "obuntu-actor-pro",
+      "role": "visual_actor_4b",
+      "format": "gguf-iq4_xs+mmproj-q8_0",
+      "runtime_size_mb": 2512.0,
+      "min_tier": "gpu_pro",
+      "hf_repo": "osmund-os/osmund-actor-pro-4b-GGUF",
+      "legacy_hf_repo": "obuntu-os/obuntu-actor-pro-4b-GGUF",
+      "licence": "MIT",
+      "from_scratch": false,
+      "verified_eval": {
+        "suite": "ScreenSpot-Pro (n=1,581) / OSWorld-G (n=510) / ScreenSpot-v2 (n=1,272)",
+        "score": "65.15% / 71.37% / 93.24% (GRPO v7 + 3-stage GroundCascade)"
+      }
+    },
+    {
+      "id": "osmund-cortex-4b",
+      "legacy_id": "obuntu-cortex-4b",
+      "role": "executive_planner",
+      "format": "gguf-q4_k_m",
+      "runtime_size_mb": 2500.0,
+      "min_tier": "gpu_pro",
+      "hf_repo": "osmund-os/osmund-cortex-4b-GGUF",
+      "legacy_hf_repo": "obuntu-os/obuntu-cortex-4b-GGUF",
+      "licence": "Apache-2.0",
+      "from_scratch": false,
+      "verified_eval": {
+        "suite": "Dual-Model Pilot v2 executive planner (data-v3 QLoRA in training)",
+        "score": "Pending final OSWorld-Verified & diag10 benchmark post-training"
+      }
+    }
+  ]
+}

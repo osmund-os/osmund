@@ -62,12 +62,18 @@ pub fn parse_hex(s: &str) -> Option<u32> {
 }
 
 pub fn config_dir() -> PathBuf {
-    std::env::var_os("XDG_CONFIG_HOME")
+    let base = std::env::var_os("XDG_CONFIG_HOME")
         .filter(|v| !v.is_empty())
         .map(PathBuf::from)
         .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))
-        .unwrap_or_else(|| PathBuf::from("/nonexistent"))
-        .join("obuntu")
+        .unwrap_or_else(|| PathBuf::from("/nonexistent"));
+    let osmund = base.join("osmund");
+    let legacy = base.join("obuntu");
+    if osmund.is_dir() || !legacy.is_dir() {
+        osmund
+    } else {
+        legacy
+    }
 }
 
 fn luminance(c: u32) -> f64 {

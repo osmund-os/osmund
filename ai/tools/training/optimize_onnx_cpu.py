@@ -51,6 +51,171 @@ def pad_ocr_crop(arr: np.ndarray, target_w: int, mean: float, std: float) -> np.
     return x
 
 
+def prepare_rgb_image(
+    arr: np.ndarray,
+    size: tuple[int, int] = (512, 512),
+    mean: tuple[float, float, float] = (0.485, 0.456, 0.406),
+    std: tuple[float, float, float] = (0.229, 0.224, 0.225),
+) -> np.ndarray:
+    """Resize/normalize an RGB HWC image to NCHW float32 (1, 3, H, W) for CenterNet/grounder calibration."""
+    from PIL import Image
+
+    w, h = int(size[0]), int(size[1])
+    a = np.asarray(arr)
+    if a.ndim == 2:
+        a = np.stack([a, a, a], axis=-1)
+    if a.shape[0] != h or a.shape[1] != w:
+        im = Image.fromarray(a.astype(np.uint8)).convert("RGB").resize((w, h), Image.Resampling.BILINEAR)
+        a = np.asarray(im, dtype=np.float32)
+    else:
+        a = a.astype(np.float32)
+    a = a / 255.0
+    m = np.asarray(mean, dtype=np.float32).reshape(1, 1, 3)
+    s = np.asarray(std, dtype=np.float32).reshape(1, 1, 3)
+    norm = (a - m) / s
+    return np.transpose(norm, (2, 0, 1))[None, ...].astype(np.float32, copy=False)
+
+
+def _run_quant_pre_process(src_onnx: pathlib.Path, prep_onnx: pathlib.Path) -> None:
+    """Run ONNX Runtime quantization pre-processing, falling back when optional `sympy` is absent."""
+    from onnxruntime.quantization import quant_pre_process
+
+    try:
+        quant_pre_process(str(src_onnx), str(prep_onnx))
+    except ImportError as exc:
+        if "sympy" not in str(exc).lower():
+            raise
+        quant_pre_process(str(src_onnx), str(prep_onnx), skip_symbolic_shape=True)
+
+
+def quantize_vision_qdq(
+    src_onnx: pathlib.Path,
+    dst_onnx: pathlib.Path,
+    calib_samples: list[np.ndarray],
+    *,
+    num_samples: int = 200,
+    tail_count: int = 3,
+    ir_version: int = 8,
+) -> dict[str, Any]:
+    """Quantize a multi-head RGB vision ONNX model (Screen Det / Grounder) to 7-bit Static QDQ INT8.
+
+    Every node feeding ANY graph output (e.g. CenterNet `hm`, `wh`, `off` heads) is preserved in FP32
+    so heatmap peaks and sub-pixel box offsets suffer zero quantization drift.
+    """
+    import onnx
+    from onnxruntime.quantization import (
+        CalibrationDataReader,
+        CalibrationMethod,
+        QuantFormat,
+        QuantType,
+        quantize_static,
+    )
+
+    dst_onnx.parent.mkdir(parents=True, exist_ok=True)
+    prep = dst_onnx.with_suffix(".prep.onnx")
+    _run_quant_pre_process(src_onnx, prep)
+
+    mo = onnx.load(str(prep))
+    inp_name = mo.graph.input[0].name
+    excl = select_head_nodes_to_exclude(list(mo.graph.node), list(mo.graph.output), tail_count=tail_count)
+
+    class _VisionReader(CalibrationDataReader):
+        def __init__(self, items: list[np.ndarray]):
+            self._it = iter(items[:num_samples])
+
+        def get_next(self) -> dict[str, np.ndarray] | None:
+            x = next(self._it, None)
+            if x is None:
+                return None
+            return {inp_name: np.asarray(x, dtype=np.float32)}
+
+    quantize_static(
+        str(prep),
+        str(dst_onnx),
+        _VisionReader(calib_samples),
+        quant_format=QuantFormat.QDQ,
+        activation_type=QuantType.QUInt8,
+        weight_type=QuantType.QInt8,
+        calibrate_method=CalibrationMethod.MinMax,
+        nodes_to_exclude=excl,
+        reduce_range=True,
+        extra_options={"WeightSymmetric": True},
+    )
+    prep.unlink(missing_ok=True)
+
+    mq = onnx.load(str(dst_onnx))
+    mq.ir_version = ir_version
+    onnx.save(mq, str(dst_onnx))
+
+    src_card = src_onnx.with_suffix(".json")
+    if src_card.is_file():
+        shutil.copyfile(src_card, dst_onnx.with_suffix(".json"))
+
+    return {
+        "src_bytes": src_onnx.stat().st_size,
+        "dst_bytes": dst_onnx.stat().st_size,
+        "compression_ratio": round(src_onnx.stat().st_size / max(1, dst_onnx.stat().st_size), 2),
+        "excluded_fp32_nodes": excl,
+        "ir_version": ir_version,
+    }
+
+
+def verify_quantized_parity(
+    fp32_onnx: pathlib.Path,
+    qdq_onnx: pathlib.Path,
+    sample_inputs: list[np.ndarray],
+    *,
+    runs: int = 10,
+) -> dict[str, Any]:
+    """Compare FP32 vs QDQ INT8 ONNX models on CPUExecutionProvider (speedup + cosine/MAE parity)."""
+    import time
+    import onnxruntime as ort
+
+    so = ort.SessionOptions()
+    so.intra_op_num_threads = 1
+    s_fp = ort.InferenceSession(str(fp32_onnx), sess_options=so, providers=["CPUExecutionProvider"])
+    s_q = ort.InferenceSession(str(qdq_onnx), sess_options=so, providers=["CPUExecutionProvider"])
+    inp = s_fp.get_inputs()[0].name
+
+    out_names = [o.name for o in s_fp.get_outputs()]
+    cos_per_out: dict[str, list[float]] = {k: [] for k in out_names}
+    mae_per_out: dict[str, list[float]] = {k: [] for k in out_names}
+
+    for x in sample_inputs:
+        feed = {inp: np.asarray(x, dtype=np.float32)}
+        ys_fp = s_fp.run(None, feed)
+        ys_q = s_q.run(None, feed)
+        for name, a, b in zip(out_names, ys_fp, ys_q):
+            af = np.asarray(a, dtype=np.float32).ravel()
+            bf = np.asarray(b, dtype=np.float32).ravel()
+            denom = float(np.linalg.norm(af) * np.linalg.norm(bf))
+            cos = float(np.dot(af, bf) / denom) if denom > 1e-12 else 1.0
+            cos_per_out[name].append(cos)
+            mae_per_out[name].append(float(np.mean(np.abs(af - bf))))
+
+    x0 = {inp: np.asarray(sample_inputs[0], dtype=np.float32)}
+    # Warmup
+    s_fp.run(None, x0)
+    s_q.run(None, x0)
+    t0 = time.perf_counter()
+    for _ in range(runs):
+        s_fp.run(None, x0)
+    fp_ms = (time.perf_counter() - t0) * 1000.0 / max(1, runs)
+
+    t1 = time.perf_counter()
+    for _ in range(runs):
+        s_q.run(None, x0)
+    q_ms = (time.perf_counter() - t1) * 1000.0 / max(1, runs)
+
+    return {
+        "fp32_ms": round(fp_ms, 3),
+        "qdq_ms": round(q_ms, 3),
+        "speedup": round(fp_ms / max(1e-6, q_ms), 2),
+        "min_cosine": round(min(min(v) for v in cos_per_out.values()), 5),
+        "mean_mae": {k: round(float(np.mean(v)), 5) for k, v in mae_per_out.items()},
+    }
+
+
 def quantize_ocr_qdq(
     src_onnx: pathlib.Path,
     dst_onnx: pathlib.Path,
@@ -68,7 +233,6 @@ def quantize_ocr_qdq(
         CalibrationMethod,
         QuantFormat,
         QuantType,
-        quant_pre_process,
         quantize_static,
     )
 
@@ -76,7 +240,7 @@ def quantize_ocr_qdq(
     mean, std = float(meta["mean"]), float(meta["std"])
     dst_onnx.parent.mkdir(parents=True, exist_ok=True)
     prep = dst_onnx.with_suffix(".prep.onnx")
-    quant_pre_process(str(src_onnx), str(prep))
+    _run_quant_pre_process(src_onnx, prep)
 
     mo = onnx.load(str(prep))
     inp_name = mo.graph.input[0].name

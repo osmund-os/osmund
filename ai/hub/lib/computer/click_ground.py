@@ -35,7 +35,7 @@ DEFAULT_MODE = "retry"   # Gym A/B (n=120 paired: train n=79 p=0.0309 + held-out
 DEFAULT_SNAP_PX = 30
 ALT_PX = 160   # how far a named retry target may be from the model's point
 
-TREE_SOURCES = frozenset({"atspi", "cdp", "obuntu-ui"})
+TREE_SOURCES = frozenset({"atspi", "cdp", "osmund-ui", "obuntu-ui"})
 VISION_SOURCES = frozenset({"detector", "ocr"})
 # Never a click target on its own: containers and the page itself.
 _CONTAINER_ROLES = frozenset({
@@ -50,16 +50,18 @@ _BROWSERS = ("firefox", "chromium", "chrome", "brave", "vivaldi", "epiphany", "l
 
 
 def mode(policy: dict[str, Any] | None = None) -> str:
-    env = os.environ.get("OBUNTU_PILOT_GROUND", "").strip().lower()
-    if env in MODES:
-        return env
+    for var in ("OSMUND_PILOT_GROUND", "OBUNTU_PILOT_GROUND"):
+        env = os.environ.get(var, "").strip().lower()
+        if env in MODES:
+            return env
     m = str(((policy or {}).get("computer") or {}).get("ground_mode") or "").strip().lower()
     return m if m in MODES else DEFAULT_MODE
 
 
 def snap_px() -> int:
     try:
-        return max(0, min(120, int(os.environ.get("OBUNTU_PILOT_SNAP_PX", DEFAULT_SNAP_PX))))
+        raw = os.environ.get("OSMUND_PILOT_SNAP_PX", os.environ.get("OBUNTU_PILOT_SNAP_PX", DEFAULT_SNAP_PX))
+        return max(0, min(120, int(raw)))
     except ValueError:
         return DEFAULT_SNAP_PX
 
@@ -68,7 +70,8 @@ def snap_vision() -> bool:
     """Snap onto detector / OCR boxes too? Off by default: offline on OSWorld-G (510) and groundcua-dev (741), snapping
     Actor Pro's point to the nearest detector box lost 0.98 points (0 wins, 5 losses), because the detector rarely boxes
     the small targets that get missed and the point usually sits in the neighbour's box. Tree / DOM boxes are exact."""
-    return os.environ.get("OBUNTU_PILOT_SNAP_VISION", "").strip().lower() in ("1", "on", "yes", "true")
+    raw = os.environ.get("OSMUND_PILOT_SNAP_VISION", os.environ.get("OBUNTU_PILOT_SNAP_VISION", ""))
+    return raw.strip().lower() in ("1", "on", "yes", "true")
 
 
 def edge_distance(r: Rect, x: float, y: float) -> float:
@@ -97,7 +100,7 @@ def target_ok(e: UIElement, win: Rect | None) -> bool:
         return False
     if (e.role or "").lower() in _CONTAINER_ROLES:
         return False
-    if win is not None and win.area and e.rect.area > _MAX_AREA_SHARE * win.area and e.source != "obuntu-ui":
+    if win is not None and win.area and e.rect.area > _MAX_AREA_SHARE * win.area and e.source not in ("osmund-ui", "obuntu-ui"):
         return False
     if e.source in TREE_SOURCES:
         return bool(e.clickable or e.editable)

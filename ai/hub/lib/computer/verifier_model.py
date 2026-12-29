@@ -20,8 +20,14 @@ from pathlib import Path
 from typing import Any
 
 MODEL_SCHEMA = "obuntu-verifier-model/1"
-MODEL_PATHS = (os.environ.get("OBUNTU_VERIFIER_MODEL", ""), str(Path.home() / ".local/share/obuntu/models/verifier/verifier-v1.json"),
-               "/usr/share/obuntu/models/verifier/verifier-v1.json")
+MODEL_PATHS = (
+    os.environ.get("OSMUND_VERIFIER_MODEL", ""),
+    os.environ.get("OBUNTU_VERIFIER_MODEL", ""),
+    str(Path.home() / ".local/share/osmund/models/verifier/verifier-v1.json"),
+    str(Path.home() / ".local/share/obuntu/models/verifier/verifier-v1.json"),
+    "/usr/share/osmund/models/verifier/verifier-v1.json",
+    "/usr/share/obuntu/models/verifier/verifier-v1.json",
+)
 
 # parts of the shell that tick by themselves (clock, CPU, Pilot step counter, alerts): never evidence that a step did something
 _VOLATILE = re.compile(r"^(?:performance|processor\b|clock and calendar|security alert|stop computer pilot\b|\d+\s+ai tasks? running)", re.I)

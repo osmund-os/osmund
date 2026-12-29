@@ -23,23 +23,36 @@ DEFAULT_MIN_CONF = 0.92
 
 
 def disabled() -> bool:
-    return os.environ.get("OBUNTU_ACTOR_POINTER", "").strip().lower() in ("0", "off", "no", "false")
+    for var in ("OSMUND_ACTOR_POINTER", "OBUNTU_ACTOR_POINTER"):
+        v = os.environ.get(var, "").strip().lower()
+        if v:
+            return v in ("0", "off", "no", "false")
+    return False
 
 
 def model_dirs() -> list[pathlib.Path]:
     out: list[pathlib.Path] = []
-    env = os.environ.get("OBUNTU_ACTOR_POINTER", "").strip()
-    if env and env.lower() not in ("0", "off", "no", "false", "1", "on", "auto"):
-        p = pathlib.Path(env).expanduser()
-        out.append(p.parent if p.is_file() else p)
+    for var in ("OSMUND_ACTOR_POINTER", "OBUNTU_ACTOR_POINTER"):
+        env = os.environ.get(var, "").strip()
+        if env and env.lower() not in ("0", "off", "no", "false", "1", "on", "auto"):
+            p = pathlib.Path(env).expanduser()
+            d = p.parent if p.is_file() else p
+            if d not in out:
+                out.append(d)
     home = pathlib.Path.home()
     xdg = os.environ.get("XDG_DATA_HOME", "").strip()
     if xdg:
-        out.append(pathlib.Path(xdg).expanduser() / "obuntu/models/actor-pointer")
-    sys_dir = pathlib.Path(os.environ.get("OBUNTU_SYSTEM_MODELS_DIR", "/usr/share/obuntu/models"))
+        for sub in ("osmund/models/actor-pointer", "obuntu/models/actor-pointer"):
+            cand = pathlib.Path(xdg).expanduser() / sub
+            if cand not in out:
+                out.append(cand)
+    sys_dir = pathlib.Path(os.environ.get("OSMUND_SYSTEM_MODELS_DIR", os.environ.get("OBUNTU_SYSTEM_MODELS_DIR", "/usr/share/osmund/models")))
     for d in (
+        home / ".local/share/osmund/models/actor-pointer",
         home / ".local/share/obuntu/models/actor-pointer",
         sys_dir / "actor-pointer",
+        pathlib.Path("/usr/share/obuntu/models/actor-pointer"),
+        home / "osmund-models/release/osmund-actor-pointer",
         home / "obuntu-models/release/obuntu-actor-pointer",
     ):
         if d not in out:

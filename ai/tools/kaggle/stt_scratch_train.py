@@ -137,12 +137,19 @@ def build_model(n_mels: int = 80, d_model: int = 320, n_layers: int = 12, n_head
             self.gn = nn.GroupNorm(8, dim)
             self.pw2 = nn.Conv1d(dim, dim, 1)
 
-        def forward(self, x: torch.Tensor) -> torch.Tensor:
-            h = self.norm(x).transpose(1, 2)
+        def forward(self, x: torch.Tensor, pad_mask: torch.Tensor | None = None) -> torch.Tensor:
+            h = self.norm(x)
+            if pad_mask is not None:
+                h = h.masked_fill(pad_mask.unsqueeze(-1), 0.0)
+            h = h.transpose(1, 2)
             a, b = self.pw1(h).chunk(2, dim=1)
             h = a * torch.sigmoid(b)
+            if pad_mask is not None:
+                h = h.masked_fill(pad_mask.unsqueeze(1), 0.0)
             h = F.silu(self.gn(self.dw(h)))
             h = self.pw2(h).transpose(1, 2)
+            if pad_mask is not None:
+                h = h.masked_fill(pad_mask.unsqueeze(-1), 0.0)
             return x + h
 
     class SelfAttention(nn.Module):
@@ -189,7 +196,7 @@ def build_model(n_mels: int = 80, d_model: int = 320, n_layers: int = 12, n_head
             xn = self.norm_attn(x)
             a = self.attn(xn, pad_mask)
             x = x + a
-            x = self.conv(x)
+            x = self.conv(x, pad_mask=pad_mask)
             # Pure pre-LN: no LayerNorm after the residual add. A post-block LayerNorm on every
             # one of 12 blocks kept CTC stuck emitting blanks (100% WER for 24 epochs); with
             # pre-LN + one final norm the same model overfits 32 clips to 0.4% WER in 200 steps.
@@ -348,10 +355,31 @@ def main() -> int:
     model = build_model(vocab_size=actual_vocab_size).to(device)
     n_params = sum(p.numel() for p in model.parameters())
     print(f"ObuntuFastConformerCTC 100% from-scratch params: {n_params / 1e6:.2f}M", flush=True)
-    if n_gpus > 1:
+    use_ddp = int(os.environ.get("WORLD_SIZE", "1")) > 1 and device.type == "cuda"
+    rank = 0
+    if use_ddp:
+        import torch.distributed as dist
+        from torch.nn.parallel import DistributedDataParallel as DDP
+
+        local_rank = int(os.environ.get("LOCAL_RANK", "0"))
+        torch.cuda.set_device(local_rank)
+        device = torch.device("cuda", local_rank)
+        if not dist.is_initialized():
+            dist.init_process_group(backend="nccl")
+        rank = dist.get_rank()
+        model = model.to(device)
+        model = DDP(model, device_ids=[local_rank], output_device=local_rank)
+    elif n_gpus > 1:
+        # Single-process multi-GPU fallback (prefer torchrun DDP to avoid DataParallel host PCIe overhead)
         model = torch.nn.DataParallel(model)
 
-    opt = torch.optim.AdamW(model.parameters(), lr=lr, weight_decay=1e-2)
+    opt_kw: dict = {"lr": lr, "weight_decay": 1e-2}
+    if device.type == "cuda":
+        opt_kw["fused"] = True
+    try:
+        opt = torch.optim.AdamW(model.parameters(), **opt_kw)
+    except (TypeError, RuntimeError):
+        opt = torch.optim.AdamW(model.parameters(), lr=lr, weight_decay=1e-2)
     steps_per_ep = max(1, len(train_encoded) // batch_size)
     total_steps = steps_per_ep * epochs
     warmup = max(300, int(total_steps * 0.08))
@@ -378,11 +406,12 @@ def main() -> int:
             in_lens[i] = t
             targets.extend(ids)
             tgt_lens.append(len(ids))
+        pin = (lambda t: t.pin_memory()) if device.type == "cuda" else (lambda t: t)
         return (
-            torch.from_numpy(mels).to(device, non_blocking=True),
-            torch.from_numpy(in_lens).to(device, non_blocking=True),
-            torch.tensor(targets, dtype=torch.long, device=device),
-            torch.tensor(tgt_lens, dtype=torch.long, device=device),
+            pin(torch.from_numpy(mels)).to(device, non_blocking=True),
+            pin(torch.from_numpy(in_lens)).to(device, non_blocking=True),
+            pin(torch.from_numpy(np.asarray(targets, dtype=np.int64))).to(device, non_blocking=True),
+            pin(torch.from_numpy(np.asarray(tgt_lens, dtype=np.int64))).to(device, non_blocking=True),
         )
 
     @torch.no_grad()
@@ -416,7 +445,7 @@ def main() -> int:
     other_wer = gb_wer = 1.0
     for ep in range(1, epochs + 1):
         model.train()
-        ep_loss = 0.0
+        ep_loss_t = torch.zeros((), device=device, dtype=torch.float32)
         nb = 0
         for batch in bucketed_batches(train_encoded):
             step += 1
@@ -446,8 +475,10 @@ def main() -> int:
                 torch.nn.utils.clip_grad_norm_(model.parameters(), 2.0)
                 opt.step()
 
-            ep_loss += float(loss.detach())
+            ep_loss_t += loss.detach().float()
             nb += 1
+
+        ep_loss = float(ep_loss_t.item())
 
         clean_wer = eval_wer(eval_clean)
         other_wer = eval_wer(eval_other)

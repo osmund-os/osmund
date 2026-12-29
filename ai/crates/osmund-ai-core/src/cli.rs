@@ -77,17 +77,40 @@ pub fn parse_output<T: DeserializeOwned>(stdout: &str) -> Result<T> {
 }
 
 impl Backend {
+    fn resolve_bin(osmund_var: &str, legacy_var: &str, osmund_default: &str, legacy_default: &str) -> String {
+        for var in [osmund_var, legacy_var] {
+            if let Ok(val) = std::env::var(var) {
+                if !val.is_empty() {
+                    return val;
+                }
+            }
+        }
+        // Prefer osmund-* if installed on PATH, else transitional obuntu-*
+        if let Some(paths) = std::env::var_os("PATH") {
+            for dir in std::env::split_paths(&paths) {
+                if dir.join(osmund_default).is_file() {
+                    return osmund_default.into();
+                }
+            }
+        }
+        legacy_default.into()
+    }
+
     pub fn from_env() -> Self {
         Backend {
-            ai_bin: std::env::var("OBUNTU_AI_BIN").ok().filter(|s| !s.is_empty()).unwrap_or_else(|| "obuntu-ai".into()),
-            usage_bin: std::env::var("OBUNTU_AI_USAGE_BIN")
-                .ok()
-                .filter(|s| !s.is_empty())
-                .unwrap_or_else(|| "obuntu-ai-usage".into()),
-            accounts_bin: std::env::var("OBUNTU_AI_ACCOUNTS_BIN")
-                .ok()
-                .filter(|s| !s.is_empty())
-                .unwrap_or_else(|| "obuntu-ai-accounts".into()),
+            ai_bin: Self::resolve_bin("OSMUND_AI_BIN", "OBUNTU_AI_BIN", "osmund-ai", "obuntu-ai"),
+            usage_bin: Self::resolve_bin(
+                "OSMUND_AI_USAGE_BIN",
+                "OBUNTU_AI_USAGE_BIN",
+                "osmund-ai-usage",
+                "obuntu-ai-usage",
+            ),
+            accounts_bin: Self::resolve_bin(
+                "OSMUND_AI_ACCOUNTS_BIN",
+                "OBUNTU_AI_ACCOUNTS_BIN",
+                "osmund-ai-accounts",
+                "obuntu-ai-accounts",
+            ),
         }
     }
 

@@ -21,12 +21,12 @@ import subprocess
 import sys
 
 _HERE = pathlib.Path(__file__).resolve()
-for _lib in (
+for _lib in reversed((
     _HERE.parents[2] / "hub/lib",
     pathlib.Path("/usr/local/lib/osmund"),
     pathlib.Path("/usr/local/lib/obuntu"),
     _HERE.parent.parent / "lib/obuntu",
-):
+)):
     if _lib.is_dir() and str(_lib) not in sys.path:
         sys.path.insert(0, str(_lib))
 

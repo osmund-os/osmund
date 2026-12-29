@@ -132,6 +132,9 @@ def _http_json(url: str, payload: dict[str, Any], timeout: float = 120.0) -> dic
 
 def _parse_json_object(text: str) -> dict[str, Any] | None:
     s = re.sub(r"<think>.*?</think>", "", (text or "").strip(), flags=re.S).strip()
+    # Handle truncated/unclosed <think> followed by a JSON object
+    if s.startswith("<think>") and "{" in s:
+        s = s[s.find("{") :].strip()
     if s.startswith("```"):
         s = re.sub(r"^```[a-zA-Z0-9_-]*\s*", "", s)
         s = re.sub(r"\s*```$", "", s).strip()
@@ -143,8 +146,9 @@ def _parse_json_object(text: str) -> dict[str, Any] | None:
                 return obj
         except json.JSONDecodeError:
             pass
-        # Repair a common small-LLM typo: `"facts":{"k=v"}` -> `"facts":{"k":"v"}`
-        fixed = re.sub(r'"([A-Za-z0-9_.-]+)=([^"{}\[\]]+)"', r'"\1":"\2"', raw)
+        # Repair common small-LLM typos: trailing commas and `"facts":{"k=v"}` -> `"facts":{"k":"v"}`
+        fixed = re.sub(r",(\s*[}\]])", r"\1", raw)
+        fixed = re.sub(r'"([A-Za-z0-9_.-]+)=([^"{}\[\]]+)"', r'"\1":"\2"', fixed)
         if fixed != raw:
             try:
                 obj = json.loads(fixed)
@@ -245,8 +249,15 @@ def _screen_diff_ratio(prev_bytes: bytes | None, curr_bytes: bytes | None) -> fl
         a = Image.open(io.BytesIO(prev_bytes)).convert("L").resize((240, 135), Image.Resampling.BILINEAR)
         b = Image.open(io.BytesIO(curr_bytes)).convert("L").resize((240, 135), Image.Resampling.BILINEAR)
         pa, pb = a.tobytes(), b.tobytes()
-        changed = sum(1 for x, y in zip(pa, pb) if abs(x - y) > 12)
-        return changed / float(max(1, len(pa)))
+        try:
+            import numpy as np
+
+            aa = np.frombuffer(pa, dtype=np.int16) if len(pa) == 0 else np.frombuffer(pa, dtype=np.uint8).astype(np.int16)
+            bb = np.frombuffer(pb, dtype=np.int16) if len(pb) == 0 else np.frombuffer(pb, dtype=np.uint8).astype(np.int16)
+            return float(np.count_nonzero(np.abs(aa - bb) > 12)) / float(max(1, aa.size))
+        except ImportError:
+            changed = sum(1 for x, y in zip(pa, pb) if abs(x - y) > 12)
+            return changed / float(max(1, len(pa)))
     except Exception:
         return 1.0
 

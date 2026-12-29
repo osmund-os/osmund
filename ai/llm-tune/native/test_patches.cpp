@@ -109,6 +109,20 @@ int main() {
         }
         int32_t got = dot_2bit_lut_u8_block(w.data(), a.data(), n_bytes, lut4);
         assert(got == expected);
+
+        /* 4-row register-blocked GEMV matches single-row oracle bit-for-bit */
+        std::vector<uint8_t> w1(n_bytes), w2(n_bytes), w3(n_bytes);
+        for (size_t i = 0; i < n_bytes; ++i) {
+            w1[i] = static_cast<uint8_t>((i * 53 + 7) & 0xFF);
+            w2[i] = static_cast<uint8_t>((i * 97 + 19) & 0xFF);
+            w3[i] = static_cast<uint8_t>((i * 11 + 29) & 0xFF);
+        }
+        int32_t out4[4] = {0, 0, 0, 0};
+        dot_2bit_lut_u8_4row(w.data(), w1.data(), w2.data(), w3.data(), a.data(), n_bytes, lut4, out4);
+        assert(out4[0] == expected);
+        assert(out4[1] == dot_2bit_lut_u8_block(w1.data(), a.data(), n_bytes, lut4));
+        assert(out4[2] == dot_2bit_lut_u8_block(w2.data(), a.data(), n_bytes, lut4));
+        assert(out4[3] == dot_2bit_lut_u8_block(w3.data(), a.data(), n_bytes, lut4));
     }
 
     std::cout << "obuntu-llm native C++ optimization headers self-test PASSED\n";

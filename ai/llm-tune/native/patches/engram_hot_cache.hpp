@@ -14,7 +14,7 @@
 #include <atomic>
 #include <cstdint>
 #include <cstring>
-#include <deque>
+#include <memory>
 #include <mutex>
 #include <vector>
 
@@ -27,14 +27,33 @@ namespace obuntu_llm {
 class SparseRowHotCache {
 public:
     SparseRowHotCache(size_t max_bytes, size_t row_bytes, size_t num_shards = 64)
-        : row_bytes_(row_bytes), num_shards_(num_shards) {
+        : row_bytes_(row_bytes) {
+        // Round num_shards_ to a power of two so shard lookup uses a 1-cycle bitmask instead of divq
+        size_t s = 1;
+        while (s < num_shards && s < (1u << 14)) s <<= 1;
+        num_shards_ = s;
+        shard_mask_ = num_shards_ - 1;
+
         size_t total_slots = (row_bytes > 0) ? (max_bytes / row_bytes) : 0;
-        slots_per_shard_ = (num_shards_ > 0) ? (total_slots / num_shards_) : 0;
-        if (slots_per_shard_ < 4) slots_per_shard_ = 4;
-        shards_.resize(num_shards_);
-        for (auto &sh : shards_) {
-            sh.keys.assign(slots_per_shard_, UINT64_MAX);
-            sh.freq.assign(slots_per_shard_, 0);
+        size_t raw_slots = (num_shards_ > 0) ? (total_slots / num_shards_) : 0;
+        // Round num_sets to a power of two (4-way associative) to avoid modulo division on hot lookup
+        size_t raw_sets = raw_slots / 4;
+        size_t sets = 1;
+        while ((sets << 1) <= raw_sets) sets <<= 1;
+        num_sets_ = sets;
+        set_mask_ = num_sets_ - 1;
+        slots_per_shard_ = num_sets_ * 4;
+
+        shards_ = std::make_unique<Shard[]>(num_shards_);
+        for (size_t i = 0; i < num_shards_; ++i) {
+            Shard &sh = shards_[i];
+            sh.sets.resize(num_sets_);
+            for (auto &st : sh.sets) {
+                for (size_t w = 0; w < 4; ++w) {
+                    st.keys[w] = UINT64_MAX;
+                    st.freq[w] = 0;
+                }
+            }
             sh.data.resize(slots_per_shard_ * row_bytes_);
 #if defined(__linux__) && defined(MADV_HUGEPAGE)
             if (sh.data.size() >= 2 * 1024 * 1024) {
@@ -46,15 +65,15 @@ public:
 
     bool try_get(uint64_t row_id, void *dst) {
         uint64_t h = splitmix64(row_id);
-        Shard &sh = shards_[static_cast<size_t>(h % num_shards_)];
-        size_t base = bucket_base(h);
+        Shard &sh = shards_[static_cast<size_t>(h & shard_mask_)];
+        size_t set_idx = static_cast<size_t>((h >> 12) & set_mask_);
         std::lock_guard<std::mutex> lk(sh.mu);
-        for (size_t w = 0; w < 4 && (base + w) < slots_per_shard_; ++w) {
-            size_t slot = base + w;
-            if (sh.keys[slot] == row_id) {
-                if (sh.freq[slot] < 255) sh.freq[slot]++;
-                std::memcpy(dst, sh.data.data() + slot * row_bytes_, row_bytes_);
-                hits_.fetch_add(1, std::memory_order_relaxed);
+        Set &st = sh.sets[set_idx];
+        for (size_t w = 0; w < 4; ++w) {
+            if (st.keys[w] == row_id) {
+                if (st.freq[w] < 255) st.freq[w]++;
+                std::memcpy(dst, sh.data.data() + ((set_idx << 2) + w) * row_bytes_, row_bytes_);
+                sh.hits.store(sh.hits.load(std::memory_order_relaxed) + 1, std::memory_order_relaxed);
                 return true;
             }
         }
@@ -63,28 +82,27 @@ public:
 
     void insert(uint64_t row_id, const void *src) {
         uint64_t h = splitmix64(row_id);
-        Shard &sh = shards_[static_cast<size_t>(h % num_shards_)];
-        size_t base = bucket_base(h);
+        Shard &sh = shards_[static_cast<size_t>(h & shard_mask_)];
+        size_t set_idx = static_cast<size_t>((h >> 12) & set_mask_);
         std::lock_guard<std::mutex> lk(sh.mu);
+        Set &st = sh.sets[set_idx];
         /* Deduplicate if another thread already inserted row_id while we were reading disk */
-        for (size_t w = 0; w < 4 && (base + w) < slots_per_shard_; ++w) {
-            size_t slot = base + w;
-            if (sh.keys[slot] == row_id) {
-                if (sh.freq[slot] < 255) sh.freq[slot]++;
+        for (size_t w = 0; w < 4; ++w) {
+            if (st.keys[w] == row_id) {
+                if (st.freq[w] < 255) st.freq[w]++;
                 return;
             }
         }
-        size_t victim = base;
+        size_t victim = 0;
         uint8_t min_f = 255;
-        for (size_t w = 0; w < 4 && (base + w) < slots_per_shard_; ++w) {
-            size_t slot = base + w;
-            if (sh.keys[slot] == UINT64_MAX) { victim = slot; break; }
-            if (sh.freq[slot] < min_f) { min_f = sh.freq[slot]; victim = slot; }
-            if (sh.freq[slot] > 1) sh.freq[slot] >>= 1;
+        for (size_t w = 0; w < 4; ++w) {
+            if (st.keys[w] == UINT64_MAX) { victim = w; break; }
+            if (st.freq[w] < min_f) { min_f = st.freq[w]; victim = w; }
+            if (st.freq[w] > 1) st.freq[w] >>= 1;
         }
-        sh.keys[victim] = row_id;
-        sh.freq[victim] = 1;
-        std::memcpy(sh.data.data() + victim * row_bytes_, src, row_bytes_);
+        st.keys[victim] = row_id;
+        st.freq[victim] = 1;
+        std::memcpy(sh.data.data() + ((set_idx << 2) + victim) * row_bytes_, src, row_bytes_);
     }
 
     template <typename ColdReader>
@@ -92,7 +110,7 @@ public:
         if (try_get(row_id, dst)) return true;
         cold_reader(row_id, dst);
         insert(row_id, dst);
-        misses_.fetch_add(1, std::memory_order_relaxed);
+        record_miss(row_id);
         return false;
     }
 
@@ -127,14 +145,26 @@ public:
             batch_cold_reader(miss_ids, miss_dsts);
             for (size_t i = 0; i < miss_ids.size(); ++i) {
                 insert(miss_ids[i], miss_dsts[i]);
+                record_miss(miss_ids[i]);
             }
-            misses_.fetch_add(miss_ids.size(), std::memory_order_relaxed);
         }
         return n_hits;
     }
 
-    uint64_t hits() const { return hits_.load(std::memory_order_relaxed); }
-    uint64_t misses() const { return misses_.load(std::memory_order_relaxed); }
+    uint64_t hits() const {
+        uint64_t tot = 0;
+        for (size_t i = 0; i < num_shards_; ++i) {
+            tot += shards_[i].hits.load(std::memory_order_relaxed);
+        }
+        return tot;
+    }
+    uint64_t misses() const {
+        uint64_t tot = 0;
+        for (size_t i = 0; i < num_shards_; ++i) {
+            tot += shards_[i].misses.load(std::memory_order_relaxed);
+        }
+        return tot;
+    }
     double hit_rate() const {
         uint64_t h = hits(), m = misses();
         uint64_t tot = h + m;
@@ -142,20 +172,25 @@ public:
     }
 
 private:
-    struct Shard {
+    struct alignas(64) Set {
+        uint64_t keys[4];
+        uint8_t freq[4];
+    };
+
+    struct alignas(64) Shard {
         std::mutex mu;
-        std::vector<uint64_t> keys;
-        std::vector<uint8_t> freq;
+        std::atomic<uint64_t> hits{0};
+        std::atomic<uint64_t> misses{0};
+        std::vector<Set> sets;
         std::vector<uint8_t> data;
     };
 
-    size_t bucket_base(uint64_t h) const {
-        size_t num_sets = slots_per_shard_ / 4;
-        if (num_sets == 0) num_sets = 1;
-        return static_cast<size_t>((h >> 12) % num_sets) * 4;
+    void record_miss(uint64_t row_id) {
+        uint64_t h = splitmix64(row_id);
+        shards_[static_cast<size_t>(h & shard_mask_)].misses.fetch_add(1, std::memory_order_relaxed);
     }
 
-    static uint64_t splitmix64(uint64_t x) {
+    static inline uint64_t splitmix64(uint64_t x) {
         x += 0x9e3779b97f4a7c15ULL;
         x = (x ^ (x >> 30)) * 0xbf58476d1ce4e5b9ULL;
         x = (x ^ (x >> 27)) * 0x94d049bb133111ebULL;
@@ -164,10 +199,11 @@ private:
 
     size_t row_bytes_;
     size_t num_shards_;
+    size_t shard_mask_;
+    size_t num_sets_;
+    size_t set_mask_;
     size_t slots_per_shard_;
-    std::deque<Shard> shards_;
-    std::atomic<uint64_t> hits_{0};
-    std::atomic<uint64_t> misses_{0};
+    std::unique_ptr<Shard[]> shards_;
 };
 
 } /* namespace obuntu_llm */

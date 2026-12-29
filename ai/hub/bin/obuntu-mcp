@@ -33,12 +33,12 @@ import subprocess
 import sys
 import time
 
-for _lib in (
+for _lib in reversed((
     pathlib.Path(__file__).resolve().parent.parent / "lib",
     pathlib.Path("/usr/local/lib/osmund"),
     pathlib.Path("/usr/local/lib/obuntu"),
     pathlib.Path(__file__).resolve().parent.parent / "lib/obuntu",
-):
+)):
     if _lib.is_dir() and str(_lib) not in sys.path:
         sys.path.insert(0, str(_lib))
 
@@ -531,6 +531,8 @@ class ComputerSession:
         self._client_info: dict = {}              # MCP clientInfo from `initialize`
         self._client_cache: dict | None = None
         self._kb_target = None   # what the last click/type aimed at (keyboard_focus() terms)
+        from computer.takeover_gate import TakeoverGate
+        self._takeover_gate = TakeoverGate()
 
     def _init(self, mouse_takeover: bool = False):
         if self._hud is None:
@@ -601,6 +603,8 @@ class ComputerSession:
             self._a11y.__exit__(None, None, None)
             self._a11y = None
         self._session_scopes = set()
+        if getattr(self, "_takeover_gate", None) is not None:
+            self._takeover_gate.stop_and_rearm()
 
     def _confirm(self, summary: str, reason: str, target_rect=None, **kw) -> str:
         assert self._hud is not None
@@ -821,6 +825,9 @@ class ComputerSession:
         if name.startswith("computer_"):
             import lockstate
             if lockstate.is_locked():
+                if getattr(self, "_takeover_gate", None) is not None:
+                    from computer.takeover_gate import CancelReason
+                    self._takeover_gate.cancel(CancelReason.SCREEN_LOCKED)
                 if self._hud is not None:
                     try:
                         self._hud.extra["paused_reason"] = "locked"
@@ -829,6 +836,39 @@ class ComputerSession:
                         pass
                 log_audit(name, {"paused": "screen locked"})
                 return "PAUSED: " + lockstate.refusal()
+
+        _PHYSICAL_INPUT_TOOLS = {
+            "computer_click", "computer_hover", "computer_drag",
+            "computer_type", "computer_key", "computer_scroll", "computer_type_secret",
+        }
+        if name in _PHYSICAL_INPUT_TOOLS and getattr(self, "_takeover_gate", None) is not None:
+            from computer.takeover_gate import CancelReason, SafetyPolicy
+            pol = SafetyPolicy.from_computer_policy(cpol)
+            if os.environ.get("OBUNTU_TESTING") == "1" and "takeover_grace_ms" not in cpol:
+                pol.takeover_grace_ms = 0
+            self._takeover_gate.policy = pol
+            if self._takeover_gate.requires_grace_countdown():
+                def _on_tick(rem_ms: int) -> None:
+                    if self._hud is not None:
+                        try:
+                            secs = max(0.1, rem_ms / 1000.0)
+                            self._hud.extra["countdown_ms"] = rem_ms
+                            self._hud.update(status="countdown", caption=f"Taking control in {secs:.1f}s — move mouse or Esc Esc to cancel")
+                        except Exception:
+                            pass
+
+                def _check_cancel():
+                    if ABORT_FLAG_PATH.exists():
+                        return CancelReason.HUD_STOP_CLICKED
+                    if self._monitor is not None and self._monitor.aborted:
+                        return CancelReason.ESCAPE_DOUBLE_PRESS
+                    if self._monitor is not None and self._monitor.is_paused():
+                        return CancelReason.MOUSE_MOVED
+                    return None
+
+                cancelled = self._takeover_gate.run_grace_countdown(on_tick=_on_tick, check_cancel=_check_cancel)
+                if cancelled is not None:
+                    return f"CANCELLED during takeover grace countdown ({cancelled.value})."
 
         is_mutating = (
             name in {"computer_click", "computer_hover", "computer_drag", "computer_type", "computer_key", "computer_scroll", "computer_open_app", "computer_open_url", "computer_focus_window", "computer_recipe", "obuntu_set", "computer_type_secret"}
