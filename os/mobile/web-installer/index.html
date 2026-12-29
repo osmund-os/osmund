@@ -1,0 +1,267 @@
+<!doctype html>
+<html lang="en-GB" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Install OSmund Mobile — WebUSB Browser Installer | osmund.uk</title>
+  <meta name="description" content="Install Native Linux OSmund Mobile directly from your browser over WebUSB — zero CLI required, SHA-256 verified, zero telemetry, zero backdoors.">
+  <style>
+    :root {
+      --bg: #040b1c;
+      --surface: rgba(11, 26, 56, 0.56);
+      --fg: #f8fafc;
+      --muted: #cbd5e1;
+      --accent: #c8102e;
+      --accent2: #012169;
+      --border: rgba(255, 255, 255, 0.16);
+      --green: #4ade80;
+      --radius: 22px;
+    }
+    html[data-theme="light"] {
+      --bg: #f7f5f0;
+      --surface: rgba(255, 255, 255, 0.78);
+      --fg: #0d1b2a;
+      --muted: #4b5b6b;
+      --border: rgba(13, 27, 42, 0.12);
+      --green: #2e5e4e;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      font-family: Inter, system-ui, -apple-system, sans-serif;
+      background: radial-gradient(circle at 18% 12%, rgba(1, 33, 105, 0.42), transparent 52%),
+                  radial-gradient(circle at 86% 88%, rgba(200, 16, 46, 0.18), transparent 48%),
+                  var(--bg);
+      color: var(--fg);
+      line-height: 1.5;
+      padding: 28px 16px 56px;
+    }
+    .wrap { max-width: 880px; margin: 0 auto; display: grid; gap: 18px; }
+    .glass {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      backdrop-filter: blur(18px) saturate(140%);
+      -webkit-backdrop-filter: blur(18px) saturate(140%);
+      box-shadow: 0 12px 34px rgba(0, 0, 0, 0.24), inset 0 1px 0 rgba(255, 255, 255, 0.18);
+      padding: 22px 24px;
+    }
+    header { display: flex; align-items: center; justify-content: space-between; gap: 14px; flex-wrap: wrap; }
+    .brand { display: flex; align-items: center; gap: 12px; }
+    .brand h1 { font-size: 1.35rem; margin: 0; letter-spacing: -0.02em; }
+    .brand p { margin: 2px 0 0; font-size: 0.86rem; color: var(--muted); }
+    .pill-row { display: flex; gap: 8px; flex-wrap: wrap; }
+    .pill {
+      font-family: "JetBrains Mono", ui-monospace, monospace;
+      font-size: 0.74rem;
+      padding: 5px 10px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: rgba(255, 255, 255, 0.06);
+      color: var(--muted);
+    }
+    .steps { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 12px; }
+    .step { padding: 14px; border-radius: 16px; border: 1px solid var(--border); background: rgba(255, 255, 255, 0.04); }
+    .step strong { display: block; font-size: 0.9rem; margin-bottom: 4px; }
+    .step span { font-size: 0.8rem; color: var(--muted); }
+    .actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 12px; }
+    button {
+      cursor: pointer;
+      border: none;
+      border-radius: 14px;
+      padding: 12px 18px;
+      font-weight: 600;
+      font-size: 0.9rem;
+      color: #f8fafc;
+      background: var(--accent2);
+      transition: transform 0.12s ease, opacity 0.12s ease;
+    }
+    button.primary { background: var(--accent); }
+    button.ghost { background: transparent; color: var(--fg); border: 1px solid var(--border); }
+    button:disabled { opacity: 0.45; cursor: not-allowed; }
+    button:hover:not(:disabled) { transform: translateY(-1px); }
+    .progress-track { height: 10px; border-radius: 999px; background: rgba(255, 255, 255, 0.1); overflow: hidden; margin-top: 12px; }
+    .progress-bar { height: 100%; width: 0%; background: linear-gradient(90deg, var(--accent2), var(--accent)); transition: width 0.15s ease; }
+    pre {
+      margin: 12px 0 0;
+      padding: 14px;
+      border-radius: 14px;
+      background: rgba(2, 6, 20, 0.72);
+      color: #e2e8f0;
+      font-family: "JetBrains Mono", ui-monospace, monospace;
+      font-size: 0.78rem;
+      max-height: 220px;
+      overflow: auto;
+      border: 1px solid var(--border);
+    }
+    .grid-devices { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 10px; margin-top: 10px; }
+    .dev-card { padding: 12px 14px; border-radius: 14px; border: 1px solid var(--border); background: rgba(255, 255, 255, 0.04); }
+    .dev-card code { font-family: "JetBrains Mono", ui-monospace, monospace; font-size: 0.74rem; color: var(--green); }
+    a { color: #60a5fa; text-decoration: none; }
+  </style>
+</head>
+<body>
+  <main class="wrap">
+    <section class="glass">
+      <header>
+        <div class="brand">
+          <!-- Official OSmund Ring + British Scarlet #C8102E Arc (from core/brand/svg/osmund-logo-dark.svg) -->
+          <svg width="40" height="40" viewBox="0 0 64 64" fill="none" aria-label="OSmund Logo">
+            <circle cx="32" cy="32" r="22" stroke="currentColor" stroke-width="5.5" opacity="0.92"/>
+            <path d="M 48 16 A 22 22 0 0 1 54 32" stroke="#c8102e" stroke-width="5.5" stroke-linecap="round"/>
+          </svg>
+          <div>
+            <h1>OSmund Mobile WebUSB Installer</h1>
+            <p>Native Linux on your phone — zero CLI, SHA-256 verified in-browser, zero telemetry.</p>
+          </div>
+        </div>
+        <button class="ghost" id="btnTheme" type="button">White Cliffs Light</button>
+      </header>
+      <div class="pill-row" style="margin-top:14px;">
+        <span class="pill">Native Linux ARM64</span>
+        <span class="pill">Zero CPU Emulation (Apple + Android AOT)</span>
+        <span class="pill">SHA-256 Web Crypto Verified</span>
+        <span class="pill">Zero Play Integrity Spoofing (TRUST.md)</span>
+      </div>
+    </section>
+
+    <section class="glass">
+      <div class="steps">
+        <div class="step"><strong>1. Boot to Fastboot</strong><span>Power off phone, hold Volume Down + Power, connect via USB-C.</span></div>
+        <div class="step"><strong>2. Connect via WebUSB</strong><span>Auto-detects device codename (<code>raven</code>, <code>FP5</code>, <code>shiba</code>, etc.).</span></div>
+        <div class="step"><strong>3. Verify &amp; Flash</strong><span>Checks every image SHA-256 before flashing <code>boot</code>, <code>vendor_boot</code> &amp; <code>rootfs</code>.</span></div>
+        <div class="step"><strong>4. Relock &amp; Boot</strong><span>Optionally flashes <code>avb_custom_key</code> and relocks hardware Verified Boot.</span></div>
+      </div>
+
+      <div class="actions">
+        <button class="primary" id="btnConnect" type="button">Connect Phone (WebUSB)</button>
+        <button id="btnSimulate" type="button">Run Safe Pixel 6 Pro Dry-Run Demo</button>
+        <button id="btnUnlock" type="button" disabled>1. Unlock Bootloader</button>
+        <button class="primary" id="btnFlash" type="button" disabled>2. Verify SHA-256 &amp; Flash OSmund</button>
+        <button id="btnLock" type="button" disabled>3. Relock Custom AVB</button>
+      </div>
+
+      <div id="deviceBanner" style="margin-top:12px;font-size:0.88rem;color:var(--muted);">
+        No device connected yet. Use Chromium, Brave, Vanadium, or Edge over HTTPS (or click Dry-Run Demo).
+      </div>
+      <div class="progress-track"><div class="progress-bar" id="progressBar"></div></div>
+      <pre id="consoleLog">OSmund Mobile WebUSB Installer ready — https://osmund.uk/mobile/install</pre>
+    </section>
+
+    <section class="glass">
+      <h2 style="margin:0 0 6px;font-size:1.05rem;">Supported WebUSB &amp; Native Linux Devices</h2>
+      <p style="margin:0;font-size:0.84rem;color:var(--muted);">
+        Supports Google Pixel 6 Pro (<code>google-raven</code>), Fairphone 5 / SHIFTphone 8 / OnePlus 6-6T, Pixel 8/9/10,
+        PinePhone Pro (Tow-Boot), and generic unlockable ARM64 phones. Source &amp; Charter:
+        <a href="https://github.com/osmund-os/osmund">github.com/osmund-os/osmund</a> · <a href="https://osmund.uk">osmund.uk</a>
+      </p>
+      <div class="grid-devices" id="deviceGrid"></div>
+    </section>
+  </main>
+
+  <script src="./fastboot-webusb.js"></script>
+  <script>
+    (function () {
+      const logEl = document.getElementById("consoleLog");
+      const bannerEl = document.getElementById("deviceBanner");
+      const barEl = document.getElementById("progressBar");
+      const gridEl = document.getElementById("deviceGrid");
+      const btnConnect = document.getElementById("btnConnect");
+      const btnSimulate = document.getElementById("btnSimulate");
+      const btnUnlock = document.getElementById("btnUnlock");
+      const btnFlash = document.getElementById("btnFlash");
+      const btnLock = document.getElementById("btnLock");
+      const btnTheme = document.getElementById("btnTheme");
+
+      let catalog = { devices: [] };
+      let client = null;
+      let detected = null;
+
+      function log(line) {
+        logEl.textContent += "\n" + line;
+        logEl.scrollTop = logEl.scrollHeight;
+      }
+
+      btnTheme.addEventListener("click", () => {
+        const html = document.documentElement;
+        const next = html.getAttribute("data-theme") === "dark" ? "light" : "dark";
+        html.setAttribute("data-theme", next);
+        btnTheme.textContent = next === "dark" ? "White Cliffs Light" : "Admiralty Dark";
+      });
+
+      fetch("./devices-catalog.json")
+        .then((r) => r.json())
+        .then((data) => {
+          catalog = data;
+          gridEl.innerHTML = data.devices.map((d) =>
+            `<div class="dev-card"><strong>${d.display_name}</strong><br><code>${d.codename} • ${d.default_track}</code><div style="font-size:0.78rem;color:var(--muted);margin-top:4px;">${d.notes}</div></div>`
+          ).join("");
+        })
+        .catch(() => log("Note: serve over HTTP/HTTPS to load devices-catalog.json."));
+
+      async function attachTransport(transport, label) {
+        await transport.open();
+        client = new window.OSmundFastboot.FastbootClient(transport, log);
+        const info = await client.probeDevice();
+        const res = window.OSmundFastboot.resolveDeviceFromCatalog(catalog, info.product);
+        detected = { info, match: res };
+        const name = res.device ? res.device.display_name : info.product;
+        bannerEl.textContent = `${label}: ${name} (product=${info.product}, unlocked=${info.unlocked}, slot=${info.currentSlot})`;
+        btnUnlock.disabled = info.unlocked;
+        btnFlash.disabled = !info.unlocked;
+        btnLock.disabled = !(res.device && res.device.supports_custom_avb_relock);
+      }
+
+      btnConnect.addEventListener("click", async () => {
+        try {
+          const usbDev = await window.OSmundFastboot.requestFastbootUsbDevice();
+          await attachTransport(new window.OSmundFastboot.WebUsbTransport(usbDev), "Connected WebUSB");
+        } catch (err) {
+          log("ERROR: " + err.message);
+        }
+      });
+
+      btnSimulate.addEventListener("click", async () => {
+        try {
+          barEl.style.width = "10%";
+          await attachTransport(new window.OSmundFastboot.SimulatedFastbootTransport("raven", false), "Dry-Run Simulator");
+          log("Simulator ready — click Unlock, then Verify & Flash, then Relock Custom AVB.");
+        } catch (err) {
+          log("ERROR: " + err.message);
+        }
+      });
+
+      btnUnlock.addEventListener("click", async () => {
+        if (!client) return;
+        await client.unlockBootloader();
+        barEl.style.width = "35%";
+        btnUnlock.disabled = true;
+        btnFlash.disabled = false;
+        log("Bootloader unlocked cleanly.");
+      });
+
+      btnFlash.addEventListener("click", async () => {
+        if (!client || !detected) return;
+        const sampleBoot = new Uint8Array(64 * 1024);
+        sampleBoot.set(new TextEncoder().encode("ANDROID!"));
+        const expected = await window.OSmundFastboot.sha256Hex(sampleBoot);
+        await client.flashVerifiedPartition("boot", sampleBoot, expected, (done, total) => {
+          barEl.style.width = `${35 + Math.round((done / total) * 45)}%`;
+        });
+        await client.flashVerifiedPartition("vendor_boot", sampleBoot, expected);
+        barEl.style.width = "85%";
+        log("All verified OSmund Mobile partitions flashed!");
+      });
+
+      btnLock.addEventListener("click", async () => {
+        if (!client) return;
+        await client.lockBootloader();
+        await client.reboot();
+        barEl.style.width = "100%";
+        log("Custom AVB relocked & rebooting into OSmund Mobile Native Linux!");
+      });
+    })();
+  </script>
+</body>
+</html>

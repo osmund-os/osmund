@@ -1,0 +1,73 @@
+{
+  "schema_version": "1.0.0",
+  "release_base_url": "https://osmund.uk/releases/mobile",
+  "repo_url": "https://github.com/osmund-os/osmund",
+  "trust_charter_url": "https://osmund.uk/trust",
+  "devices": [
+    {
+      "codename": "google-raven",
+      "display_name": "Google Pixel 6 Pro",
+      "fastboot_products": ["raven", "oriole", "bluejay"],
+      "soc": "Google Tensor GS101",
+      "default_track": "native-mainline",
+      "webusb_supported": true,
+      "supports_custom_avb_relock": true,
+      "avb_key_partition": "avb_custom_key",
+      "partitions": ["boot", "vendor_boot", "userdata"],
+      "uk_emv_recommendation": "Garmin Pay (direct Starling/Monzo/Chase/Revolut) or Fidesmo ring on Native Linux; Apple .pkpass & Google Wallet passes native.",
+      "notes": "Reference Device #1. Mainline GS101 kernel bring-up active; supports full Android Boot Image v4 + custom AVB relock."
+    },
+    {
+      "codename": "qualcomm-fairphone5",
+      "display_name": "Fairphone 5 / SHIFTphone 8 / OnePlus 6-6T",
+      "fastboot_products": ["FP5", "FP4", "axolotl", "enchilada", "fajita"],
+      "soc": "Qualcomm Snapdragon / QCM6490 (Adreno Turnip)",
+      "default_track": "native-mainline",
+      "webusb_supported": true,
+      "supports_custom_avb_relock": true,
+      "avb_key_partition": "avb_custom_key",
+      "partitions": ["boot", "vendor_boot", "userdata"],
+      "uk_emv_recommendation": "Garmin Pay (direct UK banks) or Fidesmo ring on Pure Native Mainline Linux.",
+      "notes": "Flagship daily-driver Native Mainline Linux target with upstream Mesa Turnip GPU, Wi-Fi, audio & zero-emulation Apple/Android AOT sandboxes."
+    },
+    {
+      "codename": "google-pixel-modern",
+      "display_name": "Google Pixel 8 / 9 / 10 Series",
+      "fastboot_products": ["shiba", "husky", "akita", "tokay", "caiman", "komodo"],
+      "soc": "Google Tensor G3 / G4 / G5",
+      "default_track": "native-halium",
+      "webusb_supported": true,
+      "supports_custom_avb_relock": true,
+      "avb_key_partition": "avb_custom_key",
+      "partitions": ["boot", "vendor_boot", "userdata"],
+      "uk_emv_recommendation": "Garmin Pay / Fidesmo on Native Linux; 7-year Titan M2 firmware window + USB-C DisplayPort desktop convergence.",
+      "notes": "Active 7-year vendor security window with full WebUSB Fastboot + custom AVB relock."
+    },
+    {
+      "codename": "linux-first-pinephonepro",
+      "display_name": "PinePhone Pro / Librem 5 / FuriPhone",
+      "fastboot_products": ["pinephonepro", "librem5", "flx1"],
+      "soc": "Rockchip RK3399S / i.MX8MQ",
+      "default_track": "native-mainline",
+      "webusb_supported": false,
+      "supports_custom_avb_relock": false,
+      "avb_key_partition": "none-uboot-luks2",
+      "partitions": ["rootfs"],
+      "uk_emv_recommendation": "Garmin Pay / Fidesmo wearable or physical contactless card.",
+      "notes": "Flashes directly via Tow-Boot USB Mass Storage / SD card image rather than Android Fastboot."
+    },
+    {
+      "codename": "generic-arm64-phone",
+      "display_name": "Generic Unlockable ARM64 Smartphone",
+      "fastboot_products": [],
+      "soc": "ARM64 SoC (Qualcomm / MediaTek / Exynos / Tensor)",
+      "default_track": "native-halium",
+      "webusb_supported": true,
+      "supports_custom_avb_relock": false,
+      "avb_key_partition": "stock-or-halium-unlocked",
+      "partitions": ["boot", "userdata"],
+      "uk_emv_recommendation": "Garmin Pay / Fidesmo on Native Linux (or Google Wallet on stock factory-locked Companion mode).",
+      "notes": "Universal onboarding flow: probes fastboot variables and prepares a tailored OSmund Mobile bundle."
+    }
+  ]
+}

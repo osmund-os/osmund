@@ -21,7 +21,7 @@ on:
 
 jobs:
   mobile-rust-and-validation:
-    name: Rust Adapter, Profiles, Gesture Physics & Dry-Run Scripts
+    name: Rust Adapter, Profiles, Liquid Glass Shell & Scripts
     runs-on: ubuntu-latest
     env:
       RUSTFLAGS: "-D warnings"
@@ -48,29 +48,35 @@ jobs:
       - name: Run osmund-mobile unit & integration tests
         run: cargo test --manifest-path os/mobile/Cargo.toml --all-targets
 
-      - name: Validate device manifests, canonical theme parity, QML tokens & UK payment sandbox
+      - name: Validate device manifests, canonical theme parity, Liquid Glass QML, WebUSB & Wallet specs
         run: |
           python3 core/scripts/generate-themes.py --check
           python3 os/mobile/tests/test-mobile-profiles.py
           node os/mobile/tests/test-gesture-physics.mjs
+          node os/mobile/tests/test-webusb-fastboot.mjs
 
-      - name: Lint and dry-run test universal build, flash, and benchmark scripts
+      - name: Lint and smoke-test scripts, CLI & benchmarks
         run: |
           set -euo pipefail
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends shellcheck jq
 
-          bash -n os/mobile/scripts/build-mobile-image.sh
-          bash -n os/mobile/scripts/flash-mobile-device.sh
-          bash -n os/mobile/scripts/bench-mobile.sh
+          bash -n os/mobile/scripts/build-mobile-image.sh \
+                  os/mobile/scripts/flash-mobile-device.sh \
+                  os/mobile/scripts/bench-mobile.sh \
+                  os/mobile/scripts/qemu-boot-test.sh \
+                  os/mobile/image/build-osmund-mobile-os.sh \
+                  os/mobile/image/gs101-kernel-bringup.sh
           shellcheck os/mobile/scripts/build-mobile-image.sh \
                      os/mobile/scripts/flash-mobile-device.sh \
-                     os/mobile/scripts/bench-mobile.sh
+                     os/mobile/scripts/bench-mobile.sh \
+                     os/mobile/scripts/qemu-boot-test.sh \
+                     os/mobile/image/build-osmund-mobile-os.sh \
+                     os/mobile/image/gs101-kernel-bringup.sh
 
           TMPDIR="$(mktemp -d)"
           trap 'rm -rf "$TMPDIR"' EXIT
 
-          # Test Pixel 6 Pro (raven) + Fairphone 5 + Generic ARM64 onboarding builds
           for dev in google-raven qualcomm-fairphone5 generic-arm64-phone; do
             bash os/mobile/scripts/build-mobile-image.sh \
               --device "$dev" \
@@ -89,10 +95,77 @@ jobs:
             bash os/mobile/scripts/flash-mobile-device.sh --device "$dev" --dry-run
           done
 
+          cargo run --manifest-path os/mobile/Cargo.toml --quiet -- nfcd-selftest
           cargo run --manifest-path os/mobile/Cargo.toml --quiet -- runtimes --device google-raven >/dev/null
           cargo run --manifest-path os/mobile/Cargo.toml --quiet -- wallet --device google-raven >/dev/null
           cargo run --manifest-path os/mobile/Cargo.toml --quiet -- app-sandbox --ecosystem apple --app uk.osmund.notes --device google-raven >/dev/null
           cargo run --manifest-path os/mobile/Cargo.toml --quiet -- app-sandbox --ecosystem android --app org.signal.messenger --device qualcomm-fairphone5 >/dev/null
 
-          # Run reproducible benchmarks across all device families
           bash os/mobile/scripts/bench-mobile.sh --all
+
+  qemu-arm64-boot-and-image:
+    name: Build Real ARM64 OS Images (boot.img + rootfs.img) & QEMU ARM64 Boot Test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-unknown-linux-musl
+
+      - name: Install ARM64 QEMU, DTC, SquashFS & ext4 image tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            qemu-system-arm \
+            device-tree-compiler \
+            squashfs-tools \
+            e2fsprogs \
+            cpio \
+            curl \
+            jq
+
+      - name: Cross-compile static aarch64 osmund-mobile binary (zero unsafe)
+        run: |
+          RUSTFLAGS="-C linker=rust-lld -C link-self-contained=yes" \
+            cargo build --manifest-path os/mobile/Cargo.toml --release --target aarch64-unknown-linux-musl
+          file os/mobile/target/aarch64-unknown-linux-musl/release/osmund-mobile
+
+      - name: Fetch real upstream ARM64 Linux kernel + static aarch64 busybox for QEMU boot
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/osmund-qemu-assets/kernel /tmp/osmund-qemu-assets/bb
+          ALPINE_BASE="https://dl-cdn.alpinelinux.org/alpine/v3.21/main/aarch64"
+          curl -fsSL "${ALPINE_BASE}/APKINDEX.tar.gz" | tar -xzO APKINDEX > /tmp/osmund-qemu-assets/APKINDEX
+          KVER="$(awk '/^P:linux-virt$/{f=1;next} f && /^V:/{sub(/^V:/,""); print; exit}' /tmp/osmund-qemu-assets/APKINDEX)"
+          BVER="$(awk '/^P:busybox-static$/{f=1;next} f && /^V:/{sub(/^V:/,""); print; exit}' /tmp/osmund-qemu-assets/APKINDEX)"
+          echo "Fetching Alpine ARM64 linux-virt=${KVER} and busybox-static=${BVER}..."
+          curl -fsSL "${ALPINE_BASE}/linux-virt-${KVER}.apk" | tar -xz -C /tmp/osmund-qemu-assets/kernel 2>/dev/null || true
+          curl -fsSL "${ALPINE_BASE}/busybox-static-${BVER}.apk" | tar -xz -C /tmp/osmund-qemu-assets/bb 2>/dev/null || true
+          test -f /tmp/osmund-qemu-assets/kernel/boot/vmlinuz-virt
+          test -x /tmp/osmund-qemu-assets/bb/bin/busybox.static
+
+      - name: Build real boot.img, vendor_boot.img, rootfs.img, rootfs.squashfs & boot in QEMU ARM64
+        run: |
+          set -euo pipefail
+          bash os/mobile/scripts/qemu-boot-test.sh \
+            --device google-raven \
+            --arch aarch64 \
+            --kernel /tmp/osmund-qemu-assets/kernel/boot/vmlinuz-virt \
+            --modules-dir /tmp/osmund-qemu-assets/kernel/lib/modules \
+            --busybox /tmp/osmund-qemu-assets/bb/bin/busybox.static \
+            --osmund-bin "$PWD/os/mobile/target/aarch64-unknown-linux-musl/release/osmund-mobile" \
+            --image-dir "$PWD/os/mobile/out/ci-arm64"
+
+      - name: Upload verified OSmund Mobile ARM64 boot artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: osmund-mobile-google-raven-arm64-images
+          path: |
+            os/mobile/out/ci-arm64/out/google-raven/boot.img
+            os/mobile/out/ci-arm64/out/google-raven/vendor_boot.img
+            os/mobile/out/ci-arm64/out/google-raven/rootfs.squashfs
+            os/mobile/out/ci-arm64/out/google-raven/SHA256SUMS
+            os/mobile/out/ci-arm64/out/google-raven/image-manifest.json
+            os/mobile/out/ci-arm64/out/google-raven/qemu-boot.log
+          retention-days: 7

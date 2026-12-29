@@ -1,0 +1,57 @@
+// SPDX-License-Identifier: MIT
+// OSmund Mobile Device Tree — Google Pixel 6 Pro (google-raven, Tensor GS101)
+// Compiles cleanly with `dtc -I dts -O dtb -o gs101-raven.dtb gs101-raven-overlay.dts`
+// for inclusion in `vendor_boot.img` v4 alongside `linux-postmarketos-gs101`.
+
+/dts-v1/;
+
+/ {
+	model = "Google Pixel 6 Pro (OSmund Mobile Native Linux)";
+	compatible = "google,gs101-raven", "google,gs101";
+	#address-cells = <2>;
+	#size-cells = <2>;
+
+	chosen {
+		bootargs = "console=ttySAC0,115200n8 clk_ignore_unused pd_ignore_unused earlycon=exynos4210,0x10a00000 osmund.mobile=1 osmund.device=google-raven";
+		stdout-path = "serial0:115200n8";
+	};
+
+	osmund-mobile {
+		compatible = "osmund,mobile-board-v1";
+		device-codename = "google-raven";
+		soc-name = "google-tensor-gs101";
+		display-panel = "samsung,s6e3hc3-ltpo-oled";
+		display-width-px = <1440>;
+		display-height-px = <3120>;
+		vrr-min-hz = <10>;
+		vrr-max-hz = <120>;
+		gpu-model = "arm,mali-g78-mp20";
+		modem-model = "samsung,exynos-5123b-pcie";
+		wifi-bt-model = "brcm,bcm4389-pcie";
+		audio-amp = "cirrus,cs35l41";
+		nfc-controller = "st,st21nfc";
+		hsm-controller = "google,titan-m2";
+		ai-idle-ram-mb = <0>;
+	};
+
+	soc@0 {
+		compatible = "simple-bus";
+		#address-cells = <2>;
+		#size-cells = <2>;
+		ranges;
+
+		serial0: serial@10a00000 {
+			compatible = "google,gs101-uart", "samsung,exynos850-uart";
+			reg = <0x0 0x10a00000 0x0 0x100>;
+			status = "okay";
+		};
+
+		nfc@8 {
+			compatible = "st,st21nfc";
+			reg = <0x0 0x00000008 0x0 0x10>;
+			osmund,nfc-require-unlock;
+			osmund,nfc-auto-disarm-secs = <15>;
+			status = "okay";
+		};
+	};
+};

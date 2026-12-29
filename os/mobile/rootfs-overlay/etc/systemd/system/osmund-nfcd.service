@@ -1,0 +1,16 @@
+[Unit]
+Description=OSmund Mobile NFC-on-Unlock ISO-DEP APDU Router (osmund-nfcd)
+After=osmund-mobiled.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/bin/osmund-mobile nfcd-selftest
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateNetwork=true
+MemoryMax=16M
+
+[Install]
+WantedBy=multi-user.target

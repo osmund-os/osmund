@@ -1,0 +1,16 @@
+# OSmund Mobile Hardware Bring-Up udev Rules (Pixel 6 Pro Tensor GS101 + Universal ARM64)
+# Display backlight (Samsung S6E3HC3 120Hz LTPO OLED)
+SUBSYSTEM=="backlight", ACTION=="add", RUN+="/bin/chgrp video /sys/class/backlight/%k/brightness", RUN+="/bin/chmod g+w /sys/class/backlight/%k/brightness"
+
+# Mali-G78 / Panfrost / Adreno DRM render node permissions
+SUBSYSTEM=="drm", KERNEL=="renderD*", GROUP="video", MODE="0660"
+
+# STMicroelectronics ST21NFC / NXP SN110T NFC controller (restricted to osmund-nfcd group)
+SUBSYSTEM=="nfc", GROUP="osmund-nfc", MODE="0660"
+KERNEL=="st21nfc|nxp-nci", GROUP="osmund-nfc", MODE="0660"
+
+# Touchscreen & hardware volume/power buttons
+SUBSYSTEM=="input", KERNEL=="event*", GROUP="input", MODE="0660"
+
+# ModemManager 5G/VoLTE/eSIM device tagging (Samsung S5123 / Qualcomm QMI / MBIM)
+SUBSYSTEM=="wwan", ENV{ID_MM_DEVICE_PROCESS}="1"

@@ -59,7 +59,13 @@ def validate_themes_and_qml() -> None:
     assert_true("vfr = true" in wm_text, "osmund-wm-mobile.conf must enable VFR for mobile battery life")
     assert_true("rounding = 22" in wm_text, "osmund-wm-mobile.conf must align with Liquid Glass radius 22")
     assert_true(GLASS_RIM_QML.is_file(), "missing Apple-grade MobileGlassRim.qml")
+    for req_qml in ("LockScreen.qml", "QuickSettingsDrawer.qml", "VirtualKeyboard.qml", "AppLauncherGrid.qml"):
+        assert_true((MOBILE_ROOT / "shell" / req_qml).is_file(), f"missing mobile shell screen: {req_qml}")
     assert_true("MobileGlassRim" in shell_text, "MobileShell.qml must render MobileGlassRim")
+    assert_true("LockScreen" in shell_text, "MobileShell.qml must integrate LockScreen")
+    assert_true("QuickSettingsDrawer" in shell_text, "MobileShell.qml must integrate QuickSettingsDrawer")
+    assert_true("VirtualKeyboard" in shell_text, "MobileShell.qml must integrate VirtualKeyboard")
+    assert_true("AppLauncherGrid" in shell_text, "MobileShell.qml must integrate AppLauncherGrid")
     assert_true("osmund-logo-dark.svg" in shell_text, "MobileShell.qml must reference canonical OSmund brand SVG")
     assert_true("obuntu" not in shell_text.lower(), "MobileShell.qml must not carry legacy obuntu branding")
 
@@ -162,12 +168,27 @@ def validate_app_runtimes_and_brand() -> None:
     assert_true((REPO_ROOT / brand["brand_logo_light"]).is_file(), "missing canonical light OSmund logo SVG")
 
 
+def validate_brand_and_links() -> None:
+    """Enforce zero leftover obuntu.dev links or obuntu logos across os/mobile/."""
+    for sub in ("shell", "compositor", "profiles", "rootfs-overlay", "image"):
+        base = MOBILE_ROOT / sub
+        if not base.exists():
+            continue
+        for p in base.rglob("*"):
+            if not p.is_file():
+                continue
+            txt = p.read_text(encoding="utf-8", errors="ignore").lower()
+            assert_true("obuntu.dev" not in txt, f"{p}: leftover obuntu.dev link forbidden")
+            assert_true("obuntu-logo" not in txt, f"{p}: leftover obuntu logo forbidden")
+
+
 def main() -> int:
     validate_themes_and_qml()
     validate_device_profiles()
     validate_payment_sandbox()
     validate_android_sandbox()
     validate_app_runtimes_and_brand()
+    validate_brand_and_links()
     print("OK: OSmund Mobile Native-Linux profiles, zero-emulation Apple/Android AOT, Liquid Glass brand parity, and Wallet specs validated.")
     return 0
 
