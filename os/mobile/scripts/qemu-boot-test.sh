@@ -113,6 +113,7 @@ if [[ "${ARCH}" == "aarch64" ]]; then
     -cpu cortex-a72 \
     -smp 2 \
     -m 1024 \
+    -nic none \
     -display none \
     -monitor none \
     -serial "file:${LOG_FILE}" \
@@ -131,6 +132,7 @@ else
     "${KVM_ARGS[@]}" \
     -M pc \
     -m 1024 \
+    -nic none \
     -display none \
     -monitor none \
     -serial "file:${LOG_FILE}" \
