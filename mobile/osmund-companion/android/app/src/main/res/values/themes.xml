@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- White Cliffs of Dover Chalk Light (default day theme) -->
+    <style name="Theme.OsmundCompanion" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:statusBarColor">#F7F5F0</item>
+        <item name="android:navigationBarColor">#EFECE4</item>
+        <item name="android:windowBackground">#F7F5F0</item>
+        <item name="android:windowLightStatusBar">true</item>
+    </style>
+</resources>

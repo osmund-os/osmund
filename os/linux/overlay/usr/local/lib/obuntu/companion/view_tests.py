@@ -71,8 +71,8 @@ class Vectors(unittest.TestCase):
     """The same numbers the Android and iPhone apps are tested with."""
 
     def test_keys_and_records_match_the_shared_vectors(self) -> None:
-        f = next((d / "mobile/obuntu-companion/test-vectors.json" for d in pathlib.Path(__file__).resolve().parents
-                  if (d / "mobile/obuntu-companion/test-vectors.json").is_file()), None)
+        f = next((d / "mobile/osmund-companion/test-vectors.json" for d in pathlib.Path(__file__).resolve().parents
+                  if (d / "mobile/osmund-companion/test-vectors.json").is_file()), None)
         if f is None:
             self.skipTest("not in the source tree")
         v = json.loads(f.read_text())

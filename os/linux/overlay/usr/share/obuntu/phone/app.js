@@ -1,4 +1,4 @@
-/* Obuntu phone companion web app. Vanilla JS, no inline code (strict CSP), text only via textContent. */
+/* OSmund phone companion web app. Vanilla JS, no inline code (strict CSP), text only via textContent. */
 (function () {
   'use strict';
   const C = OPhoneCrypto;
@@ -35,7 +35,7 @@
     const cred = await navigator.credentials.create({
       publicKey: {
         challenge: C.unb64u(opt.challenge),
-        rp: { id: opt.rp_id, name: opt.rp_name || 'Obuntu' },
+        rp: { id: opt.rp_id, name: opt.rp_name || 'OSmund' },
         user: { id: C.unb64u(opt.user_id), name: opt.user_name || dev.name, displayName: opt.user_name || dev.name },
         pubKeyCredParams: [{ type: 'public-key', alg: -7 }],
         authenticatorSelection: { authenticatorAttachment: 'platform', userVerification: 'required', residentKey: 'discouraged' },

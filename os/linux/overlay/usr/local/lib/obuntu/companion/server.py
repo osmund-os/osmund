@@ -63,7 +63,7 @@ MAX_CONNECTIONS = 16
 NATIVE_CARD_KINDS = ("approval", "access", "password", "system-auth", "usb-auth", "os-permission")
 SSE_MAX_TOTAL = 8
 SSE_MAX_PER_DEVICE = 2
-PQ_NEEDED = ("This computer only accepts quantum-safe passwords. Update the Obuntu app on this phone "
+PQ_NEEDED = ("This computer only accepts quantum-safe passwords. Update the OSmund app on this phone "
              "(the web page cannot do post-quantum encryption yet).")
 SSE_PING_INTERVAL = 25.0
 # Password and permission cards wake the stream at once (EventHub.wake). These two only cover what cannot: an AI approval
@@ -593,7 +593,7 @@ class App:
                 return S(200, {
                     "challenge": core.b64u(chal),
                     "rp_id": rp_id,
-                    "rp_name": "Obuntu",
+                    "rp_name": "OSmund",
                     "user_id": core.b64u(dev["id"].encode("utf-8")),
                     "user_name": dev["name"],
                 })
@@ -848,12 +848,16 @@ def ca_response(ca_dir: pathlib.Path, path: str) -> tuple[int, dict[str, str], b
 SETUP_CSP = "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
 _HOST_RE = re.compile(r"^(\[[0-9A-Fa-f:.]+\]|[A-Za-z0-9.-]{1,253})(:\d{1,5})?$")
 SETUP_PAGE = """<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="theme-color" content="#0b0b0c"><title>Obuntu: trust this computer</title><style>
-body{margin:0;background:#0b0b0c;color:#ececee;font:16px/1.45 system-ui,-apple-system,sans-serif;padding:18px;max-width:34rem;margin:auto}
-h1{font-size:1.3rem}h2{font-size:1rem;margin:1.4rem 0 .4rem}a.b{display:block;text-align:center;padding:14px;margin:.5rem 0;border-radius:12px;background:#ececee;color:#0b0b0c;font-weight:600;text-decoration:none}
-a.s{background:#151517;color:#ececee;border:1px solid #2a2a2e}ol{padding-left:1.2rem}li{margin:.3rem 0}.m{color:#8d8d94;font-size:.9rem}</style></head><body>
-<h1>Make the warning go away</h1>
-<p>This page installs your Obuntu computer's own certificate authority, once, so the phone companion opens without a security warning. It holds no passwords and no pairing code.</p>
+<meta name="theme-color" content="#040b1c" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#f7f5f0" media="(prefers-color-scheme: light)">
+<title>OSmund: trust this computer</title><style>
+:root{--bg:#040b1c;--surface:#06132e;--line:#1e3e82;--fg:#f8fafc;--muted:#94a3b8;--accent:#c8102e;--on-accent:#f8fafc;color-scheme:dark}
+@media (prefers-color-scheme: light){:root{--bg:#f7f5f0;--surface:#efece4;--line:#d8d2c5;--fg:#0d1b2a;--muted:#4b5b6b;--accent:#c8102e;--on-accent:#f8fafc;color-scheme:light}}
+body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.45 system-ui,-apple-system,sans-serif;padding:18px;max-width:34rem;margin:auto}
+h1{font-size:1.3rem}h2{font-size:1rem;margin:1.4rem 0 .4rem}a.b{display:block;text-align:center;padding:14px;margin:.5rem 0;border-radius:12px;background:var(--accent);color:var(--on-accent);font-weight:600;text-decoration:none}
+a.s{background:var(--surface);color:var(--fg);border:1px solid var(--line)}ol{padding-left:1.2rem}li{margin:.3rem 0}.m{color:var(--muted);font-size:.9rem}</style></head><body>
+<h1>Trust this OSmund computer</h1>
+<p>This page installs your OSmund computer's own certificate authority, once, so the phone companion opens without a security warning. It holds no passwords and no pairing code.</p>
 <h2>iPhone / iPad</h2>
 <a class="b" href="/ca.mobileconfig">Install profile for iPhone / iPad</a>
 <ol><li>Tap the button, then <b>Allow</b>.</li><li>Settings &rarr; <b>Profile Downloaded</b> &rarr; <b>Install</b>.</li><li>Settings &rarr; General &rarr; About &rarr; <b>Certificate Trust Settings</b> &rarr; turn on full trust for <b>Obuntu Phone CA</b>.</li></ol>
@@ -861,7 +865,7 @@ a.s{background:#151517;color:#ececee;border:1px solid #2a2a2e}ol{padding-left:1.
 <a class="b" href="/ca.crt">Download certificate for Android</a>
 <ol><li>Tap the button and save the file.</li><li>Settings &rarr; Security (or Security &amp; privacy) &rarr; <b>Encryption &amp; credentials</b> &rarr; <b>Install a certificate</b> &rarr; <b>CA certificate</b>.</li><li>Pick <b>obuntu-phone-ca.crt</b> and confirm.</li></ol>
 <h2>Then</h2>
-<a class="b s" href="__APP__">Open the Obuntu companion</a>
+<a class="b s" href="__APP__">Open the OSmund companion</a>
 <p class="m">The certificate only vouches for private-network addresses and Tailscale names. With Tailscale HTTPS Certificates turned on you do not need this step at all.</p>
 </body></html>"""
 

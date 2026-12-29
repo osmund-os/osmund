@@ -5,7 +5,7 @@ import QtQuick.Layouts
 import qs.controls
 import qs.theme
 
-// Phone companion (optional, off by default): see Obuntu's notifications and answer its approval and password
+// Phone companion (optional, off by default): see OSmund's notifications and answer its approval and password
 // cards from a paired phone, over Tailscale or a private network you choose. Opened from Super+Space, Connect,
 // Phone companion, or `obuntu-phone open`. Behind it: obuntu-phone (status --json, on|off, interface add|remove,
 // firewall allow, pair --json, pair-cancel, remove ID, ca-qr --json, polkit on|off, locked on|off). Organisation policy greys the
@@ -280,7 +280,7 @@ ColumnLayout {
             }
             Text {
                 Layout.fillWidth: true; wrapMode: Text.Wrap
-                text: "1  Open Obuntu Companion on your phone\n2  Tap Scan the code and point it here\n3  Type your password for " + (ph.info.pair_user ? "\"" + ph.info.pair_user + "\"" : "this computer")
+                text: "1  Open OSmund Companion on your phone\n2  Tap Scan the code and point it here\n3  Type your password for " + (ph.info.pair_user ? "\"" + ph.info.pair_user + "\"" : "this computer")
                 color: Theme.c.fg; font.family: Theme.font; font.pixelSize: Theme.textSm; lineHeight: 1.3
             }
             Text {
@@ -304,14 +304,14 @@ ColumnLayout {
             implicitHeight: 36
             icon: "󰏲"
             text: (ph.info.devices || []).length ? "Pair another phone" : "Pair a phone"
-            description: "Shows a code to scan with the Obuntu Companion app"
+            description: "Shows a code to scan with the OSmund Companion app"
             enabled_: (ph.info.urls || []).length > 0 && !pairProc.running
             onClicked: ph.startPair()
         }
         Text {
             visible: (ph.info.devices || []).length === 0 && !ph.pair
             Layout.fillWidth: true; wrapMode: Text.Wrap
-            text: "No phone yet. Install Obuntu Companion on your phone, then pair it here."
+            text: "No phone yet. Install OSmund Companion on your phone, then pair it here."
             color: Theme.c.muted; font.family: Theme.font; font.pixelSize: Theme.textSm
         }
         Repeater {
@@ -368,7 +368,7 @@ ColumnLayout {
             Text {
                 Layout.fillWidth: true; wrapMode: Text.Wrap
                 text: ph.info.all_alerts ? "Every app's alerts also go to your phone, chat and mail included."
-                      : "Off: your phone gets Obuntu's own alerts only (security, malware, updates, requests)."
+                      : "Off: your phone gets OSmund's own alerts only (security, malware, updates, requests)."
                 color: Theme.c.muted; font.family: Theme.font; font.pixelSize: Theme.textSm
             }
         }
@@ -485,7 +485,7 @@ ColumnLayout {
                         kind: "secondary"
                         implicitHeight: 24
                         text: "Allow"
-                        description: "Obuntu's firewall blocks incoming connections; this lets your phone reach it on " + modelData.name + " (asks for your password)"
+                        description: "OSmund's firewall blocks incoming connections; this lets your phone reach it on " + modelData.name + " (asks for your password)"
                         onClicked: ph.cmd(["firewall", "allow", modelData.name])
                     }
                 }
@@ -608,7 +608,7 @@ ColumnLayout {
                     const s = ph.screenInfo.session;
                     if (!s) return "";
                     if (s.mode === "dex") return (s.resolution ? s.resolution + " virtual desktop" : "Android DeX desktop") + (s.serial ? " · " + s.serial : "");
-                    if (s.mode === "ios") return "AirPlay receiver: " + (s.title || "Obuntu");
+                    if (s.mode === "ios") return "AirPlay receiver: " + (s.title || "OSmund");
                     return "Android screen" + (s.serial ? " · " + s.serial : "");
                 }
                 textFormat: Text.PlainText
@@ -618,7 +618,7 @@ ColumnLayout {
         Text {
             visible: (ph.screenDevices || []).length === 0
             Layout.fillWidth: true; wrapMode: Text.Wrap
-            text: "No phone detected. Plug in an Android phone with USB debugging, pair wireless ADB (obuntu-phone screen pair), or tap iOS Screen (AirPlay) and pick Obuntu in Control Center."
+            text: "No phone detected. Plug in an Android phone with USB debugging, pair wireless ADB (obuntu-phone screen pair), or tap iOS Screen (AirPlay) and pick OSmund in Control Center."
             color: Theme.c.muted; font.family: Theme.font; font.pixelSize: Theme.textSm
         }
         Repeater {
@@ -689,7 +689,7 @@ ColumnLayout {
                 kind: "secondary"
                 implicitHeight: 28
                 text: "iOS Screen (AirPlay)"
-                description: "Start an AirPlay receiver (uxplay) to mirror iPhone or iPad video and audio into an Obuntu window"
+                description: "Start an AirPlay receiver (uxplay) to mirror iPhone or iPad video and audio into an OSmund window"
                 enabled_: !actProc.running && !!ph.screenTools.uxplay
                 onClicked: ph.startScreen("ios")
             }

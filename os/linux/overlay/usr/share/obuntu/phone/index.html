@@ -3,24 +3,28 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#0b0b0c">
-<meta name="application-name" content="Obuntu Companion">
+<meta name="theme-color" content="#040b1c" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#f7f5f0" media="(prefers-color-scheme: light)">
+<meta name="application-name" content="OSmund Companion">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-title" content="Obuntu">
+<meta name="apple-mobile-web-app-title" content="OSmund">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<title>Obuntu Companion</title>
+<title>OSmund Companion</title>
 <link rel="manifest" href="/manifest.webmanifest">
 <link rel="icon" href="/icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="/icon-180.png">
 <link rel="stylesheet" href="/style.css">
 </head>
 <body>
-<header><span class="logo">Obuntu</span><span id="conn" class="conn" role="status">connecting</span></header>
+<header>
+  <span class="brand"><img class="brand-mark" src="/icon.svg" alt="" width="24" height="24"><span class="logo">OSmund</span></span>
+  <span id="conn" class="conn" role="status">connecting</span>
+</header>
 <main>
   <section id="pair" hidden>
     <h1>Pair this phone</h1>
-    <p id="pairInfo">This links this phone to your Obuntu computer. Only you, from this phone, will be able to see its notifications and answer its cards.</p>
+    <p id="pairInfo">This links this phone to your OSmund computer. Only you, from this phone, will be able to see its notifications and answer its cards.</p>
     <label for="devName">Name for this phone</label>
     <input id="devName" maxlength="32" value="Phone" autocomplete="off">
     <label for="loginPw">Login password of <b id="pairUser">your account</b> on the computer</label>
@@ -44,7 +48,7 @@
   </section>
   <section id="lost" hidden>
     <h1>Not paired</h1>
-    <p>On your Obuntu computer open Super+Space, Connect, Phone companion, press Pair a phone and scan the code with this phone's camera.</p>
+    <p>On your OSmund computer open Super+Space, Connect, Phone companion, press Pair a phone and scan the code with this phone's camera.</p>
   </section>
 </main>
 <script src="/crypto.js"></script>
