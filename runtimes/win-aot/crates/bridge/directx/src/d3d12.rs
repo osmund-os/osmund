@@ -4,6 +4,7 @@
 
 #![allow(non_snake_case, non_camel_case_types)]
 
+use crate::raster::{RasterViewport, ScissorRect, TOPOLOGY_TRIANGLELIST};
 use crate::shader::{compile_shader_to_spirv, CompiledSpirv, ShaderStage};
 use crate::SwapChainObj;
 use obuntu_win_runtime::handles::KernelObject;
@@ -109,6 +110,22 @@ pub struct D3d12Rect {
     pub bottom: i32,
 }
 
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct D3d12VertexBufferView {
+    pub buffer_location: u64,
+    pub size_in_bytes: u32,
+    pub stride_in_bytes: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct D3d12IndexBufferView {
+    pub buffer_location: u64,
+    pub size_in_bytes: u32,
+    pub format: u32,
+}
+
 // ---------- Recorded D3D12 Command Stream ----------
 
 #[derive(Clone)]
@@ -128,8 +145,8 @@ pub enum D3d12Command {
     SetDescriptorHeaps { count: u32 },
     SetRoot32BitConstants { root_idx: u32, num_values: u32, first_val: u32 },
     SetRootCbv { root_idx: u32, gpu_va: u64 },
-    SetVertexBuffers { start_slot: u32, num_views: u32 },
-    SetIndexBuffer { gpu_va: u64, size_bytes: u32 },
+    SetVertexBuffers { start_slot: u32, num_views: u32, gpu_va: u64, size_bytes: u32, stride_bytes: u32 },
+    SetIndexBuffer { gpu_va: u64, size_bytes: u32, is_u32: bool },
     SetRenderTargets { num_rtvs: u32, first_rtv: usize },
     DrawInstanced { vertex_count: u32, instance_count: u32, start_vertex: u32, start_instance: u32 },
     DrawIndexedInstanced { index_count: u32, instance_count: u32, start_index: u32, base_vertex: i32, start_instance: u32 },
@@ -141,6 +158,24 @@ static RTV_BINDINGS: OnceLock<Mutex<HashMap<usize, usize>>> = OnceLock::new();
 
 fn rtv_bindings() -> &'static Mutex<HashMap<usize, usize>> {
     RTV_BINDINGS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+// Global GPU Virtual Address -> (D3d12ResourceObj pointer, byte_size) table for real vertex/index fetches
+static GPU_VA_REGISTRY: OnceLock<Mutex<Vec<(u64, u64, usize)>>> = OnceLock::new();
+
+fn gpu_va_registry() -> &'static Mutex<Vec<(u64, u64, usize)>> {
+    GPU_VA_REGISTRY.get_or_init(|| Mutex::new(Vec::new()))
+}
+
+fn lookup_gpu_va_resource(gpu_va: u64) -> Option<(usize, usize)> {
+    if gpu_va == 0 { return None; }
+    let g = gpu_va_registry().lock().unwrap();
+    for &(base, len, ptr) in g.iter() {
+        if gpu_va >= base && gpu_va < base + len {
+            return Some((ptr, (gpu_va - base) as usize));
+        }
+    }
+    None
 }
 
 // ---------- ID3DBlob (for D3D12SerializeRootSignature) ----------
@@ -310,7 +345,14 @@ extern "win64" fn res_addref(this: *mut D3d12ResourceObj) -> u32 {
 }
 extern "win64" fn res_release(this: *mut D3d12ResourceObj) -> u32 {
     let prev = unsafe { (*this).refs.fetch_sub(1, Ordering::AcqRel) };
-    if prev <= 1 { let _ = unsafe { Box::from_raw(this) }; 0 } else { prev - 1 }
+    if prev <= 1 {
+        let va = unsafe { (*this).gpu_va };
+        gpu_va_registry().lock().unwrap().retain(|&(b, _, _)| b != va);
+        let _ = unsafe { Box::from_raw(this) };
+        0
+    } else {
+        prev - 1
+    }
 }
 extern "win64" fn res_map(this: *mut D3d12ResourceObj, _subres: u32, _range: *const c_void, out_data: *mut *mut c_void) -> i32 {
     let r = unsafe { &*this };
@@ -610,12 +652,38 @@ extern "win64" fn cl_set_root_32bit_consts(this: *mut D3d12CmdListObj, root_idx:
 extern "win64" fn cl_set_root_cbv(this: *mut D3d12CmdListObj, root_idx: u32, gpu_va: u64) {
     unsafe { &*this }.commands.lock().unwrap().push(D3d12Command::SetRootCbv { root_idx, gpu_va });
 }
-extern "win64" fn cl_ia_set_index_buffer(this: *mut D3d12CmdListObj, view: *const u64) {
-    let (va, sz) = if view.is_null() { (0, 0) } else { unsafe { (*view, *(view.add(1) as *const u32)) } };
-    unsafe { &*this }.commands.lock().unwrap().push(D3d12Command::SetIndexBuffer { gpu_va: va, size_bytes: sz });
+extern "win64" fn cl_ia_set_index_buffer(this: *mut D3d12CmdListObj, view: *const D3d12IndexBufferView) {
+    let (va, sz, is_u32) = if view.is_null() {
+        (0, 0, false)
+    } else {
+        let v = unsafe { *view };
+        (v.buffer_location, v.size_in_bytes, v.format == 42)
+    };
+    unsafe { &*this }.commands.lock().unwrap().push(D3d12Command::SetIndexBuffer {
+        gpu_va: va,
+        size_bytes: sz,
+        is_u32,
+    });
 }
-extern "win64" fn cl_ia_set_vertex_buffers(this: *mut D3d12CmdListObj, start_slot: u32, num_views: u32, _views: *const c_void) {
-    unsafe { &*this }.commands.lock().unwrap().push(D3d12Command::SetVertexBuffers { start_slot, num_views });
+extern "win64" fn cl_ia_set_vertex_buffers(
+    this: *mut D3d12CmdListObj,
+    start_slot: u32,
+    num_views: u32,
+    views: *const D3d12VertexBufferView,
+) {
+    let (gpu_va, size_bytes, stride_bytes) = if num_views > 0 && !views.is_null() {
+        let v = unsafe { *views };
+        (v.buffer_location, v.size_in_bytes, v.stride_in_bytes)
+    } else {
+        (0, 0, 28)
+    };
+    unsafe { &*this }.commands.lock().unwrap().push(D3d12Command::SetVertexBuffers {
+        start_slot,
+        num_views,
+        gpu_va,
+        size_bytes,
+        stride_bytes,
+    });
 }
 extern "win64" fn cl_om_set_render_targets(
     this: *mut D3d12CmdListObj,
@@ -814,8 +882,47 @@ extern "win64" fn cq_execute_command_lists(
         let cl = unsafe { &*cl_ptr };
         let cmds = cl.commands.lock().unwrap();
         q.submitted_lists.fetch_add(1, Ordering::Relaxed);
+        let mut bound_rtv_handle: usize = 0;
+        let mut bound_vb: (u64, u32) = (0, 28);
+        let mut bound_ib: (u64, bool) = (0, false);
+        let mut bound_topology: u32 = TOPOLOGY_TRIANGLELIST;
+        let mut bound_vp: Option<RasterViewport> = None;
+        let mut bound_sc: Option<ScissorRect> = None;
+
         for cmd in cmds.iter() {
             match *cmd {
+                D3d12Command::SetPrimitiveTopology(t) => {
+                    bound_topology = if t == 0 { TOPOLOGY_TRIANGLELIST } else { t };
+                }
+                D3d12Command::SetViewport(vp) => {
+                    bound_vp = Some(RasterViewport {
+                        x: vp.top_left_x,
+                        y: vp.top_left_y,
+                        width: vp.width,
+                        height: vp.height,
+                        min_depth: vp.min_depth,
+                        max_depth: vp.max_depth,
+                    });
+                }
+                D3d12Command::SetScissor(r) => {
+                    bound_sc = Some(ScissorRect {
+                        left: r.left,
+                        top: r.top,
+                        right: r.right,
+                        bottom: r.bottom,
+                    });
+                }
+                D3d12Command::SetVertexBuffers { start_slot, num_views, gpu_va, stride_bytes, .. } => {
+                    if start_slot == 0 && num_views > 0 {
+                        bound_vb = (gpu_va, stride_bytes);
+                    }
+                }
+                D3d12Command::SetIndexBuffer { gpu_va, is_u32, .. } => {
+                    bound_ib = (gpu_va, is_u32);
+                }
+                D3d12Command::SetRenderTargets { num_rtvs, first_rtv } => {
+                    bound_rtv_handle = if num_rtvs > 0 { first_rtv } else { 0 };
+                }
                 D3d12Command::CopyBufferRegion { dst, dst_off, src, src_off, bytes } => {
                     if dst != 0 && src != 0 && bytes > 0 {
                         copy_resource_bytes_zero_alloc(dst, dst_off as usize, src, src_off as usize, bytes as usize);
@@ -832,17 +939,79 @@ extern "win64" fn cq_execute_command_lists(
                 D3d12Command::ClearRenderTargetView { rtv_cpu_handle, color } => {
                     let target = rtv_bindings().lock().unwrap().get(&rtv_cpu_handle).copied().unwrap_or(0);
                     if target != 0 {
-                        let sc = unsafe { &mut *(target as *mut SwapChainObj) };
-                        sc.clear_rgba = [
+                        let rgba = [
                             (color[0].clamp(0.0, 1.0) * 255.0) as u8,
                             (color[1].clamp(0.0, 1.0) * 255.0) as u8,
                             (color[2].clamp(0.0, 1.0) * 255.0) as u8,
                             (color[3].clamp(0.0, 1.0) * 255.0) as u8,
                         ];
+                        let sc = unsafe { &mut *(target as *mut SwapChainObj) };
+                        sc.clear_rgba = rgba;
+                        sc.surface.ensure_size(sc.width, sc.height);
+                        sc.surface.clear_color(rgba);
+                        sc.surface.clear_depth(1.0);
                     }
                 }
-                D3d12Command::DrawInstanced { .. } | D3d12Command::DrawIndexedInstanced { .. } => {
+                D3d12Command::ClearDepthStencilView { depth, .. } => {
+                    let target = rtv_bindings().lock().unwrap().get(&bound_rtv_handle).copied().unwrap_or(0);
+                    if target != 0 {
+                        let sc = unsafe { &mut *(target as *mut SwapChainObj) };
+                        sc.surface.clear_depth(depth);
+                    }
+                }
+                D3d12Command::DrawInstanced { vertex_count, start_vertex, .. } => {
                     q.executed_draws.fetch_add(1, Ordering::Relaxed);
+                    let target = rtv_bindings().lock().unwrap().get(&bound_rtv_handle).copied().unwrap_or(0);
+                    if target != 0 {
+                        if let Some((vb_ptr, vb_off)) = lookup_gpu_va_resource(bound_vb.0) {
+                            let sc = unsafe { &mut *(target as *mut SwapChainObj) };
+                            let vb_obj = unsafe { &*(vb_ptr as *const D3d12ResourceObj) };
+                            let vb = vb_obj.backing.lock().unwrap();
+                            sc.surface.ensure_size(sc.width, sc.height);
+                            sc.surface.draw_non_indexed(
+                                &vb,
+                                vb_off,
+                                bound_vb.1 as usize,
+                                None,
+                                bound_topology,
+                                vertex_count,
+                                start_vertex,
+                                bound_vp,
+                                bound_sc,
+                            );
+                        }
+                    }
+                }
+                D3d12Command::DrawIndexedInstanced { index_count, start_index, base_vertex, .. } => {
+                    q.executed_draws.fetch_add(1, Ordering::Relaxed);
+                    let target = rtv_bindings().lock().unwrap().get(&bound_rtv_handle).copied().unwrap_or(0);
+                    if target != 0 {
+                        if let (Some((vb_ptr, vb_off)), Some((ib_ptr, ib_off))) =
+                            (lookup_gpu_va_resource(bound_vb.0), lookup_gpu_va_resource(bound_ib.0))
+                        {
+                            let sc = unsafe { &mut *(target as *mut SwapChainObj) };
+                            let vb_obj = unsafe { &*(vb_ptr as *const D3d12ResourceObj) };
+                            let ib_obj = unsafe { &*(ib_ptr as *const D3d12ResourceObj) };
+                            let vb = vb_obj.backing.lock().unwrap();
+                            let ib = ib_obj.backing.lock().unwrap();
+                            sc.surface.ensure_size(sc.width, sc.height);
+                            sc.surface.draw_indexed(
+                                &vb,
+                                vb_off,
+                                bound_vb.1 as usize,
+                                &ib,
+                                ib_off,
+                                bound_ib.1,
+                                None,
+                                bound_topology,
+                                index_count,
+                                start_index,
+                                base_vertex,
+                                bound_vp,
+                                bound_sc,
+                            );
+                        }
+                    }
                 }
                 D3d12Command::Dispatch { .. } => {
                     q.executed_dispatches.fetch_add(1, Ordering::Relaxed);
@@ -1117,7 +1286,9 @@ extern "win64" fn dev_create_committed_resource(
         gpu_va,
         backing: Mutex::new(vec![0u8; byte_size]),
     });
-    unsafe { *out = Box::into_raw(obj) as *mut c_void };
+    let raw = Box::into_raw(obj);
+    gpu_va_registry().lock().unwrap().push((gpu_va, byte_size as u64, raw as usize));
+    unsafe { *out = raw as *mut c_void };
     S_OK
 }
 extern "win64" fn dev_create_fence(
@@ -1324,8 +1495,111 @@ mod tests {
         assert_eq!(unsafe { &*queue }.executed_draws.load(Ordering::Relaxed), 1);
         assert_eq!(unsafe { ((*(*fence).vtbl).get_completed_value)(fence) }, 7);
 
+        // Also test full D3D12 triangle rasterization onto a SwapChain via RTV descriptor + GPU VA VB!
+        let mut fac_raw: *mut c_void = std::ptr::null_mut();
+        assert_eq!(crate::CreateDXGIFactory2(0, std::ptr::null(), &mut fac_raw), S_OK);
+        let sc_desc1 = crate::DxgiSwapChainDesc1 {
+            width: 160,
+            height: 120,
+            format: 28,
+            stereo: 0,
+            sample_count: 1,
+            sample_quality: 0,
+            buffer_usage: 0x20,
+            buffer_count: 2,
+            scaling: 0,
+            swap_effect: 4,
+            alpha_mode: 0,
+            flags: 0,
+        };
+        let mut sc_raw: *mut c_void = std::ptr::null_mut();
+        let fac = fac_raw as *mut crate::DxgiFactoryObj;
+        assert_eq!(
+            unsafe {
+                ((*(*fac).vtbl).create_swap_chain_for_hwnd)(
+                    fac,
+                    q_raw,
+                    0,
+                    &sc_desc1,
+                    std::ptr::null(),
+                    std::ptr::null_mut(),
+                    &mut sc_raw,
+                )
+            },
+            S_OK
+        );
+        let sc = sc_raw as *mut SwapChainObj;
+        let sv = unsafe { &*(*sc).vtbl };
+        let get_bb_idx: extern "win64" fn(*mut SwapChainObj) -> u32 = unsafe { std::mem::transmute(sv.slots[36]) };
+        assert_eq!(get_bb_idx(sc), 0);
+
+        // Create RTV descriptor heap + bind swapchain to cpu_start
+        let dh_desc = D3d12DescriptorHeapDesc { ty: 2, num_descriptors: 2, flags: 0, node_mask: 0 };
+        let mut dh_raw: *mut c_void = std::ptr::null_mut();
+        let create_dh: extern "win64" fn(*mut D3d12DeviceObj, *const D3d12DescriptorHeapDesc, *const c_void, *mut *mut c_void) -> i32 =
+            unsafe { std::mem::transmute(dv.slots[14]) };
+        assert_eq!(create_dh(dev, &dh_desc, std::ptr::null(), &mut dh_raw), S_OK);
+        let dh = dh_raw as *mut D3d12DescHeapObj;
+        let mut rtv_h = D3d12CpuDescriptorHandle::default();
+        unsafe { ((*(*dh).vtbl).get_cpu_start)(dh, &mut rtv_h) };
+        let create_rtv12: extern "win64" fn(*mut D3d12DeviceObj, *mut c_void, *const c_void, D3d12CpuDescriptorHandle) =
+            unsafe { std::mem::transmute(dv.slots[20]) };
+        create_rtv12(dev, sc_raw, std::ptr::null(), rtv_h);
+
+        // Upload RGB triangle into `src` committed resource
+        let verts: [[f32; 7]; 3] = [
+            [0.0, 0.8, 0.2, 1.0, 0.0, 0.0, 1.0],
+            [0.8, -0.8, 0.2, 0.0, 1.0, 0.0, 1.0],
+            [-0.8, -0.8, 0.2, 0.0, 0.0, 1.0, 1.0],
+        ];
+        unsafe {
+            let mut mp: *mut c_void = std::ptr::null_mut();
+            assert_eq!(((*(*src).vtbl).map)(src, 0, std::ptr::null(), &mut mp), S_OK);
+            std::ptr::copy_nonoverlapping(verts.as_ptr() as *const u8, mp as *mut u8, std::mem::size_of_val(&verts));
+            ((*(*src).vtbl).unmap)(src, 0, std::ptr::null());
+        }
+        let vbv = D3d12VertexBufferView {
+            buffer_location: unsafe { ((*(*src).vtbl).get_gpu_va)(src) },
+            size_in_bytes: std::mem::size_of_val(&verts) as u32,
+            stride_in_bytes: 28,
+        };
+        let reset_cl: extern "win64" fn(*mut D3d12CmdListObj, *mut c_void, *mut c_void) -> i32 =
+            unsafe { std::mem::transmute(clv.slots[10]) };
+        let om_set: extern "win64" fn(*mut D3d12CmdListObj, u32, *const D3d12CpuDescriptorHandle, i32, *const D3d12CpuDescriptorHandle) =
+            unsafe { std::mem::transmute(clv.slots[46]) };
+        let clr_rtv: extern "win64" fn(*mut D3d12CmdListObj, D3d12CpuDescriptorHandle, *const [f32; 4], u32, *const D3d12Rect) =
+            unsafe { std::mem::transmute(clv.slots[48]) };
+        let set_vb: extern "win64" fn(*mut D3d12CmdListObj, u32, u32, *const D3d12VertexBufferView) =
+            unsafe { std::mem::transmute(clv.slots[44]) };
+        let set_topo: extern "win64" fn(*mut D3d12CmdListObj, u32) =
+            unsafe { std::mem::transmute(clv.slots[20]) };
+
+        assert_eq!(reset_cl(cl, alloc_raw, pso_raw), S_OK);
+        om_set(cl, 1, &rtv_h, 0, std::ptr::null());
+        let clear_col = [0.1f32, 0.05, 0.15, 1.0];
+        clr_rtv(cl, rtv_h, &clear_col, 0, std::ptr::null());
+        set_topo(cl, TOPOLOGY_TRIANGLELIST);
+        set_vb(cl, 0, 1, &vbv);
+        draw(cl, 3, 1, 0, 0);
+        assert_eq!(close_cl(cl), S_OK);
+        exec(queue, 1, list_arr.as_ptr());
+
+        let present_sc: extern "win64" fn(*mut SwapChainObj, u32, u32) -> i32 =
+            unsafe { std::mem::transmute(sv.slots[8]) };
+        assert_eq!(present_sc(sc, 0, 0), S_OK);
+        assert_eq!(get_bb_idx(sc), 1);
+
+        let surf = unsafe { &(*sc).surface };
+        assert_eq!(&surf.color_buf[0..4], &[25, 12, 38, 255]);
+        let center_off = (60 * 160 + 80) * 4;
+        assert_ne!(&surf.color_buf[center_off..center_off + 4], &[25, 12, 38, 255]);
+
         // Release all COM objects cleanly
         unsafe {
+            ((*(*dh).vtbl).release)(dh);
+            let rel_sc: extern "win64" fn(*mut SwapChainObj) -> u32 = std::mem::transmute(sv.slots[2]);
+            rel_sc(sc);
+            ((*(*fac).vtbl).release)(fac);
             ((*(*fence).vtbl).release)(fence);
             let rel_cl: extern "win64" fn(*mut D3d12CmdListObj) -> u32 = std::mem::transmute(clv.slots[2]);
             rel_cl(cl);

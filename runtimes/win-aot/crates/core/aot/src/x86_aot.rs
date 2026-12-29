@@ -433,17 +433,40 @@ pub fn translate_x86_block(src: &[u8], base_rva: u32) -> X86BlockResult {
                     pos += 2;
                 }
             }
-            // 0x83 /ext r32, imm8
+            // ADD/OR/AND/SUB/XOR/CMP EAX, imm32 (05, 0D, 25, 2D, 35, 3D)
+            0x05 | 0x0D | 0x25 | 0x2D | 0x35 | 0x3D if pos + 5 <= src.len() => {
+                emit_load_eax(&mut out, 0);
+                out.push(op);
+                out.extend_from_slice(&src[pos + 1..pos + 5]);
+                emit_save_eflags(&mut out);
+                if op != 0x3D {
+                    emit_store_eax(&mut out, 0);
+                }
+                pos += 5;
+                decoded += 1;
+            }
+            // 0x83 /ext r/m32, imm8
             0x83 if pos + 3 <= src.len() => {
                 let modrm = src[pos + 1];
-                let imm8 = src[pos + 2];
+                let ext = (modrm >> 3) & 7;
                 if (modrm & 0xC0) == 0xC0 {
-                    let ext = (modrm >> 3) & 7;
+                    let imm8 = src[pos + 2];
                     let dst_reg = modrm & 7;
                     out.extend_from_slice(&[0x41, 0x83, 0x47 | (ext << 3), OFF_REGS + dst_reg * 4, imm8]);
                     emit_save_eflags(&mut out);
                     pos += 3;
                     decoded += 1;
+                } else if let Some((ext_m, used)) = decode_modrm_ea_ecx(src, pos + 1, &mut out) {
+                    if pos + 1 + used < src.len() {
+                        let imm8 = src[pos + 1 + used];
+                        emit_add_guest_base_rcx(&mut out);
+                        out.extend_from_slice(&[0x83, 0x01 | (ext_m << 3), imm8]);
+                        emit_save_eflags(&mut out);
+                        pos += 1 + used + 1;
+                        decoded += 1;
+                    } else {
+                        pos += 3;
+                    }
                 } else {
                     pos += 3;
                 }
@@ -520,14 +543,66 @@ pub fn translate_x86_block(src: &[u8], base_rva: u32) -> X86BlockResult {
                 // mov dword ptr [r15 + OFF_IAT_TARGET], iat_va
                 out.extend_from_slice(&[0x41, 0xC7, 0x47, OFF_IAT_TARGET]);
                 out.extend_from_slice(&iat_va.to_le_bytes());
-                // mov rax, [r15 + OFF_HOST_TRAMP]; test rax, rax; je +7; mov rdi, r15; call rax
+                // mov rax, [r15 + OFF_HOST_TRAMP]; test rax, rax; je +5; mov rdi, r15; call rax
                 out.extend_from_slice(&[0x49, 0x8B, 0x47, OFF_HOST_TRAMP]);
                 out.extend_from_slice(&[0x48, 0x85, 0xC0]);
-                out.extend_from_slice(&[0x74, 0x05]); // je +5 (skip 3-byte mov + 2-byte call)
-                out.extend_from_slice(&[0x4C, 0x89, 0xFF]); // mov rdi, r15
-                out.extend_from_slice(&[0xFF, 0xD0]); // call rax
+                out.extend_from_slice(&[0x74, 0x05]);
+                out.extend_from_slice(&[0x4C, 0x89, 0xFF]);
+                out.extend_from_slice(&[0xFF, 0xD0]);
                 pos += 6;
                 decoded += 1;
+            }
+            // FF 25 imm32: JMP DWORD PTR [imm32] (Win32 PE32 lld-link IAT import thunk!)
+            0xFF if pos + 6 <= src.len() && src[pos + 1] == 0x25 => {
+                let iat_va = u32::from_le_bytes(src[pos + 2..pos + 6].try_into().unwrap());
+                // If inside nested CALL (call_depth > 0), pop 4-byte guest ret addr so [esp] == arg0
+                out.extend_from_slice(&[0x41, 0x83, 0x7F, OFF_CALL_DEPTH, 0]);
+                out.extend_from_slice(&[0x7E, 0x05]); // jle +5
+                out.extend_from_slice(&[0x41, 0x83, 0x47, OFF_REGS + 4 * 4, 4]); // add esp, 4 (5 bytes)
+                // Dispatch import via host_import_trampoline
+                out.extend_from_slice(&[0x41, 0xC7, 0x47, OFF_IAT_TARGET]);
+                out.extend_from_slice(&iat_va.to_le_bytes());
+                out.extend_from_slice(&[0x49, 0x8B, 0x47, OFF_HOST_TRAMP]);
+                out.extend_from_slice(&[0x48, 0x85, 0xC0]);
+                out.extend_from_slice(&[0x74, 0x05]);
+                out.extend_from_slice(&[0x4C, 0x89, 0xFF]);
+                out.extend_from_slice(&[0xFF, 0xD0]);
+                // Return to native caller if nested, else exit block
+                out.extend_from_slice(&[0x41, 0x83, 0x7F, OFF_CALL_DEPTH, 0]);
+                out.extend_from_slice(&[0x7E, 0x01]); // jle +1
+                out.push(0xC3);
+                emit_epilogue_ret(&mut out);
+                pos += 6;
+                decoded += 1;
+            }
+            // FF D0..D7: CALL r32 (e.g., clang -O2 hoisting IAT slot into esi then `call esi`)
+            0xFF if pos + 2 <= src.len() && (src[pos + 1] & 0xF8) == 0xD0 => {
+                let reg = src[pos + 1] & 7;
+                emit_load_eax(&mut out, reg);
+                out.extend_from_slice(&[0x41, 0x89, 0x47, OFF_IAT_TARGET]);
+                out.extend_from_slice(&[0x49, 0x8B, 0x47, OFF_HOST_TRAMP]);
+                out.extend_from_slice(&[0x48, 0x85, 0xC0]);
+                out.extend_from_slice(&[0x74, 0x05]);
+                out.extend_from_slice(&[0x4C, 0x89, 0xFF]);
+                out.extend_from_slice(&[0xFF, 0xD0]);
+                pos += 2;
+                decoded += 1;
+            }
+            // FF /6: PUSH r/m32 (e.g. `push dword ptr [ebp-4]`)
+            0xFF if pos + 2 <= src.len() && ((src[pos + 1] >> 3) & 7) == 6 && (src[pos + 1] & 0xC0) != 0xC0 => {
+                if let Some((_, used)) = decode_modrm_ea_ecx(src, pos + 1, &mut out) {
+                    emit_add_guest_base_rcx(&mut out);
+                    out.extend_from_slice(&[0x8B, 0x01]); // mov eax, [rcx]
+                    // push eax onto guest stack
+                    out.extend_from_slice(&[0x41, 0x83, 0x6F, OFF_REGS + 4 * 4, 4]);
+                    out.extend_from_slice(&[0x41, 0x8B, 0x4F, OFF_REGS + 4 * 4]);
+                    emit_add_guest_base_rcx(&mut out);
+                    out.extend_from_slice(&[0x89, 0x01]);
+                    pos += 1 + used;
+                    decoded += 1;
+                } else {
+                    pos += 2;
+                }
             }
             // RET (C3)
             0xC3 => {

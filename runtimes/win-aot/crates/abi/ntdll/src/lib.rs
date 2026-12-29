@@ -1237,7 +1237,7 @@ pub extern "win64" fn RtlRaiseException(rec: *mut ExceptionRecord) {
     let handled = unsafe { seh::dispatch_exception(&mut *rec, &mut ctx) };
     if !handled {
         eprintln!(
-            "[obuntu-win-aot] unhandled RtlRaiseException code=0x{:08x}",
+            "[osmund-win-aot] unhandled RtlRaiseException code=0x{:08x}",
             unsafe { (*rec).exception_code }
         );
         std::process::exit(1);

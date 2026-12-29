@@ -199,8 +199,13 @@ pub fn install_package(
     let prefix_dir = match prefix_override {
         Some(p) => p.to_path_buf(),
         None => {
-            let home = std::env::var("HOME").unwrap_or_else(|_| "/tmp".into());
-            PathBuf::from(home).join(".local/share/obuntu-win-aot/prefixes").join(&app_id)
+            let data_home = std::env::var_os("XDG_DATA_HOME")
+                .map(PathBuf::from)
+                .unwrap_or_else(|| {
+                    let home = std::env::var("HOME").unwrap_or_else(|_| "/tmp".into());
+                    PathBuf::from(home).join(".local/share")
+                });
+            data_home.join("osmund/win-aot/prefixes").join(&app_id)
         }
     };
     let install_dir = prefix_dir.join("drive_c/Program Files").join(&app_id);
@@ -224,24 +229,39 @@ pub fn install_package(
                 .and_then(|s| s.to_str())
                 .unwrap_or("")
                 .to_ascii_lowercase();
-            let is_uninstaller = fname_lower.contains("uninst") || fname_lower.contains("updater");
-            let cur_is_uninstaller = main_executable
+            let is_helper = lower.contains("uninst")
+                || lower.contains("updater")
+                || fname_lower == "gup.exe"
+                || fname_lower.contains("crash");
+            let cur_is_helper = main_executable
                 .as_ref()
-                .and_then(|p| p.file_name())
-                .and_then(|s| s.to_str())
-                .map(|s| {
-                    let l = s.to_ascii_lowercase();
-                    l.contains("uninst") || l.contains("updater")
+                .map(|p| {
+                    let s = p.to_string_lossy().to_ascii_lowercase();
+                    s.contains("uninst") || s.contains("updater") || s.ends_with("/gup.exe") || s.contains("crash")
                 })
                 .unwrap_or(false);
+            let cur_depth = main_executable
+                .as_ref()
+                .and_then(|p| p.strip_prefix(&install_dir).ok())
+                .map(|p| p.components().count())
+                .unwrap_or(usize::MAX);
+            let this_depth = dst
+                .strip_prefix(&install_dir)
+                .ok()
+                .map(|p| p.components().count())
+                .unwrap_or(usize::MAX);
             let is_preferred = preferred_exe_name
                 .as_ref()
                 .map(|p| lower.ends_with(&p.to_ascii_lowercase()))
                 .unwrap_or(false);
-            if main_executable.is_none() || is_preferred || (cur_is_uninstaller && !is_uninstaller) {
+            if main_executable.is_none()
+                || is_preferred
+                || (cur_is_helper && !is_helper)
+                || (!is_helper && this_depth < cur_depth)
+            {
                 main_executable = Some(dst.clone());
             }
-            if (icon_png.is_none() || !is_uninstaller) && icon_png.is_none() {
+            if !is_helper && icon_png.is_none() {
                 if let Ok(pe) = PeFile::parse(&data) {
                     if let Some(ico) = pe.extract_best_icon_png() {
                         let ipath = prefix_dir.join(format!("{app_id}.png"));
@@ -266,16 +286,27 @@ pub fn install_package(
 
     if write_desktop {
         if let Some(ref exe) = main_executable {
-            let home = std::env::var("HOME").unwrap_or_else(|_| "/tmp".into());
-            let apps_dir = PathBuf::from(home).join(".local/share/applications");
+            let data_home = std::env::var_os("XDG_DATA_HOME")
+                .map(PathBuf::from)
+                .unwrap_or_else(|| {
+                    let home = std::env::var("HOME").unwrap_or_else(|_| "/tmp".into());
+                    PathBuf::from(home).join(".local/share")
+                });
+            let apps_dir = data_home.join("applications");
             let _ = std::fs::create_dir_all(&apps_dir);
-            let dpath = apps_dir.join(format!("obuntu-win-{app_id}.desktop"));
-            let icon_line = icon_png
-                .as_ref()
-                .map(|p| p.display().to_string())
-                .unwrap_or_else(|| "application-x-ms-dos-executable".to_string());
+            let dpath = apps_dir.join(format!("osmund-win-{app_id}.desktop"));
+            let icon_line = if let Some(ref p) = icon_png {
+                p.display().to_string()
+            } else {
+                let svg_path = prefix_dir.join("osmund-win-app.svg");
+                if std::fs::write(&svg_path, OSMUND_RING_SCARLET_SVG).is_ok() {
+                    svg_path.display().to_string()
+                } else {
+                    "osmund".to_string()
+                }
+            };
             let content = format!(
-                "[Desktop Entry]\nType=Application\nName={app_name}\nExec={cli_binary_path} exec --prefix \"{}\" \"{}\"\nIcon={icon_line}\nCategories=Utility;\nStartupWMClass=obuntu-win-{app_id}\n",
+                "[Desktop Entry]\nType=Application\nName={app_name}\nComment={app_name} running natively on OSmund (https://osmund.uk)\nExec={cli_binary_path} exec --prefix \"{}\" \"{}\"\nIcon={icon_line}\nCategories=Utility;\nStartupWMClass=osmund-win-{app_id}\n",
                 prefix_dir.display(),
                 exe.display()
             );
@@ -315,14 +346,40 @@ fn sanitize_rel_path(rel: &str) -> String {
         .join("/")
 }
 
+/// Official OSmund Ring + Scarlet Arc app icon SVG (from `core/brand/svg/osmund-app-icon-dark.svg`).
+const OSMUND_RING_SCARLET_SVG: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <linearGradient id="bg_appdk" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#091B42"/>
+      <stop offset="100%" stop-color="#040B1C"/>
+    </linearGradient>
+    <mask id="cut_appdk">
+      <rect width="100" height="86" fill="white"/>
+      <path d="M2 66 C30 50, 58 44, 96 46" fill="none" stroke="black" stroke-width="14.5"/>
+    </mask>
+  </defs>
+  <rect x="12" y="12" width="488" height="488" rx="112" fill="url(#bg_appdk)" stroke="#2A54AB" stroke-width="10"/>
+  <g transform="translate(86, 110) scale(3.4)">
+    <g mask="url(#cut_appdk)">
+      <circle cx="46" cy="43" r="29" fill="none" stroke="#F8FAFC" stroke-width="12"/>
+    </g>
+    <path d="M6 64 C30 48, 58 42, 94 44 C72 54, 44 61, 14 70 Z" fill="#C8102E"/>
+  </g>
+</svg>"##;
+
 fn find_installed_7z_exe() -> Option<PathBuf> {
-    if let Ok(p) = std::env::var("OBUNTU_WIN_7Z_EXE") {
+    if let Ok(p) = std::env::var("OSMUND_WIN_7Z_EXE").or_else(|_| std::env::var("OBUNTU_WIN_7Z_EXE")) {
         let pb = PathBuf::from(p);
         if pb.is_file() { return Some(pb); }
     }
     let home = std::env::var("HOME").unwrap_or_default();
+    let data_home = std::env::var_os("XDG_DATA_HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(&home).join(".local/share"));
     let candidates = [
-        PathBuf::from(&home).join(".local/share/obuntu-win-aot/prefixes"),
+        data_home.join("osmund/win-aot/prefixes"),
+        // Legacy fallback paths
+        data_home.join("obuntu-win-aot/prefixes"),
         PathBuf::from(&home).join("obuntu-win-work/installed"),
     ];
     for root in candidates {

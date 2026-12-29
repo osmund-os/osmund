@@ -114,7 +114,7 @@ pub fn probe_host() -> HostCapabilities {
     let med = linux_media::probe_media();
     let sec = linux_security::probe_security();
     HostCapabilities {
-        os_name: "Obuntu Linux".to_string(),
+        os_name: "OSmund Linux".to_string(),
         arch: std::env::consts::ARCH.to_string(),
         cpu_count: linux_exec::LinuxPlatform.cpu_count(),
         gs_teb_supported: gs_ok,

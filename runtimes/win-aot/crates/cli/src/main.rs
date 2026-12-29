@@ -1,10 +1,11 @@
-//! `obuntu-win-aot` CLI:
+//! `osmund-win-aot` CLI (with `obuntu-win-aot` legacy compat alias):
 //!   probe   [--json]
 //!   inspect <file>
 //!   install <package> [--prefix <dir>] [--desktop]
 //!   exec    <exe> [--prefix <dir>] [-- args...]
 //!   run     <app-id-or-exe> [-- args...]
 //!   bench   <exe>
+//!   audit   <exe...>
 
 use obuntu_win_pe::PeFile;
 use obuntu_win_pkg::{cab::CabArchive, cfb::MsiPackage, detect_package_kind, install_package, zip_msix, PackageKind};
@@ -62,21 +63,23 @@ fn main() {
         other => Err(format!("unknown subcommand '{other}'")),
     };
     if let Err(e) = res {
-        eprintln!("obuntu-win-aot error: {e}");
+        eprintln!("osmund-win-aot error: {e}");
         std::process::exit(1);
     }
 }
 
 fn print_usage() {
     println!(
-        "obuntu-win-aot — 100% Native Windows Execution Engine for Obuntu Linux (Zero Wine / Zero VM)\n\n\
+        "osmund-win-aot — 100% Native Windows Execution Engine for OSmund Linux (Zero Wine / Zero VM)\n\
+         https://osmund.uk | https://github.com/osmund-os/osmund\n\n\
          USAGE:\n\
-           obuntu-win-aot probe [--json]\n\
-           obuntu-win-aot inspect <exe|dll|msi|msix|cab|zip>\n\
-           obuntu-win-aot install <package> [--prefix <dir>] [--desktop]\n\
-           obuntu-win-aot exec <exe> [--prefix <dir>] [-- <args...>]\n\
-           obuntu-win-aot run <app-id|exe> [-- <args...>]\n\
-           obuntu-win-aot bench <exe>"
+           osmund-win-aot probe [--json]\n\
+           osmund-win-aot inspect <exe|dll|msi|msix|cab|zip>\n\
+           osmund-win-aot install <package> [--prefix <dir>] [--desktop]\n\
+           osmund-win-aot exec <exe> [--prefix <dir>] [-- <args...>]\n\
+           osmund-win-aot run <app-id|exe> [-- <args...>]\n\
+           osmund-win-aot bench <exe>\n\
+           osmund-win-aot audit <exe...>"
     );
 }
 
@@ -111,7 +114,7 @@ fn cmd_probe(args: &[String]) -> Result<(), String> {
             dlls.len()
         );
     } else {
-        println!("Obuntu Native Windows AOT Engine — Host Probe");
+        println!("OSmund Native Windows AOT Engine — Host Probe (https://osmund.uk)");
         println!("  OS / Arch       : {} ({}, {} CPUs)", caps.os_name, caps.arch, caps.cpu_count);
         println!("  Hardware gs:TEB : {}", if caps.gs_teb_supported { "READY (arch_prctl ARCH_SET_GS)" } else { "UNAVAILABLE" });
         println!("  Wayland Display : {:?} (socket reachable: {})", caps.wayland_display, caps.has_wayland_socket);
@@ -245,7 +248,7 @@ fn cmd_install(args: &[String]) -> Result<(), String> {
     let pkg = pkg_path.ok_or("usage: install <package> [--prefix <dir>] [--desktop]")?;
     let exe_self = std::env::current_exe()
         .map(|p| p.display().to_string())
-        .unwrap_or_else(|_| "obuntu-win-aot".to_string());
+        .unwrap_or_else(|_| "osmund-win-aot".to_string());
     let report = install_package(&pkg, prefix.as_deref(), desktop, &exe_self)?;
     println!("Installed '{}' (id: {})", report.app_name, report.app_id);
     println!("  Package Kind : {:?}", report.kind);
@@ -338,8 +341,19 @@ fn cmd_run(args: &[String]) -> Result<(), String> {
     if p.exists() {
         return cmd_exec(args);
     }
-    let home = std::env::var("HOME").unwrap_or_else(|_| "/tmp".into());
-    let prefix = PathBuf::from(home).join(".local/share/obuntu-win-aot/prefixes").join(target);
+    let data_home = std::env::var_os("XDG_DATA_HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| {
+            let home = std::env::var("HOME").unwrap_or_else(|_| "/tmp".into());
+            PathBuf::from(home).join(".local/share")
+        });
+    let osmund_prefix = data_home.join("osmund/win-aot/prefixes").join(target);
+    let legacy_prefix = data_home.join("obuntu-win-aot/prefixes").join(target);
+    let prefix = if osmund_prefix.exists() || !legacy_prefix.exists() {
+        osmund_prefix
+    } else {
+        legacy_prefix
+    };
     let install_dir = prefix.join("drive_c/Program Files").join(target);
     let mut found_exe = None;
     if let Ok(rd) = std::fs::read_dir(&install_dir) {
@@ -428,4 +442,148 @@ fn cmd_audit(args: &[String]) -> Result<(), String> {
         println!("  [{cnt}x] {sym}");
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Synthesizes a valid minimal PE32+ (64-bit) or PE32 (32-bit WoW64) executable importing
+    /// `kernel32.dll!GetCurrentProcessId` and returning its PID.
+    fn build_minimal_pe_with_import(is_64: bool) -> Vec<u8> {
+        let mut buf = vec![0u8; 0x600];
+        // DOS header
+        buf[0..2].copy_from_slice(b"MZ");
+        buf[0x3C..0x40].copy_from_slice(&0x80u32.to_le_bytes());
+        // PE signature + COFF header at 0x80
+        buf[0x80..0x84].copy_from_slice(b"PE\0\0");
+        let machine: u16 = if is_64 { 0x8664 } else { 0x014C };
+        buf[0x84..0x86].copy_from_slice(&machine.to_le_bytes());
+        buf[0x86..0x88].copy_from_slice(&2u16.to_le_bytes()); // 2 sections (.text, .rdata)
+        let opt_size: u16 = if is_64 { 0xF0 } else { 0xE0 };
+        buf[0x94..0x96].copy_from_slice(&opt_size.to_le_bytes());
+        buf[0x96..0x98].copy_from_slice(&0x0022u16.to_le_bytes()); // EXECUTABLE_IMAGE | LARGE_ADDRESS_AWARE
+
+        // Optional header at 0x98
+        let opt = 0x98usize;
+        let magic: u16 = if is_64 { 0x20B } else { 0x10B };
+        buf[opt..opt + 2].copy_from_slice(&magic.to_le_bytes());
+        buf[opt + 16..opt + 20].copy_from_slice(&0x1000u32.to_le_bytes()); // EntryPoint RVA
+        if is_64 {
+            buf[opt + 24..opt + 32].copy_from_slice(&0x0000_0001_4000_0000u64.to_le_bytes());
+            buf[opt + 32..opt + 36].copy_from_slice(&0x1000u32.to_le_bytes()); // SectionAlignment
+            buf[opt + 36..opt + 40].copy_from_slice(&0x200u32.to_le_bytes());  // FileAlignment
+            buf[opt + 56..opt + 60].copy_from_slice(&0x3000u32.to_le_bytes()); // SizeOfImage
+            buf[opt + 60..opt + 64].copy_from_slice(&0x200u32.to_le_bytes());  // SizeOfHeaders
+            buf[opt + 68..opt + 70].copy_from_slice(&3u16.to_le_bytes());      // CONSOLE
+            buf[opt + 108..opt + 112].copy_from_slice(&16u32.to_le_bytes());   // NumberOfRvaAndSizes
+            // DataDirectory[1] = Import Table at RVA 0x2000, size 40
+            buf[opt + 112 + 8..opt + 112 + 12].copy_from_slice(&0x2000u32.to_le_bytes());
+            buf[opt + 112 + 12..opt + 112 + 16].copy_from_slice(&40u32.to_le_bytes());
+        } else {
+            buf[opt + 28..opt + 32].copy_from_slice(&0x0040_0000u32.to_le_bytes());
+            buf[opt + 32..opt + 36].copy_from_slice(&0x1000u32.to_le_bytes());
+            buf[opt + 36..opt + 40].copy_from_slice(&0x200u32.to_le_bytes());
+            buf[opt + 56..opt + 60].copy_from_slice(&0x3000u32.to_le_bytes());
+            buf[opt + 60..opt + 64].copy_from_slice(&0x200u32.to_le_bytes());
+            buf[opt + 68..opt + 70].copy_from_slice(&3u16.to_le_bytes());
+            buf[opt + 92..opt + 96].copy_from_slice(&16u32.to_le_bytes());
+            buf[opt + 96 + 8..opt + 96 + 12].copy_from_slice(&0x2000u32.to_le_bytes());
+            buf[opt + 96 + 12..opt + 96 + 16].copy_from_slice(&40u32.to_le_bytes());
+        }
+
+        // Section headers
+        let sh = opt + (opt_size as usize);
+        // Section 0: .text (RVA 0x1000, Raw 0x200, Size 0x200, RX)
+        buf[sh..sh + 5].copy_from_slice(b".text");
+        buf[sh + 8..sh + 12].copy_from_slice(&0x200u32.to_le_bytes());
+        buf[sh + 12..sh + 16].copy_from_slice(&0x1000u32.to_le_bytes());
+        buf[sh + 16..sh + 20].copy_from_slice(&0x200u32.to_le_bytes());
+        buf[sh + 20..sh + 24].copy_from_slice(&0x200u32.to_le_bytes());
+        buf[sh + 36..sh + 40].copy_from_slice(&0x6000_0020u32.to_le_bytes());
+
+        // Section 1: .rdata (RVA 0x2000, Raw 0x400, Size 0x200, R)
+        let sh1 = sh + 40;
+        buf[sh1..sh1 + 6].copy_from_slice(b".rdata");
+        buf[sh1 + 8..sh1 + 12].copy_from_slice(&0x200u32.to_le_bytes());
+        buf[sh1 + 12..sh1 + 16].copy_from_slice(&0x2000u32.to_le_bytes());
+        buf[sh1 + 16..sh1 + 20].copy_from_slice(&0x200u32.to_le_bytes());
+        buf[sh1 + 20..sh1 + 24].copy_from_slice(&0x400u32.to_le_bytes());
+        buf[sh1 + 36..sh1 + 40].copy_from_slice(&0x4000_0040u32.to_le_bytes());
+
+        // .rdata @ file 0x400 (RVA 0x2000):
+        //   +0x00: IMAGE_IMPORT_DESCRIPTOR (20B) + null terminator (20B)
+        //          OriginalFirstThunk=0x2030, Name=0x2050 ("kernel32.dll"), FirstThunk=0x2040
+        //   +0x30: ILT -> 0x2060
+        //   +0x40: IAT -> 0x2060 (patched at load time!)
+        //   +0x50: "kernel32.dll\0"
+        //   +0x60: Hint=0, Name="GetCurrentProcessId\0"
+        let rd = 0x400usize;
+        buf[rd..rd + 4].copy_from_slice(&0x2030u32.to_le_bytes());
+        buf[rd + 12..rd + 16].copy_from_slice(&0x2050u32.to_le_bytes());
+        buf[rd + 16..rd + 20].copy_from_slice(&0x2040u32.to_le_bytes());
+        if is_64 {
+            buf[rd + 0x30..rd + 0x38].copy_from_slice(&0x2060u64.to_le_bytes());
+            buf[rd + 0x40..rd + 0x48].copy_from_slice(&0x2060u64.to_le_bytes());
+        } else {
+            buf[rd + 0x30..rd + 0x34].copy_from_slice(&0x2060u32.to_le_bytes());
+            buf[rd + 0x40..rd + 0x44].copy_from_slice(&0x2060u32.to_le_bytes());
+        }
+        buf[rd + 0x50..rd + 0x5D].copy_from_slice(b"kernel32.dll\0");
+        buf[rd + 0x62..rd + 0x76].copy_from_slice(b"GetCurrentProcessId\0");
+
+        // .text @ file 0x200 (RVA 0x1000)
+        let tx = 0x200usize;
+        if is_64 {
+            // sub rsp, 0x28; call qword ptr [rip + (0x2040 - 0x100A)]; add rsp, 0x28; ret
+            let code: [u8; 15] = [
+                0x48, 0x83, 0xEC, 0x28,
+                0xFF, 0x15, 0x36, 0x10, 0x00, 0x00,
+                0x48, 0x83, 0xC4, 0x28,
+                0xC3,
+            ];
+            buf[tx..tx + code.len()].copy_from_slice(&code);
+        } else {
+            // call dword ptr [0x00402040]; ret
+            let code: [u8; 7] = [
+                0xFF, 0x15, 0x40, 0x20, 0x40, 0x00,
+                0xC3,
+            ];
+            buf[tx..tx + code.len()].copy_from_slice(&code);
+        }
+        buf
+    }
+
+    #[test]
+    fn executes_pe32_plus_and_wow64_pe32_and_installs_osmund_desktop_entry() {
+        let tmp = std::env::temp_dir().join(format!("osmund-win-aot-e2e-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        std::fs::create_dir_all(&tmp).unwrap();
+
+        let pe64_path = tmp.join("test64.exe");
+        let pe32_path = tmp.join("test32.exe");
+        std::fs::write(&pe64_path, build_minimal_pe_with_import(true)).unwrap();
+        std::fs::write(&pe32_path, build_minimal_pe_with_import(false)).unwrap();
+
+        let rt = WinRuntime::init_global(tmp.join("prefix"), "test".into(), vec!["test".into()]);
+        register_all_win_subsystems(rt);
+
+        let pid64 = rt.run_executable(&pe64_path).expect("PE32+ run failed");
+        let pid32 = rt.run_executable(&pe32_path).expect("WoW64 PE32 run failed");
+        assert!(pid64 > 0, "expected valid host PID from PE32+ GetCurrentProcessId, got {pid64}");
+        assert_eq!(pid64, pid32, "PE32+ and WoW64 PE32 must return identical GetCurrentProcessId");
+
+        // Verify OSmund installer desktop entry & official Ring + Scarlet Arc SVG fallback icon
+        std::env::set_var("XDG_DATA_HOME", tmp.join("xdg"));
+        let report = install_package(&pe64_path, Some(&tmp.join("inst")), true, "osmund-win-aot").unwrap();
+        let desktop_path = report.desktop_entry.expect("desktop entry created");
+        assert!(desktop_path.file_name().unwrap().to_string_lossy().starts_with("osmund-win-"));
+        let desktop_txt = std::fs::read_to_string(&desktop_path).unwrap();
+        assert!(desktop_txt.contains("running natively on OSmund (https://osmund.uk)"));
+        assert!(desktop_txt.contains("osmund-win-app.svg"));
+        let svg_txt = std::fs::read_to_string(report.prefix_dir.join("osmund-win-app.svg")).unwrap();
+        assert!(svg_txt.contains("#C8102E") && svg_txt.contains("<circle"));
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
 }
