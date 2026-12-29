@@ -12,7 +12,7 @@ SHARE=/usr/share/obuntu/greeter
 PUBLISHED=/var/lib/obuntu/greeter
 STATE_DIR=/var/lib/greetd/obuntu
 SESSION_CMD=/usr/local/bin/obuntu-session
-GREETING="Obuntu 26.04 LTS"
+GREETING="OSmund 26.04 LTS"
 
 fallback_tui() {
   echo "obuntu-greeter: $*; falling back to tuigreet" >&2
@@ -70,7 +70,7 @@ import json, os, pathlib, pwd, re, socket, stat, sys, tomllib
 out, published, state_file, greeting = sys.argv[1:5]
 published = pathlib.Path(published)
 THEMES = pathlib.Path("/usr/share/obuntu/themes")
-DEFAULT_THEME = "obuntu-obsidian"
+DEFAULT_THEME = "osmund-admiralty" if (THEMES / "osmund-admiralty/colors.toml").is_file() else "obuntu-obsidian"
 NOLOGIN = ("nologin", "false", "sync", "halt", "shutdown")
 USER_RE = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_.@\\$-]{0,255}$")
 ICON_NAME_RE = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_.@-]{0,255}$")
@@ -260,6 +260,7 @@ env = OBUNTU_GREETER_MARKER,${MARKER}
 exec-once = quickshell -p ${SHARE}/greeter.qml > ${WORK}/quickshell.log 2>&1; hyprctl dispatch exit
 EOF
 
+command -v plymouth >/dev/null 2>&1 && plymouth --ping 2>/dev/null && plymouth quit --retain-splash 2>/dev/null || true
 Hyprland --config "$WORK/hyprland.conf" > "$WORK/hyprland.log" 2>&1
 rc=$?
 
