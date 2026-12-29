@@ -1,0 +1,32 @@
+name: CI OSmund Cloud
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'cloud/**'
+      - '.github/workflows/ci-cloud.yml'
+  pull_request:
+    paths:
+      - 'cloud/**'
+      - '.github/workflows/ci-cloud.yml'
+
+jobs:
+  cloud-tests:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: cloud
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - name: Install dependencies
+        run: npm install --no-audit --no-fund
+      - name: Typecheck
+        run: npm run typecheck
+      - name: Run cloud & web console tests (75+ tests)
+        run: npm test
+      - name: Server agent & install script checks
+        run: python3 test/agent/test_deployd.py && sh -n console/public/agent/install.sh
