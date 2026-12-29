@@ -36,6 +36,7 @@ for p in (HUB_LIB, ROUTER_DIR, OSWORLD_DIR):
 from ai import llm_engine as le  # noqa: E402
 from computer import screen_det as sd  # noqa: E402
 from computer import screen_ocr as so  # noqa: E402
+from computer import semantic_mcp as sm  # noqa: E402
 from computer.takeover_gate import SafetyPolicy, TakeoverGate  # noqa: E402
 import dual_pilot as dp  # noqa: E402
 import osmund_router as rt  # noqa: E402
@@ -234,13 +235,100 @@ int main() {{
         }
 
 
+def bench_zero_vision_semantic_mcp(iters: int) -> dict[str, Any]:
+    """Measure real UNIX-socket Zero-Vision Semantic MCP (<1 ms, 0 vision tokens) vs legacy screenshot+OCR."""
+    import socket
+    import threading
+
+    nodes = [
+        {"id": f"shell.btn.{i}", "role": "button", "label": f"Action {i}", "rect": {"x": 20 * i, "y": 40, "w": 80, "h": 28}}
+        for i in range(16)
+    ]
+
+    def _handle(req: dict[str, Any]) -> dict[str, Any] | None:
+        if "id" not in req:
+            return None
+        rid = req["id"]
+        m = req.get("method")
+        if m == "initialize":
+            return {"jsonrpc": "2.0", "id": rid, "result": {"protocolVersion": "2025-06-18", "capabilities": {"tools": {}}}}
+        if m == "tools/call":
+            name = (req.get("params") or {}).get("name")
+            if name == "observe":
+                return {"jsonrpc": "2.0", "id": rid, "result": {"structuredContent": {"nodes": nodes}}}
+            return {"jsonrpc": "2.0", "id": rid, "result": {"structuredContent": {"ok": True}}}
+        return {"jsonrpc": "2.0", "id": rid, "result": {}}
+
+    with tempfile.TemporaryDirectory(prefix="osmund-bench-mcp-") as td:
+        sock_path = str(pathlib.Path(td) / "osmund-shell.sock")
+        srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        srv.bind(sock_path)
+        srv.listen(2)
+        srv.settimeout(0.05)
+        stop = threading.Event()
+
+        def _serve() -> None:
+            while not stop.is_set():
+                try:
+                    conn, _ = srv.accept()
+                except socket.timeout:
+                    continue
+                except OSError:
+                    break
+                with conn:
+                    rf = conn.makefile("r", encoding="utf-8")
+                    for ln in rf:
+                        ln = ln.strip()
+                        if not ln:
+                            continue
+                        resp = _handle(json.loads(ln))
+                        if resp is not None:
+                            conn.sendall((json.dumps(resp, separators=(",", ":")) + "\n").encode("utf-8"))
+
+        th = threading.Thread(target=_serve, daemon=True)
+        th.start()
+        ep = sm.McpEndpoint(name="osmund-shell", transport="unix", socket_path=sock_path)
+        router = sm.SemanticMcpRouter([ep], policy=SafetyPolicy(takeover_grace_ms=0), redact_pii=False)
+        try:
+            # Warmup handshake
+            router.observe()
+            router.act("click", {"id": "s1"})
+            n = max(40, iters * 20)
+            t0 = time.perf_counter()
+            for _ in range(n):
+                router.observe()
+            obs_ms = (time.perf_counter() - t0) * 1000.0 / n
+
+            t1 = time.perf_counter()
+            for _ in range(n):
+                router.act("click", {"id": "s1"})
+            act_ms = (time.perf_counter() - t1) * 1000.0 / n
+        finally:
+            router.close()
+            stop.set()
+            srv.close()
+            th.join(timeout=2.0)
+
+    return {
+        "semantic_observe_ms": round(obs_ms, 3),
+        "semantic_click_ms": round(act_ms, 3),
+        "semantic_vision_tokens": 0,
+        "legacy_screenshot_vision_tokens": sm.LEGACY_VISION_TOKENS_PER_SCREENSHOT,
+    }
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--quick", action="store_true", help="Fast CI/smoke iteration counts")
     a = ap.parse_args(argv)
     iters = 5 if a.quick else 20
+    ocr_rep = bench_ocr(iters)
+    sem_rep = bench_zero_vision_semantic_mcp(iters)
+    legacy_loop_ms = ocr_rep["screen_det_decode_ms"] + (ocr_rep["ctc_decode_us"] * 16.0) / 1000.0
+    sem_rep["vs_legacy_ocr_speedup"] = round(legacy_loop_ms / max(1e-4, sem_rep["semantic_observe_ms"]), 1)
     report = {
-        "ocr_v2": bench_ocr(iters),
+        "ocr_v2": ocr_rep,
+        "zero_vision_semantic_mcp": sem_rep,
         "dual_pilot_v2": bench_dual_pilot(iters),
         "router_and_gate": bench_router_and_gate(iters),
         "llm_tune": bench_llm_tune(),
