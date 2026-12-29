@@ -1,134 +1,79 @@
 <section class="subhero">
   <div class="container subhero-inner">
-    <span class="eyebrow">Unified OS Picker &middot; &pound;0 Forever</span>
-    <h1 class="page-title">Download OSmund for Every Machine You Own.</h1>
+    <span class="eyebrow">Unified Download &amp; Web-Install Hub &middot; &pound;0 Forever</span>
+    <h1 class="page-title">Download or Browser-Install OSmund on Every Device.</h1>
     <p class="lead">
-      Choose your flavour below: fresh <strong>Ubuntu 26.04 LTS ISO</strong>, in-place
-      <strong>Existing Ubuntu</strong> install, <strong>Explorer-free Windows 11</strong>,
-      <strong>Headless VPS/spare-PC one-liner</strong>, or an instant <strong>Browser Try</strong>.
+      Pick your platform below: <strong>Ubuntu 26.04 LTS ISO &amp; APT</strong>,
+      <strong>Explorer-free Windows 11</strong>, <strong>OSmund Mobile WebUSB Browser Installer</strong>,
+      <strong>Headless VPS one-liner</strong>, <strong>OSmund Cloud</strong>, or an instant
+      <strong>Browser Preview</strong>.
     </p>
   </div>
 </section>
 
 <section class="section">
-  <div class="container" data-tabs>
+  <div class="container" data-tabs data-autodetect-os data-live-releases>
+    <div class="detect-banner">
+      <div>
+        <strong>Recommended for this device:</strong>
+        <span data-os-detect-msg>Select any platform tab below &mdash; all downloads are signed and &pound;0 forever.</span>
+      </div>
+      <div style="display:flex; flex-wrap:wrap; gap:8px;">
+        <a class="pill pill--pass" data-release-tag="linux" href="https://github.com/osmund-os/osmund/releases/tag/v1.0.0" rel="noopener noreferrer">Linux v1.0.0</a>
+        <a class="pill pill--scarlet" data-release-tag="windows" href="https://github.com/osmund-os/osmund/releases/tag/windows-v0.3.0" rel="noopener noreferrer">Win windows-v0.3.0</a>
+        <a class="pill" data-release-tag="mobile" href="/mobile/install/">Mobile WebUSB</a>
+      </div>
+    </div>
+
     <div class="picker-tabs" role="tablist" aria-label="OSmund Download Options">
-      <button
-        id="pick-tab-iso"
-        class="picker-tab"
-        type="button"
-        role="tab"
-        aria-selected="true"
-        aria-controls="ubuntu-iso"
-        data-hash="ubuntu-iso"
-        tabindex="0"
-      >
-        Ubuntu 26.04 ISO (&lt;2 GiB)
+      <button id="pick-tab-linux" class="picker-tab" type="button" role="tab" aria-selected="true" aria-controls="ubuntu-iso" data-hash="ubuntu-iso,ubuntu-existing,linux" tabindex="0">
+        Linux (ISO &amp; APT)
       </button>
-      <button
-        id="pick-tab-existing"
-        class="picker-tab"
-        type="button"
-        role="tab"
-        aria-selected="false"
-        aria-controls="ubuntu-existing"
-        data-hash="ubuntu-existing"
-        tabindex="-1"
-      >
-        Existing Ubuntu
+      <button id="pick-tab-windows" class="picker-tab" type="button" role="tab" aria-selected="false" aria-controls="windows-installer" data-hash="windows-installer,windows" tabindex="-1">
+        Windows 11
       </button>
-      <button
-        id="pick-tab-windows"
-        class="picker-tab"
-        type="button"
-        role="tab"
-        aria-selected="false"
-        aria-controls="windows-installer"
-        data-hash="windows-installer"
-        tabindex="-1"
-      >
-        Windows 11 Installer
+      <button id="pick-tab-mobile" class="picker-tab" type="button" role="tab" aria-selected="false" aria-controls="mobile-install" data-hash="mobile-install,mobile,pixel" tabindex="-1">
+        Mobile (WebUSB + Images)
       </button>
-      <button
-        id="pick-tab-headless"
-        class="picker-tab"
-        type="button"
-        role="tab"
-        aria-selected="false"
-        aria-controls="headless-install"
-        data-hash="headless-install"
-        tabindex="-1"
-      >
-        Headless One-Liner
+      <button id="pick-tab-headless" class="picker-tab" type="button" role="tab" aria-selected="false" aria-controls="headless-install" data-hash="headless-install,headless" tabindex="-1">
+        Headless (&lt;400 MB)
       </button>
-      <button
-        id="pick-tab-browser"
-        class="picker-tab"
-        type="button"
-        role="tab"
-        aria-selected="false"
-        aria-controls="browser-demo"
-        data-hash="browser-demo"
-        tabindex="-1"
-      >
+      <button id="pick-tab-cloud" class="picker-tab" type="button" role="tab" aria-selected="false" aria-controls="cloud-install" data-hash="cloud-install,cloud" tabindex="-1">
+        OSmund Cloud
+      </button>
+      <button id="pick-tab-browser" class="picker-tab" type="button" role="tab" aria-selected="false" aria-controls="browser-demo" data-hash="browser-demo,try" tabindex="-1">
         Try in Browser
       </button>
     </div>
 
-    <section id="ubuntu-iso" class="picker-panel" role="tabpanel" aria-labelledby="pick-tab-iso">
+    <section id="ubuntu-iso" class="picker-panel" role="tabpanel" aria-labelledby="pick-tab-linux">
       <div class="grid-2" style="align-items: start;">
         <div>
-          <span class="pill pill--pass">Recommended for Fresh Linux Installs</span>
-          <h2 style="font-size: 1.75rem; margin-top: 12px;">OSmund Linux &mdash; Ubuntu 26.04 LTS Live ISO</h2>
+          <span class="pill pill--pass">v1.0.0 Published &middot; Ubuntu 26.04 LTS</span>
+          <h2 style="font-size: 1.7rem; margin-top: 12px;">OSmund Linux &mdash; ISO, <code>.deb</code> Packages &amp; Signed APT</h2>
           <p class="lead" style="margin-top: 10px;">
-            Under 2 GiB, boots straight into Hyprland + Quickshell with Admiralty Dark &amp; White
-            Cliffs Light ready out of the box, LUKS2 encryption, and automatic Btrfs GRUB snapshots.
+            Install fresh via our &lt;2 GiB live ISO or layer straight onto existing Ubuntu 26.04 LTS
+            with pure-Bloodlang <code>osmund-shell</code>, Apple Liquid Glass, &lt;50ms layouts, and
+            atomic Btrfs GRUB rollback.
           </p>
-          <ul class="check-list" style="margin-top: 16px;">
-            <li><strong>Architecture:</strong> <code>amd64</code> (UEFI Secure Boot compatible)</li>
-            <li><strong>Idle footprint:</strong> 1.2 GB RAM &middot; 0% idle local AI</li>
-            <li><strong>Verification:</strong> Signed SHA256SUMS published with every GitHub Release</li>
+          <ul class="check-list" style="margin-top: 14px;">
+            <li><strong>Official Release:</strong> 12 signed <code>.deb</code> packages + <code>SHA256SUMS</code> on GitHub (<code>v1.0.0</code>).</li>
+            <li><strong>Switch layouts anytime:</strong> <code>osmund layout set osmund | omarchy | ubuntu | macos | windows-11</code>.</li>
+            <li><strong>Untouched Ubuntu kernel &amp; <code>/etc/os-release</code></strong> for Qualys &amp; CE+ compliance.</li>
           </ul>
-          <div class="hero-actions" style="margin-top: 22px;">
-            <a class="btn btn--primary" href="https://github.com/osmund-os/osmund/releases" rel="noopener noreferrer">Download Latest ISO &amp; SHA256</a>
+          <div class="hero-actions" style="margin-top: 20px;">
+            <a class="btn btn--primary" href="https://github.com/osmund-os/osmund/releases/tag/v1.0.0" rel="noopener noreferrer">Download v1.0.0 Packages &amp; SHA256</a>
             <a class="btn btn--secondary" href="/linux/">Read Linux Guide</a>
           </div>
         </div>
 
-        <div class="code-block">
-          <div class="code-block-header">
-            <span>Verify Checksum &amp; Flash USB (Linux / macOS)</span>
-            <button type="button" class="copy-btn" data-copy-target="dl-iso-cmd">Copy</button>
-          </div>
-          <pre id="dl-iso-cmd"># 1. Verify SHA256 checksum
-sha256sum -c osmund-26.04-amd64.iso.sha256
-
-# 2. Flash to USB drive (replace /dev/sdX)
-sudo dd if=osmund-26.04-amd64.iso of=/dev/sdX bs=4M status=progress oflag=sync</pre>
-        </div>
-      </div>
-    </section>
-
-    <section id="ubuntu-existing" class="picker-panel" role="tabpanel" aria-labelledby="pick-tab-existing" hidden>
-      <div class="grid-2" style="align-items: start;">
-        <div>
-          <span class="pill pill--pass">In-Place APT Install &middot; Zero Reinstall</span>
-          <h2 style="font-size: 1.75rem; margin-top: 12px;">Install on Existing Ubuntu 26.04 LTS</h2>
-          <p class="lead" style="margin-top: 10px;">
-            Add the signed OSmund APT repository directly on any Ubuntu 26.04 LTS installation
-            for clean <code>osmund-*</code> desktop packages, Btrfs rollback, and automatic security updates.
-          </p>
-          <div class="hero-actions" style="margin-top: 22px;">
-            <a class="btn btn--secondary" href="/linux/">View Full Linux Stack</a>
-          </div>
-        </div>
-
-        <div class="code-block">
-          <div class="code-block-header">
-            <span>Ubuntu 26.04 LTS &mdash; Signed APT Setup</span>
-            <button type="button" class="copy-btn" data-copy-target="dl-apt-cmd">Copy</button>
-          </div>
-          <pre id="dl-apt-cmd">curl -fsSL https://osmund.uk/osmund-archive-keyring.gpg \
+        <div id="ubuntu-existing" style="display:grid; gap:14px;">
+          <div class="code-block">
+            <div class="code-block-header">
+              <span>Existing Ubuntu 26.04 LTS &mdash; Signed APT Setup</span>
+              <button type="button" class="copy-btn" data-copy-target="dl-apt-cmd">Copy</button>
+            </div>
+            <pre id="dl-apt-cmd">curl -fsSL https://osmund.uk/osmund-archive-keyring.gpg \
   | sudo tee /usr/share/keyrings/osmund.gpg &gt;/dev/null
 
 echo "deb [signed-by=/usr/share/keyrings/osmund.gpg] https://osmund.uk resolute main" \
@@ -136,6 +81,16 @@ echo "deb [signed-by=/usr/share/keyrings/osmund.gpg] https://osmund.uk resolute 
 
 sudo apt update &amp;&amp; sudo apt install -y osmund-desktop
 osmund doctor --audit</pre>
+          </div>
+
+          <div class="code-block">
+            <div class="code-block-header">
+              <span>Verify ISO Checksum &amp; Flash USB</span>
+              <button type="button" class="copy-btn" data-copy-target="dl-iso-cmd">Copy</button>
+            </div>
+            <pre id="dl-iso-cmd">sha256sum -c SHA256SUMS
+sudo dd if=osmund-26.04-amd64.iso of=/dev/sdX bs=4M status=progress oflag=sync</pre>
+          </div>
         </div>
       </div>
     </section>
@@ -144,31 +99,73 @@ osmund doctor --audit</pre>
       <div class="grid-2" style="align-items: start;">
         <div>
           <span class="pill pill--scarlet">Explorer-Free &middot; 100% Reversible</span>
-          <h2 style="font-size: 1.75rem; margin-top: 12px;">OSmund for Windows 11</h2>
+          <h2 style="font-size: 1.7rem; margin-top: 12px;">OSmund for Windows 11</h2>
           <p class="lead" style="margin-top: 10px;">
-            Native Rust window manager (<code>osmund.exe</code>), shared Quickshell bar, Flea
-            launcher, and 22+ Windows AI/Recall/Copilot/telemetry policies stripped cleanly.
+            Native Rust WM (<code>osmund.exe</code>), shared 73-QML Liquid Glass shell, Flea launcher,
+            custom Credential Provider, and 22+ Recall/Copilot/telemetry policies stripped cleanly.
           </p>
-          <ul class="check-list" style="margin-top: 16px;">
-            <li><strong>0 MB Explorer RAM</strong> when running the OSmund shell.</li>
-            <li><strong>Inno Setup GUI installer</strong> or single-command <strong>WinGet</strong>.</li>
+          <ul class="check-list" style="margin-top: 14px;">
+            <li><strong>0 MB Explorer RAM</strong> with optional 1:1 <code>windows-11</code> taskbar layout.</li>
+            <li><strong>WinGet &amp; Inno Setup installer</strong> published via <code>windows-v0.3.0</code>.</li>
             <li><strong>Revert anytime:</strong> <code>osmund shell --restore-explorer</code>.</li>
           </ul>
-          <div class="hero-actions" style="margin-top: 22px;">
-            <a class="btn btn--primary" href="https://github.com/osmund-os/osmund/releases" rel="noopener noreferrer">Download Inno Setup (.exe)</a>
+          <div class="hero-actions" style="margin-top: 20px;">
+            <a class="btn btn--primary" href="https://github.com/osmund-os/osmund/releases" rel="noopener noreferrer">Download Windows Installer (.exe)</a>
             <a class="btn btn--secondary" href="/windows/">Read Windows Guide</a>
           </div>
         </div>
 
         <div class="code-block">
           <div class="code-block-header">
-            <span>Windows 11 &mdash; WinGet Install</span>
+            <span>Windows 11 &mdash; WinGet Install &amp; Layout Switch</span>
             <button type="button" class="copy-btn" data-copy-target="dl-win-cmd">Copy</button>
           </div>
           <pre id="dl-win-cmd">winget install OSmund.OSmund
 
+# Optional: keep a 1:1 Windows 11 taskbar with 0 MB Explorer RAM
+osmund layout set windows-11
+
 # Verify 22+ policies stripped &amp; CE+ posture
 osmund doctor --audit</pre>
+        </div>
+      </div>
+    </section>
+
+    <section id="mobile-install" class="picker-panel" role="tabpanel" aria-labelledby="pick-tab-mobile" hidden>
+      <div class="grid-2" style="align-items: start;">
+        <div>
+          <span class="pill pill--pass">WebUSB Browser Installer &middot; Native Linux ARM64</span>
+          <h2 style="font-size: 1.7rem; margin-top: 12px;">OSmund Mobile &mdash; Install Straight From Your Browser</h2>
+          <p class="lead" style="margin-top: 10px;">
+            Flash Native Linux ARM64 directly onto <strong>Google Pixel 6 Pro (<code>raven</code>)</strong>,
+            <strong>Fairphone 5</strong>, <strong>SHIFTphone 8</strong>, or <strong>Pixel 8/9/10</strong>
+            via our zero-CLI WebUSB Fastboot installer &mdash; with Web Crypto SHA-256 verification
+            and optional Custom AVB relock.
+          </p>
+          <ul class="check-list" style="margin-top: 14px;">
+            <li><strong>Auto-detects live <code>mobile-v*</code> GitHub Releases</strong> as soon as published + supports local <code>.img</code> bundles today.</li>
+            <li><strong>Zero CPU emulation:</strong> Apple <code>.ipa</code> &amp; Android <code>.apk</code> AOT Bubblewrap/seccomp sandboxes.</li>
+            <li><strong>Locked corporate phone?</strong> Pair OSmund Companion via <code>osm1://</code> QR without unlocking your bootloader.</li>
+          </ul>
+          <div class="hero-actions" style="margin-top: 20px;">
+            <a class="btn btn--primary" href="/mobile/install/">Launch WebUSB Browser Installer</a>
+            <a class="btn btn--secondary" href="/mobile/">Explore Mobile &amp; Tap-to-Pay</a>
+            <a class="btn btn--secondary" href="https://github.com/osmund-os/osmund/releases" rel="noopener noreferrer">Browse Image Releases</a>
+          </div>
+        </div>
+
+        <div class="code-block">
+          <div class="code-block-header">
+            <span>Or Build &amp; Verify ARM64 Mobile Images Locally</span>
+            <button type="button" class="copy-btn" data-copy-target="dl-mobile-cmd">Copy</button>
+          </div>
+          <pre id="dl-mobile-cmd"># Build boot.img, vendor_boot.img &amp; rootfs.img for Pixel 6 Pro
+bash os/mobile/image/build-osmund-mobile-os.sh \
+  --device google-raven --arch aarch64
+
+# Verify boot in QEMU ARM64, then load into /mobile/install/
+bash os/mobile/scripts/qemu-boot-test.sh \
+  --device google-raven --arch aarch64</pre>
         </div>
       </div>
     </section>
@@ -177,12 +174,12 @@ osmund doctor --audit</pre>
       <div class="grid-2" style="align-items: start;">
         <div>
           <span class="pill pill--pass">&lt;400 MB RAM &middot; Tailscale-Only</span>
-          <h2 style="font-size: 1.75rem; margin-top: 12px;">OSmund Headless One-Liner</h2>
+          <h2 style="font-size: 1.7rem; margin-top: 12px;">OSmund Headless One-Liner</h2>
           <p class="lead" style="margin-top: 10px;">
             Provision any Ubuntu 26.04 VPS or spare bare-metal PC (<code>amd64</code> / <code>arm64</code>)
             into a locked-down autonomous agent node with zero public TCP ports and Bubblewrap sandboxes.
           </p>
-          <div class="hero-actions" style="margin-top: 22px;">
+          <div class="hero-actions" style="margin-top: 20px;">
             <a class="btn btn--secondary" href="/headless/">Compare Headless Architecture</a>
           </div>
         </div>
@@ -200,41 +197,55 @@ osmund doctor --headless</pre>
       </div>
     </section>
 
+    <section id="cloud-install" class="picker-panel" role="tabpanel" aria-labelledby="pick-tab-cloud" hidden>
+      <div class="grid-2" style="align-items: start;">
+        <div>
+          <span class="pill">Optional &middot; SQLite or Cloudflare Workers + D1</span>
+          <h2 style="font-size: 1.7rem; margin-top: 12px;">Self-Host OSmund Cloud</h2>
+          <p class="lead" style="margin-top: 10px;">
+            Deploy apps on your own Ubuntu servers with rootless Podman, zero stored SSH keys, live
+            browser terminals, S3 backups, and signed Cyber Essentials Plus fleet proof.
+          </p>
+          <div class="hero-actions" style="margin-top: 20px;">
+            <a class="btn btn--primary" href="/cloud/">Explore OSmund Cloud</a>
+            <a class="btn btn--secondary" href="https://github.com/osmund-os/osmund/tree/main/cloud" rel="noopener noreferrer">View Source in Monorepo</a>
+          </div>
+        </div>
+
+        <div class="code-block">
+          <div class="code-block-header">
+            <span>Self-Host OSmund Cloud (Node.js 22+)</span>
+            <button type="button" class="copy-btn" data-copy-target="dl-cloud-cmd">Copy</button>
+          </div>
+          <pre id="dl-cloud-cmd">git clone https://github.com/osmund-os/osmund
+cd osmund/cloud
+npm test &amp;&amp; npm run typecheck
+
+# Deploy selfhost/ (SQLite single service) or wrangler.toml (Workers + D1)</pre>
+        </div>
+      </div>
+    </section>
+
     <section id="browser-demo" class="picker-panel" role="tabpanel" aria-labelledby="pick-tab-browser" hidden>
       <div class="grid-2" style="align-items: center;">
         <div>
           <span class="pill">Zero Install &middot; Instant Preview</span>
-          <h2 style="font-size: 1.75rem; margin-top: 12px;">Try OSmund Right in Your Browser</h2>
+          <h2 style="font-size: 1.7rem; margin-top: 12px;">Try OSmund Right in Your Browser</h2>
           <p class="lead" style="margin-top: 10px;">
-            Switch live between <strong>OSmund Admiralty Dark</strong> and
-            <strong>White Cliffs of Dover Light</strong> right here, test our interactive
-            <strong>2.5-second MCP TakeoverGate</strong>, or build the full Rust workspace from source.
+            Switch live between <strong>Admiralty Dark</strong> &amp; <strong>White Cliffs Light</strong>,
+            test all 5 zero-bloat layouts on the homepage, try our <strong>2.5s MCP TakeoverGate</strong>,
+            or run the safe <strong>Pixel 6 Pro WebUSB Dry-Run Simulator</strong>.
           </p>
           <div class="hero-actions" style="margin-top: 20px;">
-            <button type="button" class="btn btn--primary" data-theme-toggle>Toggle Admiralty Dark &harr; White Cliffs Light</button>
-            <a class="btn btn--secondary" href="/ai/#grace-demo">Launch 2.5s MCP Grace Sandbox</a>
+            <button type="button" class="btn btn--primary" data-theme-toggle>Toggle Dark &harr; White Cliffs Light</button>
+            <a class="btn btn--navy" href="/mobile/install/">Try WebUSB Dry-Run</a>
+            <a class="btn btn--secondary" href="/ai/#grace-demo">Try 2.5s MCP Gate</a>
           </div>
         </div>
 
         <div class="desktop-frame" aria-label="Browser desktop preview">
-          <img
-            class="desktop-wallpaper only-dark"
-            src="/assets/img/admiralty-dark-preview.webp"
-            alt="OSmund Admiralty Dark preview"
-            width="1280"
-            height="720"
-            loading="lazy"
-            decoding="async"
-          >
-          <img
-            class="desktop-wallpaper only-light"
-            src="/assets/img/dover-chalk-light-preview.webp"
-            alt="OSmund White Cliffs of Dover Light preview"
-            width="1280"
-            height="720"
-            loading="lazy"
-            decoding="async"
-          >
+          <img class="desktop-wallpaper only-dark" src="/assets/img/admiralty-dark-preview.webp" alt="OSmund Admiralty Dark preview" width="1280" height="720" loading="lazy" decoding="async">
+          <img class="desktop-wallpaper only-light" src="/assets/img/dover-chalk-light-preview.webp" alt="OSmund White Cliffs of Dover Light preview" width="1280" height="720" loading="lazy" decoding="async">
           <div class="desktop-topbar">
             <div class="desktop-workspaces">
               <span class="ws-pill active">1</span>
@@ -244,15 +255,17 @@ osmund doctor --headless</pre>
             <span>osmund.uk browser preview</span>
             <span>0% AI &middot; CE+ PASS</span>
           </div>
-          <div class="desktop-window">
-            <div class="desktop-window-bar">
-              <span>quick-verify</span>
-              <span>cargo test --workspace</span>
-            </div>
-            <pre>$ git clone https://github.com/osmund-os/osmund
+          <div class="desktop-body">
+            <div class="desktop-window">
+              <div class="desktop-window-bar">
+                <span>quick-verify</span>
+                <span>cargo test --workspace</span>
+              </div>
+              <pre>$ git clone https://github.com/osmund-os/osmund
 $ cd osmund &amp;&amp; cargo test --workspace
 running osmund-core, osmund-mcp, osmund-doctor-core...
 test result: ok. 0 unsafe blocks.</pre>
+            </div>
           </div>
         </div>
       </div>

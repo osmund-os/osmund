@@ -70,7 +70,7 @@
     <div>
       <span class="eyebrow">Shared Rust Enforcement</span>
       <h2 style="font-size: clamp(1.55rem, 2.8vw, 2.1rem); margin-top: 14px;">
-        Identical Safety Policy Across Linux, Windows &amp; Headless
+        Identical Safety Policy Across Linux, Windows, Mobile &amp; Headless
       </h2>
       <p class="lead" style="margin-top: 10px;">
         Enforced directly in <code>core/crates/osmund-mcp</code> (<code>#![forbid(unsafe_code)]</code>)
@@ -109,11 +109,12 @@
 
     <div class="grid-3">
       <article class="card">
-        <span class="pill">osmund-llm</span>
-        <h3>4-Tier Hardware Split Tuner</h3>
+        <span class="pill">osmund-llm + Falcon Hybrid</span>
+        <h3>4-Tier Hardware Split &amp; Reasoning Guard</h3>
         <p>
-          Probes your GPU VRAM, system RAM, NVMe bandwidth, and optional LAN RPC peers to compute
-          optimal split plans for dense, MoE, and sparse GGUF models automatically.
+          Probes GPU VRAM, system RAM, NVMe bandwidth &amp; LAN RPC peers to split dense, MoE, and
+          Falcon hybrid-attention models automatically &mdash; with reasoning-trace privacy and replay
+          hardening built in.
         </p>
       </article>
       <article class="card">

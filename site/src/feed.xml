@@ -1,16 +1,24 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <feed xmlns="http://www.w3.org/2005/Atom">
   <title>OSmund — Releases &amp; Announcements</title>
-  <subtitle>No ads. No telemetry. Local AI. Built for you. Approved for work.</subtitle>
+  <subtitle>One Sovereign OS. Every Device. Built for you. Approved for work.</subtitle>
   <link href="https://osmund.uk/feed.xml" rel="self" type="application/atom+xml"/>
   <link href="https://osmund.uk/" rel="alternate" type="text/html"/>
   <id>https://osmund.uk/</id>
-  <updated>2026-12-29T17:30:00Z</updated>
+  <updated>2026-12-29T20:40:00Z</updated>
   <author>
     <name>OSmund Project</name>
     <email>hello@osmund.uk</email>
     <uri>https://osmund.uk/</uri>
   </author>
+
+  <entry>
+    <title>OSmund Platform Redesign &amp; Live Mobile WebUSB Browser Installer on osmund.uk</title>
+    <link href="https://osmund.uk/mobile/install/"/>
+    <id>https://osmund.uk/mobile/install/#launch-2026-12-29</id>
+    <updated>2026-12-29T20:40:00Z</updated>
+    <summary>osmund.uk now showcases the full 5-platform OSmund ecosystem — Linux (v1.0.0, pure-Bloodlang osmund-shell, &lt;50ms layouts), Explorer-free Windows 11 (windows-v0.3.0), Native Linux OSmund Mobile with live WebUSB Fastboot browser flashing, &lt;400 MB Headless nodes, and self-hosted OSmund Cloud.</summary>
+  </entry>
 
   <entry>
     <title>Introducing OSmund: One Sovereign British OS Layer for Linux, Windows 11 &amp; Headless</title>
@@ -26,13 +34,5 @@
     <id>https://osmund.uk/security/#trust-charter-2026-12-29</id>
     <updated>2026-12-29T16:00:00Z</updated>
     <summary>Privacy, security, and free expression are OSmund's foundation. Every line is auditable on GitHub with no central user server, and we reject any request to weaken security or insert backdoors.</summary>
-  </entry>
-
-  <entry>
-    <title>OSmund Headless: &lt;400 MB RAM Tailscale-Only Agent Nodes</title>
-    <link href="https://osmund.uk/headless/"/>
-    <id>https://osmund.uk/headless/#blueprint-2026-12-29</id>
-    <updated>2026-12-29T15:00:00Z</updated>
-    <summary>Turn spare PCs or rented cloud VPSs (amd64 &amp; arm64) into locked-down Ubuntu 26.04 LTS agent nodes with zero public TCP ports, non-root Bubblewrap sandboxes, LUKS2 + TPM2, and deferred restarts.</summary>
   </entry>
 </feed>

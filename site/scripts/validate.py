@@ -2,18 +2,20 @@
 """Validate the built OSmund website in site/dist/.
 
 Checks:
-1. All 7 canonical pages + 404.html exist and parse cleanly with balanced HTML tags.
+1. All 10 canonical pages + 404.html exist and parse cleanly with balanced HTML tags.
 2. Exact <link rel="canonical" href="https://osmund.uk/..."> on every indexable page; noindex on 404.html.
 3. OpenGraph, Twitter Card, title, and description metadata on every page.
 4. Every internal href / src / anchor target resolves inside site/dist/ (zero broken links or assets).
-5. sitemap.xml is valid XML containing all 7 canonical https://osmund.uk/ URLs and zero non-canonical hosts.
+5. sitemap.xml is valid XML containing all 10 canonical https://osmund.uk/ URLs and zero non-canonical hosts.
 6. robots.txt disallows APT paths and points to https://osmund.uk/sitemap.xml.
 7. _redirects uses valid Cloudflare Pages syntax (no invalid '!' force flags).
-8. _headers sets X-Robots-Tag: noindex on /dists/*, /pool/*, /*.gpg, and /fix.
-9. tokens.css matches core/themes/web/tokens.css byte-for-byte and contains Admiralty Dark & White Cliffs Light tokens.
+8. _headers sets X-Robots-Tag: noindex on /dists/*, /pool/*, /*.gpg, /fix AND permits usb=(self) on /mobile/install*.
+9. tokens.css matches core/themes/web/tokens.css byte-for-byte, and WebUSB assets match os/mobile/web-installer/.
+10. Strict OSmund rebrand check (single "Formerly Obuntu" note on index.html only) & CWV budgets.
 """
 from __future__ import annotations
 
+import gzip
 from html.parser import HTMLParser
 import pathlib
 import re
@@ -30,7 +32,10 @@ EXPECTED_CANONICAL_PAGES = {
     "index.html": f"{CANONICAL_ORIGIN}/",
     "linux/index.html": f"{CANONICAL_ORIGIN}/linux/",
     "windows/index.html": f"{CANONICAL_ORIGIN}/windows/",
+    "mobile/index.html": f"{CANONICAL_ORIGIN}/mobile/",
+    "mobile/install/index.html": f"{CANONICAL_ORIGIN}/mobile/install/",
     "headless/index.html": f"{CANONICAL_ORIGIN}/headless/",
+    "cloud/index.html": f"{CANONICAL_ORIGIN}/cloud/",
     "ai/index.html": f"{CANONICAL_ORIGIN}/ai/",
     "security/index.html": f"{CANONICAL_ORIGIN}/security/",
     "download/index.html": f"{CANONICAL_ORIGIN}/download/",
@@ -171,7 +176,6 @@ def main() -> int:
             if not og_img.startswith(f"{CANONICAL_ORIGIN}/assets/brand/"):
                 errors.append(f"{rel}: og:image must point to canonical {CANONICAL_ORIGIN}/assets/brand/ (got {og_img!r})")
         else:
-            # 404.html must be noindex and have no canonical
             robots = next((m.get("content", "") for m in insp.metas if m.get("name") == "robots"), "")
             if "noindex" not in robots:
                 errors.append(f"{rel}: error page must declare robots noindex")
@@ -268,8 +272,10 @@ def main() -> int:
             pattern = rf"(?m)^{re.escape(path_rule)}\s*\n(?:[ \t]+.+\n)*?[ \t]+X-Robots-Tag:\s*noindex"
             if not re.search(pattern, headers_text):
                 errors.append(f"_headers missing 'X-Robots-Tag: noindex' under {path_rule!r}")
+        if "usb=(self)" not in headers_text:
+            errors.append("_headers must permit Permissions-Policy usb=(self) for /mobile/install/")
 
-    # Validate canonical tokens.css sync & Admiralty/White Cliffs palette hexes
+    # Validate canonical tokens.css & Mobile WebUSB installer byte-for-byte sync
     core_tokens = (REPO_ROOT / "core" / "themes" / "web" / "tokens.css").read_text(encoding="utf-8")
     dist_tokens = (DIST_DIR / "assets" / "css" / "tokens.css").read_text(encoding="utf-8")
     if dist_tokens != core_tokens:
@@ -277,6 +283,12 @@ def main() -> int:
     for hex_token in ("#040B1C", "#06132E", "#012169", "#C8102E", "#F7F5F0", "#EFECE4", "#0D1B2A", "#2E5E4E"):
         if hex_token not in dist_tokens.upper():
             errors.append(f"tokens.css missing required OSmund brand token {hex_token}")
+
+    for fname in ("fastboot-webusb.js", "devices-catalog.json"):
+        src_m = REPO_ROOT / "os" / "mobile" / "web-installer" / fname
+        dst_m = DIST_DIR / "assets" / "web-installer" / fname
+        if not dst_m.is_file() or dst_m.read_bytes() != src_m.read_bytes():
+            errors.append(f"dist/assets/web-installer/{fname} drifted from os/mobile/web-installer/{fname}")
 
     # Enforce strict OSmund rebranding across all rendered HTML pages:
     # legacy "Obuntu" may appear ONLY ONCE across the entire site (the single "Formerly Obuntu" note on index.html).
@@ -317,10 +329,10 @@ def main() -> int:
             errors.append(f"feed.xml invalid XML: {exc}")
 
     # Enforce tight Core Web Vitals asset budgets (zero bloat, instant load)
-    import gzip
     budgets = {
-        "assets/css/site.css": (24_000, 6_000),
-        "assets/js/site.js": (10_000, 4_000),
+        "assets/css/site.css": (30_000, 6_000),
+        "assets/js/site.js": (12_000, 4_500),
+        "assets/js/web-installer-ui.js": (14_000, 5_000),
         "assets/img/admiralty-dark-preview.webp": (50_000, None),
         "assets/img/dover-chalk-light-preview.webp": (50_000, None),
         "assets/img/lion-sentinel.webp": (60_000, None),
@@ -346,7 +358,7 @@ def main() -> int:
 
     print(
         f"OK: Validated {len(all_html)} HTML pages, canonicals, internal links, sitemap.xml, "
-        "robots.txt, _redirects, _headers, and Admiralty/White Cliffs theme tokens."
+        "robots.txt, _redirects, _headers, WebUSB assets, and Admiralty/White Cliffs theme tokens."
     )
     return 0
 

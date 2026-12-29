@@ -32,46 +32,46 @@
         <thead>
           <tr>
             <th>CE+ v3.3.1 Control</th>
-            <th>Linux (Ubuntu 26.04 LTS)</th>
+            <th>Linux &amp; Headless</th>
             <th>Windows 11</th>
-            <th>Headless Node</th>
+            <th>Mobile &amp; Cloud</th>
             <th>Status</th>
           </tr>
         </thead>
         <tbody>
           <tr>
             <td><strong>Firewall</strong></td>
-            <td><code>ufw</code> / <code>nftables</code> default-deny inbound</td>
+            <td><code>ufw</code> / <code>nftables</code> default-deny; Headless Tailscale-only</td>
             <td>Windows Defender Firewall strict inbound profile</td>
-            <td>Default-deny WAN; Tailscale-only (<code>tailscale0</code>)</td>
+            <td>Mobile <code>nftables</code> netns; Cloud 0 open management ports</td>
             <td><span class="pill pill--pass">PASS</span></td>
           </tr>
           <tr>
             <td><strong>Disk Encryption</strong></td>
             <td>LUKS2 full-disk encryption with TPM2/passphrase</td>
             <td>BitLocker XTS-AES-256 untouched &amp; verified</td>
-            <td>LUKS2 + optional TPM2/Clevis unattended unlock</td>
+            <td>Mobile LUKS2 + Custom AVB relock; Cloud encrypted secrets</td>
             <td><span class="pill pill--pass">PASS</span></td>
           </tr>
           <tr>
             <td><strong>Security Updates</strong></td>
-            <td>Untouched Ubuntu unattended security patches + Btrfs rollback</td>
+            <td>Untouched Ubuntu 26.04 LTS + Btrfs rollback / deferred restarts</td>
             <td>Official Windows Update &amp; Defender intact</td>
-            <td>4-hourly security updates with deferred restart after active runs</td>
+            <td>SHA-256 WebUSB verified images; Cloud zero-downtime rollbacks</td>
             <td><span class="pill pill--pass">PASS</span></td>
           </tr>
           <tr>
             <td><strong>Zero Telemetry</strong></td>
             <td>0 ad/telemetry daemons; local-only AI</td>
             <td>22+ Recall, Copilot, ads &amp; telemetry policies stripped</td>
-            <td>Zero outbound telemetry; air-gappable local AI</td>
+            <td>Zero Play Integrity spoofing; Cloud holds zero personal data</td>
             <td><span class="pill pill--pass">PASS</span></td>
           </tr>
           <tr>
             <td><strong>Least-Privilege Sandbox</strong></td>
-            <td>Non-root Bubblewrap sandboxes + 2.5s MCP grace gate</td>
+            <td>Non-root Bubblewrap + 2.5s MCP grace gate</td>
             <td>Non-admin shell + sensitive-action confirm + 2.5s grace</td>
-            <td>Non-root Bubblewrap + masked <code>request_secret</code></td>
+            <td>Mobile per-app Bubblewrap/seccomp; Cloud rootless Podman</td>
             <td><span class="pill pill--pass">PASS</span></td>
           </tr>
         </tbody>
@@ -100,7 +100,7 @@
           &mdash; compiles with zero <code>unsafe</code> code under CI on Linux and Windows.
         </p>
       </article>
-      <article class="card">
+      <article id="trust" class="card">
         <span class="pill pill--pass">Zero Backdoors &middot; TRUST.md</span>
         <h3>Privacy, Security &amp; Free Expression</h3>
         <p>

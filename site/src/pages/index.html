@@ -1,115 +1,123 @@
 <section class="hero">
   <div class="container hero-grid">
     <div class="hero-copy">
-      <span class="eyebrow">Proudly British &middot; Shared-Core OS Layer &middot; &pound;0</span>
+      <span class="eyebrow">Proudly British &middot; Sovereign Multi-OS Platform &middot; &pound;0</span>
       <h1 class="display-title">
-        No ads. No telemetry.<br>
-        <span class="accent">Local AI.</span>
+        One Sovereign OS.<br>
+        <span class="accent">Every Device.</span>
       </h1>
-      <p class="hero-subtitle">Built for you. Approved for work.</p>
+      <p class="hero-subtitle">Linux &middot; Windows 11 &middot; Mobile &middot; Headless &middot; Cloud. Built for you. Approved for work.</p>
       <p class="lead">
-        One fast, sovereign desktop and agent layer across <strong>Ubuntu 26.04 LTS</strong>,
-        <strong>Explorer-free Windows 11</strong>, and <strong>&lt;400 MB Headless AI nodes</strong> &mdash;
-        engineered in zero-unsafe Rust with Cyber Essentials Plus v3.3.1 intact.
+        Far more than a Linux distro. One zero-unsafe Rust core and pure-Bloodlang desktop engine
+        powering <strong>Ubuntu 26.04 LTS</strong>, <strong>Explorer-free Windows 11</strong>,
+        <strong>Native Linux smartphones</strong>, <strong>&lt;400 MB Headless agent nodes</strong>,
+        and <strong>self-hosted OSmund Cloud</strong> &mdash; with Apple-grade Liquid Glass, zero-bloat
+        config layouts, local AI, and zero backdoors.
       </p>
       <div class="hero-actions">
-        <a class="btn btn--primary" href="/download/">Download OSmund &mdash; &pound;0</a>
-        <a class="btn btn--secondary" href="/security/">Cyber Essentials Plus Evidence</a>
+        <a class="btn btn--primary" href="/download/">Download &amp; Install &mdash; &pound;0</a>
+        <a class="btn btn--navy" href="/mobile/install/">Flash Mobile via Browser</a>
+        <a class="btn btn--secondary" href="/security/">CE+ Evidence</a>
       </div>
       <div class="hero-proof">
-        <span><strong>1.2 GB</strong> Linux idle</span>
-        <span><strong>0 MB</strong> Win Explorer</span>
-        <span><strong>&lt;400 MB</strong> Headless</span>
+        <span><strong>5 Platforms</strong> 1 Core</span>
+        <span><strong>&lt;50ms</strong> Layout Switch</span>
+        <span><strong>1081 FPS</strong> Win-AOT</span>
         <span><strong>0%</strong> Idle AI</span>
-        <span><strong>2.5s</strong> Agent grace</span>
+        <span><strong>Zero</strong> Backdoors</span>
       </div>
     </div>
 
     <div class="flavour-stage" data-tabs>
-      <div class="flavour-tabs" role="tablist" aria-label="OSmund OS Flavours">
-        <button
-          id="hero-tab-linux"
-          class="flavour-tab"
-          type="button"
-          role="tab"
-          aria-selected="true"
-          aria-controls="hero-panel-linux"
-          tabindex="0"
-        >
+      <div class="flavour-tabs" role="tablist" aria-label="OSmund Platform Flavours">
+        <button id="hero-tab-linux" class="flavour-tab" type="button" role="tab" aria-selected="true" aria-controls="hero-panel-linux" tabindex="0">
           Linux
-          <span>Ubuntu 26.04 LTS</span>
+          <span>Ubuntu 26.04</span>
         </button>
-        <button
-          id="hero-tab-windows"
-          class="flavour-tab"
-          type="button"
-          role="tab"
-          aria-selected="false"
-          aria-controls="hero-panel-windows"
-          tabindex="-1"
-        >
+        <button id="hero-tab-windows" class="flavour-tab" type="button" role="tab" aria-selected="false" aria-controls="hero-panel-windows" tabindex="-1">
           Windows
-          <span>Explorer-Free 11</span>
+          <span>Win 11 Shell</span>
         </button>
-        <button
-          id="hero-tab-headless"
-          class="flavour-tab"
-          type="button"
-          role="tab"
-          aria-selected="false"
-          aria-controls="hero-panel-headless"
-          tabindex="-1"
-        >
+        <button id="hero-tab-mobile" class="flavour-tab" type="button" role="tab" aria-selected="false" aria-controls="hero-panel-mobile" tabindex="-1">
+          Mobile
+          <span>WebUSB Flash</span>
+        </button>
+        <button id="hero-tab-headless" class="flavour-tab" type="button" role="tab" aria-selected="false" aria-controls="hero-panel-headless" tabindex="-1">
           Headless
-          <span>&lt;400 MB Nodes</span>
+          <span>&lt;400 MB</span>
+        </button>
+        <button id="hero-tab-cloud" class="flavour-tab" type="button" role="tab" aria-selected="false" aria-controls="hero-panel-cloud" tabindex="-1">
+          Cloud
+          <span>Self-Host</span>
         </button>
       </div>
 
       <div id="hero-panel-linux" class="flavour-panel" role="tabpanel" aria-labelledby="hero-tab-linux">
-        <div style="display:flex; justify-content:space-between; align-items:center; gap:10px;">
-          <h2 style="font-size:1.28rem;">OSmund for Linux</h2>
+        <div style="display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap;">
+          <h2 style="font-size:1.25rem;">OSmund for Linux</h2>
           <span class="pill pill--pass">Untouched Ubuntu 26.04 LTS</span>
         </div>
         <div class="flavour-kpis">
           <div class="kpi-box"><span class="kpi-value">1.2 GB</span><span class="kpi-label">Idle RAM</span></div>
-          <div class="kpi-box"><span class="kpi-value">&lt;2 GiB</span><span class="kpi-label">Live ISO</span></div>
-          <div class="kpi-box"><span class="kpi-value">Btrfs</span><span class="kpi-label">GRUB Rollback</span></div>
+          <div class="kpi-box"><span class="kpi-value">Bloodlang</span><span class="kpi-label">osmund-shell</span></div>
+          <div class="kpi-box"><span class="kpi-value">&lt;50ms</span><span class="kpi-label">Layout Switch</span></div>
         </div>
         <ul class="check-list">
-          <li><strong>Hyprland + 72-component Quickshell</strong> with Admiralty Dark &amp; White Cliffs Light.</li>
-          <li><strong>Atomic Btrfs GRUB rollback</strong> before every system update.</li>
-          <li><strong>Native <code>osmund-*</code> APT packages</strong> with signed updates and seamless in-place upgrades.</li>
+          <li><strong>Pure-Bloodlang <code>osmund-shell</code> + Hyprland/<code>osmund-wm</code></strong> with 73 QML components &amp; Apple Liquid Glass.</li>
+          <li><strong>Atomic Btrfs GRUB rollback</strong> before every update + native <code>osmund-*</code> APT packages (<code>v1.0.0</code>).</li>
+          <li><strong>Zero-bloat layouts:</strong> switch between OSmund, Omarchy, Ubuntu, macOS &amp; Windows 11 in one command.</li>
         </ul>
-        <div class="hero-actions" style="margin-top:20px;">
-          <a class="btn btn--primary btn--sm" href="/linux/">Explore OSmund Linux</a>
-          <a class="btn btn--secondary btn--sm" href="/download/#ubuntu-iso">Get ISO / APT</a>
+        <div class="hero-actions" style="margin-top:18px;">
+          <a class="btn btn--primary btn--sm" href="/linux/">Explore Linux</a>
+          <a class="btn btn--secondary btn--sm" href="/download/#ubuntu-iso">ISO &amp; APT</a>
         </div>
       </div>
 
       <div id="hero-panel-windows" class="flavour-panel" role="tabpanel" aria-labelledby="hero-tab-windows" hidden>
-        <div style="display:flex; justify-content:space-between; align-items:center; gap:10px;">
-          <h2 style="font-size:1.28rem;">OSmund for Windows 11</h2>
+        <div style="display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap;">
+          <h2 style="font-size:1.25rem;">OSmund for Windows 11</h2>
           <span class="pill pill--scarlet">100% Reversible</span>
         </div>
         <div class="flavour-kpis">
           <div class="kpi-box"><span class="kpi-value">0 MB</span><span class="kpi-label">Explorer RAM</span></div>
           <div class="kpi-box"><span class="kpi-value">22+</span><span class="kpi-label">Policies Stripped</span></div>
-          <div class="kpi-box"><span class="kpi-value">Rust WM</span><span class="kpi-label">+ Quickshell</span></div>
+          <div class="kpi-box"><span class="kpi-value">1:1 Win 11</span><span class="kpi-label">Optional Layout</span></div>
         </div>
         <ul class="check-list">
-          <li><strong>Explorer-free desktop</strong> powered by native Rust WM, shared Quickshell &amp; Flea launcher.</li>
-          <li><strong>22+ Windows AI, Recall, Copilot, ads &amp; telemetry policies</strong> cleanly disabled.</li>
-          <li><strong>Inno Setup &amp; WinGet installer</strong> &mdash; switch back to stock Windows Explorer anytime.</li>
+          <li><strong>Explorer-free native Rust WM + shared 73-QML shell + Flea</strong> &mdash; keep a 1:1 Windows 11 look or switch to tiling.</li>
+          <li><strong>Recall, Copilot, Start ads &amp; telemetry stripped cleanly</strong> while keeping BitLocker, Defender &amp; Intune intact.</li>
+          <li><strong>WinGet &amp; Inno Setup (<code>windows-v0.3.0</code>)</strong> &mdash; restore stock Explorer anytime in 10 seconds.</li>
         </ul>
-        <div class="hero-actions" style="margin-top:20px;">
-          <a class="btn btn--primary btn--sm" href="/windows/">Explore OSmund Windows</a>
+        <div class="hero-actions" style="margin-top:18px;">
+          <a class="btn btn--primary btn--sm" href="/windows/">Explore Windows</a>
           <a class="btn btn--secondary btn--sm" href="/download/#windows-installer">Get Installer</a>
         </div>
       </div>
 
+      <div id="hero-panel-mobile" class="flavour-panel" role="tabpanel" aria-labelledby="hero-tab-mobile" hidden>
+        <div style="display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap;">
+          <h2 style="font-size:1.25rem;">OSmund Mobile</h2>
+          <span class="pill pill--pass">Native Linux ARM64</span>
+        </div>
+        <div class="flavour-kpis">
+          <div class="kpi-box"><span class="kpi-value">WebUSB</span><span class="kpi-label">Browser Flash</span></div>
+          <div class="kpi-box"><span class="kpi-value">0% CPU</span><span class="kpi-label">Frozen Sandbox</span></div>
+          <div class="kpi-box"><span class="kpi-value">Pixel 6 Pro</span><span class="kpi-label">+ Fairphone 5</span></div>
+        </div>
+        <ul class="check-list">
+          <li><strong>Native Linux on your phone &mdash; NOT base Android:</strong> Pixel 6 Pro (<code>raven</code>), Fairphone 5, Pixel 8/9/10 &amp; PinePhone Pro.</li>
+          <li><strong>Zero CPU emulation:</strong> Apple <code>.ipa</code> &amp; Android <code>.apk</code> AOT sandboxes + Apple <code>.pkpass</code> / Wallet &amp; honest UK Tap-to-Pay.</li>
+          <li><strong>Install straight from your browser</strong> via SHA-256 verified WebUSB Fastboot with zero CLI.</li>
+        </ul>
+        <div class="hero-actions" style="margin-top:18px;">
+          <a class="btn btn--primary btn--sm" href="/mobile/install/">Open WebUSB Installer</a>
+          <a class="btn btn--secondary btn--sm" href="/mobile/">Explore Mobile</a>
+        </div>
+      </div>
+
       <div id="hero-panel-headless" class="flavour-panel" role="tabpanel" aria-labelledby="hero-tab-headless" hidden>
-        <div style="display:flex; justify-content:space-between; align-items:center; gap:10px;">
-          <h2 style="font-size:1.28rem;">OSmund Headless</h2>
+        <div style="display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap;">
+          <h2 style="font-size:1.25rem;">OSmund Headless</h2>
           <span class="pill pill--pass">Zero Public Ports</span>
         </div>
         <div class="flavour-kpis">
@@ -122,45 +130,61 @@
           <li><strong>Non-root Bubblewrap sandboxes</strong> &amp; per-agent virtual Wayland displays.</li>
           <li><strong>Deferred kernel restarts</strong> wait until active agent runs finish cleanly.</li>
         </ul>
-        <div class="hero-actions" style="margin-top:20px;">
-          <a class="btn btn--primary btn--sm" href="/headless/">Explore Headless Nodes</a>
+        <div class="hero-actions" style="margin-top:18px;">
+          <a class="btn btn--primary btn--sm" href="/headless/">Explore Headless</a>
           <a class="btn btn--secondary btn--sm" href="/download/#headless-install">Copy One-Liner</a>
+        </div>
+      </div>
+
+      <div id="hero-panel-cloud" class="flavour-panel" role="tabpanel" aria-labelledby="hero-tab-cloud" hidden>
+        <div style="display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap;">
+          <h2 style="font-size:1.25rem;">OSmund Cloud</h2>
+          <span class="pill">Optional &middot; Self-Host</span>
+        </div>
+        <div class="flavour-kpis">
+          <div class="kpi-box"><span class="kpi-value">0 SSH</span><span class="kpi-label">Keys Held</span></div>
+          <div class="kpi-box"><span class="kpi-value">Podman</span><span class="kpi-label">Rootless Deploys</span></div>
+          <div class="kpi-box"><span class="kpi-value">CE+ 5/5</span><span class="kpi-label">Fleet Proof</span></div>
+        </div>
+        <ul class="check-list">
+          <li><strong>Deploy apps to your own servers:</strong> Git push, containers, databases, live browser terminal &amp; S3 backups.</li>
+          <li><strong>Manage OSmund fleets:</strong> Ed25519/TPM2 join, signed policy waves, OIDC/SCIM 2.0 &amp; CE+ assessor reports.</li>
+          <li><strong>Run anywhere:</strong> self-host on SQLite or Cloudflare Workers + D1. OSmund works 100% without it.</li>
+        </ul>
+        <div class="hero-actions" style="margin-top:18px;">
+          <a class="btn btn--primary btn--sm" href="/cloud/">Explore Cloud</a>
+          <a class="btn btn--secondary btn--sm" href="/download/#cloud-install">Self-Host Setup</a>
         </div>
       </div>
     </div>
   </div>
 </section>
 
-<section class="section">
+<section id="layouts" class="section">
   <div class="container">
     <div class="section-heading">
-      <span class="eyebrow">Two British Palettes &middot; One Canonical Manifest</span>
-      <h2>Live Dark &harr; White Cliffs of Dover Light</h2>
+      <span class="eyebrow">Apple-Grade Liquid Glass &middot; Zero-Bloat Config Layouts</span>
+      <h2>Your Look. Our Speed. Zero Extra Packages.</h2>
       <p>
-        Every OSmund machine ships with two first-class palettes generated from a single
-        <code>core/themes/manifest.json</code> across Hyprland, Quickshell, Windows DWM, Foot,
-        Neovim, and this website. Toggle right here to inspect both.
+        Switch live between <strong>Admiralty Dark</strong> &amp; <strong>White Cliffs of Dover Light</strong>
+        and click any declarative layout below. Every layout is a tiny JSON config in
+        <code>~/.config/osmund/current/layout.json</code> that hot-reloads in <strong>&lt;50ms</strong> &mdash;
+        so Windows 11 stays familiar 1:1 if you want, or flips to Omarchy tiling with zero bloat.
       </p>
     </div>
 
+    <div class="layout-bar" data-layout-switcher role="group" aria-label="Declarative desktop layout presets">
+      <button type="button" class="layout-chip" data-set-layout="osmund" aria-pressed="true">OSmund Default</button>
+      <button type="button" class="layout-chip" data-set-layout="windows-11" aria-pressed="false">Windows 11 (1:1)</button>
+      <button type="button" class="layout-chip" data-set-layout="omarchy" aria-pressed="false">Omarchy Tiling</button>
+      <button type="button" class="layout-chip" data-set-layout="ubuntu" aria-pressed="false">Ubuntu Dock</button>
+      <button type="button" class="layout-chip" data-set-layout="macos" aria-pressed="false">macOS Style</button>
+    </div>
+
     <div class="theme-showcase">
-      <div class="desktop-frame" aria-label="Interactive OSmund desktop preview">
-        <img
-          class="desktop-wallpaper only-dark"
-          src="/assets/img/admiralty-dark-preview.webp"
-          alt="OSmund Admiralty Dark desktop wallpaper"
-          width="1280"
-          height="720"
-          decoding="async"
-        >
-        <img
-          class="desktop-wallpaper only-light"
-          src="/assets/img/dover-chalk-light-preview.webp"
-          alt="OSmund White Cliffs of Dover Light desktop wallpaper"
-          width="1280"
-          height="720"
-          decoding="async"
-        >
+      <div class="desktop-frame" data-layout-frame data-layout="osmund" aria-label="Interactive OSmund Liquid Glass and Layout desktop preview">
+        <img class="desktop-wallpaper only-dark" src="/assets/img/admiralty-dark-preview.webp" alt="OSmund Admiralty Dark wallpaper" width="1280" height="720" decoding="async">
+        <img class="desktop-wallpaper only-light" src="/assets/img/dover-chalk-light-preview.webp" alt="OSmund White Cliffs of Dover Light wallpaper" width="1280" height="720" decoding="async">
 
         <div class="desktop-topbar">
           <div class="desktop-workspaces">
@@ -169,22 +193,30 @@
             <span class="ws-pill">3</span>
             <span class="ws-pill">4</span>
           </div>
-          <span data-preview-theme-name>osmund-admiralty (Dark)</span>
+          <span data-preview-theme-name>osmund-liquid-glass (Dark)</span>
           <span>RAM 1.2 GB &middot; AI 0% &middot; CE+ PASS</span>
         </div>
 
-        <div class="desktop-window">
-          <div class="desktop-window-bar">
-            <span>osmund-shell &mdash; status</span>
-            <span>Quickshell 72-QML</span>
+        <div class="desktop-body">
+          <div class="desktop-window">
+            <div class="desktop-window-bar">
+              <span>osmund-shell &mdash; Bloodlang + 73 QML</span>
+              <span>Liquid Glass</span>
+            </div>
+            <pre data-layout-readout>$ osmund layout set osmund
+Config    ~/.config/osmund/current/layout.json (0 extra packages)
+Profile   bar=top(24px) · dock=bottom-pill · launcher=spotlight · 38ms hot-reload
+Engine    Pure-Bloodlang osmund-shell + osmund-wm (Apple Liquid Glass)
+AI / Sec  0% idle local AI · 2.5s MCP grace · CE+ v3.3.1 PASS</pre>
           </div>
-          <pre>$ osmund status --audit
-OS        Ubuntu 26.04 LTS (untouched base)
-Shell     Hyprland + core/ui/quickshell
-Telemetry 0 endpoints · 0 ads
-Local AI  Sleeping (0% VRAM / 0% CPU)
-MCP Gate  takeover_grace_ms = 2500 · Esc×2 armed
-CE+ 3.3.1 5/5 controls PASS · Qualys compatible</pre>
+        </div>
+
+        <div class="desktop-dock" aria-hidden="true">
+          <span class="dock-dot dock-dot--accent">O</span>
+          <span class="dock-dot">T</span>
+          <span class="dock-dot">W</span>
+          <span class="dock-dot">F</span>
+          <span class="dock-dot">AI</span>
         </div>
       </div>
 
@@ -192,41 +224,26 @@ CE+ 3.3.1 5/5 controls PASS · Qualys compatible</pre>
         <div class="theme-switch-cards">
           <button type="button" class="theme-choice" data-set-theme="dark" aria-pressed="true">
             <div>
-              <span class="theme-choice-title">OSmund Admiralty Dark</span>
-              <span class="theme-choice-desc">Abyssal Navy <code>#040B1C</code>, Admiralty <code>#06132E</code>, Royal Navy <code>#012169</code> &amp; St. George Scarlet <code>#C8102E</code>.</span>
+              <span class="theme-choice-title">OSmund Admiralty &amp; Liquid Glass</span>
+              <span class="theme-choice-desc">Abyssal Navy <code>#040B1C</code>, Royal Navy <code>#012169</code>, St. George Scarlet <code>#C8102E</code> &amp; 1px optical glass rims.</span>
             </div>
-            <span class="pill">Default Dark</span>
+            <span class="pill">Dark</span>
           </button>
           <button type="button" class="theme-choice" data-set-theme="light" aria-pressed="false">
             <div>
               <span class="theme-choice-title">White Cliffs of Dover Light</span>
-              <span class="theme-choice-desc">Chalk Limestone <code>#F7F5F0</code>, Coastal Flint <code>#EFECE4</code>, Channel Ink <code>#0D1B2A</code> &amp; Downland Green <code>#2E5E4E</code>.</span>
+              <span class="theme-choice-desc">Chalk Limestone <code>#F7F5F0</code>, Channel Ink <code>#0D1B2A</code> &amp; Downland Green <code>#2E5E4E</code> &mdash; WCAG AA verified.</span>
             </div>
-            <span class="pill">Daylight</span>
+            <span class="pill">Light</span>
           </button>
         </div>
 
         <div class="palette-swatches" aria-label="Canonical palette swatches">
-          <div class="swatch">
-            <div class="swatch-chip" style="background: var(--osmund-bg-0);"></div>
-            <div class="swatch-meta">Canvas</div>
-          </div>
-          <div class="swatch">
-            <div class="swatch-chip" style="background: var(--osmund-bg-2);"></div>
-            <div class="swatch-meta">Surface</div>
-          </div>
-          <div class="swatch">
-            <div class="swatch-chip" style="background: var(--osmund-brand-navy);"></div>
-            <div class="swatch-meta">#012169</div>
-          </div>
-          <div class="swatch">
-            <div class="swatch-chip" style="background: var(--osmund-success);"></div>
-            <div class="swatch-meta">Audit OK</div>
-          </div>
-          <div class="swatch">
-            <div class="swatch-chip" style="background: var(--osmund-accent);"></div>
-            <div class="swatch-meta">#C8102E</div>
-          </div>
+          <div class="swatch"><div class="swatch-chip" style="background: var(--osmund-bg-0);"></div><div class="swatch-meta">Canvas</div></div>
+          <div class="swatch"><div class="swatch-chip" style="background: var(--osmund-bg-2);"></div><div class="swatch-meta">Glass</div></div>
+          <div class="swatch"><div class="swatch-chip" style="background: var(--osmund-brand-navy);"></div><div class="swatch-meta">#012169</div></div>
+          <div class="swatch"><div class="swatch-chip" style="background: var(--osmund-success);"></div><div class="swatch-meta">Audit OK</div></div>
+          <div class="swatch"><div class="swatch-chip" style="background: var(--osmund-accent);"></div><div class="swatch-meta">#C8102E</div></div>
         </div>
       </div>
     </div>
@@ -236,22 +253,110 @@ CE+ 3.3.1 5/5 controls PASS · Qualys compatible</pre>
 <section class="section section--surface">
   <div class="container">
     <div class="section-heading">
-      <span class="eyebrow">Shared Rust Traits &middot; #![forbid(unsafe_code)]</span>
-      <h2>One Sovereign Core. Three Native OS Deltas.</h2>
+      <span class="eyebrow">Five Platforms &middot; One Shared Foundation</span>
+      <h2>An Entire Sovereign Ecosystem &mdash; Not Just a Distro</h2>
       <p>
-        Every cross-OS contract lives once in <code>core/</code> and compiles cleanly on Linux and
-        Windows with zero <code>unsafe</code> blocks. Each OS delta implements the traits natively
-        with zero manual sync scripts.
+        Every device you touch shares the same Rust traits, Apple-grade Liquid Glass design system,
+        local AI safety gate, and Cyber Essentials Plus defaults.
+      </p>
+    </div>
+
+    <div class="grid-5">
+      <article class="card card--interactive">
+        <span class="pill pill--pass">v1.0.0 Live</span>
+        <h3>OSmund Linux</h3>
+        <p>Untouched Ubuntu 26.04 LTS, pure-Bloodlang <code>osmund-shell</code>, 1.2 GB idle, Btrfs GRUB rollback.</p>
+        <a class="card-link" href="/linux/">Explore Linux &rarr;</a>
+      </article>
+      <article class="card card--interactive">
+        <span class="pill pill--scarlet">windows-v0.3.0</span>
+        <h3>OSmund Windows</h3>
+        <p>Explorer-free Windows 11, 22+ policies stripped, optional 1:1 Windows 11 layout, 100% reversible.</p>
+        <a class="card-link" href="/windows/">Explore Windows &rarr;</a>
+      </article>
+      <article class="card card--interactive">
+        <span class="pill pill--pass">WebUSB Ready</span>
+        <h3>OSmund Mobile</h3>
+        <p>Native ARM64 Linux on Pixel 6 Pro, Fairphone 5 &amp; more. Flash straight from your browser.</p>
+        <a class="card-link" href="/mobile/">Explore Mobile &rarr;</a>
+      </article>
+      <article class="card card--interactive">
+        <span class="pill">&lt;400 MB RAM</span>
+        <h3>OSmund Headless</h3>
+        <p>Tailscale-only agent nodes for spare PCs &amp; VPSs. Zero public ports, Bubblewrap, LUKS2 + TPM2.</p>
+        <a class="card-link" href="/headless/">Explore Headless &rarr;</a>
+      </article>
+      <article class="card card--interactive">
+        <span class="pill">Self-Host / Edge</span>
+        <h3>OSmund Cloud</h3>
+        <p>Zero-SSH app deploys, rootless Podman, S3 backups, browser terminal &amp; CE+ fleet compliance.</p>
+        <a class="card-link" href="/cloud/">Explore Cloud &rarr;</a>
+      </article>
+    </div>
+  </div>
+</section>
+
+<section class="section">
+  <div class="container">
+    <div class="heritage-band">
+      <div class="heritage-grid">
+        <div>
+          <span class="eyebrow" style="background: rgba(200,16,46,0.22); border-color: rgba(200,16,46,0.55); color: #fff;">
+            Zero-CLI Browser Flashing &middot; WebUSB Fastboot
+          </span>
+          <h2 style="font-size: clamp(1.65rem, 3vw, 2.35rem); margin-top: 14px;">
+            Download &amp; Install OSmund Mobile Straight From This Website.
+          </h2>
+          <p style="margin-top: 12px; max-width: 62ch;">
+            Plug in a <strong>Google Pixel 6 Pro (<code>raven</code>)</strong>, <strong>Fairphone 5</strong>,
+            or <strong>Pixel 8/9/10</strong> over USB-C in Chromium, Brave, Vanadium, or Edge.
+            Our zero-dependency WebUSB Fastboot driver verifies every SHA-256 digest via Web Crypto
+            before flashing a single byte &mdash; and supports custom AVB hardware relock.
+          </p>
+          <div class="heritage-badges">
+            <span class="heritage-badge">Native Linux ARM64</span>
+            <span class="heritage-badge">Zero CPU Emulation AOT</span>
+            <span class="heritage-badge">Web Crypto SHA-256</span>
+            <span class="heritage-badge">Safe Dry-Run Simulator Included</span>
+          </div>
+        </div>
+        <div style="display:flex; flex-direction:column; gap:12px;">
+          <a class="btn btn--primary" href="/mobile/install/">Launch WebUSB Browser Installer</a>
+          <a class="btn btn--navy" href="/mobile/">Read Mobile &amp; Tap-to-Pay Architecture</a>
+          <a class="btn btn--navy" href="/download/#mobile-install">Download Mobile Images &amp; Companion</a>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="section section--surface">
+  <div class="container">
+    <div class="section-heading">
+      <span class="eyebrow">Shared Rust Traits &middot; Pure-Bloodlang Engine</span>
+      <h2>Zero Unsafe Core. Next-Generation Native Shell.</h2>
+      <p>
+        Shared contracts live once in <code>core/</code> with <code>#![forbid(unsafe_code)]</code>
+        while our pure-Bloodlang compositor (<code>osmund-wm</code>) and desktop shell
+        (<code>osmund-shell</code>) push startup latency and RAM footprint far below legacy C++ stacks.
       </p>
     </div>
 
     <div class="grid-4">
       <article class="card">
-        <span class="pill">core/crates/osmund-core</span>
-        <h3>OS &amp; Audit Traits</h3>
+        <span class="pill">osmund-shell &amp; osmund-wm</span>
+        <h3>Pure-Bloodlang Engine</h3>
         <p>
-          <code>OsAdapter</code>, <code>ThemeTarget</code>, <code>SecurityAuditor</code>, canonical
-          Admiralty &amp; White Cliffs palettes, and zero-dependency PII/token redaction.
+          Zero-unsafe Bloodlang replacements for Quickshell &amp; Hyprland with full QML parity across
+          all 73 shared desktop components and Dual-Kawase Liquid Glass.
+        </p>
+      </article>
+      <article class="card">
+        <span class="pill">core/crates/osmund-core</span>
+        <h3>OS, Layout &amp; Glass Traits</h3>
+        <p>
+          <code>OsAdapter</code>, <code>ShellLayoutAdapter</code>, canonical <code>GlassSpec</code>
+          WCAG validators, <code>SecurityAuditor</code>, and zero-dependency PII redaction.
         </p>
       </article>
       <article class="card">
@@ -259,23 +364,15 @@ CE+ 3.3.1 5/5 controls PASS · Qualys compatible</pre>
         <h3>Human-First MCP Gate</h3>
         <p>
           Shared <code>ComputerDriver</code> &amp; <code>TakeoverGate</code> enforcing the
-          <strong>2.5s</strong> pre-takeover grace countdown, mouse-yank override, and lock-screen pause.
+          <strong>2.5s</strong> pre-takeover grace countdown, mouse-yank override &amp; lock-screen pause.
         </p>
       </article>
       <article class="card">
         <span class="pill">core/crates/osmund-doctor-core</span>
         <h3>Self-Healing Doctor</h3>
         <p>
-          Shared <code>DoctorProbe</code> &amp; <code>DoctorFixer</code> engine powering
-          <code>osmund doctor --fix</code> with automatic PII-redacted crash reports.
-        </p>
-      </article>
-      <article class="card">
-        <span class="pill">core/ui/quickshell</span>
-        <h3>72 Shared QML Components</h3>
-        <p>
-          One Qt6/QML desktop shell consumed 1:1 by Linux and Windows &mdash; identical top bar,
-          launcher, HUD overlays, and live theme switching.
+          Deterministic boot, sleep &amp; crash probes powering <code>osmund doctor --fix</code> and
+          <code>ai-fix</code> with automatic secret &amp; PII redaction.
         </p>
       </article>
     </div>
@@ -286,37 +383,37 @@ CE+ 3.3.1 5/5 controls PASS · Qualys compatible</pre>
   <div class="container">
     <div class="section-heading">
       <span class="eyebrow">Zero-Wine Native App Runtimes</span>
-      <h2>Run Apple &amp; Windows Apps Without Wine Bloat</h2>
+      <h2>Run Windows, macOS &amp; Mobile Apps Without Wine or VM Bloat</h2>
       <p>
-        Built on zero-<code>dyn</code> host adapter traits in <code>runtimes/abi-core</code>
-        (<code>RuntimeHostAdapter</code>, <code>SurfaceBackend</code>, <code>AudioBackend</code>),
-        OSmund&rsquo;s native AOT runtimes target crisp native execution without legacy translation overhead.
+        Built on static zero-<code>dyn</code> host traits in <code>runtimes/abi-core</code>
+        (8-rect partial damage, Dual-Kawase blur, Liquid Glass surfaces, PipeWire/WASAPI audio,
+        and PII-redacted clipboards).
       </p>
     </div>
 
     <div class="grid-3">
       <article class="card card--interactive">
-        <span class="pill">runtimes/abi-core</span>
-        <h3>Zero-Overhead Host ABI</h3>
+        <span class="pill pill--pass">1081 FPS &middot; D3D11/D3D12</span>
+        <h3><code>win-aot</code> &mdash; Native Windows <code>.exe</code></h3>
         <p>
-          Static-dispatch Rust host traits bridging native Wayland/Win32 surfaces, PipeWire/WASAPI
-          audio, and sandboxed filesystem maps cleanly across architectures.
+          Zero-Wine PE32/PE64 + WoW64 AOT runtime with D3D11/D3D12 rasterizer, textures, alpha
+          blending, and live SEH &amp; C++ EH trampolines for fast native Linux execution.
         </p>
       </article>
       <article class="card card--interactive">
-        <span class="pill">runtimes/mac-aot</span>
-        <h3>Native macOS <code>.app</code> Path</h3>
+        <span class="pill pill--pass">Linux + Windows 11</span>
+        <h3><code>mac-aot</code> &mdash; Native macOS <code>.app</code></h3>
         <p>
-          AOT Mach-O &amp; Cocoa/AppKit compatibility pipeline bringing native Apple desktop apps
-          to Linux workstations without VM tax or cloud streaming.
+          Apple-free AOT Mach-O &amp; AppKit compatibility runtime with native Linux and Windows 11
+          backends and static zero-<code>dyn</code> platform dispatch.
         </p>
       </article>
       <article class="card card--interactive">
-        <span class="pill">runtimes/win-aot</span>
-        <h3>Native Windows <code>.exe</code> / DirectX</h3>
+        <span class="pill">0% Idle &middot; Bubblewrap</span>
+        <h3>Mobile Apple &amp; Android AOT</h3>
         <p>
-          Zero-Wine PE/Win32/DirectX execution path engineered for clean, sandboxed desktop apps
-          and work tools alongside your native Linux workflow.
+          Zero CPU emulation on ARM64 phones: run iOS <code>.ipa</code> &amp; Android <code>.apk</code>
+          apps inside per-app Bubblewrap/seccomp sandboxes frozen to 0% CPU in the background.
         </p>
       </article>
     </div>
@@ -326,35 +423,28 @@ CE+ 3.3.1 5/5 controls PASS · Qualys compatible</pre>
 <section class="section section--surface">
   <div class="container spotlight-grid">
     <div class="sentinel-frame">
-      <img
-        src="/assets/img/lion-sentinel.webp"
-        alt="OSmund British Lion Sentinel — guardian of human-first local AI"
-        width="800"
-        height="800"
-        loading="lazy"
-        decoding="async"
-      >
+      <img src="/assets/img/lion-sentinel.webp" alt="OSmund British Lion Sentinel — guardian of human-first local AI" width="800" height="800" loading="lazy" decoding="async">
       <div class="sentinel-caption">
         <span>OSmund Sentinel</span>
         <span>0% Idle &middot; 2.5s Grace &middot; Esc&times;2</span>
       </div>
     </div>
 
-    <div style="display:flex; flex-direction:column; gap:18px;">
+    <div style="display:flex; flex-direction:column; gap:16px;">
       <span class="eyebrow">Human-First Local AI</span>
-      <h2 style="font-size: clamp(1.75rem, 3vw, 2.5rem); font-weight: 800;">
+      <h2 style="font-size: clamp(1.75rem, 3vw, 2.45rem); font-weight: 800;">
         AI That Sleeps at 0% Idle &mdash; and Always Yields to Your Hand.
       </h2>
       <p class="lead">
-        OSmund never runs background telemetry or cloud-tethered &ldquo;Copilot&rdquo; scrapers.
-        Local models stay completely unloaded until you invoke them, tuned automatically across
-        VRAM, system RAM, NVMe, and RPC tiers.
+        OSmund never runs cloud-tethered &ldquo;Copilot&rdquo; scrapers. Local models sleep at
+        0% VRAM/CPU until summoned, tuned automatically across VRAM, RAM, NVMe &amp; LAN RPC tiers
+        with reasoning-trace privacy hardening.
       </p>
       <ul class="check-list">
         <li><strong>2.5-second pre-takeover grace countdown</strong> before any MCP Computer Use input touches your screen.</li>
         <li><strong>Instant mouse-yank override</strong> &mdash; move your hand and the agent disarms immediately.</li>
         <li><strong><code>Esc&times;2</code> hardware kill switch</strong> and automatic pause on screen lock.</li>
-        <li><strong>Open weights &amp; audited datasets</strong> published transparently on <code>huggingface.co/osmund-os</code>.</li>
+        <li><strong>Open weights &amp; audited datasets</strong> published openly on <code>huggingface.co/osmund-os</code>.</li>
       </ul>
       <div class="hero-actions">
         <a class="btn btn--primary" href="/ai/">Try Live 2.5s Grace Demo</a>
@@ -370,11 +460,9 @@ CE+ 3.3.1 5/5 controls PASS · Qualys compatible</pre>
       <span class="eyebrow">Privacy, Security &amp; Free Expression</span>
       <h2>Built on Verifiable Trust. Zero Backdoors.</h2>
       <p>
-        Privacy, security, and free expression are OSmund&rsquo;s foundation. Because OSmund is
-        <strong>100% open-source, local-first, with zero telemetry and no central user server</strong>,
-        you never have to take our word for it &mdash; every line is auditable on GitHub, and we will
-        reject any request to weaken security or insert backdoors. Strong, uncompromised security
-        protects individuals and businesses alike.
+        Because OSmund is <strong>100% open-source, local-first, with zero telemetry and no central user server</strong>,
+        every line across Linux, Windows, Mobile, Headless, and Cloud is auditable on GitHub &mdash;
+        and we will reject any request to weaken security or insert backdoors.
       </p>
     </div>
 
@@ -382,75 +470,66 @@ CE+ 3.3.1 5/5 controls PASS · Qualys compatible</pre>
       <article class="card">
         <span class="pill pill--pass">100% Open-Source</span>
         <h3>Auditable on GitHub</h3>
-        <p>
-          Every shared Rust crate, desktop component, policy profile, and build script is open to
-          inspect. Verify exactly what runs on your machines before you deploy it.
-        </p>
+        <p>Every Rust crate, Bloodlang engine, QML component, mobile image recipe, and Cloud service is open to inspect before you deploy.</p>
       </article>
       <article class="card">
         <span class="pill">Local-First Architecture</span>
         <h3>Zero Central User Server</h3>
-        <p>
-          No mandatory accounts, no telemetry pipelines, and no central user database. Your files,
-          local AI sessions, and credentials remain on hardware you control.
-        </p>
+        <p>No mandatory accounts, no telemetry pipelines, and no Play Integrity spoofing. Your files, keys, and local AI sessions stay on your hardware.</p>
       </article>
       <article class="card">
         <span class="pill pill--pass">Zero Backdoors</span>
         <h3>Uncompromised Security</h3>
-        <p>
-          We will reject any request to weaken encryption, degrade defaults, or insert backdoors
-          &mdash; keeping OSmund both built for you and approved for work.
-        </p>
+        <p>We reject any request to weaken encryption, degrade defaults, or insert backdoors &mdash; keeping OSmund built for you and approved for work.</p>
       </article>
     </div>
 
-    <div class="hero-actions" style="margin-top: 26px;">
-      <a class="btn btn--secondary" href="https://github.com/osmund-os/osmund/blob/main/TRUST.md" rel="noopener noreferrer">Read our Trust &amp; Zero-Backdoor Charter (TRUST.md)</a>
+    <div class="hero-actions" style="margin-top: 24px;">
+      <a class="btn btn--secondary" href="https://github.com/osmund-os/osmund/blob/main/TRUST.md" rel="noopener noreferrer">Read Trust &amp; Zero-Backdoor Charter (TRUST.md)</a>
       <a class="btn btn--secondary" href="/security/">Inspect Cyber Essentials Plus Controls</a>
     </div>
   </div>
 </section>
 
-<section id="faq" class="section">
+<section id="faq" class="section section--surface">
   <div class="container">
     <div class="section-heading">
       <span class="eyebrow">Plain Answers</span>
       <h2>Frequently Asked Questions</h2>
-      <p>Direct answers for engineers, IT security teams, and everyday users evaluating OSmund.</p>
+      <p>Direct answers for engineers, IT security teams, phone owners, and self-hosters evaluating OSmund.</p>
     </div>
 
     <div class="faq-list">
       <details class="faq-item" open>
-        <summary>Is OSmund really free and open source?</summary>
-        <p>Yes. OSmund is 100% open source under the MIT License and costs &pound;0 forever &mdash; zero ads, zero paywalls, and every line is auditable on GitHub.</p>
+        <summary>Is OSmund just another Linux distro?</summary>
+        <p>No. OSmund is a complete sovereign OS ecosystem sharing one zero-unsafe Rust core across Ubuntu 26.04 LTS, Explorer-free Windows 11, Native Linux smartphones (Pixel 6 Pro, Fairphone 5 &amp; more), &lt;400 MB Headless agent nodes, and optional self-hosted OSmund Cloud.</p>
       </details>
       <details class="faq-item">
-        <summary>Does OSmund replace Ubuntu or Windows underneath?</summary>
-        <p>No. Official upstream Ubuntu 26.04 LTS and Windows 11 remain intact underneath so your drivers, VPNs, security patches, and apps keep working without fork fragility.</p>
+        <summary>Can I install OSmund Mobile directly from this website?</summary>
+        <p>Yes. Visit <a href="/mobile/install/" style="text-decoration:underline;">osmund.uk/mobile/install</a> in Chromium, Brave, Vanadium, or Edge to connect your phone over WebUSB, verify every image&rsquo;s SHA-256 digest in-browser, flash OSmund Mobile, and optionally relock Custom AVB.</p>
+      </details>
+      <details class="faq-item">
+        <summary>Can Windows 11 still look like Windows 11 without Explorer bloat?</summary>
+        <p>Yes. Run <code>osmund layout set windows-11</code> to switch to our zero-bloat 1:1 Windows 11 taskbar layout in &lt;50ms while keeping 0 MB Explorer RAM &mdash; or restore stock Windows Explorer anytime via <code>osmund shell --restore-explorer</code>.</p>
       </details>
       <details class="faq-item">
         <summary>Will OSmund pass Cyber Essentials Plus and Qualys work audits?</summary>
-        <p>Yes. Enterprise scanners such as Qualys Cloud Agent, Defender, and Intune see standard Ubuntu 26.04 LTS or Windows 11 security feeds while OSmund enforces Cyber Essentials Plus v3.3.1 defaults.</p>
+        <p>Yes. Upstream Ubuntu 26.04 LTS and Windows 11 remain untouched underneath so Qualys Cloud Agent, Defender, and Intune see official security feeds while OSmund enforces Cyber Essentials Plus v3.3.1 defaults.</p>
       </details>
       <details class="faq-item">
-        <summary>Is there any telemetry, central user account, or backdoor?</summary>
-        <p>Never. OSmund is local-first with zero telemetry, no central user server, and a public <a href="https://github.com/osmund-os/osmund/blob/main/TRUST.md" rel="noopener noreferrer" style="text-decoration:underline;">Trust &amp; Zero-Backdoor Charter</a> committing to reject any request to weaken security or insert backdoors.</p>
-      </details>
-      <details class="faq-item">
-        <summary>Can I switch OSmund for Windows 11 back to stock Windows Explorer?</summary>
-        <p>Yes. OSmund for Windows 11 is 100% reversible at any time via <code>osmund shell --restore-explorer</code> or standard Windows Add/Remove Programs.</p>
+        <summary>Is OSmund free, open source, and free of backdoors?</summary>
+        <p>Yes. OSmund is 100% open source (MIT), costs &pound;0 forever, has zero telemetry or central user server, and follows our public <a href="https://github.com/osmund-os/osmund/blob/main/TRUST.md" rel="noopener noreferrer" style="text-decoration:underline;">Trust &amp; Zero-Backdoor Charter (TRUST.md)</a>.</p>
       </details>
     </div>
   </div>
 </section>
 
-<section class="section section--surface">
+<section class="section">
   <div class="container">
     <div class="heritage-band">
       <div class="heritage-grid">
         <div>
-          <span class="eyebrow" style="background: rgba(200,16,46,0.22); border-color: rgba(200,16,46,0.55); color: #ffffff;">
+          <span class="eyebrow" style="background: rgba(200,16,46,0.22); border-color: rgba(200,16,46,0.55); color: #fff;">
             Made in Britain &middot; Three Lions Engineering
           </span>
           <h2 style="font-size: clamp(1.65rem, 3vw, 2.35rem); margin-top: 16px;">
@@ -458,20 +537,19 @@ CE+ 3.3.1 5/5 controls PASS · Qualys compatible</pre>
           </h2>
           <p style="margin-top: 14px; max-width: 60ch;">
             Forged in Britain for engineers, businesses, and everyday people who refuse to rent
-            their own computers back from ad networks. Built on untouched upstream Linux and
-            Windows foundations so IT and security auditors sign off without friction.
+            their own laptops, phones, and servers back from ad networks.
             <span style="opacity: 0.85;">(Formerly Obuntu.)</span>
           </p>
           <div class="heritage-badges">
             <span class="heritage-badge">Cyber Essentials Plus v3.3.1</span>
-            <span class="heritage-badge">Qualys Cloud Agent Ready</span>
-            <span class="heritage-badge">Pantone 280C &amp; 186C</span>
-            <span class="heritage-badge">&pound;0 Forever &middot; Open Source</span>
+            <span class="heritage-badge">5 Sovereign Platforms</span>
+            <span class="heritage-badge">WebUSB Mobile Installer</span>
+            <span class="heritage-badge">&pound;0 Forever &middot; MIT</span>
           </div>
         </div>
         <div style="display:flex; flex-direction:column; gap:12px;">
-          <a class="btn btn--primary" href="/download/">Choose Your OSmund Flavour</a>
-          <a class="btn btn--navy" href="/security/">Inspect CE+ Audit Controls</a>
+          <a class="btn btn--primary" href="/download/">Choose Your OSmund Platform</a>
+          <a class="btn btn--navy" href="/mobile/install/">Flash OSmund Mobile via WebUSB</a>
           <a class="btn btn--navy" href="https://github.com/osmund-os/osmund" rel="noopener noreferrer">Browse Source on GitHub</a>
         </div>
       </div>

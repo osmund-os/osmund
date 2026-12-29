@@ -2,54 +2,33 @@
 
 ## Identity & Philosophy
 - **Name:** OSmund (Old English *Ōsmund* = "Sovereign Protector"; formerly Obuntu).
-- **Tagline:** *No ads. No telemetry. Local AI. Built for you. Approved for work.*
+- **Tagline:** *One Sovereign OS. Every Device. No ads. No telemetry. Local AI. Built for you. Approved for work.*
 - **Licence & Cost:** 100% open-source (MIT), £0 forever.
 - **Trust & Zero-Backdoor Charter:** https://github.com/osmund-os/osmund/blob/main/TRUST.md
   - Privacy, security, and free expression are OSmund's foundation.
-  - 100% open-source, local-first, zero telemetry, and no central user server.
+  - 100% open-source, local-first, zero telemetry, no central user server, and zero Play Integrity spoofing.
   - Every line is auditable on GitHub, and maintainers reject any request to weaken security or insert backdoors.
 
-## Shared Rust Core Architecture (`#![forbid(unsafe_code)]`)
-- `core/crates/osmund-core`: Shared OS traits (`OsAdapter`, `ThemeTarget`, `SecurityAuditor`), canonical **OSmund Admiralty Dark** (`#040B1C`, `#06132E`, `#012169`, `#C8102E`) and **OSmund White Cliffs of Dover Light** (`#F7F5F0`, `#EFECE4`, `#0D1B2A`, `#2E5E4E`, `#C8102E`) palettes, Cyber Essentials Plus v3.3.1 audit types, and zero-dependency PII/token redactor (`redact_pii`).
-- `core/crates/osmund-mcp`: Shared `ComputerDriver`, `McpToolProvider`, and `TakeoverGate` enforcing `takeover_grace_ms = 2500`, `mouse_yank_override = true`, `allow_clipboard_read = false`, `require_confirm_sensitive = true`, `pause_on_lock_screen = true`, and `idle_rearm_secs = 30`.
-- `core/crates/osmund-doctor-core`: Shared `DoctorProbe`, `DoctorFixer`, `DoctorEngine`, and PII-redacted crash reports (`osmund doctor --fix`).
-- `core/ui/quickshell`: Single shared 72-file Qt6/QML desktop shell consumed 1:1 by Linux and Windows.
-- `runtimes/abi-core`, `runtimes/mac-aot`, `runtimes/win-aot`: Zero-Wine native app execution runtimes for macOS `.app`/`.dmg` and Windows `.exe`/`.msi`/DirectX binaries.
+## Shared Rust Core & Pure-Bloodlang Architecture
+- `core/crates/osmund-core`: `#![forbid(unsafe_code)]` shared OS traits (`OsAdapter`, `ShellLayoutAdapter`, `ThemeTarget`, `SecurityAuditor`), canonical **OSmund Admiralty Dark** (`#040B1C`, `#06132E`, `#012169`, `#C8102E`), **White Cliffs of Dover Light** (`#F7F5F0`, `#EFECE4`, `#0D1B2A`, `#2E5E4E`, `#C8102E`), Apple-grade `GlassSpec` WCAG validators, `osm1://` Companion QR pairing, and `redact_pii`.
+- `core/crates/osmund-mcp`: Shared `ComputerDriver`, `McpToolProvider`, and `TakeoverGate` (`takeover_grace_ms = 2500`, `mouse_yank_override = true`, `allow_clipboard_read = false`, `require_confirm_sensitive = true`, `pause_on_lock_screen = true`).
+- `core/crates/osmund-doctor-core`: Deterministic boot, sleep & crash diagnostics (`osmund doctor --fix` / `ai-fix`) with automatic secret & PII redaction.
+- `osmund-shell` & `osmund-wm`: Pure-Bloodlang, zero-unsafe replacements for Quickshell & Hyprland consuming all 73 shared Qt6/QML components in `core/ui/quickshell`.
+- Declarative `<50ms` Zero-Bloat Layouts (`osmund layout set osmund | windows-11 | omarchy | ubuntu | macos`): config-only switching via `~/.config/osmund/current/layout.json`.
+- Zero-Wine Native App Runtimes (`runtimes/abi-core`, `runtimes/win-aot` 1081 FPS D3D11/D3D12 + WoW64 PE32 + live SEH/C++ EH, `runtimes/mac-aot` native Linux & Windows 11 backends with zero-`dyn` static Platform).
 
-## Supported Flavours
-1. **OSmund for Linux (`https://osmund.uk/linux/`):**
-   - Base: Untouched official Ubuntu 26.04 LTS (`resolute`).
-   - Idle footprint: `1.2 GB` RAM; live ISO `<2 GiB`.
-   - Desktop: Hyprland + 72-component Quickshell + `waypilot-core` AT-SPI2 semantic layer.
-   - Rollback: Atomic Btrfs GRUB snapshots on every system upgrade.
-   - APT setup:
-     ```bash
-     curl -fsSL https://osmund.uk/osmund-archive-keyring.gpg | sudo tee /usr/share/keyrings/osmund.gpg >/dev/null
-     echo "deb [signed-by=/usr/share/keyrings/osmund.gpg] https://osmund.uk resolute main" | sudo tee /etc/apt/sources.list.d/osmund.list
-     sudo apt update && sudo apt install -y osmund-desktop
-     ```
-2. **OSmund for Windows 11 (`https://osmund.uk/windows/`):**
-   - Explorer-free (`0 MB` `explorer.exe` RAM) powered by native Rust WM (`osmund.exe`), shared Quickshell, and Flea launcher.
-   - 22+ Windows AI, Recall, Copilot, Start-menu ads, Widgets, and telemetry policies cleanly disabled while keeping Defender, BitLocker, Secure Boot, and Windows Update intact.
-   - Install via Inno Setup or `winget install OSmund.OSmund`.
-   - 100% reversible anytime via `osmund shell --restore-explorer`.
-3. **OSmund Headless (`https://osmund.uk/headless/`):**
-   - `<400 MB` idle RAM agent-only Ubuntu 26.04 LTS nodes for spare bare-metal PCs and cloud VPSs (`amd64` and `arm64`).
-   - Zero public TCP ports (Tailscale-only inbound), non-root Bubblewrap sandboxes, LUKS2 + optional TPM2/Clevis unattended unlock, per-agent headless Wayland virtual outputs, and deferred kernel restarts until active agent runs finish.
-   - Provisioning: `curl -fsSL https://osmund.uk/headless | sudo bash`
-
-## Cyber Essentials Plus v3.3.1 Controls (`https://osmund.uk/security/`)
-1. **Firewall:** Default-deny inbound (`ufw`/`nftables` on Linux/Headless; strict Defender Firewall on Windows).
-2. **Disk Encryption:** LUKS2 (Linux/Headless) / BitLocker XTS-AES-256 (Windows).
-3. **Security Updates:** Untouched upstream Ubuntu 26.04 LTS & Windows Update servicing with Btrfs rollback / deferred restarts.
-4. **Zero Telemetry:** Zero ad or telemetry daemons; local-first AI sleeps at `0%` idle.
-5. **Least-Privilege Sandbox:** Non-root Bubblewrap sandboxes + `2.5s` MCP pre-takeover grace countdown + mouse-yank override + `Esc×2` kill switch.
+## Five Platforms
+1. **OSmund for Linux (`https://osmund.uk/linux/`):** Untouched Ubuntu 26.04 LTS (`resolute`), 1.2 GB idle RAM, pure-Bloodlang `osmund-shell` default, Apple Liquid Glass, `<50ms` layouts, atomic Btrfs GRUB rollback, signed `osmund-*` APT packages (`v1.0.0`).
+2. **OSmund for Windows 11 (`https://osmund.uk/windows/`):** Explorer-free (`0 MB` Explorer RAM), `osmund.exe` Rust WM + shared 73-QML shell + Flea + Credential Provider, optional 1:1 `windows-11` layout, 22+ Recall/Copilot/telemetry policies stripped, `winget install OSmund.OSmund` (`windows-v0.3.0`), 100% reversible (`osmund shell --restore-explorer`).
+3. **OSmund Mobile (`https://osmund.uk/mobile/` & WebUSB Installer `https://osmund.uk/mobile/install/`):** Native ARM64 Linux primary on Pixel 6 Pro (`google-raven`), Fairphone 5, SHIFTphone 8, Pixel 8/9/10 & PinePhone Pro; zero-emulation Apple `.ipa` & Android `.apk` Bubblewrap/seccomp sandboxes (`0%` frozen idle CPU); Apple `.pkpass` & Google Wallet passes; honest UK Tap-to-Pay (Garmin Pay / Fidesmo on pure Linux; stock Google Wallet on Companion locked mode); zero-CLI WebUSB Fastboot browser installer with Web Crypto SHA-256 verification and Custom AVB relock; QEMU ARM64 boot-verified in CI.
+4. **OSmund Headless (`https://osmund.uk/headless/`):** `<400 MB` idle RAM Ubuntu 26.04 LTS agent nodes (`amd64` + `arm64`), Tailscale-only zero public ports, non-root Bubblewrap sandboxes, LUKS2 + TPM2, per-agent headless Wayland virtual displays, deferred kernel restarts.
+5. **OSmund Cloud (`https://osmund.uk/cloud/`):** Optional self-hosted SQLite or Cloudflare Workers + D1 console for zero-SSH rootless Podman app deploys, live browser terminal, S3 backups (R2/B2/S3/MinIO/Hetzner), and signed Cyber Essentials Plus fleet compliance (Ed25519/TPM2, OIDC, SCIM 2.0).
 
 ## Official Channels & Links
 - Website: https://osmund.uk/
+- Mobile WebUSB Installer: https://osmund.uk/mobile/install/
 - GitHub Org: https://github.com/osmund-os
 - Main Monorepo: https://github.com/osmund-os/osmund
 - X (Twitter): https://x.com/OSmundDev
-- Launch Announcement (60 FPS 3D Film): https://x.com/OSmundDev/status/2137957664592441659
 - Security Contact: security@osmund.uk
 - Press & General Contact: hello@osmund.uk
