@@ -24,6 +24,7 @@ TS_AUTHKEY_FILE=""
 TS_IPV4_OVERRIDE=""
 OSMUND_BIN="${OSMUND_HEADLESS_BIN:-osmund-headless}"
 TPM2_LUKS=false
+ENABLE_LLM=false
 DRY_RUN=false
 SKIP_OS_CHECK=false
 VERIFY_ONLY=false
@@ -42,6 +43,7 @@ Options:
   --tailscale-authkey-file <path> Path to chmod-600 Tailscale auth key file (or set OSMUND_TS_AUTHKEY)
   --tailscale-ipv4 <100.x.y.z>    Explicit Tailscale IPv4 for dry-run/offline rendering
   --tpm2-luks                     Install & enable Clevis TPM2 LUKS2 unattended unlock (bare-metal)
+  --enable-llm                    Install 0%-idle RTD3 socket-activated osmund-llm systemd units
   --output-dir <dir>              Write rendered configs into <dir> instead of / (for dry-run/staging)
   --dry-run                       Render and validate configs without mutating the live system
   --skip-os-check                 Bypass Ubuntu 26.04 LTS check (for CI/dry-run hosts)
@@ -77,6 +79,7 @@ while [[ $# -gt 0 ]]; do
     --tailscale-authkey-file) TS_AUTHKEY_FILE="${2:?missing value for --tailscale-authkey-file}"; shift 2 ;;
     --tailscale-ipv4) TS_IPV4_OVERRIDE="${2:?missing value for --tailscale-ipv4}"; shift 2 ;;
     --tpm2-luks) TPM2_LUKS=true; shift ;;
+    --enable-llm) ENABLE_LLM=true; shift ;;
     --output-dir) OUTPUT_ROOT="${2:?missing value for --output-dir}"; shift 2 ;;
     --dry-run) DRY_RUN=true; shift ;;
     --skip-os-check) SKIP_OS_CHECK=true; shift ;;
@@ -215,6 +218,9 @@ RENDER_ARGS=(
 if [[ "$TPM2_LUKS" == "true" ]]; then
   RENDER_ARGS+=(--tpm2-luks)
 fi
+if [[ "$ENABLE_LLM" == "true" ]]; then
+  RENDER_ARGS+=(--enable-llm)
+fi
 
 if command -v "$OSMUND_BIN" >/dev/null 2>&1; then
   "$OSMUND_BIN" "${RENDER_ARGS[@]}"
@@ -222,8 +228,14 @@ else
   die "'$OSMUND_BIN' binary not found; build with 'cargo build --release -p osmund-headless' or set OSMUND_HEADLESS_BIN"
 fi
 
-log "Step 6/7: Applying kernel tuning, power target masking, firewall, and hardened sshd"
+log "Step 6/7: Applying kernel tuning, fast-boot bloat masking, firewall, and hardened sshd"
 run_cmd systemctl mask sleep.target suspend.target hibernate.target hybrid-sleep.target
+BLOAT_UNITS=(
+  ModemManager.service avahi-daemon.service bluetooth.service
+  cups.service cups-browsed.service fwupd.service
+  multipathd.service packagekit.service udisks2.service
+)
+run_cmd systemctl mask "${BLOAT_UNITS[@]}" || true
 run_cmd sysctl --system
 if [[ "$DRY_RUN" != "true" ]]; then
   if [[ -w /sys/module/zswap/parameters/enabled ]]; then
@@ -239,7 +251,10 @@ if [[ "$DRY_RUN" != "true" ]]; then
   nft -c -f /etc/nftables.d/99-osmund-headless.nft
   nft -f /etc/nftables.d/99-osmund-headless.nft
   systemctl daemon-reload
-  systemctl enable --now systemd-oomd nftables osmund-deferred-reboot.timer osmund-headless-mcp.service
+  systemctl enable --now systemd-oomd nftables osmund-headless-tuning.service osmund-boot-health.service osmund-deferred-reboot.timer osmund-headless-mcp.service
+  if [[ "$ENABLE_LLM" == "true" ]]; then
+    systemctl enable --now osmund-llm-proxy.socket
+  fi
   systemctl reload ssh || systemctl reload sshd
 fi
 

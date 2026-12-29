@@ -12,6 +12,9 @@ security_standard = "Cyber Essentials Plus v3.3.1"
 idle_ram_mb_target = 400
 idle_ram_mb_critical = 600
 agent_daemon_memory_low_mb = 512
+boot_time_budget_secs = 5
+journald_max_disk_mb = 128
+journald_max_ram_mb = 32
 disk_warn_percent = 85
 disk_critical_percent = 92
 security_update_interval_hours = 4
@@ -31,6 +34,17 @@ masked_targets = [
   "suspend.target",
   "hibernate.target",
   "hybrid-sleep.target",
+]
+disabled_bloat_units = [
+  "ModemManager.service",
+  "avahi-daemon.service",
+  "bluetooth.service",
+  "cups.service",
+  "cups-browsed.service",
+  "fwupd.service",
+  "multipathd.service",
+  "packagekit.service",
+  "udisks2.service",
 ]
 
 [network]

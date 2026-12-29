@@ -43,19 +43,32 @@ jobs:
       - name: Run workspace tests (-D warnings)
         run: cargo test --workspace --all-targets
 
-      - name: Run headless installer & bare-metal seed dry-run smoke tests
+      - name: Build optimized release binary, benchmark, and verify .deb packaging + scripts
         run: |
           set -euo pipefail
-          cargo build -p osmund-headless
-          export OSMUND_HEADLESS_BIN="$PWD/target/debug/osmund-headless"
+          CARGO_PROFILE_RELEASE_LTO=thin \
+          CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1 \
+          CARGO_PROFILE_RELEASE_STRIP=symbols \
+            cargo build --release -p osmund-headless
+          export OSMUND_HEADLESS_BIN="$PWD/target/release/osmund-headless"
+          ls -lh "$OSMUND_HEADLESS_BIN"
+
+          # Verify micro-benchmarks run cleanly under release optimization
+          "$OSMUND_HEADLESS_BIN" bench --iterations 5000
+
           TMPDIR="$(mktemp -d)"
           trap 'rm -rf "$TMPDIR"' EXIT
           echo "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAICISmokeTestKey osmund@ci" > "$TMPDIR/id.pub"
 
           bash -n os/headless/scripts/install-headless.sh
           bash -n os/headless/scripts/build-autoinstall-seed.sh
-          shellcheck os/headless/scripts/install-headless.sh os/headless/scripts/build-autoinstall-seed.sh
+          bash -n os/headless/scripts/build-headless-deb.sh
+          shellcheck \
+            os/headless/scripts/install-headless.sh \
+            os/headless/scripts/build-autoinstall-seed.sh \
+            os/headless/scripts/build-headless-deb.sh
 
+          # Dry-run single-command VPS provisioner with 0%-idle LLM units enabled
           os/headless/scripts/install-headless.sh \
             --dry-run \
             --skip-os-check \
@@ -64,12 +77,20 @@ jobs:
             --admin-user osmund \
             --ssh-pubkey-file "$TMPDIR/id.pub" \
             --tailscale-ipv4 100.64.0.20 \
+            --enable-llm \
             --output-dir "$TMPDIR/vps-out"
 
           test -f "$TMPDIR/vps-out/etc/ssh/sshd_config.d/99-osmund-headless.conf"
           test -f "$TMPDIR/vps-out/etc/nftables.d/99-osmund-headless.nft"
+          test -f "$TMPDIR/vps-out/etc/apt/preferences.d/99-osmund-no-telemetry"
+          test -f "$TMPDIR/vps-out/etc/apt/apt.conf.d/99-osmund-headless-slim"
+          test -f "$TMPDIR/vps-out/etc/systemd/journald.conf.d/99-osmund-headless.conf"
           test -f "$TMPDIR/vps-out/etc/systemd/system/osmund-agent.slice"
+          test -f "$TMPDIR/vps-out/etc/systemd/system/osmund-boot-health.service"
+          test -f "$TMPDIR/vps-out/etc/systemd/system/osmund-llm-proxy.socket"
+          test -f "$TMPDIR/vps-out/etc/grub.d/41_osmund_headless_snapshots"
 
+          # Bare-metal LUKS2 + Btrfs + TPM2 autoinstall seed smoke test
           os/headless/scripts/build-autoinstall-seed.sh \
             --hostname agent-ci-bare \
             --admin-user osmund \
@@ -79,3 +100,12 @@ jobs:
 
           test -f "$TMPDIR/bare-out/autoinstall/user-data"
           test -f "$TMPDIR/bare-out/autoinstall/meta-data"
+          grep -q 'fstype: btrfs' "$TMPDIR/bare-out/autoinstall/user-data"
+
+          # Native Debian .deb package build & integrity verification
+          os/headless/scripts/build-headless-deb.sh \
+            --bin "$OSMUND_HEADLESS_BIN" \
+            --out-dir "$TMPDIR/deb-out"
+          dpkg-deb --info "$TMPDIR"/deb-out/osmund-headless_*.deb
+          dpkg-deb --contents "$TMPDIR"/deb-out/osmund-headless_*.deb
+          (cd "$TMPDIR/deb-out" && sha256sum -c SHA256SUMS)

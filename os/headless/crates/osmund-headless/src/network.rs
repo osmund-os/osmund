@@ -74,27 +74,61 @@ impl ExposureReport {
     }
 }
 
-/// Returns `true` if `addr` is IPv4 or IPv6 loopback (`127.0.0.0/8` or `::1`).
-pub fn is_loopback_ip(addr: &str) -> bool {
-    if let Ok(v4) = addr.parse::<Ipv4Addr>() {
-        return v4.is_loopback();
+/// Fast, zero-allocation socket exposure summary used on audit and doctor hot paths.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ExposureSummary {
+    pub public_tcp_count: usize,
+    pub tailscale_count: usize,
+    pub loopback_count: usize,
+}
+
+/// Counts loopback, Tailscale, and public TCP listeners in a single pass with zero heap allocations.
+#[inline]
+pub fn summarize_socket_exposure(sockets: &[ListeningSocket]) -> ExposureSummary {
+    let mut summary = ExposureSummary::default();
+    for sock in sockets {
+        if is_loopback_ip(&sock.address) {
+            summary.loopback_count += 1;
+        } else if is_tailscale_ip(&sock.address) {
+            summary.tailscale_count += 1;
+        } else if sock.protocol.is_tcp() {
+            summary.public_tcp_count += 1;
+        }
     }
-    if let Ok(v6) = addr.parse::<Ipv6Addr>() {
-        return v6.is_loopback();
+    summary
+}
+
+/// Returns `true` if `addr` is IPv4 or IPv6 loopback (`127.0.0.0/8` or `::1`).
+#[inline]
+pub fn is_loopback_ip(addr: &str) -> bool {
+    if addr == "127.0.0.1" || addr == "::1" {
+        return true;
+    }
+    if addr.starts_with("127.") {
+        return addr.parse::<Ipv4Addr>().is_ok_and(|v4| v4.is_loopback());
+    }
+    if addr.contains(':') {
+        return addr.parse::<Ipv6Addr>().is_ok_and(|v6| v6.is_loopback());
     }
     false
 }
 
 /// Returns `true` if `addr` falls inside Tailscale's CGNAT IPv4 range (`100.64.0.0/10`)
 /// or Tailscale's ULA IPv6 range (`fd7a:115c:a1e0::/48`).
+#[inline]
 pub fn is_tailscale_ip(addr: &str) -> bool {
-    if let Ok(v4) = addr.parse::<Ipv4Addr>() {
-        let [a, b, _, _] = v4.octets();
-        return a == 100 && (b & 0b1100_0000) == 64;
+    if addr.starts_with("100.") {
+        if let Ok(v4) = addr.parse::<Ipv4Addr>() {
+            let [a, b, _, _] = v4.octets();
+            return a == 100 && (b & 0b1100_0000) == 64;
+        }
+        return false;
     }
-    if let Ok(v6) = addr.parse::<Ipv6Addr>() {
-        let segs = v6.segments();
-        return segs[0] == 0xfd7a && segs[1] == 0x115c && segs[2] == 0xa1e0;
+    if addr.len() >= 14 && addr.as_bytes()[..4].eq_ignore_ascii_case(b"fd7a") {
+        if let Ok(v6) = addr.parse::<Ipv6Addr>() {
+            let segs = v6.segments();
+            return segs[0] == 0xfd7a && segs[1] == 0x115c && segs[2] == 0xa1e0;
+        }
     }
     false
 }

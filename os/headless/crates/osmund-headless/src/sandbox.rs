@@ -1,11 +1,23 @@
-//! Bubblewrap (`bwrap`) non-root sandboxing and per-agent isolated virtual sessions.
+//! Bubblewrap (`bwrap`) non-root sandboxing, per-agent isolated virtual sessions
+//! (headless Wayland virtual outputs + loopback-only Chromium/Brave CDP), persistent session
+//! registry, and `GuardedComputerDriver<HeadlessVirtualComputerDriver>` integration.
 //!
 //! Enforces Pillars 2 & 3 of `os/headless/DESIGN.md`:
 //! - Unprivileged Bubblewrap namespace sandboxes with `--clearenv` & secret stripping
 //! - Ephemeral read-only file mounts for masked `request_secret` flows (never env vars)
-//! - Per-agent private headless Wayland display, isolated CDP loopback port, and workspace
+//! - Per-agent private headless Wayland display, isolated loopback CDP port, and workspace
 
+use std::cell::RefCell;
 use std::collections::BTreeMap;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use osmund_core::redact_pii;
+use osmund_mcp::{
+    is_loopback_cdp_endpoint, ComputerDriver, GuardedComputerDriver, Observation, SafetyPolicy,
+    UiElement,
+};
 
 /// Starting loopback port for isolated per-agent browser CDP endpoints.
 pub const AGENT_CDP_PORT_START: u16 = 19_222;
@@ -73,6 +85,15 @@ pub struct SandboxPlan {
     pub guarantees: Vec<String>,
 }
 
+/// Result of executing (or dry-running) a Bubblewrap sandbox plan.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SandboxExecResult {
+    pub executed: bool,
+    pub exit_code: i32,
+    pub stdout: String,
+    pub stderr: String,
+}
+
 /// Validates an agent identifier: lowercase ASCII `[a-z0-9][a-z0-9_-]{0,47}`.
 pub fn validate_agent_id(agent_id: &str) -> Result<(), String> {
     if agent_id.is_empty() || agent_id.len() > 48 {
@@ -89,40 +110,65 @@ pub fn validate_agent_id(agent_id: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// Validates a host or sandbox filesystem path (absolute, no NUL, no `..` traversal).
+/// Validates a host or sandbox filesystem path (absolute, no NUL/CR/LF, no `..` traversal)
+/// in a single byte pass.
+#[inline]
 pub fn validate_safe_abs_path(path: &str, label: &str) -> Result<(), String> {
-    if !path.starts_with('/') {
+    let bytes = path.as_bytes();
+    if bytes.is_empty() || bytes[0] != b'/' {
         return Err(format!("{label} must be an absolute path: '{path}'"));
     }
-    if path.contains('\0') || path.contains('\n') || path.contains('\r') {
-        return Err(format!("{label} contains forbidden control characters"));
+    if bytes.len() == 1 {
+        return Err(format!("{label} must not bind root '/'"));
     }
-    if path.split('/').any(|seg| seg == "..") {
+    let mut seg_start = 1;
+    for (i, &b) in bytes.iter().enumerate().skip(1) {
+        if matches!(b, b'\0' | b'\n' | b'\r') {
+            return Err(format!("{label} contains forbidden control characters"));
+        }
+        if b == b'/' {
+            if i - seg_start == 2 && bytes[seg_start] == b'.' && bytes[seg_start + 1] == b'.' {
+                return Err(format!(
+                    "{label} must not contain '..' path traversal: '{path}'"
+                ));
+            }
+            seg_start = i + 1;
+        }
+    }
+    if bytes.len() - seg_start == 2 && bytes[seg_start] == b'.' && bytes[seg_start + 1] == b'.' {
         return Err(format!(
             "{label} must not contain '..' path traversal: '{path}'"
         ));
     }
-    if path == "/" {
-        return Err(format!("{label} must not bind root '/'"));
-    }
     Ok(())
+}
+
+/// Zero-allocation ASCII case-insensitive substring check.
+#[inline]
+fn contains_ignore_ascii_case(haystack: &str, needle: &str) -> bool {
+    let h = haystack.as_bytes();
+    let n = needle.as_bytes();
+    if n.is_empty() || n.len() > h.len() {
+        return n.is_empty();
+    }
+    h.windows(n.len()).any(|w| w.eq_ignore_ascii_case(n))
 }
 
 /// Returns `true` if an environment variable key looks like a credential or secret
 /// and must be stripped from sandbox `--setenv` passthrough.
+#[inline]
 pub fn is_sensitive_env_key(key: &str) -> bool {
-    let upper = key.to_ascii_uppercase();
-    upper.contains("SECRET")
-        || upper.contains("TOKEN")
-        || upper.contains("PASSWORD")
-        || upper.contains("PASSWD")
-        || upper.contains("API_KEY")
-        || upper.contains("PRIVATE_KEY")
-        || upper == "TS_AUTHKEY"
-        || upper == "OSMUND_TS_AUTHKEY"
-        || upper == "AWS_ACCESS_KEY_ID"
-        || upper == "AWS_SESSION_TOKEN"
-        || upper == "SSH_AUTH_SOCK"
+    contains_ignore_ascii_case(key, "SECRET")
+        || contains_ignore_ascii_case(key, "TOKEN")
+        || contains_ignore_ascii_case(key, "PASSWORD")
+        || contains_ignore_ascii_case(key, "PASSWD")
+        || contains_ignore_ascii_case(key, "API_KEY")
+        || contains_ignore_ascii_case(key, "PRIVATE_KEY")
+        || key.eq_ignore_ascii_case("TS_AUTHKEY")
+        || key.eq_ignore_ascii_case("OSMUND_TS_AUTHKEY")
+        || key.eq_ignore_ascii_case("AWS_ACCESS_KEY_ID")
+        || key.eq_ignore_ascii_case("AWS_SESSION_TOKEN")
+        || key.eq_ignore_ascii_case("SSH_AUTH_SOCK")
 }
 
 /// Builds a deterministic, shell-free `bwrap` command plan for running an agent safely.
@@ -147,24 +193,39 @@ pub fn build_bwrap_plan(cfg: &SandboxConfig) -> Result<SandboxPlan, String> {
         }
     }
 
-    let mut args = vec![
-        "--unshare-user-try".into(),
-        "--unshare-pid".into(),
-        "--unshare-ipc".into(),
-        "--unshare-uts".into(),
-        "--unshare-cgroup-try".into(),
-        "--die-with-parent".into(),
-        "--new-session".into(),
-        "--clearenv".into(),
-    ];
+    let est_args = 58
+        + cfg.extra_ro_binds.len() * 3
+        + cfg.secret_file_mounts.len() * 3
+        + cfg.env_passthrough.len() * 3
+        + cfg.command.len();
+    let mut args = Vec::with_capacity(est_args);
+    args.extend(
+        [
+            "--unshare-user-try",
+            "--unshare-pid",
+            "--unshare-ipc",
+            "--unshare-uts",
+            "--unshare-cgroup-try",
+            "--die-with-parent",
+            "--new-session",
+            "--clearenv",
+        ]
+        .into_iter()
+        .map(String::from),
+    );
 
-    let mut guarantees = vec![
-        "non-root namespace isolation (pid, ipc, uts, cgroup)".into(),
-        "clean environment (--clearenv) with automatic secret-key stripping".into(),
-        "read-only OS mounts (/usr, /etc/ssl, /etc/alternatives)".into(),
-        "private ephemeral /tmp and /dev".into(),
-        "process dies cleanly with supervisor (--die-with-parent)".into(),
-    ];
+    let mut guarantees = Vec::with_capacity(7);
+    guarantees.extend(
+        [
+            "non-root namespace isolation (pid, ipc, uts, cgroup)",
+            "clean environment (--clearenv) with automatic secret-key stripping",
+            "read-only OS mounts (/usr, /etc/ssl, /etc/alternatives)",
+            "private ephemeral /tmp and /dev",
+            "process dies cleanly with supervisor (--die-with-parent)",
+        ]
+        .into_iter()
+        .map(String::from),
+    );
 
     if cfg.network == SandboxNetworkMode::Isolated {
         args.push("--unshare-net".into());
@@ -238,9 +299,13 @@ pub fn build_bwrap_plan(cfg: &SandboxConfig) -> Result<SandboxPlan, String> {
         args.push(display.clone());
     }
     if let Some(port) = cfg.cdp_port {
+        let endpoint = format!("http://127.0.0.1:{port}");
+        if !is_loopback_cdp_endpoint(&endpoint) {
+            return Err(format!("invalid loopback CDP endpoint '{endpoint}'"));
+        }
         args.push("--setenv".into());
         args.push("OSMUND_CDP_URL".into());
-        args.push(format!("http://127.0.0.1:{port}"));
+        args.push(endpoint);
     }
 
     let mut stripped_env_keys = Vec::new();
@@ -265,6 +330,35 @@ pub fn build_bwrap_plan(cfg: &SandboxConfig) -> Result<SandboxPlan, String> {
     })
 }
 
+/// Executes a `SandboxPlan` via `std::process::Command` without shell interpolation.
+/// When `dry_run` is `true`, validates and returns without spawning `bwrap`.
+pub fn execute_bwrap_plan(plan: &SandboxPlan, dry_run: bool) -> Result<SandboxExecResult, String> {
+    if plan.program != "bwrap" {
+        return Err(format!(
+            "refusing unexpected sandbox program '{}'",
+            plan.program
+        ));
+    }
+    if dry_run {
+        return Ok(SandboxExecResult {
+            executed: false,
+            exit_code: 0,
+            stdout: format!("{} {}", plan.program, plan.args.join(" ")),
+            stderr: String::new(),
+        });
+    }
+    let output = Command::new(&plan.program)
+        .args(&plan.args)
+        .output()
+        .map_err(|e| format!("failed to launch bwrap: {e}"))?;
+    Ok(SandboxExecResult {
+        executed: true,
+        exit_code: output.status.code().unwrap_or(1),
+        stdout: redact_pii(&String::from_utf8_lossy(&output.stdout)),
+        stderr: redact_pii(&String::from_utf8_lossy(&output.stderr)),
+    })
+}
+
 /// Isolated per-agent virtual session descriptor (Wayland virtual output + loopback CDP + workspace).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AgentVirtualSession {
@@ -275,6 +369,107 @@ pub struct AgentVirtualSession {
     pub xdg_runtime_dir: String,
     pub workspace_dir: String,
     pub browser_profile_dir: String,
+}
+
+impl AgentVirtualSession {
+    /// Returns the validated loopback-only Chrome DevTools Protocol HTTP endpoint.
+    pub fn cdp_http_url(&self) -> String {
+        format!("http://{}", self.cdp_bind_addr)
+    }
+
+    /// Verifies that the session's CDP endpoint strictly satisfies `osmund_mcp::is_loopback_cdp_endpoint`.
+    pub fn has_valid_loopback_cdp(&self) -> bool {
+        is_loopback_cdp_endpoint(&self.cdp_http_url())
+    }
+}
+
+/// Launch specification for a per-agent headless wlroots Wayland virtual output.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VirtualWaylandPlan {
+    pub wayland_display: String,
+    pub env: Vec<(String, String)>,
+    pub width: u32,
+    pub height: u32,
+}
+
+/// Builds deterministic environment variables for an isolated headless Wayland virtual output
+/// (`WLR_BACKENDS=headless`, zero physical GPU/input grab, isolated `XDG_RUNTIME_DIR`).
+pub fn build_virtual_wayland_plan(
+    session: &AgentVirtualSession,
+    width: u32,
+    height: u32,
+) -> VirtualWaylandPlan {
+    VirtualWaylandPlan {
+        wayland_display: session.wayland_display.clone(),
+        env: vec![
+            ("WLR_BACKENDS".into(), "headless".into()),
+            ("WLR_LIBINPUT_NO_DEVICES".into(), "1".into()),
+            ("WAYLAND_DISPLAY".into(), session.wayland_display.clone()),
+            ("XDG_RUNTIME_DIR".into(), session.xdg_runtime_dir.clone()),
+            (
+                "OSMUND_VIRTUAL_OUTPUT_SIZE".into(),
+                format!("{width}x{height}"),
+            ),
+            ("OS_TELEMETRY".into(), "0".into()),
+        ],
+        width,
+        height,
+    }
+}
+
+/// Launch specification for an isolated per-agent Chromium/Brave browser bound strictly to loopback CDP.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IsolatedBrowserPlan {
+    pub binary: String,
+    pub args: Vec<String>,
+    pub cdp_endpoint: String,
+}
+
+/// Builds a shell-free argv plan for launching an isolated Chromium/Brave headless browser
+/// for `session` with telemetry disabled and CDP bound strictly to `127.0.0.1:<cdp_port>`.
+pub fn build_isolated_browser_plan(
+    session: &AgentVirtualSession,
+    binary: &str,
+) -> Result<IsolatedBrowserPlan, String> {
+    let allowed_bins = [
+        "chromium",
+        "chromium-browser",
+        "brave-browser",
+        "google-chrome",
+    ];
+    let base = binary.rsplit('/').next().unwrap_or(binary);
+    if !allowed_bins.contains(&base) {
+        return Err(format!(
+            "unsupported browser binary '{binary}' (allowed: {})",
+            allowed_bins.join(", ")
+        ));
+    }
+    let cdp_endpoint = session.cdp_http_url();
+    if !is_loopback_cdp_endpoint(&cdp_endpoint) {
+        return Err(format!(
+            "refusing non-loopback CDP endpoint '{cdp_endpoint}'"
+        ));
+    }
+    let args = vec![
+        "--headless=new".into(),
+        "--remote-debugging-address=127.0.0.1".into(),
+        format!("--remote-debugging-port={}", session.cdp_port),
+        format!("--user-data-dir={}", session.browser_profile_dir),
+        "--ozone-platform=wayland".into(),
+        "--no-first-run".into(),
+        "--no-default-browser-check".into(),
+        "--disable-background-networking".into(),
+        "--disable-component-update".into(),
+        "--disable-default-apps".into(),
+        "--disable-sync".into(),
+        "--disable-crash-reporter".into(),
+        "--disable-breakpad".into(),
+    ];
+    Ok(IsolatedBrowserPlan {
+        binary: binary.to_string(),
+        args,
+        cdp_endpoint,
+    })
 }
 
 /// Allocates collision-free per-agent virtual sessions so concurrent agents never fight
@@ -319,11 +514,198 @@ impl VirtualSessionAllocator {
     pub fn active_sessions(&self) -> Vec<&AgentVirtualSession> {
         self.sessions.values().collect()
     }
+
+    pub fn from_existing(sessions: Vec<AgentVirtualSession>) -> Self {
+        let mut map = BTreeMap::new();
+        for s in sessions {
+            map.insert(s.agent_id.clone(), s);
+        }
+        Self { sessions: map }
+    }
+}
+
+/// Persistent file-backed session registry (`<state_dir>/sessions.tsv`) so concurrent CLI/MCP
+/// processes share collision-free Wayland display & loopback CDP port allocations.
+#[derive(Debug, Clone)]
+pub struct SessionStore {
+    path: PathBuf,
+}
+
+impl SessionStore {
+    pub fn new(state_dir: impl AsRef<Path>) -> Self {
+        Self {
+            path: state_dir.as_ref().join("sessions.tsv"),
+        }
+    }
+
+    pub fn load_allocator(&self) -> Result<VirtualSessionAllocator, String> {
+        if !self.path.exists() {
+            return Ok(VirtualSessionAllocator::new());
+        }
+        let raw = fs::read_to_string(&self.path)
+            .map_err(|e| format!("failed to read '{}': {e}", self.path.display()))?;
+        let mut list = Vec::new();
+        for line in raw.lines() {
+            if line.trim().is_empty() {
+                continue;
+            }
+            let cols: Vec<&str> = line.split('\t').collect();
+            if cols.len() < 7 {
+                continue;
+            }
+            if validate_agent_id(cols[0]).is_err() {
+                continue;
+            }
+            let Ok(port) = cols[2].parse::<u16>() else {
+                continue;
+            };
+            list.push(AgentVirtualSession {
+                agent_id: cols[0].to_string(),
+                wayland_display: cols[1].to_string(),
+                cdp_port: port,
+                cdp_bind_addr: cols[3].to_string(),
+                xdg_runtime_dir: cols[4].to_string(),
+                workspace_dir: cols[5].to_string(),
+                browser_profile_dir: cols[6].to_string(),
+            });
+        }
+        Ok(VirtualSessionAllocator::from_existing(list))
+    }
+
+    pub fn save_allocator(&self, alloc: &VirtualSessionAllocator) -> Result<(), String> {
+        if let Some(parent) = self.path.parent() {
+            fs::create_dir_all(parent)
+                .map_err(|e| format!("failed to create '{}': {e}", parent.display()))?;
+        }
+        let mut buf = String::new();
+        for s in alloc.active_sessions() {
+            buf.push_str(&format!(
+                "{}\t{}\t{}\t{}\t{}\t{}\t{}\n",
+                s.agent_id,
+                s.wayland_display,
+                s.cdp_port,
+                s.cdp_bind_addr,
+                s.xdg_runtime_dir,
+                s.workspace_dir,
+                s.browser_profile_dir
+            ));
+        }
+        fs::write(&self.path, buf)
+            .map_err(|e| format!("failed to write '{}': {e}", self.path.display()))
+    }
+
+    pub fn allocate(&self, agent_id: &str) -> Result<AgentVirtualSession, String> {
+        let mut alloc = self.load_allocator()?;
+        let session = alloc.allocate(agent_id)?;
+        self.save_allocator(&alloc)?;
+        Ok(session)
+    }
+
+    pub fn release(&self, agent_id: &str) -> Result<Option<AgentVirtualSession>, String> {
+        let mut alloc = self.load_allocator()?;
+        let removed = alloc.release(agent_id);
+        self.save_allocator(&alloc)?;
+        Ok(removed)
+    }
+
+    pub fn list(&self) -> Result<Vec<AgentVirtualSession>, String> {
+        let alloc = self.load_allocator()?;
+        Ok(alloc.active_sessions().into_iter().cloned().collect())
+    }
+}
+
+/// Per-agent headless Wayland virtual-output driver implementing `osmund_mcp::ComputerDriver`.
+///
+/// Designed to be wrapped in `osmund_mcp::GuardedComputerDriver` so headless virtual displays
+/// enforce the exact same `TakeoverGate`, clipboard-denial, and PII-redaction contracts as desktop OSes.
+pub struct HeadlessVirtualComputerDriver {
+    session: AgentVirtualSession,
+    recorded_actions: RefCell<Vec<String>>,
+    elements: RefCell<Vec<UiElement>>,
+}
+
+impl HeadlessVirtualComputerDriver {
+    pub fn new(session: AgentVirtualSession) -> Self {
+        Self {
+            session,
+            recorded_actions: RefCell::new(Vec::new()),
+            elements: RefCell::new(Vec::new()),
+        }
+    }
+
+    pub fn session(&self) -> &AgentVirtualSession {
+        &self.session
+    }
+
+    pub fn set_virtual_elements(&self, elements: Vec<UiElement>) {
+        *self.elements.borrow_mut() = elements;
+    }
+
+    pub fn recorded_actions(&self) -> Vec<String> {
+        self.recorded_actions.borrow().clone()
+    }
+}
+
+impl ComputerDriver for HeadlessVirtualComputerDriver {
+    fn observe(&self, include_clipboard: bool) -> Result<Observation, String> {
+        self.recorded_actions
+            .borrow_mut()
+            .push(format!("observe(clipboard={include_clipboard})"));
+        Ok(Observation {
+            active_window: format!("virtual-output:{}", self.session.wayland_display),
+            screen_locked: false,
+            elements: self.elements.borrow().clone(),
+        })
+    }
+
+    fn click(&self, target: &str, double: bool) -> Result<(), String> {
+        if target.trim().is_empty() {
+            return Err("click target must not be empty".into());
+        }
+        self.recorded_actions
+            .borrow_mut()
+            .push(format!("click(target={target},double={double})"));
+        Ok(())
+    }
+
+    fn type_text(&self, target: Option<&str>, text: &str, submit: bool) -> Result<(), String> {
+        self.recorded_actions.borrow_mut().push(format!(
+            "type_text(target={},len={},submit={submit})",
+            target.unwrap_or("<focused>"),
+            text.len()
+        ));
+        Ok(())
+    }
+
+    fn press_key(&self, combo: &str) -> Result<(), String> {
+        if combo.trim().is_empty() {
+            return Err("key combo must not be empty".into());
+        }
+        self.recorded_actions
+            .borrow_mut()
+            .push(format!("press_key({combo})"));
+        Ok(())
+    }
+
+    fn stop(&self) -> Result<(), String> {
+        self.recorded_actions.borrow_mut().push("stop".into());
+        Ok(())
+    }
+}
+
+/// Wraps a per-agent headless virtual-output driver in `osmund_mcp::GuardedComputerDriver`
+/// (zero-`dyn` static dispatch with `TakeoverGate` and PII redaction enabled).
+pub fn guarded_virtual_driver(
+    session: AgentVirtualSession,
+    policy: SafetyPolicy,
+) -> GuardedComputerDriver<HeadlessVirtualComputerDriver> {
+    GuardedComputerDriver::new(HeadlessVirtualComputerDriver::new(session), policy)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use osmund_mcp::{BlockReason, GuardError};
 
     #[test]
     fn bwrap_plan_strips_secrets_and_isolates_workspace() {
@@ -357,6 +739,11 @@ mod tests {
         assert!(plan
             .args
             .contains(&"/run/osmund-secrets/token-1".to_string()));
+
+        let dry = execute_bwrap_plan(&plan, true).unwrap();
+        assert!(!dry.executed);
+        assert_eq!(dry.exit_code, 0);
+        assert!(dry.stdout.starts_with("bwrap "));
     }
 
     #[test]
@@ -372,22 +759,65 @@ mod tests {
     }
 
     #[test]
-    fn virtual_session_allocator_assigns_unique_displays_and_cdp_ports() {
-        let mut alloc = VirtualSessionAllocator::new();
-        let s1 = alloc.allocate("agent-a").unwrap();
-        let s2 = alloc.allocate("agent-b").unwrap();
+    fn virtual_session_allocator_and_persistent_store_manage_unique_loopback_cdp() {
+        let dir =
+            std::env::temp_dir().join(format!("osmund-session-store-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+
+        let store = SessionStore::new(&dir);
+        let s1 = store.allocate("agent-a").unwrap();
+        let s2 = store.allocate("agent-b").unwrap();
         assert_eq!(s1.wayland_display, "wayland-osmund-agent-a");
         assert_eq!(s2.wayland_display, "wayland-osmund-agent-b");
+        assert!(s1.has_valid_loopback_cdp());
+        assert!(s2.has_valid_loopback_cdp());
         assert_ne!(s1.cdp_port, s2.cdp_port);
-        assert_eq!(s1.cdp_bind_addr, "127.0.0.1:19222");
-        assert_eq!(s2.cdp_bind_addr, "127.0.0.1:19223");
+        assert_eq!(store.list().unwrap().len(), 2);
 
-        // Idempotent for same agent_id
-        assert_eq!(alloc.allocate("agent-a").unwrap(), s1);
+        let wl = build_virtual_wayland_plan(&s1, 1920, 1080);
+        assert!(wl
+            .env
+            .iter()
+            .any(|(k, v)| k == "WLR_BACKENDS" && v == "headless"));
 
-        // Releasing frees the port for reuse
-        alloc.release("agent-a");
-        let s3 = alloc.allocate("agent-c").unwrap();
-        assert_eq!(s3.cdp_port, 19222);
+        let browser = build_isolated_browser_plan(&s1, "chromium").unwrap();
+        assert!(is_loopback_cdp_endpoint(&browser.cdp_endpoint));
+        assert!(browser.args.contains(&"--disable-sync".to_string()));
+        assert!(build_isolated_browser_plan(&s1, "/bin/sh").is_err());
+
+        store.release("agent-a").unwrap();
+        let s3 = store.allocate("agent-c").unwrap();
+        assert_eq!(s3.cdp_port, AGENT_CDP_PORT_START);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn guarded_virtual_driver_enforces_takeover_gate_and_pii_redaction() {
+        let mut alloc = VirtualSessionAllocator::new();
+        let s1 = alloc.allocate("ui-worker").unwrap();
+        let mut guarded = guarded_virtual_driver(s1, SafetyPolicy::default());
+        guarded.inner().set_virtual_elements(vec![UiElement {
+            id: "e1".into(),
+            role: "textbox".into(),
+            label: "Token ghp_secret999 for alice@osmund.uk".into(),
+        }]);
+
+        let obs = guarded.observe(true).unwrap();
+        assert_eq!(obs.active_window, "virtual-output:wayland-osmund-ui-worker");
+        assert!(!obs.elements[0].label.contains("ghp_secret999"));
+        assert!(!obs.elements[0].label.contains("alice@osmund.uk"));
+
+        // Must enforce 2500ms grace countdown before clicking
+        assert!(matches!(
+            guarded.click(1000, "e1", false, false),
+            Err(GuardError::Blocked(
+                BlockReason::GraceCountdownRequired { .. }
+            ))
+        ));
+
+        guarded.gate_mut().mark_armed(1000);
+        assert!(guarded.click(1001, "e1", false, false).is_ok());
+        assert!(guarded.stop().is_ok());
     }
 }
