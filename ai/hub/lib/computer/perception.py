@@ -1230,7 +1230,27 @@ def observe_desktop(
                 else:
                     cap_result.append(res)
 
-    # Tier 0: Obuntu's own panels first (exact rects); the bar and dock after the app's elements.
+    # Tier 0a (Zero-Vision Semantic MCP FIRST): query native `osmund-shell mcp` / `osmund-wm mcp` /
+    # `osmund mcp` semantic UI trees (<1 ms, 0 vision tokens) BEFORE taking any screenshot or OCR.
+    sem_els: list[UIElement] = []
+    if tier in ("auto", "atspi", "full"):
+        try:
+            from . import semantic_mcp
+            sem_els, sem_meta = semantic_mcp.observe_semantic_tree(
+                max_elements=max_elements,
+                redact_pii=redact_pii,
+            )
+            if sem_els:
+                tiers.append("semantic-mcp")
+                elements.extend(sem_els)
+                if not active and isinstance(sem_meta.get("active_window"), dict):
+                    active = dict(sem_meta["active_window"])
+                if not windows and isinstance(sem_meta.get("windows"), list):
+                    windows = list(sem_meta["windows"])
+        except Exception:
+            sem_els = []
+
+    # Tier 0b: OSmund's own shell panels (exact rects); the bar and dock after the app's elements.
     ui_panels: list[UIElement] = []
     ui_chrome: list[UIElement] = []
     if tier in ("auto", "atspi", "full"):
@@ -1307,7 +1327,9 @@ def observe_desktop(
             shot_path, cap_region = cap_result[0]
 
     elements.extend(ui_chrome)
-    need_ocr = tier in ("ocr", "full") or (tier == "auto" and len(elements) - len(ui_chrome) < 8)
+    # Zero-Vision Semantic MCP FIRST: skip screenshot + OCR on `tier="auto"` whenever native
+    # semantic MCP nodes are present; fall back to OCR/SoM ONLY for opaque/canvas/legacy surfaces.
+    need_ocr = tier in ("ocr", "full") or (tier == "auto" and not sem_els and len(elements) - len(ui_chrome) < 8)
     if (need_ocr or need_som or need_dhash) and not eager_capture:
         if hud is not None:
             hud.hide_for_capture(True)

@@ -525,6 +525,11 @@ _DOM_COLLECT_JS = r"""(() => {
   const vh = window.innerHeight || 720;
   const outerW = window.outerWidth || vw;
   const outerH = window.outerHeight || vh;
+  const dpr = window.devicePixelRatio || 1;
+  const vv = window.visualViewport;
+  const vvScale = (vv && vv.scale) ? vv.scale : 1;
+  const vvOffX = (vv && typeof vv.offsetLeft === 'number') ? vv.offsetLeft : 0;
+  const vvOffY = (vv && typeof vv.offsetTop === 'number') ? vv.offsetTop : 0;
   const sensRe = /(?:password|passwd|passcode|cvv|cvc|otp|one.?time|pin|secret|card.?number|cc-)/i;
   const sel = 'a[href],button,input,textarea,select,[role="button"],[role="link"],[role="tab"],[role="menuitem"],[role="checkbox"],[role="switch"],[role="combobox"],[contenteditable="true"]';
   const nodes = Array.from(document.querySelectorAll(sel));
@@ -577,8 +582,81 @@ _DOM_COLLECT_JS = r"""(() => {
       editable: editable
     });
   }
-  return { title: document.title || '', url: location.href || '', vw, vh, outerW, outerH, items: out };
+  return { title: document.title || '', url: location.href || '', vw, vh, outerW, outerH, dpr, vvScale, vvOffX, vvOffY, items: out };
 })()"""
+
+
+def _viewport_transform(
+    active_window: dict[str, Any],
+    val: dict[str, Any],
+    *,
+    doc_rect: Rect | None = None,
+) -> tuple[float, float, float, float, float, float, float]:
+    """Compute exact CSS-px -> logical compositor-px transform for a Chromium CDP tab.
+
+    Returns `(origin_x, origin_y, scale_x, scale_y, vv_scale, vv_off_x, vv_off_y)` so that a DOM
+    rect `(x, y, w, h)` maps cleanly to:
+      `screen_x = round(origin_x + (x - vv_off_x) * vv_scale * scale_x)`
+      `screen_y = round(origin_y + (y - vv_off_y) * vv_scale * scale_y)`
+    Fixes Wayland/Ozone partial/zero `outerHeight - innerHeight`, >220px browser chrome (tab bar +
+    omnibox + bookmarks + infobars), non-100% browser page zoom, and fractional HiDPI scaling.
+    """
+    wx = int(active_window.get("x", 0))
+    wy = int(active_window.get("y", 0))
+    ww = int(active_window.get("w", 0))
+    wh = int(active_window.get("h", 0))
+
+    vw = float(val.get("vw") or 0)
+    vh = float(val.get("vh") or 0)
+    outer_w = float(val.get("outerW") or vw)
+    outer_h = float(val.get("outerH") or vh)
+    vv_scale = float(val.get("vvScale") or 1.0)
+    if not (0.25 <= vv_scale <= 8.0):
+        vv_scale = 1.0
+    vv_off_x = float(val.get("vvOffX") or 0.0)
+    vv_off_y = float(val.get("vvOffY") or 0.0)
+
+    # Priority 1: Exact AT-SPI2 / compositor document-web bounding rect (zero heuristic drift)
+    if doc_rect is not None and doc_rect.w > 40 and doc_rect.h > 40 and vw > 0 and vh > 0:
+        sx = max(0.25, min(4.0, doc_rect.w / vw))
+        sy = max(0.25, min(4.0, doc_rect.h / vh))
+        return float(doc_rect.x), float(doc_rect.y), sx, sy, vv_scale, vv_off_x, vv_off_y
+
+    # Priority 2: Compute CSS-px -> logical-compositor-px scale from window vs viewport width
+    scale = 1.0
+    if ww > 0 and vw > 0:
+        if outer_w > 0 and abs(outer_w - vw) <= 24:
+            # No wide side panel/DevTools: viewport spans full window width (modulo thin border)
+            if abs(ww - vw) <= 16:
+                scale = 1.0
+            else:
+                scale = max(0.25, min(4.0, ww / vw))
+        elif outer_w > 0 and abs(ww - outer_w) > 16:
+            scale = max(0.25, min(4.0, ww / outer_w))
+
+    scaled_vw = vw * scale
+    scaled_vh = vh * scale
+    scaled_outer_h = outer_h * scale
+
+    dom_chrome_h = max(0.0, scaled_outer_h - scaled_vh)
+    win_chrome_h = (wh - scaled_vh) if (wh > 0 and scaled_vh > 0) else 0.0
+
+    # On Wayland/Ozone, `outerHeight - innerHeight` is frequently 0 or partial (e.g. tab bar only,
+    # missing address + bookmarks + infobars), whereas `wh - vh * scale` reflects true top chrome.
+    # Allow up to 380px of top chrome (tab bar + omnibox + bookmarks + infobars) before assuming
+    # bottom-docked DevTools is consuming vertical space.
+    if 0.0 < win_chrome_h <= 380.0:
+        top_chrome = max(dom_chrome_h, win_chrome_h) if dom_chrome_h <= win_chrome_h + 4.0 else win_chrome_h
+    elif win_chrome_h > 380.0:
+        # Likely bottom-docked DevTools: trust DOM chrome if sane, else standard browser chrome
+        top_chrome = dom_chrome_h if 36.0 <= dom_chrome_h <= 380.0 else 88.0
+    else:
+        top_chrome = dom_chrome_h
+
+    diff_w = (ww - scaled_vw) if (ww > 0 and scaled_vw > 0) else (outer_w - vw) * scale
+    left_chrome = (diff_w / 2.0) if 0.0 < diff_w <= 16.0 else 0.0
+
+    return float(wx) + left_chrome, float(wy) + top_chrome, scale, scale, vv_scale, vv_off_x, vv_off_y
 
 
 def collect_cdp_elements(
@@ -587,6 +665,7 @@ def collect_cdp_elements(
     max_elements: int = 50,
     redact_pii: bool = True,
     port: int | None = None,
+    doc_rect: Rect | None = None,
 ) -> tuple[list[UIElement], dict[str, Any]]:
     """
     Extracts live DOM elements (`b1..bN`) ONLY when the active window is a Chromium-family
@@ -613,20 +692,7 @@ def collect_cdp_elements(
     except Exception:
         return [], {}
 
-    wx = int(active_window.get("x", 0))
-    wy = int(active_window.get("y", 0))
-    wh = int(active_window.get("h", 0))
-    vh = int(val.get("vh", 0) or 0)
-    vw = int(val.get("vw", 0) or 0)
-    outer_h = int(val.get("outerH", vh) or vh)
-    outer_w = int(val.get("outerW", vw) or vw)
-
-    # Wayland/Ozone often reports outerHeight == innerHeight; cross-check against Hyprland window height
-    top_chrome = max(0, outer_h - vh)
-    if top_chrome == 0 and wh > vh and (wh - vh) <= 220:
-        top_chrome = wh - vh
-    diff_w = outer_w - vw
-    left_chrome = (diff_w // 2) if 0 < diff_w <= 16 else 0
+    ox, oy, sx, sy, vv_scale, vv_off_x, vv_off_y = _viewport_transform(active_window, val, doc_rect=doc_rect)
 
     els: list[UIElement] = []
     for item in (val.get("items") or [])[:max_elements]:
@@ -637,11 +703,15 @@ def collect_cdp_elements(
             name = ap.redact_text(name)
             if not sensitive and ev:
                 ev = ap.redact_text(ev)
+        ix = (float(item.get("x", 0)) - vv_off_x) * vv_scale
+        iy = (float(item.get("y", 0)) - vv_off_y) * vv_scale
+        iw = float(item.get("w", 10)) * vv_scale
+        ih = float(item.get("h", 10)) * vv_scale
         rect = Rect(
-            wx + left_chrome + int(item.get("x", 0)),
-            wy + top_chrome + int(item.get("y", 0)),
-            max(6, int(item.get("w", 10))),
-            max(6, int(item.get("h", 10))),
+            int(round(ox + ix * sx)),
+            int(round(oy + iy * sy)),
+            max(6, int(round(iw * sx))),
+            max(6, int(round(ih * sy))),
         )
         score = 2.6 + (1.5 if item.get("focused") else 0.0) + (1.0 if item.get("editable") else 0.0)
         els.append(UIElement(

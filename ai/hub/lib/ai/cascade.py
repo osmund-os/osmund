@@ -101,7 +101,8 @@ def _packaged_path() -> pathlib.Path:
 
 
 def _user_path() -> pathlib.Path:
-    return pathlib.Path(os.environ.get("XDG_CONFIG_HOME") or pathlib.Path.home() / ".config") / "obuntu/cascade.json"
+    from ai import osmund_paths as _op
+    return _op.resolve_read("cascade.json", kind="config")
 
 
 def _clean(raw: Any) -> dict[str, Any]:
@@ -201,7 +202,7 @@ def _pick(d: Any) -> tuple[str, float]:
 
 
 def from_prediction(pred: dict[str, Any] | None, text: str, actions: dict[str, dict[str, Any]],
-                    cfg: dict[str, Any] | None = None) -> Decision:
+                    cfg: dict[str, Any] | None = None, *, semantic_mcp_available: bool = False) -> Decision:
     """Pure: S1's prediction -> what the cascade does with it."""
     cfg = cfg or config()
     if not pred or not cfg.get("enabled", True):
@@ -211,7 +212,10 @@ def from_prediction(pred: dict[str, Any] | None, text: str, actions: dict[str, d
     d = Decision(mode="hand_off", route=route, route_p=rp, perception=perc, perception_p=pp)
     cands = [_pick(pred.get("intent"))] + [_pick(a) for a in pred.get("alternatives") or []]
     d.candidates = [(a, p) for a, p in cands if a and a != "none" and p >= float(cfg["hint_min_p"])][: int(cfg["hint_max"])]
-    d.skip_image = perc in ("none", "atspi") and pp >= float(cfg["skip_image_min_p"]) and route in ("act", "type", "answer", "pilot")
+    d.skip_image = (
+        (semantic_mcp_available and route in ("act", "type", "answer", "pilot", "ground"))
+        or (perc in ("none", "atspi", "semantic") and pp >= float(cfg["skip_image_min_p"]) and route in ("act", "type", "answer", "pilot"))
+    )
     d.trap = trap_reason(text)
     if route == "act" and rp >= float(cfg["act_min_route_p"]) and not d.trap and not _MULTISTEP_RE.search(text or ""):
         from voice import s1
@@ -235,7 +239,10 @@ def prompt_hint(d: Decision, actions: dict[str, dict[str, Any]], cfg: dict[str, 
                    "describe": "describe the screen", "ground": "find something on the screen"}.get(d.route, d.route)
         bits.append(f"looks like: {meaning} ({d.route_p:.0%})")
     if d.perception and d.perception != "none" and d.perception_p >= float(cfg["route_hint_min_p"]):
-        bits.append(f"needs: {'a screenshot' if d.perception == 'vision' else 'the accessibility tree'}")
+        if d.perception == "semantic":
+            bits.append("needs: zero-vision semantic MCP node IDs (0 vision tokens; skip screenshot)")
+        else:
+            bits.append(f"needs: {'a screenshot' if d.perception == 'vision' else 'the accessibility tree'}")
     elif d.perception == "none" and d.perception_p >= float(cfg["skip_image_min_p"]) and d.route in ("act", "answer"):
         bits.append("needs: no screen")
     if d.candidates:

@@ -148,11 +148,12 @@ COMPUTER_TOOLS = [
     {
         "name": "computer_observe",
         "description": (
-            "Observe the live desktop without needing vision: returns active window, open windows, "
-            "and a compact numbered UI element map (e1, e2 from AT-SPI2 + t1, t2 from local OCR) "
-            "so you can click/type by ID or visible label instead of guessing pixels. PII-redacted: other "
-            "apps' window titles are hidden (app names only) and the clipboard's contents are never "
-            "included unless include_clipboard is set AND the owner allowed it ([computer] allow_clipboard_read)."
+            "Observe the live desktop with Zero-Vision Semantic MCP FIRST (`osmund-shell mcp`, `osmund-wm mcp`, "
+            "`osmund mcp` — <1 ms, 0 vision tokens), falling back to AT-SPI2/CDP and only using local OCR/SoM "
+            "for opaque canvas/legacy surfaces with no semantic nodes. Returns active window, open windows, "
+            "and a compact numbered UI element map (s1..sN from semantic MCP, e1..eN from AT-SPI2, b1..bN from CDP, "
+            "t1..tN from OCR). PII-redacted: other apps' window titles are hidden and clipboard contents are never "
+            "included unless include_clipboard is set AND the owner allowed [computer] allow_clipboard_read."
         ),
         "inputSchema": {
             "type": "object",
@@ -1063,15 +1064,25 @@ class ComputerSession:
             cap = str(args.get("caption") or default_cap)
             self._hud.update(status="active", caption=cap, target_rect=rect, target_label=lbl or app_name, ripple=(cx, cy))
             btn = "right" if args.get("right") else ("middle" if args.get("middle") else "left")
-            ok, msg = self._act.click_element(
-                cx,
-                cy,
-                el=el,
-                button=btn,
-                double=bool(args.get("double")),
-                triple=bool(args.get("triple")),
-                expected_window_addr=str(st.active_window.get("address", "")),
-            )
+            if getattr(el, "source", "") == "semantic-mcp" and not args.get("double") and not args.get("triple") and btn in ("left", "right"):
+                from computer import semantic_mcp
+                sem_tool = "right_click" if btn == "right" else "click"
+                sem_res = semantic_mcp.shared_router().act(sem_tool, {"id": el.id}, target_el=el)
+                ok = bool(sem_res.get("ok"))
+                msg = (
+                    f"Semantic MCP {sem_tool} {lbl or tgt} [{el.id}] ({sem_res.get('round_trip_ms', 0):.2f} ms, 0 vision tokens)"
+                    if ok else f"Semantic MCP {sem_tool} failed: {sem_res}"
+                )
+            else:
+                ok, msg = self._act.click_element(
+                    cx,
+                    cy,
+                    el=el,
+                    button=btn,
+                    double=bool(args.get("double")),
+                    triple=bool(args.get("triple")),
+                    expected_window_addr=str(st.active_window.get("address", "")),
+                )
             log_computer_audit("click", args, source="obuntu-mcp", status="ok" if ok else "err", window=live_win.get("title", ""))
             self._train(st, {"type": "click"}, el, ok, msg)
             if ok:
@@ -1089,12 +1100,21 @@ class ComputerSession:
                 res = resolve_target(tgt, st)
             if not res:
                 return f"Element '{tgt}' not found for hover."
-            cx, cy, rect, lbl, _ = res
+            cx, cy, rect, lbl, hover_el = res
             live_win = live_active_window()
             app_name = _win_display_name(live_win)
             default_cap = f'Hovering "{lbl}"' + (f" in {app_name}" if app_name else "")
             self._hud.update(status="active", caption=str(args.get("caption") or default_cap), target_rect=rect, target_label=lbl or app_name)
-            ok, msg = self._act.hover(cx, cy)
+            if getattr(hover_el, "source", "") == "semantic-mcp":
+                from computer import semantic_mcp
+                sem_res = semantic_mcp.shared_router().act("hover", {"id": hover_el.id}, target_el=hover_el)
+                ok = bool(sem_res.get("ok"))
+                msg = (
+                    f"Semantic MCP hover {lbl or tgt} [{hover_el.id}] ({sem_res.get('round_trip_ms', 0):.2f} ms, 0 vision tokens)"
+                    if ok else f"Semantic MCP hover failed: {sem_res}"
+                )
+            else:
+                ok, msg = self._act.hover(cx, cy)
             log_computer_audit("hover", args, source="obuntu-mcp", status="ok" if ok else "err", window=live_win.get("title", ""))
             self._clear_last_state()
             return msg
@@ -1173,13 +1193,26 @@ class ComputerSession:
                 el_lbl = (getattr(el, "name", "") or app_name) if el is not None else app_name
                 self._hud.update(status="active", caption=cap, target_rect=el_rect, target_label=el_lbl)
             expected_addr = str((st.active_window if res else live_win).get("address", ""))
-            ok, msg = self._act.type_into_element(
-                str(args.get("text", "")),
-                target_pos=target_pos,
-                el=el,
-                expected_window_addr=expected_addr,
-                submit=bool(args.get("submit")),
-            )
+            if getattr(el, "source", "") == "semantic-mcp":
+                from computer import semantic_mcp
+                sem_res = semantic_mcp.shared_router().act(
+                    "type",
+                    {"id": el.id, "text": str(args.get("text", "")), "submit": bool(args.get("submit"))},
+                    target_el=el,
+                )
+                ok = bool(sem_res.get("ok"))
+                msg = (
+                    f"Semantic MCP typed into {getattr(el, 'name', '') or tgt} [{el.id}] ({sem_res.get('round_trip_ms', 0):.2f} ms, 0 vision tokens)"
+                    if ok else f"Semantic MCP type failed: {sem_res}"
+                )
+            else:
+                ok, msg = self._act.type_into_element(
+                    str(args.get("text", "")),
+                    target_pos=target_pos,
+                    el=el,
+                    expected_window_addr=expected_addr,
+                    submit=bool(args.get("submit")),
+                )
             log_computer_audit("type", args, source="obuntu-mcp", status="ok" if ok else "err", window=live_win.get("title", ""))
             self._train(st, {"type": "type", "text": str(args.get("text", ""))}, el, ok, msg)
             if ok and tgt:

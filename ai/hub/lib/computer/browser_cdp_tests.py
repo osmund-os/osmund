@@ -93,6 +93,66 @@ class CdpObservationTests(unittest.TestCase):
         self.assertFalse([e for e in st.elements if e.source == "cdp"])
         self.assertFalse(B.is_chromium_window(ZEN["class"]))
 
+    def test_wayland_ozone_zero_and_partial_outer_height_chrome_offset(self):
+        # Exact repro of Jordan's Brave/Wayland bug: window is 1920x1032, viewport is 1920x912
+        # (120px chrome), but Wayland/Ozone reports outerH==vh OR partial outerH=948 (only 36px).
+        win = {"class": "brave-browser", "title": "DNS - Brave", "x": 100, "y": 40, "w": 1920, "h": 1032}
+        btn = {"id": "b23", "role": "button", "name": "Log in to my DNS", "value": "",
+               "x": 570, "y": 540, "w": 190, "h": 40, "focused": False, "checked": None,
+               "sensitive": False, "editable": False}
+        for outer_h in (912, 948, 1032):
+            with self.subTest(outer_h=outer_h):
+                ox, oy, sx, sy, vvs, vox, voy = B._viewport_transform(
+                    win, {"vw": 1920, "vh": 912, "outerW": 1920, "outerH": outer_h}
+                )
+                self.assertAlmostEqual(sx, 1.0, places=3)
+                self.assertAlmostEqual(sy, 1.0, places=3)
+                # Must land at wy (40) + true top chrome (1032 - 912 = 120) + y (540) = 700, NEVER 580/616!
+                self.assertEqual(round(oy + (btn["y"] - voy) * vvs * sy), 700)
+                self.assertEqual(round(ox + (btn["x"] - vox) * vvs * sx), 670)
+
+    def test_tall_browser_chrome_over_220px_does_not_collapse_to_zero(self):
+        # Tab bar + omnibox + bookmarks bar + infobar = 256px (> old broken 220px cutoff)
+        win = {"class": "brave-browser", "x": 0, "y": 0, "w": 1920, "h": 1080}
+        ox, oy, sx, sy, *_ = B._viewport_transform(win, {"vw": 1920, "vh": 824, "outerW": 1920, "outerH": 824})
+        self.assertEqual(round(oy), 256)
+        self.assertEqual(round(ox), 0)
+
+    def test_page_zoom_fractional_hidpi_pinch_and_doc_rect_override(self):
+        # 125% browser zoom: logical window 1920x1080, CSS viewport 1536x768 -> scale = 1.25, chrome = 120px
+        win = {"class": "google-chrome", "x": 0, "y": 0, "w": 1920, "h": 1080}
+        ox, oy, sx, sy, vvs, vox, voy = B._viewport_transform(
+            win, {"vw": 1536, "vh": 768, "outerW": 1536, "outerH": 768, "dpr": 1.25}
+        )
+        self.assertAlmostEqual(sx, 1.25, places=3)
+        self.assertEqual(round(oy), 120)
+        self.assertEqual(round(ox + 400 * sx), 500)
+        self.assertEqual(round(oy + 300 * sy), 495)
+
+        # 90% browser zoom: logical window 1800x1000, CSS viewport 2000x1000 -> scale = 0.9, scaled_vh=900, chrome=100
+        win90 = {"class": "google-chrome", "x": 0, "y": 0, "w": 1800, "h": 1000}
+        _, oy90, sx90, sy90, *_ = B._viewport_transform(
+            win90, {"vw": 2000, "vh": 1000, "outerW": 2000, "outerH": 1000}
+        )
+        self.assertAlmostEqual(sx90, 0.9, places=3)
+        self.assertEqual(round(oy90), 100)
+
+        # Bottom-docked DevTools (wh - vh = 500 > 380): use DOM chrome (88px), not 500px
+        _, oy_dt, *_ = B._viewport_transform(
+            win, {"vw": 1920, "vh": 580, "outerW": 1920, "outerH": 668}
+        )
+        self.assertEqual(round(oy_dt), 88)
+
+        # Exact AT-SPI2 document-web rect override (e.g. Brave vertical tabs 240px on left + 96px top)
+        from computer import Rect
+        ox_d, oy_d, sx_d, sy_d, *_ = B._viewport_transform(
+            win, {"vw": 1680, "vh": 984, "outerW": 1920, "outerH": 984},
+            doc_rect=Rect(240, 96, 1680, 984),
+        )
+        self.assertEqual((round(ox_d), round(oy_d)), (240, 96))
+        self.assertAlmostEqual(sx_d, 1.0, places=3)
+        self.assertAlmostEqual(sy_d, 1.0, places=3)
+
 
 if __name__ == "__main__":
     unittest.main()

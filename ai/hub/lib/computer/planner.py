@@ -26,7 +26,9 @@ import re
 import time
 from typing import Any, Callable
 
-PREFS_PATH = pathlib.Path(os.environ.get("XDG_CONFIG_HOME") or (pathlib.Path.home() / ".config")) / "obuntu" / "pilot.json"
+from ai import osmund_paths as _op
+
+PREFS_PATH = _op.resolve_read("pilot.json", kind="config")
 
 KINDS = ("command", "compose", "gui", "lookup", "ask")
 MAX_STEPS = 8
@@ -54,16 +56,18 @@ PLAN_SCHEMA: dict[str, Any] = {
     "required": ["steps"],
 }
 
-SYSTEM_PROMPT = """You plan tasks for Obuntu Pilot, which controls a Linux desktop like a person, on the
-person's own screen while they watch. People talk loosely ("message John on Teams and order me a
+SYSTEM_PROMPT = """You plan tasks for OSmund Pilot, which controls the desktop like a person, on the
+person's own screen while they watch. Prefer Zero-Vision Semantic MCP node IDs (osmund-shell /
+osmund-wm / osmund mcp: observe, find, click, type, set_prop, ipc_call, set_layout — <1 ms and
+0 vision tokens) before ever requesting screenshots, OCR, or vision grounding. People talk loosely ("message John on Teams and order me a
 nice top from that shop, then post about it"): work out the steps they left out yourself (open the
 app or site, search, pick the person, read the page) - never ask them to spell those out.
 Split the goal into the fewest ordered steps. Each step has a kind:
 - command: one simple OS action said in plain words ("open Teams", "turn the volume down").
   Settings are commands too ("set dark mode", "volume 40%", "turn on do not disturb", "power saver
-  mode", "night light on", "hide the dock"): Obuntu changes them directly through its system
-  settings API and checks the result, with no clicking. A settings change is always one command
-  step, never a gui step, and never "open Settings and find the toggle".
+  mode", "night light on", "hide the dock"): OSmund changes them directly through its system
+  settings / semantic MCP API and checks the result, with no clicking. A settings change is always
+  one command step, never a gui step, and never "open Settings and find the toggle".
 - compose: write text without touching the screen (a message body, an email, a summary). Set
   "output" to a short name (e.g. "draft") so a later step can use it as {{draft}}.
 - gui: do something inside ONE app ("In Microsoft Teams, open the chat with Sam and send {{draft}}").

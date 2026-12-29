@@ -228,13 +228,14 @@ def route_request(
     s1_route: str,
     hw: HardwareProfile,
     has_structured_tree: bool = False,
+    has_semantic_mcp: bool = False,
     pointer_conf: float = 0.0,
     needs_vision: bool = False,
     is_audio: bool = False,
     screen_width: int = 1920,
     pointer_min_conf: float = 0.92,
 ) -> RouteDecision:
-    """Single-entrypoint specialist router combining all Obuntu open-weight models."""
+    """Single-entrypoint specialist router combining all OSmund open-weight models."""
     tier = select_tier(hw)
 
     if is_audio:
@@ -255,6 +256,18 @@ def route_request(
             reason="Direct native OS / Hyprland / Browser CLI execution via 0.85 ms MIT S1 router",
             cascade_stages=1,
             engine="onnxruntime-int8",
+            engine_flags=onnx_kernel_flags(hw),
+        )
+
+    # Zero-Vision Semantic MCP FIRST: native `osmund-shell mcp` / `osmund-wm mcp` / `osmund mcp`
+    # nodes give <1 ms action latency and 0 vision tokens — never spend VLM vision tokens!
+    if has_semantic_mcp and route in ("act", "pilot", "type", "ground"):
+        return RouteDecision(
+            specialist="obuntu-actor-pointer",
+            tier=tier,
+            reason="Zero-Vision Semantic MCP tree available (<1 ms, 0 vision tokens; skips screenshot/OCR/VLM)",
+            cascade_stages=1,
+            engine="semantic-mcp+onnxruntime-int8",
             engine_flags=onnx_kernel_flags(hw),
         )
 
