@@ -1,0 +1,295 @@
+#!/usr/bin/env python3
+"""obuntu-notify-ctl: control on-screen notifications (mako) and their history.
+
+  obuntu-notify-ctl dismiss              close the newest notification on screen
+  obuntu-notify-ctl dismiss-all          close every notification on screen
+  obuntu-notify-ctl restore              bring back the most recently closed one
+  obuntu-notify-ctl history [--json]     recent notifications (on screen and closed), newest first
+  obuntu-notify-ctl count                "<on screen> <in history>"
+  obuntu-notify-ctl clear                empty the history list
+  obuntu-notify-ctl remove ID            take one notification out of the list (and off the screen)
+  obuntu-notify-ctl unremove ID          put it back in the list
+  obuntu-notify-ctl open ID              open what a notification is about (a click in the list): an Obuntu Doctor
+                                         problem in the Problems window, a pop-up's own action, or the app that sent it
+  obuntu-notify-ctl ask-ai [ID]          Ask AI about an error pop-up (mako's right-click on one): the newest
+                                         error-like pop-up on screen, or ID. Shows what would be shared first.
+  obuntu-notify-ctl dnd [on|off|toggle|status]   Do not disturb (hide pop-ups)
+  obuntu-notify-ctl quiet [normal|dnd|presentation|status]
+                                                 Switch quiet mode (normal / DND / presentation)
+  obuntu-notify-ctl center               open/close the notification history panel
+
+History is kept in memory by mako (max-history in ~/.config/mako/config); "clear"
+only hides what is there now, it does not touch mako's buffer.
+"""
+import json
+import os
+import pathlib
+import subprocess
+import sys
+
+RUNTIME = pathlib.Path(os.environ.get("XDG_RUNTIME_DIR") or "/tmp") / "obuntu"
+CLEARED = RUNTIME / "notify-cleared"          # highest id hidden by "clear"
+REMOVED = RUNTIME / "notify-removed"
+STATE_HOME = pathlib.Path(os.environ.get("XDG_STATE_HOME") or (pathlib.Path.home() / ".local/state"))
+PRESENTATION_FLAG = STATE_HOME / "obuntu" / "toggles" / "presentation"
+DND_MODE = "do-not-disturb"
+
+
+def run(*argv: str, check: bool = False) -> subprocess.CompletedProcess:
+    try:
+        return subprocess.run(list(argv), capture_output=True, text=True, timeout=5, check=check)
+    except FileNotFoundError:
+        return subprocess.CompletedProcess(argv, 127, "", f"{argv[0]} not found")
+    except subprocess.TimeoutExpired:
+        return subprocess.CompletedProcess(argv, 124, "", "timeout")
+
+
+def mako_call(method: str) -> list[dict]:
+    r = run("busctl", "--user", "--json=short", "call", "org.freedesktop.Notifications",
+            "/fr/emersion/Mako", "fr.emersion.Mako", method)
+    if r.returncode != 0:
+        return []
+    try:
+        rows = json.loads(r.stdout)["data"][0]
+    except Exception:
+        return []
+    out = []
+    for row in rows:
+        def val(k, default=""):
+            v = row.get(k)
+            return v.get("data", default) if isinstance(v, dict) else default
+        out.append({
+            "id": int(val("id", 0) or 0),
+            "app": val("app-name"),
+            "icon": val("app-icon"),
+            "summary": val("summary"),
+            "body": val("body"),
+            "urgency": int(val("urgency", 1) or 1),
+            "desktop_entry": val("desktop-entry"),
+        })
+    return out
+
+
+def cleared_id() -> int:
+    try:
+        return int(CLEARED.read_text().strip())
+    except Exception:
+        return 0
+
+
+def removed_ids() -> set[int]:
+    """Notifications taken out one by one (swiped away). mako cannot forget a single one, so they are left out here."""
+    try:
+        return {int(x) for x in REMOVED.read_text().split()}
+    except (OSError, ValueError):
+        return set()
+
+
+def set_removed(nid: str, gone: bool) -> int:
+    if not nid.isdigit():
+        print("Which notification? (its number)", file=sys.stderr)
+        return 2
+    cut = cleared_id()
+    ids = {i for i in removed_ids() if i > cut}          # older ones are hidden by "clear" anyway
+    if gone:
+        ids.add(int(nid))
+        run("makoctl", "dismiss", "-n", nid)
+    else:
+        ids.discard(int(nid))
+    RUNTIME.mkdir(parents=True, exist_ok=True, mode=0o700)
+    REMOVED.write_text(" ".join(str(i) for i in sorted(ids)[-500:]) + "\n")
+    return 0
+
+
+def history() -> list[dict]:
+    """Everything recent, newest first: what is on screen now (on_screen: true) plus what
+    was closed or timed out. mako's own history only has the closed ones, so a list built
+    from it alone said "Nothing new" while pop-ups were still showing."""
+    cut = cleared_id()
+    seen: set[int] = removed_ids()
+    items = []
+    for on_screen, n in [(True, n) for n in mako_call("ListNotifications")] + \
+                        [(False, n) for n in mako_call("ListHistory")]:
+        if n["id"] > cut and n["id"] not in seen:
+            seen.add(n["id"])
+            items.append(dict(n, on_screen=on_screen))
+    items.sort(key=lambda n: n["id"], reverse=True)
+    return items
+
+
+def modes() -> list[str]:
+    r = run("makoctl", "mode")
+    return r.stdout.split() if r.returncode == 0 else []
+
+
+def set_dnd(want: bool) -> None:
+    run("makoctl", "mode", "-a" if want else "-r", DND_MODE)
+
+
+def ipc(*args: str) -> bool:
+    cfg = "/usr/share/obuntu/quickshell/shell.qml"
+    user = pathlib.Path(os.environ.get("XDG_CONFIG_HOME", str(pathlib.Path.home() / ".config"))) / "quickshell/obuntu/shell.qml"
+    if user.is_file():
+        cfg = str(user)
+    return run("qs", "-p", cfg, "ipc", "call", *args).returncode == 0
+
+
+def looks_like_error(n: dict) -> bool:
+    try:
+        sys.path.insert(0, "/usr/local/lib/obuntu")
+        sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent / "lib/obuntu"))
+        from ai import explain
+        return explain.looks_like_error(n["app"], n["summary"], n["body"], n["urgency"])
+    except Exception:
+        return n["urgency"] >= 2
+
+
+def ask_ai(nid: str = "") -> int:
+    """mako 1.x gives a right-click binding no notification id, so pick it here: the one asked for, else the
+    newest error-like pop-up on screen. It is dismissed (what right-click did) and the card opens."""
+    items = history()
+    if nid:
+        pick = next((n for n in items if str(n["id"]) == str(nid)), None)
+    else:
+        pick = next((n for n in items if n["on_screen"] and looks_like_error(n)), None)
+    if not pick:
+        return run("makoctl", "dismiss").returncode          # not an error: right-click keeps its usual meaning
+    if pick["on_screen"]:
+        run("makoctl", "dismiss", "-n", str(pick["id"]))
+    argv = ["obuntu-ai", "explain", "--from", "notification", "--id", str(pick["id"]), "--title", pick["summary"],
+            "--body", pick["body"], "--component", pick["app"] or ""]
+    try:
+        subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+    except OSError:
+        print("obuntu-ai not found.", file=sys.stderr)
+        return 1
+    return 0
+
+
+DOCTOR_MORE = __import__("re").compile(r"^\d+ more problems? found$")
+
+
+def doctor_problem_for(summary: str) -> str:
+    """The Doctor problem a notification is about: the newest one with that title ("" = just open the list)."""
+    if DOCTOR_MORE.match(summary.strip()):
+        return ""
+    r = run("obuntu-doctor", "list", "--json")
+    try:
+        rows = json.loads(r.stdout or "[]")
+        rows = rows if isinstance(rows, list) else rows.get("problems", [])
+    except ValueError:
+        return ""
+    want = " ".join(summary.split())
+    for p in rows:
+        if " ".join(str(p.get("title", "")).split()) == want:
+            return str(p.get("id", ""))
+    return ""
+
+
+def _spawn(argv: list[str]) -> bool:
+    try:
+        subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+        return True
+    except OSError:
+        return False
+
+
+def open_item(nid: str) -> int:
+    """What a click on a notification in the list does. 0 = something opened, 1 = nothing to open."""
+    pick = next((n for n in history() if str(n["id"]) == str(nid)), None)
+    if not pick:
+        return 1
+    if pick["app"] == "Obuntu Doctor":
+        pid = doctor_problem_for(pick["summary"])
+        return 0 if _spawn(["obuntu-doctor", "open", *([pid] if pid else [])]) else 1
+    if pick["on_screen"] and run("makoctl", "invoke", "-n", str(pick["id"]), "default").returncode == 0:
+        return 0                                   # the pop-up's own default action, while its sender still listens
+    entry = (pick.get("desktop_entry") or "").removesuffix(".desktop")
+    if entry and _spawn(["gtk-launch", entry]):    # the app that sent it (brings an open one forward)
+        return 0
+    return 1
+
+
+def main(argv: list[str]) -> int:
+    cmd = argv[0] if argv else "history"
+    if cmd == "ask-ai":
+        return ask_ai(argv[1] if len(argv) > 1 else "")
+    if cmd == "open" and len(argv) == 2:
+        return open_item(argv[1])
+    if cmd in ("dismiss", "dismiss-last", "close"):
+        return run("makoctl", "dismiss").returncode
+    if cmd in ("dismiss-all", "close-all"):
+        return run("makoctl", "dismiss", "--all").returncode
+    if cmd in ("restore", "restore-last"):
+        r = run("makoctl", "restore")
+        return r.returncode
+    if cmd in ("remove", "unremove") and len(argv) == 2:
+        return set_removed(argv[1], cmd == "remove")
+    if cmd == "history":
+        items = history()
+        if "--json" in argv:
+            print(json.dumps(items))
+        elif not items:
+            print("No recent notifications.")
+        else:
+            for n in items:
+                print(f"[{n['app'] or 'app'}] {n['summary']}" + (f" — {n['body']}" if n["body"] else ""))
+        return 0
+    if cmd == "count":
+        print(len(mako_call("ListNotifications")), len([n for n in history() if not n["on_screen"]]))
+        return 0
+    if cmd == "clear":
+        ids = [n["id"] for n in mako_call("ListHistory") + mako_call("ListNotifications")]
+        RUNTIME.mkdir(parents=True, exist_ok=True, mode=0o700)
+        CLEARED.write_text(str(max(ids + [cleared_id()])) + "\n")
+        return 0
+    if cmd == "dnd":
+        sub = argv[1] if len(argv) > 1 else "toggle"
+        on = DND_MODE in modes()
+        if sub == "status":
+            print("on" if on else "off")
+            return 0
+        want = {"on": True, "off": False, "toggle": not on}.get(sub)
+        if want is None:
+            print("usage: obuntu-notify-ctl dnd on|off|toggle|status", file=sys.stderr)
+            return 2
+        set_dnd(want)
+        return 0
+    if cmd == "quiet":
+        sub = argv[1] if len(argv) > 1 else "status"
+        if sub == "status":
+            if PRESENTATION_FLAG.is_file():
+                print("presentation")
+            elif DND_MODE in modes():
+                print("dnd")
+            else:
+                print("normal")
+            return 0
+        if sub == "normal":
+            if PRESENTATION_FLAG.is_file():
+                run("obuntu-toggle", "presentation", "off")
+            set_dnd(False)
+            return 0
+        if sub == "dnd":
+            if PRESENTATION_FLAG.is_file():
+                run("obuntu-toggle", "presentation", "off")
+            set_dnd(True)
+            return 0
+        if sub == "presentation":
+            return run("obuntu-toggle", "presentation", "on").returncode
+        print("usage: obuntu-notify-ctl quiet status|normal|dnd|presentation", file=sys.stderr)
+        return 2
+    if cmd in ("center", "panel", "toggle"):
+        if not ipc("notifications", "toggle"):
+            print("The Obuntu shell is not running.", file=sys.stderr)
+            return 1
+        return 0
+    if cmd in ("-h", "--help", "help"):
+        print(__doc__.strip())
+        return 0
+    print(__doc__.strip(), file=sys.stderr)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

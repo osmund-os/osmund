@@ -1,0 +1,65 @@
+#cloud-config
+autoinstall:
+  version: 1
+  source:
+    id: ubuntu-server-minimal
+    search_drivers: true
+  locale: en_GB.UTF-8
+  keyboard:
+    layout: gb
+  # Storage default: ext4 on LVM. The 26.04.1 subiquity has no "btrfs" guided
+  # layout (unknown names silently become an unencrypted "direct" install); the
+  # guided installer adds a password here for LUKS2 (lvm -> LVM_LUKS).
+  # Post-quantum disk encryption note: Subiquity's DM_Crypt model and Curtin's
+  # CURTIN-DMCRYPT schema enforce additionalProperties: false (accepting only
+  # id, type, volume, dm_name, key/keyfile, path, preserve), so cipher/keysize
+  # keys must not be injected into dm_crypt blocks. Ubuntu 26.04 cryptsetup
+  # natively formats LUKS2 with aes-xts-plain64, 512-bit XTS key (256-bit AES =
+  # 128-bit Grover-resistant PQ symmetric strength), and argon2id PBKDF, which
+  # we verify explicitly in late-commands below.
+  # The guided installer (early-commands below) asks keyboard, time zone, Wi-Fi,
+  # account, drive and encryption, wipes the drive (or, for "install
+  # alongside", keeps it and uses its free space), then removes
+  # interactive-sections so the rest runs unattended. If it is skipped (classic
+  # GRUB entry, or "Classic Ubuntu installer" on its welcome screen), these
+  # sections stay interactive in Ubuntu's own installer.
+  early-commands:
+    - sh /cdrom/obuntu-installer/launch.sh
+  interactive-sections:
+    - keyboard
+    - network
+    - storage
+    - identity
+  storage:
+    layout:
+      name: lvm
+      sizing-policy: all
+  # Install every available update, not just security fixes (when online)
+  updates: all
+  apt:
+    fallback: continue-anyway
+    geoip: true
+    preserve_sources_list: false
+  late-commands:
+    # Safety net for "sizing-policy: all": if the root volume still left free
+    # space in the volume group, grow it (and its ext4) to fill the disk.
+    - sh -c 'lv=$(findmnt -no SOURCE /target); vg=$(lvs --noheadings -o vg_name "$lv" 2>/dev/null | tr -d " "); [ -n "$vg" ] || exit 0; free=$(vgs --noheadings --units m --nosuffix -o vg_free "$vg" | tr -d " " | cut -d. -f1); [ "${free:-0}" -gt 1024 ] && lvextend -r -l +100%FREE "$lv" || true'
+    # The no-desktop ISO carries this marker; install-obuntu-overlay.sh reads the copy.
+    - if [ -f /cdrom/obuntu-edition ]; then mkdir -p /target/etc/obuntu && cp /cdrom/obuntu-edition /target/etc/obuntu/edition; fi
+    # The small netinstall ISO carries this list of firmware packages to download again.
+    - if [ -f /cdrom/obuntu-netinstall ]; then mkdir -p /target/var/lib/obuntu && cp /cdrom/obuntu-netinstall /target/var/lib/obuntu/reinstall-packages; fi
+    - mkdir -p /target/tmp/obuntu-install
+    - cp -a /cdrom/obuntu-overlay /target/tmp/obuntu-install/overlay
+    - cp -a /cdrom/obuntu-repo /target/tmp/obuntu-install/repo
+    - cp /cdrom/install-obuntu-overlay.sh /target/tmp/obuntu-install/install-obuntu-overlay.sh
+    - chmod +x /target/tmp/obuntu-install/install-obuntu-overlay.sh
+    # Bundled official Ubuntu debs (bind-mounted, not copied) so the install needs no internet.
+    - mkdir -p /target/tmp/obuntu-install/offline
+    - if [ -d /cdrom/obuntu-offline ]; then mount --bind /cdrom/obuntu-offline /target/tmp/obuntu-install/offline || true; fi
+    - curtin in-target --target=/target -- /tmp/obuntu-install/install-obuntu-overlay.sh /tmp/obuntu-install/overlay /tmp/obuntu-install/repo /tmp/obuntu-install/offline
+    - umount /target/tmp/obuntu-install/offline 2>/dev/null || true
+    - rm -rf /target/tmp/obuntu-install
+    - curtin in-target --target=/target -- /usr/local/bin/obuntu-diag --json || true
+    # Audit LUKS2 post-quantum symmetric parameters (aes-xts-plain64, 512-bit XTS key = 128-bit PQ, argon2id)
+    - sh -c 'mkdir -p /target/var/log; { for dm in /sys/block/dm-*; do [ -r "$dm/dm/uuid" ] || continue; uuid=$(cat "$dm/dm/uuid" 2>/dev/null); case "$uuid" in CRYPT-LUKS2-*) name=$(cat "$dm/dm/name" 2>/dev/null || basename "$dm"); echo "=== $name ($uuid) ==="; status=$(cryptsetup status "$name" 2>/dev/null || true); printf "%s\n" "$status"; dev=$(printf "%s\n" "$status" | awk "/device:/ {print \$2; exit}"); [ -n "$dev" ] && cryptsetup luksDump "$dev" 2>/dev/null | grep -E "Version:|PBKDF:|Hash:|Cipher:|Key:|cipher:" || true;; esac; done; } > /target/var/log/obuntu-luks2-pqc-audit.log 2>&1 || true'
+    - curtin in-target --target=/target -- sh -c '/usr/local/bin/obuntu-crypto audit --json > /var/log/obuntu-pqc-install-audit.json' || true

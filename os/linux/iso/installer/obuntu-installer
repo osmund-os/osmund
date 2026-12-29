@@ -1,0 +1,1747 @@
+#!/usr/bin/env bash
+# Obuntu guided installer.
+#
+# A full-screen, keyboard-driven installer that runs on the live ISO before
+# Ubuntu's installer (subiquity) starts. It asks a handful of questions
+# (keyboard, time zone, Wi-Fi, your account, which drive, encryption, which
+# apps: Bare/Standard, the default browser and optional add-ons), then
+# rewrites /autoinstall.yaml so subiquity installs Obuntu unattended
+# (ext4 on LVM, + LUKS2). Two ways to use the chosen drive:
+#   erase      wipe the drive completely and use all of it (default)
+#   alongside  keep everything on it (Windows, data) and install into its
+#              unallocated space, reusing its EFI partition. Offered only on
+#              UEFI + GPT drives with enough free space; never wipes, and
+#              stops instead of falling back to erase when something is off.
+#
+# Storage note: the 26.04.1 subiquity on the ISO only knows the guided layouts
+# lvm / zfs / direct; any other name (e.g. "btrfs") silently becomes a plain
+# ext4 "direct" install and the LUKS password is ignored. So use lvm, which
+# subiquity turns into LVM_LUKS when a password is given.
+#
+# Launched by iso/installer/launch.sh from the autoinstall early-commands.
+# Picking "Classic installer" (or booting the "classic" GRUB entry) leaves the
+# autoinstall untouched, so Ubuntu's own interactive screens are used instead.
+#
+# Environment (mainly for testing):
+#   OBUNTU_AUTOINSTALL           autoinstall file to rewrite (default /autoinstall.yaml)
+#   OBUNTU_INSTALLER_DRY_RUN=1   never wipe a drive or power off; print what would run
+#   OBUNTU_GUM                   path to the gum binary (default: bundled one; "none" = plain prompts)
+#   OBUNTU_INSTALLER_INPUT       where plain prompts read answers from (default /dev/tty)
+#   OBUNTU_INSTALLER_FAKE_WIFI   "none" = pretend there is no Wi-Fi, or an interface name to pretend exists
+#   OBUNTU_INSTALLER_FAKE_WIFI_PASSWORD  dry-run: the only password the pretend network accepts
+#   OBUNTU_INSTALLER_FAKE_WIRED  1/0 = pretend a network cable is / is not connected
+#   OBUNTU_INSTALLER_FAKE_UEFI   1/0 = pretend the computer started in UEFI / legacy BIOS mode
+#
+# Subcommands (used by tests and obuntu-setup-gui, no TUI):
+#   obuntu-installer write-config                        reads OBI_* variables and rewrites the autoinstall
+#   obuntu-installer --apply-json FILE [--dry-run]       validates declarative choices JSON, wipes disk (unless install.install_mode is "alongside") & rewrites autoinstall
+#   obuntu-installer alongside-info DISK                 prints JSON: can Obuntu be installed next to what's on DISK?
+set -uo pipefail
+
+AUTOINSTALL="${OBUNTU_AUTOINSTALL:-/autoinstall.yaml}"
+DRY_RUN="${OBUNTU_INSTALLER_DRY_RUN:-0}"
+SELF="$(readlink -f "${BASH_SOURCE[0]}")"
+SELF_DIR="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
+LOG="${OBUNTU_INSTALLER_LOG:-/var/log/obuntu-installer.log}"
+
+ACCENT="#c8f560"
+MUTED="#8a8f98"
+DANGER="#ff6b6b"
+
+log() { printf '%s %s\n' "$(date '+%H:%M:%S' 2>/dev/null)" "$*" >>"${LOG}" 2>/dev/null || true; }
+
+run() {
+  log "run: $*"
+  if [[ "${DRY_RUN}" == "1" ]]; then
+    printf '[dry-run] %s\n' "$*"
+    return 0
+  fi
+  "$@" >>"${LOG}" 2>&1
+}
+
+# --------------------------------------------------------------------------
+# Config writer (no UI). Merges the answers into the autoinstall so subiquity
+# runs fully unattended on the chosen disk.
+# --------------------------------------------------------------------------
+# "server" on the no-desktop ISO: no apps, browser or dock questions, one about remote sign-in instead.
+OBI_EDITION="${OBUNTU_EDITION:-$(cat "${OBUNTU_ISO_ROOT:-/cdrom}/obuntu-edition" 2>/dev/null || echo desktop)}"
+[[ "${OBI_EDITION}" == server ]] || OBI_EDITION=desktop
+export OBI_EDITION
+OBI_SSH=0
+
+write_config() {
+  python3 - "${AUTOINSTALL}" <<'PY'
+import base64, json, os, re, sys, yaml
+
+path = sys.argv[1]
+with open(path) as fp:
+    raw = fp.read()
+doc = yaml.safe_load(raw) or {}
+
+# subiquity accepts either a bare config or one nested under "autoinstall:".
+cfg = doc["autoinstall"] if isinstance(doc.get("autoinstall"), dict) else doc
+env = os.environ.get
+
+cfg.pop("interactive-sections", None)
+
+layout = env("OBI_KEYBOARD", "").strip()
+if layout:
+    kb = cfg.setdefault("keyboard", {})
+    kb["layout"] = layout
+    variant = env("OBI_KEYBOARD_VARIANT", "").strip()
+    if variant:
+        kb["variant"] = variant
+    else:
+        kb.pop("variant", None)
+
+tz = env("OBI_TIMEZONE", "").strip()
+if tz:
+    cfg["timezone"] = tz
+
+cfg["identity"] = {
+    "realname": env("OBI_REALNAME", ""),
+    "username": env("OBI_USERNAME"),
+    "hostname": env("OBI_HOSTNAME"),
+    "password": env("OBI_PASSWORD_HASH"),
+}
+
+storage_layout = {
+    "name": "lvm",
+    "mode": "reformat_disk",
+    "match": {"path": env("OBI_DISK")},
+    # Root LV fills the drive (default "scaled" leaves most of it unallocated).
+    "sizing-policy": "all",
+}
+if env("OBI_ENCRYPT") == "1":
+    storage_layout["password"] = env("OBI_LUKS_PASSWORD")
+
+# "alongside": subiquity's use_gap mode installs into the largest free gap of the matched drive,
+# keeps every existing partition and reuses the drive's EFI partition instead of making one.
+install_mode = env("OBI_INSTALL_MODE", "erase").strip() or "erase"
+if install_mode not in ("erase", "alongside"):
+    sys.exit("obuntu-installer: bad install mode " + install_mode)
+if install_mode == "alongside":
+    storage_layout["mode"] = "use_gap"
+cfg["storage"] = {"layout": storage_layout}
+
+# Btrfs with snapshots (optional; ext4 on LVM stays the default). subiquity has no guided
+# Btrfs layout, so the partitions are spelled out: ESP, an ext4 /boot (GRUB never reads the
+# encrypted or Btrfs volume) and the rest of the drive as Btrfs, inside LUKS2 when encrypted.
+# btrfs-layout.sh (first late-command) then makes the @, @home and @snapshots subvolumes.
+fs_choice = env("OBI_FS", "ext4").strip() or "ext4"
+if fs_choice not in ("ext4", "btrfs"):
+    sys.exit("obuntu-installer: bad filesystem " + fs_choice)
+if fs_choice == "btrfs" and install_mode == "alongside":
+    # The Btrfs plan below rewrites the partition table: it must never run on a shared drive.
+    sys.exit("obuntu-installer: Btrfs needs the whole drive; use ext4 to install alongside")
+if fs_choice == "btrfs":
+    acts = [
+        {"type": "disk", "id": "disk0", "path": env("OBI_DISK"), "ptable": "gpt",
+         "wipe": "superblock-recursive", "preserve": False, "grub_device": False},
+        {"type": "partition", "id": "esp", "device": "disk0", "number": 1, "size": "1G",
+         "flag": "boot", "grub_device": True, "wipe": "superblock", "preserve": False},
+        {"type": "format", "id": "esp-fs", "volume": "esp", "fstype": "fat32", "preserve": False},
+        {"type": "partition", "id": "bootpart", "device": "disk0", "number": 2, "size": "2G",
+         "wipe": "superblock", "preserve": False},
+        {"type": "format", "id": "boot-fs", "volume": "bootpart", "fstype": "ext4", "preserve": False},
+        {"type": "partition", "id": "rootpart", "device": "disk0", "number": 3, "size": -1,
+         "wipe": "superblock", "preserve": False},
+    ]
+    root_vol = "rootpart"
+    if env("OBI_ENCRYPT") == "1":
+        # Keep strictly to valid Subiquity DM_Crypt / Curtin CURTIN-DMCRYPT schema keys
+        # (additionalProperties: false rejects cipher/keysize/hash/pbkdf). Ubuntu 26.04
+        # cryptsetup natively formats LUKS2 with aes-xts-plain64, 512-bit XTS key
+        # (128-bit Grover-resistant PQ symmetric strength), and argon2id PBKDF, verified
+        # in late-commands.
+        acts.append({"type": "dm_crypt", "id": "rootcrypt", "volume": "rootpart", "dm_name": "dm_crypt-0",
+                     "key": env("OBI_LUKS_PASSWORD"), "preserve": False})
+        root_vol = "rootcrypt"
+    acts += [
+        {"type": "format", "id": "root-fs", "volume": root_vol, "fstype": "btrfs", "preserve": False},
+        {"type": "mount", "id": "root-mnt", "device": "root-fs", "path": "/"},
+        {"type": "mount", "id": "boot-mnt", "device": "boot-fs", "path": "/boot"},
+        {"type": "mount", "id": "esp-mnt", "device": "esp-fs", "path": "/boot/efi"},
+    ]
+    cfg["storage"] = {"config": acts}
+    layout_cmd = "sh /cdrom/obuntu-installer/btrfs-layout.sh /target"
+    late = [c for c in (cfg.get("late-commands") or []) if "btrfs-layout.sh" not in str(c)]
+    # After everything else: the boot menu and initramfs must know / is now subvolume @
+    tail = ["curtin in-target --target=/target -- update-grub",
+            "curtin in-target --target=/target -- update-initramfs -u -k all"]
+    cfg["late-commands"] = [layout_cmd] + [c for c in late if c not in tail] + tail
+
+ssid = env("OBI_WIFI_SSID", "")
+wifi_if = env("OBI_WIFI_IFACE", "")
+network = {
+    "version": 2,
+    "ethernets": {
+        "wired": {
+            "match": {"name": "e*"},
+            "dhcp4": True,
+            "dhcp6": True,
+            "optional": True,
+        }
+    },
+}
+if ssid and wifi_if:
+    ap = {}
+    if env("OBI_WIFI_PASSWORD"):
+        ap["password"] = env("OBI_WIFI_PASSWORD")
+    network["wifis"] = {
+        wifi_if: {
+            "dhcp4": True,
+            "dhcp6": True,
+            "optional": True,
+            "access-points": {ssid: ap},
+        }
+    }
+cfg["network"] = network
+
+# Apps & desktop customizer selections: a single late-command writes /target/etc/obuntu/setup-choices
+# AND the sanitized declarative /target/etc/obuntu/setup-choices.json before install-obuntu-overlay.sh runs.
+# Values are strictly whitelisted, and secrets/passwords are never written to setup-choices*.
+app_set = env("OBI_APP_SET", "").strip()
+if app_set:
+    if app_set not in ("bare", "standard"):
+        sys.exit("obuntu-installer: bad app set " + app_set)
+    browser = env("OBI_BROWSER", "zen").strip() or "zen"
+    if browser not in ("zen", "ladybird", "firefox", "chromium", "brave", "chrome", "none"):
+        sys.exit("obuntu-installer: bad browser " + browser)
+    files = env("OBI_FILES", "flea").strip() or "flea"
+    if files not in ("flea", "thunar", "none"):
+        sys.exit("obuntu-installer: bad file manager " + files)
+    allowed_addons = (
+        "ai", "ai-app", "office", "dev", "media", "gaming",
+        "malware-light", "malware-full",
+        "phone", "android", "winapp", "enterprise",
+    )
+    addons = [a for a in env("OBI_ADDONS", "").replace(" ", "").split(",") if a]
+    bad = [a for a in addons if a not in allowed_addons]
+    if bad:
+        sys.exit("obuntu-installer: bad add-on " + ",".join(bad))
+    profile = env("OBI_PROFILE", "").strip()
+    if profile and profile not in ("bare", "standard", "developer", "ai", "custom"):
+        sys.exit("obuntu-installer: bad profile " + profile)
+    window_layout = env("OBI_WINDOW_LAYOUT", "").strip()
+    if window_layout and window_layout not in ("freedom", "stacked", "tiling", "master"):
+        sys.exit("obuntu-installer: bad window layout " + window_layout)
+    theme = env("OBI_THEME", "").strip()
+    if theme and not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}", theme):
+        sys.exit("obuntu-installer: bad theme " + theme)
+    dock_style = env("OBI_DOCK_STYLE", "").strip()
+    if dock_style and dock_style not in ("obuntu", "spacedock", "autohide", "hidden"):
+        sys.exit("obuntu-installer: bad dock style " + dock_style)
+    bar_style = env("OBI_BAR_STYLE", "").strip()
+    if bar_style and bar_style not in ("default", "minimal", "autohide", "hidden"):
+        sys.exit("obuntu-installer: bad bar style " + bar_style)
+
+    body = "SET=%s\\nFILES=%s\\nBROWSER=%s\\nADDONS=%s\\nASKED=installer\\n" % (app_set, files, browser, ",".join(addons))
+    if profile:
+        body += "PROFILE=%s\\n" % profile
+    if window_layout:
+        body += "WINDOW_LAYOUT=%s\\n" % window_layout
+    if theme:
+        body += "THEME=%s\\n" % theme
+    if dock_style:
+        body += "DOCK_STYLE=%s\\n" % dock_style
+    if bar_style:
+        body += "BAR_STYLE=%s\\n" % bar_style
+
+    addon_set = set(addons)
+    av_mode = "full" if "malware-full" in addon_set else "light" if "malware-light" in addon_set else "off"
+    declarative = {
+        "schema_version": 1,
+        "profile": profile or app_set,
+        "app_set": app_set,
+        "file_manager": files,
+        "browser": browser,
+        "window_layout": window_layout or "freedom",
+        "theme": theme or "obuntu-obsidian",
+        "dock_style": dock_style or "obuntu",
+        "bar_style": bar_style or "default",
+        "modules": {
+            "phone_companion": "phone" in addon_set,
+            "android_apps": "android" in addon_set,
+            "windows_apps": "winapp" in addon_set,
+            "local_ai": "ai" in addon_set,
+            "ai_window": "ai-app" in addon_set,
+            "developer": "dev" in addon_set,
+            "office": "office" in addon_set,
+            "media": "media" in addon_set,
+            "antivirus": av_mode,
+            "enterprise": "enterprise" in addon_set,
+        },
+    }
+    decl_b64 = base64.b64encode((json.dumps(declarative, indent=2) + "\n").encode("utf-8")).decode("ascii")
+    choices_cmd = (
+        "mkdir -p /target/etc/obuntu && printf '" + body + "' > /target/etc/obuntu/setup-choices"
+        + " && printf '%s' '" + decl_b64 + "' | base64 -d > /target/etc/obuntu/setup-choices.json"
+    )
+    late = [c for c in (cfg.get("late-commands") or []) if "/target/etc/obuntu/setup-choices" not in str(c)]
+    # (after btrfs-layout.sh, which must see the freshly installed system first)
+    lead = [c for c in late[:1] if "btrfs-layout.sh" in str(c)]
+    cfg["late-commands"] = lead + [choices_cmd] + late[len(lead):]
+
+if install_mode == "alongside":
+    # Last, after every package is in place. A missing Windows entry must not fail a finished install;
+    # the script leaves menu=failed in /etc/obuntu/dual-boot, and the first login explains it.
+    menu_cmd = "sh /cdrom/obuntu-installer/dual-boot-menu.sh /target || true"
+    cfg["late-commands"] = [c for c in (cfg.get("late-commands") or []) if "dual-boot-menu.sh" not in str(c)] + [menu_cmd]
+
+if env("OBI_EDITION") == "server":
+    # Graphics drivers are the owner's choice here, not an automatic download.
+    if isinstance(cfg.get("source"), dict):
+        cfg["source"]["search_drivers"] = False
+    cfg["ssh"] = {"install-server": env("OBI_SSH") == "1", "allow-pw": env("OBI_SSH") == "1"}
+
+missing = [k for k in ("username", "hostname", "password") if not cfg["identity"].get(k)]
+if not env("OBI_DISK"):
+    missing.append("disk")
+if missing:
+    sys.exit("obuntu-installer: missing " + ", ".join(missing))
+
+tmp = path + ".obuntu-tmp"
+with open(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as fp:
+    if raw.startswith("#cloud-config"):
+        fp.write("#cloud-config\n")
+    yaml.safe_dump(doc, fp, default_flow_style=False, sort_keys=False)
+os.replace(tmp, path)
+PY
+}
+
+if [[ "${1:-}" == "write-config" ]]; then
+  write_config
+  exit $?
+fi
+
+# --------------------------------------------------------------------------
+# Install alongside: can Obuntu go into DISK's unallocated space? Read-only.
+# Prints {"available": bool, "free_bytes": int, "windows": bool, "unreadable": bool, "reason": str}.
+# A drive that can't be read is "unreadable", never "empty": Windows may well be on it.
+# --------------------------------------------------------------------------
+ALONGSIDE_MIN_BYTES=40000000000
+
+alongside_info() {
+  local uefi=0
+  [[ -d /sys/firmware/efi ]] && uefi=1
+  uefi="${OBUNTU_INSTALLER_FAKE_UEFI:-${uefi}}"
+  local table
+  if ! table="$(LC_ALL=C sfdisk --json "$1" 2>&1)"; then
+    case "${table}" in
+      *"does not contain a recognized partition table"*) table='{"partitiontable": {}}' ;;
+      *) table="" ;;
+    esac
+  fi
+  # A filesystem written straight to the drive has no partition table, but it is not empty.
+  local whole=""
+  whole="$(blkid -p -o value -s TYPE "$1" 2>/dev/null || true)"
+  printf '%s' "${table}" | python3 -c '
+import json, sys
+
+need, uefi, whole = int(sys.argv[1]), sys.argv[2] == "1", sys.argv[3]
+ESP = "C12A7328-F81F-11D2-BA4B-00A0C93EC93B"
+WINDOWS = ("E3C9E316-0B5C-4DB8-817D-F92DF00215AE", "DE94BBA4-06D1-4D40-A16A-BFD50179D6AC")
+out = {"available": False, "free_bytes": 0, "windows": False, "unreadable": False, "reason": ""}
+
+def done(reason=""):
+    out["reason"] = reason
+    out["available"] = not reason
+    print(json.dumps(out))
+    sys.exit(0)
+
+try:
+    table = json.load(sys.stdin)["partitiontable"]
+    parts = table.get("partitions") or []
+    sector = int(table.get("sectorsize") or 512)
+    types = [str(p.get("type") or "").upper() for p in parts]
+    out["windows"] = any(t in WINDOWS for t in types)
+    if not parts and whole:
+        done("This drive has files on it but no partitions, so it cannot be shared.")
+    if not parts:
+        done("This drive has no partitions to keep.")
+    if table.get("label") != "gpt":
+        done("Installing alongside needs a GPT drive; this one uses the older MBR format.")
+    # Largest gap, trimmed to 1 MiB boundaries the way the installer will use it.
+    align = max(1, 1048576 // sector)
+    pos, best = int(table["firstlba"]), 0
+    spans = sorted((int(p["start"]), int(p["size"])) for p in parts)
+    for start, size in spans + [(int(table["lastlba"]) + 1, 0)]:
+        first = -(-pos // align) * align
+        best = max(best, start // align * align - first)
+        pos = max(pos, start + size)
+    out["free_bytes"] = max(0, best) * sector
+except (KeyError, TypeError, ValueError):
+    out["unreadable"] = True
+    done("This drive could not be read, so what is on it is unknown.")
+if not uefi:
+    done("Installing alongside needs UEFI mode; this computer started in legacy BIOS mode.")
+if ESP not in types:
+    done("This drive has no EFI partition to share.")
+if out["free_bytes"] < need:
+    how = "In Windows, open Disk Management and shrink C: first" if out["windows"] else "Shrink a partition first"
+    done("To keep what is on this drive, Obuntu needs %d GB of unallocated space; it has %d GB. %s." % (
+        need // 10**9, out["free_bytes"] // 10**9, how))
+done()
+' "${ALONGSIDE_MIN_BYTES}" "${uefi}" "${whole}"
+}
+
+# alongside_field DISK KEY: one value of alongside_info (true/false in lower case).
+alongside_field() {
+  alongside_info "$1" | python3 -c 'import json, sys
+v = json.load(sys.stdin)[sys.argv[1]]
+print(str(v).lower() if isinstance(v, bool) else v)' "$2" 2>/dev/null
+}
+
+# Checked again right before the plan is written: the answer on screen may be old.
+require_alongside() {
+  [[ "$(alongside_field "$1" available)" == "true" ]] && return 0
+  local why
+  why="$(alongside_field "$1" reason)"
+  echo "obuntu-installer: cannot install alongside on $1: ${why:-could not read the drive}" >&2
+  return 1
+}
+
+if [[ "${1:-}" == "alongside-info" ]]; then
+  alongside_info "${2:?usage: obuntu-installer alongside-info DISK}"
+  exit $?
+fi
+
+# --------------------------------------------------------------------------
+# Declarative JSON apply mode (used by obuntu-setup-gui and automated tests).
+# Usage: obuntu-installer --apply-json <choices.json> [--dry-run] [--no-wipe]
+# --------------------------------------------------------------------------
+apply_json() {
+  local json_path="$1" no_wipe="${2:-0}"
+  [[ -r "${json_path}" ]] || { echo "obuntu-installer: cannot read choices JSON: ${json_path}" >&2; return 1; }
+
+  local env_exports
+  env_exports="$(python3 - "${json_path}" <<'PY'
+import json, re, shlex, sys
+
+RESERVED = {
+    "root", "daemon", "bin", "sys", "sync", "games", "man", "lp", "mail", "news",
+    "uucp", "proxy", "www-data", "backup", "list", "irc", "gnats", "nobody",
+    "systemd-network", "systemd-resolve", "messagebus", "syslog", "admin", "sudo",
+    "ubuntu", "obuntu",
+}
+
+data = json.load(open(sys.argv[1], encoding="utf-8"))
+if not isinstance(data, dict):
+    sys.exit("obuntu-installer: choices JSON must be an object")
+
+profile = str(data.get("profile") or "bare").strip().lower()
+if profile not in ("bare", "standard", "developer", "ai", "custom"):
+    sys.exit("obuntu-installer: bad profile " + profile)
+
+app_set = str(data.get("app_set") or ("bare" if profile == "bare" else "standard")).strip().lower()
+if app_set not in ("bare", "standard"):
+    sys.exit("obuntu-installer: bad app_set " + app_set)
+
+files = str(data.get("file_manager") or "flea").strip().lower()
+if files not in ("flea", "thunar", "none"):
+    sys.exit("obuntu-installer: bad file_manager " + files)
+
+browser = str(data.get("browser") or "zen").strip().lower()
+if browser not in ("zen", "ladybird", "firefox", "chromium", "brave", "chrome", "none"):
+    sys.exit("obuntu-installer: bad browser " + browser)
+
+window_layout = str(data.get("window_layout") or "freedom").strip().lower()
+if window_layout not in ("freedom", "stacked", "tiling", "master"):
+    sys.exit("obuntu-installer: bad window_layout " + window_layout)
+
+theme = str(data.get("theme") or "obuntu-obsidian").strip()
+if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}", theme):
+    sys.exit("obuntu-installer: bad theme " + theme)
+
+dock_style = str(data.get("dock_style") or "obuntu").strip().lower()
+if dock_style not in ("obuntu", "spacedock", "autohide", "hidden"):
+    sys.exit("obuntu-installer: bad dock_style " + dock_style)
+
+bar_style = str(data.get("bar_style") or "default").strip().lower()
+if bar_style not in ("default", "minimal", "autohide", "hidden"):
+    sys.exit("obuntu-installer: bad bar_style " + bar_style)
+
+mods = data.get("modules") or {}
+if not isinstance(mods, dict):
+    sys.exit("obuntu-installer: modules must be an object")
+
+addons = []
+flag_map = (
+    ("local_ai", "ai"),
+    ("ai_window", "ai-app"),
+    ("office", "office"),
+    ("developer", "dev"),
+    ("media", "media"),
+    ("phone_companion", "phone"),
+    ("android_apps", "android"),
+    ("windows_apps", "winapp"),
+    ("enterprise", "enterprise"),
+)
+for key, addon in flag_map:
+    if mods.get(key) is True:
+        addons.append(addon)
+
+av = str(mods.get("antivirus") or "off").strip().lower()
+if av not in ("off", "light", "full"):
+    sys.exit("obuntu-installer: bad modules.antivirus " + av)
+if av == "light":
+    addons.append("malware-light")
+elif av == "full":
+    addons.append("malware-full")
+
+inst = data.get("install") or {}
+if not isinstance(inst, dict):
+    sys.exit("obuntu-installer: install must be an object")
+
+disk = str(inst.get("disk") or "").strip()
+username = str(inst.get("username") or "").strip()
+hostname = str(inst.get("hostname") or "obuntu").strip()
+realname = str(inst.get("realname") or "").strip()
+password = str(inst.get("password") or "")
+password_hash = str(inst.get("password_hash") or "").strip()
+encrypt = "1" if inst.get("encrypt", True) else "0"
+fs_choice = str(inst.get("filesystem") or "ext4").strip().lower()
+if fs_choice not in ("ext4", "btrfs"):
+    sys.exit("obuntu-installer: bad install.filesystem " + fs_choice)
+install_mode = str(inst.get("install_mode") or "erase").strip().lower()
+if install_mode not in ("erase", "alongside"):
+    sys.exit("obuntu-installer: bad install.install_mode " + install_mode)
+if install_mode == "alongside" and fs_choice == "btrfs":
+    sys.exit("obuntu-installer: Btrfs needs the whole drive; use ext4 to install alongside")
+
+keyboard = str(inst.get("keyboard") or "gb").strip()
+keyboard_variant = str(inst.get("keyboard_variant") or "").strip()
+timezone = str(inst.get("timezone") or "geoip").strip()
+wifi_iface = str(inst.get("wifi_iface") or "").strip()
+wifi_ssid = str(inst.get("wifi_ssid") or "").strip()
+wifi_password = str(inst.get("wifi_password") or "")
+
+if not disk:
+    sys.exit("obuntu-installer: missing install.disk")
+if not re.fullmatch(r"[a-z_][a-z0-9_-]{0,31}", username) or username in RESERVED:
+    sys.exit("obuntu-installer: bad install.username " + username)
+if not re.fullmatch(r"[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?", hostname):
+    sys.exit("obuntu-installer: bad install.hostname " + hostname)
+if not password and not password_hash:
+    sys.exit("obuntu-installer: missing install.password or install.password_hash")
+
+vals = {
+    "OBI_PROFILE": profile,
+    "OBI_APP_SET": app_set,
+    "OBI_FILES": files,
+    "OBI_BROWSER": browser,
+    "OBI_WINDOW_LAYOUT": window_layout,
+    "OBI_THEME": theme,
+    "OBI_DOCK_STYLE": dock_style,
+    "OBI_BAR_STYLE": bar_style,
+    "OBI_ADDONS": ",".join(addons),
+    "OBI_DISK": disk,
+    "OBI_ENCRYPT": encrypt,
+    "OBI_FS": fs_choice,
+    "OBI_INSTALL_MODE": install_mode,
+    "OBI_REALNAME": realname,
+    "OBI_USERNAME": username,
+    "OBI_HOSTNAME": hostname,
+    "OBI_PASSWORD": password,
+    "OBI_PASSWORD_HASH": password_hash,
+    "OBI_KEYBOARD": keyboard,
+    "OBI_KEYBOARD_VARIANT": keyboard_variant,
+    "OBI_TIMEZONE": timezone,
+    "OBI_WIFI_IFACE": wifi_iface,
+    "OBI_WIFI_SSID": wifi_ssid,
+    "OBI_WIFI_PASSWORD": wifi_password,
+}
+for k, v in vals.items():
+    print(f"{k}={shlex.quote(v)}")
+PY
+)" || return 1
+
+  eval "${env_exports}"
+
+  if [[ -z "${OBI_PASSWORD_HASH}" ]]; then
+    if ! OBI_PASSWORD_HASH="$(hash_password "${OBI_PASSWORD}")"; then
+      echo "obuntu-installer: failed to hash password" >&2
+      return 1
+    fi
+  fi
+
+  local luks_pw="${OBI_PASSWORD}"
+  if [[ "${OBI_ENCRYPT}" == "1" && -z "${luks_pw}" ]]; then
+    luks_pw="${OBI_LUKS_PASSWORD:-}"
+  fi
+
+  if [[ "${OBI_INSTALL_MODE}" == "alongside" ]]; then
+    require_alongside "${OBI_DISK}" || return 1
+  elif [[ "${no_wipe}" != "1" ]]; then
+    if [[ -b "${OBI_DISK}" || "${DRY_RUN}" == "1" ]]; then
+      wipe_disk "${OBI_DISK}" || return 1
+    else
+      echo "obuntu-installer: not a block device: ${OBI_DISK}" >&2
+      return 1
+    fi
+  fi
+
+  OBI_PROFILE="${OBI_PROFILE}" \
+  OBI_APP_SET="${OBI_APP_SET}" \
+  OBI_FILES="${OBI_FILES}" \
+  OBI_BROWSER="${OBI_BROWSER}" \
+  OBI_WINDOW_LAYOUT="${OBI_WINDOW_LAYOUT}" \
+  OBI_THEME="${OBI_THEME}" \
+  OBI_DOCK_STYLE="${OBI_DOCK_STYLE}" \
+  OBI_BAR_STYLE="${OBI_BAR_STYLE}" \
+  OBI_ADDONS="${OBI_ADDONS}" \
+  OBI_KEYBOARD="${OBI_KEYBOARD}" \
+  OBI_KEYBOARD_VARIANT="${OBI_KEYBOARD_VARIANT}" \
+  OBI_TIMEZONE="${OBI_TIMEZONE}" \
+  OBI_REALNAME="${OBI_REALNAME}" \
+  OBI_USERNAME="${OBI_USERNAME}" \
+  OBI_HOSTNAME="${OBI_HOSTNAME}" \
+  OBI_PASSWORD_HASH="${OBI_PASSWORD_HASH}" \
+  OBI_DISK="${OBI_DISK}" \
+  OBI_ENCRYPT="${OBI_ENCRYPT}" \
+  OBI_FS="${OBI_FS}" \
+  OBI_INSTALL_MODE="${OBI_INSTALL_MODE}" \
+  OBI_LUKS_PASSWORD="${luks_pw}" \
+  OBI_WIFI_IFACE="${OBI_WIFI_IFACE}" \
+  OBI_WIFI_SSID="${OBI_WIFI_SSID}" \
+  OBI_WIFI_PASSWORD="${OBI_WIFI_PASSWORD}" \
+    write_config
+}
+
+# --------------------------------------------------------------------------
+# UI helpers: gum when available (the bundled static binary), plain prompts
+# otherwise so the installer still works on any console.
+# --------------------------------------------------------------------------
+GUM="${OBUNTU_GUM:-}"
+if [[ -z "${GUM}" ]]; then
+  case "$(uname -m)" in
+    x86_64) GUM="${SELF_DIR}/bin/gum-amd64" ;;
+    aarch64|arm64) GUM="${SELF_DIR}/bin/gum-arm64" ;;
+  esac
+fi
+if [[ "${GUM}" != "none" && ( -z "${GUM}" || ! -x "${GUM}" ) ]]; then
+  GUM="$(command -v gum 2>/dev/null || true)"
+fi
+HAVE_GUM=0
+[[ -n "${GUM}" && -x "${GUM}" ]] && HAVE_GUM=1
+
+export GUM_CHOOSE_CURSOR_FOREGROUND="${ACCENT}"
+export GUM_CHOOSE_SELECTED_FOREGROUND="${ACCENT}"
+export GUM_CHOOSE_HEADER_FOREGROUND="${ACCENT}"
+export GUM_FILTER_INDICATOR_FOREGROUND="${ACCENT}"
+export GUM_FILTER_MATCH_FOREGROUND="${ACCENT}"
+export GUM_FILTER_HEADER_FOREGROUND="${ACCENT}"
+export GUM_INPUT_CURSOR_FOREGROUND="${ACCENT}"
+export GUM_INPUT_PROMPT_FOREGROUND="${ACCENT}"
+export GUM_INPUT_HEADER_FOREGROUND="${ACCENT}"
+export GUM_CONFIRM_SELECTED_BACKGROUND="${ACCENT}"
+export GUM_CONFIRM_SELECTED_FOREGROUND="#090d0a"
+export GUM_CONFIRM_PROMPT_FOREGROUND="${ACCENT}"
+export GUM_SPIN_SPINNER_FOREGROUND="${ACCENT}"
+
+LOGO='
+   ██████  ██████  ██    ██ ███    ██ ████████ ██    ██
+  ██    ██ ██   ██ ██    ██ ████   ██    ██    ██    ██
+  ██    ██ ██████  ██    ██ ██ ██  ██    ██    ██    ██
+  ██    ██ ██   ██ ██    ██ ██  ██ ██    ██    ██    ██
+   ██████  ██████   ██████  ██   ████    ██     ██████ '
+
+STEP=0
+TOTAL_STEPS=8
+
+screen() {
+  # screen "Title" "optional subtitle"
+  clear
+  if [[ "${HAVE_GUM}" == "1" ]]; then
+    "${GUM}" style --foreground "${ACCENT}" --bold "${LOGO}"
+    echo
+    if [[ "${STEP}" -gt 0 ]]; then
+      "${GUM}" style --foreground "${MUTED}" "  Step ${STEP} of ${TOTAL_STEPS}"
+    fi
+    "${GUM}" style --bold --padding "0 2" "$1"
+    [[ -n "${2:-}" ]] && "${GUM}" style --foreground "${MUTED}" --padding "0 2" --width 76 "$2"
+  else
+    echo "${LOGO}"
+    echo
+    [[ "${STEP}" -gt 0 ]] && echo "  Step ${STEP} of ${TOTAL_STEPS}"
+    echo "  $1"
+    [[ -n "${2:-}" ]] && echo "  $2"
+  fi
+  echo
+}
+
+# choose "Header" option... -> prints the picked option
+choose() {
+  local header="$1"; shift
+  if [[ "${HAVE_GUM}" == "1" ]]; then
+    "${GUM}" choose --header "${header}" --height 15 "$@"
+    return
+  fi
+  echo "${header}" >&2
+  local i=1 opt
+  for opt in "$@"; do printf '  %2d) %s\n' "$i" "$opt" >&2; i=$((i + 1)); done
+  local n
+  while true; do
+    read -u 3 -rp "  Number: " n >&2 || return 1
+    if [[ "$n" =~ ^[0-9]+$ ]] && (( n >= 1 && n <= $# )); then
+      printf '%s\n' "${!n}"
+      return 0
+    fi
+  done
+}
+
+# choose_many "Header" option... -> prints the picked options, one per line (may be none)
+choose_many() {
+  local header="$1"; shift
+  if [[ "${HAVE_GUM}" == "1" ]]; then
+    "${GUM}" choose --no-limit --header "${header}" --height 15 "$@"
+    return 0
+  fi
+  echo "${header}" >&2
+  local i=1 opt
+  for opt in "$@"; do printf '  %2d) %s\n' "$i" "$opt" >&2; i=$((i + 1)); done
+  local nums n
+  read -u 3 -rp "  Numbers, comma-separated (blank for none): " nums >&2 || return 1
+  for n in ${nums//,/ }; do
+    [[ "$n" =~ ^[0-9]+$ ]] && (( n >= 1 && n <= $# )) && printf '%s\n' "${!n}"
+  done
+  return 0
+}
+
+# filter "Header" < options -> prints picked option (searchable list)
+filter() {
+  local header="$1"
+  if [[ "${HAVE_GUM}" == "1" ]]; then
+    "${GUM}" filter --header "${header}" --placeholder "Type to search..." --height 15
+    return
+  fi
+  local opts=() line
+  while IFS= read -r line; do opts+=("$line"); done
+  local q
+  echo "${header}" >&2
+  read -u 3 -rp "  Search (blank for all): " q >&2 || return 1
+  local matches=()
+  for line in "${opts[@]}"; do
+    [[ -z "$q" || "${line,,}" == *"${q,,}"* ]] && matches+=("$line")
+  done
+  [[ ${#matches[@]} -gt 0 ]] || matches=("${opts[@]}")
+  choose "${header}" "${matches[@]:0:40}"
+}
+
+# ask "Header" "placeholder" "default" -> prints value
+ask() {
+  if [[ "${HAVE_GUM}" == "1" ]]; then
+    "${GUM}" input --header "$1" --placeholder "$2" --value "${3:-}" --width 60
+    return
+  fi
+  local v
+  read -u 3 -rp "  $1 [${3:-}]: " v >&2 || return 1
+  printf '%s\n' "${v:-${3:-}}"
+}
+
+ask_secret() {
+  if [[ "${HAVE_GUM}" == "1" ]]; then
+    "${GUM}" input --password --header "$1" --placeholder "$2" --width 60
+    return
+  fi
+  local v
+  read -u 3 -rsp "  $1: " v >&2 || return 1
+  echo >&2
+  printf '%s\n' "$v"
+}
+
+confirm() {
+  if [[ "${HAVE_GUM}" == "1" ]]; then
+    "${GUM}" confirm --affirmative "${2:-Yes}" --negative "${3:-No}" "$1"
+    return
+  fi
+  local v
+  read -u 3 -rp "  $1 [y/N]: " v >&2 || return 1
+  [[ "${v,,}" == y* ]]
+}
+
+note() {
+  if [[ "${HAVE_GUM}" == "1" ]]; then
+    "${GUM}" style --foreground "${2:-${MUTED}}" --padding "0 2" --width 76 "$1"
+  else
+    echo "  $1"
+  fi
+}
+
+error_note() { note "$1" "${DANGER}"; }
+
+pause() {
+  echo
+  read -u 3 -rsn1 -p "  Press any key to continue..." || true
+  echo
+}
+
+box() {
+  if [[ "${HAVE_GUM}" == "1" ]]; then
+    "${GUM}" style --border rounded --border-foreground "${ACCENT}" --padding "1 3" --margin "0 2" "$@"
+  else
+    printf '  %s\n' "$@"
+  fi
+}
+
+spin() {
+  local title="$1"; shift
+  if [[ "${HAVE_GUM}" == "1" && "${DRY_RUN}" != "1" ]]; then
+    "${GUM}" spin --spinner dot --title "${title}" -- "$@"
+  else
+    echo "  ${title}"
+    "$@"
+  fi
+}
+
+# --------------------------------------------------------------------------
+# Console setup
+# --------------------------------------------------------------------------
+setup_console() {
+  export TERM="${TERM:-linux}"
+  # Big screens (4K laptops) get an unreadably tiny console font: double it.
+  local cols
+  cols="$(tput cols 2>/dev/null || echo 80)"
+  if [[ "${cols}" -ge 200 ]] && command -v setfont >/dev/null 2>&1 && [[ "${DRY_RUN}" != "1" ]]; then
+    setfont -d >/dev/null 2>&1 || true
+  fi
+}
+
+# --------------------------------------------------------------------------
+# Steps
+# --------------------------------------------------------------------------
+KEYBOARDS=(
+  "gb|English (UK)"
+  "us|English (US)"
+  "ie|English (Ireland)"
+  "us|English (US, international with dead keys)|intl"
+  "de|German"
+  "ch|German (Switzerland)"
+  "fr|French"
+  "be|Belgian"
+  "es|Spanish"
+  "latam|Spanish (Latin American)"
+  "pt|Portuguese"
+  "br|Portuguese (Brazil)"
+  "it|Italian"
+  "nl|Dutch"
+  "dk|Danish"
+  "no|Norwegian"
+  "se|Swedish"
+  "fi|Finnish"
+  "pl|Polish"
+  "cz|Czech"
+  "hu|Hungarian"
+  "tr|Turkish"
+  "ru|Russian"
+  "ua|Ukrainian"
+  "jp|Japanese"
+  "kr|Korean"
+  "in|Indian"
+)
+
+OBI_KEYBOARD="gb"
+OBI_KEYBOARD_VARIANT=""
+OBI_KEYBOARD_NAME="English (UK)"
+step_keyboard() {
+  STEP=1
+  screen "Keyboard layout" "Pick the layout printed on your keyboard. You can change it later in Obuntu's setup hub."
+  local labels=() entry
+  for entry in "${KEYBOARDS[@]}"; do
+    IFS='|' read -r code name variant <<<"${entry}"
+    labels+=("${name}")
+  done
+  local picked
+  picked="$(printf '%s\n' "${labels[@]}" | filter "Keyboard layout")" || return 1
+  for entry in "${KEYBOARDS[@]}"; do
+    IFS='|' read -r code name variant <<<"${entry}"
+    if [[ "${name}" == "${picked}" ]]; then
+      OBI_KEYBOARD="${code}"
+      OBI_KEYBOARD_VARIANT="${variant:-}"
+      OBI_KEYBOARD_NAME="${name}"
+    fi
+  done
+  # Apply to this console straight away so passwords are typed on the right layout.
+  if command -v loadkeys >/dev/null 2>&1 && [[ "${DRY_RUN}" != "1" ]]; then
+    loadkeys "${OBI_KEYBOARD}" >/dev/null 2>&1 || true
+  fi
+}
+
+OBI_TIMEZONE=""
+step_timezone() {
+  STEP=2
+  screen "Time zone" "Choose where you are, or let Obuntu detect it from your network."
+  local zones
+  zones="$(timedatectl list-timezones 2>/dev/null)"
+  if [[ -z "${zones}" && -d /usr/share/zoneinfo ]]; then
+    zones="$(cd /usr/share/zoneinfo && find . -type f -path './[A-Z]*' ! -path './right/*' ! -path './posix/*' | sed 's|^\./||' | sort)"
+  fi
+  local picked
+  picked="$( { echo "Detect automatically"; echo "Europe/London"; printf '%s\n' "${zones}" | grep -v '^Europe/London$'; } | filter "Time zone")" || return 1
+  case "${picked}" in
+    "Detect automatically"|"") OBI_TIMEZONE="geoip" ;;
+    *) OBI_TIMEZONE="${picked}" ;;
+  esac
+}
+
+has_wired_link() {
+  case "${OBUNTU_INSTALLER_FAKE_WIRED:-}" in
+    1) return 0 ;;
+    0) return 1 ;;
+  esac
+  local n
+  for n in /sys/class/net/e*; do
+    [[ -e "$n/carrier" ]] && [[ "$(cat "$n/carrier" 2>/dev/null)" == "1" ]] && return 0
+  done
+  return 1
+}
+
+wifi_iface() {
+  case "${OBUNTU_INSTALLER_FAKE_WIFI:-}" in
+    "") ;;
+    none) return 1 ;;
+    *) printf '%s\n' "${OBUNTU_INSTALLER_FAKE_WIFI}"; return 0 ;;
+  esac
+  local n
+  for n in /sys/class/net/*; do
+    [[ -d "$n/wireless" ]] && { basename "$n"; return 0; }
+  done
+  return 1
+}
+
+# The live server image ships without wpa_supplicant (subiquity normally
+# installs it later from the ISO's pool). Install it now from the ISO so we can
+# scan, and so subiquity's network step can join Wi-Fi straight away.
+ensure_wpa_supplicant() {
+  command -v wpa_supplicant >/dev/null 2>&1 && return 0
+  local pool="${OBUNTU_INSTALLER_POOL:-/cdrom/pool}" arch debs=() pkg deb
+  arch="$(dpkg --print-architecture 2>/dev/null || echo amd64)"
+  for pkg in libnl-route-3-200 libpcsclite1 wpasupplicant; do
+    dpkg -s "${pkg}" >/dev/null 2>&1 && continue
+    deb="$(find "${pool}" -name "${pkg}_*_${arch}.deb" 2>/dev/null | sort | tail -n1)"
+    [[ -n "${deb}" ]] && debs+=("${deb}")
+  done
+  [[ ${#debs[@]} -gt 0 ]] || return 1
+  run dpkg -i "${debs[@]}" || return 1
+  command -v wpa_supplicant >/dev/null 2>&1
+}
+
+scan_wifi() {
+  local iface="$1"
+  ip link set "${iface}" up >/dev/null 2>&1 || true
+  if command -v iw >/dev/null 2>&1; then
+    iw dev "${iface}" scan 2>/dev/null | sed -n 's/^[[:space:]]*SSID: //p'
+  elif command -v wpa_supplicant >/dev/null 2>&1 && command -v wpa_cli >/dev/null 2>&1; then
+    local ctl=/run/obuntu-wpa conf=/run/obuntu-wpa-scan.conf
+    printf 'ctrl_interface=%s\nupdate_config=0\n' "${ctl}" >"${conf}"
+    wpa_supplicant -B -i "${iface}" -c "${conf}" >/dev/null 2>&1 || return 0
+    sleep 1
+    wpa_cli -p "${ctl}" -i "${iface}" scan >/dev/null 2>&1
+    sleep 5
+    wpa_cli -p "${ctl}" -i "${iface}" scan_results 2>/dev/null | awk -F'\t' 'NR > 1 && NF >= 5 {print $5}'
+    # Stop it again: netplan/networkd start their own instance for the install.
+    wpa_cli -p "${ctl}" -i "${iface}" terminate >/dev/null 2>&1 || true
+  fi | grep -v '^$' | grep -v '^\\x00' | sort -u
+}
+
+OBI_WIFI_IFACE=""
+OBI_WIFI_SSID=""
+OBI_WIFI_PASSWORD=""
+# Can this machine really download from Ubuntu's servers? Reading a signed file also catches the sign-in
+# pages of hotels and trains, which answer every address themselves.
+reaches_ubuntu() {
+  case "${OBUNTU_INSTALLER_FAKE_ONLINE:-}" in 1) return 0 ;; 0) return 1 ;; esac
+  [[ "${DRY_RUN}" == "1" ]] && return 0
+  local url head
+  for url in http://archive.ubuntu.com/ubuntu http://ports.ubuntu.com/ubuntu-ports; do
+    head="$(curl -fsS --max-time 5 -r 0-200 "${url}/dists/resolute/InRelease" 2>/dev/null | tr -d '\0')"
+    [[ "${head}" == *"BEGIN PGP SIGNED MESSAGE"* ]] && return 0
+  done
+  return 1
+}
+
+WIFI_PLAN=/run/netplan/90-obuntu-wifi.yaml
+# Joins OBI_WIFI_SSID now, the same way the install will (netplan), so a wrong password is found while the
+# drive is still untouched. 0 = online, 1 = could not join, 2 = password refused, 3 = joined but no internet.
+join_wifi() {
+  local iface="${OBI_WIFI_IFACE}" unit="netplan-wpa-${OBI_WIFI_IFACE}.service" since i
+  if [[ "${DRY_RUN}" == "1" ]]; then
+    [[ -z "${OBUNTU_INSTALLER_FAKE_WIFI_PASSWORD:-}" || "${OBI_WIFI_PASSWORD}" == "${OBUNTU_INSTALLER_FAKE_WIFI_PASSWORD}" ]] || return 2
+    reaches_ubuntu || return 3
+    return 0
+  fi
+  # Wi-Fi passwords are 8 to 63 characters, or 64 hex digits: netplan refuses anything else.
+  if [[ -n "${OBI_WIFI_PASSWORD}" && ! "${OBI_WIFI_PASSWORD}" =~ ^(.{8,63}|[0-9A-Fa-f]{64})$ ]]; then return 2; fi
+  since="$(date '+%Y-%m-%d %H:%M:%S')"
+  mkdir -p "${WIFI_PLAN%/*}"
+  ( umask 077
+    OBI_WIFI_IFACE="${iface}" OBI_WIFI_SSID="${OBI_WIFI_SSID}" OBI_WIFI_PASSWORD="${OBI_WIFI_PASSWORD}" python3 -c '
+import json, os
+e = os.environ
+ap = {"password": e["OBI_WIFI_PASSWORD"]} if e["OBI_WIFI_PASSWORD"] else {}
+print(json.dumps({"network": {"version": 2, "wifis": {e["OBI_WIFI_IFACE"]: {
+    "dhcp4": True, "dhcp6": True, "optional": True, "access-points": {e["OBI_WIFI_SSID"]: ap}}}}}))' >"${WIFI_PLAN}" )
+  run netplan apply || { leave_wifi; return 1; }
+  for i in {1..40}; do
+    # "up" only comes after the password has been accepted; before that the card is "dormant" or "down".
+    [[ "$(cat "/sys/class/net/${iface}/operstate" 2>/dev/null)" == "up" ]] && break
+    # WPA2 says WRONG_KEY; WPA3 rejects the second handshake message with status 15.
+    if journalctl -q --no-pager -u "${unit}" --since "${since}" 2>/dev/null | grep -cE 'reason=WRONG_KEY|pre-shared key may be incorrect|auth_type=3 auth_transaction=2 status_code=15' >/dev/null; then
+      log "Wi-Fi: password refused"; leave_wifi; return 2
+    fi
+    (( i == 40 )) && { log "Wi-Fi: could not join"; leave_wifi; return 1; }
+    sleep 1
+  done
+  local end=$((SECONDS + 30))
+  while (( SECONDS < end )); do
+    reaches_ubuntu && { log "Wi-Fi: joined and online"; rm -f "${WIFI_PLAN}"; return 0; }
+    sleep 2
+  done
+  log "Wi-Fi: joined, no internet"
+  return 3
+}
+
+# Forget a network that was only tried. After a good join the connection simply stays up until the install takes over.
+leave_wifi() {
+  [[ -e "${WIFI_PLAN}" ]] || return 0
+  rm -f "${WIFI_PLAN}"
+  run netplan apply || true
+}
+
+# Only for ISOs that download the desktop, on a cable: never start erasing without the internet.
+need_internet() {
+  local c
+  until reaches_ubuntu; do
+    screen "Network" "The network cable is connected, but the internet can't be reached. This small Obuntu image downloads the desktop, so it can't install without it."
+    c="$(choose "Network" "Check again" "Go back")" || return 1
+    [[ "${c}" == "Check again" ]] || return 1
+  done
+}
+
+step_network() {
+  STEP=3
+  local iface
+  iface="$(wifi_iface)" || iface=""
+  # ISOs built with the offline pool (/obuntu-offline) install without internet;
+  # anything online-only (Zen, Brave, extra GPU drivers) is queued for first boot.
+  local offline_ok=0
+  [[ -d /cdrom/obuntu-offline || -d /run/live/medium/obuntu-offline ]] && offline_ok=1
+  if [[ -z "${iface}" ]]; then
+    if has_wired_link; then
+      (( offline_ok )) && return 0
+      need_internet; return
+    fi
+    if (( offline_ok )); then
+      screen "Network" "No network found. That's fine: Obuntu installs from this USB, and downloads anything extra once you're online."
+      return 0
+    fi
+    screen "Network" "No network connection found. Obuntu downloads its desktop while it installs, so it needs an internet connection: plug in a network cable now."
+    local c
+    while ! has_wired_link; do
+      c="$(choose "Network" "Check again" "Go back")" || return 1
+      [[ "${c}" == "Check again" ]] || return 1
+    done
+    need_internet; return
+  fi
+  if has_wired_link; then
+    screen "Network" "A network cable is connected, so Wi-Fi is optional."
+  else
+    if (( offline_ok )); then
+      screen "Network" "Connecting is optional: Obuntu installs from this USB. Online, it also installs the latest updates straight away."
+    else
+      screen "Network" "Obuntu downloads its desktop while it installs, so it needs an internet connection. Connect to Wi-Fi, or plug in a network cable."
+    fi
+  fi
+  local choice
+  if (( offline_ok )); then
+    choice="$(choose "Wi-Fi" "Connect to Wi-Fi" "Skip (install offline)")" || return 1
+  else
+    choice="$(choose "Wi-Fi" "Connect to Wi-Fi" "Skip (use a network cable)")" || return 1
+  fi
+  if [[ "${choice}" != "Connect to Wi-Fi" ]]; then
+    (( offline_ok )) && return 0
+    while ! has_wired_link; do
+      choice="$(choose "Plug in a network cable" "Check again" "Go back")" || return 1
+      [[ "${choice}" == "Check again" ]] || return 1
+    done
+    need_internet; return
+  fi
+
+  local c rc known=""
+  while true; do
+    if [[ -z "${known}" ]]; then
+      pick_wifi "${iface}" || { rc=$?; [[ ${rc} -eq 2 ]] && return 0; return 1; }
+    fi
+    OBI_WIFI_PASSWORD="$(ask_secret "Password for ${OBI_WIFI_SSID} (blank if open)" "Wi-Fi password")" || { forget_wifi; return 1; }
+    OBI_WIFI_IFACE="${iface}"
+    rc=0
+    JOIN_IFACE="${iface}" JOIN_SSID="${OBI_WIFI_SSID}" JOIN_PASSWORD="${OBI_WIFI_PASSWORD}" \
+      spin "Joining ${OBI_WIFI_SSID}..." bash "${SELF}" join-wifi || rc=$?
+    [[ ${rc} -eq 0 ]] && return 0
+    local keep=()
+    case ${rc} in
+      2) screen "Network" "${OBI_WIFI_SSID} didn't accept that password. Nothing on this computer has been changed." ;;
+      3) screen "Network" "Joined ${OBI_WIFI_SSID}, but it can't reach the internet. If this network has a sign-in page, use another network or a cable."
+         (( offline_ok )) && keep=("Use this network anyway") ;;
+      *) screen "Network" "Couldn't join ${OBI_WIFI_SSID}. It may be out of range, or need a sign-in this installer can't do."
+         (( offline_ok )) && keep=("Use this network anyway") ;;
+    esac
+    (( offline_ok )) && keep+=("Carry on without Wi-Fi")
+    c="$(choose "Wi-Fi" "Try again" "Pick another network" "${keep[@]}" "Go back")" || c="Go back"
+    case "${c}" in
+      "Try again") known=1 ;;
+      "Pick another network") known="" ;;
+      "Use this network anyway") return 0 ;;
+      "Carry on without Wi-Fi") forget_wifi; return 0 ;;
+      *) forget_wifi; return 1 ;;
+    esac
+  done
+}
+
+forget_wifi() {
+  leave_wifi
+  OBI_WIFI_IFACE=""; OBI_WIFI_SSID=""; OBI_WIFI_PASSWORD=""
+}
+
+# Sets OBI_WIFI_SSID. 1 = cancelled, 2 = left blank on an ISO that doesn't need the internet.
+pick_wifi() {
+  local iface="$1" networks="" ssid="Other network..."
+  if [[ "${DRY_RUN}" != "1" ]]; then
+    note "Scanning for networks..."
+    leave_wifi
+    # Going back after a good join: that connection would keep the card busy and the list empty.
+    systemctl stop "netplan-wpa-${iface}.service" >/dev/null 2>&1 || true
+    ensure_wpa_supplicant || log "wpa_supplicant unavailable"
+    local try
+    for try in 1 2 3; do   # a card that has only just been switched on often answers "busy" or finds nothing
+      networks="$(scan_wifi "${iface}")"
+      [[ -n "${networks}" ]] && break
+      sleep 2
+    done
+  fi
+  if [[ -n "${networks}" ]]; then
+    ssid="$( { printf '%s\n' "${networks}"; echo "Other network..."; } | filter "Wi-Fi network")" || return 1
+  fi
+  if [[ "${ssid}" == "Other network..." ]]; then
+    ssid="$(ask "Network name (SSID)" "MyWiFi" "")" || return 1
+  fi
+  if [[ -z "${ssid}" ]]; then
+    [[ -d /cdrom/obuntu-offline || -d /run/live/medium/obuntu-offline ]] && return 2
+    return 1
+  fi
+  OBI_WIFI_SSID="${ssid}"
+}
+
+RESERVED_USERS=" root daemon bin sys sync games man lp mail news uucp proxy www-data backup list irc gnats nobody systemd-network systemd-resolve messagebus syslog admin sudo ubuntu obuntu "
+OBI_REALNAME=""
+OBI_USERNAME=""
+OBI_HOSTNAME="obuntu"
+OBI_PASSWORD=""
+step_identity() {
+  STEP=4
+  screen "Your account" "This is the account you'll sign in with. It gets admin (sudo) rights."
+  OBI_REALNAME="$(ask "Your name" "Ada Lovelace" "${OBI_REALNAME}")" || return 1
+
+  local suggested="${OBI_USERNAME}"
+  if [[ -z "${suggested}" ]]; then
+    suggested="$(printf '%s' "${OBI_REALNAME%% *}" | tr '[:upper:]' '[:lower:]' | tr -cd 'a-z0-9_-')"
+    [[ "${suggested}" =~ ^[a-z_] ]] || suggested=""
+  fi
+  while true; do
+    OBI_USERNAME="$(ask "Username" "ada" "${suggested}")" || return 1
+    if [[ ! "${OBI_USERNAME}" =~ ^[a-z_][a-z0-9_-]{0,31}$ ]]; then
+      error_note "Use lowercase letters, digits, - or _, starting with a letter (max 32)."
+    elif [[ "${RESERVED_USERS}" == *" ${OBI_USERNAME} "* ]]; then
+      error_note "\"${OBI_USERNAME}\" is reserved by the system. Pick another."
+    else
+      break
+    fi
+    suggested="${OBI_USERNAME}"
+  done
+
+  while true; do
+    OBI_HOSTNAME="$(ask "Computer name" "obuntu" "${OBI_HOSTNAME}")" || return 1
+    if [[ "${OBI_HOSTNAME}" =~ ^[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$ ]]; then
+      break
+    fi
+    error_note "Use letters, digits and - only (max 63), not starting or ending with -."
+  done
+
+  while true; do
+    local p1 p2
+    p1="$(ask_secret "Password" "Choose a password")" || return 1
+    if [[ -z "${p1}" ]]; then
+      error_note "The password can't be empty."
+      continue
+    fi
+    p2="$(ask_secret "Confirm password" "Type it again")" || return 1
+    if [[ "${p1}" != "${p2}" ]]; then
+      error_note "Those passwords don't match. Try again."
+      continue
+    fi
+    if [[ ${#p1} -lt 6 ]]; then
+      note "That's a short password. It will also unlock your drive if you encrypt it." "${DANGER}"
+      confirm "Use it anyway?" "Use it" "Choose another" || continue
+    fi
+    OBI_PASSWORD="${p1}"
+    break
+  done
+}
+
+# Disk that holds the live installer, which must never be offered.
+live_disk() {
+  local src
+  for mp in /cdrom /run/live/medium /isodevice; do
+    src="$(findmnt -no SOURCE "${mp}" 2>/dev/null | head -n1)"
+    [[ -n "${src}" && "${src}" == /dev/* ]] || continue
+    lsblk -no PKNAME "${src}" 2>/dev/null | head -n1 | sed 's|^|/dev/|' | grep -v '^/dev/$' && return 0
+    echo "${src}"
+    return 0
+  done
+}
+
+human_size() {
+  numfmt --to=si --suffix=B --format='%.0f' "$1" 2>/dev/null || echo "$1 bytes"
+}
+
+# lsblk -P value of KEY in a line of KEY="value" pairs.
+lsblk_field() {
+  local re="(^| )$1=\"([^\"]*)\""
+  [[ "$2" =~ ${re} ]] && printf '%s' "${BASH_REMATCH[2]}"
+}
+
+# Prints one line per installable disk: "path|label"
+list_disks() {
+  if [[ -n "${OBUNTU_INSTALLER_FAKE_DISKS:-}" ]]; then
+    printf '%s\n' "${OBUNTU_INSTALLER_FAKE_DISKS}" | tr ';' '\n'
+    return
+  fi
+  local live line
+  live="$(live_disk)"
+  while IFS= read -r line; do
+    local name size type tran ro model
+    name="$(lsblk_field NAME "${line}")"
+    size="$(lsblk_field SIZE "${line}")"
+    type="$(lsblk_field TYPE "${line}")"
+    tran="$(lsblk_field TRAN "${line}")"
+    ro="$(lsblk_field RO "${line}")"
+    model="$(lsblk_field MODEL "${line}" | sed 's/[[:space:]]*$//')"
+    [[ "${type}" == "disk" && "${ro}" == "0" ]] || continue
+    [[ "${size}" =~ ^[0-9]+$ ]] || continue
+    case "${name}" in /dev/zram*|/dev/loop*|/dev/sr*|/dev/ram*) continue ;; esac
+    [[ -n "${live}" && "${name}" == "${live}" ]] && continue
+    # A Ventoy stick holds the ISO file, so hide it too.
+    lsblk -nlo LABEL "${name}" 2>/dev/null | grep -qx 'Ventoy' && continue
+    # Needs room for EFI + /boot + root.
+    (( size >= 16000000000 )) || continue
+    local parts label
+    parts="$(lsblk -nlo FSTYPE "${name}" 2>/dev/null | awk 'NF' | sort -u | paste -sd ',' | sed 's/,/, /g')"
+    label="$(human_size "${size}")  ${model:-Disk}"
+    [[ -n "${tran}" ]] && label+=" (${tran})"
+    label+="  ${name}"
+    if [[ -n "${parts}" ]]; then label+="  [${parts:0:40}]"; else label+="  [empty]"; fi
+    printf '%s|%s\n' "${name}" "${label}"
+  done < <(lsblk -dbnpP -o NAME,SIZE,TYPE,TRAN,RO,MODEL 2>/dev/null)
+}
+
+OBI_DISK=""
+OBI_DISK_LABEL=""
+OBI_INSTALL_MODE="erase"
+step_disk() {
+  STEP=5
+  while true; do
+    screen "Choose the drive" "Pick the drive for Obuntu. Nothing is changed until you confirm at the end."
+    local disks
+    disks="$(list_disks)"
+    if [[ -z "${disks}" ]]; then
+      error_note "No drive of 16 GB or more was found (the USB stick you booted from is hidden)."
+      local c
+      c="$(choose "What now?" "Rescan drives" "Use the classic Ubuntu installer")" || return 1
+      [[ "${c}" == "Rescan drives" ]] && continue
+      return 2
+    fi
+    local labels=() line
+    while IFS= read -r line; do labels+=("${line#*|}"); done <<<"${disks}"
+    local picked
+    picked="$(choose "Install Obuntu on" "${labels[@]}")" || return 1
+    while IFS= read -r line; do
+      if [[ "${line#*|}" == "${picked}" ]]; then
+        OBI_DISK="${line%%|*}"
+        OBI_DISK_LABEL="${picked}"
+      fi
+    done <<<"${disks}"
+    [[ -n "${OBI_DISK}" ]] || continue
+    step_disk_mode
+    return
+  done
+}
+
+# Erase the drive, or keep what's on it? Only asked when keeping it is possible.
+OBI_DISK_UNREADABLE=0
+step_disk_mode() {
+  OBI_INSTALL_MODE="erase"
+  OBI_DISK_UNREADABLE=0
+  local free why c
+  if [[ "$(alongside_field "${OBI_DISK}" available)" != "true" ]]; then
+    # Say how to keep Windows before someone decides to erase it.
+    if [[ "$(alongside_field "${OBI_DISK}" windows)" == "true" ]]; then
+      why="$(alongside_field "${OBI_DISK}" reason)"
+      note "Windows is on this drive. ${why}"
+      c="$(choose "Windows can't be kept as things are" "Go back, change nothing" "Erase the whole drive, including Windows")" || return 1
+      [[ "${c}" == Erase* ]] || return 1
+    fi
+    [[ "$(alongside_field "${OBI_DISK}" unreadable)" == "false" ]] || OBI_DISK_UNREADABLE=1
+    return 0
+  fi
+  free="$(human_size "$(alongside_field "${OBI_DISK}" free_bytes)")"
+  c="$(choose "How should Obuntu use this drive?" \
+    "Install alongside: keep everything on it, use the ${free} of free space" \
+    "Erase the whole drive, including other operating systems")" || return 1
+  [[ "${c}" == Install* ]] && OBI_INSTALL_MODE="alongside"
+  return 0
+}
+
+OBI_FS="ext4"
+OBI_ENCRYPT="1"
+step_encryption() {
+  STEP=6
+  screen "Encryption" "Encryption (LUKS2) protects your files if the computer is lost or stolen. You'll type your password once at startup to unlock it."
+  [[ "${OBI_EDITION}" == server ]] && note "Every restart waits for that password at the machine's own keyboard. If this one runs out of reach, choose no encryption."
+  local c
+  c="$(choose "Encrypt Obuntu?" "Encrypt with my password (recommended)" "Don't encrypt")" || return 1
+  if [[ "${c}" == Encrypt* ]]; then OBI_ENCRYPT="1"; else OBI_ENCRYPT="0"; fi
+  # Btrfs has no "use the free space" plan, so alongside is always ext4.
+  if [[ "${OBI_INSTALL_MODE}" == "alongside" ]]; then OBI_FS="ext4"; return 0; fi
+  c="$(choose "Filesystem" \
+    "ext4 (recommended, simplest)" \
+    "Btrfs with snapshots (undo a bad update from the boot menu)")" || return 1
+  if [[ "${c}" == Btrfs* ]]; then OBI_FS="btrfs"; else OBI_FS="ext4"; fi
+}
+
+# What to install on top of the desktop. Everything here can be changed later from the
+# menu (Setup > Defaults > Apps & Browser, obuntu-apps-setup). Gaming isn't offered: installs get the
+# Enterprise profile, which blocks it.
+OBI_APP_SET="bare"
+OBI_FILES="flea"
+OBI_DOCK_STYLE="obuntu"
+OBI_BROWSER="zen"
+OBI_ADDONS=""
+step_remote() {
+  STEP=7
+  screen "Remote sign-in" "This Obuntu has no desktop. You can use it with a screen and keyboard, or sign in from another computer over SSH."
+  local c
+  c="$(choose "Sign in from other computers?" \
+    "Yes: turn on SSH (uses your username and password; repeated wrong guesses are blocked)" \
+    "No: only at this machine's own screen and keyboard")" || return 1
+  if [[ "${c}" == Yes* ]]; then OBI_SSH=1; else OBI_SSH=0; fi
+}
+
+step_apps() {
+  if [[ "${OBI_EDITION}" == server ]]; then
+    OBI_APP_SET=""
+    step_remote
+    return
+  fi
+  STEP=7
+  screen "Apps" "Obuntu starts lean: only what you pick here is installed. You can change it later from the menu."
+  local c
+  c="$(choose "Start with" \
+    "Bare: desktop, Files, Ghostty terminal, settings (no extra apps)" \
+    "Standard: Bare + video player, image viewer, PDF viewer, archive manager")" || return 1
+  if [[ "${c}" == Standard* ]]; then OBI_APP_SET="standard"; else OBI_APP_SET="bare"; fi
+
+  c="$(choose "File manager" \
+    "Flea (Recommended — fast native Rust/GPUI, Quick Look, SMB/SFTP & Tailscale)" \
+    "Thunar (classic lightweight GTK file manager)" \
+    "None (terminal only — smallest footprint)")" || return 1
+  case "${c}" in
+    Thunar*) OBI_FILES="thunar" ;;
+    None*)   OBI_FILES="none" ;;
+    *)       OBI_FILES="flea" ;;
+  esac
+
+  c="$(choose "Dock" \
+    "Obuntu Dock (compact bottom dock with live window previews — default)" \
+    "SpaceDock (floating workspace dock + live window previews)")" || return 1
+  case "${c}" in
+    SpaceDock*) OBI_DOCK_STYLE="spacedock" ;;
+    *) OBI_DOCK_STYLE="obuntu" ;;
+  esac
+
+  c="$(choose "Default web browser" \
+    "Zen (Firefox-based, privacy-first)" \
+    "Ladybird (independent engine, alpha)" \
+    "Firefox" \
+    "Chromium" \
+    "Brave" \
+    "Google Chrome" \
+    "None (I'll install one myself)")" || return 1
+  case "${c}" in
+    Zen*) OBI_BROWSER="zen" ;;
+    Ladybird*) OBI_BROWSER="ladybird" ;;
+    Firefox*) OBI_BROWSER="firefox" ;;
+    Chromium*) OBI_BROWSER="chromium" ;;
+    Brave*) OBI_BROWSER="brave" ;;
+    Google*) OBI_BROWSER="chrome" ;;
+    *) OBI_BROWSER="none" ;;
+  esac
+
+  local picked line addons=""
+  picked="$(choose_many "Add-ons (optional; space to select, Enter when done)" \
+    "AI tools: set up an AI coding assistant after you sign in" \
+    "Office: LibreOffice Writer, Calc, Impress" \
+    "Developer tools: Neovim, GitHub CLI, compilers, Podman, FFmpeg" \
+    "Media & creative: GIMP, Inkscape, Audacity, OBS Studio" \
+    "Obuntu AI window: native app for AI coding threads (light, Rust)" \
+    "Phone Companion (optional): pair your phone over encrypted LAN/Tailscale" \
+    "Android APK support (optional): install and run Android apps via Waydroid" \
+    "Windows apps (optional): run Windows apps via Wine or a lightweight VM")" || return 1
+  while IFS= read -r line; do
+    case "${line}" in
+      AI*) addons+="${addons:+,}ai" ;;
+      "Obuntu AI window"*) addons+="${addons:+,}ai-app" ;;
+      Office*) addons+="${addons:+,}office" ;;
+      Developer*) addons+="${addons:+,}dev" ;;
+      Media*) addons+="${addons:+,}media" ;;
+      "Phone Companion"*) addons+="${addons:+,}phone" ;;
+      "Android APK"*) addons+="${addons:+,}android" ;;
+      "Windows apps"*) addons+="${addons:+,}winapp" ;;
+    esac
+  done <<<"${picked}"
+  # Optional antivirus: its own question, because it is a choice of three (off by default)
+  c="$(choose "Antivirus & malware protection (optional)" \
+    "Off: nothing installed (default)" \
+    "Light: scheduled low-priority scans on mains power when idle, no background program" \
+    "Full: Light + on-access scanning of Downloads and USB drives (about 1 GB of memory all the time)")" || return 1
+  case "${c}" in
+    Light*) addons+="${addons:+,}malware-light" ;;
+    Full*) addons+="${addons:+,}malware-full" ;;
+  esac
+  OBI_ADDONS="${addons}"
+}
+
+apps_summary() {
+  if [[ "${OBI_EDITION}" == server ]]; then
+    [[ "${OBI_SSH}" == 1 ]] && printf 'no desktop, remote sign-in on (SSH)' || printf 'no desktop, remote sign-in off'
+    return
+  fi
+  local set="Bare" fm="Flea" b="${OBI_BROWSER}" a="${OBI_ADDONS:-none}"
+  [[ "${OBI_APP_SET}" == "standard" ]] && set="Standard"
+  [[ "${OBI_FILES}" == "thunar" ]] && fm="Thunar"
+  case "${b}" in zen) b="Zen" ;; ladybird) b="Ladybird" ;; firefox) b="Firefox" ;; chromium) b="Chromium" ;; brave) b="Brave" ;; chrome) b="Google Chrome" ;; none) b="None" ;; esac
+  # ai-app before ai, and ai only as a whole item, so "ai-app" isn't mangled.
+  a=",${a//ai-app/Obuntu AI window},"; a="${a//dev/developer tools}"; a="${a//,ai,/,AI tools,}"
+  a="${a//,phone,/,Phone Companion,}"; a="${a//,android,/,Android APK support,}"
+  a="${a//,winapp,/,Windows apps,}"; a="${a//,enterprise,/,Enterprise,}"
+  a="${a//malware-light/antivirus (Light)}"; a="${a//malware-full/antivirus (Full)}"
+  a="${a#,}"; a="${a%,}"; a="${a//,/, }"
+  printf '%s, files: %s, browser: %s, add-ons: %s' "${set}" "${fm}" "${b}" "${a}"
+}
+
+step_review() {
+  STEP=8
+  screen "Ready to install" "Check everything below. Nothing has been changed yet."
+  local kb="${OBI_KEYBOARD_NAME}"
+  local tz="${OBI_TIMEZONE}"
+  [[ "${tz}" == "geoip" ]] && tz="Detect automatically"
+  local net="Network cable"
+  [[ -n "${OBI_WIFI_SSID}" ]] && net="Wi-Fi: ${OBI_WIFI_SSID}"
+  local enc="No"
+  [[ "${OBI_ENCRYPT}" == "1" ]] && enc="Yes, LUKS2 (unlocks with your password)"
+  local where="whole drive"
+  [[ "${OBI_INSTALL_MODE}" == "alongside" ]] && where="free space only"
+  local dock="Obuntu Dock" extras
+  [[ "${OBI_DOCK_STYLE}" == spacedock ]] && dock="SpaceDock (floating workspace dock + live window previews)"
+  extras=("Dock:        ${dock}" "Apps:        $(apps_summary)")
+  [[ "${OBI_EDITION}" == server ]] && extras=("Edition:     $(apps_summary)")
+  box \
+    "Name:        ${OBI_REALNAME:-(none)}" \
+    "Username:    ${OBI_USERNAME}" \
+    "Computer:    ${OBI_HOSTNAME}" \
+    "Keyboard:    ${kb}" \
+    "Time zone:   ${tz}" \
+    "Network:     ${net}" \
+    "Drive:       ${OBI_DISK_LABEL}" \
+    "Encryption:  ${enc}" \
+    "Filesystem:  $( [[ "${OBI_FS}" == btrfs ]] && echo "Btrfs with snapshots (${where})" || echo "ext4 on LVM (${where})")" \
+    "${extras[@]}"
+  echo
+  if [[ "${OBI_INSTALL_MODE}" == "alongside" ]]; then
+    note "Installing next to what's already on ${OBI_DISK}. Existing partitions are kept."
+    note "Before you continue: save Windows' BitLocker recovery key (aka.ms/myrecoverykey) if it has one. Windows may ask for it, possibly each time it's started from the boot menu. \"Restart into Windows\" in Obuntu's power menu avoids that."
+    note "Turn off Fast Startup in Windows and shut it down fully. Otherwise its drive isn't safe to use from Obuntu."
+    echo
+    local go
+    go="$(choose "Continue?" "Install Obuntu alongside" "Go back and change something" "Cancel")" || return 1
+    case "${go}" in
+      Install*) return 0 ;;
+      "Go back"*) return 3 ;;
+      *) return 1 ;;
+    esac
+  fi
+  [[ "${OBI_DISK_UNREADABLE}" == "1" ]] && \
+    note "This drive could not be read, so the installer can't tell whether Windows or your files are on it." "${DANGER}"
+  note "ALL DATA ON ${OBI_DISK} WILL BE PERMANENTLY ERASED." "${DANGER}"
+  echo
+  local c
+  c="$(choose "Continue?" "Erase ${OBI_DISK} and install Obuntu" "Go back and change something" "Cancel")" || return 1
+  case "${c}" in
+    Erase*) ;;
+    "Go back"*) return 3 ;;
+    *) return 1 ;;
+  esac
+  # Second, explicit confirmation: type the word.
+  local typed
+  typed="$(ask "Type ERASE to confirm" "ERASE" "")" || return 1
+  [[ "${typed}" == "ERASE" ]] || { error_note "Not confirmed. Nothing was changed."; pause; return 3; }
+}
+
+# --------------------------------------------------------------------------
+# Whole-drive wipe: tear down anything using the disk (swap, mounts, LVM,
+# LUKS, RAID), then erase every signature and the partition tables, so the
+# installer sees a blank drive regardless of what was there before.
+# --------------------------------------------------------------------------
+wipe_disk() {
+  local disk="$1"
+  log "wiping ${disk}"
+  local dev
+
+  # Swap and mounts on any partition / holder of the disk (deepest first).
+  while read -r dev; do
+    [[ -n "${dev}" ]] || continue
+    run swapoff "${dev}" || true
+    local mp
+    while read -r mp; do
+      [[ -n "${mp}" ]] && run umount -lf "${mp}" || true
+    done < <(findmnt -rno TARGET -S "${dev}" 2>/dev/null | sort -r)
+  done < <(lsblk -lnpo NAME "${disk}" 2>/dev/null | tac)
+
+  # LVM volume groups that live on this disk.
+  if command -v pvs >/dev/null 2>&1; then
+    local vg
+    while read -r vg; do
+      [[ -n "${vg}" ]] && run vgchange -an "${vg}" || true
+    done < <(pvs --noheadings -o vg_name,pv_name 2>/dev/null | awk -v d="${disk}" 'index($2, d) == 1 {print $1}' | sort -u)
+  fi
+
+  # Device-mapper (LUKS, LVM leftovers) and MD RAID holders, deepest first.
+  while read -r dev type; do
+    case "${type}" in
+      crypt) run cryptsetup close "${dev}" || run dmsetup remove --force "${dev}" || true ;;
+      lvm|dm) run dmsetup remove --force "${dev}" || true ;;
+      raid*|md) run mdadm --stop "${dev}" || true ;;
+    esac
+  done < <(lsblk -lnpo NAME,TYPE "${disk}" 2>/dev/null | tac)
+
+  # Erase signatures on partitions, then the disk itself.
+  while read -r dev; do
+    [[ -n "${dev}" && "${dev}" != "${disk}" ]] && run wipefs -af "${dev}" || true
+  done < <(lsblk -lnpo NAME,TYPE "${disk}" 2>/dev/null | awk '$2 == "part" {print $1}')
+  if command -v sgdisk >/dev/null 2>&1; then
+    run sgdisk --zap-all "${disk}" || true
+  fi
+  run wipefs -af "${disk}" || return 1
+
+  # Zero the first and last 4 MiB too (old GPT backups, bootloader leftovers).
+  local bytes
+  bytes="$(blockdev --getsize64 "${disk}" 2>/dev/null || echo 0)"
+  run dd if=/dev/zero of="${disk}" bs=1M count=4 conv=fsync status=none || true
+  if (( bytes > 8 * 1024 * 1024 )); then
+    run dd if=/dev/zero of="${disk}" bs=1M count=4 seek=$(( bytes / 1048576 - 4 )) conv=fsync status=none || true
+  fi
+
+  run partprobe "${disk}" || run blockdev --rereadpt "${disk}" || true
+  command -v udevadm >/dev/null 2>&1 && run udevadm settle || true
+  return 0
+}
+
+hash_password() {
+  local pw="$1" h=""
+  if command -v openssl >/dev/null 2>&1; then
+    h="$(printf '%s' "${pw}" | openssl passwd -6 -stdin 2>/dev/null)"
+  fi
+  if [[ -z "${h}" ]] && command -v mkpasswd >/dev/null 2>&1; then
+    h="$(printf '%s' "${pw}" | mkpasswd -m sha-512 -s 2>/dev/null)"
+  fi
+  if [[ -z "${h}" ]]; then
+    h="$(OBI_PW="${pw}" python3 -c 'import crypt, os; print(crypt.crypt(os.environ["OBI_PW"], crypt.mksalt(crypt.METHOD_SHA512)))' 2>/dev/null)"
+  fi
+  [[ "${h}" == '$6$'* ]] || return 1
+  printf '%s\n' "${h}"
+}
+
+apply() {
+  screen "Installing" "Preparing ${OBI_DISK}..."
+  local hash
+  if ! hash="$(hash_password "${OBI_PASSWORD}")"; then
+    error_note "Couldn't hash the password on this system."
+    return 1
+  fi
+
+  if [[ "${OBI_INSTALL_MODE}" == "alongside" ]]; then
+    if ! require_alongside "${OBI_DISK}"; then
+      error_note "The free space on ${OBI_DISK} is no longer usable. Nothing was changed."
+      return 1
+    fi
+  elif ! spin "Erasing ${OBI_DISK}..." "${SELF}" wipe "${OBI_DISK}"; then
+    error_note "Erasing ${OBI_DISK} failed. See ${LOG}."
+    return 1
+  fi
+
+  local wrote=0
+  if OBI_KEYBOARD="${OBI_KEYBOARD}" \
+     OBI_KEYBOARD_VARIANT="${OBI_KEYBOARD_VARIANT}" \
+     OBI_TIMEZONE="${OBI_TIMEZONE}" \
+     OBI_REALNAME="${OBI_REALNAME}" \
+     OBI_USERNAME="${OBI_USERNAME}" \
+     OBI_HOSTNAME="${OBI_HOSTNAME}" \
+     OBI_PASSWORD_HASH="${hash}" \
+     OBI_DISK="${OBI_DISK}" \
+     OBI_ENCRYPT="${OBI_ENCRYPT}" \
+     OBI_FS="${OBI_FS}" \
+     OBI_INSTALL_MODE="${OBI_INSTALL_MODE}" \
+     OBI_LUKS_PASSWORD="${OBI_PASSWORD}" \
+     OBI_WIFI_IFACE="${OBI_WIFI_IFACE}" \
+     OBI_WIFI_SSID="${OBI_WIFI_SSID}" \
+     OBI_WIFI_PASSWORD="${OBI_WIFI_PASSWORD}" \
+     OBI_SSH="${OBI_SSH}" \
+     OBI_APP_SET="${OBI_APP_SET}" \
+     OBI_FILES="${OBI_FILES}" \
+     OBI_DOCK_STYLE="${OBI_DOCK_STYLE}" \
+     OBI_BROWSER="${OBI_BROWSER}" \
+     OBI_ADDONS="${OBI_ADDONS}" \
+     write_config 2>>"${LOG}"; then
+    wrote=1
+  fi
+  if [[ "${wrote}" != "1" ]]; then
+    error_note "Couldn't write the install plan to ${AUTOINSTALL}. See ${LOG}."
+    return 1
+  fi
+
+  echo
+  [[ "${OBI_INSTALL_MODE}" == "alongside" ]] || note "Drive erased."
+  note "Obuntu is installing now; this takes 5 to 15 minutes." "${ACCENT}"
+  note "The computer restarts by itself when it's done. Remove the USB stick when the screen goes dark."
+  sleep 3
+  return 0
+}
+
+# --------------------------------------------------------------------------
+# Main
+# --------------------------------------------------------------------------
+welcome() {
+  STEP=0
+  local last="which apps you want"
+  [[ "${OBI_EDITION}" == server ]] && last="remote sign-in"
+  screen "Welcome to Obuntu" "This guided installer sets up Obuntu in a few steps: keyboard, time zone, network, your account, the drive, encryption, and ${last}."
+  local c
+  c="$(choose "How do you want to install?" \
+    "Guided install (erase a drive, or install alongside Windows)" \
+    "Classic Ubuntu installer (manual partitioning)" \
+    "Power off")" || {
+      # Plain prompts hit end of input: don't loop, hand over to subiquity.
+      [[ "${HAVE_GUM}" == "1" ]] && return 1
+      return 2
+    }
+  case "${c}" in
+    Guided*) return 0 ;;
+    Classic*) return 2 ;;
+    "Power off")
+      [[ "${DRY_RUN}" == "1" ]] && { echo "[dry-run] poweroff"; exit 0; }
+      systemctl poweroff
+      exit 0
+      ;;
+  esac
+  return 1
+}
+
+main() {
+  exec 3<"${OBUNTU_INSTALLER_INPUT:-/dev/tty}"
+  setup_console
+  log "obuntu-installer started (dry-run=${DRY_RUN}, gum=${HAVE_GUM}, autoinstall=${AUTOINSTALL})"
+
+  if [[ ! -w "${AUTOINSTALL}" && "${DRY_RUN}" != "1" ]]; then
+    log "no writable ${AUTOINSTALL}; falling back to classic installer"
+    return 0
+  fi
+
+  while true; do
+    welcome
+    case $? in
+      0) ;;
+      2) log "user chose classic installer"; return 0 ;;
+      *) continue ;;
+    esac
+
+    local rc=0
+    step_keyboard || rc=1
+    [[ ${rc} -eq 0 ]] && { step_timezone || rc=1; }
+    [[ ${rc} -eq 0 ]] && { step_network || rc=1; }
+    [[ ${rc} -eq 0 ]] && { step_identity || rc=1; }
+    if [[ ${rc} -eq 0 ]]; then
+      step_disk; rc=$?
+      [[ ${rc} -eq 2 ]] && { log "no disk: classic installer"; return 0; }
+    fi
+    [[ ${rc} -eq 0 ]] && { step_encryption || rc=1; }
+    [[ ${rc} -eq 0 ]] && { step_apps || rc=1; }
+    while [[ ${rc} -eq 0 ]]; do
+      step_review; rc=$?
+      if [[ ${rc} -eq 3 ]]; then
+        # Go back: re-run the editable steps, keeping earlier answers as defaults.
+        rc=0
+        step_identity || { rc=1; break; }
+        step_disk; rc=$?
+        [[ ${rc} -eq 2 ]] && { log "no disk: classic installer"; return 0; }
+        [[ ${rc} -eq 0 ]] && { step_encryption || rc=1; }
+        [[ ${rc} -eq 0 ]] && { step_apps || rc=1; }
+        continue
+      fi
+      break
+    done
+    if [[ ${rc} -ne 0 ]]; then
+      # Esc / Ctrl+C / Cancel: back to the welcome screen, nothing changed.
+      continue
+    fi
+
+    if apply; then
+      log "guided install plan written for ${OBI_DISK}"
+      return 0
+    fi
+    pause
+  done
+}
+
+case "${1:-}" in
+  wipe)
+    # Internal: run by apply() under a spinner.
+    [[ -b "${2:-}" || "${DRY_RUN}" == "1" ]] || { echo "not a block device: ${2:-}" >&2; exit 1; }
+    wipe_disk "$2"
+    exit $?
+    ;;
+  join-wifi)
+    # Internal: run by step_network under a spinner, with JOIN_* in the environment (never as arguments: others could read them).
+    OBI_WIFI_IFACE="${JOIN_IFACE:?}" OBI_WIFI_SSID="${JOIN_SSID:?}" OBI_WIFI_PASSWORD="${JOIN_PASSWORD:-}"
+    join_wifi
+    exit $?
+    ;;
+  --apply-json)
+    shift
+    json_file="${1:-}"
+    shift || true
+    no_wipe=0
+    while [[ $# -gt 0 ]]; do
+      case "$1" in
+        --dry-run) DRY_RUN=1 ;;
+        --no-wipe) no_wipe=1 ;;
+        *) echo "obuntu-installer: unknown option: $1" >&2; exit 2 ;;
+      esac
+      shift
+    done
+    apply_json "${json_file}" "${no_wipe}"
+    exit $?
+    ;;
+esac
+
+main
+exit 0

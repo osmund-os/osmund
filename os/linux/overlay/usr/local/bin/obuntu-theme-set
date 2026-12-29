@@ -1,0 +1,1317 @@
+#!/usr/bin/env python3
+"""
+Obuntu Unified Theme Engine
+Single-source-of-truth palette & artwork registry (29 themes, 14 of them
+Obuntu originals with their own wallpapers) that generates coordinated configs
+for Hyprland, Hyprlock, Hyprpaper, Quickshell, Waybar, Mako, Fuzzel, Foot,
+Ghostty, Btop, Tmux, Neovim, GTK, and wallpapers, with live hot-reload,
+cycling, dark/light switching and rollback.
+
+Your own wallpaper / font / icon / corner picks (~/.config/obuntu/appearance.json)
+survive theme switches. Themes can be installed from Git (--install URL) and
+removed (--remove NAME). VS Code and Qt (qt6ct) colours are opt-in (--extra).
+"""
+import argparse
+import functools
+import json
+import os
+import pathlib
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import tomllib
+
+for _lib in (
+    pathlib.Path(__file__).resolve().parent.parent / "lib" / "obuntu",
+    pathlib.Path("/usr/local/lib/obuntu"),
+):
+    if _lib.is_dir() and str(_lib) not in sys.path:
+        sys.path.insert(0, str(_lib))
+from desktop import appearance as ap  # noqa: E402  (shared with obuntu-wallpaper / -font / -icons)
+
+THEMES_DIR = pathlib.Path(os.environ.get("OBUNTU_THEMES_DIR") or "/usr/share/obuntu/themes")
+USER_THEMES_DIR = pathlib.Path.home() / ".config/obuntu/themes"
+CURRENT_DIR = pathlib.Path.home() / ".config/obuntu/current"
+STATE_DIR = pathlib.Path.home() / ".local/state/obuntu"
+PREV_FILE = STATE_DIR / "previous-theme"
+GREETER_DIR = pathlib.Path("/var/lib/obuntu/greeter")
+CUR_FILE = STATE_DIR / "current-theme"
+
+
+def list_themes():
+    found = {}
+    for base in (THEMES_DIR, USER_THEMES_DIR):
+        if base.is_dir():
+            for d in sorted(base.iterdir()):
+                if (d / "colors.toml").is_file():
+                    found[d.name] = d
+    return found
+
+
+def hex_no_hash(c: str) -> str:
+    return c.lstrip("#")
+
+
+def load_theme(name: str):
+    themes = list_themes()
+    if name not in themes:
+        raise SystemExit(f"Theme '{name}' not found. Available: {', '.join(themes)}")
+    tdir = themes[name]
+    colors = tomllib.loads((tdir / "colors.toml").read_text())["colors"]
+    info = tomllib.loads((tdir / "theme.toml").read_text())
+    meta = dict(info["theme"])
+    meta["glass"] = clean_glass(info.get("glass"))
+    return tdir, meta, colors
+
+
+# ---- Glass surfaces: an optional [glass] table in theme.toml ----
+# key: (default, lowest, highest). A theme without the table keeps solid surfaces, and every
+# file written for it stays exactly as it was before glass existed.
+GLASS_KEYS = {
+    "panel_opacity": (0.52, 0.40, 1.0),    # panels, launcher, dialogs, menus, notifications
+    "bar_opacity": (0.48, 0.40, 1.0),      # top bar and dock
+    "card_opacity": (0.30, 0.10, 1.0),     # cards, fields and hover fills inside a panel
+    "window_opacity": (0.74, 0.50, 1.0),   # terminals and Obuntu's own windows
+    "edge": (0.80, 0.0, 1.0),              # strength of the specular prismatic rim
+    "shadow": (0.38, 0.0, 1.0),
+    "radius": (24, 0, 40),                 # panels; menus and the dock scale from it
+    "blur_size": (7, 1, 14),
+    "blur_passes": (3, 1, 4),
+    "blur_brightness": (0.60, 0.3, 1.3),   # below 1 tames white behind dark glass: light text stays readable
+    "blur_contrast": (1.22, 0.5, 2.0),     # >1 keeps bright wallpaper edges luminous through the blur
+    "blur_vibrancy": (0.85, 0.0, 1.0),     # rich chromatic refraction through thick glass
+}
+PERF_MODE_FILE = pathlib.Path(os.environ.get("OBUNTU_PERF_MODE_FILE") or "/etc/obuntu/perf-mode")
+
+
+def clean_glass(table) -> dict | None:
+    """The theme's [glass] table with defaults filled in and every value kept in range, or None."""
+    if not isinstance(table, dict):
+        return None
+    out = {}
+    for key, (default, low, high) in GLASS_KEYS.items():
+        v = table.get(key, default)
+        if isinstance(v, bool) or not isinstance(v, (int, float)):
+            v = default
+        v = min(max(v, low), high)
+        out[key] = int(v) if isinstance(default, int) else round(float(v), 3)
+    return out
+
+
+def perf_mode() -> str:
+    try:
+        return PERF_MODE_FILE.read_text().strip()
+    except OSError:
+        return ""
+
+
+@functools.lru_cache(maxsize=1)
+def saving_power() -> bool:
+    """Power saver is on: picked in the Power panel, by obuntu-power's Quiet mode, or by the system when it is hot."""
+    profile = os.environ.get("OBUNTU_POWER_PROFILE", "")
+    if not profile:
+        for bus, path in (("org.freedesktop.UPower.PowerProfiles", "/org/freedesktop/UPower/PowerProfiles"),
+                          ("net.hadess.PowerProfiles", "/net/hadess/PowerProfiles")):
+            try:
+                r = subprocess.run(["busctl", "--system", "get-property", bus, path, bus, "ActiveProfile"],
+                                   capture_output=True, text=True, timeout=3)
+            except (OSError, subprocess.TimeoutExpired):
+                break
+            if r.returncode == 0:
+                profile = r.stdout.strip().removeprefix("s ").strip('"')
+                break
+    return profile == "power-saver" if profile else perf_mode() == "quiet"      # no power-profiles-daemon: Obuntu's own mode
+
+
+def active_glass(meta: dict) -> dict | None:
+    """The glass settings in force: none for a solid theme, with "Reduce transparency" on
+    (obuntu-toggle transparency) or in Power saver, where blur would cost battery and heat."""
+    glass = meta.get("glass")
+    if not glass or ap.prefs().get("reduce_transparency"):
+        return None
+    return None if saving_power() else glass
+
+
+def alpha_hex(opacity: float) -> str:
+    return f"{round(opacity * 255):02x}"
+
+
+def generate_wallpaper_svg(out_svg: pathlib.Path, meta: dict, c: dict):
+    svg = f'''<svg xmlns="http://www.w3.org/2000/svg" width="3840" height="2160" viewBox="0 0 3840 2160">
+  <defs>
+    <radialGradient id="g1" cx="22%" cy="28%" r="72%">
+      <stop offset="0%" stop-color="{c['accent']}" stop-opacity="0.28"/>
+      <stop offset="55%" stop-color="{c['surface']}" stop-opacity="0.50"/>
+      <stop offset="100%" stop-color="{c['bg']}" stop-opacity="1"/>
+    </radialGradient>
+    <radialGradient id="g2" cx="82%" cy="76%" r="58%">
+      <stop offset="0%" stop-color="{c['accent2']}" stop-opacity="0.26"/>
+      <stop offset="100%" stop-color="{c['bg']}" stop-opacity="0"/>
+    </radialGradient>
+    <pattern id="grid" width="96" height="96" patternUnits="userSpaceOnUse">
+      <path d="M 96 0 L 0 0 0 96" fill="none" stroke="{c['border']}" stroke-opacity="0.16" stroke-width="1.5"/>
+    </pattern>
+  </defs>
+  <rect width="3840" height="2160" fill="{c['bg']}"/>
+  <rect width="3840" height="2160" fill="url(#grid)"/>
+  <rect width="3840" height="2160" fill="url(#g1)"/>
+  <rect width="3840" height="2160" fill="url(#g2)"/>
+  <g fill="none" stroke-linecap="round">
+    <path d="M 2720 2160 A 980 980 0 0 1 3840 1040" stroke="{c['accent']}" stroke-opacity="0.24" stroke-width="48"/>
+    <path d="M 2960 2160 A 740 740 0 0 1 3840 1280" stroke="{c['accent2']}" stroke-opacity="0.20" stroke-width="28"/>
+    <circle cx="3320" cy="480" r="180" fill="{c['accent2']}" fill-opacity="0.14"/>
+    <circle cx="520" cy="1720" r="260" stroke="{c['border']}" stroke-opacity="0.24" stroke-width="3"/>
+    <circle cx="520" cy="1720" r="420" stroke="{c['border']}" stroke-opacity="0.14" stroke-width="2"/>
+  </g>
+  <!-- Subtle Obuntu tiling mark synced to active theme palette -->
+  <g transform="translate(1720 880) scale(6.25)" opacity="0.22">
+    <path d="M45 35A15 15 0 1 1 30 20" fill="none" stroke="{c['fg']}" stroke-width="7" stroke-linecap="round"/>
+    <rect x="38.5" y="11.5" width="14" height="14" rx="3.5" fill="{c['accent2']}"/>
+  </g>
+</svg>
+'''
+    out_svg.write_text(svg)
+
+
+def publish_greeter_theme(name: str, colors: dict, wallpaper: pathlib.Path | None):
+    """Share this user's theme + wallpaper with the graphical login (obuntu-greeter).
+
+    /var/lib/obuntu/greeter is sticky world-writable; the greeter only trusts files
+    owned by the matching uid, so a user can only ever style their own login card.
+    """
+    if not GREETER_DIR.is_dir() or not os.access(GREETER_DIR, os.W_OK):
+        return
+    uid = os.getuid()
+    try:
+        wall_dst = ""
+        for old in GREETER_DIR.glob(f"{uid}-wallpaper.*"):
+            old.unlink(missing_ok=True)
+        if wallpaper and wallpaper.suffix.lower() in (".png", ".jpg", ".jpeg", ".webp") and wallpaper.is_file():
+            dst = GREETER_DIR / f"{uid}-wallpaper{wallpaper.suffix.lower()}"
+            shutil.copyfile(wallpaper, dst)
+            dst.chmod(0o644)
+            wall_dst = str(dst)
+        meta = GREETER_DIR / f"{uid}.json"
+        tmp = GREETER_DIR / f".{uid}.json.tmp"
+        tmp.write_text(json.dumps({"name": name, "colors": colors, "wallpaper": wall_dst}, indent=2) + "\n")
+        tmp.chmod(0o644)
+        tmp.replace(meta)
+    except OSError:
+        pass
+
+
+def apply_theme(name: str, reload_apps: bool = True, quiet: bool = False):
+    tdir, meta, c = load_theme(name)
+    CURRENT_DIR.mkdir(parents=True, exist_ok=True)
+    STATE_DIR.mkdir(parents=True, exist_ok=True)
+
+    old_theme = None
+    if CUR_FILE.is_file():
+        old = CUR_FILE.read_text().strip()
+        if old and old != name:
+            old_theme = old
+            PREV_FILE.write_text(old + "\n")
+    preserve_current_wallpaper(old_theme)
+
+    # 1. Quickshell shell.json
+    shell_json = {
+        "name": name,
+        "displayName": meta.get("display_name", name),
+        "appearance": meta.get("appearance", "dark"),
+        "colors": c,
+    }
+    glass = active_glass(meta)
+    if glass:
+        shell_json["glass"] = glass
+    (CURRENT_DIR / "shell.json").write_text(json.dumps(shell_json, indent=2) + "\n")
+
+    # 2. Hyprland colors
+    (CURRENT_DIR / "hyprland.conf").write_text(
+        f"$ubu_bg = rgb({hex_no_hash(c['bg'])})\n"
+        f"$ubu_surface = rgb({hex_no_hash(c['surface'])})\n"
+        f"$ubu_fg = rgb({hex_no_hash(c['fg'])})\n"
+        f"$ubu_muted = rgb({hex_no_hash(c['muted'])})\n"
+        f"$ubu_accent = rgb({hex_no_hash(c['accent'])})\n"
+        f"$ubu_accent2 = rgb({hex_no_hash(c['accent2'])})\n"
+        f"$ubu_border_inactive = rgba({hex_no_hash(c['border'])}aa)\n"
+        f"$ubu_red = rgb({hex_no_hash(c['red'])})\n"
+        f"$ubu_green = rgb({hex_no_hash(c['green'])})\n"
+        f"$ubu_yellow = rgb({hex_no_hash(c['yellow'])})\n"
+    )
+
+    # 3. Hyprlock colors
+    (CURRENT_DIR / "hyprlock-colors.conf").write_text(
+        f"$ubu_bg = rgba({hex_no_hash(c['bg'])}ff)\n"
+        f"$ubu_surface = rgba({hex_no_hash(c['surface'])}{alpha_hex(glass['card_opacity']) if glass else 'dd'})\n"
+        f"$ubu_fg = rgba({hex_no_hash(c['fg'])}ff)\n"
+        f"$ubu_muted = rgba({hex_no_hash(c['muted'])}ff)\n"
+        f"$ubu_accent = rgba({hex_no_hash(c['accent'])}ff)\n"
+        f"$ubu_accent2 = rgba({hex_no_hash(c['accent2'])}ff)\n"
+        f"$ubu_red = rgba({hex_no_hash(c['red'])}ff)\n"
+        + (glass_lock_conf(c) if glass else "")
+    )
+
+    # 4. Foot terminal palette
+    (CURRENT_DIR / "foot-colors.ini").write_text(
+        f"[colors]\n"
+        + (f"alpha={glass['window_opacity']}\n" if glass else "") +
+        f"background={hex_no_hash(c['bg'])}\n"
+        f"foreground={hex_no_hash(c['fg'])}\n"
+        f"regular0={hex_no_hash(c['surface'])}\n"
+        f"regular1={hex_no_hash(c['red'])}\n"
+        f"regular2={hex_no_hash(c['green'])}\n"
+        f"regular3={hex_no_hash(c['yellow'])}\n"
+        f"regular4={hex_no_hash(c['accent'])}\n"
+        f"regular5={hex_no_hash(c['accent2'])}\n"
+        f"regular6={hex_no_hash(c['cyan'])}\n"
+        f"regular7={hex_no_hash(c['fg'])}\n"
+        f"bright0={hex_no_hash(c['muted'])}\n"
+        f"bright1={hex_no_hash(c['red'])}\n"
+        f"bright2={hex_no_hash(c['green'])}\n"
+        f"bright3={hex_no_hash(c['yellow'])}\n"
+        f"bright4={hex_no_hash(c['accent'])}\n"
+        f"bright5={hex_no_hash(c['accent2'])}\n"
+        f"bright6={hex_no_hash(c['cyan'])}\n"
+        f"bright7={hex_no_hash(c['fg'])}\n"
+    )
+
+    # 5. Ghostty theme
+    (CURRENT_DIR / "ghostty.conf").write_text(
+        f"background = {c['bg']}\n"
+        f"foreground = {c['fg']}\n"
+        f"cursor-color = {c['accent']}\n"
+        f"selection-background = {c['surface']}\n"
+        f"selection-foreground = {c['fg']}\n"
+        # Super+C / Super+Shift+V send Ctrl+Insert / Shift+Insert; Ghostty maps Shift+Insert to the
+        # primary selection by default.
+        "keybind = shift+insert=paste_from_clipboard\n"
+        "keybind = ctrl+insert=copy_to_clipboard\n"
+        + (f"background-opacity = {glass['window_opacity']}\n" if glass else "")
+    )
+    # Point Ghostty at it once (optional include, so a missing file never errors).
+    gdir = pathlib.Path.home() / ".config/ghostty"
+    gcfg = gdir / ("config" if (gdir / "config").exists() and not (gdir / "config.ghostty").exists() else "config.ghostty")
+    include = f"config-file = ?{CURRENT_DIR / 'ghostty.conf'}"
+    try:
+        gdir.mkdir(parents=True, exist_ok=True)
+        existing = gcfg.read_text() if gcfg.exists() else ""
+        if "obuntu/current/ghostty.conf" not in existing:
+            gcfg.write_text(existing + ("" if existing.endswith("\n") or not existing else "\n")
+                            + "# Obuntu theme colours (managed by obuntu-theme-set)\n" + include + "\n")
+    except OSError:
+        pass
+
+    # 6. Waybar fallback CSS
+    (CURRENT_DIR / "waybar-colors.css").write_text(
+        f"@define-color bg {c['bg']};\n"
+        f"@define-color surface {c['surface']};\n"
+        f"@define-color fg {c['fg']};\n"
+        f"@define-color muted {c['muted']};\n"
+        f"@define-color accent {c['accent']};\n"
+        f"@define-color accent2 {c['accent2']};\n"
+        f"@define-color border {c['border']};\n"
+        f"@define-color red {c['red']};\n"
+        f"@define-color green {c['green']};\n"
+        f"@define-color yellow {c['yellow']};\n"
+    )
+
+    # 7. Fuzzel colors
+    (CURRENT_DIR / "fuzzel-colors.ini").write_text(
+        f"[colors]\n"
+        f"background={hex_no_hash(c['bg'])}{alpha_hex(glass['panel_opacity']) if glass else 'ee'}\n"
+        f"text={hex_no_hash(c['fg'])}ff\n"
+        f"match={hex_no_hash(c['accent'])}ff\n"
+        f"selection={hex_no_hash(c['surface'])}ff\n"
+        f"selection-text={hex_no_hash(c['fg'])}ff\n"
+        f"selection-match={hex_no_hash(c['accent2'])}ff\n"
+        f"border={hex_no_hash(c['accent'])}ff\n"
+    )
+
+    # 8. Mako fallback colors
+    (CURRENT_DIR / "mako-colors").write_text(
+        f"background-color={c['bg']}{alpha_hex(glass['panel_opacity']) if glass else 'ee'}\n"
+        f"text-color={c['fg']}\n"
+        f"border-color={c['fg'] + alpha_hex(glass['edge'] / 2) if glass else c['accent']}\n"
+        # mako's own config sets the shape after including this file, so only a section can change it
+        + ("".join(f"\n[urgency={u}]\nborder-radius={max(8, glass['radius'] - 4)}\nborder-size=1\n"
+                   + (f"border-color={c['red']}\n" if u == "critical" else "")
+                   for u in ("low", "normal", "critical")) if glass else "")
+    )
+
+    # 9. Btop theme
+    btop_dir = pathlib.Path.home() / ".config/btop/themes"
+    btop_dir.mkdir(parents=True, exist_ok=True)
+    (btop_dir / "obuntu.theme").write_text(
+        f'theme[main_bg]="{"" if glass else c["bg"]}"\n'
+        f'theme[main_fg]="{c["fg"]}"\n'
+        f'theme[title]="{c["accent"]}"\n'
+        f'theme[hi_fg]="{c["accent2"]}"\n'
+        f'theme[selected_bg]="{c["surface"]}"\n'
+        f'theme[selected_fg]="{c["accent"]}"\n'
+        f'theme[inactive_fg]="{c["muted"]}"\n'
+        f'theme[proc_misc]="{c["cyan"]}"\n'
+        f'theme[cpu_box]="{c["border"]}"\n'
+        f'theme[mem_box]="{c["border"]}"\n'
+        f'theme[net_box]="{c["border"]}"\n'
+        f'theme[proc_box]="{c["border"]}"\n'
+        f'theme[div_line]="{c["border"]}"\n'
+        f'theme[temp_start]="{c["green"]}"\n'
+        f'theme[temp_mid]="{c["yellow"]}"\n'
+        f'theme[temp_end]="{c["red"]}"\n'
+        f'theme[cpu_start]="{c["accent"]}"\n'
+        f'theme[cpu_mid]="{c["accent2"]}"\n'
+        f'theme[cpu_end]="{c["red"]}"\n'
+    )
+
+    # 10. Tmux colors
+    (CURRENT_DIR / "tmux.conf").write_text(
+        f'set -g status-style "bg={c["surface"]},fg={c["fg"]}"\n'
+        f'set -g pane-active-border-style "fg={c["accent"]}"\n'
+        f'set -g pane-border-style "fg={c["border"]}"\n'
+        f'set -g window-status-current-style "bg={c["accent"]},fg={c["bg"]},bold"\n'
+    )
+
+    # 11. Neovim theme hook
+    (CURRENT_DIR / "neovim.lua").write_text(
+        f'-- Auto-generated by obuntu-theme-set ({name})\n'
+        f'return {{\n'
+        f'  name = "{name}",\n'
+        f'  appearance = "{meta.get("appearance", "dark")}",\n'
+        f'  bg = "{c["bg"]}",\n'
+        f'  fg = "{c["fg"]}",\n'
+        f'  accent = "{c["accent"]}",\n'
+        f'}}\n'
+    )
+
+    # 12. GTK3/GTK4 settings and CSS override (your font / icon picks are kept)
+    prefs = ap.prefs()
+    prefer_dark = "0" if meta.get("appearance") == "light" else "1"
+    for gtk_ver in ("gtk-3.0", "gtk-4.0"):
+        gdir = pathlib.Path.home() / ".config" / gtk_ver
+        gdir.mkdir(parents=True, exist_ok=True)
+        # Update keys in place: keeps the cursor theme and anything else set there
+        ini = gdir / "settings.ini"
+        ap.set_ini(ini, "Settings", "gtk-application-prefer-dark-theme", prefer_dark)
+        ap.set_ini(ini, "Settings", "gtk-icon-theme-name", prefs.get("icon_theme") or ap.DEFAULT_ICONS)
+        ap.set_ini(ini, "Settings", "gtk-font-name",
+                   f"{prefs.get('ui_font') or ap.DEFAULT_UI_FONT} {prefs.get('ui_size') or ap.DEFAULT_UI_SIZE}")
+        (gdir / "gtk.css").write_text(
+            f"@define-color window_bg_color {c['bg']};\n"
+            f"@define-color window_fg_color {c['fg']};\n"
+            f"@define-color view_bg_color {c['surface']};\n"
+            f"@define-color view_fg_color {c['fg']};\n"
+            f"@define-color headerbar_bg_color {c['bg']};\n"
+            f"@define-color headerbar_fg_color {c['fg']};\n"
+            f"@define-color accent_bg_color {c['accent']};\n"
+            f"@define-color accent_fg_color {c['bg']};\n"
+            f"@define-color theme_bg_color {c['bg']};\n"
+            f"@define-color theme_base_color {c['surface']};\n"
+            f"@define-color theme_fg_color {c['fg']};\n"
+            f"@define-color theme_text_color {c['fg']};\n"
+            f"@define-color theme_selected_bg_color {c['accent']};\n"
+            f"@define-color theme_selected_fg_color {c['bg']};\n"
+            f"@define-color borders {c['border']};\n"
+        )
+
+    # 12b. Flea file manager live palette (~/.config/flea/colors.toml, hot-reloaded while open)
+    flea_dir = pathlib.Path.home() / ".config/flea"
+    try:
+        flea_dir.mkdir(parents=True, exist_ok=True)
+        (flea_dir / "colors.toml").write_text(
+            f"# Auto-generated by obuntu-theme-set ({name}); Flea reloads this live\n"
+            f'background = "{c["bg"]}"\n'
+            f'dark_background = "{c["surface"]}"\n'
+            f'selection = "{c["surface"]}"\n'
+            f'foreground = "{c["fg"]}"\n'
+            f'bright_foreground = "{c["fg"]}"\n'
+            f'dark_foreground = "{c["muted"]}"\n'
+            f'muted = "{c["muted"]}"\n'
+            f'accent = "{c["accent"]}"\n'
+            f'red = "{c["red"]}"\n'
+            f'orange = "{c["yellow"]}"\n'
+            f'yellow = "{c["yellow"]}"\n'
+            f'green = "{c["green"]}"\n'
+            f'cyan = "{c["cyan"]}"\n'
+            f'blue = "{c["accent"]}"\n'
+            f'magenta = "{c["accent2"]}"\n'
+        )
+    except OSError:
+        pass
+
+    # 13. Bespoke artwork wallpaper if shipped with theme, else rich geometric SVG -> PNG
+    bg_target = None
+    extra = sorted(p for p in (tdir / "backgrounds").glob("*") if p.suffix.lower() in ap.IMAGE_EXTS) \
+        if (tdir / "backgrounds").is_dir() else []
+    cands = [tdir / f"wallpaper{ext}" for ext in (".jpg", ".jpeg", ".png", ".webp")] + extra[:1]
+    for cand in cands:
+        ext = cand.suffix.lower()
+        if cand.is_file():
+            dst_img = CURRENT_DIR / f"wallpaper{ext}"
+            shutil.copy2(cand, dst_img)
+            bg_target = dst_img
+            break
+
+    if bg_target is None:
+        bg_svg = CURRENT_DIR / "wallpaper.svg"
+        generate_wallpaper_svg(bg_svg, meta, c)
+        bg_target = bg_svg
+        if shutil.which("rsvg-convert"):
+            bg_png = CURRENT_DIR / "wallpaper.png"
+            subprocess.run(["rsvg-convert", "-w", "1920", "-h", "1080", str(bg_svg), "-o", str(bg_png)], check=False)
+            if bg_png.is_file():
+                bg_target = bg_png
+
+    # The theme's own background; a wallpaper you picked (obuntu-wallpaper) wins
+    (CURRENT_DIR / "theme-wallpaper").write_text(str(bg_target) + "\n")
+    bg_target = write_wallpaper_conf(bg_target)
+
+    CUR_FILE.write_text(name + "\n")
+    publish_greeter_theme(name, c, bg_target)
+    write_corners(meta)
+    try:
+        apply_extras(name, meta, c)
+    except Exception as e:  # never let an optional extra break theme switching
+        print(f"Theme extras skipped: {e}", file=sys.stderr)
+
+    if reload_apps and os.environ.get("WAYLAND_DISPLAY"):
+        # GTK dark/light & auto-synced Obuntu cursor preference (White on dark, Black on light, or user pick)
+        appearance = meta.get("appearance", "dark")
+        scheme = "prefer-light" if appearance == "light" else "prefer-dark"
+        subprocess.run(["gsettings", "set", "org.gnome.desktop.interface", "color-scheme", scheme],
+                       stderr=subprocess.DEVNULL, check=False)
+        if shutil.which("obuntu-cursor"):
+            subprocess.run(["obuntu-cursor", "apply", appearance], stderr=subprocess.DEVNULL, check=False)
+        # Title bar colours follow the theme
+        subprocess.run(["obuntu-titlebars", "write"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+        subprocess.run(["hyprctl", "reload"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+        apply_corners_live(meta)
+        set_wallpaper_live(bg_target)
+        subprocess.run(["pkill", "-SIGUSR2", "waybar"], stderr=subprocess.DEVNULL, check=False)
+        subprocess.run(["makoctl", "reload"], stderr=subprocess.DEVNULL, check=False)
+        if not quiet:
+            subprocess.run(["notify-send", "-a", "Obuntu", "Theme Applied", f"{meta.get('display_name', name)} ({meta.get('appearance', 'dark')})"],
+                           stderr=subprocess.DEVNULL, check=False)
+
+    print(f"Applied Obuntu theme: {name} ({meta.get('display_name', name)})")
+
+
+# ---- Wallpaper: kept across theme switches; changed in Appearance > Wallpaper ----
+def find_theme_source_bg(name: str) -> pathlib.Path | None:
+    """Original artwork file shipped with a theme (not the copy in current/)."""
+    tdir = list_themes().get(name)
+    if not tdir:
+        return None
+    extra = sorted(p for p in (tdir / "backgrounds").glob("*") if p.suffix.lower() in ap.IMAGE_EXTS) \
+        if (tdir / "backgrounds").is_dir() else []
+    for cand in [tdir / f"wallpaper{ext}" for ext in (".jpg", ".jpeg", ".png", ".webp")] + extra[:1]:
+        if cand.is_file():
+            return cand
+    return None
+
+
+def preserve_current_wallpaper(old_theme: str | None):
+    """Treat themes as colour/surface schemas: switching themes keeps the active desktop background
+    unless the user explicitly opted into wallpaper_follows_theme."""
+    prefs = ap.prefs()
+    if prefs.get("wallpaper_follows_theme"):
+        return
+    w = prefs.get("wallpaper")
+    if w and pathlib.Path(w).is_file():
+        return
+    if not old_theme:
+        return
+    # Prefer the currently active hyprpaper image if it lives outside current/
+    hp = CURRENT_DIR / "hyprpaper.conf"
+    if hp.is_file():
+        for line in hp.read_text().splitlines():
+            s = line.strip()
+            if s.startswith("path ="):
+                p = pathlib.Path(s.split("=", 1)[1].strip())
+                if p.is_file() and p.suffix.lower() in ap.IMAGE_EXTS and p.parent.resolve() != CURRENT_DIR.resolve():
+                    ap.save_prefs(wallpaper=str(p))
+                    return
+    # Otherwise pin the previous theme's original artwork so copying the new theme's wallpaper won't overwrite it
+    src = find_theme_source_bg(old_theme)
+    if src is not None:
+        ap.save_prefs(wallpaper=str(src))
+        return
+    # Previous theme had only a generated SVG/PNG inside current/: preserve a copy
+    for ext in (".png", ".jpg", ".jpeg", ".webp"):
+        cur = CURRENT_DIR / f"wallpaper{ext}"
+        if cur.is_file():
+            kept = CURRENT_DIR / f"kept-wallpaper{ext}"
+            shutil.copy2(cur, kept)
+            ap.save_prefs(wallpaper=str(kept))
+            return
+
+
+def chosen_wallpaper(theme_bg: pathlib.Path) -> pathlib.Path:
+    w = ap.prefs().get("wallpaper")
+    if w:
+        p = pathlib.Path(w)
+        if p.is_file() and p.suffix.lower() in ap.IMAGE_EXTS:
+            return p
+    return theme_bg
+
+
+def write_wallpaper_conf(theme_bg: pathlib.Path) -> pathlib.Path:
+    """Write the hyprpaper block sourced by ~/.config/hypr/hyprpaper.conf."""
+    bg = chosen_wallpaper(theme_bg)
+    (CURRENT_DIR / "hyprpaper.conf").write_text(
+        f"wallpaper {{\n"
+        f"    monitor =\n"
+        f"    path = {bg}\n"
+        f"    fit_mode = cover\n"
+        f"}}\n"
+    )
+    write_lock_picture(bg)
+    return bg
+
+
+# ---- Lock screen behind a glass theme ----
+LOCK_PICTURE = CURRENT_DIR / "lock.jpg"
+
+
+def write_lock_picture(wallpaper: pathlib.Path):
+    """A small, already blurred copy of the wallpaper for hyprlock. Blurring it here instead of while
+    locking keeps the password box as quick to appear as it is on the plain background."""
+    try:
+        wants = json.loads((CURRENT_DIR / "shell.json").read_text()).get("glass")
+    except (OSError, ValueError):
+        wants = None
+    if not wants:
+        LOCK_PICTURE.unlink(missing_ok=True)
+        return
+    try:
+        from PIL import Image, ImageEnhance, ImageFilter
+        with Image.open(wallpaper) as im:
+            im.draft("RGB", (960, 600))
+            im = im.convert("RGB")
+            im.thumbnail((960, 960))
+            im = im.filter(ImageFilter.GaussianBlur(9))
+            im = ImageEnhance.Brightness(im).enhance(min(1.0, wants["blur_brightness"]))
+            tmp = LOCK_PICTURE.with_name(".lock.tmp.jpg")
+            im.save(tmp, quality=90)
+            tmp.replace(LOCK_PICTURE)
+    except Exception as e:      # no Pillow, or a picture it can't read: hyprlock uses the plain colour
+        LOCK_PICTURE.unlink(missing_ok=True)
+        print(f"Lock screen picture skipped: {e}", file=sys.stderr)
+
+
+def glass_lock_conf(c: dict) -> str:
+    """hyprlock draws by zindex, then in file order. These sit above hyprlock.conf's plain background
+    (zindex -1, still there if the picture can't load) and below its clock and password box."""
+    return (f"\nbackground {{\n    monitor =\n    path = {LOCK_PICTURE}\n    color = $ubu_bg\n    zindex = 0\n}}\n"
+            f"\nshape {{\n    monitor =\n    size = 460, 500\n    color = rgba({hex_no_hash(c['bg'])}80)\n"
+            f"    rounding = 36\n    border_size = 1\n    border_color = rgba({hex_no_hash(c['fg'])}40)\n"
+            f"    position = 0, 75\n    halign = center\n    valign = center\n    zindex = 0\n}}\n")
+
+
+def set_wallpaper_live(bg: pathlib.Path):
+    if not os.environ.get("WAYLAND_DISPLAY") or bg.suffix.lower() not in ap.IMAGE_EXTS:
+        return
+    if subprocess.run(["pgrep", "-x", "hyprpaper"], stdout=subprocess.DEVNULL).returncode != 0:
+        # Not running: start it; it reads the hyprpaper.conf just written
+        if shutil.which("hyprpaper"):
+            subprocess.Popen(["hyprpaper"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                             stdin=subprocess.DEVNULL, start_new_session=True)
+        return
+    # hyprpaper 0.8: "[monitor],<path>" (empty monitor = every screen)
+    ap.quiet("hyprctl", "hyprpaper", "wallpaper", f",{bg}")
+
+
+def find_theme_bg(name: str) -> pathlib.Path | None:
+    for ext in (".jpg", ".jpeg", ".png", ".webp"):
+        if (CURRENT_DIR / f"wallpaper{ext}").is_file():
+            return CURRENT_DIR / f"wallpaper{ext}"
+    tdir = list_themes().get(name)
+    if tdir:
+        cands = [tdir / f"wallpaper{e}" for e in (".jpg", ".jpeg", ".png", ".webp")]
+        if (tdir / "backgrounds").is_dir():
+            cands += sorted((tdir / "backgrounds").glob("*"))
+        for p in cands:
+            if p.is_file() and p.suffix.lower() in ap.IMAGE_EXTS:
+                return p
+    return None
+
+
+def apply_wallpaper():
+    """Re-apply the background after obuntu-wallpaper changed your pick."""
+    CURRENT_DIR.mkdir(parents=True, exist_ok=True)
+    tw = CURRENT_DIR / "theme-wallpaper"
+    theme_bg = pathlib.Path(tw.read_text().strip()) if tw.is_file() else None
+    name = CUR_FILE.read_text().strip() if CUR_FILE.is_file() else ""
+    if theme_bg is None or not theme_bg.is_file():
+        # Older install without the record: find the theme's background without
+        # re-applying the theme (a wallpaper change never touches the colours)
+        theme_bg = find_theme_bg(name)
+        if theme_bg is None:
+            raise SystemExit("Couldn't find the theme's background; pick a theme once first.")
+        tw.write_text(str(theme_bg) + "\n")
+    bg = write_wallpaper_conf(theme_bg)
+    set_wallpaper_live(bg)
+    if name in list_themes():
+        _, _, c = load_theme(name)
+        publish_greeter_theme(name, c, bg)
+    print(bg)
+
+
+# ---- Window corners: sharp / rounded / the theme's (obuntu-toggle corners) ----
+def corner_radius(meta: dict) -> int | None:
+    """Radius to force, or None for Hyprland's default from hyprland.conf."""
+    mode = ap.prefs().get("corners", "theme")
+    if mode in ap.CORNER_RADIUS:
+        return ap.CORNER_RADIUS[mode]
+    glass = active_glass(meta)
+    r = min(16, glass["radius"]) if glass else meta.get("rounding")
+    if isinstance(r, int) and 0 <= r <= 40:
+        return r
+    return None
+
+
+def write_corners(meta: dict):
+    """~/.config/obuntu/corners.conf, sourced by Hyprland after its decoration block."""
+    r = corner_radius(meta)
+    ap.CORNERS_CONF.parent.mkdir(parents=True, exist_ok=True)
+    ap.CORNERS_CONF.write_text(
+        "# Window corners (Appearance > More, or obuntu-toggle corners). Generated; edit there.\n"
+        + (f"decoration {{\n    rounding = {r}\n}}\n" if r is not None else "# theme default\n")
+        + glass_hypr_conf(meta))
+
+
+# Obuntu's layer-shell surfaces that carry glass. Full-screen ones dim the desktop around their card,
+# so only pixels more solid than that dimming (ignore_alpha) are blurred.
+GLASS_LAYERS = ("quickshell|notifications|launcher|obuntu-(panel|launcher|appgrid|form|polkit|osd|dock-menu|clipboard|"
+                "dictate|shortcuts|voice-profiles|share-picker|pilot-panel|desktop|expose)")
+
+
+def glass_hypr_conf(meta: dict) -> str:
+    """Hyprland's side of a glass theme: blur, rim, shadows and which surfaces get them. Lives in
+    corners.conf because every install already sources it, after the defaults it changes."""
+    glass = active_glass(meta)
+    if not glass:
+        return ""
+    light = meta.get("appearance") == "light"
+    edge = lambda share: alpha_hex(min(1.0, glass["edge"] * share))
+    return f"""
+# Glass surfaces of the current theme (its theme.toml [glass] table)
+general {{
+    border_size = 1
+    col.active_border = rgba(d8f3ff{edge(1.15)}) rgba(ffffff{edge(0.45)}) rgba(e8d4ff{edge(0.85)}) rgba(ffffff{edge(1.05)}) 45deg
+    col.inactive_border = rgba({'000000' if light else 'ffffff'}{edge(0.28)})
+}}
+decoration {{
+    rounding_power = 2.8
+    blur {{
+        enabled = true
+        size = {glass['blur_size']}
+        passes = {glass['blur_passes']}
+        contrast = {glass['blur_contrast']}
+        brightness = {glass['blur_brightness']}
+        vibrancy = {glass['blur_vibrancy']}
+        vibrancy_darkness = 0.25
+        noise = 0.004
+        new_optimizations = true
+        popups = true
+        popups_ignorealpha = 0.24
+    }}
+    shadow {{
+        enabled = {'true' if glass['shadow'] > 0 else 'false'}
+        range = 28
+        render_power = 3
+        offset = 0 8
+        color = rgba(000000{alpha_hex(glass['shadow'])})
+        color_inactive = rgba(000000{alpha_hex(glass['shadow'] / 2)})
+    }}
+}}
+animations {{
+    bezier = obuntuGlass, 0.25, 1.18, 0.42, 1.0
+    animation = windowsIn, 1, 3, obuntuGlass, popin 88%
+    animation = windowsMove, 1, 3, obuntuGlass, slide
+    animation = layersIn, 1, 3, obuntuGlass, popin 92%
+    animation = layersOut, 1, 2, obuntuGlass, fade
+}}
+layerrule {{
+    name = obuntu-glass
+    match:namespace = ^({GLASS_LAYERS})$
+    blur = on
+    blur_popups = on
+    ignore_alpha = 0.24
+}}
+# The dock nearly always sits on the wallpaper, so it reuses Hyprland's cached wallpaper blur (cheaper)
+layerrule {{
+    name = obuntu-glass-dock
+    match:namespace = ^(obuntu-dock)$
+    blur = on
+    blur_popups = on
+    ignore_alpha = 0.24
+    xray = on
+}}
+"""
+
+
+def apply_glass():
+    """Re-apply the current theme if its glass should now be on or off (Power saver or Reduce transparency
+    changed; the shell calls this). Does nothing for other themes or when nothing changes."""
+    name = CUR_FILE.read_text().strip() if CUR_FILE.is_file() else ""
+    if name not in list_themes():
+        return
+    meta = load_theme(name)[1]
+    if not meta.get("glass") or active_glass(meta) == ap.load_json(CURRENT_DIR / "shell.json").get("glass"):
+        return
+    apply_theme(name, quiet=True)
+    if perf_mode() == "quiet":      # the reload above brought back the animations Quiet mode turns off
+        ap.quiet("hyprctl", "keyword", "animations:enabled", "false")
+
+
+def apply_corners_live(meta: dict):
+    if os.environ.get("WAYLAND_DISPLAY"):
+        r = corner_radius(meta)
+        ap.quiet("hyprctl", "keyword", "decoration:rounding", str(ap.DEFAULT_RADIUS if r is None else r))
+
+
+def apply_corners():
+    name = CUR_FILE.read_text().strip() if CUR_FILE.is_file() else ""
+    meta = load_theme(name)[1] if name in list_themes() else {}
+    write_corners(meta)
+    apply_corners_live(meta)
+
+
+# ---- Optional extras (off unless you turn them on): VS Code / VSCodium, Qt ----
+VSCODE_APPS = (("Code", "code"), ("VSCodium", "codium"), ("Code - OSS", "code-oss"))
+VSCODE_MANAGED = STATE_DIR / "vscode-managed.json"
+
+
+def extras_state() -> dict:
+    d = ap.load_json(ap.EXTRAS)
+    return {
+        "vscode": bool(d.get("vscode")), "qt": bool(d.get("qt")),
+        "vscode_found": any((ap.CFG / dn).is_dir() or shutil.which(b) for dn, b in VSCODE_APPS),
+        "qt6ct_found": bool(shutil.which("qt6ct")),
+    }
+
+
+def jsonc_loads(text: str):
+    """VS Code's settings.json allows comments and trailing commas."""
+    out, i, n, in_str = [], 0, len(text), False
+    while i < n:
+        ch = text[i]
+        if in_str:
+            out.append(ch)
+            if ch == "\\" and i + 1 < n:
+                out.append(text[i + 1])
+                i += 2
+                continue
+            if ch == '"':
+                in_str = False
+            i += 1
+            continue
+        if ch == '"':
+            in_str = True
+        elif text.startswith("//", i):
+            j = text.find("\n", i)
+            i = n if j < 0 else j
+            continue
+        elif text.startswith("/*", i):
+            j = text.find("*/", i + 2)
+            i = n if j < 0 else j + 2
+            continue
+        out.append(ch)
+        i += 1
+    s = re.sub(r",(\s*[}\]])", r"\1", "".join(out))
+    return json.loads(s) if s.strip() else {}
+
+
+def vscode_colors(c: dict) -> dict:
+    sel = c["accent"] + "44"
+    return {
+        "editor.background": c["bg"], "editor.foreground": c["fg"],
+        "editorCursor.foreground": c["accent"], "editor.selectionBackground": sel,
+        "editor.lineHighlightBackground": c["surface"], "editorLineNumber.foreground": c["muted"],
+        "editorLineNumber.activeForeground": c["fg"], "editorGroupHeader.tabsBackground": c["bg"],
+        "tab.activeBackground": c["surface"], "tab.inactiveBackground": c["bg"],
+        "tab.activeForeground": c["fg"], "tab.inactiveForeground": c["muted"], "tab.border": c["bg"],
+        "sideBar.background": c["bg"], "sideBar.foreground": c["fg"], "sideBarSectionHeader.background": c["surface"],
+        "activityBar.background": c["bg"], "activityBar.foreground": c["fg"],
+        "activityBar.inactiveForeground": c["muted"], "activityBarBadge.background": c["accent"],
+        "activityBarBadge.foreground": c["bg"], "titleBar.activeBackground": c["bg"],
+        "titleBar.activeForeground": c["fg"], "titleBar.inactiveBackground": c["bg"],
+        "statusBar.background": c["surface"], "statusBar.foreground": c["fg"],
+        "panel.background": c["bg"], "panel.border": c["border"], "focusBorder": c["accent"],
+        "button.background": c["accent"], "button.foreground": c["bg"],
+        "input.background": c["surface"], "input.foreground": c["fg"], "dropdown.background": c["surface"],
+        "list.activeSelectionBackground": c["surface"], "list.hoverBackground": c["surface"],
+        "textLink.foreground": c["accent"], "badge.background": c["accent"], "badge.foreground": c["bg"],
+        "terminal.background": c["bg"], "terminal.foreground": c["fg"], "terminalCursor.foreground": c["accent"],
+        "terminal.ansiBlack": c["surface"], "terminal.ansiRed": c["red"], "terminal.ansiGreen": c["green"],
+        "terminal.ansiYellow": c["yellow"], "terminal.ansiBlue": c["accent"], "terminal.ansiMagenta": c["accent2"],
+        "terminal.ansiCyan": c.get("cyan", c["accent"]), "terminal.ansiWhite": c["fg"],
+        "terminal.ansiBrightBlack": c["muted"], "terminal.ansiBrightRed": c["red"],
+        "terminal.ansiBrightGreen": c["green"], "terminal.ansiBrightYellow": c["yellow"],
+        "terminal.ansiBrightBlue": c["accent"], "terminal.ansiBrightMagenta": c["accent2"],
+        "terminal.ansiBrightCyan": c.get("cyan", c["accent"]), "terminal.ansiBrightWhite": c["fg"],
+    }
+
+
+def apply_vscode(c: dict, meta: dict, on: bool):
+    """Theme colours go in workbench.colorCustomizations. Values you had for the same
+    keys (and your colour theme) are remembered and put back when you turn this off."""
+    state = ap.load_json(VSCODE_MANAGED)
+    managed = state.get("keys", [])
+    if not on and not managed:
+        return
+    cols = vscode_colors(c) if on else {}
+    orig_all = state.get("orig", {})
+    for dn, binary in VSCODE_APPS:
+        if not ((ap.CFG / dn).is_dir() or (on and shutil.which(binary))):
+            continue
+        f = ap.CFG / dn / "User/settings.json"
+        text = f.read_text() if f.is_file() else ""
+        try:
+            data = jsonc_loads(text)
+        except ValueError:
+            print(f"Skipped {f}: it isn't valid JSON", file=sys.stderr)
+            continue
+        if not isinstance(data, dict):
+            continue
+        bak = f.with_name("settings.json.obuntu-backup")
+        if text and not bak.exists():
+            shutil.copy2(f, bak)
+        cc = data.get("workbench.colorCustomizations")
+        cc = dict(cc) if isinstance(cc, dict) else {}
+        orig = orig_all.get(dn)
+        if orig is None:     # first time: remember what was there before us
+            orig = {"colors": {k: cc[k] for k in cols if k in cc}, "theme": data.get("workbench.colorTheme")}
+        for k in managed:
+            cc.pop(k, None)
+        if on:
+            cc.update(cols)
+            data["workbench.colorTheme"] = "Default Light Modern" if meta.get("appearance") == "light" else "Default Dark Modern"
+            orig_all[dn] = orig
+        else:
+            cc.update(orig.get("colors", {}))
+            if orig.get("theme"):
+                data["workbench.colorTheme"] = orig["theme"]
+            else:
+                data.pop("workbench.colorTheme", None)
+            orig_all.pop(dn, None)
+        if cc:
+            data["workbench.colorCustomizations"] = cc
+        else:
+            data.pop("workbench.colorCustomizations", None)
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text(json.dumps(data, indent=4) + "\n")
+    STATE_DIR.mkdir(parents=True, exist_ok=True)
+    VSCODE_MANAGED.write_text(json.dumps({"keys": sorted(cols), "orig": orig_all if on else {}}) + "\n")
+
+
+QT_SCHEME = ap.CFG / "qt6ct/colors/obuntu.conf"
+
+
+def apply_qt(c: dict, on: bool):
+    if not shutil.which("qt6ct"):
+        return
+    conf = ap.CFG / "qt6ct/qt6ct.conf"
+    if not on:
+        if conf.is_file() and str(QT_SCHEME) in conf.read_text():
+            ap.set_ini(conf, "Appearance", "custom_palette", "false")
+        return
+
+    def roles(text: str, muted_text: bool) -> str:
+        t = c["muted"] if muted_text else text
+        # qt6ct order: WindowText Button Light Midlight Dark Mid Text BrightText ButtonText
+        # Base Window Shadow Highlight HighlightedText Link LinkVisited AlternateBase
+        # NoRole ToolTipBase ToolTipText PlaceholderText
+        cols = [t, c["surface"], c["border"], c["surface"], c["bg"], c["border"], t, c["fg"], t,
+                c["surface"], c["bg"], "#000000", c["accent"], c["bg"], c["accent"], c["accent2"],
+                c["bg"], c["bg"], c["surface"], c["fg"], c["muted"]]
+        return ", ".join("#ff" + x.lstrip("#").lower() for x in cols)
+
+    QT_SCHEME.parent.mkdir(parents=True, exist_ok=True)
+    QT_SCHEME.write_text("[ColorScheme]\n"
+                         f"active_colors={roles(c['fg'], False)}\n"
+                         f"disabled_colors={roles(c['fg'], True)}\n"
+                         f"inactive_colors={roles(c['fg'], False)}\n")
+    ap.set_ini(conf, "Appearance", "custom_palette", "true")
+    ap.set_ini(conf, "Appearance", "color_scheme_path", str(QT_SCHEME))
+
+
+def apply_extras(name: str, meta: dict, c: dict):
+    st = extras_state()
+    apply_vscode(c, meta, st["vscode"])
+    apply_qt(c, st["qt"])
+
+
+def set_extra(key: str, on: bool):
+    if key not in ("vscode", "qt"):
+        raise SystemExit("Extras: vscode or qt")
+    d = ap.load_json(ap.EXTRAS)
+    d[key] = on
+    ap.save_json(ap.EXTRAS, d)
+    name = CUR_FILE.read_text().strip() if CUR_FILE.is_file() else ""
+    if name in list_themes():
+        _, meta, c = load_theme(name)
+        if key == "vscode":
+            apply_vscode(c, meta, on)
+        else:
+            apply_qt(c, on)
+    print(json.dumps(extras_state()))
+
+
+# ---- Install a theme from Git / remove one you installed ----
+REQUIRED_COLORS = ("bg", "surface", "fg", "muted", "accent", "accent2", "border", "red", "green", "yellow", "cyan")
+HEX_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
+URL_RE = re.compile(r"^(https://[\w.-]+(:\d+)?/|ssh://[\w.@-]+/|git@[\w.-]+:)[\w./~+@-]+$")
+
+
+class ThemeError(Exception):
+    pass
+
+
+def name_from_url(url: str) -> str:
+    base = url.rstrip("/").rsplit("/", 1)[-1].rsplit(":", 1)[-1]
+    base = re.sub(r"\.git$", "", base).lower()
+    base = re.sub(r"^obuntu-theme-|^obuntu-|^omarchy-|-theme$|-obuntu$", "", base)
+    return re.sub(r"[^a-z0-9]+", "-", base).strip("-")[:40]
+
+
+def _mix(a: str, b: str, share: float) -> str:
+    """`a` with `share` of `b` mixed in (both #rrggbb)."""
+    return "#" + "".join(f"{round(int(a[i:i + 2], 16) * (1 - share) + int(b[i:i + 2], 16) * share):02x}" for i in (1, 3, 5))
+
+
+def from_terminal_colors(data: dict) -> dict | None:
+    """Most shared desktop themes (Omarchy's, for one) keep a flat colors.toml: background, foreground and the
+    terminal's color0-color15. Returns Obuntu's eleven colours for such a file, else None."""
+    def hexed(*keys: str) -> str:
+        return next((data[k].lower() for k in keys if isinstance(data.get(k), str) and HEX_RE.match(data[k])), "")
+    bg, fg = hexed("background"), hexed("foreground")
+    ansi = {name: hexed(f"color{n}", name) for name, n in (("red", 1), ("green", 2), ("yellow", 3), ("blue", 4), ("magenta", 5), ("cyan", 6))}
+    if not (bg and fg and all(ansi.values())):
+        return None
+    muted = hexed("muted", "color8")
+    return {"bg": bg, "surface": _mix(bg, fg, 0.10), "fg": fg, "muted": muted if muted and muted != bg else _mix(bg, fg, 0.55),
+            "accent": hexed("accent") or ansi["blue"], "accent2": ansi["magenta"], "border": _mix(bg, fg, 0.24),
+            "red": ansi["red"], "green": ansi["green"], "yellow": ansi["yellow"], "cyan": ansi["cyan"]}
+
+
+def validate_colors(path: pathlib.Path) -> dict:
+    try:
+        data = tomllib.loads(path.read_text())
+    except (tomllib.TOMLDecodeError, UnicodeDecodeError) as e:
+        raise ThemeError(f"colors.toml isn't valid TOML: {e}")
+    cols = data.get("colors")
+    if not isinstance(cols, dict):
+        cols = from_terminal_colors(data)
+    if not isinstance(cols, dict):
+        raise ThemeError("colors.toml needs either a [colors] table (see any theme in /usr/share/obuntu/themes) "
+                         "or background, foreground and color1 to color6.")
+    missing = [k for k in REQUIRED_COLORS if k not in cols]
+    if missing:
+        raise ThemeError("colors.toml is missing: " + ", ".join(missing))
+    bad = [k for k in REQUIRED_COLORS if not isinstance(cols[k], str) or not HEX_RE.match(cols[k])]
+    if bad:
+        raise ThemeError("These colours must look like \"#1e1e2e\": " + ", ".join(bad))
+    return cols
+
+
+def install_theme(url: str, name: str = "", force: bool = False) -> str:
+    url = url.strip()
+    if not URL_RE.match(url):
+        raise ThemeError("That doesn't look like a Git address (https://… or git@…).")
+    name = re.sub(r"[^a-z0-9]+", "-", (name or name_from_url(url)).lower()).strip("-")
+    if not name:
+        raise ThemeError("Couldn't work out a name for this theme.")
+    if (THEMES_DIR / name).exists():
+        raise ThemeError(f"A built-in theme is already called '{name}'.")
+    dest = USER_THEMES_DIR / name
+    if dest.exists() and not force:
+        raise ThemeError(f"'{name}' is already installed. Remove it first to reinstall.")
+    if not shutil.which("git"):
+        raise ThemeError("git isn't installed.")
+    with tempfile.TemporaryDirectory(prefix="obuntu-theme-") as tmp:
+        repo = pathlib.Path(tmp) / "repo"
+        env = dict(os.environ, GIT_TERMINAL_PROMPT="0", GIT_ASKPASS="true", SSH_ASKPASS="true")
+        try:
+            r = subprocess.run(["git", "clone", "--quiet", "--depth", "1", "--no-recurse-submodules",
+                                "--", url, str(repo)], env=env, capture_output=True, text=True, timeout=180)
+        except subprocess.TimeoutExpired:
+            raise ThemeError("Downloading took too long.")
+        if r.returncode != 0:
+            raise ThemeError("Couldn't download it: " + (r.stderr.strip().splitlines() or ["git failed"])[-1])
+        if not (repo / "colors.toml").is_file():
+            raise ThemeError("No colors.toml at the top of that repository, so it isn't an Obuntu theme.")
+        cols = validate_colors(repo / "colors.toml")
+        meta, glass = {}, None
+        if (repo / "theme.toml").is_file():
+            try:
+                info = tomllib.loads((repo / "theme.toml").read_text())
+                meta, glass = info.get("theme", {}) or {}, clean_glass(info.get("glass"))
+            except (tomllib.TOMLDecodeError, UnicodeDecodeError):
+                meta = {}
+        appearance = meta.get("appearance")
+        if appearance not in ("dark", "light"):
+            bg = cols["bg"].lstrip("#")
+            lum = sum(int(bg[i:i + 2], 16) * w for i, w in ((0, .299), (2, .587), (4, .114)))
+            appearance = "light" if lum > 140 else "dark"
+        display = str(meta.get("display_name") or name.replace("-", " ").title())[:60]
+        lines = ["[theme]", f"name = {json.dumps(name)}", f"display_name = {json.dumps(display)}",
+                 f"appearance = {json.dumps(appearance)}"]
+        if isinstance(meta.get("rounding"), int) and 0 <= meta["rounding"] <= 40:
+            lines.append(f"rounding = {meta['rounding']}")
+        if glass:
+            lines += ["", "[glass]"] + [f"{k} = {v}" for k, v in glass.items()]
+        # Copy only data we understand (colours, theme info, images), never scripts
+        stage = pathlib.Path(tmp) / "stage"
+        stage.mkdir()
+        (stage / "colors.toml").write_text("[colors]\n" + "".join(f"{k} = {json.dumps(cols[k])}\n" for k in REQUIRED_COLORS))
+        (stage / "theme.toml").write_text("\n".join(lines) + "\n")
+        (stage / "source").write_text(url + "\n")
+        limit = 40 * 1024 * 1024
+        for ext in ap.IMAGE_EXTS:
+            w = repo / f"wallpaper{ext}"
+            if w.is_file() and not w.is_symlink() and w.stat().st_size < limit:
+                shutil.copyfile(w, stage / f"wallpaper{ext}")
+                break
+        for sub in ("backgrounds", "wallpapers"):
+            src = repo / sub
+            if src.is_dir() and not src.is_symlink():
+                imgs = [p for p in sorted(src.iterdir()) if p.is_file() and not p.is_symlink()
+                        and p.suffix.lower() in ap.IMAGE_EXTS and p.stat().st_size < limit][:24]
+                if imgs:
+                    (stage / "backgrounds").mkdir(exist_ok=True)
+                    for p in imgs:
+                        shutil.copyfile(p, stage / "backgrounds" / re.sub(r"[^\w.-]", "_", p.name))
+                    if not list(stage.glob("wallpaper.*")):       # no picture of its own: the first one is the theme's
+                        shutil.copyfile(imgs[0], stage / f"wallpaper{imgs[0].suffix.lower()}")
+        USER_THEMES_DIR.mkdir(parents=True, exist_ok=True)
+        if dest.exists():
+            shutil.rmtree(dest)
+        shutil.copytree(stage, dest)
+    return name
+
+
+def remove_theme(name: str):
+    d = USER_THEMES_DIR / name
+    if not re.fullmatch(r"[\w.-]+", name or "") or name in (".", "..") or not d.is_dir():
+        raise ThemeError(f"'{name}' isn't a theme you installed (built-in themes can't be removed).")
+    cur = CUR_FILE.read_text().strip() if CUR_FILE.is_file() else ""
+    mode = theme_info(name)["appearance"] if cur == name else ""
+    if d.is_symlink():
+        d.unlink()
+    else:
+        shutil.rmtree(d)
+    if mode:
+        apply_theme(theme_for_mode(mode))
+
+
+def form(*args: str) -> int:
+    return subprocess.run(["obuntu-form", *args], stdout=subprocess.DEVNULL).returncode
+
+
+def install_gui():
+    spec = {"title": "Install a theme", "icon": "󰏘", "ok": "Install",
+            "text": "Paste the Git address of a theme: one made for Obuntu, or an Omarchy theme with a "
+                    "colors.toml. Only its colours and images are copied, never scripts.",
+            "fields": [{"id": "url", "type": "text", "label": "Git address",
+                        "placeholder": "https://github.com/someone/obuntu-theme-name"}]}
+    r = subprocess.run(["obuntu-form", "--get", "url", json.dumps(spec)], capture_output=True, text=True)
+    if r.returncode != 0 or not r.stdout.strip():
+        return r.returncode if r.returncode == 2 else 0
+    ap.notify("Installing theme", "Downloading…")
+    try:
+        name = install_theme(r.stdout.strip())
+    except ThemeError as e:
+        form("--info", "Couldn't install that theme", str(e))
+        return 1
+    disp = theme_info(name)["display_name"]
+    if form("--confirm", "Theme installed", f"{disp} is in your themes. Use it now?", "Use it") == 0:
+        apply_theme(name)
+        remember_mode_choice(name)
+    return 0
+
+
+def remove_gui(name: str):
+    try:
+        disp = theme_info(name)["display_name"]
+    except SystemExit:
+        return 1
+    if form("--confirm", f"Remove {disp}?", "It's deleted from ~/.config/obuntu/themes. "
+            "If it's the theme in use, your last theme of the same kind comes back.", "Remove") != 0:
+        return 0
+    try:
+        remove_theme(name)
+    except ThemeError as e:
+        form("--info", "Couldn't remove it", str(e))
+        return 1
+    return 0
+
+
+# ---- Dark / light mode: remembers your favourite theme of each kind ----
+PAIRS = {"catppuccin": "catppuccin-latte", "rose-pine": "rose-pine-dawn", "liquid-glass": "liquid-glass-light"}
+DEFAULT_FOR = {"dark": "obuntu-obsidian", "light": "catppuccin-latte"}
+
+
+def theme_info(name: str) -> dict:
+    tdir, meta, c = load_theme(name)
+    return {"name": name, "display_name": meta.get("display_name", name),
+            "appearance": meta.get("appearance", "dark"),
+            "colors": {k: c.get(k) for k in ("bg", "surface", "fg", "muted", "accent", "accent2", "red", "green", "yellow")},
+            "wallpaper": str(next(iter(sorted(tdir.glob("wallpaper.*"))), "")) if tdir else "",
+            "user": tdir.parent == USER_THEMES_DIR}
+
+
+def remember_mode_choice(name: str):
+    try:
+        mode = theme_info(name)["appearance"]
+        STATE_DIR.mkdir(parents=True, exist_ok=True)
+        (STATE_DIR / f"theme-{mode}").write_text(name + "\n")
+    except Exception:
+        pass
+
+
+def theme_for_mode(mode: str) -> str:
+    themes = list_themes()
+    cur = CUR_FILE.read_text().strip() if CUR_FILE.is_file() else ""
+    if cur in themes and theme_info(cur)["appearance"] == mode:
+        return cur
+    # Your last theme of that kind first (dark -> light -> dark lands back on your
+    # dark theme), then the same family (Catppuccin <-> Latte), then the default
+    last = STATE_DIR / f"theme-{mode}"
+    if last.is_file() and last.read_text().strip() in themes:
+        return last.read_text().strip()
+    for d, l in PAIRS.items():
+        if mode == "light" and cur == d and l in themes:
+            return l
+        if mode == "dark" and cur == l and d in themes:
+            return d
+    if DEFAULT_FOR[mode] in themes:
+        return DEFAULT_FOR[mode]
+    return next(t for t in themes if theme_info(t)["appearance"] == mode)
+
+
+def main():
+    p = argparse.ArgumentParser(description="Obuntu Unified Theme Engine")
+    p.add_argument("theme", nargs="?", help="Theme name to apply")
+    p.add_argument("--list", action="store_true", help="List available themes")
+    p.add_argument("--current", action="store_true", help="Print current theme")
+    p.add_argument("--cycle", action="store_true", help="Cycle to next theme")
+    p.add_argument("--rollback", action="store_true", help="Rollback to previous theme")
+    p.add_argument("--no-reload", action="store_true", help="Generate files without reloading desktop")
+    p.add_argument("--json", action="store_true", help="With --list: themes with names, appearance and colours")
+    p.add_argument("--mode", choices=["dark", "light", "toggle"], help="Switch to your dark or light theme")
+    p.add_argument("--install", metavar="GIT_URL", help="Install a theme from a Git repository (needs colors.toml)")
+    p.add_argument("--name", help="With --install: name to install it as")
+    p.add_argument("--apply", action="store_true", help="With --install: switch to it afterwards")
+    p.add_argument("--install-gui", action="store_true", help="Ask for a Git address in a form, then install")
+    p.add_argument("--remove", metavar="NAME", help="Remove a theme you installed")
+    p.add_argument("--remove-gui", metavar="NAME", help="Confirm in a form, then remove")
+    p.add_argument("--apply-wallpaper", action="store_true", help="Re-apply the background (your pick or the theme's)")
+    p.add_argument("--reset-wallpaper", action="store_true",
+                   help="Drop your own background pick and use the theme's (alone, or with a theme change)")
+    p.add_argument("--apply-corners", action="store_true", help="Re-apply window corners from appearance.json")
+    p.add_argument("--apply-glass", action="store_true",
+                   help="Re-apply a glass theme after Power saver or Reduce transparency changed (does nothing on other themes)")
+    p.add_argument("--extra", nargs=2, metavar=("vscode|qt", "on|off"), help="Opt in/out of theming VS Code or Qt apps")
+    p.add_argument("--extras-json", action="store_true", help="Print the extras' state as JSON")
+    args = p.parse_args()
+
+    if args.reset_wallpaper:
+        ap.save_prefs(wallpaper=None)
+        if not (args.theme or args.mode or args.cycle or args.rollback):
+            apply_wallpaper()
+            return
+    if args.install:
+        try:
+            name = install_theme(args.install, args.name or "")
+        except ThemeError as e:
+            raise SystemExit(str(e))
+        print(f"Installed theme: {name}")
+        if args.apply:
+            apply_theme(name, reload_apps=not args.no_reload)
+            remember_mode_choice(name)
+        return
+    if args.install_gui:
+        sys.exit(install_gui())
+    if args.remove:
+        try:
+            remove_theme(args.remove)
+        except ThemeError as e:
+            raise SystemExit(str(e))
+        print(f"Removed theme: {args.remove}")
+        return
+    if args.remove_gui:
+        sys.exit(remove_gui(args.remove_gui))
+    if args.apply_wallpaper:
+        apply_wallpaper()
+        return
+    if args.apply_corners:
+        apply_corners()
+        return
+    if args.apply_glass:
+        apply_glass()
+        return
+    if args.extra:
+        set_extra(args.extra[0], args.extra[1] in ("on", "1", "true", "yes"))
+        return
+    if args.extras_json:
+        print(json.dumps(extras_state()))
+        return
+
+    if args.mode:
+        mode = args.mode
+        if mode == "toggle":
+            cur = CUR_FILE.read_text().strip() if CUR_FILE.is_file() else ""
+            mode = "dark" if cur in list_themes() and theme_info(cur)["appearance"] == "light" else "light"
+        # The theme being left is the one to come back to (it may predate this memory)
+        cur = CUR_FILE.read_text().strip() if CUR_FILE.is_file() else ""
+        if cur in list_themes():
+            remember_mode_choice(cur)
+        name = theme_for_mode(mode)
+        apply_theme(name, reload_apps=not args.no_reload)
+        remember_mode_choice(name)
+        return
+    if args.list and args.json:
+        cur = CUR_FILE.read_text().strip() if CUR_FILE.is_file() else ""
+        out = []
+        for t in list_themes():
+            try:
+                i = theme_info(t)
+            except Exception:
+                continue
+            i["current"] = t == cur
+            out.append(i)
+        print(json.dumps(out))
+        return
+
+    themes = list(list_themes().keys())
+    if args.list:
+        cur = CUR_FILE.read_text().strip() if CUR_FILE.is_file() else ""
+        for t in themes:
+            mark = "*" if t == cur else " "
+            print(f"{mark} {t}")
+        return
+    if args.current:
+        print(CUR_FILE.read_text().strip() if CUR_FILE.is_file() else "none")
+        return
+    if args.rollback:
+        if not PREV_FILE.is_file():
+            raise SystemExit("No previous theme recorded for rollback.")
+        apply_theme(PREV_FILE.read_text().strip(), reload_apps=not args.no_reload)
+        return
+    if args.cycle:
+        cur = CUR_FILE.read_text().strip() if CUR_FILE.is_file() else ""
+        idx = (themes.index(cur) + 1) % len(themes) if cur in themes else 0
+        apply_theme(themes[idx], reload_apps=not args.no_reload)
+        return
+    if not args.theme:
+        p.print_help()
+        return
+    apply_theme(args.theme, reload_apps=not args.no_reload)
+    remember_mode_choice(args.theme)
+
+
+if __name__ == "__main__":
+    main()

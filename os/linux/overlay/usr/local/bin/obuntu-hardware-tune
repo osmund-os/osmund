@@ -1,0 +1,417 @@
+#!/usr/bin/env bash
+# Obuntu Adaptive Hardware Tuner
+# Auto-detects CPU (Intel/AMD/ARM), hybrid P/E topology, GPU topology (Hybrid Optimus/RTX/iGPU),
+# Dell Precision 7680 & laptop battery thresholds, Thunderbolt 4, NVMe IRQ affinity, LUKS2 NVMe
+# workqueue bypass, nvidia-powerd Dynamic Boost, and TPM2.
+set -euo pipefail
+
+VENDOR="$(cat /sys/class/dmi/id/sys_vendor 2>/dev/null || echo Unknown)"
+MODEL="$(cat /sys/class/dmi/id/product_name 2>/dev/null || echo Unknown)"
+ARCH="$(uname -m)"
+# What apply actually did (reported in the summary line instead of a fixed claim list)
+RESULTS=()
+
+pin_nvme_irqs_to_ecores() {
+  # On hybrid Intel CPUs (e.g. Raptor Lake 8P+12E), move NVMe MSI-X interrupts onto E-cores
+  # so P-cores run memory-bound LLM decode & interactive work with zero NVMe IRQ jitter.
+  local e_cpus=""
+  [[ -r /sys/devices/cpu_atom/cpus ]] && e_cpus="$(tr -d '[:space:]' < /sys/devices/cpu_atom/cpus 2>/dev/null || true)"
+  [[ -z "$e_cpus" ]] && return 0
+
+  local count=0 irq
+  while IFS= read -r irq; do
+    [[ -n "$irq" && -w "/proc/irq/${irq}/smp_affinity_list" ]] || continue
+    if echo "$e_cpus" > "/proc/irq/${irq}/smp_affinity_list" 2>/dev/null; then
+      count=$((count + 1))
+    fi
+  done < <(awk '/nvme[0-9]+q[0-9]+/{gsub(":", "", $1); print $1}' /proc/interrupts 2>/dev/null || true)
+
+  if [[ "$count" -gt 0 ]]; then
+    echo "[obuntu-hw] Pinned ${count} NVMe IRQ queues to E-cores (${e_cpus})."
+    RESULTS+=("NVMe IRQs on E-cores: ${count}")
+  fi
+}
+
+tune_luks_nvme_workqueues() {
+  # Eliminate dm-crypt read/write kernel workqueue latency on NVMe-backed LUKS2 volumes.
+  command -v cryptsetup >/dev/null 2>&1 || return 0
+  command -v lsblk >/dev/null 2>&1 || return 0
+  [[ "$(id -u)" -eq 0 ]] || return 0
+  [[ -f /.dockerenv ]] && return 0
+
+  local mapper dev status_out err
+  for dev in /dev/mapper/*; do
+    [[ -b "$dev" ]] || continue
+    mapper="$(basename "$dev")"
+    [[ "$mapper" == "control" ]] && continue
+    status_out="$(cryptsetup status "$mapper" 2>/dev/null || true)"
+    echo "$status_out" | grep -qi "type:[[:space:]]*LUKS2" || continue
+    echo "$status_out" | grep -qi "/dev/nvme" || continue
+    if echo "$status_out" | grep -q "no_read_workqueue"; then
+      echo "[obuntu-hw] LUKS2 NVMe workqueue bypass already active on ${mapper}."
+      RESULTS+=("LUKS2 fast-path active on ${mapper}")
+      continue
+    fi
+    # `cryptsetup refresh` has to unlock a keyslot, so at boot (no passphrase, stdin
+    # closed) it normally fails. Verify the flags really took effect before claiming it.
+    if err="$(cryptsetup refresh --batch-mode --perf-no_read_workqueue --perf-no_write_workqueue --persistent "$mapper" </dev/null 2>&1)" \
+       && cryptsetup status "$mapper" 2>/dev/null | grep -q "no_read_workqueue"; then
+      echo "[obuntu-hw] Enabled LUKS2 NVMe workqueue bypass on ${mapper}."
+      RESULTS+=("LUKS2 fast-path enabled on ${mapper}")
+    else
+      echo "[obuntu-hw] LUKS2 NVMe workqueue bypass NOT applied on ${mapper}: ${err:-flags not active after refresh}" >&2
+      echo "[obuntu-hw]   To enable: add 'no-read-workqueue,no-write-workqueue' to its options in /etc/crypttab, then 'sudo update-initramfs -u' (next boot)." >&2
+      RESULTS+=("LUKS2 fast-path NOT applied on ${mapper}")
+    fi
+  done
+}
+
+enable_nvidia_powerd() {
+  # Enable NVIDIA Dynamic Boost daemon on supported RTX laptops when available
+  [[ "$(id -u)" -eq 0 ]] || return 0
+  [[ -d /run/systemd/system ]] || return 0
+  lspci 2>/dev/null | grep -qi "NVIDIA" || return 0
+  if systemctl list-unit-files nvidia-powerd.service >/dev/null 2>&1; then
+    if systemctl enable --now nvidia-powerd.service >/dev/null 2>&1; then
+      RESULTS+=("nvidia-powerd active")
+    else
+      RESULTS+=("nvidia-powerd failed to start")
+    fi
+  fi
+}
+
+write_atomic_file() {
+  local dest="$1" tmp
+  mkdir -p "$(dirname "$dest")"
+  tmp="$(mktemp "${dest}.XXXXXX")"
+  cat > "$tmp"
+  chmod 0644 "$tmp"
+  mv -f "$tmp" "$dest"
+}
+
+tune_zram_memory_profile() {
+  # Adaptive RAM-tiered zram, watermark & reclaim profile (applies cleanly on next boot;
+  # never live-restarts dev-zram0.swap, which loses a udev race ~25% of the time).
+  # - <= 9 GiB MemTotal (catches 4-8 GiB machines): scale desktop MemoryMin floors to 12.5%
+  # - <= 17 GiB MemTotal (catches 8-16 GiB machines): full-RAM zstd zram + vm.swappiness=100
+  # - > 17 GiB MemTotal (32+ GiB workstations): keep base half-RAM lz4 (max 16 GiB) profile
+  #   and scale vm.watermark_scale_factor inversely (50 / 25 / 10) for steady ~200-400 MiB runway
+  # - >= 56 GiB MemTotal (64+ GiB workstations): set a soft MemoryHigh (total - 4 GiB) and hard
+  #   MemoryMax (total - 2 GiB) + 16 GiB MemorySwapMax on app.slice and app-graphical.slice while
+  #   leaving session.slice & obuntu-heavy.slice uncapped (avoids premature reclaim/oomd kills
+  #   from page cache when >10 GiB of RAM is still free)
+  local meminfo="${OBUNTU_MEMINFO:-/proc/meminfo}"
+  local zram_dir="${OBUNTU_ZRAM_DIR:-/etc/systemd/zram-generator.conf.d}"
+  local sysctl_dir="${OBUNTU_SYSCTL_DIR:-/etc/sysctl.d}"
+  local systemd_dir="${OBUNTU_SYSTEMD_DIR:-/etc/systemd}"
+  local user_runtime_dir="${OBUNTU_USER_RUNTIME_DIR:-/run/systemd/user}"
+  local low_memory_kib=9437184     # 9 GiB (catches 8 GiB hosts whose MemTotal is ~7.3-7.9 GiB)
+  local zram_profile_kib=17825792  # 17 GiB (catches 12-16 GiB hosts; 32+ GiB keep default)
+  local wm_32g_kib=35651584        # 34 GiB (catches 32 GiB hosts)
+  local wm_64g_kib=71303168        # 68 GiB (catches 64 GiB hosts)
+  local high_memory_kib=58720256   # 56 GiB (catches 64+ GiB hosts)
+
+  [[ -r "$meminfo" ]] || return 0
+  local total_kib
+  total_kib="$(awk '$1 == "MemTotal:" { print $2; exit }' "$meminfo" 2>/dev/null || true)"
+  [[ "$total_kib" =~ ^[0-9]+$ ]] && (( total_kib > 0 )) || return 0
+
+  if (( total_kib <= low_memory_kib )); then
+    local spec rel section dir
+    for spec in \
+      "system/user.slice.d:Slice" \
+      "system/user-.slice.d:Slice" \
+      "system/user@.service.d:Service" \
+      "user/session.slice.d:Slice"; do
+      rel="${spec%%:*}"
+      section="${spec##*:}"
+      dir="${systemd_dir}/${rel}"
+      printf '# <=8 GiB machines: scale desktop memory floors so kernel reclaim is not starved.\n[%s]\nMemoryMin=12.5%%\n' "$section" |
+        write_atomic_file "${dir}/95-obuntu-low-memory.conf"
+    done
+    RESULTS+=("low-memory floors 12.5%")
+  else
+    rm -f "${systemd_dir}"/system/{user.slice,user-.slice,user@.service}.d/95-obuntu-low-memory.conf \
+          "${systemd_dir}/user/session.slice.d/95-obuntu-low-memory.conf"
+  fi
+
+  if (( total_kib <= zram_profile_kib )); then
+    write_atomic_file "${zram_dir}/95-obuntu-memory.conf" <<'EOF'
+# <=16 GiB machines: full-RAM zstd zram so systemd-oomd does not trip early on browser tabs.
+# Applied at boot by systemd-zram-generator (never live-restarted).
+[zram0]
+zram-size = ram
+compression-algorithm = zstd
+swap-priority = 100
+options = discard=pages
+EOF
+    write_atomic_file "${sysctl_dir}/99-obuntu-memory-ram.conf" <<'EOF'
+# <=16 GiB machines: prefer compressing cold anonymous pages into RAM-backed zram
+# rather than evicting hot executable page cache to disk.
+vm.swappiness = 100
+EOF
+    rm -f "${sysctl_dir}/99-obuntu-watermark.conf"
+    RESULTS+=("<=16 GiB full-RAM zstd zram (next boot)")
+  else
+    rm -f "${zram_dir}/95-obuntu-memory.conf" "${sysctl_dir}/99-obuntu-memory-ram.conf"
+    local wm_scale
+    if (( total_kib <= wm_32g_kib )); then
+      wm_scale=50
+    elif (( total_kib <= wm_64g_kib )); then
+      wm_scale=25
+    else
+      wm_scale=10
+    fi
+    printf '# >16 GiB machines: scale watermark_scale_factor inversely for a steady ~200-400 MiB kswapd runway.\nvm.watermark_scale_factor = %d\n' "$wm_scale" |
+      write_atomic_file "${sysctl_dir}/99-obuntu-watermark.conf"
+    RESULTS+=("watermark_scale_factor=${wm_scale}")
+  fi
+
+  if (( total_kib >= high_memory_kib )); then
+    local total_mib=$(( total_kib / 1024 ))
+    local mem_high_mib=$(( total_mib - 4096 ))
+    local mem_max_mib=$(( total_mib - 2048 ))
+    local slice_dir
+    for slice_dir in app.slice.d app-graphical.slice.d; do
+      printf '# >=56 GiB machines: soft backpressure (total - 4 GiB) and hard OOM backstop (total - 2 GiB)\n# for desktop apps while leaving session.slice and obuntu-heavy.slice uncapped.\n[Slice]\nMemoryHigh=%dM\nMemoryMax=%dM\nMemorySwapMax=16384M\n' "$mem_high_mib" "$mem_max_mib" |
+        write_atomic_file "${user_runtime_dir}/${slice_dir}/10-obuntu-high-memory.conf"
+    done
+    RESULTS+=("app.slice+app-graphical.slice MemoryHigh=${mem_high_mib}M MemoryMax=${mem_max_mib}M")
+  else
+    rm -f "${user_runtime_dir}/app.slice.d/10-obuntu-high-memory.conf" \
+          "${user_runtime_dir}/app-graphical.slice.d/10-obuntu-high-memory.conf"
+  fi
+}
+
+set_llm_epp_mode() {
+  # During memory-bound LLM decode on shared-heatsink laptops, capping CPU EPP slightly
+  # (`balance_power`) preserves full DDR5 bandwidth while giving the RTX GPU extra thermal budget.
+  local mode="${1:-status}"
+  local target=""
+  case "$mode" in
+    on|decode) target="balance_power" ;;
+    off|normal) target="balance_performance" ;;
+    status)
+      local cur
+      cur="$(cat /sys/devices/system/cpu/cpu0/cpufreq/energy_performance_preference 2>/dev/null || echo unavailable)"
+      echo "CPU EPP: ${cur}"
+      return 0
+      ;;
+    *)
+      echo "Usage: obuntu-hardware-tune llm-mode {on|off|status}" >&2
+      return 2
+      ;;
+  esac
+  local changed=0 f
+  for f in /sys/devices/system/cpu/cpu*/cpufreq/energy_performance_preference; do
+    if [[ -w "$f" ]]; then
+      echo "$target" > "$f" 2>/dev/null && changed=$((changed + 1)) || true
+    fi
+  done
+  if [[ "$changed" -gt 0 ]]; then
+    echo "[obuntu-hw] Set CPU EPP -> ${target} across ${changed} logical CPUs."
+  else
+    echo "[obuntu-hw] CPU EPP not writable (requires root or intel_pstate HWP)." >&2
+  fi
+}
+
+# ---------------------------------------------------------------------------
+# DMI/USB-matched hardware quirks. Only safe modprobe.d options are written;
+# anything bigger (third-party kernels, vendor daemons) is advice only. Every
+# step is idempotent (files rewritten only when their content changes) and
+# logged to /var/log/obuntu/hardware-quirks.log.
+QUIRK_LOG=/var/log/obuntu/hardware-quirks.log
+QUIRK_ADVICE=/etc/obuntu/hardware-advice
+FAMILY="$(cat /sys/class/dmi/id/product_family 2>/dev/null || true)"
+QUIRKS=()
+ADVICE=()
+
+qlog() {
+  echo "[obuntu-hw] $*"
+  if [[ "$(id -u)" -eq 0 ]]; then
+    mkdir -p "$(dirname "$QUIRK_LOG")" && echo "$(date -Is) $*" >> "$QUIRK_LOG"
+  fi
+}
+
+# write_modprobe <file> <content>: only touch it when the content differs. A file an
+# admin made themselves (no "Obuntu" header) is left alone.
+write_modprobe() {
+  local f="$1" body="$2"
+  if [[ -f "$f" ]] && ! grep -q '^# Obuntu' "$f"; then
+    echo "[obuntu-hw] keep ${f} (not written by Obuntu)"; return 1
+  fi
+  if [[ -f "$f" && "$(cat "$f")" == "$body" ]]; then
+    echo "[obuntu-hw] unchanged ${f}"; return 0   # journal only: don't grow the log every boot
+  fi
+  printf '%s\n' "$body" > "$f"
+  qlog "wrote ${f}"
+}
+
+# Any other modprobe.d file already setting this module option wins.
+option_set_elsewhere() {  # module option ourfile
+  grep -lsE "^[[:space:]]*options[[:space:]]+$1[[:space:]].*\\b$2=" /etc/modprobe.d/*.conf 2>/dev/null | grep -vqx "$3"
+}
+
+detect_quirks() {
+  QUIRKS=(); ADVICE=()
+  local v="${VENDOR,,}" m="${MODEL,,}" fam="${FAMILY,,}"
+  # Apple keyboards (Mac hardware, Magic Keyboard, and keyboards in "Mac mode" that use Apple's USB ID)
+  if [[ "$v" == apple* ]] || compgen -G '/sys/bus/hid/devices/*:05AC:*' >/dev/null; then
+    QUIRKS+=(apple-keyboard)
+  fi
+  [[ "$v" == framework* ]] && QUIRKS+=(framework)
+  [[ "$v" == "microsoft corporation" && "$m" == *surface* ]] && QUIRKS+=(surface)
+  [[ "$v" == asustek* || "$v" == asus* ]] && QUIRKS+=(asus)
+  if [[ "$v" == dell* ]]; then
+    case "$m $fam" in
+      *xps*) QUIRKS+=(dell-xps) ;;
+      *precision*) QUIRKS+=(dell-precision) ;;
+    esac
+  fi
+  return 0
+}
+
+apply_quirks() {  # $1 = apply|show
+  local mode="${1:-show}" q f
+  detect_quirks
+  for q in "${QUIRKS[@]}"; do
+    case "$q" in
+      apple-keyboard)
+        # F1-F12 act as function keys; media/brightness need Fn (like most PC keyboards).
+        f=/etc/modprobe.d/99-obuntu-hid-apple.conf
+        if [[ "$mode" == apply ]]; then
+          if option_set_elsewhere hid_apple fnmode "$f"; then
+            qlog "apple-keyboard: hid_apple fnmode already set in another modprobe.d file; leaving it"
+          elif write_modprobe "$f" "# Obuntu: Apple keyboards: F1-F12 first, media keys with Fn (fnmode=2)
+options hid_apple fnmode=2"; then
+            # Takes effect now if the module is loaded; at every boot via modprobe.d
+            [[ -w /sys/module/hid_apple/parameters/fnmode ]] && echo 2 > /sys/module/hid_apple/parameters/fnmode 2>/dev/null || true
+            RESULTS+=("Apple keyboard fnmode=2")
+          fi
+        else
+          echo "apple-keyboard: would set 'options hid_apple fnmode=2' in ${f}"
+        fi
+        ;;
+      framework)
+        ADVICE+=("Framework laptop: install BIOS/EC firmware from Setup > Firmware (LVFS). Battery charge limit is under Power when the kernel exposes it. Framework's Linux guide for your model lists any extra tweaks.")
+        ;;
+      surface)
+        ADVICE+=("Microsoft Surface: touchscreen, pen, cameras and some Wi-Fi need the community linux-surface kernel (github.com/linux-surface/linux-surface). It is not an Ubuntu kernel and isn't signed for Secure Boot by Canonical, so Obuntu doesn't install it automatically.")
+        ;;
+      asus)
+        ADVICE+=("ASUS laptop: fan profiles, keyboard lighting and GPU modes are handled by asusctl / supergfxctl from asus-linux.org (not in the Ubuntu archive). Battery charge limit already works under Power.")
+        ;;
+      dell-xps|dell-precision)
+        ADVICE+=("Dell ${MODEL}: BIOS and dock firmware via Setup > Firmware (fwupd/LVFS); battery charge limit under Power.")
+        ;;
+    esac
+  done
+  if [[ "$mode" == apply ]]; then
+    mkdir -p "$(dirname "$QUIRK_ADVICE")"
+    if (( ${#ADVICE[@]} )); then printf '%s\n' "${ADVICE[@]}" > "${QUIRK_ADVICE}.new"; else : > "${QUIRK_ADVICE}.new"; fi
+    if ! cmp -s "${QUIRK_ADVICE}.new" "$QUIRK_ADVICE" 2>/dev/null; then
+      mv "${QUIRK_ADVICE}.new" "$QUIRK_ADVICE"
+      (( ${#ADVICE[@]} )) && qlog "advice updated: ${ADVICE[*]}"
+    else
+      rm -f "${QUIRK_ADVICE}.new"
+    fi
+    echo "HW_QUIRKS=\"$(IFS=,; echo "${QUIRKS[*]}")\"" >> /etc/obuntu/hardware.env
+    (( ${#QUIRKS[@]} )) && echo "[obuntu-hw] quirks matched for ${VENDOR} ${MODEL}: ${QUIRKS[*]}"
+  else
+    echo "Machine:  ${VENDOR} ${MODEL}${FAMILY:+ (${FAMILY})}"
+    echo "Quirks:   ${QUIRKS[*]:-none}"
+    local a
+    for a in "${ADVICE[@]}"; do echo "Advice:   $a"; done
+  fi
+  return 0
+}
+
+show_profile() {
+  echo "=== Obuntu Adaptive Hardware Profile ==="
+  echo "Machine:      ${VENDOR} ${MODEL} (${ARCH})"
+  echo "CPU:          $(awk -F: '/model name/{print $2; exit}' /proc/cpuinfo 2>/dev/null | sed 's/^ //' || uname -m)"
+  if [[ -r /sys/devices/cpu_core/cpus && -r /sys/devices/cpu_atom/cpus ]]; then
+    echo "Hybrid P/E:   P=$(cat /sys/devices/cpu_core/cpus) | E=$(cat /sys/devices/cpu_atom/cpus)"
+  fi
+  echo "RAM:          $(free -h | awk '/Mem:/{print $2}')"
+  echo "GPUs:"
+  lspci 2>/dev/null | grep -iE 'vga|3d|display' | sed 's/^/  - /' || true
+  echo "TPM 2.0:      $(test -e /dev/tpmrm0 && echo 'Present (/dev/tpmrm0)' || echo 'Not detected')"
+  echo "Thunderbolt:  $(lspci 2>/dev/null | grep -qi thunderbolt && echo 'Present (bolt enabled)' || echo 'Not detected')"
+  echo "NVMe TRIM:    $(systemctl is-enabled fstrim.timer 2>/dev/null || echo 'available')"
+  if [[ -r /sys/devices/system/cpu/cpu0/cpufreq/energy_performance_preference ]]; then
+    echo "CPU EPP:      $(cat /sys/devices/system/cpu/cpu0/cpufreq/energy_performance_preference 2>/dev/null)"
+  fi
+  if [[ -f /etc/obuntu/hardware.env ]]; then
+    # shellcheck disable=SC1091
+    source /etc/obuntu/hardware.env 2>/dev/null || true
+    [[ -n "${HW_PROFILE:-}" ]] && echo "HW Profile:   ${HW_PROFILE}"
+    [[ -n "${HW_LLM_PROFILE:-}" ]] && echo "LLM Profile:  ${HW_LLM_PROFILE}"
+  fi
+  if [[ -s /etc/obuntu/hardware-advice ]]; then
+    sed 's/^/Advice:       /' /etc/obuntu/hardware-advice
+  fi
+  if ls /sys/class/power_supply/BAT*/charge_control_end_threshold >/dev/null 2>&1; then
+    echo "Battery Cap:  $(cat /sys/class/power_supply/BAT*/charge_control_end_threshold 2>/dev/null | head -n1)%"
+  fi
+}
+
+apply_tuning() {
+  mkdir -p /etc/obuntu
+  {
+    echo "HW_VENDOR=\"${VENDOR}\""
+    echo "HW_MODEL=\"${MODEL}\""
+    echo "HW_ARCH=\"${ARCH}\""
+  } > /etc/obuntu/hardware.env
+
+  # Dell Precision 7680 / Intel AX211 Wi-Fi 6E stability + Dell battery health
+  if lspci 2>/dev/null | grep -qiE 'Intel.*WiFi|AX211|AX210|BE200'; then
+    cat > /etc/modprobe.d/99-obuntu-intel-wifi.conf <<'EOF'
+# Improve Intel AX210/AX211/CNVi Wi-Fi 6E stability on laptops (prevent sleep dropouts)
+options iwlwifi uapsd_disable=1
+EOF
+  fi
+
+  # Apply 90% battery charge preservation cap on supported laptops (Dell Precision, ThinkPad, ASUS, Framework)
+  for f in /sys/class/power_supply/BAT*/charge_control_end_threshold; do
+    if [[ -w "$f" ]]; then
+      cur="$(cat "$f" 2>/dev/null || echo 100)"
+      if [[ "$cur" == "100" ]] && echo 90 > "$f" 2>/dev/null; then
+        RESULTS+=("battery charge cap 90%")
+      fi
+    fi
+  done
+
+  # Low-latency NVMe & RTX laptop tuning (gracefully skipped in containers or non-matching hosts)
+  pin_nvme_irqs_to_ecores
+  tune_luks_nvme_workqueues
+  enable_nvidia_powerd
+  tune_zram_memory_profile
+  if [[ "$(id -u)" -eq 0 && ! -f /.dockerenv ]] && command -v sysctl >/dev/null 2>&1; then
+    [[ -f /etc/sysctl.d/99-obuntu-memory-ram.conf ]] && sysctl -q -p /etc/sysctl.d/99-obuntu-memory-ram.conf 2>/dev/null || true
+    [[ -f /etc/sysctl.d/99-obuntu-watermark.conf ]] && sysctl -q -p /etc/sysctl.d/99-obuntu-watermark.conf 2>/dev/null || true
+  fi
+
+  # Dell Precision 7680 dedicated profile marker (13850HX + RTX 2000 Ada + 1920x1200 eDP-1 + TB4)
+  if [[ "$MODEL" == *"Precision 7680"* ]]; then
+    echo "HW_PROFILE=\"dell-precision-7680\"" >> /etc/obuntu/hardware.env
+    echo "HW_LLM_PROFILE=\"/etc/obuntu/llm-profiles/dell-precision-7680.toml\"" >> /etc/obuntu/hardware.env
+    echo "[obuntu-hw] Profile: dell-precision-7680 (LLM profile dell-precision-7680.toml)."
+  else
+    echo "HW_PROFILE=\"adaptive-generic\"" >> /etc/obuntu/hardware.env
+    echo "HW_LLM_PROFILE=\"/etc/obuntu/llm-profiles/adaptive-generic.toml\"" >> /etc/obuntu/hardware.env
+    echo "[obuntu-hw] Profile: adaptive-generic for ${VENDOR} ${MODEL} (${ARCH})."
+  fi
+  apply_quirks apply
+  local IFS=';'
+  echo "[obuntu-hw] Applied: ${RESULTS[*]:-no changes}"
+}
+
+case "${1:-status}" in
+  apply)          apply_tuning ;;
+  status)         show_profile ;;
+  llm-mode)       set_llm_epp_mode "${2:-status}" ;;
+  quirks)         apply_quirks show ;;   # read-only: what apply would do on this machine
+  memory-profile) tune_zram_memory_profile ;;
+  *)              echo "Usage: obuntu-hardware-tune {status|apply|quirks|memory-profile|llm-mode {on|off|status}}" ;;
+esac

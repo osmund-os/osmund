@@ -1,0 +1,841 @@
+#!/usr/bin/env python3
+"""
+obuntu-mac-app: install, run and remove the Mac apps Obuntu supports (Experimental).
+
+  obuntu-mac-app list
+  obuntu-mac-app install <id> [--from <file.dmg|file.pkg>] [--keep-download]
+  obuntu-mac-app open <id> [args...]       # what the Apps launcher runs
+  obuntu-mac-app remove <id>
+
+Apps come from /usr/share/obuntu/mac-apps.json. Each is downloaded from the vendor's
+official HTTPS URL, unpacked with obuntu-mac's own .dmg/.pkg readers (no third-party
+tools), installed per user into ~/Applications/Mac/ and added to Apps with its real icon.
+The app then runs natively through `obuntu-mac open` (no VM, no Wine). Its output goes to
+~/.local/state/obuntu-mac/<id>.log; if it stops early, a notification says why.
+"""
+import json
+import os
+import pathlib
+import re
+import shutil
+import signal
+import subprocess
+import sys
+import time
+
+HOME = pathlib.Path.home()
+XDG_DATA = pathlib.Path(os.environ.get("XDG_DATA_HOME", str(HOME / ".local/share")))
+XDG_CACHE = pathlib.Path(os.environ.get("XDG_CACHE_HOME", str(HOME / ".cache")))
+XDG_STATE = pathlib.Path(os.environ.get("XDG_STATE_HOME", str(HOME / ".local/state")))
+MANIFESTS = [
+    pathlib.Path(os.environ.get("OBUNTU_MAC_APPS_JSON", "/nonexistent")),
+    XDG_DATA / "obuntu/mac-apps.json",
+    pathlib.Path("/usr/share/obuntu/mac-apps.json"),
+]
+APPS_DIR = HOME / "Applications/Mac"
+DESKTOP_DIR = XDG_DATA / "applications"
+ICON_DIR = XDG_DATA / "obuntu/mac-icons"
+CACHE = XDG_CACHE / "obuntu-mac"
+LOGS = XDG_STATE / "obuntu-mac"
+
+
+def die(msg: str, code: int = 1):
+    print(f"obuntu-mac-app: {msg}", file=sys.stderr)
+    notify("Mac app", msg)
+    sys.exit(code)
+
+
+def notify(title: str, body: str):
+    if shutil.which("notify-send"):
+        subprocess.run(["notify-send", "-a", "Obuntu", "-i", "application-x-apple-diskimage", title, body],
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+def runtime() -> str:
+    m = os.environ.get("OBUNTU_MAC") or shutil.which("obuntu-mac-aot") or shutil.which("obuntu-mac")
+    if not m:
+        die("Mac app compatibility isn't installed. Add it from Apps › Get apps › Mac apps.", 2)
+    return m
+
+
+def catalogue() -> dict:
+    for p in MANIFESTS:
+        if p.is_file():
+            try:
+                data = json.loads(p.read_text())
+                return {a["id"]: a for a in data.get("apps", []) if isinstance(a, dict) and a.get("id")}
+            except Exception:
+                return {}
+    return {}
+
+
+def _slug(s: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "-", s.lower()).strip("-")
+
+
+def _scan_installed_bundles() -> list[dict]:
+    bundles: list[dict] = []
+    if not APPS_DIR.is_dir():
+        return bundles
+    try:
+        import plistlib
+    except Exception:
+        plistlib = None
+    for app in sorted(APPS_DIR.iterdir()):
+        if not (app.is_dir() and app.name.endswith(".app") and (app / "Contents/Info.plist").is_file()):
+            continue
+        bid = ""
+        display = app.stem
+        if plistlib is not None:
+            try:
+                with open(app / "Contents/Info.plist", "rb") as f:
+                    pl = plistlib.load(f)
+                bid = str(pl.get("CFBundleIdentifier") or "")
+                display = str(pl.get("CFBundleDisplayName") or pl.get("CFBundleName") or app.stem)
+            except Exception:
+                pass
+        bundles.append({
+            "bundle": app.name,
+            "stem": app.stem,
+            "name": display,
+            "bundle_id": bid,
+            "slug": _slug(app.stem),
+            "name_slug": _slug(display),
+        })
+    return bundles
+
+
+def _parse_desktop_kv(path: pathlib.Path) -> dict[str, str]:
+    kv: dict[str, str] = {}
+    try:
+        for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+            if "=" in line and not line.startswith("#"):
+                k, v = line.split("=", 1)
+                kv.setdefault(k.strip(), v.strip())
+    except OSError:
+        pass
+    return kv
+
+
+def _app_path_from_exec(exec_line: str) -> str:
+    import shlex
+    try:
+        tokens = shlex.split(exec_line)
+    except ValueError:
+        tokens = exec_line.split()
+    for tok in tokens:
+        if tok.endswith(".app"):
+            return tok
+    return ""
+
+
+def _bundle_from_exec(exec_line: str) -> str:
+    app_path = _app_path_from_exec(exec_line)
+    if app_path:
+        return pathlib.Path(app_path).name
+    m = re.search(r"([^/\"']+\.app)(?=['\"\s]|$)", exec_line)
+    return m.group(1) if m else ""
+
+
+def _add_unique(lst: list[str], item: str):
+    if item and item not in lst:
+        lst.append(item)
+
+
+def _norm_path(p: str) -> str:
+    if not p:
+        return ""
+    try:
+        return str(pathlib.Path(p).expanduser().resolve())
+    except OSError:
+        return p
+
+
+def _unique_entry_id(entries: dict, preferred: str) -> str:
+    base = preferred or "mac-app"
+    if base not in entries:
+        return base
+    n = 2
+    while f"{base}-{n}" in entries:
+        n += 1
+    return f"{base}-{n}"
+
+
+def installed_entries() -> dict:
+    """Discover already-installed Mac apps from launchers and ~/Applications/Mac/."""
+    bundles = _scan_installed_bundles()
+    entries: dict[str, dict] = {}
+    bundle_to_id: dict[str, str] = {}
+    path_to_id: dict[str, str] = {}
+
+    def record_icon(entry: dict, icon_val: str):
+        if not icon_val:
+            return
+        try:
+            p = pathlib.Path(icon_val)
+            if p.parent == ICON_DIR:
+                _add_unique(entry.setdefault("icon_paths", []), str(p))
+        except Exception:
+            pass
+
+    if DESKTOP_DIR.is_dir():
+        desktop_files = sorted(DESKTOP_DIR.glob("obuntu-mac-*.desktop"))
+        # Process legacy obuntu-mac-<id>.desktop first so their explicit IDs win, then AOT launchers.
+        legacy = [d for d in desktop_files if not d.name.startswith("obuntu-mac-aot-")]
+        aot = [d for d in desktop_files if d.name.startswith("obuntu-mac-aot-")]
+
+        for desktop in legacy:
+            kv = _parse_desktop_kv(desktop)
+            app_id = kv.get("X-Obuntu-MacApp") or desktop.stem.removeprefix("obuntu-mac-")
+            if not app_id:
+                continue
+            name = kv.get("Name") or app_id
+            wm = kv.get("StartupWMClass") or ""
+            explicit_bundle = kv.get("X-Obuntu-MacApp-Bundle") or _bundle_from_exec(kv.get("Exec", ""))
+            found = None
+            if explicit_bundle and (APPS_DIR / explicit_bundle).is_dir():
+                found = next((b for b in bundles if b["bundle"] == explicit_bundle), {
+                    "bundle": explicit_bundle,
+                    "name": name,
+                    "bundle_id": wm,
+                })
+            if found is None and wm:
+                found = next((b for b in bundles if b["bundle_id"] and b["bundle_id"].lower() == wm.lower()), None)
+            if found is None:
+                id_slug = _slug(app_id)
+                name_slug = _slug(name)
+                found = next(
+                    (b for b in bundles if b["slug"] in (id_slug, name_slug) or b["name_slug"] in (id_slug, name_slug)),
+                    None,
+                )
+            if found is None:
+                id_tok = _slug(app_id)
+                if id_tok:
+                    found = next(
+                        (b for b in bundles if id_tok in b["slug"].split("-") or id_tok in b["name_slug"].split("-")),
+                        None,
+                    )
+            bundle_name = found["bundle"] if found is not None else (explicit_bundle or f"{name}.app")
+            app_path = str(APPS_DIR / bundle_name)
+            entry = {
+                "id": app_id,
+                "name": name,
+                "bundle": bundle_name,
+                "app_path": app_path,
+                "bundle_id": (found.get("bundle_id") if found is not None else "") or wm,
+                "status": "installed",
+                "desktop_paths": [str(desktop)],
+                "icon_paths": [],
+            }
+            record_icon(entry, kv.get("Icon", ""))
+            entries[app_id] = entry
+            if found is not None:
+                bundle_to_id[found["bundle"]] = app_id
+                path_to_id[_norm_path(app_path)] = app_id
+
+        for desktop in aot:
+            kv = _parse_desktop_kv(desktop)
+            desktop_slug = desktop.stem.removeprefix("obuntu-mac-aot-")
+            name = kv.get("Name") or desktop_slug
+            wm = kv.get("StartupWMClass") or ""
+            exec_app_path = _app_path_from_exec(kv.get("Exec", ""))
+            explicit_bundle = pathlib.Path(exec_app_path).name if exec_app_path else ""
+            norm_exec = _norm_path(exec_app_path)
+            in_apps_dir = False
+            if exec_app_path:
+                try:
+                    in_apps_dir = pathlib.Path(norm_exec).parent == pathlib.Path(_norm_path(str(APPS_DIR)))
+                except Exception:
+                    in_apps_dir = False
+
+            # Only merge with an existing entry if it clearly points to the exact same app path
+            # (or the exact same bundle inside APPS_DIR).
+            existing_id = path_to_id.get(norm_exec) if norm_exec else None
+            found = None
+            if not exec_app_path or in_apps_dir:
+                if explicit_bundle:
+                    found = next((b for b in bundles if b["bundle"] == explicit_bundle), None)
+                if found is None and wm:
+                    found = next((b for b in bundles if b["bundle_id"] and b["bundle_id"].lower() == wm.lower()), None)
+                if found is None and not exec_app_path:
+                    name_slug = _slug(name)
+                    found = next(
+                        (b for b in bundles if b["slug"] == name_slug or b["name_slug"] == name_slug),
+                        None,
+                    )
+                if existing_id is None and found is not None and found["bundle"] in bundle_to_id:
+                    cand = entries[bundle_to_id[found["bundle"]]]
+                    cand_bid = (cand.get("bundle_id") or "").lower()
+                    if not wm or not cand_bid or cand_bid == wm.lower():
+                        existing_id = bundle_to_id[found["bundle"]]
+
+            if existing_id is not None:
+                existing = entries[existing_id]
+                _add_unique(existing.setdefault("desktop_paths", []), str(desktop))
+                record_icon(existing, kv.get("Icon", ""))
+                continue
+
+            if found is not None:
+                preferred_id = found["slug"] or desktop_slug or found["stem"].lower()
+                bundle_name = found["bundle"]
+                app_path = str(APPS_DIR / bundle_name)
+                bundle_id = found["bundle_id"] or wm
+            else:
+                # Direct/external .app install outside APPS_DIR: keep distinct bundle IDs/paths separate.
+                preferred_id = desktop_slug or _slug(wm) or _slug(name)
+                bundle_name = explicit_bundle or f"{name}.app"
+                app_path = exec_app_path or str(APPS_DIR / bundle_name)
+                bundle_id = wm
+            app_id = _unique_entry_id(entries, preferred_id)
+            entry = {
+                "id": app_id,
+                "name": name,
+                "bundle": bundle_name,
+                "app_path": app_path,
+                "bundle_id": bundle_id,
+                "status": "installed",
+                "desktop_paths": [str(desktop)],
+                "icon_paths": [],
+            }
+            record_icon(entry, kv.get("Icon", ""))
+            entries[app_id] = entry
+            if norm_exec:
+                path_to_id[norm_exec] = app_id
+            if found is not None:
+                bundle_to_id[found["bundle"]] = app_id
+                path_to_id[_norm_path(app_path)] = app_id
+
+    for b in bundles:
+        if b["bundle"] in bundle_to_id:
+            continue
+        preferred_id = b["slug"] or _slug(b["bundle_id"]) or b["stem"].lower()
+        app_id = _unique_entry_id(entries, preferred_id)
+        app_path = str(APPS_DIR / b["bundle"])
+        entries[app_id] = {
+            "id": app_id,
+            "name": b["name"],
+            "bundle": b["bundle"],
+            "app_path": app_path,
+            "bundle_id": b["bundle_id"],
+            "status": "installed",
+            "desktop_paths": [],
+            "icon_paths": [],
+        }
+    return entries
+
+
+def app_entry(app_id: str, require_catalogue: bool = False) -> dict:
+    cat = catalogue()
+    if app_id in cat:
+        return cat[app_id]
+    if not require_catalogue:
+        inst = installed_entries()
+        if app_id in inst:
+            return inst[app_id]
+        # Also allow looking up by bundle_id or bundle name.
+        low = app_id.lower()
+        for entry in inst.values():
+            if (entry.get("bundle_id") or "").lower() == low or entry["bundle"].lower() == low:
+                return entry
+    known = sorted(set(cat) | (set() if require_catalogue else set(installed_entries())))
+    if known:
+        die(f"unknown Mac app '{app_id}'. Known: {', '.join(known)}")
+    die(f"unknown Mac app '{app_id}'. Install any Mac app with: obuntu-mac-app install-file <App.dmg|.pkg|.zip>")
+
+
+def installed_path(a: dict) -> pathlib.Path:
+    if a.get("app_path"):
+        return pathlib.Path(a["app_path"])
+    return APPS_DIR / a["bundle"]
+
+
+def bundle_info(m: str, app: pathlib.Path) -> dict:
+    out = subprocess.run([m, "bundle-info", str(app)], capture_output=True, text=True)
+    if out.returncode != 0:
+        die(out.stderr.strip() or f"{app}: not a Mac app")
+    return dict(l.split("=", 1) for l in out.stdout.splitlines() if "=" in l)
+
+
+def download(a: dict, dest: pathlib.Path):
+    url = a["url"]
+    if not url.startswith("https://"):
+        die(f"refusing non-HTTPS download for {a['name']}")
+    print(f"Downloading {a['name']} from {url} ...")
+    part = dest.with_suffix(dest.suffix + ".part")
+    rc = subprocess.run(["curl", "-fL", "--proto", "=https", "--proto-redir", "=https", "--tlsv1.2",
+                         "--retry", "3", "--progress-bar", "-o", str(part), url]).returncode
+    if rc != 0:
+        part.unlink(missing_ok=True)
+        die(f"download of {a['name']} failed (curl exit {rc})")
+    part.rename(dest)
+
+
+def find_bundle(root: pathlib.Path, name: str) -> pathlib.Path | None:
+    hits = [p for p in root.rglob(name) if p.is_dir() and (p / "Contents/Info.plist").is_file()]
+    hits.sort(key=lambda p: len(p.parts))  # outermost copy, not one nested inside another app
+    return hits[0] if hits else None
+
+
+def cmd_install(app_id: str, src: str | None, keep: bool):
+    if src and app_id not in catalogue():
+        cmd_install_file(src, open_after=False)
+        return
+    a = app_entry(app_id, require_catalogue=True)
+    m = runtime()
+    CACHE.mkdir(parents=True, exist_ok=True)
+    work = CACHE / f"tmp-{app_id}"
+    shutil.rmtree(work, ignore_errors=True)
+    work.mkdir(parents=True)
+    env = dict(os.environ, TMPDIR=str(work))  # large temp files on disk, not the RAM-backed /tmp
+    if src:
+        installer = pathlib.Path(src).resolve()
+        keep = True
+    else:
+        installer = CACHE / f"{app_id}.{a['format']}"
+        if not installer.is_file():
+            download(a, installer)
+    print(f"Unpacking {installer.name} with obuntu-mac ...")
+    out = work / "unpacked"
+    rc = subprocess.run([m, "extract", str(installer), str(out)], env=env).returncode
+    if rc != 0:
+        die(f"could not unpack {installer.name} (obuntu-mac extract exit {rc})")
+    bundle = find_bundle(out, a["bundle"])
+    if not bundle:
+        die(f"{a['bundle']} not found inside {installer.name}")
+    info = bundle_info(m, bundle)
+    APPS_DIR.mkdir(parents=True, exist_ok=True)
+    dest = installed_path(a)
+    old = dest.with_name(dest.name + ".old")
+    shutil.rmtree(old, ignore_errors=True)
+    if dest.exists():
+        dest.rename(old)
+    shutil.move(str(bundle), str(dest))
+    shutil.rmtree(old, ignore_errors=True)
+    shutil.rmtree(work, ignore_errors=True)
+    if not keep:
+        installer.unlink(missing_ok=True)
+
+    icon = "application-x-executable"
+    if info.get("icon"):
+        ICON_DIR.mkdir(parents=True, exist_ok=True)
+        png = ICON_DIR / f"{app_id}.png"
+        src_icns = dest / pathlib.Path(info["icon"]).relative_to(bundle)
+        if subprocess.run([m, "icon", str(src_icns), str(png)], capture_output=True).returncode == 0:
+            icon = str(png)
+    DESKTOP_DIR.mkdir(parents=True, exist_ok=True)
+    desktop = DESKTOP_DIR / f"obuntu-mac-{app_id}.desktop"
+    desktop.write_text(
+        "[Desktop Entry]\n"
+        "Type=Application\n"
+        f"Name={a['name']}\n"
+        f"Comment={a['name']} for Mac, running natively on Obuntu (Experimental)\n"
+        f"Exec=obuntu-mac-app open {app_id} %U\n"
+        f"Icon={icon}\n"
+        "Terminal=false\n"
+        f"Categories={a.get('categories', 'Utility;')}\n"
+        f"StartupWMClass={info.get('bundle_id') or a.get('bundle_id', app_id)}\n"
+        f"X-Obuntu-MacApp={app_id}\n"
+        f"X-Obuntu-MacApp-Bundle={a['bundle']}\n"
+        f"X-Obuntu-MacApp-Version={info.get('version', '')}\n"
+    )
+    if shutil.which("update-desktop-database"):
+        subprocess.run(["update-desktop-database", str(DESKTOP_DIR)], stdout=subprocess.DEVNULL,
+                       stderr=subprocess.DEVNULL)
+    ver = info.get("version", "")
+    print(f"Installed {a['name']} {ver} to {dest}. Open it from Apps.")
+    notify(f"{a['name']} added to Apps", f"Mac app {ver}, runs natively (Experimental).")
+
+
+def clean_stale_singleton(bundle_id: str):
+    """Remove orphaned Chromium Singleton* files if the owning PID is no longer alive."""
+    for base in (CACHE / bundle_id / bundle_id, CACHE / bundle_id):
+        lock = base / "SingletonLock"
+        if not (lock.exists() or lock.is_symlink()):
+            continue
+        alive = False
+        try:
+            target = os.readlink(lock)
+            pid_str = target.rsplit("-", 1)[-1]
+            if pid_str.isdigit() and pathlib.Path(f"/proc/{pid_str}").is_dir():
+                alive = True
+        except OSError:
+            pass
+        if not alive:
+            for name in ("SingletonLock", "SingletonSocket", "SingletonCookie"):
+                (base / name).unlink(missing_ok=True)
+
+
+def bundle_id_for(app: pathlib.Path, fallback: str | None) -> str | None:
+    if fallback:
+        return fallback
+    try:
+        import plistlib
+        with open(app / "Contents/Info.plist", "rb") as f:
+            pl = plistlib.load(f)
+        bid = pl.get("CFBundleIdentifier")
+        if isinstance(bid, str) and bid:
+            return bid
+    except Exception:
+        pass
+    return None
+
+
+def focus_running_instance(app: pathlib.Path, bundle_id: str | None, app_id: str) -> bool:
+    """If this Mac app already has a live Hyprland window, focus it instead of spawning a duplicate."""
+    if not shutil.which("hyprctl"):
+        return False
+    try:
+        out = subprocess.check_output(["hyprctl", "clients", "-j"], text=True, stderr=subprocess.DEVNULL, timeout=2)
+        clients = json.loads(out)
+    except Exception:
+        return False
+    app_str = str(app)
+    app_name = app.name
+    bid = (bundle_id or "").lower()
+    missing_marker = f"/{app_id}.missing"
+    for c in clients:
+        addr = c.get("address")
+        if not addr:
+            continue
+        cls = (c.get("class") or "").lower()
+        init_cls = (c.get("initialClass") or "").lower()
+        title = (c.get("title") or "").lower()
+        if bid and (cls == bid or init_cls == bid):
+            subprocess.run(["hyprctl", "dispatch", "focuswindow", f"address:{addr}"],
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=2)
+            return True
+        if app_id and (cls == app_id or init_cls == app_id or title == app_id):
+            subprocess.run(["hyprctl", "dispatch", "focuswindow", f"address:{addr}"],
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=2)
+            return True
+        pid = c.get("pid")
+        if isinstance(pid, int) and pid > 1:
+            try:
+                cmd = pathlib.Path(f"/proc/{pid}/cmdline").read_bytes().decode("utf-8", "replace")
+                env = pathlib.Path(f"/proc/{pid}/environ").read_bytes().decode("utf-8", "replace")
+                if app_str in cmd or app_name in cmd or missing_marker in env:
+                    subprocess.run(["hyprctl", "dispatch", "focuswindow", f"address:{addr}"],
+                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=2)
+                    return True
+            except OSError:
+                pass
+    return False
+
+
+def find_running_app_pid(app: pathlib.Path, app_id: str) -> int | None:
+    """Find a live top-level `obuntu-mac open <app>` process for this Mac app (even if its window is hidden)."""
+    app_str = str(app)
+    app_name = app.name
+    missing_marker = f"OBUNTU_MAC_MISSING={LOGS / f'{app_id}.missing'}"
+    my_pid = os.getpid()
+    for p in pathlib.Path("/proc").iterdir():
+        if not p.name.isdigit():
+            continue
+        pid = int(p.name)
+        if pid == my_pid:
+            continue
+        try:
+            raw = (p / "cmdline").read_bytes()
+            if not raw:
+                continue
+            parts = [x.decode("utf-8", "replace") for x in raw.split(b"\0") if x]
+            if len(parts) < 3 or "obuntu-mac" not in pathlib.Path(parts[0]).name or parts[1] != "open":
+                continue
+            env = (p / "environ").read_bytes().decode("utf-8", "replace")
+            if "OBUNTU_MAC_OFFSCREEN=1" in env or "OBUNTU_MAC_IPC_RUNTIME_DIR=/tmp/" in env:
+                continue
+            joined = " ".join(parts[2:])
+            if app_str in joined or app_name in joined or missing_marker in env:
+                return pid
+        except OSError:
+            continue
+    return None
+
+
+def reopen_running_instance(m: str, app: pathlib.Path, bundle_id: str | None, app_id: str) -> bool:
+    """Focus a visible window or reopen a hidden running instance (macOS Dock reopen semantics)."""
+    if focus_running_instance(app, bundle_id, app_id):
+        return True
+    pid = find_running_app_pid(app, app_id)
+    if pid is None:
+        return False
+    try:
+        res = subprocess.run([m, "diag", "reopen", str(pid)], capture_output=True, text=True, timeout=3)
+        reopened = res.returncode == 0 and '"ok":true' in res.stdout
+    except Exception:
+        reopened = False
+    if reopened:
+        for _ in range(15):
+            time.sleep(0.15)
+            if focus_running_instance(app, bundle_id, app_id):
+                return True
+    # Hidden instance has no visible window and could not reopen (e.g. older binary before REOPEN
+    # support or stuck hidden process): cleanly stop it so a fresh visible window opens.
+    try:
+        try:
+            pgid = os.getpgid(pid)
+        except OSError:
+            pgid = None
+        if pgid and pgid == pid:
+            os.killpg(pgid, signal.SIGTERM)
+        else:
+            os.kill(pid, signal.SIGTERM)
+        for _ in range(20):
+            time.sleep(0.1)
+            if not pathlib.Path(f"/proc/{pid}").is_dir():
+                break
+        if pathlib.Path(f"/proc/{pid}").is_dir():
+            if pgid and pgid == pid:
+                os.killpg(pgid, signal.SIGKILL)
+            else:
+                os.kill(pid, signal.SIGKILL)
+            time.sleep(0.1)
+    except OSError:
+        pass
+    return False
+
+
+def launch_processes(tag: str) -> dict[int, str]:
+    """Every process started by one launch of an app (pid -> its second argument)."""
+    mark = f"OBUNTU_MAC_LAUNCH={tag}".encode()
+    found = {}
+    for p in pathlib.Path("/proc").iterdir():
+        if not p.name.isdigit() or int(p.name) == os.getpid():
+            continue
+        try:
+            if mark in (p / "environ").read_bytes().split(b"\0"):
+                args = (p / "cmdline").read_bytes().split(b"\0")
+                found[int(p.name)] = args[1].decode("utf-8", "replace") if len(args) > 1 else ""
+        except OSError:
+            continue
+    return found
+
+
+def end_launch(tag: str, crashed: bool) -> None:
+    """The app is gone: end what it left running (web pages, calls, its message service).
+
+    After a crash or a force quit nothing else will, and a call would go on without a window.
+    After a normal quit its helpers finish by themselves (an updater may take its time),
+    or belong to a copy it restarted; only the message service is left to end.
+    """
+    left = launch_processes(tag)
+    while not crashed and not set(left.values()) <= {"bootstrapd"}:
+        if "open" in left.values():
+            return  # it restarted itself
+        time.sleep(0.5)
+        left = launch_processes(tag)
+    # The message service goes last: a helper that loses it first crashes while it stops.
+    helpers = {p for p, a in left.items() if a != "bootstrapd"}
+    for group in (helpers, set(left) - helpers):
+        for sig, wait in ((signal.SIGTERM, 2.0), (signal.SIGKILL, 0.5)):
+            for pid in group:
+                try:
+                    os.kill(pid, sig)
+                except OSError:
+                    pass
+            deadline = time.monotonic() + wait
+            while group and time.monotonic() < deadline:
+                time.sleep(0.05)
+                group = group & set(launch_processes(tag))
+
+
+def cmd_open(app_id: str, args: list[str]):
+    a = app_entry(app_id)
+    m = runtime()
+    app = installed_path(a)
+    if not app.is_dir():
+        die(f"{a['name']} isn't installed. Add it from Install › Apps › {a['name']} (Mac).")
+    bid = bundle_id_for(app, a.get("bundle_id"))
+    if not args and reopen_running_instance(m, app, bid, app_id):
+        sys.exit(0)
+    if bid:
+        clean_stale_singleton(bid)
+    LOGS.mkdir(parents=True, exist_ok=True)
+    log = LOGS / f"{app_id}.log"
+    # Keep log size bounded on fresh launches without truncating an open fd in place (rename -> new inode).
+    if log.exists() and log.stat().st_size > 2 * 1024 * 1024:
+        try:
+            log.replace(LOGS / f"{app_id}.log.1")
+        except OSError:
+            pass
+    terminated_by_signal = False
+    tag = f"{os.getpid()}-{time.time_ns()}"
+    with open(log, "a+") as f:
+        f.seek(0, os.SEEK_END)
+        start_off = f.tell()
+        f.write(f"# {time.strftime('%Y-%m-%d %H:%M:%S')} obuntu-mac open {app}\n")
+        f.flush()
+        started = time.monotonic()
+        proc = subprocess.Popen(
+            [m, "open", str(app), *args],
+            stdout=f,
+            stderr=subprocess.STDOUT,
+            start_new_session=True,
+            env=dict(os.environ, OBUNTU_MAC_MISSING=str(LOGS / f"{app_id}.missing"), OBUNTU_MAC_LAUNCH=tag),
+        )
+
+        def _forward_stop(_signum, _frame):
+            nonlocal terminated_by_signal
+            terminated_by_signal = True
+            if proc.poll() is not None:
+                return
+            try:
+                os.killpg(proc.pid, signal.SIGTERM)
+            except OSError:
+                try:
+                    proc.terminate()
+                except OSError:
+                    pass
+            deadline = time.monotonic() + 1.5
+            while time.monotonic() < deadline:
+                if proc.poll() is not None:
+                    return
+                time.sleep(0.05)
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except OSError:
+                try:
+                    proc.kill()
+                except OSError:
+                    pass
+
+        prev_term = signal.signal(signal.SIGTERM, _forward_stop)
+        prev_int = signal.signal(signal.SIGINT, _forward_stop)
+        try:
+            rc = proc.wait()
+        finally:
+            signal.signal(signal.SIGTERM, prev_term)
+            signal.signal(signal.SIGINT, prev_int)
+    ran = time.monotonic() - started
+    end_launch(tag, crashed=rc != 0 or terminated_by_signal)
+    # Clean signal stop (e.g. obuntu-window close, session end, or hidden-instance replacement).
+    if terminated_by_signal or rc in (-15, 143):
+        sys.exit(0)
+    # Clean exit 0 shortly after launch (e.g. an in-app relauncher/updater handing off to a new instance):
+    # only notify if no error happened AND nothing relaunched.
+    if rc == 0 and ran < 5:
+        time.sleep(1.5)
+        if find_running_app_pid(app, app_id) is not None or focus_running_instance(app, bid, app_id):
+            sys.exit(0)
+    if rc != 0 or ran < 5:
+        with open(log, "rb") as rf:
+            rf.seek(start_off)
+            chunk = rf.read().replace(b"\x00", b"").decode("utf-8", "replace")
+        lines = [l.strip() for l in chunk.splitlines() if l.strip()]
+        if any("Second instance, quitting" in l or "Error sending data: -1" in l for l in lines):
+            reopen_running_instance(m, app, bid, app_id)
+            sys.exit(0)
+        # Only a real error line may be named as the reason; an app's ordinary log
+        # chatter (an SDK's network warning, say) is not why it stopped.
+        err = re.compile(r"crash|uncaught|FATAL|Check failed|panicked|not implement|unrecognized selector|"
+                         r"segmentation|abort|terminating due to", re.I)
+        useful = [
+            l for l in lines[1:]
+            if err.search(l) and not ("images loaded," in l and "macOS calls not implemented yet" in l)
+        ]
+        how = f"exit code {rc}" if rc >= 0 else f"signal {-rc}"
+        reason = useful[-1] if useful else f"It quit with {how} without logging an error."
+        try:
+            with open(log, "a") as wf:
+                wf.write(f"# exited: {how}\n")
+        except OSError:
+            pass
+        title = f"{a['name']} (Mac) stopped"
+        notify(title, f"{reason}\nLog: {log}")
+        if shutil.which("obuntu-doctor"):
+            try:
+                subprocess.run(
+                    [
+                        "obuntu-doctor", "record",
+                        "--source", "notification",
+                        "--title", title,
+                        "--body", reason,
+                        "--component", "obuntu-mac",
+                        "--log", str(log),
+                        "--code", str(rc),
+                    ],
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    timeout=5,
+                )
+            except Exception:
+                pass
+    sys.exit(rc)
+
+
+def cmd_remove(app_id: str):
+    a = app_entry(app_id)
+    app_p = installed_path(a)
+    try:
+        in_apps_dir = app_p.resolve().is_relative_to(APPS_DIR.resolve())
+    except OSError:
+        in_apps_dir = False
+    if in_apps_dir:
+        shutil.rmtree(app_p, ignore_errors=True)
+    targets = [DESKTOP_DIR / f"obuntu-mac-{app_id}.desktop", ICON_DIR / f"{app_id}.png"]
+    for p in a.get("desktop_paths", []):
+        targets.append(pathlib.Path(p))
+    for p in a.get("icon_paths", []):
+        targets.append(pathlib.Path(p))
+    if a.get("bundle_id") and not a.get("desktop_paths"):
+        safe_bid = re.sub(r"[^A-Za-z0-9._-]", "_", a["bundle_id"]).lstrip(".")
+        if safe_bid:
+            targets.append(DESKTOP_DIR / f"obuntu-mac-aot-{safe_bid}.desktop")
+            targets.append(ICON_DIR / f"{safe_bid}.png")
+    for p in targets:
+        p.unlink(missing_ok=True)
+    if shutil.which("update-desktop-database") and DESKTOP_DIR.is_dir():
+        subprocess.run(["update-desktop-database", str(DESKTOP_DIR)], stdout=subprocess.DEVNULL,
+                       stderr=subprocess.DEVNULL)
+    print(f"Removed {a['name']} (Mac). Your app data in ~/Library stays unless you delete it.")
+
+
+def cmd_list():
+    merged = dict(installed_entries())
+    merged.update(catalogue())
+    for i, a in sorted(merged.items()):
+        state = "installed" if installed_path(a).is_dir() else "not installed"
+        print(f"{i:10} {a['name']:20} {a.get('status', ''):13} {state}")
+
+
+def cmd_install_file(path_str: str, open_after: bool = True):
+    """Install any macOS .dmg/.pkg/.zip/.app via obuntu-mac-aot, add to Apps, and open it."""
+    m = runtime()
+    src = pathlib.Path(path_str).expanduser().resolve()
+    if not src.exists():
+        die(f"file not found: {src}")
+    notify("Installing Mac app", f"Adding {src.name} to Apps...")
+    args = [m, "install", str(src)]
+    if open_after:
+        args.append("--open")
+    rc = subprocess.run(args).returncode
+    if rc != 0:
+        die(f"could not install {src.name} (exit {rc})", rc)
+
+
+def main():
+    argv = sys.argv[1:]
+    if not argv or argv[0] in ("-h", "--help"):
+        print(__doc__.strip())
+        return
+    cmd, rest = argv[0], argv[1:]
+    if cmd == "list":
+        cmd_list()
+    elif cmd == "install-file" and rest:
+        cmd_install_file(rest[0], open_after="--no-open" not in rest)
+    elif cmd == "install" and rest:
+        src = rest[rest.index("--from") + 1] if "--from" in rest else None
+        cmd_install(rest[0], src, "--keep-download" in rest)
+    elif cmd == "open" and rest:
+        if pathlib.Path(rest[0]).exists():
+            cmd_install_file(rest[0], open_after=True)
+        else:
+            cmd_open(rest[0], rest[1:])
+    elif cmd == "remove" and rest:
+        cmd_remove(rest[0])
+    else:
+        die(f"unknown command: {' '.join(argv)} (see obuntu-mac-app --help)")
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,11 @@
+OSMUND_NAME="OSmund"
+OSMUND_URL="https://osmund.uk"
+OSMUND_VERSION="1.8.0" # x-release-please-version
+OBUNTU_NAME="OSmund"
+OBUNTU_VERSION="1.8.0" # x-release-please-version
+OBUNTU_BASE_OS="Ubuntu 26.04 LTS (Resolute Raccoon)"
+OBUNTU_GNOME_STRIPPED="true"
+OBUNTU_XFCE_STRIPPED="true"
+OBUNTU_ZERO_TELEMETRY="true"
+OBUNTU_QUALYS_COMPATIBLE="true"
+OBUNTU_CE_PLUS_TARGET="v3.3.1"

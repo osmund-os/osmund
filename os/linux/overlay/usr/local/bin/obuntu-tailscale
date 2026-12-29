@@ -1,0 +1,193 @@
+#!/usr/bin/env bash
+# Obuntu Tailscale & Taildrop Integration on Ubuntu 26.04 LTS
+set -euo pipefail
+source /usr/local/lib/obuntu/sh/common.sh
+
+pick() {
+  local prompt="$1"
+  if [[ -n "${WAYLAND_DISPLAY:-}" ]] && command -v fuzzel >/dev/null 2>&1; then
+    fuzzel --dmenu --prompt="${prompt} ❯ " --width=60 --lines=14
+  elif command -v fzf >/dev/null 2>&1; then
+    fzf --prompt="${prompt} > " --height=50% --reverse
+  else
+    cat
+  fi
+}
+
+install_tailscale() {
+  echo "=== Installing Official Tailscale Signed APT Repository (Pinned GPG Fingerprint) ==="
+  /usr/local/lib/obuntu/sh/verify-gpg-key.sh \
+    "https://pkgs.tailscale.com/stable/ubuntu/noble.noarmor.gpg" \
+    "/usr/share/keyrings/tailscale-archive-keyring.gpg" \
+    "2596A99EAAB33821893C0A79458CA832957F5868"
+  # Use resolute if published, fallback gracefully to noble signed repo
+  if curl --proto '=https' --tlsv1.2 -fsSI https://pkgs.tailscale.com/stable/ubuntu/resolute.tailscale-keyring.list >/dev/null 2>&1; then
+    curl --proto '=https' --tlsv1.2 -fsSL https://pkgs.tailscale.com/stable/ubuntu/resolute.tailscale-keyring.list | sudo tee /etc/apt/sources.list.d/tailscale.list >/dev/null
+  else
+    curl --proto '=https' --tlsv1.2 -fsSL https://pkgs.tailscale.com/stable/ubuntu/noble.tailscale-keyring.list | sudo tee /etc/apt/sources.list.d/tailscale.list >/dev/null
+  fi
+  sudo apt-get update
+  sudo apt-get install -y tailscale
+  sudo systemctl enable --now tailscaled
+  # Allow Tailscale WireGuard interface in UFW without exposing LAN/WAN ports (CE+ compliant)
+  sudo ufw allow in on tailscale0 >/dev/null 2>&1 || true
+  echo "Tailscale installed. Authenticate with: sudo tailscale up --operator=$USER"
+}
+
+SELF=/usr/local/bin/obuntu-tailscale
+ts_id() { [[ "$1" =~ ^[A-Za-z0-9]{1,32}$ ]] || { echo "Which account? See: obuntu-tailscale accounts" >&2; exit 2; }; }
+ts_user() { [[ "$1" =~ ^[a-z_][a-z0-9_-]*$ ]] && id "$1" >/dev/null 2>&1 || { echo "Unknown user" >&2; exit 2; }; }
+
+cmd="${1:-menu}"
+shift || true
+
+# Launched from the menu (no terminal): show progress in the top-bar panel.
+in_gui() { [[ -n "${WAYLAND_DISPLAY:-}" && ( ! -t 0 || "$(readlink /proc/self/fd/0)" == /dev/tty[0-9]* ) && -z "${OBUNTU_IN_PANEL:-}" ]]; }
+
+case "$cmd" in
+  install)
+    in_gui && exec obuntu-task "Installing Tailscale" "obuntu-tailscale install"
+    install_tailscale
+    ;;
+  remove)
+    if in_gui; then
+      rc=0; obuntu-form --confirm "Remove Tailscale?" "This disconnects you from your tailnet and uninstalls Tailscale." "Remove" || rc=$?
+      (( rc == 1 )) && exit 0
+      exec obuntu-task "Removing Tailscale" "obuntu-tailscale remove"
+    fi
+    sudo tailscale down 2>/dev/null || true
+    sudo apt-get purge -y tailscale
+    sudo rm -f /etc/apt/sources.list.d/tailscale.list
+    ;;
+  status)
+    if ! command -v tailscale >/dev/null 2>&1; then
+      echo "Tailscale not installed. Run: obuntu-tailscale install"
+      exit 0
+    fi
+    tailscale status
+    ;;
+  up|connect)
+    command -v tailscale >/dev/null 2>&1 || install_tailscale
+    sudo tailscale up --operator="$USER" "$@"
+    obuntu_notify "Tailscale" "Connected to tailnet"
+    ;;
+  down|disconnect)
+    sudo tailscale down
+    obuntu_notify "Tailscale" "Disconnected from tailnet"
+    ;;
+  send)
+    command -v tailscale >/dev/null 2>&1 || { echo "Tailscale not installed" >&2; exit 1; }
+    file="${1:-}"
+    if [[ -z "$file" ]]; then
+      file="$(find "$HOME" -maxdepth 3 -type f 2>/dev/null | pick 'Taildrop File')" || exit 0
+    fi
+    peer="$(tailscale status --json | jq -r '.Peer[]? | select(.Online==true) | .HostName' | pick 'Send to Peer')" || exit 0
+    tailscale file cp "$file" "${peer}:"
+    obuntu_notify "Taildrop Sent" "Sent $(basename "$file") to ${peer}"
+    ;;
+  receive)
+    command -v tailscale >/dev/null 2>&1 || { echo "Tailscale not installed" >&2; exit 1; }
+    downloads="${OBUNTU_TAILDROP_DOWNLOADS:-${HOME}/Downloads}"
+    staging="${downloads}/.obuntu-taildrop"
+    mkdir -p "$staging" && chmod 700 "$staging"
+    if ! tailscale file get "$staging" 2>/dev/null; then
+      sudo tailscale file get "$staging"
+      sudo chown -R "$USER:$USER" "$staging"
+    fi
+    script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+    clip_py="${OBUNTU_CLIPBOARD_SHARE_PY:-}"
+    if [[ -z "$clip_py" ]]; then
+      if [[ -f "${script_dir}/../lib/obuntu/desktop/clipboard_share.py" ]]; then
+        clip_py="${script_dir}/../lib/obuntu/desktop/clipboard_share.py"
+      else
+        clip_py="/usr/local/lib/obuntu/desktop/clipboard_share.py"
+      fi
+    fi
+    dest_arg=()
+    if [[ -n "${1:-}" ]]; then
+      dest_arg=(--dest "$1")
+    fi
+    python3 "$clip_py" receive --staging "$staging" --downloads "$downloads" "${dest_arg[@]}"
+    ;;
+  accounts)                      # JSON list of the accounts signed in on this computer
+    command -v tailscale >/dev/null 2>&1 || { echo "[]"; exit 0; }
+    tailscale switch --list --json 2>/dev/null || echo "[]"
+    ;;
+  multi)                         # simultaneous isolated Tailscale accounts (separate daemon + proxy each)
+    lib="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/obuntu" && pwd)"
+    exec python3 "${lib}/system/tailscale_multi.py" "$@"
+    ;;
+  switch-account)                # ID: use another signed-in account (one at a time)
+    ts_id "${1:-}"
+    # Tailscale remembers per account who may control it: an account added elsewhere may need the password once
+    tailscale switch "$1" 2>/dev/null || pkexec "$SELF" root-switch-account "$1" "$USER"
+    obuntu_notify "Tailscale" "Switched account"
+    ;;
+  root-switch-account)
+    ts_id "${1:-}"; ts_user "${2:-}"
+    tailscale switch "$1"
+    tailscale set --operator="$2"
+    ;;
+  add-account)                   # sign in with one more account; the others stay signed in
+    exec pkexec "$SELF" root-add-account "$USER"
+    ;;
+  root-add-account)
+    ts_user "${1:-}"
+    # A new sign-in leaves the current network at once. If it is not finished, or the panel's task is cancelled,
+    # go back to the account that was in use instead of leaving this computer disconnected.
+    before="$(tailscale switch --list --json 2>/dev/null | jq -r '.[]? | select(.selected) | .id')" || before=""
+    asker=$PPID
+    tailscale login --operator="$1" --timeout=5m &
+    login=$!
+    while kill -0 "$login" 2>/dev/null; do
+      [[ "$(ps -o ppid= -p $$ | tr -d ' ')" == "$asker" ]] || kill "$login" 2>/dev/null || true
+      sleep 1
+    done
+    if wait "$login"; then exit 0; fi
+    if [[ -n "$before" ]]; then
+      tailscale switch "$before" >/dev/null 2>&1 || true
+      echo "Not signed in. Back on the account you were using." || true
+    fi
+    exit 1
+    ;;
+  remove-account)                # ID [NAME]: forget an account that is not in use
+    ts_id "${1:-}"
+    rc=0; obuntu-form --confirm "Remove this Tailscale account?" "${2:-It} is signed out on this computer. The account itself stays, and you can sign in again." "Remove" || rc=$?
+    (( rc == 0 )) || exit 0
+    tailscale switch remove "$1" 2>/dev/null || pkexec tailscale switch remove "$1"
+    ;;
+  exit-node)
+    command -v tailscale >/dev/null 2>&1 || { echo "Tailscale not installed" >&2; exit 1; }
+    node="$( (echo "none (Disable Exit Node)"; tailscale exit-node list 2>/dev/null | awk 'NR>1 && $2!="" {print $2}') | pick 'Exit Node' )" || exit 0
+    if [[ "$node" == none* ]]; then
+      sudo tailscale set --exit-node=
+      obuntu_notify "Tailscale Exit Node" "Disabled"
+    else
+      sudo tailscale set --exit-node="$node"
+      obuntu_notify "Tailscale Exit Node" "Routing via ${node}"
+    fi
+    ;;
+  menu)
+    obuntu_panel tailscale && exit 0
+    choice="$(printf '%s\n' \
+      "📊  Tailscale Status & Peers" \
+      "🔗  Connect / Authenticate (tailscale up)" \
+      "🔌  Disconnect (tailscale down)" \
+      "📤  Taildrop — Send File to Peer" \
+      "📥  Taildrop — Receive Incoming Files" \
+      "🌍  Select / Clear Exit Node" \
+      "📦  Install Official Tailscale (Signed APT)" \
+      "🗑️  Remove Tailscale" \
+      | pick "Tailscale")" || exit 0
+    case "$choice" in
+      *"Status"*)      obuntu-task --show "Tailscale status" "obuntu-tailscale status" ;;
+      *"Connect"*)     obuntu-task "Connecting to Tailscale" "obuntu-tailscale up" ;;
+      *"Disconnect"*)  obuntu-tailscale down ;;
+      *"Send"*)        obuntu-tailscale send ;;
+      *"Receive"*)     obuntu-task "Receiving Taildrop files" "obuntu-tailscale receive" ;;
+      *"Exit Node"*)   obuntu-tailscale exit-node ;;
+      *"Install"*)     obuntu-tailscale install ;;
+      *"Remove"*)      obuntu-tailscale remove ;;
+    esac
+    ;;
+esac

@@ -1,0 +1,78 @@
+#!/usr/bin/env bash
+# Obuntu Share Menu (Taildrop Send/Receive, QR Code Clipboard, Quick Local Share)
+#   obuntu-share            open the Share panel (or a picker when the shell isn't running)
+#   obuntu-share -h|--help  this help
+set -euo pipefail
+
+case "${1:-}" in
+  -h|--help|help)
+    sed -n '2,4s/^# \{0,1\}//p' "$0"; exit 0 ;;
+  "") ;;
+  *) echo "obuntu-share: unknown option '$1' (see obuntu-share --help)" >&2; exit 2 ;;
+esac
+
+source /usr/local/lib/obuntu/sh/common.sh
+
+pick() {
+  if [[ -n "${WAYLAND_DISPLAY:-}" ]] && command -v fuzzel >/dev/null 2>&1; then
+    fuzzel --dmenu --prompt="Share ❯ " --width=56 --lines=10
+  else
+    fzf --prompt="Share > " --height=40% --reverse
+  fi
+}
+
+# Graphical Share panel when the desktop shell is running
+obuntu_panel share && exit 0
+
+choice=""
+if [[ -n "${WAYLAND_DISPLAY:-}" ]] && command -v obuntu-form >/dev/null 2>&1; then
+  spec="$(python3 -c 'import json; print(json.dumps({
+    "title": "Share",
+    "icon": "󰆓",
+    "ok": "Open",
+    "text": "Share files over Taildrop or turn your clipboard into a QR code.",
+    "fields": [{"id": "act", "type": "choice", "label": "Action", "value": "send", "options": [
+      {"value": "send", "label": "Tailscale Send (Taildrop File)"},
+      {"value": "receive", "label": "Tailscale Receive (Taildrop -> ~/Downloads/Taildrop)"},
+      {"value": "qr", "label": "QR Code from Clipboard"},
+      {"value": "tailscale", "label": "Tailscale Menu & Exit Nodes"}
+    ]}]
+  }))')"
+  rc=0
+  choice="$(obuntu-form --get act "$spec")" || rc=$?
+  if (( rc == 0 )); then
+    [[ -n "$choice" ]] || exit 0
+  elif (( rc == 2 )); then
+    choice=""
+  else
+    exit 0
+  fi
+fi
+
+if [[ -z "$choice" ]]; then
+  choice="$(printf '%s\n' \
+    "📤  Tailscale Send (Taildrop File)" \
+    "📥  Tailscale Receive (Taildrop -> ~/Downloads/Taildrop)" \
+    "📱  QR Code from Clipboard" \
+    "🌐  Tailscale Menu & Exit Nodes" \
+    | pick)" || exit 0
+fi
+
+case "$choice" in
+  send|*"Send"*)      exec obuntu-tailscale send ;;
+  receive|*"Receive"*) exec obuntu-task "Receiving Taildrop files" "obuntu-tailscale receive" ;;
+  qr|*"QR Code"*)
+    if [[ -t 0 || -z "${WAYLAND_DISPLAY:-}" ]]; then
+      wl-paste | qrencode -t ANSIUTF8
+    else
+      # Show the QR code as an image rather than in a terminal
+      png="${XDG_RUNTIME_DIR:-/tmp}/obuntu-clipboard-qr.png"
+      if wl-paste | qrencode -s 10 -m 2 -o "$png"; then
+        xdg-open "$png" >/dev/null 2>&1 &
+      else
+        obuntu_notify "Clipboard QR" "Couldn't make a QR code from the clipboard (empty or too long)."
+      fi
+    fi
+    ;;
+  tailscale|*"Tailscale Menu"*) exec obuntu-tailscale menu ;;
+esac

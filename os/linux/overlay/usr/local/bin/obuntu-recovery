@@ -1,0 +1,482 @@
+#!/usr/bin/env bash
+# Obuntu Bootable OS Rollback (Btrfs + Snapper + Official GRUB2) & Config Snapshot Manager
+# Works with Canonical signed GRUB2, UEFI Secure Boot & LUKS2 FDE (no custom bootloader needed).
+set -euo pipefail
+source /usr/local/lib/obuntu/sh/common.sh
+
+SNAP_DIR="${OBUNTU_USER_STATE}/snapshots"
+APT_PRE_ID_FILE="/run/obuntu/apt-pre-snap.id"
+GRUB_SNAP_CFG="/boot/grub/obuntu-snapshots.cfg"
+
+is_btrfs_root() {
+  [[ "$(findmnt -no FSTYPE / 2>/dev/null || true)" == "btrfs" ]] || booted_snapshot >/dev/null
+}
+
+# Snapshot number when this boot runs a snapshot picked from the boot menu (a RAM overlay
+# on @snapshots/N/snapshot), else fails
+booted_snapshot() {
+  local c
+  c="$(cat /proc/cmdline 2>/dev/null)"
+  [[ "$c" == *systemd.volatile=overlay* && "$c" =~ rootflags=subvol=/?[^[:space:]]*/([0-9]+)/snapshot ]] || return 1
+  echo "${BASH_REMATCH[1]}"
+}
+
+# The Btrfs device that holds the system (also when / is a snapshot's RAM overlay)
+btrfs_root_dev() {
+  if [[ "$(findmnt -no FSTYPE / 2>/dev/null)" == btrfs ]]; then
+    findmnt -no SOURCE / | sed 's/\[.*\]$//'
+  else
+    local u
+    u="$(sed -n 's/.*root=UUID=\([^ ]*\).*/\1/p' /proc/cmdline)"
+    [[ -n "$u" ]] && blkid -U "$u"
+  fi
+}
+
+snapper_cmd() {
+  if [[ "$(id -u)" -eq 0 ]]; then snapper --no-dbus "$@"; else sudo snapper --no-dbus "$@"; fi
+}
+
+# Subvolume path (from the top level) of what is mounted at $1, e.g. "@snapshots"
+subvol_of() {
+  findmnt -no OPTIONS "$1" 2>/dev/null | tr ',' '\n' | sed -n 's/^subvol=//p' | head -n1 | sed 's#^/##'
+}
+
+# Snapshot N's subvolume path from the top level: @snapshots/N/snapshot when /.snapshots is
+# its own subvolume (the Obuntu installer's layout), else <root subvol>/.snapshots/N/snapshot
+snap_subvol_path() {
+  local sv
+  sv="$(subvol_of /.snapshots)"
+  if [[ -n "$sv" ]] && mountpoint -q /.snapshots 2>/dev/null; then
+    echo "${sv}/$1/snapshot"
+  else
+    sv="$(root_subvol_prefix)"
+    echo "${sv:+${sv}/}.snapshots/$1/snapshot"
+  fi
+}
+
+has_snapper_root() {
+  command -v snapper >/dev/null 2>&1 && [[ -f /etc/snapper/configs/root ]]
+}
+
+root_fstype() {
+  findmnt -no FSTYPE / 2>/dev/null || echo unknown
+}
+
+# Explains why bootable OS rollback is unavailable (empty when it is available).
+rollback_unavailable_reason() {
+  if ! is_btrfs_root; then
+    echo "root filesystem is $(root_fstype), not Btrfs; bootable OS snapshots/rollback need a Btrfs root (pick "Btrfs with snapshots" in the Obuntu installer). Config snapshots still work."
+  elif ! command -v snapper >/dev/null 2>&1 || [[ ! -f /etc/snapper/configs/root ]]; then
+    echo "Btrfs root but Snapper is not configured; run: sudo obuntu-recovery setup-btrfs"
+  fi
+}
+
+root_subvol_prefix() {
+  # Returns leading subvolume prefix (e.g. "@" on Ubuntu Btrfs layout, or "" on flat root)
+  local opts sv
+  opts="$(findmnt -no OPTIONS / 2>/dev/null || true)"
+  sv="$(printf '%s' "$opts" | tr ',' '\n' | sed -n 's/^subvol=//p' | head -n1)"
+  sv="${sv#/}"
+  printf '%s' "$sv"
+}
+
+setup_btrfs() {
+  if ! is_btrfs_root; then
+    echo "[obuntu-recovery] Root filesystem is not Btrfs ($(findmnt -no FSTYPE / 2>/dev/null || echo unknown)); desktop config snapshots active."
+    return 0
+  fi
+  if ! command -v snapper >/dev/null 2>&1; then
+    echo "[obuntu-recovery] Installing official Ubuntu btrfs-progs & snapper..."
+    sudo apt-get update && sudo apt-get install -y btrfs-progs snapper
+  fi
+
+  if [[ ! -f /etc/snapper/configs/root ]]; then
+    echo "[obuntu-recovery] Initialising Snapper root configuration on Btrfs..."
+    # The installer's layout mounts subvolume @snapshots at /.snapshots (so snapshots stay
+    # put when @ is swapped by a rollback). create-config insists on making /.snapshots
+    # itself: let it, then put @snapshots back in place of the nested subvolume it made.
+    local own_sub=0
+    if mountpoint -q /.snapshots 2>/dev/null; then
+      [[ -n "$(subvol_of /.snapshots)" ]] && own_sub=1
+      umount /.snapshots || true
+    fi
+    rmdir /.snapshots 2>/dev/null || true
+    snapper --no-dbus -c root create-config /
+    if (( own_sub )) && grep -Eq '^[^#]+[[:space:]]/\.snapshots[[:space:]]' /etc/fstab; then
+      btrfs subvolume delete /.snapshots >/dev/null
+      mkdir -p /.snapshots
+      mount /.snapshots
+      chmod 750 /.snapshots
+    fi
+  fi
+
+  # Apply lean NVMe-friendly retention limits (never fills SSD)
+  snapper --no-dbus -c root set-config \
+    TIMELINE_CREATE="yes" \
+    TIMELINE_CLEANUP="yes" \
+    TIMELINE_LIMIT_HOURLY="5" \
+    TIMELINE_LIMIT_DAILY="7" \
+    TIMELINE_LIMIT_WEEKLY="2" \
+    TIMELINE_LIMIT_MONTHLY="0" \
+    TIMELINE_LIMIT_YEARLY="0" \
+    NUMBER_CLEANUP="yes" \
+    NUMBER_LIMIT="15" \
+    NUMBER_LIMIT_IMPORTANT="10" \
+    SPACE_LIMIT="0.2" 2>/dev/null || true
+
+  if command -v systemctl >/dev/null 2>&1 && [[ -d /run/systemd/system ]]; then
+    systemctl enable --now snapper-timeline.timer snapper-cleanup.timer 2>/dev/null || true
+  fi
+
+  # Ensure initial baseline snapshot exists
+  if [[ "$(snapper --no-dbus -c root list --columns number 2>/dev/null | awk 'NR>2 && $1>0' | wc -l)" -eq 0 ]]; then
+    snapper --no-dbus -c root create --type single --cleanup-algorithm number --description "Obuntu 26.04.1 LTS Clean Baseline" >/dev/null 2>&1 || true
+  fi
+
+  chmod 0755 /etc/grub.d/41_obuntu_snapshots 2>/dev/null || true
+  refresh_grub || true
+  if command -v update-grub >/dev/null 2>&1 && [[ -d /boot/grub ]]; then
+    if ! grep -q "obuntu-snapshots.cfg" /boot/grub/grub.cfg 2>/dev/null; then
+      update-grub >/dev/null 2>&1 || true
+    fi
+  fi
+  echo "[obuntu-recovery] Bootable Btrfs + Snapper + GRUB2 OS Rollback is active!"
+}
+
+refresh_grub() {
+  if ! is_btrfs_root || ! has_snapper_root || [[ ! -f /boot/grub/grub.cfg ]]; then
+    return 0
+  fi
+  python3 - "$GRUB_SNAP_CFG" "$(snap_subvol_path NUM)" <<'PY'
+import pathlib, re, sys, xml.etree.ElementTree as ET
+
+out_cfg = pathlib.Path(sys.argv[1])
+path_tmpl = sys.argv[2].strip("/")   # e.g. @snapshots/NUM/snapshot
+grub_cfg = pathlib.Path("/boot/grub/grub.cfg").read_text(errors="ignore")
+
+# Extract the working official Ubuntu boot block (preserves LUKS2 root=, UUIDs, signed vmlinuz/initrd)
+m = re.search(r"menuentry\s+'(?:Ubuntu|Obuntu)[^']*'[^{]*\{([\s\S]*?)\n\}", grub_cfg)
+if not m:
+    sys.exit(0)
+block = m.group(1)
+# Keep only safe boot directives (load_video, insmod, search, linux, initrd)
+base_lines = []
+for ln in block.splitlines():
+    s = ln.strip()
+    if s.startswith(("recordfail", "load_video", "gfxmode", "insmod ", "set root=", "search ", "if [", "else", "fi")) or re.match(r"^(linux|initrd)\s+", s):
+        base_lines.append(ln)
+
+snaps_dir = pathlib.Path("/.snapshots")
+entries = []
+if snaps_dir.is_dir():
+    for d in snaps_dir.iterdir():
+        if not d.name.isdigit() or int(d.name) == 0:
+            continue
+        snap_root = d / "snapshot"
+        info_xml = d / "info.xml"
+        if not snap_root.is_dir():
+            continue
+        desc = "snapshot"
+        date_str = ""
+        stype = "single"
+        if info_xml.is_file():
+            try:
+                root = ET.fromstring(info_xml.read_text(errors="ignore"))
+                desc = (root.findtext("description") or "snapshot").strip().replace("'", "")
+                date_str = (root.findtext("date") or "").strip()[:16]
+                stype = (root.findtext("type") or "single").strip()
+            except Exception:
+                pass
+        subvol_path = path_tmpl.replace("NUM", d.name, 1)
+        entries.append((int(d.name), date_str, stype, desc[:48], subvol_path))
+
+entries.sort(key=lambda x: x[0], reverse=True)
+entries = entries[:15]
+
+lines = [
+    "# Auto-generated by obuntu-recovery refresh-grub (UEFI Secure Boot + LUKS2 safe)",
+]
+if entries:
+    lines.append("submenu 'Obuntu OS Rollback Snapshots (Btrfs)' {")
+    for sid, dt, stype, desc, subvol in entries:
+        title = f"Snapshot #{sid}  [{dt}]  ({stype})  {desc}".strip()
+        lines.append(f"  menuentry '{title}' {{")
+        for bl in base_lines:
+            if re.match(r"^linux\s+", bl.strip()):
+                if "rootflags=" in bl:
+                    bl2 = re.sub(r"rootflags=[^\s]+", f"rootflags=subvol={subvol}", bl)
+                else:
+                    bl2 = bl + f" rootflags=subvol={subvol}"
+                # Snapper snapshots are read-only: systemd keeps the changes of a session
+                # booted from one in RAM, so the snapshot itself is never altered.
+                if "systemd.volatile=" not in bl2:
+                    bl2 += " systemd.volatile=overlay"
+                lines.append("  " + bl2)
+            else:
+                lines.append("  " + bl)
+        lines.append("  }")
+    lines.append("}")
+
+out_cfg.write_text("\n".join(lines) + "\n")
+PY
+}
+
+# snapper's own apt hook (Debian/Ubuntu package, /etc/apt/apt.conf.d/80snapper) already takes
+# a pre/post pair around every apt run: then Obuntu's hook only keeps the boot menu current.
+snapper_apt_hook() {
+  [[ -f /etc/apt/apt.conf.d/80snapper ]] || return 1
+  local DISABLE_APT_SNAPSHOT=""
+  # shellcheck disable=SC1091
+  [[ -r /etc/default/snapper ]] && . /etc/default/snapper
+  [[ "${DISABLE_APT_SNAPSHOT:-}" != yes ]]
+}
+
+apt_pre() {
+  is_btrfs_root && has_snapper_root || return 0
+  snapper_apt_hook && return 0
+  mkdir -p /run/obuntu
+  local id
+  id="$(snapper --no-dbus -c root create --type pre --cleanup-algorithm number --print-number --description "apt-upgrade" 2>/dev/null || true)"
+  [[ -n "$id" ]] && echo "$id" > "$APT_PRE_ID_FILE"
+}
+
+apt_post() {
+  is_btrfs_root && has_snapper_root || return 0
+  if snapper_apt_hook; then refresh_grub || true; return 0; fi
+  if [[ -f "$APT_PRE_ID_FILE" ]]; then
+    local pre_id
+    pre_id="$(cat "$APT_PRE_ID_FILE")"
+    rm -f "$APT_PRE_ID_FILE"
+    if [[ -n "$pre_id" ]]; then
+      snapper --no-dbus -c root create --type post --pre-number "$pre_id" --cleanup-algorithm number --description "apt-upgrade" >/dev/null 2>&1 || true
+    fi
+  fi
+  refresh_grub || true
+}
+
+os_snapshot() {
+  if ! is_btrfs_root || ! has_snapper_root; then
+    echo "OS snapshot NOT taken: $(rollback_unavailable_reason)" >&2
+    exit 1
+  fi
+  local desc="${1:-manual-$(date +%Y%m%d-%H%M)}"
+  local id
+  id="$(snapper_cmd -c root create --type single --cleanup-algorithm number --print-number --description "$desc")"
+  sudo /usr/local/bin/obuntu-recovery refresh-grub
+  echo "Created bootable OS snapshot #${id}: ${desc} (added to GRUB2 rollback menu)"
+  obuntu_notify "OS Snapshot Saved" "#${id}: ${desc}"
+}
+
+os_list() {
+  if is_btrfs_root && has_snapper_root; then
+    snapper_cmd -c root list
+  else
+    echo "Bootable OS snapshots: UNAVAILABLE ($(rollback_unavailable_reason))"
+  fi
+}
+
+os_rollback() {
+  local target_id="${1:?Usage: obuntu-recovery os-rollback <snapshot-id>}"
+  if ! is_btrfs_root || ! has_snapper_root; then
+    echo "OS rollback UNAVAILABLE: $(rollback_unavailable_reason)" >&2
+    exit 1
+  fi
+  [[ "$target_id" =~ ^[0-9]+$ ]] || { echo "Snapshot number expected, got: ${target_id}" >&2; exit 2; }
+  if [[ "$(id -u)" -ne 0 ]]; then
+    exec sudo /usr/local/bin/obuntu-recovery os-rollback "$target_id"
+  fi
+  echo "Preparing OS rollback to Snapper snapshot #${target_id}..."
+  root_swap "$target_id"
+}
+
+# GRUB boots subvolume @ by name (rootflags=subvol=@), so a rollback swaps subvolumes rather
+# than changing the default one (snapper's "classic" rollback, which GRUB would ignore):
+#   @ -> @rollback-<time> (kept until the next rollback), snapshot N -> new writable @.
+# /home is its own subvolume and is not touched.
+root_swap() {
+  local n="$1" dev top sv src stamp id v
+  sv="$(root_subvol_prefix)"
+  [[ -n "$sv" ]] || sv="$(btrfs subvolume show / 2>/dev/null | awk 'NR==1{print $1}' || true)"
+  # Booted from a snapshot in the boot menu: the installed system is still @
+  booted_snapshot >/dev/null && sv="@"
+  if [[ "$sv" != "@" ]]; then
+    echo "OS rollback needs / on subvolume @ (this system: ${sv:-top level}); boot snapshot #${n} from the GRUB menu instead." >&2
+    exit 1
+  fi
+  dev="$(btrfs_root_dev)"
+  [[ -b "$dev" ]] || { echo "Could not find the system's Btrfs volume." >&2; exit 1; }
+  top="$(mktemp -d /run/obuntu-btrfs-top.XXXXXX)"
+  mount -o subvolid=5 "$dev" "$top"
+  # shellcheck disable=SC2064
+  trap "umount '$top' 2>/dev/null; rmdir '$top' 2>/dev/null" EXIT
+  src="${top}/$(snap_subvol_path "$n")"
+  if ! btrfs subvolume show "$src" >/dev/null 2>&1; then
+    echo "Snapshot #${n} not found (${src#"$top"/})." >&2
+    exit 1
+  fi
+  stamp="$(date +%Y%m%d-%H%M%S)"
+  # Older rollback leftovers that are not the running system
+  for v in "$top"/@rollback-*; do
+    [[ -d "$v" ]] || continue
+    findmnt -rno SOURCE | grep -qF "[/${v##*/}]" && continue
+    btrfs subvolume delete "$v" >/dev/null 2>&1 || true
+  done
+  mv "${top}/@" "${top}/@rollback-${stamp}"
+  if ! btrfs subvolume snapshot "$src" "${top}/@" >/dev/null; then
+    mv "${top}/@rollback-${stamp}" "${top}/@"
+    echo "Could not make snapshot #${n} the system; nothing was changed." >&2
+    exit 1
+  fi
+  id="$(btrfs subvolume show "${top}/@" | awk '/Subvolume ID:/ {print $3}')"
+  btrfs subvolume set-default "$id" "$top"
+  # /boot is a separate partition and keeps the newest kernels: give the restored system
+  # the modules of every kernel that can boot it.
+  for v in /boot/vmlinuz-*; do
+    v="${v#/boot/vmlinuz-}"
+    [[ -d "/usr/lib/modules/${v}" && ! -d "${top}/@/usr/lib/modules/${v}" ]] || continue
+    mkdir -p "${top}/@/usr/lib/modules"
+    cp -a --reflink=auto "/usr/lib/modules/${v}" "${top}/@/usr/lib/modules/" && echo "Kept kernel modules ${v}."
+  done
+  echo "Rolled back to snapshot #${n}. Restart to use it (your previous system is kept as @rollback-${stamp} until the next rollback)."
+  obuntu_notify "Restart to finish the rollback" "Obuntu returns to snapshot #${n} after a restart." normal 2>/dev/null || true
+}
+
+show_status() {
+  local fs
+  fs="$(findmnt -no FSTYPE / 2>/dev/null || echo unknown)"
+  echo "=== Obuntu Rollback & Recovery Status ==="
+  if [[ "$fs" == "btrfs" ]]; then
+    local sv; sv="$(root_subvol_prefix)"
+    echo "Root filesystem:   ${fs} (subvol: ${sv:-/})"
+  else
+    echo "Root filesystem:   ${fs}"
+  fi
+  local bs
+  if bs="$(booted_snapshot)"; then
+    echo "Running snapshot: #${bs} from the boot menu (changes are kept in memory only)."
+    echo "                   To keep it: obuntu-recovery os-rollback ${bs}, then restart."
+  fi
+  if is_btrfs_root && has_snapper_root; then
+    local cnt
+    cnt="$( { snapper_cmd -c root list --columns number 2>/dev/null || true; } | awk 'NR>2 && $1>0' | wc -l)"
+    echo "OS Rollback:       ACTIVE (Btrfs + Snapper + GRUB2 boot menu)"
+    echo "APT Pre/Post Hook: ENABLED (/etc/apt/apt.conf.d/80obuntu-snapper)"
+    echo "Bootable OS Snaps: ${cnt}"
+    echo "GRUB Menu File:    ${GRUB_SNAP_CFG} ($(test -f "$GRUB_SNAP_CFG" && echo present || echo pending))"
+  else
+    echo "OS Rollback:       UNAVAILABLE ($(rollback_unavailable_reason))"
+    echo "APT Pre/Post Hook: no-op (nothing to snapshot)"
+  fi
+  mkdir -p "$SNAP_DIR"
+  local ccnt
+  ccnt="$(find "$SNAP_DIR" -maxdepth 1 -name '*.tar.gz' 2>/dev/null | wc -l)"
+  echo "Config Snapshots:  ${ccnt} (${SNAP_DIR})"
+}
+
+# Snapshots & rollback as native forms (no terminal). Returns 1 when the Obuntu
+# shell isn't running so the caller can fall back to the terminal flow.
+recovery_menu_gui() {
+  local os_ok=0 info spec act rc=0 v
+  obuntu-recovery rollback-state >/dev/null 2>&1 && os_ok=1
+  info="$(obuntu-recovery status 2>&1)"
+  if (( os_ok )); then
+    info+=$'\n\n--- Bootable system snapshots ---\n'"$(obuntu-recovery os-list 2>&1 | tail -n 15)"
+  fi
+  info+=$'\n\n--- Desktop settings snapshots ---\n'"$(obuntu-recovery list 2>&1)"
+  info="$(printf '%s' "$info" | sed -E 's/\x1b\[[0-9;?]*[A-Za-z]//g')"
+  spec="$(python3 -c '
+import json,sys
+info,os_ok=sys.argv[1],sys.argv[2]=="1"
+opts=[]
+if os_ok:
+  opts+=[{"value":"o","label":"Take a system snapshot","hint":"A bootable copy of the whole system you can go back to"},
+         {"value":"r","label":"Roll back the system","hint":"Return to an earlier system snapshot (needs a restart)"},
+         {"value":"g","label":"Refresh the boot menu","hint":"Rebuild the snapshot entries in GRUB"}]
+opts+=[{"value":"c","label":"Save my desktop settings","hint":"Snapshot of Hyprland, bar, terminal and launcher settings"}]
+text="" if os_ok else "System snapshots need a Btrfs root, so only desktop settings snapshots are available here."
+print(json.dumps({"title":"Snapshots & rollback","icon":"󰁯","text":text,"ok":"Next","fields":[
+  {"id":"info","type":"info","mono":True,"value":info},
+  {"id":"act","type":"choice","label":"What would you like to do?","value":opts[0]["value"],"options":opts}]}))' "$info" "$os_ok")"
+  act="$(obuntu-form --get act "$spec")" || rc=$?
+  (( rc == 2 )) && return 1
+  (( rc == 0 )) || return 0
+  case "$act" in
+    o) v="$(obuntu_ask "Take a system snapshot" "Description" "manual" "e.g. before driver update")" || return 0
+       obuntu-task "Taking a system snapshot" "obuntu-recovery os-snapshot $(printf '%q' "${v:-manual}")" ;;
+    r) v="$(obuntu-form --get id '{"title":"Roll back the system","icon":"󰁯","danger":true,"ok":"Roll back","text":"Your system will return to the chosen snapshot after a restart. Files in your home folder are not changed.","fields":[{"id":"id","type":"number","label":"Snapshot number (from the list)"}]}')" || return 0
+       v="${v%.0}"; [[ "$v" =~ ^[0-9]+$ ]] || { obuntu_info "Roll back the system" "Please enter a snapshot number from the list."; return 0; }
+       obuntu-task "Rolling back to snapshot ${v}" "obuntu-recovery os-rollback ${v}" ;;
+    g) obuntu-task "Refreshing the boot menu" "pkexec /usr/local/bin/obuntu-recovery refresh-grub && echo 'Boot menu refreshed.'" ;;
+    c) v="$(obuntu_ask "Save my desktop settings" "Snapshot name" "snap-$(date +%Y%m%d-%H%M)")" || return 0
+       obuntu-task "Saving desktop settings" "obuntu-recovery snapshot $(printf '%q' "${v:-snap-$(date +%Y%m%d-%H%M)}")" ;;
+  esac
+  return 0
+}
+
+case "${1:-status}" in
+  --apt-pre|--apt-post|refresh-grub|setup-btrfs|rollback-state) ;;
+  *) mkdir -p "$SNAP_DIR" ;;
+esac
+
+case "${1:-status}" in
+  --apt-pre)    apt_pre ;;
+  --apt-post)   apt_post ;;
+  setup-btrfs)  setup_btrfs ;;
+  refresh-grub) refresh_grub ;;
+  os-snapshot)  os_snapshot "${2:-}" ;;
+  os-list)      os_list ;;
+  os-rollback)  os_rollback "${2:-}" ;;
+  status)       show_status ;;
+  rollback-state)
+    # Machine-readable: "available" or "unavailable: <reason>" (used by obuntu-trivy/diag)
+    r="$(rollback_unavailable_reason)"
+    if [[ -z "$r" ]]; then echo "available"; else echo "unavailable: $r"; exit 1; fi
+    ;;
+  snapshot)
+    name="${2:-snap-$(date +%Y%m%d-%H%M%S)}"
+    out="${SNAP_DIR}/${name}.tar.gz"
+    tar -czf "$out" -C "${XDG_CONFIG_HOME:-$HOME/.config}" hypr obuntu foot waybar mako fuzzel starship.toml 2>/dev/null || true
+    echo "Config snapshot saved: ${out}"
+    obuntu_notify "Config Snapshot Saved" "${name}"
+    ;;
+  list)
+    ls -lh "$SNAP_DIR"/*.tar.gz 2>/dev/null || echo "No config snapshots yet."
+    ;;
+  restore)
+    file="${SNAP_DIR}/${2:?Snapshot name required}.tar.gz"
+    [[ -f "$file" ]] || { echo "Snapshot not found: $file" >&2; exit 1; }
+    tar -xzf "$file" -C "${XDG_CONFIG_HOME:-$HOME/.config}"
+    hyprctl reload >/dev/null 2>&1 || true
+    echo "Restored config snapshot: $2"
+    obuntu_notify "Config Snapshot Restored" "$2"
+    ;;
+  menu)
+    if [[ ! -t 0 && -n "${WAYLAND_DISPLAY:-}" ]] && recovery_menu_gui; then exit 0; fi
+    obuntu_term_run "Obuntu OS Rollback & Snapshots" bash -lc '
+      obuntu-recovery status
+      echo
+      echo "--- Bootable OS Snapshots (Btrfs + GRUB2) ---"
+      obuntu-recovery os-list 2>/dev/null | tail -n 15 || true
+      echo
+      echo "--- Desktop Config Snapshots ---"
+      obuntu-recovery list
+      echo
+      if obuntu-recovery rollback-state >/dev/null 2>&1; then
+        echo "Actions: [o] New OS Snapshot  [r] Rollback OS to ID  [g] Refresh GRUB Menu  [c] New Config Snapshot  [q] Quit"
+      else
+        echo "Actions: [c] New Config Snapshot  [q] Quit   (OS snapshot/rollback unavailable on this system)"
+      fi
+      read -rn1 -p "Choice: " ch; echo; echo
+      case "$ch" in
+        o) read -rp "Snapshot description: " d; obuntu-recovery os-snapshot "${d:-manual}" ;;
+        r) read -rp "Snapshot ID to roll back to: " id; [[ -n "$id" ]] && obuntu-recovery os-rollback "$id" ;;
+        g) sudo obuntu-recovery refresh-grub && echo "GRUB rollback menu refreshed." ;;
+        c) read -rp "Config snapshot name: " n; obuntu-recovery snapshot "${n:-snap-$(date +%Y%m%d-%H%M)}" ;;
+      esac
+      echo; read -rp "Press Enter..."
+    '
+    ;;
+  *)
+    echo "Usage: obuntu-recovery {status|os-snapshot [desc]|os-list|os-rollback <id>|refresh-grub|setup-btrfs|snapshot [name]|list|restore <name>|menu}"
+    ;;
+esac

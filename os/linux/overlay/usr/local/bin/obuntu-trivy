@@ -1,0 +1,1068 @@
+#!/usr/bin/env python3
+"""
+Obuntu Custom Trivy + Live Canonical USN + CISA KEV Vulnerability Engine
+- Installed on demand from Aqua Security's official pinned-GPG Ubuntu APT repo (amd64 + arm64)
+- 0 MB idle RAM (pure CLI scanner + static local HTML dashboard; zero background daemon!)
+- Merges live Canonical Ubuntu Security Notices (ubuntu.com/security/notices.json) and
+  CISA Known Exploited Vulnerabilities (KEV, ETag-cached) ON TOP of Trivy so brand-new
+  Ubuntu CVEs and actively exploited zero-days are caught from Ubuntu's own notices (polled every 30 min in watch mode, otherwise when you scan).
+- Hooks into official Ubuntu APT (`apt-get install --only-upgrade`); on a Btrfs + Snapper root it
+  takes a bootable pre-snapshot before patching (skipped, and said so, on ext4/other roots).
+- Modes:
+    on-demand (default)    manual scans only, 0 MB idle RAM
+    boot / boot-autopatch  scan once after boot
+    daily / daily-autopatch
+    watch / watch-autopatch   poll Canonical USN + CISA KEV every 30m + APT hook; trigger Trivy on new CVE
+    always / always-autopatch continuous hourly full Trivy + USN + KEV scan + live watch
+
+Usage:
+  obuntu-trivy menu
+  obuntu-trivy install | remove
+  obuntu-trivy scan [--autopatch]
+  obuntu-trivy feed-check [--trigger-scan] [--autopatch] [--json]
+  obuntu-trivy dashboard
+  obuntu-trivy autopatch
+  obuntu-trivy mode [on-demand|boot|boot-autopatch|daily|daily-autopatch|watch|watch-autopatch|always|always-autopatch]
+  obuntu-trivy status [--json]
+"""
+import argparse
+import datetime
+import html
+import json
+import os
+import pathlib
+import shutil
+import subprocess
+import sys
+import tempfile
+import urllib.error
+import urllib.request
+
+RUN_JSON = pathlib.Path("/run/obuntu/trivy.json")
+LOG_DIR = pathlib.Path("/var/log/obuntu")
+LATEST_JSON = LOG_DIR / "trivy-latest.json"
+DASH_HTML = LOG_DIR / "trivy-dashboard.html"
+MODE_FILE = pathlib.Path("/etc/obuntu/trivy-mode")
+CACHE_DIR = pathlib.Path("/var/cache/obuntu/trivy")
+FALLBACK_DIR = pathlib.Path(os.environ.get("XDG_STATE_HOME", pathlib.Path.home() / ".local/state")) / "obuntu/trivy"
+
+USN_API = "https://ubuntu.com/security/notices.json"
+CISA_KEV_URL = "https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json"
+VALID_MODES = (
+    "on-demand",
+    "boot", "boot-autopatch",
+    "daily", "daily-autopatch",
+    "watch", "watch-autopatch",
+    "always", "always-autopatch",
+)
+
+
+def get_mode() -> str:
+    if MODE_FILE.is_file():
+        return MODE_FILE.read_text().strip() or "on-demand"
+    return "on-demand"
+
+
+def is_installed() -> bool:
+    return shutil.which("trivy") is not None
+
+
+def sudo_prefix() -> list[str]:
+    if os.geteuid() == 0:
+        return []
+    # No terminal (run from the menu / panel): ask for the password graphically.
+    askpass = "/usr/local/lib/obuntu/sh/askpass"
+    if not sys.stdin.isatty() and os.environ.get("WAYLAND_DISPLAY") and os.access(askpass, os.X_OK) and shutil.which("zenity"):
+        os.environ["SUDO_ASKPASS"] = askpass
+        return ["sudo", "-A"]
+    return ["sudo"]
+
+
+def gui_task(title: str, cmd: str, show: bool = False):
+    """Run an obuntu-trivy step with progress in the top-bar panel (no terminal)."""
+    subprocess.Popen(["obuntu-task", *(["--show"] if show else []), title, cmd],
+                     stdin=subprocess.DEVNULL, start_new_session=True)
+
+
+MODE_HINTS = {
+    "on-demand": "Only when you ask (no background work)",
+    "boot": "Once after each start-up",
+    "boot-autopatch": "After start-up, and install fixes automatically",
+    "daily": "Once a day",
+    "daily-autopatch": "Once a day, and install fixes automatically",
+    "watch": "Check the live security feeds regularly",
+    "watch-autopatch": "Check the feeds regularly, and install fixes automatically",
+    "always": "Continuous scanning",
+    "always-autopatch": "Continuous scanning, and install fixes automatically",
+}
+
+
+def pick_mode(current: str) -> str | None:
+    if shutil.which("obuntu-form"):
+        spec = {"title": "When should security scans run?", "icon": "󰥔", "ok": "Save",
+                "fields": [{"id": "m", "type": "choice", "value": current,
+                            "options": [{"value": m, "label": m, "hint": MODE_HINTS.get(m, "")} for m in VALID_MODES]}]}
+        r = subprocess.run(["obuntu-form", "--get", "m", json.dumps(spec)], capture_output=True, text=True)
+        if r.returncode != 2:
+            return r.stdout.strip() if r.returncode == 0 else None
+    return subprocess.run(["fuzzel", "--dmenu", "--prompt=Trivy Mode ❯ ", "--width=40", f"--lines={len(VALID_MODES)}"],
+                          input="\n".join(VALID_MODES) + "\n", text=True, capture_output=True).stdout.strip() or None
+
+
+def get_cache_dir() -> pathlib.Path:
+    for d in (CACHE_DIR, FALLBACK_DIR / "cache"):
+        try:
+            d.mkdir(parents=True, exist_ok=True)
+            probe = d / ".write-test"
+            probe.touch()
+            probe.unlink(missing_ok=True)
+            return d
+        except PermissionError:
+            continue
+    FALLBACK_DIR.mkdir(parents=True, exist_ok=True)
+    return FALLBACK_DIR
+
+
+def write_safe(path: pathlib.Path, content: str, fallback_name: str) -> pathlib.Path:
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(content)
+        return path
+    except PermissionError:
+        FALLBACK_DIR.mkdir(parents=True, exist_ok=True)
+        fp = FALLBACK_DIR / fallback_name
+        fp.write_text(content)
+        return fp
+
+
+def read_latest_report_path() -> pathlib.Path | None:
+    for p in (LATEST_JSON, FALLBACK_DIR / "trivy-latest.json"):
+        if p.is_file():
+            return p
+    return None
+
+
+def read_dashboard_path() -> pathlib.Path | None:
+    for p in (DASH_HTML, FALLBACK_DIR / "trivy-dashboard.html"):
+        if p.is_file():
+            return p
+    return None
+
+
+def detect_ubuntu_codename() -> str:
+    osr = pathlib.Path("/etc/os-release")
+    if osr.is_file():
+        for ln in osr.read_text(errors="ignore").splitlines():
+            if ln.startswith("VERSION_CODENAME="):
+                val = ln.split("=", 1)[1].strip().strip('"')
+                if val:
+                    return val
+    return "resolute"
+
+
+def os_rollback_state() -> tuple[bool, str]:
+    """(available, reason). Bootable OS snapshots need a Btrfs root with Snapper configured."""
+    r = subprocess.run(["findmnt", "-no", "FSTYPE", "/"], capture_output=True, text=True, check=False)
+    fs = r.stdout.strip() or "unknown"
+    if fs != "btrfs":
+        return False, f"root filesystem is {fs}, not Btrfs"
+    if not shutil.which("snapper") or not pathlib.Path("/etc/snapper/configs/root").is_file():
+        return False, "Btrfs root but Snapper not configured"
+    return True, "Btrfs + Snapper"
+
+
+def notify_desktop(title: str, body: str, urgency: str = "normal"):
+    if shutil.which("notify-send") and (os.environ.get("WAYLAND_DISPLAY") or os.environ.get("DISPLAY")):
+        subprocess.run(
+            ["notify-send", "-a", "Obuntu Security", "-u", urgency, title, body],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        )
+
+
+def get_installed_dpkg_versions() -> dict[str, str]:
+    r = subprocess.run(
+        ["dpkg-query", "-W", "-f=${Package}\t${Version}\t${Status}\n"],
+        capture_output=True, text=True, check=False,
+    )
+    pkgs: dict[str, str] = {}
+    if r.returncode != 0:
+        return pkgs
+    for ln in r.stdout.splitlines():
+        parts = ln.split("\t")
+        if len(parts) >= 3 and "install ok installed" in parts[2]:
+            pkgs[parts[0]] = parts[1]
+    return pkgs
+
+
+def dpkg_version_lt(installed: str, fixed: str) -> bool:
+    if not installed or not fixed:
+        return False
+    r = subprocess.run(
+        ["dpkg", "--compare-versions", installed, "lt", fixed],
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+    )
+    return r.returncode == 0
+
+
+def fetch_cisa_kev() -> set[str]:
+    """Fetch CISA Known Exploited Vulnerabilities with ETag caching (tiny on repeat checks)."""
+    cdir = get_cache_dir()
+    kev_file = cdir / "cisa-kev.json"
+    etag_file = cdir / "cisa-kev.etag"
+    headers = {"User-Agent": "obuntu-trivy/1.1"}
+    if etag_file.is_file() and kev_file.is_file():
+        et = etag_file.read_text().strip()
+        if et:
+            headers["If-None-Match"] = et
+    try:
+        req = urllib.request.Request(CISA_KEV_URL, headers=headers)
+        with urllib.request.urlopen(req, timeout=12) as resp:
+            raw = resp.read().decode("utf-8", errors="ignore")
+            kev_file.write_text(raw)
+            et = resp.headers.get("ETag")
+            if et:
+                etag_file.write_text(et)
+    except urllib.error.HTTPError as e:
+        if e.code != 304:
+            pass
+    except Exception:
+        pass
+
+    if kev_file.is_file():
+        try:
+            data = json.loads(kev_file.read_text())
+            return {
+                v.get("cveID", "").upper()
+                for v in data.get("vulnerabilities", [])
+                if v.get("cveID")
+            }
+        except Exception:
+            pass
+    return set()
+
+
+def map_ubuntu_priority(prio: str) -> str:
+    p = (prio or "").lower()
+    if p == "critical":
+        return "CRITICAL"
+    if p == "high":
+        return "HIGH"
+    if p == "medium":
+        return "MEDIUM"
+    if p in ("low", "negligible"):
+        return "LOW"
+    return "MEDIUM"
+
+
+def fetch_canonical_usn_vulns(installed_pkgs: dict[str, str], kev_set: set[str], limit: int = 35) -> list[dict]:
+    """Query Canonical's live Ubuntu Security Notices JSON and cross-check installed dpkg versions."""
+    codename = detect_ubuntu_codename()
+    url = f"{USN_API}?release={codename}&limit={limit}"
+    try:
+        req = urllib.request.Request(url, headers={"User-Agent": "obuntu-trivy/1.1"})
+        with urllib.request.urlopen(req, timeout=12) as resp:
+            data = json.loads(resp.read().decode("utf-8", errors="ignore"))
+    except Exception:
+        return []
+
+    findings: list[dict] = []
+    for notice in data.get("notices") or []:
+        usn_id = notice.get("id", "")
+        rel_pkgs = (notice.get("release_packages") or {}).get(codename) or []
+        affected_bins: list[tuple[str, str, str]] = []
+        for entry in rel_pkgs:
+            if entry.get("is_source"):
+                continue
+            pkg = entry.get("name", "")
+            fixed = entry.get("version", "")
+            inst = installed_pkgs.get(pkg)
+            if inst and fixed and dpkg_version_lt(inst, fixed):
+                affected_bins.append((pkg, inst, fixed))
+        if not affected_bins:
+            continue
+
+        cve_objs = {c.get("id", ""): c for c in (notice.get("cves") or []) if c.get("id")}
+        cve_ids = notice.get("cves_ids") or list(cve_objs.keys()) or [usn_id]
+        title = (notice.get("title") or notice.get("summary") or usn_id)[:140]
+        usn_url = f"https://ubuntu.com/security/notices/{usn_id}" if usn_id else ""
+        published = notice.get("published") or ""
+
+        for pkg, inst, fixed in affected_bins:
+            for cid in cve_ids:
+                cobj = cve_objs.get(cid, {})
+                sev = map_ubuntu_priority(cobj.get("priority", ""))
+                is_kev = cid.upper() in kev_set
+                if is_kev and sev in ("MEDIUM", "LOW", "UNKNOWN"):
+                    sev = "HIGH"
+                findings.append({
+                    "id": cid,
+                    "severity": sev,
+                    "pkg": pkg,
+                    "installed": inst,
+                    "fixed": fixed,
+                    "title": f"[{usn_id}] {title}"[:140],
+                    "url": f"https://ubuntu.com/security/{cid}" if cid.startswith("CVE-") else usn_url,
+                    "target": f"Canonical USN ({codename})",
+                    "source": "USN LIVE",
+                    "kev": is_kev,
+                    "fix_published": published,
+                })
+    return findings
+
+
+def cmd_install():
+    if is_installed():
+        print(f"Trivy is already installed: {shutil.which('trivy')}")
+        subprocess.run(["trivy", "--version"], check=False)
+        return
+    print("=== Installing Aqua Security Trivy from Official Pinned GPG-Signed APT Repo ===")
+    script = (
+        "set -euo pipefail\n"
+        "/usr/local/lib/obuntu/sh/verify-gpg-key.sh "
+        "'https://aquasecurity.github.io/trivy-repo/deb/public.key' "
+        "'/usr/share/keyrings/trivy.gpg' "
+        "'825AD9036F7C850E6A6FED4935B8ACA44FD9CA9F' --dearmor\n"
+        "echo 'deb [signed-by=/usr/share/keyrings/trivy.gpg] https://aquasecurity.github.io/trivy-repo/deb generic main' > /etc/apt/sources.list.d/trivy.list\n"
+        "apt-get update -qq\n"
+        "apt-get install -y --no-install-recommends trivy\n"
+    )
+    r = subprocess.run(sudo_prefix() + ["bash", "-c", script])
+    if r.returncode != 0:
+        sys.exit(r.returncode)
+    print("\nTrivy installed cleanly! Default schedule: on-demand (0 MB idle RAM).")
+    print("Tip: enable live new-CVE watch anytime via: obuntu-trivy mode watch")
+
+
+def cmd_remove():
+    print("=== Removing Trivy & Cleaning Cache / Timers ===")
+    script = (
+        "systemctl disable --now obuntu-trivy-boot.service obuntu-trivy-daily.timer "
+        "obuntu-trivy-watch.timer obuntu-trivy-always.timer 2>/dev/null || true\n"
+        "apt-get purge -y trivy 2>/dev/null || true\n"
+        "apt-get autoremove --purge -y 2>/dev/null || true\n"
+        "rm -f /etc/apt/sources.list.d/trivy.list /usr/share/keyrings/trivy.gpg /run/obuntu/trivy.json\n"
+        "rm -rf /root/.cache/trivy /var/cache/obuntu/trivy\n"
+    )
+    subprocess.run(sudo_prefix() + ["bash", "-c", script], check=False)
+    shutil.rmtree(pathlib.Path.home() / ".cache/trivy", ignore_errors=True)
+    print("Trivy removed cleanly.")
+
+
+SLA_DAYS = 14  # Cyber Essentials Plus: high/critical fixes applied within 14 days of release
+SEV_RANK = {"CRITICAL": 0, "HIGH": 1, "MEDIUM": 2, "LOW": 3, "UNKNOWN": 4}
+
+
+def group_by_cve(vulns: list[dict]) -> list[dict]:
+    """Collapse per-package findings into one row per CVE id.
+
+    Trivy reports a kernel CVE once per kernel binary package (headers, libc-dev,
+    bpftool, modules, ...), which inflated counts ~9x. One CVE = one row here."""
+    groups: dict[str, dict] = {}
+    for v in vulns:
+        cid = v.get("id", "") or f"{v.get('pkg', '')}:{v.get('title', '')}"
+        g = groups.get(cid)
+        if g is None:
+            g = groups[cid] = {
+                "id": v.get("id", ""), "severity": v.get("severity", "UNKNOWN"),
+                "pkgs": [], "installed": v.get("installed", ""), "fixed": "",
+                "fixed_pkgs": [], "title": v.get("title", ""), "url": v.get("url", ""),
+                "source": v.get("source", "Trivy"), "kev": bool(v.get("kev")),
+                "fix_published": v.get("fix_published", ""),
+            }
+        if v.get("pkg") and v["pkg"] not in g["pkgs"]:
+            g["pkgs"].append(v["pkg"])
+        if v.get("fixed"):
+            g["fixed"] = g["fixed"] or v["fixed"]
+            if v.get("pkg") and v["pkg"] not in g["fixed_pkgs"]:
+                g["fixed_pkgs"].append(v["pkg"])
+        if v.get("pro_fix"):
+            g["pro_fix"] = g.get("pro_fix") or v["pro_fix"]
+        g["kev"] = g["kev"] or bool(v.get("kev"))
+        if SEV_RANK.get(v.get("severity"), 9) < SEV_RANK.get(g["severity"], 9):
+            g["severity"] = v["severity"]
+        if v.get("fix_published") and (not g["fix_published"] or v["fix_published"] < g["fix_published"]):
+            g["fix_published"] = v["fix_published"]
+        if v.get("source") == "USN LIVE":
+            g["source"] = "USN LIVE"
+    out = list(groups.values())
+    out.sort(key=lambda x: (0 if x["kev"] else 1, 0 if x["fixed"] else 1, SEV_RANK.get(x["severity"], 9), x["id"]))
+    return out
+
+
+def _parse_ts(s: str):
+    try:
+        t = datetime.datetime.fromisoformat(s.replace("Z", "+00:00"))
+        return t if t.tzinfo else t.replace(tzinfo=datetime.timezone.utc)
+    except Exception:
+        return None
+
+
+def track_fix_first_seen(cve_ids: set[str], now: datetime.datetime) -> dict[str, str]:
+    """Remember when a fix was first observed for each CVE (Trivy has no fix-release date),
+    so the 14-day SLA is measured from when a patch existed, not from CVE publication."""
+    f = get_cache_dir() / "fix-first-seen.json"
+    seen: dict[str, str] = {}
+    try:
+        if f.is_file():
+            seen = json.loads(f.read_text())
+    except Exception:
+        seen = {}
+    for cid in cve_ids:
+        seen.setdefault(cid, now.isoformat())
+    seen = {k: v for k, v in seen.items() if k in cve_ids}
+    try:
+        f.write_text(json.dumps(seen, indent=2, sort_keys=True) + "\n")
+    except Exception:
+        pass
+    return seen
+
+
+def mark_pro_only(vulns: list[dict]) -> int:
+    """Fixes that exist only as Ubuntu Pro (ESM) versions are not 'fixable' here: autopatch can
+    never install them and the CE+ patch clock must not wait on them (security/vulnscan.py)."""
+    try:
+        sys.path.insert(0, "/usr/local/lib/obuntu/security")
+        sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent / "lib/obuntu/security"))  # repo checkout
+        import vulnscan
+        return vulnscan.mark_pro_only(vulns)
+    except Exception:
+        return 0
+
+
+def build_summary(vulns: list[dict], kev_set: set[str], sources: list[str]) -> tuple[dict, list[dict]]:
+    # Deduplicate on (cve_id, pkg), preferring Trivy entry but upgrading kev/fixed from USN live
+    merged: dict[tuple[str, str], dict] = {}
+    for v in vulns:
+        cid = v.get("id", "")
+        pkg = v.get("pkg", "")
+        is_kev = bool(v.get("kev")) or (cid.upper() in kev_set)
+        v = dict(v, kev=is_kev, source=v.get("source") or "Trivy")
+        key = (cid, pkg)
+        if key not in merged:
+            merged[key] = v
+        else:
+            ex = merged[key]
+            ex["kev"] = ex["kev"] or is_kev
+            if not ex["fixed"] and v["fixed"]:
+                ex["fixed"] = v["fixed"]
+            if v.get("fix_published") and not ex.get("fix_published"):
+                ex["fix_published"] = v["fix_published"]
+            if SEV_RANK.get(v["severity"], 9) < SEV_RANK.get(ex["severity"], 9):
+                ex["severity"] = v["severity"]
+
+    final_vulns = list(merged.values())
+    pro_only_n = mark_pro_only(final_vulns)
+    final_vulns.sort(key=lambda x: (0 if x["kev"] else 1, SEV_RANK.get(x["severity"], 9), 0 if x["fixed"] else 1, x["pkg"]))
+
+    # Per-package lists drive autopatch (apt needs package names)
+    fixable_crit_high = set()
+    fixable_all = set()
+    for v in final_vulns:
+        if v["fixed"] and v["pkg"]:
+            fixable_all.add(v["pkg"])
+            if v["severity"] in ("CRITICAL", "HIGH") or v["kev"]:
+                fixable_crit_high.add(v["pkg"])
+
+    # Counts are per unique CVE id
+    cves = group_by_cve(final_vulns)
+    totals = {"CRITICAL": 0, "HIGH": 0, "MEDIUM": 0, "LOW": 0, "UNKNOWN": 0}
+    fixable = {"CRITICAL": 0, "HIGH": 0, "MEDIUM": 0, "LOW": 0, "UNKNOWN": 0}
+    unfixable = 0
+    unfixable_ch = 0
+    kev_total = kev_fixable = 0
+    actionable: list[dict] = []  # fixable Critical/High/KEV
+    for c in cves:
+        sev = c["severity"] if c["severity"] in totals else "UNKNOWN"
+        totals[sev] += 1
+        if c["kev"]:
+            kev_total += 1
+        if c["fixed"]:
+            fixable[sev] += 1
+            if c["kev"]:
+                kev_fixable += 1
+            if sev in ("CRITICAL", "HIGH") or c["kev"]:
+                actionable.append(c)
+        else:
+            unfixable += 1
+            if sev in ("CRITICAL", "HIGH"):
+                unfixable_ch += 1
+
+    # 14-day SLA: only vulnerabilities with a fix available count, measured from when the
+    # fix was published (USN) or first observed by this scanner (Trivy).
+    now = datetime.datetime.now(datetime.timezone.utc)
+    first_seen = track_fix_first_seen({c["id"] for c in actionable if c["id"]}, now)
+    overdue = []
+    for c in actionable:
+        since = _parse_ts(c.get("fix_published") or "") or _parse_ts(first_seen.get(c["id"], "")) or now
+        c["fix_available_since"] = since.isoformat()
+        if (now - since).days >= SLA_DAYS:
+            overdue.append(c["id"])
+    if overdue:
+        sla = "ACTION REQUIRED"
+    elif actionable:
+        sla = "PATCH DUE"
+    else:
+        sla = "PASS"
+
+    summary = {
+        "installed": is_installed(),
+        "timestamp": now.isoformat(),
+        "mode": get_mode(),
+        "sources": sources,
+        # Top bar keys: unique CVE ids that have a fix available (actionable)
+        "critical": fixable["CRITICAL"],
+        "high": fixable["HIGH"],
+        # Unique CVE ids, fixable or not
+        "critical_total": totals["CRITICAL"],
+        "high_total": totals["HIGH"],
+        "medium": totals["MEDIUM"],
+        "low": totals["LOW"],
+        "unknown": totals["UNKNOWN"],
+        "total": len(cves),
+        "fixable_total": sum(fixable.values()),
+        "unfixable": unfixable,
+        # package findings whose only fix is Ubuntu Pro (counted in "unfixable"; see obuntu-security backports)
+        "pro_only_findings": pro_only_n,
+        "unfixable_critical_high": unfixable_ch,
+        "package_findings": len(final_vulns),
+        "kev": kev_fixable,
+        "kev_total": kev_total,
+        "fixable_critical_high_pkgs": sorted(fixable_crit_high),
+        "fixable_all_pkgs": sorted(fixable_all),
+        "sla_days": SLA_DAYS,
+        "sla_overdue": sorted(overdue),
+        "ce_plus_sla": sla,
+    }
+    return summary, final_vulns
+
+
+def parse_trivy_json(raw: dict) -> list[dict]:
+    vulns = []
+    for res in raw.get("Results") or []:
+        target = res.get("Target", "")
+        for v in res.get("Vulnerabilities") or []:
+            sev = (v.get("Severity") or "UNKNOWN").upper()
+            vulns.append({
+                "id": v.get("VulnerabilityID", ""),
+                "severity": sev,
+                "pkg": v.get("PkgName", ""),
+                "installed": v.get("InstalledVersion", ""),
+                "fixed": v.get("FixedVersion", ""),
+                "title": (v.get("Title") or v.get("Description") or "")[:140],
+                "url": v.get("PrimaryURL", ""),
+                "target": target,
+                "source": "Trivy",
+                "kev": False,
+            })
+    return vulns
+
+
+def render_dashboard_html(summary: dict, vulns: list[dict]) -> str:
+    colors = {
+        "bg": "#0b0f17", "surface": "#131a26", "fg": "#e6edf3", "muted": "#8b949e",
+        "accent": "#38bdf8", "accent2": "#c8f560", "border": "#263042",
+        "red": "#f43f5e", "yellow": "#f59e0b", "green": "#10b981",
+    }
+    shell_json = pathlib.Path(os.environ.get("XDG_CONFIG_HOME", pathlib.Path.home() / ".config")) / "obuntu/current/shell.json"
+    if shell_json.is_file():
+        try:
+            colors.update(json.loads(shell_json.read_text()).get("colors", {}))
+        except Exception:
+            pass
+
+    fix_pkgs = summary.get("fixable_critical_high_pkgs", [])
+    snap_ok, snap_why = os_rollback_state()
+    snap_note = "takes a Btrfs Snapper rollback snapshot first" if snap_ok else f"no rollback snapshot: {snap_why}"
+    patch_cmd = (
+        "sudo obuntu-trivy autopatch"
+        if fix_pkgs else
+        "# Zero fixable Critical/High/KEV CVEs — system is up to date!"
+    )
+
+    rows_html = []
+    cves = group_by_cve(vulns)
+    for v in cves[:500]:
+        sev = v["severity"]
+        badge_cls = f"sev-{sev.lower()}"
+        extra_badges = ""
+        if v.get("kev"):
+            extra_badges += ' <span class="badge sev-kev">KEV EXPLOITED</span>'
+        if v.get("source") == "USN LIVE":
+            extra_badges += ' <span class="badge sev-usn">USN LIVE</span>'
+        cve_link = (
+            f'<a href="{html.escape(v["url"])}" target="_blank" rel="noopener">{html.escape(v["id"])}</a>'
+            if v["url"] else html.escape(v["id"])
+        )
+        pkg_str = ", ".join(v["pkgs"][:6]) + (f" (+{len(v['pkgs']) - 6} more)" if len(v["pkgs"]) > 6 else "")
+        fix_str = html.escape(v["fixed"]) if v["fixed"] else '<span class="muted">' + ("Ubuntu Pro only" if v.get("pro_fix") else "upstream pending") + '</span>'
+        rows_html.append(
+            f'<tr data-sev="{sev}" data-fix="{"1" if v["fixed"] else "0"}" data-kev="{"1" if v.get("kev") else "0"}">'
+            f'<td><span class="badge {badge_cls}">{sev}</span>{extra_badges}</td>'
+            f'<td class="mono">{cve_link}</td>'
+            f'<td class="mono">{html.escape(pkg_str)}</td>'
+            f'<td class="mono muted">{html.escape(v["installed"])}</td>'
+            f'<td class="mono fix">{fix_str}</td>'
+            f'<td>{html.escape(v["title"])}</td>'
+            f'</tr>'
+        )
+
+    if not rows_html:
+        rows_html.append('<tr><td colspan="6" class="empty">No vulnerabilities reported across Trivy, Canonical USN, or CISA KEV.</td></tr>')
+
+    sources_str = " + ".join(summary.get("sources") or ["Trivy", "Canonical USN", "CISA KEV"])
+    return f"""<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Obuntu Security — Trivy + Canonical USN + CISA KEV Dashboard</title>
+  <style>
+    :root {{
+      --bg:{colors['bg']}; --surface:{colors['surface']}; --fg:{colors['fg']};
+      --muted:{colors['muted']}; --accent:{colors['accent']}; --accent2:{colors['accent2']};
+      --border:{colors['border']}; --red:{colors['red']}; --yellow:{colors['yellow']}; --green:{colors['green']};
+    }}
+    * {{ box-sizing:border-box; }}
+    body {{ margin:0; background:var(--bg); color:var(--fg); font:14px/1.5 "Inter",system-ui,sans-serif; padding:24px; }}
+    .wrap {{ max-width:1320px; margin:0 auto; }}
+    header {{ display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:12px; border-bottom:1px solid var(--border); padding-bottom:16px; margin-bottom:20px; }}
+    h1 {{ margin:0; font-size:20px; letter-spacing:-0.02em; display:flex; align-items:center; gap:10px; }}
+    .pill {{ font:600 11px "JetBrains Mono",monospace; padding:4px 9px; border:1px solid var(--border); border-radius:3px; color:var(--muted); }}
+    .pill.pass {{ color:var(--green); border-color:var(--green); }}
+    .pill.warn {{ color:var(--red); border-color:var(--red); }}
+    .cards {{ display:grid; grid-template-columns:repeat(auto-fit,minmax(160px,1fr)); gap:12px; margin-bottom:20px; }}
+    .card {{ background:var(--surface); border:1px solid var(--border); border-radius:4px; padding:14px 16px; }}
+    .card .lbl {{ font:600 11px "JetBrains Mono",monospace; text-transform:uppercase; color:var(--muted); }}
+    .card .val {{ font:700 28px "JetBrains Mono",monospace; margin-top:4px; }}
+    .c-crit {{ color:var(--red); }} .c-high {{ color:#fb923c; }} .c-med {{ color:var(--yellow); }} .c-low {{ color:var(--accent); }} .c-ok {{ color:var(--green); }}
+    .bar {{ display:flex; flex-wrap:wrap; gap:10px; align-items:center; justify-content:space-between; background:var(--surface); border:1px solid var(--border); border-radius:4px; padding:12px 14px; margin-bottom:18px; }}
+    .cmd {{ font:12px "JetBrains Mono",monospace; color:var(--accent2); background:var(--bg); padding:6px 10px; border:1px solid var(--border); border-radius:3px; user-select:all; }}
+    .controls {{ display:flex; flex-wrap:wrap; gap:8px; margin-bottom:12px; align-items:center; }}
+    input, button {{ font:12px "JetBrains Mono",monospace; background:var(--surface); color:var(--fg); border:1px solid var(--border); border-radius:3px; padding:7px 11px; }}
+    button {{ cursor:pointer; }} button:hover, button.active {{ border-color:var(--accent); color:var(--accent); }}
+    table {{ width:100%; border-collapse:collapse; background:var(--surface); border:1px solid var(--border); border-radius:4px; overflow:hidden; }}
+    th, td {{ text-align:left; padding:9px 11px; border-bottom:1px solid var(--border); vertical-align:top; }}
+    th {{ font:600 11px "JetBrains Mono",monospace; text-transform:uppercase; color:var(--muted); background:var(--bg); }}
+    .mono {{ font-family:"JetBrains Mono",monospace; font-size:12px; }}
+    .muted {{ color:var(--muted); }} .fix {{ color:var(--green); }}
+    .empty {{ text-align:center; padding:28px; color:var(--green); font-family:"JetBrains Mono",monospace; }}
+    a {{ color:var(--accent); text-decoration:none; }} a:hover {{ text-decoration:underline; }}
+    .badge {{ display:inline-block; font:700 10px "JetBrains Mono",monospace; padding:2px 6px; border-radius:2px; }}
+    .sev-critical {{ background:rgba(244,63,94,.18); color:#fb7185; border:1px solid rgba(244,63,94,.4); }}
+    .sev-high {{ background:rgba(251,146,60,.16); color:#fdba74; border:1px solid rgba(251,146,60,.4); }}
+    .sev-medium {{ background:rgba(245,158,11,.15); color:#fcd34d; border:1px solid rgba(245,158,11,.35); }}
+    .sev-low {{ background:rgba(56,189,248,.14); color:#7dd3fc; border:1px solid rgba(56,189,248,.35); }}
+    .sev-unknown {{ background:rgba(148,163,184,.14); color:#cbd5e1; }}
+    .sev-kev {{ background:rgba(244,63,94,.32); color:#fff; border:1px solid #f43f5e; }}
+    .sev-usn {{ background:rgba(16,185,129,.18); color:#6ee7b7; border:1px solid rgba(16,185,129,.45); }}
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <h1>◈ Obuntu Security — Vulnerability Dashboard</h1>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+        <span class="pill">Feeds: {html.escape(sources_str)}</span>
+        <span class="pill">Mode: {html.escape(summary['mode'])}</span>
+        <span class="pill">Scanned: {html.escape(summary['timestamp'][:19].replace('T', ' '))} UTC</span>
+        <span class="pill {'pass' if summary['ce_plus_sla']=='PASS' else 'warn'}">CE+ 14-Day SLA: {html.escape(summary['ce_plus_sla'])}</span>
+      </div>
+    </header>
+
+    <section class="cards">
+      <div class="card"><div class="lbl">CISA KEV (fixable / all)</div><div class="val {'c-ok' if summary.get('kev', 0)==0 else 'c-crit'}">{summary.get('kev', 0)} / {summary.get('kev_total', summary.get('kev', 0))}</div></div>
+      <div class="card"><div class="lbl">Critical (fixable / all)</div><div class="val c-crit">{summary['critical']} / {summary.get('critical_total', summary['critical'])}</div></div>
+      <div class="card"><div class="lbl">High (fixable / all)</div><div class="val c-high">{summary['high']} / {summary.get('high_total', summary['high'])}</div></div>
+      <div class="card"><div class="lbl">Medium</div><div class="val c-med">{summary['medium']}</div></div>
+      <div class="card"><div class="lbl">Low</div><div class="val c-low">{summary['low']}</div></div>
+      <div class="card"><div class="lbl">No fix released yet</div><div class="val c-low">{summary.get('unfixable', 0)}</div></div>
+    </section>
+
+    <section class="bar">
+      <div>
+        <strong>Auto-Patch ({html.escape(snap_note)}):</strong>
+        <div class="muted" style="font-size:12px;">Upgrades only official Ubuntu packages with fixed Critical/High/KEV CVEs. Zero daemon RAM.</div>
+      </div>
+      <code class="cmd">{html.escape(patch_cmd)}</code>
+    </section>
+
+    <section class="controls">
+      <input id="q" type="search" placeholder="Filter CVE, package, USN, description..." oninput="filterRows()" style="min-width:260px;" />
+      <button class="active" onclick="setSev('ALL', this)">All ({summary['total']})</button>
+      <button onclick="setSev('CRITICAL', this)">Critical ({summary.get('critical_total', summary['critical'])})</button>
+      <button onclick="setSev('HIGH', this)">High ({summary.get('high_total', summary['high'])})</button>
+      <button onclick="setSev('MEDIUM', this)">Medium ({summary['medium']})</button>
+      <button id="kevBtn" onclick="toggleKev(this)">KEV Exploited ({summary.get('kev_total', summary.get('kev', 0))})</button>
+      <button id="fixBtn" onclick="toggleFix(this)">Fixable Only</button>
+    </section>
+
+    <table>
+      <thead><tr><th>Severity &amp; Source</th><th>CVE</th><th>Ubuntu Package(s)</th><th>Installed</th><th>Fixed In</th><th>Summary</th></tr></thead>
+      <tbody id="rows">{"".join(rows_html)}</tbody>
+    </table>
+  </div>
+  <script>
+    let curSev = "ALL", fixOnly = false, kevOnly = false;
+    function setSev(s, btn) {{
+      curSev = s;
+      document.querySelectorAll('.controls button:not(#fixBtn):not(#kevBtn)').forEach(b => b.classList.remove('active'));
+      btn.classList.add('active');
+      filterRows();
+    }}
+    function toggleFix(btn) {{ fixOnly = !fixOnly; btn.classList.toggle('active', fixOnly); filterRows(); }}
+    function toggleKev(btn) {{ kevOnly = !kevOnly; btn.classList.toggle('active', kevOnly); filterRows(); }}
+    function filterRows() {{
+      const q = document.getElementById('q').value.toLowerCase();
+      document.querySelectorAll('#rows tr[data-sev]').forEach(tr => {{
+        const okSev = (curSev === "ALL" || tr.dataset.sev === curSev);
+        const okFix = (!fixOnly || tr.dataset.fix === "1");
+        const okKev = (!kevOnly || tr.dataset.kev === "1");
+        const okQ = (!q || tr.textContent.toLowerCase().includes(q));
+        tr.style.display = (okSev && okFix && okKev && okQ) ? "" : "none";
+      }});
+    }}
+  </script>
+</body>
+</html>
+"""
+
+
+def update_seen_cves(vulns: list[dict]) -> list[dict]:
+    """Compare active CVEs against last seen cache and return newly detected ones."""
+    cdir = get_cache_dir()
+    seen_file = cdir / "seen-cves.json"
+    prev: set[str] = set()
+    if seen_file.is_file():
+        try:
+            prev = set(json.loads(seen_file.read_text()))
+        except Exception:
+            prev = set()
+
+    current_keys = {f"{v['id']}:{v['pkg']}" for v in vulns}
+    new_items = [v for v in vulns if f"{v['id']}:{v['pkg']}" not in prev]
+    try:
+        seen_file.write_text(json.dumps(sorted(current_keys), indent=2) + "\n")
+    except Exception:
+        pass
+    return new_items
+
+
+def cmd_feed_check(trigger_scan: bool = False, autopatch: bool = False, as_json: bool = False):
+    """Lightweight live check against Canonical Ubuntu Security Notices + CISA KEV."""
+    installed = get_installed_dpkg_versions()
+    kev_set = fetch_cisa_kev()
+    usn_vulns = fetch_canonical_usn_vulns(installed, kev_set)
+    new_items = update_seen_cves(usn_vulns)
+    summary, merged = build_summary(usn_vulns, kev_set, ["Canonical USN", "CISA KEV"])
+
+    # If Trivy isn't installed or new CVEs arrived ahead of Trivy, refresh summary + dashboard right away
+    if new_items or not is_installed():
+        write_safe(RUN_JSON, json.dumps(summary, indent=2) + "\n", "trivy-summary.json")
+        if not is_installed() or not read_dashboard_path():
+            write_safe(DASH_HTML, render_dashboard_html(summary, merged), "trivy-dashboard.html")
+
+    if new_items:
+        kev_new = [v for v in new_items if v.get("kev")]
+        headline = "New CISA KEV Exploited CVE Detected!" if kev_new else f"{len(new_items)} New Ubuntu CVE(s) Detected"
+        sample = ", ".join(f"{v['id']} ({v['pkg']})" for v in new_items[:3])
+        notify_desktop(headline, sample, urgency="critical" if kev_new else "normal")
+
+    if as_json:
+        print(json.dumps({
+            "codename": detect_ubuntu_codename(),
+            "installed_packages_checked": len(installed),
+            "cisa_kev_catalog_size": len(kev_set),
+            "matching_usn_vulns": len(merged),
+            "new_cves_detected": len(new_items),
+            "new_items": new_items[:20],
+            "summary": summary,
+        }, indent=2))
+    else:
+        print(f"=== Obuntu Live CVE Feed Check ({detect_ubuntu_codename()}) ===")
+        print(f"  Installed pkgs checked: {len(installed)}")
+        print(f"  CISA KEV catalog:       {len(kev_set)} actively exploited CVEs")
+        print(f"  Matching Canonical USN: {len(merged)} active | {len(new_items)} NEW since last check")
+        if new_items:
+            for v in new_items[:10]:
+                tag = " [CISA KEV!]" if v.get("kev") else ""
+                print(f"    - {v['severity']:<8} {v['id']}  {v['pkg']} ({v['installed']} -> {v['fixed']}){tag}")
+
+    if trigger_scan and new_items and is_installed():
+        cmd_scan(autopatch=autopatch)
+    elif autopatch and new_items and summary.get("fixable_critical_high_pkgs"):
+        cmd_autopatch(explicit_pkgs=summary["fixable_critical_high_pkgs"])
+
+
+def cmd_scan(autopatch: bool = False):
+    if not is_installed():
+        print("Trivy is not installed yet. Running live Canonical USN + CISA KEV feed check instead...")
+        cmd_feed_check(trigger_scan=False, autopatch=autopatch, as_json=False)
+        print("\nInstall Trivy for full package-tree scanning via: obuntu-trivy install")
+        return
+
+    print("[obuntu-trivy] Scanning official Ubuntu OS packages (Trivy + Canonical USN + CISA KEV)...")
+    # Private 0700 temp dir: a fixed /tmp path written by root is a symlink-clobber target.
+    tmp_dir = pathlib.Path(tempfile.mkdtemp(prefix="obuntu-trivy-"))
+    tmp_out = tmp_dir / "scan.json"
+    cmd = [
+        "trivy", "rootfs",
+        "--scanners", "vuln",
+        "--pkg-types", "os",
+        "--skip-dirs", "/proc,/sys,/dev,/run,/tmp,/var/lib/containers,/var/lib/docker,/home,/mnt,/media",
+        "--format", "json",
+        "--output", str(tmp_out),
+        "/",
+    ]
+    r = subprocess.run(cmd)
+    if r.returncode != 0 or not tmp_out.is_file():
+        shutil.rmtree(tmp_dir, ignore_errors=True)
+        print("Trivy scan failed.", file=sys.stderr)
+        sys.exit(r.returncode or 1)
+
+    raw_text = tmp_out.read_text()
+    shutil.rmtree(tmp_dir, ignore_errors=True)
+    raw = json.loads(raw_text)
+
+    trivy_vulns = parse_trivy_json(raw)
+    kev_set = fetch_cisa_kev()
+    usn_vulns = fetch_canonical_usn_vulns(get_installed_dpkg_versions(), kev_set)
+    summary, merged_vulns = build_summary(trivy_vulns + usn_vulns, kev_set, ["Trivy", "Canonical USN", "CISA KEV"])
+    update_seen_cves(merged_vulns)
+
+    report_payload = json.dumps({"summary": summary, "vulns": merged_vulns, "trivy_raw": raw}, indent=2) + "\n"
+    report_path = write_safe(LATEST_JSON, report_payload, "trivy-latest.json")
+    write_safe(RUN_JSON, json.dumps(summary, indent=2) + "\n", "trivy-summary.json")
+    dash_path = write_safe(DASH_HTML, render_dashboard_html(summary, merged_vulns), "trivy-dashboard.html")
+
+    print_counts(summary, prefix="[obuntu-trivy] Complete: ")
+    print(f"  Report JSON: {report_path}")
+    print(f"  Dashboard:   {dash_path}")
+
+    if autopatch and summary["fixable_critical_high_pkgs"]:
+        cmd_autopatch(explicit_pkgs=summary["fixable_critical_high_pkgs"])
+
+
+def print_counts(s: dict, prefix: str = "CVEs:      "):
+    """Unique CVE ids; 'fixable' = a fixed package version exists."""
+    if "critical_total" not in s:  # legacy per-package summary
+        print(f"{prefix}KEV={s.get('kev', 0)}  CRITICAL={s.get('critical', 0)}  HIGH={s.get('high', 0)}  "
+              f"MEDIUM={s.get('medium', 0)}  LOW={s.get('low', 0)}  (per package, not deduplicated)")
+        return
+    print(
+        f"{prefix}unique CVEs={s.get('total', 0)} (from {s.get('package_findings', s.get('total', 0))} package findings) | "
+        f"CRITICAL {s['critical']} fixable / {s.get('critical_total', s['critical'])} total | "
+        f"HIGH {s['high']} fixable / {s.get('high_total', s['high'])} total | "
+        f"MEDIUM={s.get('medium', 0)} LOW={s.get('low', 0)} | KEV {s.get('kev', 0)} fixable / {s.get('kev_total', s.get('kev', 0))} | "
+        f"no fix released yet={s.get('unfixable', 0)}"
+    )
+    sla = s.get("ce_plus_sla", "UNKNOWN")
+    if sla == "ACTION REQUIRED":
+        print(f"  CE+ {s.get('sla_days', 14)}-day SLA BREACHED: fix available >{s.get('sla_days', 14)} days for "
+              + ", ".join(s.get("sla_overdue", [])[:10]))
+    elif sla == "PATCH DUE":
+        print(f"  CE+ SLA: fixes available for Critical/High CVEs, within the {s.get('sla_days', 14)}-day window. Run: sudo obuntu-trivy autopatch")
+    elif sla == "PASS":
+        print("  CE+ SLA: PASS (no Critical/High/KEV CVE with a released fix is outstanding)")
+
+
+def cmd_autopatch(explicit_pkgs: list[str] | None = None):
+    pkgs = explicit_pkgs
+    if pkgs is None:
+        rp = read_latest_report_path()
+        if not rp:
+            cmd_scan(autopatch=False)
+            rp = read_latest_report_path()
+        if rp:
+            data = json.loads(rp.read_text())
+            if "summary" in data:
+                pkgs = data["summary"].get("fixable_critical_high_pkgs", [])
+            else:
+                kev_set = fetch_cisa_kev()
+                summary, _ = build_summary(parse_trivy_json(data), kev_set, ["Trivy", "CISA KEV"])
+                pkgs = summary.get("fixable_critical_high_pkgs", [])
+        else:
+            pkgs = []
+
+    if not pkgs:
+        print("Zero fixable Critical/High/KEV CVEs to patch — system is already clean!")
+        return
+
+    print(f"[obuntu-trivy] Patching {len(pkgs)} official Ubuntu package(s) with fixed Critical/High/KEV CVEs:")
+    print("  " + " ".join(pkgs))
+
+    snap_ok, snap_why = os_rollback_state()
+    if snap_ok and shutil.which("obuntu-recovery"):
+        r = subprocess.run(sudo_prefix() + ["obuntu-recovery", "os-snapshot", "pre-trivy-autopatch"], check=False)
+        if r.returncode != 0:
+            print("[obuntu-trivy] WARNING: pre-patch OS snapshot failed; continuing without a rollback point.")
+    else:
+        print(f"[obuntu-trivy] No pre-patch OS snapshot ({snap_why}); there is no automatic rollback point.")
+
+    env = os.environ.copy()
+    env["DEBIAN_FRONTEND"] = "noninteractive"
+    subprocess.run(sudo_prefix() + ["apt-get", "update", "-qq"], env=env, check=True)
+    subprocess.run(sudo_prefix() + ["apt-get", "install", "--only-upgrade", "-y", *pkgs], env=env, check=True)
+    print("[obuntu-trivy] Patched! Re-scanning to verify CVEs are cleared...")
+    cmd_scan(autopatch=False)
+
+
+def cmd_dashboard():
+    dp = read_dashboard_path()
+    if not dp:
+        cmd_scan(autopatch=False)
+        dp = read_dashboard_path()
+    if not dp:
+        sys.exit(1)
+
+    url = f"file://{dp}"
+    if os.environ.get("WAYLAND_DISPLAY"):
+        for b in ("brave-browser", "chromium", "google-chrome"):
+            if shutil.which(b):
+                subprocess.Popen([b, f"--app={url}", "--class=obuntu-trivy-dashboard"])
+                return
+        if shutil.which("xdg-open"):
+            subprocess.Popen(["xdg-open", url])
+            return
+    print(f"Dashboard ready: {dp}")
+
+
+def cmd_mode(new_mode: str | None):
+    if not new_mode:
+        print(f"Trivy schedule mode: {get_mode()}")
+        return
+    if new_mode not in VALID_MODES:
+        print(f"Invalid mode '{new_mode}'. Valid: {', '.join(VALID_MODES)}", file=sys.stderr)
+        sys.exit(1)
+
+    script = [
+        f"mkdir -p /etc/obuntu && echo '{new_mode}' > /etc/obuntu/trivy-mode",
+        "systemctl daemon-reload 2>/dev/null || true",
+        "systemctl disable --now obuntu-trivy-boot.service obuntu-trivy-daily.timer "
+        "obuntu-trivy-watch.timer obuntu-trivy-always.timer 2>/dev/null || true",
+    ]
+    if new_mode in ("boot", "boot-autopatch"):
+        script.append("systemctl enable obuntu-trivy-boot.service 2>/dev/null || true")
+    elif new_mode in ("daily", "daily-autopatch"):
+        script.append("systemctl enable --now obuntu-trivy-daily.timer 2>/dev/null || true")
+    elif new_mode in ("watch", "watch-autopatch"):
+        script.append("systemctl enable --now obuntu-trivy-watch.timer 2>/dev/null || true")
+    elif new_mode in ("always", "always-autopatch"):
+        script.append("systemctl enable --now obuntu-trivy-watch.timer obuntu-trivy-always.timer 2>/dev/null || true")
+    subprocess.run(sudo_prefix() + ["bash", "-c", "\n".join(script)], check=False)
+    print(f"Trivy mode set to: {new_mode}")
+
+
+def cmd_status(as_json: bool = False):
+    state = {"installed": is_installed(), "mode": get_mode(), "kev": 0, "critical": 0, "high": 0, "medium": 0, "low": 0, "total": 0}
+    for p in (RUN_JSON, FALLBACK_DIR / "trivy-summary.json"):
+        if p.is_file():
+            try:
+                state.update(json.loads(p.read_text()))
+                state["installed"] = is_installed()
+                state["mode"] = get_mode()
+                break
+            except Exception:
+                pass
+    if as_json:
+        print(json.dumps(state, indent=2))
+        return
+    print("=== Obuntu Trivy + Live Canonical USN + CISA KEV Scanner ===")
+    print(f"Installed: {'YES (' + (shutil.which('trivy') or '') + ')' if state['installed'] else 'NO (live USN+KEV feed works now; install Trivy: obuntu-trivy install)'}")
+    print(f"Schedule:  {state['mode']} (0 MB idle RAM)")
+    if state.get("timestamp"):
+        print(f"Last Scan: {state['timestamp']} | CE+ SLA: {state.get('ce_plus_sla', 'UNKNOWN')}")
+        if "critical_total" not in state:
+            print("           (summary written by an older obuntu-trivy: counts are per package, not per CVE; re-run a scan)")
+        print_counts(state)
+        pkgs = state.get("fixable_critical_high_pkgs", [])
+        if pkgs:
+            print(f"Fixable:   {', '.join(pkgs)}")
+
+
+def cmd_menu():
+    inst = is_installed()
+    mode = get_mode()
+    items = [
+        "󰒃  Open Custom Vulnerability Dashboard",
+        "󰍉  Run Full Scan Now (Trivy + Canonical USN + CISA KEV)" if inst else "󰍉  Check Live Canonical USN + CISA KEV Feed Now",
+        "󰚰  Auto-Patch Fixable Critical/High/KEV CVEs" + (" (Btrfs Snapshot First)" if os_rollback_state()[0] else " (no OS snapshot on this filesystem)"),
+        f"󰥔  Schedule Mode: {mode} (On-Demand / Watch / Always / Boot / Daily)",
+        "󰋼  Show Scanner Status & Summary",
+    ]
+    if inst:
+        items.append("󰆴  Uninstall Trivy")
+    else:
+        items.insert(0, "󰆓  Install Trivy (Official Pinned-GPG Aqua Security APT Repo)")
+
+    if os.environ.get("WAYLAND_DISPLAY") and shutil.which("fuzzel"):
+        r = subprocess.run(
+            ["fuzzel", "--dmenu", f"--prompt=CVE Security [{mode}] ❯ ", "--width=68", f"--lines={len(items)}"],
+            input="\n".join(items) + "\n", text=True, capture_output=True,
+        )
+        sel = r.stdout.strip()
+        if not sel:
+            return
+        if "Install Trivy" in sel:
+            gui_task("Installing Trivy", "obuntu-trivy install")
+        elif "Open Custom" in sel:
+            cmd_dashboard()
+        elif "Run Full Scan" in sel or "Check Live Canonical" in sel:
+            gui_task("Scanning for vulnerabilities", "obuntu-trivy scan")
+        elif "Auto-Patch" in sel:
+            gui_task("Installing security fixes", "obuntu-trivy autopatch")
+        elif "Schedule Mode" in sel:
+            m = pick_mode(mode)
+            if m in VALID_MODES:
+                gui_task("Changing scan schedule", f"obuntu-trivy mode {m}")
+        elif "Uninstall" in sel:
+            if subprocess.run(["obuntu-form", "--confirm", "Uninstall Trivy?", "The live Ubuntu security feed check keeps working without it.", "Uninstall"]).returncode != 1:
+                gui_task("Uninstalling Trivy", "obuntu-trivy remove")
+        else:
+            gui_task("Vulnerability scanner status", "obuntu-trivy status", show=True)
+    else:
+        cmd_status()
+
+
+def main():
+    p = argparse.ArgumentParser(description="Obuntu Trivy + Live Canonical USN + CISA KEV Scanner & Auto-Patcher")
+    sub = p.add_subparsers(dest="cmd")
+    sub.add_parser("install")
+    sub.add_parser("remove")
+    ps = sub.add_parser("scan")
+    ps.add_argument("--autopatch", action="store_true")
+    pf = sub.add_parser("feed-check", help="Fast check against Canonical USN + CISA KEV feeds")
+    pf.add_argument("--trigger-scan", action="store_true")
+    pf.add_argument("--autopatch", action="store_true")
+    pf.add_argument("--json", action="store_true")
+    sub.add_parser("dashboard")
+    sub.add_parser("autopatch")
+    pm = sub.add_parser("mode")
+    pm.add_argument("value", nargs="?")
+    pst = sub.add_parser("status")
+    pst.add_argument("--json", action="store_true")
+    sub.add_parser("menu")
+
+    args = p.parse_args()
+    c = args.cmd or "menu"
+    if c == "install":
+        cmd_install()
+    elif c == "remove":
+        cmd_remove()
+    elif c == "scan":
+        cmd_scan(autopatch=args.autopatch)
+    elif c == "feed-check":
+        cmd_feed_check(trigger_scan=args.trigger_scan, autopatch=args.autopatch, as_json=args.json)
+    elif c == "dashboard":
+        cmd_dashboard()
+    elif c == "autopatch":
+        cmd_autopatch()
+    elif c == "mode":
+        cmd_mode(args.value)
+    elif c == "status":
+        cmd_status(as_json=args.json)
+    else:
+        cmd_menu()
+
+
+if __name__ == "__main__":
+    main()

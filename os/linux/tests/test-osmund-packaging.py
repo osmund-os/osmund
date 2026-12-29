@@ -1,0 +1,166 @@
+#!/usr/bin/env python3
+"""End-to-end verification of OSmund Linux Debian packaging & Obuntu transitional upgrades.
+
+Verifies:
+  1. Zero duplication of shared `core/ui/quickshell/` or canonical `core/themes/manifest.json`
+     themes inside `os/linux/overlay/`.
+  2. `os/linux/scripts/build-osmund-debs.sh` builds all 6 `osmund-*` packages plus all 6
+     transitional `obuntu-*` packages (`Section: oldlibs`, `Depends: osmund-* (= <ver>)`).
+  3. Each `osmund-*` package declares `Provides:`, `Breaks:`, and `Replaces:` for its legacy
+     `obuntu-*` counterpart, with zero file overlap between primary and transitional packages.
+  4. `osmund-desktop` packages every shared QML file from `core/ui/quickshell/` and every
+     canonical theme (`osmund-admiralty`, `osmund-dover-chalk`) from `core/themes/manifest.json`
+     directly, plus `/usr/share/osmund/{quickshell,themes}` symlinks.
+  5. `osmund-core` ships `migrate-apt-domain.sh` and invokes it in `postinst` for seamless
+     `https://obuntu.dev` -> `https://osmund.uk` upgrades.
+  6. No group- or world-writable directories or files leak into any `.deb`.
+"""
+from __future__ import annotations
+
+import json
+import os
+import pathlib
+import shutil
+import subprocess
+import tempfile
+import unittest
+
+LINUX_DIR = pathlib.Path(__file__).resolve().parents[1]
+REPO_ROOT = LINUX_DIR.parents[1]
+CORE_DIR = REPO_ROOT / "core"
+OVERLAY_DIR = LINUX_DIR / "overlay"
+BUILD_DEBS = LINUX_DIR / "scripts" / "build-osmund-debs.sh"
+SUFFIXES = ("core", "desktop", "security", "ai", "phone", "workstation")
+
+
+def deb_field(deb: pathlib.Path, field: str) -> str:
+    return subprocess.check_output(["dpkg-deb", "-f", str(deb), field], text=True).strip()
+
+
+def deb_files(deb: pathlib.Path) -> set[str]:
+    out = subprocess.check_output(["dpkg-deb", "-c", str(deb)], text=True)
+    files = set()
+    for line in out.splitlines():
+        parts = line.split()
+        if len(parts) >= 6:
+            mode = parts[0]
+            if not mode.startswith("d"):
+                # Strip optional " -> target" for symlinks
+                path_tok = parts[5]
+                files.add(path_tok)
+    return files
+
+
+class OsmundPackagingTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        if not shutil.which("dpkg-deb"):
+            raise unittest.SkipTest("dpkg-deb not installed")
+        cls._tmp = tempfile.TemporaryDirectory(prefix="osmund-pkg-test-")
+        cls.out_dir = pathlib.Path(cls._tmp.name)
+        env = dict(os.environ)
+        if not env.get("CI") and not env.get("GITHUB_ACTIONS"):
+            env.setdefault("OSMUND_ALLOW_UNTRACKED", "1")
+        res = subprocess.run(
+            ["bash", str(BUILD_DEBS), str(cls.out_dir)],
+            capture_output=True,
+            text=True,
+            env=env,
+            check=False,
+        )
+        if res.returncode != 0:
+            raise AssertionError(f"build-osmund-debs.sh failed:\n{res.stdout}\n{res.stderr}")
+        cls.debs = {p.name.split("_")[0]: p for p in cls.out_dir.glob("*.deb")}
+
+    @classmethod
+    def tearDownClass(cls) -> None:
+        cls._tmp.cleanup()
+
+    def test_zero_duplication_of_shared_core_assets(self) -> None:
+        self.assertFalse(
+            (OVERLAY_DIR / "usr/share/obuntu/quickshell").exists(),
+            "os/linux/overlay must not duplicate core/ui/quickshell",
+        )
+        manifest = json.loads((CORE_DIR / "themes/manifest.json").read_text(encoding="utf-8"))
+        for tid in manifest["themes"]:
+            self.assertFalse(
+                (OVERLAY_DIR / "usr/share/obuntu/themes" / tid).exists(),
+                f"os/linux/overlay must not duplicate canonical theme {tid}",
+            )
+
+    def test_all_primary_and_transitional_packages_built(self) -> None:
+        for suffix in SUFFIXES:
+            self.assertIn(f"osmund-{suffix}", self.debs)
+            self.assertIn(f"obuntu-{suffix}", self.debs)
+
+    def test_transitional_upgrade_metadata_and_no_file_overlap(self) -> None:
+        for suffix in SUFFIXES:
+            primary = self.debs[f"osmund-{suffix}"]
+            legacy = self.debs[f"obuntu-{suffix}"]
+            ver = deb_field(primary, "Version")
+
+            self.assertEqual(deb_field(legacy, "Version"), ver)
+            self.assertEqual(deb_field(legacy, "Section"), "oldlibs")
+            self.assertEqual(deb_field(legacy, "Depends"), f"osmund-{suffix} (= {ver})")
+            self.assertEqual(deb_field(primary, "Homepage"), "https://osmund.uk")
+            self.assertEqual(deb_field(legacy, "Homepage"), "https://osmund.uk")
+
+            self.assertIn(f"obuntu-{suffix} (= {ver})", deb_field(primary, "Provides"))
+            self.assertIn(f"obuntu-{suffix} (<< {ver})", deb_field(primary, "Breaks"))
+            self.assertIn(f"obuntu-{suffix} (<< {ver})", deb_field(primary, "Replaces"))
+
+            overlap = deb_files(primary) & deb_files(legacy)
+            self.assertFalse(
+                overlap,
+                f"File overlap between osmund-{suffix} and transitional obuntu-{suffix}: {sorted(overlap)}",
+            )
+
+    def test_desktop_packages_shared_quickshell_and_manifest_themes(self) -> None:
+        desk = self.debs["osmund-desktop"]
+        contents = deb_files(desk)
+
+        qs_root = CORE_DIR / "ui/quickshell"
+        qml_files = sorted(p.relative_to(qs_root).as_posix() for p in qs_root.rglob("*.qml"))
+        self.assertGreaterEqual(len(qml_files), 70, "Expected >=70 shared QML files in core/ui/quickshell")
+        for rel in qml_files:
+            self.assertIn(
+                f"./usr/share/obuntu/quickshell/{rel}",
+                contents,
+                f"Shared QML file missing from osmund-desktop: {rel}",
+            )
+
+        manifest = json.loads((CORE_DIR / "themes/manifest.json").read_text(encoding="utf-8"))
+        for tid, tmeta in manifest["themes"].items():
+            self.assertIn(f"./usr/share/obuntu/themes/{tid}/theme.toml", contents)
+            self.assertIn(f"./usr/share/obuntu/themes/{tid}/colors.toml", contents)
+            wall = tmeta.get("wallpaper", "")
+            if wall:
+                ext = pathlib.Path(wall).suffix.lower()
+                self.assertIn(f"./usr/share/obuntu/themes/{tid}/wallpaper{ext}", contents)
+
+        self.assertIn("./usr/share/osmund/quickshell", contents)
+        self.assertIn("./usr/share/osmund/themes", contents)
+
+    def test_core_postinst_triggers_domain_migration_and_permissions_are_clean(self) -> None:
+        core_deb = self.debs["osmund-core"]
+        core_files = deb_files(core_deb)
+        self.assertIn("./usr/local/lib/obuntu/sh/migrate-apt-domain.sh", core_files)
+
+        with tempfile.TemporaryDirectory(prefix="osmund-ctrl-") as cdir:
+            subprocess.run(["dpkg-deb", "-e", str(core_deb), cdir], check=True)
+            postinst = (pathlib.Path(cdir) / "postinst").read_text(encoding="utf-8")
+            self.assertIn("/usr/local/lib/obuntu/sh/migrate-apt-domain.sh", postinst)
+
+        # Ensure zero group/world-writable paths across all 12 debs
+        for name, deb in sorted(self.debs.items()):
+            listing = subprocess.check_output(["dpkg-deb", "-c", str(deb)], text=True)
+            for line in listing.splitlines():
+                mode = line.split()[0]
+                if mode.startswith("l"):
+                    continue
+                self.assertEqual(mode[5], "-", f"Group-writable entry in {name}: {line}")
+                self.assertEqual(mode[8], "-", f"World-writable entry in {name}: {line}")
+
+
+if __name__ == "__main__":
+    unittest.main()

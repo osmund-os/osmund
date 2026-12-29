@@ -1,0 +1,141 @@
+#!/usr/bin/env bash
+# Qualys Cloud Agent readiness check.
+# Reports only what it actually verified: OS identity, dpkg health, whether the agent
+# package is installed, whether its service is running, and whether it has been
+# activated (ActivationId/CustomerId configured + host registered with the platform).
+# Exit status is always 0 (it is a report, also run in CI without an agent);
+# use --json for machine-readable results.
+set -uo pipefail
+
+AGENT_PKG="qualys-cloud-agent"
+AGENT_CONF="/etc/qualys/cloud-agent/qualys-cloud-agent.conf"
+AGENT_HOSTID="/etc/qualys/hostid"
+
+json=0; setup=0
+for a in "$@"; do
+  case "$a" in
+    --json) json=1 ;;
+    --setup) setup=1 ;;
+  esac
+done
+
+say() { (( json )) || echo "$@"; }
+
+say "=== Obuntu Qualys Cloud Agent Readiness Check ==="
+say
+
+# 1. OS identity (Qualys keys its detection on /etc/os-release)
+os_ok=false
+if [[ -f /etc/os-release ]] && grep -q '^ID=ubuntu' /etc/os-release && grep -q '^VERSION_ID="26.04"' /etc/os-release; then
+  os_ok=true
+  say "[PASS] /etc/os-release reports Ubuntu 26.04 LTS"
+else
+  say "[WARN] /etc/os-release does not report Ubuntu 26.04 LTS"
+fi
+
+# 2. dpkg inventory health (Qualys inventories packages via dpkg)
+dpkg_ok=false
+if dpkg --audit 2>/dev/null | grep -q .; then
+  say "[WARN] dpkg --audit reports broken/unconfigured packages"
+else
+  dpkg_ok=true
+  say "[PASS] dpkg --audit clean ($(dpkg-query -f '${binary:Package}\n' -W 2>/dev/null | wc -l) packages)"
+fi
+
+# 3. Agent installed?
+installed=false; version=""
+if dpkg-query -W -f='${Status}\n' "$AGENT_PKG" 2>/dev/null | grep -q "install ok installed"; then
+  installed=true
+  version="$(dpkg-query -W -f='${Version}' "$AGENT_PKG" 2>/dev/null)"
+  say "[PASS] ${AGENT_PKG} installed (version ${version})"
+else
+  say "[FAIL] ${AGENT_PKG} is NOT INSTALLED"
+fi
+
+# 4. Service running?
+service="n/a"
+if $installed; then
+  service="$(systemctl is-active "$AGENT_PKG" 2>/dev/null || true)"
+  [[ -n "$service" ]] || service="unknown"
+  if [[ "$service" == "active" ]]; then
+    say "[PASS] ${AGENT_PKG}.service is active"
+  else
+    say "[FAIL] ${AGENT_PKG}.service is ${service}"
+  fi
+fi
+
+# 5. Activated? The config and hostid are root-only (0600/0660), so without root
+#    this is reported as UNKNOWN rather than guessed.
+activation="n/a"
+if $installed; then
+  if [[ ! -r "$AGENT_CONF" ]] && (( EUID != 0 )); then
+    # /etc/qualys is 0770 root: a normal user cannot even see whether the file exists
+    activation="unknown"
+  elif [[ ! -e "$AGENT_CONF" ]]; then
+    activation="not-activated"
+  else
+    act_id="$(awk -F= '/^ActivationId=/{print $2; exit}' "$AGENT_CONF" 2>/dev/null)"
+    cust_id="$(awk -F= '/^CustomerId=/{print $2; exit}' "$AGENT_CONF" 2>/dev/null)"
+    if [[ -n "$act_id" && -n "$cust_id" ]]; then
+      if [[ -s "$AGENT_HOSTID" ]]; then
+        activation="activated"
+      else
+        activation="configured-not-registered"
+      fi
+    else
+      activation="not-activated"
+    fi
+  fi
+  case "$activation" in
+    activated)                 say "[PASS] Agent activated (ActivationId/CustomerId set, host registered: ${AGENT_HOSTID} present)" ;;
+    configured-not-registered) say "[WARN] ActivationId/CustomerId set but host not registered yet (no ${AGENT_HOSTID}); check /var/log/qualys/qualys-cloud-agent.log" ;;
+    not-activated)             say "[FAIL] Agent NOT ACTIVATED (no ActivationId/CustomerId in ${AGENT_CONF})" ;;
+    unknown)                   say "[INFO] Activation UNKNOWN: ${AGENT_CONF} is root-only; re-run with sudo to verify" ;;
+  esac
+fi
+
+# 6. Outbound HTTPS: only report what the UFW default policy says (connectivity to the
+#    Qualys platform itself is not tested here).
+out_policy="$(awk -F= '/^DEFAULT_OUTPUT_POLICY=/{gsub(/"/,"",$2); print $2}' /etc/default/ufw 2>/dev/null)"
+if [[ -z "$out_policy" ]]; then
+  say "[INFO] UFW not configured; outbound policy not checked"
+elif [[ "$out_policy" == "ACCEPT" ]]; then
+  say "[PASS] UFW default outbound policy is ACCEPT (Qualys platform reachability itself not tested)"
+else
+  say "[WARN] UFW default outbound policy is ${out_policy}; allow 443/tcp to your Qualys platform URI"
+fi
+
+# Verdict
+if ! $installed; then
+  verdict="NOT INSTALLED"
+elif [[ "$activation" == "not-activated" ]]; then
+  verdict="INSTALLED, NOT ACTIVATED"
+elif [[ "$activation" == "configured-not-registered" ]]; then
+  verdict="INSTALLED, NOT REGISTERED"
+elif [[ "$service" != "active" ]]; then
+  verdict="INSTALLED, SERVICE ${service^^}"
+elif [[ "$activation" == "unknown" ]]; then
+  verdict="RUNNING, ACTIVATION UNKNOWN (run with sudo)"
+else
+  verdict="ACTIVE"
+fi
+
+if (( json )); then
+  printf '{"os_ok": %s, "dpkg_ok": %s, "installed": %s, "version": "%s", "service": "%s", "activation": "%s", "ufw_output_policy": "%s", "verdict": "%s"}\n' \
+    "$os_ok" "$dpkg_ok" "$installed" "$version" "$service" "$activation" "$out_policy" "$verdict"
+else
+  echo
+  echo "Qualys Cloud Agent: ${verdict}"
+fi
+
+if (( setup )) && (( ! json )); then
+  echo ""
+  echo "--- Qualys Cloud Agent Enrollment Steps ---"
+  echo "1. Obtain your organisation's official QualysCloudAgent.deb, CustomerId, and ActivationId from Qualys VMDR."
+  echo "2. Install the package:"
+  echo "     sudo dpkg -i QualysCloudAgent.deb"
+  echo "3. Activate the agent:"
+  echo "     sudo /usr/local/qualys/cloud-agent/bin/qualys-cloud-agent.sh ActivationId=<ACT_ID> CustomerId=<CUST_ID> ServerUri=<POD_URI>"
+  echo "4. Re-run 'sudo obuntu-qualys-check' and 'obuntu-diag' to confirm."
+fi
+exit 0

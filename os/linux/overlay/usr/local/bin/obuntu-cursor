@@ -1,0 +1,311 @@
+#!/usr/bin/env bash
+# Obuntu On-Demand Cursor Manager (Lean: ships with 1 cursor set, fetches others on demand & cleans unused!)
+# Default: Auto Droplet (Obuntu-Cursor-Drop on dark themes <-> Obuntu-Cursor-Drop-Light on light themes)
+# On-demand Bibata variants: White, Black (white outline), Cobalt, or Bibata Auto (White/Black).
+# When you switch cursor families, unused cursor themes (and bibata-cursor-theme when unused) are removed cleanly.
+#
+# Usage:
+#   obuntu-cursor menu
+#   obuntu-cursor set <auto|drop|drop-light|bibata-auto|white|black|cobalt>
+#   obuntu-cursor size <20|24|28|32>
+#   obuntu-cursor apply [dark|light]
+#   obuntu-cursor status
+set -euo pipefail
+source /usr/local/lib/obuntu/sh/common.sh
+
+CFG_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/obuntu"
+MODE_FILE="${CFG_DIR}/cursor-mode"
+SIZE_FILE="${CFG_DIR}/cursor-size"
+SHELL_JSON="${CFG_DIR}/current/shell.json"
+USER_ICONS="${HOME}/.local/share/icons"
+
+get_mode() { cat "$MODE_FILE" 2>/dev/null || echo "auto"; }
+get_size() { cat "$SIZE_FILE" 2>/dev/null || echo "24"; }
+
+get_appearance() {
+  if [[ -n "${1:-}" ]]; then echo "$1"; return; fi
+  if [[ -f "$SHELL_JSON" ]] && command -v jq >/dev/null 2>&1; then
+    jq -r '.appearance // "dark"' "$SHELL_JSON" 2>/dev/null || echo "dark"
+  else
+    echo "dark"
+  fi
+}
+
+resolve_theme() {
+  local mode app
+  mode="$(get_mode)"
+  app="$(get_appearance "${1:-}")"
+  case "$mode" in
+    drop)        echo "Obuntu-Cursor-Drop" ;;
+    drop-light)  echo "Obuntu-Cursor-Drop-Light" ;;
+    white)       echo "Obuntu-Cursor-White" ;;
+    black)       echo "Obuntu-Cursor-Black" ;;
+    cobalt)      echo "Obuntu-Cursor-Cobalt" ;;
+    bibata-auto)
+      if [[ "$app" == "light" ]]; then echo "Obuntu-Cursor-Black"; else echo "Obuntu-Cursor-White"; fi
+      ;;
+    auto|*)
+      if [[ "$app" == "light" ]]; then echo "Obuntu-Cursor-Drop-Light"; else echo "Obuntu-Cursor-Drop"; fi
+      ;;
+  esac
+}
+
+theme_installed() {
+  local name="$1"
+  [[ -d "/usr/share/icons/${name}/cursors" || -d "${USER_ICONS}/${name}/cursors" ]]
+}
+
+# Fetch & build ONLY the selected cursor set on demand, then remove unused on-demand cursor sets to stay lean!
+provision_for_mode() {
+  local mode="$1"
+  mkdir -p "$USER_ICONS"
+
+  local keep_themes=()
+  local need_bibata=0
+  local variants=()
+
+  case "$mode" in
+    auto|drop|drop-light)
+      keep_themes=(Obuntu-Cursor-Drop Obuntu-Cursor-Drop-Light)
+      if ! theme_installed Obuntu-Cursor-Drop || ! theme_installed Obuntu-Cursor-Drop-Light; then
+        PYTHONDONTWRITEBYTECODE=1 python3 /usr/local/lib/obuntu/desktop/build-obuntu-cursor.py --out-base "$USER_ICONS" --variant drop
+      fi
+      ;;
+    bibata-auto)
+      keep_themes=(Obuntu-Cursor-White Obuntu-Cursor-Black)
+      variants=(white black)
+      need_bibata=1
+      ;;
+    white)
+      keep_themes=(Obuntu-Cursor-White)
+      variants=(white)
+      need_bibata=1
+      ;;
+    black)
+      keep_themes=(Obuntu-Cursor-Black)
+      variants=(black)
+      need_bibata=1
+      ;;
+    cobalt)
+      keep_themes=(Obuntu-Cursor-Cobalt)
+      variants=(cobalt)
+      need_bibata=1
+      ;;
+  esac
+
+  if [[ "$need_bibata" -eq 1 ]]; then
+    local missing=0
+    for kt in "${keep_themes[@]}"; do
+      theme_installed "$kt" || missing=1
+    done
+    if [[ "$missing" -eq 1 ]]; then
+      echo "[obuntu-cursor] Fetching official Ubuntu bibata-cursor-theme on demand to build ${variants[*]}..."
+      local tmpd
+      tmpd="$(mktemp -d /tmp/obuntu-bibata-XXXXXX)"
+      trap 'rm -rf "$tmpd"' RETURN
+      if [[ -d /usr/share/icons/Bibata-Modern-Classic/cursors ]]; then
+        local src="/usr/share/icons/Bibata-Modern-Classic"
+      else
+        # Download official Ubuntu .deb without bloating dpkg permanently!
+        (cd "$tmpd" && apt-get download bibata-cursor-theme >/dev/null 2>&1 && dpkg-deb -x bibata-cursor-theme*.deb root) \
+          || { sudo apt-get update -qq && (cd "$tmpd" && apt-get download bibata-cursor-theme >/dev/null && dpkg-deb -x bibata-cursor-theme*.deb root); }
+        local src="${tmpd}/root/usr/share/icons/Bibata-Modern-Classic"
+      fi
+      for v in "${variants[@]}"; do
+        PYTHONDONTWRITEBYTECODE=1 python3 /usr/local/lib/obuntu/desktop/build-obuntu-cursor.py \
+          --src "$src" --out-base "$USER_ICONS" --variant "$v"
+      done
+    fi
+  fi
+
+  # Remove previously selected on-demand cursor sets from ~/.local/share/icons so only the active set stays on disk!
+  for cand in Obuntu-Cursor-White Obuntu-Cursor-Black Obuntu-Cursor-Cobalt; do
+    local is_kept=0
+    for kt in "${keep_themes[@]}"; do
+      [[ "$cand" == "$kt" ]] && is_kept=1
+    done
+    if [[ "$is_kept" -eq 0 && -d "${USER_ICONS}/${cand}" ]]; then
+      rm -rf "${USER_ICONS}/${cand}"
+      echo "[obuntu-cursor] Removed unused cursor set: ${cand}"
+    fi
+  done
+}
+
+update_gtk_ini() {
+  local ini="$1" theme="$2" size="$3"
+  mkdir -p "$(dirname "$ini")"
+  if [[ ! -f "$ini" ]]; then
+    printf '[Settings]\ngtk-cursor-theme-name=%s\ngtk-cursor-theme-size=%s\n' "$theme" "$size" > "$ini"
+    return
+  fi
+  if grep -q '^gtk-cursor-theme-name=' "$ini"; then
+    sed -i "s/^gtk-cursor-theme-name=.*/gtk-cursor-theme-name=${theme}/" "$ini"
+  else
+    printf 'gtk-cursor-theme-name=%s\n' "$theme" >> "$ini"
+  fi
+  if grep -q '^gtk-cursor-theme-size=' "$ini"; then
+    sed -i "s/^gtk-cursor-theme-size=.*/gtk-cursor-theme-size=${size}/" "$ini"
+  else
+    printf 'gtk-cursor-theme-size=%s\n' "$size" >> "$ini"
+  fi
+}
+
+apply_cursor() {
+  local app="${1:-}" theme size
+  theme="$(resolve_theme "$app")"
+  size="$(get_size)"
+
+  # Fallback cleanly to default Droplet if requested theme isn't built yet
+  if ! theme_installed "$theme"; then
+    theme="Obuntu-Cursor-Drop"
+  fi
+
+  mkdir -p "${HOME}/.icons/default" "${CFG_DIR}/current"
+  printf '[Icon Theme]\nInherits=%s\n' "$theme" > "${HOME}/.icons/default/index.theme"
+  printf 'env = XCURSOR_THEME,%s\nenv = XCURSOR_SIZE,%s\nenv = HYPRCURSOR_THEME,%s\nenv = HYPRCURSOR_SIZE,%s\n' \
+    "$theme" "$size" "$theme" "$size" > "${CFG_DIR}/current/cursor.conf"
+
+  update_gtk_ini "${XDG_CONFIG_HOME:-$HOME/.config}/gtk-3.0/settings.ini" "$theme" "$size"
+  update_gtk_ini "${XDG_CONFIG_HOME:-$HOME/.config}/gtk-4.0/settings.ini" "$theme" "$size"
+
+  if [[ -n "${WAYLAND_DISPLAY:-}" ]]; then
+    command -v hyprctl >/dev/null 2>&1 && hyprctl setcursor "$theme" "$size" >/dev/null 2>&1 || true
+    if command -v gsettings >/dev/null 2>&1; then
+      gsettings set org.gnome.desktop.interface cursor-theme "$theme" 2>/dev/null || true
+      gsettings set org.gnome.desktop.interface cursor-size "$size" 2>/dev/null || true
+    fi
+  fi
+}
+
+show_menu() {
+  local mode size cur
+  mode="$(get_mode)"
+  size="$(get_size)"
+  cur="$(resolve_theme)"
+
+  if [[ -n "${WAYLAND_DISPLAY:-}" ]] && command -v obuntu-form >/dev/null 2>&1; then
+    local spec out rc=0
+    spec="$(python3 - "$mode" "$size" "$cur" <<'PY'
+import json, sys
+mode, size, cur = sys.argv[1:4]
+modes = [
+    {"value": "auto", "label": "Auto Droplet (Default)", "hint": "Theme-synced built-in droplet"},
+    {"value": "drop", "label": "Obuntu Droplet", "hint": "Neon Teal to Cobalt"},
+    {"value": "drop-light", "label": "Obuntu Droplet Light", "hint": "Deep Teal to Navy"},
+    {"value": "bibata-auto", "label": "Auto Bibata", "hint": "On-demand: White dark / Black light"},
+    {"value": "white", "label": "White", "hint": "On-demand: White fill, obsidian outline"},
+    {"value": "black", "label": "Black", "hint": "On-demand: Black fill, white outline"},
+    {"value": "cobalt", "label": "Cobalt", "hint": "On-demand: Obuntu blue, white outline"},
+]
+sizes = [
+    {"value": "20", "label": "20px"},
+    {"value": "24", "label": "24px (Default)"},
+    {"value": "28", "label": "28px"},
+    {"value": "32", "label": "32px"},
+]
+if mode not in [m["value"] for m in modes]:
+    mode = "auto"
+if size not in [s["value"] for s in sizes]:
+    sizes.append({"value": size, "label": f"{size}px"})
+print(json.dumps({
+    "title": "Cursor",
+    "icon": "󰇀",
+    "ok": "Apply",
+    "text": f"Active: {cur} ({size}px)",
+    "fields": [
+        {"id": "mode", "type": "choice", "label": "Cursor theme", "value": mode, "options": modes},
+        {"id": "size", "type": "choice", "label": "Cursor size", "value": size, "options": sizes},
+    ],
+}))
+PY
+)"
+    out="$(obuntu-form "$spec")" || rc=$?
+    if (( rc == 0 )); then
+      local new_mode new_size q_mode q_size
+      new_mode="$(python3 -c 'import json,sys; print(json.loads(sys.argv[1]).get("values",{}).get("mode",""))' "$out" 2>/dev/null || true)"
+      new_size="$(python3 -c 'import json,sys; print(json.loads(sys.argv[1]).get("values",{}).get("size",""))' "$out" 2>/dev/null || true)"
+      case "$new_mode" in
+        auto|drop|drop-light|bibata-auto|white|black|cobalt) ;;
+        *) new_mode="$mode" ;;
+      esac
+      [[ "$new_size" =~ ^[0-9]+$ ]] || new_size="$size"
+      printf -v q_mode '%q' "$new_mode"
+      printf -v q_size '%q' "$new_size"
+      exec obuntu-task "Updating cursor" "obuntu-cursor set ${q_mode} && obuntu-cursor size ${q_size}"
+    elif (( rc != 2 )); then
+      return 0
+    fi
+  fi
+
+  local items=(
+    "󰖌  Auto Droplet — Theme-Synced (Default, built-in)"
+    "󰖌  Obuntu Droplet (Neon Teal → Cobalt)"
+    "󰖌  Obuntu Droplet Light (Deep Teal → Navy)"
+    "󰔎  Auto Bibata (On-Demand: White dark ↔ Black light)"
+    "󰇀  White Cursor (On-Demand: White fill, obsidian outline)"
+    "󰇀  Black Cursor (On-Demand: Black fill, white outline)"
+    "󰇀  Cobalt Cursor (On-Demand: Obuntu blue, white outline)"
+    "󰘖  Size: 20 px  |  24 px (Default)  |  28 px  |  32 px"
+  )
+  if [[ -n "${WAYLAND_DISPLAY:-}" ]] && command -v fuzzel >/dev/null 2>&1; then
+    local sel
+    sel="$(printf '%s\n' "${items[@]}" | fuzzel --dmenu --prompt="Cursor [${mode}: ${cur} ${size}px] ❯ " --width=64 --lines=8 || true)"
+    case "$sel" in
+      *"Auto Droplet"*)  "$0" set auto ;;
+      *"Droplet Light"*) "$0" set drop-light ;;
+      *"Obuntu Droplet"*) "$0" set drop ;;
+      *"Auto Bibata"*)   obuntu-task "Switching cursor" "obuntu-cursor set bibata-auto" ;;
+      *"White Cursor"*)  obuntu-task "Switching cursor" "obuntu-cursor set white" ;;
+      *"Black Cursor"*)  obuntu-task "Switching cursor" "obuntu-cursor set black" ;;
+      *"Cobalt Cursor"*) obuntu-task "Switching cursor" "obuntu-cursor set cobalt" ;;
+      *"Size:"*)
+        local sz
+        sz="$(printf '20\n24\n28\n32\n' | fuzzel --dmenu --prompt="Cursor Size (px) ❯ " --width=28 --lines=4 || true)"
+        [[ -n "$sz" ]] && "$0" size "$sz"
+        ;;
+    esac
+  else
+    "$0" status
+  fi
+}
+
+case "${1:-status}" in
+  set)
+    m="${2:?Usage: obuntu-cursor set <auto|drop|drop-light|bibata-auto|white|black|cobalt>}"
+    case "$m" in
+      auto|drop|drop-light|bibata-auto|white|black|cobalt) ;;
+      *) echo "Invalid cursor mode: $m" >&2; exit 1 ;;
+    esac
+    provision_for_mode "$m"
+    mkdir -p "$CFG_DIR"
+    echo "$m" > "$MODE_FILE"
+    apply_cursor
+    res="$(resolve_theme)"
+    echo "Cursor mode set to '${m}' (active: ${res}, $(get_size)px)"
+    obuntu_notify "Obuntu Cursor" "Active: ${res} ($(get_size)px) — unused sets cleaned"
+    ;;
+  size)
+    s="${2:?Usage: obuntu-cursor size <20|24|28|32>}"
+    [[ "$s" =~ ^[0-9]+$ ]] || { echo "Size must be an integer" >&2; exit 1; }
+    mkdir -p "$CFG_DIR"
+    echo "$s" > "$SIZE_FILE"
+    apply_cursor
+    echo "Cursor size set to ${s}px"
+    obuntu_notify "Obuntu Cursor" "Size set to ${s}px"
+    ;;
+  apply)
+    apply_cursor "${2:-}"
+    ;;
+  status)
+    echo "Cursor Mode:   $(get_mode)"
+    echo "Active Theme:  $(resolve_theme) ($(get_size)px)"
+    echo "Installed now: $(ls -1d /usr/share/icons/Obuntu-Cursor* "${USER_ICONS}"/Obuntu-Cursor* 2>/dev/null | xargs -r -n1 basename | sort -u | paste -sd', ' -)"
+    echo "On-demand:     auto, drop, drop-light, bibata-auto, white, black, cobalt"
+    ;;
+  menu)
+    show_menu
+    ;;
+  *)
+    echo "Usage: obuntu-cursor {menu|set <auto|drop|drop-light|bibata-auto|white|black|cobalt>|size <20|24|28|32>|apply [dark|light]|status}"
+    ;;
+esac
