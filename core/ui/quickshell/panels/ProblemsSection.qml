@@ -178,7 +178,7 @@ ColumnLayout {
     }
     Text {
         Layout.fillWidth: true
-        text: "Obuntu Doctor notices crashes, failed services and errors, and offers safe fixes. It stays on this computer: nothing changes and nothing is sent until you approve it here."
+        text: "OSmund Doctor notices crashes, failed services and errors, and offers safe fixes. It stays on this computer: nothing changes and nothing is sent until you approve it here."
         color: Theme.c.muted; font.family: Theme.font; font.pixelSize: Theme.textSm; wrapMode: Text.WordWrap
     }
     Text {
@@ -192,7 +192,7 @@ ColumnLayout {
     Text {
         visible: pr.rows.length === 0
         Layout.fillWidth: true
-        text: pr.st.enabled ? "Nothing has gone wrong. Problems appear here when something does." : "Obuntu Doctor is paused, so new problems are not recorded."
+        text: pr.st.enabled ? "Nothing has gone wrong. Problems appear here when something does." : "OSmund Doctor is paused, so new problems are not recorded."
         color: Theme.c.muted; font.family: Theme.font; font.pixelSize: Theme.textSm; wrapMode: Text.WordWrap
     }
 
@@ -210,7 +210,7 @@ ColumnLayout {
                 icon: pr.kindIcon(item.modelData.kind)
                 tint: item.modelData.status === "fixed" || item.modelData.status === "reported" ? Theme.greenText : item.modelData.status === "new" ? Theme.yellowText : Theme.c.fg
                 label: item.modelData.title
-                sublabel: pr.statusText(item.modelData) + " · " + (item.modelData.origin === "obuntu" ? "Obuntu" : "another program") + " · "
+                sublabel: pr.statusText(item.modelData) + " · " + (item.modelData.origin === "obuntu" || item.modelData.origin === "osmund" ? "OSmund" : "another program") + " · "
                           + (item.modelData.count > 1 ? item.modelData.count + " times, last " : "") + pr.ago(item.modelData.last_seen)
                 chevron: true
                 active: item.isSel
@@ -232,7 +232,7 @@ ColumnLayout {
                                description: "Collect a redacted summary and check the known fixes. Changes nothing."; onClicked: pr.diagnose() }
                     ObButton { kind: "secondary"; icon: "󰧑"; text: "Explain with AI"; enabled_: !pr.busy
                                description: "Shows exactly what the AI would get, and where it goes, before anything is sent"; onClicked: pr.explain() }
-                    ObButton { kind: "secondary"; icon: pr.obuntu ? "󰊤" : "󰏌"; text: pr.obuntu ? "Report to Obuntu" : "Report to its maker"; enabled_: !pr.busy
+                    ObButton { kind: "secondary"; icon: pr.obuntu ? "󰊤" : "󰏌"; text: pr.obuntu ? "Report to OSmund" : "Report to its maker"; enabled_: !pr.busy
                                description: "Prepares a report you read and edit first. Nothing is sent without your OK."; onClicked: pr.makeReport(false) }
                 }
                 RowLayout {
@@ -361,7 +361,7 @@ ColumnLayout {
                     visible: !!pr.draft
                     Layout.fillWidth: true
                     spacing: Theme.space2
-                    ObSection { text: pr.draft && pr.draft.origin === "obuntu" ? "Report to Obuntu (a draft)" : "Report to its maker (a draft)" }
+                    ObSection { text: pr.draft && (pr.draft.origin === "obuntu" || pr.draft.origin === "osmund") ? "Report to OSmund (a draft)" : "Report to its maker (a draft)" }
                     Text { Layout.fillWidth: true; wrapMode: Text.WordWrap; color: Theme.c.muted; font.family: Theme.font; font.pixelSize: Theme.textSm
                            text: !pr.draft ? "" : pr.draft.allowed === false ? pr.draft.why
                                : pr.draft.origin === "obuntu" ? "This is everything that would be posted publicly as an issue on github.com/" + pr.draft.repo + ". Edit it as you like."

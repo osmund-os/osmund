@@ -1,4 +1,4 @@
-//@ pragma AppId dev.obuntu.enterprise
+//@ pragma AppId uk.osmund.enterprise
 import Quickshell
 import qs.overlays
 

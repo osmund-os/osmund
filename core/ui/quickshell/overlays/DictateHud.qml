@@ -294,7 +294,7 @@ PanelWindow {
                     if (pill.s.text) return pill.s.text.replace(/\n/g, " ⏎ ");
                     if (st === "loading") return "Listening… (loading speech model)";
                     if (st === "finishing") return "Finishing…";
-                    if (pill.voice) return "Listening… say something to type, or ask Obuntu to do something";
+                    if (pill.voice) return "Listening… say something to type, or ask OSmund to do something";
                     return pill.s.target === "clipboard" ? "Listening… (no text box focused: will copy)" : "Listening…";
                 }
             }

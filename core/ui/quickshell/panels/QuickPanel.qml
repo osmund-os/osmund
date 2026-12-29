@@ -902,7 +902,7 @@ Scope {
             // Success is a 4-second toast in the bar; a failure stays red there (and
             // says so once in a notification, for a hidden bar)
             if (code !== 0 && qp.section !== "task")
-                Quickshell.execDetached(["notify-send", "-a", "Obuntu", qp.taskTitle, "Didn't finish: click the red item in the top bar for details"]);
+                Quickshell.execDetached(["notify-send", "-a", "OSmund", qp.taskTitle, "Didn't finish: click the red item in the top bar for details"]);
             // Obuntu Doctor keeps a record of failed tasks (its own fixes excluded) so Problems can offer help
             if (code !== 0 && !/^Doctor:/.test(qp.taskTitle))
                 Quickshell.execDetached(["obuntu-doctor", "record", "--source", "task", "--title", qp.taskTitle,
@@ -1049,7 +1049,7 @@ Scope {
         }
     }
 
-    // Hands-free ("Hey Obuntu"), spoken replies and which engine Alt+Space uses (obuntu-voice status/voices --json)
+    // Hands-free ("Hey OSmund"), spoken replies and which engine Alt+Space uses (obuntu-voice status/voices --json)
     property bool voiceHave: false      // obuntu-voice answered
     property bool voiceAlwaysOn: false
     property bool voiceSpeakReplies: false
@@ -2496,7 +2496,7 @@ Scope {
                     Title { text: "Voice" }
                     Text {
                         Layout.fillWidth: true
-                        text: "Speak to type in text boxes or ask Obuntu to do things — everything stays on this computer."
+                        text: "Speak to type in text boxes or ask OSmund to do things — everything stays on this computer."
                         color: qp.theme.muted
                         font.family: Theme.font
                         font.pixelSize: Theme.textSm
@@ -2512,7 +2512,7 @@ Scope {
                         text: "Set up voice (~300 MB)"
                         description: "Installs local speech recognition on this computer"
                         onClicked: qp.runTask("Installing voice recognition", ["obuntu-install-item", "whisper"],
-                                              { doneHint: "Installed. Press Alt+Space anytime to talk to Obuntu." })
+                                              { doneHint: "Installed. Press Alt+Space anytime to talk to OSmund." })
                     }
                     ObButton {
                         visible: qp.voiceInstalled
@@ -2522,7 +2522,7 @@ Scope {
                         readonly property bool live: qp.voiceListening || qp.voiceState === "active" || qp.voiceState === "live-streaming"
                         kind: live ? "danger" : "primary"
                         icon: live ? "󰍭" : "󰍬"
-                        text: live ? "Listening… (tap to stop)" : "Talk to Obuntu  ·  Alt+Space"
+                        text: live ? "Listening… (tap to stop)" : "Talk to OSmund  ·  Alt+Space"
                         description: "Types in text boxes or controls your PC automatically"
                         onClicked: { qp.close(); qp.run("obuntu-dictate toggle"); }
                     }
@@ -2553,8 +2553,8 @@ Scope {
                             spacing: Theme.space2
                             SwitchRow {
                                 Layout.topMargin: 0
-                                text: "Hands-free (\"Hey Obuntu\")"
-                                sub: qp.voiceAlwaysOn ? "On · listens quietly on this computer only" : "Say \"Hey Obuntu\" without touching the keyboard"
+                                text: "Hands-free (\"Hey OSmund\")"
+                                sub: qp.voiceAlwaysOn ? "On · listens quietly on this computer only" : "Say \"Hey OSmund\" without touching the keyboard"
                                 checked: qp.voiceAlwaysOn
                                 onToggled: { qp.voiceAlwaysOn = !qp.voiceAlwaysOn; qp.voiceRun(["obuntu-voice", "always-on", qp.voiceAlwaysOn ? "on" : "off"]); }
                             }
@@ -2564,7 +2564,7 @@ Scope {
                                 text: "Speak replies aloud"
                                 sub: qp.voiceSpeakReplies
                                      ? (qp.voiceSpeakInstalled ? "On · reads answers aloud on this computer" : "On · install the voice model in Options to hear replies")
-                                     : "Have Obuntu read its answers out loud"
+                                     : "Have OSmund read its answers out loud"
                                 checked: qp.voiceSpeakReplies
                                 onToggled: { qp.voiceSpeakReplies = !qp.voiceSpeakReplies; qp.voiceRun(["obuntu-voice", "set", "speak_replies", qp.voiceSpeakReplies ? "on" : "off"]); }
                             }
@@ -2573,7 +2573,7 @@ Scope {
                     Sep {}
                     Btn {
                         icon: "󰚩"; label: "Open Pilot assistant"; detail: "Super+Alt+P"; tint: qp.theme.accent
-                        onClicked: { qp.close(); Quickshell.execDetached(["qs", "-p", "/usr/share/obuntu/quickshell/shell.qml", "ipc", "call", "pilot", "open"]); }
+                        onClicked: { qp.close(); Quickshell.execDetached(["qs", "-p", Qt.resolvedUrl("../shell.qml").toString().replace(/^file:\/\//, ""), "ipc", "call", "pilot", "open"]); }
                     }
                     Btn {
                         icon: "󰀄"; label: "Manage voices & train my voice"
@@ -2614,7 +2614,7 @@ Scope {
                         Choice {
                             visible: qp.voiceHave
                             label: "Alt+Space uses"
-                            options: [{ value: "voice", label: "Obuntu Voice" }]
+                            options: [{ value: "voice", label: "OSmund Voice" }]
                                      .concat(qp.owInstalled || qp.altSpace === "openwhispr" ? [{ value: "openwhispr", label: "OpenWhispr" }] : [])
                                      .concat([{ value: "builtin", label: "Basic Whisper" }])
                             value: qp.altSpace
@@ -3771,7 +3771,7 @@ Scope {
                         Text {
                             Layout.fillWidth: true
                             text: qp.fontKind === "mono" ? "Used by foot, Ghostty and code text in apps. Terminals already open keep their font until they're reopened."
-                                                         : "Used by apps, the launcher and Obuntu's panels."
+                                                         : "Used by apps, the launcher and OSmund's panels."
                             color: qp.theme.muted; font.family: Theme.font; font.pixelSize: Theme.textXs; wrapMode: Text.WordWrap
                         }
                         Label {
@@ -3791,7 +3791,7 @@ Scope {
                         }
                         Btn {
                             visible: qp.fontCur.family !== (qp.fontKind === "mono" ? "JetBrains Mono" : "Inter")
-                            icon: "󰑓"; label: "Back to Obuntu's default"
+                            icon: "󰑓"; label: "Back to OSmund's default"
                             onClicked: qp.appRun(["obuntu-font", "reset", qp.fontKind], fontProc)
                         }
                     }
@@ -3912,7 +3912,7 @@ Scope {
                         Sep {}
                         Label { text: "Dock style" }
                         Choice {
-                            options: [{ value: "obuntu", label: "Obuntu" }, { value: "spacedock", label: "Spacedock" }]
+                            options: [{ value: "obuntu", label: "OSmund" }, { value: "spacedock", label: "Spacedock" }]
                             value: qp.dockCfg.style || "obuntu"
                             onPicked: v => qp.dockSetKey("style", v)
                         }

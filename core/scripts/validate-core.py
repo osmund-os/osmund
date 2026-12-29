@@ -191,6 +191,32 @@ def validate_quickshell(admiralty: dict[str, str]) -> list[str]:
     if "grace_remaining_ms" not in overlay_qml or "grace_total_ms" not in overlay_qml:
         errors.append("ComputerOverlay.qml must consume grace_remaining_ms & grace_total_ms from hud.json")
 
+    glass_rim = QUICKSHELL_DIR / "controls" / "GlassRim.qml"
+    if not glass_rim.is_file():
+        errors.append("controls/GlassRim.qml missing")
+    else:
+        glass_text = glass_rim.read_text(encoding="utf-8")
+        if "alphas: [0.11" not in glass_text:
+            errors.append("GlassRim.qml must keep peak elevation shadow alpha <= 0.11 (below Hyprland ignore_alpha)")
+
+    stale_ui_labels = (
+        '"Obuntu AI"',
+        '"Obuntu Voice"',
+        '"Obuntu Companion"',
+        '"Hey Obuntu"',
+        '"Install Obuntu"',
+        '"Obuntu Setup"',
+        '"Obuntu Dock"',
+        '"Report to Obuntu"',
+    )
+    for qml in qml_files:
+        text = qml.read_text(encoding="utf-8")
+        if "//@ pragma AppId dev.obuntu." in text:
+            errors.append(f"{qml.relative_to(REPO_ROOT)}: legacy AppId pragma must use uk.osmund.*")
+        for stale in stale_ui_labels:
+            if stale in text:
+                errors.append(f"{qml.relative_to(REPO_ROOT)}: stale user-facing brand string {stale}")
+
     trust_md = REPO_ROOT / "TRUST.md"
     if not trust_md.is_file():
         errors.append("TRUST.md missing at repository root")

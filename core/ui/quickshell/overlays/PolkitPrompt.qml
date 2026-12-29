@@ -157,7 +157,7 @@ PanelWindow {
         if (id.indexOf("udisks2") >= 0) return "Manage a drive";
         if (id.indexOf("cups") >= 0 || id.indexOf("printer") >= 0) return "Manage printers";
         if (id.indexOf("fwupd") >= 0) return "Update firmware";
-        if (id.indexOf("obuntu") >= 0) return "Change an Obuntu system setting";
+        if (id.indexOf("obuntu") >= 0 || id.indexOf("osmund") >= 0) return "Change an OSmund system setting";
         if (id.indexOf("pkexec") >= 0) return "Run a program as administrator";
         return "Make a system change";
     }

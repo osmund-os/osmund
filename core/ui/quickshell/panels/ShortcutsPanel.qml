@@ -43,7 +43,7 @@ PanelWindow {
         { title: "Ask AI bar", hint: "Ask a question, start with ! for a command or @ to let Pilot do it.", arg: "obuntu-ai overlay", tags: "ask ai chat" },
         { title: "AI Hub", hint: "Providers, accounts, usage and routing in one place.", arg: "obuntu-ai panel", tags: "ai hub providers" },
         { title: "Voice", hint: "Tap to talk (or hold): types into the box, or does what you say.", arg: "obuntu-dictate key-down", tags: "voice dictation speak talk" },
-        { title: "Obuntu AI threads", hint: "Several coding AIs at once, each in its own sandbox.", arg: "obuntu-ai threads open", tags: "threads obuntu ai coding" },
+        { title: "OSmund AI threads", hint: "Several coding AIs at once, each in its own sandbox.", arg: "obuntu-ai threads open", tags: "threads osmund obuntu ai coding" },
         { title: "Screenshot", hint: "Drag over a region; it is saved and copied.", arg: "obuntu-capture region", tags: "screenshot capture print screen" }
     ]
 

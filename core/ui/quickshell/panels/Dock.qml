@@ -194,8 +194,8 @@ PanelWindow {
         { name: "Terminal", hint: "Super+↵",       glyph: "terminal", cmd: "obuntu-launch terminal", appIds: ["com.mitchellh.ghostty", "foot", "footclient", "obuntu-welcome"] },
         { name: "Browser",  hint: "Super+Shift+B", glyph: "browser",  cmd: "obuntu-launch browser", appIds: ["zen", "brave-browser", "chromium", "org.chromium.Chromium", "google-chrome", "firefox"] },
         { name: "Files",    hint: "Super+Shift+F", glyph: "files",    cmd: "obuntu-launch files", appIds: ["com.thisisgm.flea", "flea", "flea-gui", "thunar", "Thunar"] },
-        { name: "Monitor",  hint: "Super+Shift+T", glyph: "monitor",  cmd: "obuntu-launch terminal --float btop", appIds: ["obuntu-float", "dev.obuntu.float"] },
-        { name: "AI",       hint: "Super+Ctrl+X",  glyph: "ai",       cmd: "obuntu-ai panel",   appIds: ["obuntu-ai", "dev.obuntu.ai"] },
+        { name: "Monitor",  hint: "Super+Shift+T", glyph: "monitor",  cmd: "obuntu-launch terminal --float btop", appIds: ["uk.osmund.float", "osmund-float", "obuntu-float", "dev.obuntu.float"] },
+        { name: "AI",       hint: "Super+Ctrl+X",  glyph: "ai",       cmd: "obuntu-ai panel",   appIds: ["uk.osmund.ai", "osmund-ai", "obuntu-ai", "dev.obuntu.ai"] },
         { name: "Setup",    hint: "Super+Ctrl+Alt+S", glyph: "settings", cmd: "obuntu-menu setup", appIds: [] }
     ]
 
@@ -253,7 +253,7 @@ PanelWindow {
     function resolvePin(pin) {
         // Older saved Monitor pins ran btop in foot: use the default terminal (Ghostty) like Super+Shift+T
         if (/^\s*footclient\b.*-e btop\b/.test(pin.cmd || ""))
-            pin = Object.assign({}, pin, { cmd: "obuntu-launch terminal --float btop", appIds: ["obuntu-float", "dev.obuntu.float"] });
+            pin = Object.assign({}, pin, { cmd: "obuntu-launch terminal --float btop", appIds: ["uk.osmund.float", "osmund-float", "obuntu-float", "dev.obuntu.float"] });
         const kind = dock.defaultKind(pin);
         // Built-in Terminal/Browser/Files pins always go through obuntu-launch (an older
         // saved dock.json may still say "footclient || foot")

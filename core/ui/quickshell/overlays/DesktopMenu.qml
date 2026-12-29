@@ -23,28 +23,41 @@ PanelWindow {
 
     property bool light: false
     property string winLayout: "tiling"
+    property bool _hasOsmundTheme: false
+    property bool _hasOsmundLayout: false
     FileView {
         path: (Quickshell.env("XDG_CONFIG_HOME") || (Quickshell.env("HOME") + "/.config")) + "/obuntu/current/shell.json"
-        printErrors: false   // optional file: a missing one is normal, not log spam
+        printErrors: false   // transitional read fallback
         watchChanges: true
         onFileChanged: reload()
-        onLoaded: { try { desk.light = JSON.parse(text()).appearance === "light"; } catch (e) {} }
+        onLoaded: { if (!desk._hasOsmundTheme) { try { desk.light = JSON.parse(text()).appearance === "light"; } catch (e) {} } }
     }
     FileView {
         path: (Quickshell.env("XDG_CONFIG_HOME") || (Quickshell.env("HOME") + "/.config")) + "/osmund/current/shell.json"
         printErrors: false   // optional file: a missing one is normal, not log spam
         watchChanges: true
         onFileChanged: reload()
-        onLoaded: { try { desk.light = JSON.parse(text()).appearance === "light"; } catch (e) {} }
+        onLoaded: { try { desk._hasOsmundTheme = true; desk.light = JSON.parse(text()).appearance === "light"; } catch (e) {} }
     }
     FileView {
         path: (Quickshell.env("XDG_CONFIG_HOME") || (Quickshell.env("HOME") + "/.config")) + "/obuntu/window-layout.conf"
+        printErrors: false   // transitional read fallback
+        watchChanges: true
+        onFileChanged: reload()
+        onLoaded: {
+            if (desk._hasOsmundLayout) return;
+            const m = String(text()).match(/^\s*#\s*(?:osmund|obuntu)-layout\s*:\s*([a-z]+)/m);
+            if (m && m[1]) desk.winLayout = m[1];
+        }
+    }
+    FileView {
+        path: (Quickshell.env("XDG_CONFIG_HOME") || (Quickshell.env("HOME") + "/.config")) + "/osmund/window-layout.conf"
         printErrors: false
         watchChanges: true
         onFileChanged: reload()
         onLoaded: {
-            const m = String(text()).match(/^\s*#\s*obuntu-layout\s*:\s*([a-z]+)/m);
-            if (m && m[1]) desk.winLayout = m[1];
+            const m = String(text()).match(/^\s*#\s*(?:osmund|obuntu)-layout\s*:\s*([a-z]+)/m);
+            if (m && m[1]) { desk._hasOsmundLayout = true; desk.winLayout = m[1]; }
         }
     }
 
@@ -203,7 +216,7 @@ PanelWindow {
                 Item_ { icon: desk.light ? "󰖔" : "󰖨"; text: desk.light ? "Switch to dark mode" : "Switch to light mode"; onPicked: desk.run("obuntu-theme-set --mode toggle") }
                 Item_ { icon: "󰍹"; text: "Display & scaling…"; onPicked: desk.openPanel("display") }
                 Item_ { icon: "󰘔"; text: "Auto-hide dock on/off"; onPicked: desk.run("obuntu-dock set autohide toggle") }
-                Item_ { icon: "󰘔"; text: "Switch dock (Obuntu / Spacedock)"; onPicked: desk.run("obuntu-dock set style toggle") }
+                Item_ { icon: "󰘔"; text: "Switch dock (OSmund / Spacedock)"; onPicked: desk.run("obuntu-dock set style toggle") }
                 Item_ { icon: "󰘖"; text: "Auto-hide top bar on/off"; onPicked: desk.run("obuntu-bar set autohide toggle") }
                 Item_ { icon: "󰘔"; text: "Dock size & more…"; onPicked: desk.openPanel("appearance") }
                 Item_ { icon: "󰖯"; text: "Windows, layout & title bars…"; onPicked: desk.openPanel("titlebars") }

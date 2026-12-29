@@ -53,7 +53,7 @@ FloatingWindow {
 
     // ---- window: one instance, closable and minimisable, remembers its size and tab ----
     readonly property bool windowed: true       // false = old behaviour: panels close the Hub while they run
-    title: "Obuntu AI"
+    title: "OSmund AI"
     visible: open
     color: Theme.windowBg
     surfaceFormat.opaque: !Theme.isGlass
@@ -67,7 +67,7 @@ FloatingWindow {
     function stepAside() { if (!hub.windowed) hub.open = false; }
     // Bring the open window to the front, also from the minimised shelf. Asks Hyprland itself: the shell's own list
     // (Hyprland.toplevels' lastIpcObject) is empty for a new window and keeps the workspace it had when it was read.
-    function focusWindow() { Quickshell.execDetached(["obuntu-window", "raise", "dev.obuntu.ai"]); }
+    function focusWindow() { Quickshell.execDetached(["obuntu-window", "raise", "uk.osmund.ai"]); }
     FileView {
         id: winState
         path: Quickshell.env("HOME") + "/.local/state/obuntu/ai-hub-window.json"
@@ -310,7 +310,7 @@ FloatingWindow {
             onStreamFinished: { try { const d = JSON.parse(this.text.trim()); if (d) { hub.limits = d; hub.usageAt = Date.now(); } } catch (e) {} }
         }
     }
-    // Privacy: opt-in "Help train Obuntu's model" (computer/trainrec.py; obuntu-computer training)
+    // Privacy: opt-in "Help train OSmund's model" (computer/trainrec.py; obuntu-computer training)
     property var trainStatus: ({ enabled: false, episodes: 0, steps: 0, recent: [] })
     property bool trainDeleteArmed: false
     Process {
@@ -974,7 +974,7 @@ FloatingWindow {
             const out = ((vCmdOut.text || "").trim() || (vCmdErr.text || "").trim()).split("\n").pop();
             hub.statusKind = code === 0 ? "ok" : "error";
             hub.statusToast = code === 0 ? (out || "Saved.")
-                : ((/usage|invalid choice|unrecognized|not found|no such/i.test(out) || code === 127) ? "That isn't available yet in this version of Obuntu Voice." : (out || "That didn't work."));
+                : ((/usage|invalid choice|unrecognized|not found|no such/i.test(out) || code === 127) ? "That isn't available yet in this version of OSmund Voice." : (out || "That didn't work."));
             hub.refreshVoice();
         }
     }
@@ -1938,7 +1938,7 @@ FloatingWindow {
                         Layout.fillWidth: true
                         spacing: 6
                         Text { text: "Engine"; color: Theme.c.muted; font.family: Theme.font; font.pixelSize: Theme.textSm; Layout.preferredWidth: 110 }
-                        Chip { text: "Obuntu Voice"; on: voiceView.engine === "voice"; onClicked: if (!on) hub.voiceCmd(["obuntu-dictate", "backend", "voice"], "Switching to Obuntu Voice…") }
+                        Chip { text: "OSmund Voice"; on: voiceView.engine === "voice"; onClicked: if (!on) hub.voiceCmd(["obuntu-dictate", "backend", "voice"], "Switching to OSmund Voice…") }
                         Chip { visible: !!voiceView.ow.installed; text: "OpenWhispr app"; on: voiceView.engine === "openwhispr"; onClicked: if (!on) hub.voiceCmd(["obuntu-dictate", "backend", "openwhispr"], "Switching to OpenWhispr…") }
                         Chip { visible: voiceView.engine === "builtin"; text: "Classic Whisper"; on: true }
                         Item { Layout.fillWidth: true }
@@ -1995,11 +1995,11 @@ FloatingWindow {
                     }
 
                     // --- Dictation: hotkey, mode, microphone, language ---
-                    SectionTitle { Layout.topMargin: 12; title: "Dictation"; note: "How you start talking and what Obuntu listens with" }
+                    SectionTitle { Layout.topMargin: 12; title: "Dictation"; note: "How you start talking and what OSmund listens with" }
                     Text {
                         visible: !voiceView.sOk
                         Layout.fillWidth: true; wrapMode: Text.WordWrap
-                        text: "These settings aren't available yet: this version of Obuntu Voice has no settings command."
+                        text: "These settings aren't available yet: this version of OSmund Voice has no settings command."
                         color: Theme.c.muted; font.family: Theme.font; font.pixelSize: Theme.textSm
                     }
                     RowLayout {
@@ -2182,7 +2182,7 @@ FloatingWindow {
                             Text { text: "Hands-free (wake word)"; color: Theme.c.fg; font.family: Theme.font; font.pixelSize: Theme.textMd }
                             Text {
                                 Layout.fillWidth: true; elide: Text.ElideRight
-                                text: "Say “Hey " + [].concat(hub.vs(["wake_words", "wake_word"], ["Obuntu"]))[0] + "” and your request. Listens on this computer only."
+                                text: "Say “Hey " + [].concat(hub.vs(["wake_words", "wake_word"], ["OSmund"]))[0] + "” and your request. Listens on this computer only."
                                 color: Theme.c.muted; font.family: Theme.font; font.pixelSize: Theme.textSm
                             }
                         }
@@ -2236,7 +2236,7 @@ FloatingWindow {
                             Layout.fillWidth: true
                             spacing: 0
                             Text { text: "Turn other sound down while I talk"; color: Theme.c.fg; font.family: Theme.font; font.pixelSize: Theme.textMd }
-                            Text { Layout.fillWidth: true; wrapMode: Text.WordWrap; text: "Music and videos go quieter while Obuntu listens or speaks, then come back exactly as they were."; color: Theme.c.muted; font.family: Theme.font; font.pixelSize: Theme.textSm }
+                            Text { Layout.fillWidth: true; wrapMode: Text.WordWrap; text: "Music and videos go quieter while OSmund listens or speaks, then come back exactly as they were."; color: Theme.c.muted; font.family: Theme.font; font.pixelSize: Theme.textSm }
                         }
                     }
                     RowLayout {
@@ -2273,7 +2273,7 @@ FloatingWindow {
                     }
 
                     // --- Voices (voice profiles): who is speaking, answered their way ---
-                    SectionTitle { Layout.topMargin: 12; title: "Voices"; note: "Several people: Obuntu learns each voice, knows who is speaking and answers them their way" }
+                    SectionTitle { Layout.topMargin: 12; title: "Voices"; note: "Several people: OSmund learns each voice, knows who is speaking and answers them their way" }
                     RowLayout {
                         visible: voiceView.sOk
                         Layout.fillWidth: true
@@ -2302,17 +2302,17 @@ FloatingWindow {
                             description: "Add a voice, record it, and choose what each person may do"
                             onClicked: {
                                 hub.stepAside();
-                                Quickshell.execDetached(["qs", "-p", "/usr/share/obuntu/quickshell/shell.qml", "ipc", "call", "voiceprofiles", "open"]);
+                                Quickshell.execDetached(["qs", "-p", Qt.resolvedUrl("../shell.qml").toString().replace(/^file:\/\//, ""), "ipc", "call", "voiceprofiles", "open"]);
                             }
                         }
                         Item { Layout.fillWidth: true }
                     }
 
                     // --- Custom dictionary ---
-                    SectionTitle { Layout.topMargin: 12; title: "Custom dictionary"; note: "Names and words Obuntu should always spell your way" }
+                    SectionTitle { Layout.topMargin: 12; title: "Custom dictionary"; note: "Names and words OSmund should always spell your way" }
                     Text {
                         visible: !hub.vAvail.dict
-                        text: "The dictionary isn't available yet in this version of Obuntu Voice."
+                        text: "The dictionary isn't available yet in this version of OSmund Voice."
                         color: Theme.c.muted; font.family: Theme.font; font.pixelSize: Theme.textSm
                     }
                     RowLayout {
@@ -2361,7 +2361,7 @@ FloatingWindow {
                     SectionTitle { Layout.topMargin: 12; title: "History"; note: "What you dictated, kept only on this computer" }
                     Text {
                         visible: !hub.vAvail.history
-                        text: "History isn't available yet in this version of Obuntu Voice."
+                        text: "History isn't available yet in this version of OSmund Voice."
                         color: Theme.c.muted; font.family: Theme.font; font.pixelSize: Theme.textSm
                     }
                     RowLayout {
@@ -2434,7 +2434,7 @@ FloatingWindow {
                     }
 
                     // --- OpenWhispr app ---
-                    SectionTitle { Layout.topMargin: 14; title: "OpenWhispr app"; note: "Optional desktop dictation app; Obuntu detects its setup and models" }
+                    SectionTitle { Layout.topMargin: 14; title: "OpenWhispr app"; note: "Optional desktop dictation app; OSmund detects its setup and models" }
                     Rectangle {
                         Layout.fillWidth: true
                         implicitHeight: owRow.implicitHeight + 16
@@ -2459,7 +2459,7 @@ FloatingWindow {
                                 }
                                 Text {
                                     Layout.fillWidth: true; elide: Text.ElideRight
-                                    text: !voiceView.ow.installed ? "Not installed. Obuntu Voice (above) works without it."
+                                    text: !voiceView.ow.installed ? "Not installed. OSmund Voice (above) works without it."
                                         : !voiceView.ow.set_up ? "Finish OpenWhispr's first-run setup (pick a speech model, allow the microphone) or its dictation does nothing."
                                         : ((voiceView.ow.models || []).filter(m => m.downloaded).length + " model(s) downloaded"
                                            + (voiceView.ow.transcription ? " · speech engine: " + voiceView.ow.transcription : "")
@@ -2617,7 +2617,7 @@ FloatingWindow {
                                 text: hub.usageRemoving === (lim.acct ? lim.acct.id : "") ? "Remove? Click again" : "Remove"
                                 implicitHeight: 24
                                 accessibleName: "Remove " + lim.modelData.short
-                                description: "Deletes only Obuntu's profile for this account (its sign-in and history)"
+                                description: "Deletes only OSmund's profile for this account (its sign-in and history)"
                                 onClicked: {
                                     if (hub.usageRemoving === lim.acct.id) {
                                         hub.usageRemoving = "";
@@ -2715,17 +2715,17 @@ FloatingWindow {
                     Layout.fillWidth: true
                     spacing: 10
                     ObToggle {
-                        Accessible.name: "Help train Obuntu's model"
+                        Accessible.name: "Help train OSmund's model"
                         checked: !!hub.trainStatus.enabled
                         onToggled: hub.trainCmd([checked ? "off" : "on"])
                     }
                     ColumnLayout {
                         Layout.fillWidth: true
                         spacing: 0
-                        Text { text: "Help train Obuntu's model"; color: Theme.c.fg; font.family: Theme.font; font.pixelSize: Theme.textMd }
+                        Text { text: "Help train OSmund's model"; color: Theme.c.fg; font.family: Theme.font; font.pixelSize: Theme.textMd }
                         Text {
                             Layout.fillWidth: true; wrapMode: Text.Wrap
-                            text: "Keeps what Pilot and AI agents do on Obuntu's own panels, bar and dock: which control, and whether it worked. No screenshots, other apps, window titles or clipboard."
+                            text: "Keeps what Pilot and AI agents do on OSmund's own panels, bar and dock: which control, and whether it worked. No screenshots, other apps, window titles or clipboard."
                             color: Theme.c.muted; font.family: Theme.font; font.pixelSize: Theme.textSm
                         }
                         Text {
@@ -2870,7 +2870,7 @@ FloatingWindow {
                             { icon: "󰾆", label: "Benchmark this hardware",      argv: ["obuntu-ai", "benchmark"],              title: "Benchmark local models" },
                             { icon: "󰒓", label: "Set up local AI",              argv: ["obuntu-ai", "setup-local"],            title: "Set up local AI" },
                             { icon: "󰚩", label: "Claude Code on local models",  argv: ["obuntu-ai", "agents", "local", "claude"], title: "Claude Code (Ollama)" },
-                            { icon: "󰒍", label: "Share Obuntu tools with agents", argv: ["obuntu-ai", "agents", "sync-mcp"],   title: "Sync Obuntu MCP" },
+                            { icon: "󰒍", label: "Share OSmund tools with agents", argv: ["obuntu-ai", "agents", "sync-mcp"],   title: "Sync OSmund MCP" },
                             { icon: "󰄬", label: "Computer control self-check",  argv: ["obuntu-computer", "doctor"],           title: "Computer control check" }
                         ]
                         delegate: ObRow {

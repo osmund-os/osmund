@@ -110,7 +110,7 @@ FloatingWindow {
         { id: "developer", title: "Developer", badge: "Code", icon: "󰅩", appSet: "standard",
           summary: "Standard + Neovim, GitHub CLI, C/C++ compilers, rootless Podman containers & FFmpeg." },
         { id: "ai", title: "AI Workstation", badge: "Local AI", icon: "✦", appSet: "standard",
-          summary: "Developer + Local AI coding assistants, offline voice models & Obuntu AI native window." },
+          summary: "Developer + Local AI coding assistants, offline voice models & OSmund AI native window." },
         { id: "custom", title: "Custom", badge: "Full control", icon: "󰒓", appSet: "bare",
           summary: "Start clean and customize every layout, theme, app, and optional module yourself." }
     ]
@@ -127,8 +127,8 @@ FloatingWindow {
     ]
 
     readonly property var dockModel: [
-        { id: "obuntu", label: "Obuntu Dock", hint: "Compact bottom dock with live previews" },
-        { id: "spacedock", label: "SpaceDock", hint: "Floating workspace dock with live window previews, pin/unpin, auto-hide & Obuntu theme sync" },
+        { id: "obuntu", label: "OSmund Dock", hint: "Compact bottom dock with live previews" },
+        { id: "spacedock", label: "SpaceDock", hint: "Floating workspace dock with live window previews, pin/unpin, auto-hide & OSmund theme sync" },
         { id: "autohide", label: "Smart Auto-Hide", hint: "Hides when windows are open" },
         { id: "hidden", label: "Hidden", hint: "Launcher-first, dock tucked away" }
     ]
@@ -173,7 +173,7 @@ FloatingWindow {
         { id: "media", title: "Media & Creative", pkg: "media", icon: "󰏘",
           summary: "GIMP, Inkscape, Audacity, and OBS Studio for graphics, audio & streaming." },
         { id: "enterprise", title: "Enterprise & Directory", pkg: "obuntu-security", icon: "󰒃",
-          summary: "Active Directory / FreeIPA / Obuntu Directory join, fleet policy sync & compliance evidence." }
+          summary: "Active Directory / FreeIPA / OSmund Directory join, fleet policy sync & compliance evidence." }
     ]
 
     readonly property var antivirusModel: [
@@ -183,7 +183,7 @@ FloatingWindow {
     ]
 
     // ---- window chrome ----
-    title: mode === "install" ? "Install Obuntu" : "Customize Obuntu"
+    title: mode === "install" ? "Install OSmund" : "Customize OSmund"
     visible: open
     color: Theme.c.bg
     implicitWidth: 960
@@ -539,12 +539,12 @@ FloatingWindow {
                     } else if (parsed.action === "dry_run_customize") {
                         wiz.statusText = "Dry-run plan ready (" + (parsed.commands ? parsed.commands.length : 0) + " commands).";
                     } else if (wiz.mode === "install") {
-                        wiz.statusText = "Install plan written cleanly. Starting Obuntu installation…";
+                        wiz.statusText = "Install plan written cleanly. Starting OSmund installation…";
                         if (parsed.action === "apply_install" && !wiz.dryRun && wiz.outputPath === "") {
                             autoCloseTimer.start();
                         }
                     } else {
-                        wiz.statusText = "Obuntu customization applied.";
+                        wiz.statusText = "OSmund customization applied.";
                     }
                     return;
                 }
@@ -625,7 +625,7 @@ FloatingWindow {
                             Layout.fillWidth: true
                             spacing: 0
                             Text {
-                                text: "Obuntu Setup"
+                                text: "OSmund Setup"
                                 color: Theme.c.fg
                                 font.family: Theme.font
                                 font.pixelSize: Theme.textLg
@@ -1298,7 +1298,7 @@ FloatingWindow {
                             Layout.fillWidth: true
                             spacing: Theme.space3
 
-                            ObSection { text: "Summary of your Obuntu setup" }
+                            ObSection { text: "Summary of your OSmund setup" }
 
                             Rectangle {
                                 Layout.fillWidth: true
@@ -1366,7 +1366,7 @@ FloatingWindow {
                             Text {
                                 visible: wiz.mode === "install" && wiz.installMode === "alongside"
                                 Layout.fillWidth: true
-                                text: "Existing partitions on " + wiz.diskPath + " are kept. Before you continue: save Windows' BitLocker recovery key (aka.ms/myrecoverykey) if it has one. Windows may ask for it, possibly each time it's started from the boot menu. \"Restart into Windows\" in Obuntu's power menu avoids that. Also turn off Fast Startup in Windows and shut it down fully, or its drive isn't safe to use from Obuntu."
+                                text: "Existing partitions on " + wiz.diskPath + " are kept. Before you continue: save Windows' BitLocker recovery key (aka.ms/myrecoverykey) if it has one. Windows may ask for it, possibly each time it's started from the boot menu. \"Restart into Windows\" in OSmund's power menu avoids that. Also turn off Fast Startup in Windows and shut it down fully, or its drive isn't safe to use from OSmund."
                                 color: Theme.c.fg
                                 font.family: Theme.font
                                 font.pixelSize: Theme.text
@@ -1503,7 +1503,7 @@ FloatingWindow {
                             text: wiz.busy
                                   ? "Working…"
                                   : (wiz.mode !== "install" ? "Apply Changes"
-                                     : wiz.installMode === "alongside" ? "Install Alongside" : "Erase & Install Obuntu")
+                                     : wiz.installMode === "alongside" ? "Install Alongside" : "Erase & Install OSmund")
                             kind: wiz.mode === "install" && wiz.installMode !== "alongside" ? "danger" : "primary"
                             enabled_: wiz.stepSettled && wiz.canSubmit()
                             onClicked: wiz.submit()

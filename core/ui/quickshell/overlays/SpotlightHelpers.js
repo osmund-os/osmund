@@ -560,7 +560,7 @@ function detectUrl(query) {
         return { url: "http://" + trimmed, display: display };
     }
 
-    // 4. Bare domain (e.g. github.com, obuntu.dev/docs, bbc.co.uk)
+    // 4. Bare domain (e.g. github.com, osmund.uk/docs, bbc.co.uk)
     const domMatch = trimmed.match(/^((?:[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?\.)+)([a-zA-Z]{2,24})(?::(\d{1,5}))?(\/[^\s]*)?$/);
     if (domMatch) {
         const tld = domMatch[2].toLowerCase();
