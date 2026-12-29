@@ -111,9 +111,9 @@ jobs:
           tenant-id: ${{ secrets.AZURE_TENANT_ID }}
           subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
 
-      - name: Authenticode-sign payload binaries via Azure Trusted Signing
+      - name: Authenticode-sign payload binaries via Azure Artifact Signing
         if: steps.meta.outputs.has_azure == 'True'
-        uses: azure/trusted-signing-action@v0.5.3
+        uses: azure/artifact-signing-action@v2
         with:
           endpoint: ${{ secrets.AZURE_TRUSTED_SIGNING_ENDPOINT || steps.meta.outputs.ts_endpoint }}
           trusted-signing-account-name: ${{ secrets.AZURE_TRUSTED_SIGNING_ACCOUNT || steps.meta.outputs.ts_account }}
@@ -135,9 +135,9 @@ jobs:
           }
           .\packaging\store\build-store-release.ps1 -Version "${{ steps.meta.outputs.version }}" -BrandPath "${{ steps.meta.outputs.brand_file }}"
 
-      - name: Authenticode-sign final installer via Azure Trusted Signing
+      - name: Authenticode-sign final installer via Azure Artifact Signing
         if: steps.meta.outputs.has_azure == 'True'
-        uses: azure/trusted-signing-action@v0.5.3
+        uses: azure/artifact-signing-action@v2
         with:
           endpoint: ${{ secrets.AZURE_TRUSTED_SIGNING_ENDPOINT || steps.meta.outputs.ts_endpoint }}
           trusted-signing-account-name: ${{ secrets.AZURE_TRUSTED_SIGNING_ACCOUNT || steps.meta.outputs.ts_account }}
