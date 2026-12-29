@@ -486,15 +486,19 @@ pub fn discover_shared_cache_paths(arch: Arch) -> Vec<PathBuf> {
         }
     }
     let mut dirs = vec![
+        PathBuf::from("/usr/share/osmund/mac-aot/dyld"),
+        PathBuf::from("/usr/local/share/osmund/mac-aot/dyld"),
         PathBuf::from("/usr/share/obuntu/mac-aot/dyld"),
         PathBuf::from("/usr/local/share/obuntu/mac-aot/dyld"),
     ];
     if let Ok(xdg) = std::env::var("XDG_DATA_HOME") {
         let t = xdg.trim();
         if !t.is_empty() {
+            dirs.push(PathBuf::from(t).join("osmund/mac-aot/dyld"));
             dirs.push(PathBuf::from(t).join("obuntu/mac-aot/dyld"));
         }
     } else if let Ok(home) = std::env::var("HOME") {
+        dirs.push(PathBuf::from(&home).join(".local/share/osmund/mac-aot/dyld"));
         dirs.push(PathBuf::from(home).join(".local/share/obuntu/mac-aot/dyld"));
     }
     for dir in dirs {

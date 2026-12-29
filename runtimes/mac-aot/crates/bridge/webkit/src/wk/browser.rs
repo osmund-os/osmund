@@ -125,15 +125,24 @@ fn browser_command() -> Option<Vec<String>> {
     })
 }
 
-/// Where an app's web profiles live (`OBUNTU_MAC_WEB_PROFILE` overrides it).
+/// Where an app's web profiles live (`OSMUND_MAC_WEB_PROFILE` / `OBUNTU_MAC_WEB_PROFILE` overrides it).
 pub fn profiles_dir(bundle_id: &str) -> PathBuf {
-    if let Some(p) = std::env::var_os("OBUNTU_MAC_WEB_PROFILE").filter(|p| !p.is_empty()) {
+    if let Some(p) = std::env::var_os("OSMUND_MAC_WEB_PROFILE")
+        .or_else(|| std::env::var_os("OBUNTU_MAC_WEB_PROFILE"))
+        .filter(|p| !p.is_empty())
+    {
         return p.into();
     }
     let data = std::env::var_os("XDG_DATA_HOME").map(PathBuf::from).filter(|p| p.is_absolute());
     let data = data.unwrap_or_else(|| PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".local/share"));
     let id: String = bundle_id.chars().map(|c| if c.is_ascii_alphanumeric() || ".-_".contains(c) { c } else { '_' }).collect();
-    data.join("obuntu-mac").join(if id.trim_matches('.').is_empty() { "app" } else { &id })
+    let clean = if id.trim_matches('.').is_empty() { "app" } else { &id };
+    let primary = data.join("osmund/mac-aot/webkit").join(clean);
+    let legacy = data.join("obuntu-mac").join(clean);
+    if !primary.exists() && legacy.exists() {
+        return legacy;
+    }
+    primary
 }
 
 const USER_JS: &str = r#"

@@ -367,13 +367,13 @@ pub fn write_app_desktop_entry_with_category(
         .chars()
         .map(|c| if c.is_ascii_alphanumeric() || c == '.' || c == '-' { c } else { '_' })
         .collect();
-    let desktop_path = apps_dir.join(format!("obuntu-mac-aot-{safe_id}.desktop"));
+    let desktop_path = apps_dir.join(format!("osmund-mac-aot-{safe_id}.desktop"));
     let icon_line = icon_path
         .map(|p| format!("Icon={}\n", p.display()))
         .unwrap_or_else(|| "Icon=application-x-executable\n".to_owned());
     let cats = if categories.is_empty() { "Utility;" } else { categories };
     let body = format!(
-        "[Desktop Entry]\nType=Application\nName={display_name}\nComment={display_name} for Mac, running natively on Obuntu ({arch}, {bundle_id})\nExec=\"{}\" exec \"{}\" --arch {arch}\n{icon_line}Terminal=false\nCategories={cats}\nStartupWMClass={bundle_id}\nX-Obuntu-MacAOT=true\n",
+        "[Desktop Entry]\nType=Application\nName={display_name}\nComment={display_name} for Mac, running natively on OSmund ({arch}, {bundle_id})\nExec=\"{}\" exec \"{}\" --arch {arch}\n{icon_line}Terminal=false\nCategories={cats}\nStartupWMClass={bundle_id}\nX-OSmund-MacAOT=true\n",
         launcher_bin.display(),
         app_bundle_path.display(),
     );
@@ -418,9 +418,9 @@ pub fn write_desktop_entry(
         .chars()
         .map(|c| if c.is_ascii_alphanumeric() || c == '.' || c == '-' { c } else { '_' })
         .collect();
-    let desktop_path = apps_dir.join(format!("obuntu-mac-aot-{safe_id}.desktop"));
+    let desktop_path = apps_dir.join(format!("osmund-mac-aot-{safe_id}.desktop"));
     let body = format!(
-        "[Desktop Entry]\nType=Application\nName={display_name}\nComment=Native AOT macOS App on Obuntu ({bundle_id})\nExec={} run --elf {} --cache {}\nTerminal=false\nCategories=Utility;\nStartupWMClass={bundle_id}\n",
+        "[Desktop Entry]\nType=Application\nName={display_name}\nComment=Native AOT macOS App on OSmund ({bundle_id})\nExec={} run --elf {} --cache {}\nTerminal=false\nCategories=Utility;\nStartupWMClass={bundle_id}\nX-OSmund-MacAOT=true\n",
         launcher_bin.display(),
         aot_elf_path.display(),
         bundle_cache_path.display(),

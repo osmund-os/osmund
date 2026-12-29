@@ -1,5 +1,6 @@
-//! Camera and microphone access: the user decides once per app and kind, in Obuntu's own
-//! form, and the answer is remembered in `~/.config/obuntu-mac/privacy`.
+//! Camera and microphone access: the user decides once per app and kind, in OSmund's own
+//! form, and the answer is remembered in `~/.config/osmund/mac-aot/privacy` (reading legacy
+//! `~/.config/obuntu-mac/privacy` as a fallback).
 
 use super::util::{class, lock, send, text};
 use std::path::PathBuf;
@@ -26,12 +27,24 @@ pub const NOT_DETERMINED: i64 = 0;
 pub const DENIED: i64 = 2;
 pub const AUTHORIZED: i64 = 3;
 
+fn config_root() -> PathBuf {
+    std::env::var_os("XDG_CONFIG_HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".config"))
+}
+
+fn env_override_store() -> Option<PathBuf> {
+    std::env::var_os("OSMUND_MAC_PRIVACY_FILE")
+        .or_else(|| std::env::var_os("OBUNTU_MAC_PRIVACY_FILE"))
+        .map(PathBuf::from)
+}
+
 fn store() -> PathBuf {
-    if let Some(p) = std::env::var_os("OBUNTU_MAC_PRIVACY_FILE") {
-        return p.into();
-    }
-    let config = std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from);
-    config.unwrap_or_else(|| PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".config")).join("obuntu-mac/privacy")
+    env_override_store().unwrap_or_else(|| config_root().join("osmund/mac-aot/privacy"))
+}
+
+fn legacy_store() -> PathBuf {
+    config_root().join("obuntu-mac/privacy")
 }
 
 /// `(identity remembered with the answer, name shown to the user)` of the running app.
@@ -46,7 +59,13 @@ static STORE_LOCK: Mutex<()> = Mutex::new(());
 
 /// Lines of `app <tab> kind <tab> allow|deny`.
 fn read() -> Vec<(String, String, bool)> {
-    let text = std::fs::read_to_string(store()).unwrap_or_default();
+    let text = if let Some(explicit) = env_override_store() {
+        std::fs::read_to_string(explicit).unwrap_or_default()
+    } else {
+        std::fs::read_to_string(store())
+            .or_else(|_| std::fs::read_to_string(legacy_store()))
+            .unwrap_or_default()
+    };
     let line = |l: &str| {
         let mut p = l.split('\t');
         Some((p.next()?.to_string(), p.next()?.to_string(), p.next()? == "allow"))

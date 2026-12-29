@@ -52,12 +52,17 @@ fn default_cache_dir() -> PathBuf {
             )
             .join(".cache")
         });
-    base.join("obuntu-mac-aot")
+    let primary = base.join("osmund/mac-aot");
+    let legacy = base.join("obuntu-mac-aot");
+    if !primary.exists() && legacy.exists() {
+        return legacy;
+    }
+    primary
 }
 
 fn usage() {
     eprintln!(
-        "obuntu-mac-aot — Obuntu Install-Time Mach-O AOT Compiler & Linux-Native Apple ABI Engine\n\n\
+        "obuntu-mac-aot — OSmund Install-Time Mach-O AOT Compiler, Apple-Free Cross-Builder & Native Apple ABI Engine (https://osmund.uk)\n\n\
          Usage:\n  \
            obuntu-mac-aot probe\n  \
            obuntu-mac-aot inspect <path> [--arch auto|arm64|x86_64]\n  \
@@ -70,11 +75,21 @@ fn usage() {
            obuntu-mac-aot store <featured|categories|search|info|install|installed|update|remove> [opts]\n  \
            obuntu-mac-aot run --elf <path.aot.elf> [--cache <bundle.omc>] [--telemetry-json <path>]\n  \
            obuntu-mac-aot exec <macho-or-app> [--arch auto|arm64|x86_64] [--lib-dir <dir>] [--verbose] [-- <args...>]\n  \
-           obuntu-mac-aot bench <path...> [--arch auto|arm64|x86_64] [--cache-dir <dir>] [--json <path>]"
+           obuntu-mac-aot bench <path...> [--arch auto|arm64|x86_64] [--cache-dir <dir>] [--json <path>]\n  \
+           obuntu-mac-aot sdk <generate|probe> [opts]\n  \
+           obuntu-mac-aot build --name <App> --sdk <dir> --out <dir> [opts] <sources...>\n  \
+           obuntu-mac-aot lipo -o <universal> <slice1> <slice2> [...]\n  \
+           obuntu-mac-aot codesign [--verify] [--identifier <id>] [opts] <macho-or-app>\n  \
+           obuntu-mac-aot dmg --app <App.app> -o <Out.dmg> [--volume-name <Name>]\n  \
+           obuntu-mac-aot pkg --app <App.app> -o <Out.pkg> [--bundle-id <id>] [--version <ver>]\n  \
+           obuntu-mac-aot validate [--store|--notarize] <App.app|App.dmg|App.pkg>\n  \
+           obuntu-mac-aot notarize <submit|status> --issuer-id <UUID> --key-id <KID> --key-p8 <file> <arg>\n  \
+           obuntu-mac-aot staple --ticket <ticket.der> <App.app|App.dmg|App.pkg>"
     );
 }
 
 fn main() {
+    obuntu_mac_builder::driver::check_darwin_ld_trampoline();
     #[cfg(target_os = "windows")]
     {
         obuntu_abi_darwin::win_posix_compat::init_win_posix_stdio();
@@ -106,6 +121,15 @@ fn main() {
         "run" => cmd_run(&args[2..]),
         "exec" => cmd_exec(&args[2..]),
         "bench" => cmd_bench(&args[2..]),
+        "sdk" => cmd_sdk(&args[2..]),
+        "build" => obuntu_mac_builder::cli_build(&args[2..]),
+        "lipo" => obuntu_mac_builder::cli_lipo(&args[2..]),
+        "codesign" => obuntu_mac_builder::cli_codesign(&args[2..]),
+        "dmg" => obuntu_mac_builder::cli_dmg(&args[2..]),
+        "pkg" => obuntu_mac_builder::cli_pkg(&args[2..]),
+        "validate" => obuntu_mac_builder::cli_validate(&args[2..]),
+        "notarize" => obuntu_mac_builder::cli_notarize(&args[2..]),
+        "staple" => obuntu_mac_builder::cli_staple(&args[2..]),
         "-h" | "--help" | "help" => {
             usage();
             Ok(())
@@ -133,6 +157,21 @@ fn run_mach_broker_daemon() -> ! {
     std::process::exit(0);
 }
 
+fn cmd_sdk(args: &[String]) -> Result<(), String> {
+    let table = abi_host::symbol_table();
+    let _ = obuntu_bridge_appkit::init_appkit_classes();
+    let classes: Vec<String> = obuntu_abi_objc::runtime::all_registered_classes()
+        .into_iter()
+        .filter(|p| !p.is_null())
+        .map(|p| unsafe { (&*p).name.clone() })
+        .collect();
+    let inv = obuntu_mac_builder::sdk::SymbolInventory::from_live(
+        table.keys().copied(),
+        classes,
+    );
+    obuntu_mac_builder::cli_sdk(args, Some(&inv))
+}
+
 fn cmd_probe() -> Result<(), String> {
     #[cfg(target_os = "windows")]
     {
@@ -144,7 +183,7 @@ fn cmd_probe() -> Result<(), String> {
         let web = p.web.probe_capabilities();
         let displays = p.window.enumerate_displays();
 
-        println!("=== Obuntu Mac AOT Host Capability Probe (Windows Native) ===");
+        println!("=== OSmund Mac AOT Host Capability Probe (Windows Native) ===");
         println!(
             "Host:      {} {} ({}) | {} CPUs | RAM {:.1} GiB | ABI {:?}",
             sys.os_name,
@@ -205,7 +244,7 @@ fn cmd_probe() -> Result<(), String> {
         let txt = obuntu_bridge_wayland::TextEngine::global();
         let mem = sample_process_memory();
 
-        println!("=== Obuntu Mac AOT Host Capability Probe ===");
+        println!("=== OSmund Mac AOT Host Capability Probe ===");
         println!(
             "Wayland:   libwayland-client={} libxkbcommon={} WAYLAND_DISPLAY={:?} Hyprland={:?}",
             wl.has_libwayland_client, wl.has_libxkbcommon, wl.wayland_display_env, wl.hyprland_signature
@@ -414,6 +453,15 @@ fn default_icons_dir() -> PathBuf {
         .unwrap_or_else(|_| {
             PathBuf::from(env::var("HOME").unwrap_or_else(|_| "/tmp".into())).join(".local/share")
         });
+    base.join("osmund/mac-icons")
+}
+
+fn legacy_icons_dir() -> PathBuf {
+    let base = env::var("XDG_DATA_HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|_| {
+            PathBuf::from(env::var("HOME").unwrap_or_else(|_| "/tmp".into())).join(".local/share")
+        });
     base.join("obuntu/mac-icons")
 }
 
@@ -423,7 +471,7 @@ fn default_swift_runtime_dir() -> PathBuf {
         .unwrap_or_else(|_| {
             PathBuf::from(env::var("HOME").unwrap_or_else(|_| "/tmp".into())).join(".local/share")
         });
-    base.join("obuntu/mac-aot/swift")
+    base.join("osmund/mac-aot/swift")
 }
 
 fn copy_dir_recursive(src: &Path, dst: &Path) -> Result<(), String> {
@@ -480,13 +528,15 @@ fn move_bundle_to_apps(src: &Path, apps_root: &Path) -> Result<PathBuf, String> 
 }
 
 fn find_matching_mac_icon(bundle_name: &str) -> Option<PathBuf> {
-    let icons_dir = default_icons_dir();
     let lower = bundle_name.to_ascii_lowercase();
     let slug = lower.split_whitespace().last().unwrap_or(&lower);
-    for cand in [lower.replace(' ', "-"), lower.replace(' ', ""), slug.to_owned()] {
-        let p = icons_dir.join(format!("{cand}.png"));
-        if p.is_file() {
-            return Some(p);
+    let cands = [lower.replace(' ', "-"), lower.replace(' ', ""), slug.to_owned()];
+    for icons_dir in [default_icons_dir(), legacy_icons_dir()] {
+        for cand in &cands {
+            let p = icons_dir.join(format!("{cand}.png"));
+            if p.is_file() {
+                return Some(p);
+            }
         }
     }
     None
@@ -1059,6 +1109,7 @@ fn cmd_exec(args: &[String]) -> Result<(), String> {
                 *dir = d;
             }
         }
+        #[cfg(unix)]
         std::env::set_current_dir("/").map_err(|e| format!("chdir /: {e}"))?;
         abs
     } else {
@@ -1066,7 +1117,7 @@ fn cmd_exec(args: &[String]) -> Result<(), String> {
     };
 
     #[cfg(target_os = "windows")]
-    if !link_only && !is_app {
+    if !link_only {
         let code = obuntu_platform_windows::macho_exec::run_macho_binary_with_pref(
             &macho_path,
             &prog_args,
