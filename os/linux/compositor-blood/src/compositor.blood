@@ -1,0 +1,446 @@
+/// OSmund Wayland Compositor — Core State Machine, Keybindings & Software Compositor
+///
+/// Owns:
+///  - BSP/Dwindle tiling layout tree and computed tiled geometry cache
+///  - Focus tracking and Hyprland-style Super keybindings
+///  - OSmund Admiralty Dark / White Cliffs of Dover Chalk theme switching
+///  - ARGB8888 framebuffer rendering (background + 45-deg gradient borders + client SHM blit)
+///  - Nanosecond layout-recompute and frame-composite telemetry
+namespace osmund_wm_blood.compositor
+
+// XKB keysyms for compositor shortcuts
+priv const KEYSYM_Q: u32 = 0x0071u32
+priv const KEYSYM_J: u32 = 0x006Au32
+priv const KEYSYM_K: u32 = 0x006Bu32
+priv const KEYSYM_H: u32 = 0x0068u32
+priv const KEYSYM_L: u32 = 0x006Cu32
+priv const KEYSYM_T: u32 = 0x0074u32
+priv const KEYSYM_E: u32 = 0x0065u32
+priv const KEYSYM_E_UPPER: u32 = 0x0045u32
+priv const KEYSYM_SPACE: u32 = 0x0020u32
+
+@derive(Copy, Eq, Show)
+pub enum KeyAction {
+    Forward
+    Consumed
+    Quit
+}
+
+@derive(Copy)
+pub struct FrameTelemetry {
+    pub layout_runs: u64
+    pub layout_total_ns: u64
+    pub layout_max_ns: u64
+    pub frames_rendered: u64
+    pub frame_total_ns: u64
+    pub frame_max_ns: u64
+    pub commits_handled: u64
+    pub peak_windows: u32
+}
+
+pub fn FrameTelemetry.new() -> FrameTelemetry {
+    FrameTelemetry {
+        layout_runs: 0u64
+        layout_total_ns: 0u64
+        layout_max_ns: 0u64
+        frames_rendered: 0u64
+        frame_total_ns: 0u64
+        frame_max_ns: 0u64
+        commits_handled: 0u64
+        peak_windows: 0u32
+    }
+}
+
+pub struct Compositor {
+    pub width: i32
+    pub height: i32
+    pub theme: osmund_wm_blood.theme.ThemeKind
+    pub tree: osmund_wm_blood.layout.DwindleTree
+    pub tiled: Vec<osmund_wm_blood.layout.TiledRect>
+    pub focused_win: u32
+    pub focused_handle: osmund_wm_blood.layout.NodeHandle
+    pub layout_dirty: bool
+    pub damage_dirty: bool
+    pub running: bool
+    pub render_fb: bool
+    pub fb: Vec<u32>
+    pub telemetry: FrameTelemetry
+}
+
+pub fn Compositor.new(
+    width: i32,
+    height: i32,
+    theme: osmund_wm_blood.theme.ThemeKind,
+    render_fb: bool,
+) -> Compositor {
+    let pixel_count = if render_fb { (width.to_u64() * height.to_u64()) } else { 0u64 }
+    let bg = osmund_wm_blood.theme.palette_for(theme).bg
+    let fb = if render_fb { Vec.filled(pixel_count, bg) } else { Vec.new() }
+    Compositor {
+        width: width
+        height: height
+        theme: theme
+        tree: osmund_wm_blood.layout.DwindleTree.new()
+        tiled: Vec.with_capacity(64u64)
+        focused_win: 0u32
+        focused_handle: osmund_wm_blood.layout.NodeHandle { index: osmund_wm_blood.layout.INVALID_SLOT, gen: 0u32 }
+        layout_dirty: true
+        damage_dirty: true
+        running: true
+        render_fb: render_fb
+        fb: fb
+        telemetry: FrameTelemetry.new()
+    }
+}
+
+pub fn Compositor.viewport(c: Compositor) -> osmund_wm_blood.layout.Rect {
+    osmund_wm_blood.layout.Rect { x: 0i32, y: 0i32, w: c.width, h: c.height }
+}
+
+pub fn Compositor.resize_output(mut c: Compositor, w: i32, h: i32) {
+    if w <= 0i32 || h <= 0i32 { return }
+    c.width = w
+    c.height = h
+    if c.render_fb {
+        let needed = w.to_u64() * h.to_u64()
+        let bg = osmund_wm_blood.theme.palette_for(c.theme).bg
+        c.fb = Vec.filled(needed, bg)
+    }
+    c.layout_dirty = true
+    c.damage_dirty = true
+}
+
+pub fn Compositor.recompute_layout(mut c: Compositor) {
+    let t0 = std.perf.now_ns()
+    let vp = c.viewport()
+    c.tree.recompute(
+        vp,
+        osmund_wm_blood.theme.GAPS_IN,
+        osmund_wm_blood.theme.GAPS_OUT,
+        osmund_wm_blood.theme.BORDER_SIZE,
+        mut c.tiled,
+    )
+    let dt = std.perf.now_ns() - t0
+    c.telemetry.layout_runs += 1u64
+    c.telemetry.layout_total_ns += dt
+    if dt > c.telemetry.layout_max_ns {
+        c.telemetry.layout_max_ns = dt
+    }
+    c.layout_dirty = false
+    c.damage_dirty = true
+}
+
+pub fn Compositor.apply_layout_to_clients(
+    mut c: Compositor,
+    ctx: osmund_wm_blood.wl_ffi.OswCtx,
+) needs { osmund_wm_blood.wl_ffi.WaylandBridge } {
+    c.recompute_layout()
+    for i in 0..c.tiled.len() {
+        let r = c.tiled[i]
+        let active = if r.win_id == c.focused_win { 1u32 } else { 0u32 }
+        osmund_wm_blood.wl_ffi.WaylandBridge.configure_toplevel(
+            ctx,
+            r.win_id,
+            r.client.w,
+            r.client.h,
+            active,
+        )
+    }
+    osmund_wm_blood.wl_ffi.WaylandBridge.set_keyboard_focus(ctx, c.focused_win)
+}
+
+pub fn Compositor.handle_event(
+    mut c: Compositor,
+    ctx: osmund_wm_blood.wl_ffi.OswCtx,
+    ev: osmund_wm_blood.wl_ffi.OswEvent,
+) needs { osmund_wm_blood.wl_ffi.WaylandBridge } {
+    if ev.kind == osmund_wm_blood.wl_ffi.EVT_TOPLEVEL_NEW {
+        let vp = c.viewport()
+        let anchor = if c.tree.is_handle_valid(c.focused_handle) { c.focused_win } else { 0u32 }
+        let h = c.tree.insert_window(ev.win_id, anchor, vp)
+        c.focused_win = ev.win_id
+        c.focused_handle = h
+        if c.tree.window_count > c.telemetry.peak_windows {
+            c.telemetry.peak_windows = c.tree.window_count
+        }
+        c.apply_layout_to_clients(ctx)
+        return
+    }
+    if ev.kind == osmund_wm_blood.wl_ffi.EVT_TOPLEVEL_COMMIT {
+        c.telemetry.commits_handled += 1u64
+        c.damage_dirty = true
+        return
+    }
+    if ev.kind == osmund_wm_blood.wl_ffi.EVT_TOPLEVEL_DESTROY {
+        let _ = c.tree.remove_window(ev.win_id)
+        if c.focused_win == ev.win_id {
+            c.focused_win = 0u32
+        }
+        c.recompute_layout()
+        if c.focused_win == 0u32 && c.tiled.len() > 0u64 {
+            let last = c.tiled[c.tiled.len() - 1u64]
+            c.focused_win = last.win_id
+            c.focused_handle = osmund_wm_blood.layout.NodeHandle { index: last.node_idx, gen: last.node_gen }
+        }
+        c.apply_layout_to_clients(ctx)
+        return
+    }
+    if ev.kind == osmund_wm_blood.wl_ffi.EVT_OUTPUT_RESIZE {
+        c.resize_output(ev.a, ev.b)
+        c.apply_layout_to_clients(ctx)
+        return
+    }
+    if ev.kind == osmund_wm_blood.wl_ffi.EVT_POINTER_CLICK {
+        let hit = osmund_wm_blood.layout.hit_test(c.tiled, ev.a, ev.b)
+        if hit != 0u32 && hit != c.focused_win {
+            c.focused_win = hit
+            c.apply_layout_to_clients(ctx)
+        }
+        return
+    }
+    if ev.kind == osmund_wm_blood.wl_ffi.EVT_KEY {
+        let action = c.handle_keybind(ctx, ev.keysym, ev.mods, ev.b != 0i32)
+        match action {
+            .Quit => { c.running = false }
+            .Consumed => {}
+            .Forward => {
+                if c.focused_win != 0u32 {
+                    osmund_wm_blood.wl_ffi.WaylandBridge.forward_key(
+                        ctx,
+                        c.focused_win,
+                        ev.a.to_u32(),
+                        ev.b.to_u32(),
+                        ev.mods,
+                        ev.time_ms,
+                    )
+                }
+            }
+        }
+        return
+    }
+    if ev.kind == osmund_wm_blood.wl_ffi.EVT_QUIT {
+        c.running = false
+    }
+}
+
+/// Hyprland-compatible Super keybindings:
+///  - Super+Q: close focused window
+///  - Super+J / Super+K: focus next / prev tiled window
+///  - Super+H / Super+L: shrink / grow split ratio by 5%
+///  - Super+Space: swap focused window with next in BSP tree
+///  - Super+T: live toggle Admiralty Dark <-> White Cliffs of Dover Chalk
+///  - Super+Shift+E: exit compositor
+pub fn Compositor.handle_keybind(
+    mut c: Compositor,
+    ctx: osmund_wm_blood.wl_ffi.OswCtx,
+    keysym: u32,
+    mods: u32,
+    pressed: bool,
+) -> KeyAction needs { osmund_wm_blood.wl_ffi.WaylandBridge } {
+    let has_super = (mods & osmund_wm_blood.wl_ffi.MOD_SUPER) != 0u32
+    let has_shift = (mods & osmund_wm_blood.wl_ffi.MOD_SHIFT) != 0u32
+    if !has_super { return .Forward }
+    if !pressed { return .Consumed }
+
+    if (keysym == KEYSYM_E || keysym == KEYSYM_E_UPPER) && has_shift {
+        return .Quit
+    }
+    if keysym == KEYSYM_Q {
+        if c.focused_win != 0u32 {
+            osmund_wm_blood.wl_ffi.WaylandBridge.close_toplevel(ctx, c.focused_win)
+        }
+        return .Consumed
+    }
+    if keysym == KEYSYM_J {
+        let next = osmund_wm_blood.layout.cycle_focus(c.tiled, c.focused_win, 1i32)
+        if next != 0u32 && next != c.focused_win {
+            c.focused_win = next
+            c.apply_layout_to_clients(ctx)
+        }
+        return .Consumed
+    }
+    if keysym == KEYSYM_K {
+        let prev = osmund_wm_blood.layout.cycle_focus(c.tiled, c.focused_win, -1i32)
+        if prev != 0u32 && prev != c.focused_win {
+            c.focused_win = prev
+            c.apply_layout_to_clients(ctx)
+        }
+        return .Consumed
+    }
+    if keysym == KEYSYM_H {
+        if c.tree.adjust_ratio(c.focused_win, -500i32) {
+            c.apply_layout_to_clients(ctx)
+        }
+        return .Consumed
+    }
+    if keysym == KEYSYM_L {
+        if c.tree.adjust_ratio(c.focused_win, 500i32) {
+            c.apply_layout_to_clients(ctx)
+        }
+        return .Consumed
+    }
+    if keysym == KEYSYM_SPACE {
+        let snapshot = c.tiled.clone()
+        if c.tree.swap_with_next(c.focused_win, snapshot) {
+            c.apply_layout_to_clients(ctx)
+        }
+        return .Consumed
+    }
+    if keysym == KEYSYM_T {
+        c.theme = osmund_wm_blood.theme.toggle_theme(c.theme)
+        c.damage_dirty = true
+        return .Consumed
+    }
+    .Forward
+}
+
+/// Pure Bloodlang ARGB8888 border painter: draws OSmund 45-degree gradient active border
+/// or solid inactive border around a tiled window frame.
+priv fn draw_window_border(
+    mut fb: [u32],
+    fb_w: i32,
+    fb_h: i32,
+    frame: osmund_wm_blood.layout.Rect,
+    border: i32,
+    active: bool,
+    pal: osmund_wm_blood.theme.Palette,
+) {
+    let x0 = std.num.max(frame.x, 0i32)
+    let y0 = std.num.max(frame.y, 0i32)
+    let x1 = std.num.min(frame.x + frame.w, fb_w)
+    let y1 = std.num.min(frame.y + frame.h, fb_h)
+    if x1 <= x0 || y1 <= y0 { return }
+
+    let w_u = fb_w.to_u64()
+    let top_end = std.num.min(frame.y + border, y1)
+    let bot_start = std.num.max(frame.y + frame.h - border, y0)
+    let left_end = std.num.min(frame.x + border, x1)
+    let right_start = std.num.max(frame.x + frame.w - border, x0)
+
+    // Top & bottom border bands
+    for y_i in y0.to_u64()..top_end.to_u64() {
+        let ly = y_i.to_i32() - frame.y
+        let row_off = y_i * w_u
+        for x_i in x0.to_u64()..x1.to_u64() {
+            let color = if active {
+                osmund_wm_blood.theme.border_color_45deg(pal, x_i.to_i32() - frame.x, ly, frame.w, frame.h)
+            } else {
+                pal.inactive_border
+            }
+            fb[row_off + x_i] = color
+        }
+    }
+    for y_i in bot_start.to_u64()..y1.to_u64() {
+        let ly = y_i.to_i32() - frame.y
+        let row_off = y_i * w_u
+        for x_i in x0.to_u64()..x1.to_u64() {
+            let color = if active {
+                osmund_wm_blood.theme.border_color_45deg(pal, x_i.to_i32() - frame.x, ly, frame.w, frame.h)
+            } else {
+                pal.inactive_border
+            }
+            fb[row_off + x_i] = color
+        }
+    }
+    // Left & right vertical strips
+    for y_i in top_end.to_u64()..bot_start.to_u64() {
+        let ly = y_i.to_i32() - frame.y
+        let row_off = y_i * w_u
+        for x_i in x0.to_u64()..left_end.to_u64() {
+            let color = if active {
+                osmund_wm_blood.theme.border_color_45deg(pal, x_i.to_i32() - frame.x, ly, frame.w, frame.h)
+            } else {
+                pal.inactive_border
+            }
+            fb[row_off + x_i] = color
+        }
+        for x_i in right_start.to_u64()..x1.to_u64() {
+            let color = if active {
+                osmund_wm_blood.theme.border_color_45deg(pal, x_i.to_i32() - frame.x, ly, frame.w, frame.h)
+            } else {
+                pal.inactive_border
+            }
+            fb[row_off + x_i] = color
+        }
+    }
+}
+
+/// Composites a full frame (background + OSmund borders + client SHM surfaces) and presents.
+pub fn Compositor.composite_and_present(
+    mut c: Compositor,
+    ctx: osmund_wm_blood.wl_ffi.OswCtx,
+) needs { osmund_wm_blood.wl_ffi.WaylandBridge } {
+    if c.layout_dirty {
+        c.recompute_layout()
+    }
+    let t0 = std.perf.now_ns()
+    let pal = osmund_wm_blood.theme.palette_for(c.theme)
+
+    if c.render_fb && c.fb.len() == (c.width.to_u64() * c.height.to_u64()) {
+        // Fill desktop background (OSmund Admiralty Dark #040b1c or White Cliffs #f7f5f0)
+        for i in 0..c.fb.len() {
+            c.fb[i] = pal.bg
+        }
+        // Paint borders & blit real Wayland client SHM surfaces
+        for i in 0..c.tiled.len() {
+            let r = c.tiled[i]
+            let is_active = r.win_id == c.focused_win
+            draw_window_border(
+                mut c.fb,
+                c.width,
+                c.height,
+                r.frame,
+                osmund_wm_blood.theme.BORDER_SIZE,
+                is_active,
+                pal,
+            )
+            let _blitted = osmund_wm_blood.wl_ffi.WaylandBridge.blit_surface(
+                ctx,
+                r.win_id,
+                mut c.fb,
+                c.width,
+                c.height,
+                r.client.x,
+                r.client.y,
+                r.client.w,
+                r.client.h,
+            )
+        }
+    }
+
+    let now_ms = osmund_wm_blood.wl_ffi.WaylandBridge.monotonic_ms().to_u32()
+    let _ = osmund_wm_blood.wl_ffi.WaylandBridge.present(ctx, c.fb, c.width, c.height, now_ms)
+    let dt = std.perf.now_ns() - t0
+    c.telemetry.frames_rendered += 1u64
+    c.telemetry.frame_total_ns += dt
+    if dt > c.telemetry.frame_max_ns {
+        c.telemetry.frame_max_ns = dt
+    }
+    c.damage_dirty = false
+}
+
+/// Dumps the current ARGB8888 framebuffer as a binary P6 PPM image for visual verification.
+pub fn Compositor.dump_ppm(c: Compositor, path: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    if !c.render_fb || c.fb.len() == 0u64 { return }
+    let header = "P6\n${c.width} ${c.height}\n255\n"
+    let buf = std.bytes.Bytes.with_capacity(header.len() + c.fb.len() * 3u64)
+    buf.push_str(header)
+    for i in 0..c.fb.len() {
+        let px = c.fb[i]
+        buf.push_byte(((px >> 16u32) & 0xFFu32).to_u8())
+        buf.push_byte(((px >> 8u32) & 0xFFu32).to_u8())
+        buf.push_byte((px & 0xFFu32).to_u8())
+    }
+    std.sys.Fs.write(path, std.bytes.Bytes.into_vec(move buf))?
+}
+
+test "border painter writes OSmund active gradient and inactive borders within bounds" {
+    let comp = Compositor.new(200i32, 100i32, .AdmiraltyDark, true)
+    let pal = osmund_wm_blood.theme.palette_for(.AdmiraltyDark)
+    let r = osmund_wm_blood.layout.Rect { x: 8i32, y: 8i32, w: 80i32, h: 60i32 }
+    draw_window_border(mut comp.fb, 200i32, 100i32, r, 2i32, true, pal)
+    // Top-left corner pixel of active border should be Pantone 186C Scarlet (#c8102e)
+    assert comp.fb[8u64 * 200u64 + 8u64] == pal.active_border_a
+    // Interior stays Admiralty Dark bg (#040b1c) until client SHM surface is blitted
+    assert comp.fb[20u64 * 200u64 + 20u64] == pal.bg
+}

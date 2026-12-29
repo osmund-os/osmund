@@ -1,0 +1,84 @@
+name: CI Bloodlang Wayland Compositor PoC
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'os/linux/compositor-blood/**'
+      - '.github/workflows/ci-compositor-blood.yml'
+  pull_request:
+    paths:
+      - 'os/linux/compositor-blood/**'
+      - '.github/workflows/ci-compositor-blood.yml'
+
+jobs:
+  compositor-blood:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Wayland & XKB development libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            clang \
+            libwayland-dev \
+            wayland-protocols \
+            libxkbcommon-dev \
+            pkg-config
+
+      - name: Install Bloodlang v0.0.26 (SHA-256 verified)
+        run: |
+          mkdir -p "$HOME/.local/opt/blood-0.0.26"
+          cd "$HOME/.local/opt/blood-0.0.26"
+          curl -fsSL -O https://github.com/anomalyco/blood/releases/download/v0.0.26/blood-0.0.26-linux-x86_64.tar.gz
+          curl -fsSL -O https://github.com/anomalyco/blood/releases/download/v0.0.26/SHA256SUMS.txt
+          grep blood-0.0.26-linux-x86_64.tar.gz SHA256SUMS.txt | sha256sum -c -
+          tar -xzf blood-0.0.26-linux-x86_64.tar.gz
+          echo "$HOME/.local/opt/blood-0.0.26" >> "$GITHUB_PATH"
+
+      - name: Check, lint, unit-test (incl. zero-alloc budget), and release-build
+        working-directory: os/linux/compositor-blood
+        run: |
+          blood --version
+          make check lint test build build-optz client
+          ls -lh build/osmund-wm-blood build/osmund-wm-blood-optz build/wl-bench-client
+
+      - name: Run headless Wayland 5-client & layout microbenchmark smoke test
+        working-directory: os/linux/compositor-blood
+        run: |
+          ./build/osmund-wm-blood --bench-layout 1000
+          python3 - <<'PY'
+          import os, re, signal, subprocess, tempfile, time
+          with tempfile.TemporaryDirectory(prefix="ci-osw-") as rdir:
+              os.chmod(rdir, 0o700)
+              env = os.environ.copy()
+              env["XDG_RUNTIME_DIR"] = rdir
+              env.pop("WAYLAND_DISPLAY", None)
+              comp = subprocess.Popen(
+                  ["./build/osmund-wm-blood", "--backend", "headless", "--stats-json"],
+                  env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True
+              )
+              ready = comp.stdout.readline().strip()
+              sock = re.search(r"socket=(\S+)", ready).group(1)
+              cenv = env.copy()
+              cenv["WAYLAND_DISPLAY"] = sock
+              clients = []
+              for i in range(5):
+                  cp = subprocess.Popen(
+                      ["./build/wl-bench-client", "--wait", "--frames", "3"],
+                      env=cenv, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True
+                  )
+                  line = cp.stdout.readline().strip()
+                  assert line.startswith("CLIENT_MAPPED"), f"unexpected client output: {line!r}"
+                  clients.append(cp)
+              time.sleep(0.2)
+              comp.send_signal(signal.SIGTERM)
+              out, err = comp.communicate(timeout=5)
+              for cp in clients:
+                  cp.terminate()
+                  cp.wait(timeout=3)
+              print("ready:", ready)
+              print("stats:", out.strip())
+              assert '"peak_windows":5' in out, f"expected 5 peak windows: {out}"
+          PY

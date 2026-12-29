@@ -1,0 +1,14 @@
+Package {
+    name: "osmund_wm_blood"
+    version: "0.1.0"
+    entry: "osmund_wm_blood.main"
+    ffi: Ffi {
+        symbols: ["osw_*"]
+        linux: Link {
+            c_sources: ["csrc/wl_bridge.c", "csrc/gen/xdg-shell-protocol.c"]
+            include_dirs: ["csrc", "csrc/gen"]
+            c_flags: ["-O2", "-D_GNU_SOURCE", "-Wall", "-Wextra", "-Wno-unused-parameter"]
+            libs: ["wayland-server", "wayland-client", "xkbcommon", "m"]
+        }
+    }
+}

@@ -1,0 +1,226 @@
+/// OSmund Wayland Compositor in Bloodlang (`osmund-wm-blood`)
+///
+/// Minimal, zero-GC tiling Wayland compositor prototype matching OSmund's Hyprland feel
+/// (BSP/dwindle tiling, Admiralty Dark / White Cliffs of Dover Chalk 45-deg borders,
+/// XKB GB keymap, Super keybindings, headless & nested Wayland backends).
+namespace osmund_wm_blood
+
+priv struct CliConfig {
+    backend: u32
+    theme: osmund_wm_blood.theme.ThemeKind
+    width: i32
+    height: i32
+    socket: str
+    max_frames: u64
+    bench_layout_iters: u64
+    dump_ppm: str
+    render_fb: bool
+    stats_json: bool
+}
+
+priv fn default_config() -> CliConfig {
+    CliConfig {
+        backend: osmund_wm_blood.wl_ffi.BACKEND_HEADLESS
+        theme: .AdmiraltyDark
+        width: 1920i32
+        height: 1080i32
+        socket: ""
+        max_frames: 0u64
+        bench_layout_iters: 0u64
+        dump_ppm: ""
+        render_fb: true
+        stats_json: false
+    }
+}
+
+priv fn parse_args(args: [str]) -> CliConfig {
+    let cfg = default_config()
+    let i: u64 = 0u64
+    while i < args.len() {
+        let a = args[i]
+        if a == "--backend" && i + 1u64 < args.len() {
+            i += 1u64
+            if args[i] == "nested" {
+                cfg.backend = osmund_wm_blood.wl_ffi.BACKEND_NESTED
+            } else {
+                cfg.backend = osmund_wm_blood.wl_ffi.BACKEND_HEADLESS
+            }
+        } else if a == "--theme" && i + 1u64 < args.len() {
+            i += 1u64
+            if args[i] == "dover" || args[i] == "light" {
+                cfg.theme = .DoverChalk
+            } else {
+                cfg.theme = .AdmiraltyDark
+            }
+        } else if a == "--width" && i + 1u64 < args.len() {
+            i += 1u64
+            cfg.width = (std.num.parse_i64(args[i]) ?? 1920i64).to_i32()
+        } else if a == "--height" && i + 1u64 < args.len() {
+            i += 1u64
+            cfg.height = (std.num.parse_i64(args[i]) ?? 1080i64).to_i32()
+        } else if a == "--socket" && i + 1u64 < args.len() {
+            i += 1u64
+            cfg.socket = args[i].clone()
+        } else if a == "--max-frames" && i + 1u64 < args.len() {
+            i += 1u64
+            cfg.max_frames = std.num.parse_u64(args[i]) ?? 0u64
+        } else if a == "--bench-layout" && i + 1u64 < args.len() {
+            i += 1u64
+            cfg.bench_layout_iters = std.num.parse_u64(args[i]) ?? 10000u64
+        } else if a == "--dump-ppm" && i + 1u64 < args.len() {
+            i += 1u64
+            cfg.dump_ppm = args[i].clone()
+        } else if a == "--no-fb" {
+            cfg.render_fb = false
+        } else if a == "--stats-json" {
+            cfg.stats_json = true
+        }
+        i += 1u64
+    }
+    cfg
+}
+
+/// Pure Bloodlang BSP/Dwindle layout microbenchmark across 1, 5, 10, 20, and 50 windows.
+priv fn run_layout_microbench(iters: u64, width: i32, height: i32) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let counts: [u64; 5] = [1u64, 5u64, 10u64, 20u64, 50u64]
+    let vp = osmund_wm_blood.layout.Rect { x: 0i32, y: 0i32, w: width, h: height }
+    std.sys.Stdio.write_out("{\"bench\":\"dwindle_recompute\",\"iters\":$iters,\"results\":[")?
+    for c_idx in 0..counts.len() {
+        let win_n = counts[c_idx]
+        let tree = osmund_wm_blood.layout.DwindleTree.new()
+        let out: Vec<osmund_wm_blood.layout.TiledRect> = Vec.with_capacity(win_n + 4u64)
+        for w in 1..=win_n {
+            let anchor = if w > 1u64 { (w - 1u64).to_u32() } else { 0u32 }
+            let _ = tree.insert_window(w.to_u32(), anchor, vp)
+            tree.recompute(vp, osmund_wm_blood.theme.GAPS_IN, osmund_wm_blood.theme.GAPS_OUT, osmund_wm_blood.theme.BORDER_SIZE, mut out)
+        }
+
+        // Warmup
+        for _w in 0..200u64 {
+            tree.recompute(vp, osmund_wm_blood.theme.GAPS_IN, osmund_wm_blood.theme.GAPS_OUT, osmund_wm_blood.theme.BORDER_SIZE, mut out)
+        }
+
+        let samples: Vec<u64> = Vec.with_capacity(iters)
+        let total_ns: u64 = 0u64
+        let checksum: u64 = 0u64
+        for _it in 0..iters {
+            let t0 = std.perf.now_ns()
+            tree.recompute(vp, osmund_wm_blood.theme.GAPS_IN, osmund_wm_blood.theme.GAPS_OUT, osmund_wm_blood.theme.BORDER_SIZE, mut out)
+            let dt = std.perf.now_ns() - t0
+            samples.push(dt)
+            total_ns += dt
+            checksum += out[0u64].client.w.to_u64()
+        }
+        let _keep = checksum.black_box()
+        samples.sort()
+        let mean_ns = if iters > 0u64 { total_ns / iters } else { 0u64 }
+        let p50_ns = samples[iters / 2u64]
+        let p95_ns = samples[(iters * 95u64) / 100u64]
+        let p99_ns = samples[(iters * 99u64) / 100u64]
+        let sep = if c_idx > 0u64 { "," } else { "" }
+        std.sys.Stdio.write_out("${sep}{\"windows\":$win_n,\"mean_ns\":$mean_ns,\"p50_ns\":$p50_ns,\"p95_ns\":$p95_ns,\"p99_ns\":$p99_ns}")?
+    }
+    std.sys.Stdio.write_out("]}\n")?
+}
+
+pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs } {
+    let start_ns = std.perf.now_ns()
+    let args = std.os.args()
+    let cfg = parse_args(args)
+
+    if cfg.bench_layout_iters > 0u64 {
+        try {
+            run_layout_microbench(cfg.bench_layout_iters, cfg.width, cfg.height)?
+            return 0u8
+        } catch {
+            e => {
+                std.sys.Stdio.eprintln("osmund-wm-blood: bench error: $e")
+                return 1u8
+            }
+        }
+    }
+
+    provide { osmund_wm_blood.wl_ffi.WaylandBridge } {
+        let req_bytes: [u8] = cfg.socket
+        let ctx_opt = osmund_wm_blood.wl_ffi.WaylandBridge.create(
+            cfg.backend,
+            cfg.width,
+            cfg.height,
+            req_bytes,
+        )
+        let .Some(ctx) = ctx_opt else {
+            std.sys.Stdio.eprintln("osmund-wm-blood: failed to initialize Wayland display/backend")
+            return 1u8
+        }
+        defer osmund_wm_blood.wl_ffi.WaylandBridge.destroy(ctx)
+
+        // Read back the actual Wayland socket name
+        let sock_buf: [u8; 128] = [0u8; 128]
+        let sock_len = osmund_wm_blood.wl_ffi.WaylandBridge.socket_name(ctx, mut sock_buf).to_u64()
+        let sock_str = std.text.from_utf8_slice(sock_buf[0u64..sock_len]) ?? "wayland-unknown"
+
+        let comp = osmund_wm_blood.compositor.Compositor.new(
+            cfg.width,
+            cfg.height,
+            cfg.theme,
+            cfg.render_fb,
+        )
+        let startup_us = (std.perf.now_ns() - start_ns) / 1000u64
+
+        // Signal readiness immediately (used by cold-startup & multi-client benchmarks)
+        try {
+            std.sys.Stdio.write_out("READY socket=$sock_str startup_us=$startup_us backend=${cfg.backend} width=${cfg.width} height=${cfg.height}\n")?
+        } catch {
+            e => { std.sys.Stdio.eprintln("osmund-wm-blood: ready write error: $e") }
+        }
+
+        // Main event loop: wait on Wayland epoll fd, drain decoded events, composite on damage
+        while comp.running {
+            let timeout = if comp.damage_dirty { 0i32 } else { 16i32 }
+            let rc = osmund_wm_blood.wl_ffi.WaylandBridge.dispatch(ctx, timeout)
+            if rc < 0i32 {
+                break
+            }
+
+            let ev = osmund_wm_blood.wl_ffi.empty_event()
+            while osmund_wm_blood.wl_ffi.WaylandBridge.poll_event(ctx, mut ev) > 0i32 {
+                comp.handle_event(ctx, ev)
+            }
+
+            if comp.damage_dirty {
+                comp.composite_and_present(ctx)
+                if cfg.max_frames > 0u64 && comp.telemetry.frames_rendered >= cfg.max_frames {
+                    comp.running = false
+                }
+            }
+        }
+
+        if !cfg.dump_ppm.is_empty() {
+            try {
+                comp.dump_ppm(cfg.dump_ppm)?
+            } catch {
+                e => { std.sys.Stdio.eprintln("osmund-wm-blood: dump-ppm failed: $e") }
+            }
+        }
+
+        if cfg.stats_json {
+            let avg_layout_ns = if comp.telemetry.layout_runs > 0u64 {
+                comp.telemetry.layout_total_ns / comp.telemetry.layout_runs
+            } else {
+                0u64
+            }
+            let avg_frame_ns = if comp.telemetry.frames_rendered > 0u64 {
+                comp.telemetry.frame_total_ns / comp.telemetry.frames_rendered
+            } else {
+                0u64
+            }
+            let line = "{\"startup_us\":$startup_us,\"frames\":${comp.telemetry.frames_rendered},\"commits\":${comp.telemetry.commits_handled},\"peak_windows\":${comp.telemetry.peak_windows},\"layout_runs\":${comp.telemetry.layout_runs},\"layout_avg_ns\":$avg_layout_ns,\"layout_max_ns\":${comp.telemetry.layout_max_ns},\"frame_avg_ns\":$avg_frame_ns,\"frame_max_ns\":${comp.telemetry.frame_max_ns}}\n"
+            try {
+                std.sys.Stdio.write_out(line)?
+            } catch {
+                e => { std.sys.Stdio.eprintln("osmund-wm-blood: stats write error: $e") }
+            }
+        }
+    }
+    0u8
+}

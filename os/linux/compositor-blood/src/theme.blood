@@ -1,0 +1,119 @@
+/// OSmund Wayland Compositor — Theme & Geometry Palette
+///
+/// Exact palette parity with `core/themes/manifest.json` (`osmund-admiralty` and
+/// `osmund-dover-chalk`) and OSmund's Hyprland layout configuration (`gaps_in = 4`,
+/// `gaps_out = 8`, `border_size = 2`, 45-degree active border gradient).
+namespace osmund_wm_blood.theme
+
+pub const GAPS_IN: i32 = 4i32
+pub const GAPS_OUT: i32 = 8i32
+pub const BORDER_SIZE: i32 = 2i32
+pub const ROUNDING: i32 = 8i32
+
+@derive(Copy, Eq, Show)
+pub enum ThemeKind {
+    AdmiraltyDark
+    DoverChalk
+}
+
+/// Packed XRGB8888 / ARGB8888 colors (0xFFRRGGBB) matching `core/themes/manifest.json`.
+@derive(Copy, Eq)
+pub struct Palette {
+    pub kind: ThemeKind
+    pub bg: u32
+    pub surface: u32
+    pub fg: u32
+    pub muted: u32
+    pub active_border_a: u32
+    pub active_border_b: u32
+    pub inactive_border: u32
+}
+
+pub fn palette_for(kind: ThemeKind) -> Palette {
+    match kind {
+        // OSmund Admiralty Dark:
+        // bg=#040b1c, surface=#06132e, accent=#c8102e (Pantone 186C Scarlet),
+        // accent2=#012169 (Pantone 280C Royal Navy), border=#1e3e82
+        .AdmiraltyDark => Palette {
+            kind: .AdmiraltyDark
+            bg: 0xFF040B1Cu32
+            surface: 0xFF06132Eu32
+            fg: 0xFFF8FAFCu32
+            muted: 0xFF94A3B8u32
+            active_border_a: 0xFFC8102Eu32
+            active_border_b: 0xFF012169u32
+            inactive_border: 0xFF1E3E82u32
+        }
+        // OSmund White Cliffs of Dover Chalk:
+        // bg=#f7f5f0, surface=#efece4, accent=#c8102e, accent2=#012169, border=#d8d2c5
+        .DoverChalk => Palette {
+            kind: .DoverChalk
+            bg: 0xFFF7F5F0u32
+            surface: 0xFFEFECE4u32
+            fg: 0xFF0D1B2Au32
+            muted: 0xFF4B5B6Bu32
+            active_border_a: 0xFFC8102Eu32
+            active_border_b: 0xFF012169u32
+            inactive_border: 0xFFD8D2C5u32
+        }
+    }
+}
+
+pub fn toggle_theme(kind: ThemeKind) -> ThemeKind {
+    match kind {
+        .AdmiraltyDark => .DoverChalk
+        .DoverChalk => .AdmiraltyDark
+    }
+}
+
+/// Linear ARGB8888 interpolation for Hyprland-style 45-degree active border gradient.
+/// `t_256` is in 0..=256. Pure integer arithmetic, zero float conversion.
+@inline
+pub fn lerp_argb(c0: u32, c1: u32, t_256: u32) -> u32 {
+    let t = if t_256 > 256u32 { 256u32 } else { t_256 }
+    let inv = 256u32 - t
+    let r0 = (c0 >> 16u32) & 0xFFu32
+    let g0 = (c0 >> 8u32) & 0xFFu32
+    let b0 = c0 & 0xFFu32
+    let r1 = (c1 >> 16u32) & 0xFFu32
+    let g1 = (c1 >> 8u32) & 0xFFu32
+    let b1 = c1 & 0xFFu32
+    let r = (r0 * inv + r1 * t) >> 8u32
+    let g = (g0 * inv + g1 * t) >> 8u32
+    let b = (b0 * inv + b1 * t) >> 8u32
+    0xFF000000u32 | (r << 16u32) | (g << 8u32) | b
+}
+
+/// Computes the 45-degree gradient border pixel at local coordinates (lx, ly)
+/// inside a window frame of dimensions (w, h).
+@inline
+pub fn border_color_45deg(p: Palette, lx: i32, ly: i32, w: i32, h: i32) -> u32 {
+    let denom = w + h
+    if denom <= 1i32 {
+        return p.active_border_a
+    }
+    let num = lx + ly
+    let clamped = if num < 0i32 { 0i32 } else if num > denom { denom } else { num }
+    let t = ((clamped.to_u64() * 256u64) / denom.to_u64()).to_u32()
+    lerp_argb(p.active_border_a, p.active_border_b, t)
+}
+
+test "palette colors match OSmund Admiralty Dark and White Cliffs of Dover Chalk" {
+    let dark = palette_for(.AdmiraltyDark)
+    assert dark.bg == 0xFF040B1Cu32
+    assert dark.active_border_a == 0xFFC8102Eu32
+    assert dark.active_border_b == 0xFF012169u32
+    assert dark.inactive_border == 0xFF1E3E82u32
+
+    let light = palette_for(.DoverChalk)
+    assert light.bg == 0xFFF7F5F0u32
+    assert light.inactive_border == 0xFFD8D2C5u32
+    assert toggle_theme(.AdmiraltyDark) == .DoverChalk
+    assert toggle_theme(.DoverChalk) == .AdmiraltyDark
+}
+
+test "45-degree gradient endpoints match Pantone 186C Scarlet and 280C Royal Navy" {
+    let p = palette_for(.AdmiraltyDark)
+    assert border_color_45deg(p, 0i32, 0i32, 800i32, 600i32) == p.active_border_a
+    assert border_color_45deg(p, 800i32, 600i32, 800i32, 600i32) == p.active_border_b
+}

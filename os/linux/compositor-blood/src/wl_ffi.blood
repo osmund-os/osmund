@@ -1,0 +1,76 @@
+/// OSmund Wayland Compositor — Bloodlang <-> C Wayland Protocol FFI Bindings
+namespace osmund_wm_blood.wl_ffi
+
+pub const EVT_NONE: u32 = 0u32
+pub const EVT_TOPLEVEL_NEW: u32 = 1u32
+pub const EVT_TOPLEVEL_COMMIT: u32 = 2u32
+pub const EVT_TOPLEVEL_DESTROY: u32 = 3u32
+pub const EVT_KEY: u32 = 4u32
+pub const EVT_POINTER_CLICK: u32 = 5u32
+pub const EVT_OUTPUT_RESIZE: u32 = 6u32
+pub const EVT_QUIT: u32 = 7u32
+
+pub const MOD_SHIFT: u32 = 1u32
+pub const MOD_CTRL: u32 = 2u32
+pub const MOD_ALT: u32 = 4u32
+pub const MOD_SUPER: u32 = 8u32
+
+pub const BACKEND_HEADLESS: u32 = 0u32
+pub const BACKEND_NESTED: u32 = 1u32
+
+/// Opaque handle to `OswContext *` in `csrc/wl_bridge.c`.
+@repr(transparent) @derive(Copy)
+pub struct OswCtx {
+    priv raw: u64
+}
+
+/// Flat C ABI event record matching `struct OswEvent` in `csrc/wl_bridge.h`.
+@repr(C) @derive(Copy)
+pub struct OswEvent {
+    pub kind: u32
+    pub win_id: u32
+    pub a: i32
+    pub b: i32
+    pub mods: u32
+    pub keysym: u32
+    pub time_ms: u64
+}
+
+pub fn empty_event() -> OswEvent {
+    OswEvent {
+        kind: 0u32
+        win_id: 0u32
+        a: 0i32
+        b: 0i32
+        mods: 0u32
+        keysym: 0u32
+        time_ms: 0u64
+    }
+}
+
+pub extern service WaylandBridge {
+    fn create(backend_mode: u32, width: i32, height: i32, req_socket: [u8]) -> Option<OswCtx> = "osw_create"
+    fn destroy(ctx: OswCtx) = "osw_destroy"
+    fn socket_name(ctx: OswCtx, mut out: [u8]) -> std.ffi.CSize = "osw_socket_name"
+    fn dispatch(ctx: OswCtx, timeout_ms: i32) -> i32 = "osw_dispatch"
+    fn poll_event(ctx: OswCtx, mut out_evt: OswEvent) -> i32 = "osw_poll_event"
+    fn flush_clients(ctx: OswCtx) = "osw_flush_clients"
+    fn configure_toplevel(ctx: OswCtx, win_id: u32, width: i32, height: i32, activated: u32) = "osw_configure_toplevel"
+    fn close_toplevel(ctx: OswCtx, win_id: u32) = "osw_close_toplevel"
+    fn set_keyboard_focus(ctx: OswCtx, win_id: u32) = "osw_set_keyboard_focus"
+    fn forward_key(ctx: OswCtx, win_id: u32, keycode: u32, pressed: u32, mods: u32, time_ms: u64) = "osw_forward_key"
+    fn blit_surface(
+        ctx: OswCtx,
+        win_id: u32,
+        mut fb: [u32],
+        fb_w: i32,
+        fb_h: i32,
+        dst_x: i32,
+        dst_y: i32,
+        dst_w: i32,
+        dst_h: i32,
+    ) -> i32 = "osw_blit_surface"
+    fn present(ctx: OswCtx, fb: [u32], fb_w: i32, fb_h: i32, time_ms: u32) -> i32 = "osw_present"
+    fn client_count(ctx: OswCtx) -> u32 = "osw_client_count"
+    fn monotonic_ms() -> u64 = "osw_monotonic_ms"
+}
