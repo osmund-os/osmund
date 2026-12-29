@@ -760,6 +760,45 @@ extern "win64" fn cq_release(this: *mut D3d12CmdQueueObj) -> u32 {
     let prev = unsafe { (*this).refs.fetch_sub(1, Ordering::AcqRel) };
     if prev <= 1 { let _ = unsafe { Box::from_raw(this) }; 0 } else { prev - 1 }
 }
+fn copy_resource_bytes_zero_alloc(dst: usize, dst_off: usize, src: usize, src_off: usize, max_bytes: usize) {
+    if dst == 0 || src == 0 || max_bytes == 0 {
+        return;
+    }
+    if dst == src {
+        let obj = unsafe { &*(dst as *const D3d12ResourceObj) };
+        let mut g = obj.backing.lock().unwrap();
+        let avail_s = g.len().saturating_sub(src_off);
+        let avail_d = g.len().saturating_sub(dst_off);
+        let n = max_bytes.min(avail_s).min(avail_d);
+        if n > 0 {
+            g.copy_within(src_off..src_off + n, dst_off);
+        }
+        return;
+    }
+    let d_obj = unsafe { &*(dst as *const D3d12ResourceObj) };
+    let s_obj = unsafe { &*(src as *const D3d12ResourceObj) };
+    // Lock in deterministic address order to guarantee zero deadlocks and zero heap clones!
+    if dst < src {
+        let mut dg = d_obj.backing.lock().unwrap();
+        let sg = s_obj.backing.lock().unwrap();
+        let n = max_bytes
+            .min(sg.len().saturating_sub(src_off))
+            .min(dg.len().saturating_sub(dst_off));
+        if n > 0 {
+            dg[dst_off..dst_off + n].copy_from_slice(&sg[src_off..src_off + n]);
+        }
+    } else {
+        let sg = s_obj.backing.lock().unwrap();
+        let mut dg = d_obj.backing.lock().unwrap();
+        let n = max_bytes
+            .min(sg.len().saturating_sub(src_off))
+            .min(dg.len().saturating_sub(dst_off));
+        if n > 0 {
+            dg[dst_off..dst_off + n].copy_from_slice(&sg[src_off..src_off + n]);
+        }
+    }
+}
+
 extern "win64" fn cq_execute_command_lists(
     this: *mut D3d12CmdQueueObj,
     num_lists: u32,
@@ -779,30 +818,14 @@ extern "win64" fn cq_execute_command_lists(
             match *cmd {
                 D3d12Command::CopyBufferRegion { dst, dst_off, src, src_off, bytes } => {
                     if dst != 0 && src != 0 && bytes > 0 {
-                        let d_obj = unsafe { &*(dst as *const D3d12ResourceObj) };
-                        let s_obj = unsafe { &*(src as *const D3d12ResourceObj) };
-                        let src_copy = {
-                            let sg = s_obj.backing.lock().unwrap();
-                            let so = src_off as usize;
-                            let n = (bytes as usize).min(sg.len().saturating_sub(so));
-                            sg[so..so + n].to_vec()
-                        };
-                        let mut dg = d_obj.backing.lock().unwrap();
-                        let doff = dst_off as usize;
-                        let n = src_copy.len().min(dg.len().saturating_sub(doff));
-                        dg[doff..doff + n].copy_from_slice(&src_copy[..n]);
+                        copy_resource_bytes_zero_alloc(dst, dst_off as usize, src, src_off as usize, bytes as usize);
                         q.executed_copies.fetch_add(1, Ordering::Relaxed);
                     }
                 }
                 D3d12Command::CopyResource { dst, src }
                 | D3d12Command::CopyTextureRegion { dst_res: dst, src_res: src } => {
                     if dst != 0 && src != 0 {
-                        let d_obj = unsafe { &*(dst as *const D3d12ResourceObj) };
-                        let s_obj = unsafe { &*(src as *const D3d12ResourceObj) };
-                        let src_copy = s_obj.backing.lock().unwrap().clone();
-                        let mut dg = d_obj.backing.lock().unwrap();
-                        let n = src_copy.len().min(dg.len());
-                        dg[..n].copy_from_slice(&src_copy[..n]);
+                        copy_resource_bytes_zero_alloc(dst, 0, src, 0, usize::MAX);
                         q.executed_copies.fetch_add(1, Ordering::Relaxed);
                     }
                 }
