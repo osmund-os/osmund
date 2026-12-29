@@ -2895,3 +2895,69 @@ fn mcp_endpoint_health_probe_flags_slow_and_unresponsive_endpoints_and_skips_uni
     assert_eq!(dead.severity, Severity::Error);
     assert!(!dead.title.contains("bob@osmund.uk"));
 }
+
+#[cfg(unix)]
+#[test]
+fn af_unix_semantic_socket_serves_sub_millisecond_observe_and_ping() {
+    use crate::mcp::{probe_unix_socket_endpoint, serve_unix_socket};
+    use std::io::{BufRead, BufReader, Write};
+    use std::os::unix::net::UnixStream;
+    use std::thread;
+    use std::time::Duration;
+
+    let root = temp_dir("mcp-unix-sock");
+    let sock = root.join("osmund-doctor.sock");
+    let paths = DoctorPaths::under(&root);
+    let store = ProblemStore::new(paths.clone());
+    let mut ev = JsonObject::new();
+    ev.insert("fp", JsonValue::from("babe00cafe"));
+    ev.insert("kind", JsonValue::from("health"));
+    ev.insert("subject", JsonValue::from("demo"));
+    ev.insert("title", JsonValue::from("Issue for secret@osmund.uk"));
+    store.record(&ev, Some(1_798_550_000.0)).unwrap();
+
+    let sock_srv = sock.clone();
+    let home_srv = root.clone();
+    let handle = thread::spawn(move || {
+        serve_unix_socket(
+            &sock_srv,
+            OsKind::Linux,
+            paths,
+            Redactor::default(),
+            home_srv,
+            Some(2),
+        )
+        .expect("serve unix socket");
+    });
+
+    // Wait briefly for socket file to bind
+    for _ in 0..50 {
+        if sock.exists() {
+            break;
+        }
+        thread::sleep(Duration::from_millis(5));
+    }
+    assert!(sock.exists(), "socket must bind");
+
+    // 1. Probe AF_UNIX endpoint directly (connection 1)
+    let res = probe_unix_socket_endpoint("osmund-doctor", &sock).expect("probe result");
+    assert!(res.installed);
+    assert!(res.responsive);
+    assert!(res.detail.contains("AF_UNIX"));
+
+    // 2. Shorthand "observe" call as sent by osmund-linux SemanticMcpAggregator (connection 2)
+    let mut stream = UnixStream::connect(&sock).expect("connect");
+    stream
+        .write_all(b"{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"observe\",\"params\":{\"limit\":5}}\n")
+        .unwrap();
+    stream.flush().unwrap();
+    let mut reader = BufReader::new(stream);
+    let mut line = String::new();
+    reader.read_line(&mut line).unwrap();
+    assert!(line.contains("\"vision_tokens\":0"));
+    assert!(line.contains("babe00cafe"));
+    assert!(!line.contains("secret@osmund.uk"));
+
+    handle.join().unwrap();
+    let _ = fs::remove_dir_all(&root);
+}

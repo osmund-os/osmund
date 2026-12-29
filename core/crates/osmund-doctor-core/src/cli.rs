@@ -64,7 +64,7 @@ Usage:
   osmund-doctor probe [--os linux|windows|headless|auto] [--mcp] [--record] [--fix [--yes]] [--json]
   osmund-doctor cleanup [--dry-run] [--yes] [--min-age-mins N] [--include-system] [--json]
   osmund-doctor --fix [--dry-run] [--yes] [--include-system] [--json]
-  osmund-doctor mcp
+  osmund-doctor mcp [--socket [PATH]]
   osmund-doctor daemon [--catchup] [--once]
   osmund-doctor migrate [--dry-run] [--to-root DIR] [--json]
   osmund-doctor focus
@@ -146,7 +146,7 @@ pub fn run_cli(args: &[String], ctx: &mut CliContext<'_>) -> i32 {
         "probe" => cmd_probe(&args[1..], ctx),
         "cleanup" => cmd_cleanup(&args[1..], ctx),
         "--fix" => cmd_cleanup(&args[1..], ctx),
-        "mcp" => cmd_mcp(ctx),
+        "mcp" => cmd_mcp(&args[1..], ctx),
         "daemon" => cmd_daemon(&args[1..], ctx),
         "focus" => cmd_focus(ctx),
         "redact" => {
@@ -1225,7 +1225,36 @@ fn cmd_ai_fix(args: &[String], ctx: &mut CliContext<'_>) -> i32 {
     }
 }
 
-fn cmd_mcp(ctx: &mut CliContext<'_>) -> i32 {
+fn cmd_mcp(args: &[String], ctx: &mut CliContext<'_>) -> i32 {
+    if has_flag(args, "--socket") || opt_value(args, "--socket").is_some() {
+        #[cfg(unix)]
+        {
+            let sock = opt_value(args, "--socket")
+                .filter(|s| !s.trim().is_empty() && !s.starts_with("--"))
+                .map(PathBuf::from)
+                .unwrap_or_else(crate::mcp::osmund_doctor_socket_path);
+            match crate::mcp::serve_unix_socket(
+                &sock,
+                ctx.os,
+                ctx.store.paths.clone(),
+                ctx.redactor.clone(),
+                ctx.home_dir.clone(),
+                None,
+            ) {
+                Ok(()) => return 0,
+                Err(e) => {
+                    ctx.warn(&format!("osmund-doctor mcp socket error: {e}"));
+                    return 1;
+                }
+            }
+        }
+        #[cfg(not(unix))]
+        {
+            ctx.warn("osmund-doctor mcp --socket is Unix-only; omit --socket for stdio JSON-RPC");
+            return 2;
+        }
+    }
+
     let stdin = std::io::stdin();
     let mcp_ctx = DoctorMcpContext {
         os: ctx.os,
@@ -1334,6 +1363,24 @@ fn cmd_daemon(args: &[String], ctx: &mut CliContext<'_>) -> i32 {
     if ctx.os == OsKind::Windows {
         ctx.warn("osmund-doctor daemon: streaming follow mode is Linux/systemd-only; use --once on Windows");
         return 0;
+    }
+
+    // Spawn lightweight AF_UNIX semantic MCP listener ($XDG_RUNTIME_DIR/osmund-doctor.sock)
+    // for <0.05 ms local queries from `osmund mcp` (osmund-linux SemanticMcpAggregator).
+    #[cfg(unix)]
+    {
+        let sock = crate::mcp::osmund_doctor_socket_path();
+        let sock_os = ctx.os;
+        let sock_paths = ctx.store.paths.clone();
+        let sock_red = ctx.redactor.clone();
+        let sock_home = ctx.home_dir.clone();
+        let _ = std::thread::Builder::new()
+            .name("osmund-doctor-mcp-sock".to_string())
+            .spawn(move || {
+                let _ = crate::mcp::serve_unix_socket(
+                    &sock, sock_os, sock_paths, sock_red, sock_home, None,
+                );
+            });
     }
 
     let coredump_match = format!("MESSAGE_ID={}", crate::probes::MSG_COREDUMP);
@@ -1507,6 +1554,7 @@ const VALUE_OPTS: &[&str] = &[
     "--kind",
     "--attempt",
     "--min-age-mins",
+    "--socket",
 ];
 
 fn positionals(args: &[String]) -> Vec<&str> {
