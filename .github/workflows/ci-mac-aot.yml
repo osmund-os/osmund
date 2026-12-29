@@ -1,0 +1,135 @@
+name: CI macOS AOT Runtime (runtimes/mac-aot)
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'runtimes/mac-aot/**'
+      - '.github/workflows/ci-mac-aot.yml'
+  pull_request:
+    paths:
+      - 'runtimes/mac-aot/**'
+      - '.github/workflows/ci-mac-aot.yml'
+
+concurrency:
+  group: ci-mac-aot-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  RUSTFLAGS: "-D warnings"
+  DEBIAN_FRONTEND: noninteractive
+  VK_ICD_FILENAMES: "/usr/share/vulkan/icd.d/lvp_icd.json"
+
+jobs:
+  linux-x86_64:
+    name: Linux x86_64 Build & Test
+    runs-on: ubuntu-latest
+    container:
+      image: ubuntu:26.04
+      options: --security-opt seccomp=unconfined --security-opt apparmor=unconfined --cap-add=SYS_ADMIN
+    defaults:
+      run:
+        working-directory: runtimes/mac-aot
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Ubuntu 26.04 toolchain & native ABI runtime libraries
+        shell: bash
+        run: |
+          set -euo pipefail
+          apt-get update -qq
+          apt-get install -y --no-install-recommends \
+            ca-certificates \
+            curl \
+            git \
+            build-essential \
+            openssl \
+            python3 \
+            python3-dbus \
+            python3-gi \
+            locales \
+            tzdata \
+            libquickjs \
+            libc++1 \
+            libc++abi1 \
+            libcups2t64 \
+            libicu-dev \
+            libfreetype6 \
+            libfontconfig1 \
+            libharfbuzz0b \
+            fonts-noto-core \
+            fonts-noto-color-emoji \
+            fonts-liberation \
+            adwaita-icon-theme \
+            xkb-data \
+            libhunspell-1.7-0 \
+            hunspell-en-us \
+            libbrotli1 \
+            liblz4-1 \
+            libbz2-1.0 \
+            liblzma5 \
+            libzstd1 \
+            libssl3 \
+            libsqlite3-0 \
+            libgl1 \
+            libegl1 \
+            libgl1-mesa-dri \
+            libwayland-client0 \
+            libxkbcommon0 \
+            libvulkan1 \
+            mesa-vulkan-drivers \
+            ffmpeg \
+            libavcodec62 \
+            libavformat62 \
+            libavutil60 \
+            libswscale9 \
+            libflite1 \
+            libgdk-pixbuf-2.0-0 \
+            librsvg2-2 \
+            librsvg2-common \
+            shared-mime-info \
+            libpoppler-glib8t64 \
+            libsecret-1-0 \
+            gnome-keyring \
+            dbus
+          locale-gen en_US.UTF-8 en_GB.UTF-8
+
+      - name: Install Rust stable toolchain
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain stable --profile minimal
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+
+      - name: Cache Cargo build artifacts
+        uses: actions/cache@v4
+        with:
+          path: runtimes/mac-aot/target
+          key: cargo-mac-aot-ubuntu2604-${{ runner.arch }}-${{ hashFiles('runtimes/mac-aot/Cargo.lock') }}
+          restore-keys: |
+            cargo-mac-aot-ubuntu2604-${{ runner.arch }}-
+
+      - name: Zero-bloat audit (0 third-party crates, 0 todo!/unimplemented!, 0 dyn backend wrappers)
+        shell: bash
+        run: |
+          set -euo pipefail
+          # 1. Verify zero third-party crates in Cargo.lock
+          if grep -q '^source = ' Cargo.lock; then
+            echo "ERROR: External crate dependency detected in runtimes/mac-aot/Cargo.lock"
+            grep -n '^source = ' Cargo.lock
+            exit 1
+          fi
+          # 2. Verify zero todo!() or unimplemented!() in crates/
+          if grep -rnE '\b(todo|unimplemented)!\s*\(' crates/; then
+            echo "ERROR: todo!() or unimplemented!() found in runtimes/mac-aot/crates/"
+            exit 1
+          fi
+          # 3. Verify zero dyn platform-backend wrappers on hot GPU/window/surface/audio paths
+          if grep -rnE 'dyn\s+(SurfaceBackend|AudioBackend|GpuBackend|WindowBackend|RuntimeHostAdapter|Host[A-Z])' crates/bridge/gpu crates/bridge/wayland crates/bridge/surface crates/bridge/audio; then
+            echo "ERROR: Dynamic dyn backend wrapper detected on hot path"
+            exit 1
+          fi
+
+      - name: Build & test mac-aot workspace (zero warnings)
+        run: cargo test --workspace --all-targets --no-fail-fast -- -q
