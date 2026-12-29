@@ -513,9 +513,11 @@ fn liquid_glass_contracts_match_linux_theme_packs_and_wcag_aa() {
             .join("os/linux/overlay/usr/share/obuntu/themes")
             .join(id);
         let theme_toml = fs::read_to_string(linux_dir.join("theme.toml"))
-            .expect("read liquid glass theme.toml");
+            .expect("read liquid glass theme.toml")
+            .replace("\r\n", "\n");
         let colors_toml = fs::read_to_string(linux_dir.join("colors.toml"))
-            .expect("read liquid glass colors.toml");
+            .expect("read liquid glass colors.toml")
+            .replace("\r\n", "\n");
 
         assert!(theme_toml.contains(&palette.to_linux_theme_toml()));
         assert!(theme_toml.contains(&glass.to_linux_glass_toml()));
