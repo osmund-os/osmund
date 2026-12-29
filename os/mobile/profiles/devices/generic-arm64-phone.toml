@@ -1,0 +1,83 @@
+# OSmund Mobile Universal Template — Any ARM64 Smartphone (Samsung, Sony, Motorola, Xiaomi, Nothing, OnePlus)
+# Copy this file to profiles/devices/<vendor>-<codename>.toml and tune for your exact model.
+schema_version = "1.0.0"
+
+[device]
+codename = "generic-arm64-phone"
+display_name = "Generic ARM64 Smartphone (Universal Onboarding Profile)"
+vendor = "Generic OEM"
+soc = "ARM64 SoC (Snapdragon / Dimensity / Exynos / Tensor)"
+soc_family = "generic-arm64"
+arch = "aarch64"
+ram_mb = 8192
+storage_type = "ufs"
+battery_mah = 4500
+vendor_eol_date = "2029-12-31"
+eol_advisory = "Check OEM security bulletin schedule; Track D preserves stock factory Verified Boot and Google Wallet."
+
+[display]
+panel = "Generic 1080p+ Touch Display"
+width_px = 1080
+height_px = 2400
+scale_factor = 2.5
+min_refresh_hz = 60
+max_refresh_hz = 120
+vrr_ltpo = false
+oled = true
+dp_alt_mode = false
+top_safe_inset_dp = 32
+bottom_gesture_inset_dp = 22
+
+[security]
+hardware_security_module = "OEM TEE / StrongBox"
+supports_custom_avb_relock = false
+avb_key_partition = "stock-factory-locked"
+supports_pkvm_avf = true
+hardware_kill_switches = false
+default_track = "track-d"
+supported_tracks = ["track-d", "track-c"]
+
+[hardware_track_a]
+display = "unsupported"
+gpu = "unsupported"
+modem_5g_volte = "unsupported"
+wifi_bt = "unsupported"
+cameras = "unsupported"
+gps = "unsupported"
+nfc = "unsupported"
+audio = "unsupported"
+deep_sleep = "unsupported"
+
+[hardware_track_b_mainline]
+kernel_package = "none"
+display = "unsupported"
+gpu = "unsupported"
+modem_5g_volte = "unsupported"
+wifi_bt = "unsupported"
+cameras = "unsupported"
+gps = "unsupported"
+nfc = "unsupported"
+audio = "unsupported"
+deep_sleep = "unsupported"
+
+[nfc_payments]
+controller = "OEM Android NFC Controller"
+hce_capable_track_a = false
+recommended_uk_rail = "google-wallet-stock-track-d"
+decoupled_uk_rails = ["garmin-pay-direct", "fidesmo-pay-curve", "physical-card"]
+google_wallet_on_custom_avb = false
+
+[budgets]
+osmund_idle_ram_mb = 220
+ai_idle_ram_mb = 0
+ai_active_peak_ram_mb = 1800
+target_frame_budget_ms = 8.33
+overnight_drain_pct_per_hour = 0.80
+cold_boot_ms = 1900
+warm_vm_resume_ms = 280
+max_skin_temp_c = 42
+
+[theme]
+default_dark = "osmund-admiralty"
+default_light = "osmund-dover-chalk"
+prefer_oled_dark = true

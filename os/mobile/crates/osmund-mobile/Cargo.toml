@@ -1,0 +1,16 @@
+[package]
+name = "osmund-mobile"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+homepage.workspace = true
+repository.workspace = true
+description = "OSmund Mobile: hardware-agnostic privacy-first mobile OS adapter, Pixel 6 Pro (raven) & universal phone profiles, UK contactless payment sandbox, and zero-unsafe osmund-core/mcp/doctor integration."
+
+[dependencies]
+osmund-core = { path = "../../../../core/crates/osmund-core" }
+osmund-doctor-core = { path = "../../../../core/crates/osmund-doctor-core" }
+osmund-mcp = { path = "../../../../core/crates/osmund-mcp" }
+
+[lints]
+workspace = true

@@ -1,0 +1,82 @@
+# OSmund Mobile Device Profile — Open-Hardware Linux-First Phones (PinePhone Pro / Librem 5 / FuriPhone)
+schema_version = "1.0.0"
+
+[device]
+codename = "linux-first-pinephonepro"
+display_name = "PinePhone Pro / Open-Hardware Linux Phone Family"
+vendor = "PINE64 / Open Hardware"
+soc = "Rockchip RK3399S (ARM Mali-T860 / Panfrost)"
+soc_family = "rockchip"
+arch = "aarch64"
+ram_mb = 4096
+storage_type = "emmc-5.1"
+battery_mah = 3000
+vendor_eol_date = "2035-12-31"
+eol_advisory = "Mainline-first open Linux hardware with continuous upstream kernel maintenance."
+
+[display]
+panel = "6.0-inch 60Hz IPS LCD"
+width_px = 720
+height_px = 1440
+scale_factor = 2.0
+min_refresh_hz = 60
+max_refresh_hz = 60
+vrr_ltpo = false
+oled = false
+dp_alt_mode = true
+top_safe_inset_dp = 24
+bottom_gesture_inset_dp = 20
+
+[security]
+hardware_security_module = "Software LUKS2 + Optional Smartcard/OpenPGP"
+supports_custom_avb_relock = false
+avb_key_partition = "none-uboot-luks2"
+supports_pkvm_avf = false
+hardware_kill_switches = true
+default_track = "track-b"
+supported_tracks = ["track-b"]
+
+[hardware_track_a]
+display = "unsupported"
+gpu = "unsupported"
+modem_5g_volte = "unsupported"
+wifi_bt = "unsupported"
+cameras = "unsupported"
+gps = "unsupported"
+nfc = "unsupported"
+audio = "unsupported"
+deep_sleep = "unsupported"
+
+[hardware_track_b_mainline]
+kernel_package = "linux-postmarketos-rockchip"
+display = "full"
+gpu = "full"
+modem_5g_volte = "full"
+wifi_bt = "full"
+cameras = "partial"
+gps = "full"
+nfc = "unsupported"
+audio = "full"
+deep_sleep = "partial"
+
+[nfc_payments]
+controller = "None (Use Decoupled EMV Wearable or Physical Card)"
+hce_capable_track_a = false
+recommended_uk_rail = "garmin-pay-direct"
+decoupled_uk_rails = ["garmin-pay-direct", "fidesmo-pay-curve", "physical-card"]
+google_wallet_on_custom_avb = false
+
+[budgets]
+osmund_idle_ram_mb = 320
+ai_idle_ram_mb = 0
+ai_active_peak_ram_mb = 1100
+target_frame_budget_ms = 16.67
+overnight_drain_pct_per_hour = 1.80
+cold_boot_ms = 6500
+warm_vm_resume_ms = 0
+max_skin_temp_c = 41
+
+[theme]
+default_dark = "osmund-admiralty"
+default_light = "osmund-dover-chalk"
+prefer_oled_dark = false

@@ -1,0 +1,129 @@
+#!/usr/bin/env python3
+"""Validate OSmund Mobile device manifests, UK payment sandbox policy, QML tokens, and theme parity."""
+
+from __future__ import annotations
+
+import json
+import pathlib
+import sys
+import tomllib
+
+REPO_ROOT = pathlib.Path(__file__).resolve().parents[3]
+MOBILE_ROOT = REPO_ROOT / "os" / "mobile"
+DEVICES_DIR = MOBILE_ROOT / "profiles" / "devices"
+SANDBOX_TOML = MOBILE_ROOT / "profiles" / "uk-payment-sandbox.toml"
+THEME_MANIFEST = REPO_ROOT / "core" / "themes" / "manifest.json"
+SHELL_QML = MOBILE_ROOT / "shell" / "MobileShell.qml"
+PAYMENT_QML = MOBILE_ROOT / "shell" / "PaymentSandboxCard.qml"
+WM_CONF = MOBILE_ROOT / "compositor" / "osmund-wm-mobile.conf"
+
+REQUIRED_DEVICES = [
+    "google-raven.toml",
+    "google-pixel-modern.toml",
+    "qualcomm-fairphone5.toml",
+    "linux-first-pinephonepro.toml",
+    "generic-arm64-phone.toml",
+]
+
+
+def assert_true(cond: bool, msg: str) -> None:
+    if not cond:
+        raise AssertionError(msg)
+
+
+def validate_themes_and_qml() -> None:
+    manifest = json.loads(THEME_MANIFEST.read_text(encoding="utf-8"))
+    admiralty = manifest["themes"]["osmund-admiralty"]["colors"]
+    assert_true(admiralty["bg"] == "#040b1c", "canonical admiralty bg mismatch")
+    assert_true(admiralty["accent"] == "#c8102e", "canonical admiralty accent mismatch")
+
+    shell_text = SHELL_QML.read_text(encoding="utf-8")
+    pay_text = PAYMENT_QML.read_text(encoding="utf-8")
+    wm_text = WM_CONF.read_text(encoding="utf-8")
+
+    for key, hex_val in admiralty.items():
+        assert_true(
+            hex_val in shell_text,
+            f"MobileShell.qml missing canonical Admiralty token {key}={hex_val}",
+        )
+        assert_true(
+            hex_val in pay_text,
+            f"PaymentSandboxCard.qml missing canonical Admiralty token {key}={hex_val}",
+        )
+
+    assert_true("c8102eff" in wm_text, "osmund-wm-mobile.conf missing Admiralty accent border")
+    assert_true("noscreenshare" in wm_text, "osmund-wm-mobile.conf missing payment noscreenshare rule")
+    assert_true("vfr = true" in wm_text, "osmund-wm-mobile.conf must enable VFR for mobile battery life")
+
+
+def validate_device_profiles() -> None:
+    manifest = json.loads(THEME_MANIFEST.read_text(encoding="utf-8"))
+    valid_themes = set(manifest["themes"].keys())
+
+    for fname in REQUIRED_DEVICES:
+        path = DEVICES_DIR / fname
+        assert_true(path.is_file(), f"missing device profile: {path}")
+        data = tomllib.loads(path.read_text(encoding="utf-8"))
+
+        assert_true(data["schema_version"] == "1.0.0", f"{fname}: unexpected schema_version")
+        assert_true(data["budgets"]["ai_idle_ram_mb"] == 0, f"{fname}: local AI idle RAM must be 0")
+        assert_true(
+            0 < data["budgets"]["osmund_idle_ram_mb"] <= 400,
+            f"{fname}: idle RAM budget must be <= 400 MiB",
+        )
+        assert_true(
+            data["theme"]["default_dark"] in valid_themes
+            and data["theme"]["default_light"] in valid_themes,
+            f"{fname}: theme IDs must exist in core/themes/manifest.json",
+        )
+        assert_true(
+            data["security"]["default_track"] in data["security"]["supported_tracks"],
+            f"{fname}: default_track must be in supported_tracks",
+        )
+        assert_true(
+            data["nfc_payments"]["google_wallet_on_custom_avb"] is False,
+            f"{fname}: honesty invariant failed — Google Wallet never works on custom AVB",
+        )
+
+    # Specific technical honesty checks on Pixel 6 Pro (raven)
+    raven = tomllib.loads((DEVICES_DIR / "google-raven.toml").read_text(encoding="utf-8"))
+    assert_true(raven["device"]["codename"] == "google-raven", "raven codename mismatch")
+    assert_true(raven["security"]["supports_custom_avb_relock"] is True, "raven supports custom AVB")
+    assert_true(raven["hardware_track_b_mainline"]["modem_5g_volte"] == "broken", "raven mainline modem must be marked broken")
+    assert_true(raven["hardware_track_b_mainline"]["gpu"] == "broken", "raven mainline GPU must be marked broken")
+    assert_true(raven["device"]["vendor_eol_date"] == "2026-10-31", "raven Oct 2026 EOL must be documented")
+
+
+def validate_payment_sandbox() -> None:
+    data = tomllib.loads(SANDBOX_TOML.read_text(encoding="utf-8"))
+    assert_true(data["region"] == "GB", "UK payment sandbox must target GB")
+    charter = data["attestation_charter"]
+    assert_true(charter["forbid_integrity_spoofing"] is True, "must forbid integrity spoofing")
+    assert_true(charter["forbid_leaked_keyboxes"] is True, "must forbid leaked keyboxes")
+    assert_true(charter["forbid_unlocked_bootloader_payments"] is True, "must forbid unlocked bootloader payments")
+
+    nfc = data["nfc_hardening"]
+    assert_true(nfc["require_device_unlock"] is True, "NFC must require device unlock")
+    assert_true(nfc["block_mcp_on_payment_ui"] is True, "MCP must be blocked on payment UI")
+
+    sandbox = data["payment_profile_sandbox"]
+    assert_true(sandbox["allow_contacts"] is False, "payment profile must deny contacts")
+    assert_true(sandbox["allow_background_location"] is False, "payment profile must deny background location")
+    assert_true(sandbox["allow_microphone"] is False, "payment profile must deny microphone")
+
+    rails = data["rails"]
+    assert_true("track-a" in rails["curve_pay_hce"]["tracks"], "Curve Pay works on Track A")
+    assert_true(rails["google_wallet_stock"]["tracks"] == ["track-d"], "Google Wallet is Track D only")
+    assert_true(rails["linux_neard_hce"]["tracks"] == [], "neard/libnfc EMV HCE must honestly list zero tracks")
+
+
+def main() -> int:
+    validate_themes_and_qml()
+    validate_device_profiles()
+    validate_payment_sandbox()
+    print("OK: OSmund Mobile profiles, canonical theme parity, QML tokens, and UK payment sandbox validated.")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

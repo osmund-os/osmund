@@ -1,0 +1,82 @@
+# OSmund Mobile Device Profile — Mainline-Capable Qualcomm Phones (Fairphone 5 / SHIFTphone 8 / OnePlus 6)
+schema_version = "1.0.0"
+
+[device]
+codename = "qualcomm-fairphone5"
+display_name = "Fairphone 5 / Qualcomm Mainline Family (Adreno/Turnip)"
+vendor = "Fairphone / Qualcomm Ecosystem"
+soc = "Qualcomm QCM6490 (Adreno 643 / Mesa Turnip)"
+soc_family = "qualcomm"
+arch = "aarch64"
+ram_mb = 8192
+storage_type = "ufs-2.2"
+battery_mah = 4200
+vendor_eol_date = "2031-08-31"
+eol_advisory = "Long-term industrial QCM6490 support with active upstream Linux mainline enablement."
+
+[display]
+panel = "6.46-inch 90Hz OLED"
+width_px = 1224
+height_px = 2700
+scale_factor = 2.5
+min_refresh_hz = 60
+max_refresh_hz = 90
+vrr_ltpo = false
+oled = true
+dp_alt_mode = true
+top_safe_inset_dp = 34
+bottom_gesture_inset_dp = 22
+
+[security]
+hardware_security_module = "Qualcomm StrongBox / TEE"
+supports_custom_avb_relock = true
+avb_key_partition = "avb_custom_key"
+supports_pkvm_avf = false
+hardware_kill_switches = false
+default_track = "track-b"
+supported_tracks = ["track-b", "track-a", "track-c", "track-d"]
+
+[hardware_track_a]
+display = "full"
+gpu = "full"
+modem_5g_volte = "full"
+wifi_bt = "full"
+cameras = "full"
+gps = "full"
+nfc = "full"
+audio = "full"
+deep_sleep = "full"
+
+[hardware_track_b_mainline]
+kernel_package = "linux-postmarketos-qcom-sc7280"
+display = "full"
+gpu = "full"
+modem_5g_volte = "partial"
+wifi_bt = "full"
+cameras = "partial"
+gps = "partial"
+nfc = "partial"
+audio = "full"
+deep_sleep = "partial"
+
+[nfc_payments]
+controller = "NXP SN110T NFC"
+hce_capable_track_a = true
+recommended_uk_rail = "garmin-pay-direct"
+decoupled_uk_rails = ["garmin-pay-direct", "fidesmo-pay-curve", "physical-card"]
+google_wallet_on_custom_avb = false
+
+[budgets]
+osmund_idle_ram_mb = 380
+ai_idle_ram_mb = 0
+ai_active_peak_ram_mb = 1800
+target_frame_budget_ms = 11.11
+overnight_drain_pct_per_hour = 1.10
+cold_boot_ms = 6200
+warm_vm_resume_ms = 0
+max_skin_temp_c = 42
+
+[theme]
+default_dark = "osmund-admiralty"
+default_light = "osmund-dover-chalk"
+prefer_oled_dark = true

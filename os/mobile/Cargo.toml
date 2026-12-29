@@ -1,0 +1,15 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/osmund-mobile",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+homepage = "https://osmund.uk"
+repository = "https://github.com/osmund-os/osmund"
+
+[workspace.lints.rust]
+unsafe_code = "forbid"

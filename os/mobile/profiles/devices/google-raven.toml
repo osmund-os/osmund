@@ -1,0 +1,82 @@
+# OSmund Mobile Device Profile — Reference Device #1: Google Pixel 6 Pro (raven)
+schema_version = "1.0.0"
+
+[device]
+codename = "google-raven"
+display_name = "Google Pixel 6 Pro"
+vendor = "Google"
+soc = "Google Tensor GS101 (Whitechapel)"
+soc_family = "tensor"
+arch = "aarch64"
+ram_mb = 12288
+storage_type = "ufs-3.1"
+battery_mah = 5003
+vendor_eol_date = "2026-10-31"
+eol_advisory = "Google 5-year vendor firmware/baseband support ended October 2026; extended OS-only legacy support remains available, migrate long-term CE+ daily driver to Pixel 8/9/10 or Fairphone 5."
+
+[display]
+panel = "Samsung S6E3HC3 6.7-inch LTPO OLED"
+width_px = 1440
+height_px = 3120
+scale_factor = 3.0
+min_refresh_hz = 10
+max_refresh_hz = 120
+vrr_ltpo = true
+oled = true
+dp_alt_mode = false
+top_safe_inset_dp = 36
+bottom_gesture_inset_dp = 24
+
+[security]
+hardware_security_module = "Google Titan M2"
+supports_custom_avb_relock = true
+avb_key_partition = "avb_custom_key"
+supports_pkvm_avf = true
+hardware_kill_switches = false
+default_track = "track-a"
+supported_tracks = ["track-a", "track-b", "track-d"]
+
+[hardware_track_a]
+display = "full"
+gpu = "full"
+modem_5g_volte = "full"
+wifi_bt = "full"
+cameras = "full"
+gps = "full"
+nfc = "full"
+audio = "full"
+deep_sleep = "full"
+
+[hardware_track_b_mainline]
+kernel_package = "linux-postmarketos-gs101"
+display = "partial"
+gpu = "broken"
+modem_5g_volte = "broken"
+wifi_bt = "broken"
+cameras = "broken"
+gps = "broken"
+nfc = "broken"
+audio = "broken"
+deep_sleep = "partial"
+
+[nfc_payments]
+controller = "STMicroelectronics ST21NFC"
+hce_capable_track_a = true
+recommended_uk_rail = "curve-pay-hce"
+decoupled_uk_rails = ["garmin-pay-direct", "fidesmo-pay-curve", "physical-card"]
+google_wallet_on_custom_avb = false
+
+[budgets]
+osmund_idle_ram_mb = 260
+ai_idle_ram_mb = 0
+ai_active_peak_ram_mb = 2200
+target_frame_budget_ms = 8.33
+overnight_drain_pct_per_hour = 0.70
+cold_boot_ms = 1800
+warm_vm_resume_ms = 250
+max_skin_temp_c = 42
+
+[theme]
+default_dark = "osmund-admiralty"
+default_light = "osmund-dover-chalk"
+prefer_oled_dark = true

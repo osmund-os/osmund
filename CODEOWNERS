@@ -4,6 +4,7 @@
 /os/linux/            @osmund-os/linux
 /os/windows/          @osmund-os/windows
 /os/headless/         @osmund-os/headless
+/os/mobile/           @osmund-os/mobile
 /runtimes/abi-core/   @osmund-os/core
 /runtimes/mac-aot/    @osmund-os/apple-apps
 /runtimes/win-aot/    @osmund-os/windows-apps

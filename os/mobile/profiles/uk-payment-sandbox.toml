@@ -1,0 +1,65 @@
+# OSmund Mobile UK Contactless Tap-to-Pay & Privacy Sandbox Policy
+# Enforced by `osmund-mobile::payments` and audited under Cyber Essentials Plus v3.3.1 + TRUST.md.
+schema_version = "1.0.0"
+region = "GB"
+currency = "GBP"
+
+[attestation_charter]
+forbid_integrity_spoofing = true
+forbid_leaked_keyboxes = true
+forbid_unlocked_bootloader_payments = true
+require_verified_boot_for_on_phone_hce = true
+
+[nfc_hardening]
+require_device_unlock = true
+auto_disarm_after_secs = 15
+block_background_nfc_polling = true
+block_mcp_on_payment_ui = true
+block_screenshots_on_payment_ui = true
+
+[payment_profile_sandbox]
+isolated_profile_name = "osmund-payments"
+allow_network = true
+allow_nfc_hce = true
+allow_contacts = false
+allow_storage_media = false
+allow_microphone = false
+allow_background_location = false
+allow_accessibility_services = false
+allow_install_unknown_apps = false
+
+[rails.curve_pay_hce]
+display_name = "Curve Pay (UK Android HCE)"
+tracks = ["track-a", "track-d"]
+requires_google_wallet = false
+requires_strong_integrity = false
+intermediary_disclosure = "FCA-regulated intermediary (KYC required); isolate inside osmund-payments profile with NFC-on-unlock."
+
+[rails.garmin_pay_direct]
+display_name = "Garmin Pay (Decoupled Watch Secure Element)"
+tracks = ["track-a", "track-b", "track-c", "track-d"]
+requires_google_wallet = false
+requires_strong_integrity = false
+uk_direct_issuers = ["Starling Bank", "Monzo", "Chase UK", "Revolut", "Santander UK", "Curve"]
+intermediary_disclosure = "Direct bank-to-watch EMV tokenization (Starling/Monzo/Chase/Revolut); phone NFC can remain permanently OFF."
+
+[rails.fidesmo_pay_curve]
+display_name = "Fidesmo Pay Passive Wearable (Ring / Strap via Curve)"
+tracks = ["track-a", "track-b", "track-c", "track-d"]
+requires_google_wallet = false
+requires_strong_integrity = false
+intermediary_disclosure = "Battery-free passive EMV Secure Element; requires Curve bridge in the UK today."
+
+[rails.google_wallet_stock]
+display_name = "Google Wallet (Stock Factory-Locked Track D Only)"
+tracks = ["track-d"]
+requires_google_wallet = true
+requires_strong_integrity = true
+intermediary_disclosure = "Requires untouched Google-certified stock OS (Track D); never spoofed on Track A/B/C."
+
+[rails.linux_neard_hce]
+display_name = "Pure Linux NFC HCE (neard / libnfc)"
+tracks = []
+requires_google_wallet = false
+requires_strong_integrity = false
+intermediary_disclosure = "UNSUPPORTED FOR EMV PAYMENTS: Visa VTS and Mastercard MDES do not issue payment tokens to uncertified Linux NFC daemons."
