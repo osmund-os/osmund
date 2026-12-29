@@ -200,7 +200,11 @@ jobs:
           }
           "@ | Set-Content -Path $icdFile -Encoding Ascii
           Get-Content $icdFile
-          echo "Installed Lavapipe: $($lvpDll.FullName) (ICD: $icdFile)"
+          # Register ICD in HKLM so Khronos vulkan-1.dll discovers Lavapipe even in elevated
+          # Administrator CI sessions (where loader_secure_getenv ignores VK_ICD_FILENAMES).
+          New-Item -Path "HKLM:\SOFTWARE\Khronos\Vulkan\Drivers" -Force | Out-Null
+          New-ItemProperty -Path "HKLM:\SOFTWARE\Khronos\Vulkan\Drivers" -Name $icdFile -Value 0 -PropertyType DWord -Force | Out-Null
+          echo "Installed & registered Lavapipe: $($lvpDll.FullName) (ICD: $icdFile)"
           echo "MAC_AOT_WIN_VK_ICD=$icdFile" >> $env:GITHUB_ENV
           echo "MAC_AOT_WIN_VK_BIN=$lvpDir" >> $env:GITHUB_ENV
         env:
@@ -218,10 +222,10 @@ jobs:
           $env:VK_DRIVER_FILES = $env:MAC_AOT_WIN_VK_ICD
           $probeOut = (.\target\debug\obuntu-mac-aot.exe probe | Out-String)
           Write-Host $probeOut
-          if ($probeOut -match "GPU:\s+0\b") {
+          if ($probeOut -notmatch "llvmpipe") {
             Write-Host "=== Retrying probe with VK_LOADER_DEBUG=error,warn,info ==="
             $env:VK_LOADER_DEBUG = "error,warn,info"
             .\target\debug\obuntu-mac-aot.exe probe
-            throw "Vulkan Lavapipe ICD failed to enumerate any GPU"
+            throw "Vulkan Lavapipe ICD (llvmpipe) was not enumerated by vulkan-1.dll"
           }
           cargo test --workspace --lib --no-fail-fast -- -q
