@@ -16,26 +16,42 @@ static NEXT_IMGLIST: AtomicUsize = AtomicUsize::new(0x0009_0001);
 
 // ---------- Real PE `.rsrc` RT_STRING Loader (`LoadStringW` / `LoadStringA`) ----------
 
-fn load_pe_rt_string(hinst: usize, id: u32) -> Option<String> {
+static MODULE_FILE_CACHE: OnceLock<Mutex<HashMap<usize, Vec<u8>>>> = OnceLock::new();
+
+fn cached_pe_file_bytes(hinst: usize) -> Option<Vec<u8>> {
     let rt = WinRuntime::global();
-    let base = if hinst == 0 {
-        rt.loader.lock().unwrap().main_module().map(|m| m.base)?
-    } else {
-        hinst
+    let (base, host_path) = {
+        let l = rt.loader.lock().unwrap();
+        let m = if hinst == 0 {
+            l.main_module()?
+        } else {
+            l.get_module_by_base(hinst).or_else(|| l.main_module())?
+        };
+        (m.base, m.host_path.clone())
     };
-    let img_sz = rt.loader.lock().unwrap().get_module_by_base(base)?.size_of_image;
-    let slice = unsafe { std::slice::from_raw_parts(base as *const u8, img_sz) };
-    let pe = obuntu_win_pe::PeFile::parse(slice).ok()?;
+    let cache = MODULE_FILE_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    let mut g = cache.lock().unwrap();
+    if let Some(b) = g.get(&base) {
+        return Some(b.clone());
+    }
+    let bytes = std::fs::read(&host_path).ok()?;
+    g.insert(base, bytes.clone());
+    Some(bytes)
+}
+
+fn load_pe_rt_string(hinst: usize, id: u32) -> Option<String> {
+    let bytes = cached_pe_file_bytes(hinst)?;
+    let pe = obuntu_win_pe::PeFile::parse(&bytes).ok()?;
     let block_id = (id / 16) + 1;
     let index_in_block = (id % 16) as usize;
     let leaf = pe.resources().into_iter().find(|l| {
         l.type_id == obuntu_win_pe::ResourceId::Id(6 /* RT_STRING */)
             && l.name_id == obuntu_win_pe::ResourceId::Id(block_id)
     })?;
-    let start = leaf.data_rva as usize;
-    let end = start.saturating_add(leaf.size as usize).min(img_sz);
+    let start = pe.rva_to_offset(leaf.data_rva)?;
+    let end = start.saturating_add(leaf.size as usize).min(bytes.len());
     if start >= end { return None; }
-    let data = &slice[start..end];
+    let data = &bytes[start..end];
     let mut off = 0usize;
     for idx in 0..=index_in_block {
         if off + 2 > data.len() { return None; }
@@ -131,7 +147,7 @@ pub struct WinSize {
 }
 
 pub extern "win64" fn GetTextExtentExPointW(
-    _hdc: usize,
+    hdc: usize,
     text: *const u16,
     cch: i32,
     max_extent: i32,
@@ -140,8 +156,8 @@ pub extern "win64" fn GetTextExtentExPointW(
     lp_size: *mut WinSize,
 ) -> i32 {
     let n = if cch < 0 || text.is_null() { 0usize } else { cch as usize };
-    let char_w = 8i32;
-    let char_h = 16i32;
+    let char_h = crate::dc_font_height(hdc) as i32;
+    let char_w = (char_h / 2).max(5);
     let mut fit = 0i32;
     for i in 0..n {
         let cur_w = ((i as i32) + 1) * char_w;
@@ -285,6 +301,11 @@ pub extern "win64" fn SetWindowPos(hwnd: usize, _after: usize, x: i32, y: i32, c
     let move_xy = (flags & 0x0002) == 0; // SWP_NOMOVE
     let resize_wh = (flags & 0x0001) == 0; // SWP_NOSIZE
     crate::update_window_rect(hwnd, x, y, cx, cy, move_xy, resize_wh);
+    if (flags & 0x0040) != 0 {
+        crate::show_window_from_swp(hwnd, true); // SWP_SHOWWINDOW
+    } else if (flags & 0x0080) != 0 {
+        crate::show_window_from_swp(hwnd, false); // SWP_HIDEWINDOW
+    }
     1
 }
 pub extern "win64" fn SetFocus(hwnd: usize) -> usize { crate::set_focus_hwnd(hwnd) }
@@ -292,11 +313,13 @@ pub extern "win64" fn GetFocus() -> usize { crate::get_focus_hwnd() }
 pub extern "win64" fn GetDesktopWindow() -> usize { 0x0001_0000 }
 pub extern "win64" fn MapDialogRect(_hdlg: usize, rc: *mut Rect) -> i32 {
     if !rc.is_null() {
+        let bx = crate::osmund_theme::spx(8);
+        let by = crate::osmund_theme::spx(16);
         unsafe {
-            (*rc).left = ((*rc).left * 8) / 4;
-            (*rc).right = ((*rc).right * 8) / 4;
-            (*rc).top = ((*rc).top * 16) / 8;
-            (*rc).bottom = ((*rc).bottom * 16) / 8;
+            (*rc).left = ((*rc).left * bx) / 4;
+            (*rc).right = ((*rc).right * bx) / 4;
+            (*rc).top = ((*rc).top * by) / 8;
+            (*rc).bottom = ((*rc).bottom * by) / 8;
         }
     }
     1
@@ -306,15 +329,20 @@ pub extern "win64" fn AppendMenuA(hmenu: usize, flags: u32, id: usize, item: *co
     crate::menu_append(hmenu, flags, id, text);
     1
 }
-pub extern "win64" fn GetTextMetricsA(_hdc: usize, tm: *mut u8) -> i32 {
+pub extern "win64" fn GetTextMetricsA(hdc: usize, tm: *mut u8) -> i32 {
     if !tm.is_null() {
+        let h = crate::dc_font_height(hdc) as i32;
+        let ascent = (h * 4) / 5;
+        let descent = (h - ascent).max(1);
+        let avg_w = (h / 2).max(5);
+        let max_w = ((h * 7) / 8).max(avg_w);
         unsafe {
             std::ptr::write_bytes(tm, 0, 56);
-            (tm as *mut i32).write_unaligned(16);        // tmHeight
-            (tm.add(4) as *mut i32).write_unaligned(13); // tmAscent
-            (tm.add(8) as *mut i32).write_unaligned(3);  // tmDescent
-            (tm.add(20) as *mut i32).write_unaligned(8); // tmAveCharWidth
-            (tm.add(24) as *mut i32).write_unaligned(14);// tmMaxCharWidth
+            (tm as *mut i32).write_unaligned(h);          // tmHeight
+            (tm.add(4) as *mut i32).write_unaligned(ascent);  // tmAscent
+            (tm.add(8) as *mut i32).write_unaligned(descent); // tmDescent
+            (tm.add(20) as *mut i32).write_unaligned(avg_w);  // tmAveCharWidth
+            (tm.add(24) as *mut i32).write_unaligned(max_w);  // tmMaxCharWidth
         }
     }
     1
@@ -324,22 +352,87 @@ pub extern "win64" fn SetActiveWindow(hwnd: usize) -> usize { crate::set_active_
 pub extern "win64" fn IsDialogMessageA(_hdlg: usize, _msg: *const c_void) -> i32 { 0 }
 pub extern "win64" fn IsDialogMessageW(_hdlg: usize, _msg: *const c_void) -> i32 { 0 }
 
-pub extern "win64" fn CreateDialogParamW(
-    _hinst: usize,
-    _template: usize,
-    _parent: usize,
+fn load_pe_dialog_title(hinst: usize, template: usize) -> Option<String> {
+    if template == 0 || template >= 0x10000 {
+        return None;
+    }
+    let bytes = cached_pe_file_bytes(hinst)?;
+    let pe = obuntu_win_pe::PeFile::parse(&bytes).ok()?;
+    let leaf = pe.resources().into_iter().find(|l| {
+        l.type_id == obuntu_win_pe::ResourceId::Id(5 /* RT_DIALOG */)
+            && l.name_id == obuntu_win_pe::ResourceId::Id(template as u32)
+    })?;
+    let start = pe.rva_to_offset(leaf.data_rva)?;
+    let end = start.saturating_add(leaf.size as usize).min(bytes.len());
+    if start + 26 >= end {
+        return None;
+    }
+    let data = &bytes[start..end];
+    let is_ex = u16::from_le_bytes([data[0], data[1]]) == 1 && u16::from_le_bytes([data[2], data[3]]) == 0xFFFF;
+    let mut off = if is_ex { 26usize } else { 18usize };
+    let skip_sz_or_ord = |d: &[u8], o: &mut usize| -> Option<()> {
+        if *o + 2 > d.len() { return None; }
+        let w = u16::from_le_bytes([d[*o], d[*o + 1]]);
+        if w == 0 {
+            *o += 2;
+        } else if w == 0xFFFF {
+            *o += 4;
+        } else {
+            while *o + 2 <= d.len() {
+                let c = u16::from_le_bytes([d[*o], d[*o + 1]]);
+                *o += 2;
+                if c == 0 { break; }
+            }
+        }
+        Some(())
+    };
+    skip_sz_or_ord(data, &mut off)?; // menu
+    skip_sz_or_ord(data, &mut off)?; // class
+    let mut units = Vec::new();
+    while off + 2 <= data.len() {
+        let c = u16::from_le_bytes([data[off], data[off + 1]]);
+        off += 2;
+        if c == 0 { break; }
+        units.push(c);
+    }
+    let title = String::from_utf16_lossy(&units);
+    if title.is_empty() { None } else { Some(title) }
+}
+
+fn create_dialog_internal(
+    hinst: usize,
+    template: usize,
+    parent: usize,
     dlg_proc: usize,
     init_param: isize,
+    modal_auto_show: bool,
 ) -> usize {
-    let title: Vec<u16> = "OSmund Windows Dialog\0".encode_utf16().collect();
+    let title_str = load_pe_dialog_title(hinst, template)
+        .unwrap_or_else(|| if parent == 0 { "OSmund Windows App".to_string() } else { String::new() });
+    let title: Vec<u16> = title_str.encode_utf16().chain(std::iter::once(0)).collect();
     let cls: Vec<u16> = "OSmundDialog\0".encode_utf16().collect();
-    let hwnd = crate::CreateWindowExW(0, cls.as_ptr(), title.as_ptr(), 0, 0, 0, 560, 440, 0, 0, 0, 0);
+    let style = if parent != 0 { 0x4000_0000 /* WS_CHILD */ } else { 0x00CF_0000 /* WS_OVERLAPPEDWINDOW */ };
+    let hwnd = crate::CreateWindowExW(0, cls.as_ptr(), title.as_ptr(), style, 0, 0, 620, 520, parent, 0, hinst, 0);
+    crate::set_window_wnd_proc(hwnd, dlg_proc);
     if dlg_proc != 0 {
         let f: extern "win64" fn(usize, u32, usize, isize) -> isize = unsafe { std::mem::transmute(dlg_proc) };
         let _ = f(hwnd, 0x0110 /* WM_INITDIALOG */, 0, init_param);
     }
-    crate::ShowWindow(hwnd, 5);
+    if modal_auto_show {
+        crate::auto_fit_dialog_size(hwnd);
+        crate::ShowWindow(hwnd, 5);
+    }
     hwnd
+}
+
+pub extern "win64" fn CreateDialogParamW(
+    hinst: usize,
+    template: usize,
+    parent: usize,
+    dlg_proc: usize,
+    init_param: isize,
+) -> usize {
+    create_dialog_internal(hinst, template, parent, dlg_proc, init_param, false)
 }
 
 pub extern "win64" fn CreateDialogParamA(
@@ -349,7 +442,7 @@ pub extern "win64" fn CreateDialogParamA(
     dlg_proc: usize,
     init_param: isize,
 ) -> usize {
-    CreateDialogParamW(hinst, template, parent, dlg_proc, init_param)
+    create_dialog_internal(hinst, template, parent, dlg_proc, init_param, false)
 }
 
 pub extern "win64" fn DialogBoxParamW(
@@ -359,7 +452,7 @@ pub extern "win64" fn DialogBoxParamW(
     dlg_proc: usize,
     init_param: isize,
 ) -> isize {
-    let hwnd = CreateDialogParamW(hinst, template, parent, dlg_proc, init_param);
+    let hwnd = create_dialog_internal(hinst, template, parent, dlg_proc, init_param, true);
     let mut msg = crate::Msg::default();
     while crate::GetMessageW(&mut msg, 0, 0, 0) > 0 {
         crate::TranslateMessage(&msg);
@@ -367,6 +460,39 @@ pub extern "win64" fn DialogBoxParamW(
     }
     crate::DestroyWindow(hwnd);
     0
+}
+
+pub extern "win64" fn SetDlgItemInt(hdlg: usize, id: i32, value: u32, signed: i32) -> i32 {
+    let s = if signed != 0 { (value as i32).to_string() } else { value.to_string() };
+    let wide: Vec<u16> = s.encode_utf16().chain(std::iter::once(0)).collect();
+    SetDlgItemTextW(hdlg, id, wide.as_ptr())
+}
+
+pub extern "win64" fn GetDlgItemInt(hdlg: usize, id: i32, translated: *mut i32, signed: i32) -> u32 {
+    let mut buf = [0u16; 64];
+    if let Some(child) = crate::find_child_by_ctrl_id(hdlg, id as usize) {
+        crate::GetWindowTextW(child, buf.as_mut_ptr(), 64);
+    }
+    let s = unsafe { obuntu_win_runtime::vfs::read_utf16z(buf.as_ptr()) };
+    let parsed = if signed != 0 {
+        s.trim().parse::<i32>().map(|v| v as u32)
+    } else {
+        s.trim().parse::<u32>()
+    };
+    match parsed {
+        Ok(v) => {
+            if !translated.is_null() { unsafe { *translated = 1 }; }
+            v
+        }
+        Err(_) => {
+            if !translated.is_null() { unsafe { *translated = 0 }; }
+            0
+        }
+    }
+}
+
+pub extern "win64" fn CheckMenuRadioItem(_hmenu: usize, _first: u32, _last: u32, _check: u32, _flags: u32) -> i32 {
+    1
 }
 
 pub extern "win64" fn EndDialog(hdlg: usize, result: isize) -> i32 {
@@ -400,7 +526,10 @@ pub extern "win64" fn SendDlgItemMessageW(hdlg: usize, id: i32, m: u32, wp: usiz
     0
 }
 pub extern "win64" fn SendDlgItemMessageA(hdlg: usize, id: i32, m: u32, wp: usize, lp: isize) -> isize {
-    SendDlgItemMessageW(hdlg, id, m, wp, lp)
+    if let Some(child) = crate::find_child_by_ctrl_id(hdlg, id as usize) {
+        return crate::SendMessageA(child, m, wp, lp);
+    }
+    0
 }
 pub extern "win64" fn CheckDlgButton(hdlg: usize, id: i32, chk: u32) -> i32 {
     if let Some(child) = crate::find_child_by_ctrl_id(hdlg, id as usize) {
@@ -425,7 +554,11 @@ pub extern "win64" fn ImageList_AddMasked(_himl: usize, _hbm: usize, _mask: u32)
 pub extern "win64" fn GetActiveWindow() -> usize { crate::get_active_hwnd() }
 pub extern "win64" fn GetForegroundWindow() -> usize { crate::get_active_hwnd() }
 pub extern "win64" fn EnableWindow(_hwnd: usize, _en: i32) -> i32 { 0 }
-pub extern "win64" fn GetDialogBaseUnits() -> i32 { (16 << 16) | 8 }
+pub extern "win64" fn GetDialogBaseUnits() -> i32 {
+    let bx = crate::osmund_theme::spx(8) & 0xFFFF;
+    let by = crate::osmund_theme::spx(16) & 0xFFFF;
+    (by << 16) | bx
+}
 pub extern "win64" fn RegisterClipboardFormatW(_name: *const u16) -> u32 { 0xC200 }
 pub extern "win64" fn LoadBitmapW(_hinst: usize, _name: usize) -> usize { 1 }
 pub extern "win64" fn LoadAcceleratorsW(_hinst: usize, _name: usize) -> usize { 0 }
@@ -437,41 +570,97 @@ pub extern "win64" fn TranslateAcceleratorW(hwnd: usize, hacc: usize, msg: *cons
     if crate::accel_translate(hwnd, hacc, m) { 1 } else { 0 }
 }
 pub extern "win64" fn GetClassInfoW(_hinst: usize, _cls: *const u16, _wc: *mut c_void) -> i32 { 0 }
-pub extern "win64" fn GetWindowPlacement(_hwnd: usize, wp: *mut u8) -> i32 {
+pub extern "win64" fn GetWindowPlacement(hwnd: usize, wp: *mut u8) -> i32 {
     if !wp.is_null() {
+        let mut rc = Rect { left: 0, top: 0, right: 800, bottom: 600 };
+        let _ = crate::GetWindowRect(hwnd, &mut rc);
+        let show_cmd: u32 = if crate::IsWindowVisible(hwnd) != 0 { 1 } else { 0 };
         unsafe {
             std::ptr::write_bytes(wp, 0, 44);
             (wp as *mut u32).write_unaligned(44);
+            (wp.add(8) as *mut u32).write_unaligned(show_cmd);
+            (wp.add(28) as *mut Rect).write_unaligned(rc);
         }
     }
     1
 }
-pub extern "win64" fn SetWindowPlacement(_hwnd: usize, _wp: *const u8) -> i32 { 1 }
+pub extern "win64" fn SetWindowPlacement(hwnd: usize, wp: *const u8) -> i32 {
+    if wp.is_null() || hwnd == 0 {
+        return 0;
+    }
+    let (show_cmd, rc) = unsafe {
+        let sc = (wp.add(8) as *const u32).read_unaligned();
+        let r = (wp.add(28) as *const Rect).read_unaligned();
+        (sc, r)
+    };
+    let m = obuntu_win_platform::linux_wayland::host_display_metrics();
+    if show_cmd == 3 {
+        // SW_SHOWMAXIMIZED -> fit cleanly inside host work area
+        let w = (m.work_right - m.work_left).max(640);
+        let h = (m.work_bottom - m.work_top).max(480);
+        let _ = MoveWindow(hwnd, m.work_left, m.work_top, w, h, 0);
+    } else if rc.right > rc.left && rc.bottom > rc.top {
+        let w = (rc.right - rc.left).clamp(120, m.physical_w as i32);
+        let h = (rc.bottom - rc.top).clamp(80, m.physical_h as i32);
+        let _ = MoveWindow(hwnd, rc.left.max(0), rc.top.max(0), w, h, 0);
+    }
+    if std::env::var_os("OSMUND_WIN_TRACE_GUI").is_some() {
+        eprintln!(
+            "[win32gui] SetWindowPlacement hwnd=0x{hwnd:x} showCmd={show_cmd} rc=({},{},{},{})",
+            rc.left, rc.top, rc.right, rc.bottom
+        );
+    }
+    crate::ShowWindow(hwnd, show_cmd as i32);
+    1
+}
 pub extern "win64" fn SystemParametersInfoW(action: u32, _p1: u32, p2: *mut u8, _winini: u32) -> i32 {
     if !p2.is_null() && action == 0x0030 {
-        // SPI_GETWORKAREA -> RECT {0, 0, 1920, 1040}
+        let m = obuntu_win_platform::linux_wayland::host_display_metrics();
         unsafe {
-            *(p2 as *mut Rect) = Rect { left: 0, top: 0, right: 1920, bottom: 1040 };
+            *(p2 as *mut Rect) = Rect {
+                left: m.work_left,
+                top: m.work_top,
+                right: m.work_right,
+                bottom: m.work_bottom,
+            };
         }
     }
     1
 }
 
 // DPI & Gesture APIs
-pub extern "win64" fn GetSystemMetricsForDpi(idx: i32, _dpi: u32) -> i32 {
-    crate::GetSystemMetrics(idx)
+pub extern "win64" fn GetSystemMetricsForDpi(idx: i32, dpi: u32) -> i32 {
+    crate::system_metrics_for_dpi(idx, dpi)
 }
 pub extern "win64" fn SystemParametersInfoForDpi(action: u32, p1: u32, p2: *mut u8, winini: u32, _dpi: u32) -> i32 {
     SystemParametersInfoW(action, p1, p2, winini)
 }
-pub extern "win64" fn AdjustWindowRectExForDpi(rc: *mut Rect, style: u32, menu: i32, ex: u32, _dpi: u32) -> i32 {
-    crate::AdjustWindowRectEx(rc, style, menu, ex)
+pub extern "win64" fn AdjustWindowRectExForDpi(rc: *mut Rect, style: u32, menu: i32, ex: u32, dpi: u32) -> i32 {
+    crate::adjust_window_rect_for_dpi(rc, style, menu, ex, dpi)
 }
 pub extern "win64" fn SetWindowCompositionAttribute(_hwnd: usize, _data: *const c_void) -> i32 { 1 }
 
-pub extern "win64" fn GetThreadDpiAwarenessContext() -> usize { (-3isize) as usize } // PER_MONITOR_AWARE
+pub extern "win64" fn GetThreadDpiAwarenessContext() -> usize { (-4isize) as usize } // PER_MONITOR_AWARE_V2
 pub extern "win64" fn SetThreadDpiAwarenessContext(ctx: usize) -> usize { ctx }
+pub extern "win64" fn GetWindowDpiAwarenessContext(_hwnd: usize) -> usize { (-4isize) as usize }
+pub extern "win64" fn AreDpiAwarenessContextsEqual(a: usize, b: usize) -> i32 { if a == b { 1 } else { 0 } }
 pub extern "win64" fn GetAwarenessFromDpiAwarenessContext(_ctx: usize) -> u32 { 2 }
+pub extern "win64" fn SetCoalescableTimer(hwnd: usize, id: usize, ms: u32, proc: usize, _tol: u32) -> usize {
+    SetTimer(hwnd, id, ms, proc)
+}
+pub extern "win64" fn GetDpiForMonitor(_hmon: usize, _dpi_type: i32, dpi_x: *mut u32, dpi_y: *mut u32) -> i32 {
+    let dpi = obuntu_win_platform::linux_wayland::host_display_metrics().dpi;
+    if !dpi_x.is_null() { unsafe { *dpi_x = dpi }; }
+    if !dpi_y.is_null() { unsafe { *dpi_y = dpi }; }
+    0 // S_OK
+}
+pub extern "win64" fn GetScaleFactorForMonitor(_hmon: usize, scale: *mut i32) -> i32 {
+    let m = obuntu_win_platform::linux_wayland::host_display_metrics();
+    if !scale.is_null() {
+        unsafe { *scale = ((m.scale_milli + 5) / 10) as i32 }; // e.g. 125 for 1.25x
+    }
+    0 // S_OK
+}
 pub extern "win64" fn SetGestureConfig(_h: usize, _r: u32, _c: u32, _g: *const c_void, _cb: u32) -> i32 { 1 }
 pub extern "win64" fn GetGestureInfo(_h: usize, _gi: *mut c_void) -> i32 { 0 }
 pub extern "win64" fn CloseGestureInfoHandle(_h: usize) -> i32 { 1 }
@@ -520,44 +709,473 @@ pub extern "win64" fn GdipFree(ptr: *mut u8) {
     let _ = obuntu_win_ntdll::RtlFreeHeap(0x10000, 0, ptr);
 }
 static NEXT_GDIP: AtomicUsize = AtomicUsize::new(0x6D20_0001);
+
+#[derive(Clone)]
+enum GdipTarget {
+    Hdc(usize),
+    Image(usize),
+}
+
+#[derive(Clone)]
+struct GdipGraphics {
+    target: GdipTarget,
+    tx: i32,
+    ty: i32,
+}
+
+#[derive(Clone)]
+struct GdipImage {
+    w: u32,
+    h: u32,
+    rgba: Vec<u8>,
+}
+
+#[derive(Default)]
+struct GdipState {
+    graphics: HashMap<usize, GdipGraphics>,
+    brushes: HashMap<usize, [u8; 4]>,
+    pens: HashMap<usize, [u8; 4]>,
+    images: HashMap<usize, GdipImage>,
+    fonts: HashMap<usize, u32>,
+}
+
+static GDIP: OnceLock<Mutex<GdipState>> = OnceLock::new();
+
+fn gdip() -> &'static Mutex<GdipState> {
+    GDIP.get_or_init(|| Mutex::new(GdipState::default()))
+}
+
+#[inline]
+fn argb_to_rgba(argb: u32) -> [u8; 4] {
+    [
+        ((argb >> 16) & 0xFF) as u8,
+        ((argb >> 8) & 0xFF) as u8,
+        (argb & 0xFF) as u8,
+        ((argb >> 24) & 0xFF) as u8,
+    ]
+}
+
 pub extern "win64" fn GdipCreateBitmapFromScan0(
-    _w: i32,
-    _h: i32,
-    _stride: i32,
+    w: i32,
+    h: i32,
+    stride: i32,
     _fmt: i32,
-    _scan0: *mut u8,
+    scan0: *mut u8,
     bitmap: *mut usize,
 ) -> i32 {
-    if !bitmap.is_null() { unsafe { *bitmap = NEXT_GDIP.fetch_add(4, Ordering::Relaxed) }; }
+    let bw = w.clamp(1, 4096) as u32;
+    let bh = h.clamp(1, 4096) as u32;
+    let mut rgba = vec![0u8; (bw as usize) * (bh as usize) * 4];
+    if !scan0.is_null() {
+        let row_bytes = (bw as usize) * 4;
+        let st = if stride != 0 { stride.unsigned_abs() as usize } else { row_bytes };
+        for y in 0..(bh as usize) {
+            for x in 0..(bw as usize) {
+                let soff = y * st + x * 4;
+                let doff = (y * (bw as usize) + x) * 4;
+                // GDI+ 32bppARGB is BGRA in little-endian memory
+                unsafe {
+                    let b = *scan0.add(soff);
+                    let g = *scan0.add(soff + 1);
+                    let r = *scan0.add(soff + 2);
+                    let a = *scan0.add(soff + 3);
+                    rgba[doff] = r;
+                    rgba[doff + 1] = g;
+                    rgba[doff + 2] = b;
+                    rgba[doff + 3] = a;
+                }
+            }
+        }
+    }
+    let handle = NEXT_GDIP.fetch_add(4, Ordering::Relaxed);
+    gdip().lock().unwrap().images.insert(handle, GdipImage { w: bw, h: bh, rgba });
+    if !bitmap.is_null() {
+        unsafe { *bitmap = handle };
+    }
     0
 }
-pub extern "win64" fn GdipGetImageGraphicsContext(_img: usize, gfx: *mut usize) -> i32 {
-    if !gfx.is_null() { unsafe { *gfx = NEXT_GDIP.fetch_add(4, Ordering::Relaxed) }; }
+
+pub extern "win64" fn GdipGetImageGraphicsContext(img: usize, gfx: *mut usize) -> i32 {
+    let handle = NEXT_GDIP.fetch_add(4, Ordering::Relaxed);
+    gdip().lock().unwrap().graphics.insert(handle, GdipGraphics { target: GdipTarget::Image(img), tx: 0, ty: 0 });
+    if !gfx.is_null() { unsafe { *gfx = handle }; }
     0
 }
+
 pub extern "win64" fn GdipOk2(_a: usize, _b: i32) -> i32 { 0 }
-pub extern "win64" fn GdipOk1(_a: usize) -> i32 { 0 }
-pub extern "win64" fn GdipGraphicsClear(_g: usize, _argb: u32) -> i32 { 0 }
-pub extern "win64" fn GdipCreateSolidFill(_argb: u32, brush: *mut usize) -> i32 {
-    if !brush.is_null() { unsafe { *brush = NEXT_GDIP.fetch_add(4, Ordering::Relaxed) }; }
+
+pub extern "win64" fn GdipOk1(handle: usize) -> i32 {
+    let mut g = gdip().lock().unwrap();
+    g.graphics.remove(&handle);
+    g.brushes.remove(&handle);
+    g.pens.remove(&handle);
+    g.images.remove(&handle);
     0
 }
-pub extern "win64" fn GdipCreatePen1(_argb: u32, _w: f32, _u: i32, pen: *mut usize) -> i32 {
-    if !pen.is_null() { unsafe { *pen = NEXT_GDIP.fetch_add(4, Ordering::Relaxed) }; }
+
+pub extern "win64" fn GdipGraphicsClear(gfx: usize, argb: u32) -> i32 {
+    let col = argb_to_rgba(argb);
+    let target = gdip().lock().unwrap().graphics.get(&gfx).map(|gr| gr.target.clone());
+    match target {
+        Some(GdipTarget::Hdc(hdc)) => crate::dc_clear_rgba(hdc, col),
+        Some(GdipTarget::Image(id)) => {
+            if let Some(img) = gdip().lock().unwrap().images.get_mut(&id) {
+                let px = u32::from_ne_bytes(col);
+                let words = unsafe { std::slice::from_raw_parts_mut(img.rgba.as_mut_ptr() as *mut u32, img.rgba.len() / 4) };
+                words.fill(px);
+            }
+        }
+        None => {}
+    }
     0
 }
-pub extern "win64" fn GdipCreateFromHDC(_hdc: usize, gfx: *mut usize) -> i32 {
-    if !gfx.is_null() { unsafe { *gfx = NEXT_GDIP.fetch_add(4, Ordering::Relaxed) }; }
+
+pub extern "win64" fn GdipCreateSolidFill(argb: u32, brush: *mut usize) -> i32 {
+    let handle = NEXT_GDIP.fetch_add(4, Ordering::Relaxed);
+    gdip().lock().unwrap().brushes.insert(handle, argb_to_rgba(argb));
+    if !brush.is_null() { unsafe { *brush = handle }; }
     0
 }
-pub extern "win64" fn GdipTranslateWorldTransform(_g: usize, _dx: f32, _dy: f32, _order: i32) -> i32 { 0 }
-pub extern "win64" fn GdipDrawLineI(_g: usize, _pen: usize, _x1: i32, _y1: i32, _x2: i32, _y2: i32) -> i32 { 0 }
-pub extern "win64" fn GdipDrawRectangleI(_g: usize, _pen: usize, _x: i32, _y: i32, _w: i32, _h: i32) -> i32 { 0 }
-pub extern "win64" fn GdipFillRectangleI(_g: usize, _brush: usize, _x: i32, _y: i32, _w: i32, _h: i32) -> i32 { 0 }
-pub extern "win64" fn GdipDrawImageRectI(_g: usize, _img: usize, _x: i32, _y: i32, _w: i32, _h: i32) -> i32 { 0 }
+
+pub extern "win64" fn GdipCreatePen1(argb: u32, _w: f32, _u: i32, pen: *mut usize) -> i32 {
+    let handle = NEXT_GDIP.fetch_add(4, Ordering::Relaxed);
+    gdip().lock().unwrap().pens.insert(handle, argb_to_rgba(argb));
+    if !pen.is_null() { unsafe { *pen = handle }; }
+    0
+}
+
+pub extern "win64" fn GdipCreateFromHDC(hdc: usize, gfx: *mut usize) -> i32 {
+    let handle = NEXT_GDIP.fetch_add(4, Ordering::Relaxed);
+    gdip().lock().unwrap().graphics.insert(handle, GdipGraphics { target: GdipTarget::Hdc(hdc), tx: 0, ty: 0 });
+    if !gfx.is_null() { unsafe { *gfx = handle }; }
+    0
+}
+
+pub extern "win64" fn GdipTranslateWorldTransform(gfx: usize, dx: f32, dy: f32, _order: i32) -> i32 {
+    if let Some(gr) = gdip().lock().unwrap().graphics.get_mut(&gfx) {
+        gr.tx += dx.round() as i32;
+        gr.ty += dy.round() as i32;
+    }
+    0
+}
+
+pub extern "win64" fn GdipDrawLineI(gfx: usize, pen: usize, x1: i32, y1: i32, x2: i32, y2: i32) -> i32 {
+    let (gr_opt, col) = {
+        let s = gdip().lock().unwrap();
+        (s.graphics.get(&gfx).cloned(), s.pens.get(&pen).copied().unwrap_or([255, 255, 255, 255]))
+    };
+    if let Some(gr) = gr_opt {
+        if let GdipTarget::Hdc(hdc) = gr.target {
+            crate::dc_draw_line_rgba(hdc, x1 + gr.tx, y1 + gr.ty, x2 + gr.tx, y2 + gr.ty, col);
+        }
+    }
+    0
+}
+
+pub extern "win64" fn GdipDrawRectangleI(gfx: usize, pen: usize, x: i32, y: i32, w: i32, h: i32) -> i32 {
+    let (gr_opt, col) = {
+        let s = gdip().lock().unwrap();
+        (s.graphics.get(&gfx).cloned(), s.pens.get(&pen).copied().unwrap_or([255, 255, 255, 255]))
+    };
+    if let Some(gr) = gr_opt {
+        if let GdipTarget::Hdc(hdc) = gr.target {
+            crate::dc_stroke_rect_rgba(hdc, x + gr.tx, y + gr.ty, w, h, col);
+        }
+    }
+    0
+}
+
+pub extern "win64" fn GdipFillRectangleI(gfx: usize, brush: usize, x: i32, y: i32, w: i32, h: i32) -> i32 {
+    let (gr_opt, col) = {
+        let s = gdip().lock().unwrap();
+        (s.graphics.get(&gfx).cloned(), s.brushes.get(&brush).copied().unwrap_or([255, 255, 255, 255]))
+    };
+    if let Some(gr) = gr_opt {
+        match gr.target {
+            GdipTarget::Hdc(hdc) => crate::dc_fill_rect_rgba(hdc, x + gr.tx, y + gr.ty, w, h, col),
+            GdipTarget::Image(id) => {
+                if let Some(img) = gdip().lock().unwrap().images.get_mut(&id) {
+                    let x0 = (x + gr.tx).clamp(0, img.w as i32);
+                    let x1 = (x + gr.tx + w).clamp(0, img.w as i32);
+                    let y0 = (y + gr.ty).clamp(0, img.h as i32);
+                    let y1 = (y + gr.ty + h).clamp(0, img.h as i32);
+                    let stride = img.w as usize;
+                    for yy in y0..y1 {
+                        for xx in x0..x1 {
+                            let idx = ((yy as usize) * stride + xx as usize) * 4;
+                            crate::osmund_theme::blend_pixel(&mut img.rgba, idx, col);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    0
+}
+
+pub extern "win64" fn GdipDrawImageRectI(gfx: usize, img: usize, x: i32, y: i32, w: i32, h: i32) -> i32 {
+    let (gr_opt, img_opt) = {
+        let s = gdip().lock().unwrap();
+        (s.graphics.get(&gfx).cloned(), s.images.get(&img).cloned())
+    };
+    if let (Some(gr), Some(im)) = (gr_opt, img_opt) {
+        if let GdipTarget::Hdc(hdc) = gr.target {
+            crate::dc_blit_rgba(hdc, x + gr.tx, y + gr.ty, w, h, &im.rgba, im.w, im.h);
+        }
+    }
+    0
+}
+
+pub extern "win64" fn GdipDrawImageI(gfx: usize, img: usize, x: i32, y: i32) -> i32 {
+    let (gr_opt, img_opt) = {
+        let s = gdip().lock().unwrap();
+        (s.graphics.get(&gfx).cloned(), s.images.get(&img).cloned())
+    };
+    if let (Some(gr), Some(im)) = (gr_opt, img_opt) {
+        if let GdipTarget::Hdc(hdc) = gr.target {
+            crate::dc_blit_rgba(hdc, x + gr.tx, y + gr.ty, im.w as i32, im.h as i32, &im.rgba, im.w, im.h);
+        }
+    }
+    0
+}
+
+#[allow(clippy::too_many_arguments)]
+pub extern "win64" fn GdipDrawImageRectRectI(
+    gfx: usize,
+    img: usize,
+    dst_x: i32,
+    dst_y: i32,
+    dst_w: i32,
+    dst_h: i32,
+    _src_x: i32,
+    _src_y: i32,
+    _src_w: i32,
+    _src_h: i32,
+    _unit: i32,
+    _attrs: usize,
+    _cb: usize,
+    _cb_data: usize,
+) -> i32 {
+    GdipDrawImageRectI(gfx, img, dst_x, dst_y, dst_w, dst_h)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub extern "win64" fn GdipDrawImageRectRect(
+    gfx: usize,
+    img: usize,
+    dst_x: f32,
+    dst_y: f32,
+    dst_w: f32,
+    dst_h: f32,
+    _src_x: f32,
+    _src_y: f32,
+    _src_w: f32,
+    _src_h: f32,
+    _unit: i32,
+    _attrs: usize,
+    _cb: usize,
+    _cb_data: usize,
+) -> i32 {
+    GdipDrawImageRectI(gfx, img, dst_x.round() as i32, dst_y.round() as i32, dst_w.round() as i32, dst_h.round() as i32)
+}
+
+pub extern "win64" fn GdipGetImageWidth(img: usize, width: *mut u32) -> i32 {
+    if let Some(im) = gdip().lock().unwrap().images.get(&img) {
+        if !width.is_null() { unsafe { *width = im.w }; }
+        0
+    } else {
+        2
+    }
+}
+
+pub extern "win64" fn GdipGetImageHeight(img: usize, height: *mut u32) -> i32 {
+    if let Some(im) = gdip().lock().unwrap().images.get(&img) {
+        if !height.is_null() { unsafe { *height = im.h }; }
+        0
+    } else {
+        2
+    }
+}
+
+pub extern "win64" fn GdipCreateHBITMAPFromBitmap(img: usize, hbm_out: *mut usize, _bg: u32) -> i32 {
+    let img_opt = gdip().lock().unwrap().images.get(&img).cloned();
+    if let Some(im) = img_opt {
+        let h = crate::register_rgba_bitmap(im.w, im.h, im.rgba);
+        if !hbm_out.is_null() { unsafe { *hbm_out = h }; }
+        0
+    } else {
+        2
+    }
+}
+
+pub extern "win64" fn GdipCreateBitmapFromGdiDib(pbmi: *const u8, bits: *const u8, bitmap: *mut usize) -> i32 {
+    if pbmi.is_null() || bits.is_null() {
+        return 2;
+    }
+    let (w, h, bpp, top_down) = unsafe {
+        let bw = (pbmi.add(4) as *const i32).read_unaligned().unsigned_abs().clamp(1, 4096);
+        let bh_raw = (pbmi.add(8) as *const i32).read_unaligned();
+        let bh = bh_raw.unsigned_abs().clamp(1, 4096);
+        let bpp = (pbmi.add(14) as *const u16).read_unaligned();
+        (bw, bh, bpp, bh_raw < 0)
+    };
+    let mut rgba = vec![255u8; (w as usize) * (h as usize) * 4];
+    let bpp_u = if bpp == 24 { 24usize } else { 32usize };
+    let stride = ((w as usize) * bpp_u + 31) / 32 * 4;
+    for y in 0..(h as usize) {
+        let sy = if top_down { y } else { (h as usize) - 1 - y };
+        for x in 0..(w as usize) {
+            let doff = (y * (w as usize) + x) * 4;
+            if bpp == 24 {
+                let soff = sy * stride + x * 3;
+                unsafe {
+                    rgba[doff] = *bits.add(soff + 2);
+                    rgba[doff + 1] = *bits.add(soff + 1);
+                    rgba[doff + 2] = *bits.add(soff);
+                    rgba[doff + 3] = 255;
+                }
+            } else {
+                let soff = sy * stride + x * 4;
+                unsafe {
+                    rgba[doff] = *bits.add(soff + 2);
+                    rgba[doff + 1] = *bits.add(soff + 1);
+                    rgba[doff + 2] = *bits.add(soff);
+                    rgba[doff + 3] = 255;
+                }
+            }
+        }
+    }
+    let handle = NEXT_GDIP.fetch_add(4, Ordering::Relaxed);
+    gdip().lock().unwrap().images.insert(handle, GdipImage { w, h, rgba });
+    if !bitmap.is_null() { unsafe { *bitmap = handle }; }
+    0
+}
+
+pub extern "win64" fn GdipCreateBitmapFromHBITMAP(hbm: usize, _hpal: usize, bitmap: *mut usize) -> i32 {
+    let Some((w, h, rgba)) = crate::snapshot_hbitmap_rgba(hbm) else {
+        return 2; // InvalidParameter
+    };
+    let handle = NEXT_GDIP.fetch_add(4, Ordering::Relaxed);
+    gdip().lock().unwrap().images.insert(handle, GdipImage { w, h, rgba });
+    if !bitmap.is_null() {
+        unsafe { *bitmap = handle };
+    }
+    0
+}
+
+pub extern "win64" fn GdipSetSolidFillColor(brush: usize, argb: u32) -> i32 {
+    gdip().lock().unwrap().brushes.insert(brush, argb_to_rgba(argb));
+    0
+}
+
+pub extern "win64" fn GdipCreatePen2(brush: usize, _w: f32, _u: i32, pen: *mut usize) -> i32 {
+    let col = gdip().lock().unwrap().brushes.get(&brush).copied().unwrap_or([255, 255, 255, 255]);
+    let handle = NEXT_GDIP.fetch_add(4, Ordering::Relaxed);
+    gdip().lock().unwrap().pens.insert(handle, col);
+    if !pen.is_null() { unsafe { *pen = handle }; }
+    0
+}
+
+pub extern "win64" fn GdipCreateFontFromDC(hdc: usize, font: *mut usize) -> i32 {
+    let fh = crate::dc_font_height(hdc);
+    let handle = NEXT_GDIP.fetch_add(4, Ordering::Relaxed);
+    gdip().lock().unwrap().fonts.insert(handle, fh);
+    if !font.is_null() { unsafe { *font = handle }; }
+    0
+}
+
+pub extern "win64" fn GdipStringFormatGetGenericDefault(fmt: *mut usize) -> i32 {
+    if !fmt.is_null() { unsafe { *fmt = NEXT_GDIP.fetch_add(4, Ordering::Relaxed) }; }
+    0
+}
+
+pub extern "win64" fn GdipCloneStringFormat(_fmt: usize, out: *mut usize) -> i32 {
+    if !out.is_null() { unsafe { *out = NEXT_GDIP.fetch_add(4, Ordering::Relaxed) }; }
+    0
+}
+
+#[allow(clippy::too_many_arguments)]
+pub extern "win64" fn GdipDrawString(
+    gfx: usize,
+    text: *const u16,
+    len: i32,
+    font: usize,
+    layout_rect: *const f32,
+    _fmt: usize,
+    brush: usize,
+) -> i32 {
+    if text.is_null() || layout_rect.is_null() {
+        return 0;
+    }
+    let s = if len > 0 {
+        let sl = unsafe { std::slice::from_raw_parts(text, (len as usize).min(4096)) };
+        String::from_utf16_lossy(sl)
+    } else {
+        unsafe { obuntu_win_runtime::vfs::read_utf16z(text) }
+    };
+    let (rx, ry, rw) = unsafe { (*layout_rect, *layout_rect.add(1), *layout_rect.add(2)) };
+    let (gr_opt, col, fh) = {
+        let st = gdip().lock().unwrap();
+        (
+            st.graphics.get(&gfx).cloned(),
+            st.brushes.get(&brush).copied().unwrap_or([255, 255, 255, 255]),
+            st.fonts.get(&font).copied().unwrap_or_else(|| crate::osmund_theme::spx_u(13)),
+        )
+    };
+    if let Some(gr) = gr_opt {
+        if let GdipTarget::Hdc(hdc) = gr.target {
+            crate::dc_draw_text_rgba(
+                hdc,
+                rx.round() as i32 + gr.tx,
+                ry.round() as i32 + gr.ty,
+                rw.round() as i32,
+                &s,
+                fh,
+                col,
+            );
+        }
+    }
+    0
+}
+
+pub extern "win64" fn GdipGetImageEncodersSize(num: *mut u32, size: *mut u32) -> i32 {
+    if !num.is_null() { unsafe { *num = 0 }; }
+    if !size.is_null() { unsafe { *size = 0 }; }
+    0
+}
+pub extern "win64" fn GdipGetImageEncoders(_num: u32, _size: u32, _buf: *mut u8) -> i32 { 0 }
+pub extern "win64" fn GdipSaveImageToFile(_img: usize, _path: *const u16, _clsid: *const c_void, _params: *const c_void) -> i32 { 0 }
+
+pub extern "win64" fn SetViewportOrgEx(_hdc: usize, _x: i32, _y: i32, prev: *mut i32) -> i32 {
+    if !prev.is_null() {
+        unsafe { *prev = 0; *prev.add(1) = 0; }
+    }
+    1
+}
+pub extern "win64" fn GetClipBox(hdc: usize, rc: *mut Rect) -> i32 {
+    if rc.is_null() { return 0; }
+    let (w, h) = crate::dc_surface_size(hdc);
+    unsafe { *rc = Rect { left: 0, top: 0, right: w, bottom: h }; }
+    2 // SIMPLEREGION
+}
+pub extern "win64" fn CreateRectRgn(_l: i32, _t: i32, _r: i32, _b: i32) -> usize {
+    NEXT_GDIP.fetch_add(4, Ordering::Relaxed)
+}
+pub extern "win64" fn ExtSelectClipRgn(_hdc: usize, _hrgn: usize, _mode: i32) -> i32 { 2 }
+pub extern "win64" fn GetObjectA(_obj: usize, cb: i32, buf: *mut u8) -> i32 {
+    if !buf.is_null() && cb > 0 {
+        unsafe { std::ptr::write_bytes(buf, 0, cb as usize) };
+        if cb >= 60 {
+            let fh = crate::osmund_theme::spx(15);
+            unsafe { *(buf as *mut i32) = -fh }; // LOGFONTA.lfHeight
+        }
+        return cb;
+    }
+    60
+}
+pub extern "win64" fn SHAddToRecentDocs(_flags: u32, _pv: *const c_void) {}
 
 static NEXT_ACCEL: AtomicUsize = AtomicUsize::new(0xAC00_0001);
-static NEXT_FONT: AtomicUsize = AtomicUsize::new(0xF000_0001);
 static NEXT_DIB: AtomicUsize = AtomicUsize::new(0xD1B0_0001);
 
 pub extern "win64" fn CreateAcceleratorTableW(paccel: *const c_void, c: i32) -> usize {
@@ -653,12 +1271,14 @@ pub extern "win64" fn MonitorFromWindow(_hwnd: usize, _flags: u32) -> usize { 0x
 pub extern "win64" fn MonitorFromRect(_rc: *const Rect, _flags: u32) -> usize { 0x4D00_0001 }
 pub extern "win64" fn GetMonitorInfoW(_hmon: usize, mi: *mut u8) -> i32 {
     if mi.is_null() { return 0; }
+    let m = obuntu_win_platform::linux_wayland::host_display_metrics();
     unsafe {
         let cb = (mi as *const u32).read_unaligned();
         if cb >= 40 {
-            let r = Rect { left: 0, top: 0, right: 1920, bottom: 1080 };
-            (mi.add(4) as *mut Rect).write_unaligned(r);
-            (mi.add(20) as *mut Rect).write_unaligned(r);
+            let mon = Rect { left: 0, top: 0, right: m.physical_w as i32, bottom: m.physical_h as i32 };
+            let work = Rect { left: m.work_left, top: m.work_top, right: m.work_right, bottom: m.work_bottom };
+            (mi.add(4) as *mut Rect).write_unaligned(mon);
+            (mi.add(20) as *mut Rect).write_unaligned(work);
             (mi.add(36) as *mut u32).write_unaligned(1); // MONITORINFOF_PRIMARY
         }
     }
@@ -671,7 +1291,8 @@ pub extern "win64" fn EnumDisplayMonitors(
     data: isize,
 ) -> i32 {
     if cb != 0 {
-        let mut r = Rect { left: 0, top: 0, right: 1920, bottom: 1080 };
+        let m = obuntu_win_platform::linux_wayland::host_display_metrics();
+        let mut r = Rect { left: 0, top: 0, right: m.physical_w as i32, bottom: m.physical_h as i32 };
         let f: extern "win64" fn(usize, usize, *mut Rect, isize) -> i32 = unsafe { std::mem::transmute(cb) };
         let _ = f(0x4D00_0001, 0, &mut r, data);
     }
@@ -682,7 +1303,19 @@ pub extern "win64" fn IsWindowEnabled(_hwnd: usize) -> i32 { 1 }
 pub extern "win64" fn IsZoomed(_hwnd: usize) -> i32 { 0 }
 pub extern "win64" fn SetForegroundWindow(_hwnd: usize) -> i32 { 1 }
 pub extern "win64" fn BringWindowToTop(_hwnd: usize) -> i32 { 1 }
-pub extern "win64" fn RedrawWindow(_hwnd: usize, _rc: *const Rect, _rgn: usize, _flags: u32) -> i32 { 1 }
+pub extern "win64" fn RedrawWindow(hwnd: usize, rc: *const Rect, _rgn: usize, flags: u32) -> i32 {
+    if hwnd == 0 {
+        return 0;
+    }
+    // RDW_INVALIDATE (0x0001) | RDW_UPDATENOW (0x0100) | RDW_ALLCHILDREN (0x0080)
+    if flags == 0 || (flags & 0x0001) != 0 || (flags & 0x0100) != 0 {
+        let _ = crate::InvalidateRect(hwnd, rc, 1);
+    }
+    if (flags & 0x0100) != 0 {
+        let _ = crate::UpdateWindow(hwnd);
+    }
+    1
+}
 
 static WINDOW_PROPS: OnceLock<Mutex<HashMap<(usize, String), usize>>> = OnceLock::new();
 fn prop_key(name: usize) -> String {
@@ -699,27 +1332,72 @@ pub extern "win64" fn RemovePropW(hwnd: usize, name: usize) -> usize {
     WINDOW_PROPS.get_or_init(|| Mutex::new(HashMap::new())).lock().unwrap().remove(&(hwnd, prop_key(name))).unwrap_or(0)
 }
 
-pub extern "win64" fn CreateFontIndirectW(_lf: *const c_void) -> usize {
-    NEXT_FONT.fetch_add(4, Ordering::Relaxed)
+pub extern "win64" fn CreateFontIndirectW(lf: *const c_void) -> usize {
+    let h = if !lf.is_null() {
+        let raw = unsafe { *(lf as *const i32) };
+        if raw != 0 {
+            raw.unsigned_abs().clamp(8, 128)
+        } else {
+            crate::osmund_theme::spx_u(14)
+        }
+    } else {
+        crate::osmund_theme::spx_u(14)
+    };
+    crate::register_font_height(h)
 }
 
 pub extern "win64" fn GetTextExtentPoint32W(
-    _hdc: usize,
+    hdc: usize,
     text: *const u16,
     c: i32,
     size_out: *mut i32,
 ) -> i32 {
     if size_out.is_null() { return 0; }
-    let len = if c >= 0 {
-        c as i32
-    } else if !text.is_null() {
-        unsafe { obuntu_win_runtime::vfs::read_utf16z(text).chars().count() as i32 }
+    let fh = crate::dc_font_height(hdc);
+    let s = if !text.is_null() && c > 0 {
+        let slice = unsafe { std::slice::from_raw_parts(text, (c as usize).min(4096)) };
+        String::from_utf16_lossy(slice)
+    } else if !text.is_null() && c < 0 {
+        unsafe { obuntu_win_runtime::vfs::read_utf16z(text) }
     } else {
+        String::new()
+    };
+    let w = if s.is_empty() {
         0
+    } else {
+        crate::osmund_theme::measure_text_width(&s, fh)
     };
     unsafe {
-        *size_out = len.saturating_mul(8);
-        *size_out.add(1) = 16;
+        *size_out = w;
+        *size_out.add(1) = fh as i32;
+    }
+    1
+}
+
+pub extern "win64" fn GetTextExtentPoint32A(
+    hdc: usize,
+    text: *const u8,
+    c: i32,
+    size_out: *mut i32,
+) -> i32 {
+    if size_out.is_null() { return 0; }
+    let fh = crate::dc_font_height(hdc);
+    let s = if !text.is_null() && c > 0 {
+        let slice = unsafe { std::slice::from_raw_parts(text, (c as usize).min(4096)) };
+        String::from_utf8_lossy(slice).into_owned()
+    } else if !text.is_null() && c < 0 {
+        unsafe { obuntu_win_runtime::vfs::read_cstr(text) }
+    } else {
+        String::new()
+    };
+    let w = if s.is_empty() {
+        0
+    } else {
+        crate::osmund_theme::measure_text_width(&s, fh)
+    };
+    unsafe {
+        *size_out = w;
+        *size_out.add(1) = fh as i32;
     }
     1
 }
@@ -737,8 +1415,9 @@ pub extern "win64" fn CreateDIBSection(
             let bi_w = (pbmi.add(4) as *const i32).read_unaligned().unsigned_abs().max(1);
             let bi_h_raw = (pbmi.add(8) as *const i32).read_unaligned();
             let bi_h = bi_h_raw.unsigned_abs().max(1);
-            let bi_bpp = (pbmi.add(14) as *const u16).read_unaligned().max(32) as u32;
-            (bi_w.min(4096) as usize, bi_h.min(4096) as usize, bi_bpp as usize, bi_h_raw < 0)
+            let bi_bpp = (pbmi.add(14) as *const u16).read_unaligned();
+            let bpp = if bi_bpp == 24 { 24 } else { 32 };
+            (bi_w.min(4096) as usize, bi_h.min(4096) as usize, bpp, bi_h_raw < 0)
         }
     } else {
         (64, 64, 32, true)
@@ -750,7 +1429,7 @@ pub extern "win64" fn CreateDIBSection(
         unsafe { *ppv_bits = bits };
     }
     let _ = &NEXT_DIB;
-    crate::register_dib_bitmap(w as u32, h as u32, bits as usize, top_down)
+    crate::register_dib_bitmap(w as u32, h as u32, bpp as u16, bits as usize, top_down)
 }
 
 pub extern "win64" fn CreateBitmap(w: i32, h: i32, _planes: u32, _bpp: u32, _bits: *const u8) -> usize {
@@ -779,12 +1458,85 @@ pub extern "win64" fn StretchBlt(
     src: usize,
     sx: i32,
     sy: i32,
-    _sw: i32,
-    _sh: i32,
+    sw: i32,
+    sh: i32,
     _rop: u32,
 ) -> i32 {
-    crate::blit_dc(dst, dx, dy, dw, dh, src, sx, sy)
+    crate::blit_dc_scaled(dst, dx, dy, dw, dh, src, sx, sy, sw, sh)
 }
+
+#[allow(clippy::too_many_arguments)]
+pub extern "win64" fn SetDIBits(
+    _hdc: usize,
+    hbm: usize,
+    start_scan: u32,
+    c_lines: u32,
+    bits: *const u8,
+    pbmi: *const u8,
+    _usage: u32,
+) -> i32 {
+    if hbm == 0 || bits.is_null() || pbmi.is_null() || c_lines == 0 {
+        return 0;
+    }
+    let (bi_w, bi_h, bpp, top_down) = unsafe {
+        let w = (pbmi.add(4) as *const i32).read_unaligned().unsigned_abs().max(1);
+        let h_raw = (pbmi.add(8) as *const i32).read_unaligned();
+        let h = h_raw.unsigned_abs().max(1);
+        let bpp = (pbmi.add(14) as *const u16).read_unaligned();
+        (w.min(4096), h.min(4096), bpp, h_raw < 0)
+    };
+    crate::set_bitmap_dib_bits(hbm, bi_w, bi_h, bpp, top_down, start_scan, c_lines, bits)
+}
+
+pub extern "win64" fn RoundRect(
+    hdc: usize,
+    left: i32,
+    top: i32,
+    right: i32,
+    bottom: i32,
+    _w: i32,
+    _h: i32,
+) -> i32 {
+    crate::Rectangle(hdc, left, top, right, bottom)
+}
+
+pub extern "win64" fn InsertMenuW(hmenu: usize, _pos: u32, flags: u32, id: usize, item: *const u16) -> i32 {
+    let text = if !item.is_null() && (flags & 0x0800) == 0 && (item as usize) > 0x10000 {
+        unsafe { obuntu_win_runtime::vfs::read_utf16z(item) }
+    } else {
+        String::new()
+    };
+    crate::menu_append(hmenu, flags, id, text);
+    1
+}
+pub extern "win64" fn InsertMenuA(hmenu: usize, _pos: u32, flags: u32, id: usize, item: *const u8) -> i32 {
+    let text = if !item.is_null() && (flags & 0x0800) == 0 && (item as usize) > 0x10000 {
+        unsafe { obuntu_win_runtime::vfs::read_cstr(item) }
+    } else {
+        String::new()
+    };
+    crate::menu_append(hmenu, flags, id, text);
+    1
+}
+pub extern "win64" fn SetScrollInfo(_hwnd: usize, _bar: i32, _si: *const c_void, _redraw: i32) -> i32 { 0 }
+pub extern "win64" fn GetScrollInfo(_hwnd: usize, _bar: i32, si: *mut u8) -> i32 {
+    if !si.is_null() {
+        unsafe {
+            let cb = (si as *const u32).read_unaligned();
+            if cb >= 28 {
+                (si.add(8) as *mut i32).write_unaligned(0);   // nMin
+                (si.add(12) as *mut i32).write_unaligned(100);// nMax
+                (si.add(16) as *mut u32).write_unaligned(10); // nPage
+                (si.add(20) as *mut i32).write_unaligned(0);  // nPos
+                (si.add(24) as *mut i32).write_unaligned(0);  // nTrackPos
+            }
+        }
+    }
+    1
+}
+pub extern "win64" fn SetScrollPos(_hwnd: usize, _bar: i32, pos: i32, _redraw: i32) -> i32 { pos }
+pub extern "win64" fn GetScrollPos(_hwnd: usize, _bar: i32) -> i32 { 0 }
+pub extern "win64" fn SetScrollRange(_hwnd: usize, _bar: i32, _min: i32, _max: i32, _redraw: i32) -> i32 { 1 }
 
 pub extern "win64" fn GetClassInfoExW(_inst: usize, _cls: *const u16, _wc: *mut c_void) -> i32 { 0 }
 pub extern "win64" fn SetClassLongPtrW(_hwnd: usize, _idx: i32, _val: isize) -> isize { 0 }
@@ -811,9 +1563,13 @@ pub extern "win64" fn DeferWindowPos(
     hdwp
 }
 pub extern "win64" fn EndDeferWindowPos(_hdwp: usize) -> i32 { 1 }
-pub extern "win64" fn GetUpdateRect(_hwnd: usize, rc: *mut Rect, _erase: i32) -> i32 {
-    if !rc.is_null() { unsafe { *rc = Rect { left: 0, top: 0, right: 800, bottom: 600 }; } }
-    0
+pub extern "win64" fn GetUpdateRect(hwnd: usize, rc: *mut Rect, _erase: i32) -> i32 {
+    if !rc.is_null() {
+        let mut r = Rect::default();
+        crate::GetClientRect(hwnd, &mut r);
+        unsafe { *rc = r };
+    }
+    if crate::window_needs_paint(hwnd) { 1 } else { 0 }
 }
 pub extern "win64" fn WindowFromDC(hdc: usize) -> usize { crate::window_from_dc(hdc) }
 pub extern "win64" fn GetAncestor(hwnd: usize, flags: u32) -> usize { crate::get_ancestor(hwnd, flags) }
@@ -876,6 +1632,30 @@ pub extern "win64" fn PathFindFileNameW(path: *const u16) -> *const u16 {
         cur = unsafe { cur.add(1) };
     }
     last
+}
+pub extern "win64" fn PathGetDriveNumberW(path: *const u16) -> i32 {
+    if path.is_null() { return -1; }
+    let s = unsafe { obuntu_win_runtime::vfs::read_utf16z(path) };
+    let b = s.as_bytes();
+    if b.len() >= 2 && b[1] == b':' {
+        let ch = b[0].to_ascii_uppercase();
+        if ch.is_ascii_uppercase() {
+            return (ch - b'A') as i32;
+        }
+    }
+    -1
+}
+pub extern "win64" fn PathGetDriveNumberA(path: *const u8) -> i32 {
+    if path.is_null() { return -1; }
+    let s = unsafe { obuntu_win_runtime::vfs::read_cstr(path) };
+    let b = s.as_bytes();
+    if b.len() >= 2 && b[1] == b':' {
+        let ch = b[0].to_ascii_uppercase();
+        if ch.is_ascii_uppercase() {
+            return (ch - b'A') as i32;
+        }
+    }
+    -1
 }
 pub extern "win64" fn PathFindExtensionW(path: *const u16) -> *const u16 {
     if path.is_null() { return std::ptr::null(); }
@@ -1001,6 +1781,13 @@ pub fn register_symbols(reg: &SymbolRegistry) {
             ("CheckMenuItem", CheckMenuItem as *const () as usize),
             ("GetMenuItemCount", GetMenuItemCount as *const () as usize),
             ("RemoveMenu", RemoveMenu as *const () as usize),
+            ("InsertMenuW", InsertMenuW as *const () as usize),
+            ("InsertMenuA", InsertMenuA as *const () as usize),
+            ("SetScrollInfo", SetScrollInfo as *const () as usize),
+            ("GetScrollInfo", GetScrollInfo as *const () as usize),
+            ("SetScrollPos", SetScrollPos as *const () as usize),
+            ("GetScrollPos", GetScrollPos as *const () as usize),
+            ("SetScrollRange", SetScrollRange as *const () as usize),
             ("MoveWindow", MoveWindow as *const () as usize),
             ("SetWindowPos", SetWindowPos as *const () as usize),
             ("SetFocus", SetFocus as *const () as usize),
@@ -1036,6 +1823,9 @@ pub fn register_symbols(reg: &SymbolRegistry) {
             ("SetWindowPlacement", SetWindowPlacement as *const () as usize),
             ("SystemParametersInfoW", SystemParametersInfoW as *const () as usize),
             ("GetThreadDpiAwarenessContext", GetThreadDpiAwarenessContext as *const () as usize),
+            ("GetWindowDpiAwarenessContext", GetWindowDpiAwarenessContext as *const () as usize),
+            ("AreDpiAwarenessContextsEqual", AreDpiAwarenessContextsEqual as *const () as usize),
+            ("SetCoalescableTimer", SetCoalescableTimer as *const () as usize),
             ("GetSystemMetricsForDpi", GetSystemMetricsForDpi as *const () as usize),
             ("SystemParametersInfoForDpi", SystemParametersInfoForDpi as *const () as usize),
             ("AdjustWindowRectExForDpi", AdjustWindowRectExForDpi as *const () as usize),
@@ -1093,6 +1883,9 @@ pub fn register_symbols(reg: &SymbolRegistry) {
             ("UnhookWindowsHookEx", UnhookWindowsHookEx as *const () as usize),
             ("CallNextHookEx", CallNextHookEx as *const () as usize),
             ("GetMenuItemID", GetMenuItemID as *const () as usize),
+            ("CheckMenuRadioItem", CheckMenuRadioItem as *const () as usize),
+            ("SetDlgItemInt", SetDlgItemInt as *const () as usize),
+            ("GetDlgItemInt", GetDlgItemInt as *const () as usize),
         ],
     );
     reg.register_many(
@@ -1146,6 +1939,7 @@ pub fn register_symbols(reg: &SymbolRegistry) {
         &[
             ("SHGetSpecialFolderLocation", SHGetSpecialFolderLocation as *const () as usize),
             ("SHGetFileInfoW", SHGetFileInfoW as *const () as usize),
+            ("SHAddToRecentDocs", SHAddToRecentDocs as *const () as usize),
             ("DragAcceptFiles", DragAcceptFiles as *const () as usize),
         ],
     );
@@ -1160,6 +1954,15 @@ pub fn register_symbols(reg: &SymbolRegistry) {
             ("PathIsRelativeW", PathIsRelativeW as *const () as usize),
             ("PathFindFileNameW", PathFindFileNameW as *const () as usize),
             ("PathFindExtensionW", PathFindExtensionW as *const () as usize),
+            ("PathGetDriveNumberW", PathGetDriveNumberW as *const () as usize),
+            ("PathGetDriveNumberA", PathGetDriveNumberA as *const () as usize),
+        ],
+    );
+    reg.register_many(
+        "shcore.dll",
+        &[
+            ("GetDpiForMonitor", GetDpiForMonitor as *const () as usize),
+            ("GetScaleFactorForMonitor", GetScaleFactorForMonitor as *const () as usize),
         ],
     );
     reg.register_many(
@@ -1175,6 +1978,12 @@ pub fn register_symbols(reg: &SymbolRegistry) {
             ("GdipDrawRectangleI", GdipDrawRectangleI as *const () as usize),
             ("GdipFillRectangleI", GdipFillRectangleI as *const () as usize),
             ("GdipDrawImageRectI", GdipDrawImageRectI as *const () as usize),
+            ("GdipDrawImageI", GdipDrawImageI as *const () as usize),
+            ("GdipDrawImageRectRectI", GdipDrawImageRectRectI as *const () as usize),
+            ("GdipDrawImageRectRect", GdipDrawImageRectRect as *const () as usize),
+            ("GdipGetImageWidth", GdipGetImageWidth as *const () as usize),
+            ("GdipGetImageHeight", GdipGetImageHeight as *const () as usize),
+            ("GdipCreateHBITMAPFromBitmap", GdipCreateHBITMAPFromBitmap as *const () as usize),
             ("GdipSetCompositingQuality", GdipOk2 as *const () as usize),
             ("GdipSetSmoothingMode", GdipOk2 as *const () as usize),
             ("GdipSetTextRenderingHint", GdipOk2 as *const () as usize),
@@ -1187,7 +1996,24 @@ pub fn register_symbols(reg: &SymbolRegistry) {
             ("GdipDeletePen", GdipOk1 as *const () as usize),
             ("GdipGraphicsClear", GdipGraphicsClear as *const () as usize),
             ("GdipCreateSolidFill", GdipCreateSolidFill as *const () as usize),
+            ("GdipSetSolidFillColor", GdipSetSolidFillColor as *const () as usize),
             ("GdipCreatePen1", GdipCreatePen1 as *const () as usize),
+            ("GdipCreatePen2", GdipCreatePen2 as *const () as usize),
+            ("GdipCreateBitmapFromHBITMAP", GdipCreateBitmapFromHBITMAP as *const () as usize),
+            ("GdipCreateBitmapFromGdiDib", GdipCreateBitmapFromGdiDib as *const () as usize),
+            ("GdipSetCompositingMode", GdipOk2 as *const () as usize),
+            ("GdipCreateFontFromDC", GdipCreateFontFromDC as *const () as usize),
+            ("GdipDeleteFont", GdipOk1 as *const () as usize),
+            ("GdipStringFormatGetGenericDefault", GdipStringFormatGetGenericDefault as *const () as usize),
+            ("GdipCloneStringFormat", GdipCloneStringFormat as *const () as usize),
+            ("GdipSetStringFormatFlags", GdipOk2 as *const () as usize),
+            ("GdipSetStringFormatLineAlign", GdipOk2 as *const () as usize),
+            ("GdipSetStringFormatTrimming", GdipOk2 as *const () as usize),
+            ("GdipDeleteStringFormat", GdipOk1 as *const () as usize),
+            ("GdipDrawString", GdipDrawString as *const () as usize),
+            ("GdipGetImageEncodersSize", GdipGetImageEncodersSize as *const () as usize),
+            ("GdipGetImageEncoders", GdipGetImageEncoders as *const () as usize),
+            ("GdipSaveImageToFile", GdipSaveImageToFile as *const () as usize),
         ],
     );
     reg.register_many(
@@ -1210,7 +2036,7 @@ pub fn register_symbols(reg: &SymbolRegistry) {
             ("CreateFontIndirectW", CreateFontIndirectW as *const () as usize),
             ("CreateFontIndirectA", CreateFontIndirectW as *const () as usize),
             ("GetTextExtentPoint32W", GetTextExtentPoint32W as *const () as usize),
-            ("GetTextExtentPoint32A", GetTextExtentPoint32W as *const () as usize),
+            ("GetTextExtentPoint32A", GetTextExtentPoint32A as *const () as usize),
             ("GetTextExtentExPointW", GetTextExtentExPointW as *const () as usize),
             ("GetTextExtentExPointA", GetTextExtentExPointA as *const () as usize),
             ("SetMapMode", SetMapMode as *const () as usize),
@@ -1220,6 +2046,14 @@ pub fn register_symbols(reg: &SymbolRegistry) {
             ("CreatePatternBrush", CreatePatternBrush as *const () as usize),
             ("BitBlt", BitBlt as *const () as usize),
             ("StretchBlt", StretchBlt as *const () as usize),
+            ("SetDIBits", SetDIBits as *const () as usize),
+            ("RoundRect", RoundRect as *const () as usize),
+            ("SetViewportOrgEx", SetViewportOrgEx as *const () as usize),
+            ("GetClipBox", GetClipBox as *const () as usize),
+            ("CreateRectRgn", CreateRectRgn as *const () as usize),
+            ("ExtSelectClipRgn", ExtSelectClipRgn as *const () as usize),
+            ("GetObjectA", GetObjectA as *const () as usize),
+            ("GetObjectW", GetObjectA as *const () as usize),
             ("SetTextAlign", SetTextAlign as *const () as usize),
             ("EnumFontFamiliesExW", EnumFontFamiliesExW as *const () as usize),
         ],

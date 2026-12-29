@@ -5,7 +5,9 @@ use obuntu_win_runtime::apiset::SymbolRegistry;
 use obuntu_win_runtime::registry::RegValue;
 use obuntu_win_runtime::vfs::{read_cstr, read_utf16z, write_cstr, write_utf16z};
 use obuntu_win_runtime::WinRuntime;
+use std::collections::HashMap;
 use std::ffi::c_void;
+use std::sync::{Mutex, OnceLock};
 
 const ERROR_SUCCESS: i32 = 0;
 const ERROR_FILE_NOT_FOUND: i32 = 2;
@@ -282,6 +284,63 @@ pub extern "win64" fn CryptGenRandom(_prov: usize, len: u32, buf: *mut u8) -> i3
 }
 pub extern "win64" fn CryptReleaseContext(_prov: usize, _flags: u32) -> i32 { 1 }
 
+static CRYPT_HASHES: OnceLock<Mutex<HashMap<usize, Vec<u8>>>> = OnceLock::new();
+static NEXT_HASH: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0xC002_0001);
+
+pub extern "win64" fn CryptCreateHash(_prov: usize, _alg: u32, _key: usize, _flags: u32, out: *mut usize) -> i32 {
+    let h = NEXT_HASH.fetch_add(4, std::sync::atomic::Ordering::Relaxed);
+    CRYPT_HASHES.get_or_init(|| Mutex::new(HashMap::new())).lock().unwrap().insert(h, Vec::new());
+    if !out.is_null() { unsafe { *out = h }; }
+    1
+}
+pub extern "win64" fn CryptHashData(h: usize, data: *const u8, len: u32, _flags: u32) -> i32 {
+    if !data.is_null() && len > 0 {
+        let slice = unsafe { std::slice::from_raw_parts(data, len as usize) };
+        if let Some(buf) = CRYPT_HASHES.get_or_init(|| Mutex::new(HashMap::new())).lock().unwrap().get_mut(&h) {
+            buf.extend_from_slice(slice);
+        }
+    }
+    1
+}
+pub extern "win64" fn CryptGetHashParam(h: usize, param: u32, out: *mut u8, len_ptr: *mut u32, _flags: u32) -> i32 {
+    if len_ptr.is_null() { return 0; }
+    // HP_HASHSIZE = 0x0004, HP_HASHVAL = 0x0002
+    if param == 4 {
+        unsafe {
+            if !out.is_null() && *len_ptr >= 4 { *(out as *mut u32) = 16; }
+            *len_ptr = 4;
+        }
+        return 1;
+    }
+    let data = CRYPT_HASHES.get_or_init(|| Mutex::new(HashMap::new())).lock().unwrap().get(&h).cloned().unwrap_or_default();
+    // Deterministic 128-bit digest (dual FNV-1a lanes) for thumbnail/cache keys
+    let mut h1: u64 = 0xcbf29ce484222325;
+    let mut h2: u64 = 0x84222325cbf29ce4;
+    for &b in &data {
+        h1 ^= b as u64;
+        h1 = h1.wrapping_mul(0x100000001b3);
+        h2 ^= (b as u64).wrapping_add(0x9e);
+        h2 = h2.wrapping_mul(0x100000001b3);
+    }
+    let mut digest = [0u8; 16];
+    digest[0..8].copy_from_slice(&h1.to_le_bytes());
+    digest[8..16].copy_from_slice(&h2.to_le_bytes());
+    unsafe {
+        if out.is_null() {
+            *len_ptr = 16;
+        } else {
+            let n = (*len_ptr as usize).min(16);
+            std::ptr::copy_nonoverlapping(digest.as_ptr(), out, n);
+            *len_ptr = n as u32;
+        }
+    }
+    1
+}
+pub extern "win64" fn CryptDestroyHash(h: usize) -> i32 {
+    CRYPT_HASHES.get_or_init(|| Mutex::new(HashMap::new())).lock().unwrap().remove(&h);
+    1
+}
+
 pub fn register_symbols(reg: &SymbolRegistry) {
     reg.register_many(
         "advapi32.dll",
@@ -304,6 +363,10 @@ pub fn register_symbols(reg: &SymbolRegistry) {
             ("CryptAcquireContextA", CryptAcquireContextA as *const () as usize),
             ("CryptGenRandom", CryptGenRandom as *const () as usize),
             ("CryptReleaseContext", CryptReleaseContext as *const () as usize),
+            ("CryptCreateHash", CryptCreateHash as *const () as usize),
+            ("CryptHashData", CryptHashData as *const () as usize),
+            ("CryptGetHashParam", CryptGetHashParam as *const () as usize),
+            ("CryptDestroyHash", CryptDestroyHash as *const () as usize),
         ],
     );
 }

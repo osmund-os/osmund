@@ -5,6 +5,7 @@
 #![allow(non_snake_case, non_camel_case_types)]
 
 pub mod gui_ext;
+pub mod osmund_theme;
 pub mod winrt;
 
 use obuntu_win_ntdll::{RtlAllocateHeap, RtlFreeHeap, RtlReAllocateHeap};
@@ -165,6 +166,7 @@ pub struct WindowState {
     pub height: u32,
     pub visible: bool,
     pub needs_paint: bool,
+    pub app_painted: bool,
     pub user_data: isize,
     pub extra_longs: HashMap<i32, isize>,
     pub rgba: Vec<u8>,
@@ -176,7 +178,8 @@ impl WindowState {
     fn ensure_rgba(&mut self) {
         let want = (self.width as usize).saturating_mul(self.height as usize).saturating_mul(4);
         if self.rgba.len() != want && want > 0 {
-            self.rgba = alloc_filled_rgba(self.width, self.height, [24, 26, 32, 255]);
+            let pal = osmund_theme::active_palette();
+            self.rgba = alloc_filled_rgba(self.width, self.height, pal.window_bg_bot);
         }
     }
 }
@@ -246,16 +249,17 @@ enum GdiObject {
     Brush { color_rgb: u32 },
     Pen { color_rgb: u32, width: i32 },
     Font { height: u32 },
-    Bitmap { width: u32, height: u32, rgba: Vec<u8>, dib_bits: Option<usize>, top_down: bool },
+    Bitmap { width: u32, height: u32, bpp: u16, rgba: Vec<u8>, dib_bits: Option<usize>, top_down: bool },
 }
 
-pub(crate) fn register_dib_bitmap(w: u32, h: u32, bits: usize, top_down: bool) -> usize {
+pub(crate) fn register_dib_bitmap(w: u32, h: u32, bpp: u16, bits: usize, top_down: bool) -> usize {
     let mut g = gui().lock().unwrap();
     let id = g.next_gdi;
     g.next_gdi += 4;
     g.gdi_objs.insert(id, GdiObject::Bitmap {
         width: w,
         height: h,
+        bpp: if bpp == 24 { 24 } else { 32 },
         rgba: Vec::new(),
         dib_bits: Some(bits),
         top_down,
@@ -271,11 +275,200 @@ pub(crate) fn register_plain_bitmap(w: u32, h: u32) -> usize {
     g.gdi_objs.insert(id, GdiObject::Bitmap {
         width: w,
         height: h,
+        bpp: 32,
         rgba: Vec::new(),
         dib_bits: None,
         top_down: true,
     });
     id
+}
+
+pub(crate) fn register_rgba_bitmap(w: u32, h: u32, rgba: Vec<u8>) -> usize {
+    let mut g = gui().lock().unwrap();
+    let id = g.next_gdi;
+    g.next_gdi += 4;
+    g.gdi_objs.insert(id, GdiObject::Bitmap {
+        width: w,
+        height: h,
+        bpp: 32,
+        rgba,
+        dib_bits: None,
+        top_down: true,
+    });
+    id
+}
+
+pub(crate) fn snapshot_hbitmap_rgba(hbm: usize) -> Option<(u32, u32, Vec<u8>)> {
+    let g = gui().lock().unwrap();
+    let Some(GdiObject::Bitmap { width, height, bpp, rgba, dib_bits, top_down }) = g.gdi_objs.get(&hbm) else {
+        return None;
+    };
+    let (w, h, bpp) = (*width, *height, *bpp);
+    if w == 0 || h == 0 {
+        return None;
+    }
+    if let Some(ptr) = dib_bits {
+        if *ptr != 0 {
+            let p = *ptr as *const u8;
+            let mut out = vec![0u8; (w as usize) * (h as usize) * 4];
+            if bpp == 24 {
+                let stride = ((w as usize) * 3 + 3) & !3;
+                for y in 0..(h as usize) {
+                    let sy = if *top_down { y } else { (h as usize) - 1 - y };
+                    let s_row = sy * stride;
+                    let d_row = y * (w as usize) * 4;
+                    for x in 0..(w as usize) {
+                        let so = s_row + x * 3;
+                        let doff = d_row + x * 4;
+                        unsafe {
+                            out[doff] = *p.add(so + 2);
+                            out[doff + 1] = *p.add(so + 1);
+                            out[doff + 2] = *p.add(so);
+                            out[doff + 3] = 255;
+                        }
+                    }
+                }
+            } else {
+                for y in 0..(h as usize) {
+                    let sy = if *top_down { y } else { (h as usize) - 1 - y };
+                    let s_off = sy * (w as usize) * 4;
+                    let d_off = y * (w as usize) * 4;
+                    let sp = unsafe { p.add(s_off) as *const u32 };
+                    let dp = unsafe { out.as_mut_ptr().add(d_off) as *mut u32 };
+                    for x in 0..(w as usize) {
+                        let bgra = unsafe { sp.add(x).read_unaligned() };
+                        let px = ((bgra & 0x00FF_00FF).rotate_left(16)) | (bgra & 0x0000_FF00) | 0xFF00_0000;
+                        unsafe { dp.add(x).write_unaligned(px) };
+                    }
+                }
+            }
+            return Some((w, h, out));
+        }
+    }
+    if !rgba.is_empty() {
+        return Some((w, h, rgba.clone()));
+    }
+    None
+}
+
+pub(crate) fn dc_draw_text_rgba(hdc: usize, x: i32, y: i32, max_w: i32, text: &str, px_size: u32, color: [u8; 4]) {
+    if text.is_empty() {
+        return;
+    }
+    let mut g = gui().lock().unwrap();
+    let _ = with_dc_surface_mut(&mut g, hdc, |buf, bw, bh| {
+        let clip_w = if max_w > 0 { max_w } else { (bw as i32 - x).max(0) };
+        osmund_theme::draw_text_clipped(buf, bw, bh, x, y, clip_w, text, px_size.clamp(8, 96), color);
+    });
+}
+
+pub(crate) fn dc_surface_size(hdc: usize) -> (i32, i32) {
+    let g = gui().lock().unwrap();
+    let Some(dc) = g.dcs.get(&hdc) else { return (800, 600) };
+    if dc.hwnd != 0 {
+        if let Some(w) = g.windows.get(&dc.hwnd) {
+            return (w.width as i32, w.height as i32);
+        }
+    }
+    if let Some(GdiObject::Bitmap { width, height, .. }) = g.gdi_objs.get(&dc.selected_bitmap) {
+        return (*width as i32, *height as i32);
+    }
+    (dc.width as i32, dc.height as i32)
+}
+
+pub(crate) fn set_bitmap_dib_bits(
+    hbm: usize,
+    bi_w: u32,
+    bi_h: u32,
+    bpp: u16,
+    top_down: bool,
+    start_scan: u32,
+    c_lines: u32,
+    bits: *const u8,
+) -> i32 {
+    let mut g = gui().lock().unwrap();
+    let Some(GdiObject::Bitmap { width, height, rgba, .. }) = g.gdi_objs.get_mut(&hbm) else {
+        return 0;
+    };
+    let (dw, dh) = (*width, *height);
+    if dw == 0 || dh == 0 {
+        return 0;
+    }
+    let want = (dw as usize).saturating_mul(dh as usize).saturating_mul(4);
+    if rgba.len() != want {
+        rgba.resize(want, 255);
+    }
+    let bpp_usize = (bpp as usize).max(24);
+    let src_stride = ((bi_w as usize) * bpp_usize + 31) / 32 * 4;
+    let copy_w = (dw.min(bi_w)) as usize;
+    let lines = c_lines.min(bi_h.saturating_sub(start_scan)).min(dh) as usize;
+    for i in 0..lines {
+        let src_row = i;
+        let dst_y = if top_down {
+            (start_scan as usize) + i
+        } else {
+            (dh as usize).saturating_sub(1 + (start_scan as usize) + i)
+        };
+        if dst_y >= dh as usize { continue; }
+        for x in 0..copy_w {
+            let doff = (dst_y * (dw as usize) + x) * 4;
+            if bpp == 24 {
+                let soff = src_row * src_stride + x * 3;
+                unsafe {
+                    rgba[doff] = *bits.add(soff + 2);
+                    rgba[doff + 1] = *bits.add(soff + 1);
+                    rgba[doff + 2] = *bits.add(soff);
+                    rgba[doff + 3] = 255;
+                }
+            } else {
+                let soff = src_row * src_stride + x * 4;
+                unsafe {
+                    rgba[doff] = *bits.add(soff + 2);
+                    rgba[doff + 1] = *bits.add(soff + 1);
+                    rgba[doff + 2] = *bits.add(soff);
+                    rgba[doff + 3] = 255;
+                }
+            }
+        }
+    }
+    lines as i32
+}
+
+pub(crate) fn register_font_height(height: u32) -> usize {
+    let mut g = gui().lock().unwrap();
+    let id = g.next_gdi;
+    g.next_gdi += 4;
+    g.gdi_objs.insert(id, GdiObject::Font { height: height.clamp(8, 128) });
+    id
+}
+
+pub(crate) fn dc_font_height(hdc: usize) -> u32 {
+    let g = gui().lock().unwrap();
+    let default_h = osmund_theme::spx_u(15);
+    let Some(dc) = g.dcs.get(&hdc) else { return default_h };
+    match g.gdi_objs.get(&dc.selected_font) {
+        Some(GdiObject::Font { height }) if *height > 0 => *height,
+        _ => default_h,
+    }
+}
+
+/// Computes DPI-scaled `(titlebar_h, menubar_h)` for a top-level window so client layout,
+/// `GetClientRect`, `AdjustWindowRectEx`, pointer hit-testing, and compositor align 1:1.
+fn toplevel_chrome_heights(g: &GuiState, hwnd: usize) -> (i32, i32) {
+    let Some(top) = g.windows.get(&hwnd) else { return (0, 0) };
+    if top.parent != 0 || (top.style & WS_CHILD) != 0 {
+        return (0, 0);
+    }
+    let has_caption = !top.title.is_empty() || (top.style & 0x00C0_0000) != 0;
+    let has_menu = g
+        .window_menus
+        .get(&hwnd)
+        .and_then(|mh| g.menus.get(mh))
+        .map(|m| m.items.iter().any(|it| !it.text.is_empty()))
+        .unwrap_or(false);
+    let titlebar_h = if has_caption { osmund_theme::spx(34) } else { 0 };
+    let menubar_h = if has_menu { osmund_theme::spx(26) } else { 0 };
+    (titlebar_h, menubar_h)
 }
 
 pub(crate) fn window_from_dc(hdc: usize) -> usize {
@@ -324,25 +517,191 @@ pub(crate) fn get_ancestor(hwnd: usize, flags: u32) -> usize {
 }
 
 pub(crate) fn update_window_rect(hwnd: usize, x: i32, y: i32, w: i32, h: i32, move_xy: bool, resize_wh: bool) {
-    let mut g = gui().lock().unwrap();
-    if let Some(win) = g.windows.get_mut(&hwnd) {
-        if move_xy {
-            win.x = x;
-            win.y = y;
-        }
-        if resize_wh && w > 0 && h > 0 {
-            let nw = (w as u32).min(3840);
-            let nh = (h as u32).min(2160);
-            if nw != win.width || nh != win.height {
-                win.width = nw;
-                win.height = nh;
-                // Only allocate RGBA framebuffer for already-visible/allocated top-level windows!
-                if win.parent == 0 && (win.visible || !win.rgba.is_empty()) {
-                    win.rgba = alloc_filled_rgba(nw, nh, [28, 31, 38, 255]);
+    let mut size_event: Option<(usize, u32, u32)> = None;
+    {
+        let mut g = gui().lock().unwrap();
+        let (th_c, mh_c) = toplevel_chrome_heights(&g, hwnd);
+        let mut queue_paint = false;
+        if let Some(win) = g.windows.get_mut(&hwnd) {
+            if move_xy {
+                win.x = x;
+                win.y = y;
+            }
+            if resize_wh && w > 0 && h > 0 {
+                let nw = (w as u32).min(3840);
+                let nh = (h as u32).min(2160);
+                if nw != win.width || nh != win.height {
+                    win.width = nw;
+                    win.height = nh;
+                    win.needs_paint = true;
+                    if win.parent == 0 && (win.visible || !win.rgba.is_empty()) {
+                        let pal = osmund_theme::active_palette();
+                        win.rgba = alloc_filled_rgba(nw, nh, pal.window_bg_bot);
+                    } else if !win.rgba.is_empty() {
+                        win.rgba.clear();
+                        win.app_painted = false;
+                    }
+                    if win.visible && win.wnd_proc != 0 && win.wnd_proc != (DefWindowProcW as *const () as usize) {
+                        queue_paint = true;
+                    }
+                    if win.wnd_proc != 0 {
+                        let ch = (nh as i32 - th_c - mh_c).max(1) as u32;
+                        size_event = Some((win.wnd_proc, nw, ch));
+                    }
                 }
             }
         }
+        if queue_paint {
+            g.msg_queue.push_back(Msg { hwnd, message: WM_PAINT, ..Default::default() });
+        }
     }
+    if let Some((wp, nw, nh)) = size_event {
+        thread_local! {
+            static IN_WM_SIZE: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+        }
+        let depth = IN_WM_SIZE.with(|c| c.get());
+        if depth < 4 {
+            IN_WM_SIZE.with(|c| c.set(depth + 1));
+            let f: WndProcFn = unsafe { std::mem::transmute(wp) };
+            let lp = (((nh & 0xFFFF) << 16) | (nw & 0xFFFF)) as isize;
+            let _ = f(hwnd, WM_SIZE, 0, lp);
+            IN_WM_SIZE.with(|c| c.set(depth));
+        }
+    }
+}
+
+pub(crate) fn window_needs_paint(hwnd: usize) -> bool {
+    gui().lock().unwrap().windows.get(&hwnd).map(|w| w.needs_paint).unwrap_or(false)
+}
+
+pub(crate) fn show_window_from_swp(hwnd: usize, show: bool) {
+    let _ = ShowWindow(hwnd, if show { 5 } else { 0 });
+}
+
+fn find_toplevel_ancestor(g: &GuiState, mut hwnd: usize) -> usize {
+    for _ in 0..32 {
+        let Some(w) = g.windows.get(&hwnd) else { return hwnd };
+        if w.parent == 0 {
+            return hwnd;
+        }
+        hwnd = w.parent;
+    }
+    hwnd
+}
+
+/// Unified GDI / GDI+ drawing target supporting BOTH Window DCs AND Double-Buffered Memory DCs!
+fn with_dc_surface_mut<F>(g: &mut GuiState, hdc: usize, f: F) -> bool
+where
+    F: FnOnce(&mut [u8], u32, u32),
+{
+    let Some((hwnd, sel_bmp)) = g.dcs.get(&hdc).map(|d| (d.hwnd, d.selected_bitmap)) else {
+        return false;
+    };
+    if hwnd != 0 {
+        let Some(win) = g.windows.get_mut(&hwnd) else { return false };
+        win.ensure_rgba();
+        win.app_painted = true;
+        let (w, h) = (win.width, win.height);
+        f(&mut win.rgba, w, h);
+        return true;
+    }
+    if sel_bmp != 0 {
+        if let Some(GdiObject::Bitmap { width, height, rgba, dib_bits, .. }) = g.gdi_objs.get_mut(&sel_bmp) {
+            let (w, h) = (*width, *height);
+            let want = (w as usize).saturating_mul(h as usize).saturating_mul(4);
+            if want == 0 {
+                return false;
+            }
+            if let Some(ptr) = dib_bits {
+                if *ptr != 0 {
+                    let slice = unsafe { std::slice::from_raw_parts_mut(*ptr as *mut u8, want) };
+                    f(slice, w, h);
+                    return true;
+                }
+            }
+            if rgba.len() != want {
+                rgba.resize(want, 0);
+            }
+            f(rgba, w, h);
+            return true;
+        }
+    }
+    false
+}
+
+pub(crate) fn dc_clear_rgba(hdc: usize, color: [u8; 4]) {
+    let mut g = gui().lock().unwrap();
+    let _ = with_dc_surface_mut(&mut g, hdc, |buf, w, h| {
+        fill_rect_rgba(buf, w, h, 0, 0, w as i32, h as i32, color);
+    });
+}
+
+pub(crate) fn dc_fill_rect_rgba(hdc: usize, x: i32, y: i32, w: i32, h: i32, color: [u8; 4]) {
+    let mut g = gui().lock().unwrap();
+    let _ = with_dc_surface_mut(&mut g, hdc, |buf, bw, bh| {
+        if color[3] == 255 {
+            fill_rect_rgba(buf, bw, bh, x, y, x + w, y + h, color);
+        } else {
+            let x0 = x.clamp(0, bw as i32);
+            let x1 = (x + w).clamp(0, bw as i32);
+            let y0 = y.clamp(0, bh as i32);
+            let y1 = (y + h).clamp(0, bh as i32);
+            let stride = bw as usize;
+            for yy in y0..y1 {
+                for xx in x0..x1 {
+                    let idx = ((yy as usize) * stride + xx as usize) * 4;
+                    osmund_theme::blend_pixel(buf, idx, color);
+                }
+            }
+        }
+    });
+}
+
+pub(crate) fn dc_stroke_rect_rgba(hdc: usize, x: i32, y: i32, w: i32, h: i32, color: [u8; 4]) {
+    let mut g = gui().lock().unwrap();
+    let _ = with_dc_surface_mut(&mut g, hdc, |buf, bw, bh| {
+        draw_rect_border(buf, bw, bh, x, y, w, h, color);
+    });
+}
+
+pub(crate) fn dc_draw_line_rgba(hdc: usize, x1: i32, y1: i32, x2: i32, y2: i32, color: [u8; 4]) {
+    let mut g = gui().lock().unwrap();
+    let _ = with_dc_surface_mut(&mut g, hdc, |buf, bw, bh| {
+        draw_line_rgba(buf, bw, bh, x1, y1, x2, y2, color);
+    });
+}
+
+pub(crate) fn dc_blit_rgba(hdc: usize, dx: i32, dy: i32, dw: i32, dh: i32, src: &[u8], sw: u32, sh: u32) {
+    if src.is_empty() || sw == 0 || sh == 0 || dw <= 0 || dh <= 0 {
+        return;
+    }
+    let mut g = gui().lock().unwrap();
+    let _ = with_dc_surface_mut(&mut g, hdc, |buf, bw, bh| {
+        if dw as u32 == sw && dh as u32 == sh {
+            blit_rgba_rows(src, sw, sh, buf, bw, bh, dx, dy, dw, dh, 0, 0);
+        } else {
+            let x0 = dx.clamp(0, bw as i32);
+            let x1 = (dx + dw).clamp(0, bw as i32);
+            let y0 = dy.clamp(0, bh as i32);
+            let y1 = (dy + dh).clamp(0, bh as i32);
+            let stride = bw as usize;
+            for yy in y0..y1 {
+                let sy = ((((yy - dy) as u64) * (sh as u64)) / (dh as u64)).min(sh as u64 - 1) as usize;
+                for xx in x0..x1 {
+                    let sx = ((((xx - dx) as u64) * (sw as u64)) / (dw as u64)).min(sw as u64 - 1) as usize;
+                    let soff = (sy * (sw as usize) + sx) * 4;
+                    let doff = ((yy as usize) * stride + xx as usize) * 4;
+                    if soff + 4 <= src.len() && doff + 4 <= buf.len() {
+                        osmund_theme::blend_pixel(
+                            buf,
+                            doff,
+                            [src[soff], src[soff + 1], src[soff + 2], src[soff + 3]],
+                        );
+                    }
+                }
+            }
+        }
+    });
 }
 
 fn draw_rect_fill(buf: &mut [u8], bw: u32, bh: u32, x: i32, y: i32, w: i32, h: i32, rgba: [u8; 4]) {
@@ -373,101 +732,789 @@ fn draw_rect_border(buf: &mut [u8], bw: u32, bh: u32, x: i32, y: i32, w: i32, h:
     draw_rect_fill(buf, bw, bh, x + w - 1, y, 1, h, rgba);
 }
 
-fn draw_text_ft(buf: &mut [u8], bw: u32, bh: u32, x: i32, y: i32, text: &str, px_size: u32, color: [u8; 4]) {
-    if text.is_empty() { return; }
-    let glyphs = rasterize_text(text, px_size);
-    let mut pen_x = x;
-    let baseline = y + (px_size as i32);
-    for g in glyphs {
-        let gx = pen_x + g.bearing_x;
-        let gy = baseline - g.bearing_y;
-        for row in 0..g.height {
-            let dy = gy + row as i32;
-            if dy < 0 || dy >= bh as i32 { continue; }
-            for col in 0..g.width {
-                let dx = gx + col as i32;
-                if dx < 0 || dx >= bw as i32 { continue; }
-                let a = g.alpha[(row * g.width + col) as usize] as u32;
-                if a == 0 { continue; }
-                let idx = ((dy as u32 * bw + dx as u32) * 4) as usize;
-                if idx + 4 <= buf.len() {
-                    let inv = 255 - a;
-                    buf[idx] = ((color[0] as u32 * a + buf[idx] as u32 * inv) / 255) as u8;
-                    buf[idx + 1] = ((color[1] as u32 * a + buf[idx + 1] as u32 * inv) / 255) as u8;
-                    buf[idx + 2] = ((color[2] as u32 * a + buf[idx + 2] as u32 * inv) / 255) as u8;
-                    buf[idx + 3] = 255;
-                }
-            }
+struct ChildDrawItem {
+    abs_x: i32,
+    abs_y: i32,
+    w: u32,
+    h: u32,
+    style: u32,
+    class_name: String,
+    title: String,
+    focused: bool,
+    app_painted: bool,
+    rgba: Vec<u8>,
+    ctrl_text: String,
+    checked: u32,
+    items: Vec<String>,
+    selected_idx: i32,
+    tree_items: Vec<(usize, String)>,
+    tree_selected: usize,
+    lv_columns: Vec<(String, i32)>,
+    lv_rows: Vec<Vec<String>>,
+    tabs: Vec<String>,
+    tab_sel: i32,
+}
+
+fn collect_visible_children(
+    g: &GuiState,
+    parent: usize,
+    ox: i32,
+    oy: i32,
+    depth: u32,
+    out: &mut Vec<ChildDrawItem>,
+) {
+    if depth > 12 {
+        return;
+    }
+    let order = g.window_order.clone();
+    for h in order {
+        let Some(w) = g.windows.get(&h) else { continue };
+        if w.parent != parent || !w.visible || w.width == 0 || w.height == 0 {
+            continue;
         }
-        pen_x += g.advance_x;
+        let ax = ox + w.x;
+        let ay = oy + w.y;
+        let cs = g.controls.get(&h);
+        out.push(ChildDrawItem {
+            abs_x: ax,
+            abs_y: ay,
+            w: w.width,
+            h: w.height,
+            style: w.style,
+            class_name: w.class_name.clone(),
+            title: w.title.clone(),
+            focused: g.focused_hwnd == h,
+            app_painted: w.app_painted,
+            rgba: if w.app_painted { w.rgba.clone() } else { Vec::new() },
+            ctrl_text: w.title.clone(),
+            checked: cs.map(|c| c.checked).unwrap_or(0),
+            items: cs.map(|c| c.items.clone()).unwrap_or_default(),
+            selected_idx: cs.map(|c| c.cur_sel as i32).unwrap_or(-1),
+            tree_items: cs.map(|c| c.tree_items.clone()).unwrap_or_default(),
+            tree_selected: cs.map(|c| c.tree_selected).unwrap_or(0),
+            lv_columns: cs.map(|c| c.lv_columns.clone()).unwrap_or_default(),
+            lv_rows: cs.map(|c| c.lv_rows.clone()).unwrap_or_default(),
+            tabs: cs.map(|c| c.tabs.clone()).unwrap_or_default(),
+            tab_sel: cs.map(|c| c.tab_sel as i32).unwrap_or(0),
+        });
+        collect_visible_children(g, h, ax, ay, depth + 1, out);
     }
 }
 
 fn composite_children_into_toplevel(g: &mut GuiState, toplevel_hwnd: usize) {
-    let children: Vec<(i32, i32, u32, u32, String, String)> = g
-        .windows
-        .values()
-        .filter(|w| w.parent == toplevel_hwnd && w.width > 0 && w.height > 0)
-        .map(|w| (w.x, w.y, w.width, w.height, w.class_name.clone(), w.title.clone()))
-        .collect();
+    let pal = osmund_theme::active_palette();
+    let (tw, th, top_title, top_app_painted) = {
+        let Some(top) = g.windows.get(&toplevel_hwnd) else { return };
+        if top.parent != 0 { return; }
+        (top.width, top.height, top.title.clone(), top.app_painted)
+    };
+    if tw == 0 || th == 0 {
+        return;
+    }
+
+    let menu_items: Vec<String> = g
+        .window_menus
+        .get(&toplevel_hwnd)
+        .and_then(|mh| g.menus.get(mh))
+        .map(|menu| {
+            menu.items
+                .iter()
+                .filter(|it| !it.text.is_empty())
+                .map(|it| osmund_theme::strip_mnemonic(&it.text))
+                .collect()
+        })
+        .unwrap_or_default();
+
+    let (titlebar_h, menubar_h) = toplevel_chrome_heights(g, toplevel_hwnd);
+    let client_y0 = titlebar_h + menubar_h;
+    let font_title = osmund_theme::spx_u(14);
+    let font_ui = osmund_theme::spx_u(12);
+    let font_h = font_ui as i32;
+
+    let mut children = Vec::new();
+    collect_visible_children(g, toplevel_hwnd, 0, client_y0, 0, &mut children);
+
     let Some(top) = g.windows.get_mut(&toplevel_hwnd) else { return };
-    if top.parent != 0 { return; }
-    let (tw, th) = (top.width, top.height);
-    if children.is_empty() { return; }
-    // Render a sleek native Obuntu top chrome header if title is non-empty
-    if !top.title.is_empty() {
-        draw_rect_fill(&mut top.rgba, tw, th, 0, 0, tw as i32, 28, [36, 40, 52, 255]);
-        draw_rect_fill(&mut top.rgba, tw, th, 0, 28, tw as i32, 1, [64, 72, 92, 255]);
-        draw_text_ft(&mut top.rgba, tw, th, 10, 6, &top.title, 14, [235, 240, 250, 255]);
+    top.ensure_rgba();
+
+    // Base OSmund Liquid Glass backdrop gradient (preserve direct app GDI/GDI+ canvas when app painted!)
+    if !top_app_painted {
+        osmund_theme::fill_vertical_gradient(
+            &mut top.rgba,
+            tw,
+            th,
+            0,
+            0,
+            tw as i32,
+            th as i32,
+            pal.window_bg_top,
+            pal.window_bg_bot,
+        );
     }
-    for (cx, cy, cw, ch, cls, label) in children {
-        let lower = cls.to_ascii_lowercase();
-        let (fill, border, fg) = if lower.contains("scintilla") || lower.contains("edit") {
-            ([22, 25, 32, 255], [70, 82, 104, 255], [225, 232, 245, 255])
-        } else if lower.contains("button") {
-            ([50, 58, 74, 255], [96, 112, 140, 255], [240, 244, 252, 255])
-        } else if lower.contains("toolbar") || lower.contains("rebar") || lower.contains("tab") || lower.contains("status") {
-            ([34, 38, 48, 255], [64, 72, 90, 255], [210, 218, 232, 255])
-        } else {
-            ([30, 34, 42, 255], [58, 66, 82, 255], [220, 226, 238, 255])
-        };
-        let yy = cy.max(29);
-        draw_rect_fill(&mut top.rgba, tw, th, cx, yy, cw as i32, ch as i32, fill);
-        draw_rect_border(&mut top.rgba, tw, th, cx, yy, cw as i32, ch as i32, border);
-        let text = if !label.is_empty() { label } else { cls };
-        draw_text_ft(&mut top.rgba, tw, th, cx + 6, yy + 4, &text, 12, fg);
+
+    // 1. Sleek DPI-Scaled OSmund Liquid Glass Titlebar Chrome
+    if titlebar_h > 0 {
+        osmund_theme::fill_vertical_gradient(
+            &mut top.rgba,
+            tw,
+            th,
+            0,
+            0,
+            tw as i32,
+            titlebar_h,
+            pal.titlebar_top,
+            pal.titlebar_bot,
+        );
+        // 1px specular top rim + crisp bottom divider
+        for xx in 0..(tw as usize) {
+            osmund_theme::blend_pixel(&mut top.rgba, xx * 4, pal.specular_rim);
+        }
+        draw_rect_fill(&mut top.rgba, tw, th, 0, titlebar_h - 1, tw as i32, 1, pal.border);
+
+        // Mini OSmund Ring + Scarlet Arc emblem on left
+        let cy = titlebar_h as f32 * 0.5;
+        osmund_theme::draw_osmund_title_emblem(
+            &mut top.rgba,
+            tw,
+            th,
+            osmund_theme::spx_f(18.0),
+            cy,
+            osmund_theme::spx_f(7.5),
+            pal.is_dark,
+        );
+        let clean_title = osmund_theme::strip_mnemonic(&top_title);
+        let title_str = if clean_title.is_empty() { "OSmund Windows App" } else { &clean_title };
+        osmund_theme::draw_text_clipped(
+            &mut top.rgba,
+            tw,
+            th,
+            osmund_theme::spx(34),
+            ((titlebar_h - font_title as i32) / 2).max(2),
+            (tw as i32 - osmund_theme::spx(124)).max(40),
+            title_str,
+            font_title,
+            pal.fg,
+        );
+
+        // Right-side OSmund glass window pills (minimize, maximize, Scarlet close)
+        let rx = tw as i32;
+        if rx > osmund_theme::spx(140) {
+            let pr = osmund_theme::spx_f(5.5);
+            osmund_theme::draw_circle(&mut top.rgba, tw, th, (rx - osmund_theme::spx(66)) as f32, cy, pr, pal.button_top, pal.border);
+            osmund_theme::draw_circle(&mut top.rgba, tw, th, (rx - osmund_theme::spx(44)) as f32, cy, pr, pal.button_top, pal.border);
+            osmund_theme::draw_circle(&mut top.rgba, tw, th, (rx - osmund_theme::spx(22)) as f32, cy, pr, pal.accent_top, pal.accent_bot);
+        }
     }
+
+    // 2. Real Win32 MenuBar (File, Edit, Search, View, ...)
+    if menubar_h > 0 {
+        draw_rect_fill(&mut top.rgba, tw, th, 0, titlebar_h, tw as i32, menubar_h, pal.menubar_bg);
+        draw_rect_fill(&mut top.rgba, tw, th, 0, titlebar_h + menubar_h - 1, tw as i32, 1, pal.border_subtle);
+        let mut mx = osmund_theme::spx(12);
+        let m_ty = titlebar_h + ((menubar_h - font_h) / 2).max(2);
+        for label in &menu_items {
+            let w_txt = osmund_theme::measure_text_width(label, font_ui).max(osmund_theme::spx(24));
+            if mx + w_txt > tw as i32 - osmund_theme::spx(8) {
+                break;
+            }
+            osmund_theme::draw_text_clipped(&mut top.rgba, tw, th, mx, m_ty, w_txt + osmund_theme::spx(6), label, font_ui, pal.muted);
+            mx += w_txt + osmund_theme::spx(16);
+        }
+    }
+
+    if children.is_empty() {
+        draw_rect_border(&mut top.rgba, tw, th, 0, 0, tw as i32, th as i32, pal.border_subtle);
+        return;
+    }
+
+    let is_groupbox = |c: &ChildDrawItem| -> bool {
+        let low = c.class_name.to_ascii_lowercase();
+        low.contains("button") && (c.style & 0x0F) == 7
+    };
+
+    // Pass 0: GroupBoxes as frosted Liquid Glass cards
+    for c in &children {
+        if !is_groupbox(c) {
+            continue;
+        }
+        osmund_theme::draw_glass_box(
+            &mut top.rgba,
+            tw,
+            th,
+            c.abs_x,
+            c.abs_y,
+            c.w as i32,
+            c.h as i32,
+            osmund_theme::spx(10),
+            pal.card_bg,
+            pal.card_bg,
+            pal.border_subtle,
+            Some(pal.specular_rim),
+        );
+        let label = osmund_theme::strip_mnemonic(&c.title);
+        if !label.is_empty() {
+            osmund_theme::draw_text_clipped(
+                &mut top.rgba,
+                tw,
+                th,
+                c.abs_x + osmund_theme::spx(12),
+                c.abs_y + osmund_theme::spx(5),
+                (c.w as i32 - osmund_theme::spx(20)).max(0),
+                &label,
+                font_ui,
+                pal.muted,
+            );
+        }
+    }
+
+    // Pass 1: App-painted child canvases (Scintilla editor, SumatraPDF canvas, custom GDI/GDI+ views)
+    for c in &children {
+        if c.app_painted && !c.rgba.is_empty() {
+            blit_rgba_rows(
+                &c.rgba,
+                c.w,
+                c.h,
+                &mut top.rgba,
+                tw,
+                th,
+                c.abs_x,
+                c.abs_y,
+                c.w as i32,
+                c.h as i32,
+                0,
+                0,
+            );
+        }
+    }
+
+    // Pass 2: Crisp DPI-Scaled OSmund Liquid Glass Win32 Controls
+    for c in &children {
+        if is_groupbox(c) || c.app_painted {
+            continue;
+        }
+        let low = c.class_name.to_ascii_lowercase();
+        let clean_title = osmund_theme::strip_mnemonic(&c.title);
+        let (x, y, w, h) = (c.abs_x, c.abs_y, c.w as i32, c.h as i32);
+
+        if low.contains("treeview") {
+            osmund_theme::draw_glass_box(
+                &mut top.rgba,
+                tw,
+                th,
+                x,
+                y,
+                w,
+                h,
+                osmund_theme::spx(8),
+                pal.sidebar_bg,
+                pal.sidebar_bg,
+                pal.border_subtle,
+                Some(pal.specular_rim),
+            );
+            let row_h = osmund_theme::spx(24);
+            for (idx, (hitem, raw_txt)) in c.tree_items.iter().enumerate() {
+                let ry = y + osmund_theme::spx(6) + (idx as i32) * row_h;
+                if ry + row_h > y + h - osmund_theme::spx(4) {
+                    break;
+                }
+                let selected = (*hitem == c.tree_selected) || (c.tree_selected == 0 && idx == 0);
+                if selected {
+                    osmund_theme::draw_glass_box(
+                        &mut top.rgba,
+                        tw,
+                        th,
+                        x + osmund_theme::spx(6),
+                        ry,
+                        (w - osmund_theme::spx(12)).max(4),
+                        row_h - 2,
+                        osmund_theme::spx(6),
+                        pal.selection_bg,
+                        pal.selection_bg,
+                        pal.border,
+                        None,
+                    );
+                    draw_rect_fill(&mut top.rgba, tw, th, x + osmund_theme::spx(7), ry + osmund_theme::spx(4), 3, row_h - osmund_theme::spx(10), pal.accent_top);
+                }
+                let txt = osmund_theme::strip_mnemonic(raw_txt);
+                osmund_theme::draw_text_clipped(
+                    &mut top.rgba,
+                    tw,
+                    th,
+                    x + osmund_theme::spx(16),
+                    ry + ((row_h - font_h) / 2).max(1),
+                    (w - osmund_theme::spx(26)).max(0),
+                    &txt,
+                    font_ui,
+                    if selected { pal.fg } else { pal.muted },
+                );
+            }
+        } else if low.contains("combobox") {
+            let ch = h.clamp(osmund_theme::spx(22), osmund_theme::spx(28));
+            let border = if c.focused { pal.accent_blue } else { pal.border };
+            osmund_theme::draw_glass_box(
+                &mut top.rgba,
+                tw,
+                th,
+                x,
+                y,
+                w,
+                ch,
+                osmund_theme::spx(6),
+                pal.input_bg,
+                pal.input_bg,
+                border,
+                None,
+            );
+            let sel_txt = if c.selected_idx >= 0 {
+                c.items.get(c.selected_idx as usize).cloned().unwrap_or_default()
+            } else if !c.items.is_empty() {
+                c.items[0].clone()
+            } else {
+                clean_title.clone()
+            };
+            if !sel_txt.is_empty() {
+                osmund_theme::draw_text_clipped(
+                    &mut top.rgba,
+                    tw,
+                    th,
+                    x + osmund_theme::spx(8),
+                    y + ((ch - font_h) / 2).max(1),
+                    (w - osmund_theme::spx(28)).max(0),
+                    &osmund_theme::strip_mnemonic(&sel_txt),
+                    font_ui,
+                    pal.fg,
+                );
+            }
+            osmund_theme::draw_chevron_down(&mut top.rgba, tw, th, x + w - osmund_theme::spx(13), y + ch / 2 - 2, pal.muted);
+        } else if low.contains("edit") || low.contains("richedit") || low.contains("scintilla") {
+            let border = if c.focused { pal.accent_blue } else { pal.border };
+            osmund_theme::draw_glass_box(
+                &mut top.rgba,
+                tw,
+                th,
+                x,
+                y,
+                w,
+                h,
+                osmund_theme::spx(6),
+                pal.input_bg,
+                pal.input_bg,
+                border,
+                None,
+            );
+            let display = if !c.ctrl_text.is_empty() { &c.ctrl_text } else { &clean_title };
+            if !display.is_empty() {
+                osmund_theme::draw_text_clipped(
+                    &mut top.rgba,
+                    tw,
+                    th,
+                    x + osmund_theme::spx(8),
+                    y + ((h - font_h) / 2).clamp(osmund_theme::spx(4), osmund_theme::spx(10)),
+                    (w - osmund_theme::spx(16)).max(0),
+                    display,
+                    font_ui,
+                    pal.fg,
+                );
+            }
+        } else if low.contains("button") {
+            let bs = c.style & 0x0F;
+            let font_ctrl = osmund_theme::spx_u(11);
+            let font_ctrl_h = font_ctrl as i32;
+            if bs == 4 || bs == 9 {
+                let cy = (y + h / 2) as f32;
+                let cx = (x + osmund_theme::spx(8)) as f32;
+                let active = c.checked != 0;
+                osmund_theme::draw_circle(
+                    &mut top.rgba,
+                    tw,
+                    th,
+                    cx,
+                    cy,
+                    osmund_theme::spx_f(6.0),
+                    pal.input_bg,
+                    if active { pal.accent_blue } else { pal.border },
+                );
+                if active {
+                    osmund_theme::draw_circle(&mut top.rgba, tw, th, cx, cy, osmund_theme::spx_f(3.0), pal.accent_top, pal.accent_top);
+                }
+                if !clean_title.is_empty() {
+                    osmund_theme::draw_text_clipped(
+                        &mut top.rgba,
+                        tw,
+                        th,
+                        x + osmund_theme::spx(18),
+                        y + ((h - font_ctrl_h) / 2).max(0),
+                        (w - osmund_theme::spx(4)).max(0),
+                        &clean_title,
+                        font_ctrl,
+                        pal.fg,
+                    );
+                }
+            } else if bs == 2 || bs == 3 || bs == 5 || bs == 6 {
+                let cb_sz = osmund_theme::spx(13);
+                let cy = y + (h - cb_sz) / 2;
+                let active = c.checked != 0;
+                osmund_theme::draw_glass_box(
+                    &mut top.rgba,
+                    tw,
+                    th,
+                    x + 2,
+                    cy,
+                    cb_sz,
+                    cb_sz,
+                    osmund_theme::spx(4),
+                    if active { pal.accent_top } else { pal.input_bg },
+                    if active { pal.accent_bot } else { pal.input_bg },
+                    if active { pal.accent_top } else { pal.border },
+                    None,
+                );
+                if !clean_title.is_empty() {
+                    osmund_theme::draw_text_clipped(
+                        &mut top.rgba,
+                        tw,
+                        th,
+                        x + osmund_theme::spx(19),
+                        y + ((h - font_ctrl_h) / 2).max(0),
+                        (w - osmund_theme::spx(16)).max(0),
+                        &clean_title,
+                        font_ctrl,
+                        pal.fg,
+                    );
+                }
+            } else if !clean_title.is_empty() || (w >= osmund_theme::spx(24) && h >= osmund_theme::spx(18)) {
+                let is_primary = bs == 1
+                    || clean_title.eq_ignore_ascii_case("Open")
+                    || clean_title.eq_ignore_ascii_case("OK")
+                    || clean_title.eq_ignore_ascii_case("Apply");
+                let (bt, bb, bd) = if is_primary {
+                    (pal.accent_top, pal.accent_bot, pal.accent_top)
+                } else {
+                    (pal.button_top, pal.button_bot, pal.border)
+                };
+                osmund_theme::draw_glass_box(
+                    &mut top.rgba,
+                    tw,
+                    th,
+                    x,
+                    y,
+                    w,
+                    h,
+                    osmund_theme::spx(6),
+                    bt,
+                    bb,
+                    bd,
+                    Some(pal.specular_rim),
+                );
+                if !clean_title.is_empty() {
+                    let tw_txt = osmund_theme::measure_text_width(&clean_title, font_ctrl);
+                    let tx = x + ((w - tw_txt) / 2).max(osmund_theme::spx(5));
+                    let ty = y + ((h - font_ctrl_h) / 2).max(2);
+                    osmund_theme::draw_text_clipped(
+                        &mut top.rgba,
+                        tw,
+                        th,
+                        tx,
+                        ty,
+                        (w - osmund_theme::spx(8)).max(0),
+                        &clean_title,
+                        font_ctrl,
+                        pal.fg,
+                    );
+                }
+            }
+        } else if low.contains("listview") {
+            osmund_theme::draw_glass_box(
+                &mut top.rgba,
+                tw,
+                th,
+                x,
+                y,
+                w,
+                h,
+                osmund_theme::spx(8),
+                pal.input_bg,
+                pal.input_bg,
+                pal.border_subtle,
+                None,
+            );
+            let hdr_h = if c.lv_columns.is_empty() { 0 } else { osmund_theme::spx(26) };
+            if hdr_h > 0 {
+                draw_rect_fill(&mut top.rgba, tw, th, x + 1, y + 1, w - 2, hdr_h, pal.menubar_bg);
+                draw_rect_fill(&mut top.rgba, tw, th, x + 1, y + hdr_h, w - 2, 1, pal.border_subtle);
+                let mut cx = x + osmund_theme::spx(8);
+                for (col_name, col_w) in &c.lv_columns {
+                    let cw = (*col_w).max(osmund_theme::spx(70));
+                    if cx >= x + w - osmund_theme::spx(8) { break; }
+                    osmund_theme::draw_text_clipped(
+                        &mut top.rgba,
+                        tw,
+                        th,
+                        cx,
+                        y + ((hdr_h - font_h) / 2).max(2),
+                        (cw - osmund_theme::spx(8)).min(x + w - cx - osmund_theme::spx(4)).max(0),
+                        &osmund_theme::strip_mnemonic(col_name),
+                        font_ui,
+                        pal.muted,
+                    );
+                    cx += cw;
+                }
+            }
+            let row_h = osmund_theme::spx(24);
+            let row_y0 = y + hdr_h + osmund_theme::spx(4);
+            for (r_idx, row_cells) in c.lv_rows.iter().enumerate() {
+                let ry = row_y0 + (r_idx as i32) * row_h;
+                if ry + row_h > y + h - 2 { break; }
+                let selected = r_idx as i32 == c.selected_idx;
+                if selected {
+                    osmund_theme::draw_glass_box(
+                        &mut top.rgba,
+                        tw,
+                        th,
+                        x + 4,
+                        ry,
+                        (w - 8).max(4),
+                        row_h - 2,
+                        osmund_theme::spx(5),
+                        pal.selection_bg,
+                        pal.selection_bg,
+                        pal.border,
+                        None,
+                    );
+                }
+                let mut cx = x + osmund_theme::spx(8);
+                for (ci, cell) in row_cells.iter().enumerate() {
+                    let cw = c.lv_columns.get(ci).map(|(_, w)| (*w).max(osmund_theme::spx(70))).unwrap_or(w - osmund_theme::spx(16));
+                    if cx >= x + w - osmund_theme::spx(8) { break; }
+                    osmund_theme::draw_text_clipped(
+                        &mut top.rgba,
+                        tw,
+                        th,
+                        cx,
+                        ry + ((row_h - font_h) / 2).max(1),
+                        (cw - osmund_theme::spx(8)).min(x + w - cx - osmund_theme::spx(4)).max(0),
+                        &osmund_theme::strip_mnemonic(cell),
+                        font_ui,
+                        if selected { pal.fg } else { pal.muted },
+                    );
+                    cx += cw;
+                }
+            }
+        } else if low.contains("listbox") {
+            osmund_theme::draw_glass_box(
+                &mut top.rgba,
+                tw,
+                th,
+                x,
+                y,
+                w,
+                h,
+                osmund_theme::spx(8),
+                pal.input_bg,
+                pal.input_bg,
+                pal.border_subtle,
+                None,
+            );
+            let row_h = osmund_theme::spx(22);
+            for (idx, raw_txt) in c.items.iter().enumerate() {
+                let ry = y + osmund_theme::spx(4) + (idx as i32) * row_h;
+                if ry + row_h > y + h - 2 {
+                    break;
+                }
+                let selected = idx as i32 == c.selected_idx;
+                if selected {
+                    osmund_theme::draw_glass_box(
+                        &mut top.rgba,
+                        tw,
+                        th,
+                        x + 4,
+                        ry,
+                        (w - 8).max(4),
+                        row_h - 2,
+                        osmund_theme::spx(5),
+                        pal.selection_bg,
+                        pal.selection_bg,
+                        pal.border,
+                        None,
+                    );
+                }
+                osmund_theme::draw_text_clipped(
+                    &mut top.rgba,
+                    tw,
+                    th,
+                    x + osmund_theme::spx(10),
+                    ry + ((row_h - font_h) / 2).max(1),
+                    (w - osmund_theme::spx(18)).max(0),
+                    &osmund_theme::strip_mnemonic(raw_txt),
+                    font_ui,
+                    if selected { pal.fg } else { pal.muted },
+                );
+            }
+        } else if low.contains("tab") {
+            if c.tabs.is_empty() {
+                continue;
+            }
+            let tab_h = h.min(osmund_theme::spx(30));
+            // Keep tab strip cleanly below any top ReBar/Toolbar strip so toolbar controls never clip!
+            let ty_bar = if y < client_y0 + osmund_theme::spx(30) && children.iter().any(|o| {
+                let ol = o.class_name.to_ascii_lowercase();
+                (ol.contains("toolbar") || ol.contains("rebar")) && o.abs_y <= client_y0 + 4
+            }) {
+                client_y0 + osmund_theme::spx(34)
+            } else {
+                y
+            };
+            draw_rect_fill(&mut top.rgba, tw, th, x, ty_bar, w, tab_h, pal.menubar_bg);
+            draw_rect_fill(&mut top.rgba, tw, th, x, ty_bar + tab_h - 1, w, 1, pal.border_subtle);
+            let mut tx = x + osmund_theme::spx(6);
+            for (ti, tab_name) in c.tabs.iter().enumerate() {
+                let lbl = osmund_theme::strip_mnemonic(tab_name);
+                let tw_tab = (osmund_theme::measure_text_width(&lbl, font_ui) + osmund_theme::spx(24)).clamp(osmund_theme::spx(64), osmund_theme::spx(220));
+                if tx + tw_tab > x + w { break; }
+                let active = ti as i32 == c.tab_sel;
+                if active {
+                    osmund_theme::draw_glass_box(
+                        &mut top.rgba,
+                        tw,
+                        th,
+                        tx,
+                        ty_bar + 2,
+                        tw_tab,
+                        tab_h - 3,
+                        osmund_theme::spx(6),
+                        pal.card_bg,
+                        pal.card_bg,
+                        pal.border,
+                        Some(pal.specular_rim),
+                    );
+                    draw_rect_fill(&mut top.rgba, tw, th, tx + osmund_theme::spx(6), ty_bar + tab_h - 3, tw_tab - osmund_theme::spx(12), 2, pal.accent_top);
+                }
+                osmund_theme::draw_text_clipped(
+                    &mut top.rgba,
+                    tw,
+                    th,
+                    tx + osmund_theme::spx(10),
+                    ty_bar + ((tab_h - font_h) / 2).max(2),
+                    (tw_tab - osmund_theme::spx(16)).max(0),
+                    &lbl,
+                    font_ui,
+                    if active { pal.fg } else { pal.muted },
+                );
+                tx += tw_tab + osmund_theme::spx(4);
+            }
+        } else if low.contains("static") {
+            if !clean_title.is_empty() {
+                osmund_theme::draw_text_clipped(
+                    &mut top.rgba,
+                    tw,
+                    th,
+                    x + 2,
+                    y + ((h - font_h) / 2).clamp(0, osmund_theme::spx(6)),
+                    w.max(0),
+                    &clean_title,
+                    font_ui,
+                    pal.muted,
+                );
+            } else if h <= 4 {
+                draw_rect_fill(&mut top.rgba, tw, th, x, y, w, 1, pal.border_subtle);
+            }
+        } else if low.contains("toolbar") || low.contains("rebar") || low.contains("status") {
+            osmund_theme::draw_glass_box(
+                &mut top.rgba,
+                tw,
+                th,
+                x,
+                y,
+                w,
+                h,
+                osmund_theme::spx(4),
+                pal.menubar_bg,
+                pal.menubar_bg,
+                pal.border_subtle,
+                None,
+            );
+            if !clean_title.is_empty() {
+                osmund_theme::draw_text_clipped(
+                    &mut top.rgba,
+                    tw,
+                    th,
+                    x + osmund_theme::spx(8),
+                    y + ((h - font_h) / 2).max(2),
+                    (w - osmund_theme::spx(14)).max(0),
+                    &clean_title,
+                    font_ui,
+                    pal.muted,
+                );
+            }
+        } else if !clean_title.is_empty() {
+            osmund_theme::draw_glass_box(
+                &mut top.rgba,
+                tw,
+                th,
+                x,
+                y,
+                w,
+                h,
+                osmund_theme::spx(6),
+                pal.card_bg,
+                pal.card_bg,
+                pal.border_subtle,
+                None,
+            );
+            osmund_theme::draw_text_clipped(
+                &mut top.rgba,
+                tw,
+                th,
+                x + osmund_theme::spx(8),
+                y + osmund_theme::spx(4),
+                (w - osmund_theme::spx(14)).max(0),
+                &clean_title,
+                font_ui,
+                pal.fg,
+            );
+        }
+    }
+
+    draw_rect_border(&mut top.rgba, tw, th, 0, 0, tw as i32, th as i32, pal.border_subtle);
 }
 
-/// Zero-allocation direct SWAR BGRA→RGBA / RGBA→RGBA `BitBlt` (eliminates 2× full-frame Vec clones!).
-pub(crate) fn blit_dc(
+/// Zero-allocation direct SWAR BGRA→RGBA / RGBA→RGBA `BitBlt` / `StretchBlt`
+/// supporting Window DCs AND double-buffered Memory DCs (`CreateCompatibleDC` / `CreateDIBSection`)!
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn blit_dc_scaled(
     dst_hdc: usize,
     dx: i32,
     dy: i32,
-    w: i32,
-    h: i32,
+    dw_req: i32,
+    dh_req: i32,
     src_hdc: usize,
     sx: i32,
     sy: i32,
+    sw_req: i32,
+    sh_req: i32,
 ) -> i32 {
-    if w <= 0 || h <= 0 { return 1; }
+    if dw_req <= 0 || dh_req <= 0 || sw_req <= 0 || sh_req <= 0 {
+        return 1;
+    }
     let mut g = gui().lock().unwrap();
-    let dst_hwnd = g.dcs.get(&dst_hdc).map(|d| d.hwnd).unwrap_or(0);
-    if dst_hwnd == 0 {
+    let (dst_hwnd, dst_bmp_id) = match g.dcs.get(&dst_hdc) {
+        Some(d) => (d.hwnd, d.selected_bitmap),
+        None => return 0,
+    };
+    if dst_hwnd == 0 && dst_bmp_id == 0 {
         return 1;
     }
     enum SrcKind {
-        Dib { ptr: *const u8, w: u32, h: u32, top_down: bool },
+        Dib { ptr: *const u8, w: u32, h: u32, bpp: u16, top_down: bool },
         Bitmap { id: usize, w: u32, h: u32 },
         Window { hwnd: usize, w: u32, h: u32 },
     }
     let src = {
         let Some(sdc) = g.dcs.get(&src_hdc) else { return 0 };
         let bmp_id = sdc.selected_bitmap;
-        if let Some(GdiObject::Bitmap { width, height, rgba, dib_bits, top_down }) = g.gdi_objs.get(&bmp_id) {
+        if let Some(GdiObject::Bitmap { width, height, bpp, rgba, dib_bits, top_down }) = g.gdi_objs.get(&bmp_id) {
             if let Some(ptr) = dib_bits {
                 if *ptr == 0 { return 1; }
-                SrcKind::Dib { ptr: *ptr as *const u8, w: *width, h: *height, top_down: *top_down }
+                SrcKind::Dib { ptr: *ptr as *const u8, w: *width, h: *height, bpp: *bpp, top_down: *top_down }
             } else if !rgba.is_empty() {
                 SrcKind::Bitmap { id: bmp_id, w: *width, h: *height }
             } else {
@@ -485,51 +1532,187 @@ pub(crate) fn blit_dc(
         }
     };
 
-    // Prepare destination window framebuffer lazily
+    // Helper: blit source 24bpp/32bpp DIB pixels into a destination RGBA buffer (1:1 SWAR fast-path or scaled)
+    let blit_dib_into = |dst_buf: &mut [u8], d_w: u32, d_h: u32, ptr: *const u8, sw: u32, sh: u32, bpp: u16, top_down: bool| {
+        if bpp == 24 {
+            let stride24 = ((sw as usize) * 3 + 3) & !3;
+            let x0 = dx.clamp(0, d_w as i32);
+            let x1 = (dx + dw_req).clamp(0, d_w as i32);
+            let y0 = dy.clamp(0, d_h as i32);
+            let y1 = (dy + dh_req).clamp(0, d_h as i32);
+            for yy in y0..y1 {
+                let syy = sy + ((((yy - dy) as i64) * (sh_req as i64)) / (dh_req as i64)) as i32;
+                if syy < 0 || syy >= sh as i32 { continue; }
+                let src_row = if top_down { syy as usize } else { (sh as usize) - 1 - (syy as usize) };
+                let s_row_off = src_row * stride24;
+                for xx in x0..x1 {
+                    let sxx = sx + ((((xx - dx) as i64) * (sw_req as i64)) / (dw_req as i64)) as i32;
+                    if sxx < 0 || sxx >= sw as i32 { continue; }
+                    let s_off = s_row_off + (sxx as usize) * 3;
+                    let d_off = ((yy as usize) * (d_w as usize) + xx as usize) * 4;
+                    if d_off + 4 <= dst_buf.len() {
+                        unsafe {
+                            dst_buf[d_off] = *ptr.add(s_off + 2);
+                            dst_buf[d_off + 1] = *ptr.add(s_off + 1);
+                            dst_buf[d_off + 2] = *ptr.add(s_off);
+                            dst_buf[d_off + 3] = 255;
+                        }
+                    }
+                }
+            }
+            return;
+        }
+        if dw_req == sw_req && dh_req == sh_req {
+            let x_start = 0.max(-dx).max(-sx);
+            let x_end = dw_req.min(d_w as i32 - dx).min(sw as i32 - sx);
+            if x_start < x_end {
+                let count = (x_end - x_start) as usize;
+                for row in 0..dh_req {
+                    let yy = dy + row;
+                    let syy = sy + row;
+                    if yy < 0 || yy >= d_h as i32 || syy < 0 || syy >= sh as i32 { continue; }
+                    let src_row = if top_down { syy as usize } else { (sh as usize) - 1 - (syy as usize) };
+                    let s_off = (src_row * (sw as usize) + (sx + x_start) as usize) * 4;
+                    let d_off = ((yy as usize) * (d_w as usize) + (dx + x_start) as usize) * 4;
+                    if d_off + count * 4 <= dst_buf.len() {
+                        let sp = unsafe { ptr.add(s_off) as *const u32 };
+                        let dp = unsafe { dst_buf.as_mut_ptr().add(d_off) as *mut u32 };
+                        for i in 0..count {
+                            let bgra = unsafe { sp.add(i).read_unaligned() };
+                            let rgba = ((bgra & 0x00FF_00FF).rotate_left(16)) | (bgra & 0x0000_FF00) | 0xFF00_0000;
+                            unsafe { dp.add(i).write_unaligned(rgba) };
+                        }
+                    }
+                }
+            }
+        } else {
+            let x0 = dx.clamp(0, d_w as i32);
+            let x1 = (dx + dw_req).clamp(0, d_w as i32);
+            let y0 = dy.clamp(0, d_h as i32);
+            let y1 = (dy + dh_req).clamp(0, d_h as i32);
+            for yy in y0..y1 {
+                let syy = sy + ((((yy - dy) as i64) * (sh_req as i64)) / (dh_req as i64)) as i32;
+                if syy < 0 || syy >= sh as i32 { continue; }
+                let src_row = if top_down { syy as usize } else { (sh as usize) - 1 - (syy as usize) };
+                for xx in x0..x1 {
+                    let sxx = sx + ((((xx - dx) as i64) * (sw_req as i64)) / (dw_req as i64)) as i32;
+                    if sxx < 0 || sxx >= sw as i32 { continue; }
+                    let s_off = (src_row * (sw as usize) + sxx as usize) * 4;
+                    let d_off = ((yy as usize) * (d_w as usize) + xx as usize) * 4;
+                    if d_off + 4 <= dst_buf.len() {
+                        let bgra = unsafe { (ptr.add(s_off) as *const u32).read_unaligned() };
+                        let rgba = ((bgra & 0x00FF_00FF).rotate_left(16)) | (bgra & 0x0000_FF00) | 0xFF00_0000;
+                        unsafe { (dst_buf.as_mut_ptr().add(d_off) as *mut u32).write_unaligned(rgba) };
+                    }
+                }
+            }
+        }
+    };
+
+    let blit_rgba_scaled = |src_rgba: &[u8], sw: u32, sh: u32, dst_buf: &mut [u8], d_w: u32, d_h: u32| {
+        if dw_req == sw_req && dh_req == sh_req {
+            blit_rgba_rows(src_rgba, sw, sh, dst_buf, d_w, d_h, dx, dy, dw_req, dh_req, sx, sy);
+        } else {
+            let x0 = dx.clamp(0, d_w as i32);
+            let x1 = (dx + dw_req).clamp(0, d_w as i32);
+            let y0 = dy.clamp(0, d_h as i32);
+            let y1 = (dy + dh_req).clamp(0, d_h as i32);
+            for yy in y0..y1 {
+                let syy = sy + ((((yy - dy) as i64) * (sh_req as i64)) / (dh_req as i64)) as i32;
+                if syy < 0 || syy >= sh as i32 { continue; }
+                for xx in x0..x1 {
+                    let sxx = sx + ((((xx - dx) as i64) * (sw_req as i64)) / (dw_req as i64)) as i32;
+                    if sxx < 0 || sxx >= sw as i32 { continue; }
+                    let soff = ((syy as usize) * (sw as usize) + sxx as usize) * 4;
+                    let doff = ((yy as usize) * (d_w as usize) + xx as usize) * 4;
+                    if soff + 4 <= src_rgba.len() && doff + 4 <= dst_buf.len() {
+                        dst_buf[doff..doff + 4].copy_from_slice(&src_rgba[soff..soff + 4]);
+                    }
+                }
+            }
+        }
+    };
+
+    // Case 1: Destination is a Memory DC (offscreen double-buffer Bitmap / DIBSection!)
+    if dst_hwnd == 0 {
+        let src_snapshot: Option<(Vec<u8>, u32, u32)> = match src {
+            SrcKind::Dib { .. } => None,
+            SrcKind::Bitmap { id, w, h } => {
+                if id == dst_bmp_id { return 1; }
+                if let Some(GdiObject::Bitmap { rgba, .. }) = g.gdi_objs.get(&id) {
+                    Some((rgba.clone(), w, h))
+                } else {
+                    return 1;
+                }
+            }
+            SrcKind::Window { hwnd, w, h } => {
+                g.windows.get(&hwnd).map(|win| (win.rgba.clone(), w, h))
+            }
+        };
+        if let Some(GdiObject::Bitmap { width, height, rgba, dib_bits, .. }) = g.gdi_objs.get_mut(&dst_bmp_id) {
+            let (dw, dh) = (*width, *height);
+            let want = (dw as usize).saturating_mul(dh as usize).saturating_mul(4);
+            if want == 0 { return 1; }
+            if let Some(ptr) = *dib_bits {
+                if ptr != 0 {
+                    // Materialize into RGBA slice, then sync back to DIB bits? For DIB dest, write RGBA cache too!
+                    if rgba.len() != want {
+                        rgba.resize(want, 0);
+                    }
+                }
+            } else if rgba.len() != want {
+                rgba.resize(want, 0);
+            }
+            match src {
+                SrcKind::Dib { ptr, w: sw, h: sh, bpp, top_down } => {
+                    blit_dib_into(rgba, dw, dh, ptr, sw, sh, bpp, top_down);
+                }
+                _ => {
+                    if let Some((sbuf, sw, sh)) = src_snapshot {
+                        blit_rgba_scaled(&sbuf, sw, sh, rgba, dw, dh);
+                    }
+                }
+            }
+            // If destination is also a DIBSection, keep its backing BGRA buffer updated too!
+            if let Some(ptr) = *dib_bits {
+                if ptr != 0 {
+                    let pixels = want / 4;
+                    let sp = rgba.as_ptr() as *const u32;
+                    let dp = ptr as *mut u32;
+                    for i in 0..pixels {
+                        let px = unsafe { sp.add(i).read_unaligned() };
+                        let bgra = ((px & 0x00FF_00FF).rotate_left(16)) | (px & 0xFF00_FF00);
+                        unsafe { dp.add(i).write_unaligned(bgra) };
+                    }
+                }
+            }
+        }
+        return 1;
+    }
+
+    // Case 2: Destination is a Window DC
     if let Some(dw) = g.windows.get_mut(&dst_hwnd) {
         dw.ensure_rgba();
+        dw.app_painted = true;
     } else {
         return 0;
     }
 
     match src {
-        SrcKind::Dib { ptr, w: sw, h: sh, top_down } => {
+        SrcKind::Dib { ptr, w: sw, h: sh, bpp, top_down } => {
             if let Some(dw) = g.windows.get_mut(&dst_hwnd) {
-                let d_w = dw.width as i32;
-                let d_h = dw.height as i32;
-                let x_start = 0.max(-dx).max(-sx);
-                let x_end = w.min(d_w - dx).min(sw as i32 - sx);
-                if x_start < x_end {
-                    let count = (x_end - x_start) as usize;
-                    for row in 0..h {
-                        let yy = dy + row;
-                        let syy = sy + row;
-                        if yy < 0 || yy >= d_h || syy < 0 || syy >= sh as i32 { continue; }
-                        let src_row = if top_down { syy as usize } else { (sh as usize) - 1 - (syy as usize) };
-                        let s_off = (src_row * (sw as usize) + (sx + x_start) as usize) * 4;
-                        let d_off = ((yy as usize) * (dw.width as usize) + (dx + x_start) as usize) * 4;
-                        if d_off + count * 4 <= dw.rgba.len() {
-                            let sp = unsafe { ptr.add(s_off) as *const u32 };
-                            let dp = unsafe { dw.rgba.as_mut_ptr().add(d_off) as *mut u32 };
-                            for i in 0..count {
-                                let bgra = unsafe { sp.add(i).read_unaligned() };
-                                // SWAR BGRA -> RGBA with opaque alpha
-                                let rgba = ((bgra & 0x00FF_00FF).rotate_left(16)) | (bgra & 0x0000_FF00) | 0xFF00_0000;
-                                unsafe { dp.add(i).write_unaligned(rgba) };
-                            }
-                        }
-                    }
-                }
+                let (d_w, d_h) = (dw.width, dw.height);
+                blit_dib_into(&mut dw.rgba, d_w, d_h, ptr, sw, sh, bpp, top_down);
                 if let Some(wl) = dw.wayland.as_mut() {
                     let _ = wl.present_rgba(dw.width, dw.height, &dw.rgba);
                 }
             }
         }
         SrcKind::Bitmap { id, w: sw, h: sh } => {
-            // Split-borrow g.gdi_objs (RO) and g.windows (RW) with ZERO clones!
             let GuiState { ref gdi_objs, ref mut windows, .. } = *g;
             if let (Some(GdiObject::Bitmap { rgba: src_rgba, .. }), Some(dw)) = (gdi_objs.get(&id), windows.get_mut(&dst_hwnd)) {
-                blit_rgba_rows(src_rgba, sw, sh, &mut dw.rgba, dw.width, dw.height, dx, dy, w, h, sx, sy);
+                let (d_w, d_h) = (dw.width, dw.height);
+                blit_rgba_scaled(src_rgba, sw, sh, &mut dw.rgba, d_w, d_h);
                 if let Some(wl) = dw.wayland.as_mut() {
                     let _ = wl.present_rgba(dw.width, dw.height, &dw.rgba);
                 }
@@ -538,7 +1721,8 @@ pub(crate) fn blit_dc(
         SrcKind::Window { hwnd: src_hwnd, w: sw, h: sh } => {
             let src_copy = g.windows.get(&src_hwnd).map(|w| w.rgba.clone()).unwrap_or_default();
             if let Some(dw) = g.windows.get_mut(&dst_hwnd) {
-                blit_rgba_rows(&src_copy, sw, sh, &mut dw.rgba, dw.width, dw.height, dx, dy, w, h, sx, sy);
+                let (d_w, d_h) = (dw.width, dw.height);
+                blit_rgba_scaled(&src_copy, sw, sh, &mut dw.rgba, d_w, d_h);
                 if let Some(wl) = dw.wayland.as_mut() {
                     let _ = wl.present_rgba(dw.width, dw.height, &dw.rgba);
                 }
@@ -546,6 +1730,19 @@ pub(crate) fn blit_dc(
         }
     }
     1
+}
+
+pub(crate) fn blit_dc(
+    dst_hdc: usize,
+    dx: i32,
+    dy: i32,
+    w: i32,
+    h: i32,
+    src_hdc: usize,
+    sx: i32,
+    sy: i32,
+) -> i32 {
+    blit_dc_scaled(dst_hdc, dx, dy, w, h, src_hdc, sx, sy, w, h)
 }
 
 fn blit_rgba_rows(
@@ -614,6 +1811,14 @@ pub(crate) struct ControlData {
     pub sel_end: usize,
     pub tree_items: Vec<(usize, String)>,
     pub tree_selected: usize,
+    pub lv_columns: Vec<(String, i32)>,
+    pub lv_rows: Vec<Vec<String>>,
+    pub tabs: Vec<String>,
+    pub tab_sel: isize,
+    /// Toolbar buttons: `(id_cmd, width_px, is_sep)` for `ToolbarWindow32` (`TB_ADDBUTTONS` / `TB_GETITEMRECT` / `TB_GETRECT`).
+    pub tb_buttons: Vec<(i32, i32, bool)>,
+    pub tb_btn_w: i32,
+    pub tb_btn_h: i32,
 }
 
 impl Default for ControlData {
@@ -626,8 +1831,20 @@ impl Default for ControlData {
             sel_end: 0,
             tree_items: Vec::new(),
             tree_selected: 0,
+            lv_columns: Vec::new(),
+            lv_rows: Vec::new(),
+            tabs: Vec::new(),
+            tab_sel: 0,
+            tb_buttons: Vec::new(),
+            tb_btn_w: 28,
+            tb_btn_h: 26,
         }
     }
+}
+
+#[inline]
+fn is_valid_win_ptr(p: usize) -> bool {
+    p > 0x10000 && p < 0x0000_7FFF_FFFF_0000
 }
 
 #[derive(Clone, Copy)]
@@ -758,10 +1975,24 @@ pub fn present_window_rgba(hwnd: usize, width: u32, height: u32, rgba: &[u8]) ->
     true
 }
 
+fn write_capture_png_atomic(hwnd: usize) {
+    if let Ok(path) = std::env::var("OSMUND_WIN_CAPTURE_PNG").or_else(|_| std::env::var("OBUNTU_WIN_CAPTURE_PNG")) {
+        if let Some((_, _, png)) = capture_window_png(hwnd) {
+            let tmp = format!("{path}.tmp");
+            if std::fs::write(&tmp, png).is_ok() {
+                let _ = std::fs::rename(&tmp, &path);
+            }
+        }
+    }
+}
+
 /// Snapshots a window's current RGBA buffer as PNG (for headless/live verification!).
 pub fn capture_window_png(hwnd: usize) -> Option<(u32, u32, Vec<u8>)> {
     let g = gui().lock().unwrap();
     let win = g.windows.get(&hwnd)?;
+    if win.rgba.len() < (win.width as usize).saturating_mul(win.height as usize).saturating_mul(4) {
+        return None;
+    }
     let png = obuntu_win_pe::encode_png_rgba(win.width, win.height, &win.rgba);
     Some((win.width, win.height, png))
 }
@@ -959,6 +2190,7 @@ fn create_window_internal(
                 height: h,
                 visible: is_initially_visible,
                 needs_paint: true,
+                app_painted: false,
                 user_data: 0,
                 extra_longs: HashMap::new(),
                 rgba,
@@ -976,6 +2208,11 @@ fn create_window_internal(
         (hwnd, wnd_proc)
     };
 
+    if std::env::var_os("OSMUND_WIN_TRACE_GUI").is_some() {
+        eprintln!(
+            "[win32gui] CreateWindow hwnd=0x{hwnd:x} parent=0x{parent:x} cls={cls:?} title={title:?} style=0x{style:08x} rect=({x},{y},{w}x{h}) toplevel={real_toplevel}"
+        );
+    }
     if wnd_proc != 0 {
         let mut cs = CreateStructW {
             lp_create_params: param,
@@ -1004,16 +2241,35 @@ fn create_window_internal(
 }
 
 pub extern "win64" fn ShowWindow(hwnd: usize, cmd: i32) -> i32 {
+    if std::env::var_os("OSMUND_WIN_TRACE_GUI").is_some() {
+        let cls = gui().lock().unwrap().windows.get(&hwnd).map(|w| w.class_name.clone()).unwrap_or_default();
+        eprintln!("[win32gui] ShowWindow hwnd=0x{hwnd:x} cls={cls:?} cmd={cmd}");
+    }
+    if cmd != 0 {
+        let is_dlg = gui()
+            .lock()
+            .unwrap()
+            .windows
+            .get(&hwnd)
+            .map(|w| w.parent == 0 && w.class_name == "OSmundDialog")
+            .unwrap_or(false);
+        if is_dlg {
+            auto_fit_dialog_size(hwnd);
+        }
+    }
     let mut g = gui().lock().unwrap();
-    let (is_toplevel, need_wayland, w, h, title, cls) = {
+    let (is_toplevel, need_wayland, w, h, client_h, title, cls, wnd_proc) = {
+        let (th_c, mh_c) = toplevel_chrome_heights(&g, hwnd);
         let Some(win) = g.windows.get_mut(&hwnd) else { return 0 };
         win.visible = cmd != 0;
         win.needs_paint = true;
         let top = is_real_app_toplevel(win.parent, win.style, win.ex_style, &win.class_name, &win.title, win.width, win.height);
         if cmd != 0 && top && win.rgba.is_empty() {
-            win.rgba = alloc_filled_rgba(win.width, win.height, [24, 26, 32, 255]);
+            let pal = osmund_theme::active_palette();
+            win.rgba = alloc_filled_rgba(win.width, win.height, pal.window_bg_bot);
         }
-        (top, cmd != 0 && top && win.wayland.is_none(), win.width, win.height, win.title.clone(), win.class_name.clone())
+        let ch = (win.height as i32 - th_c - mh_c).max(1) as u32;
+        (top, cmd != 0 && top && win.wayland.is_none(), win.width, win.height, ch, win.title.clone(), win.class_name.clone(), win.wnd_proc)
     };
     // Open native Hyprland Wayland xdg_toplevel lazily on first ShowWindow(SW_SHOW)!
     if need_wayland {
@@ -1031,46 +2287,87 @@ pub extern "win64" fn ShowWindow(hwnd: usize, cmd: i32) -> i32 {
             win.wayland = wl;
         }
     }
-    if cmd != 0 && is_toplevel {
-        composite_children_into_toplevel(&mut g, hwnd);
+    drop(g);
+
+    // Deliver WM_SIZE with exact client area dimensions so apps lay out Scintilla/Toolbars/Panels/StatusBars cleanly!
+    if cmd != 0 && is_toplevel && wnd_proc != 0 {
+        let f: WndProcFn = unsafe { std::mem::transmute(wnd_proc) };
+        let lp = (((client_h & 0xFFFF) << 16) | (w & 0xFFFF)) as isize;
+        let _ = f(hwnd, WM_SIZE, 0, lp);
     }
-    if let Some(win) = g.windows.get_mut(&hwnd) {
-        if win.visible {
+
+    let mut g = gui().lock().unwrap();
+    let top_target = if is_toplevel { hwnd } else { find_toplevel_ancestor(&g, hwnd) };
+    let top_ok = g
+        .windows
+        .get(&top_target)
+        .map(|tw| is_real_app_toplevel(tw.parent, tw.style, tw.ex_style, &tw.class_name, &tw.title, tw.width, tw.height) && tw.visible)
+        .unwrap_or(false);
+    if cmd != 0 && top_ok {
+        composite_children_into_toplevel(&mut g, top_target);
+        if let Some(win) = g.windows.get_mut(&top_target) {
             if let Some(wl) = win.wayland.as_mut() {
                 let _ = wl.present_rgba(win.width, win.height, &win.rgba);
             }
-            g.msg_queue.push_back(Msg {
-                hwnd,
-                message: WM_PAINT,
-                ..Default::default()
-            });
+        }
+        g.msg_queue.push_back(Msg {
+            hwnd,
+            message: WM_PAINT,
+            ..Default::default()
+        });
+        // Also queue WM_PAINT for visible descendant child canvases (Scintilla, SumatraPDF canvas, 7zFM panel)
+        if is_toplevel {
+            let mut paint_kids = Vec::new();
+            for &ch in &g.window_order {
+                if ch != top_target && belongs_to_root(&g, top_target, ch) {
+                    if let Some(cw) = g.windows.get(&ch) {
+                        if cw.visible && cw.width > 0 && cw.height > 0 && cw.wnd_proc != 0 && cw.wnd_proc != (DefWindowProcW as *const () as usize) {
+                            paint_kids.push(ch);
+                        }
+                    }
+                }
+            }
+            for ch in paint_kids {
+                g.msg_queue.push_back(Msg { hwnd: ch, message: WM_PAINT, ..Default::default() });
+            }
         }
     }
     drop(g);
-    if cmd != 0 && is_toplevel {
+    if cmd != 0 && top_ok {
         signal_gui_wakeup();
-        if let Ok(path) = std::env::var("OSMUND_WIN_CAPTURE_PNG").or_else(|_| std::env::var("OBUNTU_WIN_CAPTURE_PNG")) {
-            if let Some((_, _, png)) = capture_window_png(hwnd) {
-                let _ = std::fs::write(&path, png);
-            }
-        }
+        write_capture_png_atomic(top_target);
     }
     1
 }
 
 pub extern "win64" fn UpdateWindow(hwnd: usize) -> i32 {
-    let wnd_proc = {
+    let targets: Vec<(usize, usize)> = {
         let g = gui().lock().unwrap();
-        g.windows.get(&hwnd).map(|w| w.wnd_proc)
-    };
-    if let Some(wp) = wnd_proc {
-        if wp != 0 {
-            let f: WndProcFn = unsafe { std::mem::transmute(wp) };
-            let _ = f(hwnd, WM_PAINT, 0, 0);
-            return 1;
+        let mut list = Vec::new();
+        if let Some(w) = g.windows.get(&hwnd) {
+            if w.wnd_proc != 0 {
+                list.push((hwnd, w.wnd_proc));
+            }
         }
+        for &ch in &g.window_order {
+            if ch != hwnd && belongs_to_root(&g, hwnd, ch) {
+                if let Some(cw) = g.windows.get(&ch) {
+                    if cw.visible && cw.needs_paint && cw.wnd_proc != 0 && cw.wnd_proc != (DefWindowProcW as *const () as usize) {
+                        list.push((ch, cw.wnd_proc));
+                    }
+                }
+            }
+        }
+        list
+    };
+    if targets.is_empty() {
+        return 0;
     }
-    0
+    for (h, wp) in targets {
+        let f: WndProcFn = unsafe { std::mem::transmute(wp) };
+        let _ = f(h, WM_PAINT, 0, 0);
+    }
+    1
 }
 
 pub extern "win64" fn DestroyWindow(hwnd: usize) -> i32 {
@@ -1085,11 +2382,7 @@ pub extern "win64" fn DestroyWindow(hwnd: usize) -> i32 {
         }
     }
     // Optional screenshot export via env var for automated visual verification
-    if let Ok(path) = std::env::var("OSMUND_WIN_CAPTURE_PNG").or_else(|_| std::env::var("OBUNTU_WIN_CAPTURE_PNG")) {
-        if let Some((_, _, png)) = capture_window_png(hwnd) {
-            let _ = std::fs::write(&path, png);
-        }
-    }
+    write_capture_png_atomic(hwnd);
     {
         let mut g = gui().lock().unwrap();
         g.windows.remove(&hwnd);
@@ -1142,19 +2435,101 @@ pub extern "win64" fn GetWindowTextW(hwnd: usize, buf: *mut u16, max: i32) -> i3
 pub extern "win64" fn GetClientRect(hwnd: usize, rc: *mut Rect) -> i32 {
     if rc.is_null() { return 0; }
     let g = gui().lock().unwrap();
-    let (w, h) = g.windows.get(&hwnd).map(|w| (w.width, w.height)).unwrap_or((800, 600));
+    let (w, mut h, is_combo) = g
+        .windows
+        .get(&hwnd)
+        .map(|w| (w.width as i32, w.height as i32, w.class_name.to_ascii_lowercase().contains("combobox")))
+        .unwrap_or((800, 600, false));
+    if is_combo {
+        h = h.clamp(osmund_theme::spx(22), osmund_theme::spx(28));
+    }
+    let (th_c, mh_c) = toplevel_chrome_heights(&g, hwnd);
+    let ch = (h - th_c - mh_c).max(1);
     unsafe {
-        *rc = Rect { left: 0, top: 0, right: w as i32, bottom: h as i32 };
+        *rc = Rect { left: 0, top: 0, right: w, bottom: ch };
     }
     1
 }
 
-pub extern "win64" fn GetWindowRect(hwnd: usize, rc: *mut Rect) -> i32 {
-    GetClientRect(hwnd, rc)
+pub(crate) fn set_window_wnd_proc(hwnd: usize, wp: usize) {
+    if wp == 0 { return; }
+    if let Some(w) = gui().lock().unwrap().windows.get_mut(&hwnd) {
+        w.wnd_proc = wp;
+    }
 }
 
-pub extern "win64" fn AdjustWindowRectEx(rc: *mut Rect, _style: u32, _menu: i32, _ex: u32) -> i32 {
-    if rc.is_null() { 0 } else { 1 }
+/// Auto-expands a modal dialog window to comfortably fit all its visible child controls + DPI chrome!
+pub(crate) fn auto_fit_dialog_size(hwnd: usize) {
+    let mut g = gui().lock().unwrap();
+    let (th_c, mh_c) = toplevel_chrome_heights(&g, hwnd);
+    let chrome_y: i32 = th_c + mh_c;
+    let mut max_r = 0i32;
+    let mut max_b = 0i32;
+    for w in g.windows.values() {
+        if w.parent == hwnd && w.visible && w.width > 0 && w.height > 0 {
+            let eff_h = if w.class_name.eq_ignore_ascii_case("combobox") {
+                (w.height as i32).clamp(osmund_theme::spx(22), osmund_theme::spx(28))
+            } else {
+                w.height as i32
+            };
+            max_r = max_r.max(w.x + w.width as i32);
+            max_b = max_b.max(w.y + eff_h);
+        }
+    }
+    let pad = osmund_theme::spx(18);
+    if let Some(top) = g.windows.get_mut(&hwnd) {
+        let min_w = top.width.max(osmund_theme::spx_u(560));
+        let min_h = top.height.max(osmund_theme::spx_u(460));
+        let want_w = ((max_r + pad) as u32).clamp(min_w, 1800);
+        let want_h = ((max_b + chrome_y + pad) as u32).clamp(min_h, 1150);
+        if want_w != top.width || want_h != top.height {
+            top.width = want_w;
+            top.height = want_h;
+            let pal = osmund_theme::active_palette();
+            top.rgba = alloc_filled_rgba(want_w, want_h, pal.window_bg_bot);
+        }
+    }
+}
+
+pub extern "win64" fn GetWindowRect(hwnd: usize, rc: *mut Rect) -> i32 {
+    if rc.is_null() { return 0; }
+    let g = gui().lock().unwrap();
+    let Some(win) = g.windows.get(&hwnd) else {
+        unsafe { *rc = Rect { left: 0, top: 0, right: 800, bottom: 600 }; }
+        return 0;
+    };
+    let w = win.width as i32;
+    let h = if win.class_name.to_ascii_lowercase().contains("combobox") {
+        // Windows reports collapsed ComboBox height in GetWindowRect, never the dropdown list height!
+        (win.height as i32).clamp(osmund_theme::spx(22), osmund_theme::spx(28))
+    } else {
+        win.height as i32
+    };
+    let (ax, ay) = window_origin_in_screen(&g, hwnd);
+    unsafe {
+        *rc = Rect {
+            left: ax,
+            top: ay,
+            right: ax + w,
+            bottom: ay + h,
+        };
+    }
+    1
+}
+
+pub(crate) fn adjust_window_rect_for_dpi(rc: *mut Rect, style: u32, menu: i32, _ex: u32, dpi: u32) -> i32 {
+    if rc.is_null() { return 0; }
+    let d = if dpi == 0 { osmund_theme::active_dpi() } else { dpi };
+    let cap_h = if (style & 0x00C0_0000) != 0 { osmund_theme::spx_dpi(34, d) } else { 0 };
+    let menu_h = if menu != 0 { osmund_theme::spx_dpi(26, d) } else { 0 };
+    unsafe {
+        (*rc).top -= cap_h + menu_h;
+    }
+    1
+}
+
+pub extern "win64" fn AdjustWindowRectEx(rc: *mut Rect, style: u32, menu: i32, ex: u32) -> i32 {
+    adjust_window_rect_for_dpi(rc, style, menu, ex, osmund_theme::active_dpi())
 }
 
 pub extern "win64" fn AdjustWindowRect(rc: *mut Rect, style: u32, menu: i32) -> i32 {
@@ -1264,20 +2639,35 @@ fn evdev_to_win_vk(evdev: u32, shift: bool, caps: bool) -> (usize, Option<u16>) 
     }
 }
 
-/// Computes cumulative `(origin_x, origin_y)` of `hwnd` relative to its root top-level window.
-fn window_origin_in_root(g: &GuiState, hwnd: usize) -> (i32, i32) {
+/// Computes cumulative screen-space `(x, y)` of `hwnd`'s window outer origin (consistent across
+/// `GetWindowRect`, `ClientToScreen`, `ScreenToClient`, and `MapWindowPoints`!).
+fn window_origin_in_screen(g: &GuiState, hwnd: usize) -> (i32, i32) {
     let mut ox = 0i32;
     let mut oy = 0i32;
     let mut cur = hwnd;
+    let mut is_child_chain = false;
     for _ in 0..32 {
         let Some(w) = g.windows.get(&cur) else { break };
-        if w.parent == 0 {
-            break;
-        }
         ox += w.x;
         oy += w.y;
+        if w.parent == 0 {
+            if is_child_chain {
+                let (th_c, mh_c) = toplevel_chrome_heights(g, cur);
+                oy += th_c + mh_c;
+            }
+            break;
+        }
+        is_child_chain = true;
         cur = w.parent;
     }
+    (ox, oy)
+}
+
+/// Computes cumulative `(origin_x, origin_y)` of `hwnd`'s client area in screen space.
+fn window_origin_in_root(g: &GuiState, hwnd: usize) -> (i32, i32) {
+    let (ox, mut oy) = window_origin_in_screen(g, hwnd);
+    let (th_c, mh_c) = toplevel_chrome_heights(g, hwnd);
+    oy += th_c + mh_c;
     (ox, oy)
 }
 
@@ -1340,11 +2730,14 @@ fn pack_xy_lparam(x: i32, y: i32) -> isize {
 }
 
 fn resolve_pointer_target(g: &GuiState, toplevel_hwnd: usize, x: i32, y: i32) -> (usize, i32, i32) {
+    let (th_c, mh_c) = toplevel_chrome_heights(g, toplevel_hwnd);
+    let cy = y - th_c - mh_c;
     if g.capture_hwnd != 0 && belongs_to_root(g, toplevel_hwnd, g.capture_hwnd) {
+        let (rx, ry) = window_origin_in_root(g, toplevel_hwnd);
         let (ox, oy) = window_origin_in_root(g, g.capture_hwnd);
-        return (g.capture_hwnd, x - ox, y - oy);
+        return (g.capture_hwnd, x - (ox - rx), cy - (oy - ry));
     }
-    hit_test_descendant(g, toplevel_hwnd, x, y)
+    hit_test_descendant(g, toplevel_hwnd, x, cy)
 }
 
 /// Translates a single Wayland/native window event into Win32 messages (with nested child hit-testing,
@@ -1352,14 +2745,17 @@ fn resolve_pointer_target(g: &GuiState, toplevel_hwnd: usize, x: i32, y: i32) ->
 fn translate_native_event(g: &mut GuiState, hwnd: usize, ev: NativeWindowEvent, out: &mut Vec<Msg>) {
     match ev {
         NativeWindowEvent::Configure { width, height } => {
+            let (th_c, mh_c) = toplevel_chrome_heights(g, hwnd);
             if let Some(win) = g.windows.get_mut(&hwnd) {
                 if width > 0 && height > 0 && (width != win.width || height != win.height) {
                     win.width = width;
                     win.height = height;
                     if win.parent == 0 {
-                        win.rgba.resize((width * height * 4) as usize, 255);
+                        let pal = osmund_theme::active_palette();
+                        win.rgba = alloc_filled_rgba(width, height, pal.window_bg_bot);
                     }
-                    let lparam = ((height as usize) << 16) | (width as usize & 0xFFFF);
+                    let ch = (height as i32 - th_c - mh_c).max(1) as usize;
+                    let lparam = (ch << 16) | (width as usize & 0xFFFF);
                     out.push(Msg { hwnd, message: WM_SIZE, lparam: lparam as isize, ..Default::default() });
                     out.push(Msg { hwnd, message: WM_PAINT, ..Default::default() });
                 }
@@ -1983,6 +3379,40 @@ pub extern "win64" fn SendMessageW(hwnd: usize, message: u32, wparam: usize, lpa
     }
 }
 
+pub extern "win64" fn SendMessageA(hwnd: usize, message: u32, wparam: usize, lparam: isize) -> isize {
+    match message {
+        // ANSI string input messages -> convert to UTF-16 cleanly before forwarding to SendMessageW
+        0x000C | 0x00C2 | 0x0143 | 0x014A | 0x0180 | 0x0181 => {
+            if lparam == 0 {
+                return SendMessageW(hwnd, message, wparam, 0);
+            }
+            let s = unsafe { read_cstr(lparam as *const u8) };
+            let wide: Vec<u16> = s.encode_utf16().chain(std::iter::once(0)).collect();
+            SendMessageW(hwnd, message, wparam, wide.as_ptr() as isize)
+        }
+        // WM_GETTEXT (ANSI)
+        0x000D => {
+            if lparam == 0 || wparam == 0 { return 0; }
+            let g = gui().lock().unwrap();
+            let s = g.windows.get(&hwnd).map(|w| w.title.clone()).unwrap_or_default();
+            unsafe { obuntu_win_runtime::vfs::write_cstr(lparam as *mut u8, wparam, &s) as isize }
+        }
+        // LB_GETTEXT (0x0189) / CB_GETLBTEXT (0x0148) (ANSI)
+        0x0189 | 0x0148 => {
+            let g = gui().lock().unwrap();
+            let Some(item) = g.controls.get(&hwnd).and_then(|c| c.items.get(wparam)).cloned() else {
+                return -1;
+            };
+            if lparam != 0 {
+                unsafe { obuntu_win_runtime::vfs::write_cstr(lparam as *mut u8, item.len() + 1, &item) as isize }
+            } else {
+                item.len() as isize
+            }
+        }
+        _ => SendMessageW(hwnd, message, wparam, lparam),
+    }
+}
+
 pub extern "win64" fn PostMessageW(hwnd: usize, message: u32, wparam: usize, lparam: isize) -> i32 {
     gui().lock().unwrap().msg_queue.push_back(Msg {
         hwnd,
@@ -2187,10 +3617,10 @@ pub extern "win64" fn DefWindowProcW(hwnd: usize, message: u32, wparam: usize, l
             let mut g = gui().lock().unwrap();
             let hitem = g.next_tree_item;
             g.next_tree_item += 4;
-            let text = if lparam != 0 {
+            let text = if is_valid_win_ptr(lparam as usize) {
                 // TVINSERTSTRUCT: hParent@0, hInsertAfter@8, TVITEM.mask@16, hItem@24, state@32, stateMask@36, pszText@40
                 let psz = unsafe { *((lparam as usize + 40) as *const usize) };
-                if psz > 0x10000 {
+                if is_valid_win_ptr(psz) {
                     if message == 0x1132 { unsafe { read_utf16z(psz as *const u16) } } else { unsafe { read_cstr(psz as *const u8) } }
                 } else {
                     String::new()
@@ -2216,8 +3646,292 @@ pub extern "win64" fn DefWindowProcW(hwnd: usize, message: u32, wparam: usize, l
             gui().lock().unwrap().controls.entry(hwnd).or_default().tree_selected = lparam as usize;
             1
         }
-        // TabControl / ListView "no selection" queries return -1
-        0x130B | 0x100C => -1,
+        // StatusBar: SB_SETTEXTA (0x0401) / SB_SETTEXTW (0x040B)
+        0x040B | 0x0401 => {
+            if is_valid_win_ptr(lparam as usize) {
+                let s = if message == 0x040B {
+                    unsafe { read_utf16z(lparam as *const u16) }
+                } else {
+                    unsafe { read_cstr(lparam as *const u8) }
+                };
+                if let Some(w) = gui().lock().unwrap().windows.get_mut(&hwnd) {
+                    if !s.is_empty() {
+                        w.title = s;
+                    }
+                }
+            }
+            1
+        }
+        // ToolbarWindow32: TB_ADDBUTTONSA (0x0414), TB_ADDBUTTONSW (0x0444), TB_INSERTBUTTONA (0x0415), TB_INSERTBUTTONW (0x0443)
+        0x0414 | 0x0444 | 0x0415 | 0x0443 => {
+            if is_valid_win_ptr(lparam as usize) {
+                let is_insert = message == 0x0415 || message == 0x0443;
+                let count = if is_insert { 1usize } else { wparam.min(128) };
+                let mut g = gui().lock().unwrap();
+                let c = g.controls.entry(hwnd).or_default();
+                let def_w = osmund_theme::spx(c.tb_btn_w.max(24));
+                // TBBUTTON (Win64, 32 bytes): iBitmap@0 (i32), idCommand@4 (i32), fsState@8 (u8), fsStyle@9 (u8)
+                for i in 0..count {
+                    let base = lparam as usize + i * 32;
+                    let i_bitmap = unsafe { *(base as *const i32) };
+                    let id_cmd = unsafe { *((base + 4) as *const i32) };
+                    let fs_style = unsafe { *((base + 9) as *const u8) };
+                    let is_sep = (fs_style & 0x01) != 0; // BTNS_SEP
+                    let bw = if is_sep { i_bitmap.clamp(6, 320) } else { def_w };
+                    if is_insert {
+                        let idx = wparam.min(c.tb_buttons.len());
+                        c.tb_buttons.insert(idx, (id_cmd, bw, is_sep));
+                    } else {
+                        c.tb_buttons.push((id_cmd, bw, is_sep));
+                    }
+                }
+            }
+            1
+        }
+        // TB_BUTTONCOUNT (0x0418)
+        0x0418 => gui().lock().unwrap().controls.get(&hwnd).map(|c| c.tb_buttons.len() as isize).unwrap_or(0),
+        // RB_GETBARHEIGHT (0x041B)
+        0x041B => osmund_theme::spx(34) as isize,
+        // TB_GETITEMRECT (0x041D) — lookup by button index
+        0x041D => {
+            if !is_valid_win_ptr(lparam as usize) { return 0; }
+            let g = gui().lock().unwrap();
+            let Some(c) = g.controls.get(&hwnd) else { return 0 };
+            if wparam >= c.tb_buttons.len() { return 0; }
+            let mut x = 2i32;
+            for &(_, bw, _) in &c.tb_buttons[..wparam] {
+                x += bw;
+            }
+            let (_, bw, _) = c.tb_buttons[wparam];
+            let bh = osmund_theme::spx(c.tb_btn_h.max(24));
+            unsafe {
+                *(lparam as *mut Rect) = Rect { left: x, top: 2, right: x + bw, bottom: 2 + bh };
+            }
+            1
+        }
+        // TB_GETRECT (0x0433) — lookup by idCommand! (Used by SumatraPDF Toolbar.cpp for Page:/Find: placement)
+        0x0433 => {
+            if !is_valid_win_ptr(lparam as usize) { return 0; }
+            let g = gui().lock().unwrap();
+            let Some(c) = g.controls.get(&hwnd) else { return 0 };
+            let target_id = wparam as i32;
+            let mut x = 2i32;
+            for &(id_cmd, bw, _) in &c.tb_buttons {
+                if id_cmd == target_id {
+                    let bh = osmund_theme::spx(c.tb_btn_h.max(24));
+                    unsafe {
+                        *(lparam as *mut Rect) = Rect { left: x, top: 2, right: x + bw, bottom: 2 + bh };
+                    }
+                    return 1;
+                }
+                x += bw;
+            }
+            0
+        }
+        // TB_SETBUTTONSIZE (0x041F)
+        0x041F => {
+            let bw = (lparam & 0xFFFF) as i32;
+            let bh = ((lparam >> 16) & 0xFFFF) as i32;
+            let mut g = gui().lock().unwrap();
+            let c = g.controls.entry(hwnd).or_default();
+            if bw > 0 { c.tb_btn_w = bw.clamp(16, 120); }
+            if bh > 0 { c.tb_btn_h = bh.clamp(16, 80); }
+            1
+        }
+        // TB_GETBUTTONSIZE (0x043A)
+        0x043A => {
+            let g = gui().lock().unwrap();
+            let (bw, bh) = g.controls.get(&hwnd).map(|c| (c.tb_btn_w, c.tb_btn_h)).unwrap_or((28, 26));
+            (((bh as usize) << 16) | (bw as usize & 0xFFFF)) as isize
+        }
+        // SysListView32: LVM_INSERTCOLUMNW (0x1061) / LVM_INSERTCOLUMNA (0x101B)
+        0x1061 | 0x101B => {
+            if !is_valid_win_ptr(lparam as usize) { return -1; }
+            // LVCOLUMN (Win64): mask@0, fmt@4, cx@8, pad@12, pszText@16
+            let cx = unsafe { *((lparam as usize + 8) as *const i32) };
+            let psz = unsafe { *((lparam as usize + 16) as *const usize) };
+            let name = if is_valid_win_ptr(psz) {
+                if message == 0x1061 { unsafe { read_utf16z(psz as *const u16) } } else { unsafe { read_cstr(psz as *const u8) } }
+            } else {
+                String::new()
+            };
+            let mut g = gui().lock().unwrap();
+            let c = g.controls.entry(hwnd).or_default();
+            let idx = wparam.min(c.lv_columns.len());
+            c.lv_columns.insert(idx, (name, cx.max(60)));
+            idx as isize
+        }
+        // SysListView32: LVM_INSERTITEMW (0x104D) / LVM_INSERTITEMA (0x1007)
+        0x104D | 0x1007 => {
+            if !is_valid_win_ptr(lparam as usize) { return -1; }
+            // LVITEM (Win64): mask@0, iItem@4, iSubItem@8, state@12, stateMask@16, pad@20, pszText@24, cchTextMax@32, iImage@36, lParam@40
+            let i_item = unsafe { *((lparam as usize + 4) as *const i32) };
+            let psz = unsafe { *((lparam as usize + 24) as *const usize) };
+            let item_lparam = unsafe { *((lparam as usize + 40) as *const isize) };
+            let is_callback = psz == usize::MAX;
+            let txt = if is_valid_win_ptr(psz) {
+                if message == 0x104D { unsafe { read_utf16z(psz as *const u16) } } else { unsafe { read_cstr(psz as *const u8) } }
+            } else {
+                String::new()
+            };
+            let (idx, parent, ctrl_id, col_count) = {
+                let mut g = gui().lock().unwrap();
+                let (parent, ctrl_id) = g.windows.get(&hwnd).map(|w| (w.parent, w.ctrl_id)).unwrap_or((0, 0));
+                let c = g.controls.entry(hwnd).or_default();
+                let idx = if i_item < 0 || (i_item as usize) >= c.lv_rows.len() {
+                    c.lv_rows.push(vec![txt]);
+                    c.lv_rows.len() - 1
+                } else {
+                    c.lv_rows.insert(i_item as usize, vec![txt]);
+                    i_item as usize
+                };
+                (idx, parent, ctrl_id, c.lv_columns.len().max(1).min(8))
+            };
+            // Resolve LPSTR_TEXTCALLBACK items immediately via WM_NOTIFY(LVN_GETDISPINFOW = -177)
+            // so real file managers like 7-Zip (`7zFM.exe`) display live files, folders & sizes!
+            if is_callback && parent != 0 && idx < 128 {
+                let mut row_vals = Vec::with_capacity(col_count);
+                for sub in 0..col_count {
+                    let mut text_buf = [0u16; 260];
+                    let mut nmlv = [0u8; 128];
+                    unsafe {
+                        let p = nmlv.as_mut_ptr();
+                        *(p as *mut usize) = hwnd;                         // NMHDR.hwndFrom
+                        *(p.add(8) as *mut usize) = ctrl_id;               // NMHDR.idFrom
+                        *(p.add(16) as *mut u32) = (-177i32) as u32;       // LVN_GETDISPINFOW
+                        *(p.add(24) as *mut u32) = 0x0001;                 // LVIF_TEXT
+                        *(p.add(28) as *mut i32) = idx as i32;             // iItem
+                        *(p.add(32) as *mut i32) = sub as i32;             // iSubItem
+                        *(p.add(48) as *mut usize) = text_buf.as_mut_ptr() as usize; // pszText
+                        *(p.add(56) as *mut i32) = 260;                    // cchTextMax
+                        *(p.add(64) as *mut isize) = item_lparam;          // lParam
+                    }
+                    let _ = SendMessageW(parent, 0x004E /* WM_NOTIFY */, ctrl_id, nmlv.as_mut_ptr() as isize);
+                    let out_ptr = unsafe { *(nmlv.as_ptr().add(48) as *const usize) };
+                    let s = if is_valid_win_ptr(out_ptr) {
+                        unsafe { read_utf16z(out_ptr as *const u16) }
+                    } else {
+                        String::new()
+                    };
+                    row_vals.push(s);
+                }
+                let mut g = gui().lock().unwrap();
+                if let Some(c) = g.controls.get_mut(&hwnd) {
+                    if idx < c.lv_rows.len() {
+                        c.lv_rows[idx] = row_vals;
+                    }
+                }
+            }
+            idx as isize
+        }
+        // LVM_SETITEMCOUNT (0x102F) — virtual ListView (LVS_OWNERDATA)
+        0x102F => {
+            let count = wparam.min(256);
+            let (parent, ctrl_id, col_count) = {
+                let mut g = gui().lock().unwrap();
+                let (parent, ctrl_id) = g.windows.get(&hwnd).map(|w| (w.parent, w.ctrl_id)).unwrap_or((0, 0));
+                let c = g.controls.entry(hwnd).or_default();
+                c.lv_rows.clear();
+                (parent, ctrl_id, c.lv_columns.len().max(1).min(8))
+            };
+            if parent != 0 && count > 0 {
+                let mut rows = Vec::with_capacity(count.min(64));
+                for idx in 0..count.min(64) {
+                    let mut row_vals = Vec::with_capacity(col_count);
+                    for sub in 0..col_count {
+                        let mut text_buf = [0u16; 260];
+                        let mut nmlv = [0u8; 128];
+                        unsafe {
+                            let p = nmlv.as_mut_ptr();
+                            *(p as *mut usize) = hwnd;
+                            *(p.add(8) as *mut usize) = ctrl_id;
+                            *(p.add(16) as *mut u32) = (-177i32) as u32;
+                            *(p.add(24) as *mut u32) = 0x0001;
+                            *(p.add(28) as *mut i32) = idx as i32;
+                            *(p.add(32) as *mut i32) = sub as i32;
+                            *(p.add(48) as *mut usize) = text_buf.as_mut_ptr() as usize;
+                            *(p.add(56) as *mut i32) = 260;
+                        }
+                        let _ = SendMessageW(parent, 0x004E, ctrl_id, nmlv.as_mut_ptr() as isize);
+                        let out_ptr = unsafe { *(nmlv.as_ptr().add(48) as *const usize) };
+                        let s = if is_valid_win_ptr(out_ptr) {
+                            unsafe { read_utf16z(out_ptr as *const u16) }
+                        } else {
+                            String::new()
+                        };
+                        row_vals.push(s);
+                    }
+                    rows.push(row_vals);
+                }
+                gui().lock().unwrap().controls.entry(hwnd).or_default().lv_rows = rows;
+            }
+            1
+        }
+        // SysListView32: LVM_SETITEMW (0x104C) / LVM_SETITEMTEXTW (0x1074) / LVM_SETITEMA (0x1006) / LVM_SETITEMTEXTA (0x102E)
+        0x104C | 0x1074 | 0x1006 | 0x102E => {
+            if !is_valid_win_ptr(lparam as usize) { return 0; }
+            let i_item = if message == 0x1074 || message == 0x102E {
+                wparam as i32
+            } else {
+                unsafe { *((lparam as usize + 4) as *const i32) }
+            };
+            let i_sub = unsafe { *((lparam as usize + 8) as *const i32) }.max(0) as usize;
+            let psz = unsafe { *((lparam as usize + 24) as *const usize) };
+            if is_valid_win_ptr(psz) && i_item >= 0 {
+                let txt = if message == 0x104C || message == 0x1074 {
+                    unsafe { read_utf16z(psz as *const u16) }
+                } else {
+                    unsafe { read_cstr(psz as *const u8) }
+                };
+                let mut g = gui().lock().unwrap();
+                let c = g.controls.entry(hwnd).or_default();
+                let r = i_item as usize;
+                if r >= c.lv_rows.len() {
+                    c.lv_rows.resize(r + 1, Vec::new());
+                }
+                if i_sub >= c.lv_rows[r].len() {
+                    c.lv_rows[r].resize(i_sub + 1, String::new());
+                }
+                c.lv_rows[r][i_sub] = txt;
+            }
+            1
+        }
+        // LVM_GETITEMCOUNT (0x1004) / LVM_DELETEALLITEMS (0x1009)
+        0x1004 => gui().lock().unwrap().controls.get(&hwnd).map(|c| c.lv_rows.len() as isize).unwrap_or(0),
+        0x1009 => {
+            let mut g = gui().lock().unwrap();
+            let c = g.controls.entry(hwnd).or_default();
+            c.lv_rows.clear();
+            c.cur_sel = -1;
+            1
+        }
+        // SysTabControl32: TCM_INSERTITEMW (0x133E) / TCM_INSERTITEMA (0x1307)
+        0x133E | 0x1307 => {
+            if !is_valid_win_ptr(lparam as usize) { return -1; }
+            // TCITEM (Win64): mask@0, dwState@4, dwStateMask@8, pad@12, pszText@16
+            let psz = unsafe { *((lparam as usize + 16) as *const usize) };
+            let txt = if is_valid_win_ptr(psz) {
+                if message == 0x133E { unsafe { read_utf16z(psz as *const u16) } } else { unsafe { read_cstr(psz as *const u8) } }
+            } else {
+                String::new()
+            };
+            let mut g = gui().lock().unwrap();
+            let c = g.controls.entry(hwnd).or_default();
+            let idx = wparam.min(c.tabs.len());
+            c.tabs.insert(idx, txt);
+            idx as isize
+        }
+        0x1304 => gui().lock().unwrap().controls.get(&hwnd).map(|c| c.tabs.len() as isize).unwrap_or(0), // TCM_GETITEMCOUNT
+        0x130B => gui().lock().unwrap().controls.get(&hwnd).map(|c| if c.tabs.is_empty() { -1 } else { c.tab_sel }).unwrap_or(-1), // TCM_GETCURSEL
+        0x130C => {
+            let mut g = gui().lock().unwrap();
+            let c = g.controls.entry(hwnd).or_default();
+            let prev = c.tab_sel;
+            c.tab_sel = wparam as isize;
+            prev
+        }
+        // ListView "no selection" query
+        0x100C => -1,
         _ => 0,
     }
 }
@@ -2238,16 +3952,23 @@ pub extern "win64" fn BeginPaint(hwnd: usize, ps: *mut PaintStruct) -> usize {
 }
 
 pub extern "win64" fn EndPaint(hwnd: usize, ps: *const PaintStruct) -> i32 {
-    // Commit rendered RGBA pixels directly to the native Hyprland Wayland surface!
+    // Commit rendered RGBA pixels (including nested child paints!) directly to native Wayland!
     let mut g = gui().lock().unwrap();
-    let is_toplevel = g.windows.get(&hwnd).map(|w| w.parent == 0 && w.width >= 200 && w.height >= 120).unwrap_or(false);
-    if is_toplevel {
-        composite_children_into_toplevel(&mut g, hwnd);
-    }
     if let Some(win) = g.windows.get_mut(&hwnd) {
         win.needs_paint = false;
-        if let Some(wl) = win.wayland.as_mut() {
-            let _ = wl.present_rgba(win.width, win.height, &win.rgba);
+    }
+    let top_hwnd = find_toplevel_ancestor(&g, hwnd);
+    let top_ok = g
+        .windows
+        .get(&top_hwnd)
+        .map(|w| w.parent == 0 && w.width >= 200 && w.height >= 120 && w.visible)
+        .unwrap_or(false);
+    if top_ok {
+        composite_children_into_toplevel(&mut g, top_hwnd);
+        if let Some(win) = g.windows.get_mut(&top_hwnd) {
+            if let Some(wl) = win.wayland.as_mut() {
+                let _ = wl.present_rgba(win.width, win.height, &win.rgba);
+            }
         }
     }
     drop(g);
@@ -2255,13 +3976,8 @@ pub extern "win64" fn EndPaint(hwnd: usize, ps: *const PaintStruct) -> i32 {
         let hdc = unsafe { (*ps).hdc };
         ReleaseDC(hwnd, hdc);
     }
-    // Optional PNG capture on paint for live visual verification (top-level window only)
-    if is_toplevel {
-        if let Ok(path) = std::env::var("OSMUND_WIN_CAPTURE_PNG").or_else(|_| std::env::var("OBUNTU_WIN_CAPTURE_PNG")) {
-            if let Some((_, _, png)) = capture_window_png(hwnd) {
-                let _ = std::fs::write(&path, png);
-            }
-        }
+    if top_ok {
+        write_capture_png_atomic(top_hwnd);
     }
     1
 }
@@ -2296,16 +4012,45 @@ pub extern "win64" fn ReleaseDC(_hwnd: usize, hdc: usize) -> i32 {
     1
 }
 
-pub extern "win64" fn GetSystemMetrics(idx: i32) -> i32 {
+pub(crate) fn system_metrics_for_dpi(idx: i32, dpi: u32) -> i32 {
+    let m = obuntu_win_platform::linux_wayland::host_display_metrics();
+    let d = if dpi == 0 { m.dpi } else { dpi };
+    let sc = |v: i32| osmund_theme::spx_dpi(v, d);
     match idx {
-        0 => 1920, // SM_CXSCREEN
-        1 => 1080, // SM_CYSCREEN
+        0 => m.physical_w as i32,                   // SM_CXSCREEN
+        1 => m.physical_h as i32,                   // SM_CYSCREEN
+        2 => sc(17),                                // SM_CXVSCROLL
+        3 => sc(17),                                // SM_CYHSCROLL
+        4 => sc(34),                                // SM_CYCAPTION (matches OSmund Liquid Glass titlebar)
+        5 | 6 => 1,                                 // SM_CXBORDER / SM_CYBORDER
+        7 | 8 => sc(3),                             // SM_CXFIXEDFRAME / SM_CYFIXEDFRAME
+        11 | 12 => sc(32),                          // SM_CXICON / SM_CYICON
+        15 => sc(26),                               // SM_CYMENU (matches OSmund MenuBar)
+        16 => (m.work_right - m.work_left).max(640),// SM_CXFULLSCREEN
+        17 => (m.work_bottom - m.work_top).max(480),// SM_CYFULLSCREEN
+        32 | 33 => sc(4),                           // SM_CXSIZEFRAME / SM_CYSIZEFRAME
+        45 | 46 => sc(2),                           // SM_CXEDGE / SM_CYEDGE
+        49 | 50 => sc(16),                          // SM_CXSMICON / SM_CYSMICON
+        51 => sc(24),                               // SM_CYSMCAPTION
+        76 | 77 => 0,                               // SM_XVIRTUALSCREEN / SM_YVIRTUALSCREEN
+        78 => m.physical_w as i32,                  // SM_CXVIRTUALSCREEN
+        79 => m.physical_h as i32,                  // SM_CYVIRTUALSCREEN
+        80 => 1,                                    // SM_CMONITORS
+        92 => sc(4),                                // SM_CXPADDEDBORDER
         _ => 0,
     }
 }
 
-pub extern "win64" fn GetDpiForWindow(_hwnd: usize) -> u32 { 96 }
-pub extern "win64" fn GetDpiForSystem() -> u32 { 96 }
+pub extern "win64" fn GetSystemMetrics(idx: i32) -> i32 {
+    system_metrics_for_dpi(idx, osmund_theme::active_dpi())
+}
+
+pub extern "win64" fn GetDpiForWindow(_hwnd: usize) -> u32 {
+    obuntu_win_platform::linux_wayland::host_display_metrics().dpi
+}
+pub extern "win64" fn GetDpiForSystem() -> u32 {
+    obuntu_win_platform::linux_wayland::host_display_metrics().dpi
+}
 pub extern "win64" fn SetProcessDpiAwarenessContext(_ctx: usize) -> i32 { 1 }
 pub extern "win64" fn LoadCursorW(_inst: usize, _name: usize) -> usize { 1 }
 pub extern "win64" fn LoadIconW(_inst: usize, _name: usize) -> usize { 1 }
@@ -2435,6 +4180,7 @@ pub extern "win64" fn CreateCompatibleBitmap(_hdc: usize, width: i32, height: i3
         GdiObject::Bitmap {
             width: w,
             height: h,
+            bpp: 32,
             rgba: Vec::new(),
             dib_bits: None,
             top_down: true,
@@ -2580,18 +4326,16 @@ pub extern "win64" fn FillRect(hdc: usize, rc: *const Rect, hbr: usize) -> i32 {
     let mut g = gui().lock().unwrap();
     let color = match g.gdi_objs.get(&hbr) {
         Some(GdiObject::Brush { color_rgb }) => colorref_to_rgba(*color_rgb),
-        _ => [30, 34, 46, 255],
+        _ => osmund_theme::active_palette().card_bg,
     };
-    let Some(hwnd) = g.dcs.get(&hdc).map(|d| d.hwnd) else { return 0 };
-    let Some(win) = g.windows.get_mut(&hwnd) else { return 0 };
-    win.ensure_rgba();
-    fill_rect_rgba(&mut win.rgba, win.width, win.height, r.left, r.top, r.right, r.bottom, color);
-    1
+    if with_dc_surface_mut(&mut g, hdc, |buf, bw, bh| {
+        fill_rect_rgba(buf, bw, bh, r.left, r.top, r.right, r.bottom, color);
+    }) { 1 } else { 0 }
 }
 
 pub extern "win64" fn Rectangle(hdc: usize, left: i32, top: i32, right: i32, bottom: i32) -> i32 {
     let mut g = gui().lock().unwrap();
-    let Some((hwnd, brush_h, pen_h)) = g.dcs.get(&hdc).map(|d| (d.hwnd, d.selected_brush, d.selected_pen)) else {
+    let Some((brush_h, pen_h)) = g.dcs.get(&hdc).map(|d| (d.selected_brush, d.selected_pen)) else {
         return 0;
     };
     let fill = match g.gdi_objs.get(&brush_h) {
@@ -2602,14 +4346,13 @@ pub extern "win64" fn Rectangle(hdc: usize, left: i32, top: i32, right: i32, bot
         Some(GdiObject::Pen { color_rgb, width }) => (colorref_to_rgba(*color_rgb), (*width).max(1)),
         _ => ([0, 0, 0, 255], 1),
     };
-    let Some(win) = g.windows.get_mut(&hwnd) else { return 0 };
-    win.ensure_rgba();
-    fill_rect_rgba(&mut win.rgba, win.width, win.height, left, top, right, bottom, fill);
-    fill_rect_rgba(&mut win.rgba, win.width, win.height, left, top, right, top + pen_w, stroke);
-    fill_rect_rgba(&mut win.rgba, win.width, win.height, left, bottom - pen_w, right, bottom, stroke);
-    fill_rect_rgba(&mut win.rgba, win.width, win.height, left, top, left + pen_w, bottom, stroke);
-    fill_rect_rgba(&mut win.rgba, win.width, win.height, right - pen_w, top, right, bottom, stroke);
-    1
+    if with_dc_surface_mut(&mut g, hdc, |buf, bw, bh| {
+        fill_rect_rgba(buf, bw, bh, left, top, right, bottom, fill);
+        fill_rect_rgba(buf, bw, bh, left, top, right, top + pen_w, stroke);
+        fill_rect_rgba(buf, bw, bh, left, bottom - pen_w, right, bottom, stroke);
+        fill_rect_rgba(buf, bw, bh, left, top, left + pen_w, bottom, stroke);
+        fill_rect_rgba(buf, bw, bh, right - pen_w, top, right, bottom, stroke);
+    }) { 1 } else { 0 }
 }
 
 pub extern "win64" fn MoveToEx(hdc: usize, x: i32, y: i32, prev: *mut Point) -> i32 {
@@ -2623,7 +4366,7 @@ pub extern "win64" fn MoveToEx(hdc: usize, x: i32, y: i32, prev: *mut Point) -> 
 
 pub extern "win64" fn LineTo(hdc: usize, x2: i32, y2: i32) -> i32 {
     let mut g = gui().lock().unwrap();
-    let Some((hwnd, x1, y1, pen_h)) = g.dcs.get(&hdc).map(|d| (d.hwnd, d.cur_x, d.cur_y, d.selected_pen)) else {
+    let Some((x1, y1, pen_h)) = g.dcs.get(&hdc).map(|d| (d.cur_x, d.cur_y, d.selected_pen)) else {
         return 0;
     };
     if let Some(dc) = g.dcs.get_mut(&hdc) {
@@ -2634,10 +4377,9 @@ pub extern "win64" fn LineTo(hdc: usize, x2: i32, y2: i32) -> i32 {
         Some(GdiObject::Pen { color_rgb, .. }) => colorref_to_rgba(*color_rgb),
         _ => [255, 255, 255, 255],
     };
-    let Some(win) = g.windows.get_mut(&hwnd) else { return 0 };
-    win.ensure_rgba();
-    draw_line_rgba(&mut win.rgba, win.width, win.height, x1, y1, x2, y2, color);
-    1
+    if with_dc_surface_mut(&mut g, hdc, |buf, bw, bh| {
+        draw_line_rgba(buf, bw, bh, x1, y1, x2, y2, color);
+    }) { 1 } else { 0 }
 }
 
 pub extern "win64" fn TextOutW(hdc: usize, x: i32, y: i32, text: *const u16, len: i32) -> i32 {
@@ -2697,45 +4439,42 @@ pub extern "win64" fn DrawTextA(hdc: usize, text: *const u8, count: i32, rc: *mu
 
 fn draw_text_on_dc(hdc: usize, x: i32, y: i32, text: &str) -> i32 {
     let mut g = gui().lock().unwrap();
-    let Some((hwnd, color_ref, font_h)) = g.dcs.get(&hdc).map(|d| (d.hwnd, d.text_color, d.selected_font)) else {
+    let Some((color_ref, font_h)) = g.dcs.get(&hdc).map(|d| (d.text_color, d.selected_font)) else {
         return 0;
     };
-    if hwnd == 0 || !g.windows.contains_key(&hwnd) {
-        return 1;
-    }
     let px_h = match g.gdi_objs.get(&font_h) {
         Some(GdiObject::Font { height }) => *height,
-        _ => 18,
+        _ => 16,
     };
     let color = colorref_to_rgba(color_ref);
     let glyphs = rasterize_text(text, px_h);
-    let Some(win) = g.windows.get_mut(&hwnd) else { return 0 };
-    win.ensure_rgba();
-    let mut pen_x = x;
-    let baseline_y = y + (px_h as i32);
-    for gl in glyphs {
-        let gx = pen_x + gl.bearing_x;
-        let gy = baseline_y - gl.bearing_y;
-        for row in 0..gl.height as i32 {
-            let py = gy + row;
-            if py < 0 || py >= win.height as i32 { continue; }
-            for col in 0..gl.width as i32 {
-                let px = gx + col;
-                if px < 0 || px >= win.width as i32 { continue; }
-                let a = gl.alpha[(row as usize) * (gl.width as usize) + (col as usize)] as u32;
-                if a == 0 { continue; }
-                let idx = ((py as usize) * (win.width as usize) + (px as usize)) * 4;
-                if idx + 3 < win.rgba.len() {
-                    let inv = 255 - a;
-                    win.rgba[idx] = (((color[0] as u32 * a + win.rgba[idx] as u32 * inv + 128) * 257) >> 16) as u8;
-                    win.rgba[idx + 1] = (((color[1] as u32 * a + win.rgba[idx + 1] as u32 * inv + 128) * 257) >> 16) as u8;
-                    win.rgba[idx + 2] = (((color[2] as u32 * a + win.rgba[idx + 2] as u32 * inv + 128) * 257) >> 16) as u8;
-                    win.rgba[idx + 3] = 255;
+    let _ = with_dc_surface_mut(&mut g, hdc, |buf, bw, bh| {
+        let mut pen_x = x;
+        let baseline_y = y + (px_h as i32);
+        for gl in &glyphs {
+            let gx = pen_x + gl.bearing_x;
+            let gy = baseline_y - gl.bearing_y;
+            for row in 0..gl.height as i32 {
+                let py = gy + row;
+                if py < 0 || py >= bh as i32 { continue; }
+                for col in 0..gl.width as i32 {
+                    let px = gx + col;
+                    if px < 0 || px >= bw as i32 { continue; }
+                    let a = gl.alpha[(row as usize) * (gl.width as usize) + (col as usize)] as u32;
+                    if a == 0 { continue; }
+                    let idx = ((py as usize) * (bw as usize) + (px as usize)) * 4;
+                    if idx + 3 < buf.len() {
+                        let inv = 255 - a;
+                        buf[idx] = (((color[0] as u32 * a + buf[idx] as u32 * inv + 128) * 257) >> 16) as u8;
+                        buf[idx + 1] = (((color[1] as u32 * a + buf[idx + 1] as u32 * inv + 128) * 257) >> 16) as u8;
+                        buf[idx + 2] = (((color[2] as u32 * a + buf[idx + 2] as u32 * inv + 128) * 257) >> 16) as u8;
+                        buf[idx + 3] = 255;
+                    }
                 }
             }
+            pen_x += gl.advance_x.max(1);
         }
-        pen_x += gl.advance_x.max(1);
-    }
+    });
     1
 }
 
@@ -2779,8 +4518,16 @@ fn draw_line_rgba(buf: &mut [u8], w: u32, h: u32, mut x0: i32, mut y0: i32, x1: 
 }
 
 pub extern "win64" fn GetDeviceCaps(_hdc: usize, index: i32) -> i32 {
+    let m = obuntu_win_platform::linux_wayland::host_display_metrics();
     match index {
-        88 | 90 => 96, // LOGPIXELSX / LOGPIXELSY
+        8 => m.physical_w as i32,   // HORZRES
+        10 => m.physical_h as i32,  // VERTRES
+        12 => 32,                   // BITSPIXEL
+        14 => 1,                    // PLANES
+        88 | 90 => m.dpi as i32,    // LOGPIXELSX / LOGPIXELSY
+        116 => m.refresh_hz as i32, // VREFRESH
+        117 => m.physical_h as i32, // DESKTOPVERTRES
+        118 => m.physical_w as i32, // DESKTOPHORZRES
         _ => 32,
     }
 }
@@ -3012,12 +4759,20 @@ pub extern "win64" fn PathIsRelativeA(path: *const u8) -> i32 {
     if is_abs { 0 } else { 1 }
 }
 pub extern "win64" fn RegisterWindowMessageW(_name: *const u16) -> u32 { 0xC100 }
+fn rgba_to_colorref(c: [u8; 4]) -> u32 {
+    (c[0] as u32) | ((c[1] as u32) << 8) | ((c[2] as u32) << 16)
+}
+
 pub extern "win64" fn GetSysColor(idx: i32) -> u32 {
+    let pal = osmund_theme::active_palette();
     match idx {
-        5 | 15 => 0x00F0_F0F0, // COLOR_WINDOW / COLOR_3DFACE
-        8 | 18 => 0x0010_1010, // COLOR_WINDOWTEXT / COLOR_BTNTEXT
-        13 => 0x00D7_7800,     // COLOR_HIGHLIGHT
-        _ => 0x0020_2020,
+        5 => rgba_to_colorref(pal.window_bg_bot),  // COLOR_WINDOW
+        15 => rgba_to_colorref(pal.card_bg),       // COLOR_3DFACE / COLOR_BTNFACE
+        8 | 18 | 14 => rgba_to_colorref(pal.fg),   // COLOR_WINDOWTEXT / BTNTEXT / HIGHLIGHTTEXT
+        13 => rgba_to_colorref(pal.selection_bg),  // COLOR_HIGHLIGHT
+        2 => rgba_to_colorref(pal.titlebar_top),   // COLOR_ACTIVECAPTION
+        16 | 17 => rgba_to_colorref(pal.border),   // COLOR_BTNSHADOW / GRAYTEXT
+        _ => rgba_to_colorref(pal.sidebar_bg),
     }
 }
 pub extern "win64" fn CharUpperW(ptr: *mut u16) -> *mut u16 {
@@ -3063,7 +4818,7 @@ pub fn register_symbols(reg: &SymbolRegistry) {
             ("DispatchMessageW", DispatchMessageW as *const () as usize),
             ("DispatchMessageA", DispatchMessageW as *const () as usize),
             ("SendMessageW", SendMessageW as *const () as usize),
-            ("SendMessageA", SendMessageW as *const () as usize),
+            ("SendMessageA", SendMessageA as *const () as usize),
             ("PostMessageW", PostMessageW as *const () as usize),
             ("PostMessageA", PostMessageW as *const () as usize),
             ("PostQuitMessage", PostQuitMessage as *const () as usize),
@@ -3300,8 +5055,13 @@ mod tests {
         assert_eq!(gui_ext::GetDlgItem(top, 42), btn);
         assert_eq!(gui_ext::SetWindowSubclass(edit, edit_subclass as *const () as usize, 7, 0xCAFE), 1);
 
-        // 1. Move + click inside nested edit control (top-level coords 135, 75 -> edit local x=15)
-        inject_native_event(top, NativeWindowEvent::PointerMotion { x: 135, y: 75 });
+        // 1. Move + click inside nested edit control (Wayland surface coords include DPI-scaled titlebar chrome!)
+        let chrome_y = {
+            let g = gui().lock().unwrap();
+            let (th, mh) = toplevel_chrome_heights(&g, top);
+            th + mh
+        };
+        inject_native_event(top, NativeWindowEvent::PointerMotion { x: 135, y: 75 + chrome_y });
         inject_native_event(top, NativeWindowEvent::PointerButton { button: 0x110, pressed: true });
         inject_native_event(top, NativeWindowEvent::PointerButton { button: 0x110, pressed: false });
         // 2. Shift + 'a' -> should route uppercase 'A' (65) to focused edit AND trigger subclass!
@@ -3311,8 +5071,8 @@ mod tests {
         inject_native_event(top, NativeWindowEvent::Key { keycode: 30, pressed: false });
         // 3. Scroll wheel over edit
         inject_native_event(top, NativeWindowEvent::PointerAxis { axis: 0, value_120: -120 });
-        // 4. Click BUTTON (id 42) at (50, 315) -> synthesizes WM_COMMAND(42) to top!
-        inject_native_event(top, NativeWindowEvent::PointerMotion { x: 50, y: 315 });
+        // 4. Click BUTTON (id 42) at (50, 315 + chrome_y) -> synthesizes WM_COMMAND(42) to top!
+        inject_native_event(top, NativeWindowEvent::PointerMotion { x: 50, y: 315 + chrome_y });
         inject_native_event(top, NativeWindowEvent::PointerButton { button: 0x110, pressed: true });
         inject_native_event(top, NativeWindowEvent::PointerButton { button: 0x110, pressed: false });
 
@@ -3341,6 +5101,61 @@ mod tests {
         DestroyWindow(edit);
         DestroyWindow(panel);
         DestroyWindow(top);
+    }
+
+    #[test]
+    fn hidpi_metrics_liquid_glass_controls_and_window_placement_work() {
+        let _guard = GUI_TEST_LOCK.lock().unwrap();
+        let dpi = GetDpiForSystem();
+        assert!((72..=384).contains(&dpi));
+        assert_eq!(GetDeviceCaps(0, 88), dpi as i32);
+        assert!(GetSystemMetrics(0) >= 640);
+        assert!(GetSystemMetrics(4) >= 24); // SM_CYCAPTION
+        assert!(GetSystemMetrics(15) >= 18); // SM_CYMENU
+        assert_eq!(osmund_theme::strip_mnemonic("Cate&gory: && &Open"), "Category: & Open");
+
+        // SetWindowPlacement + GetWindowPlacement + ComboBox collapsed GetWindowRect + Toolbar TB_GETRECT
+        let cls: Vec<u16> = "OsmundHiDpiTest\0".encode_utf16().collect();
+        let ttl: Vec<u16> = "HiDPI Window\0".encode_utf16().collect();
+        let hwnd = CreateWindowExW(0, cls.as_ptr(), ttl.as_ptr(), 0x00CF_0000, 0, 0, 400, 300, 0, 0, 0, 0);
+        let mut wp = [0u8; 44];
+        unsafe {
+            (wp.as_mut_ptr() as *mut u32).write_unaligned(44);
+            (wp.as_mut_ptr().add(8) as *mut u32).write_unaligned(1); // SW_SHOWNORMAL
+            (wp.as_mut_ptr().add(28) as *mut Rect).write_unaligned(Rect { left: 10, top: 20, right: 650, bottom: 500 });
+        }
+        assert_eq!(gui_ext::SetWindowPlacement(hwnd, wp.as_ptr()), 1);
+        assert_eq!(IsWindowVisible(hwnd), 1);
+        let mut wr = Rect::default();
+        assert_eq!(GetWindowRect(hwnd, &mut wr), 1);
+        assert_eq!(wr.right - wr.left, 640);
+        assert_eq!(wr.bottom - wr.top, 480);
+
+        // ComboBox GetWindowRect reports collapsed height (not 180px dropdown list height)
+        let cb_cls: Vec<u16> = "COMBOBOX\0".encode_utf16().collect();
+        let cb = CreateWindowExW(0, cb_cls.as_ptr(), ttl.as_ptr(), WS_CHILD | 0x1000_0000, 10, 10, 140, 180, hwnd, 11, 0, 0);
+        let mut cb_r = Rect::default();
+        assert_eq!(GetWindowRect(cb, &mut cb_r), 1);
+        assert!((cb_r.bottom - cb_r.top) <= osmund_theme::spx(28));
+
+        // ToolbarWindow32 TB_ADDBUTTONSW + TB_GETRECT lookup by command ID
+        let tb_cls: Vec<u16> = "ToolbarWindow32\0".encode_utf16().collect();
+        let tb = CreateWindowExW(0, tb_cls.as_ptr(), ttl.as_ptr(), WS_CHILD | 0x1000_0000, 0, 0, 400, 32, hwnd, 12, 0, 0);
+        let mut btns = [0u8; 64]; // 2 x TBBUTTON (32 bytes each on Win64)
+        unsafe {
+            *(btns.as_mut_ptr().add(4) as *mut i32) = 101;
+            *(btns.as_mut_ptr().add(36) as *mut i32) = 102;
+        }
+        assert_eq!(SendMessageW(tb, 0x0444, 2, btns.as_ptr() as isize), 1);
+        let mut r1 = Rect::default();
+        let mut r2 = Rect::default();
+        assert_eq!(SendMessageW(tb, 0x0433, 101, &mut r1 as *mut Rect as isize), 1);
+        assert_eq!(SendMessageW(tb, 0x0433, 102, &mut r2 as *mut Rect as isize), 1);
+        assert!(r2.left > r1.left);
+
+        DestroyWindow(tb);
+        DestroyWindow(cb);
+        DestroyWindow(hwnd);
     }
 
     #[test]
