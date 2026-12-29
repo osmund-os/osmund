@@ -1,9 +1,11 @@
 #![forbid(unsafe_code)]
 //! `osmund-mobile`: hardware-agnostic **Native Linux** OSmund Mobile pillar implementing
-//! shared traits from `osmund-core`, `osmund-mcp`, and `osmund-doctor-core` for **any smartphone** —
-//! with Native Linux as the primary host OS and an inverted zero-trust Android app sandbox
-//! (`osmund-android-sandbox`: Waydroid LXC / KVM microVM / Bubblewrap PWA) running INSIDE Linux.
+//! shared traits from `osmund-core`, `osmund-mcp`, `osmund-doctor-core`, and `osmund-abi-core`
+//! for **any smartphone** — featuring zero-emulation Apple iOS (`.ipa` Mach-O) & Android
+//! (`.apk` ART-AOT ELF64) per-app Bubblewrap/seccomp sandboxes, unified Apple `.pkpass` &
+//! Google Wallet support, Apple-grade Liquid Glass QML UI, and `0 MiB` idle local AI.
 
+pub mod app_runtime;
 pub mod bench;
 pub mod device;
 pub mod doctor;
@@ -12,6 +14,7 @@ pub mod payments;
 pub mod power;
 pub mod sandbox;
 pub mod shell_wm;
+pub mod wallet;
 
 use std::cell::RefCell;
 
@@ -21,12 +24,14 @@ use osmund_core::{
     CE_PLUS_STANDARD, OSMUND_ADMIRALTY,
 };
 
+use crate::app_runtime::{AppEcosystem, MobileNativeAotHost, PerAppSandboxSpec};
 use crate::device::{DeviceProfile, MobileTrack};
 use crate::payments::{
     evaluate_uk_payments, AvbBootState, PaymentSandboxPolicy, UkPaymentEvaluation,
 };
 use crate::power::{evaluate_power_budget, PowerBudgetReport, PowerTelemetry};
 use crate::sandbox::{assess_android_sandbox, AndroidSandboxPolicy, SandboxCapabilityAssessment};
+use crate::wallet::{evaluate_google_and_apple_wallet, GoogleWalletSupportReport};
 
 /// Canonical OSmund Mobile device adapter implementing `OsAdapter`, `ThemeTarget`, and `SecurityAuditor`.
 pub struct MobileAdapter {
@@ -35,6 +40,7 @@ pub struct MobileAdapter {
     boot_state: AvbBootState,
     current_date_iso: String,
     active_theme_id: RefCell<String>,
+    liquid_glass_enabled: bool,
     telemetry_disabled: bool,
     firewall_enabled: bool,
     disk_encryption_active: bool,
@@ -55,6 +61,7 @@ impl MobileAdapter {
             boot_state,
             current_date_iso: "2026-12-29".into(),
             active_theme_id: RefCell::new(default_theme),
+            liquid_glass_enabled: true,
             telemetry_disabled: true,
             firewall_enabled: true,
             disk_encryption_active: true,
@@ -67,6 +74,11 @@ impl MobileAdapter {
 
     pub fn with_date(mut self, iso_date: impl Into<String>) -> Self {
         self.current_date_iso = iso_date.into();
+        self
+    }
+
+    pub fn with_liquid_glass(mut self, enabled: bool) -> Self {
+        self.liquid_glass_enabled = enabled;
         self
     }
 
@@ -102,12 +114,28 @@ impl MobileAdapter {
         self.boot_state
     }
 
+    pub fn liquid_glass_enabled(&self) -> bool {
+        self.liquid_glass_enabled
+    }
+
     pub fn android_sandbox_policy(&self) -> &AndroidSandboxPolicy {
         &self.android_sandbox_policy
     }
 
+    pub fn aot_host(&self) -> MobileNativeAotHost {
+        MobileNativeAotHost::new()
+    }
+
+    pub fn default_app_sandbox(&self, ecosystem: AppEcosystem, app_id: &str) -> PerAppSandboxSpec {
+        PerAppSandboxSpec::hardened_default(ecosystem, app_id)
+    }
+
     pub fn evaluate_payments(&self) -> UkPaymentEvaluation {
         evaluate_uk_payments(&self.device, self.track, self.boot_state)
+    }
+
+    pub fn evaluate_wallet(&self) -> GoogleWalletSupportReport {
+        evaluate_google_and_apple_wallet(&self.device, self.track, self.boot_state)
     }
 
     pub fn evaluate_android_sandbox(&self) -> SandboxCapabilityAssessment {
@@ -204,7 +232,9 @@ impl SecurityAuditor for MobileAdapter {
             ControlStatus::Fail
         };
 
-        let sandbox_status = if !self.payment_policy.forbid_integrity_spoofing
+        let wx_ok = MobileNativeAotHost::verify_wx_policy();
+        let sandbox_status = if !wx_ok
+            || !self.payment_policy.forbid_integrity_spoofing
             || self.payment_policy.spoofing_modules_detected
             || !self.android_sandbox_policy.forbid_integrity_spoofing
             || self.android_sandbox_policy.mount_host_home
@@ -227,7 +257,7 @@ impl SecurityAuditor for MobileAdapter {
                     control: CePlusControl::Firewall,
                     status: fw_status,
                     evidence: format!(
-                        "Default-deny nftables firewall + isolated Android sandbox netns + Tailscale-only MCP ({})",
+                        "Default-deny nftables firewall + isolated per-app netns + Tailscale-only MCP ({})",
                         self.track.as_str()
                     ),
                 },
@@ -268,13 +298,12 @@ impl SecurityAuditor for MobileAdapter {
                         "FAIL: Play Integrity spoofing / leaked keybox module detected (forbidden by TRUST.md)"
                             .into()
                     } else if self.android_sandbox_policy.mount_host_home {
-                        "FAIL: Android sandbox must never mount host /home directory".into()
+                        "FAIL: App sandbox must never mount host /home directory".into()
                     } else {
                         format!(
-                            "Native Linux host + isolated osmund-android-sandbox (backend={}, freezer={}, host_home=false, nfc={})",
+                            "Native Linux host + zero-emulation Apple/Android AOT bwrap/seccomp W^X sandboxes (backend={}, freezer={}, host_home=false)",
                             self.android_sandbox_policy.backend.as_str(),
-                            self.android_sandbox_policy.freeze_on_background,
-                            self.android_sandbox_policy.nfc_passthrough.as_str()
+                            self.android_sandbox_policy.freeze_on_background
                         )
                     },
                 },

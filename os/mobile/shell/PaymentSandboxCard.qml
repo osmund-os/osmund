@@ -1,11 +1,12 @@
-// OSmund Mobile — Calm UK Payment Sandbox & NFC-on-Unlock Status Card
-// Consumes canonical theme tokens from `core/themes/manifest.json` (OSMUND_ADMIRALTY / OSMUND_WHITE_CLIFFS).
+// OSmund Mobile — Liquid Glass Unified Wallet & Payment Sandbox Card (`PaymentSandboxCard.qml`)
+// Supports Apple Wallet `.pkpass` & Google Wallet passes natively on Linux, displays honest
+// Google Wallet EMV attestation state, and enforces NFC-on-unlock + zero spoofing (TRUST.md).
 import QtQuick
 
 Rectangle {
     id: card
 
-    // Canonical OSmund Admiralty defaults; bound to MobileShell.theme at runtime
+    // Canonical OSmund Admiralty + Liquid Glass defaults (`core/themes/manifest.json` + PR #25)
     property var theme: ({
         bg: "#040b1c",
         surface: "#06132e",
@@ -19,9 +20,12 @@ Rectangle {
         yellow: "#d97706",
         cyan: "#3b82f6"
     })
+    property bool dark: true
+    property bool liquidGlass: true
 
-    property string paymentRailLabel: "Curve Pay (UK HCE)"
-    property string attestationState: "Titan M2 Custom AVB (Relocked)"
+    property string paymentRailLabel: "Garmin Pay (Decoupled Watch EMV SE)"
+    property string attestationState: "NATIVE-LINUX (Signed Linux Boot + LUKS2 FDE)"
+    property string walletPassSummary: "Apple .pkpass + Google Wallet Passes (Native)"
     property bool screenUnlocked: false
     property bool nfcArmed: false
     property int disarmSecondsRemaining: 0
@@ -29,15 +33,22 @@ Rectangle {
 
     signal toggleArmRequested()
 
-    radius: 14
-    color: theme.surface
-    border.width: 1
+    radius: liquidGlass ? 22 : 14
+    color: liquidGlass ? Qt.rgba(0.043, 0.102, 0.220, dark ? 0.50 : 0.78) : theme.surface
+    border.width: liquidGlass ? 0 : 1
     border.color: nfcArmed ? theme.green : theme.border
-    implicitHeight: 156
+    implicitHeight: 192
+
+    MobileGlassRim {
+        radius: card.radius
+        dark: card.dark
+        glassActive: card.liquidGlass
+        shadow: true
+    }
 
     Column {
         anchors.fill: parent
-        anchors.margins: 16
+        anchors.margins: 18
         spacing: 8
 
         Row {
@@ -55,7 +66,7 @@ Rectangle {
             Text {
                 text: card.nfcArmed
                     ? ("NFC Armed (" + card.disarmSecondsRemaining + "s) — Ready to Tap")
-                    : (card.screenUnlocked ? "NFC Standby (Locked Until Armed)" : "NFC Hardware Blocked (Screen Locked)")
+                    : (card.screenUnlocked ? "OSmund Wallet • NFC Standby" : "OSmund Wallet • NFC Hardware Blocked")
                 color: card.theme.fg
                 font.family: "Inter"
                 font.pixelSize: 14
@@ -64,8 +75,8 @@ Rectangle {
         }
 
         Text {
-            text: "Rail: " + card.paymentRailLabel + "  •  Boot: " + card.attestationState
-            color: card.theme.muted
+            text: "Passes: " + card.walletPassSummary
+            color: card.theme.fg
             font.family: "Inter"
             font.pixelSize: 12
             elide: Text.ElideRight
@@ -73,8 +84,17 @@ Rectangle {
         }
 
         Text {
+            text: "EMV Rail: " + card.paymentRailLabel + "  •  " + card.attestationState
+            color: card.theme.muted
+            font.family: "Inter"
+            font.pixelSize: 11
+            elide: Text.ElideRight
+            width: parent.width
+        }
+
+        Text {
             text: card.spoofingForbidden
-                ? "Zero Play Integrity spoofing • Isolated osmund-payments sandbox • MCP AI blocked on payment UI"
+                ? "Zero Play Integrity spoofing • bwrap/seccomp isolated • MCP AI blocked on Wallet UI"
                 : "WARNING: Attestation policy violation"
             color: card.spoofingForbidden ? card.theme.muted : card.theme.red
             font.family: "JetBrains Mono"
@@ -87,13 +107,13 @@ Rectangle {
             id: armButton
             width: parent.width
             height: 48
-            radius: 10
+            radius: card.liquidGlass ? 14 : 10
             color: card.nfcArmed ? card.theme.accent : card.theme.accent2
             opacity: card.screenUnlocked ? 1.0 : 0.45
 
             Text {
                 anchors.centerIn: parent
-                text: card.nfcArmed ? "Disarm NFC Now" : "Arm Contactless Tap (15s)"
+                text: card.nfcArmed ? "Disarm NFC Now" : "Open Passes / Arm Contactless (15s)"
                 color: "#f8fafc"
                 font.family: "Inter"
                 font.pixelSize: 14

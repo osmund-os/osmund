@@ -2,6 +2,7 @@
 
 use std::path::PathBuf;
 
+use osmund_abi_core::{AudioBackend, GuestBinaryFormat, RuntimeHostAdapter, SurfaceBackend};
 use osmund_core::{
     apply_builtin_theme, audit_ce_plus_redacted, health_snapshot_redacted, CePlusControl,
     ControlStatus, OsAdapter, OsKind, SecurityAuditor, OSMUND_ADMIRALTY, OSMUND_WHITE_CLIFFS,
@@ -9,6 +10,7 @@ use osmund_core::{
 use osmund_doctor_core::{DoctorEngine, DoctorProbe};
 use osmund_mcp::{ComputerDriver, SafetyPolicy};
 
+use osmund_mobile::app_runtime::{AppEcosystem, MobileNativeAotHost, PerAppSandboxSpec};
 use osmund_mobile::bench::{default_boot_state_for_track, run_mobile_benchmarks};
 use osmund_mobile::device::{
     builtin_device_profiles, classify_any_phone, resolve_builtin_device,
@@ -24,7 +26,12 @@ use osmund_mobile::sandbox::{
     assess_android_sandbox, render_sandbox_nftables_rules, render_sandbox_systemd_slice,
     AndroidSandboxBackend, AndroidSandboxPolicy, NfcPassthroughMode,
 };
-use osmund_mobile::shell_wm::{render_shell_state_json, render_wm_mobile_config};
+use osmund_mobile::shell_wm::{
+    render_shell_state_json, render_wm_mobile_config, MobileLiquidGlassSpec,
+};
+use osmund_mobile::wallet::{
+    evaluate_google_and_apple_wallet, GoogleWalletEmvStatus, WalletPassFormat,
+};
 use osmund_mobile::{canonical_mobile_themes, MobileAdapter};
 
 fn profiles_dir() -> PathBuf {
@@ -368,10 +375,99 @@ fn power_ltpo_compositor_and_benchmarks_verify_across_all_profiles() {
             90,
         );
         assert!(shell_json.contains("\"host_os\": \"native-linux\""));
+        assert!(shell_json.contains("\"cpu_emulation\": false"));
         assert!(shell_json.contains("\"ai_ram_mb\": 0"));
 
         let bench = run_mobile_benchmarks(&device, track, 500);
         assert!(bench.all_budgets_pass);
-        assert_eq!(bench.cases.len(), 7);
+        assert_eq!(bench.cases.len(), 9);
     }
+}
+
+#[test]
+fn zero_emulation_apple_and_android_aot_sandboxes_wire_abi_core_cleanly() {
+    let raven = DeviceProfile::pixel_6_pro();
+    let host = MobileNativeAotHost::new();
+
+    assert_eq!(MobileNativeAotHost::HOST_OS, OsKind::Linux);
+    assert!(MobileNativeAotHost::supports_format(
+        GuestBinaryFormat::MachO
+    ));
+    assert!(MobileNativeAotHost::supports_format(
+        GuestBinaryFormat::Elf64
+    ));
+    assert!(!MobileNativeAotHost::supports_format(
+        GuestBinaryFormat::Pe32Plus
+    ));
+    assert!(MobileNativeAotHost::verify_wx_policy());
+    assert_eq!(
+        host.surface().backend_name(),
+        "osmund-mobile-wayland-vulkan13"
+    );
+    assert_eq!(host.audio().sample_rate_hz(), 48_000);
+    assert!(host.audio().default_stream_spec().is_valid());
+
+    let h = host
+        .open_app_surface("uk.osmund.apple.demo", &raven)
+        .unwrap();
+    assert_eq!(host.surface().active_surfaces(), 1);
+    host.surface().destroy_surface(h).unwrap();
+    assert_eq!(host.surface().active_surfaces(), 0);
+
+    for eco in AppEcosystem::ALL {
+        assert!(
+            !eco.uses_cpu_emulation(),
+            "{} must use ZERO CPU emulation",
+            eco.as_str()
+        );
+        let sb = PerAppSandboxSpec::hardened_default(eco, "uk.osmund.test");
+        assert!(sb.is_zero_trust_compliant());
+        let script = sb.render_bwrap_launch_profile(&raven);
+        assert!(script.contains("bwrap"));
+        assert!(script.contains("--unshare-all"));
+        assert!(script.contains("--seccomp"));
+    }
+}
+
+#[test]
+fn unified_wallet_passes_google_wallet_honesty_and_liquid_glass_power_saver() {
+    let raven = DeviceProfile::pixel_6_pro();
+
+    // All pass formats (.pkpass, Google Wallet passes, UK Rail Aztec) work 100% natively on Linux
+    for fmt in WalletPassFormat::ALL {
+        assert!(fmt.works_natively_on_linux());
+    }
+
+    // Native Linux: passes work natively; Google Wallet EMV honestly requires OEM certification
+    let w_linux = evaluate_google_and_apple_wallet(
+        &raven,
+        MobileTrack::NativeMainline,
+        AvbBootState::LinuxNativeLuks2,
+    );
+    assert!(w_linux.apple_pkpass_native);
+    assert!(w_linux.google_wallet_passes_native);
+    assert!(!w_linux.google_wallet_emv_works_today);
+    assert_eq!(
+        w_linux.google_wallet_emv_status,
+        GoogleWalletEmvStatus::BlockedRequiresOemCertification
+    );
+    assert!(w_linux.spoofing_strictly_forbidden);
+
+    // Factory-locked Companion: Google Wallet EMV works natively without spoofing
+    let w_locked = evaluate_google_and_apple_wallet(
+        &raven,
+        MobileTrack::CompanionLocked,
+        AvbBootState::GreenFactoryLocked,
+    );
+    assert!(w_locked.google_wallet_emv_works_today);
+    assert_eq!(
+        w_locked.google_wallet_emv_status,
+        GoogleWalletEmvStatus::NativeStrongIntegrityActive
+    );
+
+    // Liquid Glass matches desktop PR #25 radius 22 and cleanly drops to solid in Power Saver
+    let active_glass = MobileLiquidGlassSpec::canonical_mobile(false);
+    let saver_glass = MobileLiquidGlassSpec::canonical_mobile(true);
+    assert!(active_glass.enabled && active_glass.radius_px == 22 && active_glass.blur_passes == 2);
+    assert!(!saver_glass.enabled && saver_glass.blur_passes == 0);
 }

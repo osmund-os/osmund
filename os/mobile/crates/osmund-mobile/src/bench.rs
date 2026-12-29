@@ -6,11 +6,13 @@ use std::time::Instant;
 
 use osmund_core::{OsAdapter, SecurityAuditor, OSMUND_ADMIRALTY};
 
+use crate::app_runtime::{AppEcosystem, MobileNativeAotHost, PerAppSandboxSpec};
 use crate::device::{classify_any_phone, ArbitraryPhoneCapabilities, DeviceProfile, MobileTrack};
 use crate::payments::{evaluate_uk_payments, AvbBootState};
 use crate::power::{evaluate_power_budget, select_ltpo_refresh_hz, PowerTelemetry};
 use crate::sandbox::{assess_android_sandbox, AndroidSandboxPolicy};
 use crate::shell_wm::render_wm_mobile_config;
+use crate::wallet::evaluate_google_and_apple_wallet;
 use crate::MobileAdapter;
 
 #[derive(Debug, Clone)]
@@ -47,8 +49,11 @@ pub fn run_mobile_benchmarks(
     let telemetry = PowerTelemetry::compliant_for(device);
     let power_report = evaluate_power_budget(device, &telemetry);
     let sandbox_policy = AndroidSandboxPolicy::default();
+    let aot_host = MobileNativeAotHost::new();
+    let apple_sandbox =
+        PerAppSandboxSpec::hardened_default(AppEcosystem::AppleIosAot, "uk.osmund.demo");
 
-    let mut cases = Vec::with_capacity(7);
+    let mut cases = Vec::with_capacity(9);
 
     let cap = ArbitraryPhoneCapabilities {
         soc_family: device.soc_family,
@@ -71,12 +76,27 @@ pub fn run_mobile_benchmarks(
         ));
     }));
 
+    cases.push(measure("evaluate_wallet", iters, || {
+        black_box(evaluate_google_and_apple_wallet(
+            black_box(device),
+            black_box(track),
+            black_box(boot_state),
+        ));
+    }));
+
     cases.push(measure("assess_android_sandbox", iters, || {
         black_box(assess_android_sandbox(
             black_box(device),
             black_box(track),
             black_box(&sandbox_policy),
         ));
+    }));
+
+    cases.push(measure("aot_open_surface_wx", iters, || {
+        if let Ok(h) = aot_host.open_app_surface("osmund-bench", black_box(device)) {
+            black_box(h);
+        }
+        black_box(apple_sandbox.is_zero_trust_compliant());
     }));
 
     cases.push(measure("select_ltpo_refresh_hz", iters * 10, || {

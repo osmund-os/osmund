@@ -1,14 +1,16 @@
 #![forbid(unsafe_code)]
 //! `osmund-mobile` CLI — Native-Linux-first mobile OS controller for ANY smartphone
-//! (Pixel 6 Pro `google-raven`, Fairphone 5, PinePhone Pro, Pixel 8/9/10, and custom TOML profiles),
-//! with inverted zero-trust `osmund-android-sandbox` generation & UK contactless assessment.
+//! featuring zero-emulation Apple iOS & Android ARM64 AOT sandboxes (`osmund-abi-core`),
+//! Apple `.pkpass` & Google Wallet support, and Apple-grade Liquid Glass UI configs.
 
 use std::env;
 use std::process::ExitCode;
 use std::str::FromStr;
 
+use osmund_abi_core::{AudioBackend, GuestBinaryFormat, RuntimeHostAdapter, SurfaceBackend};
 use osmund_core::{resolve_theme, OsAdapter, SecurityAuditor, ThemeTarget};
 use osmund_doctor_core::{DoctorEngine, DoctorProbe};
+use osmund_mobile::app_runtime::{AppEcosystem, MobileNativeAotHost, PerAppSandboxSpec};
 use osmund_mobile::bench::{default_boot_state_for_track, run_mobile_benchmarks};
 use osmund_mobile::device::{
     builtin_device_profiles, classify_any_phone, resolve_builtin_device,
@@ -21,6 +23,7 @@ use osmund_mobile::sandbox::{
     AndroidSandboxBackend, AndroidSandboxPolicy,
 };
 use osmund_mobile::shell_wm::{render_shell_state_json, render_wm_mobile_config};
+use osmund_mobile::wallet::{evaluate_google_and_apple_wallet, WalletPassFormat};
 use osmund_mobile::MobileAdapter;
 
 fn main() -> ExitCode {
@@ -47,6 +50,15 @@ fn run(args: Vec<String>) -> Result<(), String> {
         "status" => {
             let parsed = parse_device_args(rest)?;
             cmd_status(&parsed)
+        }
+        "runtimes" => {
+            let parsed = parse_device_args(rest)?;
+            cmd_runtimes(&parsed.device)
+        }
+        "app-sandbox" => cmd_app_sandbox(rest),
+        "wallet" => {
+            let parsed = parse_device_args(rest)?;
+            cmd_wallet(&parsed.device, parsed.track)
         }
         "audit" => {
             let parsed = parse_device_args(rest)?;
@@ -216,6 +228,131 @@ fn cmd_devices() -> Result<(), String> {
     Ok(())
 }
 
+fn cmd_runtimes(device: &DeviceProfile) -> Result<(), String> {
+    let host = MobileNativeAotHost::new();
+    let caps = host.capabilities();
+    println!(
+        "OSmund Mobile Zero-Emulation App Runtimes — {} ({})",
+        device.display_name, device.codename
+    );
+    println!(
+        "  CPU Emulation   : FALSE (direct native ARM64 execution + bwrap/seccomp/W^X sandbox)"
+    );
+    println!(
+        "  Host ABI Bridge : osmund-abi-core (Surface={}, Audio={} @ {} Hz, Graphics={:?}, W^X={})",
+        host.surface().backend_name(),
+        host.audio().backend_name(),
+        host.audio().sample_rate_hz(),
+        caps.graphics_api,
+        MobileNativeAotHost::verify_wx_policy()
+    );
+    println!(
+        "  Binary Formats  : Mach-O (Apple iOS AOT)={}, ELF64 (Android ART-AOT & Linux)={}",
+        MobileNativeAotHost::supports_format(GuestBinaryFormat::MachO),
+        MobileNativeAotHost::supports_format(GuestBinaryFormat::Elf64)
+    );
+    println!("\nSupported Ecosystems (Zero CPU Emulation, Per-App Zero-Trust Sandbox):");
+    for eco in AppEcosystem::ALL {
+        println!(
+            "  - {:<18} [{:?}] (emulation={}) — {}",
+            eco.as_str(),
+            eco.guest_format(),
+            eco.uses_cpu_emulation(),
+            eco.abi_bridge_description()
+        );
+    }
+    Ok(())
+}
+
+fn cmd_app_sandbox(args: &[String]) -> Result<(), String> {
+    let mut eco = AppEcosystem::AppleIosAot;
+    let mut app_id = "uk.osmund.sample".to_string();
+    let mut device = DeviceProfile::pixel_6_pro();
+
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--ecosystem" => {
+                i += 1;
+                let raw = args
+                    .get(i)
+                    .ok_or_else(|| "--ecosystem requires apple|android|linux".to_string())?;
+                eco = AppEcosystem::from_str(raw)?;
+            }
+            "--app" => {
+                i += 1;
+                app_id = args
+                    .get(i)
+                    .ok_or_else(|| "--app requires a bundle/package id".to_string())?
+                    .clone();
+            }
+            "--device" => {
+                i += 1;
+                let name = args
+                    .get(i)
+                    .ok_or_else(|| "--device requires a codename".to_string())?;
+                device = resolve_builtin_device(name)
+                    .ok_or_else(|| format!("unknown device '{name}'"))?;
+            }
+            other => return Err(format!("unrecognized app-sandbox flag: {other}")),
+        }
+        i += 1;
+    }
+
+    let spec = PerAppSandboxSpec::hardened_default(eco, app_id);
+    print!("{}", spec.render_bwrap_launch_profile(&device));
+    Ok(())
+}
+
+fn cmd_wallet(device: &DeviceProfile, track: MobileTrack) -> Result<(), String> {
+    let boot = default_boot_state_for_track(device, track);
+    let report = evaluate_google_and_apple_wallet(device, track, boot);
+    println!(
+        "OSmund Unified Wallet (`osmund-wallet`) — {} [{}]",
+        report.device_codename,
+        report.track.as_str()
+    );
+    println!(
+        "  Boot State                 : {}",
+        report.boot_state.label()
+    );
+    println!(
+        "  Play Integrity Attestation : {}",
+        report.play_integrity.as_str()
+    );
+    println!(
+        "  Apple Wallet (.pkpass)     : NATIVE ON LINUX (works={})",
+        report.apple_pkpass_native
+    );
+    println!(
+        "  Google Wallet Passes       : NATIVE ON LINUX (works={}; rail/flight/event/loyalty)",
+        report.google_wallet_passes_native
+    );
+    println!(
+        "  Supported Native Formats   : {}",
+        WalletPassFormat::ALL
+            .iter()
+            .map(|f| f.as_str())
+            .collect::<Vec<_>>()
+            .join(", ")
+    );
+    println!(
+        "  Google Wallet EMV NFC      : {} (works_today={}, spoofing_forbidden={})",
+        report.google_wallet_emv_status.as_str(),
+        report.google_wallet_emv_works_today,
+        report.spoofing_strictly_forbidden
+    );
+    println!(
+        "  Native Linux UK EMV Today  : {}",
+        report.native_linux_uk_emv_solution
+    );
+    println!(
+        "  Official Hardware Roadmap  : {}",
+        report.official_certification_roadmap
+    );
+    Ok(())
+}
+
 fn cmd_status(parsed: &ParsedArgs) -> Result<(), String> {
     let device = &parsed.device;
     let track = parsed.track;
@@ -264,11 +401,20 @@ fn cmd_status(parsed: &ParsedArgs) -> Result<(), String> {
     println!("  SoC / RAM       : {} ({} MiB)", device.soc, device.ram_mb);
     println!("  Active Track    : {}", track.label());
     println!("  Boot State      : {}", boot.label());
+    println!("  App Runtimes    : Zero-emulation Apple iOS AOT (Mach-O) + Android ART-AOT (ELF64) + Native Linux");
     println!(
-        "  Android Sandbox : {} (cgroup v2 freezer -> 0% idle CPU, host /home isolated)",
+        "  App Sandbox     : bwrap + seccomp + W^X + {} (cgroup v2 freezer -> 0% idle CPU)",
         sb.recommended_backend.as_str()
     );
-    println!("  Theme           : {}", health.active_theme_id);
+    println!(
+        "  Visual System   : {} + Apple-grade Liquid Glass ({})",
+        health.active_theme_id,
+        if adapter.liquid_glass_enabled() {
+            "active, auto-solid <= 20% battery"
+        } else {
+            "solid power-saver"
+        }
+    );
     println!(
         "  Idle RAM        : {} MiB (budget <= {} MiB, AI idle = 0 MiB)",
         health.idle_ram_mb, device.budgets.osmund_idle_ram_mb
@@ -277,6 +423,7 @@ fn cmd_status(parsed: &ParsedArgs) -> Result<(), String> {
         "  Est. Battery    : {:.1} hours mixed use ({} mAh)",
         power.estimated_mixed_battery_hours, device.battery_mah
     );
+    println!("  Wallet Passes   : Apple .pkpass + Google Wallet Passes (native on Linux)");
     println!(
         "  UK Tap-to-Pay   : {}",
         pay.primary_recommendation.display_name()
@@ -336,7 +483,7 @@ fn cmd_payments(device: &DeviceProfile, track: MobileTrack) -> Result<(), String
         let icon = if a.works { "WORKS" } else { "NO   " };
         println!("  [{icon}] {} — {}", a.rail.display_name(), a.reason);
     }
-    println!("\nUK Banking Access on Native Linux (+ Bubblewrap Web PWA / Sandboxed Android):");
+    println!("\nUK Banking Access on Native Linux (+ Bubblewrap Web PWA / Sandboxed App):");
     for bank in UK_BANK_COMPATIBILITY {
         let web = if bank.linux_web_pwa_works {
             "WEB-OK"
@@ -362,11 +509,12 @@ fn cmd_sandbox(
     };
     let report = assess_android_sandbox(device, track, &policy);
     println!(
-        "OSmund Native-Linux Android Sandbox (`osmund-android-sandbox`) — {} [{}]",
+        "OSmund Native-Linux App Sandbox (`osmund-android-sandbox`) — {} [{}]",
         report.device_codename,
         report.track.as_str()
     );
     println!("  Host OS               : Native Linux ARM64 (NEVER base Android)");
+    println!("  Zero CPU Emulation    : Apple iOS Mach-O AOT + Android ART-AOT ELF64 run natively on ARM64");
     println!(
         "  Sandbox Backend       : {} (active overhead ~{} MiB, frozen CPU {}%)",
         report.recommended_backend.as_str(),
@@ -386,7 +534,7 @@ fn cmd_sandbox(
         report.uk_bank_web_pwa_works
     );
     println!(
-        "  Google Wallet in Box  : {} (cryptographically blocked; zero spoofing)",
+        "  Google Wallet EMV Box : {} (passes work natively; EMV requires OEM STRONG_INTEGRITY)",
         report.google_wallet_in_sandbox_works
     );
     println!(
@@ -522,16 +670,16 @@ fn cmd_plan_flash(device: &DeviceProfile, track: MobileTrack) -> Result<(), Stri
             );
             println!("  2. Encrypt rootfs with LUKS2 (Argon2id) + Btrfs rollback subvolumes.");
             println!("  3. Flash boot + rootfs via fastboot or Tow-Boot/u-boot.");
-            println!("  4. Enable zero-trust osmund-android-sandbox (Waydroid LXC / KVM microVM, cgroup v2 freezer = 0% idle CPU) if legacy Android apps are needed.");
-            println!("  5. Pair decoupled UK EMV wearable (Garmin Pay direct w/ Starling/Monzo/Chase/Revolut, or Fidesmo ring) for contactless tap-to-pay.");
+            println!("  4. Enable zero-emulation Apple iOS AOT & Android ART-AOT Bubblewrap/seccomp sandboxes.");
+            println!("  5. Import Apple .pkpass / Google Wallet passes into osmund-wallet; pair Garmin Pay / Fidesmo for UK contactless EMV.");
         }
         MobileTrack::NativeHalium => {
             println!(
                 "  1. Flash thin Halium vendor-kernel boot/dtbo + containerized Android HAL stub."
             );
-            println!("  2. Boot Native OSmund ARM64 Linux userspace (systemd, osmund-wm, osmund-shell, LUKS2, 0 MiB idle AI).");
-            println!("  3. Run legacy Android apps strictly inside frozen osmund-android-sandbox (zero host /home mount, isolated nftables netns).");
-            println!("  4. Pair decoupled UK EMV wearable (Garmin Pay / Fidesmo) for reliable UK contactless payments.");
+            println!("  2. Boot Native OSmund ARM64 Linux userspace (systemd, Liquid Glass osmund-wm/osmund-shell, LUKS2, 0 MiB idle AI).");
+            println!("  3. Run Apple iOS AOT & Android ART-AOT apps inside isolated bwrap/seccomp/cgroup-freezer sandboxes.");
+            println!("  4. Pair Garmin Pay / Fidesmo for reliable UK contactless EMV.");
         }
         MobileTrack::TransitionalAvb => {
             if !device.supports_custom_avb_relock {
@@ -540,8 +688,11 @@ fn cmd_plan_flash(device: &DeviceProfile, track: MobileTrack) -> Result<(), Stri
                     device.codename
                 ));
             }
-            println!("  [TRANSITIONAL BRIDGE ONLY — use until mainline/Halium drivers mature on this SoC]");
-            println!("  1. Flash hardened relocked AOSP base + custom key: fastboot flash {} osmund-avb-pkmd.bin", device.avb_key_partition);
+            println!("  [TRANSITIONAL BRIDGE ONLY]");
+            println!(
+                "  1. Flash hardened relocked AOSP base + custom key: fastboot flash {} osmund-avb-pkmd.bin",
+                device.avb_key_partition
+            );
             println!(
                 "  2. fastboot flashing lock (Hardware Verified Boot via {}).",
                 device.hardware_security_module
@@ -549,8 +700,10 @@ fn cmd_plan_flash(device: &DeviceProfile, track: MobileTrack) -> Result<(), Stri
             println!("  3. Boot OSmund ARM64 Linux inside pKVM/AVF.");
         }
         MobileTrack::CompanionLocked => {
-            println!("  [LOCKED-BOOTLOADER FALLBACK ONLY]");
-            println!("  1. Keep OEM factory-locked bootloader untouched.");
+            println!(
+                "  [LOCKED-BOOTLOADER FALLBACK — PRESERVES GOOGLE WALLET EMV STRONG_INTEGRITY]"
+            );
+            println!("  1. Keep OEM factory-locked bootloader untouched (Google Wallet EMV tap-to-pay active).");
             println!(
                 "  2. Deploy OSmund ARM64 Linux inside AVF Linux Terminal / sandboxed userland."
             );
@@ -624,8 +777,11 @@ fn print_usage() {
 \n\
 USAGE:\n\
   osmund-mobile devices\n\
-  osmund-mobile status [--device <codename> | --profile <toml>] [--track native-mainline|native-halium|transitional-avb|companion-locked] [--sandbox waydroid-lxc|kvm-microvm|bubblewrap-pwa-only] [--theme dark|light] [--json]\n\
-  osmund-mobile sandbox [--device <codename> | --profile <toml>] [--sandbox waydroid-lxc|kvm-microvm|bubblewrap-pwa-only]\n\
+  osmund-mobile status [--device <codename> | --profile <toml>] [--track ...] [--sandbox ...] [--theme dark|light] [--json]\n\
+  osmund-mobile runtimes [--device <codename> | --profile <toml>]\n\
+  osmund-mobile app-sandbox --ecosystem apple|android|linux --app <bundle-id> [--device <codename>]\n\
+  osmund-mobile wallet [--device <codename> | --profile <toml>] [--track ...]\n\
+  osmund-mobile sandbox [--device <codename> | --profile <toml>] [--sandbox ...]\n\
   osmund-mobile render-sandbox-slice [--device <codename> | --profile <toml>] [--sandbox ...]\n\
   osmund-mobile render-sandbox-nft [--device <codename> | --profile <toml>] [--sandbox ...]\n\
   osmund-mobile audit [--device <codename> | --profile <toml>] [--track ...]\n\
