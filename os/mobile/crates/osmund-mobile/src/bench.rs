@@ -9,7 +9,7 @@ use osmund_mcp::SafetyPolicy;
 
 use crate::app_runtime::{AppEcosystem, MobileNativeAotHost, PerAppSandboxSpec};
 use crate::device::{classify_any_phone, ArbitraryPhoneCapabilities, DeviceProfile, MobileTrack};
-use crate::mcp_server::MobileMcpServer;
+use crate::mcp_server::build_canonical_mobile_ui_mcp_server;
 use crate::payments::{evaluate_uk_payments, AvbBootState};
 use crate::power::{evaluate_power_budget, select_ltpo_refresh_hz, PowerTelemetry};
 use crate::sandbox::{assess_android_sandbox, AndroidSandboxPolicy};
@@ -127,21 +127,22 @@ pub fn run_mobile_benchmarks(
         ));
     }));
 
-    // Live zero-vision semantic UI MCP JSON-RPC 2.0 round-trip benchmarks (< 1 ms budget)
-    let mcp_server = MobileMcpServer::new(
+    // Live zero-vision semantic UI MCP JSON-RPC 2.0 round-trip benchmarks via Core PR #58
+    // `osmund_mcp::semantic::SemanticMcpProvider<MobileSemanticBackend>` (< 1 ms budget)
+    let mcp_server = build_canonical_mobile_ui_mcp_server(
         MobileUiScene::unlocked_for_device(device),
         SafetyPolicy::default(),
+        1_767_000_000,
     );
-    mcp_server.provider().set_clock_unix(1_767_000_000);
-    mcp_server.provider().arm(1_767_000_000);
+    mcp_server.provider().arm_at(1_767_000_000);
 
-    let observe_req = r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"observe","arguments":{}}}"#;
+    let observe_req = r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"ui_observe","arguments":{}}}"#;
     cases.push(measure("mcp_observe_jsonrpc", iters, || {
         black_box(mcp_server.handle_message(black_box(observe_req)));
     }));
 
-    let find_req = r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"find","arguments":{"role":"toggle","ipc":"quickSettings.wifi"}}}"#;
-    let tap_req = r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"tap","arguments":{"target":"qs-wifi-toggle"}}}"#;
+    let find_req = r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"ui_find","arguments":{"role":"button","name":"Privacy"}}}"#;
+    let tap_req = r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"ui_click","arguments":{"id":"dock-privacy"}}}"#;
     cases.push(measure("mcp_find_and_tap_rt", iters, || {
         black_box(mcp_server.handle_message(black_box(find_req)));
         black_box(mcp_server.handle_message(black_box(tap_req)));

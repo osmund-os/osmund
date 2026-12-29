@@ -22,7 +22,9 @@ use osmund_mobile::device::{
     ArbitraryPhoneCapabilities, DeviceProfile, MobileTrack, SocFamily,
 };
 use osmund_mobile::doctor::{MobileDoctor, MobileRuntimeState};
-use osmund_mobile::mcp_server::{run_mcp_selftest, MobileMcpServer};
+use osmund_mobile::mcp_server::{
+    run_mcp_selftest, serve_mobile_semantic_mcp_stdio, serve_mobile_semantic_mcp_unix_socket,
+};
 use osmund_mobile::nfcd::run_nfcd_selftest;
 use osmund_mobile::payments::{evaluate_uk_payments, UK_BANK_COMPATIBILITY};
 use osmund_mobile::sandbox::{
@@ -790,15 +792,16 @@ fn cmd_mcp(args: &[String]) -> Result<(), String> {
         scene = scene.with_ipc_dir(dir);
     }
 
-    let server = MobileMcpServer::new(scene, SafetyPolicy::default());
-    if arm_now {
-        server.provider().arm_now();
-    }
-
     if let Some(sock) = socket_path {
         #[cfg(unix)]
         {
-            server.serve_unix_socket(&sock, None)?;
+            serve_mobile_semantic_mcp_unix_socket(
+                scene,
+                SafetyPolicy::default(),
+                arm_now,
+                &sock,
+                None,
+            )?;
             return Ok(());
         }
         #[cfg(not(unix))]
@@ -812,7 +815,7 @@ fn cmd_mcp(args: &[String]) -> Result<(), String> {
     let stdout = io::stdout();
     let reader = BufReader::new(stdin.lock());
     let writer = stdout.lock();
-    server.serve_stdio(reader, writer)?;
+    serve_mobile_semantic_mcp_stdio(scene, SafetyPolicy::default(), arm_now, reader, writer)?;
     Ok(())
 }
 

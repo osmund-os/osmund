@@ -761,3 +761,91 @@ fn semantic_ui_mcp_jsonrpc_server_controls_shell_deterministically_under_1ms_wit
 
     let _ = std::fs::remove_dir_all(&ipc_dir);
 }
+
+#[test]
+fn canonical_core_osmund_ui_semantic_backend_and_serve_stdio_pass_all_13_tools() {
+    use osmund_mcp::semantic::{OSMUND_UI_SERVER, OSMUND_UI_TOOLS};
+    use osmund_mobile::mcp_server::{
+        build_canonical_mobile_ui_mcp_server, serve_mobile_semantic_mcp_stdio,
+    };
+    use osmund_mobile::semantic_ui::{MobileLayoutMode, MobileUiScene};
+    use std::io::Cursor;
+
+    let raven = DeviceProfile::pixel_6_pro();
+
+    // 1. Verify direct `serve_semantic_mcp_stdio` wire path (`osmund-mobile mcp`)
+    let stdio_req = concat!(
+        r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}"#,
+        "\n",
+        r#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#,
+        "\n",
+        r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"ui_observe","arguments":{}}}"#,
+        "\n"
+    );
+    let mut stdio_out = Vec::new();
+    let handled = serve_mobile_semantic_mcp_stdio(
+        MobileUiScene::unlocked_for_device(&raven),
+        SafetyPolicy::default(),
+        false,
+        Cursor::new(stdio_req.as_bytes()),
+        &mut stdio_out,
+    )
+    .unwrap();
+    assert_eq!(handled, 3);
+    let out_txt = String::from_utf8(stdio_out).unwrap();
+    assert!(out_txt.contains(OSMUND_UI_SERVER));
+    for tool in OSMUND_UI_TOOLS {
+        assert!(out_txt.contains(&format!("\"{tool}\"")), "missing {tool}");
+    }
+
+    // 2. Verify all 13 canonical `ui_*` tools + password/PIN masking + payment hard block
+    let srv = build_canonical_mobile_ui_mcp_server(
+        MobileUiScene::unlocked_for_device(&raven),
+        SafetyPolicy::default(),
+        1_767_000_200,
+    );
+    srv.provider().arm_at(1_767_000_200);
+    let seq = [
+        r#"{"jsonrpc":"2.0","id":10,"method":"tools/call","params":{"name":"ui_observe","arguments":{}}}"#,
+        r#"{"jsonrpc":"2.0","id":11,"method":"tools/call","params":{"name":"ui_find","arguments":{"role":"button","name":"Privacy"}}}"#,
+        r#"{"jsonrpc":"2.0","id":12,"method":"tools/call","params":{"name":"ui_click","arguments":{"id":"dock-privacy"}}}"#,
+        r#"{"jsonrpc":"2.0","id":13,"method":"tools/call","params":{"name":"ui_right_click","arguments":{"id":"dock-apps"}}}"#,
+        r#"{"jsonrpc":"2.0","id":14,"method":"tools/call","params":{"name":"ui_hover","arguments":{"id":"status-bar"}}}"#,
+        r#"{"jsonrpc":"2.0","id":15,"method":"tools/call","params":{"name":"ui_focus","arguments":{"id":"qs-wifi-toggle"}}}"#,
+        r#"{"jsonrpc":"2.0","id":16,"method":"tools/call","params":{"name":"ui_set_prop","arguments":{"id":"quick-settings-drawer","property":"brightness","value":"0.90"}}}"#,
+        r#"{"jsonrpc":"2.0","id":17,"method":"tools/call","params":{"name":"ui_ipc_call","arguments":{"target":"appLauncher","method":"launch","payload":{"app_id":"uk.osmund.terminal"}}}}"#,
+        r#"{"jsonrpc":"2.0","id":18,"method":"tools/call","params":{"name":"ui_type","arguments":{"id":"active-app-input","text":"hi jordan@osmund.uk","submit":true}}}"#,
+        r#"{"jsonrpc":"2.0","id":19,"method":"tools/call","params":{"name":"ui_key","arguments":{"key":"Return"}}}"#,
+        r#"{"jsonrpc":"2.0","id":20,"method":"tools/call","params":{"name":"ui_scroll","arguments":{"id":"active-app-window","delta_x":0,"delta_y":-160}}}"#,
+        r#"{"jsonrpc":"2.0","id":21,"method":"tools/call","params":{"name":"ui_set_layout","arguments":{"layout_id":"desktop-tiling"}}}"#,
+    ];
+    for req in seq {
+        let resp = srv.handle_message(req).unwrap();
+        assert!(!resp.contains("\"isError\":true"), "failed {req}: {resp}");
+    }
+    let snap = srv.provider().backend().scene_snapshot();
+    assert_eq!(snap.layout_mode, MobileLayoutMode::DesktopTiling);
+    let obs = srv
+        .handle_message(r#"{"jsonrpc":"2.0","id":22,"method":"tools/call","params":{"name":"ui_observe","arguments":{}}}"#)
+        .unwrap();
+    assert!(
+        !obs.contains("jordan@osmund.uk"),
+        "PII leaked in ui_observe"
+    );
+    assert!(obs.contains("REDACTED_EMAIL"));
+
+    // Banking surface hard-blocked
+    srv.provider()
+        .backend()
+        .open_app("com.starlingbank.android", "Starling Bank", "Android", true);
+    let bank_block = srv
+        .handle_message(r#"{"jsonrpc":"2.0","id":23,"method":"tools/call","params":{"name":"ui_click","arguments":{"id":"status-bar"}}}"#)
+        .unwrap();
+    assert!(bank_block.contains("\"isError\":true"));
+
+    // ui_stop cleanly disarms
+    let stopped = srv
+        .handle_message(r#"{"jsonrpc":"2.0","id":24,"method":"tools/call","params":{"name":"ui_stop","arguments":{}}}"#)
+        .unwrap();
+    assert!(stopped.contains("stopped"));
+}

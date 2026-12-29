@@ -16,6 +16,11 @@ use std::str::FromStr;
 use osmund_core::{
     push_json_string, redact_pii_cow, resolve_theme, ThemeAppearance, OSMUND_ADMIRALTY,
 };
+use osmund_mcp::semantic::{
+    SemanticActionKind, SemanticNode as CoreSemanticNode, SemanticRect as CoreSemanticRect,
+    SemanticRole as CoreSemanticRole, SemanticState as CoreSemanticState,
+    SemanticTree as CoreSemanticTree,
+};
 use osmund_mcp::{Observation, UiElement};
 
 use crate::bench::default_boot_state_for_track;
@@ -1164,6 +1169,32 @@ impl MobileUiScene {
         }
     }
 
+    /// Converts the live mobile semantic scene into Core's canonical `osmund_mcp::semantic::SemanticTree`
+    /// (`servers.osmund-ui`, 0 vision tokens, password/PIN masking & `redact_pii_cow()` out of the box).
+    pub fn to_core_semantic_tree(&self, timestamp_unix_ms: u64) -> CoreSemanticTree {
+        let local_root = self.build_tree();
+        let app_id = if self.screen_locked {
+            "uk.osmund.mobile.lockscreen".to_string()
+        } else if let Some(ref win) = self.active_window {
+            if win.sensitive {
+                "uk.osmund.mobile.protected".to_string()
+            } else {
+                win.app_id.clone()
+            }
+        } else {
+            "uk.osmund.mobile.shell".to_string()
+        };
+
+        CoreSemanticTree {
+            surface_id: format!("mobile:{}", self.device_codename),
+            app_id,
+            layout_id: self.layout_mode.as_str().to_string(),
+            timestamp_unix_ms,
+            focused_node_id: Some(self.focused_node_id.clone()),
+            root: convert_to_core_node(&local_root),
+        }
+    }
+
     /// Converts the live semantic mobile tree into a canonical `osmund_mcp::Observation`.
     pub fn to_osmund_mcp_observation(&self) -> Observation {
         let root = self.build_tree();
@@ -1733,6 +1764,83 @@ impl MobileUiScene {
         );
         let _ = atomic_write(dir.join("mobile-ipc-cmd.json"), &cmd);
     }
+}
+
+fn convert_to_core_node(node: &SemanticNode) -> CoreSemanticNode {
+    let is_pin_or_password = node.role == "keypad" || node.id.contains("pin");
+    let role = if is_pin_or_password {
+        CoreSemanticRole::PasswordField
+    } else {
+        match node.role {
+            "window" => CoreSemanticRole::Window,
+            "panel" | "card" | "grid" | "keyboard" => CoreSemanticRole::Panel,
+            "bar" => {
+                if node.id == "mobile-dock" {
+                    CoreSemanticRole::Dock
+                } else {
+                    CoreSemanticRole::Toolbar
+                }
+            }
+            "button" => CoreSemanticRole::Button,
+            "toggle" => CoreSemanticRole::Toggle,
+            "slider" => CoreSemanticRole::Slider,
+            "textfield" => CoreSemanticRole::TextField,
+            "image" => CoreSemanticRole::Image,
+            "list" => CoreSemanticRole::ListItem,
+            "status" => CoreSemanticRole::Label,
+            _ => CoreSemanticRole::Custom,
+        }
+    };
+
+    let mut actions = Vec::with_capacity(node.actions.len());
+    for act in node.actions {
+        let mapped = match *act {
+            "tap" | "click" => Some(SemanticActionKind::Click),
+            "right_click" | "long_press" => Some(SemanticActionKind::RightClick),
+            "hover" => Some(SemanticActionKind::Hover),
+            "type" => Some(SemanticActionKind::Type),
+            "key" => Some(SemanticActionKind::Key),
+            "scroll" | "swipe" => Some(SemanticActionKind::Scroll),
+            "focus" => Some(SemanticActionKind::Focus),
+            "set_prop" => Some(SemanticActionKind::SetProp),
+            "ipc_call" => Some(SemanticActionKind::IpcCall),
+            "set_layout" => Some(SemanticActionKind::SetLayout),
+            _ => None,
+        };
+        if let Some(k) = mapped {
+            if !actions.contains(&k) {
+                actions.push(k);
+            }
+        }
+    }
+
+    let mut out = CoreSemanticNode::new(node.id.clone(), role, node.name.clone());
+    out.text = if node.text.is_empty() {
+        None
+    } else {
+        Some(node.text.clone())
+    };
+    out.rect = CoreSemanticRect::new(
+        node.rect.x,
+        node.rect.y,
+        node.rect.w.max(0) as u32,
+        node.rect.h.max(0) as u32,
+    );
+    out.state = CoreSemanticState {
+        enabled: node.state.enabled,
+        visible: node.state.visible,
+        focused: node.state.focused,
+        checked: node.state.checked,
+        selected: None,
+        expanded: None,
+        password: is_pin_or_password || (node.state.sensitive && node.state.locked),
+        sensitive: node.state.sensitive,
+        value: None,
+    };
+    out.actions = actions;
+    out.ipc_target = node.ipc.map(str::to_string);
+    out.children = node.children.iter().map(convert_to_core_node).collect();
+    out
 }
 
 fn atomic_write(dest: impl AsRef<Path>, contents: &str) -> Result<(), String> {
