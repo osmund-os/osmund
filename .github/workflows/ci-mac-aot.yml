@@ -27,6 +27,7 @@ jobs:
     runs-on: ubuntu-latest
     container:
       image: ubuntu:26.04
+      options: --security-opt seccomp=unconfined
     defaults:
       run:
         working-directory: runtimes/mac-aot
@@ -45,6 +46,8 @@ jobs:
             build-essential \
             openssl \
             python3 \
+            python3-dbus \
+            python3-gi \
             locales \
             tzdata \
             libquickjs \
