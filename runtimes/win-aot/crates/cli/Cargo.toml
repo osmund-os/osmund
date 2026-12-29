@@ -1,0 +1,25 @@
+[package]
+name = "obuntu-win-aot"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "obuntu-win-aot"
+path = "src/main.rs"
+
+[dependencies]
+obuntu-win-pe = { path = "../core/pe" }
+obuntu-win-aot-compiler = { path = "../core/aot" }
+obuntu-win-platform = { path = "../core/platform" }
+obuntu-win-runtime = { path = "../core/runtime" }
+obuntu-win-ntdll = { path = "../abi/ntdll" }
+obuntu-win-kernel32 = { path = "../abi/kernel32" }
+obuntu-win-gui = { path = "../bridge/win32gui" }
+obuntu-win-directx = { path = "../bridge/directx" }
+obuntu-win-audio = { path = "../bridge/audio" }
+obuntu-win-media = { path = "../bridge/media" }
+obuntu-win-pkg = { path = "../pkg" }
+
+[lints]
+workspace = true

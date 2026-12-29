@@ -1,0 +1,45 @@
+name: CI Windows Native AOT Runtime
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'runtimes/win-aot/**'
+      - '.github/workflows/ci-win-aot.yml'
+  pull_request:
+    paths:
+      - 'runtimes/win-aot/**'
+      - '.github/workflows/ci-win-aot.yml'
+
+jobs:
+  win-aot:
+    runs-on: ubuntu-latest
+    env:
+      RUSTFLAGS: "-D warnings"
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Install native Linux runtime libraries (Vulkan Lavapipe, PipeWire, FreeType, Fontconfig)
+        run: |
+          sudo apt-get update
+          PW_PKG=$(apt-cache show libpipewire-0.3-0t64 >/dev/null 2>&1 && echo libpipewire-0.3-0t64 || echo libpipewire-0.3-0)
+          sudo apt-get install -y --no-install-recommends \
+            libvulkan1 \
+            mesa-vulkan-drivers \
+            "$PW_PKG" \
+            libfreetype6 \
+            libfontconfig1 \
+            fonts-dejavu-core
+
+      - name: Verify zero dynamic dispatch (no `dyn`) in runtime crates
+        run: |
+          if grep -rnE '(^|[^[:alnum:]_])dyn[[:space:]]' runtimes/win-aot/crates/; then
+            echo "ERROR: dynamic 'dyn' dispatch is forbidden in runtimes/win-aot" >&2
+            exit 1
+          fi
+
+      - name: Run win-aot workspace unit tests (-D warnings)
+        working-directory: runtimes/win-aot
+        run: cargo test --workspace --all-targets

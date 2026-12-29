@@ -1,0 +1,13 @@
+[package]
+name = "obuntu-win-runtime"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+obuntu-win-pe = { path = "../pe" }
+obuntu-win-aot-compiler = { path = "../aot" }
+obuntu-win-platform = { path = "../platform" }
+
+[lints]
+workspace = true

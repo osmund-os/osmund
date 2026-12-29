@@ -1,0 +1,14 @@
+[package]
+name = "obuntu-win-directx"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+obuntu-win-aot-compiler = { path = "../../core/aot" }
+obuntu-win-platform = { path = "../../core/platform" }
+obuntu-win-runtime = { path = "../../core/runtime" }
+obuntu-win-gui = { path = "../win32gui" }
+
+[lints]
+workspace = true
