@@ -14,8 +14,8 @@ import unittest
 LINUX_DIR = pathlib.Path(__file__).resolve().parents[1]
 ROUTER_BIN = LINUX_DIR / "overlay/usr/local/bin/osmund-mcp-router"
 EXPECTED_TOOLS = {
-    "observe", "find", "click", "right_click", "hover", "type",
-    "key", "scroll", "focus", "set_prop", "ipc_call", "set_layout",
+    "ui_observe", "ui_find", "ui_click", "ui_right_click", "ui_hover", "ui_type",
+    "ui_key", "ui_scroll", "ui_focus", "ui_set_prop", "ui_ipc_call", "ui_set_layout", "ui_stop",
 }
 
 
@@ -29,11 +29,11 @@ class SemanticMcpTests(unittest.TestCase):
 
     def test_self_test_and_print_config(self) -> None:
         r = subprocess.run([str(ROUTER_BIN), "--self-test"], capture_output=True, text=True, check=True)
-        self.assertIn("12 zero-vision semantic tools", r.stdout)
+        self.assertIn("13 zero-vision osmund-ui tools", r.stdout)
 
         cfg = json.loads(subprocess.check_output([str(ROUTER_BIN), "--print-config"], text=True))
         servers = cfg["mcpServers"]
-        for key in ("osmund-local", "osmund-computer", "osmund-semantic", "osmund-shell", "osmund-wm", "osmund-doctor"):
+        for key in ("osmund-local", "osmund-computer", "osmund-ui", "osmund-shell", "osmund-wm", "osmund-doctor"):
             self.assertIn(key, servers)
 
     def test_sub_ms_unix_socket_roundtrip_pii_redaction_and_takeover_gate(self) -> None:
@@ -79,8 +79,8 @@ class SemanticMcpTests(unittest.TestCase):
             payload = "\n".join([
                 json.dumps({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}}),
                 json.dumps({"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}}),
-                json.dumps({"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "observe", "arguments": {}}}),
-                json.dumps({"jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": {"name": "click", "arguments": {"target": "btn-theme"}}}),
+                json.dumps({"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "ui_observe", "arguments": {}}}),
+                json.dumps({"jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": {"name": "ui_click", "arguments": {"target": "btn-theme"}}}),
             ]) + "\n"
             res = subprocess.run([str(ROUTER_BIN), "--semantic"], input=payload, env=env_blocked, capture_output=True, text=True, check=True)
             lines = [json.loads(ln) for ln in res.stdout.strip().splitlines()]
@@ -102,13 +102,15 @@ class SemanticMcpTests(unittest.TestCase):
             # 2. When allow_mcp_control=1, mutating click & ipc_call succeed over AF_UNIX
             env_allow = dict(env_blocked, OSMUND_MCP_ALLOW_CONTROL="1")
             payload2 = "\n".join([
-                json.dumps({"jsonrpc": "2.0", "id": 5, "method": "tools/call", "params": {"name": "click", "arguments": {"target": "btn-theme"}}}),
-                json.dumps({"jsonrpc": "2.0", "id": 6, "method": "tools/call", "params": {"name": "ipc_call", "arguments": {"target": "shell", "method": "toggle_launcher"}}}),
+                json.dumps({"jsonrpc": "2.0", "id": 5, "method": "tools/call", "params": {"name": "ui_click", "arguments": {"target": "btn-theme"}}}),
+                json.dumps({"jsonrpc": "2.0", "id": 6, "method": "tools/call", "params": {"name": "ui_ipc_call", "arguments": {"target": "shell", "method": "toggle_launcher"}}}),
+                json.dumps({"jsonrpc": "2.0", "id": 7, "method": "tools/call", "params": {"name": "ui_stop", "arguments": {}}}),
             ]) + "\n"
-            res2 = subprocess.run([str(ROUTER_BIN), "--semantic"], input=payload2, env=env_allow, capture_output=True, text=True, check=True)
+            res2 = subprocess.run([str(ROUTER_BIN), "--ui"], input=payload2, env=env_allow, capture_output=True, text=True, check=True)
             lines2 = [json.loads(ln) for ln in res2.stdout.strip().splitlines()]
             self.assertFalse(lines2[0]["result"]["isError"])
             self.assertFalse(lines2[1]["result"]["isError"])
+            self.assertFalse(lines2[2]["result"]["isError"])
 
             # 3. Socket probe reports listening socket + RTT
             sock_out = json.loads(subprocess.check_output([str(ROUTER_BIN), "sockets", "--json"], env=env_allow, text=True))

@@ -15,10 +15,10 @@ use osmund_core::{
 use osmund_linux::mcp::json_escape;
 use osmund_linux::{
     LinuxAdapter, LinuxComputerMcpServer, LinuxDoctor, LinuxLocalMcpServer, LinuxPaths,
-    LinuxSemanticMcpServer, SemanticSockets, WaypilotDriver, LEGACY_OBUNTU_APT_URI, OSMUND_APT_URI,
-    PACKAGE_MIGRATION_MAP,
+    LinuxSemanticMcpServer, LinuxSemanticUiBackend, SemanticSockets, WaypilotDriver,
+    LEGACY_OBUNTU_APT_URI, OSMUND_APT_URI, PACKAGE_MIGRATION_MAP,
 };
-use osmund_mcp::{McpToolProvider, SafetyPolicy};
+use osmund_mcp::{serve_semantic_mcp_stdio, McpToolProvider, SafetyPolicy};
 
 fn main() -> ExitCode {
     let args: Vec<String> = env::args().skip(1).collect();
@@ -354,11 +354,24 @@ fn run_cli(args: &[String]) -> Result<ExitCode, String> {
             }
         }
         "mcp-stdio" => {
+            let ui_mode = has_flag(rest, "--ui");
             let semantic_mode = has_flag(rest, "--semantic");
             let computer_mode = has_flag(rest, "--computer");
             let stdin = io::stdin();
             let mut stdout = io::stdout();
-            if semantic_mode {
+            if ui_mode {
+                let backend = LinuxSemanticUiBackend::new(
+                    adapter,
+                    WaypilotDriver::new(SafetyPolicy::default()),
+                    SemanticSockets::from_env(),
+                );
+                serve_semantic_mcp_stdio(
+                    backend,
+                    SafetyPolicy::default(),
+                    stdin.lock(),
+                    stdout.lock(),
+                )?;
+            } else if semantic_mode {
                 let server = LinuxSemanticMcpServer::new(
                     adapter,
                     WaypilotDriver::new(SafetyPolicy::default()),
@@ -427,7 +440,7 @@ USAGE:\n\
   osmund-linux layout [list | current | set <id>] [--json] [--root <dir>]\n\
   osmund-linux snapshot [list | create --description <desc>] [--json] [--root <dir>]\n\
   osmund-linux package-migration [--json]\n\
-  osmund-linux mcp-stdio [--semantic | --computer] [--synthetic | --root <dir>]",
+  osmund-linux mcp-stdio [--ui | --semantic | --computer] [--synthetic | --root <dir>]",
         env!("CARGO_PKG_VERSION")
     );
 }
