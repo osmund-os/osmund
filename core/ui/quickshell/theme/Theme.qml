@@ -9,18 +9,19 @@ import QtQuick
 Singleton {
     id: t
 
+    // Canonical fallback tokens match `osmund-admiralty` in `core/themes/manifest.json`.
     property var c: ({
-        bg: "#0b0e14",
-        surface: "#141a24",
-        fg: "#edf2f7",
-        muted: "#8b98ad",
-        accent: "#3b6dff",
-        accent2: "#c8f560",
-        border: "#263145",
-        red: "#f43f5e",
-        green: "#c8f560",
-        yellow: "#f59e0b",
-        cyan: "#22d3ee"
+        bg: "#040b1c",
+        surface: "#06132e",
+        fg: "#f8fafc",
+        muted: "#94a3b8",
+        accent: "#c8102e",
+        accent2: "#012169",
+        border: "#1e3e82",
+        red: "#c8102e",
+        green: "#22c55e",
+        yellow: "#d97706",
+        cyan: "#3b82f6"
     })
     property bool dark: true
 
@@ -85,7 +86,7 @@ Singleton {
     // Text colour for a filled colour (accent button, danger button, chip): white or
     // near-black, whichever reads better. Bright accents (acid green) get dark text.
     function onColor(fill) {
-        const w = "#ffffff", k = "#0b0e14";
+        const w = "#ffffff", k = "#040b1c";
         return contrast(w, fill) >= contrast(k, fill) ? w : k;
     }
     readonly property color onAccent: onColor(c.accent)
