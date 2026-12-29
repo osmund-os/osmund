@@ -8,3 +8,5 @@ __pycache__/
 .pytest_cache/
 build/
 dist/
+core/brand/social/clips/
+core/brand/social/*.mp4

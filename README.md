@@ -9,7 +9,13 @@
 
 <img src="./core/brand/social/og-card-1280x640.png" alt="OSmund — Built for you. Approved for work." width="100%">
 
-**[osmund.uk](https://osmund.uk)** · **[osmund.dev](https://osmund.dev)** · **[@OSmundDev](https://x.com/OSmundDev)** · **[github.com/osmund-os](https://github.com/osmund-os)**
+**[osmund.uk](https://osmund.uk)** · **[osmund.dev](https://osmund.dev)** · **[@OSmundDev](https://x.com/OSmundDev)** · **[github.com/osmund-os](https://github.com/osmund-os)** · **[Privacy & Zero-Backdoor Charter](./TRUST.md)**
+
+---
+
+## Privacy, Security & Zero-Backdoor Foundation
+
+Privacy, security, and user freedom are the foundation of OSmund. Every line we ship is open-source and auditable, runs locally with zero telemetry and no central account, and **we will reject any request to weaken security or insert backdoors** — by principle and by architecture. Read [TRUST.md](./TRUST.md) for the full charter.
 
 ---
 
