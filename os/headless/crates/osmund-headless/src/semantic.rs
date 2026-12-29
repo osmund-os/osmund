@@ -447,6 +447,8 @@ impl SemanticUiBackend for HeadlessSemanticBackend {
             } => {
                 let socket_path = s.target_socket_path(target)?;
                 s.last_action = format!("ui_ipc_call:{target}:{method}");
+                #[cfg(not(unix))]
+                let _ = payload_json;
 
                 #[cfg(unix)]
                 if socket_path.exists() {
