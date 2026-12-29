@@ -71,6 +71,11 @@ def set_enabled(on: bool) -> None:
 def _redact(text: Any, limit: int) -> str:
     s = str(text or "")
     try:
+        from ai import reasoning_guard as rg  # type: ignore
+        s = rg.redact_opaque_reasoning_text(s, strip_think=True)
+    except Exception:
+        pass
+    try:
         from ai import providers as ap  # type: ignore
         s = ap.redact_text(s)
     except Exception:

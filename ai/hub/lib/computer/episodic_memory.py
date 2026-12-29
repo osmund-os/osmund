@@ -219,10 +219,15 @@ def privacy_block_reason(
 
 
 def scrub_text(text: str) -> str:
-    """Scrub emails, phones, tokens, card numbers, and personal home paths."""
+    """Scrub emails, phones, tokens, card numbers, opaque reasoning blobs, `<think>`, and home paths."""
     s = str(text or "")
     if not s:
         return ""
+    try:
+        from ai import reasoning_guard as rg  # type: ignore
+        s = rg.redact_opaque_reasoning_text(s, strip_think=True)
+    except Exception:
+        pass
     try:
         from ai import providers as ap  # type: ignore
         s = ap.redact_text(s)

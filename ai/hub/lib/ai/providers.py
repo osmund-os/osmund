@@ -491,6 +491,8 @@ def load_computer_policy() -> dict[str, Any]:
 
 
 def redact_text(text: str) -> str:
+    from ai import reasoning_guard as rg
+
     patterns = [
         (r"-----BEGIN [A-Z ]+ PRIVATE KEY-----[\s\S]*?-----END [A-Z ]+ PRIVATE KEY-----", "<REDACTED_PRIVATE_KEY>"),
         (r"\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9_]{20,}\b", "<REDACTED_GH_TOKEN>"),
@@ -501,7 +503,7 @@ def redact_text(text: str) -> str:
         (r"\b(?:[0-9]{1,3}\.){3}[0-9]{1,3}\b", "<REDACTED_IP>"),
         (r"(?i)\b(password|passwd|secret|token|api[_-]?key|bearer)\s*[:=]\s*['\"]?[^\s'\"]{6,}", r"\1=<REDACTED>"),
     ]
-    out = text
+    out = rg.redact_opaque_reasoning_text(text)
     for pat, repl in patterns:
         out = re.sub(pat, repl, out)
     return out
@@ -1334,11 +1336,14 @@ def _call_openai_compat(
     if api_key:
         headers["Authorization"] = f"Bearer {api_key}"
 
+    from ai import reasoning_guard as rg
+
+    safe_messages = rg.strip_opaque_reasoning_obj(messages)
     oai_msgs: list[dict[str, Any]] = []
     if system_prompt:
         oai_msgs.append({"role": "system", "content": system_prompt})
-    for idx, m in enumerate(messages):
-        if images_b64 and idx == len(messages) - 1 and m["role"] == "user":
+    for idx, m in enumerate(safe_messages):
+        if images_b64 and idx == len(safe_messages) - 1 and m["role"] == "user":
             parts: list[dict[str, Any]] = [{"type": "text", "text": m["content"]}]
             for img in images_b64:
                 mime = _b64_image_mime(img)
@@ -1417,9 +1422,12 @@ def _call_anthropic(
         sys_p = (sys_p + "\n\nRespond with ONLY valid JSON matching this schema (no markdown fences):\n" +
                  json.dumps(json_schema)).strip()
 
+    from ai import reasoning_guard as rg
+
+    safe_messages = rg.strip_opaque_reasoning_obj(messages)
     ant_msgs: list[dict[str, Any]] = []
-    for idx, m in enumerate(messages):
-        if images_b64 and idx == len(messages) - 1 and m["role"] == "user":
+    for idx, m in enumerate(safe_messages):
+        if images_b64 and idx == len(safe_messages) - 1 and m["role"] == "user":
             parts: list[dict[str, Any]] = []
             for img in images_b64:
                 parts.append({
@@ -1461,11 +1469,14 @@ def _call_gemini(
     timeout: int,
     max_tokens: int | None = None,
 ) -> tuple[str, str]:
+    from ai import reasoning_guard as rg
+
+    safe_messages = rg.strip_opaque_reasoning_obj(messages)
     contents: list[dict[str, Any]] = []
-    for idx, m in enumerate(messages):
+    for idx, m in enumerate(safe_messages):
         role = "model" if m["role"] == "assistant" else "user"
         parts: list[dict[str, Any]] = [{"text": m["content"]}]
-        if images_b64 and idx == len(messages) - 1 and role == "user":
+        if images_b64 and idx == len(safe_messages) - 1 and role == "user":
             for img in images_b64:
                 parts.append({"inlineData": {"mimeType": _b64_image_mime(img), "data": img}})
         contents.append({"role": role, "parts": parts})
@@ -1495,7 +1506,10 @@ def _call_gemini(
             raise
     cands = data.get("candidates") or []
     parts = (cands[0].get("content", {}).get("parts") or []) if cands else []
-    text = "\n".join(p.get("text", "") for p in parts if isinstance(p, dict) and "text" in p).strip()
+    text = "\n".join(
+        p.get("text", "") for p in parts
+        if isinstance(p, dict) and "text" in p and not p.get("thought")
+    ).strip()
     return text, f"gemini:{model}"
 
 

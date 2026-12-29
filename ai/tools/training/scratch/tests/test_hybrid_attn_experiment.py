@@ -26,6 +26,10 @@ class HybridAttnExperimentTests(unittest.TestCase):
         # Linear state size is O(1): unchanged from 4k to 32k context
         kv_hyb_32k = HA.kv_cache_bytes(n_full_layers=2, n_linear_layers=4, heads=4, kv_heads=2, head_dim=64, seq_len=32768)
         self.assertEqual(kv_hyb["linear_state_bytes"], kv_hyb_32k["linear_state_bytes"])
+        self.assertEqual(
+            HA.ALL_ARMS,
+            ("full-gqa", "hybrid-2to1", "hybrid-falcon1a", "hybrid-falcon3a", "hybrid-falcon1"),
+        )
 
     @unittest.skipUnless(HAS_TORCH_TF, "torch/transformers not installed")
     def test_gla_causality_and_hybrid_llama_forward_backward(self) -> None:
@@ -54,6 +58,56 @@ class HybridAttnExperimentTests(unittest.TestCase):
         self.assertEqual(tuple(logits.shape), (2, 12, 64))
         logits.sum().backward()
         self.assertIsNotNone(lm.model.layers[0].self_attn.g_proj.weight.grad)
+
+    @unittest.skipUnless(HAS_TORCH_TF, "torch/transformers not installed")
+    def test_falcon_variants_causality_recurrent_equivalence_and_backward(self) -> None:
+        import torch
+        from transformers import LlamaConfig, LlamaForCausalLM
+
+        torch.manual_seed(123)
+        x = torch.randn(2, 13, 32)
+        x_mut = x.clone()
+        x_mut[:, 7:, :] = torch.randn(2, 6, 32)
+
+        variants = [
+            ("falcon1a", HA.Falcon1AAttention(hidden_size=32, num_heads=4)),
+            ("falcon3a", HA.Falcon3AAttention(hidden_size=32, num_heads=4, window_size=4)),
+            # Non-divisible seqlen=13 with chunk_size=4 exercises multi-chunk + trailing partial chunk WY solve
+            ("falcon1", HA.Falcon1Attention(hidden_size=32, num_heads=4, chunk_size=4)),
+        ]
+
+        for name, mod in variants:
+            with self.subTest(variant=name):
+                y_par, _ = mod(x)
+                y_rec = mod.forward_recurrent(x)
+                # Parallel / chunk-WY form must match exact O(1)-state recurrence
+                self.assertTrue(
+                    torch.allclose(y_par, y_rec, atol=1e-4, rtol=1e-4),
+                    f"{name} max diff={(y_par - y_rec).abs().max().item():.6f}",
+                )
+                # Boundary sentinel (x_1 = 0, eta_1 = 0): fresh S_0 = 0 gives zero readout at t = 0
+                self.assertTrue(torch.allclose(y_par[:, 0, :], torch.zeros_like(y_par[:, 0, :]), atol=1e-6))
+
+                # Strict causality: mutating tokens >= 7 must not affect outputs < 7
+                y_mut, _ = mod(x_mut)
+                self.assertTrue(torch.allclose(y_par[:, :7, :], y_mut[:, :7, :], atol=1e-5))
+
+                # Full hybrid Llama forward + backward gradient flow
+                cfg = LlamaConfig(
+                    vocab_size=64, hidden_size=32, intermediate_size=64, num_hidden_layers=6,
+                    num_attention_heads=4, num_key_value_heads=2, max_position_embeddings=64,
+                    rms_norm_eps=1e-5, tie_word_embeddings=True,
+                )
+                lm = LlamaForCausalLM(cfg)
+                lin_idx = HA.convert_llama_to_hybrid(lm, full_every=3, kind=name, window_size=4, chunk_size=4)
+                self.assertEqual(lin_idx, (0, 1, 3, 4))
+                ids = torch.randint(0, 64, (2, 13))
+                logits = lm(input_ids=ids).logits
+                self.assertEqual(tuple(logits.shape), (2, 13, 64))
+                logits.sum().backward()
+                attn0 = lm.model.layers[0].self_attn
+                self.assertIsNotNone(attn0.beta_proj.weight.grad)
+                self.assertIsNotNone(attn0.lambda_proj.weight.grad)
 
 
 if __name__ == "__main__":
