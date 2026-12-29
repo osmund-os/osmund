@@ -11,7 +11,19 @@ use osmund_core::{
     OSMUND_WHITE_CLIFFS,
 };
 use std::cell::RefCell;
-use std::path::Path;
+use std::fs;
+use std::path::{Path, PathBuf};
+
+fn repo_root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap()
+        .parent()
+        .unwrap()
+        .parent()
+        .unwrap()
+        .to_path_buf()
+}
 
 fn count_qml_files(dir: &Path) -> usize {
     let mut count = 0;
@@ -423,11 +435,19 @@ fn cross_os_paths_safe_segments_trust_posture_and_compact_struct_sizes() {
     assert!(linux
         .ce_plus_report_json()
         .ends_with("osmund/audit/ce-plus-v3.3.1.json"));
+    assert_eq!(linux.system_share_dir(), std::path::Path::new("/usr/share/osmund"));
+    assert_eq!(linux.legacy_system_share_dir(), std::path::Path::new("/usr/share/obuntu"));
+    assert_eq!(linux.system_run_dir(), std::path::Path::new("/run/osmund"));
+    assert_eq!(linux.legacy_system_run_dir(), std::path::Path::new("/run/obuntu"));
+    assert_eq!(linux.diagnostics_json(), std::path::Path::new("/run/osmund/diagnostics.json"));
+    assert_eq!(linux.monitor_json(), std::path::Path::new("/run/osmund/monitor.json"));
+    assert_eq!(linux.trivy_json(), std::path::Path::new("/run/osmund/trivy.json"));
 
     let win = OsPaths::resolve(OsKind::Windows, r"C:\Users\Alice", None, None, None);
     assert!(win.config_dir.ends_with("OSmund"));
     assert!(win.legacy_config_dir.ends_with("Obuntu"));
     assert!(win.appearance_json().ends_with("appearance.json"));
+    assert_eq!(win.system_share_dir(), std::path::Path::new(r"C:\Program Files\OSmund"));
 
     let headless = OsPaths::resolve(OsKind::Headless, "/var/lib/osmund-agent", Some("/etc"), None, None);
     assert!(headless.config_dir.ends_with("osmund"));
@@ -463,6 +483,93 @@ fn cross_os_paths_safe_segments_trust_posture_and_compact_struct_sizes() {
     assert_eq!(std::mem::size_of::<CePlusControl>(), 1);
     assert_eq!(std::mem::size_of::<ControlStatus>(), 1);
     assert_eq!(std::mem::size_of::<CliCommand>(), 1);
+    assert_eq!(std::mem::size_of::<osmund_core::CompanionCardKind>(), 1);
+}
+
+#[test]
+fn liquid_glass_contracts_match_linux_theme_packs_and_wcag_aa() {
+    let root = repo_root();
+    let pairs = [
+        (
+            &osmund_core::OSMUND_LIQUID_GLASS_DARK_PALETTE,
+            &osmund_core::OSMUND_LIQUID_GLASS_DARK,
+            "osmund-liquid-glass",
+        ),
+        (
+            &osmund_core::OSMUND_LIQUID_GLASS_LIGHT_PALETTE,
+            &osmund_core::OSMUND_LIQUID_GLASS_LIGHT,
+            "osmund-liquid-glass-light",
+        ),
+    ];
+
+    for (palette, glass, id) in pairs {
+        assert_eq!(osmund_core::theme_by_id(id), Some(palette));
+        assert_eq!(osmund_core::resolve_theme(id), Some(palette));
+        assert_eq!(osmund_core::glass_spec_for_theme(id), Some(glass));
+        assert!(glass.is_halo_safe());
+        assert!(glass.meets_wcag_aa(palette));
+
+        let linux_dir = root
+            .join("os/linux/overlay/usr/share/obuntu/themes")
+            .join(id);
+        let theme_toml = fs::read_to_string(linux_dir.join("theme.toml"))
+            .expect("read liquid glass theme.toml")
+            .replace("\r\n", "\n");
+        let colors_toml = fs::read_to_string(linux_dir.join("colors.toml"))
+            .expect("read liquid glass colors.toml")
+            .replace("\r\n", "\n");
+
+        assert!(theme_toml.contains(&palette.to_linux_theme_toml()));
+        assert!(theme_toml.contains(&glass.to_linux_glass_toml()));
+        assert_eq!(colors_toml, palette.to_linux_colors_toml());
+
+        let shell_json = palette.to_shell_json_with_glass(Some(glass));
+        assert!(shell_json.contains(&format!("\"id\":\"{id}\"")));
+        assert!(shell_json.contains("\"glass\":{"));
+    }
+}
+
+#[test]
+fn companion_protocol_parser_matches_shared_mobile_test_vectors() {
+    let vec_path = repo_root().join("mobile/osmund-companion/test-vectors.json");
+    let raw = fs::read_to_string(&vec_path).expect("read mobile/osmund-companion/test-vectors.json");
+
+    // Extract deterministic QR vector lines from test-vectors.json without external JSON deps
+    let extract_str = |key: &str| -> String {
+        let needle = format!("\"{key}\": \"");
+        let start = raw.find(&needle).unwrap_or_else(|| panic!("missing {key}")) + needle.len();
+        let end = raw[start..].find('"').expect("closing quote") + start;
+        raw[start..end].to_string()
+    };
+
+    let https_pwa = extract_str("https_pwa");
+    let obp1_native = extract_str("obp1_native");
+    let expected_base = extract_str("base_url");
+    let expected_token = extract_str("token");
+    let expected_k = extract_str("k");
+    let expected_pin = extract_str("pin_b64u");
+
+    let pwa = osmund_core::parse_pairing_uri(&https_pwa).expect("parse https_pwa vector");
+    assert_eq!(pwa.base_url, expected_base);
+    assert_eq!(pwa.token, expected_token);
+    assert_eq!(pwa.identity_fingerprint, expected_k);
+
+    let obp = osmund_core::parse_pairing_uri(&obp1_native).expect("parse obp1_native vector");
+    assert_eq!(obp.base_url, expected_base);
+    assert_eq!(obp.token, expected_token);
+    assert_eq!(obp.identity_fingerprint, expected_k);
+    assert_eq!(obp.spki_pin_b64u.as_deref(), Some(expected_pin.as_str()));
+
+    let osm_uri = obp1_native.replacen("obp1://", "osm1://", 1);
+    let osm = osmund_core::parse_pairing_uri(&osm_uri).expect("parse osm1 equivalent");
+    assert_eq!(osm, obp);
+
+    assert!(raw.contains(osmund_core::PW_HKDF_INFO_V1));
+    assert!(raw.contains(osmund_core::PW_HKDF_INFO_V2_PQ));
+    let protocol_md = fs::read_to_string(repo_root().join("mobile/osmund-companion/PROTOCOL.md"))
+        .expect("read mobile/osmund-companion/PROTOCOL.md");
+    assert!(protocol_md.contains(osmund_core::VIEW_HKDF_INFO_V1));
+    assert!(protocol_md.contains(osmund_core::VIEW_HANDSHAKE_BODY));
 }
 
 #[test]

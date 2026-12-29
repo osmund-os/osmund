@@ -6,7 +6,7 @@
 //! monomorphised associated types (`#[inline(always)]`) so LLVM emits identical machine
 //! code to hand-written OS calls.
 
-use osmund_core::OsKind;
+use osmund_core::{redact_pii, OsKind};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum GuestBinaryFormat {
@@ -157,6 +157,24 @@ pub enum PointerButton {
     Forward,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum TouchPhase {
+    Began,
+    Moved,
+    Ended,
+    Cancelled,
+}
+
+/// Sub-pixel multi-touch event shared across `osmund-mobile`, `mac-aot`, and `win-aot`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct TouchEvent {
+    pub pointer_id: u16,
+    pub phase: TouchPhase,
+    pub x_milli: i32,
+    pub y_milli: i32,
+    pub pressure_milli: u16,
+}
+
 /// Zero-allocation `Copy` input event delivered by OS window backends to guest AOT runtimes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum InputEvent {
@@ -164,8 +182,83 @@ pub enum InputEvent {
     PointerMove { x_px: i32, y_px: i32 },
     PointerButton { button: PointerButton, pressed: bool },
     Scroll { dx_milli: i32, dy_milli: i32 },
+    Touch(TouchEvent),
     Resize { width: u32, height: u32 },
     CloseRequested,
+}
+
+/// Native window backdrop material requested by `mac-aot` (NSVisualEffectView / Liquid Glass),
+/// `win-aot` (DWM Acrylic / Mica / Liquid Glass), and `osmund-mobile`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum SurfaceMaterial {
+    Solid,
+    LiquidGlass { radius_px: u16, dark: bool },
+}
+
+/// Native window chrome hint for unified desktop/mobile presentation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum WindowChromeStyle {
+    Standard,
+    UnifiedTitlebar,
+    Borderless,
+}
+
+/// Extended surface creation options for native AOT apps and sandboxed shells.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct WindowSurfaceOptions {
+    pub spec: SurfaceSpec,
+    pub material: SurfaceMaterial,
+    pub chrome: WindowChromeStyle,
+}
+
+impl WindowSurfaceOptions {
+    #[inline(always)]
+    pub const fn is_valid(self) -> bool {
+        let radius_ok = match self.material {
+            SurfaceMaterial::Solid => true,
+            SurfaceMaterial::LiquidGlass { radius_px, .. } => radius_px <= 48,
+        };
+        self.spec.is_valid() && radius_ok
+    }
+}
+
+/// Frame presentation metadata for zero-copy swapchain / Wayland surface commits.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct FramePresentation {
+    pub frame_id: u64,
+    pub pts_nanos: u64,
+    pub vsync_interval_nanos: u32,
+    pub dirty_rects: u16,
+}
+
+/// Zero-trust guest app sandbox policy shared by `mac-aot`, `win-aot`, and `osmund-mobile`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct AppSandboxPolicy {
+    pub enforce_wx_memory: bool,
+    pub zero_telemetry: bool,
+    pub allow_network_lan_only: bool,
+    pub allow_clipboard_read: bool,
+    pub allow_camera: bool,
+    pub allow_microphone: bool,
+}
+
+impl AppSandboxPolicy {
+    #[inline(always)]
+    pub const fn strict_default() -> Self {
+        Self {
+            enforce_wx_memory: true,
+            zero_telemetry: true,
+            allow_network_lan_only: true,
+            allow_clipboard_read: false,
+            allow_camera: false,
+            allow_microphone: false,
+        }
+    }
+
+    #[inline(always)]
+    pub const fn is_ce_plus_compliant(self) -> bool {
+        self.enforce_wx_memory && self.zero_telemetry
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -180,6 +273,23 @@ pub trait SurfaceBackend {
     fn backend_name(&self) -> &'static str;
     fn create_surface(&self, title: &str, spec: SurfaceSpec) -> Result<u64, String>;
     fn destroy_surface(&self, handle: u64) -> Result<(), String>;
+}
+
+/// Zero-`dyn` swapchain / compositor frame presenter implemented statically per host OS.
+pub trait PresentationBackend {
+    fn present_frame(&mut self, handle: u64, frame: FramePresentation) -> Result<(), String>;
+}
+
+/// Zero-`dyn` host clipboard bridge for guest AOT apps.
+pub trait ClipboardBackend {
+    fn read_text(&self) -> Result<String, String>;
+    fn write_text(&self, text: &str) -> Result<(), String>;
+}
+
+/// Reads clipboard text with mandatory `osmund-core` PII/secret redaction for sandboxed callers.
+#[inline]
+pub fn read_redacted_clipboard<C: ClipboardBackend>(clipboard: &C) -> Result<String, String> {
+    clipboard.read_text().map(|raw| redact_pii(&raw))
 }
 
 pub trait AudioBackend {
@@ -424,5 +534,29 @@ mod tests {
             supports_low_latency_audio: true,
         };
         assert_eq!(caps.graphics_api, GraphicsApi::Vulkan13);
+
+        let glass_opts = WindowSurfaceOptions {
+            spec: valid,
+            material: SurfaceMaterial::LiquidGlass {
+                radius_px: 22,
+                dark: true,
+            },
+            chrome: WindowChromeStyle::UnifiedTitlebar,
+        };
+        assert!(glass_opts.is_valid());
+        assert!(AppSandboxPolicy::strict_default().is_ce_plus_compliant());
+
+        struct MockClipboard;
+        impl ClipboardBackend for MockClipboard {
+            fn read_text(&self) -> Result<String, String> {
+                Ok("Authorization: Bearer supersecret_token_123456".into())
+            }
+            fn write_text(&self, _text: &str) -> Result<(), String> {
+                Ok(())
+            }
+        }
+        let safe_clip = read_redacted_clipboard(&MockClipboard).unwrap();
+        assert!(!safe_clip.contains("supersecret_token_123456"));
+        assert!(safe_clip.contains("<REDACTED_SECRET>"));
     }
 }

@@ -139,7 +139,7 @@ PanelWindow {
                 vpp.busy = false;
                 const cb = vpp.onDone;
                 vpp.onDone = null;
-                if (rc === 127) { vpp.say("Voice profiles aren't available in this version of Obuntu Voice.", true); return; }
+                if (rc === 127) { vpp.say("Voice profiles aren't available in this version of OSmund Voice.", true); return; }
                 if (cb) cb(rc, res);
                 else if (rc !== 0) vpp.say(res.error || res.message || "That didn't work.", true);
                 vpp.reload();
@@ -222,7 +222,7 @@ PanelWindow {
     }
     function finish() {
         vpp.cli(["finish", vpp.selId], (rc, res) => {
-            if (rc === 0 && res.ok) vpp.say("Learned this voice from " + res.count + " recordings. Obuntu will now know who's speaking.", false);
+            if (rc === 0 && res.ok) vpp.say("Learned this voice from " + res.count + " recordings. OSmund will now know who's speaking.", false);
             else vpp.say(res.error || "Couldn't learn this voice yet.", true);
         });
     }
@@ -401,7 +401,7 @@ PanelWindow {
                     width: parent.width
                     spacing: 6
                     Note {
-                        text: "Obuntu Voice can learn several people's voices, recognise who is speaking and answer each person their way. "
+                        text: "OSmund Voice can learn several people's voices, recognise who is speaking and answer each person their way. "
                             + "People it doesn't know are treated as guests. Recordings and voice data stay on this computer."
                     }
                     // Speaker recognition model
@@ -411,7 +411,7 @@ PanelWindow {
                         spacing: 8
                         Rectangle { width: 7; height: 7; radius: width / 2; color: Theme.c.yellow }
                         Note {
-                            text: "Speaker recognition isn't installed yet, so Obuntu can't tell voices apart. You can still add voices and record them now."
+                            text: "Speaker recognition isn't installed yet, so OSmund can't tell voices apart. You can still add voices and record them now."
                         }
                         ObButton {
                             kind: "secondary"; icon: "󰇚"
@@ -559,7 +559,7 @@ PanelWindow {
                 }
                 Note {
                     text: vpp.prog.next ? "Press Record, then read the sentence in your normal voice. Recording stops by itself when you finish."
-                        : "That's everything. Obuntu has learned this voice; you can close this or tune speech recognition in Settings."
+                        : "That's everything. OSmund has learned this voice; you can close this or tune speech recognition in Settings."
                 }
                 // the prompt
                 Rectangle {
@@ -682,8 +682,8 @@ PanelWindow {
                         Label { text: "Call them" }
                         ObField {
                             id: addressField
-                            placeholder: "What Obuntu calls them, e.g. Priya"
-                            accessibleName: "What Obuntu calls them"
+                            placeholder: "What OSmund calls them, e.g. Priya"
+                            accessibleName: "What OSmund calls them"
                             Connections { target: addressField.input; function onAccepted() { vpp.setField("address_as", addressField.text.trim(), "Saved."); } }
                         }
                         ObButton { kind: "secondary"; text: "Save"; implicitHeight: 30; onClicked: vpp.setField("address_as", addressField.text.trim(), "Saved.") }
@@ -779,7 +779,7 @@ PanelWindow {
                                ? " Mistakes on sentences it hadn't heard: " + Math.round(vpp.tune.wer_before * 100) + "% before, "
                                  + Math.round(vpp.tune.wer_after * 100) + "% after." : "")
                             : (vpp.tune.readiness && !vpp.tune.readiness.ready ? vpp.tune.readiness.message
-                               : "Optional. Obuntu learns this person's words and way of saying them from these recordings (a full model copy too when PyTorch is installed), and keeps it only if it understands them better.")
+                               : "Optional. OSmund learns this person's words and way of saying them from these recordings (a full model copy too when PyTorch is installed), and keeps it only if it understands them better.")
                     }
 
                     Rectangle { Layout.fillWidth: true; Layout.topMargin: 8; height: 1; color: Theme.c.border }

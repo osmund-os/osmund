@@ -99,12 +99,14 @@ QtObject {
         } catch (e) {}
     }
 
+    property bool _hasOsmundTheme: false
+
     property var _legacyThemeWatcher: FileView {
         path: (Quickshell.env("XDG_CONFIG_HOME") || (Quickshell.env("HOME") + "/.config")) + "/obuntu/current/shell.json"
         printErrors: false
         watchChanges: true
         onFileChanged: reload()
-        onLoaded: colorRoot._applyShellJson(text())
+        onLoaded: if (!colorRoot._hasOsmundTheme) colorRoot._applyShellJson(text())
     }
 
     property var _themeWatcher: FileView {
@@ -112,6 +114,6 @@ QtObject {
         printErrors: false
         watchChanges: true
         onFileChanged: reload()
-        onLoaded: colorRoot._applyShellJson(text())
+        onLoaded: { colorRoot._hasOsmundTheme = true; colorRoot._applyShellJson(text()); }
     }
 }

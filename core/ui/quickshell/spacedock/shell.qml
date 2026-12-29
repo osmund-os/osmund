@@ -1,4 +1,4 @@
-//@ pragma AppId dev.obuntu.spacedock
+//@ pragma AppId uk.osmund.spacedock
 import QtQuick
 import Quickshell
 import Quickshell.Io

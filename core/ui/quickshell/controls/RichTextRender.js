@@ -240,7 +240,7 @@ function buildStandaloneHtmlPreview(rawHtml, palette) {
         + "<meta charset=\"utf-8\">\n"
         + "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n"
         + "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; style-src 'unsafe-inline'; img-src https: data:;\">\n"
-        + "<title>Obuntu AI HTML Preview</title>\n"
+        + "<title>OSmund AI HTML Preview</title>\n"
         + "<style>\n"
         + "body { margin: 24px auto; max-width: 860px; padding: 0 20px; background: " + pal.bg + "; color: " + pal.fg + "; "
         + "font-family: '" + pal.font + "', system-ui, sans-serif; font-size: 14px; line-height: 1.6; }\n"

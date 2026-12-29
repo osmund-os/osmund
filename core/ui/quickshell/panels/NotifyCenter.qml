@@ -51,7 +51,7 @@ Scope {
         nc.ctl(["open", String(n.id)]);
         nc.open = false;
     }
-    function opensSomething(n) { return !!n && (n.app === "Obuntu Doctor" || n.on_screen || (n.desktop_entry || "") !== ""); }
+    function opensSomething(n) { return !!n && (n.app === "OSmund Doctor" || n.app === "Obuntu Doctor" || n.on_screen || (n.desktop_entry || "") !== ""); }
     // Swiped away: two fingers sideways on the touchpad. With a mouse: Clear, shown while pointing at it, or a middle click. Keyboard: Delete. Undo stays for a few seconds.
     property var undoItem: null
     property var gone: ({})                // removed here: a refresh that was already running must not bring one back

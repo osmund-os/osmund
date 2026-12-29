@@ -1,4 +1,4 @@
-//@ pragma AppId dev.obuntu.security
+//@ pragma AppId uk.osmund.security
 import Quickshell
 import qs.overlays
 

@@ -4,8 +4,8 @@ import Quickshell
 import Quickshell.Io
 import QtQuick
 
-// Obuntu design tokens: one source of truth for every shell surface.
-// Colours hot-reload from ~/.config/obuntu/current/shell.json (obuntu-theme-set).
+// OSmund design tokens: one source of truth for every shell surface.
+// Colours hot-reload from ~/.config/osmund/current/shell.json (with ~/.config/obuntu fallback).
 Singleton {
     id: t
 
@@ -266,13 +266,15 @@ Singleton {
         } catch (e) {}
     }
 
+    property bool _hasOsmundAppearance: false
+    property bool _hasOsmundTheme: false
+
     FileView {
         path: (Quickshell.env("XDG_CONFIG_HOME") || (Quickshell.env("HOME") + "/.config")) + "/obuntu/appearance.json"
-        printErrors: false   // optional file: a missing one is normal, not log spam
+        printErrors: false   // transitional read fallback
         watchChanges: true
         onFileChanged: reload()
-        onLoaded: t._applyAppearance(text())
-        onLoadFailed: { t.font = "Inter"; t.mono = "JetBrains Mono"; t.reduceMotion = Quickshell.env("OSMUND_REDUCE_MOTION") === "1" || Quickshell.env("OBUNTU_REDUCE_MOTION") === "1"; }
+        onLoaded: if (!t._hasOsmundAppearance) t._applyAppearance(text())
     }
 
     FileView {
@@ -280,15 +282,15 @@ Singleton {
         printErrors: false   // optional file: a missing one is normal, not log spam
         watchChanges: true
         onFileChanged: reload()
-        onLoaded: t._applyAppearance(text())
+        onLoaded: { t._hasOsmundAppearance = true; t._applyAppearance(text()); }
     }
 
     FileView {
         path: (Quickshell.env("XDG_CONFIG_HOME") || (Quickshell.env("HOME") + "/.config")) + "/obuntu/current/shell.json"
-        printErrors: false   // optional file: a missing one is normal, not log spam
+        printErrors: false   // transitional read fallback
         watchChanges: true
         onFileChanged: reload()
-        onLoaded: t._applyShellTheme(text())
+        onLoaded: if (!t._hasOsmundTheme) t._applyShellTheme(text())
     }
 
     FileView {
@@ -296,6 +298,6 @@ Singleton {
         printErrors: false   // optional file: a missing one is normal, not log spam
         watchChanges: true
         onFileChanged: reload()
-        onLoaded: t._applyShellTheme(text())
+        onLoaded: { t._hasOsmundTheme = true; t._applyShellTheme(text()); }
     }
 }

@@ -49,7 +49,7 @@ FloatingWindow {
     function stateColor(s) { return s === "action" ? Theme.c.yellow : s === "auto" ? Theme.c.accent : s === "info" ? Theme.c.muted : Theme.c.green; }
     function stateText(s) { return s === "action" ? Theme.yellowText : s === "auto" ? Theme.c.accent : s === "info" ? Theme.c.muted : Theme.greenText; }
     function stateIcon(s) { return s === "action" ? "󰀦" : s === "auto" ? "󰑐" : s === "info" ? "󰋼" : "󰄬"; }
-    function stateWord(s) { return s === "action" ? "Needs you" : s === "auto" ? "Obuntu is on it" : s === "info" ? "Note" : "All good"; }
+    function stateWord(s) { return s === "action" ? "Needs you" : s === "auto" ? "OSmund is on it" : s === "info" ? "Note" : "All good"; }
 
     function show(a) { sc.area = a && a !== "" ? a : sc.area; if (sc.open) sc.reload(true); else sc.open = true; }
     property int serial: 0
@@ -433,7 +433,7 @@ FloatingWindow {
                         Text {
                             visible: !!sc.pending && sc.pending.step === "confirm"
                             Layout.fillWidth: true
-                            text: "Obuntu asks for your admin password first."
+                            text: "OSmund asks for your admin password first."
                             color: Theme.c.muted; font.family: Theme.font; font.pixelSize: Theme.textSm; wrapMode: Text.WordWrap
                         }
                         ObButton {

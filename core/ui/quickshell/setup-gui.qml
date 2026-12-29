@@ -1,4 +1,4 @@
-//@ pragma AppId dev.obuntu.setup
+//@ pragma AppId uk.osmund.setup
 import Quickshell
 import qs.installer
 import qs.overlays

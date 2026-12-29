@@ -1,4 +1,4 @@
-//@ pragma AppId dev.obuntu.ai
+//@ pragma AppId uk.osmund.ai
 import Quickshell
 import Quickshell.Io
 import Quickshell.Hyprland
@@ -36,6 +36,12 @@ ShellRoot {
         qualys_ready: true
     })
 
+    property bool _hasOsmundTheme: false
+    property bool _hasOsmundDiag: false
+    property bool _hasOsmundMon: false
+    property bool _hasOsmundTrivy: false
+    property bool _hasOsmundPilotHud: false
+
     FileView {
         id: legacyThemeFile
         path: (Quickshell.env("XDG_CONFIG_HOME") || (Quickshell.env("HOME") + "/.config")) + "/obuntu/current/shell.json"
@@ -43,6 +49,7 @@ ShellRoot {
         watchChanges: true
         onFileChanged: reload()
         onLoaded: {
+            if (root._hasOsmundTheme) return;
             try {
                 const parsed = JSON.parse(text());
                 if (parsed && parsed.colors) root.theme = Theme.palette(parsed);
@@ -59,18 +66,22 @@ ShellRoot {
         onLoaded: {
             try {
                 const parsed = JSON.parse(text());
-                if (parsed && parsed.colors) root.theme = Theme.palette(parsed);
+                if (parsed && parsed.colors) {
+                    root._hasOsmundTheme = true;
+                    root.theme = Theme.palette(parsed);
+                }
             } catch (e) {}
         }
     }
 
     FileView {
-        id: diagFile
+        id: legacyDiagFile
         path: "/run/obuntu/diagnostics.json"
-        printErrors: false   // optional file: a missing one is normal, not log spam
+        printErrors: false   // transitional read fallback
         watchChanges: true
         onFileChanged: reload()
         onLoaded: {
+            if (root._hasOsmundDiag) return;
             try {
                 const parsed = JSON.parse(text());
                 if (parsed) root.diagState = parsed;
@@ -78,7 +89,24 @@ ShellRoot {
         }
     }
 
-    // Live background system, memory & AI monitor telemetry (/run/obuntu/monitor.json)
+    FileView {
+        id: diagFile
+        path: "/run/osmund/diagnostics.json"
+        printErrors: false   // optional file: a missing one is normal, not log spam
+        watchChanges: true
+        onFileChanged: reload()
+        onLoaded: {
+            try {
+                const parsed = JSON.parse(text());
+                if (parsed) {
+                    root._hasOsmundDiag = true;
+                    root.diagState = parsed;
+                }
+            } catch (e) {}
+        }
+    }
+
+    // Live background system, memory & AI monitor telemetry (/run/osmund/monitor.json, /run/obuntu fallback)
     property var monState: ({
         status: "OK",
         memory: { used_pct: 0, used_mb: 0, total_mb: 0 },
@@ -87,12 +115,13 @@ ShellRoot {
     })
 
     FileView {
-        id: monFile
+        id: legacyMonFile
         path: "/run/obuntu/monitor.json"
-        printErrors: false   // optional file: a missing one is normal, not log spam
+        printErrors: false   // transitional read fallback
         watchChanges: true
         onFileChanged: reload()
         onLoaded: {
+            if (root._hasOsmundMon) return;
             try {
                 const parsed = JSON.parse(text());
                 if (parsed && parsed.memory) root.monState = parsed;
@@ -100,7 +129,24 @@ ShellRoot {
         }
     }
 
-    // Live Trivy CVE summary (/run/obuntu/trivy.json — 0 MB idle, silent until Critical/High CVEs exist)
+    FileView {
+        id: monFile
+        path: "/run/osmund/monitor.json"
+        printErrors: false   // optional file: a missing one is normal, not log spam
+        watchChanges: true
+        onFileChanged: reload()
+        onLoaded: {
+            try {
+                const parsed = JSON.parse(text());
+                if (parsed && parsed.memory) {
+                    root._hasOsmundMon = true;
+                    root.monState = parsed;
+                }
+            } catch (e) {}
+        }
+    }
+
+    // Live Trivy CVE summary (/run/osmund/trivy.json — 0 MB idle, silent until Critical/High CVEs exist)
     property var trivyState: ({
         installed: false,
         critical: 0,
@@ -111,26 +157,73 @@ ShellRoot {
     })
 
     FileView {
-        id: trivyFile
+        id: legacyTrivyFile
         path: "/run/obuntu/trivy.json"
+        printErrors: false   // transitional read fallback
+        watchChanges: true
+        onFileChanged: reload()
+        onLoaded: {
+            if (root._hasOsmundTrivy) return;
+            try {
+                const parsed = JSON.parse(text());
+                if (parsed) root.trivyState = parsed;
+            } catch (e) {}
+        }
+    }
+
+    FileView {
+        id: trivyFile
+        path: "/run/osmund/trivy.json"
         printErrors: false   // optional file: a missing one is normal, not log spam
         watchChanges: true
         onFileChanged: reload()
         onLoaded: {
             try {
                 const parsed = JSON.parse(text());
-                if (parsed) root.trivyState = parsed;
+                if (parsed) {
+                    root._hasOsmundTrivy = true;
+                    root.trivyState = parsed;
+                }
             } catch (e) {}
         }
-        onLoadFailed: root.trivyState = ({ installed: false, critical: 0, high: 0, medium: 0, low: 0, total: 0 })
     }
 
-    // Shared event-driven Computer Pilot HUD state (single FileView across all monitors; 0 idle CPU)
+    // Shared event-driven Computer Pilot HUD state (primary /osmund/computer, fallback /obuntu/computer; 0 idle CPU)
     readonly property string pilotRuntimeDir: Quickshell.env("XDG_RUNTIME_DIR")
+        ? (Quickshell.env("XDG_RUNTIME_DIR") + "/osmund/computer")
+        : ((Quickshell.env("XDG_STATE_HOME") || ((Quickshell.env("HOME") || "") + "/.local/state")) + "/osmund/computer-run")
+    readonly property string legacyPilotRuntimeDir: Quickshell.env("XDG_RUNTIME_DIR")
         ? (Quickshell.env("XDG_RUNTIME_DIR") + "/obuntu/computer")
         : ((Quickshell.env("XDG_STATE_HOME") || ((Quickshell.env("HOME") || "") + "/.local/state")) + "/obuntu/computer-run")
     property var pilotState: ({ active: false, status: "idle", step: 0, max_steps: 0 })
     property bool pilotWatchBroken: false
+
+    function _applyPilotHud(raw) {
+        try {
+            const s = JSON.parse(raw);
+            if (s) {
+                root.pilotState = {
+                    active: !!s.active,
+                    status: s.active ? (s.status || "active") : "idle",
+                    step: s.step || 0,
+                    max_steps: s.max_steps || 0
+                };
+            }
+        } catch (e) {}
+    }
+
+    FileView {
+        id: legacyPilotHudFile
+        path: root.legacyPilotRuntimeDir + "/hud.json"
+        printErrors: false   // transitional read fallback
+        watchChanges: true
+        onFileChanged: reload()
+        onLoaded: {
+            if (root._hasOsmundPilotHud) return;
+            root.pilotWatchBroken = false;
+            root._applyPilotHud(text());
+        }
+    }
 
     FileView {
         id: pilotHudFile
@@ -139,22 +232,12 @@ ShellRoot {
         watchChanges: true
         onFileChanged: reload()
         onLoaded: {
+            root._hasOsmundPilotHud = true;
             root.pilotWatchBroken = false;
-            try {
-                const s = JSON.parse(text());
-                if (s) {
-                    root.pilotState = {
-                        active: !!s.active,
-                        status: s.active ? (s.status || "active") : "idle",
-                        step: s.step || 0,
-                        max_steps: s.max_steps || 0
-                    };
-                }
-            } catch (e) {}
+            root._applyPilotHud(text());
         }
         onLoadFailed: {
-            root.pilotState = ({ active: false, status: "idle", step: 0, max_steps: 0 });
-            root.pilotWatchBroken = true;
+            if (!root._hasOsmundPilotHud) root.pilotWatchBroken = true;
         }
     }
 
@@ -163,7 +246,7 @@ ShellRoot {
         interval: 5000
         running: root.pilotWatchBroken
         repeat: true
-        onTriggered: pilotHudFile.reload()
+        onTriggered: { pilotHudFile.reload(); legacyPilotHudFile.reload(); }
     }
 
     // Keyboard way into the always-on surfaces (they never take focus otherwise):

@@ -6,6 +6,8 @@
 //! compiled with `#![forbid(unsafe_code)]`.
 
 pub mod cli;
+pub mod companion;
+pub mod glass;
 pub mod json;
 pub mod paths;
 pub mod sha256;
@@ -18,6 +20,17 @@ use std::str::FromStr;
 pub use cli::{
     is_canonical_or_legacy_cli, parse_cli_invocation, CliCommand, CliInvocation, CANONICAL_CLI_NAME,
     LEGACY_CLI_ALIASES,
+};
+pub use companion::{
+    is_private_or_tailscale_host, parse_pairing_uri, CompanionCardKind, PairingPayload,
+    COMPANION_DEFAULT_PORT, PAIR_SCHEME_CANONICAL, PAIR_SCHEME_LEGACY, PW_HKDF_INFO_V1,
+    PW_HKDF_INFO_V2_PQ, VIEW_HANDSHAKE_BODY, VIEW_HKDF_INFO_V1,
+};
+pub use glass::{
+    glass_spec_for_theme, render_shell_json_with_glass, GlassSpec, GLASS_MAX_SHADOW_ALPHA,
+    GLASS_SCRIM_ALPHA, HYPRLAND_IGNORE_ALPHA, LIQUID_GLASS_DARK_ID, LIQUID_GLASS_LIGHT_ID,
+    OSMUND_LIQUID_GLASS_DARK, OSMUND_LIQUID_GLASS_DARK_PALETTE, OSMUND_LIQUID_GLASS_LIGHT,
+    OSMUND_LIQUID_GLASS_LIGHT_PALETTE,
 };
 pub use json::{encode_json_string, push_json_string};
 pub use paths::{is_safe_path_segment, OsPaths};
@@ -157,24 +170,12 @@ impl ThemePalette {
     /// Renders the canonical Quickshell `shell.json` payload consumed by `Theme.qml`,
     /// `shell.qml`, `spacedock/Commons/Color.qml`, and `DesktopMenu.qml`.
     pub fn to_shell_json(&self) -> String {
-        let mut out = String::with_capacity(320);
-        out.push_str("{\"id\":");
-        push_json_string(&mut out, self.id);
-        out.push_str(",\"name\":");
-        push_json_string(&mut out, self.display_name);
-        out.push_str(",\"appearance\":");
-        push_json_string(&mut out, self.appearance.as_str());
-        out.push_str(",\"colors\":{");
-        for (idx, (key, hex)) in self.tokens().into_iter().enumerate() {
-            if idx > 0 {
-                out.push(',');
-            }
-            push_json_string(&mut out, key);
-            out.push(':');
-            push_json_string(&mut out, hex);
-        }
-        out.push_str("}}");
-        out
+        render_shell_json_with_glass(self, None)
+    }
+
+    /// Renders `shell.json` with an optional Liquid Glass optical `[glass]` table.
+    pub fn to_shell_json_with_glass(&self, glass: Option<&GlassSpec>) -> String {
+        render_shell_json_with_glass(self, glass)
     }
 }
 
@@ -219,18 +220,24 @@ pub fn builtin_osmund_themes() -> [&'static ThemePalette; 2] {
     [&OSMUND_ADMIRALTY, &OSMUND_WHITE_CLIFFS]
 }
 
-/// Look up a built-in theme by exact canonical ID.
+/// Look up a built-in theme by exact canonical ID (solid or Liquid Glass).
 pub fn theme_by_id(id: &str) -> Option<&'static ThemePalette> {
-    builtin_osmund_themes()
-        .into_iter()
-        .find(|palette| palette.id == id)
+    match id {
+        DEFAULT_DARK_THEME_ID => Some(&OSMUND_ADMIRALTY),
+        DEFAULT_LIGHT_THEME_ID => Some(&OSMUND_WHITE_CLIFFS),
+        LIQUID_GLASS_DARK_ID => Some(&OSMUND_LIQUID_GLASS_DARK_PALETTE),
+        LIQUID_GLASS_LIGHT_ID => Some(&OSMUND_LIQUID_GLASS_LIGHT_PALETTE),
+        _ => None,
+    }
 }
 
-/// Resolve a built-in theme from either a canonical ID or a mode alias (`"dark"` / `"light"`).
+/// Resolve a built-in theme from either a canonical ID or a mode alias (`"dark"` / `"light"` / `"liquid-glass"`).
 pub fn resolve_theme(id_or_mode: &str) -> Option<&'static ThemePalette> {
     match id_or_mode.trim().to_ascii_lowercase().as_str() {
         "dark" | DEFAULT_DARK_THEME_ID => Some(&OSMUND_ADMIRALTY),
         "light" | DEFAULT_LIGHT_THEME_ID => Some(&OSMUND_WHITE_CLIFFS),
+        "liquid-glass" | LIQUID_GLASS_DARK_ID => Some(&OSMUND_LIQUID_GLASS_DARK_PALETTE),
+        "liquid-glass-light" | LIQUID_GLASS_LIGHT_ID => Some(&OSMUND_LIQUID_GLASS_LIGHT_PALETTE),
         _ => None,
     }
 }

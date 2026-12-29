@@ -93,6 +93,51 @@ impl OsPaths {
     pub fn ce_plus_report_json(&self) -> PathBuf {
         self.state_dir.join("audit").join("ce-plus-v3.3.1.json")
     }
+
+    /// Canonical system shared-asset root (`/usr/share/osmund` on Linux/Headless,
+    /// `C:\Program Files\OSmund` on Windows).
+    pub fn system_share_dir(&self) -> PathBuf {
+        match self.os {
+            OsKind::Windows => PathBuf::from(r"C:\Program Files\OSmund"),
+            OsKind::Linux | OsKind::Headless => PathBuf::from("/usr/share/osmund"),
+        }
+    }
+
+    /// Transitional legacy shared-asset fallback root (`/usr/share/obuntu` on Linux/Headless).
+    pub fn legacy_system_share_dir(&self) -> PathBuf {
+        match self.os {
+            OsKind::Windows => PathBuf::from(r"C:\Program Files\Obuntu"),
+            OsKind::Linux | OsKind::Headless => PathBuf::from("/usr/share/obuntu"),
+        }
+    }
+
+    /// Canonical system-wide ephemeral telemetry directory (`/run/osmund` on Linux/Headless).
+    pub fn system_run_dir(&self) -> PathBuf {
+        match self.os {
+            OsKind::Windows => self.runtime_dir.clone(),
+            OsKind::Linux | OsKind::Headless => PathBuf::from("/run/osmund"),
+        }
+    }
+
+    /// Transitional legacy system-wide telemetry directory (`/run/obuntu` on Linux/Headless).
+    pub fn legacy_system_run_dir(&self) -> PathBuf {
+        match self.os {
+            OsKind::Windows => self.legacy_runtime_dir.clone(),
+            OsKind::Linux | OsKind::Headless => PathBuf::from("/run/obuntu"),
+        }
+    }
+
+    pub fn diagnostics_json(&self) -> PathBuf {
+        self.system_run_dir().join("diagnostics.json")
+    }
+
+    pub fn monitor_json(&self) -> PathBuf {
+        self.system_run_dir().join("monitor.json")
+    }
+
+    pub fn trivy_json(&self) -> PathBuf {
+        self.system_run_dir().join("trivy.json")
+    }
 }
 
 /// Validates that `segment` is a safe single path component (non-empty, ASCII alnum/`-`/`_`/`.`,

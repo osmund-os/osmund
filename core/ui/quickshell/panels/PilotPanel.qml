@@ -446,7 +446,7 @@ PanelWindow {
                         }
                         Text {
                             Layout.fillWidth: true
-                            text: "Tell Obuntu what you need — speak or type."
+                            text: "Tell OSmund what you need — speak or type."
                             color: Theme.c.muted
                             font.family: Theme.font
                             font.pixelSize: Theme.textSm
@@ -550,8 +550,8 @@ PanelWindow {
                     id: goalField
                     Layout.fillWidth: true
                     icon: "󰚩"
-                    placeholder: pp.running ? "Pilot is busy with a task" : "Ask Obuntu to do something…"
-                    accessibleName: "Ask Obuntu to do something"
+                    placeholder: pp.running ? "Pilot is busy with a task" : "Ask OSmund to do something…"
+                    accessibleName: "Ask OSmund to do something"
                     onTextChanged: pp.goal = text
                     input.onAccepted: pp.run()
                 }
@@ -566,7 +566,7 @@ PanelWindow {
                         kind: pp.voiceListening ? "danger" : "primary"
                         icon: pp.voiceListening ? "󰍭" : "󰍬"
                         text: pp.voiceListening ? "Listening…" : "Speak"
-                        description: "Tap to talk to Obuntu, or press Alt+Space anytime"
+                        description: "Tap to talk to OSmund, or press Alt+Space anytime"
                         onClicked: pp.toggleSpeak()
                     }
                     ObButton {
@@ -681,7 +681,7 @@ PanelWindow {
                                 Layout.fillWidth: true
                                 spacing: 1
                                 Text {
-                                    text: "Hands-free (\"Hey Obuntu\")"
+                                    text: "Hands-free (\"Hey OSmund\")"
                                     color: Theme.c.fg
                                     font.family: Theme.font
                                     font.pixelSize: Theme.textMd
@@ -689,7 +689,7 @@ PanelWindow {
                                 }
                                 Text {
                                     Layout.fillWidth: true
-                                    text: pp.voiceAlwaysOn ? "On · listens quietly on this computer only" : "Say \"Hey Obuntu\" without touching the keyboard"
+                                    text: pp.voiceAlwaysOn ? "On · listens quietly on this computer only" : "Say \"Hey OSmund\" without touching the keyboard"
                                     color: Theme.c.muted
                                     font.family: Theme.font
                                     font.pixelSize: Theme.textXs
@@ -698,7 +698,7 @@ PanelWindow {
                             }
                             ObToggle {
                                 checked: pp.voiceAlwaysOn
-                                label: "Hands-free (Hey Obuntu)"
+                                label: "Hands-free (Hey OSmund)"
                                 onToggled: {
                                     pp.voiceAlwaysOn = !pp.voiceAlwaysOn;
                                     pp.voiceRun(["obuntu-voice", "always-on", pp.voiceAlwaysOn ? "on" : "off"]);
@@ -723,7 +723,7 @@ PanelWindow {
                                     Layout.fillWidth: true
                                     text: pp.voiceSpeakReplies
                                           ? (pp.voiceSpeakInstalled ? "On · reads answers aloud on this computer" : "On · install the voice model in Voice setup to hear replies")
-                                          : "Have Obuntu read its answers out loud"
+                                          : "Have OSmund read its answers out loud"
                                     color: Theme.c.muted
                                     font.family: Theme.font
                                     font.pixelSize: Theme.textXs
@@ -834,7 +834,7 @@ PanelWindow {
                                 ObRow {
                                     icon: "󰁔"
                                     label: "Automatic"
-                                    sublabel: pp.readiness.route ? ("Your AI Hub route: " + pp.readiness.route) : "Obuntu's planner on your default AI route"
+                                    sublabel: pp.readiness.route ? ("Your AI Hub route: " + pp.readiness.route) : "OSmund's planner on your default AI route"
                                     active: pp.backendId === "auto"
                                     onClicked: pp.setBackend("auto")
                                 }
@@ -918,7 +918,7 @@ PanelWindow {
                                     implicitHeight: Theme.controlH - 2
                                     icon: "󰀄"
                                     text: "Voice setup & profiles"
-                                    description: "Manage voices and train Obuntu on your voice"
+                                    description: "Manage voices and train OSmund on your voice"
                                     onClicked: { Quickshell.execDetached(["obuntu-voice-profiles"]); pp.hide(); }
                                 }
                             }

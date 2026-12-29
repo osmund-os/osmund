@@ -281,7 +281,7 @@ FloatingWindow {
                     visible: !ec.loading && !!ec.doc && ec.doc.needs !== ""
                     kind: "empty"
                     title: ec.doc ? ec.doc.needs : ""
-                    hint: "Update Obuntu, then open this section again."
+                    hint: "Update OSmund, then open this section again."
                 }
 
                 Flickable {

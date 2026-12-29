@@ -642,7 +642,7 @@ RowLayout {
                     visible: hub.studioInstalled
                     kind: "ghost"; icon: "󰏌"; text: "Studio"
                     implicitHeight: Theme.chipH + 2
-                    accessibleName: "Open in the Obuntu AI Studio app"
+                    accessibleName: "Open in the OSmund AI Studio app"
                     onClicked: Quickshell.execDetached(hub.threadSel ? ["obuntu-ai-studio", "--thread", hub.threadSel] : ["obuntu-ai-studio"])
                 }
             }
@@ -913,7 +913,7 @@ RowLayout {
                     }
                     ObButton {
                         implicitHeight: 28; icon: "󰐃"; text: tab.cur.pinned ? "Unpin" : "Pin"
-                        description: tab.cur.pinned ? "Let Obuntu move it when quota runs low" : "Keep it on the current AI and account"
+                        description: tab.cur.pinned ? "Let OSmund move it when quota runs low" : "Keep it on the current AI and account"
                         enabled_: !!tab.cur.pinned || !!tab.cur.provider
                         onClicked: hub.threadAct(tab.cur.pinned ? ["pin", hub.threadSel, "--unpin"] : ["pin", hub.threadSel, "--json"], tab.cur.pinned ? "Unpinned" : "Pinned")
                     }
@@ -1112,7 +1112,7 @@ RowLayout {
                             Layout.maximumWidth: 520
                             horizontalAlignment: Text.AlignHCenter
                             wrapMode: Text.Wrap
-                            text: "Obuntu picks the best ready AI, renders Markdown & HTML cleanly, and isolates code changes in a sandbox."
+                            text: "OSmund picks the best ready AI, renders Markdown & HTML cleanly, and isolates code changes in a sandbox."
                             color: Theme.c.muted
                             font.family: Theme.font
                             font.pixelSize: Theme.textMd

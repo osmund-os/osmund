@@ -242,7 +242,7 @@ PanelWindow {
         if (w.tier > 0) {
             Quickshell.execDetached([
                 "notify-send",
-                "-a", "Obuntu",
+                "-a", "OSmund",
                 "-i", "battery-caution",
                 "-u", w.urgency,
                 "-h", "string:x-canonical-private-synchronous:obuntu-battery-low",
@@ -625,10 +625,10 @@ PanelWindow {
             }
         }
 
-        // Obuntu Voice hands-free: the microphone is open for "Hey Obuntu". Click to turn it off.
+        // OSmund Voice hands-free: the microphone is open for "Hey OSmund". Click to turn it off.
         Text {
             visible: bar.voiceListen.on === true && bar.voiceListen.listening === true
-            text: "󰍬 Hey Obuntu"
+            text: "󰍬 Hey OSmund"
             color: Theme.redText
             font.family: Theme.mono
             font.pixelSize: Theme.textSm
