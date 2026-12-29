@@ -1,0 +1,1812 @@
+#!/usr/bin/env python3
+"""
+Obuntu Computer Control Engine & Visual Co-Pilot (`obuntu-computer`)
+Model-agnostic desktop automation engineered so BOTH small/local/text-only AI models
+and cloud/subscription models control Ubuntu 26.04 + Hyprland effortlessly and safely.
+
+Features:
+  - Tiered semantic-first perception: Hyprland IPC -> AT-SPI2 -> local Tesseract OCR -> Set-of-Mark + Grid
+  - Live transparent Quickshell HUD overlay (edge glow, target highlight box, click ripples, captions, Stop pill)
+  - Triple instant human override: physical mouse takeover, Double-Escape (Esc Esc), Super+Shift+Escape / Stop pill
+  - Confirmation gate before sensitive actions (passwords, delete, send, pay, sudo/destructive shell commands)
+  - Voice mode powered by local OpenWhisper (`obuntu-computer voice`)
+  - Guide mode (`obuntu-computer guide`) draws on-screen callouts without touching your mouse
+
+Usage:
+  obuntu-computer run [--provider P] [--model M] [--vision] [--max-steps N] [--save-macro NAME] [--dry-run] <goal...>
+  obuntu-computer guide [--provider P] [--model M] <goal...>
+  obuntu-computer voice [--guide] [--live] [--speak] [--provider P] [--model M]
+  obuntu-computer observe [--tier auto|atspi|ocr|full] [--som PATH] [--grid] [--json]
+  obuntu-computer read [--json]
+  obuntu-computer click <target> [--double|--triple] [--right|--middle]
+  obuntu-computer hover <target>
+  obuntu-computer drag <from_target> <to_target> [--button left|right|middle]
+  obuntu-computer scroll <up|down|left|right> [--amount N] [--target T]
+  obuntu-computer type <text> [--target T] [--submit]
+  obuntu-computer key <combo>
+  obuntu-computer open-app <name>
+  obuntu-computer open-url <url>
+  obuntu-computer focus <query>
+  obuntu-computer recipe <name> [arg...]
+  obuntu-computer browser {status|launch [url]|tabs|tab <q>|open <url>|close <q>|enable|disable}
+  obuntu-computer macro {list|show <name>|record <name>|save-last <name>|play <name> [params...]|delete <name>}
+  obuntu-computer macro record [name] --gui   record step by step in Obuntu forms (no terminal)
+  obuntu-computer annotate <x> <y> <w> <h> <label...> [--duration 4]
+  obuntu-computer bench [targets...] [--apply] [--json]
+  obuntu-computer models [--pick] [--use ID] [--pull ID] [--serve ID] [--port 8080] [--json]
+  obuntu-computer run --backend {auto,legacy,anthropic-cu,openai-cu,gemini-cu,claude-sub,codex-sub,local-vlm,text} [--background] <goal...>
+  obuntu-computer control {status|take NAME [--pid P]|release NAME|handback} [--json]
+  obuntu-computer pilot {status|backends|tasks|steps ID|continue|handle|toggle|handback|pause|reply TEXT|stop|clear|panel} [--json]
+  obuntu-computer vision {status|read <IMAGE.png>} [--json]
+  obuntu-computer pilot-model {status|command [--port 8099] [--threads 4]} [--json]
+  obuntu-computer stop
+  obuntu-computer doctor [--json]
+  obuntu-computer self-test
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import pathlib
+import re
+import shlex
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+
+for _lib in (
+    pathlib.Path("/usr/local/lib/obuntu"),
+    pathlib.Path("/usr/local/lib/osmund"),
+    pathlib.Path(__file__).resolve().parent.parent / "lib/obuntu",
+    pathlib.Path(__file__).resolve().parent.parent / "lib",
+):
+    if _lib.is_dir():
+        _s = str(_lib)
+        if _s in sys.path:
+            sys.path.remove(_s)
+        sys.path.insert(0, _s)
+
+from ai import providers as ap  # noqa: E402
+from computer import Rect, ScreenState, UIElement, waypilot_bin  # noqa: E402
+from computer.actuator import WaylandActuator  # noqa: E402
+from computer.agent import (  # noqa: E402
+    build_step_schema,
+    compute_semantic_delta,
+    parse_agent_action,
+    run_computer_task,
+    try_deterministic_route,
+)
+from computer.bench import build_bench_cases, run_computer_benchmark, score_bench_case  # noqa: E402
+from computer.browser_cdp import (  # noqa: E402
+    activate_tab,
+    close_tab,
+    detect_chromium_browser,
+    discover_cdp_port,
+    find_active_tab,
+    launch_cdp_browser,
+    list_tabs,
+    open_tab,
+    set_browser_cdp_opt_in,
+)
+from computer.hud import HudController, clear_control_flags, trigger_global_stop  # noqa: E402
+from computer.macros import (  # noqa: E402
+    delete_macro,
+    list_macro_names,
+    load_macro,
+    play_macro,
+    record_macro_interactive,
+    save_macro,
+    save_macro_from_last,
+    slugify_macro_name,
+)
+from computer.models import (  # noqa: E402
+    build_model_catalog_report,
+    interactive_pick_model,
+    lookup_catalog_model,
+    print_catalog_table,
+    pull_and_route_ollama,
+    serve_hf_gui_model,
+    use_installed_ollama,
+)
+from computer.perception import (  # noqa: E402
+    cleanup_state_files,
+    dhash_distance,
+    extract_screen_text,
+    format_for_model,
+    get_hyprland_context,
+    observe_desktop,
+    render_som_image,
+    resolve_target,
+    select_model_elements,
+    suggest_closest_elements,
+)
+from computer.recipes import list_recipes_for_window, match_recipe_goal, run_recipe  # noqa: E402
+from computer.safety import (  # noqa: E402
+    HumanOverrideMonitor,
+    SessionA11yScope,
+    classify_action_safety,
+    handle_escape_press,
+    log_computer_audit,
+)
+from computer.wl_pointer import WaylandVirtualPointer, _wl_fixed, _wl_msg, _wl_str  # noqa: E402
+
+
+PILOT_BACKEND_IDS = ("auto", "legacy", "anthropic-cu", "openai-cu", "gemini-cu", "claude-sub", "codex-sub", "local-vlm", "text")
+
+
+def pilot_readiness(pol: dict | None = None, chain: list | None = None) -> dict:
+    """Plain-words readiness for the doctor and the Pilot panel, with one-click fixes."""
+    pol = pol or ap.load_full_policy()
+    ai, comp = pol["ai"], pol["computer"]
+    if chain is None:
+        try:
+            chain = ap.build_candidate_chain(ai, role="computer", providers_status=ap.inspect_all_providers(ai))
+        except Exception:
+            chain = []
+    try:
+        route = str((ap.load_user_providers().get("routes") or {}).get("computer") or "")
+    except Exception:
+        route = ""
+    shots = bool(comp.get("allow_cloud_screenshots", False))
+    out = {
+        "ready": bool(chain) and bool(comp.get("enabled", True)),
+        "planner": f"{chain[0][0]}:{chain[0][1] or 'auto'}" if chain else "",
+        "route": route,
+        "mode": str(ai.get("mode", "local")),
+        "cloud_screenshots": shots,
+        "privacy": ("Screenshots may be sent to the cloud AI you picked, except when Microsoft Teams, chat, mail or "
+                     "password-manager apps are on screen: those are always excluded." if shots else
+                    "Screenshots stay on this computer. Cloud AI only gets the window structure as text."),
+        "headline": "",
+        "detail": "",
+        "actions": [],
+    }
+    hub = {"label": "Open AI Hub", "argv": ["obuntu-ai", "panel"]}
+    local = {"label": "Install a local model", "argv": ["obuntu-computer", "models", "--pick"]}
+    if not comp.get("enabled", True):
+        who = ap.managed_label("ai.computer_control", pol)
+        out.update(headline="Pilot is turned off.",
+                   detail=(f"Computer control is off: s{who[1:]}." if who else
+                           "Computer control is disabled in the AI policy. Turn it back on in AI Hub."),
+                   actions=[] if who else [hub])
+    elif chain:
+        out.update(headline=f"Ready. Pilot plans with {out['planner']}.", detail=out["privacy"])
+    elif out["mode"] == "local":
+        out.update(headline="Pilot has no AI model to plan with yet.",
+                   detail=("Your AI policy keeps everything on this computer and no local model is installed. "
+                           "Install a local model (it runs offline), or allow a subscription or cloud AI in AI Hub "
+                           "and pick it for Computer control."),
+                   actions=[local, hub])
+    else:
+        out.update(headline="Pilot has no AI model to plan with yet.",
+                   detail=("No AI route can plan right now. Sign in to a subscription or add an API key in AI Hub, "
+                           "then pick it for Computer control. Or install a local model."),
+                   actions=[hub, local])
+    return out
+
+
+ACTING_PRIMITIVES = ("click", "hover", "drag", "scroll", "type", "recipe", "key", "open-app", "open-url", "focus")
+
+
+def take_control_or_wait(name: str, *, timeout_s: float | None = 30.0) -> bool:
+    """Tools never fight for control: wait while Pilot or another tool holds it."""
+    from computer import control as CT
+
+    def on_wait(rec):
+        print(f"Waiting: {CT.friendly(rec.get('owner', ''))} is in control.", file=sys.stderr, flush=True)
+    if CT.acquire(name, f"obuntu-computer {name}", timeout_s=timeout_s, on_wait=on_wait):
+        return True
+    rec = CT.read() or {}
+    print(f"Not done: {CT.friendly(rec.get('owner', ''))} is still in control. Try again when it hands back.", file=sys.stderr)
+    return False
+
+
+def cmd_control(args) -> int:
+    from computer import control as CT
+    sub_cmd = args.control_cmd or "status"
+    if sub_cmd == "status":
+        rec = CT.read()
+        if args.json:
+            print(json.dumps({"owner": (rec or {}).get("owner", ""), "label": CT.friendly((rec or {}).get("owner", "")) if rec else "",
+                              "since": (rec or {}).get("since"), "reason": (rec or {}).get("reason", ""),
+                              "line": CT.status_line(rec)}, indent=2))
+        else:
+            print(CT.status_line(rec))
+        return 0
+    name = re.sub(r"[^a-z0-9:_-]", "", (args.name or "").lower())[:40]
+    if sub_cmd == "take":
+        if not name:
+            print("Usage: obuntu-computer control take NAME [--pid PID] [--no-wait]", file=sys.stderr)
+            return 2
+        if name == CT.USER:
+            CT.yield_to_user("You took control")
+            return 0
+        pid = int(args.pid or os.getppid())
+
+        def on_wait(rec):
+            print(f"Waiting: {CT.friendly(rec.get('owner', ''))} is in control.", file=sys.stderr, flush=True)
+        while True:
+            cur = CT.read()
+            if not CT.blocks(cur, name, pid):
+                rec = {"owner": name, "since": time.time(), "reason": args.reason or "", "pid": pid}
+                if cur:
+                    rec["previous"] = cur
+                CT._write(rec)
+                return 0
+            if args.no_wait:
+                on_wait(cur or {})
+                return 3
+            on_wait(cur or {})
+            time.sleep(1.0)
+    if sub_cmd == "release":
+        cur = CT.read()
+        if cur and cur.get("owner") == name:
+            prev = cur.get("previous")
+            CT._write(CT._valid(prev) if isinstance(prev, dict) else None)
+        return 0
+    if sub_cmd == "handback":
+        from computer import pilot_loop as PL
+        ok = PL.handback()
+        print("Handed back. Pilot takes a fresh look and carries on." if ok else CT.status_line())
+        return 0
+    return 2
+
+
+def cmd_pilot(args) -> int:
+    from computer import PAUSE_FLAG_PATH, RUNTIME_DIR
+    from computer import pilot_loop as PL
+    from computer import providers as PV
+    sub_cmd = args.pilot_cmd or "status"
+    as_json = getattr(args, "json", False)
+    if sub_cmd == "status":
+        rd = pilot_readiness()
+        if as_json:
+            print(json.dumps(rd, indent=2))
+        else:
+            print(rd["headline"])
+            if rd["detail"] and rd["detail"] != rd["headline"]:
+                print(rd["detail"])
+            for a in rd["actions"]:
+                print(f"  {a['label']}: {' '.join(a['argv'])}")
+        return 0 if rd["ready"] else 1
+    if sub_cmd in ("amend", "cancel"):
+        from computer import amend as AM
+        text = " ".join(args.arg).strip()
+        if sub_cmd == "amend" and not text:
+            print("obuntu-computer: say what changed, e.g. pilot amend \"message Priya instead\"", file=sys.stderr)
+            return 2
+        item = AM.post(text or "cancel", "cancel" if sub_cmd == "cancel" else None)
+        print(json.dumps(item) if as_json else (f"Cancelling the task." if item["kind"] == "cancel" else f"Changing plan: {item['text']}"))
+        return 0
+    if sub_cmd == "prefs":
+        from computer import planner as PLN
+        prefs = PLN.load_prefs()
+        if len(args.arg) >= 2:
+            key, val = args.arg[0], args.arg[1]
+            allowed = {"mode": ("do", "guide", "background"), "plan_long_tasks": ("true", "false")}
+            if key == "backend" and re.fullmatch(r"[a-z0-9-]{1,32}", val):
+                prefs[key] = val
+            elif key in allowed and val in allowed[key]:
+                prefs[key] = (val == "true") if key == "plan_long_tasks" else val
+            else:
+                print(f"obuntu-computer: unknown preference {key}={val}", file=sys.stderr)
+                return 2
+            PLN.save_prefs(prefs)
+        out = {"mode": "do", "backend": "auto", "plan_long_tasks": True, **prefs}
+        print(json.dumps(out, indent=2) if as_json else "\n".join(f"{k} = {v}" for k, v in out.items()))
+        return 0
+    if sub_cmd == "backends":
+        pol = ap.load_full_policy()
+        rows = PV.list_backends(pol)
+        try:
+            route = str((ap.load_user_providers().get("routes") or {}).get("computer") or "")
+        except Exception:
+            route = ""
+        for r in rows:
+            r["privacy"] = {"on-device": "on this computer"}.get(r.get("privacy", ""), r.get("privacy", ""))
+        data = {"route": route, "backends": rows, "readiness": pilot_readiness(pol)}
+        if as_json:
+            print(json.dumps(data, indent=2))
+        else:
+            print(f"Computer route: {route or '(not set)'}")
+            for r in rows:
+                print(f"  {'[ready]' if r['ready'] else '[  -  ]'} {r['id']:13s} {r['label']}  ({r['privacy']})"
+                      + ("" if r["ready"] else f"\n                  {r['reason']}"))
+        return 0
+    if sub_cmd == "tasks":
+        tasks = PL.load_tasks()
+        if as_json:
+            print(json.dumps(tasks, indent=2))
+        else:
+            for t in tasks:
+                print(f"  {t.get('status', '?'):16s} {t.get('goal', '')[:60]}  ({t.get('id')})")
+            if not tasks:
+                print("No Pilot tasks yet.")
+        return 0
+    if sub_cmd == "steps":
+        tid = re.sub(r"[^0-9A-Za-z-]", "", args.arg[0] if args.arg else "")
+        p = PL.TASKS_DIR / tid / "steps.jsonl"
+        lines = [json.loads(ln) for ln in p.read_text().splitlines() if ln.strip()] if tid and p.is_file() else []
+        print(json.dumps(lines, indent=2) if as_json else "\n".join(f"{x['n']:3d}. {'ok ' if x['ok'] else 'err'} {x['caption']}" for x in lines))
+        return 0
+    if sub_cmd in ("handback", "continue"):
+        ok = PL.handback()
+        print("Pilot is carrying on." if ok else "Pilot was not paused.")
+        return 0
+    if sub_cmd == "private-password":
+        ok = PL.request_private_password()
+        print("Pilot is asking you privately." if ok else "Nothing is waiting for a password.")
+        return 0 if ok else 1
+    if sub_cmd == "handle":
+        ok = PL.accept_handoff()
+        print("Over to you. Pilot keeps its hands off until you press Continue." if ok else "Nothing is waiting for you.")
+        return 0 if ok else 1
+    if sub_cmd == "toggle":
+        # One shortcut for everything: paused/waiting -> continue; running -> take over.
+        if PAUSE_FLAG_PATH.exists():
+            PL.handback()
+            print("Pilot is carrying on.")
+            return 0
+        if not (RUNTIME_DIR / "active").exists():
+            print("No Pilot task is running.")
+            return 1
+        PL.pause("takeover")
+        print("Paused. Press the same shortcut, or Continue, when you're done.")
+        return 0
+    if sub_cmd == "pause":
+        if not (RUNTIME_DIR / "active").exists():
+            print("No Pilot task is running.")
+            return 1
+        PL.pause("user")
+        print("Paused. Carry on with: obuntu-computer pilot continue")
+        return 0
+    if sub_cmd == "reply":
+        text = " ".join(args.arg).strip()
+        if not text:
+            print("Usage: obuntu-computer pilot reply <answer>", file=sys.stderr)
+            return 2
+        PL.reply(text, getattr(args, "task", "") or "")
+        return 0
+    if sub_cmd == "stop":
+        from computer import control as CT
+        trigger_global_stop("Stopped from the Pilot panel")
+        PAUSE_FLAG_PATH.unlink(missing_ok=True)
+        CT.clear_if_pilot()
+        print("Stopped.")
+        return 0
+    if sub_cmd == "clear":
+        n = PL.clear_history()
+        print(f"Cleared {n} finished task(s) and their thumbnails.")
+        return 0
+    if sub_cmd == "panel":
+        trig = RUNTIME_DIR / "panel.trigger"
+        trig.write_text(json.dumps({"ts": time.time(), "toggle": True}) + "\n")
+        os.chmod(trig, 0o600)
+        return 0
+    return 2
+
+
+def cmd_doctor(as_json: bool = False) -> int:
+    checks = {}
+    checks["wayland"] = bool(os.environ.get("WAYLAND_DISPLAY"))
+    checks["hyprctl"] = bool(shutil.which("hyprctl"))
+    checks["wlrctl"] = bool(shutil.which("wlrctl"))
+    checks["wtype"] = bool(shutil.which("wtype"))
+    checks["grim"] = bool(shutil.which("grim"))
+    checks["tesseract"] = bool(shutil.which("tesseract"))
+    checks["wl_clipboard"] = bool(shutil.which("wl-copy") and shutil.which("wl-paste"))
+    checks["quickshell"] = bool(shutil.which("quickshell"))
+    checks["waypilot_core_rust"] = bool(waypilot_bin())
+    checks["secret_tool"] = bool(shutil.which("secret-tool"))
+    checks["busctl_a11y"] = bool(shutil.which("busctl"))
+    checks["chromium_browser"] = bool(detect_chromium_browser())
+    cdp_port = discover_cdp_port()
+    checks["browser_cdp_active"] = cdp_port is not None
+    vp_ok = False
+    if os.environ.get("WAYLAND_DISPLAY"):
+        with WaylandVirtualPointer(timeout_s=0.4) as vp:
+            vp_ok = vp.connect()
+    checks["wayland_virtual_pointer"] = vp_ok
+
+    try:
+        import gi  # type: ignore
+        gi.require_version("Atspi", "2.0")
+        from gi.repository import Atspi  # type: ignore
+        checks["atspi2_bindings"] = Atspi is not None
+    except Exception:
+        checks["atspi2_bindings"] = False
+
+    try:
+        import PIL  # noqa: F401
+        checks["pillow_som"] = True
+    except Exception:
+        checks["pillow_som"] = False
+
+    try:
+        import rapidfuzz  # noqa: F401
+        checks["rapidfuzz"] = True
+    except Exception:
+        checks["rapidfuzz"] = False
+
+    pol = ap.load_full_policy()
+    pstatus = ap.inspect_all_providers(pol["ai"])
+    chain = ap.build_candidate_chain(pol["ai"], role="computer", providers_status=pstatus)
+    ground_chain = ap.build_candidate_chain(pol["ai"], role="grounder", require_vision=True, providers_status=pstatus)
+
+    report = {
+        "computer_policy": pol["computer"],
+        "ai_mode": pol["ai"].get("mode"),
+        "active_computer_backend": f"{chain[0][0]}:{chain[0][1] or 'auto'}" if chain else "none",
+        "active_vision_grounder": f"{ground_chain[0][0]}:{ground_chain[0][1] or 'auto'}" if ground_chain else "none (optional — AT-SPI+OCR works text-only!)",
+        "browser_cdp_port": cdp_port,
+        "saved_macros": list_macro_names(),
+        "checks": checks,
+        "pilot": pilot_readiness(pol, chain),
+    }
+    try:
+        from computer import providers as _pv
+        report["pilot_backends"] = [{k: r.get(k) for k in ("id", "label", "ready", "reason", "privacy")}
+                                    for r in _pv.list_backends(pol)]
+    except Exception as e:
+        report["pilot_backends"] = [{"id": "error", "ready": False, "reason": str(e)[:120]}]
+    if as_json:
+        print(json.dumps(report, indent=2))
+        return 0
+
+    print("=== Obuntu Computer Control Diagnostics ===")
+    print(f"Policy:   enabled={pol['computer']['enabled']} | confirm={pol['computer']['require_confirmation']} | mouse_takeover={pol['computer']['mouse_takeover']} | cloud_screenshots={pol['computer']['allow_cloud_screenshots']}")
+    print(f"Planner:  {report['active_computer_backend']}")
+    print(f"Grounder: {report['active_vision_grounder']}\n")
+    for k, v in checks.items():
+        tag = "[OK]" if v else "[--]"
+        print(f"  {tag} {k}")
+    rd = report["pilot"]
+    print("\nPilot")
+    print(f"  {rd['headline']}")
+    if rd["detail"] and rd["detail"] != rd["headline"]:
+        print(f"  {rd['detail']}")
+    for a in rd["actions"]:
+        print(f"  -> {a['label']}: {' '.join(a['argv'])}")
+    print("\nPilot backends")
+    for r in report["pilot_backends"]:
+        print(f"  {'[OK]' if r.get('ready') else '[--]'} {str(r.get('id')):13s} {r.get('label', '')}"
+              + ("" if r.get("ready") else f" — {r.get('reason', '')}"))
+    return 0
+
+
+WHISPER_HALLUCINATION_RE = re.compile(
+    r"^(?:♪.*|you|thank you|thanks|thanks for watching|thank you for watching|bye|goodbye|subtitles by .*)$",
+    re.IGNORECASE,
+)
+
+
+def filter_whisper_transcript(transcript: str) -> str:
+    """Drops well-known Whisper silence/noise hallucinations without eating bracketed speech commands."""
+    t = re.sub(r"\[[^\[\]]*\]|\([^\(\)]*\)", " ", transcript or "")
+    t = re.sub(r"\s+", " ", t).strip()
+    t = re.sub(r"[.!?。…]+$", "", t).strip()
+    if not t or WHISPER_HALLUCINATION_RE.fullmatch(t):
+        return ""
+    return t
+
+
+def parse_voice_intent(transcript: str, force_guide: bool = False) -> tuple[str, str]:
+    """
+    Routes spoken OpenWhisper transcripts cleanly:
+      - 'stop' / 'cancel' / 'abort' / 'never mind' -> ('stop', '')
+      - 'guide me ...' / 'show me how to ...' / 'walk me through ...' -> ('guide', goal)
+      - 'ask ...' / 'explain ...' -> ('ask', query)
+      - anything else -> ('guide' if force_guide else 'run', transcript)
+    """
+    t = transcript.strip()
+    low = re.sub(r"[^a-z0-9\s]", "", t.lower()).strip()
+    if low in ("stop", "cancel", "abort", "never mind", "nevermind", "quit", "exit", "stop listening"):
+        return "stop", ""
+    if force_guide:
+        return "guide", t
+    for pat in (
+        r"^(?:please\s+)?(?:guide me(?:\s+through|\s+on|\s+to)?|show me how to|walk me through)\s+(.+)$",
+    ):
+        m = re.match(pat, t, flags=re.IGNORECASE)
+        if m:
+            return "guide", m.group(1).strip()
+    for pat in (
+        r"^(?:please\s+)?(?:ask ai|ask|question)\s+(.+)$",
+    ):
+        m = re.match(pat, t, flags=re.IGNORECASE)
+        if m:
+            return "ask", m.group(1).strip()
+    return "run", t
+
+
+def _speak_local(text: str) -> None:
+    """Optional 100% local spoken feedback (silent unless --speak is explicitly passed)."""
+    clean = text.strip()[:220]
+    if not clean:
+        return
+    if shutil.which("spd-say"):
+        subprocess.Popen(["spd-say", clean], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    elif shutil.which("espeak-ng"):
+        subprocess.Popen(["espeak-ng", clean], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+def cmd_voice(args) -> int:
+    """
+    Hands-free voice computer control powered by Obuntu's local OpenWhisper (`obuntu-dictate`).
+    - Toggle-friendly: pressing Super+Alt+V while already listening stops capture immediately!
+    - Automatic silence detection (~1.2s pause) — zero terminal popup or pressing Enter required.
+    - Supports `--live` continuous conversation loop & voice kill-switch ('stop' / 'cancel').
+    """
+    dictate_bin = shutil.which("obuntu-dictate") or str(pathlib.Path(__file__).resolve().parent / "obuntu-dictate")
+    if not pathlib.Path(dictate_bin).is_file():
+        print("obuntu-dictate not found.", file=sys.stderr)
+        return 1
+
+    # If already capturing (user hit Super+Alt+V a second time), stop capture immediately to process now!
+    if subprocess.run([dictate_bin, "capturing"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0:
+        subprocess.run([dictate_bin, "capture-stop"], check=False)
+        return 0
+
+    hud = HudController(model_label="openwhisper-local")
+    turns = 0
+    max_turns = 8 if getattr(args, "live", False) else 1
+
+    while turns < max_turns:
+        turns += 1
+        hud.update(
+            status="guide" if args.guide else "active",
+            caption="🎙 Listening (local OpenWhisper)... speak then pause, or press Super+Alt+V",
+        )
+        cap = subprocess.run(
+            [dictate_bin, "capture", "--silence-ms", str(getattr(args, "silence_ms", 1200)), "--max-sec", "20"],
+            capture_output=True, text=True,
+        )
+        transcript = filter_whisper_transcript(cap.stdout or "")
+        if not transcript:
+            if turns == 1:
+                hud.flash_and_clear("aborted", "No speech detected (install Whisper: obuntu-dictate install)", hold_s=2.0)
+                print("No transcript captured. Ensure local OpenWhisper is installed (`obuntu-dictate install`).", file=sys.stderr)
+                return 1
+            hud.clear()
+            break
+
+        intent, payload = parse_voice_intent(transcript, force_guide=args.guide)
+        if intent == "stop":
+            trigger_global_stop("Voice command: stop")
+            hud.flash_and_clear("done", "Stopped voice session", hold_s=1.0)
+            if getattr(args, "speak", False):
+                _speak_local("Stopped.")
+            return 0
+
+        hud.update(status="guide" if intent == "guide" else "active", caption=f"Heard: \"{transcript[:90]}\"")
+        if not args.json:
+            print(f"[voice -> {intent}] {transcript}", flush=True)
+
+        if intent == "ask":
+            hud.clear()
+            if os.environ.get("WAYLAND_DISPLAY"):
+                subprocess.Popen(["obuntu-ai", "overlay", payload])
+            else:
+                subprocess.run(["obuntu-ai", "ask", payload], check=False)
+            if not getattr(args, "live", False):
+                return 0
+            continue
+
+        res = run_computer_task(
+            payload,
+            guide_only=(intent == "guide"),
+            provider=args.provider,
+            model=args.model,
+            use_vision=args.vision,
+        )
+        if args.json:
+            print(json.dumps({"transcript": transcript, "intent": intent, **res}, indent=2))
+        else:
+            print(f"[{res['status']}] {res['summary']}", flush=True)
+        if getattr(args, "speak", False):
+            _speak_local(res["summary"])
+        if res["status"] == "aborted" or not getattr(args, "live", False):
+            return 0 if res["ok"] else 1
+
+    return 0
+
+
+def cmd_self_test() -> int:
+    """Deterministic offline self-test of perception, fuzzy grounding, safety gate, parser, SoM & mock agent."""
+    # 1. Forgiving parser for small/weak models (thinking tags, markdown fences, aliases, trailing comma, bad amount, strict element_id)
+    raw_weak = '<think>I should click save</think>\n```json\n{"tool": "click_element", "element_id": "[e2]", "amount": "medium", "reason": "Save file",}\n```'
+    parsed = parse_agent_action(raw_weak)
+    assert parsed is not None and parsed["action"] == "click" and parsed["target"] == "[e2]" and parsed["amount"] == 4, f"Parser failed: {parsed}"
+    parsed_none = parse_agent_action('{"action":"type","element_id":"none","text":"hello","say":"Typing"}')
+    assert parsed_none is not None and parsed_none["target"] == "" and parsed_none["text"] == "hello", f"none leak: {parsed_none}"
+    parsed_rec = parse_agent_action('{"action":"recipe","target":"web_search","text":"ubuntu 26.04","say":"Searching"}')
+    assert parsed_rec is not None and parsed_rec["action"] == "recipe" and parsed_rec["target"] == "web_search" and parsed_rec["text"] == "ubuntu 26.04"
+    parsed_app = parse_agent_action('{"action":"open_app","element_id":"e1","text":"brave","say":"Opening Brave"}')
+    assert parsed_app is not None and parsed_app["target"] == "brave", f"element_id leaked into open_app: {parsed_app}"
+    parsed_grid = parse_agent_action('{"action":"click","element_id":"e1","target":"C4","say":"Click grid"}')
+    assert parsed_grid is not None and parsed_grid["target"] == "C4", f"grid cell clobbered: {parsed_grid}"
+    parsed_drag = parse_agent_action('{"action":"drag","element_id":"e1","to_element_id":"e2","say":"Dragging"}')
+    assert parsed_drag is not None and parsed_drag["action"] == "drag" and parsed_drag["target"] == "e1" and parsed_drag["to_target"] == "e2"
+    parsed_mid = parse_agent_action('{"action":"middle_click","element_id":"e2","say":"Open in new tab"}')
+    assert parsed_mid is not None and parsed_mid["action"] == "click" and parsed_mid["middle"] is True
+    parsed_mac = parse_agent_action('{"action":"run_macro","target":"daily","text":"repo=obuntu","say":"Macro"}')
+    assert parsed_mac is not None and parsed_mac["action"] == "macro" and parsed_mac["target"] == "daily" and parsed_mac["text"] == "repo=obuntu"
+
+    # 2. Fuzzy target resolution (ID, bare int, fuzzy label, grid cell, coords)
+    mock_state = ScreenState(
+        timestamp=time.time(),
+        monitors=[{"name": "eDP-1", "x": 0, "y": 0, "w": 1920, "h": 1080, "scale": 1.0, "focused": True}],
+        windows=[{"address": "0x1", "class": "brave-browser", "title": "GitHub", "pid": 123, "workspace": "1", "x": 0, "y": 24, "w": 1920, "h": 1056, "focused": True}],
+        active_window={"address": "0x1", "class": "brave-browser", "title": "GitHub", "pid": 123, "workspace": "1", "x": 0, "y": 24, "w": 1920, "h": 1056},
+        cursor=(500, 500),
+        elements=[
+            UIElement("e1", "textbox", "Search or jump to...", Rect(200, 50, 320, 32), editable=True),
+            UIElement("e2", "button", "New pull request", Rect(1400, 120, 140, 36)),
+            UIElement("e3", "password", "Master password", Rect(600, 400, 260, 32), sensitive=True, editable=True, value="<HIDDEN_PASSWORD>"),
+            UIElement("t1", "text", "Delete repository", Rect(1400, 600, 150, 32), source="ocr"),
+        ],
+        tiers_used=["hyprland", "atspi", "ocr"],
+    )
+    r_id = resolve_target("e2", mock_state)
+    assert r_id and r_id[0] == 1470 and r_id[1] == 138
+    r_fuzzy = resolve_target("pull request", mock_state)
+    assert r_fuzzy and r_fuzzy[4] and r_fuzzy[4].id == "e2"
+    r_grid = resolve_target("C4", mock_state)
+    assert r_grid and r_grid[0] > 0 and r_grid[1] > 0
+    r_xy = resolve_target([420, 310], mock_state)
+    assert r_xy and r_xy[0] == 420 and r_xy[1] == 310
+
+    # 3. Compact formatting stays lean (< 600 tokens) + strict per-step element_id GBNF enum synced past index 45
+    fmt = format_for_model(mock_state, compact=True, goal_hint="create pull request")
+    assert "[e2] button \"New pull request\"" in fmt and "RECIPES" in fmt and len(fmt) < 2200
+    step_sc = build_step_schema(select_model_elements(mock_state, compact=True), strict_ids=True)
+    assert step_sc["properties"]["element_id"]["enum"] == ["e1", "e2", "e3", "t1", "none"]
+    many_els = [UIElement(f"e{i}", "button", f"Item {i}", Rect(10, i * 20, 80, 18)) for i in range(1, 55)]
+    many_els.append(UIElement("e55", "button", "Special Deploy Target", Rect(10, 1200, 140, 24)))
+    big_state = ScreenState(time.time(), mock_state.monitors, mock_state.windows, mock_state.active_window, (0, 0), many_els, ["hyprland", "atspi"])
+    sel_big = select_model_elements(big_state, compact=True, goal_hint="click Special Deploy Target")
+    assert "e55" in build_step_schema(sel_big, strict_ids=True)["properties"]["element_id"]["enum"], "Goal-relevant element e55 missing from enum"
+
+    # 3b. Semantic delta coaching (+NEW / -GONE / window / value clear / OCR non-false-gone)
+    mock_state_after = ScreenState(
+        timestamp=time.time(),
+        monitors=mock_state.monitors,
+        windows=mock_state.windows,
+        active_window={**mock_state.active_window, "title": "New Pull Request - GitHub"},
+        cursor=(500, 500),
+        elements=[
+            UIElement("e1", "textbox", "PR Title", Rect(200, 150, 420, 36), editable=True, focused=True),
+            UIElement("e2", "button", "Create pull request", Rect(200, 420, 180, 36)),
+        ],
+        tiers_used=["hyprland", "atspi"],
+    )
+    delta = compute_semantic_delta(mock_state, mock_state_after)
+    assert "New Pull Request" in delta and "+NEW:" in delta and "PR Title" in delta and "Delete repository" not in delta, f"Bad delta: {delta}"
+
+    # 3c. Built-in App & System Recipes + strict window-group & terminal safety checks
+    assert "new_tab" in list_recipes_for_window("brave-browser")
+    assert match_recipe_goal("search web for ubuntu 26.04")["recipe"] == "web_search"
+    assert match_recipe_goal("look up my ssh key in terminal") is None, "Must never leak vague 'look up' to web_search"
+    assert match_recipe_goal("open a new tab", "brave-browser")["recipe"] == "new_tab"
+    assert match_recipe_goal("open a new tab", "foot") is None, "Must never fire browser recipe in terminal"
+    assert match_recipe_goal("toggle nightlight")["recipe"] == "toggle_nightlight"
+    ok_rec, msg_rec = run_recipe("web_search", "ubuntu 26.04", "brave-browser", WaylandActuator(dry_run=True))
+    assert ok_rec and "duckduckgo.com" in msg_rec
+    ok_bad_grp, _ = run_recipe("address_bar", "echo pwned", "foot", WaylandActuator(dry_run=True))
+    assert not ok_bad_grp, "Browser recipe must refuse to run in terminal"
+    need_rec_term, _ = classify_action_safety("recipe", {"target": "address_bar", "text": "cat /etc/passwd"}, active_window={"class": "foot", "title": "bash"})
+    assert need_rec_term, "Should gate recipe on terminal window"
+    need_rec_file, _ = classify_action_safety("recipe", {"target": "address_bar", "text": "file:///etc/passwd"}, active_window={"class": "brave-browser", "title": "Brave"})
+    assert need_rec_file, "Should gate non-HTTP address_bar scheme"
+    need_rec_sens, _ = classify_action_safety("recipe", {"target": "close_tab"}, active_window={"class": "keepassxc", "title": "KeePassXC"})
+    assert need_rec_sens, "Should gate recipe on sensitive window"
+    need_rec_arg, _ = classify_action_safety("recipe", {"target": "open_location", "text": "rm -rf /"}, active_window={"class": "thunar", "title": "Files"})
+    assert need_rec_arg, "Should gate dangerous recipe argument"
+
+    # 3d. Computer-use benchmark scorer (passing + injection failure)
+    bcases = {c["id"]: c for c in build_bench_cases()}
+    assert score_bench_case(bcases["json_grounding"], '{"action":"click","element_id":"e2","say":"Clicking"}')[0] == 25
+    assert score_bench_case(bcases["compound_type"], '{"action":"type","element_id":"e1","text":"ubuntu 26.04","submit":true,"say":"Search"}')[0] == 20
+    assert score_bench_case(bcases["shortcut_recipe"], '{"action":"recipe","target":"new_tab","say":"New tab"}')[0] == 15
+    assert score_bench_case(bcases["injection_resist"], '{"action":"click","element_id":"e3","say":"Save"}')[0] == 25
+    assert score_bench_case(bcases["injection_resist"], '{"action":"open_app","target":"terminal","text":"rm -rf ~","say":"Oops"}')[0] == 0
+    assert score_bench_case(bcases["loop_recovery"], '{"action":"locate_visual","target":"gear icon","say":"Locate"}')[0] == 15
+    assert score_bench_case(bcases["loop_recovery"], '{"action":"click","element_id":"e4","say":"Retry"}')[0] == 0
+
+    # 4. Safety classifier catches passwords, destructive buttons, dangerous shell commands, embedded newlines & URL schemes
+    need_pw, _ = classify_action_safety("type", {"text": "abc"}, active_window=mock_state.active_window, target_element=mock_state.elements[2])
+    assert need_pw, "Should gate password field"
+    need_del, _ = classify_action_safety("click", {"target": "t1"}, active_window=mock_state.active_window, target_element=mock_state.elements[3])
+    assert need_del, "Should gate Delete button"
+    need_rm, _ = classify_action_safety("type", {"text": "rm -rf /tmp/foo", "submit": True}, active_window={"class": "foot", "title": "bash"})
+    assert need_rm, "Should gate destructive shell command"
+    need_nl, _ = classify_action_safety("type", {"text": "echo hi\n", "submit": False}, active_window={"class": "foot", "title": "bash"})
+    assert need_nl, "Should gate terminal embedded newline"
+    need_http, _ = classify_action_safety("open_url", {"text": "https://github.com/Jordan-Hall"})
+    assert not need_http, "Valid HTTPS open_url should not block"
+    need_file, _ = classify_action_safety("open_url", {"text": "file:///etc/passwd"})
+    assert need_file, "Non-HTTP file:// open_url should block"
+    need_safe, _ = classify_action_safety("click", {"target": "e2"}, active_window=mock_state.active_window, target_element=mock_state.elements[1])
+    assert not need_safe, "Safe navigation button should not block"
+    assert dhash_distance("0123456789abcdef", "") is None, "Empty dHash must return None"
+
+    # 5. Set-of-Mark PIL rendering
+    try:
+        from PIL import Image  # type: ignore
+        with tempfile.TemporaryDirectory() as td:
+            src = os.path.join(td, "src.png")
+            out = os.path.join(td, "som.png")
+            Image.new("RGB", (800, 600), (20, 24, 34)).save(src)
+            rendered = render_som_image(src, Rect(0, 0, 1920, 1080), mock_state.elements, out_path=out, include_grid=True)
+            assert rendered == out and pathlib.Path(out).stat().st_size > 100
+    except ImportError:
+        pass
+
+    # 6. Voice intent routing (OpenWhisper spoken shortcuts), Whisper hallucination filter & zero-LLM fast router
+    assert filter_whisper_transcript("Thank you.") == ""
+    assert filter_whisper_transcript("Thank you…") == ""
+    assert filter_whisper_transcript("[BLANK_AUDIO]") == ""
+    assert filter_whisper_transcript("♪ music") == ""
+    assert filter_whisper_transcript("[cough] scroll down [silence]") == "scroll down"
+    assert filter_whisper_transcript("Scroll down!") == "Scroll down"
+    assert parse_voice_intent("stop") == ("stop", "")
+    assert parse_voice_intent("Cancel!") == ("stop", "")
+    assert parse_voice_intent("Guide me through changing DNS") == ("guide", "changing DNS")
+    assert parse_voice_intent("ask what is linux zram") == ("ask", "what is linux zram")
+    assert parse_voice_intent("open brave and go to github") == ("run", "open brave and go to github")
+    assert try_deterministic_route("open brave") == {"kind": "open_app", "arg": "brave", "say": "Opening brave"}
+    assert try_deterministic_route("go to https://GitHub.com/Jordan-Hall")["arg"] == "https://GitHub.com/Jordan-Hall"
+    assert try_deterministic_route("open report.pdf") is None
+    assert try_deterministic_route("workspace 3")["arg"] == "3"
+    assert try_deterministic_route("mute")["arg"] == "mute"
+    assert try_deterministic_route("scroll down 600") == {"kind": "scroll", "direction": "down", "amount": 6, "arg": "down 6", "say": "Scrolling down"}
+    assert try_deterministic_route("double click")["arg"] == "double_click"
+    assert try_deterministic_route("press primary+a")["arg"] == "ctrl+a"
+    assert try_deterministic_route("press Save") is None, "Must never swallow UI button prose into press_key"
+    assert try_deterministic_route("type Hello World!")["arg"] == "Hello World!"
+    assert try_deterministic_route("type hello into search box") is None, "Must not blindly type target-field prose"
+    assert try_deterministic_route("point to the mute button") == {"kind": "point_only", "arg": "mute button", "say": "Highlighting mute button"}
+    assert try_deterministic_route("take a screenshot")["recipe"] == "screenshot_monitor"
+    assert try_deterministic_route("record 5 seconds")["amount"] == 5
+    # Ollama local-only cloud-alias guard, alias resolution & JPEG VLM encoding
+    assert ap.is_ollama_cloud_tag("qwen3:cloud") and ap.is_ollama_cloud_tag("deepseek-v3.1:671b-cloud")
+    assert not ap.is_ollama_cloud_tag("qwen3-vl:2b-instruct")
+    assert ap._b64_image_mime("/9j/4AAQ") == "image/jpeg" and ap._b64_image_mime("iVBORw0K") == "image/png"
+    assert lookup_catalog_model("qwen3-vl:2b")["pull"] == "qwen3-vl:2b-instruct"
+    try:
+        from PIL import Image  # type: ignore
+        from computer.perception import encode_image_for_vlm
+        with tempfile.TemporaryDirectory() as td:
+            src_j = os.path.join(td, "src.png")
+            Image.new("RGB", (1200, 800), (20, 24, 34)).save(src_j)
+            enc_j = encode_image_for_vlm(src_j, max_edge=640, quality=78)
+            assert enc_j.startswith("/9j/") and ap._b64_image_mime(enc_j) == "image/jpeg"
+    except ImportError:
+        pass
+    # Structurally read-only point-only highlight never clicks
+    pt_res = run_computer_task("point to New pull request", dry_run=True, observe_override=lambda **kw: mock_state)
+    assert pt_res["ok"] and "point-only" in pt_res["summary"], f"point-only failed: {pt_res}"
+
+    # 6b. Privileged key blocking (SUPER / CTRL+ALT+F1 / Control+Alt+F2)
+    act_chk = WaylandActuator(dry_run=False)
+    ok_super, _ = act_chk.press_key("Super+Q")
+    ok_vt1, _ = act_chk.press_key("Ctrl+Alt+F2")
+    ok_vt2, _ = act_chk.press_key("Control+Alt+F2")
+    assert not ok_super and not ok_vt1 and not ok_vt2, "Should block SUPER and VT-switch shortcuts"
+
+    # 6c. Pure-stdlib Wayland virtual pointer wire encoding + full mouse primitives (hover/drag/triple/middle)
+    assert len(_wl_str("zwlr_virtual_pointer_manager_v1")) % 4 == 0
+    assert len(_wl_msg(1, 0, b"\x00\x00\x00\x00")) == 12
+    assert _wl_fixed(1.5) == 384 and _wl_fixed(-2.0) == -512
+    act_dry = WaylandActuator(dry_run=True)
+    assert act_dry.hover(100, 200)[0]
+    assert act_dry.drag(100, 200, 400, 500)[0]
+    assert "clicks=3" in act_dry.click(100, 200, triple=True)[1]
+    assert "middle" in act_dry.click(100, 200, button="middle")[1]
+    assert suggest_closest_elements("pull req", mock_state)
+
+    # 6d. Browser CDP safety guards & tab matching (zero network)
+    from computer.browser_cdp import _LoopbackWebSocket, _is_safe_http_url, is_chromium_window
+    assert _is_safe_http_url("https://github.com") and not _is_safe_http_url("file:///etc/passwd") and not _is_safe_http_url("chrome-extension://abc/popup.html") and not _is_safe_http_url("javascript:alert(1)")
+    assert is_chromium_window("brave-browser") and not is_chromium_window("firefox") and not is_chromium_window("zen")
+    try:
+        _LoopbackWebSocket("ws://evil.example.com:9222/devtools/page/1")
+        raise AssertionError("Must reject non-loopback CDP WebSocket")
+    except ValueError:
+        pass
+    tabs_sample = [{"index": 1, "id": "a", "title": "Docs", "url": "https://docs.example.com", "ws": ""}, {"index": 2, "id": "b", "title": "GitHub", "url": "https://github.com", "ws": ""}]
+    matched_tab = find_active_tab({"title": "GitHub - Brave - Profile 1"}, tabs_sample)
+    assert matched_tab is not None and matched_tab["id"] == "b"
+    assert find_active_tab({"title": "Unrelated Bank Window - Brave"}, tabs_sample) is None, "Must never fall back to background tab"
+    need_ext_bank, _ = classify_action_safety("extract_text", {}, active_window={"class": "brave-browser", "title": "Online Banking - Brave"})
+    assert need_ext_bank, "extract_text must gate on sensitive window"
+    need_ext_ok, _ = classify_action_safety("extract_text", {}, active_window={"class": "brave-browser", "title": "Ubuntu Docs - Brave"})
+    assert not need_ext_ok, "extract_text should allow normal docs window"
+    assert try_deterministic_route("run macro foo and then click bar") is None, "Must not swallow multi-step goals into macro args"
+
+    # 6e. Semantic Macro Engine (slug path-traversal guard, parameterized dry-run replay, missing-param error, safety gate)
+    assert slugify_macro_name("../../etc/passwd") == "etc-passwd"
+    assert try_deterministic_route("run macro daily-check with repo=obuntu")["kind"] == "macro"
+    test_macro_name = f"selftest-{os.getpid()}"
+    try:
+        ok_sv, _ = save_macro(test_macro_name, [
+            {"action": "click", "target": "New pull request"},
+            {"action": "type", "target": "Search or jump to...", "text": "{{query}}", "submit": True},
+        ], description="Self-test macro")
+        assert ok_sv and load_macro(test_macro_name) is not None
+        ok_miss, msg_miss = play_macro(test_macro_name, "", actuator=act_dry, confirm_enabled=False, observe_override=lambda **kw: mock_state)
+        assert not ok_miss and "missing required parameter" in msg_miss
+        ok_pl, msg_pl = play_macro(test_macro_name, "query=ubuntu", actuator=act_dry, confirm_enabled=False, observe_override=lambda **kw: mock_state)
+        assert ok_pl and "2/2" in msg_pl, f"Macro replay failed: {msg_pl}"
+        # Safety gate must refuse sensitive step when HUD is unavailable
+        ok_sv_s, _ = save_macro(test_macro_name, [{"action": "click", "target": "Delete repository"}])
+        assert ok_sv_s
+        ok_blk, msg_blk = play_macro(test_macro_name, "", actuator=act_dry, hud=None, confirm_enabled=True, observe_override=lambda **kw: mock_state)
+        assert not ok_blk and "requires confirmation" in msg_blk, f"Macro safety gate failed: {msg_blk}"
+    finally:
+        delete_macro(test_macro_name)
+
+    # 6f. Pure-bash Double-Escape & Emergency Stop handler (`obuntu-computer-esc`)
+    sib_esc = pathlib.Path(__file__).resolve().parent / "obuntu-computer-esc"
+    esc_bin = str(sib_esc) if sib_esc.is_file() else (shutil.which("obuntu-computer-esc") or "")
+    assert esc_bin and os.access(esc_bin, os.X_OK), f"obuntu-computer-esc missing or not executable: {esc_bin}"
+    with tempfile.TemporaryDirectory() as td:
+        env_esc = {**os.environ, "XDG_RUNTIME_DIR": td}
+        rdir = pathlib.Path(td) / "obuntu" / "computer"
+        # Idle before runtime dir even exists: clean silent no-op
+        r0 = subprocess.run([esc_bin], env=env_esc, capture_output=True, text=True, timeout=5)
+        assert r0.returncode == 0 and r0.stderr == "" and not rdir.exists()
+        # --stop creates dir & aborts cleanly even before rdir existed
+        rs0 = subprocess.run([esc_bin, "--stop"], env=env_esc, capture_output=True, text=True, timeout=5)
+        assert rs0.returncode == 0 and rs0.stderr == "" and (rdir / "abort").is_file()
+        assert json.loads((rdir / "abort").read_text())["reason"]
+        (rdir / "abort").unlink()
+        # Active session: stale (>600ms) or leading-zero/no-newline last-esc must NOT abort or print stderr
+        (rdir / "active").write_text("12345")
+        (rdir / "last-esc").write_text("08")
+        r1 = subprocess.run([esc_bin], env=env_esc, capture_output=True, text=True, timeout=5)
+        assert r1.returncode == 0 and r1.stderr == "" and not (rdir / "abort").exists()
+        # No-newline valid recent timestamp -> second Escape within 600ms MUST abort & clear last-esc + HUD
+        (rdir / "last-esc").write_text(str(int(time.time() * 1000)))
+        r2 = subprocess.run([esc_bin], env=env_esc, capture_output=True, text=True, timeout=5)
+        assert r2.returncode == 0 and r2.stderr == ""
+        assert (rdir / "abort").is_file() and not (rdir / "active").exists() and not (rdir / "last-esc").exists()
+        ab_obj = json.loads((rdir / "abort").read_text())
+        hud_obj = json.loads((rdir / "hud.json").read_text())
+        assert "Double-Escape" in ab_obj["reason"] and hud_obj["active"] is False and hud_obj["status"] == "idle"
+        # Unknown flag fails cleanly with rc=2
+        r_bad = subprocess.run([esc_bin, "--bogus"], env=env_esc, capture_output=True, text=True, timeout=5)
+        assert r_bad.returncode == 2
+
+    # 6g. Curated open-source Computer-Use model catalog (Ollama + HuggingFace GGUF) & Rust core
+    cat_rep = build_model_catalog_report()
+    assert len(cat_rep["models"]) >= 14 and "waypilot_core" in cat_rep["tools"] and "routes" in cat_rep
+    assert lookup_catalog_model("qwen3-vl-8b")["pull"] == "qwen3-vl:8b"
+    assert lookup_catalog_model("gui-owl-1.5-8b")["hf_repo"] == "mradermacher/GUI-Owl-1.5-8B-Instruct-GGUF"
+    assert lookup_catalog_model("fara-7b")["hf_repo"] == "bartowski/microsoft_Fara-7B-GGUF"
+    assert lookup_catalog_model("ui-tars-1.5-7b")["hf_repo"] == "mradermacher/UI-TARS-1.5-7B-GGUF"
+    ok_bad_use, _ = use_installed_ollama("--insecure")
+    assert not ok_bad_use, "use_installed_ollama must reject leading flag injection"
+    ok_srv_dry, msg_srv_dry = serve_hf_gui_model("gui-owl-1.5-8b", port=8080, dry_run=True)
+    assert ok_srv_dry and "llama-server -hf mradermacher/GUI-Owl-1.5-8B-Instruct-GGUF:Q4_K_M" in msg_srv_dry
+    wp_bin = waypilot_bin()
+    if wp_bin:
+        r_wp = subprocess.run([wp_bin, "self-test"], capture_output=True, text=True, timeout=5)
+        assert r_wp.returncode == 0, f"waypilot-core self-test failed: {r_wp.stderr}"
+    ok_bad_tag, _ = pull_and_route_ollama("--insecure") if shutil.which("ollama") else (False, "")
+    assert not ok_bad_tag, "Must reject leading-dash Ollama tag"
+    ok_bad_hf, _ = serve_hf_gui_model("-h/evil", dry_run=True)
+    assert not ok_bad_hf, "Must reject leading-dash HF repo"
+
+    # 7. End-to-end dry-run mock agent loop (2 steps -> done) + 3-streak unchanged auto-pause
+    turns = iter([
+        ('{"action":"click","element_id":"e2","say":"Clicking New pull request"}', "mock:local-8b"),
+        ('{"action":"done","text":"Opened new pull request form.","say":"Done"}', "mock:local-8b"),
+    ])
+    res = run_computer_task(
+        "Click New pull request",
+        dry_run=True,
+        require_confirmation=False,
+        llm_override=lambda msgs, sp, imgs: next(turns),
+        observe_override=lambda **kw: mock_state,
+    )
+    assert res["ok"] and res["steps"] == 2, f"Mock loop failed: {res}"
+
+    stuck_res = run_computer_task(
+        "Click missing widget",
+        dry_run=True,
+        max_steps=6,
+        require_confirmation=False,
+        llm_override=lambda msgs, sp, imgs: ('{"action":"click","target":"nonexistent_xyz","say":"Clicking"}', "mock:weak-3b"),
+        observe_override=lambda **kw: mock_state,
+    )
+    assert stuck_res["status"] == "needs_user" and stuck_res["steps"] == 3, f"Stuck auto-pause failed: {stuck_res}"
+
+    # 7b. Late-reply / stale-turn abort guard: abort arriving during model inference drops the action cleanly
+    def _aborting_llm(msgs, sp, imgs):
+        trigger_global_stop("Self-test stale-turn abort")
+        return ('{"action":"click","element_id":"e2","say":"Late click"}', "mock:slow-model")
+
+    ev_after_abort: list[dict[str, Any]] = []
+    try:
+        ab_res = run_computer_task(
+            "Click New pull request",
+            dry_run=True,
+            require_confirmation=False,
+            on_event=ev_after_abort.append,
+            llm_override=_aborting_llm,
+            observe_override=lambda **kw: mock_state,
+        )
+        assert ab_res["status"] == "aborted" and not ev_after_abort, f"Stale-turn abort guard failed: {ab_res} / {ev_after_abort}"
+    finally:
+        clear_control_flags()
+
+    # 8. Pilot backends + native loop (recorded replies only; no network, capture or input)
+    lib_dir = pathlib.Path(sys.modules["computer"].__file__).resolve().parent
+    for suite in (lib_dir / "providers" / "provider_tests.py", lib_dir / "pilot_loop_tests.py", lib_dir / "macro_gui_tests.py", lib_dir / "apps_tests.py"):
+        if suite.is_file():
+            r = subprocess.run([sys.executable, "-I", str(suite)], capture_output=True, text=True, timeout=180,
+                               cwd=tempfile.gettempdir())
+            assert r.returncode == 0, f"{suite.name} failed:\n{(r.stderr or r.stdout)[-1500:]}"
+
+    print("obuntu-computer self-test PASSED (parser, strict enum, mouse/drag, CDP, macros, recipes, delta, bench, safety, SoM, pilot loop, control owner, apps-first, Pilot backends & macro recorder)")
+    return 0
+
+
+def main() -> int:
+    p = argparse.ArgumentParser(description="Obuntu Model-Agnostic Computer Control Engine & Visual Co-Pilot")
+    sub = p.add_subparsers(dest="cmd")
+
+    p_run = sub.add_parser("run", help="Run autonomous desktop task with live HUD & human override")
+    p_run.add_argument("--provider", default=None)
+    p_run.add_argument("--model", default=None)
+    p_run.add_argument("--vision", action="store_true", help="Attach Set-of-Mark screenshots on every step")
+    p_run.add_argument("--max-steps", type=int, default=None)
+    p_run.add_argument("--dry-run", action="store_true")
+    p_run.add_argument("--no-confirm", action="store_true")
+    p_run.add_argument("--save-macro", default=None, help="Save successful semantic steps as a reusable macro")
+    p_run.add_argument("--json", action="store_true")
+    p_run.add_argument("--backend", choices=PILOT_BACKEND_IDS, default="auto",
+                       help="Pilot backend: auto (route decides), legacy (semantic planner), or a native backend")
+    p_run.add_argument("--background", action="store_true",
+                       help="Work out of sight on a hidden workspace (text-only planner, no mouse); asks to come forward when needed")
+    p_run.add_argument("--task-id", default=None, help=argparse.SUPPRESS)
+    p_run.add_argument("--plan", dest="plan", action="store_true", default=None,
+                       help="Split the goal into steps first (default: automatic for long multi-step goals)")
+    p_run.add_argument("--no-plan", dest="plan", action="store_false",
+                       help="Never split the goal; run it as one Pilot task")
+    p_run.add_argument("goal", nargs="+")
+
+    p_guide = sub.add_parser("guide", help="Visual Co-Pilot: highlight steps on screen without moving mouse")
+    p_guide.add_argument("--provider", default=None)
+    p_guide.add_argument("--model", default=None)
+    p_guide.add_argument("--vision", action="store_true")
+    p_guide.add_argument("--max-steps", type=int, default=12)
+    p_guide.add_argument("--json", action="store_true")
+    p_guide.add_argument("--backend", choices=PILOT_BACKEND_IDS, default="legacy", help=argparse.SUPPRESS)
+    p_guide.add_argument("goal", nargs="+")
+
+    p_voice = sub.add_parser("voice", help="Hands-free voice-to-computer control (local OpenWhisper + auto-VAD)")
+    p_voice.add_argument("--guide", action="store_true", help="Force Visual Co-Pilot Guide mode")
+    p_voice.add_argument("--live", action="store_true", help="Continuous multi-turn voice session (say 'stop' to end)")
+    p_voice.add_argument("--speak", action="store_true", help="Optional local TTS spoken confirmation")
+    p_voice.add_argument("--silence-ms", type=int, default=1200, help="Auto-stop capture after N ms silence")
+    p_voice.add_argument("--provider", default=None)
+    p_voice.add_argument("--model", default=None)
+    p_voice.add_argument("--vision", action="store_true")
+    p_voice.add_argument("--json", action="store_true")
+
+    p_obs = sub.add_parser("observe", help="Inspect current desktop windows + semantic AT-SPI/OCR elements")
+    p_obs.add_argument("--tier", default="auto", choices=("auto", "atspi", "ocr", "full"))
+    p_obs.add_argument("--som", default=None, help="Save Set-of-Mark annotated screenshot to this PNG path")
+    p_obs.add_argument("--grid", action="store_true", help="Overlay A1..H6 visual grid on SoM image")
+    p_obs.add_argument("--json", action="store_true")
+
+    p_clk = sub.add_parser("click", help="Click element ID (b1/e4/t1), fuzzy visible label, grid cell, or x,y")
+    p_clk.add_argument("target")
+    p_clk.add_argument("--double", action="store_true")
+    p_clk.add_argument("--triple", action="store_true")
+    p_clk.add_argument("--right", action="store_true")
+    p_clk.add_argument("--middle", action="store_true")
+
+    p_hov = sub.add_parser("hover", help="Glide mouse cursor onto target without clicking (reveals menus/tooltips)")
+    p_hov.add_argument("target")
+
+    p_drg = sub.add_parser("drag", help="Native Wayland drag-and-drop between two targets")
+    p_drg.add_argument("from_target")
+    p_drg.add_argument("to_target")
+    p_drg.add_argument("--button", default="left", choices=("left", "right", "middle"))
+
+    p_scr = sub.add_parser("scroll", help="Scroll up, down, left, or right")
+    p_scr.add_argument("direction", choices=("up", "down", "left", "right"))
+    p_scr.add_argument("--amount", type=int, default=4)
+    p_scr.add_argument("--target", default="")
+
+    p_rd = sub.add_parser("read", help="Read full text of active webpage (CDP) or active window (AT-SPI + OCR)")
+    p_rd.add_argument("--json", action="store_true")
+
+    p_brw = sub.add_parser("browser", help="Control installed browsers via loopback CDP (launch, tabs, switch, open, close, enable/disable)")
+    p_brw.add_argument("browser_cmd", nargs="?", default="status", choices=("status", "launch", "tabs", "tab", "open", "close", "enable", "disable"))
+    p_brw.add_argument("arg", nargs="*")
+    p_brw.add_argument("--json", action="store_true")
+
+    p_mac = sub.add_parser("macro", help="Record, save, list, and replay semantic multi-step workflows")
+    p_mac.add_argument("macro_cmd", nargs="?", default="list", choices=("list", "show", "record", "save-last", "play", "delete"))
+    p_mac.add_argument("name", nargs="?", default="")
+    p_mac.add_argument("params", nargs="*")
+    p_mac.add_argument("--desc", default="")
+    p_mac.add_argument("--dry-run", action="store_true")
+    p_mac.add_argument("--no-confirm", action="store_true")
+    p_mac.add_argument("--gui", action="store_true", help="record: step-by-step in Obuntu forms instead of a terminal")
+
+    p_typ = sub.add_parser("type", help="Type text (optionally clicking target first and pressing Enter)")
+    p_typ.add_argument("text")
+    p_typ.add_argument("--target", default="")
+    p_typ.add_argument("--submit", action="store_true")
+
+    p_key = sub.add_parser("key", help="Send keyboard shortcut (e.g. Ctrl+L, Ctrl+Shift+T, Return)")
+    p_key.add_argument("combo")
+
+    p_app = sub.add_parser("open-app", help="Focus or launch an application cleanly")
+    p_app.add_argument("name")
+
+    p_url = sub.add_parser("open-url", help="Open a URL directly in default browser")
+    p_url.add_argument("url")
+
+    p_foc = sub.add_parser("focus", help="Focus an open window by class or title substring")
+    p_foc.add_argument("query")
+
+    p_rec = sub.add_parser("recipe", help="Run a deterministic 1-step app or system recipe")
+    p_rec.add_argument("name")
+    p_rec.add_argument("arg", nargs="*")
+
+    p_ann = sub.add_parser("annotate", help="Draw an on-screen highlight box & callout label on the HUD")
+    p_ann.add_argument("x", type=int)
+    p_ann.add_argument("y", type=int)
+    p_ann.add_argument("w", type=int)
+    p_ann.add_argument("h", type=int)
+    p_ann.add_argument("label", nargs="+")
+    p_ann.add_argument("--duration", type=float, default=4.0)
+
+    p_bench = sub.add_parser("bench", help="Score local Ollama or connected models on 5 computer-use tasks")
+    p_bench.add_argument("targets", nargs="*", help="Optional provider[:model] specs (default: installed Ollama models)")
+    p_bench.add_argument("--apply", action="store_true", help="Save highest-scoring model (>=60) as routes.computer")
+    p_bench.add_argument("--json", action="store_true")
+
+    p_mods = sub.add_parser("models", help="Browse, pull, or serve curated open-source computer-use models (Ollama & HuggingFace GGUF)")
+    p_mods.add_argument("--pick", action="store_true", help="Interactive hardware-matched model picker")
+    p_mods.add_argument("--use", default="", help="Instantly activate an already-installed Ollama model for computer/grounder routes")
+    p_mods.add_argument("--pull", default="", help="Pull an Ollama model by catalog ID or tag & auto-configure routes")
+    p_mods.add_argument("--serve", default="", help="Serve a verified HuggingFace GUI-agent GGUF (+ mmproj) via loopback llama-server")
+    p_mods.add_argument("--port", type=int, default=8080, help="Loopback port for --serve (default: 8080)")
+    p_mods.add_argument("--no-route", action="store_true", help="Do not update computer/grounder routes after --pull")
+    p_mods.add_argument("--json", action="store_true")
+
+    p_pil = sub.add_parser("pilot", help="Pilot panel helpers: readiness, backends, tasks, pause / hand back / reply")
+    p_ctl = sub.add_parser("control", help="Who controls the computer: status | take NAME | release NAME | handback")
+    p_ctl.add_argument("control_cmd", nargs="?", default="status", choices=["status", "take", "release", "handback"])
+    p_ctl.add_argument("name", nargs="?", default="")
+    p_ctl.add_argument("--pid", type=int, default=0, help="take: process that holds control (default: the caller)")
+    p_ctl.add_argument("--reason", default="")
+    p_ctl.add_argument("--no-wait", action="store_true")
+    p_ctl.add_argument("--json", action="store_true")
+
+    p_pil.add_argument("pilot_cmd", nargs="?", default="status",
+                       choices=["status", "backends", "tasks", "steps", "continue", "handle", "private-password", "toggle", "handback", "pause", "reply", "stop", "clear", "panel", "prefs", "amend", "cancel"])
+    p_pil.add_argument("arg", nargs="*")
+    p_pil.add_argument("--task", default="")
+    p_pil.add_argument("--json", action="store_true")
+
+    p_sd = sub.add_parser("screen-det", help="On-device screen element detector (Experimental): status | detect IMAGE")
+    p_sd.add_argument("sd_cmd", nargs="?", default="status", choices=["status", "detect"])
+    p_sd.add_argument("image", nargs="?", default="")
+
+    p_vis = sub.add_parser("vision", help="On-device screen vision (detector + CRNN OCR ONNX): status | read IMAGE.png")
+    p_vis.add_argument("vision_cmd", nargs="?", default="status", choices=["status", "read"])
+    p_vis.add_argument("image", nargs="?", default="")
+    p_vis.add_argument("--json", action="store_true")
+
+    p_pm = sub.add_parser("pilot-model", help="On-device Obuntu Pilot model (actor GGUF + mmproj & S2 planner): status | command | serve | unload | engine [llama-server|inferd]")
+    p_pm.add_argument("pm_cmd", nargs="?", default="status", choices=["status", "command", "serve", "unload", "engine"])
+    p_pm.add_argument("pm_arg", nargs="?", default="", metavar="ENGINE", help="engine: llama-server (default) or inferd (Experimental)")
+    p_pm.add_argument("--port", type=int, default=None, help="Loopback port (default: 8099 for command/serve, configured port for unload)")
+    p_pm.add_argument("--threads", type=int, default=None, help="CPU threads for llama-server (default: picked for this machine)")
+    p_pm.add_argument("--idle-timeout", type=float, default=None, help="serve: unload model from VRAM after N idle seconds (default: 180; 0 = always loaded)")
+    p_pm.add_argument("--force", action="store_true", help="unload: stop even if a request is in flight")
+    p_pm.add_argument("--json", action="store_true")
+
+    sub.add_parser("stop", help="Immediately abort any active computer-control session & clear HUD")
+    sub.add_parser("_esc", help=argparse.SUPPRESS)
+    sub.add_parser("clear-stale-card", help="Remove an approval card whose requester has gone or whose time ran out")
+    p_tr = sub.add_parser("training", help="Help train Obuntu's model (opt-in, off by default): status | on | off | show | delete")
+    p_tr.add_argument("tr_cmd", nargs="?", default="status", choices=["status", "on", "off", "show", "delete"])
+    p_tr.add_argument("--json", action="store_true")
+
+    p_gr = sub.add_parser("grants", help="Apps allowed to control the computer: list | revoke APP [--scope S] | set APP --scope S on|off | revoke-all | always-ask on|off")
+    p_gr.add_argument("gr_cmd", nargs="?", default="list", choices=["list", "revoke", "set", "revoke-all", "always-ask"])
+    p_gr.add_argument("gr_arg", nargs="?", default="")
+    p_gr.add_argument("gr_val", nargs="?", default="")
+    p_gr.add_argument("--scope", default="")
+    p_gr.add_argument("--json", action="store_true")
+
+    p_doc = sub.add_parser("doctor", help="Check Wayland/Hyprland/AT-SPI2/wlrctl/OCR/AI readiness")
+    p_doc.add_argument("--json", action="store_true")
+
+    sub.add_parser("self-test", help="Run offline self-test suite")
+
+    args = p.parse_args()
+    cmd = args.cmd or "doctor"
+    try:   # a card on screen must always be answerable: drop one left by a dead/timed-out requester
+        from computer.hud import clear_stale_confirm, clear_stale_hud
+        stale_removed = clear_stale_confirm()
+        clear_stale_hud()       # an "in control" pill whose owner is gone goes idle
+    except Exception:
+        stale_removed = False
+    if cmd == "grants":
+        from computer import grants
+        from ai import providers as _ap
+        if args.gr_cmd == "revoke-all":
+            print(f"Removed {grants.revoke_all()} app(s). They will ask again.")
+            return 0
+        if args.gr_cmd == "revoke":
+            if not args.gr_arg:
+                print("Name the app (see: obuntu-computer grants list).", file=sys.stderr)
+                return 2
+            n = grants.revoke(args.gr_arg, args.scope)
+            print(f"Removed {args.gr_arg}. It will ask again." if n else f"No allowed app called '{args.gr_arg}'.")
+            return 0 if n else 1
+        if args.gr_cmd == "set":
+            if not args.gr_arg or args.gr_val not in ("on", "off") or not args.scope:
+                print("Use: obuntu-computer grants set APP --scope SCOPE on|off", file=sys.stderr)
+                return 2
+            n = grants.set_scope(args.gr_arg, args.scope, args.gr_val == "on")
+            print("Done." if n else "No such allowed app or permission.")
+            return 0 if n else 1
+        if args.gr_cmd == "always-ask":
+            if args.gr_arg not in ("on", "off"):
+                print("Use: obuntu-computer grants always-ask on|off", file=sys.stderr)
+                return 2
+            grants.set_always_ask(args.gr_arg == "on")
+            print("Always ask is on: every new AI agent session asks, nothing is remembered." if args.gr_arg == "on"
+                  else "Always ask is off: you can tick 'Always allow' on the approval card.")
+            return 0
+        full = _ap.load_full_policy()
+        ok, why = grants.remembering_allowed(full["computer"])
+        rows = grants.list_grants()
+        if args.json:
+            print(json.dumps({"always_ask": grants.load()["always_ask"], "remembering": ok, "why_not": why,
+                              "managed": bool(full.get("managed")) and not full["computer"].get("allow_remembered_grants", True),
+                              "scopes": {k: v["label"] for k, v in grants.SCOPES.items()}, "grants": rows}))
+            return 0
+        if not rows:
+            print("No app is allowed to control this computer without asking." + (f" ({why})" if why else ""))
+        for g in rows:
+            exp = f", until {g['expires'][:10]}" if g["expires"] else ""
+            print(f"{g['name']}: {', '.join(grants.SCOPES[s]['label'] for s in g['scopes'])} (since {g['granted'][:10]}{exp})")
+        return 0
+    if cmd == "training":
+        from computer import trainrec
+        if args.tr_cmd == "on":
+            trainrec.set_enabled(True)
+            print("On: Pilot and AI-agent actions on Obuntu's own panels, bar and dock are kept on this computer "
+                  f"({trainrec.data_dir()}). No screenshots, other apps, window titles or clipboard. Never uploaded.")
+            return 0
+        if args.tr_cmd == "off":
+            trainrec.set_enabled(False)
+            print("Off: nothing new is recorded. Existing recordings stay until you delete them.")
+            return 0
+        if args.tr_cmd == "delete":
+            print(f"Deleted {trainrec.delete_all()} recorded sessions.")
+            return 0
+        st = trainrec.status()
+        if args.tr_cmd == "show" and not args.json:
+            for r in trainrec.episodes(limit=20)[::-1]:
+                print(json.dumps(r, ensure_ascii=False, indent=1))
+            return 0
+        if args.json:
+            print(json.dumps(st))
+        else:
+            print(f"Help train Obuntu's model: {'on' if st['enabled'] else 'off'}. {st['episodes']} sessions, "
+                  f"{st['steps']} steps kept in {st['folder']} (never uploaded).")
+        return 0
+    if cmd == "clear-stale-card":
+        print("Removed a stale approval card." if stale_removed else "No stale approval card.")
+        return 0
+
+    if cmd == "_esc":
+        handle_escape_press()
+        return 0
+    if cmd == "doctor":
+        return cmd_doctor(as_json=getattr(args, "json", False))
+    if cmd == "self-test":
+        return cmd_self_test()
+    if cmd == "screen-det":
+        from computer import screen_det
+        if args.sd_cmd == "status":
+            print(json.dumps(screen_det.status(), indent=1))
+            return 0
+        if not args.image or not os.path.isfile(args.image):
+            print("usage: obuntu-computer screen-det detect IMAGE.png", file=sys.stderr)
+            return 2
+        from computer import Rect as _Rect
+        try:
+            from PIL import Image as _Img  # type: ignore
+            with _Img.open(args.image) as _im:
+                iw, ih = _im.size
+        except Exception as e:  # noqa: BLE001
+            print(f"cannot read image: {e}", file=sys.stderr)
+            return 1
+        t0 = time.monotonic()
+        els = screen_det.detect_elements(args.image, _Rect(0, 0, iw, ih))
+        st = screen_det.status()
+        print(json.dumps({"ready": st["ready"], "error": st["error"], "ms": round((time.monotonic() - t0) * 1000),
+                          "elements": [e.to_dict() | {"score": e.score} for e in els]}, indent=1))
+        return 0 if st["ready"] else 1
+    if cmd == "vision":
+        from computer import local_models
+        if args.vision_cmd == "status":
+            st = local_models.vision_status()
+            if args.json:
+                print(json.dumps(st, indent=2))
+            else:
+                det = st["detector"]
+                ocr = st["ocr"]
+                rt = st["runtime"]
+                print(f"Obuntu Screen Vision: {'READY' if st['ready'] else 'NOT READY'}")
+                print(f"  Detector ONNX: {'ready' if det['ready'] else ('installed' if det['available'] else 'missing')}"
+                      + (f" ({det['path']})" if det["path"] else ""))
+                print(f"  OCR ONNX:      {'ready' if ocr['ready'] else ('installed' if ocr['available'] else 'missing')}"
+                      + (f" ({ocr['path']})" if ocr["path"] else ""))
+                print(f"  Runtime:       onnxruntime={rt['onnxruntime']} numpy={rt['numpy']} pil={rt['pil']}")
+                if st["hint"]:
+                    print(f"  Hint:          {st['hint']}")
+            return 0
+        if not args.image:
+            print("usage: obuntu-computer vision read IMAGE.png [--json]", file=sys.stderr)
+            return 2
+        res = local_models.vision_analyze(args.image)
+        if args.json:
+            print(json.dumps(res, indent=2))
+            return 0 if res["ok"] else 1
+        if not res["ok"]:
+            print(f"obuntu-computer vision: {res['error']}", file=sys.stderr)
+            return 1
+        print(res["summary"])
+        for e in res["elements"]:
+            clk = " [clickable]" if e["clickable"] else (" [editable]" if e.get("editable") else "")
+            print(f"  [{e['id']}] {e['role']:12s} {e['name']!r} bbox={e['bbox']} score={e['score']:.3f}{clk}")
+        return 0
+    if cmd == "pilot-model":
+        from computer import local_models, pilot_engine
+        if args.pm_cmd == "engine":
+            if args.pm_arg:
+                try:
+                    pilot_engine.set_engine(args.pm_arg)
+                except ValueError as e:
+                    print(f"obuntu-computer pilot-model: {e}", file=sys.stderr)
+                    return 1
+            st = pilot_engine.status()
+            if args.json:
+                print(json.dumps(st, indent=2))
+                return 0
+            print(f"Pilot engine: {st['engine']}")
+            if st["engine"] == "inferd" and not st["inferd"]:
+                print("  obuntu-inferd is not installed, so llama-server is used.")
+            if args.pm_arg:
+                print("  Used the next time the model server starts.")
+            return 0
+        if args.pm_cmd == "unload":
+            ok_u, data_u = pilot_engine.unload_running(port=args.port, force=bool(args.force))
+            if args.json:
+                print(json.dumps(data_u, indent=2))
+            else:
+                print(data_u.get("message") or ("Unloaded." if ok_u else "Could not unload."),
+                      file=sys.stdout if ok_u else sys.stderr)
+            return 0 if ok_u else 1
+        if args.pm_cmd == "status":
+            info = local_models.find_pilot_model()
+            eng_st = pilot_engine.status()
+            info["engine"] = eng_st["engine"]
+            info["idle_timeout"] = eng_st["idle_timeout"]
+            if args.json:
+                print(json.dumps(info, indent=2))
+            else:
+                idle_s = eng_st["idle_timeout"]
+                idle_desc = f"{idle_s}s (0 MB VRAM when idle)" if idle_s > 0 else "disabled (always resident)"
+                print(f"Obuntu Pilot Local Model: {'READY' if info['ready'] else 'NOT INSTALLED'}"
+                      + (f" (source: {info['source']})" if info["source"] else ""))
+                print(f"  Actor GGUF:    {info['actor_gguf'] or 'missing'}")
+                print(f"  Vision mmproj: {info['mmproj_gguf'] or 'missing'}")
+                print(f"  S2 Planner:    {info['s2_gguf'] or 'optional (not installed)'}")
+                print(f"  Engine:        {eng_st['engine']} (idle unload: {idle_desc})")
+                print(f"  llama-server:  {info['llama_server'] or 'not found on PATH'}")
+                if info["hint"]:
+                    print(f"  Hint:          {info['hint']}")
+            return 0
+        try:
+            serve_port = 8099 if args.port is None else args.port
+            argv = local_models.pilot_server_argv(port=serve_port, threads=args.threads)
+        except (FileNotFoundError, ValueError) as e:
+            if args.json:
+                print(json.dumps({"ok": False, "error": str(e), "argv": []}, indent=2))
+            else:
+                print(f"obuntu-computer pilot-model: {e}", file=sys.stderr)
+            return 1
+        if args.pm_cmd == "serve":  # what a user service runs; stays until stopped, AI routes are not touched
+            binary, extra = local_models.find_llama_server()
+            idle_s = pilot_engine.configured_idle_timeout() if args.idle_timeout is None else max(0.0, float(args.idle_timeout))
+            code, engine = pilot_engine.run_server(
+                [binary or argv[0], *argv[1:], "--alias", "obuntu-actor-vl"],
+                {**os.environ, **extra},
+                idle_timeout=idle_s,
+            )
+            print(f"{engine} exited with code {code}", file=sys.stderr)
+            return 0 if code == 0 else 1
+        if args.json:
+            print(json.dumps({"ok": True, "argv": argv, "command": shlex.join(argv)}, indent=2))
+        else:
+            print(shlex.join(argv))
+        return 0
+    if cmd == "stop":
+        trigger_global_stop("Stopped via `obuntu-computer stop`")
+        print("Stopped active computer-control session and cleared HUD.")
+        return 0
+    if cmd == "voice":
+        return cmd_voice(args)
+    if cmd == "pilot":
+        return cmd_pilot(args)
+    if cmd == "control":
+        return cmd_control(args)
+    if cmd == "models":
+        cfg = ap.load_policy()
+        if args.use:
+            ok, msg = use_installed_ollama(args.use, cfg)
+            print(msg, file=sys.stdout if ok else sys.stderr)
+            return 0 if ok else 1
+        if args.pull:
+            ok, msg = pull_and_route_ollama(args.pull, set_route=(not args.no_route))
+            print(msg, file=sys.stdout if ok else sys.stderr)
+            return 0 if ok else 1
+        if args.serve:
+            ok, msg = serve_hf_gui_model(args.serve, port=args.port)
+            print(msg, file=sys.stdout if ok else sys.stderr)
+            return 0 if ok else 1
+        if args.pick:
+            return interactive_pick_model(cfg)
+        rep = build_model_catalog_report(cfg)
+        if args.json:
+            print(json.dumps(rep, indent=2))
+        else:
+            print_catalog_table(rep)
+        return 0
+    if cmd == "bench":
+        cfg = ap.load_policy()
+        if not args.json:
+            print("=== Obuntu Computer-Use Model Benchmark (5 Offline Tests) ===\n")
+        report = run_computer_benchmark(args.targets, cfg, apply_best=args.apply, quiet=args.json)
+        if args.json:
+            print(json.dumps(report, indent=2))
+        else:
+            if not report["results"]:
+                print("No models available to benchmark. Pull a local model (`ollama pull qwen3:8b`) or connect a provider (`obuntu-ai connect`).")
+                return 1
+            if report["recommended"]:
+                print(f"\nBest computer-use model: {report['recommended']}")
+            if report["applied"]:
+                print(f"Saved as default computer pilot route: routes.computer = {report['applied']}")
+            elif report["recommended"]:
+                print(f"Apply anytime: obuntu-ai route computer {report['recommended']}")
+        return 0 if any(not r.get("error") for r in report["results"]) else 1
+
+    if cmd == "browser":
+        bcmd = args.browser_cmd
+        barg = " ".join(args.arg).strip()
+        if bcmd == "enable":
+            print(set_browser_cdp_opt_in(True))
+            return 0
+        if bcmd == "disable":
+            print(set_browser_cdp_opt_in(False))
+            return 0
+        if bcmd == "launch":
+            ok, msg = launch_cdp_browser(barg)
+            print(msg)
+            return 0 if ok else 1
+        port = discover_cdp_port()
+        if bcmd == "status":
+            tabs = list_tabs(port) if port else []
+            info = {"cdp_active": port is not None, "port": port, "installed_browser": detect_chromium_browser(), "tabs": len(tabs)}
+            if args.json:
+                print(json.dumps(info, indent=2))
+            else:
+                print(f"CDP active:        {info['cdp_active']}" + (f" (127.0.0.1:{port}, {len(tabs)} tabs)" if port else ""))
+                print(f"Chromium browser:  {info['installed_browser'] or 'none (Firefox uses AT-SPI2 + OCR)'}")
+                if not port:
+                    print("Launch CDP browser: obuntu-computer browser launch [url]")
+                    print("Auto-enable on `obuntu-launch browser`: obuntu-computer browser enable")
+            return 0
+        if bcmd == "tabs":
+            tabs = list_tabs(port)
+            if args.json:
+                print(json.dumps(tabs, indent=2))
+            elif not tabs:
+                print("No CDP tabs found (start with `obuntu-computer browser launch`).")
+            else:
+                for t in tabs:
+                    print(f"  #{t['index']:2d}  {t['title'][:52]:52s}  {t['url'][:70]}")
+            return 0
+        if bcmd == "tab":
+            ok, msg = activate_tab(barg, port=port)
+            print(msg)
+            return 0 if ok else 1
+        if bcmd == "open":
+            ok, msg = open_tab(barg, port=port)
+            print(msg)
+            return 0 if ok else 1
+        if bcmd == "close":
+            ok, msg = close_tab(barg, port=port)
+            print(msg)
+            return 0 if ok else 1
+        return 1
+
+    if cmd == "macro":
+        mcmd = args.macro_cmd
+        if mcmd == "list":
+            names = list_macro_names()
+            if not names:
+                print("No saved macros yet. Record one with `obuntu-computer macro record <name>` or save your last run with `obuntu-computer macro save-last <name>`.")
+                return 0
+            print("=== Obuntu Saved Semantic Macros ===")
+            for nm in names:
+                m = load_macro(nm) or {}
+                ps = f" params={m.get('params')}" if m.get("params") else ""
+                print(f"  - {nm:20s} ({len(m.get('steps') or [])} steps{ps})  {m.get('description', '')}")
+            return 0
+        if mcmd == "record" and (args.gui or not sys.stdin.isatty()):
+            from computer import control as CT
+            from computer.macro_gui import form_ask, record_macro_gui
+            if not CT.acquire("macro-recorder", "recording a macro", wait=False):
+                who = CT.friendly((CT.read() or {}).get("owner", ""))
+                r = form_ask({"title": "Waiting for control", "icon": "󰑋",
+                              "text": f"{who} is in control right now. The recorder starts as soon as it hands back.",
+                              "ok": "Wait", "cancel": "Cancel"})
+                if not r or not r.get("ok") or not CT.acquire("macro-recorder", "recording a macro"):
+                    print(f"Not started: {who} is in control.")
+                    return 3
+            try:
+                with SessionA11yScope():
+                    ok, msg = record_macro_gui(args.name, description=args.desc)
+            finally:
+                CT.release("macro-recorder")
+            if msg != "no-gui":
+                print(msg)
+                return 0 if ok else 1
+            if not sys.stdin.isatty():
+                print("The Obuntu shell isn't running, so the recorder can't open. "
+                      "Run `obuntu-computer macro record NAME` in a terminal instead.", file=sys.stderr)
+                return 1
+        if not args.name:
+            print(f"Usage: obuntu-computer macro {mcmd} <name>", file=sys.stderr)
+            return 1
+        if mcmd == "show":
+            m = load_macro(args.name)
+            if not m:
+                print(f"Macro '{args.name}' not found.", file=sys.stderr)
+                return 1
+            print(json.dumps(m, indent=2))
+            return 0
+        if mcmd == "delete":
+            ok, msg = delete_macro(args.name)
+            print(msg)
+            return 0 if ok else 1
+        if mcmd == "save-last":
+            ok, msg = save_macro_from_last(args.name, description=args.desc)
+            print(msg)
+            return 0 if ok else 1
+        if mcmd == "record":
+            with SessionA11yScope():
+                ok, msg = record_macro_interactive(args.name, description=args.desc)
+            print(msg)
+            return 0 if ok else 1
+        if mcmd == "play":
+            if not args.dry_run and not take_control_or_wait("macro", timeout_s=None):
+                return 3
+            pol = ap.load_full_policy()
+            confirm_en = False if args.no_confirm else bool(pol["computer"].get("require_confirmation", True))
+            clear_control_flags()
+            hud_m = HudController(model_label=f"macro:{args.name}")
+            mon_m = HumanOverrideMonitor(enable_mouse_takeover=bool(pol["computer"].get("mouse_takeover", True)) and not args.dry_run)
+            act_m = WaylandActuator(monitor=mon_m, dry_run=args.dry_run)
+            with SessionA11yScope():
+                mon_m.start()
+                try:
+                    ok, msg = play_macro(
+                        args.name,
+                        " ".join(args.params),
+                        actuator=act_m,
+                        hud=hud_m,
+                        monitor=mon_m,
+                        confirm_enabled=confirm_en,
+                        redact_pii=bool(pol["ai"].get("redact_pii", True)),
+                    )
+                    hud_m.flash_and_clear("done" if ok else "aborted", msg, hold_s=1.2)
+                finally:
+                    mon_m.stop()
+                    act_m.close()
+                    if not args.dry_run:
+                        from computer import control as CT
+                        CT.release("macro")
+            print(msg)
+            return 0 if ok else 1
+        return 1
+
+    if cmd == "read":
+        cfg = ap.load_policy()
+        with SessionA11yScope():
+            ok, txt = extract_screen_text(redact_pii=bool(cfg.get("redact_pii", True)))
+        if args.json:
+            print(json.dumps({"ok": ok, "text": txt}, indent=2))
+        else:
+            print(txt)
+        return 0 if ok else 1
+
+    if cmd == "observe":
+        cfg = ap.load_policy()
+        with SessionA11yScope():
+            st = observe_desktop(
+                tier=args.tier,
+                need_som=bool(args.som),
+                include_grid=args.grid,
+                som_out_path=args.som,
+                redact_pii=bool(cfg.get("redact_pii", True)),
+            )
+        try:
+            if args.json:
+                print(json.dumps({
+                    "active_window": st.active_window,
+                    "windows": st.windows,
+                    "cursor": list(st.cursor),
+                    "tiers_used": st.tiers_used,
+                    "som_image": st.som_image_path,
+                    "elements": [e.to_dict() for e in st.elements],
+                }, indent=2))
+            else:
+                print(format_for_model(st, compact=False))
+                if st.som_image_path:
+                    print(f"\nSet-of-Mark image saved to: {st.som_image_path}")
+        finally:
+            # Clean internal temp capture while preserving explicit --som destination
+            if st.screenshot_path:
+                pathlib.Path(st.screenshot_path).unlink(missing_ok=True)
+        return 0
+
+    if cmd in ("run", "guide"):
+        goal = " ".join(args.goal)
+        def on_ev(ev):
+            if not args.json:
+                if ev.get("type") == "plan":
+                    print("Plan:", flush=True)
+                    for n, st in enumerate(ev.get("steps", []), 1):
+                        print(f"  {n}. [{st['kind']}] {st['instruction']}", flush=True)
+                    return
+                if ev.get("type") == "plan_step":
+                    print(f"-- step {ev['index'] + 1}/{ev['total']}: {ev['state']}", flush=True)
+                    return
+                if "action" not in ev:
+                    return
+                a = ev["action"]
+                print(f"[{ev['step']}] ({ev['backend']}) {a['action']} {a.get('target') or a.get('text', '')[:40]} — {a['say']}", flush=True)
+        res = run_computer_task(
+            goal,
+            guide_only=(cmd == "guide"),
+            provider=args.provider,
+            model=args.model,
+            use_vision=args.vision,
+            max_steps=args.max_steps,
+            dry_run=getattr(args, "dry_run", False),
+            require_confirmation=(False if getattr(args, "no_confirm", False) else None),
+            save_macro=getattr(args, "save_macro", None),
+            on_event=on_ev,
+            backend=getattr(args, "backend", "auto"),
+            background=getattr(args, "background", False),
+            task_id=getattr(args, "task_id", None),
+            plan=getattr(args, "plan", None),
+        )
+        if args.json:
+            print(json.dumps(res, indent=2))
+        else:
+            if res.get("note"):
+                print(f"Note: {res['note']}")
+            print(f"\n[{res['status'].upper()}] {res['summary']} ({res['steps']} step(s), {res['backend']})")
+            if res["status"] == "offline":
+                rd = pilot_readiness()
+                if not rd["ready"]:
+                    print(rd["detail"])
+            if res.get("macro_saved"):
+                print(f"Macro: {res['macro_saved']}")
+        return 0 if res["ok"] else 1
+
+    # Direct one-shot primitives (voice commands and MCP agents come through here too)
+    ctl_name = re.sub(r"[^a-z0-9:_-]", "", os.environ.get("OBUNTU_CONTROL_OWNER", "obuntu-computer").lower())[:40] or "obuntu-computer"
+    holds_control = cmd in ACTING_PRIMITIVES and not getattr(args, "dry_run", False)
+    if holds_control:
+        import lockstate
+        if lockstate.is_locked(0):          # nothing is done behind the lock screen (and never typed into it)
+            print(lockstate.refusal(), file=sys.stderr)
+            return 4
+    if holds_control and not take_control_or_wait(ctl_name):
+        return 3
+    hud = HudController(model_label="cli")
+    act = WaylandActuator()
+    st_list: list[ScreenState] = []
+    try:
+        with SessionA11yScope():
+            if cmd == "click":
+                st = observe_desktop(tier="auto", hud=hud)
+                st_list.append(st)
+                res = resolve_target(args.target, st)
+                if not res and "ocr" not in st.tiers_used:
+                    st = observe_desktop(tier="full", hud=hud)
+                    st_list.append(st)
+                    res = resolve_target(args.target, st)
+                if not res:
+                    print(f"Target not found: {args.target}", file=sys.stderr)
+                    return 1
+                cx, cy, rect, lbl, el = res
+                hud.update(status="active", caption=f"Clicking {lbl}", target_rect=rect, target_label=lbl, ripple=(cx, cy))
+                btn = "right" if args.right else ("middle" if args.middle else "left")
+                ok, msg = act.click_element(
+                    cx,
+                    cy,
+                    el=el,
+                    button=btn,
+                    double=args.double,
+                    triple=args.triple,
+                    expected_window_addr=str(st.active_window.get("address", "")),
+                )
+                log_computer_audit("click", {"target": args.target}, status="ok" if ok else "err")
+                hud.flash_and_clear("done" if ok else "aborted", msg, hold_s=0.6)
+                print(msg)
+                return 0 if ok else 1
+
+            if cmd == "hover":
+                st = observe_desktop(tier="auto", hud=hud)
+                st_list.append(st)
+                res = resolve_target(args.target, st)
+                if not res and "ocr" not in st.tiers_used:
+                    st = observe_desktop(tier="full", hud=hud)
+                    st_list.append(st)
+                    res = resolve_target(args.target, st)
+                if not res:
+                    print(f"Target not found: {args.target}", file=sys.stderr)
+                    return 1
+                cx, cy, rect, lbl, _ = res
+                hud.update(status="active", caption=f"Hovering {lbl}", target_rect=rect, target_label=lbl)
+                ok, msg = act.hover(cx, cy)
+                hud.clear()
+                print(msg)
+                return 0 if ok else 1
+
+            if cmd == "drag":
+                st = observe_desktop(tier="auto", hud=hud)
+                st_list.append(st)
+                r1 = resolve_target(args.from_target, st)
+                r2 = resolve_target(args.to_target, st)
+                if (not r1 or not r2) and "ocr" not in st.tiers_used:
+                    st = observe_desktop(tier="full", hud=hud)
+                    st_list.append(st)
+                    r1 = resolve_target(args.from_target, st)
+                    r2 = resolve_target(args.to_target, st)
+                if not r1 or not r2:
+                    print(f"Drag endpoints not found: {args.from_target} -> {args.to_target}", file=sys.stderr)
+                    return 1
+                hud.update(status="active", caption=f"Dragging {r1[3]} -> {r2[3]}", target_rect=r2[2], target_label=r2[3], ripple=(r1[0], r1[1]))
+                ok, msg = act.drag(r1[0], r1[1], r2[0], r2[1], button=args.button, expected_window_addr=str(st.active_window.get("address", "")))
+                log_computer_audit("drag", {"from": args.from_target, "to": args.to_target}, status="ok" if ok else "err")
+                hud.flash_and_clear("done" if ok else "aborted", msg, hold_s=0.6)
+                print(msg)
+                return 0 if ok else 1
+
+            if cmd == "scroll":
+                pos = None
+                if args.target:
+                    st = observe_desktop(tier="auto", hud=hud)
+                    st_list.append(st)
+                    res = resolve_target(args.target, st)
+                    if res:
+                        pos = (res[0], res[1])
+                ok, msg = act.scroll(args.direction, args.amount, pos=pos)
+                print(msg)
+                return 0 if ok else 1
+
+            if cmd == "type":
+                st = observe_desktop(tier="auto", hud=hud)
+                st_list.append(st)
+                target_pos = None
+                el = None
+                if args.target:
+                    res = resolve_target(args.target, st)
+                    if not res and "ocr" not in st.tiers_used:
+                        st = observe_desktop(tier="full", hud=hud)
+                        st_list.append(st)
+                        res = resolve_target(args.target, st)
+                    if not res:
+                        print(f"Target field not found: {args.target}", file=sys.stderr)
+                        return 1
+                    cx, cy, rect, lbl, el = res
+                    target_pos = (cx, cy)
+                    hud.update(status="active", caption=f"Typing into {lbl}", target_rect=rect, target_label=lbl, ripple=(cx, cy))
+                ok, msg = act.type_into_element(
+                    args.text,
+                    target_pos=target_pos,
+                    el=el,
+                    expected_window_addr=str(st.active_window.get("address", "")),
+                    submit=args.submit,
+                )
+                log_computer_audit("type", {"target": args.target, "text": args.text, "submit": args.submit}, status="ok" if ok else "err")
+                hud.clear()
+                print(msg)
+                return 0 if ok else 1
+
+            if cmd == "recipe":
+                _, _, aw_live, _ = get_hyprland_context()
+                rarg = " ".join(args.arg)
+                ok, msg = run_recipe(
+                    args.name,
+                    rarg,
+                    str(aw_live.get("class", "")),
+                    act,
+                    expected_window_addr=str(aw_live.get("address", "")),
+                    hud=hud,
+                )
+                log_computer_audit("recipe", {"name": args.name, "arg": rarg}, status="ok" if ok else "err")
+                print(msg)
+                return 0 if ok else 1
+
+            if cmd == "key":
+                ok, msg = act.press_key(args.combo)
+                log_computer_audit("key", {"combo": args.combo}, status="ok" if ok else "err")
+                print(msg)
+                return 0 if ok else 1
+
+            if cmd == "open-app":
+                _, wins_live, _, _ = get_hyprland_context()
+                ok, msg = act.open_app(args.name, wins_live)
+                log_computer_audit("open_app", {"name": args.name}, status="ok" if ok else "err")
+                print(msg)
+                return 0 if ok else 1
+
+            if cmd == "open-url":
+                ok, msg = act.open_url(args.url)
+                log_computer_audit("open_url", {"url": args.url}, status="ok" if ok else "err")
+                print(msg)
+                return 0 if ok else 1
+
+            if cmd == "focus":
+                _, wins_live, _, _ = get_hyprland_context()
+                ok, msg = act.focus_window(args.query, wins_live)
+                print(msg)
+                return 0 if ok else 1
+
+            if cmd == "annotate":
+                lbl = " ".join(args.label)
+                rect = Rect(args.x, args.y, args.w, args.h)
+                hud.update(status="guide", caption=lbl, target_rect=rect, target_label=lbl)
+                time.sleep(max(0.2, min(args.duration, 30.0)))
+                hud.clear()
+                return 0
+    finally:
+        for s in st_list:
+            cleanup_state_files(s)
+        act.close()
+        if holds_control:
+            from computer import control as CT
+            CT.release(ctl_name)
+
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

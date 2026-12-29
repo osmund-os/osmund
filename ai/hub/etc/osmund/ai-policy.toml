@@ -1,0 +1,59 @@
+# Obuntu AI Data Boundary, Universal Providers & Computer Control Policy
+[ai]
+# local  = 100% on-device inference only (Ollama / local OpenAI-compatible servers)
+# hybrid = local + connected subscriptions & direct APIs (respects approved_cloud_providers)
+# cloud  = prefer configured cloud/subscription routes first, fall back to local
+mode = "local"
+
+# backend: "auto" (uses routing table -> local/configured providers), "ollama", or "openai-compat"
+backend = "auto"
+ollama_url = "http://127.0.0.1:11434"
+openai_compat_url = ""
+openai_compat_api_key_env = "OBUNTU_AI_API_KEY"
+
+# "auto" picks ~/.config/obuntu/ai-providers.toml -> ai-model -> obuntu-sys -> best local model.
+# Never locked to a single model — use `obuntu-ai discover`, `obuntu-ai providers`, `obuntu-ai route`.
+model = "auto"
+ollama_model = "auto"
+vision_model = "auto"
+
+# Hardware, privacy & cloud/subscription boundary controls
+auto_unload_minutes = 5
+redact_pii = true
+allow_cloud_providers = false
+allow_subscriptions = false
+approved_cloud_providers = []
+log_audit_trail = true
+
+[computer]
+# Built-in hybrid semantic-first desktop control (AT-SPI2 + local OCR + optional Set-of-Mark vision)
+enabled = true
+# Require explicit human approval overlay before sensitive actions (passwords, delete, send, sudo, pay)
+require_confirmation = true
+# Deliberate physical mouse movement override for Pilot (yields control when user yanks the mouse)
+mouse_takeover = true
+# Co-Pilot mode for external MCP agents: false lets you move your mouse freely while an agent works
+# (use HUD Pause / Super+Alt+Enter to pause, or Esc Esc to stop). true enables deliberate mouse-yank pause.
+mcp_mouse_takeover = false
+# Keep raw desktop screenshots local unless explicitly opted in (semantic text + OCR still work!)
+allow_cloud_screenshots = false
+# Even when cloud screenshots are allowed, Pilot NEVER sends one while Microsoft Teams, a chat or
+# mail app (Slack, Discord, WhatsApp, Signal, Telegram, Thunderbird, Evolution, Outlook/Gmail), a
+# password manager (KeePassXC, Bitwarden, 1Password, Proton Pass), an authentication prompt or the
+# lock screen is on the captured workspace: it falls back to redacted text. Add more apps here
+# (matched against window class and title; always enforced, users cannot remove these). Users can
+# add their own in ~/.config/obuntu/pilot.json under the same key.
+cloud_screenshot_block_apps = []
+# Let AI read the clipboard's text when a call asks for it (MCP computer_observe include_clipboard).
+# Off: AI only learns "clipboard has text", never what is in it.
+allow_clipboard_read = false
+# Maximum automated steps per single task run
+max_steps = 20
+# Allow external MCP clients (Claude Code, Codex, OpenCode, Gemini CLI, etc.) to invoke computer tools
+allow_mcp_control = true
+# Let a person tick "Always allow" for an outside AI agent (what it may do is stored per person in
+# ~/.config/obuntu/computer-grants.json). false = every new session of every agent asks again.
+# Risky single actions (send, buy, post, delete, sign in) always ask, whatever is remembered.
+remember_grants = true
+# Local loopback Chrome DevTools Protocol bridge for Chromium/Brave/Chrome DOM + tabs ("auto" | "off")
+browser_cdp = "auto"

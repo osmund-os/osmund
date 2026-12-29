@@ -1,0 +1,11 @@
+[package]
+name = "osmund-ai-core"
+description = "OSmund AI threads contract (pure std data/stream/usage/theme/cli layer)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+libc = "0.2"

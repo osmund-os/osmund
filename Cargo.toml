@@ -7,11 +7,12 @@ members = [
     "runtimes/abi-core",
     "os/headless/crates/osmund-headless",
 ]
-# Native AOT runtimes and Windows Win32/SIMD suites own dedicated workspaces with
-# targeted unsafe FFI/SIMD boundaries while path-depending on core/crates/osmund-*.
+# Native AOT runtimes, Windows Win32/SIMD suites, and AI FFI/ORT binaries own dedicated workspaces
+# with targeted unsafe FFI/SIMD boundaries while path-depending on core/crates/osmund-*.
 exclude = [
     "runtimes/win-aot",
     "os/windows/rust/obuntu-win",
+    "ai/crates",
 ]
 
 [workspace.package]

@@ -1,0 +1,64 @@
+name: CI Local AI & LLM Tuner
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'ai/**'
+      - '.github/workflows/ci-ai.yml'
+  pull_request:
+    paths:
+      - 'ai/**'
+      - '.github/workflows/ci-ai.yml'
+
+jobs:
+  weight-hygiene:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Enforce zero model weights or large binaries in git
+        run: |
+          bad_ext=$(git ls-files 'ai/' | grep -iE '\.(gguf|onnx|safetensors|pt|pth|ckpt|bin|parquet|sqlite|db)$' || true)
+          if [ -n "$bad_ext" ]; then
+            echo "ERROR: model weights / binary artifacts must live on Hugging Face, not in git:" >&2
+            echo "$bad_ext" >&2
+            exit 1
+          fi
+          big=$(find ai -type f -size +10M 2>/dev/null || true)
+          if [ -n "$big" ]; then
+            echo "ERROR: file(s) larger than 10 MB committed under ai/:" >&2
+            echo "$big" >&2
+            exit 1
+          fi
+
+  native-llm-patches:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile and run native C++ LLM optimization patch tests
+        run: |
+          g++ -O2 -std=c++17 -pthread -Iai/llm-tune/native ai/llm-tune/native/test_patches.cpp -o /tmp/test_patches
+          /tmp/test_patches
+
+  rust-ai-crates:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Run osmund-ai-core & osmund-s1 CPU unit tests
+        working-directory: ai/crates
+        run: cargo test --workspace --all-targets
+
+  python-cpu-tests:
+    runs-on: ubuntu-latest
+    env:
+      CUDA_VISIBLE_DEVICES: ""
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install CPU-only Python test dependencies
+        run: python3 -m pip install --quiet pillow numpy onnx onnxruntime
+      - name: Run OSmund AI hub, llm-tune, OCR v2, datasets, and Gym CPU unit tests
+        run: bash ai/scripts/run-ai-tests.sh
