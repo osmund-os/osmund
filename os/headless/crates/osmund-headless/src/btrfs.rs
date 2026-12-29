@@ -252,6 +252,13 @@ impl FileManifestSnapshotBackend {
         fs::write(&self.manifest_path, buf)
             .map_err(|e| format!("failed to write '{}': {e}", self.manifest_path.display()))
     }
+    /// Appends an already-created snapshot record atomically to the manifest.
+    pub fn append_snapshot(&self, snap: SystemSnapshot) -> Result<SystemSnapshot, String> {
+        let mut snaps = self.read_all()?;
+        snaps.push(snap.clone());
+        self.write_all(&snaps)?;
+        Ok(snap)
+    }
 }
 
 impl SnapshotBackend for FileManifestSnapshotBackend {
@@ -350,7 +357,12 @@ impl SnapshotBackend for BtrfsCommandBackend {
             let stderr = String::from_utf8_lossy(&output.stderr);
             return Err(format!("btrfs snapshot failed: {}", stderr.trim()));
         }
-        self.manifest.create_snapshot(description, now_unix)
+        let snap = SystemSnapshot {
+            id,
+            created_utc: format!("unix:{now_unix}"),
+            description: redact_pii(description),
+        };
+        self.manifest.append_snapshot(snap)
     }
 
     fn prune_snapshots(&self, retain_count: usize) -> Result<Vec<String>, String> {

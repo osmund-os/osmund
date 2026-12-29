@@ -1,18 +1,19 @@
 //! Local `osmund-mcp` server (`HeadlessMcpServer`) and zero-dependency JSON-RPC 2.0 stdio bridge.
 //!
 //! Implements `osmund_mcp::McpToolProvider` with:
+//! - Strict RFC-8259 JSON parsing via `osmund_doctor_core::json::parse_json` (immune to string-smuggling)
 //! - Full MCP protocol negotiation across `osmund_mcp::SUPPORTED_PROTOCOL_VERSIONS`
 //! - Native `headless_*` tools PLUS `osmund-local` / `obuntu-local` compatibility aliases
-//! - PII redaction via `osmund_core::{AuditReport::redacted, HealthSnapshot::redacted}`
+//! - PII redaction via `osmund_core::{redact_pii, HealthSnapshot::redacted}`
 //! - 4-tier 0%-idle LLM planning, approval-hash-gated doctor playbooks, and virtual session browser plans
 
-use std::borrow::Cow;
 use std::fmt::Write as _;
 use std::sync::Mutex;
 
 use osmund_core::{
     AuditReport, CePlusControl, ControlStatus, OsAdapter, OsKind, SecurityAuditor, CE_PLUS_STANDARD,
 };
+use osmund_doctor_core::json::{parse_json, JsonObject, JsonValue};
 use osmund_doctor_core::RedactedCrashReport;
 use osmund_mcp::{is_supported_protocol_version, McpToolProvider, SUPPORTED_PROTOCOL_VERSIONS};
 
@@ -42,31 +43,37 @@ impl HeadlessMcpServer {
         }
     }
 
-    /// Processes a single JSON-RPC 2.0 request line (for `osmund-headless mcp-stdio`).
+    /// Processes a single JSON-RPC 2.0 request line (for `osmund-headless mcp-stdio`)
+    /// using the strict RFC-8259 parser from `osmund-doctor-core`.
     pub fn handle_jsonrpc_line(&self, line: &str) -> String {
         let trimmed = line.trim();
-        let id_raw = extract_json_id_cow(trimmed);
-        let Some(method) = extract_json_str_cow(trimmed, "method") else {
+        let Ok(JsonValue::Object(req)) = parse_json(trimmed) else {
+            return "{\"jsonrpc\":\"2.0\",\"id\":null,\"error\":{\"code\":-32700,\"message\":\"parse error: expected JSON object\"}}".into();
+        };
+
+        let id_raw = format_json_id(req.get("id"));
+        let Some(method) = req.get_str("method") else {
             return format!(
                 "{{\"jsonrpc\":\"2.0\",\"id\":{id_raw},\"error\":{{\"code\":-32600,\"message\":\"missing method\"}}}}"
             );
         };
 
-        match method.as_ref() {
+        let params = req.get_object("params");
+
+        match method {
             "initialize" => {
-                let negotiated = extract_json_str_cow(trimmed, "protocolVersion")
+                let negotiated = params
+                    .and_then(|p| p.get_str("protocolVersion"))
                     .filter(|v| is_supported_protocol_version(v))
                     .unwrap_or_else(|| {
-                        Cow::Borrowed(
-                            SUPPORTED_PROTOCOL_VERSIONS
-                                .last()
-                                .copied()
-                                .unwrap_or("2024-11-05"),
-                        )
+                        SUPPORTED_PROTOCOL_VERSIONS
+                            .last()
+                            .copied()
+                            .unwrap_or("2024-11-05")
                     });
                 format!(
                     "{{\"jsonrpc\":\"2.0\",\"id\":{id_raw},\"result\":{{\"protocolVersion\":\"{}\",\"serverInfo\":{{\"name\":\"{}\",\"version\":\"{}\"}},\"capabilities\":{{\"tools\":{{}}}}}}}}",
-                    json_escape(&negotiated),
+                    json_escape(negotiated),
                     json_escape(self.server_name()),
                     env!("CARGO_PKG_VERSION")
                 )
@@ -91,12 +98,16 @@ impl HeadlessMcpServer {
                 out
             }
             "tools/call" => {
-                let Some(tool_name) = extract_json_str_cow(trimmed, "name") else {
+                let Some(tool_name) = params.and_then(|p| p.get_str("name")) else {
                     return format!(
-                        "{{\"jsonrpc\":\"2.0\",\"id\":{id_raw},\"error\":{{\"code\":-32602,\"message\":\"missing tool name\"}}}}"
+                        "{{\"jsonrpc\":\"2.0\",\"id\":{id_raw},\"error\":{{\"code\":-32602,\"message\":\"missing params.name\"}}}}"
                     );
                 };
-                match self.call_tool(&tool_name, trimmed) {
+                let empty_args = JsonObject::new();
+                let args_obj = params
+                    .and_then(|p| p.get_object("arguments"))
+                    .unwrap_or(&empty_args);
+                match self.call_tool_object(tool_name, args_obj) {
                     Ok(payload) => {
                         let mut out =
                             String::with_capacity(payload.len() + (payload.len() >> 2) + 96);
@@ -124,39 +135,8 @@ impl HeadlessMcpServer {
             ),
         }
     }
-}
 
-impl McpToolProvider for HeadlessMcpServer {
-    fn server_name(&self) -> &'static str {
-        "osmund-headless"
-    }
-
-    fn tool_names(&self) -> Vec<&'static str> {
-        vec![
-            "headless_state",
-            "headless_security_audit",
-            "headless_doctor_diagnose",
-            "headless_doctor_fix",
-            "headless_doctor_playbooks",
-            "headless_sandbox_plan",
-            "headless_session_allocate",
-            "headless_session_browser_plan",
-            "headless_snapshots_list",
-            "headless_snapshot_create",
-            "headless_reboot_status",
-            "headless_boot_verify",
-            "headless_llm_plan",
-            "headless_redact_crash_report",
-            // Drop-in `osmund-local` / `obuntu-local` compatibility aliases
-            "obuntu_state",
-            "obuntu_system_health",
-            "obuntu_security_audit",
-            "obuntu_snapshots_list",
-            "obuntu_llm_plan",
-        ]
-    }
-
-    fn call_tool(&self, name: &str, args_json: &str) -> Result<String, String> {
+    fn call_tool_object(&self, name: &str, args: &JsonObject) -> Result<String, String> {
         match name {
             "headless_state" | "obuntu_state" => {
                 let snap = self.node.health_snapshot()?.redacted();
@@ -213,8 +193,8 @@ impl McpToolProvider for HeadlessMcpServer {
                 Ok(out)
             }
             "headless_doctor_diagnose" | "obuntu_system_health" => {
-                let engine = self.node.doctor_engine(self.now_unix, true);
-                let findings = engine.diagnose();
+                let runner = self.node.static_doctor(self.now_unix, true);
+                let findings = runner.diagnose();
                 let items: Vec<String> = findings
                     .iter()
                     .map(|f| {
@@ -236,11 +216,10 @@ impl McpToolProvider for HeadlessMcpServer {
                 ))
             }
             "headless_doctor_fix" => {
-                let dry_run =
-                    !args_json.contains("\"apply\":true") && !args_json.contains("\"apply\": true");
-                let engine = self.node.doctor_engine(self.now_unix, dry_run);
-                let findings = engine.diagnose();
-                let outcomes = engine.repair_all(&findings);
+                let dry_run = !args.get_bool("apply").unwrap_or(false);
+                let runner = self.node.static_doctor(self.now_unix, dry_run);
+                let findings = runner.diagnose();
+                let outcomes = runner.repair_all(&findings);
                 let items: Vec<String> = outcomes
                     .iter()
                     .map(|o| {
@@ -272,18 +251,16 @@ impl McpToolProvider for HeadlessMcpServer {
                 ))
             }
             "headless_sandbox_plan" => {
-                let agent_id =
-                    extract_json_string(args_json, "agent_id").unwrap_or_else(|| "agent-01".into());
-                let workspace = extract_json_string(args_json, "workspace")
+                let agent_id = args.get_str("agent_id").unwrap_or("agent-01").to_string();
+                let workspace = args
+                    .get_str("workspace")
+                    .map(str::to_string)
                     .unwrap_or_else(|| format!("/var/lib/osmund-agents/{agent_id}/workspace"));
-                let cmd_str = extract_json_string(args_json, "command")
-                    .unwrap_or_else(|| "sh -c true".into());
+                let cmd_str = args.get_str("command").unwrap_or("sh -c true");
                 let command: Vec<String> = cmd_str.split_whitespace().map(str::to_string).collect();
 
                 let mut cfg = SandboxConfig::minimal(agent_id, workspace, command);
-                if args_json.contains("\"allow_net\":true")
-                    || args_json.contains("\"allow_net\": true")
-                {
+                if args.get_bool("allow_net").unwrap_or(false) {
                     cfg.network = SandboxNetworkMode::AllowOutbound;
                 }
                 let plan = build_bwrap_plan(&cfg)?;
@@ -305,13 +282,14 @@ impl McpToolProvider for HeadlessMcpServer {
                 ))
             }
             "headless_session_allocate" => {
-                let agent_id = extract_json_string(args_json, "agent_id")
+                let agent_id = args
+                    .get_str("agent_id")
                     .ok_or_else(|| "missing required string field 'agent_id'".to_string())?;
                 let mut guard = self
                     .sessions
                     .lock()
                     .map_err(|_| "session allocator mutex poisoned".to_string())?;
-                let session = guard.allocate(&agent_id)?;
+                let session = guard.allocate(agent_id)?;
                 Ok(format!(
                     "{{\"agent_id\":\"{}\",\"wayland_display\":\"{}\",\"cdp_port\":{},\"cdp_bind_addr\":\"{}\",\"cdp_url\":\"{}\",\"xdg_runtime_dir\":\"{}\",\"workspace_dir\":\"{}\",\"browser_profile_dir\":\"{}\"}}",
                     json_escape(&session.agent_id),
@@ -325,18 +303,18 @@ impl McpToolProvider for HeadlessMcpServer {
                 ))
             }
             "headless_session_browser_plan" => {
-                let agent_id = extract_json_string(args_json, "agent_id")
+                let agent_id = args
+                    .get_str("agent_id")
                     .ok_or_else(|| "missing required string field 'agent_id'".to_string())?;
-                let binary =
-                    extract_json_string(args_json, "binary").unwrap_or_else(|| "chromium".into());
+                let binary = args.get_str("binary").unwrap_or("chromium");
                 let mut guard = self
                     .sessions
                     .lock()
                     .map_err(|_| "session allocator mutex poisoned".to_string())?;
-                let session = guard.allocate(&agent_id)?;
+                let session = guard.allocate(agent_id)?;
                 let wl = build_virtual_wayland_plan(&session, 1920, 1080);
-                let browser = build_isolated_browser_plan(&session, &binary)?;
-                let args: Vec<String> = browser
+                let browser = build_isolated_browser_plan(&session, binary)?;
+                let args_vec: Vec<String> = browser
                     .args
                     .iter()
                     .map(|a| format!("\"{}\"", json_escape(a)))
@@ -347,7 +325,7 @@ impl McpToolProvider for HeadlessMcpServer {
                     json_escape(&wl.wayland_display),
                     json_escape(&browser.cdp_endpoint),
                     json_escape(&browser.binary),
-                    args.join(","),
+                    args_vec.join(","),
                 ))
             }
             "headless_snapshots_list" | "obuntu_snapshots_list" => {
@@ -366,9 +344,8 @@ impl McpToolProvider for HeadlessMcpServer {
                 Ok(format!("{{\"snapshots\":[{}]}}", items.join(",")))
             }
             "headless_snapshot_create" => {
-                let desc = extract_json_string(args_json, "description")
-                    .unwrap_or_else(|| "manual-mcp-snapshot".into());
-                let snap = self.node.create_snapshot(&desc)?;
+                let desc = args.get_str("description").unwrap_or("manual-mcp-snapshot");
+                let snap = self.node.create_snapshot(desc)?;
                 Ok(format!(
                     "{{\"id\":\"{}\",\"created_utc\":\"{}\",\"description\":\"{}\"}}",
                     json_escape(&snap.id),
@@ -446,9 +423,11 @@ impl McpToolProvider for HeadlessMcpServer {
                 ))
             }
             "headless_llm_plan" | "obuntu_llm_plan" => {
-                let model = extract_json_string(args_json, "model")
-                    .unwrap_or_else(|| "osmund-local-coder-7b-q4".into());
-                let size_mb = extract_json_u64(args_json, "size_mb").unwrap_or(4_500);
+                let model = args.get_str("model").unwrap_or("osmund-local-coder-7b-q4");
+                let size_mb = args
+                    .get("size_mb")
+                    .and_then(JsonValue::as_u64)
+                    .unwrap_or(4_500);
                 let plan =
                     compute_four_tier_plan(&self.node.state().hardware_profile, model, size_mb)?;
                 Ok(format!(
@@ -467,11 +446,11 @@ impl McpToolProvider for HeadlessMcpServer {
                 ))
             }
             "headless_redact_crash_report" => {
-                let component = extract_json_string(args_json, "component")
-                    .unwrap_or_else(|| "osmund-headless".into());
-                let raw_log = extract_json_string(args_json, "raw_log")
+                let component = args.get_str("component").unwrap_or("osmund-headless");
+                let raw_log = args
+                    .get_str("raw_log")
                     .ok_or_else(|| "missing required string field 'raw_log'".to_string())?;
-                let report = RedactedCrashReport::from_raw(OsKind::Headless, component, &raw_log);
+                let report = RedactedCrashReport::from_raw(OsKind::Headless, component, raw_log);
                 Ok(format!(
                     "{{\"os\":\"{}\",\"component\":\"{}\",\"sanitized_excerpt\":\"{}\"}}",
                     report.os,
@@ -481,6 +460,59 @@ impl McpToolProvider for HeadlessMcpServer {
             }
             other => Err(format!("unknown headless MCP tool: '{other}'")),
         }
+    }
+}
+
+impl McpToolProvider for HeadlessMcpServer {
+    fn server_name(&self) -> &'static str {
+        "osmund-headless"
+    }
+
+    fn tool_names(&self) -> Vec<&'static str> {
+        vec![
+            "headless_state",
+            "headless_security_audit",
+            "headless_doctor_diagnose",
+            "headless_doctor_fix",
+            "headless_doctor_playbooks",
+            "headless_sandbox_plan",
+            "headless_session_allocate",
+            "headless_session_browser_plan",
+            "headless_snapshots_list",
+            "headless_snapshot_create",
+            "headless_reboot_status",
+            "headless_boot_verify",
+            "headless_llm_plan",
+            "headless_redact_crash_report",
+            // Drop-in `osmund-local` / `obuntu-local` compatibility aliases
+            "obuntu_state",
+            "obuntu_system_health",
+            "obuntu_security_audit",
+            "obuntu_snapshots_list",
+            "obuntu_llm_plan",
+        ]
+    }
+
+    fn call_tool(&self, name: &str, args_json: &str) -> Result<String, String> {
+        let trimmed = args_json.trim();
+        let parsed_obj = if trimmed.is_empty() {
+            JsonObject::new()
+        } else {
+            match parse_json(trimmed) {
+                Ok(JsonValue::Object(obj)) => obj,
+                Ok(_) => return Err("tool arguments must be a JSON object".into()),
+                Err(e) => return Err(format!("invalid tool arguments JSON: {e}")),
+            }
+        };
+        self.call_tool_object(name, &parsed_obj)
+    }
+}
+
+fn format_json_id(id: Option<&JsonValue>) -> String {
+    match id {
+        Some(JsonValue::Int(n)) => n.to_string(),
+        Some(JsonValue::Str(s)) => format!("\"{}\"", json_escape(s)),
+        _ => "null".into(),
     }
 }
 
@@ -572,63 +604,20 @@ pub fn json_escape(input: &str) -> String {
     out
 }
 
-/// Zero-allocation scanner finding `"key"` followed by `:` and returning the slice after `:`.
-#[inline]
-fn find_json_field_value<'a>(json: &'a str, key: &str) -> Option<&'a str> {
-    let bytes = json.as_bytes();
-    let kbytes = key.as_bytes();
-    let klen = kbytes.len();
-    let mut i = 0;
-    while i + klen + 2 < bytes.len() {
-        if bytes[i] == b'"' && &bytes[i + 1..i + 1 + klen] == kbytes && bytes[i + 1 + klen] == b'"'
-        {
-            let rest = json[i + klen + 2..].trim_start();
-            if let Some(after_colon) = rest.strip_prefix(':') {
-                return Some(after_colon.trim_start());
-            }
-        }
-        i += 1;
-    }
-    None
-}
-
-/// Lightweight, panic-free, zero-needle-allocation extractor for a JSON string value by key name.
+/// Parses `json` as a JSON object and returns the string value for top-level `key`.
 pub fn extract_json_string(json: &str, key: &str) -> Option<String> {
-    let val_part = find_json_field_value(json, key)?;
-    let str_body = val_part.strip_prefix('"')?;
-    parse_json_string_literal(str_body)
+    let JsonValue::Object(obj) = parse_json(json).ok()? else {
+        return None;
+    };
+    obj.get_str(key).map(str::to_string)
 }
 
-/// Lightweight, panic-free, zero-needle-allocation extractor for an unsigned integer JSON field.
+/// Parses `json` as a JSON object and returns the unsigned integer value for top-level `key`.
 pub fn extract_json_u64(json: &str, key: &str) -> Option<u64> {
-    let val_part = find_json_field_value(json, key)?;
-    let end = val_part.bytes().take_while(|b| b.is_ascii_digit()).count();
-    if end == 0 {
-        None
-    } else {
-        val_part[..end].parse::<u64>().ok()
-    }
-}
-
-fn parse_json_string_literal(body: &str) -> Option<String> {
-    let mut out = String::new();
-    let mut chars = body.chars();
-    while let Some(ch) = chars.next() {
-        match ch {
-            '"' => return Some(out),
-            '\\' => match chars.next()? {
-                '"' => out.push('"'),
-                '\\' => out.push('\\'),
-                '/' => out.push('/'),
-                'n' => out.push('\n'),
-                'r' => out.push('\r'),
-                't' => out.push('\t'),
-                other => out.push(other),
-            },
-            c => out.push(c),
-        }
-    }
-    None
+    let JsonValue::Object(obj) = parse_json(json).ok()? else {
+        return None;
+    };
+    obj.get(key).and_then(JsonValue::as_u64)
 }
 
 /// Zero-allocation bitmask check equivalent to `AuditReport::is_complete_ce_plus_pass`.
@@ -674,52 +663,6 @@ const fn status_name(s: ControlStatus) -> &'static str {
         ControlStatus::Pass => "Pass",
         ControlStatus::Warn => "Warn",
         ControlStatus::Fail => "Fail",
-    }
-}
-
-/// Zero-allocation borrowed extractor when the JSON string contains no backslash escapes.
-#[inline]
-fn extract_json_str_cow<'a>(json: &'a str, key: &str) -> Option<Cow<'a, str>> {
-    let val_part = find_json_field_value(json, key)?;
-    let body = val_part.strip_prefix('"')?;
-    for (idx, b) in body.bytes().enumerate() {
-        if b == b'"' {
-            return Some(Cow::Borrowed(&body[..idx]));
-        }
-        if b == b'\\' {
-            return parse_json_string_literal(body).map(Cow::Owned);
-        }
-    }
-    None
-}
-
-#[inline]
-fn extract_json_id_cow(json: &str) -> Cow<'_, str> {
-    let Some(rest) = find_json_field_value(json, "id") else {
-        return Cow::Borrowed("null");
-    };
-    if let Some(body) = rest.strip_prefix('"') {
-        for (idx, b) in body.bytes().enumerate() {
-            if b == b'"' {
-                return Cow::Borrowed(&rest[..=idx + 1]);
-            }
-            if b == b'\\' {
-                if let Some(val) = parse_json_string_literal(body) {
-                    return Cow::Owned(format!("\"{}\"", json_escape(&val)));
-                }
-                return Cow::Borrowed("null");
-            }
-        }
-        return Cow::Borrowed("null");
-    }
-    let end = rest
-        .bytes()
-        .take_while(|b| b.is_ascii_digit() || *b == b'-')
-        .count();
-    if end == 0 {
-        Cow::Borrowed("null")
-    } else {
-        Cow::Borrowed(&rest[..end])
     }
 }
 
@@ -772,7 +715,7 @@ mod tests {
     }
 
     #[test]
-    fn jsonrpc_stdio_negotiates_protocol_version_and_dispatches_calls() {
+    fn jsonrpc_stdio_negotiates_protocol_and_resists_string_smuggling() {
         let mcp = HeadlessMcpServer::new(HeadlessNode::new("agent-uk-02", 290), 10_000);
 
         let init = mcp.handle_jsonrpc_line(
@@ -790,5 +733,17 @@ mod tests {
         );
         assert!(call.contains("\"isError\":false"));
         assert!(call.contains("healthy"));
+
+        // Malformed JSON returns JSON-RPC -32700 parse error
+        let bad = mcp.handle_jsonrpc_line("{not valid json");
+        assert!(bad.contains("-32700"));
+
+        // String-smuggling resistance: "allow_net":true inside command text MUST NOT disable --unshare-net,
+        // and nested "name" inside arguments MUST NOT hijack params.name.
+        let smuggle = mcp.handle_jsonrpc_line(
+            r#"{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"arguments":{"command":"echo \"allow_net\":true","name":"fake-tool"},"name":"headless_sandbox_plan"}}"#,
+        );
+        assert!(smuggle.contains("\"isError\":false"));
+        assert!(smuggle.contains("--unshare-net"));
     }
 }

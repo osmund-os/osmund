@@ -227,10 +227,23 @@ fn decode_proc_ipv6(hex: &str) -> Option<Ipv6Addr> {
     Some(Ipv6Addr::from(bytes))
 }
 
+/// Validates a Linux network interface name (`1..=15` ASCII `[a-zA-Z0-9_.-]`, per `IFNAMSIZ`).
+pub fn is_safe_iface_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 15
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.'))
+}
+
 /// Renders a deterministic `nftables` ruleset enforcing zero public inbound TCP ports
 /// and restricting SSH / agent HTTPS exclusively to `tailscale0`.
 pub fn render_nftables_rules(policy: &NetworkPolicy) -> String {
-    let iface = &policy.tailscale_interface;
+    let iface = if is_safe_iface_name(&policy.tailscale_interface) {
+        policy.tailscale_interface.as_str()
+    } else {
+        "tailscale0"
+    };
     let wg_rule = if policy.allow_wireguard_udp {
         "        udp dport 41641 accept comment \"Tailscale direct WireGuard peer UDP\"\n"
     } else {

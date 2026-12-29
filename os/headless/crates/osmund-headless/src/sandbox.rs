@@ -175,8 +175,33 @@ pub fn is_sensitive_env_key(key: &str) -> bool {
 pub fn build_bwrap_plan(cfg: &SandboxConfig) -> Result<SandboxPlan, String> {
     validate_agent_id(&cfg.agent_id)?;
     validate_safe_abs_path(&cfg.workspace_dir, "workspace_dir")?;
-    if cfg.command.is_empty() {
-        return Err("sandbox command must not be empty".into());
+    if cfg.command.is_empty() || cfg.command.iter().any(|c| c.is_empty() || c.contains('\0')) {
+        return Err("sandbox command must be non-empty and free of NUL bytes".into());
+    }
+
+    if let Some(display) = &cfg.wayland_display {
+        if display.is_empty()
+            || display.len() > 64
+            || display.contains("..")
+            || !display
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+        {
+            return Err(format!("invalid wayland_display '{display}'"));
+        }
+    }
+
+    for (k, v) in &cfg.env_passthrough {
+        let kb = k.as_bytes();
+        let key_ok = !kb.is_empty()
+            && kb.len() <= 128
+            && (kb[0].is_ascii_alphabetic() || kb[0] == b'_')
+            && kb[1..]
+                .iter()
+                .all(|b| b.is_ascii_alphanumeric() || *b == b'_');
+        if !key_ok || v.contains('\0') {
+            return Err(format!("invalid sandbox env variable '{k}'"));
+        }
     }
 
     for ro in &cfg.extra_ro_binds {
@@ -756,6 +781,14 @@ mod tests {
 
         let root_ws = SandboxConfig::minimal("agent-1", "/", vec!["true".into()]);
         assert!(build_bwrap_plan(&root_ws).is_err());
+
+        let mut bad_wl = SandboxConfig::minimal("agent-1", "/var/lib/ok", vec!["true".into()]);
+        bad_wl.wayland_display = Some("../etc/passwd".into());
+        assert!(build_bwrap_plan(&bad_wl).is_err());
+
+        let mut bad_env = SandboxConfig::minimal("agent-1", "/var/lib/ok", vec!["true".into()]);
+        bad_env.env_passthrough.push(("BAD=KEY".into(), "1".into()));
+        assert!(build_bwrap_plan(&bad_env).is_err());
     }
 
     #[test]

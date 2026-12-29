@@ -625,8 +625,16 @@ fn is_valid_hostname(name: &str) -> bool {
 
 fn validate_ssh_public_key(key: &str) -> Result<(), String> {
     let trimmed = key.trim();
-    if trimmed.contains('\n') || trimmed.contains('\r') {
-        return Err("SSH public key must be a single line".into());
+    if trimmed.contains('\n')
+        || trimmed.contains('\r')
+        || trimmed.contains('"')
+        || trimmed.contains('\\')
+        || trimmed.contains('$')
+    {
+        return Err(
+            "SSH public key contains forbidden characters (newlines, quotes, backslash, or $)"
+                .into(),
+        );
     }
     if trimmed.contains("PRIVATE KEY") {
         return Err("refusing SSH private key; supply a public key only".into());
