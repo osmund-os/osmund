@@ -32,6 +32,7 @@ All cross-OS contracts live once in `core/` (`#![forbid(unsafe_code)]` Rust trai
 | [`os/linux`](./os/linux) | Linux | Ubuntu 26.04 LTS delta: Hyprland, `waypilot-core`, Btrfs rollback, `osmund-*` APT packages (with `obuntu-*` transitional packages), ISO builder |
 | [`os/windows`](./os/windows) | Windows | Explorer-free Windows 11 delta: native Rust WM/shell/Win32 Computer Use (`osmund-win`), Inno/WinGet packaging |
 | [`os/headless`](./os/headless) | Headless | Minimal agent-only Linux delta (`<400 MB` idle RAM, zero GUI, Bubblewrap + local MCP + Tailscale/SSH) |
+| [`os/mobile`](./os/mobile) | Mobile | Hardware-agnostic privacy-first mobile pillar (Pixel 6 Pro `raven` Reference #1 + any ARM64 phone, 4-track architecture, UK contactless privacy spec, `osmund-shell` QML touch UI, `0 MB` idle local AI) |
 | [`runtimes/`](./runtimes/) | **Runtimes** | Zero-Wine native app execution: [`abi-core`](./runtimes/abi-core) (`RuntimeHostAdapter`, `SurfaceBackend`, `AudioBackend`) + `mac-aot` + `win-aot` |
 | [`ai/`](./ai/) | **AI** | Local AI hub, S1/S2 planner, grounder, OCR v2, 4-tier LLM hardware tuner (multi-GB weights stay on `huggingface.co/osmund-os`) |
 | [`cloud/`](./cloud/) & [`site/`](./site/) | **Site & Social** | `osmund.uk` / `osmund.dev`, Cloudflare fleet compliance sync, and social/launch assets (`core/brand/social/`) |

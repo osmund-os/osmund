@@ -1,0 +1,83 @@
+name: CI OSmund Mobile
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'os/mobile/**'
+      - 'core/crates/**'
+      - 'core/themes/**'
+      - '.github/workflows/ci-mobile.yml'
+  pull_request:
+    paths:
+      - 'os/mobile/**'
+      - 'core/crates/**'
+      - 'core/themes/**'
+      - '.github/workflows/ci-mobile.yml'
+
+jobs:
+  mobile-rust-and-validation:
+    name: Rust Adapter, Profiles, Gesture Physics & Dry-Run Scripts
+    runs-on: ubuntu-latest
+    env:
+      RUSTFLAGS: "-D warnings"
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Verify zero unsafe code in os/mobile
+        run: |
+          if grep -rnE '(^|[^[:alnum:]_])unsafe[[:space:]]*(\{|fn\b|impl\b|trait\b)' os/mobile/crates/; then
+            echo "ERROR: unsafe code is forbidden in os/mobile/crates" >&2
+            exit 1
+          fi
+
+      - name: Check formatting (osmund-mobile)
+        run: cargo fmt --manifest-path os/mobile/Cargo.toml -- --check
+
+      - name: Run Clippy (-D warnings)
+        run: cargo clippy --manifest-path os/mobile/Cargo.toml --all-targets -- -D warnings
+
+      - name: Run osmund-mobile unit & integration tests
+        run: cargo test --manifest-path os/mobile/Cargo.toml --all-targets
+
+      - name: Validate device manifests, canonical theme parity, QML tokens & UK payment sandbox
+        run: |
+          python3 core/scripts/generate-themes.py --check
+          python3 os/mobile/tests/test-mobile-profiles.py
+          node os/mobile/tests/test-gesture-physics.mjs
+
+      - name: Lint and dry-run test universal build, flash, and benchmark scripts
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends shellcheck jq
+
+          bash -n os/mobile/scripts/build-mobile-image.sh
+          bash -n os/mobile/scripts/flash-mobile-device.sh
+          bash -n os/mobile/scripts/bench-mobile.sh
+          shellcheck os/mobile/scripts/build-mobile-image.sh \
+                     os/mobile/scripts/flash-mobile-device.sh \
+                     os/mobile/scripts/bench-mobile.sh
+
+          TMPDIR="$(mktemp -d)"
+          trap 'rm -rf "$TMPDIR"' EXIT
+
+          # Test Pixel 6 Pro (raven) + Fairphone 5 + Generic ARM64 onboarding builds
+          for dev in google-raven qualcomm-fairphone5 generic-arm64-phone; do
+            bash os/mobile/scripts/build-mobile-image.sh \
+              --device "$dev" \
+              --dry-run \
+              --output-dir "$TMPDIR/out"
+            test -f "$TMPDIR/out/$dev/SHA256SUMS"
+            test -f "$TMPDIR/out/$dev/etc/osmund/mobile/osmund-wm-mobile.conf"
+            jq -e '.ai_ram_mb == 0 and .telemetry_disabled == true' \
+              "$TMPDIR/out/$dev/run/osmund/mobile-state.json" >/dev/null
+            bash os/mobile/scripts/flash-mobile-device.sh --device "$dev" --dry-run
+          done
+
+          # Run reproducible benchmarks across all device families
+          bash os/mobile/scripts/bench-mobile.sh --all
