@@ -27,7 +27,7 @@ jobs:
     runs-on: ubuntu-latest
     container:
       image: ubuntu:26.04
-      options: --security-opt seccomp=unconfined
+      options: --security-opt seccomp=unconfined --security-opt apparmor=unconfined --cap-add=SYS_ADMIN
     defaults:
       run:
         working-directory: runtimes/mac-aot
@@ -85,7 +85,10 @@ jobs:
             libavutil60 \
             libswscale9 \
             libflite1 \
+            libgdk-pixbuf-2.0-0 \
             librsvg2-2 \
+            librsvg2-common \
+            shared-mime-info \
             libpoppler-glib8t64 \
             libsecret-1-0 \
             gnome-keyring \

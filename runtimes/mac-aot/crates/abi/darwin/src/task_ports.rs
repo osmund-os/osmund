@@ -335,7 +335,9 @@ mod tests {
         assert_eq!(darwin_pid_for_task(name, &mut pid), KERN_SUCCESS);
         assert_eq!(pid as u32, child.id());
         assert_eq!(darwin_task_for_pid(1, child.id() as c_int, &mut name), KERN_FAILURE);
-        assert_eq!(darwin_task_name_for_pid(1, 1, &mut name), KERN_FAILURE, "init belongs to root");
+        if !same_user(1) {
+            assert_eq!(darwin_task_name_for_pid(1, 1, &mut name), KERN_FAILURE, "init belongs to root");
+        }
 
         let mut info = [0u32; 12];
         let mut count = 12u32;
