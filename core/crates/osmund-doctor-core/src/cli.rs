@@ -18,6 +18,7 @@ use crate::context::{
 };
 use crate::ingest::{event_from_notification, event_from_task, ingest_event, DoctorNotifier};
 use crate::json::{JsonObject, JsonValue};
+use crate::mcp::{DoctorMcpContext, DoctorMcpServer, McpEndpointHealthProbe};
 use crate::migrate::{migrate_from_obuntu, MigrationOptions};
 use crate::playbooks::{
     diagnose_advice, execute_plan, parse_snapshots, propose_playbooks, verify_plan,
@@ -60,9 +61,10 @@ Usage:
   osmund-doctor hook add --name N --url URL [--secret S --min-delta N --min-seconds N --disabled]
   osmund-doctor hook remove NAME
   osmund-doctor hook test [ID] [--name N --json]
-  osmund-doctor probe [--os linux|windows|headless|auto] [--record] [--fix [--yes]] [--json]
+  osmund-doctor probe [--os linux|windows|headless|auto] [--mcp] [--record] [--fix [--yes]] [--json]
   osmund-doctor cleanup [--dry-run] [--yes] [--min-age-mins N] [--include-system] [--json]
   osmund-doctor --fix [--dry-run] [--yes] [--include-system] [--json]
+  osmund-doctor mcp
   osmund-doctor daemon [--catchup] [--once]
   osmund-doctor migrate [--dry-run] [--to-root DIR] [--json]
   osmund-doctor focus
@@ -144,6 +146,7 @@ pub fn run_cli(args: &[String], ctx: &mut CliContext<'_>) -> i32 {
         "probe" => cmd_probe(&args[1..], ctx),
         "cleanup" => cmd_cleanup(&args[1..], ctx),
         "--fix" => cmd_cleanup(&args[1..], ctx),
+        "mcp" => cmd_mcp(ctx),
         "daemon" => cmd_daemon(&args[1..], ctx),
         "focus" => cmd_focus(ctx),
         "redact" => {
@@ -1222,14 +1225,43 @@ fn cmd_ai_fix(args: &[String], ctx: &mut CliContext<'_>) -> i32 {
     }
 }
 
+fn cmd_mcp(ctx: &mut CliContext<'_>) -> i32 {
+    let stdin = std::io::stdin();
+    let mcp_ctx = DoctorMcpContext {
+        os: ctx.os,
+        store: ctx.store,
+        redactor: ctx.redactor,
+        home_dir: ctx.home_dir.clone(),
+        cleanup_options: None,
+        open_paths: None,
+        storage_probe: None,
+        mcp_probe: None,
+        ce_plus_audit: None,
+        exec_step: ctx.exec_step,
+        verify_cmd: ctx.run_cmd,
+    };
+    let mut server = DoctorMcpServer::new(mcp_ctx);
+    match server.serve_stdio(stdin.lock(), &mut ctx.out) {
+        Ok(()) => 0,
+        Err(e) => {
+            ctx.warn(&format!("osmund-doctor mcp stdio error: {e}"));
+            1
+        }
+    }
+}
+
 fn cmd_probe(args: &[String], ctx: &mut CliContext<'_>) -> i32 {
     let as_json = has_flag(args, "--json");
     let record = has_flag(args, "--record");
+    let include_mcp = has_flag(args, "--mcp");
     let target_os = opt_value(args, "--os")
         .and_then(|s| if s == "auto" { None } else { parse_os_kind(s) })
         .unwrap_or(ctx.os);
 
-    let events = collect_live_events_for_os(target_os, ctx.redactor);
+    let mut events = collect_live_events_for_os(target_os, ctx.redactor);
+    if include_mcp {
+        events.extend(McpEndpointHealthProbe::collect_live(ctx.redactor.clone()).collect_events());
+    }
     let findings: Vec<crate::DoctorFinding> = events.iter().map(ProblemEvent::to_finding).collect();
 
     if record {

@@ -375,4 +375,51 @@ fn bench_redaction_json_fingerprint_and_journal_pipeline() {
         "[bench storage-io]    {:.2} us/probe",
         s_el.as_micros() as f64 / s_iters as f64
     );
+
+    // Zero-Vision MCP JSON-RPC 2.0 roundtrip (`observe` + `audit_ce_plus`)
+    use osmund_doctor_core::mcp::{build_ce_plus_audit, DoctorMcpContext, DoctorMcpServer};
+    use osmund_doctor_core::store::{DoctorPaths, ProblemStore};
+    let mcp_tmp = std::env::temp_dir().join(format!("osmund-doctor-mcp-bench-{}", std::process::id()));
+    let _ = std::fs::create_dir_all(&mcp_tmp);
+    let store = ProblemStore::new(DoctorPaths::under(&mcp_tmp));
+    let red = Redactor::default();
+    let mut exec = |_: &[String]| (0, "ok".to_string());
+    let verify = |_: &[&str]| "active".to_string();
+    let mut mcp = DoctorMcpServer::new(DoctorMcpContext {
+        os: OsKind::Linux,
+        store: &store,
+        redactor: &red,
+        home_dir: mcp_tmp.clone(),
+        cleanup_options: None,
+        open_paths: None,
+        storage_probe: None,
+        mcp_probe: None,
+        ce_plus_audit: Some(build_ce_plus_audit(OsKind::Linux, true, true, true, true)),
+        exec_step: &mut exec,
+        verify_cmd: &verify,
+    });
+    let m_iters = 5_000u64;
+    let t6 = Instant::now();
+    let mut m_bytes = 0usize;
+    for _ in 0..m_iters {
+        let r1 = mcp
+            .handle_message(black_box(
+                r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"observe","arguments":{"limit":5}}}"#,
+            ))
+            .unwrap();
+        let r2 = mcp
+            .handle_message(black_box(
+                r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"audit_ce_plus","arguments":{}}}"#,
+            ))
+            .unwrap();
+        m_bytes += black_box(r1.len() + r2.len());
+    }
+    let m_el = t6.elapsed();
+    let _ = std::fs::remove_dir_all(&mcp_tmp);
+    assert!(m_bytes > 0);
+    eprintln!(
+        "[bench mcp-rpc]       {:.2} us/call (observe+audit_ce_plus pair = {:.2} us)",
+        m_el.as_micros() as f64 / (m_iters as f64 * 2.0),
+        m_el.as_micros() as f64 / m_iters as f64
+    );
 }
