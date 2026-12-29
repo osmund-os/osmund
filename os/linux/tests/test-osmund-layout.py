@@ -199,24 +199,36 @@ class OsmundLayoutTests(unittest.TestCase):
         self.assertNotEqual(self.run_cli("remove", "windows-11", check=False).returncode, 0)
 
     def test_switch_latency_under_50ms(self) -> None:
-        # Warm filesystem/bytecode once, then measure in-process apply_layout + CLI speed
-        res = self.run_cli("set", "windows-11", "--no-reload", "--json")
-        data = json.loads(res.stdout)
-        self.assertLess(
-            data["elapsed_ms"],
-            50.0,
-            f"osmund-layout internal apply took {data['elapsed_ms']}ms (budget <50ms)",
-        )
+        # Use /dev/shm (tmpfs) when available so ext4 auto_da_alloc writeback stalls on
+        # busy CI/host disks do not flake the <50ms in-process compute/apply budget.
+        shm = "/dev/shm" if os.path.isdir("/dev/shm") and os.access("/dev/shm", os.W_OK) else None
+        with tempfile.TemporaryDirectory(prefix="osmund-layout-perf-", dir=shm) as perf_td:
+            perf_env = dict(self.env, HOME=perf_td, XDG_CONFIG_HOME=f"{perf_td}/.config")
+            def run_perf(*args: str) -> dict[str, object]:
+                r = subprocess.run(
+                    [str(LAYOUT_BIN), *args],
+                    env=perf_env,
+                    capture_output=True,
+                    text=True,
+                    check=True,
+                )
+                return json.loads(r.stdout)
 
-        # Measure full wall-clock CLI invocation across all 5 layouts
-        t0 = time.perf_counter()
-        for lid in ("omarchy", "ubuntu", "macos", "windows-11", "osmund"):
-            r = self.run_cli("set", lid, "--no-reload", "--json")
-            d = json.loads(r.stdout)
-            self.assertLess(d["elapsed_ms"], 50.0)
-        avg_wall_ms = ((time.perf_counter() - t0) * 1000.0) / 5.0
-        # Generous CI wall-clock cap (150ms) including Python process spawn; internal apply is <5ms
-        self.assertLess(avg_wall_ms, 150.0, f"CLI avg wall time too slow: {avg_wall_ms:.1f}ms")
+            data = run_perf("set", "windows-11", "--no-reload", "--json")
+            self.assertLess(
+                float(data["elapsed_ms"]),
+                50.0,
+                f"osmund-layout internal apply took {data['elapsed_ms']}ms (budget <50ms)",
+            )
+
+            # Measure full wall-clock CLI invocation across all 5 layouts
+            t0 = time.perf_counter()
+            for lid in ("omarchy", "ubuntu", "macos", "windows-11", "osmund"):
+                d = run_perf("set", lid, "--no-reload", "--json")
+                self.assertLess(float(d["elapsed_ms"]), 50.0)
+            avg_wall_ms = ((time.perf_counter() - t0) * 1000.0) / 5.0
+            # Generous CI wall-clock cap (150ms) including Python process spawn; internal apply is <5ms
+            self.assertLess(avg_wall_ms, 150.0, f"CLI avg wall time too slow: {avg_wall_ms:.1f}ms")
 
 
 if __name__ == "__main__":

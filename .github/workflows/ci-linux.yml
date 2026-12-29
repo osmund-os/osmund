@@ -71,6 +71,7 @@ jobs:
           bash os/linux/tests/test-domain-migration.sh
           bash os/linux/tests/test-osmund-cli.sh
           python3 os/linux/tests/test-osmund-layout.py -v
+          python3 os/linux/tests/test-osmund-cleanup.py -v
 
       - name: Verify QML design tokens, theme WCAG contrast & JS helpers
         run: |

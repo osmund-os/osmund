@@ -480,7 +480,7 @@ if [ "$1" = "configure" ]; then
   if [ -x /usr/local/lib/obuntu/sh/migrate-apt-domain.sh ]; then
     /usr/local/lib/obuntu/sh/migrate-apt-domain.sh || true
   fi
-""" + enable_units_sh("obuntu-hardware-tune.service", "obuntu-monitor.timer", "obuntu-cooling.service", "obuntu-fail2ban-ssh.path") + """  if command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ]; then
+""" + enable_units_sh("obuntu-hardware-tune.service", "obuntu-monitor.timer", "obuntu-cooling.service", "obuntu-fail2ban-ssh.path", "osmund-cleanup.timer") + """  if command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ]; then
     if systemctl is-active --quiet power-profiles-daemon.service && [ "$(tr '\\0' ' ' < "/proc/$(systemctl show -p MainPID --value power-profiles-daemon.service)/cmdline" 2>/dev/null)" = "/usr/libexec/power-profiles-daemon " ]; then
       systemctl daemon-reload 2>/dev/null || true
       systemctl restart power-profiles-daemon.service 2>/dev/null || true

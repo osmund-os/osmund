@@ -1,0 +1,10 @@
+[Unit]
+Description=OSmund Safe Cache Cleanup & SSD TRIM Maintenance
+ConditionVirtualization=!container
+
+[Service]
+Type=oneshot
+Nice=19
+IOSchedulingClass=idle
+IOWeight=10
+ExecStart=/usr/local/bin/osmund-cleanup run --trim --quiet

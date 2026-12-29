@@ -31,6 +31,8 @@ floors=(
 HIGH_MEM_APP_CONF="$USER_RUNTIME_DIR/app.slice.d/10-obuntu-high-memory.conf"
 HIGH_MEM_CONF="$USER_RUNTIME_DIR/app-graphical.slice.d/10-obuntu-high-memory.conf"
 WATERMARK_CONF="$SYSCTL_DIR/99-obuntu-watermark.conf"
+DIRTY_CONF="$SYSCTL_DIR/99-obuntu-dirty.conf"
+TMPFS_CONF="$SYSTEMD_DIR/system/tmp.mount.d/95-obuntu-high-memory-tmpfs.conf"
 
 assert_no_high_mem() {
   [[ ! -e "$HIGH_MEM_APP_CONF" && ! -e "$HIGH_MEM_CONF" ]]
@@ -53,7 +55,7 @@ grep -Fqx 'zram-size = ram' "$ZRAM_DIR/95-obuntu-memory.conf"
 grep -Fqx 'compression-algorithm = zstd' "$ZRAM_DIR/95-obuntu-memory.conf"
 grep -Fqx 'options = discard=pages' "$ZRAM_DIR/95-obuntu-memory.conf"
 grep -Fqx 'vm.swappiness = 100' "$SYSCTL_DIR/99-obuntu-memory-ram.conf"
-[[ ! -e "$WATERMARK_CONF" ]]
+[[ ! -e "$WATERMARK_CONF" && ! -e "$DIRTY_CONF" && ! -e "$TMPFS_CONF" ]]
 assert_no_high_mem
 grep -Fqx '[Slice]' "${floors[0]}"
 grep -Fqx '[Slice]' "${floors[1]}"
@@ -68,7 +70,7 @@ grep -Fqx 'zram-size = ram' "$ZRAM_DIR/95-obuntu-memory.conf"
 grep -Fqx 'compression-algorithm = zstd' "$ZRAM_DIR/95-obuntu-memory.conf"
 grep -Fqx 'options = discard=pages' "$ZRAM_DIR/95-obuntu-memory.conf"
 grep -Fqx 'vm.swappiness = 100' "$SYSCTL_DIR/99-obuntu-memory-ram.conf"
-[[ ! -e "$WATERMARK_CONF" ]]
+[[ ! -e "$WATERMARK_CONF" && ! -e "$DIRTY_CONF" && ! -e "$TMPFS_CONF" ]]
 assert_no_high_mem
 for f in "${floors[@]}"; do [[ ! -e "$f" ]]; done
 
@@ -89,6 +91,8 @@ printf 'MemTotal:       17825793 kB\n' > "$MEMINFO"
 run_profile
 [[ ! -e "${floors[0]}" && ! -e "$ZRAM_DIR/95-obuntu-memory.conf" && ! -e "$SYSCTL_DIR/99-obuntu-memory-ram.conf" ]]
 grep -Fqx 'vm.watermark_scale_factor = 50' "$WATERMARK_CONF"
+grep -Fqx 'vm.dirty_bytes = 536870912' "$DIRTY_CONF"
+grep -Fqx 'Type=tmpfs' "$TMPFS_CONF"
 assert_no_high_mem
 
 # 4) 32 GiB workstation: removes <=16 GiB overrides, sets watermark_scale_factor=50, no high-memory cap
@@ -97,6 +101,8 @@ run_profile
 [[ ! -e "$ZRAM_DIR/95-obuntu-memory.conf" && ! -e "$SYSCTL_DIR/99-obuntu-memory-ram.conf" ]]
 for f in "${floors[@]}"; do [[ ! -e "$f" ]]; done
 grep -Fqx 'vm.watermark_scale_factor = 50' "$WATERMARK_CONF"
+grep -Fqx 'vm.dirty_bytes = 536870912' "$DIRTY_CONF"
+grep -Fqx 'Type=tmpfs' "$TMPFS_CONF"
 assert_no_high_mem
 
 # 5) 56 GiB high-memory boundary (58720256 KiB): activates app.slice + app-graphical.slice caps + watermark=25
@@ -114,6 +120,9 @@ assert_high_mem 53248M 55296M
 printf 'MemTotal:       67108864 kB\n' > "$MEMINFO"
 run_profile
 grep -Fqx 'vm.watermark_scale_factor = 25' "$WATERMARK_CONF"
+grep -Fqx 'vm.dirty_bytes = 1073741824' "$DIRTY_CONF"
+grep -Fqx 'vm.dirty_background_bytes = 268435456' "$DIRTY_CONF"
+grep -Fqx 'Options=mode=1777,nosuid,nodev,size=25%' "$TMPFS_CONF"
 assert_high_mem 61440M 63488M
 
 # 7) 128 GiB & 188 GiB workstations: watermark_scale_factor=10 + scaled MemoryHigh/MemoryMax on both app slices
@@ -131,6 +140,8 @@ assert_high_mem 188416M 190464M
 printf 'MemTotal:       32000000 kB\n' > "$MEMINFO"
 run_profile
 grep -Fqx 'vm.watermark_scale_factor = 50' "$WATERMARK_CONF"
+grep -Fqx 'vm.dirty_bytes = 536870912' "$DIRTY_CONF"
+grep -Fqx 'Type=tmpfs' "$TMPFS_CONF"
 assert_no_high_mem
 
 printf 'MemTotal:       67108864 kB\n' > "$MEMINFO"
@@ -224,6 +235,10 @@ grep -Fqx 'MemoryMin=1G' "$ROOT/overlay/etc/systemd/system/user-.slice.d/10-obun
 grep -Fqx 'MemoryMin=1G' "$ROOT/overlay/etc/systemd/system/user@.service.d/20-obuntu-memory.conf"
 grep -Fqx 'MemoryMin=1G' "$ROOT/overlay/etc/systemd/user/session.slice.d/10-obuntu-memory.conf"
 grep -Fqx 'MemorySwapMax=0' "$ROOT/overlay/etc/systemd/user/session.slice.d/10-obuntu-memory.conf"
+grep -Fqx 'IOWeight=500' "$ROOT/overlay/etc/systemd/user/session.slice.d/10-obuntu-memory.conf"
+grep -Fqx 'CPUWeight=200' "$ROOT/overlay/etc/systemd/user/session.slice.d/10-obuntu-memory.conf"
+grep -Fqx 'IOWeight=300' "$ROOT/overlay/etc/systemd/user/app-graphical.slice.d/10-obuntu-io.conf"
+grep -Fqx 'IOWeight=50' "$ROOT/overlay/etc/systemd/user/background.slice.d/10-obuntu-io.conf"
 grep -Fqx 'ManagedOOMMemoryPressure=kill' "$ROOT/overlay/etc/systemd/user/app.slice.d/10-obuntu-oomd.conf"
 
 # 12) FUSE system-sleep hook: executable, valid bash, and mock pre-unmount works cleanly

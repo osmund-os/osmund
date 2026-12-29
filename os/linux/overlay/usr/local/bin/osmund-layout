@@ -72,13 +72,12 @@ FALLBACK_BUILTINS: dict[str, dict[str, Any]] = {
         "gaps_in_px": 6,
         "gaps_out_px": 10,
         "border_px": 1,
-        "flea_layout": "flea",
         "preferred_theme": "osmund-liquid-glass",
     },
     "windows-11": {
         "id": "windows-11",
         "display_name": "Windows 11",
-        "description": "1:1 Windows 11 look & feel — 48px centered bottom taskbar with Start menu, right tray/clock, floating/Snap windows, and Explorer Flea layout.",
+        "description": "1:1 Windows 11 look & feel — 48px centered bottom taskbar with Start menu, right tray/clock, and floating/Snap windows.",
         "bar": "bottom",
         "bar_height_px": 48,
         "taskbar": "centered",
@@ -89,7 +88,6 @@ FALLBACK_BUILTINS: dict[str, dict[str, Any]] = {
         "gaps_in_px": 0,
         "gaps_out_px": 0,
         "border_px": 1,
-        "flea_layout": "explorer",
         "addon_id": "osmund-layout-windows-11",
     },
     "omarchy": {
@@ -106,7 +104,6 @@ FALLBACK_BUILTINS: dict[str, dict[str, Any]] = {
         "gaps_in_px": 4,
         "gaps_out_px": 8,
         "border_px": 2,
-        "flea_layout": "flea",
         "preferred_theme": "osmund-admiralty",
         "addon_id": "osmund-layout-omarchy",
     },
@@ -124,7 +121,6 @@ FALLBACK_BUILTINS: dict[str, dict[str, Any]] = {
         "gaps_in_px": 4,
         "gaps_out_px": 6,
         "border_px": 1,
-        "flea_layout": "flea",
         "addon_id": "osmund-layout-ubuntu",
     },
     "macos": {
@@ -141,7 +137,6 @@ FALLBACK_BUILTINS: dict[str, dict[str, Any]] = {
         "gaps_in_px": 8,
         "gaps_out_px": 12,
         "border_px": 1,
-        "flea_layout": "flea",
         "preferred_theme": "osmund-liquid-glass",
         "addon_id": "osmund-layout-macos",
     },
@@ -277,6 +272,11 @@ def validate_spec(raw: Any) -> dict[str, Any]:
 
 
 def atomic_write(path: pathlib.Path, text: str) -> None:
+    try:
+        if path.is_file() and not path.is_symlink() and path.read_text(encoding="utf-8") == text:
+            return
+    except OSError:
+        pass
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
     tmp.write_text(text, encoding="utf-8")
@@ -668,9 +668,19 @@ def apply_layout(spec: dict[str, Any], reload_live: bool = True) -> dict[str, An
     ob_dir.mkdir(parents=True, exist_ok=True)
 
     payload = json.dumps(clean, indent=2) + "\n"
-    atomic_write(os_dir / "current" / "layout.json", payload)
+    canonical_layout = os_dir / "current" / "layout.json"
+    atomic_write(canonical_layout, payload)
     if not same_dir(os_dir, ob_dir):
-        atomic_write(ob_dir / "current" / "layout.json", payload)
+        compat_layout = ob_dir / "current" / "layout.json"
+        compat_layout.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            rel_target = os.path.relpath(canonical_layout, compat_layout.parent)
+            if not (compat_layout.is_symlink() and os.readlink(compat_layout) == rel_target):
+                if compat_layout.exists() or compat_layout.is_symlink():
+                    compat_layout.unlink()
+                os.symlink(rel_target, compat_layout)
+        except OSError:
+            atomic_write(compat_layout, payload)
 
     _write_bar_json(ob_dir, clean)
     _write_dock_config(ob_dir, clean)

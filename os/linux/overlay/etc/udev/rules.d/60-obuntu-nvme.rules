@@ -12,3 +12,14 @@ ACTION=="add|change", SUBSYSTEM=="block", ENV{DEVTYPE}=="disk", KERNEL=="sd*|mmc
 #   so explicit user kernel parameters are respected. Keeps PS3 idle power savings
 #   and full S0ix sleep while preventing 50-100ms PS4 wake stalls on desktop I/O.
 ACTION=="add|change", SUBSYSTEM=="nvme", KERNEL=="nvme[0-9]*", TEST=="power/pm_qos_latency_tolerance_us", ATTR{power/pm_qos_latency_tolerance_us}=="100000", ATTR{power/pm_qos_latency_tolerance_us}="15000"
+
+# - NVMe & device-mapper queue tuning:
+#   * Use `kyber` on standard single-namespace NVMe drives (excluding Apple Silicon
+#     ANS2 `nvme-apple` shared-tagset controllers) to cap interactive read tail
+#     latency under heavy background write storms (requires kyber-iosched module).
+#   * Complete I/O on the submitting CPU core (rq_affinity=2 avoids cross-core cache
+#     bouncing on hybrid P/E CPUs) and use 256 KiB sequential read-ahead across
+#     NVMe + LUKS2/LVM dm-* layers.
+ACTION=="add|change", SUBSYSTEM=="block", ENV{DEVTYPE}=="disk", KERNEL=="nvme[0-9]*n1", DRIVERS!="nvme-apple", ATTR{queue/scheduler}="kyber"
+ACTION=="add|change", SUBSYSTEM=="block", ENV{DEVTYPE}=="disk", KERNEL=="nvme[0-9]*n[0-9]*", ATTR{queue/rq_affinity}="2", ATTR{queue/read_ahead_kb}="256"
+ACTION=="add|change", SUBSYSTEM=="block", KERNEL=="dm-[0-9]*", ATTR{queue/read_ahead_kb}="256"
