@@ -1164,10 +1164,14 @@ pub fn encode_png_rgba(width: u32, height: u32, rgba: &[u8]) -> Vec<u8> {
     for y in 0..height as usize {
         raw.push(0); // filter type 0
         let start = y * row_bytes;
-        let end = (start + row_bytes).min(rgba.len());
-        raw.extend_from_slice(&rgba[start..end]);
-        if end - start < row_bytes {
-            raw.resize(raw.len() + (row_bytes - (end - start)), 0);
+        if start < rgba.len() {
+            let end = (start + row_bytes).min(rgba.len());
+            raw.extend_from_slice(&rgba[start..end]);
+            if end - start < row_bytes {
+                raw.resize(raw.len() + (row_bytes - (end - start)), 0);
+            }
+        } else {
+            raw.resize(raw.len() + row_bytes, 0);
         }
     }
 

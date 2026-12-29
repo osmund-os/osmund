@@ -1191,6 +1191,8 @@ pub extern "win64" fn WaitForMultipleObjects(count: u32, handles: *const usize, 
         .handles
         .wait_multiple(slice, wait_all != 0, peb_teb::current_tid(), ms)
 }
+pub extern "win64" fn GetDriveTypeW(_root: *const u16) -> u32 { 3 } // DRIVE_FIXED
+pub extern "win64" fn GetDriveTypeA(_root: *const u8) -> u32 { 3 } // DRIVE_FIXED
 
 pub extern "win64" fn CreateIoCompletionPort(
     _file: usize,
@@ -1844,6 +1846,8 @@ pub fn register_symbols(reg: &SymbolRegistry) {
         ("ReleaseSemaphore", ReleaseSemaphore as *const () as usize),
         ("WaitForSingleObject", WaitForSingleObject as *const () as usize),
         ("WaitForMultipleObjects", WaitForMultipleObjects as *const () as usize),
+        ("GetDriveTypeW", GetDriveTypeW as *const () as usize),
+        ("GetDriveTypeA", GetDriveTypeA as *const () as usize),
         ("CreateIoCompletionPort", CreateIoCompletionPort as *const () as usize),
         ("PostQueuedCompletionStatus", PostQueuedCompletionStatus as *const () as usize),
         ("GetQueuedCompletionStatus", GetQueuedCompletionStatus as *const () as usize),

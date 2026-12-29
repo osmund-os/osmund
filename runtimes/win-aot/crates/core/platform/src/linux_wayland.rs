@@ -36,8 +36,179 @@ const XDG_TOPLEVEL_SET_TITLE: u16 = 2;
 const XDG_TOPLEVEL_SET_APP_ID: u16 = 3;
 const WL_SEAT_GET_POINTER: u16 = 0;
 const WL_SEAT_GET_KEYBOARD: u16 = 1;
+const WP_VIEWPORTER_DESTROY: u16 = 0;
+const WP_VIEWPORTER_GET_VIEWPORT: u16 = 1;
+const WP_VIEWPORT_DESTROY: u16 = 0;
+const WP_VIEWPORT_SET_DESTINATION: u16 = 2;
 
 const WL_SHM_FORMAT_ARGB8888: u32 = 0;
+
+/// Live physical & logical display metrics detected from the host OSmund/Hyprland compositor.
+#[derive(Debug, Clone, Copy)]
+pub struct HostDisplayMetrics {
+    pub physical_w: u32,
+    pub physical_h: u32,
+    pub logical_w: u32,
+    pub logical_h: u32,
+    pub work_left: i32,
+    pub work_top: i32,
+    pub work_right: i32,
+    pub work_bottom: i32,
+    /// Scale factor in thousandths (1000 = 1.00x / 96 DPI, 1250 = 1.25x / 120 DPI, 2000 = 2.00x / 192 DPI).
+    pub scale_milli: u32,
+    /// Win32 DPI matching the active monitor scale (`96`, `120`, `144`, `192`, ...).
+    pub dpi: u32,
+    pub refresh_hz: u32,
+}
+
+impl Default for HostDisplayMetrics {
+    fn default() -> Self {
+        Self {
+            physical_w: 1920,
+            physical_h: 1080,
+            logical_w: 1920,
+            logical_h: 1080,
+            work_left: 0,
+            work_top: 0,
+            work_right: 1920,
+            work_bottom: 1040,
+            scale_milli: 1000,
+            dpi: 96,
+            refresh_hz: 60,
+        }
+    }
+}
+
+fn json_extract_num(obj: &str, key: &str) -> Option<f64> {
+    let needle = format!("\"{key}\":");
+    let pos = obj.find(&needle)? + needle.len();
+    let rest = obj[pos..].trim_start();
+    let end = rest
+        .find(|c: char| !matches!(c, '0'..='9' | '.' | '-' | '+'))
+        .unwrap_or(rest.len());
+    rest[..end].parse::<f64>().ok()
+}
+
+fn json_extract_i32_array4(obj: &str, key: &str) -> Option<[i32; 4]> {
+    let needle = format!("\"{key}\":");
+    let pos = obj.find(&needle)? + needle.len();
+    let rest = obj[pos..].trim_start();
+    if !rest.starts_with('[') {
+        return None;
+    }
+    let end = rest.find(']')?;
+    let mut vals = [0i32; 4];
+    for (i, part) in rest[1..end].split(',').take(4).enumerate() {
+        vals[i] = part.trim().parse::<i32>().unwrap_or(0);
+    }
+    Some(vals)
+}
+
+fn query_hyprland_monitors_json() -> Option<String> {
+    let runtime_dir = std::env::var("XDG_RUNTIME_DIR").ok()?;
+    let sig = std::env::var("HYPRLAND_INSTANCE_SIGNATURE").ok()?;
+    if sig.is_empty() {
+        return None;
+    }
+    let sock_path = PathBuf::from(runtime_dir).join("hypr").join(sig).join(".socket.sock");
+    let mut stream = UnixStream::connect(sock_path).ok()?;
+    let _ = stream.set_read_timeout(Some(std::time::Duration::from_millis(40)));
+    let _ = stream.set_write_timeout(Some(std::time::Duration::from_millis(40)));
+    stream.write_all(b"j/monitors").ok()?;
+    let mut out = String::new();
+    let _ = stream.read_to_string(&mut out);
+    if out.is_empty() { None } else { Some(out) }
+}
+
+fn detect_host_display_metrics() -> HostDisplayMetrics {
+    let mut m = HostDisplayMetrics::default();
+
+    // 1. Direct zero-subprocess Hyprland IPC socket probe (takes <0.2ms)
+    if let Some(json) = query_hyprland_monitors_json() {
+        // Split top-level monitor objects cleanly by `"id":` and pick the focused one (or first active).
+        let chunks: Vec<&str> = json.split("\"id\":").skip(1).collect();
+        let chosen = chunks
+            .iter()
+            .copied()
+            .find(|c| c.contains("\"focused\": true") || c.contains("\"focused\":true"))
+            .or_else(|| {
+                chunks
+                    .iter()
+                    .copied()
+                    .find(|c| !c.contains("\"disabled\": true") && !c.contains("\"disabled\":true"))
+            })
+            .or_else(|| chunks.first().copied());
+
+        if let Some(mon) = chosen {
+            let pw = json_extract_num(mon, "width").map(|v| v.round() as u32).unwrap_or(1920).clamp(640, 7680);
+            let ph = json_extract_num(mon, "height").map(|v| v.round() as u32).unwrap_or(1080).clamp(480, 4320);
+            let scale = json_extract_num(mon, "scale").unwrap_or(1.0).clamp(1.0, 4.0);
+            let refresh = json_extract_num(mon, "refreshRate").map(|v| v.round() as u32).unwrap_or(60).clamp(30, 360);
+            let reserved = json_extract_i32_array4(mon, "reserved").unwrap_or([0, 0, 0, 0]);
+            let scale_milli = (scale * 1000.0).round() as u32;
+            let dpi = ((96u64 * scale_milli as u64 + 500) / 1000).clamp(96, 384) as u32;
+            let logical_w = ((pw as u64 * 1000 + scale_milli as u64 / 2) / scale_milli as u64) as u32;
+            let logical_h = ((ph as u64 * 1000 + scale_milli as u64 / 2) / scale_milli as u64) as u32;
+            // Hyprland reserved insets [left, top, right, bottom] are in logical units -> convert to physical px
+            let res_px = |v: i32| -> i32 { ((v as i64 * scale_milli as i64 + 500) / 1000) as i32 };
+            m = HostDisplayMetrics {
+                physical_w: pw,
+                physical_h: ph,
+                logical_w,
+                logical_h,
+                work_left: res_px(reserved[0]).clamp(0, pw as i32 / 2),
+                work_top: res_px(reserved[1]).clamp(0, ph as i32 / 2),
+                work_right: (pw as i32 - res_px(reserved[2])).clamp(pw as i32 / 2, pw as i32),
+                work_bottom: (ph as i32 - res_px(reserved[3])).clamp(ph as i32 / 2, ph as i32),
+                scale_milli,
+                dpi,
+                refresh_hz: refresh,
+            };
+        }
+    }
+
+    // 2. Explicit env overrides (`OSMUND_WIN_DPI=144` or `OSMUND_WIN_SCALE=1.5`)
+    if let Ok(s) = std::env::var("OSMUND_WIN_DPI") {
+        if let Ok(d) = s.trim().parse::<u32>() {
+            let dpi = d.clamp(72, 384);
+            let scale_milli = ((dpi as u64 * 1000 + 48) / 96) as u32;
+            m.dpi = dpi;
+            m.scale_milli = scale_milli;
+            m.logical_w = ((m.physical_w as u64 * 1000 + scale_milli as u64 / 2) / scale_milli as u64) as u32;
+            m.logical_h = ((m.physical_h as u64 * 1000 + scale_milli as u64 / 2) / scale_milli as u64) as u32;
+        }
+    } else if let Ok(s) = std::env::var("OSMUND_WIN_SCALE") {
+        if let Ok(sc) = s.trim().parse::<f64>() {
+            let scale_milli = (sc.clamp(0.75, 4.0) * 1000.0).round() as u32;
+            let dpi = ((96u64 * scale_milli as u64 + 500) / 1000).clamp(72, 384) as u32;
+            m.dpi = dpi;
+            m.scale_milli = scale_milli;
+            m.logical_w = ((m.physical_w as u64 * 1000 + scale_milli as u64 / 2) / scale_milli as u64) as u32;
+            m.logical_h = ((m.physical_h as u64 * 1000 + scale_milli as u64 / 2) / scale_milli as u64) as u32;
+        }
+    }
+
+    m
+}
+
+/// Returns cached live host monitor DPI & HiDPI scale metrics (zero overhead after first call).
+#[inline]
+pub fn host_display_metrics() -> HostDisplayMetrics {
+    static METRICS: OnceLock<HostDisplayMetrics> = OnceLock::new();
+    *METRICS.get_or_init(detect_host_display_metrics)
+}
+
+/// Scales a 96-DPI pixel measurement to the host monitor's live DPI.
+#[inline]
+pub fn scale_px_for_dpi(px_at_96: i32, dpi: u32) -> i32 {
+    ((px_at_96 as i64 * dpi as i64 + if px_at_96 >= 0 { 48 } else { -48 }) / 96) as i32
+}
+
+/// Scales a 96-DPI pixel measurement to the active OSmund display DPI.
+#[inline]
+pub fn scale_px(px_at_96: i32) -> i32 {
+    scale_px_for_dpi(px_at_96, host_display_metrics().dpi)
+}
 
 #[derive(Debug, Clone)]
 pub struct WaylandProbe {
@@ -296,7 +467,9 @@ pub struct NativeWaylandWindow {
     shm_id: u32,
     xdg_wm_base_id: u32,
     seat_id: u32,
+    viewporter_id: u32,
     surface_id: u32,
+    viewport_id: u32,
     xdg_surface_id: u32,
     xdg_toplevel_id: u32,
     pointer_id: u32,
@@ -304,6 +477,7 @@ pub struct NativeWaylandWindow {
     shm_pool_id: u32,
     buffer_id: u32,
     shm: Option<ShmBuffer>,
+    pub scale_milli: u32,
     pub width: u32,
     pub height: u32,
     pub title: String,
@@ -329,7 +503,9 @@ impl NativeWaylandWindow {
             shm_id: 0,
             xdg_wm_base_id: 0,
             seat_id: 0,
+            viewporter_id: 0,
             surface_id: 0,
+            viewport_id: 0,
             xdg_surface_id: 0,
             xdg_toplevel_id: 0,
             pointer_id: 0,
@@ -337,6 +513,7 @@ impl NativeWaylandWindow {
             shm_pool_id: 0,
             buffer_id: 0,
             shm: None,
+            scale_milli: host_display_metrics().scale_milli,
             width: width.max(64),
             height: height.max(64),
             title: title.to_string(),
@@ -396,6 +573,11 @@ impl NativeWaylandWindow {
                     win.bind_global(reg_id, name, "wl_seat", ver.min(5), id)?;
                     win.seat_id = id;
                 }
+                "wp_viewporter" => {
+                    let id = win.alloc_id();
+                    win.bind_global(reg_id, name, "wp_viewporter", 1, id)?;
+                    win.viewporter_id = id;
+                }
                 _ => {}
             }
         }
@@ -404,11 +586,18 @@ impl NativeWaylandWindow {
             return Err("Wayland compositor missing wl_compositor/wl_shm/xdg_wm_base".into());
         }
 
-        // 2. Create wl_surface, xdg_surface, xdg_toplevel
+        // 2. Create wl_surface, optional wp_viewport (for crisp 1:1 fractional HiDPI!), xdg_surface, xdg_toplevel
         win.surface_id = win.alloc_id();
         let mut cs = WireEnc::new(win.compositor_id, WL_COMPOSITOR_CREATE_SURFACE);
         cs.u32(win.surface_id);
         win.send(&cs.finish())?;
+
+        if win.viewporter_id != 0 {
+            win.viewport_id = win.alloc_id();
+            let mut vp = WireEnc::new(win.viewporter_id, WP_VIEWPORTER_GET_VIEWPORT);
+            vp.u32(win.viewport_id).u32(win.surface_id);
+            let _ = win.send(&vp.finish());
+        }
 
         win.xdg_surface_id = win.alloc_id();
         let mut xs = WireEnc::new(win.xdg_wm_base_id, XDG_WM_BASE_GET_XDG_SURFACE);
@@ -514,6 +703,20 @@ impl NativeWaylandWindow {
         if let Some(shm) = self.shm.as_mut() {
             shm.write_rgba(rgba);
         }
+        // When running on a HiDPI/fractional-scale display (e.g., 1.25x = 120 DPI on Hyprland),
+        // map our physical-pixel SHM buffer directly to logical surface dimensions via wp_viewport
+        // so the compositor displays razor-sharp 1:1 native pixels with ZERO scaling blur!
+        if self.viewport_id != 0 && self.scale_milli > 1000 {
+            let sm = self.scale_milli as u64;
+            let dst_w = (((w as u64) * 1000 + sm / 2) / sm).max(1) as i32;
+            let dst_h = (((h as u64) * 1000 + sm / 2) / sm).max(1) as i32;
+            let mut vpkt = [0u8; 16];
+            vpkt[0..4].copy_from_slice(&self.viewport_id.to_ne_bytes());
+            vpkt[4..8].copy_from_slice(&((16u32 << 16) | (WP_VIEWPORT_SET_DESTINATION as u32)).to_ne_bytes());
+            vpkt[8..12].copy_from_slice(&dst_w.to_ne_bytes());
+            vpkt[12..16].copy_from_slice(&dst_h.to_ne_bytes());
+            self.send(&vpkt)?;
+        }
         // Coalesce attach (20B) + damage_buffer (24B) + commit (8B) into ONE 52-byte stack buffer
         // with ZERO heap allocations and a SINGLE socket write syscall per frame!
         let mut pkt = [0u8; 52];
@@ -550,11 +753,12 @@ impl NativeWaylandWindow {
             } else if obj == self.xdg_toplevel_id && op == 0 && payload.len() >= 8 {
                 let w = i32::from_le_bytes(payload[0..4].try_into().unwrap());
                 let h = i32::from_le_bytes(payload[4..8].try_into().unwrap());
+                let sm = if self.viewport_id != 0 { self.scale_milli as u64 } else { 1000 };
                 if w > 0 {
-                    pending_w = w as u32;
+                    pending_w = (((w as u64) * sm + 500) / 1000).max(64) as u32;
                 }
                 if h > 0 {
-                    pending_h = h as u32;
+                    pending_h = (((h as u64) * sm + 500) / 1000).max(64) as u32;
                 }
             } else if obj == self.xdg_toplevel_id && op == 1 {
                 self.events.push_back(NativeWindowEvent::Close);
@@ -571,15 +775,21 @@ impl NativeWaylandWindow {
                     height: pending_h,
                 });
             } else if obj == self.pointer_id && op == 0 && payload.len() >= 16 {
-                // wl_pointer::enter(serial, surface, sx, sy) (24.8 fixed)
-                let sx = i32::from_le_bytes(payload[8..12].try_into().unwrap()) >> 8;
-                let sy = i32::from_le_bytes(payload[12..16].try_into().unwrap()) >> 8;
+                // wl_pointer::enter(serial, surface, sx, sy) (24.8 fixed logical -> physical px)
+                let sm = if self.viewport_id != 0 { self.scale_milli as i64 } else { 1000 };
+                let sx_f = i32::from_le_bytes(payload[8..12].try_into().unwrap()) as i64;
+                let sy_f = i32::from_le_bytes(payload[12..16].try_into().unwrap()) as i64;
+                let sx = ((sx_f * sm) / (256 * 1000)) as i32;
+                let sy = ((sy_f * sm) / (256 * 1000)) as i32;
                 self.events
                     .push_back(NativeWindowEvent::PointerMotion { x: sx, y: sy });
             } else if obj == self.pointer_id && op == 2 && payload.len() >= 12 {
-                // wl_pointer::motion(time, sx, sy) (24.8 fixed)
-                let sx = i32::from_le_bytes(payload[4..8].try_into().unwrap()) >> 8;
-                let sy = i32::from_le_bytes(payload[8..12].try_into().unwrap()) >> 8;
+                // wl_pointer::motion(time, sx, sy) (24.8 fixed logical -> physical px)
+                let sm = if self.viewport_id != 0 { self.scale_milli as i64 } else { 1000 };
+                let sx_f = i32::from_le_bytes(payload[4..8].try_into().unwrap()) as i64;
+                let sy_f = i32::from_le_bytes(payload[8..12].try_into().unwrap()) as i64;
+                let sx = ((sx_f * sm) / (256 * 1000)) as i32;
+                let sy = ((sy_f * sm) / (256 * 1000)) as i32;
                 self.events
                     .push_back(NativeWindowEvent::PointerMotion { x: sx, y: sy });
             } else if obj == self.pointer_id && op == 3 && payload.len() >= 16 {
@@ -674,6 +884,12 @@ impl NativeWaylandWindow {
 
 impl Drop for NativeWaylandWindow {
     fn drop(&mut self) {
+        if self.viewport_id != 0 {
+            let _ = self.send(&WireEnc::new(self.viewport_id, WP_VIEWPORT_DESTROY).finish());
+        }
+        if self.viewporter_id != 0 {
+            let _ = self.send(&WireEnc::new(self.viewporter_id, WP_VIEWPORTER_DESTROY).finish());
+        }
         if self.xdg_toplevel_id != 0 {
             let _ = self.send(&WireEnc::new(self.xdg_toplevel_id, XDG_TOPLEVEL_DESTROY).finish());
         }
