@@ -7,6 +7,7 @@
 
 pub mod cli;
 pub mod json;
+pub mod paths;
 pub mod sha256;
 
 use std::borrow::Cow;
@@ -19,6 +20,7 @@ pub use cli::{
     LEGACY_CLI_ALIASES,
 };
 pub use json::{encode_json_string, push_json_string};
+pub use paths::{is_safe_path_segment, OsPaths};
 pub use sha256::{sha256, sha256_hex};
 
 pub const DEFAULT_DARK_THEME_ID: &str = "osmund-admiralty";
@@ -606,6 +608,30 @@ pub fn audit_ce_plus_redacted<A: SecurityAuditor>(auditor: &A) -> Result<AuditRe
     auditor.audit_ce_plus().map(|report| report.redacted())
 }
 
+/// Verifiable runtime posture aligned with `TRUST.md` (OSmund Privacy, Security & Zero-Backdoor Charter).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TrustPosture {
+    pub telemetry_disabled: bool,
+    pub local_first_no_cloud_account: bool,
+    pub loopback_only_cdp: bool,
+    pub pii_redaction_enabled: bool,
+    pub human_takeover_gate_enabled: bool,
+    pub ce_plus_complete_pass: bool,
+}
+
+impl TrustPosture {
+    /// Returns `true` only when every `TRUST.md` charter invariant holds simultaneously.
+    #[inline]
+    pub const fn is_charter_compliant(self) -> bool {
+        self.telemetry_disabled
+            && self.local_first_no_cloud_account
+            && self.loopback_only_cdp
+            && self.pii_redaction_enabled
+            && self.human_takeover_gate_enabled
+            && self.ce_plus_complete_pass
+    }
+}
+
 const REDACTED_SECRET: &str = "<REDACTED_SECRET>";
 const REDACTED_EMAIL: &str = "<REDACTED_EMAIL>";
 const REDACTED_USER: &str = "<REDACTED_USER>";
@@ -648,6 +674,9 @@ pub fn redact_pii_with_stats(input: &str) -> (String, RedactionStats) {
 /// Zero-allocation fast-path PII & secret redactor returning `Cow::Borrowed(input)` when
 /// no secrets, emails, home paths, or payment cards are present.
 pub fn redact_pii_cow(input: &str) -> Cow<'_, str> {
+    if input.len() < 27 {
+        return redact_tokens_preserving_whitespace_cow(input);
+    }
     match redact_pem_blocks(input) {
         Cow::Borrowed(s) => redact_tokens_preserving_whitespace_cow(s),
         Cow::Owned(pem_redacted) => {
@@ -729,15 +758,55 @@ fn redact_pem_blocks(input: &str) -> Cow<'_, str> {
     Cow::Owned(out)
 }
 
+const TOK_HAS_EQ: u8 = 1 << 0;
+const TOK_HAS_COLON: u8 = 1 << 1;
+const TOK_HAS_AT: u8 = 1 << 2;
+const TOK_HAS_COMMA: u8 = 1 << 3;
+const TOK_HAS_LT: u8 = 1 << 4;
+const TOK_HAS_SEP: u8 = 1 << 5;
+const TOK_IS_WS: u8 = 1 << 7;
+
+const fn build_byte_class_table() -> [u8; 256] {
+    let mut t = [0u8; 256];
+    t[b'=' as usize] = TOK_HAS_EQ;
+    t[b':' as usize] = TOK_HAS_COLON;
+    t[b'@' as usize] = TOK_HAS_AT;
+    t[b',' as usize] = TOK_HAS_COMMA;
+    t[b'<' as usize] = TOK_HAS_LT;
+    t[b'/' as usize] = TOK_HAS_SEP;
+    t[b'\\' as usize] = TOK_HAS_SEP;
+    t[b' ' as usize] = TOK_IS_WS;
+    t[b'\t' as usize] = TOK_IS_WS;
+    t[b'\n' as usize] = TOK_IS_WS;
+    t[b'\r' as usize] = TOK_IS_WS;
+    t[0x0c] = TOK_IS_WS;
+    t
+}
+
+const fn build_may_start_secret_or_card_table() -> [bool; 256] {
+    let mut t = [false; 256];
+    let starters = b"gGsSrRhHxXnNaAe23456\"'`([{<";
+    let mut i = 0;
+    while i < starters.len() {
+        t[starters[i] as usize] = true;
+        i += 1;
+    }
+    t
+}
+
+const BYTE_CLASS: [u8; 256] = build_byte_class_table();
+const MAY_START_SECRET_OR_CARD: [bool; 256] = build_may_start_secret_or_card_table();
+
 fn redact_tokens_preserving_whitespace_cow(input: &str) -> Cow<'_, str> {
     let mut out: Option<String> = None;
     let bytes = input.as_bytes();
+    let len = bytes.len();
     let mut i = 0;
     let mut expect_auth_credential = false;
 
-    while i < bytes.len() {
+    while i < len {
         let ws_start = i;
-        while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+        while i < len && (BYTE_CLASS[bytes[i] as usize] & TOK_IS_WS) != 0 {
             if bytes[i] == b'\n' || bytes[i] == b'\r' {
                 expect_auth_credential = false;
             }
@@ -748,22 +817,18 @@ fn redact_tokens_preserving_whitespace_cow(input: &str) -> Cow<'_, str> {
                 buf.push_str(&input[ws_start..i]);
             }
         }
-        if i >= bytes.len() {
+        if i >= len {
             break;
         }
 
         let tok_start = i;
         let mut flags = 0u8;
-        while i < bytes.len() && !bytes[i].is_ascii_whitespace() {
-            match bytes[i] {
-                b'=' => flags |= TOK_HAS_EQ,
-                b':' => flags |= TOK_HAS_COLON,
-                b'@' => flags |= TOK_HAS_AT,
-                b',' => flags |= TOK_HAS_COMMA,
-                b'<' => flags |= TOK_HAS_LT,
-                b'/' | b'\\' => flags |= TOK_HAS_SEP,
-                _ => {}
+        while i < len {
+            let cls = BYTE_CLASS[bytes[i] as usize];
+            if (cls & TOK_IS_WS) != 0 {
+                break;
             }
+            flags |= cls;
             i += 1;
         }
         let token = &input[tok_start..i];
@@ -786,11 +851,19 @@ fn redact_tokens_preserving_whitespace_cow(input: &str) -> Cow<'_, str> {
             }
         }
 
-        if is_auth_scheme_token(token) {
+        if matches!(token.len(), 5..=10) && is_auth_scheme_token(token) {
             if let Some(buf) = out.as_mut() {
                 buf.push_str(token);
             }
             expect_auth_credential = true;
+            continue;
+        }
+
+        // Ultra-fast skip for plain benign words with no structural symbols and non-secret first byte.
+        if flags == 0 && !MAY_START_SECRET_OR_CARD[bytes[tok_start] as usize] {
+            if let Some(buf) = out.as_mut() {
+                buf.push_str(token);
+            }
             continue;
         }
 
@@ -816,28 +889,13 @@ fn ensure_buf<'a>(out: &'a mut Option<String>, input: &str, tok_start: usize) ->
     })
 }
 
-const TOK_HAS_EQ: u8 = 1 << 0;
-const TOK_HAS_COLON: u8 = 1 << 1;
-const TOK_HAS_AT: u8 = 1 << 2;
-const TOK_HAS_COMMA: u8 = 1 << 3;
-const TOK_HAS_LT: u8 = 1 << 4;
-const TOK_HAS_SEP: u8 = 1 << 5;
-
 #[inline]
 fn token_flags(token: &str) -> u8 {
     let mut flags = 0u8;
     for &b in token.as_bytes() {
-        match b {
-            b'=' => flags |= TOK_HAS_EQ,
-            b':' => flags |= TOK_HAS_COLON,
-            b'@' => flags |= TOK_HAS_AT,
-            b',' => flags |= TOK_HAS_COMMA,
-            b'<' => flags |= TOK_HAS_LT,
-            b'/' | b'\\' => flags |= TOK_HAS_SEP,
-            _ => {}
-        }
+        flags |= BYTE_CLASS[b as usize];
     }
-    flags
+    flags & !TOK_IS_WS
 }
 
 /// Attempts to redact `token` directly into `out` with zero intermediate `format!` allocations.
@@ -899,6 +957,14 @@ fn try_write_redacted_token(
                         return true;
                     }
                 }
+                let val_flags = if flags == TOK_HAS_EQ {
+                    0
+                } else {
+                    token_flags(value)
+                };
+                if val_flags == 0 && !MAY_START_SECRET_OR_CARD[value.as_bytes()[0] as usize] {
+                    return false;
+                }
                 let val_offset = tok_start + key.len() + 1;
                 if let Some(buf) = out.as_mut() {
                     let before_len = buf.len();
@@ -907,7 +973,7 @@ fn try_write_redacted_token(
                     let mut nested = Some(std::mem::take(buf));
                     let changed = try_write_redacted_token(
                         value,
-                        token_flags(value),
+                        val_flags,
                         &mut nested,
                         input,
                         val_offset,
@@ -919,13 +985,7 @@ fn try_write_redacted_token(
                     buf.truncate(before_len);
                     return false;
                 } else {
-                    return try_write_redacted_token(
-                        value,
-                        token_flags(value),
-                        out,
-                        input,
-                        val_offset,
-                    );
+                    return try_write_redacted_token(value, val_flags, out, input, val_offset);
                 }
             }
         }

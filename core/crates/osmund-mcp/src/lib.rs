@@ -13,9 +13,9 @@ use std::fmt;
 
 pub use hud::{HudPausedReason, HudSnapshot, HudStatus, TakeoverCountdown};
 pub use protocol::{
-    render_mcp_server_entry_json, McpJsonRpcServer, JSONRPC_INTERNAL_ERROR,
-    JSONRPC_INVALID_PARAMS, JSONRPC_INVALID_REQUEST, JSONRPC_METHOD_NOT_FOUND,
-    JSONRPC_PARSE_ERROR, MAX_MCP_MESSAGE_BYTES,
+    render_mcp_server_entry_json, tool_descriptor, McpJsonRpcServer, McpToolDescriptor,
+    JSONRPC_INTERNAL_ERROR, JSONRPC_INVALID_PARAMS, JSONRPC_INVALID_REQUEST,
+    JSONRPC_METHOD_NOT_FOUND, JSONRPC_PARSE_ERROR, MAX_MCP_MESSAGE_BYTES,
 };
 pub use sensitive::{classify_sensitive_action, SensitiveCategory};
 

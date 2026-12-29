@@ -24,6 +24,68 @@ pub const JSONRPC_METHOD_NOT_FOUND: i32 = -32601;
 pub const JSONRPC_INVALID_PARAMS: i32 = -32602;
 pub const JSONRPC_INTERNAL_ERROR: i32 = -32603;
 
+/// Canonical MCP 2025-06-18 tool metadata descriptor emitted in `tools/list`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct McpToolDescriptor {
+    pub name: &'static str,
+    pub description: &'static str,
+    pub read_only: bool,
+    pub destructive: bool,
+    pub requires_takeover_gate: bool,
+}
+
+/// Looks up canonical MCP 2025-06-18 metadata for any registered OSmund tool.
+pub fn tool_descriptor(name: &str) -> Option<McpToolDescriptor> {
+    let (description, read_only, destructive, requires_takeover_gate) = match name {
+        // osmund-local (10 tools)
+        "obuntu_state" => ("Read current OSmund configuration and state.", true, false, false),
+        "obuntu_set" => ("Update an OSmund desktop or system setting.", false, false, false),
+        "obuntu_system_health" => ("Inspect RAM, CPU, thermal, and service health.", true, false, false),
+        "obuntu_hardware_info" => ("Inspect CPU, GPU, NPU, RAM, and storage hardware.", true, false, false),
+        "obuntu_journal_errors" => ("Read recent PII-redacted system journal errors.", true, false, false),
+        "obuntu_security_audit" => ("Run Cyber Essentials Plus v3.3.1 security audit.", true, false, false),
+        "obuntu_snapshots_list" => ("List whole-OS rollback snapshots.", true, false, false),
+        "obuntu_ai_models" => ("List installed local AI models and VRAM footprint.", true, false, false),
+        "obuntu_llm_probe" => ("Probe hardware acceleration capabilities for local LLMs.", true, false, false),
+        "obuntu_llm_plan" => ("Compute 4-tier VRAM/RAM/NVMe split plan for a GGUF model.", true, false, false),
+        // osmund-computer (21 tools)
+        "computer_observe" => ("Observe active window and semantic UI accessibility tree.", true, false, false),
+        "computer_click" => ("Click a semantic UI target (guarded by 2.5s TakeoverGate).", false, false, true),
+        "computer_hover" => ("Hover pointer over a UI target (guarded by TakeoverGate).", false, false, true),
+        "computer_drag" => ("Drag between UI coordinates (guarded by TakeoverGate).", false, false, true),
+        "computer_scroll" => ("Scroll a UI viewport (guarded by TakeoverGate).", false, false, true),
+        "computer_type" => ("Type text into a UI field (guarded by TakeoverGate).", false, false, true),
+        "computer_type_secret" => ("Inject a human-submitted secret directly without LLM exposure.", false, false, true),
+        "computer_key" => ("Send a keyboard shortcut or key press (guarded by TakeoverGate).", false, false, true),
+        "computer_extract_text" => ("Extract on-screen text via accessibility tree or local OCR.", true, false, false),
+        "computer_locate_visual" => ("Locate an element visually using local Set-of-Mark grounding.", true, false, false),
+        "computer_annotate" => ("Render non-intrusive visual annotations on the HUD overlay.", true, false, false),
+        "computer_focus_window" => ("Bring a desktop window to the foreground.", false, false, true),
+        "computer_open_app" => ("Launch a local desktop application.", false, false, true),
+        "computer_open_url" => ("Open a URL in the default browser.", false, false, true),
+        "computer_browser" => ("Automate browser tabs over loopback-only 127.0.0.1 CDP.", false, false, true),
+        "computer_macro" => ("Execute a deterministic multi-step desktop macro.", false, true, true),
+        "computer_recipe" => ("Run a saved desktop automation recipe.", false, true, true),
+        "computer_request_access" => ("Request human approval for scoped automation permissions.", false, false, false),
+        "computer_request_secret" => ("Prompt the human owner to provide an opaque secret handle.", false, false, false),
+        "computer_run_with_secret" => ("Run a scoped command using an opaque human-approved secret.", false, true, false),
+        "computer_stop" => ("Immediately abort automation, disarm TakeoverGate, and clear HUD.", false, false, false),
+        _ => return None,
+    };
+    Some(McpToolDescriptor {
+        name: crate::OSMUND_LOCAL_TOOLS
+            .iter()
+            .chain(crate::OSMUND_COMPUTER_TOOLS.iter())
+            .copied()
+            .find(|t| *t == name)
+            .unwrap_or(""),
+        description,
+        read_only,
+        destructive,
+        requires_takeover_gate,
+    })
+}
+
 /// Zero-`dyn` JSON-RPC 2.0 MCP server wrapping any static `McpToolProvider`.
 #[derive(Debug, Clone)]
 pub struct McpJsonRpcServer<P: McpToolProvider> {
@@ -131,7 +193,7 @@ impl<P: McpToolProvider> McpJsonRpcServer<P> {
                 Some(out)
             }
             "tools/list" => {
-                let mut out = String::with_capacity(self.registered_tools.len() * 68 + 64);
+                let mut out = String::with_capacity(self.registered_tools.len() * 192 + 64);
                 push_result_prefix(&mut out, id);
                 out.push_str("{\"tools\":[");
                 for (idx, name) in self.registered_tools.iter().enumerate() {
@@ -140,6 +202,14 @@ impl<P: McpToolProvider> McpJsonRpcServer<P> {
                     }
                     out.push_str("{\"name\":");
                     push_json_string(&mut out, name);
+                    if let Some(desc) = tool_descriptor(name) {
+                        out.push_str(",\"description\":");
+                        push_json_string(&mut out, desc.description);
+                        out.push_str(&format!(
+                            ",\"annotations\":{{\"readOnlyHint\":{},\"destructiveHint\":{}}}",
+                            desc.read_only, desc.destructive
+                        ));
+                    }
                     out.push_str(",\"inputSchema\":{\"type\":\"object\",\"properties\":{}}}");
                 }
                 out.push_str("]}}");

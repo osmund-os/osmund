@@ -187,6 +187,19 @@ def validate_quickshell(admiralty: dict[str, str]) -> list[str]:
         if admiralty[k] not in rich_js:
             errors.append(f"RichTextRender.js missing Admiralty fallback {k}={admiralty[k]}")
 
+    overlay_qml = (QUICKSHELL_DIR / "overlays" / "ComputerOverlay.qml").read_text(encoding="utf-8")
+    if "grace_remaining_ms" not in overlay_qml or "grace_total_ms" not in overlay_qml:
+        errors.append("ComputerOverlay.qml must consume grace_remaining_ms & grace_total_ms from hud.json")
+
+    trust_md = REPO_ROOT / "TRUST.md"
+    if not trust_md.is_file():
+        errors.append("TRUST.md missing at repository root")
+    else:
+        trust_text = trust_md.read_text(encoding="utf-8")
+        for phrase in ("Zero Backdoors", "Cyber Essentials Plus v3.3.1", "2.5-second"):
+            if phrase not in trust_text:
+                errors.append(f"TRUST.md missing canonical commitment: {phrase!r}")
+
     return errors
 
 

@@ -2,12 +2,13 @@
 
 use osmund_core::{
     apply_builtin_theme, audit_ce_plus_redacted, builtin_osmund_themes, encode_json_string,
-    health_snapshot_redacted, is_canonical_or_legacy_cli, parse_cli_invocation, redact_pii,
-    redact_pii_with_stats, sha256_hex, wcag_contrast_ratio, AuditFinding, AuditReport,
-    CePlusControl, CliCommand, ControlStatus, HealthSnapshot, OsAdapter, OsKind, RedactionStats,
-    SecurityAuditor, SystemSnapshot, ThemePalette, ThemeTarget, CANONICAL_CLI_NAME,
-    CE_PLUS_STANDARD, DEFAULT_DARK_THEME_ID, DEFAULT_LIGHT_THEME_ID, LEGACY_CLI_ALIASES,
-    OSMUND_ADMIRALTY, OSMUND_WHITE_CLIFFS,
+    health_snapshot_redacted, is_canonical_or_legacy_cli, is_safe_path_segment,
+    parse_cli_invocation, redact_pii, redact_pii_with_stats, sha256_hex, wcag_contrast_ratio,
+    AuditFinding, AuditReport, CePlusControl, CliCommand, ControlStatus, HealthSnapshot, OsAdapter,
+    OsKind, OsPaths, RedactionStats, SecurityAuditor, SystemSnapshot, ThemeAppearance,
+    ThemePalette, ThemeTarget, TrustPosture, CANONICAL_CLI_NAME, CE_PLUS_STANDARD,
+    DEFAULT_DARK_THEME_ID, DEFAULT_LIGHT_THEME_ID, LEGACY_CLI_ALIASES, OSMUND_ADMIRALTY,
+    OSMUND_WHITE_CLIFFS,
 };
 use std::cell::RefCell;
 use std::path::Path;
@@ -398,6 +399,70 @@ fn luhn_payment_card_redaction_and_stats_avoid_false_positives() {
     );
     assert_eq!(stats.total(), 5);
     assert_eq!(redact_pii(&clean), clean);
+}
+
+#[test]
+fn cross_os_paths_safe_segments_trust_posture_and_compact_struct_sizes() {
+    let linux = OsPaths::resolve(
+        OsKind::Linux,
+        "/home/alice",
+        None,
+        Some("/run/user/1000"),
+        None,
+    );
+    assert!(linux.shell_theme_json().ends_with("osmund/current/shell.json"));
+    assert!(linux
+        .legacy_shell_theme_json()
+        .ends_with("obuntu/current/shell.json"));
+    assert!(linux
+        .computer_hud_json()
+        .ends_with("osmund/computer/hud.json"));
+    assert!(linux
+        .legacy_computer_hud_json()
+        .ends_with("obuntu/computer/hud.json"));
+    assert!(linux
+        .ce_plus_report_json()
+        .ends_with("osmund/audit/ce-plus-v3.3.1.json"));
+
+    let win = OsPaths::resolve(OsKind::Windows, r"C:\Users\Alice", None, None, None);
+    assert!(win.config_dir.ends_with("OSmund"));
+    assert!(win.legacy_config_dir.ends_with("Obuntu"));
+    assert!(win.appearance_json().ends_with("appearance.json"));
+
+    let headless = OsPaths::resolve(OsKind::Headless, "/var/lib/osmund-agent", Some("/etc"), None, None);
+    assert!(headless.config_dir.ends_with("osmund"));
+
+    assert!(is_safe_path_segment("osmund-admiralty"));
+    assert!(is_safe_path_segment("snap_0001.json"));
+    assert!(!is_safe_path_segment(""));
+    assert!(!is_safe_path_segment("."));
+    assert!(!is_safe_path_segment(".."));
+    assert!(!is_safe_path_segment("../etc/passwd"));
+    assert!(!is_safe_path_segment("foo/bar"));
+    assert!(!is_safe_path_segment("foo\\bar"));
+
+    let good_posture = TrustPosture {
+        telemetry_disabled: true,
+        local_first_no_cloud_account: true,
+        loopback_only_cdp: true,
+        pii_redaction_enabled: true,
+        human_takeover_gate_enabled: true,
+        ce_plus_complete_pass: true,
+    };
+    assert!(good_posture.is_charter_compliant());
+
+    let bad_posture = TrustPosture {
+        loopback_only_cdp: false,
+        ..good_posture
+    };
+    assert!(!bad_posture.is_charter_compliant());
+
+    // Zero-bloat stack layout assertions
+    assert_eq!(std::mem::size_of::<OsKind>(), 1);
+    assert_eq!(std::mem::size_of::<ThemeAppearance>(), 1);
+    assert_eq!(std::mem::size_of::<CePlusControl>(), 1);
+    assert_eq!(std::mem::size_of::<ControlStatus>(), 1);
+    assert_eq!(std::mem::size_of::<CliCommand>(), 1);
 }
 
 #[test]
