@@ -5,6 +5,7 @@
 #![allow(non_snake_case, non_camel_case_types)]
 
 pub mod gui_ext;
+pub mod winrt;
 
 use obuntu_win_ntdll::{RtlAllocateHeap, RtlFreeHeap, RtlReAllocateHeap};
 use obuntu_win_platform::linux_wayland::{rasterize_text, NativeWaylandWindow, NativeWindowEvent};
@@ -604,6 +605,47 @@ pub(crate) struct MenuRecord {
     pub items: Vec<MenuItemRecord>,
 }
 
+#[derive(Clone)]
+pub(crate) struct ControlData {
+    pub checked: u32,
+    pub items: Vec<String>,
+    pub cur_sel: isize,
+    pub sel_start: usize,
+    pub sel_end: usize,
+    pub tree_items: Vec<(usize, String)>,
+    pub tree_selected: usize,
+}
+
+impl Default for ControlData {
+    fn default() -> Self {
+        Self {
+            checked: 0,
+            items: Vec::new(),
+            cur_sel: -1,
+            sel_start: 0,
+            sel_end: 0,
+            tree_items: Vec::new(),
+            tree_selected: 0,
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct TimerRecord {
+    pub interval_ms: u32,
+    pub next_fire: std::time::Instant,
+    pub timer_proc: usize,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct AccelEntry {
+    pub f_virt: u8,
+    pub _pad: u8,
+    pub key: u16,
+    pub cmd: u16,
+}
+
 struct GuiState {
     next_hwnd: usize,
     next_gdi: usize,
@@ -616,6 +658,7 @@ struct GuiState {
     quit_posted: bool,
     quit_code: usize,
     clipboard_text: String,
+    clipboard_allocs: Vec<*mut u8>,
     focused_hwnd: usize,
     active_hwnd: usize,
     capture_hwnd: usize,
@@ -625,7 +668,13 @@ struct GuiState {
     subclasses: HashMap<usize, Vec<SubclassEntry>>,
     menus: HashMap<usize, MenuRecord>,
     window_menus: HashMap<usize, usize>,
+    controls: HashMap<usize, ControlData>,
+    timers: HashMap<(usize, usize), TimerRecord>,
+    accelerators: HashMap<usize, Vec<AccelEntry>>,
+    next_tree_item: usize,
 }
+
+unsafe impl Send for GuiState {}
 
 static GUI: OnceLock<Mutex<GuiState>> = OnceLock::new();
 
@@ -665,6 +714,7 @@ fn gui() -> &'static Mutex<GuiState> {
             quit_posted: false,
             quit_code: 0,
             clipboard_text: String::new(),
+            clipboard_allocs: Vec::new(),
             focused_hwnd: 0,
             active_hwnd: 0,
             capture_hwnd: 0,
@@ -674,17 +724,26 @@ fn gui() -> &'static Mutex<GuiState> {
             subclasses: HashMap::new(),
             menus: HashMap::new(),
             window_menus: HashMap::new(),
+            controls: HashMap::new(),
+            timers: HashMap::new(),
+            accelerators: HashMap::new(),
+            next_tree_item: 0x0007_0001,
         })
     })
 }
 
-/// Presents an RGBA framebuffer directly to a window's Wayland surface (used by GDI & DirectX).
+/// Presents an RGBA framebuffer directly to a window's Wayland surface (zero per-frame heap alloc).
 pub fn present_window_rgba(hwnd: usize, width: u32, height: u32, rgba: &[u8]) -> bool {
     let mut g = gui().lock().unwrap();
     let Some(win) = g.windows.get_mut(&hwnd) else { return false };
     win.width = width;
     win.height = height;
-    win.rgba = rgba.to_vec();
+    if win.rgba.len() == rgba.len() {
+        win.rgba.copy_from_slice(rgba);
+    } else {
+        win.rgba.clear();
+        win.rgba.extend_from_slice(rgba);
+    }
     if let Some(wl) = win.wayland.as_mut() {
         let _ = wl.present_rgba(width, height, rgba);
     }
@@ -1029,6 +1088,8 @@ pub extern "win64" fn DestroyWindow(hwnd: usize) -> i32 {
         g.window_order.retain(|&h| h != hwnd);
         g.subclasses.remove(&hwnd);
         g.window_menus.remove(&hwnd);
+        g.controls.remove(&hwnd);
+        g.timers.retain(|&(h, _), _| h != hwnd);
         if g.focused_hwnd == hwnd { g.focused_hwnd = 0; }
         if g.active_hwnd == hwnd { g.active_hwnd = 0; }
         if g.capture_hwnd == hwnd { g.capture_hwnd = 0; }
@@ -1748,8 +1809,93 @@ fn pump_all_wayland_into_win32_queue() {
     }
 }
 
+pub(crate) fn timer_set(hwnd: usize, id: usize, ms: u32, timer_proc: usize) -> usize {
+    let tid = id.max(1);
+    let interval = ms.max(1);
+    let next_fire = std::time::Instant::now() + std::time::Duration::from_millis(interval as u64);
+    gui().lock().unwrap().timers.insert((hwnd, tid), TimerRecord {
+        interval_ms: interval,
+        next_fire,
+        timer_proc,
+    });
+    signal_gui_wakeup();
+    tid
+}
+
+pub(crate) fn timer_kill(hwnd: usize, id: usize) -> bool {
+    gui().lock().unwrap().timers.remove(&(hwnd, id)).is_some()
+}
+
+pub(crate) fn accel_create(handle: usize, entries: Vec<AccelEntry>) {
+    gui().lock().unwrap().accelerators.insert(handle, entries);
+}
+
+pub(crate) fn accel_destroy(handle: usize) -> bool {
+    gui().lock().unwrap().accelerators.remove(&handle).is_some()
+}
+
+pub(crate) fn accel_translate(hwnd: usize, hacc: usize, msg: &Msg) -> bool {
+    if msg.message != WM_KEYDOWN && msg.message != 0x0104 /* WM_SYSKEYDOWN */ {
+        return false;
+    }
+    let matched_cmd = {
+        let g = gui().lock().unwrap();
+        let Some(table) = g.accelerators.get(&hacc) else { return false };
+        let ctrl_down = (g.key_states[VK_CONTROL] & 0x80) != 0;
+        let shift_down = (g.key_states[VK_SHIFT] & 0x80) != 0;
+        let alt_down = (g.key_states[VK_MENU] & 0x80) != 0;
+        let vk = msg.wparam as u16;
+        table.iter().find_map(|e| {
+            let need_ctrl = (e.f_virt & 0x08) != 0;
+            let need_shift = (e.f_virt & 0x04) != 0;
+            let need_alt = (e.f_virt & 0x10) != 0;
+            if e.key == vk && need_ctrl == ctrl_down && need_shift == shift_down && need_alt == alt_down {
+                Some(e.cmd as usize)
+            } else {
+                None
+            }
+        })
+    };
+    if let Some(cmd) = matched_cmd {
+        // High word = 1 indicates accelerator source in Win32 WM_COMMAND
+        let _ = SendMessageW(hwnd, WM_COMMAND, (1usize << 16) | cmd, 0);
+        true
+    } else {
+        false
+    }
+}
+
+fn fire_due_timers(g: &mut GuiState) -> Vec<(usize, usize, usize)> {
+    let now = std::time::Instant::now();
+    let mut callbacks = Vec::new();
+    let mut msgs = Vec::new();
+    for (&(hwnd, tid), rec) in g.timers.iter_mut() {
+        if now >= rec.next_fire {
+            rec.next_fire = now + std::time::Duration::from_millis(rec.interval_ms as u64);
+            if rec.timer_proc != 0 {
+                callbacks.push((hwnd, tid, rec.timer_proc));
+            } else {
+                msgs.push(Msg { hwnd, message: WM_TIMER, wparam: tid, ..Default::default() });
+            }
+        }
+    }
+    for m in msgs {
+        g.msg_queue.push_back(m);
+    }
+    callbacks
+}
+
 pub extern "win64" fn PeekMessageW(msg: *mut Msg, _hwnd: usize, _min: u32, _max: u32, remove: u32) -> i32 {
     pump_all_wayland_into_win32_queue();
+    let timer_cbs = {
+        let mut g = gui().lock().unwrap();
+        fire_due_timers(&mut g)
+    };
+    for (thwnd, tid, proc_addr) in timer_cbs {
+        type TimerProcFn = extern "win64" fn(usize, u32, usize, u32);
+        let f: TimerProcFn = unsafe { std::mem::transmute(proc_addr) };
+        f(thwnd, WM_TIMER, tid, 0);
+    }
     let mut g = gui().lock().unwrap();
     if let Some(m) = if (remove & 1) != 0 { g.msg_queue.pop_front() } else { g.msg_queue.front().copied() } {
         if !msg.is_null() { unsafe { *msg = m }; }
@@ -1781,6 +1927,7 @@ pub extern "win64" fn GetMessageW(msg: *mut Msg, hwnd: usize, min: u32, max: u32
         if wfd >= 0 {
             pfds.push(PollFd { fd: wfd, events: POLLIN, revents: 0 });
         }
+        let mut timeout_ms: i32 = 500;
         {
             let g = gui().lock().unwrap();
             for win in g.windows.values() {
@@ -1788,14 +1935,17 @@ pub extern "win64" fn GetMessageW(msg: *mut Msg, hwnd: usize, min: u32, max: u32
                     pfds.push(PollFd { fd: wl.raw_fd(), events: POLLIN, revents: 0 });
                 }
             }
+            let now = std::time::Instant::now();
+            for rec in g.timers.values() {
+                let rem = rec.next_fire.saturating_duration_since(now).as_millis() as i32;
+                timeout_ms = timeout_ms.min(rem.max(1));
+            }
         }
         obuntu_win_runtime::peb_teb::set_kusd_idle(true);
         if pfds.is_empty() {
-            std::thread::sleep(std::time::Duration::from_millis(50));
+            std::thread::sleep(std::time::Duration::from_millis(timeout_ms.min(50) as u64));
         } else {
-            // Block completely inside the kernel until a Wayland input/configure/close event
-            // or a Win32 PostMessage/PostQuitMessage arrives!
-            unsafe { poll(pfds.as_mut_ptr(), pfds.len() as u64, 500) };
+            unsafe { poll(pfds.as_mut_ptr(), pfds.len() as u64, timeout_ms) };
             drain_gui_wakeup();
         }
         obuntu_win_runtime::peb_teb::set_kusd_idle(false);
@@ -1845,15 +1995,221 @@ pub extern "win64" fn PostQuitMessage(code: i32) {
     signal_gui_wakeup();
 }
 
-pub extern "win64" fn DefWindowProcW(hwnd: usize, message: u32, _wparam: usize, _lparam: isize) -> isize {
+pub extern "win64" fn DefWindowProcW(hwnd: usize, message: u32, wparam: usize, lparam: isize) -> isize {
     match message {
         WM_CLOSE => {
             DestroyWindow(hwnd);
             0
         }
         WM_NCCREATE | 0x0086 | WM_ERASEBKGND => 1,
-        // TabControl / ListBox / ComboBox "no selection" queries return -1
-        0x130B | 0x0188 | 0x0147 | 0x100C => -1,
+        // WM_SETTEXT (0x000C)
+        0x000C => {
+            SetWindowTextW(hwnd, lparam as *const u16) as isize
+        }
+        // WM_GETTEXT (0x000D)
+        0x000D => {
+            GetWindowTextW(hwnd, lparam as *mut u16, wparam as i32) as isize
+        }
+        // WM_GETTEXTLENGTH (0x000E)
+        0x000E => {
+            let g = gui().lock().unwrap();
+            g.windows.get(&hwnd).map(|w| w.title.encode_utf16().count() as isize).unwrap_or(0)
+        }
+        // Built-in EDIT control text editing on WM_CHAR
+        WM_CHAR => {
+            let mut g = gui().lock().unwrap();
+            let is_edit = g
+                .windows
+                .get(&hwnd)
+                .map(|w| w.class_name.eq_ignore_ascii_case("edit"))
+                .unwrap_or(false);
+            if is_edit {
+                if let Some(ch) = char::from_u32(wparam as u32) {
+                    if let Some(win) = g.windows.get_mut(&hwnd) {
+                        if ch == '\x08' {
+                            win.title.pop();
+                        } else if ch == '\r' {
+                            win.title.push('\n');
+                        } else if !ch.is_control() {
+                            win.title.push(ch);
+                        }
+                        win.needs_paint = true;
+                    }
+                }
+            }
+            0
+        }
+        // EDIT EM_GETSEL (0x00B0) / EM_SETSEL (0x00B1) / EM_GETLINECOUNT (0x00BA) / EM_REPLACESEL (0x00C2)
+        0x00B0 => {
+            let g = gui().lock().unwrap();
+            let c = g.controls.get(&hwnd);
+            let s = c.map(|x| x.sel_start).unwrap_or(0);
+            let e = c.map(|x| x.sel_end).unwrap_or(0);
+            if wparam != 0 { unsafe { *(wparam as *mut u32) = s as u32 }; }
+            if lparam != 0 { unsafe { *(lparam as *mut u32) = e as u32 }; }
+            (((e & 0xFFFF) << 16) | (s & 0xFFFF)) as isize
+        }
+        0x00B1 => {
+            let mut g = gui().lock().unwrap();
+            let len = g.windows.get(&hwnd).map(|w| w.title.chars().count()).unwrap_or(0);
+            let start = if (wparam as isize) < 0 { len } else { wparam.min(len) };
+            let end = if lparam < 0 { len } else { (lparam as usize).min(len) };
+            let ctrl = g.controls.entry(hwnd).or_default();
+            ctrl.sel_start = start;
+            ctrl.sel_end = end;
+            0
+        }
+        0x00BA => {
+            let g = gui().lock().unwrap();
+            g.windows.get(&hwnd).map(|w| (w.title.matches('\n').count() + 1) as isize).unwrap_or(1)
+        }
+        0x00C2 => {
+            if lparam != 0 {
+                let rep = unsafe { read_utf16z(lparam as *const u16) };
+                let mut g = gui().lock().unwrap();
+                let (s, e) = g.controls.get(&hwnd).map(|c| (c.sel_start, c.sel_end)).unwrap_or((0, 0));
+                if let Some(win) = g.windows.get_mut(&hwnd) {
+                    let chars: Vec<char> = win.title.chars().collect();
+                    let lo = s.min(e).min(chars.len());
+                    let hi = s.max(e).min(chars.len());
+                    let mut next = String::new();
+                    for &c in &chars[..lo] { next.push(c); }
+                    next.push_str(&rep);
+                    for &c in &chars[hi..] { next.push(c); }
+                    win.title = next;
+                }
+            }
+            0
+        }
+        // BUTTON: BM_GETCHECK (0x00F0), BM_SETCHECK (0x00F1), BM_CLICK (0x00F5)
+        0x00F0 => gui().lock().unwrap().controls.get(&hwnd).map(|c| c.checked as isize).unwrap_or(0),
+        0x00F1 => {
+            gui().lock().unwrap().controls.entry(hwnd).or_default().checked = wparam as u32;
+            0
+        }
+        0x00F5 => {
+            let (parent, ctrl_id) = {
+                let g = gui().lock().unwrap();
+                g.windows.get(&hwnd).map(|w| (w.parent, w.ctrl_id)).unwrap_or((0, 0))
+            };
+            if parent != 0 {
+                SendMessageW(parent, WM_COMMAND, (BN_CLICKED << 16) | (ctrl_id & 0xFFFF), hwnd as isize);
+            }
+            0
+        }
+        // LISTBOX (LB_ADDSTRING=0x0180, LB_INSERTSTRING=0x0181, LB_DELETESTRING=0x0182, LB_RESETCONTENT=0x0184,
+        //          LB_SETCURSEL=0x0186, LB_GETCURSEL=0x0188, LB_GETTEXT=0x0189, LB_GETTEXTLEN=0x018A, LB_GETCOUNT=0x018B)
+        // COMBOBOX (CB_ADDSTRING=0x0143, CB_GETCOUNT=0x0146, CB_GETCURSEL=0x0147, CB_GETLBTEXT=0x0148,
+        //           CB_GETLBTEXTLEN=0x0149, CB_RESETCONTENT=0x014B, CB_SETCURSEL=0x014E)
+        0x0180 | 0x0143 => {
+            let s = if lparam != 0 { unsafe { read_utf16z(lparam as *const u16) } } else { String::new() };
+            let mut g = gui().lock().unwrap();
+            let c = g.controls.entry(hwnd).or_default();
+            let idx = c.items.len() as isize;
+            c.items.push(s);
+            idx
+        }
+        0x0181 => {
+            let s = if lparam != 0 { unsafe { read_utf16z(lparam as *const u16) } } else { String::new() };
+            let mut g = gui().lock().unwrap();
+            let c = g.controls.entry(hwnd).or_default();
+            let idx = if (wparam as isize) < 0 || wparam >= c.items.len() {
+                c.items.push(s);
+                c.items.len() - 1
+            } else {
+                c.items.insert(wparam, s);
+                wparam
+            };
+            idx as isize
+        }
+        0x0182 => {
+            let mut g = gui().lock().unwrap();
+            let c = g.controls.entry(hwnd).or_default();
+            if wparam < c.items.len() {
+                c.items.remove(wparam);
+                c.items.len() as isize
+            } else {
+                -1
+            }
+        }
+        0x0184 | 0x014B => {
+            let mut g = gui().lock().unwrap();
+            let c = g.controls.entry(hwnd).or_default();
+            c.items.clear();
+            c.cur_sel = -1;
+            0
+        }
+        0x0186 | 0x014E => {
+            let mut g = gui().lock().unwrap();
+            let c = g.controls.entry(hwnd).or_default();
+            let sel = wparam as isize;
+            if sel < 0 || (sel as usize) >= c.items.len() {
+                c.cur_sel = -1;
+                -1
+            } else {
+                c.cur_sel = sel;
+                sel
+            }
+        }
+        0x0188 | 0x0147 => gui().lock().unwrap().controls.get(&hwnd).map(|c| c.cur_sel).unwrap_or(-1),
+        0x0189 | 0x0148 => {
+            let g = gui().lock().unwrap();
+            if let Some(item) = g.controls.get(&hwnd).and_then(|c| c.items.get(wparam)) {
+                if lparam != 0 {
+                    unsafe { write_utf16z(lparam as *mut u16, item.encode_utf16().count() + 1, item) as isize }
+                } else {
+                    item.encode_utf16().count() as isize
+                }
+            } else {
+                -1
+            }
+        }
+        0x018A | 0x0149 => {
+            let g = gui().lock().unwrap();
+            g.controls
+                .get(&hwnd)
+                .and_then(|c| c.items.get(wparam))
+                .map(|s| s.encode_utf16().count() as isize)
+                .unwrap_or(-1)
+        }
+        0x018B | 0x0146 => gui().lock().unwrap().controls.get(&hwnd).map(|c| c.items.len() as isize).unwrap_or(0),
+        // SysTreeView32: TVM_INSERTITEMW (0x1132) / TVM_INSERTITEMA (0x1100), TVM_GETCOUNT (0x1105),
+        // TVM_GETNEXTITEM (0x110A), TVM_SELECTITEM (0x110B)
+        0x1132 | 0x1100 => {
+            let mut g = gui().lock().unwrap();
+            let hitem = g.next_tree_item;
+            g.next_tree_item += 4;
+            let text = if lparam != 0 {
+                // TVINSERTSTRUCT: hParent@0, hInsertAfter@8, TVITEM.mask@16, hItem@24, state@32, stateMask@36, pszText@40
+                let psz = unsafe { *((lparam as usize + 40) as *const usize) };
+                if psz > 0x10000 {
+                    if message == 0x1132 { unsafe { read_utf16z(psz as *const u16) } } else { unsafe { read_cstr(psz as *const u8) } }
+                } else {
+                    String::new()
+                }
+            } else {
+                String::new()
+            };
+            let c = g.controls.entry(hwnd).or_default();
+            c.tree_items.push((hitem, text));
+            hitem as isize
+        }
+        0x1105 => gui().lock().unwrap().controls.get(&hwnd).map(|c| c.tree_items.len() as isize).unwrap_or(0),
+        0x110A => {
+            let g = gui().lock().unwrap();
+            let Some(c) = g.controls.get(&hwnd) else { return 0 };
+            match wparam {
+                0 => c.tree_items.first().map(|t| t.0 as isize).unwrap_or(0), // TVGN_ROOT
+                9 => c.tree_selected as isize, // TVGN_CARET
+                _ => 0,
+            }
+        }
+        0x110B => {
+            gui().lock().unwrap().controls.entry(hwnd).or_default().tree_selected = lparam as usize;
+            1
+        }
+        // TabControl / ListView "no selection" queries return -1
+        0x130B | 0x100C => -1,
         _ => 0,
     }
 }
@@ -1993,8 +2349,58 @@ pub extern "win64" fn MessageBoxA(_hwnd: usize, text: *const u8, caption: *const
 pub extern "win64" fn OpenClipboard(_hwnd: usize) -> i32 { 1 }
 pub extern "win64" fn CloseClipboard() -> i32 { 1 }
 pub extern "win64" fn EmptyClipboard() -> i32 {
-    gui().lock().unwrap().clipboard_text.clear();
+    let mut g = gui().lock().unwrap();
+    g.clipboard_text.clear();
+    for ptr in g.clipboard_allocs.drain(..) {
+        let _ = RtlFreeHeap(0x10000, 0, ptr);
+    }
     1
+}
+pub extern "win64" fn SetClipboardData(fmt: u32, hmem: usize) -> usize {
+    if hmem == 0 {
+        return 0;
+    }
+    let text = match fmt {
+        13 => unsafe { read_utf16z(hmem as *const u16) }, // CF_UNICODETEXT
+        1 => unsafe { read_cstr(hmem as *const u8) },     // CF_TEXT
+        _ => return hmem,
+    };
+    gui().lock().unwrap().clipboard_text = text;
+    hmem
+}
+pub extern "win64" fn GetClipboardData(fmt: u32) -> usize {
+    let mut g = gui().lock().unwrap();
+    if g.clipboard_text.is_empty() {
+        return 0;
+    }
+    match fmt {
+        13 => {
+            // CF_UNICODETEXT
+            let units: Vec<u16> = g.clipboard_text.encode_utf16().chain(std::iter::once(0)).collect();
+            let ptr = RtlAllocateHeap(0x10000, 0x08, units.len() * 2);
+            if ptr.is_null() { return 0; }
+            unsafe { std::ptr::copy_nonoverlapping(units.as_ptr() as *const u8, ptr, units.len() * 2) };
+            g.clipboard_allocs.push(ptr);
+            ptr as usize
+        }
+        1 => {
+            // CF_TEXT
+            let bytes = g.clipboard_text.as_bytes();
+            let ptr = RtlAllocateHeap(0x10000, 0x08, bytes.len() + 1);
+            if ptr.is_null() { return 0; }
+            unsafe {
+                std::ptr::copy_nonoverlapping(bytes.as_ptr(), ptr, bytes.len());
+                *ptr.add(bytes.len()) = 0;
+            }
+            g.clipboard_allocs.push(ptr);
+            ptr as usize
+        }
+        _ => 0,
+    }
+}
+pub extern "win64" fn IsClipboardFormatAvailable(fmt: u32) -> i32 {
+    let has = !gui().lock().unwrap().clipboard_text.is_empty();
+    if has && (fmt == 13 || fmt == 1) { 1 } else { 0 }
 }
 
 // ---------- GDI32 (Real RGBA Rasterization + FreeType Text) ----------
@@ -2612,6 +3018,9 @@ pub fn register_symbols(reg: &SymbolRegistry) {
             ("OpenClipboard", OpenClipboard as *const () as usize),
             ("CloseClipboard", CloseClipboard as *const () as usize),
             ("EmptyClipboard", EmptyClipboard as *const () as usize),
+            ("SetClipboardData", SetClipboardData as *const () as usize),
+            ("GetClipboardData", GetClipboardData as *const () as usize),
+            ("IsClipboardFormatAvailable", IsClipboardFormatAvailable as *const () as usize),
             ("RegisterWindowMessageW", RegisterWindowMessageW as *const () as usize),
             ("GetSysColor", GetSysColor as *const () as usize),
             ("CharUpperW", CharUpperW as *const () as usize),
@@ -2708,14 +3117,18 @@ pub fn register_symbols(reg: &SymbolRegistry) {
         ],
     );
     gui_ext::register_symbols(reg);
+    winrt::register_symbols(reg);
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    static GUI_TEST_LOCK: Mutex<()> = Mutex::new(());
+
     #[test]
     fn gdi_renders_rects_and_freetype_text_into_window_buffer() {
+        let _guard = GUI_TEST_LOCK.lock().unwrap();
         let title: Vec<u16> = "Obuntu GDI Test\0".encode_utf16().collect();
         let cls: Vec<u16> = "TestWin\0".encode_utf16().collect();
         let hwnd = CreateWindowExW(0, cls.as_ptr(), title.as_ptr(), 0, 0, 0, 320, 120, 0, 0, 0, 0);
@@ -2737,6 +3150,7 @@ mod tests {
 
     #[test]
     fn interactive_nested_child_input_focus_button_command_and_subclass() {
+        let _guard = GUI_TEST_LOCK.lock().unwrap();
         use std::sync::atomic::{AtomicI32, AtomicUsize, Ordering};
         static LAST_CMD_ID: AtomicUsize = AtomicUsize::new(0);
         static LAST_EDIT_CHAR: AtomicUsize = AtomicUsize::new(0);
@@ -2843,6 +3257,106 @@ mod tests {
         DestroyWindow(btn);
         DestroyWindow(edit);
         DestroyWindow(panel);
+        DestroyWindow(top);
+    }
+
+    #[test]
+    fn builtin_controls_clipboard_accelerators_and_timers_work() {
+        let _guard = GUI_TEST_LOCK.lock().unwrap();
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        static ACCEL_CMD: AtomicUsize = AtomicUsize::new(0);
+
+        extern "win64" fn host_proc(hwnd: usize, msg: u32, wp: usize, lp: isize) -> isize {
+            if msg == WM_COMMAND && (wp >> 16) == 1 {
+                ACCEL_CMD.store(wp & 0xFFFF, Ordering::SeqCst);
+                return 0;
+            }
+            DefWindowProcW(hwnd, msg, wp, lp)
+        }
+
+        let top_cls: Vec<u16> = "CtrlHost\0".encode_utf16().collect();
+        let wc = WndClassW {
+            style: 0, _pad: 0, lpfn_wnd_proc: host_proc as *const () as usize,
+            cb_cls_extra: 0, cb_wnd_extra: 0, h_instance: 0, h_icon: 0, h_cursor: 0,
+            hbr_background: 0, lpsz_menu_name: std::ptr::null(), lpsz_class_name: top_cls.as_ptr(),
+        };
+        RegisterClassW(&wc);
+        let title: Vec<u16> = "\0".encode_utf16().collect();
+        let top = CreateWindowExW(0, top_cls.as_ptr(), title.as_ptr(), 0x1000_0000, 0, 0, 400, 300, 0, 0, 0, 0);
+
+        // 1. EDIT control live WM_CHAR typing + Backspace + WM_GETTEXT
+        let edit_cls: Vec<u16> = "EDIT\0".encode_utf16().collect();
+        let edit = CreateWindowExW(0, edit_cls.as_ptr(), title.as_ptr(), WS_CHILD | 0x1000_0000, 10, 10, 200, 28, top, 100, 0, 0);
+        SendMessageW(edit, WM_CHAR, b'H' as usize, 0);
+        SendMessageW(edit, WM_CHAR, b'i' as usize, 0);
+        SendMessageW(edit, WM_CHAR, b'x' as usize, 0);
+        SendMessageW(edit, WM_CHAR, 0x08, 0); // Backspace removes 'x'
+        SendMessageW(edit, WM_CHAR, b'!' as usize, 0);
+        let mut out_buf = [0u16; 32];
+        let n = SendMessageW(edit, 0x000D /* WM_GETTEXT */, 32, out_buf.as_mut_ptr() as isize);
+        assert_eq!(n, 3);
+        assert_eq!(unsafe { read_utf16z(out_buf.as_ptr()) }, "Hi!");
+
+        // 2. BUTTON CheckDlgButton / IsDlgButtonChecked
+        let btn_cls: Vec<u16> = "BUTTON\0".encode_utf16().collect();
+        let chk = CreateWindowExW(0, btn_cls.as_ptr(), title.as_ptr(), WS_CHILD, 10, 50, 100, 24, top, 101, 0, 0);
+        assert_eq!(gui_ext::IsDlgButtonChecked(top, 101), 0);
+        gui_ext::CheckDlgButton(top, 101, 1);
+        assert_eq!(gui_ext::IsDlgButtonChecked(top, 101), 1);
+
+        // 3. LISTBOX add/select/get-text
+        let lb_cls: Vec<u16> = "LISTBOX\0".encode_utf16().collect();
+        let lb = CreateWindowExW(0, lb_cls.as_ptr(), title.as_ptr(), WS_CHILD, 10, 80, 180, 100, top, 102, 0, 0);
+        let item0: Vec<u16> = "OSmund Alpha\0".encode_utf16().collect();
+        let item1: Vec<u16> = "OSmund Beta\0".encode_utf16().collect();
+        assert_eq!(SendMessageW(lb, 0x0180, 0, item0.as_ptr() as isize), 0);
+        assert_eq!(SendMessageW(lb, 0x0180, 0, item1.as_ptr() as isize), 1);
+        assert_eq!(SendMessageW(lb, 0x018B, 0, 0), 2);
+        assert_eq!(SendMessageW(lb, 0x0186, 1, 0), 1);
+        assert_eq!(SendMessageW(lb, 0x0188, 0, 0), 1);
+        let mut lb_out = [0u16; 32];
+        SendMessageW(lb, 0x0189, 1, lb_out.as_mut_ptr() as isize);
+        assert_eq!(unsafe { read_utf16z(lb_out.as_ptr()) }, "OSmund Beta");
+
+        // 4. Accelerator Table: Ctrl+S -> WM_COMMAND(cmd=9001)
+        let accel = [AccelEntry { f_virt: 0x08 | 0x01 /* FCONTROL | FVIRTKEY */, _pad: 0, key: b'S' as u16, cmd: 9001 }];
+        let hacc = gui_ext::CreateAcceleratorTableW(accel.as_ptr() as *const c_void, 1);
+        inject_native_event(top, NativeWindowEvent::KeyModifiers { depressed: 0x04 /* Ctrl */, latched: 0, locked: 0 });
+        let key_msg = Msg { hwnd: top, message: WM_KEYDOWN, wparam: b'S' as usize, ..Default::default() };
+        assert_eq!(gui_ext::TranslateAcceleratorW(top, hacc, (&key_msg as *const Msg) as *const c_void), 1);
+        assert_eq!(ACCEL_CMD.load(Ordering::SeqCst), 9001);
+        inject_native_event(top, NativeWindowEvent::KeyModifiers { depressed: 0, latched: 0, locked: 0 });
+        gui_ext::DestroyAcceleratorTable(hacc);
+
+        // 5. Clipboard CF_UNICODETEXT roundtrip
+        OpenClipboard(top);
+        EmptyClipboard();
+        let clip_in: Vec<u16> = "OSmund Clipboard OK\0".encode_utf16().collect();
+        SetClipboardData(13, clip_in.as_ptr() as usize);
+        assert_eq!(IsClipboardFormatAvailable(13), 1);
+        let got = GetClipboardData(13);
+        assert_ne!(got, 0);
+        assert_eq!(unsafe { read_utf16z(got as *const u16) }, "OSmund Clipboard OK");
+        EmptyClipboard();
+        CloseClipboard();
+
+        // 6. Real SetTimer -> WM_TIMER fires through PeekMessageW
+        let tid = gui_ext::SetTimer(top, 77, 1, 0);
+        assert_eq!(tid, 77);
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        let mut tmsg = Msg::default();
+        let mut saw_timer = false;
+        while PeekMessageW(&mut tmsg, 0, 0, 0, 1) != 0 {
+            if tmsg.message == WM_TIMER && tmsg.wparam == 77 {
+                saw_timer = true;
+            }
+        }
+        assert!(saw_timer, "expected WM_TIMER(77) to fire");
+        assert_eq!(gui_ext::KillTimer(top, 77), 1);
+
+        DestroyWindow(lb);
+        DestroyWindow(chk);
+        DestroyWindow(edit);
         DestroyWindow(top);
     }
 }
