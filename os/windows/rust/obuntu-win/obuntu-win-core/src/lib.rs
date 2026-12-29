@@ -8,6 +8,7 @@ pub mod ai_control;
 pub mod awake;
 pub mod boot_greeter;
 pub mod browsers;
+pub mod display_safe_area;
 pub mod driver_prune;
 pub mod flea_compat;
 pub mod footprint;

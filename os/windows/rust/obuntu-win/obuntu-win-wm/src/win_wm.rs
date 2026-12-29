@@ -52,7 +52,7 @@ use windows_sys::Win32::Graphics::Dwm::{
 };
 use windows_sys::Win32::Graphics::Gdi::{
     EnumDisplayMonitors, GetMonitorInfoW, MonitorFromPoint, MonitorFromWindow, HDC, HMONITOR,
-    MONITORINFO, MONITOR_DEFAULTTONEAREST,
+    MONITORINFOEXW, MONITOR_DEFAULTTONEAREST,
 };
 use windows_sys::Win32::Storage::FileSystem::{
     CreateFileW, FlushFileBuffers, ReadFile, WriteFile, FILE_GENERIC_READ, FILE_GENERIC_WRITE,
@@ -818,7 +818,53 @@ fn is_manageable_window(hwnd: HWND, allow_cloaked: bool) -> bool {
     is_manageable_window_ext(hwnd, allow_cloaked, false)
 }
 
-/// Enumerates all active Win32 display monitors and returns `(hmonitor_key, obuntu_work_area)` pairs.
+fn compute_monitor_safe_work_rect(hmon: HMONITOR, cfg: &WmUserConfig) -> Option<Rect> {
+    let mut mi: MONITORINFOEXW = unsafe { std::mem::zeroed() };
+    mi.monitorInfo.cbSize = std::mem::size_of::<MONITORINFOEXW>() as u32;
+    if unsafe { GetMonitorInfoW(hmon, &mut mi.monitorInfo) } == 0 {
+        return None;
+    }
+    let dev_end = mi
+        .szDevice
+        .iter()
+        .position(|&c| c == 0)
+        .unwrap_or(mi.szDevice.len());
+    let dev_name = String::from_utf16_lossy(&mi.szDevice[..dev_end]);
+    let full_rc = mi.monitorInfo.rcMonitor;
+    let work_rc = mi.monitorInfo.rcWork;
+    let full = Rect::new(
+        full_rc.left,
+        full_rc.top,
+        (full_rc.right - full_rc.left).max(320),
+        (full_rc.bottom - full_rc.top).max(240),
+    );
+    let safe = obuntu_win_core::display_safe_area::usable_rect(
+        full,
+        &cfg.safe_areas.for_monitor_or_primary(&dev_name),
+    );
+    let safe_right = safe.x + safe.width;
+    let safe_bottom = safe.y + safe.height;
+    let left = work_rc
+        .left
+        .max(safe.x + cfg.left_dock_width.max(0))
+        .min((safe_right - 320).max(safe.x));
+    let right = work_rc.right.min(safe_right).max(left + 320);
+    let top = work_rc
+        .top
+        .max(safe.y + cfg.top_bar_height.max(0))
+        .min((safe_bottom - 240).max(safe.y));
+    let bottom = work_rc
+        .bottom
+        .min((safe_bottom - cfg.bottom_dock_height.max(0)).max(top + 240));
+    Some(Rect::new(
+        left,
+        top,
+        (right - left).max(320),
+        (bottom - top).max(240),
+    ))
+}
+
+/// Enumerates all active Win32 display monitors and returns `(hmonitor_key, osmund_work_area)` pairs.
 fn enumerate_monitor_work_areas(cfg: &WmUserConfig) -> Vec<(isize, Rect)> {
     struct MonCollect<'a> {
         cfg: &'a WmUserConfig,
@@ -832,25 +878,8 @@ fn enumerate_monitor_work_areas(cfg: &WmUserConfig) -> Vec<(isize, Rect)> {
         data: LPARAM,
     ) -> BOOL {
         let ctx = &mut *(data as *mut MonCollect);
-        let mut mi: MONITORINFO = std::mem::zeroed();
-        mi.cbSize = std::mem::size_of::<MONITORINFO>() as u32;
-        if GetMonitorInfoW(hmon, &mut mi) != 0 {
-            let full = mi.rcMonitor;
-            let work = mi.rcWork;
-            let left = work.left.max(full.left + ctx.cfg.left_dock_width.max(0));
-            let top = work.top.max(full.top + ctx.cfg.top_bar_height.max(0));
-            let bottom = work
-                .bottom
-                .min((full.bottom - ctx.cfg.bottom_dock_height.max(0)).max(top + 240));
-            ctx.out.push((
-                hmon as isize,
-                Rect::new(
-                    left,
-                    top,
-                    (work.right - left).max(320),
-                    (bottom - top).max(240),
-                ),
-            ));
+        if let Some(rect) = compute_monitor_safe_work_rect(hmon, ctx.cfg) {
+            ctx.out.push((hmon as isize, rect));
         }
         1
     }
@@ -873,51 +902,23 @@ fn enumerate_monitor_work_areas(cfg: &WmUserConfig) -> Vec<(isize, Rect)> {
     collect.out
 }
 
-/// Returns the Obuntu workarea for the monitor containing `hwnd` (multi-monitor aware!).
+/// Returns the OSmund workarea for the monitor containing `hwnd` (multi-monitor + safe-area aware!).
 fn get_work_area_for_hwnd(hwnd: HWND, cfg: &WmUserConfig) -> Rect {
     let hmon = unsafe { MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST) };
     if !hmon.is_null() {
-        let mut mi: MONITORINFO = unsafe { std::mem::zeroed() };
-        mi.cbSize = std::mem::size_of::<MONITORINFO>() as u32;
-        if unsafe { GetMonitorInfoW(hmon, &mut mi) } != 0 {
-            let full = mi.rcMonitor;
-            let work = mi.rcWork;
-            let left = work.left.max(full.left + cfg.left_dock_width.max(0));
-            let top = work.top.max(full.top + cfg.top_bar_height.max(0));
-            let bottom = work
-                .bottom
-                .min((full.bottom - cfg.bottom_dock_height.max(0)).max(top + 240));
-            return Rect::new(
-                left,
-                top,
-                (work.right - left).max(320),
-                (bottom - top).max(240),
-            );
+        if let Some(rect) = compute_monitor_safe_work_rect(hmon, cfg) {
+            return rect;
         }
     }
     get_work_area_for_cfg(cfg)
 }
 
-/// Returns the Obuntu workarea for the monitor containing screen point `(x, y)`.
+/// Returns the OSmund workarea for the monitor containing screen point `(x, y)`.
 fn get_work_area_for_point(x: i32, y: i32, cfg: &WmUserConfig) -> Rect {
     let hmon = unsafe { MonitorFromPoint(POINT { x, y }, MONITOR_DEFAULTTONEAREST) };
     if !hmon.is_null() {
-        let mut mi: MONITORINFO = unsafe { std::mem::zeroed() };
-        mi.cbSize = std::mem::size_of::<MONITORINFO>() as u32;
-        if unsafe { GetMonitorInfoW(hmon, &mut mi) } != 0 {
-            let full = mi.rcMonitor;
-            let work = mi.rcWork;
-            let left = work.left.max(full.left + cfg.left_dock_width.max(0));
-            let top = work.top.max(full.top + cfg.top_bar_height.max(0));
-            let bottom = work
-                .bottom
-                .min((full.bottom - cfg.bottom_dock_height.max(0)).max(top + 240));
-            return Rect::new(
-                left,
-                top,
-                (work.right - left).max(320),
-                (bottom - top).max(240),
-            );
+        if let Some(rect) = compute_monitor_safe_work_rect(hmon, cfg) {
+            return rect;
         }
     }
     get_work_area_for_cfg(cfg)
@@ -933,16 +934,30 @@ fn get_work_area_for_cfg(cfg: &WmUserConfig) -> Rect {
     unsafe {
         SystemParametersInfoW(SPI_GETWORKAREA, 0, &mut rc as *mut RECT as *mut _, 0);
     }
+    let screen_w = unsafe { GetSystemMetrics(windows_sys::Win32::UI::WindowsAndMessaging::SM_CXSCREEN) }.max(800);
     let screen_h = unsafe { GetSystemMetrics(SM_CYSCREEN) }.max(600);
-    let left = rc.left.max(cfg.left_dock_width.max(0));
-    let top = rc.top.max(cfg.top_bar_height.max(0));
+    let safe = obuntu_win_core::display_safe_area::usable_rect(
+        Rect::new(0, 0, screen_w, screen_h),
+        &cfg.safe_areas.for_monitor_or_primary("primary"),
+    );
+    let safe_right = safe.x + safe.width;
+    let safe_bottom = safe.y + safe.height;
+    let left = rc
+        .left
+        .max(safe.x + cfg.left_dock_width.max(0))
+        .min((safe_right - 320).max(safe.x));
+    let right = rc.right.min(safe_right).max(left + 320);
+    let top = rc
+        .top
+        .max(safe.y + cfg.top_bar_height.max(0))
+        .min((safe_bottom - 240).max(safe.y));
     let bottom = rc
         .bottom
-        .min((screen_h - cfg.bottom_dock_height.max(0)).max(top + 240));
+        .min((safe_bottom - cfg.bottom_dock_height.max(0)).max(top + 240));
     Rect::new(
         left,
         top,
-        (rc.right - left).max(320),
+        (right - left).max(320),
         (bottom - top).max(240),
     )
 }

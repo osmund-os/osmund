@@ -52,11 +52,13 @@ fn main() {
     {
         // NEVER apply EcoQoS execution-speed throttling to `--supervisor`: it runs on the critical
         // post-logon handoff path spawning the WM, Quickshell, and desktop surfaces!
-        let is_bg_daemon = args.iter().any(|a| a == "--wallpaper");
+        let is_bg_daemon = args.iter().any(|a| a == "--wallpaper" || a == "--safe-area-mask");
         apply_power_throttling(is_bg_daemon);
         win_shell::enable_dpi_awareness();
         let res = if args.iter().any(|a| a == "--supervisor") {
             win_shell::run_supervisor()
+        } else if args.iter().any(|a| a == "--safe-area-mask") {
+            win_shell::run_safe_area_mask()
         } else if args.iter().any(|a| a == "--greeter") {
             let preview = args.iter().any(|a| a == "--preview");
             greeter::run_greeter_screen(preview)

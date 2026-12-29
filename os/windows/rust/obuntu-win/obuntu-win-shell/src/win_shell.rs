@@ -2119,6 +2119,130 @@ unsafe extern "system" fn topbar_wnd_proc(
     }
 }
 
+/// Pure-black click-through Win32 blackout mask (`--safe-area-mask`) painting solid `#000000`
+/// over damaged LCD strips (e.g. a 160 px dead vertical left column) without ever stealing focus
+/// or mouse clicks (`WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOPMOST | WS_EX_NOACTIVATE`).
+pub fn run_safe_area_mask() -> Result<(), String> {
+    use obuntu_win_core::display_safe_area::{compute_dead_zone_rects, load_display_safe_areas};
+    use obuntu_win_core::layout::Rect;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        SetLayeredWindowAttributes, LWA_ALPHA, WS_EX_LAYERED, WS_EX_TRANSPARENT,
+    };
+
+    // Single-instance mutex so repeated `display safe-area set` invocations never stack masks
+    let mtx = unsafe { CreateMutexW(std::ptr::null(), 1, to_wide("Local\\OSmundSafeAreaMask").as_ptr()) };
+    if !mtx.is_null() && unsafe { GetLastError() } == ERROR_ALREADY_EXISTS {
+        unsafe { CloseHandle(mtx) };
+        return Ok(());
+    }
+
+    let sw = unsafe { GetSystemMetrics(SM_CXSCREEN) }.max(800);
+    let sh = unsafe { GetSystemMetrics(SM_CYSCREEN) }.max(600);
+    let cfg = load_display_safe_areas(Some(&default_state_root()));
+    let primary = cfg.for_monitor_or_primary("primary");
+    if !primary.blackout_mask || primary.insets().is_zero() {
+        if !mtx.is_null() {
+            unsafe { CloseHandle(mtx) };
+        }
+        return Ok(());
+    }
+    let strips = compute_dead_zone_rects(Rect::new(0, 0, sw, sh), &primary);
+    if strips.is_empty() {
+        if !mtx.is_null() {
+            unsafe { CloseHandle(mtx) };
+        }
+        return Ok(());
+    }
+
+    unsafe extern "system" fn mask_wnd_proc(
+        hwnd: HWND,
+        msg: u32,
+        wparam: WPARAM,
+        lparam: LPARAM,
+    ) -> LRESULT {
+        match msg {
+            WM_PAINT => {
+                let mut ps: PAINTSTRUCT = std::mem::zeroed();
+                let hdc = BeginPaint(hwnd, &mut ps);
+                let mut rc = RECT { left: 0, top: 0, right: 0, bottom: 0 };
+                GetClientRect(hwnd, &mut rc);
+                let brush = CreateSolidBrush(0x0000_0000);
+                FillRect(hdc, &rc, brush);
+                DeleteObject(brush as _);
+                EndPaint(hwnd, &ps);
+                0
+            }
+            WM_TIMER => {
+                let cfg = load_display_safe_areas(Some(&default_state_root()));
+                let p = cfg.for_monitor_or_primary("primary");
+                if !p.blackout_mask || p.insets().is_zero() {
+                    PostQuitMessage(0);
+                }
+                0
+            }
+            WM_DESTROY => {
+                PostQuitMessage(0);
+                0
+            }
+            _ => DefWindowProcW(hwnd, msg, wparam, lparam),
+        }
+    }
+
+    let hinst = unsafe { GetModuleHandleW(std::ptr::null()) };
+    let cls = to_wide("OSmundSafeAreaMaskClass");
+    let wc = WNDCLASSW {
+        lpfnWndProc: Some(mask_wnd_proc),
+        hInstance: hinst,
+        lpszClassName: cls.as_ptr(),
+        ..unsafe { std::mem::zeroed() }
+    };
+    unsafe { RegisterClassW(&wc) };
+
+    let mut hwnds = Vec::with_capacity(strips.len());
+    for r in strips {
+        let hwnd = unsafe {
+            CreateWindowExW(
+                WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
+                cls.as_ptr(),
+                to_wide("OSmund Safe Area Mask").as_ptr(),
+                WS_POPUP | WS_VISIBLE,
+                r.x,
+                r.y,
+                r.width,
+                r.height,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                hinst,
+                std::ptr::null(),
+            )
+        };
+        if !hwnd.is_null() {
+            unsafe {
+                SetLayeredWindowAttributes(hwnd, 0, 255, LWA_ALPHA);
+                ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+            }
+            hwnds.push(hwnd);
+        }
+    }
+    if let Some(&first) = hwnds.first() {
+        unsafe { SetTimer(first, 99, 2000, None) };
+    }
+    let mut msg: MSG = unsafe { std::mem::zeroed() };
+    while unsafe { GetMessageW(&mut msg, std::ptr::null_mut(), 0, 0) } > 0 {
+        unsafe {
+            TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
+    }
+    for h in hwnds {
+        unsafe { DestroyWindow(h) };
+    }
+    if !mtx.is_null() {
+        unsafe { CloseHandle(mtx) };
+    }
+    Ok(())
+}
+
 pub fn run_topbar() -> Result<(), String> {
     ensure_default_obuntu_configs();
     let cur_dir = default_state_root().join("current");
@@ -2171,13 +2295,21 @@ pub fn run_topbar() -> Result<(), String> {
 
     let screen_w = unsafe { GetSystemMetrics(SM_CXSCREEN) }.max(800);
     let screen_h = unsafe { GetSystemMetrics(SM_CYSCREEN) }.max(600);
+    let safe_cfg =
+        obuntu_win_core::display_safe_area::load_display_safe_areas(Some(&default_state_root()));
+    let safe_rect = obuntu_win_core::display_safe_area::usable_rect(
+        obuntu_win_core::layout::Rect::new(0, 0, screen_w, screen_h),
+        &safe_cfg.for_monitor_or_primary("primary"),
+    );
     let active_layout = obuntu_win_core::osmund_adapter::load_active_layout(Some(&cur_dir));
     let is_bottom_taskbar = active_layout.bar == osmund_core::BarPosition::Bottom;
     let bar_h = i32::from(active_layout.bar_height_px).clamp(DEFAULT_TOP_BAR_HEIGHT, 96);
+    let bar_x = safe_rect.x;
+    let bar_w = safe_rect.width;
     let bar_y = if is_bottom_taskbar {
-        (screen_h - bar_h).max(0)
+        (safe_rect.y + safe_rect.height - bar_h).max(safe_rect.y)
     } else {
-        0
+        safe_rect.y
     };
     let dock_cfg = DockSettings::load();
     let dock_visible = !DockSettings::is_hidden() && dock_cfg.autohide.eq_ignore_ascii_case("off");
@@ -2206,9 +2338,9 @@ pub fn run_topbar() -> Result<(), String> {
             class_name.as_ptr(),
             to_wide("OSmund Bar").as_ptr(),
             WS_POPUP | WS_VISIBLE,
-            0,
+            bar_x,
             bar_y,
-            screen_w,
+            bar_w,
             bar_h,
             std::ptr::null_mut(),
             std::ptr::null_mut(),
@@ -2221,9 +2353,15 @@ pub fn run_topbar() -> Result<(), String> {
     }
 
     register_appbar(hwnd, screen_w, screen_h, bar_h, is_bottom_taskbar);
-    reserve_os_workarea(screen_w, screen_h, left_reserve, top_reserve, bottom_reserve);
+    reserve_os_workarea(
+        safe_rect.x + safe_rect.width,
+        screen_h,
+        safe_rect.x + left_reserve,
+        safe_rect.y + top_reserve,
+        (screen_h - (safe_rect.y + safe_rect.height)) + bottom_reserve,
+    );
     refresh_bar_state();
-    force_topmost_visible(hwnd, 0, bar_y, screen_w, bar_h);
+    force_topmost_visible(hwnd, bar_x, bar_y, bar_w, bar_h);
     unsafe {
         AddClipboardFormatListener(hwnd);
         SetTimer(hwnd, TIMER_REFRESH, 1000, None);

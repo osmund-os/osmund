@@ -10,6 +10,7 @@
 //! Falls back to legacy `%LOCALAPPDATA%\Obuntu\current\wm.json` if present.
 //! Reloaded live via `Alt+Shift+R`.
 
+use crate::display_safe_area::{load_display_safe_areas, DisplaySafeAreaConfig};
 use crate::layout::{LayoutConfig, LayoutMode, DEFAULT_GAPS_IN, DEFAULT_GAPS_OUT, DEFAULT_TOP_BAR_HEIGHT};
 use crate::obuntu_config::{hypr_config_dir, obuntu_config_dir, osmund_config_dir, user_home_dir};
 use crate::osmund_adapter::{compute_workarea_insets, load_active_layout};
@@ -76,6 +77,8 @@ pub struct WmUserConfig {
     pub bottom_dock_height: i32,
     #[serde(default)]
     pub left_dock_width: i32,
+    #[serde(default)]
+    pub safe_areas: DisplaySafeAreaConfig,
     #[serde(default = "default_master_pct")]
     pub master_ratio_pct: i32,
     #[serde(default = "default_layout_name")]
@@ -145,6 +148,7 @@ impl Default for WmUserConfig {
             top_bar_height: default_top_bar(),
             bottom_dock_height: default_bottom_dock(),
             left_dock_width: 0,
+            safe_areas: DisplaySafeAreaConfig::default(),
             master_ratio_pct: default_master_pct(),
             default_layout: default_layout_name(),
             titlebars_enabled: default_titlebars_enabled(),
@@ -601,6 +605,7 @@ impl WmUserConfig {
         cfg.left_dock_width = left_w;
         cfg.top_bar_height = top_h;
         cfg.bottom_dock_height = bottom_h;
+        cfg.safe_areas = load_display_safe_areas(state_current_dir.parent());
 
         cfg
     }

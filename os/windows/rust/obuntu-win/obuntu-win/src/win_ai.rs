@@ -27,9 +27,9 @@ use obuntu_win_core::plugins::{
 use obuntu_win_core::redact::redact_secrets;
 use obuntu_win_core::semantic_ui::{
     build_semantic_tree, default_actions_for_role, find_nodes, map_win32_class_to_role,
-    resolve_node, sanitize_semantic_text, semantic_mcp_tools_list, synthesize_osmund_shell_nodes,
-    to_core_semantic_tree, SemanticNode, SemanticQuery, SemanticRect, SemanticState,
-    SemanticTreeSnapshot,
+    resolve_node, sanitize_semantic_text, semantic_mcp_tools_list,
+    synthesize_osmund_shell_nodes_in_safe_area, to_core_semantic_tree, SemanticNode, SemanticQuery,
+    SemanticRect, SemanticState, SemanticTreeSnapshot,
 };
 use obuntu_win_core::theme::{default_bin_dir, default_state_root, load_active_theme};
 use serde::Serialize;
@@ -575,8 +575,13 @@ pub fn observe_semantic_tree() -> SemanticTreeSnapshot {
         _ => None,
     };
 
-    let mut nodes = synthesize_osmund_shell_nodes(
+    let safe_cfg = obuntu_win_core::display_safe_area::load_display_safe_areas(Some(
+        &default_state_root(),
+    ));
+    let safe_primary = safe_cfg.for_monitor_or_primary("primary");
+    let mut nodes = synthesize_osmund_shell_nodes_in_safe_area(
         (obs.screen_w, obs.screen_h),
+        &safe_primary,
         &layout,
         &theme,
         &bar_cfg,
@@ -797,9 +802,70 @@ pub fn apply_semantic_set_prop(target: &str, prop: &str, value: &str) -> Result<
             }
             let _ = send_wm_ipc(&WmCommand::ReloadConfig);
         }
+        "display.safe_area.left"
+        | "display.safe_area.right"
+        | "display.safe_area.top"
+        | "display.safe_area.bottom"
+        | "display.safe_area.blackout"
+        | "display.safe_area.reset" => {
+            use obuntu_win_core::display_safe_area::{
+                load_display_safe_areas, EdgeInsets, DEFAULT_MONITOR_KEY,
+            };
+            let mon = if target.is_empty() || target.eq_ignore_ascii_case("osmund") {
+                DEFAULT_MONITOR_KEY
+            } else {
+                target
+            };
+            let mut cfg = load_display_safe_areas(Some(&default_state_root()));
+            if key == "display.safe_area.reset" {
+                cfg.reset(if mon == DEFAULT_MONITOR_KEY { None } else { Some(mon) });
+            } else {
+                let prev = cfg.for_monitor_or_primary(mon);
+                let mut insets = prev.insets();
+                let mut blackout = prev.blackout_mask;
+                match key.as_str() {
+                    "display.safe_area.left" => {
+                        insets.left = value
+                            .parse::<i32>()
+                            .map_err(|_| format!("invalid pixel value '{value}'"))?;
+                    }
+                    "display.safe_area.right" => {
+                        insets.right = value
+                            .parse::<i32>()
+                            .map_err(|_| format!("invalid pixel value '{value}'"))?;
+                    }
+                    "display.safe_area.top" => {
+                        insets.top = value
+                            .parse::<i32>()
+                            .map_err(|_| format!("invalid pixel value '{value}'"))?;
+                    }
+                    "display.safe_area.bottom" => {
+                        insets.bottom = value
+                            .parse::<i32>()
+                            .map_err(|_| format!("invalid pixel value '{value}'"))?;
+                    }
+                    "display.safe_area.blackout" => {
+                        blackout = value == "true" || value == "1";
+                    }
+                    _ => {}
+                }
+                let sw = unsafe { GetSystemMetrics(windows_sys::Win32::UI::WindowsAndMessaging::SM_CXSCREEN) }.max(800);
+                let sh = unsafe { GetSystemMetrics(windows_sys::Win32::UI::WindowsAndMessaging::SM_CYSCREEN) }.max(600);
+                cfg.set_monitor_insets(mon, EdgeInsets::new(insets.top, insets.bottom, insets.left, insets.right), blackout, Some((sw, sh)));
+            }
+            let work = crate::win_ops::apply_display_safe_area_live(&cfg)?;
+            return Ok(json!({
+                "ok": true,
+                "target": mon,
+                "prop": prop,
+                "work_area": { "x": work.x, "y": work.y, "w": work.width, "h": work.height },
+                "vision_tokens": 0,
+            })
+            .to_string());
+        }
         _ => {
             return Err(format!(
-                "unsupported set_prop '{prop}' (supported: layout, theme, bar.*, dock.*, titlebars.enabled)"
+                "unsupported set_prop '{prop}' (supported: layout, theme, bar.*, dock.*, titlebars.enabled, display.safe_area.*)"
             ));
         }
     }

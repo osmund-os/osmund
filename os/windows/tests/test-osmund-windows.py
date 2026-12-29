@@ -452,6 +452,38 @@ class OsmundWindowsTests(unittest.TestCase):
         ).read_text(encoding="utf-8")
         self.assertIn("spawn_semantic_ui_pipe_server", shell_rs)
 
+    def test_display_safe_area_and_dead_zone_workaround(self) -> None:
+        sa_rs = (
+            OS_WIN_ROOT / "rust/obuntu-win/obuntu-win-core/src/display_safe_area.rs"
+        ).read_text(encoding="utf-8")
+        self.assertIn("#![forbid(unsafe_code)]", sa_rs)
+        self.assertIn("display-safe-areas.json", sa_rs)
+        self.assertIn("MIN_USABLE_WIDTH: i32 = 320", sa_rs)
+        self.assertIn("MIN_USABLE_HEIGHT: i32 = 240", sa_rs)
+        self.assertIn("pub fn usable_rect", sa_rs)
+
+        wm_rs = (
+            OS_WIN_ROOT / "rust/obuntu-win/obuntu-win-wm/src/win_wm.rs"
+        ).read_text(encoding="utf-8")
+        self.assertIn("compute_monitor_safe_work_rect", wm_rs)
+
+        ops_rs = (
+            OS_WIN_ROOT / "rust/obuntu-win/obuntu-win/src/win_ops.rs"
+        ).read_text(encoding="utf-8")
+        self.assertIn("pub fn apply_display_safe_area_live", ops_rs)
+        self.assertIn("reset_windows_workarea_full", ops_rs)
+
+        p4_rs = (
+            OS_WIN_ROOT / "rust/obuntu-win/obuntu-win/src/win_phase4.rs"
+        ).read_text(encoding="utf-8")
+        self.assertIn('"safe-area"', p4_rs)
+        self.assertIn("qs://safearea/toggle", p4_rs)
+
+        shell_rs = (
+            OS_WIN_ROOT / "rust/obuntu-win/obuntu-win-shell/src/win_shell.rs"
+        ).read_text(encoding="utf-8")
+        self.assertIn("pub fn run_safe_area_mask", shell_rs)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
