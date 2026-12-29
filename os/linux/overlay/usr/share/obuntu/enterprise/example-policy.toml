@@ -33,7 +33,7 @@ allow = [{ port = 22, proto = "tcp", from = "10.0.0.0/8" }]   # ufw rules tagged
 # Extra managed source (deb822 file /etc/apt/sources.list.d/obuntu-policy.sources):
 # sources = ["https://mirror.example.ltd/ubuntu resolute main universe"]
 allowed_origins = ["http://archive.ubuntu.com/ubuntu", "http://security.ubuntu.com/ubuntu",
-                   "http://gb.archive.ubuntu.com/ubuntu", "https://obuntu.dev",
+                   "http://gb.archive.ubuntu.com/ubuntu", "https://osmund.uk",
                    "file:/var/lib/obuntu/local-repo"]
 remove_unlisted = false                  # true = disable source files that are entirely off-list
 

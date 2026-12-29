@@ -31,7 +31,7 @@ import urllib.request
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 from difftools import change_key, is_patch  # noqa: E402
-STATUS = "https://obuntu.dev/security-backports/status.json"
+STATUS = "https://osmund.uk/security-backports/status.json"
 TEST_GLOBS = ["test/*", "tests/*", "*/test/*", "*/tests/*", "testing/*", "unittest/*", "unittests/*", "*/unittests/*"]
 UA = "obuntu-security-backports"
 

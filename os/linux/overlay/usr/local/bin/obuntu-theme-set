@@ -1130,7 +1130,7 @@ def install_gui():
             "text": "Paste the Git address of a theme: one made for Obuntu, or an Omarchy theme with a "
                     "colors.toml. Only its colours and images are copied, never scripts.",
             "fields": [{"id": "url", "type": "text", "label": "Git address",
-                        "placeholder": "https://github.com/someone/obuntu-theme-name"}]}
+                        "placeholder": "https://github.com/someone/osmund-theme-name"}]}
     r = subprocess.run(["obuntu-form", "--get", "url", json.dumps(spec)], capture_output=True, text=True)
     if r.returncode != 0 or not r.stdout.strip():
         return r.returncode if r.returncode == 2 else 0

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# obuntu-kernel: choose the Ubuntu kernel series and the Obuntu update channel.
+# obuntu-kernel: choose the Ubuntu kernel series and the OSmund update channel.
 #
 #   obuntu-kernel                      form
 #   obuntu-kernel status               running kernel, installed series, channel
@@ -10,7 +10,7 @@
 #                                      newest: the next HWE kernel, months before it becomes the HWE one
 #                                           (Ubuntu calls it "edge"). The release kernel stays as the way back
 #   obuntu-kernel channel stable|testing [--dry-run]
-#                                      switch the obuntu.dev APT suite (only if a testing suite is published)
+#                                      switch the osmund.uk APT suite (only if a testing suite is published)
 # All are official Ubuntu kernels (signed for Secure Boot). NVIDIA kernel modules are
 # switched along with the kernel. A restart is needed.
 set -euo pipefail
@@ -49,7 +49,7 @@ repo_uri() { [[ -r "$SOURCES" ]] && sed -n 's/^URIs:[[:space:]]*//p' "$SOURCES" 
 base_suite() { local s; s="$(suite_now)"; echo "${s%-testing}"; }
 
 # 0 = testing suite published, 1 = not published, 2 = couldn't check (offline / no source).
-# obuntu.dev answers unknown paths with its HTML site (HTTP 200), so check that the
+# osmund.uk answers unknown paths with its HTML site (HTTP 200), so check that the
 # file really is an APT Release file for that suite.
 testing_exists() {
   [[ -n "${_TESTING_RC:-}" ]] && return "$_TESTING_RC"
@@ -68,7 +68,7 @@ testing_exists() {
 
 channel_text() {
   local s; s="$(suite_now)"
-  if [[ -z "$s" ]]; then echo "no obuntu.dev source ($SOURCES missing)"; return; fi
+  if [[ -z "$s" ]]; then echo "no osmund.uk source ($SOURCES missing)"; return; fi
   local rc=0; testing_exists || rc=$?
   case "$s" in *-testing) echo -n "testing ($s)" ;; *) echo -n "stable ($s)" ;; esac
   case $rc in
@@ -161,14 +161,14 @@ ${note}" "Switch" || exit 0
 switch_channel() {
   local to="$1" dry="${2:-}"
   [[ "$to" == stable || "$to" == testing ]] || { echo "channel: stable|testing" >&2; exit 2; }
-  [[ -r "$SOURCES" ]] || { say "Update channel" "No obuntu.dev package source is configured (${SOURCES})."; exit 1; }
+  [[ -r "$SOURCES" ]] || { say "Update channel" "No osmund.uk package source is configured (${SOURCES})."; exit 1; }
   local base new cur rc=0
   base="$(base_suite)"; cur="$(suite_now)"
   if [[ "$to" == testing ]]; then
     testing_exists || rc=$?
     if (( rc != 0 )); then
-      local why="No testing channel is published on obuntu.dev yet, so only stable is offered."
-      (( rc == 2 )) && why="Couldn't reach obuntu.dev to check for a testing channel. Try again when online."
+      local why="No testing channel is published on osmund.uk yet, so only stable is offered."
+      (( rc == 2 )) && why="Couldn't reach osmund.uk to check for a testing channel. Try again when online."
       [[ "$dry" == --dry-run ]] && { echo "Plan: none. ${why}"; return 0; }
       say "Update channel" "$why"; exit 1
     fi
@@ -182,7 +182,7 @@ switch_channel() {
   fi
   local cmd="sed -i 's/^Suites:.*/Suites: ${new}/' ${SOURCES} && apt-get update"
   if [[ "$dry" == --dry-run ]]; then
-    echo "Plan: Obuntu channel ${cur} -> ${new}"
+    echo "Plan: OSmund channel ${cur} -> ${new}"
     echo "  pkexec sh -c \"${cmd}\""
     echo "(dry run: nothing changed)"
     return 0

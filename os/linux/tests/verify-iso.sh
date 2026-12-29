@@ -16,7 +16,7 @@ echo "[iso-test:${ARCH}] Verifying SHA256 checksum..."
 (cd "${DIST_DIR}" && sha256sum -c "${NAME}.sha256")
 
 BYTES="$(stat -c%s "${ISO}")"
-# ISOs are hosted on R2 (assets.obuntu.dev), so GitHub's 2 GiB asset cap no longer applies.
+# ISOs are hosted on R2 (assets.osmund.uk), so GitHub's 2 GiB asset cap no longer applies.
 # Stay under 4 GiB so the ISO still fits FAT32-formatted USB sticks (Ventoy etc.).
 echo "[iso-test:${ARCH}] ISO size: ${BYTES} bytes (FAT32 single-file cap: 4294967295 bytes)"
 if [[ "${BYTES}" -ge 4294967295 ]]; then

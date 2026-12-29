@@ -140,6 +140,11 @@ class OsmundPackagingTests(unittest.TestCase):
 
         self.assertIn("./usr/share/osmund/quickshell", contents)
         self.assertIn("./usr/share/osmund/themes", contents)
+        self.assertIn("./usr/share/osmund/branding", contents)
+        self.assertIn("./usr/share/osmund/hypr", contents)
+        self.assertIn("./usr/share/wayland-sessions/osmund.desktop", contents)
+        self.assertIn("./usr/local/bin/osmund-session", contents)
+        self.assertIn("./usr/local/bin/osmund-theme-set", contents)
 
     def test_core_postinst_triggers_domain_migration_and_permissions_are_clean(self) -> None:
         core_deb = self.debs["osmund-core"]
@@ -165,6 +170,13 @@ class OsmundPackagingTests(unittest.TestCase):
         core_files = deb_files(self.debs["osmund-core"])
         self.assertIn("./usr/local/bin/osmund", core_files)
         self.assertIn("./usr/local/bin/obuntu", core_files)
+        self.assertIn("./etc/osmund", core_files)
+        self.assertIn("./etc/tmpfiles.d/osmund.conf", core_files)
+        self.assertIn("./usr/local/lib/osmund", core_files)
+        self.assertIn("./usr/local/bin/osmund-boot-optimize", core_files)
+        self.assertIn("./usr/local/bin/osmund-security", deb_files(self.debs["osmund-security"]))
+        self.assertIn("./usr/local/bin/osmund-ai", deb_files(self.debs["osmund-ai"]))
+        self.assertIn("./usr/local/bin/osmund-phone", deb_files(self.debs["osmund-phone"]))
 
         desk_files = deb_files(self.debs["osmund-desktop"])
         self.assertIn(

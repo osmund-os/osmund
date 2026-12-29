@@ -21,7 +21,7 @@ import sys
 import urllib.parse
 
 SCHEMA = 1
-REPO = "https://github.com/obuntu-os/obuntu"
+REPO = "https://github.com/osmund-os/osmund"
 STATUS = {"works": "Works", "partly": "Partly", "no": "Doesn't work", "untested": "Not tested", "absent": "Not in this computer"}
 # id -> name. The order is the order on the website.
 PARTS = {

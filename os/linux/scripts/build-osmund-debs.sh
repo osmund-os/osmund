@@ -478,7 +478,7 @@ if [ "$1" = "configure" ]; then
     fi
     systemctl is-enabled --quiet obuntu-cooling.service 2>/dev/null && systemctl restart obuntu-cooling.service 2>/dev/null || true
     command -v sysctl >/dev/null 2>&1 && sysctl --system >/dev/null 2>&1 || true
-    command -v systemd-tmpfiles >/dev/null 2>&1 && systemd-tmpfiles --create /etc/tmpfiles.d/obuntu-zswap.conf >/dev/null 2>&1 || true
+    command -v systemd-tmpfiles >/dev/null 2>&1 && systemd-tmpfiles --create /etc/tmpfiles.d/obuntu-zswap.conf /etc/tmpfiles.d/osmund.conf >/dev/null 2>&1 || true
     command -v udevadm >/dev/null 2>&1 && udevadm control --reload-rules >/dev/null 2>&1 || true
   fi
 fi
@@ -736,7 +736,26 @@ with tempfile.TemporaryDirectory(prefix="osmund-debs-") as td:
                 installed_bytes += src.stat().st_size
                 if rel_s.startswith("etc/"):
                     conffiles.append("/" + rel_s)
+                # Expose canonical /usr/local/bin/osmund-* command symlinks for every obuntu-* tool
+                if rel_s.startswith("usr/local/bin/obuntu-"):
+                    osmund_alias = pkg_root / "usr/local/bin" / ("osmund-" + rel.name.removeprefix("obuntu-"))
+                    if not osmund_alias.exists() and not osmund_alias.is_symlink():
+                        os.symlink(rel.name, osmund_alias)
+                        pkg_file_count += 1
             pkg_file_count += 1
+
+        # Canonical /etc/osmund & /usr/local/lib/osmund paths in osmund-core
+        if pkg_name == "osmund-core":
+            etc_osmund = pkg_root / "etc/osmund"
+            etc_osmund.parent.mkdir(parents=True, exist_ok=True)
+            if not etc_osmund.exists() and not etc_osmund.is_symlink():
+                os.symlink("obuntu", etc_osmund)
+                pkg_file_count += 1
+            lib_osmund = pkg_root / "usr/local/lib/osmund"
+            lib_osmund.parent.mkdir(parents=True, exist_ok=True)
+            if not lib_osmund.exists() and not lib_osmund.is_symlink():
+                os.symlink("obuntu", lib_osmund)
+                pkg_file_count += 1
 
         # Inject shared core/ui/quickshell/ and canonical core/themes/manifest.json into osmund-desktop
         if pkg_name == "osmund-desktop":
@@ -777,11 +796,22 @@ with tempfile.TemporaryDirectory(prefix="osmund-debs-") as td:
                     pkg_file_count += 1
                     shared_core_files += 1
 
-            # Also expose /usr/share/osmund/{quickshell,themes} symlinks to canonical runtime dirs
+            # Expose canonical /usr/share/osmund/* symlinks for all OSmund desktop assets
             osmund_share = pkg_root / "usr/share/osmund"
             osmund_share.mkdir(parents=True, exist_ok=True)
-            os.symlink("../obuntu/quickshell", osmund_share / "quickshell")
-            os.symlink("../obuntu/themes", osmund_share / "themes")
+            for sub in (
+                "quickshell", "themes", "branding", "hypr", "menu", "greeter", "greetd",
+                "foot", "fuzzel", "mako", "waybar", "flea", "thunar", "android", "winapp", "migrations",
+            ):
+                link_dst = osmund_share / sub
+                if not link_dst.exists() and not link_dst.is_symlink():
+                    os.symlink(f"../obuntu/{sub}", link_dst)
+                    pkg_file_count += 1
+            # Expose canonical Wayland session entry alongside compat obuntu.desktop
+            ws_osmund = pkg_root / "usr/share/wayland-sessions/osmund.desktop"
+            if (pkg_root / "usr/share/wayland-sessions/obuntu.desktop").is_file() and not ws_osmund.exists():
+                os.symlink("obuntu.desktop", ws_osmund)
+                pkg_file_count += 1
 
         installed_kb = max(1, (installed_bytes + 1023) // 1024)
         control = (

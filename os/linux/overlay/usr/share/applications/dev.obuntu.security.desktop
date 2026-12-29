@@ -2,7 +2,7 @@
 Type=Application
 Name=Security Center
 GenericName=Security
-Comment=See what protects this computer, what Obuntu is handling and what needs you
+Comment=See what protects this computer, what OSmund is handling and what needs you
 Exec=obuntu-security center open
 Icon=security-high
 Terminal=false
