@@ -223,7 +223,7 @@ pub fn translate_arm64_text_for_abi(
     let is_target = |i: usize| -> bool {
         i < insn_count && ((target_bits[i >> 6] >> (i & 63)) & 1) != 0
     };
-    let mut asm = X64Emitter::with_capacity(insn_count.saturating_mul(12).max(256));
+    let mut asm = X64Emitter::with_capacity(insn_count.saturating_mul(24).max(256));
     let mut pc_map = Vec::<(u64, u32)>::with_capacity(insn_count);
     let mut pending = Vec::<PendingBranch>::with_capacity(insn_count / 6);
     let mut pending_slow_rets = Vec::<usize>::with_capacity(insn_count / 16);
@@ -252,8 +252,20 @@ pub fn translate_arm64_text_for_abi(
             stats.decoded_insns += 1;
         }
 
-        // Peephole fusion when the following instruction is not a branch target.
-        if idx + 1 < insn_count && !is_target(idx + 1) {
+        // Peephole fusion when `insn` is a fusible head and the next instruction is not a branch target.
+        let peephole_head = matches!(
+            insn,
+            A64Insn::Adrp { rd, .. } if rd < 31
+        ) || matches!(
+            insn,
+            A64Insn::SubImm { set_flags: true, rd: 31, .. }
+                | A64Insn::SubReg { set_flags: true, rd: 31, .. }
+                | A64Insn::AddImm { set_flags: true, rd: 31, .. }
+                | A64Insn::AddReg { set_flags: true, rd: 31, .. }
+                | A64Insn::LogicImm { op: 3, rd: 31, .. }
+                | A64Insn::LogicReg { op: 3, invert: false, rd: 31, .. }
+        );
+        if peephole_head && idx + 1 < insn_count && !is_target(idx + 1) {
             let off2 = (idx + 1) * 4;
             let word2 = u32::from_le_bytes([
                 text_bytes[off2],

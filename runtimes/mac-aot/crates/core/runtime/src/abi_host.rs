@@ -6,84 +6,216 @@
 use obuntu_platform::{platform, LibHandle};
 use std::collections::HashMap;
 use std::ffi::{c_char, c_int, c_void, CString};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
 
 static UNIFIED_SYMS: OnceLock<HashMap<&'static str, usize>> = OnceLock::new();
 static REVERSE_SYMS: OnceLock<HashMap<usize, &'static str>> = OnceLock::new();
-static HOST_LIBS: OnceLock<Vec<LibHandle>> = OnceLock::new();
+static CORE_LIBS: OnceLock<Vec<LibHandle>> = OnceLock::new();
+static CXX_LIBS: OnceLock<Vec<LibHandle>> = OnceLock::new();
 static DYNAMIC_CACHE: OnceLock<Mutex<HashMap<String, Option<usize>>>> = OnceLock::new();
+static CALLED_NONEMPTY: AtomicBool = AtomicBool::new(false);
 
 /// Darwin functions whose struct/flag/handle ABI differs from Linux glibc and MUST NEVER
-/// bypass `obuntu-abi-darwin` via raw `dlsym(libc.so.6)`.
+/// bypass `obuntu-abi-darwin` via raw `dlsym(libc.so.6)`. Sorted for O(log N) binary search.
 const DARWIN_INCOMPATIBLE_LIBC: &[&str] = &[
-    "stat", "fstat", "lstat", "stat64", "fstat64", "lstat64", "fstatat", "statfs", "fstatfs",
-    "open", "openat", "fcntl", "ioctl", "mmap",
-    "fopen", "fdopen", "freopen", "fclose", "fread", "fwrite", "fgets", "fputs", "fgetc", "fputc",
-    "getc", "putc", "ungetc", "fflush", "fseek", "ftell", "fseeko", "ftello", "feof", "ferror",
-    "clearerr", "rewind", "fileno", "fprintf", "vfprintf", "fscanf", "vfscanf", "setvbuf", "setbuf",
-    "flockfile", "funlockfile", "ftrylockfile", "getc_unlocked", "putc_unlocked",
-    "pthread_once", "pthread_mutex_init", "pthread_mutex_lock", "pthread_mutex_trylock",
-    "pthread_mutex_unlock", "pthread_mutex_destroy", "pthread_cond_init", "pthread_cond_wait",
-    "pthread_cond_timedwait", "pthread_cond_signal", "pthread_cond_broadcast", "pthread_cond_destroy",
-    "pthread_rwlock_init", "pthread_rwlock_rdlock", "pthread_rwlock_wrlock", "pthread_rwlock_unlock",
-    "pthread_rwlock_destroy", "pthread_setname_np", "pthread_key_create", "pthread_key_delete",
-    "pthread_getspecific", "pthread_setspecific", "pthread_create", "posix_spawnattr_setflags",
-    "posix_spawn", "posix_spawnp", "posix_spawn_file_actions_init", "posix_spawn_file_actions_destroy",
-    "posix_spawn_file_actions_adddup2", "posix_spawn_file_actions_addclose", "posix_spawn_file_actions_addopen",
-    "posix_spawn_file_actions_addchdir_np", "posix_spawn_file_actions_addfchdir_np",
-    "posix_spawnattr_init", "posix_spawnattr_destroy", "posix_spawnattr_getflags",
-    "posix_spawnattr_setsigmask", "posix_spawnattr_getsigmask", "posix_spawnattr_setsigdefault",
-    "posix_spawnattr_getsigdefault", "posix_spawnattr_setpgroup", "posix_spawnattr_getpgroup",
-    "fstatat", "statvfs", "fstatvfs", "statfs", "fstatfs", "confstr",
-    "opendir", "readdir", "readdir_r", "closedir", "scandir",
-    "sigaction", "sigprocmask", "pthread_sigmask", "signal", "sigwait", "sigsetjmp", "siglongjmp",
-    "dlopen", "dlsym", "dlclose", "dladdr", "dlerror", "sysctl", "sysctlbyname", "uname", "clock_gettime",
-    "socket", "socketpair", "bind", "connect", "accept", "getsockname", "getpeername", "getsockopt", "setsockopt",
+    "accept", "bind", "clearerr", "clock_gettime", "closedir", "confstr", "connect",
+    "dladdr", "dlclose", "dlerror", "dlopen", "dlsym",
+    "fclose", "fcntl", "fdopen", "feof", "ferror", "fflush", "fgetc", "fgets", "fileno",
+    "flockfile", "fopen", "fprintf", "fputc", "fputs", "fread", "freopen", "fscanf",
+    "fseek", "fseeko", "fstat", "fstat64", "fstatat", "fstatfs", "fstatvfs", "ftell",
+    "ftello", "ftrylockfile", "funlockfile", "fwrite", "getc", "getc_unlocked",
+    "getpeername", "getsockname", "getsockopt", "ioctl", "listen", "lstat", "lstat64",
+    "mmap", "open", "openat", "opendir",
+    "posix_spawn", "posix_spawn_file_actions_addchdir_np", "posix_spawn_file_actions_addclose",
+    "posix_spawn_file_actions_adddup2", "posix_spawn_file_actions_addfchdir_np",
+    "posix_spawn_file_actions_addopen", "posix_spawn_file_actions_destroy",
+    "posix_spawn_file_actions_init", "posix_spawnattr_destroy", "posix_spawnattr_getflags",
+    "posix_spawnattr_getpgroup", "posix_spawnattr_getsigdefault", "posix_spawnattr_getsigmask",
+    "posix_spawnattr_init", "posix_spawnattr_setflags", "posix_spawnattr_setpgroup",
+    "posix_spawnattr_setsigdefault", "posix_spawnattr_setsigmask", "posix_spawnp",
+    "pthread_cond_broadcast", "pthread_cond_destroy", "pthread_cond_init",
+    "pthread_cond_signal", "pthread_cond_timedwait", "pthread_cond_wait", "pthread_create",
+    "pthread_getspecific", "pthread_key_create", "pthread_key_delete",
+    "pthread_mutex_destroy", "pthread_mutex_init", "pthread_mutex_lock",
+    "pthread_mutex_trylock", "pthread_mutex_unlock", "pthread_once",
+    "pthread_rwlock_destroy", "pthread_rwlock_init", "pthread_rwlock_rdlock",
+    "pthread_rwlock_unlock", "pthread_rwlock_wrlock", "pthread_setname_np",
+    "pthread_setspecific", "pthread_sigmask", "putc", "putc_unlocked",
+    "readdir", "readdir_r", "rewind", "scandir", "setbuf", "setsockopt", "setvbuf",
+    "sigaction", "siglongjmp", "signal", "sigprocmask", "sigsetjmp", "sigwait",
+    "socket", "socketpair", "stat", "stat64", "statfs", "statvfs", "sysctl", "sysctlbyname",
+    "uname", "ungetc", "vfprintf", "vfscanf",
 ];
 
-fn host_libs() -> &'static [LibHandle] {
-    HOST_LIBS.get_or_init(|| {
-        const LIB_NAMES: &[&str] = &[
-            "libc++.so.1",
-            "libc++abi.so.1",
-            "libz.so.1",
-            "libbz2.so.1.0",
-            "liblzma.so.5",
-            "libsqlite3.so.0",
-            "libxml2.so.16",
-            "libcurl.so.4",
-            "libssl.so.3",
-            "libcrypto.so.3",
-            "libexpat.so.1",
-            "libGL.so.1",
-            "libEGL.so.1",
-            "libopenal.so.1",
-            "libcups.so.2",
-            "libm.so.6",
-            "libc.so.6",
-        ];
+fn core_libs() -> &'static [LibHandle] {
+    CORE_LIBS.get_or_init(|| {
         let exec = &platform().exec;
-        let mut handles = Vec::new();
-        for &name in LIB_NAMES {
-            if let Ok(h) = exec.open_library(name, true) {
-                handles.push(h);
-            }
-        }
-        if let Some(major) = icu_major() {
-            for lib in ["libicuuc", "libicui18n"] {
-                if let Ok(h) = exec.open_library(&format!("{lib}.so.{major}"), true) {
-                    handles.push(h);
-                }
-            }
-        }
-        handles
+        ["libc.so.6", "libm.so.6", "libz.so.1"]
+            .into_iter()
+            .filter_map(|name| exec.open_library(name, true).ok())
+            .collect()
     })
+}
+
+fn cxx_libs() -> &'static [LibHandle] {
+    CXX_LIBS.get_or_init(|| {
+        let exec = &platform().exec;
+        ["libc++.so.1", "libc++abi.so.1"]
+            .into_iter()
+            .filter_map(|name| exec.open_library(name, true).ok())
+            .collect()
+    })
+}
+
+fn lazy_lib(slot: &'static OnceLock<Option<LibHandle>>, name: &str) -> Option<LibHandle> {
+    *slot.get_or_init(|| platform().exec.open_library(name, true).ok())
+}
+
+fn icu_libs() -> &'static [LibHandle] {
+    static ICU_LIBS: OnceLock<Vec<LibHandle>> = OnceLock::new();
+    ICU_LIBS.get_or_init(|| {
+        let exec = &platform().exec;
+        let Some(major) = icu_major() else { return Vec::new() };
+        ["libicuuc", "libicui18n"]
+            .into_iter()
+            .filter_map(|lib| exec.open_library(&format!("{lib}.so.{major}"), true).ok())
+            .collect()
+    })
+}
+
+/// Fast filter for Itanium C++ symbols that can actually reside in `libc++.so.1` / `libc++abi.so.1`
+/// (standard library `std::*` / `__cxxabiv1` RTTI / ABI operators / runtime helpers), skipping tens
+/// of thousands of app-private C++ symbols (e.g. `_ZN7blender...`, `_ZN3pxr...`) without `dlsym`.
+#[inline]
+fn is_stdlib_cxx_symbol(name: &str) -> bool {
+    name.starts_with("_ZNSt")
+        || name.starts_with("_ZNKSt")
+        || name.starts_with("_ZTVNSt")
+        || name.starts_with("_ZTINSt")
+        || name.starts_with("_ZTSNSt")
+        || name.starts_with("_ZTTNSt")
+        || name.starts_with("_ZTCNSt")
+        || name.starts_with("_ZTVSt")
+        || name.starts_with("_ZTISt")
+        || name.starts_with("_ZTSSt")
+        || name.starts_with("_ZTTSt")
+        || name.starts_with("_ZTCSt")
+        || name.starts_with("_ZTVN10__cxxabiv1")
+        || name.starts_with("_ZTIN10__cxxabiv1")
+        || name.starts_with("_ZTSN10__cxxabiv1")
+        || name.starts_with("_ZN10__cxxabiv1")
+        || name.starts_with("_ZThn")
+        || name.starts_with("_ZTv")
+        || name.starts_with("_ZGV")
+        || name.starts_with("_ZSt")
+        || name.starts_with("_Znw")
+        || name.starts_with("_Zna")
+        || name.starts_with("_Zdl")
+        || name.starts_with("_Zda")
+        || (name.starts_with("_ZTI") && name.len() <= 8)
+        || (name.starts_with("_ZTS") && name.len() <= 8)
+        || (name.starts_with("_ZTV") && name.len() <= 16)
+        || name.starts_with("__cxa_")
+        || name.starts_with("__gxx_")
+        || name == "__dynamic_cast"
+}
+
+fn lookup_libgcc_s(name: &str) -> Option<usize> {
+    static LIBGCC_S: OnceLock<Option<LibHandle>> = OnceLock::new();
+    lazy_lib(&LIBGCC_S, "libgcc_s.so.1").and_then(|h| platform().exec.get_symbol(h, name))
+}
+
+/// Route a C symbol name directly to the optional host library that owns its prefix (loaded
+/// lazily on first demand so apps never pay `dlopen` cost or RSS for libraries they don't import).
+fn lookup_prefixed_optional_lib(name: &str) -> Option<usize> {
+    let exec = &platform().exec;
+    static LIBBZ2: OnceLock<Option<LibHandle>> = OnceLock::new();
+    static LIBLZMA: OnceLock<Option<LibHandle>> = OnceLock::new();
+    static LIBSQLITE3: OnceLock<Option<LibHandle>> = OnceLock::new();
+    static LIBXML2: OnceLock<Option<LibHandle>> = OnceLock::new();
+    static LIBCURL: OnceLock<Option<LibHandle>> = OnceLock::new();
+    static LIBSSL: OnceLock<Option<LibHandle>> = OnceLock::new();
+    static LIBCRYPTO: OnceLock<Option<LibHandle>> = OnceLock::new();
+    static LIBEXPAT: OnceLock<Option<LibHandle>> = OnceLock::new();
+    static LIBGL: OnceLock<Option<LibHandle>> = OnceLock::new();
+    static LIBEGL: OnceLock<Option<LibHandle>> = OnceLock::new();
+    static LIBOPENAL: OnceLock<Option<LibHandle>> = OnceLock::new();
+    static LIBCUPS: OnceLock<Option<LibHandle>> = OnceLock::new();
+
+    if name.starts_with("_Unwind_") {
+        return lookup_libgcc_s(name);
+    }
+
+    if name.starts_with("sqlite3") {
+        return lazy_lib(&LIBSQLITE3, "libsqlite3.so.0").and_then(|h| exec.get_symbol(h, name));
+    }
+    if name.starts_with("curl_") {
+        return lazy_lib(&LIBCURL, "libcurl.so.4").and_then(|h| exec.get_symbol(h, name));
+    }
+    if name.starts_with("BZ2_") {
+        return lazy_lib(&LIBBZ2, "libbz2.so.1.0").and_then(|h| exec.get_symbol(h, name));
+    }
+    if name.starts_with("lzma_") {
+        return lazy_lib(&LIBLZMA, "liblzma.so.5").and_then(|h| exec.get_symbol(h, name));
+    }
+    if name.starts_with("XML_") {
+        return lazy_lib(&LIBEXPAT, "libexpat.so.1").and_then(|h| exec.get_symbol(h, name));
+    }
+    if name.starts_with("xml") || name.starts_with("html") || name.starts_with("xslt") {
+        return lazy_lib(&LIBXML2, "libxml2.so.16").and_then(|h| exec.get_symbol(h, name));
+    }
+    if name.starts_with("gl") && name.as_bytes().get(2).is_some_and(u8::is_ascii_uppercase) {
+        return lazy_lib(&LIBGL, "libGL.so.1")
+            .and_then(|h| exec.get_symbol(h, name))
+            .or_else(|| obuntu_bridge_appkit::opengl::function(name));
+    }
+    if name.starts_with("egl") && name.as_bytes().get(3).is_some_and(u8::is_ascii_uppercase) {
+        return lazy_lib(&LIBEGL, "libEGL.so.1").and_then(|h| exec.get_symbol(h, name));
+    }
+    if name.starts_with("al") && name.as_bytes().get(2).is_some_and(|b| b.is_ascii_uppercase() || *b == b'c') {
+        return lazy_lib(&LIBOPENAL, "libopenal.so.1").and_then(|h| exec.get_symbol(h, name));
+    }
+    if name.starts_with("cups") || name.starts_with("ipp") || name.starts_with("ppd") || name.starts_with("http") {
+        if let Some(a) = lazy_lib(&LIBCUPS, "libcups.so.2").and_then(|h| exec.get_symbol(h, name)) {
+            return Some(a);
+        }
+    }
+    if name.starts_with("SSL_") || name.starts_with("TLS_") || name.starts_with("DTLS_") {
+        return lazy_lib(&LIBSSL, "libssl.so.3").and_then(|h| exec.get_symbol(h, name));
+    }
+    if name.starts_with("EVP_")
+        || name.starts_with("BIO_")
+        || name.starts_with("X509_")
+        || name.starts_with("RSA_")
+        || name.starts_with("EC_")
+        || name.starts_with("ECDSA_")
+        || name.starts_with("SHA")
+        || name.starts_with("AES_")
+        || name.starts_with("BN_")
+        || name.starts_with("CRYPTO_")
+        || name.starts_with("ERR_")
+        || name.starts_with("PEM_")
+        || name.starts_with("PKCS")
+        || name.starts_with("ASN1_")
+        || name.starts_with("OBJ_")
+        || name.starts_with("OPENSSL_")
+        || name.starts_with("HMAC")
+        || name.starts_with("RAND_")
+        || name.starts_with("MD5")
+        || name.starts_with("i2d_")
+        || name.starts_with("d2i_")
+        || name.starts_with("sk_")
+    {
+        return lazy_lib(&LIBCRYPTO, "libcrypto.so.3").and_then(|h| exec.get_symbol(h, name));
+    }
+    None
 }
 
 /// Build or fetch the process-wide modular ABI symbol table.
 pub fn symbol_table() -> &'static HashMap<&'static str, usize> {
     UNIFIED_SYMS.get_or_init(|| {
-        let mut syms = HashMap::with_capacity(1024);
+        let mut syms = HashMap::with_capacity(20_000);
         let (cf_base, cf_ext) = obuntu_abi_darwin::sysctl::cf_isa_addrs();
         obuntu_abi_objc::runtime::register_cf_isa(cf_base, cf_ext);
         obuntu_abi_objc::runtime::register_cf_const_str_isa(
@@ -160,13 +292,16 @@ pub fn symbol_name_for_addr(addr: usize) -> Option<&'static str> {
     rev.get(&addr).copied()
 }
 
-/// Major version of the host's ICU (`libicuuc.so.<major>`), found by probing the loader.
+/// Major version of the host's ICU (`libicuuc.so.<major>`), found by probing common versions first.
 fn icu_major() -> Option<u32> {
     static MAJOR: OnceLock<Option<u32>> = OnceLock::new();
     *MAJOR.get_or_init(|| {
         let exec = &platform().exec;
-        (60..=120)
-            .rev()
+        const COMMON: &[u32] = &[78, 76, 74, 72, 70, 77, 75, 73, 71];
+        COMMON
+            .iter()
+            .copied()
+            .chain((60..=120).rev())
             .find(|m| exec.open_library(&format!("libicuuc.so.{m}"), true).is_ok())
     })
 }
@@ -193,24 +328,49 @@ fn resolve_via_host_so(darwin_base: &str) -> Option<usize> {
     if linux_name.is_empty() || linux_name.starts_with("$s") || linux_name.starts_with("OBJC_") {
         return None;
     }
-    if DARWIN_INCOMPATIBLE_LIBC.contains(&linux_name) {
+    if DARWIN_INCOMPATIBLE_LIBC.binary_search(&linux_name).is_ok() {
         return None;
     }
-    let lookup = |name: &str| -> Option<usize> {
-        let exec = &platform().exec;
-        if INTERPOSABLE_ALLOCATOR.contains(&name) {
-            // The process-global definition, so an LD_PRELOAD allocator (jemalloc, mimalloc,
-            // sanitizers) serves guest and host frees alike.
-            if let Some(addr) = exec.get_symbol(LibHandle::NULL, name) {
+    let exec = &platform().exec;
+    // Fast-path Itanium C++ mangled symbols: only probe libc++/libc++abi, and skip
+    // app-private C++ namespaces (e.g. `_ZN7blender...`) that cannot live in libc++.
+    if linux_name.starts_with("_Z")
+        || linux_name.starts_with("__cxa_")
+        || linux_name.starts_with("__gxx_")
+        || linux_name == "__dynamic_cast"
+    {
+        if !is_stdlib_cxx_symbol(linux_name) {
+            return None;
+        }
+        return cxx_libs().iter().find_map(|&h| exec.get_symbol(h, linux_name));
+    }
+    if INTERPOSABLE_ALLOCATOR.contains(&linux_name) {
+        // The process-global definition, so an LD_PRELOAD allocator (jemalloc, mimalloc,
+        // sanitizers) serves guest and host frees alike.
+        if let Some(addr) = exec.get_symbol(LibHandle::NULL, linux_name) {
+            return Some(addr);
+        }
+    }
+    if let Some(addr) = lookup_prefixed_optional_lib(linux_name) {
+        return Some(addr);
+    }
+    if let Some(addr) = core_libs().iter().find_map(|&h| exec.get_symbol(h, linux_name)) {
+        return Some(addr);
+    }
+    if linux_name.starts_with("__") {
+        if let Some(addr) = lookup_libgcc_s(linux_name) {
+            return Some(addr);
+        }
+    }
+    if is_icu_c_api(linux_name) {
+        if let Some(major) = icu_major() {
+            let versioned = format!("{linux_name}_{major}");
+            if let Some(addr) = icu_libs().iter().find_map(|&h| exec.get_symbol(h, &versioned)) {
                 return Some(addr);
             }
         }
-        host_libs().iter().find_map(|&h| exec.get_symbol(h, name))
-    };
-    lookup(linux_name).or_else(|| {
-        let major = icu_major().filter(|_| is_icu_c_api(linux_name))?;
-        lookup(&format!("{linux_name}_{major}"))
-    }).or_else(|| linux_name.strip_prefix("gl").filter(|n| n.starts_with(|c: char| c.is_ascii_uppercase())).and_then(|_| obuntu_bridge_appkit::opengl::function(linux_name))).or_else(|| crate::terminal::find(linux_name))
+    }
+    crate::terminal::find(linux_name)
 }
 
 /// Lazy local handles for host BLAS/LAPACK (`libblas.so.3` / `liblapack.so.3`), used only
@@ -346,12 +506,13 @@ pub fn note_called<'a>(names: impl Iterator<Item = &'a str>) {
         if !all.contains(n) {
             all.insert(n.to_owned());
             cache.remove(n);
+            CALLED_NONEMPTY.store(true, Ordering::Release);
         }
     }
 }
 
 fn is_called(raw: &str) -> bool {
-    called().lock().unwrap().contains(raw)
+    CALLED_NONEMPTY.load(Ordering::Acquire) && called().lock().unwrap().contains(raw)
 }
 
 /// Whether the only thing known of a constant is its name.
@@ -705,6 +866,21 @@ pub extern "C" fn traced_cxa_throw(exc: *mut c_void, tinfo: *mut c_void, dtor: *
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn darwin_incompatible_libc_is_sorted_and_cxx_filter_matches_stdlib() {
+        for w in DARWIN_INCOMPATIBLE_LIBC.windows(2) {
+            assert!(w[0] < w[1], "DARWIN_INCOMPATIBLE_LIBC must be strictly sorted: {} >= {}", w[0], w[1]);
+        }
+        assert!(is_stdlib_cxx_symbol("_ZNSt3__112basic_stringIcNS_11char_traitsIcEENS_9allocatorIcEEEC1Ev"));
+        assert!(is_stdlib_cxx_symbol("_ZTISt11range_error"));
+        assert!(is_stdlib_cxx_symbol("_ZTVSt13runtime_error"));
+        assert!(is_stdlib_cxx_symbol("_ZTVN10__cxxabiv120__si_class_type_infoE"));
+        assert!(is_stdlib_cxx_symbol("__cxa_throw"));
+        assert!(is_stdlib_cxx_symbol("__dynamic_cast"));
+        assert!(!is_stdlib_cxx_symbol("_ZN7blender3gpu12GLContext10activateEv"));
+        assert!(!is_stdlib_cxx_symbol("_ZN3pxr10pxrInternal10UsdStage4OpenEv"));
+    }
 
     #[test]
     fn icu_and_cups_resolve_to_working_host_functions() {

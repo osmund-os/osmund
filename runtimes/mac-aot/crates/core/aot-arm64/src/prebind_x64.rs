@@ -49,7 +49,7 @@ pub fn analyze_x64_image(
     fixups: &FixupAnalysis,
 ) -> X64PrebindReport {
     let mut rep = X64PrebindReport {
-        function_count: img.parse_function_starts(slice).len(),
+        function_count: img.count_function_starts(slice),
         ..Default::default()
     };
 
@@ -66,10 +66,14 @@ pub fn analyze_x64_image(
         scan_x64_text(text, sec.addr, &mut rep);
     }
 
-    // Decode `__TEXT,__stubs` (`ff 25 <rel32>`) -> exact GOT VA and match against binds.
+    // Decode `__TEXT,__stubs` (`ff 25 <rel32>`) -> exact GOT VA and match against binds in O(1).
     let mut bind_by_va = HashMap::<u64, &str>::with_capacity(fixups.binds.len());
     for b in &fixups.binds {
         bind_by_va.insert(b.address, b.symbol.as_str());
+    }
+    let mut stub_by_va = HashMap::<u64, &str>::with_capacity(fixups.stubs.len());
+    for s in &fixups.stubs {
+        stub_by_va.insert(s.stub_va, s.symbol.as_str());
     }
     if let Some(stubs_sec) = img.section("__TEXT", "__stubs") {
         let start = stubs_sec.offset as usize;
@@ -77,6 +81,7 @@ pub fn analyze_x64_image(
         let bytes = &slice[start..end];
         let stride = (stubs_sec.reserved2 as usize).max(6);
         let count = bytes.len() / stride;
+        rep.stub_targets.reserve(count);
         for i in 0..count {
             let o = i * stride;
             if o + 6 <= bytes.len() && bytes[o] == 0xff && bytes[o + 1] == 0x25 {
@@ -85,17 +90,12 @@ pub fn analyze_x64_image(
                 let got_va = (stub_va + 6).wrapping_add(disp as u64);
                 let sym = bind_by_va
                     .get(&got_va)
-                    .map(|s| (*s).to_owned())
-                    .or_else(|| {
-                        fixups
-                            .stubs
-                            .iter()
-                            .find(|s| s.stub_va == stub_va)
-                            .map(|s| s.symbol.clone())
-                    })
-                    .unwrap_or_default();
-                if !sym.is_empty() {
-                    rep.stub_targets.push(X64StubTarget { stub_va, got_va, symbol: sym });
+                    .copied()
+                    .or_else(|| stub_by_va.get(&stub_va).copied());
+                if let Some(sym) = sym {
+                    if !sym.is_empty() {
+                        rep.stub_targets.push(X64StubTarget { stub_va, got_va, symbol: sym.to_owned() });
+                    }
                 }
             }
         }
@@ -121,14 +121,45 @@ pub fn analyze_x64_text(text_bytes: &[u8], text_va: u64, function_count: usize) 
     rep
 }
 
+/// 8-byte SWAR scan for `0f 05` (`syscall`) and `65 48 8b` (`mov reg, gs:[...]`).
 fn scan_x64_text(text: &[u8], text_va: u64, rep: &mut X64PrebindReport) {
+    const LO: u64 = 0x0101_0101_0101_0101;
+    const HI: u64 = 0x8080_8080_8080_8080;
+    const MASK_0F: u64 = 0x0f0f_0f0f_0f0f_0f0f;
+    const MASK_65: u64 = 0x6565_6565_6565_6565;
+
     let len = text.len();
-    for i in 0..len.saturating_sub(1) {
+    if len < 2 {
+        return;
+    }
+    let mut i = 0usize;
+    let fast_end = len.saturating_sub(8);
+    while i <= fast_end {
+        let w = u64::from_le_bytes(text[i..i + 8].try_into().unwrap());
+        let x0 = w ^ MASK_0F;
+        let has_0f = x0.wrapping_sub(LO) & !x0 & HI;
+        let x1 = w ^ MASK_65;
+        let has_65 = x1.wrapping_sub(LO) & !x1 & HI;
+        let mut hits = has_0f | has_65;
+        while hits != 0 {
+            let lane = (hits.trailing_zeros() >> 3) as usize;
+            let pos = i + lane;
+            let b = text[pos];
+            if b == 0x0f && text[pos + 1] == 0x05 {
+                rep.raw_syscall_sites.push(text_va + pos as u64);
+            } else if b == 0x65 && pos + 3 < len && text[pos + 1] == 0x48 && text[pos + 2] == 0x8b {
+                rep.gs_tls_sites.push(text_va + pos as u64);
+            }
+            hits &= hits - 1;
+        }
+        i += 8;
+    }
+    while i + 1 < len {
         if text[i] == 0x0f && text[i + 1] == 0x05 {
             rep.raw_syscall_sites.push(text_va + i as u64);
         } else if text[i] == 0x65 && i + 3 < len && text[i + 1] == 0x48 && text[i + 2] == 0x8b {
-            // `mov reg, qword ptr gs:[...]` (Darwin pthread_self / TSD / stack_chk_guard)
             rep.gs_tls_sites.push(text_va + i as u64);
         }
+        i += 1;
     }
 }

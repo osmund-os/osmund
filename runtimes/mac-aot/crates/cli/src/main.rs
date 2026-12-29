@@ -366,6 +366,10 @@ fn cmd_compile(args: &[String]) -> Result<(), String> {
                 pref = parse_arch(&args[i + 1]);
                 i += 2;
             }
+            other if other.starts_with("--arch=") => {
+                pref = parse_arch(&other["--arch=".len()..]);
+                i += 1;
+            }
             _ => i += 1,
         }
     }
@@ -790,6 +794,7 @@ fn cmd_install(args: &[String]) -> Result<(), String> {
     while i < args.len() {
         match args[i].as_str() {
             "--arch" if i + 1 < args.len() => { pref = parse_arch(&args[i + 1]); i += 2; }
+            other if other.starts_with("--arch=") => { pref = parse_arch(&other["--arch=".len()..]); i += 1; }
             "--cache-dir" if i + 1 < args.len() => { cache_dir = PathBuf::from(&args[i + 1]); i += 2; }
             "--desktop-dir" | "--apps-dir" if i + 1 < args.len() => { desktop_dir = Some(PathBuf::from(&args[i + 1])); i += 2; }
             "--no-desktop" => { desktop_dir = None; i += 1; }
@@ -960,6 +965,7 @@ fn cmd_brew(args: &[String]) -> Result<(), String> {
     while i < args.len() {
         match args[i].as_str() {
             "--arch" if i + 1 < args.len() => { pref = parse_arch(&args[i + 1]); i += 2; }
+            other if other.starts_with("--arch=") => { pref = parse_arch(&other["--arch=".len()..]); i += 1; }
             "--cache-dir" if i + 1 < args.len() => { cache_dir = PathBuf::from(&args[i + 1]); i += 2; }
             "--desktop-dir" | "--apps-dir" if i + 1 < args.len() => { desktop_dir = Some(PathBuf::from(&args[i + 1])); i += 2; }
             "--dry-run" => { dry_run = true; i += 1; }
@@ -1017,6 +1023,7 @@ fn cmd_exec(args: &[String]) -> Result<(), String> {
                 break;
             }
             "--arch" if i + 1 < args.len() => { pref = parse_arch(&args[i + 1]); i += 2; }
+            other if other.starts_with("--arch=") => { pref = parse_arch(&other["--arch=".len()..]); i += 1; }
             "--lib-dir" if i + 1 < args.len() => { lib_dirs.push(PathBuf::from(&args[i + 1])); i += 2; }
             "--verbose" | "-v" => { verbose = true; i += 1; }
             "--link-only" => { link_only = true; verbose = true; i += 1; }
@@ -1112,7 +1119,11 @@ fn cmd_run(args: &[String]) -> Result<(), String> {
         }
     }
     let elf_p = elf_path.ok_or("run requires --elf <path.aot.elf>")?;
-    let tel = TelemetrySink::new();
+    let tel = if telemetry_out.is_some() {
+        TelemetrySink::new()
+    } else {
+        TelemetrySink::counting()
+    };
 
     if let Some(cp) = cache_path {
         let _t = tel.start_phase("runtime", "load_bundle_cache");
@@ -1157,6 +1168,7 @@ fn cmd_bench(args: &[String]) -> Result<(), String> {
     while i < args.len() {
         match args[i].as_str() {
             "--arch" if i + 1 < args.len() => { pref = parse_arch(&args[i + 1]); i += 2; }
+            other if other.starts_with("--arch=") => { pref = parse_arch(&other["--arch=".len()..]); i += 1; }
             "--cache-dir" if i + 1 < args.len() => { cache_dir = PathBuf::from(&args[i + 1]); i += 2; }
             "--json" if i + 1 < args.len() => { json_out = Some(PathBuf::from(&args[i + 1])); i += 2; }
             other => { targets.push(PathBuf::from(other)); i += 1; }
@@ -1166,7 +1178,11 @@ fn cmd_bench(args: &[String]) -> Result<(), String> {
         return Err("bench requires one or more .app or Mach-O paths".into());
     }
     fs::create_dir_all(&cache_dir).map_err(|e| e.to_string())?;
-    let tel = TelemetrySink::new();
+    let tel = if json_out.is_some() {
+        TelemetrySink::new()
+    } else {
+        TelemetrySink::counting()
+    };
 
     println!(
         "{:<22} {:<7} {:>9} {:>9} {:>10} {:>8} {:>9} {:>10} {:>9}",

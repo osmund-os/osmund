@@ -65,7 +65,9 @@ pub struct LoadedAotImage {
     data_len: usize,
     _file_mappings: Vec<FileMapping>,
     got: Vec<usize>,
-    pcmap: Vec<PcMapEntry>,
+    pcmap_ptr: *const PcMapEntry,
+    pcmap_len: usize,
+    _pcmap_owned: Vec<PcMapEntry>,
 }
 
 unsafe impl Send for LoadedAotImage {}
@@ -159,40 +161,60 @@ impl LoadedAotImage {
             std::ptr::null_mut()
         };
 
-        // 4. Bind .got.oma directly to modular native ABI symbols
-        let mut got = vec![0usize; (parsed.meta.got_slot_count as usize).max(1)];
+        // 4. Bind .got.oma directly to modular native ABI symbols (memoized per unique GOT slot
+        //    and zero-copy over `.oma.imports` so each unique symbol is resolved at most once).
+        let got_slots = (parsed.meta.got_slot_count as usize).max(1);
+        let mut got = vec![0usize; got_slots];
+        let mut slot_state = vec![0u8; got_slots]; // 0 = unseen, 1 = resolved, 2 = unresolved
         let mut imports_resolved = 0usize;
         let mut imports_unresolved = 0usize;
         {
             let _t = telemetry.start_phase("runtime", "direct_got_bind");
-            for imp in &parsed.imports {
-                if let Some(addr) = abi_host::resolve_symbol(&imp.symbol) {
-                    let target = (addr as isize).wrapping_add(imp.addend as isize) as usize;
-                    if let Some(slot) = got.get_mut(imp.got_slot as usize) {
-                        *slot = target;
+            for imp in parsed.iter_imports() {
+                let slot_idx = imp.got_slot as usize;
+                let resolved_addr = if let Some(&st) = slot_state.get(slot_idx) {
+                    match st {
+                        1 => Some(got[slot_idx]),
+                        2 => None,
+                        _ => match abi_host::resolve_symbol(imp.symbol) {
+                            Some(addr) => {
+                                got[slot_idx] = addr;
+                                slot_state[slot_idx] = 1;
+                                Some(addr)
+                            }
+                            None => {
+                                slot_state[slot_idx] = 2;
+                                None
+                            }
+                        },
                     }
+                } else {
+                    abi_host::resolve_symbol(imp.symbol)
+                };
+                if let Some(addr) = resolved_addr {
+                    let target = (addr as isize).wrapping_add(imp.addend as isize) as usize;
                     if !data_ptr.is_null() && imp.bind_va >= parsed.meta.data_guest_va {
                         let off = (imp.bind_va - parsed.meta.data_guest_va) as usize;
                         if off + 8 <= parsed.data.len() {
                             unsafe { *(data_ptr.add(off) as *mut usize) = target; }
                         }
                     }
-                    telemetry.record_abi_hit(&imp.symbol);
+                    telemetry.record_abi_hit(imp.symbol);
                     imports_resolved += 1;
                 } else {
-                    telemetry.record_abi_miss(&imp.symbol);
+                    telemetry.record_abi_miss(imp.symbol);
                     imports_unresolved += 1;
                 }
             }
         }
 
-        // 5. Apply pre-flattened internal rebases (only touches pages containing pointers)
+        // 5. Apply pre-flattened internal rebases (zero-copy over `.oma.rebases`).
         let mut rebases_applied = 0usize;
         let guest_base_live = if !rodata_ptr.is_null() { rodata_ptr as u64 } else { text_ptr as u64 };
         let slide = guest_base_live.wrapping_sub(parsed.meta.preferred_base);
-        if !data_ptr.is_null() && !parsed.rebases.is_empty() {
+        if !data_ptr.is_null() && !parsed.rebases_raw.is_empty() {
             let _t = telemetry.start_phase("runtime", "apply_rebases");
-            for &(va, target_va) in &parsed.rebases {
+            for (va, target_va) in parsed.iter_rebases() {
                 if va >= parsed.meta.data_guest_va {
                     let off = (va - parsed.meta.data_guest_va) as usize;
                     if off + 8 <= parsed.data.len() {
@@ -203,15 +225,30 @@ impl LoadedAotImage {
             }
         }
 
-        // 6. Copy compact sorted .oma.pcmap table
+        // 6. Zero-copy view of `.oma.pcmap` directly inside the mmap'd read-only segment (saves
+        //    50+ MiB RSS and eliminates table copy latency on large ARM64 apps like Sketch).
         let pcmap_len = parsed.pcmap_raw.len() / 16;
-        let mut pcmap = Vec::with_capacity(pcmap_len);
-        for i in 0..pcmap_len {
-            let o = i * 16;
-            let guest_va = u64::from_le_bytes(parsed.pcmap_raw[o..o + 8].try_into().unwrap());
-            let native_off = u32::from_le_bytes(parsed.pcmap_raw[o + 8..o + 12].try_into().unwrap());
-            pcmap.push(PcMapEntry { guest_va, native_off, _pad: 0 });
-        }
+        let ro_off_usize = ro_off as usize;
+        let (pcmap_ptr, pcmap_owned) = if cfg!(target_endian = "little")
+            && !rodata_ptr.is_null()
+            && pcmap_len > 0
+            && parsed.pcmap_file_off >= ro_off_usize
+            && (parsed.pcmap_file_off - ro_off_usize) + pcmap_len * 16 <= rodata_len
+            && ((parsed.pcmap_file_off - ro_off_usize) & 7) == 0
+        {
+            let ptr = unsafe { rodata_ptr.add(parsed.pcmap_file_off - ro_off_usize) as *const PcMapEntry };
+            (ptr, Vec::new())
+        } else {
+            let mut owned = Vec::with_capacity(pcmap_len);
+            for i in 0..pcmap_len {
+                let o = i * 16;
+                let guest_va = u64::from_le_bytes(parsed.pcmap_raw[o..o + 8].try_into().unwrap());
+                let native_off = u32::from_le_bytes(parsed.pcmap_raw[o + 8..o + 12].try_into().unwrap());
+                owned.push(PcMapEntry { guest_va, native_off, _pad: 0 });
+            }
+            let ptr = owned.as_ptr();
+            (ptr, owned)
+        };
 
         let report = LoadReport {
             arch: parsed.meta.arch(),
@@ -236,7 +273,9 @@ impl LoadedAotImage {
             data_len,
             _file_mappings: file_mappings,
             got,
-            pcmap,
+            pcmap_ptr,
+            pcmap_len,
+            _pcmap_owned: pcmap_owned,
         })
     }
 
@@ -280,18 +319,37 @@ impl LoadedAotImage {
             std::ptr::null_mut()
         };
 
-        // 4. Bind .got.oma directly to Obuntu's modular Linux-native ABI symbols
-        let mut got = vec![0usize; (parsed.meta.got_slot_count as *const () as usize).max(1)];
+        // 4. Bind .got.oma directly to Obuntu's modular Linux-native ABI symbols (per-slot memoized).
+        let got_slots = (parsed.meta.got_slot_count as usize).max(1);
+        let mut got = vec![0usize; got_slots];
+        let mut slot_state = vec![0u8; got_slots];
         let mut imports_resolved = 0usize;
         let mut imports_unresolved = 0usize;
         {
             let _t = telemetry.start_phase("runtime", "direct_got_bind");
-            for imp in &parsed.imports {
-                if let Some(addr) = abi_host::resolve_symbol(&imp.symbol) {
-                    let target = (addr as isize).wrapping_add(imp.addend as isize) as usize;
-                    if let Some(slot) = got.get_mut(imp.got_slot as usize) {
-                        *slot = target;
+            for imp in parsed.iter_imports() {
+                let slot_idx = imp.got_slot as usize;
+                let resolved_addr = if let Some(&st) = slot_state.get(slot_idx) {
+                    match st {
+                        1 => Some(got[slot_idx]),
+                        2 => None,
+                        _ => match abi_host::resolve_symbol(imp.symbol) {
+                            Some(addr) => {
+                                got[slot_idx] = addr;
+                                slot_state[slot_idx] = 1;
+                                Some(addr)
+                            }
+                            None => {
+                                slot_state[slot_idx] = 2;
+                                None
+                            }
+                        },
                     }
+                } else {
+                    abi_host::resolve_symbol(imp.symbol)
+                };
+                if let Some(addr) = resolved_addr {
+                    let target = (addr as isize).wrapping_add(imp.addend as isize) as usize;
                     // Also patch into mapped .data if bind_va falls inside writable segment
                     if !data_ptr.is_null() && imp.bind_va >= parsed.meta.data_guest_va {
                         let off = (imp.bind_va - parsed.meta.data_guest_va) as usize;
@@ -299,16 +357,16 @@ impl LoadedAotImage {
                             unsafe { *(data_ptr.add(off) as *mut usize) = target; }
                         }
                     }
-                    telemetry.record_abi_hit(&imp.symbol);
+                    telemetry.record_abi_hit(imp.symbol);
                     imports_resolved += 1;
                 } else {
-                    telemetry.record_abi_miss(&imp.symbol);
+                    telemetry.record_abi_miss(imp.symbol);
                     imports_unresolved += 1;
                 }
             }
         }
 
-        // 5. Apply pre-flattened internal rebases
+        // 5. Apply pre-flattened internal rebases (zero-copy over `.oma.rebases`).
         let mut rebases_applied = 0usize;
         let guest_base_live = if !rodata_ptr.is_null() {
             rodata_ptr as u64
@@ -316,9 +374,9 @@ impl LoadedAotImage {
             text_ptr as u64
         };
         let slide = guest_base_live.wrapping_sub(parsed.meta.preferred_base);
-        if !data_ptr.is_null() && !parsed.rebases.is_empty() {
+        if !data_ptr.is_null() && !parsed.rebases_raw.is_empty() {
             let _t = telemetry.start_phase("runtime", "apply_rebases");
-            for &(va, target_va) in &parsed.rebases {
+            for (va, target_va) in parsed.iter_rebases() {
                 if va >= parsed.meta.data_guest_va {
                     let off = (va - parsed.meta.data_guest_va) as usize;
                     if off + 8 <= parsed.data.len() {
@@ -340,6 +398,7 @@ impl LoadedAotImage {
             let native_off = u32::from_le_bytes(parsed.pcmap_raw[o + 8..o + 12].try_into().unwrap());
             pcmap.push(PcMapEntry { guest_va, native_off, _pad: 0 });
         }
+        let pcmap_ptr = pcmap.as_ptr();
 
         let report = LoadReport {
             arch: parsed.meta.arch(),
@@ -364,7 +423,9 @@ impl LoadedAotImage {
             data_len,
             _file_mappings: Vec::new(),
             got,
-            pcmap,
+            pcmap_ptr,
+            pcmap_len,
+            _pcmap_owned: pcmap,
         })
     }
 
@@ -391,8 +452,8 @@ impl LoadedAotImage {
             self.meta.preferred_base
         };
         ctx.native_text = self.text_ptr as u64;
-        ctx.pcmap_ptr = self.pcmap.as_ptr() as u64;
-        ctx.pcmap_len = self.pcmap.len() as u64;
+        ctx.pcmap_ptr = self.pcmap_ptr as u64;
+        ctx.pcmap_len = self.pcmap_len as u64;
         ctx.got_ptr = self.got.as_ptr() as u64;
         ctx.svc_dispatch = xnu_syscall::dispatch_arm64_svc as *const () as usize as u64;
         ctx.abi_call = arm64_abi_call_bridge as *const () as usize as u64;

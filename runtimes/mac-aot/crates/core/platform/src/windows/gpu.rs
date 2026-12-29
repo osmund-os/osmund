@@ -82,6 +82,27 @@ struct VkPhysicalDevicePropertiesHead {
 }
 
 #[repr(C)]
+struct VkMemoryType {
+    property_flags: u32,
+    heap_index: u32,
+}
+
+#[repr(C)]
+struct VkMemoryHeap {
+    size: u64,
+    flags: u32,
+    _pad: u32,
+}
+
+#[repr(C)]
+struct VkPhysicalDeviceMemoryProperties {
+    memory_type_count: u32,
+    memory_types: [VkMemoryType; 32],
+    memory_heap_count: u32,
+    memory_heaps: [VkMemoryHeap; 16],
+}
+
+#[repr(C)]
 struct DXGI_ADAPTER_DESC1 {
     Description: [u16; 128],
     VendorId: u32,
@@ -241,6 +262,10 @@ impl HostGpu for WindowsGpu {
                 get_proc(lib, "vkEnumeratePhysicalDevices"),
                 get_proc(lib, "vkGetPhysicalDeviceProperties"),
             ) {
+                let get_mem_props: Option<
+                    unsafe extern "system" fn(*mut c_void, *mut VkPhysicalDeviceMemoryProperties),
+                > = get_proc(lib, "vkGetPhysicalDeviceMemoryProperties")
+                    .map(|p| unsafe { std::mem::transmute(p) });
                 unsafe {
                     let create_inst: unsafe extern "system" fn(*const VkInstanceCreateInfo, *const c_void, *mut *mut c_void) -> i32 =
                         std::mem::transmute(c);
@@ -282,11 +307,23 @@ impl HostGpu for WindowsGpu {
                                     let name = CStr::from_ptr(props.device_name.as_ptr() as *const c_char)
                                         .to_string_lossy()
                                         .into_owned();
+                                    let dedicated_vram_bytes = if let Some(gmp) = get_mem_props {
+                                        let mut mp: VkPhysicalDeviceMemoryProperties = std::mem::zeroed();
+                                        gmp(dev, &mut mp);
+                                        let heaps = (mp.memory_heap_count as usize).min(mp.memory_heaps.len());
+                                        mp.memory_heaps[..heaps]
+                                            .iter()
+                                            .filter(|h| (h.flags & 1) != 0) // VK_MEMORY_HEAP_DEVICE_LOCAL_BIT
+                                            .map(|h| h.size)
+                                            .sum()
+                                    } else {
+                                        0
+                                    };
                                     out.push(HostGpuAdapter {
                                         name,
                                         vendor_id: props.vendor_id,
                                         device_id: props.device_id,
-                                        dedicated_vram_bytes: 0,
+                                        dedicated_vram_bytes,
                                         is_discrete: props.device_type == 2,
                                         api_version: props.api_version,
                                     });

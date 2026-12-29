@@ -289,8 +289,18 @@ impl HostExec for LinuxExec {
     }
 
     fn get_symbol(&self, lib: LibHandle, symbol: &str) -> Option<usize> {
-        let cname = CString::new(symbol).ok()?;
-        let p = unsafe { dlsym(lib.as_ptr(), cname.as_ptr()) };
+        let bytes = symbol.as_bytes();
+        if bytes.contains(&0) {
+            return None;
+        }
+        let p = if bytes.len() < 256 {
+            let mut stack = [0u8; 256];
+            stack[..bytes.len()].copy_from_slice(bytes);
+            unsafe { dlsym(lib.as_ptr(), stack.as_ptr() as *const c_char) }
+        } else {
+            let cname = CString::new(bytes).ok()?;
+            unsafe { dlsym(lib.as_ptr(), cname.as_ptr()) }
+        };
         (!p.is_null()).then_some(p as usize)
     }
 
