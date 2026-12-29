@@ -148,7 +148,7 @@ UBUNTU_PKGS=(
   gnome-keyring libpam-gnome-keyring bubblewrap libfuse2t64 squashfs-tools
   git python3 python3-yaml python3-venv curl ca-certificates gnupg cpio desktop-file-utils plymouth plymouth-theme-spinner
 )
-OBUNTU_PKGS=(obuntu-core obuntu-desktop obuntu-security obuntu-ai obuntu-workstation quickshell waypilot-core obuntu-doctor obuntu-flea)
+OBUNTU_PKGS=(osmund-core osmund-desktop osmund-security osmund-ai osmund-workstation quickshell waypilot-core obuntu-doctor obuntu-flea)
 installed() { dpkg-query -W -f='${Status}' "$1" 2>/dev/null | grep -q 'install ok installed'; }
 
 MISSING=(); for p in "${UBUNTU_PKGS[@]}"; do installed "$p" || MISSING+=("$p"); done
@@ -159,7 +159,7 @@ MISSING_OB=(); for p in "${OBUNTU_PKGS[@]}"; do installed "$p" || MISSING_OB+=("
 if [[ $CHECK_ONLY -eq 0 && $ONLINE -eq 1 ]]; then
   export DEBIAN_FRONTEND=noninteractive
   if [[ ! -s /etc/ssl/certs/ca-certificates.crt ]]; then
-    bad "no CA certificates: apt cannot verify https://obuntu.dev"
+    bad "no CA certificates: apt cannot verify https://osmund.uk"
     apt-get update >/dev/null 2>&1 || true
     apt-get "${APT_WAIT[@]}" install -y --no-install-recommends ca-certificates && ok "installed ca-certificates"
   fi
@@ -178,11 +178,11 @@ if [[ $CHECK_ONLY -eq 0 && $ONLINE -eq 1 ]]; then
   UPG=(); for p in "${OBUNTU_PKGS[@]}"; do installed "$p" && UPG+=("$p"); done
   [[ ${#UPG[@]} -gt 0 ]] && { apt-get "${APT_WAIT[@]}" install -y --only-upgrade "${UPG[@]}" && ok "Obuntu packages up to date" || warn "could not upgrade Obuntu packages"; }
   if [[ ${#MISSING_OB[@]} -gt 0 ]]; then
-    cand="$(apt-cache policy obuntu-workstation 2>/dev/null | awk '/Candidate:/ {print $2}')"
+    cand="$(apt-cache policy osmund-workstation 2>/dev/null | awk '/Candidate:/ {print $2}')"
     if [[ -n "$cand" && "$cand" != "(none)" ]]; then
-      apt-get "${APT_WAIT[@]}" install -y obuntu-workstation && ok "installed obuntu-workstation" || warn "obuntu-workstation failed to install"
+      apt-get "${APT_WAIT[@]}" install -y osmund-workstation && ok "installed osmund-workstation" || warn "osmund-workstation failed to install"
     else
-      warn "Obuntu APT repo not reachable; will restore overlay files from GitHub instead"
+      warn "OSmund APT repo not reachable; will restore overlay files from GitHub instead"
     fi
   fi
 elif [[ $CHECK_ONLY -eq 0 && ( ${#MISSING[@]} -gt 0 || ${#MISSING_OB[@]} -gt 0 ) ]]; then

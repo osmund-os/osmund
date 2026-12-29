@@ -27,11 +27,13 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
 
-      - name: Test osmund-linux shared-trait adapter (zero unsafe)
+      - name: Test osmund-linux shared-trait adapter, CLI & cross-contract tests (zero unsafe)
         run: cargo test --manifest-path os/linux/Cargo.toml --all-targets
 
-      - name: Build and self-test waypilot-core (zero unsafe, locked)
-        run: cargo run --manifest-path os/linux/rust/waypilot-core/Cargo.toml --locked -- self-test
+      - name: Unit-test and self-test waypilot-core (zero unsafe, locked)
+        run: |
+          cargo test --manifest-path os/linux/rust/waypilot-core/Cargo.toml --locked
+          cargo run --manifest-path os/linux/rust/waypilot-core/Cargo.toml --locked -- self-test
 
   linux-packaging-and-tests:
     name: Debian Packaging, Themes & Unit Suites
@@ -62,8 +64,10 @@ jobs:
       - name: Verify OSmund Debian packages & Obuntu transitional upgrades
         run: python3 os/linux/tests/test-osmund-packaging.py -v
 
-      - name: Verify APT domain auto-migration (obuntu.dev -> osmund.uk)
-        run: bash os/linux/tests/test-domain-migration.sh
+      - name: Verify APT domain auto-migration (obuntu.dev -> osmund.uk) & unified osmund CLI
+        run: |
+          bash os/linux/tests/test-domain-migration.sh
+          bash os/linux/tests/test-osmund-cli.sh
 
       - name: Verify QML design tokens, theme WCAG contrast & JS helpers
         run: |

@@ -436,3 +436,36 @@ pub fn run_drag(
     vp.roundtrip()?;
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn wire_encoding_invariants_and_button_codes() {
+        assert_eq!(btn_code("left"), 0x110);
+        assert_eq!(btn_code("right"), 0x111);
+        assert_eq!(btn_code("middle"), 0x112);
+        assert_eq!(btn_code("unknown"), 0x110);
+
+        for s in ["", "a", "ab", "abc", "abcd", "zwlr_virtual_pointer_manager_v1"] {
+            let enc = wl_str(s);
+            assert_eq!(enc.len() % 4, 0, "wl_str({s:?}) must be 4-byte aligned");
+            let declared_len = u32::from_ne_bytes(enc[0..4].try_into().unwrap()) as usize;
+            assert_eq!(declared_len, s.len() + 1);
+            assert_eq!(enc[4 + s.len()], 0);
+        }
+
+        let payload = [1u8, 2, 3, 4, 5, 6, 7, 8];
+        let msg = wl_msg(42, 7, &payload);
+        assert_eq!(msg.len(), 16);
+        assert_eq!(u32::from_ne_bytes(msg[0..4].try_into().unwrap()), 42);
+        let size_op = u32::from_ne_bytes(msg[4..8].try_into().unwrap());
+        assert_eq!(size_op >> 16, 16);
+        assert_eq!(size_op & 0xffff, 7);
+
+        assert_eq!(wl_fixed(0.0), 0);
+        assert_eq!(wl_fixed(1.5), 384);
+        assert_eq!(wl_fixed(-2.25), -576);
+    }
+}

@@ -31,7 +31,11 @@ for _lib in (
         sys.path.insert(0, str(_lib))
 from desktop import appearance as ap  # noqa: E402  (shared with obuntu-wallpaper / -font / -icons)
 
-THEMES_DIR = pathlib.Path(os.environ.get("OBUNTU_THEMES_DIR") or "/usr/share/obuntu/themes")
+THEMES_DIR = pathlib.Path(
+    os.environ.get("OSMUND_THEMES_DIR")
+    or os.environ.get("OBUNTU_THEMES_DIR")
+    or ("/usr/share/osmund/themes" if pathlib.Path("/usr/share/osmund/themes").is_dir() else "/usr/share/obuntu/themes")
+)
 USER_THEMES_DIR = pathlib.Path.home() / ".config/obuntu/themes"
 CURRENT_DIR = pathlib.Path.home() / ".config/obuntu/current"
 STATE_DIR = pathlib.Path.home() / ".local/state/obuntu"
@@ -1150,8 +1154,14 @@ def remove_gui(name: str):
 
 
 # ---- Dark / light mode: remembers your favourite theme of each kind ----
-PAIRS = {"catppuccin": "catppuccin-latte", "rose-pine": "rose-pine-dawn", "liquid-glass": "liquid-glass-light"}
-DEFAULT_FOR = {"dark": "obuntu-obsidian", "light": "catppuccin-latte"}
+PAIRS = {
+    "osmund-admiralty": "osmund-dover-chalk",
+    "catppuccin": "catppuccin-latte",
+    "rose-pine": "rose-pine-dawn",
+    "liquid-glass": "liquid-glass-light",
+}
+DEFAULT_FOR = {"dark": "osmund-admiralty", "light": "osmund-dover-chalk"}
+FALLBACK_FOR = {"dark": "obuntu-obsidian", "light": "catppuccin-latte"}
 
 
 def theme_info(name: str) -> dict:
@@ -1189,6 +1199,8 @@ def theme_for_mode(mode: str) -> str:
             return d
     if DEFAULT_FOR[mode] in themes:
         return DEFAULT_FOR[mode]
+    if FALLBACK_FOR[mode] in themes:
+        return FALLBACK_FOR[mode]
     return next(t for t in themes if theme_info(t)["appearance"] == mode)
 
 

@@ -68,6 +68,7 @@ for suffix in core desktop security ai phone workstation; do
 done
 
 python3 - "${OVERLAY_DIR}" "${CORE_DIR}" "${OUT_DIR}" "${PKG_VERSION}" "${TRACKED_LIST}" "${RELEASE_VERSION}" <<'PY'
+import concurrent.futures
 import json
 import os
 import re
@@ -122,6 +123,20 @@ for tid in canonical_themes:
 POSTINST_MANAGED = {
     "etc/default/motd-news",
     "etc/default/apport",
+}
+
+# Unit test modules invoked by runtime `self-test` subcommands stay packaged;
+# all other dev-only `*_tests.py` suites stay in the repo and out of production `.deb`s.
+RUNTIME_SELF_TESTS = {
+    "usr/local/lib/obuntu/voice/voice_tests.py",
+    "usr/local/lib/obuntu/computer/providers/provider_tests.py",
+    "usr/local/lib/obuntu/computer/pilot_loop_tests.py",
+    "usr/local/lib/obuntu/computer/macro_gui_tests.py",
+    "usr/local/lib/obuntu/computer/apps_tests.py",
+}
+DEV_ONLY_FILES = {
+    "usr/local/lib/obuntu/companion/interop_driver.js",
+    "usr/local/lib/obuntu/companion/standin_phone.py",
 }
 
 
@@ -300,6 +315,7 @@ def classify(rel: str) -> str | None:
         "etc/fonts/conf.d/65-obuntu-fonts.conf",
         "etc/fonts/conf.d/65-obuntu-nerdfonts.conf",
         "etc/systemd/system/greetd.service.d/10-obuntu-vt1.conf",
+        "etc/systemd/system/NetworkManager-wait-online.service.d/10-osmund-fast-boot.conf",
         "etc/systemd/user/obuntu-appimage-watch.path",
         "etc/systemd/user/obuntu-appimage-watch.service",
         "usr/local/bin/obuntu-appimage",
@@ -598,6 +614,7 @@ exit 0
 buckets: dict[str, list[Path]] = {name: [] for name in PACKAGES}
 total_files = 0
 skipped_postinst = 0
+skipped_dev_tests = 0
 
 for root, dirs, files in os.walk(overlay_dir):
     dirs[:] = [d for d in dirs if d != "__pycache__"]
@@ -608,6 +625,9 @@ for root, dirs, files in os.walk(overlay_dir):
         rel = p.relative_to(overlay_dir).as_posix()
         if tracked is not None and rel not in tracked:
             skipped_untracked += 1
+            continue
+        if (rel.endswith("_tests.py") and rel not in RUNTIME_SELF_TESTS) or rel in DEV_ONLY_FILES:
+            skipped_dev_tests += 1
             continue
         pkg = classify(rel)
         if pkg is None:
@@ -648,10 +668,35 @@ def normalize_tree(pkg_root: Path) -> None:
     os.chmod(pkg_root, 0o755)
 
 
+def dpkg_deb_compress_args() -> list[str]:
+    # Ubuntu 26.04 dpkg defaults to zstd -z19 (slow on incompressible 4K wallpapers).
+    # zstd -z6 matches Debian/Ubuntu archive compatibility while cutting build & apt unpack time drastically.
+    override = os.environ.get("OSMUND_DEB_COMP", "").strip()
+    if override:
+        return override.split()
+    help_txt = subprocess.run(["dpkg-deb", "--help"], capture_output=True, text=True).stdout
+    if "zstd" in help_txt:
+        return ["-Zzstd", "-z3"]
+    return ["-Zxz", "-z1"]
+
+
+COMP_ARGS = dpkg_deb_compress_args()
+
+
+def build_deb(pkg_root: Path, out_deb: Path) -> None:
+    normalize_tree(pkg_root)
+    subprocess.run(
+        ["dpkg-deb", "--root-owner-group", *COMP_ARGS, "--build", str(pkg_root), str(out_deb)],
+        check=True,
+        stdout=subprocess.DEVNULL,
+    )
+
+
 with tempfile.TemporaryDirectory(prefix="osmund-debs-") as td:
     td_path = Path(td)
+    build_jobs: list[tuple[str, Path, Path, str]] = []
 
-    # 1. Build the 6 primary osmund-* packages
+    # 1. Stage the 6 primary osmund-* packages
     for pkg_name, meta in PACKAGES.items():
         pkg_root = td_path / pkg_name
         debian_dir = pkg_root / "DEBIAN"
@@ -676,7 +721,7 @@ with tempfile.TemporaryDirectory(prefix="osmund-debs-") as td:
                     txt = re.sub(r'^OSMUND_VERSION="[^"]*"', f'OSMUND_VERSION="{release_version}"', txt, count=1, flags=re.M)
                     dst.write_text(txt, encoding="utf-8")
                 if (
-                    rel_s.startswith("usr/local/bin/obuntu")
+                    rel_s.startswith(("usr/local/bin/osmund", "usr/local/bin/obuntu"))
                     or rel_s == "etc/grub.d/41_obuntu_snapshots"
                     or rel_s.startswith("usr/lib/systemd/system-sleep/")
                     or (rel_s.startswith("usr/local/lib/obuntu/") and not rel_s.startswith("usr/local/lib/obuntu/computer/")
@@ -767,15 +812,9 @@ with tempfile.TemporaryDirectory(prefix="osmund-debs-") as td:
             os.chmod(pi, 0o755)
 
         out_deb = out_dir / f"{pkg_name}_{version}_all.deb"
-        normalize_tree(pkg_root)
-        subprocess.run(
-            ["dpkg-deb", "--root-owner-group", "--build", str(pkg_root), str(out_deb)],
-            check=True,
-            stdout=subprocess.DEVNULL,
-        )
-        print(f"  [deb] {out_deb.name:52s} ({pkg_file_count:3d} files, {out_deb.stat().st_size // 1024:5d} KiB)")
+        build_jobs.append(("deb", pkg_root, out_deb, f"{pkg_file_count:3d} files"))
 
-    # 2. Build the 6 transitional obuntu-* packages (Section: oldlibs, zero payload overlap)
+    # 2. Stage the 6 transitional obuntu-* packages (Section: oldlibs, zero payload overlap)
     for pkg_name, meta in PACKAGES.items():
         legacy_name = meta["legacy"]
         pkg_root = td_path / legacy_name
@@ -809,18 +848,24 @@ with tempfile.TemporaryDirectory(prefix="osmund-debs-") as td:
         (debian_dir / "control").write_text(control, encoding="utf-8")
 
         out_deb = out_dir / f"{legacy_name}_{version}_all.deb"
-        normalize_tree(pkg_root)
-        subprocess.run(
-            ["dpkg-deb", "--root-owner-group", "--build", str(pkg_root), str(out_deb)],
-            check=True,
-            stdout=subprocess.DEVNULL,
-        )
-        print(f"  [old] {out_deb.name:52s} (transitional -> {pkg_name})")
+        build_jobs.append(("old", pkg_root, out_deb, f"transitional -> {pkg_name}"))
+
+    # 3. Compress & assemble all 12 .deb archives concurrently
+    max_workers = min(len(build_jobs), max(2, os.cpu_count() or 4))
+    with concurrent.futures.ThreadPoolExecutor(max_workers=max_workers) as pool:
+        futs = [(kind, out_deb, note, pool.submit(build_deb, pkg_root, out_deb)) for kind, pkg_root, out_deb, note in build_jobs]
+        for kind, out_deb, note, fut in futs:
+            fut.result()
+            if kind == "deb":
+                print(f"  [deb] {out_deb.name:52s} ({note}, {out_deb.stat().st_size // 1024:5d} KiB)")
+            else:
+                print(f"  [old] {out_deb.name:52s} ({note})")
 
 if skipped_untracked:
     print(f"[osmund-debs] Left out {skipped_untracked} untracked overlay file(s).", file=sys.stderr)
 print(
     f"[osmund-debs] Built {len(PACKAGES)} osmund-* + {len(PACKAGES)} transitional obuntu-* packages "
-    f"from {total_files} overlay files + {shared_core_files} shared core/ files ({skipped_postinst} managed via postinst)."
+    f"from {total_files} overlay files + {shared_core_files} shared core/ files "
+    f"({skipped_postinst} postinst-managed, {skipped_dev_tests} dev-only test files stripped)."
 )
 PY

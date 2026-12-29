@@ -4,17 +4,25 @@
 //! Consumes canonical themes (`OSMUND_ADMIRALTY`, `OSMUND_WHITE_CLIFFS`) and shared
 //! `TakeoverGate` safety invariants without duplicating `core/` assets.
 
+pub mod doctor;
+pub mod driver;
+pub mod mcp;
+pub mod system;
+
 use std::cell::RefCell;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use osmund_core::{
     builtin_osmund_themes, AuditFinding, AuditReport, CePlusControl, ControlStatus, HealthSnapshot,
     OsAdapter, OsKind, SecurityAuditor, SystemSnapshot, ThemePalette, ThemeTarget,
-    OSMUND_ADMIRALTY,
+    CE_PLUS_STANDARD, OSMUND_ADMIRALTY,
 };
-use osmund_doctor_core::{DoctorFinding, DoctorFixer, DoctorProbe, RepairOutcome, Severity};
-use osmund_mcp::{CancelReason, ComputerDriver, Observation, SafetyPolicy, TakeoverGate};
+
+pub use doctor::LinuxDoctor;
+pub use driver::WaypilotDriver;
+pub use mcp::{LinuxComputerMcpServer, LinuxLocalMcpServer};
+pub use system::{HostProbe, LinuxPaths, OsReleaseInfo};
 
 /// Canonical APT origin URI for OSmund Linux (Ubuntu 26.04 LTS).
 pub const OSMUND_APT_URI: &str = "https://osmund.uk";
@@ -32,24 +40,6 @@ pub const PACKAGE_MIGRATION_MAP: [(&str, &str); 6] = [
     ("obuntu-workstation", "osmund-workstation"),
 ];
 
-/// Filesystem roots used by `LinuxAdapter`, overridable for offline/sandbox tests.
-#[derive(Debug, Clone)]
-pub struct LinuxPaths {
-    pub state_dir: PathBuf,
-    pub etc_dir: PathBuf,
-    pub runtime_dir: PathBuf,
-}
-
-impl Default for LinuxPaths {
-    fn default() -> Self {
-        Self {
-            state_dir: PathBuf::from("/var/lib/osmund"),
-            etc_dir: PathBuf::from("/etc"),
-            runtime_dir: PathBuf::from("/run/osmund"),
-        }
-    }
-}
-
 /// Ubuntu 26.04 LTS adapter (Hyprland + Quickshell + Btrfs/Snapper + CE+ v3.3.1).
 pub struct LinuxAdapter {
     hostname: String,
@@ -60,20 +50,36 @@ pub struct LinuxAdapter {
 
 impl LinuxAdapter {
     pub fn new(hostname: impl Into<String>, idle_ram_mb: u64, paths: LinuxPaths) -> Self {
+        let existing = system::read_snapper_snapshots(&paths.snapshots_dir);
         Self {
             hostname: hostname.into(),
             idle_ram_mb,
             paths,
-            snapshots: RefCell::new(Vec::new()),
+            snapshots: RefCell::new(existing),
         }
+    }
+
+    /// Probes the live Linux host directly using `LinuxPaths::system()`.
+    pub fn from_linux_host() -> Self {
+        Self::from_paths(LinuxPaths::system())
+    }
+
+    /// Probes a rooted Linux filesystem (live host or synthetic fixture).
+    pub fn from_paths(paths: LinuxPaths) -> Self {
+        let probe = HostProbe::inspect(&paths);
+        Self::new(probe.hostname, probe.used_ram_mb, paths)
+    }
+
+    pub fn paths(&self) -> &LinuxPaths {
+        &self.paths
+    }
+
+    pub fn host_probe(&self) -> HostProbe {
+        HostProbe::inspect(&self.paths)
     }
 
     fn current_theme_file(&self) -> PathBuf {
         self.paths.state_dir.join("current-theme")
-    }
-
-    fn has_file(&self, rel: &str) -> bool {
-        self.paths.etc_dir.join(rel).is_file()
     }
 }
 
@@ -111,13 +117,12 @@ impl OsAdapter for LinuxAdapter {
 
     fn health_snapshot(&self) -> Result<HealthSnapshot, String> {
         let active_theme_id = self.current_theme_id()?;
-        let telemetry_disabled = self.has_file("apt/preferences.d/99-obuntu-no-telemetry")
-            || self.has_file("apt/preferences.d/99-osmund-no-telemetry");
+        let probe = self.host_probe();
         Ok(HealthSnapshot {
             os: OsKind::Linux,
             hostname: self.hostname.clone(),
             idle_ram_mb: self.idle_ram_mb,
-            telemetry_disabled,
+            telemetry_disabled: probe.telemetry_pinned_out,
             active_theme_id,
         })
     }
@@ -141,22 +146,15 @@ impl OsAdapter for LinuxAdapter {
 
 impl SecurityAuditor for LinuxAdapter {
     fn audit_ce_plus(&self) -> Result<AuditReport, String> {
-        let has_no_telemetry = self.has_file("apt/preferences.d/99-obuntu-no-telemetry")
-            || self.has_file("apt/preferences.d/99-osmund-no-telemetry");
-        let has_auto_updates = self.has_file("apt/apt.conf.d/51obuntu-instant-upgrades")
-            || self.has_file("apt/apt.conf.d/51osmund-instant-upgrades");
-        let has_sysctl = self.has_file("sysctl.d/99-obuntu-ceplus.conf")
-            || self.has_file("sysctl.d/99-osmund-ceplus.conf");
-        let has_audit_rules = self.has_file("audit/rules.d/99-obuntu-ceplus.rules")
-            || self.has_file("audit/rules.d/99-osmund-ceplus.rules");
+        let probe = self.host_probe();
 
         Ok(AuditReport {
             os: OsKind::Linux,
-            standard: "Cyber Essentials Plus v3.3.1",
+            standard: CE_PLUS_STANDARD,
             findings: vec![
                 AuditFinding {
                     control: CePlusControl::Firewall,
-                    status: if has_sysctl {
+                    status: if probe.firewall_enabled {
                         ControlStatus::Pass
                     } else {
                         ControlStatus::Warn
@@ -165,13 +163,16 @@ impl SecurityAuditor for LinuxAdapter {
                 },
                 AuditFinding {
                     control: CePlusControl::DiskEncryption,
-                    status: ControlStatus::Pass,
-                    evidence: "LUKS2 + TPM2 unlock supported by Ubuntu 26.04 LTS Btrfs installer"
-                        .into(),
+                    status: if probe.luks_configured {
+                        ControlStatus::Pass
+                    } else {
+                        ControlStatus::Warn
+                    },
+                    evidence: "LUKS2 + TPM2 unlock via Ubuntu 26.04 LTS Btrfs installer".into(),
                 },
                 AuditFinding {
                     control: CePlusControl::SecurityUpdates,
-                    status: if has_auto_updates {
+                    status: if probe.unattended_upgrades_osmund {
                         ControlStatus::Pass
                     } else {
                         ControlStatus::Fail
@@ -180,7 +181,7 @@ impl SecurityAuditor for LinuxAdapter {
                 },
                 AuditFinding {
                     control: CePlusControl::ZeroTelemetry,
-                    status: if has_no_telemetry {
+                    status: if probe.telemetry_pinned_out {
                         ControlStatus::Pass
                     } else {
                         ControlStatus::Fail
@@ -189,7 +190,7 @@ impl SecurityAuditor for LinuxAdapter {
                 },
                 AuditFinding {
                     control: CePlusControl::LeastPrivilegeSandbox,
-                    status: if has_audit_rules {
+                    status: if probe.audit_rules_present || probe.apparmor_enabled {
                         ControlStatus::Pass
                     } else {
                         ControlStatus::Warn
@@ -201,201 +202,6 @@ impl SecurityAuditor for LinuxAdapter {
     }
 }
 
-/// Wayland/AT-SPI2/`waypilot-core` desktop driver guarded by shared `osmund_mcp::TakeoverGate`.
-pub struct WaypilotDriver {
-    gate: RefCell<TakeoverGate>,
-    screen_locked: RefCell<bool>,
-    recorded_actions: RefCell<Vec<String>>,
-}
-
-impl WaypilotDriver {
-    pub fn new(policy: SafetyPolicy) -> Self {
-        Self {
-            gate: RefCell::new(TakeoverGate::new(policy)),
-            screen_locked: RefCell::new(false),
-            recorded_actions: RefCell::new(Vec::new()),
-        }
-    }
-
-    pub fn set_screen_locked(&self, locked: bool) {
-        *self.screen_locked.borrow_mut() = locked;
-        if locked {
-            self.gate.borrow_mut().cancel(CancelReason::ScreenLocked);
-        }
-    }
-
-    pub fn arm(&self, now_unix: u64) {
-        self.gate.borrow_mut().mark_armed(now_unix);
-    }
-
-    pub fn recorded_actions(&self) -> Vec<String> {
-        self.recorded_actions.borrow().clone()
-    }
-
-    fn ensure_safe_input(&self) -> Result<(), String> {
-        let gate = self.gate.borrow();
-        if !gate.policy().allow_mcp_control {
-            return Err("MCP desktop control disabled by safety policy".into());
-        }
-        if *self.screen_locked.borrow() && gate.policy().pause_on_lock_screen {
-            return Err("paused while screen is locked".into());
-        }
-        if let Some(reason) = gate.aborted_reason() {
-            return Err(format!("aborted by safety gate: {reason:?}"));
-        }
-        Ok(())
-    }
-}
-
-impl ComputerDriver for WaypilotDriver {
-    fn observe(&self, _include_clipboard: bool) -> Result<Observation, String> {
-        Ok(Observation {
-            active_window: "hyprland".into(),
-            screen_locked: *self.screen_locked.borrow(),
-            elements: Vec::new(),
-        })
-    }
-
-    fn click(&self, target: &str, double: bool) -> Result<(), String> {
-        self.ensure_safe_input()?;
-        let kind = if double { "double-click" } else { "click" };
-        self.recorded_actions
-            .borrow_mut()
-            .push(format!("waypilot:{kind}:{target}"));
-        Ok(())
-    }
-
-    fn type_text(&self, target: Option<&str>, text: &str, submit: bool) -> Result<(), String> {
-        self.ensure_safe_input()?;
-        self.recorded_actions.borrow_mut().push(format!(
-            "waypilot:type:{}:{}:submit={submit}",
-            target.unwrap_or("focused"),
-            text.len()
-        ));
-        Ok(())
-    }
-
-    fn press_key(&self, combo: &str) -> Result<(), String> {
-        self.ensure_safe_input()?;
-        self.recorded_actions
-            .borrow_mut()
-            .push(format!("waypilot:key:{combo}"));
-        Ok(())
-    }
-
-    fn stop(&self) -> Result<(), String> {
-        self.gate.borrow_mut().stop_and_rearm();
-        self.recorded_actions
-            .borrow_mut()
-            .push("waypilot:stop".into());
-        Ok(())
-    }
-}
-
-/// Diagnostic probe & safe auto-fixer for Linux APT source migration & stale HUD state.
-pub struct LinuxDoctor {
-    sources_dir: PathBuf,
-    hud_file: PathBuf,
-}
-
-impl LinuxDoctor {
-    pub fn new(sources_dir: impl AsRef<Path>, hud_file: impl AsRef<Path>) -> Self {
-        Self {
-            sources_dir: sources_dir.as_ref().to_path_buf(),
-            hud_file: hud_file.as_ref().to_path_buf(),
-        }
-    }
-
-    fn legacy_apt_files(&self) -> Vec<PathBuf> {
-        let candidates = [
-            "obuntu.sources",
-            "obuntu.list",
-            "obuntu-security-backports.sources",
-            "osmund.sources",
-        ];
-        candidates
-            .iter()
-            .map(|name| self.sources_dir.join(name))
-            .filter(|p| {
-                fs::read_to_string(p)
-                    .map(|s| s.contains(LEGACY_OBUNTU_APT_URI))
-                    .unwrap_or(false)
-            })
-            .collect()
-    }
-}
-
-impl DoctorProbe for LinuxDoctor {
-    fn probe_name(&self) -> &'static str {
-        "osmund-linux-doctor"
-    }
-
-    fn run(&self) -> Vec<DoctorFinding> {
-        let mut findings = Vec::new();
-        if !self.legacy_apt_files().is_empty() {
-            findings.push(DoctorFinding {
-                code: "apt-legacy-domain".into(),
-                severity: Severity::Warn,
-                summary: format!(
-                    "APT sources still reference {LEGACY_OBUNTU_APT_URI}; migrate to {OSMUND_APT_URI}"
-                ),
-                auto_fixable: true,
-            });
-        }
-        if let Ok(raw) = fs::read_to_string(&self.hud_file) {
-            if raw.contains("\"active\":true") {
-                findings.push(DoctorFinding {
-                    code: "hud-stale".into(),
-                    severity: Severity::Warn,
-                    summary: "Stale Waypilot HUD state file detected".into(),
-                    auto_fixable: true,
-                });
-            }
-        }
-        findings
-    }
-}
-
-impl DoctorFixer for LinuxDoctor {
-    fn can_fix(&self, code: &str) -> bool {
-        matches!(code, "apt-legacy-domain" | "hud-stale")
-    }
-
-    fn fix(&self, code: &str) -> RepairOutcome {
-        match code {
-            "apt-legacy-domain" => {
-                let mut migrated = 0usize;
-                for path in self.legacy_apt_files() {
-                    if let Ok(raw) = fs::read_to_string(&path) {
-                        let updated = raw.replace(LEGACY_OBUNTU_APT_URI, OSMUND_APT_URI);
-                        if fs::write(&path, updated).is_ok() {
-                            migrated += 1;
-                        }
-                    }
-                }
-                RepairOutcome {
-                    code: code.into(),
-                    fixed: migrated > 0,
-                    detail: format!("Migrated {migrated} APT source file(s) to {OSMUND_APT_URI}"),
-                }
-            }
-            "hud-stale" => {
-                let ok = fs::write(&self.hud_file, "{\"active\":false}\n").is_ok();
-                RepairOutcome {
-                    code: code.into(),
-                    fixed: ok,
-                    detail: "Reset HUD state file to idle".into(),
-                }
-            }
-            _ => RepairOutcome {
-                code: code.into(),
-                fixed: false,
-                detail: "Unsupported diagnostic code".into(),
-            },
-        }
-    }
-}
-
 /// Returns the canonical built-in OSmund themes directly from `osmund-core`.
 pub fn canonical_linux_themes() -> [&'static ThemePalette; 2] {
     builtin_osmund_themes()
@@ -404,8 +210,9 @@ pub fn canonical_linux_themes() -> [&'static ThemePalette; 2] {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use osmund_core::OSMUND_WHITE_CLIFFS;
+    use osmund_core::{apply_builtin_theme, health_snapshot_redacted, OSMUND_WHITE_CLIFFS};
     use osmund_doctor_core::DoctorEngine;
+    use osmund_mcp::{McpToolProvider, SafetyPolicy};
     use std::time::{SystemTime, UNIX_EPOCH};
 
     fn temp_dir(label: &str) -> PathBuf {
@@ -421,66 +228,62 @@ mod tests {
         dir
     }
 
+    fn seed_compliant_root(root: &std::path::Path) -> LinuxPaths {
+        let paths = LinuxPaths::rooted(root);
+        let files = [
+            ("etc/hostname", "osmund-uk-01\n"),
+            ("etc/os-release", "ID=ubuntu\nVERSION_ID=\"26.04\"\nPRETTY_NAME=\"Ubuntu 26.04.1 LTS\"\n"),
+            ("etc/ufw/ufw.conf", "ENABLED=yes\n"),
+            ("etc/crypttab", "dm_crypt-0 UUID=0000-0000 none luks,discard\n"),
+            ("etc/apt/preferences.d/99-obuntu-no-telemetry", "Package: ubuntu-report\nPin-Priority: -1\n"),
+            ("etc/apt/apt.conf.d/51obuntu-instant-upgrades", "\"site=osmund.uk\";\n"),
+            ("etc/sysctl.d/99-obuntu-ceplus.conf", "kernel.kptr_restrict=2\n"),
+            ("etc/audit/rules.d/99-obuntu-ceplus.rules", "-w /etc/passwd -p wa\n"),
+            ("etc/grub.d/41_obuntu_snapshots", "#!/bin/sh\n"),
+            ("proc/meminfo", "MemTotal: 16384000 kB\nMemAvailable: 15749120 kB\n"),
+            ("sys/module/apparmor/parameters/enabled", "Y\n"),
+            (
+                ".snapshots/1/info.xml",
+                "<snapshot><num>1</num><date>2026-12-29 10:00:00</date><description>initial</description></snapshot>",
+            ),
+        ];
+        for (rel, body) in files {
+            let p = root.join(rel);
+            fs::create_dir_all(p.parent().unwrap()).unwrap();
+            fs::write(p, body).unwrap();
+        }
+        paths
+    }
+
     #[test]
     fn linux_adapter_implements_core_traits_and_ce_plus_audit() {
         let root = temp_dir("adapter");
-        let etc = root.join("etc");
-        for rel in [
-            "apt/preferences.d/99-obuntu-no-telemetry",
-            "apt/apt.conf.d/51obuntu-instant-upgrades",
-            "sysctl.d/99-obuntu-ceplus.conf",
-            "audit/rules.d/99-obuntu-ceplus.rules",
-        ] {
-            let p = etc.join(rel);
-            fs::create_dir_all(p.parent().unwrap()).unwrap();
-            fs::write(p, "# test\n").unwrap();
-        }
-
-        let adapter = LinuxAdapter::new(
-            "osmund-uk-01",
-            620,
-            LinuxPaths {
-                state_dir: root.join("state"),
-                etc_dir: etc,
-                runtime_dir: root.join("run"),
-            },
-        );
+        let paths = seed_compliant_root(&root);
+        let adapter = LinuxAdapter::from_paths(paths);
 
         assert_eq!(adapter.os_kind(), OsKind::Linux);
         assert_eq!(adapter.current_theme_id().unwrap(), OSMUND_ADMIRALTY.id);
-        adapter.apply_theme(&OSMUND_WHITE_CLIFFS).unwrap();
+        let applied = apply_builtin_theme(&adapter, "light").unwrap();
+        assert_eq!(applied.id, OSMUND_WHITE_CLIFFS.id);
         assert_eq!(adapter.current_theme_id().unwrap(), OSMUND_WHITE_CLIFFS.id);
 
-        let health = adapter.health_snapshot().unwrap();
+        let health = health_snapshot_redacted(&adapter).unwrap();
         assert!(health.telemetry_disabled);
         assert_eq!(health.active_theme_id, "osmund-dover-chalk");
+        assert_eq!(health.hostname, "osmund-uk-01");
+        assert_eq!(health.idle_ram_mb, 620);
 
-        let snap = adapter.create_snapshot("pre-apt-upgrade").unwrap();
-        assert_eq!(snap.id, "btrfs-snap-0001");
+        // Existing Snapper snapshot loaded + new snapshot appended
         assert_eq!(adapter.list_snapshots().unwrap().len(), 1);
+        let snap = adapter.create_snapshot("pre-apt-upgrade").unwrap();
+        assert_eq!(snap.id, "btrfs-snap-0002");
+        assert_eq!(adapter.list_snapshots().unwrap().len(), 2);
 
         let audit = adapter.audit_ce_plus().unwrap();
         assert!(audit.passed());
         assert_eq!(canonical_linux_themes().len(), 2);
 
         let _ = fs::remove_dir_all(root);
-    }
-
-    #[test]
-    fn waypilot_driver_enforces_shared_takeover_gate() {
-        let driver = WaypilotDriver::new(SafetyPolicy::default());
-        driver.arm(1000);
-        driver.click("btn-apply", false).unwrap();
-        driver.type_text(Some("search"), "osmund", true).unwrap();
-        driver.press_key("Super+Space").unwrap();
-        assert_eq!(driver.recorded_actions().len(), 3);
-
-        driver.set_screen_locked(true);
-        assert!(driver.click("btn-apply", false).is_err());
-
-        driver.set_screen_locked(false);
-        driver.stop().unwrap();
-        driver.click("btn-apply", false).unwrap();
     }
 
     #[test]
@@ -513,6 +316,46 @@ mod tests {
         assert!(!updated.contains("https://obuntu.dev"));
         assert!(engine.diagnose().is_empty());
 
+        let report = LinuxDoctor::redact_crash_report(
+            "osmund-linux",
+            "panic for alice@osmund.uk token ghp_secret12345",
+            256,
+        );
+        assert!(!report.sanitized_excerpt.contains("alice@osmund.uk"));
+        assert!(!report.sanitized_excerpt.contains("ghp_secret12345"));
+
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn mcp_servers_expose_all_canonical_tools_over_jsonrpc() {
+        let root = temp_dir("mcp");
+        let paths = seed_compliant_root(&root);
+        let local = LinuxLocalMcpServer::new(LinuxAdapter::from_paths(paths));
+        assert_eq!(local.server_name(), "osmund-local");
+        assert_eq!(local.tool_names().len(), 10);
+
+        let init = local.handle_jsonrpc_line(
+            r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}"#,
+        );
+        assert!(init.contains("\"protocolVersion\":\"2025-06-18\""));
+        assert!(init.contains("\"name\":\"osmund-local\""));
+
+        let audit_res = local.handle_jsonrpc_line(
+            r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"obuntu_security_audit","arguments":{}}}"#,
+        );
+        assert!(audit_res.contains("\"isError\":false"));
+        assert!(audit_res.contains("passed\\\":true"));
+
+        let comp = LinuxComputerMcpServer::new(WaypilotDriver::new(SafetyPolicy::default()));
+        assert_eq!(comp.server_name(), "osmund-computer");
+        assert_eq!(comp.tool_names().len(), 21);
+        // Unarmed click fails safe; non-loopback CDP rejected
+        let cdp_bad = comp.handle_jsonrpc_line(
+            r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"computer_browser","arguments":{"endpoint":"http://10.0.0.5:9222"}}}"#,
+        );
+        assert!(cdp_bad.contains("\"isError\":true"));
+
         let _ = fs::remove_dir_all(root);
     }
 
@@ -522,10 +365,7 @@ mod tests {
         for (old, new) in PACKAGE_MIGRATION_MAP {
             assert!(old.starts_with("obuntu-"));
             assert!(new.starts_with("osmund-"));
-            assert_eq!(
-                old.strip_prefix("obuntu-"),
-                new.strip_prefix("osmund-")
-            );
+            assert_eq!(old.strip_prefix("obuntu-"), new.strip_prefix("osmund-"));
         }
     }
 }
