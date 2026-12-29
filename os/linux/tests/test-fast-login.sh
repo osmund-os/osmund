@@ -137,6 +137,7 @@ echo "ok: setup-greeter.sh --autologin & --no-autologin"
 # --- 4. systemd boot/VT1 drop-ins ---
 VT1="$OVERLAY/etc/systemd/system/greetd.service.d/10-obuntu-vt1.conf"
 grep -q 'plymouth-quit\.service' "$VT1"
+grep -q 'plymouth-quit-wait\.service' "$VT1"
 grep -q 'StandardOutput=null' "$VT1"
 NM="$OVERLAY/etc/systemd/system/NetworkManager-wait-online.service.d/10-osmund-fast-boot.conf"
 grep -q -- '--timeout=2' "$NM"
