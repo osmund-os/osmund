@@ -613,12 +613,13 @@ def write_lock_picture(wallpaper: pathlib.Path):
 
 
 def glass_lock_conf(c: dict) -> str:
-    """hyprlock draws by zindex, then in file order. These sit above hyprlock.conf's plain background
-    (zindex -1, still there if the picture can't load) and below its clock and password box."""
-    return (f"\nbackground {{\n    monitor =\n    path = {LOCK_PICTURE}\n    color = $ubu_bg\n    zindex = 0\n}}\n"
-            f"\nshape {{\n    monitor =\n    size = 460, 500\n    color = rgba({hex_no_hash(c['bg'])}80)\n"
-            f"    rounding = 36\n    border_size = 1\n    border_color = rgba({hex_no_hash(c['fg'])}40)\n"
-            f"    position = 0, 75\n    halign = center\n    valign = center\n    zindex = 0\n}}\n")
+    """Strict z-order: fallback bg (-2) < glass wallpaper (-1) < glass card (0) < foreground widgets (1).
+    Card size (560x460 @ 0,10 -> x in [-280,+280], y in [-220,+240]) gives >=40px vertical and >=90px
+    horizontal padding around every widget in hyprlock.conf, preventing any text or border overflow."""
+    return (f"\nbackground {{\n    monitor =\n    path = {LOCK_PICTURE}\n    color = $ubu_bg\n    zindex = -1\n}}\n"
+            f"\nshape {{\n    monitor =\n    size = 560, 460\n    color = rgba({hex_no_hash(c['bg'])}88)\n"
+            f"    rounding = 28\n    border_size = 1\n    border_color = rgba({hex_no_hash(c['fg'])}40)\n"
+            f"    position = 0, 10\n    halign = center\n    valign = center\n    zindex = 0\n}}\n")
 
 
 def set_wallpaper_live(bg: pathlib.Path):

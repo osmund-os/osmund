@@ -5,6 +5,8 @@ ConditionVirtualization=!container
 
 [Service]
 Type=oneshot
+Nice=10
+IOSchedulingClass=idle
 ExecStart=/usr/local/bin/obuntu-hardware-tune apply
 RemainAfterExit=no
 
