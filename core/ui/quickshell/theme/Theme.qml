@@ -214,20 +214,38 @@ Singleton {
         return ev.key === Qt.Key_Menu || (ev.key === Qt.Key_F10 && (ev.modifiers & Qt.ShiftModifier));
     }
 
+    function _applyAppearance(raw) {
+        try {
+            const p = JSON.parse(raw);
+            t.font = (p && p.ui_font) || "Inter";
+            t.mono = (p && p.mono_font) || "JetBrains Mono";
+            t.reduceMotion = !!(p && p.reduce_motion) || Quickshell.env("OSMUND_REDUCE_MOTION") === "1" || Quickshell.env("OBUNTU_REDUCE_MOTION") === "1";
+        } catch (e) {}
+    }
+
+    function _applyShellTheme(raw) {
+        try {
+            const parsed = JSON.parse(raw);
+            if (parsed && parsed.colors) t.c = t.readable(parsed.colors);
+            if (parsed && parsed.appearance) t.dark = parsed.appearance !== "light";
+        } catch (e) {}
+    }
+
     FileView {
         path: (Quickshell.env("XDG_CONFIG_HOME") || (Quickshell.env("HOME") + "/.config")) + "/obuntu/appearance.json"
         printErrors: false   // optional file: a missing one is normal, not log spam
         watchChanges: true
         onFileChanged: reload()
-        onLoaded: {
-            try {
-                const p = JSON.parse(text());
-                t.font = (p && p.ui_font) || "Inter";
-                t.mono = (p && p.mono_font) || "JetBrains Mono";
-                t.reduceMotion = !!(p && p.reduce_motion) || Quickshell.env("OBUNTU_REDUCE_MOTION") === "1";
-            } catch (e) {}
-        }
-        onLoadFailed: { t.font = "Inter"; t.mono = "JetBrains Mono"; t.reduceMotion = Quickshell.env("OBUNTU_REDUCE_MOTION") === "1"; }
+        onLoaded: t._applyAppearance(text())
+        onLoadFailed: { t.font = "Inter"; t.mono = "JetBrains Mono"; t.reduceMotion = Quickshell.env("OSMUND_REDUCE_MOTION") === "1" || Quickshell.env("OBUNTU_REDUCE_MOTION") === "1"; }
+    }
+
+    FileView {
+        path: (Quickshell.env("XDG_CONFIG_HOME") || (Quickshell.env("HOME") + "/.config")) + "/osmund/appearance.json"
+        printErrors: false   // optional file: a missing one is normal, not log spam
+        watchChanges: true
+        onFileChanged: reload()
+        onLoaded: t._applyAppearance(text())
     }
 
     FileView {
@@ -235,12 +253,14 @@ Singleton {
         printErrors: false   // optional file: a missing one is normal, not log spam
         watchChanges: true
         onFileChanged: reload()
-        onLoaded: {
-            try {
-                const parsed = JSON.parse(text());
-                if (parsed && parsed.colors) t.c = t.readable(parsed.colors);
-                if (parsed && parsed.appearance) t.dark = parsed.appearance !== "light";
-            } catch (e) {}
-        }
+        onLoaded: t._applyShellTheme(text())
+    }
+
+    FileView {
+        path: (Quickshell.env("XDG_CONFIG_HOME") || (Quickshell.env("HOME") + "/.config")) + "/osmund/current/shell.json"
+        printErrors: false   // optional file: a missing one is normal, not log spam
+        watchChanges: true
+        onFileChanged: reload()
+        onLoaded: t._applyShellTheme(text())
     }
 }

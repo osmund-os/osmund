@@ -1,11 +1,15 @@
 #![forbid(unsafe_code)]
 
 use osmund_mcp::{
-    BlockReason, CancelReason, ComputerDriver, GateDecision, GuardError, GuardedComputerDriver,
-    Observation, SafetyPolicy, TakeoverGate, UiElement, DEFAULT_IDLE_REARM_SECS,
-    DEFAULT_TAKEOVER_GRACE_MS, MAX_TAKEOVER_GRACE_MS,
+    classify_sensitive_action, render_mcp_server_entry_json, BlockReason, CancelReason,
+    ComputerDriver, GateDecision, GuardError, GuardedComputerDriver, HudPausedReason, HudSnapshot,
+    HudStatus, McpJsonRpcServer, McpToolProvider, Observation, SafetyPolicy, SensitiveCategory,
+    TakeoverCountdown, TakeoverGate, UiElement, DEFAULT_IDLE_REARM_SECS,
+    DEFAULT_TAKEOVER_GRACE_MS, JSONRPC_INVALID_PARAMS, JSONRPC_METHOD_NOT_FOUND,
+    JSONRPC_PARSE_ERROR, MAX_TAKEOVER_GRACE_MS, OSMUND_LOCAL_SERVER, OSMUND_LOCAL_TOOLS,
 };
 use std::cell::Cell;
+use std::io::Cursor;
 
 struct RecordingDriver {
     fail_inputs: Cell<bool>,
@@ -182,6 +186,211 @@ fn guarded_driver_blocks_when_disabled_extends_active_bursts_and_surfaces_driver
 }
 
 #[test]
+fn takeover_countdown_and_hud_snapshot_match_quickshell_overlay_contract() {
+    let mut cd = TakeoverCountdown::start(10_000, DEFAULT_TAKEOVER_GRACE_MS);
+    assert_eq!(cd.duration_ms(), 2500);
+    assert_eq!(cd.remaining_ms(10_000), 2500);
+    assert_eq!(cd.remaining_ms(11_000), 1500);
+    assert!(!cd.is_complete(12_499));
+    assert!(cd.is_complete(12_500));
+    // Clock rollback must never complete countdown prematurely
+    assert_eq!(cd.remaining_ms(9_999), 2500);
+    assert!(!cd.is_complete(9_999));
+
+    cd.cancel(CancelReason::MouseMoved);
+    assert_eq!(cd.cancelled_reason(), Some(CancelReason::MouseMoved));
+    assert!(!cd.is_complete(99_999));
+
+    // HUD states serialize exact ComputerOverlay.qml fields and redact PII
+    let idle = HudSnapshot::idle().to_json();
+    assert!(idle.contains("\"active\":false"));
+    assert!(idle.contains("\"status\":\"idle\""));
+
+    let banner = HudSnapshot::countdown(
+        1500,
+        2500,
+        "Clicking button for alice@osmund.uk",
+        "Claude (ghp_tok123)",
+        4242,
+        1_700_000_000,
+    )
+    .to_json();
+    assert!(banner.contains("\"status\":\"paused\""));
+    assert!(banner.contains("\"paused_reason\":\"takeover\""));
+    assert!(banner.contains("\"grace_remaining_ms\":1500"));
+    assert!(banner.contains("\"grace_total_ms\":2500"));
+    assert!(banner.contains("<REDACTED_EMAIL>"));
+    assert!(banner.contains("<REDACTED_SECRET>"));
+    assert!(!banner.contains("alice@osmund.uk"));
+    assert!(!banner.contains("ghp_tok123"));
+
+    let active = HudSnapshot::active("Opening settings", "OSmund AI", 2, 5, 4242, 1_700_000_001);
+    assert_eq!(active.status, HudStatus::Active);
+    assert!(active.to_json().contains("\"step\":2,\"max_steps\":5"));
+
+    let locked = HudSnapshot::paused(
+        HudPausedReason::Locked,
+        "Screen locked",
+        "OSmund AI",
+        4242,
+        1_700_000_002,
+    );
+    assert!(locked.to_json().contains("\"paused_reason\":\"locked\""));
+
+    let aborted = HudSnapshot::aborted(CancelReason::MouseMoved, "OSmund AI", 4242, 1_700_000_003);
+    let aborted_json = aborted.to_json();
+    assert!(aborted_json.contains("\"status\":\"aborted\""));
+    assert!(aborted_json.contains("\"paused_reason\":\"takeover\""));
+}
+
+#[test]
+fn sensitive_action_classifier_gates_high_impact_actions_without_censoring_benign_text() {
+    assert_eq!(
+        classify_sensitive_action("computer_type_secret", "{}"),
+        Some(SensitiveCategory::SecretTool)
+    );
+    assert_eq!(
+        classify_sensitive_action("computer_type", r#"{"text":"sudo apt remove ufw"}"#),
+        Some(SensitiveCategory::PrivilegeEscalation)
+    );
+    assert_eq!(
+        classify_sensitive_action("computer_type", r#"{"text":"ufw disable"}"#),
+        Some(SensitiveCategory::SecurityPolicyTamper)
+    );
+    assert_eq!(
+        classify_sensitive_action("computer_type", r#"{"text":"rm -rf /"}"#),
+        Some(SensitiveCategory::DestructiveCommand)
+    );
+    assert_eq!(
+        classify_sensitive_action("computer_type", r#"{"target":"password input","text":"abc"}"#),
+        Some(SensitiveCategory::CredentialEntry)
+    );
+    // Benign lawful speech/code must never be falsely flagged
+    assert_eq!(
+        classify_sensitive_action(
+            "computer_type",
+            r#"{"target":"editor","text":"Hello from Britain — writing Rust code."}"#
+        ),
+        None
+    );
+}
+
+#[test]
+fn jsonrpc_mcp_server_handles_ndjson_content_length_negotiation_and_redaction() {
+    struct MockServer;
+    impl McpToolProvider for MockServer {
+        fn server_name(&self) -> &'static str {
+            OSMUND_LOCAL_SERVER
+        }
+        fn tool_names(&self) -> Vec<&'static str> {
+            OSMUND_LOCAL_TOOLS.to_vec()
+        }
+        fn call_tool(&self, name: &str, args_json: &str) -> Result<String, String> {
+            if name == "obuntu_state" {
+                Ok(format!("state ok user=alice@osmund.uk token=ghp_abc123 args={args_json}"))
+            } else {
+                Err("simulated tool failure for bob@osmund.uk".into())
+            }
+        }
+    }
+
+    let server = McpJsonRpcServer::new(MockServer);
+
+    // 1. Initialize negotiates supported protocol version
+    let init = server
+        .handle_message(r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26"}}"#)
+        .unwrap();
+    assert!(init.contains("\"protocolVersion\":\"2025-03-26\""));
+    assert!(init.contains("\"name\":\"osmund-local\""));
+
+    // 2. Notification produces no response
+    assert!(server
+        .handle_message(r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#)
+        .is_none());
+
+    // 3. Ping & tools/list
+    assert_eq!(
+        server.handle_message(r#"{"jsonrpc":"2.0","id":"p1","method":"ping"}"#).unwrap(),
+        r#"{"jsonrpc":"2.0","id":"p1","result":{}}"#
+    );
+    let list = server
+        .handle_message(r#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#)
+        .unwrap();
+    for tool in OSMUND_LOCAL_TOOLS {
+        assert!(list.contains(&format!("\"name\":\"{tool}\"")));
+    }
+
+    // 4. tools/call redacts PII in output & error paths, rejects unknown tools
+    let call_ok = server
+        .handle_message(r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"obuntu_state","arguments":{"verbose":true}}}"#)
+        .unwrap();
+    assert!(call_ok.contains("\"isError\":false"));
+    assert!(call_ok.contains("<REDACTED_EMAIL>"));
+    assert!(call_ok.contains("<REDACTED_SECRET>"));
+    assert!(!call_ok.contains("alice@osmund.uk"));
+    assert!(!call_ok.contains("ghp_abc123"));
+
+    let call_err = server
+        .handle_message(r#"{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"obuntu_set"}}"#)
+        .unwrap();
+    assert!(call_err.contains("\"isError\":true"));
+    assert!(!call_err.contains("bob@osmund.uk"));
+
+    let unknown = server
+        .handle_message(r#"{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"evil_tool"}}"#)
+        .unwrap();
+    assert!(unknown.contains(&format!("\"code\":{JSONRPC_METHOD_NOT_FOUND}")));
+
+    let bad_params = server
+        .handle_message(r#"{"jsonrpc":"2.0","id":6,"method":"tools/call"}"#)
+        .unwrap();
+    assert!(bad_params.contains(&format!("\"code\":{JSONRPC_INVALID_PARAMS}")));
+
+    let parse_err = server.handle_message("not-json").unwrap();
+    assert!(parse_err.contains(&format!("\"code\":{JSONRPC_PARSE_ERROR}")));
+
+    // 5. Stdio transport supports both NDJSON and Content-Length framing
+    let ndjson_in = "{\"jsonrpc\":\"2.0\",\"id\":10,\"method\":\"ping\"}\n{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}\n";
+    let mut ndjson_out = Vec::new();
+    let count = server
+        .serve_stdio(Cursor::new(ndjson_in.as_bytes()), &mut ndjson_out)
+        .unwrap();
+    assert_eq!(count, 2);
+    assert_eq!(
+        String::from_utf8(ndjson_out).unwrap(),
+        "{\"jsonrpc\":\"2.0\",\"id\":10,\"result\":{}}\n"
+    );
+
+    let body = r#"{"jsonrpc":"2.0","id":11,"method":"ping"}"#;
+    let framed_in = format!("Content-Length: {}\r\n\r\n{}", body.len(), body);
+    let mut framed_out = Vec::new();
+    let framed_count = server
+        .serve_stdio(Cursor::new(framed_in.as_bytes()), &mut framed_out)
+        .unwrap();
+    assert_eq!(framed_count, 1);
+    let framed_text = String::from_utf8(framed_out).unwrap();
+    assert!(framed_text.starts_with("Content-Length: "));
+    assert!(framed_text.contains("\"id\":11"));
+
+    // 5b. Non-ASCII multi-byte UTF-8 lines never panic on Content-Length prefix checks
+    let mut utf8_out = Vec::new();
+    let utf8_count = server
+        .serve_stdio(Cursor::new("££££££££££££££££\n".as_bytes()), &mut utf8_out)
+        .unwrap();
+    assert_eq!(utf8_count, 1);
+    assert!(String::from_utf8(utf8_out)
+        .unwrap()
+        .contains(&format!("\"code\":{JSONRPC_PARSE_ERROR}")));
+
+    // 6. Client registration snippet
+    let entry = render_mcp_server_entry_json("osmund-local", "osmund", &["mcp", "local"]);
+    assert_eq!(
+        entry,
+        r#"{"osmund-local":{"command":"osmund","args":["mcp","local"]}}"#
+    );
+}
+
+#[test]
 #[ignore = "run with `cargo test --release -- --ignored --nocapture` to print hot-path throughput"]
 fn bench_takeover_gate_and_guarded_driver_zero_dyn() {
     use std::hint::black_box;
@@ -219,8 +428,45 @@ fn bench_takeover_gate_and_guarded_driver_zero_dyn() {
     let click_elapsed = start_click.elapsed();
     let click_ns = click_elapsed.as_nanos() as f64 / click_iters as f64;
     assert_eq!(guarded.inner().click_calls.get(), click_iters as u32);
+
+    struct BenchServer;
+    impl McpToolProvider for BenchServer {
+        fn server_name(&self) -> &'static str {
+            OSMUND_LOCAL_SERVER
+        }
+        fn tool_names(&self) -> Vec<&'static str> {
+            OSMUND_LOCAL_TOOLS.to_vec()
+        }
+        fn call_tool(&self, _name: &str, _args_json: &str) -> Result<String, String> {
+            Ok("ok".into())
+        }
+    }
+    let rpc = McpJsonRpcServer::new(BenchServer);
+    let rpc_req = r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"obuntu_state","arguments":{}}}"#;
+    let rpc_iters: u64 = 100_000;
+    let start_rpc = Instant::now();
+    let mut rpc_bytes = 0usize;
+    for _ in 0..rpc_iters {
+        let resp = rpc.handle_message(black_box(rpc_req)).unwrap();
+        rpc_bytes += black_box(resp.len());
+    }
+    let rpc_elapsed = start_rpc.elapsed();
+    let rpc_ns = rpc_elapsed.as_nanos() as f64 / rpc_iters as f64;
+
+    let sens_iters: u64 = 200_000;
+    let sens_args = r#"{"target":"editor","text":"Hello from Britain — writing Rust code."}"#;
+    let start_sens = Instant::now();
+    let mut sens_hits = 0u64;
+    for _ in 0..sens_iters {
+        if classify_sensitive_action(black_box("computer_type"), black_box(sens_args)).is_some() {
+            sens_hits += 1;
+        }
+    }
+    let sens_elapsed = start_sens.elapsed();
+    let sens_ns = sens_elapsed.as_nanos() as f64 / sens_iters as f64;
+    assert_eq!(sens_hits, 0);
+
     eprintln!(
-        "[bench osmund-mcp] TakeoverGate::evaluate: {gate_ns:.2} ns/op ({iters} iters in {:?}); GuardedComputerDriver::click: {click_ns:.2} ns/op ({click_iters} iters in {:?})",
-        gate_elapsed, click_elapsed
+        "[bench osmund-mcp] TakeoverGate::evaluate={gate_ns:.2} ns/op; GuardedComputerDriver::click={click_ns:.2} ns/op; McpJsonRpcServer::tools/call={rpc_ns:.1} ns/op (bytes={rpc_bytes}); classify_sensitive_action={sens_ns:.1} ns/op"
     );
 }

@@ -5,10 +5,21 @@
 //! All hot-path contracts in this crate are static-dispatch friendly (zero `dyn`) and
 //! compiled with `#![forbid(unsafe_code)]`.
 
+pub mod cli;
+pub mod json;
+pub mod sha256;
+
 use std::borrow::Cow;
 use std::collections::HashSet;
 use std::fmt;
 use std::str::FromStr;
+
+pub use cli::{
+    is_canonical_or_legacy_cli, parse_cli_invocation, CliCommand, CliInvocation, CANONICAL_CLI_NAME,
+    LEGACY_CLI_ALIASES,
+};
+pub use json::{encode_json_string, push_json_string};
+pub use sha256::{sha256, sha256_hex};
 
 pub const DEFAULT_DARK_THEME_ID: &str = "osmund-admiralty";
 pub const DEFAULT_LIGHT_THEME_ID: &str = "osmund-dover-chalk";
@@ -117,6 +128,51 @@ impl ThemePalette {
     /// Returns `true` when every colour token is a valid 7-character `#rrggbb` hex colour.
     pub fn has_valid_hex_tokens(&self) -> bool {
         self.tokens().iter().all(|(_, hex)| is_valid_hex_color(hex))
+    }
+
+    /// Renders `theme.toml` byte-for-byte identical to `core/scripts/generate-themes.py`.
+    pub fn to_linux_theme_toml(&self) -> String {
+        format!(
+            "[theme]\nname = \"{}\"\ndisplay_name = \"{}\"\nappearance = \"{}\"\n",
+            self.id,
+            self.display_name,
+            self.appearance.as_str()
+        )
+    }
+
+    /// Renders `colors.toml` byte-for-byte identical to `core/scripts/generate-themes.py`.
+    pub fn to_linux_colors_toml(&self) -> String {
+        let mut out = String::from("[colors]\n");
+        for (key, hex) in self.tokens() {
+            out.push_str(key);
+            out.push_str(" = \"");
+            out.push_str(&hex.to_ascii_lowercase());
+            out.push_str("\"\n");
+        }
+        out
+    }
+
+    /// Renders the canonical Quickshell `shell.json` payload consumed by `Theme.qml`,
+    /// `shell.qml`, `spacedock/Commons/Color.qml`, and `DesktopMenu.qml`.
+    pub fn to_shell_json(&self) -> String {
+        let mut out = String::with_capacity(320);
+        out.push_str("{\"id\":");
+        push_json_string(&mut out, self.id);
+        out.push_str(",\"name\":");
+        push_json_string(&mut out, self.display_name);
+        out.push_str(",\"appearance\":");
+        push_json_string(&mut out, self.appearance.as_str());
+        out.push_str(",\"colors\":{");
+        for (idx, (key, hex)) in self.tokens().into_iter().enumerate() {
+            if idx > 0 {
+                out.push(',');
+            }
+            push_json_string(&mut out, key);
+            out.push(':');
+            push_json_string(&mut out, hex);
+        }
+        out.push_str("}}");
+        out
     }
 }
 
@@ -245,6 +301,22 @@ impl HealthSnapshot {
             active_theme_id: self.active_theme_id.clone(),
         }
     }
+
+    /// Serializes a PII-redacted JSON status object for `osmund status --json`.
+    pub fn to_json(&self) -> String {
+        let mut out = String::with_capacity(192);
+        out.push_str("{\"os\":");
+        push_json_string(&mut out, self.os.as_str());
+        out.push_str(",\"hostname\":");
+        push_json_string(&mut out, &redact_pii_cow(&self.hostname));
+        out.push_str(&format!(
+            ",\"idle_ram_mb\":{},\"telemetry_disabled\":{},\"active_theme_id\":",
+            self.idle_ram_mb, self.telemetry_disabled
+        ));
+        push_json_string(&mut out, &self.active_theme_id);
+        out.push('}');
+        out
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -252,6 +324,21 @@ pub struct SystemSnapshot {
     pub id: String,
     pub created_utc: String,
     pub description: String,
+}
+
+impl SystemSnapshot {
+    /// Serializes a PII-redacted JSON snapshot record.
+    pub fn to_json(&self) -> String {
+        let mut out = String::with_capacity(160);
+        out.push_str("{\"id\":");
+        push_json_string(&mut out, &self.id);
+        out.push_str(",\"created_utc\":");
+        push_json_string(&mut out, &self.created_utc);
+        out.push_str(",\"description\":");
+        push_json_string(&mut out, &redact_pii_cow(&self.description));
+        out.push('}');
+        out
+    }
 }
 
 /// Platform-specific theme application target (Hyprland/Quickshell on Linux,
@@ -338,6 +425,17 @@ pub enum ControlStatus {
     Pass,
     Warn,
     Fail,
+}
+
+impl ControlStatus {
+    #[inline]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            ControlStatus::Pass => "pass",
+            ControlStatus::Warn => "warn",
+            ControlStatus::Fail => "fail",
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -432,6 +530,69 @@ impl AuditReport {
             findings: self.findings.iter().map(AuditFinding::redacted).collect(),
         }
     }
+
+    /// Computes a deterministic NIST FIPS 180-4 SHA-256 hex digest over the canonical
+    /// PII-redacted CE+ v3.3.1 findings for tamper-evident evidence bundles.
+    pub fn sha256_evidence_digest(&self) -> String {
+        let clean = self.redacted();
+        let mut canonical = String::with_capacity(256);
+        canonical.push_str(clean.os.as_str());
+        canonical.push('\n');
+        canonical.push_str(clean.standard);
+        canonical.push('\n');
+        for f in &clean.findings {
+            canonical.push_str(f.control.id());
+            canonical.push('|');
+            canonical.push_str(f.status.as_str());
+            canonical.push('|');
+            canonical.push_str(&f.evidence);
+            canonical.push('\n');
+        }
+        sha256_hex(canonical.as_bytes())
+    }
+
+    /// Exports a standardized, PII-redacted, SHA-256-attested JSON compliance report
+    /// shared across Linux, Windows, and Headless (`osmund audit --ce-plus --json`).
+    pub fn to_json(&self) -> String {
+        let clean = self.redacted();
+        let digest = clean.sha256_evidence_digest();
+        let missing = clean.missing_controls();
+        let mut out = String::with_capacity(512);
+        out.push_str("{\"os\":");
+        push_json_string(&mut out, clean.os.as_str());
+        out.push_str(",\"standard\":");
+        push_json_string(&mut out, clean.standard);
+        out.push_str(&format!(
+            ",\"passed\":{},\"complete_ce_plus_pass\":{},\"evidence_sha256\":",
+            clean.passed(),
+            clean.is_complete_ce_plus_pass()
+        ));
+        push_json_string(&mut out, &digest);
+        out.push_str(",\"missing_controls\":[");
+        for (idx, ctrl) in missing.iter().enumerate() {
+            if idx > 0 {
+                out.push(',');
+            }
+            push_json_string(&mut out, ctrl.id());
+        }
+        out.push_str("],\"findings\":[");
+        for (idx, f) in clean.findings.iter().enumerate() {
+            if idx > 0 {
+                out.push(',');
+            }
+            out.push_str("{\"control_id\":");
+            push_json_string(&mut out, f.control.id());
+            out.push_str(",\"title\":");
+            push_json_string(&mut out, f.control.title());
+            out.push_str(",\"status\":");
+            push_json_string(&mut out, f.status.as_str());
+            out.push_str(",\"evidence\":");
+            push_json_string(&mut out, &f.evidence);
+            out.push('}');
+        }
+        out.push_str("]}");
+        out
+    }
 }
 
 /// Cyber Essentials Plus v3.3.1 auditor implemented natively per OS.
@@ -448,6 +609,52 @@ pub fn audit_ce_plus_redacted<A: SecurityAuditor>(auditor: &A) -> Result<AuditRe
 const REDACTED_SECRET: &str = "<REDACTED_SECRET>";
 const REDACTED_EMAIL: &str = "<REDACTED_EMAIL>";
 const REDACTED_USER: &str = "<REDACTED_USER>";
+const REDACTED_CARD: &str = "<REDACTED_CARD>";
+
+/// Summary counters returned by [`redact_pii_with_stats`].
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct RedactionStats {
+    pub secrets: usize,
+    pub emails: usize,
+    pub users: usize,
+    pub cards: usize,
+}
+
+impl RedactionStats {
+    #[inline]
+    pub const fn total(self) -> usize {
+        self.secrets + self.emails + self.users + self.cards
+    }
+}
+
+/// Redacts PII & secrets and returns both the sanitized string and exact redaction counts.
+pub fn redact_pii_with_stats(input: &str) -> (String, RedactionStats) {
+    let sanitized = redact_pii(input);
+    let count_new = |marker: &str| {
+        sanitized
+            .matches(marker)
+            .count()
+            .saturating_sub(input.matches(marker).count())
+    };
+    let stats = RedactionStats {
+        secrets: count_new(REDACTED_SECRET),
+        emails: count_new(REDACTED_EMAIL),
+        users: count_new(REDACTED_USER),
+        cards: count_new(REDACTED_CARD),
+    };
+    (sanitized, stats)
+}
+
+/// Zero-allocation fast-path PII & secret redactor returning `Cow::Borrowed(input)` when
+/// no secrets, emails, home paths, or payment cards are present.
+pub fn redact_pii_cow(input: &str) -> Cow<'_, str> {
+    match redact_pem_blocks(input) {
+        Cow::Borrowed(s) => redact_tokens_preserving_whitespace_cow(s),
+        Cow::Owned(pem_redacted) => {
+            Cow::Owned(redact_tokens_preserving_whitespace_cow(&pem_redacted).into_owned())
+        }
+    }
+}
 
 /// Shared zero-dependency PII & secret redactor used across MCP, Doctor, and logs.
 ///
@@ -459,9 +666,9 @@ const REDACTED_USER: &str = "<REDACTED_USER>";
 /// - URL embedded credentials (`https://user:pass@host/path`)
 /// - Email addresses (including `mailto:` and punctuation-wrapped forms)
 /// - Cross-OS home directory usernames (`/home/<user>` and `C:\Users\<user>`)
+/// - Luhn-validated major-issuer payment card numbers
 pub fn redact_pii(input: &str) -> String {
-    let without_pem = redact_pem_blocks(input);
-    redact_tokens_preserving_whitespace(&without_pem)
+    redact_pii_cow(input).into_owned()
 }
 
 #[inline]
@@ -522,8 +729,8 @@ fn redact_pem_blocks(input: &str) -> Cow<'_, str> {
     Cow::Owned(out)
 }
 
-fn redact_tokens_preserving_whitespace(input: &str) -> String {
-    let mut out = String::with_capacity(input.len());
+fn redact_tokens_preserving_whitespace_cow(input: &str) -> Cow<'_, str> {
+    let mut out: Option<String> = None;
     let bytes = input.as_bytes();
     let mut i = 0;
     let mut expect_auth_credential = false;
@@ -537,158 +744,295 @@ fn redact_tokens_preserving_whitespace(input: &str) -> String {
             i += 1;
         }
         if i > ws_start {
-            out.push_str(&input[ws_start..i]);
+            if let Some(buf) = out.as_mut() {
+                buf.push_str(&input[ws_start..i]);
+            }
         }
         if i >= bytes.len() {
             break;
         }
 
         let tok_start = i;
+        let mut flags = 0u8;
         while i < bytes.len() && !bytes[i].is_ascii_whitespace() {
+            match bytes[i] {
+                b'=' => flags |= TOK_HAS_EQ,
+                b':' => flags |= TOK_HAS_COLON,
+                b'@' => flags |= TOK_HAS_AT,
+                b',' => flags |= TOK_HAS_COMMA,
+                b'<' => flags |= TOK_HAS_LT,
+                b'/' | b'\\' => flags |= TOK_HAS_SEP,
+                _ => {}
+            }
             i += 1;
         }
         let token = &input[tok_start..i];
 
         if expect_auth_credential {
             expect_auth_credential = false;
-            if is_already_redacted(token) {
-                out.push_str(token);
+            if (flags & TOK_HAS_LT) != 0 && is_already_redacted(token) {
+                if let Some(buf) = out.as_mut() {
+                    buf.push_str(token);
+                }
                 continue;
             }
             let (lead, core, trail) = split_wrappers(token);
             if !core.is_empty() {
-                out.push_str(lead);
-                out.push_str(REDACTED_SECRET);
-                out.push_str(trail);
+                let buf = ensure_buf(&mut out, input, tok_start);
+                buf.push_str(lead);
+                buf.push_str(REDACTED_SECRET);
+                buf.push_str(trail);
                 continue;
             }
         }
 
         if is_auth_scheme_token(token) {
-            out.push_str(token);
+            if let Some(buf) = out.as_mut() {
+                buf.push_str(token);
+            }
             expect_auth_credential = true;
             continue;
         }
 
-        out.push_str(&redact_single_token(token));
-    }
-
-    out
-}
-
-fn is_auth_scheme_token(token: &str) -> bool {
-    let (_, core, _) = split_wrappers(token);
-    core.eq_ignore_ascii_case("bearer") || core.eq_ignore_ascii_case("basic")
-}
-
-fn is_already_redacted(token: &str) -> bool {
-    let trimmed = token.trim_matches(|c: char| {
-        matches!(
-            c,
-            '"' | '\'' | '`' | '(' | ')' | '[' | ']' | '{' | '}' | ',' | ';' | '.' | ':' | '!' | '?'
-        )
-    });
-    matches!(trimmed, REDACTED_SECRET | REDACTED_EMAIL | REDACTED_USER)
-}
-
-fn redact_single_token(token: &str) -> Cow<'_, str> {
-    if is_already_redacted(token) {
-        return Cow::Borrowed(token);
-    }
-
-    // Handle compact comma-separated payloads such as JSON objects/arrays (`{"a":"...","b":"..."}`)
-    // when commas appear inside the token (not just a single trailing comma).
-    if token.strip_suffix(',').unwrap_or(token).contains(',') {
-        let mut changed = false;
-        let mut parts: Vec<Cow<'_, str>> = Vec::new();
-        for seg in token.split(',') {
-            let redacted = redact_single_token(seg);
-            if matches!(redacted, Cow::Owned(_)) {
-                changed = true;
+        if !try_write_redacted_token(token, flags, &mut out, input, tok_start) {
+            if let Some(buf) = out.as_mut() {
+                buf.push_str(token);
             }
-            parts.push(redacted);
         }
-        if changed {
-            let mut out = String::with_capacity(token.len());
-            for (idx, part) in parts.iter().enumerate() {
-                if idx > 0 {
-                    out.push(',');
+    }
+
+    match out {
+        Some(buf) => Cow::Owned(buf),
+        None => Cow::Borrowed(input),
+    }
+}
+
+#[inline(always)]
+fn ensure_buf<'a>(out: &'a mut Option<String>, input: &str, tok_start: usize) -> &'a mut String {
+    out.get_or_insert_with(|| {
+        let mut s = String::with_capacity(input.len() + 16);
+        s.push_str(&input[..tok_start]);
+        s
+    })
+}
+
+const TOK_HAS_EQ: u8 = 1 << 0;
+const TOK_HAS_COLON: u8 = 1 << 1;
+const TOK_HAS_AT: u8 = 1 << 2;
+const TOK_HAS_COMMA: u8 = 1 << 3;
+const TOK_HAS_LT: u8 = 1 << 4;
+const TOK_HAS_SEP: u8 = 1 << 5;
+
+#[inline]
+fn token_flags(token: &str) -> u8 {
+    let mut flags = 0u8;
+    for &b in token.as_bytes() {
+        match b {
+            b'=' => flags |= TOK_HAS_EQ,
+            b':' => flags |= TOK_HAS_COLON,
+            b'@' => flags |= TOK_HAS_AT,
+            b',' => flags |= TOK_HAS_COMMA,
+            b'<' => flags |= TOK_HAS_LT,
+            b'/' | b'\\' => flags |= TOK_HAS_SEP,
+            _ => {}
+        }
+    }
+    flags
+}
+
+/// Attempts to redact `token` directly into `out` with zero intermediate `format!` allocations.
+/// Returns `true` if `token` was modified and written into `out`; `false` if unchanged.
+fn try_write_redacted_token(
+    token: &str,
+    flags: u8,
+    out: &mut Option<String>,
+    input: &str,
+    tok_start: usize,
+) -> bool {
+    if (flags & TOK_HAS_LT) != 0 && is_already_redacted(token) {
+        return false;
+    }
+
+    // Compact comma-separated payloads such as JSON objects/arrays (`{"a":"...","b":"..."}`)
+    if (flags & TOK_HAS_COMMA) != 0 && token.strip_suffix(',').unwrap_or(token).contains(',') {
+        let mut seg_buf: Option<String> = None;
+        let mut offset = 0usize;
+        for (idx, seg) in token.split(',').enumerate() {
+            if idx > 0 {
+                if let Some(sb) = seg_buf.as_mut() {
+                    sb.push(',');
                 }
-                out.push_str(part);
+                offset += 1;
             }
-            return Cow::Owned(out);
-        }
-        return Cow::Borrowed(token);
-    }
-
-    // Handle inline `Authorization:Bearer` / `key=value` assignments first.
-    if let Some((key, value)) = token.split_once('=') {
-        let (_, clean_key, _) = split_wrappers(key);
-        if is_assignment_key(clean_key) && !value.is_empty() {
-            if is_already_redacted(value) {
-                return Cow::Borrowed(token);
-            }
-            if is_sensitive_key(clean_key) {
-                let (lead, core, trail) = split_wrappers(value);
-                if !core.is_empty() {
-                    return Cow::Owned(format!("{key}={lead}{REDACTED_SECRET}{trail}"));
+            if !try_write_redacted_token(seg, token_flags(seg), &mut seg_buf, token, offset) {
+                if let Some(sb) = seg_buf.as_mut() {
+                    sb.push_str(seg);
                 }
             }
-            return match redact_single_token(value) {
-                Cow::Borrowed(_) => Cow::Borrowed(token),
-                Cow::Owned(redacted_val) => Cow::Owned(format!("{key}={redacted_val}")),
-            };
+            offset += seg.len();
+        }
+        if let Some(redacted) = seg_buf {
+            let buf = ensure_buf(out, input, tok_start);
+            buf.push_str(&redacted);
+            return true;
+        }
+        return false;
+    }
+
+    // `key=value` assignments
+    if (flags & TOK_HAS_EQ) != 0 {
+        if let Some((key, value)) = token.split_once('=') {
+            let (_, clean_key, _) = split_wrappers(key);
+            if is_assignment_key(clean_key) && !value.is_empty() {
+                if (flags & TOK_HAS_LT) != 0 && is_already_redacted(value) {
+                    return false;
+                }
+                if is_sensitive_key(clean_key) {
+                    let (lead, core, trail) = split_wrappers(value);
+                    if !core.is_empty() {
+                        let buf = ensure_buf(out, input, tok_start);
+                        buf.push_str(key);
+                        buf.push('=');
+                        buf.push_str(lead);
+                        buf.push_str(REDACTED_SECRET);
+                        buf.push_str(trail);
+                        return true;
+                    }
+                }
+                let val_offset = tok_start + key.len() + 1;
+                if let Some(buf) = out.as_mut() {
+                    let before_len = buf.len();
+                    buf.push_str(key);
+                    buf.push('=');
+                    let mut nested = Some(std::mem::take(buf));
+                    let changed = try_write_redacted_token(
+                        value,
+                        token_flags(value),
+                        &mut nested,
+                        input,
+                        val_offset,
+                    );
+                    *buf = nested.unwrap_or_default();
+                    if changed {
+                        return true;
+                    }
+                    buf.truncate(before_len);
+                    return false;
+                } else {
+                    return try_write_redacted_token(
+                        value,
+                        token_flags(value),
+                        out,
+                        input,
+                        val_offset,
+                    );
+                }
+            }
         }
     }
 
-    // Handle `mailto:<email>`, inline `header:secret` (`token:ghp_...`), and JSON `"key":"value"`.
-    if let Some((prefix, rest)) = token.split_once(':') {
-        let (p_lead, clean_prefix, p_trail) = split_wrappers(prefix);
-        let prefix_trail_ok =
-            p_trail.is_empty() || p_trail.bytes().all(|b| matches!(b, b'"' | b'\'' | b'`'));
-        if prefix_trail_ok
-            && is_assignment_key(clean_prefix)
-            && !rest.is_empty()
-            && !rest.starts_with("//")
-        {
-            if clean_prefix.eq_ignore_ascii_case("mailto") && p_trail.is_empty() {
-                if is_already_redacted(rest) {
-                    return Cow::Borrowed(token);
+    // `mailto:<email>`, inline `header:secret` (`token:ghp_...`), and JSON `"key":"value"`.
+    if (flags & TOK_HAS_COLON) != 0 {
+        if let Some((prefix, rest)) = token.split_once(':') {
+            let (p_lead, clean_prefix, p_trail) = split_wrappers(prefix);
+            let prefix_trail_ok =
+                p_trail.is_empty() || p_trail.bytes().all(|b| matches!(b, b'"' | b'\'' | b'`'));
+            // Keys/headers/schemes start with ASCII letter or `_`, skipping timestamps (`2026-...:00:00Z`) in 1 cycle.
+            let starts_like_key = clean_prefix
+                .as_bytes()
+                .first()
+                .is_some_and(|b| b.is_ascii_alphabetic() || *b == b'_');
+            if starts_like_key
+                && prefix_trail_ok
+                && is_assignment_key(clean_prefix)
+                && !rest.is_empty()
+                && !rest.starts_with("//")
+            {
+                if (flags & TOK_HAS_LT) != 0 && is_already_redacted(rest) {
+                    return false;
                 }
                 let (r_lead, r_core, r_trail) = split_wrappers(rest);
-                if is_email_address(r_core) {
-                    return Cow::Owned(format!(
-                        "{p_lead}{clean_prefix}:{r_lead}{REDACTED_EMAIL}{r_trail}"
-                    ));
-                }
-            } else {
-                if is_already_redacted(rest) {
-                    return Cow::Borrowed(token);
-                }
-                let (r_lead, r_core, r_trail) = split_wrappers(rest);
-                if !r_core.is_empty()
-                    && (is_secret_token(r_core) || is_sensitive_key(clean_prefix))
-                    && !r_core.eq_ignore_ascii_case("bearer")
-                    && !r_core.eq_ignore_ascii_case("basic")
-                {
-                    return Cow::Owned(format!(
-                        "{p_lead}{clean_prefix}{p_trail}:{r_lead}{REDACTED_SECRET}{r_trail}"
-                    ));
-                }
-                if is_email_address(r_core) {
-                    return Cow::Owned(format!(
-                        "{p_lead}{clean_prefix}{p_trail}:{r_lead}{REDACTED_EMAIL}{r_trail}"
-                    ));
-                }
-                if let Some(redacted_url) = redact_url_credentials(r_core) {
-                    return Cow::Owned(format!(
-                        "{p_lead}{clean_prefix}{p_trail}:{r_lead}{redacted_url}{r_trail}"
-                    ));
-                }
-                if let Some(redacted_path) = redact_home_path(r_core) {
-                    return Cow::Owned(format!(
-                        "{p_lead}{clean_prefix}{p_trail}:{r_lead}{redacted_path}{r_trail}"
-                    ));
+                if clean_prefix.eq_ignore_ascii_case("mailto") && p_trail.is_empty() {
+                    if (flags & TOK_HAS_AT) != 0 && is_email_address(r_core) {
+                        let buf = ensure_buf(out, input, tok_start);
+                        buf.push_str(p_lead);
+                        buf.push_str(clean_prefix);
+                        buf.push(':');
+                        buf.push_str(r_lead);
+                        buf.push_str(REDACTED_EMAIL);
+                        buf.push_str(r_trail);
+                        return true;
+                    }
+                } else {
+                    if !r_core.is_empty()
+                        && (is_secret_token(r_core) || is_sensitive_key(clean_prefix))
+                        && !r_core.eq_ignore_ascii_case("bearer")
+                        && !r_core.eq_ignore_ascii_case("basic")
+                    {
+                        let buf = ensure_buf(out, input, tok_start);
+                        buf.push_str(p_lead);
+                        buf.push_str(clean_prefix);
+                        buf.push_str(p_trail);
+                        buf.push(':');
+                        buf.push_str(r_lead);
+                        buf.push_str(REDACTED_SECRET);
+                        buf.push_str(r_trail);
+                        return true;
+                    }
+                    if (flags & TOK_HAS_AT) != 0 && is_email_address(r_core) {
+                        let buf = ensure_buf(out, input, tok_start);
+                        buf.push_str(p_lead);
+                        buf.push_str(clean_prefix);
+                        buf.push_str(p_trail);
+                        buf.push(':');
+                        buf.push_str(r_lead);
+                        buf.push_str(REDACTED_EMAIL);
+                        buf.push_str(r_trail);
+                        return true;
+                    }
+                    if (flags & TOK_HAS_AT) != 0 {
+                        if let Some((scheme, host_and_rest)) = split_url_credentials(r_core) {
+                            let buf = ensure_buf(out, input, tok_start);
+                            buf.push_str(p_lead);
+                            buf.push_str(clean_prefix);
+                            buf.push_str(p_trail);
+                            buf.push(':');
+                            buf.push_str(r_lead);
+                            buf.push_str(scheme);
+                            buf.push_str("://");
+                            buf.push_str(REDACTED_SECRET);
+                            buf.push('@');
+                            buf.push_str(host_and_rest);
+                            buf.push_str(r_trail);
+                            return true;
+                        }
+                    }
+                    if (flags & TOK_HAS_SEP) != 0 {
+                        if let Some((home_prefix, home_suffix)) = split_home_path(r_core) {
+                            let buf = ensure_buf(out, input, tok_start);
+                            buf.push_str(p_lead);
+                            buf.push_str(clean_prefix);
+                            buf.push_str(p_trail);
+                            buf.push(':');
+                            buf.push_str(r_lead);
+                            buf.push_str(home_prefix);
+                            buf.push_str(REDACTED_USER);
+                            buf.push_str(home_suffix);
+                            buf.push_str(r_trail);
+                            return true;
+                        }
+                    }
+                    if is_luhn_payment_card(r_core) {
+                        let buf = ensure_buf(out, input, tok_start);
+                        buf.push_str(p_lead);
+                        buf.push_str(clean_prefix);
+                        buf.push_str(p_trail);
+                        buf.push(':');
+                        buf.push_str(r_lead);
+                        buf.push_str(REDACTED_CARD);
+                        buf.push_str(r_trail);
+                        return true;
+                    }
                 }
             }
         }
@@ -696,44 +1040,189 @@ fn redact_single_token(token: &str) -> Cow<'_, str> {
 
     let (lead, core, trail) = split_wrappers(token);
     if core.is_empty() {
-        return Cow::Borrowed(token);
+        return false;
     }
 
-    // Handle URL embedded credentials: `scheme://user:pass@host/path`
-    if let Some(redacted_url) = redact_url_credentials(core) {
-        return Cow::Owned(format!("{lead}{redacted_url}{trail}"));
+    // URL embedded credentials: `scheme://user:pass@host/path`
+    if (flags & (TOK_HAS_AT | TOK_HAS_COLON)) == (TOK_HAS_AT | TOK_HAS_COLON) {
+        if let Some((scheme, host_and_rest)) = split_url_credentials(core) {
+            let buf = ensure_buf(out, input, tok_start);
+            buf.push_str(lead);
+            buf.push_str(scheme);
+            buf.push_str("://");
+            buf.push_str(REDACTED_SECRET);
+            buf.push('@');
+            buf.push_str(host_and_rest);
+            buf.push_str(trail);
+            return true;
+        }
     }
 
-    // Handle Linux `/home/<user>` and Windows `C:\Users\<user>` paths
-    if let Some(redacted_path) = redact_home_path(core) {
-        return Cow::Owned(format!("{lead}{redacted_path}{trail}"));
+    // Linux `/home/<user>` and Windows `C:\Users\<user>` paths
+    if (flags & TOK_HAS_SEP) != 0 {
+        if let Some((home_prefix, home_suffix)) = split_home_path(core) {
+            let buf = ensure_buf(out, input, tok_start);
+            buf.push_str(lead);
+            buf.push_str(home_prefix);
+            buf.push_str(REDACTED_USER);
+            buf.push_str(home_suffix);
+            buf.push_str(trail);
+            return true;
+        }
     }
 
     if is_secret_token(core) {
-        return Cow::Owned(format!("{lead}{REDACTED_SECRET}{trail}"));
+        let buf = ensure_buf(out, input, tok_start);
+        buf.push_str(lead);
+        buf.push_str(REDACTED_SECRET);
+        buf.push_str(trail);
+        return true;
     }
 
-    if is_email_address(core) {
-        return Cow::Owned(format!("{lead}{REDACTED_EMAIL}{trail}"));
+    if (flags & TOK_HAS_AT) != 0 && is_email_address(core) {
+        let buf = ensure_buf(out, input, tok_start);
+        buf.push_str(lead);
+        buf.push_str(REDACTED_EMAIL);
+        buf.push_str(trail);
+        return true;
     }
 
-    Cow::Borrowed(token)
+    if is_luhn_payment_card(core) {
+        let buf = ensure_buf(out, input, tok_start);
+        buf.push_str(lead);
+        buf.push_str(REDACTED_CARD);
+        buf.push_str(trail);
+        return true;
+    }
+
+    false
+}
+
+#[inline(always)]
+fn is_auth_scheme_token(token: &str) -> bool {
+    let bytes = token.as_bytes();
+    if bytes.len() < 5 || bytes.len() > 10 {
+        return false;
+    }
+    let (_, core, _) = split_wrappers(token);
+    matches!(core.len(), 5 | 6)
+        && (core.eq_ignore_ascii_case("bearer") || core.eq_ignore_ascii_case("basic"))
+}
+
+#[inline(always)]
+fn is_already_redacted(token: &str) -> bool {
+    if token.len() < 15 || !token.as_bytes().contains(&b'<') {
+        return false;
+    }
+    let trimmed = token.trim_matches(|c: char| {
+        matches!(
+            c,
+            '"' | '\'' | '`' | '(' | ')' | '[' | ']' | '{' | '}' | ',' | ';' | '.' | ':' | '!' | '?'
+        )
+    });
+    matches!(
+        trimmed,
+        REDACTED_SECRET | REDACTED_EMAIL | REDACTED_USER | REDACTED_CARD
+    )
+}
+
+/// Returns `true` when `core` is a major-issuer payment card number (13–19 digits with optional
+/// `-` separators) passing the Luhn mod-10 checksum.
+#[inline]
+fn is_luhn_payment_card(core: &str) -> bool {
+    let bytes = core.as_bytes();
+    if bytes.len() < 13 || bytes.len() > 23 || !matches!(bytes[0], b'2'..=b'6') {
+        return false;
+    }
+    let mut digits = [0u8; 19];
+    let mut len = 0usize;
+    let mut prev_sep = false;
+    for b in core.bytes() {
+        if b.is_ascii_digit() {
+            if len >= 19 {
+                return false;
+            }
+            digits[len] = b - b'0';
+            len += 1;
+            prev_sep = false;
+        } else if b == b'-' {
+            if len == 0 || prev_sep {
+                return false;
+            }
+            prev_sep = true;
+        } else {
+            return false;
+        }
+    }
+    if prev_sep || !(13..=19).contains(&len) {
+        return false;
+    }
+    // Check major IIN prefix so arbitrary numeric IDs / timestamps are not falsely flagged.
+    let d0 = digits[0];
+    let p2 = d0 * 10 + digits[1];
+    let p4 = u16::from(p2) * 100 + u16::from(digits[2] * 10 + digits[3]);
+    let known_iin = (d0 == 4 && matches!(len, 13 | 16 | 19))
+        || (((51..=55).contains(&p2) || (2221..=2720).contains(&p4)) && len == 16)
+        || (matches!(p2, 34 | 37) && len == 15)
+        || ((p4 == 6011 || p2 == 65) && matches!(len, 16 | 19));
+    if !known_iin {
+        return false;
+    }
+    let mut sum = 0u32;
+    let mut double = false;
+    for &digit in digits[..len].iter().rev() {
+        let mut v = digit;
+        if double {
+            v *= 2;
+            if v > 9 {
+                v -= 9;
+            }
+        }
+        sum += u32::from(v);
+        double = !double;
+    }
+    sum.is_multiple_of(10)
 }
 
 fn split_wrappers(token: &str) -> (&str, &str, &str) {
     let bytes = token.as_bytes();
     let mut start = 0;
-    while start < bytes.len() && matches!(bytes[start], b'"' | b'\'' | b'`' | b'(' | b'[' | b'{' | b'<') {
+    while start < bytes.len()
+        && matches!(bytes[start], b'"' | b'\'' | b'`' | b'(' | b'[' | b'{' | b'<')
+    {
+        if bytes[start] == b'<' {
+            let slice = &token[start..];
+            if slice.starts_with(REDACTED_SECRET)
+                || slice.starts_with(REDACTED_EMAIL)
+                || slice.starts_with(REDACTED_USER)
+                || slice.starts_with(REDACTED_CARD)
+            {
+                break;
+            }
+        }
         start += 1;
     }
     let mut end = bytes.len();
-    while end > start
-        && matches!(
-            bytes[end - 1],
+    while end > start {
+        let b = bytes[end - 1];
+        if b == b'>' {
+            let slice = &token[start..end];
+            if slice.ends_with(REDACTED_SECRET)
+                || slice.ends_with(REDACTED_EMAIL)
+                || slice.ends_with(REDACTED_USER)
+                || slice.ends_with(REDACTED_CARD)
+            {
+                break;
+            }
+        }
+        if matches!(
+            b,
             b'"' | b'\'' | b'`' | b')' | b']' | b'}' | b'>' | b',' | b';' | b'.' | b':' | b'!' | b'?'
-        )
-    {
-        end -= 1;
+        ) {
+            end -= 1;
+        } else {
+            break;
+        }
     }
     (&token[..start], &token[start..end], &token[end..])
 }
@@ -745,41 +1234,51 @@ fn is_assignment_key(key: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.'))
 }
 
+#[inline]
 fn is_sensitive_key(key: &str) -> bool {
-    const EXACT: [&str; 16] = [
-        "password",
-        "passwd",
-        "pwd",
-        "secret",
-        "client_secret",
-        "api_key",
-        "apikey",
-        "access_token",
-        "refresh_token",
-        "auth_token",
-        "private_key",
-        "token",
-        "bearer",
-        "cookie",
-        "session_id",
-        "session_token",
-    ];
-    const SUFFIXES: [&str; 7] = [
-        "_token",
-        "_secret",
-        "_password",
-        "_passwd",
-        "_api_key",
-        "_apikey",
-        "_private_key",
-    ];
-    EXACT.iter().any(|k| key.eq_ignore_ascii_case(k))
-        || SUFFIXES
-            .iter()
-            .any(|s| ends_with_ignore_ascii_case(key, s))
+    let bytes = key.as_bytes();
+    if bytes.len() < 3 {
+        return false;
+    }
+    let last = bytes[bytes.len() - 1].to_ascii_lowercase();
+    match last {
+        b'd' => {
+            key.eq_ignore_ascii_case("password")
+                || key.eq_ignore_ascii_case("passwd")
+                || key.eq_ignore_ascii_case("pwd")
+                || key.eq_ignore_ascii_case("session_id")
+                || ends_with_ignore_ascii_case(key, "_password")
+                || ends_with_ignore_ascii_case(key, "_passwd")
+        }
+        b't' => {
+            key.eq_ignore_ascii_case("secret")
+                || key.eq_ignore_ascii_case("client_secret")
+                || ends_with_ignore_ascii_case(key, "_secret")
+        }
+        b'y' => {
+            key.eq_ignore_ascii_case("api_key")
+                || key.eq_ignore_ascii_case("apikey")
+                || key.eq_ignore_ascii_case("private_key")
+                || ends_with_ignore_ascii_case(key, "_api_key")
+                || ends_with_ignore_ascii_case(key, "_apikey")
+                || ends_with_ignore_ascii_case(key, "_private_key")
+        }
+        b'n' => {
+            key.eq_ignore_ascii_case("token")
+                || key.eq_ignore_ascii_case("access_token")
+                || key.eq_ignore_ascii_case("refresh_token")
+                || key.eq_ignore_ascii_case("auth_token")
+                || key.eq_ignore_ascii_case("session_token")
+                || ends_with_ignore_ascii_case(key, "_token")
+        }
+        b'r' => key.eq_ignore_ascii_case("bearer"),
+        b'e' => key.eq_ignore_ascii_case("cookie"),
+        _ => false,
+    }
 }
 
-fn redact_url_credentials(core: &str) -> Option<String> {
+#[inline]
+fn split_url_credentials(core: &str) -> Option<(&str, &str)> {
     let scheme_end = core.find("://")?;
     let scheme = &core[..scheme_end];
     if scheme.is_empty()
@@ -800,29 +1299,33 @@ fn redact_url_credentials(core: &str) -> Option<String> {
     if userinfo.is_empty() || host.is_empty() {
         return None;
     }
-    let rest = &after_scheme[authority_end..];
-    Some(format!("{scheme}://{REDACTED_SECRET}@{host}{rest}"))
+    Some((scheme, &after_scheme[at_pos + 1..]))
 }
 
-fn redact_home_path(core: &str) -> Option<String> {
+#[inline]
+fn split_home_path(core: &str) -> Option<(&str, &str)> {
+    let bytes = core.as_bytes();
+    if bytes.len() < 7 {
+        return None;
+    }
     // Linux/Unix: `/home/<user>` or `/home/<user>/...`
-    if let Some(after_home) = core.strip_prefix("/home/") {
-        let user_end = after_home.find('/').unwrap_or(after_home.len());
-        let user = &after_home[..user_end];
-        if !user.is_empty() && user != REDACTED_USER {
-            let suffix = &after_home[user_end..];
-            return Some(format!("/home/{REDACTED_USER}{suffix}"));
+    if bytes[0] == b'/' {
+        if let Some(after_home) = core.strip_prefix("/home/") {
+            let user_end = after_home.find('/').unwrap_or(after_home.len());
+            let user = &after_home[..user_end];
+            if !user.is_empty() && user != REDACTED_USER {
+                return Some(("/home/", &after_home[user_end..]));
+            }
         }
+        return None;
     }
 
     // Windows: `C:\Users\<user>...` or `C:/Users/<user>...`
-    let bytes = core.as_bytes();
-    if bytes.len() >= 10 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
+    if bytes.len() >= 10 && bytes[1] == b':' && bytes[0].is_ascii_alphabetic() {
         let sep = bytes[2];
         if (sep == b'\\' || sep == b'/')
-            && core[3..].len() >= 6
-            && core[3..8].eq_ignore_ascii_case("users")
-            && core.as_bytes()[8] == sep
+            && bytes[3..8].eq_ignore_ascii_case(b"users")
+            && bytes[8] == sep
         {
             let after_users = &core[9..];
             let sep_char = sep as char;
@@ -835,9 +1338,7 @@ fn redact_home_path(core: &str) -> Option<String> {
                 && !user.eq_ignore_ascii_case("default user")
                 && !user.eq_ignore_ascii_case("all users")
             {
-                let prefix = &core[..9];
-                let suffix = &after_users[user_end..];
-                return Some(format!("{prefix}{REDACTED_USER}{suffix}"));
+                return Some((&core[..9], &after_users[user_end..]));
             }
         }
     }
@@ -845,84 +1346,76 @@ fn redact_home_path(core: &str) -> Option<String> {
     None
 }
 
+#[inline]
 fn is_secret_token(core: &str) -> bool {
-    const PREFIXES: [&str; 17] = [
-        "ghp_",
-        "gho_",
-        "ghu_",
-        "ghs_",
-        "ghr_",
-        "github_pat_",
-        "sk-",
-        "sk_live_",
-        "sk_test_",
-        "rk_live_",
-        "rk_test_",
-        "hf_",
-        "xoxb-",
-        "xoxp-",
-        "xoxa-",
-        "xoxr-",
-        "xoxs-",
-    ];
-    if PREFIXES
-        .iter()
-        .any(|p| core.len() > p.len() && starts_with_ignore_ascii_case(core, p))
-    {
-        return true;
+    let bytes = core.as_bytes();
+    if bytes.len() < 4 {
+        return false;
     }
-
-    if core.len() > 6 && starts_with_ignore_ascii_case(core, "glpat-") {
-        return true;
-    }
-
-    if core.len() >= 10 && starts_with_ignore_ascii_case(core, "npm_") {
-        return true;
-    }
-
-    // AWS Access Key IDs: `AKIA...` (or lowercase test fixtures) / `ASIA...` (20-char alnum)
-    if core.len() >= 8
-        && starts_with_ignore_ascii_case(core, "akia")
-        && core.bytes().all(|b| b.is_ascii_alphanumeric())
-    {
-        return true;
-    }
-    if core.len() >= 16
-        && core.starts_with("ASIA")
-        && core.bytes().all(|b| b.is_ascii_alphanumeric())
-    {
-        return true;
-    }
-
-    // Google API keys: `AIza...`
-    if core.len() >= 20
-        && core.starts_with("AIza")
-        && core
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
-    {
-        return true;
-    }
-
-    // JWTs: `eyJ<b64>.<b64>.<b64>`
-    if core.len() >= 20 && core.starts_with("eyJ") {
-        let mut parts = core.split('.');
-        if let (Some(h), Some(p), Some(s), None) =
-            (parts.next(), parts.next(), parts.next(), parts.next())
-        {
-            let is_b64url = |seg: &str| {
-                !seg.is_empty()
-                    && seg
-                        .bytes()
-                        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'='))
-            };
-            if is_b64url(h) && is_b64url(p) && is_b64url(s) {
-                return true;
-            }
+    match bytes[0].to_ascii_lowercase() {
+        b'g' => {
+            (bytes.len() > 4
+                && (starts_with_ignore_ascii_case(core, "ghp_")
+                    || starts_with_ignore_ascii_case(core, "gho_")
+                    || starts_with_ignore_ascii_case(core, "ghu_")
+                    || starts_with_ignore_ascii_case(core, "ghs_")
+                    || starts_with_ignore_ascii_case(core, "ghr_")))
+                || (bytes.len() > 11 && starts_with_ignore_ascii_case(core, "github_pat_"))
+                || (bytes.len() > 6 && starts_with_ignore_ascii_case(core, "glpat-"))
         }
+        b's' => {
+            (bytes.len() > 3 && starts_with_ignore_ascii_case(core, "sk-"))
+                || (bytes.len() > 8
+                    && (starts_with_ignore_ascii_case(core, "sk_live_")
+                        || starts_with_ignore_ascii_case(core, "sk_test_")))
+        }
+        b'r' => {
+            bytes.len() > 8
+                && (starts_with_ignore_ascii_case(core, "rk_live_")
+                    || starts_with_ignore_ascii_case(core, "rk_test_"))
+        }
+        b'h' => bytes.len() > 3 && starts_with_ignore_ascii_case(core, "hf_"),
+        b'x' => {
+            bytes.len() > 5
+                && (starts_with_ignore_ascii_case(core, "xoxb-")
+                    || starts_with_ignore_ascii_case(core, "xoxp-")
+                    || starts_with_ignore_ascii_case(core, "xoxa-")
+                    || starts_with_ignore_ascii_case(core, "xoxr-")
+                    || starts_with_ignore_ascii_case(core, "xoxs-"))
+        }
+        b'n' => bytes.len() >= 10 && starts_with_ignore_ascii_case(core, "npm_"),
+        b'a' => {
+            (bytes.len() >= 8
+                && starts_with_ignore_ascii_case(core, "akia")
+                && bytes.iter().all(u8::is_ascii_alphanumeric))
+                || (bytes.len() >= 16
+                    && core.starts_with("ASIA")
+                    && bytes.iter().all(u8::is_ascii_alphanumeric))
+                || (bytes.len() >= 20
+                    && core.starts_with("AIza")
+                    && bytes
+                        .iter()
+                        .all(|b| b.is_ascii_alphanumeric() || *b == b'_' || *b == b'-'))
+        }
+        b'e' => {
+            if bytes.len() >= 20 && core.starts_with("eyJ") {
+                let mut parts = core.split('.');
+                if let (Some(h), Some(p), Some(s), None) =
+                    (parts.next(), parts.next(), parts.next(), parts.next())
+                {
+                    let is_b64url = |seg: &str| {
+                        !seg.is_empty()
+                            && seg.bytes().all(|b| {
+                                b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'=')
+                            })
+                    };
+                    return is_b64url(h) && is_b64url(p) && is_b64url(s);
+                }
+            }
+            false
+        }
+        _ => false,
     }
-
-    false
 }
 
 fn is_email_address(core: &str) -> bool {

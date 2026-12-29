@@ -11,19 +11,20 @@ import qs.overlays
 ShellRoot {
     id: root
 
-    // Live theme state synced from ~/.config/obuntu/current/shell.json
+    // Live theme state synced from ~/.config/osmund/current/shell.json (with ~/.config/obuntu fallback).
+    // Canonical fallback tokens match `osmund-admiralty` in `core/themes/manifest.json`.
     property var theme: ({
-        bg: "#0b0f17",
-        surface: "#161d2b",
-        fg: "#e6edf3",
-        muted: "#7d8590",
-        accent: "#38bdf8",
-        accent2: "#22c55e",
-        border: "#263042",
-        red: "#f43f5e",
-        green: "#10b981",
-        yellow: "#f59e0b",
-        cyan: "#06b6d4"
+        bg: "#040b1c",
+        surface: "#06132e",
+        fg: "#f8fafc",
+        muted: "#94a3b8",
+        accent: "#c8102e",
+        accent2: "#012169",
+        border: "#1e3e82",
+        red: "#c8102e",
+        green: "#22c55e",
+        yellow: "#d97706",
+        cyan: "#3b82f6"
     })
 
     // Live CE+ / Qualys / AI Diagnostics & Instant Update telemetry
@@ -36,8 +37,22 @@ ShellRoot {
     })
 
     FileView {
+        id: legacyThemeFile
+        path: (Quickshell.env("XDG_CONFIG_HOME") || (Quickshell.env("HOME") + "/.config")) + "/obuntu/current/shell.json"
+        printErrors: false   // optional file: a missing one is normal, not log spam
+        watchChanges: true
+        onFileChanged: reload()
+        onLoaded: {
+            try {
+                const parsed = JSON.parse(text());
+                if (parsed && parsed.colors) root.theme = Theme.readable(parsed.colors);
+            } catch (e) {}
+        }
+    }
+
+    FileView {
         id: themeFile
-        path: Quickshell.env("HOME") + "/.config/obuntu/current/shell.json"
+        path: (Quickshell.env("XDG_CONFIG_HOME") || (Quickshell.env("HOME") + "/.config")) + "/osmund/current/shell.json"
         printErrors: false   // optional file: a missing one is normal, not log spam
         watchChanges: true
         onFileChanged: reload()

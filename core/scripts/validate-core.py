@@ -1,0 +1,274 @@
+#!/usr/bin/env python3
+"""Validate OSmund Core invariants across QML, JSON specs, brand assets, and Rust crates.
+
+Checks:
+  1. All 72 shared Quickshell QML files exist, have balanced delimiters (comment/string aware),
+     contain valid imports, and carry zero stale legacy fallback palette tokens.
+  2. Theme fallback singletons (`Theme.qml`, `shell.qml`, `spacedock/Commons/Color.qml`,
+     `RichTextRender.js`) match `osmund-admiralty` in `core/themes/manifest.json`.
+  3. All canonical JSON specs (`manifest.json`, `osmund-mcp-contract.json`,
+     `controls-v3.3.1.json`, `commands.json`) parse cleanly and satisfy required schemas.
+  4. Zero `unsafe` blocks/fns/impls/traits in `core/crates/` and `runtimes/abi-core/`.
+  5. Zero `dyn` dispatch in hot-path core crates (`osmund-core`, `osmund-mcp`, `abi-core`).
+"""
+from __future__ import annotations
+
+import json
+import pathlib
+import re
+import sys
+
+REPO_ROOT = pathlib.Path(__file__).resolve().parents[2]
+CORE_ROOT = REPO_ROOT / "core"
+QUICKSHELL_DIR = CORE_ROOT / "ui" / "quickshell"
+EXPECTED_QML_COUNT = 72
+LEGACY_HEX_TOKENS = (
+    "#0b0e14",
+    "#0b0f17",
+    "#141a24",
+    "#161d2b",
+    "#3b6dff",
+    "#38bdf8",
+    "#c8f560",
+    "#263145",
+    "#263042",
+)
+
+
+def check_balanced_qml(path: pathlib.Path, text: str) -> list[str]:
+    """Lightweight string/comment/regex-aware delimiter balance check for QML files."""
+    errors: list[str] = []
+    stack: list[tuple[str, int]] = []
+    pairs = {"{": "}", "(": ")", "[": "]"}
+    closing = {v: k for k, v in pairs.items()}
+
+    i = 0
+    n = len(text)
+    line = 1
+    in_line_comment = False
+    in_block_comment = False
+    in_string: str | None = None
+    prev_sig = ""
+
+    while i < n:
+        ch = text[i]
+        nxt = text[i + 1] if i + 1 < n else ""
+
+        if ch == "\n":
+            line += 1
+            in_line_comment = False
+            i += 1
+            continue
+
+        if in_line_comment:
+            i += 1
+            continue
+
+        if in_block_comment:
+            if ch == "*" and nxt == "/":
+                in_block_comment = False
+                i += 2
+            else:
+                i += 1
+            continue
+
+        if in_string is not None:
+            if ch == "\\":
+                i += 2
+                continue
+            if ch == in_string:
+                in_string = None
+            i += 1
+            continue
+
+        if ch == "/" and nxt == "/":
+            in_line_comment = True
+            i += 2
+            continue
+        if ch == "/" and nxt == "*":
+            in_block_comment = True
+            i += 2
+            continue
+        if ch in ('"', "'", "`"):
+            in_string = ch
+            prev_sig = ch
+            i += 1
+            continue
+        # Handle JS regex literals like `/foo\/bar/g`
+        if ch == "/" and prev_sig in ("", "=", "(", "[", "{", ",", ":", ";", "!", "?", "&", "|", "\n"):
+            j = i + 1
+            in_class = False
+            closed = False
+            while j < n and text[j] != "\n":
+                c = text[j]
+                if c == "\\":
+                    j += 2
+                    continue
+                if c == "[":
+                    in_class = True
+                elif c == "]":
+                    in_class = False
+                elif c == "/" and not in_class:
+                    closed = True
+                    j += 1
+                    break
+                j += 1
+            if closed:
+                prev_sig = "/"
+                i = j
+                continue
+
+        if ch in pairs:
+            stack.append((ch, line))
+        elif ch in closing:
+            if not stack or stack[-1][0] != closing[ch]:
+                errors.append(f"{path.relative_to(REPO_ROOT)}:{line}: unmatched '{ch}'")
+                return errors
+            stack.pop()
+
+        if not ch.isspace():
+            prev_sig = ch
+        i += 1
+
+    if in_block_comment:
+        errors.append(f"{path.relative_to(REPO_ROOT)}: unterminated block comment")
+    if in_string is not None:
+        errors.append(f"{path.relative_to(REPO_ROOT)}: unterminated string literal")
+    for opener, oline in stack:
+        errors.append(f"{path.relative_to(REPO_ROOT)}:{oline}: unclosed '{opener}'")
+    return errors
+
+
+def validate_quickshell(admiralty: dict[str, str]) -> list[str]:
+    errors: list[str] = []
+    qml_files = sorted(QUICKSHELL_DIR.rglob("*.qml"))
+    if len(qml_files) != EXPECTED_QML_COUNT:
+        errors.append(f"expected {EXPECTED_QML_COUNT} QML files, found {len(qml_files)}")
+
+    for qml in qml_files:
+        text = qml.read_text(encoding="utf-8")
+        if "<<<<<<<" in text or ">>>>>>>" in text:
+            errors.append(f"{qml.relative_to(REPO_ROOT)}: contains git merge conflict markers")
+        if "import " not in text:
+            errors.append(f"{qml.relative_to(REPO_ROOT)}: missing QML import declaration")
+        errors.extend(check_balanced_qml(qml, text))
+        lower = text.lower()
+        for legacy in LEGACY_HEX_TOKENS:
+            if legacy in lower:
+                errors.append(f"{qml.relative_to(REPO_ROOT)}: stale legacy colour token {legacy}")
+
+    # Verify Admiralty Dark fallback parity in core theme singletons & helpers
+    theme_qml = (QUICKSHELL_DIR / "theme" / "Theme.qml").read_text(encoding="utf-8")
+    shell_qml = (QUICKSHELL_DIR / "shell.qml").read_text(encoding="utf-8")
+    color_qml = (QUICKSHELL_DIR / "spacedock" / "Commons" / "Color.qml").read_text(encoding="utf-8")
+    rich_js = (QUICKSHELL_DIR / "controls" / "RichTextRender.js").read_text(encoding="utf-8")
+
+    for k, hex_val in admiralty.items():
+        if f'{k}: "{hex_val}"' not in theme_qml:
+            errors.append(f"Theme.qml missing Admiralty fallback {k}={hex_val}")
+        if f'{k}: "{hex_val}"' not in shell_qml:
+            errors.append(f"shell.qml missing Admiralty fallback {k}={hex_val}")
+
+    color_map = {
+        "background": admiralty["bg"],
+        "surface": admiralty["surface"],
+        "foreground": admiralty["fg"],
+        "muted": admiralty["muted"],
+        "accent": admiralty["accent"],
+        "warning": admiralty["yellow"],
+        "urgent": admiralty["red"],
+        "border": admiralty["border"],
+    }
+    for prop, hex_val in color_map.items():
+        if f'property color {prop}: "{hex_val}"' not in color_qml:
+            errors.append(f"spacedock/Commons/Color.qml missing Admiralty fallback {prop}={hex_val}")
+
+    for k in ("bg", "surface", "fg", "muted", "accent", "border"):
+        if admiralty[k] not in rich_js:
+            errors.append(f"RichTextRender.js missing Admiralty fallback {k}={admiralty[k]}")
+
+    return errors
+
+
+def validate_specs() -> tuple[list[str], dict[str, str]]:
+    errors: list[str] = []
+    manifest = json.loads((CORE_ROOT / "themes" / "manifest.json").read_text(encoding="utf-8"))
+    admiralty = manifest["themes"]["osmund-admiralty"]["colors"]
+
+    mcp = json.loads((CORE_ROOT / "mcp-spec" / "osmund-mcp-contract.json").read_text(encoding="utf-8"))
+    if mcp.get("safety_policy", {}).get("takeover_grace_ms") != 2500:
+        errors.append("osmund-mcp-contract.json takeover_grace_ms must be 2500")
+    if mcp.get("safety_policy", {}).get("mouse_yank_override") is not True:
+        errors.append("osmund-mcp-contract.json mouse_yank_override must be true")
+    if mcp.get("safety_policy", {}).get("pause_on_lock_screen") is not True:
+        errors.append("osmund-mcp-contract.json pause_on_lock_screen must be true")
+    if mcp.get("safety_policy", {}).get("loopback_only_cdp") != "127.0.0.1":
+        errors.append("osmund-mcp-contract.json loopback_only_cdp must be 127.0.0.1")
+
+    ce = json.loads((CORE_ROOT / "security" / "ce-plus" / "controls-v3.3.1.json").read_text(encoding="utf-8"))
+    if ce.get("standard") != "Cyber Essentials Plus v3.3.1":
+        errors.append("controls-v3.3.1.json standard mismatch")
+    if len(ce.get("controls", [])) != 5:
+        errors.append("controls-v3.3.1.json must define 5 controls")
+
+    cli = json.loads((CORE_ROOT / "cli-spec" / "commands.json").read_text(encoding="utf-8"))
+    if cli.get("cli") != "osmund":
+        errors.append("commands.json cli must be 'osmund'")
+    for cmd in ("status", "doctor", "audit", "theme", "mcp", "computer", "ai", "snapshot"):
+        if cmd not in cli.get("commands", {}):
+            errors.append(f"commands.json missing command '{cmd}'")
+
+    return errors, admiralty
+
+
+def validate_rust_safety_and_zero_dyn() -> list[str]:
+    errors: list[str] = []
+    unsafe_re = re.compile(r"(^|[^A-Za-z0-9_])unsafe\s*(\{|fn\b|impl\b|trait\b)")
+    dyn_re = re.compile(r"(^|[^A-Za-z0-9_])dyn\s+[A-Za-z_]")
+
+    for root in (CORE_ROOT / "crates", REPO_ROOT / "runtimes" / "abi-core"):
+        for rs in sorted(root.rglob("*.rs")):
+            text = rs.read_text(encoding="utf-8")
+            for idx, line in enumerate(text.splitlines(), 1):
+                stripped = line.strip()
+                if stripped.startswith("//"):
+                    continue
+                if unsafe_re.search(line):
+                    errors.append(f"{rs.relative_to(REPO_ROOT)}:{idx}: forbidden unsafe code")
+
+    for hot_root in (
+        CORE_ROOT / "crates" / "osmund-core" / "src",
+        CORE_ROOT / "crates" / "osmund-mcp" / "src",
+        REPO_ROOT / "runtimes" / "abi-core" / "src",
+    ):
+        for rs in sorted(hot_root.rglob("*.rs")):
+            text = rs.read_text(encoding="utf-8")
+            for idx, line in enumerate(text.splitlines(), 1):
+                stripped = line.strip()
+                if stripped.startswith("//"):
+                    continue
+                if dyn_re.search(line):
+                    errors.append(f"{rs.relative_to(REPO_ROOT)}:{idx}: forbidden 'dyn' on hot path")
+
+    return errors
+
+
+def main() -> int:
+    errors, admiralty = validate_specs()
+    errors.extend(validate_quickshell(admiralty))
+    errors.extend(validate_rust_safety_and_zero_dyn())
+
+    if errors:
+        for err in errors:
+            print(f"FAIL: {err}", file=sys.stderr)
+        return 1
+
+    print(
+        f"OK: {EXPECTED_QML_COUNT} QML files, 4 JSON specs, Admiralty theme parity, "
+        "zero-unsafe crates, and zero-dyn hot paths validated."
+    )
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

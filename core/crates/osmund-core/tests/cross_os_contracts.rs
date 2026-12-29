@@ -1,11 +1,13 @@
 #![forbid(unsafe_code)]
 
 use osmund_core::{
-    apply_builtin_theme, audit_ce_plus_redacted, builtin_osmund_themes, health_snapshot_redacted,
-    redact_pii, wcag_contrast_ratio, AuditFinding, AuditReport, CePlusControl, ControlStatus,
-    HealthSnapshot, OsAdapter, OsKind, SecurityAuditor, SystemSnapshot, ThemePalette, ThemeTarget,
-    CE_PLUS_STANDARD, DEFAULT_DARK_THEME_ID, DEFAULT_LIGHT_THEME_ID, OSMUND_ADMIRALTY,
-    OSMUND_WHITE_CLIFFS,
+    apply_builtin_theme, audit_ce_plus_redacted, builtin_osmund_themes, encode_json_string,
+    health_snapshot_redacted, is_canonical_or_legacy_cli, parse_cli_invocation, redact_pii,
+    redact_pii_with_stats, sha256_hex, wcag_contrast_ratio, AuditFinding, AuditReport,
+    CePlusControl, CliCommand, ControlStatus, HealthSnapshot, OsAdapter, OsKind, RedactionStats,
+    SecurityAuditor, SystemSnapshot, ThemePalette, ThemeTarget, CANONICAL_CLI_NAME,
+    CE_PLUS_STANDARD, DEFAULT_DARK_THEME_ID, DEFAULT_LIGHT_THEME_ID, LEGACY_CLI_ALIASES,
+    OSMUND_ADMIRALTY, OSMUND_WHITE_CLIFFS,
 };
 use std::cell::RefCell;
 use std::path::Path;
@@ -94,6 +96,7 @@ fn pii_redaction_is_idempotent_and_preserves_multiline_crlf_and_lf() {
         "-----BEGIN PRIVATE KEY-----\nMIIEvAIBADANBgkq\n-----END PRIVATE KEY-----\nafter",
         "mailto:security@osmund.uk (ops@osmund.uk), [AKIAIOSFODNN7EXAMPLE]",
         r#"{"note":"alice@osmund.uk","token":"ghp_secret123","password":"hunter2","path":"/home/jordan/.ssh"}"#,
+        "C:\\£££££££ /home/£££ £££,£££",
     ];
 
     for sample in samples {
@@ -241,24 +244,208 @@ fn cross_os_linux_windows_headless_full_ce_plus_and_theme_lifecycle() {
 }
 
 #[test]
+fn sha256_matches_nist_fips_180_4_test_vectors() {
+    assert_eq!(
+        sha256_hex(b""),
+        "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    );
+    assert_eq!(
+        sha256_hex(b"abc"),
+        "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+    );
+    // Exact 56-byte message boundary (forces two 64-byte compression blocks)
+    assert_eq!(
+        sha256_hex(b"abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq"),
+        "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1"
+    );
+    assert_eq!(
+        sha256_hex(b"abcdefghbcdefghicdefghijdefghijkefghijklfghijklmghijklmnhijklmnoijklmnopjklmnopqklmnopqrlmnopqrsmnopqrstnopqrstu"),
+        "cf5b16a778af8380036ce59e7b0492370b249b11e8f07a51afac45037afee9d1"
+    );
+}
+
+#[test]
+fn theme_serializers_match_generated_linux_toml_byte_for_byte_and_emit_valid_shell_json() {
+    let core_dir = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap()
+        .parent()
+        .unwrap();
+
+    for palette in builtin_osmund_themes() {
+        let linux_dir = core_dir.join("themes").join("linux").join(palette.id);
+        let expected_theme = std::fs::read_to_string(linux_dir.join("theme.toml")).unwrap();
+        let expected_colors = std::fs::read_to_string(linux_dir.join("colors.toml")).unwrap();
+        assert_eq!(
+            palette.to_linux_theme_toml(),
+            expected_theme.replace("\r\n", "\n")
+        );
+        assert_eq!(
+            palette.to_linux_colors_toml(),
+            expected_colors.replace("\r\n", "\n")
+        );
+
+        let shell_json = palette.to_shell_json();
+        assert!(shell_json.contains(&format!("\"id\":\"{}\"", palette.id)));
+        assert!(shell_json.contains(&format!("\"appearance\":\"{}\"", palette.appearance.as_str())));
+        for (key, hex) in palette.tokens() {
+            assert!(shell_json.contains(&format!("\"{key}\":\"{hex}\"")));
+        }
+    }
+}
+
+#[test]
+fn cli_contract_matches_commands_json_and_handles_legacy_unix_and_windows_aliases() {
+    let core_dir = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap()
+        .parent()
+        .unwrap();
+    let cli_spec = std::fs::read_to_string(core_dir.join("cli-spec").join("commands.json"))
+        .expect("commands.json must exist");
+    assert!(cli_spec.contains(&format!("\"cli\": \"{CANONICAL_CLI_NAME}\"")));
+    for alias in LEGACY_CLI_ALIASES {
+        assert!(cli_spec.contains(&format!("\"{alias}\"")));
+    }
+    for cmd in CliCommand::ALL {
+        assert!(cli_spec.contains(&format!("\"{}\"", cmd.as_str())));
+        assert!(cli_spec.contains(cmd.description()));
+        assert_eq!(cmd.to_string().parse::<CliCommand>().unwrap(), cmd);
+    }
+
+    assert!(is_canonical_or_legacy_cli("/usr/bin/osmund"));
+    assert!(is_canonical_or_legacy_cli(r"C:\Program Files\OSmund\obuntu-win.exe"));
+    assert!(is_canonical_or_legacy_cli("obuntu"));
+    assert!(!is_canonical_or_legacy_cli("/bin/bash"));
+
+    let inv = parse_cli_invocation(["/usr/bin/obuntu", "audit", "--ce-plus", "--json"]).unwrap();
+    assert!(inv.invoked_as_legacy_alias);
+    assert_eq!(inv.command, CliCommand::Audit);
+    assert_eq!(inv.args, vec!["--ce-plus", "--json"]);
+
+    let native = parse_cli_invocation([r"C:\OSmund\osmund.exe", "theme", "light"]).unwrap();
+    assert!(!native.invoked_as_legacy_alias);
+    assert_eq!(native.command, CliCommand::Theme);
+    assert_eq!(native.args, vec!["light"]);
+    assert!(parse_cli_invocation(["osmund", "nonexistent"]).is_err());
+}
+
+#[test]
+fn audit_and_health_json_exports_are_redacted_deterministic_and_sha256_attested() {
+    let snap = HealthSnapshot {
+        os: OsKind::Linux,
+        hostname: "dev-alice@osmund.uk".into(),
+        idle_ram_mb: 640,
+        telemetry_disabled: true,
+        active_theme_id: DEFAULT_DARK_THEME_ID.into(),
+    };
+    let snap_json = snap.to_json();
+    assert!(snap_json.contains("\"os\":\"linux\""));
+    assert!(snap_json.contains("<REDACTED_EMAIL>"));
+    assert!(!snap_json.contains("alice@osmund.uk"));
+
+    let sys_snap = SystemSnapshot {
+        id: "snap-42".into(),
+        created_utc: "2026-12-29T16:00:00Z".into(),
+        description: "pre-patch /home/jordan/cfg \"quoted\"\nline2".into(),
+    };
+    let sys_json = sys_snap.to_json();
+    assert!(sys_json.contains("/home/<REDACTED_USER>/cfg"));
+    assert!(sys_json.contains("\\\"quoted\\\"\\nline2"));
+    assert_eq!(encode_json_string("a\x07b\\c"), "\"a\\u0007b\\\\c\"");
+
+    let report = AuditReport {
+        os: OsKind::Windows,
+        standard: CE_PLUS_STANDARD,
+        findings: CePlusControl::ALL
+            .into_iter()
+            .map(|control| AuditFinding {
+                control,
+                status: ControlStatus::Pass,
+                evidence: format!("verified {} with ghp_secret999", control.id()),
+            })
+            .collect(),
+    };
+    let d1 = report.sha256_evidence_digest();
+    let d2 = report.redacted().sha256_evidence_digest();
+    assert_eq!(d1.len(), 64);
+    assert_eq!(d1, d2);
+
+    let json = report.to_json();
+    assert!(json.contains("\"passed\":true"));
+    assert!(json.contains("\"complete_ce_plus_pass\":true"));
+    assert!(json.contains(&format!("\"evidence_sha256\":\"{d1}\"")));
+    assert!(!json.contains("ghp_secret999"));
+    assert!(json.contains("<REDACTED_SECRET>"));
+}
+
+#[test]
+fn luhn_payment_card_redaction_and_stats_avoid_false_positives() {
+    let raw = "paid with 4111-1111-1111-1111 and {\"card\":\"5500000000000004\"} for ops@osmund.uk via ghp_tok123 at /home/alice/receipt invalid_luhn=4111-1111-1111-1112 order_id=1234567890123456";
+    let (clean, stats) = redact_pii_with_stats(raw);
+    assert!(!clean.contains("4111-1111-1111-1111"));
+    assert!(!clean.contains("5500000000000004"));
+    assert!(clean.contains("4111-1111-1111-1112"));
+    assert!(clean.contains("order_id=1234567890123456"));
+    assert_eq!(
+        stats,
+        RedactionStats {
+            secrets: 1,
+            emails: 1,
+            users: 1,
+            cards: 2,
+        }
+    );
+    assert_eq!(stats.total(), 5);
+    assert_eq!(redact_pii(&clean), clean);
+}
+
+#[test]
 #[ignore = "run with `cargo test --release -- --ignored --nocapture` to print hot-path throughput"]
 fn bench_redact_pii_throughput() {
     use std::hint::black_box;
     use std::time::Instant;
 
-    let sample = "2026-12-29T15:00:00Z WARN osmund-mcp user=jordan@osmund.uk Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjMifQ.sig12345 path=/home/jordan/.config/osmund token=ghp_1234567890abcdef\n";
-    let iters: u64 = 50_000;
-    let start = Instant::now();
-    let mut bytes_processed = 0usize;
+    let secret_sample = "2026-12-29T15:00:00Z WARN osmund-mcp user=jordan@osmund.uk Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjMifQ.sig12345 path=/home/jordan/.config/osmund token=ghp_1234567890abcdef\n";
+    let clean_sample = "2026-12-29T15:00:00Z INFO osmund-core health check passed hostname=osmund-workstation idle_ram_mb=620 active_theme=osmund-admiralty telemetry_disabled=true ce_plus=pass\n";
+    let iters: u64 = 100_000;
+
+    let start_secret = Instant::now();
+    let mut secret_bytes = 0usize;
     for _ in 0..iters {
-        let out = redact_pii(black_box(sample));
-        bytes_processed += black_box(out.len());
+        let out = redact_pii(black_box(secret_sample));
+        secret_bytes += black_box(out.len());
     }
-    let elapsed = start.elapsed();
-    let mb_per_sec = ((sample.len() as u64 * iters) as f64 / (1024.0 * 1024.0)) / elapsed.as_secs_f64();
-    let ns_per_op = elapsed.as_nanos() as f64 / iters as f64;
+    let elapsed_secret = start_secret.elapsed();
+    let secret_mibs =
+        ((secret_sample.len() as u64 * iters) as f64 / (1024.0 * 1024.0)) / elapsed_secret.as_secs_f64();
+
+    let start_clean = Instant::now();
+    let mut clean_bytes = 0usize;
+    for _ in 0..iters {
+        let out = osmund_core::redact_pii_cow(black_box(clean_sample));
+        assert!(matches!(out, std::borrow::Cow::Borrowed(_)));
+        clean_bytes += black_box(out.len());
+    }
+    let elapsed_clean = start_clean.elapsed();
+    let clean_mibs =
+        ((clean_sample.len() as u64 * iters) as f64 / (1024.0 * 1024.0)) / elapsed_clean.as_secs_f64();
+
+    let payload = vec![0x5au8; 64 * 1024];
+    let sha_iters: u64 = 1_000;
+    let start_sha = Instant::now();
+    let mut sha_acc = 0u8;
+    for _ in 0..sha_iters {
+        let d = osmund_core::sha256(black_box(&payload));
+        sha_acc ^= black_box(d[0]);
+    }
+    let elapsed_sha = start_sha.elapsed();
+    let sha_mibs =
+        ((payload.len() as u64 * sha_iters) as f64 / (1024.0 * 1024.0)) / elapsed_sha.as_secs_f64();
+
     eprintln!(
-        "[bench osmund-core] redact_pii: {iters} iters in {:?} ({ns_per_op:.1} ns/call, {mb_per_sec:.1} MiB/s, out_bytes={bytes_processed})",
-        elapsed
+        "[bench osmund-core] redact_pii(secret): {:.1} ns/call ({secret_mibs:.1} MiB/s, bytes={secret_bytes}); redact_pii(clean): {:.1} ns/call ({clean_mibs:.1} MiB/s, bytes={clean_bytes}); sha256(64KiB): {sha_mibs:.1} MiB/s (acc={sha_acc})",
+        elapsed_secret.as_nanos() as f64 / iters as f64,
+        elapsed_clean.as_nanos() as f64 / iters as f64,
     );
 }
