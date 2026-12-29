@@ -1,6 +1,9 @@
-//! `osmund-abi-core`: shared zero-Wine host adapter traits implemented once per host OS
-//! (Wayland/Vulkan/PipeWire on Linux, Win32/DX12/WASAPI on Windows) and consumed by both
-//! `runtimes/mac-aot` (macOS `.app`) and `runtimes/win-aot` (Windows `.exe`/`.msi`).
+//! `osmund-abi-core`: ZERO-COST compile-time contract ONLY (zero `dyn`, zero vtables,
+//! zero heap allocations, zero runtime wrapper overhead).
+//!
+//! `mac-aot` and `win-aot` call Vulkan/Wayland/PipeWire/Win32/DX12 directly via static
+//! monomorphised associated types (`#[inline(always)]`) so LLVM emits identical machine
+//! code to hand-written OS calls.
 
 use osmund_core::OsKind;
 
@@ -29,12 +32,16 @@ pub trait AudioBackend {
     fn sample_rate_hz(&self) -> u32;
 }
 
-/// Host platform adapter injected into both `mac-aot` and `win-aot`.
+/// Zero-cost static host adapter (associated types -> full monomorphisation & LLVM inlining).
 pub trait RuntimeHostAdapter {
-    fn host_os(&self) -> OsKind;
-    fn supports_format(&self, fmt: GuestBinaryFormat) -> bool;
-    fn surface(&self) -> &dyn SurfaceBackend;
-    fn audio(&self) -> &dyn AudioBackend;
+    type Surface: SurfaceBackend;
+    type Audio: AudioBackend;
+
+    const HOST_OS: OsKind;
+
+    fn supports_format(fmt: GuestBinaryFormat) -> bool;
+    fn surface(&self) -> &Self::Surface;
+    fn audio(&self) -> &Self::Audio;
 }
 
 #[cfg(test)]
