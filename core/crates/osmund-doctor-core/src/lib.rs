@@ -13,6 +13,7 @@ pub mod context;
 pub mod crypto;
 pub mod ingest;
 pub mod json;
+pub mod mcp;
 pub mod migrate;
 pub mod playbooks;
 pub mod probes;
