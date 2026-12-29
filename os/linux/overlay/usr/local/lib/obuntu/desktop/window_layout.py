@@ -15,7 +15,6 @@ import os
 import pathlib
 import re
 import subprocess
-from typing import Any, Callable
 
 LAYOUTS: tuple[str, ...] = ("freedom", "stacked", "tiling", "master")
 DEFAULT_LAYOUT = "tiling"
