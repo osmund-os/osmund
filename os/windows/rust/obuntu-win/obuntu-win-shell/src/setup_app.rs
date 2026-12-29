@@ -314,7 +314,7 @@ fn trigger_action(hwnd: HWND, action: SetupAction) {
                 SetupAction::CycleTheme => {
                     if !st.theme_ids.is_empty() {
                         st.theme_idx = (st.theme_idx + 1) % st.theme_ids.len();
-                        if let Ok(cat) = ThemeCatalog::embedded() {
+                        if let Ok(cat) = ThemeCatalog::shared() {
                             if let Some(t) = cat.get(&st.theme_ids[st.theme_idx]) {
                                 st.theme = t.clone();
                             }

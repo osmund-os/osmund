@@ -2171,7 +2171,7 @@ fn execute_palette_action(action: &PaletteAction) {
             }
         }
         PaletteAction::SwitchTheme(id) => {
-            if let Ok(cat) = ThemeCatalog::embedded() {
+            if let Ok(cat) = ThemeCatalog::shared() {
                 if let Some(t) = cat.get(id) {
                     let cur = default_state_root().join("current");
                     let flea = std::env::var("APPDATA")

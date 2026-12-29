@@ -262,7 +262,7 @@ fn main() {
         "theme" => {
             let sub = args.get(1).map(String::as_str).unwrap_or("list");
             if sub == "list" {
-                let cat = ThemeCatalog::embedded().expect("embedded themes");
+                let cat = ThemeCatalog::shared().expect("embedded themes");
                 for id in cat.list_ids() {
                     if let Some(t) = cat.get(&id) {
                         println!("{:<24} {:<6} {}", t.id, t.mode, t.name);
@@ -310,7 +310,7 @@ fn main() {
             }
             #[cfg(not(windows))]
             {
-                let cat = ThemeCatalog::embedded().expect("themes");
+                let cat = ThemeCatalog::shared().expect("themes");
                 match cat.get(id) {
                     Some(t) => println!(
                         "[linux-preview] Theme '{}' ({}) valid (mode={}, accent={})",
@@ -408,10 +408,10 @@ fn main() {
             }
             #[cfg(not(windows))]
             {
-                let appx = BloatAppxManifest::embedded().unwrap();
-                let svcs = ServicesManifest::embedded().unwrap();
-                let priv_m = PrivacyManifest::embedded().unwrap();
-                let ce = CePlusManifest::embedded().unwrap();
+                let appx = BloatAppxManifest::shared().unwrap();
+                let svcs = ServicesManifest::shared().unwrap();
+                let priv_m = PrivacyManifest::shared().unwrap();
+                let ce = CePlusManifest::shared().unwrap();
                 println!(
                     "obuntu-win audit (Linux host check): {} protected AppX guards, {} protected service guards, {} privacy policies, {} CE+ rules",
                     appx.protected_never_remove.len(),
@@ -431,8 +431,8 @@ fn main() {
             }
             #[cfg(not(windows))]
             {
-                let appx = BloatAppxManifest::embedded().unwrap();
-                let svcs = ServicesManifest::embedded().unwrap();
+                let appx = BloatAppxManifest::shared().unwrap();
+                let svcs = ServicesManifest::shared().unwrap();
                 println!(
                     "[linux-dry-run] Profile {}: {} removable AppX, {} tunable services, {} tasks",
                     profile.as_str(),
@@ -532,7 +532,7 @@ fn main() {
             }
             #[cfg(not(windows))]
             {
-                let svcs = ServicesManifest::embedded().unwrap();
+                let svcs = ServicesManifest::shared().unwrap();
                 println!(
                     "[linux-dry-run] slim: {} deep services, {} per-user, {} OEM, {} AutoLoggers, {} caps, {} features (compact_os={compact_os}, winsxs={winsxs}, prune_drivers={prune_drivers}, no_hiberfil={no_hiberfil}, cap_pagefile={cap_pagefile_mb:?}, no_caps={no_caps}, no_autologgers={no_autologgers}, no_defender_tune={no_defender_tune})",
                     svcs.tunable_services(profile, keep_xbox, true).len(),
@@ -826,7 +826,7 @@ fn main() {
             }
             #[cfg(not(windows))]
             {
-                let svcs = ServicesManifest::embedded().unwrap();
+                let svcs = ServicesManifest::shared().unwrap();
                 println!(
                     "[linux-dry-run] boot-optimize: {} delayed-autostart candidates, {} telemetry AutoLoggers, {} bloat tasks",
                     svcs.safe_boot_delayed_services().len(),
@@ -902,8 +902,8 @@ fn main() {
             }
             #[cfg(not(windows))]
             {
-                let svcs = ServicesManifest::embedded().unwrap();
-                let priv_m = PrivacyManifest::embedded().unwrap();
+                let svcs = ServicesManifest::shared().unwrap();
+                let priv_m = PrivacyManifest::shared().unwrap();
                 println!(
                     "[linux] bloat-audit scans {} slimmable services, {} OEM services, {} telemetry AutoLoggers, {} privacy policies & superseded OEM DriverStore on Windows",
                     svcs.tunable_services(profile, keep_xbox, true).len(),

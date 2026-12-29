@@ -1370,7 +1370,7 @@ pub fn soft_reload_pnp_drivers(class_name: &str, dry_run: bool) -> Result<usize,
 
 /// Live-restarts a user-mode service cleanly via Win32 SCM (zero PowerShell!), strictly refusing protected services.
 pub fn restart_safe_user_service(service_name: &str, dry_run: bool) -> Result<(), String> {
-    let manifest = obuntu_win_core::manifests::ServicesManifest::embedded()?;
+    let manifest = obuntu_win_core::manifests::ServicesManifest::shared()?;
     if manifest.is_protected(service_name) {
         return Err(format!(
             "Refusing to stop/restart protected core security/system service '{service_name}'."

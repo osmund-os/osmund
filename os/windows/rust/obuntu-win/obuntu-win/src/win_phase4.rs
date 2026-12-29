@@ -783,7 +783,7 @@ pub fn storage_cli(args: &[String], dry_run: bool, as_json: bool) -> Result<(), 
 
 pub fn service_cli(args: &[String], dry_run: bool, as_json: bool) -> Result<(), String> {
     let sub = args.get(1).map(String::as_str).unwrap_or("list");
-    let svcs = ServicesManifest::embedded()?;
+    let svcs = ServicesManifest::shared()?;
     match sub {
         "start" | "stop" | "disable" | "demand" => {
             let name = args

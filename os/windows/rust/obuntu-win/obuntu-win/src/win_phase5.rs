@@ -495,7 +495,7 @@ pub fn tasks_cli(args: &[String], dry_run: bool, as_json: bool) -> Result<(), St
             Ok(())
         }
         "bloat" => {
-            let svcs = ServicesManifest::embedded()?;
+            let svcs = ServicesManifest::shared()?;
             if as_json {
                 println!(
                     "{}",
