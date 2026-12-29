@@ -108,7 +108,7 @@
       <pre id="linux-apt-cmd">curl -fsSL https://osmund.uk/osmund-archive-keyring.gpg \
   | sudo tee /usr/share/keyrings/osmund.gpg &gt;/dev/null
 
-echo "deb [signed-by=/usr/share/keyrings/osmund.gpg] https://osmund.uk noble main" \
+echo "deb [signed-by=/usr/share/keyrings/osmund.gpg] https://osmund.uk resolute main" \
   | sudo tee /etc/apt/sources.list.d/osmund.list
 
 sudo apt update &amp;&amp; sudo apt install -y osmund-desktop</pre>

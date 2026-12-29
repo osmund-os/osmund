@@ -7,13 +7,16 @@ import {
   onRequest,
 } from "../functions/_middleware.js";
 
-test("detects APT, GPG keyring, and /fix endpoints accurately", () => {
+test("detects APT, GPG keyring, overlay, backports, and /fix endpoints accurately", () => {
   for (const p of [
-    "/dists/noble/InRelease",
-    "/dists/noble/main/binary-amd64/Packages.gz",
+    "/dists/resolute/InRelease",
+    "/dists/resolute/main/binary-amd64/Packages.gz",
     "/pool/main/o/osmund-core/osmund-core_1.0.0_amd64.deb",
     "/osmund-archive-keyring.gpg",
     "/obuntu-archive-keyring.gpg",
+    "/obuntu-overlay.tar.gz",
+    "/obuntu-overlay.tar.gz.asc",
+    "/security-backports/status.json",
     "/fix",
     "/fix/apt",
   ]) {

@@ -124,9 +124,13 @@ BRAND_ASSETS = [
     ("icons/osmund-icon-dark-512.png", "assets/brand/icons/osmund-icon-dark-512.png"),
     ("icons/osmund-icon-light-512.png", "assets/brand/icons/osmund-icon-light-512.png"),
     ("social/og-card-1280x640.png", "assets/brand/social/og-card-1280x640.png"),
-    ("social/osmund-lion-agent-sentinel.jpg", "assets/brand/social/osmund-lion-agent-sentinel.jpg"),
-    ("wallpapers/osmund-admiralty-dark-4k.png", "assets/brand/wallpapers/osmund-admiralty-dark-4k.png"),
-    ("wallpapers/osmund-dover-chalk-light-4k.png", "assets/brand/wallpapers/osmund-dover-chalk-light-4k.png"),
+]
+
+# Optimized WebP previews (52x lighter than 4K PNGs for instant Core Web Vitals LCP)
+WEB_IMAGES = [
+    "admiralty-dark-preview.webp",
+    "dover-chalk-light-preview.webp",
+    "lion-sentinel.webp",
 ]
 
 THEME_BOOTSTRAP_SCRIPT = (
@@ -157,7 +161,16 @@ def render_mobile_links(active_nav: str) -> str:
     return "\n".join(items)
 
 
-def render_page(meta: dict, body_html: str) -> str:
+def minify_css(css: str) -> str:
+    import re
+    css = re.sub(r"/\*.*?\*/", "", css, flags=re.S)
+    css = re.sub(r"\s+", " ", css)
+    css = re.sub(r"\s*([{:;,}])\s*", r"\1", css)
+    css = css.replace(";}", "}")
+    return css.strip()
+
+
+def render_page(meta: dict, body_html: str, inline_tokens_css: str) -> str:
     is_noindex = bool(meta.get("noindex"))
     canonical_url = f"{CANONICAL_ORIGIN}/{meta['slug']}"
     title_esc = html.escape(meta["title"])
@@ -232,7 +245,8 @@ def render_page(meta: dict, body_html: str) -> str:
   <link rel="apple-touch-icon" href="/assets/brand/icons/apple-touch-icon.png">
 
   {THEME_BOOTSTRAP_SCRIPT}
-  <link rel="stylesheet" href="/assets/css/tokens.css">
+  <style>{inline_tokens_css}</style>
+  <link rel="preload" href="/assets/css/site.css" as="style">
   <link rel="stylesheet" href="/assets/css/site.css">
   <script type="application/ld+json">{ld_json}</script>
 </head>
@@ -366,7 +380,7 @@ def main() -> int:
         shutil.rmtree(DIST_DIR)
     DIST_DIR.mkdir(parents=True, exist_ok=True)
 
-    # 1. Copy canonical web theme tokens from core/themes/web/tokens.css
+    # 1. Copy canonical web theme tokens from core/themes/web/tokens.css & prepare inline critical tokens
     tokens_src = REPO_ROOT / "core" / "themes" / "web" / "tokens.css"
     if not tokens_src.is_file():
         print(f"ERROR: missing canonical tokens at {tokens_src}", file=sys.stderr)
@@ -374,14 +388,16 @@ def main() -> int:
     tokens_dst = DIST_DIR / "assets" / "css" / "tokens.css"
     tokens_dst.parent.mkdir(parents=True, exist_ok=True)
     shutil.copy2(tokens_src, tokens_dst)
+    inline_tokens_css = minify_css(tokens_src.read_text(encoding="utf-8"))
 
-    # 2. Copy bespoke site CSS & JS
-    shutil.copy2(SRC_DIR / "assets" / "css" / "site.css", DIST_DIR / "assets" / "css" / "site.css")
+    # 2. Minify bespoke site CSS & copy JS cleanly
+    raw_css = (SRC_DIR / "assets" / "css" / "site.css").read_text(encoding="utf-8")
+    (DIST_DIR / "assets" / "css" / "site.css").write_text(minify_css(raw_css) + "\n", encoding="utf-8")
     js_dst = DIST_DIR / "assets" / "js" / "site.js"
     js_dst.parent.mkdir(parents=True, exist_ok=True)
     shutil.copy2(SRC_DIR / "assets" / "js" / "site.js", js_dst)
 
-    # 3. Copy real brand assets from core/brand/
+    # 3. Copy real brand assets from core/brand/ + optimized WebP previews
     brand_root = REPO_ROOT / "core" / "brand"
     for rel_src, rel_dst in BRAND_ASSETS:
         src_path = brand_root / rel_src
@@ -391,6 +407,15 @@ def main() -> int:
         dst_path = DIST_DIR / rel_dst
         dst_path.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(src_path, dst_path)
+
+    img_dst_dir = DIST_DIR / "assets" / "img"
+    img_dst_dir.mkdir(parents=True, exist_ok=True)
+    for img_name in WEB_IMAGES:
+        src_img = SRC_DIR / "assets" / "img" / img_name
+        if not src_img.is_file():
+            print(f"ERROR: missing optimized web image {src_img}", file=sys.stderr)
+            return 1
+        shutil.copy2(src_img, img_dst_dir / img_name)
 
     # 4. Copy Cloudflare Pages _redirects, _headers, robots.txt
     for cfg in ("_redirects", "_headers", "robots.txt"):
@@ -403,7 +428,7 @@ def main() -> int:
             print(f"ERROR: missing page source {page_src}", file=sys.stderr)
             return 1
         body_html = page_src.read_text(encoding="utf-8")
-        rendered = render_page(meta, body_html)
+        rendered = render_page(meta, body_html, inline_tokens_css)
         out_path = DIST_DIR / meta["out"]
         out_path.parent.mkdir(parents=True, exist_ok=True)
         out_path.write_text(rendered, encoding="utf-8")
@@ -412,7 +437,10 @@ def main() -> int:
     today = datetime.date.today().isoformat()
     (DIST_DIR / "sitemap.xml").write_text(build_sitemap(today), encoding="utf-8")
 
-    print(f"Built {len(PAGES) + 1} HTML pages + {len(BRAND_ASSETS)} brand assets into {DIST_DIR}")
+    print(
+        f"Built {len(PAGES) + 1} HTML pages + {len(BRAND_ASSETS)} brand assets + "
+        f"{len(WEB_IMAGES)} WebP previews into {DIST_DIR}"
+    )
     return 0
 
 

@@ -131,7 +131,7 @@ sudo dd if=osmund-26.04-amd64.iso of=/dev/sdX bs=4M status=progress oflag=sync</
           <pre id="dl-apt-cmd">curl -fsSL https://osmund.uk/osmund-archive-keyring.gpg \
   | sudo tee /usr/share/keyrings/osmund.gpg &gt;/dev/null
 
-echo "deb [signed-by=/usr/share/keyrings/osmund.gpg] https://osmund.uk noble main" \
+echo "deb [signed-by=/usr/share/keyrings/osmund.gpg] https://osmund.uk resolute main" \
   | sudo tee /etc/apt/sources.list.d/osmund.list
 
 sudo apt update &amp;&amp; sudo apt install -y osmund-desktop
@@ -219,19 +219,21 @@ osmund doctor --headless</pre>
         <div class="desktop-frame" aria-label="Browser desktop preview">
           <img
             class="desktop-wallpaper only-dark"
-            src="/assets/brand/wallpapers/osmund-admiralty-dark-4k.png"
+            src="/assets/img/admiralty-dark-preview.webp"
             alt="OSmund Admiralty Dark preview"
-            width="1600"
-            height="900"
+            width="1280"
+            height="720"
             loading="lazy"
+            decoding="async"
           >
           <img
             class="desktop-wallpaper only-light"
-            src="/assets/brand/wallpapers/osmund-dover-chalk-light-4k.png"
+            src="/assets/img/dover-chalk-light-preview.webp"
             alt="OSmund White Cliffs of Dover Light preview"
-            width="1600"
-            height="900"
+            width="1280"
+            height="720"
             loading="lazy"
+            decoding="async"
           >
           <div class="desktop-topbar">
             <div class="desktop-workspaces">
