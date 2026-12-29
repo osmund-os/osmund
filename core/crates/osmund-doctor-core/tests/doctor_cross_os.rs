@@ -422,4 +422,45 @@ fn bench_redaction_json_fingerprint_and_journal_pipeline() {
         m_el.as_micros() as f64 / (m_iters as f64 * 2.0),
         m_el.as_micros() as f64 / m_iters as f64
     );
+
+    #[cfg(unix)]
+    {
+        use osmund_doctor_core::mcp::{probe_unix_socket_endpoint, serve_unix_socket};
+        use std::thread;
+        use std::time::Duration;
+        let sock_root = std::env::temp_dir().join(format!("osmund-doctor-sock-bench-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&sock_root);
+        let sock = sock_root.join("osmund-doctor.sock");
+        let s_paths = DoctorPaths::under(&sock_root);
+        let sock_srv = sock.clone();
+        let home_srv = sock_root.clone();
+        let n_conns = 200usize;
+        let h = thread::spawn(move || {
+            let _ = serve_unix_socket(&sock_srv, OsKind::Linux, s_paths, Redactor::default(), home_srv, Some(n_conns));
+        });
+        for _ in 0..50 {
+            if sock.exists() {
+                break;
+            }
+            thread::sleep(Duration::from_millis(2));
+        }
+        let t_u = Instant::now();
+        let mut ok_cnt = 0usize;
+        for _ in 0..n_conns {
+            if let Some(r) = probe_unix_socket_endpoint("osmund-doctor", &sock) {
+                if r.responsive {
+                    ok_cnt += 1;
+                }
+            }
+        }
+        let u_el = t_u.elapsed();
+        let _ = h.join();
+        let _ = std::fs::remove_dir_all(&sock_root);
+        assert_eq!(ok_cnt, n_conns);
+        eprintln!(
+            "[bench mcp-unix-rtt]  {:.2} us/conn ({} live AF_UNIX ping roundtrips)",
+            u_el.as_micros() as f64 / n_conns as f64,
+            n_conns
+        );
+    }
 }

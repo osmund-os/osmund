@@ -67,6 +67,18 @@ pub struct McpEndpointSpec {
     pub fallback_argv: Option<Vec<String>>,
 }
 
+/// Canonical AF_UNIX semantic MCP socket path matching `osmund-linux::semantic_mcp::SemanticSockets`
+/// (`$XDG_RUNTIME_DIR/osmund-doctor.sock`, falling back to `/run/osmund/osmund-doctor.sock`).
+pub fn osmund_doctor_socket_path() -> PathBuf {
+    if let Ok(rt) = std::env::var("XDG_RUNTIME_DIR") {
+        let trimmed = rt.trim();
+        if !trimmed.is_empty() {
+            return PathBuf::from(trimmed).join("osmund-doctor.sock");
+        }
+    }
+    PathBuf::from("/run/osmund/osmund-doctor.sock")
+}
+
 /// Canonical OSmund local semantic MCP endpoints (`osmund-shell mcp`, `osmund-wm mcp`, `osmund mcp`).
 pub fn canonical_local_mcp_endpoints() -> Vec<McpEndpointSpec> {
     vec![
@@ -247,9 +259,158 @@ impl DoctorProbe for McpEndpointHealthProbe {
     }
 }
 
+/// Probe a live AF_UNIX semantic MCP socket (e.g. `$XDG_RUNTIME_DIR/osmund-doctor.sock`,
+/// `osmund-shell.sock`, `osmund-wm.sock`) with a `<1 ms` JSON-RPC 2.0 `ping`.
+#[cfg(unix)]
+pub fn probe_unix_socket_endpoint(name: &str, sock_path: &Path) -> Option<McpEndpointResult> {
+    use std::os::unix::net::UnixStream;
+    use std::time::Duration;
+
+    if !sock_path.exists() {
+        return None;
+    }
+    let t0 = Instant::now();
+    let mut stream = match UnixStream::connect(sock_path) {
+        Ok(s) => s,
+        Err(e) => {
+            return Some(McpEndpointResult {
+                name: name.to_string(),
+                installed: true,
+                responsive: false,
+                protocol_version: String::new(),
+                latency_us: t0.elapsed().as_micros() as u64,
+                detail: format!("unix socket connect failed: {e}"),
+            });
+        }
+    };
+    let timeout = Some(Duration::from_millis(250));
+    let _ = stream.set_read_timeout(timeout);
+    let _ = stream.set_write_timeout(timeout);
+
+    let req = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\",\"params\":{}}\n";
+    if let Err(e) = stream.write_all(req.as_bytes()).and_then(|_| stream.flush()) {
+        return Some(McpEndpointResult {
+            name: name.to_string(),
+            installed: true,
+            responsive: false,
+            protocol_version: String::new(),
+            latency_us: t0.elapsed().as_micros() as u64,
+            detail: format!("unix socket write failed: {e}"),
+        });
+    }
+    let mut reader = std::io::BufReader::new(stream);
+    let mut line = String::new();
+    let read_res = reader.read_line(&mut line);
+    let latency_us = t0.elapsed().as_micros() as u64;
+    let ok = match read_res {
+        Ok(n) if n > 0 => parse_json(line.trim())
+            .ok()
+            .and_then(|v| v.as_object().map(|o| o.contains_key("result")))
+            .unwrap_or(false),
+        _ => false,
+    };
+    Some(McpEndpointResult {
+        name: name.to_string(),
+        installed: true,
+        responsive: ok,
+        protocol_version: "2025-06-18".to_string(),
+        latency_us,
+        detail: if ok {
+            "ok (AF_UNIX)".to_string()
+        } else {
+            "unix socket ping failed or invalid JSON-RPC response".to_string()
+        },
+    })
+}
+
+/// Serve Zero-Vision JSON-RPC 2.0 MCP requests on an AF_UNIX socket (`0600` permissions)
+/// for `<0.05 ms` local IPC with `osmund-linux`'s `SemanticMcpAggregator`.
+///
+/// Accepts `max_connections` (`None` = run forever) so unit tests can run bounded sessions cleanly.
+#[cfg(unix)]
+pub fn serve_unix_socket(
+    sock_path: &Path,
+    os: OsKind,
+    paths: DoctorPaths,
+    redactor: Redactor,
+    home_dir: PathBuf,
+    max_connections: Option<usize>,
+) -> std::io::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    use std::os::unix::net::UnixListener;
+    use std::time::Duration;
+
+    if let Some(parent) = sock_path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    if sock_path.exists() {
+        let _ = std::fs::remove_file(sock_path);
+    }
+    let listener = UnixListener::bind(sock_path)?;
+    let _ = std::fs::set_permissions(sock_path, std::fs::Permissions::from_mode(0o600));
+
+    let store = ProblemStore::new(paths);
+    let verify_cmd = |argv: &[&str]| crate::probes::run_readonly_command(argv);
+    let mut handled = 0usize;
+
+    for conn in listener.incoming() {
+        let Ok(stream) = conn else {
+            continue;
+        };
+        let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+        let _ = stream.set_write_timeout(Some(Duration::from_secs(2)));
+        let Ok(writer_stream) = stream.try_clone() else {
+            continue;
+        };
+        let reader = std::io::BufReader::new(stream);
+        let mut exec_step = |_argv: &[String]| -> (i32, String) {
+            (
+                2,
+                "socket server is read-only unless explicit CLI --yes execution is used"
+                    .to_string(),
+            )
+        };
+        let ctx = DoctorMcpContext {
+            os,
+            store: &store,
+            redactor: &redactor,
+            home_dir: home_dir.clone(),
+            cleanup_options: None,
+            open_paths: None,
+            storage_probe: None,
+            mcp_probe: None,
+            ce_plus_audit: None,
+            exec_step: &mut exec_step,
+            verify_cmd: &verify_cmd,
+        };
+        let mut server = DoctorMcpServer::new(ctx);
+        let _ = server.serve_stdio(reader, writer_stream);
+
+        handled += 1;
+        if let Some(limit) = max_connections {
+            if handled >= limit {
+                break;
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Probe a live stdio MCP endpoint with a JSON-RPC 2.0 `initialize` + `ping` sequence.
-/// Measures warm `ping` round-trip latency in microseconds once the child responds to `initialize`.
+/// On Unix, prefers an already-listening `$XDG_RUNTIME_DIR/<name>.sock` AF_UNIX socket (`<0.05 ms`),
+/// falling back to a stdio handshake if no socket is present.
 pub fn probe_live_stdio_endpoint(spec: &McpEndpointSpec) -> McpEndpointResult {
+    #[cfg(unix)]
+    if let Ok(rt) = std::env::var("XDG_RUNTIME_DIR") {
+        let trimmed = rt.trim();
+        if !trimmed.is_empty() {
+            let sock = PathBuf::from(trimmed).join(format!("{}.sock", spec.name));
+            if let Some(res) = probe_unix_socket_endpoint(&spec.name, &sock) {
+                return res;
+            }
+        }
+    }
+
     let candidates: Vec<&[String]> = match &spec.fallback_argv {
         Some(fb) => vec![spec.argv.as_slice(), fb.as_slice()],
         None => vec![spec.argv.as_slice()],
@@ -674,6 +835,13 @@ impl<'a> DoctorMcpServer<'a> {
             "ping" => Some(rpc_result(&id_val, JsonValue::Object(JsonObject::new()))),
             "tools/list" => Some(self.handle_tools_list(&id_val)),
             "tools/call" => Some(self.handle_tools_call(&id_val, params)),
+            // Shorthand semantic router methods (used by osmund-linux SemanticMcpAggregator over AF_UNIX)
+            "observe" | "find" | "probe" | "fix" | "cleanup" | "audit_ce_plus" => {
+                let mut call_params = JsonObject::new();
+                call_params.insert("name", JsonValue::from(method));
+                call_params.insert("arguments", JsonValue::Object(params.clone()));
+                Some(self.handle_tools_call(&id_val, &call_params))
+            }
             _ => Some(rpc_error(
                 &id_val,
                 JSONRPC_METHOD_NOT_FOUND,
@@ -877,6 +1045,7 @@ impl<'a> DoctorMcpServer<'a> {
         let mut o = JsonObject::new();
         o.insert("server", JsonValue::from("osmund-doctor"));
         o.insert("mode", JsonValue::from("zero-vision-semantic"));
+        o.insert("vision_tokens", JsonValue::Int(0));
         o.insert("os", JsonValue::from(self.ctx.os.as_str()));
         o.insert("enabled", JsonValue::Bool(cfg.enabled));
         o.insert("problems_total", JsonValue::from(problems.len()));
