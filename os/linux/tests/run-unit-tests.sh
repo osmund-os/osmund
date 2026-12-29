@@ -113,6 +113,7 @@ run "qml-smoke-installer" bash "$ROOT/tests/qml-smoke-installer.sh"
 run "test-privacy-hwctl.sh" bash "$ROOT/tests/test-privacy-hwctl.sh"
 run "test-fail2ban-log-idle.sh" bash "$ROOT/tests/test-fail2ban-log-idle.sh"
 run "test-greeter-exit-and-shutdown.sh" bash "$ROOT/tests/test-greeter-exit-and-shutdown.sh"
+run "test-apply-branding-idempotent.sh" bash "$ROOT/tests/test-apply-branding-idempotent.sh"
 run "test-needrestart-scans.sh" bash "$ROOT/tests/test-needrestart-scans.sh"
 run "test-security-backports.sh" bash "$ROOT/tests/test-security-backports.sh"
 
