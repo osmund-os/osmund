@@ -5,6 +5,7 @@
 //! All hot-path contracts in this crate are static-dispatch friendly (zero `dyn`) and
 //! compiled with `#![forbid(unsafe_code)]`.
 
+use std::borrow::Cow;
 use std::collections::HashSet;
 use std::fmt;
 use std::str::FromStr;
@@ -463,13 +464,26 @@ pub fn redact_pii(input: &str) -> String {
     redact_tokens_preserving_whitespace(&without_pem)
 }
 
-fn redact_pem_blocks(input: &str) -> String {
+#[inline]
+fn starts_with_ignore_ascii_case(haystack: &str, prefix: &str) -> bool {
+    haystack.len() >= prefix.len()
+        && haystack.as_bytes()[..prefix.len()].eq_ignore_ascii_case(prefix.as_bytes())
+}
+
+#[inline]
+fn ends_with_ignore_ascii_case(haystack: &str, suffix: &str) -> bool {
+    haystack.len() >= suffix.len()
+        && haystack.as_bytes()[haystack.len() - suffix.len()..]
+            .eq_ignore_ascii_case(suffix.as_bytes())
+}
+
+fn redact_pem_blocks(input: &str) -> Cow<'_, str> {
     const BEGIN_PREFIX: &str = "-----BEGIN ";
     const PRIVATE_KEY_SUFFIX: &str = "PRIVATE KEY-----";
     const END_PREFIX: &str = "-----END ";
 
     if !input.contains(PRIVATE_KEY_SUFFIX) {
-        return input.to_string();
+        return Cow::Borrowed(input);
     }
 
     let mut out = String::with_capacity(input.len());
@@ -502,10 +516,10 @@ fn redact_pem_blocks(input: &str) -> String {
             }
         }
         // Truncated private key block: redact through the end of input so key material never leaks.
-        return out;
+        return Cow::Owned(out);
     }
     out.push_str(rest);
-    out
+    Cow::Owned(out)
 }
 
 fn redact_tokens_preserving_whitespace(input: &str) -> String {
@@ -577,9 +591,9 @@ fn is_already_redacted(token: &str) -> bool {
     matches!(trimmed, REDACTED_SECRET | REDACTED_EMAIL | REDACTED_USER)
 }
 
-fn redact_single_token(token: &str) -> String {
+fn redact_single_token(token: &str) -> Cow<'_, str> {
     if is_already_redacted(token) {
-        return token.to_string();
+        return Cow::Borrowed(token);
     }
 
     // Handle inline `Authorization:Bearer` / `key=value` assignments first.
@@ -587,34 +601,40 @@ fn redact_single_token(token: &str) -> String {
         let (_, clean_key, _) = split_wrappers(key);
         if is_assignment_key(clean_key) && !value.is_empty() {
             if is_already_redacted(value) {
-                return token.to_string();
+                return Cow::Borrowed(token);
             }
             if is_sensitive_key(clean_key) {
                 let (lead, core, trail) = split_wrappers(value);
                 if !core.is_empty() {
-                    return format!("{key}={lead}{REDACTED_SECRET}{trail}");
+                    return Cow::Owned(format!("{key}={lead}{REDACTED_SECRET}{trail}"));
                 }
             }
-            let redacted_val = redact_single_token(value);
-            return format!("{key}={redacted_val}");
+            return match redact_single_token(value) {
+                Cow::Borrowed(_) => Cow::Borrowed(token),
+                Cow::Owned(redacted_val) => Cow::Owned(format!("{key}={redacted_val}")),
+            };
         }
     }
 
-    // Handle `mailto:<email>`
+    // Handle `mailto:<email>` and inline `header:secret` such as `token:ghp_...`
     if let Some((prefix, rest)) = token.split_once(':') {
         let (p_lead, clean_prefix, p_trail) = split_wrappers(prefix);
-        if p_trail.is_empty() && is_assignment_key(clean_prefix) && !rest.is_empty() && !rest.starts_with("//") {
+        if p_trail.is_empty()
+            && is_assignment_key(clean_prefix)
+            && !rest.is_empty()
+            && !rest.starts_with("//")
+        {
             if clean_prefix.eq_ignore_ascii_case("mailto") {
                 if is_already_redacted(rest) {
-                    return token.to_string();
+                    return Cow::Borrowed(token);
                 }
                 let (r_lead, r_core, r_trail) = split_wrappers(rest);
                 if is_email_address(r_core) {
-                    return format!("{p_lead}{clean_prefix}:{r_lead}{REDACTED_EMAIL}{r_trail}");
+                    return Cow::Owned(format!("{p_lead}{clean_prefix}:{r_lead}{REDACTED_EMAIL}{r_trail}"));
                 }
             } else {
                 if is_already_redacted(rest) {
-                    return token.to_string();
+                    return Cow::Borrowed(token);
                 }
                 let (r_lead, r_core, r_trail) = split_wrappers(rest);
                 if !r_core.is_empty()
@@ -622,10 +642,14 @@ fn redact_single_token(token: &str) -> String {
                     && !r_core.eq_ignore_ascii_case("bearer")
                     && !r_core.eq_ignore_ascii_case("basic")
                 {
-                    return format!("{p_lead}{clean_prefix}:{r_lead}{REDACTED_SECRET}{r_trail}");
+                    return Cow::Owned(format!(
+                        "{p_lead}{clean_prefix}:{r_lead}{REDACTED_SECRET}{r_trail}"
+                    ));
                 }
                 if is_email_address(r_core) {
-                    return format!("{p_lead}{clean_prefix}:{r_lead}{REDACTED_EMAIL}{r_trail}");
+                    return Cow::Owned(format!(
+                        "{p_lead}{clean_prefix}:{r_lead}{REDACTED_EMAIL}{r_trail}"
+                    ));
                 }
             }
         }
@@ -633,28 +657,28 @@ fn redact_single_token(token: &str) -> String {
 
     let (lead, core, trail) = split_wrappers(token);
     if core.is_empty() {
-        return token.to_string();
+        return Cow::Borrowed(token);
     }
 
     // Handle URL embedded credentials: `scheme://user:pass@host/path`
     if let Some(redacted_url) = redact_url_credentials(core) {
-        return format!("{lead}{redacted_url}{trail}");
+        return Cow::Owned(format!("{lead}{redacted_url}{trail}"));
     }
 
     // Handle Linux `/home/<user>` and Windows `C:\Users\<user>` paths
     if let Some(redacted_path) = redact_home_path(core) {
-        return format!("{lead}{redacted_path}{trail}");
+        return Cow::Owned(format!("{lead}{redacted_path}{trail}"));
     }
 
     if is_secret_token(core) {
-        return format!("{lead}{REDACTED_SECRET}{trail}");
+        return Cow::Owned(format!("{lead}{REDACTED_SECRET}{trail}"));
     }
 
     if is_email_address(core) {
-        return format!("{lead}{REDACTED_EMAIL}{trail}");
+        return Cow::Owned(format!("{lead}{REDACTED_EMAIL}{trail}"));
     }
 
-    token.to_string()
+    Cow::Borrowed(token)
 }
 
 fn split_wrappers(token: &str) -> (&str, &str, &str) {
@@ -683,32 +707,37 @@ fn is_assignment_key(key: &str) -> bool {
 }
 
 fn is_sensitive_key(key: &str) -> bool {
-    let lower = key.to_ascii_lowercase();
-    matches!(
-        lower.as_str(),
-        "password"
-            | "passwd"
-            | "pwd"
-            | "secret"
-            | "client_secret"
-            | "api_key"
-            | "apikey"
-            | "access_token"
-            | "refresh_token"
-            | "auth_token"
-            | "private_key"
-            | "token"
-            | "bearer"
-            | "cookie"
-            | "session_id"
-            | "session_token"
-    ) || lower.ends_with("_token")
-        || lower.ends_with("_secret")
-        || lower.ends_with("_password")
-        || lower.ends_with("_passwd")
-        || lower.ends_with("_api_key")
-        || lower.ends_with("_apikey")
-        || lower.ends_with("_private_key")
+    const EXACT: [&str; 16] = [
+        "password",
+        "passwd",
+        "pwd",
+        "secret",
+        "client_secret",
+        "api_key",
+        "apikey",
+        "access_token",
+        "refresh_token",
+        "auth_token",
+        "private_key",
+        "token",
+        "bearer",
+        "cookie",
+        "session_id",
+        "session_token",
+    ];
+    const SUFFIXES: [&str; 7] = [
+        "_token",
+        "_secret",
+        "_password",
+        "_passwd",
+        "_api_key",
+        "_apikey",
+        "_private_key",
+    ];
+    EXACT.iter().any(|k| key.eq_ignore_ascii_case(k))
+        || SUFFIXES
+            .iter()
+            .any(|s| ends_with_ignore_ascii_case(key, s))
 }
 
 fn redact_url_credentials(core: &str) -> Option<String> {
@@ -762,10 +791,10 @@ fn redact_home_path(core: &str) -> Option<String> {
             let user = &after_users[..user_end];
             if !user.is_empty()
                 && user != REDACTED_USER
-                && !matches!(
-                    user.to_ascii_lowercase().as_str(),
-                    "public" | "default" | "default user" | "all users"
-                )
+                && !user.eq_ignore_ascii_case("public")
+                && !user.eq_ignore_ascii_case("default")
+                && !user.eq_ignore_ascii_case("default user")
+                && !user.eq_ignore_ascii_case("all users")
             {
                 let prefix = &core[..9];
                 let suffix = &after_users[user_end..];
@@ -778,8 +807,6 @@ fn redact_home_path(core: &str) -> Option<String> {
 }
 
 fn is_secret_token(core: &str) -> bool {
-    let lower = core.to_ascii_lowercase();
-
     const PREFIXES: [&str; 17] = [
         "ghp_",
         "gho_",
@@ -801,36 +828,36 @@ fn is_secret_token(core: &str) -> bool {
     ];
     if PREFIXES
         .iter()
-        .any(|p| lower.starts_with(p) && core.len() > p.len())
+        .any(|p| core.len() > p.len() && starts_with_ignore_ascii_case(core, p))
     {
         return true;
     }
 
-    if lower.starts_with("glpat-") && core.len() > 6 {
+    if core.len() > 6 && starts_with_ignore_ascii_case(core, "glpat-") {
         return true;
     }
 
-    if lower.starts_with("npm_") && core.len() >= 10 {
+    if core.len() >= 10 && starts_with_ignore_ascii_case(core, "npm_") {
         return true;
     }
 
     // AWS Access Key IDs: `AKIA...` (or lowercase test fixtures) / `ASIA...` (20-char alnum)
-    if lower.starts_with("akia")
-        && core.len() >= 8
+    if core.len() >= 8
+        && starts_with_ignore_ascii_case(core, "akia")
         && core.bytes().all(|b| b.is_ascii_alphanumeric())
     {
         return true;
     }
-    if core.starts_with("ASIA")
-        && core.len() >= 16
+    if core.len() >= 16
+        && core.starts_with("ASIA")
         && core.bytes().all(|b| b.is_ascii_alphanumeric())
     {
         return true;
     }
 
     // Google API keys: `AIza...`
-    if core.starts_with("AIza")
-        && core.len() >= 20
+    if core.len() >= 20
+        && core.starts_with("AIza")
         && core
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
@@ -839,7 +866,7 @@ fn is_secret_token(core: &str) -> bool {
     }
 
     // JWTs: `eyJ<b64>.<b64>.<b64>`
-    if core.starts_with("eyJ") && core.len() >= 20 {
+    if core.len() >= 20 && core.starts_with("eyJ") {
         let mut parts = core.split('.');
         if let (Some(h), Some(p), Some(s), None) =
             (parts.next(), parts.next(), parts.next(), parts.next())
@@ -879,22 +906,24 @@ fn is_email_address(core: &str) -> bool {
     if domain.starts_with('.') || domain.ends_with('.') || domain.contains("..") {
         return false;
     }
-    let labels: Vec<&str> = domain.split('.').collect();
-    if labels.len() < 2 {
-        return false;
-    }
-    let tld = labels[labels.len() - 1];
-    if tld.len() < 2 || !tld.bytes().all(|b| b.is_ascii_alphabetic()) {
-        return false;
-    }
-    labels.iter().all(|label| {
-        !label.is_empty()
-            && !label.starts_with('-')
-            && !label.ends_with('-')
-            && label
+    let mut label_count = 0usize;
+    let mut last_label = "";
+    for label in domain.split('.') {
+        if label.is_empty()
+            || label.starts_with('-')
+            || label.ends_with('-')
+            || !label
                 .bytes()
                 .all(|b| b.is_ascii_alphanumeric() || b == b'-')
-    })
+        {
+            return false;
+        }
+        label_count += 1;
+        last_label = label;
+    }
+    label_count >= 2
+        && last_label.len() >= 2
+        && last_label.bytes().all(|b| b.is_ascii_alphabetic())
 }
 
 #[cfg(test)]

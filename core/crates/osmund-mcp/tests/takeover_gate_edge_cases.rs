@@ -180,3 +180,47 @@ fn guarded_driver_blocks_when_disabled_extends_active_bursts_and_surfaces_driver
         Err(GuardError::Driver("synthetic click failure".into()))
     );
 }
+
+#[test]
+#[ignore = "run with `cargo test --release -- --ignored --nocapture` to print hot-path throughput"]
+fn bench_takeover_gate_and_guarded_driver_zero_dyn() {
+    use std::hint::black_box;
+    use std::time::Instant;
+
+    let mut gate = TakeoverGate::new(SafetyPolicy::default());
+    gate.mark_armed(10_000);
+    let iters: u64 = 10_000_000;
+    let start = Instant::now();
+    let mut allowed = 0u64;
+    for i in 0..iters {
+        let decision = gate.evaluate(black_box(10_000 + (i & 15)), black_box(false), black_box(false));
+        if decision == GateDecision::Allow {
+            allowed += 1;
+        }
+    }
+    let gate_elapsed = start.elapsed();
+    let gate_ns = gate_elapsed.as_nanos() as f64 / iters as f64;
+    assert_eq!(allowed, iters);
+
+    let mut guarded = GuardedComputerDriver::new(RecordingDriver::new(), SafetyPolicy::default());
+    guarded.gate_mut().mark_armed(10_000);
+    let click_iters: u64 = 5_000_000;
+    let start_click = Instant::now();
+    for i in 0..click_iters {
+        guarded
+            .click(
+                black_box(10_000 + (i >> 18)),
+                black_box("btn"),
+                false,
+                false,
+            )
+            .unwrap();
+    }
+    let click_elapsed = start_click.elapsed();
+    let click_ns = click_elapsed.as_nanos() as f64 / click_iters as f64;
+    assert_eq!(guarded.inner().click_calls.get(), click_iters as u32);
+    eprintln!(
+        "[bench osmund-mcp] TakeoverGate::evaluate: {gate_ns:.2} ns/op ({iters} iters in {:?}); GuardedComputerDriver::click: {click_ns:.2} ns/op ({click_iters} iters in {:?})",
+        gate_elapsed, click_elapsed
+    );
+}

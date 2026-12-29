@@ -153,3 +153,50 @@ fn bounded_crash_report_never_leaks_secrets_at_truncation_boundary() {
     let empty_bound = RedactedCrashReport::from_raw_bounded(OsKind::Headless, "agent", raw, 0);
     assert!(empty_bound.sanitized_excerpt.is_empty());
 }
+
+#[test]
+#[ignore = "run with `cargo test --release -- --ignored --nocapture` to compare zero-dyn vs dyn"]
+fn bench_static_doctor_runner_vs_dynamic_engine() {
+    use std::hint::black_box;
+    use std::time::Instant;
+
+    struct FastProbe;
+    impl DoctorProbe for FastProbe {
+        fn probe_name(&self) -> &'static str {
+            "fast"
+        }
+        fn run(&self) -> Vec<DoctorFinding> {
+            Vec::new()
+        }
+    }
+
+    let iters: u64 = 5_000_000;
+
+    let static_runner = StaticDoctorRunner::new((FastProbe, FastProbe), NoopFixer);
+    let start_static = Instant::now();
+    let mut static_count = 0usize;
+    for _ in 0..iters {
+        static_count += black_box(static_runner.diagnose().len());
+    }
+    let static_elapsed = start_static.elapsed();
+
+    let mut dyn_engine = DoctorEngine::new();
+    dyn_engine.add_probe(Box::new(FastProbe));
+    dyn_engine.add_probe(Box::new(FastProbe));
+    let start_dyn = Instant::now();
+    let mut dyn_count = 0usize;
+    for _ in 0..iters {
+        dyn_count += black_box(dyn_engine.diagnose().len());
+    }
+    let dyn_elapsed = start_dyn.elapsed();
+
+    assert_eq!(static_count, 0);
+    assert_eq!(dyn_count, 0);
+    let static_ns = static_elapsed.as_nanos() as f64 / iters as f64;
+    let dyn_ns = dyn_elapsed.as_nanos() as f64 / iters as f64;
+    let speedup = dyn_elapsed.as_secs_f64() / static_elapsed.as_secs_f64().max(1e-12);
+    eprintln!(
+        "[bench osmund-doctor-core] diagnose ({iters} iters): StaticDoctorRunner(zero-dyn)={static_ns:.2} ns/op ({:?}) vs DoctorEngine(Box<dyn>)={dyn_ns:.2} ns/op ({:?}) => {speedup:.2}x speedup",
+        static_elapsed, dyn_elapsed
+    );
+}

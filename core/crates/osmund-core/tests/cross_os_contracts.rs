@@ -233,3 +233,26 @@ fn cross_os_linux_windows_headless_full_ce_plus_and_theme_lifecycle() {
         assert!(wcag_contrast_ratio(palette.fg, palette.bg).unwrap() >= 7.0);
     }
 }
+
+#[test]
+#[ignore = "run with `cargo test --release -- --ignored --nocapture` to print hot-path throughput"]
+fn bench_redact_pii_throughput() {
+    use std::hint::black_box;
+    use std::time::Instant;
+
+    let sample = "2026-12-29T15:00:00Z WARN osmund-mcp user=jordan@osmund.uk Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjMifQ.sig12345 path=/home/jordan/.config/osmund token=ghp_1234567890abcdef\n";
+    let iters: u64 = 50_000;
+    let start = Instant::now();
+    let mut bytes_processed = 0usize;
+    for _ in 0..iters {
+        let out = redact_pii(black_box(sample));
+        bytes_processed += black_box(out.len());
+    }
+    let elapsed = start.elapsed();
+    let mb_per_sec = ((sample.len() as u64 * iters) as f64 / (1024.0 * 1024.0)) / elapsed.as_secs_f64();
+    let ns_per_op = elapsed.as_nanos() as f64 / iters as f64;
+    eprintln!(
+        "[bench osmund-core] redact_pii: {iters} iters in {:?} ({ns_per_op:.1} ns/call, {mb_per_sec:.1} MiB/s, out_bytes={bytes_processed})",
+        elapsed
+    );
+}
