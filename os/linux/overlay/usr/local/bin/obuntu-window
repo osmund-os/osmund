@@ -260,7 +260,7 @@ def close_setting() -> str:
     return v if v in ("app", "window") else "app"
 
 
-PROTECTED = {"Hyprland", "quickshell", "qs", "obuntu-session", "systemd", "greetd", "Xwayland"}
+PROTECTED = {"Hyprland", "osmund-shell", "quickshell", "qs", "obuntu-session", "systemd", "greetd", "Xwayland"}
 
 
 def close_window(addr: str | None) -> int:

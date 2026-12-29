@@ -106,7 +106,7 @@ pub fn is_quickshell_pid(pid: u32) -> bool {
         return false;
     }
     fs::read_to_string(format!("/proc/{pid}/comm"))
-        .map(|s| s.trim() == "quickshell")
+        .map(|s| matches!(s.trim(), "osmund-shell" | "quickshell"))
         .unwrap_or(false)
 }
 

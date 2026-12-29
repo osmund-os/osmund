@@ -71,6 +71,7 @@ ours_running() {
 if command -v obuntu-spacedock >/dev/null 2>&1 && pgrep -u "$(id -u)" -f spacedock >/dev/null 2>&1; then
   obuntu-spacedock stop >/dev/null 2>&1 || true
 fi
+kill_ours osmund-shell
 kill_ours quickshell
 kill_ours waybar
 
@@ -100,32 +101,36 @@ start_waybar() {
   nohup waybar -c "${XDG_CONFIG_HOME:-$HOME/.config}/waybar/config.jsonc" -s "${XDG_CONFIG_HOME:-$HOME/.config}/waybar/style.css" >"$WB_LOG" 2>&1 &
 }
 
-if ! command -v quickshell >/dev/null 2>&1 || [[ ! -f "$QS_CONFIG" ]]; then
+# Prefer pure-Bloodlang OSmund Shell (`osmund-shell`) as the default shell host,
+# falling back to legacy `quickshell` if not yet installed, and finally Waybar.
+SHELL_BIN="${OSMUND_SHELL_BIN:-}"
+if [[ -z "$SHELL_BIN" ]]; then
+  if command -v osmund-shell >/dev/null 2>&1; then
+    SHELL_BIN="osmund-shell"
+  elif command -v quickshell >/dev/null 2>&1; then
+    SHELL_BIN="quickshell"
+  fi
+fi
+
+if [[ -z "$SHELL_BIN" || ! -f "$QS_CONFIG" ]]; then
   start_waybar
   exit 0
 fi
 
 : >"$QS_LOG"
 
-# Supervisor: keep Quickshell alive for the life of this Wayland display.
-# Quickshell exits when PipeWire restarts ("Pipewire error ... connection
-# error"), on QML crashes, etc.; without this the bar, dock and every overlay
-# silently disappeared until the next login. Fast repeated failures (e.g. the
-# exec-once race, a broken user config) fall back to Waybar.
+# Supervisor: keep OSmund Shell / Quickshell alive for the life of this Wayland display.
+# Fast repeated failures (e.g. the exec-once race, a broken user config) fall back to Waybar.
 (
-  # No errexit in here: a crashed quickshell makes `wait` non-zero, which must
+  # No errexit in here: a crashed shell makes `wait` non-zero, which must
   # not kill the supervisor itself.
   set +e
   trap 'kill "$qs_pid" 2>/dev/null; exit 0' TERM INT
   fast_fails=0
   while :; do
     started=$(date +%s)
-    # Quickshell is Wayland-only: never let a "wayland;xcb" session default
-    # silently drop it onto XWayland.
-    # Qt finds no icon theme by itself here (qt6ct is optional): use the one chosen for apps, or names
-    # such as web-browser and utilities-terminal have no picture in the launcher and dock.
     icons="$(gsettings get org.gnome.desktop.interface icon-theme 2>/dev/null | tr -d "'")"
-    QS_ICON_THEME="${icons:-Adwaita}" QT_QPA_PLATFORM=wayland quickshell -p "$QS_CONFIG" >>"$QS_LOG" 2>&1 &
+    QS_ICON_THEME="${icons:-Adwaita}" QT_QPA_PLATFORM=wayland "$SHELL_BIN" -p "$QS_CONFIG" >>"$QS_LOG" 2>&1 &
     qs_pid=$!
     wait "$qs_pid"
     rc=$?
@@ -136,9 +141,9 @@ fi
     else
       fast_fails=0
     fi
-    echo "obuntu-shell-launcher: quickshell exited (rc=${rc}), restart #${fast_fails}" >>"$QS_LOG"
+    echo "obuntu-shell-launcher: ${SHELL_BIN} exited (rc=${rc}), restart #${fast_fails}" >>"$QS_LOG"
     if (( fast_fails >= 5 )); then
-      echo "obuntu-shell-launcher: quickshell keeps failing, falling back to Waybar" >>"$QS_LOG"
+      echo "obuntu-shell-launcher: ${SHELL_BIN} keeps failing, falling back to Waybar" >>"$QS_LOG"
       start_waybar
       exit 0
     fi

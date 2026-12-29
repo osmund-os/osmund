@@ -402,7 +402,7 @@ pub async fn walk_active_window(cfg: WalkConfig) -> Result<Vec<AtspiElement>, St
                     .await
                     .ok()?;
                 let name = acc.get_property::<String>("Name").await.unwrap_or_default().to_lowercase();
-                if name.contains("quickshell") {
+                if name.contains("quickshell") || name.contains("osmund-shell") {
                     return None;
                 }
                 let prio = if t_pid != 0 && pid == t_pid {
@@ -562,8 +562,8 @@ async fn verify_node_safe(conn: &Connection, bus: &str, path: &str) -> Result<()
         .await
         .map_err(|e| format!("application Name failed: {e}"))?
         .to_lowercase();
-    if app_name.contains("quickshell") {
-        return Err("refused: Quickshell application".into());
+    if app_name.contains("quickshell") || app_name.contains("osmund-shell") {
+        return Err("refused: OSmund shell application".into());
     }
     Ok(())
 }

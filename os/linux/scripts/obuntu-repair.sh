@@ -148,7 +148,7 @@ UBUNTU_PKGS=(
   gnome-keyring libpam-gnome-keyring bubblewrap libfuse2t64 squashfs-tools
   git python3 python3-yaml python3-venv curl ca-certificates gnupg cpio desktop-file-utils plymouth plymouth-theme-spinner
 )
-OBUNTU_PKGS=(osmund-core osmund-desktop osmund-security osmund-ai osmund-workstation quickshell waypilot-core obuntu-doctor obuntu-flea)
+OBUNTU_PKGS=(osmund-core osmund-desktop osmund-security osmund-ai osmund-workstation osmund-shell waypilot-core obuntu-doctor obuntu-flea)
 installed() { dpkg-query -W -f='${Status}' "$1" 2>/dev/null | grep -q 'install ok installed'; }
 
 MISSING=(); for p in "${UBUNTU_PKGS[@]}"; do installed "$p" || MISSING+=("$p"); done
@@ -234,7 +234,7 @@ if ! installed greetd; then
 else
   use_graphical=0
   if [[ "$GREETER" == graphical || "$GREETER" == auto ]] && [[ -x /usr/local/bin/obuntu-greeter ]] \
-     && command -v quickshell >/dev/null && command -v Hyprland >/dev/null; then
+     && (command -v osmund-shell >/dev/null || command -v quickshell >/dev/null) && command -v Hyprland >/dev/null; then
     use_graphical=1
   fi
   [[ "$GREETER" == tui ]] && use_graphical=0
@@ -319,7 +319,7 @@ if command -v systemd-analyze >/dev/null 2>&1; then
 fi
 FAILED="$(systemctl --failed --no-legend --plain 2>/dev/null | awk '{print $1}' | tr '\n' ' ')"
 [[ -n "$FAILED" ]] && warn "failed units: $FAILED(see: systemctl status <unit>)" || ok "no failed units"
-for c in Hyprland quickshell tuigreet greetd; do command -v "$c" >/dev/null && ok "$c available" || warn "$c not found"; done
+for c in Hyprland osmund-shell quickshell tuigreet greetd; do command -v "$c" >/dev/null && ok "$c available" || warn "$c not found"; done
 
 # ---------------------------------------------------------------------------
 echo

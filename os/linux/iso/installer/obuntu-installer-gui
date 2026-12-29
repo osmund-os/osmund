@@ -146,6 +146,8 @@ EOF
     echo "[obuntu-installer-gui] Bootstrapping Wayland GUI runtime strictly offline from ${ISO_ROOT}..."
     DEBIAN_FRONTEND=noninteractive "${apt_cmd[@]}" update || return 1
     DEBIAN_FRONTEND=noninteractive "${apt_cmd[@]}" install -y --no-install-recommends \
+      cage osmund-shell qt6-wayland \
+      || DEBIAN_FRONTEND=noninteractive "${apt_cmd[@]}" install -y --no-install-recommends \
       cage quickshell qt6-wayland || return 1
     # Crisp UI fonts (also cached in /cdrom/obuntu-offline); best-effort so mock/minimal repos still work.
     DEBIAN_FRONTEND=noninteractive "${apt_cmd[@]}" install -y --no-install-recommends \

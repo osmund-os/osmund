@@ -23,7 +23,7 @@ SNAP_DIR = pathlib.Path("/var/lib/snapd/desktop/applications")
 
 # Same list as obuntu-remove-apps: packages that are never removed, whatever apt would like to take along.
 PROTECT_RE = re.compile(
-    r"^(obuntu-.*|quickshell|waypilot-core|hyprland|hyprlock|hypridle|hyprpaper|greetd|tuigreet|foot|flea|thunar|"
+    r"^(osmund-.*|obuntu-.*|quickshell|waypilot-core|hyprland|hyprlock|hypridle|hyprpaper|greetd|tuigreet|foot|flea|thunar|"
     r"network-manager|pipewire|wireplumber|bluez|ufw|apparmor|auditd|fail2ban|polkitd|linux-.*|systemd.*|sudo|"
     r"apt|dpkg|libc6|python3|bash|grub.*|cryptsetup.*|lvm2|nvidia-.*|ubuntu-minimal|ubuntu-standard|"
     r"mako-notifier|fuzzel|xdg-desktop-portal.*)$")
