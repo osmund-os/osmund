@@ -12,7 +12,6 @@
   "gaps_in_px": 8,
   "gaps_out_px": 12,
   "border_px": 1,
-  "flea_layout": "flea",
   "preferred_theme": "osmund-liquid-glass",
   "addon_id": "osmund-layout-macos"
 }

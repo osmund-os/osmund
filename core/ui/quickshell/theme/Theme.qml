@@ -284,8 +284,7 @@ Singleton {
         titlebar_buttons: "right-icons",
         gaps_in_px: 6,
         gaps_out_px: 10,
-        border_px: 1,
-        flea_layout: "flea"
+        border_px: 1
     })
     property var layout: t.defaultLayout
     readonly property string barPosition: String((t.layout && t.layout.bar) || "top")

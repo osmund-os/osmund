@@ -601,7 +601,6 @@ fn declarative_layout_manifests_match_rust_presets_and_paths() {
     assert_eq!(std::mem::size_of::<osmund_core::LauncherStyle>(), 1);
     assert_eq!(std::mem::size_of::<osmund_core::WindowLayoutMode>(), 1);
     assert_eq!(std::mem::size_of::<osmund_core::TitlebarButtons>(), 1);
-    assert_eq!(std::mem::size_of::<osmund_core::FleaLayoutMode>(), 1);
 }
 
 #[test]

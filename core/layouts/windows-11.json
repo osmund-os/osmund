@@ -1,7 +1,7 @@
 {
   "id": "windows-11",
   "display_name": "Windows 11",
-  "description": "1:1 Windows 11 look & feel — 48px centered bottom taskbar with Start menu, right tray/clock, floating/Snap windows, and Explorer Flea layout.",
+  "description": "1:1 Windows 11 look & feel — 48px centered bottom taskbar with Start menu, right tray/clock, and floating/Snap windows.",
   "bar": "bottom",
   "bar_height_px": 48,
   "taskbar": "centered",
@@ -12,6 +12,5 @@
   "gaps_in_px": 0,
   "gaps_out_px": 0,
   "border_px": 1,
-  "flea_layout": "explorer",
   "addon_id": "osmund-layout-windows-11"
 }

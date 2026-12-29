@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Unified OSmund Linux CLI implementing `core/cli-spec/commands.json`:
-#   status | doctor | audit | theme | mcp | computer | ai | snapshot
+#   status | doctor | audit | theme | layout | mcp | computer | ai | snapshot
 # plus full 100% backward compatibility with all legacy `obuntu <subcommand>` commands.
 set -euo pipefail
 
@@ -35,6 +35,7 @@ Core OSmund Commands (core/cli-spec/commands.json):
   doctor             Diagnose and repair (--fix) shell, MCP registration, themes, and policies
   audit              Run Cyber Essentials Plus v3.3.1 checks (--ce-plus) and export evidence
   theme              Switch coordinated dark/light themes (osmund theme dark | light | list | <id>)
+  layout             Switch or manage declarative desktop layouts (osmund layout list | set <id> | current | install | remove)
   mcp                Start local/computer MCP servers or register across AI clients (osmund mcp register)
   computer           Semantic desktop control & pilot safety commands (observe, stop, resume)
   ai                 Local-first LLM planner, hardware probe, and idle-sleep model manager
@@ -88,6 +89,109 @@ cmd_status() {
     printf '  Theme:      %s\n' "$theme"
     printf '  APT Origin: https://osmund.uk\n'
   fi
+}
+
+cmd_layout() {
+  if tool="$(find_tool osmund-layout)"; then
+    exec "$tool" "$@"
+  elif tool="$(find_tool obuntu-layout)"; then
+    exec "$tool" "$@"
+  fi
+
+  local cfg_home="${XDG_CONFIG_HOME:-$HOME/.config}"
+  local primary_cur="${cfg_home}/osmund/current/layout.json"
+  local legacy_cur="${cfg_home}/obuntu/current/layout.json"
+  local addon_dir="${cfg_home}/osmund/layouts"
+  local sys_dir="${OSMUND_LAYOUTS_DIR:-/usr/share/osmund/layouts}"
+  if [[ ! -d "$sys_dir" && -d "${BIN_DIR}/../../../../../core/layouts" ]]; then
+    sys_dir="${BIN_DIR}/../../../../../core/layouts"
+  fi
+
+  local sub="${1:-current}"
+  shift || true
+  case "$sub" in
+    list)
+      local found=0 f
+      for dir in "$sys_dir" "$addon_dir"; do
+        [[ -d "$dir" ]] || continue
+        for f in "$dir"/*.json; do
+          [[ -f "$f" ]] || continue
+          basename "$f" .json
+          found=1
+        done
+      done | sort -u
+      if [[ "$found" -eq 0 ]]; then
+        printf '%s\n' osmund windows-11 omarchy ubuntu macos
+      fi
+      ;;
+    current)
+      local active="$primary_cur"
+      [[ -f "$active" ]] || active="$legacy_cur"
+      if [[ -f "$active" ]]; then
+        if [[ "${1:-}" == "--json" ]]; then
+          cat "$active"
+        else
+          sed -n 's/.*"id"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$active" | head -n1
+        fi
+      else
+        printf 'osmund\n'
+      fi
+      ;;
+    set)
+      local id="${1:-}"
+      if [[ -z "$id" ]]; then
+        echo "osmund layout set: missing layout id (try: osmund | windows-11 | omarchy | ubuntu | macos)" >&2
+        exit 2
+      fi
+      local src=""
+      if [[ -f "${addon_dir}/${id}.json" ]]; then
+        src="${addon_dir}/${id}.json"
+      elif [[ -f "${sys_dir}/${id}.json" ]]; then
+        src="${sys_dir}/${id}.json"
+      else
+        echo "osmund layout set: unknown layout '${id}' (run 'osmund layout list')" >&2
+        exit 1
+      fi
+      mkdir -p "$(dirname "$primary_cur")" "$(dirname "$legacy_cur")"
+      cp "$src" "${primary_cur}.tmp" && mv -f "${primary_cur}.tmp" "$primary_cur"
+      cp "$src" "${legacy_cur}.tmp" && mv -f "${legacy_cur}.tmp" "$legacy_cur"
+      printf 'Layout switched to: %s\n' "$id"
+      ;;
+    install)
+      local src="${1:-}"
+      if [[ -z "$src" || ! -f "$src" ]]; then
+        echo "osmund layout install: provide an existing layout JSON file path" >&2
+        exit 2
+      fi
+      local id
+      id="$(sed -n 's/.*"id"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$src" | head -n1)"
+      if [[ -z "$id" || ! "$id" =~ ^[a-z0-9][a-z0-9-]*$ ]]; then
+        echo "osmund layout install: invalid or missing lowercase 'id' in ${src}" >&2
+        exit 1
+      fi
+      mkdir -p "$addon_dir"
+      cp "$src" "${addon_dir}/${id}.json"
+      printf 'Installed add-on layout: %s\n' "$id"
+      ;;
+    remove)
+      local id="${1:-}"
+      if [[ -z "$id" ]]; then
+        echo "osmund layout remove: missing add-on layout id" >&2
+        exit 2
+      fi
+      if [[ -f "${addon_dir}/${id}.json" ]]; then
+        rm -f "${addon_dir}/${id}.json"
+        printf 'Removed add-on layout: %s\n' "$id"
+      else
+        echo "osmund layout remove: add-on layout '${id}' not found in ${addon_dir}" >&2
+        exit 1
+      fi
+      ;;
+    *)
+      echo "osmund layout: unknown subcommand '${sub}' (use list | current | set <id> | install <path> | remove <id>)" >&2
+      exit 2
+      ;;
+  esac
 }
 
 cmd="${1:-help}"
@@ -155,6 +259,9 @@ case "$cmd" in
         exec "$tool" "$@"
         ;;
     esac
+    ;;
+  layout)
+    cmd_layout "$@"
     ;;
   mcp)
     exec_tool obuntu-mcp "$@"

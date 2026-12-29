@@ -2,7 +2,7 @@
 //! Cross-OS declarative shell & compositor layout system (`LayoutSpec` + zero-`dyn` `ShellLayoutAdapter`).
 //!
 //! Enables instant (`<50ms`), config-only, zero-bloat look-and-feel switching across Linux,
-//! Windows, Bloodlang `osmund-shell`, `osmund-wm`, Quickshell, and Flea via
+//! Windows, Bloodlang `osmund-shell`, `osmund-wm`, and Quickshell via
 //! `~/.config/osmund/current/layout.json` (with `~/.config/obuntu/current/layout.json` compat mirror).
 
 use crate::{is_safe_path_segment, push_json_string};
@@ -195,36 +195,6 @@ impl FromStr for TitlebarButtons {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum FleaLayoutMode {
-    Flea,
-    Explorer,
-    Commander,
-}
-
-impl FleaLayoutMode {
-    #[inline(always)]
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Flea => "flea",
-            Self::Explorer => "explorer",
-            Self::Commander => "commander",
-        }
-    }
-}
-
-impl FromStr for FleaLayoutMode {
-    type Err = String;
-    fn from_str(s: &str) -> Result<Self, Self::Err> {
-        match s.trim().to_ascii_lowercase().as_str() {
-            "flea" => Ok(Self::Flea),
-            "explorer" => Ok(Self::Explorer),
-            "commander" => Ok(Self::Commander),
-            other => Err(format!("invalid flea layout mode: {other}")),
-        }
-    }
-}
-
 impl fmt::Display for BarPosition {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(self.as_str())
@@ -247,7 +217,9 @@ pub struct LayoutSpec {
     pub gaps_in_px: u16,
     pub gaps_out_px: u16,
     pub border_px: u16,
-    pub flea_layout: FleaLayoutMode,
+    /// Strictly optional/reserved hint for future upstream `thisisgm/flea` layout support
+    /// (no-op unless upstream Flea supports it).
+    pub flea_layout: Option<String>,
     pub preferred_theme: Option<String>,
     pub addon_id: Option<String>,
 }
@@ -263,6 +235,10 @@ impl LayoutSpec {
             Some(t) => is_safe_path_segment(t),
             None => true,
         };
+        let flea_ok = match &self.flea_layout {
+            Some(f) => is_safe_path_segment(f),
+            None => true,
+        };
         is_safe_path_segment(&self.id)
             && !self.display_name.trim().is_empty()
             && self.bar_height_px <= 96
@@ -271,6 +247,7 @@ impl LayoutSpec {
             && self.border_px <= 16
             && addon_ok
             && theme_ok
+            && flea_ok
     }
 
     /// Serializes a deterministic canonical JSON document for `~/.config/osmund/current/layout.json`.
@@ -299,8 +276,10 @@ impl LayoutSpec {
             ",\"gaps_in_px\":{},\"gaps_out_px\":{},\"border_px\":{}",
             self.gaps_in_px, self.gaps_out_px, self.border_px
         ));
-        out.push_str(",\"flea_layout\":");
-        push_json_string(&mut out, self.flea_layout.as_str());
+        if let Some(flea) = &self.flea_layout {
+            out.push_str(",\"flea_layout\":");
+            push_json_string(&mut out, flea);
+        }
         if let Some(theme) = &self.preferred_theme {
             out.push_str(",\"preferred_theme\":");
             push_json_string(&mut out, theme);
@@ -351,7 +330,7 @@ impl LayoutSpec {
             gaps_in_px: req_u16("gaps_in_px", 6)?,
             gaps_out_px: req_u16("gaps_out_px", 10)?,
             border_px: req_u16("border_px", 1)?,
-            flea_layout: FleaLayoutMode::from_str(&req_str("flea_layout")?)?,
+            flea_layout: opt_str("flea_layout"),
             preferred_theme: opt_str("preferred_theme"),
             addon_id: opt_str("addon_id"),
         };
@@ -379,14 +358,14 @@ pub fn builtin_layout(id: &str) -> Option<LayoutSpec> {
             gaps_in_px: 6,
             gaps_out_px: 10,
             border_px: 1,
-            flea_layout: FleaLayoutMode::Flea,
+            flea_layout: None,
             preferred_theme: Some("osmund-liquid-glass".into()),
             addon_id: None,
         }),
         "windows-11" | "win11" | "windows" => Some(LayoutSpec {
             id: "windows-11".into(),
             display_name: "Windows 11".into(),
-            description: "1:1 Windows 11 look & feel — 48px centered bottom taskbar with Start menu, right tray/clock, floating/Snap windows, and Explorer Flea layout.".into(),
+            description: "1:1 Windows 11 look & feel — 48px centered bottom taskbar with Start menu, right tray/clock, and floating/Snap windows.".into(),
             bar: BarPosition::Bottom,
             bar_height_px: 48,
             taskbar: TaskbarMode::Centered,
@@ -397,7 +376,7 @@ pub fn builtin_layout(id: &str) -> Option<LayoutSpec> {
             gaps_in_px: 0,
             gaps_out_px: 0,
             border_px: 1,
-            flea_layout: FleaLayoutMode::Explorer,
+            flea_layout: None,
             preferred_theme: None,
             addon_id: Some("osmund-layout-windows-11".into()),
         }),
@@ -415,7 +394,7 @@ pub fn builtin_layout(id: &str) -> Option<LayoutSpec> {
             gaps_in_px: 4,
             gaps_out_px: 8,
             border_px: 2,
-            flea_layout: FleaLayoutMode::Flea,
+            flea_layout: None,
             preferred_theme: Some("osmund-admiralty".into()),
             addon_id: Some("osmund-layout-omarchy".into()),
         }),
@@ -433,7 +412,7 @@ pub fn builtin_layout(id: &str) -> Option<LayoutSpec> {
             gaps_in_px: 4,
             gaps_out_px: 6,
             border_px: 1,
-            flea_layout: FleaLayoutMode::Flea,
+            flea_layout: None,
             preferred_theme: None,
             addon_id: Some("osmund-layout-ubuntu".into()),
         }),
@@ -451,7 +430,7 @@ pub fn builtin_layout(id: &str) -> Option<LayoutSpec> {
             gaps_in_px: 8,
             gaps_out_px: 12,
             border_px: 1,
-            flea_layout: FleaLayoutMode::Flea,
+            flea_layout: None,
             preferred_theme: Some("osmund-liquid-glass".into()),
             addon_id: Some("osmund-layout-macos".into()),
         }),
@@ -468,7 +447,7 @@ pub fn builtin_layouts() -> Vec<LayoutSpec> {
 }
 
 /// Zero-`dyn` cross-OS layout adapter implemented natively by Linux, Windows, `osmund-shell`,
-/// `osmund-wm`, and Flea.
+/// and `osmund-wm`.
 pub trait ShellLayoutAdapter {
     fn apply_layout(&self, spec: &LayoutSpec) -> Result<(), String>;
     fn current_layout_id(&self) -> Result<String, String>;
@@ -675,7 +654,7 @@ mod tests {
         assert_eq!(win11.bar, BarPosition::Bottom);
         assert_eq!(win11.bar_height_px, 48);
         assert_eq!(win11.taskbar, TaskbarMode::Centered);
-        assert_eq!(win11.flea_layout, FleaLayoutMode::Explorer);
+        assert_eq!(win11.flea_layout, None);
     }
 
     #[test]
@@ -692,11 +671,11 @@ mod tests {
         let default_json = builtin_layout("osmund").unwrap().to_layout_json();
         assert!(install_validated_addon_layout(&adapter, &default_json).is_err());
 
-        // Install a valid custom add-on layout
+        // Install a valid custom add-on layout (optional reserved flea_layout round-trips cleanly)
         let custom_json = r#"{"id":"kde-plasma","display_name":"Plasma Classic","description":"Bottom left-aligned panel","bar":"bottom","bar_height_px":44,"taskbar":"left","dock":"hidden","launcher":"start-menu-left","window_layout":"freedom","titlebar_buttons":"right-icons","gaps_in_px":4,"gaps_out_px":4,"border_px":1,"flea_layout":"commander","addon_id":"community-kde-plasma"}"#;
         let installed = install_validated_addon_layout(&adapter, custom_json).unwrap();
         assert_eq!(installed.id, "kde-plasma");
-        assert_eq!(installed.flea_layout, FleaLayoutMode::Commander);
+        assert_eq!(installed.flea_layout.as_deref(), Some("commander"));
         assert_eq!(adapter.list_layouts().unwrap().len(), 6);
         adapter.remove_addon_layout("kde-plasma").unwrap();
         assert_eq!(adapter.list_layouts().unwrap().len(), 5);

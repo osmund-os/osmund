@@ -36,8 +36,8 @@ pub use glass::{
 pub use json::{encode_json_string, push_json_string};
 pub use layout::{
     apply_builtin_layout, builtin_layout, builtin_layouts, install_validated_addon_layout,
-    BarPosition, DockMode, FleaLayoutMode, LauncherStyle, LayoutSpec, ShellLayoutAdapter,
-    TaskbarMode, TitlebarButtons, WindowLayoutMode, BUILTIN_LAYOUT_IDS, DEFAULT_LAYOUT_ID,
+    BarPosition, DockMode, LauncherStyle, LayoutSpec, ShellLayoutAdapter, TaskbarMode,
+    TitlebarButtons, WindowLayoutMode, BUILTIN_LAYOUT_IDS, DEFAULT_LAYOUT_ID,
 };
 pub use paths::{is_safe_path_segment, OsPaths};
 pub use sha256::{sha256, sha256_hex};

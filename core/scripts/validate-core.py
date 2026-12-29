@@ -268,7 +268,6 @@ def validate_specs() -> tuple[list[str], dict[str, str]]:
     valid_launcher = {"spotlight", "start-menu-center", "start-menu-left"}
     valid_win = {"freedom", "tiling", "dwindle", "master"}
     valid_tb = {"none", "right-icons", "left-dots"}
-    valid_flea = {"flea", "explorer", "commander"}
     for lid in expected_layouts:
         lp = layouts_dir / f"{lid}.json"
         if not lp.is_file():
@@ -289,8 +288,9 @@ def validate_specs() -> tuple[list[str], dict[str, str]]:
             errors.append(f"core/layouts/{lid}.json invalid window_layout: {spec.get('window_layout')!r}")
         if spec.get("titlebar_buttons") not in valid_tb:
             errors.append(f"core/layouts/{lid}.json invalid titlebar_buttons: {spec.get('titlebar_buttons')!r}")
-        if spec.get("flea_layout") not in valid_flea:
-            errors.append(f"core/layouts/{lid}.json invalid flea_layout: {spec.get('flea_layout')!r}")
+        if "flea_layout" in spec and spec["flea_layout"] is not None:
+            if not isinstance(spec["flea_layout"], str) or not spec["flea_layout"].strip():
+                errors.append(f"core/layouts/{lid}.json invalid optional flea_layout: {spec.get('flea_layout')!r}")
 
     return errors, admiralty
 

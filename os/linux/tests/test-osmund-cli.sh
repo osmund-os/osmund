@@ -53,7 +53,7 @@ assert d["os"] == "linux"
 assert d["apt_origin"] == "https://osmund.uk"
 PY
 
-# 4. All remaining 7 spec commands dispatch cleanly
+# 4. All remaining spec commands dispatch cleanly
 OSMUND_BIN_DIR="$MOCK_BIN" "$MOCK_BIN/osmund" doctor --fix
 OSMUND_BIN_DIR="$MOCK_BIN" "$MOCK_BIN/osmund" audit --ce-plus
 OSMUND_BIN_DIR="$MOCK_BIN" "$MOCK_BIN/osmund" theme dark
@@ -64,6 +64,15 @@ OSMUND_BIN_DIR="$MOCK_BIN" "$MOCK_BIN/osmund" computer stop
 OSMUND_BIN_DIR="$MOCK_BIN" "$MOCK_BIN/osmund" ai status
 OSMUND_BIN_DIR="$MOCK_BIN" "$MOCK_BIN/osmund" ai llm probe
 OSMUND_BIN_DIR="$MOCK_BIN" "$MOCK_BIN/osmund" snapshot list
+
+# 4a. Built-in `osmund layout` list / set / current works with zero extra daemons
+layouts_out="$(XDG_CONFIG_HOME="$TMP/cfg" OSMUND_LAYOUTS_DIR="$REPO_ROOT/core/layouts" OSMUND_BIN_DIR="$MOCK_BIN" \
+  "$MOCK_BIN/osmund" layout list)"
+grep -Fqx "windows-11" <<<"$layouts_out"
+XDG_CONFIG_HOME="$TMP/cfg" OSMUND_LAYOUTS_DIR="$REPO_ROOT/core/layouts" OSMUND_BIN_DIR="$MOCK_BIN" \
+  "$MOCK_BIN/osmund" layout set windows-11 >/dev/null
+[[ "$(XDG_CONFIG_HOME="$TMP/cfg" OSMUND_LAYOUTS_DIR="$REPO_ROOT/core/layouts" OSMUND_BIN_DIR="$MOCK_BIN" "$MOCK_BIN/osmund" layout current)" == "windows-11" ]]
+[[ -f "$TMP/cfg/osmund/current/layout.json" && -f "$TMP/cfg/obuntu/current/layout.json" ]]
 
 grep -Fqx "osmund-doctor --fix" "$LOG"
 grep -Fqx "obuntu-diag " "$LOG"
