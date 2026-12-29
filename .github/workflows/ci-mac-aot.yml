@@ -117,4 +117,4 @@ jobs:
           fi
 
       - name: Build & test mac-aot workspace (zero warnings)
-        run: cargo test --workspace --all-targets
+        run: cargo test --workspace --all-targets --no-fail-fast

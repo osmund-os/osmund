@@ -1214,6 +1214,7 @@ mod tests {
     /// What is shown last is what the layer has last, whichever threads publish.
     #[test]
     fn an_older_picture_never_takes_the_place_of_a_newer_one() {
+        let _publish = crate::ca_animation::PUBLISH_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let qc = crate::ca_layers::init_quartzcore_classes();
         let (cls, _) = init_ca_context_classes();
         let layer = objc_msgSend(qc.ca_layer as *mut c_void, intern_sel("new"), 0, 0, 0, 0) as usize;
