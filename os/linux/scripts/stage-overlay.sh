@@ -105,10 +105,22 @@ for tid, tmeta in sorted(manifest["themes"].items()):
         os.chmod(wdst, 0o644)
         copied += 1
 
+# Inject shared declarative layouts from core/layouts/*.json when present
+layouts_src = core_dir / "layouts"
+if layouts_src.is_dir():
+    for lsrc in sorted(layouts_src.glob("*.json")):
+        if not lsrc.is_file():
+            continue
+        ldst = dest / "usr/share/obuntu/layouts" / lsrc.name
+        ldst.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(lsrc, ldst)
+        os.chmod(ldst, 0o644)
+        copied += 1
+
 osmund_share = dest / "usr/share/osmund"
 osmund_share.mkdir(parents=True, exist_ok=True)
 for sub in (
-    "quickshell", "themes", "branding", "hypr", "menu", "greeter", "greetd",
+    "quickshell", "themes", "layouts", "branding", "hypr", "menu", "greeter", "greetd",
     "foot", "fuzzel", "mako", "waybar", "flea", "thunar", "android", "winapp", "migrations",
 ):
     dst_link = osmund_share / sub

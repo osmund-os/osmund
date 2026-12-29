@@ -7,6 +7,7 @@ on:
       - 'os/linux/**'
       - 'core/ui/quickshell/**'
       - 'core/themes/**'
+      - 'core/layouts/**'
       - 'core/crates/**'
       - '.github/workflows/ci-linux.yml'
   pull_request:
@@ -14,6 +15,7 @@ on:
       - 'os/linux/**'
       - 'core/ui/quickshell/**'
       - 'core/themes/**'
+      - 'core/layouts/**'
       - 'core/crates/**'
       - '.github/workflows/ci-linux.yml'
 
@@ -64,10 +66,11 @@ jobs:
       - name: Verify OSmund Debian packages & Obuntu transitional upgrades
         run: python3 os/linux/tests/test-osmund-packaging.py -v
 
-      - name: Verify APT domain auto-migration (obuntu.dev -> osmund.uk) & unified osmund CLI
+      - name: Verify APT domain auto-migration (obuntu.dev -> osmund.uk), unified CLI & layout switcher
         run: |
           bash os/linux/tests/test-domain-migration.sh
           bash os/linux/tests/test-osmund-cli.sh
+          python3 os/linux/tests/test-osmund-layout.py -v
 
       - name: Verify QML design tokens, theme WCAG contrast & JS helpers
         run: |
@@ -83,6 +86,7 @@ jobs:
           python3 os/linux/tests/test-safe-remove.py
           python3 os/linux/tests/test-hyprlock-layout.py -v
           bash os/linux/tests/test-fast-login.sh
+          bash os/linux/tests/test-greeter-exit-and-shutdown.sh
           bash os/linux/tests/test-needrestart-scans.sh
           bash os/linux/tests/test-security-backports.sh
 
