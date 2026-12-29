@@ -200,3 +200,136 @@ fn bench_static_doctor_runner_vs_dynamic_engine() {
         static_elapsed, dyn_elapsed
     );
 }
+
+#[test]
+#[ignore = "run with `cargo test --release -p osmund-doctor-core -- --ignored --nocapture` to profile hot paths"]
+fn bench_redaction_json_fingerprint_and_journal_pipeline() {
+    use osmund_doctor_core::crypto::hmac_sha256_hex;
+    use osmund_doctor_core::json::{parse_json, JsonObject, JsonValue};
+    use osmund_doctor_core::probes::{
+        parse_journal_json_line, LinuxProbeInput, LinuxSystemdProbe, MSG_COREDUMP,
+    };
+    use osmund_doctor_core::redact::Redactor;
+    use osmund_doctor_core::store::fingerprint;
+    use std::hint::black_box;
+    use std::time::Instant;
+
+    let redactor = Redactor::default();
+    let clean_line = "Dec 29 16:40:01 osmund-node osmund-mcp[4122]: health check OK in 2ms (active_sessions=4)";
+    let secret_line = "10:00:35 WARN alice@osmund.uk ghp_1234567890abcdef /home/alice/.config 192.168.1.44 C:\\Users\\Alice\\AppData Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTYifQ.sig_val_123";
+
+    let iters = 50_000u64;
+    let t0 = Instant::now();
+    let mut bytes_clean = 0usize;
+    for _ in 0..iters {
+        bytes_clean += black_box(redactor.redact(black_box(clean_line))).len();
+    }
+    let clean_el = t0.elapsed();
+
+    let t1 = Instant::now();
+    let mut bytes_secret = 0usize;
+    for _ in 0..iters {
+        bytes_secret += black_box(redactor.redact(black_box(secret_line))).len();
+    }
+    let secret_el = t1.elapsed();
+
+    // Journald NDJSON coredump -> parse + classify + fingerprint + redact
+    let mut obj = JsonObject::new();
+    obj.insert("MESSAGE_ID", JsonValue::from(MSG_COREDUMP));
+    obj.insert("COREDUMP_SIGNAL_NAME", JsonValue::from("SIGSEGV"));
+    obj.insert("COREDUMP_UID", JsonValue::from("1000"));
+    obj.insert("COREDUMP_COMM", JsonValue::from("CrBrowserMain"));
+    obj.insert("COREDUMP_EXE", JsonValue::from("/usr/bin/chromium"));
+    obj.insert("COREDUMP_CMDLINE", JsonValue::from("/usr/bin/chromium --profile=/home/alice"));
+    obj.insert("COREDUMP_USER_UNIT", JsonValue::from("osmund-browser.service"));
+    obj.insert(
+        "MESSAGE",
+        JsonValue::from("Stack trace of thread 1:\n#0 0x10 abort (libc.so.6 + 0x1)\n#1 0x20 Render::Draw (chromium + 0x4)"),
+    );
+    let journal_line = JsonValue::Object(obj).to_compact_string();
+    let probe = LinuxSystemdProbe::new(LinuxProbeInput {
+        self_uid: 1000,
+        coredump_available: true,
+        redactor: Redactor::default(),
+        ..Default::default()
+    });
+
+    let j_iters = 10_000u64;
+    let t2 = Instant::now();
+    let mut j_ok = 0usize;
+    for _ in 0..j_iters {
+        if let Some(m) = parse_journal_json_line(black_box(&journal_line)) {
+            if let Some(ev) = probe.event_from_journal_entry(&m) {
+                j_ok += black_box(ev.fp.len());
+            }
+        }
+    }
+    let j_el = t2.elapsed();
+
+    // 200-problem JSON store parse + serialize
+    let mut probs = JsonObject::new();
+    for i in 0..200 {
+        let mut p = JsonObject::new();
+        let id = fingerprint("unit", &format!("svc-{i}.service"), "exit-code");
+        p.insert("id", JsonValue::from(id.as_str()));
+        p.insert("kind", JsonValue::from("unit"));
+        p.insert("count", JsonValue::Int(i + 1));
+        p.insert("status", JsonValue::from("new"));
+        p.insert("title", JsonValue::from(format!("svc-{i} failed")));
+        p.insert("last_seen", JsonValue::Float(1_798_550_000.0 + i as f64));
+        probs.insert(id, JsonValue::Object(p));
+    }
+    let mut doc = JsonObject::new();
+    doc.insert("version", JsonValue::Int(1));
+    doc.insert("problems", JsonValue::Object(probs));
+    doc.insert("meta", JsonValue::Object(JsonObject::new()));
+    let big_json = JsonValue::Object(doc).to_compact_string();
+
+    let json_iters = 500u64;
+    let t3 = Instant::now();
+    let mut json_bytes = 0usize;
+    for _ in 0..json_iters {
+        let parsed = parse_json(black_box(&big_json)).unwrap();
+        json_bytes += black_box(parsed.to_compact_string()).len();
+    }
+    let json_el = t3.elapsed();
+
+    // Fingerprint + HMAC-SHA256
+    let c_iters = 50_000u64;
+    let t4 = Instant::now();
+    let mut c_sum = 0usize;
+    for _ in 0..c_iters {
+        let fp = fingerprint("crash", "osmund-mcp", "SIGSEGV at 0xdeadbeef pid 42");
+        let sig = hmac_sha256_hex(b"webhook-secret-key", fp.as_bytes());
+        c_sum += black_box(sig.len());
+    }
+    let c_el = t4.elapsed();
+
+    assert!(bytes_clean > 0 && bytes_secret > 0 && j_ok > 0 && json_bytes > 0 && c_sum > 0);
+    let clean_mb_s = (clean_line.len() as f64 * iters as f64) / clean_el.as_secs_f64() / 1_048_576.0;
+    let secret_mb_s = (secret_line.len() as f64 * iters as f64) / secret_el.as_secs_f64() / 1_048_576.0;
+    eprintln!(
+        "[bench redact clean]   {:.2} ns/op ({:.1} MB/s)",
+        clean_el.as_nanos() as f64 / iters as f64,
+        clean_mb_s
+    );
+    eprintln!(
+        "[bench redact secret]  {:.2} ns/op ({:.1} MB/s)",
+        secret_el.as_nanos() as f64 / iters as f64,
+        secret_mb_s
+    );
+    eprintln!(
+        "[bench journal ingest] {:.2} us/event",
+        j_el.as_micros() as f64 / j_iters as f64
+    );
+    eprintln!(
+        "[bench 200-prob json]  {:.2} us/roundtrip ({:.1} MB/s, payload={} B)",
+        json_el.as_micros() as f64 / json_iters as f64,
+        (big_json.len() as f64 * json_iters as f64) / json_el.as_secs_f64() / 1_048_576.0,
+        big_json.len()
+    );
+    eprintln!(
+        "[bench fp+hmac256]     {:.2} ns/op",
+        c_el.as_nanos() as f64 / c_iters as f64
+    );
+}

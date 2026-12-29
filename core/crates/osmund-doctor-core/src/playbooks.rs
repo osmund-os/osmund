@@ -15,6 +15,7 @@ use std::path::PathBuf;
 
 use osmund_core::OsKind;
 
+use crate::context::{parse_iso_datetime, PackageChange};
 use crate::crypto::sha256_hex;
 use crate::json::{JsonObject, JsonValue};
 use crate::probes::friendly_name;
@@ -203,6 +204,41 @@ impl RepairPlan {
     }
 }
 
+#[derive(Debug, Clone, PartialEq)]
+pub struct SnapshotEntry {
+    pub id: i64,
+    pub ts: f64,
+}
+
+/// Parse `osmund-recovery os-list` / `obuntu-recovery os-list` / `snapper list` table lines.
+pub fn parse_snapshots(text: &str) -> Vec<SnapshotEntry> {
+    let mut out = Vec::new();
+    for line in text.lines() {
+        let cols: Vec<&str> = line.split('|').map(str::trim).collect();
+        if cols.len() < 4
+            || cols[0].is_empty()
+            || cols[0] == "0"
+            || !cols[0].bytes().all(|b| b.is_ascii_digit())
+        {
+            continue;
+        }
+        let Ok(id) = cols[0].parse::<i64>() else {
+            continue;
+        };
+        let date_col = cols[3];
+        // Strip trailing timezone token (e.g. " UTC" or " GMT") if present
+        let ts = parse_iso_datetime(date_col)
+            .or_else(|| {
+                date_col
+                    .rsplit_once(' ')
+                    .and_then(|(head, _tz)| parse_iso_datetime(head))
+            })
+            .unwrap_or(0.0);
+        out.push(SnapshotEntry { id, ts });
+    }
+    out
+}
+
 /// Context passed into deterministic playbook rules.
 #[derive(Debug, Clone)]
 pub struct PlaybookContext {
@@ -217,11 +253,15 @@ pub struct PlaybookContext {
     pub log_text: String,
     pub home_dir: PathBuf,
     pub now_unix: i64,
+    pub first_seen_unix: f64,
     pub cache_dir_exists: bool,
     pub dpkg_verify_failed: bool,
     pub cpio_installed: bool,
     pub root_stat_owner_mode: Option<(String, String)>,
     pub stale_runtime_file: Option<String>,
+    pub recent_changes: Vec<PackageChange>,
+    pub available_apt_policy: String,
+    pub snapshots: Vec<SnapshotEntry>,
 }
 
 impl Default for PlaybookContext {
@@ -238,11 +278,15 @@ impl Default for PlaybookContext {
             log_text: String::new(),
             home_dir: PathBuf::from("/tmp"),
             now_unix: 0,
+            first_seen_unix: 0.0,
             cache_dir_exists: false,
             dpkg_verify_failed: false,
             cpio_installed: true,
             root_stat_owner_mode: Some(("0:0".to_string(), "0755".to_string())),
             stale_runtime_file: None,
+            recent_changes: Vec::new(),
+            available_apt_policy: String::new(),
+            snapshots: Vec::new(),
         }
     }
 }
@@ -392,6 +436,7 @@ pub fn propose_playbooks(ctx: &PlaybookContext) -> Vec<RepairPlan> {
             if let Some(p) = rule_linux_reinstall_package(ctx) {
                 plans.push(p);
             }
+            plans.extend(rule_linux_rollback_update(ctx));
         }
         OsKind::Windows => {
             if let Some(p) = rule_windows_restart_shell(ctx) {
@@ -750,6 +795,85 @@ fn rule_linux_finalrd_root_perms(ctx: &PlaybookContext) -> Option<RepairPlan> {
         undo,
         risk: RiskLevel::Low,
     })
+}
+
+fn rule_linux_rollback_update(ctx: &PlaybookContext) -> Vec<RepairPlan> {
+    if ctx.first_seen_unix <= 0.0 || ctx.recent_changes.is_empty() {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    for ch in &ctx.recent_changes {
+        let delta = ctx.first_seen_unix - ch.ts;
+        if !(0.0..=2.0 * 86_400.0).contains(&delta) {
+            continue;
+        }
+        let date_short: String = ch.date.chars().take(10).collect();
+        for u in &ch.upgraded {
+            if !ctx.package.is_empty()
+                && u.pkg == ctx.package
+                && is_valid_pkg_name(&u.pkg)
+                && is_valid_pkg_version(&u.old)
+                && is_valid_pkg_version(&u.new)
+                && ctx.available_apt_policy.contains(&u.old)
+            {
+                out.push(RepairPlan {
+                    id: format!("rollback-package-{}", u.pkg),
+                    rule: "rollback-package".to_string(),
+                    os: OsKind::Linux,
+                    title: format!("Go back to {} {}", u.pkg, u.old),
+                    why: format!(
+                        "Started after {} was updated on {date_short} ({} -> {}). Downgrades to {}; undo reinstalls {}.",
+                        u.pkg, u.old, u.new, u.old, u.new
+                    ),
+                    steps: vec![s(&[
+                        "pkexec",
+                        "apt-get",
+                        "install",
+                        "--allow-downgrades",
+                        "-y",
+                        "--",
+                        &format!("{}={}", u.pkg, u.old),
+                    ])],
+                    requires_elevation: true,
+                    undo: Some(UndoAction::AptVersion {
+                        pkg: u.pkg.clone(),
+                        version: u.new.clone(),
+                    }),
+                    risk: RiskLevel::Low,
+                });
+            }
+        }
+        if !ch.upgraded.is_empty() {
+            if let Some(best) = ctx
+                .snapshots
+                .iter()
+                .filter(|sn| sn.ts > 0.0 && sn.ts < ch.ts)
+                .max_by(|a, b| a.ts.partial_cmp(&b.ts).unwrap_or(std::cmp::Ordering::Equal))
+            {
+                out.push(RepairPlan {
+                    id: "rollback-snapshot".to_string(),
+                    rule: "rollback-snapshot".to_string(),
+                    os: OsKind::Linux,
+                    title: format!("Roll the whole system back to snapshot {}", best.id),
+                    why: format!(
+                        "System snapshot {} predates the update on {date_short}. A restart is required; use only if the issue is serious.",
+                        best.id
+                    ),
+                    steps: vec![s(&[
+                        "pkexec",
+                        "osmund-recovery",
+                        "os-rollback",
+                        &best.id.to_string(),
+                    ])],
+                    requires_elevation: true,
+                    undo: None,
+                    risk: RiskLevel::Medium,
+                });
+            }
+        }
+        break;
+    }
+    out
 }
 
 // --------------------------------------------------------------------------- Windows rules

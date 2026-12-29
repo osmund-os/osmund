@@ -2,20 +2,46 @@
 //! with deterministic insertion-order object keys for lossless `obuntu-doctor` ->
 //! `osmund-doctor` state migration and webhook event formatting.
 
+use std::collections::HashMap;
 use std::fmt;
+
+const INDEX_THRESHOLD: usize = 16;
 
 /// An insertion-ordered JSON object (preserves key order from `problems.json` and
 /// `doctor-router-seen.json` for clean diffs and deterministic serialization).
-#[derive(Debug, Clone, Default, PartialEq)]
+///
+/// Automatically promotes to an `O(1)` hash index when `entries.len() >= 16` so large
+/// stores (`problems.json`, `doctor-router-seen.json`) parse and merge in `O(N)` time
+/// while tiny objects incur zero `HashMap` allocation overhead.
+#[derive(Debug, Clone, Default)]
 pub struct JsonObject {
     entries: Vec<(String, JsonValue)>,
+    index: Option<HashMap<String, usize>>,
+}
+
+impl PartialEq for JsonObject {
+    fn eq(&self, other: &Self) -> bool {
+        self.entries == other.entries
+    }
 }
 
 impl JsonObject {
     pub fn new() -> Self {
         Self {
             entries: Vec::new(),
+            index: None,
         }
+    }
+
+    pub fn with_capacity(cap: usize) -> Self {
+        Self {
+            entries: Vec::with_capacity(cap),
+            index: None,
+        }
+    }
+
+    pub fn into_entries(self) -> Vec<(String, JsonValue)> {
+        self.entries
     }
 
     pub fn len(&self) -> usize {
@@ -26,33 +52,67 @@ impl JsonObject {
         self.entries.is_empty()
     }
 
+    #[inline]
+    fn find_idx(&self, key: &str) -> Option<usize> {
+        if let Some(ref map) = self.index {
+            map.get(key).copied()
+        } else {
+            self.entries.iter().position(|(k, _)| k == key)
+        }
+    }
+
+    fn ensure_index(&mut self) {
+        if self.index.is_none() && self.entries.len() >= INDEX_THRESHOLD {
+            let mut map = HashMap::with_capacity(self.entries.len() * 2);
+            for (idx, (k, _)) in self.entries.iter().enumerate() {
+                map.insert(k.clone(), idx);
+            }
+            self.index = Some(map);
+        }
+    }
+
     pub fn contains_key(&self, key: &str) -> bool {
-        self.entries.iter().any(|(k, _)| k == key)
+        self.find_idx(key).is_some()
     }
 
     pub fn get(&self, key: &str) -> Option<&JsonValue> {
-        self.entries.iter().find(|(k, _)| k == key).map(|(_, v)| v)
+        let idx = self.find_idx(key)?;
+        self.entries.get(idx).map(|(_, v)| v)
     }
 
     pub fn get_mut(&mut self, key: &str) -> Option<&mut JsonValue> {
-        self.entries
-            .iter_mut()
-            .find(|(k, _)| k == key)
-            .map(|(_, v)| v)
+        let idx = self.find_idx(key)?;
+        self.entries.get_mut(idx).map(|(_, v)| v)
     }
 
     pub fn insert(&mut self, key: impl Into<String>, value: JsonValue) -> Option<JsonValue> {
         let key = key.into();
-        if let Some((_, existing)) = self.entries.iter_mut().find(|(k, _)| k == &key) {
-            return Some(std::mem::replace(existing, value));
+        if let Some(idx) = self.find_idx(&key) {
+            return Some(std::mem::replace(&mut self.entries[idx].1, value));
+        }
+        let idx = self.entries.len();
+        if let Some(ref mut map) = self.index {
+            map.insert(key.clone(), idx);
         }
         self.entries.push((key, value));
+        if self.index.is_none() && self.entries.len() >= INDEX_THRESHOLD {
+            self.ensure_index();
+        }
         None
     }
 
     pub fn remove(&mut self, key: &str) -> Option<JsonValue> {
-        let pos = self.entries.iter().position(|(k, _)| k == key)?;
-        Some(self.entries.remove(pos).1)
+        let pos = self.find_idx(key)?;
+        let (_, val) = self.entries.remove(pos);
+        if let Some(ref mut map) = self.index {
+            map.remove(key);
+            for v in map.values_mut() {
+                if *v > pos {
+                    *v -= 1;
+                }
+            }
+        }
+        Some(val)
     }
 
     pub fn iter(&self) -> impl Iterator<Item = (&str, &JsonValue)> {
@@ -191,15 +251,25 @@ impl JsonValue {
     }
 
     pub fn to_compact_string(&self) -> String {
-        let mut out = String::new();
+        let mut out = String::with_capacity(self.estimated_json_size());
         self.write_json(&mut out, None, 0);
         out
     }
 
     pub fn to_pretty_string(&self, indent: usize) -> String {
-        let mut out = String::new();
+        let mut out = String::with_capacity(self.estimated_json_size().saturating_mul(2));
         self.write_json(&mut out, Some(indent), 0);
         out
+    }
+
+    fn estimated_json_size(&self) -> usize {
+        match self {
+            JsonValue::Null | JsonValue::Bool(_) => 5,
+            JsonValue::Int(_) | JsonValue::Float(_) => 16,
+            JsonValue::Str(s) => s.len() + 2,
+            JsonValue::Array(a) => a.len().saturating_mul(16) + 2,
+            JsonValue::Object(o) => o.len().saturating_mul(48) + 2,
+        }
     }
 
     fn write_json(&self, out: &mut String, indent: Option<usize>, depth: usize) {
@@ -207,14 +277,18 @@ impl JsonValue {
             JsonValue::Null => out.push_str("null"),
             JsonValue::Bool(true) => out.push_str("true"),
             JsonValue::Bool(false) => out.push_str("false"),
-            JsonValue::Int(i) => out.push_str(&i.to_string()),
+            JsonValue::Int(i) => {
+                use std::fmt::Write as _;
+                let _ = write!(out, "{i}");
+            }
             JsonValue::Float(f) => {
                 if !f.is_finite() {
                     out.push_str("null");
                 } else {
-                    let s = f.to_string();
-                    out.push_str(&s);
-                    if !s.contains('.') && !s.contains('e') && !s.contains('E') {
+                    use std::fmt::Write as _;
+                    let start = out.len();
+                    let _ = write!(out, "{f}");
+                    if !out[start..].contains(['.', 'e', 'E']) {
                         out.push_str(".0");
                     }
                 }
@@ -334,22 +408,30 @@ fn push_spaces(out: &mut String, n: usize) {
 
 pub fn write_escaped_str(out: &mut String, s: &str) {
     out.push('"');
-    for ch in s.chars() {
-        match ch {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            '\x08' => out.push_str("\\b"),
-            '\x0c' => out.push_str("\\f"),
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            '\t' => out.push_str("\\t"),
-            c if (c as u32) < 0x20 => {
-                use std::fmt::Write as _;
-                let _ = write!(out, "\\u{:04x}", c as u32);
-            }
-            c => out.push(c),
+    let bytes = s.as_bytes();
+    let mut last = 0;
+    for (i, &b) in bytes.iter().enumerate() {
+        let esc = match b {
+            b'"' => Some("\\\""),
+            b'\\' => Some("\\\\"),
+            0x08 => Some("\\b"),
+            0x0c => Some("\\f"),
+            b'\n' => Some("\\n"),
+            b'\r' => Some("\\r"),
+            b'\t' => Some("\\t"),
+            0x00..=0x1f => None,
+            _ => continue,
+        };
+        out.push_str(&s[last..i]);
+        if let Some(seq) = esc {
+            out.push_str(seq);
+        } else {
+            use std::fmt::Write as _;
+            let _ = write!(out, "\\u{:04x}", b);
         }
+        last = i + 1;
     }
+    out.push_str(&s[last..]);
     out.push('"');
 }
 
@@ -484,7 +566,7 @@ impl<'a> Parser<'a> {
         }
         self.pos += 1; // '{'
         self.skip_ws();
-        let mut obj = JsonObject::new();
+        let mut obj = JsonObject::with_capacity(8);
         if self.peek() == Some(b'}') {
             self.pos += 1;
             self.depth -= 1;
@@ -523,7 +605,33 @@ impl<'a> Parser<'a> {
         if self.next() != Some(b'"') {
             return Err(self.err("expected opening '\"'"));
         }
-        let mut out = String::new();
+        // Fast path: scan unescaped string in one slice without intermediate buffer
+        let start = self.pos;
+        let bytes = self.bytes;
+        while self.pos < bytes.len() {
+            let b = bytes[self.pos];
+            if b == b'"' {
+                let s = std::str::from_utf8(&bytes[start..self.pos])
+                    .map_err(|_| self.err("invalid UTF-8 in string"))?;
+                self.pos += 1;
+                return Ok(s.to_string());
+            }
+            if b == b'\\' {
+                break;
+            }
+            if b < 0x20 {
+                return Err(self.err("unescaped control character in string"));
+            }
+            self.pos += 1;
+        }
+        if self.pos >= bytes.len() {
+            return Err(self.err("unterminated string"));
+        }
+
+        let mut out = String::with_capacity((self.pos - start) + 16);
+        let prefix = std::str::from_utf8(&bytes[start..self.pos])
+            .map_err(|_| self.err("invalid UTF-8 in string"))?;
+        out.push_str(prefix);
         let mut chunk_start = self.pos;
         while let Some(b) = self.peek() {
             match b {
@@ -605,14 +713,23 @@ impl<'a> Parser<'a> {
 
     fn parse_number(&mut self) -> Result<JsonValue, JsonError> {
         let start = self.pos;
-        if self.peek() == Some(b'-') {
+        let neg = if self.peek() == Some(b'-') {
             self.pos += 1;
-        }
+            true
+        } else {
+            false
+        };
+        let mut acc: u64 = 0;
+        let mut overflow = false;
         match self.peek() {
             Some(b'0') => self.pos += 1,
             Some(b'1'..=b'9') => {
-                self.pos += 1;
-                while matches!(self.peek(), Some(b'0'..=b'9')) {
+                while let Some(b @ b'0'..=b'9') = self.peek() {
+                    let d = u64::from(b - b'0');
+                    match acc.checked_mul(10).and_then(|v| v.checked_add(d)) {
+                        Some(v) => acc = v,
+                        None => overflow = true,
+                    }
                     self.pos += 1;
                 }
             }
@@ -642,13 +759,16 @@ impl<'a> Parser<'a> {
                 self.pos += 1;
             }
         }
-        let raw = std::str::from_utf8(&self.bytes[start..self.pos])
-            .map_err(|_| self.err("invalid UTF-8 in number"))?;
-        if !is_float {
-            if let Ok(i) = raw.parse::<i64>() {
-                return Ok(JsonValue::Int(i));
+        if !is_float && !overflow {
+            if !neg && acc <= i64::MAX as u64 {
+                return Ok(JsonValue::Int(acc as i64));
+            }
+            if neg && acc <= (i64::MAX as u64) + 1 {
+                return Ok(JsonValue::Int(acc.wrapping_neg() as i64));
             }
         }
+        let raw = std::str::from_utf8(&self.bytes[start..self.pos])
+            .map_err(|_| self.err("invalid UTF-8 in number"))?;
         let f = raw.parse::<f64>().map_err(|_| self.err("invalid float"))?;
         if !f.is_finite() {
             return Err(self.err("non-finite float"));
