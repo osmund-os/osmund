@@ -1,0 +1,96 @@
+# Canonical OSmund Headless Ubuntu 26.04 LTS Delta Profile
+# Kept in sync with `os/headless/crates/osmund-headless/src/delta.rs`.
+
+[profile]
+name = "osmund-headless"
+base_os = "ubuntu"
+ubuntu_version = "26.04"
+architectures = ["amd64", "arm64"]
+security_standard = "Cyber Essentials Plus v3.3.1"
+
+[budgets]
+idle_ram_mb_target = 400
+idle_ram_mb_critical = 600
+agent_daemon_memory_low_mb = 512
+disk_warn_percent = 85
+disk_critical_percent = 92
+security_update_interval_hours = 4
+reboot_sla_hours = 24
+btrfs_snapshot_retention = 14
+
+[tuning]
+inotify_max_user_watches = 524288
+inotify_max_user_instances = 1024
+vm_swappiness = 15
+zswap_enabled = true
+zswap_compressor = "zstd"
+zswap_zpool = "zsmalloc"
+cpu_governor = "performance"
+masked_targets = [
+  "sleep.target",
+  "suspend.target",
+  "hibernate.target",
+  "hybrid-sleep.target",
+]
+
+[network]
+firewall_policy = "default-deny-inbound"
+tailscale_interface = "tailscale0"
+allow_public_tcp_ports = []
+ssh_tailscale_only = true
+ssh_password_auth = false
+ssh_permit_root_login = false
+wireguard_udp_port = 41641
+
+[packages]
+required = [
+  "bubblewrap",
+  "podman",
+  "uidmap",
+  "slirp4netns",
+  "nftables",
+  "ufw",
+  "openssh-server",
+  "unattended-upgrades",
+  "btrfs-progs",
+  "systemd-oomd",
+  "ripgrep",
+  "fd-find",
+  "jq",
+  "bat",
+  "git",
+  "curl",
+  "ca-certificates",
+  "tmux",
+]
+
+optional_bare_metal = [
+  "cryptsetup",
+  "clevis",
+  "clevis-tpm2",
+  "clevis-initramfs",
+]
+
+forbidden_gui = [
+  "hyprland",
+  "quickshell",
+  "xorg",
+  "xserver-xorg",
+  "gdm3",
+  "sddm",
+  "lightdm",
+  "ubuntu-desktop",
+  "ubuntu-desktop-minimal",
+  "wayland-sessions",
+  "kwin-wayland",
+  "mutter",
+]
+
+forbidden_telemetry = [
+  "ubuntu-report",
+  "popularity-contest",
+  "whoopsie",
+  "apport",
+  "motd-news",
+  "snapd",
+]
