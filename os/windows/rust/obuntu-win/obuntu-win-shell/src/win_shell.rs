@@ -2322,6 +2322,15 @@ fn execute_palette_action(action: &PaletteAction) {
                 let cli = sibling_exe("obuntu-win.exe");
                 let _ = Command::new(cli).args(["shell", "restore"]).spawn();
             }
+            "greeter_preview" => {
+                if let Ok(self_exe) = std::env::current_exe() {
+                    let _ = Command::new(self_exe).args(["--greeter", "--preview"]).spawn();
+                }
+            }
+            "login_setup" => {
+                let cli = obuntu_win_core::theme::resolve_sibling_exe("osmund-win.exe", "obuntu-win.exe");
+                let _ = Command::new(cli).args(["login", "setup"]).spawn();
+            }
             "lock" => unsafe {
                 LockWorkStation();
             },
