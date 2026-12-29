@@ -26,8 +26,8 @@ static const GUID CLSID_ObuntuCredentialProvider = {
 
 static LONG g_dllRefCount = 0;
 
-/// Programmatically synthesizes a crisp 192x192 32-bit DIB Obuntu Obsidian emblem HBITMAP
-/// (#0a0b0e background, #161d2b inner disc, #38bdf8 cyan Obuntu ring) — zero external files!
+/// Programmatically synthesizes a crisp 192x192 32-bit DIB OSmund Admiralty emblem HBITMAP
+/// (#040b1c Abyssal Navy background, #06132e Royal surface disc, #c8102e Scarlet OSmund ring) — zero external files!
 static HBITMAP createObuntuEmblemBitmap() {
     constexpr int kSize = 192;
     BITMAPINFO bmi{};
@@ -53,9 +53,9 @@ static HBITMAP createObuntuEmblemBitmap() {
              | static_cast<DWORD>(b);
     };
 
-    const DWORD colBg = packBgra(0x0A, 0x0B, 0x0E, 0xFF);      // #0a0b0e Obsidian
-    const DWORD colSurface = packBgra(0x14, 0x1B, 0x29, 0xFF); // #141b29 inner surface
-    const DWORD colCyan = packBgra(0x38, 0xBD, 0xF8, 0xFF);    // #38bdf8 Obuntu accent cyan
+    const DWORD colBg = packBgra(0x04, 0x0B, 0x1C, 0xFF);      // #040b1c OSmund Admiralty Abyssal Navy
+    const DWORD colSurface = packBgra(0x06, 0x13, 0x2E, 0xFF); // #06132e OSmund Admiralty Surface
+    const DWORD colAccent = packBgra(0xC8, 0x10, 0x2E, 0xFF);  // #c8102e Pantone 186C Scarlet
     const DWORD colGlow = packBgra(0x22, 0xC5, 0x5E, 0xFF);    // #22c55e subtle emerald dot
 
     for (int y = 0; y < kSize; ++y) {
@@ -67,9 +67,9 @@ static HBITMAP createObuntuEmblemBitmap() {
             if (r <= 74.0f) {
                 c = colSurface;
             }
-            // Crisp Obuntu 'O' ring
+            // Crisp OSmund 'O' ring
             if (r >= 42.0f && r <= 56.0f) {
-                c = colCyan;
+                c = colAccent;
             }
             // Subtle emerald status accent node at top-right of the ring
             const float ndx = dx - 34.5f;
@@ -97,9 +97,9 @@ enum ObuntuFieldId : DWORD {
 };
 
 static const CREDENTIAL_PROVIDER_FIELD_DESCRIPTOR kFieldDescriptors[OBFID_COUNT] = {
-    { OBFID_TILE_IMAGE, CPFT_TILE_IMAGE,    const_cast<LPWSTR>(L"Obuntu"),               GUID_NULL },
-    { OBFID_TILE_LABEL, CPFT_LARGE_TEXT,    const_cast<LPWSTR>(L"Obuntu"),               GUID_NULL },
-    { OBFID_SUBTITLE,   CPFT_SMALL_TEXT,    const_cast<LPWSTR>(L"Obuntu for Windows"),   GUID_NULL },
+    { OBFID_TILE_IMAGE, CPFT_TILE_IMAGE,    const_cast<LPWSTR>(L"OSmund"),               GUID_NULL },
+    { OBFID_TILE_LABEL, CPFT_LARGE_TEXT,    const_cast<LPWSTR>(L"OSmund"),               GUID_NULL },
+    { OBFID_SUBTITLE,   CPFT_SMALL_TEXT,    const_cast<LPWSTR>(L"OSmund for Windows"),   GUID_NULL },
     { OBFID_PASSWORD,   CPFT_PASSWORD_TEXT, const_cast<LPWSTR>(L"Password"),             GUID_NULL },
     { OBFID_SUBMIT,     CPFT_SUBMIT_BUTTON, const_cast<LPWSTR>(L"Sign in"),              GUID_NULL },
 };
@@ -228,12 +228,12 @@ public:
     IFACEMETHODIMP GetStringValue(DWORD dwFieldID, LPWSTR* ppwsz) override {
         if (!ppwsz) return E_POINTER;
         switch (dwFieldID) {
-        case OBFID_TILE_LABEL: return SHStrDupW(m_displayName[0] ? m_displayName : L"Obuntu", ppwsz);
+        case OBFID_TILE_LABEL: return SHStrDupW(m_displayName[0] ? m_displayName : L"OSmund", ppwsz);
         case OBFID_SUBTITLE:
             return SHStrDupW(
                 m_cpus == CPUS_UNLOCK_WORKSTATION
-                    ? L"Obuntu for Windows · Unlock session"
-                    : L"Obuntu for Windows · Sign in",
+                    ? L"OSmund for Windows · Unlock session"
+                    : L"OSmund for Windows · Sign in",
                 ppwsz);
         case OBFID_PASSWORD:   return SHStrDupW(m_password, ppwsz);
         case OBFID_SUBMIT:     return SHStrDupW(L"Sign in", ppwsz);
