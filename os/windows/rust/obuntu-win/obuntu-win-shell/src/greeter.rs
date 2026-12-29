@@ -9,6 +9,7 @@
 //! - Keyboard-first controls: `Enter`/`Space` signs in or hands straight to Win32 `LockWorkStation()`,
 //!   `Esc` closes `--preview`, click buttons for Sign In / Sleep / Restart.
 
+use obuntu_win_core::boot_greeter::compute_primary_card_center;
 use obuntu_win_core::theme::{default_state_root, hex_to_colorref, load_active_theme, on_color, Theme};
 use std::ffi::OsStr;
 use std::os::windows::ffi::OsStrExt;
@@ -25,10 +26,10 @@ use windows_sys::Win32::System::SystemInformation::GetLocalTime;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetClientRect, GetMessageW,
     GetSystemMetrics, KillTimer, LoadCursorW, PostQuitMessage, RegisterClassW, SetForegroundWindow,
-    SetTimer, ShowWindow, TranslateMessage, IDC_ARROW, MSG, SM_CXVIRTUALSCREEN,
-    SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SW_SHOW, WM_DESTROY, WM_ERASEBKGND,
-    WM_KEYDOWN, WM_LBUTTONDOWN, WM_PAINT, WM_TIMER, WNDCLASSW, WS_EX_TOPMOST, WS_POPUP,
-    WS_VISIBLE,
+    SetTimer, ShowWindow, TranslateMessage, IDC_ARROW, MSG, SM_CXSCREEN, SM_CXVIRTUALSCREEN,
+    SM_CYSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SW_SHOW, WM_DESTROY,
+    WM_ERASEBKGND, WM_KEYDOWN, WM_LBUTTONDOWN, WM_PAINT, WM_TIMER, WNDCLASSW, WS_EX_TOPMOST,
+    WS_POPUP, WS_VISIBLE,
 };
 
 #[link(name = "user32")]
@@ -40,6 +41,10 @@ struct GreeterConfig {
     theme: Theme,
     preview: bool,
     user_host: String,
+    virtual_x: i32,
+    virtual_y: i32,
+    primary_w: i32,
+    primary_h: i32,
 }
 
 static GREETER_CFG: OnceLock<GreeterConfig> = OnceLock::new();
@@ -119,11 +124,17 @@ unsafe fn paint_greeter(hwnd: HWND) {
     FillRect(mem_dc, &rc, bg_br);
     DeleteObject(bg_br as _);
 
-    // Centered sleek authentication / greeter card
-    let card_w = 460i32.min(w - 40);
-    let card_h = 370i32.min(h - 40);
-    let cx = w / 2;
-    let cy = h / 2;
+    // Centered sleek authentication / greeter card on the primary monitor (never split across bezels!)
+    let card_w = 460i32.min(cfg.primary_w - 40).min(w - 40);
+    let card_h = 370i32.min(cfg.primary_h - 40).min(h - 40);
+    let (cx, cy) = compute_primary_card_center(
+        cfg.virtual_x,
+        cfg.virtual_y,
+        cfg.primary_w,
+        cfg.primary_h,
+        w,
+        h,
+    );
     let card_l = cx - card_w / 2;
     let card_t = cy - card_h / 2;
     let card_r = card_l + card_w;
@@ -345,10 +356,20 @@ pub fn run_greeter_screen(preview: bool) -> Result<(), String> {
     let theme = load_active_theme(Some(&cur));
     let user = std::env::var("USERNAME").unwrap_or_else(|_| "user".into());
     let host = std::env::var("COMPUTERNAME").unwrap_or_else(|_| "OSmund".into());
+    let vx = unsafe { GetSystemMetrics(SM_XVIRTUALSCREEN) };
+    let vy = unsafe { GetSystemMetrics(SM_YVIRTUALSCREEN) };
+    let vw = unsafe { GetSystemMetrics(SM_CXVIRTUALSCREEN) }.max(1280);
+    let vh = unsafe { GetSystemMetrics(SM_CYVIRTUALSCREEN) }.max(720);
+    let primary_w = unsafe { GetSystemMetrics(SM_CXSCREEN) }.max(640);
+    let primary_h = unsafe { GetSystemMetrics(SM_CYSCREEN) }.max(480);
     let _ = GREETER_CFG.set(GreeterConfig {
         theme,
         preview,
         user_host: format!("{user}@{host}"),
+        virtual_x: vx,
+        virtual_y: vy,
+        primary_w,
+        primary_h,
     });
 
     unsafe {
@@ -363,10 +384,6 @@ pub fn run_greeter_screen(preview: bool) -> Result<(), String> {
         };
         RegisterClassW(&wc);
 
-        let vx = GetSystemMetrics(SM_XVIRTUALSCREEN);
-        let vy = GetSystemMetrics(SM_YVIRTUALSCREEN);
-        let vw = GetSystemMetrics(SM_CXVIRTUALSCREEN).max(1280);
-        let vh = GetSystemMetrics(SM_CYVIRTUALSCREEN).max(720);
         let title = to_wide("OSmund Login Greeter");
         let hwnd = CreateWindowExW(
             WS_EX_TOPMOST,

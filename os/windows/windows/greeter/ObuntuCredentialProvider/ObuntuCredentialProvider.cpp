@@ -142,13 +142,13 @@ static HBITMAP createObuntuEmblemBitmap() {
     constexpr float kDotR2 = 6.5f * 6.5f;
 
     for (int y = 0; y < kSize; ++y) {
-        const float dy = y - cy;
+        const float dy = static_cast<float>(y) - cy;
         const float dy2 = dy * dy;
         const float ndy = dy + 34.5f;
         const float ndy2 = ndy * ndy;
         DWORD* row = px + (y * kSize);
         for (int x = 0; x < kSize; ++x) {
-            const float dx = x - cx;
+            const float dx = static_cast<float>(x) - cx;
             const float r2 = dx * dx + dy2;
             DWORD c = colBg;
             if (r2 <= kDiscR2) {

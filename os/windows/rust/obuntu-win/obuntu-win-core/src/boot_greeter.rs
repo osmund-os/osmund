@@ -62,35 +62,100 @@ pub struct BootOptimizeReport {
     pub power_plan_balanced: bool,
 }
 
+fn extract_event_data_str<'a>(block: &'a str, name: &str) -> Option<&'a str> {
+    let mut cursor = block;
+    while let Some(pos) = cursor.find("Name=") {
+        let after = &cursor[pos + 5..];
+        let mut bytes = after.bytes();
+        let quote = bytes.next()?;
+        if (quote == b'\'' || quote == b'"')
+            && after.len() > 1 + name.len()
+            && after[1..].starts_with(name)
+        {
+            let tail = &after[1 + name.len()..];
+            if tail.as_bytes().first() == Some(&quote)
+                && tail.as_bytes().get(1) == Some(&b'>')
+            {
+                let val_rest = &tail[2..];
+                let end = val_rest.find("</Data>")?;
+                return Some(val_rest[..end].trim());
+            }
+        }
+        cursor = after;
+    }
+    None
+}
+
 fn extract_event_data_field(block: &str, name: &str) -> Option<String> {
-    let needle = format!("Name='{name}'>");
-    let needle_dq = format!("Name=\"{name}\">");
-    let start = block
-        .find(&needle)
-        .map(|i| i + needle.len())
-        .or_else(|| block.find(&needle_dq).map(|i| i + needle_dq.len()))?;
-    let rest = &block[start..];
-    let end = rest.find("</Data>")?;
-    Some(rest[..end].trim().to_string())
+    extract_event_data_str(block, name).map(str::to_owned)
 }
 
 fn extract_u64_field(block: &str, name: &str) -> u64 {
-    extract_event_data_field(block, name)
+    extract_event_data_str(block, name)
         .and_then(|s| s.parse::<u64>().ok())
         .unwrap_or(0)
 }
 
 /// Parses `wevtutil qe Microsoft-Windows-Diagnostics-Performance/Operational /q:"*[System[(EventID=100)]]" /f:xml`
+/// in a single zero-intermediate-allocation linear pass over `<Data Name='...'>` elements.
 pub fn parse_boot_event100_xml(xml: &str) -> Vec<BootTimingSample> {
     let mut out = Vec::new();
     for part in xml.split("</Event>") {
         if !part.contains("<Event") {
             continue;
         }
-        let start_time = extract_event_data_field(part, "BootStartTime").unwrap_or_default();
-        let boot_time_ms = extract_u64_field(part, "BootTime");
-        let main_path_ms = extract_u64_field(part, "MainPathBootTime");
-        let post_boot_ms = extract_u64_field(part, "BootPostBootTime");
+        let mut start_time = String::new();
+        let mut boot_time_ms = 0u64;
+        let mut main_path_ms = 0u64;
+        let mut post_boot_ms = 0u64;
+        let mut explorer_init_ms = 0u64;
+        let mut winlogon_start_ms = 0u64;
+        let mut smss_init_ms = 0u64;
+        let mut os_loader_ms = 0u64;
+        let mut kernel_init_ms = 0u64;
+        let mut driver_init_ms = 0u64;
+
+        let mut cursor = part;
+        while let Some(pos) = cursor.find("Name=") {
+            let after = &cursor[pos + 5..];
+            let Some(&quote) = after.as_bytes().first() else {
+                break;
+            };
+            if quote != b'\'' && quote != b'"' {
+                cursor = after;
+                continue;
+            }
+            let rest = &after[1..];
+            let Some(end_name) = rest.find(quote as char) else {
+                break;
+            };
+            let name = &rest[..end_name];
+            let after_name = &rest[end_name + 1..];
+            if !after_name.starts_with('>') {
+                cursor = after_name;
+                continue;
+            }
+            let val_start = &after_name[1..];
+            let Some(end_val) = val_start.find("</Data>") else {
+                break;
+            };
+            let val = val_start[..end_val].trim();
+            match name {
+                "BootStartTime" => start_time = val.to_owned(),
+                "BootTime" => boot_time_ms = val.parse().unwrap_or(0),
+                "MainPathBootTime" => main_path_ms = val.parse().unwrap_or(0),
+                "BootPostBootTime" => post_boot_ms = val.parse().unwrap_or(0),
+                "BootExplorerInitTime" => explorer_init_ms = val.parse().unwrap_or(0),
+                "WinLogonStartTimeMS" => winlogon_start_ms = val.parse().unwrap_or(0),
+                "BootSmssInitTime" => smss_init_ms = val.parse().unwrap_or(0),
+                "OSLoaderDuration" => os_loader_ms = val.parse().unwrap_or(0),
+                "BootKernelInitTime" => kernel_init_ms = val.parse().unwrap_or(0),
+                "BootDriverInitTime" => driver_init_ms = val.parse().unwrap_or(0),
+                _ => {}
+            }
+            cursor = &val_start[end_val + 7..];
+        }
+
         if boot_time_ms == 0 && main_path_ms == 0 {
             continue;
         }
@@ -99,12 +164,12 @@ pub fn parse_boot_event100_xml(xml: &str) -> Vec<BootTimingSample> {
             boot_time_ms,
             main_path_ms,
             post_boot_ms,
-            explorer_init_ms: extract_u64_field(part, "BootExplorerInitTime"),
-            winlogon_start_ms: extract_u64_field(part, "WinLogonStartTimeMS"),
-            smss_init_ms: extract_u64_field(part, "BootSmssInitTime"),
-            os_loader_ms: extract_u64_field(part, "OSLoaderDuration"),
-            kernel_init_ms: extract_u64_field(part, "BootKernelInitTime"),
-            driver_init_ms: extract_u64_field(part, "BootDriverInitTime"),
+            explorer_init_ms,
+            winlogon_start_ms,
+            smss_init_ms,
+            os_loader_ms,
+            kernel_init_ms,
+            driver_init_ms,
         });
     }
     out
@@ -613,6 +678,24 @@ pub fn analyze_login_speed(audit: &BootAuditReport) -> LoginSpeedReport {
         estimated_savings_ms,
         bottlenecks,
     }
+}
+
+/// Computes the client-coordinate center `(cx, cy)` of the primary monitor inside a full
+/// virtual-desktop window spanning `(vx, vy)` so multi-monitor greeters cover every screen
+/// while centering the auth card cleanly on the primary display (never split across bezels).
+pub fn compute_primary_card_center(
+    virtual_x: i32,
+    virtual_y: i32,
+    primary_w: i32,
+    primary_h: i32,
+    client_w: i32,
+    client_h: i32,
+) -> (i32, i32) {
+    let pw = primary_w.max(320).min(client_w.max(320));
+    let ph = primary_h.max(240).min(client_h.max(240));
+    let cx = (-virtual_x + pw / 2).clamp(pw / 4, (client_w - pw / 4).max(pw / 4));
+    let cy = (-virtual_y + ph / 2).clamp(ph / 4, (client_h - ph / 4).max(ph / 4));
+    (cx, cy)
 }
 
 /// Converts an `#RRGGBB` OSmund theme hex color into Windows `Control Panel\Colors\Background` (`"R G B"`).

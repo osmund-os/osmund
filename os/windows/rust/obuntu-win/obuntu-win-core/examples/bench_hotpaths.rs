@@ -1,6 +1,9 @@
 //! Release-mode microbenchmark suite for OSmund Windows hot paths (zero external deps, zero `dyn`).
 //! Run via: `cargo run --release -p obuntu-win-core --example bench_hotpaths`
 
+use obuntu_win_core::boot_greeter::{
+    analyze_login_speed, parse_boot_event100_xml, render_greeter_theme_ini, BootAuditReport,
+};
 use obuntu_win_core::launcher::{builtin_palette_items, fuzzy_score, search_palette};
 use obuntu_win_core::layout::{solve_dwindle, solve_master, LayoutConfig, Rect};
 use obuntu_win_core::manifests::{BloatAppxManifest, Profile, ServicesManifest};
@@ -116,4 +119,42 @@ fn main() {
         black_box(diagnose_windows_static(&tmp, None, false, 1000).unwrap());
     });
     let _ = std::fs::remove_dir_all(&tmp);
+
+    // 8. Custom Login Greeter & Boot Telemetry Hot Paths
+    let cat = ThemeCatalog::shared().unwrap();
+    let adm = cat.get("osmund-admiralty").unwrap();
+    bench("render_greeter_theme_ini(admiralty)", 100_000, || {
+        black_box(render_greeter_theme_ini(black_box(adm)));
+    });
+    let sample_100 = r#"<Events><Event><EventData>
+        <Data Name='BootStartTime'>2026-12-29T18:00:00.000Z</Data>
+        <Data Name='BootTime'>14200</Data>
+        <Data Name='MainPathBootTime'>6100</Data>
+        <Data Name='BootPostBootTime'>8100</Data>
+        <Data Name='BootExplorerInitTime'>380</Data>
+        <Data Name='WinLogonStartTimeMS'>2200</Data>
+        <Data Name='BootSmssInitTime'>1200</Data>
+        <Data Name='OSLoaderDuration'>400</Data>
+        <Data Name='BootKernelInitTime'>110</Data>
+        <Data Name='BootDriverInitTime'>450</Data>
+    </EventData></Event></Events>"#;
+    bench("parse_boot_event100_xml()", 50_000, || {
+        black_box(parse_boot_event100_xml(black_box(sample_100)));
+    });
+    let audit = BootAuditReport {
+        firmware_post_ms: Some(1800),
+        hiberboot_enabled: Some(1),
+        svchost_split_kb: Some(67_108_864),
+        startup_delay_ms: Some(0),
+        first_logon_animation: Some(0),
+        wait_to_kill_service_ms: Some("2000".into()),
+        recent_boots: parse_boot_event100_xml(sample_100),
+        slow_items: Vec::new(),
+        stale_runonce_bloat: Vec::new(),
+        non_delayed_candidates: Vec::new(),
+        active_telemetry_autologgers: Vec::new(),
+    };
+    bench("analyze_login_speed(optimized)", 100_000, || {
+        black_box(analyze_login_speed(black_box(&audit)));
+    });
 }

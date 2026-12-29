@@ -2060,6 +2060,14 @@ fn boot_optimize_greeter_zero_powershell_and_expanded_service_guards() {
     assert!(fast_speed.bottlenecks.is_empty());
     assert_eq!(fast_speed.estimated_savings_ms, 0);
 
+    // 5d. Multi-monitor greeter card centering (primary monitor center, never split on bezel!)
+    // Single 1920x1080 monitor
+    assert_eq!(compute_primary_card_center(0, 0, 1920, 1080, 1920, 1080), (960, 540));
+    // Dual 1920x1080 with secondary on right (virtual 0..3840) -> primary center at x=960, NOT 1920 bezel!
+    assert_eq!(compute_primary_card_center(0, 0, 1920, 1080, 3840, 1080), (960, 540));
+    // Dual 1920x1080 with secondary on left (virtual -1920..1920) -> primary center at client x=2880!
+    assert_eq!(compute_primary_card_center(-1920, 0, 1920, 1080, 3840, 1080), (2880, 540));
+
     // 6. Security: LeastPrivilege watchdog XML & .deb path-traversal rejection
     let wd_least = build_watchdog_task_xml("Jordan", r"C:\Program Files\Obuntu\bin\obuntu-win-shell.exe", "--supervisor", false);
     assert!(wd_least.contains("<RunLevel>LeastPrivilege</RunLevel>"));
