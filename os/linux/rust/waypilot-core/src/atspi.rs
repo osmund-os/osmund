@@ -678,3 +678,30 @@ pub async fn atspi_set_text(bus: &str, path: &str, text: &str, focus: bool) -> S
         focused,
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn atspi_state_bitmasks_and_roles_match_ubuntu_2604() {
+        let words = [
+            (1u32 << STATE_SHOWING) | (1u32 << STATE_VISIBLE) | (1u32 << STATE_EDITABLE),
+            1u32 << (STATE_CHECKABLE - 32),
+        ];
+        assert!(has_state(&words, STATE_SHOWING));
+        assert!(has_state(&words, STATE_VISIBLE));
+        assert!(has_state(&words, STATE_EDITABLE));
+        assert!(has_state(&words, STATE_CHECKABLE));
+        assert!(!has_state(&words, STATE_DEFUNCT));
+        assert!(!has_state(&words, STATE_FOCUSED));
+        assert!(!has_state(&[], STATE_SHOWING));
+        assert!(!has_state(&words, 128));
+
+        assert!(is_interactive_role("push button"));
+        assert!(is_interactive_role("entry"));
+        assert!(!is_interactive_role("filler"));
+        assert!(is_editable_role("password text"));
+        assert!(!is_editable_role("push button"));
+    }
+}

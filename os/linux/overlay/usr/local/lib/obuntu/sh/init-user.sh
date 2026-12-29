@@ -128,10 +128,10 @@ else
   [[ -f "${HOME}/.icons/default/index.theme" ]] || printf '[Icon Theme]\nInherits=Obuntu-Cursor-White\n' > "${HOME}/.icons/default/index.theme"
 fi
 
-# Initialise default theme if none active yet
+# Initialise default OSmund British Admiralty theme if none active yet
 if [[ ! -f "${OBUNTU_USER_STATE}/current-theme" ]]; then
   if command -v obuntu-theme-set >/dev/null 2>&1; then
-    obuntu-theme-set --no-reload obuntu-obsidian || true
+    obuntu-theme-set --no-reload osmund-admiralty 2>/dev/null || obuntu-theme-set --no-reload obuntu-obsidian || true
   fi
 fi
 

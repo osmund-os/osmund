@@ -93,6 +93,9 @@ fi
 echo "[obuntu:${ARCH}] Repacking zero-GNOME Ubuntu 26.04.1 (${ARCH}) ISO with Secure Boot..."
 rm -f "${OUT_ISO}" "${OUT_ISO}.sha256"
 
+OVERLAY_STAGE="${ROOT_DIR}/build/stage/obuntu-overlay${SUFFIX}-${ARCH}"
+"${ROOT_DIR}/scripts/stage-overlay.sh" "${OVERLAY_STAGE}"
+
 BASE_IMAGE="$("${ROOT_DIR}/scripts/base-image.sh")"
 docker run --rm \
   -e "UBUNTU_ISO_NAME=${UBUNTU_ISO_NAME}" \
@@ -102,7 +105,7 @@ docker run --rm \
   -v "${CACHE_DIR}:/cache:ro" \
   -v "${REPO_DIR}:/obuntu-repo:ro" \
   -v "${OFFLINE_DIR}:/obuntu-offline:ro" \
-  -v "${ROOT_DIR}/overlay:/obuntu-overlay:ro" \
+  -v "${OVERLAY_STAGE}:/obuntu-overlay:ro" \
   -v "${ROOT_DIR}/iso:/iso-src:ro" \
   -v "${INSTALLER_STAGE}:/obuntu-installer:ro" \
   -v "${ROOT_DIR}/scripts/install-obuntu-overlay.sh:/install-obuntu-overlay.sh:ro" \
@@ -138,6 +141,7 @@ docker run --rm \
       STRIP_DIRS+=" /pool/main/l/linux /pool/main/l/linux-signed /pool/main/l/linux-main-signed /pool/main/m/mesa /pool/main/x/xfonts-base"
       REPO=/tmp/obuntu-repo
       mkdir "${REPO}" && cp -a /obuntu-repo/{dists,pool,obuntu-archive-keyring.gpg} "${REPO}/"
+      [[ -f /obuntu-repo/osmund-archive-keyring.gpg ]] && cp -a /obuntu-repo/osmund-archive-keyring.gpg "${REPO}/"
       EDITION_MAP=(-map /work-slim/obuntu-netinstall /obuntu-netinstall -update /work-slim/ubuntu-server-minimal.squashfs "/${LAYER}")
       OFFLINE_MAP=()
     fi

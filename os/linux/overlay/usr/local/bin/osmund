@@ -1,0 +1,244 @@
+#!/usr/bin/env bash
+# Unified OSmund Linux CLI implementing `core/cli-spec/commands.json`:
+#   status | doctor | audit | theme | mcp | computer | ai | snapshot
+# plus full 100% backward compatibility with all legacy `obuntu <subcommand>` commands.
+set -euo pipefail
+
+BIN_DIR="${OSMUND_BIN_DIR:-$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)}"
+
+find_tool() {
+  local name="$1"
+  if [[ -x "${BIN_DIR}/${name}" ]]; then
+    printf '%s\n' "${BIN_DIR}/${name}"
+    return 0
+  fi
+  command -v "${name}" 2>/dev/null
+}
+
+exec_tool() {
+  local name="$1"
+  shift
+  local tool
+  tool="$(find_tool "$name")" || { echo "osmund: required helper '${name}' not found" >&2; exit 1; }
+  exec "$tool" "$@"
+}
+
+print_help() {
+  cat <<'EOF'
+osmund — OSmund Linux (Ubuntu 26.04 LTS) unified workstation CLI
+No ads. No telemetry. Local AI. (https://osmund.uk)
+
+Usage: osmund <command> [options...]
+
+Core OSmund Commands (core/cli-spec/commands.json):
+  status             Show OS delta status, RAM/idle metrics, active theme, and security posture
+  doctor             Diagnose and repair (--fix) shell, MCP registration, themes, and policies
+  audit              Run Cyber Essentials Plus v3.3.1 checks (--ce-plus) and export evidence
+  theme              Switch coordinated dark/light themes (osmund theme dark | light | list | <id>)
+  mcp                Start local/computer MCP servers or register across AI clients (osmund mcp register)
+  computer           Semantic desktop control & pilot safety commands (observe, stop, resume)
+  ai                 Local-first LLM planner, hardware probe, and idle-sleep model manager
+  snapshot           Manage whole-OS rollback snapshots (Btrfs/Snapper on Linux)
+
+Desktop & System Commands (100% compatible with legacy `obuntu`):
+  about              Show OSmund, Ubuntu 26.04 LTS, Qualys & CE+ status
+  menu [section]     Open unified command menu
+  quick-actions      Open Quick Actions palette (Super+Ctrl+Alt+Space)
+  setup [module]     Open Setup menu (wifi, audio, bluetooth, display, keyboard, power, security, fido2, fingerprint, qualys)
+  security [action]  Open Security & Cyber Essentials Plus suite
+  privacy [action]   Manage zero-telemetry privacy shields (status, harden, toggle)
+  appimage [args]    Add, run, sync or remove AppImages with automatic icon extraction
+  remote [action]    One-toggle Remote Phone Dev Mode (AC stay-awake + Tailscale + lock)
+  connect [action]   Browse Tailscale peers, SMB/SFTP shares & pin to Files sidebar
+  sync [action]      Encrypted workstation state backup & restore
+  project [list]     Instant fuzzy git repo switcher (Super+P)
+  clipboard [action] Pick history, redact secrets/PII, or wipe clipboard
+  update [args]      Run instant upstream security & desktop updates
+  diag [args]        Run system, CE+, Qualys & AI diagnostics (--ai, --json, --evidence)
+  mem [status|trim]  Show live RAM / ZRAM footprint or trim caches
+  dictate [args]     Control local AI voice dictation (toggle, start, stop, status, setup)
+  capture [mode]     Screenshot, screen recording, OCR, colour picker
+  webapp [args]      Create/manage isolated desktop web applications
+  pkg [args]         Approved APT software catalogue (search, install, remove, list)
+  hotkeys            Show keyboard shortcut reference
+  recovery [args]    Configuration snapshot & rollback manager
+  profile [name]     Show or switch profile (standard, developer, enterprise)
+  init-user          Initialise/sync user dotfiles from packaged defaults
+EOF
+}
+
+cmd_status() {
+  if tool="$(find_tool osmund-linux)"; then
+    exec "$tool" status "$@"
+  fi
+  local host pretty mem_total mem_avail theme release_ver
+  host="$(hostname 2>/dev/null || cat /etc/hostname 2>/dev/null || echo osmund-linux)"
+  pretty="$(awk -F= '/^PRETTY_NAME=/{gsub(/"/,"",$2); print $2}' /etc/os-release 2>/dev/null || echo 'Ubuntu 26.04 LTS')"
+  mem_total="$(awk '/^MemTotal:/{printf "%d", $2/1024}' /proc/meminfo 2>/dev/null || echo 0)"
+  mem_avail="$(awk '/^MemAvailable:/{printf "%d", $2/1024}' /proc/meminfo 2>/dev/null || echo 0)"
+  theme="$(cat "${HOME}/.local/state/obuntu/current-theme" 2>/dev/null || echo osmund-admiralty)"
+  release_ver="$(awk -F= '/^OSMUND_VERSION=/{gsub(/"/,"",$2); print $2}' /etc/obuntu/release 2>/dev/null || echo 1.8.0)"
+  if [[ "${1:-}" == "--json" ]]; then
+    printf '{"os":"linux","version":"%s","hostname":"%s","base_os":"%s","ram_total_mb":%s,"ram_available_mb":%s,"active_theme_id":"%s","apt_origin":"https://osmund.uk"}\n' \
+      "$release_ver" "$host" "$pretty" "$mem_total" "$mem_avail" "$theme"
+  else
+    printf 'OSmund Linux %s (%s)\n' "$release_ver" "$host"
+    printf '  Base OS:    %s\n' "$pretty"
+    printf '  RAM:        %s MB available / %s MB total\n' "$mem_avail" "$mem_total"
+    printf '  Theme:      %s\n' "$theme"
+    printf '  APT Origin: https://osmund.uk\n'
+  fi
+}
+
+cmd="${1:-help}"
+shift || true
+
+case "$cmd" in
+  -h|--help|help)
+    print_help
+    ;;
+  -V|--version|version)
+    ver="$(awk -F= '/^OSMUND_VERSION=/{gsub(/"/,"",$2); print $2}' /etc/obuntu/release 2>/dev/null || echo 1.8.0)"
+    printf 'osmund %s (Linux / Ubuntu 26.04 LTS)\n' "$ver"
+    ;;
+  status)
+    cmd_status "$@"
+    ;;
+  doctor)
+    if tool="$(find_tool osmund-doctor)"; then
+      exec "$tool" "$@"
+    elif tool="$(find_tool obuntu-doctor)"; then
+      exec "$tool" "$@"
+    elif tool="$(find_tool obuntu-diag)"; then
+      exec "$tool" "$@"
+    else
+      echo "osmund doctor: no doctor binary found" >&2
+      exit 1
+    fi
+    ;;
+  audit)
+    if [[ "${1:-}" == "--ce-plus" ]]; then
+      shift
+    fi
+    if tool="$(find_tool obuntu-diag)"; then
+      exec "$tool" "$@"
+    elif tool="$(find_tool obuntu-qualys-check)"; then
+      exec "$tool" "$@"
+    elif tool="$(find_tool osmund-linux)"; then
+      exec "$tool" audit --ce-plus "$@"
+    else
+      echo "osmund audit: no security auditor found" >&2
+      exit 1
+    fi
+    ;;
+  theme)
+    tool="$(find_tool obuntu-theme-set)" || { echo "osmund theme: obuntu-theme-set not found" >&2; exit 1; }
+    sub="${1:-}"
+    case "$sub" in
+      dark)
+        shift
+        exec "$tool" --mode dark "$@"
+        ;;
+      light)
+        shift
+        exec "$tool" --mode light "$@"
+        ;;
+      list)
+        shift
+        exec "$tool" --list "$@"
+        ;;
+      current|"")
+        [[ -n "$sub" ]] && shift
+        exec "$tool" --current "$@"
+        ;;
+      *)
+        exec "$tool" "$@"
+        ;;
+    esac
+    ;;
+  mcp)
+    exec_tool obuntu-mcp "$@"
+    ;;
+  computer)
+    exec_tool obuntu-computer "$@"
+    ;;
+  ai)
+    if [[ "${1:-}" == "llm" ]]; then
+      shift
+      exec_tool obuntu-llm "$@"
+    fi
+    exec_tool obuntu-ai "$@"
+    ;;
+  snapshot|recovery)
+    if tool="$(find_tool obuntu-recovery)"; then
+      exec "$tool" "$@"
+    elif command -v snapper >/dev/null 2>&1; then
+      exec snapper "$@"
+    else
+      echo "osmund snapshot: neither obuntu-recovery nor snapper found" >&2
+      exit 1
+    fi
+    ;;
+  about)
+    # shellcheck disable=SC1091
+    [[ -f /etc/obuntu/release ]] && source /etc/obuntu/release
+    echo "${OSMUND_NAME:-${OBUNTU_NAME:-OSmund}} ${OSMUND_VERSION:-${OBUNTU_VERSION:-1.8.0}} (${OBUNTU_BASE_OS:-Ubuntu 26.04 LTS})"
+    [[ "$(cat /etc/obuntu/edition 2>/dev/null)" == server ]] && echo "Edition:    No desktop"
+    echo "Base OS:    $(grep '^PRETTY_NAME=' /etc/os-release 2>/dev/null | cut -d= -f2- | tr -d '"')"
+    echo "Kernel:     $(uname -r)"
+    if [[ -f /usr/local/lib/obuntu/sh/common.sh ]]; then
+      # shellcheck disable=SC1091
+      source /usr/local/lib/obuntu/sh/common.sh
+      echo "Profile:    $(obuntu_profile)"
+    fi
+    echo "GNOME:      Excluded (stripped-back official Ubuntu LTS)"
+    echo "Qualys ID:  $(grep '^ID=' /etc/os-release 2>/dev/null | cut -d= -f2) $(grep '^VERSION_ID=' /etc/os-release 2>/dev/null | cut -d= -f2- | tr -d '"')"
+    ;;
+  menu)          exec_tool obuntu-menu "$@" ;;
+  quick-actions) exec_tool obuntu-quick-actions "$@" ;;
+  setup)         exec_tool obuntu-setup "$@" ;;
+  security)      exec_tool obuntu-security "$@" ;;
+  privacy)       exec_tool obuntu-privacy "$@" ;;
+  appimage)      exec_tool obuntu-appimage "$@" ;;
+  remote)        exec_tool obuntu-remote "$@" ;;
+  connect)       exec_tool obuntu-connect "$@" ;;
+  sync)          exec_tool obuntu-sync "$@" ;;
+  project)       exec_tool obuntu-project "$@" ;;
+  clipboard)     exec_tool obuntu-clipboard "$@" ;;
+  update)        exec_tool obuntu-update "$@" ;;
+  diag)          exec_tool obuntu-diag "$@" ;;
+  mem)           exec_tool obuntu-mem "$@" ;;
+  dictate)       exec_tool obuntu-dictate "$@" ;;
+  capture)       exec_tool obuntu-capture "$@" ;;
+  webapp)        exec_tool obuntu-webapp "$@" ;;
+  pkg)           exec_tool obuntu-pkg "$@" ;;
+  hotkeys)       exec_tool obuntu-hotkeys "$@" ;;
+  profile)
+    if [[ -f /usr/local/lib/obuntu/sh/common.sh ]]; then
+      # shellcheck disable=SC1091
+      source /usr/local/lib/obuntu/sh/common.sh
+    fi
+    if [[ $# -eq 0 ]]; then
+      if declare -F obuntu_profile >/dev/null 2>&1; then
+        obuntu_profile
+      else
+        cat /etc/obuntu/profile 2>/dev/null || echo standard
+      fi
+    else
+      case "$1" in
+        standard|developer|enterprise)
+          echo "$1" | sudo tee /etc/obuntu/profile >/dev/null
+          echo "Profile set to: $1"
+          ;;
+        *) echo "Invalid profile: $1 (use standard, developer, enterprise)" >&2; exit 1 ;;
+      esac
+    fi
+    ;;
+  init-user)
+    exec /usr/local/lib/obuntu/sh/init-user.sh "$@"
+    ;;
+  *)
+    echo "osmund: unknown command '${cmd}' (run 'osmund --help')" >&2
+    exit 2
+    ;;
+esac

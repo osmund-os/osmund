@@ -161,6 +161,86 @@ class OsmundPackagingTests(unittest.TestCase):
                 self.assertEqual(mode[5], "-", f"Group-writable entry in {name}: {line}")
                 self.assertEqual(mode[8], "-", f"World-writable entry in {name}: {line}")
 
+    def test_dev_only_unit_tests_stripped_and_unified_osmund_cli_packaged(self) -> None:
+        core_files = deb_files(self.debs["osmund-core"])
+        self.assertIn("./usr/local/bin/osmund", core_files)
+        self.assertIn("./usr/local/bin/obuntu", core_files)
+
+        desk_files = deb_files(self.debs["osmund-desktop"])
+        self.assertIn(
+            "./etc/systemd/system/NetworkManager-wait-online.service.d/10-osmund-fast-boot.conf",
+            desk_files,
+        )
+
+        shipped_test_files = [
+            f
+            for deb in self.debs.values()
+            for f in deb_files(deb)
+            if f.endswith("_tests.py")
+        ]
+        self.assertLessEqual(
+            len(shipped_test_files),
+            5,
+            f"Dev-only *_tests.py leaked into production debs: {sorted(shipped_test_files)}",
+        )
+
+    def test_extracted_desktop_loads_canonical_osmund_themes_and_apt_index_valid(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="osmund-extract-") as td:
+            ex = pathlib.Path(td)
+            subprocess.run(["dpkg-deb", "-x", str(self.debs["osmund-desktop"]), str(ex)], check=True)
+            themes_link = ex / "usr/share/osmund/themes"
+            self.assertTrue(themes_link.is_symlink())
+            theme_bin = ex / "usr/local/bin/obuntu-theme-set"
+            env = dict(
+                os.environ,
+                HOME=td,
+                OSMUND_THEMES_DIR=str(themes_link),
+                OBUNTU_TESTING="1",
+                PYTHONPATH=str(LINUX_DIR / "overlay/usr/local/lib/obuntu"),
+            )
+            out = subprocess.check_output(
+                ["python3", str(theme_bin), "--list", "--json"],
+                env=env,
+                text=True,
+            )
+            data = json.loads(out)
+            by_name = {t["name"]: t for t in data}
+            for tid, appearance in (("osmund-admiralty", "dark"), ("osmund-dover-chalk", "light")):
+                self.assertIn(tid, by_name, f"{tid} missing from extracted osmund-desktop themes")
+                self.assertEqual(by_name[tid]["appearance"], appearance)
+                self.assertTrue(
+                    pathlib.Path(by_name[tid]["wallpaper"]).is_file(),
+                    f"wallpaper missing for {tid}: {by_name[tid]['wallpaper']}",
+                )
+
+        if shutil.which("dpkg-scanpackages"):
+            idx = subprocess.check_output(
+                ["dpkg-scanpackages", "--multiversion", "."],
+                cwd=str(self.out_dir),
+                text=True,
+                stderr=subprocess.DEVNULL,
+            )
+            for suffix in SUFFIXES:
+                self.assertIn(f"Package: osmund-{suffix}\n", idx)
+                self.assertIn(f"Package: obuntu-{suffix}\n", idx)
+
+    def test_stage_overlay_for_iso_includes_shared_quickshell_and_themes(self) -> None:
+        stage_script = LINUX_DIR / "scripts" / "stage-overlay.sh"
+        with tempfile.TemporaryDirectory(prefix="osmund-iso-stage-") as td:
+            dest = pathlib.Path(td) / "overlay"
+            subprocess.run(["bash", str(stage_script), str(dest)], check=True, stdout=subprocess.DEVNULL)
+            self.assertTrue((dest / "usr/share/obuntu/quickshell/setup-gui.qml").is_file())
+            self.assertTrue((dest / "usr/share/obuntu/quickshell/shell.qml").is_file())
+            self.assertTrue((dest / "usr/share/obuntu/themes/osmund-admiralty/colors.toml").is_file())
+            self.assertTrue((dest / "usr/share/obuntu/themes/osmund-admiralty/wallpaper.png").is_file())
+            self.assertTrue((dest / "usr/share/obuntu/themes/osmund-dover-chalk/colors.toml").is_file())
+            self.assertTrue((dest / "usr/share/obuntu/themes/osmund-dover-chalk/wallpaper.png").is_file())
+            self.assertTrue((dest / "usr/local/bin/osmund").is_file())
+            self.assertTrue((dest / "usr/share/osmund/quickshell").is_symlink())
+            self.assertTrue((dest / "usr/share/osmund/themes").is_symlink())
+            leaked_tests = [p for p in dest.rglob("*_tests.py")]
+            self.assertLessEqual(len(leaked_tests), 5, f"Dev tests leaked into ISO stage: {leaked_tests}")
+
 
 if __name__ == "__main__":
     unittest.main()

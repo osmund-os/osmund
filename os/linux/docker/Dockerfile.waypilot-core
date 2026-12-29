@@ -17,7 +17,7 @@ WORKDIR /src/waypilot-core
 COPY Cargo.toml Cargo.lock ./
 COPY src ./src
 
-RUN cargo build --release --locked
+RUN cargo test --locked && cargo build --release --locked
 RUN /src/waypilot-core/target/release/waypilot-core --version \
     && /src/waypilot-core/target/release/waypilot-core self-test
 

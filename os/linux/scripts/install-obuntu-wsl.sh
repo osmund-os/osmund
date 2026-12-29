@@ -5,8 +5,8 @@
 set -euo pipefail
 
 export DEBIAN_FRONTEND=noninteractive
-UPSTREAM_APT_URI="${OBUNTU_APT_URI:-https://osmund.uk}"
-OBUNTU_REPO_TARBALL="${OBUNTU_REPO_TARBALL:-https://github.com/obuntu-os/obuntu/archive/refs/heads/master.tar.gz}"
+UPSTREAM_APT_URI="${OSMUND_APT_URI:-${OBUNTU_APT_URI:-https://osmund.uk}}"
+OBUNTU_REPO_TARBALL="${OSMUND_REPO_TARBALL:-${OBUNTU_REPO_TARBALL:-https://github.com/osmund-os/osmund/archive/refs/heads/main.tar.gz}}"
 TARGET_USER="${1:-obuntu}"
 
 # Sanitize Linux username
@@ -39,9 +39,10 @@ apt-get install -y --no-install-recommends \
 # Install starship prompt if available in Ubuntu universe (or official binary fallback)
 apt-get install -y --no-install-recommends starship 2>/dev/null || true
 
-echo "[obuntu-wsl 3/5] Configuring GPG-signed Obuntu APT repo & installing obuntu-core, obuntu-security & obuntu-ai..."
+echo "[osmund-wsl 3/5] Configuring GPG-signed OSmund APT repo & installing osmund-core, osmund-security & osmund-ai..."
 mkdir -p /etc/apt/keyrings
-if curl -fsSL "${UPSTREAM_APT_URI}/obuntu-archive-keyring.gpg" -o /etc/apt/keyrings/obuntu-archive-keyring.gpg; then
+if curl -fsSL "${UPSTREAM_APT_URI}/osmund-archive-keyring.gpg" -o /etc/apt/keyrings/obuntu-archive-keyring.gpg \
+   || curl -fsSL "${UPSTREAM_APT_URI}/obuntu-archive-keyring.gpg" -o /etc/apt/keyrings/obuntu-archive-keyring.gpg; then
   chmod 0644 /etc/apt/keyrings/obuntu-archive-keyring.gpg
   cat > /etc/apt/sources.list.d/obuntu-upstream.sources <<EOF
 Types: deb
@@ -53,35 +54,42 @@ EOF
   apt-get update -qq || true
 fi
 
-if apt-cache show obuntu-core obuntu-security obuntu-ai >/dev/null 2>&1; then
+if apt-cache show osmund-core osmund-security osmund-ai >/dev/null 2>&1; then
+  apt-get install -y --no-install-recommends osmund-core osmund-security osmund-ai
+elif apt-cache show obuntu-core obuntu-security obuntu-ai >/dev/null 2>&1; then
   apt-get install -y --no-install-recommends obuntu-core obuntu-security obuntu-ai
 else
-  echo "[obuntu-wsl] APT packages not yet mirrored; installing directly from master archive..."
+  echo "[osmund-wsl] APT packages not yet mirrored; installing directly from main archive..."
   TMPDIR="$(mktemp -d)"
   trap 'rm -rf "$TMPDIR"' EXIT
-  curl -fsSL "$OBUNTU_REPO_TARBALL" -o "$TMPDIR/obuntu.tar.gz"
-  tar -xzf "$TMPDIR/obuntu.tar.gz" -C "$TMPDIR"
+  curl -fsSL "$OBUNTU_REPO_TARBALL" -o "$TMPDIR/osmund.tar.gz"
+  tar -xzf "$TMPDIR/osmund.tar.gz" -C "$TMPDIR"
   SRC_DIR="$(find "$TMPDIR" -maxdepth 1 -mindepth 1 -type d | head -n 1)"
+  OVERLAY_DIR="${SRC_DIR}/os/linux/overlay"
+  [[ -d "$OVERLAY_DIR" ]] || OVERLAY_DIR="${SRC_DIR}/overlay"
 
-  if [[ ! -d "${SRC_DIR}/overlay" ]]; then
-    echo "FAIL: Obuntu overlay directory missing in archive" >&2
+  if [[ ! -d "${OVERLAY_DIR}" ]]; then
+    echo "FAIL: OSmund Linux overlay directory missing in archive" >&2
     exit 1
   fi
 
   install -d -m 0755 /usr/local/bin /usr/local/lib/obuntu /usr/share/obuntu /etc/obuntu/llm-profiles /etc/profile.d /etc/xdg/fastfetch
-  cp -a "${SRC_DIR}/overlay/usr/local/bin/." /usr/local/bin/
-  cp -a "${SRC_DIR}/overlay/usr/local/lib/obuntu/." /usr/local/lib/obuntu/
-  [[ -d "${SRC_DIR}/overlay/usr/share/obuntu/skills" ]] && cp -a "${SRC_DIR}/overlay/usr/share/obuntu/skills" /usr/share/obuntu/
-  [[ -d "${SRC_DIR}/overlay/usr/share/obuntu/llm-native" ]] && cp -a "${SRC_DIR}/overlay/usr/share/obuntu/llm-native" /usr/share/obuntu/
-  [[ -d "${SRC_DIR}/overlay/etc/obuntu/llm-profiles" ]] && cp -a "${SRC_DIR}/overlay/etc/obuntu/llm-profiles/." /etc/obuntu/llm-profiles/
-  [[ -f "${SRC_DIR}/overlay/etc/profile.d/99-obuntu-privacy.sh" ]] && cp -a "${SRC_DIR}/overlay/etc/profile.d/99-obuntu-privacy.sh" /etc/profile.d/
-  [[ -f "${SRC_DIR}/overlay/etc/xdg/fastfetch/config.jsonc" ]] && cp -a "${SRC_DIR}/overlay/etc/xdg/fastfetch/config.jsonc" /etc/xdg/fastfetch/
-  chmod 0755 /usr/local/bin/obuntu* /usr/local/lib/obuntu/sh/*.sh 2>/dev/null || true
+  cp -a "${OVERLAY_DIR}/usr/local/bin/." /usr/local/bin/
+  cp -a "${OVERLAY_DIR}/usr/local/lib/obuntu/." /usr/local/lib/obuntu/
+  [[ -d "${OVERLAY_DIR}/usr/share/obuntu/skills" ]] && cp -a "${OVERLAY_DIR}/usr/share/obuntu/skills" /usr/share/obuntu/
+  [[ -d "${OVERLAY_DIR}/usr/share/obuntu/llm-native" ]] && cp -a "${OVERLAY_DIR}/usr/share/obuntu/llm-native" /usr/share/obuntu/
+  [[ -d "${OVERLAY_DIR}/etc/obuntu/llm-profiles" ]] && cp -a "${OVERLAY_DIR}/etc/obuntu/llm-profiles/." /etc/obuntu/llm-profiles/
+  [[ -f "${OVERLAY_DIR}/etc/profile.d/99-obuntu-privacy.sh" ]] && cp -a "${OVERLAY_DIR}/etc/profile.d/99-obuntu-privacy.sh" /etc/profile.d/
+  [[ -f "${OVERLAY_DIR}/etc/xdg/fastfetch/config.jsonc" ]] && cp -a "${OVERLAY_DIR}/etc/xdg/fastfetch/config.jsonc" /etc/xdg/fastfetch/
+  chmod 0755 /usr/local/bin/osmund /usr/local/bin/obuntu* /usr/local/lib/obuntu/sh/*.sh 2>/dev/null || true
   find /usr/local/lib/obuntu -name '*.py' ! -path '*/computer/*' ! -name '__init__.py' -exec chmod 0755 {} + 2>/dev/null || true
 fi
 
 cat > /etc/obuntu/release <<'EOF'
-OBUNTU_NAME="Obuntu"
+OSMUND_NAME="OSmund"
+OSMUND_URL="https://osmund.uk"
+OSMUND_VERSION="26.04.1"
+OBUNTU_NAME="OSmund"
 OBUNTU_VERSION="26.04.1"
 OBUNTU_ENVIRONMENT="wsl2"
 OBUNTU_BASE_OS="Ubuntu 26.04.1 LTS (Resolute Raccoon)"
