@@ -26,6 +26,39 @@ from typing import Iterable
 
 MARKER = "EVAL_ONLY"
 TEXT_KEYS = ("instruction", "utterance", "text", "goal", "prompt", "query")
+OPAQUE_REASONING_KEYS = frozenset({
+    "encrypted_content",
+    "thoughtSignature",
+    "thought_signature",
+    "reasoning_details",
+    "redacted_thinking",
+    "thinking_signature",
+})
+_OPAQUE_TEXT_RE = re.compile(
+    r'["\'](?:encrypted_content|thoughtSignature|thought_signature|thinking_signature|'
+    r'redacted_thinking|reasoning_details)["\']\s*:',
+)
+
+
+def has_opaque_reasoning(obj: object) -> bool:
+    """Detect cloud opaque encrypted reasoning blobs (arXiv:2608.09867 §5.4 dataset hygiene)."""
+    if isinstance(obj, str):
+        return bool(_OPAQUE_TEXT_RE.search(obj))
+    if isinstance(obj, dict):
+        btype = str(obj.get("type") or "").strip().lower()
+        if btype == "redacted_thinking":
+            return True
+        if btype in ("thinking", "reasoning", "thought") and "signature" in obj:
+            return True
+        for k, v in obj.items():
+            if k in OPAQUE_REASONING_KEYS and v not in (None, "", [], {}):
+                return True
+            if has_opaque_reasoning(v):
+                return True
+        return False
+    if isinstance(obj, (list, tuple)):
+        return any(has_opaque_reasoning(x) for x in obj)
+    return False
 
 
 def is_eval_path(p: str | pathlib.Path) -> bool:
@@ -95,9 +128,10 @@ def _rows(src: pathlib.Path) -> Iterable[tuple[dict, pathlib.Path]]:
 
 
 class Decontaminator:
-    def __init__(self, eval_sources: Iterable[str | pathlib.Path]):
+    def __init__(self, eval_sources: Iterable[str | pathlib.Path], *, reject_opaque_reasoning: bool = True):
         self.images: set[str] = set()
         self.texts: set[str] = set()
+        self.reject_opaque_reasoning = bool(reject_opaque_reasoning)
         for s in eval_sources:
             for row, base in _rows(pathlib.Path(s)):
                 self.texts.update(_texts(row))
@@ -108,6 +142,8 @@ class Decontaminator:
                         self.images.add(h)
 
     def why_drop(self, row: dict, base: pathlib.Path) -> str | None:
+        if self.reject_opaque_reasoning and has_opaque_reasoning(row):
+            return "opaque-reasoning"
         ip = _image_path(row, base)
         if ip is not None:
             if is_eval_path(ip):

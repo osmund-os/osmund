@@ -33,6 +33,7 @@ import urllib.parse
 from datetime import datetime, timezone
 from typing import Any, Iterator
 
+from ai import reasoning_guard as rg
 from ai import usage as au
 from ai.tasks import store
 
@@ -59,10 +60,13 @@ EXTRA_SECRETS = [
 
 
 def redact(s: str, counter: list[int] | None = None) -> str:
-    """store.redact plus the extra patterns above. `counter[0]` counts the replacements."""
+    """store.redact plus extra secret patterns and opaque reasoning-blob stripping (arXiv:2608.09867)."""
     n = 0
+    rc = [0]
+    s = rg.redact_opaque_reasoning_text(s or "", counter=rc)
+    n += rc[0]
     for rx in EXTRA_SECRETS:
-        s, k = rx.subn("[redacted]", s or "")
+        s, k = rx.subn("[redacted]", s)
         n += k
     s, k = store.SECRET_RX.subn("[redacted]", s)
     n += k
@@ -124,7 +128,9 @@ def _text_of(content: Any) -> str:
         for b in content:
             if isinstance(b, str):
                 out.append(b)
-            elif isinstance(b, dict) and b.get("type") in (None, "text", "input_text", "output_text") \
+            elif isinstance(b, dict) and not b.get("thought") \
+                    and b.get("type") not in rg.REASONING_BLOCK_TYPES \
+                    and b.get("type") in (None, "text", "input_text", "output_text") \
                     and isinstance(b.get("text"), str):
                 out.append(b["text"])
     return "\n".join(x for x in out if x)
