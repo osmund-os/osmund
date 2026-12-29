@@ -33,6 +33,7 @@ All cross-OS contracts live once in `core/` (`#![forbid(unsafe_code)]` Rust trai
 | [`os/windows`](./os/windows) | Windows | Explorer-free Windows 11 delta: native Rust WM/shell/Win32 Computer Use (`osmund-win`), Inno/WinGet packaging |
 | [`os/headless`](./os/headless) | Headless | Minimal agent-only Linux delta (`<400 MB` idle RAM, zero GUI, Bubblewrap + local MCP + Tailscale/SSH) |
 | [`os/mobile`](./os/mobile) | Mobile | **Native Linux** hardware-agnostic mobile pillar for any ARM64 phone (inverted frozen Android app sandbox inside Linux, Pixel 6 Pro `raven` + Fairphone 5 / PinePhone Pro / universal profiles, UK contactless privacy spec, `osmund-shell` QML touch UI, `0 MB` idle local AI) |
+| [`mobile/osmund-companion`](./mobile/osmund-companion) | Mobile | **OSmund Companion** native Android (Kotlin/Compose) & iOS (SwiftUI) apps — Admiralty Dark + White Cliffs Light, direct TLS pinning, ML-KEM-768 + P-256 post-quantum approvals, biometric auth & remote screen |
 | [`runtimes/`](./runtimes/) | **Runtimes** | Zero-Wine native app execution: [`abi-core`](./runtimes/abi-core) (`RuntimeHostAdapter`, `SurfaceBackend`, `AudioBackend`) + `mac-aot` + `win-aot` |
 | [`ai/`](./ai/) | **AI** | Local AI hub, S1/S2 planner, grounder, OCR v2, 4-tier LLM hardware tuner (multi-GB weights stay on `huggingface.co/osmund-os`) |
 | [`cloud/`](./cloud/) & [`site/`](./site/) | **Site & Social** | `osmund.uk` / `osmund.dev`, Cloudflare fleet compliance sync, and social/launch assets (`core/brand/social/`) |

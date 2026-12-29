@@ -1,0 +1,51 @@
+name: ObuntuCompanion
+options:
+  bundleIdPrefix: dev.obuntu
+  deploymentTarget:
+    iOS: "16.0"
+  xcodeVersion: "15.4"
+settings:
+  base:
+    SWIFT_VERSION: "5.9"
+    TARGETED_DEVICE_FAMILY: "1,2"
+    ENABLE_USER_SCRIPT_SANDBOXING: "YES"
+    ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+    ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+targets:
+  ObuntuCompanion:
+    type: application
+    platform: iOS
+    deploymentTarget: "16.0"
+    sources:
+      - path: Sources/ObuntuCompanion
+      - path: Resources/Assets.xcassets
+    info:
+      path: Info.plist
+      properties:
+        CFBundleDisplayName: OSmund Companion
+        CFBundleShortVersionString: "2.0.0"
+        CFBundleVersion: "2"
+        UILaunchScreen: {}
+        NSFaceIDUsageDescription: "Verify your identity with Face ID or Touch ID before approving root password, sudo, or USB device prompts on your OSmund computer."
+        NSCameraUsageDescription: "Scan the one-time pairing QR code shown on your OSmund computer."
+        NSLocalNetworkUsageDescription: "Connect directly to your paired OSmund computer on your local network or Tailscale mesh."
+        CFBundleURLTypes:
+          - CFBundleURLName: dev.obuntu.companion.pair
+            CFBundleURLSchemes:
+              - osm1
+              - obp1
+        ITSAppUsesNonExemptEncryption: false
+    scheme:
+      testTargets:
+        - ObuntuCompanionTests
+  ObuntuCompanionTests:
+    type: bundle.unit-test
+    platform: iOS
+    deploymentTarget: "16.0"
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: "YES"
+    sources:
+      - path: Tests/ObuntuCompanionTests
+    dependencies:
+      - target: ObuntuCompanion

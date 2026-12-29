@@ -1,0 +1,204 @@
+name: Mobile Companion CI (Android, iOS & Companion Server)
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'mobile/osmund-companion/**'
+      - 'os/linux/overlay/usr/share/obuntu/phone/**'
+      - 'os/linux/overlay/usr/local/lib/obuntu/companion/**'
+      - '.github/workflows/ci-mobile-companion.yml'
+    tags:
+      - 'v*'
+  pull_request:
+    paths:
+      - 'mobile/osmund-companion/**'
+      - 'os/linux/overlay/usr/share/obuntu/phone/**'
+      - 'os/linux/overlay/usr/local/lib/obuntu/companion/**'
+      - '.github/workflows/ci-mobile-companion.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: "mobile-companion-${{ github.ref }}"
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  test-companion-python:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install Python cryptography dependency
+        run: python3 -m pip install --quiet cryptography
+
+      - name: Run companion server, cross-platform crypto vector & brand tests
+        working-directory: os/linux/overlay/usr/local/lib/obuntu
+        run: python3 -m unittest -v companion.native_app_tests companion.view_tests companion.webauthn_tests
+
+  build-android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up JDK 17 (Temurin)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Gradle 8.11.1
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.11.1'
+
+      - name: Run JVM unit tests & assemble debug/release APKs
+        working-directory: mobile/osmund-companion/android
+        run: gradle --no-daemon --stacktrace :app:testDebugUnitTest :app:assembleDebug :app:assembleRelease
+
+      - name: Package & optionally sign release APK
+        working-directory: mobile/osmund-companion/android
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          rm -rf dist
+          mkdir -p dist
+
+          cp app/build/outputs/apk/debug/app-debug.apk dist/OSmund-Companion-debug.apk
+
+          UNSIGNED_APK="app/build/outputs/apk/release/app-release-unsigned.apk"
+          if [[ "${GITHUB_EVENT_NAME}" != "pull_request" && -n "${ANDROID_KEYSTORE_BASE64:-}" ]]; then
+            KS_FILE="$(mktemp)"
+            ALIGNED_APK="$(mktemp --suffix=.apk)"
+            trap 'rm -f "${KS_FILE}" "${ALIGNED_APK}"' EXIT
+
+            printf '%s' "${ANDROID_KEYSTORE_BASE64}" | base64 --decode > "${KS_FILE}"
+            BUILD_TOOLS="$(find "${ANDROID_HOME:-/usr/local/lib/android/sdk}/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)"
+            "${BUILD_TOOLS}/zipalign" -p -f 4 "${UNSIGNED_APK}" "${ALIGNED_APK}"
+            "${BUILD_TOOLS}/apksigner" sign \
+              --ks "${KS_FILE}" \
+              --ks-key-alias "${ANDROID_KEY_ALIAS}" \
+              --ks-pass env:ANDROID_KEYSTORE_PASSWORD \
+              --key-pass env:ANDROID_KEY_PASSWORD \
+              --out dist/OSmund-Companion-release.apk \
+              "${ALIGNED_APK}"
+            "${BUILD_TOOLS}/apksigner" verify --verbose dist/OSmund-Companion-release.apk
+          else
+            cp "${UNSIGNED_APK}" dist/OSmund-Companion-release-unsigned.apk
+          fi
+
+          (cd dist && sha256sum *.apk > SHA256SUMS)
+          cat dist/SHA256SUMS
+          ls -lh dist/
+
+      - name: Upload Android APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: osmund-companion-android
+          path: mobile/osmund-companion/android/dist/
+
+  build-ios:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+
+      # CryptoKit ML-KEM-768 (post-quantum password hybrid) needs the Xcode 26 SDK when present.
+      - name: Select Xcode 26 when available
+        run: |
+          x="$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -1)"
+          if [ -n "$x" ]; then sudo xcode-select -s "$x/Contents/Developer"; fi
+          xcodebuild -version
+
+      - name: Run SwiftPM cryptographic test-vector unit tests
+        working-directory: mobile/osmund-companion/ios
+        run: swift test --verbose
+
+      - name: Install XcodeGen & generate Xcode project
+        working-directory: mobile/osmund-companion/ios
+        run: |
+          brew install xcodegen
+          xcodegen generate
+
+      - name: Build unsigned iOS app bundle (Release / iphoneos)
+        working-directory: mobile/osmund-companion/ios
+        run: |
+          xcodebuild \
+            -project ObuntuCompanion.xcodeproj \
+            -scheme ObuntuCompanion \
+            -sdk iphoneos \
+            -configuration Release \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGNING_IDENTITY="" \
+            CONFIGURATION_BUILD_DIR="$PWD/build/Release-iphoneos" \
+            build
+
+      - name: Package unsigned IPA & checksums
+        working-directory: mobile/osmund-companion/ios
+        run: |
+          set -euo pipefail
+          rm -rf dist Payload
+          mkdir -p dist Payload
+          cp -R build/Release-iphoneos/ObuntuCompanion.app Payload/
+          zip -qry dist/OSmund-Companion-iOS-unsigned.ipa Payload
+          rm -rf Payload
+          (cd dist && shasum -a 256 OSmund-Companion-iOS-unsigned.ipa > SHA256SUMS)
+          cat dist/SHA256SUMS
+          ls -lh dist/
+
+      - name: Upload iOS unsigned IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: osmund-companion-ios
+          path: mobile/osmund-companion/ios/dist/
+
+  publish-release:
+    needs: [test-companion-python, build-android, build-ios]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download Android artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: osmund-companion-android
+          path: dist-android
+
+      - name: Download iOS artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: osmund-companion-ios
+          path: dist-ios
+
+      - name: Prepare combined release assets & checksums
+        run: |
+          set -euo pipefail
+          mkdir -p dist-release
+          cp dist-android/*.apk dist-release/
+          cp dist-ios/*.ipa dist-release/
+          (cd dist-release && sha256sum *.apk *.ipa > SHA256SUMS-phone-companion)
+          cat dist-release/SHA256SUMS-phone-companion
+          ls -lh dist-release/
+
+      - name: Attach Phone Companion apps to GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          TAG="${GITHUB_REF#refs/tags/}"
+          if ! gh release view "$TAG" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
+            gh release create "$TAG" --repo "${GITHUB_REPOSITORY}" \
+              --title "OSmund (${TAG})" \
+              --notes "OSmund Native Phone Companion apps (Android APK & unsigned iOS IPA)."
+          fi
+          gh release upload "$TAG" dist-release/* --repo "${GITHUB_REPOSITORY}" --clobber

@@ -41,9 +41,12 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))  # .../lib/
 from companion import cards, core, server, standin_phone  # noqa: E402
 
 LIB = pathlib.Path(__file__).resolve().parents[1]
-REPO_ROOT = LIB.parents[4]
+REPO_ROOT = next(
+    (p for p in LIB.parents if (p / "mobile" / "osmund-companion").is_dir()),
+    LIB.parents[6] if len(LIB.parents) > 6 else LIB.parents[-1],
+)
 WEB = LIB.parents[2] / "share" / "obuntu" / "phone"
-MOBILE_ROOT = REPO_ROOT / "mobile" / "obuntu-companion"
+MOBILE_ROOT = REPO_ROOT / "mobile" / "osmund-companion"
 LOGIN_PW = "native-test-login-pw-42"
 
 
@@ -524,7 +527,7 @@ class SseEventsTests(unittest.TestCase):
         ph = env.pair_phone()
         st, _, html_body = ph.raw("GET", "/")
         self.assertEqual(st, 200)
-        self.assertIn(b"Obuntu", html_body)
+        self.assertIn(b"OSmund", html_body)
 
         st, _, js_body = ph.raw("GET", "/crypto.js")
         self.assertEqual(st, 200)
@@ -537,7 +540,7 @@ class SseEventsTests(unittest.TestCase):
         self.assertEqual(c["id"], "compat0123456789abcdef0123456789")
 
 
-@unittest.skipUnless(MOBILE_ROOT.is_dir(), "mobile/obuntu-companion is outside os/linux")
+@unittest.skipUnless(MOBILE_ROOT.is_dir(), "mobile/osmund-companion is outside os/linux")
 class TestVectorsCryptoTests(unittest.TestCase):
     def test_post_quantum_vector_matches_core_py(self):
         from companion import mlkem
@@ -728,7 +731,7 @@ def _check_balanced_delimiters(source: str) -> tuple[bool, str]:
     return True, ""
 
 
-@unittest.skipUnless(MOBILE_ROOT.is_dir(), "mobile/obuntu-companion is outside os/linux")
+@unittest.skipUnless(MOBILE_ROOT.is_dir(), "mobile/osmund-companion is outside os/linux")
 class NativeProjectStructureTests(unittest.TestCase):
     ANDROID_FILES = [
         "android/settings.gradle.kts",
@@ -738,6 +741,13 @@ class NativeProjectStructureTests(unittest.TestCase):
         "android/app/src/main/AndroidManifest.xml",
         "android/app/src/main/res/values/strings.xml",
         "android/app/src/main/res/values/themes.xml",
+        "android/app/src/main/res/values-night/themes.xml",
+        "android/app/src/main/res/values-v31/themes.xml",
+        "android/app/src/main/res/values-night-v31/themes.xml",
+        "android/app/src/main/res/drawable/ic_launcher_background.xml",
+        "android/app/src/main/res/drawable/ic_launcher_foreground.xml",
+        "android/app/src/main/res/drawable/ic_launcher_monochrome.xml",
+        "android/app/src/main/res/drawable/ic_stat_obuntu.xml",
         "android/app/src/main/res/xml/network_security_config.xml",
         "android/app/src/main/java/dev/obuntu/companion/crypto/ObuntuCrypto.kt",
         "android/app/src/main/java/dev/obuntu/companion/model/Models.kt",
@@ -759,6 +769,9 @@ class NativeProjectStructureTests(unittest.TestCase):
     IOS_FILES = [
         "ios/project.yml",
         "ios/Package.swift",
+        "ios/Resources/Assets.xcassets/Contents.json",
+        "ios/Resources/Assets.xcassets/AccentColor.colorset/Contents.json",
+        "ios/Resources/Assets.xcassets/AppIcon.appiconset/Contents.json",
         "ios/Sources/ObuntuCompanion/Crypto/ObuntuCrypto.swift",
         "ios/Sources/ObuntuCompanion/Models/Models.swift",
         "ios/Sources/ObuntuCompanion/Networking/PinnedSessionDelegate.swift",
@@ -766,6 +779,7 @@ class NativeProjectStructureTests(unittest.TestCase):
         "ios/Sources/ObuntuCompanion/Security/BiometricGate.swift",
         "ios/Sources/ObuntuCompanion/Security/KeychainStore.swift",
         "ios/Sources/ObuntuCompanion/App/ObuntuCompanionApp.swift",
+        "ios/Sources/ObuntuCompanion/Views/OsmundTheme.swift",
         "ios/Sources/ObuntuCompanion/Views/ContentView.swift",
         "ios/Sources/ObuntuCompanion/Views/PairingView.swift",
         "ios/Sources/ObuntuCompanion/Views/PromptsView.swift",
@@ -826,6 +840,55 @@ class NativeProjectStructureTests(unittest.TestCase):
             if p.is_file():
                 body = p.read_text(encoding="utf-8", errors="ignore")
                 self.assertNotRegex(body, r"/home/[a-zA-Z0-9_-]+", f"Personal home path found in {p}")
+
+    def test_osmund_brand_tokens_across_android_ios_and_pwa(self):
+        # Android strings, adaptive icon, and theme tokens
+        strings_xml = (MOBILE_ROOT / "android/app/src/main/res/values/strings.xml").read_text(encoding="utf-8")
+        self.assertIn(">OSmund<", strings_xml)
+        self.assertNotIn("Obuntu", strings_xml)
+
+        fg_xml = (MOBILE_ROOT / "android/app/src/main/res/drawable/ic_launcher_foreground.xml").read_text(encoding="utf-8")
+        self.assertIn("#C8102E", fg_xml)
+        self.assertNotIn("#C8F560", fg_xml)
+
+        bg_xml = (MOBILE_ROOT / "android/app/src/main/res/drawable/ic_launcher_background.xml").read_text(encoding="utf-8")
+        self.assertIn("#FF040B1C", bg_xml)
+        self.assertNotIn("#2340E8", bg_xml)
+
+        kt_theme = (MOBILE_ROOT / "android/app/src/main/java/dev/obuntu/companion/ui/Theme.kt").read_text(encoding="utf-8")
+        for token in ("0xFF040B1C", "0xFFF7F5F0", "0xFFC8102E", "AdmiraltyDarkPalette", "WhiteCliffsLightPalette"):
+            self.assertIn(token, kt_theme)
+        self.assertNotIn("0xFF5EEAD4", kt_theme)
+
+        # iOS project, accent color, and theme tokens
+        ios_proj = (MOBILE_ROOT / "ios/project.yml").read_text(encoding="utf-8")
+        self.assertIn("CFBundleDisplayName: OSmund Companion", ios_proj)
+        self.assertIn("- osm1", ios_proj)
+        self.assertIn("- obp1", ios_proj)
+
+        sw_theme = (MOBILE_ROOT / "ios/Sources/ObuntuCompanion/Views/OsmundTheme.swift").read_text(encoding="utf-8")
+        self.assertIn("admiraltyDark", sw_theme)
+        self.assertIn("whiteCliffsLight", sw_theme)
+        self.assertIn("OsmundCrestView", sw_theme)
+
+        sw_content = (MOBILE_ROOT / "ios/Sources/ObuntuCompanion/Views/ContentView.swift").read_text(encoding="utf-8")
+        self.assertIn("OsmundPalette.scarlet", sw_content)
+        self.assertNotIn("0.37, green: 0.92", sw_content)
+
+        # Mobile PWA branding & Admiralty Dark / White Cliffs Light CSS
+        pwa_html = (WEB / "index.html").read_text(encoding="utf-8")
+        self.assertIn("OSmund Companion", pwa_html)
+        self.assertNotIn("Obuntu", pwa_html)
+
+        pwa_css = (WEB / "style.css").read_text(encoding="utf-8")
+        self.assertIn("#040b1c", pwa_css)
+        self.assertIn("#f7f5f0", pwa_css)
+        self.assertIn("#c8102e", pwa_css)
+
+        pwa_manifest = json.loads((WEB / "manifest.webmanifest").read_text(encoding="utf-8"))
+        self.assertEqual(pwa_manifest["name"], "OSmund Companion")
+        self.assertEqual(pwa_manifest["short_name"], "OSmund")
+        self.assertEqual(pwa_manifest["background_color"], "#040b1c")
 
 
 if __name__ == "__main__":

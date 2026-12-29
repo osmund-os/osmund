@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- OSmund monochrome emblem for Android 13+ Material You themed icons -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <group
+        android:translateX="23"
+        android:translateY="27.34"
+        android:scaleX="0.62"
+        android:scaleY="0.62">
+        <path
+            android:fillColor="#00000000"
+            android:strokeColor="#FFFFFF"
+            android:strokeWidth="12"
+            android:strokeLineCap="butt"
+            android:pathData="M17.83,49.87 A29,29 0 1,1 74.61,38.26" />
+        <path
+            android:fillColor="#00000000"
+            android:strokeColor="#FFFFFF"
+            android:strokeWidth="12"
+            android:strokeLineCap="butt"
+            android:pathData="M73.09,53.35 A29,29 0 0,1 25.10,63.11" />
+        <path
+            android:fillColor="#FFFFFF"
+            android:pathData="M6,64 C30,48 58,42 94,44 C72,54 44,61 14,70 Z" />
+    </group>
+</vector>

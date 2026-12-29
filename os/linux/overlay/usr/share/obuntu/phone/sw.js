@@ -1,5 +1,5 @@
 /* Offline shell only: the app's own files are cached; the API is never cached or answered from here. */
-const NAME = 'obuntu-phone-v1';
+const NAME = 'osmund-phone-v2';
 const SHELL = ['/', '/app.js', '/crypto.js', '/client.js', '/style.css', '/manifest.webmanifest', '/icon.svg'];
 self.addEventListener('install', (e) => { e.waitUntil(caches.open(NAME).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting())); });
 self.addEventListener('activate', (e) => { e.waitUntil(caches.keys().then((ks) => Promise.all(ks.filter((k) => k !== NAME).map((k) => caches.delete(k)))).then(() => self.clients.claim())); });

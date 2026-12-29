@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Android 12+ splash screen: Admiralty Dark -->
+    <style name="Theme.OsmundCompanion" parent="android:Theme.Material.NoActionBar">
+        <item name="android:statusBarColor">#040B1C</item>
+        <item name="android:navigationBarColor">#06132E</item>
+        <item name="android:windowBackground">#040B1C</item>
+        <item name="android:windowSplashScreenBackground">#040B1C</item>
+        <item name="android:windowLightStatusBar">false</item>
+    </style>
+</resources>
