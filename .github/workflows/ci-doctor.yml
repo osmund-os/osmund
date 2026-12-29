@@ -35,7 +35,7 @@ jobs:
       - name: Verify zero unsafe code in osmund-doctor-core
         shell: bash
         run: |
-          if grep -rnE '(^|[^[:alnum:]_])unsafe[[:space:]]*(\{|fn|impl|trait)' core/crates/osmund-doctor-core/src/; then
+          if grep -rnE '(^|[^[:alnum:]_])unsafe[[:space:]]*(\{|fn|impl|trait)' core/crates/osmund-doctor-core/src/ core/crates/osmund-doctor-core/tests/; then
             echo "ERROR: unsafe code is forbidden in core/crates/osmund-doctor-core" >&2
             exit 1
           fi

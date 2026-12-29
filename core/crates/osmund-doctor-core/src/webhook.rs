@@ -1,12 +1,18 @@
 //! Zero-PII webhook event formatting, HMAC-SHA256 signing, HTTPS enforcement,
 //! milestone throttling, and JSON/Markdown diagnostic report formatting.
 
+use std::collections::HashMap;
+use std::fs;
+use std::io::Write;
+use std::path::Path;
+use std::process::{Command, Stdio};
+
 use osmund_core::OsKind;
 
 use crate::crypto::{hmac_sha256_hex, sha1_hex};
-use crate::json::{JsonObject, JsonValue};
+use crate::json::{parse_json, JsonObject, JsonValue};
 use crate::redact::{redact_text, take_chars};
-use crate::store::{now_unix_f64, ProblemStore};
+use crate::store::{atomic_write, now_unix_f64, ProblemStore};
 use crate::{DoctorFinding, RedactedCrashReport, RepairOutcome, Severity};
 
 pub const WEBHOOK_SCHEMA_VERSION: i64 = 1;
@@ -427,4 +433,510 @@ fn extract_origin_tag(problem: &JsonObject) -> &str {
         Some(JsonValue::Str(s)) if !s.trim().is_empty() => s.as_str(),
         _ => "unknown",
     }
+}
+
+// --------------------------------------------------------------------------- Hooks Config & Delivery
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WebhookEndpoint {
+    pub name: String,
+    pub url: String,
+    pub secret: String,
+    pub enabled: bool,
+    pub min_repeat_delta: i64,
+    pub min_repeat_seconds: i64,
+    pub legacy_compat: bool,
+}
+
+impl WebhookEndpoint {
+    pub fn from_json(obj: &JsonObject) -> Option<Self> {
+        let url = obj.get_str("url")?.trim().to_string();
+        if url.is_empty() {
+            return None;
+        }
+        Some(Self {
+            name: obj.get_str("name").unwrap_or("").trim().to_string(),
+            url,
+            secret: obj.get_str("secret").unwrap_or("").to_string(),
+            enabled: obj.get("enabled").map(JsonValue::is_truthy).unwrap_or(true),
+            min_repeat_delta: obj
+                .get_i64("min_repeat_delta")
+                .unwrap_or(DEFAULT_MIN_REPEAT_DELTA),
+            min_repeat_seconds: obj
+                .get_i64("min_repeat_seconds")
+                .unwrap_or(DEFAULT_MIN_REPEAT_SECONDS),
+            legacy_compat: obj
+                .get("legacy_compat")
+                .map(JsonValue::is_truthy)
+                .unwrap_or(true),
+        })
+    }
+
+    pub fn to_json(&self) -> JsonValue {
+        let mut o = JsonObject::new();
+        o.insert("name", JsonValue::from(self.name.as_str()));
+        o.insert("url", JsonValue::from(self.url.as_str()));
+        if !self.secret.is_empty() {
+            o.insert("secret", JsonValue::from(self.secret.as_str()));
+        }
+        o.insert("enabled", JsonValue::Bool(self.enabled));
+        o.insert("min_repeat_delta", JsonValue::Int(self.min_repeat_delta));
+        o.insert("min_repeat_seconds", JsonValue::Int(self.min_repeat_seconds));
+        JsonValue::Object(o)
+    }
+
+    /// Safe display view with URL tokens masked and secret replaced by a boolean indicator.
+    pub fn to_redacted_json(&self) -> JsonValue {
+        let mut o = JsonObject::new();
+        o.insert("name", JsonValue::from(self.display_name()));
+        o.insert("url", JsonValue::from(redact_url(&self.url)));
+        o.insert("signed", JsonValue::Bool(!self.secret.is_empty()));
+        o.insert("enabled", JsonValue::Bool(self.enabled));
+        o.insert("min_repeat_delta", JsonValue::Int(self.min_repeat_delta));
+        o.insert("min_repeat_seconds", JsonValue::Int(self.min_repeat_seconds));
+        JsonValue::Object(o)
+    }
+
+    pub fn display_name(&self) -> String {
+        if self.name.is_empty() {
+            redact_url(&self.url)
+        } else {
+            self.name.clone()
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct HooksConfig {
+    pub webhooks: Vec<WebhookEndpoint>,
+    pub commands: Vec<Vec<String>>,
+}
+
+impl HooksConfig {
+    pub fn load(path: &Path) -> Self {
+        if !path.is_file() {
+            return Self::default();
+        }
+        let Ok(text) = fs::read_to_string(path) else {
+            return Self::default();
+        };
+        let Ok(JsonValue::Object(obj)) = parse_json(&text) else {
+            return Self::default();
+        };
+        let webhooks = obj
+            .get_array("webhooks")
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(JsonValue::as_object)
+                    .filter_map(WebhookEndpoint::from_json)
+                    .collect()
+            })
+            .unwrap_or_default();
+        let commands = obj
+            .get_array("commands")
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(JsonValue::as_array)
+                    .filter(|cmd| !cmd.is_empty() && cmd.iter().all(|a| a.as_str().is_some()))
+                    .map(|cmd| {
+                        cmd.iter()
+                            .filter_map(JsonValue::as_str)
+                            .map(str::to_string)
+                            .collect()
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        Self { webhooks, commands }
+    }
+
+    pub fn save(&self, path: &Path) -> std::io::Result<()> {
+        let mut obj = JsonObject::new();
+        obj.insert(
+            "webhooks",
+            JsonValue::Array(self.webhooks.iter().map(WebhookEndpoint::to_json).collect()),
+        );
+        obj.insert(
+            "commands",
+            JsonValue::Array(
+                self.commands
+                    .iter()
+                    .map(|argv| {
+                        JsonValue::Array(argv.iter().map(|a| JsonValue::from(a.as_str())).collect())
+                    })
+                    .collect(),
+            ),
+        );
+        atomic_write(path, &(JsonValue::Object(obj).to_pretty_string(2) + "\n"))
+    }
+
+    /// Add or update a named webhook endpoint after enforcing HTTPS/loopback URL rules.
+    pub fn add_webhook(&mut self, endpoint: WebhookEndpoint) -> Result<(), String> {
+        if endpoint.name.trim().is_empty() {
+            return Err("webhook --name is required".to_string());
+        }
+        if !url_allowed(&endpoint.url) {
+            return Err(format!(
+                "refused non-HTTPS webhook URL ({})",
+                redact_url(&endpoint.url)
+            ));
+        }
+        if let Some(existing) = self
+            .webhooks
+            .iter_mut()
+            .find(|w| w.name == endpoint.name)
+        {
+            *existing = endpoint;
+        } else {
+            self.webhooks.push(endpoint);
+        }
+        Ok(())
+    }
+
+    pub fn remove_webhook(&mut self, name: &str) -> bool {
+        let before = self.webhooks.len();
+        self.webhooks.retain(|w| w.name != name);
+        self.webhooks.len() != before
+    }
+
+    pub fn to_redacted_json(&self) -> JsonValue {
+        let mut obj = JsonObject::new();
+        obj.insert(
+            "webhooks",
+            JsonValue::Array(
+                self.webhooks
+                    .iter()
+                    .map(WebhookEndpoint::to_redacted_json)
+                    .collect(),
+            ),
+        );
+        obj.insert(
+            "commands",
+            JsonValue::Array(
+                self.commands
+                    .iter()
+                    .map(|argv| {
+                        JsonValue::Array(argv.iter().map(|a| JsonValue::from(a.as_str())).collect())
+                    })
+                    .collect(),
+            ),
+        );
+        JsonValue::Object(obj)
+    }
+}
+
+/// Delivery transport for webhooks and local hook commands (real `curl`/process or test double).
+pub trait HookTransport {
+    fn post_webhook(
+        &mut self,
+        url: &str,
+        headers: &[(String, String)],
+        body: &[u8],
+    ) -> Result<u16, String>;
+    fn spawn_command(
+        &mut self,
+        argv: &[String],
+        extra_env: &HashMap<String, String>,
+    ) -> Result<(), String>;
+}
+
+/// Production transport delivering webhooks via `curl -q -K -` (secrets on stdin, never argv)
+/// and spawning local hook commands with `OSMUND_DOCTOR_*` + legacy `OBUNTU_DOCTOR_*` env vars.
+#[derive(Debug, Default)]
+pub struct SystemHookTransport;
+
+impl HookTransport for SystemHookTransport {
+    fn post_webhook(
+        &mut self,
+        url: &str,
+        headers: &[(String, String)],
+        body: &[u8],
+    ) -> Result<u16, String> {
+        let cfg = curl_stdin_config(url, headers, body);
+        let mut child = Command::new("curl")
+            .args(["-q", "-K", "-"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(|e| format!("failed to launch curl: {e}"))?;
+        if let Some(mut stdin) = child.stdin.take() {
+            let _ = stdin.write_all(cfg.as_bytes());
+        }
+        let output = child
+            .wait_with_output()
+            .map_err(|e| format!("curl wait failed: {e}"))?;
+        if !output.status.success() {
+            let err = String::from_utf8_lossy(&output.stderr);
+            let msg = err.lines().last().unwrap_or("curl failed").trim().to_string();
+            return Err(msg);
+        }
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        stdout
+            .trim()
+            .parse::<u16>()
+            .map_err(|_| "no HTTP status returned from curl".to_string())
+    }
+
+    fn spawn_command(
+        &mut self,
+        argv: &[String],
+        extra_env: &HashMap<String, String>,
+    ) -> Result<(), String> {
+        let Some((prog, args)) = argv.split_first() else {
+            return Err("empty hook command".to_string());
+        };
+        Command::new(prog)
+            .args(args)
+            .envs(extra_env)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .map(|_| ())
+            .map_err(|e| format!("failed to spawn {prog}: {e}"))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HookDeliveryResult {
+    pub target: String,
+    pub event: String,
+    pub ok: bool,
+    pub status: Option<u16>,
+    pub error: Option<String>,
+}
+
+impl HookDeliveryResult {
+    pub fn to_json(&self) -> JsonValue {
+        let mut o = JsonObject::new();
+        o.insert("target", JsonValue::from(self.target.as_str()));
+        o.insert("event", JsonValue::from(self.event.as_str()));
+        o.insert("ok", JsonValue::Bool(self.ok));
+        if let Some(st) = self.status {
+            o.insert("status", JsonValue::Int(i64::from(st)));
+        }
+        if let Some(ref e) = self.error {
+            o.insert("error", JsonValue::from(e.as_str()));
+        }
+        JsonValue::Object(o)
+    }
+}
+
+/// Deliver one webhook endpoint with strict HTTPS check and HMAC-SHA256 signing.
+pub fn deliver_webhook_endpoint<T: HookTransport + ?Sized>(
+    hook: &WebhookEndpoint,
+    payload: &JsonValue,
+    event: WebhookEventKind,
+    transport: &mut T,
+) -> HookDeliveryResult {
+    let name = hook.display_name();
+    if !url_allowed(&hook.url) {
+        return HookDeliveryResult {
+            target: name,
+            event: event.as_str().to_string(),
+            ok: false,
+            status: None,
+            error: Some(format!(
+                "refused non-HTTPS webhook URL ({})",
+                redact_url(&hook.url)
+            )),
+        };
+    }
+    let body = payload.to_compact_string().into_bytes();
+    let headers = build_webhook_headers(
+        if hook.secret.is_empty() {
+            None
+        } else {
+            Some(hook.secret.as_str())
+        },
+        &body,
+        hook.legacy_compat,
+    );
+    match transport.post_webhook(&hook.url, &headers, &body) {
+        Ok(code) => HookDeliveryResult {
+            target: name,
+            event: event.as_str().to_string(),
+            ok: (200..300).contains(&code),
+            status: Some(code),
+            error: None,
+        },
+        Err(e) => HookDeliveryResult {
+            target: name,
+            event: event.as_str().to_string(),
+            ok: false,
+            status: None,
+            error: Some(e),
+        },
+    }
+}
+
+/// Deliver one local command hook with zero-PII metadata environment variables
+/// (`OSMUND_DOCTOR_*` plus transitional `OBUNTU_DOCTOR_*`).
+pub fn deliver_local_command<T: HookTransport + ?Sized>(
+    argv: &[String],
+    problem: &JsonObject,
+    event: WebhookEventKind,
+    os: OsKind,
+    transport: &mut T,
+) -> HookDeliveryResult {
+    let prog = argv.first().cloned().unwrap_or_default();
+    if argv.is_empty() {
+        return HookDeliveryResult {
+            target: prog,
+            event: event.as_str().to_string(),
+            ok: false,
+            status: None,
+            error: Some("empty command".to_string()),
+        };
+    }
+    let pid = non_empty_or(problem.get_str("id"), "test").to_string();
+    let count = problem
+        .get_i64("count")
+        .filter(|&n| n > 0)
+        .unwrap_or(1)
+        .to_string();
+    let kind = non_empty_or(problem.get_str("kind"), "crash").to_string();
+    let origin = extract_origin_tag(problem).to_string();
+    let ev = event.as_str().to_string();
+
+    let mut env = HashMap::new();
+    for prefix in ["OSMUND_DOCTOR", "OBUNTU_DOCTOR"] {
+        env.insert(format!("{prefix}_PROBLEM_ID"), pid.clone());
+        env.insert(format!("{prefix}_EVENT"), ev.clone());
+        env.insert(format!("{prefix}_COUNT"), count.clone());
+        env.insert(format!("{prefix}_KIND"), kind.clone());
+        env.insert(format!("{prefix}_ORIGIN"), origin.clone());
+        env.insert(format!("{prefix}_OS"), os.to_string());
+    }
+    match transport.spawn_command(argv, &env) {
+        Ok(()) => HookDeliveryResult {
+            target: prog,
+            event: ev,
+            ok: true,
+            status: None,
+            error: None,
+        },
+        Err(e) => HookDeliveryResult {
+            target: prog,
+            event: ev,
+            ok: false,
+            status: None,
+            error: Some(e),
+        },
+    }
+}
+
+/// Evaluate all enabled webhooks & local commands for one ingested problem, respecting
+/// per-hook milestone throttling stored in `store.meta`.
+pub fn dispatch_hooks<T: HookTransport + ?Sized>(
+    problem: &JsonObject,
+    is_new: bool,
+    os: OsKind,
+    store: &ProblemStore,
+    now_unix: Option<f64>,
+    transport: &mut T,
+) -> Vec<HookDeliveryResult> {
+    let cfg = HooksConfig::load(&store.paths.hooks_file);
+    if cfg.webhooks.is_empty() && cfg.commands.is_empty() {
+        return Vec::new();
+    }
+    let now = now_unix.filter(|t| *t > 0.0).unwrap_or_else(now_unix_f64);
+    let pid = non_empty_or(problem.get_str("id"), "test");
+    let count = problem.get_i64("count").filter(|&n| n > 0).unwrap_or(1);
+
+    let mut results = Vec::new();
+    for (idx, hook) in cfg.webhooks.iter().enumerate() {
+        if !hook.enabled {
+            continue;
+        }
+        let key = hook_meta_key(
+            if hook.name.is_empty() {
+                None
+            } else {
+                Some(hook.name.as_str())
+            },
+            &hook.url,
+            idx,
+        );
+        if let Some(event) = decide_webhook_event(
+            &key,
+            pid,
+            count,
+            is_new,
+            hook.min_repeat_delta,
+            hook.min_repeat_seconds as f64,
+            store,
+            now,
+        ) {
+            let payload = build_webhook_payload(problem, event, os, Some(now));
+            results.push(deliver_webhook_endpoint(hook, &payload, event, transport));
+        }
+    }
+    for (idx, argv) in cfg.commands.iter().enumerate() {
+        let key = format!("cmd:{idx}");
+        if let Some(event) = decide_webhook_event(
+            &key,
+            pid,
+            count,
+            is_new,
+            DEFAULT_MIN_REPEAT_DELTA,
+            DEFAULT_MIN_REPEAT_SECONDS as f64,
+            store,
+            now,
+        ) {
+            results.push(deliver_local_command(argv, problem, event, os, transport));
+        }
+    }
+    results
+}
+
+/// Synchronously deliver a zero-PII `problem.test` event to enabled hooks (or one named webhook).
+pub fn test_hooks<T: HookTransport + ?Sized>(
+    problem: Option<&JsonObject>,
+    name_filter: Option<&str>,
+    hooks_path: &Path,
+    os: OsKind,
+    transport: &mut T,
+) -> Vec<HookDeliveryResult> {
+    let cfg = HooksConfig::load(hooks_path);
+    let fallback = {
+        let mut o = JsonObject::new();
+        o.insert("id", JsonValue::from("hook-test"));
+        o.insert("kind", JsonValue::from("crash"));
+        o.insert("count", JsonValue::Int(1));
+        o.insert("origin", JsonValue::from("osmund"));
+        o
+    };
+    let prob = problem.unwrap_or(&fallback);
+    let payload = build_webhook_payload(prob, WebhookEventKind::ProblemTest, os, None);
+
+    let mut results = Vec::new();
+    for hook in &cfg.webhooks {
+        if let Some(name) = name_filter {
+            if hook.name != name {
+                continue;
+            }
+        } else if !hook.enabled {
+            continue;
+        }
+        results.push(deliver_webhook_endpoint(
+            hook,
+            &payload,
+            WebhookEventKind::ProblemTest,
+            transport,
+        ));
+    }
+    if name_filter.is_none() {
+        for argv in &cfg.commands {
+            results.push(deliver_local_command(
+                argv,
+                prob,
+                WebhookEventKind::ProblemTest,
+                os,
+                transport,
+            ));
+        }
+    }
+    results
 }

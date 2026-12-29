@@ -601,11 +601,12 @@ pub fn parse_journal_json_line(line: &str) -> Option<HashMap<String, String>> {
     let JsonValue::Object(obj) = parse_json(line).ok()? else {
         return None;
     };
-    let mut out = HashMap::new();
-    for (k, v) in obj.iter() {
+    let entries = obj.into_entries();
+    let mut out = HashMap::with_capacity(entries.len());
+    for (k, v) in entries {
         match v {
             JsonValue::Str(s) => {
-                out.insert(k.to_string(), s.clone());
+                out.insert(k, s);
             }
             JsonValue::Array(arr) if !arr.is_empty() => {
                 let bytes: Option<Vec<u8>> = arr
@@ -619,7 +620,7 @@ pub fn parse_journal_json_line(line: &str) -> Option<HashMap<String, String>> {
                     } else {
                         s.into_owned()
                     };
-                    out.insert(k.to_string(), cleaned);
+                    out.insert(k, cleaned);
                 }
             }
             _ => {}
@@ -1631,4 +1632,148 @@ fn redact_origin(mut o: OriginInfo, r: &Redactor) -> OriginInfo {
     o.path = r.redact(&o.path);
     o.package = r.redact(&o.package);
     o
+}
+
+// --------------------------------------------------------------------------- Live read-only collectors
+
+/// Detect the current host OS kind (`Windows`, `Headless` when no display session is present
+/// on Linux and `OSMUND_HEADLESS=1`, else `Linux`).
+pub fn detect_host_os() -> OsKind {
+    if cfg!(windows) {
+        OsKind::Windows
+    } else if std::env::var("OSMUND_HEADLESS")
+        .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
+        .unwrap_or(false)
+    {
+        OsKind::Headless
+    } else {
+        OsKind::Linux
+    }
+}
+
+/// Run a read-only system command safely, returning stdout (or empty string if missing/failed).
+pub fn run_readonly_command(argv: &[&str]) -> String {
+    let Some((prog, args)) = argv.split_first() else {
+        return String::new();
+    };
+    match std::process::Command::new(prog).args(args).output() {
+        Ok(out) => String::from_utf8_lossy(&out.stdout).into_owned(),
+        Err(_) => String::new(),
+    }
+}
+
+impl LinuxSystemdProbe {
+    /// Collect live read-only systemd failed units and recent coredumpctl summaries on Linux.
+    pub fn collect_live(redactor: Redactor) -> Self {
+        let self_uid = run_readonly_command(&["id", "-u"])
+            .trim()
+            .parse::<u32>()
+            .unwrap_or(1000);
+        let coredump_available = [
+            "/usr/lib/systemd/systemd-coredump",
+            "/lib/systemd/systemd-coredump",
+        ]
+        .iter()
+        .any(|p| std::path::Path::new(p).exists());
+        let failed_user = run_readonly_command(&[
+            "systemctl",
+            "--user",
+            "--failed",
+            "--no-legend",
+            "--plain",
+            "--no-pager",
+        ]);
+        let failed_system = run_readonly_command(&[
+            "systemctl",
+            "--failed",
+            "--no-legend",
+            "--plain",
+            "--no-pager",
+        ]);
+        let coredumpctl = if coredump_available {
+            run_readonly_command(&["coredumpctl", "list", "--no-legend", "--no-pager", "-n", "10"])
+        } else {
+            String::new()
+        };
+        Self::new(LinuxProbeInput {
+            self_uid,
+            coredump_available,
+            failed_user_units_output: failed_user,
+            failed_system_units_output: failed_system,
+            journal_json_lines: Vec::new(),
+            coredumpctl_output: coredumpctl,
+            redactor,
+        })
+    }
+}
+
+impl WindowsEventLogProbe {
+    /// Collect live read-only Windows Event Log crash/service events on Windows
+    /// (returns an empty probe safely on non-Windows hosts).
+    pub fn collect_live(redactor: Redactor) -> Self {
+        if !cfg!(windows) {
+            return Self::new(Vec::new(), redactor);
+        }
+        let script = "Get-WinEvent -FilterHashtable @{LogName='Application','System'; Level=1,2; StartTime=(Get-Date).AddHours(-24)} -MaxEvents 25 -ErrorAction SilentlyContinue | Select-Object LogName,ProviderName,Id,LevelDisplayName,TimeCreated,Message | ConvertTo-Json -Depth 3";
+        let raw = run_readonly_command(&[
+            "powershell.exe",
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            script,
+        ]);
+        Self::from_powershell_json(&raw, redactor.clone()).unwrap_or_else(|_| Self::new(Vec::new(), redactor))
+    }
+}
+
+impl HeadlessDaemonProbe {
+    /// Collect live read-only headless node metrics (`/proc/meminfo`, `bwrap`, systemd daemons).
+    pub fn collect_live(daemons_to_check: &[&str], redactor: Redactor) -> Self {
+        let (total_mb, idle_mb) = read_proc_meminfo_mb().unwrap_or((2048, 0));
+        let bwrap_ok = !run_readonly_command(&["bwrap", "--version"]).trim().is_empty();
+        let mut daemons = Vec::new();
+        for &unit in daemons_to_check {
+            let active = run_readonly_command(&["systemctl", "is-active", unit]);
+            let state = match active.trim() {
+                "active" => DaemonState::Active,
+                "failed" => DaemonState::Failed,
+                _ => DaemonState::Inactive,
+            };
+            daemons.push(HeadlessDaemonStatus {
+                name: unit.to_string(),
+                state,
+                restart_count: 0,
+                last_heartbeat_age_secs: None,
+                max_heartbeat_age_secs: 60,
+            });
+        }
+        Self::new(HeadlessHealthInput {
+            idle_ram_mb: idle_mb,
+            total_ram_mb: total_mb,
+            disk_used_percent: 0,
+            bwrap_sandbox_available: bwrap_ok,
+            daemons,
+            kernel_log_excerpt: String::new(),
+            stale_runtime_files: Vec::new(),
+            redactor,
+        })
+    }
+}
+
+fn read_proc_meminfo_mb() -> Option<(u64, u64)> {
+    let text = std::fs::read_to_string("/proc/meminfo").ok()?;
+    let mut total_kb = 0u64;
+    let mut avail_kb = 0u64;
+    for line in text.lines() {
+        if let Some(rest) = line.strip_prefix("MemTotal:") {
+            total_kb = rest.split_whitespace().next()?.parse().ok()?;
+        } else if let Some(rest) = line.strip_prefix("MemAvailable:") {
+            avail_kb = rest.split_whitespace().next()?.parse().ok()?;
+        }
+    }
+    if total_kb == 0 {
+        return None;
+    }
+    let used_mb = total_kb.saturating_sub(avail_kb) / 1024;
+    Some((total_kb / 1024, used_mb))
 }

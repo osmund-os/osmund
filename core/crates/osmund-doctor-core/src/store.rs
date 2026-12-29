@@ -7,7 +7,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use crate::crypto::sha1_hex;
+use crate::crypto::{to_hex, Sha1Hasher};
 use crate::json::{parse_json, JsonObject, JsonValue};
 use crate::redact::take_chars;
 
@@ -27,30 +27,44 @@ pub fn now_unix_f64() -> f64 {
 
 /// Normalise dynamic numbers/hex addresses so `'Update 42 failed at 10:31'` and
 /// `'Update 43 failed at 11:02'` collapse into the same fingerprint — byte-for-byte
-/// identical to `obuntu-doctor`'s `store::normalise`.
+/// identical to `obuntu-doctor`'s `store::normalise` (single-pass, minimal allocations).
 pub fn normalise(text: &str) -> String {
-    let lower = text.to_ascii_lowercase();
-    let bytes = lower.as_bytes();
-    let mut replaced = String::with_capacity(lower.len());
+    let trimmed = text.trim();
+    let bytes = trimmed.as_bytes();
+    let mut out = String::with_capacity(trimmed.len().min(120));
+    let mut chars_written = 0usize;
+    let mut prev_ws = false;
     let mut i = 0;
 
-    while i < bytes.len() {
-        // Match `0x[0-9a-f]+`
+    while i < bytes.len() && chars_written < 120 {
+        let b = bytes[i];
+        if b.is_ascii_whitespace() {
+            if !prev_ws && chars_written > 0 {
+                out.push(' ');
+                chars_written += 1;
+                prev_ws = true;
+            }
+            i += 1;
+            continue;
+        }
+        // Match `0x[0-9a-fA-F]+`
         if i + 2 < bytes.len()
-            && bytes[i] == b'0'
-            && bytes[i + 1] == b'x'
+            && b == b'0'
+            && (bytes[i + 1] == b'x' || bytes[i + 1] == b'X')
             && bytes[i + 2].is_ascii_hexdigit()
         {
             let mut j = i + 2;
             while j < bytes.len() && bytes[j].is_ascii_hexdigit() {
                 j += 1;
             }
-            replaced.push('#');
+            out.push('#');
+            chars_written += 1;
+            prev_ws = false;
             i = j;
             continue;
         }
-        // Match `\b\d+\b` (ASCII word boundary: neither preceded nor followed by ASCII word char)
-        if bytes[i].is_ascii_digit() {
+        // Match `\b\d+\b`
+        if b.is_ascii_digit() {
             let before_ok = i == 0 || !is_word_byte(bytes[i - 1]);
             let mut j = i;
             while j < bytes.len() && bytes[j].is_ascii_digit() {
@@ -58,34 +72,54 @@ pub fn normalise(text: &str) -> String {
             }
             let after_ok = j == bytes.len() || !is_word_byte(bytes[j]);
             if before_ok && after_ok {
-                replaced.push('#');
+                out.push('#');
+                chars_written += 1;
+                prev_ws = false;
                 i = j;
                 continue;
             }
-            replaced.push_str(&lower[i..j]);
+            for &db in &bytes[i..j] {
+                if chars_written >= 120 {
+                    break;
+                }
+                out.push(db as char);
+                chars_written += 1;
+            }
+            prev_ws = false;
             i = j;
             continue;
         }
-        let ch = lower[i..].chars().next().unwrap();
-        replaced.push(ch);
-        i += ch.len_utf8();
-    }
-
-    // Collapse whitespace runs to a single space, trim, and cap at 120 chars.
-    let mut collapsed = String::with_capacity(replaced.len());
-    let mut prev_ws = false;
-    for ch in replaced.trim().chars() {
-        if ch.is_whitespace() {
-            if !prev_ws {
-                collapsed.push(' ');
-                prev_ws = true;
-            }
-        } else {
-            collapsed.push(ch);
+        if b < 0x80 {
+            out.push(b.to_ascii_lowercase() as char);
+            chars_written += 1;
             prev_ws = false;
+            i += 1;
+        } else {
+            let ch = trimmed[i..].chars().next().unwrap();
+            if ch.is_whitespace() {
+                if !prev_ws && chars_written > 0 {
+                    out.push(' ');
+                    chars_written += 1;
+                    prev_ws = true;
+                }
+            } else {
+                for lc in ch.to_lowercase() {
+                    if chars_written >= 120 {
+                        break;
+                    }
+                    out.push(lc);
+                    chars_written += 1;
+                }
+                prev_ws = false;
+            }
+            i += ch.len_utf8();
         }
     }
-    take_chars(&collapsed, 120)
+
+    if out.ends_with(' ') {
+        out.pop();
+    }
+    out
 }
 
 fn is_word_byte(b: u8) -> bool {
@@ -93,10 +127,105 @@ fn is_word_byte(b: u8) -> bool {
 }
 
 /// Deterministic 10-hex SHA-1 problem ID matching `obuntu-doctor::store::fingerprint`.
+/// Zero intermediate heap allocations on ASCII inputs.
 pub fn fingerprint(kind: &str, subject: &str, extra: &str) -> String {
-    let payload = format!("{}|{}|{}", kind, subject.to_lowercase(), normalise(extra));
-    let hex = sha1_hex(payload.as_bytes());
-    take_chars(&hex, 10)
+    let mut h = Sha1Hasher::new();
+    h.update(kind.as_bytes());
+    h.update(b"|");
+    if subject.is_ascii() {
+        let mut stack_buf = [0u8; 128];
+        for chunk in subject.as_bytes().chunks(128) {
+            for (dst, &src) in stack_buf.iter_mut().zip(chunk.iter()) {
+                *dst = src.to_ascii_lowercase();
+            }
+            h.update(&stack_buf[..chunk.len()]);
+        }
+    } else {
+        let lower = subject.to_lowercase();
+        h.update(lower.as_bytes());
+    }
+    h.update(b"|");
+    if !extra.is_empty() {
+        if extra.is_ascii() {
+            let mut stack_buf = [0u8; 120];
+            let n = normalise_ascii_into(extra, &mut stack_buf);
+            h.update(&stack_buf[..n]);
+        } else {
+            let norm = normalise(extra);
+            h.update(norm.as_bytes());
+        }
+    }
+    let digest = h.finalize();
+    to_hex(&digest[..5])
+}
+
+/// Zero-allocation ASCII fast-path matching [`normalise`] byte-for-byte.
+fn normalise_ascii_into(text: &str, out: &mut [u8; 120]) -> usize {
+    let bytes = text.trim().as_bytes();
+    let mut written = 0usize;
+    let mut prev_ws = false;
+    let mut i = 0;
+
+    while i < bytes.len() && written < 120 {
+        let b = bytes[i];
+        if b.is_ascii_whitespace() {
+            if !prev_ws && written > 0 {
+                out[written] = b' ';
+                written += 1;
+                prev_ws = true;
+            }
+            i += 1;
+            continue;
+        }
+        if i + 2 < bytes.len()
+            && b == b'0'
+            && (bytes[i + 1] == b'x' || bytes[i + 1] == b'X')
+            && bytes[i + 2].is_ascii_hexdigit()
+        {
+            let mut j = i + 2;
+            while j < bytes.len() && bytes[j].is_ascii_hexdigit() {
+                j += 1;
+            }
+            out[written] = b'#';
+            written += 1;
+            prev_ws = false;
+            i = j;
+            continue;
+        }
+        if b.is_ascii_digit() {
+            let before_ok = i == 0 || !is_word_byte(bytes[i - 1]);
+            let mut j = i;
+            while j < bytes.len() && bytes[j].is_ascii_digit() {
+                j += 1;
+            }
+            let after_ok = j == bytes.len() || !is_word_byte(bytes[j]);
+            if before_ok && after_ok {
+                out[written] = b'#';
+                written += 1;
+                prev_ws = false;
+                i = j;
+                continue;
+            }
+            for &db in &bytes[i..j] {
+                if written >= 120 {
+                    break;
+                }
+                out[written] = db;
+                written += 1;
+            }
+            prev_ws = false;
+            i = j;
+            continue;
+        }
+        out[written] = b.to_ascii_lowercase();
+        written += 1;
+        prev_ws = false;
+        i += 1;
+    }
+    if written > 0 && out[written - 1] == b' ' {
+        written -= 1;
+    }
+    written
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -414,9 +543,14 @@ impl ProblemStore {
                 .get_object("problems")
                 .map(JsonObject::len)
                 .unwrap_or(0);
-            let encoded_len = JsonValue::Object(doc.clone()).to_compact_string().len();
-            if count <= MAX_PROBLEMS && (count <= 1 || encoded_len <= MAX_BYTES) {
-                break;
+            if count <= MAX_PROBLEMS {
+                if count <= 1 {
+                    break;
+                }
+                let encoded_len = JsonValue::Object(doc.clone()).to_compact_string().len();
+                if encoded_len <= MAX_BYTES {
+                    break;
+                }
             }
             self.drop_drafts(&victim);
             if let Some(JsonValue::Object(probs)) = doc.get_mut("problems") {
@@ -602,6 +736,30 @@ impl ProblemStore {
         }
         let _ = self.write_raw(&mut doc, now_unix_f64());
         ids.len()
+    }
+
+    pub fn append_list(&self, pid: &str, key: &str, item: JsonValue) -> Option<JsonObject> {
+        let prob = self.get(pid)?;
+        let mut list = prob
+            .get_array(key)
+            .map(|a| a.to_vec())
+            .unwrap_or_default();
+        if list.len() >= 20 {
+            let drain_n = list.len() - 19;
+            list.drain(0..drain_n);
+        }
+        list.push(item);
+        self.update(pid, vec![(key, JsonValue::Array(list))])
+    }
+
+    pub fn save_draft(&self, pid: &str, name: &str, text: &str) -> std::io::Result<PathBuf> {
+        let p = self.paths.drafts_dir().join(format!("{pid}.{name}"));
+        atomic_write(&p, text)?;
+        Ok(p)
+    }
+
+    pub fn load_draft(&self, pid: &str, name: &str) -> Option<String> {
+        fs::read_to_string(self.paths.drafts_dir().join(format!("{pid}.{name}"))).ok()
     }
 
     fn drop_drafts(&self, pid: &str) {

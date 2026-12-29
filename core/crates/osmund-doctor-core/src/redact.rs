@@ -77,17 +77,63 @@ impl Redactor {
     }
 
     /// Redact secrets, credentials, IPs, MACs, emails, paths, UUIDs, machine IDs, Wi-Fi/VPN
+    /// names, and configured private names from `input`, returning `Cow::Borrowed` when
+    /// `input` is already clean (zero allocations on clean text).
+    pub fn redact_cow<'a>(&self, input: &'a str) -> std::borrow::Cow<'a, str> {
+        if input.is_empty() {
+            return std::borrow::Cow::Borrowed("");
+        }
+        let flags = analyze_passes(input);
+        let mut cur = std::borrow::Cow::Borrowed(input);
+
+        if flags.pem {
+            cur = std::borrow::Cow::Owned(redact_pem_blocks(&cur));
+        }
+        if flags.http_header || flags.bearer_basic || flags.url_scheme || flags.url_query {
+            if let Some(next) = redact_headers_and_urls(&cur, flags) {
+                cur = std::borrow::Cow::Owned(next);
+            }
+        }
+        if flags.network_quote {
+            let next = redact_network_quotes(&cur);
+            if next != cur.as_ref() {
+                cur = std::borrow::Cow::Owned(next);
+            }
+        }
+        if flags.kv_secret {
+            let next = redact_kv_secrets(&cur);
+            if next != cur.as_ref() {
+                cur = std::borrow::Cow::Owned(next);
+            }
+        }
+        if flags.path {
+            let next = redact_paths(&cur);
+            if next != cur.as_ref() {
+                cur = std::borrow::Cow::Owned(next);
+            }
+        }
+        if let Some(next) = redact_tokens_and_identifiers(&cur) {
+            cur = std::borrow::Cow::Owned(next);
+        }
+        if !self.private_names.is_empty() {
+            let next = redact_private_names(&cur, &self.private_names);
+            if next != cur.as_ref() {
+                cur = std::borrow::Cow::Owned(next);
+            }
+        }
+        if flags.machine_or_env {
+            let next = redact_machine_ids_and_env(&cur);
+            if next != cur.as_ref() {
+                cur = std::borrow::Cow::Owned(next);
+            }
+        }
+        cur
+    }
+
+    /// Redact secrets, credentials, IPs, MACs, emails, paths, UUIDs, machine IDs, Wi-Fi/VPN
     /// names, and configured private names from `input`. Preserves line structure.
     pub fn redact(&self, input: &str) -> String {
-        let mut text = redact_pem_blocks(input);
-        text = redact_headers_and_urls(&text);
-        text = redact_network_quotes(&text);
-        text = redact_kv_secrets(&text);
-        text = redact_paths(&text);
-        text = redact_tokens_and_identifiers(&text);
-        text = redact_private_names(&text, &self.private_names);
-        text = redact_machine_ids_and_env(&text);
-        text
+        self.redact_cow(input).into_owned()
     }
 }
 
@@ -182,42 +228,80 @@ fn redact_pem_blocks(input: &str) -> String {
 
 // --------------------------------------------------------------------------- Pass 2: Headers & URLs
 
-fn redact_headers_and_urls(input: &str) -> String {
-    let mut lines_out = Vec::new();
-    for line in input.split('\n') {
-        let mut l = redact_http_headers_line(line);
-        l = redact_bearer_basic(&l);
-        l = redact_url_credentials(&l);
-        l = redact_url_query_secrets(&l);
-        lines_out.push(l);
+fn redact_headers_and_urls(input: &str, flags: PassFlags) -> Option<String> {
+    if !input.as_bytes().contains(&b'\n') {
+        return redact_headers_and_urls_line(input, flags);
     }
-    lines_out.join("\n")
-}
-
-fn redact_http_headers_line(line: &str) -> String {
-    let lower = line.to_ascii_lowercase();
-    for hdr in ["authorization", "set-cookie", "cookie", "x-api-key"] {
-        let mut search_from = 0;
-        while let Some(rel) = lower[search_from..].find(hdr) {
-            let pos = search_from + rel;
-            let before_ok = pos == 0 || !is_word_byte(line.as_bytes()[pos - 1]);
-            let end = pos + hdr.len();
-            if before_ok {
-                let mut i = end;
-                let bytes = line.as_bytes();
-                while i < bytes.len() && bytes[i].is_ascii_whitespace() {
-                    i += 1;
-                }
-                if i < bytes.len() && (bytes[i] == b':' || bytes[i] == b'=') {
-                    let prefix = &line[..pos];
-                    let name = &line[pos..end];
-                    return format!("{prefix}{name}: <hidden>");
-                }
-            }
-            search_from = end;
+    let mut changed = false;
+    let mut out = String::with_capacity(input.len());
+    for (idx, line) in input.split('\n').enumerate() {
+        if idx > 0 {
+            out.push('\n');
+        }
+        if let Some(next) = redact_headers_and_urls_line(line, flags) {
+            out.push_str(&next);
+            changed = true;
+        } else {
+            out.push_str(line);
         }
     }
-    line.to_string()
+    changed.then_some(out)
+}
+
+fn redact_headers_and_urls_line(line: &str, flags: PassFlags) -> Option<String> {
+    let mut cur = std::borrow::Cow::Borrowed(line);
+    if flags.http_header {
+        if let Some(next) = redact_http_headers_line(&cur) {
+            cur = std::borrow::Cow::Owned(next);
+        }
+    }
+    if flags.bearer_basic {
+        let next = redact_bearer_basic(&cur);
+        if next != cur.as_ref() {
+            cur = std::borrow::Cow::Owned(next);
+        }
+    }
+    if flags.url_scheme && cur.contains("://") {
+        let next = redact_url_credentials(&cur);
+        if next != cur.as_ref() {
+            cur = std::borrow::Cow::Owned(next);
+        }
+    }
+    if flags.url_query && cur.as_bytes().iter().any(|&b| matches!(b, b'?' | b'&' | b';')) {
+        let next = redact_url_query_secrets(&cur);
+        if next != cur.as_ref() {
+            cur = std::borrow::Cow::Owned(next);
+        }
+    }
+    match cur {
+        std::borrow::Cow::Borrowed(_) => None,
+        std::borrow::Cow::Owned(s) => Some(s),
+    }
+}
+
+fn redact_http_headers_line(line: &str) -> Option<String> {
+    let bytes = line.as_bytes();
+    for i in 0..bytes.len() {
+        if i > 0 && is_word_byte(bytes[i - 1]) {
+            continue;
+        }
+        let hdr_len = match bytes[i].to_ascii_lowercase() {
+            b'a' if starts_ci(line, i, "authorization") => "authorization".len(),
+            b's' if starts_ci(line, i, "set-cookie") => "set-cookie".len(),
+            b'c' if starts_ci(line, i, "cookie") => "cookie".len(),
+            b'x' if starts_ci(line, i, "x-api-key") => "x-api-key".len(),
+            _ => continue,
+        };
+        let end = i + hdr_len;
+        let mut j = end;
+        while j < bytes.len() && bytes[j].is_ascii_whitespace() {
+            j += 1;
+        }
+        if j < bytes.len() && (bytes[j] == b':' || bytes[j] == b'=') {
+            return Some(format!("{}{}: <hidden>", &line[..i], &line[i..end]));
+        }
+    }
+    None
 }
 
 fn redact_bearer_basic(line: &str) -> String {
@@ -437,30 +521,29 @@ fn redact_network_quotes(input: &str) -> String {
 // --------------------------------------------------------------------------- Pass 4: Key=value secrets
 
 fn redact_kv_secrets(input: &str) -> String {
-    const KEYS: &[&str] = &[
-        "passphrase",
-        "password",
-        "api_key",
-        "api-key",
-        "apikey",
-        "passwd",
-        "secret",
-        "bearer",
-        "token",
-        "psk",
-        "pin",
-    ];
     let mut out = String::with_capacity(input.len());
     let bytes = input.as_bytes();
     let mut i = 0;
     while i < bytes.len() {
-        let mut matched = None;
-        for key in KEYS {
-            if starts_word_ci(input, i, key) {
-                matched = Some(*key);
-                break;
+        let at_word = i == 0 || !is_word_byte(bytes[i - 1]);
+        let matched = if at_word {
+            match bytes[i].to_ascii_lowercase() {
+                b'p' if starts_word_ci(input, i, "passphrase") => Some("passphrase"),
+                b'p' if starts_word_ci(input, i, "password") => Some("password"),
+                b'p' if starts_word_ci(input, i, "passwd") => Some("passwd"),
+                b'p' if starts_word_ci(input, i, "psk") => Some("psk"),
+                b'p' if starts_word_ci(input, i, "pin") => Some("pin"),
+                b'a' if starts_word_ci(input, i, "api_key") => Some("api_key"),
+                b'a' if starts_word_ci(input, i, "api-key") => Some("api-key"),
+                b'a' if starts_word_ci(input, i, "apikey") => Some("apikey"),
+                b's' if starts_word_ci(input, i, "secret") => Some("secret"),
+                b'b' if starts_word_ci(input, i, "bearer") => Some("bearer"),
+                b't' if starts_word_ci(input, i, "token") => Some("token"),
+                _ => None,
             }
-        }
+        } else {
+            None
+        };
         if let Some(key) = matched {
             let mut j = i + key.len();
             let sep_start = j;
@@ -606,71 +689,107 @@ fn redact_paths(input: &str) -> String {
 
 // --------------------------------------------------------------------------- Pass 6: Tokens, emails, IPs, MACs, UUIDs, internal hosts
 
-fn redact_tokens_and_identifiers(input: &str) -> String {
-    let mut out = String::with_capacity(input.len());
+/// Returns `Some(redacted)` only when at least one token changed, avoiding allocation on clean lines
+/// and classifying each token/segment strictly once.
+fn redact_tokens_and_identifiers(input: &str) -> Option<String> {
     let bytes = input.as_bytes();
+    let mut out: Option<String> = None;
+    let mut copied_until = 0usize;
     let mut i = 0;
 
     while i < bytes.len() {
-        let b = bytes[i];
-        if b.is_ascii_whitespace() {
-            out.push(b as char);
+        if bytes[i].is_ascii_whitespace() {
             i += 1;
             continue;
         }
-        // Scan a whitespace-delimited token, then inspect its core (stripping surrounding punctuation)
         let start = i;
         while i < bytes.len() && !bytes[i].is_ascii_whitespace() {
             i += 1;
         }
         let raw_tok = &input[start..i];
-        out.push_str(&redact_single_token(raw_tok));
-    }
-    out
-}
-
-fn redact_single_token(raw: &str) -> String {
-    // Handle sub-tokens split on '=' or ',' or ';' or '(' or ')' or '[' or ']' or '"' or '\''
-    // first check whole token (important for emails, URLs, IPv6, MACs, UUIDs, secrets)
-    let (lead, core, trail) = split_punct(raw);
-    if let Some(repl) = classify_secret_or_pii(core) {
-        return format!("{lead}{repl}{trail}");
-    }
-    // Also check segments separated by '=', ',', ';', '(', ')', '[', ']', '{', '}', '"', '\''
-    if core.contains(['=', ',', ';', '(', ')', '[', ']', '"', '\'', '/']) {
-        let mut out = String::with_capacity(raw.len());
-        out.push_str(lead);
-        let bytes = core.as_bytes();
-        let mut i = 0;
-        while i < bytes.len() {
-            if matches!(
-                bytes[i],
+        let (lead, core, trail) = split_punct(raw_tok);
+        if let Some(repl) = classify_secret_or_pii(core) {
+            let buf = out.get_or_insert_with(|| String::with_capacity(input.len() + 32));
+            buf.push_str(&input[copied_until..start]);
+            buf.push_str(lead);
+            buf.push_str(repl);
+            buf.push_str(trail);
+            copied_until = i;
+            continue;
+        }
+        let core_bytes = core.as_bytes();
+        if core_bytes.iter().any(|&b| {
+            matches!(
+                b,
                 b'=' | b',' | b';' | b'(' | b')' | b'[' | b']' | b'"' | b'\'' | b'/'
-            ) {
-                out.push(bytes[i] as char);
-                i += 1;
-                continue;
-            }
-            let s = i;
-            while i < bytes.len()
-                && !matches!(
-                    bytes[i],
+            )
+        }) {
+            let mut seg_idx = 0;
+            let mut first_change = None;
+            while seg_idx < core_bytes.len() {
+                if matches!(
+                    core_bytes[seg_idx],
                     b'=' | b',' | b';' | b'(' | b')' | b'[' | b']' | b'"' | b'\'' | b'/'
-                )
-            {
-                i += 1;
+                ) {
+                    seg_idx += 1;
+                    continue;
+                }
+                let s = seg_idx;
+                while seg_idx < core_bytes.len()
+                    && !matches!(
+                        core_bytes[seg_idx],
+                        b'=' | b',' | b';' | b'(' | b')' | b'[' | b']' | b'"' | b'\'' | b'/'
+                    )
+                {
+                    seg_idx += 1;
+                }
+                if let Some(repl) = classify_secret_or_pii(&core[s..seg_idx]) {
+                    first_change = Some((s, seg_idx, repl));
+                    break;
+                }
             }
-            let seg = &core[s..i];
-            if let Some(repl) = classify_secret_or_pii(seg) {
-                out.push_str(repl);
-            } else {
-                out.push_str(seg);
+            if let Some((s0, e0, repl0)) = first_change {
+                let buf = out.get_or_insert_with(|| String::with_capacity(input.len() + 32));
+                buf.push_str(&input[copied_until..start]);
+                buf.push_str(lead);
+                buf.push_str(&core[..s0]);
+                buf.push_str(repl0);
+                let mut pos = e0;
+                while pos < core_bytes.len() {
+                    if matches!(
+                        core_bytes[pos],
+                        b'=' | b',' | b';' | b'(' | b')' | b'[' | b']' | b'"' | b'\'' | b'/'
+                    ) {
+                        buf.push(core_bytes[pos] as char);
+                        pos += 1;
+                        continue;
+                    }
+                    let s = pos;
+                    while pos < core_bytes.len()
+                        && !matches!(
+                            core_bytes[pos],
+                            b'=' | b',' | b';' | b'(' | b')' | b'[' | b']' | b'"' | b'\'' | b'/'
+                        )
+                    {
+                        pos += 1;
+                    }
+                    let seg = &core[s..pos];
+                    if let Some(repl) = classify_secret_or_pii(seg) {
+                        buf.push_str(repl);
+                    } else {
+                        buf.push_str(seg);
+                    }
+                }
+                buf.push_str(trail);
+                copied_until = i;
             }
         }
-        out.push_str(trail);
-        return out;
     }
-    raw.to_string()
+
+    out.map(|mut buf| {
+        buf.push_str(&input[copied_until..]);
+        buf
+    })
 }
 
 fn split_punct(s: &str) -> (&str, &str, &str) {
@@ -696,98 +815,117 @@ fn split_punct(s: &str) -> (&str, &str, &str) {
     (&s[..start], &s[start..end], &s[end..])
 }
 
+#[inline]
+fn starts_with_ascii_ci(s: &str, prefix: &str) -> bool {
+    s.len() >= prefix.len() && s.as_bytes()[..prefix.len()].eq_ignore_ascii_case(prefix.as_bytes())
+}
+
+#[inline]
+fn ends_with_ascii_ci(s: &str, suffix: &str) -> bool {
+    s.len() >= suffix.len()
+        && s.as_bytes()[s.len() - suffix.len()..].eq_ignore_ascii_case(suffix.as_bytes())
+}
+
 fn classify_secret_or_pii(tok: &str) -> Option<&'static str> {
-    if tok.is_empty() || (tok.starts_with('<') && tok.ends_with('>')) {
+    let len = tok.len();
+    if len < 4 || (tok.starts_with('<') && tok.ends_with('>')) {
         return None;
     }
-    let lower = tok.to_ascii_lowercase();
+    let first = tok.as_bytes()[0].to_ascii_lowercase();
 
-    // Known provider secrets (strictly compatible with `osmund_core::redact_pii` -> `<REDACTED_SECRET>`)
-    if (lower.starts_with("ghp_")
-        || lower.starts_with("gho_")
-        || lower.starts_with("ghu_")
-        || lower.starts_with("ghs_")
-        || lower.starts_with("ghr_")
-        || lower.starts_with("github_pat_"))
-        && tok.len() > 4
-    {
-        return Some("<REDACTED_SECRET>");
-    }
-    if (lower.starts_with("sk-ant-")
-        || lower.starts_with("sk-proj-")
-        || lower.starts_with("sk-or-")
-        || lower.starts_with("sk-"))
-        && tok.len() > 3
-    {
-        return Some("<REDACTED_SECRET>");
-    }
-    if (lower.starts_with("hf_") || lower.starts_with("xoxb-") || lower.starts_with("xoxp-"))
-        && tok.len() > 3
-    {
-        return Some("<REDACTED_SECRET>");
-    }
-    if tok.starts_with("AIza") && tok.len() >= 34 {
-        return Some("<REDACTED_SECRET>");
-    }
-    if (tok.starts_with("AKIA") || tok.starts_with("ASIA"))
-        && tok.len() >= 8
-        && tok[4..].bytes().all(|b| b.is_ascii_uppercase() || b.is_ascii_digit())
-    {
-        return Some("<REDACTED_SECRET>");
-    }
-
-    // JWT: eyJ... . ... . ...
-    if tok.starts_with("eyJ") {
-        let parts: Vec<&str> = tok.split('.').collect();
-        if parts.len() == 3
-            && parts[0].len() >= 13
-            && parts[1].len() >= 6
-            && parts[2].len() >= 6
-            && parts
-                .iter()
-                .all(|p| p.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-'))
+    // Known provider secrets (zero-allocation prefix checks, compatible with `osmund_core::redact_pii`)
+    match first {
+        b'g' if len > 4
+            && (starts_with_ascii_ci(tok, "ghp_")
+                || starts_with_ascii_ci(tok, "gho_")
+                || starts_with_ascii_ci(tok, "ghu_")
+                || starts_with_ascii_ci(tok, "ghs_")
+                || starts_with_ascii_ci(tok, "ghr_")
+                || starts_with_ascii_ci(tok, "github_pat_")) =>
         {
-            return Some("<token>");
+            return Some("<REDACTED_SECRET>");
         }
+        b's' if len > 3 && starts_with_ascii_ci(tok, "sk-") => {
+            return Some("<REDACTED_SECRET>");
+        }
+        b'h' if len > 3 && starts_with_ascii_ci(tok, "hf_") => {
+            return Some("<REDACTED_SECRET>");
+        }
+        b'x' if len > 5
+            && (starts_with_ascii_ci(tok, "xoxb-") || starts_with_ascii_ci(tok, "xoxp-")) =>
+        {
+            return Some("<REDACTED_SECRET>");
+        }
+        b'a' => {
+            if tok.starts_with("AIza") && len >= 34 {
+                return Some("<REDACTED_SECRET>");
+            }
+            if (tok.starts_with("AKIA") || tok.starts_with("ASIA"))
+                && len >= 8
+                && tok[4..]
+                    .bytes()
+                    .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit())
+            {
+                return Some("<REDACTED_SECRET>");
+            }
+        }
+        b'e' if tok.starts_with("eyJ") && len >= 27 => {
+            let mut it = tok.split('.');
+            if let (Some(p0), Some(p1), Some(p2), None) =
+                (it.next(), it.next(), it.next(), it.next())
+            {
+                if p0.len() >= 13
+                    && p1.len() >= 6
+                    && p2.len() >= 6
+                    && [p0, p1, p2].iter().all(|p| {
+                        p.bytes()
+                            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+                    })
+                {
+                    return Some("<token>");
+                }
+            }
+        }
+        _ => {}
     }
 
-    // Email address
-    if is_email(tok) {
+    // Email address (fast-checked via '@')
+    if tok.as_bytes().contains(&b'@') && is_email(tok) {
         return Some("<REDACTED_EMAIL>");
     }
 
     // UUID: 8-4-4-4-12 hex
-    if is_uuid(tok) {
+    if len == 36 && is_uuid(tok) {
         return Some("<uuid>");
     }
 
     // MAC address: xx:xx:xx:xx:xx:xx
-    if is_mac(tok) {
+    if len == 17 && is_mac(tok) {
         return Some("<mac>");
     }
 
-    // IPv4 (optionally with :port)
-    if is_ipv4(tok) {
+    // IPv4 (fast-checked via leading digit and '.')
+    if tok.as_bytes()[0].is_ascii_digit() && tok.as_bytes().contains(&b'.') && is_ipv4(tok) {
         return Some("<REDACTED_IP>");
     }
 
     // IPv6 (avoids clock times like 10:00:35)
-    if is_ipv6(tok) {
+    if tok.as_bytes().contains(&b':') && is_ipv6(tok) {
         return Some("<ip>");
     }
 
-    // Internal / Tailnet hostnames
-    if is_internal_host(&lower) {
+    // Internal / Tailnet hostnames (fast-checked via '.')
+    if tok.as_bytes().contains(&b'.') && is_internal_host(tok) {
         return Some("<host>");
     }
 
     // Long hex string (>= 32 hex chars)
-    if tok.len() >= 32 && tok.bytes().all(|b| b.is_ascii_hexdigit()) {
+    if len >= 32 && tok.bytes().all(|b| b.is_ascii_hexdigit()) {
         return Some("<token>");
     }
 
-    // Long mixed alphanumeric/base64 token (>= 40 chars with both digits and letters, no path/dots)
-    if tok.len() >= 40
+    // Long mixed alphanumeric/base64 token (>= 40 chars with both digits and letters)
+    if len >= 40
         && tok
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'+' | b'=' | b'-'))
@@ -900,7 +1038,7 @@ fn is_ipv6(s: &str) -> bool {
     }
 }
 
-fn is_internal_host(lower: &str) -> bool {
+fn is_internal_host(tok: &str) -> bool {
     const SUFFIXES: &[&str] = &[
         ".ts.net",
         ".local",
@@ -911,7 +1049,8 @@ fn is_internal_host(lower: &str) -> bool {
         ".intranet",
     ];
     for suf in SUFFIXES {
-        if let Some(prefix) = lower.strip_suffix(suf) {
+        if ends_with_ascii_ci(tok, suf) {
+            let prefix = &tok[..tok.len() - suf.len()];
             if !prefix.is_empty()
                 && !prefix.starts_with('.')
                 && !prefix.ends_with('.')
@@ -1035,6 +1174,182 @@ fn redact_machine_ids_and_env(input: &str) -> String {
         i += ch.len_utf8();
     }
     out
+}
+
+// --------------------------------------------------------------------------- Single-pass pre-scanner
+
+#[derive(Clone, Copy, Default)]
+struct PassFlags {
+    pem: bool,
+    http_header: bool,
+    bearer_basic: bool,
+    url_scheme: bool,
+    url_query: bool,
+    network_quote: bool,
+    kv_secret: bool,
+    path: bool,
+    machine_or_env: bool,
+}
+
+/// Inspect `s` in ONE linear byte pass to determine exactly which redaction passes are needed.
+fn analyze_passes(s: &str) -> PassFlags {
+    let mut f = PassFlags::default();
+    let bytes = s.as_bytes();
+    let len = bytes.len();
+    let mut i = 0;
+
+    while i < len {
+        let b = bytes[i];
+        match b {
+            b'-' if !f.pem
+                && i + 11 <= len
+                && &bytes[i..i + 11] == b"-----BEGIN " =>
+            {
+                f.pem = true;
+                i += 11;
+                continue;
+            }
+            b':' => {
+                if !f.url_scheme && i + 3 <= len && bytes[i + 1] == b'/' && bytes[i + 2] == b'/' {
+                    f.url_scheme = true;
+                }
+                if !f.path
+                    && i > 0
+                    && bytes[i - 1].is_ascii_alphabetic()
+                    && i + 8 <= len
+                    && (bytes[i + 1] == b'\\' || bytes[i + 1] == b'/')
+                    && bytes[i + 2..i + 7].eq_ignore_ascii_case(b"users")
+                    && (bytes[i + 7] == b'\\' || bytes[i + 7] == b'/')
+                {
+                    f.path = true;
+                }
+            }
+            b'?' | b'&' | b';' => {
+                f.url_query = true;
+            }
+            b'/' if !f.path => {
+                if (i + 6 <= len && &bytes[i..i + 6] == b"/home/")
+                    || (i + 5 <= len && &bytes[i..i + 5] == b"/root")
+                    || (i + 10 <= len && &bytes[i..i + 10] == b"/run/user/")
+                {
+                    f.path = true;
+                }
+            }
+            _ => {
+                let at_word_start = i == 0 || !is_word_byte(bytes[i - 1]);
+                if at_word_start && b.is_ascii_alphabetic() {
+                    if !f.path
+                        && b == b'S'
+                        && i + 9 <= len
+                        && &bytes[i..i + 9] == b"S-1-5-21-"
+                    {
+                        f.path = true;
+                    }
+                    match b.to_ascii_lowercase() {
+                        b'a' => {
+                            if !f.http_header && starts_ci(s, i, "authorization") {
+                                f.http_header = true;
+                            } else if !f.kv_secret
+                                && (starts_ci(s, i, "api_key")
+                                    || starts_ci(s, i, "api-key")
+                                    || starts_ci(s, i, "apikey"))
+                            {
+                                f.kv_secret = true;
+                            }
+                        }
+                        b'b' => {
+                            if (!f.bearer_basic || !f.kv_secret) && starts_ci(s, i, "bearer") {
+                                f.bearer_basic = true;
+                                f.kv_secret = true;
+                            } else if !f.bearer_basic && starts_ci(s, i, "basic") {
+                                f.bearer_basic = true;
+                            } else if !f.machine_or_env
+                                && (starts_ci(s, i, "boot_id") || starts_ci(s, i, "bootid"))
+                            {
+                                f.machine_or_env = true;
+                            }
+                        }
+                        b'c' => {
+                            if !f.http_header && starts_ci(s, i, "cookie") {
+                                f.http_header = true;
+                            } else if !f.network_quote && starts_ci(s, i, "connection") {
+                                f.network_quote = true;
+                            } else if !f.machine_or_env && starts_ci(s, i, "computername=") {
+                                f.machine_or_env = true;
+                            }
+                        }
+                        b'e' if !f.network_quote && starts_ci(s, i, "essid") => {
+                            f.network_quote = true;
+                        }
+                        b'h' => {
+                            if !f.network_quote && starts_ci(s, i, "hotspot") {
+                                f.network_quote = true;
+                            } else if !f.machine_or_env && starts_ci(s, i, "hostname=") {
+                                f.machine_or_env = true;
+                            }
+                        }
+                        b'l' if !f.machine_or_env && starts_ci(s, i, "logname=") => {
+                            f.machine_or_env = true;
+                        }
+                        b'm' if !f.machine_or_env
+                            && (starts_ci(s, i, "machine-id") || starts_ci(s, i, "machineid")) =>
+                        {
+                            f.machine_or_env = true;
+                        }
+                        b'n' if !f.network_quote && starts_ci(s, i, "network") => {
+                            f.network_quote = true;
+                        }
+                        b'p' if !f.kv_secret
+                            && (starts_ci(s, i, "pass")
+                                || starts_ci(s, i, "psk")
+                                || starts_ci(s, i, "pin")) =>
+                        {
+                            f.kv_secret = true;
+                        }
+                        b's' => {
+                            if !f.kv_secret && starts_ci(s, i, "secret") {
+                                f.kv_secret = true;
+                            } else if !f.network_quote && starts_ci(s, i, "ssid") {
+                                f.network_quote = true;
+                            } else if !f.http_header && starts_ci(s, i, "set-cookie") {
+                                f.http_header = true;
+                            } else if !f.machine_or_env && starts_ci(s, i, "serial") {
+                                f.machine_or_env = true;
+                            }
+                        }
+                        b't' => {
+                            if !f.kv_secret && starts_ci(s, i, "token") {
+                                f.kv_secret = true;
+                            } else if !f.network_quote && starts_ci(s, i, "tailnet") {
+                                f.network_quote = true;
+                            }
+                        }
+                        b'u' if !f.machine_or_env
+                            && (starts_ci(s, i, "user=") || starts_ci(s, i, "username=")) =>
+                        {
+                            f.machine_or_env = true;
+                        }
+                        b'v' if !f.network_quote && starts_ci(s, i, "vpn") => {
+                            f.network_quote = true;
+                        }
+                        b'w' if !f.network_quote
+                            && (starts_ci(s, i, "wifi")
+                                || starts_ci(s, i, "wi-fi")
+                                || starts_ci(s, i, "wlan")) =>
+                        {
+                            f.network_quote = true;
+                        }
+                        b'x' if !f.http_header && starts_ci(s, i, "x-api-key") => {
+                            f.http_header = true;
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
+        i += 1;
+    }
+    f
 }
 
 // --------------------------------------------------------------------------- Helpers

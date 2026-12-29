@@ -7,16 +7,20 @@
 //! Hot paths provide zero-`dyn` static composition (`StaticDoctorRunner`, tuple probes/fixers,
 //! and monomorphised helpers), while `DoctorEngine` remains available for dynamic plugin registries.
 
+pub mod cli;
+pub mod context;
 pub mod crypto;
+pub mod ingest;
 pub mod json;
 pub mod migrate;
 pub mod playbooks;
 pub mod probes;
 pub mod redact;
+pub mod report;
 pub mod store;
 pub mod webhook;
 
-use osmund_core::{redact_pii, OsKind};
+use osmund_core::OsKind;
 use std::collections::HashSet;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -36,12 +40,12 @@ pub struct DoctorFinding {
 }
 
 impl DoctorFinding {
-    /// Returns a copy with PII & secrets redacted from the summary.
+    /// Returns a copy with PII & secrets redacted from the summary using the full cross-OS redactor.
     pub fn redacted(&self) -> Self {
         Self {
             code: self.code.clone(),
             severity: self.severity,
-            summary: redact_pii(&self.summary),
+            summary: redact::redact_text(&self.summary),
             auto_fixable: self.auto_fixable,
         }
     }
