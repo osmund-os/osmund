@@ -182,6 +182,42 @@ pub struct ProvisionBundle {
     pub autoinstall_user_data: Option<String>,
 }
 
+/// Renders `/etc/motd` — offline, zero-telemetry OSmund Headless SSH login banner
+/// featuring the OSmund Ring + Scarlet Arc emblem and canonical `osmund.uk` links.
+pub fn render_osmund_motd(hostname: &str) -> String {
+    format!(
+        "\n\
+  (O)  OSmund Headless — Ubuntu 26.04 LTS Agent OS ({hostname})\n\
+   `\\  No ads. No telemetry. Local AI. Built for you. Approved for work.\n\
+       CE+ v3.3.1 · Tailscale-Only SSH · Bubblewrap · Btrfs Auto-Rollback\n\
+       https://osmund.uk · https://github.com/osmund-os/osmund\n\
+       Run: osmund-headless status | audit | doctor\n\n"
+    )
+}
+
+/// Renders `/etc/osmund/headless.conf` canonical runtime configuration.
+pub fn render_osmund_headless_conf(cfg: &ProvisionConfig) -> String {
+    format!(
+        "# Managed by OSmund Headless — https://osmund.uk\n\
+OSMUND_HOSTNAME={}\n\
+OSMUND_TARGET={}\n\
+OSMUND_ARCH={}\n\
+OSMUND_AGENT_USER={}\n\
+OSMUND_STATE_DIR=/var/lib/osmund-headless\n\
+OSMUND_RUNTIME_DIR=/run/osmund\n\
+OSMUND_SHARE_DIR=/usr/share/osmund/headless\n\
+OSMUND_REBOOT_SLA_HOURS={}\n\
+OSMUND_LOCAL_LLM_ROUTER={}\n\
+OS_TELEMETRY=0\n",
+        cfg.hostname,
+        cfg.target.as_str(),
+        cfg.arch.as_str(),
+        cfg.agent_user,
+        cfg.reboot_sla_hours,
+        cfg.enable_local_llm_router
+    )
+}
+
 /// Renders `/etc/apt/preferences.d/99-osmund-no-telemetry` pinning all forbidden GUI/compositor
 /// and telemetry packages to `-1` so APT upgrades can never accidentally pull them back in.
 pub fn render_apt_zero_telemetry_pins() -> String {
@@ -271,7 +307,11 @@ Type=simple\n\
 User={agent_user}\n\
 Group={agent_user}\n\
 Slice=osmund-agent.slice\n\
-ExecStart=/usr/local/bin/osmund-headless mcp-stdio\n\
+RuntimeDirectory=osmund osmund-agents\n\
+RuntimeDirectoryMode=0750\n\
+StateDirectory=osmund-headless\n\
+StateDirectoryMode=0750\n\
+ExecStart=/usr/local/bin/osmund-headless mcp --unix-socket /run/osmund/mcp.sock\n\
 Restart=on-failure\n\
 RestartSec=3s\n\
 Environment=OS_TELEMETRY=0\n\
@@ -282,6 +322,7 @@ PrivateTmp=yes\n\
 ProtectKernelTunables=yes\n\
 ProtectKernelModules=yes\n\
 ProtectControlGroups=yes\n\
+RestrictAddressFamilies=AF_UNIX\n\
 RestrictSUIDSGID=yes\n\
 LockPersonality=yes\n\
 \n\
@@ -427,6 +468,16 @@ ExecStart=/lib/systemd/systemd-networkd-wait-online --any --timeout=5\n"
             relative_path: "etc/grub.d/41_osmund_headless_snapshots".into(),
             mode: 0o755,
             content: render_grub_rollback_hook(DEFAULT_MAX_BOOT_ATTEMPTS),
+        },
+        RenderedFile {
+            relative_path: "etc/osmund/headless.conf".into(),
+            mode: 0o644,
+            content: render_osmund_headless_conf(cfg),
+        },
+        RenderedFile {
+            relative_path: "etc/motd".into(),
+            mode: 0o644,
+            content: render_osmund_motd(&cfg.hostname),
         },
     ];
 
@@ -673,8 +724,16 @@ mod tests {
             "100.64.10.2",
         );
         let bundle = render_provision_bundle(&vps).unwrap();
-        assert_eq!(bundle.files.len(), 15);
+        assert_eq!(bundle.files.len(), 17);
         assert!(bundle.autoinstall_user_data.is_none());
+        assert!(bundle
+            .files
+            .iter()
+            .any(|f| f.relative_path == "etc/osmund/headless.conf"));
+        assert!(bundle
+            .files
+            .iter()
+            .any(|f| f.relative_path == "etc/motd" && f.content.contains("https://osmund.uk")));
         assert!(bundle
             .files
             .iter()
@@ -699,7 +758,7 @@ mod tests {
         // Enabling local LLM router adds 4 RTD3 0%-idle + Tailscale RPC systemd units
         vps.enable_local_llm_router = true;
         let llm_bundle = render_provision_bundle(&vps).unwrap();
-        assert_eq!(llm_bundle.files.len(), 19);
+        assert_eq!(llm_bundle.files.len(), 21);
         assert!(llm_bundle
             .files
             .iter()

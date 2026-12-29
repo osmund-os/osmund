@@ -108,7 +108,9 @@ for rel in \
   "etc/systemd/system/osmund-llm-proxy.service" \
   "etc/systemd/system/osmund-llm-worker.service" \
   "etc/systemd/system/systemd-networkd-wait-online.service.d/10-fast-boot.conf" \
-  "etc/grub.d/41_osmund_headless_snapshots"
+  "etc/grub.d/41_osmund_headless_snapshots" \
+  "etc/osmund/headless.conf" \
+  "etc/motd"
 do
   install -d "${PKG_ROOT}/$(dirname "$rel")"
   if [[ "$rel" == etc/grub.d/* ]]; then
@@ -145,6 +147,8 @@ cat > "${PKG_ROOT}/DEBIAN/conffiles" <<'EOF'
 /etc/apt/apt.conf.d/99-osmund-headless-slim
 /etc/systemd/journald.conf.d/99-osmund-headless.conf
 /etc/grub.d/41_osmund_headless_snapshots
+/etc/osmund/headless.conf
+/etc/motd
 EOF
 
 cat > "${PKG_ROOT}/DEBIAN/postinst" <<'EOF'
@@ -153,12 +157,12 @@ set -euo pipefail
 if ! id -u osmund-agent >/dev/null 2>&1; then
   useradd --system --create-home --shell /usr/sbin/nologin osmund-agent || true
 fi
-install -d -m 0750 -o osmund-agent -g osmund-agent /var/lib/osmund-agents /var/lib/osmund-headless /run/osmund-agents || true
+install -d -m 0750 -o osmund-agent -g osmund-agent /var/lib/osmund-agents /var/lib/osmund-headless /run/osmund /run/osmund-agents || true
 if [[ -d /run/systemd/system ]]; then
   systemctl daemon-reload || true
   systemctl mask sleep.target suspend.target hibernate.target hybrid-sleep.target || true
   systemctl mask ModemManager.service avahi-daemon.service bluetooth.service cups.service cups-browsed.service fwupd.service multipathd.service packagekit.service udisks2.service || true
-  systemctl enable osmund-headless-tuning.service osmund-boot-health.service osmund-deferred-reboot.timer || true
+  systemctl enable osmund-headless-tuning.service osmund-boot-health.service osmund-deferred-reboot.timer osmund-headless-mcp.service || true
 fi
 EOF
 chmod 0755 "${PKG_ROOT}/DEBIAN/postinst"

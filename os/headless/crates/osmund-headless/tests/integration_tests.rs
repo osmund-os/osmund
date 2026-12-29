@@ -510,7 +510,7 @@ fn cli_render_config_writes_complete_bare_metal_and_llm_bundle() {
     let bundle = render_provision_bundle(&vps_cfg).unwrap();
     let vps_dir = unique_temp_dir("render-vps");
     let written = write_provision_bundle(&bundle, &vps_dir).unwrap();
-    assert_eq!(written.len(), 15);
+    assert_eq!(written.len(), 17);
 
     let _ = fs::remove_dir_all(&out_dir);
     let _ = fs::remove_dir_all(&vps_dir);
@@ -565,4 +565,83 @@ fn cli_mcp_stdio_serves_jsonrpc_session_with_protocol_negotiation() {
     assert!(!lines[4].contains("sk-live-secret"));
     assert!(lines[4].contains("<REDACTED_EMAIL>"));
     assert!(lines[4].contains("<REDACTED_SECRET>"));
+}
+
+#[test]
+fn cli_native_zero_vision_semantic_mcp_controls_virtual_session() {
+    let mut child = Command::new(bin_path())
+        .args(["mcp", "--synthetic", "--hostname", "agent-sem-01"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .expect("spawn osmund-headless mcp");
+
+    {
+        let stdin = child.stdin.as_mut().expect("open stdin");
+        writeln!(
+            stdin,
+            r#"{{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{{"name":"ui_observe","arguments":{{}}}}}}"#
+        )
+        .unwrap();
+        writeln!(
+            stdin,
+            r#"{{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{{"name":"ui_find","arguments":{{"role":"text_field","name_contains":"address"}}}}}}"#
+        )
+        .unwrap();
+        writeln!(
+            stdin,
+            r#"{{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{{"name":"ui_type","arguments":{{"id":"browser-url","text":"https://osmund.uk","submit":true}}}}}}"#
+        )
+        .unwrap();
+        writeln!(
+            stdin,
+            r#"{{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{{"name":"ui_set_layout","arguments":{{"layout_id":"win11"}}}}}}"#
+        )
+        .unwrap();
+        writeln!(
+            stdin,
+            r#"{{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{{"name":"ui_ipc_call","arguments":{{"target":"osmund-wm","method":"ui_observe"}}}}}}"#
+        )
+        .unwrap();
+    }
+
+    let output = child.wait_with_output().expect("wait osmund-headless mcp");
+    assert!(output.status.success());
+    let lines: Vec<String> = String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .map(str::to_string)
+        .collect();
+    assert_eq!(lines.len(), 5);
+    assert!(lines[0].contains("wayland-osmund-default"));
+    assert!(lines[1].contains("browser-url"));
+    assert!(lines[2].contains("typed_and_submitted"));
+    assert!(lines[3].contains("windows-11"));
+    assert!(lines[4].contains("osmund-wm-mcp.sock"));
+
+    // Verify pure 13-tool `serve_semantic_mcp_stdio` entrypoint (`--ui-only`)
+    let mut ui_child = Command::new(bin_path())
+        .args(["mcp", "--ui-only", "--agent", "worker-sem-01"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .expect("spawn osmund-headless mcp --ui-only");
+    {
+        let stdin = ui_child.stdin.as_mut().expect("open stdin");
+        writeln!(stdin, r#"{{"jsonrpc":"2.0","id":1,"method":"tools/list"}}"#).unwrap();
+        writeln!(
+            stdin,
+            r#"{{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{{"name":"ui_observe","arguments":{{}}}}}}"#
+        )
+        .unwrap();
+    }
+    let ui_out = ui_child.wait_with_output().expect("wait --ui-only");
+    assert!(ui_out.status.success());
+    let ui_lines: Vec<String> = String::from_utf8_lossy(&ui_out.stdout)
+        .lines()
+        .map(str::to_string)
+        .collect();
+    assert_eq!(ui_lines.len(), 2);
+    assert!(ui_lines[0].contains("ui_observe"));
+    assert!(ui_lines[0].contains("ui_stop"));
+    assert!(ui_lines[1].contains("wayland-osmund-worker-sem-01"));
 }

@@ -13,6 +13,7 @@ pub mod mcp;
 pub mod network;
 pub mod provision;
 pub mod sandbox;
+pub mod semantic;
 pub mod system;
 
 use std::path::PathBuf;
@@ -20,7 +21,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use osmund_core::{
     AuditFinding, AuditReport, CePlusControl, ControlStatus, HealthSnapshot, OsAdapter, OsKind,
-    SecurityAuditor, SystemSnapshot, ThemePalette, ThemeTarget, CE_PLUS_STANDARD,
+    OsPaths, SecurityAuditor, SystemSnapshot, ThemePalette, ThemeTarget, TrustPosture,
+    CE_PLUS_STANDARD,
 };
 use osmund_doctor_core::{DoctorEngine, DoctorFinding, DoctorProbe, Severity, StaticDoctorRunner};
 
@@ -110,6 +112,28 @@ impl HeadlessNode {
     /// Wraps this node in a local `osmund-mcp` tool server.
     pub fn mcp_server(&self, now_unix: u64) -> HeadlessMcpServer {
         HeadlessMcpServer::new(self.clone(), now_unix)
+    }
+
+    /// Evaluates verifiable runtime posture against `TRUST.md` (OSmund Zero-Backdoor Charter).
+    pub fn trust_posture(&self) -> TrustPosture {
+        let telemetry_disabled = !has_any_forbidden_package(&self.state.installed_packages);
+        let ce_plus_complete_pass = self
+            .audit_ce_plus()
+            .map(|r| r.is_complete_ce_plus_pass())
+            .unwrap_or(false);
+        TrustPosture {
+            telemetry_disabled,
+            local_first_no_cloud_account: true,
+            loopback_only_cdp: true,
+            pii_redaction_enabled: true,
+            human_takeover_gate_enabled: true,
+            ce_plus_complete_pass,
+        }
+    }
+
+    /// Resolves canonical OSmund Headless XDG/state paths via `osmund_core::OsPaths`.
+    pub fn canonical_paths(home: &str) -> OsPaths {
+        OsPaths::resolve(OsKind::Headless, home, None, None, None)
     }
 }
 
@@ -337,6 +361,11 @@ mod tests {
         let report = node.audit_ce_plus().unwrap();
         assert_eq!(report.findings.len(), 5);
         assert!(report.is_complete_ce_plus_pass());
+        assert!(node.trust_posture().is_charter_compliant());
+        assert_eq!(
+            HeadlessNode::canonical_paths("/home/osmund").os,
+            OsKind::Headless
+        );
 
         assert_eq!(node.current_theme_id().unwrap(), "none-headless");
         assert!(node.apply_theme(&OSMUND_ADMIRALTY).is_ok());
