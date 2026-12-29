@@ -98,6 +98,7 @@ jobs:
           done
 
           cargo run --manifest-path os/mobile/Cargo.toml --quiet -- nfcd-selftest
+          cargo run --manifest-path os/mobile/Cargo.toml --release --quiet -- mcp-selftest --device google-raven
           cargo run --manifest-path os/mobile/Cargo.toml --quiet -- runtimes --device google-raven >/dev/null
           cargo run --manifest-path os/mobile/Cargo.toml --quiet -- wallet --device google-raven >/dev/null
           cargo run --manifest-path os/mobile/Cargo.toml --quiet -- app-sandbox --ecosystem apple --app uk.osmund.notes --device google-raven >/dev/null

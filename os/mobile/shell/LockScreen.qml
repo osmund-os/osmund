@@ -4,6 +4,9 @@ import QtQuick
 
 Item {
     id: lockRoot
+    objectName: "lock-screen"
+    Accessible.role: Accessible.Pane
+    Accessible.name: "OSmund Lock Screen"
 
     property var theme: ({
         bg: "#040b1c",
@@ -128,6 +131,9 @@ Item {
 
             // Tactile Liquid Glass 3x4 PIN Keypad (64x64dp targets >= 48dp WCAG)
             Grid {
+                objectName: "lock-pin-pad"
+                Accessible.role: Accessible.Pane
+                Accessible.name: "PIN Keypad (MCP Blocked)"
                 anchors.horizontalCenter: parent.horizontalCenter
                 columns: 3
                 rowSpacing: 14

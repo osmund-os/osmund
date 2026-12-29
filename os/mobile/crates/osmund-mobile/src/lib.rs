@@ -11,10 +11,12 @@ pub mod daemon;
 pub mod device;
 pub mod doctor;
 pub mod mcp;
+pub mod mcp_server;
 pub mod nfcd;
 pub mod payments;
 pub mod power;
 pub mod sandbox;
+pub mod semantic_ui;
 pub mod shell_wm;
 pub mod wallet;
 

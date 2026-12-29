@@ -5,6 +5,9 @@ import QtQuick
 
 Rectangle {
     id: card
+    objectName: "wallet-card"
+    Accessible.role: Accessible.Pane
+    Accessible.name: "OSmund Wallet & Payment Sandbox"
 
     // Canonical OSmund Admiralty + Liquid Glass defaults (`core/themes/manifest.json` + PR #25)
     property var theme: ({
@@ -105,6 +108,9 @@ Rectangle {
 
         Rectangle {
             id: armButton
+            objectName: "nfc-arm-button"
+            Accessible.role: Accessible.Button
+            Accessible.name: "Arm Contactless NFC (Human Only)"
             width: parent.width
             height: 48
             radius: card.liquidGlass ? 14 : 10

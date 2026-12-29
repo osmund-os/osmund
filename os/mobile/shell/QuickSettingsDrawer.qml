@@ -5,6 +5,9 @@ import QtQuick
 
 Rectangle {
     id: drawer
+    objectName: "quick-settings-drawer"
+    Accessible.role: Accessible.Pane
+    Accessible.name: "Quick Privacy & Hardware Controls"
 
     property var theme: ({
         bg: "#040b1c",
@@ -110,6 +113,10 @@ Rectangle {
 
                 delegate: Rectangle {
                     required property var modelData
+                    objectName: "qs-" + modelData.key + "-toggle"
+                    Accessible.role: Accessible.CheckBox
+                    Accessible.name: modelData.title
+                    Accessible.checked: modelData.active
                     width: (parent.width - 10) / 2
                     height: 56
                     radius: drawer.liquidGlass ? 16 : 10

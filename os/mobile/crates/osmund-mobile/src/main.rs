@@ -4,6 +4,7 @@
 //! Apple `.pkpass` & Google Wallet support, and Apple-grade Liquid Glass UI configs.
 
 use std::env;
+use std::io::{self, BufReader};
 use std::process::ExitCode;
 use std::str::FromStr;
 use std::thread;
@@ -12,6 +13,7 @@ use std::time::Duration;
 use osmund_abi_core::{AudioBackend, GuestBinaryFormat, RuntimeHostAdapter, SurfaceBackend};
 use osmund_core::{resolve_theme, OsAdapter, SecurityAuditor, ThemeTarget};
 use osmund_doctor_core::{DoctorEngine, DoctorProbe};
+use osmund_mcp::SafetyPolicy;
 use osmund_mobile::app_runtime::{AppEcosystem, MobileNativeAotHost, PerAppSandboxSpec};
 use osmund_mobile::bench::{default_boot_state_for_track, run_mobile_benchmarks};
 use osmund_mobile::daemon::run_daemon_once;
@@ -20,12 +22,14 @@ use osmund_mobile::device::{
     ArbitraryPhoneCapabilities, DeviceProfile, MobileTrack, SocFamily,
 };
 use osmund_mobile::doctor::{MobileDoctor, MobileRuntimeState};
+use osmund_mobile::mcp_server::{run_mcp_selftest, MobileMcpServer};
 use osmund_mobile::nfcd::run_nfcd_selftest;
 use osmund_mobile::payments::{evaluate_uk_payments, UK_BANK_COMPATIBILITY};
 use osmund_mobile::sandbox::{
     assess_android_sandbox, render_sandbox_nftables_rules, render_sandbox_systemd_slice,
     AndroidSandboxBackend, AndroidSandboxPolicy,
 };
+use osmund_mobile::semantic_ui::MobileUiScene;
 use osmund_mobile::shell_wm::{render_shell_state_json, render_wm_mobile_config};
 use osmund_mobile::wallet::{evaluate_google_and_apple_wallet, WalletPassFormat};
 use osmund_mobile::MobileAdapter;
@@ -66,6 +70,13 @@ fn run(args: Vec<String>) -> Result<(), String> {
         }
         "nfcd-selftest" => {
             let msg = run_nfcd_selftest()?;
+            println!("{msg}");
+            Ok(())
+        }
+        "mcp" => cmd_mcp(rest),
+        "mcp-selftest" => {
+            let parsed = parse_device_args(rest)?;
+            let msg = run_mcp_selftest(&parsed.device)?;
             println!("{msg}");
             Ok(())
         }
@@ -722,6 +733,89 @@ fn cmd_plan_flash(device: &DeviceProfile, track: MobileTrack) -> Result<(), Stri
     Ok(())
 }
 
+fn cmd_mcp(args: &[String]) -> Result<(), String> {
+    let mut device = DeviceProfile::pixel_6_pro();
+    let mut unlocked = false;
+    let mut arm_now = false;
+    let mut ipc_dir: Option<String> = None;
+    let mut socket_path: Option<String> = None;
+
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--device" => {
+                i += 1;
+                let name = args
+                    .get(i)
+                    .ok_or_else(|| "--device requires a codename".to_string())?;
+                device = resolve_builtin_device(name)
+                    .ok_or_else(|| format!("unknown device '{name}'"))?;
+            }
+            "--profile" => {
+                i += 1;
+                let path = args
+                    .get(i)
+                    .ok_or_else(|| "--profile requires a TOML file path".to_string())?;
+                device = DeviceProfile::from_toml_file(path)?;
+            }
+            "--unlocked" => unlocked = true,
+            "--arm-now" => arm_now = true,
+            "--ipc-dir" => {
+                i += 1;
+                ipc_dir = Some(
+                    args.get(i)
+                        .ok_or_else(|| "--ipc-dir requires a directory path".to_string())?
+                        .clone(),
+                );
+            }
+            "--socket" => {
+                i += 1;
+                socket_path = Some(
+                    args.get(i)
+                        .ok_or_else(|| "--socket requires a Unix socket path".to_string())?
+                        .clone(),
+                );
+            }
+            other => return Err(format!("unrecognized mcp flag: {other}")),
+        }
+        i += 1;
+    }
+
+    let mut scene = if unlocked {
+        MobileUiScene::unlocked_for_device(&device)
+    } else {
+        MobileUiScene::for_device(&device)
+    };
+    if let Some(dir) = ipc_dir {
+        scene = scene.with_ipc_dir(dir);
+    }
+
+    let server = MobileMcpServer::new(scene, SafetyPolicy::default());
+    if arm_now {
+        server.provider().arm_now();
+    }
+
+    if let Some(sock) = socket_path {
+        #[cfg(unix)]
+        {
+            server.serve_unix_socket(&sock, None)?;
+            return Ok(());
+        }
+        #[cfg(not(unix))]
+        {
+            let _ = sock;
+            return Err("Unix domain socket transport is only available on Unix hosts".into());
+        }
+    }
+
+    let stdin = io::stdin();
+    let stdout = io::stdout();
+    let reader = BufReader::new(stdin.lock());
+    let writer = stdout.lock();
+    server.serve_stdio(reader, writer)?;
+    Ok(())
+}
+
 fn cmd_daemon(args: &[String]) -> Result<(), String> {
     let mut device = DeviceProfile::pixel_6_pro();
     let mut track_override: Option<MobileTrack> = None;
@@ -869,6 +963,10 @@ USAGE:\n\
   osmund-mobile render-config [--device <codename> | --profile <toml>] [--theme dark|light]\n\
   osmund-mobile doctor [--device <codename> | --profile <toml>] [--track ...]\n\
   osmund-mobile plan-flash [--device <codename> | --profile <toml>] [--track ...]\n\
+  osmund-mobile mcp [--device <codename> | --profile <toml>] [--unlocked] [--arm-now] [--ipc-dir <dir>] [--socket <path>]\n\
+  osmund-mobile mcp-selftest [--device <codename> | --profile <toml>]\n\
+  osmund-mobile nfcd-selftest\n\
+  osmund-mobile daemon [--device <codename>] [--track ...] [--state-out <path>] [--once]\n\
   osmund-mobile bench [--device <codename> | --profile <toml>] [--track ...] [--json]"
     );
 }

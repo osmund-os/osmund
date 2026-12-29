@@ -173,6 +173,7 @@ if [ -n "$ROOT_DEV" ]; then
   fi
   if [ -x /newroot/usr/local/bin/osmund-mobile ]; then
     /newroot/usr/local/bin/osmund-mobile nfcd-selftest
+    /newroot/usr/local/bin/osmund-mobile mcp-selftest --device google-raven
     /newroot/usr/local/bin/osmund-mobile daemon --once --state-out /tmp/mobile-state.json
     cat /tmp/mobile-state.json
     /newroot/usr/local/bin/osmund-mobile audit --device google-raven

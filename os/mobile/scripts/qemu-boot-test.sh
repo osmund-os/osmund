@@ -158,6 +158,10 @@ grep -q "NFCD_SELFTEST_OK" "${LOG_FILE}" || {
   echo "ERROR: osmund-mobile nfcd-selftest did not pass inside booted QEMU ${ARCH} VM!" >&2
   exit 1
 }
+grep -q "MCP_SELFTEST_OK" "${LOG_FILE}" || {
+  echo "ERROR: osmund-mobile mcp-selftest did not pass inside booted QEMU ${ARCH} VM!" >&2
+  exit 1
+}
 grep -q "osmund-mobiled:" "${LOG_FILE}" || {
   echo "ERROR: osmund-mobiled live daemon tick did not run inside booted QEMU ${ARCH} VM!" >&2
   exit 1
