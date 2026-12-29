@@ -162,7 +162,60 @@ case "$cmd" in
     exec_tool osmund-layout "$@"
     ;;
   mcp)
-    exec_tool obuntu-mcp "$@"
+    sub="${1:-}"
+    case "$sub" in
+      semantic)
+        shift
+        if tool="$(find_tool osmund-linux)"; then
+          exec "$tool" mcp-stdio --semantic "$@"
+        fi
+        exec_tool osmund-mcp-router --semantic "$@"
+        ;;
+      shell)
+        shift
+        if tool="$(find_tool osmund-shell)"; then
+          exec "$tool" mcp "$@"
+        fi
+        exec_tool osmund-mcp-router --target shell "$@"
+        ;;
+      wm)
+        shift
+        if tool="$(find_tool osmund-wm-mcp)"; then
+          exec "$tool" "$@"
+        elif tool="$(find_tool osmund-wm)"; then
+          exec "$tool" mcp "$@"
+        fi
+        exec_tool osmund-mcp-router --target wm "$@"
+        ;;
+      doctor)
+        shift
+        if tool="$(find_tool osmund-doctor)"; then
+          exec "$tool" mcp "$@"
+        elif tool="$(find_tool osmund-linux)"; then
+          exec "$tool" mcp-stdio "$@"
+        fi
+        exec_tool osmund-mcp-router --target doctor "$@"
+        ;;
+      sockets|status)
+        shift
+        exec_tool osmund-mcp-router sockets "$@"
+        ;;
+      register|--print-config)
+        shift
+        exec_tool osmund-mcp-router --print-config "$@"
+        ;;
+      computer)
+        shift
+        exec_tool obuntu-mcp --computer "$@"
+        ;;
+      local)
+        shift
+        exec_tool obuntu-mcp "$@"
+        ;;
+      *)
+        exec_tool obuntu-mcp "$@"
+        ;;
+    esac
     ;;
   computer)
     exec_tool obuntu-computer "$@"

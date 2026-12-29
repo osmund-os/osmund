@@ -1166,6 +1166,53 @@ register(Capability(
     safety=CONFIRM, safety_for=lambda want, before: CONFIRM if want is False else SAFE))
 
 
+def _desktop_layout(ctx: Ctx) -> str:
+    for p in (ctx.config / "osmund/current/layout.json", ctx.config / "obuntu/current/layout.json"):
+        raw = Ctx.read_text(p)
+        if raw:
+            try:
+                lid = json.loads(raw).get("id")
+                if isinstance(lid, str) and lid:
+                    return lid
+            except Exception:
+                pass
+    return "osmund"
+
+
+register(Capability(
+    "desktop.layout",
+    "Active declarative OSmund shell/compositor layout preset (osmund, windows-11, omarchy, ubuntu, macos, or installed add-on).",
+    {"type": "string"},
+    _desktop_layout,
+    _cli(lambda v: ["osmund-layout", "set", str(v)], 10),
+))
+
+
+def _semantic_mcp_state(ctx: Ctx) -> dict[str, Any]:
+    rt = ctx.runtime
+    return {
+        "vision_tokens": 0,
+        "sockets": {
+            "shell": (rt / "osmund-shell.sock").exists(),
+            "wm": (rt / "osmund-wm.sock").exists(),
+            "doctor": (rt / "osmund-doctor.sock").exists(),
+            "agentd": (rt / "obuntu/agentd.sock").exists(),
+        },
+        "tools": [
+            "observe", "find", "click", "right_click", "hover", "type",
+            "key", "scroll", "focus", "set_prop", "ipc_call", "set_layout",
+        ],
+    }
+
+
+register(Capability(
+    "mcp.semantic",
+    "Zero-Vision Semantic MCP runtime socket readiness and supported semantic UI control verbs.",
+    {"type": "object"},
+    _semantic_mcp_state,
+))
+
+
 # ---------------------------------------------------------------------------
 # Reading
 # ---------------------------------------------------------------------------

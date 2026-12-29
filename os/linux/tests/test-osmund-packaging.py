@@ -142,6 +142,9 @@ class OsmundPackagingTests(unittest.TestCase):
                 ext = pathlib.Path(wall).suffix.lower()
                 self.assertIn(f"./usr/share/obuntu/themes/{tid}/wallpaper{ext}", contents)
 
+        for lid in ("osmund", "windows-11", "omarchy", "ubuntu", "macos"):
+            self.assertIn(f"./usr/share/obuntu/layouts/{lid}.json", contents)
+
         self.assertIn("./usr/share/osmund/quickshell", contents)
         self.assertIn("./usr/share/osmund/themes", contents)
         self.assertIn("./usr/share/osmund/layouts", contents)
@@ -188,6 +191,7 @@ class OsmundPackagingTests(unittest.TestCase):
         self.assertIn("./etc/systemd/user/background.slice.d/10-obuntu-io.conf", core_files)
         self.assertIn("./usr/local/bin/osmund-security", deb_files(self.debs["osmund-security"]))
         self.assertIn("./usr/local/bin/osmund-ai", deb_files(self.debs["osmund-ai"]))
+        self.assertIn("./usr/local/bin/osmund-mcp-router", deb_files(self.debs["osmund-ai"]))
         self.assertIn("./usr/local/bin/osmund-phone", deb_files(self.debs["osmund-phone"]))
 
         desk_files = deb_files(self.debs["osmund-desktop"])

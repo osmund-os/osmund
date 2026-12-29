@@ -21,7 +21,7 @@ cp "$OBUNTU_BIN" "$MOCK_BIN/obuntu"
 chmod +x "$MOCK_BIN/osmund" "$MOCK_BIN/obuntu"
 
 LOG="$TMP/calls.log"
-for tool in osmund-doctor osmund-layout osmund-cleanup obuntu-diag obuntu-theme-set obuntu-mcp obuntu-computer obuntu-ai obuntu-llm obuntu-recovery obuntu-menu obuntu-privacy obuntu-mem obuntu-update; do
+for tool in osmund-doctor osmund-layout osmund-cleanup osmund-mcp-router obuntu-diag obuntu-theme-set obuntu-mcp obuntu-computer obuntu-ai obuntu-llm obuntu-recovery obuntu-menu obuntu-privacy obuntu-mem obuntu-update; do
   cat > "$MOCK_BIN/$tool" <<EOF
 #!/usr/bin/env bash
 printf '%s %s\n' "$tool" "\$*" >> "$LOG"
@@ -62,6 +62,8 @@ OSMUND_BIN_DIR="$MOCK_BIN" "$MOCK_BIN/osmund" theme list
 OSMUND_BIN_DIR="$MOCK_BIN" "$MOCK_BIN/osmund" layout list
 OSMUND_BIN_DIR="$MOCK_BIN" "$MOCK_BIN/osmund" layout set windows-11
 OSMUND_BIN_DIR="$MOCK_BIN" "$MOCK_BIN/osmund" mcp register
+OSMUND_BIN_DIR="$MOCK_BIN" "$MOCK_BIN/osmund" mcp sockets --json
+OSMUND_BIN_DIR="$MOCK_BIN" "$MOCK_BIN/osmund" mcp computer --self-test
 OSMUND_BIN_DIR="$MOCK_BIN" "$MOCK_BIN/osmund" computer stop
 OSMUND_BIN_DIR="$MOCK_BIN" "$MOCK_BIN/osmund" ai status
 OSMUND_BIN_DIR="$MOCK_BIN" "$MOCK_BIN/osmund" ai llm probe
@@ -74,7 +76,9 @@ grep -Fqx "obuntu-theme-set --mode light" "$LOG"
 grep -Fqx "obuntu-theme-set --list" "$LOG"
 grep -Fqx "osmund-layout list" "$LOG"
 grep -Fqx "osmund-layout set windows-11" "$LOG"
-grep -Fqx "obuntu-mcp register" "$LOG"
+grep -Fqx "osmund-mcp-router --print-config" "$LOG"
+grep -Fqx "osmund-mcp-router sockets --json" "$LOG"
+grep -Fqx "obuntu-mcp --computer --self-test" "$LOG"
 grep -Fqx "obuntu-computer stop" "$LOG"
 grep -Fqx "obuntu-ai status" "$LOG"
 grep -Fqx "obuntu-llm probe" "$LOG"

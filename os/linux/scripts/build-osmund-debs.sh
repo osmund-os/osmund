@@ -198,6 +198,7 @@ def classify(rel: str) -> str | None:
         "usr/local/bin/obuntu-dictate",
         "usr/local/bin/obuntu-llm",
         "usr/local/bin/obuntu-mcp",
+        "usr/local/bin/osmund-mcp-router",
         "usr/local/bin/obuntu-skills",
         "usr/local/bin/obuntu-ai-accounts",
         "usr/local/bin/obuntu-voice-models",
