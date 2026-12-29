@@ -19,7 +19,7 @@ Commands:
 ReleaseDate: 2026-12-29
 Installers:
   - Architecture: x64
-    InstallerUrl: https://github.com/osmund-os/osmund/releases/download/v0.2.0/OSmund-Windows-Setup-v0.2.0-x64.exe
+    InstallerUrl: https://github.com/osmund-os/osmund/releases/download/windows-v0.2.0/OSmund-Windows-Setup-v0.2.0-x64.exe
     InstallerSha256: 0000000000000000000000000000000000000000000000000000000000000000
     InstallerSwitches:
       Silent: /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP-

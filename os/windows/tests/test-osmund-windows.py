@@ -302,6 +302,32 @@ class OsmundWindowsTests(unittest.TestCase):
         for cmd in ("osmund-win", "osmund", "obuntu-win"):
             self.assertIn(f"  - {cmd}", winget_inst)
 
+        # Ensure WinGet locale YAML never emits unquoted ": " mapping values (breaks `winget validate`)
+        for yml_path in (OS_WIN_ROOT / "packaging/winget").glob("*.yaml"):
+            text = yml_path.read_text(encoding="utf-8")
+            for lineno, line in enumerate(text.splitlines(), start=1):
+                if line.startswith("ShortDescription:"):
+                    val = line.split(":", 1)[1].strip()
+                    if ": " in val:
+                        self.assertTrue(
+                            (val.startswith('"') and val.endswith('"'))
+                            or (val.startswith("'") and val.endswith("'")),
+                            f"{yml_path}:{lineno} has unquoted ': ' in ShortDescription",
+                        )
+            try:
+                import yaml  # type: ignore[import-untyped]
+            except ImportError:
+                pass
+            else:
+                parsed = yaml.safe_load(text)
+                self.assertIsInstance(parsed, dict, f"{yml_path} did not parse to a YAML mapping")
+
+        store_ps1 = (OS_WIN_ROOT / "packaging/store/build-store-release.ps1").read_text(encoding="utf-8")
+        self.assertIn("Format-YamlDoubleQuoted", store_ps1)
+        self.assertIn("ShortDescription: $ShortDescYaml", store_ps1)
+        self.assertIn("releases/download/windows-v$Version/", store_ps1)
+        self.assertIn("OSmundCredentialProvider.dll", store_ps1)
+
         menu_txt = (OS_WIN_ROOT / "upstream/menu/obuntu-menu.json").read_text(encoding="utf-8")
         self.assertNotIn("https://obuntu.dev", menu_txt, "Legacy obuntu.dev URL still in obuntu-menu.json")
         self.assertIn("https://osmund.uk", menu_txt)
