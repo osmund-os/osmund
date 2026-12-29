@@ -1,0 +1,116 @@
+name: CI macOS AOT Runtime (runtimes/mac-aot)
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'runtimes/mac-aot/**'
+      - '.github/workflows/ci-mac-aot.yml'
+  pull_request:
+    paths:
+      - 'runtimes/mac-aot/**'
+      - '.github/workflows/ci-mac-aot.yml'
+
+concurrency:
+  group: ci-mac-aot-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  RUSTFLAGS: "-D warnings"
+  QUICKJS_VERSION: "2025-04-26"
+
+jobs:
+  linux-x86_64:
+    name: Linux x86_64 Build & Test
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: runtimes/mac-aot
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache QuickJS static library (${{ env.QUICKJS_VERSION }})
+        id: cache-quickjs
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/quickjs-${{ env.QUICKJS_VERSION }}
+          key: quickjs-${{ runner.os }}-${{ runner.arch }}-${{ env.QUICKJS_VERSION }}
+
+      - name: Build QuickJS ${{ env.QUICKJS_VERSION }} static library
+        if: steps.cache-quickjs.outputs.cache-hit != 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$HOME/.cache/quickjs-${QUICKJS_VERSION}"
+          TMPDIR="$(mktemp -d)"
+          trap 'rm -rf "$TMPDIR"' EXIT
+          curl -fsSL "https://bellard.org/quickjs/quickjs-${QUICKJS_VERSION}.tar.xz" -o "$TMPDIR/quickjs.tar.xz"
+          tar -xf "$TMPDIR/quickjs.tar.xz" -C "$TMPDIR"
+          make -C "$TMPDIR/quickjs-${QUICKJS_VERSION}" -j"$(nproc)" libquickjs.a
+          cp "$TMPDIR/quickjs-${QUICKJS_VERSION}/libquickjs.a" "$HOME/.cache/quickjs-${QUICKJS_VERSION}/libquickjs.a"
+
+      - name: Export QUICKJS_DIR
+        shell: bash
+        run: echo "QUICKJS_DIR=$HOME/.cache/quickjs-${QUICKJS_VERSION}" >> "$GITHUB_ENV"
+
+      - name: Install Linux runtime libraries for ABI bridge tests
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends \
+            libc++1 \
+            libc++abi1 \
+            libcups2 \
+            libicu-dev \
+            libfreetype6 \
+            libfontconfig1 \
+            libharfbuzz0b \
+            libbrotli1 \
+            liblz4-1 \
+            libbz2-1.0 \
+            liblzma5 \
+            libzstd1 \
+            libssl3 \
+            libsqlite3-0 \
+            libgl1 \
+            libegl1 \
+            libwayland-client0 \
+            libxkbcommon0 \
+            libvulkan1 \
+            libflite1 \
+            librsvg2-2 \
+            libpoppler-glib-dev
+
+      - name: Cache Cargo build artifacts
+        uses: actions/cache@v4
+        with:
+          path: runtimes/mac-aot/target
+          key: cargo-mac-aot-${{ runner.os }}-${{ hashFiles('runtimes/mac-aot/Cargo.lock') }}
+          restore-keys: |
+            cargo-mac-aot-${{ runner.os }}-
+
+      - name: Zero-bloat audit (0 third-party crates, 0 todo!/unimplemented!, 0 dyn backend wrappers)
+        shell: bash
+        run: |
+          set -euo pipefail
+          # 1. Verify zero third-party crates in Cargo.lock
+          if grep -q '^source = ' Cargo.lock; then
+            echo "ERROR: External crate dependency detected in runtimes/mac-aot/Cargo.lock"
+            grep -n '^source = ' Cargo.lock
+            exit 1
+          fi
+          # 2. Verify zero todo!() or unimplemented!() in crates/
+          if grep -rnE '\b(todo|unimplemented)!\s*\(' crates/; then
+            echo "ERROR: todo!() or unimplemented!() found in runtimes/mac-aot/crates/"
+            exit 1
+          fi
+          # 3. Verify zero dyn platform-backend wrappers on hot GPU/window/surface/audio paths
+          if grep -rnE 'dyn\s+(SurfaceBackend|AudioBackend|GpuBackend|WindowBackend|RuntimeHostAdapter|Host[A-Z])' crates/bridge/gpu crates/bridge/wayland crates/bridge/surface crates/bridge/audio; then
+            echo "ERROR: Dynamic dyn backend wrapper detected on hot path"
+            exit 1
+          fi
+
+      - name: Build & test mac-aot workspace (zero warnings)
+        run: cargo test --workspace --all-targets
