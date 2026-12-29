@@ -1,18 +1,22 @@
 //! Host telemetry inspection (`SystemState`, `LinuxSystemInspector`, `SyntheticSystemInspector`).
 //!
-//! Uses pure-Rust `/proc`, `/sys`, and `/etc` readers on Linux with a deterministic
+//! Uses pure-Rust `/proc`, `/sys`, and `/etc` readers on Linux (plus safe read-only command
+//! fallbacks for disk usage, failed systemd units, and APT packages) with a deterministic
 //! `SyntheticSystemInspector` for cross-platform tests and dry-run planning.
 
 use std::fs;
 use std::path::Path;
+use std::process::Command;
 
 use osmund_core::SystemSnapshot;
 
+use crate::btrfs::{BootHealthState, FileManifestSnapshotBackend, SnapshotBackend};
 use crate::delta::{
     AGENT_DAEMON_MEMORY_LOW_MB, INOTIFY_MAX_USER_WATCHES, REQUIRED_AGENT_PACKAGES,
     TARGET_UBUNTU_VERSION,
 };
-use crate::lifecycle::{ActiveAgentLease, RebootState};
+use crate::lifecycle::{ActiveAgentLease, LeaseStore, RebootState};
+use crate::llm::HardwareProfile;
 use crate::network::{parse_proc_net_tcp, parse_proc_net_tcp6, ListeningSocket, SocketProtocol};
 
 /// Point-in-time observable state of an OSmund Headless node.
@@ -39,10 +43,14 @@ pub struct SystemState {
     pub zswap_enabled: bool,
     pub sleep_targets_masked: bool,
     pub oomd_memory_low_mb: u64,
+    pub cpu_governor: Option<String>,
     pub failed_systemd_units: Vec<String>,
+    pub stale_runtime_files: Vec<String>,
     pub oom_kill_events: u32,
     pub active_leases: Vec<ActiveAgentLease>,
     pub reboot_state: RebootState,
+    pub boot_health: BootHealthState,
+    pub hardware_profile: HardwareProfile,
     pub snapshots: Vec<SystemSnapshot>,
 }
 
@@ -89,10 +97,20 @@ impl SystemState {
             zswap_enabled: true,
             sleep_targets_masked: true,
             oomd_memory_low_mb: AGENT_DAEMON_MEMORY_LOW_MB,
+            cpu_governor: Some("performance".into()),
             failed_systemd_units: Vec::new(),
+            stale_runtime_files: Vec::new(),
             oom_kill_events: 0,
             active_leases: Vec::new(),
             reboot_state: RebootState::default(),
+            boot_health: BootHealthState::default(),
+            hardware_profile: HardwareProfile {
+                gpu_name: None,
+                vram_mb: 0,
+                total_ram_mb: 8_192,
+                nvme_free_mb: 65_536,
+                tailscale_rpc_peers: Vec::new(),
+            },
             snapshots: Vec::new(),
         }
     }
@@ -121,7 +139,8 @@ impl SystemInspector for SyntheticSystemInspector {
     }
 }
 
-/// Live read-only Linux host inspector reading `/proc`, `/sys`, and `/etc` with zero `unsafe`.
+/// Live read-only Linux host inspector reading `/proc`, `/sys`, `/etc`, and safe host commands
+/// with zero `unsafe` and graceful degradation on non-Linux or restricted containers.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct LinuxSystemInspector;
 
@@ -160,6 +179,12 @@ impl LinuxSystemInspector {
             .ok()
             .map(|s| matches!(s.trim(), "Y" | "1" | "y"))
             .unwrap_or(false);
+
+        let cpu_governor =
+            fs::read_to_string("/sys/devices/system/cpu/cpu0/cpufreq/scaling_governor")
+                .ok()
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty());
 
         let bwrap_available =
             Path::new("/usr/bin/bwrap").exists() || Path::new("/bin/bwrap").exists();
@@ -214,14 +239,35 @@ impl LinuxSystemInspector {
             0
         };
 
+        let (disk_usage_percent, nvme_free_mb) = probe_root_df().unwrap_or((0, 0));
+        let failed_systemd_units = probe_failed_systemd_units();
+        let installed_packages = probe_dpkg_packages();
+
+        let state_dir = std::env::var("OSMUND_HEADLESS_STATE_DIR")
+            .unwrap_or_else(|_| "/var/lib/osmund-headless".into());
+        let now_unix = crate::current_unix_secs();
+        let active_leases = LeaseStore::new(&state_dir)
+            .list_active(now_unix)
+            .unwrap_or_default();
+        let snapshots = FileManifestSnapshotBackend::new(&state_dir)
+            .list_snapshots()
+            .unwrap_or_default();
+
+        let boot_health = BootHealthState {
+            boot_verified: failed_systemd_units.is_empty(),
+            last_good_snapshot: snapshots.last().map(|s| s.id.clone()),
+            active_snapshot: snapshots.last().map(|s| s.id.clone()),
+            ..BootHealthState::default()
+        };
+
         SystemState {
             hostname,
             os_version,
             arch: std::env::consts::ARCH.into(),
             idle_ram_mb: used_ram_mb,
             total_ram_mb,
-            disk_usage_percent: 0,
-            installed_packages: Vec::new(),
+            disk_usage_percent,
+            installed_packages,
             listening_sockets: sockets,
             firewall_default_deny,
             tailscale_connected,
@@ -236,11 +282,21 @@ impl LinuxSystemInspector {
             zswap_enabled,
             sleep_targets_masked,
             oomd_memory_low_mb,
-            failed_systemd_units: Vec::new(),
+            cpu_governor,
+            failed_systemd_units,
+            stale_runtime_files: Vec::new(),
             oom_kill_events: 0,
-            active_leases: Vec::new(),
+            active_leases,
             reboot_state,
-            snapshots: Vec::new(),
+            boot_health,
+            hardware_profile: HardwareProfile {
+                gpu_name: None,
+                vram_mb: 0,
+                total_ram_mb,
+                nvme_free_mb,
+                tailscale_rpc_peers: Vec::new(),
+            },
+            snapshots,
         }
     }
 }
@@ -249,6 +305,67 @@ impl SystemInspector for LinuxSystemInspector {
     fn inspect(&self) -> Result<SystemState, String> {
         Ok(Self::inspect_host())
     }
+}
+
+fn probe_root_df() -> Option<(u8, u64)> {
+    let out = Command::new("df").args(["-P", "-B1M", "/"]).output().ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    parse_df_root_line(&String::from_utf8_lossy(&out.stdout))
+}
+
+fn probe_failed_systemd_units() -> Vec<String> {
+    let Ok(out) = Command::new("systemctl")
+        .args(["--failed", "--no-legend", "--plain", "--no-pager"])
+        .output()
+    else {
+        return Vec::new();
+    };
+    if !out.status.success() {
+        return Vec::new();
+    }
+    parse_failed_units(&String::from_utf8_lossy(&out.stdout))
+}
+
+fn probe_dpkg_packages() -> Vec<String> {
+    let Ok(out) = Command::new("dpkg-query")
+        .args(["-W", "-f=${Package}\n"])
+        .output()
+    else {
+        return Vec::new();
+    };
+    if !out.status.success() {
+        return Vec::new();
+    }
+    String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .map(str::to_string)
+        .collect()
+}
+
+/// Parses `df -P -B1M /` output and returns `(used_percent, available_mb)`.
+pub fn parse_df_root_line(content: &str) -> Option<(u8, u64)> {
+    let line = content.lines().nth(1)?;
+    let cols: Vec<&str> = line.split_whitespace().collect();
+    if cols.len() < 5 {
+        return None;
+    }
+    let avail_mb = cols[3].parse::<u64>().ok()?;
+    let pct = cols[4].trim_end_matches('%').parse::<u8>().ok()?;
+    Some((pct, avail_mb))
+}
+
+/// Parses `systemctl --failed --no-legend --plain --no-pager` output into unit names.
+pub fn parse_failed_units(content: &str) -> Vec<String> {
+    content
+        .lines()
+        .filter_map(|line| line.split_whitespace().next())
+        .filter(|u| u.ends_with(".service") || u.ends_with(".timer") || u.ends_with(".socket"))
+        .map(str::to_string)
+        .collect()
 }
 
 /// Parses Linux `/proc/meminfo` and returns `(used_ram_mb, total_ram_mb)`.
@@ -285,7 +402,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn parses_meminfo_and_os_release() {
+    fn parses_meminfo_os_release_df_and_failed_units() {
         let mem = "\
 MemTotal:        8192000 kB
 MemFree:         7000000 kB
@@ -301,5 +418,20 @@ NAME=\"Ubuntu\"
 VERSION_ID=\"26.04\"
 ";
         assert_eq!(parse_os_release_version(os_rel).as_deref(), Some("26.04"));
+
+        let df = "\
+Filesystem     1M-blocks  Used Available Capacity Mounted on
+/dev/nvme0n1p2    100000 32000     68000      32% /
+";
+        assert_eq!(parse_df_root_line(df), Some((32, 68000)));
+
+        let failed = "\
+osmund-headless-mcp.service loaded failed failed OSmund Headless MCP
+tailscaled.service          loaded failed failed Tailscale node agent
+";
+        assert_eq!(
+            parse_failed_units(failed),
+            vec!["osmund-headless-mcp.service", "tailscaled.service"]
+        );
     }
 }

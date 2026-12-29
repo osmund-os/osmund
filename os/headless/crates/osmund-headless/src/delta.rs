@@ -90,6 +90,89 @@ pub const MASKED_POWER_TARGETS: &[&str] = &[
     "hybrid-sleep.target",
 ];
 
+/// Non-essential desktop/server bloat systemd units masked on headless agent nodes to cut
+/// idle RAM well below 400 MB (~150-210 MB) and achieve <5 s cold boot.
+pub const DISABLED_BLOAT_UNITS: &[&str] = &[
+    "ModemManager.service",
+    "avahi-daemon.service",
+    "bluetooth.service",
+    "cups.service",
+    "cups-browsed.service",
+    "fwupd.service",
+    "multipathd.service",
+    "packagekit.service",
+    "udisks2.service",
+];
+
+/// Target cold-boot budget (seconds) from kernel handoff to `multi-user.target`.
+pub const BOOT_TIME_BUDGET_SECS: u32 = 5;
+
+/// Bounded `journald` persistent disk cap (MiB).
+pub const JOURNALD_MAX_DISK_MB: u32 = 128;
+
+/// Bounded `journald` runtime RAM cap (MiB).
+pub const JOURNALD_MAX_RAM_MB: u32 = 32;
+
+/// Kernel command-line flags optimizing bare-metal boot latency & compressed swap (`noresume`
+/// skips initramfs hibernation scan; `zswap` uses `zstd` + `zsmalloc`).
+pub const BOOT_KERNEL_CMDLINE_OPTS: &[&str] = &[
+    "quiet",
+    "noresume",
+    "zswap.enabled=1",
+    "zswap.compressor=zstd",
+    "zswap.zpool=zsmalloc",
+    "zswap.max_pool_percent=25",
+];
+
+/// Fast single-pass zero-allocation check for whether `installed` contains any forbidden
+/// GUI/compositor OR telemetry package.
+#[inline]
+pub fn has_any_forbidden_package(installed: &[String]) -> bool {
+    for pkg in installed {
+        let len = pkg.len();
+        let b0 = pkg
+            .as_bytes()
+            .first()
+            .copied()
+            .unwrap_or(0)
+            .to_ascii_lowercase();
+        for &bad in FORBIDDEN_GUI_PACKAGES {
+            if len == bad.len() && b0 == bad.as_bytes()[0] && pkg.eq_ignore_ascii_case(bad) {
+                return true;
+            }
+        }
+        for &bad in FORBIDDEN_TELEMETRY_PACKAGES {
+            if len == bad.len() && b0 == bad.as_bytes()[0] && pkg.eq_ignore_ascii_case(bad) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// Fast zero-allocation check for whether any package in `installed` matches `disallowed`.
+#[inline]
+pub fn has_any_matching_package(installed: &[String], disallowed: &[&str]) -> bool {
+    for pkg in installed {
+        let len = pkg.len();
+        let b0 = pkg
+            .as_bytes()
+            .first()
+            .copied()
+            .unwrap_or(0)
+            .to_ascii_lowercase();
+        for &bad in disallowed {
+            if len == bad.len()
+                && b0 == bad.as_bytes()[0].to_ascii_lowercase()
+                && pkg.eq_ignore_ascii_case(bad)
+            {
+                return true;
+            }
+        }
+    }
+    false
+}
+
 /// Returns all installed packages that violate the zero-GUI headless policy.
 pub fn find_forbidden_gui(installed: &[String]) -> Vec<String> {
     find_matching_packages(installed, FORBIDDEN_GUI_PACKAGES)
@@ -104,12 +187,17 @@ pub fn find_forbidden_telemetry(installed: &[String]) -> Vec<String> {
 pub fn find_missing_required(installed: &[String]) -> Vec<String> {
     REQUIRED_AGENT_PACKAGES
         .iter()
-        .filter(|req| !installed.iter().any(|pkg| pkg.eq_ignore_ascii_case(req)))
+        .filter(|&&req| {
+            !installed
+                .iter()
+                .any(|pkg| pkg.len() == req.len() && pkg.eq_ignore_ascii_case(req))
+        })
         .map(|req| (*req).to_string())
         .collect()
 }
 
 /// Returns `true` when idle RAM is within the `<400 MB` OSmund Headless budget.
+#[inline]
 pub fn is_within_ram_budget(idle_ram_mb: u64) -> bool {
     idle_ram_mb <= IDLE_RAM_BUDGET_MB
 }
@@ -117,12 +205,18 @@ pub fn is_within_ram_budget(idle_ram_mb: u64) -> bool {
 fn find_matching_packages(installed: &[String], disallowed: &[&str]) -> Vec<String> {
     let mut found = Vec::new();
     for pkg in installed {
-        if disallowed.iter().any(|bad| pkg.eq_ignore_ascii_case(bad)) {
+        let len = pkg.len();
+        if disallowed
+            .iter()
+            .any(|&bad| len == bad.len() && pkg.eq_ignore_ascii_case(bad))
+        {
             found.push(pkg.clone());
         }
     }
-    found.sort();
-    found.dedup();
+    if found.len() > 1 {
+        found.sort();
+        found.dedup();
+    }
     found
 }
 

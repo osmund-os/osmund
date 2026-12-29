@@ -1,50 +1,58 @@
 //! `osmund-headless`: minimal agent-only Ubuntu 26.04 LTS OS delta implementing shared traits
 //! from `osmund-core`, `osmund-doctor-core`, and `osmund-mcp` with zero GUI/compositor overhead
 //! (`<400 MB` idle RAM), untouched Cyber Essentials Plus v3.3.1 controls, Bubblewrap sandboxing,
-//! Tailscale-only SSH/MCP networking, deferred-restart self-healing, and deterministic provisioning.
+//! Tailscale-only SSH/MCP networking, Btrfs GRUB auto-rollback, 0%-idle 4-tier `osmund-llm` routing,
+//! deferred-restart self-healing, and deterministic provisioning.
 
+pub mod btrfs;
 pub mod delta;
 pub mod doctor;
 pub mod lifecycle;
+pub mod llm;
 pub mod mcp;
 pub mod network;
 pub mod provision;
 pub mod sandbox;
 pub mod system;
 
-use std::sync::Mutex;
+use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use osmund_core::{
     AuditFinding, AuditReport, CePlusControl, ControlStatus, HealthSnapshot, OsAdapter, OsKind,
-    SecurityAuditor, SystemSnapshot, ThemePalette, ThemeTarget,
+    SecurityAuditor, SystemSnapshot, ThemePalette, ThemeTarget, CE_PLUS_STANDARD,
 };
-use osmund_doctor_core::{DoctorEngine, DoctorFinding, DoctorProbe, Severity};
+use osmund_doctor_core::{DoctorEngine, DoctorFinding, DoctorProbe, Severity, StaticDoctorRunner};
 
-use crate::delta::{find_forbidden_gui, find_forbidden_telemetry, IDLE_RAM_BUDGET_MB};
-use crate::doctor::build_headless_doctor_engine;
-use crate::lifecycle::format_snapshot_id;
+use crate::btrfs::{FileManifestSnapshotBackend, MemorySnapshotBackend, SnapshotBackend};
+use crate::delta::{
+    find_forbidden_gui, find_forbidden_telemetry, has_any_forbidden_package, IDLE_RAM_BUDGET_MB,
+};
+use crate::doctor::{
+    build_headless_doctor_engine, build_static_doctor_runner, HeadlessDoctorFixer,
+    HeadlessStaticProbe,
+};
 use crate::mcp::HeadlessMcpServer;
-use crate::network::audit_socket_exposure;
+use crate::network::{audit_socket_exposure, summarize_socket_exposure};
 use crate::system::{LinuxSystemInspector, SystemInspector, SystemState};
 
 /// Canonical headless OSmund node adapter implementing `OsAdapter`, `SecurityAuditor`,
 /// `ThemeTarget`, and `DoctorProbe`.
 pub struct HeadlessNode {
     state: SystemState,
-    snapshots: Mutex<Vec<SystemSnapshot>>,
+    snapshots: MemorySnapshotBackend,
+    state_dir: Option<PathBuf>,
 }
 
 impl Clone for HeadlessNode {
     fn clone(&self) -> Self {
         let snaps = self
-            .snapshots
-            .lock()
-            .map(|g| g.clone())
+            .list_snapshots()
             .unwrap_or_else(|_| self.state.snapshots.clone());
         Self {
             state: self.state.clone(),
-            snapshots: Mutex::new(snaps),
+            snapshots: MemorySnapshotBackend::with_initial(snaps),
+            state_dir: self.state_dir.clone(),
         }
     }
 }
@@ -60,8 +68,15 @@ impl HeadlessNode {
         let initial_snapshots = state.snapshots.clone();
         Self {
             state,
-            snapshots: Mutex::new(initial_snapshots),
+            snapshots: MemorySnapshotBackend::with_initial(initial_snapshots),
+            state_dir: None,
         }
+    }
+
+    /// Attaches a persistent filesystem state directory for snapshots and leases.
+    pub fn with_state_dir(mut self, dir: impl Into<PathBuf>) -> Self {
+        self.state_dir = Some(dir.into());
+        self
     }
 
     /// Inspects the live host using the supplied `SystemInspector`.
@@ -78,9 +93,18 @@ impl HeadlessNode {
         &self.state
     }
 
-    /// Builds the full `osmund-doctor-core` engine for this headless node.
+    /// Builds the full `osmund-doctor-core` dynamic engine for this headless node.
     pub fn doctor_engine(&self, now_unix: u64, dry_run: bool) -> DoctorEngine {
         build_headless_doctor_engine(self.state.clone(), now_unix, dry_run)
+    }
+
+    /// Builds the zero-`dyn` statically monomorphised `StaticDoctorRunner` for hot paths.
+    pub fn static_doctor(
+        &self,
+        now_unix: u64,
+        dry_run: bool,
+    ) -> StaticDoctorRunner<HeadlessStaticProbe, HeadlessDoctorFixer> {
+        build_static_doctor_runner(self.state.clone(), now_unix, dry_run)
     }
 
     /// Wraps this node in a local `osmund-mcp` tool server.
@@ -107,27 +131,20 @@ impl OsAdapter for HeadlessNode {
     }
 
     fn list_snapshots(&self) -> Result<Vec<SystemSnapshot>, String> {
-        let guard = self
-            .snapshots
-            .lock()
-            .map_err(|_| "snapshot list lock poisoned".to_string())?;
-        Ok(guard.clone())
+        if let Some(dir) = &self.state_dir {
+            FileManifestSnapshotBackend::new(dir).list_snapshots()
+        } else {
+            self.snapshots.list_snapshots()
+        }
     }
 
     fn create_snapshot(&self, description: &str) -> Result<SystemSnapshot, String> {
-        let mut guard = self
-            .snapshots
-            .lock()
-            .map_err(|_| "snapshot list lock poisoned".to_string())?;
-        let seq = guard.len() + 1;
-        let now_secs = current_unix_secs();
-        let snap = SystemSnapshot {
-            id: format!("{}-{seq:04}", format_snapshot_id("btrfs", now_secs)),
-            created_utc: format!("unix:{now_secs}"),
-            description: description.to_string(),
-        };
-        guard.push(snap.clone());
-        Ok(snap)
+        let now = current_unix_secs();
+        if let Some(dir) = &self.state_dir {
+            FileManifestSnapshotBackend::new(dir).create_snapshot(description, now)
+        } else {
+            self.snapshots.create_snapshot(description, now)
+        }
     }
 }
 
@@ -144,14 +161,15 @@ impl ThemeTarget for HeadlessNode {
 
 impl SecurityAuditor for HeadlessNode {
     fn audit_ce_plus(&self) -> Result<AuditReport, String> {
-        let exposure = audit_socket_exposure(&self.state.listening_sockets);
+        let exposure_summary = summarize_socket_exposure(&self.state.listening_sockets);
         let firewall_finding = if !self.state.firewall_default_deny {
             AuditFinding {
                 control: CePlusControl::Firewall,
                 status: ControlStatus::Fail,
                 evidence: "default-deny inbound firewall (nftables/ufw) is not active".into(),
             }
-        } else if exposure.has_public_tcp_exposure() {
+        } else if exposure_summary.public_tcp_count > 0 {
+            let exposure = audit_socket_exposure(&self.state.listening_sockets);
             let exposed: Vec<String> = exposure
                 .public_tcp_listeners
                 .iter()
@@ -175,7 +193,7 @@ impl SecurityAuditor for HeadlessNode {
                 status: ControlStatus::Pass,
                 evidence: format!(
                     "default-deny inbound firewall active; zero public TCP ports; {} Tailscale listener(s)",
-                    exposure.tailscale_listeners.len()
+                    exposure_summary.tailscale_count
                 ),
             }
         };
@@ -214,9 +232,7 @@ impl SecurityAuditor for HeadlessNode {
             }
         };
 
-        let gui_pkgs = find_forbidden_gui(&self.state.installed_packages);
-        let telemetry_pkgs = find_forbidden_telemetry(&self.state.installed_packages);
-        let zero_telemetry_finding = if gui_pkgs.is_empty() && telemetry_pkgs.is_empty() {
+        let zero_telemetry_finding = if !has_any_forbidden_package(&self.state.installed_packages) {
             AuditFinding {
                 control: CePlusControl::ZeroTelemetry,
                 status: ControlStatus::Pass,
@@ -224,6 +240,8 @@ impl SecurityAuditor for HeadlessNode {
                     .into(),
             }
         } else {
+            let gui_pkgs = find_forbidden_gui(&self.state.installed_packages);
+            let telemetry_pkgs = find_forbidden_telemetry(&self.state.installed_packages);
             let mut violations = Vec::new();
             if !gui_pkgs.is_empty() {
                 violations.push(format!("GUI: {}", gui_pkgs.join(", ")));
@@ -262,7 +280,7 @@ impl SecurityAuditor for HeadlessNode {
 
         Ok(AuditReport {
             os: OsKind::Headless,
-            standard: "Cyber Essentials Plus v3.3.1",
+            standard: CE_PLUS_STANDARD,
             findings: vec![
                 firewall_finding,
                 disk_finding,
@@ -314,10 +332,11 @@ mod tests {
     fn headless_node_implements_all_core_traits() {
         let node = HeadlessNode::new("agent-uk-01", 280);
         assert_eq!(node.os_kind(), OsKind::Headless);
+        assert!(!node.os_kind().has_gui());
 
         let report = node.audit_ce_plus().unwrap();
         assert_eq!(report.findings.len(), 5);
-        assert!(report.passed());
+        assert!(report.is_complete_ce_plus_pass());
 
         assert_eq!(node.current_theme_id().unwrap(), "none-headless");
         assert!(node.apply_theme(&OSMUND_ADMIRALTY).is_ok());
@@ -347,7 +366,7 @@ mod tests {
         });
         let node = HeadlessNode::from_state(st);
         let report = node.audit_ce_plus().unwrap();
-        assert!(!report.passed());
+        assert!(!report.is_complete_ce_plus_pass());
         assert!(report
             .findings
             .iter()

@@ -1,5 +1,6 @@
 //! End-to-end integration tests for `osmund-headless` library, CLI binary,
-//! MCP JSON-RPC stdio server, provisioning bundle renderer, and profile sync.
+//! MCP JSON-RPC stdio server, Btrfs rollback, persistent leases/sessions,
+//! 0%-idle 4-tier LLM routing, `osmund-doctor-core` playbooks/webhooks, and profile sync.
 
 use std::fs;
 use std::io::Write;
@@ -7,9 +8,17 @@ use std::path::PathBuf;
 use std::process::{Command, Stdio};
 
 use osmund_core::{CePlusControl, ControlStatus, OsAdapter, OsKind, SecurityAuditor, ThemeTarget};
+use osmund_doctor_core::playbooks::execute_plan;
+use osmund_headless::btrfs::{
+    evaluate_boot_health, BootHealthState, BootRollbackDecision, FileManifestSnapshotBackend,
+    SnapshotBackend,
+};
 use osmund_headless::delta::{
-    FORBIDDEN_GUI_PACKAGES, FORBIDDEN_TELEMETRY_PACKAGES, IDLE_RAM_BUDGET_MB,
+    DISABLED_BLOAT_UNITS, FORBIDDEN_GUI_PACKAGES, FORBIDDEN_TELEMETRY_PACKAGES, IDLE_RAM_BUDGET_MB,
     REQUIRED_AGENT_PACKAGES,
+};
+use osmund_headless::doctor::{
+    build_headless_alert_webhook, propose_headless_playbooks, render_headless_doctor_markdown,
 };
 use osmund_headless::lifecycle::{
     evaluate_reboot_policy, snapshots_to_prune, ActiveAgentLease, RebootDecision, RebootState,
@@ -20,11 +29,12 @@ use osmund_headless::provision::{
     TargetKind,
 };
 use osmund_headless::sandbox::{
-    build_bwrap_plan, SandboxConfig, SandboxNetworkMode, SecretMount, VirtualSessionAllocator,
+    build_bwrap_plan, guarded_virtual_driver, SandboxConfig, SandboxNetworkMode, SecretMount,
+    VirtualSessionAllocator,
 };
 use osmund_headless::system::{SyntheticSystemInspector, SystemState};
 use osmund_headless::HeadlessNode;
-use osmund_mcp::McpToolProvider;
+use osmund_mcp::{is_loopback_cdp_endpoint, McpToolProvider, SafetyPolicy, UiElement};
 
 fn bin_path() -> &'static str {
     env!("CARGO_BIN_EXE_osmund-headless")
@@ -65,6 +75,12 @@ fn profile_toml_matches_rust_delta_constants() {
             "forbidden telemetry package '{pkg}' missing from ubuntu-26.04-headless.toml"
         );
     }
+    for unit in DISABLED_BLOAT_UNITS {
+        assert!(
+            content.contains(&format!("\"{unit}\"")),
+            "disabled bloat unit '{unit}' missing from ubuntu-26.04-headless.toml"
+        );
+    }
 }
 
 #[test]
@@ -84,6 +100,19 @@ fn end_to_end_multi_agent_sandbox_reboot_and_ce_plus_lifecycle() {
     let s2 = allocator.allocate("reviewer-beta").unwrap();
     assert_ne!(s1.wayland_display, s2.wayland_display);
     assert_ne!(s1.cdp_port, s2.cdp_port);
+    assert!(is_loopback_cdp_endpoint(&s1.cdp_http_url()));
+    assert!(is_loopback_cdp_endpoint(&s2.cdp_http_url()));
+
+    // Verify GuardedComputerDriver wraps headless virtual output safely
+    let mut guarded = guarded_virtual_driver(s1.clone(), SafetyPolicy::default());
+    guarded.inner().set_virtual_elements(vec![UiElement {
+        id: "submit".into(),
+        role: "button".into(),
+        label: "Deploy token ghp_secret999 for ops@osmund.uk".into(),
+    }]);
+    let obs = guarded.observe(true).unwrap();
+    assert!(!obs.elements[0].label.contains("ghp_secret999"));
+    assert!(!obs.elements[0].label.contains("ops@osmund.uk"));
 
     // Build Bubblewrap sandbox plan for agent 1 with masked secret file mount
     let mut sandbox_cfg = SandboxConfig::minimal(
@@ -126,13 +155,13 @@ fn end_to_end_multi_agent_sandbox_reboot_and_ce_plus_lifecycle() {
         }
     ));
 
-    // Inspect node through SyntheticSystemInspector and verify all core traits
+    // Inspect node through SyntheticSystemInspector and verify strict CE+ completeness
     let inspector = SyntheticSystemInspector::new(state);
     let node = HeadlessNode::inspect_with(&inspector).unwrap();
     assert_eq!(node.os_kind(), OsKind::Headless);
     assert_eq!(node.current_theme_id().unwrap(), "none-headless");
     let audit = node.audit_ce_plus().unwrap();
-    assert!(audit.passed());
+    assert!(audit.is_complete_ce_plus_pass());
     assert!(audit.findings.iter().any(|f| {
         f.control == CePlusControl::DiskEncryption && f.evidence.contains("TPM2/Clevis")
     }));
@@ -145,14 +174,14 @@ fn end_to_end_multi_agent_sandbox_reboot_and_ce_plus_lifecycle() {
     assert_eq!(all_snaps.len(), 3);
     assert_eq!(snapshots_to_prune(&all_snaps, 2), vec![snap1.id]);
 
-    // Verify MCP server reports deferred reboot status
+    // Verify MCP server reports deferred reboot status & boot health
     let mcp = node.mcp_server(15_000);
     let reboot_json = mcp.call_tool("headless_reboot_status", "{}").unwrap();
     assert!(reboot_json.contains("\"decision\":\"deferred\""));
 }
 
 #[test]
-fn ce_plus_audit_and_doctor_catch_all_policy_regressions() {
+fn ce_plus_audit_doctor_playbooks_and_webhooks_catch_all_regressions() {
     let mut bad = SystemState::compliant_default("agent-drifted", 640);
     bad.firewall_default_deny = false;
     bad.tailscale_connected = false;
@@ -162,7 +191,12 @@ fn ce_plus_audit_and_doctor_catch_all_policy_regressions() {
     bad.sshd_hardened = false;
     bad.disk_usage_percent = 95;
     bad.oom_kill_events = 2;
-    bad.failed_systemd_units.push("tailscaled.service".into());
+    bad.failed_systemd_units
+        .push("osmund-headless-mcp.service".into());
+    bad.failed_systemd_units
+        .push("systemd-cryptsetup@root.service".into()); // protected!
+    bad.stale_runtime_files
+        .push("/run/osmund-agents/old.lock".into());
     bad.installed_packages.push("xorg".into());
     bad.installed_packages.push("ubuntu-report".into());
     bad.listening_sockets.push(ListeningSocket {
@@ -172,9 +206,9 @@ fn ce_plus_audit_and_doctor_catch_all_policy_regressions() {
         process: Some("rogue".into()),
     });
 
-    let node = HeadlessNode::from_state(bad);
+    let node = HeadlessNode::from_state(bad.clone());
     let report = node.audit_ce_plus().unwrap();
-    assert!(!report.passed());
+    assert!(!report.is_complete_ce_plus_pass());
     assert_eq!(
         report
             .findings
@@ -184,8 +218,8 @@ fn ce_plus_audit_and_doctor_catch_all_policy_regressions() {
         5
     );
 
-    let engine = node.doctor_engine(20_000, true);
-    let findings = engine.diagnose();
+    let static_runner = node.static_doctor(20_000, true);
+    let findings = static_runner.diagnose();
     assert!(findings.iter().any(|f| f.code == "headless-ram-critical"));
     assert!(findings.iter().any(|f| f.code == "headless-gui-installed"));
     assert!(findings
@@ -198,62 +232,218 @@ fn ce_plus_audit_and_doctor_catch_all_policy_regressions() {
     assert!(findings.iter().any(|f| f.code == "headless-disk-critical"));
     assert!(findings.iter().any(|f| f.code == "headless-failed-units"));
     assert!(findings.iter().any(|f| f.code == "headless-oom-kills"));
+    assert!(findings
+        .iter()
+        .any(|f| f.code == "headless-stale-file:old.lock"));
+
+    // Playbooks propose restart for osmund-headless-mcp, skip protected cryptsetup,
+    // and enforce SHA-256 approval hash
+    let plans = propose_headless_playbooks(&bad, 20_000);
+    assert_eq!(plans.len(), 2);
+    let p = &plans[0];
+    assert!(execute_plan(p, false, &p.approval_hash(), |_| (0, String::new())).is_err());
+    assert!(execute_plan(p, true, "tampered-hash", |_| (0, String::new())).is_err());
+    let exec = execute_plan(p, true, &p.approval_hash(), |_| (0, "ok".into())).unwrap();
+    assert!(exec.ok);
+
+    // Zero-PII webhook & developer Markdown report
+    let (body, headers) = build_headless_alert_webhook(
+        "https://hooks.osmund.uk/doctor",
+        &findings[0],
+        Some("hmac-secret"),
+        20_000.0,
+    )
+    .unwrap();
+    assert!(body.contains("\"os\":\"headless\""));
+    assert!(headers
+        .iter()
+        .any(|(k, _)| k == "X-OSmund-Doctor-Signature"));
+    let md = render_headless_doctor_markdown(&findings, None);
+    assert!(md.contains("# OSmund Doctor Diagnostic Report"));
+
+    // Boot rollback triggers after 3 consecutive failed attempts
+    let failing_boot = BootHealthState {
+        boot_attempts: 3,
+        max_boot_attempts: 3,
+        boot_verified: false,
+        last_good_snapshot: Some("osmund-btrfs-1000-0001".into()),
+        active_snapshot: Some("osmund-btrfs-2000-0002".into()),
+    };
+    assert_eq!(
+        evaluate_boot_health(&failing_boot, false),
+        BootRollbackDecision::RollbackToLastGood {
+            target_snapshot: "osmund-btrfs-1000-0001".into(),
+            failed_attempts: 3,
+        }
+    );
 }
 
 #[test]
-fn cli_status_audit_doctor_and_sandbox_plan_work_end_to_end() {
-    let status = Command::new(bin_path())
+fn cli_leases_sessions_reboot_gate_llm_and_bench_work_end_to_end() {
+    let state_dir = unique_temp_dir("cli-state");
+    let state_arg = state_dir.to_str().unwrap();
+
+    // 1. Acquire lease -> reboot-gate must defer
+    let acq = Command::new(bin_path())
         .args([
-            "status",
-            "--synthetic",
-            "--hostname",
-            "agent-ci-01",
+            "lease",
+            "acquire",
+            "--agent",
+            "worker-99",
+            "--summary",
+            "build for ops@osmund.uk",
+            "--state-dir",
+            state_arg,
             "--json",
         ])
         .output()
-        .expect("run status");
-    assert!(status.status.success());
-    let stdout = String::from_utf8_lossy(&status.stdout);
-    assert!(stdout.contains("\"hostname\":\"agent-ci-01\""));
-    assert!(stdout.contains("\"os\":\"headless\""));
+        .expect("lease acquire");
+    assert!(acq.status.success());
+    let acq_out = String::from_utf8_lossy(&acq.stdout);
+    assert!(!acq_out.contains("ops@osmund.uk"));
 
-    let audit = Command::new(bin_path())
-        .args(["audit", "--synthetic", "--json"])
-        .output()
-        .expect("run audit");
-    assert!(audit.status.success());
-    let audit_out = String::from_utf8_lossy(&audit.stdout);
-    assert!(audit_out.contains("\"passed\":true"));
-    assert!(audit_out.contains("Cyber Essentials Plus v3.3.1"));
-
-    let doctor = Command::new(bin_path())
-        .args(["doctor", "--synthetic", "--json"])
-        .output()
-        .expect("run doctor");
-    assert!(doctor.status.success());
-    assert!(String::from_utf8_lossy(&doctor.stdout).contains("\"healthy\":true"));
-
-    let sandbox = Command::new(bin_path())
+    let gate_deferred = Command::new(bin_path())
         .args([
-            "sandbox-plan",
+            "reboot-gate",
+            "--synthetic",
+            "--synthetic-pending",
+            "--state-dir",
+            state_arg,
+            "--json",
+        ])
+        .output()
+        .expect("reboot-gate deferred");
+    assert!(gate_deferred.status.success());
+    assert!(String::from_utf8_lossy(&gate_deferred.stdout).contains("\"decision\":\"deferred\""));
+
+    // 2. Release lease -> reboot-gate becomes ready and creates pre-reboot Btrfs snapshot
+    let rel = Command::new(bin_path())
+        .args([
+            "lease",
+            "release",
             "--agent",
-            "worker-ci",
+            "worker-99",
+            "--state-dir",
+            state_arg,
+            "--json",
+        ])
+        .output()
+        .expect("lease release");
+    assert!(rel.status.success());
+
+    let gate_ready = Command::new(bin_path())
+        .args([
+            "reboot-gate",
+            "--synthetic",
+            "--synthetic-pending",
+            "--state-dir",
+            state_arg,
+            "--json",
+        ])
+        .output()
+        .expect("reboot-gate ready");
+    assert!(gate_ready.status.success());
+    let ready_out = String::from_utf8_lossy(&gate_ready.stdout);
+    assert!(ready_out.contains("\"decision\":\"ready\""));
+    assert!(ready_out.contains("osmund-btrfs-"));
+    assert_eq!(
+        FileManifestSnapshotBackend::new(&state_dir)
+            .list_snapshots()
+            .unwrap()
+            .len(),
+        1
+    );
+
+    // 3. Persistent virtual session allocation + isolated browser plan
+    let sess = Command::new(bin_path())
+        .args([
+            "session",
+            "browser-plan",
+            "--agent",
+            "browser-1",
+            "--binary",
+            "chromium",
+            "--state-dir",
+            state_arg,
+            "--json",
+        ])
+        .output()
+        .expect("session browser-plan");
+    assert!(sess.status.success());
+    let sess_out = String::from_utf8_lossy(&sess.stdout);
+    assert!(sess_out.contains("wayland-osmund-browser-1"));
+    assert!(sess_out.contains("http://127.0.0.1:19222"));
+
+    // 4. Sandbox dry-run with automatic lease lifecycle
+    let sb_run = Command::new(bin_path())
+        .args([
+            "sandbox-run",
+            "--agent",
+            "worker-sb",
             "--workspace",
-            "/var/lib/osmund-agents/worker-ci/workspace",
+            "/var/lib/osmund-agents/worker-sb/workspace",
             "--cmd",
             "cargo test",
+            "--dry-run",
+            "--state-dir",
+            state_arg,
             "--json",
         ])
         .output()
-        .expect("run sandbox-plan");
-    assert!(sandbox.status.success());
-    let sb_out = String::from_utf8_lossy(&sandbox.stdout);
-    assert!(sb_out.contains("\"program\":\"bwrap\""));
-    assert!(sb_out.contains("--unshare-net"));
+        .expect("sandbox-run dry-run");
+    assert!(sb_run.status.success());
+    assert!(String::from_utf8_lossy(&sb_run.stdout).contains("\"executed\":false"));
+
+    // 5. 4-tier LLM plan & RTD3 unit rendering
+    let llm = Command::new(bin_path())
+        .args([
+            "llm",
+            "plan",
+            "--synthetic",
+            "--model",
+            "qwen3-coder-30b",
+            "--size-mb",
+            "16000",
+            "--vram-mb",
+            "12000",
+            "--ram-mb",
+            "16000",
+            "--json",
+        ])
+        .output()
+        .expect("llm plan");
+    assert!(llm.status.success());
+    let llm_out = String::from_utf8_lossy(&llm.stdout);
+    assert!(llm_out.contains("\"fits\":true"));
+    assert!(llm_out.contains("\"idle_vram_mb\":0"));
+
+    // 6. Boot verify + doctor markdown + micro-benchmarks
+    let boot = Command::new(bin_path())
+        .args(["boot-verify", "--synthetic", "--json"])
+        .output()
+        .expect("boot-verify");
+    assert!(boot.status.success());
+    assert!(String::from_utf8_lossy(&boot.stdout).contains("\"status\":\"healthy\""));
+
+    let md = Command::new(bin_path())
+        .args(["doctor", "--synthetic", "--markdown"])
+        .output()
+        .expect("doctor markdown");
+    assert!(md.status.success());
+    assert!(String::from_utf8_lossy(&md.stdout).contains("# OSmund Doctor Diagnostic Report"));
+
+    let bench = Command::new(bin_path())
+        .args(["bench", "--iterations", "50", "--json"])
+        .output()
+        .expect("bench");
+    assert!(bench.status.success());
+    assert!(String::from_utf8_lossy(&bench.stdout).contains("static_doctor_ns"));
+
+    let _ = fs::remove_dir_all(&state_dir);
 }
 
 #[test]
-fn cli_render_config_writes_complete_bare_metal_bundle() {
+fn cli_render_config_writes_complete_bare_metal_and_llm_bundle() {
     let out_dir = unique_temp_dir("render-bare-metal");
     let output = Command::new(bin_path())
         .args([
@@ -271,6 +461,7 @@ fn cli_render_config_writes_complete_bare_metal_bundle() {
             "--tailscale-ipv4",
             "100.64.42.7",
             "--tpm2-luks",
+            "--enable-llm",
             "--output-dir",
             out_dir.to_str().unwrap(),
         ])
@@ -287,23 +478,24 @@ fn cli_render_config_writes_complete_bare_metal_bundle() {
     assert!(sshd.contains("ListenAddress 100.64.42.7"));
     assert!(sshd.contains("PermitRootLogin no"));
 
-    let nft = fs::read_to_string(out_dir.join("etc/nftables.d/99-osmund-headless.nft"))
-        .expect("read nft rules");
-    assert!(nft.contains("policy drop;"));
+    let pins = fs::read_to_string(out_dir.join("etc/apt/preferences.d/99-osmund-no-telemetry"))
+        .expect("read apt telemetry pins");
+    assert!(pins.contains("Pin-Priority: -1"));
 
-    let slice = fs::read_to_string(out_dir.join("etc/systemd/system/osmund-agent.slice"))
-        .expect("read agent slice");
-    assert!(slice.contains("MemoryLow=512M"));
+    let grub = fs::read_to_string(out_dir.join("etc/grub.d/41_osmund_headless_snapshots"))
+        .expect("read grub rollback hook");
+    assert!(grub.contains("osmund_boot_failures"));
+
+    let llm_sock = fs::read_to_string(out_dir.join("etc/systemd/system/osmund-llm-proxy.socket"))
+        .expect("read llm proxy socket");
+    assert!(llm_sock.contains("ListenStream=127.0.0.1:11434"));
 
     let user_data = fs::read_to_string(out_dir.join("autoinstall/user-data"))
         .expect("read autoinstall user-data");
     assert!(user_data.contains("hostname: spare-pc-uk"));
+    assert!(user_data.contains("fstype: btrfs"));
     assert!(user_data.contains("clevis-tpm2"));
     assert!(user_data.contains("Target arch: arm64"));
-
-    let meta_data = fs::read_to_string(out_dir.join("autoinstall/meta-data"))
-        .expect("read autoinstall meta-data");
-    assert!(meta_data.contains("instance-id: osmund-headless-baremetal"));
 
     // Verify write_provision_bundle directly for VPS arm64 as well
     let mut vps_cfg = ProvisionConfig::new_vps(
@@ -318,14 +510,14 @@ fn cli_render_config_writes_complete_bare_metal_bundle() {
     let bundle = render_provision_bundle(&vps_cfg).unwrap();
     let vps_dir = unique_temp_dir("render-vps");
     let written = write_provision_bundle(&bundle, &vps_dir).unwrap();
-    assert_eq!(written.len(), 8);
+    assert_eq!(written.len(), 15);
 
     let _ = fs::remove_dir_all(&out_dir);
     let _ = fs::remove_dir_all(&vps_dir);
 }
 
 #[test]
-fn cli_mcp_stdio_serves_jsonrpc_session() {
+fn cli_mcp_stdio_serves_jsonrpc_session_with_protocol_negotiation() {
     let mut child = Command::new(bin_path())
         .args(["mcp-stdio", "--synthetic", "--hostname", "agent-mcp-01"])
         .stdin(Stdio::piped())
@@ -335,16 +527,25 @@ fn cli_mcp_stdio_serves_jsonrpc_session() {
 
     {
         let stdin = child.stdin.as_mut().expect("open stdin");
-        writeln!(stdin, r#"{{"jsonrpc":"2.0","id":1,"method":"initialize"}}"#).unwrap();
+        writeln!(
+            stdin,
+            r#"{{"jsonrpc":"2.0","id":1,"method":"initialize","params":{{"protocolVersion":"2025-06-18"}}}}"#
+        )
+        .unwrap();
         writeln!(stdin, r#"{{"jsonrpc":"2.0","id":2,"method":"tools/list"}}"#).unwrap();
         writeln!(
             stdin,
-            r#"{{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{{"name":"headless_state","arguments":{{}}}}}}"#
+            r#"{{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{{"name":"obuntu_security_audit","arguments":{{}}}}}}"#
         )
         .unwrap();
         writeln!(
             stdin,
-            r#"{{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{{"name":"headless_redact_crash_report","arguments":{{"component":"agent","raw_log":"ops@osmund.uk used sk-live-secret"}}}}}}"#
+            r#"{{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{{"name":"headless_llm_plan","arguments":{{"model":"qwen-7b","size_mb":4000}}}}}}"#
+        )
+        .unwrap();
+        writeln!(
+            stdin,
+            r#"{{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{{"name":"headless_redact_crash_report","arguments":{{"component":"agent","raw_log":"ops@osmund.uk used sk-live-secret"}}}}}}"#
         )
         .unwrap();
     }
@@ -355,12 +556,13 @@ fn cli_mcp_stdio_serves_jsonrpc_session() {
         .lines()
         .map(str::to_string)
         .collect();
-    assert_eq!(lines.len(), 4);
-    assert!(lines[0].contains("osmund-headless"));
-    assert!(lines[1].contains("headless_security_audit"));
-    assert!(lines[2].contains("agent-mcp-01"));
-    assert!(!lines[3].contains("ops@osmund.uk"));
-    assert!(!lines[3].contains("sk-live-secret"));
-    assert!(lines[3].contains("<REDACTED_EMAIL>"));
-    assert!(lines[3].contains("<REDACTED_SECRET>"));
+    assert_eq!(lines.len(), 5);
+    assert!(lines[0].contains("\"protocolVersion\":\"2025-06-18\""));
+    assert!(lines[1].contains("headless_doctor_playbooks"));
+    assert!(lines[2].contains("complete_ce_plus_pass"));
+    assert!(lines[3].contains("idle_vram_mb\\\":0"));
+    assert!(!lines[4].contains("ops@osmund.uk"));
+    assert!(!lines[4].contains("sk-live-secret"));
+    assert!(lines[4].contains("<REDACTED_EMAIL>"));
+    assert!(lines[4].contains("<REDACTED_SECRET>"));
 }

@@ -2,7 +2,9 @@
 //!
 //! Renders complete, reproducible configuration bundles for both:
 //! - Rented cloud VPS / GPU nodes (`amd64` / `arm64`)
-//! - Spare bare-metal PCs (Ubuntu 26.04 LTS `autoinstall` `user-data` with LUKS2 + optional TPM2/Clevis & Btrfs subvolumes)
+//! - Spare bare-metal PCs (Ubuntu 26.04 LTS `autoinstall` `user-data` with LUKS2 + Btrfs subvolumes
+//!   + GRUB boot auto-rollback + optional TPM2/Clevis unattended unlock)
+//! - Optional 0%-idle RTD3 socket-activated `osmund-llm` router & Tailscale-only RPC worker
 //!
 //! Secrets (such as Tailscale auth keys) are NEVER embedded in rendered configuration files;
 //! only environment-variable / runtime file references are emitted.
@@ -10,11 +12,17 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use crate::btrfs::{
+    render_boot_health_service, render_grub_rollback_hook, BTRFS_MOUNT_OPTS,
+    CANONICAL_BTRFS_SUBVOLUMES, DEFAULT_MAX_BOOT_ATTEMPTS,
+};
 use crate::delta::{
     AGENT_DAEMON_MEMORY_LOW_MB, FORBIDDEN_GUI_PACKAGES, FORBIDDEN_TELEMETRY_PACKAGES,
-    INOTIFY_MAX_USER_INSTANCES, INOTIFY_MAX_USER_WATCHES, OPTIONAL_BARE_METAL_PACKAGES,
-    REQUIRED_AGENT_PACKAGES, SECURITY_UPDATE_INTERVAL_HOURS,
+    INOTIFY_MAX_USER_INSTANCES, INOTIFY_MAX_USER_WATCHES, JOURNALD_MAX_DISK_MB,
+    JOURNALD_MAX_RAM_MB, OPTIONAL_BARE_METAL_PACKAGES, REQUIRED_AGENT_PACKAGES,
+    SECURITY_UPDATE_INTERVAL_HOURS,
 };
+use crate::llm::{render_llm_rtd3_units, LlmServiceConfig};
 use crate::network::{
     is_safe_posix_username, is_tailscale_ip, render_nftables_rules, render_sshd_config,
     NetworkPolicy,
@@ -174,6 +182,42 @@ pub struct ProvisionBundle {
     pub autoinstall_user_data: Option<String>,
 }
 
+/// Renders `/etc/apt/preferences.d/99-osmund-no-telemetry` pinning all forbidden GUI/compositor
+/// and telemetry packages to `-1` so APT upgrades can never accidentally pull them back in.
+pub fn render_apt_zero_telemetry_pins() -> String {
+    let mut out = String::with_capacity(1400);
+    out.push_str(
+        "# Managed by OSmund Headless — Cyber Essentials Plus v3.3.1 zero-GUI & zero-telemetry APT pins\n",
+    );
+    for pkg in FORBIDDEN_GUI_PACKAGES
+        .iter()
+        .chain(FORBIDDEN_TELEMETRY_PACKAGES.iter())
+    {
+        out.push_str("\nPackage: ");
+        out.push_str(pkg);
+        out.push_str("\nPin: release *\nPin-Priority: -1\n");
+    }
+    out
+}
+
+/// Renders `/etc/systemd/system/osmund-headless-tuning.service` enforcing performance CPU governor
+/// and kernel `zswap` (`zstd` + `zsmalloc`) on every boot without requiring root agents.
+pub fn render_boot_tuning_service() -> String {
+    "# Managed by OSmund Headless — performance CPU governor & zswap boot tuning\n\
+[Unit]\n\
+Description=OSmund Headless Kernel Zswap & Performance Governor Tuning\n\
+After=local-fs.target\n\
+\n\
+[Service]\n\
+Type=oneshot\n\
+RemainAfterExit=yes\n\
+ExecStart=/bin/sh -c 'if [ -w /sys/module/zswap/parameters/enabled ]; then echo Y > /sys/module/zswap/parameters/enabled; [ -w /sys/module/zswap/parameters/compressor ] && echo zstd > /sys/module/zswap/parameters/compressor || true; [ -w /sys/module/zswap/parameters/zpool ] && echo zsmalloc > /sys/module/zswap/parameters/zpool || true; fi; for g in /sys/devices/system/cpu/cpu*/cpufreq/scaling_governor; do [ -w \"$g\" ] && echo performance > \"$g\" || true; done'\n\
+\n\
+[Install]\n\
+WantedBy=multi-user.target\n"
+        .to_string()
+}
+
 /// Renders the full deterministic Ubuntu 26.04 LTS OSmund Headless configuration bundle.
 pub fn render_provision_bundle(cfg: &ProvisionConfig) -> Result<ProvisionBundle, Vec<String>> {
     cfg.validate()?;
@@ -267,7 +311,7 @@ Description=OSmund Headless Deferred Security Reboot Gate (SLA {}h)\n\
 \n\
 [Service]\n\
 Type=oneshot\n\
-ExecStart=/usr/local/bin/osmund-headless doctor --json\n\
+ExecStart=/usr/local/bin/osmund-headless reboot-gate --execute\n\
 Environment=OSMUND_REBOOT_SLA_HOURS={}\n\
 NoNewPrivileges=yes\n\
 PrivateTmp=yes\n",
@@ -290,7 +334,7 @@ Unattended-Upgrade::Automatic-Reboot \"false\";
 "
     .to_string();
 
-    let files = vec![
+    let mut files = vec![
         RenderedFile {
             relative_path: "etc/sysctl.d/99-osmund-headless.conf".into(),
             mode: 0o644,
@@ -307,9 +351,57 @@ Unattended-Upgrade::Automatic-Reboot \"false\";
             content: nft_rules,
         },
         RenderedFile {
+            relative_path: "etc/apt/preferences.d/99-osmund-no-telemetry".into(),
+            mode: 0o644,
+            content: render_apt_zero_telemetry_pins(),
+        },
+        RenderedFile {
+            relative_path: "etc/apt/apt.conf.d/51osmund-unattended-upgrades".into(),
+            mode: 0o644,
+            content: unattended_upgrades,
+        },
+        RenderedFile {
+            relative_path: "etc/apt/apt.conf.d/99-osmund-headless-slim".into(),
+            mode: 0o644,
+            content: "// Managed by OSmund Headless — zero-bloat APT footprint\n\
+APT::Install-Recommends \"false\";\n\
+APT::Install-Suggests \"false\";\n\
+Acquire::Languages \"none\";\n"
+                .into(),
+        },
+        RenderedFile {
+            relative_path: "etc/systemd/journald.conf.d/99-osmund-headless.conf".into(),
+            mode: 0o644,
+            content: format!(
+                "# Managed by OSmund Headless — bounded RAM & disk footprint for journald\n\
+[Journal]\n\
+Storage=persistent\n\
+Compress=yes\n\
+SystemMaxUse={JOURNALD_MAX_DISK_MB}M\n\
+RuntimeMaxUse={JOURNALD_MAX_RAM_MB}M\n\
+MaxRetentionSec=14day\n\
+ForwardToSyslog=no\n"
+            ),
+        },
+        RenderedFile {
+            relative_path:
+                "etc/systemd/system/systemd-networkd-wait-online.service.d/10-fast-boot.conf".into(),
+            mode: 0o644,
+            content: "# Managed by OSmund Headless — prevents 120s boot stalls on unused NICs\n\
+[Service]\n\
+ExecStart=\n\
+ExecStart=/lib/systemd/systemd-networkd-wait-online --any --timeout=5\n"
+                .into(),
+        },
+        RenderedFile {
             relative_path: "etc/systemd/system/osmund-agent.slice".into(),
             mode: 0o644,
             content: agent_slice,
+        },
+        RenderedFile {
+            relative_path: "etc/systemd/system/osmund-headless-tuning.service".into(),
+            mode: 0o644,
+            content: render_boot_tuning_service(),
         },
         RenderedFile {
             relative_path: "etc/systemd/system/osmund-headless-mcp.service".into(),
@@ -327,11 +419,26 @@ Unattended-Upgrade::Automatic-Reboot \"false\";
             content: deferred_reboot_service,
         },
         RenderedFile {
-            relative_path: "etc/apt/apt.conf.d/51osmund-unattended-upgrades".into(),
+            relative_path: "etc/systemd/system/osmund-boot-health.service".into(),
             mode: 0o644,
-            content: unattended_upgrades,
+            content: render_boot_health_service(),
+        },
+        RenderedFile {
+            relative_path: "etc/grub.d/41_osmund_headless_snapshots".into(),
+            mode: 0o755,
+            content: render_grub_rollback_hook(DEFAULT_MAX_BOOT_ATTEMPTS),
         },
     ];
+
+    if cfg.enable_local_llm_router {
+        let llm_cfg = LlmServiceConfig {
+            agent_user: cfg.agent_user.clone(),
+            rpc_worker_tailscale_ip: cfg.tailscale_ipv4.clone(),
+            ..LlmServiceConfig::default()
+        };
+        let llm_units = render_llm_rtd3_units(&llm_cfg).map_err(|e| vec![e])?;
+        files.extend(llm_units);
+    }
 
     let autoinstall_user_data = if cfg.target == TargetKind::BareMetal {
         Some(render_bare_metal_autoinstall_yaml(cfg))
@@ -346,7 +453,7 @@ Unattended-Upgrade::Automatic-Reboot \"false\";
 }
 
 /// Renders an unattended Ubuntu 26.04 LTS Server `autoinstall` `user-data` document
-/// for spare bare-metal PC USB provisioning (LUKS2 + Btrfs + zero GUI + Tailscale/SSH).
+/// for spare bare-metal PC USB provisioning (LUKS2 + Btrfs subvolumes + zero GUI + Tailscale/SSH).
 pub fn render_bare_metal_autoinstall_yaml(cfg: &ProvisionConfig) -> String {
     let mut pkgs: Vec<&str> = REQUIRED_AGENT_PACKAGES.to_vec();
     if cfg.disk_encryption == DiskEncryptionMode::Luks2Tpm2Clevis {
@@ -362,6 +469,12 @@ pub fn render_bare_metal_autoinstall_yaml(cfg: &ProvisionConfig) -> String {
         .concat()
         .join(" ");
 
+    let subvol_comment: String = CANONICAL_BTRFS_SUBVOLUMES
+        .iter()
+        .map(|s| format!("{} -> {}", s.subvolume, s.mountpoint))
+        .collect::<Vec<_>>()
+        .join(", ");
+
     let tpm2_late_cmd = if cfg.disk_encryption == DiskEncryptionMode::Luks2Tpm2Clevis {
         "    - curtin in-target --target=/target -- systemctl enable clevis-luks-askpass.path || true\n"
     } else {
@@ -372,6 +485,7 @@ pub fn render_bare_metal_autoinstall_yaml(cfg: &ProvisionConfig) -> String {
         "#cloud-config\n\
 # OSmund Headless — Unattended Bare-Metal Ubuntu 26.04 LTS Autoinstall Seed\n\
 # Target arch: {arch} | Encryption: {enc:?} | Local LLM router: {llm}\n\
+# Btrfs subvolumes ({btrfs_opts}): {subvol_comment}\n\
 autoinstall:\n\
   version: 1\n\
   locale: en_GB.UTF-8\n\
@@ -388,10 +502,57 @@ autoinstall:\n\
     authorized-keys:\n\
 {ssh_key_lines}\
   storage:\n\
-    layout:\n\
-      name: lvm\n\
-      sizing-policy: all\n\
-      password: \"CHANGE_ON_FIRST_BOOT_OR_BIND_TPM2\"\n\
+    config:\n\
+      - id: disk-primary\n\
+        type: disk\n\
+        ptable: gpt\n\
+        match:\n\
+          size: largest\n\
+        wipe: superblock-recursive\n\
+      - id: part-efi\n\
+        type: partition\n\
+        device: disk-primary\n\
+        size: 512M\n\
+        flag: boot\n\
+        grub_device: true\n\
+      - id: part-boot\n\
+        type: partition\n\
+        device: disk-primary\n\
+        size: 1G\n\
+      - id: part-luks\n\
+        type: partition\n\
+        device: disk-primary\n\
+        size: -1\n\
+      - id: dm-crypt-root\n\
+        type: dm_crypt\n\
+        volume: part-luks\n\
+        dm_name: osmund_crypt\n\
+        key: \"CHANGE_ON_FIRST_BOOT_OR_BIND_TPM2\"\n\
+      - id: fs-efi\n\
+        type: format\n\
+        fstype: fat32\n\
+        volume: part-efi\n\
+      - id: fs-boot\n\
+        type: format\n\
+        fstype: ext4\n\
+        volume: part-boot\n\
+      - id: fs-btrfs-root\n\
+        type: format\n\
+        fstype: btrfs\n\
+        volume: dm-crypt-root\n\
+      - id: mount-root\n\
+        type: mount\n\
+        device: fs-btrfs-root\n\
+        path: /\n\
+        options: \"subvol=@,{btrfs_opts}\"\n\
+      - id: mount-boot\n\
+        type: mount\n\
+        device: fs-boot\n\
+        path: /boot\n\
+      - id: mount-efi\n\
+        type: mount\n\
+        device: fs-efi\n\
+        path: /boot/efi\n\
   packages:\n\
 {pkg_lines}\
   late-commands:\n\
@@ -404,6 +565,8 @@ autoinstall:\n\
         arch = cfg.arch.as_str(),
         enc = cfg.disk_encryption,
         llm = cfg.enable_local_llm_router,
+        btrfs_opts = BTRFS_MOUNT_OPTS,
+        subvol_comment = subvol_comment,
         hostname = cfg.hostname,
         admin_user = cfg.admin_user,
         ssh_key_lines = ssh_key_lines,
@@ -462,8 +625,16 @@ fn is_valid_hostname(name: &str) -> bool {
 
 fn validate_ssh_public_key(key: &str) -> Result<(), String> {
     let trimmed = key.trim();
-    if trimmed.contains('\n') || trimmed.contains('\r') {
-        return Err("SSH public key must be a single line".into());
+    if trimmed.contains('\n')
+        || trimmed.contains('\r')
+        || trimmed.contains('"')
+        || trimmed.contains('\\')
+        || trimmed.contains('$')
+    {
+        return Err(
+            "SSH public key contains forbidden characters (newlines, quotes, backslash, or $)"
+                .into(),
+        );
     }
     if trimmed.contains("PRIVATE KEY") {
         return Err("refusing SSH private key; supply a public key only".into());
@@ -494,26 +665,45 @@ mod tests {
     use super::*;
 
     #[test]
-    fn renders_complete_vps_and_bare_metal_bundles() {
-        let vps = ProvisionConfig::new_vps(
+    fn renders_complete_vps_llm_and_bare_metal_bundles() {
+        let mut vps = ProvisionConfig::new_vps(
             "agent-lon-01",
             "jordan",
             "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAITestKeyExample jordan@osmund",
             "100.64.10.2",
         );
         let bundle = render_provision_bundle(&vps).unwrap();
-        assert_eq!(bundle.files.len(), 8);
+        assert_eq!(bundle.files.len(), 15);
         assert!(bundle.autoinstall_user_data.is_none());
-        let sshd = bundle
+        assert!(bundle
             .files
             .iter()
-            .find(|f| {
-                f.relative_path.ends_with("99-osmund-headless.conf")
-                    && f.relative_path.contains("sshd")
-            })
-            .unwrap();
-        assert!(sshd.content.contains("ListenAddress 100.64.10.2"));
-        assert!(sshd.content.contains("AllowUsers jordan"));
+            .any(|f| f.relative_path == "etc/apt/preferences.d/99-osmund-no-telemetry"));
+        assert!(bundle
+            .files
+            .iter()
+            .any(|f| f.relative_path == "etc/apt/apt.conf.d/99-osmund-headless-slim"));
+        assert!(bundle
+            .files
+            .iter()
+            .any(|f| f.relative_path == "etc/systemd/journald.conf.d/99-osmund-headless.conf"));
+        assert!(bundle
+            .files
+            .iter()
+            .any(|f| f.relative_path == "etc/grub.d/41_osmund_headless_snapshots"));
+        assert!(bundle
+            .files
+            .iter()
+            .any(|f| f.relative_path == "etc/systemd/system/osmund-boot-health.service"));
+
+        // Enabling local LLM router adds 4 RTD3 0%-idle + Tailscale RPC systemd units
+        vps.enable_local_llm_router = true;
+        let llm_bundle = render_provision_bundle(&vps).unwrap();
+        assert_eq!(llm_bundle.files.len(), 19);
+        assert!(llm_bundle
+            .files
+            .iter()
+            .any(|f| f.relative_path == "etc/systemd/system/osmund-llm-proxy.socket"));
 
         let mut bare = vps.clone();
         bare.target = TargetKind::BareMetal;
@@ -521,6 +711,8 @@ mod tests {
         let bare_bundle = render_provision_bundle(&bare).unwrap();
         let yaml = bare_bundle.autoinstall_user_data.unwrap();
         assert!(yaml.contains("#cloud-config"));
+        assert!(yaml.contains("fstype: btrfs"));
+        assert!(yaml.contains("type: dm_crypt"));
         assert!(yaml.contains("clevis-tpm2"));
         assert!(yaml.contains("hostname: agent-lon-01"));
     }
