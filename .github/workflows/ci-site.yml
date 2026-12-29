@@ -65,6 +65,9 @@ jobs:
       - name: Build static site into site/dist
         run: python3 site/scripts/build.py
 
+      - name: Preserve live signed APT repository, keyrings & /fix in site/dist
+        run: python3 site/scripts/sync-apt-mirror.py --dest site/dist
+
       - name: Verify Cloudflare Pages credentials are configured
         id: cf-check
         env:
@@ -78,11 +81,11 @@ jobs:
             echo "::warning::CLOUDFLARE_API_TOKEN or CLOUDFLARE_ACCOUNT_ID secret is not set; skipping deploy."
           fi
 
-      - name: Deploy site/dist and site/functions to Cloudflare Pages project 'obuntu'
+      - name: Deploy site/dist and site/functions to Cloudflare Pages project 'obuntu' (Production master)
         if: steps.cf-check.outputs.ready == 'true'
         uses: cloudflare/wrangler-action@v3
         with:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           workingDirectory: site
-          command: pages deploy dist --project-name=obuntu --branch=main
+          command: pages deploy dist --project-name=obuntu --branch=master --commit-dirty=true

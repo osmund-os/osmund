@@ -297,6 +297,28 @@ def main() -> int:
     if sum(c for _, c in legacy_hits) != 1:
         errors.append(f"Expected exactly 1 'Formerly Obuntu' mention across site/dist HTML, found {legacy_hits}")
 
+    # Enforce tight Core Web Vitals asset budgets (zero bloat, instant load)
+    import gzip
+    budgets = {
+        "assets/css/site.css": (24_000, 6_000),
+        "assets/js/site.js": (10_000, 4_000),
+        "assets/img/admiralty-dark-preview.webp": (50_000, None),
+        "assets/img/dover-chalk-light-preview.webp": (50_000, None),
+        "assets/img/lion-sentinel.webp": (60_000, None),
+    }
+    for rel_asset, (max_raw, max_gz) in budgets.items():
+        ap = DIST_DIR / rel_asset
+        if not ap.is_file():
+            errors.append(f"Missing budgeted CWV asset: {rel_asset}")
+            continue
+        raw_bytes = ap.read_bytes()
+        if len(raw_bytes) > max_raw:
+            errors.append(f"{rel_asset} exceeds raw CWV budget ({len(raw_bytes)} > {max_raw} bytes)")
+        if max_gz is not None:
+            gz_len = len(gzip.compress(raw_bytes, compresslevel=9))
+            if gz_len > max_gz:
+                errors.append(f"{rel_asset} exceeds gzip CWV budget ({gz_len} > {max_gz} bytes)")
+
     if errors:
         print("SITE VALIDATION FAILED:", file=sys.stderr)
         for err in errors:

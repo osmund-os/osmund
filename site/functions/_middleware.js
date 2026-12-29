@@ -38,11 +38,13 @@ export function isAptOrBinaryEndpoint(pathname) {
     pathname === "/pool" ||
     pathname.startsWith("/pool/") ||
     pathname === "/fix" ||
-    pathname.startsWith("/fix/")
+    pathname.startsWith("/fix/") ||
+    pathname === "/security-backports" ||
+    pathname.startsWith("/security-backports/")
   ) {
     return true;
   }
-  if (/^\/[^/]+\.gpg$/i.test(pathname)) {
+  if (/^\/[^/]+\.(gpg|tar\.gz|tar\.gz\.asc)$/i.test(pathname)) {
     return true;
   }
   return false;
