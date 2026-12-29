@@ -1,0 +1,137 @@
+<section class="subhero">
+  <div class="container subhero-inner">
+    <span class="eyebrow">Local AI &amp; Human-First Agent Safety</span>
+    <h1 class="page-title">0% Idle Local AI. 2.5s Human-First Control.</h1>
+    <p class="lead">
+      OSmund ships local-first AI that stays completely unloaded until summoned, tunes any GGUF
+      model across 4 hardware tiers, and guards every MCP Computer Use action with a mandatory
+      <strong>2.5-second pre-takeover grace countdown</strong>, instant mouse-yank override, and
+      <strong><code>Esc&times;2</code></strong> hardware kill switch.
+    </p>
+    <div class="hero-actions">
+      <a class="btn btn--primary" href="#grace-demo">Test the 2.5s Grace Gate Live</a>
+      <a class="btn btn--secondary" href="https://huggingface.co/osmund-os" rel="noopener noreferrer">Open Weights on Hugging Face</a>
+    </div>
+  </div>
+</section>
+
+<section class="section section--tight">
+  <div class="container">
+    <div class="metric-strip">
+      <div class="metric-tile">
+        <strong>0% Idle</strong>
+        <span>Zero background GPU/CPU drain when sleeping</span>
+      </div>
+      <div class="metric-tile">
+        <strong>4-Tier</strong>
+        <span>VRAM &rarr; RAM &rarr; NVMe &rarr; RPC hardware split tuner</span>
+      </div>
+      <div class="metric-tile">
+        <strong>2.5s</strong>
+        <span>Mandatory pre-takeover grace countdown</span>
+      </div>
+      <div class="metric-tile">
+        <strong>Esc&times;2</strong>
+        <span>Instant abort + mouse-yank &amp; lock-screen pause</span>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section id="grace-demo" class="section section--surface">
+  <div class="container grid-2" style="align-items: start;">
+    <div class="grace-simulator" data-grace-simulator>
+      <span class="eyebrow">Interactive TakeoverGate Demo</span>
+      <h2 style="font-size: 1.55rem; margin-top: 14px;">Experience the 2.5s Pre-Takeover Grace</h2>
+      <p style="color: var(--osmund-fg-1); margin-top: 8px; font-size: 0.94rem;">
+        Click <strong>Simulate Agent Takeover</strong>, then try moving your mouse inside the HUD
+        box (mouse-yank override), double-tapping <code>Esc</code>, or clicking <strong>HUD Stop</strong>.
+      </p>
+
+      <div class="grace-hud" data-grace-hud data-state="idle">
+        <div style="display:flex; justify-content:space-between; align-items:center; gap:12px;">
+          <span class="mono" style="font-size: 0.8rem; opacity: 0.85;">osmund-mcp :: TakeoverGate</span>
+          <strong class="mono num" data-grace-timer style="font-size: 1.35rem;">2.5s</strong>
+        </div>
+        <p class="mono" data-grace-status style="margin: 12px 0 0; font-size: 0.84rem; color: #dbeafe;">
+          IDLE &mdash; Local AI sleeping at 0% GPU/CPU
+        </p>
+        <div class="grace-progress" aria-hidden="true">
+          <div class="grace-progress-bar" data-grace-bar></div>
+        </div>
+      </div>
+
+      <div class="hero-actions">
+        <button type="button" class="btn btn--primary btn--sm" data-grace-start>Simulate Agent Takeover</button>
+        <button type="button" class="btn btn--secondary btn--sm" data-grace-stop>HUD Stop / Reset</button>
+      </div>
+    </div>
+
+    <div>
+      <span class="eyebrow">Shared Rust Enforcement</span>
+      <h2 style="font-size: clamp(1.55rem, 2.8vw, 2.1rem); margin-top: 14px;">
+        Identical Safety Policy Across Linux, Windows &amp; Headless
+      </h2>
+      <p class="lead" style="margin-top: 10px;">
+        Enforced directly in <code>core/crates/osmund-mcp</code> (<code>#![forbid(unsafe_code)]</code>)
+        before any click, keystroke, or focus event reaches the OS driver:
+      </p>
+
+      <div class="code-block" style="margin-top: 18px;">
+        <div class="code-block-header">
+          <span>core/crates/osmund-mcp/src/lib.rs &mdash; SafetyPolicy::default()</span>
+          <button type="button" class="copy-btn" data-copy-target="mcp-policy-code">Copy</button>
+        </div>
+        <pre id="mcp-policy-code">SafetyPolicy {
+    allow_mcp_control: true,
+    allow_clipboard_read: false,    // deny silent clipboard sniffing
+    mouse_yank_override: true,      // human hand always wins
+    require_confirm_sensitive: true,// prompt before secrets / destructive ops
+    pause_on_lock_screen: true,     // never act behind locked screen
+    takeover_grace_ms: 2500,        // 2.5s pre-takeover HUD countdown
+    idle_rearm_secs: 30,            // re-arms grace countdown after idle
+}</pre>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="section">
+  <div class="container">
+    <div class="section-heading">
+      <span class="eyebrow">Local AI Stack</span>
+      <h2>Sovereign Inference Without Cloud Lock-In</h2>
+      <p>
+        Every model weight and dataset is published openly on <code>huggingface.co/osmund-os</code>
+        and runs cleanly on consumer laptops, desktop GPUs, or spare Headless nodes.
+      </p>
+    </div>
+
+    <div class="grid-3">
+      <article class="card">
+        <span class="pill">osmund-llm</span>
+        <h3>4-Tier Hardware Split Tuner</h3>
+        <p>
+          Probes your GPU VRAM, system RAM, NVMe bandwidth, and optional LAN RPC peers to compute
+          optimal split plans for dense, MoE, and sparse GGUF models automatically.
+        </p>
+      </article>
+      <article class="card">
+        <span class="pill">S1/S2 + OCR v2</span>
+        <h3>Semantic Vision &amp; Grounding</h3>
+        <p>
+          Combines OS accessibility trees (AT-SPI2 on Linux, UIA on Windows) with local OCR v2 and
+          Set-of-Mark visual grounding &mdash; reliable even on compact local models.
+        </p>
+      </article>
+      <article class="card">
+        <span class="pill">osmund-local &amp; osmund-computer</span>
+        <h3>First-Class Built-In MCP</h3>
+        <p>
+          Connect Claude, Codex, Gemini, T3 Code, or local agents directly to audited
+          <code>osmund-local</code> system diagnostics and <code>osmund-computer</code> desktop tools.
+        </p>
+      </article>
+    </div>
+  </div>
+</section>

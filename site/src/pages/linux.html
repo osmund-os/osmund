@@ -1,0 +1,117 @@
+<section class="subhero">
+  <div class="container subhero-inner">
+    <span class="eyebrow">OSmund for Linux &middot; Ubuntu 26.04 LTS</span>
+    <h1 class="page-title">Untouched Ubuntu 26.04 LTS. Elevated to 1.2 GB Idle.</h1>
+    <p class="lead">
+      Zero fork fragility, zero Canonical snap nagware, zero telemetry. OSmund Linux layers
+      Hyprland, our 72-component Quickshell desktop, atomic Btrfs GRUB rollback, and native
+      <code>osmund-*</code> APT packages directly onto official Ubuntu 26.04 LTS.
+    </p>
+    <div class="hero-actions">
+      <a class="btn btn--primary" href="/download/#ubuntu-iso">Download &lt;2 GiB ISO</a>
+      <a class="btn btn--secondary" href="/download/#ubuntu-existing">Install on Existing Ubuntu</a>
+      <a class="btn btn--secondary" href="/download/#browser-demo">Try in Browser</a>
+    </div>
+  </div>
+</section>
+
+<section class="section section--tight">
+  <div class="container">
+    <div class="metric-strip">
+      <div class="metric-tile">
+        <strong>1.2 GB</strong>
+        <span>Idle desktop RAM on Ubuntu 26.04 LTS</span>
+      </div>
+      <div class="metric-tile">
+        <strong>&lt;2 GiB</strong>
+        <span>Reproducible live installer ISO</span>
+      </div>
+      <div class="metric-tile">
+        <strong>72 QML</strong>
+        <span>Shared Quickshell desktop components</span>
+      </div>
+      <div class="metric-tile">
+        <strong>Btrfs</strong>
+        <span>Atomic GRUB rollback on every upgrade</span>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="section section--surface">
+  <div class="container">
+    <div class="section-heading">
+      <span class="eyebrow">Built on Official Upstream</span>
+      <h2>Fast Wayland Desktop. Zero Distro-Hopping Penalty.</h2>
+      <p>
+        Because Ubuntu 26.04 LTS stays intact underneath, every enterprise VPN, Qualys Cloud
+        Agent, hardware driver, and Debian/Ubuntu package works on day one.
+      </p>
+    </div>
+
+    <div class="grid-3">
+      <article class="card">
+        <span class="pill">Hyprland + Quickshell</span>
+        <h3>Keyboard-First Tiling, Human-Friendly UI</h3>
+        <p>
+          Razor-smooth Wayland compositing paired with our shared Qt6/QML top bar, notifications,
+          power HUD, and instant Admiralty Dark &harr; White Cliffs Light hot-reload across Foot,
+          Fuzzel, Mako, Tmux, Btop, Neovim, and Hyprlock.
+        </p>
+      </article>
+      <article class="card">
+        <span class="pill">Btrfs + GRUB Snapshots</span>
+        <h3>Atomic Pre-Upgrade Rollback</h3>
+        <p>
+          Every APT upgrade and configuration change snapshots your root subvolume automatically.
+          If a kernel or driver ever misbehaves, pick the prior snapshot directly in GRUB and boot
+          back in seconds.
+        </p>
+      </article>
+      <article class="card">
+        <span class="pill">waypilot-core + AT-SPI2</span>
+        <h3>Native Semantic Computer Use</h3>
+        <p>
+          Implements <code>osmund-mcp</code>&rsquo;s <code>ComputerDriver</code> natively over
+          Wayland, AT-SPI2 accessibility trees, and local OCR &mdash; protected by the same
+          2.5-second pre-takeover grace countdown and Bubblewrap sandboxing.
+        </p>
+      </article>
+    </div>
+  </div>
+</section>
+
+<section class="section">
+  <div class="container grid-2" style="align-items: start;">
+    <div>
+      <span class="eyebrow">Signed Package Repository</span>
+      <h2 style="font-size: clamp(1.6rem, 2.8vw, 2.2rem); margin-top: 14px;">
+        Native <code>osmund-*</code> APT Repository
+      </h2>
+      <p class="lead" style="margin-top: 12px;">
+        Install directly onto any Ubuntu 26.04 LTS system without reinstalling. Our signed APT
+        repository delivers clean <code>osmund-*</code> packages with seamless automatic upgrades
+        and zero disruption to existing machines.
+      </p>
+      <ul class="check-list" style="margin-top: 18px;">
+        <li><strong>Signed GPG keyring</strong> verified automatically by APT.</li>
+        <li><strong>Zero-breakage upgrades</strong> with automatic Btrfs pre-upgrade snapshots.</li>
+        <li><strong>Audited <code>osmund doctor --fix</code></strong> repairs stale configs and verifies CE+ controls.</li>
+      </ul>
+    </div>
+
+    <div class="code-block">
+      <div class="code-block-header">
+        <span>Ubuntu 26.04 LTS &mdash; Add Signed OSmund APT Repo</span>
+        <button type="button" class="copy-btn" data-copy-target="linux-apt-cmd">Copy</button>
+      </div>
+      <pre id="linux-apt-cmd">curl -fsSL https://osmund.uk/osmund-archive-keyring.gpg \
+  | sudo tee /usr/share/keyrings/osmund.gpg &gt;/dev/null
+
+echo "deb [signed-by=/usr/share/keyrings/osmund.gpg] https://osmund.uk noble main" \
+  | sudo tee /etc/apt/sources.list.d/osmund.list
+
+sudo apt update &amp;&amp; sudo apt install -y osmund-desktop</pre>
+    </div>
+  </div>
+</section>

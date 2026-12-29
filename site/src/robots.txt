@@ -1,0 +1,8 @@
+User-agent: *
+Allow: /
+Disallow: /dists/
+Disallow: /pool/
+Disallow: /*.gpg$
+Disallow: /fix
+
+Sitemap: https://osmund.uk/sitemap.xml
