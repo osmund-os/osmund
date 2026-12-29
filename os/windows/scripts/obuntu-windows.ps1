@@ -43,7 +43,7 @@ param(
     [ValidateSet("replace", "overlay")]
     [string]$ShellMode = "replace",
 
-    [string]$Theme = "obuntu-obsidian",
+    [string]$Theme = "osmund-admiralty",
 
     [ValidateSet("auto", "zen", "brave", "firefox", "librewolf", "vivaldi", "chromium", "chrome", "keep-edge")]
     [string]$Browser = "auto",
@@ -289,7 +289,7 @@ if ($UndoObuntuLinux -and $RustExe) {
 }
 
 $browserList = @("auto", "zen", "brave", "firefox", "librewolf", "vivaldi", "chromium", "chrome", "keep-edge")
-$themeList   = @("obuntu-obsidian", "tokyo-night", "catppuccin-mocha", "nord", "gruvbox-dark", "dracula", "rose-pine", "everforest-dark", "kanagawa", "solarized-dark")
+$themeList   = @("osmund-admiralty", "osmund-dover-chalk", "osmund-liquid-glass", "osmund-liquid-glass-light", "obuntu-obsidian", "tokyo-night", "catppuccin-mocha", "nord", "gruvbox-dark", "dracula", "rose-pine", "everforest-dark", "kanagawa", "solarized-dark")
 $bIdx = [Math]::Max(0, [Array]::IndexOf($browserList, $Browser))
 $tIdx = [Math]::Max(0, [Array]::IndexOf($themeList, $Theme))
 

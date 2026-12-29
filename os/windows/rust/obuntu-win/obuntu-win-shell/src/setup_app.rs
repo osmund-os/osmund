@@ -234,7 +234,7 @@ fn build_commands_from_state(st: &SetupState, dry_run: bool) -> Vec<Vec<String>>
         .theme_ids
         .get(st.theme_idx)
         .cloned()
-        .unwrap_or_else(|| "obuntu-obsidian".into());
+        .unwrap_or_else(|| "osmund-admiralty".into());
     let browser = if st.options[8].checked {
         "keep-edge".to_string()
     } else {
@@ -501,7 +501,7 @@ unsafe extern "system" fn setup_wnd_proc(
                             SetupAction::CycleBrowser,
                         ),
                         (
-                            format!("Theme: {}", st.theme_ids.get(st.theme_idx).map(String::as_str).unwrap_or("obuntu-obsidian")),
+                            format!("Theme: {}", st.theme_ids.get(st.theme_idx).map(String::as_str).unwrap_or("osmund-admiralty")),
                             SetupAction::CycleTheme,
                         ),
                         (
@@ -659,14 +659,14 @@ unsafe extern "system" fn setup_wnd_proc(
 }
 
 pub fn run_setup_app() -> Result<(), String> {
-    let cat = ThemeCatalog::embedded()?;
+    let cat = ThemeCatalog::shared()?;
     let theme_ids = cat.list_ids();
     let theme_idx = theme_ids
         .iter()
-        .position(|id| id == "obuntu-obsidian")
+        .position(|id| id == "osmund-admiralty")
         .unwrap_or(0);
     let theme = cat
-        .get(theme_ids.get(theme_idx).map(String::as_str).unwrap_or("obuntu-obsidian"))
+        .get(theme_ids.get(theme_idx).map(String::as_str).unwrap_or("osmund-admiralty"))
         .cloned()
         .unwrap_or_else(|| cat.themes.values().next().unwrap().clone());
 

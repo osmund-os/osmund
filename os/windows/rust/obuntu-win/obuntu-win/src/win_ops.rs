@@ -3174,12 +3174,15 @@ pub fn install_obuntu_wallpapers_and_fonts(
     let _ = reg_set_dword(cdm, "RotatingLockScreenOverlayEnabled", 0);
     let _ = reg_set_dword(cdm, "SubscribedContent-338387Enabled", 0);
 
-    // 3. Apply active Obuntu theme wallpaper to Desktop & Windows Lock Screen
+    // 3. Apply active OSmund theme wallpaper to Desktop & Windows Lock Screen
     let active_wp = {
         let exact = wp_dst.join(format!("{theme_id}.jpg"));
+        let admiralty = wp_dst.join("osmund-admiralty.jpg");
         let fallback = wp_dst.join("obuntu-obsidian.jpg");
         if exact.is_file() {
             Some(exact)
+        } else if admiralty.is_file() {
+            Some(admiralty)
         } else if fallback.is_file() {
             Some(fallback)
         } else {
@@ -3216,9 +3219,14 @@ pub fn install_obuntu_wallpapers_and_fonts(
         let _ = reg_set_sz(csp, "DesktopImageUrl", &lock_str);
     }
 
-    // 4. Strip stock Windows Bloom/Theme/4K/Screen wallpapers and place Obuntu Obsidian in img0.jpg (zero PowerShell!)
+    // 4. Strip stock Windows Bloom/Theme/4K/Screen wallpapers and place OSmund Admiralty in img0.jpg (zero PowerShell!)
     if strip_windows_wallpapers {
-        let ob_jpg = wp_dst.join("obuntu-obsidian.jpg");
+        let admiralty_jpg = wp_dst.join("osmund-admiralty.jpg");
+        let ob_jpg = if admiralty_jpg.is_file() {
+            admiralty_jpg
+        } else {
+            wp_dst.join("obuntu-obsidian.jpg")
+        };
         for dir_s in [
             r"C:\Windows\Web\Wallpaper\Windows",
             r"C:\Windows\Web\Wallpaper\Theme1",

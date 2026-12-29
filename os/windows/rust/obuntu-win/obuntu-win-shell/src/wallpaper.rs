@@ -86,6 +86,7 @@ fn find_wallpaper_path(theme_id: &str) -> Option<PathBuf> {
     let names = [
         format!("{theme_id}.jpg"),
         format!("{theme_id}.png"),
+        "osmund-admiralty.jpg".to_string(),
         "obuntu-obsidian.jpg".to_string(),
     ];
     for dir in [Some(state_wp), installed_wp, Some(prog_wp), repo_wp]

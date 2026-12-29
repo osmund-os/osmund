@@ -1464,13 +1464,13 @@ fn handle_obuntu_theme_set(args: &[String]) -> Result<(), String> {
             "dark" => false,
             _ => !active.is_light(),
         };
-        let target = if want_light { "obuntu-paper" } else { "obuntu-obsidian" };
+        let target = if want_light { "osmund-dover-chalk" } else { "osmund-admiralty" };
         return win_ops::apply_theme(target, false).map(|_| ());
     }
     if args.iter().any(|a| a == "--list") {
         let cur_dir = obuntu_win_core::theme::default_state_root().join("current");
         let active = obuntu_win_core::theme::load_active_theme(Some(&cur_dir));
-        let cat = obuntu_win_core::theme::ThemeCatalog::embedded().map_err(|e| e.to_string())?;
+        let cat = obuntu_win_core::theme::ThemeCatalog::shared().map_err(|e| e.to_string())?;
         let mut out = Vec::new();
         for t in cat.themes.values() {
             out.push(serde_json::json!({
@@ -1487,17 +1487,17 @@ fn handle_obuntu_theme_set(args: &[String]) -> Result<(), String> {
     if args.iter().any(|a| a == "--cycle") {
         let cur_dir = obuntu_win_core::theme::default_state_root().join("current");
         let active = obuntu_win_core::theme::load_active_theme(Some(&cur_dir));
-        let cat = obuntu_win_core::theme::ThemeCatalog::embedded().map_err(|e| e.to_string())?;
+        let cat = obuntu_win_core::theme::ThemeCatalog::shared().map_err(|e| e.to_string())?;
         let ids: Vec<&str> = cat.themes.keys().map(String::as_str).collect();
         let pos = ids.iter().position(|&id| id == active.id).unwrap_or(0);
-        let next = ids.get((pos + 1) % ids.len().max(1)).copied().unwrap_or("obuntu-obsidian");
+        let next = ids.get((pos + 1) % ids.len().max(1)).copied().unwrap_or("osmund-admiralty");
         return win_ops::apply_theme(next, false).map(|_| ());
     }
     let id = args
         .iter()
         .find(|a| !a.starts_with('-'))
         .map(String::as_str)
-        .unwrap_or("obuntu-obsidian");
+        .unwrap_or("osmund-admiralty");
     win_ops::apply_theme(id, false).map(|_| ())
 }
 
