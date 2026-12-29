@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
-//! `osmund-mobile` CLI — inspect, classify, audit, render configs, benchmark, and generate
-//! safe flash plans for Google Pixel 6 Pro (`google-raven`) and ANY other smartphone.
+//! `osmund-mobile` CLI — Native-Linux-first mobile OS controller for ANY smartphone
+//! (Pixel 6 Pro `google-raven`, Fairphone 5, PinePhone Pro, Pixel 8/9/10, and custom TOML profiles),
+//! with inverted zero-trust `osmund-android-sandbox` generation & UK contactless assessment.
 
 use std::env;
 use std::process::ExitCode;
@@ -15,6 +16,10 @@ use osmund_mobile::device::{
 };
 use osmund_mobile::doctor::{MobileDoctor, MobileRuntimeState};
 use osmund_mobile::payments::{evaluate_uk_payments, UK_BANK_COMPATIBILITY};
+use osmund_mobile::sandbox::{
+    assess_android_sandbox, render_sandbox_nftables_rules, render_sandbox_systemd_slice,
+    AndroidSandboxBackend, AndroidSandboxPolicy,
+};
 use osmund_mobile::shell_wm::{render_shell_state_json, render_wm_mobile_config};
 use osmund_mobile::MobileAdapter;
 
@@ -40,37 +45,59 @@ fn run(args: Vec<String>) -> Result<(), String> {
     match cmd {
         "devices" => cmd_devices(),
         "status" => {
-            let (device, track, theme_opt, json_mode) = parse_device_args(rest)?;
-            cmd_status(&device, track, theme_opt.as_deref(), json_mode)
+            let parsed = parse_device_args(rest)?;
+            cmd_status(&parsed)
         }
         "audit" => {
-            let (device, track, _, _) = parse_device_args(rest)?;
-            cmd_audit(&device, track)
+            let parsed = parse_device_args(rest)?;
+            cmd_audit(&parsed.device, parsed.track, parsed.sandbox_backend)
         }
         "payments" => {
-            let (device, track, _, _) = parse_device_args(rest)?;
-            cmd_payments(&device, track)
+            let parsed = parse_device_args(rest)?;
+            cmd_payments(&parsed.device, parsed.track)
+        }
+        "sandbox" => {
+            let parsed = parse_device_args(rest)?;
+            cmd_sandbox(&parsed.device, parsed.track, parsed.sandbox_backend)
+        }
+        "render-sandbox-slice" => {
+            let parsed = parse_device_args(rest)?;
+            let policy = AndroidSandboxPolicy {
+                backend: parsed.sandbox_backend,
+                ..Default::default()
+            };
+            print!("{}", render_sandbox_systemd_slice(&parsed.device, &policy));
+            Ok(())
+        }
+        "render-sandbox-nft" => {
+            let parsed = parse_device_args(rest)?;
+            let policy = AndroidSandboxPolicy {
+                backend: parsed.sandbox_backend,
+                ..Default::default()
+            };
+            print!("{}", render_sandbox_nftables_rules(&policy));
+            Ok(())
         }
         "hardware-matrix" => {
-            let (device, _, _, _) = parse_device_args(rest)?;
-            cmd_hardware_matrix(&device)
+            let parsed = parse_device_args(rest)?;
+            cmd_hardware_matrix(&parsed.device)
         }
         "classify" => cmd_classify(rest),
         "render-config" => {
-            let (device, track, theme_opt, _) = parse_device_args(rest)?;
-            cmd_render_config(&device, track, theme_opt.as_deref())
+            let parsed = parse_device_args(rest)?;
+            cmd_render_config(&parsed.device, parsed.theme_opt.as_deref())
         }
         "doctor" => {
-            let (device, track, _, _) = parse_device_args(rest)?;
-            cmd_doctor(&device, track)
+            let parsed = parse_device_args(rest)?;
+            cmd_doctor(&parsed.device, parsed.track)
         }
         "plan-flash" => {
-            let (device, track, _, _) = parse_device_args(rest)?;
-            cmd_plan_flash(&device, track)
+            let parsed = parse_device_args(rest)?;
+            cmd_plan_flash(&parsed.device, parsed.track)
         }
         "bench" => {
-            let (device, track, _, json_mode) = parse_device_args(rest)?;
-            cmd_bench(&device, track, json_mode)
+            let parsed = parse_device_args(rest)?;
+            cmd_bench(&parsed.device, parsed.track, parsed.json_mode)
         }
         other => Err(format!(
             "unknown subcommand '{other}'. Run `osmund-mobile --help`."
@@ -78,13 +105,20 @@ fn run(args: Vec<String>) -> Result<(), String> {
     }
 }
 
-fn parse_device_args(
-    args: &[String],
-) -> Result<(DeviceProfile, MobileTrack, Option<String>, bool), String> {
+struct ParsedArgs {
+    device: DeviceProfile,
+    track: MobileTrack,
+    theme_opt: Option<String>,
+    sandbox_backend: AndroidSandboxBackend,
+    json_mode: bool,
+}
+
+fn parse_device_args(args: &[String]) -> Result<ParsedArgs, String> {
     let mut device_name: Option<String> = None;
     let mut profile_path: Option<String> = None;
     let mut track_override: Option<MobileTrack> = None;
     let mut theme_opt: Option<String> = None;
+    let mut sandbox_backend = AndroidSandboxBackend::WaydroidLxc;
     let mut json_mode = false;
 
     let mut i = 0;
@@ -108,9 +142,9 @@ fn parse_device_args(
             }
             "--track" => {
                 i += 1;
-                let raw = args
-                    .get(i)
-                    .ok_or_else(|| "--track requires one of: a, b, c, d".to_string())?;
+                let raw = args.get(i).ok_or_else(|| {
+                    "--track requires one of: native-mainline, native-halium, transitional-avb, companion-locked".to_string()
+                })?;
                 track_override = Some(MobileTrack::from_str(raw)?);
             }
             "--theme" => {
@@ -120,6 +154,14 @@ fn parse_device_args(
                         .ok_or_else(|| "--theme requires a theme id or dark/light".to_string())?
                         .clone(),
                 );
+            }
+            "--sandbox" => {
+                i += 1;
+                let raw = args.get(i).ok_or_else(|| {
+                    "--sandbox requires one of: waydroid-lxc, kvm-microvm, bubblewrap-pwa-only"
+                        .to_string()
+                })?;
+                sandbox_backend = AndroidSandboxBackend::from_str(raw)?;
             }
             "--json" => json_mode = true,
             other => return Err(format!("unrecognized flag: {other}")),
@@ -140,20 +182,26 @@ fn parse_device_args(
     };
 
     let track = track_override.unwrap_or(device.default_track);
-    Ok((device, track, theme_opt, json_mode))
+    Ok(ParsedArgs {
+        device,
+        track,
+        theme_opt,
+        sandbox_backend,
+        json_mode,
+    })
 }
 
 fn cmd_devices() -> Result<(), String> {
     println!(
-        "OSmund Mobile Built-In Device Profiles (pass --profile <file.toml> for ANY other phone):"
+        "OSmund Mobile Built-In Device Profiles (Native Linux Primary — pass --profile <file.toml> for ANY phone):"
     );
     println!(
-        "{:<26} {:<10} {:<10} {:<8} DEVICE",
-        "CODENAME", "DEFAULT", "AVB-LOCK", "AVF"
+        "{:<26} {:<17} {:<10} {:<8} DEVICE",
+        "CODENAME", "DEFAULT TRACK", "AVB-LOCK", "KVM/AVF"
     );
     for d in builtin_device_profiles() {
         println!(
-            "{:<26} {:<10} {:<10} {:<8} {}",
+            "{:<26} {:<17} {:<10} {:<8} {}",
             d.codename,
             d.default_track.as_str(),
             if d.supports_custom_avb_relock {
@@ -168,15 +216,17 @@ fn cmd_devices() -> Result<(), String> {
     Ok(())
 }
 
-fn cmd_status(
-    device: &DeviceProfile,
-    track: MobileTrack,
-    theme_opt: Option<&str>,
-    json_mode: bool,
-) -> Result<(), String> {
+fn cmd_status(parsed: &ParsedArgs) -> Result<(), String> {
+    let device = &parsed.device;
+    let track = parsed.track;
     let boot = default_boot_state_for_track(device, track);
-    let adapter = MobileAdapter::new(device.clone(), track, boot);
-    if let Some(theme) = theme_opt {
+    let policy = AndroidSandboxPolicy {
+        backend: parsed.sandbox_backend,
+        ..Default::default()
+    };
+    let adapter =
+        MobileAdapter::new(device.clone(), track, boot).with_android_sandbox_policy(policy);
+    if let Some(theme) = parsed.theme_opt.as_deref() {
         let palette = resolve_theme(theme)
             .ok_or_else(|| format!("unknown OSmund theme '{theme}' (use dark/light)"))?;
         adapter.apply_theme(palette)?;
@@ -184,8 +234,9 @@ fn cmd_status(
     let health = adapter.health_snapshot()?;
     let pay = adapter.evaluate_payments();
     let power = adapter.evaluate_power();
+    let sb = adapter.evaluate_android_sandbox();
 
-    if json_mode {
+    if parsed.json_mode {
         print!(
             "{}",
             render_shell_state_json(
@@ -193,6 +244,7 @@ fn cmd_status(
                 track,
                 boot,
                 pay.primary_recommendation,
+                sb.recommended_backend,
                 health.idle_ram_mb,
                 0,
                 92,
@@ -205,9 +257,17 @@ fn cmd_status(
         "OSmund Mobile Status — {} ({})",
         device.display_name, device.codename
     );
+    println!(
+        "  Host OS         : Native Linux ARM64 (is_native_host={})",
+        track.is_native_linux_host()
+    );
     println!("  SoC / RAM       : {} ({} MiB)", device.soc, device.ram_mb);
     println!("  Active Track    : {}", track.label());
     println!("  Boot State      : {}", boot.label());
+    println!(
+        "  Android Sandbox : {} (cgroup v2 freezer -> 0% idle CPU, host /home isolated)",
+        sb.recommended_backend.as_str()
+    );
     println!("  Theme           : {}", health.active_theme_id);
     println!(
         "  Idle RAM        : {} MiB (budget <= {} MiB, AI idle = 0 MiB)",
@@ -221,17 +281,22 @@ fn cmd_status(
         "  UK Tap-to-Pay   : {}",
         pay.primary_recommendation.display_name()
     );
-    println!(
-        "  Max-Privacy Pay : {}",
-        pay.privacy_max_recommendation.display_name()
-    );
     println!("  Telemetry       : disabled={}", health.telemetry_disabled);
     Ok(())
 }
 
-fn cmd_audit(device: &DeviceProfile, track: MobileTrack) -> Result<(), String> {
+fn cmd_audit(
+    device: &DeviceProfile,
+    track: MobileTrack,
+    sandbox_backend: AndroidSandboxBackend,
+) -> Result<(), String> {
     let boot = default_boot_state_for_track(device, track);
-    let adapter = MobileAdapter::new(device.clone(), track, boot);
+    let policy = AndroidSandboxPolicy {
+        backend: sandbox_backend,
+        ..Default::default()
+    };
+    let adapter =
+        MobileAdapter::new(device.clone(), track, boot).with_android_sandbox_policy(policy);
     let report = adapter.audit_ce_plus()?;
     println!(
         "CE+ Audit ({}) — {} [{}]",
@@ -255,7 +320,7 @@ fn cmd_payments(device: &DeviceProfile, track: MobileTrack) -> Result<(), String
     let boot = default_boot_state_for_track(device, track);
     let eval = evaluate_uk_payments(device, track, boot);
     println!(
-        "UK Contactless Tap-to-Pay Feasibility — {} ({})",
+        "UK Contactless Tap-to-Pay Feasibility (Native Linux First) — {} ({})",
         eval.device_codename,
         eval.track.as_str()
     );
@@ -266,23 +331,72 @@ fn cmd_payments(device: &DeviceProfile, track: MobileTrack) -> Result<(), String
         "  Primary Rail    : {}",
         eval.primary_recommendation.display_name()
     );
-    println!(
-        "  Max-Privacy Rail: {}",
-        eval.privacy_max_recommendation.display_name()
-    );
     println!("\nRails:");
     for a in &eval.assessments {
         let icon = if a.works { "WORKS" } else { "NO   " };
         println!("  [{icon}] {} — {}", a.rail.display_name(), a.reason);
     }
-    println!("\nUK Banking Apps on Track A (Hardened Relocked-AVB + Sandboxed Play):");
+    println!("\nUK Banking Access on Native Linux (+ Bubblewrap Web PWA / Sandboxed Android):");
     for bank in UK_BANK_COMPATIBILITY {
-        let st = if bank.track_a_works { "OK  " } else { "WARN" };
+        let web = if bank.linux_web_pwa_works {
+            "WEB-OK"
+        } else {
+            "APP   "
+        };
         println!(
-            "  [{st}] {:<34} | GarminDirect={} | {}",
-            bank.bank, bank.direct_garmin_pay, bank.notes
+            "  [{web}] {:<34} | Sandbox={:<20} | GarminDirect={} | {}",
+            bank.bank, bank.sandbox_app_viability, bank.direct_garmin_pay, bank.notes
         );
     }
+    Ok(())
+}
+
+fn cmd_sandbox(
+    device: &DeviceProfile,
+    track: MobileTrack,
+    backend: AndroidSandboxBackend,
+) -> Result<(), String> {
+    let policy = AndroidSandboxPolicy {
+        backend,
+        ..Default::default()
+    };
+    let report = assess_android_sandbox(device, track, &policy);
+    println!(
+        "OSmund Native-Linux Android Sandbox (`osmund-android-sandbox`) — {} [{}]",
+        report.device_codename,
+        report.track.as_str()
+    );
+    println!("  Host OS               : Native Linux ARM64 (NEVER base Android)");
+    println!(
+        "  Sandbox Backend       : {} (active overhead ~{} MiB, frozen CPU {}%)",
+        report.recommended_backend.as_str(),
+        report.recommended_backend.active_ram_overhead_mb(),
+        report.recommended_backend.frozen_cpu_pct()
+    );
+    println!(
+        "  Zero-Trust Isolation  : compliant={} (host /home=false, netns=true, freezer=true, gms=false)",
+        policy.is_zero_trust_compliant()
+    );
+    println!(
+        "  Everyday Android Apps : {}",
+        report.everyday_android_apps_work
+    );
+    println!(
+        "  UK Bank Web/PWA       : {} (Bubblewrap native browser)",
+        report.uk_bank_web_pwa_works
+    );
+    println!(
+        "  Google Wallet in Box  : {} (cryptographically blocked; zero spoofing)",
+        report.google_wallet_in_sandbox_works
+    );
+    println!(
+        "  Curve HCE in Box      : {}",
+        report.curve_hce_in_sandbox_status
+    );
+    println!(
+        "  UK Tap-to-Pay Today   : {}",
+        report.reliable_uk_tap_to_pay_today
+    );
     Ok(())
 }
 
@@ -297,22 +411,21 @@ fn cmd_hardware_matrix(device: &DeviceProfile) -> Result<(), String> {
     );
     println!("  Mainline Kernel: {}", device.mainline_kernel_package);
     println!(
-        "\n  {:<18} {:<16} {:<16}",
-        "SUBSYSTEM", "TRACK-A (AVB)", "TRACK-B (MAINLINE)"
+        "\n  {:<18} {:<20} {:<20}",
+        "SUBSYSTEM", "MAINLINE LINUX", "HALIUM / VENDOR HAL"
     );
-    let a_rows = device.track_a_hw.rows();
     let b_rows = device.track_b_mainline_hw.rows();
-    for i in 0..a_rows.len() {
+    let a_rows = device.track_a_hw.rows();
+    for i in 0..b_rows.len() {
         println!(
-            "  {:<18} {:<16} {:<16}",
-            a_rows[i].0,
-            a_rows[i].1.as_str(),
-            b_rows[i].1.as_str()
+            "  {:<18} {:<20} {:<20}",
+            b_rows[i].0,
+            b_rows[i].1.as_str(),
+            a_rows[i].1.as_str()
         );
     }
     println!(
-        "\n  Daily-Driver Viable: Track A = {}, Track B Mainline = {}",
-        device.track_a_hw.is_daily_driver_viable(),
+        "\n  Native Mainline Daily-Driver Ready: {}",
         device.track_b_mainline_hw.is_daily_driver_viable()
     );
     Ok(())
@@ -321,6 +434,7 @@ fn cmd_hardware_matrix(device: &DeviceProfile) -> Result<(), String> {
 fn cmd_classify(args: &[String]) -> Result<(), String> {
     let mut cap = ArbitraryPhoneCapabilities {
         soc_family: SocFamily::GenericArm64,
+        bootloader_unlockable: true,
         supports_custom_avb_relock: false,
         supports_pkvm_avf: false,
         mainline_daily_driver_ready: false,
@@ -339,6 +453,7 @@ fn cmd_classify(args: &[String]) -> Result<(), String> {
                 })?;
                 cap.soc_family = SocFamily::from_str(raw)?;
             }
+            "--locked-bootloader" => cap.bootloader_unlockable = false,
             "--relockable-avb" => cap.supports_custom_avb_relock = true,
             "--avf" => cap.supports_pkvm_avf = true,
             "--mainline-ready" | "--mainline-gpu" => cap.mainline_daily_driver_ready = true,
@@ -350,7 +465,7 @@ fn cmd_classify(args: &[String]) -> Result<(), String> {
     }
 
     let out = classify_any_phone(&cap);
-    println!("OSmund Mobile Universal Device Classification:");
+    println!("OSmund Mobile Universal Device Classification (Native Linux Primary):");
     println!("  SoC Family        : {}", cap.soc_family.as_str());
     println!("  Recommended Track : {}", out.recommended_track.label());
     if let Some(fb) = out.fallback_track {
@@ -360,11 +475,7 @@ fn cmd_classify(args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
-fn cmd_render_config(
-    device: &DeviceProfile,
-    _track: MobileTrack,
-    theme_opt: Option<&str>,
-) -> Result<(), String> {
+fn cmd_render_config(device: &DeviceProfile, theme_opt: Option<&str>) -> Result<(), String> {
     let palette = match theme_opt {
         Some(t) => resolve_theme(t).ok_or_else(|| format!("unknown theme: {t}"))?,
         None => resolve_theme("dark").unwrap(),
@@ -404,44 +515,45 @@ fn cmd_plan_flash(device: &DeviceProfile, track: MobileTrack) -> Result<(), Stri
         track.as_str()
     );
     match track {
-        MobileTrack::TrackA => {
+        MobileTrack::NativeMainline => {
+            println!(
+                "  1. Build Native OSmund Mobile ARM64 rootfs with mainline kernel '{}'.",
+                device.mainline_kernel_package
+            );
+            println!("  2. Encrypt rootfs with LUKS2 (Argon2id) + Btrfs rollback subvolumes.");
+            println!("  3. Flash boot + rootfs via fastboot or Tow-Boot/u-boot.");
+            println!("  4. Enable zero-trust osmund-android-sandbox (Waydroid LXC / KVM microVM, cgroup v2 freezer = 0% idle CPU) if legacy Android apps are needed.");
+            println!("  5. Pair decoupled UK EMV wearable (Garmin Pay direct w/ Starling/Monzo/Chase/Revolut, or Fidesmo ring) for contactless tap-to-pay.");
+        }
+        MobileTrack::NativeHalium => {
+            println!(
+                "  1. Flash thin Halium vendor-kernel boot/dtbo + containerized Android HAL stub."
+            );
+            println!("  2. Boot Native OSmund ARM64 Linux userspace (systemd, osmund-wm, osmund-shell, LUKS2, 0 MiB idle AI).");
+            println!("  3. Run legacy Android apps strictly inside frozen osmund-android-sandbox (zero host /home mount, isolated nftables netns).");
+            println!("  4. Pair decoupled UK EMV wearable (Garmin Pay / Fidesmo) for reliable UK contactless payments.");
+        }
+        MobileTrack::TransitionalAvb => {
             if !device.supports_custom_avb_relock {
                 return Err(format!(
-                    "{} does not support custom AVB relocking; use Track B or Track D instead.",
+                    "{} does not support custom AVB relocking; use native-mainline, native-halium, or companion-locked.",
                     device.codename
                 ));
             }
-            println!("  1. Verify SHA-256 of signed hardened AOSP base & OSmund ARM64 AVF rootfs.");
-            println!("  2. fastboot flashing unlock (temporary, wipes userdata).");
-            println!("  3. Flash verified system/boot/vendor images.");
+            println!("  [TRANSITIONAL BRIDGE ONLY — use until mainline/Halium drivers mature on this SoC]");
+            println!("  1. Flash hardened relocked AOSP base + custom key: fastboot flash {} osmund-avb-pkmd.bin", device.avb_key_partition);
             println!(
-                "  4. fastboot flash {} osmund-avb-pkmd.bin",
-                device.avb_key_partition
-            );
-            println!(
-                "  5. fastboot flashing lock  # Re-anchors Hardware Verified Boot ({})",
+                "  2. fastboot flashing lock (Hardware Verified Boot via {}).",
                 device.hardware_security_module
             );
-            println!("  6. Enable AVF/pKVM Linux Terminal & import osmund-mobile-arm64.tar.zst.");
-            println!("  7. Configure isolated osmund-payments profile (Curve Pay HCE or Garmin/Fidesmo).");
+            println!("  3. Boot OSmund ARM64 Linux inside pKVM/AVF.");
         }
-        MobileTrack::TrackB => {
+        MobileTrack::CompanionLocked => {
+            println!("  [LOCKED-BOOTLOADER FALLBACK ONLY]");
+            println!("  1. Keep OEM factory-locked bootloader untouched.");
             println!(
-                "  1. Build OSmund Mobile ARM64 mainline image with kernel '{}'.",
-                device.mainline_kernel_package
+                "  2. Deploy OSmund ARM64 Linux inside AVF Linux Terminal / sandboxed userland."
             );
-            println!("  2. Encrypt rootfs with LUKS2 (Argon2id).");
-            println!("  3. Flash boot + rootfs via fastboot or Tow-Boot/u-boot SD/eMMC.");
-            println!("  4. Use decoupled EMV wearable (Garmin Pay / Fidesmo) or physical card for UK contactless.");
-        }
-        MobileTrack::TrackC => {
-            println!("  1. Flash vendor Halium base boot/dtbo images.");
-            println!("  2. Deploy OSmund Mobile ARM64 Halium userspace + osmund-wm/osmund-shell.");
-        }
-        MobileTrack::TrackD => {
-            println!("  1. Keep stock OEM factory-locked bootloader untouched (preserves STRONG_INTEGRITY & Google Wallet).");
-            println!("  2. Enable Android AVF Linux Development Environment (or unprivileged sandboxed Linux userland).");
-            println!("  3. Install OSmund Mobile CLI, local AI (0 MiB idle), hardened DNS/Tailscale, and Doctor probes.");
         }
     }
     Ok(())
@@ -489,12 +601,11 @@ fn cmd_bench(device: &DeviceProfile, track: MobileTrack, json_mode: bool) -> Res
         suite.track.as_str()
     );
     println!(
-        "  Budgets: idle_ram<={} MiB | ai_idle={} MiB | frame<={:.2} ms | cold_boot<={} ms | warm_vm<={} ms | est_battery={:.1} h | pass={}",
+        "  Budgets: idle_ram<={} MiB | ai_idle={} MiB | frame<={:.2} ms | cold_boot<={} ms | est_battery={:.1} h | pass={}",
         suite.idle_ram_budget_mb,
         suite.ai_idle_ram_mb,
         suite.frame_budget_ms,
         suite.cold_boot_target_ms,
-        suite.warm_vm_resume_target_ms,
         suite.estimated_mixed_battery_hours,
         suite.all_budgets_pass
     );
@@ -509,18 +620,21 @@ fn cmd_bench(device: &DeviceProfile, track: MobileTrack, json_mode: bool) -> Res
 
 fn print_usage() {
     println!(
-        "osmund-mobile — Hardware-Agnostic OSmund Mobile CLI\n\
+        "osmund-mobile — Native-Linux-First Hardware-Agnostic OSmund Mobile CLI\n\
 \n\
 USAGE:\n\
   osmund-mobile devices\n\
-  osmund-mobile status [--device <codename> | --profile <toml>] [--track a|b|c|d] [--theme dark|light] [--json]\n\
-  osmund-mobile audit [--device <codename> | --profile <toml>] [--track a|b|c|d]\n\
-  osmund-mobile payments [--device <codename> | --profile <toml>] [--track a|b|c|d]\n\
+  osmund-mobile status [--device <codename> | --profile <toml>] [--track native-mainline|native-halium|transitional-avb|companion-locked] [--sandbox waydroid-lxc|kvm-microvm|bubblewrap-pwa-only] [--theme dark|light] [--json]\n\
+  osmund-mobile sandbox [--device <codename> | --profile <toml>] [--sandbox waydroid-lxc|kvm-microvm|bubblewrap-pwa-only]\n\
+  osmund-mobile render-sandbox-slice [--device <codename> | --profile <toml>] [--sandbox ...]\n\
+  osmund-mobile render-sandbox-nft [--device <codename> | --profile <toml>] [--sandbox ...]\n\
+  osmund-mobile audit [--device <codename> | --profile <toml>] [--track ...]\n\
+  osmund-mobile payments [--device <codename> | --profile <toml>] [--track ...]\n\
   osmund-mobile hardware-matrix [--device <codename> | --profile <toml>]\n\
-  osmund-mobile classify --soc <family> [--relockable-avb] [--avf] [--mainline-ready] [--halium] [--require-google-wallet]\n\
+  osmund-mobile classify --soc <family> [--mainline-ready] [--halium] [--relockable-avb] [--locked-bootloader] [--require-google-wallet]\n\
   osmund-mobile render-config [--device <codename> | --profile <toml>] [--theme dark|light]\n\
-  osmund-mobile doctor [--device <codename> | --profile <toml>] [--track a|b|c|d]\n\
-  osmund-mobile plan-flash [--device <codename> | --profile <toml>] [--track a|b|c|d]\n\
-  osmund-mobile bench [--device <codename> | --profile <toml>] [--track a|b|c|d] [--json]"
+  osmund-mobile doctor [--device <codename> | --profile <toml>] [--track ...]\n\
+  osmund-mobile plan-flash [--device <codename> | --profile <toml>] [--track ...]\n\
+  osmund-mobile bench [--device <codename> | --profile <toml>] [--track ...] [--json]"
     );
 }

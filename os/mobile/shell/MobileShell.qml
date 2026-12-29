@@ -29,15 +29,18 @@ ShellRoot {
     property var mobileState: ({
         device_codename: "google-raven",
         device_name: "Google Pixel 6 Pro",
-        track: "track-a",
+        host_os: "native-linux",
+        track: "native-mainline",
+        android_sandbox: "waydroid-lxc",
+        android_sandbox_state: "frozen-0pct-cpu",
         battery_pct: 92,
         refresh_hz: 10,
-        idle_ram_mb: 210,
+        idle_ram_mb: 300,
         ai_ram_mb: 0,
         screen_unlocked: true,
         nfc_armed: false,
-        payment_rail: "Curve Pay (UK HCE)",
-        boot_state: "Titan M2 Custom AVB (Relocked)",
+        payment_rail: "Garmin Pay (Decoupled Watch EMV SE — 100% Native Linux Ready)",
+        boot_state: "NATIVE-LINUX (Signed Linux Boot + LUKS2 FDE)",
         telemetry_disabled: true
     })
 
@@ -143,9 +146,9 @@ ShellRoot {
 
                     Repeater {
                         model: [
-                            { label: "Zero Telemetry", state: root.mobileState.telemetry_disabled ? "ON" : "WARN" },
-                            { label: "Local AI", state: root.mobileState.ai_ram_mb === 0 ? "0 MB" : (root.mobileState.ai_ram_mb + " MB") },
-                            { label: "Track", state: root.mobileState.track.toUpperCase() }
+                            { label: "Host OS", state: "Native Linux" },
+                            { label: "Android Box", state: root.mobileState.android_sandbox_state === "frozen-0pct-cpu" ? "Frozen 0%" : root.mobileState.android_sandbox },
+                            { label: "Local AI", state: root.mobileState.ai_ram_mb === 0 ? "0 MB" : (root.mobileState.ai_ram_mb + " MB") }
                         ]
 
                         delegate: Rectangle {

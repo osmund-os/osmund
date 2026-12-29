@@ -1,0 +1,24 @@
+# OSmund Mobile Inverted Android App Sandbox Policy (`osmund-android-sandbox`)
+# Runs untrusted Android apps INSIDE Native OSmund Mobile Linux (NEVER Android as host OS).
+schema_version = "1.0.0"
+
+[sandbox]
+default_backend = "waydroid-lxc"
+supported_backends = ["waydroid-lxc", "kvm-microvm", "bubblewrap-pwa-only"]
+freeze_on_background = true
+memory_max_mb = 1536
+
+[zero_trust_isolation]
+isolated_netns = true
+block_host_loopback_and_tailscale = true
+mount_host_home = false
+allow_privileged_gms = false
+allow_unprivileged_microg = true
+forbid_integrity_spoofing = true
+block_mcp_on_sandbox_payment_ui = true
+
+[nfc_bridge]
+mode = "disabled"
+experimental_mode = "nci-on-unlock-experimental"
+auto_disarm_secs = 15
+honest_payment_note = "Google Wallet never works in Waydroid/KVM; Curve Pay inside Linux containers is experimental/unreliable without spoofing. Use Garmin Pay (direct Starling/Monzo/Chase/Revolut) or Fidesmo wearable for 100% reliable UK contactless on Native Linux."

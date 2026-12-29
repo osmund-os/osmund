@@ -28,34 +28,41 @@ allow_background_location = false
 allow_accessibility_services = false
 allow_install_unknown_apps = false
 
-[rails.curve_pay_hce]
-display_name = "Curve Pay (UK Android HCE)"
-tracks = ["track-a", "track-d"]
-requires_google_wallet = false
-requires_strong_integrity = false
-intermediary_disclosure = "FCA-regulated intermediary (KYC required); isolate inside osmund-payments profile with NFC-on-unlock."
-
 [rails.garmin_pay_direct]
-display_name = "Garmin Pay (Decoupled Watch Secure Element)"
-tracks = ["track-a", "track-b", "track-c", "track-d"]
+display_name = "Garmin Pay (Decoupled Watch Secure Element — 100% Native Linux Ready)"
+tracks = ["native-mainline", "native-halium", "transitional-avb", "companion-locked"]
 requires_google_wallet = false
 requires_strong_integrity = false
 uk_direct_issuers = ["Starling Bank", "Monzo", "Chase UK", "Revolut", "Santander UK", "Curve"]
-intermediary_disclosure = "Direct bank-to-watch EMV tokenization (Starling/Monzo/Chase/Revolut); phone NFC can remain permanently OFF."
+intermediary_disclosure = "Direct bank-to-watch EMV tokenization (Starling/Monzo/Chase/Revolut); phone NFC stays permanently OFF on Native Linux."
 
 [rails.fidesmo_pay_curve]
-display_name = "Fidesmo Pay Passive Wearable (Ring / Strap via Curve)"
-tracks = ["track-a", "track-b", "track-c", "track-d"]
+display_name = "Fidesmo Pay Passive Wearable (Ring / Strap via Curve — 100% Native Linux Ready)"
+tracks = ["native-mainline", "native-halium", "transitional-avb", "companion-locked"]
 requires_google_wallet = false
 requires_strong_integrity = false
 intermediary_disclosure = "Battery-free passive EMV Secure Element; requires Curve bridge in the UK today."
 
+[rails.sandbox_curve_hce_experimental]
+display_name = "Curve Pay inside Native-Linux Android Sandbox (Experimental NCI Bridge)"
+tracks = []
+requires_google_wallet = false
+requires_strong_integrity = false
+intermediary_disclosure = "EXPERIMENTAL ONLY: Waydroid/KVM + osmund-nfcd NCI passthrough is unreliable under Curve anti-tamper checks without spoofing (which OSmund forbids)."
+
+[rails.curve_pay_hce]
+display_name = "Curve Pay (Host Android HCE — Transitional AVB / Companion Only)"
+tracks = ["transitional-avb", "companion-locked"]
+requires_google_wallet = false
+requires_strong_integrity = false
+intermediary_disclosure = "FCA-regulated intermediary (KYC required); isolate inside osmund-payments profile with NFC-on-unlock."
+
 [rails.google_wallet_stock]
-display_name = "Google Wallet (Stock Factory-Locked Track D Only)"
-tracks = ["track-d"]
+display_name = "Google Wallet (Stock Factory-Locked Companion Only)"
+tracks = ["companion-locked"]
 requires_google_wallet = true
 requires_strong_integrity = true
-intermediary_disclosure = "Requires untouched Google-certified stock OS (Track D); never spoofed on Track A/B/C."
+intermediary_disclosure = "Requires untouched Google-certified stock OS (companion-locked); never works in Native Linux or Waydroid/KVM."
 
 [rails.linux_neard_hce]
 display_name = "Pure Linux NFC HCE (neard / libnfc)"

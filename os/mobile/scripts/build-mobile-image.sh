@@ -89,14 +89,28 @@ if [[ -n "${TRACK}" ]]; then
 fi
 
 STAGE_DIR="${OUTPUT_DIR}/${BUILD_ID}"
-mkdir -p "${STAGE_DIR}/etc/osmund/mobile" "${STAGE_DIR}/usr/share/osmund/mobile/shell" "${STAGE_DIR}/run/osmund"
+mkdir -p \
+  "${STAGE_DIR}/etc/osmund/mobile" \
+  "${STAGE_DIR}/etc/systemd/system" \
+  "${STAGE_DIR}/etc/nftables.d" \
+  "${STAGE_DIR}/usr/share/osmund/mobile/shell" \
+  "${STAGE_DIR}/run/osmund"
 
-# 1. Render tailored compositor & shell configs from canonical osmund-core palettes
+# 1. Render tailored compositor, shell, and inverted Android sandbox configs from canonical osmund-core palettes
 "${OSMUND_MOBILE_BIN}" render-config "${CLI_ARGS[@]}" --theme "${THEME}" \
   > "${STAGE_DIR}/etc/osmund/mobile/osmund-wm-mobile.conf"
 
+"${OSMUND_MOBILE_BIN}" render-sandbox-slice "${CLI_ARGS[@]}" \
+  > "${STAGE_DIR}/etc/systemd/system/osmund-android-sandbox.slice"
+
+"${OSMUND_MOBILE_BIN}" render-sandbox-nft "${CLI_ARGS[@]}" \
+  > "${STAGE_DIR}/etc/nftables.d/99-osmund-android-sandbox.nft"
+
 "${OSMUND_MOBILE_BIN}" status "${CLI_ARGS[@]}" --theme "${THEME}" --json \
   > "${STAGE_DIR}/run/osmund/mobile-state.json"
+
+"${OSMUND_MOBILE_BIN}" sandbox "${CLI_ARGS[@]}" \
+  > "${STAGE_DIR}/etc/osmund/mobile/android-sandbox-report.txt"
 
 "${OSMUND_MOBILE_BIN}" audit "${CLI_ARGS[@]}" \
   > "${STAGE_DIR}/etc/osmund/mobile/ce-plus-audit.txt"
@@ -108,6 +122,7 @@ cp "${MOBILE_ROOT}/shell/MobileShell.qml" "${STAGE_DIR}/usr/share/osmund/mobile/
 cp "${MOBILE_ROOT}/shell/GesturePhysics.js" "${STAGE_DIR}/usr/share/osmund/mobile/shell/"
 cp "${MOBILE_ROOT}/shell/PaymentSandboxCard.qml" "${STAGE_DIR}/usr/share/osmund/mobile/shell/"
 cp "${MOBILE_ROOT}/profiles/uk-payment-sandbox.toml" "${STAGE_DIR}/etc/osmund/mobile/"
+cp "${MOBILE_ROOT}/profiles/android-sandbox.toml" "${STAGE_DIR}/etc/osmund/mobile/"
 cp "${REPO_ROOT}/TRUST.md" "${STAGE_DIR}/etc/osmund/mobile/TRUST.md"
 
 cat > "${STAGE_DIR}/BUILD-MANIFEST.txt" <<EOF

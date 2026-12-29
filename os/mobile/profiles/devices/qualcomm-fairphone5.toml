@@ -33,8 +33,8 @@ supports_custom_avb_relock = true
 avb_key_partition = "avb_custom_key"
 supports_pkvm_avf = false
 hardware_kill_switches = false
-default_track = "track-b"
-supported_tracks = ["track-b", "track-a", "track-c", "track-d"]
+default_track = "native-mainline"
+supported_tracks = ["native-mainline", "native-halium", "transitional-avb", "companion-locked"]
 
 [hardware_track_a]
 display = "full"

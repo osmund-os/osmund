@@ -87,16 +87,14 @@ To deliver **real UK tap-to-pay with maximum privacy** on Track A (and universal
 
 ---
 
-## 5. Best Real-World Daily-Driver Recommendation
+## 5. Best Real-World Daily-Driver Recommendation (Native Linux First!)
 
-### For Jordan's Pixel 6 Pro (`raven`) Today:
-1. **Primary Daily Driver → Track A (`OSmund Hybrid Pocket`):**
-   - Flash a **hardened relocked-bootloader AOSP base** (GrapheneOS / OSmund-hardened AOSP) with **Titan M2 Verified Boot (`avb_custom_key`)** enabled.
-   - Enable **AVF / pKVM Linux Environment** running the native ARM64 **OSmund Mobile Linux** rootfs (`osmund-mobile`, `osmund-shell` QML touch UI over VirtIO-GPU Wayland, `0 MB`-idle local AI, Tailscale-only MCP).
-   - For **UK contactless tap-to-pay**:
-     - **Option 1 (On-phone):** Configure **Curve Pay** inside the isolated payment sandbox with `NFC only when unlocked` and set Curve as default NFC contactless app — gives reliable UK tap-to-pay at shops & TfL with **zero Google Wallet** and **zero spoofing**.
-     - **Option 2 (Maximum privacy, zero Curve intermediary):** Pair **Starling / Monzo / Chase UK / Revolut** directly to a **Garmin Pay** watch (or **Fidesmo** passive ring via Curve) and turn phone NFC **completely off**!
-   - **Honest Hardware Roadmap Note:** Because Pixel 6 Pro reached Google vendor EOL in **October 2026**, use `raven` immediately to build, test, and daily-drive OSmund Mobile, and consider migrating your long-term daily SIM to a **Pixel 8/9/10** (7-year Titan M2 firmware support + DisplayPort desktop convergence) or **Fairphone 5 / SHIFTphone 8** (custom AVB + strong mainline Linux Track B support).
-
-### For Anyone Else With Any Other Phone:
-- Run `osmund-mobile classify` or select the matching device manifest in `os/mobile/profiles/devices/` — OSmund Mobile automatically picks the highest-privacy Track (A, B, C, or D) and honest UK tap-to-pay rail for their exact hardware.
+### Primary OSmund Mobile Path (100% Native Linux on ANY Phone — Zero Android Base):
+1. **Host OS:** Boot **Native OSmund Mobile Linux** (`native-mainline` on Fairphone 5 / SHIFTphone 8 / OnePlus 6 / PinePhone Pro / Pixel 6 Pro GS101 lab, or `native-halium` on phones whose mainline drivers are still WIP).
+2. **Everyday Android Apps:** Run inside the inverted, frozen **`osmund-android-sandbox`** (`Waydroid LXC` with `cgroup v2` freezer = `0%` idle CPU, or `KVM microVM`, zero host `/home` access, isolated `nftables` netns).
+3. **UK Contactless Tap-to-Pay (100% Reliable Today, Zero Android Base Required):**
+   - **Recommended (Zero Intermediary):** Pair **Starling, Monzo, Chase UK, Revolut, or Santander** directly to a **Garmin Pay** watch (discrete hardware EMV Secure Element — works on **every** Native Linux phone with phone NFC turned **OFF**).
+   - **Alternative (Battery-Free Ring / Strap):** Pair a **Fidesmo Pay** passive wearable (Tapster ring, PAGOPACE, Invis strap) via **Curve**, or carry a physical contactless card in an RFID sleeve.
+   - **Why NOT Google Wallet / Curve Pay inside Waydroid?** Google Wallet cryptographically rejects Linux containers/VMs (`MEETS_STRONG_INTEGRITY` failure), and Curve Pay inside an unspoofed Linux Android sandbox is experimental/unreliable due to anti-tamper & host NCI NFC passthrough limits (detailed in [`NATIVE-LINUX-ANDROID-SANDBOX.md`](./NATIVE-LINUX-ANDROID-SANDBOX.md)).
+4. **Honest Transitional Option for Pixel 6 Pro (`raven`) Only While GS101 Drivers Finish:**
+   - Because mainline `linux-postmarketos-gs101` lacks working modem/GPU/Wi-Fi/audio today, Jordan can run `native-mainline` for GS101 lab bring-up (or use a **Fairphone 5 / SHIFTphone 8 / OnePlus 6** for immediate daily-driver Native Mainline Linux), and optionally use `transitional-avb` (relocked custom AVB + Curve Pay host HCE) *only* as a temporary bridge if `raven` must serve as an immediate daily SIM before native GS101 drivers mature.

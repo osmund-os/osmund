@@ -9,6 +9,7 @@ use osmund_core::{OsAdapter, SecurityAuditor, OSMUND_ADMIRALTY};
 use crate::device::{classify_any_phone, ArbitraryPhoneCapabilities, DeviceProfile, MobileTrack};
 use crate::payments::{evaluate_uk_payments, AvbBootState};
 use crate::power::{evaluate_power_budget, select_ltpo_refresh_hz, PowerTelemetry};
+use crate::sandbox::{assess_android_sandbox, AndroidSandboxPolicy};
 use crate::shell_wm::render_wm_mobile_config;
 use crate::MobileAdapter;
 
@@ -45,23 +46,23 @@ pub fn run_mobile_benchmarks(
     let adapter = MobileAdapter::new(device.clone(), track, boot_state);
     let telemetry = PowerTelemetry::compliant_for(device);
     let power_report = evaluate_power_budget(device, &telemetry);
+    let sandbox_policy = AndroidSandboxPolicy::default();
 
-    let mut cases = Vec::with_capacity(6);
+    let mut cases = Vec::with_capacity(7);
 
-    // 1. Device classification for any phone
     let cap = ArbitraryPhoneCapabilities {
         soc_family: device.soc_family,
+        bootloader_unlockable: true,
         supports_custom_avb_relock: device.supports_custom_avb_relock,
         supports_pkvm_avf: device.supports_pkvm_avf,
         mainline_daily_driver_ready: device.track_b_mainline_hw.is_daily_driver_viable(),
-        halium_port_available: false,
+        halium_port_available: device.supports_track(MobileTrack::NativeHalium),
         requires_google_wallet: false,
     };
     cases.push(measure("classify_any_phone", iters, || {
         black_box(classify_any_phone(black_box(&cap)));
     }));
 
-    // 2. UK contactless payment & attestation evaluation
     cases.push(measure("evaluate_uk_payments", iters, || {
         black_box(evaluate_uk_payments(
             black_box(device),
@@ -70,7 +71,14 @@ pub fn run_mobile_benchmarks(
         ));
     }));
 
-    // 3. LTPO / Adaptive VRR refresh-rate selection (per touch/frame tick)
+    cases.push(measure("assess_android_sandbox", iters, || {
+        black_box(assess_android_sandbox(
+            black_box(device),
+            black_box(track),
+            black_box(&sandbox_policy),
+        ));
+    }));
+
     cases.push(measure("select_ltpo_refresh_hz", iters * 10, || {
         black_box(select_ltpo_refresh_hz(
             black_box(&device.display),
@@ -81,17 +89,14 @@ pub fn run_mobile_benchmarks(
         ));
     }));
 
-    // 4. CE+ v3.3.1 security audit
     cases.push(measure("audit_ce_plus", iters, || {
         let _ = black_box(adapter.audit_ce_plus());
     }));
 
-    // 5. Health snapshot
     cases.push(measure("health_snapshot", iters, || {
         let _ = black_box(adapter.health_snapshot());
     }));
 
-    // 6. Compositor config generation
     cases.push(measure("render_wm_mobile_config", iters, || {
         black_box(render_wm_mobile_config(
             black_box(device),
@@ -115,18 +120,16 @@ pub fn run_mobile_benchmarks(
 
 pub fn default_boot_state_for_track(device: &DeviceProfile, track: MobileTrack) -> AvbBootState {
     match track {
-        MobileTrack::TrackA if device.supports_custom_avb_relock => {
+        MobileTrack::NativeMainline | MobileTrack::NativeHalium => AvbBootState::LinuxNativeLuks2,
+        MobileTrack::TransitionalAvb if device.supports_custom_avb_relock => {
             AvbBootState::YellowCustomAvbRelocked
         }
-        MobileTrack::TrackA => AvbBootState::OrangeUnlocked,
-        MobileTrack::TrackB => AvbBootState::LinuxOpenBootLuks2,
-        MobileTrack::TrackC => AvbBootState::OrangeUnlocked,
-        MobileTrack::TrackD => AvbBootState::GreenFactoryLocked,
+        MobileTrack::TransitionalAvb => AvbBootState::OrangeUnlocked,
+        MobileTrack::CompanionLocked => AvbBootState::GreenFactoryLocked,
     }
 }
 
 fn measure<F: FnMut()>(name: &'static str, iterations: u64, mut f: F) -> BenchmarkCase {
-    // Warmup
     for _ in 0..32 {
         f();
     }

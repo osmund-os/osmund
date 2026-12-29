@@ -33,8 +33,8 @@ supports_custom_avb_relock = true
 avb_key_partition = "avb_custom_key"
 supports_pkvm_avf = true
 hardware_kill_switches = false
-default_track = "track-a"
-supported_tracks = ["track-a", "track-b", "track-d"]
+default_track = "native-mainline"
+supported_tracks = ["native-mainline", "native-halium", "transitional-avb", "companion-locked"]
 
 [hardware_track_a]
 display = "full"
@@ -62,7 +62,7 @@ deep_sleep = "partial"
 [nfc_payments]
 controller = "STMicroelectronics ST21NFC"
 hce_capable_track_a = true
-recommended_uk_rail = "curve-pay-hce"
+recommended_uk_rail = "garmin-pay-direct"
 decoupled_uk_rails = ["garmin-pay-direct", "fidesmo-pay-curve", "physical-card"]
 google_wallet_on_custom_avb = false
 

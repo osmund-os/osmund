@@ -6,6 +6,7 @@ use osmund_core::ThemePalette;
 
 use crate::device::{DeviceProfile, MobileTrack};
 use crate::payments::{AvbBootState, UkPaymentRail};
+use crate::sandbox::AndroidSandboxBackend;
 
 /// Renders a device-specific `osmund-wm` mobile compositor config block.
 pub fn render_wm_mobile_config(device: &DeviceProfile, palette: &ThemePalette) -> String {
@@ -69,11 +70,13 @@ env = OSMUND_MOBILE_BOTTOM_INSET_DP,{}\n",
 }
 
 /// Renders `/run/osmund/mobile-state.json` consumed by `os/mobile/shell/MobileShell.qml`.
+#[allow(clippy::too_many_arguments)]
 pub fn render_shell_state_json(
     device: &DeviceProfile,
     track: MobileTrack,
     boot_state: AvbBootState,
     payment_rail: UkPaymentRail,
+    sandbox_backend: AndroidSandboxBackend,
     idle_ram_mb: u64,
     ai_ram_mb: u64,
     battery_pct: u8,
@@ -87,7 +90,10 @@ pub fn render_shell_state_json(
         "{{\n\
   \"device_codename\": \"{}\",\n\
   \"device_name\": \"{}\",\n\
+  \"host_os\": \"native-linux\",\n\
   \"track\": \"{}\",\n\
+  \"android_sandbox\": \"{}\",\n\
+  \"android_sandbox_state\": \"frozen-0pct-cpu\",\n\
   \"battery_pct\": {},\n\
   \"refresh_hz\": {},\n\
   \"idle_ram_mb\": {},\n\
@@ -101,6 +107,7 @@ pub fn render_shell_state_json(
         escape_json(&device.codename),
         escape_json(&device.display_name),
         track.as_str(),
+        sandbox_backend.as_str(),
         battery_pct.min(100),
         static_hz,
         idle_ram_mb,
