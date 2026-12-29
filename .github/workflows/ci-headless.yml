@@ -1,0 +1,81 @@
+name: CI OSmund Headless
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'os/headless/**'
+      - 'core/crates/**'
+      - 'Cargo.toml'
+      - '.github/workflows/ci-headless.yml'
+  pull_request:
+    paths:
+      - 'os/headless/**'
+      - 'core/crates/**'
+      - 'Cargo.toml'
+      - '.github/workflows/ci-headless.yml'
+
+jobs:
+  headless-rust:
+    runs-on: ubuntu-latest
+    env:
+      RUSTFLAGS: "-D warnings"
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Verify zero unsafe code in os/headless
+        run: |
+          if grep -rnE '(^|[^[:alnum:]_])unsafe[[:space:]]*(\{|fn\b|impl\b|trait\b)' os/headless/crates/; then
+            echo "ERROR: unsafe code is forbidden in os/headless/crates" >&2
+            exit 1
+          fi
+
+      - name: Check formatting (osmund-headless)
+        run: cargo fmt -p osmund-headless -- --check
+
+      - name: Run Clippy (-D warnings)
+        run: cargo clippy -p osmund-headless --all-targets -- -D warnings
+
+      - name: Run workspace tests (-D warnings)
+        run: cargo test --workspace --all-targets
+
+      - name: Run headless installer & bare-metal seed dry-run smoke tests
+        run: |
+          set -euo pipefail
+          cargo build -p osmund-headless
+          export OSMUND_HEADLESS_BIN="$PWD/target/debug/osmund-headless"
+          TMPDIR="$(mktemp -d)"
+          trap 'rm -rf "$TMPDIR"' EXIT
+          echo "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAICISmokeTestKey osmund@ci" > "$TMPDIR/id.pub"
+
+          bash -n os/headless/scripts/install-headless.sh
+          bash -n os/headless/scripts/build-autoinstall-seed.sh
+          shellcheck os/headless/scripts/install-headless.sh os/headless/scripts/build-autoinstall-seed.sh
+
+          os/headless/scripts/install-headless.sh \
+            --dry-run \
+            --skip-os-check \
+            --target vps \
+            --hostname agent-ci-vps \
+            --admin-user osmund \
+            --ssh-pubkey-file "$TMPDIR/id.pub" \
+            --tailscale-ipv4 100.64.0.20 \
+            --output-dir "$TMPDIR/vps-out"
+
+          test -f "$TMPDIR/vps-out/etc/ssh/sshd_config.d/99-osmund-headless.conf"
+          test -f "$TMPDIR/vps-out/etc/nftables.d/99-osmund-headless.nft"
+          test -f "$TMPDIR/vps-out/etc/systemd/system/osmund-agent.slice"
+
+          os/headless/scripts/build-autoinstall-seed.sh \
+            --hostname agent-ci-bare \
+            --admin-user osmund \
+            --ssh-pubkey-file "$TMPDIR/id.pub" \
+            --tpm2-luks \
+            --output-dir "$TMPDIR/bare-out"
+
+          test -f "$TMPDIR/bare-out/autoinstall/user-data"
+          test -f "$TMPDIR/bare-out/autoinstall/meta-data"
