@@ -297,6 +297,25 @@ def main() -> int:
     if sum(c for _, c in legacy_hits) != 1:
         errors.append(f"Expected exactly 1 'Formerly Obuntu' mention across site/dist HTML, found {legacy_hits}")
 
+    # Validate AI discovery, Atom RSS feed, RFC 9116 security.txt, and IndexNow key
+    for req_file in ("llms.txt", "llms-full.txt", "osmund-indexnow-2026.txt", ".well-known/security.txt"):
+        fp = DIST_DIR / req_file
+        if not fp.is_file() or fp.stat().st_size == 0:
+            errors.append(f"Missing or empty discoverability file: {req_file}")
+    sec_txt = DIST_DIR / ".well-known/security.txt"
+    if sec_txt.is_file():
+        st = sec_txt.read_text(encoding="utf-8")
+        if "Contact: mailto:security@osmund.uk" not in st or "Canonical: https://osmund.uk/.well-known/security.txt" not in st:
+            errors.append(".well-known/security.txt missing required RFC 9116 Contact or Canonical field")
+    feed_path = DIST_DIR / "feed.xml"
+    if not feed_path.is_file():
+        errors.append("Missing feed.xml")
+    else:
+        try:
+            ET.fromstring(feed_path.read_text(encoding="utf-8"))
+        except ET.ParseError as exc:
+            errors.append(f"feed.xml invalid XML: {exc}")
+
     # Enforce tight Core Web Vitals asset budgets (zero bloat, instant load)
     import gzip
     budgets = {

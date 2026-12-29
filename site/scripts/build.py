@@ -207,6 +207,73 @@ def render_page(meta: dict, body_html: str, inline_tokens_css: str) -> str:
         ensure_ascii=False,
     )
 
+    extra_ld = ""
+    if meta["slug"] == "":
+        faq_ld = json.dumps(
+            {
+                "@context": "https://schema.org",
+                "@type": "FAQPage",
+                "mainEntity": [
+                    {
+                        "@type": "Question",
+                        "name": "Is OSmund free and open source?",
+                        "acceptedAnswer": {
+                            "@type": "Answer",
+                            "text": "Yes. OSmund is 100% open source under the MIT License and costs £0 forever, with zero ads, zero paywalls, and every line auditable on GitHub.",
+                        },
+                    },
+                    {
+                        "@type": "Question",
+                        "name": "Does OSmund replace Ubuntu or Windows underneath?",
+                        "acceptedAnswer": {
+                            "@type": "Answer",
+                            "text": "No. OSmund keeps official upstream Ubuntu 26.04 LTS and Windows 11 intact underneath, adding a lean, zero-bloat Rust and Quickshell layer on top.",
+                        },
+                    },
+                    {
+                        "@type": "Question",
+                        "name": "Will OSmund pass Cyber Essentials Plus and work security audits?",
+                        "acceptedAnswer": {
+                            "@type": "Answer",
+                            "text": "Yes. Because upstream Ubuntu 26.04 LTS and Windows 11 stay intact, Qualys Cloud Agent, Intune, Defender, and enterprise vulnerability scanners recognise official security feeds while OSmund enforces Cyber Essentials Plus v3.3.1 defaults.",
+                        },
+                    },
+                    {
+                        "@type": "Question",
+                        "name": "Does OSmund have telemetry, user accounts, or backdoors?",
+                        "acceptedAnswer": {
+                            "@type": "Answer",
+                            "text": "Never. OSmund is local-first with zero telemetry, no central user server, and a public Trust & Zero-Backdoor Charter (TRUST.md) committing to reject any request to weaken security or insert backdoors.",
+                        },
+                    },
+                    {
+                        "@type": "Question",
+                        "name": "Can I revert OSmund for Windows 11 back to stock Windows Explorer?",
+                        "acceptedAnswer": {
+                            "@type": "Answer",
+                            "text": "Yes. OSmund for Windows 11 is 100% reversible at any time via 'osmund shell --restore-explorer' or standard Windows uninstall.",
+                        },
+                    },
+                ],
+            },
+            ensure_ascii=False,
+        )
+        extra_ld = f'\n  <script type="application/ld+json">{faq_ld}</script>'
+    elif not is_noindex:
+        crumb_label = next((lbl for k, _, lbl in NAV_ITEMS if k == meta["nav"]), "Download")
+        crumb_ld = json.dumps(
+            {
+                "@context": "https://schema.org",
+                "@type": "BreadcrumbList",
+                "itemListElement": [
+                    {"@type": "ListItem", "position": 1, "name": "OSmund", "item": f"{CANONICAL_ORIGIN}/"},
+                    {"@type": "ListItem", "position": 2, "name": crumb_label, "item": canonical_url},
+                ],
+            },
+            ensure_ascii=False,
+        )
+        extra_ld = f'\n  <script type="application/ld+json">{crumb_ld}</script>'
+
     nav_links = render_nav_links(meta["nav"])
     mobile_links = render_mobile_links(meta["nav"])
     download_current = ' aria-current="page"' if meta["nav"] == "download" else ""
@@ -243,12 +310,13 @@ def render_page(meta: dict, body_html: str, inline_tokens_css: str) -> str:
   <link rel="icon" type="image/svg+xml" href="/assets/brand/svg/favicon.svg">
   <link rel="icon" href="/assets/brand/icons/osmund.ico" sizes="any">
   <link rel="apple-touch-icon" href="/assets/brand/icons/apple-touch-icon.png">
+  <link rel="alternate" type="application/atom+xml" title="OSmund Releases &amp; Updates" href="https://osmund.uk/feed.xml">
 
   {THEME_BOOTSTRAP_SCRIPT}
   <style>{inline_tokens_css}</style>
   <link rel="preload" href="/assets/css/site.css" as="style">
   <link rel="stylesheet" href="/assets/css/site.css">
-  <script type="application/ld+json">{ld_json}</script>
+  <script type="application/ld+json">{ld_json}</script>{extra_ld}
 </head>
 <body>
   <a class="skip-link" href="#main-content">Skip to content</a>
@@ -335,8 +403,9 @@ def render_page(meta: dict, body_html: str, inline_tokens_css: str) -> str:
           <h3>Community &amp; Source</h3>
           <ul>
             <li><a href="https://github.com/osmund-os/osmund" rel="noopener noreferrer">GitHub &mdash; osmund-os/osmund</a></li>
-            <li><a href="https://huggingface.co/osmund-os" rel="noopener noreferrer">Hugging Face &mdash; Open Weights</a></li>
             <li><a href="https://x.com/OSmundDev" rel="noopener noreferrer">X / Twitter &mdash; @OSmundDev</a></li>
+            <li><a href="/feed.xml">RSS / Atom Feed</a></li>
+            <li><a href="/llms.txt">AI Discovery (llms.txt)</a></li>
             <li><a href="mailto:hello@osmund.uk">hello@osmund.uk</a></li>
           </ul>
         </div>
@@ -417,9 +486,21 @@ def main() -> int:
             return 1
         shutil.copy2(src_img, img_dst_dir / img_name)
 
-    # 4. Copy Cloudflare Pages _redirects, _headers, robots.txt
-    for cfg in ("_redirects", "_headers", "robots.txt"):
-        shutil.copy2(SRC_DIR / cfg, DIST_DIR / cfg)
+    # 4. Copy Cloudflare Pages _redirects, _headers, robots.txt & discoverability files
+    for cfg in (
+        "_redirects",
+        "_headers",
+        "robots.txt",
+        "llms.txt",
+        "llms-full.txt",
+        "feed.xml",
+        "osmund-indexnow-2026.txt",
+        ".well-known/security.txt",
+    ):
+        src_cfg = SRC_DIR / cfg
+        dst_cfg = DIST_DIR / cfg
+        dst_cfg.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(src_cfg, dst_cfg)
 
     # 5. Render all 7 canonical pages + 404.html
     for meta in PAGES + [ERROR_PAGE]:

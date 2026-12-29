@@ -1,0 +1,28 @@
+# OSmund
+
+> No ads. No telemetry. Local AI. Built for you. Approved for work.
+
+OSmund is a proudly British, 100% open-source (£0, MIT) shared-core OS layer engineered in `#![forbid(unsafe_code)]` Rust across **Ubuntu 26.04 LTS**, **Explorer-free Windows 11**, and **<400 MB Headless AI nodes**. Built on privacy, security, and free expression, with zero telemetry, no central user server, and zero backdoors.
+
+- Canonical Website: https://osmund.uk/
+- Source Code (Monorepo): https://github.com/osmund-os/osmund
+- Trust & Zero-Backdoor Charter: https://github.com/osmund-os/osmund/blob/main/TRUST.md
+- Official Launch Film (60 FPS 3D): https://x.com/OSmundDev/status/2137957664592441659
+- X (Twitter): https://x.com/OSmundDev
+- RSS / Atom Feed: https://osmund.uk/feed.xml
+- Security Contact: mailto:security@osmund.uk
+- General Contact: mailto:hello@osmund.uk
+
+## Flavours & Core Pages
+
+- [OSmund Home](https://osmund.uk/): Overview of the shared-core architecture, Admiralty Dark & White Cliffs of Dover Light palettes, zero-Wine native app runtimes, and verifiable trust charter.
+- [OSmund for Linux (Ubuntu 26.04 LTS)](https://osmund.uk/linux/): Untouched Ubuntu 26.04 LTS base, 1.2 GB idle RAM, Hyprland + 72-component Quickshell desktop, atomic Btrfs GRUB rollback, `<2 GiB` ISO, and signed `osmund-*` APT repository (`resolute main`).
+- [OSmund for Windows 11](https://osmund.uk/windows/): Explorer-free Windows 11 (`0 MB` Explorer RAM), native Rust WM + shared Quickshell + Flea launcher, 22+ Windows AI/Recall/Copilot/telemetry policies stripped, Inno Setup & WinGet installer, 100% reversible back to stock Explorer.
+- [OSmund Headless](https://osmund.uk/headless/): `<400 MB` idle RAM agent-only Ubuntu 26.04 LTS nodes for spare PCs and cloud VPSs (`amd64` + `arm64`), Tailscale-only zero public TCP ports, non-root Bubblewrap sandboxes, LUKS2 + optional TPM2 unlock, per-agent virtual Wayland displays, and deferred kernel restarts.
+- [Local AI & Agent Safety](https://osmund.uk/ai/): Local AI sleeping at `0%` idle, 4-tier VRAM/RAM/NVMe/RPC LLM hardware tuner, built-in `osmund-local` & `osmund-computer` MCP servers guarded by a mandatory `2.5s` pre-takeover grace countdown (`takeover_grace_ms = 2500`), instant mouse-yank override, `Esc×2` kill switch, and lock-screen pause.
+- [Cyber Essentials Plus v3.3.1 & Work Compliance](https://osmund.uk/security/): Untouched upstream Ubuntu 26.04 LTS & Windows 11 bases compatible with Qualys Cloud Agent, Intune, and enterprise EDRs, live 5-control CE+ v3.3.1 audit evidence, and `osmund doctor --fix` with zero-dependency PII/secret redaction.
+- [Unified OS Download Picker](https://osmund.uk/download/): `<2 GiB` Ubuntu 26.04 LTS ISO, existing Ubuntu APT setup, Windows 11 installer/WinGet, Headless VPS one-liner, and instant browser theme/sandbox preview.
+
+## Extended Reference
+
+- [Full Technical Reference for LLMs](https://osmund.uk/llms-full.txt)
