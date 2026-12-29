@@ -17,7 +17,9 @@ mkdir -p "${REPO_DIR}" "${KEY_DIR}" "${DEBS_DIR}" "${LINUX_DIR}/build/security-b
 # Build the 6 signed-ready osmund-* + 6 transitional obuntu-* Debian packages directly from overlay/ + core/
 "${LINUX_DIR}/scripts/build-osmund-debs.sh" "${DEBS_DIR}"
 
-tar -czf "${REPO_DIR}/osmund-overlay.tar.gz" -C "${LINUX_DIR}" overlay
+OVERLAY_STAGE="${LINUX_DIR}/build/stage/osmund-overlay-tarball"
+"${LINUX_DIR}/scripts/stage-overlay.sh" "${OVERLAY_STAGE}"
+tar -czf "${REPO_DIR}/osmund-overlay.tar.gz" -C "${OVERLAY_STAGE}" .
 cp -f "${REPO_DIR}/osmund-overlay.tar.gz" "${REPO_DIR}/obuntu-overlay.tar.gz"
 
 if [[ -z "${OBUNTU_GPG_PRIVATE_KEY:-}" && "${GITHUB_ACTIONS:-}" == "true" && "${GITHUB_EVENT_NAME:-}" != "pull_request" ]]; then

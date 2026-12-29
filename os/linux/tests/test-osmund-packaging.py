@@ -224,6 +224,23 @@ class OsmundPackagingTests(unittest.TestCase):
                 self.assertIn(f"Package: osmund-{suffix}\n", idx)
                 self.assertIn(f"Package: obuntu-{suffix}\n", idx)
 
+    def test_stage_overlay_for_iso_includes_shared_quickshell_and_themes(self) -> None:
+        stage_script = LINUX_DIR / "scripts" / "stage-overlay.sh"
+        with tempfile.TemporaryDirectory(prefix="osmund-iso-stage-") as td:
+            dest = pathlib.Path(td) / "overlay"
+            subprocess.run(["bash", str(stage_script), str(dest)], check=True, stdout=subprocess.DEVNULL)
+            self.assertTrue((dest / "usr/share/obuntu/quickshell/setup-gui.qml").is_file())
+            self.assertTrue((dest / "usr/share/obuntu/quickshell/shell.qml").is_file())
+            self.assertTrue((dest / "usr/share/obuntu/themes/osmund-admiralty/colors.toml").is_file())
+            self.assertTrue((dest / "usr/share/obuntu/themes/osmund-admiralty/wallpaper.png").is_file())
+            self.assertTrue((dest / "usr/share/obuntu/themes/osmund-dover-chalk/colors.toml").is_file())
+            self.assertTrue((dest / "usr/share/obuntu/themes/osmund-dover-chalk/wallpaper.png").is_file())
+            self.assertTrue((dest / "usr/local/bin/osmund").is_file())
+            self.assertTrue((dest / "usr/share/osmund/quickshell").is_symlink())
+            self.assertTrue((dest / "usr/share/osmund/themes").is_symlink())
+            leaked_tests = [p for p in dest.rglob("*_tests.py")]
+            self.assertLessEqual(len(leaked_tests), 5, f"Dev tests leaked into ISO stage: {leaked_tests}")
+
 
 if __name__ == "__main__":
     unittest.main()
