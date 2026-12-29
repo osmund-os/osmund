@@ -355,8 +355,10 @@ fn read_all_reg_env(hive: HKEY, subkey: &str) -> BTreeMap<String, String> {
         let name = String::from_utf16_lossy(&name_buf[..name_len as usize]);
         let val = if data_len >= 2 {
             let u16s: Vec<u16> = data_buf[..data_len as usize]
-                .chunks_exact(2)
-                .map(|c| u16::from_le_bytes([c[0], c[1]]))
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|c| u16::from_le_bytes(*c))
                 .collect();
             String::from_utf16_lossy(&u16s)
                 .trim_end_matches('\0')
@@ -724,7 +726,7 @@ pub fn apps_cli(args: &[String], as_json: bool) -> Result<(), String> {
         r"Software\Microsoft\Windows\CurrentVersion\Uninstall",
         &mut apps,
     );
-    apps.sort_by(|a, b| a.name.to_ascii_lowercase().cmp(&b.name.to_ascii_lowercase()));
+    apps.sort_by_key(|a| a.name.to_ascii_lowercase());
     apps.dedup_by(|a, b| a.name.eq_ignore_ascii_case(&b.name) && a.version == b.version);
     if only_bloat {
         apps.retain(|a| a.bloat_candidate && !a.protected);

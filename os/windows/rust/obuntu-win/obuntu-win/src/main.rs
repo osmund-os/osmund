@@ -62,10 +62,12 @@ USAGE:
   obuntu-win update|patch [--check|--apply|--live-only|--stage-only|--obuntu-only|--apply-staged|--watch-staged|--restart-apps|--bar-chip|--install-task|--uninstall-task] [--hotswap-dir <root> <ver>] [--reload-drivers <class>] [--restart-service <svc>] [--active-hours START-END] [--dry-run] [--json]
   obuntu-win sys status|audio|power|network [args...] [--json]
   obuntu-win bloat-audit [--json]
-  obuntu-win boot-audit [--json]
-  obuntu-win boot-optimize [--no-fast-startup] [--dry-run] [--json]
-  obuntu-win lockscreen status|apply [--theme <id>] [--dry-run] [--json]
-  obuntu-win greeter status|apply|install-experimental|uninstall [--dry-run] [--json]
+  osmund-win boot-audit [--json]
+  osmund-win boot-optimize [--no-fast-startup] [--dry-run] [--json]
+  osmund-win login setup|status|optimize|preview|lock|enable-provider|disable-provider [--theme <dark|light|id>] [--with-credential-provider] [--dry-run] [--json]
+  osmund-win lock
+  osmund-win lockscreen status|apply [--theme <dark|light|id>] [--dry-run] [--json]
+  osmund-win greeter status|apply|preview|enable|install|uninstall [--dry-run] [--json]
   obuntu-win startup list|disable <name>|enable <name>|prune-bloat [--dry-run] [--json]
   obuntu-win logs [errors|system|application|security] [--limit N] [--json]
   obuntu-win display list|brightness [0..100]|night-light [on|off|deep|<K>] [--json]
@@ -831,6 +833,37 @@ fn main() {
                     svcs.safe_autologgers().len(),
                     svcs.scheduled_tasks_disable.len()
                 );
+            }
+        }
+        "login" => {
+            #[cfg(windows)]
+            {
+                if let Err(e) = win_greeter::login_cli(&args, dry_run, as_json) {
+                    eprintln!("login error: {e}");
+                    std::process::exit(1);
+                }
+            }
+            #[cfg(not(windows))]
+            {
+                let sub = args.get(1).map(String::as_str).unwrap_or("status");
+                println!(
+                    "[linux-dry-run] login {sub}: {} lockscreen + {} fast-login policies (zero-GPO/cloud stall, Windows Hello/PIN/BitLocker 100% preserved)",
+                    obuntu_win_core::boot_greeter::OBUNTU_LOCKSCREEN_DWORD_POLICIES.len(),
+                    obuntu_win_core::boot_greeter::OSMUND_FAST_LOGIN_POLICIES.len()
+                );
+            }
+        }
+        "lock" => {
+            #[cfg(windows)]
+            {
+                if let Err(e) = win_greeter::launch_greeter_ui(false) {
+                    eprintln!("lock error: {e}");
+                    std::process::exit(1);
+                }
+            }
+            #[cfg(not(windows))]
+            {
+                println!("[linux] lock launches native Win32/DWM OSmund greeter + LockWorkStation() on Windows");
             }
         }
         "lockscreen" => {
@@ -1688,6 +1721,9 @@ fn main() {
                 let _ = win_ops::apply_theme(&theme_id, dry_run);
                 win_ops::install_obuntu_wallpapers_and_fonts(&theme_id, true, true, dry_run);
                 let _ = win_greeter::apply_obuntu_lockscreen(Some(&theme_id), dry_run);
+                if has_flag(&args, "--with-credential-provider") {
+                    let _ = win_greeter::register_credential_provider(dry_run);
+                }
                 win_ai::register_mcp_clients_quiet(dry_run);
                 let kill_now = shell_mode == "replace";
                 if let Err(e) = win_ops::configure_shell_mode(&shell_mode, &bin_dir, kill_now, dry_run) {

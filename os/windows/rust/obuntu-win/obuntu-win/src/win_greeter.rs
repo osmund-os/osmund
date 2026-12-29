@@ -5,9 +5,15 @@
 //! PIN, password, BitLocker, or Winlogon authentication! Syncs Obuntu theme wallpaper &
 //! Obsidian `#0a0b0e` seamless handoff styling cleanly into official Windows Lock/LogonUI keys.
 
-use crate::win_ops;
-use obuntu_win_core::boot_greeter::{hex_to_rgb_space_string, OBUNTU_LOCKSCREEN_DWORD_POLICIES};
-use obuntu_win_core::theme::{default_state_root, load_active_theme, ThemeCatalog};
+use crate::{win_boot, win_ops};
+use obuntu_win_core::ai_control::write_file_atomic_windows_safe;
+use obuntu_win_core::boot_greeter::{
+    analyze_login_speed, hex_to_rgb_space_string, render_greeter_theme_ini,
+    OBUNTU_LOCKSCREEN_DWORD_POLICIES, OSMUND_FAST_LOGIN_POLICIES,
+};
+use obuntu_win_core::theme::{
+    default_bin_dir, default_state_root, load_active_theme, ThemeCatalog,
+};
 use serde::Serialize;
 use std::ffi::OsStr;
 use std::os::windows::ffi::OsStrExt;
@@ -155,6 +161,7 @@ fn resolve_theme_wallpaper_path(theme_id: &str) -> PathBuf {
     let names = [
         format!("{theme_id}.jpg"),
         format!("{theme_id}.png"),
+        "osmund-admiralty.jpg".to_string(),
         "obuntu-obsidian.jpg".to_string(),
     ];
     for d in &dirs {
@@ -165,7 +172,7 @@ fn resolve_theme_wallpaper_path(theme_id: &str) -> PathBuf {
             }
         }
     }
-    prog_wp.join("obuntu-obsidian.jpg")
+    prog_wp.join("osmund-admiralty.jpg")
 }
 
 pub fn collect_lockscreen_status() -> LockScreenStatus {
@@ -238,10 +245,13 @@ pub fn collect_lockscreen_status() -> LockScreenStatus {
 /// NEVER weakens Windows authentication, Windows Hello, PIN, BitLocker, or UAC!
 pub fn apply_obuntu_lockscreen(theme_override: Option<&str>, dry_run: bool) -> Result<LockScreenStatus, String> {
     let cur = default_state_root().join("current");
-    let theme = if let Some(id) = theme_override {
-        ThemeCatalog::embedded()
+    let theme = if let Some(raw_id) = theme_override {
+        let resolved_id = osmund_core::resolve_theme(raw_id)
+            .map(|p| p.id)
+            .unwrap_or(raw_id);
+        ThemeCatalog::shared()
             .ok()
-            .and_then(|c| c.get(id).cloned())
+            .and_then(|c| c.get(resolved_id).cloned())
             .unwrap_or_else(|| load_active_theme(Some(&cur)))
     } else {
         load_active_theme(Some(&cur))
@@ -249,21 +259,29 @@ pub fn apply_obuntu_lockscreen(theme_override: Option<&str>, dry_run: bool) -> R
 
     let src_wp = resolve_theme_wallpaper_path(&theme.id);
     let prog_dir = PathBuf::from(r"C:\ProgramData\Obuntu\wallpapers");
+    let greeter_dir = PathBuf::from(r"C:\ProgramData\Obuntu\greeter");
     let lock_wp = prog_dir.join("obuntu-lockscreen.jpg");
     let bg_rgb = hex_to_rgb_space_string(&theme.colors.bg);
 
     if dry_run {
         println!(
-            "[dry-run] [lockscreen] Would sync '{}' -> {}, apply {} Winlogon/Personalization policies, set .DEFAULT bg '{}', and preserve Windows Hello/PIN/BitLocker 100%",
+            "[dry-run] [login] Would sync '{}' -> {}, write greeter/theme.ini, apply {} lockscreen + {} fast-login policies, set .DEFAULT bg '{}', and preserve Windows Hello/PIN/BitLocker 100%",
             src_wp.display(),
             lock_wp.display(),
             OBUNTU_LOCKSCREEN_DWORD_POLICIES.len(),
+            OSMUND_FAST_LOGIN_POLICIES.len(),
             bg_rgb
         );
         return Ok(collect_lockscreen_status());
     }
 
     let _ = std::fs::create_dir_all(&prog_dir);
+    let _ = std::fs::create_dir_all(&greeter_dir);
+
+    // 0. Write tiny live `theme.ini` (<128 bytes) read by `ObuntuCredentialProvider.dll` in LogonUI (<15 us)
+    let ini = render_greeter_theme_ini(&theme);
+    let _ = write_file_atomic_windows_safe(&greeter_dir.join("theme.ini"), ini.as_bytes());
+
     let effective_wp = if src_wp.is_file() {
         if std::fs::copy(&src_wp, &lock_wp).is_ok() {
             lock_wp.clone()
@@ -292,12 +310,15 @@ pub fn apply_obuntu_lockscreen(theme_override: Option<&str>, dry_run: bool) -> R
     let _ = win_ops::reg_set_sz(csp, "LockScreenImagePath", &wp_str);
     let _ = win_ops::reg_set_sz(csp, "LockScreenImageUrl", &wp_str);
 
-    // 2. Apply all curated safe Lock Screen / LogonUI / zero-delay handoff policies
-    for p in OBUNTU_LOCKSCREEN_DWORD_POLICIES {
+    // 2. Apply all curated safe Lock Screen / LogonUI + Fast-Login zero-GPO/cloud-stall policies
+    for p in OBUNTU_LOCKSCREEN_DWORD_POLICIES
+        .iter()
+        .chain(OSMUND_FAST_LOGIN_POLICIES.iter())
+    {
         let _ = win_ops::reg_set_dword(p.path, p.name, p.value);
     }
 
-    // 3. Eliminate blue/white Windows flash between LogonUI and Obuntu desktop via HKEY_USERS\.DEFAULT
+    // 3. Eliminate blue/white Windows flash between LogonUI and OSmund desktop via HKEY_USERS\.DEFAULT
     let _ = reg_set_hku_default_sz(r".DEFAULT\Control Panel\Colors", "Background", &bg_rgb);
     let _ = reg_set_hku_default_sz(r".DEFAULT\Control Panel\Desktop", "Wallpaper", &wp_str);
     let _ = reg_set_hku_default_sz(r".DEFAULT\Control Panel\Desktop", "WallpaperStyle", "10");
@@ -309,25 +330,15 @@ pub fn apply_obuntu_lockscreen(theme_override: Option<&str>, dry_run: bool) -> R
         let _ = std::fs::copy(&effective_wp, oem_bg_dir.join("backgroundDefault.jpg"));
     }
 
-    // 5. Windows 11 Home ignores Enterprise-only Policies\Personalization\LockScreenImage and
-    //    PersonalizationCSP, falling back to solid black unless the official WinRT
-    //    Windows.System.UserProfile.LockScreen.SetImageFileAsync API is called.
-    //    That WinRT API delegates to SYSTEM task `\Microsoft\Windows\Shell\CreateObjectTask`,
-    //    so ensure it is enabled before calling SetImageFileAsync!
-    {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        let _ = std::process::Command::new("schtasks.exe")
-            .args([
-                "/Change",
-                "/TN",
-                r"\Microsoft\Windows\Shell\CreateObjectTask",
-                "/ENABLE",
-            ])
-            .creation_flags(CREATE_NO_WINDOW)
-            .output();
-    }
-    if effective_wp.is_file() {
+    // 5. Windows 11 Home WinRT LockScreen sync — cached by theme/path and spawned non-blocking
+    //    so `osmund-win login setup` / `theme set` returns in <15 ms instead of blocking 2s on PowerShell!
+    let marker_path = greeter_dir.join("lockscreen.last");
+    let marker_val = format!("{}|{}", theme.id, wp_str);
+    let already_synced = std::fs::read_to_string(&marker_path)
+        .map(|s| s.trim() == marker_val)
+        .unwrap_or(false);
+    if effective_wp.is_file() && !already_synced {
+        let _ = write_file_atomic_windows_safe(&marker_path, marker_val.as_bytes());
         apply_winrt_lockscreen_image(&effective_wp);
     }
 
@@ -364,10 +375,208 @@ pub fn apply_winrt_lockscreen_image(image_path: &Path) {
          $setTask = $asTaskAction.Invoke($null, @($setOp)); \
          $setTask.Wait(5000) | Out-Null"
     );
+    let _ = std::process::Command::new("schtasks.exe")
+        .args([
+            "/Change",
+            "/TN",
+            r"\Microsoft\Windows\Shell\CreateObjectTask",
+            "/ENABLE",
+        ])
+        .creation_flags(CREATE_NO_WINDOW)
+        .spawn();
     let _ = std::process::Command::new("powershell.exe")
         .args(["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", &script])
         .creation_flags(CREATE_NO_WINDOW)
-        .output();
+        .spawn();
+}
+
+fn find_shell_exe() -> PathBuf {
+    if let Ok(cur) = std::env::current_exe() {
+        if let Some(dir) = cur.parent() {
+            let p = dir.join("obuntu-win-shell.exe");
+            if p.is_file() {
+                return p;
+            }
+        }
+    }
+    let bin = default_bin_dir().join("obuntu-win-shell.exe");
+    if bin.is_file() {
+        return bin;
+    }
+    PathBuf::from("obuntu-win-shell.exe")
+}
+
+pub fn launch_greeter_ui(preview: bool) -> Result<(), String> {
+    let shell = find_shell_exe();
+    let mut cmd = std::process::Command::new(&shell);
+    if preview {
+        cmd.args(["--greeter", "--preview"]);
+    } else {
+        cmd.arg("--lock");
+    }
+    cmd.spawn()
+        .map_err(|e| format!("failed to launch {} greeter UI: {e}", shell.display()))?;
+    Ok(())
+}
+
+pub fn register_credential_provider(dry_run: bool) -> Result<(), String> {
+    let clsid = OBUNTU_CP_CLSID;
+    let cp_reg = format!(
+        r"HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Authentication\Credential Providers\{clsid}"
+    );
+    let com_reg = format!(r"HKLM\SOFTWARE\Classes\CLSID\{clsid}\InprocServer32");
+    let cur_bin_dll = std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(|d| d.join("ObuntuCredentialProvider.dll")));
+    let bin_dll = default_bin_dir().join("ObuntuCredentialProvider.dll");
+    let progdata_dll = PathBuf::from(r"C:\ProgramData\Obuntu\greeter\ObuntuCredentialProvider.dll");
+    let src_dll = cur_bin_dll
+        .filter(|p| p.is_file())
+        .or_else(|| bin_dll.is_file().then_some(bin_dll))
+        .or_else(|| progdata_dll.is_file().then_some(progdata_dll.clone()))
+        .ok_or_else(|| {
+            format!(
+                "Built DLL not found in <bin>\\ObuntuCredentialProvider.dll or {} (build windows/greeter/ObuntuCredentialProvider first)",
+                progdata_dll.display()
+            )
+        })?;
+    if dry_run {
+        println!(
+            "[dry-run] [login] Would register {} under CLSID {clsid} (keeping Windows Hello/PIN/Password intact)",
+            src_dll.display()
+        );
+        return Ok(());
+    }
+    let _ = win_ops::create_snapshot("pre-greeter-cp", false);
+    let _ = std::fs::create_dir_all(r"C:\ProgramData\Obuntu\greeter");
+    let dll = if src_dll != progdata_dll && std::fs::copy(&src_dll, &progdata_dll).is_ok() {
+        progdata_dll
+    } else {
+        src_dll
+    };
+    let _ = apply_obuntu_lockscreen(None, false);
+    win_ops::reg_set_sz(&cp_reg, "", "OSmundCredentialProvider")?;
+    win_ops::reg_set_sz(&com_reg, "", &dll.display().to_string())?;
+    win_ops::reg_set_sz(&com_reg, "ThreadingModel", "Apartment")?;
+    set_preferred_logon_provider(clsid);
+    println!(
+        "[login] Registered OSmund Credential Provider ({}) as preferred LogonUI tile (Windows Hello / PIN / Password preserved under Sign-in options).",
+        dll.display()
+    );
+    Ok(())
+}
+
+pub fn unregister_credential_provider(dry_run: bool) -> Result<(), String> {
+    let clsid = OBUNTU_CP_CLSID;
+    let cp_reg = format!(
+        r"HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Authentication\Credential Providers\{clsid}"
+    );
+    let com_reg = format!(r"HKLM\SOFTWARE\Classes\CLSID\{clsid}\InprocServer32");
+    if dry_run {
+        println!("[dry-run] [login] Would unregister OSmund Credential Provider CLSID {clsid}");
+        return Ok(());
+    }
+    win_ops::reg_delete_value(&cp_reg, "");
+    win_ops::reg_delete_value(&com_reg, "");
+    set_preferred_logon_provider(STOCK_PASSWORD_CP_CLSID);
+    println!("[login] Unregistered OSmund Credential Provider (stock LogonUI providers active).");
+    Ok(())
+}
+
+/// First-class `osmund-win login` CLI orchestrator:
+/// `setup | status | optimize | preview | lock | enable-provider | disable-provider`
+pub fn login_cli(args: &[String], dry_run: bool, as_json: bool) -> Result<(), String> {
+    let sub = args
+        .get(1)
+        .filter(|a| !a.starts_with('-'))
+        .map(String::as_str)
+        .unwrap_or("status");
+    let theme_opt = args
+        .iter()
+        .position(|a| a == "--theme")
+        .and_then(|i| args.get(i + 1))
+        .map(String::as_str);
+
+    match sub {
+        "setup" | "apply" => {
+            let lock_st = apply_obuntu_lockscreen(theme_opt, dry_run)?;
+            let enable_fast_startup = !args.iter().any(|a| a == "--no-fast-startup");
+            let boot_rep = win_boot::run_boot_optimize(dry_run, enable_fast_startup)?;
+            let mut cp_registered = lock_st.credential_provider_installed;
+            if args.iter().any(|a| a == "--with-credential-provider") {
+                register_credential_provider(dry_run)?;
+                cp_registered = true;
+            }
+            if as_json {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&serde_json::json!({
+                        "lockscreen": lock_st,
+                        "boot_optimize": boot_rep,
+                        "credential_provider_registered": cp_registered,
+                    }))
+                    .unwrap_or_default()
+                );
+            } else {
+                println!("=== OSmund Custom Login & Fast-Boot Setup Complete (dry_run={dry_run}) ===");
+                println!("  Theme:               {} (synced to LogonUI + theme.ini)", lock_st.theme_id);
+                println!("  Fast-Login Policies: {} lockscreen + {} Winlogon/zero-GPO policies applied", OBUNTU_LOCKSCREEN_DWORD_POLICIES.len(), OSMUND_FAST_LOGIN_POLICIES.len());
+                println!("  Boot Optimized:      {} delayed services, {} ETW trimmed, {} bloat tasks disabled", boot_rep.delayed_services_tuned.len(), boot_rep.autologgers_disabled, boot_rep.bloat_tasks_disabled);
+                println!("  Credential Provider: {} (enable anytime via `osmund-win login enable-provider`)", if cp_registered { "ACTIVE" } else { "available (opt-in)" });
+                println!("  Preview Greeter UI:  osmund-win login preview");
+            }
+            Ok(())
+        }
+        "optimize" => {
+            let _ = apply_obuntu_lockscreen(theme_opt, dry_run)?;
+            win_boot::boot_optimize_cli(args, dry_run, as_json)
+        }
+        "preview" => launch_greeter_ui(true),
+        "lock" => launch_greeter_ui(false),
+        "enable-provider" | "install" => register_credential_provider(dry_run),
+        "disable-provider" | "uninstall" => unregister_credential_provider(dry_run),
+        _ => {
+            let lock_st = collect_lockscreen_status();
+            let boot_audit = win_boot::collect_boot_audit();
+            let speed = analyze_login_speed(&boot_audit);
+            if as_json {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&serde_json::json!({
+                        "lockscreen": lock_st,
+                        "login_speed": speed,
+                    }))
+                    .unwrap_or_default()
+                );
+            } else {
+                println!("=== OSmund Custom Login & Speed Status ===");
+                println!("  Theme:                {} (wallpaper exists={})", lock_st.theme_id, lock_st.wallpaper_exists);
+                println!("  Credential Provider:  {}", if lock_st.credential_provider_installed { "ACTIVE (OSmund LogonUI tile)" } else { "not registered (run `osmund-win login enable-provider`)" });
+                println!("  Post-Logon Shell:     {}", lock_st.winlogon_shell);
+                println!("  Windows Auth Intact:  {} (Hello / PIN / BitLocker / UAC preserved)", lock_st.windows_auth_intact);
+                println!(
+                    "  Latest Boot Timing:   total={:.1}s (winlogon={:.1}s, shell={:.1}s, kernel+drv={:.2}s)",
+                    speed.latest_boot_ms as f64 / 1000.0,
+                    speed.winlogon_ms as f64 / 1000.0,
+                    speed.shell_init_ms as f64 / 1000.0,
+                    speed.kernel_and_drivers_ms as f64 / 1000.0
+                );
+                if speed.bottlenecks.is_empty() {
+                    println!("  Speed Posture:        OPTIMIZED (0 known login bottlenecks remaining)");
+                } else {
+                    println!(
+                        "  Optimizable Savings:  ~{:.1}s across {} bottleneck(s) (run `osmund-win login setup`)",
+                        speed.estimated_savings_ms as f64 / 1000.0,
+                        speed.bottlenecks.len()
+                    );
+                    for b in &speed.bottlenecks {
+                        println!("    - {b}");
+                    }
+                }
+            }
+            Ok(())
+        }
+    }
 }
 
 pub fn lockscreen_cli(args: &[String], dry_run: bool, as_json: bool) -> Result<(), String> {
@@ -420,65 +629,21 @@ pub fn greeter_cli(args: &[String], dry_run: bool, as_json: bool) -> Result<(), 
         .filter(|a| !a.starts_with('-'))
         .map(String::as_str)
         .unwrap_or("status");
-    let clsid = "{7E4D8B12-4F3A-4E81-9C25-0B0A7010B011}";
-    let cp_reg = format!(
-        r"HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Authentication\Credential Providers\{clsid}"
-    );
-    let com_reg = format!(r"HKLM\SOFTWARE\Classes\CLSID\{clsid}\InprocServer32");
 
     match sub {
         "apply" => lockscreen_cli(&["lockscreen".into(), "apply".into()], dry_run, as_json),
+        "preview" => launch_greeter_ui(true),
+        "install" | "enable" => register_credential_provider(dry_run),
         "install-experimental" => {
             if !args.iter().any(|a| a == "--experimental-credential-provider") {
                 return Err(
-                    "Refusing to register SYSTEM LogonUI Credential Provider DLL without --experimental-credential-provider. \
-                     Use `obuntu-win lockscreen apply` for 100% Winlogon-safe Obuntu login/lock branding (keeps Windows Hello/PIN/HVCI untouched)."
+                    "Pass `--experimental-credential-provider` or run `osmund-win login enable-provider` to register the OSmund Credential Provider DLL (keeps Windows Hello/PIN/HVCI untouched)."
                         .into(),
                 );
             }
-            let cur_bin_dll = std::env::current_exe()
-                .ok()
-                .and_then(|p| p.parent().map(|d| d.join("ObuntuCredentialProvider.dll")));
-            let progdata_dll = PathBuf::from(r"C:\ProgramData\Obuntu\greeter\ObuntuCredentialProvider.dll");
-            let dll = cur_bin_dll
-                .filter(|p| p.is_file())
-                .or_else(|| progdata_dll.is_file().then_some(progdata_dll.clone()))
-                .ok_or_else(|| {
-                    format!(
-                        "Built DLL not found in <bin>\\ObuntuCredentialProvider.dll or {} (compile windows/greeter/ObuntuCredentialProvider first)",
-                        progdata_dll.display()
-                    )
-                })?;
-            if dry_run {
-                println!(
-                    "[dry-run] Would register {} under CLSID {clsid}",
-                    dll.display()
-                );
-                return Ok(());
-            }
-            let _ = win_ops::create_snapshot("pre-greeter-cp", false);
-            let _ = apply_obuntu_lockscreen(None, false);
-            win_ops::reg_set_sz(&cp_reg, "", "ObuntuCredentialProvider")?;
-            win_ops::reg_set_sz(&com_reg, "", &dll.display().to_string())?;
-            win_ops::reg_set_sz(&com_reg, "ThreadingModel", "Apartment")?;
-            set_preferred_logon_provider(clsid);
-            println!(
-                "[greeter] Registered experimental ObuntuCredentialProvider ({}) + set as preferred LogonUI tile (Windows Hello / PIN / Password preserved under Sign-in options).",
-                dll.display()
-            );
-            Ok(())
+            register_credential_provider(dry_run)
         }
-        "uninstall" => {
-            if dry_run {
-                println!("[dry-run] Would unregister ObuntuCredentialProvider CLSID {clsid}");
-                return Ok(());
-            }
-            win_ops::reg_delete_value(&cp_reg, "");
-            win_ops::reg_delete_value(&com_reg, "");
-            set_preferred_logon_provider(STOCK_PASSWORD_CP_CLSID);
-            println!("[greeter] Unregistered ObuntuCredentialProvider (stock LogonUI providers active).");
-            Ok(())
-        }
+        "uninstall" | "disable" => unregister_credential_provider(dry_run),
         _ => lockscreen_cli(&["lockscreen".into(), "status".into()], dry_run, as_json),
     }
 }

@@ -831,7 +831,7 @@ pub fn run_native_linux_cmd(cmd: &str, args: &[String]) -> Result<(), String> {
                 "restart" if !svc.is_empty() => crate::win_update::restart_safe_user_service(svc, false),
                 _ => {
                     let svcs = crate::win_native::enum_win32_services();
-                    println!("{:<32} {:<10} {}", "UNIT", "STATE", "DESCRIPTION");
+                    println!("{:<32} {:<10} DESCRIPTION", "UNIT", "STATE");
                     for s in svcs.iter().filter(|x| x.running).take(40) {
                         println!("{:<32} {:<10} {}", s.name, "running", s.display_name);
                     }
@@ -1480,10 +1480,8 @@ fn dispatch_hyprctl_single(args: &[String]) -> Result<(), String> {
                 "exit" => {
                     let _ = crate::win_qml_bridge::dispatch_qml_shim("obuntu-power", &["logout".into()]);
                 }
-                "exec" => {
-                    if !arg.is_empty() {
-                        let _ = smart_open(arg);
-                    }
+                "exec" if !arg.is_empty() => {
+                    let _ = smart_open(arg);
                 }
                 _ => {}
             }
@@ -1637,7 +1635,7 @@ pub fn dpkg_cli(args: &[String]) -> Result<(), String> {
             if db.is_empty() {
                 println!("No .deb packages installed in {} yet.", default_rootfs_dir().display());
             } else {
-                println!("{:<4} {:<24} {:<14} {:<8} {}", "St", "Name", "Version", "Arch", "Description");
+                println!("{:<4} {:<24} {:<14} {:<8} Description", "St", "Name", "Version", "Arch");
                 for rec in db.values() {
                     let c = &rec.control;
                     let first_desc = c.description.lines().next().unwrap_or("");

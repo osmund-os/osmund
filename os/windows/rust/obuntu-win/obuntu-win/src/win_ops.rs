@@ -92,14 +92,11 @@ fn parse_hive_and_subkey(path: &str) -> Option<(HKEY, String)> {
         .or_else(|| norm.strip_prefix("HKEY_LOCAL_MACHINE\\"))
     {
         Some((HKEY_LOCAL_MACHINE, rest.to_string()))
-    } else if let Some(rest) = norm
-        .strip_prefix("HKCU:\\")
-        .or_else(|| norm.strip_prefix("HKCU\\"))
-        .or_else(|| norm.strip_prefix("HKEY_CURRENT_USER\\"))
-    {
-        Some((HKEY_CURRENT_USER, rest.to_string()))
     } else {
-        None
+        norm.strip_prefix("HKCU:\\")
+            .or_else(|| norm.strip_prefix("HKCU\\"))
+            .or_else(|| norm.strip_prefix("HKEY_CURRENT_USER\\"))
+            .map(|rest| (HKEY_CURRENT_USER, rest.to_string()))
     }
 }
 
@@ -1051,7 +1048,7 @@ pub fn capture_rect(
         BitBlt(hdc_mem, 0, 0, vw, vh, hdc_screen, vx, vy, SRCCOPY);
         SelectObject(hdc_mem, old);
 
-        let stride = ((vw as usize * 3 + 3) & !3) as usize;
+        let stride = (vw as usize * 3 + 3) & !3;
         let pixel_bytes = stride * vh as usize;
         let mut bi: BITMAPINFO = std::mem::zeroed();
         bi.bmiHeader.biSize = std::mem::size_of::<BITMAPINFOHEADER>() as u32;
@@ -1208,10 +1205,7 @@ fn clean_dir_recursive(
                 }
             }
             let sz = meta.len();
-            if dry_run {
-                *removed_files += 1;
-                *freed_bytes += sz;
-            } else if std::fs::remove_file(&path).is_ok() {
+            if dry_run || std::fs::remove_file(&path).is_ok() {
                 *removed_files += 1;
                 *freed_bytes += sz;
             }
@@ -1734,7 +1728,7 @@ pub fn run_extreme_slim(opts: SlimOptions, dry_run: bool) -> Result<SlimReport, 
     }
 
     // 1. Consolidate svchost.exe process sprawl (SvcHostSplitThresholdInKB = max(host RAM KB, 32 GB))
-    let total_kb = ((before.total_ram_mb as u64).saturating_mul(1024))
+    let total_kb = (before.total_ram_mb.saturating_mul(1024))
         .max(33_554_432)
         .min(u32::MAX as u64) as u32;
     if opts.consolidate_svchost {
@@ -2494,7 +2488,7 @@ pub fn list_browsers() {
     println!("=== Obuntu for Windows — Browser Selector ===");
     for spec in BROWSER_CATALOG {
         let is_inst = installed.iter().any(|b| b.id == spec.id);
-        let is_act = active.as_ref().map_or(false, |a| a.id == spec.id);
+        let is_act = active.as_ref().is_some_and(|a| a.id == spec.id);
         let tag = match (is_act, is_inst) {
             (true, _) => "[ACTIVE]   ",
             (false, true) => "[installed]",

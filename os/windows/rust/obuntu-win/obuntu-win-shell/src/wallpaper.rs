@@ -117,16 +117,16 @@ unsafe fn render_wallpaper_bitmap(path: &Path, vw: i32, vh: i32) -> HBITMAP {
     type SetInterpFn = unsafe extern "system" fn(*mut core::ffi::c_void, i32) -> i32;
     type DrawImgRectFn = unsafe extern "system" fn(*mut core::ffi::c_void, *mut core::ffi::c_void, i32, i32, i32, i32) -> i32;
 
-    let Some(startup) = GetProcAddress(gdiplus, b"GdiplusStartup\0".as_ptr()) else { return std::ptr::null_mut(); };
-    let Some(shutdown) = GetProcAddress(gdiplus, b"GdiplusShutdown\0".as_ptr()) else { return std::ptr::null_mut(); };
-    let Some(load_img) = GetProcAddress(gdiplus, b"GdipLoadImageFromFile\0".as_ptr()) else { return std::ptr::null_mut(); };
-    let Some(dispose_img) = GetProcAddress(gdiplus, b"GdipDisposeImage\0".as_ptr()) else { return std::ptr::null_mut(); };
-    let Some(get_w) = GetProcAddress(gdiplus, b"GdipGetImageWidth\0".as_ptr()) else { return std::ptr::null_mut(); };
-    let Some(get_h) = GetProcAddress(gdiplus, b"GdipGetImageHeight\0".as_ptr()) else { return std::ptr::null_mut(); };
-    let Some(from_hdc) = GetProcAddress(gdiplus, b"GdipCreateFromHDC\0".as_ptr()) else { return std::ptr::null_mut(); };
-    let Some(del_gfx) = GetProcAddress(gdiplus, b"GdipDeleteGraphics\0".as_ptr()) else { return std::ptr::null_mut(); };
-    let Some(draw_img) = GetProcAddress(gdiplus, b"GdipDrawImageRectI\0".as_ptr()) else { return std::ptr::null_mut(); };
-    let set_interp = GetProcAddress(gdiplus, b"GdipSetInterpolationMode\0".as_ptr());
+    let Some(startup) = GetProcAddress(gdiplus, c"GdiplusStartup".as_ptr().cast()) else { return std::ptr::null_mut(); };
+    let Some(shutdown) = GetProcAddress(gdiplus, c"GdiplusShutdown".as_ptr().cast()) else { return std::ptr::null_mut(); };
+    let Some(load_img) = GetProcAddress(gdiplus, c"GdipLoadImageFromFile".as_ptr().cast()) else { return std::ptr::null_mut(); };
+    let Some(dispose_img) = GetProcAddress(gdiplus, c"GdipDisposeImage".as_ptr().cast()) else { return std::ptr::null_mut(); };
+    let Some(get_w) = GetProcAddress(gdiplus, c"GdipGetImageWidth".as_ptr().cast()) else { return std::ptr::null_mut(); };
+    let Some(get_h) = GetProcAddress(gdiplus, c"GdipGetImageHeight".as_ptr().cast()) else { return std::ptr::null_mut(); };
+    let Some(from_hdc) = GetProcAddress(gdiplus, c"GdipCreateFromHDC".as_ptr().cast()) else { return std::ptr::null_mut(); };
+    let Some(del_gfx) = GetProcAddress(gdiplus, c"GdipDeleteGraphics".as_ptr().cast()) else { return std::ptr::null_mut(); };
+    let Some(draw_img) = GetProcAddress(gdiplus, c"GdipDrawImageRectI".as_ptr().cast()) else { return std::ptr::null_mut(); };
+    let set_interp = GetProcAddress(gdiplus, c"GdipSetInterpolationMode".as_ptr().cast());
 
     let startup: StartupFn = std::mem::transmute(startup);
     let shutdown: ShutdownFn = std::mem::transmute(shutdown);

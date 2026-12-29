@@ -679,10 +679,11 @@ fn format_clock_with_cfg(cfg: &BarConfig) -> String {
 
 fn query_battery_info() -> Option<(u8, bool)> {
     let mut sps: SYSTEM_POWER_STATUS = unsafe { std::mem::zeroed() };
-    if unsafe { GetSystemPowerStatus(&mut sps) } != 0 {
-        if sps.BatteryLifePercent <= 100 && (sps.BatteryFlag & 128) == 0 {
-            return Some((sps.BatteryLifePercent, sps.ACLineStatus == 1));
-        }
+    if unsafe { GetSystemPowerStatus(&mut sps) } != 0
+        && sps.BatteryLifePercent <= 100
+        && (sps.BatteryFlag & 128) == 0
+    {
+        return Some((sps.BatteryLifePercent, sps.ACLineStatus == 1));
     }
     None
 }
@@ -713,7 +714,7 @@ fn fill_round_rect_shell(hdc: HDC, rc: &RECT, r: i32, fill_hex: &str, border_hex
     unsafe {
         let br = CreateSolidBrush(hex_to_colorref(fill_hex));
         let pen = CreatePen(
-            PS_SOLID as i32,
+            PS_SOLID,
             1,
             hex_to_colorref(border_hex.unwrap_or(fill_hex)),
         );
@@ -729,7 +730,7 @@ fn fill_round_rect_shell(hdc: HDC, rc: &RECT, r: i32, fill_hex: &str, border_hex
 
 fn stroke_line(hdc: HDC, x1: i32, y1: i32, x2: i32, y2: i32, col: u32, w: i32) {
     unsafe {
-        let pen = CreatePen(PS_SOLID as i32, w, col);
+        let pen = CreatePen(PS_SOLID, w, col);
         let op = SelectObject(hdc, pen as _);
         MoveToEx(hdc, x1, y1, std::ptr::null_mut());
         LineTo(hdc, x2, y2);
@@ -748,7 +749,7 @@ fn draw_obuntu_logo_mark(hdc: HDC, x: i32, y: i32, sz: i32, ring_hex: &str, _til
     let r = ((sz * 34) / 100).max(4);
     unsafe {
         // Upper and lower ring arcs separated by the Scarlet sweep channel
-        let pen = CreatePen(PS_SOLID as i32, 2, ring_col);
+        let pen = CreatePen(PS_SOLID, 2, ring_col);
         let op = SelectObject(hdc, pen as _);
         // Upper arc (~205 deg to ~350 deg)
         Arc(
@@ -801,7 +802,7 @@ fn draw_dock_vector_glyph(hdc: HDC, cx: i32, cy: i32, glyph: &str, stroke_hex: &
         "browser" => {
             // Globe outline + equator + meridian matching `Dock.qml`
             unsafe {
-                let pen = CreatePen(PS_SOLID as i32, 1, col);
+                let pen = CreatePen(PS_SOLID, 1, col);
                 let br = CreateSolidBrush(hex_to_colorref(bg_hex));
                 let op = SelectObject(hdc, pen as _);
                 let ob = SelectObject(hdc, br as _);
@@ -882,7 +883,7 @@ fn draw_volume_icon(hdc: HDC, x: i32, cy: i32, col_hex: &str) {
 fn draw_power_icon(hdc: HDC, cx: i32, cy: i32, col_hex: &str) {
     let col = hex_to_colorref(col_hex);
     unsafe {
-        let pen = CreatePen(PS_SOLID as i32, 1, col);
+        let pen = CreatePen(PS_SOLID, 1, col);
         let op = SelectObject(hdc, pen as _);
         Arc(hdc, cx - 5, cy - 5, cx + 6, cy + 6, cx - 2, cy - 5, cx + 3, cy - 5);
         SelectObject(hdc, op);
@@ -911,7 +912,7 @@ fn draw_cpu_icon(hdc: HDC, cx: i32, cy: i32, col_hex: &str, bg_hex: &str) {
 fn draw_wifi_icon(hdc: HDC, cx: i32, cy: i32, col_hex: &str, tunnel_up: bool, green_hex: &str) {
     let col = hex_to_colorref(col_hex);
     unsafe {
-        let pen = CreatePen(PS_SOLID as i32, 1, col);
+        let pen = CreatePen(PS_SOLID, 1, col);
         let op = SelectObject(hdc, pen as _);
         Arc(hdc, cx - 6, cy - 4, cx + 7, cy + 9, cx + 5, cy - 1, cx - 5, cy - 1);
         Arc(hdc, cx - 4, cy - 1, cx + 5, cy + 8, cx + 3, cy + 1, cx - 3, cy + 1);
@@ -1098,10 +1099,8 @@ fn pick_obuntu_font(preferred: &str, fallback: &str) -> &'static str {
         if *INTER_OK.get_or_init(|| has_font("inter")) {
             return "Inter";
         }
-    } else if preferred == "JetBrains Mono" {
-        if *JB_OK.get_or_init(|| has_font("jetbrains")) {
-            return "JetBrains Mono";
-        }
+    } else if preferred == "JetBrains Mono" && *JB_OK.get_or_init(|| has_font("jetbrains")) {
+        return "JetBrains Mono";
     }
     if fallback == "Consolas" { "Consolas" } else { "Segoe UI" }
 }
@@ -2138,7 +2137,7 @@ fn collect_lnk_recursive(dir: &Path, out: &mut Vec<PaletteItem>, depth: usize) {
         } else if path
             .extension()
             .and_then(|e| e.to_str())
-            .map_or(false, |e| e.eq_ignore_ascii_case("lnk"))
+            .is_some_and(|e| e.eq_ignore_ascii_case("lnk"))
         {
             if let Some(stem) = path.file_stem().and_then(|s| s.to_str()) {
                 if stem.to_ascii_lowercase().contains("uninstall") {
@@ -2786,7 +2785,17 @@ fn seed_quickshell_runtime_files() {
 // ============================================================================
 
 pub fn run_supervisor() -> Result<(), String> {
-    // Single-instance mutex so Winlogon + `obuntu-win apply` never spawn duplicate stacks
+    // Elevate supervisor priority IMMEDIATELY on Winlogon handoff so WM + Quickshell + Wallpaper
+    // spawn at full P-core speed (<200 ms desktop ready) instead of waiting behind background tasks.
+    const ABOVE_NORMAL_PRIORITY_CLASS_VAL: u32 = 0x0000_8000;
+    unsafe {
+        let _ = windows_sys::Win32::System::Threading::SetPriorityClass(
+            GetCurrentProcess(),
+            ABOVE_NORMAL_PRIORITY_CLASS_VAL,
+        );
+    }
+
+    // Single-instance mutex so Winlogon + `osmund-win apply` never spawn duplicate stacks
     let mutex_name = to_wide("Local\\ObuntuWinShellSupervisor");
     let _singleton = unsafe { CreateMutexW(std::ptr::null(), 1, mutex_name.as_ptr()) };
     if unsafe { GetLastError() } == ERROR_ALREADY_EXISTS {
@@ -2795,33 +2804,98 @@ pub fn run_supervisor() -> Result<(), String> {
 
     let wm_exe = sibling_exe("obuntu-win-wm.exe");
     let shell_exe = std::env::current_exe().unwrap_or_else(|_| sibling_exe("obuntu-win-shell.exe"));
-    if let Some(bin_dir) = shell_exe.parent() {
-        if let Ok(rd) = std::fs::read_dir(bin_dir) {
-            for e in rd.flatten() {
-                let n = e.file_name().to_string_lossy().to_string();
-                if n.contains(".old.") || n.contains(".new.") {
-                    let _ = std::fs::remove_file(e.path());
-                }
-            }
-        }
-    }
 
     if !wm_exe.is_file() {
         let _ = Command::new("explorer.exe").spawn();
         return Err(format!("{} missing; fell back to explorer.exe", wm_exe.display()));
     }
 
-    // Named event signaled when `obuntu-win update --obuntu-only` hot-swaps `obuntu-win-shell.exe`
+    // Named event signaled when `osmund-win update --obuntu-only` or `osmund-win shell restart` reloads shell
     let hotswap_ev_w = to_wide(HOT_SWAP_EVENT_NAME);
     let hotswap_ev = unsafe { CreateEventW(std::ptr::null(), 0, 0, hotswap_ev_w.as_ptr()) };
 
-    // Start the local notification pipe listener (replaces WpnService / Action Center)
-    spawn_notify_pipe_server();
-    // Start the native kernel Keep-Awake watcher (SetThreadExecutionState + ~/.config/obuntu/keep-awake-apps.conf)
-    spawn_keep_awake_watcher();
-    // Seed runtime state files asynchronously so quickshell.exe + wallpaper + WM spawn immediately (<5 ms)!
-    std::thread::spawn(|| {
+    // Resolve Quickshell + QML path immediately (prefer Admin-owned Program Files\OSmund or sibling ..\quickshell)
+    let qs_exe = sibling_exe("quickshell.exe");
+    let sibling_qml = qs_exe
+        .parent()
+        .and_then(|p| p.parent())
+        .map(|root| root.join("quickshell").join("shell.qml"))
+        .filter(|p| p.is_file());
+    let qs_shell_qml = sibling_qml.unwrap_or_else(|| default_state_root().join("quickshell").join("shell.qml"));
+    let use_real_quickshell = qs_exe.is_file() && qs_shell_qml.is_file();
+
+    let spawn_quickshell = |exe: &Path, qml: &Path| -> Option<std::process::Child> {
+        let mut c = Command::new(exe);
+        c.args(["-p", &qml.display().to_string()])
+            .creation_flags(CREATE_NO_WINDOW | ABOVE_NORMAL_PRIORITY_CLASS_VAL);
+        // Prefer hardware Direct3D 11 RHI on Windows GPUs unless explicitly overridden
+        if std::env::var_os("QSG_RHI_BACKEND").is_none() {
+            c.env("QSG_RHI_BACKEND", "d3d11");
+        }
+        c.spawn().ok()
+    };
+
+    // Only seed Quickshell runtime files synchronously on first boot (when shell.json does not exist yet);
+    // on normal logons this is a single <5 us stat and background cleanup handles maintenance asynchronously.
+    if use_real_quickshell && !default_state_root().join("quickshell").join("shell.json").is_file() {
         seed_quickshell_runtime_files();
+    }
+
+    // Spawn ALL visible desktop surfaces IMMEDIATELY (zero blocking disk scans before first paint!)
+    let mut use_real_quickshell = use_real_quickshell;
+    let mut qs_crashes: Vec<Instant> = Vec::new();
+    let mut wp_child = Command::new(&shell_exe)
+        .arg("--wallpaper")
+        .creation_flags(ABOVE_NORMAL_PRIORITY_CLASS_VAL)
+        .spawn()
+        .ok();
+    let mut qs_child = if use_real_quickshell {
+        spawn_quickshell(&qs_exe, &qs_shell_qml)
+    } else {
+        None
+    };
+    let mut bar_child = if !use_real_quickshell {
+        Command::new(&shell_exe)
+            .creation_flags(ABOVE_NORMAL_PRIORITY_CLASS_VAL)
+            .spawn()
+            .ok()
+    } else {
+        None
+    };
+    let mut dock_child = if !use_real_quickshell {
+        Command::new(&shell_exe)
+            .arg("--dock")
+            .creation_flags(ABOVE_NORMAL_PRIORITY_CLASS_VAL)
+            .spawn()
+            .ok()
+    } else {
+        None
+    };
+
+    // Start local pipe servers & background cleanup AFTER desktop surfaces are already launching!
+    spawn_notify_pipe_server();
+    spawn_keep_awake_watcher();
+    if use_real_quickshell {
+        spawn_clipboard_pipe_server();
+        spawn_clipboard_listener_thread();
+    }
+    let cleanup_bin_dir = shell_exe.parent().map(Path::to_path_buf);
+    std::thread::spawn(move || {
+        if let Some(bin_dir) = cleanup_bin_dir {
+            if let Ok(rd) = std::fs::read_dir(&bin_dir) {
+                for e in rd.flatten() {
+                    let n = e.file_name().to_string_lossy().to_string();
+                    if n.contains(".old.") || n.contains(".new.") {
+                        let _ = std::fs::remove_file(e.path());
+                    }
+                }
+            }
+        }
+        seed_quickshell_runtime_files();
+        // Trim supervisor working set once startup handoff completes
+        unsafe {
+            let _ = SetProcessWorkingSetSize(GetCurrentProcess(), usize::MAX, usize::MAX);
+        }
         // One-shot delayed sweep (12s post-logon, then exits — 0% idle CPU) to reap Windows CBS /
         // ShellHost / CrossDeviceResume / vctip processes that sneak in during Winlogon.
         std::thread::sleep(Duration::from_secs(12));
@@ -2831,6 +2905,7 @@ pub fn run_supervisor() -> Result<(), String> {
             "widgets.exe",
             "widgetservice.exe",
             "vctip.exe",
+            "lockapp.exe",
         ];
         let snap = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) };
         if !snap.is_null() && snap != INVALID_HANDLE_VALUE {
@@ -2857,64 +2932,6 @@ pub fn run_supervisor() -> Result<(), String> {
             unsafe { CloseHandle(snap) };
         }
     });
-
-    // Start the native Wallpaper surface (hyprpaper twin), plus REAL Obuntu Quickshell (all .qml files!).
-    // Prefer Admin-owned sibling `..\quickshell\shell.qml` (e.g. `C:\Program Files\Obuntu\quickshell\shell.qml`)
-    // when installed system-wide, falling back to `%LOCALAPPDATA%\Obuntu\quickshell\shell.qml`.
-    let qs_exe = sibling_exe("quickshell.exe");
-    let sibling_qml = qs_exe
-        .parent()
-        .and_then(|p| p.parent())
-        .map(|root| root.join("quickshell").join("shell.qml"))
-        .filter(|p| p.is_file());
-    let qs_shell_qml = sibling_qml.unwrap_or_else(|| default_state_root().join("quickshell").join("shell.qml"));
-    let use_real_quickshell = qs_exe.is_file() && qs_shell_qml.is_file();
-
-    if use_real_quickshell {
-        // Keep RAM-only clipboard ring live when real Quickshell replaces the GDI TopBar
-        spawn_clipboard_pipe_server();
-        spawn_clipboard_listener_thread();
-    }
-
-    // Elevate supervisor + spawned shell priority so desktop UI stays responsive under 100% CPU builds
-    const ABOVE_NORMAL_PRIORITY_CLASS_VAL: u32 = 0x0000_8000;
-    unsafe {
-        let _ = windows_sys::Win32::System::Threading::SetPriorityClass(
-            GetCurrentProcess(),
-            ABOVE_NORMAL_PRIORITY_CLASS_VAL,
-        );
-        let _ = SetProcessWorkingSetSize(GetCurrentProcess(), usize::MAX, usize::MAX);
-    }
-
-    let spawn_quickshell = |exe: &Path, qml: &Path| -> Option<std::process::Child> {
-        let mut c = Command::new(exe);
-        c.args(["-p", &qml.display().to_string()])
-            .creation_flags(CREATE_NO_WINDOW | ABOVE_NORMAL_PRIORITY_CLASS_VAL);
-        // Prefer hardware Direct3D 11 RHI on Windows GPUs unless explicitly overridden
-        if std::env::var_os("QSG_RHI_BACKEND").is_none() {
-            c.env("QSG_RHI_BACKEND", "d3d11");
-        }
-        c.spawn().ok()
-    };
-
-    let mut use_real_quickshell = use_real_quickshell;
-    let mut qs_crashes: Vec<Instant> = Vec::new();
-    let mut wp_child = Command::new(&shell_exe).arg("--wallpaper").spawn().ok();
-    let mut qs_child = if use_real_quickshell {
-        spawn_quickshell(&qs_exe, &qs_shell_qml)
-    } else {
-        None
-    };
-    let mut bar_child = if !use_real_quickshell {
-        Command::new(&shell_exe).spawn().ok()
-    } else {
-        None
-    };
-    let mut dock_child = if !use_real_quickshell {
-        Command::new(&shell_exe).arg("--dock").spawn().ok()
-    } else {
-        None
-    };
     let mut crashes: Vec<Instant> = Vec::new();
 
     loop {
@@ -3961,7 +3978,7 @@ fn sample_top_processes(limit: usize, sort_mode: PerfSortMode) -> PerfSample {
                 .cmp(&b.name.to_ascii_lowercase())
                 .then_with(|| b.ws_mb.cmp(&a.ws_mb))
         }),
-        PerfSortMode::Pid => rows.sort_by(|a, b| a.pid.cmp(&b.pid)),
+        PerfSortMode::Pid => rows.sort_by_key(|a| a.pid),
     }
     rows.truncate(limit);
     PerfSample {

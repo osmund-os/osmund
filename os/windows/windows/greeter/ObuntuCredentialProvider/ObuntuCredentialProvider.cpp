@@ -15,7 +15,6 @@
 #include <propkey.h>
 #include <shlwapi.h>
 #include <strsafe.h>
-#include <cmath>
 #include <new>
 #include <vector>
 
@@ -26,8 +25,95 @@ static const GUID CLSID_ObuntuCredentialProvider = {
 
 static LONG g_dllRefCount = 0;
 
-/// Programmatically synthesizes a crisp 192x192 32-bit DIB OSmund Admiralty emblem HBITMAP
-/// (#040b1c Abyssal Navy background, #06132e Royal surface disc, #c8102e Scarlet OSmund ring) — zero external files!
+struct GreeterPalette {
+    DWORD bg;
+    DWORD surface;
+    DWORD fg;
+    DWORD accent;
+    DWORD green;
+};
+
+static inline DWORD packBgra(BYTE r, BYTE g, BYTE b, BYTE a) {
+    return (static_cast<DWORD>(a) << 24)
+         | (static_cast<DWORD>(r) << 16)
+         | (static_cast<DWORD>(g) << 8)
+         | static_cast<DWORD>(b);
+}
+
+static bool parseHexColor6(const char* s, DWORD* out) {
+    if (!s || !out) return false;
+    while (*s == ' ' || *s == '#' || *s == '\t') ++s;
+    unsigned int vals[6]{};
+    for (int i = 0; i < 6; ++i) {
+        char ch = s[i];
+        if (ch >= '0' && ch <= '9') vals[i] = static_cast<unsigned int>(ch - '0');
+        else if (ch >= 'a' && ch <= 'f') vals[i] = static_cast<unsigned int>(ch - 'a' + 10);
+        else if (ch >= 'A' && ch <= 'F') vals[i] = static_cast<unsigned int>(ch - 'A' + 10);
+        else return false;
+    }
+    BYTE r = static_cast<BYTE>((vals[0] << 4) | vals[1]);
+    BYTE g = static_cast<BYTE>((vals[2] << 4) | vals[3]);
+    BYTE b = static_cast<BYTE>((vals[4] << 4) | vals[5]);
+    *out = packBgra(r, g, b, 0xFF);
+    return true;
+}
+
+/// Reads optional `C:\ProgramData\Obuntu\greeter\theme.ini` (<256 bytes) with zero heap churn
+/// so the LogonUI tile automatically matches OSmund Admiralty Dark, White Cliffs Light, or any theme.
+static GreeterPalette loadGreeterPalette() {
+    GreeterPalette pal{
+        packBgra(0x04, 0x0B, 0x1C, 0xFF), // #040b1c OSmund Admiralty Abyssal Navy
+        packBgra(0x06, 0x13, 0x2E, 0xFF), // #06132e OSmund Admiralty Surface
+        packBgra(0xF4, 0xF6, 0xFA, 0xFF), // #f4f6fa Crisp Admiralty Foreground Ring
+        packBgra(0xC8, 0x10, 0x2E, 0xFF), // #c8102e Pantone 186C British Scarlet Arc
+        packBgra(0x22, 0xC5, 0x5E, 0xFF), // #22c55e Emerald status dot
+    };
+    HANDLE hFile = CreateFileW(
+        L"C:\\ProgramData\\Obuntu\\greeter\\theme.ini",
+        GENERIC_READ,
+        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+        nullptr,
+        OPEN_EXISTING,
+        FILE_ATTRIBUTE_NORMAL,
+        nullptr);
+    if (hFile == INVALID_HANDLE_VALUE) {
+        return pal;
+    }
+    char buf[512]{};
+    DWORD nRead = 0;
+    const BOOL ok = ReadFile(hFile, buf, sizeof(buf) - 1, &nRead, nullptr);
+    CloseHandle(hFile);
+    if (!ok || nRead == 0) {
+        return pal;
+    }
+    buf[nRead] = '\0';
+
+    char* line = buf;
+    while (*line) {
+        char* end = line;
+        while (*end && *end != '\n' && *end != '\r') ++end;
+        const char saved = *end;
+        *end = '\0';
+        char* eq = line;
+        while (*eq && *eq != '=') ++eq;
+        if (*eq == '=') {
+            *eq = '\0';
+            const char* val = eq + 1;
+            if (lstrcmpiA(line, "bg") == 0) parseHexColor6(val, &pal.bg);
+            else if (lstrcmpiA(line, "surface") == 0) parseHexColor6(val, &pal.surface);
+            else if (lstrcmpiA(line, "fg") == 0) parseHexColor6(val, &pal.fg);
+            else if (lstrcmpiA(line, "accent") == 0) parseHexColor6(val, &pal.accent);
+            else if (lstrcmpiA(line, "green") == 0) parseHexColor6(val, &pal.green);
+        }
+        if (saved == '\0') break;
+        line = end + 1;
+        while (*line == '\n' || *line == '\r') ++line;
+    }
+    return pal;
+}
+
+/// Programmatically synthesizes a crisp 192x192 32-bit DIB OSmund emblem HBITMAP using pure
+/// squared-distance arithmetic (zero `std::sqrt()` calls -> <40 us inside LogonUI.exe!).
 static HBITMAP createObuntuEmblemBitmap() {
     constexpr int kSize = 192;
     BITMAPINFO bmi{};
@@ -46,42 +132,55 @@ static HBITMAP createObuntuEmblemBitmap() {
     const float cx = (kSize - 1) * 0.5f;
     const float cy = (kSize - 1) * 0.5f;
 
-    auto packBgra = [](BYTE r, BYTE g, BYTE b, BYTE a) -> DWORD {
-        return (static_cast<DWORD>(a) << 24)
-             | (static_cast<DWORD>(r) << 16)
-             | (static_cast<DWORD>(g) << 8)
-             | static_cast<DWORD>(b);
-    };
+    const GreeterPalette pal = loadGreeterPalette();
+    const DWORD colBg = pal.bg;
+    const DWORD colSurface = pal.surface;
+    const DWORD colRing = pal.fg;
+    const DWORD colScarlet = packBgra(0xC8, 0x10, 0x2E, 0xFF);
+    const DWORD colGlow = pal.green;
 
-    const DWORD colBg = packBgra(0x04, 0x0B, 0x1C, 0xFF);      // #040b1c OSmund Admiralty Abyssal Navy
-    const DWORD colSurface = packBgra(0x06, 0x13, 0x2E, 0xFF); // #06132e OSmund Admiralty Surface
-    const DWORD colAccent = packBgra(0xC8, 0x10, 0x2E, 0xFF);  // #c8102e Pantone 186C Scarlet
-    const DWORD colGlow = packBgra(0x22, 0xC5, 0x5E, 0xFF);    // #22c55e subtle emerald dot
+    constexpr float kDiscR2 = 76.0f * 76.0f;
+    constexpr float kRingIn2 = 41.0f * 41.0f;
+    constexpr float kRingOut2 = 55.0f * 55.0f;
+    constexpr float kHaloR2 = 9.5f * 9.5f;
+    constexpr float kDotR2 = 6.5f * 6.5f;
 
     for (int y = 0; y < kSize; ++y) {
+        const float dy = static_cast<float>(y) - cy;
+        const float dy2 = dy * dy;
+        const float ndy = dy + 35.0f;
+        const float ndy2 = ndy * ndy;
+        DWORD* row = px + (y * kSize);
         for (int x = 0; x < kSize; ++x) {
-            const float dx = x - cx;
-            const float dy = y - cy;
-            const float r = std::sqrt(dx * dx + dy * dy);
+            const float dx = static_cast<float>(x) - cx;
+            const float r2 = dx * dx + dy2;
             DWORD c = colBg;
-            if (r <= 74.0f) {
+            if (r2 <= kDiscR2) {
                 c = colSurface;
             }
-            // Crisp OSmund 'O' ring
-            if (r >= 42.0f && r <= 56.0f) {
-                c = colAccent;
+            // Sweeping British Scarlet arc centerline: gentle upward curve cutting across the ring
+            const float arcY = 8.0f - (0.24f * dx) + (0.0016f * dx * dx);
+            const float dArc = dy - arcY;
+            const bool inSweepChannel = (dx >= -66.0f && dx <= 68.0f) && (dArc * dArc <= 100.0f);
+            const bool inScarletArc = (dx >= -64.0f && dx <= 66.0f) && (dArc * dArc <= 38.0f);
+
+            // Crisp OSmund Ring interrupted cleanly by the Scarlet sweep channel
+            if (r2 >= kRingIn2 && r2 <= kRingOut2 && !inSweepChannel) {
+                c = colRing;
             }
-            // Subtle emerald status accent node at top-right of the ring
-            const float ndx = dx - 34.5f;
-            const float ndy = dy + 34.5f;
-            const float nr = std::sqrt(ndx * ndx + ndy * ndy);
-            if (nr <= 9.5f) {
-                c = colBg;
+            if (inScarletArc) {
+                c = colScarlet;
             }
-            if (nr <= 6.5f) {
+            // Subtle emerald security dot at top-right of the ring
+            const float ndx = dx - 35.0f;
+            const float nr2 = ndx * ndx + ndy2;
+            if (nr2 <= kHaloR2) {
+                c = colSurface;
+            }
+            if (nr2 <= kDotR2) {
                 c = colGlow;
             }
-            px[y * kSize + x] = c;
+            row[x] = c;
         }
     }
     return hbmp;

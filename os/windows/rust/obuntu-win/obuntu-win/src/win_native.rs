@@ -378,8 +378,10 @@ pub fn stop_etw_sessions_by_prefix_native(prefixes: &[&str]) -> usize {
             continue;
         }
         let u16s: Vec<u16> = b[off..]
-            .chunks_exact(2)
-            .map(|c| u16::from_le_bytes([c[0], c[1]]))
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|c| u16::from_le_bytes(*c))
             .take_while(|&w| w != 0)
             .collect();
         let name = String::from_utf16_lossy(&u16s);
@@ -387,10 +389,10 @@ pub fn stop_etw_sessions_by_prefix_native(prefixes: &[&str]) -> usize {
         if low.contains("defender") || low.contains("security") || low.contains("eventlog") || low.contains("mpwpp") {
             continue;
         }
-        if prefixes.iter().any(|pre| low.starts_with(&pre.to_ascii_lowercase())) {
-            if stop_etw_session_native(&name) {
-                stopped += 1;
-            }
+        if prefixes.iter().any(|pre| low.starts_with(&pre.to_ascii_lowercase()))
+            && stop_etw_session_native(&name)
+        {
+            stopped += 1;
         }
     }
     stopped

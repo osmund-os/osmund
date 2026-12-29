@@ -1351,7 +1351,7 @@ fn uncloak_all() {
             .values()
             .flat_map(|l| l.iter().copied())
             .collect();
-        all.extend(rt.minimized_ids.drain(..));
+        all.append(&mut rt.minimized_ids);
         let bl: Vec<u64> = rt.borderless_ids.drain().collect();
         (all, bl)
     };
@@ -1794,7 +1794,7 @@ fn spawn_snap_preview_worker() {
                     Some((zone, label, r)) => {
                         let changed = last_shown
                             .as_ref()
-                            .map_or(true, |(lz, lr)| lz != &zone || lr != &r);
+                            .is_none_or(|(lz, lr)| lz != &zone || lr != &r);
                         if changed {
                             let sx = r.x.to_string();
                             let sy = r.y.to_string();
@@ -1926,14 +1926,13 @@ unsafe extern "system" fn win_event_cb(
                 rt.borderless_ids.remove(&id);
                 rt.meta_cache.remove(&id);
             }
-            if rt.manager.find_window_workspace(id).is_some() {
-                if event == EVENT_OBJECT_DESTROY
+            if rt.manager.find_window_workspace(id).is_some()
+                && (event == EVENT_OBJECT_DESTROY
                     || (rt.manager.find_window_workspace(id) == Some(rt.manager.active_workspace)
-                        && !rt.manager.show_desktop)
-                {
-                    rt.manager.remove_window(id);
-                    changed = true;
-                }
+                        && !rt.manager.show_desktop))
+            {
+                rt.manager.remove_window(id);
+                changed = true;
             }
         }
         EVENT_SYSTEM_FOREGROUND => {
@@ -3073,7 +3072,7 @@ fn drain_pending_ipc_cmds() {
             WmCommand::RestoreAllMinimized => {
                 if let Some(lock) = STATE.get() {
                     if let Ok(mut rt) = lock.lock() {
-                        let all_min: Vec<u64> = rt.minimized_ids.drain(..).collect();
+                        let all_min = std::mem::take(&mut rt.minimized_ids);
                         for id in all_min {
                             if unsafe { IsWindow(id_to_hwnd(id)) != 0 } {
                                 rt.manager.add_window(id);
@@ -3674,9 +3673,11 @@ pub fn run() -> Result<(), String> {
     let theme = load_active_theme(Some(&cur_dir));
     let user_cfg = WmUserConfig::load_or_create(&cur_dir);
     install_runtime_keymap(&user_cfg);
-    let mut manager = WorkspaceManager::default();
-    manager.config = user_cfg.to_layout_config();
-    manager.layout = user_cfg.parsed_layout_mode();
+    let manager = WorkspaceManager {
+        config: user_cfg.to_layout_config(),
+        layout: user_cfg.parsed_layout_mode(),
+        ..WorkspaceManager::default()
+    };
 
     let cached_monitors = enumerate_monitor_work_areas(&user_cfg);
     STATE

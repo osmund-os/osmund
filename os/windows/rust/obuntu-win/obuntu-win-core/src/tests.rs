@@ -1981,11 +1981,92 @@ fn boot_optimize_greeter_zero_powershell_and_expanded_service_guards() {
     assert!(lp_xml.contains("<Delay>PT3M</Delay>"));
     assert!(lp_xml.contains("<Interval>PT4H</Interval>"));
 
-    // 5. Lock Screen policies NEVER disable Windows Lock Screen authentication
-    assert!(!OBUNTU_LOCKSCREEN_DWORD_POLICIES.iter().any(|p| p.name == "NoLockScreen" && p.value == 1));
+    // 5. Lock Screen & Fast-Login policies NEVER disable Windows Lock Screen authentication
+    assert!(verify_login_policies_preserve_security(OBUNTU_LOCKSCREEN_DWORD_POLICIES).is_ok());
+    assert!(verify_login_policies_preserve_security(OSMUND_FAST_LOGIN_POLICIES).is_ok());
+    assert!(OSMUND_FAST_LOGIN_POLICIES.len() >= 10);
+    assert!(OSMUND_FAST_LOGIN_POLICIES.iter().any(|p| p.name == "SyncForegroundPolicy" && p.value == 0));
+    assert!(OSMUND_FAST_LOGIN_POLICIES.iter().any(|p| p.name == "WaitForNetwork" && p.value == 0));
+    assert!(OSMUND_FAST_LOGIN_POLICIES.iter().any(|p| p.name == "DelayedDesktopSwitchTimeout" && p.value == 0));
+    let bad_lock = [LockScreenPolicySpec {
+        path: r"HKLM\SOFTWARE\Policies\Microsoft\Windows\Personalization",
+        name: "NoLockScreen",
+        value: 1,
+        description: "forbidden",
+    }];
+    assert!(verify_login_policies_preserve_security(&bad_lock).is_err());
+    let bad_def = [LockScreenPolicySpec {
+        path: r"HKLM\SOFTWARE\Policies\Microsoft\Windows Defender",
+        name: "DisableAntiSpyware",
+        value: 1,
+        description: "forbidden",
+    }];
+    assert!(verify_login_policies_preserve_security(&bad_def).is_err());
     assert!(OBUNTU_LOCKSCREEN_DWORD_POLICIES.iter().any(|p| p.name == "OEMBackground" && p.value == 1));
     assert!(OBUNTU_LOCKSCREEN_DWORD_POLICIES.iter().any(|p| p.name == "StartupDelayInMSec" && p.value == 0));
     assert_eq!(hex_to_rgb_space_string("#0a0b0e"), "10 11 14");
+    assert_eq!(hex_to_rgb_space_string("not-a-color"), "4 11 28");
+
+    // 5b. Live theme.ini for zero-JSON LogonUI Credential Provider sync
+    let cat = ThemeCatalog::embedded().expect("themes");
+    let adm = cat.get("osmund-admiralty").expect("osmund-admiralty");
+    let ini_adm = render_greeter_theme_ini(adm);
+    assert!(ini_adm.len() < 256, "theme.ini must fit single 256B Win32 ReadFile");
+    assert!(ini_adm.contains("id=osmund-admiralty\n"));
+    assert!(ini_adm.contains("bg=040b1c\n"));
+    assert!(ini_adm.contains("accent=c8102e\n"));
+    let dover = cat.get("osmund-dover-chalk").expect("osmund-dover-chalk");
+    let ini_dover = render_greeter_theme_ini(dover);
+    assert!(ini_dover.contains("bg=f7f5f0\n"));
+    assert!(ini_dover.contains("mode=light\n"));
+
+    // 5c. Login speed analyzer quantifies slow stock defaults vs fully optimized posture
+    let slow_audit = BootAuditReport {
+        firmware_post_ms: Some(3200),
+        hiberboot_enabled: Some(0),
+        svchost_split_kb: Some(3_800_000),
+        startup_delay_ms: None,
+        first_logon_animation: Some(1),
+        wait_to_kill_service_ms: Some("5000".into()),
+        recent_boots: boots.clone(),
+        slow_items: slow.clone(),
+        stale_runonce_bloat: vec!["CxProper".into()],
+        non_delayed_candidates: vec!["Spooler".into(), "SysMain".into()],
+        active_telemetry_autologgers: vec!["Diagtrack-Listener".into()],
+    };
+    let slow_speed = analyze_login_speed(&slow_audit);
+    assert_eq!(slow_speed.latest_boot_ms, 109545);
+    assert_eq!(slow_speed.shell_init_ms, 12106);
+    assert!(slow_speed.estimated_savings_ms >= 20_000);
+    assert_eq!(slow_speed.bottlenecks.len(), 7);
+
+    let fast_audit = BootAuditReport {
+        firmware_post_ms: Some(1800),
+        hiberboot_enabled: Some(1),
+        svchost_split_kb: Some(67_108_864),
+        startup_delay_ms: Some(0),
+        first_logon_animation: Some(0),
+        wait_to_kill_service_ms: Some("2000".into()),
+        recent_boots: vec![BootTimingSample {
+            explorer_init_ms: 420,
+            ..boots[0].clone()
+        }],
+        slow_items: Vec::new(),
+        stale_runonce_bloat: Vec::new(),
+        non_delayed_candidates: Vec::new(),
+        active_telemetry_autologgers: Vec::new(),
+    };
+    let fast_speed = analyze_login_speed(&fast_audit);
+    assert!(fast_speed.bottlenecks.is_empty());
+    assert_eq!(fast_speed.estimated_savings_ms, 0);
+
+    // 5d. Multi-monitor greeter card centering (primary monitor center, never split on bezel!)
+    // Single 1920x1080 monitor
+    assert_eq!(compute_primary_card_center(0, 0, 1920, 1080, 1920, 1080), (960, 540));
+    // Dual 1920x1080 with secondary on right (virtual 0..3840) -> primary center at x=960, NOT 1920 bezel!
+    assert_eq!(compute_primary_card_center(0, 0, 1920, 1080, 3840, 1080), (960, 540));
+    // Dual 1920x1080 with secondary on left (virtual -1920..1920) -> primary center at client x=2880!
+    assert_eq!(compute_primary_card_center(-1920, 0, 1920, 1080, 3840, 1080), (2880, 540));
 
     // 6. Security: LeastPrivilege watchdog XML & .deb path-traversal rejection
     let wd_least = build_watchdog_task_xml("Jordan", r"C:\Program Files\Obuntu\bin\obuntu-win-shell.exe", "--supervisor", false);
