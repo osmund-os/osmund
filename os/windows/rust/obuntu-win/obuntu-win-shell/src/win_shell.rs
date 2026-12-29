@@ -2844,9 +2844,9 @@ pub fn run_supervisor() -> Result<(), String> {
         c.spawn().ok()
     };
 
-    // Only seed Quickshell runtime files synchronously on first boot (when shell.json does not exist yet);
-    // on normal logons this is a single <5 us stat and background cleanup handles maintenance asynchronously.
-    if use_real_quickshell && !default_state_root().join("quickshell").join("shell.json").is_file() {
+    // Only seed Quickshell runtime files synchronously on first boot (when obuntu-menu.json does not exist yet);
+    // on normal logons this is a single <5 us stat and background cleanup refreshes diagnostics.json asynchronously.
+    if use_real_quickshell && !default_state_root().join("share/menu/obuntu-menu.json").is_file() {
         seed_quickshell_runtime_files();
     }
 

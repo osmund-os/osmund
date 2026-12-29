@@ -29,7 +29,7 @@ properties:
         description: Launch OSmund for Windows interactive setup wizard
       settings:
         GetScript: "@{ Result = (Test-Path 'C:\\Program Files\\OSmund\\bin\\osmund-win.exe') }"
-        TestScript: "Test-Path \"$env:LOCALAPPDATA\\Obuntu\\current\\theme.json\""
+        TestScript: "Test-Path \"$env:LOCALAPPDATA\\Obuntu\\current\\shell.json\""
         SetScript: |
           $exe = 'C:\Program Files\OSmund\bin\osmund-win.exe'
           if (-not (Test-Path $exe)) { $exe = 'C:\Program Files\Obuntu\bin\obuntu-win.exe' }
