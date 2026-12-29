@@ -41,12 +41,12 @@ _EXCLUDED_NS = ("obuntu-notify", "notify", "notifications", "mako", "lock", "hyp
 
 
 def _cfg_path() -> pathlib.Path:
-    import osmund_paths as _op
+    from ai import osmund_paths as _op
     return _op.resolve_read("ai-training.json", kind="config")
 
 
 def data_dir() -> pathlib.Path:
-    import osmund_paths as _op
+    from ai import osmund_paths as _op
     return _op.resolve_read("training", kind="data")
 
 

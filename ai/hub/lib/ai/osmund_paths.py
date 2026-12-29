@@ -110,7 +110,7 @@ def resolve_read(rel: str, *, kind: str) -> pathlib.Path:
 def brand_logo_path(variant: str = "scarlet") -> pathlib.Path:
     """Locate the OSmund Ring + Scarlet Arc SVG logo from `core/brand/svg/` or `/usr/share/osmund/brand/`."""
     fname = f"osmund-logo-{variant}.svg" if variant != "default" else "osmund-logo.svg"
-    repo_candidate = pathlib.Path(__file__).resolve().parents[3] / "core/brand/svg" / fname
+    repo_candidate = pathlib.Path(__file__).resolve().parents[4] / "core/brand/svg" / fname
     if repo_candidate.is_file():
         return repo_candidate
     sys_candidate = share_dir() / "brand" / fname

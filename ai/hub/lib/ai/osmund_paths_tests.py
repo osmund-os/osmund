@@ -15,7 +15,7 @@ import tempfile  # noqa: E402
 import unittest  # noqa: E402
 from unittest import mock  # noqa: E402
 
-import osmund_paths as OP  # noqa: E402
+from ai import osmund_paths as OP  # noqa: E402
 
 
 class OsmundPathsTests(unittest.TestCase):

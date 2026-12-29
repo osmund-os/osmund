@@ -87,7 +87,7 @@ REDACTED_CLASS = "[blocked sensitive app]"
 
 
 def _prefs_path() -> pathlib.Path:
-    import osmund_paths as _op
+    from ai import osmund_paths as _op
     return _op.resolve_read("pilot.json", kind="config")
 
 

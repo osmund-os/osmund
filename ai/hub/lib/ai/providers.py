@@ -53,7 +53,7 @@ def _ensure_user_bin_on_path() -> None:
 
 _ensure_user_bin_on_path()
 
-import osmund_paths as _op
+from ai import osmund_paths as _op
 
 POLICY_PATH = _op.resolve_read("ai-policy.toml", kind="etc")
 USER_CFG_DIR = pathlib.Path(os.environ.get("XDG_CONFIG_HOME", pathlib.Path.home() / ".config")) / "obuntu"

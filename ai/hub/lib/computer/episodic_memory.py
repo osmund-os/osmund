@@ -133,7 +133,7 @@ def store_dir() -> pathlib.Path:
         override = (os.environ.get(var) or "").strip()
         if override:
             return pathlib.Path(override)
-    import osmund_paths as _op
+    from ai import osmund_paths as _op
     return _op.resolve_read("pilot-memory", kind="data")
 
 

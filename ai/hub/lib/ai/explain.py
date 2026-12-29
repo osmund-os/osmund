@@ -37,7 +37,7 @@ CAP_JOURNAL_CHARS = 2800
 CAP_LINE = 300
 CAP_TOTAL = 8000
 JOURNAL_MINUTES = 10
-import osmund_paths as _op
+from ai import osmund_paths as _op
 
 DIAG_FILE = _op.resolve_read("diagnostics.json", kind="run")
 NOTIFY_CTL = "obuntu-notify-ctl"
