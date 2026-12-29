@@ -25,7 +25,8 @@ pub use doctor::LinuxDoctor;
 pub use driver::WaypilotDriver;
 pub use mcp::{LinuxComputerMcpServer, LinuxLocalMcpServer};
 pub use semantic_mcp::{
-    LinuxSemanticMcpServer, SemanticSockets, OSMUND_SEMANTIC_SERVER, OSMUND_SEMANTIC_TOOLS,
+    LinuxSemanticMcpServer, LinuxSemanticUiBackend, SemanticSockets, OSMUND_SEMANTIC_SERVER,
+    OSMUND_SEMANTIC_TOOLS,
 };
 pub use system::{HostProbe, LinuxPaths, OsReleaseInfo};
 

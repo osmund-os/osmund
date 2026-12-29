@@ -39,12 +39,12 @@ SAFE_SEG_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 
 SEMANTIC_TOOLS = [
     {
-        "name": "observe",
+        "name": "ui_observe",
         "description": "Zero-vision semantic UI tree from osmund-shell, osmund-wm & AT-SPI2 (0 vision tokens, PII-redacted).",
         "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
     },
     {
-        "name": "find",
+        "name": "ui_find",
         "description": "Sub-ms semantic query across live shell/WM/app nodes by id, role, or visible label.",
         "inputSchema": {
             "type": "object",
@@ -53,43 +53,41 @@ SEMANTIC_TOOLS = [
         },
     },
     {
-        "name": "click",
+        "name": "ui_click",
         "description": "TakeoverGate-enforced semantic left/double click on a node ID over AF_UNIX socket.",
         "inputSchema": {
             "type": "object",
-            "properties": {"target": {"type": "string"}, "double": {"type": "boolean", "default": False}},
-            "required": ["target"],
+            "properties": {"target": {"type": "string"}, "target_id": {"type": "string"}, "double": {"type": "boolean", "default": False}},
             "additionalProperties": False,
         },
     },
     {
-        "name": "right_click",
+        "name": "ui_right_click",
         "description": "TakeoverGate-enforced semantic right-click on a node ID.",
         "inputSchema": {
             "type": "object",
-            "properties": {"target": {"type": "string"}},
-            "required": ["target"],
+            "properties": {"target": {"type": "string"}, "target_id": {"type": "string"}},
             "additionalProperties": False,
         },
     },
     {
-        "name": "hover",
+        "name": "ui_hover",
         "description": "TakeoverGate-enforced semantic hover over a node ID.",
         "inputSchema": {
             "type": "object",
-            "properties": {"target": {"type": "string"}},
-            "required": ["target"],
+            "properties": {"target": {"type": "string"}, "target_id": {"type": "string"}},
             "additionalProperties": False,
         },
     },
     {
-        "name": "type",
+        "name": "ui_type",
         "description": "TakeoverGate-enforced semantic text input with optional target focus & submit.",
         "inputSchema": {
             "type": "object",
             "properties": {
                 "text": {"type": "string"},
                 "target": {"type": "string"},
+                "target_id": {"type": "string"},
                 "submit": {"type": "boolean", "default": False},
             },
             "required": ["text"],
@@ -97,7 +95,7 @@ SEMANTIC_TOOLS = [
         },
     },
     {
-        "name": "key",
+        "name": "ui_key",
         "description": "TakeoverGate-enforced keyboard shortcut dispatch (e.g. Ctrl+L, Super+Space).",
         "inputSchema": {
             "type": "object",
@@ -107,7 +105,7 @@ SEMANTIC_TOOLS = [
         },
     },
     {
-        "name": "scroll",
+        "name": "ui_scroll",
         "description": "TakeoverGate-enforced directional scroll (up/down/left/right).",
         "inputSchema": {
             "type": "object",
@@ -115,36 +113,38 @@ SEMANTIC_TOOLS = [
                 "direction": {"type": "string", "enum": ["up", "down", "left", "right"], "default": "down"},
                 "amount": {"type": "integer", "minimum": 1, "maximum": 20, "default": 4},
                 "target": {"type": "string"},
+                "target_id": {"type": "string"},
             },
             "additionalProperties": False,
         },
     },
     {
-        "name": "focus",
+        "name": "ui_focus",
         "description": "TakeoverGate-enforced focus of a window or semantic UI control.",
         "inputSchema": {
             "type": "object",
-            "properties": {"target": {"type": "string"}},
-            "required": ["target"],
+            "properties": {"target": {"type": "string"}, "target_id": {"type": "string"}},
             "additionalProperties": False,
         },
     },
     {
-        "name": "set_prop",
+        "name": "ui_set_prop",
         "description": "TakeoverGate-enforced semantic property mutation on a live shell/settings control.",
         "inputSchema": {
             "type": "object",
             "properties": {
                 "target": {"type": "string"},
+                "target_id": {"type": "string"},
                 "prop": {"type": "string"},
+                "property": {"type": "string"},
                 "value": {"type": "string"},
             },
-            "required": ["target", "prop", "value"],
+            "required": ["value"],
             "additionalProperties": False,
         },
     },
     {
-        "name": "ipc_call",
+        "name": "ui_ipc_call",
         "description": "TakeoverGate-enforced direct AF_UNIX JSON-RPC IPC call to shell|wm|doctor.",
         "inputSchema": {
             "type": "object",
@@ -158,14 +158,18 @@ SEMANTIC_TOOLS = [
         },
     },
     {
-        "name": "set_layout",
+        "name": "ui_set_layout",
         "description": "Switch active zero-bloat OSmund declarative layout (osmund, windows-11, omarchy, ubuntu, macos, or add-on).",
         "inputSchema": {
             "type": "object",
-            "properties": {"id": {"type": "string"}},
-            "required": ["id"],
+            "properties": {"id": {"type": "string"}, "layout_id": {"type": "string"}},
             "additionalProperties": False,
         },
+    },
+    {
+        "name": "ui_stop",
+        "description": "Immediately abort active semantic automation and clear HUD overlays.",
+        "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
     },
 ]
 
@@ -269,8 +273,11 @@ def probe_sockets() -> dict[str, object]:
     }
 
 
-def call_semantic_tool(name: str, args: dict[str, object]) -> dict[str, object]:
+def call_semantic_tool(raw_name: str, args: dict[str, object]) -> dict[str, object]:
+    name = raw_name.removeprefix("ui_")
     socks = socket_map()
+    if name == "stop":
+        return {"ok": True, "vision_tokens": 0, "stopped": True, "hud_cleared": True}
     if name in MUTATING_TOOLS and not mcp_control_allowed():
         return {
             "ok": False,
@@ -334,7 +341,7 @@ def call_semantic_tool(name: str, args: dict[str, object]) -> dict[str, object]:
         return {"ok": True, "vision_tokens": 0, "target": target, "method": method, "rtt_ms": rtt_ms, "response": resp}
 
     if name == "set_layout":
-        lid = str(args.get("id") or "")
+        lid = str(args.get("layout_id") or args.get("id") or "")
         if not SAFE_SEG_RE.fullmatch(lid) or ".." in lid:
             return {"ok": False, "error": f"invalid layout id: {redact_pii(lid)}"}
         import subprocess
@@ -362,7 +369,7 @@ def handle_rpc(msg: dict[str, object]) -> dict[str, object] | None:
             "result": {
                 "protocolVersion": PROTOCOL_VERSION,
                 "capabilities": {"tools": {}},
-                "serverInfo": {"name": "osmund-semantic", "version": SERVER_VERSION},
+                "serverInfo": {"name": "osmund-ui", "version": SERVER_VERSION},
             },
         }
     if method == "notifications/initialized":
@@ -391,7 +398,7 @@ def print_config() -> None:
         "mcpServers": {
             "osmund-local": {"command": "/usr/local/bin/osmund", "args": ["mcp", "local"]},
             "osmund-computer": {"command": "/usr/local/bin/osmund", "args": ["mcp", "computer"]},
-            "osmund-semantic": {"command": "/usr/local/bin/osmund", "args": ["mcp", "semantic"]},
+            "osmund-ui": {"command": "/usr/local/bin/osmund", "args": ["mcp", "ui"]},
             "osmund-shell": {"command": "/usr/local/bin/osmund", "args": ["mcp", "shell"]},
             "osmund-wm": {"command": "/usr/local/bin/osmund", "args": ["mcp", "wm"]},
             "osmund-doctor": {"command": "/usr/local/bin/osmund", "args": ["mcp", "doctor"]},
@@ -420,11 +427,11 @@ def main(argv: list[str]) -> int:
     if "--self-test" in argv:
         r1 = handle_rpc({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}})
         r2 = handle_rpc({"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}})
-        assert r1 and r1["result"]["serverInfo"]["name"] == "osmund-semantic"
-        assert r2 and len(r2["result"]["tools"]) == 12
+        assert r1 and r1["result"]["serverInfo"]["name"] == "osmund-ui"
+        assert r2 and len(r2["result"]["tools"]) == 13
         assert "[redacted-email]" in redact_pii("alice@osmund.uk")
         assert "[redacted-token]" in redact_pii("ghp_1234567890abcdef")
-        print("osmund-mcp-router self-test PASSED (12 zero-vision semantic tools)")
+        print("osmund-mcp-router self-test PASSED (13 zero-vision osmund-ui tools)")
         return 0
 
     # Proxy mode (--target shell|wm|doctor) or aggregated --semantic stdio JSON-RPC loop

@@ -10,9 +10,10 @@ use std::process::{Command, Stdio};
 
 use osmund_core::{builtin_osmund_themes, SecurityAuditor};
 use osmund_linux::{
-    LinuxAdapter, LinuxComputerMcpServer, LinuxLocalMcpServer, LinuxPaths, WaypilotDriver,
+    LinuxAdapter, LinuxComputerMcpServer, LinuxLocalMcpServer, LinuxPaths, LinuxSemanticUiBackend,
+    SemanticSockets, WaypilotDriver,
 };
-use osmund_mcp::{McpToolProvider, SafetyPolicy};
+use osmund_mcp::{new_semantic_mcp_provider, McpToolProvider, SafetyPolicy};
 
 fn repo_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -48,6 +49,24 @@ fn mcp_servers_match_canonical_core_mcp_contract() {
         assert!(
             contract.contains(&format!("\"{tool}\"")),
             "computer tool {tool} missing from core/mcp-spec/osmund-mcp-contract.json"
+        );
+    }
+
+    let ui = new_semantic_mcp_provider(
+        LinuxSemanticUiBackend::new(
+            LinuxAdapter::from_paths(LinuxPaths::rooted("/nonexistent")),
+            WaypilotDriver::new(SafetyPolicy::default()),
+            SemanticSockets::from_runtime_dir("/nonexistent"),
+        ),
+        SafetyPolicy::default(),
+    );
+    assert_eq!(ui.server_name(), "osmund-ui");
+    assert_eq!(ui.tool_names().len(), 13);
+    assert!(contract.contains("\"osmund-ui\""));
+    for tool in ui.tool_names() {
+        assert!(
+            contract.contains(&format!("\"{tool}\"")),
+            "ui tool {tool} missing from core/mcp-spec/osmund-mcp-contract.json"
         );
     }
 }
@@ -141,4 +160,33 @@ fn cli_binary_status_audit_doctor_theme_snapshot_and_mcp_stdio() {
     assert_eq!(lines.len(), 2);
     assert!(lines[0].contains("\"name\":\"osmund-local\""));
     assert!(lines[1].contains("obuntu_security_audit"));
+
+    // End-to-end Zero-Vision `osmund-ui` MCP stdio round-trip (13 canonical `ui_*` tools)
+    let mut ui_child = Command::new(bin)
+        .args(["mcp-stdio", "--ui", "--synthetic"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    {
+        let stdin = ui_child.stdin.as_mut().unwrap();
+        writeln!(
+            stdin,
+            "{{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{{\"protocolVersion\":\"2025-06-18\"}}}}"
+        )
+        .unwrap();
+        writeln!(
+            stdin,
+            "{{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\",\"params\":{{}}}}"
+        )
+        .unwrap();
+    }
+    let ui_out = ui_child.wait_with_output().unwrap();
+    assert!(ui_out.status.success());
+    let ui_lines: Vec<&str> = std::str::from_utf8(&ui_out.stdout).unwrap().lines().collect();
+    assert_eq!(ui_lines.len(), 2);
+    assert!(ui_lines[0].contains("\"name\":\"osmund-ui\""));
+    assert!(ui_lines[1].contains("ui_observe"));
+    assert!(ui_lines[1].contains("ui_set_layout"));
+    assert!(ui_lines[1].contains("ui_stop"));
 }

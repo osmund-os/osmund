@@ -164,12 +164,12 @@ case "$cmd" in
   mcp)
     sub="${1:-}"
     case "$sub" in
-      semantic)
+      ui|semantic)
         shift
         if tool="$(find_tool osmund-linux)"; then
-          exec "$tool" mcp-stdio --semantic "$@"
+          exec "$tool" mcp-stdio --ui "$@"
         fi
-        exec_tool osmund-mcp-router --semantic "$@"
+        exec_tool osmund-mcp-router --ui "$@"
         ;;
       shell)
         shift

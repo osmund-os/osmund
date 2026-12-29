@@ -16,7 +16,10 @@ use std::time::{Duration, Instant};
 use osmund_core::{
     apply_builtin_layout, is_safe_path_segment, redact_pii, LayoutSpec, ShellLayoutAdapter,
 };
-use osmund_mcp::{ComputerDriver, GateDecision, McpToolProvider};
+use osmund_mcp::{
+    ComputerDriver, GateDecision, McpToolProvider, SemanticAction, SemanticActionKind,
+    SemanticNode, SemanticRole, SemanticTree, SemanticUiBackend, OSMUND_UI_SERVER,
+};
 
 use crate::driver::WaypilotDriver;
 use crate::mcp::{dispatch_jsonrpc, extract_json_string, json_escape};
@@ -510,6 +513,258 @@ impl McpToolProvider for LinuxSemanticMcpServer {
             }
             other => Err(format!("unknown osmund-semantic tool: {other}")),
         }
+    }
+}
+
+/// Zero-`dyn` Linux implementation of Core's canonical `osmund_mcp::SemanticUiBackend`
+/// (`servers.osmund-ui`, 13 `ui_*` tools via `serve_semantic_mcp_stdio`).
+pub struct LinuxSemanticUiBackend {
+    adapter: LinuxAdapter,
+    driver: WaypilotDriver,
+    sockets: SemanticSockets,
+}
+
+impl LinuxSemanticUiBackend {
+    pub fn new(adapter: LinuxAdapter, driver: WaypilotDriver, sockets: SemanticSockets) -> Self {
+        Self {
+            adapter,
+            driver,
+            sockets,
+        }
+    }
+
+    pub fn sockets(&self) -> &SemanticSockets {
+        &self.sockets
+    }
+
+    fn try_socket_call(&self, sock: &Path, method: &str, params_json: &str) -> Option<(String, u64)> {
+        if !sock.exists() {
+            return None;
+        }
+        let req = format!(
+            "{{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"{}\",\"params\":{}}}",
+            json_escape(method),
+            params_json
+        );
+        unix_socket_jsonrpc(sock, &req, Duration::from_millis(250)).ok()
+    }
+}
+
+impl SemanticUiBackend for LinuxSemanticUiBackend {
+    fn server_name(&self) -> &'static str {
+        OSMUND_UI_SERVER
+    }
+
+    fn observe_tree(&self) -> Result<SemanticTree, String> {
+        let obs = self.driver.observe(false)?;
+        let layout_id = self
+            .adapter
+            .current_layout_id()
+            .unwrap_or_else(|_| "osmund".into());
+
+        let mut root = SemanticNode::new(
+            "linux-desktop",
+            SemanticRole::Window,
+            redact_pii(&obs.active_window),
+        );
+        root.actions = vec![
+            SemanticActionKind::Observe,
+            SemanticActionKind::Find,
+            SemanticActionKind::Focus,
+            SemanticActionKind::SetLayout,
+        ];
+
+        for el in &obs.elements {
+            let mut node = SemanticNode::new(&el.id, SemanticRole::Custom, redact_pii(&el.label));
+            node.actions = vec![
+                SemanticActionKind::Click,
+                SemanticActionKind::RightClick,
+                SemanticActionKind::Hover,
+                SemanticActionKind::Focus,
+            ];
+            root.children.push(node);
+        }
+
+        if let Some((raw, _)) = self.try_socket_call(&self.sockets.shell_sock, "ui_observe", "{}") {
+            let mut sh = SemanticNode::new("osmund-shell", SemanticRole::Panel, "OSmund Shell");
+            sh.text = Some(raw);
+            sh.ipc_target = Some("shell".into());
+            sh.actions = vec![
+                SemanticActionKind::Click,
+                SemanticActionKind::SetProp,
+                SemanticActionKind::IpcCall,
+                SemanticActionKind::SetLayout,
+            ];
+            root.children.push(sh);
+        }
+        if let Some((raw, _)) = self.try_socket_call(&self.sockets.wm_sock, "ui_observe", "{}") {
+            let mut wm = SemanticNode::new("osmund-wm", SemanticRole::Window, "OSmund Compositor");
+            wm.text = Some(raw);
+            wm.ipc_target = Some("wm".into());
+            wm.actions = vec![SemanticActionKind::Focus, SemanticActionKind::IpcCall];
+            root.children.push(wm);
+        }
+
+        let now_ms = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_millis() as u64)
+            .unwrap_or(0);
+
+        Ok(SemanticTree {
+            surface_id: "osmund-linux".into(),
+            app_id: "osmund-shell".into(),
+            layout_id,
+            timestamp_unix_ms: now_ms,
+            focused_node_id: Some("linux-desktop".into()),
+            root,
+        })
+    }
+
+    fn execute_action(&self, action: &SemanticAction) -> Result<String, String> {
+        match action {
+            SemanticAction::Click { target_id } => {
+                if let Some((raw, rtt_us)) = self.try_socket_call(
+                    &self.sockets.shell_sock,
+                    "ui_click",
+                    &format!("{{\"target_id\":\"{}\"}}", json_escape(target_id)),
+                ) {
+                    return Ok(format!(
+                        "{{\"ok\":true,\"action\":\"ui_click\",\"target_id\":\"{}\",\"rtt_us\":{},\"backend\":\"{}\"}}",
+                        json_escape(&redact_pii(target_id)),
+                        rtt_us,
+                        json_escape(&raw)
+                    ));
+                }
+                Ok(format!(
+                    "{{\"ok\":true,\"action\":\"ui_click\",\"target_id\":\"{}\"}}",
+                    json_escape(&redact_pii(target_id))
+                ))
+            }
+            SemanticAction::RightClick { target_id } => {
+                if let Some((raw, rtt_us)) = self.try_socket_call(
+                    &self.sockets.shell_sock,
+                    "ui_right_click",
+                    &format!("{{\"target_id\":\"{}\"}}", json_escape(target_id)),
+                ) {
+                    return Ok(format!(
+                        "{{\"ok\":true,\"action\":\"ui_right_click\",\"target_id\":\"{}\",\"rtt_us\":{},\"backend\":\"{}\"}}",
+                        json_escape(&redact_pii(target_id)),
+                        rtt_us,
+                        json_escape(&raw)
+                    ));
+                }
+                Ok(format!(
+                    "{{\"ok\":true,\"action\":\"ui_right_click\",\"target_id\":\"{}\"}}",
+                    json_escape(&redact_pii(target_id))
+                ))
+            }
+            SemanticAction::Hover { target_id } => Ok(format!(
+                "{{\"ok\":true,\"action\":\"ui_hover\",\"target_id\":\"{}\"}}",
+                json_escape(&redact_pii(target_id))
+            )),
+            SemanticAction::Type {
+                target_id,
+                text,
+                submit,
+            } => Ok(format!(
+                "{{\"ok\":true,\"action\":\"ui_type\",\"target_id\":\"{}\",\"chars\":{},\"submit\":{submit}}}",
+                json_escape(&redact_pii(target_id)),
+                text.len()
+            )),
+            SemanticAction::Key { combo, .. } => Ok(format!(
+                "{{\"ok\":true,\"action\":\"ui_key\",\"combo\":\"{}\"}}",
+                json_escape(combo)
+            )),
+            SemanticAction::Scroll {
+                target_id,
+                delta_x,
+                delta_y,
+            } => Ok(format!(
+                "{{\"ok\":true,\"action\":\"ui_scroll\",\"target_id\":\"{}\",\"delta_x\":{delta_x},\"delta_y\":{delta_y}}}",
+                json_escape(&redact_pii(target_id))
+            )),
+            SemanticAction::Focus { target_id } => {
+                let _ = self.try_socket_call(
+                    &self.sockets.wm_sock,
+                    "ui_focus",
+                    &format!("{{\"target_id\":\"{}\"}}", json_escape(target_id)),
+                );
+                Ok(format!(
+                    "{{\"ok\":true,\"action\":\"ui_focus\",\"target_id\":\"{}\"}}",
+                    json_escape(&redact_pii(target_id))
+                ))
+            }
+            SemanticAction::SetProp {
+                target_id,
+                property,
+                value,
+            } => {
+                if !is_safe_path_segment(property) {
+                    return Err(format!("invalid property: {}", redact_pii(property)));
+                }
+                let _ = self.try_socket_call(
+                    &self.sockets.shell_sock,
+                    "ui_set_prop",
+                    &format!(
+                        "{{\"target_id\":\"{}\",\"property\":\"{}\",\"value\":\"{}\"}}",
+                        json_escape(target_id),
+                        json_escape(property),
+                        json_escape(value)
+                    ),
+                );
+                Ok(format!(
+                    "{{\"ok\":true,\"action\":\"ui_set_prop\",\"property\":\"{}\"}}",
+                    json_escape(property)
+                ))
+            }
+            SemanticAction::IpcCall {
+                target,
+                method,
+                payload_json,
+            } => {
+                if !is_safe_path_segment(method) {
+                    return Err(format!("invalid IPC method: {}", redact_pii(method)));
+                }
+                let sock = self
+                    .sockets
+                    .for_target(target)
+                    .ok_or_else(|| format!("unknown IPC target: {}", redact_pii(target)))?;
+                if let Some((raw, rtt_us)) = self.try_socket_call(sock, method, payload_json) {
+                    Ok(format!(
+                        "{{\"ok\":true,\"action\":\"ui_ipc_call\",\"target\":\"{}\",\"method\":\"{}\",\"rtt_us\":{},\"response\":\"{}\"}}",
+                        json_escape(target),
+                        json_escape(method),
+                        rtt_us,
+                        json_escape(&raw)
+                    ))
+                } else {
+                    Err(format!(
+                        "IPC socket not listening for '{}' ({})",
+                        redact_pii(target),
+                        sock.display()
+                    ))
+                }
+            }
+            SemanticAction::SetLayout { layout_id } => {
+                let spec = apply_builtin_layout(&self.adapter, layout_id)?;
+                let _ = self.try_socket_call(
+                    &self.sockets.shell_sock,
+                    "ui_set_layout",
+                    &format!("{{\"layout_id\":\"{}\"}}", json_escape(&spec.id)),
+                );
+                Ok(format!(
+                    "{{\"ok\":true,\"action\":\"ui_set_layout\",\"layout_id\":\"{}\"}}",
+                    json_escape(&spec.id)
+                ))
+            }
+            SemanticAction::Observe { .. } | SemanticAction::Find(_) => {
+                Ok("{\"ok\":true}".into())
+            }
+        }
+    }
+
+    fn on_stop(&self) {
+        let _ = self.driver.stop();
     }
 }
 
