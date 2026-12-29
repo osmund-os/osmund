@@ -278,6 +278,25 @@ def main() -> int:
         if hex_token not in dist_tokens.upper():
             errors.append(f"tokens.css missing required OSmund brand token {hex_token}")
 
+    # Enforce strict OSmund rebranding across all rendered HTML pages:
+    # legacy "Obuntu" may appear ONLY ONCE across the entire site (the single "Formerly Obuntu" note on index.html).
+    legacy_hits: list[tuple[str, int]] = []
+    for rel in all_html:
+        path = DIST_DIR / rel
+        if not path.is_file():
+            continue
+        html_text = path.read_text(encoding="utf-8")
+        matches = re.findall(r"obuntu", html_text, flags=re.IGNORECASE)
+        if matches:
+            legacy_hits.append((rel, len(matches)))
+            if rel != "index.html" or len(matches) != 1 or "Formerly Obuntu" not in html_text:
+                errors.append(
+                    f"{rel}: unexpected legacy 'obuntu' mention ({len(matches)} hits); "
+                    "only a single 'Formerly Obuntu' note on index.html is permitted"
+                )
+    if sum(c for _, c in legacy_hits) != 1:
+        errors.append(f"Expected exactly 1 'Formerly Obuntu' mention across site/dist HTML, found {legacy_hits}")
+
     if errors:
         print("SITE VALIDATION FAILED:", file=sys.stderr)
         for err in errors:

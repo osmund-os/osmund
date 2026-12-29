@@ -84,21 +84,18 @@
 <section class="section">
   <div class="container grid-2" style="align-items: start;">
     <div>
-      <span class="eyebrow">Zero-Breakage Package Migration</span>
+      <span class="eyebrow">Signed Package Repository</span>
       <h2 style="font-size: clamp(1.6rem, 2.8vw, 2.2rem); margin-top: 14px;">
         Native <code>osmund-*</code> APT Repository
       </h2>
       <p class="lead" style="margin-top: 12px;">
-        Already running legacy Obuntu? You do not need to reinstall. Our APT repository ships
-        clean Debian transitional packages (<code>Provides:/Replaces:/Breaks:</code>) that upgrade
-        <code>obuntu-*</code> smoothly to <code>osmund-*</code>, while keeping
-        <code>/dists/*</code>, <code>/pool/*</code>, and <code>/*.gpg</code> serving
-        <code>200 OK</code> on <code>osmund.uk</code>, <code>osmund.dev</code>, and
-        <code>obuntu.dev</code>.
+        Install directly onto any Ubuntu 26.04 LTS system without reinstalling. Our signed APT
+        repository delivers clean <code>osmund-*</code> packages with seamless automatic upgrades
+        and zero disruption to existing machines.
       </p>
       <ul class="check-list" style="margin-top: 18px;">
         <li><strong>Signed GPG keyring</strong> verified automatically by APT.</li>
-        <li><strong>Zero broken Ubuntu machines</strong> during the Obuntu &rarr; OSmund transition.</li>
+        <li><strong>Zero-breakage upgrades</strong> with automatic Btrfs pre-upgrade snapshots.</li>
         <li><strong>Audited <code>osmund doctor --fix</code></strong> repairs stale configs and verifies CE+ controls.</li>
       </ul>
     </div>

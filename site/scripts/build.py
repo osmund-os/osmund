@@ -330,7 +330,7 @@ def render_page(meta: dict, body_html: str) -> str:
 
       <div class="footer-bottom">
         <span>&copy; 2026 OSmund Project &middot; Canonical home: <strong>https://osmund.uk/</strong></span>
-        <span class="mono" style="font-size: 0.78rem;">APT endpoints preserved on osmund.uk, osmund.dev &amp; legacy obuntu.dev</span>
+        <span class="mono" style="font-size: 0.78rem;">Signed APT repository: https://osmund.uk/</span>
       </div>
     </div>
   </footer>
