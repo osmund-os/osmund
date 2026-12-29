@@ -6,7 +6,17 @@
 //! monomorphised associated types (`#[inline(always)]`) so LLVM emits identical machine
 //! code to hand-written OS calls.
 
-use osmund_core::{redact_pii, OsKind};
+pub mod damage;
+pub mod headless;
+
+use osmund_core::{redact_pii, GlassSpec, OsKind, OSMUND_LIQUID_GLASS_DARK, OSMUND_LIQUID_GLASS_LIGHT};
+
+pub use damage::{BackdropBlurSpec, BlurAlgorithm, DamageRect, DamageRegion, MAX_DAMAGE_RECTS};
+pub use headless::{
+    present_and_verify_headless, BgraImage, HeadlessFrameVerification, HeadlessReadbackBackend,
+    ImageDiffReport, MotionEasing, MotionSpec, SceneSnapshot, SceneSnapshotBackend, SemanticBounds,
+    SemanticNodeSnapshot, SemanticRole, MOTION_FAST, MOTION_NORMAL, MOTION_PULSE, MOTION_SLOW,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum GuestBinaryFormat {
@@ -188,11 +198,37 @@ pub enum InputEvent {
 }
 
 /// Native window backdrop material requested by `mac-aot` (NSVisualEffectView / Liquid Glass),
-/// `win-aot` (DWM Acrylic / Mica / Liquid Glass), and `osmund-mobile`.
+/// `win-aot` (DWM Acrylic / Mica / Liquid Glass), `osmund-shell`, `osmund-wm`, and `osmund-mobile`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum SurfaceMaterial {
     Solid,
     LiquidGlass { radius_px: u16, dark: bool },
+}
+
+impl SurfaceMaterial {
+    /// Builds a `LiquidGlass` material directly from a canonical `osmund_core::GlassSpec`.
+    #[inline(always)]
+    pub const fn liquid_glass_from_spec(glass: &GlassSpec, dark: bool) -> Self {
+        Self::LiquidGlass {
+            radius_px: glass.radius,
+            dark,
+        }
+    }
+
+    /// Returns the canonical Dual-Kawase backdrop blur contract for Liquid Glass surfaces,
+    /// or `None` for solid surfaces (zero blur GPU cost).
+    #[inline]
+    pub fn backdrop_blur(self) -> Option<BackdropBlurSpec> {
+        match self {
+            Self::Solid => None,
+            Self::LiquidGlass { dark: true, .. } => {
+                Some(BackdropBlurSpec::from_glass_spec(&OSMUND_LIQUID_GLASS_DARK))
+            }
+            Self::LiquidGlass { dark: false, .. } => {
+                Some(BackdropBlurSpec::from_glass_spec(&OSMUND_LIQUID_GLASS_LIGHT))
+            }
+        }
+    }
 }
 
 /// Native window chrome hint for unified desktop/mobile presentation.
@@ -278,6 +314,18 @@ pub trait SurfaceBackend {
 /// Zero-`dyn` swapchain / compositor frame presenter implemented statically per host OS.
 pub trait PresentationBackend {
     fn present_frame(&mut self, handle: u64, frame: FramePresentation) -> Result<(), String>;
+
+    /// Presents a frame with up to 8 partial-damage rects for Dual-Kawase backdrop blur
+    /// and lock-free atlas updates (`osmund-wm`, `osmund-shell`, Flea).
+    #[inline]
+    fn present_damaged(
+        &mut self,
+        handle: u64,
+        frame: FramePresentation,
+        _damage: DamageRegion,
+    ) -> Result<(), String> {
+        self.present_frame(handle, frame)
+    }
 }
 
 /// Zero-`dyn` host clipboard bridge for guest AOT apps.
