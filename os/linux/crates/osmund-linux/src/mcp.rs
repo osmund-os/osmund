@@ -88,7 +88,7 @@ fn negotiate_protocol_version(line: &str) -> &'static str {
     SUPPORTED_PROTOCOL_VERSIONS[0]
 }
 
-fn dispatch_jsonrpc<P: McpToolProvider>(provider: &P, line: &str) -> String {
+pub(crate) fn dispatch_jsonrpc<P: McpToolProvider>(provider: &P, line: &str) -> String {
     let trimmed = line.trim();
     let id_raw = extract_json_id(trimmed).unwrap_or_else(|| "null".into());
     let Some(method) = extract_json_string(trimmed, "method") else {

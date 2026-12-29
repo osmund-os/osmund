@@ -7,6 +7,7 @@
 pub mod doctor;
 pub mod driver;
 pub mod mcp;
+pub mod semantic_mcp;
 pub mod system;
 
 use std::cell::RefCell;
@@ -14,14 +15,18 @@ use std::fs;
 use std::path::PathBuf;
 
 use osmund_core::{
-    builtin_osmund_themes, AuditFinding, AuditReport, CePlusControl, ControlStatus, HealthSnapshot,
-    OsAdapter, OsKind, SecurityAuditor, SystemSnapshot, ThemePalette, ThemeTarget,
-    CE_PLUS_STANDARD, OSMUND_ADMIRALTY,
+    builtin_layouts, builtin_osmund_themes, is_safe_path_segment, AuditFinding, AuditReport,
+    CePlusControl, ControlStatus, HealthSnapshot, LayoutSpec, OsAdapter, OsKind, SecurityAuditor,
+    ShellLayoutAdapter, SystemSnapshot, ThemePalette, ThemeTarget, CE_PLUS_STANDARD,
+    DEFAULT_LAYOUT_ID, OSMUND_ADMIRALTY,
 };
 
 pub use doctor::LinuxDoctor;
 pub use driver::WaypilotDriver;
 pub use mcp::{LinuxComputerMcpServer, LinuxLocalMcpServer};
+pub use semantic_mcp::{
+    LinuxSemanticMcpServer, SemanticSockets, OSMUND_SEMANTIC_SERVER, OSMUND_SEMANTIC_TOOLS,
+};
 pub use system::{HostProbe, LinuxPaths, OsReleaseInfo};
 
 /// Canonical APT origin URI for OSmund Linux (Ubuntu 26.04 LTS).
@@ -80,6 +85,96 @@ impl LinuxAdapter {
 
     fn current_theme_file(&self) -> PathBuf {
         self.paths.state_dir.join("current-theme")
+    }
+
+    fn current_layout_file(&self) -> PathBuf {
+        self.paths.state_dir.join("current/layout.json")
+    }
+
+    fn addon_layouts_dir(&self) -> PathBuf {
+        self.paths.state_dir.join("layouts")
+    }
+}
+
+impl ShellLayoutAdapter for LinuxAdapter {
+    fn apply_layout(&self, spec: &LayoutSpec) -> Result<(), String> {
+        if !spec.is_valid() {
+            return Err(format!("invalid layout spec '{}'", spec.id));
+        }
+        let target = self.current_layout_file();
+        if let Some(parent) = target.parent() {
+            fs::create_dir_all(parent)
+                .map_err(|e| format!("failed to create layout dir: {e}"))?;
+        }
+        let json = spec.to_layout_json();
+        if fs::read_to_string(&target).ok().as_deref() == Some(json.as_str()) {
+            return Ok(());
+        }
+        let tmp = target.with_extension("json.tmp");
+        fs::write(&tmp, json).map_err(|e| format!("failed to write temp layout: {e}"))?;
+        fs::rename(&tmp, &target).map_err(|e| format!("failed to replace layout.json: {e}"))?;
+        Ok(())
+    }
+
+    fn current_layout_id(&self) -> Result<String, String> {
+        match fs::read_to_string(self.current_layout_file()) {
+            Ok(raw) => match LayoutSpec::from_layout_json(&raw) {
+                Ok(spec) => Ok(spec.id),
+                Err(_) => Ok(DEFAULT_LAYOUT_ID.to_string()),
+            },
+            Err(_) => Ok(DEFAULT_LAYOUT_ID.to_string()),
+        }
+    }
+
+    fn list_layouts(&self) -> Result<Vec<LayoutSpec>, String> {
+        let mut all = builtin_layouts();
+        let dir = self.addon_layouts_dir();
+        if let Ok(entries) = fs::read_dir(&dir) {
+            let mut paths: Vec<PathBuf> = entries
+                .filter_map(|e| e.ok().map(|ent| ent.path()))
+                .filter(|p| p.extension().and_then(|s| s.to_str()) == Some("json"))
+                .collect();
+            paths.sort();
+            for p in paths {
+                if let Ok(raw) = fs::read_to_string(&p) {
+                    if let Ok(spec) = LayoutSpec::from_layout_json(&raw) {
+                        if spec.id != DEFAULT_LAYOUT_ID && !all.iter().any(|b| b.id == spec.id) {
+                            all.push(spec);
+                        }
+                    }
+                }
+            }
+        }
+        Ok(all)
+    }
+
+    fn install_addon_layout(&self, spec: &LayoutSpec) -> Result<(), String> {
+        if !spec.is_valid() {
+            return Err(format!("invalid add-on layout '{}'", spec.id));
+        }
+        if spec.id == DEFAULT_LAYOUT_ID {
+            return Err("cannot overwrite default 'osmund' layout".into());
+        }
+        let dir = self.addon_layouts_dir();
+        fs::create_dir_all(&dir).map_err(|e| format!("failed to create layouts dir: {e}"))?;
+        let dst = dir.join(format!("{}.json", spec.id));
+        fs::write(&dst, spec.to_layout_json())
+            .map_err(|e| format!("failed to save add-on layout: {e}"))?;
+        Ok(())
+    }
+
+    fn remove_addon_layout(&self, id: &str) -> Result<(), String> {
+        if !is_safe_path_segment(id) {
+            return Err(format!("invalid layout id '{id}'"));
+        }
+        if id == DEFAULT_LAYOUT_ID {
+            return Err("cannot remove default 'osmund' layout".into());
+        }
+        let dst = self.addon_layouts_dir().join(format!("{id}.json"));
+        if dst.is_file() {
+            fs::remove_file(&dst).map_err(|e| format!("failed to remove add-on layout: {e}"))?;
+        }
+        Ok(())
     }
 }
 

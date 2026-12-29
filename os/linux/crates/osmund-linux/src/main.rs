@@ -9,13 +9,14 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use osmund_core::{
-    apply_builtin_theme, builtin_osmund_themes, health_snapshot_redacted, OsAdapter,
-    SecurityAuditor, ThemeTarget,
+    apply_builtin_layout, apply_builtin_theme, builtin_osmund_themes, health_snapshot_redacted,
+    OsAdapter, SecurityAuditor, ShellLayoutAdapter, ThemeTarget,
 };
 use osmund_linux::mcp::json_escape;
 use osmund_linux::{
     LinuxAdapter, LinuxComputerMcpServer, LinuxDoctor, LinuxLocalMcpServer, LinuxPaths,
-    WaypilotDriver, LEGACY_OBUNTU_APT_URI, OSMUND_APT_URI, PACKAGE_MIGRATION_MAP,
+    LinuxSemanticMcpServer, SemanticSockets, WaypilotDriver, LEGACY_OBUNTU_APT_URI, OSMUND_APT_URI,
+    PACKAGE_MIGRATION_MAP,
 };
 use osmund_mcp::{McpToolProvider, SafetyPolicy};
 
@@ -299,11 +300,80 @@ fn run_cli(args: &[String]) -> Result<ExitCode, String> {
             }
             Ok(ExitCode::SUCCESS)
         }
+        "layout" => {
+            let sub = rest
+                .iter()
+                .find(|a| !a.starts_with("--"))
+                .map(String::as_str)
+                .unwrap_or("current");
+            match sub {
+                "list" => {
+                    let all = adapter.list_layouts()?;
+                    if as_json {
+                        let items: Vec<String> = all.iter().map(|l| l.to_layout_json()).collect();
+                        println!("{{\"layouts\":[{}]}}", items.join(","));
+                    } else {
+                        for l in all {
+                            println!("{} ({}) — {}", l.id, l.display_name, l.description);
+                        }
+                    }
+                    Ok(ExitCode::SUCCESS)
+                }
+                "current" => {
+                    let cur = adapter.current_layout_id()?;
+                    if as_json {
+                        println!("{{\"active_layout\":\"{}\"}}", json_escape(&cur));
+                    } else {
+                        println!("{cur}");
+                    }
+                    Ok(ExitCode::SUCCESS)
+                }
+                "set" => {
+                    let id = rest
+                        .iter()
+                        .filter(|a| !a.starts_with("--"))
+                        .nth(1)
+                        .ok_or_else(|| "layout set requires <id>".to_string())?;
+                    let applied = apply_builtin_layout(&adapter, id)?;
+                    if as_json {
+                        println!("{}", applied.to_layout_json());
+                    } else {
+                        println!("Applied layout: {} ({})", applied.id, applied.display_name);
+                    }
+                    Ok(ExitCode::SUCCESS)
+                }
+                other => {
+                    let applied = apply_builtin_layout(&adapter, other)?;
+                    if as_json {
+                        println!("{}", applied.to_layout_json());
+                    } else {
+                        println!("Applied layout: {} ({})", applied.id, applied.display_name);
+                    }
+                    Ok(ExitCode::SUCCESS)
+                }
+            }
+        }
         "mcp-stdio" => {
+            let semantic_mode = has_flag(rest, "--semantic");
             let computer_mode = has_flag(rest, "--computer");
             let stdin = io::stdin();
             let mut stdout = io::stdout();
-            if computer_mode {
+            if semantic_mode {
+                let server = LinuxSemanticMcpServer::new(
+                    adapter,
+                    WaypilotDriver::new(SafetyPolicy::default()),
+                    SemanticSockets::from_env(),
+                );
+                for line in stdin.lock().lines() {
+                    let line = line.map_err(|e| format!("stdin read failed: {e}"))?;
+                    if line.trim().is_empty() {
+                        continue;
+                    }
+                    writeln!(stdout, "{}", server.handle_jsonrpc_line(&line))
+                        .map_err(|e| format!("stdout write failed: {e}"))?;
+                    stdout.flush().map_err(|e| format!("stdout flush failed: {e}"))?;
+                }
+            } else if computer_mode {
                 let server = LinuxComputerMcpServer::new(WaypilotDriver::new(SafetyPolicy::default()));
                 for line in stdin.lock().lines() {
                     let line = line.map_err(|e| format!("stdin read failed: {e}"))?;
@@ -354,9 +424,10 @@ USAGE:\n\
   osmund-linux audit [--ce-plus] [--json] [--synthetic | --root <dir>]\n\
   osmund-linux doctor [--fix [--apply]] [--json] [--synthetic | --root <dir>]\n\
   osmund-linux theme [list | current | dark | light | <id>] [--json] [--root <dir>]\n\
+  osmund-linux layout [list | current | set <id>] [--json] [--root <dir>]\n\
   osmund-linux snapshot [list | create --description <desc>] [--json] [--root <dir>]\n\
   osmund-linux package-migration [--json]\n\
-  osmund-linux mcp-stdio [--computer] [--synthetic | --root <dir>]",
+  osmund-linux mcp-stdio [--semantic | --computer] [--synthetic | --root <dir>]",
         env!("CARGO_PKG_VERSION")
     );
 }
