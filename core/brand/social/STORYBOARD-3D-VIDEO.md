@@ -29,6 +29,8 @@ Save rendered MP4s into `core/brand/social/clips/` as `clip01.mp4` through `clip
 
 ---
 
+> **Pronunciation Guide:** **OSmund** = *OZ-mund* (`/ˈɒzmənd/`). **Obuntu** = *Oh-BOON-too* (same as *Ubuntu*, starting with an **O** instead of **U**).
+
 ## Assemble Final Film (`clip01..04.mp4` + Voiceover + Subtle OSmund Finale Lockup)
 
 ```bash
