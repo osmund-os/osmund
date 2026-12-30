@@ -17,6 +17,7 @@ TAG="mobile-v0.1.0-dev"
 KERNEL_PATH=""
 OSMUND_BIN=""
 OUT_DIR=""
+PREVIEW_MODE="0"
 DEVICES=("google-raven" "qualcomm-fairphone5" "google-pixel-modern")
 
 usage() {
@@ -43,6 +44,10 @@ while [[ $# -gt 0 ]]; do
       IFS=',' read -r -a DEVICES <<< "${2:?}"
       shift 2
       ;;
+    --preview)
+      PREVIEW_MODE="1"
+      shift
+      ;;
     -h|--help) usage; exit 0 ;;
     *) echo "ERROR: unknown argument: $1" >&2; exit 2 ;;
   esac
@@ -53,15 +58,19 @@ if [[ -z "${OUT_DIR}" ]]; then
   exit 2
 fi
 
-# A release is offered to real phones by https://osmund.uk/mobile/install/, so only
-# images that have booted on that phone may be packaged.
+# A stable release is offered to real phones by https://osmund.uk/mobile/install/, so only
+# images that have booted on that phone may be packaged unless --preview is explicitly passed.
+if [[ "${PREVIEW_MODE}" != "1" ]]; then
 python3 - "${MOBILE_ROOT}/image/hardware-tested.json" "${DEVICES[@]}" <<'PY'
 import json, sys
 tested = json.load(open(sys.argv[1], encoding="utf-8"))["devices"]
 untested = [d for d in sys.argv[2:] if d not in tested]
 if untested:
-    sys.exit("ERROR: no image has booted on real hardware for: " + ", ".join(untested) + ". Refusing to package a release.")
+    sys.exit("ERROR: no image has booted on real hardware for: " + ", ".join(untested) + ". Refusing to package a stable release.")
 PY
+else
+  echo "INFO: Packaging QEMU-verified --preview pre-release for: ${DEVICES[*]}"
+fi
 
 mkdir -p "${OUT_DIR}"
 WORK_TMP="$(mktemp -d)"

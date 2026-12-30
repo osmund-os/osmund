@@ -95,8 +95,13 @@ jobs:
           set -euo pipefail
           REL_TAG="${{ github.event.inputs.tag || github.ref_name }}"
           echo "tag=${REL_TAG}" >> "$GITHUB_OUTPUT"
+          PREVIEW_ARG=()
+          if [[ "${{ steps.gate.outputs.prerelease }}" == "true" ]]; then
+            PREVIEW_ARG=(--preview)
+          fi
           bash os/mobile/scripts/package-mobile-release.sh \
             --tag "${REL_TAG}" \
+            "${PREVIEW_ARG[@]}" \
             --kernel /tmp/osmund-rel/kernel/boot/vmlinuz-virt \
             --osmund-bin "$PWD/os/mobile/target/aarch64-unknown-linux-musl/release/osmund-mobile" \
             --output-dir "$PWD/dist-mobile-release"

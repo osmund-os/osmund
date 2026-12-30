@@ -58,6 +58,8 @@ Rectangle {
                     { key: "power", icon: "battery", label: "Battery" },
                     { key: "notifications", icon: "bell", label: "Notifications" },
                     { key: "look", icon: Theme.dark ? "light" : "dark", label: Theme.dark ? "Light look" : "Dark look" },
+                    { key: "dialer", icon: "phone", label: "Phone" },
+                    { key: "messages", icon: "chat", label: "SMS" },
                     { key: "ai", icon: "sparkle", label: "OSmund AI" },
                     { key: "aihub", icon: "cpu", label: "AI Hub" },
                     { key: "keyboard", icon: "keyboard", label: "Keyboard" },
