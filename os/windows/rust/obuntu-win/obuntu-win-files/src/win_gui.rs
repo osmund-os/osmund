@@ -17,6 +17,7 @@ use obuntu_win_core::flea_compat::{
     load_flea_theme, menu_action_matches, query_flea_rail_section, run_flea_menu_action,
     save_flea_tags, FleaConfig, FleaInstalledPlugin, FleaRailRow, FleaViewMode, FLEA_TAG_COLORS,
 };
+use obuntu_win_core::flea_picker::{write_picker_result, FleaPickerResult};
 use obuntu_win_core::obuntu_config::{flea_config_dir, AppearanceConfig};
 use obuntu_win_core::theme::{default_state_root, hex_to_colorref, load_active_theme, on_color, Theme};
 use std::collections::BTreeMap;
@@ -43,12 +44,13 @@ use windows_sys::Win32::UI::Shell::{
     SHFileOperationW, ShellExecuteW, FOF_ALLOWUNDO, FOF_NOCONFIRMATION, FO_DELETE, SHFILEOPSTRUCTW,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, DispatchMessageW,
-    GetClientRect, GetMessageW, KillTimer, PostQuitMessage, RegisterClassW, SetTimer,
-    SetWindowTextW, ShowWindow, TrackPopupMenu, TranslateMessage, MF_SEPARATOR, MF_STRING, MSG,
-    SW_SHOW, TPM_LEFTALIGN, TPM_RETURNCMD, TPM_TOPALIGN, WM_CHAR, WM_DESTROY, WM_ERASEBKGND,
-    WM_KEYDOWN, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_PAINT,
-    WM_RBUTTONDOWN, WM_TIMER, WNDCLASSW, WS_OVERLAPPEDWINDOW, WS_VISIBLE,
+    AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, DestroyWindow,
+    DispatchMessageW, GetClientRect, GetMessageW, GetSystemMetrics, KillTimer, PostQuitMessage,
+    RegisterClassW, SetForegroundWindow, SetTimer, SetWindowTextW, ShowWindow, TrackPopupMenu,
+    TranslateMessage, MF_SEPARATOR, MF_STRING, MSG, SM_CXSCREEN, SM_CYSCREEN, SW_SHOW,
+    TPM_LEFTALIGN, TPM_RETURNCMD, TPM_TOPALIGN, WM_CHAR, WM_DESTROY, WM_ERASEBKGND, WM_KEYDOWN,
+    WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_PAINT, WM_RBUTTONDOWN,
+    WM_SYSKEYDOWN, WM_TIMER, WNDCLASSW, WS_EX_TOPMOST, WS_OVERLAPPEDWINDOW, WS_VISIBLE,
 };
 
 const DWMWA_CAPTION_COLOR_VAL: u32 = 35;
@@ -134,6 +136,29 @@ struct RailSectionData {
     rows: Vec<FleaRailRow>,
 }
 
+struct PickerSession {
+    title: String,
+    result_file: Option<PathBuf>,
+    completed: bool,
+}
+
+impl PickerSession {
+    fn finish(&mut self, result: FleaPickerResult, hwnd: HWND) {
+        if self.completed {
+            return;
+        }
+        self.completed = true;
+        if let Some(ref rf) = self.result_file {
+            let _ = write_picker_result(rf, &result);
+        } else if let FleaPickerResult::Picked { ref paths } = result {
+            for p in paths {
+                println!("{p}");
+            }
+        }
+        unsafe { DestroyWindow(hwnd) };
+    }
+}
+
 struct GuiApp {
     tabs: Vec<FleaTab>,
     active_tab: usize,
@@ -156,6 +181,7 @@ struct GuiApp {
     hover_y: i32,
     hitboxes: Vec<(RECT, HitAction)>,
     list_item_boxes: Vec<(RECT, usize, usize)>, // (rect, pane_idx, entry_idx)
+    picker: Option<PickerSession>,
 }
 
 impl GuiApp {
@@ -433,7 +459,12 @@ fn sibling_exe(name: &str) -> PathBuf {
 }
 
 fn update_window_title(app: &GuiApp, hwnd: HWND) {
-    let title = to_wide(&format!("Flea — {}", app.active_browser().cwd.display()));
+    let text = if let Some(ref p) = app.picker {
+        format!("Flea — {} — {}", p.title, app.active_browser().cwd.display())
+    } else {
+        format!("Flea — {}", app.active_browser().cwd.display())
+    };
+    let title = to_wide(&text);
     unsafe { SetWindowTextW(hwnd, title.as_ptr()) };
 }
 
@@ -448,6 +479,13 @@ fn open_selected(app: &mut GuiApp, hwnd: HWND) {
                 app.cur_tab_mut().navigate_push(entry.path);
             }
             update_window_title(app, hwnd);
+        } else if let Some(ref mut picker) = app.picker {
+            picker.finish(
+                FleaPickerResult::Picked {
+                    paths: vec![entry.path.display().to_string()],
+                },
+                hwnd,
+            );
         } else if is_image_ext(&entry.path) {
             if let Ok(cur) = std::env::current_exe() {
                 let _ = Command::new(cur).arg("--view").arg(&entry.path).spawn();
@@ -1146,6 +1184,20 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
             InvalidateRect(hwnd, std::ptr::null(), 0);
             0
         }
+        WM_SYSKEYDOWN => {
+            // Alt+W in picker mode: fall back to stock Windows dialog for this upload
+            if wparam as u32 == b'W' as u32 {
+                if let Some(lock) = APP.get() {
+                    if let Ok(mut app) = lock.lock() {
+                        if let Some(ref mut picker) = app.picker {
+                            picker.finish(FleaPickerResult::FallbackToWindows, hwnd);
+                            return 0;
+                        }
+                    }
+                }
+            }
+            DefWindowProcW(hwnd, msg, wparam, lparam)
+        }
         WM_KEYDOWN => {
             let vk = wparam as u32;
             let ctrl = ctrl_down();
@@ -1223,8 +1275,18 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
                         let len = app.filtered_entries(app.active_pane).len();
                         match vk {
                             0x1B => {
-                                app.show_plugins_drawer = false;
-                                app.active_tag_filter = None;
+                                if let Some(ref mut picker) = app.picker {
+                                    picker.finish(FleaPickerResult::Cancelled, hwnd);
+                                } else {
+                                    app.show_plugins_drawer = false;
+                                    app.active_tag_filter = None;
+                                }
+                            }
+                            0x78 => {
+                                // F9 in picker mode: fall back to stock Windows dialog
+                                if let Some(ref mut picker) = app.picker {
+                                    picker.finish(FleaPickerResult::FallbackToWindows, hwnd);
+                                }
                             }
                             0x31 => {
                                 app.view_mode = FleaViewMode::List;
@@ -1911,10 +1973,17 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
                     FillRect(hdc, &fline, border_brush);
                     SelectObject(hdc, font_sm as _);
                     SetTextColor(hdc, hex_to_colorref(&c.muted));
-                    let foot_text = format!(
-                        " {}   ·   1/2/3/F3: Views · Ctrl+T/W: Tabs · /: Filter · Space: Preview · S: Shelf · Ctrl+1-6: Tag · Ctrl+,: Plugins · Right-Click: Menu",
-                        app.active_browser().status_msg
-                    );
+                    let foot_text = if app.picker.is_some() {
+                        format!(
+                            " FILE PICKER  ·  Enter / Double-Click: Select File  ·  Esc: Cancel  ·  F9 / Alt+W: Windows Dialog  ·  /: Filter  ·  Space: Preview  ·  {}",
+                            app.active_browser().status_msg
+                        )
+                    } else {
+                        format!(
+                            " {}   ·   1/2/3/F3: Views · Ctrl+T/W: Tabs · /: Filter · Space: Preview · S: Shelf · Ctrl+1-6: Tag · Ctrl+,: Plugins · Right-Click: Menu",
+                            app.active_browser().status_msg
+                        )
+                    };
                     let mut ftxt = foot_rc;
                     let fw = to_wide(&foot_text);
                     DrawTextW(hdc, fw.as_ptr(), -1, &mut ftxt, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
@@ -1938,6 +2007,18 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
             0
         }
         WM_DESTROY => {
+            if let Some(lock) = APP.get() {
+                if let Ok(mut app) = lock.lock() {
+                    if let Some(ref mut picker) = app.picker {
+                        if !picker.completed {
+                            picker.completed = true;
+                            if let Some(ref rf) = picker.result_file {
+                                let _ = write_picker_result(rf, &FleaPickerResult::Cancelled);
+                            }
+                        }
+                    }
+                }
+            }
             KillTimer(hwnd, TIMER_FLEA_REFRESH);
             PostQuitMessage(0);
             0
@@ -1947,6 +2028,25 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
 }
 
 pub fn run(start_dir: PathBuf) -> Result<(), String> {
+    run_inner(start_dir, None)
+}
+
+pub fn run_picker(
+    start_dir: PathBuf,
+    title: String,
+    result_file: Option<PathBuf>,
+) -> Result<(), String> {
+    run_inner(
+        start_dir,
+        Some(PickerSession {
+            title,
+            result_file,
+            completed: false,
+        }),
+    )
+}
+
+fn run_inner(start_dir: PathBuf, picker: Option<PickerSession>) -> Result<(), String> {
     unsafe {
         let _ = windows_sys::Win32::UI::HiDpi::SetProcessDpiAwarenessContext(
             windows_sys::Win32::UI::HiDpi::DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
@@ -1962,7 +2062,12 @@ pub fn run(start_dir: PathBuf) -> Result<(), String> {
     let mono_font = if appear.mono_font.is_empty() { "Consolas".into() } else { appear.mono_font };
 
     let tab0 = FleaTab::new(start_dir.clone(), fcfg.show_hidden, fcfg.show_preview);
-    let title = format!("Flea — {}", tab0.browser.cwd.display());
+    let is_picker = picker.is_some();
+    let title = if let Some(ref p) = picker {
+        format!("Flea — {} — {}", p.title, tab0.browser.cwd.display())
+    } else {
+        format!("Flea — {}", tab0.browser.cwd.display())
+    };
     let mut secondary = BrowserState::open(start_dir);
     secondary.show_hidden = fcfg.show_hidden;
     secondary.reload();
@@ -1989,6 +2094,7 @@ pub fn run(start_dir: PathBuf) -> Result<(), String> {
         hover_y: -1,
         hitboxes: Vec::new(),
         list_item_boxes: Vec::new(),
+        picker,
     }));
     spawn_rail_plugin_worker();
 
@@ -2001,16 +2107,26 @@ pub fn run(start_dir: PathBuf) -> Result<(), String> {
     };
     unsafe { RegisterClassW(&wc) };
 
+    let (win_x, win_y, win_w, win_h, ex_style) = if is_picker {
+        let sw = unsafe { GetSystemMetrics(SM_CXSCREEN) }.max(1024);
+        let sh = unsafe { GetSystemMetrics(SM_CYSCREEN) }.max(720);
+        let pw = 960.min(sw - 80);
+        let ph = 620.min(sh - 80);
+        ((sw - pw) / 2, (sh - ph) / 2, pw, ph, WS_EX_TOPMOST)
+    } else {
+        (100, 60, 1180, 720, 0)
+    };
+
     let hwnd = unsafe {
         CreateWindowExW(
-            0,
+            ex_style,
             class_name.as_ptr(),
             to_wide(&title).as_ptr(),
             WS_OVERLAPPEDWINDOW | WS_VISIBLE,
-            100,
-            60,
-            1180,
-            720,
+            win_x,
+            win_y,
+            win_w,
+            win_h,
             std::ptr::null_mut(),
             std::ptr::null_mut(),
             std::ptr::null_mut(),
@@ -2059,6 +2175,9 @@ pub fn run(start_dir: PathBuf) -> Result<(), String> {
         );
         SetTimer(hwnd, TIMER_FLEA_REFRESH, 2000, None);
         ShowWindow(hwnd, SW_SHOW);
+        if is_picker {
+            SetForegroundWindow(hwnd);
+        }
     }
 
     let mut msg: MSG = unsafe { std::mem::zeroed() };
@@ -2119,6 +2238,20 @@ unsafe extern "system" fn viewer_wnd_proc(
     lparam: LPARAM,
 ) -> LRESULT {
     match msg {
+        WM_SYSKEYDOWN => {
+            // Alt+W in picker mode: fall back to stock Windows dialog for this upload
+            if wparam as u32 == b'W' as u32 {
+                if let Some(lock) = APP.get() {
+                    if let Ok(mut app) = lock.lock() {
+                        if let Some(ref mut picker) = app.picker {
+                            picker.finish(FleaPickerResult::FallbackToWindows, hwnd);
+                            return 0;
+                        }
+                    }
+                }
+            }
+            DefWindowProcW(hwnd, msg, wparam, lparam)
+        }
         WM_KEYDOWN => {
             let vk = wparam as u32;
             if vk == 0x1B || vk == b'Q' as u32 {

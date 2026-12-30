@@ -145,6 +145,44 @@ fn main() {
         return;
     }
 
+    // Native File Picker mode (replaces Windows #32770 File Upload / Open dialog cleanly)
+    if args.iter().any(|a| a == "--pick") {
+        let title = args
+            .iter()
+            .position(|a| a == "--title")
+            .and_then(|i| args.get(i + 1))
+            .cloned()
+            .unwrap_or_else(|| "Select File".into());
+        let start_dir = args
+            .iter()
+            .position(|a| a == "--dir")
+            .and_then(|i| args.get(i + 1))
+            .map(PathBuf::from)
+            .filter(|p| p.is_dir())
+            .unwrap_or_else(default_home_dir);
+        let result_file = args
+            .iter()
+            .position(|a| a == "--result-file")
+            .and_then(|i| args.get(i + 1))
+            .map(PathBuf::from);
+        #[cfg(windows)]
+        {
+            if let Err(e) = win_gui::run_picker(start_dir, title, result_file) {
+                eprintln!("obuntu-win-files --pick error: {e}");
+                std::process::exit(1);
+            }
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = (title, result_file);
+            println!(
+                "obuntu-win-files --pick {} (Windows native Flea file picker)",
+                start_dir.display()
+            );
+        }
+        return;
+    }
+
     // Native lightweight Win32/GDI+ image viewer mode (replaces Windows Photos & Paint)
     if let Some(pos) = args.iter().position(|a| a == "--view") {
         let Some(img) = args.get(pos + 1).map(PathBuf::from) else {

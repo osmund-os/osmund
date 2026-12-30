@@ -527,6 +527,31 @@ class OsmundWindowsTests(unittest.TestCase):
         self.assertIn("search_palette_with_frecency", shell_rs)
         self.assertIn("spawn_async_app_index_refresh", shell_rs)
 
+    def test_zero_injection_flea_file_picker_redirector(self) -> None:
+        picker_rs = (
+            OS_WIN_ROOT / "rust/obuntu-win/obuntu-win-core/src/flea_picker.rs"
+        ).read_text(encoding="utf-8")
+        self.assertIn("#![forbid(unsafe_code)]", picker_rs)
+        self.assertIn("classify_windows_dialog", picker_rs)
+        self.assertIn("format_win32_file_dialog_edit_text", picker_rs)
+
+        wm_rs = (
+            OS_WIN_ROOT / "rust/obuntu-win/obuntu-win-wm/src/win_wm.rs"
+        ).read_text(encoding="utf-8")
+        self.assertIn("maybe_intercept_file_dialog", wm_rs)
+        self.assertIn("DIALOG_CLS", wm_rs)
+
+        files_main = (
+            OS_WIN_ROOT / "rust/obuntu-win/obuntu-win-files/src/main.rs"
+        ).read_text(encoding="utf-8")
+        self.assertIn('"--pick"', files_main)
+
+        cli_main = (
+            OS_WIN_ROOT / "rust/obuntu-win/obuntu-win/src/main.rs"
+        ).read_text(encoding="utf-8")
+        self.assertIn('"dialog-picker"', cli_main)
+        self.assertIn('"pick-file"', cli_main)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
