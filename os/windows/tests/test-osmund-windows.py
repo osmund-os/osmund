@@ -108,6 +108,9 @@ class OsmundWindowsTests(unittest.TestCase):
             OS_WIN_ROOT / "packaging/inno/osmund-windows.iss",
             OS_WIN_ROOT / "packaging/inno/obuntu-windows.iss",
             OS_WIN_ROOT / "packaging/dsc/osmund.dsc.yaml",
+            OS_WIN_ROOT / "packaging/winget/OSmund.OSmund.yaml",
+            OS_WIN_ROOT / "packaging/winget/OSmund.OSmund.installer.yaml",
+            OS_WIN_ROOT / "packaging/winget/OSmund.OSmund.locale.en-US.yaml",
             OS_WIN_ROOT / "packaging/winget/OSmund.OSmundForWindows.yaml",
             OS_WIN_ROOT / "packaging/winget/OSmund.OSmundForWindows.installer.yaml",
             OS_WIN_ROOT / "packaging/winget/OSmund.OSmundForWindows.locale.en-US.yaml",
@@ -263,7 +266,7 @@ class OsmundWindowsTests(unittest.TestCase):
             brand_path = OS_WIN_ROOT / brand_file
             self.assertTrue(brand_path.is_file(), f"{brand_file} missing")
             brand = json.loads(brand_path.read_text(encoding="utf-8"))
-            self.assertEqual(brand["package_identifier"], "OSmund.OSmundForWindows")
+            self.assertEqual(brand["package_identifier"], "OSmund.OSmund")
             self.assertEqual(brand["primary_exe"], "osmund-win.exe")
             self.assertEqual(brand["legacy_alias_exe"], "obuntu-win.exe")
             for key in (
@@ -297,7 +300,7 @@ class OsmundWindowsTests(unittest.TestCase):
             self.assertIn(req, iss, f"Inno Setup OSmund / Store hook missing: {req}")
 
         winget_inst = (
-            OS_WIN_ROOT / "packaging/winget/OSmund.OSmundForWindows.installer.yaml"
+            OS_WIN_ROOT / "packaging/winget/OSmund.OSmund.installer.yaml"
         ).read_text(encoding="utf-8")
         for cmd in ("osmund-win", "osmund", "obuntu-win"):
             self.assertIn(f"  - {cmd}", winget_inst)
