@@ -25,6 +25,12 @@ import onnx_quiet
 from . import Rect, UIElement, screen_ocr
 
 MODEL_NAME = "obuntu-screen-det-v1.onnx"
+MODEL_CANDIDATE_NAMES: tuple[str, ...] = (
+    "osmund-screen-det-v1-int8.onnx",
+    "obuntu-screen-det-v1-int8.onnx",
+    "osmund-screen-det-v1.onnx",
+    "obuntu-screen-det-v1.onnx",
+)
 DEFAULT_META: dict[str, Any] = {
     "classes": ["button", "text_field", "toggle", "list_item", "tab", "link", "icon", "text", "image", "other"],
     "stride": 4, "size": 1024, "mean": 0.5, "std": 0.25, "thresh": 0.34,
@@ -56,22 +62,24 @@ def model_paths() -> list[pathlib.Path]:
                 out.append(p)
     home = pathlib.Path.home()
     xdg = os.environ.get("XDG_DATA_HOME", "").strip()
+    dirs: list[pathlib.Path] = []
     if xdg:
         for sub in ("osmund/models/screen", "obuntu/models/screen"):
-            p_xdg = pathlib.Path(xdg).expanduser() / sub / MODEL_NAME
-            if p_xdg not in out:
-                out.append(p_xdg)
+            dirs.append(pathlib.Path(xdg).expanduser() / sub)
     sys_dir = pathlib.Path(os.environ.get("OSMUND_SYSTEM_MODELS_DIR", os.environ.get("OBUNTU_SYSTEM_MODELS_DIR", "/usr/share/osmund/models")))
-    for p in (
-        home / ".local/share/osmund/models/screen" / MODEL_NAME,
-        home / ".local/share/obuntu/models/screen" / MODEL_NAME,
-        sys_dir / "screen" / MODEL_NAME,
-        pathlib.Path("/usr/share/obuntu/models/screen") / MODEL_NAME,
-        home / "osmund-models/screen" / MODEL_NAME,
-        home / "obuntu-models/screen" / MODEL_NAME,
-    ):
-        if p not in out:
-            out.append(p)
+    dirs.extend([
+        home / ".local/share/osmund/models/screen",
+        home / ".local/share/obuntu/models/screen",
+        sys_dir / "screen",
+        pathlib.Path("/usr/share/obuntu/models/screen"),
+        home / "osmund-models/screen",
+        home / "obuntu-models/screen",
+    ])
+    for d in dirs:
+        for name in MODEL_CANDIDATE_NAMES:
+            p = d / name
+            if p not in out:
+                out.append(p)
     return out
 
 
