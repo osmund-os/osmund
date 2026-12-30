@@ -13,5 +13,6 @@
   "gaps_out_px": 8,
   "border_px": 2,
   "preferred_theme": "osmund-admiralty",
+  "package_id": "osmund-layout-omarchy",
   "addon_id": "osmund-layout-omarchy"
 }

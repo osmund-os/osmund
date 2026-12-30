@@ -335,6 +335,30 @@ def validate_specs() -> tuple[list[str], dict[str, str]]:
         if "flea_layout" in spec and spec["flea_layout"] is not None:
             if not isinstance(spec["flea_layout"], str) or not spec["flea_layout"].strip():
                 errors.append(f"core/layouts/{lid}.json invalid optional flea_layout: {spec.get('flea_layout')!r}")
+        expected_pkg = {
+            "osmund": None,
+            "windows-11": "osmund-layout-windows",
+            "macos": "osmund-layout-macos",
+            "omarchy": "osmund-layout-omarchy",
+            "ubuntu": "osmund-layout-ubuntu",
+        }[lid]
+        if spec.get("package_id") != expected_pkg:
+            errors.append(f"core/layouts/{lid}.json package_id mismatch: expected {expected_pkg!r}, got {spec.get('package_id')!r}")
+
+    pkg_qmls = (
+        CORE_ROOT / "layouts" / "packages" / "osmund-layout-windows" / "Windows11Taskbar.qml",
+        CORE_ROOT / "layouts" / "packages" / "osmund-layout-windows" / "Windows11StartMenu.qml",
+        CORE_ROOT / "layouts" / "packages" / "osmund-layout-macos" / "MacOsMenuBar.qml",
+        CORE_ROOT / "layouts" / "packages" / "osmund-layout-macos" / "MacOsLiquidDock.qml",
+    )
+    for pq in pkg_qmls:
+        if not pq.is_file():
+            errors.append(f"missing modular layout package QML: {pq.relative_to(REPO_ROOT)}")
+        else:
+            ptxt = pq.read_text(encoding="utf-8")
+            errors.extend(check_balanced_qml(pq, ptxt))
+            if "SafeArea.insetsFor" not in ptxt:
+                errors.append(f"{pq.relative_to(REPO_ROOT)} must respect SafeArea.insetsFor")
 
     return errors, admiralty
 

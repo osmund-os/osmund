@@ -1113,10 +1113,58 @@
         }
       ]
     },
+    "layouts": {
+      "title": "Layout",
+      "parent": "appearance",
+      "items": [
+        {
+          "id": "layout_osmund",
+          "icon": "◎",
+          "label": "OSmund (Default · built-in)",
+          "keywords": "osmund default layout liquid glass dock",
+          "action": "osmund layout set osmund"
+        },
+        {
+          "id": "layout_windows_11",
+          "icon": "⊞",
+          "label": "Windows 11 (osmund-layout-windows)",
+          "keywords": "windows 11 win11 taskbar start menu snap",
+          "action": "osmund layout set windows-11"
+        },
+        {
+          "id": "layout_macos",
+          "icon": "󰀵",
+          "label": "macOS (osmund-layout-macos)",
+          "keywords": "macos mac apple menubar liquid glass dock traffic lights",
+          "action": "osmund layout set macos"
+        },
+        {
+          "id": "layout_omarchy",
+          "icon": "󰕮",
+          "label": "Omarchy (osmund-layout-omarchy)",
+          "keywords": "omarchy tiling dwindle keyboard dockless",
+          "action": "osmund layout set omarchy"
+        },
+        {
+          "id": "layout_ubuntu",
+          "icon": "󰕈",
+          "label": "Ubuntu (osmund-layout-ubuntu)",
+          "keywords": "ubuntu left dock rail workstation",
+          "action": "osmund layout set ubuntu"
+        }
+      ]
+    },
     "appearance": {
       "title": "Look & feel",
       "parent": "root",
       "items": [
+        {
+          "id": "layout_picker",
+          "icon": "󰕰",
+          "label": "Desktop layout (OSmund / Win 11 / macOS)",
+          "keywords": "layout windows 11 macos omarchy ubuntu taskbar dock start menu",
+          "submenu": "layouts"
+        },
         {
           "id": "look",
           "icon": "󰏘",
