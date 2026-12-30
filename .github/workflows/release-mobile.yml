@@ -21,6 +21,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Refuse to release images that have not booted on a real phone
+        run: jq -e '.devices | length > 0' os/mobile/image/hardware-tested.json
+
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-unknown-linux-musl

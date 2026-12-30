@@ -88,11 +88,52 @@ async function verifyArtifactSha256(name, data, expectedSha256) {
     return actual;
 }
 
+const INSTALL_PARTITIONS = Object.freeze(["boot_b", "vendor_boot_b", "dtbo_b", "userdata"]);
+
+/**
+ * Returns the manifest entry for exactly this fastboot product, or throws.
+ */
+function validateManifestEntry(manifest, product) {
+    if (!manifest || manifest.schema_version !== "2.0.0") {
+        throw new Error("Unsupported release manifest.");
+    }
+    const devices = manifest.devices || {};
+    const entry = Object.hasOwn(devices, product) ? devices[product] : null;
+    if (!entry || entry.hardware_tested !== true) {
+        throw new Error(`There is no hardware-tested image for "${product}" in this release.`);
+    }
+    if (entry.slot !== "b" || !Array.isArray(entry.bootloaders) || !Array.isArray(entry.steps) || !entry.steps.length) {
+        throw new Error("The release manifest is incomplete.");
+    }
+    const seen = new Set();
+    for (const step of entry.steps) {
+        if (!INSTALL_PARTITIONS.includes(step.partition) || seen.has(step.partition)) {
+            throw new Error(`The release manifest may not write "${step.partition}".`);
+        }
+        seen.add(step.partition);
+        if (!Array.isArray(step.files) || !step.files.length || (step.partition !== "userdata" && step.files.length !== 1)) {
+            throw new Error(`${step.partition}: unexpected number of image files.`);
+        }
+        for (const file of step.files) {
+            if (
+                !/^[0-9A-Za-z._-]+$/.test(file.name || "") ||
+                !Number.isSafeInteger(file.size) ||
+                file.size <= 0 ||
+                !/^[0-9a-f]{64}$/.test(file.sha256 || "")
+            ) {
+                throw new Error(`${step.partition}: invalid image file entry.`);
+            }
+        }
+    }
+    return entry;
+}
+
 /**
  * Real WebUSB transport adapter wrapping `USBDevice`.
  */
 class WebUsbTransport {
     constructor(usbDevice) {
+        this.isHardware = true;
         this.device = usbDevice;
         this.interfaceNumber = null;
         this.epIn = null;
@@ -220,7 +261,80 @@ class FastbootClient {
         }
     }
 
+    /**
+     * Demo and test entry point. On real hardware only installFromManifest() may write,
+     * so a page can never flash sample bytes, an untested image or the wrong slot.
+     */
     async flashVerifiedPartition(partition, imageBytes, expectedSha256, onProgress = () => {}) {
+        if (this.transport.isHardware) {
+            throw new Error("Refusing to flash a real phone without a hardware-tested release manifest.");
+        }
+        return this._flash(partition, imageBytes, expectedSha256, onProgress);
+    }
+
+    /**
+     * Installs one device's images from a release manifest (schema 2.0.0).
+     *
+     * fetchAsset(name) must resolve to the asset's bytes. Everything that can be checked is
+     * checked before the first write, and the boot images are all fetched and verified first.
+     */
+    async installFromManifest(manifest, fetchAsset, { onProgress = () => {}, confirmErase = false } = {}) {
+        if (confirmErase !== true) {
+            throw new Error("The owner must confirm that the phone will be erased.");
+        }
+        const product = await this.getVar("product");
+        const entry = validateManifestEntry(manifest, product);
+        if ((await this.getVar("unlocked")).toLowerCase() !== "yes") {
+            throw new Error("The bootloader is locked.");
+        }
+        if ((await this.getVar("battery-soc-ok")).toLowerCase() !== "yes") {
+            throw new Error("The battery is too low to flash safely.");
+        }
+        const bootloader = await this.getVar("version-bootloader");
+        if (!entry.bootloaders.includes(bootloader)) {
+            throw new Error(`Bootloader ${bootloader} has not been tested with this release.`);
+        }
+        if ((await this.getVar("current-slot")) !== "a") {
+            throw new Error("Android must be running from slot a, because this release overwrites slot b.");
+        }
+        if ((await this.getVar("slot-unbootable:a")).toLowerCase() !== "no") {
+            throw new Error("Slot a cannot boot, so there would be no way back. Restore Android to slot a first.");
+        }
+        const maxDownload = Number(await this.getVar("max-download-size"));
+        const files = entry.steps.flatMap((step) => step.files);
+        if (!(maxDownload > 0) || files.some((file) => file.size > maxDownload)) {
+            throw new Error("An image part is larger than this phone accepts in one transfer.");
+        }
+
+        const total = files.reduce((sum, file) => sum + file.size, 0);
+        const load = async (file) => {
+            const bytes = await fetchAsset(file.name);
+            if (bytes.byteLength !== file.size) {
+                throw new Error(`${file.name}: expected ${file.size} bytes, got ${bytes.byteLength}`);
+            }
+            await verifyArtifactSha256(file.name, bytes, file.sha256);
+            return bytes;
+        };
+        const bootImages = new Map();
+        for (const step of entry.steps) {
+            if (step.partition === "userdata") continue;
+            for (const file of step.files) bootImages.set(file.name, await load(file));
+        }
+
+        let done = 0;
+        for (const step of entry.steps) {
+            for (const file of step.files) {
+                const bytes = bootImages.get(file.name) || (await load(file));
+                await this._flash(step.partition, bytes, file.sha256, (sent) => onProgress(done + sent, total));
+                done += file.size;
+            }
+        }
+        await this.sendCommand("set_active:b");
+        await this.reboot();
+        return { product, tag: manifest.tag };
+    }
+
+    async _flash(partition, imageBytes, expectedSha256, onProgress = () => {}) {
         const verifiedHex = await verifyArtifactSha256(partition, imageBytes, expectedSha256);
         this.onLog(`Verified ${partition} SHA-256: ${verifiedHex.slice(0, 16)}...`);
         await this.downloadBuffer(imageBytes, onProgress);
@@ -234,6 +348,10 @@ class FastbootClient {
     }
 
     async lockBootloader() {
+        // Releases are not signed for a relocked bootloader: locking could leave the phone unbootable.
+        if (this.transport.isHardware) {
+            throw new Error("Relocking is disabled: this release is not signed for a locked bootloader.");
+        }
         return this.sendCommand("flashing lock");
     }
 
@@ -246,7 +364,16 @@ class FastbootClient {
  * Deterministic in-memory Dry-Run Fastboot Simulator (for browser preview & Node CI tests).
  */
 class SimulatedFastbootTransport {
-    constructor(product = "raven", unlocked = false) {
+    constructor(product = "raven", unlocked = false, vars = {}) {
+        this.vars = {
+            "battery-soc-ok": "yes",
+            "version-bootloader": "simulated",
+            "slot-unbootable:a": "no",
+            "current-slot": "a",
+            "max-download-size": "0x10000000",
+            ...vars,
+        };
+        this.commands = [];
         this.product = product;
         this.unlocked = unlocked;
         this.expectedBytes = 0;
@@ -275,10 +402,11 @@ class SimulatedFastbootTransport {
         }
 
         const cmd = textDecoder.decode(view);
+        this.commands.push(cmd);
         if (cmd === "getvar:product") this._push(`OKAY${this.product}`);
         else if (cmd === "getvar:unlocked") this._push(`OKAY${this.unlocked ? "yes" : "no"}`);
-        else if (cmd === "getvar:current-slot") this._push("OKAYa");
-        else if (cmd === "getvar:max-download-size") this._push("OKAY0x10000000");
+        else if (cmd.startsWith("getvar:") && Object.hasOwn(this.vars, cmd.slice(7))) this._push(`OKAY${this.vars[cmd.slice(7)]}`);
+        else if (cmd === "set_active:b") this._push("OKAY");
         else if (cmd.startsWith("download:")) {
             this.expectedBytes = parseInt(cmd.slice(9), 16);
             this.receivedBytes = 0;
@@ -322,6 +450,7 @@ const api = {
     resolveDeviceFromCatalog,
     sha256Hex,
     verifyArtifactSha256,
+    validateManifestEntry,
     WebUsbTransport,
     FastbootClient,
     SimulatedFastbootTransport,

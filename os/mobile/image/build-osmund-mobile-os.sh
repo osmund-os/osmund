@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Real Bootable OSmund Mobile OS Image Builder (Rootless-Capable)
-# Produces ACTUAL flashable & QEMU-bootable binary images:
+# OSmund Mobile OS Image Builder for QEMU (Rootless-Capable)
+# These images boot in QEMU only. They carry no phone kernel or device tree and
+# must NOT be flashed to a phone. Produces:
 #   - boot.img                      (Android Boot Image v4, verified by mkbootimg_v4.py)
 #   - vendor_boot.img               (Android Vendor Boot Image v4 + compiled DTB + bootconfig)
 #   - initramfs-osmund-mobile.cpio.gz (real bootable /init with rootfs mount & switch_root)
@@ -271,5 +272,5 @@ cat > "${OUT_DEV}/image-manifest.json" <<EOF
 }
 EOF
 
-echo "SUCCESS: Built real bootable OSmund Mobile OS images in ${OUT_DEV}:"
+echo "SUCCESS: Built OSmund Mobile QEMU test images (not for flashing) in ${OUT_DEV}:"
 ls -lh "${OUT_DEV}"/{boot.img,vendor_boot.img,initramfs-osmund-mobile.cpio.gz,rootfs.img,rootfs.squashfs}

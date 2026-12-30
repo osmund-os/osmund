@@ -53,6 +53,16 @@ if [[ -z "${OUT_DIR}" ]]; then
   exit 2
 fi
 
+# A release is offered to real phones by https://osmund.uk/mobile/install/, so only
+# images that have booted on that phone may be packaged.
+python3 - "${MOBILE_ROOT}/image/hardware-tested.json" "${DEVICES[@]}" <<'PY'
+import json, sys
+tested = json.load(open(sys.argv[1], encoding="utf-8"))["devices"]
+untested = [d for d in sys.argv[2:] if d not in tested]
+if untested:
+    sys.exit("ERROR: no image has booted on real hardware for: " + ", ".join(untested) + ". Refusing to package a release.")
+PY
+
 mkdir -p "${OUT_DIR}"
 WORK_TMP="$(mktemp -d)"
 trap 'rm -rf "${WORK_TMP}"' EXIT
