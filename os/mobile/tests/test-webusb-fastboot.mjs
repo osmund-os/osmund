@@ -134,6 +134,7 @@ const catalog = JSON.parse(
     "unknown bootloader": [{ vars: { "version-bootloader": "other" } }, /not been tested/],
     "Android on slot b": [{ vars: { "current-slot": "b" } }, /slot a/],
     "dead slot a": [{ vars: { "slot-unbootable:a": "yes" } }, /no way back/],
+    "unfinished Android update": [{ vars: { "snapshot-update-status": "merging" } }, /still finishing/],
     "part too large": [{ vars: { "max-download-size": "0x400" } }, /larger/],
     "forbidden partition": [{ edit: (m) => { m.devices.raven.steps[0].partition = "bootloader"; } }, /may not write/],
     "unsuffixed partition": [{ edit: (m) => { m.devices.raven.steps[0].partition = "boot"; } }, /may not write/],
@@ -146,6 +147,13 @@ const catalog = JSON.parse(
     assert.deepEqual(transport.flashedPartitions, [], name);
     assert.ok(!transport.commands.includes("set_active:b"), name);
   }
+
+  // preflight works on a locked phone, reports the same problems, and only reads
+  const locked = new fb.SimulatedFastbootTransport("raven", false);
+  assert.equal((await new fb.FastbootClient(locked).preflight(makeManifest())).unlocked, false);
+  assert.ok(locked.commands.every((c) => c.startsWith("getvar:")));
+  const deadSlot = new fb.SimulatedFastbootTransport("raven", false, { "slot-unbootable:a": "yes" });
+  await assert.rejects(new fb.FastbootClient(deadSlot).preflight(makeManifest()), /no way back/);
 }
 
 // 5. Real hardware can only be written through a manifest, and never relocked

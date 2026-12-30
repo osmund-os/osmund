@@ -28,7 +28,7 @@
       "avb_key_partition": "avb_custom_key",
       "partitions": ["boot", "vendor_boot", "userdata"],
       "uk_emv_recommendation": "Garmin Pay (direct UK banks) or Fidesmo ring on Pure Native Mainline Linux.",
-      "notes": "Flagship daily-driver Native Mainline Linux target with upstream Mesa Turnip GPU, Wi-Fi, audio & zero-emulation Apple/Android AOT sandboxes."
+      "notes": "Planned target. Has upstream mainline Linux support, but no OSmund image has been tested on it."
     },
     {
       "codename": "google-pixel-modern",
@@ -41,7 +41,7 @@
       "avb_key_partition": "avb_custom_key",
       "partitions": ["boot", "vendor_boot", "userdata"],
       "uk_emv_recommendation": "Garmin Pay / Fidesmo on Native Linux; 7-year Titan M2 firmware window + USB-C DisplayPort desktop convergence.",
-      "notes": "Active 7-year vendor security window . No OSmund image yet."
+      "notes": "Active 7-year vendor security window. No OSmund image yet."
     },
     {
       "codename": "linux-first-pinephonepro",

@@ -273,20 +273,12 @@ class FastbootClient {
     }
 
     /**
-     * Installs one device's images from a release manifest (schema 2.0.0).
-     *
-     * fetchAsset(name) must resolve to the asset's bytes. Everything that can be checked is
-     * checked before the first write, and the boot images are all fetched and verified first.
+     * Read-only check that this release can be installed on this phone. Run it before
+     * unlockBootloader() too, because unlocking already erases the phone.
      */
-    async installFromManifest(manifest, fetchAsset, { onProgress = () => {}, confirmErase = false } = {}) {
-        if (confirmErase !== true) {
-            throw new Error("The owner must confirm that the phone will be erased.");
-        }
+    async preflight(manifest) {
         const product = await this.getVar("product");
         const entry = validateManifestEntry(manifest, product);
-        if ((await this.getVar("unlocked")).toLowerCase() !== "yes") {
-            throw new Error("The bootloader is locked.");
-        }
         if ((await this.getVar("battery-soc-ok")).toLowerCase() !== "yes") {
             throw new Error("The battery is too low to flash safely.");
         }
@@ -300,10 +292,34 @@ class FastbootClient {
         if ((await this.getVar("slot-unbootable:a")).toLowerCase() !== "no") {
             throw new Error("Slot a cannot boot, so there would be no way back. Restore Android to slot a first.");
         }
+        // An Android update that is still merging can keep part of slot a in userdata, which the
+        // install erases. Bootloaders that don't know this variable answer FAIL.
+        const update = await this.getVar("snapshot-update-status").catch(() => "none");
+        if (update.toLowerCase() !== "none") {
+            throw new Error("An Android update is still finishing. Start Android, let it finish, then try again.");
+        }
         const maxDownload = Number(await this.getVar("max-download-size"));
         const files = entry.steps.flatMap((step) => step.files);
         if (!(maxDownload > 0) || files.some((file) => file.size > maxDownload)) {
             throw new Error("An image part is larger than this phone accepts in one transfer.");
+        }
+        const unlocked = (await this.getVar("unlocked")).toLowerCase() === "yes";
+        return { product, entry, files, unlocked };
+    }
+
+    /**
+     * Installs one device's images from a release manifest (schema 2.0.0).
+     *
+     * fetchAsset(name) must resolve to the asset's bytes. Everything that can be checked is
+     * checked before the first write, and the boot images are all fetched and verified first.
+     */
+    async installFromManifest(manifest, fetchAsset, { onProgress = () => {}, confirmErase = false } = {}) {
+        if (confirmErase !== true) {
+            throw new Error("The owner must confirm that the phone will be erased.");
+        }
+        const { product, entry, files, unlocked } = await this.preflight(manifest);
+        if (!unlocked) {
+            throw new Error("The bootloader is locked.");
         }
 
         const total = files.reduce((sum, file) => sum + file.size, 0);
