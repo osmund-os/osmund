@@ -255,4 +255,26 @@ class ObuntuCryptoTest {
         // survives saving
         assertEquals(host, dev.obuntu.companion.model.PairedHost.fromJson(host.toJson()))
     }
+
+    @Test
+    fun acceptsOsmundAndObuntuPairingSchemesAndComputerApprovalCards() {
+        val base = "pair?u=https%3A%2F%2F100.64.1.2%3A47800&t=TOKEN12345&k=abcdefghijklmnopqrstuv"
+        val osm1 = QrPairingPayload.parse("osm1://$base")
+        val osmund = QrPairingPayload.parse("osmund://$base")
+        val obp1 = QrPairingPayload.parse("obp1://$base")
+        assertNotNull(osm1)
+        assertEquals(osm1, osmund)
+        assertEquals(osm1, obp1)
+
+        val card = dev.obuntu.companion.model.CompanionCard(
+            id = "nonce-1",
+            kind = "computer-approval",
+            seen = "abcd1234",
+            summary = "Click Publish on Medium",
+            client = "OSmund Pilot"
+        )
+        assertEquals("OSmund Pilot needs your OK", card.displayTitle)
+        assertFalse(card.isPasswordCard)
+        assertFalse(card.requiresBiometric)
+    }
 }

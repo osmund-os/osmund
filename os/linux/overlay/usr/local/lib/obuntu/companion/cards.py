@@ -32,6 +32,23 @@ def _paths() -> tuple[pathlib.Path, pathlib.Path]:
     return CONFIRM_REQ_PATH, CONFIRM_RESP_PATH
 
 
+def _alt_osmund_paths(req_path: pathlib.Path, resp_path: pathlib.Path) -> tuple[pathlib.Path, pathlib.Path] | None:
+    """When using default runtime paths, also watch the sibling osmund/ <-> obuntu/ computer dir."""
+    parts = list(req_path.parts)
+    for i, part in enumerate(parts):
+        if part == "obuntu":
+            alt_req = pathlib.Path(*parts[:i], "osmund", *parts[i + 1:])
+            rparts = list(resp_path.parts)
+            alt_resp = pathlib.Path(*rparts[:i], "osmund", *rparts[i + 1:]) if i < len(rparts) and rparts[i] == "obuntu" else alt_req.with_name(resp_path.name)
+            return alt_req, alt_resp
+        if part == "osmund":
+            alt_req = pathlib.Path(*parts[:i], "obuntu", *parts[i + 1:])
+            rparts = list(resp_path.parts)
+            alt_resp = pathlib.Path(*rparts[:i], "obuntu", *rparts[i + 1:]) if i < len(rparts) and rparts[i] == "osmund" else alt_req.with_name(resp_path.name)
+            return alt_req, alt_resp
+    return None
+
+
 def _run_json(argv: list[str]) -> Any:
     try:
         r = subprocess.run(argv, capture_output=True, text=True, timeout=8)
@@ -53,6 +70,8 @@ class Desk:
                  redactor: Callable[[str], str] = core.redact_text) -> None:
         rq, rs = (req_path, resp_path) if req_path and resp_path else _paths()
         self.req_path, self.resp_path = rq, rs
+        self._alt_paths = None if (req_path and resp_path) else _alt_osmund_paths(rq, rs)
+        self._active_resp_path = rs
         self._submit = broker_submit
         self._notify = notifier or self._notify_send
         self._audit = audit or self._audit_file
@@ -64,17 +83,24 @@ class Desk:
     # ---- reading
     def pending(self) -> dict[str, Any] | None:
         """The card on screen right now: a live asker and time left (computer/hud.card_is_live)."""
-        try:
-            if self.req_path.is_symlink() or not self.req_path.is_file():
-                return None
-            req = json.loads(self.req_path.read_text())
-        except (OSError, ValueError):
-            return None
+        candidates = [(self.req_path, self.resp_path)]
+        if self._alt_paths is not None:
+            candidates.append(self._alt_paths)
         try:
             from computer.hud import card_is_live
         except Exception:
             return None
-        return req if isinstance(req, dict) and card_is_live(req) else None
+        for rq, rs in candidates:
+            try:
+                if rq.is_symlink() or not rq.is_file():
+                    continue
+                req = json.loads(rq.read_text())
+            except (OSError, ValueError):
+                continue
+            if isinstance(req, dict) and card_is_live(req):
+                self._active_resp_path = rs
+                return req
+        return None
 
     @staticmethod
     def seen_tag(req: dict) -> str:
@@ -122,23 +148,24 @@ class Desk:
     # ---- answering
     def _write_resp(self, payload: dict) -> bool:
         """Create confirm.resp.json for this card unless somebody answered it first."""
-        tmp = self.resp_path.with_name(f"{self.resp_path.name}.{os.getpid()}.{secrets.token_hex(4)}.tmp")
+        resp_path = getattr(self, "_active_resp_path", self.resp_path)
+        tmp = resp_path.with_name(f"{resp_path.name}.{os.getpid()}.{secrets.token_hex(4)}.tmp")
         fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o600)
         try:
             with os.fdopen(fd, "w") as f:
                 f.write(json.dumps(payload, separators=(",", ":")))
             for _ in range(2):
                 try:
-                    os.link(tmp, self.resp_path)
+                    os.link(tmp, resp_path)
                     return True
                 except FileExistsError:
                     try:
-                        cur = json.loads(self.resp_path.read_text())
+                        cur = json.loads(resp_path.read_text())
                     except (OSError, ValueError):
                         cur = {}
                     if cur.get("nonce") == payload["nonce"]:
                         return False
-                    self.resp_path.unlink(missing_ok=True)      # a leftover from a card long gone
+                    resp_path.unlink(missing_ok=True)      # a leftover from a card long gone
             return False
         finally:
             tmp.unlink(missing_ok=True)
@@ -230,7 +257,7 @@ class Desk:
 
     @staticmethod
     def _notify_send(title: str, body: str) -> None:
-        subprocess.run(["notify-send", "-a", "Obuntu", "-u", "low", "--", title, body], capture_output=True, timeout=5)
+        subprocess.run(["notify-send", "-a", "OSmund", "-u", "low", "--", title, body], capture_output=True, timeout=5)
 
     @staticmethod
     def _audit_file(row: dict) -> None:

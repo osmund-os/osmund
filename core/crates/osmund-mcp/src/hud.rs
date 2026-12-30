@@ -312,3 +312,70 @@ impl HudSnapshot {
         out
     }
 }
+
+/// Origin channel that resolved a Computer Use safety confirmation prompt (first-responder wins).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ApprovalChannel {
+    Desktop,
+    Keyboard,
+    MobileCompanion,
+}
+
+impl ApprovalChannel {
+    #[inline(always)]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Desktop => "desktop",
+            Self::Keyboard => "keyboard",
+            Self::MobileCompanion => "phone",
+        }
+    }
+}
+
+/// Decision returned by desktop overlay, keyboard confirm flow, or OSmund Companion mobile app.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ApprovalDecision {
+    Approve,
+    Deny,
+    Abort,
+}
+
+impl ApprovalDecision {
+    #[inline(always)]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Approve => "approve",
+            Self::Deny => "deny",
+            Self::Abort => "abort",
+        }
+    }
+}
+
+/// Canonical `confirm.resp.json` payload shared across Desktop HUD, keyboard confirmation, and
+/// OSmund Companion mobile push approvals (first valid response for `nonce` wins).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RemoteApprovalResponse {
+    pub nonce: String,
+    pub decision: ApprovalDecision,
+    pub via: ApprovalChannel,
+    pub device_name: Option<String>,
+    pub ts: u64,
+}
+
+impl RemoteApprovalResponse {
+    pub fn to_json(&self) -> String {
+        let mut out = String::with_capacity(160);
+        out.push_str("{\"nonce\":");
+        push_json_string(&mut out, &self.nonce);
+        out.push_str(",\"decision\":");
+        push_json_string(&mut out, self.decision.as_str());
+        out.push_str(&format!(",\"ts\":{},\"via\":", self.ts));
+        push_json_string(&mut out, self.via.as_str());
+        if let Some(dev) = &self.device_name {
+            out.push_str(",\"device\":");
+            push_json_string(&mut out, &redact_pii_cow(dev));
+        }
+        out.push('}');
+        out
+    }
+}
