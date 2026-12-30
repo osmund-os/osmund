@@ -20,6 +20,7 @@ Scope {
     property bool locked: Quickshell.env("OSMUND_PHONE_VIEW") !== "home"     // starts locked; "home" is for tests and pictures
     property bool lockdownActive: false
     property bool shade: false
+    property bool aboutOpen: false
     property bool keyboard: false
     property var screen: null
     readonly property bool appInFront: {
@@ -52,6 +53,7 @@ Scope {
     function openApps() { if (ph.late) ph.late.grid.toggle(); }
     function openPanel(name) {
         ph.shade = false;
+        if (name === "about") { ph.aboutOpen = true; return; }
         if (!ph.late) return;
         if (name === "notifications") ph.late.notify.toggle(ph.screen);
         else ph.late.quick.toggle(name, ph.screen);
@@ -247,6 +249,23 @@ Scope {
             onKeyboardRequested: { ph.shade = false; ph.keyboard = !ph.keyboard; }
             onLockRequested: ph.lockNow()
             onCloseRequested: ph.shade = false
+        }
+    }
+
+    PanelWindow {
+        visible: ph.aboutOpen && !ph.locked
+        screen: ph.screen
+        anchors { top: true; bottom: true; left: true; right: true }
+        exclusionMode: ExclusionMode.Ignore
+        WlrLayershell.layer: WlrLayer.Overlay
+        WlrLayershell.namespace: "osmund-about"
+        color: Theme.scrim
+        MouseArea { anchors.fill: parent; onClicked: ph.aboutOpen = false }
+        PhoneAboutSection {
+            x: ph.safeViewport.x + 8
+            y: ph.safeViewport.y + 16
+            width: ph.safeViewport.width - 16
+            onCloseRequested: ph.aboutOpen = false
         }
     }
 

@@ -727,7 +727,7 @@
         <button class="dock-icon" style="background:linear-gradient(145deg,#1e293b,#0f172a);" onclick="openApp('terminal')" title="Terminal">
           <svg viewBox="0 0 24 24"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>
         </button>
-        <button class="dock-icon" style="background:linear-gradient(145deg,#012169,#1e3a8a);" onclick="openApp('fdroid')" title="Android APK Sandbox">
+        <button class="dock-icon" style="background:linear-gradient(145deg,#012169,#1e3a8a);" onclick="openApp('fdroid')" title="Apps &amp; Packages">
           <svg viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="4"/><path d="M9 12h6M12 9v6"/></svg>
         </button>
       </div>
@@ -863,8 +863,8 @@ const st = {
     { id: "wallet", name: "Wallet", eco: "Native .pkpass", bg: "linear-gradient(145deg,#c8102e,#881337)", svg: '<rect x="2" y="5" width="20" height="14" rx="3"/><line x1="2" y1="10" x2="22" y2="10"/>' },
     { id: "files", name: "Files", eco: "LUKS2 FDE", bg: "linear-gradient(145deg,#012169,#1e3a8a)", svg: '<path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/>' },
     { id: "terminal", name: "Terminal", eco: "ARM64 Shell", bg: "linear-gradient(145deg,#334155,#0f172a)", svg: '<polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/>' },
-    { id: "fdroid", name: "APK Sandbox", eco: "Waydroid LXC", apk: true, bg: "linear-gradient(145deg,#0284c7,#1e40af)", svg: '<rect x="4" y="4" width="16" height="16" rx="4"/><path d="M9 12h6M12 9v6"/>' },
-    { id: "security", name: "Security", eco: "CE+ · AVB", bg: "linear-gradient(145deg,#0d9488,#115e59)", svg: '<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>' }
+    { id: "fdroid", name: "Apps", eco: "Zero-Telemetry Sandbox", bg: "linear-gradient(145deg,#0284c7,#1e40af)", svg: '<rect x="4" y="4" width="16" height="16" rx="4"/><path d="M9 12h6M12 9v6"/>' },
+    { id: "security", name: "Settings", eco: "About · OTA · Security", bg: "linear-gradient(145deg,#0d9488,#115e59)", svg: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h.01a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>' }
   ],
   walletCatalog: [
     { id: "garmin-pay", name: "Garmin Pay", badge: "Tap-to-Pay OK", mode: "Watch EMV SE", desc: "Direct UK tap-to-pay with Starling, Monzo, Chase UK, Revolut & Santander — phone stays 100% Native Linux.", installed: false, color: "linear-gradient(145deg,#0284c7,#0f172a)" },
@@ -917,7 +917,6 @@ function iconHtml(a, clickJs) {
   return `<div class="app" onclick="${clickJs}">
     <div class="squircle" style="background:${a.bg};">
       <svg viewBox="0 0 24 24">${a.svg}</svg>
-      ${a.apk ? '<span class="apk-pip">A</span>' : ''}
     </div>
     <div class="app-lbl">${a.name}</div>
   </div>`;
@@ -977,14 +976,21 @@ function openApp(id) {
   } else if (id === "security") {
     body.innerHTML = `
       <div class="win-card">
-        <strong>OSmund Linux Security Rules (TRUST.md)</strong>
-        <ul style="margin:6px 0 0;padding-left:18px;color:var(--muted);">
-          <li><strong>Firewall:</strong> <code>nftables</code> default-deny + isolated sandbox netns</li>
-          <li><strong>Encryption:</strong> LUKS2 FDE + hardware-throttled PIN / <code>fprintd</code></li>
-          <li><strong>Sandboxing:</strong> Bubblewrap + seccomp per app, zero host <code>/home</code> in APKs</li>
-          <li><strong>Verified Boot &amp; Ownership:</strong> Custom AVB relock supported; OEM unlocking stays allowed by default</li>
-          <li><strong>AI &amp; Telemetry:</strong> 0 MiB idle local AI, zero telemetry, 2.5s MCP TakeoverGate</li>
-        </ul>
+        <strong>About This Phone</strong>
+        <div class="setup-list" style="margin-top:8px;">
+          <div class="setup-row"><span>Device</span><strong>Google Pixel 6 Pro (raven)</strong></div>
+          <div class="setup-row"><span>OSmund Mobile</span><strong>0.1.0 · Native Linux ARM64</strong></div>
+          <div class="setup-row"><span>Kernel</span><strong class="mono">Linux 7.4.0-osmund</strong></div>
+          <div class="setup-row"><span>OTA Updates</span><strong style="color:#86efac;">Slot A · Zero-Restart Live OTA</strong></div>
+          <div class="setup-row"><span>Verified Boot</span><strong>Custom AVB · OEM Unlock Allowed</strong></div>
+          <div class="setup-row"><span>App Sandbox</span><strong>Zero-Telemetry · Zero-Tracking</strong></div>
+          <div class="setup-row"><span>Biometrics</span><strong>PIN (BFU) + Fingerprint + Lockdown</strong></div>
+        </div>
+        <button class="action-btn" style="margin-top:10px;width:100%;" onclick="this.textContent='✓ Live Shell & Themes Up to Date (0 Reboots)'">Check Zero-Restart OTA Updates</button>
+      </div>
+      <div class="win-card">
+        <strong>Privacy &amp; Security Charter (TRUST.md)</strong>
+        <p style="margin:6px 0 0;color:var(--muted);">LUKS2 FDE, nftables default-deny, DNS tracker sinkhole inside every app sandbox, 0 MiB idle local AI, and zero telemetry.</p>
       </div>
     `;
   } else if (id === "terminal") {

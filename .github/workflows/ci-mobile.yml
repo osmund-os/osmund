@@ -50,9 +50,10 @@ jobs:
       - name: Run osmund-mobile unit & integration tests
         run: cargo test --manifest-path os/mobile/Cargo.toml --all-targets
 
-      - name: Validate device manifests, canonical theme parity, Liquid Glass QML, WebUSB & Wallet specs
+      - name: Validate device manifests, canonical theme parity, Liquid Glass QML, WebUSB, helpers & Wallet specs
         run: |
           python3 core/scripts/generate-themes.py --check
+          python3 os/mobile/tests/test-mobile-helpers.py
           python3 os/mobile/tests/test-mobile-profiles.py
           node os/mobile/tests/test-gesture-physics.mjs
           node os/mobile/tests/test-webusb-fastboot.mjs
@@ -163,15 +164,24 @@ jobs:
             --osmund-bin "$PWD/os/mobile/target/aarch64-unknown-linux-musl/release/osmund-mobile" \
             --image-dir "$PWD/os/mobile/out/ci-arm64"
 
-      - name: Upload verified OSmund Mobile ARM64 boot artifacts
+      - name: Build zero-restart live OTA bundle (osmund-mobile-ota-live.tar.gz)
+        run: |
+          set -euo pipefail
+          OUT_DIR="os/mobile/out/ci-arm64/out/google-raven"
+          tar -czf "${OUT_DIR}/osmund-mobile-ota-live.tar.gz" -C core/ui/quickshell .
+          (cd "${OUT_DIR}" && sha256sum osmund-mobile-ota-live.tar.gz >> SHA256SUMS)
+
+      - name: Upload verified OSmund Mobile ARM64 boot & OTA artifacts
         uses: actions/upload-artifact@v4
         with:
           name: osmund-mobile-google-raven-arm64-images
           path: |
             os/mobile/out/ci-arm64/out/google-raven/boot.img
             os/mobile/out/ci-arm64/out/google-raven/vendor_boot.img
+            os/mobile/out/ci-arm64/out/google-raven/rootfs.img
             os/mobile/out/ci-arm64/out/google-raven/rootfs.squashfs
+            os/mobile/out/ci-arm64/out/google-raven/osmund-mobile-ota-live.tar.gz
             os/mobile/out/ci-arm64/out/google-raven/SHA256SUMS
             os/mobile/out/ci-arm64/out/google-raven/image-manifest.json
             os/mobile/out/ci-arm64/out/google-raven/qemu-boot.log
-          retention-days: 7
+          retention-days: 14

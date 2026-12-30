@@ -59,6 +59,7 @@ Rectangle {
                     { key: "notifications", icon: "bell", label: "Notifications" },
                     { key: "look", icon: Theme.dark ? "light" : "dark", label: Theme.dark ? "Light look" : "Dark look" },
                     { key: "keyboard", icon: "keyboard", label: "Keyboard" },
+                    { key: "about", icon: "info", label: "About" },
                     { key: "lock", icon: "lock", label: "Lock" },
                     { key: "session", icon: "power", label: "Power off" }
                 ]

@@ -13,6 +13,8 @@ import tempfile
 
 MOBILE_ROOT = pathlib.Path(__file__).resolve().parents[1]
 ANDROID_APPS = MOBILE_ROOT / "rootfs-overlay/usr/lib/osmund/android-apps"
+APK_LAUNCH = MOBILE_ROOT / "rootfs-overlay/usr/local/bin/osmund-apk-launch"
+TRACKER_BLOCKLIST = MOBILE_ROOT / "rootfs-overlay/etc/osmund/mobile/sandbox-tracker-blocklist.conf"
 BOOTLOADER = MOBILE_ROOT / "rootfs-overlay/usr/lib/osmund/bootloader"
 OTA_UPDATE = MOBILE_ROOT / "rootfs-overlay/usr/lib/osmund/ota-update"
 
@@ -41,6 +43,40 @@ def test_android_apps_helper() -> None:
         assert data["play_integrity_spoofing"] is False
         assert data["google_wallet_emv_supported"] is False
         assert data["lxc_hardening_present"] is True
+        assert data["zero_telemetry_enforced"] is True
+        assert data["zero_tracking_enforced"] is True
+        assert data["seamless_desktop_integration"] is True
+
+        # Seamless .desktop registration: looks like any native Linux app, launches in sandbox
+        reg = run_helper(
+            ANDROID_APPS,
+            ["register-desktop", "org.thoughtcrime.securesms", "Signal"],
+            {"OSMUND_ANDROID_ROOT": str(root)},
+        )
+        assert reg.returncode == 0, reg.stderr
+        reg_data = json.loads(reg.stdout)
+        desktop_file = pathlib.Path(reg_data["desktop_file"])
+        assert desktop_file.is_file()
+        desktop_txt = desktop_file.read_text()
+        assert "Name=Signal\n" in desktop_txt
+        assert "Exec=/usr/local/bin/osmund-apk-launch org.thoughtcrime.securesms\n" in desktop_txt
+        assert "X-OSmund-Zero-Telemetry=true\n" in desktop_txt
+        assert "X-OSmund-Zero-Tracking=true\n" in desktop_txt
+
+        # Verify osmund-apk-launch enforces tracker blocklist fail-closed
+        assert APK_LAUNCH.is_file() and os.access(APK_LAUNCH, os.X_OK)
+        assert TRACKER_BLOCKLIST.is_file()
+        env_dry = os.environ.copy()
+        env_dry["OSMUND_APK_DRY_RUN"] = "1"
+        env_dry["OSMUND_TRACKER_BLOCKLIST"] = str(TRACKER_BLOCKLIST)
+        launch_ok = json.loads(
+            subprocess.check_output([str(APK_LAUNCH), "org.thoughtcrime.securesms"], text=True, env=env_dry)
+        )
+        assert launch_ok["ok"] is True and launch_ok["mount_host_home"] is False
+
+        env_bad = dict(env_dry, OSMUND_TRACKER_BLOCKLIST=str(root / "missing.conf"))
+        launch_fail = subprocess.run([str(APK_LAUNCH), "org.thoughtcrime.securesms"], text=True, capture_output=True, env=env_bad)
+        assert launch_fail.returncode != 0
 
         # Without /dev/binderfs, install exits cleanly with a plain-English progress line
         ins = run_helper(ANDROID_APPS, ["install"], {"OSMUND_ANDROID_ROOT": str(root)})
