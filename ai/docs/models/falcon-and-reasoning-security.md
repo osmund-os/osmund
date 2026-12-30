@@ -17,15 +17,18 @@ Architecture & security evaluation mapping two August 2026 papers directly onto 
 
 ### Applicability to OSmund AI
 - **Not for current pretrained GGUFs (`Actor Pro 4B`, `Cortex-4B`, `S1`, `OCR v2`):** Cannot retrofit onto pretrained Qwen3/GUI-Owl weights and has no `llama.cpp` runtime kernels yet. Cross-session continual learning remains owned by **Engram hashed-table updates** (proven `50×` less forgetting than LoRA in [glm54-and-complementary-learning.md](glm54-and-complementary-learning.md)) and **Pilot episodic memory**.
-- **Directly useful for from-scratch `OSmund-Next` long-context ($\ge 16\text{k}$) hybrids:** Earlier plain GLA (`hybrid-2to1`) cut 4k KV cache by `2.82×` (`O(1)` at 32k+) at a `+0.0419 nat` loss vs `full-gqa`. Once `gpu.lock` frees up after `Cortex-4B` finishes training, run the matched 2-seed proxy A/B:
-  ```bash
-  python3 ai/tools/training/scratch/hybrid_attn_experiment.py \
-      --manifest ~/obuntu-models/engram-proxy/shards16k/manifest.json \
-      --out ~/obuntu-models/hybrid-falcon-proxy \
-      --arms full-gqa,hybrid-2to1,hybrid-falcon1a,hybrid-falcon3a,hybrid-falcon1 \
-      --seeds 0,1
-  ```
-- **CPU Verification:** [test_hybrid_attn_experiment.py](../../tools/training/scratch/tests/test_hybrid_attn_experiment.py) verifies strict causality, boundary sentinels, gradient flow, and machine-precision equivalence (`atol=1e-4`) between parallel/chunk-WY and exact $O(1)$ recurrent forward passes for all three Falcon variants.
+- **Empirical RTX 2000 Ada Proxy A/B (seed 0, 600 steps, 4.92M tokens, `bf16` autocast, 2:1 hybrid):**
+
+  | Arm | Params | Full / Linear | 4k KV Cache (KB) | Compression | Val Loss | vs Full GQA | Train tok/s | Peak VRAM |
+  |---|---:|---|---:|---:|---:|---:|---:|---:|
+  | `full-gqa` | 8,621,312 | 6 / 0 | 6,144.0 | 1.00× | **5.5201** | — | 63,771 | 2,623 MB |
+  | `hybrid-2to1` (GLA) | 8,887,824 | 2 / 4 | 2,176.0 | **2.82×** | **5.5841** | **+0.0640** | 44,574 | 3,373 MB |
+  | `hybrid-falcon1` (Delta-rule WY) | 8,891,936 | 2 / 4 | 2,176.0 | **2.82×** | 5.7987 | +0.2785 | 17,341 | 3,378 MB |
+  | `hybrid-falcon3a` (B=4 inner-prod) | 8,891,936 | 2 / 4 | 2,176.0 | **2.82×** | 6.0037 | +0.4835 | 42,309 | 3,489 MB |
+  | `hybrid-falcon1a` (scalar inner-prod) | 8,891,936 | 2 / 4 | 2,176.0 | **2.82×** | 6.1226 | +0.6024 | 41,882 | 3,551 MB |
+
+  - **Key takeaway:** Within Falcon, the paper's expected hierarchy reproduces cleanly (`Falcon-1` beats `Falcon-3A` by `-0.2050` nat, which beats `Falcon-1A` by `-0.1189` nat). On our 8.9M-param 2:1 hybrid proxy, `hybrid-2to1` (GLA) remains the strongest O(1)-state default (`-0.2146` nat better and `2.57×` faster training than scalar `Falcon-1`), while `Falcon1Attention` now uses an overflow-free non-positive-exponent chunk-parallel WY solve (FP32 `solve_triangular` under `bf16` autocast) ready for future long-context ($\ge 16\text{k}$) associative-recall sweeps.
+- **CPU Verification:** [test_hybrid_attn_experiment.py](../../tools/training/scratch/tests/test_hybrid_attn_experiment.py) verifies strict causality, boundary sentinels, gradient flow, `bfloat16` autocast finiteness, and machine-precision equivalence (`atol=1e-4`) between parallel/chunk-WY and exact $O(1)$ recurrent forward passes for all three Falcon variants.
 
 ---
 
