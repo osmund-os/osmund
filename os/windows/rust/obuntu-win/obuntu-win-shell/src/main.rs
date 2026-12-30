@@ -11,6 +11,9 @@ mod snip;
 #[cfg(windows)]
 mod wallpaper;
 #[cfg(windows)]
+#[path = "../../obuntu-win/src/win_app_index.rs"]
+mod win_app_index;
+#[cfg(windows)]
 mod win_shell;
 
 #[cfg(windows)]
