@@ -12,6 +12,9 @@ on:
   pull_request:
     branches: [main]
 
+permissions:
+  contents: read
+
 jobs:
   rust-traits:
     strategy:
@@ -36,9 +39,39 @@ jobs:
 
   theme-manifest-check:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
     steps:
       - uses: actions/checkout@v4
       - name: Verify generated Linux/Windows/Web themes match manifest.json
         run: python3 core/scripts/generate-themes.py --check
-      - name: Validate 72 QML files, JSON specs, theme parity, zero-unsafe & zero-dyn
+      - name: Validate 75 QML files, modular layouts, JSON specs, theme parity, zero-unsafe & zero-dyn
         run: python3 core/scripts/validate-core.py
+      - name: Package canonical OSmund Core contracts & checksums
+        run: |
+          set -euo pipefail
+          rm -rf dist-core
+          mkdir -p dist-core
+          tar -czf dist-core/osmund-core-contracts.tar.gz \
+            core/themes/manifest.json \
+            core/layouts \
+            core/mcp-spec/osmund-mcp-contract.json \
+            core/cli-spec/commands.json \
+            core/security/ce-plus/controls-v3.3.1.json
+          (cd dist-core && sha256sum osmund-core-contracts.tar.gz > SHA256SUMS)
+          cat dist-core/SHA256SUMS
+          ls -lh dist-core/
+      - name: Attest Core contracts build provenance
+        if: github.event_name != 'pull_request'
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: dist-core/osmund-core-contracts.tar.gz
+      - name: Upload Core contracts artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: osmund-core-contracts
+          path: dist-core/
+          if-no-files-found: error
+          retention-days: 14
