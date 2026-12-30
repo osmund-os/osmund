@@ -909,6 +909,8 @@ with tempfile.TemporaryDirectory(prefix="osmund-debs-") as td:
         build_jobs.append(("old", pkg_root, out_deb, f"transitional -> {pkg_name}"))
 
     # 2b. Stage the 4 modular install-on-switch / uninstall-on-change layout add-on .debs
+    # Layout specs & QML modules live in core/layouts/ (single source of truth for Linux & Windows);
+    # os/linux/ only supplies the Linux/Hyprland compositor delta (hyprland.conf).
     LAYOUT_PACKS = {
         "osmund-layout-windows": {
             "layout_id": "windows-11",
@@ -934,20 +936,6 @@ with tempfile.TemporaryDirectory(prefix="osmund-debs-") as td:
                 "bind = SUPER, Up, fullscreen, 1\n"
                 "bind = SUPER, Down, togglefloating\n"
             ),
-            "qml_module": (
-                "import QtQuick\n"
-                "QtObject {\n"
-                "    readonly property string layoutId: \"windows-11\"\n"
-                "    readonly property string displayName: \"Windows 11\"\n"
-                "    readonly property string barEdge: \"bottom\"\n"
-                "    readonly property int barHeightPx: 48\n"
-                "    readonly property string taskbarAlign: \"centered\"\n"
-                "    readonly property string dockMode: \"hidden\"\n"
-                "    readonly property string launcherStyle: \"start-menu-center\"\n"
-                "    readonly property string titlebarButtons: \"right-icons\"\n"
-                "    readonly property bool showSystemTrayRight: true\n"
-                "}\n"
-            ),
         },
         "osmund-layout-macos": {
             "layout_id": "macos",
@@ -966,20 +954,6 @@ with tempfile.TemporaryDirectory(prefix="osmund-debs-") as td:
                 "    gaps_in = 8\n"
                 "    gaps_out = 12\n"
                 "    border_size = 1\n"
-                "}\n"
-            ),
-            "qml_module": (
-                "import QtQuick\n"
-                "QtObject {\n"
-                "    readonly property string layoutId: \"macos\"\n"
-                "    readonly property string displayName: \"macOS\"\n"
-                "    readonly property string barEdge: \"top\"\n"
-                "    readonly property int barHeightPx: 26\n"
-                "    readonly property string taskbarAlign: \"none\"\n"
-                "    readonly property string dockMode: \"bottom-pill\"\n"
-                "    readonly property string launcherStyle: \"spotlight\"\n"
-                "    readonly property string titlebarButtons: \"left-dots\"\n"
-                "    readonly property bool dockMagnification: true\n"
                 "}\n"
             ),
         },
@@ -1003,19 +977,6 @@ with tempfile.TemporaryDirectory(prefix="osmund-debs-") as td:
                 "    border_size = 2\n"
                 "}\n"
             ),
-            "qml_module": (
-                "import QtQuick\n"
-                "QtObject {\n"
-                "    readonly property string layoutId: \"omarchy\"\n"
-                "    readonly property string displayName: \"Omarchy\"\n"
-                "    readonly property string barEdge: \"top\"\n"
-                "    readonly property int barHeightPx: 24\n"
-                "    readonly property string taskbarAlign: \"none\"\n"
-                "    readonly property string dockMode: \"hidden\"\n"
-                "    readonly property string launcherStyle: \"spotlight\"\n"
-                "    readonly property string titlebarButtons: \"none\"\n"
-                "}\n"
-            ),
         },
         "osmund-layout-ubuntu": {
             "layout_id": "ubuntu",
@@ -1036,19 +997,6 @@ with tempfile.TemporaryDirectory(prefix="osmund-debs-") as td:
                 "    border_size = 1\n"
                 "}\n"
             ),
-            "qml_module": (
-                "import QtQuick\n"
-                "QtObject {\n"
-                "    readonly property string layoutId: \"ubuntu\"\n"
-                "    readonly property string displayName: \"Ubuntu\"\n"
-                "    readonly property string barEdge: \"top\"\n"
-                "    readonly property int barHeightPx: 28\n"
-                "    readonly property string taskbarAlign: \"none\"\n"
-                "    readonly property string dockMode: \"left-rail\"\n"
-                "    readonly property string launcherStyle: \"start-menu-left\"\n"
-                "    readonly property string titlebarButtons: \"right-icons\"\n"
-                "}\n"
-            ),
         },
     }
 
@@ -1064,10 +1012,12 @@ with tempfile.TemporaryDirectory(prefix="osmund-debs-") as td:
         assert lsrc.is_file(), f"Missing canonical layout manifest {lsrc}"
         shutil.copy2(lsrc, pack_dir / "layout.json")
         os.chmod(pack_dir / "layout.json", 0o644)
+        qsrc = core_dir / "layouts" / "modules" / lid / "LayoutModule.qml"
+        assert qsrc.is_file(), f"Missing shared core layout QML module {qsrc}"
+        shutil.copy2(qsrc, pack_dir / "LayoutModule.qml")
+        os.chmod(pack_dir / "LayoutModule.qml", 0o644)
         (pack_dir / "hyprland.conf").write_text(lp_meta["hyprland_conf"], encoding="utf-8")
         os.chmod(pack_dir / "hyprland.conf", 0o644)
-        (pack_dir / "LayoutModule.qml").write_text(lp_meta["qml_module"], encoding="utf-8")
-        os.chmod(pack_dir / "LayoutModule.qml", 0o644)
 
         lp_bytes = sum(p.stat().st_size for p in pack_dir.iterdir() if p.is_file())
         lp_kb = max(1, (lp_bytes + 1023) // 1024)
