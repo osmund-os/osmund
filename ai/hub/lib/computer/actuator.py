@@ -1,7 +1,7 @@
 """
 Pure-Wayland, Zero-Daemon Input Actuator & Deterministic OS Helpers for Hyprland.
 
-Security & CE+ design:
+Security & hardening design:
   - ZERO /dev/uinput, ZERO ydotoold, ZERO evdev, ZERO kernel-level TTY key injection!
   - Pointer: direct Hyprland UNIX socket `movecursor X Y` + native pure-Wayland
     `zwlr_virtual_pointer_v1` socket (clicks, drag-and-drop, scroll) with `wlrctl` fallback

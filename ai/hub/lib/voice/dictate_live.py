@@ -465,7 +465,7 @@ def write_live_state(active: bool, mode: str, app: str = "", chars: int = 0):
 def run_live_session(interval: float = 1.15, max_sec: int = 180):
     focus = detect_focused_input()
     if focus["password"]:
-        notify("Dictation Blocked (CE+)", "Refusing to dictate into a password field.", urgency="normal")
+        notify("Dictation Blocked (Privacy)", "Refusing to dictate into a password field.", urgency="normal")
         print("Refusing to dictate into password field.", file=sys.stderr)
         sys.exit(2)
 

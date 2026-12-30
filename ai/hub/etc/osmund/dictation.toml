@@ -1,5 +1,5 @@
 [dictation]
-# 100% local offline processing by default (Cyber Essentials Plus data boundary)
+# 100% local offline processing by default (OSmund privacy data boundary)
 backend = "auto" # auto | voxtype | whisper-cpp | faster-whisper
 language = "en"
 locale = "en-GB"
