@@ -143,33 +143,91 @@
     transition: inset 0.25s cubic-bezier(.22,1,.36,1);
   }
 
-  /* Rich British Admiralty / Dover Chalk Wallpaper */
+  /* Official OSmund British Admiralty & Dover Chalk Sovereign Wallpaper SVG */
   .wall {
     position: absolute;
     inset: 0;
-    background:
-      radial-gradient(ellipse 90% 60% at 15% 10%, rgba(1, 33, 105, 0.92), transparent 62%),
-      radial-gradient(ellipse 70% 55% at 88% 82%, rgba(200, 16, 46, 0.42), transparent 58%),
-      radial-gradient(ellipse 50% 45% at 62% 28%, rgba(56, 189, 248, 0.16), transparent 60%),
-      linear-gradient(168deg, #030917 0%, #071430 52%, #040b1c 100%);
+    background: linear-gradient(180deg, #061844 0%, #051336 45%, #040b1c 100%);
     pointer-events: none;
   }
   [data-theme="light"] .wall {
-    background:
-      radial-gradient(ellipse 85% 55% at 18% 12%, rgba(1, 33, 105, 0.18), transparent 62%),
-      radial-gradient(ellipse 65% 50% at 85% 84%, rgba(200, 16, 46, 0.14), transparent 58%),
-      linear-gradient(168deg, #f8f6f0 0%, #ece7dc 55%, #e5dfd2 100%);
+    background: linear-gradient(180deg, #f7f5f0 0%, #efece4 50%, #e9e4d9 100%);
   }
-  /* Subtle architectural official OSmund watermark */
-  .wall-mark {
+  .wall-svg {
     position: absolute;
-    right: -46px;
-    top: 110px;
-    width: 240px;
-    height: 206px;
-    opacity: 0.09;
+    inset: 0;
+    width: 100%;
+    height: 100%;
     pointer-events: none;
   }
+  .wall-ring-outer { stroke: rgba(248, 250, 252, 0.14); }
+  .wall-ring-inner { stroke: rgba(248, 250, 252, 0.16); }
+  .wall-pinstripe { stroke: rgba(248, 250, 252, 0.42); }
+  [data-theme="light"] .wall-ring-outer { stroke: rgba(13, 27, 42, 0.12); }
+  [data-theme="light"] .wall-ring-inner { stroke: rgba(13, 27, 42, 0.10); }
+  [data-theme="light"] .wall-pinstripe { stroke: rgba(1, 33, 105, 0.36); }
+
+  /* First-Time Setup Wizard (Android/iOS OOBE) */
+  .setup-overlay {
+    position: absolute;
+    z-index: 85;
+    inset: 0;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    padding: 46px 20px 24px;
+    overflow-y: auto;
+  }
+  .setup-progress {
+    display: flex;
+    gap: 5px;
+    margin-bottom: 14px;
+  }
+  .setup-dot {
+    flex: 1;
+    height: 3.5px;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.18);
+  }
+  [data-theme="light"] .setup-dot { background: rgba(13, 27, 42, 0.14); }
+  .setup-dot.done { background: var(--accent); }
+  .setup-card {
+    position: relative;
+    z-index: 2;
+    border-radius: 26px;
+    padding: 18px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  .setup-title { font-size: 21px; font-weight: 700; letter-spacing: -0.02em; margin: 0; }
+  .setup-sub { font-size: 12px; color: var(--muted); line-height: 1.45; margin: 0; }
+  .setup-list { display: flex; flex-direction: column; gap: 7px; }
+  .setup-row {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 10px 12px; border-radius: 14px;
+    background: var(--tile); border: 1px solid var(--rim);
+    cursor: pointer; font-size: 12px; color: var(--fg);
+  }
+  .setup-row.sel { border-color: var(--accent); background: rgba(200, 16, 46, 0.16); }
+  .setup-foot {
+    position: relative; z-index: 2;
+    display: flex; justify-content: space-between; align-items: center; gap: 10px;
+    margin-top: 12px;
+  }
+  .fp-ring-wrap {
+    display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 8px 0;
+  }
+  .fp-enroll-btn {
+    width: 84px; height: 84px; border-radius: 50%;
+    border: 3px solid rgba(56, 189, 248, 0.45);
+    background: rgba(56, 189, 248, 0.12);
+    color: #38bdf8; cursor: pointer;
+    display: flex; align-items: center; justify-content: center;
+    transition: transform 0.12s ease, border-color 0.2s ease, background 0.2s ease;
+  }
+  .fp-enroll-btn:active { transform: scale(0.92); }
+  .fp-enroll-btn.done { border-color: #22c55e; background: rgba(34, 197, 94, 0.20); color: #22c55e; }
 
   /* Liquid Glass Primitive */
   .lg {
@@ -543,9 +601,9 @@
     <button id="mTablet" onclick="setMode('tablet')">Tablet</button>
   </div>
   <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
+    <button class="pill-btn" style="background:#012169;border-color:#3b82f6;" onclick="openSetup()">First-Time Setup</button>
     <button class="pill-btn" id="bTheme" onclick="toggleTheme()">Admiralty Dark</button>
     <button class="pill-btn" id="bMask" onclick="toggleMask()">Safe Area: Off</button>
-    <button class="pill-btn" onclick="openApp('security')">Linux Security</button>
     <button class="pill-btn" style="background:#c8102e;border-color:#e11d48;" onclick="setLocked(true)">Lock</button>
   </div>
 </div>
@@ -554,12 +612,23 @@
   <div class="dz hidden" id="dzBottom">Cracked Bottom Masked (OLED #000)</div>
 
   <div class="viewport" id="viewport">
-    <div class="wall"></div>
-    <svg class="wall-mark" viewBox="0 0 100 86" aria-hidden="true">
-      <defs><mask id="os_wm"><rect width="100" height="86" fill="white"/><path d="M2 66 C30 50, 58 44, 96 46" fill="none" stroke="black" stroke-width="14.5"/></mask></defs>
-      <g mask="url(#os_wm)"><circle cx="46" cy="43" r="29" fill="none" stroke="currentColor" stroke-width="12"/></g>
-      <path d="M6 64 C30 48, 58 42, 94 44 C72 54, 44 61, 14 70 Z" fill="#C8102E"/>
-    </svg>
+    <div class="wall">
+      <!-- Exact British Admiralty / Dover Chalk Wallpaper Geometry (matches osmund-admiralty-phone.png 1:1) -->
+      <svg class="wall-svg" viewBox="0 0 368 752" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+        <defs>
+          <mask id="wall_cut">
+            <rect width="368" height="752" fill="white"/>
+            <path d="M-20 355 Q175 288 390 264" fill="none" stroke="black" stroke-width="64"/>
+          </mask>
+        </defs>
+        <g mask="url(#wall_cut)">
+          <circle class="wall-ring-outer" cx="184" cy="240" r="245" fill="none" stroke-width="1.4"/>
+          <circle class="wall-ring-inner" cx="184" cy="240" r="168" fill="none" stroke-width="18"/>
+        </g>
+        <path class="wall-pinstripe" d="M-20 296 Q175 244 390 222" fill="none" stroke-width="1.5"/>
+        <path d="M-20 318 Q175 262 390 238 L390 298 Q175 322 -20 392 Z" fill="#C8102E"/>
+      </svg>
+    </div>
 
     <!-- Unified OSmund TopBar (Windows/Linux parity — drag down Left for Notifications, Right for Control Centre) -->
     <div class="statusbar" id="topBar" title="Drag down from top bar (left = Notifications, right = Control Centre)">
@@ -710,9 +779,16 @@
       <div class="win-content" id="wBody"></div>
     </div>
 
-    <!-- Lock Screen (Apple Clean Clock + Official OSmund Logo + Fingerprint + PIN 482615) -->
+    <!-- Lock Screen (Apple Clean Clock + Official OSmund Logo + British Wallpaper + Fingerprint + PIN) -->
     <div class="lock hidden" id="lock">
-      <div class="wall"></div>
+      <div class="wall">
+        <svg class="wall-svg" viewBox="0 0 368 752" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+          <defs><mask id="wall_cut_lk"><rect width="368" height="752" fill="white"/><path d="M-20 355 Q175 288 390 264" fill="none" stroke="black" stroke-width="64"/></mask></defs>
+          <g mask="url(#wall_cut_lk)"><circle class="wall-ring-outer" cx="184" cy="240" r="245" fill="none" stroke-width="1.4"/><circle class="wall-ring-inner" cx="184" cy="240" r="168" fill="none" stroke-width="18"/></g>
+          <path class="wall-pinstripe" d="M-20 296 Q175 244 390 222" fill="none" stroke-width="1.5"/>
+          <path d="M-20 318 Q175 262 390 238 L390 298 Q175 322 -20 392 Z" fill="#C8102E"/>
+        </svg>
+      </div>
       <div style="position:relative;z-index:2;display:flex;flex-direction:column;align-items:center;">
         <svg width="42" height="36" viewBox="0 0 100 86" style="margin-bottom:8px;" aria-label="OSmund">
           <defs><mask id="os_lk"><rect width="100" height="86" fill="white"/><path d="M2 66 C30 50, 58 44, 96 46" fill="none" stroke="black" stroke-width="14.5"/></mask></defs>
@@ -734,6 +810,23 @@
         </button>
         <span style="font-size:10px;color:var(--muted);">Touch Fingerprint (fprintd)</span>
       </div>
+    </div>
+
+    <!-- First-Time Setup Wizard (Android/iOS-grade 7-step OOBE backed by /usr/lib/osmund/mobile-setup) -->
+    <div class="setup-overlay hidden" id="setupOverlay">
+      <div class="wall">
+        <svg class="wall-svg" viewBox="0 0 368 752" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+          <defs><mask id="wall_cut_su"><rect width="368" height="752" fill="white"/><path d="M-20 355 Q175 288 390 264" fill="none" stroke="black" stroke-width="64"/></mask></defs>
+          <g mask="url(#wall_cut_su)"><circle class="wall-ring-outer" cx="184" cy="240" r="245" fill="none" stroke-width="1.4"/><circle class="wall-ring-inner" cx="184" cy="240" r="168" fill="none" stroke-width="18"/></g>
+          <path class="wall-pinstripe" d="M-20 296 Q175 244 390 222" fill="none" stroke-width="1.5"/>
+          <path d="M-20 318 Q175 262 390 238 L390 298 Q175 322 -20 392 Z" fill="#C8102E"/>
+        </svg>
+      </div>
+      <div style="position:relative;z-index:2;">
+        <div class="setup-progress" id="setupProgress"></div>
+      </div>
+      <div class="setup-card lg-sheet" id="setupCard"></div>
+      <div class="setup-foot" id="setupFoot"></div>
     </div>
   </div>
 </div>
@@ -1073,6 +1166,145 @@ function pressPin(k) {
     });
   });
 })();
+
+// First-Time Setup Wizard (matches core/ui/quickshell/installer/PhoneSetup.qml + mobile-setup)
+const setupState = {
+  step: 0, // 0=Welcome, 1=Wi-Fi, 2=Name, 3=PIN, 4=Fingerprint, 5=Look & Wallet, 6=Ready
+  wifi: "BT-Home-5G",
+  name: "Jordan",
+  pin: "482615",
+  fpTaps: 0,
+  enableApk: true,
+  walletPick: "Garmin Pay / Fidesmo"
+};
+
+function openSetup() {
+  setupState.step = 0;
+  setupState.fpTaps = 0;
+  closeWin();
+  closeOverlays();
+  document.getElementById("lock").classList.add("hidden");
+  document.getElementById("setupOverlay").classList.remove("hidden");
+  renderSetup();
+}
+
+function closeSetup(goToLock) {
+  document.getElementById("setupOverlay").classList.add("hidden");
+  if (setupState.enableApk && !st.apkReady) enableApks();
+  if (goToLock) setLocked(true);
+}
+
+function setupNext() {
+  if (setupState.step < 6) {
+    setupState.step++;
+    renderSetup();
+  } else {
+    closeSetup(false);
+  }
+}
+
+function setupBack() {
+  if (setupState.step > 0) {
+    setupState.step--;
+    renderSetup();
+  } else {
+    closeSetup(false);
+  }
+}
+
+function enrollFingerTap() {
+  if (setupState.fpTaps < 5) setupState.fpTaps++;
+  renderSetup();
+}
+
+function renderSetup() {
+  const s = setupState.step;
+  document.getElementById("setupProgress").innerHTML = Array.from({ length: 7 }, (_, i) =>
+    `<span class="setup-dot${i <= s ? " done" : ""}"></span>`
+  ).join("");
+
+  const card = document.getElementById("setupCard");
+  const foot = document.getElementById("setupFoot");
+
+  if (s === 0) {
+    card.innerHTML = `
+      <div style="display:flex;align-items:center;gap:10px;">
+        <svg width="38" height="33" viewBox="0 0 100 86"><defs><mask id="os_su"><rect width="100" height="86" fill="white"/><path d="M2 66 C30 50, 58 44, 96 46" fill="none" stroke="black" stroke-width="14.5"/></mask></defs><g mask="url(#os_su)"><circle cx="46" cy="43" r="29" fill="none" stroke="currentColor" stroke-width="12"/></g><path d="M6 64 C30 48, 58 42, 94 44 C72 54, 44 61, 14 70 Z" fill="#C8102E"/></svg>
+        <div>
+          <h2 class="setup-title">Welcome to OSmund</h2>
+          <p class="setup-sub">British Native Linux · Pixel 6 Pro (raven)</p>
+        </div>
+      </div>
+      <p class="setup-sub">No Google account required. Zero telemetry, LUKS2 disk encryption, and full ownership of your phone from first boot.</p>
+      <div class="setup-row sel"><span>Language &amp; Region</span><strong>English (UK) · Europe/London</strong></div>
+    `;
+    foot.innerHTML = `<button class="pill-btn" onclick="closeSetup(false)">Exit Preview</button><button class="action-btn" onclick="setupNext()">Start Setup →</button>`;
+  } else if (s === 1) {
+    const nets = ["BT-Home-5G", "Sky-Fibre-6E", "VirginMedia-UK", "Skip for now (Offline)"];
+    card.innerHTML = `
+      <h2 class="setup-title">Connect to Wi-Fi</h2>
+      <p class="setup-sub">Randomised MAC address enabled automatically via NetworkManager.</p>
+      <div class="setup-list">${nets.map(n => `
+        <div class="setup-row ${setupState.wifi === n ? 'sel' : ''}" onclick="setupState.wifi='${n}';renderSetup()">
+          <span>${n}</span><span class="mono" style="font-size:10px;opacity:0.75;">${n.startsWith('Skip') ? 'Offline' : 'WPA3 · Rand MAC'}</span>
+        </div>`).join("")}
+      </div>
+    `;
+    foot.innerHTML = `<button class="pill-btn" onclick="setupBack()">← Back</button><button class="action-btn" onclick="setupNext()">Next →</button>`;
+  } else if (s === 2) {
+    card.innerHTML = `
+      <h2 class="setup-title">Who owns this phone?</h2>
+      <p class="setup-sub">Creates your local encrypted Linux user account (zero cloud sign-in).</p>
+      <input class="search-box" value="${setupState.name}" oninput="setupState.name=this.value" placeholder="Your name">
+      <div class="mono" style="font-size:11px;color:var(--muted);">Linux login: <strong>${(setupState.name || 'me').toLowerCase().replace(/[^a-z0-9]/g,'') || 'me'}</strong></div>
+    `;
+    foot.innerHTML = `<button class="pill-btn" onclick="setupBack()">← Back</button><button class="action-btn" onclick="setupNext()">Next →</button>`;
+  } else if (s === 3) {
+    card.innerHTML = `
+      <h2 class="setup-title">Choose your PIN</h2>
+      <p class="setup-sub">Protects your lock screen and LUKS2 keys. Weak sequences like 123456 are rejected by <code>mobile-setup</code>.</p>
+      <input class="search-box mono" type="password" value="${setupState.pin}" oninput="setupState.pin=this.value" placeholder="6-digit PIN">
+      <div class="mono" style="font-size:11px;color:#86efac;">✓ Strong 6-digit PIN · Hardware throttle after 5 wrong tries</div>
+    `;
+    foot.innerHTML = `<button class="pill-btn" onclick="setupBack()">← Back</button><button class="action-btn" onclick="setupNext()">Next →</button>`;
+  } else if (s === 4) {
+    const done = setupState.fpTaps >= 5;
+    card.innerHTML = `
+      <h2 class="setup-title">${done ? 'Fingerprint added' : 'Add your fingerprint'}</h2>
+      <p class="setup-sub">Tap the sensor 5 times to enrol with <code>fprintd-enroll</code> (or skip to use PIN only).</p>
+      <div class="fp-ring-wrap">
+        <button class="fp-enroll-btn ${done ? 'done' : ''}" onclick="enrollFingerTap()">
+          <svg width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M12 11c0 3.5-.7 6.5-2 9M15.5 11.5c0 3-.5 5.5-1.5 8M8.5 11.5c0 2.5-.4 4.5-1.2 6.5M5 12a7 7 0 0 1 14 0M2.5 12a9.5 9.5 0 0 1 19 0"/></svg>
+        </button>
+        <div class="mono" style="font-size:11px;">${done ? '100% Enrolled ✓' : `Touch ${setupState.fpTaps} / 5`}</div>
+      </div>
+    `;
+    foot.innerHTML = `<button class="pill-btn" onclick="setupBack()">← Back</button><button class="action-btn" onclick="setupNext()">${done ? 'Next →' : 'Skip →'}</button>`;
+  } else if (s === 5) {
+    card.innerHTML = `
+      <h2 class="setup-title">Look, Apps &amp; UK Wallet</h2>
+      <p class="setup-sub">Pick your British theme, zero-trust APK sandbox, and UK Tap-to-Pay partner.</p>
+      <div class="setup-list">
+        <div class="setup-row ${st.dark ? 'sel' : ''}" onclick="if(!st.dark)toggleTheme();renderSetup()"><span>Admiralty Dark</span><span class="mono" style="font-size:10px;">#040b1c + #c8102e</span></div>
+        <div class="setup-row ${!st.dark ? 'sel' : ''}" onclick="if(st.dark)toggleTheme();renderSetup()"><span>Dover Chalk Light</span><span class="mono" style="font-size:10px;">#f7f5f0 + #c8102e</span></div>
+        <div class="setup-row ${setupState.enableApk ? 'sel' : ''}" onclick="setupState.enableApk=!setupState.enableApk;renderSetup()"><span>Android APK Sandbox (F-Droid)</span><strong>${setupState.enableApk ? 'Enabled (0% idle)' : 'Off'}</strong></div>
+        <div class="setup-row sel" onclick="openApp('wallet');document.getElementById('setupOverlay').classList.add('hidden')"><span>UK Tap-to-Pay &amp; Wallet Apps</span><strong>Garmin / Fidesmo / Banks</strong></div>
+      </div>
+    `;
+    foot.innerHTML = `<button class="pill-btn" onclick="setupBack()">← Back</button><button class="action-btn" onclick="setupNext()">Next →</button>`;
+  } else {
+    card.innerHTML = `
+      <h2 class="setup-title">You're ready, ${(setupState.name || 'Jordan').split(' ')[0]}</h2>
+      <p class="setup-sub">Your Pixel 6 Pro is configured with OSmund Native Linux:</p>
+      <div class="setup-list">
+        <div class="setup-row"><span>Security</span><strong style="color:#86efac;">LUKS2 · nftables · 0 MiB AI</strong></div>
+        <div class="setup-row"><span>Bootloader</span><strong>OEM Unlock Allowed (You own it)</strong></div>
+        <div class="setup-row"><span>Wi-Fi</span><strong>${setupState.wifi}</strong></div>
+      </div>
+    `;
+    foot.innerHTML = `<button class="pill-btn" onclick="setupBack()">← Back</button><button class="action-btn" onclick="closeSetup(false)">Enter OSmund →</button>`;
+  }
+}
 
 document.getElementById("pPad").innerHTML = ["1","2","3","4","5","6","7","8","9","SOS","0","⌫"]
   .map(k => `<button class="pkey" onclick="pressPin('${k}')">${k}</button>`).join("");
