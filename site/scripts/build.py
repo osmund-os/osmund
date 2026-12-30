@@ -59,7 +59,7 @@ PAGES = [
         "out": "mobile/index.html",
         "nav": "mobile",
         "title": "OSmund Mobile (Coming Soon) — Native ARM64 Linux Phone OS & Honest UK Tap-to-Pay",
-        "description": "Coming Soon: Native Linux for Pixel 6 Pro (raven), Fairphone 5, Pixel 8/9/10 & PinePhone Pro. Zero-emulation Apple & Android AOT sandboxes, Liquid Glass shell, honest UK Tap-to-Pay & WebUSB preview.",
+        "description": "Prototype, Coming Soon: Native Linux for Pixel 6 Pro (raven), Fairphone 5, Pixel 8/9/10 & PinePhone Pro. Zero-emulation Apple & Android AOT sandboxes, Liquid Glass shell, honest UK Tap-to-Pay & WebUSB preview.",
         "priority": "0.95",
         "changefreq": "weekly",
     },
@@ -71,7 +71,7 @@ PAGES = [
         "parent": ("Mobile", "mobile/"),
         "crumb": "WebUSB Installer",
         "title": "OSmund Mobile WebUSB Installer (Coming Soon) — Developer Preview | OSmund",
-        "description": "Coming Soon: Browser installer for OSmund Mobile. No phone image has been released yet, but you can try the full install flow as a safe simulation.",
+        "description": "Prototype, Coming Soon: Browser installer for OSmund Mobile. No phone image has been released yet, but you can try the full install flow as a safe simulation.",
         "priority": "0.95",
         "changefreq": "weekly",
     },
@@ -273,7 +273,7 @@ def render_page(meta: dict, body_html: str, inline_tokens_css: str) -> str:
                         "name": "When will OSmund Mobile be available to install?",
                         "acceptedAnswer": {
                             "@type": "Answer",
-                            "text": "OSmund Mobile is Coming Soon and still in development. Its images have only started in an emulator, not on a real phone, so there is nothing to install yet. Once an image has been tested on a real phone, you will be able to install it from https://osmund.uk/mobile/install/. You can try the installer as a simulation today.",
+                            "text": "OSmund Mobile is an early prototype and is Coming Soon. Its images have only started in an emulator, not on a real phone, so there is nothing to install yet. Once an image has been tested on a real phone, you will be able to install it from https://osmund.uk/mobile/install/. You can try the installer as a simulation today.",
                         },
                     },
                     {
