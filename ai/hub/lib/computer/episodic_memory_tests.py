@@ -328,6 +328,49 @@ class RetrievalAndLoopTests(unittest.TestCase):
             clean = EM.sanitize_steps([{"kind": "key", "keys": "Tab"}, {"kind": "key", "keys": "Tab"}])
             self.assertEqual(len(clean), 2)
 
+    def test_skill_distillation_safety_confirmation_and_privacy_gate(self):
+        EM.clear_memory()
+        # 1. Privacy-blocked app (Teams) cannot distil a skill
+        sk_bad, why = EM.distill_skill(
+            "Send report in Microsoft Teams",
+            [{"kind": "click", "target": "New chat"}, {"kind": "click", "target": "Send"}],
+            use_s1=False,
+        )
+        self.assertIsNone(sk_bad)
+        self.assertTrue(why)
+
+        # 2. Safe multi-step workflow distils into a deterministic ui_* skill with requires_confirmation=False
+        sk, status = EM.distill_skill(
+            "Export monthly report PDF",
+            [
+                {"kind": "click", "target": "File"},
+                {"kind": "click", "target": "Export as PDF"},
+                {"kind": "key", "keys": "Return"},
+            ],
+            use_s1=False,
+        )
+        self.assertEqual(status, "distilled")
+        self.assertIsNotNone(sk)
+        self.assertFalse(sk["requires_confirmation"])
+        self.assertEqual([s["tool"] for s in sk["steps"]], ["ui_click", "ui_click", "ui_key"])
+
+        found, sim = EM.retrieve_skill("Export monthly report PDF", min_sim=0.72, use_s1=False)
+        self.assertIsNotNone(found)
+        self.assertGreaterEqual(sim, 0.9)
+
+        # 3. Sensitive action ("Publish") sets requires_confirmation=True so replay NEVER bypasses safety gate
+        sk_pub, _ = EM.distill_skill(
+            "Publish draft article on Medium",
+            [
+                {"kind": "click", "target": "Ready to publish"},
+                {"kind": "click", "target": "Publish now"},
+            ],
+            use_s1=False,
+        )
+        self.assertIsNotNone(sk_pub)
+        self.assertTrue(sk_pub["requires_confirmation"])
+        self.assertTrue(sk_pub["steps"][1]["sensitive"])
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=1)

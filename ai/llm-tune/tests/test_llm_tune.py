@@ -76,6 +76,39 @@ class TestOsmundLlmTune(unittest.TestCase):
         data = json.loads(r.stdout)
         self.assertEqual(data["status"], "PASSED")
 
+    def test_speculative_draft_decoding_plan_flags_and_roofline(self):
+        import tempfile
+        hw = le.probe_hardware(allow_wake_gpu=False, run_bench=False)
+        prof, _ = le.load_effective_profile(hw)
+        with tempfile.TemporaryDirectory(prefix="osmund-spec-gguf-") as td:
+            p = pathlib.Path(td) / "qwen3-8b-q4k.gguf"
+            le._write_synthetic_gguf(
+                p,
+                {
+                    "general.architecture": (8, "qwen3"),
+                    "qwen3.block_count": (4, 32),
+                    "qwen3.embedding_length": (4, 4096),
+                    "qwen3.attention.head_count": (4, 32),
+                    "qwen3.attention.head_count_kv": (4, 8),
+                },
+                [("token_embd.weight", [4096, 151936], 12), ("output.weight", [4096, 151936], 12)]
+                + [(f"blk.{i}.attn_q.weight", [4096, 4096], 12) for i in range(32)]
+                + [(f"blk.{i}.ffn_gate.weight", [4096, 12288], 12) for i in range(32)],
+            )
+            ana = le.inspect_gguf(str(p))
+            base = le.plan_model(hw, prof, ana, ctx=8192)
+            spec = le.plan_model(hw, prof, ana, ctx=8192, draft_model="/models/qwen3-0.6b-q4k.gguf", draft_max=6, draft_p_min=0.65)
+            self.assertFalse(base["speculative"]["enabled"])
+            self.assertTrue(spec["speculative"]["enabled"])
+            cmd = spec["commands"]["llama_cpp"]
+            self.assertIn("--model-draft", cmd)
+            self.assertIn("/models/qwen3-0.6b-q4k.gguf", cmd)
+            self.assertIn("--draft-max", cmd)
+            self.assertIn("6", cmd)
+            self.assertIn("--draft-p-min", cmd)
+            self.assertIn("0.65", cmd)
+            self.assertGreater(spec["roofline"]["estimated_tok_s_high"], base["roofline"]["estimated_tok_s_high"])
+
 
 if __name__ == "__main__":
     unittest.main()
