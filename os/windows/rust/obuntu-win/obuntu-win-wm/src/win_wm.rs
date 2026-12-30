@@ -87,13 +87,14 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     SendMessageTimeoutW, SendMessageW, SetForegroundWindow, SetWindowLongW, SetWindowPos,
     SetWindowsHookExW, ShowWindowAsync, SystemParametersInfoW, TranslateMessage,
     UnhookWindowsHookEx, WindowFromPoint, EVENT_OBJECT_CREATE, EVENT_OBJECT_DESTROY,
-    EVENT_OBJECT_HIDE, EVENT_OBJECT_SHOW, EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_MINIMIZEEND,
-    EVENT_SYSTEM_MINIMIZESTART, EVENT_SYSTEM_MOVESIZEEND, EVENT_SYSTEM_MOVESIZESTART, GA_ROOT,
-    GWL_EXSTYLE, GWL_STYLE, HC_ACTION, HHOOK, HWND_NOTOPMOST, HWND_TOP, HWND_TOPMOST,
-    KBDLLHOOKSTRUCT, MSG, MSLLHOOKSTRUCT, SMTO_ABORTIFHUNG, SM_CYSCREEN, SPI_GETWORKAREA,
-    SWP_ASYNCWINDOWPOS, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER,
-    SWP_SHOWWINDOW, SW_HIDE, SW_RESTORE, SW_SHOW, EVENT_OBJECT_NAMECHANGE, KillTimer, SetTimer,
-    WM_TIMER, WH_KEYBOARD_LL, WH_MOUSE_LL, WINEVENT_OUTOFCONTEXT, WM_APP, WM_CLOSE, WM_COMMAND,
+    EVENT_OBJECT_HIDE, EVENT_OBJECT_LOCATIONCHANGE, EVENT_OBJECT_NAMECHANGE, EVENT_OBJECT_SHOW,
+    EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_MINIMIZEEND, EVENT_SYSTEM_MINIMIZESTART,
+    EVENT_SYSTEM_MOVESIZEEND, EVENT_SYSTEM_MOVESIZESTART, GA_ROOT, GWL_EXSTYLE, GWL_STYLE,
+    HC_ACTION, HHOOK, HWND_NOTOPMOST, HWND_TOP, HWND_TOPMOST, KBDLLHOOKSTRUCT, MSG,
+    MSLLHOOKSTRUCT, SMTO_ABORTIFHUNG, SM_CYSCREEN, SPI_GETWORKAREA, SWP_ASYNCWINDOWPOS,
+    SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW,
+    SW_HIDE, SW_MINIMIZE, SW_RESTORE, SW_SHOW, KillTimer, SetTimer, WM_TIMER, WH_KEYBOARD_LL,
+    WH_MOUSE_LL, WINEVENT_OUTOFCONTEXT, WM_APP, WM_CLOSE, WM_COMMAND,
     WM_DISPLAYCHANGE, WM_HOTKEY, WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE,
     WM_MOUSEWHEEL, WM_NCHITTEST, WM_QUIT, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETTINGCHANGE,
     WM_SETTEXT, WM_SYSKEYDOWN, WM_SYSKEYUP, WNDCLASSW, WS_CAPTION, WS_CHILD, WS_EX_NOACTIVATE,
@@ -147,6 +148,62 @@ static ACTIVE_DRAG_HWND: AtomicU64 = AtomicU64::new(0);
 /// Resizing a window into a screen edge or corner must NEVER trigger Aero Snap previews or snapping.
 static ACTIVE_DRAG_IS_RESIZE: AtomicBool = AtomicBool::new(false);
 static ACTIVE_DRAG_START_X: AtomicI32 = AtomicI32::new(0);
+static SHAKE_DETECTOR: OnceLock<Mutex<obuntu_win_core::obuntu_config::AeroShakeDetector>> =
+    OnceLock::new();
+
+fn execute_aero_shake(rt: &mut WmRuntime, target_id: u64) -> bool {
+    let target = if target_id != 0 {
+        target_id
+    } else if let Some(f) = rt.manager.focused {
+        f
+    } else {
+        return false;
+    };
+    let active_ws = rt
+        .manager
+        .find_window_workspace(target)
+        .unwrap_or(rt.manager.active_workspace);
+    let others: Vec<u64> = rt
+        .manager
+        .workspaces
+        .get(&active_ws)
+        .map(|list| {
+            list.iter()
+                .copied()
+                .filter(|&w| w != target && !rt.minimized_ids.contains(&w))
+                .collect()
+        })
+        .unwrap_or_default();
+
+    let det = SHAKE_DETECTOR.get_or_init(|| {
+        Mutex::new(obuntu_win_core::obuntu_config::AeroShakeDetector::default())
+    });
+    let action = match det.lock() {
+        Ok(mut g) => g.toggle_shake(target, &others),
+        Err(_) => return false,
+    };
+    match action {
+        obuntu_win_core::obuntu_config::ShakeAction::MinimizeOthers(list) => {
+            for w in list {
+                let h = id_to_hwnd(w);
+                if unsafe { IsWindow(h) } != 0 {
+                    unsafe { ShowWindowAsync(h, SW_MINIMIZE) };
+                }
+            }
+            true
+        }
+        obuntu_win_core::obuntu_config::ShakeAction::RestoreMinimized(list) => {
+            for w in list {
+                let h = id_to_hwnd(w);
+                if unsafe { IsWindow(h) } != 0 {
+                    unsafe { ShowWindowAsync(h, SW_RESTORE) };
+                }
+            }
+            true
+        }
+        obuntu_win_core::obuntu_config::ShakeAction::None => false,
+    }
+}
 static ACTIVE_DRAG_START_Y: AtomicI32 = AtomicI32::new(0);
 static ACTIVE_DRAG_START_W: AtomicI32 = AtomicI32::new(0);
 static ACTIVE_DRAG_START_H: AtomicI32 = AtomicI32::new(0);
@@ -2099,6 +2156,44 @@ unsafe extern "system" fn win_event_cb(
     if id_object != 0 || hwnd.is_null() || IS_APPLYING.load(Ordering::SeqCst) {
         return;
     }
+    // Zero-polling Aero Shake: fast-reject EVENT_OBJECT_LOCATIONCHANGE before touching STATE.lock()
+    // unless it belongs to the single actively dragged (non-resizing) window!
+    if event == EVENT_OBJECT_LOCATIONCHANGE {
+        let drag_id = ACTIVE_DRAG_HWND.load(Ordering::Relaxed);
+        if drag_id == 0
+            || drag_id != hwnd_to_id(hwnd)
+            || ACTIVE_DRAG_IS_RESIZE.load(Ordering::Relaxed)
+        {
+            return;
+        }
+        let mut rc = RECT { left: 0, top: 0, right: 0, bottom: 0 };
+        if GetWindowRect(hwnd, &mut rc) == 0 {
+            return;
+        }
+        let det = SHAKE_DETECTOR.get_or_init(|| {
+            Mutex::new(obuntu_win_core::obuntu_config::AeroShakeDetector::default())
+        });
+        let triggered = det
+            .lock()
+            .map(|mut g| g.on_move(drag_id, rc.left, now_unix_ms()))
+            .unwrap_or(false);
+        if triggered
+            && obuntu_win_core::obuntu_config::WindowGesturesConfig::load().shake_minimize
+        {
+            if let Some(lock) = STATE.get() {
+                if let Ok(mut rt) = lock.lock() {
+                    if execute_aero_shake(&mut rt, drag_id) {
+                        invalidate_apply_cache();
+                        let tid = HOOK_THREAD_ID.load(Ordering::Relaxed);
+                        if tid != 0 {
+                            post_coalesced_reapply(tid);
+                        }
+                    }
+                }
+            }
+        }
+        return;
+    }
     // Pre-lock fast-reject: skip child controls, tooltips, popups, and no-activate overlays
     // BEFORE touching STATE.lock() — eliminates ~90% of WinEvent mutex contention!
     if matches!(
@@ -2240,11 +2335,28 @@ unsafe extern "system" fn win_event_cb(
                 }
                 ACTIVE_DRAG_IS_RESIZE.store(is_resize, Ordering::Release);
                 if !is_resize {
-                    notify_snap_drag(id);
+                    ACTIVE_DRAG_HWND.store(id, Ordering::Release);
+                    if let Ok(mut g) = SHAKE_DETECTOR
+                        .get_or_init(|| {
+                            Mutex::new(obuntu_win_core::obuntu_config::AeroShakeDetector::default())
+                        })
+                        .lock()
+                    {
+                        g.begin_drag(id, ACTIVE_DRAG_START_X.load(Ordering::Acquire));
+                    }
+                    if obuntu_win_core::obuntu_config::WindowGesturesConfig::load().edge_snap {
+                        notify_snap_drag(id);
+                    }
                 }
             }
         }
         EVENT_SYSTEM_MOVESIZEEND => {
+            ACTIVE_DRAG_HWND.store(0, Ordering::Release);
+            if let Some(det) = SHAKE_DETECTOR.get() {
+                if let Ok(mut g) = det.lock() {
+                    g.end_drag();
+                }
+            }
             notify_snap_drag(0);
             let mut was_resize = ACTIVE_DRAG_IS_RESIZE.swap(false, Ordering::AcqRel);
             if !was_resize {
@@ -2282,7 +2394,9 @@ unsafe extern "system" fn win_event_cb(
                 .get()
                 .and_then(|m| m.lock().ok())
                 .and_then(|mut g| g.take());
-            if let Some((_, snap_rect)) = pending_snap.filter(|_| !was_resize) {
+            let allow_edge_snap =
+                obuntu_win_core::obuntu_config::WindowGesturesConfig::load().edge_snap;
+            if let Some((_, snap_rect)) = pending_snap.filter(|_| !was_resize && allow_edge_snap) {
                 if rt.manager.find_window_workspace(id).is_some() {
                     rt.manager.floating.insert(id);
                     let adj = adjust_for_dwm_frame(hwnd, snap_rect);
@@ -3729,6 +3843,16 @@ fn drain_pending_ipc_cmds() {
                 }
                 invalidate_apply_cache();
             }
+            WmCommand::AeroShake { hwnd } => {
+                if let Some(lock) = STATE.get() {
+                    if let Ok(mut rt) = lock.lock() {
+                        if execute_aero_shake(&mut rt, hwnd.unwrap_or(0)) {
+                            need_apply = true;
+                        }
+                    }
+                }
+                invalidate_apply_cache();
+            }
             WmCommand::HotReload => {
                 if let Some(lock) = STATE.get() {
                     if let Ok(rt) = lock.lock() {
@@ -4119,6 +4243,18 @@ pub fn run() -> Result<(), String> {
             WINEVENT_OUTOFCONTEXT,
         )
     };
+    let hook3 = unsafe {
+        SetWinEventHook(
+            EVENT_OBJECT_LOCATIONCHANGE,
+            EVENT_OBJECT_LOCATIONCHANGE,
+            std::ptr::null_mut(),
+            Some(win_event_cb),
+            0,
+            0,
+            WINEVENT_OUTOFCONTEXT,
+        )
+    };
+    let _ = hook3;
 
     let mut msg: MSG = unsafe { std::mem::zeroed() };
     while unsafe { GetMessageW(&mut msg, std::ptr::null_mut(), 0, 0) } > 0 {

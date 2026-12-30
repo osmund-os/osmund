@@ -2260,3 +2260,77 @@ fn windows_app_index_dedup_frecency_ranking_and_zero_install_pollution() {
         "search over 500+ items must stay well under 10 ms (took {elapsed_us} us)"
     );
 }
+
+#[test]
+fn aero_shake_state_machine_and_linux_parity_ui_toggle_configs() {
+    use crate::obuntu_config::{
+        AeroShakeDetector, BarConfig, ShakeAction, TitlebarUiConfig, WindowGesturesConfig,
+    };
+
+    // 1. Small jiggles (<40px) or slow reversals (>800ms) must NOT trigger Aero Shake
+    let mut det = AeroShakeDetector::default();
+    det.begin_drag(101, 500);
+    assert!(!det.on_move(101, 520, 1000));
+    assert!(!det.on_move(101, 495, 1100));
+    assert!(!det.on_move(101, 525, 1200));
+
+    // Slow reversals (>800ms apart) evict prior reversals so they never misfire
+    det.begin_drag(101, 500);
+    assert!(!det.on_move(101, 560, 1000)); // initial right
+    assert!(!det.on_move(101, 500, 1200)); // rev 1
+    assert!(!det.on_move(101, 560, 2200)); // rev 2 (rev 1 evicted)
+    assert!(!det.on_move(101, 500, 2400)); // rev 3 (only 2 in window)
+
+    // 2. Rapid >=3 horizontal reversals (>=40px each within 800ms) fires cleanly!
+    det.begin_drag(101, 500);
+    assert!(!det.on_move(101, 560, 5000)); // initial right (+60px)
+    assert!(!det.on_move(101, 500, 5120)); // rev 1 left (-60px)
+    assert!(!det.on_move(101, 560, 5240)); // rev 2 right (+60px)
+    assert!(det.on_move(101, 500, 5360));  // rev 3 left (-60px) -> TRIGGER!
+
+    // 3. First shake minimizes all other visible windows; second shake restores them!
+    assert_eq!(
+        det.toggle_shake(101, &[101, 202, 303]),
+        ShakeAction::MinimizeOthers(vec![202, 303])
+    );
+    assert_eq!(det.shaken_hwnd, Some(101));
+    assert_eq!(
+        det.toggle_shake(101, &[101]),
+        ShakeAction::RestoreMinimized(vec![202, 303])
+    );
+    assert_eq!(det.shaken_hwnd, None);
+
+    // 4. BarConfig.show_layout, WindowGesturesConfig & TitlebarUiConfig roundtrip
+    let tmp = std::env::temp_dir().join(format!("osmund-ui-toggles-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&tmp);
+    std::fs::create_dir_all(&tmp).unwrap();
+
+    let bar = BarConfig {
+        visible: true,
+        autohide: true,
+        show_layout: false,
+        ..BarConfig::default()
+    };
+    std::fs::write(tmp.join("bar.json"), serde_json::to_string(&bar).unwrap()).unwrap();
+    assert_eq!(BarConfig::load_from(&tmp), bar);
+
+    let g = WindowGesturesConfig {
+        shake_minimize: false,
+        edge_snap: true,
+    };
+    std::fs::write(
+        tmp.join("window-gestures.json"),
+        serde_json::to_string(&g).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(WindowGesturesConfig::load_from(&tmp), g);
+
+    let tb = TitlebarUiConfig {
+        enabled: false,
+        buttons: "left-dots".into(),
+    };
+    std::fs::write(tmp.join("titlebars.json"), serde_json::to_string(&tb).unwrap()).unwrap();
+    assert_eq!(TitlebarUiConfig::load_from(&tmp), tb);
+
+    let _ = std::fs::remove_dir_all(&tmp);
+}

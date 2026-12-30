@@ -1305,6 +1305,26 @@ fn handle_obuntu_window(args: &[String]) -> Result<(), String> {
             }
             Ok(())
         }
+        "shake" => {
+            let hwnd = args.get(1).and_then(|s| parse_hwnd_arg(s));
+            let _ = win_ops::send_wm_ipc(&WmCommand::AeroShake { hwnd });
+            Ok(())
+        }
+        "gestures" => {
+            use obuntu_win_core::obuntu_config::WindowGesturesConfig;
+            let mut g = WindowGesturesConfig::load();
+            match args.get(1).map(String::as_str).unwrap_or("status") {
+                "shake-on" => { g.shake_minimize = true; let _ = g.save_all(); }
+                "shake-off" => { g.shake_minimize = false; let _ = g.save_all(); }
+                "shake-toggle" => { g.shake_minimize = !g.shake_minimize; let _ = g.save_all(); }
+                "snap-on" => { g.edge_snap = true; let _ = g.save_all(); }
+                "snap-off" => { g.edge_snap = false; let _ = g.save_all(); }
+                "snap-toggle" => { g.edge_snap = !g.edge_snap; let _ = g.save_all(); }
+                _ => {}
+            }
+            println!("{}", serde_json::to_string(&g).unwrap_or_else(|_| "{}".into()));
+            Ok(())
+        }
         "minimise" | "minimize" => {
             let hwnd = args.get(1).and_then(|s| parse_hwnd_arg(s));
             let _ = win_ops::send_wm_ipc(&WmCommand::MinimizeWindow { hwnd });
@@ -1718,11 +1738,7 @@ fn handle_obuntu_bar(args: &[String]) -> Result<(), String> {
     match sub {
         "toggle" => {
             cfg.visible = !cfg.visible;
-            let _ = std::fs::create_dir_all(obuntu_config_dir());
-            let _ = std::fs::write(
-                obuntu_config_dir().join("bar.json"),
-                serde_json::to_string_pretty(&cfg).unwrap_or_default(),
-            );
+            let _ = cfg.save_all();
         }
         "settings" => {
             let _ = try_qs_ipc("barsettings", "toggle", &[]);
@@ -1732,17 +1748,15 @@ fn handle_obuntu_bar(args: &[String]) -> Result<(), String> {
             if let (Some(k), Some(v)) = (args.get(1), args.get(2)) {
                 match k.as_str() {
                     "visible" => cfg.visible = if v == "toggle" { !cfg.visible } else { v == "true" || v == "1" },
+                    "hidden" => cfg.visible = if v == "toggle" { !cfg.visible } else { !(v == "true" || v == "1") },
+                    "show_layout" => cfg.show_layout = if v == "toggle" { !cfg.show_layout } else { v == "true" || v == "1" },
                     "autohide" => cfg.autohide = if v == "toggle" { !cfg.autohide } else { v == "true" || v == "1" },
                     "clock" => cfg.clock = v.clone(),
                     "date" => cfg.date = v.clone(),
                     "seconds" => cfg.seconds = if v == "toggle" { !cfg.seconds } else { v == "true" || v == "1" },
                     _ => {}
                 }
-                let _ = std::fs::create_dir_all(obuntu_config_dir());
-                let _ = std::fs::write(
-                    obuntu_config_dir().join("bar.json"),
-                    serde_json::to_string_pretty(&cfg).unwrap_or_default(),
-                );
+                let _ = cfg.save_all();
             }
         }
         _ => {}

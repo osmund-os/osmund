@@ -71,13 +71,16 @@ pub fn flea_config_dir() -> PathBuf {
     xdg_config_root().join("flea")
 }
 
-/// Exact schema of Obuntu Linux `~/.config/obuntu/bar.json` (`TopBar.qml`).
+/// Exact schema of OSmund / Obuntu `~/.config/osmund/bar.json` (`TopBar.qml` & `win_shell.rs`).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct BarConfig {
     #[serde(default = "default_true")]
     pub visible: bool,
     #[serde(default)]
     pub autohide: bool,
+    /// Show the active window layout indicator chip in the bar (`tiling`/`master`/`floating`).
+    #[serde(default = "default_true")]
+    pub show_layout: bool,
     /// `"24h"` or `"12h"`
     #[serde(default = "default_clock")]
     pub clock: String,
@@ -111,6 +114,7 @@ impl Default for BarConfig {
         Self {
             visible: true,
             autohide: false,
+            show_layout: true,
             clock: default_clock(),
             seconds: false,
             date: default_date(),
@@ -144,6 +148,260 @@ impl BarConfig {
             }
         }
         Self::default()
+    }
+
+    /// Saves `bar.json` atomically to `~/.config/osmund/bar.json`, `~/.config/obuntu/bar.json`,
+    /// and the Windows state root so both QML and native shell hot-reload immediately.
+    pub fn save_all(&self) -> Result<(), String> {
+        let json = serde_json::to_string_pretty(self).map_err(|e| e.to_string())?;
+        for dir in [
+            osmund_config_dir(),
+            obuntu_config_dir(),
+            crate::theme::default_state_root(),
+        ] {
+            let _ = std::fs::create_dir_all(&dir);
+            let target = dir.join("bar.json");
+            let tmp = dir.join("bar.json.tmp");
+            std::fs::write(&tmp, &json).map_err(|e| e.to_string())?;
+            let _ = std::fs::rename(&tmp, &target).or_else(|_| std::fs::write(&target, &json));
+        }
+        Ok(())
+    }
+}
+
+/// Canonical `~/.config/osmund/window-gestures.json` (1:1 with Linux `obuntu-window-gestures`).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct WindowGesturesConfig {
+    #[serde(default = "default_true")]
+    pub shake_minimize: bool,
+    #[serde(default = "default_true")]
+    pub edge_snap: bool,
+}
+
+impl Default for WindowGesturesConfig {
+    fn default() -> Self {
+        Self {
+            shake_minimize: true,
+            edge_snap: true,
+        }
+    }
+}
+
+impl WindowGesturesConfig {
+    pub fn load_from(dir: &Path) -> Self {
+        let path = dir.join("window-gestures.json");
+        std::fs::read_to_string(path)
+            .ok()
+            .and_then(|s| serde_json::from_str(&s).ok())
+            .unwrap_or_default()
+    }
+
+    pub fn load() -> Self {
+        for dir in [
+            osmund_config_dir(),
+            obuntu_config_dir(),
+            crate::theme::default_state_root(),
+        ] {
+            if dir.join("window-gestures.json").is_file() {
+                return Self::load_from(&dir);
+            }
+        }
+        Self::default()
+    }
+
+    pub fn save_all(&self) -> Result<(), String> {
+        let json = serde_json::to_string_pretty(self).map_err(|e| e.to_string())?;
+        for dir in [
+            osmund_config_dir(),
+            obuntu_config_dir(),
+            crate::theme::default_state_root(),
+        ] {
+            let _ = std::fs::create_dir_all(&dir);
+            let target = dir.join("window-gestures.json");
+            let tmp = dir.join("window-gestures.json.tmp");
+            std::fs::write(&tmp, &json).map_err(|e| e.to_string())?;
+            let _ = std::fs::rename(&tmp, &target).or_else(|_| std::fs::write(&target, &json));
+        }
+        Ok(())
+    }
+}
+
+/// Canonical `~/.config/osmund/titlebars.json` toggle state.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct TitlebarUiConfig {
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+    #[serde(default = "default_titlebar_buttons")]
+    pub buttons: String,
+}
+
+fn default_titlebar_buttons() -> String {
+    "right-icons".into()
+}
+
+impl Default for TitlebarUiConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            buttons: default_titlebar_buttons(),
+        }
+    }
+}
+
+impl TitlebarUiConfig {
+    pub fn load_from(dir: &Path) -> Self {
+        let path = dir.join("titlebars.json");
+        std::fs::read_to_string(path)
+            .ok()
+            .and_then(|s| serde_json::from_str(&s).ok())
+            .unwrap_or_default()
+    }
+
+    pub fn load() -> Self {
+        for dir in [
+            osmund_config_dir(),
+            obuntu_config_dir(),
+            crate::theme::default_state_root(),
+        ] {
+            if dir.join("titlebars.json").is_file() {
+                return Self::load_from(&dir);
+            }
+        }
+        Self::default()
+    }
+
+    pub fn save_all(&self) -> Result<(), String> {
+        let json = serde_json::to_string_pretty(self).map_err(|e| e.to_string())?;
+        for dir in [
+            osmund_config_dir(),
+            obuntu_config_dir(),
+            crate::theme::default_state_root(),
+        ] {
+            let _ = std::fs::create_dir_all(&dir);
+            let target = dir.join("titlebars.json");
+            let tmp = dir.join("titlebars.json.tmp");
+            std::fs::write(&tmp, &json).map_err(|e| e.to_string())?;
+            let _ = std::fs::rename(&tmp, &target).or_else(|_| std::fs::write(&target, &json));
+        }
+        Ok(())
+    }
+}
+
+/// Pure-Rust zero-allocation Aero Shake direction-reversal state machine.
+/// Fires after `>= 3` rapid horizontal direction reversals (`>= 40 px` each within `800 ms`),
+/// matching Linux `obuntu-window-gestures` 1:1.
+#[derive(Debug, Clone, Default)]
+pub struct AeroShakeDetector {
+    drag_hwnd: u64,
+    anchor_x: i32,
+    last_dir: i8,
+    reversal_times_ms: [u64; 8],
+    reversal_len: usize,
+    last_trigger_ms: u64,
+    pub shaken_hwnd: Option<u64>,
+    pub minimized_by_shake: Vec<u64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ShakeAction {
+    MinimizeOthers(Vec<u64>),
+    RestoreMinimized(Vec<u64>),
+    None,
+}
+
+impl AeroShakeDetector {
+    pub const MIN_SWING_PX: i32 = 40;
+    pub const WINDOW_MS: u64 = 800;
+    pub const REQUIRED_REVERSALS: usize = 3;
+    pub const COOLDOWN_MS: u64 = 650;
+
+    pub fn begin_drag(&mut self, hwnd: u64, start_x: i32) {
+        self.drag_hwnd = hwnd;
+        self.anchor_x = start_x;
+        self.last_dir = 0;
+        self.reversal_len = 0;
+    }
+
+    pub fn end_drag(&mut self) {
+        self.drag_hwnd = 0;
+        self.last_dir = 0;
+        self.reversal_len = 0;
+    }
+
+    pub fn on_move(&mut self, hwnd: u64, x: i32, now_ms: u64) -> bool {
+        if hwnd == 0 || hwnd != self.drag_hwnd {
+            return false;
+        }
+        if now_ms.saturating_sub(self.last_trigger_ms) < Self::COOLDOWN_MS {
+            self.anchor_x = x;
+            return false;
+        }
+        let dx = x - self.anchor_x;
+        let cur_dir: i8 = if dx >= Self::MIN_SWING_PX {
+            1
+        } else if dx <= -Self::MIN_SWING_PX {
+            -1
+        } else {
+            return false;
+        };
+
+        if self.last_dir == 0 {
+            self.last_dir = cur_dir;
+            self.anchor_x = x;
+            return false;
+        }
+        if cur_dir == self.last_dir {
+            self.anchor_x = x;
+            return false;
+        }
+
+        self.last_dir = cur_dir;
+        self.anchor_x = x;
+
+        let cutoff = now_ms.saturating_sub(Self::WINDOW_MS);
+        let mut kept = 0usize;
+        for i in 0..self.reversal_len {
+            let t = self.reversal_times_ms[i];
+            if t >= cutoff {
+                self.reversal_times_ms[kept] = t;
+                kept += 1;
+            }
+        }
+        if kept < self.reversal_times_ms.len() {
+            self.reversal_times_ms[kept] = now_ms;
+            kept += 1;
+        } else {
+            self.reversal_times_ms.rotate_left(1);
+            self.reversal_times_ms[self.reversal_times_ms.len() - 1] = now_ms;
+            kept = self.reversal_times_ms.len();
+        }
+        self.reversal_len = kept;
+
+        if self.reversal_len >= Self::REQUIRED_REVERSALS {
+            self.reversal_len = 0;
+            self.last_trigger_ms = now_ms;
+            return true;
+        }
+        false
+    }
+
+    pub fn toggle_shake(&mut self, target_hwnd: u64, other_visible_hwnds: &[u64]) -> ShakeAction {
+        if self.shaken_hwnd == Some(target_hwnd) && !self.minimized_by_shake.is_empty() {
+            let restore = std::mem::take(&mut self.minimized_by_shake);
+            self.shaken_hwnd = None;
+            return ShakeAction::RestoreMinimized(restore);
+        }
+        let others: Vec<u64> = other_visible_hwnds
+            .iter()
+            .copied()
+            .filter(|&h| h != 0 && h != target_hwnd)
+            .collect();
+        if others.is_empty() {
+            return ShakeAction::None;
+        }
+        self.shaken_hwnd = Some(target_hwnd);
+        self.minimized_by_shake = others.clone();
+        ShakeAction::MinimizeOthers(others)
     }
 }
 

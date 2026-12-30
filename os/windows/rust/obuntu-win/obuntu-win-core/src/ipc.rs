@@ -108,6 +108,8 @@ pub enum WmCommand {
     ReloadConfig,
     ReloadTheme { theme_id: String },
     ToggleShowDesktop,
+    /// Aero Shake toggle: first shake minimizes all other visible windows; second shake restores them.
+    AeroShake { hwnd: Option<u64> },
     /// Zero-drop binary hot-swap reload: persists workspaces to `wm-hotreload.json` and exits with code 43.
     HotReload,
     Exit,
