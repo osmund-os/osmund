@@ -116,6 +116,12 @@ class FrameDiffTests(unittest.TestCase):
             # Thin tree but unchanged screen -> compact edge
             unch = FD.DiffSummary(changed_ratio=0.0, bbox_norm=None, has_prev=True)
             self.assertEqual(FD.choose_max_edge(be, thin, diff=unch), 768)
+            # Zero-Vision Semantic MCP tree counts as rich tree
+            sem_state = _rich_state(10)
+            for e in sem_state.elements:
+                e.source = "semantic-mcp"
+            self.assertTrue(FD.is_rich_tree(sem_state))
+            self.assertEqual(FD.choose_max_edge(be, sem_state), 768)
 
     def test_encode_for_backend_honours_max_edge_override(self):
         from PIL import Image  # type: ignore

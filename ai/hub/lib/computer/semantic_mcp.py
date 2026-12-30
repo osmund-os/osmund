@@ -157,7 +157,18 @@ def discover_servers(
     extra_socket_dirs: tuple[pathlib.Path, ...] = (),
     include_path_bins: bool = True,
 ) -> list[McpEndpoint]:
-    """Auto-discover local OSmund native `<bin> mcp` UNIX sockets and stdio servers."""
+    """Auto-discover local OSmund native `<bin> mcp` AF_UNIX sockets and stdio servers.
+
+    Checks in priority order:
+      1. Explicit `OSMUND_SEMANTIC_MCP_SERVERS` env override
+      2. Canonical pillar AF_UNIX sockets matching `osmund-linux::SemanticSockets` &
+         `osmund-doctor-core::osmund_doctor_socket_path()`:
+         `$XDG_RUNTIME_DIR/{osmund-shell,osmund-wm,osmund,osmund-doctor,osmund-headless}.sock`
+         and `/run/osmund/<name>.sock`
+      3. Dedicated `mcp/*.sock` directories (`$XDG_RUNTIME_DIR/osmund/mcp/`, `/run/osmund/mcp/`,
+         legacy `$XDG_RUNTIME_DIR/obuntu/mcp/`)
+      4. Native `<bin> mcp` executables on `PATH`
+    """
     found: list[McpEndpoint] = []
     seen_names: set[str] = set()
 
@@ -168,7 +179,24 @@ def discover_servers(
             seen_names.add(ep.name)
             found.append(ep)
 
-    # 2. Live UNIX sockets under $XDG_RUNTIME_DIR/osmund/mcp/, /run/osmund/mcp/, and legacy obuntu/mcp/
+    # 2. Canonical pillar root AF_UNIX sockets (`$XDG_RUNTIME_DIR/osmund-*.sock`, `/run/osmund/osmund-*.sock`)
+    xdg_run = os.environ.get("XDG_RUNTIME_DIR", "").strip()
+    pillar_dirs: list[pathlib.Path] = []
+    if xdg_run:
+        pillar_dirs.append(pathlib.Path(xdg_run))
+    pillar_dirs.append(_op.run_dir())
+    for pdir in pillar_dirs:
+        if not pdir.is_dir():
+            continue
+        for name in NATIVE_MCP_BINARIES:
+            if name in seen_names:
+                continue
+            sp = pdir / f"{name}.sock"
+            if sp.exists():
+                seen_names.add(name)
+                found.append(McpEndpoint(name=name, transport="unix", socket_path=str(sp)))
+
+    # 3. Live UNIX sockets under extra dirs, $XDG_RUNTIME_DIR/osmund/mcp/, /run/osmund/mcp/, legacy obuntu/mcp/
     sock_dirs: list[pathlib.Path] = list(extra_socket_dirs)
     sock_dirs.extend([
         _op.runtime_dir() / "mcp",
@@ -188,7 +216,7 @@ def discover_servers(
                 seen_names.add(name)
                 found.append(McpEndpoint(name=name, transport="unix", socket_path=str(sp)))
 
-    # 3. Native `<bin> mcp` executables on PATH (skipped during isolated unit tests unless explicitly requested)
+    # 4. Native `<bin> mcp` executables on PATH (skipped during isolated unit tests unless explicitly requested)
     if include_path_bins and os.environ.get("OBUNTU_TESTING") != "1":
         for binary in NATIVE_MCP_BINARIES:
             if binary in seen_names:
@@ -431,26 +459,33 @@ class SemanticMcpClient:
 
 def _extract_tool_payload(result: dict[str, Any]) -> dict[str, Any]:
     """Normalize MCP `tools/call` responses (structuredContent or JSON-in-text content blocks)."""
-    if isinstance(result.get("structuredContent"), dict):
-        return dict(result["structuredContent"])
+    sc = result.get("structuredContent")
+    if isinstance(sc, dict):
+        return sc
     content = result.get("content")
     if isinstance(content, list):
+        if len(content) == 1:
+            b0 = content[0]
+            if isinstance(b0, dict) and b0.get("type") == "text":
+                t0 = b0.get("text")
+                if isinstance(t0, str) and t0:
+                    try:
+                        obj = json.loads(t0)
+                        return obj if isinstance(obj, dict) else {"data": obj}
+                    except ValueError:
+                        return {"text": t0}
         texts = [
-            str(b.get("text", "")) for b in content
-            if isinstance(b, dict) and b.get("type") == "text" and isinstance(b.get("text"), str)
+            b["text"] for b in content
+            if isinstance(b, dict) and b.get("type") == "text" and isinstance(b.get("text"), str) and b["text"]
         ]
-        joined = "\n".join(t for t in texts if t).strip()
-        if joined:
+        if texts:
+            joined = "\n".join(texts).strip()
             try:
                 obj = json.loads(joined)
-                if isinstance(obj, dict):
-                    return obj
-                return {"data": obj}
+                return obj if isinstance(obj, dict) else {"data": obj}
             except ValueError:
                 return {"text": joined}
-    if isinstance(result, dict):
-        return dict(result)
-    return {}
+    return result if isinstance(result, dict) else {}
 
 
 def _flatten_semantic_tree(root: dict[str, Any], out: list[dict[str, Any]], *, max_nodes: int) -> None:
@@ -585,6 +620,9 @@ class SemanticMcpRouter:
         self.timeout_s = float(timeout_s)
         self._clients: dict[str, SemanticMcpClient] = {}
         self._node_map: dict[str, tuple[str, str]] = {}  # UIElement.id ("s1") -> (server_name, semantic_node_id)
+        self._endpoints_cache: list[McpEndpoint] | None = None
+        self._endpoints_ts: float = 0.0
+        self._discovery_ttl_s: float = 2.0
         self.stats: dict[str, Any] = {
             "semantic_observes": 0,
             "semantic_actions": 0,
@@ -594,10 +632,22 @@ class SemanticMcpRouter:
         }
         atexit.register(self.close)
 
+    def refresh_servers(self) -> list[McpEndpoint]:
+        """Invalidate the endpoint discovery cache and re-scan local sockets/binaries."""
+        self._endpoints_cache = None
+        self._endpoints_ts = 0.0
+        return self._endpoints()
+
     def _endpoints(self) -> list[McpEndpoint]:
         if self._explicit_endpoints is not None:
             return list(self._explicit_endpoints)
-        return discover_servers()
+        now = time.monotonic()
+        if self._endpoints_cache is not None and (now - self._endpoints_ts) < self._discovery_ttl_s:
+            return list(self._endpoints_cache)
+        eps = discover_servers()
+        self._endpoints_cache = eps
+        self._endpoints_ts = now
+        return list(eps)
 
     def _client_for(self, ep: McpEndpoint) -> SemanticMcpClient:
         cli = self._clients.get(ep.name)

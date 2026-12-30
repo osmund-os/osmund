@@ -121,7 +121,7 @@ def is_rich_tree(state: Any) -> bool:
     els = getattr(state, "elements", None) or ()
     return sum(
         1 for e in els
-        if getattr(e, "source", "") in ("atspi", "cdp")
+        if getattr(e, "source", "") in ("semantic-mcp", "atspi", "cdp")
         and (getattr(e, "clickable", False) or getattr(e, "editable", False))
     ) >= RICH_TREE_MIN
 
