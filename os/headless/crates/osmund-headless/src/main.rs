@@ -835,7 +835,7 @@ fn get_opt(args: &[String], flag: &str) -> Option<String> {
 fn print_usage() {
     println!(
         "osmund-headless {}\n\
-Minimal agent-only Ubuntu 26.04 LTS OS manager (<400 MB idle RAM, CE+ v3.3.1, Bubblewrap, Tailscale, Btrfs rollback, 0%-idle LLM)\n\n\
+Minimal agent-only Ubuntu 26.04 LTS OS manager (<400 MB idle RAM, default-deny firewall, Bubblewrap, Tailscale, Btrfs rollback, 0%-idle LLM)\n\n\
 USAGE:\n\
   osmund-headless status [--json] [--synthetic]\n\
   osmund-headless audit [--json] [--synthetic]\n\

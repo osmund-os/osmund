@@ -599,7 +599,7 @@ for p in quickshell qt6-wayland python3; do
     || fail "ISO offline pool missing ${p}"
 done
 pass "quickshell, qt6-wayland & python3 present for offline live ISO GUI"
-grep -q 'Install Obuntu (Graphical Setup — Ubuntu 26.04.1 LTS + Hyprland + LUKS2 + CE+)' "${ROOT_DIR}/iso/grub/grub.cfg" \
+grep -q 'Install Obuntu (Graphical Setup — Ubuntu 26.04.1 LTS + Hyprland + LUKS2)' "${ROOT_DIR}/iso/grub/grub.cfg" \
   && grep -q 'obuntu.installer=tui' "${ROOT_DIR}/iso/grub/grub.cfg" \
   && grep -q 'obuntu.installer=classic' "${ROOT_DIR}/iso/grub/grub.cfg" \
   && pass "iso/grub/grub.cfg has Graphical default, TUI, and Classic entries" \

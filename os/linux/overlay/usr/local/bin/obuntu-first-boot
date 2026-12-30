@@ -74,7 +74,7 @@ Super + A          Local AI bar (personal details redacted)
 Super + X          AI scratchpad workspace
 Super + Return     Terminal (Ghostty)
 Alt + Space        Voice dictation (en-GB)
-Super + Ctrl + S   Security, Qualys & Cyber Essentials Plus
+Super + Ctrl + S   Security & Qualys
 Super + K          All keyboard shortcuts"
   spec="$(python3 -c '
 import json, sys
@@ -89,7 +89,7 @@ fields.append({"id": "next", "type": "choice", "label": "Optional one-click setu
     {"value": "qualys", "label": "Qualys agent", "hint": "Set up the Qualys Cloud Agent"},
     {"value": "dictate", "label": "Voice dictation", "hint": "Install OpenWhisper (offline)"},
     {"value": "ollama", "label": "Ollama", "hint": "Run AI models offline"},
-    {"value": "audit", "label": "Security check", "hint": "Cyber Essentials Plus readiness report"},
+    {"value": "audit", "label": "Security check", "hint": "See how this computer does on the Cyber Essentials controls"},
     {"value": "share", "label": "Share", "hint": "Make a card saying you installed OSmund"}]})
 print(json.dumps({"title": "Welcome to OSmund", "icon": "󰣭", "text": "Ubuntu 26.04 LTS with Hyprland. Everything is set up and ready to go."
                   + (" " + windows if windows else ""),
@@ -129,7 +129,7 @@ fi
 
 obuntu_term_run "Welcome to OSmund 26.04 LTS" bash -lc '
   echo "================================================================"
-  echo "  OSmund — Official Ubuntu 26.04.1 LTS (Zero-GNOME + Hyprland + CE+)"
+  echo "  OSmund — Official Ubuntu 26.04.1 LTS (Zero-GNOME + Hyprland)"
   echo "================================================================"
   echo
   obuntu-hardware-tune status 2>/dev/null || true
@@ -142,11 +142,11 @@ obuntu_term_run "Welcome to OSmund 26.04 LTS" bash -lc '
   echo "  Super + X            AI scratchpad workspace"
   echo "  Super + Return       Terminal (Ghostty)"
   echo "  Alt   + Space        Voice dictation (en-GB)"
-  echo "  Super + Ctrl + S     Security, Qualys & Cyber Essentials Plus Hub"
+  echo "  Super + Ctrl + S     Security & Qualys"
   echo
   echo "--- Optional 1-Click Setup (skip anytime) ---"
   echo "  [1] Install Tailscale Mesh VPN      [4] Install Ollama (Offline Local Models)"
-  echo "  [2] Qualys Cloud Agent Setup Guide  [5] Run Cyber Essentials Plus Audit"
+  echo "  [2] Qualys Cloud Agent Setup Guide  [5] Run the security check"
   echo "  [3] Install OpenWhisper Dictation   [S] Share that you just installed OSmund"
   echo "  [Enter] Finish & start working"
   echo

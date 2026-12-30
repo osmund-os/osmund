@@ -6,7 +6,7 @@
 # Primary packages:
 #   - osmund-core        : base CLI, hardware tuning, memory/ZRAM, recovery, sync, APT domain migration
 #   - osmund-desktop     : Hyprland + shared core/ui/quickshell + core/themes/manifest.json + community themes, cursors, Plymouth splash, greetd
-#   - osmund-security    : zero-telemetry privacy controls, Trivy/USN/KEV scanner, CE+ v3.3.1 hardening
+#   - osmund-security    : zero-telemetry privacy controls, Trivy/USN/KEV scanner, security hardening
 #   - osmund-ai          : local AI hub, 4-tier GGUF splitter, MCP server, Wayland computer control
 #   - osmund-phone       : OPTIONAL opt-in phone companion & polkit approval agent (NOT installed by default)
 #   - osmund-workstation : meta-package pulling in core, desktop, security & AI (Suggests: osmund-phone only)
@@ -543,8 +543,8 @@ exit 0
         "provides": f"obuntu-security (= {version})",
         "breaks": f"obuntu-security (<< {version})",
         "replaces": f"obuntu-security (<< {version})",
-        "description": "OSmund zero-telemetry privacy controls, Trivy/USN/KEV scanner & CE+ v3.3.1 diagnostics\n"
-                       " Turns off known Canonical, browser and CLI telemetry and runs Cyber Essentials Plus checks.",
+        "description": "OSmund zero-telemetry privacy controls, Trivy/USN/KEV scanner & security checks\n"
+                       " Turns off known Canonical, browser and CLI telemetry and checks security settings.",
         "postinst": """#!/bin/sh
 set -e
 if [ "$1" = "configure" ]; then

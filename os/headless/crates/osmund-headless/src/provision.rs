@@ -189,7 +189,7 @@ pub fn render_osmund_motd(hostname: &str) -> String {
         "\n\
   (O)  OSmund Headless — Ubuntu 26.04 LTS Agent OS ({hostname})\n\
    `\\  No ads. No telemetry. Local AI. Built for you. Approved for work.\n\
-       CE+ v3.3.1 · Tailscale-Only SSH · Bubblewrap · Btrfs Auto-Rollback\n\
+       Default-Deny Firewall · Tailscale-Only SSH · Bubblewrap · Btrfs Auto-Rollback\n\
        https://osmund.uk · https://github.com/osmund-os/osmund\n\
        Run: osmund-headless status | audit | doctor\n\n"
     )

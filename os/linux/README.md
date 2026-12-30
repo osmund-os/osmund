@@ -10,7 +10,7 @@ Migrated directly from `osmund-os/obuntu` while consuming the monorepo's single 
 | :--- | :--- |
 | `crates/osmund-linux/` | Zero-unsafe Rust crate & `osmund-linux` CLI binary (`status`, `audit`, `doctor`, `theme`, `snapshot`, `package-migration`, `mcp-stdio`) with live Linux `/proc`/`/etc`/Snapper/UFW/LUKS2/AppArmor introspection and full JSON-RPC 2.0 MCP servers (`osmund-local` 10 tools + `osmund-computer` 21 tools) |
 | `rust/waypilot-core/` | Zero-unsafe native Rust Wayland (`zwlr_virtual_pointer_v1`), pipelined AT-SPI2, single-pass SIMD-friendly PNG dHash, fast slice-fill/Sub-PNG sensitive blackout, and Double-Escape emergency-stop accelerator |
-| `overlay/` | Ubuntu 26.04 LTS system overlay: unified `osmund` CLI (+ `obuntu` legacy alias), Hyprland configs, Btrfs/Snapper GRUB rollback (`41_obuntu_snapshots`), CE+ v3.3.1 hardening (AppArmor, `auditd`, sysctl, PQC, zero-telemetry APT pins), `NetworkManager-wait-online` fast-boot drop-in (`30s → 5s`), `migrate-apt-domain.sh`, community themes, CLI tools |
+| `overlay/` | Ubuntu 26.04 LTS system overlay: unified `osmund` CLI (+ `obuntu` legacy alias), Hyprland configs, Btrfs/Snapper GRUB rollback (`41_obuntu_snapshots`), security hardening (AppArmor, `auditd`, sysctl, PQC, zero-telemetry APT pins), `NetworkManager-wait-online` fast-boot drop-in (`30s → 5s`), `migrate-apt-domain.sh`, community themes, CLI tools |
 | `iso/` | Autoinstall, GRUB configs, Btrfs rollback layout (`btrfs-layout.sh`), and guided TUI/Wayland installer |
 | `scripts/` | Parallel zstd Debian package builder (`build-osmund-debs.sh`), signed multi-arch APT repo builder (`build-apt-repo.sh`), ISO builder (`build-iso.sh`), offline pool, overlay provisioner (`install-osmund-overlay.sh`), WSL2/repair scripts, security backports pipeline, and reproducible benchmark harness (`bench-linux.py`) |
 | `docker/` | Reproducible Ubuntu 26.04 LTS container builders (`Dockerfile.waypilot-core`, `Dockerfile.quickshell`, `Dockerfile.gliff`) |
@@ -24,7 +24,7 @@ Migrated directly from `osmund-os/obuntu` while consuming the monorepo's single 
 | :--- | :--- | :--- |
 | `osmund-core` | `obuntu-core` | `Depends: osmund-core (= <ver>)`; primary declares `Provides:`/`Breaks:`/`Replaces:`; ships `/usr/local/bin/osmund` + `obuntu` alias; `postinst` runs `migrate-apt-domain.sh` (`https://obuntu.dev` -> `https://osmund.uk`) |
 | `osmund-desktop` | `obuntu-desktop` | Packages `core/ui/quickshell/` + `core/themes/manifest.json` (`osmund-admiralty`, `osmund-dover-chalk`) directly with zero duplication, plus `NetworkManager-wait-online` fast-boot cap |
-| `osmund-security` | `obuntu-security` | CE+ v3.3.1 hardening, AppArmor profiles, zero-telemetry pins, unattended-upgrades for `OSmund`/`Obuntu` & `osmund.uk`/`obuntu.dev` |
+| `osmund-security` | `obuntu-security` | Security hardening, AppArmor profiles, zero-telemetry pins, unattended-upgrades for `OSmund`/`Obuntu` & `osmund.uk`/`obuntu.dev` |
 | `osmund-ai` | `obuntu-ai` | Local AI hub, 4-tier GGUF splitter, MCP server, `waypilot-core` dependency |
 | `osmund-phone` | `obuntu-phone` | Optional opt-in phone companion (`Suggests` only on `osmund-workstation`) |
 | `osmund-workstation` | `obuntu-workstation` | Full workstation metapackage (`core`, `desktop`, `security`, `ai`) |

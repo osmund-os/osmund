@@ -561,7 +561,7 @@ fn tool_description(name: &str) -> &'static str {
             "Inspect OSmund Headless node health, RAM budget, Tailscale, and active leases."
         }
         "headless_security_audit" | "obuntu_security_audit" => {
-            "Run Cyber Essentials Plus v3.3.1 audit across all 5 controls."
+            "Check this node against the five Cyber Essentials controls. Not a certification."
         }
         "headless_doctor_diagnose" | "obuntu_system_health" => {
             "Run osmund-doctor-core probes for RAM, GUI/telemetry, network, sandbox, and tuning."

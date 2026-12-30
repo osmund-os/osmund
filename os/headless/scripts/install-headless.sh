@@ -7,7 +7,7 @@
 #
 # Guarantees:
 #   - Untouched Ubuntu 26.04 LTS APT base (zero GUI/compositor, <400 MB idle RAM)
-#   - Cyber Essentials Plus v3.3.1 baseline intact (zero public TCP ports, Tailscale-only SSH)
+#   - Default-deny firewall (zero public TCP ports, Tailscale-only SSH)
 #   - Non-root Bubblewrap sandboxing + rootless Podman + systemd-oomd MemoryLow=512M
 #   - 4-hourly security updates with active-agent-aware deferred reboot gate
 #   - Secrets are NEVER logged or written into persistent unit/config files
