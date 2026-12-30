@@ -28,6 +28,7 @@ on:
 permissions:
   contents: write
   id-token: write
+  attestations: write
 
 jobs:
   build-sign-package:
@@ -158,6 +159,29 @@ jobs:
           if ($sig.Status -ne "Valid") { throw "Signed installer signature invalid: $($sig.Status)" }
           .\packaging\store\build-store-release.ps1 -Version "${{ steps.meta.outputs.version }}" -BrandPath "${{ steps.meta.outputs.brand_file }}" -SkipInstallerBuild
 
+      - name: Generate SHA256SUMS for Windows release artifacts
+        shell: pwsh
+        working-directory: os/windows
+        run: |
+          $ErrorActionPreference = "Stop"
+          $files = @()
+          $files += Get-ChildItem -Path dist\installer -File | Where-Object { $_.Extension -in @(".exe", ".zip") }
+          $files += Get-ChildItem -Path dist\windows -File | Where-Object { $_.Extension -in @(".exe", ".dll") }
+          $files | Sort-Object Name | ForEach-Object {
+            $h = (Get-FileHash -Algorithm SHA256 -Path $_.FullName).Hash.ToLowerInvariant()
+            "$h  $($_.Name)"
+          } | Set-Content -Path dist\installer\SHA256SUMS -Encoding ascii
+
+      - name: Attest Windows release build provenance (gh attestation verify --owner osmund-os)
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: |
+            os/windows/dist/installer/*.exe
+            os/windows/dist/installer/*.sha256
+            os/windows/dist/installer/SHA256SUMS
+            os/windows/dist/windows/*.exe
+            os/windows/dist/windows/*.dll
+
       - name: Upload Store & WinGet Release Bundle Artifact
         uses: actions/upload-artifact@v4
         with:
@@ -165,8 +189,13 @@ jobs:
           path: |
             os/windows/dist/installer/*.exe
             os/windows/dist/installer/*.sha256
+            os/windows/dist/installer/SHA256SUMS
+            os/windows/dist/windows/*.exe
+            os/windows/dist/windows/*.dll
             os/windows/dist/winget/**
             os/windows/dist/store/partner-center-submission.json
+          if-no-files-found: error
+          retention-days: 30
 
       - name: Publish GitHub Release (tags or publish_release=true)
         if: startsWith(github.ref, 'refs/tags/windows-v') || inputs.publish_release == true
@@ -180,9 +209,10 @@ jobs:
           $tag = "windows-v$ver"
           $exe = "dist\installer\${{ steps.meta.outputs.prefix }}-v$ver-x64.exe"
           $sha = "$exe.sha256"
+          $sums = "dist\installer\SHA256SUMS"
           $sub = "dist\store\partner-center-submission.json"
           if (-not (gh release view $tag 2>$null)) {
-            gh release create $tag $exe $sha $sub --title "OSmund for Windows v$ver" --generate-notes
+            gh release create $tag $exe $sha $sums $sub --title "OSmund for Windows v$ver" --generate-notes
           } else {
-            gh release upload $tag $exe $sha $sub --clobber
+            gh release upload $tag $exe $sha $sums $sub --clobber
           }
