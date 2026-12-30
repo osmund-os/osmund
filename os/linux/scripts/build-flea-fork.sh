@@ -16,7 +16,7 @@ case "$arch" in
   *) echo "unsupported architecture: $arch" >&2; exit 1 ;;
 esac
 host="$(dpkg --print-architecture)"
-base=public.ecr.aws/docker/library/ubuntu:26.04
+base="$(CONTAINER_ENGINE=podman "$here/base-image.sh")"
 
 if [[ ! -d "$work/flea/.git" ]]; then git init -q "$work/flea"; git -C "$work/flea" remote add origin https://github.com/osmund-os/flea; fi
 [[ "$(git -C "$work/flea" rev-parse -q --verify HEAD || true)" == "$commit" ]] || {

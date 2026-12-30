@@ -59,7 +59,7 @@ class BatteryTests(unittest.TestCase):
         self.assertIn("BatteryHelper.nextWarning(", qml)
 
         # Captures battery status in statusProc alongside capacity (zero extra processes)
-        self.assertIn("bat_st=$(cat /sys/class/power_supply/BAT*/status 2>/dev/null | head -n1)", qml)
+        self.assertIn("bat_st=$(cat /sys/class/power_supply/BAT*/status /sys/class/power_supply/battery/status 2>/dev/null | head -n1)", qml)
         self.assertIn("property int batPct: -1", qml)
         self.assertIn('property string batStatus: ""', qml)
         self.assertIn("property int batWarnTier: 100", qml)
