@@ -191,30 +191,31 @@ jobs:
           VER="${{ steps.meta.outputs.version }}"
           OUT_DIR="$PWD/dist-headless-release"
 
-          NOTES="$(cat <<EOF
-OSmund Headless ${TAG} — minimal Ubuntu 26.04 LTS server delta for autonomous agents (<400 MiB idle RAM, zero GUI/compositor, default-deny nftables firewall, Tailscale-only SSH, Bubblewrap sandboxing, Btrfs rollback hook, 0%-idle local LLM socket activation, and Zero-Vision Semantic MCP over AF_UNIX).
+          NOTES_FILE="$(mktemp)"
+          trap 'rm -f "$NOTES_FILE"' EXIT
+          cat > "$NOTES_FILE" <<EOF
+          OSmund Headless ${TAG} — minimal Ubuntu 26.04 LTS server delta for autonomous agents (<400 MiB idle RAM, zero GUI/compositor, default-deny nftables firewall, Tailscale-only SSH, Bubblewrap sandboxing, Btrfs rollback hook, 0%-idle local LLM socket activation, and Zero-Vision Semantic MCP over AF_UNIX).
 
-### Quick Install on Ubuntu 26.04 LTS (amd64 / arm64)
-\`\`\`bash
-curl -fsSLO https://github.com/osmund-os/osmund/releases/download/${TAG}/osmund-headless_${VER}_amd64.deb
-curl -fsSLO https://github.com/osmund-os/osmund/releases/download/${TAG}/install-headless.sh
-curl -fsSLO https://github.com/osmund-os/osmund/releases/download/${TAG}/SHA256SUMS
-sha256sum --ignore-missing -c SHA256SUMS
-sudo dpkg -i osmund-headless_${VER}_amd64.deb
-chmod +x install-headless.sh
-sudo ./install-headless.sh --target vps \\
-  --ssh-pubkey-file ~/.ssh/id_ed25519.pub \\
-  --tailscale-authkey-file ~/tailscale-key
-\`\`\`
+          ### Quick Install on Ubuntu 26.04 LTS (amd64 / arm64)
+          \`\`\`bash
+          curl -fsSLO https://github.com/osmund-os/osmund/releases/download/${TAG}/osmund-headless_${VER}_amd64.deb
+          curl -fsSLO https://github.com/osmund-os/osmund/releases/download/${TAG}/install-headless.sh
+          curl -fsSLO https://github.com/osmund-os/osmund/releases/download/${TAG}/SHA256SUMS
+          sha256sum --ignore-missing -c SHA256SUMS
+          sudo dpkg -i osmund-headless_${VER}_amd64.deb
+          chmod +x install-headless.sh
+          sudo ./install-headless.sh --target vps \\
+            --ssh-pubkey-file ~/.ssh/id_ed25519.pub \\
+            --tailscale-authkey-file ~/tailscale-key
+          \`\`\`
 
-All checksums in \`SHA256SUMS\` match the exact GitHub download filenames verbatim.
-EOF
-)"
+          All checksums in \`SHA256SUMS\` match the exact GitHub download filenames verbatim.
+          EOF
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" "$OUT_DIR"/* --clobber
-            gh release edit "$TAG" --title "OSmund Headless ${TAG}" --notes "$NOTES"
+            gh release edit "$TAG" --title "OSmund Headless ${TAG}" --notes-file "$NOTES_FILE"
           else
             gh release create "$TAG" "$OUT_DIR"/* \
               --title "OSmund Headless ${TAG}" \
-              --notes "$NOTES"
+              --notes-file "$NOTES_FILE"
           fi
