@@ -24,7 +24,7 @@
         <li><b>Back up your files</b>Installing can erase the disk you choose.</li>
         <li><b>Write it to a USB stick</b>Rufus or balenaEtcher will do it. Use a stick of 4 GB or more, with nothing on it you need.</li>
         <li><b>Start from the stick</b>Usually by pressing F12, F2 or Escape as the computer turns on.</li>
-        <li><b>Check the download if you like</b>Compare it with <a href="https://assets.obuntu.dev/iso/latest/SHA256SUMS">our list of checksums</a>.</li>
+        <li><b>Check the download if you like</b>Compare it with <a href="https://assets.obuntu.dev/iso/latest/SHA256SUMS">our list of checksums</a>, or for attested GitHub releases run <code>gh attestation verify &lt;file&gt; --owner osmund-os</code>.</li>
       </ol>
     </div>
     <div class="two top-align" id="ubuntu-existing" style="margin-top:96px">
@@ -52,7 +52,7 @@ sudo apt update &amp;&amp; sudo apt install ./osmund-*.deb</pre></div>
         <p class="t">Version <span data-windows-version>0.4.0</span>, about 62 MB. <a href="https://github.com/osmund-os/osmund/releases">Notes and older versions</a></p>
       </div>
       <ul class="ticks">
-        <li><b>Windows may warn you.</b> We haven’t got a signing certificate for the installer yet, so it can say the publisher is unknown. Only carry on if you downloaded it from here or our GitHub.</li>
+        <li><b>Windows may warn you.</b> We haven’t got a signing certificate for the installer yet, so it can say the publisher is unknown. Only carry on if you downloaded it from here or our GitHub, and verify checksums or attested builds with <code>gh attestation verify &lt;file&gt; --owner osmund-os</code>.</li>
         <li><b>It’s an early version.</b> Make a restore point first, and don’t start with the PC you need for work tomorrow.</li>
         <li><b>You can go back.</b> Uninstall it from Windows Settings like any other app.</li>
         <li><b>WinGet is on the way.</b> Microsoft is still looking at our entry, so <code>winget install</code> won’t find it yet.</li>

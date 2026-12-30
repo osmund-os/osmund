@@ -51,10 +51,23 @@ jobs:
       - name: Test edge routing, mobile release proxy & browser installer
         run: node --test site/tests/*.test.mjs
 
+      - name: Upload built site/dist verification artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: osmund-site-dist
+          path: site/dist
+          retention-days: 7
+          if-no-files-found: error
+
   deploy-cloudflare-pages:
     name: Deploy to Cloudflare Pages (obuntu)
     needs: validate-site
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    permissions:
+      contents: read
+      deployments: write
+      id-token: write
+      attestations: write
     concurrency:
       group: cloudflare-pages-obuntu
       cancel-in-progress: false
@@ -68,6 +81,22 @@ jobs:
 
       - name: Build static site into site/dist
         run: python3 site/scripts/build.py
+
+      - name: Package site/dist archive for build provenance attestation
+        run: tar -czf osmund-site-dist.tar.gz -C site/dist .
+
+      - name: Attest build provenance for osmund-site-dist.tar.gz
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: osmund-site-dist.tar.gz
+
+      - name: Upload attested site archive
+        uses: actions/upload-artifact@v4
+        with:
+          name: osmund-site-dist-attested
+          path: osmund-site-dist.tar.gz
+          retention-days: 14
+          if-no-files-found: error
 
       - name: Preserve live signed APT repository, keyrings & /fix in site/dist
         run: python3 site/scripts/sync-apt-mirror.py --dest site/dist
