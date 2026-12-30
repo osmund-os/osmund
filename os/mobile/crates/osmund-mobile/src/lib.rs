@@ -13,6 +13,7 @@ pub mod doctor;
 pub mod mcp;
 pub mod mcp_server;
 pub mod nfcd;
+pub mod ota;
 pub mod payments;
 pub mod power;
 pub mod safe_area;

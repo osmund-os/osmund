@@ -18,6 +18,7 @@ Scope {
 
     property var late: null            // Late.qml: quick panel, notifications, menu, app grid
     property bool locked: Quickshell.env("OSMUND_PHONE_VIEW") !== "home"     // starts locked; "home" is for tests and pictures
+    property bool lockdownActive: false
     property bool shade: false
     property bool keyboard: false
     property var screen: null
@@ -33,6 +34,7 @@ Scope {
         FocusGuard.setLocked(ph.locked);
     }
     function lockNow() { ph.locked = true; }
+    function lockdownNow() { ph.lockdownActive = true; ph.locked = true; }
     function goHome() {
         ph.shade = false;
         ph.keyboard = false;
@@ -65,6 +67,7 @@ Scope {
         target: "mobile"
         function home(): void { if (!ph.locked) ph.goHome(); }
         function lock(): void { ph.lockNow(); }
+        function lockdown(): void { ph.lockdownNow(); }
         function shade(): void { if (!ph.locked) ph.shade = !ph.shade; }
         function keyboard(): void { if (!ph.locked) ph.keyboard = !ph.keyboard; }
     }
@@ -287,7 +290,8 @@ Scope {
             width: ph.safeViewport.width
             height: ph.safeViewport.height
             visible: ph.locked
-            onUnlocked: { ph.locked = false; ph.goHome(); }
+            lockdownActive: ph.lockdownActive
+            onUnlocked: { ph.locked = false; ph.lockdownActive = false; ph.goHome(); }
         }
     }
 

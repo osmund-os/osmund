@@ -602,9 +602,24 @@
   </div>
   <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
     <button class="pill-btn" style="background:#012169;border-color:#3b82f6;" onclick="openSetup()">First-Time Setup</button>
-    <button class="pill-btn" id="bTheme" onclick="toggleTheme()">Admiralty Dark</button>
+    <select class="pill-btn" id="themeSelect" onchange="applyThemeById(this.value)" style="background:#06132e;color:#f8fafc;padding-right:18px;" title="All OSmund Themes">
+      <option value="osmund-admiralty">Admiralty Dark</option>
+      <option value="osmund-dover-chalk">Dover Chalk Light</option>
+      <option value="osmund-liquid-glass">Liquid Glass Dark</option>
+      <option value="catppuccin">Catppuccin Mocha</option>
+      <option value="dracula">Dracula</option>
+      <option value="nord">Nord</option>
+      <option value="tokyo-night">Tokyo Night</option>
+      <option value="gruvbox">Gruvbox Dark</option>
+      <option value="rose-pine">Rosé Pine</option>
+      <option value="everforest">Everforest</option>
+      <option value="kanagawa">Kanagawa</option>
+      <option value="solarized">Solarized Dark</option>
+    </select>
+    <label class="pill-btn" style="cursor:pointer;">Custom Image<input type="file" accept="image/*" style="display:none;" onchange="loadCustomWallpaper(this)"></label>
     <button class="pill-btn" id="bMask" onclick="toggleMask()">Safe Area: Off</button>
-    <button class="pill-btn" style="background:#c8102e;border-color:#e11d48;" onclick="setLocked(true)">Lock</button>
+    <button class="pill-btn" style="background:#c8102e;border-color:#e11d48;" onclick="setLocked(true, false)">Lock</button>
+    <button class="pill-btn" style="background:#7f1d1d;border-color:#ef4444;" onclick="setLocked(true, true)" title="GrapheneOS Lockdown: disables biometrics until PIN">Lockdown</button>
   </div>
 </div>
 
@@ -612,21 +627,21 @@
   <div class="dz hidden" id="dzBottom">Cracked Bottom Masked (OLED #000)</div>
 
   <div class="viewport" id="viewport">
-    <div class="wall">
-      <!-- Exact British Admiralty / Dover Chalk Wallpaper Geometry (matches osmund-admiralty-phone.png 1:1) -->
-      <svg class="wall-svg" viewBox="0 0 368 752" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+    <div class="wall" id="wallBg">
+      <!-- Balanced British Admiralty / Dover Chalk Wallpaper Geometry (anchored across middle & lower half) -->
+      <svg class="wall-svg" id="wallSvg" viewBox="0 0 368 752" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
         <defs>
           <mask id="wall_cut">
             <rect width="368" height="752" fill="white"/>
-            <path d="M-20 355 Q175 288 390 264" fill="none" stroke="black" stroke-width="64"/>
+            <path d="M-20 622 Q175 512 390 468" fill="none" stroke="black" stroke-width="68"/>
           </mask>
         </defs>
         <g mask="url(#wall_cut)">
-          <circle class="wall-ring-outer" cx="184" cy="240" r="245" fill="none" stroke-width="1.4"/>
-          <circle class="wall-ring-inner" cx="184" cy="240" r="168" fill="none" stroke-width="18"/>
+          <circle class="wall-ring-outer" cx="184" cy="458" r="260" fill="none" stroke-width="1.5"/>
+          <circle class="wall-ring-inner" cx="184" cy="458" r="176" fill="none" stroke-width="19"/>
         </g>
-        <path class="wall-pinstripe" d="M-20 296 Q175 244 390 222" fill="none" stroke-width="1.5"/>
-        <path d="M-20 318 Q175 262 390 238 L390 298 Q175 322 -20 392 Z" fill="#C8102E"/>
+        <path class="wall-pinstripe" d="M-20 558 Q175 462 390 422" fill="none" stroke-width="1.6"/>
+        <path class="wall-sweep" d="M-20 584 Q175 482 390 440 L390 502 Q175 546 -20 662 Z" fill="var(--accent)"/>
       </svg>
     </div>
 
@@ -779,14 +794,14 @@
       <div class="win-content" id="wBody"></div>
     </div>
 
-    <!-- Lock Screen (Apple Clean Clock + Official OSmund Logo + British Wallpaper + Fingerprint + PIN) -->
+    <!-- Lock Screen (Apple Clean Clock + Official OSmund Logo + Balanced British Wallpaper + Fingerprint + PIN + Lockdown) -->
     <div class="lock hidden" id="lock">
       <div class="wall">
         <svg class="wall-svg" viewBox="0 0 368 752" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
-          <defs><mask id="wall_cut_lk"><rect width="368" height="752" fill="white"/><path d="M-20 355 Q175 288 390 264" fill="none" stroke="black" stroke-width="64"/></mask></defs>
-          <g mask="url(#wall_cut_lk)"><circle class="wall-ring-outer" cx="184" cy="240" r="245" fill="none" stroke-width="1.4"/><circle class="wall-ring-inner" cx="184" cy="240" r="168" fill="none" stroke-width="18"/></g>
-          <path class="wall-pinstripe" d="M-20 296 Q175 244 390 222" fill="none" stroke-width="1.5"/>
-          <path d="M-20 318 Q175 262 390 238 L390 298 Q175 322 -20 392 Z" fill="#C8102E"/>
+          <defs><mask id="wall_cut_lk"><rect width="368" height="752" fill="white"/><path d="M-20 622 Q175 512 390 468" fill="none" stroke="black" stroke-width="68"/></mask></defs>
+          <g mask="url(#wall_cut_lk)"><circle class="wall-ring-outer" cx="184" cy="458" r="260" fill="none" stroke-width="1.5"/><circle class="wall-ring-inner" cx="184" cy="458" r="176" fill="none" stroke-width="19"/></g>
+          <path class="wall-pinstripe" d="M-20 558 Q175 462 390 422" fill="none" stroke-width="1.6"/>
+          <path class="wall-sweep" d="M-20 584 Q175 482 390 440 L390 502 Q175 546 -20 662 Z" fill="var(--accent)"/>
         </svg>
       </div>
       <div style="position:relative;z-index:2;display:flex;flex-direction:column;align-items:center;">
@@ -797,18 +812,18 @@
         </svg>
         <div class="lock-time" id="lClock">23:02</div>
         <div class="lock-date">Wednesday, 30 December · OSmund Mobile</div>
-        <div class="mono" style="font-size:10px;color:var(--muted);margin-top:8px;">NFC Blocked (SW 6985) · MCP Paused · Demo PIN 482615</div>
+        <div class="mono" id="lockStatus" style="font-size:10px;color:var(--muted);margin-top:8px;">NFC Blocked (SW 6985) · MCP Paused · Demo PIN 482615</div>
       </div>
       <div style="position:relative;z-index:2;width:100%;">
         <div class="pin-dots" id="pDots"></div>
         <div id="pErr" style="font-size:11px;min-height:16px;color:#fb7185;margin-bottom:6px;"></div>
         <div class="pin-pad" id="pPad"></div>
       </div>
-      <div style="position:relative;z-index:2;display:flex;flex-direction:column;align-items:center;gap:6px;">
-        <button class="fp-btn" onclick="setLocked(false)" title="Touch Fingerprint Sensor">
+      <div id="fpZone" style="position:relative;z-index:2;display:flex;flex-direction:column;align-items:center;gap:6px;">
+        <button class="fp-btn" id="fpUnlockBtn" onclick="tryFingerprintUnlock()" title="Touch Optical Fingerprint Sensor">
           <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M12 11c0 3.5-.7 6.5-2 9M15.5 11.5c0 3-.5 5.5-1.5 8M8.5 11.5c0 2.5-.4 4.5-1.2 6.5M5 12a7 7 0 0 1 14 0M2.5 12a9.5 9.5 0 0 1 19 0"/></svg>
         </button>
-        <span style="font-size:10px;color:var(--muted);">Touch Fingerprint (fprintd)</span>
+        <span id="fpLabel" style="font-size:10px;color:var(--muted);">Touch Fingerprint (fprintd)</span>
       </div>
     </div>
 
@@ -816,10 +831,10 @@
     <div class="setup-overlay hidden" id="setupOverlay">
       <div class="wall">
         <svg class="wall-svg" viewBox="0 0 368 752" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
-          <defs><mask id="wall_cut_su"><rect width="368" height="752" fill="white"/><path d="M-20 355 Q175 288 390 264" fill="none" stroke="black" stroke-width="64"/></mask></defs>
-          <g mask="url(#wall_cut_su)"><circle class="wall-ring-outer" cx="184" cy="240" r="245" fill="none" stroke-width="1.4"/><circle class="wall-ring-inner" cx="184" cy="240" r="168" fill="none" stroke-width="18"/></g>
-          <path class="wall-pinstripe" d="M-20 296 Q175 244 390 222" fill="none" stroke-width="1.5"/>
-          <path d="M-20 318 Q175 262 390 238 L390 298 Q175 322 -20 392 Z" fill="#C8102E"/>
+          <defs><mask id="wall_cut_su"><rect width="368" height="752" fill="white"/><path d="M-20 622 Q175 512 390 468" fill="none" stroke="black" stroke-width="68"/></mask></defs>
+          <g mask="url(#wall_cut_su)"><circle class="wall-ring-outer" cx="184" cy="458" r="260" fill="none" stroke-width="1.5"/><circle class="wall-ring-inner" cx="184" cy="458" r="176" fill="none" stroke-width="19"/></g>
+          <path class="wall-pinstripe" d="M-20 558 Q175 462 390 422" fill="none" stroke-width="1.6"/>
+          <path class="wall-sweep" d="M-20 584 Q175 482 390 440 L390 502 Q175 546 -20 662 Z" fill="var(--accent)"/>
         </svg>
       </div>
       <div style="position:relative;z-index:2;">
@@ -1058,14 +1073,34 @@ function flip(k) {
   document.getElementById("privDot").style.background = (st.t.mic || st.t.cam) ? "#c8102e" : "#22c55e";
 }
 
-function setLocked(locked) {
+function setLocked(locked, lockdown) {
   st.pin = "";
   st.tries = 0;
+  st.lockdown = !!lockdown;
   document.getElementById("pErr").textContent = "";
+  document.getElementById("lockStatus").textContent = st.lockdown
+    ? "LOCKDOWN ACTIVE · Biometrics disabled — PIN required (482615)"
+    : "NFC Blocked (SW 6985) · MCP Paused · Demo PIN 482615";
+  const fpBtn = document.getElementById("fpUnlockBtn");
+  const fpLbl = document.getElementById("fpLabel");
+  if (st.lockdown) {
+    fpBtn.style.opacity = "0.28";
+    fpLbl.textContent = "Biometrics disabled by Lockdown";
+  } else {
+    fpBtn.style.opacity = "1";
+    fpLbl.textContent = "Touch Fingerprint (fprintd · AFU)";
+  }
   closeWin();
   closeOverlays();
   document.getElementById("lock").classList.toggle("hidden", !locked);
   renderPin();
+}
+function tryFingerprintUnlock() {
+  if (st.lockdown) {
+    document.getElementById("pErr").textContent = "Lockdown active — enter primary PIN (482615)";
+    return;
+  }
+  setLocked(false, false);
 }
 function renderPin() {
   document.getElementById("pDots").innerHTML = Array.from({ length: 6 }, (_, i) =>
@@ -1270,25 +1305,25 @@ function renderSetup() {
   } else if (s === 4) {
     const done = setupState.fpTaps >= 5;
     card.innerHTML = `
-      <h2 class="setup-title">${done ? 'Fingerprint added' : 'Add your fingerprint'}</h2>
-      <p class="setup-sub">Tap the sensor 5 times to enrol with <code>fprintd-enroll</code> (or skip to use PIN only).</p>
+      <h2 class="setup-title">${done ? 'Fingerprint enrolled ✓' : 'Enrol your fingerprint (Required)'}</h2>
+      <p class="setup-sub">Android / GrapheneOS security model: biometrics are required for daily unlock &amp; Wallet/APK approval, while your primary PIN is always required after a reboot (BFU) or Lockdown.</p>
       <div class="fp-ring-wrap">
         <button class="fp-enroll-btn ${done ? 'done' : ''}" onclick="enrollFingerTap()">
           <svg width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M12 11c0 3.5-.7 6.5-2 9M15.5 11.5c0 3-.5 5.5-1.5 8M8.5 11.5c0 2.5-.4 4.5-1.2 6.5M5 12a7 7 0 0 1 14 0M2.5 12a9.5 9.5 0 0 1 19 0"/></svg>
         </button>
-        <div class="mono" style="font-size:11px;">${done ? '100% Enrolled ✓' : `Touch ${setupState.fpTaps} / 5`}</div>
+        <div class="mono" style="font-size:11px;">${done ? '100% Enrolled via fprintd ✓' : `Tap optical sensor: ${setupState.fpTaps} / 5`}</div>
       </div>
     `;
-    foot.innerHTML = `<button class="pill-btn" onclick="setupBack()">← Back</button><button class="action-btn" onclick="setupNext()">${done ? 'Next →' : 'Skip →'}</button>`;
+    foot.innerHTML = `<button class="pill-btn" onclick="setupBack()">← Back</button><button class="action-btn" ${done ? '' : 'disabled style="opacity:0.45;cursor:not-allowed;"'} onclick="if(setupState.fpTaps>=5)setupNext()">${done ? 'Next →' : 'Enrol 5 Taps First'}</button>`;
   } else if (s === 5) {
     card.innerHTML = `
-      <h2 class="setup-title">Look, Apps &amp; UK Wallet</h2>
-      <p class="setup-sub">Pick your British theme, zero-trust APK sandbox, and UK Tap-to-Pay partner.</p>
+      <h2 class="setup-title">Theme, OTA &amp; UK Wallet</h2>
+      <p class="setup-sub">All 33 desktop themes &amp; custom wallpapers work on mobile, with zero-restart OTA updates.</p>
       <div class="setup-list">
-        <div class="setup-row ${st.dark ? 'sel' : ''}" onclick="if(!st.dark)toggleTheme();renderSetup()"><span>Admiralty Dark</span><span class="mono" style="font-size:10px;">#040b1c + #c8102e</span></div>
-        <div class="setup-row ${!st.dark ? 'sel' : ''}" onclick="if(st.dark)toggleTheme();renderSetup()"><span>Dover Chalk Light</span><span class="mono" style="font-size:10px;">#f7f5f0 + #c8102e</span></div>
+        <div class="setup-row ${st.dark ? 'sel' : ''}" onclick="applyThemeById('osmund-admiralty');renderSetup()"><span>OSmund Admiralty Dark</span><span class="mono" style="font-size:10px;">#040b1c + #c8102e</span></div>
+        <div class="setup-row ${!st.dark ? 'sel' : ''}" onclick="applyThemeById('osmund-dover-chalk');renderSetup()"><span>OSmund White Cliffs Light</span><span class="mono" style="font-size:10px;">#f7f5f0 + #c8102e</span></div>
+        <div class="setup-row sel"><span>Zero-Restart OTA Updates</span><strong>Live Shell + A/B Background</strong></div>
         <div class="setup-row ${setupState.enableApk ? 'sel' : ''}" onclick="setupState.enableApk=!setupState.enableApk;renderSetup()"><span>Android APK Sandbox (F-Droid)</span><strong>${setupState.enableApk ? 'Enabled (0% idle)' : 'Off'}</strong></div>
-        <div class="setup-row sel" onclick="openApp('wallet');document.getElementById('setupOverlay').classList.add('hidden')"><span>UK Tap-to-Pay &amp; Wallet Apps</span><strong>Garmin / Fidesmo / Banks</strong></div>
       </div>
     `;
     foot.innerHTML = `<button class="pill-btn" onclick="setupBack()">← Back</button><button class="action-btn" onclick="setupNext()">Next →</button>`;
@@ -1297,13 +1332,55 @@ function renderSetup() {
       <h2 class="setup-title">You're ready, ${(setupState.name || 'Jordan').split(' ')[0]}</h2>
       <p class="setup-sub">Your Pixel 6 Pro is configured with OSmund Native Linux:</p>
       <div class="setup-list">
-        <div class="setup-row"><span>Security</span><strong style="color:#86efac;">LUKS2 · nftables · 0 MiB AI</strong></div>
+        <div class="setup-row"><span>Biometrics</span><strong style="color:#86efac;">PIN + Fingerprint (BFU + Lockdown)</strong></div>
+        <div class="setup-row"><span>Updates</span><strong>Zero-Restart Live OTA + A/B</strong></div>
         <div class="setup-row"><span>Bootloader</span><strong>OEM Unlock Allowed (You own it)</strong></div>
-        <div class="setup-row"><span>Wi-Fi</span><strong>${setupState.wifi}</strong></div>
       </div>
     `;
     foot.innerHTML = `<button class="pill-btn" onclick="setupBack()">← Back</button><button class="action-btn" onclick="closeSetup(false)">Enter OSmund →</button>`;
   }
+}
+
+const OSMUND_THEMES = {
+  "osmund-admiralty":   { dark: true,  bg: "#040b1c", accent: "#c8102e", wall: "radial-gradient(ellipse 110% 70% at 50% 48%, rgba(1,33,105,0.68), transparent 65%), linear-gradient(180deg, #040b1c 0%, #061534 54%, #020814 100%)" },
+  "osmund-dover-chalk": { dark: false, bg: "#f7f5f0", accent: "#c8102e", wall: "radial-gradient(ellipse 110% 70% at 50% 48%, rgba(216,210,197,0.75), transparent 65%), linear-gradient(180deg, #f7f5f0 0%, #efece4 54%, #e5e0d4 100%)" },
+  "osmund-liquid-glass":{ dark: true,  bg: "#061126", accent: "#38bdf8", wall: "radial-gradient(circle at 30% 60%, rgba(56,189,248,0.28), transparent 55%), linear-gradient(180deg, #061126 0%, #0c1d3d 100%)" },
+  "catppuccin":         { dark: true,  bg: "#1e1e2e", accent: "#cba6f7", wall: "radial-gradient(circle at 50% 60%, rgba(203,166,247,0.26), transparent 60%), linear-gradient(180deg, #181825 0%, #1e1e2e 100%)" },
+  "dracula":            { dark: true,  bg: "#282a36", accent: "#ff79c6", wall: "radial-gradient(circle at 50% 60%, rgba(189,147,249,0.26), transparent 60%), linear-gradient(180deg, #1e2029 0%, #282a36 100%)" },
+  "nord":               { dark: true,  bg: "#2e3440", accent: "#88c0d0", wall: "radial-gradient(circle at 50% 60%, rgba(136,192,208,0.24), transparent 60%), linear-gradient(180deg, #242933 0%, #2e3440 100%)" },
+  "tokyo-night":        { dark: true,  bg: "#1a1b26", accent: "#7aa2f7", wall: "radial-gradient(circle at 50% 60%, rgba(122,162,247,0.26), transparent 60%), linear-gradient(180deg, #16161e 0%, #1a1b26 100%)" },
+  "gruvbox":            { dark: true,  bg: "#282828", accent: "#fe8019", wall: "radial-gradient(circle at 50% 60%, rgba(254,128,25,0.22), transparent 60%), linear-gradient(180deg, #1d2021 0%, #282828 100%)" },
+  "rose-pine":          { dark: true,  bg: "#191724", accent: "#eb6f92", wall: "radial-gradient(circle at 50% 60%, rgba(235,111,146,0.24), transparent 60%), linear-gradient(180deg, #191724 0%, #26233a 100%)" },
+  "everforest":         { dark: true,  bg: "#2d353b", accent: "#a7c080", wall: "radial-gradient(circle at 50% 60%, rgba(167,192,128,0.22), transparent 60%), linear-gradient(180deg, #232a2e 0%, #2d353b 100%)" },
+  "kanagawa":           { dark: true,  bg: "#1f1f28", accent: "#c34043", wall: "radial-gradient(circle at 50% 60%, rgba(195,64,67,0.24), transparent 60%), linear-gradient(180deg, #16161d 0%, #1f1f28 100%)" },
+  "solarized":          { dark: true,  bg: "#002b36", accent: "#2aa198", wall: "radial-gradient(circle at 50% 60%, rgba(42,161,152,0.24), transparent 60%), linear-gradient(180deg, #00212b 0%, #002b36 100%)" }
+};
+
+function applyThemeById(id) {
+  const th = OSMUND_THEMES[id] || OSMUND_THEMES["osmund-admiralty"];
+  st.dark = th.dark;
+  document.documentElement.setAttribute("data-theme", th.dark ? "dark" : "light");
+  document.documentElement.style.setProperty("--accent", th.accent);
+  const wb = document.getElementById("wallBg");
+  wb.style.backgroundImage = th.wall;
+  wb.style.backgroundSize = "cover";
+  document.getElementById("wallSvg").style.display = "block";
+  const sel = document.getElementById("themeSelect");
+  if (sel && sel.value !== id) sel.value = id;
+}
+
+function loadCustomWallpaper(input) {
+  const file = input.files && input.files[0];
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = e => {
+    const wb = document.getElementById("wallBg");
+    wb.style.backgroundImage = `url(${e.target.result})`;
+    wb.style.backgroundSize = "cover";
+    wb.style.backgroundPosition = "center";
+    document.getElementById("wallSvg").style.display = "none";
+  };
+  reader.readAsDataURL(file);
 }
 
 document.getElementById("pPad").innerHTML = ["1","2","3","4","5","6","7","8","9","SOS","0","⌫"]

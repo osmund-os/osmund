@@ -30,8 +30,18 @@ Singleton {
     readonly property bool phone: Quickshell.env("OSMUND_FORM") === "phone"
     readonly property int phonePanelW: (t.phone && Quickshell.screens.length ? Quickshell.screens[0].width : 480) - 16
     readonly property string brandDir: Quickshell.env("OSMUND_BRAND_DIR") || "/usr/share/osmund/brand"
-    // The brand wallpapers, cropped to portrait so the ring is as wide as the screen
-    readonly property string phoneWallpaper: "file://" + t.brandDir + "/wallpapers/" + (t.dark ? "osmund-admiralty-phone.png" : "osmund-dover-chalk-phone.png")
+    // Active theme ID + optional theme wallpaper (from shell.json) + user custom image (from appearance.json).
+    // All 33 OSmund desktop themes and any user-selected image work natively on phone & tablet.
+    property string themeId: "osmund-admiralty"
+    property string themeWallpaper: ""
+    property string customWallpaper: ""
+    function _fileUrl(p) {
+        if (!p) return "";
+        return (p.startsWith("file://") || p.startsWith("http://") || p.startsWith("https://")) ? p : ("file://" + p);
+    }
+    readonly property string phoneWallpaper: t.customWallpaper !== "" ? t._fileUrl(t.customWallpaper)
+        : t.themeWallpaper !== "" ? t._fileUrl(t.themeWallpaper)
+        : ("file://" + t.brandDir + "/wallpapers/" + (t.dark ? "osmund-admiralty-phone.png" : "osmund-dover-chalk-phone.png"))
     // The two looks a phone starts with, from `core/themes/manifest.json` (a theme in shell.json still wins)
     readonly property var admiralty: ({
         bg: "#040b1c", surface: "#06132e", fg: "#f8fafc", muted: "#94a3b8", accent: "#c8102e", accent2: "#012169",
@@ -274,6 +284,7 @@ Singleton {
             const p = JSON.parse(raw);
             t.font = (p && p.ui_font) || "Inter";
             t.mono = (p && p.mono_font) || "JetBrains Mono";
+            t.customWallpaper = (p && p.wallpaper) ? String(p.wallpaper) : "";
             t.reduceMotion = !!(p && p.reduce_motion) || Quickshell.env("OSMUND_REDUCE_MOTION") === "1" || Quickshell.env("OBUNTU_REDUCE_MOTION") === "1";
         } catch (e) {}
     }
@@ -281,7 +292,9 @@ Singleton {
     function _applyShellTheme(raw) {
         try {
             const parsed = JSON.parse(raw);
+            if (parsed && parsed.id) t.themeId = String(parsed.id);
             if (parsed && parsed.appearance) t.dark = parsed.appearance !== "light";
+            t.themeWallpaper = (parsed && parsed.wallpaper) ? String(parsed.wallpaper) : "";
             if (parsed && parsed.colors) {
                 t.glass = parsed.glass || null;
                 t.c = t.palette(parsed);

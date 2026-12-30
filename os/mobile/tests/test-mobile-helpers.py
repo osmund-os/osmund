@@ -2,16 +2,19 @@
 """Unit tests for /usr/lib/osmund/android-apps and /usr/lib/osmund/bootloader helpers."""
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import pathlib
 import subprocess
 import sys
+import tarfile
 import tempfile
 
 MOBILE_ROOT = pathlib.Path(__file__).resolve().parents[1]
 ANDROID_APPS = MOBILE_ROOT / "rootfs-overlay/usr/lib/osmund/android-apps"
 BOOTLOADER = MOBILE_ROOT / "rootfs-overlay/usr/lib/osmund/bootloader"
+OTA_UPDATE = MOBILE_ROOT / "rootfs-overlay/usr/lib/osmund/ota-update"
 
 
 def run_helper(script: pathlib.Path, args: list[str], env_extra: dict[str, str]) -> subprocess.CompletedProcess[str]:
@@ -83,10 +86,74 @@ def test_bootloader_helper() -> None:
         assert rb["ok"] is True and rb["dry_run"] is True
 
 
+def test_ota_update_helper() -> None:
+    assert OTA_UPDATE.is_file(), "missing ota-update helper"
+    assert os.access(OTA_UPDATE, os.X_OK), "ota-update helper must be executable"
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = pathlib.Path(tmp)
+        state_dir = root / "state"
+        live_dir = root / "live"
+        live_dir.mkdir(parents=True)
+        (live_dir / "shell.qml").write_text("// old\n")
+
+        env = os.environ.copy()
+        env["OSMUND_OTA_STATE_DIR"] = str(state_dir)
+        env["OSMUND_OTA_LIVE_DIR"] = str(live_dir)
+
+        st = json.loads(subprocess.check_output([str(OTA_UPDATE), "status"], text=True, env=env))
+        assert st["ok"] is True
+        assert st["live_ota_zero_reboot"] is True
+        assert st["forced_reboots"] is False
+
+        # Build a valid live OTA bundle and apply it with ZERO reboot
+        src_bundle = root / "bundle-src"
+        src_bundle.mkdir()
+        (src_bundle / "shell.qml").write_text("// live-updated-v0.2.0\n")
+        tar_path = root / "live-ota.tar"
+        with tarfile.open(tar_path, "w") as tf:
+            tf.add(src_bundle / "shell.qml", arcname="shell.qml")
+        digest = hashlib.sha256(tar_path.read_bytes()).hexdigest()
+
+        # Fail-closed on mismatched SHA-256
+        bad = subprocess.run(
+            [str(OTA_UPDATE), "apply-live", str(tar_path), "0" * 64, "0.2.0"],
+            text=True, capture_output=True, env=env
+        )
+        assert bad.returncode != 0
+        assert "SHA-256 mismatch" in bad.stdout
+
+        # Valid SHA-256 swaps atomically without reboot
+        ok = json.loads(
+            subprocess.check_output(
+                [str(OTA_UPDATE), "apply-live", str(tar_path), digest, "0.2.0"],
+                text=True, env=env
+            )
+        )
+        assert ok["ok"] is True
+        assert ok["reboot_required"] is False
+        assert (live_dir / "shell.qml").read_text() == "// live-updated-v0.2.0\n"
+
+        # Seamless A/B slot staging also requires zero immediate reboot
+        img = root / "boot.img"
+        img.write_bytes(b"ANDROID!" + b"\x00" * 128)
+        img_sha = hashlib.sha256(img.read_bytes()).hexdigest()
+        staged = json.loads(
+            subprocess.check_output(
+                [str(OTA_UPDATE), "stage-slot", str(img), img_sha],
+                text=True, env=env
+            )
+        )
+        assert staged["ok"] is True
+        assert staged["reboot_required"] is False
+        assert staged["activates_on_next_natural_reboot"] is True
+
+
 def main() -> int:
     test_android_apps_helper()
     test_bootloader_helper()
-    print("OK: OSmund Mobile android-apps and bootloader helpers verified.")
+    test_ota_update_helper()
+    print("OK: OSmund Mobile android-apps, bootloader, and zero-restart OTA helpers verified.")
     return 0
 
 

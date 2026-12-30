@@ -32,6 +32,7 @@ Item {
     property bool hasReader: false
     property int touches: 0
     property bool fingerDone: false
+    property bool fingerError: false
 
     readonly property bool splash: step === 0 || step === 6
     readonly property bool typing: step === 2 || (step === 1 && ssid !== "" && ssidSecure && !wifiJoined)
@@ -75,7 +76,14 @@ Item {
             else go(4);
         } else if (step === 4) {
             ask("create", { name: fullName.trim(), pin: firstPin, theme: Theme.dark ? "dark" : "light", timezone: "Europe/London" });
-        } else if (step === 5) { enroll.running = false; go(6); }
+        } else if (step === 5) {
+            if (!fingerDone && !fingerError) {
+                message = "Enrol your fingerprint first (required when a sensor is present)";
+                return;
+            }
+            enroll.running = false;
+            go(6);
+        }
         else ask("finish", {});
     }
     function back() {
@@ -135,7 +143,10 @@ Item {
             }
         }
         onExited: (code, status) => {
-            if (setup.step === 5 && !setup.fingerDone) setup.message = "The fingerprint wasn't added. Skip to carry on with your PIN.";
+            if (setup.step === 5 && !setup.fingerDone) {
+                setup.fingerError = true;
+                setup.message = "The fingerprint reader returned an error. You may retry or continue with your PIN.";
+            }
         }
     }
 
@@ -467,9 +478,10 @@ Item {
             width: setup.step === 0 ? parent.width : parent.width - 124
             height: parent.height
             kind: "primary"
-            enabled_: !setup.busy
+            enabled_: !setup.busy && (setup.step !== 5 || setup.fingerDone || setup.fingerError)
             text: setup.step === 0 ? "Set up this phone" : setup.step === 6 ? "Finish"
-                : setup.step === 5 && !setup.fingerDone ? "Skip"
+                : setup.step === 5 && !setup.fingerDone && !setup.fingerError ? "Touch sensor to enrol"
+                : setup.step === 5 && setup.fingerError ? "Continue with PIN"
                 : setup.step === 1 && setup.ssid === "" ? "Skip for now" : setup.step === 1 && !setup.wifiJoined ? "Connect" : "Continue"
             onClicked: setup.next()
         }

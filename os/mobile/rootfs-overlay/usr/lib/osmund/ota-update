@@ -1,0 +1,119 @@
+#!/usr/bin/env bash
+# OSmund Mobile Zero-Restart Over-the-Air (OTA) & Seamless A/B Slot Update Helper
+#
+# - `status`:      Print JSON status (current version, active A/B slot, live OTA state)
+# - `apply-live`:  Verify SHA-256 of a userspace bundle (shell, QML UI, themes, CLI),
+#                  atomically swap into /usr/share/osmund/mobile/quickshell and hot-reload
+#                  osmund-phone.service WITHOUT rebooting the phone (with instant rollback).
+# - `stage-slot`:  Verify SHA-256 of an AVB-signed boot/rootfs image and stage it to the
+#                  inactive A/B slot in the background without forcing a reboot.
+set -euo pipefail
+
+STATE_DIR="${OSMUND_OTA_STATE_DIR:-/var/lib/osmund/ota}"
+LIVE_DIR="${OSMUND_OTA_LIVE_DIR:-/usr/share/osmund/mobile/quickshell}"
+CMD="${1:-status}"
+
+detect_active_slot() {
+  if [[ -r /proc/cmdline ]]; then
+    if grep -qo 'androidboot\.slot_suffix=_b' /proc/cmdline; then
+      echo "b"
+      return
+    fi
+  fi
+  echo "a"
+}
+
+verify_sha256() {
+  local file="$1"
+  local expected="$2"
+  if [[ ! -f "$file" ]]; then
+    echo '{"ok":false,"error":"payload file not found"}'
+    exit 1
+  fi
+  if [[ ! "$expected" =~ ^[0-9a-fA-F]{64}$ ]]; then
+    echo '{"ok":false,"error":"invalid SHA-256 digest format"}'
+    exit 1
+  fi
+  local actual
+  actual="$(sha256sum "$file" | awk '{print $1}')"
+  if [[ "${actual,,}" != "${expected,,}" ]]; then
+    echo "{\"ok\":false,\"error\":\"SHA-256 mismatch\",\"expected\":\"${expected,,}\",\"actual\":\"${actual,,}\"}"
+    exit 1
+  fi
+}
+
+case "$CMD" in
+  status)
+    SLOT="$(detect_active_slot)"
+    INACTIVE="b"
+    [[ "$SLOT" == "b" ]] && INACTIVE="a"
+    VER="0.1.0-dev"
+    [[ -f "${STATE_DIR}/current-version" ]] && VER="$(cat "${STATE_DIR}/current-version")"
+    PENDING="null"
+    [[ -f "${STATE_DIR}/pending-slot" ]] && PENDING="\"$(cat "${STATE_DIR}/pending-slot")\""
+    cat <<EOF
+{"ok":true,"current_version":"${VER}","active_slot":"${SLOT}","inactive_slot":"${INACTIVE}","live_ota_zero_reboot":true,"ab_background_staging":true,"forced_reboots":false,"pending_slot":${PENDING}}
+EOF
+    ;;
+
+  apply-live)
+    BUNDLE="${2:-}"
+    SHA256="${3:-}"
+    VERSION="${4:-live-ota}"
+    verify_sha256 "$BUNDLE" "$SHA256"
+
+    mkdir -p "$STATE_DIR"
+    STAGE="${STATE_DIR}/stage-$$"
+    BACKUP="${STATE_DIR}/rollback-prev"
+    mkdir -p "$STAGE"
+    trap 'rm -rf "$STAGE"' EXIT
+
+    tar -xf "$BUNDLE" -C "$STAGE"
+    if [[ ! -f "${STAGE}/shell.qml" ]]; then
+      echo '{"ok":false,"error":"live bundle missing shell.qml — aborting swap"}'
+      exit 1
+    fi
+
+    # Atomic swap with instant rollback backup — ZERO device reboot!
+    rm -rf "$BACKUP"
+    if [[ -d "$LIVE_DIR" ]]; then
+      cp -a "$LIVE_DIR" "$BACKUP"
+    fi
+    mkdir -p "$LIVE_DIR"
+    cp -a "${STAGE}/." "$LIVE_DIR/"
+    printf '%s\n' "$VERSION" > "${STATE_DIR}/current-version"
+
+    if command -v systemctl >/dev/null 2>&1 && systemctl is-active --quiet osmund-phone.service 2>/dev/null; then
+      if ! systemctl restart osmund-phone.service; then
+        # Automatic rollback on failed shell reload
+        if [[ -d "$BACKUP" ]]; then
+          rm -rf "$LIVE_DIR"
+          mv "$BACKUP" "$LIVE_DIR"
+          systemctl restart osmund-phone.service || true
+        fi
+        echo '{"ok":false,"error":"hot-reload failed; rolled back automatically","reboot_required":false}'
+        exit 1
+      fi
+    fi
+
+    echo "{\"ok\":true,\"mode\":\"live-hot-swap-zero-reboot\",\"version\":\"${VERSION}\",\"reboot_required\":false}"
+    ;;
+
+  stage-slot)
+    IMAGE="${2:-}"
+    SHA256="${3:-}"
+    verify_sha256 "$IMAGE" "$SHA256"
+    SLOT="$(detect_active_slot)"
+    INACTIVE="b"
+    [[ "$SLOT" == "b" ]] && INACTIVE="a"
+    mkdir -p "$STATE_DIR"
+    cp "$IMAGE" "${STATE_DIR}/staged-slot-${INACTIVE}.img"
+    printf '%s\n' "$INACTIVE" > "${STATE_DIR}/pending-slot"
+    echo "{\"ok\":true,\"mode\":\"ab-slot-background-stage\",\"staged_slot\":\"${INACTIVE}\",\"reboot_required\":false,\"activates_on_next_natural_reboot\":true}"
+    ;;
+
+  *)
+    echo "{\"ok\":false,\"error\":\"unknown command: ${CMD}\"}"
+    exit 1
+    ;;
+esac

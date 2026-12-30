@@ -118,11 +118,23 @@ fi
 "${HOST_CLI}" runtimes "${CLI_ARGS[@]}" \
   > "${ROOTFS_DIR}/etc/osmund/mobile/app-runtimes-report.txt"
 
-# Stage canonical OSmund phone UI (`core/ui/quickshell` with OSMUND_FORM=phone) + phone wallpapers
+# Stage canonical OSmund phone UI (`core/ui/quickshell` with OSMUND_FORM=phone),
+# ALL brand wallpapers, and ALL 33 desktop themes + theme switcher into `/usr/share/osmund/themes/`.
+mkdir -p "${ROOTFS_DIR}/usr/share/osmund/themes" "${ROOTFS_DIR}/usr/local/bin"
 cp -a "${REPO_ROOT}/core/ui/quickshell/." "${ROOTFS_DIR}/usr/share/osmund/mobile/quickshell/"
-cp "${REPO_ROOT}/core/brand/wallpapers/osmund-admiralty-phone.png" \
-   "${REPO_ROOT}/core/brand/wallpapers/osmund-dover-chalk-phone.png" \
+cp "${REPO_ROOT}/core/brand/wallpapers/"*.png \
    "${ROOTFS_DIR}/usr/share/osmund/brand/wallpapers/"
+if [[ -d "${REPO_ROOT}/core/themes/linux" ]]; then
+  cp -a "${REPO_ROOT}/core/themes/linux/." "${ROOTFS_DIR}/usr/share/osmund/themes/"
+fi
+if [[ -d "${REPO_ROOT}/os/linux/overlay/usr/share/obuntu/themes" ]]; then
+  cp -a "${REPO_ROOT}/os/linux/overlay/usr/share/obuntu/themes/." "${ROOTFS_DIR}/usr/share/osmund/themes/"
+fi
+if [[ -f "${REPO_ROOT}/os/linux/overlay/usr/local/bin/obuntu-theme-set" ]]; then
+  cp "${REPO_ROOT}/os/linux/overlay/usr/local/bin/obuntu-theme-set" "${ROOTFS_DIR}/usr/local/bin/osmund-theme-set"
+  chmod 0755 "${ROOTFS_DIR}/usr/local/bin/osmund-theme-set"
+  ln -sf osmund-theme-set "${ROOTFS_DIR}/usr/local/bin/obuntu-theme-set"
+fi
 
 # Keep legacy mobile shell files & official OSmund brand SVGs + profiles + TRUST.md
 cp -L "${MOBILE_ROOT}/shell/"*.qml "${MOBILE_ROOT}/shell/"*.js "${ROOTFS_DIR}/usr/share/osmund/mobile/shell/"

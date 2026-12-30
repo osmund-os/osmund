@@ -20,20 +20,31 @@ Item {
     property string timeText: Qt.formatTime(new Date(), "HH:mm")
     property string dateText: Qt.formatDate(new Date(), "dddd d MMMM")
 
-    // Fingerprint. As on other phones, the first unlock after a start needs the PIN,
-    // and so does unlocking after five fingers that didn't match.
+    // Fingerprint (Android / GrapheneOS model):
+    // - First unlock after boot (BFU) ALWAYS requires primary PIN.
+    // - Lockdown mode immediately disables biometrics until primary PIN is entered.
+    // - Five failed biometric reads fall back to primary PIN.
     property bool pinNeeded: true
+    property bool lockdownActive: false
     property int fingerFails: 0
     property string fingerSeen: ""
-    readonly property bool fingerOn: visible && !pinNeeded && fingerFails < 5 && fingerReady
+    readonly property bool fingerOn: visible && !pinNeeded && !lockdownActive && fingerFails < 5 && fingerReady
     property bool fingerReady: false
 
     signal unlocked()
+
+    function enterLockdown() {
+        lockdownActive = true;
+        pinNeeded = true;
+        fingerCheck.running = false;
+        message = "Lockdown active — biometrics disabled";
+    }
 
     function open() {
         failedAttempts = 0;
         fingerFails = 0;
         pinNeeded = false;
+        lockdownActive = false;
         pin = "";
         message = "";
         unlocked();
@@ -130,11 +141,29 @@ Item {
             anchors.horizontalCenter: parent.horizontalCenter
             text: lockRoot.waitSeconds > 0 ? "Try again in " + lockRoot.waitSeconds + " s"
                 : lockRoot.checking ? "Checking" : lockRoot.message !== "" ? lockRoot.message
-                : lockRoot.fingerOn ? "Touch the reader or enter your PIN" : "Enter your PIN"
+                : lockRoot.lockdownActive ? "Lockdown — enter your PIN"
+                : lockRoot.pinNeeded ? "Enter your PIN after restart"
+                : lockRoot.fingerOn ? "Touch the fingerprint sensor or enter your PIN" : "Enter your PIN"
             color: Theme.c.fg
             font.family: Theme.font
             font.pixelSize: Theme.text
-            font.weight: lockRoot.message !== "" || lockRoot.waitSeconds > 0 ? Font.DemiBold : Font.Normal
+            font.weight: lockRoot.message !== "" || lockRoot.waitSeconds > 0 || lockRoot.lockdownActive ? Font.DemiBold : Font.Normal
+        }
+        Rectangle {
+            visible: lockRoot.fingerOn
+            anchors.horizontalCenter: parent.horizontalCenter
+            width: 64
+            height: 64
+            radius: 32
+            color: Theme.alpha(Theme.c.accent, Theme.selectedAlpha)
+            border.width: 2
+            border.color: Theme.c.accent
+            Glyph {
+                anchors.centerIn: parent
+                name: "finger"
+                size: 34
+                ink: Theme.c.fg
+            }
         }
         PinPad {
             anchors.horizontalCenter: parent.horizontalCenter
