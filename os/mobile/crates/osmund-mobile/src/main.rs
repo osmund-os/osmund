@@ -34,7 +34,10 @@ use osmund_mobile::sandbox::{
 };
 use osmund_mobile::semantic_ui::MobileUiScene;
 use osmund_mobile::shell_wm::{render_shell_state_json, render_wm_mobile_config};
-use osmund_mobile::wallet::{evaluate_google_and_apple_wallet, WalletPassFormat};
+use osmund_mobile::wallet::{
+    evaluate_google_and_apple_wallet, render_wallet_apps_json, WalletPassFormat,
+    INSTALLABLE_WALLET_APPS,
+};
 use osmund_mobile::MobileAdapter;
 
 fn main() -> ExitCode {
@@ -70,6 +73,28 @@ fn run(args: Vec<String>) -> Result<(), String> {
         "wallet" => {
             let parsed = parse_device_args(rest)?;
             cmd_wallet(&parsed.device, parsed.track)
+        }
+        "wallet-apps" => {
+            let parsed = parse_device_args(rest)?;
+            if parsed.json_mode {
+                print!("{}", render_wallet_apps_json());
+            } else {
+                println!("OSmund Mobile Installable UK Wallet, Wearable EMV & Banking Apps:");
+                for app in INSTALLABLE_WALLET_APPS {
+                    let tap = if app.uk_contactless_on_native_linux {
+                        "TAP-TO-PAY-OK"
+                    } else {
+                        "PASS/APP     "
+                    };
+                    println!(
+                        "  [{tap}] {:<28} ({:<20}) — {}",
+                        app.name,
+                        app.kind.as_str(),
+                        app.summary
+                    );
+                }
+            }
+            Ok(())
         }
         "nfcd-selftest" => {
             let msg = run_nfcd_selftest()?;

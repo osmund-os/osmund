@@ -44,6 +44,14 @@ def test_android_apps_helper() -> None:
         assert ins.returncode == 1
         assert "Kernel binder driver missing" in ins.stdout
 
+        # Wallet catalog lists Garmin Pay, Fidesmo Pay & UK installable wallet apps honestly
+        cat = run_helper(ANDROID_APPS, ["wallet-catalog"], {"OSMUND_ANDROID_ROOT": str(root)})
+        assert cat.returncode == 0
+        cat_data = json.loads(cat.stdout)
+        assert cat_data["ok"] is True and cat_data["spoofing_forbidden"] is True
+        ids = {a["id"] for a in cat_data["apps"]}
+        assert {"osmund-wallet", "garmin-pay", "fidesmo-pay", "curve-pay", "starling-bank", "monzo"}.issubset(ids)
+
 
 def test_bootloader_helper() -> None:
     assert BOOTLOADER.is_file(), "missing bootloader helper"

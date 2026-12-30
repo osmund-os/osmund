@@ -1,0 +1,1083 @@
+<!DOCTYPE html>
+<html lang="en-GB" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OSmund OS — Phone · Tablet · Desktop UX</title>
+<style>
+  :root {
+    --bg: #040b1c;
+    --bg2: #071530;
+    --fg: #f8fafc;
+    --muted: rgba(248, 250, 252, 0.62);
+    --accent: #c8102e;
+    --navy: #012169;
+    --glass: rgba(10, 24, 54, 0.52);
+    --glass-hi: rgba(12, 28, 62, 0.78);
+    --glass-sheet: rgba(6, 17, 40, 0.90);
+    --rim: rgba(255, 255, 255, 0.16);
+    --rim-strong: rgba(255, 255, 255, 0.24);
+    --tile: rgba(255, 255, 255, 0.08);
+    --green: #22c55e;
+    --cyan: #38bdf8;
+    --amber: #f59e0b;
+  }
+  [data-theme="light"] {
+    --bg: #f4f1ea;
+    --bg2: #e7e2d7;
+    --fg: #0d1b2a;
+    --muted: rgba(13, 27, 42, 0.60);
+    --accent: #c8102e;
+    --navy: #012169;
+    --glass: rgba(255, 255, 255, 0.62);
+    --glass-hi: rgba(255, 255, 255, 0.82);
+    --glass-sheet: rgba(247, 245, 240, 0.94);
+    --rim: rgba(13, 27, 42, 0.10);
+    --rim-strong: rgba(255, 255, 255, 0.85);
+    --tile: rgba(13, 27, 42, 0.06);
+    --green: #15803d;
+    --cyan: #0369a1;
+    --amber: #b45309;
+  }
+  * { box-sizing: border-box; user-select: none; -webkit-tap-highlight-color: transparent; }
+  body {
+    margin: 0;
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", Inter, "Segoe UI", system-ui, sans-serif;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 12px;
+    padding: 0;
+  }
+  .mono { font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace; }
+  .hidden { display: none !important; }
+
+  /* Minimal Top Playground Switcher */
+  .bar {
+    width: 100%;
+    max-width: 720px;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 8px 12px;
+    border-radius: 14px;
+    background: rgba(6, 19, 46, 0.92);
+    border: 1px solid rgba(148, 163, 184, 0.20);
+    color: #f8fafc;
+  }
+  .seg {
+    display: inline-flex;
+    background: rgba(255, 255, 255, 0.07);
+    padding: 3px;
+    border-radius: 10px;
+    gap: 2px;
+  }
+  .seg button {
+    border: none;
+    background: transparent;
+    color: rgba(248, 250, 252, 0.72);
+    font-size: 12px;
+    font-weight: 600;
+    padding: 5px 11px;
+    border-radius: 8px;
+    cursor: pointer;
+    transition: all 0.16s ease;
+  }
+  .seg button.active {
+    background: #c8102e;
+    color: #fff;
+    box-shadow: 0 2px 10px rgba(200, 16, 46, 0.45);
+  }
+  .pill-btn {
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    background: rgba(255, 255, 255, 0.07);
+    color: #f8fafc;
+    font-size: 11px;
+    font-weight: 600;
+    padding: 5px 10px;
+    border-radius: 9px;
+    cursor: pointer;
+  }
+  .pill-btn:hover { background: rgba(255, 255, 255, 0.14); }
+
+  /* Hardware Frame */
+  .frame {
+    position: relative;
+    background: #000;
+    box-shadow: 0 28px 70px rgba(0, 0, 0, 0.58), inset 0 0 0 1px rgba(255,255,255,0.12);
+    overflow: hidden;
+    transition: width 0.32s cubic-bezier(.22,1,.36,1), height 0.32s cubic-bezier(.22,1,.36,1), border-radius 0.32s ease;
+  }
+  .frame.phone {
+    width: 368px;
+    max-width: 100%;
+    height: 752px;
+    border-radius: 44px;
+    border: 6px solid #151c2c;
+  }
+  .frame.tablet {
+    width: 700px;
+    max-width: 100%;
+    height: 520px;
+    border-radius: 26px;
+    border: 6px solid #151c2c;
+  }
+  .frame.desktop {
+    width: 716px;
+    max-width: 100%;
+    height: 492px;
+    border-radius: 14px;
+    border: 2px solid #1e293b;
+  }
+
+  /* Safe Viewport (shifts cleanly for broken-screen dead zones) */
+  .viewport {
+    position: absolute;
+    inset: 0;
+    overflow: hidden;
+    color: var(--fg);
+    display: flex;
+    flex-direction: column;
+    transition: inset 0.25s cubic-bezier(.22,1,.36,1);
+  }
+
+  /* Rich British Admiralty / Dover Chalk Wallpaper */
+  .wall {
+    position: absolute;
+    inset: 0;
+    background:
+      radial-gradient(ellipse 90% 60% at 15% 10%, rgba(1, 33, 105, 0.92), transparent 62%),
+      radial-gradient(ellipse 70% 55% at 88% 82%, rgba(200, 16, 46, 0.42), transparent 58%),
+      radial-gradient(ellipse 50% 45% at 62% 28%, rgba(56, 189, 248, 0.16), transparent 60%),
+      linear-gradient(168deg, #030917 0%, #071430 52%, #040b1c 100%);
+    pointer-events: none;
+  }
+  [data-theme="light"] .wall {
+    background:
+      radial-gradient(ellipse 85% 55% at 18% 12%, rgba(1, 33, 105, 0.18), transparent 62%),
+      radial-gradient(ellipse 65% 50% at 85% 84%, rgba(200, 16, 46, 0.14), transparent 58%),
+      linear-gradient(168deg, #f8f6f0 0%, #ece7dc 55%, #e5dfd2 100%);
+  }
+  /* Subtle architectural official OSmund watermark */
+  .wall-mark {
+    position: absolute;
+    right: -46px;
+    top: 110px;
+    width: 240px;
+    height: 206px;
+    opacity: 0.09;
+    pointer-events: none;
+  }
+
+  /* Liquid Glass Primitive */
+  .lg {
+    background: var(--glass);
+    backdrop-filter: blur(22px) saturate(140%);
+    -webkit-backdrop-filter: blur(22px) saturate(140%);
+    border: 1px solid var(--rim);
+    box-shadow: inset 0 1px 0 var(--rim-strong), 0 10px 30px rgba(0, 0, 0, 0.24);
+  }
+  .lg-sheet {
+    background: var(--glass-sheet);
+    backdrop-filter: blur(28px) saturate(150%);
+    -webkit-backdrop-filter: blur(28px) saturate(150%);
+    border: 1px solid var(--rim);
+    box-shadow: inset 0 1px 0 var(--rim-strong), 0 24px 60px rgba(0, 0, 0, 0.52);
+  }
+
+  /* OSmund Unified TopBar (consistent across Phone, Tablet & Desktop — drag down for more!) */
+  .statusbar {
+    position: relative;
+    z-index: 35;
+    height: 36px;
+    padding: 0 14px;
+    background: var(--glass-hi);
+    backdrop-filter: blur(22px) saturate(150%);
+    -webkit-backdrop-filter: blur(22px) saturate(150%);
+    border-bottom: 1px solid var(--rim);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 11.5px;
+    font-weight: 600;
+    flex-shrink: 0;
+    touch-action: none;
+    cursor: grab;
+  }
+  .statusbar:active { cursor: grabbing; }
+  .frame.desktop .statusbar {
+    height: 30px;
+    padding: 0 12px;
+    font-size: 11px;
+  }
+  .sb-zone {
+    display: flex; align-items: center; gap: 7px;
+    padding: 3px 6px; border-radius: 8px;
+    transition: background 0.14s ease;
+  }
+  .sb-zone:hover { background: rgba(255, 255, 255, 0.09); }
+  .pull-handle {
+    position: absolute;
+    left: 50%;
+    bottom: 2px;
+    transform: translateX(-50%);
+    width: 34px;
+    height: 3px;
+    border-radius: 999px;
+    background: var(--fg);
+    opacity: 0.34;
+    pointer-events: none;
+    transition: width 0.16s ease, opacity 0.16s ease;
+  }
+  .statusbar:hover .pull-handle { width: 46px; opacity: 0.65; }
+  .sb-center {
+    display: flex; align-items: center; gap: 6px;
+    font-size: 11px; font-weight: 600; color: var(--fg);
+    opacity: 0.9;
+  }
+  .cam-dot { width: 6px; height: 6px; border-radius: 50%; background: #22c55e; display: inline-block; }
+
+  /* Desktop Workspaces (Omarchy-inspired minimal strip) */
+  .ws-pills { display: none; gap: 4px; align-items: center; }
+  .frame.desktop .ws-pills, .frame.tablet .ws-pills { display: flex; }
+  .ws-pill {
+    width: 20px; height: 18px; border-radius: 5px;
+    display: flex; align-items: center; justify-content: center;
+    font-size: 10px; font-weight: 700; cursor: pointer;
+    background: var(--tile); color: var(--muted);
+  }
+  .ws-pill.active { background: var(--accent); color: #fff; }
+
+  /* Main Home / Tablet / Desktop Canvas */
+  .canvas {
+    position: relative;
+    z-index: 10;
+    flex: 1;
+    padding: 12px 18px 94px;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+  }
+  .frame.tablet .canvas {
+    padding: 14px 24px 86px;
+    display: grid;
+    grid-template-columns: 230px 1fr;
+    gap: 20px;
+    align-content: start;
+  }
+  .frame.desktop .canvas {
+    padding: 14px 18px 78px;
+    display: grid;
+    grid-template-columns: 1fr 220px;
+    gap: 16px;
+    align-content: start;
+  }
+
+  /* Apple-grade Live Widgets */
+  .widgets {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 12px;
+  }
+  .frame.tablet .widgets, .frame.desktop .widgets {
+    grid-template-columns: 1fr;
+  }
+  .widget {
+    border-radius: 24px;
+    padding: 14px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    min-height: 118px;
+    cursor: pointer;
+    transition: transform 0.16s ease;
+  }
+  .widget:active { transform: scale(0.97); }
+  .w-kicker {
+    font-size: 10px; font-weight: 700; letter-spacing: 0.06em;
+    text-transform: uppercase; color: var(--muted);
+    display: flex; align-items: center; justify-content: space-between;
+  }
+  .w-big { font-size: 26px; font-weight: 300; letter-spacing: -0.03em; margin-top: 4px; }
+  .w-sub { font-size: 11px; color: var(--muted); margin-top: 4px; line-height: 1.3; }
+  .w-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--green); display: inline-block; }
+
+  /* Squircle App Icons (clean Apple/Android feel, desktop also has apps!) */
+  .icon-grid {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 14px 10px;
+    align-content: start;
+  }
+  .frame.tablet .icon-grid {
+    grid-template-columns: repeat(5, 1fr);
+    gap: 16px 12px;
+  }
+  .frame.desktop .icon-grid {
+    grid-template-columns: repeat(5, 80px);
+    gap: 14px 10px;
+  }
+  .app {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 5px;
+    cursor: pointer;
+    transition: transform 0.15s cubic-bezier(.22,1,.36,1);
+  }
+  .app:hover { transform: translateY(-2px); }
+  .app:active { transform: scale(0.92); }
+  .squircle {
+    position: relative;
+    width: 56px;
+    height: 56px;
+    border-radius: 16px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    box-shadow: inset 0 1px 0 rgba(255,255,255,0.35), 0 8px 18px rgba(0,0,0,0.30);
+  }
+  .frame.desktop .squircle { width: 52px; height: 52px; border-radius: 14px; }
+  .squircle svg { width: 26px; height: 26px; stroke: #fff; fill: none; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
+  .apk-pip {
+    position: absolute; right: -2px; bottom: -2px;
+    width: 16px; height: 16px; border-radius: 6px;
+    background: #0f172a; border: 1.5px solid #38bdf8;
+    color: #38bdf8; font-size: 8px; font-weight: 800;
+    display: flex; align-items: center; justify-content: center;
+  }
+  .app-lbl {
+    font-size: 11px; font-weight: 500; text-align: center;
+    text-shadow: 0 1px 4px rgba(0,0,0,0.45);
+    max-width: 72px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  [data-theme="light"] .app-lbl { text-shadow: none; }
+
+  /* Floating Liquid Glass Dock + Home Pill */
+  .dock-area {
+    position: absolute;
+    z-index: 35;
+    left: 14px; right: 14px; bottom: 10px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 8px;
+    pointer-events: none;
+  }
+  .dock {
+    pointer-events: auto;
+    height: 68px;
+    padding: 0 12px;
+    border-radius: 26px;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+  }
+  .frame.desktop .dock { height: 56px; border-radius: 18px; padding: 0 10px; gap: 8px; }
+  .dock-icon {
+    width: 48px; height: 48px; border-radius: 14px;
+    display: flex; align-items: center; justify-content: center;
+    cursor: pointer; border: none; color: #fff;
+    box-shadow: inset 0 1px 0 rgba(255,255,255,0.32), 0 6px 14px rgba(0,0,0,0.28);
+    transition: transform 0.14s ease;
+  }
+  .frame.desktop .dock-icon { width: 40px; height: 40px; border-radius: 11px; }
+  .dock-icon:hover { transform: translateY(-3px) scale(1.05); }
+  .dock-icon:active { transform: scale(0.93); }
+  .dock-icon svg { width: 22px; height: 22px; stroke: #fff; fill: none; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+  .dock-sep { width: 1px; height: 28px; background: var(--rim); }
+  .home-indicator {
+    pointer-events: auto;
+    width: 124px; height: 5px; border-radius: 999px;
+    background: var(--fg); opacity: 0.45; cursor: pointer;
+    transition: opacity 0.15s ease, width 0.15s ease;
+  }
+  .home-indicator:hover { opacity: 0.85; width: 140px; }
+  .frame.desktop .home-indicator { display: none; }
+
+  /* Pull-Down Sheets (drag down from TopBar — Left = Notifications, Right = Control Centre) */
+  .sheet, .notif-sheet {
+    position: absolute;
+    z-index: 60;
+    top: 42px; left: 12px; right: 12px;
+    max-width: 356px;
+    border-radius: 26px;
+    padding: 15px 15px 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 11px;
+    transition: transform 0.24s cubic-bezier(.22,1,.36,1), opacity 0.2s ease;
+  }
+  .sheet { margin-left: auto; }
+  .sheet.dragging, .notif-sheet.dragging { transition: none; }
+  .sheet-grab {
+    width: 44px; height: 4px; border-radius: 999px;
+    background: var(--fg); opacity: 0.32;
+    margin: 4px auto 0; cursor: ns-resize; touch-action: none;
+  }
+  .cc-top { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .cc-pod {
+    border-radius: 20px; padding: 10px;
+    background: var(--tile); border: 1px solid var(--rim);
+    display: grid; grid-template-columns: 1fr 1fr; gap: 8px;
+  }
+  .cc-circle {
+    height: 46px; border-radius: 15px; border: none;
+    background: rgba(255,255,255,0.08); color: var(--fg);
+    font-size: 11px; font-weight: 700; cursor: pointer;
+    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px;
+  }
+  .cc-circle.on { background: #2563eb; color: #fff; }
+  .cc-circle.kill { background: #c8102e; color: #fff; }
+  .cc-slider-row {
+    display: flex; align-items: center; gap: 10px;
+    background: var(--tile); border: 1px solid var(--rim);
+    border-radius: 16px; padding: 10px 12px; font-size: 11px; font-weight: 600;
+  }
+  .cc-slider-row input { flex: 1; accent-color: #c8102e; }
+
+  /* Notification Shade spacing */
+  .notif-sheet {
+    gap: 10px;
+  }
+  .notif-card {
+    border-radius: 18px; padding: 11px 13px;
+    background: var(--tile); border: 1px solid var(--rim);
+    font-size: 12px; line-height: 1.4;
+  }
+  .notif-card small { display: block; color: var(--muted); font-size: 10px; margin-bottom: 2px; }
+
+  /* Home Menu / Flea Search Drawer */
+  .drawer {
+    position: absolute;
+    z-index: 58;
+    left: 12px; right: 12px; bottom: 86px;
+    max-width: 440px; margin: 0 auto;
+    border-radius: 28px; padding: 16px;
+    display: flex; flex-direction: column; gap: 12px;
+  }
+  .search-box {
+    width: 100%; border-radius: 14px; padding: 10px 14px;
+    border: 1px solid var(--rim); background: var(--tile);
+    color: var(--fg); font-size: 13px; outline: none;
+  }
+
+  /* App Window (Full-bleed on Phone, Split/Floating on Tablet & Desktop) */
+  .win {
+    position: absolute;
+    z-index: 50;
+    inset: 46px 10px 88px 10px;
+    border-radius: 26px;
+    display: flex; flex-direction: column; overflow: hidden;
+  }
+  .frame.desktop .win {
+    inset: 38px 16px 76px 16px;
+    border-radius: 16px;
+    border: 1.5px solid var(--accent);
+  }
+  .win-bar {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 11px 15px; border-bottom: 1px solid var(--rim);
+    font-size: 13px; font-weight: 700;
+  }
+  .win-content {
+    flex: 1; padding: 15px; overflow-y: auto;
+    display: flex; flex-direction: column; gap: 12px; font-size: 12px; line-height: 1.5;
+  }
+  .win-card {
+    border-radius: 18px; padding: 13px;
+    background: var(--tile); border: 1px solid var(--rim);
+  }
+  .action-btn {
+    border: none; border-radius: 12px; padding: 9px 14px;
+    background: var(--accent); color: #fff; font-size: 12px; font-weight: 700; cursor: pointer;
+  }
+  .action-btn.navy { background: var(--navy); }
+
+  /* Lock Screen (Apple Typography + Fingerprint Ring) */
+  .lock {
+    position: absolute; z-index: 80; inset: 0;
+    display: flex; flex-direction: column; align-items: center; justify-content: space-between;
+    padding: 42px 20px 26px; text-align: center;
+  }
+  .lock-time { font-size: 64px; font-weight: 200; letter-spacing: -0.04em; line-height: 1; }
+  .lock-date { font-size: 13px; color: var(--muted); margin-top: 6px; }
+  .pin-dots { display: flex; gap: 10px; justify-content: center; margin: 10px 0 4px; }
+  .pdot { width: 12px; height: 12px; border-radius: 50%; border: 1.5px solid var(--muted); }
+  .pdot.on { background: var(--accent); border-color: var(--accent); }
+  .pin-pad { display: grid; grid-template-columns: repeat(3, 58px); gap: 10px; justify-content: center; }
+  .pkey {
+    width: 58px; height: 58px; border-radius: 50%;
+    border: 1px solid var(--rim); background: var(--glass);
+    backdrop-filter: blur(16px); color: var(--fg);
+    font-size: 20px; font-weight: 500; cursor: pointer;
+  }
+  .pkey:active { background: var(--navy); color: #fff; }
+  .fp-btn {
+    width: 56px; height: 56px; border-radius: 50%;
+    border: 2px solid rgba(56, 189, 248, 0.7);
+    background: rgba(56, 189, 248, 0.14);
+    color: #38bdf8; cursor: pointer;
+    display: flex; align-items: center; justify-content: center;
+    box-shadow: 0 0 24px rgba(56, 189, 248, 0.30);
+  }
+  .fp-btn:active { transform: scale(0.92); background: rgba(34, 197, 94, 0.30); border-color: #22c55e; }
+
+  /* Broken Screen Dead Zone Mask */
+  .dz {
+    position: absolute; z-index: 95; background: #000;
+    display: flex; align-items: center; justify-content: center;
+    color: rgba(255,255,255,0.35); font-size: 10px; letter-spacing: 0.05em; text-transform: uppercase;
+    border-top: 1px dashed rgba(200,16,46,0.55);
+  }
+</style>
+</head>
+<body>
+
+<div class="bar">
+  <div class="seg" role="tablist" aria-label="Form factor">
+    <button id="mPhone" class="active" onclick="setMode('phone')">Phone</button>
+    <button id="mTablet" onclick="setMode('tablet')">Tablet</button>
+  </div>
+  <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
+    <button class="pill-btn" id="bTheme" onclick="toggleTheme()">Admiralty Dark</button>
+    <button class="pill-btn" id="bMask" onclick="toggleMask()">Safe Area: Off</button>
+    <button class="pill-btn" onclick="openApp('security')">Linux Security</button>
+    <button class="pill-btn" style="background:#c8102e;border-color:#e11d48;" onclick="setLocked(true)">Lock</button>
+  </div>
+</div>
+
+<div class="frame phone" id="frame">
+  <div class="dz hidden" id="dzBottom">Cracked Bottom Masked (OLED #000)</div>
+
+  <div class="viewport" id="viewport">
+    <div class="wall"></div>
+    <svg class="wall-mark" viewBox="0 0 100 86" aria-hidden="true">
+      <defs><mask id="os_wm"><rect width="100" height="86" fill="white"/><path d="M2 66 C30 50, 58 44, 96 46" fill="none" stroke="black" stroke-width="14.5"/></mask></defs>
+      <g mask="url(#os_wm)"><circle cx="46" cy="43" r="29" fill="none" stroke="currentColor" stroke-width="12"/></g>
+      <path d="M6 64 C30 48, 58 42, 94 44 C72 54, 44 61, 14 70 Z" fill="#C8102E"/>
+    </svg>
+
+    <!-- Unified OSmund TopBar (Windows/Linux parity — drag down Left for Notifications, Right for Control Centre) -->
+    <div class="statusbar" id="topBar" title="Drag down from top bar (left = Notifications, right = Control Centre)">
+      <div class="sb-zone" id="sbLeft">
+        <svg width="15" height="13" viewBox="0 0 100 86" aria-hidden="true">
+          <defs><mask id="os_tb"><rect width="100" height="86" fill="white"/><path d="M2 66 C30 50, 58 44, 96 46" fill="none" stroke="black" stroke-width="14.5"/></mask></defs>
+          <g mask="url(#os_tb)"><circle cx="46" cy="43" r="29" fill="none" stroke="currentColor" stroke-width="12"/></g>
+          <path d="M6 64 C30 48, 58 42, 94 44 C72 54, 44 61, 14 70 Z" fill="#C8102E"/>
+        </svg>
+        <span id="sbTime">23:10</span>
+        <div class="ws-pills">
+          <span class="ws-pill active">1</span>
+          <span class="ws-pill">2</span>
+          <span class="ws-pill">3</span>
+        </div>
+      </div>
+
+      <div class="sb-center">
+        <span class="cam-dot" id="privDot"></span>
+        <span style="font-size:10.5px;opacity:0.75;" id="sbHint">Pull down</span>
+      </div>
+
+      <div class="sb-zone" id="sbRight">
+        <span class="mono" style="font-size:10px;opacity:0.85;" id="sbNet">5G</span>
+        <span class="mono" style="font-size:10px;opacity:0.85;">AI 0M</span>
+        <span class="mono" style="font-size:10px;opacity:0.85;">92%</span>
+      </div>
+      <div class="pull-handle"></div>
+    </div>
+
+    <!-- Home / Tablet / Desktop Canvas -->
+    <div class="canvas">
+      <div class="widgets">
+        <div class="widget lg" onclick="openApp('security')">
+          <div class="w-kicker">
+            <span style="display:inline-flex;align-items:center;gap:6px;">
+              <svg width="16" height="14" viewBox="0 0 100 86" aria-hidden="true">
+                <defs><mask id="os_wk"><rect width="100" height="86" fill="white"/><path d="M2 66 C30 50, 58 44, 96 46" fill="none" stroke="black" stroke-width="14.5"/></mask></defs>
+                <g mask="url(#os_wk)"><circle cx="46" cy="43" r="29" fill="none" stroke="currentColor" stroke-width="12"/></g>
+                <path d="M6 64 C30 48, 58 42, 94 44 C72 54, 44 61, 14 70 Z" fill="#C8102E"/>
+              </svg>
+              OSmund Linux
+            </span>
+            <span class="w-dot"></span>
+          </div>
+          <div>
+            <div class="w-big" id="wClock">23:02</div>
+            <div class="w-sub">LUKS2 · nftables · AI 0 MB</div>
+          </div>
+        </div>
+        <div class="widget lg" onclick="openApp('wallet')">
+          <div class="w-kicker"><span>OSmund Wallet</span><span style="color:var(--accent);font-weight:800;">UK</span></div>
+          <div>
+            <div style="font-size:14px;font-weight:700;margin-top:6px;">Passes &amp; Tap-to-Pay</div>
+            <div class="w-sub">Native .pkpass · Curve / Wearable EMV</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="icon-grid" id="iconGrid"></div>
+    </div>
+
+    <!-- Floating Liquid Glass Dock -->
+    <div class="dock-area">
+      <div class="dock lg">
+        <button class="dock-icon" style="background:linear-gradient(145deg,#16a34a,#15803d);" onclick="openApp('phone')" title="Phone">
+          <svg viewBox="0 0 24 24"><path d="M22 16.92v3a2 2 0 0 1-2.18 2A19.8 19.8 0 0 1 3.1 5.18 2 2 0 0 1 5.11 3h3a2 2 0 0 1 2 1.72c.12.9.34 1.77.65 2.6a2 2 0 0 1-.45 2.11L9 10.91a16 16 0 0 0 4.09 4.09l1.48-1.31a2 2 0 0 1 2.11-.45c.83.31 1.7.53 2.6.65A2 2 0 0 1 22 16.92z"/></svg>
+        </button>
+        <button class="dock-icon" style="background:linear-gradient(145deg,#0284c7,#0369a1);" onclick="openApp('browser')" title="Browser (Bubblewrap)">
+          <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M2 12h20M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>
+        </button>
+        <div class="dock-sep"></div>
+        <button class="dock-icon" style="background:linear-gradient(145deg,#081736,#040b1c);border:1px solid rgba(255,255,255,0.22);" onclick="toggleDrawer()" title="OSmund Home Menu & Flea Search">
+          <svg viewBox="0 0 100 86" style="width:28px;height:24px;stroke:none;">
+            <defs><mask id="os_dk_btn"><rect width="100" height="86" fill="white"/><path d="M2 66 C30 50, 58 44, 96 46" fill="none" stroke="black" stroke-width="14.5"/></mask></defs>
+            <g mask="url(#os_dk_btn)"><circle cx="46" cy="43" r="29" fill="none" stroke="#F8FAFC" stroke-width="12"/></g>
+            <path d="M6 64 C30 48, 58 42, 94 44 C72 54, 44 61, 14 70 Z" fill="#C8102E"/>
+          </svg>
+        </button>
+        <div class="dock-sep"></div>
+        <button class="dock-icon" style="background:linear-gradient(145deg,#1e293b,#0f172a);" onclick="openApp('terminal')" title="Terminal">
+          <svg viewBox="0 0 24 24"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>
+        </button>
+        <button class="dock-icon" style="background:linear-gradient(145deg,#012169,#1e3a8a);" onclick="openApp('fdroid')" title="Android APK Sandbox">
+          <svg viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="4"/><path d="M9 12h6M12 9v6"/></svg>
+        </button>
+      </div>
+      <div class="home-indicator" onclick="goHome()" title="Home"></div>
+    </div>
+
+    <!-- Top-Right Apple-Style Control Center -->
+    <div class="sheet lg-sheet hidden" id="ccSheet">
+      <div style="display:flex;justify-content:space-between;align-items:center;">
+        <strong style="font-size:13px;">Control Centre</strong>
+        <button class="pill-btn" onclick="toggleCC()">Done</button>
+      </div>
+      <div class="cc-top">
+        <div class="cc-pod">
+          <button class="cc-circle on" id="tWifi" onclick="flip('wifi')">Wi-Fi<span style="font-size:9px;opacity:0.8;">Rand MAC</span></button>
+          <button class="cc-circle on" id="t5g" onclick="flip('5g')">5G<span style="font-size:9px;opacity:0.8;">VoLTE</span></button>
+          <button class="cc-circle" id="tBt" onclick="flip('bt')">BT<span style="font-size:9px;opacity:0.8;">Off</span></button>
+          <button class="cc-circle on" id="tFrz" onclick="flip('frz')">APK<span style="font-size:9px;opacity:0.8;">Frozen</span></button>
+        </div>
+        <div class="cc-pod">
+          <button class="cc-circle" id="tMic" onclick="flip('mic')">Mic<span style="font-size:9px;opacity:0.8;">Open</span></button>
+          <button class="cc-circle" id="tCam" onclick="flip('cam')">Cam<span style="font-size:9px;opacity:0.8;">Open</span></button>
+          <button class="cc-circle on" id="tLtpo" onclick="flip('ltpo')">120Hz<span style="font-size:9px;opacity:0.8;">LTPO</span></button>
+          <button class="cc-circle" onclick="toggleTheme()">Theme<span style="font-size:9px;opacity:0.8;">Glass</span></button>
+        </div>
+      </div>
+      <div class="cc-slider-row"><span>☀</span><input type="range" min="15" max="100" value="78"></div>
+      <div class="cc-slider-row"><span>🔊</span><input type="range" min="0" max="100" value="62"></div>
+      <div class="sheet-grab" data-close-sheet="ccSheet" title="Drag up or tap to close"></div>
+    </div>
+
+    <!-- Top-Left Android-Style Notification Shade -->
+    <div class="notif-sheet lg-sheet hidden" id="notifSheet">
+      <div style="display:flex;justify-content:space-between;align-items:center;">
+        <strong style="font-size:13px;">Notifications</strong>
+        <button class="pill-btn" onclick="toggleNotifs()">Clear</button>
+      </div>
+      <div class="notif-card">
+        <small>OSmund Security · Just now</small>
+        <strong>Zero-Trust Linux Posture Active</strong> — nftables default-deny, LUKS2 FDE, Waydroid APK sandbox frozen at 0% CPU.
+      </div>
+      <div class="notif-card">
+        <small>OSmund Bootloader · Verified</small>
+        OEM unlocking stays allowed by default. Custom AVB signing ready for relock.
+      </div>
+      <div class="sheet-grab" data-close-sheet="notifSheet" title="Drag up or tap to close"></div>
+    </div>
+
+    <!-- Home Button Menu / Flea Search Drawer -->
+    <div class="drawer lg-sheet hidden" id="drawer">
+      <input class="search-box" id="qSearch" placeholder="Search apps, files, settings, APK sandbox…" oninput="renderDrawer()">
+      <div class="icon-grid" id="drawerGrid" style="grid-template-columns:repeat(4,1fr);"></div>
+    </div>
+
+    <!-- Active App Window -->
+    <div class="win lg-sheet hidden" id="win">
+      <div class="win-bar">
+        <span id="wTitle">App</span>
+        <div style="display:flex;gap:8px;align-items:center;">
+          <span class="mono" id="wTag" style="font-size:10px;color:var(--muted);"></span>
+          <button class="pill-btn" style="background:#c8102e;border:none;" onclick="closeWin()">Close</button>
+        </div>
+      </div>
+      <div class="win-content" id="wBody"></div>
+    </div>
+
+    <!-- Lock Screen (Apple Clean Clock + Official OSmund Logo + Fingerprint + PIN 482615) -->
+    <div class="lock hidden" id="lock">
+      <div class="wall"></div>
+      <div style="position:relative;z-index:2;display:flex;flex-direction:column;align-items:center;">
+        <svg width="42" height="36" viewBox="0 0 100 86" style="margin-bottom:8px;" aria-label="OSmund">
+          <defs><mask id="os_lk"><rect width="100" height="86" fill="white"/><path d="M2 66 C30 50, 58 44, 96 46" fill="none" stroke="black" stroke-width="14.5"/></mask></defs>
+          <g mask="url(#os_lk)"><circle cx="46" cy="43" r="29" fill="none" stroke="currentColor" stroke-width="12"/></g>
+          <path d="M6 64 C30 48, 58 42, 94 44 C72 54, 44 61, 14 70 Z" fill="#C8102E"/>
+        </svg>
+        <div class="lock-time" id="lClock">23:02</div>
+        <div class="lock-date">Wednesday, 30 December · OSmund Mobile</div>
+        <div class="mono" style="font-size:10px;color:var(--muted);margin-top:8px;">NFC Blocked (SW 6985) · MCP Paused · Demo PIN 482615</div>
+      </div>
+      <div style="position:relative;z-index:2;width:100%;">
+        <div class="pin-dots" id="pDots"></div>
+        <div id="pErr" style="font-size:11px;min-height:16px;color:#fb7185;margin-bottom:6px;"></div>
+        <div class="pin-pad" id="pPad"></div>
+      </div>
+      <div style="position:relative;z-index:2;display:flex;flex-direction:column;align-items:center;gap:6px;">
+        <button class="fp-btn" onclick="setLocked(false)" title="Touch Fingerprint Sensor">
+          <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M12 11c0 3.5-.7 6.5-2 9M15.5 11.5c0 3-.5 5.5-1.5 8M8.5 11.5c0 2.5-.4 4.5-1.2 6.5M5 12a7 7 0 0 1 14 0M2.5 12a9.5 9.5 0 0 1 19 0"/></svg>
+        </button>
+        <span style="font-size:10px;color:var(--muted);">Touch Fingerprint (fprintd)</span>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+const PIN = "482615";
+const st = {
+  mode: "phone",
+  dark: true,
+  masked: false,
+  pin: "",
+  tries: 0,
+  apkReady: false,
+  t: { wifi: true, "5g": true, bt: false, frz: true, mic: false, cam: false, ltpo: true },
+  apps: [
+    { id: "phone", name: "Phone", eco: "Linux · VoLTE", bg: "linear-gradient(145deg,#22c55e,#15803d)", svg: '<path d="M22 16.92v3a2 2 0 0 1-2.18 2A19.8 19.8 0 0 1 3.1 5.18 2 2 0 0 1 5.11 3h3a2 2 0 0 1 2 1.72c.12.9.34 1.77.65 2.6a2 2 0 0 1-.45 2.11L9 10.91a16 16 0 0 0 4.09 4.09l1.48-1.31a2 2 0 0 1 2.11-.45c.83.31 1.7.53 2.6.65A2 2 0 0 1 22 16.92z"/>' },
+    { id: "messages", name: "Messages", eco: "Linux · SMS", bg: "linear-gradient(145deg,#3b82f6,#1d4ed8)", svg: '<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>' },
+    { id: "browser", name: "Browser", eco: "Bubblewrap", bg: "linear-gradient(145deg,#0ea5e9,#0369a1)", svg: '<circle cx="12" cy="12" r="10"/><path d="M2 12h20M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/>' },
+    { id: "wallet", name: "Wallet", eco: "Native .pkpass", bg: "linear-gradient(145deg,#c8102e,#881337)", svg: '<rect x="2" y="5" width="20" height="14" rx="3"/><line x1="2" y1="10" x2="22" y2="10"/>' },
+    { id: "files", name: "Files", eco: "LUKS2 FDE", bg: "linear-gradient(145deg,#012169,#1e3a8a)", svg: '<path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/>' },
+    { id: "terminal", name: "Terminal", eco: "ARM64 Shell", bg: "linear-gradient(145deg,#334155,#0f172a)", svg: '<polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/>' },
+    { id: "fdroid", name: "APK Sandbox", eco: "Waydroid LXC", apk: true, bg: "linear-gradient(145deg,#0284c7,#1e40af)", svg: '<rect x="4" y="4" width="16" height="16" rx="4"/><path d="M9 12h6M12 9v6"/>' },
+    { id: "security", name: "Security", eco: "CE+ · AVB", bg: "linear-gradient(145deg,#0d9488,#115e59)", svg: '<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>' }
+  ],
+  walletCatalog: [
+    { id: "garmin-pay", name: "Garmin Pay", badge: "Tap-to-Pay OK", mode: "Watch EMV SE", desc: "Direct UK tap-to-pay with Starling, Monzo, Chase UK, Revolut & Santander — phone stays 100% Native Linux.", installed: false, color: "linear-gradient(145deg,#0284c7,#0f172a)" },
+    { id: "fidesmo-pay", name: "Fidesmo Pay", badge: "Tap-to-Pay OK", mode: "Ring / Strap SE", desc: "Passive battery-free EMV ring or strap via Curve — works with all UK Visa/Mastercard banks on pure Linux.", installed: false, color: "linear-gradient(145deg,#0f766e,#064e3b)" },
+    { id: "curve-pay", name: "Curve Pay", badge: "APK / Custom AVB", mode: "UK FCA Wallet", desc: "Wraps UK cards into one wallet & pairs Fidesmo wearables (isolated Waydroid sandbox).", installed: false, color: "linear-gradient(145deg,#c8102e,#7f1d1d)" },
+    { id: "starling", name: "Starling Bank", badge: "Web PWA / APK", mode: "Bubblewrap", desc: "UK banking in Bubblewrap Web App or isolated APK sandbox; supports Garmin Pay directly.", installed: false, color: "linear-gradient(145deg,#6d28d9,#4c1d95)" },
+    { id: "monzo", name: "Monzo", badge: "APK Sandbox", mode: "Waydroid LXC", desc: "UK banking inside frozen zero-trust APK sandbox; supports Garmin Pay & Curve/Fidesmo.", installed: false, color: "linear-gradient(145deg,#e11d48,#9f1239)" },
+    { id: "revolut", name: "Revolut", badge: "Web PWA / APK", mode: "Bubblewrap", desc: "UK banking & travel cards in Bubblewrap or APK sandbox; supports Garmin Pay directly.", installed: false, color: "linear-gradient(145deg,#1d4ed8,#1e3a8a)" },
+    { id: "paypal", name: "PayPal", badge: "Web PWA / APK", mode: "Bubblewrap", desc: "Online & QR checkout via isolated APK sandbox or Bubblewrap Web App.", installed: false, color: "linear-gradient(145deg,#0369a1,#0c4a6e)" }
+  ]
+};
+
+function tickClock() {
+  const t = new Date().toTimeString().slice(0, 5);
+  ["sbTime", "wClock", "lClock"].forEach(id => { document.getElementById(id).textContent = t; });
+}
+tickClock();
+setInterval(tickClock, 15000);
+
+function setMode(m) {
+  st.mode = m;
+  document.getElementById("frame").className = "frame " + m;
+  ["Phone", "Tablet"].forEach(k => {
+    document.getElementById("m" + k).classList.toggle("active", k.toLowerCase() === m);
+  });
+  applyMask();
+}
+
+function toggleTheme() {
+  st.dark = !st.dark;
+  document.documentElement.setAttribute("data-theme", st.dark ? "dark" : "light");
+  document.getElementById("bTheme").textContent = st.dark ? "Admiralty Dark" : "Dover Chalk Light";
+}
+
+function toggleMask() {
+  st.masked = !st.masked;
+  applyMask();
+}
+function applyMask() {
+  const vp = document.getElementById("viewport");
+  const dz = document.getElementById("dzBottom");
+  const on = st.masked && st.mode === "phone";
+  vp.style.inset = on ? "0 0 116px 0" : "0";
+  dz.style.cssText = on ? "left:0;right:0;bottom:0;height:116px;" : "";
+  dz.classList.toggle("hidden", !on);
+  document.getElementById("bMask").textContent = on ? "Safe Area: Cracked Bottom" : "Safe Area: Off";
+}
+
+function iconHtml(a, clickJs) {
+  return `<div class="app" onclick="${clickJs}">
+    <div class="squircle" style="background:${a.bg};">
+      <svg viewBox="0 0 24 24">${a.svg}</svg>
+      ${a.apk ? '<span class="apk-pip">A</span>' : ''}
+    </div>
+    <div class="app-lbl">${a.name}</div>
+  </div>`;
+}
+
+function renderGrids() {
+  document.getElementById("iconGrid").innerHTML = st.apps.map(a => iconHtml(a, `openApp('${a.id}')`)).join("");
+  renderDrawer();
+}
+
+function renderDrawer() {
+  const q = (document.getElementById("qSearch").value || "").toLowerCase();
+  const list = st.apps.filter(a => a.name.toLowerCase().includes(q) || a.eco.toLowerCase().includes(q));
+  document.getElementById("drawerGrid").innerHTML = list.map(a => iconHtml(a, `toggleDrawer();openApp('${a.id}')`)).join("");
+}
+
+function openApp(id) {
+  const a = st.apps.find(x => x.id === id);
+  if (!a) return;
+  closeOverlays();
+  document.getElementById("wTitle").textContent = a.name;
+  document.getElementById("wTag").textContent = a.eco;
+  const body = document.getElementById("wBody");
+
+  if (id === "wallet") {
+    const rows = st.walletCatalog.map(w => `
+      <div class="win-card" style="display:flex;align-items:center;justify-content:space-between;gap:10px;">
+        <div>
+          <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+            <strong>${w.name}</strong>
+            <span class="mono" style="font-size:9px;padding:2px 6px;border-radius:999px;background:rgba(34,197,94,0.16);color:#86efac;">${w.badge}</span>
+          </div>
+          <div style="font-size:11px;color:var(--muted);margin-top:3px;">${w.desc}</div>
+        </div>
+        <button class="action-btn ${w.installed ? 'navy' : ''}" style="white-space:nowrap;padding:7px 11px;font-size:11px;" onclick="installWalletApp('${w.id}')">
+          ${w.installed ? 'Added ✓' : (w.mode.includes('SE') ? 'Pair / Setup' : 'Install')}
+        </button>
+      </div>
+    `).join("");
+    body.innerHTML = `
+      <div class="win-card">
+        <strong>OSmund Wallet — Native Linux Passes</strong>
+        <p style="margin:5px 0 0;color:var(--muted);">Apple <code>.pkpass</code>, Google Wallet boarding passes, UK rail Aztec tickets &amp; loyalty QR work natively on Linux. Choose any wallet or wearable EMV partner below:</p>
+      </div>
+      ${rows}
+    `;
+  } else if (id === "fdroid") {
+    body.innerHTML = `
+      <div class="win-card">
+        <strong>Zero-Trust Android APK Sandbox (Waydroid VANILLA)</strong>
+        <p style="margin:6px 0 0;color:var(--muted);">Runs everyday Android APKs natively on ARM64 (zero CPU emulation) inside an isolated netns with <code>mount_host_home=false</code>, zero privileged GMS, and <code>cgroup v2</code> freezing to <strong>0% idle CPU</strong>.</p>
+        <div style="margin-top:10px;">
+          <button class="action-btn" onclick="enableApks()">${st.apkReady ? "F-Droid &amp; Signal Installed ✓" : "Install F-Droid in Isolated Sandbox"}</button>
+        </div>
+      </div>
+    `;
+  } else if (id === "security") {
+    body.innerHTML = `
+      <div class="win-card">
+        <strong>OSmund Linux Security Rules (TRUST.md)</strong>
+        <ul style="margin:6px 0 0;padding-left:18px;color:var(--muted);">
+          <li><strong>Firewall:</strong> <code>nftables</code> default-deny + isolated sandbox netns</li>
+          <li><strong>Encryption:</strong> LUKS2 FDE + hardware-throttled PIN / <code>fprintd</code></li>
+          <li><strong>Sandboxing:</strong> Bubblewrap + seccomp per app, zero host <code>/home</code> in APKs</li>
+          <li><strong>Verified Boot &amp; Ownership:</strong> Custom AVB relock supported; OEM unlocking stays allowed by default</li>
+          <li><strong>AI &amp; Telemetry:</strong> 0 MiB idle local AI, zero telemetry, 2.5s MCP TakeoverGate</li>
+        </ul>
+      </div>
+    `;
+  } else if (id === "terminal") {
+    body.innerHTML = `
+      <pre class="mono" style="margin:0;padding:12px;border-radius:14px;background:rgba(0,0,0,0.42);color:#86efac;white-space:pre-wrap;">$ uname -srm
+Linux 7.4.0-osmund aarch64
+$ osmund-mobile audit --device google-raven
+[Pass] firewall · [Pass] disk-encryption · [Pass] zero-telemetry · [Pass] sandbox</pre>
+    `;
+  } else {
+    body.innerHTML = `
+      <div class="win-card">
+        <strong>${a.name}</strong>
+        <p style="margin:6px 0 0;color:var(--muted);">Isolated inside OSmund's native Wayland compositor (${a.eco}). Adapts automatically across Phone, Tablet, and Desktop modes.</p>
+      </div>
+    `;
+  }
+  document.getElementById("win").classList.remove("hidden");
+}
+
+function installWalletApp(wid) {
+  const item = st.walletCatalog.find(w => w.id === wid);
+  if (!item || item.installed) return;
+  item.installed = true;
+  if (!st.apps.some(a => a.id === wid)) {
+    st.apps.push({
+      id: wid,
+      name: item.name,
+      eco: item.mode,
+      apk: !item.mode.includes("SE"),
+      bg: item.color,
+      svg: '<rect x="2" y="5" width="20" height="14" rx="3"/><line x1="2" y1="10" x2="22" y2="10"/>'
+    });
+  }
+  renderGrids();
+  openApp("wallet");
+}
+
+function enableApks() {
+  if (st.apkReady) return;
+  st.apkReady = true;
+  st.apps.push({ id: "signal", name: "Signal", eco: "Waydroid APK", apk: true, bg: "linear-gradient(145deg,#3a76f0,#1d4ed8)", svg: '<path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/>' });
+  renderGrids();
+  openApp("fdroid");
+}
+
+function closeOverlays() {
+  ["ccSheet", "notifSheet", "drawer"].forEach(id => document.getElementById(id).classList.add("hidden"));
+}
+function closeWin() { document.getElementById("win").classList.add("hidden"); }
+function goHome() { closeWin(); closeOverlays(); }
+function toggleCC() {
+  const el = document.getElementById("ccSheet");
+  const show = el.classList.contains("hidden");
+  closeOverlays();
+  if (show) el.classList.remove("hidden");
+}
+function toggleNotifs() {
+  const el = document.getElementById("notifSheet");
+  const show = el.classList.contains("hidden");
+  closeOverlays();
+  if (show) el.classList.remove("hidden");
+}
+function toggleDrawer() {
+  const el = document.getElementById("drawer");
+  const show = el.classList.contains("hidden");
+  closeOverlays();
+  if (show) { el.classList.remove("hidden"); renderDrawer(); }
+}
+
+function flip(k) {
+  st.t[k] = !st.t[k];
+  const cfg = {
+    wifi: ["tWifi", "Wi-Fi", st.t.wifi ? "Rand MAC" : "Off", "on"],
+    "5g": ["t5g", "5G", st.t["5g"] ? "VoLTE" : "Off", "on"],
+    bt: ["tBt", "BT", st.t.bt ? "On" : "Off", "on"],
+    frz: ["tFrz", "APK", st.t.frz ? "Frozen" : "Live", "on"],
+    mic: ["tMic", "Mic", st.t.mic ? "Muted" : "Open", "kill"],
+    cam: ["tCam", "Cam", st.t.cam ? "Killed" : "Open", "kill"],
+    ltpo: ["tLtpo", "120Hz", st.t.ltpo ? "LTPO" : "60Hz", "on"]
+  }[k];
+  const el = document.getElementById(cfg[0]);
+  el.className = "cc-circle" + (st.t[k] ? " " + cfg[3] : "");
+  el.innerHTML = `${cfg[1]}<span style="font-size:9px;opacity:0.8;">${cfg[2]}</span>`;
+  document.getElementById("sbNet").textContent = st.t["5g"] ? "5G" : (st.t.wifi ? "Wi-Fi" : "Plane");
+  document.getElementById("privDot").style.background = (st.t.mic || st.t.cam) ? "#c8102e" : "#22c55e";
+}
+
+function setLocked(locked) {
+  st.pin = "";
+  st.tries = 0;
+  document.getElementById("pErr").textContent = "";
+  closeWin();
+  closeOverlays();
+  document.getElementById("lock").classList.toggle("hidden", !locked);
+  renderPin();
+}
+function renderPin() {
+  document.getElementById("pDots").innerHTML = Array.from({ length: 6 }, (_, i) =>
+    `<span class="pdot${i < st.pin.length ? " on" : ""}"></span>`
+  ).join("");
+}
+function pressPin(k) {
+  if (k === "SOS") { document.getElementById("pErr").textContent = "Emergency calls only while locked"; return; }
+  if (k === "⌫") { st.pin = st.pin.slice(0, -1); renderPin(); return; }
+  if (st.pin.length >= 6) return;
+  st.pin += k;
+  renderPin();
+  if (st.pin.length === 6) {
+    if (st.pin === PIN) { setLocked(false); }
+    else {
+      st.tries++;
+      st.pin = "";
+      renderPin();
+      document.getElementById("pErr").textContent = st.tries >= 5 ? "Locked out 30s (too many tries)" : `Wrong PIN (${st.tries}/5) — demo: ${PIN}`;
+    }
+  }
+}
+// Interactive drag-down from TopBar (Left half = Notifications, Right half = Control Centre)
+(function initTopBarDrag() {
+  const bar = document.getElementById("topBar");
+  let drag = null;
+
+  bar.addEventListener("pointerdown", e => {
+    const rect = bar.getBoundingClientRect();
+    const isLeft = (e.clientX - rect.left) < rect.width * 0.45;
+    const sheetId = isLeft ? "notifSheet" : "ccSheet";
+    const sheet = document.getElementById(sheetId);
+    const wasOpen = !sheet.classList.contains("hidden");
+    drag = { startY: e.clientY, dy: 0, sheet, sheetId, wasOpen, moved: false };
+    bar.setPointerCapture(e.pointerId);
+  });
+
+  bar.addEventListener("pointermove", e => {
+    if (!drag) return;
+    drag.dy = e.clientY - drag.startY;
+    if (Math.abs(drag.dy) > 8) drag.moved = true;
+    if (drag.dy > 8 && !drag.wasOpen) {
+      closeOverlays();
+      drag.sheet.classList.remove("hidden");
+      drag.sheet.classList.add("dragging");
+      const progress = Math.min(1, drag.dy / 140);
+      drag.sheet.style.transform = `translateY(${Math.round((progress - 1) * 140)}px)`;
+      drag.sheet.style.opacity = String(0.25 + progress * 0.75);
+    }
+  });
+
+  function finishDrag(e) {
+    if (!drag) return;
+    const { dy, sheet, sheetId, wasOpen, moved } = drag;
+    drag = null;
+    sheet.classList.remove("dragging");
+    sheet.style.transform = "";
+    sheet.style.opacity = "";
+    if (!moved) {
+      // Tap fallback still toggles cleanly
+      if (sheetId === "notifSheet") toggleNotifs();
+      else toggleCC();
+      return;
+    }
+    if (!wasOpen && dy >= 38) {
+      closeOverlays();
+      sheet.classList.remove("hidden");
+    } else if (!wasOpen) {
+      sheet.classList.add("hidden");
+    } else if (dy <= -28) {
+      sheet.classList.add("hidden");
+    }
+  }
+  bar.addEventListener("pointerup", finishDrag);
+  bar.addEventListener("pointercancel", finishDrag);
+
+  // Drag up on sheet bottom grabber to dismiss
+  document.querySelectorAll(".sheet-grab").forEach(grab => {
+    let g = null;
+    grab.addEventListener("pointerdown", e => {
+      const sheet = document.getElementById(grab.dataset.closeSheet);
+      g = { startY: e.clientY, dy: 0, sheet };
+      grab.setPointerCapture(e.pointerId);
+    });
+    grab.addEventListener("pointermove", e => {
+      if (!g) return;
+      g.dy = Math.min(0, e.clientY - g.startY);
+      g.sheet.classList.add("dragging");
+      g.sheet.style.transform = `translateY(${g.dy}px)`;
+    });
+    grab.addEventListener("pointerup", () => {
+      if (!g) return;
+      const { dy, sheet } = g;
+      g = null;
+      sheet.classList.remove("dragging");
+      sheet.style.transform = "";
+      if (dy <= -28 || dy === 0) sheet.classList.add("hidden");
+    });
+  });
+})();
+
+document.getElementById("pPad").innerHTML = ["1","2","3","4","5","6","7","8","9","SOS","0","⌫"]
+  .map(k => `<button class="pkey" onclick="pressPin('${k}')">${k}</button>`).join("");
+renderPin();
+renderGrids();
+</script>
+</body>
+</html>

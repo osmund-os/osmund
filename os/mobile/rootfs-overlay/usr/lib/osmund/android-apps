@@ -31,6 +31,88 @@ LXC_CFG = ROOT / "etc/osmund/mobile/waydroid-lxc.cfg"
 SLICE_UNIT = "osmund-android-sandbox.slice"
 FDROID_APK_URL = "https://f-droid.org/F-Droid.apk"
 
+WALLET_APPS_CATALOG = [
+    {
+        "id": "osmund-wallet",
+        "name": "OSmund Wallet (Built-in)",
+        "kind": "native-linux",
+        "tap_to_pay_on_linux": False,
+        "summary": "Native Apple .pkpass, Google Wallet passes & UK rail Aztec tickets — zero Play Services.",
+    },
+    {
+        "id": "garmin-pay",
+        "name": "Garmin Pay (Watch EMV SE)",
+        "kind": "hardware-wearable-se",
+        "android_package": "com.garmin.android.apps.connectmobile",
+        "web_pwa_url": "https://connect.garmin.com",
+        "tap_to_pay_on_linux": True,
+        "summary": "Direct UK contactless tap-to-pay (Starling, Monzo, Chase UK, Revolut, Santander) via Garmin hardware SE.",
+    },
+    {
+        "id": "fidesmo-pay",
+        "name": "Fidesmo Pay (Ring / Strap SE)",
+        "kind": "hardware-wearable-se",
+        "android_package": "com.fidesmo.sec.android",
+        "web_pwa_url": "https://fidesmo.com/pay",
+        "tap_to_pay_on_linux": True,
+        "summary": "Battery-free contactless ring/strap (pairs via Curve for UK Visa/Mastercard) — 100% Native Linux independent.",
+    },
+    {
+        "id": "curve-pay",
+        "name": "Curve Pay (UK FCA Wallet)",
+        "kind": "sandboxed-apk-or-pwa",
+        "android_package": "com.imaginecurve.curve.prd",
+        "web_pwa_url": "https://www.curve.com",
+        "tap_to_pay_on_linux": False,
+        "summary": "Installable UK wallet app (pairs Fidesmo wearables & works on relocked custom-AVB AOSP).",
+    },
+    {
+        "id": "starling-bank",
+        "name": "Starling Bank",
+        "kind": "sandboxed-apk-or-pwa",
+        "android_package": "com.starlingbank.android",
+        "web_pwa_url": "https://app.starlingbank.com",
+        "tap_to_pay_on_linux": False,
+        "summary": "Bubblewrap Web PWA or isolated APK sandbox; supports Garmin Pay directly.",
+    },
+    {
+        "id": "monzo",
+        "name": "Monzo",
+        "kind": "sandboxed-apk-or-pwa",
+        "android_package": "co.uk.getmondo",
+        "web_pwa_url": "https://web.monzo.com",
+        "tap_to_pay_on_linux": False,
+        "summary": "Isolated APK sandbox + web portal; supports Garmin Pay & Curve/Fidesmo.",
+    },
+    {
+        "id": "revolut",
+        "name": "Revolut",
+        "kind": "sandboxed-apk-or-pwa",
+        "android_package": "com.revolut.revolut",
+        "web_pwa_url": "https://app.revolut.com",
+        "tap_to_pay_on_linux": False,
+        "summary": "Bubblewrap Web PWA or isolated APK sandbox; supports Garmin Pay directly.",
+    },
+    {
+        "id": "paypal",
+        "name": "PayPal",
+        "kind": "sandboxed-apk-or-pwa",
+        "android_package": "com.paypal.android.p2pmobile",
+        "web_pwa_url": "https://www.paypal.com",
+        "tap_to_pay_on_linux": False,
+        "summary": "Online & QR checkout via isolated APK sandbox or Bubblewrap Web PWA.",
+    },
+    {
+        "id": "google-wallet",
+        "name": "Google Wallet (Passes)",
+        "kind": "sandboxed-apk-or-pwa",
+        "android_package": "com.google.android.apps.walletnfcrel",
+        "web_pwa_url": "https://wallet.google.com",
+        "tap_to_pay_on_linux": False,
+        "summary": "Passes & web view work; EMV bank cards require OEM factory-locked STRONG_INTEGRITY.",
+    },
+]
+
 
 def say(msg: str) -> None:
     print(msg, flush=True)
@@ -151,6 +233,9 @@ def main() -> int:
     if cmd == "status":
         print(json.dumps(sandbox_status()))
         return 0
+    if cmd == "wallet-catalog":
+        print(json.dumps({"ok": True, "spoofing_forbidden": True, "apps": WALLET_APPS_CATALOG}))
+        return 0
     if cmd == "install":
         return cmd_install()
     if cmd == "install-apk" and len(sys.argv) == 3:
@@ -159,7 +244,7 @@ def main() -> int:
         return cmd_freeze(True)
     if cmd == "thaw":
         return cmd_freeze(False)
-    say("Usage: android-apps status|install|install-apk <file.apk>|freeze|thaw")
+    say("Usage: android-apps status|wallet-catalog|install|install-apk <file.apk>|freeze|thaw")
     return 2
 
 
