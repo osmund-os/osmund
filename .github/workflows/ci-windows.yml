@@ -59,6 +59,10 @@ jobs:
 
   windows-native-build-and-verify:
     runs-on: windows-latest
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
     env:
       RUSTFLAGS: "-D warnings"
     steps:
@@ -162,10 +166,31 @@ jobs:
             exit 1
           }
 
+      - name: Generate SHA256SUMS for built Windows binaries
+        shell: pwsh
+        working-directory: os/windows/dist/windows
+        run: |
+          $ErrorActionPreference = "Stop"
+          Get-ChildItem -File | Where-Object { $_.Extension -in @(".exe", ".dll") } | Sort-Object Name | ForEach-Object {
+            $h = (Get-FileHash -Algorithm SHA256 -Path $_.FullName).Hash.ToLowerInvariant()
+            "$h  $($_.Name)"
+          } | Set-Content -Path SHA256SUMS -Encoding ascii
+
+      - name: Attest Windows CI build provenance (GitHub Artifact Attestations)
+        if: github.event_name != 'pull_request'
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: |
+            os/windows/dist/windows/*.exe
+            os/windows/dist/windows/*.dll
+            os/windows/dist/windows/SHA256SUMS
+
       - uses: actions/upload-artifact@v4
         with:
           name: osmund-windows-x64-binaries
           path: |
             os/windows/dist/windows/*.exe
             os/windows/dist/windows/*.dll
-          retention-days: 1
+            os/windows/dist/windows/SHA256SUMS
+          if-no-files-found: error
+          retention-days: 7
