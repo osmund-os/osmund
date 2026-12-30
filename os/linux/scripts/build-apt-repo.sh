@@ -113,10 +113,13 @@ EOF
     apt-ftparchive --arch arm64 packages pool/main > dists/resolute/main/binary-arm64/Packages
     gzip -9kf dists/resolute/main/binary-arm64/Packages
 
+    # Keep Origin/Label as "Obuntu" for the resolute suite so existing installed machines
+    # never fail `apt-get update` with "changed its 'Origin' value" (exit 100), and so
+    # unattended-upgrades ("Obuntu:${distro_codename}") and o=Obuntu backports pins keep working.
     cat > /tmp/aptftp.conf <<EOF
 APT::FTPArchive::Release {
-  Origin "OSmund";
-  Label "OSmund";
+  Origin "Obuntu";
+  Label "Obuntu";
   Suite "resolute";
   Codename "resolute";
   Architectures "amd64 arm64";

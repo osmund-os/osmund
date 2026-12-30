@@ -111,6 +111,9 @@ jobs:
     name: Assemble Signed APT Repo & Deploy to osmund.uk
     needs: [verify-signing-key, build-arch-debs]
     if: needs.verify-signing-key.outputs.ready == 'true'
+    concurrency:
+      group: cloudflare-pages-obuntu
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -169,15 +172,29 @@ jobs:
           test -s os/linux/build/apt-repo/osmund-archive-keyring.gpg
           test -s os/linux/build/apt-repo/obuntu-archive-keyring.gpg
 
-      - name: Build static site and overlay signed APT repository into site/dist
+      - name: Build static site, preserve /fix & backports, and overlay resolute APT repo
         run: |
           python3 site/scripts/build.py
-          for item in dists pool obuntu-archive-keyring.asc obuntu-archive-keyring.gpg osmund-archive-keyring.asc osmund-archive-keyring.gpg obuntu-overlay.tar.gz obuntu-overlay.tar.gz.asc osmund-overlay.tar.gz osmund-overlay.tar.gz.asc security-backports; do
+          # Preserve live /fix, dists/resolute-security-backports, security-backports/status.json, and existing pool/
+          python3 site/scripts/sync-apt-mirror.py --dest site/dist
+
+          # Replace ONLY dists/resolute (keeping dists/resolute-security-backports intact)
+          mkdir -p site/dist/dists site/dist/pool/main
+          rm -rf site/dist/dists/resolute
+          cp -a os/linux/build/apt-repo/dists/resolute site/dist/dists/resolute
+
+          # Merge newly built packages into pool/main without deleting existing pool entries
+          cp -a os/linux/build/apt-repo/pool/main/. site/dist/pool/main/
+
+          # Update keyrings and overlay tarballs
+          for item in obuntu-archive-keyring.asc obuntu-archive-keyring.gpg osmund-archive-keyring.asc osmund-archive-keyring.gpg obuntu-overlay.tar.gz obuntu-overlay.tar.gz.asc osmund-overlay.tar.gz osmund-overlay.tar.gz.asc; do
             if [[ -e "os/linux/build/apt-repo/${item}" ]]; then
-              rm -rf "site/dist/${item}"
               cp -a "os/linux/build/apt-repo/${item}" "site/dist/${item}"
             fi
           done
+
+          # Validate site HTML, links, canonicals, /fix & preserved APT structure before deploy
+          python3 site/scripts/validate.py
 
       - name: Verify Cloudflare Pages credentials are configured
         id: cf-check
