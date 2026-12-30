@@ -1,8 +1,8 @@
 //@ pragma AppId uk.osmund.mobile.shell
-// OSmund Shell (`osmund-shell`) — Complete Apple-Grade Liquid Glass Native Wayland Mobile Shell
-// Orchestrates LockScreen (PIN), QuickSettingsDrawer (hardware privacy/radios/120Hz/Glass),
-// AppLauncherGrid (Linux + zero-emulation Apple IPA AOT + Android APK AOT), PaymentSandboxCard
-// (Apple .pkpass + Google Wallet passes + NFC-on-unlock), and VirtualKeyboard (zero telemetry).
+// SPDX-License-Identifier: MIT
+// OSmund Mobile: home screen, status bar, navigation, keyboard and lock screen.
+// Apps are windows of osmund-wm on workspace 1; workspace 2 is empty, so the home
+// screen behind it shows. First-time setup is SetupWizard.qml, run instead of this.
 import Quickshell
 import Quickshell.Io
 import QtQuick
@@ -11,25 +11,54 @@ import "GesturePhysics.js" as GesturePhysics
 ShellRoot {
     id: root
 
-    // Canonical OSmund Admiralty tokens (matches core/themes/manifest.json 1:1)
-    property var theme: ({
-        bg: "#040b1c",
-        surface: "#06132e",
-        fg: "#f8fafc",
-        muted: "#94a3b8",
-        accent: "#c8102e",
-        accent2: "#012169",
-        border: "#1e3e82",
-        red: "#c8102e",
-        green: "#22c55e",
-        yellow: "#d97706",
-        cyan: "#3b82f6"
-    })
     property bool dark: true
-    property bool showLockScreen: true
+    // Canonical Admiralty tokens (core/themes/manifest.json)
+    readonly property var theme: dark
+        ? ({ bg: "#040b1c", surface: "#0d1f42", fg: "#f8fafc", muted: "#94a3b8", accent: "#c8102e", border: "#1e3e82" })
+        : ({ bg: "#f7f5f0", surface: "#e6e1d5", fg: "#0d1b2a", muted: "#4b5b6b", accent: "#c8102e", border: "#d8d2c5" })
+
+    // Starts locked. OSMUND_PHONE_VIEW=home is for pictures and tests in a window
+    property bool showLockScreen: Quickshell.env("OSMUND_PHONE_VIEW") !== "home"
     property bool showQuickSettings: false
-    property bool showAppLauncher: false
     property bool showKeyboard: false
+    property bool atHome: true
+    property string clock: Qt.formatTime(new Date(), "HH:mm")
+    property string today: Qt.formatDate(new Date(), "dddd d MMMM")
+
+    readonly property var dock: ["com.thisisgm.flea", "org.mozilla.firefox", "waydroid.org.fdroid.fdroid", "foot"]
+        .map(id => DesktopEntries.byId(id)).filter(a => a)
+    readonly property bool hasStore: !!DesktopEntries.byId("waydroid.org.fdroid.fdroid")
+
+    function goHome() {
+        showQuickSettings = false;
+        showKeyboard = false;
+        atHome = true;
+        Hyprland.dispatch("workspace 2");
+    }
+    function openApp(id) {
+        showQuickSettings = false;
+        atHome = false;
+        Hyprland.dispatch("workspace 1");
+        // Already open: bring it to the front rather than start another
+        if (Hyprland.toplevels.values.some(w => w.class === id)) Hyprland.dispatch("focuswindow class:^" + id + "$");
+        else Quickshell.execDetached(["gtk-launch", id]);
+    }
+    function lockNow() {
+        showQuickSettings = false;
+        showKeyboard = false;
+        showLockScreen = true;
+    }
+
+    // The keyboard types into the app in front, through osmund-wm
+    readonly property var keyNames: ({
+        " ": "space", "-": "minus", "=": "equal", ",": "comma", ".": "period", "/": "slash", ";": "semicolon", "'": "apostrophe",
+        "!": "SHIFT,1", "@": "SHIFT,2", "$": "SHIFT,4", "&": "SHIFT,7", "*": "SHIFT,8", "(": "SHIFT,9", ")": "SHIFT,0",
+        "_": "SHIFT,minus", "+": "SHIFT,equal", ":": "SHIFT,semicolon", "\"": "SHIFT,apostrophe", "?": "SHIFT,slash"
+    })
+    function typeKey(ch) {
+        const name = keyNames[ch] || (ch !== ch.toLowerCase() ? "SHIFT," + ch.toLowerCase() : ch);
+        Hyprland.dispatch("sendshortcut " + (name.indexOf("SHIFT,") === 0 ? name : "," + name));
+    }
 
     // Shared cross-OS Display Safe Area / Broken-Screen Dead-Zone Masking (`~/.config/osmund/display-safe-areas.json`)
     property var displaySafeArea: ({
@@ -67,109 +96,28 @@ ShellRoot {
     }
 
     readonly property var healthyViewport: GesturePhysics.computeHealthyViewport(
-        viewport.width,
-        viewport.height,
+        home.width,
+        home.height,
         root.displaySafeArea
     )
 
-    readonly property string brandLogoPath: root.dark
-        ? "/usr/share/osmund/brand/svg/osmund-logo-dark.svg"
-        : "/usr/share/osmund/brand/svg/osmund-logo-light.svg"
-
-    // Live device telemetry written atomically by `osmund-mobiled` (/run/osmund/mobile-state.json)
-    property var mobileState: ({
-        device_codename: "google-raven",
-        device_name: "Google Pixel 6 Pro",
-        host_os: "native-linux",
-        track: "native-mainline",
-        app_runtimes: ["native-linux-arm64", "apple-ios-aot", "android-apk-aot"],
-        cpu_emulation: false,
-        android_sandbox: "waydroid-lxc",
-        android_sandbox_state: "frozen-0pct-cpu",
-        liquid_glass: true,
-        glass_radius_px: 22,
-        wallet_passes_native: ["apple-pkpass", "google-wallet-pass", "uk-rail-aztec"],
-        battery_pct: 92,
-        refresh_hz: 10,
-        idle_ram_mb: 300,
-        ai_ram_mb: 0,
-        screen_unlocked: false,
-        nfc_armed: false,
-        payment_rail: "Garmin Pay (Decoupled Watch EMV SE — 100% Native Linux Ready)",
-        boot_state: "NATIVE-LINUX (Signed Linux Boot + LUKS2 FDE)",
-        telemetry_disabled: true
-    })
-
-    readonly property bool effectiveGlass: !!root.mobileState.liquid_glass && root.mobileState.battery_pct > 20
-
-    function toggleThemePalette() {
-        root.dark = !root.dark;
-        root.theme = root.dark ? ({
-            bg: "#040b1c", surface: "#06132e", fg: "#f8fafc", muted: "#94a3b8",
-            accent: "#c8102e", accent2: "#012169", border: "#1e3e82",
-            red: "#c8102e", green: "#22c55e", yellow: "#d97706", cyan: "#3b82f6"
-        }) : ({
-            bg: "#f7f5f0", surface: "#efece4", fg: "#0d1b2a", muted: "#4b5b6b",
-            accent: "#c8102e", accent2: "#012169", border: "#d8d2c5",
-            red: "#c8102e", green: "#2e5e4e", yellow: "#9a6b20", cyan: "#2b5f75"
-        });
-    }
 
     FileView {
-        id: themeFile
-        path: Quickshell.env("HOME") + "/.config/osmund/current/shell.json"
+        path: "/etc/osmund/mobile/theme"
         printErrors: false
         watchChanges: true
         onFileChanged: reload()
-        onLoaded: {
-            try {
-                const parsed = JSON.parse(text());
-                if (parsed && parsed.colors) {
-                    root.theme = parsed.colors;
-                    root.dark = parsed.appearance !== "light";
-                }
-            } catch (e) {}
-        }
+        onLoaded: root.dark = text().trim() !== "light"
     }
-
     FileView {
-        id: stateFile
-        path: "/run/osmund/mobile-state.json"
-        printErrors: false
-        watchChanges: true
-        onFileChanged: reload()
-        onLoaded: {
-            try {
-                const parsed = JSON.parse(text());
-                if (parsed && parsed.device_codename) root.mobileState = parsed;
-            } catch (e) {}
-        }
-    }
-
-    // Shared `~/.config/osmund/display-safe-areas.json` contract for cracked edges, dead touch
-    // strips, OLED green lines, and camera cutouts (hot-reloads instantly without restart).
-    FileView {
-        id: userSafeAreaFile
         path: Quickshell.env("HOME") + "/.config/osmund/display-safe-areas.json"
         printErrors: false
         watchChanges: true
         onFileChanged: reload()
         onLoaded: root.applySafeAreaPayload(text())
     }
-
+    // Requests from the local `osmund-mobile mcp`. Ignored while locked: it can never unlock.
     FileView {
-        id: runSafeAreaFile
-        path: "/run/osmund/display-safe-areas.json"
-        printErrors: false
-        watchChanges: true
-        onFileChanged: reload()
-        onLoaded: root.applySafeAreaPayload(text())
-    }
-
-    // Live sub-ms local IPC listener synced with `osmund-mobile mcp` (/run/osmund/mobile-ipc-cmd.json)
-    // Strictly ignored while LockScreen is active (MCP can never unlock or arm NFC payments!).
-    FileView {
-        id: mcpIpcFile
         path: "/run/osmund/mobile-ipc-cmd.json"
         printErrors: false
         watchChanges: true
@@ -180,373 +128,272 @@ ShellRoot {
                 const cmd = JSON.parse(text());
                 if (!cmd || typeof cmd.seq !== "number") return;
                 if (typeof cmd.show_quick_settings === "boolean") root.showQuickSettings = cmd.show_quick_settings;
-                if (typeof cmd.show_app_launcher === "boolean") root.showAppLauncher = cmd.show_app_launcher;
                 if (typeof cmd.show_keyboard === "boolean") root.showKeyboard = cmd.show_keyboard;
-                if (typeof cmd.liquid_glass === "boolean") root.mobileState.liquid_glass = cmd.liquid_glass;
-                if (typeof cmd.dark === "boolean" && cmd.dark !== root.dark) root.toggleThemePalette();
-                if (typeof cmd.wifi_enabled === "boolean") quickSettingsDrawer.wifiEnabled = cmd.wifi_enabled;
-                if (typeof cmd.cellular_5g_enabled === "boolean") quickSettingsDrawer.cellular5gEnabled = cmd.cellular_5g_enabled;
-                if (typeof cmd.mic_kill_enabled === "boolean") quickSettingsDrawer.micKillEnabled = cmd.mic_kill_enabled;
-                if (typeof cmd.cam_kill_enabled === "boolean") quickSettingsDrawer.camKillEnabled = cmd.cam_kill_enabled;
-                if (typeof cmd.high_refresh_120hz === "boolean") quickSettingsDrawer.highRefresh120Hz = cmd.high_refresh_120hz;
-                if (typeof cmd.sandbox_frozen === "boolean") quickSettingsDrawer.sandboxFrozen = cmd.sandbox_frozen;
-                if (typeof cmd.brightness === "number") quickSettingsDrawer.brightness = Math.max(0.10, Math.min(1.0, cmd.brightness));
+                if (cmd.show_app_launcher === true) root.goHome();
+                if (typeof cmd.dark === "boolean") root.dark = cmd.dark;
             } catch (e) {}
         }
     }
-
-    // Touch-first viewport shell container (adapts cleanly to any phone aspect ratio)
-    Item {
-        id: viewport
-        objectName: "mobile-shell"
-        Accessible.role: Accessible.Window
-        Accessible.name: "OSmund Mobile Shell"
-        width: 480
-        height: 1040
-
-        // Pure #000000 OLED blackout canvas behind masked cracked/dead screen edges
-        Rectangle {
-            anchors.fill: parent
-            color: root.displaySafeArea.mask_oled_black ? "#000000" : root.theme.bg
+    Timer {
+        interval: 1000
+        running: true
+        repeat: true
+        onTriggered: {
+            root.clock = Qt.formatTime(new Date(), "HH:mm");
+            root.today = Qt.formatDate(new Date(), "dddd d MMMM");
         }
+    }
 
-        // Healthy Screen Safe Viewport: shifts the ENTIRE touch shell, dock, keyboard,
-        // Quick Settings, Wallet, and LockScreen PIN pad cleanly away from broken glass!
-        Rectangle {
-            id: safeViewport
-            objectName: "safe-viewport"
+    // Home screen, behind every app
+    PanelWindow {
+        anchors { top: true; bottom: true; left: true; right: true }
+        exclusionMode: ExclusionMode.Ignore
+        WlrLayershell.layer: WlrLayer.Bottom
+        color: "#000000"
+
+        Item {
+            id: home
+            objectName: "home-screen"
             Accessible.role: Accessible.Pane
-            Accessible.name: "Healthy Display Safe Area"
+            Accessible.name: "Home"
+            anchors.fill: parent
+
+            Rectangle {
+                id: safeViewport
+                x: root.healthyViewport.x
+                y: root.healthyViewport.y
+                width: root.healthyViewport.width
+                height: root.healthyViewport.height
+                color: root.theme.bg
+
+                Text {
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    y: 74
+                    text: root.clock
+                    color: root.theme.fg
+                    font.family: "Inter"
+                    font.pixelSize: 68
+                    font.weight: Font.Light
+                }
+                Text {
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    y: 158
+                    text: root.today
+                    color: root.theme.muted
+                    font.family: "Inter"
+                    font.pixelSize: 17
+                }
+                AppLauncherGrid {
+                    x: 12
+                    y: 222
+                    width: parent.width - 24
+                    height: parent.height - 222 - (root.hasStore ? 160 : 226)
+                    theme: root.theme
+                    onLaunched: id => root.openApp(id)
+                }
+                // Until the Android side is installed, one plain way to get it
+                Rectangle {
+                    visible: !root.hasStore
+                    objectName: "get-android-apps"
+                    Accessible.role: Accessible.Button
+                    Accessible.name: "Get Android apps"
+                    x: 24
+                    y: parent.height - 214
+                    width: parent.width - 48
+                    height: 54
+                    radius: 18
+                    color: root.theme.surface
+                    Text {
+                        anchors.centerIn: parent
+                        text: androidSetup.running ? androidSetup.line : androidSetup.failed ? androidSetup.line + "  Tap to retry" : "Get Android apps with F-Droid"
+                        color: root.theme.fg
+                        font.family: "Inter"
+                        font.pixelSize: 15
+                    }
+                    MouseArea { anchors.fill: parent; onClicked: if (!androidSetup.running) { androidSetup.failed = false; androidSetup.line = "Starting"; androidSetup.running = true; } }
+                }
+                Rectangle {
+                    x: 16
+                    y: parent.height - 142
+                    width: parent.width - 32
+                    height: 88
+                    radius: 30
+                    color: root.theme.surface
+                    Row {
+                        anchors.centerIn: parent
+                        spacing: 24
+                        Repeater {
+                            model: root.dock
+                            delegate: AppIcon {
+                                required property var modelData
+                                app: modelData
+                                theme: ({ surface: root.theme.bg, fg: root.theme.fg })
+                                named: false
+                                width: 72
+                                onTapped: root.openApp(modelData.id)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Installs the Android sandbox and F-Droid. One line of output per stage.
+    Process {
+        id: androidSetup
+        property string line: ""
+        property bool failed: false
+        command: ["sudo", "-n", "/usr/lib/osmund/android-apps", "install"]
+        stdout: SplitParser { onRead: line => androidSetup.line = line }
+        onExited: (code, status) => { androidSetup.failed = code !== 0; }
+    }
+
+    PanelWindow {
+        anchors { top: true; left: true; right: true }
+        height: 34
+        exclusiveZone: 34
+        WlrLayershell.layer: WlrLayer.Top
+        color: root.theme.bg
+
+        Item {
+            objectName: "status-bar"
+            Accessible.role: Accessible.StatusBar
+            Accessible.name: "Status"
+            anchors.fill: parent
+            Text {
+                x: 22
+                anchors.verticalCenter: parent.verticalCenter
+                text: root.atHome ? "" : root.clock
+                color: root.theme.fg
+                font.family: "Inter"
+                font.pixelSize: 15
+            }
+            Text {
+                anchors.right: parent.right
+                anchors.rightMargin: 22
+                anchors.verticalCenter: parent.verticalCenter
+                text: (Networking.connected ? (Networking.ssid || "Online") : "No network")
+                    + (UPower.displayDevice.isLaptopBattery ? "   " + Math.round(UPower.displayDevice.percentage * (UPower.displayDevice.percentage <= 1 ? 100 : 1)) + "%" : "")
+                color: root.theme.fg
+                font.family: "Inter"
+                font.pixelSize: 15
+            }
+            MouseArea { anchors.fill: parent; onClicked: root.showQuickSettings = !root.showQuickSettings }
+        }
+    }
+
+    PanelWindow {
+        visible: root.showQuickSettings && !root.showLockScreen
+        anchors { top: true; left: true; right: true }
+        height: 258
+        exclusionMode: ExclusionMode.Ignore
+        WlrLayershell.layer: WlrLayer.Top
+        color: "transparent"
+        QuickSettingsDrawer {
+            x: 12
+            y: 12
+            width: parent.width - 24
+            visible: root.showQuickSettings
+            theme: root.theme
+            dark: root.dark
+            keyboardShown: root.showKeyboard
+            onCloseRequested: root.showQuickSettings = false
+            onToggleThemeRequested: root.dark = !root.dark
+            onToggleKeyboardRequested: root.showKeyboard = !root.showKeyboard
+            onLockRequested: root.lockNow()
+        }
+    }
+
+    PanelWindow {
+        anchors { bottom: true; left: true; right: true }
+        height: 40
+        exclusiveZone: 40
+        WlrLayershell.layer: WlrLayer.Top
+        color: root.theme.bg
+
+        Row {
+            anchors.fill: parent
+            Repeater {
+                model: [
+                    { key: "close", label: root.atHome ? "" : "Close" },
+                    { key: "home", label: "" },
+                    { key: "keys", label: root.atHome ? "" : "Keyboard" }
+                ]
+                delegate: Item {
+                    required property var modelData
+                    objectName: "nav-" + modelData.key
+                    Accessible.role: Accessible.Button
+                    Accessible.name: modelData.key === "home" ? "Home" : modelData.label
+                    width: parent.width / 3
+                    height: 40
+                    Rectangle {
+                        visible: modelData.key === "home"
+                        anchors.centerIn: parent
+                        width: 112
+                        height: 6
+                        radius: 3
+                        color: root.theme.fg
+                    }
+                    Text {
+                        anchors.centerIn: parent
+                        text: modelData.label
+                        color: root.theme.muted
+                        font.family: "Inter"
+                        font.pixelSize: 14
+                    }
+                    MouseArea {
+                        anchors.fill: parent
+                        onClicked: {
+                            if (modelData.key === "home") root.goHome();
+                            else if (root.atHome) return;
+                            else if (modelData.key === "keys") root.showKeyboard = !root.showKeyboard;
+                            else { Hyprland.dispatch("killactive"); root.goHome(); }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    PanelWindow {
+        visible: root.showKeyboard && !root.showLockScreen
+        anchors { bottom: true; left: true; right: true }
+        height: 256
+        exclusiveZone: 256
+        WlrLayershell.layer: WlrLayer.Top
+        color: root.theme.bg
+        VirtualKeyboard {
+            x: 4
+            width: parent.width - 8
+            theme: root.theme
+            dark: root.dark
+            onKeyPressed: text => root.typeKey(text)
+            onBackspacePressed: Hyprland.dispatch("sendshortcut ,BackSpace")
+            onEnterPressed: Hyprland.dispatch("sendshortcut ,Return")
+            onHideRequested: root.showKeyboard = false
+        }
+    }
+
+    PanelWindow {
+        visible: root.showLockScreen
+        anchors { top: true; bottom: true; left: true; right: true }
+        exclusionMode: ExclusionMode.Ignore
+        WlrLayershell.layer: WlrLayer.Overlay
+        WlrLayershell.keyboardFocus: WlrKeyboardFocus.Exclusive
+        color: "#000000"
+
+        LockScreen {
             x: root.healthyViewport.x
             y: root.healthyViewport.y
             width: root.healthyViewport.width
             height: root.healthyViewport.height
-            clip: true
-            color: root.theme.bg
-
-            // Subtle British Admiralty backdrop depth gradient so Liquid Glass rims shine
-            Rectangle {
-                anchors.fill: parent
-                visible: root.effectiveGlass
-                gradient: Gradient {
-                    GradientStop { position: 0.0; color: Qt.rgba(0.004, 0.129, 0.412, root.dark ? 0.36 : 0.08) }
-                    GradientStop { position: 0.55; color: "transparent" }
-                    GradientStop { position: 1.0; color: Qt.rgba(0.784, 0.063, 0.180, root.dark ? 0.14 : 0.05) }
-                }
-            }
-
-            // Top Floating Liquid Glass Status Pill (tap to open Quick Settings)
-            Rectangle {
-                id: statusBar
-                objectName: "status-bar"
-                Accessible.role: Accessible.StatusBar
-                Accessible.name: "Status Pill"
-                anchors.top: parent.top
-                anchors.topMargin: 12
-                anchors.left: parent.left
-                anchors.right: parent.right
-                anchors.leftMargin: 14
-                anchors.rightMargin: 14
-                height: 46
-                radius: root.effectiveGlass ? 22 : 12
-                color: root.effectiveGlass
-                    ? Qt.rgba(0.043, 0.102, 0.220, root.dark ? 0.48 : 0.78)
-                    : root.theme.surface
-                border.width: root.effectiveGlass ? 0 : 1
-                border.color: root.theme.border
-
-                MobileGlassRim {
-                    radius: statusBar.radius
-                    dark: root.dark
-                    glassActive: root.effectiveGlass
-                    shadow: true
-                }
-
-                Row {
-                    anchors.fill: parent
-                    anchors.leftMargin: 14
-                    anchors.rightMargin: 14
-                    spacing: 10
-
-                    Image {
-                        source: root.brandLogoPath
-                        width: 20
-                        height: 20
-                        fillMode: Image.PreserveAspectFit
-                        anchors.verticalCenter: parent.verticalCenter
-                        asynchronous: true
-                    }
-
-                    Text {
-                        anchors.verticalCenter: parent.verticalCenter
-                        text: "OSmund • " + root.mobileState.device_codename
-                        color: root.theme.fg
-                        font.family: "Inter"
-                        font.pixelSize: 12
-                        font.weight: Font.DemiBold
-                    }
-
-                    Item { width: 10; height: 1 }
-
-                    Text {
-                        anchors.verticalCenter: parent.verticalCenter
-                        text: root.mobileState.refresh_hz + "Hz  •  AI " + root.mobileState.ai_ram_mb + "MB  •  " + root.mobileState.battery_pct + "%"
-                        color: root.theme.muted
-                        font.family: "JetBrains Mono"
-                        font.pixelSize: 11
-                    }
-                }
-
-                MouseArea {
-                    anchors.fill: parent
-                    onClicked: root.showQuickSettings = !root.showQuickSettings
-                }
-            }
-
-            // Primary Calm Liquid Glass Home Surface
-            Column {
-                anchors.top: statusBar.bottom
-                anchors.topMargin: 14
-                anchors.left: parent.left
-                anchors.right: parent.right
-                anchors.leftMargin: 16
-                anchors.rightMargin: 16
-                spacing: 14
-
-                PaymentSandboxCard {
-                    width: parent.width
-                    theme: root.theme
-                    dark: root.dark
-                    liquidGlass: root.effectiveGlass
-                    paymentRailLabel: root.mobileState.payment_rail
-                    attestationState: root.mobileState.boot_state
-                    screenUnlocked: !root.showLockScreen
-                    nfcArmed: root.mobileState.nfc_armed
-                    disarmSecondsRemaining: root.mobileState.nfc_armed ? 15 : 0
-                    onToggleArmRequested: {
-                        root.mobileState.nfc_armed = !root.mobileState.nfc_armed;
-                    }
-                }
-
-                // Zero-Emulation Dual-Ecosystem Runtime & Privacy Telemetry Strip
-                Row {
-                    width: parent.width
-                    spacing: 10
-
-                    Repeater {
-                        model: [
-                            { label: "Host OS", state: "Native Linux" },
-                            { label: "Apple + Android", state: root.mobileState.cpu_emulation ? "Emulated" : "AOT Native" },
-                            { label: "Local AI", state: root.mobileState.ai_ram_mb === 0 ? "0 MB" : (root.mobileState.ai_ram_mb + " MB") }
-                        ]
-
-                        delegate: Rectangle {
-                            width: (parent.width - 20) / 3
-                            height: 62
-                            radius: root.effectiveGlass ? 18 : 12
-                            color: root.effectiveGlass
-                                ? Qt.rgba(0.043, 0.102, 0.220, root.dark ? 0.36 : 0.72)
-                                : root.theme.surface
-                            border.width: root.effectiveGlass ? 0 : 1
-                            border.color: root.theme.border
-
-                            MobileGlassRim {
-                                radius: parent.radius
-                                dark: root.dark
-                                glassActive: root.effectiveGlass
-                                shadow: false
-                            }
-
-                            Column {
-                                anchors.centerIn: parent
-                                spacing: 3
-                                Text {
-                                    anchors.horizontalCenter: parent.horizontalCenter
-                                    text: modelData.label
-                                    color: root.theme.muted
-                                    font.family: "Inter"
-                                    font.pixelSize: 11
-                                }
-                                Text {
-                                    anchors.horizontalCenter: parent.horizontalCenter
-                                    text: modelData.state
-                                    color: root.theme.fg
-                                    font.family: "JetBrains Mono"
-                                    font.pixelSize: 12
-                                    font.weight: Font.DemiBold
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            // Quick Settings Liquid Glass Overlay (Top-Right Pull)
-            QuickSettingsDrawer {
-                id: quickSettingsDrawer
-                visible: root.showQuickSettings && !root.showLockScreen
-                anchors.top: statusBar.bottom
-                anchors.topMargin: 10
-                anchors.left: parent.left
-                anchors.right: parent.right
-                anchors.leftMargin: 14
-                anchors.rightMargin: 14
-                theme: root.theme
-                dark: root.dark
-                liquidGlass: root.effectiveGlass
-                onCloseRequested: root.showQuickSettings = false
-                onToggleThemeRequested: root.toggleThemePalette()
-                onToggleLiquidGlassRequested: root.mobileState.liquid_glass = !root.mobileState.liquid_glass
-            }
-
-            // Unified App Launcher Overlay (Bottom Swipe Up)
-            AppLauncherGrid {
-                visible: root.showAppLauncher && !root.showLockScreen
-                anchors.bottom: mobileDock.top
-                anchors.bottomMargin: 12
-                anchors.left: parent.left
-                anchors.right: parent.right
-                anchors.leftMargin: 14
-                anchors.rightMargin: 14
-                theme: root.theme
-                dark: root.dark
-                liquidGlass: root.effectiveGlass
-                onCloseRequested: root.showAppLauncher = false
-                onAppLaunched: root.showAppLauncher = false
-            }
-
-            // Native Wayland Zero-Telemetry Virtual Keyboard Overlay
-            VirtualKeyboard {
-                visible: root.showKeyboard && !root.showLockScreen
-                anchors.bottom: gestureBar.top
-                anchors.bottomMargin: 10
-                anchors.left: parent.left
-                anchors.right: parent.right
-                anchors.leftMargin: 8
-                anchors.rightMargin: 8
-                theme: root.theme
-                dark: root.dark
-                liquidGlass: root.effectiveGlass
-                onHideRequested: root.showKeyboard = false
-            }
-
-            // Floating Apple-Grade Liquid Glass Mobile Dock
-            Rectangle {
-                id: mobileDock
-                objectName: "mobile-dock"
-                Accessible.role: Accessible.ToolBar
-                Accessible.name: "Liquid Glass Mobile Dock"
-                visible: !root.showKeyboard
-                anchors.bottom: gestureBar.top
-                anchors.bottomMargin: 14
-                anchors.horizontalCenter: parent.horizontalCenter
-                width: parent.width - 36
-                height: 70
-                radius: root.effectiveGlass ? 26 : 16
-                color: root.effectiveGlass
-                    ? Qt.rgba(0.043, 0.102, 0.220, root.dark ? 0.48 : 0.78)
-                    : root.theme.surface
-                border.width: root.effectiveGlass ? 0 : 1
-                border.color: root.theme.border
-
-                MobileGlassRim {
-                    radius: mobileDock.radius
-                    dark: root.dark
-                    glassActive: root.effectiveGlass
-                    shadow: true
-                }
-
-                Row {
-                    anchors.centerIn: parent
-                    spacing: 12
-
-                    Repeater {
-                        model: [
-                            { key: "apps", title: "Apps", badge: "AOT/ELF" },
-                            { key: "quick", title: "Privacy", badge: "Kills" },
-                            { key: "kbd", title: "Keys", badge: "Offline" },
-                            { key: "lock", title: "Lock", badge: "PIN" }
-                        ]
-
-                        delegate: Rectangle {
-                            required property var modelData
-                            objectName: "dock-" + modelData.key
-                            Accessible.role: Accessible.Button
-                            Accessible.name: modelData.title
-                            width: 92
-                            height: 48
-                            radius: 14
-                            color: Qt.rgba(1, 1, 1, root.dark ? 0.08 : 0.18)
-
-                            Column {
-                                anchors.centerIn: parent
-                                spacing: 1
-                                Text {
-                                    anchors.horizontalCenter: parent.horizontalCenter
-                                    text: modelData.title
-                                    color: root.theme.fg
-                                    font.family: "Inter"
-                                    font.pixelSize: 12
-                                    font.weight: Font.DemiBold
-                                }
-                                Text {
-                                    anchors.horizontalCenter: parent.horizontalCenter
-                                    text: modelData.badge
-                                    color: root.theme.muted
-                                    font.family: "JetBrains Mono"
-                                    font.pixelSize: 10
-                                }
-                            }
-
-                            MouseArea {
-                                anchors.fill: parent
-                                onClicked: {
-                                    if (modelData.key === "apps") root.showAppLauncher = !root.showAppLauncher;
-                                    else if (modelData.key === "quick") root.showQuickSettings = !root.showQuickSettings;
-                                    else if (modelData.key === "kbd") root.showKeyboard = !root.showKeyboard;
-                                    else if (modelData.key === "lock") {
-                                        root.mobileState.nfc_armed = false;
-                                        root.showLockScreen = true;
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            // Bottom Edge Gesture Pill (Swipe up = Home/Apps, Hold = Overview)
-            Rectangle {
-                id: gestureBar
-                objectName: "gesture-bar"
-                Accessible.role: Accessible.Pane
-                Accessible.name: "Bottom Gesture Pill"
-                anchors.bottom: parent.bottom
-                anchors.bottomMargin: 10
-                anchors.horizontalCenter: parent.horizontalCenter
-                width: 132
-                height: 5
-                radius: 3
-                color: root.theme.muted
-                opacity: 0.72
-            }
-
-            // Full-Screen Liquid Glass Lock Screen (PIN Gate, NFC Blocked)
-            LockScreen {
-                anchors.fill: parent
-                visible: root.showLockScreen
-                theme: root.theme
-                dark: root.dark
-                liquidGlass: root.effectiveGlass
-                brandLogoPath: root.brandLogoPath
-                deviceLabel: root.mobileState.device_name + " • Native Linux"
-                onUnlocked: {
-                    root.showLockScreen = false;
-                    root.mobileState.screen_unlocked = true;
-                }
-            }
+            visible: root.showLockScreen
+            theme: root.theme
+            dark: root.dark
+            brandLogoPath: root.dark ? "/usr/share/osmund/brand/svg/osmund-logo-dark.svg" : "/usr/share/osmund/brand/svg/osmund-logo-light.svg"
+            onUnlocked: { root.showLockScreen = false; root.goHome(); }
         }
-
         // Explicit OLED Black Dead-Zone Overlays (swallow phantom ghost touches on broken digitizers)
         Repeater {
             model: root.displaySafeArea.enabled ? (root.displaySafeArea.dead_zones || []) : []

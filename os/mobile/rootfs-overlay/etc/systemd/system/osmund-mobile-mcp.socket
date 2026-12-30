@@ -1,0 +1,13 @@
+[Unit]
+Description=OSmund Mobile Core Semantic MCP Socket (/run/osmund/mobile-mcp.sock)
+Documentation=https://osmund.uk/mobile/
+
+[Socket]
+ListenStream=/run/osmund/mobile-mcp.sock
+SocketMode=0660
+DirectoryMode=0755
+RuntimeDirectory=osmund
+RuntimeDirectoryPreserve=yes
+
+[Install]
+WantedBy=sockets.target

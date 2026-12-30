@@ -1,0 +1,191 @@
+#!/usr/bin/python3
+# SPDX-License-Identifier: MIT
+"""Root side of OSmund Mobile's first-time setup.
+
+  mobile-setup wifi-list              nearby networks, as JSON
+  mobile-setup wifi-connect           {"ssid", "password"} on stdin
+  mobile-setup create                 {"name", "pin", "theme", "timezone"} on stdin
+  mobile-setup fingerprint            enrol a finger; prints fprintd's progress lines
+  mobile-setup finish                 end setup and go to the lock screen
+
+The setup screen runs as an unprivileged user that may run only this file, and
+only until setup is finished. Secrets arrive on stdin, never as arguments.
+"""
+import json, os, pathlib, pwd, re, subprocess, sys
+
+ROOT = pathlib.Path(os.environ.get("OSMUND_SETUP_ROOT", "/")) if os.geteuid() else pathlib.Path("/")
+DONE = ROOT / "var/lib/osmund/setup-done"
+USER = ROOT / "var/lib/osmund/setup-user"
+GROUPS = ("video", "audio", "input", "render", "netdev", "plugdev", "sudo")
+THEMES = ("dark", "light")
+
+
+class SetupError(Exception):
+    pass
+
+
+def run(argv, stdin=None):
+    r = subprocess.run(argv, input=stdin, text=True, capture_output=True)
+    if r.returncode:
+        # Tool output can echo what it was given, so only the tool is named
+        raise SetupError(f"{os.path.basename(argv[0])} failed ({r.returncode})")
+    return r.stdout
+
+
+def login_name(full):
+    """'Jordan Hall' -> 'jordan'. Always a name useradd accepts."""
+    import unicodedata
+    ascii_ = unicodedata.normalize("NFKD", full).encode("ascii", "ignore").decode().lower()
+    first = re.sub(r"[^a-z0-9]", "", (ascii_.split() or [""])[0]).lstrip("0123456789")[:30]
+    return first or "me"
+
+
+def check(req):
+    name = str(req.get("name", "")).strip()
+    if not name or len(name) > 60 or re.search(r"[:,\x00-\x1f\x7f]", name):
+        raise SetupError("Enter a name of up to 60 characters, without : or ,")
+    pin = str(req.get("pin", ""))
+    if not re.fullmatch(r"[0-9]{4,16}", pin):
+        raise SetupError("The PIN needs 4 to 16 digits")
+    if len(set(pin)) == 1 or pin in "01234567890123456" or pin in "98765432109876543":
+        raise SetupError("That PIN is too easy to guess")
+    theme = req.get("theme", "dark")
+    if theme not in THEMES:
+        raise SetupError("Unknown theme")
+    zone = str(req.get("timezone", "Europe/London"))
+    if not re.fullmatch(r"[A-Za-z0-9_+-]+(/[A-Za-z0-9_+-]+){0,2}", zone) or \
+       not (pathlib.Path("/usr/share/zoneinfo") / zone).is_file():
+        raise SetupError("Unknown time zone")
+    return name, pin, theme, zone
+
+
+def wifi_list():
+    out = run(["nmcli", "-t", "-e", "yes", "-f", "SSID,SIGNAL,SECURITY", "device", "wifi", "list"])
+    best = {}
+    for line in out.splitlines():
+        parts = [p.replace("\\:", ":").replace("\\\\", "\\") for p in re.split(r"(?<!\\):", line)]
+        if len(parts) != 3 or not parts[0]:
+            continue
+        sig = int(parts[1] or 0)
+        if parts[0] not in best or sig > best[parts[0]]["signal"]:
+            best[parts[0]] = {"ssid": parts[0], "signal": sig, "secure": parts[2] not in ("", "--")}
+    return sorted(best.values(), key=lambda n: -n["signal"])[:12]
+
+
+def wifi_connect(req):
+    ssid, pw = str(req.get("ssid", "")), str(req.get("password", ""))
+    if not 1 <= len(ssid.encode()) <= 32 or re.search(r"[\x00-\x1f]", ssid):
+        raise SetupError("Choose a network")
+    if pw and not 8 <= len(pw) <= 64:
+        raise SetupError("Wi-Fi passwords have 8 to 64 characters")
+    # --ask reads the password from stdin
+    argv = ["nmcli"] + (["--ask"] if pw else []) + ["--wait", "25", "device", "wifi", "connect", ssid]
+    try:
+        run(argv, stdin=pw + "\n" if pw else None)
+    except SetupError:
+        raise SetupError("Couldn't join that network. Check the password.")
+
+
+def write(path, text, mode=0o644):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".new")
+    tmp.write_text(text)
+    tmp.chmod(mode)
+    os.replace(tmp, path)
+
+
+def made_user():
+    """The user this setup already made, if it got that far."""
+    try:
+        user = USER.read_text().strip()
+        pwd.getpwnam(user)
+        return user
+    except (OSError, KeyError):
+        return None
+
+
+def has_reader(user):
+    """True only if Linux can use a fingerprint reader on this phone."""
+    try:
+        r = subprocess.run(["fprintd-list", user], text=True, capture_output=True, timeout=10)
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return r.returncode == 0 and "No devices" not in r.stdout + r.stderr
+
+
+def create(req):
+    name, pin, theme, zone = check(req)
+    user = made_user()
+    if user:
+        run(["usermod", "--comment", name, user])
+    else:
+        user = login_name(name)
+        taken = {p.pw_name for p in pwd.getpwall()}
+        while user in taken:
+            user += "1"
+        run(["useradd", "--create-home", "--shell", "/bin/bash", "--comment", name, user])
+        write(USER, user + "\n", 0o600)
+    import grp
+    present = {g.gr_name for g in grp.getgrall()}
+    run(["usermod", "--append", "--groups", ",".join(g for g in GROUPS if g in present), user])
+    run(["chpasswd"], stdin=f"{user}:{pin}\n")
+
+    link = ROOT / "etc/localtime"
+    link.unlink(missing_ok=True)
+    link.symlink_to(f"/usr/share/zoneinfo/{zone}")
+    write(ROOT / "etc/timezone", zone + "\n")
+    write(ROOT / "etc/osmund/mobile/theme", theme + "\n")
+    write(USER, user + "\n", 0o600)
+    return {"user": user, "fingerprint": has_reader(user)}
+
+
+def fingerprint():
+    user = made_user()
+    if not user:
+        raise SetupError("Choose a name and PIN first")
+    sys.stdout.flush()
+    os.execvp("fprintd-enroll", ["fprintd-enroll", "-f", "right-index-finger", user])
+
+
+def finish():
+    user = made_user()
+    if not user:
+        raise SetupError("Choose a name and PIN first")
+    write(ROOT / "etc/systemd/system/osmund-phone.service.d/user.conf",
+          f"[Service]\nUser={user}\nEnvironment=OSMUND_PHONE_MODE=phone\n")
+    # Last, so an interrupted setup starts again instead of leaving a phone nobody can open
+    write(DONE, "1\n")
+    (ROOT / "etc/sudoers.d/osmund-setup").unlink(missing_ok=True)
+    run(["systemctl", "daemon-reload"])
+    run(["systemctl", "--no-block", "restart", "osmund-phone.service"])
+    return {"user": user}
+
+
+def main():
+    what = sys.argv[1] if len(sys.argv) == 2 else ""
+    try:
+        if DONE.exists():
+            raise SetupError("This phone is already set up")
+        if what == "wifi-list":
+            out = {"ok": True, "networks": wifi_list()}
+        elif what == "fingerprint":
+            fingerprint()
+        elif what == "finish":
+            out = {"ok": True, **finish()}
+        elif what in ("wifi-connect", "create"):
+            req = json.loads(sys.stdin.read(4096) or "{}")
+            if not isinstance(req, dict):
+                raise SetupError("Bad request")
+            out = {"ok": True, **((wifi_connect if what == "wifi-connect" else create)(req) or {})}
+        else:
+            raise SetupError("Unknown request")
+    except SetupError as e:
+        out = {"ok": False, "error": str(e)}
+    except (ValueError, OSError) as e:
+        out = {"ok": False, "error": f"Setup couldn't continue ({type(e).__name__})"}
+    print(json.dumps(out))
+    return 0 if out["ok"] else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -19,7 +19,7 @@
     .\scripts\obuntu-windows.ps1
 
 .EXAMPLE
-    # Unattended workstation apply with Obuntu Obsidian theme (Overlay mode):
+    # Unattended workstation apply with OSmund Obsidian theme (Overlay mode):
     .\scripts\obuntu-windows.ps1 -Defaults -Profile workstation -Theme obuntu-obsidian
 
 .EXAMPLE

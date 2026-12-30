@@ -26,6 +26,7 @@ use osmund_mobile::mcp_server::{
     run_mcp_selftest, serve_mobile_semantic_mcp_stdio, serve_mobile_semantic_mcp_unix_socket,
 };
 use osmund_mobile::nfcd::run_nfcd_selftest;
+use osmund_mobile::ota::{render_ota_status_json, OtaStateSnapshot};
 use osmund_mobile::payments::{evaluate_uk_payments, UK_BANK_COMPATIBILITY};
 use osmund_mobile::safe_area::{parse_dead_zone_spec, DisplaySafeArea, EdgeInsets};
 use osmund_mobile::sandbox::{
@@ -34,7 +35,10 @@ use osmund_mobile::sandbox::{
 };
 use osmund_mobile::semantic_ui::MobileUiScene;
 use osmund_mobile::shell_wm::{render_shell_state_json, render_wm_mobile_config};
-use osmund_mobile::wallet::{evaluate_google_and_apple_wallet, WalletPassFormat};
+use osmund_mobile::wallet::{
+    evaluate_google_and_apple_wallet, render_wallet_apps_json, WalletPassFormat,
+    INSTALLABLE_WALLET_APPS,
+};
 use osmund_mobile::MobileAdapter;
 
 fn main() -> ExitCode {
@@ -70,6 +74,49 @@ fn run(args: Vec<String>) -> Result<(), String> {
         "wallet" => {
             let parsed = parse_device_args(rest)?;
             cmd_wallet(&parsed.device, parsed.track)
+        }
+        "wallet-apps" => {
+            let parsed = parse_device_args(rest)?;
+            if parsed.json_mode {
+                print!("{}", render_wallet_apps_json());
+            } else {
+                println!("OSmund Mobile Installable UK Wallet, Wearable EMV & Banking Apps:");
+                for app in INSTALLABLE_WALLET_APPS {
+                    let tap = if app.uk_contactless_on_native_linux {
+                        "TAP-TO-PAY-OK"
+                    } else {
+                        "PASS/APP     "
+                    };
+                    println!(
+                        "  [{tap}] {:<28} ({:<20}) — {}",
+                        app.name,
+                        app.kind.as_str(),
+                        app.summary
+                    );
+                }
+            }
+            Ok(())
+        }
+        "ota" => {
+            let state = OtaStateSnapshot::default();
+            if rest.iter().any(|a| a == "--json") {
+                print!("{}", render_ota_status_json(&state));
+            } else {
+                println!(
+                    "OSmund Mobile OTA ({}, channel: {}, active slot: {})",
+                    state.current_version,
+                    state.channel,
+                    state.active_slot.as_str()
+                );
+                println!(
+                    "  Tier 1 (Live Hot-Swap): Shell, QML UI, all 33 themes, CLI — ZERO reboot"
+                );
+                println!(
+                    "  Tier 2 (A/B Background): Kernel & rootfs staged to slot '{}' — zero forced reboots",
+                    state.active_slot.inactive().as_str()
+                );
+            }
+            Ok(())
         }
         "nfcd-selftest" => {
             let msg = run_nfcd_selftest()?;

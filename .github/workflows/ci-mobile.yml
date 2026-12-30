@@ -8,6 +8,7 @@ on:
       - 'core/crates/**'
       - 'core/themes/**'
       - 'core/brand/**'
+      - 'core/ui/quickshell/**'
       - 'runtimes/abi-core/**'
       - '.github/workflows/ci-mobile.yml'
   pull_request:
@@ -16,6 +17,7 @@ on:
       - 'core/crates/**'
       - 'core/themes/**'
       - 'core/brand/**'
+      - 'core/ui/quickshell/**'
       - 'runtimes/abi-core/**'
       - '.github/workflows/ci-mobile.yml'
 
@@ -48,9 +50,10 @@ jobs:
       - name: Run osmund-mobile unit & integration tests
         run: cargo test --manifest-path os/mobile/Cargo.toml --all-targets
 
-      - name: Validate device manifests, canonical theme parity, Liquid Glass QML, WebUSB & Wallet specs
+      - name: Validate device manifests, canonical theme parity, Liquid Glass QML, WebUSB, helpers & Wallet specs
         run: |
           python3 core/scripts/generate-themes.py --check
+          python3 os/mobile/tests/test-mobile-helpers.py
           python3 os/mobile/tests/test-mobile-profiles.py
           node os/mobile/tests/test-gesture-physics.mjs
           node os/mobile/tests/test-webusb-fastboot.mjs
@@ -90,7 +93,7 @@ jobs:
             test -f "$TMPDIR/out/$dev/etc/osmund/mobile/wallet-report.txt"
             test -f "$TMPDIR/out/$dev/etc/systemd/system/osmund-android-sandbox.slice"
             test -f "$TMPDIR/out/$dev/etc/nftables.d/99-osmund-android-sandbox.nft"
-            test -f "$TMPDIR/out/$dev/usr/share/osmund/mobile/shell/MobileGlassRim.qml"
+            test -f "$TMPDIR/out/$dev/usr/share/osmund/mobile/shell/MobileShell.qml"
             test -f "$TMPDIR/out/$dev/usr/share/osmund/brand/svg/osmund-logo-dark.svg"
             jq -e '.host_os == "native-linux" and .cpu_emulation == false and .liquid_glass == true and .ai_ram_mb == 0 and .telemetry_disabled == true' \
               "$TMPDIR/out/$dev/run/osmund/mobile-state.json" >/dev/null
@@ -110,6 +113,10 @@ jobs:
   qemu-arm64-boot-and-image:
     name: Build Real ARM64 OS Images (boot.img + rootfs.img) & QEMU ARM64 Boot Test
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
     steps:
       - uses: actions/checkout@v4
 
@@ -161,15 +168,36 @@ jobs:
             --osmund-bin "$PWD/os/mobile/target/aarch64-unknown-linux-musl/release/osmund-mobile" \
             --image-dir "$PWD/os/mobile/out/ci-arm64"
 
-      - name: Upload verified OSmund Mobile ARM64 boot artifacts
+      - name: Build zero-restart live OTA bundle (osmund-mobile-ota-live.tar.gz)
+        run: |
+          set -euo pipefail
+          OUT_DIR="os/mobile/out/ci-arm64/out/google-raven"
+          tar -czf "${OUT_DIR}/osmund-mobile-ota-live.tar.gz" -C core/ui/quickshell .
+          (cd "${OUT_DIR}" && sha256sum osmund-mobile-ota-live.tar.gz >> SHA256SUMS)
+
+      - name: Upload verified OSmund Mobile ARM64 boot & OTA artifacts
         uses: actions/upload-artifact@v4
         with:
           name: osmund-mobile-google-raven-arm64-images
+          if-no-files-found: error
           path: |
             os/mobile/out/ci-arm64/out/google-raven/boot.img
             os/mobile/out/ci-arm64/out/google-raven/vendor_boot.img
+            os/mobile/out/ci-arm64/out/google-raven/rootfs.img
             os/mobile/out/ci-arm64/out/google-raven/rootfs.squashfs
+            os/mobile/out/ci-arm64/out/google-raven/osmund-mobile-ota-live.tar.gz
             os/mobile/out/ci-arm64/out/google-raven/SHA256SUMS
             os/mobile/out/ci-arm64/out/google-raven/image-manifest.json
             os/mobile/out/ci-arm64/out/google-raven/qemu-boot.log
-          retention-days: 7
+          retention-days: 14
+
+      - name: Generate Sigstore SLSA build provenance attestations (gh attestation verify)
+        if: github.event_name == 'push'
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: |
+            os/mobile/out/ci-arm64/out/google-raven/boot.img
+            os/mobile/out/ci-arm64/out/google-raven/vendor_boot.img
+            os/mobile/out/ci-arm64/out/google-raven/rootfs.img
+            os/mobile/out/ci-arm64/out/google-raven/osmund-mobile-ota-live.tar.gz
+            os/mobile/out/ci-arm64/out/google-raven/SHA256SUMS

@@ -1,23 +1,14 @@
 [Unit]
-Description=OSmund Mobile Native Semantic UI MCP IPC Server (0 Vision Tokens, <1 ms Local)
-Documentation=https://osmund.uk/mobile/
-After=osmund-mobiled.service
-PartOf=osmund-mobile-shell.service
+Description=OSmund Mobile Core Zero-Vision Semantic MCP Server (on-demand, 0 MiB idle)
+After=osmund-phone.service
 
 [Service]
 Type=simple
-ExecStart=/usr/local/bin/osmund-mobile mcp --socket /run/osmund/mobile-mcp.sock --ipc-dir /run/osmund
+ExecStart=/usr/local/bin/osmund-mobile mcp --unix-socket /run/osmund/mobile-mcp.sock --device google-raven
 Restart=on-failure
-RestartSec=2s
-RuntimeDirectory=osmund
-RuntimeDirectoryPreserve=yes
+RestartSec=2
 NoNewPrivileges=yes
 PrivateTmp=yes
 ProtectSystem=strict
-ProtectHome=yes
 ReadWritePaths=/run/osmund
-MemoryMax=24M
-CPUQuota=15%
-
-[Install]
-WantedBy=multi-user.target
+MemoryMax=48M

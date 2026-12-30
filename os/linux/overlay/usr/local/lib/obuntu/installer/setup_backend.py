@@ -415,7 +415,7 @@ def load_themes(themes_dir: pathlib.Path | None = None) -> list[dict[str, Any]]:
     if not items:
         items.append({
             "id": "obuntu-obsidian",
-            "name": "Obuntu Obsidian",
+            "name": "OSmund Obsidian",
             "appearance": "dark",
             "bg": "#0b0e14",
             "surface": "#141a24",

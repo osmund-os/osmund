@@ -23,7 +23,7 @@ RUN (for i in 1 2 3 4 5; do apt-get -o Acquire::Retries=3 update && break; sleep
     && rm -rf /var/lib/apt/lists/*
 
 RUN ARCH="$(dpkg --print-architecture)" \
-    && if [ "$ARCH" = "arm64" ]; then BLOOD_ARCH="aarch64"; else BLOOD_ARCH="x86_64"; fi \
+    && if [ "$ARCH" = "arm64" ]; then BLOOD_ARCH="arm64"; else BLOOD_ARCH="x86_64"; fi \
     && curl -fsSL "https://github.com/anomalyco/blood/releases/download/v${BLOOD_VERSION}/blood-${BLOOD_VERSION}-linux-${BLOOD_ARCH}.tar.gz" -o /tmp/blood.tar.gz \
     && mkdir -p /opt/blood \
     && tar -xzf /tmp/blood.tar.gz -C /opt/blood \

@@ -25,6 +25,39 @@ Singleton {
     })
     property bool dark: true
 
+    // OSmund Mobile runs this same shell with OSMUND_FORM=phone. The form only makes the shared tokens
+    // below touch-sized and panels as wide as the screen; colours, fonts and shapes are the desktop's.
+    readonly property bool phone: Quickshell.env("OSMUND_FORM") === "phone"
+    readonly property int phonePanelW: (t.phone && Quickshell.screens.length ? Quickshell.screens[0].width : 480) - 16
+    readonly property string brandDir: Quickshell.env("OSMUND_BRAND_DIR") || "/usr/share/osmund/brand"
+    // Active theme ID + optional theme wallpaper (from shell.json) + user custom image (from appearance.json).
+    // All 33 OSmund desktop themes and any user-selected image work natively on phone & tablet.
+    property string themeId: "osmund-admiralty"
+    property string themeWallpaper: ""
+    property string customWallpaper: ""
+    function _fileUrl(p) {
+        if (!p) return "";
+        return (p.startsWith("file://") || p.startsWith("http://") || p.startsWith("https://")) ? p : ("file://" + p);
+    }
+    readonly property string phoneWallpaper: t.customWallpaper !== "" ? t._fileUrl(t.customWallpaper)
+        : t.themeWallpaper !== "" ? t._fileUrl(t.themeWallpaper)
+        : ("file://" + t.brandDir + "/wallpapers/" + (t.dark ? "osmund-admiralty-phone.png" : "osmund-dover-chalk-phone.png"))
+    // The two looks a phone starts with, from `core/themes/manifest.json` (a theme in shell.json still wins)
+    readonly property var admiralty: ({
+        bg: "#040b1c", surface: "#06132e", fg: "#f8fafc", muted: "#94a3b8", accent: "#c8102e", accent2: "#012169",
+        border: "#1e3e82", red: "#c8102e", green: "#22c55e", yellow: "#d97706", cyan: "#3b82f6"
+    })
+    readonly property var doverChalk: ({
+        bg: "#f7f5f0", surface: "#efece4", fg: "#0d1b2a", muted: "#4b5b6b", accent: "#c8102e", accent2: "#012169",
+        border: "#d8d2c5", red: "#c8102e", green: "#2e5e4e", yellow: "#9a6b20", cyan: "#2b5f75"
+    })
+    signal fieldTapped()               // a text box was tapped: the phone shows its keyboard
+    function setLook(isDark) {
+        t.dark = isDark;
+        t.glass = null;
+        t.c = t.readable(isDark ? t.admiralty : t.doverChalk);
+    }
+
     // Glass surfaces: a theme's optional [glass] table (obuntu-theme-set cleans it and leaves it out in Power
     // saver or with Reduce transparency). null = solid surfaces, and every token below is then exactly
     // the plain colour, radius or border the surfaces always had.
@@ -59,17 +92,17 @@ Singleton {
     // Your picks from Appearance > Fonts (obuntu-font) override them.
     property string font: "Inter"
     property string mono: "JetBrains Mono"
-    readonly property int textXs: 10       // captions, key hints
-    readonly property int textSm: 11       // secondary lines, chips, section labels
-    readonly property int textMd: 12       // compact body (dense lists, tables)
-    readonly property int text: 13         // body
-    readonly property int textLg: 15       // panel titles
-    readonly property int textXl: 20       // big numbers
-    readonly property int textDisplay: 26  // hero numbers (battery, score)
+    readonly property int textXs: t.phone ? 12 : 10       // captions, key hints
+    readonly property int textSm: t.phone ? 13 : 11       // secondary lines, chips, section labels
+    readonly property int textMd: t.phone ? 14 : 12       // compact body (dense lists, tables)
+    readonly property int text: t.phone ? 16 : 13         // body
+    readonly property int textLg: t.phone ? 19 : 15       // panel titles
+    readonly property int textXl: t.phone ? 24 : 20       // big numbers
+    readonly property int textDisplay: t.phone ? 34 : 26  // hero numbers (battery, score)
     // Glyph (icon font) sizes
-    readonly property int iconSm: 13
-    readonly property int icon: 16
-    readonly property int iconLg: 20
+    readonly property int iconSm: t.phone ? 16 : 13
+    readonly property int icon: t.phone ? 20 : 16
+    readonly property int iconLg: t.phone ? 24 : 20
 
     // Spacing scale (4 px grid). `gap` / `pad` below are the common picks.
     readonly property int space1: 4
@@ -86,13 +119,13 @@ Singleton {
     readonly property int radiusLg: 14     // panels, windows
     readonly property int gap: 8
     readonly property int pad: 14
-    readonly property int rowH: 36
-    readonly property int controlH: 32     // buttons, inputs
-    readonly property int chipH: 24        // pills and tags
+    readonly property int rowH: t.phone ? 52 : 36
+    readonly property int controlH: t.phone ? 48 : 32     // buttons, inputs
+    readonly property int chipH: t.phone ? 34 : 24        // pills and tags
     // Panel widths: three only. Narrow = a calendar-sized popup, default = most panels, wide = lists with two columns or long rows.
-    readonly property int panelNarrow: 300
-    readonly property int panelW: 340
-    readonly property int panelWide: 400
+    readonly property int panelNarrow: t.phone ? t.phonePanelW : 300
+    readonly property int panelW: t.phone ? t.phonePanelW : 340
+    readonly property int panelWide: t.phone ? t.phonePanelW : 400
 
     // Motion. Reduced motion (appearance.json "reduce_motion": true, set by
     // `obuntu-toggle animations` or OBUNTU_REDUCE_MOTION=1) makes every duration 0,
@@ -252,6 +285,7 @@ Singleton {
             const p = JSON.parse(raw);
             t.font = (p && p.ui_font) || "Inter";
             t.mono = (p && p.mono_font) || "JetBrains Mono";
+            t.customWallpaper = (p && p.wallpaper) ? String(p.wallpaper) : "";
             t.reduceMotion = !!(p && p.reduce_motion) || Quickshell.env("OSMUND_REDUCE_MOTION") === "1" || Quickshell.env("OBUNTU_REDUCE_MOTION") === "1";
         } catch (e) {}
     }
@@ -259,7 +293,9 @@ Singleton {
     function _applyShellTheme(raw) {
         try {
             const parsed = JSON.parse(raw);
+            if (parsed && parsed.id) t.themeId = String(parsed.id);
             if (parsed && parsed.appearance) t.dark = parsed.appearance !== "light";
+            t.themeWallpaper = (parsed && parsed.wallpaper) ? String(parsed.wallpaper) : "";
             if (parsed && parsed.colors) {
                 t.glass = parsed.glass || null;
                 t.c = t.palette(parsed);
@@ -352,5 +388,23 @@ Singleton {
         watchChanges: true
         onFileChanged: reload()
         onLoaded: { t._hasOsmundTheme = true; t._applyShellTheme(text()); }
+    }
+
+    // The look chosen in first-time setup, then the one picked since on this phone
+    property bool _ownLook: false
+    function saveLook(isDark) {
+        t.setLook(isDark);
+        t._ownLook = true;
+        Quickshell.execDetached(["sh", "-c", "mkdir -p \"$1\" && printf '%s\\n' \"$2\" > \"$1/look\"", "_", Quickshell.env("HOME") + "/.config/osmund", isDark ? "dark" : "light"]);
+    }
+    FileView {
+        path: t.phone ? "/etc/osmund/mobile/theme" : ""
+        printErrors: false
+        onLoaded: if (!t._ownLook && !t._hasOsmundTheme) t.setLook(text().trim() !== "light")
+    }
+    FileView {
+        path: t.phone ? Quickshell.env("HOME") + "/.config/osmund/look" : ""
+        printErrors: false
+        onLoaded: if (!t._hasOsmundTheme) { t._ownLook = true; t.setLook(text().trim() !== "light"); }
     }
 }

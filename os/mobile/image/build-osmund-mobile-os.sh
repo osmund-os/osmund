@@ -74,7 +74,7 @@ mkdir -p \
   "${OUT_DEV}" \
   "${ROOTFS_DIR}"/{bin,sbin,dev,proc,sys,tmp,run/osmund,var/lib/osmund/apps,lib/firmware} \
   "${ROOTFS_DIR}"/etc/{osmund/mobile,systemd/system,systemd/sleep.conf.d,nftables.d,udev/rules.d,wireplumber/main.lua.d,NetworkManager/conf.d} \
-  "${ROOTFS_DIR}"/usr/{local/bin,libexec/osmund,share/osmund/mobile/shell,share/osmund/brand/svg} \
+  "${ROOTFS_DIR}"/usr/{local/bin,lib/osmund,libexec/osmund,share/osmund/mobile/shell,share/osmund/mobile/quickshell,share/osmund/brand/svg,share/osmund/brand/wallpapers} \
   "${INITRD_DIR}"/{bin,sbin,dev,proc,sys,newroot,etc}
 
 # 1. Populate real OSmund Mobile Linux OS identity & configuration overlay
@@ -118,8 +118,26 @@ fi
 "${HOST_CLI}" runtimes "${CLI_ARGS[@]}" \
   > "${ROOTFS_DIR}/etc/osmund/mobile/app-runtimes-report.txt"
 
-# Stage full Liquid Glass QML Mobile Shell + official OSmund brand SVGs + profiles + TRUST.md
-cp "${MOBILE_ROOT}/shell/"*.qml "${MOBILE_ROOT}/shell/"*.js "${ROOTFS_DIR}/usr/share/osmund/mobile/shell/"
+# Stage canonical OSmund phone UI (`core/ui/quickshell` with OSMUND_FORM=phone),
+# ALL brand wallpapers, and ALL 33 desktop themes + theme switcher into `/usr/share/osmund/themes/`.
+mkdir -p "${ROOTFS_DIR}/usr/share/osmund/themes" "${ROOTFS_DIR}/usr/local/bin"
+cp -a "${REPO_ROOT}/core/ui/quickshell/." "${ROOTFS_DIR}/usr/share/osmund/mobile/quickshell/"
+cp "${REPO_ROOT}/core/brand/wallpapers/"*.png \
+   "${ROOTFS_DIR}/usr/share/osmund/brand/wallpapers/"
+if [[ -d "${REPO_ROOT}/core/themes/linux" ]]; then
+  cp -a "${REPO_ROOT}/core/themes/linux/." "${ROOTFS_DIR}/usr/share/osmund/themes/"
+fi
+if [[ -d "${REPO_ROOT}/os/linux/overlay/usr/share/obuntu/themes" ]]; then
+  cp -a "${REPO_ROOT}/os/linux/overlay/usr/share/obuntu/themes/." "${ROOTFS_DIR}/usr/share/osmund/themes/"
+fi
+if [[ -f "${REPO_ROOT}/os/linux/overlay/usr/local/bin/obuntu-theme-set" ]]; then
+  cp "${REPO_ROOT}/os/linux/overlay/usr/local/bin/obuntu-theme-set" "${ROOTFS_DIR}/usr/local/bin/osmund-theme-set"
+  chmod 0755 "${ROOTFS_DIR}/usr/local/bin/osmund-theme-set"
+  ln -sf osmund-theme-set "${ROOTFS_DIR}/usr/local/bin/obuntu-theme-set"
+fi
+
+# Keep legacy mobile shell files & official OSmund brand SVGs + profiles + TRUST.md
+cp -L "${MOBILE_ROOT}/shell/"*.qml "${MOBILE_ROOT}/shell/"*.js "${ROOTFS_DIR}/usr/share/osmund/mobile/shell/"
 cp "${REPO_ROOT}/core/brand/svg/osmund-logo-dark.svg" \
    "${REPO_ROOT}/core/brand/svg/osmund-logo-light.svg" \
    "${REPO_ROOT}/core/brand/svg/osmund-wordmark-dark.svg" \
@@ -127,6 +145,7 @@ cp "${REPO_ROOT}/core/brand/svg/osmund-logo-dark.svg" \
    "${ROOTFS_DIR}/usr/share/osmund/brand/svg/"
 cp "${MOBILE_ROOT}/profiles/"*.toml "${ROOTFS_DIR}/etc/osmund/mobile/"
 cp "${REPO_ROOT}/TRUST.md" "${ROOTFS_DIR}/etc/osmund/mobile/TRUST.md"
+chmod 0755 "${ROOTFS_DIR}/usr/lib/osmund/"* 2>/dev/null || true
 
 # Stage target-architecture `osmund-mobile` binary into /usr/local/bin/osmund-mobile
 if [[ -n "${OSMUND_BIN}" && -x "${OSMUND_BIN}" ]]; then

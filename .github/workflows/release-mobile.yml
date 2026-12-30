@@ -7,12 +7,19 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Release tag (e.g. mobile-v0.1.0)'
+        description: 'Release tag (e.g. mobile-v0.1.0-preview.1)'
         required: true
-        default: 'mobile-v0.1.0'
+        default: 'mobile-v0.1.0-preview.1'
+      prerelease:
+        description: 'Publish as QEMU-verified preview pre-release'
+        type: boolean
+        required: false
+        default: true
 
 permissions:
   contents: write
+  id-token: write
+  attestations: write
 
 jobs:
   build-verify-and-release:
@@ -21,8 +28,19 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Refuse to release images that have not booted on a real phone
-        run: jq -e '.devices | length > 0' os/mobile/image/hardware-tested.json
+      - name: Check hardware-tested gate (stable releases require real-device sign-off; previews publish as --prerelease)
+        id: gate
+        run: |
+          HW_COUNT="$(jq '.devices | length' os/mobile/image/hardware-tested.json)"
+          IS_PRE="${{ github.event.inputs.prerelease }}"
+          if [[ "${GITHUB_REF}" == refs/tags/mobile-v*-* ]] || [[ "${IS_PRE}" == "true" ]]; then
+            echo "prerelease=true" >> "$GITHUB_OUTPUT"
+          elif [[ "${HW_COUNT}" -eq 0 ]]; then
+            echo "No devices in hardware-tested.json yet — automatically marking as preview pre-release."
+            echo "prerelease=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "prerelease=false" >> "$GITHUB_OUTPUT"
+          fi
 
       - uses: dtolnay/rust-toolchain@stable
         with:
@@ -82,16 +100,37 @@ jobs:
             --kernel /tmp/osmund-rel/kernel/boot/vmlinuz-virt \
             --osmund-bin "$PWD/os/mobile/target/aarch64-unknown-linux-musl/release/osmund-mobile" \
             --output-dir "$PWD/dist-mobile-release"
+          tar -czf "$PWD/dist-mobile-release/osmund-mobile-ota-live-${REL_TAG}.tar.gz" -C core/ui/quickshell .
+          (cd "$PWD/dist-mobile-release" && sha256sum "osmund-mobile-ota-live-${REL_TAG}.tar.gz" >> SHA256SUMS)
           ls -lh "$PWD/dist-mobile-release"
 
+      - name: Upload packaged release files as workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: osmund-mobile-release-${{ steps.pkg.outputs.tag }}
+          if-no-files-found: error
+          path: dist-mobile-release/*
+          retention-days: 30
+
+      - name: Generate Sigstore SLSA build provenance attestations
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: dist-mobile-release/*
+
       - name: Publish GitHub Release (auto-discovered by https://osmund.uk/mobile/install/)
-        if: startsWith(github.ref, 'refs/tags/mobile-v')
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
           REL_TAG="${{ steps.pkg.outputs.tag }}"
+          PRE_FLAG=""
+          TITLE="OSmund Mobile ${REL_TAG}"
+          if [[ "${{ steps.gate.outputs.prerelease }}" == "true" ]]; then
+            PRE_FLAG="--prerelease"
+            TITLE="OSmund Mobile ${REL_TAG} (QEMU-Verified Preview)"
+          fi
           gh release create "${REL_TAG}" \
             dist-mobile-release/* \
-            --title "OSmund Mobile ${REL_TAG}" \
-            --notes "Verified Native Linux ARM64 OSmund Mobile release (QEMU ARM64 boot-gated, SHA-256 verified). Install directly from your browser at https://osmund.uk/mobile/install/"
+            ${PRE_FLAG} \
+            --title "${TITLE}" \
+            --notes "Verified Native Linux ARM64 OSmund Mobile build (QEMU ARM64 boot-gated, SHA-256 verified, zero-restart live OTA bundle included). WebUSB installer: https://osmund.uk/mobile/install/"

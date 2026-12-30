@@ -485,6 +485,13 @@ fn unified_wallet_passes_google_wallet_honesty_and_liquid_glass_power_saver() {
         assert!(fmt.works_natively_on_linux());
     }
 
+    // Curated installable UK wallet & Garmin/Fidesmo wearable catalog
+    let wallet_json = osmund_mobile::wallet::render_wallet_apps_json();
+    assert!(wallet_json.contains("\"garmin-pay\""));
+    assert!(wallet_json.contains("\"fidesmo-pay\""));
+    assert!(wallet_json.contains("\"curve-pay\""));
+    assert!(wallet_json.contains("\"spoofing_forbidden\":true"));
+
     // Native Linux: passes work natively; Google Wallet EMV honestly requires OEM certification
     let w_linux = evaluate_google_and_apple_wallet(
         &raven,
