@@ -279,6 +279,18 @@ class DecodeTests(unittest.TestCase):
         self.assertEqual(dets[1][4], 6)
         self.assertEqual(sd.decode(heat, size, off, stride=4, thresh=0.5)[1:], [])
 
+    def test_int8_model_preferred_over_fp32_in_same_dir(self):
+        with tempfile.TemporaryDirectory(prefix="osmund-det-int8-") as td:
+            d = pathlib.Path(td) / "osmund/models/screen"
+            d.mkdir(parents=True)
+            fp32 = d / "obuntu-screen-det-v1.onnx"
+            int8 = d / "osmund-screen-det-v1-int8.onnx"
+            fp32.write_bytes(b"fp32")
+            with unittest.mock.patch.dict(os.environ, {"XDG_DATA_HOME": td, "OSMUND_SCREEN_DET": "", "OBUNTU_SCREEN_DET": ""}):
+                self.assertEqual(sd.find_model(), fp32)
+                int8.write_bytes(b"int8")
+                self.assertEqual(sd.find_model(), int8)
+
 
 if __name__ == "__main__":
     unittest.main()
