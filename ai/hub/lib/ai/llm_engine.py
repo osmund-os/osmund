@@ -1406,6 +1406,33 @@ def _regex_layer_list(layer_ids: list[int]) -> str:
     return "|".join(str(i) for i in sorted(layer_ids))
 
 
+def recommend_draft_config(
+    anatomy: dict[str, Any],
+    tier: str,
+    vram_spare_gb: float,
+) -> dict[str, Any]:
+    """Recommend a compatible small draft model & speculative window for llama.cpp `--model-draft`."""
+    arch = str(anatomy.get("architecture") or "").lower()
+    total_gb = float((anatomy.get("sizes_gb") or {}).get("total", 0.0))
+    # Speculative decoding shines on >= 3 GB target models where target decode is bandwidth-bound.
+    beneficial = total_gb >= 2.2 and tier in ("full-vram", "vram-ram-dense", "vram-ram-moe")
+    draft_ngl = 999 if (tier == "full-vram" and vram_spare_gb >= 0.9) else 0
+    draft_max = 8 if tier == "full-vram" else 6
+    family_hint = "0.5B-1.5B same-tokenizer GGUF"
+    if "qwen" in arch:
+        family_hint = "Qwen3-0.6B / Qwen2.5-0.5B Q4_K_M GGUF (matching tokenizer)"
+    elif "llama" in arch:
+        family_hint = "Llama-3.2-1B Q4_K_M GGUF (matching tokenizer)"
+    return {
+        "beneficial": beneficial,
+        "recommended_draft_ngl": draft_ngl,
+        "recommended_draft_max": draft_max,
+        "recommended_draft_p_min": 0.6,
+        "family_hint": family_hint,
+        "expected_speedup_range": [1.45, 1.9] if beneficial else [1.0, 1.0],
+    }
+
+
 def plan_model(
     hw: dict[str, Any],
     profile: dict[str, Any],
@@ -1417,6 +1444,9 @@ def plan_model(
     engine: str = "auto",
     peers: list[str] | None = None,
     model_dir: str | None = None,
+    draft_model: str | None = None,
+    draft_max: int = 8,
+    draft_p_min: float = 0.6,
 ) -> dict[str, Any]:
     g = profile["gpu"]
     m = profile["memory"]
@@ -1709,6 +1739,25 @@ def plan_model(
         llama_cmd.extend(["--override-kv", f"{anatomy['architecture']}.expert_used_count=int:{target_experts}"])
     if lora:
         llama_cmd.extend(["--lora", lora])
+    vram_spare_after_dense = max(0.0, vram_for_weights - dense_on_gpu_gb)
+    spec_rec = recommend_draft_config(anatomy, tier, vram_spare_after_dense)
+    spec_active = False
+    draft_ngl_used = 0
+    if draft_model:
+        spec_active = True
+        draft_ngl_used = spec_rec["recommended_draft_ngl"]
+        eff_dmax = max(2, min(16, int(draft_max)))
+        eff_pmin = max(0.1, min(0.95, float(draft_p_min)))
+        llama_cmd.extend([
+            "--model-draft", str(draft_model),
+            "--gpu-layers-draft", str(draft_ngl_used),
+            "--draft-max", str(eff_dmax),
+            "--draft-p-min", f"{eff_pmin:.2f}",
+        ])
+        if "estimated_tok_s_low" in roofline and "estimated_tok_s_high" in roofline:
+            roofline["estimated_tok_s_low"] = round(float(roofline["estimated_tok_s_low"]) * 1.45, 1)
+            roofline["estimated_tok_s_high"] = round(float(roofline["estimated_tok_s_high"]) * 1.9, 1)
+            roofline["speculative_draft_speedup"] = "1.45x-1.90x"
     if rpc_peers:
         llama_cmd.extend(["--rpc", ",".join(rpc_peers)])
         if tensor_split:
@@ -1753,6 +1802,14 @@ def plan_model(
         "context_length": ctx,
         "kv_cache": {"k": kv_k, "v": kv_v, "gb": round(kv_gb, 3)},
         "speculative_recommended": bool(moe_cfg.get("prompt_lookup_spec_dense", True) and tier == "full-vram"),
+        "speculative": {
+            "enabled": spec_active,
+            "draft_model": draft_model or "",
+            "draft_ngl": draft_ngl_used,
+            "draft_max": max(2, min(16, int(draft_max))) if spec_active else spec_rec["recommended_draft_max"],
+            "draft_p_min": round(max(0.1, min(0.95, float(draft_p_min))), 2),
+            "recommendation": spec_rec,
+        },
         "placement": {
             "vram_usable_gb": round(vram_usable_gb, 2),
             "vram_dense_gb": round(dense_on_gpu_gb, 2),

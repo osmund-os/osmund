@@ -556,6 +556,167 @@ def clear_memory() -> bool:
         return False
     try:
         p.unlink(missing_ok=True)
+        (p.parent / "skills.jsonl").unlink(missing_ok=True)
         return True
     except OSError:
         return False
+
+
+# ------------------------------------------------------------------ automatic skill distillation
+
+SKILLS_SCHEMA = "obuntu-pilot-skill/1"
+MAX_SKILLS = 200
+_SENSITIVE_SKILL_RE = re.compile(
+    r"\b(?:delete|remove|erase|wipe|format|send|submit|post|publish|pay|purchase|buy|"
+    r"checkout|transfer|shutdown|reboot|sudo|approve|authorize|grant)\b",
+    re.I,
+)
+
+
+def _skills_path(*, create_dir: bool = False) -> pathlib.Path | None:
+    p = store_path(create_dir=create_dir)
+    if p is None:
+        return None
+    sp = p.parent / "skills.jsonl"
+    if sp.is_symlink():
+        return None
+    return sp
+
+
+def load_skills() -> list[dict[str, Any]]:
+    sp = _skills_path(create_dir=False)
+    if sp is None or not sp.is_file():
+        return []
+    out: list[dict[str, Any]] = []
+    try:
+        for line in sp.read_text(encoding="utf-8", errors="replace").splitlines():
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                obj = json.loads(line)
+                if isinstance(obj, dict) and obj.get("schema") == SKILLS_SCHEMA:
+                    out.append(obj)
+            except ValueError:
+                continue
+    except OSError:
+        return []
+    return out[-MAX_SKILLS:]
+
+
+def distill_skill(
+    goal: str,
+    steps: list[dict[str, Any]],
+    *,
+    windows: list[dict[str, Any]] | None = None,
+    use_s1: bool = True,
+) -> tuple[dict[str, Any] | None, str]:
+    """Distil a verified multi-step episode into a deterministic, safety-checked 1-step skill recipe.
+
+    Never bypasses privacy gates or safety confirmation: any step matching sensitive actions sets
+    `requires_confirmation=True` so replay ALWAYS prompts before executing.
+    """
+    why = privacy_block_reason(goal, windows=windows, steps=steps)
+    if why:
+        return None, why
+    clean_steps = sanitize_steps(steps)
+    if len(clean_steps) < 2:
+        return None, "requires at least 2 clean steps to distil"
+    clean_goal = scrub_text(goal)[:200]
+    if not clean_goal or _text_block_reason(clean_goal):
+        return None, "goal blocked by privacy gate"
+
+    recipe_steps: list[dict[str, Any]] = []
+    requires_confirm = False
+    kind_to_tool = {
+        "click": "ui_click",
+        "right_click": "ui_right_click",
+        "hover": "ui_hover",
+        "type": "ui_type",
+        "element_type": "ui_type",
+        "key": "ui_key",
+        "scroll": "ui_scroll",
+        "focus": "ui_focus",
+        "set": "ui_set_prop",
+        "set_layout": "ui_set_layout",
+    }
+    for st in clean_steps[:16]:
+        k = str(st.get("kind") or "").strip().lower()
+        tool = kind_to_tool.get(k, k)
+        tgt = _sanitize_label(str(st.get("target") or ""), max_len=64)
+        txt = _sanitize_label(str(st.get("text") or st.get("keys") or st.get("direction") or ""), max_len=80)
+        step_sens = bool(_SENSITIVE_SKILL_RE.search(f"{tgt} {txt}"))
+        if step_sens:
+            requires_confirm = True
+        entry: dict[str, Any] = {"tool": tool, "sensitive": step_sens}
+        if tgt:
+            entry["target"] = tgt
+        if txt:
+            entry["text"] = txt
+        if st.get("submit"):
+            entry["submit"] = True
+        recipe_steps.append(entry)
+
+    norm = _normalize_goal_for_embed(clean_goal)
+    slug = re.sub(r"[^a-z0-9]+", "-", norm).strip("-")[:48] or "skill"
+    skill = {
+        "schema": SKILLS_SCHEMA,
+        "name": slug,
+        "goal": clean_goal,
+        "goal_norm": norm,
+        "emb": embed_goal(clean_goal, use_s1=use_s1),
+        "steps": recipe_steps,
+        "requires_confirmation": requires_confirm,
+        "uses": 1,
+        "ts": int(time.time()),
+    }
+    sp = _skills_path(create_dir=True)
+    if sp is None:
+        return None, "skills store unavailable"
+    existing = load_skills()
+    for prev in existing:
+        if prev.get("goal_norm") == norm:
+            skill["uses"] = int(prev.get("uses", 1)) + 1
+            break
+    rows = [r for r in existing if r.get("goal_norm") != norm]
+    rows.append(skill)
+    tmp = sp.with_suffix(".jsonl.tmp")
+    flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0)
+    fd = os.open(tmp, flags, 0o600)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            for r in rows[-MAX_SKILLS:]:
+                f.write(json.dumps(r, separators=(",", ":")) + "\n")
+    except Exception:
+        tmp.unlink(missing_ok=True)
+        return None, "skills write failed"
+    os.replace(tmp, sp)
+    return skill, "distilled"
+
+
+def retrieve_skill(
+    goal: str,
+    *,
+    min_sim: float = 0.72,
+    use_s1: bool = True,
+) -> tuple[dict[str, Any] | None, float]:
+    """Retrieve a high-confidence distilled semantic skill for zero-LLM fast-path replay."""
+    if privacy_block_reason(goal):
+        return None, 0.0
+    skills = load_skills()
+    if not skills:
+        return None, 0.0
+    q_emb = embed_goal(goal, use_s1=use_s1)
+    best: dict[str, Any] | None = None
+    best_sim = 0.0
+    for sk in skills:
+        emb = sk.get("emb")
+        if not isinstance(emb, dict):
+            continue
+        sim = similarity(q_emb, emb)
+        if sim > best_sim:
+            best_sim = sim
+            best = sk
+    if best is not None and best_sim >= float(min_sim):
+        return best, round(best_sim, 3)
+    return None, round(best_sim, 3)
