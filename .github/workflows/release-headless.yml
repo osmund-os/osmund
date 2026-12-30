@@ -23,6 +23,8 @@ on:
 
 permissions:
   contents: write
+  id-token: write
+  attestations: write
 
 jobs:
   build-and-release:
@@ -182,7 +184,13 @@ jobs:
         with:
           name: osmund-headless-${{ steps.meta.outputs.tag }}
           path: dist-headless-release/*
+          if-no-files-found: error
           retention-days: 14
+
+      - name: Attest build provenance (SLSA / Sigstore)
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: 'dist-headless-release/*'
 
       - name: Publish GitHub Release
         if: steps.meta.outputs.publish == 'true'
