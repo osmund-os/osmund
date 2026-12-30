@@ -1493,6 +1493,9 @@ fn point_in_rect(x: i32, y: i32, rc: &RECT) -> bool {
 }
 
 fn show_bar_settings_menu(hwnd: HWND, cx: i32, cy: i32) {
+    use obuntu_win_core::obuntu_config::{
+        osmund_config_dir, TitlebarUiConfig, WindowGesturesConfig,
+    };
     let mut pt = POINT { x: cx, y: cy };
     unsafe {
         ClientToScreen(hwnd, &mut pt);
@@ -1500,18 +1503,37 @@ fn show_bar_settings_menu(hwnd: HWND, cx: i32, cy: i32) {
         if menu.is_null() {
             return;
         }
+        let bar_cfg = BarConfig::load();
+        let gestures = WindowGesturesConfig::load();
+        let titlebars = TitlebarUiConfig::load();
+        let dock_visible = !DockSettings::is_hidden_by_file(&osmund_config_dir())
+            && !DockSettings::is_hidden_by_file(&obuntu_config_dir());
+
+        let chk = |on: bool, label: &str| -> String {
+            if on {
+                format!("✓  {label}")
+            } else {
+                format!("    {label}")
+            }
+        };
         let add = |id: usize, txt: &str| {
             let w = to_wide(txt);
             AppendMenuW(menu, MF_STRING, id, w.as_ptr());
         };
-        add(1, "Toggle 12h / 24h Clock");
-        add(2, "Toggle Seconds in Clock");
-        add(3, "Cycle Date Format (Long / Short / Off)");
+        add(10, &chk(bar_cfg.show_layout, "Show Window Layout Indicator"));
+        add(11, &chk(bar_cfg.autohide, "Auto-Hide Top Bar"));
+        add(12, &chk(bar_cfg.visible, "Show Top Bar"));
+        add(13, &chk(dock_visible, "Show Bottom Dock"));
+        add(14, &chk(titlebars.enabled, "Show Window Titlebars"));
         AppendMenuW(menu, MF_SEPARATOR, 0, std::ptr::null());
-        add(4, "Edit ~/.config/obuntu/bar.json");
-        add(5, "Edit ~/.config/hypr/user.conf");
+        add(15, &chk(gestures.shake_minimize, "Aero Shake (Shake to Minimize Others)"));
+        add(16, &chk(gestures.edge_snap, "Edge Snap (Drag to Screen Edge)"));
+        AppendMenuW(menu, MF_SEPARATOR, 0, std::ptr::null());
+        add(1, &chk(bar_cfg.clock == "12h", "12-Hour Clock"));
+        add(2, &chk(bar_cfg.seconds, "Show Seconds in Clock"));
+        add(3, &format!("Date Format: {} (Cycle)", bar_cfg.date));
+        AppendMenuW(menu, MF_SEPARATOR, 0, std::ptr::null());
         add(6, "Reload Config & Theme");
-        AppendMenuW(menu, MF_SEPARATOR, 0, std::ptr::null());
         add(7, "Open Security Center");
         let pick = TrackPopupMenu(
             menu,
@@ -1524,7 +1546,7 @@ fn show_bar_settings_menu(hwnd: HWND, cx: i32, cy: i32) {
         ) as usize;
         DestroyMenu(menu);
         match pick {
-            1..=3 => {
+            1..=3 | 10..=12 => {
                 let mut cfg = BarConfig::load();
                 match pick {
                     1 => cfg.clock = if cfg.clock == "12h" { "24h".into() } else { "12h".into() },
@@ -1536,27 +1558,45 @@ fn show_bar_settings_menu(hwnd: HWND, cx: i32, cy: i32) {
                             _ => "long".into(),
                         };
                     }
+                    10 => cfg.show_layout = !cfg.show_layout,
+                    11 => cfg.autohide = !cfg.autohide,
+                    12 => cfg.visible = !cfg.visible,
                     _ => {}
                 }
-                let dir = obuntu_config_dir();
-                let _ = std::fs::create_dir_all(&dir);
-                if let Ok(j) = serde_json::to_string_pretty(&cfg) {
-                    let _ = std::fs::write(dir.join("bar.json"), j);
-                }
+                let _ = cfg.save_all();
+                let _ = send_wm_ipc(&WmCommand::ReloadConfig);
                 refresh_bar_state();
                 InvalidateRect(hwnd, std::ptr::null(), 0);
             }
-            4 => {
-                let p = obuntu_config_dir().join("bar.json");
-                let _ = Command::new(sibling_exe("obuntu-win-shell.exe"))
-                    .args(["--notes", &p.display().to_string()])
-                    .spawn();
+            13 => {
+                let next_hidden = dock_visible;
+                for dir in [osmund_config_dir(), obuntu_config_dir(), default_state_root()] {
+                    let _ = std::fs::create_dir_all(&dir);
+                    let marker = dir.join("dock-hidden");
+                    if next_hidden {
+                        let _ = std::fs::write(&marker, "1\n");
+                    } else {
+                        let _ = std::fs::remove_file(&marker);
+                    }
+                }
+                let _ = send_wm_ipc(&WmCommand::ReloadConfig);
+                refresh_bar_state();
             }
-            5 => {
-                let p = obuntu_win_core::obuntu_config::hypr_config_dir().join("user.conf");
-                let _ = Command::new(sibling_exe("obuntu-win-shell.exe"))
-                    .args(["--notes", &p.display().to_string()])
-                    .spawn();
+            14 => {
+                let mut tb = TitlebarUiConfig::load();
+                tb.enabled = !tb.enabled;
+                let _ = tb.save_all();
+                let _ = send_wm_ipc(&WmCommand::ReloadConfig);
+            }
+            15 | 16 => {
+                let mut g = WindowGesturesConfig::load();
+                if pick == 15 {
+                    g.shake_minimize = !g.shake_minimize;
+                } else {
+                    g.edge_snap = !g.edge_snap;
+                }
+                let _ = g.save_all();
+                let _ = send_wm_ipc(&WmCommand::ReloadConfig);
             }
             6 => {
                 let tid = load_active_theme(Some(&default_state_root().join("current"))).id;

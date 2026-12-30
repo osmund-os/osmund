@@ -552,6 +552,33 @@ class OsmundWindowsTests(unittest.TestCase):
         self.assertIn('"dialog-picker"', cli_main)
         self.assertIn('"pick-file"', cli_main)
 
+    def test_aero_shake_and_linux_parity_ui_toggles(self) -> None:
+        cfg_rs = (
+            OS_WIN_ROOT / "rust/obuntu-win/obuntu-win-core/src/obuntu_config.rs"
+        ).read_text(encoding="utf-8")
+        for needle in (
+            "pub show_layout: bool",
+            "pub struct WindowGesturesConfig",
+            "pub struct TitlebarUiConfig",
+            "pub struct AeroShakeDetector",
+            "window-gestures.json",
+        ):
+            self.assertIn(needle, cfg_rs)
+
+        wm_rs = (
+            OS_WIN_ROOT / "rust/obuntu-win/obuntu-win-wm/src/win_wm.rs"
+        ).read_text(encoding="utf-8")
+        self.assertIn("EVENT_OBJECT_LOCATIONCHANGE", wm_rs)
+        self.assertIn("execute_aero_shake", wm_rs)
+        self.assertIn("WmCommand::AeroShake", wm_rs)
+
+        shell_rs = (
+            OS_WIN_ROOT / "rust/obuntu-win/obuntu-win-shell/src/win_shell.rs"
+        ).read_text(encoding="utf-8")
+        self.assertIn("Show Window Layout Indicator", shell_rs)
+        self.assertIn("Aero Shake (Shake to Minimize Others)", shell_rs)
+        self.assertIn("Edge Snap (Drag to Screen Edge)", shell_rs)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
