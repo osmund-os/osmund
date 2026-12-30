@@ -1,7 +1,7 @@
 # Obuntu for Windows — Rebootless & Minimal-Reboot Patching Architecture
 
 **Target:** `obuntu-os/obuntu-windows` on Windows 11 (24H2 / 25H2 / 26H2 Home & Pro, including `DESKTOP-C3CGFUR` running Windows 11 Home 26H2)  
-**Design Goal:** Bring Obuntu for Windows as close as technically and legally possible to Obuntu Linux's live-patching and zero-reboot UX **without** weakening Windows security, breaking Cyber Essentials Plus v3.3.1 (CE+) compliance, or violating Hard Security Invariants.
+**Design Goal:** Bring Obuntu for Windows as close as technically and legally possible to Obuntu Linux's live-patching and zero-reboot UX **without** weakening Windows security, breaking the 14-day critical/high security update window, or violating Hard Security Invariants.
 
 ---
 
@@ -11,7 +11,7 @@ On genuine Windows 11 Home and Pro, **100% zero-reboot kernel patching is not le
 
 However, **~85–95% of real-world patch churn** on a developer/workstation PC is **not** kernel servicing — it is antimalware definitions, user-mode applications, Store/MSIX runtimes, Obuntu's own native Rust desktop stack, non-reboot Windows Updates, and user-mode services/drivers. Furthermore, Windows 11 24H2–26H2 Home & Pro natively include **Checkpoint Cumulative Updates** and **consolidated Patch Tuesday restart bundling**, compressing genuine OS kernel reboots to **~1 planned 1–5 minute SSD commit per month** (easily absorbed into an end-of-day shutdown/restart).
 
-By combining **6 zero-reboot live-patching layers**, **silent WUA background hot-staging**, **false-positive-free reboot classification**, and a **native Rust Top Bar + Security & Update Center (`obuntu-win update`)**, Obuntu for Windows delivers an authentic Obuntu-class patching UX while maintaining **7/7 security audit** and **100% CE+ v3.3.1 14-day compliance**.
+By combining **6 zero-reboot live-patching layers**, **silent WUA background hot-staging**, **false-positive-free reboot classification**, and a **native Rust Top Bar + Security & Update Center (`obuntu-win update`)**, Obuntu for Windows delivers an authentic Obuntu-class patching UX while keeping the **7/7 security posture checks** passing and tracking the **14-day critical/high update window**.
 
 ---
 
@@ -40,7 +40,7 @@ By combining **6 zero-reboot live-patching layers**, **silent WUA background hot
 ### 1.3 Why Registry/SKU Bypasses Do Not Work (and Must Be Rejected)
 - Setting `HKLM\SOFTWARE\Microsoft\PolicyManager\current\device\Update\AllowRebootlessUpdates = 1` locally on Home or unmanaged Pro **does not enable Hotpatch**.
 - Microsoft enforces entitlement **server-side** via SKU licensing tokens and Intune/Autopatch enrollment; Windows Update Medic (`WaaSMedicSvc`) ignores or drops unauthorized local policy state and delivers standard Checkpoint LCUs.
-- Attempting SKU spoofing (KMS/MAS/unlicensed Enterprise conversion) violates Microsoft licensing, breaks cryptographic update trust, and fails CE+ compliance. Obuntu **never** attempts this.
+- Attempting SKU spoofing (KMS/MAS/unlicensed Enterprise conversion) violates Microsoft licensing and breaks cryptographic update trust. Obuntu **never** attempts this.
 
 ### 1.4 What Windows 11 Home/Pro 24H2–26H2 *Do* Get Natively
 1. **Checkpoint Cumulative Updates:** Microsoft establishes periodic checkpoints; subsequent monthly updates ship only binary differentials since the last checkpoint, dramatically reducing download sizes, WinSxS churn, background staging time, and offline reboot duration (~1–5 min on NVMe SSD).
@@ -102,14 +102,14 @@ Windows forbids overwriting or deleting a mapped executable image, **but NTFS pe
       - `0` (`irbNeverReboots`) → **Safe for immediate zero-reboot install** (Defender definitions/platform, MSRT, dynamic/user-mode components).
       - `2` (`irbCanRequestReboot`) → Install in `--live-only` only for known non-reboot categories (Definitions/Security Intelligence); otherwise hot-stage only.
       - `1` (`irbAlwaysRequiresReboot`) → **Kernel/OS Baseline LCU**; in `--live-only` mode, **download & pre-stage only** (`IUpdateDownloader.Download()` / `UsoClient StartDownload`), never forcing an immediate restart.
-    - Extract `KBArticleIDs`, `MsrcSeverity` (`Critical`, `Important`, `Moderate`, `Low`), `LastDeploymentChangeTime` (for **CE+ 14-day SLA countdown**), and `IsDownloaded`.
+    - Extract `KBArticleIDs`, `MsrcSeverity` (`Critical`, `Important`, `Moderate`, `Low`), `LastDeploymentChangeTime` (for the **14-day critical/high patch window countdown**), and `IsDownloaded`.
   - After install, inspect `IInstallationResult.RebootRequired` and `IUpdateSystemInfo.RebootRequired` (never call `ExitWindowsEx` / `shutdown /r` automatically).
 - **Non-Intrusive Active Hours (Works on BOTH Windows 11 Home & Pro!):**
   - Configure `HKLM\SOFTWARE\Microsoft\WindowsUpdate\UX\Settings`:
     - `ActiveHoursStart` (`REG_DWORD`, e.g. `8`)
     - `ActiveHoursEnd` (`REG_DWORD`, e.g. `23`)
     - `SmartActiveHoursState` (`REG_DWORD`, `0` if user chooses manual window)
-  - Prevents surprise mid-day restarts on Home & Pro without disabling Windows Update or violating CE+.
+  - Prevents surprise mid-day restarts on Home & Pro without disabling Windows Update or delaying security patches.
 - **Precision Multi-Source Reboot Classifier (Zero False Positives):**
 
 | Source | Registry Path / API | Classification | Notes |
@@ -124,14 +124,14 @@ Windows forbids overwriting or deleting a mapped executable image, **but NTFS pe
 
 ## 3. Third-Party & Community Live-Patching Mechanisms (Honest Security & Legal Audit)
 
-| Mechanism | Technical Approach | Security / HVCI / PatchGuard Impact | CE+ v3.3.1 Compliance | Verdict for Obuntu for Windows |
+| Mechanism | Technical Approach | Security / HVCI / PatchGuard Impact | 14-Day Patch Window & Scanner Visibility | Verdict for Obuntu for Windows |
 |---|---|---|---|---|
-| **Microsoft Official Hotpatch** | Ring-0 `NtManageHotPatch` + VBS/SKCI + quarterly baselines | **Strengthens** security (requires VBS/HVCI) | **100% Compliant** (official vendor channel) | **Detect & display natively** when running on eligible Enterprise/Intune; never spoof on Home/Pro |
-| **0patch (ACROS Security)** | WHCP-signed helper driver injects DLL into user-mode processes; **Ring-3 user-mode micropatches ONLY** (cannot patch Windows kernel/driver CVEs under HVCI & PatchGuard `0x109`) | Compatible with HVCI/VBS/Secure Boot; **increases attack surface** (3rd-party kernel injector + per-process injection) and background RAM; paid account required beyond 0-days | **NOT a CE+ substitute.** Vulnerability scanners (Qualys, Nessus) check on-disk PE versions & KB registry, NOT in-memory trampolines → machines flag as **UNPATCHED** unless official Windows Updates apply within 14 days | **NEVER bundle or require.** Optional read-only detection if user independently installs it as 0-day defense-in-depth |
-| **Kernel Live-Patch / PatchGuard / DSE Bypasses** (`testsigning`, `nointegritychecks`, BYOVD hooks) | Disables HVCI, Secure Boot, Driver Signature Enforcement, or PatchGuard to patch Ring-0 memory | **CATASTROPHIC** — destroys Windows kernel trust boundary | **Automatic FAIL** | **STRICTLY REJECTED** (Hard Security Invariant violation) |
-| **Enterprise SKU Spoofing / KMS / MAS / Fake Autopatch** | Alters SKU license or spoofs Intune MDM policies to chase Hotpatch | Breaks Windows Update cryptographic trust; unauthorized licensing | **FAIL** (unlicensed / tampered OS servicing) | **STRICTLY REJECTED** |
-| **Windows Update Blockers** (`WUB`, `StopUpdates10`, disabling `wuauserv`/`UsoSvc`/`WaaSMedicSvc`) | Halts Windows Update to suppress reboots | Leaves CVEs unpatched indefinitely | **Automatic FAIL** (violates 14-day CVSS >= 7.0 rule) | **STRICTLY REJECTED** (blocked by `services.json` `protected_never_touch`) |
-| **Obuntu Layered Live-Patch + WUA Hot-Staging** | Official Defender + `winget` + Store CIM + NTFS atomic Rust hot-swap + WUA `irbNeverReboots` + Checkpoint LCU staging + Active Hours | **Zero weakened controls**; VBS, HVCI, Defender, Firewall, BitLocker, Secure Boot, UAC 100% intact | **100% Compliant** + built-in 14-day CE+ SLA countdown | **RECOMMENDED ARCHITECTURE** |
+| **Microsoft Official Hotpatch** | Ring-0 `NtManageHotPatch` + VBS/SKCI + quarterly baselines | **Strengthens** security (requires VBS/HVCI) | **Official vendor update channel** (verified by Windows Update) | **Detect & display natively** when running on eligible Enterprise/Intune; never spoof on Home/Pro |
+| **0patch (ACROS Security)** | WHCP-signed helper driver injects DLL into user-mode processes; **Ring-3 user-mode micropatches ONLY** (cannot patch Windows kernel/driver CVEs under HVCI & PatchGuard `0x109`) | Compatible with HVCI/VBS/Secure Boot; **increases attack surface** (3rd-party kernel injector + per-process injection) and background RAM; paid account required beyond 0-days | **NOT a substitute for Windows Updates.** Vulnerability scanners (Qualys, Nessus) check on-disk PE versions & KB registry, NOT in-memory trampolines → machines still flag as **UNPATCHED** unless official Windows Updates apply within 14 days | **NEVER bundle or require.** Optional read-only detection if user independently installs it as 0-day defense-in-depth |
+| **Kernel Live-Patch / PatchGuard / DSE Bypasses** (`testsigning`, `nointegritychecks`, BYOVD hooks) | Disables HVCI, Secure Boot, Driver Signature Enforcement, or PatchGuard to patch Ring-0 memory | **CATASTROPHIC** — destroys Windows kernel trust boundary | **Fails basic OS integrity & security checks** | **STRICTLY REJECTED** (Hard Security Invariant violation) |
+| **Enterprise SKU Spoofing / KMS / MAS / Fake Autopatch** | Alters SKU license or spoofs Intune MDM policies to chase Hotpatch | Breaks Windows Update cryptographic trust; unauthorized licensing | **Unlicensed / tampered OS servicing** | **STRICTLY REJECTED** |
+| **Windows Update Blockers** (`WUB`, `StopUpdates10`, disabling `wuauserv`/`UsoSvc`/`WaaSMedicSvc`) | Halts Windows Update to suppress reboots | Leaves CVEs unpatched indefinitely | **Breaks timely patching** (misses the 14-day CVSS >= 7.0 window) | **STRICTLY REJECTED** (blocked by `services.json` `protected_never_touch`) |
+| **Obuntu Layered Live-Patch + WUA Hot-Staging** | Official Defender + `winget` + Store CIM + NTFS atomic Rust hot-swap + WUA `irbNeverReboots` + Checkpoint LCU staging + Active Hours | **Zero weakened controls**; VBS, HVCI, Defender, Firewall, BitLocker, Secure Boot, UAC 100% intact | **Official Windows Updates stay active** + built-in 14-day patch-age countdown | **RECOMMENDED ARCHITECTURE** |
 
 ---
 
@@ -145,7 +145,7 @@ obuntu-win update [FLAGS]
 obuntu-win patch  [FLAGS]   (alias for update)
 
 FLAGS:
-  --check                     Read-only audit of all 6 live layers + pending KBs + CE+ 14-day SLA
+  --check                     Read-only audit of all 6 live layers + pending KBs + 14-day patch-age check
   --apply                     Apply all live layers + stage & install Windows Updates (never force-reboots)
   --live-only                 Apply ONLY zero-reboot layers (Defender, winget, MSIX/Store, Obuntu/Flea
                               atomic hot-swap, WUA irbNeverReboots) + hot-stage reboot KBs on disk
@@ -180,7 +180,7 @@ rust/obuntu-win/
 ├── obuntu-win-core/src/
 │   ├── updates.rs        [NEW] Cross-platform structs (UpdateStateSnapshot, LiveLayerStatus,
 │   │                           PendingKb, RebootClassification, HotpatchEligibility, CePlusSla),
-│   │                           PFRO noise filter, CE+ 14-day age calculator, atomic JSON state IO
+│   │                           PFRO noise filter, 14-day patch-age calculator, atomic JSON state IO
 │   │                           (%LOCALAPPDATA%\Obuntu\current\update-state.json). Unit-tested on Linux.
 │   ├── ipc.rs            [MOD] Add WmCommand::HotReload for zero-drop WM binary swap
 │   └── launcher.rs       [MOD] Add Alt+Space palette entries: "Live Patch (0 Reboots)",
@@ -194,7 +194,7 @@ rust/obuntu-win/
 │   │                             preserving tiny static binary without heavy COM crate bloat)
 │   │                           - Multi-source reboot classifier & Active Hours (UX\Settings)
 │   ├── win_ops.rs        [MOD] Upgrade install_native_binaries() to use hot_swap_binary();
-│   │                           add CE+ patch SLA & VBS checks to run_audit()
+│   │                           add 14-day patch-age & VBS checks to run_audit()
 │   ├── win_linux.rs      [MOD] Wire `apt upgrade` / `apt full-upgrade` to `obuntu-win update`
 │   └── main.rs           [MOD] Register `update` / `patch` subcommand
 ├── obuntu-win-wm/src/
@@ -266,7 +266,7 @@ Placed immediately left of the `✦` AI sparkle in [`win_shell.rs`](/home/jordan
 - **All clean & live-patched:** **Hidden (silent-until-needed)** — zero visual clutter on the 24 px obsidian bar.
 - **Zero-reboot live updates available:** Subtle cyan/muted flush text `↑ 3 live` (click → opens Security & Update Center).
 - **Kernel Baseline Staged (Reboot Pending):**
-  - `> 3 days` left in CE+ 14-day window: warm yellow `⟳ KB5051987`
+  - `> 3 days` left in the 14-day update window: warm yellow `⟳ KB5051987`
   - `<= 3 days` left (or overdue): red `⟳ KB5051987 (2d)`
 - Clicking the indicator (or pressing `Alt+Shift+U` / launching from `Alt+Space`) opens the **Obuntu Security & Update Center** popup.
 
@@ -275,7 +275,7 @@ Follows the exact centered-popup pattern of [`run_ai_overlay()`](/home/jordan/ob
 
 ```text
 ┌──────────────────────────────────────────────────────────────────────────┐
-│ Obuntu Security & Live-Patch Center          Win11 26H2 Home · CE+ OK   │
+│ Obuntu Security & Live-Patch Center          Win11 26H2 Home · Checks OK │
 ├──────────────────────────────────────────────────────────────────────────┤
 │ LIVE-PATCHED LAYERS (0 REBOOTS)                                          │
 │   Defender Intelligence   LIVE   v1.425.118.0 (2h old · PUA/RT ON)       │
@@ -286,7 +286,7 @@ Follows the exact centered-popup pattern of [`run_ai_overlay()`](/home/jordan/ob
 ├──────────────────────────────────────────────────────────────────────────┤
 │ KERNEL BASELINE (COMMITS ON NEXT SHUTDOWN / IDLE)                        │
 │   Hotpatch Engine:  Enterprise-only (VBS ON · Checkpoint LCU ~1/mo)      │
-│   Staged Baseline:  KB5051987 [Critical] · Staged on disk · 11d CE+ left │
+│   Staged Baseline:  KB5051987 [Critical] · Staged on disk · 11d left     │
 │   Active Hours:     08:00–23:00 (no forced workday restarts)             │
 ├──────────────────────────────────────────────────────────────────────────┤
 │ [L] Live-Patch All Now (0 Reboots)     [S] Stage Windows Updates         │
@@ -309,7 +309,7 @@ This mirrors Linux's "offline update on next shutdown/reboot" mental model witho
 
 1. **Dedicated Worktree/Branch:** Create a fresh worktree/branch (`feat/rebootless-patching`) from `main` in `/home/jordan/obuntu-windows-repo` without touching uncommitted edits in `win_ops.rs` or `/home/jordan/obuntu`.
 2. **Linux Cross-Compile & Unit Tests:**
-   - Unit-test `obuntu-win-core/src/updates.rs`: PFRO noise vs `\Windows\System32\` filter, CE+ 14-day SLA math, `RebootClassification` precedence, `UpdateStateSnapshot` JSON roundtrip, `WmCommand::HotReload` IPC codec.
+   - Unit-test `obuntu-win-core/src/updates.rs`: PFRO noise vs `\Windows\System32\` filter, 14-day patch-age math, `RebootClassification` precedence, `UpdateStateSnapshot` JSON roundtrip, `WmCommand::HotReload` IPC codec.
    - Cross-compile all 4 static MSVC PE32+ binaries via `./scripts/build-obuntu-windows.sh`.
 3. **Disposable Windows 11 VM Proof (`vm-verify`):**
    - Verify `obuntu-win update --check --json` distinguishes `NOISE_USER_TEMP` PFRO from real CBS/WUA `RebootPending`.
