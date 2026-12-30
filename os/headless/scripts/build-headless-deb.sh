@@ -22,6 +22,7 @@ REPO_ROOT="$(cd "${HEADLESS_DIR}/../.." && pwd)"
 VERSION="0.1.0"
 ARCH="$(dpkg --print-architecture 2>/dev/null || echo amd64)"
 BIN_PATH="${OSMUND_HEADLESS_BIN:-${REPO_ROOT}/target/release/osmund-headless}"
+HOST_BIN=""
 OUT_DIR="${HEADLESS_DIR}/dist"
 
 usage() {
@@ -32,6 +33,7 @@ Options:
   --version <ver>     Debian package version (default: 0.1.0)
   --arch <amd64|arm64> Package architecture (default: host dpkg arch)
   --bin <path>        Path to compiled osmund-headless binary
+  --host-bin <path>   Host-architecture osmund-headless binary for cross-arch render-config (default: --bin)
   --out-dir <dir>     Output directory for .deb & SHA256SUMS (default: os/headless/dist)
   -h, --help          Show this help text
 EOF
@@ -47,6 +49,7 @@ while [[ $# -gt 0 ]]; do
     --version) VERSION="${2:?missing value}"; shift 2 ;;
     --arch) ARCH="${2:?missing value}"; shift 2 ;;
     --bin) BIN_PATH="${2:?missing value}"; shift 2 ;;
+    --host-bin) HOST_BIN="${2:?missing value}"; shift 2 ;;
     --out-dir) OUT_DIR="${2:?missing value}"; shift 2 ;;
     -h|--help) usage; exit 0 ;;
     *) die "unknown argument: $1" ;;
@@ -60,6 +63,10 @@ if [[ ! "$VERSION" =~ ^[A-Za-z0-9._-]+$ ]]; then
   die "--version '$VERSION' must contain only [A-Za-z0-9._-] (no '~' or spaces, which GitHub Releases rewrites)"
 fi
 [[ -x "$BIN_PATH" ]] || die "compiled binary not found or not executable: $BIN_PATH"
+if [[ -z "$HOST_BIN" ]]; then
+  HOST_BIN="$BIN_PATH"
+fi
+[[ -x "$HOST_BIN" ]] || die "host binary not found or not executable: $HOST_BIN"
 command -v dpkg-deb >/dev/null 2>&1 || die "dpkg-deb is required to build .deb packages"
 
 STAGE="$(mktemp -d)"
@@ -85,7 +92,7 @@ install -m 0644 \
 
 # Render canonical static system configs (excluding host-specific sshd/nftables IPs)
 RENDER_TMP="${STAGE}/rendered"
-"$BIN_PATH" render-config \
+"$HOST_BIN" render-config \
   --target vps \
   --arch "$ARCH" \
   --hostname "osmund-headless" \
