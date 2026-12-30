@@ -33,7 +33,7 @@ Usage: osmund <command> [options...]
 Core OSmund Commands (core/cli-spec/commands.json):
   status             Show OS delta status, RAM/idle metrics, active theme, and security posture
   doctor             Diagnose and repair (--fix) shell, MCP registration, themes, and policies
-  audit              Run Cyber Essentials Plus v3.3.1 checks (--ce-plus) and export evidence
+  audit              Check security settings against the Cyber Essentials controls (--ce-plus) and export a report. Not a certification
   theme              Switch coordinated dark/light themes (osmund theme dark | light | list | <id>)
   layout             Switch zero-bloat desktop layouts (osmund layout list | set <id> | current | install | remove)
   display            Manage monitors & broken-screen dead-zone safe areas (osmund display safe-area set|show|reset|calibrate)
@@ -43,11 +43,11 @@ Core OSmund Commands (core/cli-spec/commands.json):
   snapshot           Manage whole-OS rollback snapshots (Btrfs/Snapper on Linux)
 
 Desktop & System Commands (100% compatible with legacy `obuntu`):
-  about              Show OSmund, Ubuntu 26.04 LTS, Qualys & CE+ status
+  about              Show OSmund, Ubuntu 26.04 LTS, Qualys & security status
   menu [section]     Open unified command menu
   quick-actions      Open Quick Actions palette (Super+Ctrl+Alt+Space)
   setup [module]     Open Setup menu (wifi, audio, bluetooth, display, keyboard, power, security, fido2, fingerprint, qualys)
-  security [action]  Open Security & Cyber Essentials Plus suite
+  security [action]  Open the Security menu
   privacy [action]   Manage zero-telemetry privacy shields (status, harden, toggle)
   appimage [args]    Add, run, sync or remove AppImages with automatic icon extraction
   remote [action]    One-toggle Remote Phone Dev Mode (AC stay-awake + Tailscale + lock)
@@ -56,7 +56,7 @@ Desktop & System Commands (100% compatible with legacy `obuntu`):
   project [list]     Instant fuzzy git repo switcher (Super+P)
   clipboard [action] Pick history, redact secrets/PII, or wipe clipboard
   update [args]      Run instant upstream security & desktop updates
-  diag [args]        Run system, CE+, Qualys & AI diagnostics (--ai, --json, --evidence)
+  diag [args]        Run system, security, Qualys & AI diagnostics (--ai, --json, --evidence)
   mem [status|trim]  Show live RAM / ZRAM footprint or trim caches
   cleanup [args]     Safe SSD cache cleanup, TRIM & QLC headroom check (status, run, --dry-run)
   dictate [args]     Control local AI voice dictation (toggle, start, stop, status, setup)

@@ -18,7 +18,7 @@ fallback_tui() {
   echo "obuntu-greeter: $*; falling back to tuigreet" >&2
   if command -v tuigreet >/dev/null 2>&1; then
     exec tuigreet --time --remember --remember-user-session --asterisks \
-      --greeting "${GREETING} (Official Ubuntu Base | CE+ Hardened)" --cmd "$SESSION_CMD"
+      --greeting "${GREETING} (Official Ubuntu Base)" --cmd "$SESSION_CMD"
   fi
   exec /usr/sbin/agreety --cmd "$SESSION_CMD"
 }

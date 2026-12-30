@@ -431,7 +431,7 @@ fn get_opt(args: &[String], flag: &str) -> Option<String> {
 fn print_usage() {
     println!(
         "osmund-linux {}\n\
-OSmund Linux (Ubuntu 26.04 LTS) workstation adapter, CE+ v3.3.1 auditor, doctor & MCP server\n\n\
+OSmund Linux (Ubuntu 26.04 LTS) workstation adapter, security checker, doctor & MCP server\n\n\
 USAGE:\n\
   osmund-linux status [--json] [--synthetic | --root <dir>]\n\
   osmund-linux audit [--ce-plus] [--json] [--synthetic | --root <dir>]\n\

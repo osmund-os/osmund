@@ -135,7 +135,7 @@ Depends: bubblewrap, podman, uidmap, slirp4netns, nftables, openssh-server, unat
 Conflicts: ubuntu-desktop, ubuntu-desktop-minimal, hyprland, quickshell, xorg, gdm3, sddm, lightdm, ubuntu-report, popularity-contest, whoopsie, apport
 Description: OSmund Headless minimal agent-only Ubuntu 26.04 LTS runtime
  Zero-GUI, zero-telemetry Ubuntu 26.04 LTS delta (<400 MB idle RAM) with
- Cyber Essentials Plus v3.3.1 controls, Tailscale-only SSH/firewall policy,
+ a default-deny firewall, Tailscale-only SSH/firewall policy,
  Bubblewrap sandboxing, Btrfs GRUB auto-rollback, 0%-idle 4-tier local LLM
  socket activation, and local osmund-mcp / osmund-doctor-core integration.
 EOF

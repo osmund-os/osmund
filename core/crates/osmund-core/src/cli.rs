@@ -59,7 +59,7 @@ impl CliCommand {
                 "Diagnose and repair (--fix) shell, MCP registration, themes, and policies."
             }
             CliCommand::Audit => {
-                "Run Cyber Essentials Plus v3.3.1 checks (--ce-plus) and export evidence."
+                "Check security settings against the Cyber Essentials controls (--ce-plus) and export a report. Not a certification."
             }
             CliCommand::Theme => {
                 "Switch coordinated dark/light themes (osmund theme dark | light | <id>)."

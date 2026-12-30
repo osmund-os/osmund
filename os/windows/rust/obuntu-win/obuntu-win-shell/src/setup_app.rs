@@ -697,7 +697,7 @@ pub fn run_setup_app() -> Result<(), String> {
             checked: true,
         },
         SetupOption {
-            label: "Zero-Telemetry Policies & Cyber Essentials Plus v3.3.1 Hardening",
+            label: "Zero-Telemetry Policies & Security Hardening",
             detail: "Applies 39 privacy policies, 17 CLI opt-outs, SMBv1 off, Firewall on, UAC Secure Desktop",
             checked: true,
         },
