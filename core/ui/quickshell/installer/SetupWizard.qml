@@ -607,20 +607,7 @@ FloatingWindow {
                     RowLayout {
                         Layout.fillWidth: true
                         spacing: Theme.space2
-                        Rectangle {
-                            width: 30
-                            height: 30
-                            radius: Theme.radiusMd
-                            color: Theme.c.accent
-                            Text {
-                                anchors.centerIn: parent
-                                text: "O"
-                                color: Theme.onAccent
-                                font.family: Theme.font
-                                font.pixelSize: Theme.textLg
-                                font.weight: Font.Bold
-                            }
-                        }
+                        OsmundMark { size: 28 }
                         ColumnLayout {
                             Layout.fillWidth: true
                             spacing: 0

@@ -296,6 +296,8 @@ ShellRoot {
             panel: later.item ? later.item.quick : null
             barPanel: later.item ? later.item.bar : null
             notifyPanel: later.item ? later.item.notify : null
+            onMenuRequested: { const p = root.phone(); if (p) p.openMenu(); }
+            onPulledDown: { const p = root.phone(); if (p) p.shade = true; }
         }
     }
 
@@ -307,7 +309,26 @@ ShellRoot {
             required property var modelData
             screen: modelData
             theme: root.theme
+            onMenuRequested: menuId => { const p = root.phone(); if (p) p.openMenu(menuId); }
         }
+    }
+
+    // OSmund Mobile: home, lock screen, pull-down and keyboard around this same shell. Loaded with the bar, not
+    // after it, because the lock screen has to be the first thing shown. Empty on desktops.
+    Variants {
+        id: phones
+        model: Theme.phone ? Quickshell.screens.slice(0, 1) : []
+        PhoneShell {
+            required property var modelData
+            screen: modelData
+            late: later.item
+        }
+    }
+    function phone() { return phones.instances && phones.instances.length ? phones.instances[0] : null; }
+    Connections {
+        target: Theme
+        enabled: Theme.phone
+        function onCChanged() { root.theme = Theme.c; }
     }
 
     // User plugins: ~/.config/quickshell/obuntu/plugins/<name>/shell.qml (from `obuntu-scaffold plugin`).

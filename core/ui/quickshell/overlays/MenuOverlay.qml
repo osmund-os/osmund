@@ -1218,16 +1218,16 @@ PanelWindow {
 
     Rectangle {
         id: card
-        width: overlay.appsGridActive ? Math.min(820, overlay.width - 40) : Math.min(640, overlay.width - 40)
+        width: Theme.phone ? overlay.width - 16 : overlay.appsGridActive ? Math.min(820, overlay.width - 40) : Math.min(640, overlay.width - 40)
         height: overlay.compactCollapsed
             ? (60 + 1 + 36)
             : overlay.appsGridActive
                 ? Math.min(640, overlay.height - 80)
-                : (60 + 1 + Math.min(overlay.height * 0.62, Math.max(40, list.contentHeight)) + 16 + 1 + 34)
+                : (60 + 1 + Math.min(overlay.height * (Theme.phone ? 0.5 : 0.62), Math.max(40, list.contentHeight)) + 16 + (Theme.phone ? 0 : 1 + 34))
         x: Theme.launcherStyle === "start-menu-left"
             ? (Theme.isLeftDock ? 56 : 12)
             : Math.round((overlay.width - width) / 2)
-        y: (Theme.launcherStyle === "start-menu-center" || (Theme.launcherStyle === "start-menu-left" && Theme.isBottomTaskbar))
+        y: Theme.phone ? 48 : (Theme.launcherStyle === "start-menu-center" || (Theme.launcherStyle === "start-menu-left" && Theme.isBottomTaskbar))
             ? Math.max(24, overlay.height - height - Theme.barHeightPx - 12)
             : overlay.appsGridActive
                 ? Math.max(30, Math.round((overlay.height - height) / 2))
@@ -1335,6 +1335,11 @@ PanelWindow {
                                 event.accepted = true;
                             }
                         }
+                    }
+                    MouseArea {
+                        anchors.fill: parent
+                        enabled: Theme.phone
+                        onPressed: mouse => { Theme.fieldTapped(); mouse.accepted = false; }
                     }
                     Text {
                         anchors.verticalCenter: parent.verticalCenter
@@ -1632,7 +1637,7 @@ PanelWindow {
                     // A toggle's current state ("On" / "Off"), for UiDescribe: the row's "state" control field
                     readonly property string uiState: rowState
                     width: ListView.view.width
-                    height: isHeader ? 28 : (modelData.sub ? 46 : 38)
+                    height: Theme.phone ? (isHeader ? 34 : modelData.sub ? 60 : Theme.rowH) : isHeader ? 28 : (modelData.sub ? 46 : 38)
                     Accessible.role: isHeader ? Accessible.Heading : Accessible.ListItem
                     Accessible.name: modelData.label || ""
                     Accessible.description: [rowState ? "currently " + rowState : "", modelData.hint ? "shortcut " + modelData.hint : "", modelData.sub || ""].filter(x => x).join(", ")
@@ -1707,7 +1712,7 @@ PanelWindow {
                                 Layout.fillWidth: true
                                 text: modelData.label || ""
                                 color: overlay.theme.fg
-                                font.family: Theme.font; font.pixelSize: 14
+                                font.family: Theme.font; font.pixelSize: Theme.phone ? Theme.text : 14
                                 font.weight: rowItem.sel ? Font.DemiBold : Font.Normal
                                 elide: Text.ElideRight
                             }
@@ -1826,7 +1831,7 @@ PanelWindow {
                             Text { id: stT; anchors.centerIn: parent; text: rowItem.rowState; color: parent.on ? overlay.theme.fg : overlay.theme.muted; font.family: Theme.font; font.pixelSize: Theme.textXs; font.weight: Font.DemiBold }
                         }
                         Text {
-                            visible: !!modelData.hint && !rowItem.hasChoices
+                            visible: !!modelData.hint && !rowItem.hasChoices && !Theme.phone
                             text: modelData.hint || ""
                             color: overlay.theme.muted
                             font.family: Theme.mono; font.pixelSize: Theme.textSm
@@ -1842,7 +1847,7 @@ PanelWindow {
                     Rectangle {
                         id: pinChip
                         readonly property bool pinned: overlay.isPinned(modelData)
-                        visible: modelData.kind === "app" && !appMenu.visible && (rowMa.containsMouse || pinMa.containsMouse || overlay.selectedIndex === index)
+                        visible: !Theme.phone && modelData.kind === "app" && !appMenu.visible && (rowMa.containsMouse || pinMa.containsMouse || overlay.selectedIndex === index)
                         anchors.right: parent.right
                         anchors.rightMargin: 34
                         anchors.verticalCenter: parent.verticalCenter
@@ -1865,9 +1870,9 @@ PanelWindow {
             }
 
             // Footer hints
-            Rectangle { visible: !overlay.compactCollapsed; Layout.fillWidth: true; implicitHeight: 1; color: overlay.theme.border }
+            Rectangle { visible: !overlay.compactCollapsed && !Theme.phone; Layout.fillWidth: true; implicitHeight: 1; color: overlay.theme.border }
             RowLayout {
-                visible: !overlay.compactCollapsed
+                visible: !overlay.compactCollapsed && !Theme.phone
                 Layout.fillWidth: true
                 Layout.fillHeight: false
                 Layout.preferredHeight: 34

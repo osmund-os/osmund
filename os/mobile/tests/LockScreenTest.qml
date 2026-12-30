@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: MIT
-// Drives the real LockScreen.qml. Run by test-lock-screen.sh, which owns the
-// user, the PIN (482615) and the stand-in fingerprint commands.
+// Drives the real PhoneLock.qml and PhoneSetup.qml. Run by test-lock-screen.sh from a copy of
+// core/ui/quickshell; it owns the user, the PIN (482615) and the stand-in commands.
 import Quickshell
 import Quickshell.Io
 import QtQuick
-import "../shell"
+import qs.installer
+import qs.overlays
 
 ShellRoot {
     id: t
@@ -21,21 +22,23 @@ ShellRoot {
         ["five bad fingers need the PIN", () => { finger("bad"); t.locked = true; }, () => unlocks === 2 && lock.fingerFails === 5 && !lock.fingerOn],
         ["then a good finger is ignored", () => finger("match"), () => unlocks === 2],
         ["five wrong PINs mean waiting", () => { lock.failedAttempts = 4; lock.pin = "000001"; lock.submit(); }, () => lock.waitSeconds > 20 && unlocks === 2],
-        ["even the right PIN waits", () => { lock.pin = "482615"; lock.submit(); }, () => unlocks === 2]
+        ["even the right PIN waits", () => { lock.pin = "482615"; lock.submit(); }, () => unlocks === 2],
+        ["setup hands the form to its helper", () => setup.ask("create", { name: "Sam", pin: "482615" }), () => !setup.busy && got.text().indexOf("create {") === 0 && got.text().indexOf("482615") > 0]
     ]
     function finger(what) { Quickshell.execDetached(["sh", "-c", "echo " + what + " > /tmp/finger"]); }
     function report(s) { Quickshell.execDetached(["sh", "-c", "echo '" + s + "' >> /tmp/result"]); }
 
     PanelWindow {
         anchors { top: true; bottom: true; left: true; right: true }
-        LockScreen {
+        PhoneLock {
             id: lock
             anchors.fill: parent
             visible: t.locked
-            theme: ({ bg: "#000000", fg: "#ffffff", muted: "#888888", accent: "#ff0000", surface: "#222222" })
             onUnlocked: { t.unlocks += 1; t.locked = false; }
         }
     }
+    PhoneSetup { id: setup; visible: false }
+    FileView { id: got; path: "/tmp/setup-got"; watchChanges: true; printErrors: false; onFileChanged: reload() }
     Timer {
         interval: 6000
         running: true

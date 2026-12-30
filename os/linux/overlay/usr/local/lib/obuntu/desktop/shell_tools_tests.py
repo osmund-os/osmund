@@ -326,7 +326,9 @@ class GlassThemes(unittest.TestCase):
     def test_every_glass_layer_is_a_real_surface(self):
         used = set(re.findall(r'WlrLayershell\.namespace: "([\w-]+)"', "".join(p.read_text() for p in QS.rglob("*.qml"))))
         for ns in used - {"obuntu-panel-backdrop", "obuntu-computer-hud", "obuntu-screensaver", "obuntu-dock-keys",
-                          "obuntu-snap-preview", "obuntu-voice-corner", "obuntu-capture-picker", "obuntu-dock", "obuntu-hotcorner-"}:
+                          "obuntu-snap-preview", "obuntu-voice-corner", "obuntu-capture-picker", "obuntu-dock", "obuntu-hotcorner-",
+                          # phones: solid on every theme
+                          "osmund-home", "osmund-nav", "osmund-keyboard", "osmund-lock", "osmund-setup", "osmund-dead-zone"}:
             self.assertRegex(ns, f"^({self.ts.GLASS_LAYERS})$")
 
 

@@ -27,6 +27,8 @@ PanelWindow {
     objectName: "osmund.dock"
     required property var theme
     property bool hiddenByUser: false
+    signal menuRequested(string menuId)       // phones: the menu opens inside this shell
+    function openLauncher() { if (Theme.phone) dock.menuRequested("root"); else Quickshell.execDetached(["obuntu-menu"]); }
 
     // Size and auto-hide: ~/.config/obuntu/dock-settings.json (Appearance panel / obuntu-dock)
     property string dsize: "small"            // small | medium | large
@@ -34,7 +36,7 @@ PanelWindow {
     property bool hovering: false
     property string previews: "on"            // on | off (off = titles only in the popover)
     property string dockStyle: "obuntu"       // obuntu | spacedock (hides built-in dock when spacedock is active)
-    readonly property real k: dsize === "large" ? 1.55 : dsize === "medium" ? 1.25 : 1.0
+    readonly property real k: Theme.phone ? Math.min(1.65, ((dock.screen ? dock.screen.width : 480) - 16) / (row.implicitWidth + 16)) : dsize === "large" ? 1.55 : dsize === "medium" ? 1.25 : 1.0
     readonly property bool busyDesk: {
         const ws = Hyprland.focusedWorkspace;
         if (!ws) return false;
@@ -145,7 +147,7 @@ PanelWindow {
     // hidden dock's trigger strip sat above the screen edge (never revealed).
     property bool settingsLoaded: false
     readonly property bool leftRail: Theme.isLeftDock
-    visible: settingsLoaded && !hiddenByUser && dockStyle !== "spacedock" && Theme.dockMode !== "hidden"
+    visible: settingsLoaded && !(Theme.phone && busyDesk) && !hiddenByUser && dockStyle !== "spacedock" && Theme.dockMode !== "hidden"
     anchors.bottom: !leftRail
     anchors.left: leftRail
     anchors.top: leftRail
@@ -169,7 +171,7 @@ PanelWindow {
             try {
                 const j = JSON.parse(text());
                 dock.dsize = j.size || "small";
-                dock.autohide = j.autohide || "off";
+                dock.autohide = Theme.phone ? "off" : j.autohide || "off";
                 dock.previews = j.previews === "off" ? "off" : "on";
                 dock.dockStyle = j.style === "spacedock" ? "spacedock" : "obuntu";
             } catch (e) {}
@@ -313,7 +315,8 @@ PanelWindow {
         DesktopEntries.applications.values.length;      // re-resolve once entries (re)load
         dock.defaults;
         dock.sysBrowser;
-        return dock.pins.map(p => dock.resolvePin(p));
+        const pins = dock.pins.map(p => dock.resolvePin(p));
+        return Theme.phone ? pins.filter(p => p.glyph === "settings" || dock.installedEntry(p)) : pins;
     }
 
     // The windows the dock shows. Tests (tests/qml-smoke/dock-previews.*) put stand-in
@@ -374,6 +377,7 @@ PanelWindow {
 
     // Running apps not covered by a pin, one entry per app
     readonly property var others: {
+        if (Theme.phone) return [];
         const wins = dock.allWindows();
         const pinned = [].concat(...dock.shownPins.map(p => (p.appIds || []).map(a => String(a).toLowerCase())));
         const byKey = {}, out = [];
@@ -390,7 +394,17 @@ PanelWindow {
         return out;
     }
 
+    // Phones have no obuntu-launch: the pin opens the first of its apps that is installed
+    function installedEntry(app) {
+        for (const id of [app.entryId].concat(app.appIds || [])) {
+            const e = id ? DesktopEntries.byId(id) : null;
+            if (e) return e;
+        }
+        return null;
+    }
     function launch(app) {
+        if (Theme.phone && app.glyph === "settings") { dock.menuRequested("setup"); return; }
+        if (Theme.phone && dock.installedEntry(app)) { dock.installedEntry(app).execute(); return; }
         if (app.cmd) Quickshell.execDetached(["bash", "-lc", app.cmd]);
         else if (app.entry) app.entry.execute();
         else if (app.entryId && DesktopEntries.byId(app.entryId)) DesktopEntries.byId(app.entryId).execute();
@@ -649,11 +663,11 @@ PanelWindow {
                 implicitHeight: 30
                 readonly property real radius: 4
                 activeFocusOnTab: dock.kbActive
-                Keys.onPressed: ev => dock.tileKey(ev, menuBtn, null, () => Quickshell.execDetached(["obuntu-menu"]))
+                Keys.onPressed: ev => dock.tileKey(ev, menuBtn, null, () => dock.openLauncher())
                 Accessible.role: Accessible.Button
                 Accessible.name: "Search apps, settings and files"
                 Accessible.description: "Super+Space"
-                Accessible.onPressAction: Quickshell.execDetached(["obuntu-menu"])
+                Accessible.onPressAction: dock.openLauncher()
                 FocusRing { gap: 0 }
 
                 Rectangle {
@@ -714,7 +728,7 @@ PanelWindow {
                     anchors.fill: parent
                     hoverEnabled: true
                     cursorShape: Qt.PointingHandCursor
-                    onClicked: { dock.closeMenu(); Quickshell.execDetached(["obuntu-menu"]); }
+                    onClicked: { dock.closeMenu(); dock.openLauncher(); }
                 }
 
                 PopupWindow {
@@ -723,7 +737,7 @@ PanelWindow {
                     anchor.rect.y: -implicitHeight - 6
                     implicitWidth: menuTip.implicitWidth + 14
                     implicitHeight: menuTip.implicitHeight + 8
-                    visible: menuMouse.containsMouse || (menuBtn.activeFocus && dock.kbActive)
+                    visible: !Theme.phone && menuMouse.containsMouse || (menuBtn.activeFocus && dock.kbActive)
                     color: "transparent"
                     Rectangle {
                         anchors.fill: parent
@@ -867,7 +881,7 @@ PanelWindow {
                         anchor.rect.y: -implicitHeight - 6
                         implicitWidth: label.implicitWidth + 14
                         implicitHeight: label.implicitHeight + 8
-                        visible: (mouse.containsMouse || (slot.activeFocus && dock.kbActive)) && !menu.visible && !menuReopen.running
+                        visible: !Theme.phone && (mouse.containsMouse || (slot.activeFocus && dock.kbActive)) && !menu.visible && !menuReopen.running
                                  && !((dock.pvOpen || pvReopen.running) && dock.pvApp && dock.pvApp.name === slot.modelData.name)
                         color: "transparent"
                         Rectangle {

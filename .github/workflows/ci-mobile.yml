@@ -8,6 +8,7 @@ on:
       - 'core/crates/**'
       - 'core/themes/**'
       - 'core/brand/**'
+      - 'core/ui/quickshell/**'
       - 'runtimes/abi-core/**'
       - '.github/workflows/ci-mobile.yml'
   pull_request:
@@ -16,6 +17,7 @@ on:
       - 'core/crates/**'
       - 'core/themes/**'
       - 'core/brand/**'
+      - 'core/ui/quickshell/**'
       - 'runtimes/abi-core/**'
       - '.github/workflows/ci-mobile.yml'
 
@@ -90,7 +92,7 @@ jobs:
             test -f "$TMPDIR/out/$dev/etc/osmund/mobile/wallet-report.txt"
             test -f "$TMPDIR/out/$dev/etc/systemd/system/osmund-android-sandbox.slice"
             test -f "$TMPDIR/out/$dev/etc/nftables.d/99-osmund-android-sandbox.nft"
-            test -f "$TMPDIR/out/$dev/usr/share/osmund/mobile/shell/MobileGlassRim.qml"
+            test -f "$TMPDIR/out/$dev/usr/share/osmund/mobile/shell/MobileShell.qml"
             test -f "$TMPDIR/out/$dev/usr/share/osmund/brand/svg/osmund-logo-dark.svg"
             jq -e '.host_os == "native-linux" and .cpu_emulation == false and .liquid_glass == true and .ai_ram_mb == 0 and .telemetry_disabled == true' \
               "$TMPDIR/out/$dev/run/osmund/mobile-state.json" >/dev/null

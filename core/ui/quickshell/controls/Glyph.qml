@@ -1,0 +1,57 @@
+import QtQuick
+import QtQuick.Shapes
+import qs.theme
+
+// One of OSmund's thin line icons (the dock's look: 24-unit grid, 1.75 stroke, round ends),
+// drawn as a shape, so touch screens don't depend on an icon font being installed.
+Item {
+    id: g
+    property string name: ""
+    property real size: Theme.iconLg
+    property color ink: Theme.c.fg
+    property real stroke: 1.75
+    implicitWidth: size
+    implicitHeight: size
+
+    readonly property var paths: ({
+        back: "M15 18l-6-6 6-6",
+        next: "M9 6l6 6-6 6",
+        down: "M6 9l6 6 6-6",
+        check: "M5 12.5l4.5 4.5L19 7.5",
+        close: "M6 6l12 12 M18 6L6 18",
+        erase: "M9 5h11a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1H9l-6-7z M12 9.5l5 5 M17 9.5l-5 5",
+        shift: "M12 4l7 8h-4v7H9v-7H5z",
+        enter: "M20 6v5a3 3 0 0 1-3 3H5 M9 10l-4 4 4 4",
+        search: "M11 4a7 7 0 1 0 0 14a7 7 0 1 0 0-14z M16 16l4.5 4.5",
+        wifi: "M2.5 9.5a14 14 0 0 1 19 0 M5.7 13a9.3 9.3 0 0 1 12.6 0 M8.9 16.4a4.6 4.6 0 0 1 6.2 0 M12 19.6v0.1",
+        bluetooth: "M7 7.5l10 9L12 21V3l5 4.5-10 9",
+        sound: "M4 9.5v5h3.5l4.5 4v-13l-4.5 4z M15.5 9a4.2 4.2 0 0 1 0 6 M18 6.5a8 8 0 0 1 0 11",
+        battery: "M3 8h15v8H3z M21 11v2 M6 11v2 M9 11v2",
+        lock: "M6 11h12v9H6z M8.5 11V8a3.5 3.5 0 0 1 7 0v3",
+        power: "M12 3v8 M7 6.3a8 8 0 1 0 10 0",
+        dark: "M20 14.5A8.5 8.5 0 1 1 9.5 4a7 7 0 0 0 10.5 10.5z",
+        light: "M12 8a4 4 0 1 0 0 8a4 4 0 1 0 0-8z M12 2.5v2 M12 19.500v2 M2.5 12h2 M19.5 12h2 M5.3 5.300l1.4 1.4 M17.3 17.300l1.4 1.4 M5.3 18.700l1.4-1.4 M17.3 6.700l1.4-1.4",
+        keyboard: "M3 7h18v10H3z M7 10.500h0.1 M10.3 10.500h0.1 M13.6 10.500h0.1 M17 10.500h0.1 M8 14h8",
+        bell: "M6 16v-5a6 6 0 0 1 12 0v5l1.5 2h-15z M10 21h4",
+        user: "M12 4a4 4 0 1 0 0 8a4 4 0 1 0 0-8z M4.5 20.500a7.5 7.5 0 0 1 15 0",
+        android: "M5 17a7 7 0 0 1 14 0z M8 10.500L6.3 7.5 M16 10.500l1.7-3 M9.5 14h0.1 M14.5 14h0.1",
+        eye: "M2.5 12s3.5-6 9.5-6 9.5 6 9.5 6-3.5 6-9.5 6-9.5-6-9.5-6z M12 9.500a2.5 2.5 0 1 0 0 5a2.5 2.5 0 1 0 0-5z",
+        finger: "M4 9.500a8.5 8.5 0 0 1 16 0 M6 17.500a12 12 0 0 0 0.5-3.500v-2.500a5.5 5.5 0 0 1 11 0v2a18 18 0 0 1-0.4 4 M9 19.500a13 13 0 0 0 0.7-4.500v-3.500a2.3 2.3 0 0 1 4.6 0v3c0 2.2-0.3 4.2-1 6",
+        apps: "M4 4h6v6H4z M14 4h6v6h-6z M4 14h6v6H4z M14 14h6v6h-6z"
+    })
+
+    Shape {
+        width: 24
+        height: 24
+        preferredRendererType: Shape.CurveRenderer
+        transform: Scale { xScale: g.size / 24; yScale: g.size / 24 }
+        ShapePath {
+            strokeColor: g.ink
+            strokeWidth: g.stroke
+            fillColor: "transparent"
+            capStyle: ShapePath.RoundCap
+            joinStyle: ShapePath.RoundJoin
+            PathSvg { path: g.paths[g.name] || "" }
+        }
+    }
+}

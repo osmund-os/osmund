@@ -1,0 +1,488 @@
+import Quickshell
+import Quickshell.Io
+import QtQuick
+import qs.controls
+import qs.theme
+
+// First-time setup on a phone: welcome, Wi-Fi, name, PIN, look, fingerprint (when the phone
+// has a reader Linux can use), finish. System changes go through /usr/lib/osmund/mobile-setup;
+// this screen has no rights of its own.
+Item {
+    id: setup
+    objectName: "phone-setup"
+    Accessible.role: Accessible.Pane
+    Accessible.name: "OSmund setup"
+
+    // OSMUND_SETUP_STEP opens one step, for screenshots and tests
+    property int step: Number(Quickshell.env("OSMUND_SETUP_STEP") || 0)
+    property string helper: Quickshell.env("OSMUND_SETUP_HELPER") || "/usr/lib/osmund/mobile-setup"
+
+    property var networks: []
+    property bool scanned: false
+    property string ssid: ""
+    property bool ssidSecure: false
+    property string wifiPassword: ""
+    property bool showPassword: false
+    property bool wifiJoined: false
+    property string fullName: ""
+    property string pin: ""
+    property string firstPin: ""
+    property bool busy: false
+    property string message: ""
+    property bool hasReader: false
+    property int touches: 0
+    property bool fingerDone: false
+
+    readonly property bool splash: step === 0 || step === 6
+    readonly property bool typing: step === 2 || (step === 1 && ssid !== "" && ssidSecure && !wifiJoined)
+    readonly property int steps: hasReader ? 5 : 4               // between welcome and finish
+    readonly property string heading: ["Welcome to OSmund", ssid !== "" && !wifiJoined ? ssid : "Connect to Wi-Fi",
+        "What's your name?", firstPin === "" ? "Choose a PIN" : "Enter it again", "Pick a look",
+        fingerDone ? "Fingerprint added" : "Add your fingerprint", fullName.trim() !== "" ? "You're ready, " + fullName.trim().split(" ")[0] : "You're ready"][step]
+    readonly property string blurb: ["Your phone, running real Linux. Setting it up takes about two minutes.",
+        wifiJoined ? "Connected to " + ssid + "." : ssid !== "" ? (ssidSecure ? "Enter the Wi-Fi password." : "This network has no password.") : "Needed for updates and apps. You can skip it and connect later.",
+        "It's used on this phone only. No account is needed.",
+        firstPin === "" ? "4 to 16 digits. It unlocks the phone, and 6 or more is safer." : "So we know it's the one you meant.",
+        "The same two looks as OSmund on a computer. You can switch at any time.",
+        fingerDone ? "You can use it from the second unlock. The first one after a restart needs your PIN."
+            : "Touch the reader with your right index finger, lift, and repeat until it's done.",
+        "Next is the lock screen. Unlock it with your PIN."][step]
+
+    Component.onCompleted: if (step === 1) scan()
+    function go(n) { message = ""; step = n; if (n === 1 && !wifiJoined) scan(); }
+    function ask(what, body) {
+        busy = true;
+        message = "";
+        backend.what = what;
+        backend.stdinText = JSON.stringify(body);
+        backend.running = true;
+    }
+    function scan() { if (!busy) ask("wifi-list", {}); }
+
+    function next() {
+        if (busy) return;
+        if (step === 0) go(1);
+        else if (step === 1) {
+            if (wifiJoined || ssid === "") go(2);
+            else ask("wifi-connect", { ssid: ssid, password: wifiPassword });
+        } else if (step === 2) {
+            if (fullName.trim() === "") message = "Enter a name to continue";
+            else go(3);
+        } else if (step === 3) {
+            if (pin.length < 4) message = "Use at least 4 digits";
+            else if (firstPin === "") { firstPin = pin; pin = ""; message = ""; }
+            else if (pin !== firstPin) { firstPin = ""; pin = ""; message = "Those didn't match. Choose a PIN again."; }
+            else go(4);
+        } else if (step === 4) {
+            ask("create", { name: fullName.trim(), pin: firstPin, theme: Theme.dark ? "dark" : "light", timezone: "Europe/London" });
+        } else if (step === 5) { enroll.running = false; go(6); }
+        else ask("finish", {});
+    }
+    function back() {
+        if (busy) return;
+        if (step === 1 && ssid !== "" && !wifiJoined) { ssid = ""; wifiPassword = ""; message = ""; }
+        else if (step === 3 && firstPin !== "") { firstPin = ""; pin = ""; message = ""; }
+        else if (step >= 4) { enroll.running = false; firstPin = ""; pin = ""; go(3); }
+        else if (step > 0) go(step - 1);
+    }
+    function typed(t) {
+        message = "";
+        if (step === 1) wifiPassword = (wifiPassword + t).slice(0, 64);
+        else if (step === 2) fullName = (fullName + t).slice(0, 60);
+    }
+    function erase() {
+        if (step === 1) wifiPassword = wifiPassword.slice(0, -1);
+        else if (step === 2) fullName = fullName.slice(0, -1);
+    }
+    function answered(raw) {
+        busy = false;
+        backend.stdinText = "";
+        let r = { ok: false, error: "Something went wrong. Try again." };
+        try { r = JSON.parse(raw); } catch (e) {}
+        if (backend.what === "wifi-list") scanned = true;
+        if (!r.ok) {
+            message = r.error;
+            // A PIN the phone refused has to be chosen again
+            if (backend.what === "create") { firstPin = ""; pin = ""; step = 3; }
+            return;
+        }
+        if (backend.what === "wifi-list") networks = r.networks;
+        else if (backend.what === "wifi-connect") { wifiJoined = true; wifiPassword = ""; go(2); }
+        else if (backend.what === "create") {
+            hasReader = r.fingerprint === true;
+            go(hasReader ? 5 : 6);
+            if (hasReader && !fingerDone) { touches = 0; enroll.running = true; }
+        }
+    }
+
+    Process {
+        id: backend
+        property string what: ""
+        property string stdinText: ""
+        command: ["sudo", "-n", setup.helper, what]
+        stdout: StdioCollector { id: reply }
+        onExited: (code, status) => setup.answered(reply.text)
+    }
+    Process {
+        id: enroll
+        command: ["sudo", "-n", setup.helper, "fingerprint"]
+        stdout: SplitParser {
+            onRead: line => {
+                if (line.indexOf("enroll-completed") >= 0) { setup.fingerDone = true; setup.message = ""; }
+                else if (line.indexOf("enroll-stage-passed") >= 0) { setup.touches += 1; setup.message = ""; }
+                else if (line.indexOf("enroll-duplicate") >= 0) setup.message = "That finger is already added";
+                else if (line.indexOf("enroll-") >= 0) setup.message = "Didn't catch that. Touch the reader again.";
+            }
+        }
+        onExited: (code, status) => {
+            if (setup.step === 5 && !setup.fingerDone) setup.message = "The fingerprint wasn't added. Skip to carry on with your PIN.";
+        }
+    }
+
+    Rectangle { anchors.fill: parent; color: Theme.c.bg }
+    PhoneBackdrop { id: backdrop; anchors.fill: parent; visible: setup.splash }
+
+    // The mark on every step, and how far along
+    OsmundWordmark { id: brand; x: 24; y: 44; size: 28 }
+    Text {
+        visible: !setup.splash
+        anchors.right: parent.right
+        anchors.rightMargin: 24
+        anchors.verticalCenter: brand.verticalCenter
+        text: setup.step + " of " + setup.steps
+        color: Theme.c.muted
+        font.family: Theme.mono
+        font.pixelSize: Theme.textSm
+    }
+    Rectangle {
+        visible: !setup.splash
+        x: 24
+        y: 88
+        width: parent.width - 48
+        height: 3
+        radius: 1.5
+        color: Theme.c.border
+        Rectangle {
+            width: parent.width * Math.min(1, setup.step / setup.steps)
+            height: 3
+            radius: 1.5
+            color: Theme.c.accent
+            Behavior on width { NumberAnimation { duration: Theme.normal; easing.type: Theme.easing } }
+        }
+    }
+
+    Column {
+        id: head
+        x: 24
+        y: setup.splash ? Math.round(backdrop.sweepBottom + 130) : 116
+        width: parent.width - 48
+        spacing: 10
+        Text {
+            width: parent.width
+            text: setup.heading
+            color: Theme.c.fg
+            font.family: Theme.font
+            font.pixelSize: setup.splash ? 38 : 30
+            font.weight: Font.Bold
+            wrapMode: Text.WordWrap
+            maximumLineCount: 2
+            elide: Text.ElideRight
+            Accessible.role: Accessible.Heading
+            Accessible.name: text
+        }
+        Text {
+            width: parent.width
+            text: setup.blurb
+            color: Theme.c.muted
+            font.family: Theme.font
+            font.pixelSize: Theme.text
+            lineHeight: 1.25
+            wrapMode: Text.WordWrap
+        }
+        Text {
+            visible: text !== ""
+            width: parent.width
+            text: setup.busy ? (setup.step === 1 && setup.ssid === "" ? "Looking for networks" : "One moment") : setup.message
+            color: setup.busy ? Theme.c.muted : Theme.c.fg
+            font.family: Theme.font
+            font.pixelSize: Theme.text
+            font.weight: Font.DemiBold
+            wrapMode: Text.WordWrap
+        }
+    }
+
+    // Wi-Fi networks
+    Rectangle {
+        id: wifiCard
+        visible: setup.step === 1 && setup.ssid === "" && setup.networks.length > 0
+        x: 16
+        anchors.top: head.bottom
+        anchors.topMargin: 20
+        width: parent.width - 32
+        height: wifiList.height
+        radius: Theme.radiusLg
+        color: Theme.c.surface
+        border.width: 1
+        border.color: Theme.c.border
+        Column {
+            id: wifiList
+            width: parent.width
+            Repeater {
+                model: setup.networks.slice(0, 9)
+                delegate: Item {
+                    id: net
+                    required property var modelData
+                    required property int index
+                    objectName: "wifi-" + index
+                    Accessible.role: Accessible.Button
+                    Accessible.name: modelData.ssid + (modelData.secure ? ", needs a password" : ", open")
+                    Accessible.onPressAction: net.pick()
+                    function pick() { setup.ssid = modelData.ssid; setup.ssidSecure = modelData.secure; setup.message = ""; }
+                    width: parent.width
+                    height: 58
+                    Rectangle {
+                        anchors.fill: parent
+                        anchors.margins: 4
+                        radius: Theme.radius
+                        color: netMa.pressed ? Theme.alpha(Theme.c.accent, Theme.pressAlpha) : "transparent"
+                    }
+                    Rectangle { visible: net.index > 0; x: 54; width: parent.width - 54; height: 1; color: Theme.c.border }
+                    Glyph {
+                        x: 18
+                        anchors.verticalCenter: parent.verticalCenter
+                        name: "wifi"
+                        size: 22
+                        opacity: net.modelData.signal < 40 ? 0.5 : 1
+                    }
+                    Text {
+                        x: 54
+                        width: parent.width - 54 - 76
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: net.modelData.ssid
+                        color: Theme.c.fg
+                        font.family: Theme.font
+                        font.pixelSize: 17
+                        elide: Text.ElideRight
+                    }
+                    Glyph { visible: net.modelData.secure; anchors.right: parent.right; anchors.rightMargin: 44; anchors.verticalCenter: parent.verticalCenter; name: "lock"; size: 17; ink: Theme.c.muted }
+                    Glyph { anchors.right: parent.right; anchors.rightMargin: 16; anchors.verticalCenter: parent.verticalCenter; name: "next"; size: 17; ink: Theme.c.muted }
+                    MouseArea { id: netMa; anchors.fill: parent; onClicked: net.pick() }
+                }
+            }
+        }
+    }
+    ObButton {
+        visible: setup.step === 1 && setup.ssid === "" && !setup.busy && setup.scanned
+        anchors.horizontalCenter: parent.horizontalCenter
+        anchors.top: wifiCard.visible ? wifiCard.bottom : head.bottom
+        anchors.topMargin: 16
+        kind: "ghost"
+        text: setup.networks.length ? "Look again" : "No networks found. Look again"
+        onClicked: setup.scan()
+    }
+
+    // Text being typed: Wi-Fi password or name
+    Rectangle {
+        visible: setup.typing
+        x: 24
+        anchors.top: head.bottom
+        anchors.topMargin: 22
+        width: parent.width - 48
+        height: 58
+        radius: Theme.radiusLg
+        color: Theme.c.surface
+        border.width: Theme.focusWidth
+        border.color: Theme.c.accent
+        Glyph { x: 16; anchors.verticalCenter: parent.verticalCenter; name: setup.step === 1 ? "lock" : "user"; size: 20; ink: Theme.c.muted }
+        Text {
+            id: typedText
+            x: 48
+            anchors.verticalCenter: parent.verticalCenter
+            text: setup.step === 2 ? setup.fullName : setup.showPassword ? setup.wifiPassword : "•".repeat(setup.wifiPassword.length)
+            color: Theme.c.fg
+            font.family: Theme.font
+            font.pixelSize: 19
+        }
+        Rectangle {
+            x: 50 + typedText.width
+            anchors.verticalCenter: parent.verticalCenter
+            width: 2
+            height: 24
+            color: Theme.c.accent
+        }
+        Item {
+            visible: setup.step === 1
+            objectName: "show-password"
+            Accessible.role: Accessible.CheckBox
+            Accessible.name: "Show password"
+            Accessible.checked: setup.showPassword
+            anchors.right: parent.right
+            width: 58
+            height: parent.height
+            Glyph { anchors.centerIn: parent; name: "eye"; size: 22; ink: setup.showPassword ? Theme.c.accent : Theme.c.muted }
+            MouseArea { anchors.fill: parent; onClicked: setup.showPassword = !setup.showPassword }
+        }
+    }
+
+    PinPad {
+        visible: setup.step === 3
+        anchors.horizontalCenter: parent.horizontalCenter
+        anchors.bottom: buttons.top
+        anchors.bottomMargin: 36
+        entered: setup.pin.length
+        busy: setup.busy
+        onDigit: value => { if (setup.pin.length < 16) setup.pin += value; setup.message = ""; }
+        onBackspace: setup.pin = setup.pin.slice(0, -1)
+        onAccepted: setup.next()
+    }
+
+    // The two looks, shown with their own wallpaper
+    Row {
+        visible: setup.step === 4
+        anchors.horizontalCenter: parent.horizontalCenter
+        anchors.top: head.bottom
+        anchors.topMargin: 28
+        spacing: 16
+        Repeater {
+            model: [
+                { dark: true, name: "Admiralty", kind: "Dark", colors: Theme.admiralty, wall: "osmund-admiralty-phone.png" },
+                { dark: false, name: "White Cliffs", kind: "Light", colors: Theme.doverChalk, wall: "osmund-dover-chalk-phone.png" }
+            ]
+            delegate: Rectangle {
+                id: look
+                required property var modelData
+                readonly property bool on: modelData.dark === Theme.dark
+                objectName: "look-" + modelData.kind.toLowerCase()
+                Accessible.role: Accessible.RadioButton
+                Accessible.name: modelData.name + ", " + modelData.kind.toLowerCase()
+                Accessible.checked: on
+                Accessible.onPressAction: Theme.setLook(modelData.dark)
+                width: Math.floor((setup.width - 64) / 2)
+                height: preview.height + 84
+                radius: Theme.radiusLg
+                color: on ? Theme.alpha(Theme.c.accent, Theme.selectedAlpha) : Theme.c.surface
+                border.width: on ? 2 : 1
+                border.color: on ? Theme.c.accent : Theme.c.border
+                Image {
+                    id: preview
+                    x: 10
+                    y: 10
+                    width: parent.width - 20
+                    height: Math.round(width * 2.05)
+                    source: "file://" + Theme.brandDir + "/wallpapers/" + look.modelData.wall
+                    sourceSize.width: 400
+                    fillMode: Image.PreserveAspectCrop
+                    // a small dock, so it reads as a screen
+                    Rectangle {
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        anchors.bottom: parent.bottom
+                        anchors.bottomMargin: 10
+                        width: 118; height: 26; radius: Theme.radiusSm
+                        color: look.modelData.colors.bg
+                        border.width: 1
+                        border.color: look.modelData.colors.border
+                        Row {
+                            anchors.centerIn: parent
+                            spacing: 13
+                            OsmundMark { size: 13; ink: look.modelData.colors.fg; anchors.verticalCenter: parent.verticalCenter }
+                            Repeater {
+                                model: 3
+                                Rectangle { width: 9; height: 9; radius: 3; color: "transparent"; border.width: 1; border.color: look.modelData.colors.muted; anchors.verticalCenter: parent.verticalCenter }
+                            }
+                        }
+                    }
+                }
+                Column {
+                    x: 14
+                    anchors.top: preview.bottom
+                    anchors.topMargin: 12
+                    spacing: 2
+                    Text { text: look.modelData.name; color: Theme.c.fg; font.family: Theme.font; font.pixelSize: Theme.text; font.weight: Font.DemiBold }
+                    Text { text: look.modelData.kind; color: Theme.c.muted; font.family: Theme.font; font.pixelSize: Theme.textSm }
+                }
+                Rectangle {
+                    anchors.right: parent.right
+                    anchors.rightMargin: 14
+                    anchors.bottom: parent.bottom
+                    anchors.bottomMargin: 26
+                    width: 22; height: 22; radius: 11
+                    color: "transparent"
+                    border.width: 2
+                    border.color: look.on ? Theme.c.accent : Theme.c.muted
+                    Rectangle { visible: look.on; anchors.centerIn: parent; width: 10; height: 10; radius: 5; color: Theme.c.accent }
+                }
+                MouseArea { anchors.fill: parent; onClicked: Theme.setLook(look.modelData.dark) }
+            }
+        }
+    }
+
+    Rectangle {
+        visible: setup.step === 5
+        anchors.centerIn: parent
+        anchors.verticalCenterOffset: 40
+        width: 200
+        height: 200
+        radius: 100
+        color: setup.fingerDone ? Theme.c.accent : Theme.alpha(Theme.c.accent, Theme.selectedAlpha)
+        border.width: 2
+        border.color: Theme.c.accent
+        Glyph {
+            anchors.centerIn: parent
+            name: setup.fingerDone ? "check" : "finger"
+            size: 104
+            stroke: 1.2
+            ink: setup.fingerDone ? Theme.onAccent : Theme.c.fg
+        }
+        Text {
+            visible: !setup.fingerDone && setup.touches > 0
+            anchors.top: parent.bottom
+            anchors.topMargin: 18
+            anchors.horizontalCenter: parent.horizontalCenter
+            text: setup.touches + (setup.touches === 1 ? " touch" : " touches")
+            color: Theme.c.muted
+            font.family: Theme.font
+            font.pixelSize: Theme.text
+        }
+    }
+
+    Item {
+        id: buttons
+        x: 24
+        anchors.bottom: parent.bottom
+        anchors.bottomMargin: setup.typing ? keyboard.implicitHeight + 16 : 36
+        width: parent.width - 48
+        height: 54
+        ObButton {
+            visible: setup.step > 0
+            semanticId: "setup-back"
+            width: 112
+            height: parent.height
+            text: "Back"
+            enabled_: !setup.busy
+            onClicked: setup.back()
+        }
+        ObButton {
+            semanticId: "setup-next"
+            anchors.right: parent.right
+            width: setup.step === 0 ? parent.width : parent.width - 124
+            height: parent.height
+            kind: "primary"
+            enabled_: !setup.busy
+            text: setup.step === 0 ? "Set up this phone" : setup.step === 6 ? "Finish"
+                : setup.step === 5 && !setup.fingerDone ? "Skip"
+                : setup.step === 1 && setup.ssid === "" ? "Skip for now" : setup.step === 1 && !setup.wifiJoined ? "Connect" : "Continue"
+            onClicked: setup.next()
+        }
+    }
+
+    TouchKeyboard {
+        id: keyboard
+        visible: setup.typing
+        anchors.bottom: parent.bottom
+        width: parent.width
+        enterGlyph: "next"
+        onKeyPressed: text => setup.typed(text)
+        onBackspacePressed: setup.erase()
+        onEnterPressed: setup.next()
+    }
+}

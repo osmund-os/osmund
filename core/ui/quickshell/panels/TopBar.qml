@@ -21,6 +21,11 @@ PanelWindow {
     property var barPanel: null          // Top bar settings (BarPanel.qml)
     property var notifyPanel: null       // Notification history (NotifyCenter.qml)
 
+    // Phones: a tap on the mark opens the menu, a tap or pull anywhere else opens the pull-down (PhoneShell.qml)
+    signal menuRequested()
+    signal pulledDown()
+    function openMenu() { if (Theme.phone) bar.menuRequested(); else bar.runCmd("obuntu-menu"); }
+
     // Open a drop-down panel; fall back to the old command if the panel isn't loaded
     // `from` is the clicked bar item, so the panel drops down right under it
     function openPanel(name, fallback, from) {
@@ -41,7 +46,7 @@ PanelWindow {
     readonly property bool autohide: bar.cfg.autohide === true
     property bool hovering: false
     readonly property bool shown: !autohide || hovering || kbActive || (bar.panel && bar.panel.section !== "")
-    readonly property int targetBarHeight: Math.max(Theme.barHeightPx, Theme.isGlass && !Theme.isBottomTaskbar ? 28 : 24)
+    readonly property int targetBarHeight: Theme.phone ? 40 : Math.max(Theme.barHeightPx, Theme.isGlass && !Theme.isBottomTaskbar ? 28 : 24)
     margins.top: (!Theme.isBottomTaskbar && Theme.isGlass && shown) ? 6 : 0
     margins.bottom: 0
     margins.left: (!Theme.isBottomTaskbar && Theme.isGlass && shown) ? 10 : 0
@@ -95,7 +100,7 @@ PanelWindow {
         onLoadFailed: bar.cfg = bar.cfgDefaults
     }
     readonly property string timeFmt: (bar.cfg.clock === "12h" ? "h:mm" : "HH:mm") + (bar.cfg.seconds ? ":ss" : "") + (bar.cfg.clock === "12h" ? " AP" : "")
-    readonly property string dateFmt: bar.cfg.date === "off" ? "" : (bar.cfg.date === "short" ? "ddd d" : "ddd dd MMM")
+    readonly property string dateFmt: Theme.phone ? "" : bar.cfg.date === "off" ? "" : (bar.cfg.date === "short" ? "ddd d" : "ddd dd MMM")
     function fmtClock() {
         const now = new Date();
         return (bar.dateFmt !== "" ? Qt.formatDateTime(now, bar.dateFmt) + "  " : "") + Qt.formatDateTime(now, bar.timeFmt);
@@ -178,7 +183,7 @@ PanelWindow {
         onLoaded: { try { const j = JSON.parse(text()); bar.phoneView = j && j.name ? j : null; } catch (e) {} }
         onLoadFailed: bar.phoneView = null
     }
-    Timer { interval: 1500; repeat: true; running: true; onTriggered: phoneViewFile.reload() }   // it appears and disappears
+    Timer { interval: 1500; repeat: true; running: !Theme.phone; onTriggered: phoneViewFile.reload() }   // it appears and disappears
     property bool aiLive: false
 
     // AI quota: tightest subscription window (obuntu-ai-usage bar --json; cached, ~0.1 s)
@@ -188,7 +193,7 @@ PanelWindow {
         command: ["obuntu-ai-usage", "bar", "--json"]
         stdout: StdioCollector { onStreamFinished: { try { bar.aiLimits = JSON.parse(this.text.trim()) || ({ show: false }); } catch (e) {} } }
     }
-    Timer { interval: 15000; repeat: true; running: true; triggeredOnStart: true; onTriggered: if (!aiLimitsProc.running) aiLimitsProc.running = true }
+    Timer { interval: 15000; repeat: true; running: !Theme.phone; triggeredOnStart: true; onTriggered: if (!aiLimitsProc.running) aiLimitsProc.running = true }
     // Open the AI Hub on its Usage tab
     function openAiUsage() {
         bar.runCmd("printf '{\"tab\": \"usage\", \"ts\": %s}\\n' \"$(date +%s)\" > /tmp/obuntu-qs-ai-hub.trigger");
@@ -201,7 +206,7 @@ PanelWindow {
     Process {
         id: liveProc
         command: ["python3", "/usr/local/lib/obuntu/system/barstat.py", "3"]
-        running: true
+        running: !Theme.phone
         stdout: SplitParser { onRead: line => { try { bar.live = JSON.parse(line); } catch (e) {} } }
         onExited: liveRestart.start()
     }
@@ -287,7 +292,7 @@ PanelWindow {
 
     Process {
         id: batMonitorProc
-        command: ["bash", "-lc", "bat=$(cat /sys/class/power_supply/BAT*/capacity 2>/dev/null | head -n1); bat_st=$(cat /sys/class/power_supply/BAT*/status 2>/dev/null | head -n1); printf '%s|%s' \"${bat:-}\" \"${bat_st:-}\""]
+        command: ["bash", "-lc", "bat=$(cat /sys/class/power_supply/BAT*/capacity /sys/class/power_supply/battery/capacity 2>/dev/null | head -n1); bat_st=$(cat /sys/class/power_supply/BAT*/status /sys/class/power_supply/battery/status 2>/dev/null | head -n1); printf '%s|%s' \"${bat:-}\" \"${bat_st:-}\""]
         stdout: SplitParser {
             onRead: data => {
                 const parts = data.trim().split("|");
@@ -302,8 +307,8 @@ PanelWindow {
             command -v obuntu-awake >/dev/null 2>&1 && obuntu-awake sync >/dev/null 2>&1 || true;
             vol=$(wpctl get-volume @DEFAULT_AUDIO_SINK@ 2>/dev/null | awk '{if($3==\"[MUTED]\") print \"MUTE\"; else printf \"%d%%\", $2*100}');
             net=$(nmcli -t -f ACTIVE,SSID dev wifi 2>/dev/null | awk -F: '$1==\"yes\"{print $2; exit}'); [ -z \"$net\" ] && nmcli -t -f TYPE,STATE dev 2>/dev/null | grep -q '^ethernet:connected' && net=Wired;
-            bat=$(cat /sys/class/power_supply/BAT*/capacity 2>/dev/null | head -n1);
-            bat_st=$(cat /sys/class/power_supply/BAT*/status 2>/dev/null | head -n1);
+            bat=$(cat /sys/class/power_supply/BAT*/capacity /sys/class/power_supply/battery/capacity 2>/dev/null | head -n1);
+            bat_st=$(cat /sys/class/power_supply/BAT*/status /sys/class/power_supply/battery/status 2>/dev/null | head -n1);
             dic=$( (test -f /tmp/obuntu-dictate.pid || test -f /tmp/obuntu-dictate-capture.pid || grep -qs 'state.: .listening' \"${XDG_RUNTIME_DIR:-/tmp}/obuntu/dictate-hud.json\") && echo 1 || echo 0);
             ail=$(test -f /tmp/obuntu-ai-active.json && echo 1 || echo 0);
             awk_lbl=$(cat /tmp/obuntu-awake.active 2>/dev/null | head -n1);
@@ -435,8 +440,8 @@ PanelWindow {
         // LEFT: OSmund Ring + Scarlet Arc mark (matches core/brand/svg/osmund-logo-*.svg) + dynamic Workspaces
         Canvas {
             id: logoMark
-            Layout.preferredWidth: 18
-            Layout.preferredHeight: 16
+            Layout.preferredWidth: Theme.phone ? 28 : 18
+            Layout.preferredHeight: Theme.phone ? 24 : 16
             property color ringInk: menuMa.containsMouse ? bar.theme.cyan : bar.theme.fg
             property color arcInk: bar.theme.accent
             onRingInkChanged: requestPaint()
@@ -476,7 +481,7 @@ PanelWindow {
                 c.restore();
             }
             activeFocusOnTab: bar.kbActive
-            Keys.onPressed: ev => bar.itemKey(ev, it => bar.runCmd("obuntu-menu"), null)
+            Keys.onPressed: ev => bar.itemKey(ev, it => bar.openMenu(), null)
             Accessible.role: Accessible.Button
             Accessible.name: "Search apps, settings and files"
             FocusRing {}
@@ -485,11 +490,12 @@ PanelWindow {
                 anchors.fill: parent
                 hoverEnabled: true
                 cursorShape: Qt.PointingHandCursor
-                onClicked: bar.runCmd("obuntu-menu")
+                onClicked: bar.openMenu()
             }
         }
 
         Row {
+            visible: !Theme.phone
             spacing: 2
             Repeater {
                 model: 10
@@ -539,7 +545,7 @@ PanelWindow {
             id: activeWin
             readonly property var win: Hyprland.activeToplevel
             readonly property string winTitle: (win && win.title) ? win.title : ""
-            visible: winTitle !== "" && !!(Hyprland.focusedWorkspace && Hyprland.focusedWorkspace.toplevels && Hyprland.focusedWorkspace.toplevels.values.length > 0)
+            visible: !Theme.phone && winTitle !== "" && !!(Hyprland.focusedWorkspace && Hyprland.focusedWorkspace.toplevels && Hyprland.focusedWorkspace.toplevels.values.length > 0)
             spacing: 2
             Layout.maximumWidth: 480
 
@@ -782,6 +788,7 @@ PanelWindow {
             // A thin line under it appears only when an AI plan is running low; then a left click opens Usage.
             Item {
                 id: aiStatusBtn
+                visible: !Theme.phone
                 anchors.verticalCenter: parent.verticalCenter
                 readonly property bool busy: bar.aiLive || bar.aiCount > 0 || bar.pilotActive
                 readonly property bool low: bar.aiLimits.show === true && (bar.aiLimits.level === "warn" || bar.aiLimits.level === "crit")
@@ -898,6 +905,7 @@ PanelWindow {
             // is not a problem by itself).
             Text {
                 id: perfItem
+                visible: !Theme.phone
                 anchors.verticalCenter: parent.verticalCenter
                 readonly property bool memTight: bar.ramPct >= 85
                 readonly property bool cpuTight: bar.cpuPct >= 90
@@ -1069,6 +1077,7 @@ PanelWindow {
 
             // Bluetooth
             Text {
+                visible: !Theme.phone
                 anchors.verticalCenter: parent.verticalCenter
                 text: "󰂯"
                 color: bar.theme.muted
@@ -1201,6 +1210,7 @@ PanelWindow {
 
             // Power glyph
             Text {
+                visible: !Theme.phone
                 anchors.verticalCenter: parent.verticalCenter
                 text: "󰐥"
                 color: pwrMa.containsMouse ? Theme.redText : bar.theme.muted
@@ -1228,7 +1238,7 @@ PanelWindow {
         visible: bar.shown
         // Centred on the screen while there is room; when the right side is long it slides left, just clear of it
         anchors.verticalCenter: parent.verticalCenter
-        x: Math.round(Math.min((bar.width - width) / 2, bar.width - 10 - rightRow.width - 16 - width))
+        x: Theme.phone ? 48 : Math.round(Math.min((bar.width - width) / 2, bar.width - 10 - rightRow.width - 16 - width))
         height: 24
         spacing: 8
         z: 1
@@ -1268,6 +1278,20 @@ PanelWindow {
                 onClicked: bar.openPanel("calendar", "obuntu-quick-actions", parent)
             }
         }
+    }
+
+    MouseArea {
+        id: pullArea
+        visible: Theme.phone
+        anchors { fill: parent; leftMargin: 44 }
+        z: 5
+        property real fromY: 0
+        Accessible.role: Accessible.Button
+        Accessible.name: "Open the pull-down"
+        Accessible.onPressAction: bar.pulledDown()
+        onPressed: mouse => fromY = mouse.y
+        onPositionChanged: mouse => { if (mouse.y - fromY > 12) bar.pulledDown(); }
+        onClicked: bar.pulledDown()
     }
 
     // Notes clicks so a panel opened with the mouse keeps its focus ring hidden

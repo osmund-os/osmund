@@ -215,7 +215,7 @@ fn ipc_and_footprint_and_launcher_work() {
     assert_eq!(delta.disk_freed_gb, 4.5);
 
     assert_eq!(eval_calc("= (2 + 3) * 10 / 2"), Some(25.0));
-    assert!(fuzzy_score("obs", "Theme: Obuntu Obsidian").is_some());
+    assert!(fuzzy_score("obs", "Theme: OSmund Obsidian").is_some());
     let items = builtin_palette_items();
     let res = search_palette("= 6 * 7", &items, 5);
     assert_eq!(res[0].title, "= 42");
