@@ -1,0 +1,142 @@
+#!/usr/bin/python3
+# SPDX-License-Identifier: MIT
+"""OSmund Mobile Verified Boot & Bootloader Ownership helper (/usr/lib/osmund/bootloader).
+
+Provides clean JSON status and user-controlled bootloader actions for the OSmund Mobile
+settings screen without ever locking users out of their own hardware:
+
+  bootloader status              JSON verified-boot, lock state & OEM-unlock policy
+  bootloader allow-unlock        Record policy allowing OEM bootloader unlocking (default)
+  bootloader forbid-unlock       Record policy discouraging OEM unlock (requires verified boot)
+  bootloader reboot-bootloader   Reboot cleanly into fastboot / bootloader mode
+"""
+import json
+import os
+import pathlib
+import re
+import subprocess
+import sys
+
+ROOT = pathlib.Path(os.environ.get("OSMUND_BOOTLOADER_ROOT", "/")) if os.geteuid() else pathlib.Path("/")
+CMDLINE_PATH = ROOT / "proc/cmdline"
+POLICY_PATH = ROOT / "var/lib/osmund/oem-unlock-allowed"
+
+
+def read_cmdline_kv() -> dict[str, str]:
+    out: dict[str, str] = {}
+    if not CMDLINE_PATH.is_file():
+        return out
+    raw = CMDLINE_PATH.read_text(errors="ignore")
+    for token in raw.split():
+        if "=" in token:
+            k, v = token.split("=", 1)
+            out[k] = v
+    return out
+
+
+def read_policy_allowed() -> bool:
+    if not POLICY_PATH.is_file():
+        return True  # OSmund NEVER disables OEM unlocking by default
+    return POLICY_PATH.read_text(errors="ignore").strip() != "0"
+
+
+def write_policy_allowed(allowed: bool) -> None:
+    POLICY_PATH.parent.mkdir(parents=True, exist_ok=True)
+    tmp = POLICY_PATH.with_name(POLICY_PATH.name + ".tmp")
+    tmp.write_text("1\n" if allowed else "0\n")
+    tmp.chmod(0o644)
+    os.replace(tmp, POLICY_PATH)
+
+
+def build_status() -> dict:
+    kv = read_cmdline_kv()
+    vb_state = kv.get("androidboot.verifiedbootstate", "unknown").lower()
+    if vb_state not in ("green", "yellow", "orange", "red"):
+        vb_state = "unknown"
+    device_state = kv.get("androidboot.vbmeta.device_state", "").lower()
+    flash_locked = kv.get("androidboot.flash.locked", "")
+    locked = device_state == "locked" or flash_locked == "1"
+    custom_key = vb_state == "yellow"
+    oem_allowed = read_policy_allowed()
+
+    if vb_state == "yellow":
+        notice = (
+            "Verified Boot is active with OSmund's custom AVB key (yellow boot screen). "
+            "Hardware verification is enabled while you remain free to unlock or flash your own key."
+        )
+    elif vb_state == "orange" or not locked:
+        notice = (
+            "Bootloader is unlocked (orange boot screen on Pixel hardware). "
+            "Relocking with a signed OSmund AVB release replaces the orange warning with the yellow custom-OS verification screen."
+        )
+    else:
+        notice = "Bootloader verification state read from kernel command line."
+
+    return {
+        "ok": True,
+        "verified_boot_state": vb_state,
+        "bootloader_locked": locked,
+        "custom_avb_key_installed": custom_key,
+        "oem_unlock_allowed": oem_allowed,
+        "can_safely_lock": custom_key and oem_allowed,
+        "google_first_logo_replaceable": False,
+        "boot_splash_after_handoff": "osmund-admiralty",
+        "notice": notice,
+    }
+
+
+def main() -> int:
+    cmd = sys.argv[1] if len(sys.argv) == 2 else "status"
+    if cmd == "status":
+        print(json.dumps(build_status()))
+        return 0
+
+    if cmd == "allow-unlock":
+        write_policy_allowed(True)
+        st = build_status()
+        st["action"] = "allow-unlock"
+        print(json.dumps(st))
+        return 0
+
+    if cmd == "forbid-unlock":
+        st = build_status()
+        if st["bootloader_locked"] and not st["custom_avb_key_installed"]:
+            print(
+                json.dumps(
+                    {
+                        "ok": False,
+                        "error": "Refusing to forbid OEM unlock without verified custom AVB boot.",
+                    }
+                )
+            )
+            return 1
+        write_policy_allowed(False)
+        st = build_status()
+        st["action"] = "forbid-unlock"
+        print(json.dumps(st))
+        return 0
+
+    if cmd == "reboot-bootloader":
+        if os.environ.get("OSMUND_BOOTLOADER_DRY_RUN") == "1":
+            print(json.dumps({"ok": True, "action": "reboot-bootloader", "dry_run": True}))
+            return 0
+        res = subprocess.run(["systemctl", "reboot", "--bootloader"], text=True, capture_output=True)
+        if res.returncode != 0:
+            print(json.dumps({"ok": False, "error": "Failed to trigger reboot to bootloader"}))
+            return 1
+        print(json.dumps({"ok": True, "action": "reboot-bootloader"}))
+        return 0
+
+    print(
+        json.dumps(
+            {
+                "ok": False,
+                "error": "Usage: bootloader status|allow-unlock|forbid-unlock|reboot-bootloader",
+            }
+        )
+    )
+    return 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

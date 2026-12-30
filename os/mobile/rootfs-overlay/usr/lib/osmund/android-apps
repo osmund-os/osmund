@@ -1,0 +1,167 @@
+#!/usr/bin/python3
+# SPDX-License-Identifier: MIT
+"""OSmund Mobile Zero-Trust Android APK Sandbox helper (/usr/lib/osmund/android-apps).
+
+Invoked by `core/ui/quickshell/panels/PhoneHome.qml` ("Get Android apps with F-Droid")
+and the CLI to manage the isolated, frozen Waydroid LXC sandbox on Native Linux:
+
+  android-apps status              JSON status of kernel binder, Waydroid, F-Droid & freezer
+  android-apps install             Initialise zero-trust sandbox & install F-Droid (live progress lines)
+  android-apps install-apk <file>  Install a local .apk into the isolated sandbox
+  android-apps freeze              Freeze sandbox cgroup v2 slice (0% idle CPU)
+  android-apps thaw                Thaw sandbox cgroup v2 slice for active use
+
+Zero-trust invariants (TRUST.md):
+  - Never mounts host /home into the Android container
+  - Never installs privileged Google Play Services or Play Integrity spoofing modules
+  - Freezes to 0% background CPU via osmund-android-sandbox.slice when idle
+"""
+import json
+import os
+import pathlib
+import shutil
+import subprocess
+import sys
+import tempfile
+import urllib.request
+
+ROOT = pathlib.Path(os.environ.get("OSMUND_ANDROID_ROOT", "/")) if os.geteuid() else pathlib.Path("/")
+WAYDROID_STATE = ROOT / "var/lib/waydroid"
+LXC_CFG = ROOT / "etc/osmund/mobile/waydroid-lxc.cfg"
+SLICE_UNIT = "osmund-android-sandbox.slice"
+FDROID_APK_URL = "https://f-droid.org/F-Droid.apk"
+
+
+def say(msg: str) -> None:
+    print(msg, flush=True)
+
+
+def has_binder() -> bool:
+    return (ROOT / "dev/binderfs").exists() or (ROOT / "dev/binder").exists() or (
+        (ROOT / "proc/filesystems").is_file()
+        and "binder" in (ROOT / "proc/filesystems").read_text(errors="ignore")
+    )
+
+
+def sandbox_status() -> dict:
+    waydroid_bin = shutil.which("waydroid")
+    initialized = (WAYDROID_STATE / "waydroid.cfg").is_file()
+    fdroid_desktop = any(
+        p.is_file()
+        for p in (
+            ROOT / "usr/share/applications/waydroid.org.fdroid.fdroid.desktop",
+            pathlib.Path.home() / ".local/share/applications/waydroid.org.fdroid.fdroid.desktop",
+        )
+    )
+    return {
+        "ok": True,
+        "binder_ready": has_binder(),
+        "waydroid_installed": waydroid_bin is not None,
+        "sandbox_initialized": initialized,
+        "fdroid_installed": fdroid_desktop,
+        "lxc_hardening_present": LXC_CFG.is_file(),
+        "mount_host_home": False,
+        "privileged_gms": False,
+        "play_integrity_spoofing": False,
+        "google_wallet_emv_supported": False,
+        "honesty_note": (
+            "Everyday Android APKs & F-Droid run inside the frozen Waydroid LXC sandbox. "
+            "Google Wallet contactless EMV requires OEM factory-locked STRONG_INTEGRITY "
+            "and is never spoofed (see TRUST.md)."
+        ),
+    }
+
+
+def run_step(argv: list[str], fail_msg: str) -> None:
+    res = subprocess.run(argv, text=True, capture_output=True)
+    if res.returncode != 0:
+        say(fail_msg)
+        raise SystemExit(1)
+
+
+def cmd_install() -> int:
+    say("Checking Linux binder support")
+    if not has_binder():
+        say("Kernel binder driver missing")
+        return 1
+
+    if shutil.which("waydroid") is None:
+        say("Waydroid package not installed in this image")
+        return 1
+
+    say("Initialising isolated Android sandbox")
+    if not (WAYDROID_STATE / "waydroid.cfg").is_file():
+        # VANILLA image strictly — no GAPPS / privileged GMS / spoofing
+        run_step(
+            ["waydroid", "init", "-s", "VANILLA"],
+            "Could not initialise Android sandbox (check internet)",
+        )
+
+    say("Starting sandbox container")
+    run_step(["systemctl", "start", "waydroid-container.service"], "Could not start sandbox service")
+
+    say("Downloading F-Droid app store")
+    with tempfile.NamedTemporaryFile(suffix=".apk", delete=False) as tmp:
+        apk_path = pathlib.Path(tmp.name)
+    try:
+        urllib.request.urlretrieve(FDROID_APK_URL, apk_path)
+        say("Installing F-Droid inside sandbox")
+        run_step(
+            ["waydroid", "app", "install", str(apk_path)],
+            "Could not install F-Droid APK",
+        )
+    except OSError:
+        say("Could not download F-Droid (check Wi-Fi)")
+        return 1
+    finally:
+        apk_path.unlink(missing_ok=True)
+
+    say("Android apps ready with F-Droid")
+    return 0
+
+
+def cmd_install_apk(apk_arg: str) -> int:
+    apk = pathlib.Path(apk_arg)
+    if not apk.is_file() or apk.suffix.lower() != ".apk":
+        say("Provide an existing .apk file")
+        return 1
+    if shutil.which("waydroid") is None:
+        say("Waydroid package not installed")
+        return 1
+    run_step(["waydroid", "app", "install", str(apk)], "APK installation failed")
+    say(f"Installed {apk.name} in isolated sandbox")
+    return 0
+
+
+def cmd_freeze(freeze: bool) -> int:
+    action = "freeze" if freeze else "thaw"
+    if shutil.which("systemctl") is None:
+        say("systemctl unavailable")
+        return 1
+    res = subprocess.run(["systemctl", action, SLICE_UNIT], text=True, capture_output=True)
+    if res.returncode != 0:
+        say(f"Could not {action} {SLICE_UNIT}")
+        return 1
+    say("Sandbox frozen (0% idle CPU)" if freeze else "Sandbox active")
+    return 0
+
+
+def main() -> int:
+    cmd = sys.argv[1] if len(sys.argv) >= 2 else "status"
+    if cmd == "status":
+        print(json.dumps(sandbox_status()))
+        return 0
+    if cmd == "install":
+        return cmd_install()
+    if cmd == "install-apk" and len(sys.argv) == 3:
+        return cmd_install_apk(sys.argv[2])
+    if cmd == "freeze":
+        return cmd_freeze(True)
+    if cmd == "thaw":
+        return cmd_freeze(False)
+    say("Usage: android-apps status|install|install-apk <file.apk>|freeze|thaw")
+    return 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
