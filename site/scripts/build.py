@@ -233,32 +233,60 @@ def render_page(meta: dict, body_html: str, inline_tokens_css: str) -> str:
     url = f"{CANONICAL_ORIGIN}/{meta['slug']}"
     title = html.escape(meta["title"])
     desc = html.escape(meta["description"])
-    robots = "noindex, nofollow" if noindex else "index, follow, max-image-preview:large"
-    canonical = "" if noindex else f'\n  <link rel="canonical" href="{url}">'
+    robots = "noindex, nofollow" if noindex else "index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1"
+    canonical = "" if noindex else (
+        f'\n  <link rel="canonical" href="{url}">'
+        f'\n  <link rel="alternate" hreflang="en-GB" href="{url}">'
+        f'\n  <link rel="alternate" hreflang="x-default" href="{url}">'
+    )
+
+    org_data = {
+        "@type": "Organization",
+        "name": "OSmund",
+        "url": f"{CANONICAL_ORIGIN}/",
+        "logo": f"{CANONICAL_ORIGIN}/assets/brand/icons/osmund-logo-512.png",
+        "email": "hello@osmund.uk",
+        "sameAs": [
+            "https://github.com/osmund-os",
+            "https://github.com/osmund-os/osmund",
+            "https://www.youtube.com/@OSmundDev",
+            "https://huggingface.co/osmund-os",
+            "https://x.com/OSmundDev",
+        ],
+    }
 
     structured = [
         json_ld(
             {
                 "@type": "SoftwareApplication",
                 "name": "OSmund",
+                "alternateName": "OSmund OS",
                 "url": f"{CANONICAL_ORIGIN}/",
-                "operatingSystem": "Ubuntu 26.04 LTS, Windows 11",
+                "downloadUrl": f"{CANONICAL_ORIGIN}/download/",
+                "screenshot": f"{CANONICAL_ORIGIN}/assets/img/desktop-dark.webp",
+                "softwareVersion": "1.0.0",
+                "license": "https://github.com/osmund-os/osmund/blob/main/LICENSE",
+                "operatingSystem": "Ubuntu 26.04 LTS, Windows 11, Linux",
                 "applicationCategory": "OperatingSystem",
                 "offers": {"@type": "Offer", "price": "0", "priceCurrency": "GBP"},
-                "publisher": {
-                    "@type": "Organization",
-                    "name": "OSmund",
-                    "url": f"{CANONICAL_ORIGIN}/",
-                    "sameAs": [
-                        "https://github.com/osmund-os",
-                        "https://huggingface.co/osmund-os",
-                        "https://x.com/OSmundDev",
-                    ],
-                },
+                "publisher": org_data,
             }
         )
     ]
     if meta["nav"] == "home":
+        structured.append(
+            json_ld(
+                {
+                    "@type": "WebSite",
+                    "name": "OSmund",
+                    "alternateName": "OSmund OS",
+                    "url": f"{CANONICAL_ORIGIN}/",
+                    "inLanguage": "en-GB",
+                    "publisher": org_data,
+                }
+            )
+        )
+        structured.append(json_ld(org_data))
         structured.append(json_ld({"@type": "FAQPage", "mainEntity": faq_entries(body_html)}))
     elif not noindex:
         structured.append(json_ld({"@type": "BreadcrumbList", "itemListElement": breadcrumbs(meta)}))
@@ -276,6 +304,7 @@ def render_page(meta: dict, body_html: str, inline_tokens_css: str) -> str:
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{title}</title>
   <meta name="description" content="{desc}">
+  <meta name="author" content="OSmund">
   <meta name="robots" content="{robots}">{canonical}
   <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#040B1C">
   <meta name="theme-color" media="(prefers-color-scheme: light)" content="#F7F5F0">
@@ -287,9 +316,10 @@ def render_page(meta: dict, body_html: str, inline_tokens_css: str) -> str:
   <meta property="og:title" content="{title}">
   <meta property="og:description" content="{desc}">
   <meta property="og:image" content="{OG_IMAGE}">
+  <meta property="og:image:type" content="image/png">
   <meta property="og:image:width" content="1280">
   <meta property="og:image:height" content="640">
-  <meta property="og:image:alt" content="The OSmund logo">
+  <meta property="og:image:alt" content="OSmund — No ads. No telemetry. Local AI.">
   <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:site" content="@OSmundDev">
   <meta name="twitter:title" content="{title}">
@@ -299,6 +329,7 @@ def render_page(meta: dict, body_html: str, inline_tokens_css: str) -> str:
   <link rel="icon" type="image/svg+xml" href="/assets/brand/svg/favicon.svg">
   <link rel="icon" href="/assets/brand/icons/osmund.ico" sizes="any">
   <link rel="apple-touch-icon" href="/assets/brand/icons/apple-touch-icon.png">
+  <link rel="sitemap" type="application/xml" title="Sitemap" href="{CANONICAL_ORIGIN}/sitemap.xml">
   <link rel="alternate" type="application/atom+xml" title="OSmund news" href="{CANONICAL_ORIGIN}/feed.xml">
 
   {THEME_BOOTSTRAP_SCRIPT}
@@ -346,13 +377,16 @@ def render_page(meta: dict, body_html: str, inline_tokens_css: str) -> str:
 
 
 def version_assets(page_html: str) -> str:
-    """Adds a content hash to JS/CSS URLs: /assets/* is cached as immutable for a year."""
+    """Adds a content hash to JS/CSS/image URLs: /assets/* is cached as immutable for a year."""
 
     def add_hash(match: re.Match[str]) -> str:
-        digest = hashlib.sha256((DIST_DIR / match[1].lstrip("/")).read_bytes()).hexdigest()[:10]
+        path = DIST_DIR / match[1].lstrip("/")
+        if not path.is_file():
+            return match[0]
+        digest = hashlib.sha256(path.read_bytes()).hexdigest()[:10]
         return f'"{match[1]}?v={digest}"'
 
-    return re.sub(r'"(/assets/[^"?]+\.(?:js|css))"', add_hash, page_html)
+    return re.sub(r'"(/assets/[^"?]+\.(?:js|css|webp|png|jpg|svg))"', add_hash, page_html)
 
 
 def build_sitemap(today: str) -> str:
