@@ -59,7 +59,7 @@
           <ul class="check-list" style="margin-top: 14px;">
             <li><strong>Official Release:</strong> 12 signed <code>.deb</code> packages + <code>SHA256SUMS</code> on GitHub (<code>v1.0.0</code>).</li>
             <li><strong>Switch layouts anytime:</strong> <code>osmund layout set osmund | omarchy | ubuntu | macos | windows-11</code>.</li>
-            <li><strong>Untouched Ubuntu kernel &amp; <code>/etc/os-release</code></strong> for Qualys &amp; CE+ compliance.</li>
+            <li><strong>Untouched Ubuntu kernel &amp; <code>/etc/os-release</code></strong> so tools like Qualys see a normal Ubuntu machine.</li>
           </ul>
           <div class="hero-actions" style="margin-top: 20px;">
             <a class="btn btn--primary" href="https://github.com/osmund-os/osmund/releases/tag/v1.0.0" rel="noopener noreferrer">Download v1.0.0 Packages &amp; SHA256</a>
@@ -125,7 +125,7 @@ sudo dd if=osmund-26.04-amd64.iso of=/dev/sdX bs=4M status=progress oflag=sync</
 # Optional: keep a 1:1 Windows 11 taskbar with 0 MB Explorer RAM
 osmund layout set windows-11
 
-# Verify 22+ policies stripped &amp; CE+ posture
+# Verify 22+ policies stripped &amp; security settings
 osmund doctor --audit</pre>
         </div>
       </div>
@@ -204,7 +204,7 @@ osmund doctor --headless</pre>
           <h2 style="font-size: 1.7rem; margin-top: 12px;">Self-Host OSmund Cloud</h2>
           <p class="lead" style="margin-top: 10px;">
             Deploy apps on your own Ubuntu servers with rootless Podman, zero stored SSH keys, live
-            browser terminals, S3 backups, and signed Cyber Essentials Plus fleet proof.
+            browser terminals, S3 backups, and signed security reports for your machines.
           </p>
           <div class="hero-actions" style="margin-top: 20px;">
             <a class="btn btn--primary" href="/cloud/">Explore OSmund Cloud</a>
@@ -253,7 +253,7 @@ npm test &amp;&amp; npm run typecheck
               <span class="ws-pill">3</span>
             </div>
             <span>osmund.uk browser preview</span>
-            <span>0% AI &middot; CE+ PASS</span>
+            <span>0% AI &middot; Firewall on</span>
           </div>
           <div class="desktop-body">
             <div class="desktop-window">

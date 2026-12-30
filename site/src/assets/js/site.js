@@ -119,7 +119,7 @@
             "Config    ~/.config/osmund/current/layout.json (0 extra packages)\n" +
             "Profile   " + LAYOUT_SPECS[id] + "\n" +
             "Engine    Pure-Bloodlang osmund-shell + osmund-wm (Apple Liquid Glass)\n" +
-            "AI / Sec  0% idle local AI · 2.5s MCP grace · CE+ v3.3.1 PASS";
+            "AI / Sec  0% idle local AI · 2.5s MCP grace · firewall on";
         }
       });
     });

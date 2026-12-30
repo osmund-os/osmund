@@ -11,7 +11,7 @@ PackageName: OSmund for Windows
 PackageUrl: https://osmund.uk
 License: MIT
 LicenseUrl: https://github.com/osmund-os/osmund/blob/main/LICENSE
-ShortDescription: "OSmund for Windows: native Rust tiling WM, shared Qt6/QML desktop shell, GPUI Flea file manager, local AI MCP, and CE+ safe Windows optimization."
+ShortDescription: "OSmund for Windows: native Rust tiling WM, shared Qt6/QML desktop shell, GPUI Flea file manager, local AI MCP, and Windows optimization that keeps Defender, Firewall and updates on."
 Description: >-
   OSmund for Windows brings the OSmund desktop experience (Hyprland-style tiling WM,
   shared Qt6/QML TopBar/Dock/QuickPanel/App Center/Security Center, real GPUI Flea

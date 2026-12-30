@@ -26,7 +26,7 @@ We are proud to build OSmund in Britain. We are equally clear about where we sta
 
 Strong personal privacy and enterprise security are not opposites — they are the same engineering discipline:
 
-- **Cyber Essentials Plus v3.3.1 aligned** out of the box (full-disk encryption, host firewall, automatic security patching, Bubblewrap app sandboxing, zero-trust defaults).
+- **Sensible security settings:** a firewall that blocks incoming connections, automatic security updates, Bubblewrap app sandboxing, and full-disk encryption offered when you install. OSmund is not Cyber Essentials certified and holds no other security certificate.
 - **Zero ads, zero bloat, zero spyware:** Removing telemetry and tracking reduces attack surface for businesses and protects freedom for individuals at the exact same time.
 
 ---

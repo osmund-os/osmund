@@ -313,6 +313,15 @@ def main() -> int:
     if sum(c for _, c in legacy_hits) != 1:
         errors.append(f"Expected exactly 1 'Formerly Obuntu' mention across site/dist HTML, found {legacy_hits}")
 
+    # OSmund holds no security certificate: the site must never suggest that it does.
+    for rel in all_html + ["llms.txt", "llms-full.txt", "feed.xml", "assets/js/site.js"]:
+        path = DIST_DIR / rel
+        text = " ".join(path.read_text(encoding="utf-8").split()) if path.is_file() else ""
+        text = text.replace("not Cyber Essentials certified", "").replace("such as Cyber Essentials?", "")
+        claim = re.search(r"cyber essentials|\bCE\+|\bassessor", text, flags=re.IGNORECASE)
+        if claim:
+            errors.append(f"{rel}: {claim[0]!r} suggests a certification that OSmund does not hold")
+
     # Validate AI discovery, Atom RSS feed, RFC 9116 security.txt, and IndexNow key
     for req_file in ("llms.txt", "llms-full.txt", "osmund-indexnow-2026.txt", ".well-known/security.txt"):
         fp = DIST_DIR / req_file

@@ -90,8 +90,8 @@ PAGES = [
         "src": "cloud.html",
         "out": "cloud/index.html",
         "nav": "cloud",
-        "title": "OSmund Cloud — Self-Hosted App Deploys, S3 Backups & Cyber Essentials Fleet Proof",
-        "description": "Optional self-hosted SQLite or Cloudflare Workers + D1 console for zero-SSH rootless Podman app deploys, live browser terminals, S3 backups, and signed Cyber Essentials Plus fleet compliance.",
+        "title": "OSmund Cloud — Self-Hosted App Deploys, S3 Backups & Fleet Management",
+        "description": "Optional self-hosted SQLite or Cloudflare Workers + D1 console for zero-SSH rootless Podman app deploys, live browser terminals, S3 backups, and signed security reports.",
         "priority": "0.9",
         "changefreq": "weekly",
     },
@@ -110,8 +110,8 @@ PAGES = [
         "src": "security.html",
         "out": "security/index.html",
         "nav": "security",
-        "title": "Cyber Essentials Plus v3.3.1, Zero-Backdoor Charter & OSmund Doctor — OSmund",
-        "description": "Untouched Ubuntu 26.04 LTS and Windows 11 bases with Qualys compatibility, live Cyber Essentials Plus v3.3.1 evidence across all 5 platforms, TRUST.md zero-backdoor charter & OSmund Doctor.",
+        "title": "Security Settings, Zero-Backdoor Charter & OSmund Doctor — OSmund",
+        "description": "The security settings OSmund uses on each platform: firewall, security updates, app sandboxing and optional disk encryption. Plus the TRUST.md zero-backdoor charter & OSmund Doctor.",
         "priority": "0.9",
         "changefreq": "weekly",
     },
@@ -286,10 +286,10 @@ def render_page(meta: dict, body_html: str, inline_tokens_css: str) -> str:
                     },
                     {
                         "@type": "Question",
-                        "name": "Will OSmund pass Cyber Essentials Plus and work security audits?",
+                        "name": "Is OSmund certified for work, such as Cyber Essentials?",
                         "acceptedAnswer": {
                             "@type": "Answer",
-                            "text": "Yes. Upstream Ubuntu 26.04 LTS and Windows 11 remain untouched underneath so Qualys Cloud Agent, Intune, and Defender see official security feeds while OSmund enforces Cyber Essentials Plus v3.3.1 defaults.",
+                            "text": "No. OSmund is not Cyber Essentials certified, and using it doesn't make you or your employer certified. It keeps the official Ubuntu 26.04 LTS or Windows 11 underneath, blocks incoming connections with a firewall, gets security updates and sandboxes apps. Ask your IT team before using it on a work computer.",
                         },
                     },
                     {
@@ -442,7 +442,7 @@ def render_page(meta: dict, body_html: str, inline_tokens_css: str) -> str:
             <li><a href="/#layouts">Liquid Glass &amp; &lt;50ms Layouts</a></li>
             <li><a href="/#runtimes">Zero-Wine App Runtimes (AOT)</a></li>
             <li><a href="/ai/">Local AI &amp; 2.5s MCP Safety</a></li>
-            <li><a href="/security/">Cyber Essentials Plus v3.3.1</a></li>
+            <li><a href="/security/">Security Settings</a></li>
             <li><a href="/security/#doctor">OSmund Doctor Self-Healing</a></li>
             <li><a href="https://github.com/osmund-os/osmund/blob/main/TRUST.md" rel="noopener noreferrer">Trust &amp; Zero-Backdoor Charter</a></li>
           </ul>
