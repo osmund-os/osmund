@@ -272,6 +272,10 @@ def main() -> int:
             pattern = rf"(?m)^{re.escape(path_rule)}\s*\n(?:[ \t]+.+\n)*?[ \t]+X-Robots-Tag:\s*noindex"
             if not re.search(pattern, headers_text):
                 errors.append(f"_headers missing 'X-Robots-Tag: noindex' under {path_rule!r}")
+        for path_rule in ("/mobile/install*", "/download/*"):
+            rule = re.search(rf"(?m)^{re.escape(path_rule)}\s*\n((?:[ \t]+.+\n)+)", headers_text)
+            if not rule or "! Content-Security-Policy" not in rule[1]:
+                errors.append(f"_headers {path_rule!r} must detach the site-wide CSP or the GitHub API stays blocked")
         if "usb=(self)" not in headers_text:
             errors.append("_headers must permit Permissions-Policy usb=(self) for /mobile/install/")
 

@@ -1,17 +1,16 @@
 <section class="subhero">
   <div class="container subhero-inner">
-    <span class="eyebrow">Coming Soon &middot; WebUSB Fastboot Developer Preview</span>
-    <h1 class="page-title">OSmund Mobile WebUSB Installer &mdash; Coming Soon.</h1>
+    <span class="eyebrow">Coming Soon &middot; Developer Preview</span>
+    <h1 class="page-title">OSmund Mobile Browser Installer &mdash; Coming Soon.</h1>
     <p class="lead">
-      <strong>OSmund Mobile public images are Coming Soon.</strong> Once official
-      <code>mobile-v*</code> releases ship, you will connect your phone over USB-C in
-      <strong>Chromium, Brave, Vanadium, or Edge</strong> to verify every image&rsquo;s
-      <strong>SHA-256</strong> via Web Crypto and flash cleanly without CLI tools. You can preview
-      the safe Pixel 6 Pro Dry-Run Demo or test local developer builds below today.
+      <strong>There is nothing to install yet.</strong> Our phone images have only started in an
+      emulator, never on a real phone, so we haven&rsquo;t released any. Once an image has been
+      tested on a real phone, this page will find it, check it and install it over USB. Until then
+      you can try the whole flow as a simulation.
     </p>
     <div class="hero-actions">
       <a class="btn btn--secondary btn--sm" href="/mobile/">&larr; Back to OSmund Mobile (Coming Soon)</a>
-      <a class="btn btn--secondary btn--sm" href="https://github.com/osmund-os/osmund/blob/main/os/mobile/web-installer/fastboot-webusb.js" rel="noopener noreferrer">Audit WebUSB Driver Source</a>
+      <a class="btn btn--secondary btn--sm" href="https://github.com/osmund-os/osmund/blob/main/os/mobile/web-installer/fastboot-webusb.js" rel="noopener noreferrer">Read the USB Driver Source</a>
     </div>
   </div>
 </section>
@@ -21,72 +20,64 @@
     <div class="installer-shell">
       <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px;">
         <div>
-          <h2 style="font-size: 1.45rem;">Interactive WebUSB Flasher (Developer Preview)</h2>
-          <p style="margin:4px 0 0; font-size:0.9rem; color:var(--osmund-fg-1);">
-            Powered directly by <code>os/mobile/web-installer/fastboot-webusb.js</code> &mdash; official consumer releases coming soon.
-          </p>
+          <h2 style="font-size: 1.45rem;">Browser Installer (Developer Preview)</h2>
+          <p id="releaseStatus" role="status" style="margin:4px 0 0; font-size:0.9rem; color:var(--osmund-fg-1);">Checking GitHub for a release.</p>
         </div>
-        <div style="display:flex; gap:8px; flex-wrap:wrap;">
-          <span class="pill pill--scarlet">Coming Soon</span>
-          <span class="pill pill--pass">Web Crypto SHA-256</span>
-          <span class="pill">Fastboot Bulk 0xFF/0x42/0x03</span>
-        </div>
+        <span class="pill pill--scarlet">Coming Soon</span>
       </div>
 
       <div class="installer-steps">
         <div class="installer-step">
-          <strong>1. Boot to Fastboot</strong>
-          <span>Power off phone, hold <em>Volume Down + Power</em>, connect via USB-C data cable.</span>
+          <strong>1. Start fastboot</strong>
+          <span>Turn the phone off, hold <em>Volume Down + Power</em>, then plug in a USB data cable.</span>
         </div>
         <div class="installer-step">
-          <strong>2. Connect via WebUSB</strong>
-          <span>Auto-detects codename (<code>raven</code>, <code>FP5</code>, <code>shiba</code>, etc.) &amp; active slot.</span>
+          <strong>2. Connect</strong>
+          <span>We read the phone&rsquo;s model and look for an image tested on that exact model.</span>
         </div>
         <div class="installer-step">
-          <strong>3. Verify &amp; Flash</strong>
-          <span>Checks every SHA-256 digest before flashing <code>boot</code>, <code>vendor_boot</code> &amp; <code>userdata</code>.</span>
+          <strong>3. Confirm the erase</strong>
+          <span>Unlocking and installing both erase the phone. Nothing starts until you type the word.</span>
         </div>
         <div class="installer-step">
-          <strong>4. Relock &amp; Boot</strong>
-          <span>Optionally flashes <code>avb_custom_key</code> and relocks hardware Verified Boot.</span>
+          <strong>4. Install</strong>
+          <span>Images download by themselves and each file&rsquo;s SHA-256 is checked before it is written.</span>
         </div>
       </div>
-
-      <div class="installer-select-row">
-        <label class="installer-field">
-          <span><strong>Official Release Channel</strong> (auto-synced with GitHub <code>mobile-v*</code>)</span>
-          <select id="releaseSelect" aria-label="Select OSmund Mobile release">
-            <option value="loading">Checking osmund-os/osmund mobile-v* releases...</option>
-          </select>
-          <span id="releaseStatus" style="font-size:0.78rem;">Connecting to GitHub Releases API (zero tracking)...</span>
-        </label>
-
-        <label class="installer-field">
-          <span><strong>Or Load Local Image Bundle</strong> (<code>boot.img</code>, <code>vendor_boot.img</code>, <code>SHA256SUMS</code>)</span>
-          <input id="localImageFiles" type="file" multiple accept=".img,.bin,.txt,.sha256,application/octet-stream">
-          <span style="font-size:0.78rem;">Flash locally built or downloaded images directly in-browser without uploading anything.</span>
-        </label>
-      </div>
-
-      <div id="releaseDownloadLinks" style="display:flex; flex-wrap:wrap; gap:8px; font-size:0.84rem; color:var(--osmund-fg-1);"></div>
 
       <div class="hero-actions">
-        <button class="btn btn--primary" id="btnConnectUsb" type="button">Connect Phone (WebUSB)</button>
-        <button class="btn btn--navy" id="btnSimulatePixel" type="button">Run Safe Pixel 6 Pro Dry-Run Demo</button>
-        <button class="btn btn--secondary" id="btnUnlockBootloader" type="button" disabled>1. Unlock Bootloader</button>
-        <button class="btn btn--primary" id="btnFlashOsmund" type="button" disabled>2. Verify SHA-256 &amp; Flash</button>
-        <button class="btn btn--secondary" id="btnLockAvb" type="button" disabled>3. Relock Custom AVB &amp; Reboot</button>
+        <button class="btn btn--primary" id="btnConnectUsb" type="button">Connect Phone</button>
+        <button class="btn btn--navy" id="btnSimulatePixel" type="button">Run Simulation (No Phone Needed)</button>
       </div>
 
-      <div id="deviceBanner" class="installer-banner" role="status" aria-live="polite">
-        OSmund Mobile public images are Coming Soon. Click &ldquo;Run Safe Pixel 6 Pro Dry-Run Demo&rdquo; to preview the flashing flow, or load local developer <code>.img</code> builds.
+      <div id="deviceBanner" class="installer-banner" role="status" aria-live="polite">No phone connected.</div>
+
+      <div id="erasePanel" class="installer-erase" hidden>
+        <h3>This erases everything on the phone</h3>
+        <p>
+          Photos, messages, apps, accounts and eSIMs may all be lost, and we can&rsquo;t get them back.
+          Back up anything you want to keep first.
+        </p>
+        <p>
+          The bootloader stays unlocked afterwards. Our images aren&rsquo;t signed for a locked
+          bootloader yet, so locking it could stop the phone starting. While it is unlocked, someone
+          holding the phone could change its software, and some banking and payment apps may refuse to run.
+        </p>
+        <label class="installer-field" for="eraseConfirm">
+          <span>Type <strong>ERASE</strong> to continue</span>
+          <input id="eraseConfirm" type="text" autocomplete="off" autocapitalize="characters" spellcheck="false">
+        </label>
+        <div class="hero-actions">
+          <button class="btn btn--primary" id="btnUnlockBootloader" type="button" disabled hidden>Unlock and Erase Phone</button>
+          <button class="btn btn--primary" id="btnInstallOsmund" type="button" disabled hidden>Erase and Install OSmund</button>
+        </div>
       </div>
 
       <div class="progress-track" aria-hidden="true">
         <div class="progress-bar" id="installerProgress"></div>
       </div>
 
-      <pre id="installerConsole" class="installer-console">OSmund Mobile WebUSB Installer ready — https://osmund.uk/mobile/install/</pre>
+      <pre id="installerConsole" class="installer-console">OSmund Mobile browser installer</pre>
     </div>
   </div>
 </section>
@@ -94,29 +85,29 @@
 <section class="section section--surface">
   <div class="container">
     <div class="section-heading">
-      <span class="eyebrow">Live Device Catalog &middot; os/mobile/web-installer/devices-catalog.json</span>
-      <h2>Supported WebUSB &amp; Native Linux Smartphones</h2>
+      <span class="eyebrow">In Development</span>
+      <h2>Phones We Are Working On</h2>
       <p>
-        Loaded directly from the canonical Mobile pillar catalog. As new devices reach Native Linux
-        bring-up in <code>os/mobile/</code>, this page updates automatically.
+        These are the phones we want to support. A phone can only be installed from this page once
+        it is marked as having a tested image.
       </p>
     </div>
 
     <div id="deviceCatalogGrid" class="grid-3">
       <article class="card">
-        <span class="pill pill--pass">WebUSB Ready</span>
-        <h3>Google Pixel 6 Pro (<code>google-raven</code>)</h3>
-        <p>Reference Device #1 &mdash; Tensor GS101, Android Boot Image v4 &amp; Custom AVB relock.</p>
+        <span class="pill">No tested image yet</span>
+        <h3>Google Pixel 6 Pro</h3>
+        <p>Our reference phone.</p>
       </article>
       <article class="card">
-        <span class="pill pill--pass">WebUSB Ready</span>
+        <span class="pill">No tested image yet</span>
         <h3>Fairphone 5 / SHIFTphone 8 / OnePlus 6-6T</h3>
-        <p>Flagship daily-driver Native Mainline Linux target with upstream Mesa Turnip GPU.</p>
+        <p>Planned.</p>
       </article>
       <article class="card">
-        <span class="pill pill--pass">WebUSB Ready</span>
+        <span class="pill">No tested image yet</span>
         <h3>Google Pixel 8 / 9 / 10 Series</h3>
-        <p>7-year Titan M2 firmware window, USB-C DisplayPort desktop convergence &amp; Custom AVB.</p>
+        <p>Planned.</p>
       </article>
     </div>
   </div>

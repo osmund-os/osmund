@@ -49,8 +49,8 @@ jobs:
       - name: Validate HTML, internal links, canonicals, sitemap, _redirects & _headers
         run: python3 site/scripts/validate.py
 
-      - name: Test Cloudflare Pages SEO & APT passthrough middleware
-        run: node --test site/tests/middleware.test.mjs
+      - name: Test edge routing, mobile release proxy & browser installer
+        run: node --test site/tests/*.test.mjs
 
   deploy-cloudflare-pages:
     name: Deploy to Cloudflare Pages (obuntu)
