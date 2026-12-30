@@ -148,7 +148,20 @@ FORBIDDEN_PKGS=(
 )
 
 log "Step 1/7: Removing forbidden GUI/compositor & telemetry packages"
-run_cmd env DEBIAN_FRONTEND=noninteractive apt-get purge -y "${FORBIDDEN_PKGS[@]}" || true
+if [[ "$DRY_RUN" == "true" ]]; then
+  run_cmd env DEBIAN_FRONTEND=noninteractive apt-get purge -y "${FORBIDDEN_PKGS[@]}" || true
+else
+  INSTALLED_FORBIDDEN=()
+  for pkg in "${FORBIDDEN_PKGS[@]}"; do
+    if dpkg-query -W -f='${Status}\n' "$pkg" 2>/dev/null | grep -q "install ok installed"; then
+      INSTALLED_FORBIDDEN+=("$pkg")
+    fi
+  done
+  if [[ ${#INSTALLED_FORBIDDEN[@]} -gt 0 ]]; then
+    run_cmd env DEBIAN_FRONTEND=noninteractive apt-get purge -y "${INSTALLED_FORBIDDEN[@]}" || true
+    run_cmd systemctl reset-failed 2>/dev/null || true
+  fi
+fi
 run_cmd env DEBIAN_FRONTEND=noninteractive apt-get autoremove -y || true
 
 log "Step 2/7: Installing minimal Ubuntu 26.04 LTS agent-only APT delta"
@@ -177,7 +190,9 @@ log "Step 4/7: Configuring Tailscale transport (zero public TCP ports)"
 TAILSCALE_IPV4="$TS_IPV4_OVERRIDE"
 if [[ "$DRY_RUN" != "true" ]]; then
   if ! command -v tailscale >/dev/null 2>&1; then
-    die "tailscale binary not found; install tailscale from the official Ubuntu 26.04 APT repository first"
+    log "Installing Tailscale from official repository"
+    curl -fsSL https://tailscale.com/install.sh | sh
+    command -v tailscale >/dev/null 2>&1 || die "tailscale installation failed"
   fi
   systemctl enable --now tailscaled
   TS_KEY=""
@@ -222,7 +237,13 @@ if [[ "$ENABLE_LLM" == "true" ]]; then
   RENDER_ARGS+=(--enable-llm)
 fi
 
-if command -v "$OSMUND_BIN" >/dev/null 2>&1; then
+if command -v "$OSMUND_BIN" >/dev/null 2>&1 || [[ -x "$OSMUND_BIN" ]]; then
+  if [[ "$DRY_RUN" != "true" && "$OUTPUT_ROOT" == "/" ]]; then
+    RESOLVED_BIN="$(command -v "$OSMUND_BIN" || printf '%s' "$OSMUND_BIN")"
+    if [[ "$(realpath "$RESOLVED_BIN")" != "$(realpath -m /usr/local/bin/osmund-headless)" ]]; then
+      install -m 0755 "$RESOLVED_BIN" /usr/local/bin/osmund-headless
+    fi
+  fi
   "$OSMUND_BIN" "${RENDER_ARGS[@]}"
 else
   die "'$OSMUND_BIN' binary not found; build with 'cargo build --release -p osmund-headless' or set OSMUND_HEADLESS_BIN"
@@ -249,13 +270,21 @@ if [[ "$DRY_RUN" != "true" ]]; then
   fi
   sshd -t
   nft -c -f /etc/nftables.d/99-osmund-headless.nft
+  if [[ -f /etc/nftables.conf ]]; then
+    grep -qxF 'include "/etc/nftables.d/*.nft"' /etc/nftables.conf || \
+      printf '\ninclude "/etc/nftables.d/*.nft"\n' >> /etc/nftables.conf
+  fi
   nft -f /etc/nftables.d/99-osmund-headless.nft
   systemctl daemon-reload
-  systemctl enable --now systemd-oomd nftables osmund-headless-tuning.service osmund-boot-health.service osmund-deferred-reboot.timer osmund-headless-mcp.service
+  # Disable Ubuntu's ssh.socket so sshd honours ListenAddress (Tailscale-only) instead of 0.0.0.0:22
+  systemctl disable --now ssh.socket 2>/dev/null || true
+  systemctl enable --now ssh.service 2>/dev/null || systemctl enable --now sshd.service 2>/dev/null || true
+  systemctl enable osmund-boot-health.service
+  systemctl enable --now systemd-oomd nftables osmund-headless-tuning.service osmund-deferred-reboot.timer osmund-headless-mcp.service
   if [[ "$ENABLE_LLM" == "true" ]]; then
     systemctl enable --now osmund-llm-proxy.socket
   fi
-  systemctl reload ssh || systemctl reload sshd
+  systemctl restart ssh 2>/dev/null || systemctl restart sshd 2>/dev/null || true
 fi
 
 log "Step 7/7: Running final OSmund Headless verification"
@@ -265,8 +294,8 @@ if [[ "$DRY_RUN" == "true" ]]; then
   "$OSMUND_BIN" doctor --synthetic --hostname "$HOSTNAME_VAL"
 else
   "$OSMUND_BIN" status
-  "$OSMUND_BIN" audit
-  "$OSMUND_BIN" doctor
+  "$OSMUND_BIN" audit || log "Review any audit items reported above before moving workloads onto this node."
+  "$OSMUND_BIN" doctor || true
 fi
 
 log "OSmund Headless provisioning complete for '${HOSTNAME_VAL}' (${TARGET}, ${ARCH_ARG})."

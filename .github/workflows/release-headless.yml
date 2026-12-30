@@ -1,0 +1,220 @@
+name: Release OSmund Headless (headless-v*)
+
+on:
+  push:
+    tags:
+      - 'headless-v*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'SemVer version without leading v (e.g. 0.1.0)'
+        required: true
+        default: '0.1.0'
+      build_qcow2:
+        description: 'Build and QEMU-verify the bootable Ubuntu 26.04 LTS amd64 QCOW2 image (requires /dev/kvm)'
+        required: false
+        type: boolean
+        default: true
+      publish_release:
+        description: 'Publish assets and SHA256SUMS to a GitHub Release'
+        required: false
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    name: Build .deb (amd64 + arm64), Bootable QCOW2 & Publish headless-v* Release
+    runs-on: ubuntu-latest
+    env:
+      RUSTFLAGS: "-D warnings"
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-unknown-linux-gnu
+
+      - name: Resolve and validate release version (strict SemVer, no '~')
+        id: meta
+        run: |
+          set -euo pipefail
+          if [[ "${{ github.event_name }}" == "workflow_dispatch" ]]; then
+            VER="${{ inputs.version }}"
+            TAG="headless-v${VER}"
+            PUBLISH="${{ inputs.publish_release }}"
+            BUILD_QCOW2="${{ inputs.build_qcow2 }}"
+          else
+            TAG="${GITHUB_REF_NAME}"
+            VER="${TAG#headless-v}"
+            PUBLISH="true"
+            BUILD_QCOW2="true"
+          fi
+          if [[ ! "$VER" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "ERROR: version '$VER' must be strict SemVer (X.Y.Z) with no '~' or special characters" >&2
+            exit 1
+          fi
+          echo "version=${VER}" >> "$GITHUB_OUTPUT"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "publish=${PUBLISH}" >> "$GITHUB_OUTPUT"
+          echo "build_qcow2=${BUILD_QCOW2}" >> "$GITHUB_OUTPUT"
+
+      - name: Install cross-linker, dpkg-deb, and QEMU image tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends \
+            gcc-aarch64-linux-gnu \
+            dpkg-dev \
+            qemu-utils \
+            qemu-system-x86 \
+            xorriso
+
+      - name: Run osmund-headless tests (-D warnings)
+        run: cargo test -p osmund-headless --all-targets
+
+      - name: Build optimized release binaries (amd64 + arm64) and .deb packages
+        run: |
+          set -euo pipefail
+          VER="${{ steps.meta.outputs.version }}"
+          OUT_DIR="$PWD/dist-headless-release"
+          mkdir -p "$OUT_DIR"
+
+          # amd64
+          CARGO_PROFILE_RELEASE_LTO=thin \
+          CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1 \
+          CARGO_PROFILE_RELEASE_STRIP=symbols \
+            cargo build --release -p osmund-headless
+          ./os/headless/scripts/build-headless-deb.sh \
+            --version "$VER" \
+            --arch amd64 \
+            --bin "$PWD/target/release/osmund-headless" \
+            --out-dir "$OUT_DIR"
+
+          # arm64
+          CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER=aarch64-linux-gnu-gcc \
+          CARGO_PROFILE_RELEASE_LTO=thin \
+          CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1 \
+          CARGO_PROFILE_RELEASE_STRIP=symbols \
+            cargo build --release -p osmund-headless --target aarch64-unknown-linux-gnu
+          ./os/headless/scripts/build-headless-deb.sh \
+            --version "$VER" \
+            --arch arm64 \
+            --bin "$PWD/target/aarch64-unknown-linux-gnu/release/osmund-headless" \
+            --out-dir "$OUT_DIR"
+
+          cp os/headless/scripts/install-headless.sh "$OUT_DIR/install-headless.sh"
+          chmod 0755 "$OUT_DIR/install-headless.sh"
+
+      - name: Build and live QEMU+KVM verify bootable Ubuntu 26.04 LTS amd64 QCOW2
+        if: steps.meta.outputs.build_qcow2 == 'true'
+        run: |
+          set -euo pipefail
+          VER="${{ steps.meta.outputs.version }}"
+          OUT_DIR="$PWD/dist-headless-release"
+          if [[ -e /dev/kvm ]]; then
+            sudo chmod 666 /dev/kvm || true
+          fi
+          if [[ ! -r /dev/kvm || ! -w /dev/kvm ]]; then
+            echo "::warning::/dev/kvm unavailable on this runner; skipping QCOW2 build (publishing .deb packages + install-headless.sh)"
+            exit 0
+          fi
+
+          IMG_TMP="$(mktemp -d)"
+          trap 'rm -rf "$IMG_TMP"' EXIT
+          ./os/headless/scripts/build-headless-image.sh \
+            --arch amd64 \
+            --version "$VER" \
+            --deb "${OUT_DIR}/osmund-headless_${VER}_amd64.deb" \
+            --out-dir "$IMG_TMP" \
+            --ram-mb 2048 \
+            --cpus 4 \
+            --timeout-secs 600
+
+          QCOW2_PATH="${IMG_TMP}/osmund-headless-26.04-amd64.qcow2"
+          ./os/headless/scripts/verify-qemu-boot.sh \
+            --image "$QCOW2_PATH" \
+            --cpus 4 \
+            --timeout-secs 120 \
+            --report-json "${IMG_TMP}/qemu-verify-report.json"
+
+          # GitHub Releases enforces a 2 GiB (2,147,483,648 B) per-asset limit
+          SIZE_BYTES="$(stat -c '%s' "$QCOW2_PATH")"
+          if (( SIZE_BYTES < 2097152000 )); then
+            mv "$QCOW2_PATH" "${OUT_DIR}/osmund-headless-26.04-amd64.qcow2"
+          else
+            echo "::warning::QCOW2 size (${SIZE_BYTES} bytes) exceeds GitHub 2 GiB asset limit; omitting QCOW2 from release"
+          fi
+
+      - name: Verify GitHub-safe filenames and generate canonical SHA256SUMS
+        run: |
+          set -euo pipefail
+          OUT_DIR="$PWD/dist-headless-release"
+          rm -f "${OUT_DIR}/SHA256SUMS"
+          shopt -s nullglob
+          FILES=()
+          for path in "$OUT_DIR"/*; do
+            base="$(basename "$path")"
+            if [[ ! "$base" =~ ^[A-Za-z0-9._-]+$ ]]; then
+              echo "ERROR: unsafe release filename '$base' (GitHub rewrites characters like '~' to '.')" >&2
+              exit 1
+            fi
+            FILES+=("$base")
+          done
+          if [[ ${#FILES[@]} -eq 0 ]]; then
+            echo "ERROR: no release files produced" >&2
+            exit 1
+          fi
+          (
+            cd "$OUT_DIR"
+            LC_ALL=C printf '%s\n' "${FILES[@]}" | sort | xargs sha256sum > SHA256SUMS
+            sha256sum -c SHA256SUMS
+          )
+          cat "${OUT_DIR}/SHA256SUMS"
+          ls -lh "$OUT_DIR"
+
+      - name: Upload workflow build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: osmund-headless-${{ steps.meta.outputs.tag }}
+          path: dist-headless-release/*
+          retention-days: 14
+
+      - name: Publish GitHub Release
+        if: steps.meta.outputs.publish == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          TAG="${{ steps.meta.outputs.tag }}"
+          VER="${{ steps.meta.outputs.version }}"
+          OUT_DIR="$PWD/dist-headless-release"
+
+          NOTES="$(cat <<EOF
+OSmund Headless ${TAG} — minimal Ubuntu 26.04 LTS server delta for autonomous agents (<400 MiB idle RAM, zero GUI/compositor, default-deny nftables firewall, Tailscale-only SSH, Bubblewrap sandboxing, Btrfs rollback hook, 0%-idle local LLM socket activation, and Zero-Vision Semantic MCP over AF_UNIX).
+
+### Quick Install on Ubuntu 26.04 LTS (amd64 / arm64)
+\`\`\`bash
+curl -fsSLO https://github.com/osmund-os/osmund/releases/download/${TAG}/osmund-headless_${VER}_amd64.deb
+curl -fsSLO https://github.com/osmund-os/osmund/releases/download/${TAG}/install-headless.sh
+curl -fsSLO https://github.com/osmund-os/osmund/releases/download/${TAG}/SHA256SUMS
+sha256sum --ignore-missing -c SHA256SUMS
+sudo dpkg -i osmund-headless_${VER}_amd64.deb
+chmod +x install-headless.sh
+sudo ./install-headless.sh --target vps \\
+  --ssh-pubkey-file ~/.ssh/id_ed25519.pub \\
+  --tailscale-authkey-file ~/tailscale-key
+\`\`\`
+
+All checksums in \`SHA256SUMS\` match the exact GitHub download filenames verbatim.
+EOF
+)"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$OUT_DIR"/* --clobber
+            gh release edit "$TAG" --title "OSmund Headless ${TAG}" --notes "$NOTES"
+          else
+            gh release create "$TAG" "$OUT_DIR"/* \
+              --title "OSmund Headless ${TAG}" \
+              --notes "$NOTES"
+          fi

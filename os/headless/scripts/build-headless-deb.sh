@@ -56,6 +56,9 @@ done
 if [[ "$ARCH" != "amd64" && "$ARCH" != "arm64" ]]; then
   die "unsupported Debian architecture '$ARCH' (expected amd64 or arm64)"
 fi
+if [[ ! "$VERSION" =~ ^[A-Za-z0-9._-]+$ ]]; then
+  die "--version '$VERSION' must contain only [A-Za-z0-9._-] (no '~' or spaces, which GitHub Releases rewrites)"
+fi
 [[ -x "$BIN_PATH" ]] || die "compiled binary not found or not executable: $BIN_PATH"
 command -v dpkg-deb >/dev/null 2>&1 || die "dpkg-deb is required to build .deb packages"
 
