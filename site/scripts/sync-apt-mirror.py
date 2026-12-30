@@ -15,6 +15,9 @@ import sys
 import urllib.error
 import urllib.request
 
+LIVE_SOURCE = "https://osmund.uk"
+
+# The old project's repository, used until osmund-* packages are live on osmund.uk
 DEFAULT_SOURCES = [
     "https://osmund-os.github.io/obuntu",
     "https://obuntu.dev",
@@ -23,8 +26,12 @@ DEFAULT_SOURCES = [
 ROOT_FILES = [
     "fix",
     "obuntu-archive-keyring.gpg",
+    "obuntu-archive-keyring.asc",
+    "osmund-archive-keyring.asc",
     "obuntu-overlay.tar.gz",
     "obuntu-overlay.tar.gz.asc",
+    "osmund-overlay.tar.gz",
+    "osmund-overlay.tar.gz.asc",
     "security-backports/status.json",
 ]
 
@@ -55,6 +62,17 @@ def fetch_bytes(sources: list[str], rel_path: str, optional: bool = False) -> by
     raise RuntimeError(f"Failed to fetch {rel_path} from {sources}: {last_err}")
 
 
+def pick_sources() -> list[str]:
+    """Once osmund.uk serves osmund-* packages it is the only source.
+
+    Copying the old repository over it would take those packages away again. If osmund.uk can't be
+    read this raises, because guessing could do exactly that.
+    """
+    live = fetch_bytes([LIVE_SOURCE], "dists/resolute/main/binary-amd64/Packages")
+    assert live is not None
+    return [LIVE_SOURCE] if b"Package: osmund-core\n" in live else DEFAULT_SOURCES
+
+
 def parse_packages_entries(packages_text: str) -> list[tuple[str, str]]:
     entries: list[tuple[str, str]] = []
     for stanza in packages_text.strip().split("\n\n"):
@@ -76,7 +94,7 @@ def main() -> int:
     parser.add_argument("--source", action="append", dest="sources")
     args = parser.parse_args()
 
-    sources = args.sources or DEFAULT_SOURCES
+    sources = args.sources or pick_sources()
     dest = args.dest.resolve()
     dest.mkdir(parents=True, exist_ok=True)
 
