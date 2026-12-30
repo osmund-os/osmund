@@ -26,6 +26,9 @@ Scope {
     readonly property var bar: barPanel
     readonly property var notify: notifyCenter
     readonly property var desktops: desks
+    readonly property var menu: menuOverlay
+    readonly property var grid: appGrid
+    readonly property var actions: launcherActions
 
     // Glass themes go solid in Power saver, however it was turned on, and come back after it. For any other
     // theme, or when it already matches, the command does nothing.

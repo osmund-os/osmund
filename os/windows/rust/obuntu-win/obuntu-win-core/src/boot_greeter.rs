@@ -418,7 +418,7 @@ pub const OBUNTU_LOCKSCREEN_DWORD_POLICIES: &[LockScreenPolicySpec] = &[
         path: r"HKLM\SOFTWARE\Policies\Microsoft\Windows\System",
         name: "DisableLogonBackgroundImage",
         value: 0,
-        description: "Show Obuntu Obsidian wallpaper behind LogonUI authentication card",
+        description: "Show OSmund Obsidian wallpaper behind LogonUI authentication card",
     },
     LockScreenPolicySpec {
         path: r"HKLM\SOFTWARE\Policies\Microsoft\Windows\System",

@@ -119,7 +119,7 @@ PanelWindow {
     onCategoryChanged: sel = 0
 
     // ---------- keys and selection ----------
-    readonly property int cols: Math.max(3, Math.floor(gv.width / 124))
+    readonly property int cols: Math.max(3, Math.floor(gv.width / (Theme.phone ? 108 : 124)))
     function moveTo(i) {
         if (!grid.tiles.length) return;
         grid.kbSel = true;
@@ -248,8 +248,8 @@ PanelWindow {
 
     Rectangle {
         id: card
-        width: Math.min(900, grid.width - 40)
-        height: Math.min(660, grid.height - 60)
+        width: Theme.phone ? grid.width - 16 : Math.min(900, grid.width - 40)
+        height: Theme.phone ? grid.height - 96 : Math.min(660, grid.height - 60)
         anchors.centerIn: parent
         radius: Theme.panelRadius(16)
         color: Theme.panelBg
@@ -289,6 +289,11 @@ PanelWindow {
                         Accessible.description: "Arrow keys pick an app, Enter opens it, Tab changes category, Menu key shows options, Escape closes"
                         Keys.onPressed: event => { grid.gridKey(event); }
                     }
+                    MouseArea {
+                        anchors.fill: parent
+                        enabled: Theme.phone
+                        onPressed: mouse => { Theme.fieldTapped(); mouse.accepted = false; }
+                    }
                     Text {
                         anchors.verticalCenter: parent.verticalCenter
                         visible: grid.query.length === 0
@@ -312,8 +317,8 @@ PanelWindow {
                         required property string modelData
                         readonly property bool on: grid.category === modelData
                         implicitWidth: chipT.implicitWidth + 22
-                        implicitHeight: 26
-                        radius: 13
+                        implicitHeight: Theme.phone ? Theme.chipH : 26
+                        radius: height / 2
                         color: on ? Qt.rgba(Qt.color(grid.theme.accent).r, Qt.color(grid.theme.accent).g, Qt.color(grid.theme.accent).b, 0.2) : (chipMa.containsMouse && !appMenu.visible ? grid.theme.border : grid.theme.surface)
                         border.width: 1
                         border.color: on ? grid.theme.accent : "transparent"
@@ -338,7 +343,7 @@ PanelWindow {
                 boundsBehavior: Flickable.StopAtBounds
                 interactive: !appMenu.visible          // no scrolling or dragging the grid under an open options menu
                 cellWidth: Math.floor(width / grid.cols)
-                cellHeight: 100
+                cellHeight: Theme.phone ? 110 : 100
                 model: grid.tiles
                 currentIndex: grid.sel
                 highlightFollowsCurrentItem: false
@@ -422,8 +427,9 @@ PanelWindow {
                 }
             }
 
-            Rectangle { Layout.fillWidth: true; implicitHeight: 1; color: grid.theme.border }
+            Rectangle { visible: !Theme.phone; Layout.fillWidth: true; implicitHeight: 1; color: grid.theme.border }
             RowLayout {
+                visible: !Theme.phone
                 Layout.fillWidth: true
                 Layout.fillHeight: false
                 Layout.preferredHeight: 34

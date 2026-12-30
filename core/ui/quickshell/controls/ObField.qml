@@ -19,7 +19,7 @@ Rectangle {
     HoverHandler { id: fieldHover }
     Layout.fillWidth: true
     implicitWidth: 240
-    implicitHeight: 36
+    implicitHeight: Theme.phone ? Theme.controlH : 36
     radius: Theme.radiusMd
     color: Theme.c.surface
     // Keyboard focus thickens the accent outline to the shared 2px focus ring
@@ -55,6 +55,11 @@ Rectangle {
             Accessible.name: f.accessibleName !== "" ? f.accessibleName : f.placeholder
             Accessible.passwordEdit: f.password
             objectName: f.semanticId !== "" ? (f.semanticId + ".input") : ""
+            MouseArea {
+                anchors.fill: parent
+                enabled: Theme.phone
+                onPressed: mouse => { Theme.fieldTapped(); mouse.accepted = false; }
+            }
             Text {
                 anchors.fill: parent
                 verticalAlignment: Text.AlignVCenter

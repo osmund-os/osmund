@@ -220,7 +220,7 @@
     },
     "obuntu-acid-bauhaus": {
       "id": "obuntu-acid-bauhaus",
-      "name": "Obuntu Acid Bauhaus",
+      "name": "OSmund Acid Bauhaus",
       "mode": "dark",
       "colors": {
         "bg": "#0f1115",
@@ -238,7 +238,7 @@
     },
     "obuntu-aurora-code": {
       "id": "obuntu-aurora-code",
-      "name": "Obuntu Aurora Code",
+      "name": "OSmund Aurora Code",
       "mode": "dark",
       "colors": {
         "bg": "#0a1018",
@@ -256,7 +256,7 @@
     },
     "obuntu-kinetic-flow": {
       "id": "obuntu-kinetic-flow",
-      "name": "Obuntu Kinetic Flow",
+      "name": "OSmund Kinetic Flow",
       "mode": "dark",
       "colors": {
         "bg": "#0a0d14",
@@ -274,7 +274,7 @@
     },
     "obuntu-matrix-forge": {
       "id": "obuntu-matrix-forge",
-      "name": "Obuntu Matrix Forge",
+      "name": "OSmund Matrix Forge",
       "mode": "dark",
       "colors": {
         "bg": "#070c0a",
@@ -292,7 +292,7 @@
     },
     "obuntu-obsidian": {
       "id": "obuntu-obsidian",
-      "name": "Obuntu Obsidian",
+      "name": "OSmund Obsidian",
       "mode": "dark",
       "colors": {
         "bg": "#0b0e14",
@@ -310,7 +310,7 @@
     },
     "obuntu-phosphor-crt": {
       "id": "obuntu-phosphor-crt",
-      "name": "Obuntu Phosphor CRT",
+      "name": "OSmund Phosphor CRT",
       "mode": "dark",
       "colors": {
         "bg": "#08090d",
@@ -328,7 +328,7 @@
     },
     "obuntu-rust-horizon": {
       "id": "obuntu-rust-horizon",
-      "name": "Obuntu Rust Horizon",
+      "name": "OSmund Rust Horizon",
       "mode": "dark",
       "colors": {
         "bg": "#0b0d13",
@@ -346,7 +346,7 @@
     },
     "obuntu-shibuya-rain": {
       "id": "obuntu-shibuya-rain",
-      "name": "Obuntu Shibuya Rain",
+      "name": "OSmund Shibuya Rain",
       "mode": "dark",
       "colors": {
         "bg": "#0b0e1a",
@@ -364,7 +364,7 @@
     },
     "obuntu-spacedock-dark": {
       "id": "obuntu-spacedock-dark",
-      "name": "Obuntu SpaceDock Dark",
+      "name": "OSmund SpaceDock Dark",
       "mode": "dark",
       "colors": {
         "bg": "#0d141e",
@@ -382,7 +382,7 @@
     },
     "obuntu-spacedock-light": {
       "id": "obuntu-spacedock-light",
-      "name": "Obuntu SpaceDock Light",
+      "name": "OSmund SpaceDock Light",
       "mode": "light",
       "colors": {
         "bg": "#fffaf0",
@@ -400,7 +400,7 @@
     },
     "obuntu-studio-blueprint": {
       "id": "obuntu-studio-blueprint",
-      "name": "Obuntu Studio Blueprint",
+      "name": "OSmund Studio Blueprint",
       "mode": "light",
       "colors": {
         "bg": "#f4f1ea",
@@ -418,7 +418,7 @@
     },
     "obuntu-synth-lab": {
       "id": "obuntu-synth-lab",
-      "name": "Obuntu Synth Lab",
+      "name": "OSmund Synth Lab",
       "mode": "dark",
       "colors": {
         "bg": "#0a0c14",

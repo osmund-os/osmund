@@ -4,6 +4,7 @@ import Quickshell
 import Quickshell.Io
 import Quickshell.Hyprland
 import QtQuick
+import qs.theme
 
 // One place that knows when the shell has to get out of the way. Every panel, menu
 // and overlay listens to it through PopupDismiss (or directly), so the rules are the
@@ -37,6 +38,7 @@ Singleton {
     property bool locked: false
     property bool settling: false
     readonly property bool keysBlocked: g.locked || g.settling
+    signal lockRequested()                          // phones lock inside this shell (panels/PhoneShell.qml)
     signal screenLocked()
     signal screenUnlocked()
     function setLocked(v) {
@@ -50,7 +52,7 @@ Singleton {
     Process {
         id: lockWatch
         command: ["obuntu-lockwatch"]
-        running: true
+        running: !Theme.phone
         stdout: SplitParser { onRead: line => { const t = String(line).trim(); if (t === "locked" || t === "unlocked") g.setLocked(t === "locked"); } }
         // Never leave the shell without the watcher (a crash, or a start before the tool existed)
         onExited: lockRestart.restart()

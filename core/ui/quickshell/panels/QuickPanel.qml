@@ -707,6 +707,7 @@ Scope {
     // ---------- system actions (two-click confirm for destructive ones) ----------
     property string confirmAction: ""
     function sysAction(key, cmd) {
+        if (Theme.phone && key === "lock") { close(); FocusGuard.lockRequested(); return; }
         if (key === "lock" || key === "suspend" || confirmAction === key) {
             close();
             run(cmd);
@@ -3127,8 +3128,9 @@ Scope {
                     spacing: 10
                     RowLayout {
                         Layout.fillWidth: true
-                        Title { text: qp.userName + "@" + qp.hostName }
+                        Title { text: Theme.phone ? "Power" : qp.userName + "@" + qp.hostName }
                         Text {
+                            visible: !Theme.phone
                             text: "L  S  E  R  P keys"
                             color: qp.theme.muted; font.family: Theme.font; font.pixelSize: Theme.textXs
                         }
@@ -3143,7 +3145,7 @@ Scope {
                                 { key: "logout", icon: "󰍃", label: "Log out", cmd: "hyprctl dispatch exit" },
                                 { key: "reboot", icon: "󰜉", label: "Restart", cmd: "systemctl reboot" },
                                 { key: "poweroff", icon: "󰐥", label: "Shut down", cmd: "systemctl poweroff" }
-                            ]
+                            ].filter(a => !Theme.phone || a.key !== "logout")     // a phone has one owner, always signed in
                             delegate: Rectangle {
                                 required property var modelData
                                 readonly property bool armed: qp.confirmAction === modelData.key
@@ -3164,7 +3166,7 @@ Scope {
                                     }
                                     Text {
                                         anchors.horizontalCenter: parent.horizontalCenter
-                                        text: armed ? "Click again" : modelData.label
+                                        text: armed ? (Theme.phone ? "Tap again" : "Click again") : modelData.label
                                         color: armed ? Theme.onRed : qp.theme.fg
                                         font.family: Theme.font; font.pixelSize: Theme.textSm; font.bold: armed
                                     }

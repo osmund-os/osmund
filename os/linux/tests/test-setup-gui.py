@@ -330,11 +330,11 @@ class SetupGuiCliAndLauncherTests(unittest.TestCase):
         by_id = {t["id"]: t for t in state["themes"]}
         sd_light = by_id["obuntu-spacedock-light"]
         sd_dark = by_id["obuntu-spacedock-dark"]
-        self.assertEqual(sd_light["name"], "Obuntu SpaceDock Light")
+        self.assertEqual(sd_light["name"], "OSmund SpaceDock Light")
         self.assertEqual(sd_light["appearance"], "light")
         self.assertEqual(sd_light["bg"], "#fffaf0")
         self.assertEqual(sd_light["accent"], "#b33d0c")
-        self.assertEqual(sd_dark["name"], "Obuntu SpaceDock Dark")
+        self.assertEqual(sd_dark["name"], "OSmund SpaceDock Dark")
         self.assertEqual(sd_dark["appearance"], "dark")
         self.assertEqual(sd_dark["bg"], "#0d141e")
         self.assertEqual(sd_dark["accent"], "#e87335")
