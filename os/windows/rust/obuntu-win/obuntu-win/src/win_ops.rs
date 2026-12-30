@@ -3586,7 +3586,6 @@ pub fn apply_layout_live(id_or_alias: &str, dry_run: bool) -> Result<osmund_core
     use obuntu_win_core::osmund_adapter::{
         resolve_layout_spec, wm_layout_mode_for_spec, WindowsOsAdapter,
     };
-    use osmund_core::ShellLayoutAdapter;
 
     let adapter = WindowsOsAdapter::for_live_system();
     let spec = resolve_layout_spec(&adapter, id_or_alias)?;
@@ -3603,7 +3602,7 @@ pub fn apply_layout_live(id_or_alias: &str, dry_run: bool) -> Result<osmund_core
         return Ok(spec);
     }
 
-    adapter.apply_layout(&spec)?;
+    let transition = adapter.apply_layout_with_package_report(&spec)?;
 
     let safe_cfg = obuntu_win_core::display_safe_area::load_display_safe_areas(Some(&default_state_root()));
     let _ = apply_windows_workarea_live(&spec, &safe_cfg);
@@ -3612,8 +3611,20 @@ pub fn apply_layout_live(id_or_alias: &str, dry_run: bool) -> Result<osmund_core
     let _ = send_wm_ipc(&WmCommand::SetLayout {
         mode: wm_layout_mode_for_spec(&spec),
     });
+    let pkg_note = match (&transition.installed, transition.uninstalled.is_empty()) {
+        (Some(pkg), true) => format!(" [bundle installed: {pkg}]"),
+        (Some(pkg), false) => format!(
+            " [bundle installed: {pkg}; uninstalled: {}]",
+            transition.uninstalled.join(", ")
+        ),
+        (None, false) => format!(
+            " [uninstalled unused bundle(s): {}; 0 extra bundles on disk]",
+            transition.uninstalled.join(", ")
+        ),
+        (None, true) => " [0 extra bundles on disk]".into(),
+    };
     println!(
-        "[layout] Active layout switched to '{}' ({}, bar={} {}px, dock={}, wm={}).",
+        "[layout] Active layout switched to '{}' ({}, bar={} {}px, dock={}, wm={}){pkg_note}.",
         spec.display_name,
         spec.id,
         spec.bar.as_str(),

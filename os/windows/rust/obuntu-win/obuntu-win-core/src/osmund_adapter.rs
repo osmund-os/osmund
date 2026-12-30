@@ -93,6 +93,227 @@ impl WindowsOsAdapter {
         }
         dirs
     }
+
+    /// Lists currently installed modular `osmund-layout-*` bundles on disk.
+    /// With install-on-switch / uninstall-on-change, at most 1 bundle is ever present.
+    pub fn list_installed_layout_packages(&self) -> Vec<String> {
+        let mut found = Vec::new();
+        for dir in self.addon_layout_dirs() {
+            let Ok(rd) = std::fs::read_dir(&dir) else {
+                continue;
+            };
+            for entry in rd.flatten() {
+                let path = entry.path();
+                if !path.is_dir() {
+                    continue;
+                }
+                let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+                    continue;
+                };
+                if name.starts_with(MODULAR_LAYOUT_PACKAGE_PREFIX)
+                    && path.join("package.json").is_file()
+                    && !found.iter().any(|x| x == name)
+                {
+                    found.push(name.to_string());
+                }
+            }
+        }
+        found.sort();
+        found
+    }
+
+    /// Applies `spec`, installs its modular layout bundle (if any), and uninstalls any
+    /// previously installed `osmund-layout-*` bundle so zero unused layout assets remain.
+    pub fn apply_layout_with_package_report(
+        &self,
+        spec: &LayoutSpec,
+    ) -> Result<LayoutPackageTransition, String> {
+        if !spec.is_valid() {
+            return Err(format!("invalid layout specification '{}'", spec.id));
+        }
+        let layout_json = spec.to_layout_json();
+        let roots = self.layout_config_roots();
+        for root in &roots {
+            write_layout_config_files(root, spec, layout_json.as_bytes())?;
+        }
+        sync_modular_layout_packages(&self.addon_layout_dirs(), &roots, spec)
+    }
+}
+
+pub const MODULAR_LAYOUT_PACKAGE_PREFIX: &str = "osmund-layout-";
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct LayoutPackageManifest {
+    pub schema: String,
+    pub package_id: String,
+    pub layout_id: String,
+    pub display_name: String,
+    pub bar: String,
+    pub bar_height_px: u16,
+    pub taskbar: String,
+    pub dock: String,
+    pub launcher: String,
+    pub titlebar_buttons: String,
+    pub explorer_free_ram_mb: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct LayoutPackageTransition {
+    pub installed: Option<String>,
+    pub uninstalled: Vec<String>,
+}
+
+/// Maps a declarative `LayoutSpec` to its standalone modular layout package ID.
+/// Built-in core layouts (`osmund`, `omarchy`, `ubuntu`) need zero extra package on disk.
+pub fn layout_package_id_for_spec(spec: &LayoutSpec) -> Option<&'static str> {
+    match spec.id.as_str() {
+        "windows-11" => Some("osmund-layout-windows"),
+        "macos" => Some("osmund-layout-macos"),
+        _ => None,
+    }
+}
+
+fn build_layout_chrome_json(spec: &LayoutSpec, package_id: &str) -> serde_json::Value {
+    match package_id {
+        "osmund-layout-windows" => serde_json::json!({
+            "schema": "osmund.layout-chrome/v1",
+            "package_id": package_id,
+            "taskbar": {
+                "position": "bottom",
+                "height_px": 48,
+                "alignment": "centered",
+                "start_button": true,
+                "instant_installed_app_search": true,
+                "system_tray": "right",
+                "clock": "right",
+                "snap_layouts": true
+            },
+            "window_controls": {
+                "side": "right",
+                "glyphs": ["—", "□", "×"]
+            },
+            "explorer_exe_required": false
+        }),
+        "osmund-layout-macos" => serde_json::json!({
+            "schema": "osmund.layout-chrome/v1",
+            "package_id": package_id,
+            "menubar": {
+                "position": "top",
+                "height_px": 26,
+                "active_app_menu": true,
+                "control_centre": "right"
+            },
+            "dock": {
+                "position": "bottom",
+                "style": "floating-liquid-glass",
+                "running_dots": true
+            },
+            "launcher": "spotlight",
+            "window_controls": {
+                "side": "left",
+                "style": "traffic-lights"
+            },
+            "explorer_exe_required": false
+        }),
+        _ => serde_json::json!({
+            "schema": "osmund.layout-chrome/v1",
+            "package_id": package_id,
+            "layout_id": spec.id
+        }),
+    }
+}
+
+/// Enforces install-on-switch / uninstall-on-change across all layout package directories:
+/// deletes every `osmund-layout-*` bundle that is not the active layout's package, and
+/// atomically installs ONLY the active modular bundle (`osmund-layout-windows` or
+/// `osmund-layout-macos`), leaving zero unused layout assets on disk.
+pub fn sync_modular_layout_packages(
+    addon_dirs: &[PathBuf],
+    state_roots: &[PathBuf],
+    spec: &LayoutSpec,
+) -> Result<LayoutPackageTransition, String> {
+    let target_pkg = layout_package_id_for_spec(spec);
+    let mut uninstalled = Vec::new();
+
+    // 1. Uninstall every unused `osmund-layout-*` bundle directory (and stale bundle json)
+    for dir in addon_dirs {
+        let Ok(rd) = std::fs::read_dir(dir) else {
+            continue;
+        };
+        for entry in rd.flatten() {
+            let path = entry.path();
+            let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+                continue;
+            };
+            if !name.starts_with(MODULAR_LAYOUT_PACKAGE_PREFIX) {
+                continue;
+            }
+            if target_pkg.is_some_and(|pkg| name == pkg) {
+                continue;
+            }
+            if path.is_dir() {
+                std::fs::remove_dir_all(&path).map_err(|e| {
+                    format!("uninstall unused layout bundle '{}': {e}", path.display())
+                })?;
+                if !uninstalled.iter().any(|x| x == name) {
+                    uninstalled.push(name.to_string());
+                }
+            } else if path.is_file() {
+                let _ = std::fs::remove_file(&path);
+            }
+        }
+    }
+    uninstalled.sort();
+
+    // 2. Install ONLY the newly selected modular layout bundle (if applicable)
+    let installed = if let Some(pkg) = target_pkg {
+        let manifest = LayoutPackageManifest {
+            schema: "osmund.layout-package/v1".into(),
+            package_id: pkg.to_string(),
+            layout_id: spec.id.clone(),
+            display_name: spec.display_name.clone(),
+            bar: spec.bar.as_str().to_string(),
+            bar_height_px: spec.bar_height_px,
+            taskbar: spec.taskbar.as_str().to_string(),
+            dock: spec.dock.as_str().to_string(),
+            launcher: spec.launcher.as_str().to_string(),
+            titlebar_buttons: spec.titlebar_buttons.as_str().to_string(),
+            explorer_free_ram_mb: 0,
+        };
+        let manifest_bytes =
+            serde_json::to_vec_pretty(&manifest).map_err(|e| format!("package.json: {e}"))?;
+        let layout_json = spec.to_layout_json();
+        let chrome_bytes = serde_json::to_vec_pretty(&build_layout_chrome_json(spec, pkg))
+            .map_err(|e| format!("chrome.json: {e}"))?;
+
+        for dir in addon_dirs {
+            let pkg_dir = dir.join(pkg);
+            write_file_atomic_windows_safe(&pkg_dir.join("package.json"), &manifest_bytes)?;
+            write_file_atomic_windows_safe(&pkg_dir.join("layout.json"), layout_json.as_bytes())?;
+            write_file_atomic_windows_safe(&pkg_dir.join("chrome.json"), &chrome_bytes)?;
+        }
+        for root in state_roots {
+            write_file_atomic_windows_safe(
+                &root.join("current").join("active-layout-package.json"),
+                &manifest_bytes,
+            )?;
+        }
+        Some(pkg.to_string())
+    } else {
+        // Core built-in layout (osmund / omarchy / ubuntu) -> remove active-layout-package marker
+        for root in state_roots {
+            let marker = root.join("current").join("active-layout-package.json");
+            if marker.is_file() {
+                let _ = std::fs::remove_file(&marker);
+            }
+        }
+        None
+    };
+
+    Ok(LayoutPackageTransition {
+        installed,
+        uninstalled,
+    })
 }
 
 /// Maps declarative `osmund_core::WindowLayoutMode` onto `obuntu-win-wm`'s `LayoutMode`.
@@ -228,14 +449,7 @@ fn write_layout_config_files(root: &Path, spec: &LayoutSpec, layout_json: &[u8])
 
 impl ShellLayoutAdapter for WindowsOsAdapter {
     fn apply_layout(&self, spec: &LayoutSpec) -> Result<(), String> {
-        if !spec.is_valid() {
-            return Err(format!("invalid layout specification '{}'", spec.id));
-        }
-        let layout_json = spec.to_layout_json();
-        for root in self.layout_config_roots() {
-            write_layout_config_files(&root, spec, layout_json.as_bytes())?;
-        }
-        Ok(())
+        self.apply_layout_with_package_report(spec).map(|_| ())
     }
 
     fn current_layout_id(&self) -> Result<String, String> {
@@ -1216,6 +1430,76 @@ mod tests {
         adapter.remove_addon_layout("win11-left").unwrap();
         assert_eq!(adapter.current_layout_id().unwrap(), "osmund");
         assert_eq!(adapter.list_layouts().unwrap().len(), 5);
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn modular_layout_packages_install_on_switch_and_uninstall_on_change_zero_leftovers() {
+        let tmp = std::env::temp_dir().join(format!(
+            "osmund-modular-layout-pkg-test-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&tmp);
+        let state_dir = tmp.join("OSmund");
+        let xdg_dir = tmp.join("xdg");
+        let adapter = WindowsOsAdapter::new("DESKTOP-TEST", state_dir.clone())
+            .with_xdg_config_root(xdg_dir.clone());
+
+        // 1. Switch to windows-11 -> installs ONLY osmund-layout-windows
+        let w11 = builtin_layout("windows-11").expect("windows-11");
+        let t1 = adapter
+            .apply_layout_with_package_report(&w11)
+            .expect("apply windows-11");
+        assert_eq!(t1.installed.as_deref(), Some("osmund-layout-windows"));
+        assert!(t1.uninstalled.is_empty());
+        assert_eq!(
+            adapter.list_installed_layout_packages(),
+            vec!["osmund-layout-windows".to_string()]
+        );
+        assert!(state_dir.join("layouts/osmund-layout-windows/package.json").is_file());
+        assert!(state_dir.join("layouts/osmund-layout-windows/chrome.json").is_file());
+        assert!(xdg_dir.join("osmund/layouts/osmund-layout-windows/package.json").is_file());
+        assert!(!state_dir.join("layouts/osmund-layout-macos").exists());
+
+        // 2. Switch windows-11 -> macos: installs osmund-layout-macos AND deletes osmund-layout-windows!
+        let mac = builtin_layout("macos").expect("macos");
+        let t2 = adapter
+            .apply_layout_with_package_report(&mac)
+            .expect("apply macos");
+        assert_eq!(t2.installed.as_deref(), Some("osmund-layout-macos"));
+        assert_eq!(t2.uninstalled, vec!["osmund-layout-windows".to_string()]);
+        assert_eq!(
+            adapter.list_installed_layout_packages(),
+            vec!["osmund-layout-macos".to_string()]
+        );
+        assert!(state_dir.join("layouts/osmund-layout-macos/package.json").is_file());
+        assert!(state_dir.join("layouts/osmund-layout-macos/chrome.json").is_file());
+        assert!(!state_dir.join("layouts/osmund-layout-windows").exists());
+        assert!(!xdg_dir.join("osmund/layouts/osmund-layout-windows").exists());
+
+        // 3. Switch macos -> osmund: deletes osmund-layout-macos, leaving ZERO layout bundles on disk!
+        let osm = builtin_layout("osmund").expect("osmund");
+        let t3 = adapter
+            .apply_layout_with_package_report(&osm)
+            .expect("apply osmund");
+        assert_eq!(t3.installed, None);
+        assert_eq!(t3.uninstalled, vec!["osmund-layout-macos".to_string()]);
+        assert!(adapter.list_installed_layout_packages().is_empty());
+        assert!(!state_dir.join("layouts/osmund-layout-macos").exists());
+        assert!(!xdg_dir.join("osmund/layouts/osmund-layout-macos").exists());
+        assert!(!state_dir.join("current/active-layout-package.json").exists());
+
+        // 4. Switch osmund -> windows-11 again cleanly re-installs only osmund-layout-windows
+        let t4 = adapter
+            .apply_layout_with_package_report(&w11)
+            .expect("re-apply windows-11");
+        assert_eq!(t4.installed.as_deref(), Some("osmund-layout-windows"));
+        assert!(t4.uninstalled.is_empty());
+        assert_eq!(
+            adapter.list_installed_layout_packages(),
+            vec!["osmund-layout-windows".to_string()]
+        );
 
         let _ = std::fs::remove_dir_all(&tmp);
     }

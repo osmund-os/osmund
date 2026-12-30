@@ -413,7 +413,11 @@ class OsmundWindowsTests(unittest.TestCase):
             OS_WIN_ROOT / "rust/obuntu-win/obuntu-win/src/win_ops.rs"
         ).read_text(encoding="utf-8")
         self.assertIn("pub fn apply_layout_live", ops_rs)
+        self.assertIn("apply_layout_with_package_report", ops_rs)
         self.assertIn("SPI_SETWORKAREA", ops_rs)
+        self.assertIn("sync_modular_layout_packages", adapter_rs)
+        self.assertIn("osmund-layout-windows", adapter_rs)
+        self.assertIn("osmund-layout-macos", adapter_rs)
 
     def test_zero_vision_semantic_ui_and_native_mcp(self) -> None:
         sem_rs = (
