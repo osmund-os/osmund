@@ -97,10 +97,11 @@
       $("installerProgress").style.width = (total ? Math.min(100, (done / total) * 100) : 0) + "%";
     }
 
+    function manifestForPhone() {
+      return phone.simulated ? phone.manifest : release && release.manifest;
+    }
     function entryForPhone() {
-      if (!phone) return null;
-      if (phone.simulated) return testedDevice(phone.manifest, phone.info.product);
-      return release && testedDevice(release.manifest, phone.info.product);
+      return phone && testedDevice(manifestForPhone(), phone.info.product);
     }
 
     function refresh() {
@@ -241,12 +242,10 @@
       if (eraseInput.value.trim() !== CONFIRM_WORD || !entryForPhone()) return;
       return run(async function () {
         // Unlocking wipes the phone, so first rule out anything that would refuse the install after it.
-        var bootloader = await phone.client.getVar("version-bootloader");
-        if ((entryForPhone().bootloaders || []).indexOf(bootloader) === -1) {
-          throw new Error("Bootloader " + bootloader + " has not been tested with this release. Your phone has not been changed.");
-        }
-        if (phone.info.currentSlot !== "a") {
-          throw new Error("Android must be running from slot a. Your phone has not been changed.");
+        try {
+          await phone.client.preflight(manifestForPhone());
+        } catch (err) {
+          throw new Error(err.message + " Your phone has not been changed.");
         }
         say("Look at the phone and confirm the unlock there with the volume and power buttons.");
         await phone.client.unlockBootloader();
@@ -271,7 +270,7 @@
         var current = phone;
         say("Installing. Keep the cable plugged in and this tab open.");
         await current.client.installFromManifest(
-          current.simulated ? current.manifest : release.manifest,
+          manifestForPhone(),
           current.simulated ? current.fetchAsset : makeFetchAsset(win.fetch.bind(win), release.tag, log),
           { onProgress: setProgress, confirmErase: true }
         );

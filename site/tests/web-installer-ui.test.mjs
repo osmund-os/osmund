@@ -34,7 +34,7 @@ function element() {
 }
 
 // Starts the page against a fake phone and returns its elements plus everything sent to the phone.
-async function page({ product = "raven", unlocked = true, bootloader = "slider-1", releases = [release(TAG)], manifest = manifestFor({ raven: RAVEN }), fb } = {}) {
+async function page({ product = "raven", unlocked = true, releases = [release(TAG)], manifest = manifestFor({ raven: RAVEN }), fb } = {}) {
   const elements = {};
   const doc = {
     getElementById: (id) => (elements[id] ??= element()),
@@ -43,7 +43,7 @@ async function page({ product = "raven", unlocked = true, bootloader = "slider-1
   const sent = [];
   class FastbootClient {
     async probeDevice() { return { product, unlocked, currentSlot: "a" }; }
-    async getVar() { return bootloader; }
+    async preflight() {}
     async unlockBootloader() { sent.push("unlock"); }
     async installFromManifest(m, fetchAsset, options) {
       sent.push({ install: m, options, bytes: await fetchAsset("boot.img") });
@@ -133,13 +133,40 @@ test("a locked phone needs ERASE before unlocking, then a fresh connection", asy
   assert.equal(el.erasePanel.hidden, true);
 });
 
-test("a phone is not wiped by unlocking when its bootloader version is untested", async () => {
-  const { el, sent, type } = await page({ unlocked: false, bootloader: "slider-2" });
-  await el.btnConnectUsb.fire("click");
-  type("ERASE");
-  await el.btnUnlockBootloader.fire("click");
-  assert.deepEqual(sent, []);
-  assert.match(el.deviceBanner.textContent, /slider-2 has not been tested/);
+test("a locked phone that can't take the install is never unlocked", async () => {
+  const file = { name: "boot.img", size: 3, sha256: "0".repeat(64) };
+  const manifest = manifestFor({ raven: { ...RAVEN, steps: [{ partition: "boot_b", files: [file] }] } });
+  const good = { "version-bootloader": "slider-1" };
+  const unlockWith = async (vars) => {
+    let phone;
+    // The real driver talking to a simulated phone that the page believes is real hardware.
+    class WebUsbTransport extends driver.SimulatedFastbootTransport {
+      constructor() {
+        super("raven", false, { ...good, ...vars });
+        this.isHardware = true;
+        phone = this;
+      }
+    }
+    const { el, type } = await page({ manifest, fb: { ...driver, WebUsbTransport, requestFastbootUsbDevice: async () => ({}) } });
+    await el.btnConnectUsb.fire("click");
+    type("ERASE");
+    await el.btnUnlockBootloader.fire("click");
+    return { unlocked: phone.commands.includes("flashing unlock"), banner: el.deviceBanner.textContent };
+  };
+
+  assert.equal((await unlockWith({})).unlocked, true);
+  for (const vars of [
+    { "version-bootloader": "slider-2" },
+    { "battery-soc-ok": "no" },
+    { "current-slot": "b" },
+    { "slot-unbootable:a": "yes" },
+    { "snapshot-update-status": "merging" },
+    { "max-download-size": "0x2" },
+  ]) {
+    const { unlocked, banner } = await unlockWith(vars);
+    assert.equal(unlocked, false, JSON.stringify(vars));
+    assert.match(banner, /Your phone has not been changed\.$/, JSON.stringify(vars));
+  }
 });
 
 test("no install or unlock without a tested image for the connected phone", async () => {
@@ -186,9 +213,7 @@ test("asset downloads retry, then give up, and refuse unexpected names", async (
   await assert.rejects(ui.makeFetchAsset(flaky, TAG, () => {})("../a.img"), /Unexpected/);
 });
 
-// Runs against the real driver once installFromManifest() is on main (PR #77).
-const hasInstaller = typeof driver.FastbootClient.prototype.installFromManifest === "function";
-test("the simulation runs the real driver end to end without a phone or a release", { skip: !hasInstaller }, async () => {
+test("the simulation runs the real driver end to end without a phone or a release", async () => {
   const { el, requests, type } = await page({ fb: driver, releases: [] });
   await el.btnSimulatePixel.fire("click");
   assert.match(el.deviceBanner.textContent, /^SIMULATION: /);
