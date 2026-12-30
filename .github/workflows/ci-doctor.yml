@@ -14,6 +14,10 @@ on:
       - 'core/crates/osmund-core/**'
       - 'core/crates/osmund-doctor-core/**'
       - '.github/workflows/ci-doctor.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
 
 jobs:
   doctor-tests:
@@ -51,3 +55,60 @@ jobs:
 
       - name: Build osmund-doctor-core docs with -D warnings
         run: cargo doc --no-deps -p osmund-doctor-core
+
+  doctor-artifacts:
+    needs: doctor-tests
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            target_label: linux-x86_64
+            bin_ext: ""
+          - os: windows-latest
+            target_label: windows-x86_64
+            bin_ext: ".exe"
+    runs-on: ${{ matrix.os }}
+    env:
+      RUSTFLAGS: "-D warnings"
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Build osmund-doctor release binary
+        run: cargo build --release -p osmund-doctor-core --bin osmund-doctor
+
+      - name: Stage osmund-doctor binary, archive, and SHA256SUMS
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          bin_name="osmund-doctor-${{ matrix.target_label }}${{ matrix.bin_ext }}"
+          cp "target/release/osmund-doctor${{ matrix.bin_ext }}" "dist/${bin_name}"
+          if [ "${{ runner.os }}" = "Windows" ]; then
+            pwsh -NoProfile -Command "Compress-Archive -Path 'dist/${bin_name}' -DestinationPath 'dist/osmund-doctor-${{ matrix.target_label }}.zip' -Force"
+          else
+            chmod +x "dist/${bin_name}"
+            tar -C dist -czf "dist/osmund-doctor-${{ matrix.target_label }}.tar.gz" "${bin_name}"
+          fi
+          (cd dist && sha256sum osmund-doctor-* > SHA256SUMS.txt)
+          ls -la dist/
+
+      - name: Upload osmund-doctor artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: osmund-doctor-${{ matrix.target_label }}
+          path: dist/
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Attest build provenance for osmund-doctor artifacts
+        if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: 'dist/osmund-doctor-*'
