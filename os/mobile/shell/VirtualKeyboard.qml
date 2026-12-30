@@ -41,13 +41,6 @@ Rectangle {
     border.color: theme.border
     implicitHeight: 248
 
-    MobileGlassRim {
-        radius: kbd.radius
-        dark: kbd.dark
-        glassActive: kbd.liquidGlass
-        shadow: true
-    }
-
     readonly property var row1: symbolsMode
         ? ["1", "2", "3", "4", "5", "6", "7", "8", "9", "0"]
         : ["q", "w", "e", "r", "t", "y", "u", "i", "o", "p"]
@@ -69,11 +62,11 @@ Rectangle {
             spacing: 8
 
             Text {
-                text: kbd.privacyNoLearn ? "OSmund Keyboard • Offline • Zero Key Logging" : "OSmund Keyboard • Local Only"
+                text: "Nothing you type leaves this phone"
                 color: kbd.theme.muted
                 font.family: "JetBrains Mono"
                 font.pixelSize: 10
-                width: parent.width - 54
+                width: parent.width - 60
                 anchors.verticalCenter: parent.verticalCenter
             }
 
@@ -81,7 +74,7 @@ Rectangle {
                 width: 46
                 height: 22
                 radius: 8
-                color: Qt.rgba(1, 1, 1, kbd.dark ? 0.10 : 0.18)
+                color: Qt.rgba(kbd.dark ? 1 : 0, kbd.dark ? 1 : 0, kbd.dark ? 1 : 0, 0.10)
                 Text {
                     anchors.centerIn: parent
                     text: "Hide"
@@ -107,7 +100,7 @@ Rectangle {
                     width: (kbd.width - 70) / 10
                     height: 44
                     radius: 8
-                    color: Qt.rgba(1, 1, 1, kbd.dark ? 0.10 : 0.24)
+                    color: Qt.rgba(kbd.dark ? 1 : 0, kbd.dark ? 1 : 0, kbd.dark ? 1 : 0, 0.10)
                     Text {
                         anchors.centerIn: parent
                         text: kbd.shifted && !kbd.symbolsMode ? modelData.toUpperCase() : modelData
@@ -134,7 +127,7 @@ Rectangle {
                     width: (kbd.width - 76) / 9
                     height: 44
                     radius: 8
-                    color: Qt.rgba(1, 1, 1, kbd.dark ? 0.10 : 0.24)
+                    color: Qt.rgba(kbd.dark ? 1 : 0, kbd.dark ? 1 : 0, kbd.dark ? 1 : 0, 0.10)
                     Text {
                         anchors.centerIn: parent
                         text: kbd.shifted && !kbd.symbolsMode ? modelData.toUpperCase() : modelData
@@ -150,64 +143,34 @@ Rectangle {
             }
         }
 
-        // Row 3 with Shift & Backspace
+        // Row 3 with Shift and Delete
         Row {
             anchors.horizontalCenter: parent.horizontalCenter
             spacing: 5
-
-            Rectangle {
-                width: 48
-                height: 44
-                radius: 8
-                color: kbd.shifted ? kbd.theme.accent2 : Qt.rgba(1, 1, 1, kbd.dark ? 0.14 : 0.26)
-                Text {
-                    anchors.centerIn: parent
-                    text: "⇧"
-                    color: "#f8fafc"
-                    font.pixelSize: 16
-                }
-                MouseArea {
-                    anchors.fill: parent
-                    onClicked: kbd.shifted = !kbd.shifted
-                }
-            }
-
             Repeater {
-                model: kbd.row3
+                model: ["Shift"].concat(kbd.row3).concat(["Del"])
                 delegate: Rectangle {
                     required property string modelData
-                    width: (kbd.width - 172) / 7
+                    readonly property bool wide: modelData.length > 1
+                    width: wide ? 54 : (kbd.width - 178) / 7
                     height: 44
                     radius: 8
-                    color: Qt.rgba(1, 1, 1, kbd.dark ? 0.10 : 0.24)
+                    color: modelData === "Shift" && kbd.shifted ? kbd.theme.accent : Qt.rgba(kbd.dark ? 1 : 0, kbd.dark ? 1 : 0, kbd.dark ? 1 : 0, wide ? 0.16 : 0.10)
                     Text {
                         anchors.centerIn: parent
-                        text: kbd.shifted && !kbd.symbolsMode ? modelData.toUpperCase() : modelData
+                        text: kbd.shifted && !kbd.symbolsMode && !wide ? modelData.toUpperCase() : modelData
                         color: kbd.theme.fg
                         font.family: "Inter"
-                        font.pixelSize: 16
+                        font.pixelSize: wide ? 13 : 16
                     }
                     MouseArea {
                         anchors.fill: parent
-                        onClicked: kbd.keyPressed(kbd.shifted && !kbd.symbolsMode ? modelData.toUpperCase() : modelData)
+                        onClicked: {
+                            if (modelData === "Shift") kbd.shifted = !kbd.shifted;
+                            else if (modelData === "Del") kbd.backspacePressed();
+                            else kbd.keyPressed(kbd.shifted && !kbd.symbolsMode ? modelData.toUpperCase() : modelData);
+                        }
                     }
-                }
-            }
-
-            Rectangle {
-                width: 48
-                height: 44
-                radius: 8
-                color: Qt.rgba(1, 1, 1, kbd.dark ? 0.14 : 0.26)
-                Text {
-                    anchors.centerIn: parent
-                    text: "⌫"
-                    color: kbd.theme.fg
-                    font.pixelSize: 16
-                }
-                MouseArea {
-                    anchors.fill: parent
-                    onClicked: kbd.backspacePressed()
                 }
             }
         }
@@ -221,7 +184,7 @@ Rectangle {
                 width: 68
                 height: 44
                 radius: 8
-                color: Qt.rgba(1, 1, 1, kbd.dark ? 0.14 : 0.26)
+                color: Qt.rgba(kbd.dark ? 1 : 0, kbd.dark ? 1 : 0, kbd.dark ? 1 : 0, 0.16)
                 Text {
                     anchors.centerIn: parent
                     text: kbd.symbolsMode ? "ABC" : "?123"
@@ -239,7 +202,7 @@ Rectangle {
                 width: kbd.width - 178
                 height: 44
                 radius: 8
-                color: Qt.rgba(1, 1, 1, kbd.dark ? 0.10 : 0.24)
+                color: Qt.rgba(kbd.dark ? 1 : 0, kbd.dark ? 1 : 0, kbd.dark ? 1 : 0, 0.10)
                 Text {
                     anchors.centerIn: parent
                     text: "English (UK)"
@@ -260,9 +223,9 @@ Rectangle {
                 color: kbd.theme.accent
                 Text {
                     anchors.centerIn: parent
-                    text: "↵"
+                    text: "Go"
                     color: "#f8fafc"
-                    font.pixelSize: 18
+                    font.pixelSize: 15
                     font.weight: Font.Bold
                 }
                 MouseArea {

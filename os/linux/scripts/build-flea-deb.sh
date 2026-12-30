@@ -2,6 +2,7 @@
 # Packages upstream Flea (github.com/thisisgm/flea, MIT) — fast native Rust/GPUI
 # file manager — into a multi-arch Ubuntu 26.04 .deb (obuntu-flea_<ver>_<arch>.deb)
 # from official GitHub release tarballs verified against pinned SHA-256 digests.
+# FLEA_TARBALL=<file> packages a tarball built from source instead: see build-flea-fork.sh.
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -41,6 +42,9 @@ URL="https://github.com/thisisgm/flea/releases/download/${FLEA_TAG}/${TARBALL}"
 WORK="$(mktemp -d)"
 trap 'rm -rf "${WORK}"' EXIT
 
+if [[ -n "${FLEA_TARBALL:-}" ]]; then
+  cp "${FLEA_TARBALL}" "${WORK}/${TARBALL}"
+else
 echo "[obuntu] Fetching ${TARBALL} from thisisgm/flea (${FLEA_TAG})..."
 for i in 1 2 3 4 5; do
   if curl -fsSL --retry 3 --retry-delay 2 -o "${WORK}/${TARBALL}" "${URL}"; then
@@ -59,6 +63,7 @@ if [[ "${ACTUAL_SHA}" != "${EXPECTED_SHA}" ]]; then
   echo "  expected: ${EXPECTED_SHA}" >&2
   echo "  actual:   ${ACTUAL_SHA}" >&2
   exit 1
+fi
 fi
 
 tar -xzf "${WORK}/${TARBALL}" -C "${WORK}"
@@ -156,10 +161,10 @@ Architecture: ${DEB_ARCH}
 Installed-Size: ${SIZE_KB}
 Provides: flea
 Maintainer: Obuntu <security@obuntu.local>
-Homepage: https://github.com/thisisgm/flea
+Homepage: ${FLEA_HOMEPAGE:-https://github.com/thisisgm/flea}
 Depends: expect, gvfs-backends, gvfs-fuse, udisks2, wl-clipboard, xdg-utils, python3, python3-gi, libxcb1, libfontconfig1, libxkbcommon0, libxkbcommon-x11-0
 Recommends: sshfs, libturbojpeg0, libheif1, poppler-utils, ffmpegthumbnailer, bubblewrap, ripgrep, jq, bat
-Description: Fast native Rust/GPUI file manager for Obuntu (upstream Flea)
+Description: Fast native Rust/GPUI file manager for Obuntu (${FLEA_ORIGIN:-upstream Flea})
  Flea (github.com/thisisgm/flea, MIT) packaged for Ubuntu 26.04 LTS / Obuntu.
  Includes list, columns, grid, dual-pane and TUI views, Quick Look previews,
  tags, instant search, archive extract/compress, USB image flasher, FileChooser

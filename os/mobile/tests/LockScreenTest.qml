@@ -1,0 +1,51 @@
+// SPDX-License-Identifier: MIT
+// Drives the real LockScreen.qml. Run by test-lock-screen.sh, which owns the
+// user, the PIN (482615) and the stand-in fingerprint commands.
+import Quickshell
+import Quickshell.Io
+import QtQuick
+import "../shell"
+
+ShellRoot {
+    id: t
+    property int unlocks: 0
+    property int n: 0
+    property bool locked: true
+    property var steps: [
+        ["wrong PIN stays locked", () => { lock.pin = "111222"; lock.submit(); }, () => unlocks === 0 && lock.failedAttempts === 1],
+        ["short PIN is not tried", () => { lock.pin = "48"; lock.submit(); }, () => unlocks === 0 && lock.failedAttempts === 1],
+        ["finger cannot do the first unlock", () => { lock.pin = ""; finger("match"); }, () => unlocks === 0 && !lock.fingerOn],
+        ["right PIN unlocks", () => { finger("no"); lock.pin = "482615"; lock.submit(); }, () => unlocks === 1 && lock.pin === ""],
+        ["unknown finger stays locked", () => { t.locked = true; }, () => unlocks === 1 && lock.fingerFails === 1],
+        ["enrolled finger unlocks", () => finger("match"), () => unlocks === 2],
+        ["five bad fingers need the PIN", () => { finger("bad"); t.locked = true; }, () => unlocks === 2 && lock.fingerFails === 5 && !lock.fingerOn],
+        ["then a good finger is ignored", () => finger("match"), () => unlocks === 2],
+        ["five wrong PINs mean waiting", () => { lock.failedAttempts = 4; lock.pin = "000001"; lock.submit(); }, () => lock.waitSeconds > 20 && unlocks === 2],
+        ["even the right PIN waits", () => { lock.pin = "482615"; lock.submit(); }, () => unlocks === 2]
+    ]
+    function finger(what) { Quickshell.execDetached(["sh", "-c", "echo " + what + " > /tmp/finger"]); }
+    function report(s) { Quickshell.execDetached(["sh", "-c", "echo '" + s + "' >> /tmp/result"]); }
+
+    PanelWindow {
+        anchors { top: true; bottom: true; left: true; right: true }
+        LockScreen {
+            id: lock
+            anchors.fill: parent
+            visible: t.locked
+            theme: ({ bg: "#000000", fg: "#ffffff", muted: "#888888", accent: "#ff0000", surface: "#222222" })
+            onUnlocked: { t.unlocks += 1; t.locked = false; }
+        }
+    }
+    Timer {
+        interval: 6000
+        running: true
+        repeat: true
+        onTriggered: {
+            if (t.n > 0) t.report((t.steps[t.n - 1][2]() ? "ok   " : "FAIL ") + t.steps[t.n - 1][0]
+                + "  [unlocks " + t.unlocks + ", wrong " + lock.failedAttempts + ", fingers " + lock.fingerFails + ", wait " + lock.waitSeconds + ", checking " + lock.checking + ", pin " + lock.pin.length + "]");
+            if (t.n >= t.steps.length) { t.report("end"); running = false; return; }
+            t.steps[t.n][1]();
+            t.n += 1;
+        }
+    }
+}

@@ -1,193 +1,192 @@
-// OSmund Mobile — Apple-Grade Liquid Glass Lock Screen & PIN Pad (`LockScreen.qml`)
-// Enforces hardware-throttled PIN entry, zero NFC polling while locked, and zero MCP AI access.
+// SPDX-License-Identifier: MIT
+// OSmund Mobile lock screen. The PIN is the user's own password, checked by
+// Ubuntu's password checker (unix_chkpwd); this file never decides by itself.
+import Quickshell
+import Quickshell.Io
 import QtQuick
 
 Item {
     id: lockRoot
     objectName: "lock-screen"
     Accessible.role: Accessible.Pane
-    Accessible.name: "OSmund Lock Screen"
+    Accessible.name: "Lock screen"
 
-    property var theme: ({
-        bg: "#040b1c",
-        surface: "#06132e",
-        fg: "#f8fafc",
-        muted: "#94a3b8",
-        accent: "#c8102e",
-        accent2: "#012169",
-        border: "#1e3e82",
-        red: "#c8102e",
-        green: "#22c55e",
-        yellow: "#d97706",
-        cyan: "#3b82f6"
-    })
+    property var theme: ({})
     property bool dark: true
     property bool liquidGlass: true
     property string brandLogoPath: "/usr/share/osmund/brand/svg/osmund-logo-dark.svg"
-    property string deviceLabel: "Pixel 6 Pro • Native Linux"
-    property string enteredPin: ""
+    property string pin: ""
+    property string message: ""
     property int failedAttempts: 0
-    property int pinLength: 6
+    property int waitSeconds: 0
+    property bool checking: false
+    property string timeText: Qt.formatTime(new Date(), "HH:mm")
+    property string dateText: Qt.formatDate(new Date(), "dddd d MMMM")
+
+    // Fingerprint. As on other phones, the first unlock after a start needs the PIN,
+    // and so does unlocking after five fingers that didn't match.
+    property bool pinNeeded: true
+    property int fingerFails: 0
+    property string fingerSeen: ""
+    readonly property bool fingerOn: visible && !pinNeeded && fingerFails < 5 && fingerReady
+    property bool fingerReady: false
 
     signal unlocked()
-    signal emergencyDialRequested()
+
+    function open() {
+        failedAttempts = 0;
+        fingerFails = 0;
+        pinNeeded = false;
+        pin = "";
+        message = "";
+        unlocked();
+    }
+    function fingerAnswered(code) {
+        const matched = code === 0 && fingerSeen === "verify-match";
+        const result = fingerSeen;
+        fingerSeen = "";
+        if (!visible || pinNeeded) return;
+        if (matched) { open(); return; }
+        if (result === "verify-no-match") { fingerFails += 1; message = "Finger not recognised"; }
+        else fingerReady = false;
+        if (fingerOn) fingerRetry.restart();
+    }
+    onVisibleChanged: if (visible && !pinNeeded) readerCheck.running = true
+
+    Process {
+        id: readerCheck
+        command: ["fprintd-list", Quickshell.env("USER")]
+        stdout: StdioCollector { id: readerList }
+        // "#0: right-index-finger" is printed only for a finger that is enrolled
+        onExited: (code, status) => {
+            lockRoot.fingerReady = code === 0 && readerList.text.indexOf("#0:") >= 0;
+            if (lockRoot.fingerOn) fingerCheck.running = true;
+        }
+    }
+    Process {
+        id: fingerCheck
+        command: ["fprintd-verify", Quickshell.env("USER")]
+        stdout: SplitParser {
+            onRead: line => {
+                const m = line.match(/verify-[a-z-]+/);
+                if (m) lockRoot.fingerSeen = m[0];
+            }
+        }
+        onExited: (code, status) => lockRoot.fingerAnswered(code)
+    }
+    Timer { id: fingerRetry; interval: 600; onTriggered: if (lockRoot.fingerOn) fingerCheck.running = true }
+
+    function submit() {
+        if (checking || waitSeconds > 0 || pin.length < 4) return;
+        checking = true;
+        message = "";
+        checker.stdinText = pin + "\0";
+        checker.running = true;
+    }
+
+    function answered(code) {
+        checker.stdinText = "";
+        pin = "";
+        checking = false;
+        if (code === 0) { fingerCheck.running = false; open(); return; }
+        failedAttempts += 1;
+        message = "Wrong PIN";
+        // Five tries, then 30 seconds, doubling up to an hour
+        if (failedAttempts >= 5) waitSeconds = Math.min(3600, 30 * Math.pow(2, failedAttempts - 5));
+    }
+
+    Process {
+        id: checker
+        property string stdinText: ""
+        command: ["/usr/sbin/unix_chkpwd", Quickshell.env("USER"), "nonull"]
+        onExited: (code, status) => lockRoot.answered(code)
+    }
+
+    Timer {
+        interval: 1000
+        running: true
+        repeat: true
+        onTriggered: {
+            lockRoot.timeText = Qt.formatTime(new Date(), "HH:mm");
+            lockRoot.dateText = Qt.formatDate(new Date(), "dddd d MMMM");
+            if (lockRoot.waitSeconds > 0) lockRoot.waitSeconds -= 1;
+        }
+    }
 
     Rectangle {
         anchors.fill: parent
         color: lockRoot.theme.bg
 
-        // Subtle Admiralty ambient glow behind Liquid Glass lock cards
-        Rectangle {
-            anchors.fill: parent
-            visible: lockRoot.liquidGlass
-            gradient: Gradient {
-                GradientStop { position: 0.0; color: Qt.rgba(0.004, 0.129, 0.412, lockRoot.dark ? 0.44 : 0.10) }
-                GradientStop { position: 0.6; color: "transparent" }
-                GradientStop { position: 1.0; color: Qt.rgba(0.784, 0.063, 0.180, lockRoot.dark ? 0.18 : 0.06) }
+        Column {
+            anchors.horizontalCenter: parent.horizontalCenter
+            anchors.top: parent.top
+            anchors.topMargin: 84
+            width: parent.width - 48
+            spacing: 10
+
+            Image {
+                anchors.horizontalCenter: parent.horizontalCenter
+                source: lockRoot.brandLogoPath
+                width: 40
+                height: 40
+                fillMode: Image.PreserveAspectFit
+            }
+            Text {
+                anchors.horizontalCenter: parent.horizontalCenter
+                text: lockRoot.timeText
+                color: lockRoot.theme.fg
+                font.family: "Inter"
+                font.pixelSize: 76
+                font.weight: Font.Light
+            }
+            Text {
+                anchors.horizontalCenter: parent.horizontalCenter
+                text: lockRoot.dateText
+                color: lockRoot.theme.muted
+                font.family: "Inter"
+                font.pixelSize: 17
             }
         }
 
         Column {
             anchors.horizontalCenter: parent.horizontalCenter
-            anchors.top: parent.top
-            anchors.topMargin: 64
-            spacing: 14
-            width: Math.min(parent.width - 48, 360)
-
-            Image {
-                anchors.horizontalCenter: parent.horizontalCenter
-                source: lockRoot.brandLogoPath
-                width: 36
-                height: 36
-                fillMode: Image.PreserveAspectFit
-                asynchronous: true
-            }
+            anchors.bottom: parent.bottom
+            anchors.bottomMargin: 64
+            spacing: 20
 
             Text {
                 anchors.horizontalCenter: parent.horizontalCenter
-                text: Qt.formatTime(new Date(), "HH:mm")
-                color: lockRoot.theme.fg
+                text: lockRoot.waitSeconds > 0 ? "Try again in " + lockRoot.waitSeconds + " s"
+                    : lockRoot.checking ? "Checking" : lockRoot.message !== "" ? lockRoot.message
+                    : lockRoot.fingerOn ? "Touch the reader or enter your PIN" : "Enter your PIN"
+                color: lockRoot.message !== "" || lockRoot.waitSeconds > 0 ? lockRoot.theme.fg : lockRoot.theme.muted
                 font.family: "Inter"
-                font.pixelSize: 58
-                font.weight: Font.Light
+                font.pixelSize: 16
             }
-
-            Text {
-                anchors.horizontalCenter: parent.horizontalCenter
-                text: Qt.formatDate(new Date(), "dddd, d MMMM") + "  •  " + lockRoot.deviceLabel
-                color: lockRoot.theme.muted
-                font.family: "Inter"
-                font.pixelSize: 12
-            }
-
-            // Security posture pill: NFC & MCP strictly blocked while locked
-            Rectangle {
-                anchors.horizontalCenter: parent.horizontalCenter
-                width: parent.width
-                height: 36
-                radius: 18
-                color: lockRoot.liquidGlass
-                    ? Qt.rgba(0.043, 0.102, 0.220, lockRoot.dark ? 0.48 : 0.78)
-                    : lockRoot.theme.surface
-                border.width: lockRoot.liquidGlass ? 0 : 1
-                border.color: lockRoot.theme.border
-
-                MobileGlassRim {
-                    radius: parent.radius
-                    dark: lockRoot.dark
-                    glassActive: lockRoot.liquidGlass
-                    shadow: false
-                }
-
-                Text {
-                    anchors.centerIn: parent
-                    text: "NFC Blocked (SW 6985)  •  MCP Paused  •  AI 0 MB"
-                    color: lockRoot.theme.muted
-                    font.family: "JetBrains Mono"
-                    font.pixelSize: 10
-                }
-            }
-
-            // PIN dots indicator
             Row {
                 anchors.horizontalCenter: parent.horizontalCenter
                 spacing: 12
-                topPadding: 14
-                bottomPadding: 10
-
                 Repeater {
-                    model: lockRoot.pinLength
+                    model: Math.max(4, lockRoot.pin.length)
                     delegate: Rectangle {
                         required property int index
-                        width: 14
-                        height: 14
-                        radius: 7
-                        color: index < lockRoot.enteredPin.length ? lockRoot.theme.accent : "transparent"
+                        width: 13
+                        height: 13
+                        radius: 6.5
+                        color: index < lockRoot.pin.length ? lockRoot.theme.fg : "transparent"
                         border.width: 1.5
-                        border.color: index < lockRoot.enteredPin.length ? lockRoot.theme.accent : lockRoot.theme.muted
+                        border.color: index < lockRoot.pin.length ? lockRoot.theme.fg : lockRoot.theme.muted
                     }
                 }
             }
-
-            // Tactile Liquid Glass 3x4 PIN Keypad (64x64dp targets >= 48dp WCAG)
-            Grid {
-                objectName: "lock-pin-pad"
-                Accessible.role: Accessible.Pane
-                Accessible.name: "PIN Keypad (MCP Blocked)"
+            PinPad {
                 anchors.horizontalCenter: parent.horizontalCenter
-                columns: 3
-                rowSpacing: 14
-                columnSpacing: 18
-
-                Repeater {
-                    model: ["1", "2", "3", "4", "5", "6", "7", "8", "9", "SOS", "0", "⌫"]
-                    delegate: Rectangle {
-                        required property string modelData
-                        width: 72
-                        height: 72
-                        radius: 36
-                        color: lockRoot.liquidGlass
-                            ? Qt.rgba(0.043, 0.102, 0.220, lockRoot.dark ? 0.50 : 0.78)
-                            : lockRoot.theme.surface
-                        border.width: lockRoot.liquidGlass ? 0 : 1
-                        border.color: lockRoot.theme.border
-
-                        MobileGlassRim {
-                            radius: 36
-                            dark: lockRoot.dark
-                            glassActive: lockRoot.liquidGlass
-                            shadow: false
-                        }
-
-                        Text {
-                            anchors.centerIn: parent
-                            text: modelData
-                            color: modelData === "SOS" ? lockRoot.theme.accent : lockRoot.theme.fg
-                            font.family: modelData === "SOS" ? "JetBrains Mono" : "Inter"
-                            font.pixelSize: modelData === "SOS" ? 13 : 24
-                            font.weight: Font.Medium
-                        }
-
-                        MouseArea {
-                            anchors.fill: parent
-                            onClicked: {
-                                if (modelData === "SOS") {
-                                    lockRoot.emergencyDialRequested();
-                                } else if (modelData === "⌫") {
-                                    if (lockRoot.enteredPin.length > 0) {
-                                        lockRoot.enteredPin = lockRoot.enteredPin.slice(0, -1);
-                                    }
-                                } else if (lockRoot.enteredPin.length < lockRoot.pinLength) {
-                                    lockRoot.enteredPin += modelData;
-                                    if (lockRoot.enteredPin.length === lockRoot.pinLength) {
-                                        lockRoot.enteredPin = "";
-                                        lockRoot.unlocked();
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
+                theme: lockRoot.theme
+                dark: lockRoot.dark
+                busy: lockRoot.checking || lockRoot.waitSeconds > 0
+                onDigit: value => { if (lockRoot.pin.length < 16) lockRoot.pin += value; lockRoot.message = ""; }
+                onBackspace: lockRoot.pin = lockRoot.pin.slice(0, -1)
+                onAccepted: lockRoot.submit()
             }
         }
     }

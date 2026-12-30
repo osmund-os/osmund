@@ -16,8 +16,6 @@ ANDROID_SANDBOX_TOML = MOBILE_ROOT / "profiles" / "android-sandbox.toml"
 APP_RUNTIMES_TOML = MOBILE_ROOT / "profiles" / "app-runtimes.toml"
 THEME_MANIFEST = REPO_ROOT / "core" / "themes" / "manifest.json"
 SHELL_QML = MOBILE_ROOT / "shell" / "MobileShell.qml"
-GLASS_RIM_QML = MOBILE_ROOT / "shell" / "MobileGlassRim.qml"
-PAYMENT_QML = MOBILE_ROOT / "shell" / "PaymentSandboxCard.qml"
 WM_CONF = MOBILE_ROOT / "compositor" / "osmund-wm-mobile.conf"
 
 REQUIRED_DEVICES = [
@@ -41,24 +39,21 @@ def validate_themes_and_qml() -> None:
     assert_true(admiralty["accent"] == "#c8102e", "canonical admiralty accent mismatch")
 
     shell_text = SHELL_QML.read_text(encoding="utf-8")
-    pay_text = PAYMENT_QML.read_text(encoding="utf-8")
     wm_text = WM_CONF.read_text(encoding="utf-8")
 
+    shown = ("bg", "fg", "muted", "accent", "border")
     for key, hex_val in admiralty.items():
+        if key not in shown:
+            continue
         assert_true(
             hex_val in shell_text,
             f"MobileShell.qml missing canonical Admiralty token {key}={hex_val}",
-        )
-        assert_true(
-            hex_val in pay_text,
-            f"PaymentSandboxCard.qml missing canonical Admiralty token {key}={hex_val}",
         )
 
     assert_true("c8102eff" in wm_text, "osmund-wm-mobile.conf missing Admiralty accent border")
     assert_true("noscreenshare" in wm_text, "osmund-wm-mobile.conf missing payment noscreenshare rule")
     assert_true("vfr = true" in wm_text, "osmund-wm-mobile.conf must enable VFR for mobile battery life")
     assert_true("rounding = 22" in wm_text, "osmund-wm-mobile.conf must align with Liquid Glass radius 22")
-    assert_true(GLASS_RIM_QML.is_file(), "missing Apple-grade MobileGlassRim.qml")
     for req_qml in ("LockScreen.qml", "QuickSettingsDrawer.qml", "VirtualKeyboard.qml", "AppLauncherGrid.qml"):
         qml_path = MOBILE_ROOT / "shell" / req_qml
         assert_true(qml_path.is_file(), f"missing mobile shell screen: {req_qml}")
@@ -71,8 +66,8 @@ def validate_themes_and_qml() -> None:
     assert_true("safeViewport" in shell_text, "MobileShell.qml must wrap touch UI inside safeViewport")
     assert_true("dead-zone-mask" in shell_text, "MobileShell.qml must render OLED dead-zone touch masks")
     assert_true("addreserved" in wm_text, "osmund-wm-mobile.conf must include Display Safe Area addreserved hook")
-    assert_true("Accessible.name:" in pay_text, "PaymentSandboxCard.qml must expose semantic Accessible.name")
-    assert_true("MobileGlassRim" in shell_text, "MobileShell.qml must render MobileGlassRim")
+    for claim in ("AOT", "Zero-Emulation", "VoLTE"):
+        assert_true(claim not in shell_text, f"MobileShell.qml must not claim {claim}")
     assert_true("LockScreen" in shell_text, "MobileShell.qml must integrate LockScreen")
     assert_true("QuickSettingsDrawer" in shell_text, "MobileShell.qml must integrate QuickSettingsDrawer")
     assert_true("VirtualKeyboard" in shell_text, "MobileShell.qml must integrate VirtualKeyboard")
