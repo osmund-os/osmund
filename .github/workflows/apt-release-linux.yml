@@ -27,6 +27,8 @@ on:
 permissions:
   contents: read
   deployments: write
+  id-token: write
+  attestations: write
 
 concurrency:
   group: apt-release-linux-${{ github.ref }}
@@ -100,12 +102,14 @@ jobs:
       - name: Upload native (${{ matrix.arch }}) .debs
         uses: actions/upload-artifact@v4
         with:
-          name: linux-native-debs-${{ matrix.arch }}
+          name: osmund-linux-native-debs-${{ matrix.arch }}
           path: |
             os/linux/build/debs/quickshell_*.deb
             os/linux/build/debs/waypilot-core_*.deb
             os/linux/build/debs/obuntu-flea_*.deb
             os/linux/build/debs/obuntu-gliff_*.deb
+          if-no-files-found: error
+          retention-days: 7
 
   build-and-publish-apt-repo:
     name: Assemble Signed APT Repo & Deploy to osmund.uk
@@ -124,12 +128,19 @@ jobs:
         with:
           python-version: '3.12'
 
-      - name: Download amd64 & arm64 native .debs
+      - name: Merge per-arch (amd64 + arm64) native .deb artifacts
+        uses: actions/upload-artifact/merge@v4
+        with:
+          name: osmund-linux-native-debs-multiarch
+          pattern: osmund-linux-native-debs-*
+          retention-days: 14
+          delete-merged: true
+
+      - name: Download merged multi-arch native .debs
         uses: actions/download-artifact@v4
         with:
-          pattern: linux-native-debs-*
+          name: osmund-linux-native-debs-multiarch
           path: os/linux/build/debs
-          merge-multiple: true
 
       - name: Preserve existing osmund-doctor / obuntu-doctor .debs from live mirror if not built locally
         run: |
@@ -171,6 +182,27 @@ jobs:
           test -s os/linux/build/apt-repo/dists/resolute/Release.gpg
           test -s os/linux/build/apt-repo/osmund-archive-keyring.gpg
           test -s os/linux/build/apt-repo/obuntu-archive-keyring.gpg
+
+      - name: Upload signed multi-arch APT repo artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: osmund-linux-apt-repo-multiarch
+          path: |
+            os/linux/build/apt-repo/pool/main/*.deb
+            os/linux/build/apt-repo/dists/resolute/InRelease
+            os/linux/build/apt-repo/dists/resolute/Release.gpg
+            os/linux/build/apt-repo/osmund-overlay.tar.gz
+            os/linux/build/apt-repo/osmund-archive-keyring.gpg
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Attest build provenance for APT .deb packages, overlay & InRelease
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: |
+            os/linux/build/apt-repo/pool/main/*.deb
+            os/linux/build/apt-repo/osmund-overlay.tar.gz
+            os/linux/build/apt-repo/dists/resolute/InRelease
 
       - name: Build static site, preserve /fix & backports, and overlay resolute APT repo
         run: |

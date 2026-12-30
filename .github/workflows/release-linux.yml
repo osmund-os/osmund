@@ -19,6 +19,8 @@ on:
 
 permissions:
   contents: write
+  id-token: write
+  attestations: write
 
 concurrency:
   group: release-linux-${{ inputs.release_tag || github.ref_name }}
@@ -68,6 +70,15 @@ jobs:
         with:
           name: osmund-linux-debs-${{ inputs.release_tag || github.ref_name }}
           path: |
+            os/linux/build/release-assets/*.deb
+            os/linux/build/release-assets/SHA256SUMS
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Attest build provenance for release .deb packages & SHA256SUMS
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: |
             os/linux/build/release-assets/*.deb
             os/linux/build/release-assets/SHA256SUMS
 
