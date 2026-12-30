@@ -40,6 +40,12 @@ VALID_TITLEBAR_BUTTONS = ("none", "right-icons", "left-dots")
 VALID_FLEA_LAYOUT = ("flea", "explorer", "commander")
 
 BUILTIN_ORDER = ("osmund", "windows-11", "omarchy", "ubuntu", "macos")
+LAYOUT_DEB_PACKAGES = {
+    "windows-11": "osmund-layout-windows",
+    "macos": "osmund-layout-macos",
+    "omarchy": "osmund-layout-omarchy",
+    "ubuntu": "osmund-layout-ubuntu",
+}
 LAYOUT_ALIASES = {
     "default": "osmund",
     "osmund": "osmund",
@@ -658,6 +664,131 @@ def _hot_reload_live(spec: dict[str, Any], hypr_layout: str) -> None:
     # via FileView / inotify and apply layout changes automatically in <5ms.
 
 
+def layout_packs_dir() -> pathlib.Path:
+    env_dir = os.environ.get("OSMUND_LAYOUT_PACKS_DIR")
+    if env_dir:
+        return pathlib.Path(env_dir)
+    return pathlib.Path("/usr/share/osmund/layout-packs")
+
+
+def _pkg_mgmt_enabled(no_pkg_flag: bool) -> bool:
+    if no_pkg_flag:
+        return False
+    if os.environ.get("OSMUND_LAYOUT_PKG_CMD"):
+        return True
+    if os.environ.get("OBUNTU_TESTING") == "1":
+        return False
+    return True
+
+
+def _run_pkg_hook(action: str, pkgs: list[str]) -> bool:
+    """Install or purge modular `osmund-layout-*` packages cleanly (apt-get or test hook)."""
+    if not pkgs:
+        return True
+    import shutil
+    import subprocess
+
+    custom_cmd = os.environ.get("OSMUND_LAYOUT_PKG_CMD")
+    if custom_cmd:
+        proc = subprocess.run(
+            [custom_cmd, action, *pkgs],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.PIPE,
+            text=True,
+            timeout=60,
+            check=False,
+        )
+        return proc.returncode == 0
+
+    if not shutil.which("apt-get"):
+        return False
+
+    prefix: list[str] = []
+    if os.geteuid() != 0:
+        if shutil.which("sudo"):
+            prefix = ["sudo", "-n"]
+        elif shutil.which("pkexec"):
+            prefix = ["pkexec"]
+        else:
+            return False
+
+    env = dict(os.environ, DEBIAN_FRONTEND="noninteractive")
+    if action == "install":
+        # Prefer local cached .deb if present in OSMUND_LAYOUT_DEB_DIR or /var/cache/osmund/layouts
+        local_targets: list[str] = []
+        cache_dirs = [
+            pathlib.Path(d)
+            for d in (os.environ.get("OSMUND_LAYOUT_DEB_DIR", ""), "/var/cache/osmund/layouts")
+            if d and pathlib.Path(d).is_dir()
+        ]
+        for pkg in pkgs:
+            found = None
+            for cd in cache_dirs:
+                matches = sorted(cd.glob(f"{pkg}_*.deb"))
+                if matches:
+                    found = str(matches[-1])
+                    break
+            local_targets.append(found or pkg)
+        cmd = [*prefix, "apt-get", "install", "-y", "--no-install-recommends", *local_targets]
+    else:
+        cmd = [*prefix, "apt-get", "purge", "-y", *pkgs]
+
+    try:
+        proc = subprocess.run(cmd, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=120, check=False)
+        return proc.returncode == 0
+    except Exception:
+        return False
+
+
+def _installed_layout_packages() -> list[str]:
+    """Return currently installed modular `osmund-layout-*` Debian package names."""
+    import shutil
+    import subprocess
+
+    custom_cmd = os.environ.get("OSMUND_LAYOUT_PKG_CMD")
+    if custom_cmd:
+        proc = subprocess.run(
+            [custom_cmd, "list"],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            text=True,
+            timeout=15,
+            check=False,
+        )
+        if proc.returncode == 0:
+            return [ln.strip() for ln in proc.stdout.splitlines() if ln.strip() in LAYOUT_DEB_PACKAGES.values()]
+        return []
+
+    if not shutil.which("dpkg-query"):
+        return []
+    installed: list[str] = []
+    for pkg in LAYOUT_DEB_PACKAGES.values():
+        proc = subprocess.run(
+            ["dpkg-query", "-W", "-f=${db:Status-Abbrev}", pkg],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            text=True,
+            timeout=5,
+            check=False,
+        )
+        if proc.returncode == 0 and proc.stdout.strip().startswith("ii"):
+            installed.append(pkg)
+    return installed
+
+
+def _write_layout_pack_conf(ob_dir: pathlib.Path, layout_id: str) -> None:
+    """Point ~/.config/obuntu/layout-pack.conf at the active modular layout pack when installed."""
+    pack_hypr = layout_packs_dir() / layout_id / "hyprland.conf"
+    if layout_id in LAYOUT_DEB_PACKAGES and pack_hypr.is_file():
+        body = (
+            f"# Active modular layout pack ({layout_id}) managed by `osmund layout`\n"
+            f"source = {pack_hypr}\n"
+        )
+    else:
+        body = f"# No external layout pack active (built-in layout: {layout_id})\n"
+    atomic_write(ob_dir / "layout-pack.conf", body)
+
+
 def apply_layout(spec: dict[str, Any], reload_live: bool = True) -> dict[str, Any]:
     clean = strip_internal(spec)
     os_dir = osmund_cfg_dir()
@@ -686,6 +817,7 @@ def apply_layout(spec: dict[str, Any], reload_live: bool = True) -> dict[str, An
     _write_dock_config(ob_dir, clean)
     _write_titlebars_config(ob_dir, clean)
     _, hypr_layout = _write_window_layout_conf(ob_dir, clean)
+    _write_layout_pack_conf(ob_dir, clean["id"])
 
     if reload_live:
         _hot_reload_live(clean, hypr_layout)
@@ -728,7 +860,7 @@ def cmd_current(as_json: bool) -> int:
     return 0
 
 
-def cmd_set(target: str, reload_live: bool, as_json: bool) -> int:
+def cmd_set(target: str, reload_live: bool, as_json: bool, no_pkg: bool = False) -> int:
     t0 = time.perf_counter()
     layouts, _ = load_all_layouts()
     key = LAYOUT_ALIASES.get(target.strip().lower(), target.strip())
@@ -736,14 +868,42 @@ def cmd_set(target: str, reload_live: bool, as_json: bool) -> int:
         avail = ", ".join(sorted(layouts))
         print(f"osmund layout: unknown layout {target!r} (available: {avail})", file=sys.stderr)
         return 1
+
+    pkg_installed: list[str] = []
+    pkg_removed: list[str] = []
+    manage_pkgs = _pkg_mgmt_enabled(no_pkg)
+    target_pkg = LAYOUT_DEB_PACKAGES.get(key)
+
+    # 1. Atomic install-on-switch: install target layout pack before activating it
+    if manage_pkgs and target_pkg:
+        currently_installed = _installed_layout_packages()
+        if target_pkg not in currently_installed:
+            if _run_pkg_hook("install", [target_pkg]):
+                pkg_installed.append(target_pkg)
+
+    # 2. Activate layout config + hot-reload compositor/shell
     applied = apply_layout(layouts[key], reload_live=reload_live)
+
+    # 3. Uninstall-on-change: purge every previously installed modular layout pack != target_pkg
+    if manage_pkgs:
+        stale_pkgs = [p for p in _installed_layout_packages() if p != target_pkg]
+        if stale_pkgs and _run_pkg_hook("purge", stale_pkgs):
+            pkg_removed.extend(stale_pkgs)
+
     elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 2)
     if as_json:
         out = dict(applied)
         out["elapsed_ms"] = elapsed_ms
+        out["pkg_installed"] = pkg_installed
+        out["pkg_removed"] = pkg_removed
         print(json.dumps(out, indent=2))
     else:
-        print(f"Layout switched to {applied['display_name']} ({applied['id']}) in {elapsed_ms:.1f}ms")
+        suffix = ""
+        if pkg_installed:
+            suffix += f" [installed: {', '.join(pkg_installed)}]"
+        if pkg_removed:
+            suffix += f" [removed: {', '.join(pkg_removed)}]"
+        print(f"Layout switched to {applied['display_name']} ({applied['id']}) in {elapsed_ms:.1f}ms{suffix}")
     return 0
 
 
@@ -812,6 +972,7 @@ def main(argv: list[str]) -> int:
     pos = [a for a in argv if not a.startswith("-")]
     as_json = "--json" in flags
     reload_live = "--no-reload" not in flags
+    no_pkg = "--no-pkg" in flags
 
     if not pos or "-h" in flags or "--help" in flags or pos[0] == "help":
         print(__doc__.strip())
@@ -824,9 +985,9 @@ def main(argv: list[str]) -> int:
         return cmd_current(as_json)
     if cmd == "set":
         if len(pos) < 2:
-            print("usage: osmund layout set <id> [--no-reload] [--json]", file=sys.stderr)
+            print("usage: osmund layout set <id> [--no-reload] [--no-pkg] [--json]", file=sys.stderr)
             return 2
-        return cmd_set(pos[1], reload_live=reload_live, as_json=as_json)
+        return cmd_set(pos[1], reload_live=reload_live, as_json=as_json, no_pkg=no_pkg)
     if cmd == "install":
         if len(pos) < 2:
             print("usage: osmund layout install <file.json> [--json]", file=sys.stderr)
@@ -842,7 +1003,7 @@ def main(argv: list[str]) -> int:
     layouts, _ = load_all_layouts()
     norm = LAYOUT_ALIASES.get(cmd.lower(), cmd)
     if norm in layouts:
-        return cmd_set(norm, reload_live=reload_live, as_json=as_json)
+        return cmd_set(norm, reload_live=reload_live, as_json=as_json, no_pkg=no_pkg)
 
     print(f"osmund layout: unknown subcommand {cmd!r} (use list|set|current|install|remove)", file=sys.stderr)
     return 2

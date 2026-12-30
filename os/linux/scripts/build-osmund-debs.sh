@@ -507,7 +507,7 @@ exit 0
             "wtype, grim, slurp, jq, python3-dbus"
         ),
         "recommends": "obuntu-flea, hyprland-plugin-hyprbars, python3-pil, pulseaudio-utils, ghostty, network-manager-openvpn, libsecret-tools, vainfo, aardvark-dns",
-        "suggests": "mpv, ddcutil, uidmap",
+        "suggests": "mpv, ddcutil, uidmap, osmund-layout-windows, osmund-layout-macos, osmund-layout-omarchy, osmund-layout-ubuntu",
         "provides": f"obuntu-desktop (= {version})",
         "breaks": f"obuntu-desktop (<< {version})",
         "replaces": f"obuntu-desktop (<< {version})",
@@ -908,7 +908,188 @@ with tempfile.TemporaryDirectory(prefix="osmund-debs-") as td:
         out_deb = out_dir / f"{legacy_name}_{version}_all.deb"
         build_jobs.append(("old", pkg_root, out_deb, f"transitional -> {pkg_name}"))
 
-    # 3. Compress & assemble all 12 .deb archives concurrently
+    # 2b. Stage the 4 modular install-on-switch / uninstall-on-change layout add-on .debs
+    LAYOUT_PACKS = {
+        "osmund-layout-windows": {
+            "layout_id": "windows-11",
+            "provides": f"osmund-layout-windows-11 (= {version})",
+            "description": "OSmund modular 1:1 Windows 11 desktop layout pack\n"
+                           " Lightweight install-on-switch layout pack providing the 48px centered bottom\n"
+                           " taskbar, Start menu, right window controls, and Snap-ready Hyprland rules.\n"
+                           " Automatically uninstalled by `osmund layout` when switching to another layout.",
+            "hyprland_conf": (
+                "# OSmund modular layout pack: Windows 11 (1:1)\n"
+                "# Installed on demand by `osmund layout set windows-11`; purged on switch.\n"
+                "decoration {\n"
+                "    rounding = 8\n"
+                "}\n"
+                "general {\n"
+                "    gaps_in = 0\n"
+                "    gaps_out = 0\n"
+                "    border_size = 1\n"
+                "}\n"
+                "# Windows 11 Snap-style keyboard assist (Super+Arrows)\n"
+                "bind = SUPER, Left, movewindow, l\n"
+                "bind = SUPER, Right, movewindow, r\n"
+                "bind = SUPER, Up, fullscreen, 1\n"
+                "bind = SUPER, Down, togglefloating\n"
+            ),
+            "qml_module": (
+                "import QtQuick\n"
+                "QtObject {\n"
+                "    readonly property string layoutId: \"windows-11\"\n"
+                "    readonly property string displayName: \"Windows 11\"\n"
+                "    readonly property string barEdge: \"bottom\"\n"
+                "    readonly property int barHeightPx: 48\n"
+                "    readonly property string taskbarAlign: \"centered\"\n"
+                "    readonly property string dockMode: \"hidden\"\n"
+                "    readonly property string launcherStyle: \"start-menu-center\"\n"
+                "    readonly property string titlebarButtons: \"right-icons\"\n"
+                "    readonly property bool showSystemTrayRight: true\n"
+                "}\n"
+            ),
+        },
+        "osmund-layout-macos": {
+            "layout_id": "macos",
+            "provides": None,
+            "description": "OSmund modular 1:1 macOS desktop layout pack\n"
+                           " Lightweight install-on-switch layout pack providing the 26px top menu bar,\n"
+                           " floating Liquid Glass bottom dock, left traffic-light titlebar dots, and\n"
+                           " Spotlight launcher rules. Automatically uninstalled when switching layouts.",
+            "hyprland_conf": (
+                "# OSmund modular layout pack: macOS (1:1)\n"
+                "# Installed on demand by `osmund layout set macos`; purged on switch.\n"
+                "decoration {\n"
+                "    rounding = 12\n"
+                "}\n"
+                "general {\n"
+                "    gaps_in = 8\n"
+                "    gaps_out = 12\n"
+                "    border_size = 1\n"
+                "}\n"
+            ),
+            "qml_module": (
+                "import QtQuick\n"
+                "QtObject {\n"
+                "    readonly property string layoutId: \"macos\"\n"
+                "    readonly property string displayName: \"macOS\"\n"
+                "    readonly property string barEdge: \"top\"\n"
+                "    readonly property int barHeightPx: 26\n"
+                "    readonly property string taskbarAlign: \"none\"\n"
+                "    readonly property string dockMode: \"bottom-pill\"\n"
+                "    readonly property string launcherStyle: \"spotlight\"\n"
+                "    readonly property string titlebarButtons: \"left-dots\"\n"
+                "    readonly property bool dockMagnification: true\n"
+                "}\n"
+            ),
+        },
+        "osmund-layout-omarchy": {
+            "layout_id": "omarchy",
+            "provides": None,
+            "description": "OSmund modular Omarchy keyboard-first tiling layout pack\n"
+                           " Lightweight install-on-switch layout pack providing a flush 24px top bar,\n"
+                           " zero dock, pure dwindle tiling, and no titlebars.\n"
+                           " Automatically uninstalled by `osmund layout` when switching to another layout.",
+            "hyprland_conf": (
+                "# OSmund modular layout pack: Omarchy (tiling)\n"
+                "# Installed on demand by `osmund layout set omarchy`; purged on switch.\n"
+                "decoration {\n"
+                "    rounding = 4\n"
+                "}\n"
+                "general {\n"
+                "    layout = dwindle\n"
+                "    gaps_in = 4\n"
+                "    gaps_out = 8\n"
+                "    border_size = 2\n"
+                "}\n"
+            ),
+            "qml_module": (
+                "import QtQuick\n"
+                "QtObject {\n"
+                "    readonly property string layoutId: \"omarchy\"\n"
+                "    readonly property string displayName: \"Omarchy\"\n"
+                "    readonly property string barEdge: \"top\"\n"
+                "    readonly property int barHeightPx: 24\n"
+                "    readonly property string taskbarAlign: \"none\"\n"
+                "    readonly property string dockMode: \"hidden\"\n"
+                "    readonly property string launcherStyle: \"spotlight\"\n"
+                "    readonly property string titlebarButtons: \"none\"\n"
+                "}\n"
+            ),
+        },
+        "osmund-layout-ubuntu": {
+            "layout_id": "ubuntu",
+            "provides": None,
+            "description": "OSmund modular classic Ubuntu desktop layout pack\n"
+                           " Lightweight install-on-switch layout pack providing a 28px top bar,\n"
+                           " full-height left vertical dock rail, and right window controls.\n"
+                           " Automatically uninstalled by `osmund layout` when switching to another layout.",
+            "hyprland_conf": (
+                "# OSmund modular layout pack: Ubuntu\n"
+                "# Installed on demand by `osmund layout set ubuntu`; purged on switch.\n"
+                "decoration {\n"
+                "    rounding = 8\n"
+                "}\n"
+                "general {\n"
+                "    gaps_in = 4\n"
+                "    gaps_out = 6\n"
+                "    border_size = 1\n"
+                "}\n"
+            ),
+            "qml_module": (
+                "import QtQuick\n"
+                "QtObject {\n"
+                "    readonly property string layoutId: \"ubuntu\"\n"
+                "    readonly property string displayName: \"Ubuntu\"\n"
+                "    readonly property string barEdge: \"top\"\n"
+                "    readonly property int barHeightPx: 28\n"
+                "    readonly property string taskbarAlign: \"none\"\n"
+                "    readonly property string dockMode: \"left-rail\"\n"
+                "    readonly property string launcherStyle: \"start-menu-left\"\n"
+                "    readonly property string titlebarButtons: \"right-icons\"\n"
+                "}\n"
+            ),
+        },
+    }
+
+    for lp_pkg, lp_meta in LAYOUT_PACKS.items():
+        lid = lp_meta["layout_id"]
+        pkg_root = td_path / lp_pkg
+        debian_dir = pkg_root / "DEBIAN"
+        pack_dir = pkg_root / "usr/share/osmund/layout-packs" / lid
+        debian_dir.mkdir(parents=True)
+        pack_dir.mkdir(parents=True)
+
+        lsrc = core_dir / "layouts" / f"{lid}.json"
+        assert lsrc.is_file(), f"Missing canonical layout manifest {lsrc}"
+        shutil.copy2(lsrc, pack_dir / "layout.json")
+        os.chmod(pack_dir / "layout.json", 0o644)
+        (pack_dir / "hyprland.conf").write_text(lp_meta["hyprland_conf"], encoding="utf-8")
+        os.chmod(pack_dir / "hyprland.conf", 0o644)
+        (pack_dir / "LayoutModule.qml").write_text(lp_meta["qml_module"], encoding="utf-8")
+        os.chmod(pack_dir / "LayoutModule.qml", 0o644)
+
+        lp_bytes = sum(p.stat().st_size for p in pack_dir.iterdir() if p.is_file())
+        lp_kb = max(1, (lp_bytes + 1023) // 1024)
+        control = (
+            f"Package: {lp_pkg}\n"
+            f"Version: {version}\n"
+            f"Section: x11\n"
+            f"Priority: optional\n"
+            f"Architecture: all\n"
+            f"Installed-Size: {lp_kb}\n"
+            f"Maintainer: OSmund Maintainers <security@osmund.uk>\n"
+            f"Homepage: https://osmund.uk\n"
+            f"Depends: osmund-desktop (= {version})\n"
+            + (f"Provides: {lp_meta['provides']}\n" if lp_meta.get("provides") else "")
+            + f"Description: {lp_meta['description']}\n"
+        )
+        (debian_dir / "control").write_text(control, encoding="utf-8")
+
+        out_deb = out_dir / f"{lp_pkg}_{version}_all.deb"
+        build_jobs.append(("layout", pkg_root, out_deb, f"modular layout -> {lid}"))
+
+    # 3. Compress & assemble all .deb archives concurrently
     max_workers = min(len(build_jobs), max(2, os.cpu_count() or 4))
     with concurrent.futures.ThreadPoolExecutor(max_workers=max_workers) as pool:
         futs = [(kind, out_deb, note, pool.submit(build_deb, pkg_root, out_deb)) for kind, pkg_root, out_deb, note in build_jobs]
@@ -916,13 +1097,16 @@ with tempfile.TemporaryDirectory(prefix="osmund-debs-") as td:
             fut.result()
             if kind == "deb":
                 print(f"  [deb] {out_deb.name:52s} ({note}, {out_deb.stat().st_size // 1024:5d} KiB)")
+            elif kind == "layout":
+                print(f"  [lay] {out_deb.name:52s} ({note}, {out_deb.stat().st_size // 1024:5d} KiB)")
             else:
                 print(f"  [old] {out_deb.name:52s} ({note})")
 
 if skipped_untracked:
     print(f"[osmund-debs] Left out {skipped_untracked} untracked overlay file(s).", file=sys.stderr)
 print(
-    f"[osmund-debs] Built {len(PACKAGES)} osmund-* + {len(PACKAGES)} transitional obuntu-* packages "
+    f"[osmund-debs] Built {len(PACKAGES)} osmund-* + {len(PACKAGES)} transitional obuntu-* + "
+    f"{len(LAYOUT_PACKS)} modular osmund-layout-* packages "
     f"from {total_files} overlay files + {shared_core_files} shared core/ files "
     f"({skipped_postinst} postinst-managed, {skipped_dev_tests} dev-only test files stripped)."
 )
