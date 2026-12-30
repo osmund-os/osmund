@@ -28,8 +28,10 @@ jobs:
   build-and-release:
     name: Build .deb (amd64 + arm64), Bootable QCOW2 & Publish headless-v* Release
     runs-on: ubuntu-latest
+    timeout-minutes: 25
     env:
       RUSTFLAGS: "-D warnings"
+      DEBIAN_FRONTEND: noninteractive
     steps:
       - uses: actions/checkout@v4
 
@@ -63,13 +65,14 @@ jobs:
 
       - name: Install cross-linker, dpkg-deb, and QEMU image tools
         run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends \
+          sudo DEBIAN_FRONTEND=noninteractive apt-get update -qq
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+            -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold \
             gcc-aarch64-linux-gnu \
             dpkg-dev \
             qemu-utils \
             qemu-system-x86 \
-            xorriso
+            xorriso < /dev/null
 
       - name: Run osmund-headless tests (-D warnings)
         run: cargo test -p osmund-headless --all-targets
