@@ -308,6 +308,12 @@ class OsmundPackagingTests(unittest.TestCase):
                 self.assertIn(expected, contents, f"{pkg} missing {expected}")
             # Zero file overlap with osmund-desktop
             self.assertFalse(contents & desktop_files, f"{pkg} overlaps osmund-desktop")
+            # Packaged LayoutModule.qml must match shared core/layouts/modules/<id>/LayoutModule.qml byte-for-byte
+            with tempfile.TemporaryDirectory(prefix="osmund-lp-check-") as lptd:
+                subprocess.run(["dpkg-deb", "-x", str(deb), lptd], check=True)
+                extracted_qml = pathlib.Path(lptd) / "usr/share/osmund/layout-packs" / lid / "LayoutModule.qml"
+                core_qml = REPO_ROOT / "core/layouts/modules" / lid / "LayoutModule.qml"
+                self.assertEqual(extracted_qml.read_bytes(), core_qml.read_bytes(), f"{pkg} LayoutModule.qml drifted from core/")
         # Windows pack provides osmund-layout-windows-11 alias
         self.assertIn("osmund-layout-windows-11", deb_field(self.debs["osmund-layout-windows"], "Provides"))
 
