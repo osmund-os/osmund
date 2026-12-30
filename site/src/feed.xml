@@ -1,38 +1,54 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <feed xmlns="http://www.w3.org/2005/Atom">
-  <title>OSmund — Releases &amp; Announcements</title>
-  <subtitle>One Sovereign OS. Every Device. Built for you. Approved for work.</subtitle>
+  <title>OSmund news</title>
+  <subtitle>Releases and news from OSmund, a light and private desktop for Ubuntu and Windows 11.</subtitle>
   <link href="https://osmund.uk/feed.xml" rel="self" type="application/atom+xml"/>
   <link href="https://osmund.uk/" rel="alternate" type="text/html"/>
   <id>https://osmund.uk/</id>
-  <updated>2026-12-29T20:40:00Z</updated>
+  <updated>2026-12-30T22:00:00Z</updated>
   <author>
-    <name>OSmund Project</name>
+    <name>OSmund</name>
     <email>hello@osmund.uk</email>
     <uri>https://osmund.uk/</uri>
   </author>
 
   <entry>
-    <title>OSmund Platform Redesign &amp; Mobile Preview (Coming Soon) on osmund.uk</title>
-    <link href="https://osmund.uk/mobile/"/>
-    <id>https://osmund.uk/mobile/install/#launch-2026-12-29</id>
-    <updated>2026-12-29T20:40:00Z</updated>
-    <summary>osmund.uk now showcases the full 5-platform OSmund ecosystem — Linux (v1.0.0, pure-Bloodlang osmund-shell, &lt;50ms layouts), Explorer-free Windows 11 (windows-v0.3.0), OSmund Mobile (Coming Soon — Native ARM64 Linux + WebUSB dry-run preview), &lt;400 MB Headless nodes, and self-hosted OSmund Cloud.</summary>
+    <title>The old website design is back</title>
+    <link href="https://osmund.uk/"/>
+    <id>https://osmund.uk/#design-2026-12-30</id>
+    <updated>2026-12-30T22:00:00Z</updated>
+    <summary>We have brought back the original design in OSmund's colours, with pages for phones, servers and Cloud. The install steps for Linux, Windows and servers have been corrected too.</summary>
   </entry>
 
   <entry>
-    <title>Introducing OSmund: One Sovereign British OS Layer for Linux, Windows 11 &amp; Headless</title>
+    <title>OSmund for Windows 0.4.0</title>
+    <link href="https://github.com/osmund-os/osmund/releases/tag/windows-v0.4.0"/>
+    <id>https://github.com/osmund-os/osmund/releases/tag/windows-v0.4.0</id>
+    <updated>2026-12-29T21:39:31Z</updated>
+    <summary>A new version of OSmund for Windows 11 is ready to download.</summary>
+  </entry>
+
+  <entry>
+    <title>OSmund Mobile is a prototype, Coming Soon</title>
+    <link href="https://osmund.uk/mobile/"/>
+    <id>https://osmund.uk/mobile/install/#launch-2026-12-29</id>
+    <updated>2026-12-30T21:00:00Z</updated>
+    <summary>We are building OSmund for phones. It only starts in an emulator so far, so there is nothing to install yet. You can try the browser installer as a simulation.</summary>
+  </entry>
+
+  <entry>
+    <title>Obuntu is now OSmund</title>
     <link href="https://osmund.uk/"/>
     <id>https://osmund.uk/#launch-2026-12-29</id>
     <updated>2026-12-29T17:03:00Z</updated>
-    <summary>OSmund (formerly Obuntu) launches with a shared zero-unsafe Rust core across Ubuntu 26.04 LTS (1.2 GB idle), Explorer-free Windows 11 (0 MB Explorer RAM), and &lt;400 MB Headless AI nodes — 100% open-source, local-first, zero telemetry, and zero backdoors.</summary>
+    <summary>A new name for the same project. OSmund covers Ubuntu 26.04 LTS, Windows 11 and servers for AI agents, and is still free and open source.</summary>
   </entry>
 
   <entry>
-    <title>OSmund Trust &amp; Zero-Backdoor Charter (TRUST.md)</title>
+    <title>Our promise on privacy and backdoors</title>
     <link href="https://github.com/osmund-os/osmund/blob/main/TRUST.md"/>
     <id>https://osmund.uk/security/#trust-charter-2026-12-29</id>
     <updated>2026-12-29T16:00:00Z</updated>
-    <summary>Privacy, security, and free expression are OSmund's foundation. Every line is auditable on GitHub with no central user server, and we reject any request to weaken security or insert backdoors.</summary>
+    <summary>We will turn down any request to weaken encryption, add a backdoor or watch what you do. All of the code is public, so you can check.</summary>
   </entry>
 </feed>

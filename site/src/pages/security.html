@@ -1,159 +1,42 @@
-<section class="subhero">
-  <div class="container subhero-inner">
-    <span class="eyebrow">Security Settings</span>
-    <h1 class="page-title">Secure Settings, Out in the Open.</h1>
-    <p class="lead">
-      OSmund keeps the official <strong>Ubuntu 26.04 LTS</strong> or <strong>Windows 11</strong>
-      underneath and turns on sensible security settings: a firewall, automatic security updates and
-      app sandboxing, with disk encryption offered when you install. <strong>OSmund is not Cyber
-      Essentials certified</strong> and holds no other security certificate.
-    </p>
-    <div class="hero-actions">
-      <a class="btn btn--primary" href="#settings">See the Settings</a>
-      <a class="btn btn--secondary" href="#doctor">Explore OSmund Doctor</a>
-    </div>
-  </div>
-</section>
+<section class="hero"><div class="w hero-in">
+  <h1 class="up">Safe settings, out in the open</h1>
+  <p class="lead up d1">OSmund keeps Ubuntu or Windows 11 underneath and switches on sensible settings: a firewall, security updates and app sandboxing. This page lists them, along with what we don’t claim.</p>
+  <div class="btns up d2"><a class="btn" href="#settings">See the settings</a><a class="btn soft" href="#trust">Our promise to you</a></div>
+</div></section>
 
-<section id="settings" class="section section--surface">
-  <div class="container">
-    <div class="section-heading">
-      <span class="eyebrow">What OSmund Sets Up</span>
-      <h2>Security Settings on Each Platform</h2>
-      <p>
-        What each version of OSmund is set up to do. Your own machine depends on the choices you make
-        when installing. Run <code>osmund doctor</code> to see what is switched on.
-      </p>
-    </div>
+<section class="sec" id="settings"><div class="w">
+  <div class="stack intro"><h2>What we set up</h2><p class="lead">Your own machine depends on the choices you make when you install it.</p></div>
+  <div class="table"><table>
+    <thead><tr><th></th><th>Linux and Headless</th><th>Windows 11</th><th>Mobile and Cloud</th></tr></thead>
+    <tbody>
+      <tr><td class="us">Firewall</td><td>Blocks incoming connections. Headless only accepts them over Tailscale</td><td>Windows Defender Firewall, set to block incoming connections</td><td>Cloud needs no open ports for managing servers. Mobile is planned</td></tr>
+      <tr><td class="us">Disk encryption</td><td>LUKS2, offered when you install</td><td>BitLocker, left as you have it</td><td>Cloud encrypts the secrets it stores. Mobile is planned</td></tr>
+      <tr><td class="us">Security updates</td><td>From Ubuntu, checked every four hours</td><td>From Windows Update, as normal</td><td>You update Cloud yourself. Mobile is planned</td></tr>
+      <tr><td class="us">Tracking</td><td>None from us, and Ubuntu’s is removed</td><td>Recall, Copilot, ads and optional diagnostic data turned off</td><td>None</td></tr>
+      <tr><td class="us">Keeping things apart</td><td>AI agents run in a sandbox, without administrator rights</td><td>The desktop runs without administrator rights</td><td>Cloud apps run in containers without administrator rights. Mobile is planned</td></tr>
+    </tbody>
+  </table></div>
+</div></section>
 
-    <div class="table-wrap">
-      <table class="data-table">
-        <thead>
-          <tr>
-            <th>Setting</th>
-            <th>Linux &amp; Headless</th>
-            <th>Windows 11</th>
-            <th>Mobile &amp; Cloud</th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr>
-            <td><strong>Firewall</strong></td>
-            <td><code>ufw</code> / <code>nftables</code> default-deny; Headless Tailscale-only</td>
-            <td>Windows Defender Firewall strict inbound profile</td>
-            <td>Mobile <code>nftables</code> netns; Cloud 0 open management ports</td>
-          </tr>
-          <tr>
-            <td><strong>Disk Encryption</strong></td>
-            <td>LUKS2 full-disk encryption, offered when you install</td>
-            <td>BitLocker left as you have it</td>
-            <td>Cloud encrypted secrets; Mobile LUKS2 planned (Coming Soon)</td>
-          </tr>
-          <tr>
-            <td><strong>Security Updates</strong></td>
-            <td>Automatic Ubuntu 26.04 LTS security updates</td>
-            <td>Official Windows Update &amp; Defender intact</td>
-            <td>Cloud zero-downtime rollbacks; Mobile Coming Soon</td>
-          </tr>
-          <tr>
-            <td><strong>Zero Telemetry</strong></td>
-            <td>0 ad/telemetry daemons; local-only AI</td>
-            <td>22+ Recall, Copilot, ads &amp; telemetry policies stripped</td>
-            <td>Zero Play Integrity spoofing; Cloud holds zero personal data</td>
-          </tr>
-          <tr>
-            <td><strong>Least-Privilege Sandbox</strong></td>
-            <td>Non-root Bubblewrap + 2.5s MCP grace gate</td>
-            <td>Non-admin shell + sensitive-action confirm + 2.5s grace</td>
-            <td>Mobile per-app Bubblewrap/seccomp; Cloud rootless Podman</td>
-          </tr>
-        </tbody>
-      </table>
-    </div>
-  </div>
-</section>
+<section class="sec"><div class="w"><div class="stack" style="max-width:900px;gap:32px"><h2>What we don’t claim</h2><p class="say"><b>OSmund is not Cyber Essentials certified</b>, holds no other security certificate and has not been through an outside audit. Using it doesn’t make you or your employer certified. <b>If it is for work, ask your IT team first.</b></p></div></div></section>
 
-<section class="section">
-  <div class="container">
-    <div class="grid-3">
-      <article class="card">
-        <span class="pill pill--pass">Official Ubuntu &amp; Windows</span>
-        <h3>Untouched Upstream Bases</h3>
-        <p>
-          Corporate vulnerability scanners (Qualys Cloud Agent, CrowdStrike, Defender for Endpoint,
-          Intune) see official Ubuntu 26.04 LTS or Windows 11 &mdash; never an unrecognised fork.
-        </p>
-      </article>
-      <article class="card">
-        <span class="pill">#![forbid(unsafe_code)]</span>
-        <h3>Memory-Safe Shared Core</h3>
-        <p>
-          Every shared crate in <code>core/</code> &mdash; <code>osmund-core</code>,
-          <code>osmund-mcp</code>, <code>osmund-doctor-core</code>, and <code>runtimes/abi-core</code>
-          &mdash; compiles with zero <code>unsafe</code> code under CI on Linux and Windows.
-        </p>
-      </article>
-      <article id="trust" class="card">
-        <span class="pill pill--pass">Zero Backdoors &middot; TRUST.md</span>
-        <h3>Privacy, Security &amp; Free Expression</h3>
-        <p>
-          100% open-source, local-first, zero telemetry, and no central user server. Every line is
-          auditable on GitHub, and we will reject any request to weaken security or insert backdoors
-          &mdash; protecting individuals and enterprises alike.
-        </p>
-        <a class="card-link" href="https://github.com/osmund-os/osmund/blob/main/TRUST.md" rel="noopener noreferrer">Read TRUST.md &rarr;</a>
-      </article>
-    </div>
-  </div>
-</section>
+<section class="sec" id="trust"><div class="w two top-align">
+  <div class="stack"><h2>Our promise to you</h2><p class="lead">We will turn down any request to weaken encryption, add a backdoor or watch what you do. It doesn’t matter who asks.</p><p class="t"><a href="https://github.com/osmund-os/osmund/blob/main/TRUST.md">Read the whole promise</a></p></div>
+  <ul class="ticks">
+    <li><b>You can check.</b> All of the code is public.</li>
+    <li><b>There is no account to make</b>, and no telemetry.</li>
+    <li><b>We have nothing to hand over.</b> Your files, passwords and AI chats never come to us.</li>
+    <li><b>Linux packages are signed</b>, and downloads come with checksums.</li>
+  </ul>
+</div></section>
 
-<section class="section section--tight">
-  <div class="container">
-    <article class="card">
-      <div style="display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:16px;">
-        <div>
-          <span class="pill">security@osmund.uk</span>
-          <h3 style="margin-top:10px;">Signed Supply Chain &amp; Direct Vulnerability Reporting</h3>
-          <p style="margin-top:6px;">
-            All APT metadata and packages are GPG-signed, ISO images ship with SHA256 checksums,
-            and security reports reach maintainers directly at
-            <a href="mailto:security@osmund.uk" style="text-decoration:underline;">security@osmund.uk</a>.
-          </p>
-        </div>
-        <a class="btn btn--secondary btn--sm" href="https://github.com/osmund-os/osmund/blob/main/TRUST.md" rel="noopener noreferrer">Trust Charter (TRUST.md)</a>
-      </div>
-    </article>
-  </div>
-</section>
+<section class="sec" id="doctor"><div class="w two">
+  <div class="stack"><h2>A doctor for your computer</h2><p class="lead">OSmund Doctor looks for the usual trouble, such as failed updates, a full disk, crashes and settings that have gone stale. It explains what it finds and can fix a lot of it. On Windows, run <code>osmund doctor</code>.</p><p class="t">If you share a report, it takes out email addresses and the common kinds of password and API key first. Have a read through before you send it all the same.</p></div>
+  <div class="cmd"><p>On Linux, in a terminal</p><button class="copy" type="button" data-copy-target="doctor-cmd">Copy</button><pre id="doctor-cmd"># See what it has found
+osmund doctor list
 
-<section id="doctor" class="section section--surface">
-  <div class="container grid-2" style="align-items: start;">
-    <div>
-      <span class="eyebrow">OSmund Doctor &middot; osmund-doctor-core</span>
-      <h2 style="font-size: clamp(1.6rem, 2.8vw, 2.2rem); margin-top: 14px;">
-        Self-Healing Diagnostics With Built-In PII Redaction
-      </h2>
-      <p class="lead" style="margin-top: 12px;">
-        <code>osmund doctor --fix</code> runs deterministic probes across systemd/journald, APT,
-        EventLog, Quickshell HUD state, disk pressure, and OOM alerts &mdash; and automatically
-        redacts email addresses and API tokens (<code>ghp_</code>, <code>gho_</code>,
-        <code>sk-</code>, <code>hf_</code>, <code>xoxb-</code>, <code>AKIA</code>) via
-        <code>osmund_core::redact_pii()</code> before any crash excerpt leaves your machine.
-      </p>
-    </div>
+# Fix one, using the ID from that list
+osmund doctor fix ID</pre></div>
+</div></section>
 
-    <div class="code-block">
-      <div class="code-block-header">
-        <span>OSmund Doctor &mdash; Example Output</span>
-        <button type="button" class="copy-btn" data-copy-target="doctor-cmd">Copy</button>
-      </div>
-      <pre id="doctor-cmd">$ osmund doctor --fix
-[OK]   firewall         ufw default-deny inbound active
-[OK]   disk-encryption  LUKS2 active on root volume
-[OK]   security-updates Ubuntu 26.04 LTS security pocket current
-[OK]   zero-telemetry   0 telemetry endpoints enabled
-[WARN] hud-stale        Stale HUD state detected -> fixed cleanly
-[OK]   crash-export     redact_pii verified (0 emails, 0 tokens)</pre>
-    </div>
-  </div>
-</section>
+<section class="close"><div class="w"><h2>Found a security problem?</h2><p class="lead">Please tell us before you tell everyone else, and we will get on with fixing it.</p><div class="btns"><a class="btn" href="mailto:security@osmund.uk">Email security@osmund.uk</a><a class="btn soft" href="https://github.com/osmund-os/osmund">Read the code</a></div></div></section>

@@ -1,138 +1,45 @@
-<section class="subhero">
-  <div class="container subhero-inner">
-    <span class="eyebrow">Local AI &amp; Human-First Agent Safety</span>
-    <h1 class="page-title">0% Idle Local AI. 2.5s Human-First Control.</h1>
-    <p class="lead">
-      OSmund ships local-first AI that stays completely unloaded until summoned, tunes any GGUF
-      model across 4 hardware tiers, and guards every MCP Computer Use action with a mandatory
-      <strong>2.5-second pre-takeover grace countdown</strong>, instant mouse-yank override, and
-      <strong><code>Esc&times;2</code></strong> hardware kill switch.
-    </p>
-    <div class="hero-actions">
-      <a class="btn btn--primary" href="#grace-demo">Test the 2.5s Grace Gate Live</a>
-      <a class="btn btn--secondary" href="https://huggingface.co/osmund-os" rel="noopener noreferrer">Open Weights on Hugging Face</a>
-    </div>
+<section class="hero"><div class="w hero-in">
+  <h1 class="up">AI that works for you, and stops when you say</h1>
+  <p class="lead up d1">Give OSmund a job and watch it work through your apps. Bring your own Claude, ChatGPT or Gemini, or keep it all on your machine with a local model.</p>
+  <div class="btns up d2"><a class="btn" href="#grace-demo">Try stopping it</a><a class="btn soft" href="/download/">Download OSmund</a></div>
+</div></section>
+
+<section class="sec"><div class="w two">
+  <div class="flow" role="img" aria-label="You ask for a job, OSmund does it step by step, then waits for you to approve sending.">
+    <p class="say-in">Email Sam the March invoice</p>
+    <div class="s1"><img class="only-dark" src="/assets/brand/svg/osmund-logo-dark.svg" width="76" height="65" alt=""><img class="only-light" src="/assets/brand/svg/osmund-logo-light.svg" width="76" height="65" alt=""><span>OSmund is working<small>opens Files, finds the invoice, writes the email</small></span></div>
+    <div class="outs"><p>Not yet</p><p class="yes">Send it</p></div>
   </div>
-</section>
+  <div class="stack"><h2>You ask. It works. You decide.</h2><p class="lead">On Linux, press Super, Alt and P and say what you want in your own words. Each step shows up as it happens.</p><p class="t">Passwords, payments, deleting and sending wait for a real click from you.</p></div>
+</div></section>
 
-<section class="section section--tight">
-  <div class="container">
-    <div class="metric-strip">
-      <div class="metric-tile">
-        <strong>0% Idle</strong>
-        <span>Zero background GPU/CPU drain when sleeping</span>
-      </div>
-      <div class="metric-tile">
-        <strong>4-Tier</strong>
-        <span>VRAM &rarr; RAM &rarr; NVMe &rarr; RPC hardware split tuner</span>
-      </div>
-      <div class="metric-tile">
-        <strong>2.5s</strong>
-        <span>Mandatory pre-takeover grace countdown</span>
-      </div>
-      <div class="metric-tile">
-        <strong>Esc&times;2</strong>
-        <span>Instant abort + mouse-yank &amp; lock-screen pause</span>
-      </div>
+<section class="sec" id="grace-demo"><div class="w two">
+  <div class="stack"><h2>Two and a half seconds to say no</h2><p class="lead">Before an AI can touch your mouse or keyboard, OSmund counts down. Move the mouse, press Escape twice or press Stop, and it never starts.</p><p class="t">The same three things stop it later on too, and it can’t do anything while your screen is locked. Press the button and see for yourself.</p></div>
+  <div class="panel" data-grace-simulator>
+    <div class="hud" data-grace-hud data-state="idle">
+      <strong data-grace-timer>2.5s</strong>
+      <p data-grace-status role="status">Nothing is running.</p>
+      <div class="track" aria-hidden="true"><div data-grace-bar></div></div>
     </div>
+    <div class="btns"><button type="button" class="btn sm" data-grace-start>Let the AI take over</button><button type="button" class="btn soft sm" data-grace-stop>Stop</button></div>
   </div>
-</section>
+</div></section>
 
-<section id="grace-demo" class="section section--surface">
-  <div class="container grid-2" style="align-items: start;">
-    <div class="grace-simulator" data-grace-simulator>
-      <span class="eyebrow">Interactive TakeoverGate Demo</span>
-      <h2 style="font-size: 1.55rem; margin-top: 14px;">Experience the 2.5s Pre-Takeover Grace</h2>
-      <p style="color: var(--osmund-fg-1); margin-top: 8px; font-size: 0.94rem;">
-        Click <strong>Simulate Agent Takeover</strong>, then try moving your mouse inside the HUD
-        box (mouse-yank override), double-tapping <code>Esc</code>, or clicking <strong>HUD Stop</strong>.
-      </p>
+<section class="sec"><div class="w">
+  <div class="stack intro"><h2>Works with what you already pay for</h2><p class="lead">Switch between them whenever you like. Cloud services stay off until you allow them, and sending them screenshots is a separate choice.</p></div>
+  <ul class="rows">
+    <li><h3>Claude</h3><p>Your Claude plan, or an API key</p></li>
+    <li><h3>ChatGPT</h3><p>Your ChatGPT plan, or an OpenAI API key</p></li>
+    <li><h3>Gemini</h3><p>A Gemini API key</p></li>
+    <li><h3>Local models</h3><p>Runs on your own computer, with nothing sent anywhere</p></li>
+  </ul>
+</div></section>
 
-      <div class="grace-hud" data-grace-hud data-state="idle">
-        <div style="display:flex; justify-content:space-between; align-items:center; gap:12px;">
-          <span class="mono" style="font-size: 0.8rem; opacity: 0.85;">osmund-mcp :: TakeoverGate</span>
-          <strong class="mono num" data-grace-timer style="font-size: 1.35rem;">2.5s</strong>
-        </div>
-        <p class="mono" data-grace-status style="margin: 12px 0 0; font-size: 0.84rem; color: #dbeafe;">
-          IDLE &mdash; Local AI sleeping at 0% GPU/CPU
-        </p>
-        <div class="grace-progress" aria-hidden="true">
-          <div class="grace-progress-bar" data-grace-bar></div>
-        </div>
-      </div>
+<section class="sec"><div class="w two top-align">
+  <div class="shot"><img src="/assets/img/ai-hub-models.webp" width="1720" height="1280" loading="lazy" alt="AI Hub listing local models that fit this computer"></div>
+  <div class="stack"><h2>Local AI that fits your machine</h2><p class="lead">AI Hub looks at your graphics card and memory, then shows the models that will run well on them.</p><p class="t">When you finish, the model is unloaded, so it isn’t using your memory or battery while you do something else.</p><p class="t">We are also training small models of our own. They are free to download from <a href="https://huggingface.co/osmund-os">Hugging Face</a>.</p></div>
+</div></section>
 
-      <div class="hero-actions">
-        <button type="button" class="btn btn--primary btn--sm" data-grace-start>Simulate Agent Takeover</button>
-        <button type="button" class="btn btn--secondary btn--sm" data-grace-stop>HUD Stop / Reset</button>
-      </div>
-    </div>
+<section class="sec"><div class="w"><div class="stack" style="max-width:900px;gap:32px"><h2>Already use a coding agent?</h2><p class="say"><b>Claude Code, Codex, Gemini and others can connect to OSmund through MCP.</b> They ask once, in plain words, for what they need. <b>They get the same countdown and the same stop button.</b></p></div></div></section>
 
-    <div>
-      <span class="eyebrow">Shared Rust Enforcement</span>
-      <h2 style="font-size: clamp(1.55rem, 2.8vw, 2.1rem); margin-top: 14px;">
-        Identical Safety Policy Across Linux, Windows, Mobile &amp; Headless
-      </h2>
-      <p class="lead" style="margin-top: 10px;">
-        Enforced directly in <code>core/crates/osmund-mcp</code> (<code>#![forbid(unsafe_code)]</code>)
-        before any click, keystroke, or focus event reaches the OS driver:
-      </p>
-
-      <div class="code-block" style="margin-top: 18px;">
-        <div class="code-block-header">
-          <span>core/crates/osmund-mcp/src/lib.rs &mdash; SafetyPolicy::default()</span>
-          <button type="button" class="copy-btn" data-copy-target="mcp-policy-code">Copy</button>
-        </div>
-        <pre id="mcp-policy-code">SafetyPolicy {
-    allow_mcp_control: true,
-    allow_clipboard_read: false,    // deny silent clipboard sniffing
-    mouse_yank_override: true,      // human hand always wins
-    require_confirm_sensitive: true,// prompt before secrets / destructive ops
-    pause_on_lock_screen: true,     // never act behind locked screen
-    takeover_grace_ms: 2500,        // 2.5s pre-takeover HUD countdown
-    idle_rearm_secs: 30,            // re-arms grace countdown after idle
-}</pre>
-      </div>
-    </div>
-  </div>
-</section>
-
-<section class="section">
-  <div class="container">
-    <div class="section-heading">
-      <span class="eyebrow">Local AI Stack</span>
-      <h2>Sovereign Inference Without Cloud Lock-In</h2>
-      <p>
-        Every model weight and dataset is published openly on <code>huggingface.co/osmund-os</code>
-        and runs cleanly on consumer laptops, desktop GPUs, or spare Headless nodes.
-      </p>
-    </div>
-
-    <div class="grid-3">
-      <article class="card">
-        <span class="pill">osmund-llm + Falcon Hybrid</span>
-        <h3>4-Tier Hardware Split &amp; Reasoning Guard</h3>
-        <p>
-          Probes GPU VRAM, system RAM, NVMe bandwidth &amp; LAN RPC peers to split dense, MoE, and
-          Falcon hybrid-attention models automatically &mdash; with reasoning-trace privacy and replay
-          hardening built in.
-        </p>
-      </article>
-      <article class="card">
-        <span class="pill">S1/S2 + OCR v2</span>
-        <h3>Semantic Vision &amp; Grounding</h3>
-        <p>
-          Combines OS accessibility trees (AT-SPI2 on Linux, UIA on Windows) with local OCR v2 and
-          Set-of-Mark visual grounding &mdash; reliable even on compact local models.
-        </p>
-      </article>
-      <article class="card">
-        <span class="pill">osmund-local &amp; osmund-computer</span>
-        <h3>First-Class Built-In MCP</h3>
-        <p>
-          Connect Claude, Codex, Gemini, T3 Code, or local agents directly to
-          <code>osmund-local</code> system diagnostics and <code>osmund-computer</code> desktop tools.
-        </p>
-      </article>
-    </div>
-  </div>
-</section>
+<section class="close"><div class="w"><h2>Put it to work</h2><div class="btns"><a class="btn" href="/download/">Download OSmund</a><a class="btn soft" href="/headless/">Give it its own server</a></div></div></section>

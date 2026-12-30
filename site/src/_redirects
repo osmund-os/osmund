@@ -67,5 +67,20 @@
 /get /download/ 301
 /get/ /download/ 301
 /downloads /download/ 301
-/try /download/#browser-demo 301
-/demo /download/#browser-demo 301
+/try /#play 301
+/try/ /#play 301
+/demo /#play 301
+
+# Pages from the original site
+/enterprise /cloud/ 301
+/enterprise/ /cloud/ 301
+/hardware /linux/ 301
+/hardware/ /linux/ 301
+/hyprland-on-ubuntu /linux/ 301
+/hyprland-on-ubuntu/ /linux/ 301
+/about / 301
+/about/ / 301
+/status / 301
+/status/ / 301
+/share / 301
+/share/ / 301

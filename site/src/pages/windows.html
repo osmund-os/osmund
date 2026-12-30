@@ -1,119 +1,48 @@
-<section class="subhero">
-  <div class="container subhero-inner">
-    <span class="eyebrow">OSmund for Windows &middot; Windows 11</span>
-    <h1 class="page-title">Explorer-Free Windows 11. Zero Ads. Zero Recall.</h1>
-    <p class="lead">
-      Keep every Windows app, game, corporate VPN, and BitLocker policy &mdash; ditch
-      <code>explorer.exe</code> bloat, Copilot nagware, Recall snapshots, and Start-menu ads.
-      Powered by a native Rust window manager, 73-QML Apple Liquid Glass shell, Flea launcher, and
-      an optional <strong>1:1 Windows 11 layout</strong>. <strong>100% reversible.</strong>
-    </p>
-    <div class="hero-actions">
-      <a class="btn btn--primary" href="/download/#windows-installer">Download Windows 11 Installer</a>
-      <a class="btn btn--secondary" href="/security/">Audit Enterprise Controls</a>
-    </div>
-  </div>
-</section>
+<section class="hero"><div class="w hero-in">
+  <h1 class="up">Windows 11, without the noise</h1>
+  <p class="lead up d1">Keep your apps, games and files. OSmund replaces the desktop around them and turns off the ads, Copilot and Recall. If you don’t like it, you can put everything back.</p>
+  <div class="btns up d2"><a class="btn" href="/download/#windows-installer">Download for Windows</a><a class="btn soft" href="#back">How to go back</a></div>
+</div></section>
 
-<section class="section section--tight">
-  <div class="container">
-    <div class="metric-strip">
-      <div class="metric-tile">
-        <strong>0 MB</strong>
-        <span><code>explorer.exe</code> shell RAM at idle</span>
-      </div>
-      <div class="metric-tile">
-        <strong>22+</strong>
-        <span>AI, Recall, Copilot &amp; telemetry policies stripped</span>
-      </div>
-      <div class="metric-tile">
-        <strong>Rust WM</strong>
-        <span><code>osmund.exe</code> + shared Quickshell + Flea</span>
-      </div>
-      <div class="metric-tile">
-        <strong>100%</strong>
-        <span>Cleanly reversible back to stock Explorer</span>
-      </div>
-    </div>
-  </div>
-</section>
+<section class="sec"><div class="w">
+  <div class="stack intro"><h2>Less running in the background</h2><p class="lead">We measured a clean Windows 11 machine before and after installing OSmund, sitting idle.</p></div>
+  <ul class="rows">
+    <li><h3>1,388 MB</h3><p>of memory in use, down from 2,068 MB</p></li>
+    <li><h3>62</h3><p>processes running, down from 120</p></li>
+    <li><h3>1%</h3><p>of the processor busy, down from 4%</p></li>
+  </ul>
+  <p class="small" style="margin-top:20px">Version 0.2.0 in a virtual machine. A PC with your own apps on it will give different numbers.</p>
+</div></section>
 
-<section class="section section--surface">
-  <div class="container">
-    <div class="section-heading">
-      <span class="eyebrow">Native Windows Delta</span>
-      <h2>Not a Skin. A Clean Sovereign Shell on Official Windows 11.</h2>
-      <p>
-        OSmund Windows implements <code>osmund-core</code>, <code>osmund-mcp</code>, and
-        <code>osmund-doctor-core</code> natively on Win32, consuming the exact same
-        <code>core/ui/quickshell</code> and Admiralty/White Cliffs themes as Linux.
-      </p>
-    </div>
+<section class="sec"><div class="w stack" style="gap:56px"><h2 style="max-width:760px">A new desktop, the same computer</h2><div class="three">
+  <div class="stack"><h3>Windows that arrange themselves</h3><p class="t">The same tiling, launcher, bar and themes as OSmund on Linux, built to run directly on Windows.</p></div>
+  <div class="stack"><h3>Or keep it familiar</h3><p class="t">Prefer the taskbar you know? The Windows 11 layout keeps it in the same place, without Explorer behind it.</p></div>
+  <div class="stack"><h3>Your apps don’t change</h3><p class="t">Games, Office, Adobe and work software run on real Windows, because it is still real Windows.</p></div>
+</div></div></section>
 
-    <div class="grid-3">
-      <article class="card">
-        <span class="pill">0 MB Explorer RAM &middot; 1:1 Layout Option</span>
-        <h3>Native Rust WM + 73-QML Shell + Flea</h3>
-        <p>
-          Replaces the bloated Windows Explorer shell cleanly with <code>osmund.exe</code>,
-          fast keyboard tiling or a familiar <strong>1:1 Windows 11 centered taskbar</strong>
-          (<code>osmund layout set windows-11</code>), custom Credential Provider, and Flea launcher.
-        </p>
-      </article>
-      <article class="card">
-        <span class="pill pill--scarlet">22+ Policies Stripped</span>
-        <h3>Recall, Copilot &amp; Telemetry Excised</h3>
-        <p>
-          Group Policy and registry settings turn off Windows Recall, Copilot sidebars,
-          Start-menu Bing web search, lock-screen ads, Widgets, Spotlight promos, and diagnostic
-          telemetry &mdash; without breaking Windows Update or Defender.
-        </p>
-      </article>
-      <article class="card">
-        <span class="pill pill--pass">Win32 / UIA / WinRT-OCR</span>
-        <h3>Identical 2.5s MCP Safety Gate</h3>
-        <p>
-          Native Win32 UI Automation and WinRT-OCR power local Computer Use with the exact same
-          <code>TakeoverGate</code> as Linux: 2.5-second pre-takeover grace countdown, mouse-yank
-          override, and <code>Esc&times;2</code> kill switch.
-        </p>
-      </article>
-    </div>
-  </div>
-</section>
+<section class="sec"><div class="w two top-align">
+  <div class="stack"><h2>What gets turned off</h2><p class="lead">These are ordinary Windows settings and policies. We don’t delete parts of Windows to do it.</p></div>
+  <ul class="ticks">
+    <li><b>Recall</b> and its screenshots of what you do</li>
+    <li><b>Copilot</b> buttons and sidebars</li>
+    <li><b>Ads</b> in Start, on the lock screen and in Settings</li>
+    <li><b>Bing results</b> when you only wanted a file</li>
+    <li><b>Widgets</b> and optional diagnostic data</li>
+  </ul>
+</div></section>
 
-<section class="section">
-  <div class="container grid-2" style="align-items: start;">
-    <div>
-      <span class="eyebrow">Inno Setup &amp; WinGet</span>
-      <h2 style="font-size: clamp(1.6rem, 2.8vw, 2.2rem); margin-top: 14px;">
-        Install in One Minute. Revert in Ten Seconds.
-      </h2>
-      <p class="lead" style="margin-top: 12px;">
-        OSmund never corrupts system files or strips Windows servicing. Install via our signed
-        Inno Setup installer or WinGet, and revert to stock <code>explorer.exe</code> cleanly at
-        any moment via <code>osmund shell --restore-explorer</code> or Windows Add/Remove Programs.
-      </p>
-      <ul class="check-list" style="margin-top: 18px;">
-        <li><strong>BitLocker, Defender &amp; Intune/EDR stay untouched</strong> for work laptops.</li>
-        <li><strong>Admiralty Dark &amp; White Cliffs Light</strong> sync natively across DWM, Quickshell &amp; Windows Terminal.</li>
-        <li><strong>Zero Wine required</strong> &mdash; run native DirectX games, Adobe, and Office at full hardware speed.</li>
-      </ul>
-    </div>
+<section class="sec"><div class="w"><div class="stack" style="max-width:900px;gap:32px"><h2>What we leave alone</h2><p class="say"><b>Windows Update, Defender and BitLocker keep working as they did.</b> So do the tools your workplace may use to manage the computer. <b>Ask your IT team before you install it on a work machine.</b></p></div></div></section>
 
-    <div class="code-block">
-      <div class="code-block-header">
-        <span>Windows 11 &mdash; PowerShell / WinGet</span>
-        <button type="button" class="copy-btn" data-copy-target="win-winget-cmd">Copy</button>
-      </div>
-      <pre id="win-winget-cmd"># Install via WinGet
-winget install OSmund.OSmund
+<section class="sec" id="back"><div class="w two">
+  <div class="stack"><h2>Changed your mind?</h2><p class="lead">Uninstall OSmund from Windows Settings like any other app. To get the normal desktop back and keep OSmund installed, run the first command.</p></div>
+  <div class="cmd"><p>In PowerShell</p><button class="copy" type="button" data-copy-target="win-cmds">Copy</button><pre id="win-cmds"># Bring back the normal Windows desktop
+osmund shell --restore-explorer
 
-# Verify Explorer-free shell &amp; security settings
-osmund doctor --audit
+# Use the Windows 11 layout
+osmund layout set windows-11
 
-# Revert cleanly to stock Windows Explorer anytime
-osmund shell --restore-explorer</pre>
-    </div>
-  </div>
-</section>
+# Look for problems
+osmund doctor</pre></div>
+</div></section>
+
+<section class="close"><div class="w"><h2>Quieten it down</h2><div class="btns"><a class="btn" href="/download/#windows-installer">Download for Windows</a><a class="btn soft" href="https://github.com/osmund-os/osmund/tree/main/os/windows">See the code</a></div></div></section>
