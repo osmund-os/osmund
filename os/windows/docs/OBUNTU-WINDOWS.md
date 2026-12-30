@@ -47,14 +47,14 @@ Minus security (Windows Update, Defender, Firewall, UAC, BitLocker, Secure Boot,
 - **AI Fabric, Copilot, ContentDeliveryManager Ads & Consumer Bloat** → removes `Microsoft.Copilot`, `Microsoft.Windows.AugLoop.CBS`, `Microsoft.AIFabric.CBS.1.6`, `MicrosoftWindows.Client.CoreAI`, `Microsoft.Windows.ContentDeliveryManager` (plus HKCU ad-reinstall suppression), `Microsoft.Windows.ParentalControls`, `Microsoft.Windows.NarratorQuickStart`, `Microsoft.XboxGameCallableUI`, CrossDevice, DevHome, PeopleExperienceHost, OneDrive consumer, Teams startup entry, and >24 h stale `%TEMP%` / CrashDumps / WER caches.
 - **Zero third-party shell bloat in the repo:** superseded GlazeWM, Zebar (WebView2), and Flow Launcher (.NET) configs were removed from `windows/` in favor of our pure Rust binaries.
 
-All four binaries share **`obuntu-win-core`**, which embeds Obuntu's canonical 27 themes (`windows/themes/themes.json` generated from `overlay/usr/share/obuntu/themes/*/colors.toml`) and all debloat/service/privacy/CE+ manifests with compile- and runtime-enforced `protected_never_remove` & `protected_never_touch` safety guards.
+All four binaries share **`obuntu-win-core`**, which embeds Obuntu's canonical 27 themes (`windows/themes/themes.json` generated from `overlay/usr/share/obuntu/themes/*/colors.toml`) and all debloat/service/privacy/security-hardening manifests with compile- and runtime-enforced `protected_never_remove` & `protected_never_touch` safety guards.
 
 ---
 
 ## Quick Start (On an Existing Windows 10/11 Machine)
 
 ```powershell
-# 1. Read-only RAM footprint, browser/bloat check & CE+ health report
+# 1. Read-only RAM footprint, browser/bloat check & security posture report
 .\dist\windows\obuntu-win.exe doctor
 
 # 2. Pick your browser (Zen, Brave, Firefox, LibreWolf, Vivaldi, Chromium, Chrome) & purge Microsoft Edge
