@@ -727,10 +727,10 @@ class SetupGuiCliAndLauncherTests(unittest.TestCase):
         self.assertGreaterEqual(len(entries), 4, f"Expected >=4 GRUB menu entries, got: {entries}")
         self.assertEqual(
             entries[0],
-            "Install Obuntu (Graphical Setup — Ubuntu 26.04.1 LTS + Hyprland + LUKS2)",
+            "Install OSmund (Graphical Setup — Ubuntu 26.04.1 LTS + Hyprland + LUKS2)",
         )
-        self.assertEqual(entries[1], "Install Obuntu (Text / TUI installer — serial & low-RAM)")
-        self.assertEqual(entries[2], "Install Obuntu (classic Ubuntu installer: manual partitioning, dual boot)")
+        self.assertEqual(entries[1], "Install OSmund (Text / TUI installer — serial & low-RAM)")
+        self.assertEqual(entries[2], "Install OSmund (classic Ubuntu installer: manual partitioning, dual boot)")
         self.assertIn("Recovery", entries[3])
         self.assertIn("obuntu.installer=tui", cfg)
         self.assertIn("obuntu.installer=classic", cfg)
