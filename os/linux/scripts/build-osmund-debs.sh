@@ -24,12 +24,15 @@ CORE_DIR="${REPO_ROOT}/core"
 OVERLAY_DIR="${LINUX_DIR}/overlay"
 OUT_DIR="${1:-${LINUX_DIR}/build/debs}"
 
-# Monotonically increasing version tied to git commit count (or CI run number on shallow clones)
-# so `apt upgrade` always detects and installs newer OSmund releases automatically.
-REV_COUNT="$(git -C "${REPO_ROOT}" rev-list --count HEAD 2>/dev/null || echo 1)"
-if [[ "${REV_COUNT}" -le 1 && -n "${GITHUB_RUN_NUMBER:-}" ]]; then
-  REV_COUNT="${GITHUB_RUN_NUMBER}"
+# Monotonically increasing version tied to git commit count (or CI run number on shallow clones),
+# offset above the legacy obuntu repo (r1393) and v1.0.0 release (r1500) so `apt upgrade`
+# always detects and installs newer OSmund monorepo releases automatically.
+REV_BASE=1500
+RAW_REV_COUNT="$(git -C "${REPO_ROOT}" rev-list --count HEAD 2>/dev/null || echo 1)"
+if [[ "${RAW_REV_COUNT}" -le 1 && -n "${GITHUB_RUN_NUMBER:-}" ]]; then
+  RAW_REV_COUNT="${GITHUB_RUN_NUMBER}"
 fi
+REV_COUNT=$((REV_BASE + RAW_REV_COUNT))
 PKG_VERSION="${OSMUND_PKG_VERSION:-${OBUNTU_PKG_VERSION:-26.04.1+r${REV_COUNT}~26.04}}"
 
 # Package tracked overlay files in git checkouts (unless OSMUND_ALLOW_UNTRACKED=1 locally),

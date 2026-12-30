@@ -270,6 +270,22 @@ class OsmundPackagingTests(unittest.TestCase):
             leaked_tests = [p for p in dest.rglob("*_tests.py")]
             self.assertLessEqual(len(leaked_tests), 5, f"Dev tests leaked into ISO stage: {leaked_tests}")
 
+    def test_apt_origin_compat_and_monotonic_revision_above_1500(self) -> None:
+        apt_script = (LINUX_DIR / "scripts" / "build-apt-repo.sh").read_text(encoding="utf-8")
+        self.assertIn('Origin "Obuntu";', apt_script)
+        self.assertIn('Label "Obuntu";', apt_script)
+        build_script = (LINUX_DIR / "scripts" / "build-osmund-debs.sh").read_text(encoding="utf-8")
+        self.assertIn("REV_BASE=1500", build_script)
+        with tempfile.TemporaryDirectory(prefix="osmund-ver-test-") as td:
+            env = {k: v for k, v in os.environ.items() if k not in ("OSMUND_PKG_VERSION", "OBUNTU_PKG_VERSION")}
+            env["OSMUND_ALLOW_UNTRACKED"] = "1"
+            subprocess.run(["bash", str(LINUX_DIR / "scripts" / "build-osmund-debs.sh"), td], env=env, check=True, stdout=subprocess.DEVNULL)
+            debs = list(pathlib.Path(td).glob("osmund-core_*.deb"))
+            self.assertEqual(len(debs), 1)
+            ver = subprocess.check_output(["dpkg-deb", "-f", str(debs[0]), "Version"], text=True).strip()
+            # Must be strictly greater than live r1393 and v1.0.0 r1500
+            subprocess.run(["dpkg", "--compare-versions", ver, "gt", "26.04.1+r1500~26.04"], check=True)
+
 
 if __name__ == "__main__":
     unittest.main()
