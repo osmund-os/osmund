@@ -11,6 +11,9 @@ on:
       - 'ai/**'
       - '.github/workflows/ci-ai.yml'
 
+permissions:
+  contents: read
+
 jobs:
   weight-hygiene:
     runs-on: ubuntu-latest
@@ -33,24 +36,70 @@ jobs:
 
   native-llm-patches:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
     steps:
       - uses: actions/checkout@v4
       - name: Compile and run native C++ LLM optimization patch tests
         run: |
           g++ -O2 -std=c++17 -pthread -Iai/llm-tune/native ai/llm-tune/native/test_patches.cpp -o /tmp/test_patches
           /tmp/test_patches
+          mkdir -p dist/ai-native
+          gcc -O2 -fopenmp -pthread ai/llm-tune/native/obuntu-hw-bench.c -o dist/ai-native/osmund-hw-bench -lm
+          (cd dist/ai-native && sha256sum osmund-hw-bench > SHA256SUMS)
+      - name: Upload native hardware benchmark binary
+        uses: actions/upload-artifact@v4
+        with:
+          name: osmund-ai-native-linux-x86_64
+          path: dist/ai-native/
+          if-no-files-found: error
+          retention-days: 14
+      - name: Attest SLSA build provenance (native binary)
+        if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: 'dist/ai-native/osmund-hw-bench'
 
   rust-ai-crates:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - name: Run osmund-ai-core & osmund-s1 CPU unit tests
         working-directory: ai/crates
         run: cargo test --workspace --all-targets
+      - name: Build release osmund-s1 binary
+        working-directory: ai/crates
+        run: |
+          cargo build --release --workspace --bins
+          mkdir -p ../../dist/ai-rust-bins
+          cp target/release/osmund-s1 ../../dist/ai-rust-bins/
+          (cd ../../dist/ai-rust-bins && sha256sum osmund-s1 > SHA256SUMS)
+      - name: Upload osmund-s1 release binary
+        uses: actions/upload-artifact@v4
+        with:
+          name: osmund-s1-linux-x86_64
+          path: dist/ai-rust-bins/
+          if-no-files-found: error
+          retention-days: 14
+      - name: Attest SLSA build provenance (osmund-s1)
+        if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: 'dist/ai-rust-bins/osmund-s1'
 
   python-cpu-tests:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
     env:
       CUDA_VISIBLE_DEVICES: ""
     steps:
@@ -67,4 +116,19 @@ jobs:
       - name: Run OSmund AI hub, llm-tune, OCR v2, datasets, and Gym CPU unit tests
         run: bash ai/scripts/run-ai-tests.sh
       - name: Run reproducible CPU microbenchmark smoke check
-        run: python3 ai/scripts/bench-ai-cpu.py --quick
+        run: |
+          mkdir -p dist/ai-bench
+          python3 ai/scripts/bench-ai-cpu.py --quick | tee dist/ai-bench/ai-cpu-bench.json
+          (cd dist/ai-bench && sha256sum ai-cpu-bench.json > SHA256SUMS)
+      - name: Upload reproducible CPU benchmark report
+        uses: actions/upload-artifact@v4
+        with:
+          name: osmund-ai-cpu-bench
+          path: dist/ai-bench/
+          if-no-files-found: error
+          retention-days: 14
+      - name: Attest SLSA build provenance (CPU benchmark report)
+        if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: 'dist/ai-bench/ai-cpu-bench.json'
