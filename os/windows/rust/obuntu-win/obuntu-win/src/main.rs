@@ -3,6 +3,8 @@
 #[cfg(windows)]
 mod win_ai;
 #[cfg(windows)]
+mod win_app_index;
+#[cfg(windows)]
 mod win_boot;
 #[cfg(windows)]
 mod win_greeter;
@@ -80,6 +82,8 @@ USAGE:
   obuntu-win tasks list|bloat|disable <path>|enable <path> [--dry-run] [--json]
   obuntu-win firewall status|rules [--inbound|--outbound] [--allow-only] [--json]
   obuntu-win apps list [--bloat] [--json]
+  osmund-win apps-index [--refresh] [--json]  (fast async Windows app index: Start Menu, MSIX/Store AUMID, App Paths, LocalAppData\\Programs, Desktop, PATH)
+  osmund-win launch-app <path-or-aumid>       (zero-flash native Windows app & AUMID launcher + frecency)
   obuntu-win harden [--dry-run]
   obuntu-win apply [--profile workstation] [--shell replace|overlay] [--theme obuntu-obsidian] [--browser auto|zen|...] [--slim] [--compact-os] [--winsxs] [--no-hiberfil] [--cap-pagefile] [--with-linux | --without-linux] [--purge-wsl] [--keep-xbox] [--keep-onedrive] [--dry-run]
   obuntu-win deb|dpkg -l|-I <file.deb>|-i <file.deb>|-r <pkg>   (optional native zero-WSL Obuntu .deb engine)
@@ -1282,6 +1286,47 @@ fn main() {
             #[cfg(not(windows))]
             {
                 println!("[linux] apps (direct Registry installed apps inventory replacing Settings > Apps) runs on Windows");
+            }
+        }
+        "apps-index" => {
+            #[cfg(windows)]
+            {
+                let force_refresh = has_flag(&args, "--refresh");
+                let idx = win_app_index::load_or_build_app_index(force_refresh);
+                if as_json {
+                    println!(
+                        "{}",
+                        serde_json::to_string_pretty(&idx).unwrap_or_else(|_| "{}".into())
+                    );
+                } else {
+                    println!(
+                        "Indexed {} installed Windows apps (updated_unix={}).",
+                        idx.apps.len(),
+                        idx.updated_unix
+                    );
+                    for a in idx.apps.iter().take(40) {
+                        println!("  {:32} [{}] -> {}", a.name, a.source.label(), a.exec);
+                    }
+                }
+            }
+            #[cfg(not(windows))]
+            {
+                let _ = as_json;
+                println!("[linux] apps-index runs on Windows");
+            }
+        }
+        "launch-app" => {
+            #[cfg(windows)]
+            {
+                let target = args.get(1).map(|s| s.as_str()).unwrap_or("");
+                if let Err(e) = win_app_index::launch_app_target(target) {
+                    eprintln!("launch-app error: {e}");
+                    std::process::exit(1);
+                }
+            }
+            #[cfg(not(windows))]
+            {
+                println!("[linux] launch-app runs on Windows");
             }
         }
         "harden" | "privacy" => {

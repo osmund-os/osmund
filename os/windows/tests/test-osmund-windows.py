@@ -487,6 +487,42 @@ class OsmundWindowsTests(unittest.TestCase):
         ).read_text(encoding="utf-8")
         self.assertIn("pub fn run_safe_area_mask", shell_rs)
 
+    def test_fast_windows_app_search_and_linux_menu_visual_parity(self) -> None:
+        menu_qml = (
+            REPO_ROOT / "core/ui/quickshell/overlays/MenuOverlay.qml"
+        ).read_text(encoding="utf-8")
+        self.assertIn(
+            "surfaceFormat.opaque: false",
+            menu_qml,
+            "MenuOverlay.qml must set surfaceFormat.opaque: false so Windows renders a floating Liquid Glass card instead of a black backdrop",
+        )
+        self.assertIn("function isInstallAction", menu_qml)
+        self.assertIn("function hasInstallIntent", menu_qml)
+        self.assertIn("installed-apps.json", menu_qml)
+        self.assertIn("launch-app", menu_qml)
+
+        win_idx_rs = (
+            OS_WIN_ROOT / "rust/obuntu-win/obuntu-win/src/win_app_index.rs"
+        ).read_text(encoding="utf-8")
+        for needle in (
+            "scan_start_menu",
+            "scan_uwp_apps",
+            "scan_app_paths",
+            "scan_local_programs",
+            "scan_desktop_and_pinned",
+            "scan_path_gui_tools",
+            "shell:AppsFolder",
+            "spawn_async_app_index_refresh",
+        ):
+            self.assertIn(needle, win_idx_rs)
+
+        shell_rs = (
+            OS_WIN_ROOT / "rust/obuntu-win/obuntu-win-shell/src/win_shell.rs"
+        ).read_text(encoding="utf-8")
+        self.assertIn("load_indexed_app_palette_items", shell_rs)
+        self.assertIn("search_palette_with_frecency", shell_rs)
+        self.assertIn("spawn_async_app_index_refresh", shell_rs)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
