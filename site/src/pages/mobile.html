@@ -34,8 +34,8 @@
         <span>Idle local AI memory footprint</span>
       </div>
       <div class="metric-tile">
-        <strong>QEMU CI</strong>
-        <span>Real bootable ARM64 images verified on every PR</span>
+        <strong>Emulator only</strong>
+        <span>Images start in QEMU; none has booted on a real phone yet</span>
       </div>
     </div>
   </div>
@@ -48,8 +48,8 @@
       <h2>Four Honest Tracks &mdash; Native Linux First</h2>
       <p>
         We never hide hardware trade-offs or spoof Play Integrity (forbidden by <code>TRUST.md</code>).
-        Choose the track that fits your device today, with Pixel 6 Pro (<code>google-raven</code>)
-        and Fairphone 5 leading Native Linux bring-up.
+        These are the tracks we are building towards, starting with the Pixel 6 Pro
+        (<code>google-raven</code>) and Fairphone 5. None of them has a phone image to install yet.
       </p>
     </div>
 
@@ -81,8 +81,8 @@
           </tr>
           <tr>
             <td class="col-highlight"><code>transitional-avb</code></td>
-            <td>Custom-AVB relockable phones (e.g., Pixel 6 Pro <code>raven</code> when daily telephony/camera is required today)</td>
-            <td>Hardened relocked-AVB (<code>avb_custom_key</code>) + pKVM/AVF OSmund Linux</td>
+            <td>Planned for phones that accept our own signing key (e.g., Pixel 6 Pro <code>raven</code>)</td>
+            <td>Hardened Android host + pKVM/AVF OSmund Linux. Locking the bootloader is a later goal, not available yet</td>
             <td>Native Linux inside AVF + isolated Android apps</td>
             <td>Curve Pay host HCE or Garmin / Fidesmo wearable</td>
           </tr>
@@ -131,12 +131,12 @@
         </p>
       </article>
       <article class="card">
-        <span class="pill pill--scarlet">Custom AVB Relock</span>
-        <h3>Hardware Verified Boot</h3>
+        <span class="pill pill--scarlet">Not Available Yet</span>
+        <h3>The Bootloader Stays Unlocked for Now</h3>
         <p>
-          Supported Pixel &amp; Fairphone devices flash <code>avb_custom_key</code> directly through
-          our WebUSB installer so your Titan M2 / hardware root of trust verifies your own OSmund
-          boot chain at power-on.
+          Our images aren&rsquo;t signed for a locked bootloader yet. Locking it after installing
+          could stop the phone starting, so leave it unlocked. We want to support Verified Boot
+          with our own key later.
         </p>
       </article>
     </div>
@@ -151,10 +151,10 @@
         Browser-Based Mobile Flashing &mdash; Coming Soon
       </h2>
       <p class="lead" style="margin-top: 12px;">
-        Official prebuilt <code>mobile-v*</code> phone images are coming soon. Once published, you
-        will connect your phone over USB-C and our zero-CLI WebUSB installer will auto-detect your
-        device, verify every SHA-256 digest via Web Crypto, and flash cleanly. Developers can test
-        the safe Pixel 6 Pro Dry-Run Simulator or build local QEMU-verified images today.
+        We will publish a phone image once it has booted on a real phone. You will then connect your
+        phone over USB-C, and the installer will find the right image, check every file&rsquo;s
+        SHA-256 and install it. For now you can try the installer as a simulation, or build an
+        image and run it in an emulator.
       </p>
       <div class="hero-actions" style="margin-top: 22px;">
         <a class="btn btn--primary" href="/mobile/install/">Preview WebUSB Dry-Run Simulator</a>
@@ -164,14 +164,14 @@
 
     <div class="code-block">
       <div class="code-block-header">
-        <span>Build &amp; QEMU-Verify Real Bootable ARM64 Mobile Image Locally</span>
+        <span>Build an ARM64 Image and Run It in QEMU (Not for Phones)</span>
         <button type="button" class="copy-btn" data-copy-target="mobile-build-cmd">Copy</button>
       </div>
       <pre id="mobile-build-cmd"># Build Android Boot Image v4 + vendor_boot + ext4 rootfs
 bash os/mobile/image/build-osmund-mobile-os.sh \
   --device google-raven --arch aarch64
 
-# Boot and verify the real ARM64 OS inside QEMU
+# Start it in the QEMU emulator (do not flash it to a phone)
 bash os/mobile/scripts/qemu-boot-test.sh \
   --device google-raven --arch aarch64</pre>
     </div>

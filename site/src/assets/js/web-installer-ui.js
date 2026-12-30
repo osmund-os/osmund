@@ -1,331 +1,335 @@
-/* OSmund Mobile WebUSB Browser Installer Controller (/mobile/install/)
- * Consumes canonical driver /assets/web-installer/fastboot-webusb.js
- * and /assets/web-installer/devices-catalog.json (synced from os/mobile/web-installer/).
+/* OSmund Mobile browser installer page (/mobile/install/).
+ * The USB driver and all flashing checks live in os/mobile/web-installer/fastboot-webusb.js.
+ * This file finds the newest release, decides whether to offer Install, and asks for confirmation.
  */
 (function () {
   "use strict";
 
-  var root = document.querySelector("[data-mobile-installer]");
-  if (!root || !window.OSmundFastboot) return;
+  var RELEASES_API = "https://api.github.com/repos/osmund-os/osmund/releases?per_page=100";
+  var TAG = /^mobile-v[0-9A-Za-z.\-]+$/;
+  var ASSET = /^[0-9A-Za-z._\-]+$/;
+  var CONFIRM_WORD = "ERASE";
+  var FETCH_ATTEMPTS = 3;
 
-  var fb = window.OSmundFastboot;
-  var logEl = document.getElementById("installerConsole");
-  var bannerEl = document.getElementById("deviceBanner");
-  var barEl = document.getElementById("installerProgress");
-  var gridEl = document.getElementById("deviceCatalogGrid");
-  var releaseSelect = document.getElementById("releaseSelect");
-  var releaseStatus = document.getElementById("releaseStatus");
-  var localFilesInput = document.getElementById("localImageFiles");
-  var downloadLinksEl = document.getElementById("releaseDownloadLinks");
-
-  var btnConnect = document.getElementById("btnConnectUsb");
-  var btnSimulate = document.getElementById("btnSimulatePixel");
-  var btnUnlock = document.getElementById("btnUnlockBootloader");
-  var btnFlash = document.getElementById("btnFlashOsmund");
-  var btnLock = document.getElementById("btnLockAvb");
-
-  var catalog = { devices: [] };
-  var mobileReleases = [];
-  var localArtifacts = {};
-  var localChecksums = {};
-  var client = null;
-  var detected = null;
-  var isSimulated = false;
-
-  function log(line) {
-    if (!logEl) return;
-    logEl.textContent += "\n" + line;
-    logEl.scrollTop = logEl.scrollHeight;
-  }
-
-  function setProgress(pct) {
-    if (barEl) barEl.style.width = Math.max(0, Math.min(100, pct)) + "%";
-  }
-
-  function escHtml(s) {
-    return String(s || "")
-      .replace(/&/g, "&amp;")
-      .replace(/</g, "&lt;")
-      .replace(/>/g, "&gt;")
-      .replace(/"/g, "&quot;");
-  }
-
-  function renderCatalog(devices) {
-    if (!gridEl) return;
-    gridEl.innerHTML = devices
-      .map(function (d) {
-        var usbBadge = d.webusb_supported
-          ? '<span class="pill pill--pass">WebUSB Ready</span>'
-          : '<span class="pill">Tow-Boot / SD</span>';
-        var avbBadge = d.supports_custom_avb_relock
-          ? '<span class="pill">Custom AVB Relock</span>'
-          : "";
-        return (
-          '<article class="card">' +
-          '<div style="display:flex;flex-wrap:wrap;gap:6px;">' + usbBadge + avbBadge + "</div>" +
-          "<h3>" + escHtml(d.display_name) + "</h3>" +
-          '<p class="mono" style="font-size:0.78rem;">' + escHtml(d.codename) + " &middot; " + escHtml(d.soc) + "</p>" +
-          "<p>" + escHtml(d.notes) + "</p>" +
-          '<p style="font-size:0.82rem;"><strong>UK Tap-to-Pay:</strong> ' + escHtml(d.uk_emv_recommendation) + "</p>" +
-          "</article>"
-        );
+  function pickNewestRelease(releases) {
+    return (Array.isArray(releases) ? releases : [])
+      .filter(function (r) {
+        return r && r.draft === false && r.prerelease === false && TAG.test(r.tag_name || "");
       })
-      .join("");
+      .sort(function (a, b) {
+        return Date.parse(b.published_at) - Date.parse(a.published_at);
+      })[0] || null;
   }
 
-  function parseSha256Sums(text) {
-    var out = {};
-    String(text || "")
-      .split(/\r?\n/)
-      .forEach(function (line) {
-        var m = line.trim().match(/^([0-9a-fA-F]{64})\s+\*?(.+)$/);
-        if (m) {
-          var base = m[2].trim().split("/").pop();
-          out[base] = m[1].toLowerCase();
-        }
-      });
-    return out;
+  function assetUrl(tag, name) {
+    if (!TAG.test(tag) || !ASSET.test(name)) throw new Error("Unexpected release file name: " + name);
+    return "/releases/mobile/" + tag + "/" + name;
   }
 
-  function renderReleaseDownloads(rel) {
-    if (!downloadLinksEl) return;
-    if (!rel || !rel.assets || !rel.assets.length) {
-      downloadLinksEl.innerHTML =
-        '<span><strong>Coming Soon:</strong> Official prebuilt <code>mobile-v*</code> bundles will appear here automatically once published on ' +
-        '<a href="https://github.com/osmund-os/osmund/releases" rel="noopener noreferrer" style="text-decoration:underline;">GitHub Releases</a>. ' +
-        "Developers can load local <code>boot.img</code> / <code>vendor_boot.img</code> / <code>rootfs.img</code> + <code>SHA256SUMS</code> files or run the Dry-Run Demo today.</span>";
-      return;
+  // Resolves to { tag, manifest }, or null when there is no published mobile release.
+  async function loadNewestRelease(fetchFn) {
+    var res = await fetchFn(RELEASES_API, { headers: { Accept: "application/vnd.github+json" } });
+    if (!res.ok) throw new Error("GitHub answered " + res.status);
+    var release = pickNewestRelease(await res.json());
+    if (!release) return null;
+    var tag = release.tag_name;
+    var man = await fetchFn(assetUrl(tag, "manifest.json"), { cache: "no-store" });
+    if (!man.ok) throw new Error("the manifest for " + tag + " answered " + man.status);
+    var manifest = await man.json();
+    if (!manifest || manifest.schema_version !== "2.0.0" || manifest.tag !== tag) {
+      throw new Error("the manifest for " + tag + " is not one this page understands");
     }
-    var links = rel.assets
-      .slice(0, 8)
-      .map(function (a) {
-        return (
-          '<a class="btn btn--secondary btn--sm" href="' +
-          escHtml(a.browser_download_url) +
-          '" rel="noopener noreferrer">' +
-          escHtml(a.name) +
-          "</a>"
-        );
-      })
-      .join(" ");
-    downloadLinksEl.innerHTML = links;
+    return { tag: tag, manifest: manifest };
   }
 
-  // 1. Load canonical devices catalog synced from os/mobile/web-installer/devices-catalog.json
-  fetch("/assets/web-installer/devices-catalog.json")
-    .then(function (r) { return r.json(); })
-    .then(function (data) {
-      catalog = data;
-      renderCatalog(data.devices || []);
-      log("Loaded device catalog (" + (data.devices || []).length + " device families).");
-    })
-    .catch(function (err) {
-      log("WARNING: Could not load devices-catalog.json: " + err.message);
-    });
+  // The manifest entry for exactly this fastboot product, only if it was tested on a real phone.
+  function testedDevice(manifest, product) {
+    var devices = (manifest && manifest.devices) || {};
+    var entry = Object.prototype.hasOwnProperty.call(devices, product) ? devices[product] : null;
+    return entry && entry.hardware_tested === true ? entry : null;
+  }
 
-  // 2. Discover published OSmund Mobile GitHub Releases (mobile-v*) automatically
-  fetch("https://api.github.com/repos/osmund-os/osmund/releases?per_page=20", {
-    headers: { Accept: "application/vnd.github+json" }
-  })
-    .then(function (r) { return r.ok ? r.json() : []; })
-    .then(function (all) {
-      mobileReleases = (Array.isArray(all) ? all : []).filter(function (r) {
-        return /^mobile-v/i.test(r.tag_name || "") || /osmund-mobile/i.test(r.name || "");
-      });
-      if (!releaseSelect) return;
-      if (mobileReleases.length > 0) {
-        releaseSelect.innerHTML = mobileReleases
-          .map(function (r, idx) {
-            return '<option value="' + idx + '">' + escHtml(r.tag_name + " — " + (r.name || "OSmund Mobile")) + "</option>";
-          })
-          .join("");
-        if (releaseStatus) {
-          releaseStatus.textContent = "Live release ready: " + mobileReleases[0].tag_name + " (SHA-256 verified before flashing).";
+  function makeFetchAsset(fetchFn, tag, log) {
+    return async function (name) {
+      var url = assetUrl(tag, name);
+      for (var attempt = 1; ; attempt++) {
+        try {
+          log("Downloading " + name);
+          var res = await fetchFn(url, { cache: "no-store" });
+          if (!res.ok) throw new Error(name + ": download answered " + res.status);
+          return new Uint8Array(await res.arrayBuffer());
+        } catch (err) {
+          if (attempt >= FETCH_ATTEMPTS) throw err;
+          log("Download failed (" + err.message + "), trying again.");
         }
-        renderReleaseDownloads(mobileReleases[0]);
-        log("Discovered " + mobileReleases.length + " official OSmund Mobile release(s) on GitHub.");
+      }
+    };
+  }
+
+  function start(doc, win) {
+    var fb = win.OSmundFastboot;
+    var $ = function (id) { return doc.getElementById(id); };
+    var logEl = $("installerConsole");
+    var banner = $("deviceBanner");
+    var releaseStatus = $("releaseStatus");
+    var grid = $("deviceCatalogGrid");
+    var erasePanel = $("erasePanel");
+    var eraseInput = $("eraseConfirm");
+    var btnConnect = $("btnConnectUsb");
+    var btnSimulate = $("btnSimulatePixel");
+    var btnUnlock = $("btnUnlockBootloader");
+    var btnInstall = $("btnInstallOsmund");
+
+    var release = null; // { tag, manifest }
+    var releaseState = "loading"; // loading | none | error | ready
+    var catalog = [];
+    var phone = null; // { client, transport, info, simulated, tag, manifest, fetchAsset }
+    var busy = false;
+
+    function log(line) {
+      logEl.textContent += "\n" + line;
+      logEl.scrollTop = logEl.scrollHeight;
+    }
+    function say(text) {
+      banner.textContent = (phone && phone.simulated ? "SIMULATION: " : "") + text;
+    }
+    function setProgress(done, total) {
+      $("installerProgress").style.width = (total ? Math.min(100, (done / total) * 100) : 0) + "%";
+    }
+
+    function entryForPhone() {
+      if (!phone) return null;
+      if (phone.simulated) return testedDevice(phone.manifest, phone.info.product);
+      return release && testedDevice(release.manifest, phone.info.product);
+    }
+
+    function refresh() {
+      var entry = entryForPhone();
+      var confirmed = eraseInput.value.trim() === CONFIRM_WORD;
+      var locked = !!phone && !phone.info.unlocked;
+      erasePanel.hidden = !entry;
+      btnUnlock.hidden = !entry || !locked;
+      btnInstall.hidden = !entry || locked;
+      btnUnlock.disabled = btnInstall.disabled = busy || !confirmed;
+      btnConnect.disabled = btnSimulate.disabled = eraseInput.disabled = busy;
+    }
+
+    function describePhone() {
+      if (!phone) return;
+      var product = phone.info.product;
+      var entry = entryForPhone();
+      if (entry) {
+        say(
+          (entry.display_name || product) + " connected. " +
+          (phone.info.unlocked
+            ? "Read the warning below, then type " + CONFIRM_WORD + " to install."
+            : "Its bootloader is locked. Unlocking it also erases the phone, so read the warning below first.")
+        );
+      } else if (releaseState === "loading") {
+        say(product + " connected. Checking for a tested image.");
+      } else if (releaseState === "error") {
+        say(product + " connected, but we couldn't check for a tested image. Nothing can be installed. Reload the page to try again.");
       } else {
-        releaseSelect.innerHTML = '<option value="local">Coming Soon — Dry-Run Demo / Local Developer Builds</option>';
-        if (releaseStatus) {
-          releaseStatus.textContent = "OSmund Mobile is Coming Soon (awaiting first public mobile-v* release). Try the Safe Pixel 6 Pro Dry-Run Demo or load local developer .img builds.";
-        }
-        renderReleaseDownloads(null);
+        say(product + " connected. There is no tested image for this phone yet, so there is nothing to install. Your phone has not been changed.");
       }
-    })
-    .catch(function () {
-      if (releaseSelect) {
-        releaseSelect.innerHTML = '<option value="local">Offline / Local Build Mode</option>';
+    }
+
+    function renderCatalog() {
+      if (!catalog.length) return;
+      grid.textContent = "";
+      catalog.forEach(function (d) {
+        var tested = !!release && (d.fastboot_products || []).some(function (p) {
+          return testedDevice(release.manifest, p);
+        });
+        var card = doc.createElement("article");
+        card.className = "card";
+        [
+          ["span", tested ? "Tested image available" : "No tested image yet", tested ? "pill pill--pass" : "pill"],
+          ["h3", d.display_name, ""],
+          ["p", d.codename + " · " + d.soc, "mono"]
+        ].forEach(function (part) {
+          var el = doc.createElement(part[0]);
+          el.textContent = part[1];
+          el.className = part[2];
+          card.appendChild(el);
+        });
+        grid.appendChild(card);
+      });
+    }
+
+    async function disconnect() {
+      var old = phone;
+      phone = null;
+      eraseInput.value = "";
+      setProgress(0);
+      if (old) await old.transport.close();
+    }
+
+    async function connect(transport, extra) {
+      await transport.open();
+      try {
+        var client = new fb.FastbootClient(transport, log);
+        var info = await client.probeDevice();
+        phone = Object.assign({ client: client, transport: transport, info: info }, extra);
+      } catch (err) {
+        await transport.close();
+        throw err;
       }
-      renderReleaseDownloads(null);
-    });
+    }
 
-  if (releaseSelect) {
-    releaseSelect.addEventListener("change", function () {
-      var idx = parseInt(releaseSelect.value, 10);
-      renderReleaseDownloads(Number.isFinite(idx) ? mobileReleases[idx] : null);
-    });
-  }
+    // Runs one action at a time and always leaves the buttons in the right state.
+    async function run(action, onFail) {
+      if (busy) return;
+      busy = true;
+      refresh();
+      try {
+        await action();
+      } catch (err) {
+        log("ERROR: " + err.message);
+        say(err.message + (onFail ? " " + onFail : ""));
+      } finally {
+        busy = false;
+        refresh();
+      }
+    }
 
-  // 3. Support local image bundle selection (boot.img, vendor_boot.img, rootfs.img, SHA256SUMS)
-  if (localFilesInput) {
-    localFilesInput.addEventListener("change", function () {
-      localArtifacts = {};
-      localChecksums = {};
-      var files = Array.prototype.slice.call(localFilesInput.files || []);
-      if (!files.length) return;
-      Promise.all(
-        files.map(function (file) {
-          if (/sha256/i.test(file.name)) {
-            return file.text().then(function (txt) {
-              Object.assign(localChecksums, parseSha256Sums(txt));
-            });
+    // Made-up release for the demo. It only ever reaches the in-memory simulator.
+    async function connectSimulator() {
+      var bytes = new Uint8Array(4 * 1024 * 1024);
+      var sha256 = await fb.sha256Hex(bytes);
+      var step = function (partition) {
+        return { partition: partition, files: [{ name: "simulated-" + partition + ".img", size: bytes.length, sha256: sha256 }] };
+      };
+      await connect(new fb.SimulatedFastbootTransport("raven", false), {
+        simulated: true,
+        fetchAsset: async function () { return bytes; },
+        manifest: {
+          schema_version: "2.0.0",
+          tag: "mobile-v0.0.0-simulated",
+          devices: {
+            raven: {
+              display_name: "Pretend Pixel 6 Pro",
+              hardware_tested: true,
+              slot: "b",
+              bootloaders: ["simulated"],
+              steps: ["boot_b", "vendor_boot_b", "dtbo_b", "userdata"].map(step)
+            }
           }
-          localArtifacts[file.name] = file;
-          return Promise.resolve();
-        })
-      ).then(function () {
-        var names = Object.keys(localArtifacts);
-        log("Loaded " + names.length + " local image file(s): " + names.join(", "));
-        if (Object.keys(localChecksums).length) {
-          log("Loaded " + Object.keys(localChecksums).length + " expected SHA-256 digest(s) from SHA256SUMS.");
         }
       });
-    });
-  }
-
-  async function attachTransport(transport, label, simulated) {
-    isSimulated = simulated;
-    await transport.open();
-    client = new fb.FastbootClient(transport, log);
-    var info = await client.probeDevice();
-    var res = fb.resolveDeviceFromCatalog(catalog, info.product);
-    detected = { info: info, match: res };
-    var name = res.device ? res.device.display_name : info.product;
-    if (bannerEl) {
-      bannerEl.textContent =
-        label +
-        ": " +
-        name +
-        " | product=" +
-        info.product +
-        " | unlocked=" +
-        info.unlocked +
-        " | slot=" +
-        info.currentSlot +
-        " | track=" +
-        (res.device ? res.device.default_track : "native-halium");
     }
-    btnUnlock.disabled = info.unlocked;
-    btnFlash.disabled = !info.unlocked;
-    btnLock.disabled = !(res.device && res.device.supports_custom_avb_relock);
-    setProgress(15);
-  }
 
-  if (btnConnect) {
-    if (!navigator.usb) {
-      log("Note: navigator.usb is unavailable in this browser. Use Chromium, Brave, Vanadium, or Edge over HTTPS for live phone flashing (or test the Dry-Run Demo now).");
-    }
-    btnConnect.addEventListener("click", async function () {
-      try {
-        var usbDev = await fb.requestFastbootUsbDevice();
-        await attachTransport(new fb.WebUsbTransport(usbDev), "Connected WebUSB", false);
-        log("Device ready. Follow Unlock -> Verify & Flash -> Relock.");
-      } catch (err) {
-        log("ERROR: " + err.message);
-      }
+    btnConnect.addEventListener("click", function () {
+      return run(async function () {
+        await disconnect();
+        var device = await fb.requestFastbootUsbDevice();
+        await connect(new fb.WebUsbTransport(device), { simulated: false });
+        describePhone();
+      });
     });
-  }
 
-  if (btnSimulate) {
-    btnSimulate.addEventListener("click", async function () {
-      try {
-        setProgress(8);
-        await attachTransport(new fb.SimulatedFastbootTransport("raven", false), "Dry-Run Simulator", true);
-        log("Safe Pixel 6 Pro (raven) Dry-Run active — zero USB hardware touched. Click Step 1 -> 2 -> 3.");
-      } catch (err) {
-        log("ERROR: " + err.message);
-      }
+    btnSimulate.addEventListener("click", function () {
+      return run(async function () {
+        await disconnect();
+        log("--- SIMULATION: no USB device is used and nothing is written ---");
+        await connectSimulator();
+        describePhone();
+      });
     });
-  }
 
-  if (btnUnlock) {
-    btnUnlock.addEventListener("click", async function () {
-      if (!client) return;
-      try {
-        await client.unlockBootloader();
-        setProgress(35);
-        btnUnlock.disabled = true;
-        btnFlash.disabled = false;
-        log("Bootloader unlocked cleanly.");
-      } catch (err) {
-        log("ERROR: " + err.message);
-      }
-    });
-  }
-
-  if (btnFlash) {
-    btnFlash.addEventListener("click", async function () {
-      if (!client || !detected) return;
-      try {
-        var localNames = Object.keys(localArtifacts);
-        if (localNames.length > 0) {
-          var idx = 0;
-          for (var i = 0; i < localNames.length; i++) {
-            var fname = localNames[i];
-            var part = fname.replace(/\.img$/i, "").replace(/^.*-/, "");
-            if (!/^(boot|vendor_boot|userdata|rootfs|avb_custom_key)$/i.test(part)) {
-              part = fname.indexOf("vendor_boot") !== -1 ? "vendor_boot" : fname.indexOf("boot") !== -1 ? "boot" : "userdata";
-            }
-            var buf = new Uint8Array(await localArtifacts[fname].arrayBuffer());
-            var expected = localChecksums[fname] || (await fb.sha256Hex(buf));
-            if (!localChecksums[fname]) {
-              log("Computing local SHA-256 for " + fname + " (supply SHA256SUMS for strict pin verification).");
-            }
-            await client.flashVerifiedPartition(part, buf, expected, function (done, total) {
-              var base = 35 + Math.round((idx / localNames.length) * 50);
-              var span = Math.round(50 / localNames.length);
-              setProgress(base + Math.round((done / total) * span));
-            });
-            idx++;
-          }
-          setProgress(88);
-          log("All verified local OSmund Mobile partitions flashed!");
+    btnUnlock.addEventListener("click", function () {
+      if (eraseInput.value.trim() !== CONFIRM_WORD || !entryForPhone()) return;
+      return run(async function () {
+        // Unlocking wipes the phone, so first rule out anything that would refuse the install after it.
+        var bootloader = await phone.client.getVar("version-bootloader");
+        if ((entryForPhone().bootloaders || []).indexOf(bootloader) === -1) {
+          throw new Error("Bootloader " + bootloader + " has not been tested with this release. Your phone has not been changed.");
+        }
+        if (phone.info.currentSlot !== "a") {
+          throw new Error("Android must be running from slot a. Your phone has not been changed.");
+        }
+        say("Look at the phone and confirm the unlock there with the volume and power buttons.");
+        await phone.client.unlockBootloader();
+        eraseInput.value = "";
+        if (phone.simulated) {
+          phone.info = await phone.client.probeDevice();
+          describePhone();
           return;
         }
-
-        if (!isSimulated) {
-          log("No local .img files selected yet. Download the release bundle for " + detected.info.product + " above and load boot.img / vendor_boot.img / SHA256SUMS to flash safely.");
-          return;
-        }
-
-        var sampleBoot = new Uint8Array(64 * 1024);
-        sampleBoot.set(new TextEncoder().encode("ANDROID!"));
-        var digest = await fb.sha256Hex(sampleBoot);
-        await client.flashVerifiedPartition("boot", sampleBoot, digest, function (done, total) {
-          setProgress(35 + Math.round((done / total) * 35));
-        });
-        await client.flashVerifiedPartition("vendor_boot", sampleBoot, digest, function (done, total) {
-          setProgress(70 + Math.round((done / total) * 15));
-        });
-        setProgress(88);
-        log("Dry-Run: SHA-256 verified and flashed boot + vendor_boot cleanly!");
-      } catch (err) {
-        log("ERROR: " + err.message);
-      }
+        // A real phone wipes itself and restarts, so the USB connection has to be made again.
+        await disconnect();
+        say("Unlock accepted. When the phone is back in fastboot mode, press Connect Phone again.");
+      });
     });
+
+    btnInstall.addEventListener("click", function () {
+      if (eraseInput.value.trim() !== CONFIRM_WORD || !entryForPhone()) return;
+      return run(async function () {
+        if (typeof phone.client.installFromManifest !== "function") {
+          throw new Error("This page's installer is out of date. Reload the page and try again.");
+        }
+        var current = phone;
+        say("Installing. Keep the cable plugged in and this tab open.");
+        await current.client.installFromManifest(
+          current.simulated ? current.manifest : release.manifest,
+          current.simulated ? current.fetchAsset : makeFetchAsset(win.fetch.bind(win), release.tag, log),
+          { onProgress: setProgress, confirmErase: true }
+        );
+        say(
+          current.simulated
+            ? "Finished. No phone was involved and nothing was installed."
+            : "Installed. The phone is restarting. Leave its bootloader unlocked: locking it could stop the phone starting."
+        );
+        current.transport.close();
+        phone = null;
+        eraseInput.value = "";
+      }, "The install stopped. Leave the bootloader unlocked.");
+    });
+
+    eraseInput.addEventListener("input", refresh);
+    win.addEventListener("beforeunload", function (e) {
+      if (busy && phone && !phone.simulated) e.preventDefault();
+    });
+
+    if (!win.navigator.usb) {
+      log("This browser has no WebUSB. Use Chromium, Chrome, Brave or Edge to connect a phone. The simulation works in any browser.");
+    }
+    refresh();
+
+    var catalogReady = win.fetch("/assets/web-installer/devices-catalog.json", { cache: "no-cache" })
+      .then(function (r) { return r.json(); })
+      .then(function (data) { catalog = data.devices || []; })
+      .catch(function (err) { log("Could not load the device list: " + err.message); });
+
+    var releaseReady = loadNewestRelease(win.fetch.bind(win))
+      .then(function (found) {
+        release = found;
+        releaseState = found ? "ready" : "none";
+        releaseStatus.textContent = found
+          ? "Newest release: " + found.tag + ". Install is only offered for phones it was tested on."
+          : "There is no OSmund Mobile release yet, so nothing can be installed on a real phone.";
+      })
+      .catch(function (err) {
+        releaseState = "error";
+        releaseStatus.textContent = "We couldn't check for a release (" + err.message + "). Reload the page to try again.";
+      })
+      .then(function () {
+        if (!busy) describePhone();
+        refresh();
+      });
+
+    return Promise.all([catalogReady, releaseReady]).then(renderCatalog);
   }
 
-  if (btnLock) {
-    btnLock.addEventListener("click", async function () {
-      if (!client) return;
-      try {
-        await client.lockBootloader();
-        await client.reboot();
-        setProgress(100);
-        log("Custom AVB relocked & rebooting into OSmund Mobile Native Linux!");
-      } catch (err) {
-        log("ERROR: " + err.message);
-      }
-    });
+  if (typeof module !== "undefined" && module.exports) {
+    module.exports = {
+      pickNewestRelease: pickNewestRelease,
+      loadNewestRelease: loadNewestRelease,
+      testedDevice: testedDevice,
+      makeFetchAsset: makeFetchAsset,
+      start: start
+    };
+  } else if (document.querySelector("[data-mobile-installer]") && window.OSmundFastboot) {
+    start(document, window);
   }
 })();

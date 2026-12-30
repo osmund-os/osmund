@@ -145,7 +145,7 @@ osmund doctor --audit</pre>
           <ul class="check-list" style="margin-top: 14px;">
             <li><strong>Public <code>mobile-v*</code> releases coming soon</strong> &mdash; preview the safe WebUSB Dry-Run Simulator today.</li>
             <li><strong>Zero CPU emulation:</strong> Apple <code>.ipa</code> &amp; Android <code>.apk</code> AOT Bubblewrap/seccomp sandboxes.</li>
-            <li><strong>Developers:</strong> build &amp; boot ARM64 images locally in QEMU using the commands on the right.</li>
+            <li><strong>Not on a real phone yet:</strong> images have only started in the QEMU emulator. Developers can try that with the commands here.</li>
           </ul>
           <div class="hero-actions" style="margin-top: 20px;">
             <a class="btn btn--primary" href="/mobile/">Explore Mobile Roadmap (Coming Soon)</a>
@@ -156,14 +156,14 @@ osmund doctor --audit</pre>
 
         <div class="code-block">
           <div class="code-block-header">
-            <span>Or Build &amp; Verify ARM64 Mobile Images Locally</span>
+            <span>Build an ARM64 Image and Run It in QEMU (Not for Phones)</span>
             <button type="button" class="copy-btn" data-copy-target="dl-mobile-cmd">Copy</button>
           </div>
-          <pre id="dl-mobile-cmd"># Build boot.img, vendor_boot.img &amp; rootfs.img for Pixel 6 Pro
+          <pre id="dl-mobile-cmd"># Build boot.img, vendor_boot.img &amp; rootfs.img
 bash os/mobile/image/build-osmund-mobile-os.sh \
   --device google-raven --arch aarch64
 
-# Verify boot in QEMU ARM64, then load into /mobile/install/
+# Start it in the QEMU emulator (do not flash it to a phone)
 bash os/mobile/scripts/qemu-boot-test.sh \
   --device google-raven --arch aarch64</pre>
         </div>

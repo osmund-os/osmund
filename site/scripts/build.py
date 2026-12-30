@@ -8,6 +8,7 @@ os/mobile/web-installer/ so there is zero drift and zero duplicated binary bloat
 from __future__ import annotations
 
 import datetime
+import hashlib
 import html
 import json
 import pathlib
@@ -70,7 +71,7 @@ PAGES = [
         "parent": ("Mobile", "mobile/"),
         "crumb": "WebUSB Installer",
         "title": "OSmund Mobile WebUSB Installer (Coming Soon) — Developer Preview | OSmund",
-        "description": "Coming Soon: Browser-based WebUSB Fastboot installer for Native Linux OSmund Mobile with Web Crypto SHA-256 verification, Custom AVB relock & safe Pixel 6 Pro Dry-Run preview.",
+        "description": "Coming Soon: Browser installer for OSmund Mobile. No phone image has been released yet, but you can try the full install flow as a safe simulation.",
         "priority": "0.95",
         "changefreq": "weekly",
     },
@@ -272,7 +273,7 @@ def render_page(meta: dict, body_html: str, inline_tokens_css: str) -> str:
                         "name": "When will OSmund Mobile be available to install?",
                         "acceptedAnswer": {
                             "@type": "Answer",
-                            "text": "OSmund Mobile is Coming Soon and currently in active Native Linux development. Once public mobile-v* releases ship, you will be able to flash directly from https://osmund.uk/mobile/install/ over WebUSB with Web Crypto SHA-256 verification. Developers can preview the safe Dry-Run Simulator today.",
+                            "text": "OSmund Mobile is Coming Soon and still in development. Its images have only started in an emulator, not on a real phone, so there is nothing to install yet. Once an image has been tested on a real phone, you will be able to install it from https://osmund.uk/mobile/install/. You can try the installer as a simulation today.",
                         },
                     },
                     {
@@ -473,6 +474,16 @@ def render_page(meta: dict, body_html: str, inline_tokens_css: str) -> str:
 """
 
 
+def version_assets(page_html: str) -> str:
+    """Adds a content hash to JS/CSS URLs: /assets/* is cached as immutable for a year."""
+
+    def add_hash(match: re.Match[str]) -> str:
+        digest = hashlib.sha256((DIST_DIR / match[1].lstrip("/")).read_bytes()).hexdigest()[:10]
+        return f'"{match[1]}?v={digest}"'
+
+    return re.sub(r'"(/assets/[^"?]+\.(?:js|css))"', add_hash, page_html)
+
+
 def build_sitemap(today: str) -> str:
     urls = []
     for page in PAGES:
@@ -573,7 +584,7 @@ def main() -> int:
             print(f"ERROR: missing page source {page_src}", file=sys.stderr)
             return 1
         body_html = page_src.read_text(encoding="utf-8")
-        rendered = render_page(meta, body_html, inline_tokens_css)
+        rendered = version_assets(render_page(meta, body_html, inline_tokens_css))
         out_path = DIST_DIR / meta["out"]
         out_path.parent.mkdir(parents=True, exist_ok=True)
         out_path.write_text(rendered, encoding="utf-8")
