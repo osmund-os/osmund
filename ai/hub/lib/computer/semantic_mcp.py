@@ -157,7 +157,18 @@ def discover_servers(
     extra_socket_dirs: tuple[pathlib.Path, ...] = (),
     include_path_bins: bool = True,
 ) -> list[McpEndpoint]:
-    """Auto-discover local OSmund native `<bin> mcp` UNIX sockets and stdio servers."""
+    """Auto-discover local OSmund native `<bin> mcp` AF_UNIX sockets and stdio servers.
+
+    Checks in priority order:
+      1. Explicit `OSMUND_SEMANTIC_MCP_SERVERS` env override
+      2. Canonical pillar AF_UNIX sockets matching `osmund-linux::SemanticSockets` &
+         `osmund-doctor-core::osmund_doctor_socket_path()`:
+         `$XDG_RUNTIME_DIR/{osmund-shell,osmund-wm,osmund,osmund-doctor,osmund-headless}.sock`
+         and `/run/osmund/<name>.sock`
+      3. Dedicated `mcp/*.sock` directories (`$XDG_RUNTIME_DIR/osmund/mcp/`, `/run/osmund/mcp/`,
+         legacy `$XDG_RUNTIME_DIR/obuntu/mcp/`)
+      4. Native `<bin> mcp` executables on `PATH`
+    """
     found: list[McpEndpoint] = []
     seen_names: set[str] = set()
 
@@ -168,7 +179,24 @@ def discover_servers(
             seen_names.add(ep.name)
             found.append(ep)
 
-    # 2. Live UNIX sockets under $XDG_RUNTIME_DIR/osmund/mcp/, /run/osmund/mcp/, and legacy obuntu/mcp/
+    # 2. Canonical pillar root AF_UNIX sockets (`$XDG_RUNTIME_DIR/osmund-*.sock`, `/run/osmund/osmund-*.sock`)
+    xdg_run = os.environ.get("XDG_RUNTIME_DIR", "").strip()
+    pillar_dirs: list[pathlib.Path] = []
+    if xdg_run:
+        pillar_dirs.append(pathlib.Path(xdg_run))
+    pillar_dirs.append(_op.run_dir())
+    for pdir in pillar_dirs:
+        if not pdir.is_dir():
+            continue
+        for name in NATIVE_MCP_BINARIES:
+            if name in seen_names:
+                continue
+            sp = pdir / f"{name}.sock"
+            if sp.exists():
+                seen_names.add(name)
+                found.append(McpEndpoint(name=name, transport="unix", socket_path=str(sp)))
+
+    # 3. Live UNIX sockets under extra dirs, $XDG_RUNTIME_DIR/osmund/mcp/, /run/osmund/mcp/, legacy obuntu/mcp/
     sock_dirs: list[pathlib.Path] = list(extra_socket_dirs)
     sock_dirs.extend([
         _op.runtime_dir() / "mcp",
@@ -188,7 +216,7 @@ def discover_servers(
                 seen_names.add(name)
                 found.append(McpEndpoint(name=name, transport="unix", socket_path=str(sp)))
 
-    # 3. Native `<bin> mcp` executables on PATH (skipped during isolated unit tests unless explicitly requested)
+    # 4. Native `<bin> mcp` executables on PATH (skipped during isolated unit tests unless explicitly requested)
     if include_path_bins and os.environ.get("OBUNTU_TESTING") != "1":
         for binary in NATIVE_MCP_BINARIES:
             if binary in seen_names:
@@ -431,26 +459,33 @@ class SemanticMcpClient:
 
 def _extract_tool_payload(result: dict[str, Any]) -> dict[str, Any]:
     """Normalize MCP `tools/call` responses (structuredContent or JSON-in-text content blocks)."""
-    if isinstance(result.get("structuredContent"), dict):
-        return dict(result["structuredContent"])
+    sc = result.get("structuredContent")
+    if isinstance(sc, dict):
+        return sc
     content = result.get("content")
     if isinstance(content, list):
+        if len(content) == 1:
+            b0 = content[0]
+            if isinstance(b0, dict) and b0.get("type") == "text":
+                t0 = b0.get("text")
+                if isinstance(t0, str) and t0:
+                    try:
+                        obj = json.loads(t0)
+                        return obj if isinstance(obj, dict) else {"data": obj}
+                    except ValueError:
+                        return {"text": t0}
         texts = [
-            str(b.get("text", "")) for b in content
-            if isinstance(b, dict) and b.get("type") == "text" and isinstance(b.get("text"), str)
+            b["text"] for b in content
+            if isinstance(b, dict) and b.get("type") == "text" and isinstance(b.get("text"), str) and b["text"]
         ]
-        joined = "\n".join(t for t in texts if t).strip()
-        if joined:
+        if texts:
+            joined = "\n".join(texts).strip()
             try:
                 obj = json.loads(joined)
-                if isinstance(obj, dict):
-                    return obj
-                return {"data": obj}
+                return obj if isinstance(obj, dict) else {"data": obj}
             except ValueError:
                 return {"text": joined}
-    if isinstance(result, dict):
-        return dict(result)
-    return {}
+    return result if isinstance(result, dict) else {}
 
 
 def _flatten_semantic_tree(root: dict[str, Any], out: list[dict[str, Any]], *, max_nodes: int) -> None:
@@ -585,19 +620,44 @@ class SemanticMcpRouter:
         self.timeout_s = float(timeout_s)
         self._clients: dict[str, SemanticMcpClient] = {}
         self._node_map: dict[str, tuple[str, str]] = {}  # UIElement.id ("s1") -> (server_name, semantic_node_id)
+        self._id_by_key: dict[tuple[str, str], str] = {} # (server_name, semantic_node_id) -> stable "sN"
+        self._next_s_id: int = 0
+        self._prev_snapshot: dict[tuple[str, str], tuple[str, str, str, str, bool, Any, tuple[int, int, int, int]]] | None = None
+        self._endpoints_cache: list[McpEndpoint] | None = None
+        self._endpoints_ts: float = 0.0
+        self._discovery_ttl_s: float = 2.0
         self.stats: dict[str, Any] = {
             "semantic_observes": 0,
             "semantic_actions": 0,
             "vision_tokens_used": 0,
             "vision_tokens_saved": 0,
+            "prompt_tokens_saved": 0,
             "last_round_trip_ms": 0.0,
         }
         atexit.register(self.close)
 
+    def reset_delta(self) -> None:
+        """Reset cached semantic snapshot so the next `observe(delta_only=True)` returns a full frame."""
+        self._prev_snapshot = None
+        self._id_by_key.clear()
+        self._next_s_id = 0
+
+    def refresh_servers(self) -> list[McpEndpoint]:
+        """Invalidate the endpoint discovery cache and re-scan local sockets/binaries."""
+        self._endpoints_cache = None
+        self._endpoints_ts = 0.0
+        return self._endpoints()
+
     def _endpoints(self) -> list[McpEndpoint]:
         if self._explicit_endpoints is not None:
             return list(self._explicit_endpoints)
-        return discover_servers()
+        now = time.monotonic()
+        if self._endpoints_cache is not None and (now - self._endpoints_ts) < self._discovery_ttl_s:
+            return list(self._endpoints_cache)
+        eps = discover_servers()
+        self._endpoints_cache = eps
+        self._endpoints_ts = now
+        return list(eps)
 
     def _client_for(self, ep: McpEndpoint) -> SemanticMcpClient:
         cli = self._clients.get(ep.name)
@@ -619,11 +679,21 @@ class SemanticMcpRouter:
         max_depth: int | None = None,
         include_hidden: bool = False,
         redact_pii: bool | None = None,
+        delta_only: bool = False,
     ) -> tuple[list[UIElement], dict[str, Any]]:
-        """Query all discovered native `osmund-ui` MCP servers via `ui_observe` (0 vision tokens, <1 ms)."""
+        """Query all discovered native `osmund-ui` MCP servers via `ui_observe` (0 vision tokens, <1 ms).
+
+        When `delta_only=True` and a previous snapshot exists, returns ONLY added/changed UIElements
+        (while keeping stable `sN` IDs for unchanged elements in `_node_map`) and populates
+        `meta["is_delta"]`, `meta["unchanged_count"]`, `meta["removed_ids"]`,
+        `meta["delta_compression_x"]`, and `meta["prompt_tokens_saved"]`.
+        """
         redact = self.redact_pii if redact_pii is None else bool(redact_pii)
         elements: list[UIElement] = []
-        self._node_map.clear()
+        if not delta_only:
+            self._node_map.clear()
+            self._id_by_key.clear()
+            self._next_s_id = 0
         meta: dict[str, Any] = {
             "servers": [],
             "round_trip_ms": 0.0,
@@ -631,6 +701,11 @@ class SemanticMcpRouter:
             "active_window": {},
             "windows": [],
             "surfaces": [],
+            "is_delta": False,
+            "unchanged_count": 0,
+            "removed_ids": [],
+            "delta_compression_x": 1.0,
+            "prompt_tokens_saved": 0,
         }
         obs_args: dict[str, Any] = {}
         if max_depth is not None:
@@ -639,6 +714,7 @@ class SemanticMcpRouter:
             obs_args["include_hidden"] = True
 
         idx = 0
+        cur_snapshot: dict[tuple[str, str], tuple[str, str, str, str, bool, Any, tuple[int, int, int, int]]] = {}
         for ep in self._endpoints():
             try:
                 cli = self._client_for(ep)
@@ -679,20 +755,83 @@ class SemanticMcpRouter:
             nodes = _extract_observe_nodes(payload, max_nodes=max(1, max_elements - len(elements)))
             for node in nodes:
                 idx += 1
-                el = _node_to_ui_element(node, idx, ep.name, redact_pii=redact)
                 sem_id = str(node.get("id") or node.get("node_id") or f"{ep.name}:{idx}")
-                self._node_map[el.id] = (ep.name, sem_id)
+                key = (ep.name, sem_id)
+                if delta_only:
+                    sid = self._id_by_key.get(key)
+                    if sid is None:
+                        self._next_s_id += 1
+                        sid = f"s{self._next_s_id}"
+                        self._id_by_key[key] = sid
+                    el = _node_to_ui_element(node, idx, ep.name, redact_pii=redact)
+                    el.id = sid
+                else:
+                    el = _node_to_ui_element(node, idx, ep.name, redact_pii=redact)
+                    self._id_by_key[key] = el.id
+                    self._next_s_id = max(self._next_s_id, idx)
+                self._node_map[el.id] = key
+                sig = (el.id, el.role, el.name, el.value, el.focused, el.checked, (el.rect.x, el.rect.y, el.rect.w, el.rect.h))
+                cur_snapshot[key] = sig
                 elements.append(el)
                 if len(elements) >= max_elements:
                     break
             if len(elements) >= max_elements:
                 break
 
-        if elements:
+        prev = self._prev_snapshot
+        self._prev_snapshot = cur_snapshot
+
+        if delta_only and prev is not None:
+            changed_els: list[UIElement] = []
+            unchanged = 0
+            for el in elements:
+                meta_el = getattr(el, "_cdp_meta", None) or {}
+                k = (str(meta_el.get("semantic_server", "")), str(meta_el.get("semantic_id", "")))
+                if prev.get(k) == cur_snapshot.get(k):
+                    unchanged += 1
+                else:
+                    changed_els.append(el)
+            removed_ids: list[str] = []
+            for old_k, old_sig in prev.items():
+                if old_k not in cur_snapshot:
+                    old_sid = old_sig[0]
+                    removed_ids.append(old_sid)
+                    self._node_map.pop(old_sid, None)
+                    self._id_by_key.pop(old_k, None)
+            total_nodes = max(1, len(elements))
+            emitted_nodes = max(1, len(changed_els) + len(removed_ids))
+            # ~14 prompt tokens per semantic UI element line
+            saved_tokens = max(0, unchanged * 14)
+            meta["is_delta"] = True
+            meta["unchanged_count"] = unchanged
+            meta["removed_ids"] = removed_ids
+            meta["delta_compression_x"] = round(total_nodes / emitted_nodes, 2)
+            meta["prompt_tokens_saved"] = saved_tokens
+            self.stats["prompt_tokens_saved"] += saved_tokens
+            elements = changed_els
+
+        if cur_snapshot:
             self.stats["semantic_observes"] += 1
             self.stats["vision_tokens_saved"] += LEGACY_VISION_TOKENS_PER_SCREENSHOT
             self.stats["last_round_trip_ms"] = meta["round_trip_ms"]
         return elements, meta
+
+    def observe_delta(
+        self,
+        *,
+        max_elements: int = 80,
+        max_depth: int | None = None,
+        include_hidden: bool = False,
+        redact_pii: bool | None = None,
+    ) -> tuple[list[UIElement], dict[str, Any]]:
+        """Convenience wrapper for `observe(..., delta_only=True)`."""
+        return self.observe(
+            max_elements=max_elements,
+            max_depth=max_depth,
+            include_hidden=include_hidden,
+            redact_pii=redact_pii,
+            delta_only=True,
+        )
 
     def find(
         self,
@@ -861,14 +1000,253 @@ def shared_router() -> SemanticMcpRouter:
         return _DEFAULT_ROUTER
 
 
+def format_semantic_delta(elements: list[UIElement], meta: dict[str, Any]) -> str:
+    """Format a compact `<semantic-delta>` block for multi-step LLM loops (5-8x fewer prompt tokens)."""
+    lines: list[str] = ["<semantic-delta untrusted>"]
+    unch = int(meta.get("unchanged_count", 0))
+    rem = list(meta.get("removed_ids") or [])
+    if meta.get("is_delta"):
+        lines.append(f"UNCHANGED: {unch} nodes (keep existing sN IDs)")
+    if elements:
+        lines.append("CHANGED/ADDED:")
+        for e in elements:
+            val_s = f' val="{e.value[:40]}"' if e.value else ""
+            flg = []
+            if e.focused:
+                flg.append("focused")
+            if e.editable:
+                flg.append("editable")
+            if e.checked is True:
+                flg.append("checked")
+            if e.sensitive:
+                flg.append("SENSITIVE")
+            flg_s = f" [{','.join(flg)}]" if flg else ""
+            lines.append(f'  [{e.id}] {e.role} "{e.name[:64]}"{val_s}{flg_s}')
+    elif meta.get("is_delta") and not rem:
+        lines.append("CHANGED/ADDED: (none — UI unchanged)")
+    if rem:
+        lines.append("REMOVED: " + ", ".join(rem[:24]))
+    lines.append("</semantic-delta>")
+    return "\n".join(lines)
+
+
+def build_semantic_action_schema(elements: list[UIElement] | None = None) -> dict[str, Any]:
+    """Strict JSON Schema (llama.cpp GBNF-compatible) locking tool names & live `s1..sN` IDs."""
+    id_prop: dict[str, Any] = {"type": "string"}
+    if elements:
+        ids = [e.id for e in elements if e.id]
+        if ids:
+            id_prop["enum"] = ids
+    return {
+        "type": "object",
+        "properties": {
+            "tool": {"type": "string", "enum": list(CANONICAL_UI_TOOLS)},
+            "id": id_prop,
+            "text": {"type": "string"},
+            "submit": {"type": "boolean"},
+            "combo": {"type": "string"},
+            "delta_x": {"type": "integer"},
+            "delta_y": {"type": "integer"},
+            "property": {"type": "string"},
+            "value": {"type": "string"},
+            "layout_id": {"type": "string"},
+            "say": {"type": "string"},
+        },
+        "required": ["tool"],
+    }
+
+
+class BrowserSemanticAdapter:
+    """Exposes Chromium/Brave loopback CDP DOM trees as a native `servers.osmund-ui` MCP endpoint.
+
+    Allows web pages to run through the exact same Zero-Vision Semantic MCP router, TakeoverGate,
+    delta diffing, and PII redaction pipeline with 0 screenshots and 0 vision tokens.
+    """
+
+    def __init__(
+        self,
+        active_window: dict[str, Any],
+        *,
+        port: int | None = None,
+        max_elements: int = 50,
+        redact_pii: bool = True,
+        collect_fn: Callable[..., tuple[list[UIElement], dict[str, Any]]] | None = None,
+        click_fn: Callable[..., tuple[bool, str]] | None = None,
+        fill_fn: Callable[..., tuple[bool, str]] | None = None,
+    ) -> None:
+        self.active_window = dict(active_window or {})
+        self.port = port
+        self.max_elements = int(max_elements)
+        self.redact_pii = bool(redact_pii)
+        self._collect_fn = collect_fn
+        self._click_fn = click_fn
+        self._fill_fn = fill_fn
+        self._by_id: dict[str, UIElement] = {}
+        self._last_url = ""
+
+    def _collect(self) -> tuple[list[UIElement], dict[str, Any]]:
+        if self._collect_fn is not None:
+            return self._collect_fn(
+                self.active_window, max_elements=self.max_elements, redact_pii=self.redact_pii, port=self.port
+            )
+        from . import browser_cdp as bc
+        return bc.collect_cdp_elements(
+            self.active_window, max_elements=self.max_elements, redact_pii=self.redact_pii, port=self.port
+        )
+
+    def _click(self, el: UIElement, *, right: bool = False) -> tuple[bool, str]:
+        if self._click_fn is not None:
+            return self._click_fn(el, right=right)
+        from . import browser_cdp as bc
+        return bc.cdp_click_element(el, right=right)
+
+    def _fill(self, el: UIElement, text: str, *, submit: bool = False) -> tuple[bool, str]:
+        if self._fill_fn is not None:
+            return self._fill_fn(el, text, submit=submit)
+        from . import browser_cdp as bc
+        return bc.cdp_fill_element(el, text, submit=submit)
+
+    def handle(self, req: dict[str, Any]) -> dict[str, Any] | None:
+        if "id" not in req:
+            return None
+        rid = req["id"]
+        method = req.get("method")
+        if method == "initialize":
+            return {
+                "jsonrpc": "2.0",
+                "id": rid,
+                "result": {
+                    "protocolVersion": PROTOCOL_VERSION,
+                    "serverInfo": {"name": "osmund-browser-cdp", "version": "1.0.0"},
+                    "capabilities": {"tools": {}},
+                },
+            }
+        if method == "tools/list":
+            return {
+                "jsonrpc": "2.0",
+                "id": rid,
+                "result": {"tools": [{"name": t} for t in CANONICAL_UI_TOOLS]},
+            }
+        if method != "tools/call":
+            return {"jsonrpc": "2.0", "id": rid, "error": {"code": -32601, "message": "method not found"}}
+
+        params = req.get("params") or {}
+        tool = canonicalize_tool_name(str(params.get("name", ""))) or str(params.get("name", ""))
+        args = dict(params.get("arguments") or {})
+
+        if tool == "ui_observe":
+            els, meta = self._collect()
+            self._by_id = {e.id: e for e in els}
+            self._last_url = str(meta.get("url") or self.active_window.get("url") or "")
+            children = []
+            for e in els:
+                acts = ["click", "right_click", "focus"]
+                if e.editable:
+                    acts.append("type")
+                children.append({
+                    "id": e.id,
+                    "role": e.role,
+                    "name": e.name,
+                    "rect": {"x": e.rect.x, "y": e.rect.y, "w": e.rect.w, "h": e.rect.h},
+                    "state": {
+                        "enabled": True,
+                        "visible": True,
+                        "focused": e.focused,
+                        "checked": e.checked,
+                        "sensitive": e.sensitive,
+                        "password": e.sensitive and "password" in e.role.lower(),
+                        "value": "" if e.sensitive else e.value,
+                    },
+                    "actions": acts,
+                    "children": [],
+                })
+            tree = {
+                "surface_id": self._last_url or "browser-cdp",
+                "app_id": str(self.active_window.get("class") or "browser-cdp"),
+                "layout_id": "browser",
+                "timestamp_unix_ms": int(time.time() * 1000),
+                "root": {
+                    "id": "browser.root",
+                    "role": "window",
+                    "name": str(self.active_window.get("title") or "Browser"),
+                    "rect": {
+                        "x": int(self.active_window.get("x", 0)),
+                        "y": int(self.active_window.get("y", 0)),
+                        "w": int(self.active_window.get("w", 0)),
+                        "h": int(self.active_window.get("h", 0)),
+                    },
+                    "state": {"enabled": True, "visible": True, "focused": True},
+                    "actions": [],
+                    "children": children,
+                },
+            }
+            return {"jsonrpc": "2.0", "id": rid, "result": {"content": [{"type": "text", "text": json.dumps(tree)}]}}
+
+        if tool == "ui_find":
+            if not self._by_id:
+                els, _ = self._collect()
+                self._by_id = {e.id: e for e in els}
+            q = str(args.get("name_contains") or args.get("query") or "").lower()
+            role = str(args.get("role") or "").lower()
+            matches = [
+                {"id": e.id, "role": e.role, "name": e.name, "rect": e.rect.to_dict()}
+                for e in self._by_id.values()
+                if (not q or q in e.name.lower()) and (not role or role == e.role.lower())
+            ][: int(args.get("max_results", 32))]
+            return {"jsonrpc": "2.0", "id": rid, "result": {"structuredContent": {"matches": matches, "count": len(matches)}}}
+
+        if tool == "ui_stop":
+            return {"jsonrpc": "2.0", "id": rid, "result": {"structuredContent": {"ok": True, "stopped": True}}}
+
+        el = self._by_id.get(str(args.get("id") or ""))
+        if tool in ("ui_click", "ui_right_click"):
+            if el is None:
+                return {"jsonrpc": "2.0", "id": rid, "result": {"structuredContent": {"ok": False, "error": "element not found"}}}
+            ok, msg = self._click(el, right=(tool == "ui_right_click"))
+            return {"jsonrpc": "2.0", "id": rid, "result": {"structuredContent": {"ok": ok, "message": msg}}}
+
+        if tool == "ui_type":
+            if el is None:
+                return {"jsonrpc": "2.0", "id": rid, "result": {"structuredContent": {"ok": False, "error": "element not found"}}}
+            ok, msg = self._fill(el, str(args.get("text", "")), submit=bool(args.get("submit", False)))
+            return {"jsonrpc": "2.0", "id": rid, "result": {"structuredContent": {"ok": ok, "message": msg}}}
+
+        return {"jsonrpc": "2.0", "id": rid, "result": {"structuredContent": {"ok": False, "error": f"unsupported browser-cdp tool: {tool}"}}}
+
+
+def browser_cdp_endpoint(
+    active_window: dict[str, Any],
+    *,
+    name: str = "osmund-browser-cdp",
+    port: int | None = None,
+    max_elements: int = 50,
+    redact_pii: bool = True,
+    collect_fn: Callable[..., tuple[list[UIElement], dict[str, Any]]] | None = None,
+    click_fn: Callable[..., tuple[bool, str]] | None = None,
+    fill_fn: Callable[..., tuple[bool, str]] | None = None,
+) -> McpEndpoint:
+    """Create an in-process `servers.osmund-ui` McpEndpoint backed by live Chromium/Brave CDP."""
+    adapter = BrowserSemanticAdapter(
+        active_window,
+        port=port,
+        max_elements=max_elements,
+        redact_pii=redact_pii,
+        collect_fn=collect_fn,
+        click_fn=click_fn,
+        fill_fn=fill_fn,
+    )
+    return McpEndpoint(name=name, transport="inproc", handler=adapter.handle)
+
+
 def observe_semantic_tree(
     *,
     max_elements: int = 80,
     redact_pii: bool = True,
+    delta_only: bool = False,
     router: SemanticMcpRouter | None = None,
 ) -> tuple[list[UIElement], dict[str, Any]]:
     """Convenience entry point for `perception.observe_desktop()` Zero-Vision-FIRST path."""
     if os.environ.get("OSMUND_SEMANTIC_MCP", "").strip().lower() in ("0", "off", "no", "false"):
         return [], {"servers": [], "round_trip_ms": 0.0, "vision_tokens": 0}
     rt = router or shared_router()
-    return rt.observe(max_elements=max_elements, redact_pii=redact_pii)
+    return rt.observe(max_elements=max_elements, redact_pii=redact_pii, delta_only=delta_only)

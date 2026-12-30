@@ -6,7 +6,7 @@ import java.net.URI
 import java.net.URLDecoder
 import java.nio.charset.StandardCharsets
 
-/** Parsed QR pairing payload supporting `osm1://pair?...`, `obp1://pair?...`, and `https://host:port/pair#t=...&k=...`. */
+/** Parsed QR pairing payload supporting `osm1://pair?...`, `osmund://pair?...`, `obp1://pair?...`, and `https://host:port/pair#t=...&k=...`. */
 data class QrPairingPayload(
     val baseUrl: String,
     val token: String,
@@ -32,7 +32,7 @@ data class QrPairingPayload(
             return try {
                 val uri = URI(trimmed)
                 when (uri.scheme?.lowercase()) {
-                    "osm1", "obp1" -> {
+                    "osm1", "osmund", "obp1" -> {
                         val params = parseQuery(uri.rawQuery.orEmpty())
                         val u = params["u"]?.trimEnd('/') ?: return null
                         val t = params["t"] ?: return null
@@ -183,7 +183,9 @@ data class CompanionCard(
             "os-permission" -> "Permission needed"
             "secret", "password" -> "Password needed"
             "access" -> if (client.isNotBlank()) "$client wants access" else "Access request"
-            else -> "Please confirm"
+            "computer", "computer-approval", "approval", "plain" ->
+                if (client.isNotBlank()) "$client needs your OK" else "Please confirm"
+            else -> if (client.isNotBlank()) "$client needs your OK" else "Please confirm"
         }
 
     companion object {

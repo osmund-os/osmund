@@ -230,6 +230,103 @@ class OsmundLayoutTests(unittest.TestCase):
             # Generous CI wall-clock cap (150ms) including Python process spawn; internal apply is <5ms
             self.assertLess(avg_wall_ms, 150.0, f"CLI avg wall time too slow: {avg_wall_ms:.1f}ms")
 
+    def test_install_on_switch_and_purge_previous_zero_leftovers(self) -> None:
+        """Switching windows-11 <-> macos <-> osmund installs target .deb and purges previous with zero leftovers."""
+        build_script = LINUX_DIR / "scripts" / "build-osmund-debs.sh"
+        with tempfile.TemporaryDirectory(prefix="osmund-layout-pkg-cycle-") as td:
+            td_path = pathlib.Path(td)
+            debs_dir = td_path / "debs"
+            root_dir = td_path / "root"
+            packs_dir = root_dir / "usr/share/osmund/layout-packs"
+            state_file = td_path / "installed.txt"
+            state_file.write_text("", encoding="utf-8")
+            debs_dir.mkdir()
+            root_dir.mkdir()
+
+            # Build real modular osmund-layout-*.deb packages
+            build_env = dict(os.environ, OSMUND_PKG_VERSION="26.04.1+r9999~26.04", OSMUND_ALLOW_UNTRACKED="1")
+            subprocess.run(["bash", str(build_script), str(debs_dir)], env=build_env, check=True, stdout=subprocess.DEVNULL)
+
+            # Create a hermetic package-manager hook backed by real dpkg-deb -x / rm -rf
+            hook = td_path / "pkg-hook.py"
+            hook.write_text(
+                f"""#!/usr/bin/env python3
+import pathlib, shutil, subprocess, sys
+DEBS = pathlib.Path({str(debs_dir)!r})
+ROOT = pathlib.Path({str(root_dir)!r})
+STATE = pathlib.Path({str(state_file)!r})
+PKG_TO_ID = {{
+    "osmund-layout-windows": "windows-11",
+    "osmund-layout-macos": "macos",
+    "osmund-layout-omarchy": "omarchy",
+    "osmund-layout-ubuntu": "ubuntu",
+}}
+installed = [ln.strip() for ln in STATE.read_text().splitlines() if ln.strip()]
+act = sys.argv[1]
+if act == "list":
+    for p in installed:
+        print(p)
+elif act == "install":
+    for p in sys.argv[2:]:
+        deb = next(DEBS.glob(f"{{p}}_*.deb"))
+        subprocess.run(["dpkg-deb", "-x", str(deb), str(ROOT)], check=True)
+        if p not in installed:
+            installed.append(p)
+    STATE.write_text("\\n".join(installed) + ("\\n" if installed else ""))
+elif act == "purge":
+    for p in sys.argv[2:]:
+        lid = PKG_TO_ID[p]
+        shutil.rmtree(ROOT / "usr/share/osmund/layout-packs" / lid, ignore_errors=True)
+        installed = [x for x in installed if x != p]
+    STATE.write_text("\\n".join(installed) + ("\\n" if installed else ""))
+""",
+                encoding="utf-8",
+            )
+            hook.chmod(0o755)
+
+            pkg_env = dict(
+                self.env,
+                OSMUND_LAYOUT_PKG_CMD=str(hook),
+                OSMUND_LAYOUT_PACKS_DIR=str(packs_dir),
+            )
+
+            def run_switch(target: str) -> dict[str, object]:
+                r = subprocess.run(
+                    [str(LAYOUT_BIN), "set", target, "--no-reload", "--json"],
+                    env=pkg_env,
+                    capture_output=True,
+                    text=True,
+                    check=True,
+                )
+                return json.loads(r.stdout)
+
+            # 1. osmund -> windows-11: installs osmund-layout-windows, nothing purged
+            ob_cfg = self.home / ".config" / "obuntu"
+            d1 = run_switch("windows-11")
+            self.assertEqual(d1["pkg_installed"], ["osmund-layout-windows"])
+            self.assertEqual(d1["pkg_removed"], [])
+            self.assertTrue((packs_dir / "windows-11" / "hyprland.conf").is_file())
+            self.assertTrue((packs_dir / "windows-11" / "LayoutModule.qml").is_file())
+            self.assertIn("windows-11/hyprland.conf", (ob_cfg / "layout-pack.conf").read_text())
+
+            # 2. windows-11 -> macos: installs osmund-layout-macos AND purges osmund-layout-windows (zero leftovers!)
+            d2 = run_switch("macos")
+            self.assertEqual(d2["pkg_installed"], ["osmund-layout-macos"])
+            self.assertEqual(d2["pkg_removed"], ["osmund-layout-windows"])
+            self.assertTrue((packs_dir / "macos" / "hyprland.conf").is_file())
+            self.assertTrue((packs_dir / "macos" / "LayoutModule.qml").is_file())
+            self.assertFalse((packs_dir / "windows-11").exists(), "Leftover windows-11 layout files after switch!")
+            self.assertIn("macos/hyprland.conf", (ob_cfg / "layout-pack.conf").read_text())
+
+            # 3. macos -> osmund: purges osmund-layout-macos, zero layout-pack files remain on disk!
+            d3 = run_switch("osmund")
+            self.assertEqual(d3["pkg_installed"], [])
+            self.assertEqual(d3["pkg_removed"], ["osmund-layout-macos"])
+            self.assertFalse((packs_dir / "macos").exists(), "Leftover macos layout files after revert to osmund!")
+            leftover_files = [p for p in packs_dir.rglob("*") if p.is_file()] if packs_dir.exists() else []
+            self.assertEqual(leftover_files, [], f"Unexpected leftover layout files: {leftover_files}")
+            self.assertIn("No external layout pack active", (ob_cfg / "layout-pack.conf").read_text())
+
 
 if __name__ == "__main__":
     unittest.main()

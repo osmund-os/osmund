@@ -143,11 +143,11 @@
           return testedDevice(release.manifest, p);
         });
         var card = doc.createElement("article");
-        card.className = "card";
+        card.className = "phone";
         [
-          ["span", tested ? "Tested image available" : "No tested image yet", tested ? "pill pill--pass" : "pill"],
+          ["span", tested ? "Tested image available" : "No tested image yet", tested ? "good" : ""],
           ["h3", d.display_name, ""],
-          ["p", d.codename + " · " + d.soc, "mono"]
+          ["p", d.codename + " · " + d.soc, ""]
         ].forEach(function (part) {
           var el = doc.createElement(part[0]);
           el.textContent = part[1];

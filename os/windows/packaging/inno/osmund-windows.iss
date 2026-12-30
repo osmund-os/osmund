@@ -20,7 +20,7 @@
   #define MyAppURL "https://osmund.uk"
 #endif
 #ifndef MyAppSupportURL
-  #define MyAppSupportURL "https://osmund.dev/support"
+  #define MyAppSupportURL "https://github.com/osmund-os/osmund/issues"
 #endif
 #ifndef MyInstallDirName
   #define MyInstallDirName "OSmund"

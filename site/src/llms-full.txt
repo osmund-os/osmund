@@ -1,34 +1,61 @@
-# OSmund — Full Technical Reference (`https://osmund.uk/`)
+# OSmund in more detail
 
-## Identity & Philosophy
-- **Name:** OSmund (Old English *Ōsmund* = "Sovereign Protector"; formerly Obuntu).
-- **Tagline:** *One Sovereign OS. Every Device. No ads. No telemetry. Local AI. Built for you. Approved for work.*
-- **Licence & Cost:** 100% open-source (MIT), £0 forever.
-- **Trust & Zero-Backdoor Charter:** https://github.com/osmund-os/osmund/blob/main/TRUST.md
-  - Privacy, security, and free expression are OSmund's foundation.
-  - 100% open-source, local-first, zero telemetry, no central user server, and zero Play Integrity spoofing.
-  - Every line is auditable on GitHub, and maintainers reject any request to weaken security or insert backdoors.
+OSmund is a free, open source (MIT) desktop for Ubuntu 26.04 LTS and Windows 11, made in Britain. Ōsmund is an Old English name that means protector. The project was formerly called Obuntu. Website: https://osmund.uk/
 
-## Shared Rust Core & Pure-Bloodlang Architecture
-- `core/crates/osmund-core`: `#![forbid(unsafe_code)]` shared OS traits (`OsAdapter`, `ShellLayoutAdapter`, `ThemeTarget`, `SecurityAuditor`), canonical **OSmund Admiralty Dark** (`#040B1C`, `#06132E`, `#012169`, `#C8102E`), **White Cliffs of Dover Light** (`#F7F5F0`, `#EFECE4`, `#0D1B2A`, `#2E5E4E`, `#C8102E`), Apple-grade `GlassSpec` WCAG validators, `osm1://` Companion QR pairing, and `redact_pii`.
-- `core/crates/osmund-mcp`: Shared `ComputerDriver`, `McpToolProvider`, and `TakeoverGate` (`takeover_grace_ms = 2500`, `mouse_yank_override = true`, `allow_clipboard_read = false`, `require_confirm_sensitive = true`, `pause_on_lock_screen = true`).
-- `core/crates/osmund-doctor-core`: Deterministic boot, sleep & crash diagnostics (`osmund doctor --fix` / `ai-fix`) with automatic secret & PII redaction.
-- `osmund-shell` & `osmund-wm`: Pure-Bloodlang, zero-unsafe replacements for Quickshell & Hyprland consuming all 73 shared Qt6/QML components in `core/ui/quickshell`.
-- Declarative `<50ms` Zero-Bloat Layouts (`osmund layout set osmund | windows-11 | omarchy | ubuntu | macos`): config-only switching via `~/.config/osmund/current/layout.json`.
-- Zero-Wine Native App Runtimes (`runtimes/abi-core`, `runtimes/win-aot` 1081 FPS D3D11/D3D12 + WoW64 PE32 + live SEH/C++ EH, `runtimes/mac-aot` native Linux & Windows 11 backends with zero-`dyn` static Platform).
+OSmund is not Cyber Essentials certified, holds no other security certificate and has not been through an outside audit. Using it does not make a person or an employer certified.
 
-## Five Platforms
-1. **OSmund for Linux (`https://osmund.uk/linux/`):** Untouched Ubuntu 26.04 LTS (`resolute`), 1.2 GB idle RAM, pure-Bloodlang `osmund-shell` default, Apple Liquid Glass, `<50ms` layouts, atomic Btrfs GRUB rollback, signed `osmund-*` APT packages (`v1.0.0`).
-2. **OSmund for Windows 11 (`https://osmund.uk/windows/`):** Explorer-free (`0 MB` Explorer RAM), `osmund.exe` Rust WM + shared 73-QML shell + Flea + Credential Provider, optional 1:1 `windows-11` layout, 22+ Recall/Copilot/telemetry policies stripped, `winget install OSmund.OSmund` (`windows-v0.3.0`), 100% reversible (`osmund shell --restore-explorer`).
-3. **OSmund Mobile (`https://osmund.uk/mobile/` & WebUSB Installer `https://osmund.uk/mobile/install/`):** Native ARM64 Linux primary on Pixel 6 Pro (`google-raven`), Fairphone 5, SHIFTphone 8, Pixel 8/9/10 & PinePhone Pro; zero-emulation Apple `.ipa` & Android `.apk` Bubblewrap/seccomp sandboxes (`0%` frozen idle CPU); Apple `.pkpass` & Google Wallet passes; honest UK Tap-to-Pay (Garmin Pay / Fidesmo on pure Linux; stock Google Wallet on Companion locked mode); browser installer (simulation only for now; it will only offer images tested on the exact connected phone, and the bootloader stays unlocked). Early prototype, Coming Soon: images have only booted in QEMU, never on a real phone, and no release exists yet.
-4. **OSmund Headless (`https://osmund.uk/headless/`):** `<400 MB` idle RAM Ubuntu 26.04 LTS agent nodes (`amd64` + `arm64`), Tailscale-only zero public ports, non-root Bubblewrap sandboxes, LUKS2 + TPM2, per-agent headless Wayland virtual displays, deferred kernel restarts.
-5. **OSmund Cloud (`https://osmund.uk/cloud/`):** Optional self-hosted SQLite or Cloudflare Workers + D1 console for zero-SSH rootless Podman app deploys, live browser terminal, S3 backups (R2/B2/S3/MinIO/Hetzner), and signed Cyber Essentials Plus fleet compliance (Ed25519/TPM2, OIDC, SCIM 2.0).
+## Linux
 
-## Official Channels & Links
-- Website: https://osmund.uk/
-- Mobile WebUSB Installer: https://osmund.uk/mobile/install/
-- GitHub Org: https://github.com/osmund-os
-- Main Monorepo: https://github.com/osmund-os/osmund
-- X (Twitter): https://x.com/OSmundDev
-- Security Contact: security@osmund.uk
-- Press & General Contact: hello@osmund.uk
+- Sits on ordinary Ubuntu 26.04 LTS. The kernel, base packages and system identity are not changed.
+- Tiling windows (Hyprland) and Quickshell bar/launcher/settings, with drop-in `osmund-shell | quickshell` packaging and pure-Bloodlang Hyprland/Quickshell-compatible replacements (`osmund-wm` and `osmund-shell`) in active development, plus over 30 themes including Admiralty (dark) and White Cliffs (light).
+- Used about 1.2 GB of memory in a test machine with the file manager and a terminal open.
+- Checks for security updates every four hours. Incoming connections are blocked. Disk encryption and Btrfs snapshots are offered during setup.
+- Current release: 1.0.0, as .deb packages on GitHub. Setup steps for an existing Ubuntu 26.04 machine: https://osmund.uk/download/#ubuntu-existing
+- The ISO installers still carry the old name. The same steps move them to OSmund.
+- Commands: `osmund status`, `osmund theme`, `osmund snapshot`, `osmund doctor list`.
+
+## Windows 11
+
+- Replaces the Explorer desktop with OSmund's own windows, bar and launcher. Apps and games run as normal.
+- Turns off Recall, Copilot, ads, widgets, Bing results in search and optional diagnostic data. Windows Update, Defender and BitLocker are left alone.
+- `osmund layout set windows-11` keeps a familiar taskbar. `osmund shell --restore-explorer` brings back the normal desktop.
+- Version 0.2.0 in a virtual machine, idle: memory went from 2,068 MB to 1,388 MB, processes from 120 to 62 and processor use from 4% to 1%.
+- Current release: 0.4.0. The installer is not code signed yet, so Windows may warn about it. It is not in WinGet yet.
+
+## Mobile (Coming Soon)
+
+- An early prototype of real Linux on a phone, starting with the Pixel 6 Pro and Fairphone 5.
+- Images have only started in the QEMU emulator, never on a real phone. There is no release and nothing to install.
+- The browser installer at https://osmund.uk/mobile/install/ works as a simulation. When a release exists, it will only offer images tested on the exact phone connected.
+- Google Wallet and Apple Pay will not work for paying in shops on a phone running only Linux. A Garmin watch or a payment ring should.
+
+## Headless
+
+- Ubuntu 26.04 LTS without a screen, for running AI agents on a spare PC or rented server (amd64 and arm64).
+- Used 138.7 MB of memory while idle in a virtual machine.
+- Reached over Tailscale only. Each agent has its own sandbox. Restarts wait for running jobs.
+- Built from source for now: https://osmund.uk/download/#headless-install
+
+## Cloud (optional)
+
+- Put apps and databases on your own servers, back them up to S3-compatible storage and manage several OSmund machines.
+- Self-hosted with SQLite, or on Cloudflare Workers with D1. Needs Node.js 22.18 or newer.
+- Servers connect outwards, so it holds no SSH keys.
+
+## AI
+
+- Works with Claude, ChatGPT and Gemini accounts, or with local models. Cloud services are off until allowed.
+- A 2.5 second countdown runs before AI can use the mouse or keyboard. Moving the mouse, pressing Escape twice or pressing Stop ends it. It pauses when the screen is locked.
+- Other agents can connect through MCP, with the same limits.
+- Models: https://huggingface.co/osmund-os
+
+## Running Windows and Mac apps on Linux
+
+An experiment, without Wine or a virtual machine. Some small programs and 3D tests run. Most everyday apps do not yet. Code: https://github.com/osmund-os/osmund/tree/main/runtimes
+
+## Contact
+
+- Source: https://github.com/osmund-os/osmund
+- Promise on privacy and backdoors: https://github.com/osmund-os/osmund/blob/main/TRUST.md
+- X: https://x.com/OSmundDev
+- Email: hello@osmund.uk, or security@osmund.uk for security problems

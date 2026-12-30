@@ -11,6 +11,10 @@ use std::str::FromStr;
 
 pub const DEFAULT_LAYOUT_ID: &str = "osmund";
 pub const BUILTIN_LAYOUT_IDS: [&str; 5] = ["osmund", "windows-11", "omarchy", "ubuntu", "macos"];
+pub const LAYOUT_PACKAGE_WINDOWS: &str = "osmund-layout-windows";
+pub const LAYOUT_PACKAGE_MACOS: &str = "osmund-layout-macos";
+pub const LAYOUT_PACKAGE_OMARCHY: &str = "osmund-layout-omarchy";
+pub const LAYOUT_PACKAGE_UBUNTU: &str = "osmund-layout-ubuntu";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum BarPosition {
@@ -221,12 +225,20 @@ pub struct LayoutSpec {
     /// (no-op unless upstream Flea supports it).
     pub flea_layout: Option<String>,
     pub preferred_theme: Option<String>,
+    /// Modular installable layout package name (`osmund-layout-windows`, `osmund-layout-macos`,
+    /// `osmund-layout-omarchy`, `osmund-layout-ubuntu`). `None` for the lightweight built-in
+    /// `osmund` base layout.
+    pub package_id: Option<String>,
     pub addon_id: Option<String>,
 }
 
 impl LayoutSpec {
     /// Validates all IDs, path safety, and numeric geometry bounds.
     pub fn is_valid(&self) -> bool {
+        let pkg_ok = match &self.package_id {
+            Some(p) => is_safe_path_segment(p),
+            None => true,
+        };
         let addon_ok = match &self.addon_id {
             Some(a) => is_safe_path_segment(a),
             None => true,
@@ -245,6 +257,7 @@ impl LayoutSpec {
             && self.gaps_in_px <= 64
             && self.gaps_out_px <= 128
             && self.border_px <= 16
+            && pkg_ok
             && addon_ok
             && theme_ok
             && flea_ok
@@ -283,6 +296,10 @@ impl LayoutSpec {
         if let Some(theme) = &self.preferred_theme {
             out.push_str(",\"preferred_theme\":");
             push_json_string(&mut out, theme);
+        }
+        if let Some(pkg) = &self.package_id {
+            out.push_str(",\"package_id\":");
+            push_json_string(&mut out, pkg);
         }
         if let Some(addon) = &self.addon_id {
             out.push_str(",\"addon_id\":");
@@ -332,6 +349,7 @@ impl LayoutSpec {
             border_px: req_u16("border_px", 1)?,
             flea_layout: opt_str("flea_layout"),
             preferred_theme: opt_str("preferred_theme"),
+            package_id: opt_str("package_id"),
             addon_id: opt_str("addon_id"),
         };
         if !spec.is_valid() {
@@ -360,6 +378,7 @@ pub fn builtin_layout(id: &str) -> Option<LayoutSpec> {
             border_px: 1,
             flea_layout: None,
             preferred_theme: Some("osmund-liquid-glass".into()),
+            package_id: None,
             addon_id: None,
         }),
         "windows-11" | "win11" | "windows" => Some(LayoutSpec {
@@ -378,6 +397,7 @@ pub fn builtin_layout(id: &str) -> Option<LayoutSpec> {
             border_px: 1,
             flea_layout: None,
             preferred_theme: None,
+            package_id: Some(LAYOUT_PACKAGE_WINDOWS.into()),
             addon_id: Some("osmund-layout-windows-11".into()),
         }),
         "omarchy" => Some(LayoutSpec {
@@ -396,6 +416,7 @@ pub fn builtin_layout(id: &str) -> Option<LayoutSpec> {
             border_px: 2,
             flea_layout: None,
             preferred_theme: Some("osmund-admiralty".into()),
+            package_id: Some(LAYOUT_PACKAGE_OMARCHY.into()),
             addon_id: Some("osmund-layout-omarchy".into()),
         }),
         "ubuntu" => Some(LayoutSpec {
@@ -414,6 +435,7 @@ pub fn builtin_layout(id: &str) -> Option<LayoutSpec> {
             border_px: 1,
             flea_layout: None,
             preferred_theme: None,
+            package_id: Some(LAYOUT_PACKAGE_UBUNTU.into()),
             addon_id: Some("osmund-layout-ubuntu".into()),
         }),
         "macos" | "mac" => Some(LayoutSpec {
@@ -432,6 +454,7 @@ pub fn builtin_layout(id: &str) -> Option<LayoutSpec> {
             border_px: 1,
             flea_layout: None,
             preferred_theme: Some("osmund-liquid-glass".into()),
+            package_id: Some(LAYOUT_PACKAGE_MACOS.into()),
             addon_id: Some("osmund-layout-macos".into()),
         }),
         _ => None,
@@ -454,6 +477,76 @@ pub trait ShellLayoutAdapter {
     fn list_layouts(&self) -> Result<Vec<LayoutSpec>, String>;
     fn install_addon_layout(&self, spec: &LayoutSpec) -> Result<(), String>;
     fn remove_addon_layout(&self, id: &str) -> Result<(), String>;
+}
+
+/// Zero-`dyn` modular layout package manager implemented natively by Linux (APT/dpkg) and
+/// Windows (WinGet/bundle) so only the active layout package stays on disk (zero unused bloat).
+pub trait LayoutPackageManager {
+    fn is_installed(&self, package_id: &str) -> bool;
+    fn install_package(&self, package_id: &str) -> Result<(), String>;
+    fn uninstall_package(&self, package_id: &str) -> Result<(), String>;
+}
+
+/// Result of an atomic `install_and_activate(next) -> uninstall(previous)` layout package switch.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LayoutSwitchReport {
+    pub previous_id: String,
+    pub active_id: String,
+    pub installed_package: Option<String>,
+    pub uninstalled_package: Option<String>,
+}
+
+/// Atomic zero-bloat layout switcher:
+/// 1. Installs `next.package_id` (if modular and not yet installed).
+/// 2. Activates `next` via `adapter.apply_layout(&next)`. If activation fails, rolls back by
+///    uninstalling the newly installed package so zero orphaned assets remain.
+/// 3. Cleanly uninstalls `previous.package_id` (if different from `next.package_id`) so zero
+///    unused layout packages stay on disk.
+pub fn switch_layout_package<A: ShellLayoutAdapter, P: LayoutPackageManager>(
+    adapter: &A,
+    pkg_mgr: &P,
+    next_id_or_alias: &str,
+) -> Result<LayoutSwitchReport, String> {
+    let previous_id = adapter
+        .current_layout_id()
+        .unwrap_or_else(|_| DEFAULT_LAYOUT_ID.into());
+    let all = adapter.list_layouts()?;
+    let next = builtin_layout(next_id_or_alias)
+        .or_else(|| all.iter().find(|l| l.id == next_id_or_alias).cloned())
+        .ok_or_else(|| format!("unknown OSmund layout: {}", next_id_or_alias.trim()))?;
+    let prev_pkg = builtin_layout(&previous_id)
+        .or_else(|| all.iter().find(|l| l.id == previous_id).cloned())
+        .and_then(|l| l.package_id);
+
+    let mut installed_package: Option<String> = None;
+    if let Some(pkg) = next.package_id.as_deref() {
+        if !pkg_mgr.is_installed(pkg) {
+            pkg_mgr.install_package(pkg)?;
+            installed_package = Some(pkg.to_string());
+        }
+    }
+
+    if let Err(err) = adapter.apply_layout(&next) {
+        if let Some(ref newly_installed) = installed_package {
+            let _ = pkg_mgr.uninstall_package(newly_installed);
+        }
+        return Err(err);
+    }
+
+    let mut uninstalled_package: Option<String> = None;
+    if let Some(old_pkg) = prev_pkg {
+        if next.package_id.as_deref() != Some(old_pkg.as_str()) && pkg_mgr.is_installed(&old_pkg) {
+            pkg_mgr.uninstall_package(&old_pkg)?;
+            uninstalled_package = Some(old_pkg);
+        }
+    }
+
+    Ok(LayoutSwitchReport {
+        previous_id,
+        active_id: next.id,
+        installed_package,
+        uninstalled_package,
+    })
 }
 
 /// Zero-`dyn` helper that resolves a built-in layout (or alias like `"win11"` / `"mac"`)
@@ -679,5 +772,96 @@ mod tests {
         assert_eq!(adapter.list_layouts().unwrap().len(), 6);
         adapter.remove_addon_layout("kde-plasma").unwrap();
         assert_eq!(adapter.list_layouts().unwrap().len(), 5);
+    }
+
+    #[test]
+    fn atomic_layout_package_switch_installs_activates_uninstalls_and_rolls_back_on_error() {
+        use std::cell::Cell;
+        use std::collections::BTreeSet;
+
+        struct MockPkgMgr {
+            installed: RefCell<BTreeSet<String>>,
+            fail_install: Cell<bool>,
+        }
+        impl LayoutPackageManager for MockPkgMgr {
+            fn is_installed(&self, pkg: &str) -> bool {
+                self.installed.borrow().contains(pkg)
+            }
+            fn install_package(&self, pkg: &str) -> Result<(), String> {
+                if self.fail_install.get() {
+                    return Err("network offline".into());
+                }
+                self.installed.borrow_mut().insert(pkg.to_string());
+                Ok(())
+            }
+            fn uninstall_package(&self, pkg: &str) -> Result<(), String> {
+                self.installed.borrow_mut().remove(pkg);
+                Ok(())
+            }
+        }
+
+        struct FailingAdapter {
+            current: RefCell<String>,
+            fail_apply: Cell<bool>,
+        }
+        impl ShellLayoutAdapter for FailingAdapter {
+            fn apply_layout(&self, spec: &LayoutSpec) -> Result<(), String> {
+                if self.fail_apply.get() {
+                    return Err("compositor rejected".into());
+                }
+                *self.current.borrow_mut() = spec.id.clone();
+                Ok(())
+            }
+            fn current_layout_id(&self) -> Result<String, String> {
+                Ok(self.current.borrow().clone())
+            }
+            fn list_layouts(&self) -> Result<Vec<LayoutSpec>, String> {
+                Ok(builtin_layouts())
+            }
+            fn install_addon_layout(&self, _spec: &LayoutSpec) -> Result<(), String> {
+                Ok(())
+            }
+            fn remove_addon_layout(&self, _id: &str) -> Result<(), String> {
+                Ok(())
+            }
+        }
+
+        let adapter = FailingAdapter {
+            current: RefCell::new(DEFAULT_LAYOUT_ID.into()),
+            fail_apply: Cell::new(false),
+        };
+        let pkgs = MockPkgMgr {
+            installed: RefCell::new(BTreeSet::new()),
+            fail_install: Cell::new(false),
+        };
+
+        // 1. Switch osmund -> windows-11 installs osmund-layout-windows
+        let r1 = switch_layout_package(&adapter, &pkgs, "windows-11").unwrap();
+        assert_eq!(r1.active_id, "windows-11");
+        assert_eq!(r1.installed_package.as_deref(), Some(LAYOUT_PACKAGE_WINDOWS));
+        assert_eq!(r1.uninstalled_package, None);
+        assert!(pkgs.is_installed(LAYOUT_PACKAGE_WINDOWS));
+
+        // 2. Switch windows-11 -> macos installs macos AND uninstalls windows (zero bloat)
+        let r2 = switch_layout_package(&adapter, &pkgs, "macos").unwrap();
+        assert_eq!(r2.active_id, "macos");
+        assert_eq!(r2.installed_package.as_deref(), Some(LAYOUT_PACKAGE_MACOS));
+        assert_eq!(r2.uninstalled_package.as_deref(), Some(LAYOUT_PACKAGE_WINDOWS));
+        assert!(pkgs.is_installed(LAYOUT_PACKAGE_MACOS));
+        assert!(!pkgs.is_installed(LAYOUT_PACKAGE_WINDOWS));
+
+        // 3. Apply failure rolls back newly installed ubuntu package and keeps macos active
+        adapter.fail_apply.set(true);
+        assert!(switch_layout_package(&adapter, &pkgs, "ubuntu").is_err());
+        assert!(!pkgs.is_installed(LAYOUT_PACKAGE_UBUNTU));
+        assert!(pkgs.is_installed(LAYOUT_PACKAGE_MACOS));
+        assert_eq!(adapter.current_layout_id().unwrap(), "macos");
+
+        // 4. Switch macos -> built-in osmund cleanly removes macos package (zero packages on disk)
+        adapter.fail_apply.set(false);
+        let r4 = switch_layout_package(&adapter, &pkgs, "osmund").unwrap();
+        assert_eq!(r4.installed_package, None);
+        assert_eq!(r4.uninstalled_package.as_deref(), Some(LAYOUT_PACKAGE_MACOS));
+        assert!(pkgs.installed.borrow().is_empty());
     }
 }

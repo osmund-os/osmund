@@ -6,7 +6,7 @@
 # Primary packages:
 #   - osmund-core        : base CLI, hardware tuning, memory/ZRAM, recovery, sync, APT domain migration
 #   - osmund-desktop     : Hyprland + shared core/ui/quickshell + core/themes/manifest.json + community themes, cursors, Plymouth splash, greetd
-#   - osmund-security    : zero-telemetry privacy controls, Trivy/USN/KEV scanner, CE+ v3.3.1 hardening
+#   - osmund-security    : zero-telemetry privacy controls, Trivy/USN/KEV scanner, security hardening
 #   - osmund-ai          : local AI hub, 4-tier GGUF splitter, MCP server, Wayland computer control
 #   - osmund-phone       : OPTIONAL opt-in phone companion & polkit approval agent (NOT installed by default)
 #   - osmund-workstation : meta-package pulling in core, desktop, security & AI (Suggests: osmund-phone only)
@@ -24,12 +24,15 @@ CORE_DIR="${REPO_ROOT}/core"
 OVERLAY_DIR="${LINUX_DIR}/overlay"
 OUT_DIR="${1:-${LINUX_DIR}/build/debs}"
 
-# Monotonically increasing version tied to git commit count (or CI run number on shallow clones)
-# so `apt upgrade` always detects and installs newer OSmund releases automatically.
-REV_COUNT="$(git -C "${REPO_ROOT}" rev-list --count HEAD 2>/dev/null || echo 1)"
-if [[ "${REV_COUNT}" -le 1 && -n "${GITHUB_RUN_NUMBER:-}" ]]; then
-  REV_COUNT="${GITHUB_RUN_NUMBER}"
+# Monotonically increasing version tied to git commit count (or CI run number on shallow clones),
+# offset above the legacy obuntu repo (r1393) and v1.0.0 release (r1500) so `apt upgrade`
+# always detects and installs newer OSmund monorepo releases automatically.
+REV_BASE=1500
+RAW_REV_COUNT="$(git -C "${REPO_ROOT}" rev-list --count HEAD 2>/dev/null || echo 1)"
+if [[ "${RAW_REV_COUNT}" -le 1 && -n "${GITHUB_RUN_NUMBER:-}" ]]; then
+  RAW_REV_COUNT="${GITHUB_RUN_NUMBER}"
 fi
+REV_COUNT=$((REV_BASE + RAW_REV_COUNT))
 PKG_VERSION="${OSMUND_PKG_VERSION:-${OBUNTU_PKG_VERSION:-26.04.1+r${REV_COUNT}~26.04}}"
 
 # Package tracked overlay files in git checkouts (unless OSMUND_ALLOW_UNTRACKED=1 locally),
@@ -504,7 +507,7 @@ exit 0
             "wtype, grim, slurp, jq, python3-dbus"
         ),
         "recommends": "obuntu-flea, hyprland-plugin-hyprbars, python3-pil, pulseaudio-utils, ghostty, network-manager-openvpn, libsecret-tools, vainfo, aardvark-dns",
-        "suggests": "mpv, ddcutil, uidmap",
+        "suggests": "mpv, ddcutil, uidmap, osmund-layout-windows, osmund-layout-macos, osmund-layout-omarchy, osmund-layout-ubuntu",
         "provides": f"obuntu-desktop (= {version})",
         "breaks": f"obuntu-desktop (<< {version})",
         "replaces": f"obuntu-desktop (<< {version})",
@@ -543,8 +546,8 @@ exit 0
         "provides": f"obuntu-security (= {version})",
         "breaks": f"obuntu-security (<< {version})",
         "replaces": f"obuntu-security (<< {version})",
-        "description": "OSmund zero-telemetry privacy controls, Trivy/USN/KEV scanner & CE+ v3.3.1 diagnostics\n"
-                       " Turns off known Canonical, browser and CLI telemetry and runs Cyber Essentials Plus checks.",
+        "description": "OSmund zero-telemetry privacy controls, Trivy/USN/KEV scanner & security checks\n"
+                       " Turns off known Canonical, browser and CLI telemetry and checks security settings.",
         "postinst": """#!/bin/sh
 set -e
 if [ "$1" = "configure" ]; then
@@ -905,7 +908,138 @@ with tempfile.TemporaryDirectory(prefix="osmund-debs-") as td:
         out_deb = out_dir / f"{legacy_name}_{version}_all.deb"
         build_jobs.append(("old", pkg_root, out_deb, f"transitional -> {pkg_name}"))
 
-    # 3. Compress & assemble all 12 .deb archives concurrently
+    # 2b. Stage the 4 modular install-on-switch / uninstall-on-change layout add-on .debs
+    # Layout specs & QML modules live in core/layouts/ (single source of truth for Linux & Windows);
+    # os/linux/ only supplies the Linux/Hyprland compositor delta (hyprland.conf).
+    LAYOUT_PACKS = {
+        "osmund-layout-windows": {
+            "layout_id": "windows-11",
+            "provides": f"osmund-layout-windows-11 (= {version})",
+            "description": "OSmund modular 1:1 Windows 11 desktop layout pack\n"
+                           " Lightweight install-on-switch layout pack providing the 48px centered bottom\n"
+                           " taskbar, Start menu, right window controls, and Snap-ready Hyprland rules.\n"
+                           " Automatically uninstalled by `osmund layout` when switching to another layout.",
+            "hyprland_conf": (
+                "# OSmund modular layout pack: Windows 11 (1:1)\n"
+                "# Installed on demand by `osmund layout set windows-11`; purged on switch.\n"
+                "decoration {\n"
+                "    rounding = 8\n"
+                "}\n"
+                "general {\n"
+                "    gaps_in = 0\n"
+                "    gaps_out = 0\n"
+                "    border_size = 1\n"
+                "}\n"
+                "# Windows 11 Snap-style keyboard assist (Super+Arrows)\n"
+                "bind = SUPER, Left, movewindow, l\n"
+                "bind = SUPER, Right, movewindow, r\n"
+                "bind = SUPER, Up, fullscreen, 1\n"
+                "bind = SUPER, Down, togglefloating\n"
+            ),
+        },
+        "osmund-layout-macos": {
+            "layout_id": "macos",
+            "provides": None,
+            "description": "OSmund modular 1:1 macOS desktop layout pack\n"
+                           " Lightweight install-on-switch layout pack providing the 26px top menu bar,\n"
+                           " floating Liquid Glass bottom dock, left traffic-light titlebar dots, and\n"
+                           " Spotlight launcher rules. Automatically uninstalled when switching layouts.",
+            "hyprland_conf": (
+                "# OSmund modular layout pack: macOS (1:1)\n"
+                "# Installed on demand by `osmund layout set macos`; purged on switch.\n"
+                "decoration {\n"
+                "    rounding = 12\n"
+                "}\n"
+                "general {\n"
+                "    gaps_in = 8\n"
+                "    gaps_out = 12\n"
+                "    border_size = 1\n"
+                "}\n"
+            ),
+        },
+        "osmund-layout-omarchy": {
+            "layout_id": "omarchy",
+            "provides": None,
+            "description": "OSmund modular Omarchy keyboard-first tiling layout pack\n"
+                           " Lightweight install-on-switch layout pack providing a flush 24px top bar,\n"
+                           " zero dock, pure dwindle tiling, and no titlebars.\n"
+                           " Automatically uninstalled by `osmund layout` when switching to another layout.",
+            "hyprland_conf": (
+                "# OSmund modular layout pack: Omarchy (tiling)\n"
+                "# Installed on demand by `osmund layout set omarchy`; purged on switch.\n"
+                "decoration {\n"
+                "    rounding = 4\n"
+                "}\n"
+                "general {\n"
+                "    layout = dwindle\n"
+                "    gaps_in = 4\n"
+                "    gaps_out = 8\n"
+                "    border_size = 2\n"
+                "}\n"
+            ),
+        },
+        "osmund-layout-ubuntu": {
+            "layout_id": "ubuntu",
+            "provides": None,
+            "description": "OSmund modular classic Ubuntu desktop layout pack\n"
+                           " Lightweight install-on-switch layout pack providing a 28px top bar,\n"
+                           " full-height left vertical dock rail, and right window controls.\n"
+                           " Automatically uninstalled by `osmund layout` when switching to another layout.",
+            "hyprland_conf": (
+                "# OSmund modular layout pack: Ubuntu\n"
+                "# Installed on demand by `osmund layout set ubuntu`; purged on switch.\n"
+                "decoration {\n"
+                "    rounding = 8\n"
+                "}\n"
+                "general {\n"
+                "    gaps_in = 4\n"
+                "    gaps_out = 6\n"
+                "    border_size = 1\n"
+                "}\n"
+            ),
+        },
+    }
+
+    for lp_pkg, lp_meta in LAYOUT_PACKS.items():
+        lid = lp_meta["layout_id"]
+        pkg_root = td_path / lp_pkg
+        debian_dir = pkg_root / "DEBIAN"
+        pack_dir = pkg_root / "usr/share/osmund/layout-packs" / lid
+        debian_dir.mkdir(parents=True)
+        pack_dir.mkdir(parents=True)
+
+        lsrc = core_dir / "layouts" / f"{lid}.json"
+        assert lsrc.is_file(), f"Missing canonical layout manifest {lsrc}"
+        shutil.copy2(lsrc, pack_dir / "layout.json")
+        os.chmod(pack_dir / "layout.json", 0o644)
+        qsrc = core_dir / "layouts" / "modules" / lid / "LayoutModule.qml"
+        assert qsrc.is_file(), f"Missing shared core layout QML module {qsrc}"
+        shutil.copy2(qsrc, pack_dir / "LayoutModule.qml")
+        os.chmod(pack_dir / "LayoutModule.qml", 0o644)
+        (pack_dir / "hyprland.conf").write_text(lp_meta["hyprland_conf"], encoding="utf-8")
+        os.chmod(pack_dir / "hyprland.conf", 0o644)
+
+        lp_bytes = sum(p.stat().st_size for p in pack_dir.iterdir() if p.is_file())
+        lp_kb = max(1, (lp_bytes + 1023) // 1024)
+        control = (
+            f"Package: {lp_pkg}\n"
+            f"Version: {version}\n"
+            f"Section: x11\n"
+            f"Priority: optional\n"
+            f"Architecture: all\n"
+            f"Installed-Size: {lp_kb}\n"
+            f"Maintainer: OSmund Maintainers <security@osmund.uk>\n"
+            f"Homepage: https://osmund.uk\n"
+            f"Depends: osmund-desktop (= {version})\n"
+            + (f"Provides: {lp_meta['provides']}\n" if lp_meta.get("provides") else "")
+            + f"Description: {lp_meta['description']}\n"
+        )
+        (debian_dir / "control").write_text(control, encoding="utf-8")
+
+        out_deb = out_dir / f"{lp_pkg}_{version}_all.deb"
+        build_jobs.append(("layout", pkg_root, out_deb, f"modular layout -> {lid}"))
+
+    # 3. Compress & assemble all .deb archives concurrently
     max_workers = min(len(build_jobs), max(2, os.cpu_count() or 4))
     with concurrent.futures.ThreadPoolExecutor(max_workers=max_workers) as pool:
         futs = [(kind, out_deb, note, pool.submit(build_deb, pkg_root, out_deb)) for kind, pkg_root, out_deb, note in build_jobs]
@@ -913,13 +1047,16 @@ with tempfile.TemporaryDirectory(prefix="osmund-debs-") as td:
             fut.result()
             if kind == "deb":
                 print(f"  [deb] {out_deb.name:52s} ({note}, {out_deb.stat().st_size // 1024:5d} KiB)")
+            elif kind == "layout":
+                print(f"  [lay] {out_deb.name:52s} ({note}, {out_deb.stat().st_size // 1024:5d} KiB)")
             else:
                 print(f"  [old] {out_deb.name:52s} ({note})")
 
 if skipped_untracked:
     print(f"[osmund-debs] Left out {skipped_untracked} untracked overlay file(s).", file=sys.stderr)
 print(
-    f"[osmund-debs] Built {len(PACKAGES)} osmund-* + {len(PACKAGES)} transitional obuntu-* packages "
+    f"[osmund-debs] Built {len(PACKAGES)} osmund-* + {len(PACKAGES)} transitional obuntu-* + "
+    f"{len(LAYOUT_PACKS)} modular osmund-layout-* packages "
     f"from {total_files} overlay files + {shared_core_files} shared core/ files "
     f"({skipped_postinst} postinst-managed, {skipped_dev_tests} dev-only test files stripped)."
 )

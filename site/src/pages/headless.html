@@ -1,131 +1,34 @@
-<section class="subhero">
-  <div class="container subhero-inner">
-    <span class="eyebrow">OSmund Headless &middot; Agent-First Linux Nodes</span>
-    <h1 class="page-title">&lt;400 MB RAM. Zero Public Ports. Built for Autonomous Agents.</h1>
-    <p class="lead">
-      Turn any spare bare-metal PC or rented cloud VPS (<code>amd64</code> &amp; <code>arm64</code>)
-      into a sovereign, self-healing AI worker node on untouched Ubuntu 26.04 LTS &mdash; with
-      Tailscale-only access, non-root Bubblewrap sandboxes, LUKS2 + TPM2, and Cyber Essentials Plus intact.
-    </p>
-    <div class="hero-actions">
-      <a class="btn btn--primary" href="/download/#headless-install">Copy VPS One-Liner</a>
-      <a class="btn btn--secondary" href="/ai/">Explore Local AI &amp; MCP</a>
-    </div>
-  </div>
-</section>
+<section class="hero"><div class="w hero-in">
+  <h1 class="up">A quiet home for your AI agents</h1>
+  <p class="lead up d1">Put OSmund on a spare PC or a rented server and let agents work there instead of on your own computer. No screen, no desktop, just Ubuntu 26.04 LTS and what they need.</p>
+  <div class="btns up d2"><a class="btn" href="/download/#headless-install">Set one up</a><a class="btn soft" href="https://github.com/osmund-os/osmund/tree/main/os/headless">See the code</a></div>
+</div></section>
 
-<section class="section section--tight">
-  <div class="container">
-    <div class="metric-strip">
-      <div class="metric-tile">
-        <strong>&lt;400 MB</strong>
-        <span>Idle RAM with zero GUI overhead</span>
-      </div>
-      <div class="metric-tile">
-        <strong>0 Ports</strong>
-        <span>Tailscale-only inbound (default-deny WAN)</span>
-      </div>
-      <div class="metric-tile">
-        <strong>bwrap</strong>
-        <span>Non-root Bubblewrap agent sandboxes</span>
-      </div>
-      <div class="metric-tile">
-        <strong>LUKS2</strong>
-        <span>Full-disk encryption + optional TPM2 unlock</span>
-      </div>
-    </div>
-  </div>
-</section>
+<section class="sec"><div class="w two">
+  <div class="stack"><h2>It barely uses the machine</h2><p class="lead">Our test server used 139 MB of memory while idle, so an old PC or the cheapest server you can rent has plenty left for the actual work.</p><p class="t">Measured in a virtual machine with nothing else running.</p></div>
+  <ul class="ticks">
+    <li><b>Nothing open to the internet.</b> You reach it over your own Tailscale network.</li>
+    <li><b>A sandbox for each agent.</b> One can’t read another’s files, or yours.</li>
+    <li><b>Restarts wait their turn.</b> A kernel update holds off until running jobs have finished.</li>
+    <li><b>It can undo a bad update.</b> If the server doesn’t start properly, it goes back to the last snapshot.</li>
+  </ul>
+</div></section>
 
-<section class="section section--surface">
-  <div class="container">
-    <div class="section-heading">
-      <span class="eyebrow">Architectural Comparison</span>
-      <h2>Designed From First Principles for Both Spare PCs &amp; Cloud VPSs</h2>
-      <p>
-        Inspired by the practical ergonomics of dedicated agent-worker setups, without sacrificing
-        encryption, least privilege, or enterprise Ubuntu compliance.
-      </p>
-    </div>
+<section class="sec"><div class="w">
+  <div class="stack intro"><h2>How it compares</h2><p class="lead">You can do this with a plain server too. This is what we have done for you.</p></div>
+  <div class="table"><table>
+    <thead><tr><th></th><th>A plain Ubuntu server</th><th>OSmund Headless</th></tr></thead>
+    <tbody>
+      <tr><td class="us">Getting in</td><td>SSH, usually open to the internet</td><td class="us">SSH over Tailscale only</td></tr>
+      <tr><td class="us">Agents</td><td>Run as your user unless you separate them</td><td class="us">Each has its own sandbox and workspace</td></tr>
+      <tr><td class="us">Using a browser</td><td>You set up a display yourself</td><td class="us">A private virtual screen for each agent</td></tr>
+      <tr><td class="us">Updates</td><td>May restart in the middle of a job</td><td class="us">Restart waits for jobs to finish</td></tr>
+      <tr><td class="us">Disk encryption</td><td>Up to you</td><td class="us">Offered on your own hardware, with TPM unlock if it has one</td></tr>
+      <tr><td class="us">Local AI</td><td>You install and tune it</td><td class="us">Optional, and asleep until something asks for it</td></tr>
+    </tbody>
+  </table></div>
+</div></section>
 
-    <div class="table-wrap">
-      <table class="data-table">
-        <thead>
-          <tr>
-            <th>Capability</th>
-            <th>Typical Spare-PC Worker</th>
-            <th>Declarative Nix VPS</th>
-            <th>OSmund Headless</th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr>
-            <td><strong>Base OS</strong></td>
-            <td>Ubuntu Server</td>
-            <td>NixOS (replaces distro)</td>
-            <td class="col-highlight">Untouched Ubuntu 26.04 LTS (<code>osmund-*</code> APT, Qualys/CE+ native)</td>
-          </tr>
-          <tr>
-            <td><strong>Targets</strong></td>
-            <td>Spare local PC only</td>
-            <td>Rented VPS only</td>
-            <td class="col-highlight">Both spare bare-metal PCs &amp; cloud VPS/GPU nodes (<code>amd64</code> + <code>arm64</code>)</td>
-          </tr>
-          <tr>
-            <td><strong>Security &amp; Disk</strong></td>
-            <td>Unencrypted disk, passwordless root</td>
-            <td>Tailscale-only, non-root</td>
-            <td class="col-highlight">Zero public TCP ports (Tailscale-only) + Non-root Bubblewrap + LUKS2 / TPM2</td>
-          </tr>
-          <tr>
-            <td><strong>Parallel Displays</strong></td>
-            <td>Per-agent X11 + VNC</td>
-            <td>Virtual screens + Playwright</td>
-            <td class="col-highlight">Per-agent headless Wayland virtual outputs sharing <code>osmund-mcp</code> + <code>waypilot-core</code></td>
-          </tr>
-          <tr>
-            <td><strong>Self-Healing</strong></td>
-            <td>Manual reinstall on break</td>
-            <td>Boot rollback + MCP alerts</td>
-            <td class="col-highlight">Btrfs GRUB rollback + deferred restarts until runs finish + OSmund Doctor MCP alerts</td>
-          </tr>
-          <tr>
-            <td><strong>Local AI</strong></td>
-            <td>External APIs</td>
-            <td>External APIs</td>
-            <td class="col-highlight">Built-in <code>osmund-llm</code> 4-tier GPU/RAM/NVMe router sleeping at 0% idle</td>
-          </tr>
-        </tbody>
-      </table>
-    </div>
-  </div>
-</section>
+<section class="sec"><div class="w"><div class="stack" style="max-width:900px;gap:32px"><h2>Still early</h2><p class="say"><b>You build it from the source code for now.</b> We are working on a ready-made download. <b>Try it on a server you can afford to wipe</b>, and keep another way in, because it closes the ordinary SSH port.</p></div></div></section>
 
-<section class="section">
-  <div class="container grid-2" style="align-items: start;">
-    <div>
-      <span class="eyebrow">Four Hardened Pillars</span>
-      <h2 style="font-size: clamp(1.6rem, 2.8vw, 2.2rem); margin-top: 14px;">
-        Zero Agent Friction Without Giving Up Root.
-      </h2>
-      <ul class="check-list" style="margin-top: 18px;">
-        <li><strong>Tailscale-Only Attack Surface:</strong> <code>ufw</code>/<code>nftables</code> default-deny inbound; SSH and agent control bind exclusively to <code>tailscale0</code>.</li>
-        <li><strong>Tuned for Long Agent Runs:</strong> High <code>inotify</code> limits, sleep disabled, performance governor, <code>zswap</code> + <code>systemd-oomd</code> protecting the agent daemon, rootless Podman, and fast CLI tools (<code>fd</code>, <code>rg</code>, <code>jq</code>, <code>bat</code>).</li>
-        <li><strong>Per-Agent Private Virtual Sessions:</strong> Each concurrent agent gets its own headless Wayland output and isolated Chromium/Brave CDP loopback port &mdash; zero cursor fights.</li>
-        <li><strong>Deferred-Restart Self-Healing:</strong> 4-hourly security updates defer kernel reboots until active agent runs finish; <code>osmund-doctor-core</code> surfaces OOM kills, disk pressure, and failed units over MCP.</li>
-      </ul>
-    </div>
-
-    <div class="code-block">
-      <div class="code-block-header">
-        <span>Rented VPS (amd64 / arm64) &mdash; Single-Command Provisioning</span>
-        <button type="button" class="copy-btn" data-copy-target="headless-vps-cmd">Copy</button>
-      </div>
-      <pre id="headless-vps-cmd">curl -fsSL https://osmund.uk/headless | sudo bash
-
-# Or generate an unattended bare-metal USB image
-# pre-seeded with your SSH key &amp; Tailscale auth key:
-osmund headless make-usb --ssh-key ~/.ssh/id_ed25519.pub</pre>
-    </div>
-  </div>
-</section>
+<section class="close"><div class="w"><h2>Put that old PC to work</h2><div class="btns"><a class="btn" href="/download/#headless-install">Set one up</a><a class="btn soft" href="/ai/">How our AI safety works</a></div></div></section>

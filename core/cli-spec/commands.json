@@ -4,7 +4,7 @@
   "commands": {
     "status": "Show OS delta status, RAM/idle metrics, active theme, and security posture.",
     "doctor": "Diagnose and repair (--fix) shell, MCP registration, themes, and policies.",
-    "audit": "Run Cyber Essentials Plus v3.3.1 checks (--ce-plus) and export evidence.",
+    "audit": "Check security settings against the Cyber Essentials controls (--ce-plus) and export a report. Not a certification.",
     "theme": "Switch coordinated dark/light themes (osmund theme dark | light | <id>).",
     "layout": "Switch or manage declarative desktop layouts (osmund layout list | set <id> | current | install <url|path> | remove <id>).",
     "mcp": "Start local/computer MCP servers or register across AI clients (osmund mcp register).",

@@ -11,6 +11,7 @@ pub mod browsers;
 pub mod display_safe_area;
 pub mod driver_prune;
 pub mod flea_compat;
+pub mod flea_picker;
 pub mod footprint;
 pub mod hotkeys;
 pub mod ipc;

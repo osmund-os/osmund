@@ -324,12 +324,21 @@ for p in thunar mpv imv zathura xarchiver libreoffice-writer gimp neovim brave-b
 done
 pass "Bare = desktop + Flea + Ghostty, no Thunar or extra apps"
 export OBUNTU_SETUP_CHOICES="${WORK}/setup-choices" OBUNTU_PENDING_FILE="${WORK}/pending" OBUNTU_APPS_INCOMPLETE="${WORK}/incomplete"
+# Isolate obuntu-apps-setup dry-run planning from packages already installed on the host
+# (e.g. clamav/rkhunter/firefox on a developer workstation), so dry-run assertions are deterministic.
+NO_PKGS_BIN="${WORK}/no-pkgs-bin"
+mkdir -p "${NO_PKGS_BIN}"
+cat > "${NO_PKGS_BIN}/dpkg-query" <<'EOF'
+#!/usr/bin/env bash
+exit 1
+EOF
+chmod +x "${NO_PKGS_BIN}/dpkg-query"
 printf 'SET=standard\nBROWSER=firefox\nADDONS=office,bogus,dev\nASKED=installer\nX=$(touch %s/pwned)\n' "${WORK}" > "${OBUNTU_SETUP_CHOICES}"
 out="$(bash "${APPS}" show)"
 grep -qx 'addons=office,dev' <<<"${out}" && grep -qx 'browser=firefox' <<<"${out}" \
   && pass "choices file parsed, unknown add-ons dropped" || fail "choices parse: ${out}"
 [[ ! -e "${WORK}/pwned" ]] && pass "choices file is never executed" || fail "choices file was executed"
-out="$(bash "${APPS}" install-system --dry-run 2>&1)"
+out="$(PATH="${NO_PKGS_BIN}:${PATH}" bash "${APPS}" install-system --dry-run 2>&1)"
 grep -q 'packages.mozilla.org' <<<"${out}" && pass "Firefox comes from Mozilla's APT repo" || fail "no Mozilla repo: ${out}"
 grep -q 'everyday viewers' <<<"${out}" && grep -q 'add-on: office' <<<"${out}" \
   && pass "install-system plans Standard + add-ons" || fail "install-system plan: ${out}"
@@ -338,10 +347,10 @@ bash "${APPS}" system --set mega --browser zen --dry-run >/dev/null 2>&1 && fail
 bash "${APPS}" system --set bare --files nautilus --browser zen --dry-run >/dev/null 2>&1 && fail "accepted an unknown file manager" || pass "rejects unknown file managers"
 bash "${APPS}" system --set bare --browser netscape --dry-run >/dev/null 2>&1 && fail "accepted an unknown browser" || pass "rejects unknown browsers"
 # File manager swap: Flea (default) vs Thunar
-out_flea="$(OBUNTU_SYS_MIMEAPPS="${WORK}/mimeapps.list" bash "${APPS}" system --set bare --files flea --browser none --dry-run 2>&1)"
+out_flea="$(PATH="${NO_PKGS_BIN}:${PATH}" OBUNTU_SYS_MIMEAPPS="${WORK}/mimeapps.list" bash "${APPS}" system --set bare --files flea --browser none --dry-run 2>&1)"
 grep -q 'Installing file manager: Flea' <<<"${out_flea}" && grep -q '^inode/directory=com.thisisgm.flea.desktop$' <<<"${out_flea}" \
   && pass "FILES=flea installs Flea and sets system inode/directory" || fail "FILES=flea plan: ${out_flea}"
-out_thunar="$(OBUNTU_SYS_MIMEAPPS="${WORK}/mimeapps.list" bash "${APPS}" system --set bare --files thunar --browser none --dry-run 2>&1)"
+out_thunar="$(PATH="${NO_PKGS_BIN}:${PATH}" OBUNTU_SYS_MIMEAPPS="${WORK}/mimeapps.list" bash "${APPS}" system --set bare --files thunar --browser none --dry-run 2>&1)"
 grep -q 'Installing file manager: Thunar' <<<"${out_thunar}" && grep -q '^inode/directory=thunar.desktop$' <<<"${out_thunar}" \
   && pass "FILES=thunar installs Thunar and sets system inode/directory" || fail "FILES=thunar plan: ${out_thunar}"
 # Ladybird: the Ladybird project's own APT repo with a pinned key, and the chosen browser
@@ -349,7 +358,7 @@ grep -q 'Installing file manager: Thunar' <<<"${out_thunar}" && grep -q '^inode/
 grep -q '4F3D5DFE64EBD9BB35D58FBDCF9EF7324C4B27AE' "${APPS}" && grep -q 'https://apt.ladybird.org/' "${APPS}" \
   && pass "Ladybird comes from apt.ladybird.org with a pinned key" || fail "no pinned Ladybird repo"
 printf 'SET=bare\nBROWSER=ladybird\nADDONS=\nASKED=installer\n' > "${OBUNTU_SETUP_CHOICES}"
-out="$(OBUNTU_SYS_MIMEAPPS="${WORK}/mimeapps.list" bash "${APPS}" install-system --dry-run 2>&1)"
+out="$(PATH="${NO_PKGS_BIN}:${PATH}" OBUNTU_SYS_MIMEAPPS="${WORK}/mimeapps.list" bash "${APPS}" install-system --dry-run 2>&1)"
 grep -q "write ${WORK}/mimeapps.list" <<<"${out}" && grep -q '^x-scheme-handler/https=org.ladybird.Ladybird.desktop$' <<<"${out}" \
   && grep -q '^text/html=org.ladybird.Ladybird.desktop$' <<<"${out}" \
   && pass "chosen browser becomes the system default" || fail "system default browser: ${out}"
@@ -375,19 +384,19 @@ OBUNTU_AUTOINSTALL="${WORK}/autoinstall.yaml" OBI_USERNAME=av OBI_HOSTNAME=av-bo
 grep -q 'Antivirus & malware protection (optional)' "${INSTALLER}" && grep -q 'Off: nothing installed (default)' "${INSTALLER}" \
   && pass "the guided installer asks about antivirus, Off first" || fail "no antivirus question in the installer"
 printf 'SET=bare\nBROWSER=none\nADDONS=\nASKED=installer\n' > "${OBUNTU_SETUP_CHOICES}"
-out="$(OBUNTU_MALWARE_MODE_FILE="${WORK}/none" bash "${APPS}" install-system --dry-run 2>&1)"
+out="$(PATH="${NO_PKGS_BIN}:${PATH}" OBUNTU_MALWARE_MODE_FILE="${WORK}/none" bash "${APPS}" install-system --dry-run 2>&1)"
 grep -qi 'clamav\|obuntu-malware' <<<"${out}" && fail "antivirus planned without being chosen: ${out}" || pass "antivirus is off unless chosen"
 printf 'SET=bare\nBROWSER=none\nADDONS=malware-light\nASKED=installer\n' > "${OBUNTU_SETUP_CHOICES}"
-out="$(OBUNTU_MALWARE_MODE_FILE="${WORK}/none" bash "${APPS}" install-system --dry-run 2>&1)"
+out="$(PATH="${NO_PKGS_BIN}:${PATH}" OBUNTU_MALWARE_MODE_FILE="${WORK}/none" bash "${APPS}" install-system --dry-run 2>&1)"
 grep -q 'install -y --no-install-recommends clamav clamav-freshclam rkhunter' <<<"${out}" && ! grep -q clamav-daemon <<<"${out}" \
   && grep -q 'obuntu-malware root-mode light' <<<"${out}" && pass "Light installs ClamAV + rkhunter without the daemon, then switches Light on" || fail "Light plan: ${out}"
 printf 'SET=bare\nBROWSER=none\nADDONS=malware-light,malware-full\nASKED=installer\n' > "${OBUNTU_SETUP_CHOICES}"
-out="$(OBUNTU_MALWARE_MODE_FILE="${WORK}/none" bash "${APPS}" install-system --dry-run 2>&1)"
+out="$(PATH="${NO_PKGS_BIN}:${PATH}" OBUNTU_MALWARE_MODE_FILE="${WORK}/none" bash "${APPS}" install-system --dry-run 2>&1)"
 grep -q 'clamav-daemon' <<<"${out}" && grep -q 'obuntu-malware root-mode full' <<<"${out}" && ! grep -q 'root-mode light' <<<"${out}" \
   && pass "Full wins when both are set" || fail "Full plan: ${out}"
 echo malware-light-on > "${WORK}/mode-now"; echo light > "${WORK}/mode-now"
 printf 'SET=bare\nBROWSER=none\nADDONS=malware-light\nASKED=installer\n' > "${OBUNTU_SETUP_CHOICES}"
-out="$(OBUNTU_MALWARE_MODE_FILE="${WORK}/mode-now" bash "${APPS}" install-system --dry-run 2>&1)"
+out="$(PATH="${NO_PKGS_BIN}:${PATH}" OBUNTU_MALWARE_MODE_FILE="${WORK}/mode-now" bash "${APPS}" install-system --dry-run 2>&1)"
 grep -q 'root-mode' <<<"${out}" && fail "re-ran the mode switch although Light is already on" || pass "already-on antivirus is not reinstalled"
 
 echo "--- Offline finish-install queue & customizer self-copy guard ---"
@@ -594,12 +603,14 @@ grep -qx 'cage' <<<"$(bash "${PROV}" --print-packages amd64 all live-gui)" \
   && ! grep -qx 'cage' <<<"$(bash "${PROV}" --print-packages amd64 all core)" \
   && pass "cage is bundled ONLY in ISO offline pool (live-gui), never in target core" \
   || fail "cage tier mismatch in --print-packages"
-for p in quickshell qt6-wayland python3; do
+grep -qxE '(osmund-shell|quickshell)' <<<"$(bash "${PROV}" --print-packages amd64 all core)" \
+  || fail "ISO offline pool missing osmund-shell / quickshell"
+for p in qt6-wayland python3; do
   grep -qx "$p" <<<"$(bash "${PROV}" --print-packages amd64 all core)" \
     || fail "ISO offline pool missing ${p}"
 done
-pass "quickshell, qt6-wayland & python3 present for offline live ISO GUI"
-grep -q 'Install Obuntu (Graphical Setup — Ubuntu 26.04.1 LTS + Hyprland + LUKS2 + CE+)' "${ROOT_DIR}/iso/grub/grub.cfg" \
+pass "osmund-shell (quickshell), qt6-wayland & python3 present for offline live ISO GUI"
+grep -q 'Install OSmund (Graphical Setup — Ubuntu 26.04.1 LTS + Hyprland + LUKS2)' "${ROOT_DIR}/iso/grub/grub.cfg" \
   && grep -q 'obuntu.installer=tui' "${ROOT_DIR}/iso/grub/grub.cfg" \
   && grep -q 'obuntu.installer=classic' "${ROOT_DIR}/iso/grub/grub.cfg" \
   && pass "iso/grub/grub.cfg has Graphical default, TUI, and Classic entries" \

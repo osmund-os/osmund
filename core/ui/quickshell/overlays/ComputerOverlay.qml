@@ -325,10 +325,34 @@ PanelWindow {
         Keys.onEnterPressed: hud.togglePause()
     }
 
+    function handleConfirmShortcut(ev) {
+        if (!hud.confirmObj || !hud.isPrimary) return false;
+        if (ev.key === Qt.Key_Escape) {
+            hud.sendDecision(hud.isSecret ? "deny" : "abort", { via: "keyboard" });
+            return true;
+        }
+        const alt = (ev.modifiers & Qt.AltModifier) && !(ev.modifiers & Qt.ControlModifier);
+        if (!alt) return false;
+        if (ev.key === Qt.Key_D) {
+            hud.sendDecision("deny", { via: "keyboard" });
+            return true;
+        }
+        const kbOk = !hud.isSecret && hud.approveArmed && hud.confirmObj.allow_keyboard_approve !== false;
+        if (ev.key === Qt.Key_A && kbOk) {
+            if (hud.isAccess) {
+                if (hud.accessCount > 0) hud.sendAccess("once");
+            } else {
+                hud.sendDecision("approve", { via: "keyboard" });
+            }
+            return true;
+        }
+        return false;
+    }
+
     Item {
         id: confirmKeyCatcher
         focus: !!hud.confirmObj && hud.isPrimary
-        Keys.onEscapePressed: hud.sendDecision(hud.isSecret ? "deny" : "abort")
+        Keys.onPressed: ev => { if (hud.handleConfirmShortcut(ev)) ev.accepted = true; }
     }
 
     Item {
@@ -587,7 +611,7 @@ PanelWindow {
             color: Theme.c.bg
             border.color: Theme.c.yellow
             border.width: 1
-            Keys.onEscapePressed: hud.sendDecision(hud.isSecret ? "deny" : "abort")     // also while Skip / Stop has focus
+            Keys.onPressed: ev => { if (hud.handleConfirmShortcut(ev)) ev.accepted = true; }     // also while Skip / Stop has focus
 
             ColumnLayout {
                 id: confirmCol
@@ -766,8 +790,10 @@ PanelWindow {
                 }
                 Text {
                     Layout.fillWidth: true
-                    visible: !hud.isAccess
-                    text: "Approve with the mouse. Tab reaches Skip and Stop; Esc stops."
+                    visible: !hud.isSecret
+                    text: (hud.confirmObj && hud.confirmObj.mobile_sent
+                           ? "Sent to your phone · " : "") +
+                          "Approve with mouse or Alt+A · Alt+D deny · Esc stop."
                     color: Theme.c.muted
                     font.family: Theme.font
                     font.pixelSize: Theme.textSm

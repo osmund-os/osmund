@@ -80,22 +80,23 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     BeginDeferWindowPos, CallNextHookEx, CreateWindowExW, DefWindowProcW, DeferWindowPos,
-    DispatchMessageW, EndDeferWindowPos, EnumWindows, GetAncestor, GetClassNameW, GetCursorPos,
-    GetForegroundWindow, GetMessageW, GetSystemMetrics, GetWindowLongW, GetWindowRect,
-    GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindow, IsWindowVisible, PostMessageW,
-    PostQuitMessage, PostThreadMessageW, RegisterClassW, SendMessageTimeoutW, SetForegroundWindow,
-    SetWindowLongW, SetWindowPos, SetWindowsHookExW, ShowWindowAsync, SystemParametersInfoW,
-    TranslateMessage, UnhookWindowsHookEx, WindowFromPoint, EVENT_OBJECT_CREATE,
-    EVENT_OBJECT_DESTROY, EVENT_OBJECT_HIDE, EVENT_OBJECT_SHOW, EVENT_SYSTEM_FOREGROUND,
-    EVENT_SYSTEM_MINIMIZEEND, EVENT_SYSTEM_MINIMIZESTART, EVENT_SYSTEM_MOVESIZEEND,
-    EVENT_SYSTEM_MOVESIZESTART, GA_ROOT, GWL_EXSTYLE, GWL_STYLE, HC_ACTION, HHOOK, HWND_NOTOPMOST,
-    HWND_TOP, HWND_TOPMOST, KBDLLHOOKSTRUCT, MSG, MSLLHOOKSTRUCT, SMTO_ABORTIFHUNG, SM_CYSCREEN,
-    SPI_GETWORKAREA, SWP_ASYNCWINDOWPOS, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
-    SWP_NOZORDER, SW_HIDE, SW_RESTORE, SW_SHOW, EVENT_OBJECT_NAMECHANGE, KillTimer, SetTimer,
-    WM_TIMER, WH_KEYBOARD_LL, WH_MOUSE_LL, WINEVENT_OUTOFCONTEXT, WM_APP, WM_CLOSE,
+    DispatchMessageW, EndDeferWindowPos, EnumChildWindows, EnumWindows, GetAncestor,
+    GetClassNameW, GetCursorPos, GetDlgCtrlID, GetForegroundWindow, GetMessageW, GetSystemMetrics,
+    GetWindowLongW, GetWindowRect, GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindow,
+    IsWindowVisible, PostMessageW, PostQuitMessage, PostThreadMessageW, RegisterClassW,
+    SendMessageTimeoutW, SendMessageW, SetForegroundWindow, SetWindowLongW, SetWindowPos,
+    SetWindowsHookExW, ShowWindowAsync, SystemParametersInfoW, TranslateMessage,
+    UnhookWindowsHookEx, WindowFromPoint, EVENT_OBJECT_CREATE, EVENT_OBJECT_DESTROY,
+    EVENT_OBJECT_HIDE, EVENT_OBJECT_SHOW, EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_MINIMIZEEND,
+    EVENT_SYSTEM_MINIMIZESTART, EVENT_SYSTEM_MOVESIZEEND, EVENT_SYSTEM_MOVESIZESTART, GA_ROOT,
+    GWL_EXSTYLE, GWL_STYLE, HC_ACTION, HHOOK, HWND_NOTOPMOST, HWND_TOP, HWND_TOPMOST,
+    KBDLLHOOKSTRUCT, MSG, MSLLHOOKSTRUCT, SMTO_ABORTIFHUNG, SM_CYSCREEN, SPI_GETWORKAREA,
+    SWP_ASYNCWINDOWPOS, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER,
+    SWP_SHOWWINDOW, SW_HIDE, SW_RESTORE, SW_SHOW, EVENT_OBJECT_NAMECHANGE, KillTimer, SetTimer,
+    WM_TIMER, WH_KEYBOARD_LL, WH_MOUSE_LL, WINEVENT_OUTOFCONTEXT, WM_APP, WM_CLOSE, WM_COMMAND,
     WM_DISPLAYCHANGE, WM_HOTKEY, WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE,
     WM_MOUSEWHEEL, WM_NCHITTEST, WM_QUIT, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETTINGCHANGE,
-    WM_SYSKEYDOWN, WM_SYSKEYUP, WNDCLASSW, WS_CAPTION, WS_CHILD, WS_EX_NOACTIVATE,
+    WM_SETTEXT, WM_SYSKEYDOWN, WM_SYSKEYUP, WNDCLASSW, WS_CAPTION, WS_CHILD, WS_EX_NOACTIVATE,
     WS_EX_TOOLWINDOW, WS_POPUP,
 };
 
@@ -1874,6 +1875,218 @@ unsafe extern "system" fn enum_windows_cb(hwnd: HWND, _lparam: LPARAM) -> BOOL {
     1
 }
 
+static INTERCEPTED_DIALOGS: OnceLock<Mutex<HashSet<isize>>> = OnceLock::new();
+
+struct FileDialogProbe {
+    edit_hwnd: HWND,
+    ok_btn_hwnd: HWND,
+    has_shell_view: bool,
+}
+
+unsafe extern "system" fn probe_dialog_child_cb(hwnd: HWND, lparam: LPARAM) -> BOOL {
+    let probe = &mut *(lparam as *mut FileDialogProbe);
+    let mut cls_buf = [0u16; 64];
+    let n = GetClassNameW(hwnd, cls_buf.as_mut_ptr(), cls_buf.len() as i32);
+    if n <= 0 {
+        return 1;
+    }
+    let cls = String::from_utf16_lossy(&cls_buf[..n as usize]);
+    let ctrl_id = GetDlgCtrlID(hwnd);
+    if matches!(
+        cls.as_str(),
+        "DUIViewWndClassName" | "SHELLDLL_DefView" | "DirectUIHWND"
+    ) {
+        probe.has_shell_view = true;
+    } else if cls == "Button" && ctrl_id == 1 && probe.ok_btn_hwnd.is_null() {
+        probe.ok_btn_hwnd = hwnd;
+    } else if cls == "Edit" && (ctrl_id == 1148 || ctrl_id == 1152 || probe.edit_hwnd.is_null()) {
+        probe.edit_hwnd = hwnd;
+    }
+    1
+}
+
+/// Zero-injection `#32770` File Upload / Open Dialog -> Flea Picker redirector.
+/// Fast-rejects non-dialog windows in <5 us with zero heap allocation and spawns a
+/// detached worker thread for `#32770` dialogs so `win_event_cb` never blocks the WM loop.
+unsafe fn maybe_intercept_file_dialog(hwnd: HWND) {
+    let mut cls_buf = [0u16; 32];
+    let n = GetClassNameW(hwnd, cls_buf.as_mut_ptr(), cls_buf.len() as i32);
+    if n != 6 {
+        return;
+    }
+    const DIALOG_CLS: [u16; 6] = [
+        b'#' as u16,
+        b'3' as u16,
+        b'2' as u16,
+        b'7' as u16,
+        b'7' as u16,
+        b'0' as u16,
+    ];
+    if cls_buf[..6] != DIALOG_CLS {
+        return;
+    }
+    let key = hwnd as isize;
+    let set = INTERCEPTED_DIALOGS.get_or_init(|| Mutex::new(HashSet::new()));
+    if let Ok(mut guard) = set.lock() {
+        if !guard.insert(key) {
+            return;
+        }
+    } else {
+        return;
+    }
+
+    std::thread::spawn(move || {
+        let dlg_hwnd = key as HWND;
+        let _cleanup = DialogGuard(key);
+
+        let cfg = obuntu_win_core::flea_picker::load_flea_picker_config(
+            &obuntu_win_core::theme::default_state_root(),
+        );
+        if !cfg.enabled {
+            return;
+        }
+        let owner_proc = get_window_process_name(dlg_hwnd);
+        if cfg.is_process_excluded(&owner_proc) {
+            return;
+        }
+
+        // Wait briefly (up to 160 ms) for IFileOpenDialog's DUIView + Edit + IDOK controls to mount
+        let mut probe = FileDialogProbe {
+            edit_hwnd: std::ptr::null_mut(),
+            ok_btn_hwnd: std::ptr::null_mut(),
+            has_shell_view: false,
+        };
+        for _ in 0..4 {
+            std::thread::sleep(std::time::Duration::from_millis(40));
+            if unsafe { IsWindow(dlg_hwnd) } == 0 {
+                return;
+            }
+            probe.edit_hwnd = std::ptr::null_mut();
+            probe.ok_btn_hwnd = std::ptr::null_mut();
+            probe.has_shell_view = false;
+            unsafe {
+                EnumChildWindows(
+                    dlg_hwnd,
+                    Some(probe_dialog_child_cb),
+                    (&mut probe as *mut FileDialogProbe) as LPARAM,
+                );
+            }
+            if !probe.edit_hwnd.is_null() && !probe.ok_btn_hwnd.is_null() && probe.has_shell_view {
+                break;
+            }
+        }
+
+        let title = get_window_title(dlg_hwnd);
+        let action = obuntu_win_core::flea_picker::classify_windows_dialog(
+            "#32770",
+            &title,
+            !probe.edit_hwnd.is_null(),
+            !probe.ok_btn_hwnd.is_null(),
+            probe.has_shell_view,
+            &cfg,
+        );
+        if action == obuntu_win_core::flea_picker::DialogAction::Ignore {
+            return;
+        }
+
+        let files_exe = obuntu_win_core::theme::resolve_sibling_exe(
+            "obuntu-win-files.exe",
+            "obuntu-win-files.exe",
+        );
+        if !files_exe.is_file() {
+            return;
+        }
+
+        // Move #32770 off-screen (keeps modal loop & WM_SETTEXT/IDOK 100% reliable)
+        let mut orig_rc: RECT = unsafe { std::mem::zeroed() };
+        unsafe {
+            GetWindowRect(dlg_hwnd, &mut orig_rc);
+            SetWindowPos(
+                dlg_hwnd,
+                std::ptr::null_mut(),
+                -32000,
+                -32000,
+                0,
+                0,
+                SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
+            );
+        }
+
+        let result_path = std::env::temp_dir().join(format!(
+            "osmund-flea-pick-{}-{}.json",
+            std::process::id(),
+            key
+        ));
+        let _ = std::fs::remove_file(&result_path);
+
+        let picker_title = if title.trim().is_empty() {
+            "Select File"
+        } else {
+            title.trim()
+        };
+        let _ = Command::new(&files_exe)
+            .args([
+                "--pick",
+                "--title",
+                picker_title,
+                "--result-file",
+                &result_path.display().to_string(),
+            ])
+            .status();
+
+        let result = obuntu_win_core::flea_picker::read_picker_result(&result_path)
+            .unwrap_or(obuntu_win_core::flea_picker::FleaPickerResult::Cancelled);
+        let _ = std::fs::remove_file(&result_path);
+
+        if unsafe { IsWindow(dlg_hwnd) } == 0 {
+            return;
+        }
+
+        match result {
+            obuntu_win_core::flea_picker::FleaPickerResult::Picked { paths }
+                if !paths.is_empty() =>
+            {
+                let text = obuntu_win_core::flea_picker::format_win32_file_dialog_edit_text(&paths);
+                let text_w = to_wide(&text);
+                unsafe {
+                    SendMessageW(probe.edit_hwnd, WM_SETTEXT, 0, text_w.as_ptr() as LPARAM);
+                    if !probe.ok_btn_hwnd.is_null() {
+                        PostMessageW(probe.ok_btn_hwnd, 0x00F5, 0, 0);
+                    } else {
+                        PostMessageW(dlg_hwnd, WM_COMMAND, 1, 0);
+                    }
+                }
+            }
+            obuntu_win_core::flea_picker::FleaPickerResult::FallbackToWindows => unsafe {
+                SetWindowPos(
+                    dlg_hwnd,
+                    HWND_TOP,
+                    orig_rc.left.max(40),
+                    orig_rc.top.max(40),
+                    0,
+                    0,
+                    SWP_NOSIZE | SWP_SHOWWINDOW,
+                );
+                SetForegroundWindow(dlg_hwnd);
+            },
+            _ => unsafe {
+                PostMessageW(dlg_hwnd, WM_COMMAND, 2, 0);
+            },
+        }
+    });
+}
+
+struct DialogGuard(isize);
+impl Drop for DialogGuard {
+    fn drop(&mut self) {
+        if let Some(set) = INTERCEPTED_DIALOGS.get() {
+            if let Ok(mut guard) = set.lock() {
+                guard.remove(&self.0);
+            }
+        }
+    }
+}
+
 unsafe extern "system" fn win_event_cb(
     _hook: HWINEVENTHOOK,
     event: u32,
@@ -1899,6 +2112,9 @@ unsafe extern "system" fn win_event_cb(
         let ex_style = GetWindowLongW(hwnd, GWL_EXSTYLE) as u32;
         if (ex_style & (WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE)) != 0 {
             return;
+        }
+        if event == EVENT_OBJECT_SHOW {
+            maybe_intercept_file_dialog(hwnd);
         }
     }
     let Some(lock) = STATE.get() else { return };

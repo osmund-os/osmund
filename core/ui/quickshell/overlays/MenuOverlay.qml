@@ -58,6 +58,7 @@ PanelWindow {
     visible: open
     anchors { top: true; bottom: true; left: true; right: true }
     color: "transparent"
+    surfaceFormat.opaque: false
     WlrLayershell.layer: WlrLayer.Overlay
     WlrLayershell.namespace: "obuntu-launcher"
     WlrLayershell.exclusionMode: ExclusionMode.Ignore
@@ -74,6 +75,8 @@ PanelWindow {
         pendingMenuId = (menuId === "apps" || menuData[menuId]) ? "" : (menuId || "");
         menuFile.reload();
         launcherConfigFile.reload();
+        windowsAppsFile.reload();
+        maybeRefreshWindowsAppIndex();
         currentMenuId = (menuId === "apps" || menuData[menuId]) ? menuId : "root";
         menuHistory = [];
         query = "";
@@ -347,12 +350,71 @@ PanelWindow {
         }
     }
 
+    // Windows comprehensive installed-app index (~/.config/osmund/installed-apps.json).
+    // Absent on Linux (zero cost); on Windows supplies Start Menu, MSIX/Store AUMIDs,
+    // Registry App Paths, %LOCALAPPDATA%\Programs, Desktop/pinned shortcuts & PATH GUI tools.
+    readonly property bool isWindowsHost: (Quickshell.env("OS") || "") === "Windows_NT" || (Quickshell.env("LOCALAPPDATA") || "").length > 0
+    readonly property string windowsAppsIndexPath: (Quickshell.env("XDG_CONFIG_HOME") || (Quickshell.env("HOME") + "/.config")) + "/osmund/installed-apps.json"
+    property var windowsIndexedApps: []
+    property double windowsAppsUpdatedUnix: 0
+
+    FileView {
+        id: windowsAppsFile
+        path: overlay.windowsAppsIndexPath
+        printErrors: false
+        watchChanges: true
+        onFileChanged: reload()
+        onLoadFailed: { overlay.windowsIndexedApps = []; overlay.windowsAppsUpdatedUnix = 0; }
+        onLoaded: {
+            try {
+                const parsed = JSON.parse(text());
+                if (parsed && Array.isArray(parsed.apps)) {
+                    overlay.windowsAppsUpdatedUnix = Number(parsed.updated_unix || 0);
+                    overlay.windowsIndexedApps = parsed.apps.filter(a => a && a.name && a.exec).map(a => ({
+                        id: String(a.id || ("win." + a.name.toLowerCase())),
+                        name: String(a.name),
+                        genericName: String(a.subtitle || ""),
+                        comment: String(a.subtitle || ""),
+                        icon: String(a.icon || ""),
+                        keywords: Array.isArray(a.keywords) ? a.keywords : [],
+                        categories: a.category ? [String(a.category)] : [],
+                        startupClass: "",
+                        noDisplay: false,
+                        execTarget: String(a.exec),
+                        execute: function() {
+                            Quickshell.execDetached(["osmund-win", "launch-app", String(a.exec)]);
+                        }
+                    }));
+                }
+            } catch (e) {}
+        }
+    }
+
+    function maybeRefreshWindowsAppIndex() {
+        if (!overlay.isWindowsHost) return;
+        const nowSec = Math.floor(Date.now() / 1000);
+        if (overlay.windowsIndexedApps.length === 0 || (nowSec - overlay.windowsAppsUpdatedUnix) > 300) {
+            Quickshell.execDetached(["osmund-win", "apps-index", "--refresh"]);
+        }
+    }
+
     function remember(id) { if (overlay.actions) overlay.actions.remember(id); }
 
     // Apps just uninstalled disappear at once (the desktop entries catch up a moment later)
     readonly property var removedIds: overlay.actions ? overlay.actions.removedIds : []
     readonly property var apps: {
         const list = DesktopEntries.applications.values.filter(a => !a.noDisplay && overlay.removedIds.indexOf(a.id) < 0);
+        if (overlay.windowsIndexedApps.length > 0) {
+            const seen = {};
+            for (const a of list) seen[String(a.name || "").toLowerCase().replace(/[^a-z0-9]/g, "")] = true;
+            for (const wa of overlay.windowsIndexedApps) {
+                if (overlay.removedIds.indexOf(wa.id) >= 0) continue;
+                const key = String(wa.name || "").toLowerCase().replace(/[^a-z0-9]/g, "");
+                if (!key || seen[key]) continue;
+                seen[key] = true;
+                list.push(wa);
+            }
+        }
         list.sort((a, b) => a.name.localeCompare(b.name));
         return list;
     }
@@ -404,7 +466,16 @@ PanelWindow {
         if (!fuzzy || qf.length < 2) return 0;
         // initials: "vsc" -> "Visual Studio Code"
         const initials = t.split(/[\s\-_./()]+/).filter(w => w).map(w => w[0]).join("");
-        return initials.startsWith(qf) ? 30 : 0;
+        if (initials.startsWith(qf)) return 30;
+        // subsequence fuzzy fallback: "dsc" -> "Discord", "t3c" -> "T3 Code"
+        if (qf.length >= 2 && qf.length <= flat.length) {
+            let qi = 0;
+            for (let fi = 0; fi < flat.length && qi < qf.length; fi++) {
+                if (flat[fi] === qf[qi]) qi++;
+            }
+            if (qi === qf.length) return 22;
+        }
+        return 0;
     }
     function matchApp(a, q) {
         return Math.max(score(a.name, q, true),
@@ -424,6 +495,27 @@ PanelWindow {
         return "";
     }
 
+    function menuHasAncestor(menuId, ancestorId) {
+        let cur = menuId;
+        for (let depth = 0; depth < 8 && cur; depth++) {
+            if (cur === ancestorId) return true;
+            const node = overlay.menuData[cur];
+            cur = node && node.parent ? node.parent : "";
+        }
+        return false;
+    }
+    function isInstallAction(it) {
+        if (!it) return false;
+        const m = String(it.menu || "");
+        if (m === "apps.get" || m.indexOf("apps.get.") === 0 || menuHasAncestor(m, "apps.get")) return true;
+        const p = String(it.path || "");
+        if (p.indexOf("Get apps") >= 0) return true;
+        const lbl = String(it.label || "").trim();
+        return /^(install|get\s+apps?)\b/i.test(lbl);
+    }
+    function hasInstallIntent(ql) {
+        return /\b(install|get\s+apps?|download|winget|store)\b/i.test(String(ql || ""));
+    }
     function isDestructiveAction(it) {
         if (!it) return false;
         if (it.menu === "apps.remove" || it.danger === true) return true;
@@ -633,9 +725,32 @@ PanelWindow {
         const autoFiles = (overlay.autoFileQuery === q && Array.isArray(overlay.autoFileResults) && overlay.autoFileResults.length > 0)
             ? overlay.autoFileResults.slice(0, 5) : [];
         const inRemoveMenu = overlay.currentMenuId === "apps.remove";
+        const hasAncestor = (menuId, ancestorId) => {
+            let cur = menuId;
+            for (let depth = 0; depth < 8 && cur; depth++) {
+                if (cur === ancestorId) return true;
+                const nd = overlay.menuData[cur];
+                cur = nd && nd.parent ? nd.parent : "";
+            }
+            return false;
+        };
+        const isInstall = (typeof isInstallAction === "function")
+            ? isInstallAction
+            : (it => {
+                if (!it) return false;
+                const m = String(it.menu || "");
+                if (m === "apps.get" || m.indexOf("apps.get.") === 0 || hasAncestor(m, "apps.get")) return true;
+                const p = String(it.path || "");
+                if (p.indexOf("Get apps") >= 0) return true;
+                return /^(install|get\s+apps?)\b/i.test(String(it.label || "").trim());
+            });
+        const allowInstall = hasAncestor(overlay.currentMenuId, "apps.get")
+            || ((typeof hasInstallIntent === "function")
+                ? hasInstallIntent(ql)
+                : /\b(install|get\s+apps?|download|winget|store)\b/i.test(String(ql || "")));
         const allowDestructive = inRemoveMenu || hasDestructiveIntent(ql);
         const actHits = overlay.allActions
-            .filter(it => allowDestructive || !isDestructiveAction(it))
+            .filter(it => (allowDestructive || !isDestructiveAction(it)) && (allowInstall || !isInstall(it)))
             .map(it => {
                 let s = Math.max(score(it.label, ql, true), score(it.path, ql) * 0.4);
                 const kwStr = it.keywords ? (Array.isArray(it.keywords) ? it.keywords.join(" ") : String(it.keywords)) : "";
@@ -1202,6 +1317,8 @@ PanelWindow {
     }
 
     // ---------- UI ----------
+    // Floating menu card with 100% transparent outside-click dismiss region (matching Windows 1:1 —
+    // zero full-screen black backdrop/scrim so the desktop & wallpaper remain crisp around the card).
     MouseArea { anchors.fill: parent; onClicked: overlay.open = false }
     // Closes on Esc, a click on another monitor or app, another panel opening,
     // focus / workspace changes and password prompts (PopupDismiss).
@@ -1210,28 +1327,31 @@ PanelWindow {
         name: "MenuOverlay"
         active: overlay.open
         screen: overlay.screen
-        backdrop: false            // full-screen: its own scrim takes outside clicks
+        backdrop: false            // transparent full-screen MouseArea takes outside clicks
         windows: [overlay]
         onDismissed: overlay.open = false
     }
-    Rectangle { anchors.fill: parent; color: Theme.scrim }
+
+    readonly property var safeInsets: SafeArea.insetsFor(overlay.screen ? overlay.screen.name : "", overlay.width, overlay.height)
+    readonly property int usableW: Math.max(SafeArea.minUsableW, overlay.width - safeInsets.left - safeInsets.right)
+    readonly property int usableH: Math.max(SafeArea.minUsableH, overlay.height - safeInsets.top - safeInsets.bottom)
 
     Rectangle {
         id: card
-        width: Theme.phone ? overlay.width - 16 : overlay.appsGridActive ? Math.min(820, overlay.width - 40) : Math.min(640, overlay.width - 40)
+        width: Theme.phone ? overlay.usableW - 16 : overlay.appsGridActive ? Math.min(820, overlay.usableW - 40) : Math.min(640, overlay.usableW - 40)
         height: overlay.compactCollapsed
             ? (60 + 1 + 36)
             : overlay.appsGridActive
-                ? Math.min(640, overlay.height - 80)
-                : (60 + 1 + Math.min(overlay.height * (Theme.phone ? 0.5 : 0.62), Math.max(40, list.contentHeight)) + 16 + (Theme.phone ? 0 : 1 + 34))
-        x: Theme.launcherStyle === "start-menu-left"
+                ? Math.min(640, overlay.usableH - 80)
+                : (60 + 1 + Math.min(overlay.usableH * (Theme.phone ? 0.5 : 0.62), Math.max(40, list.contentHeight)) + 16 + (Theme.phone ? 0 : 1 + 34))
+        x: overlay.safeInsets.left + (Theme.launcherStyle === "start-menu-left"
             ? (Theme.isLeftDock ? 56 : 12)
-            : Math.round((overlay.width - width) / 2)
-        y: Theme.phone ? 48 : (Theme.launcherStyle === "start-menu-center" || (Theme.launcherStyle === "start-menu-left" && Theme.isBottomTaskbar))
-            ? Math.max(24, overlay.height - height - Theme.barHeightPx - 12)
+            : Math.round((overlay.usableW - width) / 2))
+        y: overlay.safeInsets.top + (Theme.phone ? 48 : ((Theme.launcherStyle === "start-menu-center" || (Theme.launcherStyle === "start-menu-left" && Theme.isBottomTaskbar))
+            ? Math.max(24, overlay.usableH - height - Theme.barHeightPx - 12)
             : overlay.appsGridActive
-                ? Math.max(30, Math.round((overlay.height - height) / 2))
-                : Math.round(overlay.height * 0.16)
+                ? Math.max(30, Math.round((overlay.usableH - height) / 2))
+                : Math.round(overlay.usableH * 0.16)))
         radius: Theme.panelRadius(16)
         color: Theme.panelBg
         border.color: overlay.aiPrefixActive ? overlay.theme.cyan : Theme.panelBorder

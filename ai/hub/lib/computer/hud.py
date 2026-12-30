@@ -770,3 +770,65 @@ def clear_control_flags() -> None:
     PAUSE_FLAG_PATH.unlink(missing_ok=True)
     CONFIRM_REQ_PATH.unlink(missing_ok=True)
     CONFIRM_RESP_PATH.unlink(missing_ok=True)
+
+
+_VOICE_APPROVE_PHRASES = frozenset({
+    "osmund approve", "osmund allow", "osmund confirm", "osmund yes approve",
+})
+_VOICE_DENY_PHRASES = frozenset({
+    "osmund deny", "osmund reject", "osmund cancel", "osmund no",
+})
+_VOICE_ABORT_PHRASES = frozenset({
+    "osmund stop", "osmund abort", "osmund emergency stop",
+})
+
+
+def parse_voice_confirm(transcript: str) -> str | None:
+    """Parse an explicit wake-prefixed voice confirmation command (`osmund approve|deny|stop`).
+
+    Returns `'approve' | 'deny' | 'abort' | None`. Requires the explicit `osmund` wake prefix so
+    casual background speech can NEVER accidentally trigger approval.
+    """
+    import re as _re
+    cleaned = _re.sub(r"[^a-z0-9\s]+", " ", (transcript or "").lower())
+    cleaned = " ".join(cleaned.split())
+    if cleaned in _VOICE_ABORT_PHRASES:
+        return "abort"
+    if cleaned in _VOICE_DENY_PHRASES:
+        return "deny"
+    if cleaned in _VOICE_APPROVE_PHRASES:
+        return "approve"
+    return None
+
+
+def submit_voice_confirmation(transcript: str) -> tuple[bool, str]:
+    """Answer the currently waiting confirmation card via local voice command (first-writer-wins).
+
+    Fail-closed for `secret` password cards: voice can NEVER approve a password card (only deny/abort).
+    """
+    dec = parse_voice_confirm(transcript)
+    if dec is None:
+        return False, "not a recognized wake-prefixed voice confirmation command"
+    req = _pending_confirm()
+    if not req:
+        return False, "no live confirmation card waiting"
+    if str(req.get("kind") or "") == "secret" and dec == "approve":
+        return False, "voice cannot approve a private password card (use desktop masked field or phone app)"
+    payload = {
+        "nonce": str(req["nonce"]),
+        "decision": dec,
+        "ts": time.time(),
+        "via": "voice",
+    }
+    tmp = CONFIRM_RESP_PATH.with_name(f"{CONFIRM_RESP_PATH.name}.{os.getpid()}.{secrets.token_hex(4)}.tmp")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o600)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(json.dumps(payload, separators=(",", ":")))
+        try:
+            os.link(tmp, CONFIRM_RESP_PATH)
+            return True, f"voice {dec} accepted"
+        except FileExistsError:
+            return False, "already answered by desktop or phone"
+    finally:
+        tmp.unlink(missing_ok=True)

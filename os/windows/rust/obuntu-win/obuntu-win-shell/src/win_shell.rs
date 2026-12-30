@@ -10,7 +10,8 @@ use obuntu_win_core::ipc::{
     decode_line, encode_line, WindowInfo, WmCommand, WmResponse, WmStateSnapshot, WM_PIPE_NAME,
 };
 use obuntu_win_core::launcher::{
-    builtin_palette_items, search_palette, PaletteAction, PaletteItem,
+    builtin_palette_items, load_frecency, search_palette_with_frecency, LaunchFrecency,
+    PaletteAction, PaletteItem,
 };
 use obuntu_win_core::layout::{DEFAULT_TOP_BAR_HEIGHT, WORKSPACE_COUNT};
 use obuntu_win_core::obuntu_config::{
@@ -2394,72 +2395,29 @@ struct PaletteState {
     query: String,
     all_items: Vec<PaletteItem>,
     filtered: Vec<PaletteItem>,
+    frecency: LaunchFrecency,
     selected: usize,
 }
 
 static PALETTE_STATE: OnceLock<Mutex<PaletteState>> = OnceLock::new();
 
-fn scan_start_menu_shortcuts() -> Vec<PaletteItem> {
-    let mut roots = Vec::new();
-    if let Ok(pd) = std::env::var("ProgramData") {
-        roots.push(PathBuf::from(pd).join(r"Microsoft\Windows\Start Menu\Programs"));
-    }
-    if let Ok(ad) = std::env::var("APPDATA") {
-        roots.push(PathBuf::from(ad).join(r"Microsoft\Windows\Start Menu\Programs"));
-    }
-    let mut out = Vec::new();
-    for root in roots {
-        collect_lnk_recursive(&root, &mut out, 0);
-    }
-    out
-}
-
-fn collect_lnk_recursive(dir: &Path, out: &mut Vec<PaletteItem>, depth: usize) {
-    if depth > 4 {
-        return;
-    }
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return;
-    };
-    for entry in entries.flatten() {
-        let path = entry.path();
-        if path.is_dir() {
-            collect_lnk_recursive(&path, out, depth + 1);
-        } else if path
-            .extension()
-            .and_then(|e| e.to_str())
-            .is_some_and(|e| e.eq_ignore_ascii_case("lnk"))
-        {
-            if let Some(stem) = path.file_stem().and_then(|s| s.to_str()) {
-                if stem.to_ascii_lowercase().contains("uninstall") {
-                    continue;
-                }
-                out.push(PaletteItem {
-                    title: stem.to_string(),
-                    subtitle: path.display().to_string(),
-                    category: "App".into(),
-                    action: PaletteAction::LaunchFile(path.display().to_string()),
-                });
-            }
-        }
-    }
+fn load_indexed_app_palette_items() -> Vec<PaletteItem> {
+    let idx = crate::win_app_index::load_or_build_app_index(false);
+    idx.apps.iter().map(|a| a.to_palette_item()).collect()
 }
 
 fn execute_palette_action(action: &PaletteAction) {
     match action {
         PaletteAction::LaunchFile(path) => {
-            let p_w = to_wide(path);
-            let op_w = to_wide("open");
-            unsafe {
-                ShellExecuteW(
-                    std::ptr::null_mut(),
-                    op_w.as_ptr(),
-                    p_w.as_ptr(),
-                    std::ptr::null(),
-                    std::ptr::null(),
-                    SW_SHOW,
-                );
-            }
+            let _ = crate::win_app_index::launch_app_target(path);
+        }
+        PaletteAction::LaunchAumid(aumid) => {
+            let target = if aumid.starts_with("aumid:") {
+                aumid.clone()
+            } else {
+                format!("aumid:{aumid}")
+            };
+            let _ = crate::win_app_index::launch_app_target(&target);
         }
         PaletteAction::SwitchTheme(id) => {
             if let Ok(cat) = ThemeCatalog::shared() {
@@ -2672,7 +2630,13 @@ unsafe extern "system" fn palette_wnd_proc(
                         }
                         0x08 => {
                             st.query.pop();
-                            st.filtered = search_palette(&st.query, &st.all_items, 9);
+                            st.filtered = search_palette_with_frecency(
+                                &st.query,
+                                &st.all_items,
+                                9,
+                                Some(&st.frecency),
+                                now_unix(),
+                            );
                             st.selected = 0;
                         }
                         _ => {}
@@ -2695,7 +2659,13 @@ unsafe extern "system" fn palette_wnd_proc(
                     if let Some(lock) = PALETTE_STATE.get() {
                         if let Ok(mut st) = lock.lock() {
                             st.query.push(ch);
-                            st.filtered = search_palette(&st.query, &st.all_items, 9);
+                            st.filtered = search_palette_with_frecency(
+                                &st.query,
+                                &st.all_items,
+                                9,
+                                Some(&st.frecency),
+                                now_unix(),
+                            );
                             st.selected = 0;
                         }
                     }
@@ -2879,14 +2849,16 @@ pub fn run_palette() -> Result<(), String> {
             }
         }
     }
-    all_items.extend(scan_start_menu_shortcuts());
-    let filtered = search_palette("", &all_items, 9);
+    all_items.extend(load_indexed_app_palette_items());
+    let frecency = load_frecency(&cur_dir.join("launcher-frecency.json"));
+    let filtered = search_palette_with_frecency("", &all_items, 9, Some(&frecency), now_unix());
 
     let _ = PALETTE_STATE.set(Mutex::new(PaletteState {
         theme: theme.clone(),
         query: String::new(),
         all_items,
         filtered,
+        frecency,
         selected: 0,
     }));
 
@@ -3101,6 +3073,10 @@ pub fn run_supervisor() -> Result<(), String> {
     if unsafe { GetLastError() } == ERROR_ALREADY_EXISTS {
         return Ok(());
     }
+
+    // Warm the comprehensive Windows installed-app index asynchronously in the background
+    // so both MenuOverlay.qml and the native Rust palette open in <5 ms with zero install clutter.
+    crate::win_app_index::spawn_async_app_index_refresh();
 
     let wm_exe = sibling_exe("obuntu-win-wm.exe");
     let shell_exe = std::env::current_exe().unwrap_or_else(|_| sibling_exe("obuntu-win-shell.exe"));

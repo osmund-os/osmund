@@ -696,8 +696,8 @@ def write_corners(meta: dict):
 
 # Obuntu's layer-shell surfaces that carry glass. Full-screen ones dim the desktop around their card,
 # so only pixels more solid than that dimming (ignore_alpha) are blurred.
-GLASS_LAYERS = ("quickshell|notifications|launcher|obuntu-(panel|launcher|appgrid|form|polkit|osd|dock-menu|clipboard|"
-                "dictate|shortcuts|voice-profiles|share-picker|pilot-panel|desktop|expose)|osmund-shade")
+GLASS_LAYERS = ("quickshell|notifications|launcher|osmund-safe-area-calibration|obuntu-(panel|launcher|appgrid|form|polkit|osd|dock-menu|clipboard|"
+                "dictate|shortcuts|voice-profiles|share-picker|pilot-panel|desktop|expose)|osmund-shade|osmund-about")
 
 
 def glass_hypr_conf(meta: dict) -> str:

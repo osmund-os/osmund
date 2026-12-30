@@ -95,7 +95,7 @@ fun PromptsScreen(
     LaunchedEffect(card?.id) {
         guardElapsed = false
         if (card != null) {
-            delay(900L)
+            delay(350L)
             guardElapsed = true
         }
     }
@@ -149,6 +149,7 @@ fun PromptsScreen(
                 )
                 Text(card.summary, style = MaterialTheme.typography.bodyLarge)
 
+                if (card.client.isNotBlank() && card.program.isBlank()) FactRow("Requested by", card.client)
                 if (card.program.isNotBlank()) FactRow("Asked by", card.program)
                 if (card.account.isNotBlank()) FactRow("Account", card.account)
                 if (card.reason.isNotBlank()) FactRow("Reason", card.reason)

@@ -286,10 +286,17 @@ class CompanionApi(
 
     internal fun openView(call: Call): Response {
         val resp = call.execute()
-        val ok = resp.code == 200 && ObuntuCrypto.verify(
-            srvPubRaw,
-            ObuntuCrypto.responseMessage(viewNonce, 200, "obuntu-view".toByteArray(StandardCharsets.UTF_8)),
-            ObuntuCrypto.unb64u(resp.header("X-Srv-Sig").orEmpty())
+        val sigBytes = ObuntuCrypto.unb64u(resp.header("X-Srv-Sig").orEmpty())
+        val ok = resp.code == 200 && (
+            ObuntuCrypto.verify(
+                srvPubRaw,
+                ObuntuCrypto.responseMessage(viewNonce, 200, "osmund-view".toByteArray(StandardCharsets.UTF_8)),
+                sigBytes
+            ) || ObuntuCrypto.verify(
+                srvPubRaw,
+                ObuntuCrypto.responseMessage(viewNonce, 200, "obuntu-view".toByteArray(StandardCharsets.UTF_8)),
+                sigBytes
+            )
         )
         if (!ok) {
             val err = if (resp.code == 200) "Could not verify the computer." else

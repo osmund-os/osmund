@@ -33,6 +33,7 @@ targets:
           - CFBundleURLName: dev.obuntu.companion.pair
             CFBundleURLSchemes:
               - osm1
+              - osmund
               - obp1
         ITSAppUsesNonExemptEncryption: false
     scheme:

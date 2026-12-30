@@ -43,7 +43,7 @@ pub fn tool_descriptor(name: &str) -> Option<McpToolDescriptor> {
         "obuntu_system_health" => ("Inspect RAM, CPU, thermal, and service health.", true, false, false),
         "obuntu_hardware_info" => ("Inspect CPU, GPU, NPU, RAM, and storage hardware.", true, false, false),
         "obuntu_journal_errors" => ("Read recent PII-redacted system journal errors.", true, false, false),
-        "obuntu_security_audit" => ("Run Cyber Essentials Plus v3.3.1 security audit.", true, false, false),
+        "obuntu_security_audit" => ("Check security settings against the Cyber Essentials controls. Not a certification.", true, false, false),
         "obuntu_snapshots_list" => ("List whole-OS rollback snapshots.", true, false, false),
         "obuntu_ai_models" => ("List installed local AI models and VRAM footprint.", true, false, false),
         "obuntu_llm_probe" => ("Probe hardware acceleration capabilities for local LLMs.", true, false, false),

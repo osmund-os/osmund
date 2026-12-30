@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Verify a zero-GNOME, fully-offline-installable bootable Obuntu Ubuntu 26.04.1 LTS ISO (amd64 or arm64)
+# Verify a zero-GNOME, fully-offline-installable bootable OSmund Ubuntu 26.04.1 LTS ISO (amd64 or arm64)
 set -euo pipefail
 
 ARCH="${1:-amd64}"
@@ -7,7 +7,7 @@ EDITION="${2:-desktop}"
 SUFFIX=""
 [[ "${EDITION}" == server ]] && SUFFIX="-server"
 [[ "${EDITION}" == netinstall ]] && SUFFIX="-netinstall"
-NAME="obuntu${SUFFIX}-26.04.1-${ARCH}.iso"
+NAME="osmund${SUFFIX}-26.04.1-${ARCH}.iso"
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 DIST_DIR="${ROOT_DIR}/dist"
 ISO="${DIST_DIR}/${NAME}"

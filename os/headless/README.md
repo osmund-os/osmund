@@ -1,6 +1,6 @@
 # OSmund Headless (`os/headless`)
 
-Minimal agent-only **Ubuntu 26.04 LTS** delta implementing `osmund-core`, `osmund-doctor-core`, and `osmund-mcp` (`SemanticUiBackend` + `serve_semantic_mcp_stdio`) with zero GUI/compositor overhead (**`138.7 MiB` verified live QEMU+KVM idle RAM**, **`3.389 s` userspace cold boot**), untouched **Cyber Essentials Plus v3.3.1** controls, **Btrfs GRUB boot auto-rollback**, **Bubblewrap sandboxing**, **zero-display Headless GPUI** support, **Tailscale-only SSH/AF_UNIX MCP**, **native Zero-Vision Semantic MCP (`0.053 ms` p50 AF_UNIX RTT, `0` vision tokens)**, and a **0%-idle 4-tier `osmund-llm` router**.
+Minimal agent-only **Ubuntu 26.04 LTS** delta implementing `osmund-core`, `osmund-doctor-core`, and `osmund-mcp` (`SemanticUiBackend` + `serve_semantic_mcp_stdio`) with zero GUI/compositor overhead (**`138.7 MiB` verified live QEMU+KVM idle RAM**, **`3.389 s` userspace cold boot**), a **default-deny firewall with automatic security updates**, **Btrfs GRUB boot auto-rollback**, **Bubblewrap sandboxing**, **zero-display Headless GPUI** support, **Tailscale-only SSH/AF_UNIX MCP**, **native Zero-Vision Semantic MCP (`0.053 ms` p50 AF_UNIX RTT, `0` vision tokens)**, and a **0%-idle 4-tier `osmund-llm` router**.
 
 See [DESIGN.md](./DESIGN.md) for the architectural blueprint, [BENCHMARKS.md](./BENCHMARKS.md) for live QEMU+KVM cold-boot/RAM/LLM/MCP telemetry, [TRUST.md](../../TRUST.md) for the Zero-Backdoor Charter, and [profiles/ubuntu-26.04-headless.toml](./profiles/ubuntu-26.04-headless.toml) for the canonical package and budget manifest.
 
@@ -23,7 +23,7 @@ See [DESIGN.md](./DESIGN.md) for the architectural blueprint, [BENCHMARKS.md](./
 # Workspace verification (-D warnings, zero unsafe)
 RUSTFLAGS="-D warnings" cargo test --workspace --all-targets
 
-# Health, CE+ v3.3.1 audit, static Doctor diagnostics/playbooks/Markdown
+# Health, security check, static Doctor diagnostics/playbooks/Markdown
 osmund-headless status --synthetic
 osmund-headless audit --synthetic --json
 osmund-headless doctor --synthetic --fix

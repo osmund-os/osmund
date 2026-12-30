@@ -42,6 +42,7 @@
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="osm1" android:host="pair" />
+                <data android:scheme="osmund" android:host="pair" />
                 <data android:scheme="obp1" android:host="pair" />
             </intent-filter>
         </activity>

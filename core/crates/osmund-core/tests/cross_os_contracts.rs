@@ -40,14 +40,33 @@ fn count_qml_files(dir: &Path) -> usize {
 }
 
 #[test]
-fn shared_quickshell_contains_expected_73_qml_files_and_admiralty_fallback() {
+fn shared_quickshell_contains_expected_75_qml_files_and_admiralty_fallback() {
     let core_dir = Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
         .unwrap()
         .parent()
         .unwrap();
     let quickshell_dir = core_dir.join("ui").join("quickshell");
-    assert_eq!(count_qml_files(&quickshell_dir), 73);
+    assert_eq!(count_qml_files(&quickshell_dir), 75);
+
+    let menu_qml = std::fs::read_to_string(quickshell_dir.join("overlays").join("MenuOverlay.qml"))
+        .expect("MenuOverlay.qml must exist");
+    assert!(
+        !menu_qml.contains("color: Theme.scrim"),
+        "MenuOverlay.qml must not paint a full-screen Theme.scrim backdrop"
+    );
+    assert!(menu_qml.contains("SafeArea.insetsFor"));
+
+    let paths = OsPaths::resolve(OsKind::Linux, "/home/alice", None, None, None);
+    assert!(paths
+        .display_safe_areas_json()
+        .ends_with("osmund/display-safe-areas.json"));
+    assert!(paths
+        .legacy_display_safe_areas_json()
+        .ends_with("obuntu/display-safe-areas.json"));
+    assert_eq!(std::mem::size_of::<osmund_core::EdgeInsets>(), 8);
+    assert_eq!(std::mem::size_of::<osmund_core::DeadZoneRect>(), 16);
+    assert_eq!(std::mem::size_of::<osmund_core::ScreenRect>(), 16);
 
     let theme_qml = std::fs::read_to_string(quickshell_dir.join("theme").join("Theme.qml"))
         .expect("Theme.qml must exist");

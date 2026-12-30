@@ -12,7 +12,10 @@ pub mod sensitive;
 use osmund_core::redact_pii;
 use std::fmt;
 
-pub use hud::{HudPausedReason, HudSnapshot, HudStatus, TakeoverCountdown};
+pub use hud::{
+    ApprovalChannel, ApprovalDecision, HudPausedReason, HudSnapshot, HudStatus,
+    RemoteApprovalResponse, TakeoverCountdown,
+};
 pub use protocol::{
     render_mcp_server_entry_json, tool_descriptor, McpJsonRpcServer, McpToolDescriptor,
     JSONRPC_INTERNAL_ERROR, JSONRPC_INVALID_PARAMS, JSONRPC_INVALID_REQUEST,

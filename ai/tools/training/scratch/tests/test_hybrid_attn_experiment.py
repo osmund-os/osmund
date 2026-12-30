@@ -109,6 +109,14 @@ class HybridAttnExperimentTests(unittest.TestCase):
                 self.assertIsNotNone(attn0.beta_proj.weight.grad)
                 self.assertIsNotNone(attn0.lambda_proj.weight.grad)
 
+                # BF16 autocast compatibility (guards against CUDA triangular_solve BFloat16 failure)
+                lm.zero_grad(set_to_none=True)
+                with torch.amp.autocast("cpu", dtype=torch.bfloat16):
+                    logits_bf16 = lm(input_ids=ids).logits
+                self.assertTrue(torch.isfinite(logits_bf16.float()).all())
+                logits_bf16.float().sum().backward()
+                self.assertIsNotNone(attn0.beta_proj.weight.grad)
+
 
 if __name__ == "__main__":
     unittest.main()

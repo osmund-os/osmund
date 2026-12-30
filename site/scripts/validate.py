@@ -11,7 +11,7 @@ Checks:
 7. _redirects uses valid Cloudflare Pages syntax (no invalid '!' force flags).
 8. _headers sets X-Robots-Tag: noindex on /dists/*, /pool/*, /*.gpg, /fix AND permits usb=(self) on /mobile/install*.
 9. tokens.css matches core/themes/web/tokens.css byte-for-byte, and WebUSB assets match os/mobile/web-installer/.
-10. Strict OSmund rebrand check (single "Formerly Obuntu" note on index.html only) & CWV budgets.
+10. The old name appears once on index.html and where the download page names the old installer. Size budgets.
 """
 from __future__ import annotations
 
@@ -296,12 +296,17 @@ def main() -> int:
 
     # Enforce strict OSmund rebranding across all rendered HTML pages:
     # legacy "Obuntu" may appear ONLY ONCE across the entire site (the single "Formerly Obuntu" note on index.html).
+    # The Linux ISOs are the exception: they have not been rebuilt under the new name yet, so the download page
+    # links to the old addresses and says so. Remove this once OSmund ISOs are published.
+    old_iso = r"https://assets\.obuntu\.dev/iso/latest/[\w.-]+|still carries our old name, Obuntu\."
     legacy_hits: list[tuple[str, int]] = []
     for rel in all_html:
         path = DIST_DIR / rel
         if not path.is_file():
             continue
         html_text = path.read_text(encoding="utf-8")
+        if rel == "download/index.html":
+            html_text = re.sub(old_iso, "", html_text)
         matches = re.findall(r"obuntu", html_text, flags=re.IGNORECASE)
         if matches:
             legacy_hits.append((rel, len(matches)))
@@ -312,6 +317,15 @@ def main() -> int:
                 )
     if sum(c for _, c in legacy_hits) != 1:
         errors.append(f"Expected exactly 1 'Formerly Obuntu' mention across site/dist HTML, found {legacy_hits}")
+
+    # OSmund holds no security certificate: the site must never suggest that it does.
+    for rel in all_html + ["llms.txt", "llms-full.txt", "feed.xml", "assets/js/site.js"]:
+        path = DIST_DIR / rel
+        text = " ".join(path.read_text(encoding="utf-8").split()) if path.is_file() else ""
+        text = text.replace("not Cyber Essentials certified", "").replace("such as Cyber Essentials?", "")
+        claim = re.search(r"cyber essentials|\bCE\+|\bassessor", text, flags=re.IGNORECASE)
+        if claim:
+            errors.append(f"{rel}: {claim[0]!r} suggests a certification that OSmund does not hold")
 
     # Validate AI discovery, Atom RSS feed, RFC 9116 security.txt, and IndexNow key
     for req_file in ("llms.txt", "llms-full.txt", "osmund-indexnow-2026.txt", ".well-known/security.txt"):
@@ -337,9 +351,11 @@ def main() -> int:
         "assets/css/site.css": (30_000, 6_000),
         "assets/js/site.js": (12_000, 4_500),
         "assets/js/web-installer-ui.js": (14_000, 5_000),
-        "assets/img/admiralty-dark-preview.webp": (50_000, None),
-        "assets/img/dover-chalk-light-preview.webp": (50_000, None),
-        "assets/img/lion-sentinel.webp": (60_000, None),
+        "assets/fonts/onest-400-700.woff2": (40_000, None),
+        "assets/img/hero-dark.svg": (24_000, None),
+        "assets/img/hero-light.svg": (24_000, None),
+        "assets/img/desktop-dark.webp": (60_000, None),
+        "assets/img/desktop-light.webp": (60_000, None),
     }
     for rel_asset, (max_raw, max_gz) in budgets.items():
         ap = DIST_DIR / rel_asset

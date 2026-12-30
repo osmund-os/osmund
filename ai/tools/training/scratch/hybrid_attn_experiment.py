@@ -360,7 +360,8 @@ def _build_torch_classes():
             energy = xf.pow(2).sum(dim=-1)
             eta, _, log_gamma = self._compute_step_and_decay(energy, beta, lam_bar)
 
-            # Chunk-parallel WY/Gram form (Algorithm 1 scalar specialization with positive-decay renorm)
+            # Overflow-free chunk-parallel WY/Gram form: every exponential has argument <= 0
+            # (eliminates exp(-u_prev) FP32/BF16 overflow when decay accumulates across a chunk).
             state = xf.new_zeros((bsz, self.num_heads, self.head_dim, self.head_dim))
             out_chunks = []
             for start in range(0, seqlen, self.chunk_size):
@@ -370,33 +371,41 @@ def _build_torch_classes():
                 x_c = xf[:, :, start:end, :]          # [B, H, c, D]
                 v_c = vf[:, :, start:end, :]          # [B, H, c, D]
                 eta_c = eta[:, :, start:end]          # [B, H, c]
-                lg_c = log_gamma[:, :, start:end]     # [B, H, c]
+                lg_c = log_gamma[:, :, start:end]     # [B, H, c], <= 0
 
-                # Positive-decay renormalization within chunk: eta_hat = eta / gamma, v_hat_i = v_i / delta_{i-1}
-                eta_hat = eta_c * torch.exp(-lg_c)
-                u = torch.cumsum(lg_c, dim=-1)        # [B, H, c]
-                delta = torch.exp(u)                  # [B, H, c]
+                u = torch.cumsum(lg_c, dim=-1)        # [B, H, c], u_i = sum_{r=0..i} log(gamma_r) <= 0
                 u_prev = torch.cat([u.new_zeros((bsz, self.num_heads, 1)), u[:, :, :-1]], dim=-1)
-                v_hat = v_c * torch.exp(-u_prev).unsqueeze(-1)
 
-                sigma = torch.sqrt(eta_hat.clamp(min=0.0))                 # [B, H, c]
-                u_mat = x_c * sigma.unsqueeze(-1)                          # [B, H, c, D]
-                gram = torch.matmul(u_mat, u_mat.transpose(-1, -2))        # [B, H, c, c]
-                eye = torch.eye(c, device=hidden_states.device, dtype=gram.dtype)
-                tril_strict = torch.tril(gram, diagonal=-1)
-                L = eye + tril_strict                                      # unit lower-triangular
+                # Strict lower-triangular decay D_prev[i, j] = exp(u_{i-1} - u_j) for i > j (in (0, 1])
+                tril_strict = torch.ones((c, c), device=hidden_states.device, dtype=torch.bool).tril(diagonal=-1)
+                diff_prev = (u_prev.unsqueeze(-1) - u.unsqueeze(-2)).masked_fill(~tril_strict, 0.0)
+                decay_prev = torch.exp(diff_prev) * tril_strict.to(u.dtype)
 
-                proj_hist = torch.matmul(x_c, state)                       # [B, H, c, D]
-                rhs = sigma.unsqueeze(-1) * (v_hat - proj_hist)            # [B, H, c, D]
-                b_tilde = torch.linalg.solve_triangular(L, rhs, upper=False, unitriangular=True)
-                b_mat = sigma.unsqueeze(-1) * b_tilde                      # [B, H, c, D]
+                gram = torch.matmul(x_c, x_c.transpose(-1, -2))            # [B, H, c, c]
+                eye = torch.eye(c, device=hidden_states.device, dtype=u.dtype)
+                L = eye + eta_c.unsqueeze(-1) * decay_prev * gram          # unit lower-triangular
 
-                q_x = torch.tril(torch.matmul(q_c, x_c.transpose(-1, -2))) # causal intra-chunk
-                o_hat = torch.matmul(q_c, state) + torch.matmul(q_x, b_mat)
-                out_chunks.append(o_hat * delta.unsqueeze(-1))
+                proj_hist = torch.exp(u_prev).unsqueeze(-1) * torch.matmul(x_c, state)
+                rhs = eta_c.unsqueeze(-1) * (v_c - proj_hist)              # [B, H, c, D]
+                # CUDA `triangular_solve_cuda` requires FP32 (unsupported for BFloat16 under autocast)
+                b_mat = torch.linalg.solve_triangular(
+                    L.float(), rhs.float(), upper=False, unitriangular=True
+                ).to(u.dtype)
 
-                # Propagate state to next chunk boundary
-                state = (state + torch.matmul(x_c.transpose(-1, -2), b_mat)) * delta[:, :, -1:].unsqueeze(-1)
+                # Causal readout decay D_out[i, j] = exp(u_i - u_j) for i >= j (in (0, 1])
+                tril_inc = torch.ones((c, c), device=hidden_states.device, dtype=torch.bool).tril(diagonal=0)
+                diff_out = (u.unsqueeze(-1) - u.unsqueeze(-2)).masked_fill(~tril_inc, 0.0)
+                decay_out = torch.exp(diff_out) * tril_inc.to(u.dtype)
+                q_x = torch.matmul(q_c, x_c.transpose(-1, -2)) * decay_out
+                o_chunk = torch.exp(u).unsqueeze(-1) * torch.matmul(q_c, state) + torch.matmul(q_x, b_mat)
+                out_chunks.append(o_chunk)
+
+                # Propagate state to next chunk boundary (all exponents u_{c-1} - u_j <= 0)
+                end_decay = torch.exp(u[:, :, -1:] - u)                    # [B, H, c]
+                state = (
+                    torch.exp(u[:, :, -1:]).unsqueeze(-1) * state
+                    + torch.matmul((x_c * end_decay.unsqueeze(-1)).transpose(-1, -2), b_mat)
+                )
 
             y = torch.cat(out_chunks, dim=2)
             return self._finalize(y, hidden_states.dtype), None

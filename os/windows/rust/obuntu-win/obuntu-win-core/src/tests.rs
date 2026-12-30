@@ -2083,3 +2083,180 @@ fn boot_optimize_greeter_zero_powershell_and_expanded_service_guards() {
     assert!(crate::linux_compat::validate_safe_archive_entry("C:/Windows/evil.exe").is_err());
     assert!(crate::linux_compat::validate_safe_archive_entry("usr/bin/CON.exe").is_err());
 }
+
+#[test]
+fn windows_app_index_dedup_frecency_ranking_and_zero_install_pollution() {
+    use crate::launcher::{
+        builtin_palette_items, deduplicate_and_filter_apps, has_install_intent,
+        is_install_palette_item, is_noise_app_name, parse_appx_manifest_apps,
+        search_palette_with_frecency, AppIndexSource, AppLaunchKind, IndexedApp,
+        InstalledAppIndex, LaunchFrecency, PaletteAction, INSTALLED_APPS_SCHEMA,
+    };
+
+    // 1. Noise filtering drops uninstallers, updaters, crashpad, helpers, redistributables
+    assert!(is_noise_app_name("Uninstall Discord", r"C:\Apps\unins000.exe"));
+    assert!(is_noise_app_name("Update", r"C:\Users\Jordan\AppData\Local\Discord\Update.exe"));
+    assert!(is_noise_app_name("crashpad_handler", r"C:\Apps\crashpad_handler.exe"));
+    assert!(is_noise_app_name("vc_redist.x64", r"C:\Apps\vc_redist.x64.exe"));
+    assert!(!is_noise_app_name("Discord", r"C:\Users\Jordan\AppData\Local\Discord\app-1.0\Discord.exe"));
+    assert!(!is_noise_app_name("Visual Studio Code", r"C:\Users\Jordan\AppData\Local\Programs\Microsoft VS Code\Code.exe"));
+
+    // 2. Deduplication prefers StartMenu > AppsFolder > AppPaths > LocalPrograms > Desktop > PathBin
+    let raw = vec![
+        IndexedApp {
+            id: "path.code".into(),
+            name: "Visual Studio Code".into(),
+            exec: r"C:\Users\Jordan\AppData\Local\Programs\Microsoft VS Code\bin\code.exe".into(),
+            launch_kind: AppLaunchKind::File,
+            source: AppIndexSource::PathBin,
+            subtitle: "CLI".into(),
+            icon: String::new(),
+            keywords: vec!["code".into()],
+            category: "App".into(),
+        },
+        IndexedApp {
+            id: "sm.code".into(),
+            name: "Visual Studio Code (User)".into(),
+            exec: r"C:\Users\Jordan\AppData\Roaming\Microsoft\Windows\Start Menu\Programs\Visual Studio Code\Visual Studio Code.lnk".into(),
+            launch_kind: AppLaunchKind::File,
+            source: AppIndexSource::StartMenu,
+            subtitle: "Start Menu".into(),
+            icon: String::new(),
+            keywords: vec!["vscode".into()],
+            category: "App".into(),
+        },
+        IndexedApp {
+            id: "uwp.term".into(),
+            name: "Windows Terminal".into(),
+            exec: "aumid:Microsoft.WindowsTerminal_8wekyb3d8bbwe!App".into(),
+            launch_kind: AppLaunchKind::Aumid,
+            source: AppIndexSource::AppsFolder,
+            subtitle: "MSIX App".into(),
+            icon: String::new(),
+            keywords: vec!["wt".into()],
+            category: "App".into(),
+        },
+        IndexedApp {
+            id: "local.t3".into(),
+            name: "T3 Code".into(),
+            exec: r"C:\Users\Jordan\AppData\Local\Programs\T3 Code\T3 Code.exe".into(),
+            launch_kind: AppLaunchKind::File,
+            source: AppIndexSource::LocalPrograms,
+            subtitle: "User Program".into(),
+            icon: String::new(),
+            keywords: vec!["t3".into()],
+            category: "App".into(),
+        },
+        IndexedApp {
+            id: "local.zen".into(),
+            name: "Zen Browser".into(),
+            exec: r"C:\Users\Jordan\AppData\Local\Programs\Zen\zen.exe".into(),
+            launch_kind: AppLaunchKind::File,
+            source: AppIndexSource::LocalPrograms,
+            subtitle: "User Program".into(),
+            icon: String::new(),
+            keywords: vec!["zen".into(), "browser".into()],
+            category: "App".into(),
+        },
+        IndexedApp {
+            id: "noise.unins".into(),
+            name: "Uninstall Zen".into(),
+            exec: r"C:\Users\Jordan\AppData\Local\Programs\Zen\uninstall.exe".into(),
+            launch_kind: AppLaunchKind::File,
+            source: AppIndexSource::LocalPrograms,
+            subtitle: String::new(),
+            icon: String::new(),
+            keywords: Vec::new(),
+            category: "App".into(),
+        },
+    ];
+    let deduped = deduplicate_and_filter_apps(raw);
+    assert_eq!(deduped.len(), 4);
+    let vscode = deduped.iter().find(|a| a.name.contains("Visual Studio Code")).expect("vscode");
+    assert_eq!(vscode.source, AppIndexSource::StartMenu);
+
+    // 3. AppxManifest.xml pure-Rust AUMID extraction (skips AppListEntry="none")
+    let manifest = r#"
+      <Package>
+        <Properties><DisplayName>Spotify Music</DisplayName></Properties>
+        <Applications>
+          <Application Id="Spotify" Executable="Spotify.exe">
+            <uap:VisualElements DisplayName="Spotify" />
+          </Application>
+          <Application Id="BgTask" Executable="Bg.exe">
+            <uap:VisualElements DisplayName="Hidden" AppListEntry="none" />
+          </Application>
+        </Applications>
+      </Package>
+    "#;
+    let parsed_uwp = parse_appx_manifest_apps(manifest, "SpotifyAB.SpotifyMusic_zpdnekdrzrea0");
+    assert_eq!(
+        parsed_uwp,
+        vec![("Spotify".into(), "SpotifyAB.SpotifyMusic_zpdnekdrzrea0!Spotify".into())]
+    );
+
+    // 4. Installed apps rank #1 ahead of built-in actions, and install items stay hidden
+    let mut items = builtin_palette_items();
+    for a in &deduped {
+        items.push(a.to_palette_item());
+    }
+    assert!(!has_install_intent("zen"));
+    assert!(!has_install_intent("browser"));
+    assert!(has_install_intent("install zen"));
+    assert!(has_install_intent("get apps"));
+
+    let zen_hits = search_palette_with_frecency("zen", &items, 9, None, 1_798_000_000);
+    assert!(!zen_hits.is_empty());
+    assert_eq!(zen_hits[0].title, "Zen Browser");
+    assert_eq!(zen_hits[0].category, "App");
+    assert!(
+        zen_hits.iter().all(|i| !is_install_palette_item(i)),
+        "install/browser-picker items must NEVER appear on normal app searches"
+    );
+
+    // Explicit install query surfaces install items again
+    let install_hits = search_palette_with_frecency("choose browser", &items, 9, None, 1_798_000_000);
+    assert!(install_hits.iter().any(is_install_palette_item));
+
+    // 5. Frecency boosts frequently launched apps and decays over time
+    let mut freq = LaunchFrecency::default();
+    let now = 1_798_000_000u64;
+    let t3_item = deduped.iter().find(|a| a.name == "T3 Code").unwrap().to_palette_item();
+    freq.record_launch(&t3_item.frecency_key(), now);
+    freq.record_launch(&t3_item.frecency_key(), now);
+    let fresh_bonus = freq.bonus(&t3_item.frecency_key(), now);
+    let stale_bonus = freq.bonus(&t3_item.frecency_key(), now + 30 * 86_400);
+    assert!(fresh_bonus > stale_bonus && stale_bonus > 0);
+
+    // 6. InstalledAppIndex JSON roundtrip & AUMID action variant
+    let idx = InstalledAppIndex {
+        schema: INSTALLED_APPS_SCHEMA.into(),
+        updated_unix: now,
+        apps: deduped.clone(),
+    };
+    let json = serde_json::to_string(&idx).expect("serialize");
+    let roundtrip: InstalledAppIndex = serde_json::from_str(&json).expect("deserialize");
+    assert_eq!(roundtrip, idx);
+    let wt_item = deduped.iter().find(|a| a.name == "Windows Terminal").unwrap().to_palette_item();
+    assert!(matches!(wt_item.action, PaletteAction::LaunchAumid(_)));
+
+    // 7. Sub-ms search benchmark on 500 synthetic apps
+    let mut bench_items = builtin_palette_items();
+    for i in 0..500 {
+        bench_items.push(crate::launcher::PaletteItem {
+            title: format!("Synthetic App {i}"),
+            subtitle: "Installed App".into(),
+            category: "App".into(),
+            action: PaletteAction::LaunchFile(format!(r"C:\Apps\app_{i}.exe")),
+        });
+    }
+    bench_items.push(t3_item.clone());
+    let start = std::time::Instant::now();
+    let hits = search_palette_with_frecency("t3", &bench_items, 9, Some(&freq), now);
+    let elapsed_us = start.elapsed().as_micros();
+    assert_eq!(hits[0].title, "T3 Code");
+    assert!(
+        elapsed_us < 10_000,
+        "search over 500+ items must stay well under 10 ms (took {elapsed_us} us)"
+    );
+}

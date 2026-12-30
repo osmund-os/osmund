@@ -47,10 +47,11 @@ PanelWindow {
     property bool hovering: false
     readonly property bool shown: !autohide || hovering || kbActive || (bar.panel && bar.panel.section !== "")
     readonly property int targetBarHeight: Theme.phone ? 40 : Math.max(Theme.barHeightPx, Theme.isGlass && !Theme.isBottomTaskbar ? 28 : 24)
-    margins.top: (!Theme.isBottomTaskbar && Theme.isGlass && shown) ? 6 : 0
-    margins.bottom: 0
-    margins.left: (!Theme.isBottomTaskbar && Theme.isGlass && shown) ? 10 : 0
-    margins.right: (!Theme.isBottomTaskbar && Theme.isGlass && shown) ? 10 : 0
+    readonly property var safeInsets: SafeArea.insetsFor(bar.screen ? bar.screen.name : "", bar.screen ? bar.screen.width : 1920, bar.screen ? bar.screen.height : 1080)
+    margins.top: safeInsets.top + ((!Theme.isBottomTaskbar && Theme.isGlass && shown) ? 6 : 0)
+    margins.bottom: safeInsets.bottom
+    margins.left: safeInsets.left + ((!Theme.isBottomTaskbar && Theme.isGlass && shown) ? 10 : 0)
+    margins.right: safeInsets.right + ((!Theme.isBottomTaskbar && Theme.isGlass && shown) ? 10 : 0)
     implicitHeight: shown ? targetBarHeight : 2
     exclusiveZone: autohide ? 0 : (targetBarHeight + ((!Theme.isBottomTaskbar && Theme.isGlass) ? 6 : 0))
     color: (shown && !Theme.isGlass) ? Theme.barBg : "transparent"

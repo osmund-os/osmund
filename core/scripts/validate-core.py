@@ -21,7 +21,7 @@ import sys
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[2]
 CORE_ROOT = REPO_ROOT / "core"
 QUICKSHELL_DIR = CORE_ROOT / "ui" / "quickshell"
-EXPECTED_QML_COUNT = 85
+EXPECTED_QML_COUNT = 88
 LEGACY_HEX_TOKENS = (
     "#0b0e14",
     "#0b0f17",
@@ -242,12 +242,23 @@ def validate_quickshell(admiralty: dict[str, str]) -> list[str]:
     if "actionsFor(" not in ui_desc or "osmund-computer-hud" not in ui_desc:
         errors.append("overlays/UiDescribe.qml must emit deterministic actions and exclude osmund-computer-hud")
 
+    menu_qml = (QUICKSHELL_DIR / "overlays" / "MenuOverlay.qml").read_text(encoding="utf-8")
+    if "color: Theme.scrim" in menu_qml:
+        errors.append("overlays/MenuOverlay.qml must NOT paint a full-screen Theme.scrim backdrop (must match Windows floating card 1:1)")
+    if "SafeArea.insetsFor" not in menu_qml:
+        errors.append("overlays/MenuOverlay.qml must apply SafeArea.insetsFor margins")
+
+    if not (QUICKSHELL_DIR / "theme" / "SafeArea.qml").is_file():
+        errors.append("theme/SafeArea.qml singleton missing")
+    if not (QUICKSHELL_DIR / "overlays" / "SafeAreaCalibrationOverlay.qml").is_file():
+        errors.append("overlays/SafeAreaCalibrationOverlay.qml missing")
+
     trust_md = REPO_ROOT / "TRUST.md"
     if not trust_md.is_file():
         errors.append("TRUST.md missing at repository root")
     else:
         trust_text = trust_md.read_text(encoding="utf-8")
-        for phrase in ("Zero Backdoors", "Cyber Essentials Plus v3.3.1", "2.5-second"):
+        for phrase in ("Zero Backdoors", "not Cyber Essentials certified", "2.5-second"):
             if phrase not in trust_text:
                 errors.append(f"TRUST.md missing canonical commitment: {phrase!r}")
 
@@ -324,6 +335,30 @@ def validate_specs() -> tuple[list[str], dict[str, str]]:
         if "flea_layout" in spec and spec["flea_layout"] is not None:
             if not isinstance(spec["flea_layout"], str) or not spec["flea_layout"].strip():
                 errors.append(f"core/layouts/{lid}.json invalid optional flea_layout: {spec.get('flea_layout')!r}")
+        expected_pkg = {
+            "osmund": None,
+            "windows-11": "osmund-layout-windows",
+            "macos": "osmund-layout-macos",
+            "omarchy": "osmund-layout-omarchy",
+            "ubuntu": "osmund-layout-ubuntu",
+        }[lid]
+        if spec.get("package_id") != expected_pkg:
+            errors.append(f"core/layouts/{lid}.json package_id mismatch: expected {expected_pkg!r}, got {spec.get('package_id')!r}")
+
+    pkg_qmls = (
+        CORE_ROOT / "layouts" / "packages" / "osmund-layout-windows" / "Windows11Taskbar.qml",
+        CORE_ROOT / "layouts" / "packages" / "osmund-layout-windows" / "Windows11StartMenu.qml",
+        CORE_ROOT / "layouts" / "packages" / "osmund-layout-macos" / "MacOsMenuBar.qml",
+        CORE_ROOT / "layouts" / "packages" / "osmund-layout-macos" / "MacOsLiquidDock.qml",
+    )
+    for pq in pkg_qmls:
+        if not pq.is_file():
+            errors.append(f"missing modular layout package QML: {pq.relative_to(REPO_ROOT)}")
+        else:
+            ptxt = pq.read_text(encoding="utf-8")
+            errors.extend(check_balanced_qml(pq, ptxt))
+            if "SafeArea.insetsFor" not in ptxt:
+                errors.append(f"{pq.relative_to(REPO_ROOT)} must respect SafeArea.insetsFor")
 
     return errors, admiralty
 

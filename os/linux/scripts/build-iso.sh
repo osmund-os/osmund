@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Builds a zero-GNOME bootable Obuntu ISO (installs fully offline from bundled packages) for
+# Builds a zero-GNOME bootable OSmund ISO (installs fully offline from bundled packages) for
 # either Intel/AMD 64-bit (amd64) or ARM 64-bit (arm64) from official Ubuntu 26.04.1 LTS.
 # Usage: ./scripts/build-iso.sh [amd64|arm64] [desktop|server|netinstall]
-# "server" is Obuntu without a desktop: obuntu-server-26.04.1-<arch>.iso.
+# "server" is OSmund without a desktop: osmund-server-26.04.1-<arch>.iso.
 # "netinstall" is the normal desktop from a small image: text installer, packages downloaded during the install.
 set -euo pipefail
 
@@ -21,7 +21,7 @@ case "${ARCH}" in
     UBUNTU_ISO_NAME="ubuntu-26.04.1-live-server-amd64.iso"
     UBUNTU_ISO_SHA256="cc8a95cde20f6ced61a322420de00f10cc3c90ced545daa46cb9c1a117f1d927"
     UBUNTU_ISO_URL="https://releases.ubuntu.com/26.04/${UBUNTU_ISO_NAME}"
-    VOLID="OBUNTU_26_04_1_AMD64"
+    VOLID="OSMUND_26_04_1_AMD64"
     GUM_ARCH="x86_64"
     GUM_SHA256="d842e06d93dbed90af48cb8dd10698db6f22e331fc40346bb37bbc753109edc2"
     ;;
@@ -29,7 +29,7 @@ case "${ARCH}" in
     UBUNTU_ISO_NAME="ubuntu-26.04.1-live-server-arm64.iso"
     UBUNTU_ISO_SHA256="af78753c94b924c85c4964c670692a853f7c80299a4064e317edad95462e3168"
     UBUNTU_ISO_URL="https://cdimage.ubuntu.com/ubuntu/releases/26.04/release/${UBUNTU_ISO_NAME}"
-    VOLID="OBUNTU_26_04_1_ARM64"
+    VOLID="OSMUND_26_04_1_ARM64"
     GUM_ARCH="arm64"
     GUM_SHA256="8ebf8b54ec1e8c81f2bb58b59ff9b70998186a4d11375f0cf357b80e0ccfa1d5"
     ;;
@@ -43,19 +43,19 @@ CACHE_DIR="${ROOT_DIR}/build/cache"
 REPO_DIR="${ROOT_DIR}/build/apt-repo"
 OFFLINE_DIR="${ROOT_DIR}/build/offline-pool${SUFFIX}-${ARCH}"
 DIST_DIR="${ROOT_DIR}/dist"
-OUT_NAME="obuntu${SUFFIX}-26.04.1-${ARCH}.iso"
+OUT_NAME="osmund${SUFFIX}-26.04.1-${ARCH}.iso"
 OUT_ISO="${DIST_DIR}/${OUT_NAME}"
-[[ "${EDITION}" == server ]] && VOLID="${VOLID/OBUNTU_/OBUNTU_SERVER_}"
-[[ "${EDITION}" == netinstall ]] && VOLID="${VOLID/OBUNTU_/OBUNTU_NET_}"
+[[ "${EDITION}" == server ]] && VOLID="${VOLID/OSMUND_/OSMUND_SERVER_}"
+[[ "${EDITION}" == netinstall ]] && VOLID="${VOLID/OSMUND_/OSMUND_NET_}"
 
 mkdir -p "${CACHE_DIR}" "${DIST_DIR}"
 
 if [[ ! -f "${CACHE_DIR}/${UBUNTU_ISO_NAME}" ]]; then
-  echo "[obuntu:${ARCH}] Downloading official ${UBUNTU_ISO_NAME}..."
+  echo "[osmund:${ARCH}] Downloading official ${UBUNTU_ISO_NAME}..."
   curl -fSL --retry 3 -C - -o "${CACHE_DIR}/${UBUNTU_ISO_NAME}" "${UBUNTU_ISO_URL}"
 fi
 
-echo "[obuntu:${ARCH}] Verifying official Ubuntu 26.04.1 LTS ISO SHA256..."
+echo "[osmund:${ARCH}] Verifying official Ubuntu 26.04.1 LTS ISO SHA256..."
 echo "${UBUNTU_ISO_SHA256}  ${CACHE_DIR}/${UBUNTU_ISO_NAME}" | sha256sum -c -
 
 # Guided installer (iso/installer) + a pinned, checksummed static gum binary for its UI.

@@ -2219,7 +2219,7 @@
         {
           "id": "sec_ceplus",
           "icon": "󰒃",
-          "label": "Check this computer's security (CE+)",
+          "label": "Check this computer's security",
           "action": "obuntu-security audit"
         },
         {
@@ -2772,7 +2772,7 @@
         {
           "id": "lrn_ceplus",
           "icon": "󰈙",
-          "label": "Cyber Essentials Plus & Qualys guide",
+          "label": "Security hardening & Qualys guide",
           "action": "obuntu-setup docs-ceplus"
         },
         {
@@ -2982,7 +2982,7 @@
         {
           "id": "sec_evid",
           "icon": "󰈙",
-          "label": "Export Cyber Essentials Plus evidence",
+          "label": "Export security audit evidence",
           "action": "obuntu-security evidence"
         },
         {

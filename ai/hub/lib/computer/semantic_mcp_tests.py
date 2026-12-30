@@ -249,6 +249,28 @@ class SemanticMcpTests(unittest.TestCase):
                 srv_sock.close()
                 th.join(timeout=2.0)
 
+    def test_root_pillar_socket_discovery_priority_and_router_cache(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="osmund-pillar-socks-") as td:
+            rt_dir = _pl.Path(td)
+            # Create canonical pillar sockets matching osmund-linux::SemanticSockets & osmund-doctor-core
+            for name in ("osmund-doctor.sock", "osmund-wm.sock", "osmund-shell.sock"):
+                (rt_dir / name).touch()
+            with mock.patch.dict("os.environ", {"XDG_RUNTIME_DIR": str(rt_dir), "OSMUND_SEMANTIC_MCP_SERVERS": ""}, clear=False):
+                eps = SM.discover_servers(include_path_bins=False)
+                # Priority order: osmund-shell -> osmund-wm -> osmund-doctor
+                self.assertEqual([e.name for e in eps[:3]], ["osmund-shell", "osmund-wm", "osmund-doctor"])
+                self.assertTrue(all(e.transport == "unix" for e in eps[:3]))
+
+                router = SM.SemanticMcpRouter()
+                self.addCleanup(router.close)
+                with mock.patch.object(SM, "discover_servers", wraps=SM.discover_servers) as spy:
+                    first = router._endpoints()
+                    second = router._endpoints()
+                    self.assertEqual([e.name for e in first], [e.name for e in second])
+                    self.assertEqual(spy.call_count, 1)  # TTL cache avoids repeated syscalls
+                    router.refresh_servers()
+                    self.assertEqual(spy.call_count, 2)
+
     def test_legacy_short_name_server_auto_fallback(self) -> None:
         legacy_srv = _MockOsmundUiServer(legacy_short_names=True)
         ep = SM.McpEndpoint(name="legacy-shell", transport="inproc", handler=legacy_srv.handle)
@@ -376,6 +398,77 @@ class SemanticMcpTests(unittest.TestCase):
         self.assertIn("semantic-mcp", r_sem.engine)
         r_vis = ORT.route_request(s1_route="act", hw=hw, has_semantic_mcp=False, needs_vision=True)
         self.assertNotEqual(r_vis.specialist, "obuntu-actor-pointer")
+
+    def test_semantic_delta_diffs_schema_grammar_and_browser_cdp_adapter(self) -> None:
+        # 1. Semantic delta diffing: first observe full, second identical -> 0 changed, third 1 mutated
+        nodes = [
+            {"id": f"n{i}", "role": "button", "name": f"Item {i}", "rect": {"x": i * 20, "y": 10, "w": 60, "h": 24},
+             "state": {"enabled": True, "visible": True, "focused": False}, "actions": ["click"], "children": []}
+            for i in range(12)
+        ]
+        srv = _MockOsmundUiServer(children=nodes)
+        ep = SM.McpEndpoint(name="osmund-shell", transport="inproc", handler=srv.handle)
+        rt = SM.SemanticMcpRouter([ep], policy=SafetyPolicy(takeover_grace_ms=0))
+        self.addCleanup(rt.close)
+
+        els0, m0 = rt.observe_delta()
+        self.assertFalse(m0["is_delta"])
+        self.assertEqual(len(els0), 12)
+
+        # Second call identical -> 0 changed, 12 unchanged, 12x compression!
+        els1, m1 = rt.observe_delta()
+        self.assertTrue(m1["is_delta"])
+        self.assertEqual(len(els1), 0)
+        self.assertEqual(m1["unchanged_count"], 12)
+        self.assertGreaterEqual(m1["delta_compression_x"], 10.0)
+        self.assertGreater(m1["prompt_tokens_saved"], 100)
+        self.assertIn("UI unchanged", SM.format_semantic_delta(els1, m1))
+
+        # Mutate 1 node & remove 1 node -> only changed + removed emitted, unchanged s1 still clickable!
+        srv.children[2] = {**srv.children[2], "name": "Item 2 Updated"}
+        srv.children.pop()
+        els2, m2 = rt.observe_delta()
+        self.assertTrue(m2["is_delta"])
+        self.assertEqual(len(els2), 1)
+        self.assertEqual(els2[0].name, "Item 2 Updated")
+        self.assertEqual(len(m2["removed_ids"]), 1)
+        self.assertIn("REMOVED:", SM.format_semantic_delta(els2, m2))
+        # Unchanged s1 is still mapped and clickable!
+        click_unch = rt.act("ui_click", {"id": "s1"})
+        self.assertTrue(click_unch["ok"])
+
+        # 2. Strict GBNF/JSON schema locks canonical tools & live element IDs
+        schema = SM.build_semantic_action_schema(els0[:3])
+        self.assertEqual(schema["properties"]["tool"]["enum"], list(SM.CANONICAL_UI_TOOLS))
+        self.assertEqual(schema["properties"]["id"]["enum"], ["s1", "s2", "s3"])
+
+        # 3. BrowserSemanticAdapter bridges Chromium CDP DOM into canonical `servers.osmund-ui`
+        from computer import Rect, UIElement
+        fake_dom = [
+            UIElement(id="b1", role="button", name="Publish story", rect=Rect(100, 200, 120, 36), source="cdp", clickable=True),
+            UIElement(id="b2", role="textbox", name="Title", rect=Rect(100, 100, 400, 40), source="cdp", editable=True, clickable=True),
+        ]
+        clicked: list[tuple[str, bool]] = []
+        filled: list[tuple[str, str, bool]] = []
+        cdp_ep = SM.browser_cdp_endpoint(
+            {"class": "brave-browser", "title": "Medium", "x": 0, "y": 0, "w": 1520, "h": 850},
+            collect_fn=lambda *_a, **_k: (fake_dom, {"url": "https://medium.com/p/1/edit"}),
+            click_fn=lambda el, right=False: (clicked.append((el.id, right)) or True, "ok"),
+            fill_fn=lambda el, text, submit=False: (filled.append((el.id, text, submit)) or True, "ok"),
+        )
+        brt = SM.SemanticMcpRouter([cdp_ep], policy=SafetyPolicy(takeover_grace_ms=0))
+        self.addCleanup(brt.close)
+
+        bels, bmeta = brt.observe()
+        self.assertEqual(len(bels), 2)
+        self.assertEqual(bmeta["vision_tokens"], 0)
+        self.assertEqual(bmeta["surfaces"][0]["surface_id"], "https://medium.com/p/1/edit")
+        fmatches, _ = brt.find("publish")
+        self.assertEqual(len(fmatches), 1)
+        self.assertTrue(brt.act("ui_click", {"id": "s1"})["ok"])
+        self.assertTrue(brt.act("ui_type", {"id": "s2", "text": "OSmund Launch", "submit": True})["ok"])
+        self.assertEqual(clicked, [("b1", False)])
+        self.assertEqual(filled, [("b2", "OSmund Launch", True)])
 
 
 if __name__ == "__main__":

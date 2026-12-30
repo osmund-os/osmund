@@ -312,6 +312,40 @@ class ConfirmQueueTests(unittest.TestCase):
             self.assertGreaterEqual(hud._resolve_confirm_timeout(None, mobile_avail=True), 120.0)
         self.assertGreaterEqual(hud._resolve_confirm_timeout(None, mobile_avail=False), 90.0)
 
+    def test_hands_free_voice_confirmation_wake_prefix_secret_guard_and_race(self):
+        # Background speech without explicit "osmund" wake prefix is ALWAYS ignored
+        self.assertIsNone(hud.parse_voice_confirm("yes approve please"))
+        self.assertIsNone(hud.parse_voice_confirm("ok allow"))
+        self.assertEqual(hud.parse_voice_confirm("OSmund, approve!"), "approve")
+        self.assertEqual(hud.parse_voice_confirm("osmund deny"), "deny")
+        self.assertEqual(hud.parse_voice_confirm("OSmund stop."), "abort")
+
+        # Voice approval answers live plain card with via="voice"
+        def speak_approve():
+            for _ in range(100):
+                if CONFIRM_REQ_PATH.is_file():
+                    ok, _ = hud.submit_voice_confirmation("OSmund, approve!")
+                    self.assertTrue(ok)
+                    return
+                time.sleep(0.02)
+
+        detail: dict = {}
+        t = threading.Thread(target=speak_approve, daemon=True)
+        t.start()
+        dec = hud.HudController("mcp").request_confirmation("Publish article", "sensitive", timeout_s=5, detail_out=detail)
+        t.join(5)
+        self.assertEqual(dec, "approve")
+        self.assertEqual(detail["via"], "voice")
+
+        # Fail-closed: voice can NEVER approve a secret password card
+        secret_req = {"nonce": "sec123", "summary": "pw", "reason": "r", "kind": "secret",
+                      "pid": os.getpid(), "deadline": time.time() + 30}
+        CONFIRM_REQ_PATH.write_text(json.dumps(secret_req))
+        ok_sec, msg_sec = hud.submit_voice_confirmation("osmund approve")
+        self.assertFalse(ok_sec)
+        self.assertIn("password", msg_sec)
+        CONFIRM_REQ_PATH.unlink(missing_ok=True)
+
 
 if __name__ == "__main__":
     unittest.main()

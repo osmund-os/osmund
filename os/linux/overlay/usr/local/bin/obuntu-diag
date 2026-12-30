@@ -448,13 +448,13 @@ def run_ai_triage(report: dict) -> str:
     lines = [
         "[AI Diagnostics — Deterministic Local Expert Engine (Ollama offline; run 'obuntu-ai discover' to pick & pull any local model)]",
         "",
-        f"Overall Score: {report['score_pct']}% ({report['passed']}/{report['total']} checks passed) | CE+ Status: {report['ce_status']}",
+        f"Overall Score: {report['score_pct']}% ({report['passed']}/{report['total']} checks passed) | Security basics: {report['ce_status']}",
         "",
         "Prioritised Remediation Actions:",
     ]
     failing = [c for c in report["checks"] if not c["pass"]]
     if not failing:
-        lines.append("  ✓ All Cyber Essentials Plus, Qualys, privacy, and desktop checks passed!")
+        lines.append("  ✓ All security, Qualys, privacy, and desktop checks passed. This is not a certification.")
     else:
         fixes = {
             "OS-01": "Ensure base OS is official Ubuntu 26.04 LTS and /etc/os-release is unmodified.",
@@ -489,12 +489,15 @@ def export_evidence(report: dict):
     (out_dir / "diagnostics.json").write_text(json.dumps(report, indent=2) + "\n")
 
     md = [
-        f"# Obuntu Cyber Essentials Plus v3.3.1 & Qualys Evidence Report",
+        "# OSmund security & Qualys report",
+        "",
+        "Evidence for a Cyber Essentials assessment. It is not a certificate: only an assessor certifies.",
+        "",
         f"- **Generated (UTC):** {report['timestamp']}",
         f"- **OS:** {report['os_pretty']} (`{report['kernel']}`)",
         f"- **Profile:** {report['profile']}",
         f"- **Score:** {report['score_pct']}% ({report['passed']}/{report['total']})",
-        f"- **CE+ Status:** {report['ce_status']}",
+        f"- **Security basics (official Ubuntu, automatic updates, no pending security updates, firewall):** {report['ce_status']}",
         "",
         "| ID | Area | Control | Result | Detail |",
         "|---|---|---|---|---|",
@@ -516,9 +519,9 @@ def export_evidence(report: dict):
 
 
 def print_human(report: dict):
-    print(f"=== Obuntu System, Qualys & Cyber Essentials Plus Diagnostics ===")
+    print(f"=== OSmund system, security & Qualys check ===")
     print(f"OS:       {report['os_pretty']}  (Kernel {report['kernel']})")
-    print(f"Profile:  {report['profile']}  |  CE+ Status: {report['ce_status']}  |  Score: {report['score_pct']}% ({report['passed']}/{report['total']})")
+    print(f"Profile:  {report['profile']}  |  Security basics: {report['ce_status']}  |  Score: {report['score_pct']}% ({report['passed']}/{report['total']})")
     print(f"Patches:  {report['pending_security']} security pending / {report['pending_total']} total  |  Reboot required: {report['reboot_required']}")
     rb = report.get("os_rollback") or {}
     print(f"Rollback: {'available' if rb.get('available') else 'UNAVAILABLE'} — {rb.get('detail', 'unknown')}")
@@ -567,7 +570,7 @@ def main():
         if report["pending_security"] > 0:
             print(f"↑ {report['pending_security']} Sec")
         else:
-            print(f"🛡 CE+ {report['ce_status']} {report['score_pct']}%")
+            print(f"🛡 Security {report['ce_status']} {report['score_pct']}%")
     elif args.evidence:
         print_human(report)
         print("")

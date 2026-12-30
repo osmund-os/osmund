@@ -270,6 +270,53 @@ class OsmundPackagingTests(unittest.TestCase):
             leaked_tests = [p for p in dest.rglob("*_tests.py")]
             self.assertLessEqual(len(leaked_tests), 5, f"Dev tests leaked into ISO stage: {leaked_tests}")
 
+    def test_apt_origin_compat_and_monotonic_revision_above_1500(self) -> None:
+        apt_script = (LINUX_DIR / "scripts" / "build-apt-repo.sh").read_text(encoding="utf-8")
+        self.assertIn('Origin "Obuntu";', apt_script)
+        self.assertIn('Label "Obuntu";', apt_script)
+        build_script = (LINUX_DIR / "scripts" / "build-osmund-debs.sh").read_text(encoding="utf-8")
+        self.assertIn("REV_BASE=1500", build_script)
+        with tempfile.TemporaryDirectory(prefix="osmund-ver-test-") as td:
+            env = {k: v for k, v in os.environ.items() if k not in ("OSMUND_PKG_VERSION", "OBUNTU_PKG_VERSION")}
+            env["OSMUND_ALLOW_UNTRACKED"] = "1"
+            subprocess.run(["bash", str(LINUX_DIR / "scripts" / "build-osmund-debs.sh"), td], env=env, check=True, stdout=subprocess.DEVNULL)
+            debs = list(pathlib.Path(td).glob("osmund-core_*.deb"))
+            self.assertEqual(len(debs), 1)
+            ver = subprocess.check_output(["dpkg-deb", "-f", str(debs[0]), "Version"], text=True).strip()
+            # Must be strictly greater than live r1393 and v1.0.0 r1500
+            subprocess.run(["dpkg", "--compare-versions", ver, "gt", "26.04.1+r1500~26.04"], check=True)
+
+    def test_modular_layout_addon_packages_built_and_lightweight(self) -> None:
+        layout_pkgs = {
+            "osmund-layout-windows": "windows-11",
+            "osmund-layout-macos": "macos",
+            "osmund-layout-omarchy": "omarchy",
+            "osmund-layout-ubuntu": "ubuntu",
+        }
+        desktop_files = deb_files(self.debs["osmund-desktop"])
+        desktop_ver = deb_field(self.debs["osmund-desktop"], "Version")
+        for pkg, lid in layout_pkgs.items():
+            self.assertIn(pkg, self.debs, f"Missing modular layout .deb: {pkg}")
+            deb = self.debs[pkg]
+            # Must stay ultra-lightweight (< 64 KiB)
+            self.assertLess(deb.stat().st_size, 65536, f"{pkg} too large: {deb.stat().st_size} bytes")
+            self.assertEqual(deb_field(deb, "Package"), pkg)
+            self.assertIn(f"osmund-desktop (= {desktop_ver})", deb_field(deb, "Depends"))
+            contents = deb_files(deb)
+            for fname in ("layout.json", "hyprland.conf", "LayoutModule.qml"):
+                expected = f"./usr/share/osmund/layout-packs/{lid}/{fname}"
+                self.assertIn(expected, contents, f"{pkg} missing {expected}")
+            # Zero file overlap with osmund-desktop
+            self.assertFalse(contents & desktop_files, f"{pkg} overlaps osmund-desktop")
+            # Packaged LayoutModule.qml must match shared core/layouts/modules/<id>/LayoutModule.qml byte-for-byte
+            with tempfile.TemporaryDirectory(prefix="osmund-lp-check-") as lptd:
+                subprocess.run(["dpkg-deb", "-x", str(deb), lptd], check=True)
+                extracted_qml = pathlib.Path(lptd) / "usr/share/osmund/layout-packs" / lid / "LayoutModule.qml"
+                core_qml = REPO_ROOT / "core/layouts/modules" / lid / "LayoutModule.qml"
+                self.assertEqual(extracted_qml.read_bytes(), core_qml.read_bytes(), f"{pkg} LayoutModule.qml drifted from core/")
+        # Windows pack provides osmund-layout-windows-11 alias
+        self.assertIn("osmund-layout-windows-11", deb_field(self.debs["osmund-layout-windows"], "Provides"))
+
 
 if __name__ == "__main__":
     unittest.main()

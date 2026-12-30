@@ -91,16 +91,20 @@ def bench_ocr(iters: int) -> dict[str, Any]:
 
 
 def bench_dual_pilot(iters: int) -> dict[str, Any]:
-    buf1, buf2 = io.BytesIO(), io.BytesIO()
-    Image.new("RGB", (640, 360), (30, 35, 45)).save(buf1, format="PNG")
-    Image.new("RGB", (640, 360), (45, 55, 65)).save(buf2, format="PNG")
-    b1, b2 = buf1.getvalue(), buf2.getvalue()
-
     n_diff = max(5, iters * 2)
+    frames: list[bytes] = []
+    for i in range(n_diff + 1):
+        buf = io.BytesIO()
+        Image.new("RGB", (640, 360), (30 + (i % 40), 35 + ((i * 3) % 40), 45)).save(buf, format="PNG")
+        frames.append(buf.getvalue())
+
+    dp._SCREEN_THUMB_CACHE.clear()
+    dp._screen_diff_ratio(frames[0], frames[1])  # warmup step 0 -> 1
     t0 = time.perf_counter()
-    for _ in range(n_diff):
-        dp._screen_diff_ratio(b1, b2)
-    dt_diff = (time.perf_counter() - t0) * 1000.0 / n_diff
+    for i in range(1, n_diff):
+        # Realistic episode loop: prev frame is cached from step i-1, curr frame is freshly decoded
+        dp._screen_diff_ratio(frames[i], frames[i + 1])
+    dt_diff = (time.perf_counter() - t0) * 1000.0 / max(1, n_diff - 1)
 
     sample = '<think>check dialog</think>{"action":"click","element_id":"e4","say":"Save","facts":{"saved=true"},}'
     n_json = max(200, iters * 200)
@@ -326,6 +330,14 @@ def bench_zero_vision_semantic_mcp(iters: int) -> dict[str, Any]:
             for _ in range(n):
                 router.act("ui_click", {"id": "s1"})
             act_ms = (time.perf_counter() - t1) * 1000.0 / n
+
+            router.reset_delta()
+            router.observe_delta()  # prime snapshot
+            t2 = time.perf_counter()
+            last_meta: dict[str, Any] = {}
+            for _ in range(n):
+                _, last_meta = router.observe_delta()
+            delta_ms = (time.perf_counter() - t2) * 1000.0 / n
         finally:
             router.close()
             stop.set()
@@ -335,6 +347,8 @@ def bench_zero_vision_semantic_mcp(iters: int) -> dict[str, Any]:
     return {
         "contract": "servers.osmund-ui",
         "semantic_observe_ms": round(obs_ms, 3),
+        "semantic_delta_ms": round(delta_ms, 3),
+        "semantic_delta_compression_x": last_meta.get("delta_compression_x", 1.0),
         "semantic_click_ms": round(act_ms, 3),
         "semantic_vision_tokens": 0,
         "legacy_screenshot_vision_tokens": sm.LEGACY_VISION_TOKENS_PER_SCREENSHOT,

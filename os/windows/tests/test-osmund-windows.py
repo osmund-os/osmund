@@ -108,6 +108,9 @@ class OsmundWindowsTests(unittest.TestCase):
             OS_WIN_ROOT / "packaging/inno/osmund-windows.iss",
             OS_WIN_ROOT / "packaging/inno/obuntu-windows.iss",
             OS_WIN_ROOT / "packaging/dsc/osmund.dsc.yaml",
+            OS_WIN_ROOT / "packaging/winget/OSmund.OSmund.yaml",
+            OS_WIN_ROOT / "packaging/winget/OSmund.OSmund.installer.yaml",
+            OS_WIN_ROOT / "packaging/winget/OSmund.OSmund.locale.en-US.yaml",
             OS_WIN_ROOT / "packaging/winget/OSmund.OSmundForWindows.yaml",
             OS_WIN_ROOT / "packaging/winget/OSmund.OSmundForWindows.installer.yaml",
             OS_WIN_ROOT / "packaging/winget/OSmund.OSmundForWindows.locale.en-US.yaml",
@@ -263,7 +266,7 @@ class OsmundWindowsTests(unittest.TestCase):
             brand_path = OS_WIN_ROOT / brand_file
             self.assertTrue(brand_path.is_file(), f"{brand_file} missing")
             brand = json.loads(brand_path.read_text(encoding="utf-8"))
-            self.assertEqual(brand["package_identifier"], "OSmund.OSmundForWindows")
+            self.assertEqual(brand["package_identifier"], "OSmund.OSmund")
             self.assertEqual(brand["primary_exe"], "osmund-win.exe")
             self.assertEqual(brand["legacy_alias_exe"], "obuntu-win.exe")
             for key in (
@@ -297,7 +300,7 @@ class OsmundWindowsTests(unittest.TestCase):
             self.assertIn(req, iss, f"Inno Setup OSmund / Store hook missing: {req}")
 
         winget_inst = (
-            OS_WIN_ROOT / "packaging/winget/OSmund.OSmundForWindows.installer.yaml"
+            OS_WIN_ROOT / "packaging/winget/OSmund.OSmund.installer.yaml"
         ).read_text(encoding="utf-8")
         for cmd in ("osmund-win", "osmund", "obuntu-win"):
             self.assertIn(f"  - {cmd}", winget_inst)
@@ -410,7 +413,11 @@ class OsmundWindowsTests(unittest.TestCase):
             OS_WIN_ROOT / "rust/obuntu-win/obuntu-win/src/win_ops.rs"
         ).read_text(encoding="utf-8")
         self.assertIn("pub fn apply_layout_live", ops_rs)
+        self.assertIn("apply_layout_with_package_report", ops_rs)
         self.assertIn("SPI_SETWORKAREA", ops_rs)
+        self.assertIn("sync_modular_layout_packages", adapter_rs)
+        self.assertIn("osmund-layout-windows", adapter_rs)
+        self.assertIn("osmund-layout-macos", adapter_rs)
 
     def test_zero_vision_semantic_ui_and_native_mcp(self) -> None:
         sem_rs = (
@@ -483,6 +490,67 @@ class OsmundWindowsTests(unittest.TestCase):
             OS_WIN_ROOT / "rust/obuntu-win/obuntu-win-shell/src/win_shell.rs"
         ).read_text(encoding="utf-8")
         self.assertIn("pub fn run_safe_area_mask", shell_rs)
+
+    def test_fast_windows_app_search_and_linux_menu_visual_parity(self) -> None:
+        menu_qml = (
+            REPO_ROOT / "core/ui/quickshell/overlays/MenuOverlay.qml"
+        ).read_text(encoding="utf-8")
+        self.assertIn(
+            "surfaceFormat.opaque: false",
+            menu_qml,
+            "MenuOverlay.qml must set surfaceFormat.opaque: false so Windows renders a floating Liquid Glass card instead of a black backdrop",
+        )
+        self.assertIn("function isInstallAction", menu_qml)
+        self.assertIn("function hasInstallIntent", menu_qml)
+        self.assertIn("installed-apps.json", menu_qml)
+        self.assertIn("launch-app", menu_qml)
+
+        win_idx_rs = (
+            OS_WIN_ROOT / "rust/obuntu-win/obuntu-win/src/win_app_index.rs"
+        ).read_text(encoding="utf-8")
+        for needle in (
+            "scan_start_menu",
+            "scan_uwp_apps",
+            "scan_app_paths",
+            "scan_local_programs",
+            "scan_desktop_and_pinned",
+            "scan_path_gui_tools",
+            "shell:AppsFolder",
+            "spawn_async_app_index_refresh",
+        ):
+            self.assertIn(needle, win_idx_rs)
+
+        shell_rs = (
+            OS_WIN_ROOT / "rust/obuntu-win/obuntu-win-shell/src/win_shell.rs"
+        ).read_text(encoding="utf-8")
+        self.assertIn("load_indexed_app_palette_items", shell_rs)
+        self.assertIn("search_palette_with_frecency", shell_rs)
+        self.assertIn("spawn_async_app_index_refresh", shell_rs)
+
+    def test_zero_injection_flea_file_picker_redirector(self) -> None:
+        picker_rs = (
+            OS_WIN_ROOT / "rust/obuntu-win/obuntu-win-core/src/flea_picker.rs"
+        ).read_text(encoding="utf-8")
+        self.assertIn("#![forbid(unsafe_code)]", picker_rs)
+        self.assertIn("classify_windows_dialog", picker_rs)
+        self.assertIn("format_win32_file_dialog_edit_text", picker_rs)
+
+        wm_rs = (
+            OS_WIN_ROOT / "rust/obuntu-win/obuntu-win-wm/src/win_wm.rs"
+        ).read_text(encoding="utf-8")
+        self.assertIn("maybe_intercept_file_dialog", wm_rs)
+        self.assertIn("DIALOG_CLS", wm_rs)
+
+        files_main = (
+            OS_WIN_ROOT / "rust/obuntu-win/obuntu-win-files/src/main.rs"
+        ).read_text(encoding="utf-8")
+        self.assertIn('"--pick"', files_main)
+
+        cli_main = (
+            OS_WIN_ROOT / "rust/obuntu-win/obuntu-win/src/main.rs"
+        ).read_text(encoding="utf-8")
+        self.assertIn('"dialog-picker"', cli_main)
+        self.assertIn('"pick-file"', cli_main)
 
 
 if __name__ == "__main__":

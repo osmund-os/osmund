@@ -253,7 +253,7 @@ def sec_overview(ctx: Ctx) -> dict:
         checks = diag.get("checks", [])
         bad = [c for c in checks if not c.get("pass")]
         rows.append(row("Compliance score", f"{len(checks) - len(bad)} of {len(checks)} checks pass", "ok" if not bad else "warn",
-                        "Cyber Essentials Plus: " + str(diag.get("ce_status", "unknown"))))
+                        "Security basics: " + str(diag.get("ce_status", "unknown"))))
         problems += [str(c.get("name") or c.get("id")) for c in bad[:6]]
     else:
         rows.append(row("Compliance score", "Not checked yet", "info", "Run the checks in Compliance"))

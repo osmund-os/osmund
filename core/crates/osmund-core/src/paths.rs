@@ -90,6 +90,14 @@ impl OsPaths {
         self.config_dir.join("layouts")
     }
 
+    pub fn display_safe_areas_json(&self) -> PathBuf {
+        self.config_dir.join("display-safe-areas.json")
+    }
+
+    pub fn legacy_display_safe_areas_json(&self) -> PathBuf {
+        self.legacy_config_dir.join("display-safe-areas.json")
+    }
+
     pub fn appearance_json(&self) -> PathBuf {
         self.config_dir.join("appearance.json")
     }

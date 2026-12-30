@@ -6,7 +6,7 @@
     Turns an existing genuine Windows 10/11 machine into a lightweight, zero-telemetry,
     Hyprland-style tiling workstation matching Obuntu Linux — without distributing any
     modified Windows ISO and while keeping official Windows Update, Defender, Firewall,
-    Secure Boot, BitLocker, and Cyber Essentials Plus compliance intact.
+    Secure Boot and BitLocker intact.
 
     Creates a full reversible rollback snapshot before changing anything.
 
@@ -27,7 +27,7 @@
     .\scripts\obuntu-windows.ps1 -Defaults -ShellMode replace
 
 .EXAMPLE
-    # Read-only footprint & Cyber Essentials Plus health audit:
+    # Read-only footprint & security check:
     .\scripts\obuntu-windows.ps1 -Audit
 
 .EXAMPLE
@@ -305,7 +305,7 @@ if (-not $Defaults -and [Environment]::UserInteractive) {
         $rows = @(
             @{ Kind = "bool"; Key = "debloat";   Label = "Debloat inbox AppX, OEM bloat, unused Optional Features (-Remove) & 65+ non-security services"; Val = $optDebloat }
             @{ Kind = "bool"; Key = "privacy";   Label = "Zero-telemetry policies, Copilot/Recall/WSAIFabricSvc removal & 17 CLI opt-outs"; Val = $optPrivacy }
-            @{ Kind = "bool"; Key = "hardening"; Label = "Cyber Essentials Plus hardening (Firewall, UAC, SMBv1 off, AutoRun off — security kept 100%)"; Val = $optHardening }
+            @{ Kind = "bool"; Key = "hardening"; Label = "Security hardening (Firewall, UAC, SMBv1 off, AutoRun off — security kept 100%)"; Val = $optHardening }
             @{ Kind = "bool"; Key = "desktop";   Label = "Explorer-Free Obuntu Desktop (24px Top Bar + 36px Dock + Hyprland WM + Flea)"; Val = $optDesktop }
             @{ Kind = "bool"; Key = "deepdisk";  Label = "Deep Disk Slimming (CompactOS, WinSxS cleanup, disable hiberfil, cap pagefile 8 GB, VSS 2%)"; Val = $optDeepDisk }
             @{ Kind = "cycle"; Key = "shell";    Label = "Shell Mode    [< / >]: $ShellMode (replace = Explorer-free, overlay = keep Explorer)"; Val = $true }

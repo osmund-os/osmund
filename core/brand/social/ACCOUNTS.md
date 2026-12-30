@@ -47,7 +47,7 @@ Don't post anything public without Jordan's explicit approval. Use a unique pass
 - **Sign-up:** `https://bsky.app`
 - **Handle:** Custom DNS handle **`@osmund.dev`** *(or `@osmund.uk` via Cloudflare TXT record)*; reserve `osmund-os.bsky.social` defensively (verified OPEN).
 - **Name:** `OSmund`
-- **Bio:** `Sovereign British OS layer for Linux, Windows & Headless AI. Zero telemetry, local AI, Cyber Essentials Plus. Made in England; some posts drafted with AI.`
+- **Bio:** `Sovereign British OS layer for Linux, Windows & Headless AI. Zero telemetry, local AI. Made in England; some posts drafted with AI.`
 - **Pictures:** `pictures/osmund/profile-800.png` + `pictures/osmund/banner-x-1500x500.png`
 
 ## Mastodon

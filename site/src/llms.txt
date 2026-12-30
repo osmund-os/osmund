@@ -1,32 +1,26 @@
 # OSmund
 
-> One Sovereign OS. Every Device. No ads. No telemetry. Local AI. Built for you. Approved for work.
+> Built for you. Approved for work. A light, private desktop for Ubuntu 26.04 LTS and Windows 11, made in Britain. Free and open source (MIT), with no ads, no telemetry and local AI that sleeps until you ask for it.
 
-OSmund is a proudly British, 100% open-source (£0, MIT) sovereign multi-OS platform engineered in `#![forbid(unsafe_code)]` Rust and pure-Bloodlang (`osmund-shell`, `osmund-wm`) across **Ubuntu 26.04 LTS**, **Explorer-free Windows 11**, **Native Linux smartphones (Coming Soon)**, **<400 MB Headless AI nodes**, and **self-hosted OSmund Cloud**.
+OSmund replaces the desktop you look at and leaves the system underneath as it was. There is also a version for servers, a self-hosted cloud console, and an early prototype for phones. It was formerly called Obuntu. It is an independent project, not made or endorsed by Canonical or Microsoft. OSmund is not Cyber Essentials certified and holds no other security certificate.
 
-- Canonical Website: https://osmund.uk/
-- Mobile WebUSB Browser Installer (Coming Soon, simulation only): https://osmund.uk/mobile/install/
-- Source Code (Monorepo): https://github.com/osmund-os/osmund
-- Trust & Zero-Backdoor Charter: https://github.com/osmund-os/osmund/blob/main/TRUST.md
-- Official Launch Film (60 FPS 3D): https://x.com/OSmundDev/status/2137957664592441659
-- X (Twitter): https://x.com/OSmundDev
-- RSS / Atom Feed: https://osmund.uk/feed.xml
-- Security Contact: mailto:security@osmund.uk
-- General Contact: mailto:hello@osmund.uk
+## Pages
 
-## Platforms & Core Pages
+- [Home](https://osmund.uk/): What OSmund is, with a desktop you can try in the page.
+- [Linux](https://osmund.uk/linux/): Tiling windows, a launcher and over 30 themes on ordinary Ubuntu 26.04 LTS. It used about 1.2 GB of memory in our test machine.
+- [Windows 11](https://osmund.uk/windows/): The same desktop in place of Explorer, with ads, Copilot and Recall turned off. It can be undone.
+- [Mobile (Coming Soon)](https://osmund.uk/mobile/): An early prototype that has only started in an emulator, never on a real phone. Nothing to install yet.
+- [Phone installer (Coming Soon)](https://osmund.uk/mobile/install/): A browser installer that only works as a simulation for now.
+- [Headless](https://osmund.uk/headless/): A small Ubuntu server for AI agents, reached over Tailscale. Built from source for now.
+- [Cloud](https://osmund.uk/cloud/): Optional. Put apps on your own servers and look after OSmund machines from one page you host.
+- [AI](https://osmund.uk/ai/): Use Claude, ChatGPT, Gemini or a local model. A 2.5 second countdown runs before AI can use the computer. Moving the mouse or pressing Escape twice stops it.
+- [Security](https://osmund.uk/security/): The security settings on each platform, and what we don't claim.
+- [Download](https://osmund.uk/download/): Installers and setup steps for each platform.
 
-- [OSmund Home](https://osmund.uk/): Overview of the 5-platform sovereign OS ecosystem, Apple-grade Liquid Glass, <50ms zero-bloat declarative layouts (`osmund`, `windows-11`, `omarchy`, `ubuntu`, `macos`), zero-Wine native AOT runtimes (`win-aot` 1081 FPS D3D11/D3D12, `mac-aot` Linux & Windows 11), and verifiable trust charter.
-- [OSmund for Linux (Ubuntu 26.04 LTS)](https://osmund.uk/linux/): Untouched Ubuntu 26.04 LTS base, 1.2 GB idle RAM, pure-Bloodlang `osmund-shell` + 73 Liquid Glass QML components, <50ms layout switching, atomic Btrfs GRUB rollback, `<2 GiB` ISO, and signed `osmund-*` APT packages (`v1.0.0`).
-- [OSmund for Windows 11](https://osmund.uk/windows/): Explorer-free Windows 11 (`0 MB` Explorer RAM), native Rust WM + 73-QML Liquid Glass shell + Flea launcher, optional 1:1 `windows-11` layout, 22+ Windows AI/Recall/Copilot/telemetry policies stripped, WinGet & Inno Setup (`windows-v0.3.0`), 100% reversible.
-- [OSmund Mobile (Coming Soon)](https://osmund.uk/mobile/): Early prototype, Coming Soon — Native ARM64 Linux primary (NOT base Android) in active development for Pixel 6 Pro (`google-raven`), Fairphone 5, SHIFTphone 8, Pixel 8/9/10 & PinePhone Pro; zero-emulation Apple `.ipa` & Android `.apk` Bubblewrap/seccomp sandboxes (`0%` frozen idle CPU); Apple `.pkpass` & Google Wallet passes; 100% honest UK Tap-to-Pay support. Images have only booted in QEMU, never on a real phone, and no release exists yet.
-- [OSmund Mobile WebUSB Installer Preview (Coming Soon)](https://osmund.uk/mobile/install/): Coming Soon — browser installer that will only offer images tested on the exact connected phone. No image is available yet; a simulation is. The bootloader stays unlocked after installing.
-- [OSmund Headless](https://osmund.uk/headless/): `<400 MB` idle RAM agent-only Ubuntu 26.04 LTS nodes for spare PCs and cloud VPSs (`amd64` + `arm64`), Tailscale-only zero public TCP ports, non-root Bubblewrap sandboxes, LUKS2 + optional TPM2 unlock, per-agent virtual Wayland displays, and deferred kernel restarts.
-- [OSmund Cloud](https://osmund.uk/cloud/): Optional self-hosted SQLite or Cloudflare Workers + D1 console for zero-SSH rootless Podman app deploys, live browser terminals, off-site S3 backups (R2, B2, S3, MinIO, Hetzner), and signed Cyber Essentials Plus fleet compliance.
-- [Local AI & Agent Safety](https://osmund.uk/ai/): Local AI sleeping at `0%` idle, 4-tier VRAM/RAM/NVMe/RPC LLM hardware tuner, Falcon hybrid attention, built-in `osmund-local` & `osmund-computer` MCP servers guarded by a mandatory `2.5s` pre-takeover grace countdown (`takeover_grace_ms = 2500`), mouse-yank override, `Esc×2` kill switch, and lock-screen pause.
-- [Cyber Essentials Plus v3.3.1 & Work Compliance](https://osmund.uk/security/): Live 5-control CE+ v3.3.1 evidence across Linux, Windows 11, Mobile, Headless & Cloud, Qualys/Intune/Defender compatibility, `TRUST.md` zero-backdoor charter, and `osmund doctor --fix` / `ai-fix` with zero-dependency PII/secret redaction.
-- [Unified Download & Install Hub](https://osmund.uk/download/): OS auto-detecting hub for Linux `v1.0.0`, Windows 11 `windows-v0.3.0`, Mobile (Coming Soon), Headless VPS one-liner, OSmund Cloud self-host, and instant browser previews.
+## Links
 
-## Extended Reference
-
-- [Full Technical Reference for LLMs](https://osmund.uk/llms-full.txt)
+- [Source code](https://github.com/osmund-os/osmund)
+- [Our privacy and security promise](https://github.com/osmund-os/osmund/blob/main/TRUST.md)
+- [More detail](https://osmund.uk/llms-full.txt)
+- [X](https://x.com/OSmundDev)
+- Email: hello@osmund.uk, or security@osmund.uk for security problems

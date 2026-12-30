@@ -147,12 +147,15 @@ PanelWindow {
     // hidden dock's trigger strip sat above the screen edge (never revealed).
     property bool settingsLoaded: false
     readonly property bool leftRail: Theme.isLeftDock
+    readonly property var safeInsets: SafeArea.insetsFor(dock.screen ? dock.screen.name : "", dock.screen ? dock.screen.width : 1920, dock.screen ? dock.screen.height : 1080)
     visible: settingsLoaded && !(Theme.phone && busyDesk) && !hiddenByUser && dockStyle !== "spacedock" && Theme.dockMode !== "hidden"
     anchors.bottom: !leftRail
     anchors.left: leftRail
     anchors.top: leftRail
-    margins.bottom: (!leftRail && autohide === "off") ? 6 : 0
-    margins.left: (leftRail && autohide === "off") ? 4 : 0
+    margins.top: leftRail ? safeInsets.top : 0
+    margins.bottom: safeInsets.bottom + ((!leftRail && autohide === "off") ? 6 : 0)
+    margins.left: safeInsets.left + ((leftRail && autohide === "off") ? 4 : 0)
+    margins.right: safeInsets.right
     exclusiveZone: (visible && autohide === "off") ? ((leftRail ? implicitWidth : implicitHeight) + (leftRail ? 4 : 6)) : 0
     implicitWidth: leftRail
         ? (shown ? Math.ceil(44 * k) : 3)
