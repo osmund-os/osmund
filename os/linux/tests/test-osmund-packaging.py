@@ -286,6 +286,31 @@ class OsmundPackagingTests(unittest.TestCase):
             # Must be strictly greater than live r1393 and v1.0.0 r1500
             subprocess.run(["dpkg", "--compare-versions", ver, "gt", "26.04.1+r1500~26.04"], check=True)
 
+    def test_modular_layout_addon_packages_built_and_lightweight(self) -> None:
+        layout_pkgs = {
+            "osmund-layout-windows": "windows-11",
+            "osmund-layout-macos": "macos",
+            "osmund-layout-omarchy": "omarchy",
+            "osmund-layout-ubuntu": "ubuntu",
+        }
+        desktop_files = deb_files(self.debs["osmund-desktop"])
+        desktop_ver = deb_field(self.debs["osmund-desktop"], "Version")
+        for pkg, lid in layout_pkgs.items():
+            self.assertIn(pkg, self.debs, f"Missing modular layout .deb: {pkg}")
+            deb = self.debs[pkg]
+            # Must stay ultra-lightweight (< 64 KiB)
+            self.assertLess(deb.stat().st_size, 65536, f"{pkg} too large: {deb.stat().st_size} bytes")
+            self.assertEqual(deb_field(deb, "Package"), pkg)
+            self.assertIn(f"osmund-desktop (= {desktop_ver})", deb_field(deb, "Depends"))
+            contents = deb_files(deb)
+            for fname in ("layout.json", "hyprland.conf", "LayoutModule.qml"):
+                expected = f"./usr/share/osmund/layout-packs/{lid}/{fname}"
+                self.assertIn(expected, contents, f"{pkg} missing {expected}")
+            # Zero file overlap with osmund-desktop
+            self.assertFalse(contents & desktop_files, f"{pkg} overlaps osmund-desktop")
+        # Windows pack provides osmund-layout-windows-11 alias
+        self.assertIn("osmund-layout-windows-11", deb_field(self.debs["osmund-layout-windows"], "Provides"))
+
 
 if __name__ == "__main__":
     unittest.main()
