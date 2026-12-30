@@ -84,6 +84,8 @@ USAGE:
   obuntu-win apps list [--bloat] [--json]
   osmund-win apps-index [--refresh] [--json]  (fast async Windows app index: Start Menu, MSIX/Store AUMID, App Paths, LocalAppData\\Programs, Desktop, PATH)
   osmund-win launch-app <path-or-aumid>       (zero-flash native Windows app & AUMID launcher + frecency)
+  osmund-win dialog-picker on|off|status [--save-dialogs] [--json]  (zero-injection global Flea file upload/open picker redirector)
+  osmund-win pick-file [--title <t>] [--dir <d>]                    (invoke Flea file picker directly)
   obuntu-win harden [--dry-run]
   obuntu-win apply [--profile workstation] [--shell replace|overlay] [--theme obuntu-obsidian] [--browser auto|zen|...] [--slim] [--compact-os] [--winsxs] [--no-hiberfil] [--cap-pagefile] [--with-linux | --without-linux] [--purge-wsl] [--keep-xbox] [--keep-onedrive] [--dry-run]
   obuntu-win deb|dpkg -l|-I <file.deb>|-i <file.deb>|-r <pkg>   (optional native zero-WSL Obuntu .deb engine)
@@ -1327,6 +1329,74 @@ fn main() {
             #[cfg(not(windows))]
             {
                 println!("[linux] launch-app runs on Windows");
+            }
+        }
+        "dialog-picker" => {
+            use obuntu_win_core::flea_picker::{load_flea_picker_config, save_flea_picker_config};
+            use obuntu_win_core::theme::default_state_root;
+            let state_root = default_state_root();
+            let sub = args.get(1).map(|s| s.as_str()).unwrap_or("status");
+            let mut cfg = load_flea_picker_config(&state_root);
+            match sub {
+                "on" | "enable" => {
+                    cfg.enabled = true;
+                    if has_flag(&args, "--save-dialogs") {
+                        cfg.intercept_save_dialogs = true;
+                    }
+                    if let Err(e) = save_flea_picker_config(&state_root, &cfg) {
+                        eprintln!("dialog-picker error: {e}");
+                        std::process::exit(1);
+                    }
+                }
+                "off" | "disable" => {
+                    cfg.enabled = false;
+                    if let Err(e) = save_flea_picker_config(&state_root, &cfg) {
+                        eprintln!("dialog-picker error: {e}");
+                        std::process::exit(1);
+                    }
+                }
+                "status" => {}
+                other => {
+                    eprintln!("usage: osmund-win dialog-picker on|off|status [--save-dialogs] [--json] (got '{other}')");
+                    std::process::exit(2);
+                }
+            }
+            if as_json {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&cfg).unwrap_or_else(|_| "{}".into())
+                );
+            } else {
+                println!(
+                    "[dialog-picker] enabled={}, intercept_save_dialogs={} (zero-injection #32770 -> Flea picker)",
+                    cfg.enabled, cfg.intercept_save_dialogs
+                );
+            }
+        }
+        "pick-file" => {
+            #[cfg(windows)]
+            {
+                let files_exe = obuntu_win_core::theme::resolve_sibling_exe(
+                    "obuntu-win-files.exe",
+                    "obuntu-win-files.exe",
+                );
+                let mut cmd = std::process::Command::new(files_exe);
+                cmd.arg("--pick");
+                for a in args.iter().skip(1) {
+                    cmd.arg(a);
+                }
+                match cmd.status() {
+                    Ok(st) if st.success() => {}
+                    Ok(st) => std::process::exit(st.code().unwrap_or(1)),
+                    Err(e) => {
+                        eprintln!("pick-file error: {e}");
+                        std::process::exit(1);
+                    }
+                }
+            }
+            #[cfg(not(windows))]
+            {
+                println!("[linux] pick-file runs on Windows");
             }
         }
         "harden" | "privacy" => {
