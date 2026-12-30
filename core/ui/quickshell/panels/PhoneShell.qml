@@ -51,9 +51,15 @@ Scope {
     }
     function openMenu(menuId) { if (ph.late) ph.late.menu.show(menuId || "root"); }
     function openApps() { if (ph.late) ph.late.grid.toggle(); }
+    function openAi() { ph.shade = false; if (ph.late && ph.late.ai) ph.late.ai.open = true; }
+    function openAiHub() { ph.shade = false; if (ph.late && ph.late.aiHub) ph.late.aiHub.open = true; }
+    function openPilot() { ph.shade = false; if (ph.late && ph.late.pilot) ph.late.pilot.open = !ph.late.pilot.open; }
     function openPanel(name) {
         ph.shade = false;
         if (name === "about") { ph.aboutOpen = true; return; }
+        if (name === "ai") { ph.openAi(); return; }
+        if (name === "aihub") { ph.openAiHub(); return; }
+        if (name === "pilot") { ph.openPilot(); return; }
         if (!ph.late) return;
         if (name === "notifications") ph.late.notify.toggle(ph.screen);
         else ph.late.quick.toggle(name, ph.screen);
@@ -72,6 +78,9 @@ Scope {
         function lockdown(): void { ph.lockdownNow(); }
         function shade(): void { if (!ph.locked) ph.shade = !ph.shade; }
         function keyboard(): void { if (!ph.locked) ph.keyboard = !ph.keyboard; }
+        function ai(): void { if (!ph.locked) ph.openAi(); }
+        function aihub(): void { if (!ph.locked) ph.openAiHub(); }
+        function pilot(): void { if (!ph.locked) ph.openPilot(); }
     }
 
     // ---- Keyboard ------------------------------------------------------

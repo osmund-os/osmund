@@ -115,6 +115,7 @@ Rectangle {
                     { k: "Verified Boot", v: about.verifiedBoot },
                     { k: "OEM Unlocking", v: about.oemUnlockAllowed ? "Allowed (Hardware Ownership)" : "Locked" },
                     { k: "App Sandbox", v: "Zero-Telemetry · Zero-Tracking · 0% Idle CPU" },
+                    { k: "OSmund AI & MCP", v: "Core MCP (13 ui_* tools) · 0 MiB Idle RAM" },
                     { k: "Biometrics", v: "PIN (BFU) + Optical Fingerprint + Lockdown" },
                     { k: "Privacy Charter", v: "TRUST.md · Zero Telemetry · Zero Spoofing" }
                 ]

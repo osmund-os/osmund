@@ -29,6 +29,10 @@ Scope {
     readonly property var menu: menuOverlay
     readonly property var grid: appGrid
     readonly property var actions: launcherActions
+    readonly property var ai: aiOverlay
+    readonly property var aiHub: aiHubOverlay
+    readonly property var pilot: pilotPanel
+    readonly property var dictate: dictateHud
 
     // Glass themes go solid in Power saver, however it was turned on, and come back after it. For any other
     // theme, or when it already matches, the command does nothing.

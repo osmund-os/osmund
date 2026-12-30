@@ -863,6 +863,7 @@ const st = {
     { id: "wallet", name: "Wallet", eco: "Native .pkpass", bg: "linear-gradient(145deg,#c8102e,#881337)", svg: '<rect x="2" y="5" width="20" height="14" rx="3"/><line x1="2" y1="10" x2="22" y2="10"/>' },
     { id: "files", name: "Files", eco: "LUKS2 FDE", bg: "linear-gradient(145deg,#012169,#1e3a8a)", svg: '<path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/>' },
     { id: "terminal", name: "Terminal", eco: "ARM64 Shell", bg: "linear-gradient(145deg,#334155,#0f172a)", svg: '<polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/>' },
+    { id: "ai", name: "OSmund AI", eco: "Core MCP · 0 MiB Idle", bg: "linear-gradient(145deg,#7c3aed,#1e1b4b)", svg: '<path d="M12 2l2.4 7.2L22 12l-7.6 2.8L12 22l-2.4-7.2L2 12l7.6-2.8z"/>' },
     { id: "fdroid", name: "Apps", eco: "Zero-Telemetry Sandbox", bg: "linear-gradient(145deg,#0284c7,#1e40af)", svg: '<rect x="4" y="4" width="16" height="16" rx="4"/><path d="M9 12h6M12 9v6"/>' },
     { id: "security", name: "Settings", eco: "About · OTA · Security", bg: "linear-gradient(145deg,#0d9488,#115e59)", svg: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h.01a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>' }
   ],
@@ -991,6 +992,20 @@ function openApp(id) {
       <div class="win-card">
         <strong>Privacy &amp; Security Charter (TRUST.md)</strong>
         <p style="margin:6px 0 0;color:var(--muted);">LUKS2 FDE, nftables default-deny, DNS tracker sinkhole inside every app sandbox, 0 MiB idle local AI, and zero telemetry.</p>
+      </div>
+    `;
+  } else if (id === "ai") {
+    body.innerHTML = `
+      <div class="win-card">
+        <strong>OSmund AI &amp; Core OS MCP</strong>
+        <p style="margin:6px 0 10px;color:var(--muted);">Full desktop AI parity on mobile — 0 MiB idle RAM, on-demand local inference or private Tailscale/LAN host offload, with MCP built directly into the OS core.</p>
+        <div class="setup-list">
+          <div class="setup-row"><span>Core MCP Server</span><strong style="color:#86efac;">13 ui_* tools · &lt;1 ms IPC</strong></div>
+          <div class="setup-row"><span>Socket Activation</span><strong class="mono">/run/osmund/mobile-mcp.sock</strong></div>
+          <div class="setup-row"><span>Voice &amp; Dictation</span><strong>Offline Whisper · Alt+Space</strong></div>
+          <div class="setup-row"><span>Pilot Computer-Use</span><strong>Zero-Vision · 2.5s TakeoverGate</strong></div>
+          <div class="setup-row"><span>Privacy Guard</span><strong>Lock-Screen Paused · PII Redacted</strong></div>
+        </div>
       </div>
     `;
   } else if (id === "terminal") {
