@@ -13,5 +13,6 @@
   "gaps_out_px": 12,
   "border_px": 1,
   "preferred_theme": "osmund-liquid-glass",
+  "package_id": "osmund-layout-macos",
   "addon_id": "osmund-layout-macos"
 }

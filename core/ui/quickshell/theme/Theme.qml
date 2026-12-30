@@ -122,8 +122,9 @@ Singleton {
     readonly property color onAccent: onColor(c.accent)
     readonly property color onRed: onColor(c.red)
 
-    // Overlay backdrop dim (airy 0.12 on glass so scrim + elevation shadow stays strictly below Hyprland ignore_alpha)
-    readonly property color scrim: Qt.rgba(0, 0, 0, t.isGlass ? 0.12 : t.dark ? 0.45 : 0.25)
+    // Overlay backdrop dim: kept strictly below Hyprland's ignore_alpha = 0.32 on every theme
+    // so full-screen layer blur never turns the desktop pitch black behind floating overlays.
+    readonly property color scrim: Qt.rgba(0, 0, 0, t.isGlass ? 0.08 : t.dark ? 0.22 : 0.08)
 
     function alpha(col, a) {
         const q = Qt.color(col);

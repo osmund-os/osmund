@@ -11,6 +11,7 @@ pub mod glass;
 pub mod json;
 pub mod layout;
 pub mod paths;
+pub mod safe_area;
 pub mod sha256;
 
 use std::borrow::Cow;
@@ -37,10 +38,17 @@ pub use glass::{
 pub use json::{encode_json_string, push_json_string};
 pub use layout::{
     apply_builtin_layout, builtin_layout, builtin_layouts, install_validated_addon_layout,
-    BarPosition, DockMode, LauncherStyle, LayoutSpec, ShellLayoutAdapter, TaskbarMode,
-    TitlebarButtons, WindowLayoutMode, BUILTIN_LAYOUT_IDS, DEFAULT_LAYOUT_ID,
+    switch_layout_package, BarPosition, DockMode, LauncherStyle, LayoutPackageManager, LayoutSpec,
+    LayoutSwitchReport, ShellLayoutAdapter, TaskbarMode, TitlebarButtons, WindowLayoutMode,
+    BUILTIN_LAYOUT_IDS, DEFAULT_LAYOUT_ID, LAYOUT_PACKAGE_MACOS, LAYOUT_PACKAGE_OMARCHY,
+    LAYOUT_PACKAGE_UBUNTU, LAYOUT_PACKAGE_WINDOWS,
 };
 pub use paths::{is_safe_path_segment, OsPaths};
+pub use safe_area::{
+    is_valid_display_name, DeadZoneRect, DisplaySafeAreaConfig, EdgeInsets, MonitorSafeArea,
+    ScreenRect, DEFAULT_MONITOR_KEY, DISPLAY_SAFE_AREAS_FILENAME, MAX_INSET_PX, MIN_USABLE_HEIGHT,
+    MIN_USABLE_WIDTH,
+};
 pub use sha256::{sha256, sha256_hex};
 
 pub const DEFAULT_DARK_THEME_ID: &str = "osmund-admiralty";

@@ -1317,6 +1317,8 @@ PanelWindow {
     }
 
     // ---------- UI ----------
+    // Floating menu card with 100% transparent outside-click dismiss region (matching Windows 1:1 —
+    // zero full-screen black backdrop/scrim so the desktop & wallpaper remain crisp around the card).
     MouseArea { anchors.fill: parent; onClicked: overlay.open = false }
     // Closes on Esc, a click on another monitor or app, another panel opening,
     // focus / workspace changes and password prompts (PopupDismiss).
@@ -1325,28 +1327,31 @@ PanelWindow {
         name: "MenuOverlay"
         active: overlay.open
         screen: overlay.screen
-        backdrop: false            // full-screen: its own scrim takes outside clicks
+        backdrop: false            // transparent full-screen MouseArea takes outside clicks
         windows: [overlay]
         onDismissed: overlay.open = false
     }
-    Rectangle { anchors.fill: parent; color: Theme.scrim }
+
+    readonly property var safeInsets: SafeArea.insetsFor(overlay.screen ? overlay.screen.name : "", overlay.width, overlay.height)
+    readonly property int usableW: Math.max(SafeArea.minUsableW, overlay.width - safeInsets.left - safeInsets.right)
+    readonly property int usableH: Math.max(SafeArea.minUsableH, overlay.height - safeInsets.top - safeInsets.bottom)
 
     Rectangle {
         id: card
-        width: overlay.appsGridActive ? Math.min(820, overlay.width - 40) : Math.min(640, overlay.width - 40)
+        width: overlay.appsGridActive ? Math.min(820, overlay.usableW - 40) : Math.min(640, overlay.usableW - 40)
         height: overlay.compactCollapsed
             ? (60 + 1 + 36)
             : overlay.appsGridActive
-                ? Math.min(640, overlay.height - 80)
-                : (60 + 1 + Math.min(overlay.height * 0.62, Math.max(40, list.contentHeight)) + 16 + 1 + 34)
-        x: Theme.launcherStyle === "start-menu-left"
+                ? Math.min(640, overlay.usableH - 80)
+                : (60 + 1 + Math.min(overlay.usableH * 0.62, Math.max(40, list.contentHeight)) + 16 + 1 + 34)
+        x: overlay.safeInsets.left + (Theme.launcherStyle === "start-menu-left"
             ? (Theme.isLeftDock ? 56 : 12)
-            : Math.round((overlay.width - width) / 2)
-        y: (Theme.launcherStyle === "start-menu-center" || (Theme.launcherStyle === "start-menu-left" && Theme.isBottomTaskbar))
-            ? Math.max(24, overlay.height - height - Theme.barHeightPx - 12)
+            : Math.round((overlay.usableW - width) / 2))
+        y: overlay.safeInsets.top + ((Theme.launcherStyle === "start-menu-center" || (Theme.launcherStyle === "start-menu-left" && Theme.isBottomTaskbar))
+            ? Math.max(24, overlay.usableH - height - Theme.barHeightPx - 12)
             : overlay.appsGridActive
-                ? Math.max(30, Math.round((overlay.height - height) / 2))
-                : Math.round(overlay.height * 0.16)
+                ? Math.max(30, Math.round((overlay.usableH - height) / 2))
+                : Math.round(overlay.usableH * 0.16))
         radius: Theme.panelRadius(16)
         color: Theme.panelBg
         border.color: overlay.aiPrefixActive ? overlay.theme.cyan : Theme.panelBorder
