@@ -196,13 +196,18 @@ ShellRoot {
     }
 
     // Touch-first viewport shell container (adapts cleanly to any phone aspect ratio)
+    PanelWindow {
+        id: shellWindow
+        anchors { top: true; bottom: true; left: true; right: true }
+        exclusionMode: ExclusionMode.Ignore
+        color: "#000000"
+
     Item {
         id: viewport
         objectName: "mobile-shell"
         Accessible.role: Accessible.Window
         Accessible.name: "OSmund Mobile Shell"
-        width: 480
-        height: 1040
+        anchors.fill: parent
 
         // Pure #000000 OLED blackout canvas behind masked cracked/dead screen edges
         Rectangle {
@@ -570,5 +575,6 @@ ShellRoot {
                 }
             }
         }
+    }
     }
 }
