@@ -23,6 +23,8 @@ on:
 
 permissions:
   contents: write
+  id-token: write
+  attestations: write
 
 jobs:
   build-and-release:
@@ -37,7 +39,7 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@stable
         with:
-          targets: aarch64-unknown-linux-gnu
+          targets: aarch64-unknown-linux-musl
 
       - name: Resolve and validate release version (strict SemVer, no '~')
         id: meta
@@ -63,12 +65,11 @@ jobs:
           echo "publish=${PUBLISH}" >> "$GITHUB_OUTPUT"
           echo "build_qcow2=${BUILD_QCOW2}" >> "$GITHUB_OUTPUT"
 
-      - name: Install cross-linker, dpkg-deb, and QEMU image tools
+      - name: Install dpkg-deb and QEMU image tools
         run: |
           sudo DEBIAN_FRONTEND=noninteractive apt-get update -qq
           sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
             -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold \
-            gcc-aarch64-linux-gnu \
             dpkg-dev \
             qemu-utils \
             qemu-system-x86 \
@@ -95,16 +96,16 @@ jobs:
             --bin "$PWD/target/release/osmund-headless" \
             --out-dir "$OUT_DIR"
 
-          # arm64
-          CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER=aarch64-linux-gnu-gcc \
+          # arm64 (self-contained static musl binary via rust-lld, matching release-mobile.yml)
+          RUSTFLAGS="-D warnings -C linker=rust-lld -C link-self-contained=yes" \
           CARGO_PROFILE_RELEASE_LTO=thin \
           CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1 \
           CARGO_PROFILE_RELEASE_STRIP=symbols \
-            cargo build --release -p osmund-headless --target aarch64-unknown-linux-gnu
+            cargo build --release -p osmund-headless --target aarch64-unknown-linux-musl
           ./os/headless/scripts/build-headless-deb.sh \
             --version "$VER" \
             --arch arm64 \
-            --bin "$PWD/target/aarch64-unknown-linux-gnu/release/osmund-headless" \
+            --bin "$PWD/target/aarch64-unknown-linux-musl/release/osmund-headless" \
             --host-bin "$PWD/target/release/osmund-headless" \
             --out-dir "$OUT_DIR"
 
@@ -183,7 +184,13 @@ jobs:
         with:
           name: osmund-headless-${{ steps.meta.outputs.tag }}
           path: dist-headless-release/*
+          if-no-files-found: error
           retention-days: 14
+
+      - name: Attest build provenance (SLSA / Sigstore)
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: 'dist-headless-release/*'
 
       - name: Publish GitHub Release
         if: steps.meta.outputs.publish == 'true'

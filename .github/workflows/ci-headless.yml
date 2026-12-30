@@ -15,6 +15,11 @@ on:
       - 'Cargo.toml'
       - '.github/workflows/ci-headless.yml'
 
+permissions:
+  contents: read
+  id-token: write
+  attestations: write
+
 jobs:
   headless-rust:
     runs-on: ubuntu-latest
@@ -118,20 +123,35 @@ jobs:
           grep -q 'fstype: btrfs' "$TMPDIR/bare-out/autoinstall/user-data"
 
           # Native Debian .deb package build & integrity verification
+          mkdir -p "$PWD/dist-ci-headless"
           os/headless/scripts/build-headless-deb.sh \
             --bin "$OSMUND_HEADLESS_BIN" \
-            --out-dir "$TMPDIR/deb-out"
-          dpkg-deb --info "$TMPDIR"/deb-out/osmund-headless_*.deb
-          dpkg-deb --contents "$TMPDIR"/deb-out/osmund-headless_*.deb
-          (cd "$TMPDIR/deb-out" && sha256sum -c SHA256SUMS)
+            --out-dir "$PWD/dist-ci-headless"
+          dpkg-deb --info "$PWD"/dist-ci-headless/osmund-headless_*.deb
+          dpkg-deb --contents "$PWD"/dist-ci-headless/osmund-headless_*.deb
+          (cd "$PWD/dist-ci-headless" && sha256sum -c SHA256SUMS)
 
           # Bootable QCOW2 image builder & QEMU verifier dry-run smoke tests
           if command -v qemu-img >/dev/null 2>&1 && command -v xorriso >/dev/null 2>&1; then
             os/headless/scripts/build-headless-image.sh \
-              --deb "$TMPDIR"/deb-out/osmund-headless_*.deb \
+              --deb "$PWD"/dist-ci-headless/osmund-headless_*.deb \
               --out-dir "$TMPDIR/img-dry-run" \
               --dry-run
             test -f "$TMPDIR/img-dry-run/builder-cidata.iso"
             test -f "$TMPDIR/img-dry-run/builder-osmundpkg.iso"
             os/headless/scripts/verify-qemu-boot.sh --dry-run
           fi
+
+      - name: Upload verified .deb and SHA256SUMS artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: osmund-headless-deb-${{ github.sha }}
+          path: dist-ci-headless/*
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Attest build provenance (SLSA / Sigstore)
+        if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: 'dist-ci-headless/*'
