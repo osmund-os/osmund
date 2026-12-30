@@ -131,7 +131,7 @@
         <div class="step"><strong>1. Boot to Fastboot</strong><span>Power off phone, hold Volume Down + Power, connect via USB-C.</span></div>
         <div class="step"><strong>2. Connect via WebUSB</strong><span>Auto-detects device codename (<code>raven</code>, <code>FP5</code>, <code>shiba</code>, etc.).</span></div>
         <div class="step"><strong>3. Verify &amp; Flash</strong><span>Checks every image SHA-256 before flashing <code>boot</code>, <code>vendor_boot</code> &amp; <code>rootfs</code>.</span></div>
-        <div class="step"><strong>4. Relock &amp; Boot</strong><span>Optionally flashes <code>avb_custom_key</code> and relocks hardware Verified Boot.</span></div>
+        <div class="step"><strong>4. Boot</strong><span>The bootloader stays unlocked: images are not signed for relocking yet.</span></div>
       </div>
 
       <div class="actions">
@@ -226,7 +226,7 @@
         try {
           barEl.style.width = "10%";
           await attachTransport(new window.OSmundFastboot.SimulatedFastbootTransport("raven", false), "Dry-Run Simulator");
-          log("Simulator ready — click Unlock, then Verify & Flash, then Relock Custom AVB.");
+          log("Simulator ready — click Unlock, then Verify & Flash. Nothing is written to a phone.");
         } catch (err) {
           log("ERROR: " + err.message);
         }

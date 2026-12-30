@@ -1,0 +1,5 @@
+{
+  "schema_version": "1.0.0",
+  "comment": "Fastboot products whose release images have booted on a real phone. Add one only with evidence. Releases refuse every other device.",
+  "devices": {}
+}

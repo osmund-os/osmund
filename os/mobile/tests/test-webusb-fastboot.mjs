@@ -31,7 +31,10 @@ const catalog = JSON.parse(
   const raven = fb.resolveDeviceFromCatalog(catalog, "raven");
   assert.equal(raven.matched, true);
   assert.equal(raven.device.codename, "google-raven");
-  assert.equal(raven.device.supports_custom_avb_relock, true);
+  assert.equal(raven.device.supports_custom_avb_relock, false);
+  // Same SoC, different phones: they must never be offered the Pixel 6 Pro's image
+  assert.equal(fb.resolveDeviceFromCatalog(catalog, "oriole").matched, false);
+  assert.equal(fb.resolveDeviceFromCatalog(catalog, "bluejay").matched, false);
 
   const fp5 = fb.resolveDeviceFromCatalog(catalog, "FP5");
   assert.equal(fp5.matched, true);
@@ -80,7 +83,80 @@ const catalog = JSON.parse(
   assert.ok(logs.some((l) => l.includes("Flashed boot: OKAY")));
 }
 
-// 4. Verify zero legacy obuntu.dev links in WebUSB installer UI & catalog
+// 4. Release manifest install: happy path, then every refusal must happen before any write
+{
+  const parts = { "boot.img": 4096, "vendor_boot.img": 8192, "userdata.000.simg": 2048, "userdata.001.simg": 1024 };
+  const assets = {};
+  const file = {};
+  for (const [name, size] of Object.entries(parts)) {
+    assets[name] = new Uint8Array(size).fill(name.length);
+    file[name] = { name, size, sha256: await fb.sha256Hex(assets[name]) };
+  }
+  const makeManifest = () => structuredClone({
+    schema_version: "2.0.0",
+    tag: "mobile-v0.0.0",
+    devices: {
+      raven: {
+        hardware_tested: true,
+        slot: "b",
+        bootloaders: ["simulated"],
+        steps: [
+          { partition: "boot_b", files: [file["boot.img"]] },
+          { partition: "vendor_boot_b", files: [file["vendor_boot.img"]] },
+          { partition: "userdata", files: [file["userdata.000.simg"], file["userdata.001.simg"]] },
+        ],
+      },
+    },
+  });
+  const run = async ({ product = "raven", unlocked = true, vars = {}, edit = () => {}, fetchAsset = async (n) => assets[n], confirmErase = true } = {}) => {
+    const transport = new fb.SimulatedFastbootTransport(product, unlocked, vars);
+    const manifest = makeManifest();
+    edit(manifest);
+    let last = null;
+    const client = new fb.FastbootClient(transport);
+    const result = client.installFromManifest(manifest, fetchAsset, { confirmErase, onProgress: (d, t) => { last = [d, t]; } });
+    return { transport, error: await result.then(() => null, (e) => e), last };
+  };
+
+  const ok = await run();
+  assert.equal(ok.error, null);
+  assert.deepEqual(ok.transport.flashedPartitions, ["boot_b", "vendor_boot_b", "userdata", "userdata"]);
+  assert.deepEqual(ok.transport.commands.slice(-2), ["set_active:b", "reboot"]);
+  assert.deepEqual(ok.last, [15360, 15360]);
+
+  const refusals = {
+    "no erase confirmation": [{ confirmErase: false }, /erased/],
+    "sibling phone": [{ product: "oriole" }, /no hardware-tested image/],
+    "inherited key": [{ product: "constructor" }, /no hardware-tested image/],
+    "untested image": [{ edit: (m) => { m.devices.raven.hardware_tested = false; } }, /no hardware-tested image/],
+    "locked bootloader": [{ unlocked: false }, /locked/],
+    "low battery": [{ vars: { "battery-soc-ok": "no" } }, /battery/],
+    "unknown bootloader": [{ vars: { "version-bootloader": "other" } }, /not been tested/],
+    "Android on slot b": [{ vars: { "current-slot": "b" } }, /slot a/],
+    "dead slot a": [{ vars: { "slot-unbootable:a": "yes" } }, /no way back/],
+    "part too large": [{ vars: { "max-download-size": "0x400" } }, /larger/],
+    "forbidden partition": [{ edit: (m) => { m.devices.raven.steps[0].partition = "bootloader"; } }, /may not write/],
+    "unsuffixed partition": [{ edit: (m) => { m.devices.raven.steps[0].partition = "boot"; } }, /may not write/],
+    "corrupt boot image": [{ fetchAsset: async (n) => (n === "vendor_boot.img" ? new Uint8Array(8192) : assets[n]) }, /SHA-256 mismatch/],
+    "truncated boot image": [{ fetchAsset: async (n) => (n === "boot.img" ? assets[n].subarray(1) : assets[n]) }, /expected 4096 bytes/],
+  };
+  for (const [name, [options, pattern]] of Object.entries(refusals)) {
+    const { transport, error } = await run(options);
+    assert.match(String(error), pattern, name);
+    assert.deepEqual(transport.flashedPartitions, [], name);
+    assert.ok(!transport.commands.includes("set_active:b"), name);
+  }
+}
+
+// 5. Real hardware can only be written through a manifest, and never relocked
+{
+  const client = new fb.FastbootClient(new fb.WebUsbTransport({}));
+  const bytes = new Uint8Array(16);
+  await assert.rejects(client.flashVerifiedPartition("boot", bytes, await fb.sha256Hex(bytes)), /release manifest/);
+  await assert.rejects(client.lockBootloader(), /Relocking is disabled/);
+}
+
+// 6. Verify zero legacy obuntu.dev links in WebUSB installer UI & catalog
 {
   const html = fs.readFileSync(path.join(__dirname, "../web-installer/index.html"), "utf8");
   assert.ok(html.includes("https://osmund.uk"));

@@ -7,15 +7,15 @@
     {
       "codename": "google-raven",
       "display_name": "Google Pixel 6 Pro",
-      "fastboot_products": ["raven", "oriole", "bluejay"],
+      "fastboot_products": ["raven"],
       "soc": "Google Tensor GS101",
       "default_track": "native-mainline",
       "webusb_supported": true,
-      "supports_custom_avb_relock": true,
+      "supports_custom_avb_relock": false,
       "avb_key_partition": "avb_custom_key",
       "partitions": ["boot", "vendor_boot", "userdata"],
       "uk_emv_recommendation": "Garmin Pay (direct Starling/Monzo/Chase/Revolut) or Fidesmo ring on Native Linux; Apple .pkpass & Google Wallet passes native.",
-      "notes": "Reference Device #1. Mainline GS101 kernel bring-up active; supports full Android Boot Image v4 + custom AVB relock."
+      "notes": "Reference device. Bring-up in progress: no image has booted on a real phone yet."
     },
     {
       "codename": "qualcomm-fairphone5",
@@ -24,7 +24,7 @@
       "soc": "Qualcomm Snapdragon / QCM6490 (Adreno Turnip)",
       "default_track": "native-mainline",
       "webusb_supported": true,
-      "supports_custom_avb_relock": true,
+      "supports_custom_avb_relock": false,
       "avb_key_partition": "avb_custom_key",
       "partitions": ["boot", "vendor_boot", "userdata"],
       "uk_emv_recommendation": "Garmin Pay (direct UK banks) or Fidesmo ring on Pure Native Mainline Linux.",
@@ -37,11 +37,11 @@
       "soc": "Google Tensor G3 / G4 / G5",
       "default_track": "native-halium",
       "webusb_supported": true,
-      "supports_custom_avb_relock": true,
+      "supports_custom_avb_relock": false,
       "avb_key_partition": "avb_custom_key",
       "partitions": ["boot", "vendor_boot", "userdata"],
       "uk_emv_recommendation": "Garmin Pay / Fidesmo on Native Linux; 7-year Titan M2 firmware window + USB-C DisplayPort desktop convergence.",
-      "notes": "Active 7-year vendor security window with full WebUSB Fastboot + custom AVB relock."
+      "notes": "Active 7-year vendor security window . No OSmund image yet."
     },
     {
       "codename": "linux-first-pinephonepro",

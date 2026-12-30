@@ -56,7 +56,7 @@ cargo run --manifest-path os/mobile/Cargo.toml -- mcp --device google-raven
 # 3. Run reproducible RAM, startup, compositor & deep-sleep benchmarks
 bash os/mobile/scripts/bench-mobile.sh --all
 
-# 4. Build REAL bootable OS images (Android Boot Image v4 boot.img, vendor_boot.img + DTB, ext4 rootfs.img, zstd rootfs.squashfs)
+# 4. Build QEMU test images (they do not boot on a phone, so never flash them)
 bash os/mobile/image/build-osmund-mobile-os.sh --device google-raven --arch aarch64
 
 # 5. Boot and verify the real ARM64 OSmund Mobile OS inside QEMU ARM64 (executed automatically in CI!)
