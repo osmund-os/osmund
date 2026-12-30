@@ -1,29 +1,28 @@
 <section class="subhero">
   <div class="container subhero-inner">
-    <span class="eyebrow">Cyber Essentials Plus v3.3.1 &middot; Work Compliance</span>
-    <h1 class="page-title">Built for You. Approved for Work.</h1>
+    <span class="eyebrow">Security Settings</span>
+    <h1 class="page-title">Secure Settings, Out in the Open.</h1>
     <p class="lead">
-      Hobby distros fail enterprise security reviews on day one. OSmund keeps official upstream
-      <strong>Ubuntu 26.04 LTS</strong> and <strong>Windows 11</strong> intact, ships verifiable
-      <strong>Cyber Essentials Plus v3.3.1</strong> controls across every flavour, and pairs them
-      with zero-unsafe Rust and PII-redacted self-healing diagnostics.
+      OSmund keeps the official <strong>Ubuntu 26.04 LTS</strong> or <strong>Windows 11</strong>
+      underneath and turns on sensible security settings: a firewall, automatic security updates and
+      app sandboxing, with disk encryption offered when you install. <strong>OSmund is not Cyber
+      Essentials certified</strong> and holds no other security certificate.
     </p>
     <div class="hero-actions">
-      <a class="btn btn--primary" href="#ce-controls">Inspect CE+ v3.3.1 Controls</a>
+      <a class="btn btn--primary" href="#settings">See the Settings</a>
       <a class="btn btn--secondary" href="#doctor">Explore OSmund Doctor</a>
     </div>
   </div>
 </section>
 
-<section id="ce-controls" class="section section--surface">
+<section id="settings" class="section section--surface">
   <div class="container">
     <div class="section-heading">
-      <span class="eyebrow">Live Audit Evidence &middot; SecurityAuditor Trait</span>
-      <h2>Five Core Cyber Essentials Plus v3.3.1 Controls</h2>
+      <span class="eyebrow">What OSmund Sets Up</span>
+      <h2>Security Settings on Each Platform</h2>
       <p>
-        Implemented natively per OS in <code>core/crates/osmund-core</code> via
-        <code>SecurityAuditor::audit_ce_plus()</code> and inspectable anytime with
-        <code>osmund audit --ce-plus</code>.
+        What each version of OSmund is set up to do. Your own machine depends on the choices you make
+        when installing. Run <code>osmund doctor</code> to see what is switched on.
       </p>
     </div>
 
@@ -31,11 +30,10 @@
       <table class="data-table">
         <thead>
           <tr>
-            <th>CE+ v3.3.1 Control</th>
+            <th>Setting</th>
             <th>Linux &amp; Headless</th>
             <th>Windows 11</th>
             <th>Mobile &amp; Cloud</th>
-            <th>Status</th>
           </tr>
         </thead>
         <tbody>
@@ -44,35 +42,30 @@
             <td><code>ufw</code> / <code>nftables</code> default-deny; Headless Tailscale-only</td>
             <td>Windows Defender Firewall strict inbound profile</td>
             <td>Mobile <code>nftables</code> netns; Cloud 0 open management ports</td>
-            <td><span class="pill pill--pass">PASS</span></td>
           </tr>
           <tr>
             <td><strong>Disk Encryption</strong></td>
-            <td>LUKS2 full-disk encryption with TPM2/passphrase</td>
-            <td>BitLocker XTS-AES-256 untouched &amp; verified</td>
+            <td>LUKS2 full-disk encryption, offered when you install</td>
+            <td>BitLocker left as you have it</td>
             <td>Cloud encrypted secrets; Mobile LUKS2 planned (Coming Soon)</td>
-            <td><span class="pill pill--pass">PASS</span></td>
           </tr>
           <tr>
             <td><strong>Security Updates</strong></td>
-            <td>Untouched Ubuntu 26.04 LTS + Btrfs rollback / deferred restarts</td>
+            <td>Automatic Ubuntu 26.04 LTS security updates</td>
             <td>Official Windows Update &amp; Defender intact</td>
             <td>Cloud zero-downtime rollbacks; Mobile Coming Soon</td>
-            <td><span class="pill pill--pass">PASS</span></td>
           </tr>
           <tr>
             <td><strong>Zero Telemetry</strong></td>
             <td>0 ad/telemetry daemons; local-only AI</td>
             <td>22+ Recall, Copilot, ads &amp; telemetry policies stripped</td>
             <td>Zero Play Integrity spoofing; Cloud holds zero personal data</td>
-            <td><span class="pill pill--pass">PASS</span></td>
           </tr>
           <tr>
             <td><strong>Least-Privilege Sandbox</strong></td>
             <td>Non-root Bubblewrap + 2.5s MCP grace gate</td>
             <td>Non-admin shell + sensitive-action confirm + 2.5s grace</td>
             <td>Mobile per-app Bubblewrap/seccomp; Cloud rootless Podman</td>
-            <td><span class="pill pill--pass">PASS</span></td>
           </tr>
         </tbody>
       </table>
@@ -84,7 +77,7 @@
   <div class="container">
     <div class="grid-3">
       <article class="card">
-        <span class="pill pill--pass">Qualys &amp; EDR Ready</span>
+        <span class="pill pill--pass">Official Ubuntu &amp; Windows</span>
         <h3>Untouched Upstream Bases</h3>
         <p>
           Corporate vulnerability scanners (Qualys Cloud Agent, CrowdStrike, Defender for Endpoint,
@@ -151,7 +144,7 @@
 
     <div class="code-block">
       <div class="code-block-header">
-        <span>OSmund Doctor &mdash; Live Audit &amp; Auto-Repair</span>
+        <span>OSmund Doctor &mdash; Example Output</span>
         <button type="button" class="copy-btn" data-copy-target="doctor-cmd">Copy</button>
       </div>
       <pre id="doctor-cmd">$ osmund doctor --fix

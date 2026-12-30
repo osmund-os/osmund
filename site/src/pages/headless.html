@@ -5,7 +5,7 @@
     <p class="lead">
       Turn any spare bare-metal PC or rented cloud VPS (<code>amd64</code> &amp; <code>arm64</code>)
       into a sovereign, self-healing AI worker node on untouched Ubuntu 26.04 LTS &mdash; with
-      Tailscale-only access, non-root Bubblewrap sandboxes, LUKS2 + TPM2, and Cyber Essentials Plus intact.
+      Tailscale-only access, non-root Bubblewrap sandboxes, a default-deny firewall, and optional LUKS2 + TPM2 disk encryption.
     </p>
     <div class="hero-actions">
       <a class="btn btn--primary" href="/download/#headless-install">Copy VPS One-Liner</a>
@@ -44,7 +44,7 @@
       <h2>Designed From First Principles for Both Spare PCs &amp; Cloud VPSs</h2>
       <p>
         Inspired by the practical ergonomics of dedicated agent-worker setups, without sacrificing
-        encryption, least privilege, or enterprise Ubuntu compliance.
+        encryption, least privilege, or a normal Ubuntu base.
       </p>
     </div>
 
@@ -63,7 +63,7 @@
             <td><strong>Base OS</strong></td>
             <td>Ubuntu Server</td>
             <td>NixOS (replaces distro)</td>
-            <td class="col-highlight">Untouched Ubuntu 26.04 LTS (<code>osmund-*</code> APT, Qualys/CE+ native)</td>
+            <td class="col-highlight">Untouched Ubuntu 26.04 LTS (<code>osmund-*</code> APT, works with Qualys)</td>
           </tr>
           <tr>
             <td><strong>Targets</strong></td>

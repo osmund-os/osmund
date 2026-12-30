@@ -25,7 +25,7 @@ All cross-OS contracts live once in `core/` (`#![forbid(unsafe_code)]` Rust trai
 
 | Directory | Pillar Owner | What Lives Here |
 | :--- | :--- | :--- |
-| [`core/crates/osmund-core`](./core/crates/osmund-core) | Core | Shared traits (`OsAdapter`, `ThemeTarget`, `SecurityAuditor`), Admiralty Dark & White Cliffs Light palettes, CE+ v3.3.1 types, PII redactor |
+| [`core/crates/osmund-core`](./core/crates/osmund-core) | Core | Shared traits (`OsAdapter`, `ThemeTarget`, `SecurityAuditor`), Admiralty Dark & White Cliffs Light palettes, security check types, PII redactor |
 | [`core/crates/osmund-mcp`](./core/crates/osmund-mcp) | Core | Shared `ComputerDriver` & `McpToolProvider` traits + `TakeoverGate` (`takeover_grace_ms = 2500`, mouse-yank override, lock-screen pause) |
 | [`core/crates/osmund-doctor-core`](./core/crates/osmund-doctor-core) | **Doctor** | Shared `DoctorProbe`, `DoctorFixer`, `DoctorEngine`, and PII-redacted crash reports across Linux, Windows & Headless |
 | [`core/ui/quickshell`](./core/ui/quickshell) | Core | Single shared 72-file Qt6/QML desktop shell consumed 1:1 by Linux & Windows (zero manual sync scripts) |
@@ -36,7 +36,7 @@ All cross-OS contracts live once in `core/` (`#![forbid(unsafe_code)]` Rust trai
 | [`mobile/osmund-companion`](./mobile/osmund-companion) | Mobile | **OSmund Companion** native Android (Kotlin/Compose) & iOS (SwiftUI) apps — Admiralty Dark + White Cliffs Light, direct TLS pinning, ML-KEM-768 + P-256 post-quantum approvals, biometric auth & remote screen |
 | [`runtimes/`](./runtimes/) | **Runtimes** | Zero-Wine native app execution: [`abi-core`](./runtimes/abi-core) (`RuntimeHostAdapter`, `SurfaceBackend`, `AudioBackend`) + `mac-aot` + `win-aot` |
 | [`ai/`](./ai/) | **AI** | Local AI hub, S1/S2 planner, grounder, OCR v2, 4-tier LLM hardware tuner (multi-GB weights stay on `huggingface.co/osmund-os`) |
-| [`cloud/`](./cloud/) & [`site/`](./site/) | **Site & Social** | `osmund.uk` / `osmund.dev`, Cloudflare fleet compliance sync, and social/launch assets (`core/brand/social/`) |
+| [`cloud/`](./cloud/) & [`site/`](./site/) | **Site & Social** | `osmund.uk` / `osmund.dev`, Cloudflare fleet sync, and social/launch assets (`core/brand/social/`) |
 
 ### External Upstream Forks (Pinned by Release Tag)
 - `osmund-os/quickshell`, `osmund-os/flea`, `osmund-os/homebrew-osmund`

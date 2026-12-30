@@ -247,7 +247,7 @@ def validate_quickshell(admiralty: dict[str, str]) -> list[str]:
         errors.append("TRUST.md missing at repository root")
     else:
         trust_text = trust_md.read_text(encoding="utf-8")
-        for phrase in ("Zero Backdoors", "Cyber Essentials Plus v3.3.1", "2.5-second"):
+        for phrase in ("Zero Backdoors", "not Cyber Essentials certified", "2.5-second"):
             if phrase not in trust_text:
                 errors.append(f"TRUST.md missing canonical commitment: {phrase!r}")
 
