@@ -29,7 +29,7 @@ PAGES = [
         "out": "index.html",
         "nav": "home",
         "title": "OSmund: No ads. No telemetry. Local AI.",
-        "description": "A light, private desktop for Ubuntu 26.04 LTS and Windows 11, made in Britain. Free and open source, with local AI that sleeps until you ask for it.",
+        "description": "Built for you. Approved for work. A light, private desktop for Ubuntu 26.04 LTS and Windows 11, made in Britain. Free and open source, with local AI that sleeps until you ask for it.",
         "priority": "1.0",
         "changefreq": "weekly",
     },

@@ -21,13 +21,12 @@ permissions:
   contents: read
   deployments: write
 
-concurrency:
-  group: ci-site-${{ github.ref }}
-  cancel-in-progress: true
-
 jobs:
   validate-site:
     name: Validate HTML, Links, Canonicals & Edge Routing
+    concurrency:
+      group: ci-site-validate-${{ github.ref }}
+      cancel-in-progress: true
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -56,6 +55,9 @@ jobs:
     name: Deploy to Cloudflare Pages (obuntu)
     needs: validate-site
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    concurrency:
+      group: cloudflare-pages-obuntu
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

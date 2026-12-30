@@ -1,6 +1,6 @@
 # OSmund
 
-> A light, private desktop for Ubuntu 26.04 LTS and Windows 11, made in Britain. Free and open source (MIT), with no ads, no telemetry and local AI that sleeps until you ask for it.
+> Built for you. Approved for work. A light, private desktop for Ubuntu 26.04 LTS and Windows 11, made in Britain. Free and open source (MIT), with no ads, no telemetry and local AI that sleeps until you ask for it.
 
 OSmund replaces the desktop you look at and leaves the system underneath as it was. There is also a version for servers, a self-hosted cloud console, and an early prototype for phones. It was formerly called Obuntu. It is an independent project, not made or endorsed by Canonical or Microsoft. OSmund is not Cyber Essentials certified and holds no other security certificate.
 
