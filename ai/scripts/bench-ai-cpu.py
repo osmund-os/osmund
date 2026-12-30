@@ -330,6 +330,14 @@ def bench_zero_vision_semantic_mcp(iters: int) -> dict[str, Any]:
             for _ in range(n):
                 router.act("ui_click", {"id": "s1"})
             act_ms = (time.perf_counter() - t1) * 1000.0 / n
+
+            router.reset_delta()
+            router.observe_delta()  # prime snapshot
+            t2 = time.perf_counter()
+            last_meta: dict[str, Any] = {}
+            for _ in range(n):
+                _, last_meta = router.observe_delta()
+            delta_ms = (time.perf_counter() - t2) * 1000.0 / n
         finally:
             router.close()
             stop.set()
@@ -339,6 +347,8 @@ def bench_zero_vision_semantic_mcp(iters: int) -> dict[str, Any]:
     return {
         "contract": "servers.osmund-ui",
         "semantic_observe_ms": round(obs_ms, 3),
+        "semantic_delta_ms": round(delta_ms, 3),
+        "semantic_delta_compression_x": last_meta.get("delta_compression_x", 1.0),
         "semantic_click_ms": round(act_ms, 3),
         "semantic_vision_tokens": 0,
         "legacy_screenshot_vision_tokens": sm.LEGACY_VISION_TOKENS_PER_SCREENSHOT,
