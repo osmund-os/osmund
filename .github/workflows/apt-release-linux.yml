@@ -1,0 +1,203 @@
+name: Publish Signed Multi-Arch OSmund Linux APT Repository (osmund.uk)
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'os/linux/**'
+      - 'core/ui/quickshell/**'
+      - 'core/themes/**'
+      - 'core/layouts/**'
+      - '.github/workflows/apt-release-linux.yml'
+  schedule:
+    # Daily upstream rebuild for Ubuntu 26.04 LTS security and package freshness
+    - cron: '0 3 * * *'
+  workflow_dispatch:
+    inputs:
+      quickshell_version:
+        description: 'Upstream Quickshell tag (blank = auto-detect latest release)'
+        required: false
+        default: ''
+      deploy_cloudflare_pages:
+        description: 'Deploy signed APT repo + site to Cloudflare Pages (osmund.uk)'
+        required: false
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+  deployments: write
+
+concurrency:
+  group: apt-release-linux-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  verify-signing-key:
+    name: Verify Existing Archive Signing Key Secret
+    runs-on: ubuntu-latest
+    outputs:
+      ready: ${{ steps.check.outputs.ready }}
+    steps:
+      - name: Require OBUNTU_GPG_PRIVATE_KEY (never generate a throwaway key)
+        id: check
+        env:
+          OBUNTU_GPG_PRIVATE_KEY: ${{ secrets.OBUNTU_GPG_PRIVATE_KEY }}
+        run: |
+          if [[ -n "${OBUNTU_GPG_PRIVATE_KEY:-}" ]]; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+            echo "Existing archive signing key secret is present."
+          elif [[ "${GITHUB_EVENT_NAME}" == "workflow_dispatch" ]]; then
+            echo "::error::OBUNTU_GPG_PRIVATE_KEY secret is not configured in ${GITHUB_REPOSITORY}. Refusing to publish with a new key (would break apt upgrades on installed machines). Add the existing archive signing key secret and re-run."
+            exit 1
+          else
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::OBUNTU_GPG_PRIVATE_KEY secret is not configured in ${GITHUB_REPOSITORY}; skipping live APT publish (never generating a throwaway key)."
+          fi
+
+  build-arch-debs:
+    name: Build Native .debs (${{ matrix.arch }})
+    needs: verify-signing-key
+    if: needs.verify-signing-key.outputs.ready == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-latest
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Resolve latest upstream Quickshell release tag
+        id: qs
+        run: |
+          if [[ -n "${{ inputs.quickshell_version }}" ]]; then
+            TAG="${{ inputs.quickshell_version }}"
+          else
+            TAG="$(curl -fsSL https://api.github.com/repos/quickshell-mirror/quickshell/tags | jq -r '.[0].name' || echo v0.3.2)"
+          fi
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+
+      - name: Build quickshell .deb (${{ matrix.arch }})
+        env:
+          QUICKSHELL_VERSION: ${{ steps.qs.outputs.tag }}
+        run: os/linux/scripts/build-quickshell-deb.sh
+
+      - name: Build waypilot-core .deb (${{ matrix.arch }})
+        run: os/linux/scripts/build-waypilot-core-deb.sh
+
+      - name: Build obuntu-flea .deb (${{ matrix.arch }})
+        run: os/linux/scripts/build-flea-deb.sh
+
+      - name: Build obuntu-gliff .deb (${{ matrix.arch }})
+        run: os/linux/scripts/build-gliff-deb.sh
+
+      - name: Upload native (${{ matrix.arch }}) .debs
+        uses: actions/upload-artifact@v4
+        with:
+          name: linux-native-debs-${{ matrix.arch }}
+          path: |
+            os/linux/build/debs/quickshell_*.deb
+            os/linux/build/debs/waypilot-core_*.deb
+            os/linux/build/debs/obuntu-flea_*.deb
+            os/linux/build/debs/obuntu-gliff_*.deb
+
+  build-and-publish-apt-repo:
+    name: Assemble Signed APT Repo & Deploy to osmund.uk
+    needs: [verify-signing-key, build-arch-debs]
+    if: needs.verify-signing-key.outputs.ready == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Download amd64 & arm64 native .debs
+        uses: actions/download-artifact@v4
+        with:
+          pattern: linux-native-debs-*
+          path: os/linux/build/debs
+          merge-multiple: true
+
+      - name: Preserve existing osmund-doctor / obuntu-doctor .debs from live mirror if not built locally
+        run: |
+          mkdir -p os/linux/build/debs
+          python3 - <<'PY'
+          import pathlib, urllib.request
+          base = "https://osmund.uk/pool/main/"
+          debs_dir = pathlib.Path("os/linux/build/debs")
+          for arch in ("amd64", "arm64"):
+              try:
+                  pkg_txt = urllib.request.urlopen(f"https://osmund.uk/dists/resolute/main/binary-{arch}/Packages", timeout=30).read().decode("utf-8", errors="replace")
+              except Exception as exc:
+                  print(f"Skipping {arch} live index lookup: {exc}")
+                  continue
+              for line in pkg_txt.splitlines():
+                  if line.startswith("Filename: pool/main/") and ("osmund-doctor_" in line or "obuntu-doctor_" in line):
+                      rel = line.split("Filename: ", 1)[1].strip()
+                      name = pathlib.Path(rel).name
+                      dest = debs_dir / name
+                      if not dest.exists():
+                          print(f"Fetching existing {name} from live repo...")
+                          urllib.request.urlretrieve(f"https://osmund.uk/{rel}", dest)
+          PY
+
+      - name: Generate multi-arch (amd64 + arm64) GPG-signed APT repository
+        env:
+          OBUNTU_GPG_PRIVATE_KEY: ${{ secrets.OBUNTU_GPG_PRIVATE_KEY }}
+        run: os/linux/scripts/build-apt-repo.sh
+
+      - name: Verify osmund-* and transitional obuntu-* packages in generated APT index
+        run: |
+          for arch in amd64 arm64; do
+            idx="os/linux/build/apt-repo/dists/resolute/main/binary-${arch}/Packages"
+            for pkg in osmund-core osmund-desktop osmund-security osmund-ai osmund-phone osmund-workstation obuntu-core obuntu-desktop; do
+              grep -qx "Package: ${pkg}" "${idx}" || { echo "ERROR: Missing ${pkg} in ${idx}" >&2; exit 1; }
+            done
+          done
+          test -s os/linux/build/apt-repo/dists/resolute/InRelease
+          test -s os/linux/build/apt-repo/dists/resolute/Release.gpg
+          test -s os/linux/build/apt-repo/osmund-archive-keyring.gpg
+          test -s os/linux/build/apt-repo/obuntu-archive-keyring.gpg
+
+      - name: Build static site and overlay signed APT repository into site/dist
+        run: |
+          python3 site/scripts/build.py
+          for item in dists pool obuntu-archive-keyring.asc obuntu-archive-keyring.gpg osmund-archive-keyring.asc osmund-archive-keyring.gpg obuntu-overlay.tar.gz obuntu-overlay.tar.gz.asc osmund-overlay.tar.gz osmund-overlay.tar.gz.asc security-backports; do
+            if [[ -e "os/linux/build/apt-repo/${item}" ]]; then
+              rm -rf "site/dist/${item}"
+              cp -a "os/linux/build/apt-repo/${item}" "site/dist/${item}"
+            fi
+          done
+
+      - name: Verify Cloudflare Pages credentials are configured
+        id: cf-check
+        env:
+          CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CF_ACCOUNT: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          if [[ -n "$CF_TOKEN" && -n "$CF_ACCOUNT" ]]; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            echo "::error::CLOUDFLARE_API_TOKEN or CLOUDFLARE_ACCOUNT_ID secret is not set; cannot deploy signed APT repo to https://osmund.uk."
+            exit 1
+          fi
+
+      - name: Deploy site/dist + signed APT repository to Cloudflare Pages (osmund.uk)
+        if: steps.cf-check.outputs.ready == 'true' && (github.event_name != 'workflow_dispatch' || inputs.deploy_cloudflare_pages == true)
+        uses: cloudflare/wrangler-action@v3
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          workingDirectory: site
+          command: pages deploy dist --project-name=obuntu --branch=master --commit-dirty=true

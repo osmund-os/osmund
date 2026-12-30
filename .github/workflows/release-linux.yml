@@ -1,0 +1,94 @@
+name: Release OSmund Linux (.deb Packages & GitHub-Safe SHA256SUMS)
+
+on:
+  push:
+    tags:
+      - 'linux-v*'
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: 'Release tag to publish or update (e.g. v1.1.0 or linux-v1.1.0)'
+        required: true
+        default: 'v1.1.0'
+      publish_release:
+        description: 'Upload .deb packages and SHA256SUMS to the GitHub Release'
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-linux-${{ inputs.release_tag || github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  build-and-publish-linux-debs:
+    name: Build OSmund Linux .debs & GitHub-Safe SHA256SUMS
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # build-osmund-debs.sh derives package revisions from git rev-list --count HEAD
+          fetch-depth: 0
+
+      - name: Install Debian packaging utilities
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends dpkg-dev python3
+
+      - name: Build osmund-* and transitional obuntu-* Debian packages
+        run: |
+          mkdir -p os/linux/build/release-debs
+          os/linux/scripts/build-osmund-debs.sh os/linux/build/release-debs
+
+      - name: Normalize filenames for GitHub Releases (~ -> .) & generate SHA256SUMS
+        # GitHub Releases silently rewrites '~' to '.' in uploaded asset filenames
+        # (e.g. 26.04.1+r1500~26.04 -> 26.04.1+r1500.26.04). Rename before hashing
+        # so downloaded files match SHA256SUMS 1:1 with `sha256sum -c SHA256SUMS`.
+        run: |
+          mkdir -p os/linux/build/release-assets
+          shopt -s nullglob
+          for deb in os/linux/build/release-debs/*.deb; do
+            base="$(basename "${deb}")"
+            gh_safe="${base//\~/.}"
+            cp -a "${deb}" "os/linux/build/release-assets/${gh_safe}"
+          done
+          (
+            cd os/linux/build/release-assets
+            LC_ALL=C sha256sum ./*.deb | sed 's| \./| |' > SHA256SUMS
+            sha256sum -c SHA256SUMS
+            cat SHA256SUMS
+          )
+
+      - name: Upload Linux release bundle artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: osmund-linux-debs-${{ inputs.release_tag || github.ref_name }}
+          path: |
+            os/linux/build/release-assets/*.deb
+            os/linux/build/release-assets/SHA256SUMS
+
+      - name: Publish .deb packages and SHA256SUMS to GitHub Release
+        if: startsWith(github.ref, 'refs/tags/') || inputs.publish_release == true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REL_TAG: ${{ inputs.release_tag || github.ref_name }}
+        run: |
+          if [[ ! "${REL_TAG}" =~ ^(v|linux-v)[0-9A-Za-z._+-]+$ ]]; then
+            echo "ERROR: Invalid release tag '${REL_TAG}'" >&2
+            exit 1
+          fi
+          if gh release view "${REL_TAG}" >/dev/null 2>&1; then
+            gh release upload "${REL_TAG}" --clobber \
+              os/linux/build/release-assets/*.deb \
+              os/linux/build/release-assets/SHA256SUMS
+          else
+            gh release create "${REL_TAG}" \
+              --title "OSmund Linux ${REL_TAG}" \
+              --generate-notes \
+              os/linux/build/release-assets/*.deb \
+              os/linux/build/release-assets/SHA256SUMS
+          fi
