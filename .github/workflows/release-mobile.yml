@@ -18,6 +18,8 @@ on:
 
 permissions:
   contents: write
+  id-token: write
+  attestations: write
 
 jobs:
   build-verify-and-release:
@@ -106,8 +108,14 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: osmund-mobile-release-${{ steps.pkg.outputs.tag }}
+          if-no-files-found: error
           path: dist-mobile-release/*
           retention-days: 30
+
+      - name: Generate Sigstore SLSA build provenance attestations
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: dist-mobile-release/*
 
       - name: Publish GitHub Release (auto-discovered by https://osmund.uk/mobile/install/)
         env:

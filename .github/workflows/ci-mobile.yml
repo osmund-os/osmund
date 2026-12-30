@@ -113,6 +113,10 @@ jobs:
   qemu-arm64-boot-and-image:
     name: Build Real ARM64 OS Images (boot.img + rootfs.img) & QEMU ARM64 Boot Test
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
     steps:
       - uses: actions/checkout@v4
 
@@ -175,6 +179,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: osmund-mobile-google-raven-arm64-images
+          if-no-files-found: error
           path: |
             os/mobile/out/ci-arm64/out/google-raven/boot.img
             os/mobile/out/ci-arm64/out/google-raven/vendor_boot.img
@@ -185,3 +190,14 @@ jobs:
             os/mobile/out/ci-arm64/out/google-raven/image-manifest.json
             os/mobile/out/ci-arm64/out/google-raven/qemu-boot.log
           retention-days: 14
+
+      - name: Generate Sigstore SLSA build provenance attestations (gh attestation verify)
+        if: github.event_name == 'push'
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: |
+            os/mobile/out/ci-arm64/out/google-raven/boot.img
+            os/mobile/out/ci-arm64/out/google-raven/vendor_boot.img
+            os/mobile/out/ci-arm64/out/google-raven/rootfs.img
+            os/mobile/out/ci-arm64/out/google-raven/osmund-mobile-ota-live.tar.gz
+            os/mobile/out/ci-arm64/out/google-raven/SHA256SUMS
