@@ -34,7 +34,7 @@ OSmund is not Cyber Essentials certified, holds no other security certificate an
 - Ubuntu 26.04 LTS without a screen, for running AI agents on a spare PC or rented server (amd64 and arm64).
 - Used 138.7 MB of memory while idle in a virtual machine.
 - Reached over Tailscale only. Each agent has its own sandbox. Restarts wait for running jobs.
-- Built from source for now: https://osmund.uk/download/#headless-install
+- Current release: `headless-v0.1.0` (`amd64`/`arm64` `.deb` packages, `install-headless.sh`, bootable Ubuntu 26.04 `amd64` QCOW2 image, verified `SHA256SUMS`, and SLSA provenance verifiable with `gh attestation verify <file> --owner osmund-os`): https://osmund.uk/download/#headless-install
 
 ## Cloud (optional)
 

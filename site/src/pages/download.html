@@ -81,19 +81,26 @@ bash os/mobile/scripts/qemu-boot-test.sh \
     <div class="two top-align">
       <div class="stack">
         <h2>For a server or spare PC</h2>
-        <p class="lead">Start with a clean Ubuntu 26.04 LTS machine, Intel, AMD or ARM. There is no ready-made download yet, so you build it first.</p>
+        <p class="lead">Start with a clean Ubuntu 26.04 LTS machine (Intel, AMD or ARM), or boot our ready-made <code>amd64</code> QCOW2 VM image.</p>
+        <div class="btns">
+          <a class="btn" href="https://github.com/osmund-os/osmund/releases/download/headless-v0.1.0/osmund-headless_0.1.0_amd64.deb">amd64 .deb (515 KB)</a>
+          <a class="btn soft" href="https://github.com/osmund-os/osmund/releases/download/headless-v0.1.0/osmund-headless_0.1.0_arm64.deb">arm64 .deb (544 KB)</a>
+          <a class="btn soft" href="https://github.com/osmund-os/osmund/releases/download/headless-v0.1.0/osmund-headless-26.04-amd64.qcow2">amd64 QCOW2 (1.23 GB)</a>
+        </div>
         <ul class="ticks">
-          <li><b>You need</b> Git, Rust, your SSH public key and a Tailscale auth key saved in a file.</li>
+          <li><b>Version 0.1.0 is live</b> with <a href="https://github.com/osmund-os/osmund/releases/download/headless-v0.1.0/SHA256SUMS">verified SHA256SUMS</a> and SLSA build provenance — verify any file with <code>gh attestation verify &lt;file&gt; --owner osmund-os</code>.</li>
           <li><b>It closes the normal SSH port.</b> Afterwards you get in over Tailscale, so keep your provider’s web console handy.</li>
         </ul>
-        <p class="t">Add <code>--dry-run</code> to the last command to see what it would do without changing anything.</p>
+        <p class="t">See <a href="https://github.com/osmund-os/osmund/releases/tag/headless-v0.1.0">all files in headless-v0.1.0</a>. Add <code>--dry-run</code> to the installer to preview changes first.</p>
       </div>
-      <div class="cmd"><p>On the server</p><button class="copy" type="button" data-copy-target="dl-headless-cmd">Copy</button><pre id="dl-headless-cmd">git clone https://github.com/osmund-os/osmund
-cd osmund
-cargo build --release -p osmund-headless
+      <div class="cmd"><p>Install v0.1.0 on Ubuntu 26.04 Server</p><button class="copy" type="button" data-copy-target="dl-headless-cmd">Copy</button><pre id="dl-headless-cmd">ARCH="$(dpkg --print-architecture)"
+curl -fLO "https://github.com/osmund-os/osmund/releases/download/headless-v0.1.0/osmund-headless_0.1.0_${ARCH}.deb"
+curl -fLO "https://github.com/osmund-os/osmund/releases/download/headless-v0.1.0/install-headless.sh"
+curl -fLO "https://github.com/osmund-os/osmund/releases/download/headless-v0.1.0/SHA256SUMS"
+sha256sum --ignore-missing -c SHA256SUMS
+sudo apt install "./osmund-headless_0.1.0_${ARCH}.deb"
 chmod 600 ~/tailscale-key
-sudo OSMUND_HEADLESS_BIN="$PWD/target/release/osmund-headless" \
-  ./os/headless/scripts/install-headless.sh --target vps \
+sudo bash ./install-headless.sh --target vps \
   --ssh-pubkey-file ~/.ssh/id_ed25519.pub \
   --tailscale-authkey-file ~/tailscale-key</pre></div>
     </div>
