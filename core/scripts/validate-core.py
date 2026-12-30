@@ -21,7 +21,7 @@ import sys
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[2]
 CORE_ROOT = REPO_ROOT / "core"
 QUICKSHELL_DIR = CORE_ROOT / "ui" / "quickshell"
-EXPECTED_QML_COUNT = 73
+EXPECTED_QML_COUNT = 75
 LEGACY_HEX_TOKENS = (
     "#0b0e14",
     "#0b0f17",
@@ -241,6 +241,17 @@ def validate_quickshell(admiralty: dict[str, str]) -> list[str]:
     ui_desc = (QUICKSHELL_DIR / "overlays" / "UiDescribe.qml").read_text(encoding="utf-8")
     if "actionsFor(" not in ui_desc or "osmund-computer-hud" not in ui_desc:
         errors.append("overlays/UiDescribe.qml must emit deterministic actions and exclude osmund-computer-hud")
+
+    menu_qml = (QUICKSHELL_DIR / "overlays" / "MenuOverlay.qml").read_text(encoding="utf-8")
+    if "color: Theme.scrim" in menu_qml:
+        errors.append("overlays/MenuOverlay.qml must NOT paint a full-screen Theme.scrim backdrop (must match Windows floating card 1:1)")
+    if "SafeArea.insetsFor" not in menu_qml:
+        errors.append("overlays/MenuOverlay.qml must apply SafeArea.insetsFor margins")
+
+    if not (QUICKSHELL_DIR / "theme" / "SafeArea.qml").is_file():
+        errors.append("theme/SafeArea.qml singleton missing")
+    if not (QUICKSHELL_DIR / "overlays" / "SafeAreaCalibrationOverlay.qml").is_file():
+        errors.append("overlays/SafeAreaCalibrationOverlay.qml missing")
 
     trust_md = REPO_ROOT / "TRUST.md"
     if not trust_md.is_file():

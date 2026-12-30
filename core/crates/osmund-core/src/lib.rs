@@ -11,6 +11,7 @@ pub mod glass;
 pub mod json;
 pub mod layout;
 pub mod paths;
+pub mod safe_area;
 pub mod sha256;
 
 use std::borrow::Cow;
@@ -40,6 +41,11 @@ pub use layout::{
     TitlebarButtons, WindowLayoutMode, BUILTIN_LAYOUT_IDS, DEFAULT_LAYOUT_ID,
 };
 pub use paths::{is_safe_path_segment, OsPaths};
+pub use safe_area::{
+    is_valid_display_name, DeadZoneRect, DisplaySafeAreaConfig, EdgeInsets, MonitorSafeArea,
+    ScreenRect, DEFAULT_MONITOR_KEY, DISPLAY_SAFE_AREAS_FILENAME, MAX_INSET_PX, MIN_USABLE_HEIGHT,
+    MIN_USABLE_WIDTH,
+};
 pub use sha256::{sha256, sha256_hex};
 
 pub const DEFAULT_DARK_THEME_ID: &str = "osmund-admiralty";
