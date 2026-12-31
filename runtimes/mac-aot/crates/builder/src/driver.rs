@@ -1288,6 +1288,24 @@ fn compile_and_link_rust(
     let out_bin = arch_dir.join(format!("{}_rust", req.name));
     let mut cmd = Command::new(rustc);
     cmd.args(["--edition", "2021", "--target", arch.rust_triple()]);
+    if req.build_dylib {
+        let install_name = req.install_name.clone().unwrap_or_else(|| {
+            let dylib_file = if req.name.ends_with(".dylib") {
+                req.name.clone()
+            } else {
+                format!("{}.dylib", req.name)
+            };
+            format!("@rpath/{dylib_file}")
+        });
+        cmd.args([
+            "--crate-type",
+            "cdylib",
+            "-C",
+            "link-arg=-install_name",
+            "-C",
+            &format!("link-arg={install_name}"),
+        ]);
+    }
     cmd.arg("-C").arg(format!("opt-level={}", req.effective_opt_level()));
 
     match req.effective_lto() {
