@@ -1,0 +1,17 @@
+# OSmund Mobile Tailscale & Private Network Files nftables policy
+# Allows Tailscale WireGuard (UDP 41641) and trusted tailscale0 traffic (MagicDNS,
+# Taildrive, SMB/SFTP mounts, private LAN AI offload) while preserving default-deny WAN
+# and keeping the isolated Android APK sandbox blocked from tailscale0/LAN.
+table inet osmund_mobile_tailscale {
+    chain input {
+        type filter hook input priority 0; policy accept;
+        iifname "tailscale0" accept
+        udp dport 41641 accept
+    }
+
+    chain output {
+        type filter hook output priority 0; policy accept;
+        oifname "tailscale0" accept
+        udp dport 41641 accept
+    }
+}

@@ -20,6 +20,7 @@ TRACKER_BLOCKLIST = MOBILE_ROOT / "rootfs-overlay/etc/osmund/mobile/sandbox-trac
 BOOTLOADER = MOBILE_ROOT / "rootfs-overlay/usr/lib/osmund/bootloader"
 OTA_UPDATE = MOBILE_ROOT / "rootfs-overlay/usr/lib/osmund/ota-update"
 TELEPHONY = MOBILE_ROOT / "rootfs-overlay/usr/lib/osmund/telephony"
+NETFILES = MOBILE_ROOT / "rootfs-overlay/usr/lib/osmund/network-files"
 
 
 def run_helper(script: pathlib.Path, args: list[str], env_extra: dict[str, str]) -> subprocess.CompletedProcess[str]:
@@ -263,12 +264,36 @@ def test_telephony_helper() -> None:
         assert lst["ok"] is True and len(lst["threads"]) == 1 and lst["threads"][0]["count"] == 2
 
 
+def test_network_files_helper() -> None:
+    assert NETFILES.is_file(), "missing network-files helper"
+    assert os.access(NETFILES, os.X_OK), "network-files helper must be executable"
+
+    with tempfile.TemporaryDirectory() as tmp:
+        env = os.environ.copy()
+        env["OSMUND_NETFILES_STATE_DIR"] = tmp
+        env["OSMUND_NETFILES_DRY_RUN"] = "1"
+
+        st = json.loads(subprocess.check_output([str(NETFILES), "status"], text=True, env=env))
+        assert st["ok"] is True and st["private_hosts_only"] is True
+
+        # Tailscale MagicDNS SMB & Taildrive mount cleanly
+        m1 = json.loads(subprocess.check_output([str(NETFILES), "mount", "smb://nas.tail1234.ts.net/media"], text=True, env=env))
+        assert m1["ok"] is True
+        m2 = json.loads(subprocess.check_output([str(NETFILES), "mount", "http://100.100.100.100:8080/"], text=True, env=env))
+        assert m2["ok"] is True
+
+        # Fail-closed on public internet SMB host
+        bad = subprocess.run([str(NETFILES), "mount", "smb://8.8.8.8/share"], text=True, capture_output=True, env=env)
+        assert bad.returncode != 0
+
+
 def main() -> int:
     test_android_apps_helper()
     test_bootloader_helper()
     test_ota_update_helper()
     test_telephony_helper()
-    print("OK: OSmund Mobile android-apps, bootloader, zero-restart OTA, and telephony helpers verified.")
+    test_network_files_helper()
+    print("OK: OSmund Mobile android-apps, bootloader, zero-restart OTA, telephony, and Tailscale/network-files helpers verified.")
     return 0
 
 
