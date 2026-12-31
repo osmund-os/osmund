@@ -14,7 +14,7 @@ ShellRoot {
     id: root
     property bool locked: Quickshell.env("OSMUND_PHONE_VIEW") !== "home"
     property bool screenOff: false
-    property string panel: ""          // apps | recents | shade | settings | dialer | messages | contacts | camera | clock | tailscale | about
+    property string panel: ""          // apps | recents | shade | settings | dialer | messages | contacts | camera | clock | files | tailscale | about
     property string timeText: Qt.formatTime(new Date(), "HH:mm")
     property string wifiText: "Offline"
     property int buttonSeq: -1
@@ -279,6 +279,7 @@ ShellRoot {
         else if (root.panel === "messages" && messagesPanel.goBack()) return;
         else if (root.panel === "contacts" && contactsPanel.goBack()) return;
         else if (root.panel === "clock" && clockPanel.goBack()) return;
+        else if (root.panel === "files" && filesPanel.goBack()) return;
         else if (root.panel === "assistant" && assistantPage.goBack()) return;
         else if (root.panel !== "") root.panel = "";
         else if (root.keysShown) root.putKeysAway();
@@ -310,7 +311,6 @@ ShellRoot {
     }
     function openApp(id) {
         if (id === "terminal") { panel = ""; root.openOne("foot", "foot -c /etc/osmund/mobile/foot.ini"); }
-        else if (id === "files") { panel = ""; root.openOne("thunar", "/usr/lib/osmund/phone-files"); }
         else panel = id;
     }
 
@@ -702,6 +702,7 @@ ShellRoot {
             onMessageRequested: number => root.writeTo(number)
         }
         PhoneClock { id: clockPanel; visible: root.panel === "clock"; anchors.fill: parent; anchors.bottomMargin: 0; alarms: root.alarms }
+        PhoneFiles { id: filesPanel; visible: root.panel === "files"; anchors.fill: parent; anchors.bottomMargin: 0; onCloseRequested: root.panel = ""; onOpenLink: url => root.openLink(url); onAppOpened: root.panel = "" }
         PhoneCamera { visible: root.panel === "camera"; anchors.fill: parent; anchors.bottomMargin: 0; onCloseRequested: root.panel = "" }
         PhoneAssistantSettings { id: assistantPage; visible: root.panel === "assistant"; anchors.fill: parent; anchors.bottomMargin: 0; assist: root.assist }
         PhoneTailscale { visible: root.panel === "tailscale"; anchors.fill: parent; anchors.bottomMargin: 0; onCloseRequested: root.panel = ""; onOpenLink: url => root.openLink(url) }
