@@ -2309,8 +2309,13 @@ fn aero_shake_state_machine_and_linux_parity_ui_toggle_configs() {
         visible: true,
         autohide: true,
         show_layout: false,
+        show_workspaces: Some(false),
         ..BarConfig::default()
     };
+    assert!(!bar.effective_show_workspaces(false));
+    assert!(!bar.effective_show_workspaces(true));
+    assert!(BarConfig::default().effective_show_workspaces(false));
+    assert!(!BarConfig::default().effective_show_workspaces(true));
     std::fs::write(tmp.join("bar.json"), serde_json::to_string(&bar).unwrap()).unwrap();
     assert_eq!(BarConfig::load_from(&tmp), bar);
 

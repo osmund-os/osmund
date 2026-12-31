@@ -1280,6 +1280,20 @@ fn main() {
                 println!("[linux] firewall (read-only Windows Defender Firewall profile/rule viewer replacing wf.msc) runs on Windows");
             }
         }
+        "bar" => {
+            #[cfg(windows)]
+            {
+                let rest: Vec<String> = args.iter().skip(1).cloned().collect();
+                if let Some(Err(e)) = win_qml_bridge::dispatch_qml_shim("obuntu-bar", &rest) {
+                    eprintln!("bar error: {e}");
+                    std::process::exit(1);
+                }
+            }
+            #[cfg(not(windows))]
+            {
+                println!("[linux] bar controls run on Windows");
+            }
+        }
         "dock" => {
             #[cfg(windows)]
             {

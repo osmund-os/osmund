@@ -1842,6 +1842,15 @@ fn handle_obuntu_bar(args: &[String]) -> Result<(), String> {
                     "visible" => cfg.visible = if v == "toggle" { !cfg.visible } else { v == "true" || v == "1" },
                     "hidden" => cfg.visible = if v == "toggle" { !cfg.visible } else { !(v == "true" || v == "1") },
                     "show_layout" => cfg.show_layout = if v == "toggle" { !cfg.show_layout } else { v == "true" || v == "1" },
+                    "show_workspaces" => {
+                        cfg.show_workspaces = match v.to_ascii_lowercase().as_str() {
+                            "auto" | "null" | "none" | "default" => None,
+                            "toggle" => Some(!cfg.effective_show_workspaces(false)),
+                            "true" | "1" | "on" | "yes" => Some(true),
+                            "false" | "0" | "off" | "no" => Some(false),
+                            _ => cfg.show_workspaces,
+                        };
+                    }
                     "autohide" => cfg.autohide = if v == "toggle" { !cfg.autohide } else { v == "true" || v == "1" },
                     "clock" => cfg.clock = v.clone(),
                     "date" => cfg.date = v.clone(),

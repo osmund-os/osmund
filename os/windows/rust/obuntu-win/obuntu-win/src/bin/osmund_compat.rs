@@ -30,8 +30,33 @@ fn resolve_primary_cli() -> PathBuf {
     PathBuf::from(primary)
 }
 
+fn is_same_executable(target: &std::path::Path) -> bool {
+    if let Ok(cur) = std::env::current_exe() {
+        if let (Ok(a), Ok(b)) = (std::fs::canonicalize(&cur), std::fs::canonicalize(target)) {
+            if a == b {
+                return true;
+            }
+        }
+        if cur
+            .file_name()
+            .and_then(|n| n.to_str())
+            .is_some_and(|n| n.eq_ignore_ascii_case(primary_binary_name()))
+        {
+            return true;
+        }
+    }
+    false
+}
+
 fn main() -> ExitCode {
     let exe = resolve_primary_cli();
+    if is_same_executable(&exe) {
+        eprintln!(
+            "osmund: refusing recursive self-exec ('{}' is the wrapper binary, not the primary CLI)",
+            exe.display()
+        );
+        return ExitCode::from(1);
+    }
     let args: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
     match Command::new(&exe).args(&args).status() {
         Ok(status) => {
