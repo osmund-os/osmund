@@ -2950,13 +2950,7 @@ pub fn smart_open(target: &str) -> Result<(), String> {
     let t = target.trim();
     let cur_dir = default_state_root().join("current");
     let bin_dir = default_state_root().join("bin");
-    let files_exe = if bin_dir.join("flea-gui.exe").is_file() {
-        bin_dir.join("flea-gui.exe")
-    } else if bin_dir.join("obuntu-win-files.exe").is_file() {
-        bin_dir.join("obuntu-win-files.exe")
-    } else {
-        PathBuf::from("obuntu-win-files.exe")
-    };
+    let files_exe = obuntu_win_core::theme::resolve_files_gui_exe();
     let shell_exe = if bin_dir.join("obuntu-win-shell.exe").is_file() {
         bin_dir.join("obuntu-win-shell.exe")
     } else {
@@ -3140,11 +3134,13 @@ pub fn install_native_binaries(dry_run: bool) -> Result<PathBuf, String> {
 
 pub fn configure_shell_mode(mode: &str, bin_dir: &Path, kill_waste_now: bool, dry_run: bool) -> Result<(), String> {
     let shell_exe = bin_dir.join("obuntu-win-shell.exe");
-    let files_exe = if bin_dir.join("flea-gui.exe").is_file() {
-        bin_dir.join("flea-gui.exe")
-    } else {
-        bin_dir.join("obuntu-win-files.exe")
-    };
+    let files_exe = obuntu_win_core::theme::find_flea_gui_exe().unwrap_or_else(|| {
+        if bin_dir.join("flea-gui.exe").is_file() {
+            bin_dir.join("flea-gui.exe")
+        } else {
+            bin_dir.join("obuntu-win-files.exe")
+        }
+    });
 
     if mode == "replace" {
         let supervisor_cmd = format!("\"{}\" --supervisor", shell_exe.display());

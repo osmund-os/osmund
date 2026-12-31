@@ -498,3 +498,123 @@ pub fn resolve_sibling_exe(primary: &str, legacy: &str) -> PathBuf {
     }
     PathBuf::from(primary)
 }
+
+/// Pure helper for [`find_flea_gui_exe`] so search precedence is deterministically unit-testable.
+pub fn find_flea_gui_exe_in(candidates: &[PathBuf], path_env: Option<&str>) -> Option<PathBuf> {
+    if let Some(hit) = candidates.iter().find(|p| p.is_file()) {
+        return Some(hit.clone());
+    }
+    if let Some(raw_path) = path_env {
+        for dir in std::env::split_paths(raw_path) {
+            let cand = dir.join("flea-gui.exe");
+            if cand.is_file() {
+                return Some(cand);
+            }
+        }
+    }
+    None
+}
+
+/// Discovers the real GPUI Flea file manager (`flea-gui.exe`) across canonical
+/// OSmund / Flea install locations, always preferring user-updated
+/// `%LOCALAPPDATA%\OSmund\bin\flea-gui.exe` and standalone `%LOCALAPPDATA%\Flea\flea-gui.exe`
+/// over older system-wide installs or the lightweight fallback stub.
+///
+/// Resolution order:
+/// 1. `%LOCALAPPDATA%\OSmund\bin\flea-gui.exe`
+/// 2. `%LOCALAPPDATA%\Flea\flea-gui.exe`
+/// 3. Sibling `flea-gui.exe` next to the running executable
+/// 4. `%LOCALAPPDATA%\Obuntu\bin\flea-gui.exe` (legacy compat)
+/// 5. `C:\Program Files\OSmund\bin\flea-gui.exe`
+/// 6. `C:\Program Files\Obuntu\bin\flea-gui.exe`
+/// 7. `flea-gui.exe` on `PATH`
+pub fn find_flea_gui_exe() -> Option<PathBuf> {
+    let mut candidates = Vec::with_capacity(6);
+    if let Ok(local) = std::env::var("LOCALAPPDATA") {
+        let local_root = PathBuf::from(&local);
+        candidates.push(local_root.join("OSmund").join("bin").join("flea-gui.exe"));
+        candidates.push(local_root.join("Flea").join("flea-gui.exe"));
+    }
+    if let Ok(cur) = std::env::current_exe() {
+        if let Some(dir) = cur.parent() {
+            candidates.push(dir.join("flea-gui.exe"));
+        }
+    }
+    if let Ok(local) = std::env::var("LOCALAPPDATA") {
+        candidates.push(PathBuf::from(local).join("Obuntu").join("bin").join("flea-gui.exe"));
+    }
+    if let Ok(pf) = std::env::var("ProgramFiles") {
+        let pf_root = PathBuf::from(pf);
+        candidates.push(pf_root.join("OSmund").join("bin").join("flea-gui.exe"));
+        candidates.push(pf_root.join("Obuntu").join("bin").join("flea-gui.exe"));
+    }
+    let path_env = std::env::var("PATH").ok();
+    find_flea_gui_exe_in(&candidates, path_env.as_deref())
+}
+
+/// Resolves the best available file manager executable for interactive GUI launches:
+/// always prefers the real GPUI `flea-gui.exe` via [`find_flea_gui_exe()`], falling back
+/// to `obuntu-win-files.exe` ONLY if `flea-gui.exe` does not exist anywhere.
+pub fn resolve_files_gui_exe() -> PathBuf {
+    if let Some(flea) = find_flea_gui_exe() {
+        return flea;
+    }
+    let local_stub = canonical_state_root().join("bin").join("obuntu-win-files.exe");
+    if local_stub.is_file() {
+        return local_stub;
+    }
+    resolve_sibling_exe("obuntu-win-files.exe", "obuntu-win-files.exe")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn find_flea_gui_prefers_osmund_local_over_system_and_falls_back_to_path() {
+        let root = std::env::temp_dir().join(format!("osmund-flea-find-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let osmund_bin = root.join("OSmund").join("bin");
+        let flea_dir = root.join("Flea");
+        let prog_files = root.join("ProgramFiles").join("Obuntu").join("bin");
+        let path_dir = root.join("PathBin");
+        for d in [&osmund_bin, &flea_dir, &prog_files, &path_dir] {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        let sys_flea = prog_files.join("flea-gui.exe");
+        let standalone_flea = flea_dir.join("flea-gui.exe");
+        let local_flea = osmund_bin.join("flea-gui.exe");
+        let path_flea = path_dir.join("flea-gui.exe");
+
+        // 1. Only on PATH
+        std::fs::write(&path_flea, b"path").unwrap();
+        let path_str = path_dir.display().to_string();
+        assert_eq!(
+            find_flea_gui_exe_in(&[local_flea.clone(), standalone_flea.clone(), sys_flea.clone()], Some(&path_str)),
+            Some(path_flea.clone())
+        );
+
+        // 2. Program Files beats PATH
+        std::fs::write(&sys_flea, b"sys").unwrap();
+        assert_eq!(
+            find_flea_gui_exe_in(&[local_flea.clone(), standalone_flea.clone(), sys_flea.clone()], Some(&path_str)),
+            Some(sys_flea.clone())
+        );
+
+        // 3. Standalone %LOCALAPPDATA%\Flea beats Program Files
+        std::fs::write(&standalone_flea, b"standalone").unwrap();
+        assert_eq!(
+            find_flea_gui_exe_in(&[local_flea.clone(), standalone_flea.clone(), sys_flea.clone()], Some(&path_str)),
+            Some(standalone_flea.clone())
+        );
+
+        // 4. Canonical %LOCALAPPDATA%\OSmund\bin beats all others
+        std::fs::write(&local_flea, b"osmund").unwrap();
+        assert_eq!(
+            find_flea_gui_exe_in(&[local_flea.clone(), standalone_flea.clone(), sys_flea.clone()], Some(&path_str)),
+            Some(local_flea)
+        );
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+}

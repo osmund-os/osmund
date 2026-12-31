@@ -1337,12 +1337,7 @@ pub fn computer_open_app(name: &str, from_mcp: bool) -> Result<String, String> {
     let low = name.trim().to_ascii_lowercase();
     match low.as_str() {
         "files" | "flea" => {
-            let flea = find_obuntu_bin("flea-gui.exe");
-            let exe = if flea.is_file() {
-                flea
-            } else {
-                find_obuntu_bin("obuntu-win-files.exe")
-            };
+            let exe = obuntu_win_core::theme::resolve_files_gui_exe();
             let _ = Command::new(exe).spawn();
         }
         "notes" | "notepad" => {

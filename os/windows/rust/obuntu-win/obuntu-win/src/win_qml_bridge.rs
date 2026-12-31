@@ -810,21 +810,7 @@ fn handle_obuntu_launch(args: &[String]) -> Result<(), String> {
             win_ops::smart_open("https://")
         }
         "files" | "flea" => {
-            let sys_bin = obuntu_win_core::theme::default_bin_dir();
-            let local_bin = obuntu_win_core::theme::default_state_root().join("bin");
-            let flea_standalone = std::env::var("LOCALAPPDATA")
-                .map(|l| std::path::PathBuf::from(l).join("Flea").join("flea-gui.exe"))
-                .unwrap_or_default();
-            let exe = [
-                sys_bin.join("flea-gui.exe"),
-                flea_standalone,
-                local_bin.join("flea-gui.exe"),
-                sys_bin.join("obuntu-win-files.exe"),
-                local_bin.join("obuntu-win-files.exe"),
-            ]
-            .into_iter()
-            .find(|p| p.is_file())
-            .unwrap_or_else(|| local_bin.join("obuntu-win-files.exe"));
+            let exe = obuntu_win_core::theme::resolve_files_gui_exe();
             if admin {
                 let _ = shell_execute_verb("runas", &exe.to_string_lossy(), "");
             } else {
