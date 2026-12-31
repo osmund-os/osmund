@@ -18,6 +18,28 @@ Item {
 
     property string timeText: Qt.formatTime(new Date(), "HH:mm")
     property string dateText: Qt.formatDate(new Date(), "dddd d MMMM")
+    property string mobileLayout: "osmund" // osmund | ios | android (all in OSmund Admiralty theme)
+    readonly property bool isIosLayout: mobileLayout === "ios"
+    readonly property bool isAndroidLayout: mobileLayout === "android"
+    readonly property int gridCols: isAndroidLayout ? 5 : 4
+    readonly property int maxHomeApps: isAndroidLayout ? 15 : (isIosLayout ? 12 : 8)
+
+    FileView {
+        path: Quickshell.env("HOME") + "/.config/osmund/mobile-layout.json"
+        printErrors: false
+        watchChanges: true
+        onLoaded: home.applyLayoutJson(text())
+        onFileChanged: reload()
+    }
+    function applyLayoutJson(raw) {
+        try {
+            const p = JSON.parse(raw);
+            if (p && (p.layout === "osmund" || p.layout === "ios" || p.layout === "android")) {
+                home.mobileLayout = p.layout;
+            }
+        } catch (e) {}
+    }
+
     Timer {
         interval: 1000
         running: true
@@ -25,19 +47,58 @@ Item {
         onTriggered: { home.timeText = Qt.formatTime(new Date(), "HH:mm"); home.dateText = Qt.formatDate(new Date(), "dddd d MMMM"); }
     }
 
-    // Favourites first, then the most used, then by name: two rows
+    // Favourites first, then the most used, then by name
     readonly property var apps: {
         const all = DesktopEntries.applications.values.filter(a => a && !a.noDisplay);
         const favs = home.actions ? home.actions.favs : [], recent = home.actions ? home.actions.recent : ({});
         const rank = a => favs.indexOf("app:" + a.id) >= 0 ? 1e6 - favs.indexOf("app:" + a.id) : recent[a.id] ? recent[a.id].n : 0;
-        return all.slice().sort((a, b) => rank(b) - rank(a) || a.name.localeCompare(b.name)).slice(0, 8);
+        return all.slice().sort((a, b) => rank(b) - rank(a) || a.name.localeCompare(b.name)).slice(0, home.maxHomeApps);
     }
     function launch(a) {
         if (home.actions) home.actions.remember(a.id);
         a.execute();
     }
 
-    PhoneBackdrop { id: back; anchors.fill: parent; timeText: home.timeText; dateText: home.dateText }
+    PhoneBackdrop {
+        id: back
+        anchors.fill: parent
+        timeText: home.mobileLayout === "osmund" ? home.timeText : ""
+        dateText: home.mobileLayout === "osmund" ? home.dateText : ""
+    }
+
+    // iOS-style top Admiralty Glass widget card (date + clock + OSmund crest)
+    Rectangle {
+        visible: home.isIosLayout
+        anchors.horizontalCenter: parent.horizontalCenter
+        anchors.top: parent.top
+        anchors.topMargin: 56
+        width: parent.width - 40
+        height: 112
+        radius: Theme.radiusLg
+        color: Theme.alpha(Theme.c.surface, 0.84)
+        border.width: 1
+        border.color: Theme.c.border
+        Column {
+            anchors.left: parent.left
+            anchors.leftMargin: 20
+            anchors.verticalCenter: parent.verticalCenter
+            spacing: 4
+            Text { text: home.dateText; color: Theme.c.muted; font.family: Theme.font; font.pixelSize: Theme.textSm; font.weight: Font.DemiBold }
+            Text { text: home.timeText; color: Theme.c.fg; font.family: Theme.font; font.pixelSize: 40; font.weight: Font.Bold }
+        }
+        OsmundMark { anchors.right: parent.right; anchors.rightMargin: 20; anchors.verticalCenter: parent.verticalCenter; size: 42 }
+    }
+
+    // Android-style "At a Glance" top-left date + clock header
+    Column {
+        visible: home.isAndroidLayout
+        x: 24
+        y: 56
+        width: parent.width - 48
+        spacing: 2
+        Text { text: home.dateText; color: Theme.c.fg; font.family: Theme.font; font.pixelSize: Theme.textLg; font.weight: Font.DemiBold }
+        Text { text: home.timeText + " · OSmund Mobile"; color: Theme.c.muted; font.family: Theme.font; font.pixelSize: Theme.textSm }
+    }
 
     MouseArea {
         anchors.fill: parent
@@ -50,9 +111,9 @@ Item {
         id: grid
         anchors.horizontalCenter: parent.horizontalCenter
         anchors.bottom: store.visible ? store.top : searchBox.top
-        anchors.bottomMargin: 18
-        columns: 4
-        rowSpacing: 10
+        anchors.bottomMargin: home.isIosLayout ? 14 : 18
+        columns: home.gridCols
+        rowSpacing: home.isAndroidLayout ? 8 : 10
         Repeater {
             model: home.apps
             delegate: Item {
@@ -62,12 +123,14 @@ Item {
                 Accessible.role: Accessible.Button
                 Accessible.name: modelData.name
                 Accessible.onPressAction: home.launch(modelData)
-                width: Math.floor((home.width - 24) / 4)
-                height: 96
+                width: Math.floor((home.width - 24) / home.gridCols)
+                height: home.isAndroidLayout ? 86 : 96
                 Rectangle {
                     id: plate
                     anchors.horizontalCenter: parent.horizontalCenter
-                    width: 60; height: 60; radius: Theme.radiusLg
+                    width: home.isAndroidLayout ? 54 : 60
+                    height: home.isAndroidLayout ? 54 : 60
+                    radius: home.isAndroidLayout ? 27 : (home.isIosLayout ? 14 : Theme.radiusLg)
                     color: appMa.pressed ? Theme.alpha(Theme.c.accent, Theme.pressAlpha) : Theme.alpha(Theme.c.surface, 0.82)
                     border.width: 1
                     border.color: appMa.pressed ? Theme.c.accent : Theme.c.border
@@ -132,20 +195,32 @@ Item {
         Accessible.onPressAction: home.search()
         anchors.horizontalCenter: parent.horizontalCenter
         anchors.bottom: parent.bottom
-        anchors.bottomMargin: 88        // clear of the dock
-        width: parent.width - 48
-        height: Theme.rowH
-        radius: Theme.radiusLg
+        anchors.bottomMargin: home.isIosLayout ? 96 : 88        // clear of the dock
+        width: home.isIosLayout ? Math.min(200, parent.width - 96) : (parent.width - 48)
+        height: home.isIosLayout ? 36 : Theme.rowH
+        radius: home.isIosLayout ? 18 : Theme.radiusLg
         color: Theme.alpha(Theme.c.bg, 0.86)
         border.width: 1
         border.color: searchMa.pressed ? Theme.c.accent : Theme.c.border
         Row {
             anchors.verticalCenter: parent.verticalCenter
-            x: 16
-            spacing: 12
-            Glyph { name: "search"; size: 20; ink: Theme.c.muted; anchors.verticalCenter: parent.verticalCenter }
-            Text { text: "Search apps, files, settings…"; color: Theme.c.muted; font.family: Theme.font; font.pixelSize: Theme.text; anchors.verticalCenter: parent.verticalCenter }
+            anchors.horizontalCenter: home.isIosLayout ? parent.horizontalCenter : undefined
+            x: home.isIosLayout ? 0 : 16
+            spacing: 10
+            Glyph { name: "search"; size: home.isIosLayout ? 16 : 20; ink: Theme.c.muted; anchors.verticalCenter: parent.verticalCenter }
+            Text { text: home.isIosLayout ? "Search" : "Search apps, files, settings…"; color: Theme.c.muted; font.family: Theme.font; font.pixelSize: home.isIosLayout ? Theme.textSm : Theme.text; anchors.verticalCenter: parent.verticalCenter }
         }
         MouseArea { id: searchMa; anchors.fill: parent; onClicked: home.search() }
+    }
+
+    // Bottom home gesture indicator pill (iOS / Android gesture bar in OSmund Admiralty tone)
+    Rectangle {
+        anchors.horizontalCenter: parent.horizontalCenter
+        anchors.bottom: parent.bottom
+        anchors.bottomMargin: 8
+        width: 120
+        height: 4
+        radius: 2
+        color: Theme.alpha(Theme.c.fg, 0.42)
     }
 }

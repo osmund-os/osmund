@@ -1,0 +1,154 @@
+#!/usr/bin/python3
+# SPDX-License-Identifier: MIT
+"""OSmund Mobile Developer Options & Sandboxed Sideloading controller (/usr/lib/osmund/mobile-dev).
+
+  mobile-dev status                       JSON status of USB/Wireless debugging & sideloading
+  mobile-dev usb-debug on|off             Toggle USB-NCM SSH debugging (172.16.42.1)
+  mobile-dev wireless-debug on|off        Toggle Wireless SSH debugging over Wi-Fi (port 22)
+  mobile-dev sideload-policy on|off       Allow/forbid sideloading (.apk / .ipa / .deb)
+  mobile-dev sideload <file>              Install an .apk, .ipa or .deb inside its sandbox
+"""
+import json
+import os
+import pathlib
+import shutil
+import socket
+import subprocess
+import sys
+
+STATE_DIR = pathlib.Path(os.environ.get("OSMUND_DEV_STATE_DIR", "/var/lib/osmund"))
+STATE_FILE = STATE_DIR / "dev-options.json"
+DRY_RUN = os.environ.get("OSMUND_DEV_DRY_RUN") == "1"
+
+
+def emit(obj: dict, code: int = 0) -> int:
+    print(json.dumps(obj))
+    return code
+
+
+def load_state() -> dict:
+    defaults = {
+        "usb_debugging": True,
+        "wireless_debugging": False,
+        "sideloading_enabled": True,
+    }
+    try:
+        data = json.loads(STATE_FILE.read_text())
+        if isinstance(data, dict):
+            defaults.update({k: bool(data[k]) for k in defaults if k in data})
+    except (OSError, ValueError):
+        pass
+    return defaults
+
+
+def save_state(state: dict) -> None:
+    try:
+        STATE_DIR.mkdir(parents=True, exist_ok=True)
+        tmp = STATE_FILE.with_name(STATE_FILE.name + ".tmp")
+        tmp.write_text(json.dumps(state, indent=2) + "\n")
+        tmp.chmod(0o644)
+        os.replace(tmp, STATE_FILE)
+    except PermissionError:
+        # Fallback to user config dir when invoked unprivileged
+        udir = pathlib.Path(os.path.expanduser("~/.config/osmund"))
+        udir.mkdir(parents=True, exist_ok=True)
+        (udir / "dev-options.json").write_text(json.dumps(state, indent=2) + "\n")
+
+
+def iface_ipv4(iface: str) -> str:
+    r = subprocess.run(["ip", "-4", "-o", "addr", "show", "dev", iface], text=True, capture_output=True)
+    if r.returncode == 0 and r.stdout.strip():
+        parts = r.stdout.strip().split()
+        if len(parts) >= 4:
+            return parts[3].split("/")[0]
+    return ""
+
+
+def apply_sshd(state: dict) -> None:
+    if DRY_RUN:
+        return
+    want = state["usb_debugging"] or state["wireless_debugging"]
+    action = "start" if want else "stop"
+    subprocess.run(["systemctl", action, "ssh.service"], capture_output=True)
+
+
+def cmd_status() -> int:
+    st = load_state()
+    ssh_active = False
+    if not DRY_RUN:
+        r = subprocess.run(["systemctl", "is-active", "ssh.service"], text=True, capture_output=True)
+        ssh_active = r.stdout.strip() == "active"
+    return emit({
+        "ok": True,
+        **st,
+        "ssh_active": ssh_active,
+        "usb_ip": iface_ipv4("usb0") or "172.16.42.1",
+        "wifi_ip": iface_ipv4("wlan0"),
+        "hostname": socket.gethostname(),
+    })
+
+
+def cmd_toggle(key: str, val: str) -> int:
+    if val not in ("on", "off"):
+        return emit({"ok": False, "error": "expected 'on' or 'off'"}, 2)
+    st = load_state()
+    st[key] = (val == "on")
+    save_state(st)
+    if key in ("usb_debugging", "wireless_debugging"):
+        apply_sshd(st)
+    return emit({"ok": True, **st})
+
+
+def cmd_sideload(path_str: str) -> int:
+    st = load_state()
+    if not st["sideloading_enabled"]:
+        return emit({"ok": False, "error": "App sideloading is disabled in Developer Options."}, 1)
+    p = pathlib.Path(path_str)
+    if not p.is_file():
+        return emit({"ok": False, "error": f"Package file not found: {path_str}"}, 1)
+    ext = p.suffix.lower()
+    if ext == ".apk":
+        helper = "/usr/lib/osmund/android-apps"
+        if DRY_RUN:
+            return emit({"ok": True, "kind": "apk", "sandbox": "waydroid-lxc+bwrap", "path": str(p), "dry_run": True})
+        if os.access(helper, os.X_OK):
+            r = subprocess.run([helper, "install-apk", str(p)], text=True, capture_output=True)
+            if r.returncode != 0:
+                return emit({"ok": False, "error": r.stderr.strip() or "APK sideload failed"}, 1)
+            return emit({"ok": True, "kind": "apk", "sandbox": "waydroid-lxc+bwrap", "path": str(p)})
+        return emit({"ok": False, "error": "Android sandbox helper not installed"}, 1)
+    if ext == ".ipa":
+        if DRY_RUN:
+            return emit({"ok": True, "kind": "ipa", "sandbox": "osmund-abi-core-aot+bwrap", "path": str(p), "dry_run": True})
+        bin_path = shutil.which("osmund-mobile") or "/usr/local/bin/osmund-mobile"
+        r = subprocess.run([bin_path, "app-sandbox", "--ecosystem", "apple", "--app", p.stem], text=True, capture_output=True)
+        if r.returncode != 0:
+            return emit({"ok": False, "error": r.stderr.strip() or "IPA sandbox staging failed"}, 1)
+        return emit({"ok": True, "kind": "ipa", "sandbox": "osmund-abi-core-aot+bwrap", "path": str(p)})
+    if ext == ".deb":
+        if DRY_RUN:
+            return emit({"ok": True, "kind": "deb", "sandbox": "native-linux", "path": str(p), "dry_run": True})
+        r = subprocess.run(["apt-get", "install", "-y", str(p)], text=True, capture_output=True)
+        if r.returncode != 0:
+            return emit({"ok": False, "error": r.stderr.strip() or "DEB install failed"}, 1)
+        return emit({"ok": True, "kind": "deb", "sandbox": "native-linux", "path": str(p)})
+    return emit({"ok": False, "error": f"Unsupported package format '{ext}' (supported: .apk, .ipa, .deb)"}, 2)
+
+
+def main() -> int:
+    cmd = sys.argv[1] if len(sys.argv) >= 2 else "status"
+    if cmd == "status":
+        return cmd_status()
+    if cmd == "usb-debug" and len(sys.argv) == 3:
+        return cmd_toggle("usb_debugging", sys.argv[2])
+    if cmd == "wireless-debug" and len(sys.argv) == 3:
+        return cmd_toggle("wireless_debugging", sys.argv[2])
+    if cmd == "sideload-policy" and len(sys.argv) == 3:
+        return cmd_toggle("sideloading_enabled", sys.argv[2])
+    if cmd == "sideload" and len(sys.argv) == 3:
+        return cmd_sideload(sys.argv[2])
+    return emit({"ok": False, "error": "usage: mobile-dev status | usb-debug on|off | wireless-debug on|off | sideload-policy on|off | sideload <file>"}, 2)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

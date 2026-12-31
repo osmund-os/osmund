@@ -32,19 +32,36 @@ Rectangle {
     property string qrTitle: ""
     property bool hotspotActive: false
 
-    // Display, Privacy & Developer toggles
+    // Display, Layout, Privacy & Developer state
+    property string mobileLayout: "osmund" // osmund | ios | android
     property bool autoRotate: true
     property bool highRefresh: true
     property bool macRandomised: true
     property bool usbDebugging: true
     property bool wirelessDebugging: false
     property bool sideloadingEnabled: true
+    property string devUsbIp: "172.16.42.1"
+    property string devWifiIp: ""
 
     readonly property string wifiSubtitle: wifiConnected
         ? (wifiSsid + (wifiBand !== "" ? " · " + wifiBand : ""))
         : (wifiAvailable ? "Not connected" : "Hardware offline")
 
-    Component.onCompleted: refreshWifi()
+    Component.onCompleted: {
+        refreshWifi();
+        layoutStatusProc.running = true;
+        devStatusProc.running = true;
+    }
+
+    function setMobileLayout(id) {
+        settings.mobileLayout = id;
+        layoutSetProc.command = ["/usr/lib/osmund/mobile-layout", "set", id];
+        layoutSetProc.running = true;
+    }
+    function setDevOption(cmd, enabled) {
+        devActionProc.command = ["sudo", "-n", "/usr/lib/osmund/mobile-dev", cmd, enabled ? "on" : "off"];
+        devActionProc.running = true;
+    }
 
     function refreshWifi() {
         wifiStatusProc.running = true;
@@ -83,6 +100,44 @@ Rectangle {
             wifiActionProc.command = ["/usr/lib/osmund/mobile-wifi", "hotspot-start"];
         }
         wifiActionProc.running = true;
+    }
+
+    Process {
+        id: layoutStatusProc
+        command: ["/usr/lib/osmund/mobile-layout", "status"]
+        stdout: StdioCollector { id: lsOut }
+        onExited: (code, status) => {
+            try {
+                const j = JSON.parse(lsOut.text);
+                if (j && j.ok && j.layout) settings.mobileLayout = j.layout;
+            } catch (e) {}
+        }
+    }
+    Process {
+        id: layoutSetProc
+        command: ["/usr/lib/osmund/mobile-layout", "status"]
+    }
+    Process {
+        id: devStatusProc
+        command: ["/usr/lib/osmund/mobile-dev", "status"]
+        stdout: StdioCollector { id: dsOut }
+        onExited: (code, status) => {
+            try {
+                const j = JSON.parse(dsOut.text);
+                if (j && j.ok) {
+                    settings.usbDebugging = j.usb_debugging !== false;
+                    settings.wirelessDebugging = j.wireless_debugging === true;
+                    settings.sideloadingEnabled = j.sideloading_enabled !== false;
+                    if (j.usb_ip) settings.devUsbIp = j.usb_ip;
+                    settings.devWifiIp = j.wifi_ip || "";
+                }
+            } catch (e) {}
+        }
+    }
+    Process {
+        id: devActionProc
+        command: ["/usr/lib/osmund/mobile-dev", "status"]
+        onExited: (code, status) => { devStatusProc.running = true; }
     }
 
     Process {
@@ -236,7 +291,7 @@ Rectangle {
                         Repeater {
                             model: [
                                 { id: "wifi", icon: "wifi", title: "Wi-Fi & Hotspot", sub: settings.wifiSubtitle },
-                                { id: "display", icon: "sun", title: "Display & Brightness", sub: (Theme.dark ? "Admiralty Dark" : "Admiralty Light") + " · 120 Hz" },
+                                { id: "display", icon: "sun", title: "Display & Home Layout", sub: (settings.mobileLayout === "ios" ? "iOS Layout" : settings.mobileLayout === "android" ? "Android Layout" : "OSmund Layout") + " · " + (Theme.dark ? "Dark" : "Light") },
                                 { id: "privacy", icon: "shield", title: "Privacy & Security", sub: "Randomised MAC · CE+ v3.3.1" },
                                 { id: "developer", icon: "terminal", title: "Developer Options", sub: "USB & Wireless Debugging · Sideload" },
                                 { id: "about", icon: "info", title: "About This Phone", sub: "OSmund Mobile 26.04 LTS · OTA" }
@@ -436,11 +491,41 @@ Rectangle {
                 }
             }
 
-            // ---- DISPLAY PAGE ----
+            // ---- DISPLAY & HOME LAYOUT PAGE ----
             Column {
                 visible: settings.page === "display"
                 width: parent.width
-                spacing: 8
+                spacing: 10
+                Text {
+                    width: parent.width
+                    text: "Home Screen Layout (OSmund Admiralty Theme)"
+                    color: Theme.c.muted
+                    font.family: Theme.font
+                    font.pixelSize: Theme.textSm
+                    font.weight: Font.DemiBold
+                }
+                Row {
+                    width: parent.width
+                    spacing: 8
+                    ObButton {
+                        objectName: "layout-osmund"
+                        kind: settings.mobileLayout === "osmund" ? "primary" : "secondary"
+                        text: "OSmund"
+                        onClicked: settings.setMobileLayout("osmund")
+                    }
+                    ObButton {
+                        objectName: "layout-ios"
+                        kind: settings.mobileLayout === "ios" ? "primary" : "secondary"
+                        text: "iOS"
+                        onClicked: settings.setMobileLayout("ios")
+                    }
+                    ObButton {
+                        objectName: "layout-android"
+                        kind: settings.mobileLayout === "android" ? "primary" : "secondary"
+                        text: "Android"
+                        onClicked: settings.setMobileLayout("android")
+                    }
+                }
                 ObRow {
                     label: "Admiralty Dark Theme"
                     ObToggle { checked: Theme.dark; onToggled: Theme.setDark(!Theme.dark) }
@@ -480,16 +565,34 @@ Rectangle {
                 width: parent.width
                 spacing: 8
                 ObRow {
-                    label: "USB Debugging (SSH 172.16.42.1)"
-                    ObToggle { checked: settings.usbDebugging; onToggled: settings.usbDebugging = !settings.usbDebugging }
+                    label: "USB Debugging (SSH " + settings.devUsbIp + ")"
+                    ObToggle {
+                        checked: settings.usbDebugging
+                        onToggled: {
+                            settings.usbDebugging = !settings.usbDebugging;
+                            settings.setDevOption("usb-debug", settings.usbDebugging);
+                        }
+                    }
                 }
                 ObRow {
-                    label: "Wireless Debugging (SSH over Wi-Fi)"
-                    ObToggle { checked: settings.wirelessDebugging; onToggled: settings.wirelessDebugging = !settings.wirelessDebugging }
+                    label: "Wireless Debugging" + (settings.devWifiIp !== "" ? " (" + settings.devWifiIp + ")" : "")
+                    ObToggle {
+                        checked: settings.wirelessDebugging
+                        onToggled: {
+                            settings.wirelessDebugging = !settings.wirelessDebugging;
+                            settings.setDevOption("wireless-debug", settings.wirelessDebugging);
+                        }
+                    }
                 }
                 ObRow {
                     label: "Allow App Sideloading (.apk / .ipa / .deb)"
-                    ObToggle { checked: settings.sideloadingEnabled; onToggled: settings.sideloadingEnabled = !settings.sideloadingEnabled }
+                    ObToggle {
+                        checked: settings.sideloadingEnabled
+                        onToggled: {
+                            settings.sideloadingEnabled = !settings.sideloadingEnabled;
+                            settings.setDevOption("sideload-policy", settings.sideloadingEnabled);
+                        }
+                    }
                 }
                 Text {
                     width: parent.width
