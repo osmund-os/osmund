@@ -11,3 +11,5 @@ locales
 procps
 mesa-vulkan-drivers
 fonts-inter
+tailscale
+firefox

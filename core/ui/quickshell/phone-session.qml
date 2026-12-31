@@ -177,10 +177,12 @@ ShellRoot {
         WlrLayershell.namespace: "osmund-phone-panel"
         WlrLayershell.layer: WlrLayer.Top
         color: Theme.c.bg
+        // The bars take 96 of the screen's height, which is what the bottom margins below leave
 
         PhoneApps {
             visible: root.panel === "apps"
             anchors.fill: parent
+            anchors.bottomMargin: 96
             home: home
             onCloseRequested: root.panel = ""
         }
@@ -203,13 +205,14 @@ ShellRoot {
             visible: root.panel === "settings"
             anchors.fill: parent
             anchors.margins: 8
+            anchors.bottomMargin: 104
             onCloseRequested: root.panel = ""
             onOpenAboutRequested: root.panel = "about"
         }
-        PhoneDialer { visible: root.panel === "dialer"; anchors.fill: parent; anchors.margins: 8; onCloseRequested: root.panel = "" }
-        PhoneMessages { visible: root.panel === "messages"; anchors.fill: parent; anchors.margins: 8; onCloseRequested: root.panel = "" }
-        PhoneCamera { visible: root.panel === "camera"; anchors.fill: parent; onCloseRequested: root.panel = "" }
-        PhoneAboutSection { visible: root.panel === "about"; anchors.fill: parent; anchors.margins: 8; onCloseRequested: root.panel = "" }
+        PhoneDialer { visible: root.panel === "dialer"; anchors.fill: parent; anchors.margins: 8; anchors.bottomMargin: 104; onCloseRequested: root.panel = "" }
+        PhoneMessages { visible: root.panel === "messages"; anchors.fill: parent; anchors.margins: 8; anchors.bottomMargin: 104; onCloseRequested: root.panel = "" }
+        PhoneCamera { visible: root.panel === "camera"; anchors.fill: parent; anchors.bottomMargin: 96; onCloseRequested: root.panel = "" }
+        PhoneAboutSection { visible: root.panel === "about"; anchors.fill: parent; anchors.margins: 8; anchors.bottomMargin: 104; onCloseRequested: root.panel = "" }
     }
 
     // Lock screen, and the dark screen the power button leaves. Black pixels on OLED are off.

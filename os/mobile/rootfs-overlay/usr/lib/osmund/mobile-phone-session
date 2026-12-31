@@ -27,6 +27,8 @@ if [ ! -e /dev/dri/renderD128 ]; then
   export WLR_RENDERER=pixman WLR_NO_HARDWARE_CURSORS=1 LIBGL_ALWAYS_SOFTWARE=1 GSK_RENDERER=cairo
   export VK_DRIVER_FILES=/usr/share/vulkan/icd.d/lvp_icd.json
 fi
+# The shell shows its own pixels and takes touches itself, with or without a graphics driver
+export OSMUND_SHELL_DISPLAY=direct
 export LIBSEAT_BACKEND=seatd MOZ_ENABLE_WAYLAND=1 QT_QPA_PLATFORM=wayland
 
 # Whole-number scale that gives a screen about 480 wide, the width the phone shell is drawn for

@@ -24,7 +24,7 @@ Item {
     readonly property bool isIosLayout: mobileLayout === "ios"
     readonly property bool isAndroidLayout: mobileLayout === "android"
     readonly property int gridCols: isAndroidLayout ? 5 : 4
-    readonly property int maxHomeApps: isAndroidLayout ? 15 : (isIosLayout ? 12 : 8)
+    readonly property int maxHomeApps: isAndroidLayout ? 15 : (isIosLayout ? 12 : 12)
 
     FileView {
         path: Quickshell.env("HOME") + "/.config/osmund/mobile-layout.json"
@@ -64,7 +64,8 @@ Item {
         const own = ["foot", "footclient", "foot-server", "thunar", "thunar-bulk-rename", "thunar-settings"];
         const all = DesktopEntries.applications.values.filter(a => a && !a.noDisplay && own.indexOf(String(a.id).toLowerCase()) < 0);
         const favs = home.actions ? home.actions.favs : [], recent = home.actions ? home.actions.recent : ({});
-        const rank = a => favs.indexOf("app:" + a.id) >= 0 ? 1e6 - favs.indexOf("app:" + a.id) : recent[a.id] ? recent[a.id].n : 0;
+        const first = ["firefox", "claude-code"];
+        const rank = a => first.indexOf(String(a.id)) >= 0 ? 2e6 - first.indexOf(String(a.id)) : favs.indexOf("app:" + a.id) >= 0 ? 1e6 - favs.indexOf("app:" + a.id) : recent[a.id] ? recent[a.id].n : 0;
         return home.builtIn.concat(all.slice().sort((a, b) => rank(b) - rank(a) || a.name.localeCompare(b.name)));
     }
     readonly property var apps: home.allAppsList.slice(0, home.maxHomeApps)

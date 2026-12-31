@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Claude
+Comment=Claude Code in the terminal
+Exec=foot -c /etc/osmund/mobile/foot.ini -T Claude bash -ic claude
+Icon=/usr/share/osmund/mobile/claude.svg
+Terminal=false
