@@ -1,0 +1,14 @@
+[package]
+name = "osmund-camera"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+homepage.workspace = true
+repository.workspace = true
+description = "OSmund's phone camera: takes raw sensor frames from Linux and makes photos, video and a live picture."
+
+[dependencies]
+serde_json = "1"
+
+[lints]
+workspace = true

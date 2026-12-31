@@ -1,0 +1,220 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/*
+ * Pixel 6 Pro (raven): the ultrawide camera, a Sony IMX386, for bring-up.
+ *
+ * Every fact comes from the phone's own stock device tree (factory image
+ * CP3A.261005.002.A1: dtbo entry 6 and vendor_boot's B0 base) unless it is
+ * marked [I], inferred. The reasoning is in ../FINDINGS.md.
+ *
+ * Merge it into the base DTBs or let the bootloader apply it. It loads no
+ * driver by itself: keep the modules blacklisted (../RUNBOOK.md) and the
+ * only change at boot is that two power domains stay on.
+ */
+/dts-v1/;
+/plugin/;
+
+#include <dt-bindings/clock/google,gs101.h>
+#include <dt-bindings/clock/google,gs101-acpm.h>
+#include <dt-bindings/gpio/gpio.h>
+#include <dt-bindings/interrupt-controller/arm-gic.h>
+#include <dt-bindings/interrupt-controller/irq.h>
+#include <dt-bindings/soc/samsung,exynos-usi.h>
+
+/*
+ * The kernel switches unused domains off 0.4 s into the boot without saving
+ * their TrustZone access settings, and nothing here can restore them. The
+ * bootloader leaves both domains on: with no driver on them they stay so.
+ * The camera block's own stream path needs both (stock holds pd-pdp for the
+ * CSIS node and pd-csis for its SysMMUs).
+ */
+&pd_csis {
+	status = "disabled";
+};
+
+&pd_pdp {
+	status = "disabled";
+};
+
+&{/reserved-memory} {
+	/*
+	 * Frame buffers. The CSIS DMA takes 32-bit addresses with its SysMMU
+	 * bypassed, so they must be contiguous and below 4 GiB. Kept out of
+	 * 3.75-4 GiB, where this phone's display DMA hung.
+	 */
+	camera_pool: camera-pool {
+		compatible = "shared-dma-pool";
+		reusable;
+		size = <0x6000000>;
+		alignment = <0x0 0x200000>;
+		alloc-ranges = <0x0 0xa0000000 0x40000000>;
+	};
+};
+
+&{/firmware/power-management/pmic-2} {
+	/* 0 camera PMIC chip select, 1 buck-boost, 2 telephoto, 3 buck, 4 pu */
+	s2mpg11_gpio: gpio {
+		compatible = "samsung,s2mpg11-gpio";
+		gpio-controller;
+		#gpio-cells = <2>;
+	};
+};
+
+&{/} {
+	cam_bb: regulator-cam-bb {
+		compatible = "regulator-fixed";
+		regulator-name = "cam_bb";
+		gpio = <&s2mpg11_gpio 1 GPIO_ACTIVE_HIGH>;
+		enable-active-high;
+		startup-delay-us = <2000>;
+	};
+
+	cam_buck: regulator-cam-buck {
+		compatible = "regulator-fixed";
+		regulator-name = "cam_buck";
+		gpio = <&s2mpg11_gpio 3 GPIO_ACTIVE_HIGH>;
+		enable-active-high;
+		startup-delay-us = <2000>;
+	};
+};
+
+/* The camera PMIC, on the torch's and the NFC chip's bus (already enabled) */
+&hsi2c_7 {
+	#address-cells = <1>;
+	#size-cells = <0>;
+
+	pmic@75 {
+		compatible = "dlg,slg51000";
+		reg = <0x75>;
+		vbb-supply = <&cam_bb>;
+		vbuck-supply = <&cam_buck>;
+		dlg,cs-gpios = <&s2mpg11_gpio 0 GPIO_ACTIVE_HIGH>;
+		dlg,pu-gpios = <&s2mpg11_gpio 4 GPIO_ACTIVE_HIGH>;
+
+		/*
+		 * No voltage limits on purpose: without them the kernel can
+		 * only switch these outputs, never change the voltages the
+		 * chip was programmed with. Stock doesn't change them either.
+		 */
+		regulators {
+			/* every camera and EEPROM needs it */
+			cam_ldo1: ldo1 {
+				regulator-name = "cam_ldo1";
+				regulator-enable-ramp-delay = <3000>;
+			};
+
+			cam_ldo4: ldo4 {
+				regulator-name = "cam_ldo4_uw";
+				regulator-enable-ramp-delay = <1000>;
+			};
+		};
+	};
+};
+
+&pinctrl_peric0 {
+	cam_uw_mclk: cam-uw-mclk-pins {
+		samsung,pins = "gpp3-0";
+		samsung,pin-function = <2>;
+		samsung,pin-pud = <0>;
+		samsung,pin-drv = <1>;
+	};
+
+	/* stock pulls the bus up while it transfers */
+	cam_uw_i2c: cam-uw-i2c-pins {
+		samsung,pins = "gpp6-0", "gpp6-1";
+		samsung,pin-function = <3>;
+		samsung,pin-pud = <3>;
+		samsung,pin-drv = <0>;
+	};
+};
+
+&usi3 {
+	samsung,mode = <USI_MODE_I2C>;
+	status = "okay";
+};
+
+&hsi2c_3 {
+	#address-cells = <1>;
+	#size-cells = <0>;
+	clock-frequency = <950000>;
+	pinctrl-0 = <&cam_uw_i2c>;
+	pinctrl-names = "default";
+	status = "okay";
+
+	/* fixed focus: stock has no actuator here. EEPROM at 0x50, unused */
+	camera-sensor@1a {
+		compatible = "sony,imx386";
+		reg = <0x1a>;
+		clocks = <&cmu_top CLK_DOUT_CMU_CIS_CLK0>;
+		assigned-clocks = <&cmu_top CLK_MOUT_CMU_CIS_CLK0>,
+				  <&cmu_top CLK_DOUT_CMU_CIS_CLK0>;
+		assigned-clock-parents = <&ext_24_5m>;
+		assigned-clock-rates = <0>, <24576000>;
+		pinctrl-0 = <&cam_uw_mclk>;
+		pinctrl-names = "default";
+		reset-gpios = <&gpp6 3 GPIO_ACTIVE_LOW>;
+		/* stock: LDO1, 3 ms, LDO4, 1 ms, clock, 1 ms, reset, 10 ms */
+		vif-supply = <&cam_ldo1>;
+		vdig-supply = <&cam_buck>;
+		vana-supply = <&cam_ldo4>;
+		firmware-name = "osmund/camera/imx386-uw.bin";
+		/* cheetah's measured limit for the same sensor and DMA */
+		sony,max-line-throughput = <330>;
+		orientation = <1>;
+		rotation = <270>;	/* [I] cheetah's; check on the phone */
+
+		port {
+			cam_uw_out: endpoint {
+				remote-endpoint = <&csis1_in>;
+				data-lanes = <1 2 3 4>;
+				link-frequencies = /bits/ 64 <774144000>;
+			};
+		};
+	};
+};
+
+&{/soc@0} {
+	#address-cells = <1>;
+	#size-cells = <1>;
+
+	sysreg_csis: syscon@1a420000 {
+		compatible = "google,gs101-csis-sysreg",
+			     "google,gs201-csis-sysreg", "syscon";
+		reg = <0x1a420000 0x10000>;
+	};
+
+	csis_dcphy: phy@1a4f0000 {
+		compatible = "google,gs101-mipi-dcphy-rx",
+			     "google,gs201-mipi-dcphy-rx";
+		reg = <0x1a4f0000 0x4000>;
+		#phy-cells = <1>;
+		samsung,pmu-syscon = <&pmu_system_controller 0x3ebc>;
+		google,reset-sysreg = <&sysreg_csis 0x500>;
+		firmware-name = "osmund/camera/gs101-dcphy.bin";
+	};
+
+	/* link 1: read from the stock camera software's module table [I] */
+	csis@1a450000 {
+		compatible = "google,gs101-csis", "google,gs201-csis";
+		reg = <0x1a450000 0x1000>, <0x1a4d0000 0x1000>,
+		      <0x1a4d7000 0x1000>, <0x1a4c0000 0x100>;
+		reg-names = "link", "dma", "wdma", "ebuf";
+		interrupts = <GIC_SPI 295 IRQ_TYPE_LEVEL_HIGH 0>,
+			     <GIC_SPI 302 IRQ_TYPE_LEVEL_HIGH 0>;
+		interrupt-names = "link", "wdma";
+		clocks = <&acpm_ipc GS101_CLK_ACPM_DVFS_CAM>,
+			 <&acpm_ipc GS101_CLK_ACPM_DVFS_INT>;
+		clock-names = "cam", "int";
+		phys = <&csis_dcphy 1>;
+		google,csis-link = <1>;
+		google,wdma-context = <0>;
+		google,csis-sysreg = <&sysreg_csis>;
+		memory-region = <&camera_pool>;
+
+		port {
+			csis1_in: endpoint {
+				remote-endpoint = <&cam_uw_out>;
+				data-lanes = <1 2 3 4>;
+			};
+		};
+	};
+};

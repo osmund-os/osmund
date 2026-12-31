@@ -1,0 +1,172 @@
+# First pictures from the ultrawide, step by step
+
+Nothing here has run on a phone. Do the steps in order, one at a time. Stop at the first result that differs.
+
+| Step | Restart | Writes a boot partition | Could hang the phone |
+|---|---|---|---|
+| 0 Look | no | no | no |
+| 1 Copy files | no | no | no |
+| **2 New device tree** | **yes** | **yes: `vendor_boot_b`** | a failed boot is possible |
+| 3 PMIC pins | no | no | unlikely |
+| 4 Camera PMIC | no | no | unlikely |
+| 5 Sensor ID | no | no | unlikely |
+| **6 First register reads** | no | no | **yes** |
+| **7 Receiver, no DMA** | no | no | **yes** |
+| **8 First DMA** | no | no | **yes, and a wrong address could damage data in memory** |
+| 9 A photo, then the app | no | no | as 8 |
+
+**Always:** `sync` before steps 6 to 9, nothing important running, one SSH window on `dmesg -w`. A hang needs the power
+button held for about 10 seconds unless a watchdog fires (step 6 arms one). The undo for steps 3 to 9 is a restart:
+no camera driver loads by itself. Jordan's go is needed for step 2 and before step 8.
+
+**Kit** on the laptop: `~/.cache/osmund-raven/camera-kit`. **Private files**: `~/.cache/osmund-raven/private/camera`.
+
+## 0. Look (read only)
+
+    uname -r                                   # 7.3.0-rc6-osmund, or the modules won't load: stop
+    for m in imx386 phy_gs201_mipi_dcphy_rx gs201_csis; do modinfo -F filename $m; done    # three paths
+    command -v v4l2-ctl || echo "install v4l-utils"
+    grep -E "csis|pdp" /sys/kernel/debug/pm_genpd/pm_genpd_summary       # both off-0: expected before step 2
+    grep -E " (cam|int|dout_cmu_cis_clk0) " /sys/kernel/debug/clk/clk_summary
+    grep -E "gpp3-0|gpp6-[0-3]" /sys/kernel/debug/pinctrl/10840000.pinctrl/pins   # only this file, never the others
+    ls /sys/kernel/debug/regmap/ | grep pmic
+    grep -hE "^9[89a-e]:" /sys/kernel/debug/regmap/*pmic-2*pmic/registers
+
+Write the seven PMIC values down: 98 input, 99 output, 9a output enable, 9b/9c pulls, 9d strength, 9e remote control.
+**Stop** if bit 0, 1, 3 or 4 is set in `9e` (something else controls that pin), or in both `99` and `9a` (already on).
+
+## 1. Copy files
+
+From the laptop, as the parent usually connects (`$PHONE`):
+
+    cd ~/.cache/osmund-raven
+    ssh $PHONE 'mkdir -p /root/camera /usr/lib/firmware/osmund/camera'
+    scp camera-kit/*.ko camera-kit/osmund-camera $PHONE:/root/camera/
+    scp private/camera/{imx386-uw,gs101-dcphy}.bin $PHONE:/usr/lib/firmware/osmund/camera/
+    ssh $PHONE 'printf "blacklist %s\n" imx386 phy_gs201_mipi_dcphy_rx gs201_csis > /etc/modprobe.d/osmund-camera.conf; cat /etc/modprobe.d/osmund-camera.conf'
+
+Expect three blacklist lines. **They must be there before step 2.** Leave the `.ko` files in `/root/camera`: in
+`/lib/modules` they could load by themselves.
+Undo: `rm -r /root/camera /usr/lib/firmware/osmund/camera /etc/modprobe.d/osmund-camera.conf`
+
+## 2. New device tree (restart, writes `vendor_boot_b`)
+
+Start from the two DTBs that are in the phone's `vendor_boot_b` **now**. When this was written those were
+`flash2/n0.dtb` and `n1.dtb`; if anything was flashed since, use the newer ones.
+
+    cd ~/.cache/osmund-raven; F=oma/out/scripts/dtc/fdtoverlay
+    for n in 0 1; do $F -i flash2/n$n.dtb -o /tmp/cam$n.dtb camera-kit/raven-camera-ultrawide.dtbo || echo STOP; done
+    cat /tmp/cam0.dtb /tmp/cam1.dtb > /tmp/camera.dtb
+
+Pack `/tmp/camera.dtb` in the same order, with the same ramdisk and command line as the last `vendor_boot`, and keep the
+image it replaces. Flash and restart the way the parent already does. Then:
+
+    dmesg | grep -i camera-pool                                  # 96 MiB somewhere in 0xa0000000-0xdfffffff
+    grep -E "csis|pdp" /sys/kernel/debug/pm_genpd/pm_genpd_summary    # nothing: the kernel leaves them alone now
+    lsmod | grep -E "imx386|dcphy|csis|slg51000|s2mpg11"         # nothing
+    ls /sys/bus/platform/devices | grep 1a450000                 # 1a450000.csis
+
+Also check screen, touch, Wi-Fi, sound, calls and torch.
+**Stop** if any of that is worse, or a camera module loaded.
+Undo: flash the kept `vendor_boot` back. If the phone does not start: fastboot, then the same.
+
+## 3. The PMIC's pins
+
+    insmod /root/camera/gpio-s2mpg11.ko; sleep 1
+    grep -A8 s2mpg11 /sys/kernel/debug/gpio
+    grep -hE "^9[89a-e]:" /sys/kernel/debug/regmap/*pmic-2*pmic/registers
+    cat /sys/kernel/debug/regulator/regulator_summary | grep cam_
+
+Expect a chip with `6 GPIOs`; `cam_bb` and `cam_buck`, unused. Only bits 1 and 3 may differ from step 0: set in `9a`, clear in `99`
+(both supplies held off). **Stop** if anything else changed. Undo: restart.
+
+## 4. The camera PMIC (supplies on, outputs off)
+
+    insmod /root/camera/slg51000-regulator.ko; sleep 1; dmesg | tail -8
+    grep -E "cam_|ldo" /sys/kernel/debug/regulator/regulator_summary
+
+Expect `pattern ID 0x......` and the outputs, unused. Write the ID and the voltages of `cam_ldo1` and `cam_ldo4_uw` down.
+Stock's limits: LDO1 2.25-3.3 V, LDO4 1.2-3.75 V. Then try the torch, which shares the bus.
+**Stop** on `no answer`, an I2C error, a voltage outside those limits, or a dead torch.
+Undo: `rmmod slg51000_regulator` (chip and supplies off).
+
+## 5. The sensor's name (sensor on for a moment)
+
+    modprobe imx386; sleep 2; dmesg | tail -6
+    grep cam_ /sys/kernel/debug/regulator/regulator_summary
+
+Expect **`model 0x0386`**, then `cam_ldo1` and `cam_ldo4_uw` unused again: the sensor's power, clock, reset and bus work.
+**Stop** on another ID or `chip ID read failed` (power, clock or bus: don't go on). `-2` means the firmware file is
+missing. Undo: `rmmod imx386`.
+
+## 6. Is the camera block safe to touch? (first possible hang)
+
+The first command asks only the kernel's PMU map and is safe. `No such device` from `insmod` is the normal end.
+
+    insmod /root/camera/osmund-cam-probe.ko; dmesg | tail -2
+
+Expect `CSIS domain on (0x1), PDP domain on (0x1), PHY isolated (0x0)`. **Stop if either is OFF: any later step would
+hang.** Now a watchdog, so that a hang restarts the phone by itself (skip it if something else holds `/dev/watchdog0`):
+
+    nohup sh -c 'exec 3>/dev/watchdog0; while :; do echo >&3; sleep 2; done' >/dev/null 2>&1 & echo $! > /run/camera-wd
+    sync; insmod /root/camera/osmund-cam-probe.ko block=link1; dmesg | tail -2
+    sync; insmod /root/camera/osmund-cam-probe.ko block=sysreg; dmesg | tail -2
+    sync; insmod /root/camera/osmund-cam-probe.ko block=wdma; dmesg | tail -2
+
+Expect `CSIS link 1 version = 0x05040000` (gs201's; another plausible number is worth noting, not a stop) and two plain
+values. **Stop** on a hang, an abort in `dmesg`, or 0xffffffff.
+To disarm the watchdog: `kill $(cat /run/camera-wd); (printf V > /dev/watchdog0)`
+
+## 7. The receiver sees the sensor (no DMA)
+
+    modprobe phy_gs201_mipi_dcphy_rx; modprobe gs201_csis link_only=1 cam_khz=664000 int_khz=0; sleep 1
+    dmesg | tail -4                                       # link 1 -> WDMA context 0, 4 D-PHY data lanes
+    grep . /sys/class/video4linux/*/name                  # imx386 ..., gs201-csis link 1, gs201-csis-wdma0
+
+Set `S`, `R`, `V` to those three nodes, for example `/dev/v4l-subdev0`, `/dev/v4l-subdev1`, `/dev/video0`:
+
+    F=pad=0,width=2016,height=1508,code=0x300f
+    v4l2-ctl -d $S --set-subdev-fmt $F; v4l2-ctl -d $R --set-subdev-fmt $F
+    v4l2-ctl -d $V --set-fmt-video width=2016,height=1508,pixelformat=pRAA; v4l2-ctl -d $V --get-fmt-video
+    v4l2-ctl -d $S --set-ctrl test_pattern=2              # colour bars
+    sync; timeout 5 v4l2-ctl -d $V --stream-mmap=4 --stream-count=1000 --stream-to=/dev/null &
+    sleep 2; cat /sys/kernel/debug/1a450000.csis/stats /sys/kernel/debug/1a450000.csis/scan; wait; dmesg | tail -14
+
+Expect 2560 bytes a line, 3860480 a picture, and in `stats` `frame_start` and `frame_end` growing by about 30 a second.
+No picture arrives: that is right without DMA. About one link error a frame of the kind "wrong config" is known.
+
+- Sensor counts frames (`frame_count a -> b` in `dmesg`), link 1 counts none: wrong link. **Stop**; `scan` shows whether
+  another link moved. The next guess is link 2: a change to the overlay, so step 2 again.
+- Growing CRC, ECC or SOT errors: PHY settings or clock. **Stop**, keep `dmesg`.
+
+Undo: `rmmod gs201_csis phy_gs201_mipi_dcphy_rx imx386`
+
+## 8. First DMA (ask Jordan first)
+
+The DMA writes to memory by physical address with nothing in between to catch a mistake. Smallest picture, colour bars.
+
+    rmmod gs201_csis; modprobe gs201_csis cam_khz=664000 int_khz=533000; sleep 1
+
+Set the formats and the test pattern again as in step 7, then:
+
+    sync; timeout 10 v4l2-ctl -d $V --stream-mmap=4 --stream-count=4 --stream-to=/tmp/bars.raw
+    ls -l /tmp/bars.raw; cat /sys/kernel/debug/1a450000.csis/stats; dmesg | tail -20
+    /root/camera/osmund-camera develop /tmp/bars.raw --size 2016x1508 --frame 3 --out /tmp/bars.jpg
+
+Expect 15441920 bytes, `wdma_done` 4 or more, `wdma_errors` 0, and eight straight bars: white, yellow, cyan, green,
+magenta, red, blue, black. The first picture may be empty. Other colours in clean bars: another Bayer order, tell the
+laptop agent.
+**Stop and restart at once** on `LASTADDR`, `LASTDATA`, `FIFO_FULL`, a torn picture, or anything else misbehaving.
+Afterwards run `dmesg | grep -iE "ext4|corrupt|bad page"`: expect nothing.
+
+## 9. A photo, then the app
+
+    v4l2-ctl -d $S --set-ctrl test_pattern=0
+    /root/camera/osmund-camera list                       # 0.7x ready
+    /root/camera/osmund-camera capture --out /tmp/one.jpg --raw /tmp/one.raw
+
+Expect `"ok":true` and a picture of the room, lit and the right way up. Copy both files to the laptop: the raw one lets
+colours and rotation be tuned without the phone. Upside down or sideways is one number (`turns` in `lens.rs`).
+Then as the desktop user: `osmund-camera serve`, and the QML in [INTERFACE.md](INTERFACE.md).
+
+Only when this has worked over several restarts: install the modules and delete the blacklist. That is a separate step.

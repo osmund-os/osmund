@@ -1,0 +1,167 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: OSmund <noreply@osmund.uk>
+Date: Thu, 31 Dec 2026 20:53:23 +0000
+Subject: [PATCH 1/2] gpio: add a driver for the GPIOs of the Samsung S2MPG11
+ PMIC
+
+The S2MPG11 sub-PMIC paired with Google's gs101 has six GPIOs, one bit each
+in shared registers of its PMIC block. On the Pixel 6 boards they switch the
+camera supplies. The MFD core already creates the cell; describe it in the
+binding and drive it with gpio-regmap.
+
+The register meanings are from Google's GPL-2.0 gs101 kernel
+(drivers/mfd/s2mpg1x-gpio-gs101.c, by Thierry Strudel).
+---
+ .../bindings/mfd/samsung,s2mpg11-pmic.yaml    | 19 +++++
+ drivers/gpio/Kconfig                          | 12 +++
+ drivers/gpio/Makefile                         |  1 +
+ drivers/gpio/gpio-s2mpg11.c                   | 75 +++++++++++++++++++
+ 4 files changed, 107 insertions(+)
+ create mode 100644 drivers/gpio/gpio-s2mpg11.c
+
+diff --git a/Documentation/devicetree/bindings/mfd/samsung,s2mpg11-pmic.yaml b/Documentation/devicetree/bindings/mfd/samsung,s2mpg11-pmic.yaml
+index 62cedbbd9..1811ce356 100644
+--- a/Documentation/devicetree/bindings/mfd/samsung,s2mpg11-pmic.yaml
++++ b/Documentation/devicetree/bindings/mfd/samsung,s2mpg11-pmic.yaml
+@@ -25,6 +25,25 @@ properties:
+   interrupts:
+     maxItems: 1
+ 
++  gpio:
++    type: object
++    additionalProperties: false
++    description: The PMIC's six GPIOs.
++
++    properties:
++      compatible:
++        const: samsung,s2mpg11-gpio
++
++      gpio-controller: true
++
++      "#gpio-cells":
++        const: 2
++
++    required:
++      - compatible
++      - gpio-controller
++      - "#gpio-cells"
++
+   regulators:
+     type: object
+     $ref: /schemas/regulator/samsung,s2mpg11-regulator.yaml
+diff --git a/drivers/gpio/Kconfig b/drivers/gpio/Kconfig
+index 819f1053e..935a5e2f2 100644
+--- a/drivers/gpio/Kconfig
++++ b/drivers/gpio/Kconfig
+@@ -1650,6 +1650,18 @@ config GPIO_RC5T583
+ 	  This driver provides the support for driving/reading the GPIO pins
+ 	  of RC5T583 device through standard GPIO library.
+ 
++config GPIO_S2MPG11
++	tristate "Samsung S2MPG11 PMIC GPIO support"
++	depends on MFD_SEC_ACPM
++	select GPIO_REGMAP
++	help
++	  Support for the six GPIOs of the Samsung S2MPG11 sub-PMIC paired
++	  with Google's gs101 SoC, reached through the ACPM firmware. On the
++	  Pixel 6 boards they switch the camera supplies.
++
++	  This driver can also be built as a module. If so, the module will
++	  be called gpio-s2mpg11.
++
+ config GPIO_S2MPG13
+ 	tristate "Samsung S2MPG13 PMIC GPIO support"
+ 	depends on MFD_SEC_ACPM
+diff --git a/drivers/gpio/Makefile b/drivers/gpio/Makefile
+index ebd234ee7..b183d6a29 100644
+--- a/drivers/gpio/Makefile
++++ b/drivers/gpio/Makefile
+@@ -163,6 +163,7 @@ obj-$(CONFIG_GPIO_ROCKCHIP)	+= gpio-rockchip.o
+ obj-$(CONFIG_GPIO_RTD)			+= gpio-rtd.o
+ obj-$(CONFIG_GPIO_RTD1625)		+= gpio-rtd1625.o
+ obj-$(CONFIG_ARCH_SA1100)		+= gpio-sa1100.o
++obj-$(CONFIG_GPIO_S2MPG11)		+= gpio-s2mpg11.o
+ obj-$(CONFIG_GPIO_S2MPG13)		+= gpio-s2mpg13.o
+ obj-$(CONFIG_GPIO_SAMA5D2_PIOBU)	+= gpio-sama5d2-piobu.o
+ obj-$(CONFIG_GPIO_SCH311X)		+= gpio-sch311x.o
+diff --git a/drivers/gpio/gpio-s2mpg11.c b/drivers/gpio/gpio-s2mpg11.c
+new file mode 100644
+index 000000000..ae6185053
+--- /dev/null
++++ b/drivers/gpio/gpio-s2mpg11.c
+@@ -0,0 +1,75 @@
++// SPDX-License-Identifier: GPL-2.0-only
++/*
++ * GPIOs of the Samsung S2MPG11 PMIC
++ *
++ * The S2MPG11 sub-PMIC paired with Google's gs101 SoC has six GPIOs. Unlike
++ * its successor, the S2MPG13, they have no register block of their own: they
++ * are single bits, one register per function, in the PMIC block:
++ *
++ *   GPIO_CTRL1  input level        GPIO_CTRL5  pull-up enable
++ *   GPIO_CTRL2  output level       GPIO_CTRL6  drive strength
++ *   GPIO_CTRL3  output enable      GPIO_CTRL7  remote control
++ *   GPIO_CTRL4  pull-down enable
++ *
++ * On the Pixel 6 boards they switch the camera supplies. Only the output
++ * level and output enable registers are ever written; the pulls, the drive
++ * strength and the remote control stay as the bootloader left them.
++ *
++ * The register meanings are from Google's GPL-2.0 gs101 kernel
++ * (drivers/mfd/s2mpg1x-gpio-gs101.c, Copyright 2020 Google LLC, by Thierry
++ * Strudel); this is a new driver on top of gpio-regmap.
++ */
++
++#include <linux/err.h>
++#include <linux/gpio/regmap.h>
++#include <linux/mfd/samsung/core.h>
++#include <linux/mfd/samsung/s2mpg11.h>
++#include <linux/mod_devicetable.h>
++#include <linux/module.h>
++#include <linux/platform_device.h>
++
++#define S2MPG11_GPIO_NUM	6
++
++static int s2mpg11_gpio_probe(struct platform_device *pdev)
++{
++	struct sec_pmic_dev *iodev = dev_get_drvdata(pdev->dev.parent);
++	struct gpio_regmap_config config = {
++		.parent = &pdev->dev,
++		.regmap = iodev->regmap_pmic,
++		.label = "s2mpg11-gpio",
++		.ngpio = S2MPG11_GPIO_NUM,
++		.ngpio_per_reg = 8,
++		.reg_dat_base = GPIO_REGMAP_ADDR(S2MPG11_PMIC_GPIO_CTRL1),
++		.reg_set_base = GPIO_REGMAP_ADDR(S2MPG11_PMIC_GPIO_CTRL2),
++		.reg_dir_out_base = GPIO_REGMAP_ADDR(S2MPG11_PMIC_GPIO_CTRL3),
++	};
++	struct gpio_regmap *gpio;
++
++	if (!config.regmap)
++		return dev_err_probe(&pdev->dev, -ENODEV, "no PMIC regmap\n");
++
++	gpio = devm_gpio_regmap_register(&pdev->dev, &config);
++	if (IS_ERR(gpio))
++		return dev_err_probe(&pdev->dev, PTR_ERR(gpio),
++				     "failed to register the GPIOs\n");
++
++	return 0;
++}
++
++static const struct of_device_id s2mpg11_gpio_of_match[] = {
++	{ .compatible = "samsung,s2mpg11-gpio" },
++	{ }
++};
++MODULE_DEVICE_TABLE(of, s2mpg11_gpio_of_match);
++
++static struct platform_driver s2mpg11_gpio_driver = {
++	.probe = s2mpg11_gpio_probe,
++	.driver = {
++		.name = "gpio-s2mpg11",
++		.of_match_table = s2mpg11_gpio_of_match,
++	},
++};
++module_platform_driver(s2mpg11_gpio_driver);
++
++MODULE_DESCRIPTION("GPIO driver for the Samsung S2MPG11 PMIC");
++MODULE_LICENSE("GPL");
