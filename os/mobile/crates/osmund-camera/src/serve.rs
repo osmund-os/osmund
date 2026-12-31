@@ -2,7 +2,9 @@
 //! line and answers with one JSON event a line. See os/mobile/camera/INTERFACE.md.
 
 use crate::avi::Avi;
+use crate::cores;
 use crate::develop::{self, Look, Meter, Picture};
+use crate::fit;
 use crate::frame::FrameFile;
 use crate::jpeg;
 use crate::live;
@@ -13,10 +15,24 @@ use serde_json::{json, Value};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, TryRecvError};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 /// Live pictures left lying for a shell that is slow to open them
 const KEEP: u64 = 6;
+
+/// Two threads make a live picture in time, with less processor work and heat than four
+const FEW: usize = 2;
+const MANY: usize = 4;
+/// Three pictures that took longer than this, and it goes over to the many
+const LATE: Duration = Duration::from_millis(24);
+
+/// What the live picture needs from one frame to the next.
+#[derive(Default)]
+struct Studio {
+    /// The picture before it is made to fit
+    whole: Vec<u8>,
+    late: u32,
+}
 
 /// Throws away live pictures from this run or one that was cut off.
 pub fn tidy(live: &Path) {
@@ -42,6 +58,8 @@ pub struct Serve<'a, W: Write> {
     pub frame: Option<FrameFile>,
     /// Left and right swapped in the frame file, for a camera that faces you. Never in what is saved
     pub mirror: bool,
+    /// The exact size the frame file's picture is wanted in; None leaves it as it is made
+    pub fit: Option<(usize, usize)>,
     /// Where live PNGs go: memory, not the disk
     pub live: PathBuf,
     pub photos: PathBuf,
@@ -134,16 +152,30 @@ impl<W: Write> Serve<'_, W> {
         look: &Look,
         m: &Meter,
         film: bool,
+        studio: &mut Studio,
     ) -> Result<Option<Picture>, String> {
+        let since = Instant::now();
         let (w, h) = live::size(raw, look.turns);
+        let new = self.fit.unwrap_or((w, h));
+        let threads = cores::threads(if studio.late < 3 { FEW } else { MANY });
         let mut kept = None;
-        frame.write(w, h, |pixels| {
-            live::develop(raw, look, m, pixels);
-            kept = film.then(|| live::picture(w, h, pixels));
+        frame.write(new.0, new.1, |pixels| {
+            if new == (w, h) {
+                live::develop(raw, look, m, pixels, threads);
+                kept = film.then(|| live::picture(w, h, pixels));
+            } else {
+                studio.whole.resize(w * h * 4, 0);
+                live::develop(raw, look, m, &mut studio.whole, threads);
+                kept = film.then(|| live::picture(w, h, &studio.whole));
+                fit::fill((w, h), &studio.whole, new, pixels, threads);
+            }
             if self.mirror {
-                live::mirror(w, pixels);
+                live::mirror(new.0, pixels);
             }
         })?;
+        if since.elapsed() > LATE {
+            studio.late = studio.late.saturating_add(1);
+        }
         self.count += 1;
         Ok(kept)
     }
@@ -199,7 +231,7 @@ impl<W: Write> Serve<'_, W> {
         mut frame: Option<&mut FrameFile>,
     ) -> Result<Next, String> {
         let (mut skip, mut balance) = (0, None);
-        let mut told = false;
+        let (mut told, mut studio) = (false, Studio::default());
         loop {
             loop {
                 let line = match commands.try_recv() {
@@ -224,6 +256,10 @@ impl<W: Write> Serve<'_, W> {
                     ("ev", _) => {
                         self.ev = v["value"].as_f64().unwrap_or(0.0).clamp(-3.0, 3.0) as f32
                     }
+                    ("size", _) => match fit::parse(v["size"].as_str().unwrap_or_default()) {
+                        Ok(size) => self.fit = Some(size),
+                        Err(e) => self.say(&json!({"event": "error", "message": e}))?,
+                    },
                     ("record", false) => {
                         let first = source.frame()?;
                         let (mut w, mut h) = (first.width / 2, first.height / 2);
@@ -271,7 +307,7 @@ impl<W: Write> Serve<'_, W> {
             };
             let (mut small, mut sharp) = (None, None);
             if let Some(f) = frame.as_deref_mut() {
-                sharp = self.stream(f, &raw, &look, &m, film.is_some())?;
+                sharp = self.stream(f, &raw, &look, &m, film.is_some(), &mut studio)?;
                 if !told {
                     told = true;
                     self.say(&json!({"event": "live", "path": f.path()}))?;

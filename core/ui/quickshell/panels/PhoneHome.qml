@@ -14,6 +14,7 @@ Item {
     property var actions: null         // LauncherActions: favourites and recent apps
     property var badges: ({})          // new things to see, by app
     signal search()
+    signal talk()
     signal allApps()
     signal pullDown()
     signal openApp(string id)
@@ -51,7 +52,7 @@ Item {
         const favs = home.actions ? home.actions.favs : [], recent = home.actions ? home.actions.recent : ({});
         const first = ["firefox", "zen", "claude-code", "t3-code", "x"];
         const rank = a => first.indexOf(String(a.id)) >= 0 ? 2e6 - first.indexOf(String(a.id)) : favs.indexOf("app:" + a.id) >= 0 ? 1e6 - favs.indexOf("app:" + a.id) : recent[a.id] ? recent[a.id].n : 0;
-        return home.builtIn.concat(all.slice().sort((a, b) => rank(b) - rank(a) || a.name.localeCompare(b.name)));
+        return home.builtIn.concat(all.slice().sort((a, b) => rank(b) - rank(a) || a.name.localeCompare(b.name)), [{ id: "assistant", name: "Assistant", glyph: "mic" }]);
     }
     // What is on home, in order. Until someone changes it: the first apps of the list. The file is
     // {"version": 1, "items": [{"kind": "app", "id": "dialer"}]}, and kinds we don't know are kept.
@@ -185,7 +186,7 @@ Item {
         Accessible.onPressAction: home.search()
         anchors.horizontalCenter: parent.horizontalCenter
         y: parent.height - home.navH - height - (Theme.phoneIos ? 122 : 20)
-        width: Theme.phoneIos ? 96 : parent.width - 40
+        width: Theme.phoneIos ? 136 : parent.width - 40
         height: Theme.phoneIos ? 34 : 56
         radius: Theme.phoneOsmund ? Theme.radiusLg : height / 2
         color: Theme.phoneIos ? (Theme.dark ? Qt.rgba(0.32, 0.33, 0.38, 0.55) : Qt.rgba(1, 1, 1, 0.5)) : Theme.phoneAndroid ? Theme.c.surface : Theme.alpha(Theme.c.bg, 0.86)
@@ -193,11 +194,22 @@ Item {
         border.color: searchMa.pressed ? Theme.c.accent : Theme.c.border
         Row {
             y: Math.round((parent.height - height) / 2)
-            x: Theme.phoneIos ? Math.round((parent.width - width) / 2) : 18
+            x: Theme.phoneIos ? 16 : 18
             spacing: Theme.phoneIos ? 5 : 12
             Glyph { name: "search"; size: Theme.phoneIos ? 15 : 22; ink: Theme.phoneOsmund ? Theme.c.muted : Theme.c.fg; anchors.verticalCenter: parent.verticalCenter }
             Text { text: Theme.phoneIos ? "Search" : Theme.phoneAndroid ? "Search" : "Search apps…"; color: Theme.phoneIos ? Theme.c.fg : Theme.c.muted; font.family: Theme.font; font.pixelSize: Theme.phoneIos ? Theme.textSm : Theme.text; anchors.verticalCenter: parent.verticalCenter }
         }
         MouseArea { id: searchMa; anchors.fill: parent; onReleased: home.search() }
+        Item {
+            objectName: "home-assistant"
+            Accessible.role: Accessible.Button
+            Accessible.name: "Assistant"
+            Accessible.onPressAction: home.talk()
+            anchors.right: parent.right
+            width: Theme.phoneIos ? 46 : 56
+            height: parent.height
+            Glyph { anchors.centerIn: parent; name: "mic"; size: Theme.phoneIos ? 16 : 20; ink: talkMa.pressed ? Theme.c.accent : Theme.c.fg }
+            MouseArea { id: talkMa; anchors.fill: parent; onClicked: home.talk() }
+        }
     }
 }

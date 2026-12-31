@@ -3,8 +3,10 @@
 
 pub mod avi;
 pub mod control;
+pub mod cores;
 pub mod develop;
 pub mod exposure;
+pub mod fit;
 pub mod frame;
 pub mod jpeg;
 pub mod lens;

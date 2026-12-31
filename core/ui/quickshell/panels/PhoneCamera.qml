@@ -24,6 +24,13 @@ Rectangle {
     // phone's osmund-shell can show it; then this becomes true and the PNG way goes.
     property bool oneFile: Quickshell.env("OSMUND_CAMERA_LIVE") === "frame"
     readonly property string liveFile: Quickshell.env("XDG_RUNTIME_DIR") + "/osmund-camera.frame"
+    // The size the picture covers on the screen, asked of osmund-camera so that the shell needn't scale it.
+    // 2 asks for exactly half, 1 for all of it
+    property int liveShare: 1
+    readonly property string liveSize: cam.sizeFor(picture.pixelWidth || 0, picture.pixelHeight || 0)
+    property string startSize: ""
+    property string askedSize: ""
+    onLiveSizeChanged: asking.restart()
     property string live: ""                // the live picture: that file, or the newest PNG
     property bool settling: false           // it has just started or is starting again: a gap is normal
     readonly property bool stopped: cam.oneFile && cam.live !== "" && picture.stale === true && !cam.settling && !cam.busy
@@ -58,13 +65,15 @@ Rectangle {
         cam.looked = true;
         if (!cam.visible || !cam.cameraAllowed || usable.length === 0) return;
         if (usable.indexOf(cam.lens) < 0) cam.lens = usable[0];
+        cam.startSize = cam.liveSize;
+        cam.askedSize = cam.liveSize;
         engine.running = true;
     }
     function hear(line) {
         let e = {};
         try { e = JSON.parse(line); } catch (err) { return; }
         if (e.event === "frame") { if (cam.visible) cam.live = "file://" + e.path; }
-        else if (e.event === "live") { if (cam.visible) { cam.settle(); cam.live = "frame://" + e.path; } }
+        else if (e.event === "live") { if (cam.visible) { cam.settle(); cam.live = "frame://" + e.path; asking.restart(); } }
         else if (e.event === "ready") { cam.settle(); cam.lens = e.lens; }
         else if (e.event === "photo") { cam.settle(); cam.busy = false; cam.note = "Photo saved"; }
         else if (e.event === "recording") { cam.seconds = 0; cam.recording = true; cam.note = ""; }
@@ -73,6 +82,18 @@ Rectangle {
             cam.busy = false;
             if (e.stopped) cam.trouble = e.message; else cam.note = e.message;
         }
+    }
+    function sizeFor(w, h) {
+        w = Math.round(w / cam.liveShare);
+        h = Math.round(h / cam.liveShare);
+        // What osmund-camera can make; anything else comes as it is and the shell scales it
+        if (w < 16 || h < 16 || w > 1920 || h > 1920 || w * h > 1440 * 1920) return "";
+        return w + "x" + h;
+    }
+    function askSize() {
+        if (!cam.oneFile || cam.live === "" || cam.liveSize === "" || cam.liveSize === cam.askedSize) return;
+        cam.askedSize = cam.liveSize;
+        cam.tell(["size", cam.liveSize]);
     }
     function settle() { cam.settling = true; settled.restart(); }
     function shoot() {
@@ -99,6 +120,7 @@ Rectangle {
     Process {
         id: engine
         command: [cam.helper, "serve", "--control", "--lens", cam.lens].concat(cam.oneFile ? ["--live-file", cam.liveFile] : [])
+            .concat(cam.oneFile && cam.startSize !== "" ? ["--live-size", cam.startSize] : [])
         stdout: SplitParser { onRead: line => cam.hear(line) }
         onExited: (code, status) => {
             cam.live = "";
@@ -118,6 +140,8 @@ Rectangle {
         }
     }
 
+    // Not for every step of a movement
+    Timer { id: asking; interval: 150; onTriggered: cam.askSize() }
     Timer { id: settled; interval: 2500; onTriggered: cam.settling = false }
 
     // The camera is black in every theme, like the ones people know

@@ -1,0 +1,4 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT
+# The assistant: os/mobile/crates/osmund-assistant. "assistant --help" lists what it does.
+exec "${OSMUND_ASSISTANT_BIN:-/usr/local/bin/osmund-assistant}" "$@"

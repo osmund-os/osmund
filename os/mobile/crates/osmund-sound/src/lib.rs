@@ -2,12 +2,14 @@
 
 pub mod alsa;
 pub mod aoc;
+pub mod downlink;
 #[cfg(test)]
 mod fake;
 pub mod marker;
 pub mod notify;
 pub mod speakers;
 mod sys;
+pub mod trial;
 pub mod voice;
 
 use std::io;
@@ -21,6 +23,9 @@ fn modprobe(module: &str, options: &[&str]) -> io::Result<()> {
     if done.success() {
         Ok(())
     } else {
-        Err(alsa::wrong(format!("the driver {module} did not load")))
+        Err(alsa::wrong(format!(
+            "modprobe {module} {} failed",
+            options.join(" ")
+        )))
     }
 }

@@ -10,6 +10,7 @@
 | `camera tell photo` | A full-size JPEG. The live picture pauses for a second or two |
 | `camera tell record`, `tell stop` | Video: 1008x754, AVI with JPEG frames, no sound yet |
 | `camera tell lens 1x`, `tell ev 0.7` | Another lens; brighter or darker, -3 to 3 |
+| `camera tell size 1440x1920` | The live picture in exactly this size, from the next one on. Only with `--live-file` |
 | `camera tell quit` | Ends it. A running video is saved first |
 
 `tell` reaches the running camera through a socket in the user's own runtime folder: the phone's shell can't write to a
@@ -61,11 +62,33 @@ milliseconds, so no reader can mistake one run for another. A new picture size g
 When the camera closes, the number becomes 0 and the pixels are wiped, which also gives their memory back (12 MB). The
 file stays, with its size. A camera that was killed leaves its last picture until the next one starts.
 
-The picture is upright, 754x1008 for the ultrawide, at up to 30 a second. For a front camera it is mirrored; saved
-photos and videos never are.
+The picture is upright and comes at up to 30 a second. For a front camera it is mirrored; saved photos and videos never
+are.
 
-Cost on the laptop (Core i7-13850HX), from raw bytes to the finished file: about 12 ms on one core. With the usual four threads
-it is ready sooner, about 10 ms, for about 18 ms of processor time. `cargo run --release --example speed` measures it; the phone hasn't.
+**Size.** As it is made, it is 754x1008 for the ultrawide. `--live-size WxH`, or `tell size WxH` while it runs, gives exactly
+that size instead: cropped around the middle to that shape, never stretched, then scaled smoothly. From 16x16 to
+1440x1920 pixels in all, no side over 1920. A refused size gives an `error` event, and it goes on as before. The app asks
+for `Image.pixelWidth` x `pixelHeight` as soon as the shell offers them, and again 0.15 s after they last changed;
+`liveShare: 2` in `PhoneCamera.qml` asks for exactly half. A larger size adds no detail: the live picture has 754x1008
+real dots. It only saves the shell the scaling. At 1440x1920 the file takes 44 MB of memory; smaller places it had
+before are given back after a few pictures. Videos keep their own size.
+
+**Cores.** `osmund-camera` keeps itself off the slowest kind of core (`src/cores.rs`, from `cpu_capacity`, or the highest clock
+where that is equal), and never uses cores it wasn't given. Work is handed out in small pieces to whichever thread is
+free. A live picture uses two threads; after three pictures that took over 24 ms, four until the next photo or lens.
+
+Cost of one picture from raw bytes to the finished file:
+
+| Size | Laptop, 2 threads: start to end | processor | Laptop, 4 threads: start to end | processor |
+|---|---|---|---|---|
+| 754x1008 | 9.7 ms | 14.1 ms | 8.1 ms | 16.0 ms |
+| 720x960 | 12.3 ms | 19.2 ms | 9.1 ms | 19.9 ms |
+| 1440x1920 | 16.9 ms | 26.3 ms | 16.0 ms | 37.3 ms |
+
+The laptop (i7-13850HX, clock held at 2.1 GHz) was busy with other work, so take these as a comparison between sizes.
+On the phone, before two threads and sizes were there: 13.9 ms and 19.6 ms of processor for 754x1008 with four
+threads on the large cores, against 32.7 ms and 54 ms over all eight. `osmund-camera-speed` measures all sizes with one to
+four threads.
 
 ## Not there
 

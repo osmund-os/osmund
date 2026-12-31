@@ -31,6 +31,7 @@
 | [`docs/ARCHITECTURE.md`](./docs/ARCHITECTURE.md) | Universal phone abstraction, shared `osmund-core` / `osmund-mcp` / `osmund-doctor-core` traits, `osmund-shell` QML touch UI, `osmund-wm` mobile compositor, and `0 MiB` idle local AI |
 | [`docs/RESEARCH-OMARCHY-MOBILE-LINUX.md`](./docs/RESEARCH-OMARCHY-MOBILE-LINUX.md) | Research on Omarchy Mobile (`Omamobile`, `Omdroid`, `Omalauncher`, `Portal`), postmarketOS (`linux-postmarketos-gs101`), Ubuntu Touch/Halium, Droidian, Mobian, Sailfish OS, Phosh/Plasma Mobile/Hyprland Mobile, and GrapheneOS |
 | [`docs/MODEM.md`](./docs/MODEM.md) | How calls, texts, mobile data and sound work on the Pixel 6 Pro: our own Rust services, how the modem's memory is kept safe, and how to move a phone over |
+| [`docs/SPEAKERS.md`](./docs/SPEAKERS.md) | How loud the Pixel 6 Pro's speakers can be: what limits them, how music gets louder for the same heat, and the test that finds the level |
 | [`docs/PIXEL6PRO-HARDWARE-MATRIX.md`](./docs/PIXEL6PRO-HARDWARE-MATRIX.md) | Subsystem-by-subsystem hardware support matrix for **Pixel 6 Pro (`raven` / Tensor GS101)** + cross-family comparison across Pixel 8/9/10, Fairphone 5, PinePhone Pro, and generic ARM64 phones |
 | [`docs/UK-TAP-TO-PAY-PRIVACY-SPEC.md`](./docs/UK-TAP-TO-PAY-PRIVACY-SPEC.md) | Cryptographic reality of Play Integrity, Titan M2 `avb_custom_key`, UK banks, Curve Pay, Garmin Pay, Fidesmo, Linux `neard`/`libnfc`, and sandboxed NFC limits |
 
@@ -75,6 +76,19 @@ Alarms ring today because the phone never suspends. Before suspend is turned on,
 3. Whatever suspends the phone waits until that has run, and does not suspend while something rings or is due within a minute. `$XDG_RUNTIME_DIR/clock-next` has the time of the next ring, in seconds since 1970, or 0.
 
 The kernel may not start a phone that is fully off for an alarm. That depends on the bootloader, and is not planned here.
+
+## The assistant
+
+`crates/osmund-assistant` understands simple commands by itself, and asks an AI only if the owner turned one on. How it works, what is shared with the desktop, the speech engines there are to choose from, and what a wake word would cost: [`docs/ASSISTANT.md`](./docs/ASSISTANT.md).
+
+```bash
+CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER=rust-lld \
+  cargo build --manifest-path os/mobile/Cargo.toml -p osmund-assistant --release --target aarch64-unknown-linux-musl
+cargo test --manifest-path os/mobile/Cargo.toml -p osmund-assistant
+os/mobile/tests/test-phone-assistant.sh <osmund-shell> <osmund-assistant>
+```
+
+It goes to `/usr/local/bin/osmund-assistant` (`build-osmund-mobile-os.sh --assistant-bin`). `/usr/lib/osmund/assistant` starts it, and `assistant --help` lists what it does. It needs `curl`, `at-spi2-core` (to read apps) and `pipewire` (for the microphone).
 
 ## Quick Verification
 

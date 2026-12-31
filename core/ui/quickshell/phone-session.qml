@@ -21,7 +21,7 @@ ShellRoot {
     property string hudText: ""
     property real hudLevel: -1
 
-    onLockedChanged: if (locked) panel = "";
+    onLockedChanged: { if (locked) { panel = ""; assistOpen = false; } helper.locked(locked); }
 
     // Calls, texts and contacts. A call has the whole screen, on the lock screen too, and lights a dark one.
     PhoneComms {
@@ -66,8 +66,11 @@ ShellRoot {
         if (id === "") { root.sheet = { kind: "home", id: "", title: "Home screen", items: [ { id: "add", name: "Add apps", icon: "plus" }, { id: "settings", name: "Settings", icon: "settings" }, { id: "usual", name: "Put the usual apps back", icon: "restart" } ] }; return; }
         const app = home.appNamed(id), there = home.onHome(id);
         if (!app) return;
+        // Our own apps stay
+        const gone = app.glyph || app.own ? [] : [ { id: "uninstall", name: "Uninstall", icon: "trash", danger: true } ];
         root.sheet = { kind: "app", id: id, title: app.name, items: there && root.panel === "" ? [ { id: "open", name: "Open", icon: "apps" }, { id: "move", name: "Move", icon: "move" }, { id: "remove", name: "Remove from home", icon: "minus" } ]
             : there ? [ { id: "open", name: "Open", icon: "apps" }, { id: "remove", name: "Remove from home", icon: "minus" } ] : [ { id: "open", name: "Open", icon: "apps" }, { id: "addone", name: "Add to home", icon: "plus" } ] };
+        root.sheet = Object.assign({}, root.sheet, { items: root.sheet.items.concat(gone) });
     }
     function say(words) { root.hudLevel = -1; root.hudOpens = ""; root.hudText = words; hudTimer.restart(); }
     function sheetChosen(what) {
@@ -80,19 +83,43 @@ ShellRoot {
         else if (what === "add") { root.panel = "apps"; root.say("Hold an app to add it to home"); }
         else if (what === "settings") root.openApp("settings");
         else if (what === "usual") home.usual();
+        else if (what === "uninstall") root.askApps("can-remove", s);
+        else if (what === "really") { root.say("Uninstalling " + s.app); root.askApps("remove", s); }
         else if (what === "lock") root.locked = true;
         else if (what === "poweroff" || what === "reboot") Quickshell.execDetached(["systemctl", what]);
+    }
+    // Uninstalling: first whether it may go, then the question, then the deed
+    property var going: null
+    function askApps(what, s) {
+        if (appsProc.running) { root.say("Still busy with the last one"); return; }
+        root.going = { what: what, id: s.id, name: s.app || s.title };
+        appsProc.command = ["/usr/lib/osmund/apps", what, s.id];
+        appsProc.running = true;
+    }
+    Process {
+        id: appsProc
+        stdout: StdioCollector { id: appsOut }
+        onExited: (code, status) => {
+            const g = root.going;
+            let r = {};
+            try { r = JSON.parse(appsOut.text); } catch (e) {}
+            if (g.what === "can-remove") {
+                if (r.can === true) root.sheet = { kind: "sure", id: g.id, app: g.name, title: "Uninstall " + g.name + (r.how === "web" ? "? You will be signed out" : "?"), items: [ { id: "really", name: "Uninstall", icon: "trash", danger: true }, { id: "no", name: "Keep it", icon: "close" } ] };
+                else root.say(g.name + " stays. " + (r.why || "It could not be checked"));
+            } else if (r.ok === true) { home.remove(g.id); root.say(g.name + " is uninstalled"); }
+            else root.say(g.name + " is still here. " + (r.why || "It could not be uninstalled"));
+        }
     }
     // What a button was set to do, in Settings
     function buttonAction(what) {
         if (what === "menu") root.sheet = { kind: "power", id: "", title: "Power", items: root.powerItems };
         else if (what === "silent") sounds.flipSilent();
         else if (what === "camera") { if (root.locked) root.say("Unlock to use the camera"); else root.openApp("camera"); }
-        else if (what === "assistant") root.say("The assistant isn't here yet");
+        else if (what === "assistant") Quickshell.execDetached(["/usr/lib/osmund/assistant", "listen"]);
     }
     // Bindings go through this: set once the object is whole, or they would never see it change
     property var comms: null
-    Component.onCompleted: { root.comms = link; root.alarms = bells; root.hearBells(); }
+    Component.onCompleted: { root.comms = link; root.alarms = bells; root.assist = helper; root.hearBells(); }
 
     // Alarms and timers. One that rings has the whole screen, on the lock screen too, and lights a dark
     // one. During a call it is a small card, so the call can still be ended.
@@ -112,6 +139,72 @@ ShellRoot {
     readonly property bool ringCard: root.ringing && root.callPhase !== "" && root.callPhase !== "incoming" && !root.dark
     readonly property int missedAlarms: root.alarms ? root.alarms.missed.length : 0
 
+    // The assistant. Its sheet opens when it is asked for, from here or from the power button, and gets out
+    // of the way while it uses the screen: then the sign with Stop stays. While it listens or acts there is
+    // always one or the other, on the lock screen and a dark screen too.
+    PhoneAssist {
+        id: helper
+        onPhaseChanged: {
+            root.assistBusy = helper.busy;
+            if (helper.busy && !root.assistOpen) root.assistOpen = true;
+        }
+        onWorkingChanged: root.assistWorking = helper.working
+        onCardChanged: root.assistCard = !!helper.card
+        onSignChanged: root.assistSign = helper.sign
+        onLoadedChanged: helper.locked(root.locked)
+        onFinished: {
+            if (root.locked) { assistAway.restart(); return; }
+            if (!helper.away) return;
+            // What was asked for is there to see
+            root.closeAssist();
+            root.hudLevel = -1;
+            root.hudOpens = "";
+            root.hudText = helper.answer;
+            hudTimer.restart();
+        }
+    }
+    property var assist: null
+    property bool assistOpen: false
+    property bool assistBusy: false
+    property bool assistWorking: false
+    property bool assistCard: false
+    property string assistSign: ""
+    readonly property bool sheetShown: root.assistOpen && !root.dark && (!root.assistWorking || root.assistCard)
+    readonly property bool signShown: root.assistBusy && !root.sheetShown && !root.dark
+    Timer { id: assistAway; interval: 8000; onTriggered: if (root.locked && !root.assistBusy) root.closeAssist() }
+    function closeAssist() { root.assistOpen = false; helper.close(); }
+    // For the assistant only: where things are, and opening what it was asked to open. It answers "ok" or
+    // what is wrong. Nothing here works while the phone is locked, and nothing here can unlock it.
+    IpcHandler {
+        target: "assistant"
+        function whereabouts(): string {
+            const a = root.openApps.find(a => a.front);
+            return JSON.stringify({
+                locked: root.locked, panel: root.panel, page: root.panel === "settings" ? settingsPanel.page : "",
+                app: a ? a.id : 0, app_name: a ? String(a.title || a.app) : "", sheet: root.sheetShown,
+                busy: root.callPhase === "incoming" ? "ringing" : root.callPhase !== "" ? "call" : root.ringing ? "ring" : ""
+            });
+        }
+        function apps(): string { return JSON.stringify(home.allAppsList.map(a => ({ id: String(a.id), name: String(a.name) }))); }
+        function launch(id: string): string {
+            if (root.locked) return "Unlock the phone first";
+            const a = home.allAppsList.find(a => String(a.id) === String(id));
+            if (!a) return "That app is gone";
+            home.launch(a);
+            return "ok";
+        }
+        function page(name: string): string {
+            if (root.locked) return "Unlock the phone first";
+            if (["about", "clock", "tailscale", "assistant"].indexOf(name) >= 0) { root.panel = name; return "ok"; }
+            root.panel = "settings";
+            settingsPanel.page = name;
+            if (name === "wifi") { settingsPanel.refreshWifi(); settingsPanel.scanNetworks(true); }
+            return "ok";
+        }
+        function goHome(): string { if (root.locked) return "Unlock the phone first"; root.goHome(); return "ok"; }
+        function goBack(): string { if (root.locked) return "Unlock the phone first"; root.goBack(); return "ok"; }
+    }
+
     readonly property int missed: root.comms ? root.comms.missed : 0
     readonly property int unread: root.comms ? root.comms.unread : 0
     readonly property string talkTime: root.comms ? root.comms.talkTime : ""
@@ -120,7 +213,7 @@ ShellRoot {
     property bool callHidden: false
     property bool litForCall: false
     property string hudOpens: ""
-    readonly property bool dark: root.screenOff && !root.litForCall && !root.litForRing
+    readonly property bool dark: root.screenOff && !root.litForCall && !root.litForRing && !root.assistBusy
     readonly property bool callShown: root.callPhase !== "" && !root.callHidden && !root.dark
     function writeTo(number) { root.panel = "messages"; messagesPanel.open(number); }
     function showPerson(id) { root.panel = "contacts"; contactsPanel.open(id); }
@@ -152,16 +245,18 @@ ShellRoot {
         const list = root.openApps, at = list.findIndex(a => a.front), next = list[at < 0 ? 0 : (at + step + list.length) % list.length];
         if (next && !next.front) { root.panel = ""; root.apps(["show", String(next.id)]); }
     }
-    function goHome() { panel = ""; root.sheet = null; root.apps(["home"]); }
+    function goHome() { if (root.assistOpen && !root.assistBusy) root.closeAssist(); panel = ""; root.sheet = null; root.apps(["home"]); }
     // Back undoes one thing at a time, the way Android does
     function goBack() {
         if (root.sheet) { root.sheet = null; return; }
+        if (root.sheetShown) { if (!assistantSheet.goBack()) root.closeAssist(); return; }
         if (root.panel === "apps" && appsPanel.goBack()) return;
         if (root.panel === "settings" && settingsPanel.page !== "root") settingsPanel.goBack();
         else if (root.panel === "dialer" && dialerPanel.goBack()) return;
         else if (root.panel === "messages" && messagesPanel.goBack()) return;
         else if (root.panel === "contacts" && contactsPanel.goBack()) return;
         else if (root.panel === "clock" && clockPanel.goBack()) return;
+        else if (root.panel === "assistant" && assistantPage.goBack()) return;
         else if (root.panel !== "") root.panel = "";
         else if (root.keysShown && !root.openApps.some(a => a.front && a.app === "foot")) root.keysPutAway = true;
         else root.apps(["back"]);
@@ -279,10 +374,16 @@ ShellRoot {
             barH: Theme.phoneBarH
             navH: Theme.phoneNavH
             onSearch: { root.panel = "apps"; appsPanel.search(); }
+            onTalk: root.assistOpen = true
+            // Hidden while something covers it: the shell gives a press to the newest thing under the finger,
+            // in whatever window, and app icons that came late are newer than the panels and the sheet.
+            // The iOS and Android looks show it through their pages
+            visible: !root.sheetShown && (root.panel === "" || !Theme.phoneOsmund)
+            Accessible.ignored: root.appInFront
             onAllApps: root.panel = "apps"
             onMenuRequested: id => root.appMenu(id)
             badges: ({ dialer: root.missed, messages: root.unread, clock: root.missedAlarms })
-            onOpenApp: id => root.openApp(id)
+            onOpenApp: id => { if (id === "assistant") root.assistOpen = true; else root.openApp(id); }
             onAppLaunched: (id, command) => { root.panel = ""; if (command !== "") root.openOne(id, command); }
         }
     }
@@ -453,7 +554,7 @@ ShellRoot {
 
     // Panels: over the apps, between the bars, so Home always works
     PanelWindow {
-        visible: root.panel !== "" && !root.locked
+        visible: root.panel !== "" && !root.locked && !root.sheetShown
         anchors { top: true; bottom: true; left: true; right: true }
         WlrLayershell.namespace: "osmund-phone-panel"
         WlrLayershell.layer: WlrLayer.Top
@@ -508,6 +609,7 @@ ShellRoot {
             anchors.bottomMargin: 8
             onCloseRequested: root.panel = ""
             onOpenAboutRequested: root.panel = "about"
+            onOpenAssistantRequested: root.panel = "assistant"
         }
         PhoneDialer {
             id: dialerPanel
@@ -539,6 +641,7 @@ ShellRoot {
         }
         PhoneClock { id: clockPanel; visible: root.panel === "clock"; anchors.fill: parent; anchors.bottomMargin: 0; alarms: root.alarms }
         PhoneCamera { visible: root.panel === "camera"; anchors.fill: parent; anchors.bottomMargin: 0; onCloseRequested: root.panel = "" }
+        PhoneAssistantSettings { id: assistantPage; visible: root.panel === "assistant"; anchors.fill: parent; anchors.bottomMargin: 0; assist: root.assist }
         PhoneTailscale { visible: root.panel === "tailscale"; anchors.fill: parent; anchors.bottomMargin: 0; onCloseRequested: root.panel = ""; onOpenLink: url => root.openLink(url) }
         PhoneAboutSection { visible: root.panel === "about"; anchors.fill: parent; anchors.margins: 8; anchors.bottomMargin: 8; onCloseRequested: root.panel = "" }
     }
@@ -622,6 +725,56 @@ ShellRoot {
         PhoneClockRing { anchors.fill: parent; small: true; radius: 18; border.width: 1; border.color: Theme.c.border; alarms: root.alarms }
     }
 
+    // The assistant's sheet. A tap above it puts it away, unless it is busy: then only Stop does.
+    // It is not on the screen as far as its own eyes go, so it can never answer its own questions.
+    PanelWindow {
+        visible: root.sheetShown
+        anchors { top: true; bottom: true; left: true; right: true }
+        exclusionMode: ExclusionMode.Ignore
+        WlrLayershell.namespace: "osmund-phone-assistant"
+        WlrLayershell.layer: WlrLayer.Overlay
+        color: Theme.alpha(Theme.c.bg, 0.8)
+        Item {
+            anchors.fill: parent
+            Accessible.ignored: true
+            MouseArea { anchors.fill: parent; onClicked: if (!root.assistBusy) root.closeAssist() }
+            PhoneAssistant {
+                id: assistantSheet
+                x: 8
+                width: parent.width - 16
+                anchors.bottom: parent.bottom
+                anchors.bottomMargin: 8
+                assist: root.assist
+                locked: root.locked
+                onCloseRequested: root.closeAssist()
+                onSettingsRequested: { root.closeAssist(); root.panel = "assistant"; }
+            }
+        }
+    }
+    // The sign that it is acting, with Stop
+    PanelWindow {
+        visible: root.signShown
+        anchors { top: true }
+        margins { top: 48 }
+        implicitWidth: 456
+        implicitHeight: 64
+        exclusionMode: ExclusionMode.Ignore
+        WlrLayershell.namespace: "osmund-phone-assistant-sign"
+        WlrLayershell.layer: WlrLayer.Overlay
+        color: "transparent"
+        Rectangle {
+            anchors.fill: parent
+            Accessible.ignored: true
+            radius: 18
+            color: Theme.c.surface
+            border.width: 2
+            border.color: Theme.c.accent
+            Rectangle { x: 18; anchors.verticalCenter: parent.verticalCenter; width: 12; height: 12; radius: 6; color: Theme.c.accent }
+            Text { x: 42; anchors.verticalCenter: parent.verticalCenter; width: parent.width - 150; elide: Text.ElideRight; text: "Assistant: " + root.assistSign; textFormat: Text.PlainText; color: Theme.c.fg; font.family: Theme.font; font.pixelSize: Theme.text; font.weight: Font.DemiBold }
+            ObButton { semanticId: "assistant-sign-stop"; anchors.right: parent.right; anchors.rightMargin: 8; anchors.verticalCenter: parent.verticalCenter; width: 88; height: Theme.controlH; kind: "danger"; text: "Stop"; onClicked: helper.stop() }
+        }
+    }
+
     // Volume and screenshot message
     PanelWindow {
         visible: root.hudText !== "" && !root.dark
@@ -635,6 +788,7 @@ ShellRoot {
         color: "transparent"
         Rectangle {
             anchors.fill: parent
+            Accessible.ignored: true
             radius: 18
             color: Theme.c.surface
             border.width: 1

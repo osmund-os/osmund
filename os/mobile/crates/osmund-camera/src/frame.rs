@@ -76,6 +76,8 @@ pub struct FrameFile {
     /// Where the four places begin, and how large each is
     start: u64,
     place: u64,
+    /// Smaller places in front of `start` that a reader may still be at, until this number
+    leaving: Option<u64>,
     pixels: Vec<u8>,
 }
 
@@ -114,6 +116,7 @@ impl FrameFile {
             next,
             start: PAGE,
             place: 0,
+            leaving: None,
             pixels: Vec::new(),
         };
         f.clear().map_err(bad)?;
@@ -152,6 +155,7 @@ impl FrameFile {
             // Larger places go behind the old ones: a reader may still be at those
             self.start += self.place * PLACES;
             self.place = need;
+            self.leaving = (self.start > PAGE).then_some(self.next + PLACES);
             let len = self.file.metadata()?.len();
             self.file.set_len(len.max(self.start + need * PLACES))?;
         }
@@ -172,7 +176,13 @@ impl FrameFile {
         self.file.write_all_at(&self.pixels, at)?;
         self.now.number = self.next;
         self.next += 1;
-        self.put_header()
+        self.put_header()?;
+        // By now the rule throws away whatever is still being read there
+        if self.leaving.is_some_and(|n| self.next > n) {
+            self.leaving = None;
+            sys::blank(&self.file, PAGE, self.start)?;
+        }
+        Ok(())
     }
 
     /// The whole header in one go, after everything written so far and before everything to come.
@@ -191,7 +201,7 @@ impl FrameFile {
     fn clear(&mut self) -> io::Result<()> {
         self.now.number = 0;
         self.put_header()?;
-        sys::blank(&self.file)?;
+        sys::blank(&self.file, 0, self.file.metadata()?.len())?;
         self.put_header()
     }
 }

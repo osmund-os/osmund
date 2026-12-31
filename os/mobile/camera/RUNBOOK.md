@@ -78,7 +78,7 @@ For the app, also copy `os/mobile/rootfs-overlay/usr/lib/osmund/camera` to `/usr
     /usr/lib/osmund/camera list                # "ready":false, "camera_allowed":true, "error":null
     /usr/lib/osmund/camera capture             # "ok":false, "The 0.7x lens isn't running: its driver isn't loaded"
 
-What the live picture will cost can be measured on the phone without a camera, in about 20 seconds (it only
+What the live picture will cost can be measured on the phone without a camera, in about 45 seconds (it only
 calculates, and removes its file):
 
     scp camera-kit/osmund-camera-speed $PHONE:/root/camera/ && ssh $PHONE /root/camera/osmund-camera-speed

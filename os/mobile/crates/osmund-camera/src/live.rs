@@ -1,6 +1,7 @@
 //! The live picture, thirty times a second: the same colours as `develop_small` at its sharpest, but whole
 //! rows at a time, and straight into the upright XRGB pixels (B, G, R, x) the phone's shell takes.
 
+use crate::cores;
 use crate::develop::{Look, Meter, Picture, Recipe, COLOUR};
 use crate::raw::Raw;
 
@@ -8,8 +9,10 @@ use crate::raw::Raw;
 const RUN: usize = 64;
 /// Sensor rows turned together: their pixels fill whole cache lines of the picture
 const ROWS: usize = 16;
+/// Picture rows one thread takes at a time
+const BAND: usize = 64;
 
-/// The size of the live picture of a frame.
+/// The size, before it is made to fit, of the live picture of a frame.
 pub fn size(raw: &Raw, turns: u8) -> (usize, usize) {
     let (w, h) = (raw.width / 2, raw.height / 2);
     if turns % 2 == 1 {
@@ -81,10 +84,10 @@ fn run(recipe: &Recipe, lines: &Lines, shade: impl Fn(usize) -> f32, out: &mut [
 }
 
 /// Fills `out` (width * height * 4 bytes, no gaps) with the upright picture.
-pub fn develop(raw: &Raw, look: &Look, m: &Meter, out: &mut [u8]) {
+pub fn develop(raw: &Raw, look: &Look, m: &Meter, out: &mut [u8], threads: usize) {
     let recipe = Recipe::new(m, look);
     let (sw, sh) = (raw.width / 2, raw.height / 2);
-    let (w, h) = size(raw, look.turns);
+    let (w, _) = size(raw, look.turns);
     let turns = look.turns % 4;
     let (rx, ry) = raw.bayer.red();
     // Picture pixels first..first+out.len() of the sensor's row
@@ -105,11 +108,8 @@ pub fn develop(raw: &Raw, look: &Look, m: &Meter, out: &mut [u8]) {
             run(&recipe, &lines, shade, out);
         }
     };
-    // More threads than this cost more to start than they save
-    let cores = std::thread::available_parallelism().map_or(1, usize::from);
-    let each = h.div_ceil(cores.min(4)).max(1);
     let work = |part: usize, band: &mut [[u8; 4]]| {
-        let (top, count) = (part * each, band.len() / w);
+        let (top, count) = (part * BAND, band.len() / w);
         if turns.is_multiple_of(2) {
             for (n, row) in band.chunks_exact_mut(w).enumerate() {
                 if turns == 0 {
@@ -141,13 +141,8 @@ pub fn develop(raw: &Raw, look: &Look, m: &Meter, out: &mut [u8]) {
             }
         }
     };
-    std::thread::scope(|s| {
-        let bands = out.as_chunks_mut::<4>().0.chunks_mut(each * w);
-        for (part, band) in bands.enumerate() {
-            let work = &work;
-            s.spawn(move || work(part, band));
-        }
-    });
+    let bands = out.as_chunks_mut::<4>().0.chunks_mut(BAND * w).enumerate();
+    cores::share(bands, threads, |(part, band)| work(part, band));
 }
 
 /// The same picture for a JPEG.
