@@ -31,6 +31,7 @@ class Keys:
 
     def __init__(self, env):
         self.queue = pathlib.Path(env["XDG_RUNTIME_DIR"]) / "keyboard-queue.json"
+        self.page = {}
         self.state, self.clips, self.local, self.n, self.waiting = {}, {}, [], 0, []
         self.news = threading.Condition()
         self.proc = subprocess.Popen([BIN], env=env, stdout=subprocess.PIPE, text=True)
@@ -44,6 +45,8 @@ class Keys:
                 if "on" in said:
                     self.state = said
                     self.waiting = [w for w in self.waiting if w["n"] > said["done"]]
+                elif "found" in said or "emoji" in said:
+                    self.page.update(said)
                 elif "clips" in said:
                     self.clips = said
                 else:
@@ -199,6 +202,53 @@ def test_the_shells_own_boxes(env, keys):
     keys.until(lambda s: s["words"] and s["words"][0] == "you")
     keys.send("away")
     keys.until(lambda s: not s["local"] and s["private"])
+
+
+def test_emoji(env, keys):
+    box = zenity(env, "--entry", "--text", "x")
+    keys.until(lambda s: s["on"])
+    keys.send("find", text="pizza")
+    keys.until(lambda s: keys.page.get("asked") == "pizza")
+    assert keys.page["found"][0] == "\U0001f355"
+    # A flag, a skin tone and a joined one each arrive whole, and Backspace takes a whole one away
+    typed = ["\U0001f355", "\U0001f1ec\U0001f1e7", "\U0001f44d\U0001f3fd", "\U0001f469\u200d\U0001f4bb"]
+    for e in typed:
+        keys.send("emoji", text=e)
+        time.sleep(PACE)
+    keys.send("emoji", text="not one")
+    keys.done()
+    time.sleep(0.4)
+    keys.send("emojis")
+    keys.until(lambda s: "recent" in keys.page)
+    assert keys.page["recent"] == typed[::-1] and len(keys.page["emoji"]) > 1800
+    keys.press("enter")
+    assert said_by(box) == "".join(typed)
+    # In a password box they are typed, and forgotten
+    box = zenity(env, "--password")
+    keys.until(lambda s: s["on"] and s["private"])
+    keys.send("emoji", text="\U0001f511")
+    keys.page.pop("recent")
+    keys.send("emojis")
+    keys.until(lambda s: "recent" in keys.page)
+    assert "\U0001f511" not in keys.page["recent"]
+    box.terminate()
+
+
+def test_swipe(env, keys):
+    config = pathlib.Path(env["HOME"]) / ".config/osmund/keyboard.json"
+    config.write_text('{"swipe": true}')
+    where = [(c, 24 + shift + 48 * i, y) for row, shift, y in (("qwertyuiop", 0, 0), ("asdfghjkl", 24, 56), ("zxcvbnm", 72, 112)) for i, c in enumerate(row)]
+    at = {c: (x, y) for c, x, y in where}
+    box = zenity(env, "--entry", "--text", "x")
+    keys.until(lambda s: s["on"])
+    for n, word in enumerate("good morning everyone".split()):
+        keys.send("text", text=word[0].upper() if n == 0 else word[0])
+        way = [at[c] for c in word]
+        keys.send("swipe", wide=48, keys=where, points=[(a[0] + (b[0] - a[0]) * i / 6, a[1] + (b[1] - a[1]) * i / 6) for a, b in zip(way, way[1:]) for i in range(7)])
+        time.sleep(0.2)
+    keys.done()
+    keys.press("enter")
+    assert said_by(box) == "Good morning everyone"
 
 
 def test_clipboard(env, keys):

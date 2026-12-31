@@ -4,12 +4,14 @@
 //! Nothing typed is ever logged. Only words learned from ordinary fields are kept, in one private file.
 
 pub mod clip;
+pub mod emoji;
 pub mod feel;
 pub mod keymap;
 pub mod learned;
 pub mod link;
 pub mod method;
 pub mod run;
+pub mod swipe;
 mod sys;
 pub mod typist;
 pub mod wire;

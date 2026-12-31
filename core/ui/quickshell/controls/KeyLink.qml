@@ -32,6 +32,9 @@ Item {
 
     // The clipboard. Recent copies, the newest first, are only in memory, for an hour; what is copied in a private box
     // isn't among them. Theme.keysClips() says when any of it changed
+    property var emoji: []
+    property var emojiGroups: []
+    property var emojiRecent: []
     property var clips: []
     property string clip: ""
     // A pulse of the vibrator for any touch: at most 60 ms and 60 percent, and nothing on a phone without one
@@ -61,6 +64,8 @@ Item {
         let s = null;
         try { s = JSON.parse(line); } catch (e) { return; }
         if (s.edit) { Theme.keysEdited(s.edit.erase, s.edit.text); return; }
+        if (s.emoji) { link.emoji = s.emoji; link.emojiGroups = s.groups; link.emojiRecent = s.recent; Theme.keysEmoji(); return; }
+        if (s.found) { Theme.keysFound(s.asked, s.found); return; }
         if (s.clips) { link.clips = s.clips; link.clip = s.clip; Theme.keysClips(); return; }
         if (s.press) { for (let i = 0; i < s.press.times; i++) Theme.keysPressed(s.press.key); return; }
         if (!link.ready) { link.last = 0; link.waiting = []; link.ready = true; }

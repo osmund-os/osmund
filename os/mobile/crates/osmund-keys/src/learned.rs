@@ -26,6 +26,9 @@ struct Word {
 pub struct Learned {
     words: BTreeMap<String, Word>,
     pairs: HashMap<String, BTreeMap<String, u32>>,
+    /// The newest first
+    #[serde(default)]
+    emoji: Vec<String>,
     #[serde(skip)]
     pub changed: bool,
     /// Goes up with every change
@@ -72,6 +75,18 @@ impl Learned {
             Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
             _ => Ok(()),
         }
+    }
+
+    pub fn emoji(&self) -> &[String] {
+        &self.emoji
+    }
+
+    pub fn hear_emoji(&mut self, e: &str) {
+        self.emoji.retain(|x| x != e);
+        self.emoji.insert(0, e.to_string());
+        self.emoji.truncate(40);
+        self.changed = true;
+        self.count += 1;
     }
 
     pub fn changes(&self) -> u64 {

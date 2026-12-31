@@ -75,6 +75,7 @@ pub struct Settings {
     pub capitals: bool,
     pub learning: bool,
     pub full_stop: bool,
+    pub swipe: bool,
     pub vibration: bool,
     /// Percent
     pub strength: u32,
@@ -89,6 +90,7 @@ impl Default for Settings {
             capitals: true,
             learning: true,
             full_stop: true,
+            swipe: false,
             vibration: true,
             strength: 30,
             sound: false,
@@ -131,12 +133,16 @@ pub struct Typist {
     /// The program has shown what was typed, so this is no box with hidden text. Firefox calls a password box that a page
     /// opens with plain text; only the dots it shows give it away. Until then nothing typed is guessed at or learned
     shows: bool,
+    /// Emoji typed before the box had proved itself, to be remembered if it does
+    emoji: Vec<String>,
     /// It showed dots
     hidden: bool,
     /// This program shows its text as it was before the last key
     late: bool,
     last: String,
     fixed: Option<Fixed>,
+    /// What else a swipe may have meant
+    others: Vec<String>,
     /// A space came with a picked word: a full stop takes its place
     own_space: bool,
     space_at: Option<Duration>,
@@ -188,10 +194,12 @@ impl Typist {
             run: 0,
             unseen: VecDeque::new(),
             shows: false,
+            emoji: Vec::new(),
             hidden: false,
             late: false,
             last: String::new(),
             fixed: None,
+            others: Vec::new(),
             own_space: false,
             space_at: None,
             left: None,
@@ -208,6 +216,7 @@ impl Typist {
         self.field = field;
         self.shows = false;
         self.hidden = false;
+        self.emoji.clear();
         self.before.clear();
         self.inside = false;
         self.run = 0;
@@ -224,6 +233,7 @@ impl Typist {
     /// Backspace no longer takes back what happened before this
     fn settle(&mut self) {
         self.fixed = None;
+        self.others.clear();
         self.own_space = false;
         self.space_at = None;
     }
@@ -242,15 +252,24 @@ impl Typist {
             && !same(&self.before)
             && before
                 .chars()
-                .all(|c| "\u{2022}\u{25cf}\u{2b24}\u{2217}*".contains(c))
+                .any(|c| "\u{2022}\u{25cf}\u{2b24}\u{2217}*".contains(c))
         {
             self.hidden = true;
+            self.shows = false;
+            self.emoji.clear();
             self.field.private = true;
             self.unseen.clear();
             self.settle();
             return true;
         }
-        self.shows |= !before.is_empty();
+        // Proof that it is ordinary text: it shows what was typed, or it had text of its own before anything was
+        let ours = same(&self.before) || self.unseen.iter().any(|u| same(u));
+        if !before.is_empty() && (ours || self.unseen.is_empty() && self.run == 0) {
+            self.shows = true;
+            for e in std::mem::take(&mut self.emoji) {
+                self.mine.hear_emoji(&e);
+            }
+        }
         if same(&self.before) {
             self.inside = after.chars().next().is_some_and(is_letter);
             self.unseen.clear();
@@ -411,7 +430,8 @@ impl Typist {
             return Guess::default();
         }
         let word = self.word();
-        if !word.is_empty() && !self.shows {
+        // Nothing at all is offered in a box that isn't known to be an ordinary one
+        if !self.shows {
             return Guess::default();
         }
         // People's names are nobody's slips, and no sentence goes before them
@@ -438,7 +458,14 @@ impl Typist {
     }
 
     pub fn shown(&self) -> Shown {
-        let g = self.guess();
+        let mut g = self.guess();
+        if !self.others.is_empty() && self.shows {
+            g.words = std::iter::once(self.word().to_string())
+                .chain(self.others.iter().cloned())
+                .take(3)
+                .collect();
+            g.fix = None;
+        }
         let words = if self.set.suggestions {
             g.words
         } else {
@@ -479,6 +506,7 @@ impl Typist {
             .space_at
             .take()
             .is_some_and(|at| now.saturating_sub(at) < Duration::from_millis(700));
+        self.others.clear();
         self.fixed = None;
         if t.chars().count() != 1 || !" ,.!?;:)\n\"".contains(t) || !self.field.guesses() {
             out.push(self.edit("", t));
@@ -550,6 +578,63 @@ impl Typist {
     pub fn put(&mut self, text: &str) -> Vec<Act> {
         self.settle();
         vec![self.edit("", text)]
+    }
+
+    /// From the emoji page. It is among the recent ones only if the box turns out to be ordinary
+    pub fn emoji(&mut self, e: &str) -> Vec<Act> {
+        if self.set.learning && !self.field.private {
+            if self.shows {
+                self.mine.hear_emoji(e);
+            } else {
+                self.emoji.push(e.into());
+            }
+        }
+        self.put(e)
+    }
+
+    /// A finger slid over the letters. The first of them was typed when it went down, and makes way for the word
+    pub fn swipe(
+        &mut self,
+        points: &[(f32, f32)],
+        keys: &[(char, f32, f32)],
+        wide: f32,
+    ) -> Vec<Act> {
+        if !self.field.guesses() {
+            return Vec::new();
+        }
+        self.settle();
+        let from = self.before.len() - last_letter(&self.before);
+        let first = self.before[from..].to_string();
+        let large = first.chars().next().is_some_and(char::is_uppercase);
+        let _ = self.edit(&first, "");
+        let found = self
+            .words
+            .swiped(&self.said(), points, keys, wide, &self.mine);
+        let Some(best) = found.first() else {
+            return vec![Act::Edit {
+                erase: first,
+                text: String::new(),
+            }];
+        };
+        let shown = |w: &str| if large { capital(w) } else { w.to_string() };
+        // The word before is finished, so there is a space between
+        let gap = if self
+            .before
+            .chars()
+            .next_back()
+            .is_some_and(|c| c.is_alphanumeric() || ",.!?;:)".contains(c))
+        {
+            " "
+        } else {
+            ""
+        };
+        if !gap.is_empty() {
+            self.hear(false);
+        }
+        let text = format!("{gap}{}", shown(best));
+        let _ = self.edit("", &text);
+        self.others = found.iter().skip(1).map(|w| shown(w)).collect();
+        vec![Act::Edit { erase: first, text }]
     }
 
     pub fn press(&mut self, key: &str, ctrl: bool, alt: bool, shift: bool, times: u32) -> Vec<Act> {
@@ -815,6 +900,74 @@ mod tests {
             ..Field::default()
         });
         assert!(!t.field().private, "the next box is another one");
+    }
+
+    #[test]
+    fn nothing_is_offered_or_kept_until_a_box_has_proved_itself() {
+        let mut t = Typist::new(Words::new(), Learned::default(), Settings::default());
+        t.enter(Field {
+            known: true,
+            ..Field::default()
+        });
+        t.told("", "", true);
+        assert!(t.shown().words.is_empty());
+        t.emoji("\u{1f600}");
+        t.text(" ", Duration::ZERO);
+        assert!(t.mine.emoji().is_empty() && t.shown().words.is_empty());
+        // It shows what was typed
+        t.told("\u{1f600}", "", false);
+        assert_eq!(t.mine.emoji(), ["\u{1f600}"]);
+        t.text("h", Duration::ZERO);
+        assert!(!t.shown().words.is_empty());
+        // One that had text of its own is ordinary at once, and one that never says what it holds never is
+        t.enter(Field {
+            known: true,
+            ..Field::default()
+        });
+        t.told("Dear all ", "", true);
+        assert!(!t.shown().words.is_empty());
+        t.enter(Field::default());
+        for c in "hello there ".chars() {
+            t.text(&c.to_string(), Duration::ZERO);
+        }
+        assert!(t.shown().words.is_empty());
+        // Dots with the last letter still showing are hidden text too
+        t.enter(Field {
+            known: true,
+            ..Field::default()
+        });
+        t.emoji("\u{1f355}");
+        t.text("s", Duration::ZERO);
+        t.told("\u{2022}s", "", false);
+        assert!(t.field().private);
+        assert_eq!(t.mine.emoji(), ["\u{1f600}"]);
+    }
+
+    #[test]
+    fn a_swipe_puts_a_word_in_with_its_space() {
+        let keys: Vec<(char, f32, f32)> = "qwertyuiop"
+            .chars()
+            .zip(0..)
+            .map(|(c, i)| (c, 24.0 + 48.0 * i as f32, 0.0))
+            .collect();
+        let way = |w: &str| {
+            w.chars()
+                .filter_map(|c| keys.iter().find(|k| k.0 == c))
+                .map(|k| (k.1, k.2))
+                .collect::<Vec<_>>()
+        };
+        let mut d = Desk::new(Kind::Text);
+        for w in ["write", "quite"] {
+            d.types(&w[..1]);
+            let acts = d.typist.swipe(&way(w), &keys, 48.0);
+            d.does(acts);
+        }
+        assert!(
+            d.text == "Write quite" || d.typist.shown().words.len() > 1,
+            "{}",
+            d.text
+        );
+        assert_eq!(d.types(".").text.matches(' ').count(), 1);
     }
 
     #[test]

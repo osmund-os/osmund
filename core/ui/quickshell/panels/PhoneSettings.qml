@@ -122,7 +122,7 @@ Rectangle {
     }
     property int screenOffAfter: 120
     property bool silent: false
-    onPageChanged: if (settings.page === "root" || settings.page === "sounds") volumeProc.running = true
+    onPageChanged: { scroller.contentY = 0; if (settings.page === "root" || settings.page === "sounds") volumeProc.running = true; }
     Process {
         id: volumeProc
         command: ["/usr/lib/osmund/volume", "get"]
@@ -138,7 +138,7 @@ Rectangle {
     function goBack() {
         if (picker.box) { picker.end(); return; }
         joinField.clear();
-        settings.page = settings.page === "join" ? "wifi" : "root";
+        settings.page = settings.page === "join" ? "wifi" : settings.page === "termkeys" ? "keyboard" : "root";
         settings.qrPngPath = "";
         settings.statusNote = "";
     }
@@ -321,6 +321,7 @@ Rectangle {
     GlassRim {}
 
     Flickable {
+        id: scroller
         anchors.fill: parent
         anchors.margins: 16
         contentHeight: col.height
@@ -352,6 +353,7 @@ Rectangle {
                         : settings.page === "buttons" ? "Buttons"
                         : settings.page === "links" ? "Maps & Email"
                         : settings.page === "keyboard" ? "Keyboard"
+                        : settings.page === "termkeys" ? "Terminal keys"
                         : settings.page === "privacy" ? "Privacy & Security"
                         : "Developer Options"
                     color: Theme.c.fg
@@ -740,7 +742,8 @@ Rectangle {
                 }
             }
 
-            PhoneKeyboardSettings { visible: settings.page === "keyboard"; width: parent.width; apps: settings.openApps }
+            PhoneKeyboardSettings { visible: settings.page === "keyboard"; width: parent.width; apps: settings.openApps; onTermKeysRequested: settings.page = "termkeys" }
+            PhoneTermKeysSettings { visible: settings.page === "termkeys"; width: parent.width }
 
             // ---- BUTTONS PAGE ----
             Column {
