@@ -1,0 +1,169 @@
+#!/usr/bin/python3
+# SPDX-License-Identifier: MIT
+"""OSmund Mobile AI Subscription CLIs & Tailscale Remote Dev Hub (/usr/lib/osmund/ai-clis).
+
+Lets users install official AI subscription CLIs natively on ARM64 Linux (zero bloat,
+user-local ~/.local prefix) AND pair their phone with their desktop/workstation over
+Tailscale (T3 Code, Claude Code, Codex, Gemini CLI, SSH/tmux) — strictly over private
+Tailscale/LAN hosts.
+
+Commands:
+  ai-clis status                              JSON status of installed CLIs + Tailscale dev peers
+  ai-clis catalog                             List supported AI CLIs & remote dev tools
+  ai-clis install <claude|codex|gemini|opencode|gh>
+  ai-clis pair-host <name> <tailscale-host>   Save a Tailscale workstation for remote T3/Claude sessions
+  ai-clis hosts                               List paired Tailscale dev hosts
+"""
+from __future__ import annotations
+
+import ipaddress
+import json
+import os
+import pathlib
+import shutil
+import subprocess
+import sys
+
+STATE_DIR = pathlib.Path(os.environ.get("OSMUND_AICLIS_STATE_DIR", str(pathlib.Path.home() / ".config/osmund")))
+HOSTS_FILE = STATE_DIR / "remote-dev-hosts.json"
+DRY_RUN = os.environ.get("OSMUND_AICLIS_DRY_RUN", "0") == "1"
+
+CATALOG = {
+    "claude": {
+        "name": "Claude Code",
+        "binary": "claude",
+        "install_cmd": ["npm", "install", "-g", "--prefix", str(pathlib.Path.home() / ".local"), "@anthropic-ai/claude-code"],
+        "summary": "Anthropic Claude Code CLI (works with Claude Pro/Max subscription or API).",
+    },
+    "codex": {
+        "name": "OpenAI Codex CLI",
+        "binary": "codex",
+        "install_cmd": ["npm", "install", "-g", "--prefix", str(pathlib.Path.home() / ".local"), "@openai/codex"],
+        "summary": "OpenAI Codex CLI (works with ChatGPT Plus/Pro subscription or API).",
+    },
+    "gemini": {
+        "name": "Gemini CLI",
+        "binary": "gemini",
+        "install_cmd": ["npm", "install", "-g", "--prefix", str(pathlib.Path.home() / ".local"), "@google/gemini-cli"],
+        "summary": "Google Gemini CLI (works with Google account / AI Pro or API).",
+    },
+    "opencode": {
+        "name": "OpenCode",
+        "binary": "opencode",
+        "install_cmd": ["npm", "install", "-g", "--prefix", str(pathlib.Path.home() / ".local"), "opencode-ai"],
+        "summary": "Open-source multi-provider terminal coding agent.",
+    },
+    "gh": {
+        "name": "GitHub CLI",
+        "binary": "gh",
+        "install_cmd": ["sudo", "apt-get", "install", "-y", "gh"],
+        "summary": "Official GitHub CLI for PRs, Releases, Actions & Artifact Attestations.",
+    },
+}
+
+
+def emit(payload: dict, code: int = 0) -> int:
+    print(json.dumps(payload), flush=True)
+    return code
+
+
+def is_private_or_tailscale_host(host: str) -> bool:
+    h = host.strip().lower().rstrip(".")
+    if not h:
+        return False
+    if h.endswith(".ts.net") or h.endswith(".local") or h.endswith(".lan") or h == "localhost":
+        return True
+    try:
+        ip = ipaddress.ip_address(h)
+        if ip.is_private or ip.is_loopback:
+            return True
+        if isinstance(ip, ipaddress.IPv4Address) and ip in ipaddress.IPv4Network("100.64.0.0/10"):
+            return True
+    except ValueError:
+        return False
+    return False
+
+
+def load_hosts() -> list:
+    if not HOSTS_FILE.is_file():
+        return []
+    try:
+        data = json.loads(HOSTS_FILE.read_text(encoding="utf-8"))
+        return data if isinstance(data, list) else []
+    except Exception:
+        return []
+
+
+def save_hosts(hosts: list) -> None:
+    STATE_DIR.mkdir(parents=True, exist_ok=True)
+    HOSTS_FILE.write_text(json.dumps(hosts, indent=2) + "\n", encoding="utf-8")
+
+
+def cmd_status() -> int:
+    tools = {
+        k: {
+            "name": v["name"],
+            "installed": shutil.which(v["binary"]) is not None,
+            "summary": v["summary"],
+        }
+        for k, v in CATALOG.items()
+    }
+    return emit({
+        "ok": True,
+        "tools": tools,
+        "paired_hosts": load_hosts(),
+        "tailscale_available": shutil.which("tailscale") is not None,
+        "dry_run": DRY_RUN,
+    })
+
+
+def cmd_install(tool_id: str) -> int:
+    key = tool_id.strip().lower()
+    if key not in CATALOG:
+        return emit({"ok": False, "error": f"unknown CLI '{tool_id}' (choose: {', '.join(CATALOG)})"}, 1)
+    spec = CATALOG[key]
+    if DRY_RUN:
+        return emit({"ok": True, "tool": key, "name": spec["name"], "command": spec["install_cmd"], "dry_run": True})
+    if spec["install_cmd"][0] == "npm" and shutil.which("npm") is None:
+        return emit({"ok": False, "error": "npm not installed yet — install nodejs/npm first"}, 1)
+    res = subprocess.run(spec["install_cmd"], text=True, capture_output=True)
+    if res.returncode != 0:
+        return emit({"ok": False, "error": res.stderr.strip() or f"failed to install {spec['name']}"}, 1)
+    return emit({"ok": True, "tool": key, "name": spec["name"], "installed": True})
+
+
+def cmd_pair_host(name: str, host: str) -> int:
+    if not name.strip() or not is_private_or_tailscale_host(host):
+        return emit({
+            "ok": False,
+            "error": f"refusing remote dev host '{host}': only Tailscale (100.64.0.0/10, *.ts.net) or private LAN hosts allowed",
+        }, 1)
+    hosts = [h for h in load_hosts() if h.get("name") != name.strip()]
+    entry = {
+        "name": name.strip(),
+        "host": host.strip(),
+        "transport": "tailscale-ssh-or-t3",
+        "t3_url": f"http://{host.strip()}:3773",
+    }
+    hosts.append(entry)
+    save_hosts(hosts)
+    return emit({"ok": True, "host": entry})
+
+
+def main() -> int:
+    cmd = sys.argv[1] if len(sys.argv) >= 2 else "status"
+    if cmd == "status":
+        return cmd_status()
+    if cmd == "catalog":
+        return emit({"ok": True, "catalog": {k: {"name": v["name"], "summary": v["summary"]} for k, v in CATALOG.items()}})
+    if cmd == "install" and len(sys.argv) == 3:
+        return cmd_install(sys.argv[2])
+    if cmd == "pair-host" and len(sys.argv) == 4:
+        return cmd_pair_host(sys.argv[2], sys.argv[3])
+    if cmd == "hosts":
+        return emit({"ok": True, "paired_hosts": load_hosts()})
+    return emit({"ok": False, "error": "usage: ai-clis status|catalog|install <tool>|pair-host <name> <host>|hosts"}, 2)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
