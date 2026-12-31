@@ -158,7 +158,7 @@ if any(s["id"] == "obuntu" for s in sessions) and not os.path.exists("/etc/obunt
     sessions = [s for s in sessions if s["id"] not in ("hyprland", "hyprland-uwsm")]
 sessions.sort(key=lambda s: (s["id"] != "obuntu", s["name"].lower()))
 if not sessions:
-    sessions = [{"id": "obuntu", "name": "Obuntu (Hyprland)", "exec": ["/usr/local/bin/obuntu-session"]}]
+    sessions = [{"id": "obuntu", "name": "OSmund (Hyprland)", "exec": ["/usr/local/bin/obuntu-session"]}]
 
 state = {}
 try:

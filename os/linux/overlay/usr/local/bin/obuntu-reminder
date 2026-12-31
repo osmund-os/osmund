@@ -25,9 +25,9 @@ schedule() {
     spec="+$when"
   fi
   systemd-run --user --on-active="$when" --timer-property=AccuracySec=1s \
-    --description="Obuntu Reminder: $msg" /usr/bin/notify-send -a "Obuntu Reminder" -u critical "Reminder" "$msg" >/dev/null 2>&1 || {
+    --description="Obuntu Reminder: $msg" /usr/bin/notify-send -a "OSmund Reminder" -u critical "Reminder" "$msg" >/dev/null 2>&1 || {
     [[ "$when" =~ ^[0-9]+[smhd]?$ ]] || { echo "Couldn't understand: $when" >&2; return 1; }
-    (sleep "$when" && notify-send -a "Obuntu Reminder" -u critical "Reminder" "$msg") >/dev/null 2>&1 & disown
+    (sleep "$when" && notify-send -a "OSmund Reminder" -u critical "Reminder" "$msg") >/dev/null 2>&1 & disown
   }
   printf "%s | %s | %s\n" "$(date '+%F %T')" "$spec" "$msg" >> "$REM_FILE"
 }

@@ -229,7 +229,7 @@ Item {
             }
             Text {
                 anchors.verticalCenter: parent.verticalCenter
-                text: (g.cfg.hostname || "obuntu") + "  ·  " + (g.cfg.greeting || "Obuntu")
+                text: (g.cfg.hostname || "osmund") + "  ·  " + (g.cfg.greeting || "OSmund")
                 color: g.fg
                 opacity: 0.75
                 font.family: "Inter"
@@ -243,7 +243,7 @@ Item {
             spacing: 8
             Pill {
                 g: screenRoot.g
-                label: g.currentSession ? g.currentSession.name : "Obuntu"
+                label: g.currentSession ? g.currentSession.name : "OSmund"
                 icon: "▣"
                 visible: (g.cfg.sessions || []).length > 1
                 onClicked: g.cycleSession()

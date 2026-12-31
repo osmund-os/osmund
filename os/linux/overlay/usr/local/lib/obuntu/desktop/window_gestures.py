@@ -673,7 +673,7 @@ def default_notify(title: str, body: str = "") -> None:
         return
     try:
         subprocess.Popen(
-            ["notify-send", "-a", "Obuntu", "-t", "2200", title, body],
+            ["notify-send", "-a", "OSmund", "-t", "2200", title, body],
             stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
