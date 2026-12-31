@@ -1122,8 +1122,10 @@ class GestureController:
         clock_fn: Callable[[], float] = time.monotonic,
         morph: Any | None = None,
         morph_config_file: pathlib.Path | None = None,
+        compositor_snaps: bool = False,
     ) -> None:
         self.hypr = hypr
+        self.compositor_snaps = compositor_snaps    # it snaps to edges itself: doing it here too would place a window twice
         self.morph = morph                      # None: no MorphGlass (tests of the other gestures)
         self.morph_config_file = morph_config_file
         self.morph_on = False
@@ -1147,7 +1149,7 @@ class GestureController:
             self._is_locked = lambda: False
 
         self.shake = ShakeDetector()
-        self.config: dict[str, Any] = load_config(self.config_file)
+        self.config: dict[str, Any] = self._load_config(self.config_file)
         self._cfg_mtime: float = -1.0
         self._layout_mtime: float = -1.0
         self._layout_mode: str = wl.read_layout(self.layout_conf_file)
@@ -1193,6 +1195,12 @@ class GestureController:
                 return REST_POLL_S
         return IDLE_POLL_S
 
+    def _load_config(self, path: pathlib.Path | None) -> dict[str, Any]:
+        cfg = load_config(path)
+        if self.compositor_snaps:
+            cfg["edge_snap"] = False
+        return cfg
+
     def reload_config(self, *, force: bool = False) -> dict[str, Any]:
         p = self.config_file or config_path()
         try:
@@ -1201,7 +1209,7 @@ class GestureController:
             mt = 0.0
         if force or mt != self._cfg_mtime:
             self._cfg_mtime = mt
-            self.config = load_config(p)
+            self.config = self._load_config(p)
 
         lp = self.layout_conf_file or wl.layout_conf_path()
         try:
@@ -1699,6 +1707,19 @@ def stop_daemon(timeout: float = 2.0) -> bool:
     return running_pid() is None
 
 
+def make_controller(hypr: Any, overlay: Any) -> GestureController:
+    """The gestures this session needs. osmund-wm does edge snapping and MorphGlass itself, so there
+    only the shake is left; Hyprland does none of them."""
+    if os.environ.get("HYPRLAND_INSTANCE_SIGNATURE", "").startswith("osmund_wm_"):
+        state = MorphOverlayClient()
+        if state.path.exists():                 # groups of an earlier Hyprland session
+            state.hide()
+        return GestureController(hypr, overlay=overlay, compositor_snaps=True)
+    morph = MorphGlass(hypr)
+    morph.hide()                                # whatever an earlier run left behind
+    return GestureController(hypr, overlay=overlay, morph=morph)
+
+
 def run_daemon() -> int:
     """Run the event-driven window gestures daemon until SIGTERM/SIGINT or Hyprland exit."""
     lock_fd = _acquire_singleton_lock()
@@ -1707,9 +1728,7 @@ def run_daemon() -> int:
 
     hypr = HyprSocket()
     overlay = SnapOverlayClient()
-    morph = MorphGlass(hypr)
-    morph.hide()                                # whatever an earlier run left behind
-    ctrl = GestureController(hypr, overlay=overlay, morph=morph)
+    ctrl = make_controller(hypr, overlay)
 
     stop_flag = False
     reload_flag = False
@@ -1787,7 +1806,8 @@ def run_daemon() -> int:
     finally:
         ctrl.cancel_drag()
         overlay.close()
-        morph.close()
+        if ctrl.morph is not None:
+            ctrl.morph.close()
         if ev_sock is not None:
             try:
                 ev_sock.close()
