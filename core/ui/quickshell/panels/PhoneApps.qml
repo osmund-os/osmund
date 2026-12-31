@@ -29,6 +29,7 @@ Item {
                 delegate: PhoneAppIcon {
                     required property var modelData
                     app: modelData
+                    badge: all.home.badges[modelData.id] || 0
                     width: Math.floor(grid.width / 4)
                     onOpened: all.home.launch(modelData)
                 }

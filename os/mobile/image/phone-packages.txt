@@ -3,6 +3,7 @@ sway
 swaybg
 foot
 wvkbd
+wl-clipboard
 grim
 thunar
 adwaita-icon-theme

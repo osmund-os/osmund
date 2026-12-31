@@ -14,7 +14,7 @@ ShellRoot {
     id: root
     property bool locked: Quickshell.env("OSMUND_PHONE_VIEW") !== "home"
     property bool screenOff: false
-    property string panel: ""          // apps | recents | shade | settings | dialer | messages | camera | tailscale | about
+    property string panel: ""          // apps | recents | shade | settings | dialer | messages | contacts | camera | tailscale | about
     property string timeText: Qt.formatTime(new Date(), "HH:mm")
     property string wifiText: "Offline"
     property int buttonSeq: -1
@@ -22,6 +22,35 @@ ShellRoot {
     property real hudLevel: -1
 
     onLockedChanged: if (locked) panel = "";
+
+    // Calls, texts and contacts. A call has the whole screen, on the lock screen too, and lights a dark one.
+    PhoneComms {
+        id: link
+        onTextArrived: name => {
+            root.hudLevel = -1;
+            root.hudText = root.locked ? "New message" : "New message from " + name;
+            root.hudOpens = "messages";
+            hudTimer.restart();
+        }
+        onPhaseChanged: { root.callPhase = link.phase; if (link.phase === "incoming") root.litForCall = true; else if (link.phase === "") root.litForCall = false; }
+        onHiddenChanged: root.callHidden = link.hidden
+    }
+    // Bindings go through this: set once the object is whole, or they would never see it change
+    property var comms: null
+    Component.onCompleted: root.comms = link
+    readonly property int missed: root.comms ? root.comms.missed : 0
+    readonly property int unread: root.comms ? root.comms.unread : 0
+    readonly property string talkTime: root.comms ? root.comms.talkTime : ""
+    property string callPhase: ""
+    property bool callHidden: false
+    property bool litForCall: false
+    property string hudOpens: ""
+    readonly property bool dark: root.screenOff && !root.litForCall
+    readonly property bool callShown: root.callPhase !== "" && !root.callHidden && !root.dark
+    function writeTo(number) { root.panel = "messages"; messagesPanel.open(number); }
+    function showPerson(id) { root.panel = "contacts"; contactsPanel.open(id); }
+    function addPerson(number) { root.panel = "contacts"; contactsPanel.edit(null, number); }
+    function openLink(url) { root.panel = ""; root.sway("exec firefox \"" + url.replace(/["\\$`;]/g, "") + "\""); }
 
     function sway(cmd) { Quickshell.execDetached(["swaymsg", cmd]); }
     // wvkbd is told what to do by signal
@@ -43,6 +72,9 @@ ShellRoot {
     // Back undoes one thing at a time, the way Android does
     function goBack() {
         if (root.panel === "settings" && settingsPanel.page !== "root") settingsPanel.goBack();
+        else if (root.panel === "dialer" && dialerPanel.goBack()) return;
+        else if (root.panel === "messages" && messagesPanel.goBack()) return;
+        else if (root.panel === "contacts" && contactsPanel.goBack()) return;
         else if (root.panel !== "") root.panel = "";
         else if (root.keysShown && !root.openApps.some(a => a.front && a.app === "foot")) root.keysPutAway = true;
         else root.apps(["back"]);
@@ -92,6 +124,9 @@ ShellRoot {
                 if (b.screen_off) root.locked = true;
                 root.screenOff = b.screen_off === true;
                 if (first) return;
+                // The power button while it rings: quiet. After that it darkens the screen as always
+                if (b.event === "power") { if (link.phase === "incoming") link.silence(); else root.litForCall = false; }
+                root.hudOpens = "";
                 if (b.event === "volume") {
                     root.hudLevel = b.volume / 100;
                     root.hudText = b.speaker ? "Volume " + b.volume + "%" : "Volume " + b.volume + "% · sound is not set up yet";
@@ -133,6 +168,7 @@ ShellRoot {
             anchors.topMargin: 44
             onSearch: root.panel = "apps"
             onAllApps: root.panel = "apps"
+            badges: ({ dialer: root.missed, messages: root.unread })
             onOpenApp: id => root.openApp(id)
             onAppLaunched: (id, command) => { root.panel = ""; if (command !== "") root.openOne(id, command); }
         }
@@ -167,6 +203,17 @@ ShellRoot {
             font.pixelSize: 15
             elide: Text.ElideRight
         }
+        // The way back to a call that was hidden
+        Rectangle {
+            visible: root.callHidden && root.callPhase !== ""
+            x: 76
+            anchors.verticalCenter: parent.verticalCenter
+            width: 112
+            height: 30
+            radius: 15
+            color: Theme.c.green
+            Text { anchors.centerIn: parent; text: "Call " + root.talkTime; color: Theme.onColor(Theme.c.green); font.family: Theme.font; font.pixelSize: Theme.textMd; font.weight: Font.DemiBold }
+        }
         MouseArea {
             objectName: "status-bar"
             anchors.fill: parent
@@ -174,7 +221,7 @@ ShellRoot {
             onPressed: m => { from = m.y; }
             property bool pulled: false
             onReleased: m => { pulled = m.y - from > 20; if (pulled) root.panel = "shade"; }
-            onClicked: if (!pulled) root.panel = root.panel === "shade" ? "" : "shade"
+            onClicked: m => { if (pulled) return; if (root.callHidden && root.callPhase !== "" && m.x > 64 && m.x < 200) link.hidden = false; else root.panel = root.panel === "shade" ? "" : "shade"; }
         }
     }
 
@@ -269,16 +316,53 @@ ShellRoot {
             onCloseRequested: root.panel = ""
             onOpenAboutRequested: root.panel = "about"
         }
-        PhoneDialer { visible: root.panel === "dialer"; anchors.fill: parent; anchors.margins: 8; anchors.bottomMargin: 104; onCloseRequested: root.panel = "" }
-        PhoneMessages { visible: root.panel === "messages"; anchors.fill: parent; anchors.margins: 8; anchors.bottomMargin: 104; onCloseRequested: root.panel = "" }
+        PhoneDialer {
+            id: dialerPanel
+            visible: root.panel === "dialer"
+            anchors.fill: parent
+            anchors.bottomMargin: 96
+            comms: root.comms
+            onContactRequested: id => root.showPerson(id)
+            onNewContactRequested: number => root.addPerson(number)
+            onMessageRequested: number => root.writeTo(number)
+        }
+        PhoneMessages {
+            id: messagesPanel
+            visible: root.panel === "messages"
+            anchors.fill: parent
+            anchors.bottomMargin: 96
+            comms: root.comms
+            onContactRequested: id => root.showPerson(id)
+            onNewContactRequested: number => root.addPerson(number)
+            onOpenLink: url => root.openLink(url)
+        }
+        PhoneContacts {
+            id: contactsPanel
+            visible: root.panel === "contacts"
+            anchors.fill: parent
+            anchors.bottomMargin: 96
+            comms: root.comms
+            onMessageRequested: number => root.writeTo(number)
+        }
         PhoneCamera { visible: root.panel === "camera"; anchors.fill: parent; anchors.bottomMargin: 96; onCloseRequested: root.panel = "" }
-        PhoneTailscale { visible: root.panel === "tailscale"; anchors.fill: parent; anchors.bottomMargin: 96; onCloseRequested: root.panel = ""; onOpenLink: url => { root.panel = ""; root.sway("exec firefox \"" + url.replace(/["\\$`;]/g, "") + "\""); } }
+        PhoneTailscale { visible: root.panel === "tailscale"; anchors.fill: parent; anchors.bottomMargin: 96; onCloseRequested: root.panel = ""; onOpenLink: url => root.openLink(url) }
         PhoneAboutSection { visible: root.panel === "about"; anchors.fill: parent; anchors.margins: 8; anchors.bottomMargin: 104; onCloseRequested: root.panel = "" }
+    }
+
+    // A call, over everything while the phone is in use
+    PanelWindow {
+        visible: root.callShown && !root.locked
+        anchors { top: true; bottom: true; left: true; right: true }
+        exclusionMode: ExclusionMode.Ignore
+        WlrLayershell.namespace: "osmund-phone-call"
+        WlrLayershell.layer: WlrLayer.Overlay
+        color: Theme.c.bg
+        PhoneCall { anchors.fill: parent; anchors.topMargin: 44; comms: root.comms }
     }
 
     // Lock screen, and the dark screen the power button leaves. Black pixels on OLED are off.
     PanelWindow {
-        visible: root.locked || root.screenOff
+        visible: root.locked || root.dark
         anchors { top: true; bottom: true; left: true; right: true }
         exclusionMode: ExclusionMode.Ignore
         WlrLayershell.namespace: "osmund-phone-lock"
@@ -287,15 +371,38 @@ ShellRoot {
         color: "#000000"
         PhoneLock {
             anchors.fill: parent
-            visible: root.locked && !root.screenOff
+            id: lockPanel
+            visible: root.locked && !root.dark
             onUnlocked: root.locked = false
         }
-        MouseArea { anchors.fill: parent; visible: root.screenOff; enabled: root.screenOff }
+        // How many, never who or what
+        Text {
+            visible: root.locked && !root.dark && !lockPanel.pinOpen && root.missed + root.unread > 0
+            anchors.horizontalCenter: parent.horizontalCenter
+            anchors.bottom: parent.bottom
+            anchors.bottomMargin: 112
+            text: [root.missed > 0 ? root.missed + (root.missed === 1 ? " missed call" : " missed calls") : "", root.unread > 0 ? root.unread + (root.unread === 1 ? " new message" : " new messages") : ""].filter(t => t !== "").join(" · ")
+            color: Theme.c.fg
+            font.family: Theme.font
+            font.pixelSize: Theme.text
+        }
+        ObButton {
+            visible: root.locked && !root.dark && root.callHidden && root.callPhase !== ""
+            semanticId: "lock-call"
+            anchors.horizontalCenter: parent.horizontalCenter
+            y: 104
+            height: Theme.controlH
+            text: "Back to the call " + root.talkTime
+            onClicked: link.hidden = false
+        }
+        // The call sits on the lock screen and can only be answered or ended. The phone stays locked.
+        PhoneCall { anchors.fill: parent; visible: root.locked && root.callShown; comms: root.comms }
+        MouseArea { anchors.fill: parent; visible: root.dark; enabled: root.dark }
     }
 
     // Volume and screenshot message
     PanelWindow {
-        visible: root.hudText !== "" && !root.screenOff
+        visible: root.hudText !== "" && !root.dark
         anchors { top: true }
         margins { top: 56 }
         implicitWidth: 400
@@ -310,7 +417,8 @@ ShellRoot {
             color: Theme.c.surface
             border.width: 1
             border.color: Theme.c.border
-            Text { x: 18; y: root.hudLevel >= 0 ? 14 : 25; text: root.hudText; color: Theme.c.fg; font.family: Theme.font; font.pixelSize: 16 }
+            Text { x: 18; y: root.hudLevel >= 0 ? 14 : 25; width: parent.width - 36; elide: Text.ElideRight; text: root.hudText; textFormat: Text.PlainText; color: Theme.c.fg; font.family: Theme.font; font.pixelSize: 16 }
+            MouseArea { anchors.fill: parent; enabled: root.hudOpens !== "" && !root.locked; onClicked: { root.hudText = ""; root.openApp(root.hudOpens); } }
             Rectangle {
                 visible: root.hudLevel >= 0
                 x: 18; y: 46
