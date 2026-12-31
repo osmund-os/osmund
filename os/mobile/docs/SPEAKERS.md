@@ -133,17 +133,23 @@ Install (the old programs go on until the restart of the service at the end):
 ```sh
 cd ~/.cache/osmund-raven/own
 scp osmund-sound root@PHONE:/usr/local/bin/osmund-sound.new
+scp osmund-modemd root@PHONE:/usr/local/bin/osmund-modemd.new
 scp osmund_limiter.so root@PHONE:/usr/lib/osmund/ladspa/osmund_limiter.so.new
 scp 60-osmund-limiter.conf speaker-level.sh root@PHONE:/root/
 ssh root@PHONE 'set -e
   cp -a /usr/local/bin/osmund-sound /root/osmund-sound.before
+  cp -a /usr/local/bin/osmund-modemd /root/osmund-modemd.before
   cp -a /usr/lib/osmund/ladspa/osmund_limiter.so /root/osmund_limiter.so.before
   cp -a /usr/share/pipewire/pipewire.conf.d/60-osmund-limiter.conf /root/60-osmund-limiter.conf.before
   mv /usr/local/bin/osmund-sound.new /usr/local/bin/osmund-sound
+  mv /usr/local/bin/osmund-modemd.new /usr/local/bin/osmund-modemd
   mv /usr/lib/osmund/ladspa/osmund_limiter.so.new /usr/lib/osmund/ladspa/osmund_limiter.so
   cp /root/60-osmund-limiter.conf /usr/share/pipewire/pipewire.conf.d/
-  systemctl restart osmund-speakers; pkill -x pipewire'
+  systemctl restart osmund-speakers osmund-modemd; pkill -x pipewire'
 ```
+
+Not during a call. `osmund-modemd` belongs to it: it sets the levels of calls and puts the everyday ones back
+afterwards, and the old one knows nothing above 757/17. Its restart keeps the data connection.
 
 From then on music has the new sound at 757/17. Then, with the phone unplugged on a table in a quiet room:
 
@@ -178,7 +184,8 @@ All the way back, without the new sound too:
 ssh root@PHONE 'set -e
   /root/speaker-level.sh --back
   mv /root/osmund-sound.before /usr/local/bin/osmund-sound
+  mv /root/osmund-modemd.before /usr/local/bin/osmund-modemd
   mv /root/osmund_limiter.so.before /usr/lib/osmund/ladspa/osmund_limiter.so
   mv /root/60-osmund-limiter.conf.before /usr/share/pipewire/pipewire.conf.d/60-osmund-limiter.conf
-  systemctl restart osmund-speakers; pkill -x pipewire'
+  systemctl restart osmund-speakers osmund-modemd; pkill -x pipewire'
 ```
