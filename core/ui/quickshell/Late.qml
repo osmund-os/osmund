@@ -183,13 +183,23 @@ Scope {
     // Voices: learn several people's voices, who may do what (AI Hub > Voice > Manage voices)
     VoiceProfiles { id: voiceProfiles }
 
-    // Interactive "Mark Broken Screen Area" calibration overlay (`qs -p shell.qml ipc call safeArea open`)
+    // Interactive "Mark Broken Screen Area" calibration overlay (`qs -p shell.qml ipc call safeArea open` / `safearea toggle`)
     SafeAreaCalibrationOverlay { id: safeAreaOverlay }
 
     IpcHandler {
         target: "safeArea"
         function open(): void { safeAreaOverlay.openForCurrentScreen(); }
         function close(): void { safeAreaOverlay.open = false; }
+        function toggle(): void { if (safeAreaOverlay.open) safeAreaOverlay.open = false; else safeAreaOverlay.openForCurrentScreen(); }
+        function isOpen(): bool { return safeAreaOverlay.open; }
+    }
+
+    // Lowercase alias matching Windows `osmund display safe-area calibrate` (`safearea toggle`)
+    IpcHandler {
+        target: "safearea"
+        function open(): void { safeAreaOverlay.openForCurrentScreen(); }
+        function close(): void { safeAreaOverlay.open = false; }
+        function toggle(): void { if (safeAreaOverlay.open) safeAreaOverlay.open = false; else safeAreaOverlay.openForCurrentScreen(); }
         function isOpen(): bool { return safeAreaOverlay.open; }
     }
 
