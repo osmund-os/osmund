@@ -7,7 +7,7 @@ OSmund is not Cyber Essentials certified, holds no other security certificate an
 ## Linux
 
 - Sits on ordinary Ubuntu 26.04 LTS. The kernel, base packages and system identity are not changed.
-- Tiling windows (Hyprland) and Quickshell bar/launcher/settings, with drop-in `osmund-shell | quickshell` packaging and pure-Bloodlang Hyprland/Quickshell-compatible replacements (`osmund-wm` and `osmund-shell`) in active development, plus over 30 themes including Admiralty (dark) and White Cliffs (light).
+- Tiling windows and bar/launcher/settings compatible with Hyprland and Quickshell, backed by OSmund's cross-platform, memory-safe, zero-unsafe Bloodlang drop-in replacements: `osmund-wm` (1.6 MB binary, 1.74 MB idle PSS RAM, 65 Wayland protocols, 18/18 `hyprctl` JSON queries) and `osmund-shell` (2.2 MB binary, 2.55 MB idle PSS RAM, 82/82 Quickshell 0.3.2 QML types, 0.64 ms hot-reload), plus over 30 themes including Admiralty (dark) and White Cliffs (light).
 - Used about 1.2 GB of memory in a test machine with the file manager and a terminal open.
 - Checks for security updates every four hours. Incoming connections are blocked. Disk encryption and Btrfs snapshots are offered during setup.
 - Current release: 1.0.0, as .deb packages on GitHub. Setup steps for an existing Ubuntu 26.04 machine: https://osmund.uk/download/#ubuntu-existing
