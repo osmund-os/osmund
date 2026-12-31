@@ -5,7 +5,8 @@ foot
 wl-clipboard
 fontconfig
 grim
-thunar
+shared-mime-info
+udisks2
 adwaita-icon-theme
 librsvg2-common
 locales
