@@ -177,7 +177,11 @@ impl Phone {
         let ears = UnixListener::bind(&at).unwrap();
         let w = world.clone();
         thread::spawn(move || {
-            for s in ears.incoming().flatten() {
+            // Like the real one, it now and then hangs up before it has read anything
+            for (n, s) in ears.incoming().flatten().enumerate() {
+                if n % 3 == 0 {
+                    continue;
+                }
                 let mut line = String::new();
                 let _ = BufReader::new(&s).read_line(&mut line);
                 let _ = (&s).write_all((shell(&w, &line) + "\n").as_bytes());

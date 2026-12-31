@@ -26,6 +26,7 @@ SOUND_BIN=""
 LIMITER_LIB=""
 CLOCK_BIN=""
 CAMERA_BIN=""
+ASSISTANT_BIN=""
 ROOTFS_SIZE_MB=64
 OUTPUT_DIR="${MOBILE_ROOT}/out/images"
 
@@ -46,6 +47,7 @@ Options:
   --limiter-lib <path>      Path to pre-built target-arch osmund_limiter.so (louder speakers, same peaks)
   --clock-bin <path>        Path to pre-built target-arch osmund-clock binary (alarms, timers, stopwatch)
   --camera-bin <path>       Path to pre-built target-arch osmund-camera binary (photos and video)
+  --assistant-bin <path>    Path to pre-built target-arch osmund-assistant binary (commands, voice, AI)
   --rootfs-size-mb <N>      ext4 rootfs.img size in MiB (default: 64)
   --output-dir <dir>        Output directory (default: os/mobile/out/images)
   -h, --help                Show this help
@@ -66,6 +68,7 @@ while [[ $# -gt 0 ]]; do
     --limiter-lib) LIMITER_LIB="${2:?}"; shift 2 ;;
     --clock-bin) CLOCK_BIN="${2:?}"; shift 2 ;;
     --camera-bin) CAMERA_BIN="${2:?}"; shift 2 ;;
+    --assistant-bin) ASSISTANT_BIN="${2:?}"; shift 2 ;;
     --rootfs-size-mb) ROOTFS_SIZE_MB="${2:?}"; shift 2 ;;
     --output-dir) OUTPUT_DIR="${2:?}"; shift 2 ;;
     -h|--help) usage; exit 0 ;;
@@ -220,6 +223,12 @@ fi
 # Alarms, timers and the stopwatch. /usr/lib/osmund/clock starts it.
 if [[ -n "${CLOCK_BIN}" ]]; then
   install -m 0755 "${CLOCK_BIN}" "${ROOTFS_DIR}/usr/local/bin/osmund-clock"
+fi
+
+# Simple commands, voice and AI. /usr/lib/osmund/assistant starts it. AI and the microphone are off until
+# the owner turns them on, and no speech engine is included.
+if [[ -n "${ASSISTANT_BIN}" ]]; then
+  install -m 0755 "${ASSISTANT_BIN}" "${ROOTFS_DIR}/usr/local/bin/osmund-assistant"
 fi
 
 # Photos and video. /usr/lib/osmund/camera starts it. The sensor's settings files are Google's and

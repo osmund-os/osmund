@@ -312,11 +312,11 @@ impl Hands {
                 format!("It is {:02}:{:02}", m / 60, m % 60)
             }
             Action::Home => {
-                self.shell.call("home", &[])?;
+                self.shell.call("goHome", &[])?;
                 "Home".into()
             }
             Action::Back => {
-                self.shell.call("back", &[])?;
+                self.shell.call("goBack", &[])?;
                 "Went back".into()
             }
             Action::Scroll { down } => {

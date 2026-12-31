@@ -15,6 +15,7 @@ Rectangle {
     Accessible.name: "Phone Settings"
     signal closeRequested()
     signal openAboutRequested()
+    signal openAssistantRequested()
 
     property string page: "root" // root | wifi | display | privacy | developer
     property bool busy: false
@@ -360,6 +361,7 @@ Rectangle {
                                 { id: "wifi", icon: "wifi", title: "Wi-Fi & Hotspot", sub: settings.wifiSubtitle },
                                 { id: "display", icon: "sun", title: "Display & Home Layout", sub: (settings.mobileLayout === "ios" ? "iOS Layout" : settings.mobileLayout === "android" ? "Android Layout" : "OSmund Layout") + " · " + (Theme.dark ? "Dark" : "Light") },
                                 { id: "sounds", icon: "sound", title: "Sounds", sub: settings.silent ? "Silent, except alarms" : "Ringer, media, call and alarm volume" },
+                                { id: "assistant", icon: "mic", title: "Assistant", sub: "Voice, AI, and what leaves the phone" },
                                 { id: "privacy", icon: "shield", title: "Privacy & Security", sub: "Randomised MAC · CE+ v3.3.1" },
                                 { id: "developer", icon: "terminal", title: "Developer Options", sub: "USB & Wireless Debugging · Sideload" },
                                 { id: "about", icon: "info", title: "About This Phone", sub: "OSmund Mobile 26.04 LTS · OTA" }
@@ -397,6 +399,8 @@ Rectangle {
                                         if (rowItem.modelData.id === "about") {
                                             settings.closeRequested();
                                             settings.openAboutRequested();
+                                        } else if (rowItem.modelData.id === "assistant") {
+                                            settings.openAssistantRequested();
                                         } else {
                                             settings.page = rowItem.modelData.id;
                                             if (rowItem.modelData.id === "wifi") {

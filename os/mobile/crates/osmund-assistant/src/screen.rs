@@ -152,7 +152,25 @@ impl Shell {
             s.take(4_000_000).read_to_end(&mut out)?;
             Ok(String::from_utf8_lossy(&out).trim().to_string())
         };
-        go().or_else(|_| said(NO_SHELL))
+        // The shell answers everything it reads. It hangs up without a word when it looked before the
+        // request got there, so then nothing was done and it can be asked again. Silence is different.
+        for _ in 0..10 {
+            match go() {
+                Ok(answer) if !answer.is_empty() => return Ok(answer),
+                Err(e)
+                    if matches!(
+                        e.kind(),
+                        std::io::ErrorKind::WouldBlock
+                            | std::io::ErrorKind::TimedOut
+                            | std::io::ErrorKind::NotFound
+                    ) =>
+                {
+                    break
+                }
+                _ => std::thread::sleep(Duration::from_millis(20)),
+            }
+        }
+        said(NO_SHELL)
     }
 
     fn json(&self, parts: &[&str]) -> Result<Value> {
@@ -165,7 +183,6 @@ impl Shell {
         parts.extend(args);
         match self.ask(&parts)?.as_str() {
             "ok" => Ok(()),
-            "" => said(NO_SHELL),
             e if e.starts_with("ERR") => said(NO_SHELL),
             e => said(e),
         }
@@ -201,16 +218,32 @@ impl Shell {
         }
         out
     }
-
-    fn controls(&self, w: &Where) -> Result<Reading> {
-        let tree = self.json(&["AI_TREE", "0"])?;
-        Ok(from_tree(&tree, w))
-    }
 }
 
 /// Whether a page is one the assistant may not read: a password or a key is on it.
 fn private(w: &Where) -> bool {
     w.panel == "assistant" || (w.panel == "settings" && w.page == "join")
+}
+
+/// Whether a name says that what goes in the box is nobody else's business. GTK 4 doesn't mark password
+/// boxes, so there the name is all there is. What is in an app's box is never read, whatever it is called.
+fn is_secret(name: &str) -> bool {
+    let n = name.to_lowercase();
+    [
+        "password",
+        "passcode",
+        "passphrase",
+        "api key",
+        "security code",
+        "cvv",
+        "cvc",
+        "one-time code",
+        "verification code",
+    ]
+    .iter()
+    .any(|w| n.contains(w))
+        || n.split(|c: char| !c.is_alphanumeric())
+            .any(|w| matches!(w, "pin" | "otp" | "secret"))
 }
 
 /// The shell's tree as a reading. A named item and the touch area that fills it are one control.
@@ -258,12 +291,9 @@ pub fn from_tree(tree: &Value, w: &Where) -> Reading {
                 continue;
             }
             seen.push(r);
-            let low = format!("{id} {name}").to_lowercase();
             let secret = role == "password_field"
                 || n["state"]["password"] == true
-                || ["password", "passcode", "api key"]
-                    .iter()
-                    .any(|p| low.contains(p));
+                || (types && (is_secret(&name) || is_secret(&id)));
             out.controls.push(Control {
                 number: out.controls.len() + 1,
                 name,
@@ -412,7 +442,7 @@ fn read_app(w: &Where) -> Result<Reading> {
             .property(&name, &path, ACC, "Name")
             .map(|v| one_line(v.str(), 400))
             .unwrap_or_default();
-        let secret = role == "password text";
+        let secret = role == "password text" || is_secret(&text);
         let types = secret
             || matches!(
                 role.as_str(),
@@ -469,6 +499,7 @@ fn read_app(w: &Where) -> Result<Reading> {
                     | "caption"
             )
             && !out.words.contains(&text)
+            && !out.controls.iter().any(|c| c.name == text)
         {
             out.words.push(text);
         }
@@ -500,26 +531,55 @@ pub fn read(shell: &Shell) -> Result<Reading> {
     if w.app != 0 && w.panel.is_empty() {
         return read_app(&w);
     }
-    shell.with_tools(|| shell.controls(&w))
+    shell.with_tools(|| Ok(from_tree(&shell.json(&["AI_TREE", "0"])?, &w)))
 }
 
 /// The control as it is now, if it is still what was judged and shown: same place, same name.
 fn still(shell: &Shell, c: &Control) -> Result<()> {
     let w = shell.whereabouts()?;
-    let now = if w.locked || !w.busy.is_empty() || private(&w) {
+    if w.locked || !w.busy.is_empty() || private(&w) {
         return said(BUSY);
-    } else {
-        shell.controls(&w)?
-    };
-    if now
-        .controls
-        .iter()
-        .any(|n| n.spot == c.spot && n.name == c.name && n.id == c.id && n.panel == c.panel)
-    {
-        Ok(())
-    } else {
-        said("The screen changed first, so nothing was touched")
     }
+    let tree = shell.json(&["AI_TREE", "0"])?;
+    let same =
+        |n: &Control| n.spot == c.spot && n.name == c.name && n.id == c.id && n.panel == c.panel;
+    if !from_tree(&tree, &w).controls.iter().any(same) {
+        return said("The screen changed first, so nothing was touched");
+    }
+    if c.can_tap && !lands(&tree, c) {
+        return said("Something is in the way of that, so nothing was touched");
+    }
+    Ok(())
+}
+
+/// Whether a press in the middle of a control reaches it. The shell gives a press to the newest touch area
+/// under it, whichever window that is in, so something behind could take it.
+pub fn lands(tree: &Value, c: &Control) -> bool {
+    let Spot::Shell {
+        rect: [x, y, w, h], ..
+    } = c.spot
+    else {
+        return false;
+    };
+    let (px, py) = (x + w / 2, y + h / 2);
+    let empty = Vec::new();
+    let r = |n: &Value, k: &str| n["rect"][k].as_i64().unwrap_or(0);
+    tree["root"]["children"]
+        .as_array()
+        .unwrap_or(&empty)
+        .iter()
+        .filter(|n| {
+            n["actions"]
+                .as_array()
+                .is_some_and(|a| a.iter().any(|a| a == "click"))
+                && n["state"]["enabled"] != false
+        })
+        .filter(|n| {
+            (r(n, "x")..r(n, "x") + r(n, "w")).contains(&px)
+                && (r(n, "y")..r(n, "y") + r(n, "h")).contains(&py)
+        })
+        .max_by_key(|n| n["node_id"].as_u64())
+        .is_some_and(|n| one_line(n["name"].as_str().unwrap_or(""), 160) == c.name)
 }
 
 /// Waits until the assistant's own sheet is out of the way, or a touch would land on it.

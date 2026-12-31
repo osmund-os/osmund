@@ -14,6 +14,7 @@ Item {
     property var actions: null         // LauncherActions: favourites and recent apps
     property var badges: ({})          // new things to see, by app
     signal search()
+    signal talk()
     signal allApps()
     signal pullDown()
     signal openApp(string id)
@@ -69,7 +70,7 @@ Item {
         const favs = home.actions ? home.actions.favs : [], recent = home.actions ? home.actions.recent : ({});
         const first = ["firefox", "zen", "claude-code", "t3-code", "x"];
         const rank = a => first.indexOf(String(a.id)) >= 0 ? 2e6 - first.indexOf(String(a.id)) : favs.indexOf("app:" + a.id) >= 0 ? 1e6 - favs.indexOf("app:" + a.id) : recent[a.id] ? recent[a.id].n : 0;
-        return home.builtIn.concat(all.slice().sort((a, b) => rank(b) - rank(a) || a.name.localeCompare(b.name)));
+        return home.builtIn.concat(all.slice().sort((a, b) => rank(b) - rank(a) || a.name.localeCompare(b.name)), [{ id: "assistant", name: "Assistant", glyph: "mic" }]);
     }
     readonly property var apps: home.allAppsList.slice(0, home.maxHomeApps)
     function launch(a) {
@@ -177,5 +178,16 @@ Item {
         }
         // A tap searches and a swipe up lists every app: the same page
         MouseArea { id: searchMa; anchors.fill: parent; onReleased: home.search() }
+        Item {
+            objectName: "home-assistant"
+            Accessible.role: Accessible.Button
+            Accessible.name: "Assistant"
+            Accessible.onPressAction: home.talk()
+            anchors.right: parent.right
+            width: 56
+            height: parent.height
+            Glyph { anchors.centerIn: parent; name: "mic"; size: 20; ink: talkMa.pressed ? Theme.c.accent : Theme.c.fg }
+            MouseArea { id: talkMa; anchors.fill: parent; onClicked: home.talk() }
+        }
     }
 }

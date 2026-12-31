@@ -5,7 +5,7 @@ use osmund_assistant::apps::{find_app, find_person, App, Person};
 use osmund_assistant::ears::Ending;
 use osmund_assistant::gate::{is_emergency, judge, pass, Answer, Now, Step, Verdict};
 use osmund_assistant::grammar::{parse, Heard, Here};
-use osmund_assistant::screen::{from_tree, Control, Spot, Where};
+use osmund_assistant::screen::{from_tree, lands, Control, Spot, Where};
 use osmund_assistant::store::own_computer;
 use serde_json::json;
 
@@ -695,4 +695,23 @@ fn a_reading_has_each_control_once_and_no_secrets() {
     );
     let told = r.for_ai().to_string();
     assert!(!told.contains("hunter2") && !told.contains("Password"));
+}
+
+#[test]
+fn a_press_that_something_else_would_take_is_not_made() {
+    let n = |node: u64, name: &str| json!({"id": "", "node_id": node, "role": "button", "name": name, "rect": {"x": 0, "y": 0, "w": 100, "h": 40}, "state": {"enabled": true}, "actions": ["click"]});
+    let mut c = control("settings-row-wifi", "Wi-Fi", "settings");
+    c.spot = Spot::Shell {
+        node: 5,
+        rect: [0, 0, 100, 40],
+    };
+    assert!(lands(
+        &json!({"root": {"children": [n(2, "Behind"), n(5, "Wi-Fi")]}}),
+        &c
+    ));
+    assert!(!lands(
+        &json!({"root": {"children": [n(5, "Wi-Fi"), n(9, "An app icon that came late")]}}),
+        &c
+    ));
+    assert!(!lands(&json!({"root": {"children": []}}), &c));
 }
