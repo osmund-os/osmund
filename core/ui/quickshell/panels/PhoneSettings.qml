@@ -84,17 +84,16 @@ Rectangle {
     }
     // Joining: tap a network, type its password if it needs one
     property string joinSsid: ""
-    property string joinPassword: ""
     property bool joinShow: false
     function goBack() {
-        settings.joinPassword = "";
+        joinField.clear();
         settings.page = settings.page === "join" ? "wifi" : "root";
         settings.qrPngPath = "";
         settings.statusNote = "";
     }
     function pickNetwork(n) {
         if (settings.busy || n.active) return;
-        settings.joinPassword = "";
+        joinField.clear();
         settings.joinShow = false;
         settings.statusNote = "";
         settings.joinSsid = n.ssid;
@@ -105,7 +104,7 @@ Rectangle {
         if (settings.busy) return;
         settings.busy = true;
         settings.statusNote = "Joining " + settings.joinSsid + "…";
-        joinProc.stdinText = JSON.stringify({ ssid: settings.joinSsid, password: settings.joinPassword });
+        joinProc.stdinText = JSON.stringify({ ssid: settings.joinSsid, password: joinField.text });
         joinProc.running = true;
     }
     Process {
@@ -119,7 +118,7 @@ Rectangle {
             let j = null;
             try { j = JSON.parse(joinOut.text); } catch (e) {}
             if (j && j.ok) {
-                settings.joinPassword = "";
+                joinField.clear();
                 settings.page = "wifi";
                 settings.refreshWifi();
                 settings.scanNetworks(false);
@@ -564,15 +563,14 @@ Rectangle {
                     color: Theme.c.surface
                     border.width: 1
                     border.color: Theme.c.accent
-                    Text {
+                    EditLine {
+                        id: joinField
+                        objectName: "wifi-password"
                         x: 16
                         width: parent.width - 100
-                        anchors.verticalCenter: parent.verticalCenter
-                        text: settings.joinPassword === "" ? "Password" : settings.joinShow ? settings.joinPassword : "•".repeat(settings.joinPassword.length)
-                        color: settings.joinPassword === "" ? Theme.c.muted : Theme.c.fg
-                        font.family: Theme.font
-                        font.pixelSize: 18
-                        elide: Text.ElideLeft
+                        height: parent.height
+                        placeholder: "Password"
+                        hidden: !settings.joinShow
                     }
                     ObButton { anchors.right: parent.right; anchors.rightMargin: 8; anchors.verticalCenter: parent.verticalCenter; kind: "ghost"; text: settings.joinShow ? "Hide" : "Show"; onClicked: settings.joinShow = !settings.joinShow }
                 }
@@ -689,8 +687,8 @@ Rectangle {
         anchors.right: parent.right
         anchors.bottom: parent.bottom
         anchors.bottomMargin: 12
-        onKeyPressed: t => settings.joinPassword = (settings.joinPassword + t).slice(0, 64)
-        onBackspacePressed: settings.joinPassword = settings.joinPassword.slice(0, -1)
+        onKeyPressed: t => joinField.insert(t)
+        onBackspacePressed: joinField.erase()
         onEnterPressed: settings.joinNetwork()
     }
 }
