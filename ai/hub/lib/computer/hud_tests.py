@@ -346,6 +346,32 @@ class ConfirmQueueTests(unittest.TestCase):
         self.assertIn("password", msg_sec)
         CONFIRM_REQ_PATH.unlink(missing_ok=True)
 
+    def test_confirmation_summary_and_reason_use_human_button_name_not_random_ids(self):
+        from computer import Rect, UIElement
+        from computer.safety import classify_action_safety, format_confirmation_summary
+
+        btn = UIElement(id="b7k", role="push button", name="Publish story", rect=Rect(100, 200, 120, 36), source="cdp", clickable=True)
+        win = {"class": "brave-browser", "title": "New story – Medium"}
+        needs, reason = classify_action_safety("click", {"target": "b7k"}, active_window=win, target_element=btn)
+        self.assertTrue(needs)
+        self.assertIn("Publish story", reason)
+        self.assertNotIn("b7k", reason)
+
+        summary = format_confirmation_summary(
+            "click", {"target": "b7k"}, active_window=win, target_element=btn, app_name="Brave"
+        )
+        self.assertIn("Publish story", summary)
+        self.assertIn("Brave", summary)
+        self.assertNotIn("b7k", summary)
+        self.assertNotIn("MCP click:", summary)
+
+        # Also verify numeric/short IDs like t23 or e4 never leak into summary/reason
+        del_btn = UIElement(id="t23", role="button", name="Delete account", rect=Rect(10, 10, 90, 30), source="ocr", clickable=True)
+        needs2, reason2 = classify_action_safety("click", {"target": "t23"}, active_window=win, target_element=del_btn)
+        self.assertTrue(needs2)
+        self.assertIn("Delete account", reason2)
+        self.assertNotIn("t23", reason2)
+
 
 if __name__ == "__main__":
     unittest.main()

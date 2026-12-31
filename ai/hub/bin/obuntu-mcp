@@ -1040,13 +1040,29 @@ class ComputerSession:
             )
             if not needs:
                 return None
-            summary = f"MCP {act_verb}: {params.get('target') or params.get('text') or params.get('url') or ''}"[:120]
+            from computer.safety import format_confirmation_summary, _human_button_label
+            app_disp = _win_display_name(aw)
+            summary = format_confirmation_summary(
+                act_verb,
+                params,
+                active_window=aw,
+                target_element=target_el,
+                dest_element=dest_el,
+                app_name=app_disp,
+            )
+            btn_name = _human_button_label(
+                str(params.get("target", "")),
+                target_el,
+                dest_target=str(params.get("to_target", "")),
+                dest_element=dest_el,
+            )
             conf_detail: dict = {}
             dec = self._confirm(
                 summary,
                 reason,
                 target_rect=(target_el.rect if target_el else None),
                 timeout_s=cpol.get("confirm_timeout_s"),
+                extra={"button_name": btn_name, "app": app_disp, "action_verb": act_verb},
                 detail_out=conf_detail,
             )
             via = str(conf_detail.get("via") or "desktop")
