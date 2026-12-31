@@ -1,0 +1,29 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT
+# look dark | light | apply: tell every app which look the phone has. "apply" passes on what is kept.
+set -eu
+kept="$HOME/.config/osmund/look"
+case "${1:-apply}" in
+  dark|light) look="$1"; mkdir -p "${kept%/*}"; echo "$look" > "$kept" ;;
+  apply) look="$(cat "$kept" 2>/dev/null || cat /etc/osmund/mobile/theme 2>/dev/null || echo dark)"; [ "$look" = light ] || look=dark ;;
+  *) echo "look: dark | light | apply" >&2; exit 2 ;;
+esac
+dark=0; scheme=default; theme=Adwaita
+if [ "$look" = dark ]; then dark=1; scheme=prefer-dark; theme=Adwaita-dark; fi
+# Apps read this file when they start
+for v in 3.0 4.0; do
+  dir="$HOME/.config/gtk-$v"; f="$dir/settings.ini"
+  mkdir -p "$dir"
+  if [ -f "$f" ] && grep -q '^gtk-application-prefer-dark-theme' "$f"; then
+    sed -i "s/^gtk-application-prefer-dark-theme.*/gtk-application-prefer-dark-theme=$dark/" "$f"
+  elif [ -f "$f" ] && grep -q '^\[Settings\]' "$f"; then
+    sed -i "s/^\[Settings\]/[Settings]\ngtk-application-prefer-dark-theme=$dark/" "$f"
+  else
+    printf '[Settings]\ngtk-application-prefer-dark-theme=%s\n' "$dark" >> "$f"
+  fi
+done
+# And apps that are open hear it here
+if command -v gsettings >/dev/null 2>&1; then
+  gsettings set org.gnome.desktop.interface color-scheme "$scheme" 2>/dev/null || true
+  gsettings set org.gnome.desktop.interface gtk-theme "$theme" 2>/dev/null || true
+fi

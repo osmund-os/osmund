@@ -1,8 +1,18 @@
 [workspace]
 resolver = "2"
 members = [
+    "crates/osmund-limiter",
     "crates/osmund-mobile",
+    "crates/osmund-modemd",
+    "crates/osmund-sound",
+    "crates/osmund-telephony",
+    "crates/osmund-clock",
+    "crates/osmund-camera",
+    "crates/osmund-assistant",
 ]
+# osmund-telephony and osmund-modemd have SQLite in them, which needs a C compiler for the target. Name them,
+# or use --workspace, to build them; plain builds stay free of C.
+default-members = ["crates/osmund-mobile"]
 
 [workspace.package]
 version = "0.1.0"

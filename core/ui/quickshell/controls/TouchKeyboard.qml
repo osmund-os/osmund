@@ -21,7 +21,7 @@ Rectangle {
 
     color: Theme.c.bg
     implicitHeight: 4 * keyH + 3 * gap + 20
-    readonly property int keyH: 50
+    readonly property int keyH: 62
     readonly property int gap: 7
     readonly property real unit: (width - 12 - 9 * 5) / 10     // width of one letter key
 
@@ -95,7 +95,7 @@ Rectangle {
                             size: Theme.iconLg
                             ink: key.lit ? Theme.onAccent : Theme.c.fg
                         }
-                        MouseArea { id: ma; anchors.fill: parent; onClicked: kbd.press(key.modelData) }
+                        MouseArea { id: ma; anchors.fill: parent; anchors.margins: -3; onPressed: kbd.press(key.modelData) }   // no dead gaps between keys; typed on the way down, so fast typing keeps up
                     }
                 }
             }

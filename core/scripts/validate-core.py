@@ -21,7 +21,11 @@ import sys
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[2]
 CORE_ROOT = REPO_ROOT / "core"
 QUICKSHELL_DIR = CORE_ROOT / "ui" / "quickshell"
+<<<<<<< HEAD
 EXPECTED_QML_COUNT = 105
+=======
+EXPECTED_QML_COUNT = 131
+>>>>>>> origin/main
 LEGACY_HEX_TOKENS = (
     "#0b0e14",
     "#0b0f17",

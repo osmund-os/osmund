@@ -1,0 +1,1 @@
+obj-m := osmund_sun.o

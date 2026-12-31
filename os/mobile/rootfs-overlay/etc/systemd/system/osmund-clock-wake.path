@@ -1,0 +1,11 @@
+[Unit]
+Description=Notice when the next alarm changes
+ConditionPathExists=/sys/class/rtc/rtc0/wakealarm
+
+[Path]
+# `clock watch` writes the time of the next ring here
+PathChanged=/run/osmund-phone/clock-next
+Unit=osmund-clock-wake.service
+
+[Install]
+WantedBy=multi-user.target

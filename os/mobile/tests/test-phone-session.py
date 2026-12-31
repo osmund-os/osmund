@@ -1,0 +1,139 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+"""The phone session's plumbing: button events, Wi-Fi list and the session files agree with each other."""
+import contextlib
+import importlib.machinery
+import importlib.util
+import io
+import json
+import pathlib
+import re
+import subprocess
+import tempfile
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+REPO = ROOT.parents[1]
+OVERLAY = ROOT / "rootfs-overlay"
+
+
+def load(name):
+    loader = importlib.machinery.SourceFileLoader(name.replace("-", "_"), str(OVERLAY / "usr/lib/osmund" / name))
+    mod = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+    loader.exec_module(mod)
+    return mod
+
+
+def test_buttons():
+    keys = load("osmund-mobile-keys")
+    with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stdout(io.StringIO()):
+        keys.RUN = pathlib.Path(tmp)
+        keys.STATE = keys.RUN / "buttons.json"
+        read = lambda: json.loads(keys.STATE.read_text())
+        keys.toggle_screen()
+        first = read()
+        inode = keys.STATE.stat().st_ino
+        assert first["screen_off"] and first["event"] == "power"
+        keys.toggle_screen()
+        assert not read()["screen_off"] and read()["seq"] > first["seq"]
+        assert keys.STATE.stat().st_ino == inode, "the shell watches this file, so it must not be replaced"
+
+
+def test_joined_network_is_marked():
+    wifi = load("mobile-wifi")
+    rows = "no:Home:90:WPA2:2437 MHz\nyes:Home:80:WPA2:5540 MHz\nno:Other:70::2437 MHz\n"
+    wifi.run_cmd = lambda argv, **kw: subprocess.CompletedProcess(
+        argv, 0, "aware_nmi0:wifi\nwlan0:wifi\n" if "DEVICE,TYPE" in argv else rows, "")
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        wifi.cmd_list(False)
+    nets = json.loads(out.getvalue())["networks"]
+    assert wifi.wifi_device() == "wlan0"
+    assert [(n["ssid"], n["active"]) for n in nets] == [("Home", True), ("Other", False)], nets
+
+
+def test_session_files():
+    qml = (REPO / "core/ui/quickshell/phone-session.qml").read_text()
+    conf = (OVERLAY / "etc/osmund/mobile/compositor.conf").read_text()
+    assert "phone-session.qml" in conf
+    assert 'property bool locked: Quickshell.env("OSMUND_PHONE_VIEW") !== "home"' in qml, "must start locked"
+    for helper in set(re.findall(r"/usr/lib/osmund/([a-z-]+)", qml + conf)):
+        f = OVERLAY / "usr/lib/osmund" / helper
+        assert f.is_file() and f.stat().st_mode & 0o111, f"{helper} is missing or not executable"
+    unit = (OVERLAY / "etc/systemd/system/osmund-phone.service").read_text()
+    assert "Restart=always" in unit, "a shell that ends must come back locked"
+
+
+def test_calls_on_the_lock_screen():
+    qml = REPO / "core/ui/quickshell"
+    session, call = (qml / "phone-session.qml").read_text(), (qml / "panels/PhoneCall.qml").read_text()
+    lock = session[session.index('"osmund-phone-lock"'):]
+    assert "PhoneCall {" in lock, "a call shows on the lock screen"
+    assert "locked" not in call and "unlock" not in re.sub(r"//.*", "", call), "the call screen can't unlock the phone"
+    unlocks = re.findall(r".*root\.locked = false.*", session)
+    assert len(unlocks) == 1 and "onUnlocked" in unlocks[0], "only the PIN or a finger unlocks"
+    assert 'root.locked ? "New message" :' in session, "the lock screen never says who wrote"
+
+
+def test_alarms_on_the_lock_screen():
+    qml = REPO / "core/ui/quickshell"
+    session, ring = (qml / "phone-session.qml").read_text(), (qml / "panels/PhoneClockRing.qml").read_text()
+    lock = session[session.index('"osmund-phone-lock"'):session.index('"osmund-phone-ring-card"')]
+    assert "PhoneClockRing {" in lock, "an alarm shows on the lock screen"
+    assert "locked" not in ring and "unlock" not in re.sub(r"//.*", "", ring), "an alarm can't unlock the phone"
+    assert "!root.litForRing" in session, "an alarm lights a dark screen"
+    # Stopping takes a slide; nothing on this screen stops it with a tap
+    for line in ring.splitlines():
+        assert "alarms.stop()" not in line or "onDone" in line, line
+    volume = (OVERLAY / "usr/lib/osmund/volume").read_text()
+    sound = (ROOT / "crates/osmund-clock/src/sound.rs").read_text()
+    assert "-lt 30" in volume and "LEAST: f64 = 30.0" in sound, "both keep the same least alarm volume"
+
+
+def test_assistant_asks_and_shows_itself():
+    qml, src = REPO / "core/ui/quickshell", ROOT / "crates/osmund-assistant/src"
+    session = (qml / "phone-session.qml").read_text()
+    handler = session[session.index('target: "assistant"'):]
+    handler = handler[:handler.index("readonly property int missed")]
+    for name in ("launch", "page", "goHome", "goBack"):
+        assert f'function {name}(' in handler and "if (root.locked) return" in handler[handler.index(f"function {name}("):].split("\n", 2)[1] + handler[handler.index(f"function {name}("):].split("\n", 1)[0], name
+    # Its own windows are not on the screen as far as its eyes go, or it could answer its own questions
+    for window in ("osmund-phone-assistant", "osmund-phone-assistant-sign", "osmund-phone-hud"):
+        part = session[session.index(f'"{window}"'):]
+        assert "Accessible.ignored: true" in part[:part.index("\n    }\n")], window
+    assert "root.assistBusy && !root.sheetShown" in session, "when the sheet is away, the sign with Stop is there"
+    assert "!root.assistBusy" in session[session.index("readonly property bool dark"):].split("\n")[0], "it never listens behind a dark screen"
+    # A yes comes from the card and nowhere else
+    yes = [f.name for f in qml.rglob("*.qml") if "answerCard(true)" in f.read_text() or '"confirm", id' in f.read_text()]
+    assert sorted(yes) == ["PhoneAssist.qml", "PhoneAssistant.qml"], yes
+    for name in ("PhoneAssist", "PhoneAssistant", "PhoneAssistantSettings"):
+        text = (qml / f"panels/{name}.qml").read_text()
+        assert set(re.findall(r"command: (\[.*?\])", text)) <= {'[assist.helper, "serve"]'} and "execDetached" not in text, name
+    assert "pub struct Allowed(Step);" in (src / "gate.rs").read_text(), "only the gate can make one"
+    assert not [f for f in src.glob("*.rs") if f.name != "gate.rs" and "Allowed(step" in f.read_text()]
+
+
+def test_labels_stay_out_of_the_process_list():
+    panels = REPO / "core/ui/quickshell/panels"
+    for name in ("PhoneAlarms", "PhoneClock", "PhoneAlarmEdit", "PhoneTimers", "PhoneStopwatch", "PhoneClockRing"):
+        text = (panels / f"{name}.qml").read_text()
+        assert set(re.findall(r"command: (\[.*?\])", text)) <= {'[alarms.helper, "watch"]'} and "execDetached" not in text, name
+
+
+def test_numbers_and_texts_stay_out_of_the_process_list():
+    panels = REPO / "core/ui/quickshell/panels"
+    for name in ("PhoneAsk", "PhoneComms", "PhoneDialer", "PhoneMessages", "PhoneContacts", "PhoneCall"):
+        text = (panels / f"{name}.qml").read_text()
+        for command in re.findall(r"command: (\[.*?\])", text):
+            assert command in ('[line.helper, "ask"]', '[comms.helper, "watch"]', '["wl-copy", "--type", "text/plain;charset=utf-8"]'), command
+        assert "execDetached" not in text
+    # Text from strangers is never read as rich text, which could fetch pictures
+    messages = (panels / "PhoneMessages.qml").read_text()
+    said = messages[messages.index("id: said"):]
+    assert "textFormat: Text.PlainText" in said[:said.index("}")]
+
+
+if __name__ == "__main__":
+    for name, fn in list(globals().items()):
+        if name.startswith("test_"):
+            fn()
+    print("OK: phone session")

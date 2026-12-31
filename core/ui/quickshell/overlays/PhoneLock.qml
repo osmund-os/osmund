@@ -25,13 +25,23 @@ Item {
     // - Lockdown mode immediately disables biometrics until primary PIN is entered.
     // - Five failed biometric reads fall back to primary PIN.
     property bool pinNeeded: true
+    property bool pinOpen: false
     property bool lockdownActive: false
     property int fingerFails: 0
     property string fingerSeen: ""
     readonly property bool fingerOn: visible && !pinNeeded && !lockdownActive && fingerFails < 5 && fingerReady
     property bool fingerReady: false
+    property string nextAlarm: ""      // when it rings, or nothing
 
+    property string after: ""          // an app asked for here, opened once the phone is unlocked
+    property bool torch: false
     signal unlocked()
+    Process { id: torchProc; onExited: (code, status) => { if (code !== 0) lockRoot.torch = false; } }
+    function flipTorch() {
+        lockRoot.torch = !lockRoot.torch;
+        torchProc.command = ["/usr/lib/osmund/torch", lockRoot.torch ? "on" : "off"];
+        torchProc.running = true;
+    }
 
     function enterLockdown() {
         lockdownActive = true;
@@ -47,6 +57,7 @@ Item {
         lockdownActive = false;
         pin = "";
         message = "";
+        pinOpen = false;
         unlocked();
     }
     function fingerAnswered(code) {
@@ -123,20 +134,84 @@ Item {
 
     PhoneBackdrop {
         anchors.fill: parent
-        timeText: lockRoot.timeText
-        dateText: lockRoot.dateText
+        timeText: Theme.phoneOsmund ? lockRoot.timeText : ""
+        dateText: Theme.phoneOsmund ? lockRoot.dateText : ""
+    }
+    Rectangle { visible: lockRoot.pinOpen && !Theme.phoneOsmund; anchors.fill: parent; color: Theme.alpha(Theme.c.bg, 0.5) }
+    // iOS: the date over one bold line. Android: the date on the left, hours over minutes.
+    Column {
+        visible: Theme.phoneIos && !lockRoot.pinOpen
+        width: parent.width
+        y: 84
+        spacing: -6
+        Text { width: parent.width; horizontalAlignment: Text.AlignHCenter; text: lockRoot.dateText; color: Theme.c.fg; font.family: Theme.font; font.pixelSize: 22; font.weight: Font.DemiBold }
+        Text { width: parent.width; horizontalAlignment: Text.AlignHCenter; text: lockRoot.timeText; color: Theme.c.fg; font.family: Theme.font; font.pixelSize: 118; font.weight: Font.Bold }
+    }
+    Text { visible: Theme.phoneAndroid && !lockRoot.pinOpen; x: 28; y: 72; text: Qt.formatDate(new Date(), "ddd, d MMM") + (lockRoot.dateText === "" ? " " : ""); color: Theme.c.fg; font.family: Theme.font; font.pixelSize: Theme.textXl }
+    Column {
+        visible: Theme.phoneAndroid && !lockRoot.pinOpen
+        width: parent.width
+        y: 232
+        spacing: -60
+        Repeater {
+            model: 2
+            delegate: Text {
+                required property int index
+                width: lockRoot.width
+                horizontalAlignment: Text.AlignHCenter
+                text: lockRoot.timeText.split(":")[index] || ""
+                color: Theme.c.accent
+                font.family: Theme.font
+                font.pixelSize: 190
+                font.weight: Font.Medium
+            }
+        }
+    }
+    Row {
+        visible: lockRoot.nextAlarm !== ""
+        anchors.horizontalCenter: parent.horizontalCenter
+        y: Theme.phoneIos ? 262 : Theme.phoneAndroid ? 116 : 144
+        spacing: Theme.space2
+        Glyph { anchors.verticalCenter: parent.verticalCenter; name: "bell"; size: Theme.icon; ink: Theme.c.fg }
+        Text { anchors.verticalCenter: parent.verticalCenter; text: lockRoot.nextAlarm; color: Theme.c.fg; font.family: Theme.font; font.pixelSize: Theme.text; Accessible.role: Accessible.StaticText; Accessible.name: "Next alarm " + text }
     }
     OsmundWordmark {
+        visible: Theme.phoneOsmund
         anchors.horizontalCenter: parent.horizontalCenter
-        y: 26
-        size: 26
+        y: 52
+        size: 28
     }
 
-    Column {
+    MouseArea {
+        anchors.fill: parent
+        enabled: !lockRoot.pinOpen
+        property real from: 0
+        onPressed: m => { from = m.y; }
+        onReleased: m => { if (from - m.y > 72) lockRoot.pinOpen = true; }
+        onClicked: lockRoot.pinOpen = true
+    }
+
+    Text {
+        visible: !lockRoot.pinOpen
         anchors.horizontalCenter: parent.horizontalCenter
         anchors.bottom: parent.bottom
-        anchors.bottomMargin: 44
-        spacing: 20
+        anchors.bottomMargin: Theme.phoneOsmund ? 56 : 32
+        text: Theme.phoneIos ? "Swipe up to open" : "Swipe up to unlock"
+        color: Theme.c.fg
+        font.family: Theme.font
+        font.pixelSize: Theme.phoneOsmund ? Theme.textLg : Theme.text
+    }
+    // iOS: torch and camera in the corners. The camera still asks for the PIN first.
+    PhoneRound { visible: Theme.phoneIos && !lockRoot.pinOpen; key: "lock-torch"; name: "Torch"; icon: "torch"; width: 60; x: 48; y: parent.height - 132; unlit: Theme.alpha(Theme.c.bg, 0.5); lit: "white"; on: lockRoot.torch; onPressed: lockRoot.flipTorch() }
+    PhoneRound { visible: Theme.phoneIos && !lockRoot.pinOpen; key: "lock-camera"; name: "Camera"; icon: "camera"; width: 60; x: parent.width - 108; y: parent.height - 132; unlit: Theme.alpha(Theme.c.bg, 0.5); onPressed: { lockRoot.after = "camera"; lockRoot.pinOpen = true; } }
+    Rectangle { visible: Theme.phoneGestures; anchors.horizontalCenter: parent.horizontalCenter; y: parent.height - 14; width: 150; height: 5; radius: 2.5; color: Theme.c.fg }
+
+    Column {
+        visible: lockRoot.pinOpen
+        anchors.horizontalCenter: parent.horizontalCenter
+        anchors.bottom: parent.bottom
+        anchors.bottomMargin: Theme.phoneIos ? 120 : 36
+        spacing: 18
         Text {
             anchors.horizontalCenter: parent.horizontalCenter
             text: lockRoot.waitSeconds > 0 ? "Try again in " + lockRoot.waitSeconds + " s"
@@ -146,7 +221,7 @@ Item {
                 : lockRoot.fingerOn ? "Touch the fingerprint sensor or enter your PIN" : "Enter your PIN"
             color: Theme.c.fg
             font.family: Theme.font
-            font.pixelSize: Theme.text
+            font.pixelSize: Theme.textLg
             font.weight: lockRoot.message !== "" || lockRoot.waitSeconds > 0 || lockRoot.lockdownActive ? Font.DemiBold : Font.Normal
         }
         Rectangle {

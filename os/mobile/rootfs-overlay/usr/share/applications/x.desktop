@@ -1,0 +1,6 @@
+[Desktop Entry]
+Type=Application
+Name=X
+Exec=/usr/lib/osmund/phone-webapp x https://x.com
+Icon=/usr/share/osmund/mobile/x.svg
+Terminal=false

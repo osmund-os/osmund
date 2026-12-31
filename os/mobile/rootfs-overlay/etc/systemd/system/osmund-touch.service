@@ -1,0 +1,14 @@
+[Unit]
+Description=Start the touchscreen, trying again until it answers
+After=systemd-modules-load.service systemd-udevd.service
+# The lock screen does not wait: the compositor takes the touchscreen when it arrives
+DefaultDependencies=no
+After=local-fs.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/lib/osmund/touch-start
+
+[Install]
+WantedBy=graphical.target
