@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: MIT
 # Attacks `osmund-headless dev` from the inside, for real, with a made-up home folder and made-up secrets.
+# shellcheck disable=SC2329,SC2012,SC2015,SC2016 # used by trap; names are ours; both arms print; meant for the inside
 #   test-dev-sandbox.sh <osmund-headless binary> [--no-internet]
 set -uo pipefail
 BIN="$(realpath "${1:?osmund-headless binary}")"; NET="${2:-}"
