@@ -6,6 +6,7 @@
 //! one small state file for the shell. Numbers, names and message text never go to the log.
 
 pub mod bell;
+mod code;
 pub mod commands;
 pub mod modem;
 pub mod numbers;

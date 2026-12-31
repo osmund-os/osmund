@@ -26,6 +26,7 @@ ShellRoot {
     // Calls, texts and contacts. A call has the whole screen, on the lock screen too, and lights a dark one.
     PhoneComms {
         id: link
+        onTextsChanged: root.findCode()
         onTextArrived: name => {
             root.hudLevel = -1;
             root.hudText = root.locked ? "New message" : "New message from " + name;
@@ -254,6 +255,24 @@ ShellRoot {
     property var keysTerminals: []
     readonly property int keysCover: root.keysShown ? keys.implicitHeight : 0
     onKeysCoverChanged: typist.send({ op: "covers", points: root.keysCover })
+    // A one-time code from the newest text, for a box that takes numbers. Only in memory, only on an unlocked phone,
+    // and gone when it is used, five minutes old, or the box is left
+    property string keysCode: ""
+    property string keysCodeUsed: ""
+    readonly property bool keysTakeCode: root.keysShown && ["number", "pin"].indexOf(root.keysKind) >= 0
+    onKeysTakeCodeChanged: root.findCode()
+    function findCode() {
+        root.keysCode = "";
+        codeTimer.stop();
+        if (!root.keysTakeCode || root.locked) return;
+        link.ask({ cmd: "code", unlocked: !root.locked }, r => {
+            if (!r.ok || !r.code || r.code === root.keysCodeUsed || !root.keysTakeCode || root.locked) return;
+            root.keysCode = r.code;
+            codeTimer.interval = Math.max(1, 300 - r.age_s) * 1000;
+            codeTimer.restart();
+        });
+    }
+    Timer { id: codeTimer; onTriggered: root.keysCode = "" }
     function putKeysAway() { root.keysPutAway = true; root.keysCalled = false; root.keysPutAwayAt = Date.now(); }
     // A tap in the app, told by osmund-mobile-keys. The program knows whether it was in its box: it would have stopped
     // asking otherwise. The tap on Back itself comes this way too, and doesn't count
@@ -582,6 +601,8 @@ ShellRoot {
             secret: root.keysSecret && root.keysWanted
             terminal: root.frontTerminal
             claude: root.frontClaude
+            code: root.keysCode
+            onCodeUsed: { root.keysCodeUsed = root.keysCode; root.keysCode = ""; }
             onSettingsRequested: { root.panel = "settings"; settingsPanel.page = "keyboard"; }
         }
     }

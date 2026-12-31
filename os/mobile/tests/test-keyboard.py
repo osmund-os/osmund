@@ -245,6 +245,19 @@ PAGE = """<!doctype html><title>keys</title><form onsubmit="return false">""" + 
 addEventListener("input", e => fetch("/" + e.target.id, { method: "POST", body: e.target.value }));</script>"""
 
 
+def open_firefox(env, firefox, page, *more):
+    profile = pathlib.Path(env["HOME"]) / "profile"
+    profile.mkdir()
+    (profile / "user.js").write_text("".join(f"user_pref({json.dumps(k)}, {json.dumps(v)});\n" for k, v in {
+        "browser.shell.checkDefaultBrowser": False, "datareporting.policy.dataSubmissionEnabled": False, "app.update.enabled": False,
+        "browser.aboutwelcome.enabled": False, "network.captive-portal-service.enabled": False, "signon.rememberSignons": False,
+        "toolkit.telemetry.enabled": False, "termsofuse.bypassNotification": True, "browser.preonboarding.enabled": False,
+        "datareporting.policy.dataSubmissionPolicyBypassNotification": True, "services.settings.server": "http://127.0.0.1:1", "browser.startup.page": 0}.items()))
+    env = {k: v for k, v in env.items() if k not in ("LD_LIBRARY_PATH", "GSETTINGS_BACKEND")}
+    return subprocess.Popen([firefox, "--no-remote", "--profile", str(profile), *more, page],
+                           env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
 def test_firefox(env, keys):
     firefox = os.environ.get("OSMUND_FIREFOX")
     if not firefox:
@@ -269,20 +282,13 @@ def test_firefox(env, keys):
 
     web = http.server.HTTPServer(("127.0.0.1", 0), Web)
     threading.Thread(target=web.serve_forever, daemon=True).start()
-    profile = pathlib.Path(env["HOME"]) / "profile"
-    profile.mkdir()
-    (profile / "user.js").write_text("".join(f"user_pref({json.dumps(k)}, {json.dumps(v)});\n" for k, v in {
-        "browser.shell.checkDefaultBrowser": False, "datareporting.policy.dataSubmissionEnabled": False, "app.update.enabled": False,
-        "browser.aboutwelcome.enabled": False, "network.captive-portal-service.enabled": False, "signon.rememberSignons": False,
-        "toolkit.telemetry.enabled": False, "termsofuse.bypassNotification": True, "browser.preonboarding.enabled": False,
-        "datareporting.policy.dataSubmissionPolicyBypassNotification": True, "services.settings.server": "http://127.0.0.1:1", "browser.startup.page": 0}.items()))
-    env = {k: v for k, v in env.items() if k not in ("LD_LIBRARY_PATH", "GSETTINGS_BACKEND")}
-    fox = subprocess.Popen([firefox, "--no-remote", "--profile", str(profile), "--kiosk", f"http://127.0.0.1:{web.server_port}/"],
-                           env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    fox = open_firefox(env, firefox, f"http://127.0.0.1:{web.server_port}/", "--kiosk")
     try:
         time.sleep(1)
         keys.until(lambda s: s["on"] and s["kind"] == "text", within=40)
         time.sleep(1)
+        keys.types("Well, ")                      # a box is only trusted once it has shown what is typed
+        time.sleep(0.6)
         keys.types("i dont know teh answer ")
         text = "abcdefghijklmnopqrstuvwxyz0123456789\u00e9\u00a3\u20ac\U0001f600"
         # A phone's browser is busy now and then: what is typed meanwhile must all arrive
@@ -300,7 +306,7 @@ def test_firefox(env, keys):
         stop.set()
         busy.join()
         time.sleep(1)
-        assert got["text"] == "I don't know the answer " + text, got
+        assert got["text"] == "Well, I don't know the answer " + text, got
         kinds = {}
         for name in ("email", "url", "tel", "number", "password", "search", "area"):
             asked = keys.state["asked"]
@@ -317,6 +323,44 @@ def test_firefox(env, keys):
     finally:
         fox.terminate()
         fox.wait(20)
+
+
+def test_firefox_opens_on_a_password(env, keys):
+    """Firefox says that a password box it opens on is plain text. Only the dots in it say otherwise."""
+    firefox = os.environ.get("OSMUND_FIREFOX")
+    if not firefox:
+        return print("SKIP: Firefox (OSMUND_FIREFOX is not set)")
+
+    class Web(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html")
+            self.end_headers()
+            self.wfile.write(b"<input type=password autofocus>")
+
+        def log_message(self, *a):
+            pass
+
+    web = http.server.HTTPServer(("127.0.0.1", 0), Web)
+    threading.Thread(target=web.serve_forever, daemon=True).start()
+    fox = open_firefox(env, firefox, f"http://127.0.0.1:{web.server_port}/")
+    try:
+        keys.until(lambda s: s["on"], within=40)
+        time.sleep(1.5)
+        for c in "zorblax quuxly zorblax ":
+            keys.send("text", text=c)
+            keys.done()
+            assert not keys.state["typed"] and not any(w.lower().startswith(("z", "q")) for w in keys.state["words"]), keys.state
+            time.sleep(0.1)
+        keys.until(lambda s: s["private"])
+        keys.press("enter")
+        time.sleep(0.5)
+    finally:
+        fox.terminate()
+        fox.wait(20)
+    keys.send("local", field={"kind": "text"}, before="", after="")
+    keys.types("zorb")
+    assert "zorblax" not in keys.state["words"], "it was learned"
 
 
 def main():

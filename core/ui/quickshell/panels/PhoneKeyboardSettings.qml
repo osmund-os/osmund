@@ -26,6 +26,12 @@ Column {
     Head { text: "Layout" }
     PhoneChoice { width: page.width; name: "Layout"; options: [{ id: "gb", name: "UK" }, { id: "us", name: "US" }, { id: "dvorak", name: "Dvorak" }]; chosen: page.set.layout || "gb"; onPicked: id => page.choose({ layout: id }) }
     PhoneChoice { width: page.width; name: "Other layouts"; options: [{ id: "de", name: "German" }, { id: "fr", name: "French" }, { id: "es", name: "Spanish" }]; chosen: page.set.layout || "gb"; onPicked: id => page.choose({ layout: id }) }
+    Head { text: "Vibration when a key is pressed" }
+    PhoneChoice { width: page.width; name: "Vibration"; options: [{ id: 0, name: "Off" }, { id: 15, name: "Light" }, { id: 30, name: "Usual" }, { id: 50, name: "Firm" }]; chosen: page.set.vibration === false ? 0 : page.set.strength || 30
+        onPicked: id => { page.choose(id === 0 ? { vibration: false } : { vibration: true, strength: id }); tryOut.restart(); } }
+    // Once the program has read the choice, so it can be felt
+    Timer { id: tryOut; interval: 150; onTriggered: if (Theme.keys) Theme.keys.send({ op: "down" }) }
+    PhoneSwitch { width: page.width; label: "Key sound"; checked: page.set.sound === true; onToggled: { page.choose({ sound: page.set.sound !== true }); tryOut.restart(); } }
     Repeater {
         model: [
             { id: "digits", name: "Row of numbers" }, { id: "suggestions", name: "Suggest words" }, { id: "correction", name: "Put slips right" },
@@ -40,6 +46,7 @@ Column {
         }
     }
     ObButton { semanticId: "keyboard-forget"; width: page.width; text: page.forgot ? "Forgotten" : "Forget learned words"; onClicked: { if (Theme.keys) Theme.keys.send({ op: "forget" }); page.forgot = true; } }
+    Words { text: "Key sounds are as loud as the ringer, and Silent silences them." }
     Words { text: "Words are guessed on this phone and never sent anywhere. Nothing is learned or suggested in password boxes, addresses, numbers or terminals. Slips are put right in British English only." }
     Head { visible: page.apps.length > 0; text: "Terminal keys in open apps" }
     Repeater {

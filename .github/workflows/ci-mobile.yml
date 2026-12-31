@@ -36,11 +36,11 @@ jobs:
 
       # Four files hold the kernel calls for the modem, its loop devices, the sound card and the cameras, and
       # the C face of the limiter. Nowhere else.
-      - name: Verify unsafe code stays in the four named files
+      - name: Verify unsafe code stays in the five named files
         run: |
           if grep -rnE '(^|[^[:alnum:]_])unsafe[[:space:]]*(\{|fn\b|impl\b|trait\b|extern\b)|allow\(unsafe_code\)' os/mobile/crates/ \
-              | grep -vE '^os/mobile/crates/((osmund-modemd|osmund-sound|osmund-camera)/src/sys|osmund-limiter/src/plugin)\.rs:'; then
-            echo "ERROR: unsafe code is forbidden in os/mobile/crates outside the four named files" >&2
+              | grep -vE '^os/mobile/crates/((osmund-modemd|osmund-sound|osmund-camera|osmund-keys)/src/sys|osmund-limiter/src/plugin)\.rs:'; then
+            echo "ERROR: unsafe code is forbidden in os/mobile/crates outside the five named files" >&2
             exit 1
           fi
 
