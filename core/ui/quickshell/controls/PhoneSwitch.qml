@@ -15,13 +15,13 @@ Item {
     Accessible.onPressAction: row.toggled()
     Text {
         anchors.verticalCenter: parent.verticalCenter
-        width: parent.width - 60
+        width: parent.width - Theme.phoneSwitchW - 24
         text: row.label
         color: Theme.c.fg
         font.family: Theme.font
         font.pixelSize: Theme.text
         elide: Text.ElideRight
     }
-    ObToggle { anchors.right: parent.right; anchors.verticalCenter: parent.verticalCenter; width: 36; height: 20; checked: row.checked }
+    ObToggle { anchors.right: parent.right; anchors.verticalCenter: parent.verticalCenter; width: Theme.phoneSwitchW; height: Theme.phoneSwitchH; checked: row.checked }
     MouseArea { anchors.fill: parent; onClicked: row.toggled() }
 }

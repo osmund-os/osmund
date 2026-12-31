@@ -69,12 +69,14 @@ Rectangle {
         }
     }
 
-    height: col.height + 32
-    radius: Theme.panelRadius(Theme.radiusLg)
-    color: Theme.panelBg
-    border.width: 1
+    property int fullHeight: 0         // the room there is: iOS and Android use all of it
+    readonly property bool plain: Theme.phoneOsmund
+    height: shade.plain ? col.height + 32 : shade.fullHeight
+    radius: shade.plain ? Theme.panelRadius(Theme.radiusLg) : 0
+    color: shade.plain ? Theme.panelBg : "transparent"
+    border.width: shade.plain ? 1 : 0
     border.color: Theme.panelBorder
-    GlassRim {}
+    GlassRim { visible: shade.plain }
     // Swiping up puts it away, wherever the finger starts
     readonly property int swipe: 40
     MouseArea {
@@ -84,8 +86,30 @@ Rectangle {
         onReleased: m => { if (from - m.y > shade.swipe) shade.closeRequested(); }
     }
 
+    PhoneShadeIos { visible: Theme.phoneIos; anchors.fill: parent; shade: shade }
+    PhoneShadeAndroid { visible: Theme.phoneAndroid; anchors.fill: parent; shade: shade }
+
+    // Whether a switch is on, and what a tap on it does: the same in every style
+    function isOn(k) {
+        return k === "keyboard" ? shade.keyboardOn : k === "sun" ? shade.sun : k === "torch" ? shade.torch : k === "priv-cam" ? shade.camOn
+            : k === "priv-mic" ? shade.micOn : k === "priv-loc" ? shade.locOn : k === "network" ? shade.online : k === "look" ? Theme.dark : false;
+    }
+    property bool online: false
+    property string network: ""
+    function go(k) {
+        if (k === "look") Theme.saveLook(!Theme.dark);
+        else if (k === "sun" || k === "torch") shade.flip(k);
+        else if (k === "keyboard") shade.keyboardRequested();
+        else if (k === "lock") shade.lockRequested();
+        else if (k === "priv-cam") shade.toggleSensor("camera", shade.camOn);
+        else if (k === "priv-mic") shade.toggleSensor("microphone", shade.micOn);
+        else if (k === "priv-loc") shade.toggleSensor("location", shade.locOn);
+        else shade.panelRequested(k);
+    }
+
     Column {
         id: col
+        visible: shade.plain
         x: 16
         y: 16
         width: parent.width - 32
@@ -135,26 +159,12 @@ Rectangle {
                 delegate: Rectangle {
                     id: tile
                     required property var modelData
-                    readonly property bool on: (modelData.key === "keyboard" && shade.keyboardOn)
-                        || (modelData.key === "sun" && shade.sun) || (modelData.key === "torch" && shade.torch)
-                        || (modelData.key === "priv-cam" && shade.camOn)
-                        || (modelData.key === "priv-mic" && shade.micOn)
-                        || (modelData.key === "priv-loc" && shade.locOn)
+                    readonly property bool on: shade.isOn(modelData.key) && ["network", "look"].indexOf(modelData.key) < 0
                     objectName: "tile-" + modelData.key
                     Accessible.role: Accessible.Button
                     Accessible.name: modelData.label
                     Accessible.onPressAction: tile.go()
-                    function go() {
-                        const k = modelData.key;
-                        if (k === "look") Theme.saveLook(!Theme.dark);
-                        else if (k === "sun" || k === "torch") shade.flip(k);
-                        else if (k === "keyboard") shade.keyboardRequested();
-                        else if (k === "lock") shade.lockRequested();
-                        else if (k === "priv-cam") shade.toggleSensor("camera", shade.camOn);
-                        else if (k === "priv-mic") shade.toggleSensor("microphone", shade.micOn);
-                        else if (k === "priv-loc") shade.toggleSensor("location", shade.locOn);
-                        else shade.panelRequested(k);
-                    }
+                    function go() { shade.go(modelData.key); }
                     width: Math.floor((col.width - 20) / 3)
                     height: 84
                     radius: 12

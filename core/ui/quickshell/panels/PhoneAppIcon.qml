@@ -9,34 +9,39 @@ Item {
     property var app: ({})
     property int badge: 0              // missed calls or new messages
     signal opened()
-    signal swipedUp()
+    signal swiped(real across, real up)
+    property bool bare: false         // no name: in the dock
+    readonly property bool own: !pic.visible   // drawn by us: no picture of its own
     signal held()
     property bool marked: false       // the one being moved
     objectName: "app-" + (icon.app.id || "")
     Accessible.role: Accessible.Button
     Accessible.name: (icon.app.name || "") + (icon.badge > 0 ? ", " + icon.badge + " new" : "")
     Accessible.onPressAction: icon.opened()
-    height: 112
+    height: icon.bare ? Theme.phonePlate + 8 : Theme.phoneCellH
     Rectangle {
         id: plate
         anchors.horizontalCenter: parent.horizontalCenter
         y: 4
-        width: 72
-        height: 72
-        radius: 20
-        color: ma.pressed ? Theme.alpha(Theme.c.accent, Theme.pressAlpha) : Theme.alpha(Theme.c.surface, 0.88)
-        border.width: 1
+        width: Theme.phonePlate
+        height: Theme.phonePlate
+        radius: Theme.phonePlateRadius
+        // OSmund: glass. iOS: a colour of its own. Android: one quiet tone for every icon.
+        color: Theme.phoneOsmund ? (ma.pressed ? Theme.alpha(Theme.c.accent, Theme.pressAlpha) : Theme.alpha(Theme.c.surface, 0.88))
+            : Theme.phoneAndroid ? (icon.own ? Theme.c.accent2 : "white") : icon.own ? Theme.phoneTint(icon.app.id || "") : "white"
+        opacity: ma.pressed && !Theme.phoneOsmund ? 0.7 : 1
+        border.width: Theme.phoneOsmund || icon.marked ? 1 : 0
         border.color: ma.pressed || icon.marked ? Theme.c.accent : Theme.c.border
         Image {
             id: pic
             anchors.centerIn: parent
-            width: 48; height: 48
+            width: Theme.phonePicture; height: Theme.phonePicture
             visible: status === Image.Ready && !icon.app.glyph
             source: icon.app.glyph || !icon.app.icon ? "" : icon.app.icon.startsWith("/") ? "file://" + icon.app.icon : (Quickshell.iconPath(icon.app.icon, true) || "")
             sourceSize.width: 144; sourceSize.height: 144
             fillMode: Image.PreserveAspectFit
         }
-        Glyph { anchors.centerIn: parent; visible: !pic.visible; name: icon.app.glyph || "apps"; size: 34; ink: Theme.c.fg }
+        Glyph { anchors.centerIn: parent; visible: !pic.visible; name: icon.app.glyph || "apps"; size: Theme.phoneAndroid ? 30 : Theme.phoneIos ? 42 : 34; stroke: Theme.phoneIos ? 2 : 1.75; ink: Theme.phoneIos ? (icon.own ? "white" : "black") : Theme.phoneAndroid ? (icon.own ? Theme.onColor(Theme.c.accent2) : "black") : Theme.c.fg }
     }
     Rectangle {
         visible: icon.badge > 0
@@ -45,18 +50,19 @@ Item {
         width: Math.max(24, many.implicitWidth + 12)
         height: 24
         radius: 12
-        color: Theme.c.accent
+        color: Theme.phoneIos ? Theme.c.red : Theme.c.accent
         Text { id: many; anchors.centerIn: parent; text: icon.badge > 99 ? "99+" : icon.badge; color: Theme.onAccent; font.family: Theme.font; font.pixelSize: Theme.textXs; font.weight: Font.Bold }
     }
     Text {
-        y: 82
+        visible: !icon.bare
+        y: Theme.phonePlate + 10
         anchors.horizontalCenter: parent.horizontalCenter
         width: parent.width - 6
         horizontalAlignment: Text.AlignHCenter
         text: icon.app.name || ""
         color: Theme.c.fg
         font.family: Theme.font
-        font.pixelSize: 14
+        font.pixelSize: Theme.phoneOsmund ? 14 : Theme.textSm
         elide: Text.ElideRight
     }
     MouseArea {
@@ -71,9 +77,9 @@ Item {
         onCanceled: hold.stop()
         onReleased: m => {
             hold.stop();
-            const up = fromY - m.y, across = Math.abs(m.x - fromX);
-            moved = Math.max(Math.abs(up), across);
-            if (up > 60 && across < up) icon.swipedUp();
+            const up = fromY - m.y, across = m.x - fromX;
+            moved = Math.max(Math.abs(up), Math.abs(across));
+            if (moved > 60) icon.swiped(across, up);
         }
         // A drag that ends where it began is not a tap
         onClicked: if (moved < 20 && !wasHeld) icon.opened()
