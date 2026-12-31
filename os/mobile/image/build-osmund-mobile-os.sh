@@ -21,6 +21,7 @@ ARCH="aarch64"
 KERNEL_IMAGE=""
 OSMUND_BIN=""
 TELEPHONY_BIN=""
+CAMERA_BIN=""
 ROOTFS_SIZE_MB=64
 OUTPUT_DIR="${MOBILE_ROOT}/out/images"
 
@@ -36,6 +37,7 @@ Options:
   --kernel <path>           Path to real Linux kernel Image / Image.gz / vmlinuz (optional placeholder if omitted)
   --osmund-bin <path>       Path to pre-built target-arch osmund-mobile binary
   --telephony-bin <path>    Path to pre-built target-arch osmund-telephony binary (calls, texts, contacts)
+  --camera-bin <path>       Path to pre-built target-arch osmund-camera binary (photos and video)
   --rootfs-size-mb <N>      ext4 rootfs.img size in MiB (default: 64)
   --output-dir <dir>        Output directory (default: os/mobile/out/images)
   -h, --help                Show this help
@@ -51,6 +53,7 @@ while [[ $# -gt 0 ]]; do
     --kernel) KERNEL_IMAGE="${2:?}"; shift 2 ;;
     --osmund-bin) OSMUND_BIN="${2:?}"; shift 2 ;;
     --telephony-bin) TELEPHONY_BIN="${2:?}"; shift 2 ;;
+    --camera-bin) CAMERA_BIN="${2:?}"; shift 2 ;;
     --rootfs-size-mb) ROOTFS_SIZE_MB="${2:?}"; shift 2 ;;
     --output-dir) OUTPUT_DIR="${2:?}"; shift 2 ;;
     -h|--help) usage; exit 0 ;;
@@ -181,6 +184,16 @@ fi
 # Calls, texts and contacts. /usr/lib/osmund/telephony starts it.
 if [[ -n "${TELEPHONY_BIN}" ]]; then
   install -m 0755 "${TELEPHONY_BIN}" "${ROOTFS_DIR}/usr/local/bin/osmund-telephony"
+fi
+
+# Photos and video. /usr/lib/osmund/camera starts it. The sensor's settings files are Google's and
+# made from each owner's own factory image (osmund-camera-settings): never in an image.
+if [[ -n "${CAMERA_BIN}" ]]; then
+  install -m 0755 "${CAMERA_BIN}" "${ROOTFS_DIR}/usr/local/bin/osmund-camera"
+fi
+if [[ -e "${ROOTFS_DIR}/usr/lib/firmware/osmund/camera" ]]; then
+  echo "error: the camera's settings files must not be in an image" >&2
+  exit 1
 fi
 
 # 2. Create real executable `/init` inside initramfs (mounts proc/sys/dev, mounts ext4 rootfs, runs osmund-mobile)

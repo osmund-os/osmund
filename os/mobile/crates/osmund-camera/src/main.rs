@@ -1,10 +1,11 @@
 //! `osmund-camera`: see `--help`.
 
+use osmund_camera::control;
 use osmund_camera::develop::{self, Look};
 use osmund_camera::jpeg;
 use osmund_camera::lens::{self, Lens, LENSES};
 use osmund_camera::raw::{self, Bayer};
-use osmund_camera::serve::{fresh_name, write_whole, Next, Serve};
+use osmund_camera::serve::{fresh_name, tidy, write_whole, Next, Serve};
 use osmund_camera::source::{Camera, Saved, Source};
 use serde_json::{json, Value};
 use std::io::BufRead;
@@ -16,8 +17,12 @@ const HELP: &str = "osmund-camera: photos, video and a live picture from raw sen
 
   osmund-camera list
   osmund-camera capture [--lens 0.7x] [--out FILE] [--raw FILE] [--ev N]
-  osmund-camera serve [--lens 0.7x] [--live DIR] [--photos DIR]
-      commands on standard input, events on standard output, one JSON object a line
+  osmund-camera serve [--lens 0.7x] [--live DIR] [--photos DIR] [--sharp] [--control]
+      commands on standard input, events on standard output, one JSON object a line;
+      with --control, commands come through tell instead
+  osmund-camera tell photo | record | stop | quit | lens NAME | ev NUMBER [--live DIR]
+  osmund-camera check [--lens 0.7x] [--pattern 2] [--seconds 5] [--raw FILE]
+      for bringing a camera up: counts the pictures that arrive and keeps the last one raw
   osmund-camera develop RAW --size WxH [--stride N] [--bayer rggb] [--frame N]
       [--out FILE] [--black 64] [--gain N] [--corners N] [--turn 0-3] [--small]
 
@@ -100,29 +105,34 @@ fn photos_dir(args: &Args) -> PathBuf {
         })
 }
 
-fn nodes(lens: &Lens) -> Option<lens::Nodes> {
-    lens::find(Path::new("/sys/class/video4linux"), Path::new("/dev"), lens)
-}
-
-fn pick(name: &str) -> Result<(&'static Lens, lens::Nodes), String> {
+/// Finds a lens, or says plainly why there is no picture.
+fn pick(name: &str) -> Result<(&'static Lens, lens::Found), String> {
     let l = LENSES
         .iter()
         .find(|l| l.name == name)
         .ok_or_else(|| format!("Linux has no driver for the {name} lens yet"))?;
-    let n = nodes(l)
+    let found = lens::find(l)?
         .ok_or_else(|| format!("The {name} lens isn't running: its driver isn't loaded"))?;
-    Ok((l, n))
+    Ok((l, found))
 }
 
 fn list() -> Value {
+    let mut trouble = None;
     let lenses: Vec<Value> = LENSES
         .iter()
         .map(|l| {
-            json!({"lens": l.name, "sensor": l.sensor, "ready": nodes(l).is_some(),
+            let ready = match lens::find(l) {
+                Ok(f) => f.is_some(),
+                Err(e) => {
+                    trouble = Some(e);
+                    false
+                }
+            };
+            json!({"lens": l.name, "sensor": l.sensor, "ready": ready,
                    "photo": [l.photo.0, l.photo.1], "live": [l.live.0 / 2, l.live.1 / 2]})
         })
         .collect();
-    json!({"ok": true, "camera_allowed": allowed().is_ok(), "lenses": lenses})
+    json!({"ok": true, "camera_allowed": allowed().is_ok(), "lenses": lenses, "error": trouble})
 }
 
 fn look_for(l: &Lens) -> Look {
@@ -172,14 +182,47 @@ fn capture(args: &Args) -> Result<Value, String> {
     let light = if let Some(from) = args.value("--from") {
         photo(&mut saved(args, from)?, &Look::default(), ev, raw_out, &out)?
     } else {
-        let (l, n) = pick(args.value("--lens").unwrap_or("0.7x"))?;
-        let camera = Camera::new(l, &n);
+        let (l, found) = pick(args.value("--lens").unwrap_or("0.7x"))?;
+        let camera = Camera::open(l, found)?;
         let mut live = camera.start(l.photo, None, 0.125)?;
         photo(&mut live, &look_for(l), ev, raw_out, &out)?
     };
     Ok(
         json!({"ok": true, "path": out, "seconds_of_light": light.0, "amplification": light.1,
               "took_ms": started.elapsed().as_millis() as u64}),
+    )
+}
+
+fn check(args: &Args) -> Result<Value, String> {
+    allowed()?;
+    let (l, found) = pick(args.value("--lens").unwrap_or("0.7x"))?;
+    let mut camera = Camera::open(l, found)?;
+    camera.pattern = args.number("--pattern")?.unwrap_or(0);
+    let seconds: f32 = args.number("--seconds")?.unwrap_or(5.0f32).clamp(1.0, 60.0);
+    let mut live = camera.start(l.live, None, 1.0 / 30.0)?;
+    let started = Instant::now();
+    let (mut count, mut last, mut trouble) = (0u32, None, None);
+    while started.elapsed().as_secs_f32() < seconds {
+        match live.frame() {
+            Ok(f) => {
+                count += 1;
+                last = Some(f);
+            }
+            Err(e) => {
+                trouble = Some(e);
+                break;
+            }
+        }
+    }
+    let took = started.elapsed().as_secs_f32();
+    drop(live);
+    let meter = last.as_ref().map(|f| develop::meter(f, l.black));
+    if let (Some(f), Some(p)) = (&last, args.value("--raw")) {
+        write_whole(Path::new(p), &raw::pack10(f, default_stride(f.width)))?;
+    }
+    Ok(
+        json!({"ok": trouble.is_none(), "pictures": count, "seconds": took, "error": trouble,
+              "width": l.live.0, "height": l.live.1, "mean": meter.map(|m| m.mean), "clipped": meter.map(|m| m.clipped)}),
     )
 }
 
@@ -229,21 +272,59 @@ fn develop_file(args: &Args) -> Result<Value, String> {
     )
 }
 
-fn serve(args: &Args) -> Result<(), String> {
-    let live = match args.value("--live") {
-        Some(d) => PathBuf::from(d),
-        None => PathBuf::from(std::env::var_os("XDG_RUNTIME_DIR").ok_or("--live DIR is missing")?)
-            .join("osmund-camera"),
+fn live_dir(args: &Args) -> Result<PathBuf, String> {
+    match (args.value("--live"), std::env::var_os("XDG_RUNTIME_DIR")) {
+        (Some(d), _) => Ok(d.into()),
+        (None, Some(d)) => Ok(PathBuf::from(d).join("osmund-camera")),
+        _ => Err("--live DIR is missing".to_owned()),
+    }
+}
+
+fn tell(args: &Args) -> Result<Value, String> {
+    let word = |n: usize| {
+        args.0
+            .get(n)
+            .map(String::as_str)
+            .filter(|a| !a.starts_with("--"))
     };
+    let command = match (word(1), word(2)) {
+        (Some(c @ ("photo" | "record" | "stop" | "quit")), None) => json!({"do": c}),
+        (Some("lens"), Some(name)) => json!({"do": "lens", "lens": name}),
+        (Some("ev"), Some(v)) => {
+            json!({"do": "ev", "value": v.parse::<f64>().map_err(|_| "ev needs a number")?})
+        }
+        _ => return Err("tell photo, record, stop, quit, lens NAME or ev NUMBER".to_owned()),
+    };
+    control::tell(&live_dir(args)?, &command.to_string())?;
+    Ok(json!({"ok": true}))
+}
+
+fn serve(args: &Args) -> Result<(), String> {
+    let live = live_dir(args)?;
     std::fs::create_dir_all(&live).map_err(|e| format!("{}: {e}", live.display()))?;
     let (send, commands) = std::sync::mpsc::channel();
-    std::thread::spawn(move || {
-        for line in std::io::stdin().lock().lines().map_while(Result::ok) {
-            if send.send(line).is_err() {
-                break;
+    let control = if args.has("--control") {
+        match control::listen(&live, send) {
+            Ok(c) => Some(c),
+            Err(e) => {
+                println!(
+                    "{}",
+                    json!({"event": "error", "message": e, "stopped": true})
+                );
+                return Err(e);
             }
         }
-    });
+    } else {
+        std::thread::spawn(move || {
+            for line in std::io::stdin().lock().lines().map_while(Result::ok) {
+                if send.send(line).is_err() {
+                    break;
+                }
+            }
+        });
+        None
+    };
+    tidy(&live);
     let mut out = std::io::stdout();
     let mut s = Serve {
         out: &mut out,
@@ -251,6 +332,7 @@ fn serve(args: &Args) -> Result<(), String> {
         photos: photos_dir(args),
         ev: 0.0,
         count: 0,
+        step: if args.has("--sharp") { 1 } else { 2 },
         allowed,
     };
 
@@ -275,8 +357,8 @@ fn serve(args: &Args) -> Result<(), String> {
         let mut light = None;
         'lens: loop {
             allowed()?;
-            let (l, n) = pick(&name)?;
-            let (camera, look) = (Camera::new(l, &n), look_for(l));
+            let (l, found) = pick(&name)?;
+            let (camera, look) = (Camera::open(l, found)?, look_for(l));
             s.say(&json!({"event": "ready", "lens": l.name}))?;
             loop {
                 let mut source = camera.start(l.live, light, 1.0 / 24.0)?;
@@ -304,9 +386,8 @@ fn serve(args: &Args) -> Result<(), String> {
             }
         }
     })();
-    for i in 0..3 {
-        let _ = std::fs::remove_file(s.live.join(format!("live-{i}.ppm")));
-    }
+    tidy(&s.live);
+    drop(control);
     if let Err(e) = &result {
         let _ = s.say(&json!({"event": "error", "message": e, "stopped": true}));
     }
@@ -319,6 +400,8 @@ fn main() -> ExitCode {
         Some("list") => Ok(list()),
         Some("capture") => capture(&args),
         Some("develop") => develop_file(&args),
+        Some("tell") => tell(&args),
+        Some("check") => check(&args),
         Some("serve") => {
             return if serve(&args).is_ok() {
                 ExitCode::SUCCESS

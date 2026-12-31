@@ -34,10 +34,12 @@ jobs:
         with:
           components: rustfmt, clippy
 
-      - name: Verify zero unsafe code in os/mobile
+      - name: Verify unsafe code is only in the camera's one named file
         run: |
-          if grep -rnE '(^|[^[:alnum:]_])unsafe[[:space:]]*(\{|fn\b|impl\b|trait\b)' os/mobile/crates/; then
-            echo "ERROR: unsafe code is forbidden in os/mobile/crates" >&2
+          # src/sys.rs asks the kernel's camera drivers for things: ioctl and mmap.
+          allowed='os/mobile/crates/osmund-camera/src/sys\.rs'
+          if grep -rnE '(^|[^[:alnum:]_])unsafe[[:space:]]*(\{|fn\b|impl\b|trait\b)' os/mobile/crates/ | grep -vE "^${allowed}:"; then
+            echo "ERROR: unsafe code is forbidden in os/mobile/crates outside the one named file" >&2
             exit 1
           fi
 

@@ -21,16 +21,20 @@ const HEAD: usize = 224;
 
 impl Avi {
     pub fn create(path: &Path, width: usize, height: usize) -> io::Result<Self> {
-        let mut file = File::options().write(true).create_new(true).open(path)?;
-        file.write_all(&[0; HEAD])?;
-        Ok(Self {
+        let file = File::options().write(true).create_new(true).open(path)?;
+        let mut new = Self {
             file,
             at: HEAD as u64,
             index: Vec::new(),
             biggest: 0,
             width: width as u32,
             height: height as u32,
-        })
+        };
+        // A true head from the start: a recording cut off by a flat battery still opens. It guesses
+        // the speed and promises more pictures than will come; `finish` puts that right.
+        let head = new.head(9000, 66_667, FULL, FULL);
+        new.file.write_all(&head)?;
+        Ok(new)
     }
 
     pub fn frames(&self) -> usize {
@@ -56,30 +60,12 @@ impl Avi {
         Ok(())
     }
 
-    /// Writes the index and the head, with the speed the frames really came at.
-    pub fn finish(mut self, seconds: f64) -> io::Result<()> {
-        let n = self.index.len() as u32;
-        let micros = if n > 0 {
-            (seconds * 1e6 / f64::from(n)).clamp(1.0, 1e7) as u32
-        } else {
-            33_333
-        };
-        let mut idx = Vec::with_capacity(self.index.len() * 16 + 8);
-        idx.extend(b"idx1");
-        idx.extend((n * 16).to_le_bytes());
-        for (at, len) in &self.index {
-            idx.extend(b"00dc");
-            idx.extend(0x10u32.to_le_bytes());
-            idx.extend(at.to_le_bytes());
-            idx.extend(len.to_le_bytes());
-        }
-        self.file.write_all(&idx)?;
-        let end = self.at + idx.len() as u64;
-
+    /// The start of the file: `n` pictures of `micros` each, the last ending at `at`, the file at `end`.
+    fn head(&self, n: u32, micros: u32, at: u64, end: u64) -> Vec<u8> {
         let mut h: Vec<u8> = Vec::with_capacity(HEAD);
         let words = |h: &mut Vec<u8>, v: &[u32]| v.iter().for_each(|x| h.extend(x.to_le_bytes()));
         h.extend(b"RIFF");
-        words(&mut h, &[end as u32 - 8]);
+        words(&mut h, &[(end - 8) as u32]);
         h.extend(b"AVI LIST");
         words(&mut h, &[192]);
         h.extend(b"hdrlavih");
@@ -131,9 +117,33 @@ impl Avi {
         h.extend(b"MJPG");
         words(&mut h, &[self.width * self.height * 3, 0, 0, 0, 0]);
         h.extend(b"LIST");
-        words(&mut h, &[(self.at - (HEAD as u64 - 4)) as u32]);
+        words(&mut h, &[(at - (HEAD as u64 - 4)) as u32]);
         h.extend(b"movi");
         debug_assert_eq!(h.len(), HEAD);
+        h
+    }
+
+    /// Writes the index and the head, with the speed the frames really came at.
+    pub fn finish(mut self, seconds: f64) -> io::Result<()> {
+        let n = self.index.len() as u32;
+        let micros = if n > 0 {
+            (seconds * 1e6 / f64::from(n)).clamp(1.0, 1e7) as u32
+        } else {
+            33_333
+        };
+        let mut idx = Vec::with_capacity(self.index.len() * 16 + 8);
+        idx.extend(b"idx1");
+        idx.extend((n * 16).to_le_bytes());
+        for (at, len) in &self.index {
+            idx.extend(b"00dc");
+            idx.extend(0x10u32.to_le_bytes());
+            idx.extend(at.to_le_bytes());
+            idx.extend(len.to_le_bytes());
+        }
+        self.file.write_all(&idx)?;
+        let end = self.at + idx.len() as u64;
+
+        let h = self.head(n, micros, self.at, end);
         self.file.seek(SeekFrom::Start(0))?;
         self.file.write_all(&h)?;
         self.file.sync_all()

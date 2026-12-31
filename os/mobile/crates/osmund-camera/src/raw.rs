@@ -39,6 +39,73 @@ pub struct Raw {
     pub data: Vec<u16>,
 }
 
+/// How a driver lays samples out in memory.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Packing {
+    /// Ten bits, four samples in five bytes, as on the wire: the phone's
+    Ten,
+    /// Eight bits a sample
+    Eight,
+    /// Ten bits in the low end of two bytes
+    Words,
+}
+
+impl Packing {
+    /// Bytes of picture in a line.
+    pub fn line(self, width: usize) -> usize {
+        match self {
+            Self::Ten => packed_line(width),
+            Self::Eight => width,
+            Self::Words => width * 2,
+        }
+    }
+
+    pub fn unpack(
+        self,
+        bytes: &[u8],
+        width: usize,
+        height: usize,
+        stride: usize,
+        bayer: Bayer,
+    ) -> Result<Raw, String> {
+        if self == Self::Ten {
+            return unpack10(bytes, width, height, stride, bayer);
+        }
+        let line = self.line(width);
+        if width < 2
+            || height < 2
+            || !width.is_multiple_of(2)
+            || !height.is_multiple_of(2)
+            || stride < line
+        {
+            return Err(format!(
+                "a {width}x{height} frame at {stride} bytes a line isn't whole Bayer cells"
+            ));
+        }
+        if bytes.len() < stride * (height - 1) + line {
+            return Err(format!("the frame has only {} bytes", bytes.len()));
+        }
+        let lines = (0..height).map(|y| &bytes[y * stride..y * stride + line]);
+        let data = if self == Self::Eight {
+            lines
+                .flatten()
+                .map(|&b| u16::from(b) << 2 | u16::from(b) >> 6)
+                .collect()
+        } else {
+            lines
+                .flat_map(|l| l.as_chunks::<2>().0)
+                .map(|&w| u16::from_le_bytes(w).min(1023))
+                .collect()
+        };
+        Ok(Raw {
+            width,
+            height,
+            bayer,
+            data,
+        })
+    }
+}
+
 /// Bytes of picture in a packed ten-bit line, before the padding.
 pub fn packed_line(width: usize) -> usize {
     (width * 5).div_ceil(4)

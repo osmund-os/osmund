@@ -4,12 +4,26 @@
 use crate::avi::Avi;
 use crate::develop::{self, Look, Picture};
 use crate::jpeg;
+use crate::png;
 use crate::source::Source;
 use serde_json::{json, Value};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, TryRecvError};
 use std::time::Instant;
+
+/// Live pictures left lying for a shell that is slow to open them
+const KEEP: u64 = 6;
+
+/// Throws away live pictures from this run or one that was cut off.
+pub fn tidy(live: &Path) {
+    for e in std::fs::read_dir(live).into_iter().flatten().flatten() {
+        let name = e.file_name().to_string_lossy().into_owned();
+        if name.starts_with("live-") && (name.ends_with(".png") || name.ends_with(".part")) {
+            let _ = std::fs::remove_file(e.path());
+        }
+    }
+}
 
 /// Why the live loop stopped.
 #[derive(Debug, PartialEq)]
@@ -26,6 +40,8 @@ pub struct Serve<'a, W: Write> {
     pub photos: PathBuf,
     pub ev: f32,
     pub count: u64,
+    /// How many of the sensor's 2x2 cells make one live dot, across: 1 is sharp, 2 is light
+    pub step: usize,
     /// The Camera switch: asked again and again while pictures run
     pub allowed: fn() -> Result<(), String>,
 }
@@ -104,10 +120,13 @@ impl<W: Write> Serve<'_, W> {
     }
 
     fn show(&mut self, p: &Picture) -> Result<(), String> {
-        let path = self.live.join(format!("live-{}.ppm", self.count % 3));
-        let mut bytes = format!("P6\n{} {}\n255\n", p.width, p.height).into_bytes();
-        bytes.extend(&p.rgb);
-        write_whole(&path, &bytes)?;
+        // A new name each time: the shell remembers pictures by name
+        let name = |n: u64| self.live.join(format!("live-{n}.png"));
+        let path = name(self.count);
+        write_whole(&path, &png::encode(p))?;
+        if self.count >= KEEP {
+            let _ = std::fs::remove_file(name(self.count - KEEP));
+        }
         self.count += 1;
         self.say(&json!({"event": "frame", "path": path, "width": p.width, "height": p.height}))
     }
@@ -213,25 +232,28 @@ impl<W: Write> Serve<'_, W> {
                 None => (m.red_gain, m.blue_gain),
             };
             balance = Some(b);
-            let picture = develop::develop_small(
-                &raw,
-                &Look {
-                    balance: Some(b),
-                    ..*look
-                },
-                1,
-            );
+            let look = Look {
+                balance: Some(b),
+                ..*look
+            };
+            let small = (film.is_none() || self.step > 1)
+                .then(|| develop::develop_small(&raw, &look, self.step));
+            let mut sharp = None;
             if let Some((avi, path, _)) = film.as_mut() {
+                let picture = develop::develop_small(&raw, &look, 1);
                 let bytes = jpeg::encode(&picture, 82)?;
                 avi.add(&bytes)
                     .map_err(|e| format!("{}: {e}", path.display()))?;
+                sharp = Some(picture);
                 if avi.is_full() {
                     if let Some((avi, path, since)) = film.take() {
                         self.close(avi, &path, since)?;
                     }
                 }
             }
-            self.show(&picture)?;
+            if let Some(p) = small.or(sharp) {
+                self.show(&p)?;
+            }
         }
     }
 }

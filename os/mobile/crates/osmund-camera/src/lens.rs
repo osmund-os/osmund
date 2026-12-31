@@ -1,20 +1,25 @@
 //! The phone's lenses, and which of them this kernel can use right now.
 
-use crate::raw::Bayer;
+use crate::media::{self, Graph, Link};
+use crate::raw::{Bayer, Packing};
+use crate::sys::Device;
 use std::path::{Path, PathBuf};
 
 /// How a lens is wired and what its sensor can do.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct Lens {
     /// The name the camera app uses
     pub name: &'static str,
-    /// The start of the sensor's name in the kernel
+    /// The camera receiver's kernel driver
+    pub driver: &'static str,
+    /// The start of the sensor's name in the kernel, and of the video node's
     pub sensor: &'static str,
-    /// The camera receiver it is wired to
-    pub link: u32,
+    pub video: &'static str,
     pub bayer: Bayer,
+    pub packing: Packing,
+    /// The picture on the wire (a MEDIA_BUS_FMT number) and in memory (a V4L2 fourcc)
     pub bus_code: u32,
-    pub fourcc: &'static str,
+    pub fourcc: [u8; 4],
     pub photo: (usize, usize),
     pub live: (usize, usize),
     pub black: u16,
@@ -26,51 +31,57 @@ pub struct Lens {
 /// have none yet, and the main one (GN1) waits for its own bring-up.
 pub const LENSES: &[Lens] = &[Lens {
     name: "0.7x",
+    driver: "gs201-csis",
     sensor: "imx386",
-    link: 1,
+    video: "gs201-csis-wdma",
     bayer: Bayer::Rggb,
+    packing: Packing::Ten,
     bus_code: 0x300f,
-    fourcc: "pRAA",
+    fourcc: *b"pRAA",
     photo: (4032, 3016),
     live: (2016, 1508),
     black: 64,
     turns: 3,
 }];
 
-/// The device files of a lens.
+/// A lens the kernel has now: its media device and the way its pictures go.
 #[derive(Clone, Debug)]
-pub struct Nodes {
-    pub sensor: PathBuf,
-    pub receiver: PathBuf,
-    pub video: PathBuf,
+pub struct Found {
+    pub media: PathBuf,
+    pub graph: Graph,
+    pub route: Vec<Link>,
 }
 
-/// Looks a lens up under `/sys/class/video4linux`.
-pub fn find(sys: &Path, dev: &Path, lens: &Lens) -> Option<Nodes> {
-    let mut nodes: Vec<(String, String, PathBuf)> = Vec::new();
-    for e in std::fs::read_dir(sys).ok()?.flatten() {
-        let node = e.file_name().to_string_lossy().into_owned();
-        let name = std::fs::read_to_string(e.path().join("name"))
-            .unwrap_or_default()
-            .trim()
-            .to_owned();
-        let parent = std::fs::canonicalize(e.path().join("device")).unwrap_or_default();
-        nodes.push((node, name, parent));
+/// Looks through `/dev/media*` for a lens. None when there is no such camera; an error when there
+/// is one we may not open.
+pub fn find(lens: &Lens) -> Result<Option<Found>, String> {
+    let mut names: Vec<PathBuf> = std::fs::read_dir("/dev")
+        .map_err(|e| format!("/dev: {e}"))?
+        .flatten()
+        .filter(|e| e.file_name().to_string_lossy().starts_with("media"))
+        .map(|e| e.path())
+        .collect();
+    names.sort();
+    let mut refused = None;
+    for media in names {
+        match look(&media, lens) {
+            Ok(Some(f)) => return Ok(Some(f)),
+            Ok(None) => {}
+            Err(e) => refused = Some(format!("{}: {e}", media.display())),
+        }
     }
-    let receiver_name = format!("gs201-csis link {}", lens.link);
-    let sensor = nodes
-        .iter()
-        .find(|n| n.0.starts_with("v4l-subdev") && n.1.split(' ').next() == Some(lens.sensor))?;
-    let receiver = nodes
-        .iter()
-        .find(|n| n.0.starts_with("v4l-subdev") && n.1 == receiver_name)?;
-    // The video node of the same receiver
-    let video = nodes.iter().find(|n| {
-        n.0.starts_with("video") && n.1.starts_with("gs201-csis-wdma") && n.2 == receiver.2
-    })?;
-    Some(Nodes {
-        sensor: dev.join(&sensor.0),
-        receiver: dev.join(&receiver.0),
-        video: dev.join(&video.0),
-    })
+    refused.map_or(Ok(None), Err)
+}
+
+fn look(media: &Path, lens: &Lens) -> std::io::Result<Option<Found>> {
+    let d = Device::open(media)?;
+    if media::driver(&d)? != lens.driver {
+        return Ok(None);
+    }
+    let graph = Graph::read(&d)?;
+    Ok(graph.route(lens.sensor, lens.video).map(|route| Found {
+        media: media.to_owned(),
+        graph,
+        route,
+    }))
 }

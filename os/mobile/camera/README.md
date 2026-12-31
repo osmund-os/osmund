@@ -1,25 +1,45 @@
 # Pixel 6 Pro cameras
 
-Status: built on the laptop, **never run on the phone**. The first target is the ultrawide (0.7x).
+Status: built and tested on the laptop, **never run on the phone**. The first target is the ultrawide (0.7x).
 
 | Path | What | Licence |
 |---|---|---|
 | [FINDINGS.md](FINDINGS.md) | How the four cameras are wired, with sources | MIT |
 | [RUNBOOK.md](RUNBOOK.md) | The steps to run on the phone, in order | MIT |
 | [INTERFACE.md](INTERFACE.md) | How the camera app talks to `osmund-camera` | MIT |
-| `../crates/osmund-camera` | Capture, develop, JPEG, video, live picture. Rust, ours | MIT |
+| `../crates/osmund-camera` | Capture, develop, JPEG, video, live picture, and the settings maker. Rust, ours | MIT |
 | `patches/` | Two kernel patches for 7.3.0-rc6-osmund | GPL-2.0, credit in each |
 | `overlays/` | The device tree for the ultrawide | GPL-2.0 |
 | `probe/` | A read-only safety check, a kernel module | GPL-2.0, ours |
 
-## Not ours, for Jordan to decide
+`osmund-camera` talks to the kernel itself: no v4l-utils, no libcamera. The kernel calls, and the crate's only unsafe
+code, are in `src/sys.rs`, written from the kernel's headers; CI names that one file. It uses two Rust libraries,
+`libc` and `serde_json`.
 
-- **Kernel drivers already in our kernel tree**, GPL, from the Omarchy Mobile kernel: `gs201-csis`,
-  `phy-gs201-mipi-dcphy-rx`, `imx386`. Used unchanged. `slg51000-regulator` is mainline's (Dialog), patched here.
-- **`v4l2-ctl`** from Ubuntu's `v4l-utils` package (GPL, run as a separate program). `osmund-camera` needs it on the
-  phone: CI allows no unsafe Rust in `os/mobile/crates`, and direct camera calls need some.
-- **Google's settings for the sensor and the receiver** (two small files made from the phone's own factory image).
-  Without them the sensor does not start. They stay in `~/.cache/osmund-raven/private/camera`, are never committed,
-  and must not be shipped in a public image. They were made with Omarchy Mobile's MIT `extract-camera-data`, run as is.
-- **libcamera is not used.** It would bring autofocus, better colour tools and other apps' support, at the price of
-  patches to it that are not ours.
+## The settings files, once for each phone
+
+The sensor and the receiver need two small files of settings that Google has not published. Each owner makes them on
+their own computer from their own phone's factory image:
+
+    cargo run --release --manifest-path os/mobile/Cargo.toml -p osmund-camera --bin osmund-camera-settings -- \
+      --from raven-...-factory-....zip --out ~/my-phone-camera
+
+It takes about 25 seconds and needs 650 MB free for a moment. Copy the two files to `/usr/lib/firmware/osmund/camera` on
+that phone. They are Google's: never commit them, and never put them in an image (the image script stops if they are).
+
+It reads the zip, the disk image and the library with code of our own, then works two small functions of the library
+through in an interpreter of our own; the library never runs. An unknown version of the library gives a plain error.
+Checked with CP3A.261005.002.A1 (2026-12-31) against files made earlier by another project's tool with a full emulator:
+the receiver's file is identical, and so are three of the sensor's four picture sizes. In the fourth, 4032x2272, ours is
+the right one: the library picks it by the chip's revision, which the other tool misread. We don't use that size.
+
+## Tests
+
+    cargo test --manifest-path os/mobile/Cargo.toml -p osmund-camera
+    os/mobile/tests/camera-vm-test.sh [KERNEL]     # against the kernel's vimc and vivid, in a virtual machine
+    os/mobile/tests/test-phone-camera.sh OSMUND-SHELL OSMUND-CAMERA     # the app itself, without a screen
+
+## Not ours
+
+Three kernel drivers already in our kernel tree, GPL, from the Omarchy Mobile kernel, used unchanged: `gs201-csis`,
+`phy-gs201-mipi-dcphy-rx` and `imx386`. `slg51000-regulator` is mainline's (Dialog), patched here.

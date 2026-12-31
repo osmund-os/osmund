@@ -1,10 +1,10 @@
 use osmund_camera::avi::Avi;
 use osmund_camera::develop::{self, Look};
 use osmund_camera::exposure::{self, Exposure, Limits};
-use osmund_camera::raw::{self, Bayer};
+use osmund_camera::jpeg;
+use osmund_camera::raw::{self, Bayer, Packing};
 use osmund_camera::serve::{date, Next, Serve};
-use osmund_camera::source::{Saved, Source};
-use osmund_camera::{jpeg, lens};
+use osmund_camera::source::{self, Saved, Source};
 use serde_json::Value;
 use std::path::PathBuf;
 use std::sync::mpsc::channel;
@@ -209,6 +209,12 @@ fn a_video_file_adds_up() {
     for n in 1..=3usize {
         a.add(&vec![n as u8; 10 + n]).unwrap();
     }
+    // Cut off now, it would still say what it is
+    let cut = std::fs::read(&path).unwrap();
+    assert_eq!(
+        (&cut[..4], &cut[8..12], &cut[112..116], &cut[220..228]),
+        (&b"RIFF"[..], &b"AVI "[..], &b"MJPG"[..], &b"movi00dc"[..])
+    );
     a.finish(0.1).unwrap();
     let b = std::fs::read(&path).unwrap();
     let word = |i: usize| u32::from_le_bytes(b[i..i + 4].try_into().unwrap()) as usize;
@@ -234,35 +240,6 @@ fn dates() {
     assert_eq!(date(0), (1970, 1, 1));
     assert_eq!(date(19_782), (2024, 2, 29));
     assert_eq!(date(20_818), (2026, 12, 31));
-}
-
-#[test]
-fn a_lens_is_found_only_with_all_its_parts() {
-    let d = folder("sys");
-    let (sys, csis) = (d.join("class"), d.join("csis"));
-    std::fs::create_dir_all(&csis).unwrap();
-    let node = |n: &str, name: &str, parent: &str| {
-        std::fs::create_dir_all(sys.join(n)).unwrap();
-        std::fs::create_dir_all(d.join(parent)).unwrap();
-        std::fs::write(sys.join(n).join("name"), format!("{name}\n")).unwrap();
-        std::os::unix::fs::symlink(d.join(parent), sys.join(n).join("device")).unwrap();
-    };
-    let find = || lens::find(&sys, "/dev".as_ref(), &lens::LENSES[0]);
-    node("v4l-subdev4", "imx386 0-001a", "i2c");
-    node("v4l-subdev3", "gs201-csis link 1", "csis");
-    node("video1", "gs201-csis-wdma0", "another");
-    assert!(find().is_none(), "another receiver's video node");
-    node("video2", "gs201-csis-wdma0", "csis");
-    let n = find().unwrap();
-    assert_eq!(
-        (n.sensor, n.receiver, n.video),
-        (
-            "/dev/v4l-subdev4".into(),
-            "/dev/v4l-subdev3".into(),
-            "/dev/video2".into()
-        )
-    );
-    std::fs::remove_dir_all(d).unwrap();
 }
 
 fn pretend_camera() -> Saved {
@@ -328,6 +305,7 @@ fn live_pictures_video_and_commands() {
         photos: d.join("p"),
         ev: 0.0,
         count: 0,
+        step: 1,
         allowed: || Ok(()),
     };
     let next = s.run(&mut source, &Look::default(), &commands).unwrap();
@@ -343,8 +321,8 @@ fn live_pictures_video_and_commands() {
     assert!(std::fs::read(of("video")[0]["path"].as_str().unwrap())
         .unwrap()
         .starts_with(b"RIFF"));
-    let live = std::fs::read(of("frame")[0]["path"].as_str().unwrap()).unwrap();
-    assert!(live.starts_with(b"P6\n32 24\n255\n") && live.len() == 13 + 32 * 24 * 3);
+    let live = std::fs::read(of("frame").last().unwrap()["path"].as_str().unwrap()).unwrap();
+    assert!(live.starts_with(b"\x89PNG") && live.len() > 32 * 24 * 3);
     std::fs::remove_dir_all(d).unwrap();
 }
 
@@ -369,6 +347,7 @@ fn switching_the_camera_off_stops_it_and_keeps_the_video() {
         photos: d.clone(),
         ev: 0.0,
         count: 0,
+        step: 1,
         allowed,
     };
     assert_eq!(
@@ -381,104 +360,81 @@ fn switching_the_camera_off_stops_it_and_keeps_the_video() {
     std::fs::remove_dir_all(d).unwrap();
 }
 
-/// A stand-in for v4l2-ctl: remembers what was set, answers in its words, and streams one saved frame.
-const STAND_IN: &str = r#"#!/bin/sh
-dir=$(dirname "$0"); node=$(basename "$2"); shift 2
-echo "$node $*" >> "$dir/log"
-case "$1" in
---set-subdev-fmt) echo "$2" | tr ',' '\n' > "$dir/$node.pad" ;;
---get-subdev-fmt) . "$dir/$node.pad"
-  printf 'ioctl: VIDIOC_SUBDEV_G_FMT (pad=0)\n\tWidth/Height      : %s/%s\n\tMediabus Code     : %s (MEDIA_BUS_FMT_SRGGB10_1X10)\n' "$width" "$height" "$code" ;;
---set-fmt-video) echo "$2" | tr ',' '\n' > "$dir/video.fmt" ;;
---get-fmt-video) . "$dir/video.fmt"
-  printf "Format Video Capture:\n\tWidth/Height      : %s/%s\n\tPixel Format      : '%s' (10-bit Bayer RGRG/GBGB Packed)\n\tBytes per Line    : 2560\n\tSize Image        : %s\n" "$width" "$height" "$pixelformat" $((2560 * height)) ;;
---list-ctrls) cat <<X
-
-User Controls
-
-                       exposure 0x00980911 (int)    : min=1 max=3588 step=1 default=1789 value=1789
-
-Image Source Controls
-
-              vertical_blanking 0x009e0901 (int)    : min=291 max=64027 step=1 default=2090 value=2090
-            horizontal_blanking 0x009e0902 (int)    : min=2280 max=2280 step=1 default=2280 value=2280 flags=read-only
-                  analogue_gain 0x009e0903 (int)    : min=0 max=480 step=1 default=0 value=0
-
-Image Processing Controls
-
-                     pixel_rate 0x009f0902 (int64)  : min=1 max=2147483647 step=1 default=463872000 value=463872000 flags=read-only
-                   test_pattern 0x009f0903 (menu)   : min=0 max=4 default=0 value=2 (Colour Bars)
-X
-  ;;
---set-ctrl) ;;
---stream-mmap=4) while cat "$dir/frame.raw"; do sleep 0.01; done ;;
-*) echo "unknown option" >&2; exit 1 ;;
-esac
-"#;
+#[test]
+fn a_frame_gets_exactly_the_time_it_may_take() {
+    // The IMX386's half size: 4296 clocks a line at 463.872 MHz is 9.26 us, and 1/24 s is 4499 of them
+    assert_eq!(
+        source::blank_lines(4296.0 / 463_872_000.0, 1508, 1.0 / 24.0),
+        2991
+    );
+}
 
 #[test]
-fn the_whole_camera_path_against_a_stand_in_driver() {
-    use osmund_camera::source::Camera;
-    use std::os::unix::fs::PermissionsExt;
-    let d = folder("standin");
-    let tool = d.join("v4l2-ctl");
-    std::fs::write(&tool, STAND_IN).unwrap();
-    std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755)).unwrap();
-    let scene = develop::pretend(2016, 1508, Bayer::Rggb, |x, _| {
-        [0.02, 0.02 + (x / 1008) as f32 * 0.02, 0.02]
-    });
-    std::fs::write(d.join("frame.raw"), raw::pack10(&scene, 2560)).unwrap();
-
-    let nodes = lens::Nodes {
-        sensor: "/dev/s".into(),
-        receiver: "/dev/r".into(),
-        video: "/dev/v".into(),
-    };
-    let camera = Camera::with_tool(&lens::LENSES[0], &nodes, &tool);
-    let mut live = camera.start((2016, 1508), None, 1.0 / 24.0).unwrap();
-    for _ in 0..3 {
-        assert_eq!(live.frame().unwrap().data, scene.data);
-    }
-    let before = live.now();
-    assert!(
-        live.adjust(&develop::meter(&scene, 64), 0.0).unwrap(),
-        "a dark room needs more light"
-    );
-    let after = live.now();
-    assert!(
-        after.0 * after.1 > before.0 * before.1 * 3.0,
-        "{before:?} {after:?}"
-    );
-    drop(live);
-
-    let log = std::fs::read_to_string(d.join("log")).unwrap();
-    // 24 frames a second at 9.26 us a line is 4499 lines: 2991 of them blank. Colour bars off.
-    assert!(
-        log.contains("s --set-ctrl vertical_blanking=2991,test_pattern=0"),
-        "{log}"
-    );
-    assert!(log.contains("s --set-subdev-fmt pad=0,width=2016,height=1508,code=0x300f"));
-    let (gain, stream) = (
-        log.find("analogue_gain=").unwrap(),
-        log.find("--stream-mmap").unwrap(),
-    );
-    assert!(
-        gain < stream,
-        "the exposure is set before the first picture"
-    );
-
-    // No program, no driver: a plain reason, not a crash
-    let e = Camera::with_tool(&lens::LENSES[0], &nodes, &d.join("none"))
-        .start((2016, 1508), None, 0.04)
-        .err()
+fn other_layouts_fill_the_same_ten_bits() {
+    let f = Packing::Eight
+        .unpack(&[0, 255, 9, 128, 1, 9], 2, 2, 3, Bayer::Rggb)
         .unwrap();
-    assert!(e.contains("v4l-utils"), "{e}");
-    std::fs::write(
-        &tool,
-        "#!/bin/sh\necho 'VIDIOC_SUBDEV_S_FMT: failed: Broken pipe' >&2\nexit 1\n",
-    )
-    .unwrap();
-    let e = camera.start((2016, 1508), None, 0.04).err().unwrap();
-    assert!(e.contains("Broken pipe"), "{e}");
+    assert_eq!(f.data, [0, 1023, 514, 4]);
+    let f = Packing::Words
+        .unpack(&[1, 0, 0xff, 3, 0, 2, 0xff, 0xff], 2, 2, 4, Bayer::Rggb)
+        .unwrap();
+    assert_eq!(f.data, [1, 1023, 512, 1023]);
+    assert!(Packing::Words
+        .unpack(&[0; 7], 2, 2, 4, Bayer::Rggb)
+        .is_err());
+}
+
+#[test]
+fn a_live_picture_is_a_true_png() {
+    use osmund_camera::png;
+    // Wide enough for two stored blocks
+    let p = develop::Picture {
+        width: 200,
+        height: 150,
+        rgb: (0..90_000).map(|i| (i * 7 % 251) as u8).collect(),
+    };
+    let f = png::encode(&p);
+    // Made of the same picture by Python's zlib and struct: the size and the last checksums
+    assert_eq!(
+        (f.len(), &f[..8], &f[16..29]),
+        (
+            90_223,
+            &b"\x89PNG\r\n\x1a\n"[..],
+            &[0, 0, 0, 200, 0, 0, 0, 150, 8, 2, 0, 0, 0][..]
+        )
+    );
+    assert_eq!(
+        f[f.len() - 20..],
+        [
+            0x81, 0xbc, 0xb1, 0xd7, 0x9, 0x22, 0x42, 0x93, 0x0, 0x0, 0x0, 0x0, 0x49, 0x45, 0x4e,
+            0x44, 0xae, 0x42, 0x60, 0x82
+        ]
+    );
+}
+
+#[test]
+fn commands_come_through_the_socket_to_one_camera_only() {
+    use osmund_camera::control;
+    use std::os::unix::fs::PermissionsExt;
+    let d = folder("control");
+    assert_eq!(
+        control::tell(&d, "x"),
+        Err("The camera isn't open".to_owned())
+    );
+    std::fs::write(d.join("control"), "left behind").unwrap();
+    let (send, commands) = channel();
+    let c = control::listen(&d, send.clone()).unwrap();
+    assert_eq!(
+        std::fs::metadata(&d).unwrap().permissions().mode() & 0o777,
+        0o700
+    );
+    control::tell(&d, r#"{"do":"photo"}"#).unwrap();
+    assert_eq!(
+        commands.recv_timeout(Duration::from_secs(5)).unwrap(),
+        r#"{"do":"photo"}"#
+    );
+    assert!(control::listen(&d, send).is_err_and(|e| e.contains("already open")));
+    drop(c);
+    assert!(control::tell(&d, "x").is_err());
     std::fs::remove_dir_all(d).unwrap();
 }
