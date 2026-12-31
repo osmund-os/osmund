@@ -50,7 +50,7 @@ FALLBACK_TEXT_APPS = {
 def notify(title: str, body: str, urgency: str = "low"):
     if shutil.which("notify-send") and (os.environ.get("WAYLAND_DISPLAY") or os.environ.get("DISPLAY")):
         subprocess.run(
-            ["notify-send", "-a", "Obuntu Dictation", "-u", urgency, title, body],
+            ["notify-send", "-a", "OSmund Dictation", "-u", urgency, title, body],
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
         )
 

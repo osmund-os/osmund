@@ -2,18 +2,37 @@
 //! line and answers with one JSON event a line. See os/mobile/camera/INTERFACE.md.
 
 use crate::avi::Avi;
-use crate::develop::{self, Look, Picture};
+use crate::cores;
+use crate::develop::{self, Look, Meter, Picture};
+use crate::fit;
+use crate::frame::FrameFile;
 use crate::jpeg;
+use crate::live;
 use crate::png;
+use crate::raw::Raw;
 use crate::source::Source;
 use serde_json::{json, Value};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, TryRecvError};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 /// Live pictures left lying for a shell that is slow to open them
 const KEEP: u64 = 6;
+
+/// Two threads make a live picture in time, with less processor work and heat than four
+const FEW: usize = 2;
+const MANY: usize = 4;
+/// Three pictures that took longer than this, and it goes over to the many
+const LATE: Duration = Duration::from_millis(24);
+
+/// What the live picture needs from one frame to the next.
+#[derive(Default)]
+struct Studio {
+    /// The picture before it is made to fit
+    whole: Vec<u8>,
+    late: u32,
+}
 
 /// Throws away live pictures from this run or one that was cut off.
 pub fn tidy(live: &Path) {
@@ -35,7 +54,13 @@ pub enum Next {
 
 pub struct Serve<'a, W: Write> {
     pub out: &'a mut W,
-    /// Where the live pictures go: memory, not the disk
+    /// The one file the live picture is written into. Without it, each is a new PNG in `live`
+    pub frame: Option<FrameFile>,
+    /// Left and right swapped in the frame file, for a camera that faces you. Never in what is saved
+    pub mirror: bool,
+    /// The exact size the frame file's picture is wanted in; None leaves it as it is made
+    pub fit: Option<(usize, usize)>,
+    /// Where live PNGs go: memory, not the disk
     pub live: PathBuf,
     pub photos: PathBuf,
     pub ev: f32,
@@ -119,6 +144,42 @@ impl<W: Write> Serve<'_, W> {
             .map_err(|_| "nobody is listening".to_owned())
     }
 
+    /// The live picture for the frame file. Gives back the same one for a video's JPEG, if wanted.
+    fn stream(
+        &mut self,
+        frame: &mut FrameFile,
+        raw: &Raw,
+        look: &Look,
+        m: &Meter,
+        film: bool,
+        studio: &mut Studio,
+    ) -> Result<Option<Picture>, String> {
+        let since = Instant::now();
+        let (w, h) = live::size(raw, look.turns);
+        let new = self.fit.unwrap_or((w, h));
+        let threads = cores::threads(if studio.late < 3 { FEW } else { MANY });
+        let mut kept = None;
+        frame.write(new.0, new.1, |pixels| {
+            if new == (w, h) {
+                live::develop(raw, look, m, pixels, threads);
+                kept = film.then(|| live::picture(w, h, pixels));
+            } else {
+                studio.whole.resize(w * h * 4, 0);
+                live::develop(raw, look, m, &mut studio.whole, threads);
+                kept = film.then(|| live::picture(w, h, &studio.whole));
+                fit::fill((w, h), &studio.whole, new, pixels, threads);
+            }
+            if self.mirror {
+                live::mirror(new.0, pixels);
+            }
+        })?;
+        if since.elapsed() > LATE {
+            studio.late = studio.late.saturating_add(1);
+        }
+        self.count += 1;
+        Ok(kept)
+    }
+
     fn show(&mut self, p: &Picture) -> Result<(), String> {
         // A new name each time: the shell remembers pictures by name
         let name = |n: u64| self.live.join(format!("live-{n}.png"));
@@ -139,7 +200,9 @@ impl<W: Write> Serve<'_, W> {
         commands: &Receiver<String>,
     ) -> Result<Next, String> {
         let mut film: Option<(Avi, PathBuf, Instant)> = None;
-        let ended = self.watch(source, look, commands, &mut film);
+        let mut frame = self.frame.take();
+        let ended = self.watch(source, look, commands, &mut film, frame.as_mut());
+        self.frame = frame;
         // However it ended, a recording is closed properly
         if let Some((avi, path, since)) = film.take() {
             self.close(avi, &path, since)?;
@@ -165,8 +228,10 @@ impl<W: Write> Serve<'_, W> {
         look: &Look,
         commands: &Receiver<String>,
         film: &mut Option<(Avi, PathBuf, Instant)>,
+        mut frame: Option<&mut FrameFile>,
     ) -> Result<Next, String> {
         let (mut skip, mut balance) = (0, None);
+        let (mut told, mut studio) = (false, Studio::default());
         loop {
             loop {
                 let line = match commands.try_recv() {
@@ -191,6 +256,10 @@ impl<W: Write> Serve<'_, W> {
                     ("ev", _) => {
                         self.ev = v["value"].as_f64().unwrap_or(0.0).clamp(-3.0, 3.0) as f32
                     }
+                    ("size", _) => match fit::parse(v["size"].as_str().unwrap_or_default()) {
+                        Ok(size) => self.fit = Some(size),
+                        Err(e) => self.say(&json!({"event": "error", "message": e}))?,
+                    },
                     ("record", false) => {
                         let first = source.frame()?;
                         let (mut w, mut h) = (first.width / 2, first.height / 2);
@@ -236,11 +305,18 @@ impl<W: Write> Serve<'_, W> {
                 balance: Some(b),
                 ..*look
             };
-            let small = (film.is_none() || self.step > 1)
-                .then(|| develop::develop_small(&raw, &look, self.step));
-            let mut sharp = None;
+            let (mut small, mut sharp) = (None, None);
+            if let Some(f) = frame.as_deref_mut() {
+                sharp = self.stream(f, &raw, &look, &m, film.is_some(), &mut studio)?;
+                if !told {
+                    told = true;
+                    self.say(&json!({"event": "live", "path": f.path()}))?;
+                }
+            } else if film.is_none() || self.step > 1 {
+                small = Some(develop::develop_small(&raw, &look, self.step));
+            }
             if let Some((avi, path, _)) = film.as_mut() {
-                let picture = develop::develop_small(&raw, &look, 1);
+                let picture = sharp.unwrap_or_else(|| develop::develop_small(&raw, &look, 1));
                 let bytes = jpeg::encode(&picture, 82)?;
                 avi.add(&bytes)
                     .map_err(|e| format!("{}: {e}", path.display()))?;
@@ -251,9 +327,12 @@ impl<W: Write> Serve<'_, W> {
                     }
                 }
             }
-            if let Some(p) = small.or(sharp) {
-                self.show(&p)?;
+            if frame.is_none() {
+                if let Some(p) = small.or(sharp) {
+                    self.show(&p)?;
+                }
             }
+            source.done(raw);
         }
     }
 }

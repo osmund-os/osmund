@@ -15,6 +15,7 @@ Rectangle {
     Accessible.name: "Phone Settings"
     signal closeRequested()
     signal openAboutRequested()
+    signal openAssistantRequested()
 
     property string page: "root" // root | wifi | display | privacy | developer
     property bool busy: false
@@ -35,7 +36,8 @@ Rectangle {
     Process { running: true; command: ["test", "-e", "/dev/video0"]; onExited: (code, status) => settings.hasCamera = code === 0 }
 
     // Display, Layout, Privacy & Developer state
-    property string mobileLayout: "osmund" // osmund | ios | android
+    readonly property string mobileLayout: Theme.phoneId
+    function setNav(how) { layoutSetProc.command = ["/usr/lib/osmund/mobile-layout", "nav", how]; layoutSetProc.running = true; }
     property bool macRandomised: true
     property bool usbDebugging: true
     property bool wirelessDebugging: false
@@ -57,12 +59,11 @@ Rectangle {
     }
     function refreshAll() {
         settings.refreshWifi();
-        layoutStatusProc.running = true;
         devStatusProc.running = true;
     }
 
     function setMobileLayout(id) {
-        settings.mobileLayout = id;
+        Theme.phoneId = id;
         layoutSetProc.command = ["/usr/lib/osmund/mobile-layout", "set", id];
         layoutSetProc.running = true;
     }
@@ -96,6 +97,7 @@ Rectangle {
     ]
     readonly property var buttonActions: [
         { id: "volume", name: "Keep changing the volume", icon: "sound" },
+        { id: "assistant", name: "Assistant", icon: "mic" },
         { id: "menu", name: "Power menu", icon: "power" },
         { id: "torch", name: "Torch", icon: "torch" },
         { id: "camera", name: "Camera", icon: "camera" },
@@ -199,17 +201,6 @@ Rectangle {
         wifiActionProc.running = true;
     }
 
-    Process {
-        id: layoutStatusProc
-        command: ["/usr/lib/osmund/mobile-layout", "status"]
-        stdout: StdioCollector { id: lsOut }
-        onExited: (code, status) => {
-            try {
-                const j = JSON.parse(lsOut.text);
-                if (j && j.ok && j.layout) settings.mobileLayout = j.layout;
-            } catch (e) {}
-        }
-    }
     Process {
         id: layoutSetProc
         command: ["/usr/lib/osmund/mobile-layout", "status"]
@@ -322,7 +313,7 @@ Rectangle {
     height: Math.min(parent ? parent.height - 28 : 760, col.height + 36)
     radius: Theme.panelRadius(Theme.radiusLg)
     color: Theme.panelBg
-    border.width: 1
+    border.width: Theme.phoneOsmund ? 1 : 0
     border.color: Theme.panelBorder
     GlassRim {}
 
@@ -391,9 +382,10 @@ Rectangle {
                         Repeater {
                             model: [
                                 { id: "wifi", icon: "wifi", title: "Wi-Fi & Hotspot", sub: settings.wifiSubtitle },
-                                { id: "display", icon: "sun", title: "Display & Home Layout", sub: (settings.mobileLayout === "ios" ? "iOS Layout" : settings.mobileLayout === "android" ? "Android Layout" : "OSmund Layout") + " · " + (Theme.dark ? "Dark" : "Light") },
+                                { id: "display", icon: "sun", title: "Display & Style", sub: (settings.mobileLayout === "ios" ? "iOS" : settings.mobileLayout === "android" ? "Android" : "OSmund") + " · " + (Theme.dark ? "Dark" : "Light") },
                                 { id: "sounds", icon: "sound", title: "Sounds", sub: settings.silent ? "Silent, except alarms" : "Ringer, media, call and alarm volume" },
                                 { id: "buttons", icon: "power", title: "Buttons", sub: "What holding and double presses do" },
+                                { id: "assistant", icon: "mic", title: "Assistant", sub: "Voice, AI, and what leaves the phone" },
                                 { id: "privacy", icon: "shield", title: "Privacy & Security", sub: "Randomised MAC · CE+ v3.3.1" },
                                 { id: "developer", icon: "terminal", title: "Developer Options", sub: "USB & Wireless Debugging · Sideload" },
                                 { id: "about", icon: "info", title: "About This Phone", sub: "OSmund Mobile 26.04 LTS · OTA" }
@@ -414,7 +406,8 @@ Rectangle {
                                     color: rowMa.pressed ? Theme.alpha(Theme.c.accent, Theme.pressAlpha) : "transparent"
                                 }
                                 Rectangle { visible: rowItem.index > 0; x: 52; width: parent.width - 52; height: 1; color: Theme.c.border }
-                                Glyph { x: 16; anchors.verticalCenter: parent.verticalCenter; name: rowItem.modelData.icon; size: 20; ink: Theme.c.accent }
+                                Rectangle { visible: !Theme.phoneOsmund; x: 26 - width / 2; anchors.verticalCenter: parent.verticalCenter; width: Theme.phoneIos ? 32 : 38; height: width; radius: Theme.phoneIos ? 9 : 19; color: Theme.phoneIos ? Theme.phoneTint(rowItem.modelData.id) : Theme.c.accent2 }
+                                Glyph { x: 16; anchors.verticalCenter: parent.verticalCenter; name: rowItem.modelData.icon; size: 20; ink: Theme.phoneOsmund ? Theme.c.accent : Theme.phoneIos ? "white" : Theme.onColor(Theme.c.accent2) }
                                 Column {
                                     x: 52
                                     width: parent.width - 88
@@ -431,6 +424,8 @@ Rectangle {
                                         if (rowItem.modelData.id === "about") {
                                             settings.closeRequested();
                                             settings.openAboutRequested();
+                                        } else if (rowItem.modelData.id === "assistant") {
+                                            settings.openAssistantRequested();
                                         } else {
                                             settings.page = rowItem.modelData.id;
                                             if (rowItem.modelData.id === "wifi") {
@@ -653,7 +648,7 @@ Rectangle {
                 }
                 Text {
                     width: parent.width
-                    text: "Home Screen Layout (OSmund Admiralty Theme)"
+                    text: "Phone style"
                     color: Theme.c.muted
                     font.family: Theme.font
                     font.pixelSize: Theme.textSm
@@ -680,6 +675,23 @@ Rectangle {
                         text: "Android"
                         onClicked: settings.setMobileLayout("android")
                     }
+                }
+                Text {
+                    width: parent.width
+                    text: Theme.phoneIos ? "Dock and App Library, a control page from the top, and swipes to move around."
+                        : Theme.phoneAndroid ? "Search and favourites at the bottom, wide switches from the top, and swipes to move around."
+                        : "OSmund's own look, the same as on your computer."
+                    color: Theme.c.muted
+                    font.family: Theme.font
+                    font.pixelSize: Theme.textSm
+                    wrapMode: Text.WordWrap
+                }
+                Text { width: parent.width; text: "Moving around"; color: Theme.c.muted; font.family: Theme.font; font.pixelSize: Theme.textSm; font.weight: Font.DemiBold }
+                Row {
+                    width: parent.width
+                    spacing: 8
+                    ObButton { semanticId: "nav-gestures"; kind: Theme.phoneGestures ? "primary" : "secondary"; text: "Swipes"; onClicked: settings.setNav("gestures") }
+                    ObButton { semanticId: "nav-buttons"; kind: Theme.phoneGestures ? "secondary" : "primary"; text: "Three buttons"; onClicked: settings.setNav("buttons") }
                 }
                 PhoneSwitch {
                     label: "Dark look"

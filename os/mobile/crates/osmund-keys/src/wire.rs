@@ -1,13 +1,17 @@
 //! The Wayland socket: messages out, events in, and the odd open file handed over. Only what the keyboard
 //! needs of it.
 
-use std::io::{self, IoSlice};
+use std::collections::VecDeque;
+use std::io::{self, IoSlice, IoSliceMut};
 use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
 use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
 use std::{env, mem::MaybeUninit};
 
-use rustix::net::{recv, sendmsg, RecvFlags, SendAncillaryBuffer, SendAncillaryMessage, SendFlags};
+use rustix::net::{
+    recvmsg, sendmsg, RecvAncillaryBuffer, RecvAncillaryMessage, RecvFlags, SendAncillaryBuffer,
+    SendAncillaryMessage, SendFlags,
+};
 
 /// What a message carries
 pub enum Arg<'a> {
@@ -18,6 +22,8 @@ pub enum Arg<'a> {
 pub struct Wire {
     socket: UnixStream,
     unread: Vec<u8>,
+    /// Open files that came along, in the order of the events that speak of them
+    pub files: VecDeque<OwnedFd>,
 }
 
 /// One event: from which object, which event of it, and its body
@@ -80,6 +86,7 @@ impl Wire {
         Ok(Self {
             socket: UnixStream::connect(dir.join(name))?,
             unread: Vec::new(),
+            files: VecDeque::new(),
         })
     }
 
@@ -117,7 +124,20 @@ impl Wire {
     /// Waits for something and hands over the whole events so far
     pub fn read(&mut self) -> io::Result<Vec<Event>> {
         let mut buf = [0u8; 16384];
-        let (n, _) = recv(&self.socket, &mut buf[..], RecvFlags::empty())?;
+        let mut space = [MaybeUninit::uninit(); rustix::cmsg_space!(ScmRights(28))];
+        let mut extra = RecvAncillaryBuffer::new(&mut space);
+        let got = recvmsg(
+            &self.socket,
+            &mut [IoSliceMut::new(&mut buf)],
+            &mut extra,
+            RecvFlags::CMSG_CLOEXEC,
+        )?;
+        for m in extra.drain() {
+            if let RecvAncillaryMessage::ScmRights(files) = m {
+                self.files.extend(files);
+            }
+        }
+        let n = got.bytes;
         if n == 0 {
             return Err(io::Error::new(
                 io::ErrorKind::UnexpectedEof,

@@ -599,6 +599,8 @@ fn wm_user_config_rules_and_roundtrip_work() {
     let _ = std::fs::remove_dir_all(&tmp);
     let mut cfg = WmUserConfig::default();
     assert!(cfg.should_float("Obuntu Power", "ObuntuPowerClass"));
+    assert!(cfg.should_float("OSmund Power", "ObuntuPowerClass"));
+    assert!(cfg.should_float("OSmund Launcher", "ObuntuPaletteClass"));
     assert!(!cfg.should_float("Visual Studio Code", "Chrome_WidgetWin_1"));
     cfg.workspace_rules.insert("zen".into(), 2);
     assert_eq!(cfg.workspace_rule_for("Zen Browser", "MozillaWindowClass"), Some(2));

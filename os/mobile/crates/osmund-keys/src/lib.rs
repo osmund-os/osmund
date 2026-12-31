@@ -4,6 +4,7 @@
 //!
 //! Nothing typed is ever logged. Only words learned from ordinary fields are kept, in one private file.
 
+pub mod clip;
 pub mod keymap;
 pub mod learned;
 pub mod link;

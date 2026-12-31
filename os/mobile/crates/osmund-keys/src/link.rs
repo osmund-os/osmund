@@ -54,6 +54,23 @@ pub enum Op {
         #[serde(default)]
         after: String,
     },
+    /// Puts text on the clipboard; `secret` keeps it out of the recent ones
+    Copy {
+        text: String,
+        #[serde(default)]
+        secret: bool,
+    },
+    /// Pastes what is on the clipboard into what is typed into, or `text`, which goes on the clipboard first
+    Paste {
+        #[serde(default)]
+        text: Option<String>,
+    },
+    /// Forgets the recent copies
+    Unclip,
+    /// How much of the screen's foot the keyboard covers, in points, 0 when it is away
+    Covers {
+        points: u32,
+    },
     /// A finger was somewhere else on the screen, so the cursor may be too
     Moved,
     /// Back to the programs
@@ -109,6 +126,13 @@ pub struct State {
     pub done: u64,
 }
 
+/// The clipboard: what is on it, and the recent copies, the newest first
+#[derive(Serialize)]
+pub struct Clips<'a> {
+    pub clips: Vec<&'a str>,
+    pub clip: &'a str,
+}
+
 /// Something to do in the shell's own box
 #[derive(Serialize)]
 pub struct Local<'a> {
@@ -133,6 +157,8 @@ pub struct Press<'a> {
 
 pub struct Places {
     pub queue: PathBuf,
+    /// For osmund-mobile-keys: whether typing is wanted, and where the keyboard is
+    pub wanted: PathBuf,
     pub settings: PathBuf,
     pub learned: PathBuf,
 }
@@ -147,6 +173,7 @@ impl Places {
         };
         Some(Self {
             queue: PathBuf::from(env::var_os("XDG_RUNTIME_DIR")?).join("keyboard-queue.json"),
+            wanted: PathBuf::from(env::var_os("XDG_RUNTIME_DIR")?).join("keys.json"),
             settings: dir("XDG_CONFIG_HOME", ".config").join("osmund/keyboard.json"),
             learned: dir("XDG_DATA_HOME", ".local/share").join("osmund/keyboard/learned.json"),
         })

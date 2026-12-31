@@ -101,7 +101,7 @@ fn main() {
             let text = args
                 .get(pos + 1..)
                 .map(|s| s.join(" "))
-                .unwrap_or_else(|| "Obuntu".into());
+                .unwrap_or_else(|| "OSmund".into());
             win_shell::run_osd_toast(&text)
         } else {
             win_shell::run_topbar()

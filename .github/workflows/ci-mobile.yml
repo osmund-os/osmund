@@ -45,7 +45,7 @@ jobs:
           fi
 
       - name: Check formatting
-        run: cargo fmt --manifest-path os/mobile/Cargo.toml -p osmund-mobile -p osmund-telephony -p osmund-modemd -p osmund-sound -p osmund-limiter -p osmund-clock -p osmund-camera -p osmund-keys -- --check
+        run: cargo fmt --manifest-path os/mobile/Cargo.toml -p osmund-mobile -p osmund-telephony -p osmund-modemd -p osmund-sound -p osmund-limiter -p osmund-clock -p osmund-camera -p osmund-assistant -p osmund-keys -- --check
 
       - name: Run Clippy (-D warnings)
         run: cargo clippy --manifest-path os/mobile/Cargo.toml --workspace --all-targets -- -D warnings
@@ -58,6 +58,7 @@ jobs:
           python3 core/scripts/generate-themes.py --check
           python3 os/mobile/tests/test-mobile-helpers.py
           python3 os/mobile/tests/test-phone-session.py
+          python3 os/mobile/tests/test-phone-styles.py
           python3 os/mobile/tests/test-mobile-profiles.py
           node os/mobile/tests/test-gesture-physics.mjs
           node os/mobile/tests/test-webusb-fastboot.mjs
@@ -75,8 +76,9 @@ jobs:
                   os/mobile/scripts/package-mobile-release.sh \
                   os/mobile/image/build-osmund-mobile-os.sh \
                   os/mobile/image/gs101-kernel-bringup.sh
-          for f in os/mobile/scripts/modem-switch/*.sh os/mobile/tests/test-modem-switch.sh; do bash -n "$f"; done
+          for f in os/mobile/scripts/{modem-switch,speaker-level}/*.sh os/mobile/tests/test-{modem-switch,speaker-level}.sh; do bash -n "$f"; done
           sudo bash os/mobile/tests/test-modem-switch.sh
+          sudo bash os/mobile/tests/test-speaker-level.sh
           shellcheck os/mobile/scripts/build-mobile-image.sh \
                      os/mobile/scripts/flash-mobile-device.sh \
                      os/mobile/scripts/bench-mobile.sh \

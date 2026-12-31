@@ -10,6 +10,9 @@ ShellRoot {
     property int n: 0
     property int waited: 0
     property string first: ""
+    readonly property bool oneFile: Quickshell.env("OSMUND_CAMERA_LIVE") === "frame"
+    // With a shell that can't show frame:// yet, the script gives the picture a pretend "stale"
+    function still(yes) { if (t.oneFile) cam.testStale = yes; }
     // What to do, then what must become true within ten seconds
     property var steps: [
         ["no camera: it says so", () => t.world("none"), () => cam.looked && !cam.ready && cam.trouble === "" && cam.lenses.length === 0],
@@ -18,7 +21,10 @@ ShellRoot {
         ["a driver that won't start: its own words", () => t.world("broken"), () => cam.trouble === "The sensor doesn't answer" && !cam.ready],
         ["a camera that dies: no frozen picture", () => t.world("dies"), () => cam.looked && cam.lenses.length === 1 && !cam.ready && cam.trouble.indexOf("stopped") > 0],
         ["a working camera: a picture", () => t.world("works"), () => cam.ready && cam.lens === "0.7x" && cam.trouble === ""],
-        ["the picture moves on", () => { t.first = cam.live; }, () => cam.live !== t.first],
+        ["the picture moves on", () => { t.first = cam.live; }, () => t.oneFile ? cam.live === "frame://" + cam.liveFile : cam.live !== t.first],
+        ["a picture that stands still: it says so", () => t.still(true), () => t.oneFile ? cam.stopped && !cam.ready : cam.ready],
+        ["and goes on when it does", () => t.still(false), () => cam.ready && !cam.stopped],
+        ["another size of picture is asked for", () => { if (t.oneFile) { cam.testWide = 300; cam.testHigh = 400; } }, () => cam.ready && cam.note === "" && cam.askedSize === (t.oneFile ? "300x400" : "")],
         ["photo", () => cam.shoot(), () => cam.note === "Photo saved" && !cam.busy],
         ["photo by timer", () => { cam.note = ""; cam.timerSeconds = 3; cam.shoot(); }, () => cam.countdown === 0 && cam.note === "Photo saved"],
         ["video starts when it really does", () => { cam.timerSeconds = 0; cam.mode = "video"; cam.shoot(); }, () => cam.recording && cam.seconds >= 2],

@@ -68,7 +68,7 @@ def cmd_settings() -> int:
         expose.apply_settings_form_values(resp.get("values") or {})
     except ValueError as e:
         print(f"obuntu-expose settings: {e}", file=sys.stderr)
-        subprocess.run(["notify-send", "-a", "Obuntu", "Exposé settings", str(e)], stderr=subprocess.DEVNULL, check=False)
+        subprocess.run(["notify-send", "-a", "OSmund", "Exposé settings", str(e)], stderr=subprocess.DEVNULL, check=False)
         return 2
 
     expose.reload_shell()

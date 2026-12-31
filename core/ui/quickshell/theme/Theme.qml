@@ -41,6 +41,7 @@ Singleton {
     }
     readonly property string phoneWallpaper: t.customWallpaper !== "" ? t._fileUrl(t.customWallpaper)
         : t.themeWallpaper !== "" ? t._fileUrl(t.themeWallpaper)
+        : t.styled ? ("file://" + t.brandDir + "/wallpapers/phone-" + t.phoneId + (t.dark ? "-dark.png" : "-light.png"))
         : ("file://" + t.brandDir + "/wallpapers/" + (t.dark ? "osmund-admiralty-phone.png" : "osmund-dover-chalk-phone.png"))
     // The two looks a phone starts with, from `core/themes/manifest.json` (a theme in shell.json still wins)
     readonly property var admiralty: ({
@@ -55,12 +56,16 @@ Singleton {
     signal keysHeard()                 // it has news
     signal keysEdited(int erase, string text)   // it changes the box in a panel: letters away, then text in
     signal keysPressed(string key)
+    signal keysClips()                 // the clipboard, or the recent copies, changed
     signal fieldTapped()               // a text box was tapped: the phone shows its keyboard
     function setLook(isDark) {
         t.dark = isDark;
         t.glass = null;
-        t.c = t.readable(isDark ? t.admiralty : t.doverChalk);
+        t.c = t.readable(t.styled ? t.phonePalette(isDark) : isDark ? t.admiralty : t.doverChalk);
     }
+    // The phone in the iOS or Android style brings its own colours and rounder corners
+    readonly property bool styled: t.phone && !t.phoneOsmund
+    onPhoneIdChanged: if (t.phone && !t._hasOsmundTheme) t.setLook(t.dark)
 
     // Glass surfaces: a theme's optional [glass] table (obuntu-theme-set cleans it and leaves it out in Power
     // saver or with Reduce transparency). null = solid surfaces, and every token below is then exactly
@@ -119,8 +124,8 @@ Singleton {
     readonly property int radiusXs: 4      // chips, tags, small bars
     readonly property int radiusSm: 6      // buttons' inner pieces, inputs, rows
     readonly property int radiusMd: 8      // rows, buttons, inputs
-    readonly property int radius: 10       // cards
-    readonly property int radiusLg: 14     // panels, windows
+    readonly property int radius: t.styled ? t.phoneRadius : 10       // cards
+    readonly property int radiusLg: t.styled ? t.phoneRadiusLg : 14     // panels, windows
     readonly property int gap: 8
     readonly property int pad: 14
     readonly property int rowH: t.phone ? 52 : 36
@@ -154,6 +159,8 @@ Singleton {
     // near-black, whichever reads better. Bright accents (acid green) get dark text.
     function onColor(fill) {
         const w = "#ffffff", k = "#040b1c";
+        // iOS writes in white on its blue; still 3:1 for these large, bold words
+        if (t.styled && t.phoneIos && contrast(w, fill) >= 3) return w;
         return contrast(w, fill) >= contrast(k, fill) ? w : k;
     }
     readonly property color onAccent: onColor(c.accent)
@@ -412,5 +419,81 @@ Singleton {
         path: t.phone ? Quickshell.env("HOME") + "/.config/osmund/look" : ""
         printErrors: false
         onLoaded: if (!t._hasOsmundTheme) { t._ownLook = true; t.setLook(text().trim() !== "light"); }
+    }
+
+    // ---- Phone style ---------------------------------------------------
+    // How the phone looks and is moved around in: OSmund's own way, or the way people know from iOS or
+    // Android. One shell and one set of apps; only what is listed here changes. Kept in
+    // ~/.config/osmund/mobile-layout.json, written by /usr/lib/osmund/mobile-layout, and followed live.
+    // All shapes, icons and pictures are OSmund's own drawings.
+    property string phoneId: "osmund"       // osmund | ios | android
+    property string phoneNavPick: ""        // gestures | buttons, or empty for the style's own
+    readonly property bool phoneOsmund: t.phoneId === "osmund"
+    readonly property bool phoneIos: t.phoneId === "ios"
+    readonly property bool phoneAndroid: t.phoneId === "android"
+
+    readonly property bool phoneGestures: t.phoneNavPick === "" ? !t.phoneOsmund : t.phoneNavPick === "gestures"
+    readonly property int phoneBarH: 44
+    readonly property color phoneVeil: t.alpha(t.c.bg, 0.4)       // over the wallpaper, behind a page
+    readonly property int phoneNavH: t.phoneGestures ? 28 : 52
+
+    // Home
+    readonly property int phoneColumns: t.phoneAndroid ? 5 : 4
+    readonly property int phoneDockApps: t.phoneOsmund ? 0 : t.phoneColumns                   // the first apps of home
+    readonly property int phoneUsualApps: t.phoneIos ? 12 : t.phoneAndroid ? 10 : 12          // until someone changes home
+    readonly property int phoneMostApps: t.phoneIos ? 20 : t.phoneAndroid ? 25 : 12
+    // App icons
+    readonly property int phonePlate: t.phoneAndroid ? 62 : 72
+    readonly property int phonePlateRadius: t.phoneAndroid ? 31 : t.phoneIos ? 19 : 20
+    readonly property int phonePicture: t.phoneAndroid ? 38 : t.phoneIos ? 54 : 48
+    readonly property int phoneCellH: t.phoneAndroid ? 100 : 112
+    // Cards and panels
+    readonly property int phoneRadius: t.phoneIos ? 16 : t.phoneAndroid ? 20 : 10
+    readonly property int phoneRadiusLg: t.phoneIos ? 24 : t.phoneAndroid ? 28 : 14
+    readonly property int phoneSwitchW: t.phoneOsmund ? 36 : 52
+    readonly property int phoneSwitchH: t.phoneOsmund ? 20 : 31
+
+    // Colours: the names of Theme.c. OSmund's own come from Theme.
+    readonly property var phoneIosDark: ({
+        bg: "#000000", surface: "#1c1c1e", fg: "#ffffff", muted: "#9a9aa1", accent: "#007aff", accent2: "#2c2c2e",
+        border: "#38383a", red: "#ff453a", green: "#30d158", yellow: "#ffd60a", cyan: "#64d2ff"
+    })
+    readonly property var phoneIosLight: ({
+        bg: "#f2f2f7", surface: "#ffffff", fg: "#000000", muted: "#66666b", accent: "#007aff", accent2: "#e5e5ea",
+        border: "#d1d1d6", red: "#ff3b30", green: "#34c759", yellow: "#a05a00", cyan: "#0071a4"
+    })
+    readonly property var phoneAndroidDark: ({
+        bg: "#111318", surface: "#1d2024", fg: "#e2e2e9", muted: "#c4c6d0", accent: "#aac7ff", accent2: "#284777",
+        border: "#44474e", red: "#ffb4ab", green: "#8fd88f", yellow: "#f2c063", cyan: "#9ecaff"
+    })
+    readonly property var phoneAndroidLight: ({
+        bg: "#f9f9ff", surface: "#ebedf4", fg: "#191c20", muted: "#44474e", accent: "#415f91", accent2: "#d6e3ff",
+        border: "#c4c6d0", red: "#ba1a1a", green: "#2f6a35", yellow: "#7a5900", cyan: "#00639b"
+    })
+    function phonePalette(dark) { return t.phoneIos ? (dark ? t.phoneIosDark : t.phoneIosLight) : dark ? t.phoneAndroidDark : t.phoneAndroidLight; }
+
+    // The plate behind one of OSmund's own app icons in the iOS style
+    readonly property var phoneTints: ({
+        dialer: "#1fb441", messages: "#1fb441", contacts: "#7d8089",
+        camera: "#3c3e44", clock: "#0c0c0d", settings: "#64666e",
+        terminal: "#111113", files: "#0a72e8", wifi: "#0a72e8",
+        display: "#3a5bd9", sounds: "#e8305a", buttons: "#64666e",
+        privacy: "#1f5fd6", developer: "#111113", about: "#64666e"
+    })
+    function phoneTint(app) { return t.phoneTints[app] || "#4a5bd0"; }
+
+    function phoneRead(raw) {
+        try {
+            const p = JSON.parse(raw);
+            if (["osmund", "ios", "android"].indexOf(p.layout) >= 0) t.phoneId = p.layout;
+            t.phoneNavPick = p.nav === "gestures" || p.nav === "buttons" ? p.nav : "";
+        } catch (e) {}
+    }
+    FileView {
+        path: t.phone ? Quickshell.env("HOME") + "/.config/osmund/mobile-layout.json" : ""
+        printErrors: false
+        watchChanges: true
+        onFileChanged: reload()
+        onLoaded: t.phoneRead(text())
     }
 }

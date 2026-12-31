@@ -89,6 +89,29 @@ def test_alarms_on_the_lock_screen():
     assert "-lt 30" in volume and "LEAST: f64 = 30.0" in sound, "both keep the same least alarm volume"
 
 
+def test_assistant_asks_and_shows_itself():
+    qml, src = REPO / "core/ui/quickshell", ROOT / "crates/osmund-assistant/src"
+    session = (qml / "phone-session.qml").read_text()
+    handler = session[session.index('target: "assistant"'):]
+    handler = handler[:handler.index("readonly property int missed")]
+    for name in ("launch", "page", "goHome", "goBack"):
+        assert f'function {name}(' in handler and "if (root.locked) return" in handler[handler.index(f"function {name}("):].split("\n", 2)[1] + handler[handler.index(f"function {name}("):].split("\n", 1)[0], name
+    # Its own windows are not on the screen as far as its eyes go, or it could answer its own questions
+    for window in ("osmund-phone-assistant", "osmund-phone-assistant-sign", "osmund-phone-hud"):
+        part = session[session.index(f'"{window}"'):]
+        assert "Accessible.ignored: true" in part[:part.index("\n    }\n")], window
+    assert "root.assistBusy && !root.sheetShown" in session, "when the sheet is away, the sign with Stop is there"
+    assert "!root.assistBusy" in session[session.index("readonly property bool dark"):].split("\n")[0], "it never listens behind a dark screen"
+    # A yes comes from the card and nowhere else
+    yes = [f.name for f in qml.rglob("*.qml") if "answerCard(true)" in f.read_text() or '"confirm", id' in f.read_text()]
+    assert sorted(yes) == ["PhoneAssist.qml", "PhoneAssistant.qml"], yes
+    for name in ("PhoneAssist", "PhoneAssistant", "PhoneAssistantSettings"):
+        text = (qml / f"panels/{name}.qml").read_text()
+        assert set(re.findall(r"command: (\[.*?\])", text)) <= {'[assist.helper, "serve"]'} and "execDetached" not in text, name
+    assert "pub struct Allowed(Step);" in (src / "gate.rs").read_text(), "only the gate can make one"
+    assert not [f for f in src.glob("*.rs") if f.name != "gate.rs" and "Allowed(step" in f.read_text()]
+
+
 def test_labels_stay_out_of_the_process_list():
     panels = REPO / "core/ui/quickshell/panels"
     for name in ("PhoneAlarms", "PhoneClock", "PhoneAlarmEdit", "PhoneTimers", "PhoneStopwatch", "PhoneClockRing"):

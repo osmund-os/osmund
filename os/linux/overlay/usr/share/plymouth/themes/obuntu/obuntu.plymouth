@@ -1,6 +1,6 @@
 [Plymouth Theme]
-Name=Obuntu
-Description=Obuntu animated obsidian boot splash with full-colour Obuntu mark, orbital cobalt/lime spinner and LUKS2 unlock prompt
+Name=OSmund
+Description=OSmund animated boot splash with the OSmund mark and LUKS2 unlock prompt
 ModuleName=two-step
 
 [two-step]

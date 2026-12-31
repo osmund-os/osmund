@@ -8,6 +8,7 @@ use std::time::Instant;
 
 use rustix::fs::{memfd_create, MemfdFlags};
 
+use crate::clip::{Clip, MANAGERS};
 use crate::keymap::{Keymap, ALT, CTRL, SHIFT};
 use crate::typist::{last_letter, Act, Field, Kind};
 use crate::wire::{message, Arg, Event, Wire};
@@ -20,6 +21,8 @@ const METHODS: u32 = 5;
 const BOARDS: u32 = 6;
 const METHOD: u32 = 7;
 const BOARD: u32 = 8;
+const CLIPS: u32 = 9;
+const CLIPS_NEXT: u32 = 10;
 
 /// Text longer than this goes in whole
 const LONG: usize = 60;
@@ -48,6 +51,7 @@ pub struct Method {
     /// How many times typing was asked for
     pub asked: u32,
     started: Instant,
+    pub clip: Option<Clip>,
     /// Another input method runs already
     pub refused: bool,
 }
@@ -63,6 +67,7 @@ impl Method {
             serial: 0,
             asked: 0,
             started: Instant::now(),
+            clip: None,
             refused: false,
         };
         m.wire
@@ -105,6 +110,26 @@ impl Method {
             None,
         )?;
         m.send_keymap()?;
+        // Without it there is typing all the same
+        if let Some((name, n)) = MANAGERS
+            .iter()
+            .find_map(|name| Some((*name, *m.names.get(*name)?)))
+        {
+            m.wire.send(
+                &message(
+                    REGISTRY,
+                    0,
+                    &[
+                        Arg::Uint(n),
+                        Arg::Text(name),
+                        Arg::Uint(1),
+                        Arg::Uint(CLIPS),
+                    ],
+                ),
+                None,
+            )?;
+            m.clip = Some(Clip::new(&m.wire, CLIPS, SEAT, CLIPS_NEXT)?);
+        }
         Ok(m)
     }
 
@@ -169,9 +194,25 @@ impl Method {
                 return Ok(true);
             }
             (METHOD, 6) => self.refused = true,
+            (n, _) if n >= CLIPS_NEXT => {
+                let private = self.now.on && self.field().private;
+                if let Some(mut c) = self.clip.take() {
+                    c.private = private;
+                    let heard = c.hear(&mut self.wire, e);
+                    self.clip = Some(c);
+                    heard?;
+                }
+            }
             _ => {}
         }
         Ok(false)
+    }
+
+    pub fn copy(&mut self, text: String, secret: bool) -> io::Result<()> {
+        match &mut self.clip {
+            Some(c) => c.copy(&self.wire, text, secret),
+            None => Ok(()),
+        }
     }
 
     pub fn on(&self) -> bool {

@@ -133,6 +133,51 @@ def find_touch_devices():
     return fds
 
 
+class Taps:
+    """Short touches that stay where they began. After Back hid the keyboard, one in the app brings it
+    back while a text box still has the typing; a tap elsewhere ends the typing first."""
+
+    def __init__(self):
+        self.down = None        # when, and where once known
+        self.x = self.y = None
+        self.start = None
+        self.fingers = 0
+
+    def feed(self, data, now):
+        """True when a tap in the app area just ended."""
+        ended = False
+        for off in range(0, len(data) - len(data) % EVENT_SIZE, EVENT_SIZE):
+            _, _, etype, code, val = struct.unpack_from(EVENT_FMT, data, off)
+            if etype == 3 and code in (0x35, 0x36):       # where the finger is, across and down
+                if code == 0x35:
+                    self.x = val
+                else:
+                    self.y = val
+            elif etype == 0 and self.down is not None and self.start is None and None not in (self.x, self.y):
+                self.start = (self.x, self.y)
+            elif etype == 1 and code == 0x14a:            # touching, or no longer
+                if val:
+                    # The place is kept: a finger that lands on the same line as last time doesn't say it again
+                    self.down, self.start = now, None
+                elif self.down is not None:
+                    s, self.start = self.start, None
+                    short = now - self.down < 0.4
+                    self.down = None
+                    # Not the bars: the status bar's 44 points and the navigation bar's 52, at three dots each
+                    if short and s and 132 < s[1] < 2964 and abs(self.x - s[0]) + abs(self.y - s[1]) < 60:
+                        ended = True
+        return ended
+
+
+def typing_wanted(y=0):
+    """A program wants typing, and the finger was not on the keyboard, which covers some points above the bar."""
+    try:
+        keys = json.loads((pathlib.Path(PHONE_RUNTIME) / "keys.json").read_text())
+        return keys.get("wanted") is True and y < 2964 - 3 * keys.get("covers", 0)
+    except (OSError, ValueError):
+        return False
+
+
 class Pace:
     """Processor speed for a finger on the glass. Left alone it idles on its slowest setting and needs
     many milliseconds to notice work, which is felt as lag on every tap. A touch lifts the floor at
@@ -252,6 +297,7 @@ def main():
     touches = find_touch_devices()
     used = time.monotonic()
     pace = Pace()
+    taps = Taps()
 
     while True:
         # Often only while a button is down, to time it. Otherwise the wait is long, for the battery
@@ -265,7 +311,8 @@ def main():
         for fd in [f for f in r if f in touches]:
             r.remove(fd)
             try:
-                os.read(fd, EVENT_SIZE * 512)
+                if taps.feed(os.read(fd, EVENT_SIZE * 512), now) and typing_wanted(taps.y):
+                    tell(event="tap")
             except BlockingIOError:
                 pass
             except OSError:

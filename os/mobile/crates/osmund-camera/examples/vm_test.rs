@@ -35,6 +35,7 @@ fn pretend(
         live: SIZE,
         black: 0,
         turns: 0,
+        mirror: false,
     }
 }
 
@@ -233,7 +234,14 @@ fn vivid() {
             assert_eq!(bytes.len(), shape.bytes);
         }
         packing
-            .unpack(&bytes, SIZE.0, SIZE.1, shape.stride, Bayer::Rggb)
+            .unpack(
+                Vec::new(),
+                &bytes,
+                SIZE.0,
+                SIZE.1,
+                shape.stride,
+                Bayer::Rggb,
+            )
             .unwrap();
 
         // Slow reader: it must get the newest picture, not the oldest waiting

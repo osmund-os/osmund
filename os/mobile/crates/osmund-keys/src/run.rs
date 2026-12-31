@@ -10,10 +10,11 @@ use std::time::{Duration, Instant};
 use rustix::event::{poll, PollFd, PollFlags, Timespec};
 use rustix::fs::inotify;
 
+use crate::clip::Clip;
 use crate::learned::Learned;
-use crate::link::{newer, Edit, Local, Op, Places, Press, State};
+use crate::link::{newer, Clips, Edit, Local, Op, Places, Press, State};
 use crate::method::Method;
-use crate::typist::{Act, Field, Typist};
+use crate::typist::{Act, Field, Kind, Typist};
 use crate::words::Words;
 
 /// A program that says something this long after the last key isn't catching up any more
@@ -34,7 +35,9 @@ struct Desk {
     /// The program said something that didn't fit what was typed. It is looked at again once it is quiet
     unsure: bool,
     keep_at: Option<Instant>,
+    covers: u32,
     said: State,
+    noted: Option<(bool, u32)>,
 }
 
 fn say(line: &impl serde::Serialize) -> io::Result<()> {
@@ -100,6 +103,40 @@ impl Desk {
                 }
                 return Ok(());
             }
+            Op::Copy { text, secret } => return self.method.copy(text, secret),
+            Op::Unclip => {
+                if let Some(c) = &mut self.method.clip {
+                    c.forget();
+                }
+                return Ok(());
+            }
+            Op::Covers { points } => {
+                self.covers = points;
+                return Ok(());
+            }
+            Op::Paste { text } => {
+                if let Some(text) = text {
+                    self.method.copy(text, false)?;
+                }
+                if self.local {
+                    let text = self
+                        .method
+                        .clip
+                        .as_ref()
+                        .map_or("", |c| c.now())
+                        .to_string();
+                    self.typist.put(&text)
+                } else {
+                    // The program's own paste: a terminal then knows it is one, and runs none of its lines
+                    self.typist.press(
+                        "v",
+                        true,
+                        false,
+                        self.typist.field().kind == Kind::Terminal,
+                        1,
+                    )
+                }
+            }
             Op::Moved => {
                 self.typist.moved();
                 return Ok(());
@@ -157,6 +194,24 @@ impl Desk {
     }
 
     fn tell(&mut self) -> io::Result<()> {
+        if let Some(c) = self.method.clip.as_mut().filter(|c| c.changed) {
+            c.changed = false;
+            say(&Clips {
+                clips: c.recent().collect(),
+                clip: c.now(),
+            })?;
+        }
+        let note = Some((self.method.on(), self.covers));
+        if note != self.noted {
+            self.noted = note;
+            let (wanted, covers) = (self.method.on(), self.covers);
+            let new = self.places.wanted.with_extension("new");
+            fs::write(
+                &new,
+                format!("{{\"wanted\": {wanted}, \"covers\": {covers}}}\n"),
+            )?;
+            fs::rename(&new, &self.places.wanted)?;
+        }
         let f = self.typist.field().clone();
         let now = State {
             on: self.method.on(),
@@ -184,7 +239,8 @@ impl Desk {
         }
     }
 
-    fn wait(&self) -> Option<Duration> {
+    fn wait(&mut self) -> Option<Duration> {
+        let clip = self.method.clip.as_mut().and_then(Clip::tidy);
         let quiet = self.unsure.then(|| {
             self.typed_at
                 .map_or(Duration::ZERO, |t| QUIET.saturating_sub(t.elapsed()))
@@ -192,7 +248,7 @@ impl Desk {
         let keep = self
             .keep_at
             .map(|t| t.saturating_duration_since(Instant::now()));
-        quiet.into_iter().chain(keep).min()
+        quiet.into_iter().chain(keep).chain(clip).min()
     }
 }
 
@@ -234,7 +290,9 @@ pub fn run(places: Places) -> io::Result<()> {
         typed_at: None,
         unsure: false,
         keep_at: None,
+        covers: 0,
         said: State::default(),
+        noted: None,
     };
     desk.typist.enter(desk.method.field());
     say(&desk.said)?;
@@ -251,17 +309,25 @@ pub fn run(places: Places) -> io::Result<()> {
             tv_nsec: i64::from(d.subsec_nanos()),
         });
         let out = io::stdout();
-        let mut fds = [
+        let coming = desk.method.clip.as_ref().and_then(Clip::fd);
+        let mut fds = vec![
             PollFd::from_borrowed_fd(desk.method.fd(), PollFlags::IN),
             PollFd::new(&notes, PollFlags::IN),
             // Nobody reads what we say: the shell has gone
             PollFd::new(&out, PollFlags::empty()),
         ];
+        fds.extend(coming.map(|c| PollFd::from_borrowed_fd(c, PollFlags::IN)));
         match poll(&mut fds, wait.as_ref()) {
             Ok(_) | Err(rustix::io::Errno::INTR) => {}
             Err(e) => return Err(e.into()),
         }
-        let [wayland, noted, gone] = fds.map(|f| f.revents());
+        let got = |i: usize| fds.get(i).map_or(PollFlags::empty(), PollFd::revents);
+        let (wayland, noted, gone, clip) = (got(0), got(1), got(2), got(3));
+        if !clip.is_empty() {
+            if let Some(c) = &mut desk.method.clip {
+                c.read();
+            }
+        }
         if gone.intersects(PollFlags::ERR | PollFlags::HUP) {
             desk.keep();
             return Ok(());

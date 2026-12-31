@@ -1,5 +1,6 @@
 //! From a raw frame to a picture: black level, white balance, colour for every pixel, tone.
 
+use crate::cores;
 use crate::raw::{Bayer, Raw};
 
 /// Interleaved 8-bit RGB.
@@ -52,7 +53,7 @@ pub struct Meter {
 const WHITE: f32 = 1023.0;
 /// Turns sensor colours into screen colours. Each row adds up to 1, so grey stays grey. Ours, by
 /// eye: a real calibration needs a colour chart and the finished phone.
-const COLOUR: [[f32; 3]; 3] = [
+pub(crate) const COLOUR: [[f32; 3]; 3] = [
     [1.50, -0.38, -0.12],
     [-0.20, 1.42, -0.22],
     [-0.03, -0.47, 1.50],
@@ -116,17 +117,34 @@ pub fn meter(raw: &Raw, black: u16) -> Meter {
 }
 
 /// The straight-line numbers a frame is developed with.
-struct Recipe {
-    black: f32,
-    scale: f32,
-    gains: [f32; 3],
-    corners: f32,
-    tone: Vec<u8>,
+pub(crate) struct Recipe {
+    pub black: f32,
+    pub scale: f32,
+    pub gains: [f32; 3],
+    pub corners: f32,
+    pub tone: &'static [u8; 4096],
+}
+
+/// From straight-line light to what a screen wants.
+fn tone() -> &'static [u8; 4096] {
+    static TONE: std::sync::OnceLock<[u8; 4096]> = std::sync::OnceLock::new();
+    TONE.get_or_init(|| {
+        std::array::from_fn(|i| {
+            let v = i as f32 / 4095.0;
+            let v = if v <= 0.003_130_8 {
+                v * 12.92
+            } else {
+                1.055 * v.powf(1.0 / 2.4) - 0.055
+            };
+            // A little contrast around the middle
+            let v = v + 0.10 * (v - 0.5) * (1.0 - (2.0 * v - 1.0).powi(2));
+            (v * 255.0 + 0.5) as u8
+        })
+    })
 }
 
 impl Recipe {
-    fn new(raw: &Raw, look: &Look) -> Self {
-        let m = meter(raw, look.black);
+    pub fn new(m: &Meter, look: &Look) -> Self {
         let (r, b) = look.balance.unwrap_or((m.red_gain, m.blue_gain));
         // Every gain at least 1, so a sample at the top of its range comes out white, not tinted
         let low = r.min(b).min(1.0);
@@ -135,29 +153,16 @@ impl Recipe {
             let room = 0.95 / m.bright.max(0.02);
             want.min(room.max(1.0)).clamp(1.0, 6.0)
         });
-        let tone = (0..=4095u32)
-            .map(|i| {
-                let v = i as f32 / 4095.0;
-                let v = if v <= 0.003_130_8 {
-                    v * 12.92
-                } else {
-                    1.055 * v.powf(1.0 / 2.4) - 0.055
-                };
-                // A little contrast around the middle
-                let v = v + 0.10 * (v - 0.5) * (1.0 - (2.0 * v - 1.0).powi(2));
-                (v * 255.0 + 0.5) as u8
-            })
-            .collect();
         Self {
             black: f32::from(look.black),
             scale: 1.0 / (WHITE - f32::from(look.black)),
             gains: [r / low * lift, lift / low, b / low * lift],
             corners: look.corners,
-            tone,
+            tone: tone(),
         }
     }
 
-    fn shade(&self, x: usize, y: usize, w: usize, h: usize) -> f32 {
+    pub fn shade(&self, x: usize, y: usize, w: usize, h: usize) -> f32 {
         if self.corners == 0.0 {
             return 1.0;
         }
@@ -180,28 +185,20 @@ impl Recipe {
     }
 }
 
-/// Splits the rows of `out` between the processor's cores.
+/// Shares the rows of `out` between the processor's cores.
 fn rows(out: &mut [u8], line: usize, work: impl Fn(usize, &mut [u8]) + Sync) {
-    let height = out.len() / line;
-    let cores = std::thread::available_parallelism()
-        .map_or(1, usize::from)
-        .min(8);
-    let each = height.div_ceil(cores).max(1);
-    std::thread::scope(|s| {
-        for (part, chunk) in out.chunks_mut(each * line).enumerate() {
-            let work = &work;
-            s.spawn(move || {
-                for (i, row) in chunk.chunks_exact_mut(line).enumerate() {
-                    work(part * each + i, row);
-                }
-            });
+    const TOGETHER: usize = 32;
+    let parts = out.chunks_mut(TOGETHER * line).enumerate();
+    cores::share(parts, cores::threads(8), |(part, rows)| {
+        for (i, row) in rows.chunks_exact_mut(line).enumerate() {
+            work(part * TOGETHER + i, row);
         }
     });
 }
 
 /// Full size, a colour for every pixel.
 pub fn develop(raw: &Raw, look: &Look) -> Picture {
-    let recipe = Recipe::new(raw, look);
+    let recipe = Recipe::new(&meter(raw, look.black), look);
     let (w, h) = (raw.width, raw.height);
     let (rx, ry) = raw.bayer.red();
     let level = |x: isize, y: isize| {
@@ -306,7 +303,7 @@ pub fn develop(raw: &Raw, look: &Look) -> Picture {
 
 /// Quick and small, for the live picture and video: one pixel for each `2 * step` square.
 pub fn develop_small(raw: &Raw, look: &Look, step: usize) -> Picture {
-    let recipe = Recipe::new(raw, look);
+    let recipe = Recipe::new(&meter(raw, look.black), look);
     let step = step.max(1);
     let (w, h) = (raw.width / (2 * step), raw.height / (2 * step));
     let level = |v: f32| (v - recipe.black).max(0.0) * recipe.scale;

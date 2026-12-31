@@ -1,7 +1,10 @@
 //! `osmund-camera`: see `--help`.
 
 use osmund_camera::control;
+use osmund_camera::cores;
 use osmund_camera::develop::{self, Look};
+use osmund_camera::fit;
+use osmund_camera::frame::FrameFile;
 use osmund_camera::jpeg;
 use osmund_camera::lens::{self, Lens, LENSES};
 use osmund_camera::raw::{self, Bayer};
@@ -18,9 +21,12 @@ const HELP: &str = "osmund-camera: photos, video and a live picture from raw sen
   osmund-camera list
   osmund-camera capture [--lens 0.7x] [--out FILE] [--raw FILE] [--ev N]
   osmund-camera serve [--lens 0.7x] [--live DIR] [--photos DIR] [--sharp] [--control]
+      [--live-file FILE [--live-size WxH]]
       commands on standard input, events on standard output, one JSON object a line;
-      with --control, commands come through tell instead
-  osmund-camera tell photo | record | stop | quit | lens NAME | ev NUMBER [--live DIR]
+      with --control, commands come through tell instead;
+      with --live-file, the live picture goes into that one file (os/mobile/camera/INTERFACE.md),
+      not into a new PNG in DIR each time; --live-size crops and scales it to exactly that, up to 1440x1920
+  osmund-camera tell photo | record | stop | quit | lens NAME | ev NUMBER | size WxH [--live DIR]
   osmund-camera check [--lens 0.7x] [--pattern 2] [--seconds 5] [--raw FILE]
       for bringing a camera up: counts the pictures that arrive and keeps the last one raw
   osmund-camera develop RAW --size WxH [--stride N] [--bayer rggb] [--frame N]
@@ -28,6 +34,9 @@ const HELP: &str = "osmund-camera: photos, video and a live picture from raw sen
 
   --from RAW --size WxH   use a saved raw frame instead of the camera (capture, serve)
 ";
+
+/// The longest a live frame may take: a longer one is brighter in the dark, but makes the picture jerk
+const LONGEST: f32 = 1.0 / 30.0;
 
 struct Args(Vec<String>);
 
@@ -290,10 +299,18 @@ fn tell(args: &Args) -> Result<Value, String> {
     let command = match (word(1), word(2)) {
         (Some(c @ ("photo" | "record" | "stop" | "quit")), None) => json!({"do": c}),
         (Some("lens"), Some(name)) => json!({"do": "lens", "lens": name}),
+        (Some("size"), Some(v)) => {
+            fit::parse(v)?;
+            json!({"do": "size", "size": v})
+        }
         (Some("ev"), Some(v)) => {
             json!({"do": "ev", "value": v.parse::<f64>().map_err(|_| "ev needs a number")?})
         }
-        _ => return Err("tell photo, record, stop, quit, lens NAME or ev NUMBER".to_owned()),
+        _ => {
+            return Err(
+                "tell photo, record, stop, quit, lens NAME, ev NUMBER or size WxH".to_owned(),
+            )
+        }
     };
     control::tell(&live_dir(args)?, &command.to_string())?;
     Ok(json!({"ok": true}))
@@ -301,6 +318,13 @@ fn tell(args: &Args) -> Result<Value, String> {
 
 fn serve(args: &Args) -> Result<(), String> {
     let live = live_dir(args)?;
+    let fit = args.value("--live-size").map(fit::parse).transpose();
+    let fit = fit.inspect_err(|e| {
+        println!(
+            "{}",
+            json!({"event": "error", "message": e, "stopped": true})
+        );
+    })?;
     std::fs::create_dir_all(&live).map_err(|e| format!("{}: {e}", live.display()))?;
     let (send, commands) = std::sync::mpsc::channel();
     let control = if args.has("--control") {
@@ -325,9 +349,26 @@ fn serve(args: &Args) -> Result<(), String> {
         None
     };
     tidy(&live);
+    let frame = match args
+        .value("--live-file")
+        .map(|p| FrameFile::open(Path::new(p)))
+    {
+        None => None,
+        Some(Ok(f)) => Some(f),
+        Some(Err(e)) => {
+            println!(
+                "{}",
+                json!({"event": "error", "message": e, "stopped": true})
+            );
+            return Err(e);
+        }
+    };
     let mut out = std::io::stdout();
     let mut s = Serve {
         out: &mut out,
+        frame,
+        mirror: false,
+        fit,
         live,
         photos: photos_dir(args),
         ev: 0.0,
@@ -359,9 +400,10 @@ fn serve(args: &Args) -> Result<(), String> {
             allowed()?;
             let (l, found) = pick(&name)?;
             let (camera, look) = (Camera::open(l, found)?, look_for(l));
+            s.mirror = l.mirror;
             s.say(&json!({"event": "ready", "lens": l.name}))?;
             loop {
-                let mut source = camera.start(l.live, light, 1.0 / 24.0)?;
+                let mut source = camera.start(l.live, light, LONGEST)?;
                 let next = s.run(&mut source, &look, &commands)?;
                 light = Some(source.now());
                 drop(source);
@@ -387,6 +429,8 @@ fn serve(args: &Args) -> Result<(), String> {
         }
     })();
     tidy(&s.live);
+    // "None yet": the last picture doesn't stay in memory
+    s.frame = None;
     drop(control);
     if let Err(e) = &result {
         let _ = s.say(&json!({"event": "error", "message": e, "stopped": true}));
@@ -396,6 +440,7 @@ fn serve(args: &Args) -> Result<(), String> {
 
 fn main() -> ExitCode {
     let args = Args(std::env::args().skip(1).collect());
+    cores::stay_on_fast();
     let answer = match args.0.first().map(String::as_str) {
         Some("list") => Ok(list()),
         Some("capture") => capture(&args),

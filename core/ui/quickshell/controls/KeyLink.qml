@@ -29,6 +29,14 @@ Item {
     // Boards hear through Theme, which is there before any of them
     signal heard()
 
+    // The clipboard. Recent copies, the newest first, are only in memory, for an hour; what is copied in a private box
+    // isn't among them. Theme.keysClips() says when any of it changed
+    property var clips: []
+    property string clip: ""
+    function copy(text, secret) { link.send({ op: "copy", text: text, secret: secret === true }); }
+    // Into what is typed into now: a program, or the box of the keyboard that shows
+    function paste(text) { link.send(text === undefined ? { op: "paste" } : { op: "paste", text: text }); }
+
     property int last: 0
     property var waiting: []
     function send(op) {
@@ -50,6 +58,7 @@ Item {
         let s = null;
         try { s = JSON.parse(line); } catch (e) { return; }
         if (s.edit) { Theme.keysEdited(s.edit.erase, s.edit.text); return; }
+        if (s.clips) { link.clips = s.clips; link.clip = s.clip; Theme.keysClips(); return; }
         if (s.press) { for (let i = 0; i < s.press.times; i++) Theme.keysPressed(s.press.key); return; }
         if (!link.ready) { link.last = 0; link.waiting = []; link.ready = true; }
         link.local = s.local;

@@ -58,7 +58,7 @@ const KEYS: [(u32, char, char); 48] = [
 const NAMED: [(&str, u32, &str); 14] = [
     ("esc", 1, "Escape"),
     ("erase", 14, "BackSpace"),
-    ("tab", 15, "Tab"),
+    ("tab", 15, "Tab, ISO_Left_Tab"),
     ("enter", 28, "Return"),
     ("home", 102, "Home"),
     ("up", 103, "Up"),

@@ -1,0 +1,37 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT
+# apps can-remove ID | remove ID: uninstall an app from home. ID is its desktop file's name.
+# Answers one line of JSON. Parts of the system are never offered.
+#   {"can": true, "how": "uninstall" | "web" | "hide", "why": ""}      {"ok": true, "why": ""}
+set -u
+say() { printf '{"%s":%s,"how":"%s","why":"%s"}\n' "$1" "$2" "${3:-}" "${4:-}"; }
+what="${1:-}"; id="${2:-}"
+case "$id" in ""|*[!A-Za-z0-9._-]*|.*|-*) say ok false "" "Not an app"; exit 2 ;; esac
+mine="$HOME/.local/share/applications/$id.desktop"
+file="/usr/share/applications/$id.desktop"
+socket=/run/osmund-apps.sock
+# Android apps and system tools have their own ways
+case "$id" in foot*|thunar*|python3*|osmund-*|org.freedesktop.*) say can false "" "It is part of OSmund"; exit 0 ;; esac
+webapp() { sed -n 's|^Exec=/usr/lib/osmund/phone-webapp \([a-z0-9-]*\) .*|\1|p; s|^Exec=/usr/lib/osmund/phone-t3code.*|t3-code|p' "$1" | head -n1; }
+ask() { printf '%s %s\n' "$1" "$id" | timeout 180 socat - "UNIX-CONNECT:$socket" 2>/dev/null || say ok false "" "The part that uninstalls isn't running"; }
+hide() {
+  mkdir -p "${mine%/*}"
+  printf '[Desktop Entry]\nType=Application\nName=%s\nNoDisplay=true\n' "$id" > "$mine"
+  name="$(webapp "$file")"
+  # Its sign-in and storage go too
+  [ -z "$name" ] || rm -rf "$HOME/.local/share/osmund/webapps/$name"
+}
+case "$what" in
+  can-remove)
+    if [ -e "$mine" ] && [ ! -e "$file" ]; then say can true uninstall
+    elif [ ! -e "$file" ]; then say can false "" "It is part of OSmund"
+    elif [ -n "$(webapp "$file")" ]; then say can true web
+    elif [ "$id" = claude-code ]; then say can true hide
+    else ask can; fi ;;
+  remove)
+    if [ -e "$mine" ] && [ ! -e "$file" ]; then rm -f "$mine"; say ok true
+    elif [ ! -e "$file" ]; then say ok false "" "It is part of OSmund"
+    elif [ -n "$(webapp "$file")" ] || [ "$id" = claude-code ]; then hide; say ok true
+    else ask remove; fi ;;
+  *) echo "apps: can-remove ID | remove ID" >&2; exit 2 ;;
+esac

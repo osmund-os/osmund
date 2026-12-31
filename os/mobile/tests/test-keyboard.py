@@ -31,7 +31,7 @@ class Keys:
 
     def __init__(self, env):
         self.queue = pathlib.Path(env["XDG_RUNTIME_DIR"]) / "keyboard-queue.json"
-        self.state, self.local, self.n, self.waiting = {}, [], 0, []
+        self.state, self.clips, self.local, self.n, self.waiting = {}, {}, [], 0, []
         self.news = threading.Condition()
         self.proc = subprocess.Popen([BIN], env=env, stdout=subprocess.PIPE, text=True)
         threading.Thread(target=self.listen, daemon=True).start()
@@ -44,6 +44,8 @@ class Keys:
                 if "on" in said:
                     self.state = said
                     self.waiting = [w for w in self.waiting if w["n"] > said["done"]]
+                elif "clips" in said:
+                    self.clips = said
                 else:
                     self.local.append(said)
                 self.news.notify_all()
@@ -199,6 +201,44 @@ def test_the_shells_own_boxes(env, keys):
     keys.until(lambda s: not s["local"] and s["private"])
 
 
+def test_clipboard(env, keys):
+    def paste():
+        return subprocess.run(["wl-paste", "-n"], env=env, capture_output=True, text=True, timeout=5).stdout
+
+    def copy(text, *more):
+        subprocess.run(["wl-copy", *more], env=env, input=text, text=True, timeout=5, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    copy("first \u00a3")
+    keys.until(lambda s: keys.clips.get("clip") == "first \u00a3")
+    keys.send("copy", text="ours\nline two")
+    keys.until(lambda s: keys.clips["clips"][0] == "ours\nline two")
+    assert paste() == "ours\nline two"
+    copy("theirs again")
+    keys.until(lambda s: keys.clips["clips"] == ["theirs again", "ours\nline two", "first \u00a3"])
+    keys.send("copy", text="hush", secret=True)
+    keys.until(lambda s: keys.clips["clip"] == "hush")
+    assert paste() == "hush" and "hush" not in keys.clips["clips"]
+    box = zenity(env, "--password")
+    keys.until(lambda s: s["on"] and s["private"])
+    copy("from a manager")
+    keys.until(lambda s: keys.clips["clip"] == "from a manager")
+    assert "from a manager" not in keys.clips["clips"]
+    box.terminate()
+    keys.until(lambda s: not s["on"])
+    box = zenity(env, "--entry", "--text", "x")
+    keys.until(lambda s: s["on"])
+    time.sleep(0.3)
+    keys.send("paste", text="pasted \u00a35")
+    time.sleep(0.4)
+    keys.press("enter")
+    assert said_by(box) == "pasted \u00a35"
+    keys.send("unclip")
+    keys.until(lambda s: keys.clips["clips"] == [])
+    keys.send("covers", points=320)
+    keys.done()
+    time.sleep(0.1)
+    assert json.loads((pathlib.Path(env["XDG_RUNTIME_DIR"]) / "keys.json").read_text()) == {"wanted": False, "covers": 320}
+
+
 PAGE = """<!doctype html><title>keys</title><form onsubmit="return false">""" + "".join(
     f'<input id={k} type={k} {"autofocus" if k == "text" else ""}><br>' for k in ("text", "email", "url", "tel", "number", "password", "search")) + """
 <textarea id=area></textarea></form><script>
@@ -280,7 +320,7 @@ def test_firefox(env, keys):
 
 
 def main():
-    missing = [t for t in ("sway", "foot", "zenity", BIN) if not shutil.which(t)]
+    missing = [t for t in ("sway", "foot", "zenity", "wl-copy", BIN) if not shutil.which(t)]
     if missing:
         assert not os.environ.get("OSMUND_REQUIRE_KEYBOARD"), f"needs {missing}"
         print("SKIP: the keyboard test needs", ", ".join(missing))

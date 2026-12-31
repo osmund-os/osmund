@@ -24,6 +24,7 @@ import sys
 import tempfile
 import threading
 import unittest
+from unittest import mock
 from contextlib import redirect_stdout
 
 LIB = pathlib.Path(__file__).resolve().parents[1]  # .../overlay/usr/local/lib/obuntu
@@ -1043,6 +1044,204 @@ class ConfigAndUnixSocketTests(unittest.TestCase):
         self.assertIn("obuntu-window-gestures.service", txt)
         self.assertIn("obuntu-idle-lock start", txt)
 
+
+
+class FakeEngine:
+    """Stands in for `osmund-linux morphglass serve`: records what it is asked, answers from a script."""
+
+    def __init__(self, **answers):
+        self.asked: list[tuple] = []
+        self.answers = answers
+        self.fresh = True
+
+    def ask(self, *args):
+        self.asked.append(tuple(str(a) for a in args))
+        self.fresh = False
+        return self.answers.get(args[0], {"outcome": "ok", "ready": False, "windows": [], "members": [], "overlay": None})
+
+    def close(self):
+        self.fresh = True
+
+
+class FakeMorphOverlay:
+    def __init__(self):
+        self.states: list = []
+
+    def publish(self, state):
+        self.states.append(state)
+
+    def hide(self):
+        self.states.append(None)
+
+    def close(self):
+        pass
+
+
+class MorphGlassTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = pathlib.Path(tempfile.mkdtemp(prefix="osmund-morph-"))
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.now = 10.0
+        self.layout = self.tmp / "layout.conf"
+        self.layout.write_text("# obuntu-layout: freedom\n")
+        self.a = self._win("0xa", 100, 200)
+        self.b = self._win("0xb", 900, 200)
+        self.hypr = FakeHypr(active=self.b, cursor={"x": 1100, "y": 210}, clients=[self.a, self.b])
+
+    def _win(self, addr, x, y):
+        return {"address": addr, "class": "foot", "monitor": 0, "workspace": {"id": 1, "name": "1"}, "mapped": True,
+                "floating": True, "fullscreen": 0, "at": [x, y], "size": [500, 400]}
+
+    def _ctrl(self, engine):
+        self.overlay = FakeMorphOverlay()
+        morph = wg.MorphGlass(self.hypr, engine=engine, overlay=self.overlay)
+        ctrl = wg.GestureController(
+            self.hypr, overlay=FakeOverlay(), notify_fn=lambda *a: None, config_file=self.tmp / "g.json",
+            snap_state_file=self.tmp / "snap.json", shake_state_file=self.tmp / "shake.json", layout_conf_file=self.layout,
+            is_locked_fn=lambda: False, clock_fn=lambda: self.now, morph=morph, morph_config_file=self.tmp / "morph.json")
+        ctrl.poll_once()
+        return ctrl
+
+    def _drag_to(self, ctrl, x, y, cursor=None):
+        self.now += 0.03
+        self.hypr.active["at"] = [x, y]
+        self.hypr.cursor = {"x": cursor if cursor is not None else x + 200, "y": y + 10}
+        ctrl.poll_once()
+
+    def _release(self, ctrl):
+        self.now += 0.3
+        ctrl.poll_once()
+
+    def test_a_drag_asks_for_the_bridge_and_a_drop_places_both_windows(self):
+        state = {"enabled": True, "bridge": {"strength": 1.0}, "clusters": []}
+        engine = FakeEngine(
+            drag={"outcome": "dragging", "ready": True, "windows": [], "overlay": state},
+            drop={"outcome": "fused", "ready": False, "windows": [["0xa", 100, 200, 500, 400], ["0xb", 602, 200, 500, 400]], "overlay": state})
+        ctrl = self._ctrl(engine)
+        self._drag_to(ctrl, 610, 200)
+        self.assertEqual([q[0] for q in engine.asked], ["config", "sync", "drag"])
+        self.assertEqual(engine.asked[1][1:3], ("1", "8,40,1904,984"))
+        # It is reported where it was before the drag: it has not left its group by being dragged
+        self.assertEqual(engine.asked[1][3], "0xa:100,200,500,400;0xb:900,200,500,400")
+        self.assertEqual(engine.asked[2][1:5], ("1", "0xb", "900,200,500,400", "610,200,500,400"))
+        self.assertEqual(self.overlay.states[-1], state)
+        self._release(ctrl)
+        self.assertEqual(engine.asked[-1][0], "drop")
+        placed = [c for batch in self.hypr.batches for c in batch]
+        self.assertIn("dispatch movewindowpixel exact 602 200,address:0xb", placed)
+        self.assertIn("dispatch movewindowpixel exact 100 200,address:0xa", placed)
+        # Its new place is not mistaken for another drag
+        self.hypr.active["at"] = [602, 200]
+        self.now += 0.1
+        ctrl.poll_once()
+        self.assertFalse(ctrl.dragging)
+
+    def test_about_to_fuse_wins_from_a_window_edge_but_not_from_the_mouse_at_the_edge(self):
+        for cursor, zone in ((1700, None), (1919, "right")):
+            engine = FakeEngine(drag={"outcome": "dragging", "ready": True, "windows": [], "overlay": {}})
+            self.hypr.active = self._win("0xb", 900, 200)
+            ctrl = self._ctrl(engine)
+            self._drag_to(ctrl, 1480, 200, cursor=cursor)
+            self.assertEqual(ctrl.active_zone, zone)
+
+    def test_off_in_freedom_and_in_the_other_layouts_nothing_is_started(self):
+        for layout, option, expected in (("freedom", True, True), ("freedom", False, False), ("morphglass", False, True),
+                                         ("tiling", True, False)):
+            wg.set_morphglass_enabled(option, self.tmp / "morph.json")
+            self.assertEqual(wg.morphglass_enabled(layout, self.tmp / "morph.json"), expected)
+        self.layout.write_text("# obuntu-layout: freedom\n")
+        wg.set_morphglass_enabled(False, self.tmp / "morph.json")
+        engine = FakeEngine()
+        ctrl = self._ctrl(engine)
+        self._drag_to(ctrl, 610, 200)
+        self._release(ctrl)
+        self.assertEqual(engine.asked, [])
+
+    def test_a_border_resize_is_passed_on_once_it_has_come_to_rest(self):
+        engine = FakeEngine(resize={"outcome": "resized", "ready": False, "windows": [["0xa", 100, 200, 440, 400], ["0xb", 542, 200, 560, 400]], "overlay": {}})
+        ctrl = self._ctrl(engine)
+        ctrl.morph.used = True
+        for x, w in ((880, 520), (860, 540)):
+            self.now += 0.15
+            self.hypr.active.update(at=[x, 200], size=[w, 400])
+            ctrl.poll_once()
+        self.assertEqual(engine.asked, [])
+        self.now += 0.15
+        ctrl.poll_once()
+        self.assertEqual(engine.asked[-1][:5], ("resize", "1", "0xb", "900,200,500,400", "860,200,540,400"))
+
+    def test_the_group_is_minimised_together_but_a_shake_leaves_the_shaken_window(self):
+        engine = FakeEngine(minimize={"outcome": "minimized", "ready": False, "windows": [], "members": ["0xa", "0xb"], "overlay": None})
+        ctrl = self._ctrl(engine)
+        ctrl.morph.used = True
+        ctrl.handle_hypr_event("movewindowv2>>b,-98,special:minimized")
+        self.assertIn(("minimize", "0xb", "-"), engine.asked)
+        self.assertEqual(self.hypr.batches[-1], ["dispatch movetoworkspacesilent special:minimized,address:0xa"])
+        engine.asked.clear()
+        ctrl.morph.quiet_minimize()
+        ctrl.handle_hypr_event("movewindowv2>>b,-98,special:minimized")
+        self.assertNotIn(("minimize", "0xb", "-"), engine.asked)
+
+    def test_nothing_is_drawn_over_a_full_screen_window(self):
+        engine = FakeEngine(sync={"outcome": "synced", "ready": False, "windows": [], "overlay": {"clusters": [1]}})
+        ctrl = self._ctrl(engine)
+        ctrl.morph.used = True
+        ctrl.morph.refresh({"id": 1, "hasfullscreen": False}, (0, 0, 100, 100))
+        self.assertEqual(self.overlay.states[-1], {"clusters": [1]})
+        ctrl.morph.refresh({"id": 1, "hasfullscreen": True}, (0, 0, 100, 100))
+        self.assertIsNone(self.overlay.states[-1])
+
+    def test_the_overlay_file_is_complete_and_only_written_when_something_changed(self):
+        path = self.tmp / "state.json"
+        overlay = wg.MorphOverlayClient(path)
+        overlay.publish({"enabled": True, "clusters": []})
+        self.assertEqual(json.loads(path.read_text()), {"enabled": True, "clusters": []})
+        path.unlink()
+        overlay.publish({"enabled": True, "clusters": []})
+        self.assertFalse(path.exists())
+        overlay.close()
+        self.assertEqual(json.loads(path.read_text()), {"enabled": False})
+
+    def test_osmund_wm_snaps_and_fuses_itself_so_only_the_shake_is_left(self):
+        state = self.tmp / "osmund-morphglass.json"
+        env = {"XDG_RUNTIME_DIR": str(self.tmp), "XDG_CONFIG_HOME": str(self.tmp / "config")}
+        for sig, own in (("osmund_wm_3945025025", True), ("dd220efe_1798738081_449354463", False)):
+            with self.subTest(sig=sig), mock.patch.dict(os.environ, {**env, "HYPRLAND_INSTANCE_SIGNATURE": sig}):
+                state.write_text('{"enabled":true,"clusters":[{"id":1}]}')
+                self.hypr.batches.clear()
+                self.hypr.active = self._win("0xb", 900, 200)
+                overlay = FakeOverlay()
+                ctrl = wg.make_controller(self.hypr, overlay)
+                ctrl.clock_fn, ctrl._is_locked = (lambda: self.now), (lambda: False)
+                self.assertEqual(json.loads(state.read_text()), {"enabled": False})     # stale groups are gone
+                self.assertEqual(ctrl.morph is None, own)
+                ctrl.morph = None                                       # from here on: edge snapping
+                ctrl.poll_once()
+                self._drag_to(ctrl, 5, 400, cursor=2)
+                self._release(ctrl)
+                self.assertEqual(bool(overlay.events), not own)
+                self.assertEqual(bool(self.hypr.batches), not own)
+                ctrl.reload_config(force=True)                          # and changed settings do not bring it back
+                self.assertEqual(ctrl.config["edge_snap"], not own)
+                self.assertTrue(ctrl.config["shake_minimize"] and ctrl.gestures_enabled_now())
+        state.unlink()
+        with mock.patch.dict(os.environ, {**env, "HYPRLAND_INSTANCE_SIGNATURE": "osmund_wm_1"}):
+            wg.make_controller(self.hypr, FakeOverlay())
+            self.assertFalse(state.exists())
+
+    def test_a_missing_hanging_or_old_helper_only_turns_morphglass_off(self):
+        for argv in (["/nonexistent"], ["/bin/false"], [sys.executable, "-c", "import time; time.sleep(30)"]):
+            engine = wg.MorphEngine(argv)
+            t0 = time.monotonic()
+            self.assertIsNone(engine.ask("overlay", 1))
+            self.assertIsNone(engine.ask("overlay", 1))
+            self.assertLess(time.monotonic() - t0, 1.5)
+            self.assertTrue(engine.fresh)
+        echo = "import sys\nfor l in sys.stdin: print('{\"outcome\":\"' + l.split()[0] + '\"}', flush=True)"
+        engine = wg.MorphEngine([sys.executable, "-c", echo])
+        self.addCleanup(engine.close)
+        self.assertEqual(engine.ask("overlay", 1), {"outcome": "overlay"})
+        self.assertEqual(engine.ask("sync", 1), {"outcome": "sync"})
 
 
 class FocusedWindowIsInFrontTests(unittest.TestCase):

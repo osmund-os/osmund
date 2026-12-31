@@ -25,6 +25,8 @@ pub struct Lens {
     pub black: u16,
     /// Clockwise quarter turns to stand upright. To check on the phone.
     pub turns: u8,
+    /// It faces you: the viewfinder shows a mirror's picture, saved photos and videos don't
+    pub mirror: bool,
 }
 
 /// Pixel 6 Pro. Only lenses with a driver are here: the 4x (IMX586) and front (IMX663) sensors
@@ -42,6 +44,7 @@ pub const LENSES: &[Lens] = &[Lens {
     live: (2016, 1508),
     black: 64,
     turns: 3,
+    mirror: false,
 }];
 
 /// A lens the kernel has now: its media device and the way its pictures go.
