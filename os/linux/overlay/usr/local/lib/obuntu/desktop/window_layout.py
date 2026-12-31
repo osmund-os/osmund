@@ -16,7 +16,7 @@ import pathlib
 import re
 import subprocess
 
-LAYOUTS: tuple[str, ...] = ("freedom", "stacked", "tiling", "master")
+LAYOUTS: tuple[str, ...] = ("freedom", "morphglass", "stacked", "tiling", "master")
 DEFAULT_LAYOUT = "tiling"
 SOURCE_LINE = "source = ~/.config/obuntu/window-layout.conf"
 
@@ -24,8 +24,14 @@ LAYOUT_INFO: dict[str, dict[str, str]] = {
     "freedom": {
         "id": "freedom",
         "label": "Freedom",
-        "short": "Floating overlays",
-        "description": "Floating, centered overlays (macOS, Windows & ChromeOS style) with edge snapping",
+        "short": "Floating overlays + MorphGlass",
+        "description": "Floating, centered overlays (macOS, Windows & ChromeOS style) with edge snapping and MorphGlass fusion",
+    },
+    "morphglass": {
+        "id": "morphglass",
+        "label": "MorphGlass",
+        "short": "Liquid glass window fusion",
+        "description": "Magnetic metaball liquid-glass window fusion into unified bento clusters with shared dividers",
     },
     "stacked": {
         "id": "stacked",
@@ -53,6 +59,10 @@ LAYOUT_ALIASES: dict[str, str] = {
     "float": "freedom",
     "overlay": "freedom",
     "free": "freedom",
+    "morphglass": "morphglass",
+    "morph-glass": "morphglass",
+    "morph_glass": "morphglass",
+    "morph": "morphglass",
     "stacked": "stacked",
     "stack": "stacked",
     "tabbed": "stacked",
@@ -139,7 +149,7 @@ def render_layout_conf(mode: str) -> str:
         f"# obuntu-layout: {m}\n"
         "# Managed by `obuntu-window layout`. User overrides belong in ~/.config/hypr/user.conf\n"
     )
-    if m == "freedom":
+    if m in ("freedom", "morphglass"):
         return header + (
             "\n"
             "general {\n"
@@ -150,12 +160,12 @@ def render_layout_conf(mode: str) -> str:
             "    auto_group = false\n"
             "}\n"
             "\n"
-            "# Freedom (Floating / Overlay — macOS, Windows & ChromeOS style):\n"
+            "# Freedom / MorphGlass (Floating overlays + magnetic liquid-glass window fusion):\n"
             "# Normal app windows open cleanly as floating, centered overlays instead of\n"
             "# slicing the screen into tiled sections. Explicit rules in windowrules.conf\n"
             "# (sourced after this file) and user.conf preserve sizes for PiP & dialogs.\n"
             "windowrule {\n"
-            "    name = obuntu-layout-freedom\n"
+            f"    name = obuntu-layout-{m}\n"
             "    match:class = ^(.+)$\n"
             "    match:float = false\n"
             "    match:fullscreen = false\n"

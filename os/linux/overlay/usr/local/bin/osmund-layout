@@ -35,7 +35,7 @@ VALID_BAR = ("top", "bottom", "hidden")
 VALID_TASKBAR = ("none", "centered", "left")
 VALID_DOCK = ("bottom-pill", "left-rail", "hidden")
 VALID_LAUNCHER = ("spotlight", "start-menu-center", "start-menu-left")
-VALID_WINDOW_LAYOUT = ("freedom", "tiling", "dwindle", "master")
+VALID_WINDOW_LAYOUT = ("freedom", "morphglass", "tiling", "dwindle", "master")
 VALID_TITLEBAR_BUTTONS = ("none", "right-icons", "left-dots")
 VALID_FLEA_LAYOUT = ("flea", "explorer", "commander")
 
@@ -562,8 +562,8 @@ windowrule {
 def _write_window_layout_conf(ob_dir: pathlib.Path, spec: dict[str, Any]) -> tuple[str, str]:
     """Write ~/.config/obuntu/window-layout.conf and return (obuntu_mode, hypr_general_layout)."""
     wl = spec["window_layout"]
-    if wl == "freedom":
-        mode = "freedom"
+    if wl in ("freedom", "morphglass"):
+        mode = wl
         hypr_layout = "dwindle"
     elif wl == "master":
         mode = "master"
@@ -593,10 +593,10 @@ def _write_window_layout_conf(ob_dir: pathlib.Path, spec: dict[str, Any]) -> tup
         "}",
         "",
     ]
-    if mode == "freedom":
+    if mode in ("freedom", "morphglass"):
         lines.extend([
             "windowrule {",
-            "    name = obuntu-layout-freedom",
+            f"    name = obuntu-layout-{mode}",
             "    match:class = ^(.+)$",
             "    match:float = false",
             "    match:fullscreen = false",
@@ -610,6 +610,37 @@ def _write_window_layout_conf(ob_dir: pathlib.Path, spec: dict[str, Any]) -> tup
 
     atomic_write(ob_dir / "window-layout.conf", "\n".join(lines))
     return mode, hypr_layout
+
+
+def _sync_morphglass_config(os_dir: pathlib.Path, spec: dict[str, Any]) -> None:
+    """Ensure ~/.config/osmund/morphglass.json reflects the active layout's MorphGlass state."""
+    wl = spec.get("window_layout", "freedom")
+    mg_enabled = bool(spec.get("morphglass_enabled", wl in ("freedom", "morphglass")))
+    if wl == "morphglass":
+        mg_enabled = True
+    cfg_path = os_dir / "morphglass.json"
+    cfg: dict[str, Any] = {
+        "schema": "osmund.morphglass/v1",
+        "enabled": mg_enabled,
+        "snap_distance_px": 36,
+        "fuse_distance_px": 16,
+        "breakaway_distance_px": 48,
+        "shell_padding_px": 8,
+        "inner_divider_px": 2,
+        "corner_radius_px": 18,
+        "metaball_tension": 0.62,
+        "group_minimize": True,
+        "shared_edge_resize": True,
+    }
+    if cfg_path.is_file():
+        try:
+            existing = json.loads(cfg_path.read_text(encoding="utf-8"))
+            if isinstance(existing, dict):
+                cfg.update(existing)
+        except Exception:
+            pass
+    cfg["enabled"] = mg_enabled
+    atomic_write(cfg_path, json.dumps(cfg, indent=2) + "\n")
 
 
 def _hot_reload_live(spec: dict[str, Any], hypr_layout: str) -> None:
@@ -839,6 +870,7 @@ def apply_layout(spec: dict[str, Any], reload_live: bool = True) -> dict[str, An
     _write_titlebars_config(ob_dir, clean)
     _, hypr_layout = _write_window_layout_conf(ob_dir, clean)
     _write_layout_pack_conf(ob_dir, clean["id"])
+    _sync_morphglass_config(os_dir, clean)
 
     if reload_live:
         _hot_reload_live(clean, hypr_layout)

@@ -1408,13 +1408,18 @@
           "id": "window_layout_mode",
           "icon": "󰙀",
           "label": "Window layout",
-          "keywords": "freedom stacked tiling master floating tabbed split panes",
+          "keywords": "freedom morphglass liquid fusion stacked tiling master floating tabbed split panes",
           "state": "obuntu-window layout status",
           "choices": [
             {
               "value": "freedom",
               "label": "Freedom",
               "cmd": "obuntu-window layout freedom"
+            },
+            {
+              "value": "morphglass",
+              "label": "MorphGlass",
+              "cmd": "obuntu-window layout morphglass"
             },
             {
               "value": "stacked",

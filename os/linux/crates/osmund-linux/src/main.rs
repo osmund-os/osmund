@@ -411,6 +411,70 @@ fn run_cli(args: &[String]) -> Result<ExitCode, String> {
             }
             Ok(ExitCode::SUCCESS)
         }
+        "morphglass" => {
+            let sub = rest.first().map(String::as_str).unwrap_or("status");
+            let cfg_path = osmund_linux::morphglass::config_path();
+            let mut cfg = osmund_linux::morphglass::load_config(&cfg_path);
+            let mut mg_adapter = osmund_linux::morphglass::HyprlandMorphGlassAdapter::from_env();
+            match sub {
+                "status" | "config" => {
+                    if let Some(en) = get_opt(rest, "--enabled") {
+                        cfg.enabled = matches!(en.as_str(), "1" | "true" | "on" | "yes");
+                        osmund_linux::morphglass::save_config(&cfg_path, cfg)?;
+                    }
+                    println!("{}", cfg.to_json());
+                }
+                "clear" => {
+                    mg_adapter.clear_overlay()?;
+                    if as_json {
+                        println!("{{\"cleared\":true}}");
+                    } else {
+                        println!("MorphGlass overlay cleared.");
+                    }
+                }
+                "preview-drag" | "commit-drop" => {
+                    let wid = osmund_linux::morphglass::parse_window_id(
+                        &get_opt(rest, "--id").ok_or("missing --id <window-id>")?,
+                    )?;
+                    let rect = osmund_linux::morphglass::parse_rect(
+                        &get_opt(rest, "--rect").ok_or("missing --rect x,y,w,h")?,
+                    )?;
+                    let safe = osmund_linux::morphglass::parse_rect(
+                        &get_opt(rest, "--safe").unwrap_or_else(|| "0,24,1920,1056".to_string()),
+                    )?;
+                    let wins = osmund_linux::morphglass::parse_windows_spec(
+                        &get_opt(rest, "--windows").unwrap_or_default(),
+                    )?;
+                    if sub == "preview-drag" {
+                        let (_, overlay_json) = osmund_linux::morphglass::run_preview_drag(
+                            cfg,
+                            &wins,
+                            wid,
+                            rect,
+                            safe,
+                            &mut mg_adapter,
+                        )?;
+                        println!("{overlay_json}");
+                    } else {
+                        let (_, overlay_json) = osmund_linux::morphglass::run_commit_drop(
+                            cfg,
+                            &wins,
+                            wid,
+                            rect,
+                            safe,
+                            &mut mg_adapter,
+                        )?;
+                        println!("{overlay_json}");
+                    }
+                }
+                other => {
+                    return Err(format!(
+                        "unknown morphglass subcommand '{other}' (expected status|config|preview-drag|commit-drop|clear)"
+                    ));
+                }
+            }
+            Ok(ExitCode::SUCCESS)
+        }
         other => Err(format!("unknown subcommand '{other}' (run with --help)")),
     };
 
@@ -438,6 +502,7 @@ USAGE:\n\
   osmund-linux doctor [--fix [--apply]] [--json] [--synthetic | --root <dir>]\n\
   osmund-linux theme [list | current | dark | light | <id>] [--json] [--root <dir>]\n\
   osmund-linux layout [list | current | set <id>] [--json] [--root <dir>]\n\
+  osmund-linux morphglass [status | config [--enabled true|false] | preview-drag | commit-drop | clear]\n\
   osmund-linux snapshot [list | create --description <desc>] [--json] [--root <dir>]\n\
   osmund-linux package-migration [--json]\n\
   osmund-linux mcp-stdio [--ui | --semantic | --computer] [--synthetic | --root <dir>]",
