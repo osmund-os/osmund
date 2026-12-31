@@ -100,4 +100,23 @@ done
 # Retain Plymouth splash right up until compositor takes over KMS (zero VT1 console flash on auto-login)
 command -v plymouth >/dev/null 2>&1 && plymouth --ping 2>/dev/null && plymouth quit --retain-splash 2>/dev/null || true
 
-exec "${OSMUND_COMPOSITOR:-Hyprland}" "$@"
+# Default remains stock Hyprland until osmund-wm passes a live 1.25x screenshot gate.
+# OSMUND_COMPOSITOR can still opt in (for example ~/.local/bin/osmund-wm-session).
+# If that compositor fails within 10 s of starting, fall back to Hyprland so login still reaches a desktop.
+# A later exit, or one asked for by a signal (logout, shutdown), ends the session as usual.
+compositor="${OSMUND_COMPOSITOR:-Hyprland}"
+if [[ "$compositor" != "Hyprland" ]]; then
+  if command -v "$compositor" >/dev/null 2>&1 || [[ -x "$compositor" ]]; then
+    started=$SECONDS
+    set +e
+    "$compositor" "$@"
+    rc=$?
+    set -e
+    case "$rc" in 0|129|130|143) exit "$rc" ;; esac
+    (( SECONDS - started < 10 )) || exit "$rc"
+    printf 'obuntu-session: %s exited %s; falling back to Hyprland\n' "$compositor" "$rc" >&2
+  else
+    printf 'obuntu-session: %s is not installed; falling back to Hyprland\n' "$compositor" >&2
+  fi
+fi
+exec Hyprland "$@"

@@ -140,4 +140,20 @@ if [[ -d "$BOOT_DIR/grub" ]] && command -v update-grub >/dev/null 2>&1; then
     printf '%s\n' "$grub_hash" > "$grub_stamp"
   fi
 fi
+
+# Optional companion packages still ship leftover Obuntu launcher names.
+# Rewrite only the visible Name=/GenericName= lines; keep the Exec and file path
+# so upgrades of those packages keep working.
+APPS_DIR="${OSMUND_APPLICATIONS_DIR:-/usr/share/applications}"
+studio_desktop="${APPS_DIR}/obuntu-ai-studio.desktop"
+if [[ -f "$studio_desktop" && -w "$studio_desktop" ]] && grep -q '^Name=Obuntu AI$' "$studio_desktop"; then
+  tmp_desktop="$(mktemp)"
+  sed -e 's/^Name=Obuntu AI$/Name=OSmund AI/' \
+      -e 's/^GenericName=AI coding threads$/GenericName=OSmund AI coding threads/' \
+      "$studio_desktop" > "$tmp_desktop"
+  if ! cmp -s "$tmp_desktop" "$studio_desktop"; then
+    cat "$tmp_desktop" > "$studio_desktop"
+  fi
+  rm -f "$tmp_desktop"
+fi
 echo "OSmund branding applied."
