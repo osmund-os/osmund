@@ -86,6 +86,12 @@ Rectangle {
     property string joinSsid: ""
     property string joinPassword: ""
     property bool joinShow: false
+    function goBack() {
+        settings.joinPassword = "";
+        settings.page = settings.page === "join" ? "wifi" : "root";
+        settings.qrPngPath = "";
+        settings.statusNote = "";
+    }
     function pickNetwork(n) {
         if (settings.busy || n.active) return;
         settings.joinPassword = "";
@@ -295,7 +301,7 @@ Rectangle {
                     anchors.verticalCenter: parent.verticalCenter
                     kind: "ghost"
                     text: "Back"
-                    onClicked: { settings.joinPassword = ""; settings.page = settings.page === "join" ? "wifi" : "root"; settings.qrPngPath = ""; settings.statusNote = ""; }
+                    onClicked: settings.goBack()
                 }
                 Text {
                     anchors.centerIn: parent

@@ -27,6 +27,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import time
 import urllib.request
 
 STATE_DIR = pathlib.Path(os.environ.get("OSMUND_OTA_STATE_DIR", "/var/lib/osmund/ota"))
@@ -161,6 +162,30 @@ def cmd_check() -> int:
     })
 
 
+def check_screens(tree: pathlib.Path) -> str:
+    """Load the update's lock and home screen without showing it. Empty means it works."""
+    shell, entry = shutil.which("osmund-shell"), tree / "phone-session.qml"
+    if not shell or not entry.is_file():
+        return ""
+    try:
+        r = subprocess.run([shell, "--eval-once", "--headless", "--width", "480", "--height", "1040", "-p", str(entry)],
+                           capture_output=True, text=True, timeout=30, env={**os.environ, "OSMUND_FORM": "phone"})
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return type(exc).__name__
+    return "" if r.returncode == 0 else (r.stderr.strip()[-200:] or f"exit {r.returncode}")
+
+
+def session_stays_up() -> bool:
+    """Whether the phone's screen is still running a few seconds after its restart."""
+    def pid() -> str:
+        return subprocess.run(["systemctl", "show", "-p", "MainPID", "--value", "osmund-phone.service"],
+                              capture_output=True, text=True).stdout.strip()
+    time.sleep(2)
+    first = pid()
+    time.sleep(4)
+    return first not in ("", "0") and pid() == first
+
+
 def apply_live_bundle(bundle_path: pathlib.Path, expected_sha: str, version: str) -> int:
     ok, err = verify_sha256(bundle_path, expected_sha)
     if not ok:
@@ -180,6 +205,18 @@ def apply_live_bundle(bundle_path: pathlib.Path, expected_sha: str, version: str
 
         if not (stage_dir / "shell.qml").is_file():
             return emit({"ok": False, "error": "live bundle missing shell.qml — aborting swap"}, 1)
+
+        # An older release lacks screens this phone runs on. Copying it over them would mix two
+        # versions and leave no lock screen, so it is refused before anything changes.
+        have = {p.name for p in LIVE_DIR.glob("*.qml")} if LIVE_DIR.exists() else set()
+        missing = sorted(have - {p.name for p in stage_dir.glob("*.qml")})
+        if missing:
+            return emit({"ok": False, "error": "This update is older than what's installed. Nothing was changed.",
+                         "missing": missing}, 1)
+        broken = check_screens(stage_dir)
+        if broken:
+            return emit({"ok": False, "error": "This update doesn't work on this phone. Nothing was changed.",
+                         "detail": broken}, 1)
 
         if backup_dir.exists():
             shutil.rmtree(backup_dir)
@@ -201,7 +238,7 @@ def apply_live_bundle(bundle_path: pathlib.Path, expected_sha: str, version: str
                     ["systemctl", "reload-or-restart", "osmund-phone.service"],
                     capture_output=True,
                 )
-                if reloaded.returncode != 0:
+                if reloaded.returncode != 0 or not session_stays_up():
                     if backup_dir.exists():
                         shutil.rmtree(LIVE_DIR, ignore_errors=True)
                         shutil.move(str(backup_dir), str(LIVE_DIR))

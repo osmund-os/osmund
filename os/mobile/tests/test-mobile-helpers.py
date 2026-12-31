@@ -177,6 +177,13 @@ def test_ota_update_helper() -> None:
         assert ok["reboot_required"] is False
         assert (live_dir / "shell.qml").read_text() == "// live-updated-v0.2.0\n"
 
+        # An older bundle, without a screen the phone runs on, changes nothing
+        (live_dir / "phone-session.qml").write_text("// new\n")
+        old = subprocess.run([str(OTA_UPDATE), "apply-live", str(tar_path), digest, "0.1.0"],
+                             text=True, capture_output=True, env=env)
+        assert old.returncode != 0 and "older than" in old.stdout, old.stdout
+        assert (live_dir / "phone-session.qml").read_text() == "// new\n"
+
         # Seamless A/B slot staging also requires zero immediate reboot
         img = root / "boot.img"
         img.write_bytes(b"ANDROID!" + b"\x00" * 128)

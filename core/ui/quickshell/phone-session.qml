@@ -14,22 +14,66 @@ ShellRoot {
     id: root
     property bool locked: Quickshell.env("OSMUND_PHONE_VIEW") !== "home"
     property bool screenOff: false
-    property string panel: ""          // apps | shade | settings | dialer | messages | camera | about
+    property string panel: ""          // apps | recents | shade | settings | dialer | messages | camera | tailscale | about
     property string timeText: Qt.formatTime(new Date(), "HH:mm")
     property string wifiText: "Offline"
     property int buttonSeq: -1
     property string hudText: ""
     property real hudLevel: -1
 
-    onLockedChanged: if (locked) { panel = ""; root.osk("hide"); }
+    onLockedChanged: if (locked) panel = "";
 
     function sway(cmd) { Quickshell.execDetached(["swaymsg", cmd]); }
     // wvkbd is told what to do by signal
     function osk(what) { Quickshell.execDetached(["pkill", what === "show" ? "-USR2" : what === "hide" ? "-USR1" : "-RTMIN", "-x", "wvkbd-mobintl"]); }
-    function goHome() { panel = ""; root.osk("hide"); root.sway("workspace home"); }
+    function apps(what) { Quickshell.execDetached(["/usr/lib/osmund/phone-apps"].concat(what)); }
+    // The keyboard comes when a program asks for typing, and goes when it stops
+    property bool keysWanted: false
+    property bool keysPutAway: false       // Back was pressed: stay away until asked for again
+    readonly property bool keysShown: root.keysWanted && !root.keysPutAway && root.panel === "" && !root.locked && root.appInFront
+    onKeysShownChanged: root.osk(root.keysShown ? "show" : "hide")
+    FileView {
+        path: Quickshell.env("XDG_RUNTIME_DIR") + "/keys.json"
+        watchChanges: true
+        printErrors: false
+        onFileChanged: reload()
+        onLoaded: { try { const w = JSON.parse(text()).wanted === true; if (w && !root.keysWanted) root.keysPutAway = false; root.keysWanted = w; } catch (e) {} }
+    }
+    function goHome() { panel = ""; root.apps(["home"]); }
+    // Back undoes one thing at a time, the way Android does
+    function goBack() {
+        if (root.panel === "settings" && settingsPanel.page !== "root") settingsPanel.goBack();
+        else if (root.panel !== "") root.panel = "";
+        else if (root.keysShown && !root.openApps.some(a => a.front && a.app === "foot")) root.keysPutAway = true;
+        else root.apps(["back"]);
+    }
+
+    // The switcher opens once the app on screen has been pictured, or it would picture itself
+    Process {
+        id: pictureProc
+        command: ["/usr/lib/osmund/phone-apps", "picture"]
+        onExited: (code, status) => root.panel = "recents"
+    }
+
+    // Apps that are open, kept by phone-apps
+    property var openApps: []
+    readonly property bool appInFront: root.openApps.some(a => a.front)
+    FileView {
+        path: Quickshell.env("XDG_RUNTIME_DIR") + "/apps.json"
+        watchChanges: true
+        printErrors: false
+        onFileChanged: reload()
+        onLoaded: { try { root.openApps = JSON.parse(text()).apps; } catch (e) {} }
+    }
+    // One that is already open comes back as it was left
+    function openOne(app, command) {
+        const had = root.openApps.find(a => (a.title === "Claude" ? "claude-code" : String(a.app).toLowerCase()) === app);
+        if (had) root.apps(["show", String(had.id)]);
+        else root.sway("exec " + command);
+    }
     function openApp(id) {
-        if (id === "terminal") { panel = ""; root.sway("workspace apps; exec foot -c /etc/osmund/mobile/foot.ini"); root.osk("show"); }
-        else if (id === "files") { panel = ""; root.osk("hide"); root.sway("workspace apps; exec /usr/lib/osmund/phone-files"); }
+        if (id === "terminal") { panel = ""; root.openOne("foot", "foot -c /etc/osmund/mobile/foot.ini"); }
+        else if (id === "files") { panel = ""; root.openOne("thunar", "/usr/lib/osmund/phone-files"); }
         else panel = id;
     }
 
@@ -90,7 +134,7 @@ ShellRoot {
             onSearch: root.panel = "apps"
             onAllApps: root.panel = "apps"
             onOpenApp: id => root.openApp(id)
-            onAppLaunched: { root.panel = ""; root.sway("workspace apps"); }
+            onAppLaunched: (id, command) => { root.panel = ""; if (command !== "") root.openOne(id, command); }
         }
     }
 
@@ -133,7 +177,7 @@ ShellRoot {
         }
     }
 
-    // Navigation: close the app, go home, show or hide the keyboard
+    // Navigation, as on Android: back, home, open apps
     PanelWindow {
         anchors { bottom: true; left: true; right: true }
         implicitHeight: 52
@@ -144,7 +188,7 @@ ShellRoot {
         Row {
             anchors.fill: parent
             Repeater {
-                model: [ { id: "close", glyph: "close", name: "Close app" }, { id: "home", glyph: "", name: "Home" }, { id: "keyboard", glyph: "keyboard", name: "Keyboard" } ]
+                model: [ { id: "back", name: "Back" }, { id: "home", name: "Home" }, { id: "apps", name: "Open apps" } ]
                 delegate: Item {
                     id: nav
                     required property var modelData
@@ -153,16 +197,16 @@ ShellRoot {
                     Accessible.name: modelData.name
                     width: Math.floor(parent.width / 3)
                     height: 52
-                    Rectangle { anchors.fill: parent; anchors.margins: 4; radius: 14; color: navMa.pressed ? Theme.alpha(Theme.c.accent, Theme.pressAlpha) : "transparent" }
-                    Glyph { visible: nav.modelData.glyph !== ""; anchors.centerIn: parent; name: nav.modelData.glyph; size: 24; ink: Theme.c.muted }
-                    Rectangle { visible: nav.modelData.glyph === ""; anchors.centerIn: parent; width: 96; height: 6; radius: 3; color: Theme.c.fg }
+                    Rectangle { anchors.centerIn: parent; width: 88; height: 44; radius: 22; color: navMa.pressed ? Theme.alpha(Theme.c.fg, 0.14) : "transparent" }
+                    Glyph { anchors.centerIn: parent; name: "nav" + nav.modelData.id; size: 26; ink: Theme.c.fg }
                     MouseArea {
                         id: navMa
                         anchors.fill: parent
                         onClicked: {
                             if (nav.modelData.id === "home") root.goHome();
-                            else if (nav.modelData.id === "keyboard") root.osk("toggle");
-                            else { root.osk("hide"); root.sway("[workspace=__focused__] kill"); }
+                            else if (nav.modelData.id === "back") root.goBack();
+                            else if (root.panel === "recents") root.panel = "";
+                            else pictureProc.running = true;
                         }
                     }
                 }
@@ -186,22 +230,30 @@ ShellRoot {
             home: home
             onCloseRequested: root.panel = ""
         }
+        PhoneRecents {
+            visible: root.panel === "recents"
+            anchors.fill: parent
+            anchors.bottomMargin: 96
+            apps: root.openApps
+            onShow: id => { root.panel = ""; root.apps(["show", String(id)]); }
+            onClose: id => root.apps(["close", String(id)])
+        }
         PhoneShade {
             visible: root.panel === "shade"
             x: 12
             y: 6
             width: parent.width - 24
             // Only what does something here. Bluetooth, sound and battery have no driver yet.
-            only: ["network", "look", "keyboard", "settings", "about", "lock", "priv-cam", "priv-mic", "priv-loc"]
+            only: ["network", "look", "settings", "about", "lock", "priv-cam", "priv-mic", "priv-loc"]
             onPanelRequested: name => {
                 // Wi-Fi lives in Settings
                 root.openApp(["dialer", "messages", "camera", "about"].indexOf(name) >= 0 ? name : "settings");
             }
-            onKeyboardRequested: { root.panel = ""; root.osk("toggle"); }
             onLockRequested: root.locked = true
             onCloseRequested: root.panel = ""
         }
         PhoneSettings {
+            id: settingsPanel
             visible: root.panel === "settings"
             anchors.fill: parent
             anchors.margins: 8
@@ -212,6 +264,7 @@ ShellRoot {
         PhoneDialer { visible: root.panel === "dialer"; anchors.fill: parent; anchors.margins: 8; anchors.bottomMargin: 104; onCloseRequested: root.panel = "" }
         PhoneMessages { visible: root.panel === "messages"; anchors.fill: parent; anchors.margins: 8; anchors.bottomMargin: 104; onCloseRequested: root.panel = "" }
         PhoneCamera { visible: root.panel === "camera"; anchors.fill: parent; anchors.bottomMargin: 96; onCloseRequested: root.panel = "" }
+        PhoneTailscale { visible: root.panel === "tailscale"; anchors.fill: parent; anchors.bottomMargin: 96; onCloseRequested: root.panel = ""; onOpenLink: url => { root.panel = ""; root.sway("exec firefox \"" + url.replace(/["\\$`;]/g, "") + "\""); } }
         PhoneAboutSection { visible: root.panel === "about"; anchors.fill: parent; anchors.margins: 8; anchors.bottomMargin: 104; onCloseRequested: root.panel = "" }
     }
 

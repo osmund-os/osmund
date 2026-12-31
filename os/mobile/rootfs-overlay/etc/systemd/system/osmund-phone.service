@@ -1,8 +1,10 @@
 [Unit]
 Description=OSmund Mobile lock screen, home and apps
-After=osmund-wm-mobile.service osmund-mobiled.service seatd.service
-Wants=osmund-wm-mobile.service osmund-mobiled.service seatd.service
+After=seatd.service
+Wants=osmund-touch.service osmund-mobiled.service seatd.service
 ConditionPathExists=/var/lib/osmund/setup-done
+# Keep trying: giving up would leave a phone with no lock screen
+StartLimitIntervalSec=0
 
 [Service]
 Type=simple
@@ -11,6 +13,8 @@ Environment=OSMUND_PHONE_MODE=phone
 Environment=XDG_RUNTIME_DIR=/run/osmund-phone
 SupplementaryGroups=video render input audio
 RuntimeDirectory=osmund-phone
+# Each app gets its own group in here, so one can be frozen without the others
+Delegate=yes
 RuntimeDirectoryMode=0700
 # A compositor that died can leave its seat claimed, and the next one would then never start
 ExecStartPre=+/usr/bin/systemctl restart seatd.service

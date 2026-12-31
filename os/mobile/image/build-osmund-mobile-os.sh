@@ -158,6 +158,7 @@ mkdir -p "${ROOTFS_DIR}/etc/systemd/system/graphical.target.wants" \
          "${ROOTFS_DIR}/etc/systemd/system/multi-user.target.wants"
 ln -sf /etc/systemd/system/osmund-wm-mobile.service "${ROOTFS_DIR}/etc/systemd/system/graphical.target.wants/osmund-wm-mobile.service"
 ln -sf /etc/systemd/system/osmund-phone.service "${ROOTFS_DIR}/etc/systemd/system/graphical.target.wants/osmund-phone.service"
+ln -sf /etc/systemd/system/osmund-touch.service "${ROOTFS_DIR}/etc/systemd/system/graphical.target.wants/osmund-touch.service"
 ln -sf /etc/systemd/system/osmund-boot-ok.service "${ROOTFS_DIR}/etc/systemd/system/graphical.target.wants/osmund-boot-ok.service"
 ln -sf /etc/systemd/system/osmund-usb-gadget.service "${ROOTFS_DIR}/etc/systemd/system/multi-user.target.wants/osmund-usb-gadget.service"
 ln -sf /etc/systemd/system/osmund-mobile-keys.service "${ROOTFS_DIR}/etc/systemd/system/multi-user.target.wants/osmund-mobile-keys.service"

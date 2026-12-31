@@ -4,338 +4,221 @@ import QtQuick
 import qs.controls
 import qs.theme
 
-// Native OSmund Mobile Flagship Camera & Video App (libcamera + PipeWire/GStreamer).
-// Uses 100% canonical OSmund Theme design tokens so every frosted capsule, viewfinder,
-// lens selector, and shutter adapts seamlessly across all 33 OSmund themes.
+// Camera: the picture fills the screen, controls sit where a thumb is. When the phone has no camera
+// Linux can use, it says so plainly instead of pretending.
 Rectangle {
     id: cam
     objectName: "phone-camera"
     Accessible.role: Accessible.Pane
-    Accessible.name: "OSmund Camera"
+    Accessible.name: "Camera"
     signal closeRequested()
 
     property string helper: Quickshell.env("OSMUND_CAMERA_HELPER") || "/usr/lib/osmund/camera"
-    property string mode: "photo"           // qr_scan | night | portrait | photo | video | pro_raw | slowmo
-    property string lens: "1x"              // 0.7x | 1x | 2x | 4x | front
-    property string flash: "auto"           // auto | on | off | torch
-    property string aspect: "4:3"           // 4:3 | 16:9 | 1:1 | full
+    property string mode: "photo"           // night | portrait | photo | video
+    property string lens: "1x"              // 0.7x | 1x | 4x | front
+    property string flash: "auto"           // auto | on | off
     property int timerSeconds: 0            // 0 | 3 | 10
-    property bool hdrOn: true
-    property bool eisOn: true
-    property bool showGrid: true
-    property string proIso: "auto"
-    property string proEv: "0.0"
+    property bool found: false              // a camera is there
+    property bool looked: false
     property bool cameraAllowed: true
-    property bool micAllowed: true
     property bool recording: false
-    property string statusLine: "50MP GN1 · HDR+ · QR Ready · EXIF GPS Stripped"
+    property string note: ""
+    readonly property bool ready: cam.found && cam.cameraAllowed
 
-    Component.onCompleted: statusProc.running = true
-
-    function triggerShutter() {
-        if (!cam.cameraAllowed) {
-            cam.statusLine = "Camera kill-switch is OFF — enable in Quick Settings";
-            return;
-        }
-        if (cam.mode === "video" || cam.mode === "slowmo") {
-            if (cam.recording) stopRecProc.running = true;
-            else startRecProc.running = true;
-        } else {
-            captureProc.running = true;
-        }
+    onVisibleChanged: if (visible) { cam.note = ""; findProc.running = true; statusProc.running = true; }
+    function shoot() {
+        if (!cam.ready) return;
+        if (cam.mode === "video") { if (cam.recording) stopProc.running = true; else startProc.running = true; }
+        else shotProc.running = true;
+    }
+    function answer(text, good) {
+        try { const j = JSON.parse(text); cam.note = j && j.ok ? good(j) : (j && j.error) || "That didn't work"; return !!(j && j.ok); }
+        catch (e) { cam.note = "That didn't work"; return false; }
     }
 
+    Process { id: findProc; command: ["test", "-e", "/dev/video0"]; onExited: (code, status) => { cam.found = code === 0; cam.looked = true; } }
     Process {
         id: statusProc
         command: [cam.helper, "status"]
         stdout: StdioCollector { id: stOut }
-        onExited: (code, status) => {
-            try {
-                const j = JSON.parse(stOut.text);
-                if (j && j.ok) {
-                    cam.cameraAllowed = j.camera_allowed !== false;
-                    cam.micAllowed = j.microphone_allowed !== false;
-                    cam.statusLine = cam.cameraAllowed
-                        ? (j.backend + " · HDR+ · EXIF GPS Stripped")
-                        : "Camera blocked by hardware kill-switch";
-                }
-            } catch (e) {}
-        }
+        onExited: (code, status) => { try { cam.cameraAllowed = JSON.parse(stOut.text).camera_allowed !== false; } catch (e) {} }
     }
     Process {
-        id: captureProc
-        command: [cam.helper, "capture", "--mode", cam.mode, "--lens", cam.lens, "--flash", cam.flash, "--aspect", cam.aspect, "--timer", String(cam.timerSeconds), "--iso", cam.proIso, "--ev", cam.proEv, "--hdr", cam.hdrOn ? "on" : "off"]
-        stdout: StdioCollector { id: capOut }
-        onExited: (code, status) => {
-            try {
-                const j = JSON.parse(capOut.text);
-                cam.statusLine = (j && j.ok) ? ("Saved " + j.path.split("/").pop()) : ((j && j.error) || "Capture failed");
-            } catch (e) {}
-        }
+        id: shotProc
+        command: [cam.helper, "capture", "--mode", cam.mode, "--lens", cam.lens, "--flash", cam.flash, "--aspect", "4:3", "--timer", String(cam.timerSeconds), "--iso", "auto", "--ev", "0.0", "--hdr", "on"]
+        stdout: StdioCollector { id: shotOut }
+        onExited: (code, status) => cam.answer(shotOut.text, j => "Saved " + j.path.split("/").pop())
     }
     Process {
-        id: startRecProc
-        command: [cam.helper, "record-start", "--lens", cam.lens, "--res", cam.mode === "slowmo" ? "slowmo_240" : "4k60"]
-        stdout: StdioCollector { id: recOut }
-        onExited: (code, status) => {
-            try {
-                const j = JSON.parse(recOut.text);
-                if (j && j.ok) {
-                    cam.recording = true;
-                    cam.statusLine = "REC " + j.profile + (j.audio_recorded ? " · Audio ON" : " · Muted (Mic Kill-Switch)");
-                } else if (j && j.error) {
-                    cam.statusLine = j.error;
-                }
-            } catch (e) {}
-        }
+        id: startProc
+        command: [cam.helper, "record-start", "--lens", cam.lens, "--res", "4k60"]
+        stdout: StdioCollector { id: startOut }
+        onExited: (code, status) => cam.recording = cam.answer(startOut.text, j => "")
     }
-    Process {
-        id: stopRecProc
-        command: [cam.helper, "record-stop"]
-        onExited: (code, status) => { cam.recording = false; cam.statusLine = "Video saved locally · EXIF GPS stripped"; }
-    }
+    Process { id: stopProc; command: [cam.helper, "record-stop"]; onExited: (code, status) => { cam.recording = false; cam.note = "Video saved"; } }
 
-    height: Math.min(parent ? parent.height - 20 : 780, col.height + 24)
-    radius: Theme.panelRadius(Theme.radiusLg)
-    color: Theme.panelBg
-    border.width: 1
-    border.color: Theme.panelBorder
-    GlassRim {}
+    // The camera is black in every theme, like the ones people know
+    readonly property color white: "#ffffff"     // lint-ok: over a photo, in every theme
+    readonly property color dim: "#99ffffff"     // lint-ok: over a photo
+    readonly property color veil: "#26ffffff"    // lint-ok: over a photo
+    readonly property color shade: "#8c000000"   // lint-ok: over a photo
+    readonly property color chosen: "#ffd60a"    // lint-ok: the yellow cameras mark a choice with
+    readonly property color film: "#ff3b30"      // lint-ok: the red of recording
+    readonly property color empty: "#0d0d0f"     // lint-ok: where the picture goes
+    color: "#000000"                             // lint-ok: a camera is black in every theme
 
-    Column {
-        id: col
-        x: Theme.space3
-        y: Theme.space3
-        width: parent.width - Theme.space3 * 2
-        spacing: Theme.space3
-
-        // Sculpted Frosted Top Control Capsule (iPhone / Pixel feel)
+    // Top: flash and timer
+    Item {
+        id: top
+        width: parent.width
+        height: 56
         Rectangle {
-            width: parent.width
-            height: 42
-            radius: height / 2
-            color: Theme.alpha(Theme.c.surface, 0.88)
-            border.width: 1
-            border.color: Theme.c.border
-            Row {
-                anchors.verticalCenter: parent.verticalCenter
-                anchors.left: parent.left
-                anchors.leftMargin: Theme.space2
-                spacing: Theme.space2
-                Repeater {
-                    model: [
-                        { id: "flash", label: "⚡ " + cam.flash },
-                        { id: "timer", label: cam.timerSeconds === 0 ? "⏱ Off" : ("⏱ " + cam.timerSeconds + "s") },
-                        { id: "aspect", label: cam.aspect },
-                        { id: "hdr", label: cam.hdrOn ? "HDR+" : "SDR" }
-                    ]
-                    delegate: Rectangle {
-                        required property var modelData
-                        height: 28
-                        width: pillTxt.implicitWidth + Theme.space4
-                        radius: height / 2
-                        color: pillMa.pressed ? Theme.alpha(Theme.c.accent, Theme.pressAlpha) : Theme.alpha(Theme.c.fg, 0.10)
-                        Behavior on color { ColorAnimation { duration: Theme.fast } }
-                        Text {
-                            id: pillTxt
-                            anchors.centerIn: parent
-                            text: modelData.label
-                            color: Theme.c.fg
-                            font.family: Theme.font
-                            font.pixelSize: Theme.textXs
-                            font.weight: Font.DemiBold
-                        }
-                        MouseArea {
-                            id: pillMa
-                            anchors.fill: parent
-                            onClicked: {
-                                if (modelData.id === "flash") cam.flash = cam.flash === "auto" ? "on" : cam.flash === "on" ? "off" : cam.flash === "off" ? "torch" : "auto";
-                                else if (modelData.id === "timer") cam.timerSeconds = cam.timerSeconds === 0 ? 3 : cam.timerSeconds === 3 ? 10 : 0;
-                                else if (modelData.id === "aspect") cam.aspect = cam.aspect === "4:3" ? "16:9" : cam.aspect === "16:9" ? "1:1" : "4:3";
-                                else if (modelData.id === "hdr") cam.hdrOn = !cam.hdrOn;
-                            }
-                        }
-                    }
-                }
-            }
-            Rectangle {
-                anchors.verticalCenter: parent.verticalCenter
-                anchors.right: parent.right
-                anchors.rightMargin: Theme.space2
-                width: 30; height: 30; radius: height / 2
-                color: closeMa.pressed ? Theme.alpha(Theme.c.accent, Theme.pressAlpha) : Theme.alpha(Theme.c.fg, 0.12)
-                Text { anchors.centerIn: parent; text: "✕"; color: Theme.c.fg; font.pixelSize: Theme.textMd; font.weight: Font.Bold }
-                MouseArea { id: closeMa; anchors.fill: parent; onClicked: cam.closeRequested() }
-            }
+            x: 16
+            anchors.verticalCenter: parent.verticalCenter
+            width: 84; height: 36; radius: 18
+            color: cam.veil
+            Text { anchors.centerIn: parent; text: "Flash " + cam.flash; color: cam.flash === "on" ? cam.chosen : cam.white; font.family: Theme.font; font.pixelSize: Theme.text; font.weight: Font.Medium }
+            MouseArea { anchors.fill: parent; onClicked: cam.flash = cam.flash === "auto" ? "on" : cam.flash === "on" ? "off" : "auto" }
         }
-
-        // Full-Bleed Rounded Viewfinder with Rule-of-Thirds, QR Reticle & Floating Lens Capsule
         Rectangle {
-            width: parent.width
-            height: 360
-            radius: Theme.panelRadius(Theme.radiusLg)
-            color: cam.cameraAllowed ? Theme.c.bg : Theme.alpha(Theme.c.red, 0.18)
-            border.width: 1
-            border.color: cam.recording ? Theme.c.accent : Theme.c.border
-            clip: true
+            anchors.right: parent.right
+            anchors.rightMargin: 16
+            anchors.verticalCenter: parent.verticalCenter
+            width: 84; height: 36; radius: 18
+            color: cam.veil
+            Text { anchors.centerIn: parent; text: cam.timerSeconds === 0 ? "Timer off" : "Timer " + cam.timerSeconds + "s"; color: cam.timerSeconds > 0 ? cam.chosen : cam.white; font.family: Theme.font; font.pixelSize: Theme.text; font.weight: Font.Medium }
+            MouseArea { anchors.fill: parent; onClicked: cam.timerSeconds = cam.timerSeconds === 0 ? 3 : cam.timerSeconds === 3 ? 10 : 0 }
+        }
+    }
 
-            Rectangle { visible: cam.showGrid && cam.cameraAllowed; x: parent.width / 3; width: 1; height: parent.height; color: Theme.alpha(Theme.c.fg, 0.10) }
-            Rectangle { visible: cam.showGrid && cam.cameraAllowed; x: parent.width * 2 / 3; width: 1; height: parent.height; color: Theme.alpha(Theme.c.fg, 0.10) }
-            Rectangle { visible: cam.showGrid && cam.cameraAllowed; y: parent.height / 3; width: parent.width; height: 1; color: Theme.alpha(Theme.c.fg, 0.10) }
-            Rectangle { visible: cam.showGrid && cam.cameraAllowed; y: parent.height * 2 / 3; width: parent.width; height: 1; color: Theme.alpha(Theme.c.fg, 0.10) }
-
-            Rectangle {
-                visible: cam.mode === "qr_scan" && cam.cameraAllowed
-                anchors.centerIn: parent
-                width: 170; height: 170; radius: Theme.radiusLg
-                color: "transparent"
-                border.width: 2
-                border.color: Theme.alpha(Theme.c.fg, 0.55)
+    // The picture, 3:4
+    Rectangle {
+        id: view
+        anchors.top: top.bottom
+        width: parent.width
+        height: Math.round(width * 4 / 3)
+        color: cam.empty
+        clip: true
+        Repeater {
+            model: cam.ready ? 2 : 0
+            delegate: Rectangle { required property int index; x: Math.round(view.width * (index + 1) / 3); width: 1; height: view.height; color: cam.veil }
+        }
+        Repeater {
+            model: cam.ready ? 2 : 0
+            delegate: Rectangle { required property int index; y: Math.round(view.height * (index + 1) / 3); width: view.width; height: 1; color: cam.veil }
+        }
+        Column {
+            visible: cam.looked && !cam.ready
+            anchors.centerIn: parent
+            width: parent.width - 72
+            spacing: 14
+            Glyph { anchors.horizontalCenter: parent.horizontalCenter; name: "camera"; size: 56; ink: cam.dim }
+            Text {
+                width: parent.width
+                horizontalAlignment: Text.AlignHCenter
+                text: cam.cameraAllowed ? "No camera yet" : "Camera is switched off"
+                color: cam.white
+                font.family: Theme.font
+                font.pixelSize: 22
+                font.weight: Font.DemiBold
             }
-
-            Column {
-                anchors.centerIn: parent
-                spacing: Theme.space2
-                Text {
-                    anchors.horizontalCenter: parent.horizontalCenter
-                    text: cam.cameraAllowed ? (cam.mode === "qr_scan" ? "Scan QR · Wi-Fi · eSIM" : (cam.mode.toUpperCase() + " · " + cam.lens)) : "CAMERA BLOCKED"
-                    color: cam.cameraAllowed ? Theme.c.fg : Theme.c.red
-                    font.family: Theme.font
-                    font.pixelSize: Theme.textLg
-                    font.weight: Font.DemiBold
-                }
-                Text {
-                    anchors.horizontalCenter: parent.horizontalCenter
-                    text: cam.statusLine
-                    color: Theme.c.muted
-                    font.family: Theme.font
-                    font.pixelSize: Theme.textXs
-                }
-            }
-
-            // Floating Frosted Lens Pill (0.7x · 1x · 2x · 4x)
-            Rectangle {
-                anchors.horizontalCenter: parent.horizontalCenter
-                anchors.bottom: parent.bottom
-                anchors.bottomMargin: Theme.space3
-                height: 36
-                width: lensRow.width + Theme.space3
-                radius: height / 2
-                color: Theme.alpha(Theme.c.surface, 0.88)
-                border.width: 1
-                border.color: Theme.c.border
-                Row {
-                    id: lensRow
-                    anchors.centerIn: parent
-                    spacing: Theme.space1
-                    Repeater {
-                        model: ["0.7x", "1x", "2x", "4x"]
-                        delegate: Rectangle {
-                            required property string modelData
-                            width: 34; height: 28; radius: height / 2
-                            color: cam.lens === modelData ? Theme.c.accent : "transparent"
-                            Behavior on color { ColorAnimation { duration: Theme.fast } }
-                            Text {
-                                anchors.centerIn: parent
-                                text: modelData
-                                color: cam.lens === modelData ? Theme.onAccent : Theme.c.fg
-                                font.family: Theme.mono
-                                font.pixelSize: Theme.textSm
-                                font.weight: Font.Bold
-                            }
-                            MouseArea { anchors.fill: parent; onClicked: cam.lens = modelData }
-                        }
-                    }
-                }
+            Text {
+                width: parent.width
+                horizontalAlignment: Text.AlignHCenter
+                wrapMode: Text.WordWrap
+                text: cam.cameraAllowed ? "Linux has no driver for this phone's cameras. Photos will work here once it does." : "Turn it on in quick settings to take photos."
+                color: cam.dim
+                font.family: Theme.font
+                font.pixelSize: 16
             }
         }
-
-        // Clean Borderless Mode Strip (Apple / Pixel typography with subtle active dot)
+        // Lenses
         Row {
+            visible: cam.ready && cam.lens !== "front"
             anchors.horizontalCenter: parent.horizontalCenter
-            spacing: Theme.space3
+            anchors.bottom: parent.bottom
+            anchors.bottomMargin: 16
+            spacing: 8
             Repeater {
-                model: [
-                    { id: "qr_scan", label: "QR" },
-                    { id: "night", label: "NIGHT" },
-                    { id: "portrait", label: "PORTRAIT" },
-                    { id: "photo", label: "PHOTO" },
-                    { id: "video", label: "4K60" },
-                    { id: "pro_raw", label: "PRO" }
-                ]
-                delegate: Column {
-                    required property var modelData
-                    spacing: Theme.space1
-                    Text {
-                        anchors.horizontalCenter: parent.horizontalCenter
-                        text: modelData.label
-                        color: cam.mode === modelData.id ? Theme.c.fg : Theme.c.muted
-                        font.family: Theme.font
-                        font.pixelSize: Theme.textSm
-                        font.weight: cam.mode === modelData.id ? Font.Bold : Font.Medium
-                        MouseArea { anchors.fill: parent; onClicked: cam.mode = modelData.id }
-                    }
-                    Rectangle {
-                        anchors.horizontalCenter: parent.horizontalCenter
-                        width: 5; height: 5; radius: height / 2
-                        color: cam.mode === modelData.id ? Theme.c.accent : "transparent"
-                    }
+                model: ["0.7x", "1x", "4x"]
+                delegate: Rectangle {
+                    required property string modelData
+                    width: 44; height: 44; radius: 22
+                    color: cam.shade
+                    Text { anchors.centerIn: parent; text: modelData; color: cam.lens === modelData ? cam.chosen : cam.white; font.family: Theme.font; font.pixelSize: 14; font.weight: Font.DemiBold }
+                    MouseArea { anchors.fill: parent; onClicked: cam.lens = modelData }
                 }
             }
         }
+        Text {
+            visible: cam.note !== ""
+            anchors.horizontalCenter: parent.horizontalCenter
+            y: 14
+            text: cam.note
+            color: cam.white
+            font.family: Theme.font
+            font.pixelSize: Theme.textLg
+        }
+    }
 
-        // Bottom Tactile Shutter Deck (Gallery · Double-Ring Shutter · Flip Selfie)
-        Item {
-            width: parent.width
-            height: 82
-
-            Rectangle {
-                anchors.left: parent.left
-                anchors.leftMargin: Theme.space5
-                anchors.verticalCenter: parent.verticalCenter
-                width: 48; height: 48; radius: Theme.radiusLg
-                color: Theme.c.surface
-                border.width: 1
-                border.color: Theme.c.border
-                Glyph { anchors.centerIn: parent; name: "image"; size: Theme.iconLg; ink: Theme.c.muted }
+    // Modes: swipe-free, one tap each
+    Row {
+        id: modes
+        anchors.top: view.bottom
+        anchors.topMargin: 14
+        anchors.horizontalCenter: parent.horizontalCenter
+        Repeater {
+            model: [ { id: "night", label: "Night" }, { id: "portrait", label: "Portrait" }, { id: "photo", label: "Photo" }, { id: "video", label: "Video" } ]
+            delegate: Item {
+                required property var modelData
+                width: 96
+                height: 44
+                Text { anchors.centerIn: parent; text: modelData.label; color: cam.mode === modelData.id ? cam.chosen : cam.white; font.family: Theme.font; font.pixelSize: 16; font.weight: cam.mode === modelData.id ? Font.DemiBold : Font.Normal }
+                MouseArea { anchors.fill: parent; enabled: !cam.recording; onClicked: cam.mode = modelData.id }
             }
+        }
+    }
 
+    // Shutter, with the last photos on the left and the front camera on the right
+    Item {
+        anchors.top: modes.bottom
+        anchors.topMargin: 6
+        width: parent.width
+        height: 96
+        opacity: cam.ready ? 1 : 0.45
+        Rectangle {
+            x: 36
+            anchors.verticalCenter: parent.verticalCenter
+            width: 56; height: 56; radius: 12
+            color: cam.veil
+            Glyph { anchors.centerIn: parent; name: "image"; size: 26; ink: cam.white }
+        }
+        Rectangle {
+            objectName: "cam-shutter"
+            Accessible.role: Accessible.Button
+            Accessible.name: cam.recording ? "Stop recording" : "Take photo"
+            anchors.centerIn: parent
+            width: 84; height: 84; radius: 42
+            color: "transparent"
+            border.width: 4
+            border.color: cam.white
             Rectangle {
-                objectName: "cam-shutter"
-                Accessible.role: Accessible.Button
-                Accessible.name: cam.recording ? "Stop recording" : "Capture"
-                Accessible.onPressAction: cam.triggerShutter()
                 anchors.centerIn: parent
-                width: 76; height: 76; radius: height / 2
-                color: "transparent"
-                border.width: 4
-                border.color: Theme.c.fg
-                scale: shMa.pressed ? 0.90 : 1.0
-                Behavior on scale { NumberAnimation { duration: Theme.fast; easing.type: Theme.easing } }
-                Rectangle {
-                    anchors.centerIn: parent
-                    width: cam.recording ? 30 : 60
-                    height: cam.recording ? 30 : 60
-                    radius: cam.recording ? Theme.radiusMd : height / 2
-                    color: (cam.mode === "video" || cam.mode === "slowmo" || cam.recording) ? Theme.c.accent : Theme.c.fg
-                    Behavior on width { NumberAnimation { duration: Theme.normal; easing.type: Theme.easing } }
-                    Behavior on height { NumberAnimation { duration: Theme.normal; easing.type: Theme.easing } }
-                    Behavior on radius { NumberAnimation { duration: Theme.normal; easing.type: Theme.easing } }
-                }
-                MouseArea { id: shMa; anchors.fill: parent; onClicked: cam.triggerShutter() }
+                width: cam.recording ? 34 : shutterMa.pressed ? 60 : 68
+                height: width
+                radius: cam.recording ? 8 : width / 2
+                color: cam.mode === "video" ? cam.film : cam.white
             }
-
-            Rectangle {
-                anchors.right: parent.right
-                anchors.rightMargin: Theme.space5
-                anchors.verticalCenter: parent.verticalCenter
-                width: 48; height: 48; radius: height / 2
-                color: flipMa.pressed ? Theme.alpha(Theme.c.accent, Theme.pressAlpha) : Theme.c.surface
-                border.width: 1
-                border.color: Theme.c.border
-                Text { anchors.centerIn: parent; text: "⇄"; color: Theme.c.fg; font.pixelSize: Theme.textXl; font.weight: Font.Bold }
-                MouseArea { id: flipMa; anchors.fill: parent; onClicked: cam.lens = cam.lens === "front" ? "1x" : "front" }
-            }
+            MouseArea { id: shutterMa; anchors.fill: parent; onClicked: cam.shoot() }
+        }
+        Rectangle {
+            anchors.right: parent.right
+            anchors.rightMargin: 36
+            anchors.verticalCenter: parent.verticalCenter
+            width: 56; height: 56; radius: 28
+            color: flipMa.pressed ? cam.dim : cam.veil
+            Glyph { anchors.centerIn: parent; name: "flip"; size: 28; ink: cam.white }
+            MouseArea { id: flipMa; anchors.fill: parent; onClicked: cam.lens = cam.lens === "front" ? "1x" : "front" }
         }
     }
 }

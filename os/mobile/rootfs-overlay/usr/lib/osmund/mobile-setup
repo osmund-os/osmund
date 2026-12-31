@@ -219,7 +219,6 @@ def handoff(user):
     # Setup owns the panel until it stops. Then the lock screen starts as the new user.
     run(["systemctl", "stop", "osmund-wm-mobile.service"])
     run(["systemctl", "restart", "osmund-phone.service"])
-    run(["systemctl", "start", "osmund-wm-mobile.service"])
 
 
 def finish():

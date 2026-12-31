@@ -22,11 +22,20 @@ if [ -r /etc/default/locale ]; then
   export LANG
 fi
 
-# No graphics driver: draw on the processor.
-if [ ! -e /dev/dri/renderD128 ]; then
+# Draw on the processor until the graphics chip has proved itself on this phone. What the shell changes
+# is small, so this is quick; a half-working graphics driver is not.
+if [ ! -e /etc/osmund/mobile/use-gpu ]; then
   export WLR_RENDERER=pixman WLR_NO_HARDWARE_CURSORS=1 LIBGL_ALWAYS_SOFTWARE=1 GSK_RENDERER=cairo
   export VK_DRIVER_FILES=/usr/share/vulkan/icd.d/lvp_icd.json
 fi
+# With more than one graphics device, use the one a screen is connected to
+for port in /sys/class/drm/card*-*; do
+  if [ "$(cat "$port/status" 2>/dev/null)" = connected ]; then
+    card="${port##*/}"
+    export WLR_DRM_DEVICES="/dev/dri/${card%%-*}"
+    break
+  fi
+done
 # The shell shows its own pixels and takes touches itself, with or without a graphics driver
 export OSMUND_SHELL_DISPLAY=direct
 export LIBSEAT_BACKEND=seatd MOZ_ENABLE_WAYLAND=1 QT_QPA_PLATFORM=wayland

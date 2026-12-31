@@ -16,7 +16,7 @@ Item {
     signal allApps()
     signal pullDown()
     signal openApp(string id)
-    signal appLaunched()
+    signal appLaunched(string id, string command)
 
     property string timeText: Qt.formatTime(new Date(), "HH:mm")
     property string dateText: Qt.formatDate(new Date(), "dddd d MMMM")
@@ -57,6 +57,7 @@ Item {
         { id: "settings", name: "Settings", glyph: "settings" },
         { id: "terminal", name: "Terminal", glyph: "terminal" },
         { id: "files", name: "Files", glyph: "folder" },
+        { id: "tailscale", name: "Tailscale", glyph: "net" },
         { id: "about", name: "About", glyph: "info" }
     ]
     // OSmund's own apps first, then every installed Linux app
@@ -64,7 +65,7 @@ Item {
         const own = ["foot", "footclient", "foot-server", "thunar", "thunar-bulk-rename", "thunar-settings"];
         const all = DesktopEntries.applications.values.filter(a => a && !a.noDisplay && own.indexOf(String(a.id).toLowerCase()) < 0);
         const favs = home.actions ? home.actions.favs : [], recent = home.actions ? home.actions.recent : ({});
-        const first = ["firefox", "claude-code"];
+        const first = ["firefox", "zen", "claude-code", "x"];
         const rank = a => first.indexOf(String(a.id)) >= 0 ? 2e6 - first.indexOf(String(a.id)) : favs.indexOf("app:" + a.id) >= 0 ? 1e6 - favs.indexOf("app:" + a.id) : recent[a.id] ? recent[a.id].n : 0;
         return home.builtIn.concat(all.slice().sort((a, b) => rank(b) - rank(a) || a.name.localeCompare(b.name)));
     }
@@ -73,8 +74,8 @@ Item {
         if (!a) return;
         if (a.glyph) { home.openApp(a.id); return; }
         if (home.actions) home.actions.remember(a.id);
-        home.appLaunched();
-        a.execute();
+        // The command from the app's own file, without the marks that stand for files to open
+        home.appLaunched(String(a.id), String(a.execString || "").replace(/%[a-zA-Z]/g, "").trim());
     }
 
     PhoneBackdrop {
@@ -132,7 +133,7 @@ Item {
     Grid {
         id: grid
         anchors.horizontalCenter: parent.horizontalCenter
-        anchors.bottom: store.visible ? store.top : searchBox.top
+        anchors.bottom: searchBox.top
         anchors.bottomMargin: home.isIosLayout ? 14 : 18
         columns: home.gridCols
         rowSpacing: home.isAndroidLayout ? 8 : 10
@@ -145,30 +146,6 @@ Item {
                 onOpened: home.launch(modelData)
             }
         }
-    }
-
-    // Until the Android side is installed, one plain way to get it (only when this image can do it)
-    readonly property bool hasStore: !!DesktopEntries.byId("waydroid.org.fdroid.fdroid")
-    property bool canInstall: false
-    Process { running: true; command: ["test", "-x", "/usr/lib/osmund/android-apps"]; onExited: (code, status) => home.canInstall = code === 0 }
-    Process {
-        id: androidSetup
-        property string line: ""
-        property bool failed: false
-        command: ["sudo", "-n", "/usr/lib/osmund/android-apps", "install"]
-        stdout: SplitParser { onRead: line => androidSetup.line = line }
-        onExited: (code, status) => { androidSetup.failed = code !== 0; }
-    }
-    ObButton {
-        id: store
-        visible: home.canInstall && !home.hasStore && !androidSetup.failed
-        semanticId: "get-android-apps"
-        anchors.horizontalCenter: parent.horizontalCenter
-        anchors.bottom: searchBox.top
-        anchors.bottomMargin: 12
-        width: parent.width - 48
-        text: androidSetup.running ? androidSetup.line || "Starting" : androidSetup.failed ? androidSetup.line + ". Tap to retry" : "Get Android apps with F-Droid"
-        onClicked: if (!androidSetup.running) { androidSetup.failed = false; androidSetup.line = ""; androidSetup.running = true; }
     }
 
     Rectangle {
