@@ -101,14 +101,26 @@ start_waybar() {
   nohup waybar -c "${XDG_CONFIG_HOME:-$HOME/.config}/waybar/config.jsonc" -s "${XDG_CONFIG_HOME:-$HOME/.config}/waybar/style.css" >"$WB_LOG" 2>&1 &
 }
 
-# Prefer pure-Bloodlang OSmund Shell (`osmund-shell`) as the default shell host,
-# falling back to legacy `quickshell` if not yet installed, and finally Waybar.
+# Default to real Qt6 `quickshell` for full fractional HiDPI (wp_fractional_scale_v1)
+# and TopBar/Dock parity. Keep Bloodlang `osmund-shell` strictly opt-in via
+# `OSMUND_SHELL_ENGINE=bloodlang` or `~/.config/osmund/shell-engine` until it passes
+# 1:1 visual parity at fractional HiDPI (e.g. 1.25x).
+SHELL_ENGINE="${OSMUND_SHELL_ENGINE:-}"
+if [[ -z "$SHELL_ENGINE" ]]; then
+  _eng_file="${XDG_CONFIG_HOME:-$HOME/.config}/osmund/shell-engine"
+  if [[ -r "$_eng_file" ]]; then
+    SHELL_ENGINE="$(tr -d '[:space:]' < "$_eng_file")"
+  fi
+fi
+
 SHELL_BIN="${OSMUND_SHELL_BIN:-}"
 if [[ -z "$SHELL_BIN" ]]; then
-  if command -v osmund-shell >/dev/null 2>&1; then
+  if [[ "$SHELL_ENGINE" == "bloodlang" || "$SHELL_ENGINE" == "osmund-shell" ]] && command -v osmund-shell >/dev/null 2>&1; then
     SHELL_BIN="osmund-shell"
   elif command -v quickshell >/dev/null 2>&1; then
     SHELL_BIN="quickshell"
+  elif command -v osmund-shell >/dev/null 2>&1; then
+    SHELL_BIN="osmund-shell"
   fi
 fi
 
