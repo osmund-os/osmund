@@ -1656,7 +1656,7 @@ def main():
     if "--self-test" in sys.argv:
         r1 = handle_message({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}}, computer_enabled=False)
         r2 = handle_message({"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}}, computer_enabled=False)
-        assert r1["result"]["serverInfo"]["name"] == "obuntu-local"
+        assert r1["result"]["serverInfo"]["name"] == SERVER_INFO["name"]
         assert len(r2["result"]["tools"]) == len(READONLY_TOOLS)
         obs = next(t for t in COMPUTER_TOOLS if t["name"] == "computer_observe")
         # privacy: clipboard text is a per-call opt-in, off by default, gated by policy
