@@ -24,20 +24,30 @@ Item {
     // - First unlock after boot (BFU) ALWAYS requires primary PIN.
     // - Lockdown mode immediately disables biometrics until primary PIN is entered.
     // - Five failed biometric reads fall back to primary PIN.
+    // - Never while the PIN pad is open: on a phone with the sensor under the screen, its keys are on top of it.
     property bool pinNeeded: true
     property bool pinOpen: false
     property bool lockdownActive: false
     property int fingerFails: 0
     property string fingerSeen: ""
-    readonly property bool fingerOn: visible && !pinNeeded && !lockdownActive && fingerFails < 5 && fingerReady
+    readonly property bool fingerOn: visible && !pinOpen && !pinNeeded && !lockdownActive && fingerFails < 5 && fingerReady
     property bool fingerReady: false
+    // Where the sensor is under the screen: { x, y, r } on a screen of w by h. null when it is not under it
+    property var sensor: null
+    readonly property var fingerCommand: [Quickshell.env("OSMUND_FINGER") || "/usr/local/bin/osmund-fingerprint", "finger"]
+    // Set when we end a read ourselves, so that end is not taken for a broken reader
+    property bool fingerDropped: false
+    onFingerOnChanged: {
+        fingerRetry.stop();
+        if (fingerOn && !fingerDropped) fingerCheck.running = true;
+        else if (!fingerOn && fingerCheck.running) { fingerDropped = true; fingerCheck.running = false; }
+    }
 
     signal unlocked()
 
     function enterLockdown() {
         lockdownActive = true;
         pinNeeded = true;
-        fingerCheck.running = false;
         message = "Lockdown active — biometrics disabled";
     }
 
@@ -55,27 +65,35 @@ Item {
         const matched = code === 0 && fingerSeen === "verify-match";
         const result = fingerSeen;
         fingerSeen = "";
-        if (!visible || pinNeeded) return;
+        if (fingerDropped) {
+            fingerDropped = false;
+            if (fingerOn) fingerCheck.running = true;
+            return;
+        }
+        if (!fingerOn) return;
         if (matched) { open(); return; }
         if (result === "verify-no-match") { fingerFails += 1; message = "Finger not recognised"; }
-        else fingerReady = false;
+        else if (result === "verify-blocked") { fingerFails = 5; message = "Too many tries. Enter your PIN"; }
+        else if (result !== "verify-timeout") fingerReady = false;
         if (fingerOn) fingerRetry.restart();
     }
-    onVisibleChanged: if (visible && !pinNeeded) readerCheck.running = true
+    // Asked afresh each time the lock screen shows: a finger may have been added or removed
+    onVisibleChanged: { fingerReady = false; if (visible && !pinNeeded) readerCheck.running = true; }
 
     Process {
         id: readerCheck
-        command: ["fprintd-list", Quickshell.env("USER")]
+        command: lockRoot.fingerCommand.concat(["list"])
         stdout: StdioCollector { id: readerList }
-        // "#0: right-index-finger" is printed only for a finger that is enrolled
         onExited: (code, status) => {
-            lockRoot.fingerReady = code === 0 && readerList.text.indexOf("#0:") >= 0;
-            if (lockRoot.fingerOn) fingerCheck.running = true;
+            let r = {};
+            try { r = JSON.parse(readerList.text); } catch (e) {}
+            lockRoot.sensor = r.r > 0 && r.w > 0 && r.h > 0 ? r : null;
+            lockRoot.fingerReady = code === 0 && r.enrolled > 0;
         }
     }
     Process {
         id: fingerCheck
-        command: ["fprintd-verify", Quickshell.env("USER")]
+        command: lockRoot.fingerCommand.concat(["verify"])
         stdout: SplitParser {
             onRead: line => {
                 const m = line.match(/verify-[a-z-]+/);
@@ -98,7 +116,7 @@ Item {
         checker.stdinText = "";
         pin = "";
         checking = false;
-        if (code === 0) { fingerCheck.running = false; open(); return; }
+        if (code === 0) { open(); return; }
         failedAttempts += 1;
         message = "Wrong PIN";
         // Five tries, then 30 seconds, doubling up to an hour
@@ -138,7 +156,8 @@ Item {
         anchors.fill: parent
         enabled: !lockRoot.pinOpen
         property real from: 0
-        onPressed: m => { from = m.y; }
+        // A finger on the sensor is for the sensor
+        onPressed: m => { from = m.y; if (target.visible && target.has(m.x, m.y)) m.accepted = false; }
         onReleased: m => { if (from - m.y > 72) lockRoot.pinOpen = true; }
         onClicked: lockRoot.pinOpen = true
     }
@@ -148,10 +167,36 @@ Item {
         anchors.horizontalCenter: parent.horizontalCenter
         anchors.bottom: parent.bottom
         anchors.bottomMargin: 56
-        text: "Swipe up to unlock"
+        text: lockRoot.message !== "" ? lockRoot.message : lockRoot.fingerOn ? "Touch the sensor, or swipe up for your PIN" : "Swipe up to unlock"
         color: Theme.c.fg
         font.family: Theme.font
         font.pixelSize: Theme.textLg
+    }
+
+    // The sensor. Under the screen, it shows exactly where to touch
+    Rectangle {
+        id: target
+        objectName: "finger-target"
+        readonly property real across: lockRoot.sensor ? lockRoot.width / lockRoot.sensor.w : 1
+        readonly property real down: lockRoot.sensor ? lockRoot.height / lockRoot.sensor.h : 1
+        function has(px, py) { return Math.hypot(px - x - radius, py - y - radius) <= radius * 1.25; }
+        visible: lockRoot.fingerOn
+        radius: lockRoot.sensor ? Math.round(lockRoot.sensor.r * across) : 32
+        width: radius * 2
+        height: radius * 2
+        x: lockRoot.sensor ? Math.round(lockRoot.sensor.x * across) - radius : (lockRoot.width - width) / 2
+        y: lockRoot.sensor ? Math.round(lockRoot.sensor.y * down) - radius : lockRoot.height - 200
+        color: Theme.alpha(Theme.c.accent, Theme.selectedAlpha)
+        border.width: 2
+        border.color: Theme.c.accent
+        Accessible.role: Accessible.StaticText
+        Accessible.name: "Fingerprint sensor"
+        Glyph {
+            anchors.centerIn: parent
+            name: "finger"
+            size: Math.round(target.width * 0.55)
+            ink: Theme.c.fg
+        }
     }
 
     Column {
@@ -165,28 +210,11 @@ Item {
             text: lockRoot.waitSeconds > 0 ? "Try again in " + lockRoot.waitSeconds + " s"
                 : lockRoot.checking ? "Checking" : lockRoot.message !== "" ? lockRoot.message
                 : lockRoot.lockdownActive ? "Lockdown — enter your PIN"
-                : lockRoot.pinNeeded ? "Enter your PIN after restart"
-                : lockRoot.fingerOn ? "Touch the fingerprint sensor or enter your PIN" : "Enter your PIN"
+                : lockRoot.pinNeeded ? "Enter your PIN after restart" : "Enter your PIN"
             color: Theme.c.fg
             font.family: Theme.font
             font.pixelSize: Theme.textLg
             font.weight: lockRoot.message !== "" || lockRoot.waitSeconds > 0 || lockRoot.lockdownActive ? Font.DemiBold : Font.Normal
-        }
-        Rectangle {
-            visible: lockRoot.fingerOn
-            anchors.horizontalCenter: parent.horizontalCenter
-            width: 64
-            height: 64
-            radius: 32
-            color: Theme.alpha(Theme.c.accent, Theme.selectedAlpha)
-            border.width: 2
-            border.color: Theme.c.accent
-            Glyph {
-                anchors.centerIn: parent
-                name: "finger"
-                size: 34
-                ink: Theme.c.fg
-            }
         }
         PinPad {
             anchors.horizontalCenter: parent.horizontalCenter

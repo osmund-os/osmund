@@ -51,6 +51,20 @@ def test_joined_network_is_marked():
     assert [(n["ssid"], n["active"]) for n in nets] == [("Home", True), ("Other", False)], nets
 
 
+def test_fingerprint_never_starts_by_itself():
+    """Its first start writes storage that can never be put back, so only the owner turns it on."""
+    units = OVERLAY / "etc/systemd/system"
+    assert not [p for p in units.rglob("*.wants/*") if "finger" in p.name]
+    assert "ConditionPathExists=/var/lib/osmund/fingerprint/record\n" in (units / "osmund-fingerprint.service").read_text()
+    image = (ROOT / "image/build-osmund-mobile-os.sh").read_text()
+    assert "osmund-fingerprint.service" not in image and "osmund-finger.service" not in image
+    blocked = (OVERLAY / "etc/modprobe.d/osmund-raven.conf").read_text().splitlines()
+    assert {"blacklist sg", "blacklist goodix_fp"} <= set(blocked)
+    published = subprocess.run(["git", "ls-files", str(ROOT)], cwd=REPO, text=True, capture_output=True).stdout.split("\n")
+    for f in map(pathlib.Path, published):
+        assert f.suffix != ".app" and f.name not in ("fp-bridge", "standins.so"), f"{f} must not be published"
+
+
 def test_session_files():
     qml = (REPO / "core/ui/quickshell/phone-session.qml").read_text()
     conf = (OVERLAY / "etc/osmund/mobile/compositor.conf").read_text()
