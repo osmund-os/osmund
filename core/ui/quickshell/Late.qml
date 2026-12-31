@@ -203,10 +203,21 @@ Scope {
         function isOpen(): bool { return safeAreaOverlay.open; }
     }
 
+    // MorphGlass liquid window-fusion bridge & unified cluster shell overlay
+    MorphGlassOverlay { id: morphGlassOverlay }
+
+    IpcHandler {
+        target: "morphglass"
+        function setState(payload: string): bool { return morphGlassOverlay.applyStateJson(payload); }
+        function clear(): void { morphGlassOverlay.clearState(); }
+        function status(): string { return morphGlassOverlay.statusJson(); }
+        function isActive(): bool { return morphGlassOverlay.hasActiveVisuals; }
+    }
+
     // Obuntu's own UI described for agents (qs -p shell.qml ipc call ui describe; merged by computer/perception.py)
     UiDescribe {
         roots: [barPanel, notifyCenter, quickPanel, menuOverlay, appGrid, exposeOverlay, clipboardOverlay, formOverlay, sharePicker, dictateHud, osd, aiOverlay,
-                aiHubOverlay, pilotPanel, shortcutsPanel, voiceProfiles, safeAreaOverlay]
+                aiHubOverlay, pilotPanel, shortcutsPanel, voiceProfiles, safeAreaOverlay, morphGlassOverlay]
         variantRoots: [late.shell.barList, late.shell.dockList, desks]
     }
 

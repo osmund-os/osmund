@@ -98,6 +98,14 @@ impl OsPaths {
         self.legacy_config_dir.join("display-safe-areas.json")
     }
 
+    pub fn morphglass_json(&self) -> PathBuf {
+        self.config_dir.join("morphglass.json")
+    }
+
+    pub fn legacy_morphglass_json(&self) -> PathBuf {
+        self.legacy_config_dir.join("morphglass.json")
+    }
+
     pub fn appearance_json(&self) -> PathBuf {
         self.config_dir.join("appearance.json")
     }

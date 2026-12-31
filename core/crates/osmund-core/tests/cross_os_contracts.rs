@@ -47,7 +47,7 @@ fn shared_quickshell_contains_expected_92_qml_files_and_admiralty_fallback() {
         .parent()
         .unwrap();
     let quickshell_dir = core_dir.join("ui").join("quickshell");
-    assert_eq!(count_qml_files(&quickshell_dir), 92);
+    assert_eq!(count_qml_files(&quickshell_dir), 93);
 
     let menu_qml = std::fs::read_to_string(quickshell_dir.join("overlays").join("MenuOverlay.qml"))
         .expect("MenuOverlay.qml must exist");
@@ -81,6 +81,18 @@ fn shared_quickshell_contains_expected_92_qml_files_and_admiralty_fallback() {
     assert!(paths
         .legacy_display_safe_areas_json()
         .ends_with("obuntu/display-safe-areas.json"));
+    assert!(quickshell_dir
+        .join("overlays")
+        .join("MorphGlassOverlay.qml")
+        .is_file());
+    assert!(paths.morphglass_json().ends_with("osmund/morphglass.json"));
+    assert_eq!(
+        osmund_core::WindowLayoutMode::MorphGlass.as_str(),
+        "morphglass"
+    );
+    assert!(osmund_core::WindowLayoutMode::Freedom.supports_morphglass());
+    assert!(osmund_core::WindowLayoutMode::MorphGlass.supports_morphglass());
+    assert!(!osmund_core::WindowLayoutMode::Dwindle.supports_morphglass());
     assert_eq!(std::mem::size_of::<osmund_core::EdgeInsets>(), 8);
     assert_eq!(std::mem::size_of::<osmund_core::DeadZoneRect>(), 16);
     assert_eq!(std::mem::size_of::<osmund_core::ScreenRect>(), 16);

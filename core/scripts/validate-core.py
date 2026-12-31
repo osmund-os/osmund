@@ -21,7 +21,7 @@ import sys
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[2]
 CORE_ROOT = REPO_ROOT / "core"
 QUICKSHELL_DIR = CORE_ROOT / "ui" / "quickshell"
-EXPECTED_QML_COUNT = 92
+EXPECTED_QML_COUNT = 93
 LEGACY_HEX_TOKENS = (
     "#0b0e14",
     "#0b0f17",
@@ -254,6 +254,8 @@ def validate_quickshell(admiralty: dict[str, str]) -> list[str]:
         errors.append("theme/DisplaySafeArea.qml singleton missing")
     if not (QUICKSHELL_DIR / "overlays" / "SafeAreaCalibrationOverlay.qml").is_file():
         errors.append("overlays/SafeAreaCalibrationOverlay.qml missing")
+    if not (QUICKSHELL_DIR / "overlays" / "MorphGlassOverlay.qml").is_file():
+        errors.append("overlays/MorphGlassOverlay.qml missing")
 
     topbar_qml = (QUICKSHELL_DIR / "panels" / "TopBar.qml").read_text(encoding="utf-8")
     if "showWorkspaces" not in topbar_qml or "show_workspaces" not in topbar_qml or "!Theme.isBottomTaskbar" not in topbar_qml:

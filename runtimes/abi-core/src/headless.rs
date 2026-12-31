@@ -358,6 +358,8 @@ impl SceneSnapshot {
             SurfaceMaterial::Solid => "solid",
             SurfaceMaterial::LiquidGlass { dark: true, .. } => "liquid-glass-dark",
             SurfaceMaterial::LiquidGlass { dark: false, .. } => "liquid-glass-light",
+            SurfaceMaterial::MorphGlass { dark: true, .. } => "morph-glass-dark",
+            SurfaceMaterial::MorphGlass { dark: false, .. } => "morph-glass-light",
         };
         out.push_str(&format!(
             "{{\"frame_id\":{},\"surface_handle\":{},\"width\":{},\"height\":{},\"hidpi_scale_milli\":{},\"material\":",
