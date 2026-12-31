@@ -10,6 +10,8 @@ Item {
     property int badge: 0              // missed calls or new messages
     signal opened()
     signal swipedUp()
+    signal held()
+    property bool marked: false       // the one being moved
     objectName: "app-" + (icon.app.id || "")
     Accessible.role: Accessible.Button
     Accessible.name: (icon.app.name || "") + (icon.badge > 0 ? ", " + icon.badge + " new" : "")
@@ -24,7 +26,7 @@ Item {
         radius: 20
         color: ma.pressed ? Theme.alpha(Theme.c.accent, Theme.pressAlpha) : Theme.alpha(Theme.c.surface, 0.88)
         border.width: 1
-        border.color: ma.pressed ? Theme.c.accent : Theme.c.border
+        border.color: ma.pressed || icon.marked ? Theme.c.accent : Theme.c.border
         Image {
             id: pic
             anchors.centerIn: parent
@@ -63,13 +65,18 @@ Item {
         property real fromX: 0
         property real fromY: 0
         property real moved: 0
-        onPressed: m => { fromX = m.x; fromY = m.y; moved = 0; }
+        property bool wasHeld: false
+        onPressed: m => { fromX = m.x; fromY = m.y; moved = 0; wasHeld = false; hold.restart(); }
+        onPositionChanged: m => { if (Math.abs(m.x - fromX) + Math.abs(m.y - fromY) > 20) hold.stop(); }
+        onCanceled: hold.stop()
         onReleased: m => {
+            hold.stop();
             const up = fromY - m.y, across = Math.abs(m.x - fromX);
             moved = Math.max(Math.abs(up), across);
             if (up > 60 && across < up) icon.swipedUp();
         }
         // A drag that ends where it began is not a tap
-        onClicked: if (moved < 20) icon.opened()
+        onClicked: if (moved < 20 && !wasHeld) icon.opened()
     }
+    Timer { id: hold; interval: 450; onTriggered: { ma.wasHeld = true; icon.held(); } }
 }

@@ -18,6 +18,7 @@ Item {
     signal pullDown()
     signal openApp(string id)
     signal appLaunched(string id, string command)
+    signal menuRequested(string id)    // an app's id, or empty for home itself
 
     property string timeText: Qt.formatTime(new Date(), "HH:mm")
     property string dateText: Qt.formatDate(new Date(), "dddd d MMMM")
@@ -60,7 +61,7 @@ Item {
         { id: "settings", name: "Settings", glyph: "settings" },
         { id: "terminal", name: "Terminal", glyph: "terminal" },
         { id: "files", name: "Files", glyph: "folder" },
-        { id: "tailscale", name: "Tailscale", glyph: "net" }
+        { id: "tailscale", name: "Tailscale", icon: "/usr/share/osmund/mobile/tailscale.png", own: true }
     ]
     // OSmund's own apps first, then every installed Linux app
     readonly property var allAppsList: {
@@ -71,10 +72,43 @@ Item {
         const rank = a => first.indexOf(String(a.id)) >= 0 ? 2e6 - first.indexOf(String(a.id)) : favs.indexOf("app:" + a.id) >= 0 ? 1e6 - favs.indexOf("app:" + a.id) : recent[a.id] ? recent[a.id].n : 0;
         return home.builtIn.concat(all.slice().sort((a, b) => rank(b) - rank(a) || a.name.localeCompare(b.name)));
     }
-    readonly property var apps: home.allAppsList.slice(0, home.maxHomeApps)
+    // What is on home, in order. Until someone changes it: the first apps of the list. The file is
+    // {"version": 1, "items": [{"kind": "app", "id": "dialer"}]}, and kinds we don't know are kept.
+    property var items: null
+    FileView {
+        id: itemsFile
+        path: Quickshell.env("HOME") + "/.config/osmund/home.json"
+        printErrors: false
+        onLoaded: { try { const p = JSON.parse(text()); if (p.version === 1 && Array.isArray(p.items)) home.items = p.items; } catch (e) {} }
+    }
+    readonly property var apps: {
+        const all = home.allAppsList;
+        if (home.items === null) return all.slice(0, home.maxHomeApps);
+        return home.items.filter(i => i.kind === "app").map(i => all.find(a => String(a.id) === i.id)).filter(a => a).slice(0, home.maxHomeApps);
+    }
+    property string moving: ""         // the app that goes where the next tap lands
+    function onHome(id) { return home.apps.some(a => String(a.id) === id); }
+    function appNamed(id) { return home.allAppsList.find(a => String(a.id) === id) || null; }
+    function keepItems(list) { home.items = list; itemsFile.setText(JSON.stringify({ version: 1, items: list }) + "\n"); }
+    function current() { return home.items !== null ? home.items.slice() : home.apps.map(a => ({ kind: "app", id: String(a.id) })); }
+    // False when home is full
+    function add(id) {
+        if (home.onHome(id)) return true;
+        if (home.apps.length >= home.maxHomeApps) return false;
+        home.keepItems(home.current().filter(i => i.id !== id).concat([{ kind: "app", id: id }]));
+        return true;
+    }
+    function remove(id) { home.keepItems(home.current().filter(i => i.kind !== "app" || i.id !== id)); }
+    function moveTo(id, place) {
+        const list = home.current(), from = list.findIndex(i => i.id === id), to = list.findIndex(i => i.id === place);
+        if (from < 0 || to < 0 || from === to) return;
+        const rest = list.filter(i => i.id !== id);
+        home.keepItems(rest.slice(0, to).concat([list[from]], rest.slice(to)));
+    }
+    function usual() { home.items = null; itemsFile.setText("{}\n"); }
     function launch(a) {
         if (!a) return;
-        if (a.glyph) { home.openApp(a.id); return; }
+        if (a.glyph || a.own) { home.openApp(a.id); return; }
         if (home.actions) home.actions.remember(a.id);
         // The command from the app's own file, without the marks that stand for files to open
         home.appLaunched(String(a.id), String(a.execString || "").replace(/%[a-zA-Z]/g, "").trim());
@@ -125,12 +159,18 @@ Item {
         anchors.fill: parent
         property real fromX: 0
         property real fromY: 0
-        onPressed: m => { fromX = m.x; fromY = m.y; }
+        onPressed: m => { fromX = m.x; fromY = m.y; holdHome.restart(); }
+        onPositionChanged: m => { if (Math.abs(m.x - fromX) + Math.abs(m.y - fromY) > 20) holdHome.stop(); }
+        onCanceled: holdHome.stop()
         onReleased: m => {
+            holdHome.stop();
+            home.moving = "";
             // Up anywhere on home for every app; the shade opens only from the status bar above
             if (fromY - m.y > 60 && Math.abs(m.x - fromX) < fromY - m.y) home.allApps();
         }
     }
+
+    Timer { id: holdHome; interval: 450; onTriggered: home.menuRequested("") }
 
     Grid {
         id: grid
@@ -146,8 +186,10 @@ Item {
                 app: modelData
                 badge: home.badges[modelData.id] || 0
                 width: Math.floor((home.width - 24) / home.gridCols)
-                onOpened: home.launch(modelData)
+                marked: home.moving !== "" && home.moving === String(modelData.id)
+                onOpened: { if (home.moving === "") home.launch(modelData); else { const id = home.moving; home.moving = ""; home.moveTo(id, String(modelData.id)); } }
                 onSwipedUp: home.allApps()
+                onHeld: home.menuRequested(String(modelData.id))
             }
         }
     }

@@ -21,6 +21,23 @@ Rectangle {
     signal lockRequested()
     signal closeRequested()
 
+    // Outdoor brightness and the camera's light. Both can end without us, so ask when this opens
+    property bool sun: false
+    property bool torch: false
+    function flip(k) {
+        const on = !(k === "sun" ? shade.sun : shade.torch);
+        flipProc.command = k === "sun" ? ["/usr/lib/osmund/brightness", "sun", on ? "on" : "off"] : ["/usr/lib/osmund/torch", on ? "on" : "off"];
+        flipProc.running = true;
+    }
+    onVisibleChanged: if (shade.visible && Theme.phone) lightsRead.running = true
+    Process { id: flipProc; onExited: (code, status) => lightsRead.running = true }
+    Process {
+        id: lightsRead
+        command: ["sh", "-c", "/usr/lib/osmund/brightness sun get; /usr/lib/osmund/torch get"]
+        stdout: StdioCollector { id: lightsOut }
+        onExited: (code, status) => { const w = lightsOut.text.trim().split("\n"); shade.sun = w[0] === "on"; shade.torch = w[1] === "on"; }
+    }
+
     Component.onCompleted: privRead.running = true
     function toggleSensor(sensor, cur) {
         privSet.sensor = sensor;
@@ -98,6 +115,8 @@ Rectangle {
                     { key: "audio", icon: "sound", label: "Sound" },
                     { key: "power", icon: "battery", label: "Battery" },
                     { key: "notifications", icon: "bell", label: "Notifications" },
+                    { key: "sun", icon: "light", label: shade.sun ? "Extra: On" : "Extra bright" },
+                    { key: "torch", icon: "torch", label: shade.torch ? "Torch: On" : "Torch" },
                     { key: "look", icon: Theme.dark ? "light" : "dark", label: Theme.dark ? "Light look" : "Dark look" },
                     { key: "dialer", icon: "phone", label: "Phone" },
                     { key: "messages", icon: "chat", label: "SMS" },
@@ -117,6 +136,7 @@ Rectangle {
                     id: tile
                     required property var modelData
                     readonly property bool on: (modelData.key === "keyboard" && shade.keyboardOn)
+                        || (modelData.key === "sun" && shade.sun) || (modelData.key === "torch" && shade.torch)
                         || (modelData.key === "priv-cam" && shade.camOn)
                         || (modelData.key === "priv-mic" && shade.micOn)
                         || (modelData.key === "priv-loc" && shade.locOn)
@@ -127,6 +147,7 @@ Rectangle {
                     function go() {
                         const k = modelData.key;
                         if (k === "look") Theme.saveLook(!Theme.dark);
+                        else if (k === "sun" || k === "torch") shade.flip(k);
                         else if (k === "keyboard") shade.keyboardRequested();
                         else if (k === "lock") shade.lockRequested();
                         else if (k === "priv-cam") shade.toggleSensor("camera", shade.camOn);

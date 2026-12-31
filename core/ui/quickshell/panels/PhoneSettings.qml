@@ -85,6 +85,38 @@ Rectangle {
     // Joining: tap a network, type its password if it needs one
     property string joinSsid: ""
     property bool joinShow: false
+    // What the side buttons do, read by osmund-mobile-keys at each press
+    property var buttons: ({ power_double: "none", power_long: "menu", volume_up_long: "volume", volume_down_long: "volume" })
+    property string picking: ""        // the button being set
+    readonly property var buttonRows: [
+        { id: "power_long", name: "Hold the power button" },
+        { id: "power_double", name: "Press the power button twice" },
+        { id: "volume_up_long", name: "Hold volume up" },
+        { id: "volume_down_long", name: "Hold volume down" }
+    ]
+    readonly property var buttonActions: [
+        { id: "volume", name: "Keep changing the volume", icon: "sound" },
+        { id: "menu", name: "Power menu", icon: "power" },
+        { id: "torch", name: "Torch", icon: "torch" },
+        { id: "camera", name: "Camera", icon: "camera" },
+        { id: "silent", name: "Silent on or off", icon: "mute-bell" },
+        { id: "screenshot", name: "Screenshot", icon: "image" },
+        { id: "none", name: "Nothing", icon: "close" }
+    ]
+    function actionName(id) { const a = settings.buttonActions.find(x => x.id === id); return a ? a.name : "Nothing"; }
+    function setButton(what, id) {
+        const n = Object.assign({}, settings.buttons);
+        n[what] = id;
+        settings.buttons = n;
+        buttonsFile.setText(JSON.stringify(n) + "\n");
+        settings.picking = "";
+    }
+    FileView {
+        id: buttonsFile
+        path: Quickshell.env("HOME") + "/.config/osmund/buttons.json"
+        printErrors: false
+        onLoaded: { try { settings.buttons = Object.assign({}, settings.buttons, JSON.parse(text())); } catch (e) {} }
+    }
     property int screenOffAfter: 120
     property bool silent: false
     onPageChanged: if (settings.page === "root" || settings.page === "sounds") volumeProc.running = true
@@ -323,6 +355,7 @@ Rectangle {
                         : settings.page === "join" ? "Join network"
                         : settings.page === "display" ? "Display"
                         : settings.page === "sounds" ? "Sounds"
+                        : settings.page === "buttons" ? "Buttons"
                         : settings.page === "privacy" ? "Privacy & Security"
                         : "Developer Options"
                     color: Theme.c.fg
@@ -360,6 +393,7 @@ Rectangle {
                                 { id: "wifi", icon: "wifi", title: "Wi-Fi & Hotspot", sub: settings.wifiSubtitle },
                                 { id: "display", icon: "sun", title: "Display & Home Layout", sub: (settings.mobileLayout === "ios" ? "iOS Layout" : settings.mobileLayout === "android" ? "Android Layout" : "OSmund Layout") + " · " + (Theme.dark ? "Dark" : "Light") },
                                 { id: "sounds", icon: "sound", title: "Sounds", sub: settings.silent ? "Silent, except alarms" : "Ringer, media, call and alarm volume" },
+                                { id: "buttons", icon: "sliders", title: "Buttons", sub: "What holding and double presses do" },
                                 { id: "privacy", icon: "shield", title: "Privacy & Security", sub: "Randomised MAC · CE+ v3.3.1" },
                                 { id: "developer", icon: "terminal", title: "Developer Options", sub: "USB & Wireless Debugging · Sideload" },
                                 { id: "about", icon: "info", title: "About This Phone", sub: "OSmund Mobile 26.04 LTS · OTA" }
@@ -682,6 +716,38 @@ Rectangle {
                 }
             }
 
+            // ---- BUTTONS PAGE ----
+            Column {
+                visible: settings.page === "buttons"
+                width: parent.width
+                spacing: 4
+                Repeater {
+                    model: settings.buttonRows
+                    delegate: Item {
+                        id: buttonRow
+                        required property var modelData
+                        objectName: "button-" + modelData.id
+                        Accessible.role: Accessible.Button
+                        Accessible.name: modelData.name + ", " + settings.actionName(settings.buttons[modelData.id])
+                        width: parent.width
+                        height: 64
+                        Rectangle { anchors.fill: parent; radius: Theme.radius; color: buttonMa.pressed ? Theme.alpha(Theme.c.accent, Theme.pressAlpha) : "transparent" }
+                        Text { x: 4; y: 10; text: buttonRow.modelData.name; color: Theme.c.fg; font.family: Theme.font; font.pixelSize: Theme.text; font.weight: Font.DemiBold }
+                        Text { x: 4; y: 34; text: settings.actionName(settings.buttons[buttonRow.modelData.id]); color: Theme.c.muted; font.family: Theme.font; font.pixelSize: Theme.textSm }
+                        Glyph { anchors.right: parent.right; anchors.rightMargin: 8; anchors.verticalCenter: parent.verticalCenter; name: "next"; size: 16; ink: Theme.c.muted }
+                        MouseArea { id: buttonMa; anchors.fill: parent; onClicked: settings.picking = buttonRow.modelData.id }
+                    }
+                }
+                Text {
+                    width: parent.width
+                    text: "A short press of the power button always turns the screen on or off. Power and volume together take a screenshot. Holding power for ten seconds restarts the phone."
+                    color: Theme.c.muted
+                    font.family: Theme.font
+                    font.pixelSize: Theme.textSm
+                    wrapMode: Text.WordWrap
+                }
+            }
+
             // ---- PRIVACY & SECURITY PAGE ----
             Column {
                 visible: settings.page === "privacy"
@@ -747,5 +813,13 @@ Rectangle {
         onKeyPressed: t => joinField.insert(t)
         onBackspacePressed: joinField.erase()
         onEnterPressed: settings.joinNetwork()
+    }
+    PhoneSheet {
+        visible: settings.picking !== ""
+        anchors.fill: parent
+        title: { const r = settings.buttonRows.find(x => x.id === settings.picking); return r ? r.name : ""; }
+        items: settings.buttonActions.filter(a => a.id !== "volume" || settings.picking.startsWith("volume"))
+        onChosen: id => settings.setButton(settings.picking, id)
+        onCloseRequested: settings.picking = ""
     }
 }

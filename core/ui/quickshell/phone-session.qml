@@ -55,6 +55,41 @@ ShellRoot {
     ]
     readonly property var volumeKind: root.volumeKinds.find(k => k.id === root.volumeBar) || root.volumeKinds[1]
     readonly property real volumeLevel: root.volumeBar === "" ? 0 : root.volumeLevels[root.volumeBar]
+    // ---- Short menus from the bottom: an app held down, home held down, the power button held down
+    property var sheet: null           // { kind, id, title, items }
+    readonly property var powerItems: [
+        { id: "poweroff", name: "Power off", icon: "power", danger: true },
+        { id: "reboot", name: "Restart", icon: "restart" },
+        { id: "lock", name: "Lock", icon: "lock" }
+    ]
+    function appMenu(id) {
+        if (id === "") { root.sheet = { kind: "home", id: "", title: "Home screen", items: [ { id: "add", name: "Add apps", icon: "plus" }, { id: "settings", name: "Settings", icon: "settings" }, { id: "usual", name: "Put the usual apps back", icon: "restart" } ] }; return; }
+        const app = home.appNamed(id), there = home.onHome(id);
+        if (!app) return;
+        root.sheet = { kind: "app", id: id, title: app.name, items: there && root.panel === "" ? [ { id: "open", name: "Open", icon: "apps" }, { id: "move", name: "Move", icon: "move" }, { id: "remove", name: "Remove from home", icon: "minus" } ]
+            : there ? [ { id: "open", name: "Open", icon: "apps" }, { id: "remove", name: "Remove from home", icon: "minus" } ] : [ { id: "open", name: "Open", icon: "apps" }, { id: "addone", name: "Add to home", icon: "plus" } ] };
+    }
+    function say(words) { root.hudLevel = -1; root.hudOpens = ""; root.hudText = words; hudTimer.restart(); }
+    function sheetChosen(what) {
+        const s = root.sheet;
+        root.sheet = null;
+        if (what === "open") home.launch(home.appNamed(s.id));
+        else if (what === "remove") { home.remove(s.id); root.say(s.title + " is still in all apps"); }
+        else if (what === "addone") root.say(home.add(s.id) ? s.title + " is on home" : "Home is full. Remove an app first");
+        else if (what === "move") { home.moving = s.id; root.say("Tap where " + s.title + " should go"); }
+        else if (what === "add") { root.panel = "apps"; root.say("Hold an app to add it to home"); }
+        else if (what === "settings") root.openApp("settings");
+        else if (what === "usual") home.usual();
+        else if (what === "lock") root.locked = true;
+        else if (what === "poweroff" || what === "reboot") Quickshell.execDetached(["systemctl", what]);
+    }
+    // What a button was set to do, in Settings
+    function buttonAction(what) {
+        if (what === "menu") root.sheet = { kind: "power", id: "", title: "Power", items: root.powerItems };
+        else if (what === "silent") sounds.flipSilent();
+        else if (what === "camera") { if (root.locked) root.say("Unlock to use the camera"); else root.openApp("camera"); }
+        else if (what === "assistant") root.say("The assistant isn't here yet");
+    }
     // Bindings go through this: set once the object is whole, or they would never see it change
     property var comms: null
     Component.onCompleted: { root.comms = link; root.alarms = bells; root.hearBells(); }
@@ -108,9 +143,10 @@ ShellRoot {
         onFileChanged: reload()
         onLoaded: { try { const w = JSON.parse(text()).wanted === true; if (w && !root.keysWanted) root.keysPutAway = false; root.keysWanted = w; } catch (e) {} }
     }
-    function goHome() { panel = ""; root.apps(["home"]); }
+    function goHome() { panel = ""; root.sheet = null; root.apps(["home"]); }
     // Back undoes one thing at a time, the way Android does
     function goBack() {
+        if (root.sheet) { root.sheet = null; return; }
         if (root.panel === "settings" && settingsPanel.page !== "root") settingsPanel.goBack();
         else if (root.panel === "dialer" && dialerPanel.goBack()) return;
         else if (root.panel === "messages" && messagesPanel.goBack()) return;
@@ -172,6 +208,8 @@ ShellRoot {
                     if (b.name === "ringing") return;
                     if (b.speaker && b.name) sounds.pressed(b.name, b.volume);
                     else { root.hudLevel = -1; root.hudText = "No sound device"; hudTimer.restart(); }
+                } else if (b.event === "action") {
+                    root.buttonAction(b.name);
                 } else if (b.event === "screenshot") {
                     root.hudLevel = -1;
                     root.hudText = b.ok ? "Screenshot saved in Pictures" : "Screenshot failed";
@@ -227,6 +265,7 @@ ShellRoot {
             anchors.topMargin: 44
             onSearch: root.panel = "apps"
             onAllApps: root.panel = "apps"
+            onMenuRequested: id => root.appMenu(id)
             badges: ({ dialer: root.missed, messages: root.unread, clock: root.missedAlarms })
             onOpenApp: id => root.openApp(id)
             onAppLaunched: (id, command) => { root.panel = ""; if (command !== "") root.openOne(id, command); }
@@ -388,7 +427,7 @@ ShellRoot {
             y: 6
             width: parent.width - 24
             // Only what does something here. Bluetooth, sound and battery have no driver yet.
-            only: ["network", "look", "settings", "about", "lock", "priv-cam", "priv-mic", "priv-loc"]
+            only: ["network", "sun", "torch", "look", "settings", "about", "lock", "priv-cam", "priv-mic", "priv-loc"]
             onPanelRequested: name => {
                 // Wi-Fi lives in Settings
                 root.openApp(["dialer", "messages", "camera", "about"].indexOf(name) >= 0 ? name : "settings");
@@ -576,6 +615,21 @@ ShellRoot {
             height: 56
             Glyph { anchors.centerIn: parent; name: "dots"; size: Theme.iconLg; stroke: 3; ink: root.volumeLevel > 0.9 ? Theme.c.bg : Theme.c.fg }
             MouseArea { anchors.fill: parent; onClicked: sounds.openAll() }
+        }
+    }
+    PanelWindow {
+        visible: root.sheet !== null && !root.dark && (!root.locked || root.sheet.kind === "power")
+        anchors { top: true; bottom: true; left: true; right: true }
+        exclusionMode: ExclusionMode.Ignore
+        WlrLayershell.namespace: "osmund-phone-sheet"
+        WlrLayershell.layer: WlrLayer.Overlay
+        color: Theme.alpha(Theme.c.bg, 0.6)
+        PhoneSheet {
+            anchors.fill: parent
+            title: root.sheet ? root.sheet.title : ""
+            items: root.sheet ? root.sheet.items : []
+            onChosen: id => root.sheetChosen(id)
+            onCloseRequested: root.sheet = null
         }
     }
     // Every volume. A tap outside puts it away.

@@ -33,6 +33,7 @@ Item {
         setProc.running = true;
     }
     function letGo() { if (!vol.all) away.restart(); }
+    function flipSilent() { vol.setSilent(!vol.silent); vol.openAll(); }
     function setSilent(on) { vol.silent = on; silentProc.command = [vol.helper, "silent", on ? "on" : "off"]; silentProc.running = true; }
     Timer { id: away; interval: 2500; onTriggered: vol.current = "" }
     Process { id: setProc; onExited: (code, status) => vol.send() }

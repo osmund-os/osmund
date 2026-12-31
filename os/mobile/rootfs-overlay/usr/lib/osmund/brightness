@@ -1,11 +1,28 @@
 #!/bin/sh
 # SPDX-License-Identifier: MIT
 # brightness get | set PERCENT: the screen's brightness, as the eye sees it. Never fully dark.
+# brightness sun get | on | off: more than full, for sunlight. It ends by itself after five minutes.
 set -eu
 for dir in /sys/class/backlight/*; do [ -e "$dir/brightness" ] && break; done
 [ -e "$dir/brightness" ] || { echo "brightness: no screen control" >&2; exit 1; }
 max="$(cat "$dir/max_brightness")"
 floor=$((max / 200 + 1))
+if [ "${1:-}" = sun ]; then
+  sun=/sys/kernel/osmund_sun/level
+  [ -r "$sun" ] || { echo none; exit 0; }
+  case "${2:-get}" in
+    get) if [ "$(cat "$sun")" = 0 ]; then echo off; else echo on; fi ;;
+    on)
+      for b in /sys/class/power_supply/*; do
+        if [ "$(cat "$b/type")" = Battery ] && [ "$(cat "$b/capacity")" -lt 15 ]; then echo low-battery; exit 1; fi
+      done
+      cat "$dir/max_brightness" > "$dir/brightness"
+      echo "3152 300" > "$sun"; echo on ;;
+    off) echo 0 > "$sun"; echo off ;;
+    *) echo "brightness: sun get | on | off" >&2; exit 2 ;;
+  esac
+  exit 0
+fi
 case "${1:-get}" in
   get) awk -v v="$(cat "$dir/brightness")" -v m="$max" 'BEGIN { printf "%d\n", sqrt(v / m) * 100 + 0.5 }' ;;
   set)

@@ -94,6 +94,11 @@ def tell(**what):
 def toggle_screen():
     """Off locks as well, so waking always lands on the lock screen."""
     tell(event="power", screen_off=not state["screen_off"])
+    if state["screen_off"]:
+        try:
+            pathlib.Path("/sys/kernel/osmund_sun/level").write_text("0")
+        except OSError:
+            pass
     print(f"osmund-mobile-keys: screen {'off and locked' if state['screen_off'] else 'on'}", flush=True)
 
 
@@ -194,6 +199,36 @@ def busy():
     return False
 
 
+# What each button can do besides its everyday press. Settings writes the choices.
+USUAL = {"power_double": "none", "power_long": "menu", "volume_up_long": "volume", "volume_down_long": "volume"}
+LONG = 0.6
+TWICE = 0.35
+
+
+def chosen(what):
+    try:
+        kept = json.loads((pathlib.Path(session_user().pw_dir) / ".config/osmund/buttons.json").read_text())
+        return str(kept.get(what, USUAL[what]))
+    except (OSError, ValueError, AttributeError, KeyError):
+        return USUAL[what]
+
+
+def act(what):
+    """One of the choices in Settings. Those with a screen are the shell's to show."""
+    if what == "none":
+        return
+    print(f"osmund-mobile-keys: button action: {what}", flush=True)
+    try:
+        if what == "torch":
+            as_user(session_user(), ["/usr/lib/osmund/torch", "toggle"], PHONE_RUNTIME, 3)
+        elif what == "screenshot":
+            take_screenshot()
+        elif what in ("menu", "assistant", "camera", "silent"):
+            tell(event="action", name=what, screen_off=False if what in ("menu", "assistant") else state["screen_off"])
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        print(f"osmund-mobile-keys: {what} did not work: {type(exc).__name__}", flush=True)
+
+
 def main():
     fds = find_key_devices()
     if not fds:
@@ -210,6 +245,9 @@ def main():
     pressed = set()
     power_down_at = None
     combo_used = False
+    long_done = False        # this press has had its long action
+    waiting = None           # a first short press of the power button, until a second could still come
+    volume_down_at = None    # (when, button) while a volume button is held
 
     touches = find_touch_devices()
     used = time.monotonic()
@@ -217,7 +255,7 @@ def main():
 
     while True:
         # Often only while a button is down, to time it. Otherwise the wait is long, for the battery
-        r, _, _ = select.select(fds + touches, [], [], 0.25 if power_down_at is not None else 0.5 if pace.level == "touch" else 5)
+        r, _, _ = select.select(fds + touches, [], [], 0.05 if power_down_at is not None or waiting is not None or volume_down_at is not None else 0.5 if pace.level == "touch" else 5)
         now = time.monotonic()
         if r:
             used = now
@@ -240,10 +278,30 @@ def main():
                     used = now
                 else:
                     toggle_screen()
-        if power_down_at is not None and (now - power_down_at) >= 4.0 and not combo_used:
-            print("osmund-mobile-keys: power held 4s -> clean reboot", flush=True)
-            subprocess.run(["systemctl", "reboot"], check=False)
-            power_down_at = None
+        if waiting is not None and now - waiting >= TWICE:
+            waiting = None
+            toggle_screen()
+        if power_down_at is not None and not combo_used:
+            held = now - power_down_at
+            if held >= LONG and not long_done:
+                long_done = True
+                act(chosen("power_long"))
+            # The way out when nothing else answers
+            if held >= 10.0:
+                print("osmund-mobile-keys: power held 10 s -> clean restart", flush=True)
+                subprocess.run(["systemctl", "reboot"], check=False)
+                power_down_at = None
+        if volume_down_at is not None and now - volume_down_at[0] >= LONG:
+            up = volume_down_at[1] == KEY_VOLUMEUP
+            what = chosen("volume_up_long" if up else "volume_down_long")
+            if what == "volume":
+                # Goes on while it is held
+                adjust_volume(5 if up else -5)
+                volume_down_at = (now - LONG + 0.12, volume_down_at[1])
+            else:
+                volume_down_at = None
+                adjust_volume(-5 if up else 5)      # the press had already moved it one step
+                act(what)
         for fd in r:
             try:
                 data = os.read(fd, EVENT_SIZE * 16)
@@ -265,18 +323,31 @@ def main():
                     if code == KEY_POWER:
                         power_down_at = now
                         combo_used = False
+                        long_done = False
                     if KEY_POWER in pressed and (KEY_VOLUMEDOWN in pressed or KEY_VOLUMEUP in pressed):
                         combo_used = True
+                        volume_down_at = None
                         take_screenshot()
                     elif code == KEY_VOLUMEUP and KEY_POWER not in pressed:
                         adjust_volume(5)
+                        volume_down_at = (now, code)
                     elif code == KEY_VOLUMEDOWN and KEY_POWER not in pressed:
                         adjust_volume(-5)
+                        volume_down_at = (now, code)
                 elif val == 0:  # release
                     pressed.discard(code)
+                    if volume_down_at is not None and code == volume_down_at[1]:
+                        volume_down_at = None
                     if code == KEY_POWER:
-                        if power_down_at is not None and not combo_used and (now - power_down_at) < 1.5:
-                            toggle_screen()
+                        if power_down_at is not None and not combo_used and not long_done:
+                            if waiting is not None:
+                                waiting = None
+                                act(chosen("power_double"))
+                            # Only waits for a second press when that would do something
+                            elif not state["screen_off"] and chosen("power_double") != "none":
+                                waiting = now
+                            else:
+                                toggle_screen()
                         power_down_at = None
                         combo_used = False
 
