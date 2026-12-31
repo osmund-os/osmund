@@ -359,6 +359,21 @@ impl Drop for Mapping {
     }
 }
 
+/// Gives a file's memory back and leaves zeros. The file keeps its size, so whoever is reading it isn't cut short.
+pub fn blank(file: &File) -> io::Result<()> {
+    let len = i64::try_from(file.metadata()?.len()).map_err(io::Error::other)?;
+    if len == 0 {
+        return Ok(());
+    }
+    let how = libc::FALLOC_FL_PUNCH_HOLE | libc::FALLOC_FL_KEEP_SIZE;
+    // SAFETY: plain numbers and a file descriptor that `file` keeps open
+    if unsafe { libc::fallocate(file.as_raw_fd(), how, 0, len) } == 0 {
+        Ok(())
+    } else {
+        Err(io::Error::last_os_error())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

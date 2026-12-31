@@ -40,6 +40,53 @@ four lanes only on links that can have four. For the ultrawide the neighbouring 
    own supplies: **patch 0002**. The Pixel 7 has a different chip there (SLG51002).
 3. Order (GPL, `slg51000-core.c`): buck-boost, 2 ms, buck, 2 ms, chip select, 10 ms, pu, 1 ms. Stock sets no voltages.
 
+### The PMIC's "remote" register, 0x9e
+
+On the phone, on 2026-12-31, before any camera driver: `98=00 99=00 9a=3f 9b=00 9c=00 9d=00 9e=3f`. So all six pins
+are outputs held low, and all six bits of 9e are set.
+
+**What 9e does exactly is not known.** Google's driver calls it "Remote GPIO" and says no more; no public document
+explains it. Whether a set bit turns something on or off, and what "remote" is, stays open.
+
+**A set 9e does not stop stock from switching these pins** [I, from the evidence below; proven only by runbook step 4]:
+
+| Evidence | Where |
+|---|---|
+| Google's pin driver names the register but never reads or writes it | GPL source, and the shipped `s2mpg1x-gpio.ko`: it uses offsets 0 to 5 of 0x98, never 6 |
+| No fixed register number in the shipped modules that write this PMIC is 0x9e; the ones worked out while running were followed only in the pin driver | `vendor_dlkm`, disassembled |
+| Stock's debug file for such writes is never used | no mention of it in `vendor.img` |
+| The bootloader never writes any S2MPG11 pin register. Its own pin function writes output, direction and pulls only | `abl` in the bootloader image, disassembled |
+| So stock Linux very likely starts from these same values, and its camera works by writing 99 and 9a alone | follows from the above |
+| The main PMIC's pins have the same register (0xcd). Stock and the bootloader use those for charging, and neither writes 0xcd | the same files |
+
+Not ruled out: the power firmware (ACPM, inside `bl2`) changing 9e while Android runs. A search of it for the register's
+number found nothing, but a number put together while running would escape that. That all bits are the chip's
+power-on default is likely, not proven: ACPM could also have set them before the bootloader ran.
+
+The Pixel 7 Pro does not settle it. Its S2MPG13 has the same idea as a two-bit mode in each pin's own register. OMA read
+0 there on all eight pins, and the pins worked. A different chip, so 0 there says nothing about 1 here.
+
+**Who uses the pins** (DT, all six raven entries of `dtbo.img` agree):
+
+| Pin | Wired to | Stock |
+|---|---|---|
+| 0 | camera PMIC chip select | high when its driver starts, at every boot |
+| 1 | camera buck-boost supply | the same |
+| 2 | telephoto supply | high while the telephoto runs |
+| 3 | camera buck supply | the same as 0 |
+| 4 | camera PMIC "pu" | the same as 0 |
+| 5 | nothing named | never |
+
+Nothing in the device tree gives a pin to ACPM, the TPU, the GPU or the modem. Their supplies are switched by other
+pins of the PMIC, which are named signals (`G3D_EN`, `AOC_VDD`, `UFS_EN`), not these GPIOs.
+
+**How stock takes a pin over:** its bit in 99 (level), then its bit in 9a (output). It sets no pulls or strength for these
+pins. Our driver does the same in the same order, for 0, 1, 3 and 4 only: the overlay reserves 2 and 5, and the kernel
+refuses to hand those out. As 9a is already set and 99 clear, step 3 should write nothing at all.
+
+If one of the four were not the camera's, step 4 would raise an unknown supply or signal. Stock raises the same four at
+every boot, so the risk is small.
+
 ## The camera receiver: gs101 against gs201's driver
 
 | | gs101 (this phone) | gs201 (the driver's) | Effect |

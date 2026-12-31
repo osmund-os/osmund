@@ -51,11 +51,16 @@
 };
 
 &{/firmware/power-management/pmic-2} {
-	/* 0 camera PMIC chip select, 1 buck-boost, 2 telephoto, 3 buck, 4 pu */
+	/*
+	 * 0 camera PMIC chip select, 1 buck-boost, 2 telephoto, 3 buck, 4 pu.
+	 * The kernel refuses the reserved ones: 2 isn't needed here, and the
+	 * stock tree names no use for 5.
+	 */
 	s2mpg11_gpio: gpio {
 		compatible = "samsung,s2mpg11-gpio";
 		gpio-controller;
 		#gpio-cells = <2>;
+		gpio-reserved-ranges = <2 1>, <5 1>;
 	};
 };
 

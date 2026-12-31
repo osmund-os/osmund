@@ -20,14 +20,20 @@ Rectangle {
     property bool looked: false
     property bool cameraAllowed: true
     property string trouble: ""             // why there is no picture, in plain words
-    property string live: ""                // the newest live picture
+    // One file the live picture is written into, shown with frame://, instead of a new PNG each time. Off until the
+    // phone's osmund-shell can show it; then this becomes true and the PNG way goes.
+    property bool oneFile: Quickshell.env("OSMUND_CAMERA_LIVE") === "frame"
+    readonly property string liveFile: Quickshell.env("XDG_RUNTIME_DIR") + "/osmund-camera.frame"
+    property string live: ""                // the live picture: that file, or the newest PNG
+    property bool settling: false           // it has just started or is starting again: a gap is normal
+    readonly property bool stopped: cam.oneFile && cam.live !== "" && picture.stale === true && !cam.settling && !cam.busy
     property bool busy: false               // a photo is on its way
     property bool recording: false          // only when osmund-camera says so
     property int seconds: 0
     property int timerSeconds: 0            // 0 | 3 | 10
     property int countdown: 0
     property string note: ""
-    readonly property bool ready: cam.live !== ""
+    readonly property bool ready: cam.live !== "" && !cam.stopped
 
     onVisibleChanged: { if (cam.visible) cam.look(); else cam.leave(); }
     Component.onCompleted: if (cam.visible) cam.look()
@@ -58,8 +64,9 @@ Rectangle {
         let e = {};
         try { e = JSON.parse(line); } catch (err) { return; }
         if (e.event === "frame") { if (cam.visible) cam.live = "file://" + e.path; }
-        else if (e.event === "ready") cam.lens = e.lens;
-        else if (e.event === "photo") { cam.busy = false; cam.note = "Photo saved"; }
+        else if (e.event === "live") { if (cam.visible) { cam.settle(); cam.live = "frame://" + e.path; } }
+        else if (e.event === "ready") { cam.settle(); cam.lens = e.lens; }
+        else if (e.event === "photo") { cam.settle(); cam.busy = false; cam.note = "Photo saved"; }
         else if (e.event === "recording") { cam.seconds = 0; cam.recording = true; cam.note = ""; }
         else if (e.event === "video") { cam.recording = false; cam.note = "Video saved"; }
         else if (e.event === "error") {
@@ -67,9 +74,10 @@ Rectangle {
             if (e.stopped) cam.trouble = e.message; else cam.note = e.message;
         }
     }
+    function settle() { cam.settling = true; settled.restart(); }
     function shoot() {
-        if (!cam.ready || cam.busy) return;
         if (cam.recording) { cam.tell(["stop"]); return; }
+        if (!cam.ready || cam.busy) return;
         if (cam.countdown > 0) { cam.countdown = 0; return; }
         if (cam.timerSeconds > 0) { cam.countdown = cam.timerSeconds; return; }
         cam.take();
@@ -90,7 +98,7 @@ Rectangle {
     }
     Process {
         id: engine
-        command: [cam.helper, "serve", "--control", "--lens", cam.lens]
+        command: [cam.helper, "serve", "--control", "--lens", cam.lens].concat(cam.oneFile ? ["--live-file", cam.liveFile] : [])
         stdout: SplitParser { onRead: line => cam.hear(line) }
         onExited: (code, status) => {
             cam.live = "";
@@ -109,6 +117,8 @@ Rectangle {
             if (cam.countdown > 0) { cam.countdown -= 1; if (cam.countdown === 0) cam.take(); }
         }
     }
+
+    Timer { id: settled; interval: 2500; onTriggered: cam.settling = false }
 
     // The camera is black in every theme, like the ones people know
     readonly property color white: "#ffffff"     // lint-ok: over a photo, in every theme
@@ -156,8 +166,10 @@ Rectangle {
         color: cam.empty
         clip: true
         Image {
+            id: picture
             objectName: "cam-live"
-            visible: cam.ready
+            // Not hidden when it stops: it has to notice when it goes on
+            visible: cam.live !== ""
             anchors.fill: parent
             source: cam.live
             fillMode: Image.PreserveAspectCrop
@@ -171,8 +183,10 @@ Rectangle {
             model: cam.ready ? 2 : 0
             delegate: Rectangle { required property int index; y: Math.round(view.height * (index + 1) / 3); width: view.width; height: 1; color: cam.veil }
         }
+        // A picture that stands still is not passed off as live
+        Rectangle { visible: cam.stopped; anchors.fill: parent; color: cam.empty }
         Column {
-            visible: cam.looked && !cam.ready && !engine.running
+            visible: cam.stopped || cam.looked && !cam.ready && !engine.running
             anchors.centerIn: parent
             width: parent.width - 72
             spacing: 14
@@ -180,7 +194,7 @@ Rectangle {
             Text {
                 width: parent.width
                 horizontalAlignment: Text.AlignHCenter
-                text: !cam.cameraAllowed ? "Camera is switched off" : cam.trouble !== "" ? "No picture" : "No camera"
+                text: !cam.cameraAllowed ? "Camera is switched off" : cam.stopped ? "The picture has stopped" : cam.trouble !== "" ? "No picture" : "No camera"
                 color: cam.white
                 font.family: Theme.font
                 font.pixelSize: 22
@@ -192,6 +206,7 @@ Rectangle {
                 horizontalAlignment: Text.AlignHCenter
                 wrapMode: Text.WordWrap
                 text: !cam.cameraAllowed ? "Turn it on in quick settings to take photos."
+                    : cam.stopped ? "The camera hasn't sent anything for a moment. If it doesn't come back, close this and open it again."
                     : cam.trouble !== "" ? cam.trouble
                     : "Linux isn't running any of this phone's cameras yet, so there is nothing to photograph with."
                 color: cam.dim

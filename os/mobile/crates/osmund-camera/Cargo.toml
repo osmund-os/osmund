@@ -15,3 +15,8 @@ serde_json = "1"
 # that may have unsafe code; the CI check names it.
 [lints.rust]
 unsafe_code = "deny"
+
+# A laptop tool with its own tests
+[[example]]
+name = "vendor_boot"
+test = true

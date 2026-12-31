@@ -62,6 +62,7 @@ impl Packing {
 
     pub fn unpack(
         self,
+        old: Vec<u16>,
         bytes: &[u8],
         width: usize,
         height: usize,
@@ -69,7 +70,7 @@ impl Packing {
         bayer: Bayer,
     ) -> Result<Raw, String> {
         if self == Self::Ten {
-            return unpack10(bytes, width, height, stride, bayer);
+            return unpack10_into(old, bytes, width, height, stride, bayer);
         }
         let line = self.line(width);
         if width < 2
@@ -119,6 +120,18 @@ pub fn unpack10(
     stride: usize,
     bayer: Bayer,
 ) -> Result<Raw, String> {
+    unpack10_into(Vec::new(), bytes, width, height, stride, bayer)
+}
+
+/// The same into the memory of a frame nobody needs any more: new memory for each costs more than the unpacking.
+pub fn unpack10_into(
+    mut data: Vec<u16>,
+    bytes: &[u8],
+    width: usize,
+    height: usize,
+    stride: usize,
+    bayer: Bayer,
+) -> Result<Raw, String> {
     if width == 0 || height == 0 || !width.is_multiple_of(4) || !height.is_multiple_of(2) {
         return Err(format!(
             "a {width}x{height} frame can't be packed ten-bit Bayer"
@@ -137,11 +150,12 @@ pub fn unpack10(
             bytes.len()
         ));
     }
-    let mut data = Vec::with_capacity(width * height);
-    for y in 0..height {
-        for g in bytes[y * stride..y * stride + line].as_chunks::<5>().0 {
+    data.resize(width * height, 0);
+    for (row, from) in data.chunks_exact_mut(width).zip(bytes.chunks(stride)) {
+        let groups = from[..line].as_chunks::<5>().0;
+        for (o, g) in row.as_chunks_mut::<4>().0.iter_mut().zip(groups) {
             for i in 0..4 {
-                data.push(u16::from(g[i]) << 2 | u16::from(g[4] >> (2 * i) & 3));
+                o[i] = u16::from(g[i]) << 2 | u16::from(g[4] >> (2 * i) & 3);
             }
         }
     }

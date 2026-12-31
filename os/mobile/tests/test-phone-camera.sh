@@ -2,15 +2,22 @@
 # SPDX-License-Identifier: MIT
 # Runs the real camera app (core/ui/quickshell/panels/PhoneCamera.qml) in osmund-shell, without a screen, with the real
 # osmund-camera showing one saved frame. Uses its own folders: no camera, no files of yours.
-#   test-phone-camera.sh <osmund-shell binary> <osmund-camera binary>
+#   test-phone-camera.sh <osmund-shell binary> <osmund-camera binary> [frame]
+# With "frame", the live picture goes into one file (--live-file), and a second program reads that file by the rules in
+# os/mobile/camera/INTERFACE.md. The shell needn't be able to show it: "stale" is pretended.
 set -euo pipefail
-shell="$(realpath "${1:?osmund-shell binary}")" camera="$(realpath "${2:?osmund-camera binary}")"
+shell="$(realpath "${1:?osmund-shell binary}")" camera="$(realpath "${2:?osmund-camera binary}")" way="${3:-png}"
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
 d="$(mktemp -d)"
 pid=
 finish() { if [[ -n "$pid" ]]; then kill "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true; fi; rm -rf "$d"; }
 trap finish EXIT
 cp -r "$here/core/ui/quickshell" "$d/shell"; cp "$here/os/mobile/tests/CameraTest.qml" "$d/shell/"
+if [[ $way == frame ]]; then
+  sed -i -e 's/^            id: picture$/&; property bool stale: cam.testStale/' -e 's/^    signal closeRequested()$/&; property bool testStale: false/' \
+    "$d/shell/panels/PhoneCamera.qml"
+  [[ $(grep -c testStale "$d/shell/panels/PhoneCamera.qml") == 2 ]]
+fi
 mkdir -p "$d/home" "$d/run" "$d/photos"; chmod 700 "$d/run"
 # One dim grey frame as the sensor packs it: 504x376, ten bits
 head -c $((640 * 376)) /dev/zero | tr '\0' '\060' > "$d/frame.raw"
@@ -29,9 +36,44 @@ tell:*) exec "$camera" "\$@" ;;
 esac
 H
 chmod +x "$d/helper"
-env -i PATH=/usr/bin:/bin HOME="$d/home" XDG_RUNTIME_DIR="$d/run" LANG=C.UTF-8 OSMUND_FORM=phone OSMUND_CAMERA_HELPER="$d/helper" CAMERA_TEST_DIR="$d" \
+env -i PATH=/usr/bin:/bin HOME="$d/home" XDG_RUNTIME_DIR="$d/run" LANG=C.UTF-8 OSMUND_FORM=phone OSMUND_CAMERA_LIVE="$way" OSMUND_CAMERA_HELPER="$d/helper" CAMERA_TEST_DIR="$d" \
   "$shell" --headless --width 480 --height 1040 --enable-processes -p "$d/shell/CameraTest.qml" > "$d/log" 2>&1 &
 pid=$!
+if [[ $way == frame ]]; then
+  python3 -I - "$d/run/osmund-camera.frame" "$d/result" > "$d/reader" 2>&1 <<'P' &
+import os, stat, struct, sys, time
+path, result = sys.argv[1:]
+def ended():
+    try: return "\nend\n" in open(result).read()
+    except OSError: return False
+def header(f):
+    b = os.pread(f, 64, 0)
+    assert len(b) == 64 and b[:8] == b"OSFRAME1" and not any(b[36:]), b
+    return struct.unpack_from("<4IQI", b, 8)
+f, last, seen, late, inode = None, 0, 0, 0, None
+while not ended():
+    time.sleep(0.01)
+    if f is None:
+        if not os.path.exists(path): continue
+        s = os.lstat(path)
+        assert stat.S_ISREG(s.st_mode) and s.st_mode & 0o7777 == 0o600, oct(s.st_mode)
+        f, inode = os.open(path, os.O_RDONLY | os.O_NOFOLLOW), s.st_ino
+    w, h, row, kind, n, at = header(f)
+    if n in (0, last): continue
+    assert (w, h, row, kind) == (252, 188, 1008, 0) and at >= 64, (w, h, row, kind, at)
+    p = os.pread(f, row * h, at)
+    if header(f)[4] - n not in (0, 1): late += 1; continue
+    # The test's picture: every row the same, two greys in turn (the frame's low bits differ)
+    assert len(p) == row * h and p == p[:8] * (w * h // 2) and max(p[:3]) - min(p[:3]) < 9, (n, p[:8])
+    last, seen = n, seen + 1
+time.sleep(0.5)
+assert os.lstat(path).st_ino == inode, "another file"
+assert header(f)[4] == 0 and not any(os.pread(f, 1 << 24, 64)), "a picture left in memory"
+assert seen > 100, seen
+print(f"reader: {seen} live pictures, all right; {late} too late; none left behind")
+P
+  reader=$!
+fi
 for _ in $(seq 100); do sleep 1; if grep -qx end "$d/result" 2>/dev/null; then break; fi; done
 cat "$d/result" 2>/dev/null || { tail -20 "$d/log"; exit 1; }
 sleep 1
@@ -42,5 +84,6 @@ grep -qx end "$d/result" && ! grep -qE "FAIL|unexpected" "$d/result" || bad=1
 [[ $(find "$d/photos" -name 'VID_*.avi' -size +10k | wc -l) == 2 ]] || { echo "FAIL two videos, the one cut short too"; bad=1; }
 for v in "$d"/photos/*.avi; do grep -qa idx1 "$v" || { echo "FAIL $v isn't finished"; bad=1; }; done
 [[ -z $(find "$d/run/osmund-camera" -type f -o -type s) ]] || { echo "FAIL left behind:"; ls "$d/run/osmund-camera"; bad=1; }
-[[ $bad == 0 ]] && echo "OK: the camera app"
+if [[ $way == frame ]]; then wait "$reader" || bad=1; tail -3 "$d/reader"; fi
+[[ $bad == 0 ]] && echo "OK: the camera app ($way)"
 exit $bad

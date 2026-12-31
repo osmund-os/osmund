@@ -1,18 +1,19 @@
 # First pictures from the ultrawide, step by step
 
-Nothing here has run on a phone. Do the steps in order, one at a time. Stop at the first result that differs.
+Steps 0 and 1 ran on the phone on 2026-12-31; nothing after them has. Do the steps in order, one at a time. Stop at the
+first result that differs.
 
 ## Now, over SSH, without flashing or restarting
 
-**Steps 0 and 1 can be done now. They cannot hang the phone.** Step 0 only reads what the running kernel already shows.
+**Steps 0 and 1 are done; step 0 has one more look to take. They cannot hang the phone.** Step 0 only reads what the running kernel already shows.
 Step 1 only copies files; no driver loads. They are worth doing: they tell us the state of the power chip's pins before
 anything is touched, and the camera app then says honestly that there is no camera.
 **Everything from step 2 on needs the new device tree, so a flash and a restart: wait for Jordan.**
 
 | Step | Restart | Writes a boot partition | Could hang the phone |
 |---|---|---|---|
-| **0 Look: can be done now** | no | no | no |
-| **1 Copy files: can be done now** | no | no | no |
+| **0 Look: done, one more look to take** | no | no | no |
+| **1 Copy files: done** | no | no | no |
 | **2 New device tree** | **yes** | **yes: `vendor_boot_b`** | a failed boot is possible |
 | 3 PMIC pins | no | no | unlikely |
 | 4 Camera PMIC | no | no | unlikely |
@@ -37,8 +38,27 @@ no camera driver loads by itself. Jordan's go is needed for step 2 and before st
     ls /sys/kernel/debug/regmap/ | grep pmic
     grep -hE "^9[89a-e]:" /sys/kernel/debug/regmap/*pmic-2*pmic/registers
 
-Write the seven PMIC values down: 98 input, 99 output, 9a output enable, 9b/9c pulls, 9d strength, 9e remote control.
-**Stop** if bit 0, 1, 3 or 4 is set in `9e` (something else controls that pin), or in both `99` and `9a` (already on).
+Write the seven PMIC values down: 98 input, 99 output, 9a output enable, 9b/9c pulls, 9d strength, 9e "remote".
+**Stop** if bit 0, 1, 3 or 4 is set in both `99` and `9a` (already on).
+
+Measured on 2026-12-31: `98=00 99=00 9a=3f 9b=00 9c=00 9d=00 9e=3f`. That is fine. An earlier version of this page said
+to stop when `9e` has bits set. That was wrong: stock never writes `9e`, so it very likely starts from the same value, and
+it switches these pins all the same (FINDINGS.md, "The PMIC's remote register"). Never write `9e` by hand.
+
+One more look, at the main PMIC, whose pins stock uses for charging in the same way:
+
+    grep -hE "^c[7-9a-d]:" /sys/kernel/debug/regmap/*pmic-1*pmic/registers
+
+c7 to cd mean the same as 98 to 9e.
+
+| Result | Meaning |
+|---|---|
+| `cd` is 3f (`c9` is probably 0f: the bootloader makes pins 4 and 5 inputs) | Set bits are normal on both chips, also on pins stock switches itself. Go on |
+| the same, and `c7` has bit 4 or 5 set where `c9` has it clear | Better still: the direction bit really lets go of a pin although its `cd` bit is set |
+| `cd` is 00 | The chips differ, so somebody chose 3f for the camera's PMIC, or its default is another. **Ask before step 3** |
+| `cd` is anything else | Set pin by pin on purpose. **Ask before step 3**, with all seven values |
+
+This can support the finding, not prove it. Only step 4 proves it: the camera PMIC answers when its pins really go high.
 
 ## 1. Copy files (can be done now)
 
@@ -58,21 +78,33 @@ For the app, also copy `os/mobile/rootfs-overlay/usr/lib/osmund/camera` to `/usr
     /usr/lib/osmund/camera list                # "ready":false, "camera_allowed":true, "error":null
     /usr/lib/osmund/camera capture             # "ok":false, "The 0.7x lens isn't running: its driver isn't loaded"
 
-Expect three blacklist lines. **They must be there before step 2.** Leave the `.ko` files in `/root/camera`: in
+What the live picture will cost can be measured on the phone without a camera, in about 20 seconds (it only
+calculates, and removes its file):
+
+    scp camera-kit/osmund-camera-speed $PHONE:/root/camera/ && ssh $PHONE /root/camera/osmund-camera-speed
+
+**30 a second needs well under 33 ms "from start to end".** Expect three blacklist lines. **They must be there before step 2.** Leave the `.ko` files in `/root/camera`: in
 `/lib/modules` they could load by themselves.
 Undo: `rm -r /root/camera /usr/lib/firmware/osmund/camera /etc/modprobe.d/osmund-camera.conf /usr/local/bin/osmund-camera`
 
 ## 2. New device tree (restart, writes `vendor_boot_b`)
 
-Start from the two DTBs that are in the phone's `vendor_boot_b` **now**. When this was written those were
-`flash2/n0.dtb` and `n1.dtb`; if anything was flashed since, use the newer ones.
+The image is ready: `camera-kit/vendor_boot-camera.img`, made from `flash2/vendor_boot.img` with only the device trees
+changed. Check it, and that the phone still has the image it was made from:
 
-    cd ~/.cache/osmund-raven; F=oma/out/scripts/dtc/fdtoverlay
-    for n in 0 1; do $F -i flash2/n$n.dtb -o /tmp/cam$n.dtb camera-kit/raven-camera-ultrawide.dtbo || echo STOP; done
-    cat /tmp/cam0.dtb /tmp/cam1.dtb > /tmp/camera.dtb
+    cd ~/.cache/osmund-raven/camera-kit; sha256sum -c SHA256
+    ./vendor_boot-tool check ../flash2/vendor_boot.img vendor_boot-camera.img raven-camera-ultrawide.changes
+    sha256sum ../flash2/vendor_boot.img        # 5f67a6e2..., as long as nothing newer was flashed
 
-Pack `/tmp/camera.dtb` in the same order, with the same ramdisk and command line as the last `vendor_boot`, and keep the
-image it replaces. Flash and restart the way the parent already does. Then:
+Expect `OK` at the end, and for each of the two trees `5201 of 5206 old entries untouched, 5 changed, 122 added`.
+**Stop** if the phone's `vendor_boot_b` is not that old image any more: flashing this one would undo what is newer. Make
+it again from the newer image, with its two device trees as `n0.dtb` and `n1.dtb`:
+
+    F=../oma/out/scripts/dtc/fdtoverlay
+    for n in 0 1; do $F -i n$n.dtb -o cam$n.dtb raven-camera-ultrawide.dtbo || echo STOP; done
+    ./vendor_boot-tool make NEWER.img vendor_boot-camera.img cam0.dtb cam1.dtb
+
+and check it against `NEWER.img`. Keep the image it replaces. Flash and restart the way the parent already does. Then:
 
     dmesg | grep -i camera-pool                                  # 96 MiB somewhere in 0xa0000000-0xdfffffff
     grep -E "csis|pdp" /sys/kernel/debug/pm_genpd/pm_genpd_summary    # nothing: the kernel leaves them alone now
@@ -90,18 +122,24 @@ Undo: flash the kept `vendor_boot` back. If the phone does not start: fastboot, 
     grep -hE "^9[89a-e]:" /sys/kernel/debug/regmap/*pmic-2*pmic/registers
     cat /sys/kernel/debug/regulator/regulator_summary | grep cam_
 
-(Another pin controller's list once crashed this phone, so read no pin lists.) Expect a chip with `6 GPIOs`; `cam_bb` and `cam_buck`, unused. Only bits 1 and 3 may differ from step 0: set in `9a`, clear in `99`
-(both supplies held off). **Stop** if anything else changed. Undo: restart.
+(Another pin controller's list once crashed this phone, so read no pin lists.) Expect a chip with `6 GPIOs`; `cam_bb` and
+`cam_buck`, unused. **All seven values must be as in step 0**: pins 1 and 3 are already outputs held low, so there is
+nothing to write. **Stop** if any value changed. Undo: restart.
 
 ## 4. The camera PMIC (supplies on, outputs off)
 
     insmod /root/camera/slg51000-regulator.ko; sleep 1; dmesg | tail -8
     grep -E "cam_|ldo" /sys/kernel/debug/regulator/regulator_summary
+    grep -hE "^9[89a-e]:" /sys/kernel/debug/regmap/*pmic-2*pmic/registers
 
+This raises pins 1, 3, 0 and 4, in stock's order. **It is the real test of `9e`.** Expect `99=1b`, `9a` and `9e` still 3f.
+Note `98` too: `1b` would show the levels at the pins, but 00 is no fault, as outputs may not be read back.
 Expect `pattern ID 0x......` and the outputs, unused. Write the ID and the voltages of `cam_ldo1` and `cam_ldo4_uw` down.
 Stock's limits: LDO1 2.25-3.3 V, LDO4 1.2-3.75 V. Then try the torch, which shares the bus.
 **Stop** on `no answer`, an I2C error, a voltage outside those limits, or a dead torch.
-Undo: `rmmod slg51000_regulator` (chip and supplies off).
+`no answer` means that the driver has put the pins low again. It may be `9e`, a supply or the bus: send the `dmesg`
+lines and do not write `9e` to try.
+Undo: `rmmod slg51000_regulator` (chip and supplies off; `99` is 00 again).
 
 ## 5. The sensor's name (sensor on for a moment)
 
