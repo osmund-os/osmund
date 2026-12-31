@@ -27,7 +27,7 @@ Column {
                 readonly property bool on: index < pad.entered
                 width: 16
                 height: 16
-                radius: 8
+                radius: Theme.radiusMd
                 color: on ? Theme.c.accent : "transparent"
                 border.width: 1.5
                 border.color: on ? Theme.c.accent : Theme.c.muted
