@@ -1,0 +1,45 @@
+# All that raven-camera-ultrawide.dtso may do to the phone's device trees, for `vendor_boot check`.
+# ~ changed, + added, - removed. A * at the end covers everything below. Every line must be used.
+
+# What was there before and changes: five values
+~ /soc@0/system-controller@17460000/power-domain@2400:status
+~ /soc@0/system-controller@17460000/power-domain@2480:status
+~ /soc@0/usi@109200c0:status
+~ /soc@0/usi@109200c0/i2c@10920000:status
+~ /soc@0/usi@109200c0/i2c@10920000:pinctrl-0
+
+# New values in nodes that were there: I2C bus 3, off until now
++ /soc@0/usi@109200c0:samsung,mode
++ /soc@0/usi@109200c0/i2c@10920000:clock-frequency
+
+# New nodes
++ /firmware/power-management/pmic-2/gpio/
++ /firmware/power-management/pmic-2/gpio:*
++ /regulator-cam-bb/
++ /regulator-cam-bb:*
++ /regulator-cam-buck/
++ /regulator-cam-buck:*
++ /reserved-memory/camera-pool/
++ /reserved-memory/camera-pool:*
++ /soc@0/syscon@1a420000/
++ /soc@0/syscon@1a420000:*
++ /soc@0/phy@1a4f0000/
++ /soc@0/phy@1a4f0000:*
++ /soc@0/csis@1a450000/*
++ /soc@0/csis@1a450000:*
++ /soc@0/pinctrl@10840000/cam-uw-i2c-pins/
++ /soc@0/pinctrl@10840000/cam-uw-i2c-pins:*
++ /soc@0/pinctrl@10840000/cam-uw-mclk-pins/
++ /soc@0/pinctrl@10840000/cam-uw-mclk-pins:*
++ /soc@0/usi@109200c0/i2c@10920000/camera-sensor@1a/*
++ /soc@0/usi@109200c0/i2c@10920000/camera-sensor@1a:*
++ /soc@0/usi@109600c0/i2c@10960000/pmic@75/*
++ /soc@0/usi@109600c0/i2c@10960000/pmic@75:*
+
+# Names for the new nodes
++ /__symbols__:cam_*
++ /__symbols__:camera_pool
++ /__symbols__:csis1_in
++ /__symbols__:csis_dcphy
++ /__symbols__:s2mpg11_gpio
++ /__symbols__:sysreg_csis

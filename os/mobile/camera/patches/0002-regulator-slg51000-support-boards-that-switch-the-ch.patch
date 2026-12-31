@@ -1,8 +1,8 @@
-From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From e1628d26fe25b9b26bbf1c098b7f80ba5ffa0cdb Mon Sep 17 00:00:00 2001
 From: OSmund <noreply@osmund.uk>
 Date: Thu, 31 Dec 2026 20:53:24 +0000
-Subject: [PATCH 2/2] regulator: slg51000: support boards that switch the
- chip's own supplies
+Subject: [PATCH] regulator: slg51000: support boards that switch the chip's
+ own supplies
 
 The Pixel 6 and 6 Pro feed the SLG51000 camera PMIC from two switched board
 rails, and need a further GPIO high once the chip is ready. Take the rails
@@ -19,7 +19,7 @@ The order and the waits are from Google's GPL-2.0 gs101 kernel
  2 files changed, 85 insertions(+), 1 deletion(-)
 
 diff --git a/Documentation/devicetree/bindings/regulator/dlg,slg51000.yaml b/Documentation/devicetree/bindings/regulator/dlg,slg51000.yaml
-index bad140418..bfaaade8e 100644
+index bad1404..bfaaade 100644
 --- a/Documentation/devicetree/bindings/regulator/dlg,slg51000.yaml
 +++ b/Documentation/devicetree/bindings/regulator/dlg,slg51000.yaml
 @@ -25,6 +25,22 @@ properties:
@@ -46,7 +46,7 @@ index bad140418..bfaaade8e 100644
      description:
        Input supply for ldo3, required if regulator is enabled
 diff --git a/drivers/regulator/slg51000-regulator.c b/drivers/regulator/slg51000-regulator.c
-index d682764cd..1cee659b4 100644
+index d682764..1cee659 100644
 --- a/drivers/regulator/slg51000-regulator.c
 +++ b/drivers/regulator/slg51000-regulator.c
 @@ -41,6 +41,7 @@ struct slg51000 {
@@ -157,3 +157,6 @@ index d682764cd..1cee659b4 100644
  	ret = slg51000_regulator_init(chip);
  	if (ret < 0) {
  		dev_err(chip->dev, "Failed to init regulator(%d)\n", ret);
+-- 
+2.53.0
+

@@ -1,8 +1,7 @@
-From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From d29044c707ebc35569c4d4e1a8b6566c36b7a59a Mon Sep 17 00:00:00 2001
 From: OSmund <noreply@osmund.uk>
 Date: Thu, 31 Dec 2026 20:53:23 +0000
-Subject: [PATCH 1/2] gpio: add a driver for the GPIOs of the Samsung S2MPG11
- PMIC
+Subject: [PATCH] gpio: add a driver for the GPIOs of the Samsung S2MPG11 PMIC
 
 The S2MPG11 sub-PMIC paired with Google's gs101 has six GPIOs, one bit each
 in shared registers of its PMIC block. On the Pixel 6 boards they switch the
@@ -12,18 +11,18 @@ binding and drive it with gpio-regmap.
 The register meanings are from Google's GPL-2.0 gs101 kernel
 (drivers/mfd/s2mpg1x-gpio-gs101.c, by Thierry Strudel).
 ---
- .../bindings/mfd/samsung,s2mpg11-pmic.yaml    | 19 +++++
+ .../bindings/mfd/samsung,s2mpg11-pmic.yaml    | 23 ++++++
  drivers/gpio/Kconfig                          | 12 +++
  drivers/gpio/Makefile                         |  1 +
- drivers/gpio/gpio-s2mpg11.c                   | 75 +++++++++++++++++++
- 4 files changed, 107 insertions(+)
+ drivers/gpio/gpio-s2mpg11.c                   | 77 +++++++++++++++++++
+ 4 files changed, 113 insertions(+)
  create mode 100644 drivers/gpio/gpio-s2mpg11.c
 
 diff --git a/Documentation/devicetree/bindings/mfd/samsung,s2mpg11-pmic.yaml b/Documentation/devicetree/bindings/mfd/samsung,s2mpg11-pmic.yaml
-index 62cedbbd9..1811ce356 100644
+index 62cedbb..7f67b26 100644
 --- a/Documentation/devicetree/bindings/mfd/samsung,s2mpg11-pmic.yaml
 +++ b/Documentation/devicetree/bindings/mfd/samsung,s2mpg11-pmic.yaml
-@@ -25,6 +25,25 @@ properties:
+@@ -25,6 +25,29 @@ properties:
    interrupts:
      maxItems: 1
  
@@ -41,6 +40,10 @@ index 62cedbbd9..1811ce356 100644
 +      "#gpio-cells":
 +        const: 2
 +
++      gpio-reserved-ranges:
++        minItems: 1
++        maxItems: 3
++
 +    required:
 +      - compatible
 +      - gpio-controller
@@ -50,7 +53,7 @@ index 62cedbbd9..1811ce356 100644
      type: object
      $ref: /schemas/regulator/samsung,s2mpg11-regulator.yaml
 diff --git a/drivers/gpio/Kconfig b/drivers/gpio/Kconfig
-index 819f1053e..935a5e2f2 100644
+index 819f105..935a5e2 100644
 --- a/drivers/gpio/Kconfig
 +++ b/drivers/gpio/Kconfig
 @@ -1650,6 +1650,18 @@ config GPIO_RC5T583
@@ -73,7 +76,7 @@ index 819f1053e..935a5e2f2 100644
  	tristate "Samsung S2MPG13 PMIC GPIO support"
  	depends on MFD_SEC_ACPM
 diff --git a/drivers/gpio/Makefile b/drivers/gpio/Makefile
-index ebd234ee7..b183d6a29 100644
+index ebd234e..b183d6a 100644
 --- a/drivers/gpio/Makefile
 +++ b/drivers/gpio/Makefile
 @@ -163,6 +163,7 @@ obj-$(CONFIG_GPIO_ROCKCHIP)	+= gpio-rockchip.o
@@ -86,10 +89,10 @@ index ebd234ee7..b183d6a29 100644
  obj-$(CONFIG_GPIO_SCH311X)		+= gpio-sch311x.o
 diff --git a/drivers/gpio/gpio-s2mpg11.c b/drivers/gpio/gpio-s2mpg11.c
 new file mode 100644
-index 000000000..ae6185053
+index 0000000..fe43d4f
 --- /dev/null
 +++ b/drivers/gpio/gpio-s2mpg11.c
-@@ -0,0 +1,75 @@
+@@ -0,0 +1,77 @@
 +// SPDX-License-Identifier: GPL-2.0-only
 +/*
 + * GPIOs of the Samsung S2MPG11 PMIC
@@ -104,8 +107,10 @@ index 000000000..ae6185053
 + *   GPIO_CTRL4  pull-down enable
 + *
 + * On the Pixel 6 boards they switch the camera supplies. Only the output
-+ * level and output enable registers are ever written; the pulls, the drive
-+ * strength and the remote control stay as the bootloader left them.
++ * level and output enable registers are ever written, level first; the pulls,
++ * the drive strength and the remote control stay as they are found. Google's
++ * driver does the same: it names the remote control register, but never reads
++ * or writes it, although all its bits are set when the kernel starts.
 + *
 + * The register meanings are from Google's GPL-2.0 gs101 kernel
 + * (drivers/mfd/s2mpg1x-gpio-gs101.c, Copyright 2020 Google LLC, by Thierry
@@ -165,3 +170,6 @@ index 000000000..ae6185053
 +
 +MODULE_DESCRIPTION("GPIO driver for the Samsung S2MPG11 PMIC");
 +MODULE_LICENSE("GPL");
+-- 
+2.53.0
+
