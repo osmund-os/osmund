@@ -1,11 +1,11 @@
 {
   "schemaVersion": 1,
-  "id": "obuntu.android",
-  "name": "Obuntu Android APK Actions",
+  "id": "osmund.android",
+  "name": "OSmund Android APK Actions",
   "version": "1.0.0",
-  "author": "Obuntu",
+  "author": "OSmund",
   "license": "MIT",
-  "description": "Install Android .apk apps as native Obuntu Wayland windows via Waydroid.",
+  "description": "Install Android .apk apps as native OSmund Wayland windows via Waydroid.",
   "kinds": ["menu-action"],
   "menuActions": [
     {

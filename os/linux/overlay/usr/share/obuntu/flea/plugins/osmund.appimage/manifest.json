@@ -1,9 +1,9 @@
 {
   "schemaVersion": 1,
-  "id": "obuntu.appimage",
-  "name": "Obuntu AppImage Actions",
+  "id": "osmund.appimage",
+  "name": "OSmund AppImage Actions",
   "version": "1.0.0",
-  "author": "Obuntu",
+  "author": "OSmund",
   "license": "MIT",
   "description": "Add AppImage files to Applications (with icon) or run them in an offline Bubblewrap sandbox.",
   "kinds": ["menu-action"],
