@@ -254,8 +254,17 @@ def hot_apply_live(display: str, top: int, bottom: int, left: int, right: int) -
         except Exception:
             pass
 
-    # 2. osmund-wm (Bloodlang compositor v2.0) & osmund-shell AF_UNIX sub-ms notification
+    # 2. osmund-wm (Bloodlang compositor v2.0) & osmund-shell (default.path) AF_UNIX sub-ms notification
     rt = runtime_dir()
+    shell_sock = rt / "osmund-shell.sock"
+    if not shell_sock.exists():
+        ptr = rt / "osmund-shell" / "default.path"
+        try:
+            cand = pathlib.Path(ptr.read_text(encoding="utf-8").strip())
+            if cand.exists() and str(cand).startswith(str(rt)):
+                shell_sock = cand
+        except OSError:
+            pass
     req = {
         "jsonrpc": "2.0",
         "id": 1,
@@ -284,7 +293,7 @@ def hot_apply_live(display: str, top: int, bottom: int, left: int, right: int) -
             except Exception:
                 pass
     applied["osmund_wm"] = wm_ok
-    applied["osmund_shell"] = _notify_unix_socket(rt / "osmund-shell.sock", req)
+    applied["osmund_shell"] = _notify_unix_socket(shell_sock, req)
     return applied
 
 

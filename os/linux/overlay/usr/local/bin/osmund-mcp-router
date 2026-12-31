@@ -190,11 +190,37 @@ def runtime_dir() -> pathlib.Path:
     return pathlib.Path(f"/run/user/{os.getuid()}")
 
 
+def _resolve_blood_shell_sock(rt: pathlib.Path) -> pathlib.Path:
+    direct = rt / "osmund-shell.sock"
+    if direct.exists():
+        return direct
+    ptr = rt / "osmund-shell" / "default.path"
+    try:
+        target = pathlib.Path(ptr.read_text(encoding="utf-8").strip())
+        if target.exists() and str(target).startswith(str(rt)):
+            return target
+    except OSError:
+        pass
+    return direct
+
+
+def _resolve_blood_wm_sock(rt: pathlib.Path) -> pathlib.Path:
+    direct = rt / "osmund-wm.sock"
+    if direct.exists():
+        return direct
+    sig = os.environ.get("HYPRLAND_INSTANCE_SIGNATURE", "")
+    if sig.startswith("osmund_wm_") and "/" not in sig and ".." not in sig:
+        cand = rt / "hypr" / sig / ".socket.sock"
+        if cand.exists():
+            return cand
+    return direct
+
+
 def socket_map() -> dict[str, pathlib.Path]:
     rt = runtime_dir()
     return {
-        "shell": rt / "osmund-shell.sock",
-        "wm": rt / "osmund-wm.sock",
+        "shell": _resolve_blood_shell_sock(rt),
+        "wm": _resolve_blood_wm_sock(rt),
         "doctor": rt / "osmund-doctor.sock",
         "agentd": rt / "obuntu" / "agentd.sock",
     }
