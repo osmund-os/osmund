@@ -75,7 +75,7 @@ def apply_hardware_switch(sensor: str, enabled: bool) -> list[str]:
             actions.append(f"geoclue:{verb}")
 
     if sensor == "camera":
-        # Enforced by /usr/lib/osmund/camera + PipeWire camera portal + sandbox policy
+        # Enforced by osmund-camera (/usr/lib/osmund/camera) + PipeWire camera portal + sandbox policy
         actions.append(f"libcamera-gate:{'allow' if enabled else 'deny'}")
 
     return actions

@@ -260,6 +260,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "osmund-camera"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "serde_json",
+]
+
+[[package]]
 name = "osmund-clock"
 version = "0.1.0"
 dependencies = [

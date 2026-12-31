@@ -34,18 +34,18 @@ jobs:
         with:
           components: rustfmt, clippy
 
-      # Three files hold the kernel calls for the modem, its loop devices and the sound card, and the C face of
-      # the limiter. Nowhere else.
-      - name: Verify unsafe code stays in the three named files
+      # Four files hold the kernel calls for the modem, its loop devices, the sound card and the cameras, and
+      # the C face of the limiter. Nowhere else.
+      - name: Verify unsafe code stays in the four named files
         run: |
           if grep -rnE '(^|[^[:alnum:]_])unsafe[[:space:]]*(\{|fn\b|impl\b|trait\b|extern\b)|allow\(unsafe_code\)' os/mobile/crates/ \
-              | grep -vE '^os/mobile/crates/((osmund-modemd|osmund-sound)/src/sys|osmund-limiter/src/plugin)\.rs:'; then
-            echo "ERROR: unsafe code is forbidden in os/mobile/crates outside the three named files" >&2
+              | grep -vE '^os/mobile/crates/((osmund-modemd|osmund-sound|osmund-camera)/src/sys|osmund-limiter/src/plugin)\.rs:'; then
+            echo "ERROR: unsafe code is forbidden in os/mobile/crates outside the four named files" >&2
             exit 1
           fi
 
       - name: Check formatting
-        run: cargo fmt --manifest-path os/mobile/Cargo.toml -p osmund-mobile -p osmund-telephony -p osmund-modemd -p osmund-sound -p osmund-limiter -p osmund-clock -- --check
+        run: cargo fmt --manifest-path os/mobile/Cargo.toml -p osmund-mobile -p osmund-telephony -p osmund-modemd -p osmund-sound -p osmund-limiter -p osmund-clock -p osmund-camera -- --check
 
       - name: Run Clippy (-D warnings)
         run: cargo clippy --manifest-path os/mobile/Cargo.toml --workspace --all-targets -- -D warnings
