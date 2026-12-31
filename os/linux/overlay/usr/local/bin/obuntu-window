@@ -2,13 +2,15 @@
 """obuntu-window: window management helpers for Hyprland (layouts, snapping, minimise).
 
 Minimised windows live on the hidden special:minimized workspace.
-  obuntu-window layout [freedom|stacked|tiling|master|cycle|status|write] [--json] [--quiet]
+  obuntu-window layout [freedom|morphglass|stacked|tiling|master|cycle|status|write] [--json] [--quiet]
                                      switch, cycle or inspect the persistent window layout
   obuntu-window snap <left|right|maximize|center|top-left|top-right|bottom-left|bottom-right|restore> [address]
                                      float & snap the active (or given) window cleanly
   obuntu-window maximize [address]   toggle maximise cleanly (floating: full work-area without fullscreen 1; tiled: fullscreen 1)
   obuntu-window gestures [start|stop|status|set <key> <value>] [--json]
                                      manage Aero Snap & Aero Shake gesture daemon and settings
+  obuntu-window morphglass [on|off|toggle|status]
+                                     fuse windows dropped against each other in the Freedom layout
   obuntu-window shake [address] [--json] [--quiet]
                                      toggle Aero Shake (minimise/restore other windows on workspace)
   obuntu-window minimise [address]   minimise the active (or given) window
@@ -166,7 +168,7 @@ def save_json(path: str, data: dict) -> None:
 
 
 def notify(title: str, body: str = "") -> None:
-    subprocess.run(["notify-send", "-a", "Obuntu", title, body], stderr=subprocess.DEVNULL)
+    subprocess.run(["notify-send", "-a", "OSmund", title, body], stderr=subprocess.DEVNULL)
 
 
 def client(addr: str | None) -> dict | None:
@@ -588,6 +590,31 @@ def gestures_cmd(args: list[str]) -> int:
     return 2
 
 
+def morphglass_cmd(args: list[str]) -> int:
+    """The MorphGlass option of the Freedom layout (the MorphGlass layout always has it on)."""
+    sub = args[0].lower() if args else "status"
+    on = wg.morphglass_enabled("freedom")
+    if sub == "status":
+        print("on" if on else "off")
+        return 0
+    if sub not in ("on", "off", "toggle"):
+        print("Usage: obuntu-window morphglass [on|off|toggle|status]", file=sys.stderr)
+        return 2
+    on = not on if sub == "toggle" else sub == "on"
+    wg.set_morphglass_enabled(on)
+    pid = wg.running_pid()
+    if pid is not None:
+        try:
+            os.kill(pid, signal.SIGUSR1)
+        except OSError:
+            pass
+    if on:
+        notify("MorphGlass on", "In Freedom, drop a window against another to join them. Drag it away to split them.")
+    else:
+        notify("MorphGlass off", "Windows in Freedom stay separate.")
+    return 0
+
+
 def layout_cmd(args: list[str]) -> int:
     as_json = "--json" in args
     quiet = "--quiet" in args
@@ -642,6 +669,8 @@ def main(a: list[str]) -> int:
         return maximize_window(a[1] if len(a) > 1 else None)
     elif cmd == "gestures":
         return gestures_cmd(a[1:])
+    elif cmd == "morphglass":
+        return morphglass_cmd(a[1:])
     elif cmd == "shake":
         return shake_cmd(a[1:])
     elif cmd in ("minimise", "minimize"):
@@ -655,7 +684,7 @@ def main(a: list[str]) -> int:
         wins = minimised()
         addr = a[1] if len(a) > 1 else (wins[0]["address"] if wins else "")
         if not addr:
-            subprocess.run(["notify-send", "-a", "Obuntu", "Nothing minimised"], stderr=subprocess.DEVNULL)
+            subprocess.run(["notify-send", "-a", "OSmund", "Nothing minimised"], stderr=subprocess.DEVNULL)
             return 1
         disp("movetoworkspace", f"{current_ws()},address:{addr}")
         disp("focuswindow", f"address:{addr}")

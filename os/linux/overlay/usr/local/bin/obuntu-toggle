@@ -247,10 +247,10 @@ PY
     mkdir -p "$(dirname "$dock_flag")"
     if [[ "$(cat "$dock_flag" 2>/dev/null || echo 0)" == "1" ]]; then
       echo "0" > "$dock_flag"
-      obuntu_notify "Obuntu Dock" "Shown"
+      obuntu_notify "OSmund Dock" "Shown"
     else
       echo "1" > "$dock_flag"
-      obuntu_notify "Obuntu Dock" "Hidden (pure keyboard mode)"
+      obuntu_notify "OSmund Dock" "Hidden (pure keyboard mode)"
     fi
     ;;
   corners)

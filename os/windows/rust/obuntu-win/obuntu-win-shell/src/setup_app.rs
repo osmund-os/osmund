@@ -672,7 +672,7 @@ pub fn run_setup_app() -> Result<(), String> {
 
     let options = vec![
         SetupOption {
-            label: "Explorer-Free Obuntu Desktop (Top Bar + Dock + Hyprland WM + Flea)",
+            label: "Explorer-Free OSmund Desktop (Top Bar + Dock + Hyprland WM + Flea)",
             detail: "Replaces explorer.exe with 24px Top Bar, 36px Command Dock, tiling WM & Flea (~35 MB total)",
             checked: true,
         },
@@ -702,7 +702,7 @@ pub fn run_setup_app() -> Result<(), String> {
             checked: true,
         },
         SetupOption {
-            label: "Optional: Enable Zero-VM Obuntu .deb & CLI Layer (obuntu / apt / dpkg / systemctl)",
+            label: "Optional: Enable Zero-VM OSmund .deb & CLI Layer (obuntu / apt / dpkg / systemctl)",
             detail: "Opt-in (OFF by default) — uncheck & Apply or click 'Undo .deb' [L] anytime to remove cleanly",
             checked: obuntu_win_core::theme::default_state_root()
                 .join("current/obuntu-native.json")

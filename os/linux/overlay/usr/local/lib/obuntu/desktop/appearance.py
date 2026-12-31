@@ -138,7 +138,7 @@ def quiet(*cmd: str):
 
 def notify(title: str, body: str = ""):
     if shutil.which("notify-send") and os.environ.get("WAYLAND_DISPLAY"):
-        quiet("notify-send", "-a", "Obuntu", title, body)
+        quiet("notify-send", "-a", "OSmund", title, body)
 
 
 def apt_status(pkgs: list[str]) -> dict:

@@ -1277,7 +1277,7 @@
           "choices": [
             {
               "value": "obuntu",
-              "label": "Obuntu",
+              "label": "OSmund",
               "cmd": "obuntu-dock set style obuntu"
             },
             {
@@ -1627,7 +1627,7 @@
         {
           "id": "voice_handsfree",
           "icon": "󰍬",
-          "label": "Hands-free \"Hey Obuntu\"",
+          "label": "Hands-free \"Hey OSmund\"",
           "action": "obuntu-voice always-on toggle",
           "state": "obuntu-voice always-on status | head -n1 | cut -d' ' -f1"
         },
@@ -1668,7 +1668,7 @@
         {
           "id": "voice_train",
           "icon": "󰍬",
-          "label": "Train Obuntu on my voice (optional)",
+          "label": "Train OSmund on my voice (optional)",
           "action": "obuntu-voice-profiles"
         },
         {
@@ -2465,7 +2465,7 @@
         {
           "id": "svc_problems",
           "icon": "󰀦",
-          "label": "Problems and fixes (Obuntu Doctor)",
+          "label": "Problems and fixes (OSmund Doctor)",
           "action": "obuntu-doctor open"
         },
         {
@@ -2531,7 +2531,7 @@
         {
           "id": "sec_directory",
           "icon": "󰒃",
-          "label": "Obuntu Directory: set up or join (experimental)",
+          "label": "OSmund Directory: set up or join (experimental)",
           "action": "obuntu-directory"
         }
       ]
@@ -2543,7 +2543,7 @@
         {
           "id": "sys_customize",
           "icon": "󰒓",
-          "label": "Customize Obuntu (setup wizard)",
+          "label": "Customize OSmund (setup wizard)",
           "action": "obuntu-setup-gui"
         },
         {
@@ -2561,7 +2561,7 @@
         {
           "id": "sys_disk",
           "icon": "󰋊",
-          "label": "Give Obuntu the whole disk",
+          "label": "Give OSmund the whole disk",
           "action": "obuntu-setup disk-space"
         },
         {
@@ -2592,7 +2592,8 @@
         {
           "id": "sys_about",
           "icon": "󰋼",
-          "label": "About Obuntu",
+          "label": "About OSmund",
+          "keywords": "about osmund version ubuntu",
           "action": "obuntu-menu about"
         },
         {
@@ -2880,7 +2881,7 @@
         {
           "id": "upd_sync",
           "icon": "󰕌",
-          "label": "Re-apply Obuntu's default settings (safe)",
+          "label": "Re-apply OSmund's default settings (safe)",
           "action": "/usr/local/lib/obuntu/sh/init-user.sh"
         }
       ]
@@ -2958,7 +2959,7 @@
         {
           "id": "ai_syncmcp",
           "icon": "󰒓",
-          "label": "Connect Obuntu's tools to every AI agent (MCP)",
+          "label": "Connect OSmund's tools to every AI agent (MCP)",
           "action": "obuntu-task 'Connecting AI agents to Obuntu' 'obuntu-ai agents sync-mcp'"
         },
         {

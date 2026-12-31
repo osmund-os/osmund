@@ -258,7 +258,7 @@ def recorder_cmd() -> list[str]:
     pw-record (PipeWire), then arecord (ALSA), then ffmpeg. RuntimeError (plain words) if none."""
     if shutil.which("pw-record"):
         from voice import store as vs
-        return vs.record_cmd(RATE)[:-1] + ["--media-name=Obuntu Voice (learning a voice)", "-"]
+        return vs.record_cmd(RATE)[:-1] + ["--media-name=OSmund Voice (learning a voice)", "-"]
     if shutil.which("arecord"):
         return ["arecord", "-q", "-t", "raw", "-f", "S16_LE", "-r", str(RATE), "-c", "1"]
     if shutil.which("ffmpeg"):

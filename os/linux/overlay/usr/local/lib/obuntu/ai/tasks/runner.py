@@ -227,7 +227,7 @@ def notify(t: dict[str, Any], title: str, body: str) -> None:
     exe = shutil.which("notify-send")
     if exe:
         with contextlib.suppress(OSError):
-            subprocess.Popen([exe, "-a", "Obuntu AI", "-u", "normal", "-h", f"string:x-obuntu-ai-thread:{t['id']}",
+            subprocess.Popen([exe, "-a", "OSmund AI", "-u", "normal", "-h", f"string:x-obuntu-ai-thread:{t['id']}",
                               title, body[:300]], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                              start_new_session=True)
 

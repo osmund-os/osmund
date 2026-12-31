@@ -58,6 +58,24 @@ if grep -q '^SYNC_CALL:' "$LOG1"; then
   exit 1
 fi
 (( elapsed_ms < 1500 )) || { echo "FAIL: obuntu-session fast-path took ${elapsed_ms}ms"; exit 1; }
+
+# --- 1b. an opt-in compositor that cannot start falls back to Hyprland; a logout does not ---
+printf '#!/usr/bin/env bash\necho "HYPRLAND_STARTED:$*" >> "%s"\n' "$LOG1" > "$BIN1/Hyprland"
+printf '#!/usr/bin/env bash\nexit "${MOCK_RC:-0}"\n' > "$BIN1/failing-compositor"
+chmod +x "$BIN1/Hyprland" "$BIN1/failing-compositor"
+hyprland_after() {  # compositor, exit code -> prints yes/no
+  : > "$LOG1"
+  HOME="$HOME1" XDG_CONFIG_HOME="$HOME1/.config" XDG_STATE_HOME="$HOME1/.local/state" \
+    XDG_RUNTIME_DIR="$TMP" PATH="$BIN1:/usr/bin:/bin" MOCK_RC="$2" \
+    OSMUND_SESSION_ENV="$TMP/mock-session-env.sh" OSMUND_INIT_USER="$BIN1/mock-init-user.sh" \
+    OSMUND_COMPOSITOR="$1" \
+    bash "$OVERLAY/usr/local/bin/obuntu-session" --test-arg 2>/dev/null || true
+  if grep -q '^HYPRLAND_STARTED:--test-arg$' "$LOG1"; then echo yes; else echo no; fi
+}
+[[ "$(hyprland_after "$BIN1/failing-compositor" 1)" == yes ]] || { echo "FAIL: no fallback after a failed start"; exit 1; }
+[[ "$(hyprland_after "$BIN1/not-installed" 0)" == yes ]] || { echo "FAIL: no fallback for a missing compositor"; exit 1; }
+[[ "$(hyprland_after "$BIN1/failing-compositor" 0)" == no ]] || { echo "FAIL: clean exit started Hyprland"; exit 1; }
+[[ "$(hyprland_after "$BIN1/failing-compositor" 143)" == no ]] || { echo "FAIL: logout started Hyprland"; exit 1; }
 echo "ok: obuntu-session fast-path (${elapsed_ms}ms, 0 sync generators)"
 
 # --- 2. init-user.sh fast-path stamp & --force ---
