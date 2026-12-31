@@ -308,14 +308,19 @@ impl Stream {
 
     /// Plays all of this. The first of it starts the stream.
     pub fn play(&mut self, sound: &[u8]) -> io::Result<()> {
-        let mut left = sound;
+        let (mut left, mut gaps) = (sound, 0);
         while !left.is_empty() {
             match self.0.write(left) {
                 Ok(n) => left = &left[n..],
                 Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
-                    if !notify::writable(&self.0, Duration::from_secs(1)) {
+                    if !notify::writable(&self.0, Duration::from_secs(2)) {
                         return Err(wrong("the sound card stands still"));
                     }
+                }
+                // We were too late with the next bit: a short gap, and on it goes
+                Err(e) if e.kind() == io::ErrorKind::BrokenPipe && gaps < 50 => {
+                    gaps += 1;
+                    sys::plain(&self.0, Plain::Prepare)?;
                 }
                 Err(e) => return Err(e),
             }
@@ -330,6 +335,12 @@ impl Stream {
         if notify::readable(&self.0, wait) {
             match self.0.read(into) {
                 Err(e) if e.kind() == io::ErrorKind::WouldBlock => Ok(0),
+                // We were too late to fetch it all: a short gap, and on it goes
+                Err(e) if e.kind() == io::ErrorKind::BrokenPipe => {
+                    sys::plain(&self.0, Plain::Prepare)?;
+                    sys::plain(&self.0, Plain::Start)?;
+                    Ok(0)
+                }
                 other => other,
             }
         } else {
