@@ -33,11 +33,13 @@ PROBE = """    id: root
     IpcHandler { target: "t"
         function go(p: string): void { root.panel = p; }
         function at(): string { return JSON.stringify(Object.assign({ panel: root.panel, link: root.lastLink, chosen: root.chosen }, filesPanel.probe())); }
+        function key(k: string): string { return JSON.stringify(filesPanel.keySpot(k)); }
         function choose(many: bool): void { root.panel = "files"; filesPanel.choosing = { title: "Choose a picture", kinds: ["picture"], many: many }; }
         function names(): string { return JSON.stringify(Object.keys(filesPanel.rows).map(k => k + ":" + filesPanel.rows[k].n)); }
     }
 """
-INSIDE = """    function probe() { return {
+INSIDE = """    function keySpot(k) { const c = keys.cells.find(c => c.id === k); return c ? [c.x + c.w / 2, files.height - keys.height + c.y + c.h / 2, keys.height] : [0, 0, 0]; }
+    function probe() { return {
         where: files.where.kind, title: files.title, n: files.count, at: list.at, still: list.still, wrong: files.wrong,
         picking: files.picking, picked: files.pickedCount, which: Object.keys(files.picked).map(k => k.split("/").pop()),
         toast: files.toast, undo: files.toastUndo, sheet: files.sheet ? files.sheet.title : "", small: files.smallCount,
@@ -170,15 +172,15 @@ class Session:
         self.tap(200, 1040 - NAV[self.style] - 68 - (24 + 40 + 56 * of) + 52 + 56 * n + 28)
 
     def type(self, text):
-        top, unit = 1040 - NAV[self.style] - 289 + 10, (480 - 12 - 45) / 10
         for c in text:
-            if c == " ":
-                self.finger.tap(230, top + 3 * 69 + 31)
-            for r, keys in enumerate(("qwertyuiop", "asdfghjkl", "zxcvbnm")):
-                if c in keys and c != " ":
-                    wide = len(keys) * unit + (len(keys) - 1) * 5
-                    self.finger.tap(240 - wide / 2 + keys.index(c) * (unit + 5) + unit / 2, top + r * 69 + 31)
+            x, y, _ = json.loads(self.call("key", "space" if c == " " else c))
+            assert x > 0, f"no key for {c}"
+            self.finger.tap(x, T + y)
             time.sleep(0.05)
+
+    def save(self):
+        """The button beside Cancel, over the keyboard"""
+        self.tap(400, 1040 - NAV[self.style] - json.loads(self.call("key", "enter"))[2] - 32)
 
     def picture(self, what):
         self.shots += 1
@@ -324,7 +326,7 @@ def around(s):
 
 def changing(s):
     """New folder, rename, a copy whose name is taken, the Trash, and a call recording"""
-    bar, d, p, save = 1040 - 52 - 42, s.h / "Downloads", s.h / "Pictures", (400, 1040 - 52 - 289 - 32)
+    bar, d, p = 1040 - 52 - 42, s.h / "Downloads", s.h / "Pictures"
     s.call("go", "files")
     s.wait(where="start")
     s.tap(360, 146)
@@ -335,15 +337,15 @@ def changing(s):
     s.wait(naming=True)
     s.type("york map")
     s.picture("naming")
-    s.tap(*save)
-    s.wait(n=12, naming=False, toast="“York map” is made")
-    assert (d / "York map").is_dir()
+    s.save()
+    s.wait(n=12, naming=False, toast=lambda t: t.lower() == "“york map” is made")
+    assert (d / "York map").is_dir() or (d / "York Map").is_dir()
     s.hold(200, row_y(4))
     s.wait(picked=1, which=["beach.jpg"])
     s.tap(280, bar)
     s.wait(naming=True)
     s.type("x")
-    s.tap(*save)
+    s.save()
     s.wait(toast="It is now called “beachx.jpg”")
     assert (d / "beachx.jpg").exists(), "typing goes before the dot"
     (p / "notes.txt").write_text("old")

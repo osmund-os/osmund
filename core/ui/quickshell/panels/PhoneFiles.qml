@@ -348,8 +348,6 @@ Rectangle {
         // The part before the dot is the part people change
         const dot = was.lastIndexOf(".");
         if (dot > 0) box.cursor = dot;
-        keys.page = 0;
-        keys.shifted = was === "";
     }
     function named() {
         const n = files.naming, text = box.text.trim();
@@ -371,8 +369,6 @@ Rectangle {
         find.text = "";
         files.searching = true;
         files.typing = true;
-        keys.page = 0;
-        keys.shifted = false;
     }
     function endSearch() {
         files.searching = false;
@@ -769,9 +765,13 @@ Rectangle {
         anchors.left: parent.left
         anchors.right: parent.right
         anchors.bottom: parent.bottom
-        height: implicitHeight
-        onKeyPressed: t => { if (files.naming) box.type(t); else find.type(t); }
-        onBackspacePressed: { if (files.naming) box.erase(); else find.erase(); }
+        into: files.naming ? box : find
+        // A new folder starts with a capital. A name that is there already is changed letter by letter, with no guessing
+        kind: !files.naming ? "search" : files.naming.what === "folder" ? "name" : "text"
+        secret: files.naming !== null && files.naming.what === "rename"
+        enter: files.naming ? "done" : "search"
+        onKeyPressed: t => keys.into.type(t)
+        onBackspacePressed: keys.into.erase()
         onEnterPressed: { if (files.naming) files.named(); else files.typing = false; }
     }
 }
