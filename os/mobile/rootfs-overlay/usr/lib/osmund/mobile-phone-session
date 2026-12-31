@@ -59,5 +59,8 @@ CONF="$XDG_RUNTIME_DIR/compositor.conf"
 { echo "output * scale $SCALE"; cat /etc/osmund/mobile/compositor.conf; } > "$CONF"
 
 cd "$HOME"
+# Drawing and touch stay on the faster cores: the small ones make every tap feel late
+FAST="$(cat /sys/devices/system/cpu/cpufreq/policy*/related_cpus 2>/dev/null | sed 1d | tr '\n ' ',,' | sed 's/,,*/,/g; s/,$//')"
+[ -n "$FAST" ] && taskset -pc "$FAST" $$ >/dev/null 2>&1 || true
 # Apps, sound and notifications find each other over a session bus
 exec dbus-run-session -- sway -c "$CONF"

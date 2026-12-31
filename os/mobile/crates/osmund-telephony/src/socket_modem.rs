@@ -116,6 +116,8 @@ fn status(v: &Value) -> Status {
             can_mute: running,
             speaker: a["speaker_on"] == true,
             can_speaker: running && a["speaker_available"] == true,
+            recording: a["recording"] == true,
+            can_record: running && a["record_available"] == true,
         },
         texts_waiting: v["sms"]["received"]
             .as_array()
@@ -165,6 +167,13 @@ impl Modem for SocketModem {
         let value = if on { "on" } else { "off" };
         self.act(
             &json!({"action": "audio", "what": "speaker", "value": value}),
+            10,
+        )
+    }
+    fn record(&self, on: bool) -> Result<()> {
+        let value = if on { "on" } else { "off" };
+        self.act(
+            &json!({"action": "audio", "what": "record", "value": value}),
             10,
         )
     }

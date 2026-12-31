@@ -8,13 +8,16 @@ use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
 const RATE: u32 = 16_000;
-/// Ring-ring and the pause after it. Played again and again, so if we stop, the ringing does too.
-const RING: Duration = Duration::from_millis(3000);
+/// A tone and the pause after it. Played again and again, so if we stop, the sound does too.
+fn gap(name: &str) -> Duration {
+    Duration::from_millis(if name == "dial" { 2000 } else { 3000 })
+}
 
 pub struct Bell {
     folder: PathBuf,
     playing: Option<Child>,
     next_ring: Option<Instant>,
+    again: &'static str,
 }
 
 impl Bell {
@@ -23,12 +26,28 @@ impl Bell {
             folder: folder.into(),
             playing: None,
             next_ring: None,
+            again: "ring",
         }
     }
 
     pub fn ring(&mut self) {
-        self.play("ring");
-        self.next_ring = Some(Instant::now() + RING);
+        self.repeat("ring");
+    }
+
+    /// Quiet double beeps while the network sets a call up, so silence never looks like a fault.
+    pub fn connecting(&mut self) {
+        self.repeat("dial");
+    }
+
+    /// It rings at the other end. A 2G network leaves this sound to the phone.
+    pub fn far_ring(&mut self) {
+        self.repeat("far");
+    }
+
+    fn repeat(&mut self, name: &'static str) {
+        self.play(name);
+        self.again = name;
+        self.next_ring = Some(Instant::now() + gap(name));
     }
 
     pub fn text(&mut self) {
@@ -43,7 +62,7 @@ impl Bell {
 
     pub fn tick(&mut self) {
         if self.next_ring.is_some_and(|t| t <= Instant::now()) {
-            self.ring();
+            self.repeat(self.again);
         }
     }
 
@@ -85,6 +104,10 @@ impl Drop for Bell {
 }
 
 fn note(out: &mut Vec<i16>, seconds: f64, tones: &[f64]) {
+    louder(out, seconds, tones, 9000.0);
+}
+
+fn louder(out: &mut Vec<i16>, seconds: f64, tones: &[f64], volume: f64) {
     let rate = f64::from(RATE);
     let n = (rate * seconds) as u32;
     for i in 0..n {
@@ -94,13 +117,21 @@ fn note(out: &mut Vec<i16>, seconds: f64, tones: &[f64]) {
             .iter()
             .map(|t| (TAU * t * f64::from(i) / rate).sin())
             .sum();
-        out.push((9000.0 * edge * sum / tones.len().max(1) as f64) as i16);
+        out.push((volume * edge * sum / tones.len().max(1) as f64) as i16);
     }
 }
 
 fn wav(name: &str) -> Vec<u8> {
     let mut sound = Vec::new();
-    if name == "ring" {
+    if name == "dial" {
+        louder(&mut sound, 0.07, &[425.0], 2500.0);
+        louder(&mut sound, 0.1, &[], 0.0);
+        louder(&mut sound, 0.07, &[425.0], 2500.0);
+    } else if name == "far" {
+        louder(&mut sound, 0.4, &[400.0, 450.0], 4000.0);
+        louder(&mut sound, 0.2, &[], 0.0);
+        louder(&mut sound, 0.4, &[400.0, 450.0], 4000.0);
+    } else if name == "ring" {
         // Two notes together, twice, as British phones ring
         note(&mut sound, 0.4, &[400.0, 450.0]);
         note(&mut sound, 0.2, &[]);

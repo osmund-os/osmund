@@ -28,12 +28,15 @@ Rectangle {
         const out = [];
         if (screen.talking && screen.audio.can_mute) out.push({ id: "mute", name: "Mute", glyph: screen.audio.muted ? "mute" : "mic", on: screen.audio.muted });
         if (screen.talking) out.push({ id: "keypad", name: "Keypad", glyph: "keypad", on: screen.pad });
-        if (screen.talking && screen.audio.can_speaker) out.push({ id: "speaker", name: "Speaker", glyph: "sound", on: screen.audio.speaker });
+        // The speaker can be chosen while it still rings
+        if ((screen.talking || screen.phase === "dialling") && screen.audio.can_speaker) out.push({ id: "speaker", name: "Speaker", glyph: "sound", on: screen.audio.speaker });
+        if (screen.talking && screen.audio.can_record) out.push({ id: "record", name: screen.audio.recording ? "Recording" : "Record", glyph: "record", on: screen.audio.recording });
         return out;
     }
     function press(id) {
         if (id === "mute") screen.comms.mute(!screen.audio.muted);
         else if (id === "speaker") screen.comms.speaker(!screen.audio.speaker);
+        else if (id === "record") screen.comms.record(!screen.audio.recording);
         else screen.pad = !screen.pad;
     }
 
@@ -124,7 +127,7 @@ Rectangle {
         anchors.horizontalCenter: parent.horizontalCenter
         anchors.bottom: parent.bottom
         anchors.bottomMargin: 200
-        spacing: 28
+        spacing: screen.controls.length > 3 ? 12 : 28
         Repeater {
             model: screen.controls
             delegate: Item {
@@ -141,7 +144,7 @@ Rectangle {
                     width: 72
                     height: 72
                     radius: 36
-                    color: control.modelData.on ? Theme.c.fg : controlMa.pressed ? Theme.alpha(Theme.c.accent, Theme.pressAlpha) : Theme.c.surface
+                    color: control.modelData.id === "record" && control.modelData.on ? Theme.c.red : control.modelData.on ? Theme.c.fg : controlMa.pressed ? Theme.alpha(Theme.c.accent, Theme.pressAlpha) : Theme.c.surface
                     border.width: 1
                     border.color: Theme.c.border
                     Glyph { anchors.centerIn: parent; name: control.modelData.glyph; size: 30; stroke: control.modelData.id === "keypad" ? 3 : 1.75; ink: control.modelData.on ? Theme.c.bg : Theme.c.fg }

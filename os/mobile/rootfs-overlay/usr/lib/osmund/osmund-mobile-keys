@@ -126,6 +126,47 @@ def find_touch_devices():
     return fds
 
 
+class Pace:
+    """Processor speed for a finger on the glass. Left alone it idles on its slowest setting and needs
+    many milliseconds to notice work, which is felt as lag on every tap. A touch lifts the floor at
+    once; it drops again soon after the last one, so standing by costs nothing extra."""
+
+    HOLD = 1.5
+
+    def __init__(self):
+        self.level = None
+        self.until = 0.0
+        self.policies = []
+        for policy in sorted(pathlib.Path("/sys/devices/system/cpu/cpufreq").glob("policy*")):
+            try:
+                low = int((policy / "cpuinfo_min_freq").read_text())
+                high = int((policy / "cpuinfo_max_freq").read_text())
+            except (OSError, ValueError):
+                continue
+            self.policies.append((policy / "scaling_min_freq", low, high))
+        # The small cores stay as they are; drawing is kept off them
+        self.policies = self.policies[1:]
+
+    def set(self, level):
+        if level == self.level:
+            return
+        self.level = level
+        for path, low, high in self.policies:
+            floor = {"touch": high * 85 // 100, "on": max(low, high * 40 // 100), "off": low}[level]
+            try:
+                path.write_text(str(floor))
+            except OSError:
+                pass
+
+    def touched(self, now):
+        self.until = now + self.HOLD
+        self.set("touch")
+
+    def settle(self, now, screen_off):
+        if now >= self.until:
+            self.set("off" if screen_off else "on")
+
+
 def screen_off_after():
     """Seconds without a touch before the screen goes off; 0 is never. Settings writes it."""
     try:
@@ -170,13 +211,17 @@ def main():
 
     touches = find_touch_devices()
     used = time.monotonic()
+    pace = Pace()
 
     while True:
         # Often only while a button is down, to time it. Otherwise the wait is long, for the battery
-        r, _, _ = select.select(fds + touches, [], [], 0.25 if power_down_at is not None else 5)
+        r, _, _ = select.select(fds + touches, [], [], 0.25 if power_down_at is not None else 0.5 if pace.level == "touch" else 5)
         now = time.monotonic()
         if r:
             used = now
+            pace.touched(now)
+        else:
+            pace.settle(now, state["screen_off"])
         for fd in [f for f in r if f in touches]:
             r.remove(fd)
             try:

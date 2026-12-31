@@ -82,7 +82,7 @@ Column {
                     size: 28
                     ink: key.ok ? Theme.onAccent : Theme.c.fg
                 }
-                MouseArea { id: ma; anchors.fill: parent; onClicked: key.press() }
+                MouseArea { id: ma; anchors.fill: parent; onPressed: key.press() }
             }
         }
     }

@@ -65,6 +65,9 @@ pub struct Sound {
     pub can_mute: bool,
     pub speaker: bool,
     pub can_speaker: bool,
+    /// Both sides are being kept in a file
+    pub recording: bool,
+    pub can_record: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -133,6 +136,7 @@ pub trait Modem {
     fn tones(&self, call: &str, keys: &str) -> Result<()>;
     fn mute(&self, on: bool) -> Result<()>;
     fn speaker(&self, on: bool) -> Result<()>;
+    fn record(&self, on: bool) -> Result<()>;
     /// Sends a text at most once for each token of 32 hex digits. Returns what became of it and why.
     fn send(&self, token: &str, number: &str, text: &str) -> Result<(Sent, String)>;
     fn outcome(&self, token: &str) -> Result<(Sent, String)>;

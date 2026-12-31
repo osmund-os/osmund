@@ -23,6 +23,7 @@ pub const HELP: &str = "Calls, texts and contacts for OSmund's phone.
   telephony watch                        stay running: follow the modem, keep telephony.json true
   telephony dial <number>                telephony hangup [id]     telephony accept [id]
   telephony dtmf <keys>                  telephony mute on|off     telephony speaker on|off
+  telephony record on|off                keep both sides of this call in Recordings/Calls
   telephony silence                      stop ringing, but leave the call
   telephony calls                        the call in progress and recent calls, grouped
   telephony calls-seen                   telephony calls-delete <number>
@@ -47,7 +48,7 @@ pub fn arguments(cmd: &str) -> Option<&'static [&'static str]> {
         "dial" | "calls-delete" | "sms-read" | "thread-delete" => &["number"],
         "hangup" | "accept" | "sms-retry" | "sms-delete" | "contact-delete" => &["id"],
         "dtmf" => &["keys"],
-        "mute" | "speaker" => &["value"],
+        "mute" | "speaker" | "record" => &["value"],
         "sms-thread" => &["number", "before"],
         "sms-send" | "sms-receive" => &["number", "text"],
         "contacts-import" => &["path"],
@@ -103,16 +104,16 @@ pub fn run(cmd: &str, request: &Value, modem: &impl Modem, places: &Places) -> R
         "hangup" => hang_up(&store, modem, q.text("id"))?,
         "accept" => accept(&store, modem, q.text("id"))?,
         "dtmf" => tones(modem, q.text("keys"))?,
-        "mute" | "speaker" => {
+        "mute" | "speaker" | "record" => {
             let on = match q.text("value") {
                 "on" => true,
                 "off" => false,
                 _ => return said("Say on or off"),
             };
-            if cmd == "mute" {
-                modem.mute(on)?;
-            } else {
-                modem.speaker(on)?;
+            match cmd {
+                "mute" => modem.mute(on)?,
+                "speaker" => modem.speaker(on)?,
+                _ => modem.record(on)?,
             }
             json!({})
         }

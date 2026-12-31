@@ -99,7 +99,8 @@ fn picture(
         "call": view(calls.first())?,
         "waiting": view(calls.get(1))?,
         "audio": {"running": sound.running, "muted": sound.muted, "can_mute": sound.can_mute,
-                  "speaker": sound.speaker, "can_speaker": sound.can_speaker},
+                  "speaker": sound.speaker, "can_speaker": sound.can_speaker,
+                  "recording": sound.recording, "can_record": sound.can_record},
         "ended": store.last_ended()?,
         "unread": unread,
         "missed": missed,
@@ -123,7 +124,7 @@ struct Watch<M> {
     status: Option<Status>,
     said: Value,
     arrived: Option<(i64, String)>,
-    ringing: Option<String>,
+    ringing: Option<(String, &'static str)>,
     /// A call whose ringing was turned off
     quiet: Option<String>,
     fetch_again: Option<Instant>,
@@ -206,7 +207,7 @@ impl<M: Modem> Watch<M> {
                 Ok(Event::Gone) => self.gone()?,
                 Ok(Event::Changed) => self.tell()?,
                 Ok(Event::Silence) => {
-                    self.quiet.clone_from(&self.ringing);
+                    self.quiet = self.ringing.as_ref().map(|r| r.0.clone());
                     self.tell()?;
                 }
                 Err(RecvTimeoutError::Timeout) => {}
@@ -307,17 +308,30 @@ impl<M: Modem> Watch<M> {
 
     fn ring(&mut self) {
         let call = &self.said["call"];
-        let id = call["id"]
-            .as_str()
-            .filter(|_| call["ringing"] == true)
-            .map(String::from);
-        if id.is_none() || id == self.quiet {
+        // What should be heard now, and for which call
+        let want = call["id"].as_str().and_then(|id| {
+            let sound = match call["state"].as_str() {
+                _ if call["ringing"] == true => "ring",
+                Some("dialling") => "dial",
+                Some("calling") => "far",
+                _ => return None,
+            };
+            Some((String::from(id), sound))
+        });
+        let hushed = want
+            .as_ref()
+            .is_some_and(|(id, sound)| *sound == "ring" && Some(id) == self.quiet.as_ref());
+        if want.is_none() || hushed {
             if self.ringing.take().is_some() {
                 self.bell.stop();
             }
-        } else if id != self.ringing {
-            self.bell.ring();
-            self.ringing = id;
+        } else if want != self.ringing {
+            match want.as_ref().map(|w| w.1) {
+                Some("ring") => self.bell.ring(),
+                Some("dial") => self.bell.connecting(),
+                _ => self.bell.far_ring(),
+            }
+            self.ringing = want;
         }
     }
 }

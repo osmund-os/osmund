@@ -95,7 +95,7 @@ Rectangle {
                             size: Theme.iconLg
                             ink: key.lit ? Theme.onAccent : Theme.c.fg
                         }
-                        MouseArea { id: ma; anchors.fill: parent; anchors.margins: -3; onClicked: kbd.press(key.modelData) }   // no dead gaps between keys
+                        MouseArea { id: ma; anchors.fill: parent; anchors.margins: -3; onPressed: kbd.press(key.modelData) }   // no dead gaps between keys; typed on the way down, so fast typing keeps up
                     }
                 }
             }

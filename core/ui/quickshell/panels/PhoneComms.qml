@@ -14,7 +14,7 @@ Item {
     property var modem: ({ present: false, calls: false, texts: false, short: "", text: "Looking for the modem", signal: 0 })
     property var call: null
     property var waiting: null
-    property var audio: ({ running: false, muted: false, can_mute: false, speaker: false, can_speaker: false })
+    property var audio: ({ running: false, muted: false, can_mute: false, speaker: false, can_speaker: false, recording: false, can_record: false })
     property int unread: 0
     property int missed: 0
 
@@ -136,6 +136,7 @@ Item {
     function tones(keys) { callLine.ask({ cmd: "dtmf", keys: keys }, comms.noted); }
     function mute(on) { callLine.ask({ cmd: "mute", value: on ? "on" : "off" }, comms.noted); }
     function speaker(on) { callLine.ask({ cmd: "speaker", value: on ? "on" : "off" }, comms.noted); }
+    function record(on) { callLine.ask({ cmd: "record", value: on ? "on" : "off" }, comms.noted); }
 
     // ---- Words for times
     property real now: Date.now()
