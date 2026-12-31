@@ -306,7 +306,7 @@ pub fn encode_qr_matrix(payload: &[u8]) -> Result<Vec<Vec<bool>>, String> {
     }
 
     let mut data_cw = Vec::with_capacity(total_data_cw);
-    for chunk in bits.chunks_exact(8) {
+    for chunk in bits.as_chunks::<8>().0 {
         let mut b = 0u8;
         for &bit in chunk {
             b = (b << 1) | u8::from(bit);
@@ -471,7 +471,7 @@ pub fn encode_qr_matrix(payload: &[u8]) -> Result<Vec<Vec<bool>>, String> {
     let mut best_score = usize::MAX;
     let mut best_matrix = modules.clone();
 
-    for mask in 0..8usize {
+    for (mask, &fmt_bits) in FORMAT_INFO_M.iter().enumerate() {
         let mut cand = modules.clone();
         for y in 0..size {
             for x in 0..size {
@@ -480,7 +480,7 @@ pub fn encode_qr_matrix(payload: &[u8]) -> Result<Vec<Vec<bool>>, String> {
                 }
             }
         }
-        apply_format_bits(&mut cand, FORMAT_INFO_M[mask]);
+        apply_format_bits(&mut cand, fmt_bits);
         let score = penalty_score(&cand);
         if score < best_score {
             best_score = score;
@@ -494,14 +494,14 @@ pub fn encode_qr_matrix(payload: &[u8]) -> Result<Vec<Vec<bool>>, String> {
 
 fn mask_matches(mask: usize, x: usize, y: usize) -> bool {
     match mask {
-        0 => (x + y) % 2 == 0,
-        1 => y % 2 == 0,
-        2 => x % 3 == 0,
-        3 => (x + y) % 3 == 0,
-        4 => (y / 2 + x / 3) % 2 == 0,
+        0 => (x + y).is_multiple_of(2),
+        1 => y.is_multiple_of(2),
+        2 => x.is_multiple_of(3),
+        3 => (x + y).is_multiple_of(3),
+        4 => (y / 2 + x / 3).is_multiple_of(2),
         5 => (x * y) % 2 + (x * y) % 3 == 0,
-        6 => ((x * y) % 2 + (x * y) % 3) % 2 == 0,
-        7 => ((x + y) % 2 + (x * y) % 3) % 2 == 0,
+        6 => ((x * y) % 2 + (x * y) % 3).is_multiple_of(2),
+        7 => ((x + y) % 2 + (x * y) % 3).is_multiple_of(2),
         _ => false,
     }
 }
@@ -510,8 +510,8 @@ fn apply_format_bits(m: &mut [Vec<bool>], bits: u16) {
     let size = m.len();
     let bit = |i: usize| ((bits >> (14 - i)) & 1) != 0;
     // Around top-left finder
-    for i in 0..=5 {
-        m[8][i] = bit(i);
+    for (i, cell) in m[8].iter_mut().enumerate().take(6) {
+        *cell = bit(i);
     }
     m[8][7] = bit(6);
     m[8][8] = bit(7);
@@ -532,10 +532,10 @@ fn penalty_score(m: &[Vec<bool>]) -> usize {
     let n = m.len();
     let mut score = 0usize;
     // Rule 1: runs of 5+ same colour in rows & columns
-    for y in 0..n {
+    for row in m {
         let mut run = 1usize;
         for x in 1..n {
-            if m[y][x] == m[y][x - 1] {
+            if row[x] == row[x - 1] {
                 run += 1;
             } else {
                 if run >= 5 {
@@ -740,7 +740,7 @@ mod tests {
         .expect("encode");
         let mat = encode_qr_matrix(payload.as_bytes()).expect("matrix");
         let n = mat.len();
-        assert!(n >= 25 && (n - 17) % 4 == 0);
+        assert!(n >= 25 && (n - 17).is_multiple_of(4));
         // Top-left 7x7 finder corners must be dark
         assert!(mat[0][0] && mat[0][6] && mat[6][0] && mat[6][6] && mat[3][3]);
         // Center of top-right and bottom-left finders must be dark
