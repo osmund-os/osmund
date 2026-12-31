@@ -187,6 +187,12 @@ impl Modem for SocketModem {
             10,
         )
     }
+    fn volume(&self, level: u8) -> Result<()> {
+        self.act(
+            &json!({"action": "audio", "what": "volume", "value": level.min(100)}),
+            10,
+        )
+    }
     fn send(&self, token: &str, number: &str, text: &str) -> Result<(Sent, String)> {
         // A long text goes in parts, and each may take a minute and a half
         let parts = 1 + text.chars().count() as u64 / 60;

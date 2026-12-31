@@ -31,6 +31,9 @@ impl Bell {
     }
 
     pub fn ring(&mut self) {
+        if silent() {
+            return;
+        }
         self.repeat("ring");
     }
 
@@ -51,6 +54,9 @@ impl Bell {
     }
 
     pub fn text(&mut self) {
+        if silent() {
+            return;
+        }
         self.play("text");
     }
 
@@ -86,7 +92,11 @@ impl Bell {
             None => vec!["pw-play", "paplay", "aplay"],
         };
         self.playing = players.iter().find_map(|p| {
-            Command::new(p)
+            let mut player = Command::new(p);
+            if *p == "pw-play" {
+                player.arg(format!("--volume={:.3}", loudness(name)));
+            }
+            player
                 .arg(&path)
                 .stdin(Stdio::null())
                 .stdout(Stdio::null())
@@ -95,6 +105,33 @@ impl Bell {
                 .ok()
         });
     }
+}
+
+/// Where /usr/lib/osmund/volume keeps what people chose.
+fn chosen(what: &str) -> Option<PathBuf> {
+    let home = env::var_os("HOME")?;
+    let config = env::var_os("XDG_CONFIG_HOME")
+        .map_or_else(|| Path::new(&home).join(".config"), PathBuf::from);
+    Some(config.join("osmund/volume").join(what))
+}
+
+fn silent() -> bool {
+    chosen("silent").is_some_and(|p| p.exists())
+}
+
+/// The ringer's level for rings and texts, the call's for the tones of a call. Squared, because ears
+/// hear small steps at the quiet end.
+fn loudness(name: &str) -> f64 {
+    let (what, usual) = if matches!(name, "dial" | "far") {
+        ("call", 100)
+    } else {
+        ("ringer", 70)
+    };
+    let level: u32 = chosen(what)
+        .and_then(|p| fs::read_to_string(p).ok())
+        .and_then(|t| t.trim().parse().ok())
+        .unwrap_or(usual);
+    (f64::from(level.min(100)) / 100.0).powi(2)
 }
 
 impl Drop for Bell {
