@@ -45,6 +45,8 @@ Rectangle {
         function onKeysEdited(erase, text) {
             if (kbd.apps || !kbd.visible || !kbd.into) return;
             kbd.ours = true;
+            // What is picked goes first, and a Delete on its own means only that
+            if (kbd.into.markB > kbd.into.markA) { kbd.into.put(kbd.into.markA, kbd.into.markB, ""); if (text === "") { kbd.ours = false; kbd.moved(); return; } }
             for (let i = 0; i < erase; i++) kbd.backspacePressed();
             if (text !== "") kbd.keyPressed(text);
             kbd.ours = false;

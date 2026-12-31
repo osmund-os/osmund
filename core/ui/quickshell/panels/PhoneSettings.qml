@@ -133,7 +133,9 @@ Rectangle {
         printErrors: false
         onLoaded: { const n = parseInt(text()); if (!isNaN(n)) settings.screenOffAfter = n; }
     }
+    onVisibleChanged: if (!settings.visible) picker.end()
     function goBack() {
+        if (picker.box) { picker.end(); return; }
         joinField.clear();
         settings.page = settings.page === "join" ? "wifi" : "root";
         settings.qrPngPath = "";
@@ -347,6 +349,7 @@ Rectangle {
                         : settings.page === "display" ? "Display"
                         : settings.page === "sounds" ? "Sounds"
                         : settings.page === "buttons" ? "Buttons"
+                        : settings.page === "links" ? "Maps & Email"
                         : settings.page === "privacy" ? "Privacy & Security"
                         : "Developer Options"
                     color: Theme.c.fg
@@ -386,6 +389,7 @@ Rectangle {
                                 { id: "sounds", icon: "sound", title: "Sounds", sub: settings.silent ? "Silent, except alarms" : "Ringer, media, call and alarm volume" },
                                 { id: "buttons", icon: "power", title: "Buttons", sub: "What holding and double presses do" },
                                 { id: "assistant", icon: "mic", title: "Assistant", sub: "Voice, AI, and what leaves the phone" },
+                                { id: "links", icon: "pin", title: "Maps & Email", sub: "Where addresses and email open" },
                                 { id: "privacy", icon: "shield", title: "Privacy & Security", sub: "Randomised MAC · CE+ v3.3.1" },
                                 { id: "developer", icon: "terminal", title: "Developer Options", sub: "USB & Wireless Debugging · Sideload" },
                                 { id: "about", icon: "info", title: "About This Phone", sub: "OSmund Mobile 26.04 LTS · OTA" }
@@ -440,6 +444,9 @@ Rectangle {
                     }
                 }
             }
+
+            // ---- MAPS & EMAIL ----
+            PhoneLinks { visible: settings.page === "links"; width: parent.width }
 
             // ---- WI-FI & HOTSPOT PAGE (QR SCAN + QR SHARE) ----
             Column {
@@ -616,6 +623,8 @@ Rectangle {
                         height: parent.height
                         placeholder: "Password"
                         hidden: !settings.joinShow
+                        guarded: true
+                        marks: picker
                     }
                     ObButton { anchors.right: parent.right; anchors.rightMargin: 8; anchors.verticalCenter: parent.verticalCenter; kind: "ghost"; text: settings.joinShow ? "Hide" : "Show"; onClicked: settings.joinShow = !settings.joinShow }
                 }
@@ -817,6 +826,7 @@ Rectangle {
     }
 
     TouchKeyboard {
+        id: typist
         visible: settings.page === "join"
         anchors.left: parent.left
         anchors.right: parent.right
@@ -829,6 +839,7 @@ Rectangle {
         onBackspacePressed: joinField.erase()
         onEnterPressed: settings.joinNetwork()
     }
+    PhoneSelect { id: picker; keysH: typist.visible ? typist.height + 12 : 0 }
     PhoneSheet {
         visible: settings.picking !== ""
         anchors.fill: parent

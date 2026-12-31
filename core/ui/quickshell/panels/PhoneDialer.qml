@@ -16,18 +16,19 @@ Item {
 
     property string tab: "recents"     // favourites | recents | contacts | keypad
     property string number: ""
-    property int cursor: 0             // digits before the cursor
-    property bool own: false
-    onNumberChanged: if (!phone.own) phone.cursor = phone.number.length
-    function put(next, at) { phone.own = true; phone.number = next; phone.cursor = Math.max(0, Math.min(next.length, at)); phone.own = false; }
-    function digit(k) { if (phone.number.length < 30) phone.put(phone.number.slice(0, phone.cursor) + k + phone.number.slice(phone.cursor), phone.cursor + 1); }
-    function wipeOne() { if (phone.cursor > 0) phone.put(phone.number.slice(0, phone.cursor - 1) + phone.number.slice(phone.cursor), phone.cursor - 1); }
+    function digit(k) { typed.type(k); }
+    function wipeOne() { typed.erase(); }
+    // A number from somewhere else. It waits here for the green button
+    function fill(number) { phone.searching = false; phone.asking = null; phone.tab = "keypad"; phone.number = number; }
+    onVisibleChanged: if (!phone.visible) picker.end()
+    onTabChanged: picker.end()
     property var asking: null          // the recent call whose history may go
     readonly property string problem: phone.comms ? phone.comms.callsProblem : ""
     readonly property bool urgent: phone.comms !== null && phone.comms.emergency.indexOf(phone.number) >= 0
     readonly property var matches: phone.comms && phone.tab === "keypad" ? phone.comms.onKeypad(phone.number) : []
 
     function goBack() {
+        if (picker.box) { picker.end(); return true; }
         if (phone.asking) { phone.asking = null; return true; }
         if (phone.tab === "contacts" && (keys.visible || find.text !== "")) { phone.searching = false; find.text = ""; return true; }
         return false;
@@ -107,6 +108,7 @@ Item {
         placeholder: "Search contacts"
         icon: "search"
         active: keys.visible
+        marks: picker
         onTapped: phone.searching = true
         onTextChanged: list.toTop()
     }
@@ -165,39 +167,26 @@ Item {
             font.pixelSize: Theme.textLg
             font.weight: Font.DemiBold
         }
-        Text {
+        // Tap or drag between two digits to change them there. Held, it can be copied or pasted into
+        PhoneEntry {
             id: typed
             anchors.bottom: pad.top
             anchors.bottomMargin: Theme.space3
             x: 20
             width: parent.width - 40
-            height: 44
-            horizontalAlignment: Text.AlignHCenter
-            verticalAlignment: Text.AlignVCenter
+            height: Theme.controlH
+            color: "transparent"
+            border.width: 0
+            centred: true
+            numbers: true
+            given: true
+            most: 30
             text: phone.number
-            color: Theme.c.fg
-            font.family: Theme.mono
-            font.pixelSize: phone.number.length > 16 ? Theme.textLg : Theme.textXl
-            font.weight: Font.Medium
-            Accessible.role: Accessible.StaticText
+            onEdited: next => phone.number = next
+            size: phone.number.length > 16 ? Theme.textLg : Theme.textXl
+            active: phone.number !== ""
+            marks: picker
             Accessible.name: phone.number === "" ? "No number typed" : phone.number
-            // Tap or drag between two digits to change them there
-            readonly property real cell: font.pixelSize * 0.6
-            readonly property real left: (width - phone.number.length * cell) / 2
-            Rectangle {
-                visible: phone.number !== ""
-                x: typed.left + phone.cursor * typed.cell
-                anchors.verticalCenter: parent.verticalCenter
-                width: 2
-                height: typed.font.pixelSize + 8
-                color: Theme.c.accent
-            }
-            MouseArea {
-                anchors.fill: parent
-                function at(x) { phone.cursor = Math.max(0, Math.min(phone.number.length, Math.round((x - typed.left) / typed.cell))); }
-                onPressed: m => at(m.x)
-                onPositionChanged: m => { if (pressed) at(m.x); }
-            }
         }
         PhoneKeys {
             id: pad
@@ -309,7 +298,7 @@ Item {
             y: Theme.space4
             width: parent.width - 2 * Theme.space4
             spacing: Theme.space2
-            Text { height: 28; text: phone.asking ? phone.asking.name : ""; color: Theme.c.fg; font.family: Theme.font; font.pixelSize: Theme.textLg; font.weight: Font.DemiBold }
+            PhoneText { height: 28; width: parent.width; most: 1; text: phone.asking ? phone.asking.name : ""; size: Theme.textLg; face: "s"; reach: 8; marks: picker }
             ObButton { semanticId: "recent-call"; width: parent.width; kind: "primary"; text: "Call"; onClicked: { const a = phone.asking; phone.asking = null; phone.comms.dial(a.number, a.name); } }
             ObButton { semanticId: "recent-text"; width: parent.width; text: "Send a message"; onClicked: { const a = phone.asking; phone.asking = null; phone.messageRequested(a.number); } }
             ObButton { semanticId: "recent-add"; width: parent.width; text: "Add to contacts"; onClicked: { const a = phone.asking; phone.asking = null; phone.newContactRequested(a.name); } }
@@ -330,4 +319,5 @@ Item {
         onBackspacePressed: find.erase()
         onEnterPressed: phone.searching = false
     }
+    PhoneSelect { id: picker; keysH: keys.visible ? keys.height : 0 }
 }

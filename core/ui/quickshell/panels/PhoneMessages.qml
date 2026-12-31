@@ -1,5 +1,3 @@
-import Quickshell
-import Quickshell.Io
 import QtQuick
 import qs.controls
 import qs.theme
@@ -15,7 +13,6 @@ Item {
     signal closeRequested()
     signal contactRequested(int id)
     signal newContactRequested(string number)
-    signal openLink(string url)
 
     property string page: "threads"    // threads | thread | new
     property var thread: null          // { key, name, number, contact, reply }
@@ -51,8 +48,8 @@ Item {
     }
     function load() {
         const number = msgs.thread.key;
-        msgs.comms.ask({ cmd: "sms-thread", number: number }, r => {
-            if (!r.ok || !msgs.thread || msgs.thread.key !== number && msgs.thread.key !== r.key) return;
+        msgs.comms.ask({ cmd: "sms-thread", number: number }, (r, asked) => {
+            if (!r.ok || !msgs.thread || msgs.thread.key !== asked.number && msgs.thread.key !== r.key) return;
             const last = msgs.messages.length ? msgs.messages[msgs.messages.length - 1].id : 0;
             // Earlier pages that were opened stay
             const first = r.messages.length ? r.messages[0].id : 0, before = r.more ? msgs.messages.filter(m => m.id > 0 && m.id < first) : [];
@@ -74,7 +71,7 @@ Item {
         const t = msgs.comms.threads.find(t => t.key === msgs.thread.key);
         if (t && t.unread > 0) msgs.comms.ask({ cmd: "sms-read", number: msgs.thread.key });
     }
-    onVisibleChanged: if (msgs.visible && msgs.page === "thread") msgs.load()
+    onVisibleChanged: if (msgs.visible && msgs.page === "thread") msgs.load(); else if (!msgs.visible) picker.end()
     Connections {
         target: msgs.comms
         function onTextsChanged() { if (msgs.visible && msgs.page === "thread" && msgs.thread) msgs.load(); }
@@ -87,11 +84,11 @@ Item {
         box.text = "";
         msgs.note = "";
         toEnd.restart();
-        msgs.comms.ask({ cmd: "sms-send", number: msgs.thread.key, text: text }, r => {
+        msgs.comms.ask({ cmd: "sms-send", number: msgs.thread.key, text: text }, (r, asked) => {
             if (r.ok) return;
             // It was not kept, so it goes back where it was typed
             msgs.messages = msgs.messages.filter(m => m.id > 0);
-            box.text = text;
+            box.text = asked.text;
             msgs.note = r.error;
         });
     }
@@ -101,6 +98,7 @@ Item {
         msgs.comms.ask({ cmd: "sms-retry", id: m.id }, r => { if (!r.ok) msgs.note = r.error; msgs.load(); });
     }
     function goBack() {
+        if (picker.box) { picker.end(); return true; }
         if (msgs.picked) { msgs.picked = null; return true; }
         if (msgs.asking) { msgs.asking = null; return true; }
         if (msgs.typing) { msgs.typing = false; return true; }
@@ -222,6 +220,7 @@ Item {
         placeholder: "Name or number"
         icon: "search"
         active: msgs.typing
+        marks: picker
         onTapped: msgs.typing = true
     }
 
@@ -238,7 +237,7 @@ Item {
         y: msgs.top
         width: parent.width
         height: parent.height - y - foot.height - (keys.visible ? keys.height : 0)
-        contentHeight: bubbles.height + 24
+        contentHeight: picker.still ? 0 : bubbles.height + 24
         clip: true
         Column {
             id: bubbles
@@ -266,32 +265,48 @@ Item {
                         font.family: Theme.font
                         font.pixelSize: Theme.textSm
                     }
+                    // The room around the words, and what is said under them
+                    MouseArea {
+                        id: bubbleMa
+                        property bool wasHeld: false
+                        x: bubble.x
+                        y: bubble.y
+                        width: bubble.width
+                        height: parent.height - bubble.y
+                        onPressed: wasHeld = false
+                        onClicked: if (!wasHeld && line.bad) msgs.retry(line.message)
+                    }
+                    Timer { interval: 450; running: bubbleMa.pressed; onTriggered: { bubbleMa.wasHeld = true; msgs.pick(line.message); } }
                     Rectangle {
                         id: bubble
                         x: line.out ? parent.width - width - Theme.space3 : Theme.space3
                         y: line.modelData.stamped ? 36 : 0
-                        width: Math.min(natural.implicitWidth + 2, 336) + 28
+                        width: Math.min(said.naturalWidth + 2, 336) + 28
                         height: said.height + 20
                         radius: 18
                         color: line.out ? (line.bad ? Theme.c.surface : Theme.c.accent2) : Theme.c.surface
                         border.width: line.out && !line.bad ? 0 : 1
-                        border.color: line.bad ? Theme.redText : bubbleMa.pressed ? Theme.c.accent : Theme.c.border
+                        border.color: line.bad ? Theme.redText : bubbleMa.pressed || said.touched ? Theme.c.accent : Theme.c.border
                         objectName: "message-" + line.message.id
                         Accessible.role: Accessible.Button
                         Accessible.name: (line.out ? "You: " : "") + said.text + (line.under !== "" ? ". " + line.under : "")
-                        // How wide the words are without wrapping
-                        Text { id: natural; visible: false; text: said.text; textFormat: Text.PlainText; font.family: Theme.font; font.pixelSize: Theme.text }
-                        Text {
+                        // Plain text: what a stranger wrote is never read as anything else
+                        PhoneText {
                             id: said
                             x: 14
                             y: 10
                             width: parent.width - 28
-                            wrapMode: Text.Wrap
                             text: line.message.picture ? "Picture message. OSmund can't show these yet." : line.message.text
-                            textFormat: Text.PlainText
                             color: line.out && !line.bad ? Theme.onColor(Theme.c.accent2) : Theme.c.fg
-                            font.family: Theme.font
-                            font.pixelSize: Theme.text
+                            tint: Theme.alpha(said.color, 0.32)
+                            reach: 10
+                            linked: !line.message.picture
+                            marks: picker
+                            page: flick
+                            pageTall: bubbles.height + 24
+                            extras: line.message.id > 0 ? [{ id: "message", name: "Message options", icon: "chat" }] : []
+                            onExtra: id => msgs.pick(line.message)
+                            onTapped: if (line.bad) msgs.retry(line.message)
                         }
                     }
                     Text {
@@ -303,17 +318,6 @@ Item {
                         font.family: Theme.font
                         font.pixelSize: Theme.textSm
                     }
-                    MouseArea {
-                        id: bubbleMa
-                        property bool wasHeld: false
-                        x: bubble.x
-                        y: bubble.y
-                        width: bubble.width
-                        height: parent.height - bubble.y
-                        onPressed: wasHeld = false
-                        onClicked: if (!wasHeld && line.bad) msgs.retry(line.message)
-                    }
-                    Timer { interval: 450; running: bubbleMa.pressed; onTriggered: { bubbleMa.wasHeld = true; if (line.message.id > 0) { msgs.typing = false; msgs.picked = line.message; } } }
                 }
             }
         }
@@ -338,6 +342,7 @@ Item {
             lines: 5
             most: 1600
             active: msgs.typing && msgs.page === "thread"
+            marks: picker
             onTapped: msgs.write()
         }
         Rectangle {
@@ -361,8 +366,7 @@ Item {
     }
 
     // ---- One message
-    readonly property string link: { const m = msgs.picked ? String(msgs.picked.text).match(/https?:\/\/[^\s<>"]+/) : null; return m ? m[0] : ""; }
-    Process { id: copier; property string stdinText: ""; command: ["wl-copy", "--type", "text/plain;charset=utf-8"]; onExited: (code, status) => { copier.stdinText = ""; if (code !== 0) msgs.note = "Copying did not work"; } }
+    function pick(message) { if (message.id > 0) { msgs.typing = false; msgs.picked = message; } }
     Rectangle {
         visible: msgs.picked !== null
         anchors.left: parent.left
@@ -379,8 +383,7 @@ Item {
             width: parent.width - 2 * Theme.space4
             spacing: Theme.space2
             Text { width: parent.width; elide: Text.ElideRight; text: msgs.picked ? String(msgs.picked.text).replace(/\n/g, " ") : ""; textFormat: Text.PlainText; color: Theme.c.muted; font.family: Theme.font; font.pixelSize: Theme.text }
-            ObButton { semanticId: "message-copy"; width: parent.width; text: "Copy"; onClicked: { copier.stdinText = msgs.picked.text; copier.running = true; msgs.picked = null; } }
-            ObButton { visible: msgs.link !== ""; semanticId: "message-link"; width: parent.width; text: "Open the link"; description: msgs.link; onClicked: { const url = msgs.link; msgs.picked = null; msgs.openLink(url); } }
+            ObButton { semanticId: "message-copy"; width: parent.width; text: "Copy"; onClicked: { Theme.words.act({ id: "copy", value: msgs.picked.text }); msgs.picked = null; } }
             ObButton { visible: msgs.picked !== null && msgs.picked.out && (msgs.picked.state === "failed" || msgs.picked.state === "unknown"); semanticId: "message-retry"; width: parent.width; text: "Send again"; onClicked: msgs.retry(msgs.picked) }
             ObButton { semanticId: "message-delete"; width: parent.width; kind: "danger"; text: "Delete this message"
                 onClicked: { const id = msgs.picked.id; msgs.picked = null; msgs.messages = msgs.messages.filter(m => m.id !== id); msgs.comms.ask({ cmd: "sms-delete", id: id }); } }
@@ -402,4 +405,5 @@ Item {
         onBackspacePressed: keys.into.erase()
         onEnterPressed: { if (msgs.page === "thread") box.type("\n"); else msgs.typing = false; }
     }
+    PhoneSelect { id: picker; keysH: keys.visible ? keys.height : 0 }
 }

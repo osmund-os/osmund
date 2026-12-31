@@ -61,7 +61,7 @@ const STREETS: &[&str] = &[
 const LEADS: &[&str] = &[
     "at", "in", "to", "from", "near", "by", "see", "visit", "go", "come", "meet", "send", "post",
     "is", "it's", "my", "our", "his", "her", "address", "postcode", "deliver", "delivery",
-    "collect", "hi", "hello", "dear", "new", "i'm", "we're", "try",
+    "collect", "hi", "hello", "dear", "i'm", "we're", "try",
 ];
 
 /// Postcodes, as in `SW1A 2AA` or `m11ae`.

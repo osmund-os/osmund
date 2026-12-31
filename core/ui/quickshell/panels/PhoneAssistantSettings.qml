@@ -16,10 +16,11 @@ Item {
     property var log: []
     property bool clearing: false
 
-    onVisibleChanged: { page.note = ""; page.typing = ""; field.clear(); if (visible) page.readLog(); }
+    onVisibleChanged: { picker.end(); page.note = ""; page.typing = ""; field.clear(); if (visible) page.readLog(); }
     function readLog() { if (page.assist) page.assist.ask({ cmd: "log" }, r => { if (r.ok) page.log = r.lines.slice(0, 40); }); }
     function set(name, value) { page.note = ""; page.assist.set(name, value, r => { page.note = r.ok ? "" : r.error; page.readLog(); }); }
     function goBack() {
+        if (picker.box) { picker.end(); return true; }
         if (page.clearing) { page.clearing = false; return true; }
         if (page.typing !== "") { page.typing = ""; field.clear(); page.note = ""; return true; }
         return false;
@@ -220,6 +221,7 @@ Item {
                 limit: 300
                 size: 16
                 hidden: page.typing === "key"
+                marks: picker
             }
         }
         Text { visible: page.note !== ""; width: parent.width; wrapMode: Text.WordWrap; text: page.note; textFormat: Text.PlainText; color: Theme.redText; font.family: Theme.font; font.pixelSize: Theme.text }
@@ -230,6 +232,7 @@ Item {
         }
     }
     TouchKeyboard {
+        id: typist
         visible: page.typing !== ""
         anchors.left: parent.left
         anchors.right: parent.right
@@ -242,4 +245,5 @@ Item {
         onBackspacePressed: field.erase()
         onEnterPressed: page.save()
     }
+    PhoneSelect { id: picker; keysH: page.typing !== "" ? typist.height : 0 }
 }

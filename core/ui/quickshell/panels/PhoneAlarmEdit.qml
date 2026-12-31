@@ -12,6 +12,8 @@ Item {
     signal closed(string words)
     property int keysH: 0              // Clock's keyboard, which types into `box`
     readonly property var box: label
+    property var marks: null           // Clock's PhoneSelect
+    function timeIs(hour, minute) { hours.show(hour); minutes.show(minute); }
 
     property int id_: 0                // 0 is a new one
     property var days: []
@@ -33,7 +35,7 @@ Item {
         editor.note = "";
         editor.typing = false;
         editor.confirming = false;
-        page.contentY = 0;
+        sheet.contentY = 0;
     }
     function goBack() {
         if (editor.typing) editor.typing = false;
@@ -54,11 +56,11 @@ Item {
     ObButton { semanticId: "alarm-save"; anchors.right: parent.right; anchors.rightMargin: Theme.space3; y: Theme.space2; kind: "primary"; text: "Save"; onClicked: editor.save() }
 
     Flickable {
-        id: page
+        id: sheet
         y: 64
         width: parent.width
         height: parent.height - 64 - (editor.typing ? editor.keysH : 0)
-        contentHeight: form.height + Theme.space5
+        contentHeight: editor.marks && editor.marks.still ? 0 : form.height + Theme.space5
         clip: true
         Column {
             id: form
@@ -100,7 +102,7 @@ Item {
                 }
             }
             Text { text: !editor.alarms || editor.days.length === 0 ? "Rings once" : "Repeats: " + editor.alarms.days(editor.days); color: Theme.c.muted; font.family: Theme.font; font.pixelSize: Theme.textMd }
-            PhoneEntry { id: label; width: parent.width; placeholder: "Label"; most: 60; active: editor.typing; onTapped: editor.typing = true }
+            PhoneEntry { id: label; width: parent.width; placeholder: "Label"; most: 60; marks: editor.marks; page: sheet; pageTall: form.height + Theme.space5; active: editor.typing; onTapped: editor.typing = true }
             Text { text: "Sound"; color: Theme.c.muted; font.family: Theme.font; font.pixelSize: Theme.textMd; font.weight: Font.DemiBold }
             PhoneChoice { width: parent.width; name: "Sound"; options: editor.alarms ? editor.alarms.sounds : []; chosen: editor.sound; onPicked: id => { editor.sound = id; editor.alarms.ask({ cmd: "sound-try", sound: id }); } }
             Text { text: "Snooze"; color: Theme.c.muted; font.family: Theme.font; font.pixelSize: Theme.textMd; font.weight: Font.DemiBold }

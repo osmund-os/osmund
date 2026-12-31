@@ -23,7 +23,12 @@ Rectangle {
     readonly property string answer: sheet.assist ? sheet.assist.answer : ""
     readonly property bool noSpeech: sheet.assist ? sheet.assist.settings.speech === "off" : true
 
+    property var marks: null           // PhoneSelect, over the whole screen
+    readonly property int keysH: keys.visible ? keys.height : 0
+    property string about: ""          // words picked somewhere, to ask about. They are shown, and are only information
+    onAboutChanged: if (sheet.about !== "") sheet.typing = true
     function goBack() {
+        if (sheet.marks && sheet.marks.box) { sheet.marks.end(); return true; }
         if (sheet.typing) { sheet.typing = false; return true; }
         return false;
     }
@@ -32,7 +37,8 @@ Rectangle {
         if (t === "") return;
         sheet.typing = false;
         box.text = "";
-        sheet.assist.say(t);
+        sheet.assist.say(t, sheet.about);
+        sheet.about = "";
     }
 
     height: body.height + 2 * Theme.space4 + (keys.visible ? keys.height : 0)
@@ -81,32 +87,48 @@ Rectangle {
             }
         }
 
-        Text {
+        PhoneText {
             visible: sheet.words !== ""
             width: parent.width
             text: "\u201c" + sheet.words + "\u201d"
-            textFormat: Text.PlainText
-            wrapMode: Text.WordWrap
-            maximumLineCount: 4
-            elide: Text.ElideRight
+            most: 4
             color: Theme.c.muted
-            font.family: Theme.font
-            font.pixelSize: Theme.text
+            marks: sheet.locked ? null : sheet.marks
         }
-        Text {
+        PhoneText {
             visible: sheet.answer !== "" && !sheet.card
             width: parent.width
             text: sheet.answer
-            textFormat: Text.PlainText
-            wrapMode: Text.WordWrap
-            maximumLineCount: 12
-            elide: Text.ElideRight
-            color: Theme.c.fg
-            font.family: Theme.font
-            font.pixelSize: Theme.textLg
+            most: 12
+            size: Theme.textLg
+            linked: !sheet.locked
+            marks: sheet.locked ? null : sheet.marks
+        }
+        // What was picked elsewhere, until it is asked about or put away
+        Rectangle {
+            visible: sheet.about !== "" && !sheet.locked && !sheet.card
+            objectName: "assistant-about"
+            width: parent.width
+            height: visible ? aboutText.height + 24 : 0
+            radius: Theme.radiusLg
+            color: Theme.c.surface
+            border.width: 1
+            border.color: Theme.c.border
+            Text { id: aboutText; x: 14; y: 12; width: parent.width - 28 - 40; text: "About: " + sheet.about; textFormat: Text.PlainText; wrapMode: Text.Wrap; maximumLineCount: 3; elide: Text.ElideRight; color: Theme.c.muted; font.family: Theme.font; font.pixelSize: Theme.text }
+            Item {
+                objectName: "assistant-about-close"
+                Accessible.role: Accessible.Button
+                Accessible.name: "Don't ask about this"
+                Accessible.onPressAction: sheet.about = ""
+                anchors.right: parent.right
+                width: 48
+                height: 48
+                Glyph { anchors.centerIn: parent; name: "close"; size: Theme.icon; ink: Theme.c.muted }
+                MouseArea { anchors.fill: parent; onClicked: sheet.about = "" }
+            }
         }
         Text {
-            visible: sheet.phase === "idle" && sheet.answer === ""
+            visible: sheet.phase === "idle" && sheet.answer === "" && sheet.about === ""
             width: parent.width
             text: sheet.locked ? "While the phone is locked: silence it, or set an alarm or a timer."
                 : "Try: \u201cset a timer for ten minutes\u201d, \u201ccall Mum\u201d, \u201copen the camera\u201d or \u201cturn the volume down\u201d."
@@ -234,6 +256,7 @@ Rectangle {
                 most: 600
                 lines: 3
                 active: sheet.typing
+                marks: sheet.marks
                 onTapped: sheet.typing = true
             }
             Rectangle {

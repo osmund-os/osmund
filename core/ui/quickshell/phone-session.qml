@@ -86,6 +86,8 @@ ShellRoot {
         else if (what === "uninstall") root.askApps("can-remove", s);
         else if (what === "really") { root.say("Uninstalling " + s.app); root.askApps("remove", s); }
         else if (what === "lock") root.locked = true;
+        else if (what === "follow") root.openLink(s.url);
+        else if (what.indexOf("use-") === 0) reader.ask({ cmd: "choose", kind: s.id, id: what.slice(4), value: s.value }, (r, asked) => { if (r.ok) root.openPlace(asked.kind, asked.value); else root.say(r.error); });
         else if (what === "poweroff" || what === "reboot") Quickshell.execDetached(["systemctl", what]);
     }
     // Uninstalling: first whether it may go, then the question, then the deed
@@ -119,7 +121,7 @@ ShellRoot {
     }
     // Bindings go through this: set once the object is whole, or they would never see it change
     property var comms: null
-    Component.onCompleted: { Theme.keys = typist; root.comms = link; root.alarms = bells; root.assist = helper; root.hearBells(); }
+    Component.onCompleted: { Theme.keys = typist; Theme.words = reader; root.comms = link; root.alarms = bells; root.assist = helper; root.hearBells(); }
 
     // Alarms and timers. One that rings has the whole screen, on the lock screen too, and lights a dark
     // one. During a call it is a small card, so the call can still be ended.
@@ -172,7 +174,7 @@ ShellRoot {
     readonly property bool sheetShown: root.assistOpen && !root.dark && (!root.assistWorking || root.assistCard)
     readonly property bool signShown: root.assistBusy && !root.sheetShown && !root.dark
     Timer { id: assistAway; interval: 8000; onTriggered: if (root.locked && !root.assistBusy) root.closeAssist() }
-    function closeAssist() { root.assistOpen = false; helper.close(); }
+    function closeAssist() { answerPicker.end(); assistantSheet.about = ""; root.assistOpen = false; helper.close(); }
     // For the assistant only: where things are, and opening what it was asked to open. It answers "ok" or
     // what is wrong. Nothing here works while the phone is locked, and nothing here can unlock it.
     IpcHandler {
@@ -218,6 +220,41 @@ ShellRoot {
     function writeTo(number) { root.panel = "messages"; messagesPanel.open(number); }
     function showPerson(id) { root.panel = "contacts"; contactsPanel.open(id); }
     function addPerson(number) { root.panel = "contacts"; contactsPanel.edit(null, number); }
+    // ---- Picked text. A tap on the bar, or on a link in a message, comes here. Calls, texts and alarms are only
+    // filled in: the green button, Send and Save stay the person's. A link that isn't plain and safe asks first
+    PhoneWords { id: reader; onActed: act => root.wordsAct(act); onSaid: text => root.say(text) }
+    function wordsAct(act) {
+        if (root.locked) return;
+        if (root.assistOpen && !root.assistBusy) root.closeAssist();
+        const v = act.value;
+        if (act.id === "open") root.follow(act);
+        else if (act.id === "page") root.openLink(act.url);
+        else if (act.id === "search") root.searchWeb(v);
+        else if (act.id === "maps" || act.id === "email") root.openPlace(act.id === "email" ? "mail" : "maps", v);
+        else if (act.id === "call") { root.panel = "dialer"; dialerPanel.fill(v); }
+        else if (act.id === "text") root.writeTo(v);
+        else if (act.id === "contact") root.addPerson(v);
+        else if (act.id === "alarm") { root.panel = "clock"; clockPanel.alarmAt(act.hour, act.minute); }
+        else if (act.id === "timer") { root.panel = "clock"; clockPanel.timerFor(act.seconds); }
+        else if (act.id === "ask") { root.assistOpen = true; assistantSheet.about = v; }
+    }
+    // The host is shown whole, as its end says whose it is
+    function follow(act) {
+        if (act.warnings.length === 0) { root.openLink(act.url); return; }
+        root.sheet = { kind: "link", id: "", url: act.url, title: "Open this link?", note: act.host + (act.real !== act.host && act.host.indexOf(act.real) < 0 ? "\nReally: " + act.real : "") + "\n\n" + act.warnings.join(" "),
+            items: [ { id: "keep", name: "Don't open it", icon: "close" }, { id: "follow", name: "Open it anyway", icon: "globe", danger: true } ] };
+    }
+    // Maps and email are web pages until there are apps for them: this and osmund-text's choices.rs are all there is to replace
+    function openPlace(kind, value) {
+        reader.ask({ cmd: "page", kind: kind, value: value }, (r, asked) => {
+            if (!r.ok) { root.say(r.error); return; }
+            if (r.url !== "") { root.openLink(r.url); return; }
+            root.sheet = { kind: "place", id: asked.kind, value: asked.value, title: asked.kind === "maps" ? "Which maps should open addresses?" : "Which email do you use?", note: "It is a web page, and gets the address. You can change this in Settings, Maps & Email.",
+                items: r.choices.map(c => ({ id: "use-" + c.id, name: c.name, icon: asked.kind === "maps" ? "pin" : "send" })) };
+        });
+    }
+    // Firefox's own choice of search engine
+    function searchWeb(words) { root.panel = ""; root.sway("exec firefox --search \"" + words.replace(/["\\$`;\n]/g, " ") + "\""); }
     function openLink(url) { root.panel = ""; root.sway("exec firefox \"" + url.replace(/["\\$`;]/g, "") + "\""); }
 
     function sway(cmd) { Quickshell.execDetached(["swaymsg", cmd]); }
@@ -673,7 +710,6 @@ ShellRoot {
             comms: root.comms
             onContactRequested: id => root.showPerson(id)
             onNewContactRequested: number => root.addPerson(number)
-            onOpenLink: url => root.openLink(url)
         }
         PhoneContacts {
             id: contactsPanel
@@ -790,9 +826,11 @@ ShellRoot {
                 anchors.bottomMargin: 8
                 assist: root.assist
                 locked: root.locked
+                marks: answerPicker
                 onCloseRequested: root.closeAssist()
                 onSettingsRequested: { root.closeAssist(); root.panel = "assistant"; }
             }
+            PhoneSelect { id: answerPicker; roof: Theme.phoneBarH; keysH: assistantSheet.keysH > 0 ? assistantSheet.keysH + 8 : 0 }
         }
     }
     // The sign that it is acting, with Stop
@@ -890,6 +928,7 @@ ShellRoot {
         PhoneSheet {
             anchors.fill: parent
             title: root.sheet ? root.sheet.title : ""
+            note: root.sheet && root.sheet.note ? root.sheet.note : ""
             items: root.sheet ? root.sheet.items : []
             onChosen: id => root.sheetChosen(id)
             onCloseRequested: root.sheet = null
