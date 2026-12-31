@@ -1,3 +1,5 @@
+import Quickshell
+import Quickshell.Io
 import QtQuick
 import qs.controls
 import qs.theme
@@ -10,10 +12,44 @@ Rectangle {
     Accessible.role: Accessible.Pane
     Accessible.name: "Quick settings"
     property bool keyboardOn: false
+    property bool camOn: true
+    property bool micOn: true
+    property bool locOn: false
     signal panelRequested(string name)
     signal keyboardRequested()
     signal lockRequested()
     signal closeRequested()
+
+    Component.onCompleted: privRead.running = true
+    function toggleSensor(sensor, cur) {
+        privSet.sensor = sensor;
+        privSet.stateArg = cur ? "off" : "on";
+        privSet.running = true;
+    }
+    Process {
+        id: privRead
+        command: ["/usr/lib/osmund/privacy-switches", "status"]
+        stdout: StdioCollector { id: pReadOut }
+        onExited: (code, status) => {
+            try {
+                const j = JSON.parse(pReadOut.text);
+                if (j && j.ok) { shade.camOn = j.camera !== false; shade.micOn = j.microphone !== false; shade.locOn = j.location === true; }
+            } catch (e) {}
+        }
+    }
+    Process {
+        id: privSet
+        property string sensor: ""
+        property string stateArg: "off"
+        command: ["sudo", "-n", "/usr/lib/osmund/privacy-switches", "set", sensor, stateArg]
+        stdout: StdioCollector { id: pSetOut }
+        onExited: (code, status) => {
+            try {
+                const j = JSON.parse(pSetOut.text);
+                if (j && j.ok) { shade.camOn = j.camera !== false; shade.micOn = j.microphone !== false; shade.locOn = j.location === true; }
+            } catch (e) {}
+        }
+    }
 
     height: col.height + 32
     radius: Theme.panelRadius(Theme.radiusLg)
@@ -60,6 +96,10 @@ Rectangle {
                     { key: "look", icon: Theme.dark ? "light" : "dark", label: Theme.dark ? "Light look" : "Dark look" },
                     { key: "dialer", icon: "phone", label: "Phone" },
                     { key: "messages", icon: "chat", label: "SMS" },
+                    { key: "camera", icon: "camera", label: "Camera" },
+                    { key: "priv-cam", icon: "camera", label: shade.camOn ? "Cam: On" : "Cam: Off" },
+                    { key: "priv-mic", icon: "mic", label: shade.micOn ? "Mic: On" : "Mic: Off" },
+                    { key: "priv-loc", icon: "pin", label: shade.locOn ? "GPS: On" : "GPS: Off" },
                     { key: "ai", icon: "sparkle", label: "OSmund AI" },
                     { key: "aihub", icon: "cpu", label: "AI Hub" },
                     { key: "keyboard", icon: "keyboard", label: "Keyboard" },
@@ -70,7 +110,10 @@ Rectangle {
                 delegate: Rectangle {
                     id: tile
                     required property var modelData
-                    readonly property bool on: modelData.key === "keyboard" && shade.keyboardOn
+                    readonly property bool on: (modelData.key === "keyboard" && shade.keyboardOn)
+                        || (modelData.key === "priv-cam" && shade.camOn)
+                        || (modelData.key === "priv-mic" && shade.micOn)
+                        || (modelData.key === "priv-loc" && shade.locOn)
                     objectName: "tile-" + modelData.key
                     Accessible.role: Accessible.Button
                     Accessible.name: modelData.label
@@ -80,6 +123,9 @@ Rectangle {
                         if (k === "look") Theme.saveLook(!Theme.dark);
                         else if (k === "keyboard") shade.keyboardRequested();
                         else if (k === "lock") shade.lockRequested();
+                        else if (k === "priv-cam") shade.toggleSensor("camera", shade.camOn);
+                        else if (k === "priv-mic") shade.toggleSensor("microphone", shade.micOn);
+                        else if (k === "priv-loc") shade.toggleSensor("location", shade.locOn);
                         else shade.panelRequested(k);
                     }
                     width: Math.floor((col.width - 20) / 3)

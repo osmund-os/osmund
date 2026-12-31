@@ -21,6 +21,8 @@ BOOTLOADER = MOBILE_ROOT / "rootfs-overlay/usr/lib/osmund/bootloader"
 OTA_UPDATE = MOBILE_ROOT / "rootfs-overlay/usr/lib/osmund/ota-update"
 TELEPHONY = MOBILE_ROOT / "rootfs-overlay/usr/lib/osmund/telephony"
 NETFILES = MOBILE_ROOT / "rootfs-overlay/usr/lib/osmund/network-files"
+PRIVACY_SWITCHES = MOBILE_ROOT / "rootfs-overlay/usr/lib/osmund/privacy-switches"
+CAMERA = MOBILE_ROOT / "rootfs-overlay/usr/lib/osmund/camera"
 
 
 def run_helper(script: pathlib.Path, args: list[str], env_extra: dict[str, str]) -> subprocess.CompletedProcess[str]:
@@ -287,13 +289,59 @@ def test_network_files_helper() -> None:
         assert bad.returncode != 0
 
 
+def test_privacy_switches_and_camera_helpers() -> None:
+    assert PRIVACY_SWITCHES.is_file() and os.access(PRIVACY_SWITCHES, os.X_OK)
+    assert CAMERA.is_file() and os.access(CAMERA, os.X_OK)
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = pathlib.Path(tmp)
+        env = os.environ.copy()
+        env["OSMUND_PRIVACY_STATE_DIR"] = str(root / "priv")
+        env["OSMUND_PRIVACY_DRY_RUN"] = "1"
+        env["OSMUND_CAMERA_DIR"] = str(root / "pics")
+        env["OSMUND_CAMERA_DRY_RUN"] = "1"
+
+        # Privacy-first defaults: camera & mic on, location OFF by default
+        st = json.loads(subprocess.check_output([str(PRIVACY_SWITCHES), "status"], text=True, env=env))
+        assert st["ok"] is True and st["camera"] is True and st["microphone"] is True and st["location"] is False
+
+        # Capture RAW DNG photo with EXIF GPS stripped by default
+        cap = json.loads(
+            subprocess.check_output(
+                [str(CAMERA), "capture", "--mode", "pro_raw", "--lens", "4x"],
+                text=True, env=env,
+            )
+        )
+        assert cap["ok"] is True and cap["raw_dng"] is True and cap["exif_gps_stripped"] is True
+        assert pathlib.Path(cap["path"]).is_file()
+
+        # Kill Microphone -> 4K60 video records silently (audio_recorded == False)
+        mic_off = json.loads(subprocess.check_output([str(PRIVACY_SWITCHES), "set", "microphone", "off"], text=True, env=env))
+        assert mic_off["ok"] is True and mic_off["microphone"] is False
+        rec = json.loads(subprocess.check_output([str(CAMERA), "record-start", "--lens", "1x", "--res", "4k60"], text=True, env=env))
+        assert rec["ok"] is True and rec["audio_recorded"] is False
+
+        # Kill Camera -> capture MUST fail closed!
+        cam_off = json.loads(subprocess.check_output([str(PRIVACY_SWITCHES), "set", "camera", "off"], text=True, env=env))
+        assert cam_off["ok"] is True and cam_off["camera"] is False
+        blocked = subprocess.run([str(CAMERA), "capture", "--mode", "photo", "--lens", "1x"], text=True, capture_output=True, env=env)
+        assert blocked.returncode != 0 and "kill-switch" in blocked.stdout.lower()
+
+        # Toggle Location on & back off cleanly
+        loc_on = json.loads(subprocess.check_output([str(PRIVACY_SWITCHES), "set", "location", "on"], text=True, env=env))
+        assert loc_on["ok"] is True and loc_on["location"] is True
+        loc_off = json.loads(subprocess.check_output([str(PRIVACY_SWITCHES), "set", "location", "off"], text=True, env=env))
+        assert loc_off["ok"] is True and loc_off["location"] is False
+
+
 def main() -> int:
     test_android_apps_helper()
     test_bootloader_helper()
     test_ota_update_helper()
     test_telephony_helper()
     test_network_files_helper()
-    print("OK: OSmund Mobile android-apps, bootloader, zero-restart OTA, telephony, and Tailscale/network-files helpers verified.")
+    test_privacy_switches_and_camera_helpers()
+    print("OK: OSmund Mobile android-apps, bootloader, OTA, telephony, Tailscale/network-files, privacy-switches, and camera helpers verified.")
     return 0
 
 

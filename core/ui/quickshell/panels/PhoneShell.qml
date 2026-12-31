@@ -23,6 +23,7 @@ Scope {
     property bool aboutOpen: false
     property bool dialerOpen: false
     property bool messagesOpen: false
+    property bool cameraOpen: false
     property bool keyboard: false
     property var screen: null
     readonly property bool appInFront: {
@@ -61,6 +62,7 @@ Scope {
         if (name === "about") { ph.aboutOpen = true; return; }
         if (name === "dialer") { ph.dialerOpen = true; return; }
         if (name === "messages") { ph.messagesOpen = true; return; }
+        if (name === "camera") { ph.cameraOpen = true; return; }
         if (name === "ai") { ph.openAi(); return; }
         if (name === "aihub") { ph.openAiHub(); return; }
         if (name === "pilot") { ph.openPilot(); return; }
@@ -87,6 +89,7 @@ Scope {
         function pilot(): void { if (!ph.locked) ph.openPilot(); }
         function dialer(): void { if (!ph.locked) ph.dialerOpen = !ph.dialerOpen; }
         function messages(): void { if (!ph.locked) ph.messagesOpen = !ph.messagesOpen; }
+        function camera(): void { if (!ph.locked) ph.cameraOpen = !ph.cameraOpen; }
     }
 
     // ---- Keyboard ------------------------------------------------------
@@ -315,6 +318,23 @@ Scope {
             y: ph.safeViewport.y + 16
             width: ph.safeViewport.width - 16
             onCloseRequested: ph.messagesOpen = false
+        }
+    }
+
+    PanelWindow {
+        visible: ph.cameraOpen && !ph.locked
+        screen: ph.screen
+        anchors { top: true; bottom: true; left: true; right: true }
+        exclusionMode: ExclusionMode.Ignore
+        WlrLayershell.layer: WlrLayer.Overlay
+        WlrLayershell.namespace: "osmund-camera"
+        color: Theme.scrim
+        MouseArea { anchors.fill: parent; onClicked: ph.cameraOpen = false }
+        PhoneCamera {
+            x: ph.safeViewport.x + 8
+            y: ph.safeViewport.y + 12
+            width: ph.safeViewport.width - 16
+            onCloseRequested: ph.cameraOpen = false
         }
     }
 
