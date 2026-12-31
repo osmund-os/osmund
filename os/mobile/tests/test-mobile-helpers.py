@@ -23,6 +23,7 @@ TELEPHONY = MOBILE_ROOT / "rootfs-overlay/usr/lib/osmund/telephony"
 NETFILES = MOBILE_ROOT / "rootfs-overlay/usr/lib/osmund/network-files"
 PRIVACY_SWITCHES = MOBILE_ROOT / "rootfs-overlay/usr/lib/osmund/privacy-switches"
 CAMERA = MOBILE_ROOT / "rootfs-overlay/usr/lib/osmund/camera"
+AI_CLIS = MOBILE_ROOT / "rootfs-overlay/usr/lib/osmund/ai-clis"
 
 
 def run_helper(script: pathlib.Path, args: list[str], env_extra: dict[str, str]) -> subprocess.CompletedProcess[str]:
@@ -343,6 +344,28 @@ def test_privacy_switches_and_camera_helpers() -> None:
         assert loc_off["ok"] is True and loc_off["location"] is False
 
 
+def test_ai_clis_helper() -> None:
+    assert AI_CLIS.is_file() and os.access(AI_CLIS, os.X_OK)
+    with tempfile.TemporaryDirectory() as tmp:
+        env = os.environ.copy()
+        env["OSMUND_AICLIS_STATE_DIR"] = tmp
+        env["OSMUND_AICLIS_DRY_RUN"] = "1"
+
+        cat = json.loads(subprocess.check_output([str(AI_CLIS), "catalog"], text=True, env=env))
+        assert cat["ok"] is True
+        assert {"claude", "codex", "gemini", "opencode", "gh"}.issubset(cat["catalog"].keys())
+
+        ins = json.loads(subprocess.check_output([str(AI_CLIS), "install", "claude"], text=True, env=env))
+        assert ins["ok"] is True and ins["tool"] == "claude"
+
+        pair = json.loads(subprocess.check_output([str(AI_CLIS), "pair-host", "jhlinux", "100.106.199.53"], text=True, env=env))
+        assert pair["ok"] is True and pair["host"]["host"] == "100.106.199.53"
+
+        # Fail-closed on public internet host
+        bad = subprocess.run([str(AI_CLIS), "pair-host", "pub", "1.1.1.1"], text=True, capture_output=True, env=env)
+        assert bad.returncode != 0
+
+
 def main() -> int:
     test_android_apps_helper()
     test_bootloader_helper()
@@ -350,7 +373,8 @@ def main() -> int:
     test_telephony_helper()
     test_network_files_helper()
     test_privacy_switches_and_camera_helpers()
-    print("OK: OSmund Mobile android-apps, bootloader, OTA, telephony, Tailscale/network-files, privacy-switches, and camera helpers verified.")
+    test_ai_clis_helper()
+    print("OK: OSmund Mobile helpers (android-apps, bootloader, OTA, telephony, Tailscale/netfiles, privacy, camera, ai-clis) verified.")
     return 0
 
 
