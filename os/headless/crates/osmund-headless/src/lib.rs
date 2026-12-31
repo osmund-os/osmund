@@ -4,9 +4,11 @@
 //! Tailscale-only SSH/MCP networking, Btrfs GRUB auto-rollback, 0%-idle 4-tier `osmund-llm` routing,
 //! deferred-restart self-healing, and deterministic provisioning.
 
+pub mod browser;
 pub mod btrfs;
 pub mod delta;
 pub mod doctor;
+pub mod egress;
 pub mod lifecycle;
 pub mod llm;
 pub mod mcp;

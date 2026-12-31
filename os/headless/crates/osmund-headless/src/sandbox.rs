@@ -473,6 +473,84 @@ pub fn build_headless_gpui_plan(
     }
 }
 
+/// Per-agent transient systemd cgroup v2 resource limits (`osmund-agent-<id>.scope`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AgentCgroupScopeSpec {
+    pub memory_max_mb: u64,
+    pub cpu_quota_percent: u32,
+    pub tasks_max: u32,
+    pub slice: String,
+}
+
+impl Default for AgentCgroupScopeSpec {
+    fn default() -> Self {
+        Self {
+            memory_max_mb: 512,
+            cpu_quota_percent: 100,
+            tasks_max: 128,
+            slice: "osmund-agent.slice".into(),
+        }
+    }
+}
+
+/// Wraps a `SandboxConfig` inside a per-agent transient systemd cgroup v2 scope (`systemd-run --scope`)
+/// so a runaway browser tab or scraper is OOM-isolated without impacting sibling agents or the host.
+pub fn build_scoped_bwrap_plan(
+    cfg: &SandboxConfig,
+    scope: &AgentCgroupScopeSpec,
+) -> Result<SandboxPlan, String> {
+    let inner = build_bwrap_plan(cfg)?;
+    let unit_name = format!("osmund-agent-{}.scope", cfg.agent_id);
+    let mut args = vec![
+        "--scope".to_string(),
+        "--quiet".to_string(),
+        format!("--unit={unit_name}"),
+        format!("--slice={}", scope.slice),
+        "-p".to_string(),
+        format!("MemoryMax={}M", scope.memory_max_mb.clamp(64, 65_536)),
+        "-p".to_string(),
+        format!("CPUQuota={}%", scope.cpu_quota_percent.clamp(10, 1600)),
+        "-p".to_string(),
+        format!("TasksMax={}", scope.tasks_max.clamp(16, 4096)),
+        "--".to_string(),
+        inner.program,
+    ];
+    args.extend(inner.args);
+    let mut guarantees = inner.guarantees;
+    guarantees.push(format!("cgroup-scope:{unit_name}"));
+    Ok(SandboxPlan {
+        program: "systemd-run".into(),
+        args,
+        stripped_env_keys: inner.stripped_env_keys,
+        guarantees,
+    })
+}
+
+/// Builds a shell-free copy-on-write reflink ephemeral workspace command (`cp --reflink=auto -a`)
+/// so agents get instant (<1 ms, 0 extra disk on Btrfs) clean-room workspaces per task.
+pub fn build_reflink_workspace_cmd(
+    base_dir: &str,
+    ephemeral_dir: &str,
+) -> Result<SandboxPlan, String> {
+    validate_safe_abs_path(base_dir, "base_dir")?;
+    validate_safe_abs_path(ephemeral_dir, "ephemeral_dir")?;
+    if base_dir == ephemeral_dir {
+        return Err("ephemeral workspace path must differ from base_dir".into());
+    }
+    Ok(SandboxPlan {
+        program: "cp".into(),
+        args: vec![
+            "--reflink=auto".into(),
+            "-a".into(),
+            "--".into(),
+            base_dir.into(),
+            ephemeral_dir.into(),
+        ],
+        stripped_env_keys: Vec::new(),
+        guarantees: vec!["copy-on-write-reflink".into()],
+    })
+}
+
 /// Launch specification for an isolated per-agent Chromium/Brave browser bound strictly to loopback CDP.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct IsolatedBrowserPlan {
@@ -890,5 +968,31 @@ mod tests {
         guarded.gate_mut().mark_armed(1000);
         assert!(guarded.click(1001, "e1", false, false).is_ok());
         assert!(guarded.stop().is_ok());
+    }
+
+    #[test]
+    fn scoped_bwrap_and_reflink_workspace_plans_enforce_cgroup_limits() {
+        let cfg = SandboxConfig::minimal(
+            "scraper-07",
+            "/var/lib/osmund-agents/scraper-07/workspace",
+            vec!["chromium".into()],
+        );
+        let plan = build_scoped_bwrap_plan(&cfg, &AgentCgroupScopeSpec::default()).unwrap();
+        assert_eq!(plan.program, "systemd-run");
+        assert!(plan
+            .args
+            .iter()
+            .any(|a| a == "--unit=osmund-agent-scraper-07.scope"));
+        assert!(plan.args.iter().any(|a| a == "MemoryMax=512M"));
+        assert!(plan.args.iter().any(|a| a == "bwrap"));
+
+        let reflink = build_reflink_workspace_cmd(
+            "/var/lib/osmund-agents/base",
+            "/var/lib/osmund-agents/scraper-07/ephemeral",
+        )
+        .unwrap();
+        assert_eq!(reflink.program, "cp");
+        assert!(reflink.args.contains(&"--reflink=auto".to_string()));
+        assert!(build_reflink_workspace_cmd("/var/lib/a", "/var/lib/a").is_err());
     }
 }
