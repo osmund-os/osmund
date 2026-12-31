@@ -1303,6 +1303,38 @@ pub extern "win64" fn IsWindowEnabled(_hwnd: usize) -> i32 { 1 }
 pub extern "win64" fn IsZoomed(_hwnd: usize) -> i32 { 0 }
 pub extern "win64" fn SetForegroundWindow(_hwnd: usize) -> i32 { 1 }
 pub extern "win64" fn BringWindowToTop(_hwnd: usize) -> i32 { 1 }
+pub extern "win64" fn MsgWaitForMultipleObjects(
+    count: u32,
+    handles: *const usize,
+    wait_all: i32,
+    ms: u32,
+    _wake_mask: u32,
+) -> u32 {
+    if count > 0 && !handles.is_null() {
+        let slice = unsafe { std::slice::from_raw_parts(handles, count as usize) };
+        let rc = obuntu_win_runtime::WinRuntime::global().handles.wait_multiple(
+            slice,
+            wait_all != 0,
+            obuntu_win_runtime::peb_teb::current_tid(),
+            ms.min(20),
+        );
+        if rc != 0x0000_0102 {
+            return rc;
+        }
+    }
+    count // WAIT_OBJECT_0 + nCount => message available
+}
+
+pub extern "win64" fn MsgWaitForMultipleObjectsEx(
+    count: u32,
+    handles: *const usize,
+    ms: u32,
+    wake_mask: u32,
+    flags: u32,
+) -> u32 {
+    MsgWaitForMultipleObjects(count, handles, (flags & 1) as i32, ms, wake_mask)
+}
+
 pub extern "win64" fn RedrawWindow(hwnd: usize, rc: *const Rect, _rgn: usize, flags: u32) -> i32 {
     if hwnd == 0 {
         return 0;
@@ -1410,17 +1442,33 @@ pub extern "win64" fn CreateDIBSection(
     _hsection: usize,
     _offset: u32,
 ) -> usize {
-    let (w, h, bpp, top_down) = if !pbmi.is_null() {
+    let (w, h, bpp, top_down, palette) = if !pbmi.is_null() {
         unsafe {
+            let bi_size = (pbmi as *const u32).read_unaligned().clamp(40, 256) as usize;
             let bi_w = (pbmi.add(4) as *const i32).read_unaligned().unsigned_abs().max(1);
             let bi_h_raw = (pbmi.add(8) as *const i32).read_unaligned();
             let bi_h = bi_h_raw.unsigned_abs().max(1);
             let bi_bpp = (pbmi.add(14) as *const u16).read_unaligned();
-            let bpp = if bi_bpp == 24 { 24 } else { 32 };
-            (bi_w.min(4096) as usize, bi_h.min(4096) as usize, bpp, bi_h_raw < 0)
+            let bpp = match bi_bpp {
+                8 => 8usize,
+                24 => 24usize,
+                _ => 32usize,
+            };
+            let mut pal = Vec::new();
+            if bpp == 8 {
+                let clr_used = (pbmi.add(32) as *const u32).read_unaligned();
+                let n = if clr_used == 0 || clr_used > 256 { 256usize } else { clr_used as usize };
+                pal.reserve(n);
+                for i in 0..n {
+                    let q = pbmi.add(bi_size + i * 4);
+                    // RGBQUAD: B, G, R, reserved
+                    pal.push([*q.add(2), *q.add(1), *q, 255]);
+                }
+            }
+            (bi_w.min(4096) as usize, bi_h.min(4096) as usize, bpp, bi_h_raw < 0, pal)
         }
     } else {
-        (64, 64, 32, true)
+        (64, 64, 32, true, Vec::new())
     };
     let stride = ((w * bpp + 31) / 32) * 4;
     let total = stride.saturating_mul(h).max(64);
@@ -1429,7 +1477,7 @@ pub extern "win64" fn CreateDIBSection(
         unsafe { *ppv_bits = bits };
     }
     let _ = &NEXT_DIB;
-    crate::register_dib_bitmap(w as u32, h as u32, bpp as u16, bits as usize, top_down)
+    crate::register_dib_bitmap(w as u32, h as u32, bpp as u16, palette, bits as usize, top_down)
 }
 
 pub extern "win64" fn CreateBitmap(w: i32, h: i32, _planes: u32, _bpp: u32, _bits: *const u8) -> usize {
@@ -1858,6 +1906,8 @@ pub fn register_symbols(reg: &SymbolRegistry) {
             ("SetForegroundWindow", SetForegroundWindow as *const () as usize),
             ("BringWindowToTop", BringWindowToTop as *const () as usize),
             ("RedrawWindow", RedrawWindow as *const () as usize),
+            ("MsgWaitForMultipleObjects", MsgWaitForMultipleObjects as *const () as usize),
+            ("MsgWaitForMultipleObjectsEx", MsgWaitForMultipleObjectsEx as *const () as usize),
             ("SetPropW", SetPropW as *const () as usize),
             ("GetPropW", GetPropW as *const () as usize),
             ("RemovePropW", RemovePropW as *const () as usize),

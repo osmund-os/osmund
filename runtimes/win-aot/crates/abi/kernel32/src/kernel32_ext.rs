@@ -408,6 +408,87 @@ pub extern "win64" fn ResumeThread(_h: usize) -> u32 { 0 }
 pub extern "win64" fn SuspendThread(_h: usize) -> u32 { 0 }
 pub extern "win64" fn GetThreadPriority(_h: usize) -> i32 { 0 }
 pub extern "win64" fn SetThreadPriority(_h: usize, _p: i32) -> i32 { 1 }
+pub extern "win64" fn FindFirstChangeNotificationW(
+    _path: *const u16,
+    _watch_subtree: i32,
+    _filter: u32,
+) -> usize {
+    let ev = obuntu_win_runtime::handles::WaitableSignal::new_event(true, false);
+    WinRuntime::global().handles.insert(obuntu_win_runtime::handles::KernelObject::Signal(ev))
+}
+pub extern "win64" fn FindFirstChangeNotificationA(
+    _path: *const u8,
+    watch_subtree: i32,
+    filter: u32,
+) -> usize {
+    FindFirstChangeNotificationW(std::ptr::null(), watch_subtree, filter)
+}
+pub extern "win64" fn FindNextChangeNotification(_h: usize) -> i32 { 1 }
+pub extern "win64" fn FindCloseChangeNotification(h: usize) -> i32 {
+    if WinRuntime::global().handles.close(h) { 1 } else { 0 }
+}
+
+struct ThreadpoolWorkItem {
+    cb: usize,
+    ctx: usize,
+    done: std::sync::Arc<obuntu_win_runtime::handles::WaitableSignal>,
+}
+
+static TP_WORKS: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<usize, ThreadpoolWorkItem>>> =
+    std::sync::OnceLock::new();
+static NEXT_TP_WORK: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0x7900_0001);
+
+pub extern "win64" fn CreateThreadpoolWork(cb: usize, ctx: usize, _env: *mut c_void) -> usize {
+    let id = NEXT_TP_WORK.fetch_add(4, Ordering::Relaxed);
+    let item = ThreadpoolWorkItem {
+        cb,
+        ctx,
+        done: obuntu_win_runtime::handles::WaitableSignal::new_event(true, true),
+    };
+    TP_WORKS.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new())).lock().unwrap().insert(id, item);
+    id
+}
+
+pub extern "win64" fn SubmitThreadpoolWork(work: usize) {
+    let item_opt = TP_WORKS
+        .get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
+        .lock()
+        .unwrap()
+        .get(&work)
+        .map(|w| (w.cb, w.ctx, w.done.clone()));
+    if let Some((cb, ctx, done)) = item_opt {
+        if cb == 0 { return; }
+        let _ = done.reset_event();
+        let rt = WinRuntime::global();
+        let peb_addr = rt.peb_addr();
+        let pid = rt.pid;
+        std::thread::spawn(move || {
+            let _ = obuntu_win_runtime::peb_teb::init_thread_teb(peb_addr, pid);
+            let f: extern "win64" fn(usize, usize, usize) = unsafe { std::mem::transmute(cb) };
+            f(0, ctx, work);
+            let _ = done.set_event();
+        });
+    }
+}
+
+pub extern "win64" fn WaitForThreadpoolWorkCallbacks(work: usize, _cancel: i32) {
+    let done = TP_WORKS
+        .get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
+        .lock()
+        .unwrap()
+        .get(&work)
+        .map(|w| w.done.clone());
+    if let Some(d) = done {
+        let _ = d.wait(obuntu_win_runtime::peb_teb::current_tid(), 10_000);
+    }
+}
+
+pub extern "win64" fn CloseThreadpoolWork(work: usize) {
+    if let Some(m) = TP_WORKS.get() {
+        m.lock().unwrap().remove(&work);
+    }
+}
+
 pub extern "win64" fn WaitForSingleObjectEx(h: usize, ms: u32, _alert: i32) -> u32 {
     crate::kernel32_impl::WaitForSingleObject(h, ms)
 }
@@ -1429,7 +1510,7 @@ pub extern "win64" fn OpenThreadToken(_t: usize, _acc: u32, _self: i32, tok: *mu
     OpenProcessToken(0, _acc, tok)
 }
 pub extern "win64" fn LookupPrivilegeValueW(_sys: *const u16, _name: *const u16, luid: *mut u64) -> i32 {
-    if !luid.is_null() { unsafe { *luid = 1 }; }
+    if !luid.is_null() { unsafe { luid.write_unaligned(1) }; }
     1
 }
 pub extern "win64" fn AdjustTokenPrivileges(_t: usize, _d: i32, _n: usize, _bl: u32, _p: usize, _rl: usize) -> i32 { 1 }
@@ -1503,6 +1584,14 @@ pub fn register_symbols(reg: &SymbolRegistry) {
         ("GetThreadPriority", GetThreadPriority as *const () as usize),
         ("SetThreadPriority", SetThreadPriority as *const () as usize),
         ("WaitForSingleObjectEx", WaitForSingleObjectEx as *const () as usize),
+        ("FindFirstChangeNotificationW", FindFirstChangeNotificationW as *const () as usize),
+        ("FindFirstChangeNotificationA", FindFirstChangeNotificationA as *const () as usize),
+        ("FindNextChangeNotification", FindNextChangeNotification as *const () as usize),
+        ("FindCloseChangeNotification", FindCloseChangeNotification as *const () as usize),
+        ("CreateThreadpoolWork", CreateThreadpoolWork as *const () as usize),
+        ("SubmitThreadpoolWork", SubmitThreadpoolWork as *const () as usize),
+        ("WaitForThreadpoolWorkCallbacks", WaitForThreadpoolWorkCallbacks as *const () as usize),
+        ("CloseThreadpoolWork", CloseThreadpoolWork as *const () as usize),
         ("OpenEventW", OpenEventW as *const () as usize),
         ("OpenFileMappingW", OpenFileMappingW as *const () as usize),
         ("DuplicateHandle", DuplicateHandle as *const () as usize),

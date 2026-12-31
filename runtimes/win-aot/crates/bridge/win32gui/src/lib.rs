@@ -249,17 +249,29 @@ enum GdiObject {
     Brush { color_rgb: u32 },
     Pen { color_rgb: u32, width: i32 },
     Font { height: u32 },
-    Bitmap { width: u32, height: u32, bpp: u16, rgba: Vec<u8>, dib_bits: Option<usize>, top_down: bool },
+    Bitmap { width: u32, height: u32, bpp: u16, palette: Vec<[u8; 4]>, rgba: Vec<u8>, dib_bits: Option<usize>, top_down: bool },
 }
 
-pub(crate) fn register_dib_bitmap(w: u32, h: u32, bpp: u16, bits: usize, top_down: bool) -> usize {
+pub(crate) fn register_dib_bitmap(
+    w: u32,
+    h: u32,
+    bpp: u16,
+    palette: Vec<[u8; 4]>,
+    bits: usize,
+    top_down: bool,
+) -> usize {
     let mut g = gui().lock().unwrap();
     let id = g.next_gdi;
     g.next_gdi += 4;
+    let norm_bpp = match bpp {
+        8 | 16 | 24 | 32 => bpp,
+        _ => 32,
+    };
     g.gdi_objs.insert(id, GdiObject::Bitmap {
         width: w,
         height: h,
-        bpp: if bpp == 24 { 24 } else { 32 },
+        bpp: norm_bpp,
+        palette,
         rgba: Vec::new(),
         dib_bits: Some(bits),
         top_down,
@@ -276,6 +288,7 @@ pub(crate) fn register_plain_bitmap(w: u32, h: u32) -> usize {
         width: w,
         height: h,
         bpp: 32,
+        palette: Vec::new(),
         rgba: Vec::new(),
         dib_bits: None,
         top_down: true,
@@ -291,6 +304,7 @@ pub(crate) fn register_rgba_bitmap(w: u32, h: u32, rgba: Vec<u8>) -> usize {
         width: w,
         height: h,
         bpp: 32,
+        palette: Vec::new(),
         rgba,
         dib_bits: None,
         top_down: true,
@@ -300,7 +314,7 @@ pub(crate) fn register_rgba_bitmap(w: u32, h: u32, rgba: Vec<u8>) -> usize {
 
 pub(crate) fn snapshot_hbitmap_rgba(hbm: usize) -> Option<(u32, u32, Vec<u8>)> {
     let g = gui().lock().unwrap();
-    let Some(GdiObject::Bitmap { width, height, bpp, rgba, dib_bits, top_down }) = g.gdi_objs.get(&hbm) else {
+    let Some(GdiObject::Bitmap { width, height, bpp, palette, rgba, dib_bits, top_down }) = g.gdi_objs.get(&hbm) else {
         return None;
     };
     let (w, h, bpp) = (*width, *height, *bpp);
@@ -311,7 +325,20 @@ pub(crate) fn snapshot_hbitmap_rgba(hbm: usize) -> Option<(u32, u32, Vec<u8>)> {
         if *ptr != 0 {
             let p = *ptr as *const u8;
             let mut out = vec![0u8; (w as usize) * (h as usize) * 4];
-            if bpp == 24 {
+            if bpp == 8 {
+                let stride = ((w as usize) + 3) & !3;
+                for y in 0..(h as usize) {
+                    let sy = if *top_down { y } else { (h as usize) - 1 - y };
+                    let s_row = sy * stride;
+                    let d_row = y * (w as usize) * 4;
+                    for x in 0..(w as usize) {
+                        let idx = unsafe { *p.add(s_row + x) } as usize;
+                        let px = palette.get(idx).copied().unwrap_or([idx as u8, idx as u8, idx as u8, 255]);
+                        let doff = d_row + x * 4;
+                        out[doff..doff + 4].copy_from_slice(&px);
+                    }
+                }
+            } else if bpp == 24 {
                 let stride = ((w as usize) * 3 + 3) & !3;
                 for y in 0..(h as usize) {
                     let sy = if *top_down { y } else { (h as usize) - 1 - y };
@@ -970,6 +997,14 @@ fn composite_children_into_toplevel(g: &mut GuiState, toplevel_hwnd: usize) {
     // Pass 1: App-painted child canvases (Scintilla editor, SumatraPDF canvas, custom GDI/GDI+ views)
     for c in &children {
         if c.app_painted && !c.rgba.is_empty() {
+            let mut draw_y = c.abs_y;
+            let low = c.class_name.to_ascii_lowercase();
+            if low.contains("tab") && draw_y < client_y0 + osmund_theme::spx(30) && children.iter().any(|o| {
+                let ol = o.class_name.to_ascii_lowercase();
+                (ol.contains("toolbar") || ol.contains("rebar")) && o.abs_y <= client_y0 + 4
+            }) {
+                draw_y = client_y0 + osmund_theme::spx(34);
+            }
             blit_rgba_rows(
                 &c.rgba,
                 c.w,
@@ -978,7 +1013,7 @@ fn composite_children_into_toplevel(g: &mut GuiState, toplevel_hwnd: usize) {
                 tw,
                 th,
                 c.abs_x,
-                c.abs_y,
+                draw_y,
                 c.w as i32,
                 c.h as i32,
                 0,
@@ -1504,17 +1539,24 @@ pub(crate) fn blit_dc_scaled(
         return 1;
     }
     enum SrcKind {
-        Dib { ptr: *const u8, w: u32, h: u32, bpp: u16, top_down: bool },
+        Dib { ptr: *const u8, w: u32, h: u32, bpp: u16, palette: Vec<[u8; 4]>, top_down: bool },
         Bitmap { id: usize, w: u32, h: u32 },
         Window { hwnd: usize, w: u32, h: u32 },
     }
     let src = {
         let Some(sdc) = g.dcs.get(&src_hdc) else { return 0 };
         let bmp_id = sdc.selected_bitmap;
-        if let Some(GdiObject::Bitmap { width, height, bpp, rgba, dib_bits, top_down }) = g.gdi_objs.get(&bmp_id) {
+        if let Some(GdiObject::Bitmap { width, height, bpp, palette, rgba, dib_bits, top_down }) = g.gdi_objs.get(&bmp_id) {
             if let Some(ptr) = dib_bits {
                 if *ptr == 0 { return 1; }
-                SrcKind::Dib { ptr: *ptr as *const u8, w: *width, h: *height, bpp: *bpp, top_down: *top_down }
+                SrcKind::Dib {
+                    ptr: *ptr as *const u8,
+                    w: *width,
+                    h: *height,
+                    bpp: *bpp,
+                    palette: if *bpp == 8 { palette.clone() } else { Vec::new() },
+                    top_down: *top_down,
+                }
             } else if !rgba.is_empty() {
                 SrcKind::Bitmap { id: bmp_id, w: *width, h: *height }
             } else {
@@ -1532,8 +1574,32 @@ pub(crate) fn blit_dc_scaled(
         }
     };
 
-    // Helper: blit source 24bpp/32bpp DIB pixels into a destination RGBA buffer (1:1 SWAR fast-path or scaled)
-    let blit_dib_into = |dst_buf: &mut [u8], d_w: u32, d_h: u32, ptr: *const u8, sw: u32, sh: u32, bpp: u16, top_down: bool| {
+    // Helper: blit source 8bpp/24bpp/32bpp DIB pixels into a destination RGBA buffer (1:1 SWAR fast-path or scaled)
+    let blit_dib_into = |dst_buf: &mut [u8], d_w: u32, d_h: u32, ptr: *const u8, sw: u32, sh: u32, bpp: u16, pal: &[[u8; 4]], top_down: bool| {
+        if bpp == 8 {
+            let stride8 = ((sw as usize) + 3) & !3;
+            let x0 = dx.clamp(0, d_w as i32);
+            let x1 = (dx + dw_req).clamp(0, d_w as i32);
+            let y0 = dy.clamp(0, d_h as i32);
+            let y1 = (dy + dh_req).clamp(0, d_h as i32);
+            for yy in y0..y1 {
+                let syy = sy + ((((yy - dy) as i64) * (sh_req as i64)) / (dh_req as i64)) as i32;
+                if syy < 0 || syy >= sh as i32 { continue; }
+                let src_row = if top_down { syy as usize } else { (sh as usize) - 1 - (syy as usize) };
+                let s_row_off = src_row * stride8;
+                for xx in x0..x1 {
+                    let sxx = sx + ((((xx - dx) as i64) * (sw_req as i64)) / (dw_req as i64)) as i32;
+                    if sxx < 0 || sxx >= sw as i32 { continue; }
+                    let idx = unsafe { *ptr.add(s_row_off + sxx as usize) } as usize;
+                    let px = pal.get(idx).copied().unwrap_or([idx as u8, idx as u8, idx as u8, 255]);
+                    let d_off = ((yy as usize) * (d_w as usize) + xx as usize) * 4;
+                    if d_off + 4 <= dst_buf.len() {
+                        dst_buf[d_off..d_off + 4].copy_from_slice(&px);
+                    }
+                }
+            }
+            return;
+        }
         if bpp == 24 {
             let stride24 = ((sw as usize) * 3 + 3) & !3;
             let x0 = dx.clamp(0, d_w as i32);
@@ -1664,8 +1730,8 @@ pub(crate) fn blit_dc_scaled(
                 rgba.resize(want, 0);
             }
             match src {
-                SrcKind::Dib { ptr, w: sw, h: sh, bpp, top_down } => {
-                    blit_dib_into(rgba, dw, dh, ptr, sw, sh, bpp, top_down);
+                SrcKind::Dib { ptr, w: sw, h: sh, bpp, ref palette, top_down } => {
+                    blit_dib_into(rgba, dw, dh, ptr, sw, sh, bpp, palette, top_down);
                 }
                 _ => {
                     if let Some((sbuf, sw, sh)) = src_snapshot {
@@ -1699,10 +1765,10 @@ pub(crate) fn blit_dc_scaled(
     }
 
     match src {
-        SrcKind::Dib { ptr, w: sw, h: sh, bpp, top_down } => {
+        SrcKind::Dib { ptr, w: sw, h: sh, bpp, ref palette, top_down } => {
             if let Some(dw) = g.windows.get_mut(&dst_hwnd) {
                 let (d_w, d_h) = (dw.width, dw.height);
-                blit_dib_into(&mut dw.rgba, d_w, d_h, ptr, sw, sh, bpp, top_down);
+                blit_dib_into(&mut dw.rgba, d_w, d_h, ptr, sw, sh, bpp, palette, top_down);
                 if let Some(wl) = dw.wayland.as_mut() {
                     let _ = wl.present_rgba(dw.width, dw.height, &dw.rgba);
                 }
@@ -1813,6 +1879,8 @@ pub(crate) struct ControlData {
     pub tree_selected: usize,
     pub lv_columns: Vec<(String, i32)>,
     pub lv_rows: Vec<Vec<String>>,
+    pub lv_lparams: Vec<isize>,
+    pub lv_callback: bool,
     pub tabs: Vec<String>,
     pub tab_sel: isize,
     /// Toolbar buttons: `(id_cmd, width_px, is_sep)` for `ToolbarWindow32` (`TB_ADDBUTTONS` / `TB_GETITEMRECT` / `TB_GETRECT`).
@@ -1833,6 +1901,8 @@ impl Default for ControlData {
             tree_selected: 0,
             lv_columns: Vec::new(),
             lv_rows: Vec::new(),
+            lv_lparams: Vec::new(),
+            lv_callback: false,
             tabs: Vec::new(),
             tab_sel: 0,
             tb_buttons: Vec::new(),
@@ -3778,17 +3848,21 @@ pub extern "win64" fn DefWindowProcW(hwnd: usize, message: u32, wparam: usize, l
                 let mut g = gui().lock().unwrap();
                 let (parent, ctrl_id) = g.windows.get(&hwnd).map(|w| (w.parent, w.ctrl_id)).unwrap_or((0, 0));
                 let c = g.controls.entry(hwnd).or_default();
+                if is_callback {
+                    c.lv_callback = true;
+                }
                 let idx = if i_item < 0 || (i_item as usize) >= c.lv_rows.len() {
                     c.lv_rows.push(vec![txt]);
+                    c.lv_lparams.push(item_lparam);
                     c.lv_rows.len() - 1
                 } else {
                     c.lv_rows.insert(i_item as usize, vec![txt]);
+                    c.lv_lparams.insert(i_item as usize, item_lparam);
                     i_item as usize
                 };
                 (idx, parent, ctrl_id, c.lv_columns.len().max(1).min(8))
             };
-            // Resolve LPSTR_TEXTCALLBACK items immediately via WM_NOTIFY(LVN_GETDISPINFOW = -177)
-            // so real file managers like 7-Zip (`7zFM.exe`) display live files, folders & sizes!
+            // Resolve LPSTR_TEXTCALLBACK items via WM_NOTIFY(LVN_GETDISPINFOW = -177)
             if is_callback && parent != 0 && idx < 128 {
                 let mut row_vals = Vec::with_capacity(col_count);
                 for sub in 0..col_count {
@@ -3796,15 +3870,15 @@ pub extern "win64" fn DefWindowProcW(hwnd: usize, message: u32, wparam: usize, l
                     let mut nmlv = [0u8; 128];
                     unsafe {
                         let p = nmlv.as_mut_ptr();
-                        *(p as *mut usize) = hwnd;                         // NMHDR.hwndFrom
-                        *(p.add(8) as *mut usize) = ctrl_id;               // NMHDR.idFrom
-                        *(p.add(16) as *mut u32) = (-177i32) as u32;       // LVN_GETDISPINFOW
-                        *(p.add(24) as *mut u32) = 0x0001;                 // LVIF_TEXT
-                        *(p.add(28) as *mut i32) = idx as i32;             // iItem
-                        *(p.add(32) as *mut i32) = sub as i32;             // iSubItem
-                        *(p.add(48) as *mut usize) = text_buf.as_mut_ptr() as usize; // pszText
-                        *(p.add(56) as *mut i32) = 260;                    // cchTextMax
-                        *(p.add(64) as *mut isize) = item_lparam;          // lParam
+                        *(p as *mut usize) = hwnd;
+                        *(p.add(8) as *mut usize) = ctrl_id;
+                        *(p.add(16) as *mut u32) = (-177i32) as u32;
+                        *(p.add(24) as *mut u32) = 0x0001;
+                        *(p.add(28) as *mut i32) = idx as i32;
+                        *(p.add(32) as *mut i32) = sub as i32;
+                        *(p.add(48) as *mut usize) = text_buf.as_mut_ptr() as usize;
+                        *(p.add(56) as *mut i32) = 260;
+                        *(p.add(64) as *mut isize) = item_lparam;
                     }
                     let _ = SendMessageW(parent, 0x004E /* WM_NOTIFY */, ctrl_id, nmlv.as_mut_ptr() as isize);
                     let out_ptr = unsafe { *(nmlv.as_ptr().add(48) as *const usize) };
@@ -3823,6 +3897,11 @@ pub extern "win64" fn DefWindowProcW(hwnd: usize, message: u32, wparam: usize, l
                 }
             }
             idx as isize
+        }
+        // LVM_SORTITEMS (0x1030) — refresh callback item text after apps like 7zFM finish populating & sorting!
+        0x1030 => {
+            refresh_listview_callbacks(hwnd);
+            1
         }
         // LVM_SETITEMCOUNT (0x102F) — virtual ListView (LVS_OWNERDATA)
         0x102F => {
@@ -3902,6 +3981,7 @@ pub extern "win64" fn DefWindowProcW(hwnd: usize, message: u32, wparam: usize, l
             let mut g = gui().lock().unwrap();
             let c = g.controls.entry(hwnd).or_default();
             c.lv_rows.clear();
+            c.lv_lparams.clear();
             c.cur_sel = -1;
             1
         }
@@ -3936,6 +4016,56 @@ pub extern "win64" fn DefWindowProcW(hwnd: usize, message: u32, wparam: usize, l
     }
 }
 
+fn refresh_listview_callbacks(hwnd: usize) {
+    let (parent, ctrl_id, col_count, lparams) = {
+        let g = gui().lock().unwrap();
+        let Some(w) = g.windows.get(&hwnd) else { return };
+        let Some(c) = g.controls.get(&hwnd) else { return };
+        if !c.lv_callback || c.lv_rows.is_empty() || w.parent == 0 {
+            return;
+        }
+        (w.parent, w.ctrl_id, c.lv_columns.len().max(1).min(8), c.lv_lparams.clone())
+    };
+    let n = lparams.len().min(64);
+    let mut updated = Vec::with_capacity(n);
+    for (idx, &lp) in lparams.iter().take(n).enumerate() {
+        let mut row_vals = Vec::with_capacity(col_count);
+        for sub in 0..col_count {
+            let mut text_buf = [0u16; 260];
+            let mut nmlv = [0u8; 128];
+            unsafe {
+                let p = nmlv.as_mut_ptr();
+                *(p as *mut usize) = hwnd;
+                *(p.add(8) as *mut usize) = ctrl_id;
+                *(p.add(16) as *mut u32) = (-177i32) as u32; // LVN_GETDISPINFOW
+                *(p.add(24) as *mut u32) = 0x0001;           // LVIF_TEXT
+                *(p.add(28) as *mut i32) = idx as i32;
+                *(p.add(32) as *mut i32) = sub as i32;
+                *(p.add(48) as *mut usize) = text_buf.as_mut_ptr() as usize;
+                *(p.add(56) as *mut i32) = 260;
+                *(p.add(64) as *mut isize) = lp;
+            }
+            let _ = SendMessageW(parent, 0x004E /* WM_NOTIFY */, ctrl_id, nmlv.as_mut_ptr() as isize);
+            let out_ptr = unsafe { *(nmlv.as_ptr().add(48) as *const usize) };
+            let s = if is_valid_win_ptr(out_ptr) {
+                unsafe { read_utf16z(out_ptr as *const u16) }
+            } else {
+                String::new()
+            };
+            row_vals.push(s);
+        }
+        updated.push(row_vals);
+    }
+    let mut g = gui().lock().unwrap();
+    if let Some(c) = g.controls.get_mut(&hwnd) {
+        for (idx, row) in updated.into_iter().enumerate() {
+            if idx < c.lv_rows.len() {
+                c.lv_rows[idx] = row;
+            }
+        }
+    }
+}
+
 pub extern "win64" fn BeginPaint(hwnd: usize, ps: *mut PaintStruct) -> usize {
     let hdc = GetDC(hwnd);
     let mut rc = Rect::default();
@@ -3953,30 +4083,37 @@ pub extern "win64" fn BeginPaint(hwnd: usize, ps: *mut PaintStruct) -> usize {
 
 pub extern "win64" fn EndPaint(hwnd: usize, ps: *const PaintStruct) -> i32 {
     // Commit rendered RGBA pixels (including nested child paints!) directly to native Wayland!
-    let mut g = gui().lock().unwrap();
-    if let Some(win) = g.windows.get_mut(&hwnd) {
-        win.needs_paint = false;
-    }
-    let top_hwnd = find_toplevel_ancestor(&g, hwnd);
-    let top_ok = g
-        .windows
-        .get(&top_hwnd)
-        .map(|w| w.parent == 0 && w.width >= 200 && w.height >= 120 && w.visible)
-        .unwrap_or(false);
-    if top_ok {
-        composite_children_into_toplevel(&mut g, top_hwnd);
-        if let Some(win) = g.windows.get_mut(&top_hwnd) {
-            if let Some(wl) = win.wayland.as_mut() {
-                let _ = wl.present_rgba(win.width, win.height, &win.rgba);
+    let (top_hwnd, should_capture) = {
+        let mut g = gui().lock().unwrap();
+        let is_big_paint = g
+            .windows
+            .get_mut(&hwnd)
+            .map(|win| {
+                win.needs_paint = false;
+                win.parent == 0 || (win.width >= 240 && win.height >= 160)
+            })
+            .unwrap_or(false);
+        let top_hwnd = find_toplevel_ancestor(&g, hwnd);
+        let top_ok = g
+            .windows
+            .get(&top_hwnd)
+            .map(|w| w.parent == 0 && w.width >= 200 && w.height >= 120 && w.visible)
+            .unwrap_or(false);
+        if top_ok {
+            composite_children_into_toplevel(&mut g, top_hwnd);
+            if let Some(win) = g.windows.get_mut(&top_hwnd) {
+                if let Some(wl) = win.wayland.as_mut() {
+                    let _ = wl.present_rgba(win.width, win.height, &win.rgba);
+                }
             }
         }
-    }
-    drop(g);
+        (top_hwnd, top_ok && is_big_paint)
+    };
     if !ps.is_null() {
         let hdc = unsafe { (*ps).hdc };
         ReleaseDC(hwnd, hdc);
     }
-    if top_ok {
+    if should_capture {
         write_capture_png_atomic(top_hwnd);
     }
     1
@@ -4181,6 +4318,7 @@ pub extern "win64" fn CreateCompatibleBitmap(_hdc: usize, width: i32, height: i3
             width: w,
             height: h,
             bpp: 32,
+            palette: Vec::new(),
             rgba: Vec::new(),
             dib_bits: None,
             top_down: true,
@@ -5155,6 +5293,87 @@ mod tests {
 
         DestroyWindow(tb);
         DestroyWindow(cb);
+        DestroyWindow(hwnd);
+    }
+
+    #[test]
+    fn dib8_palettized_double_buffer_bitblt_and_listview_callback_work() {
+        let _guard = GUI_TEST_LOCK.lock().unwrap();
+        // 1. 8bpp palettized CreateDIBSection (MuPDF monochrome PDF path) -> Memory DC -> Window DC
+        let cls: Vec<u16> = "OsmundDib8Test\0".encode_utf16().collect();
+        let ttl: Vec<u16> = "Dib8\0".encode_utf16().collect();
+        let hwnd = CreateWindowExW(0, cls.as_ptr(), ttl.as_ptr(), 0x00CF_0000, 0, 0, 64, 64, 0, 0, 0, 0);
+        // BITMAPINFOHEADER (40B) + 256 * RGBQUAD (1024B)
+        let mut bmi = vec![0u8; 40 + 256 * 4];
+        unsafe {
+            (bmi.as_mut_ptr() as *mut u32).write_unaligned(40);
+            (bmi.as_mut_ptr().add(4) as *mut i32).write_unaligned(4);   // width = 4
+            (bmi.as_mut_ptr().add(8) as *mut i32).write_unaligned(-4);  // top-down height = 4
+            (bmi.as_mut_ptr().add(12) as *mut u16).write_unaligned(1);  // planes
+            (bmi.as_mut_ptr().add(14) as *mut u16).write_unaligned(8);  // 8bpp!
+            (bmi.as_mut_ptr().add(32) as *mut u32).write_unaligned(256);
+            // Palette[1] = OSmund Scarlet (#C8102E => B=0x2E, G=0x10, R=0xC8)
+            bmi[40 + 4] = 0x2E;
+            bmi[40 + 5] = 0x10;
+            bmi[40 + 6] = 0xC8;
+        }
+        let mut bits: *mut u8 = std::ptr::null_mut();
+        let hbm_dib = gui_ext::CreateDIBSection(0, bmi.as_ptr(), 0, &mut bits, 0, 0);
+        assert!(hbm_dib != 0 && !bits.is_null());
+        unsafe { std::ptr::write_bytes(bits, 1, 16); } // All 4x4 pixels = palette index 1 (Scarlet)
+
+        let dc_dib = CreateCompatibleDC(0);
+        SelectObject(dc_dib, hbm_dib);
+        let dc_mem = CreateCompatibleDC(0);
+        let hbm_mem = CreateCompatibleBitmap(0, 16, 16);
+        SelectObject(dc_mem, hbm_mem);
+        // Blit 8bpp DIB -> offscreen Memory DC -> Window DC
+        assert_eq!(gui_ext::BitBlt(dc_mem, 2, 2, 4, 4, dc_dib, 0, 0, 0x00CC_0020), 1);
+        let dc_win = GetDC(hwnd);
+        assert_eq!(gui_ext::BitBlt(dc_win, 0, 0, 16, 16, dc_mem, 0, 0, 0x00CC_0020), 1);
+        ReleaseDC(hwnd, dc_win);
+        {
+            let g = gui().lock().unwrap();
+            let w = g.windows.get(&hwnd).unwrap();
+            let off = (2 * (w.width as usize) + 2) * 4;
+            assert_eq!(&w.rgba[off..off + 4], &[0xC8, 0x10, 0x2E, 0xFF]);
+        }
+        DeleteDC(dc_mem);
+        DeleteDC(dc_dib);
+        DeleteObject(hbm_mem);
+        DeleteObject(hbm_dib);
+
+        // 2. Virtual SysListView32 (LPSTR_TEXTCALLBACK + LVM_SORTITEMS -> LVN_GETDISPINFOW)
+        extern "win64" fn lv_parent_proc(hwnd: usize, msg: u32, _wp: usize, lp: isize) -> isize {
+            if msg == 0x004E /* WM_NOTIFY */ && lp != 0 {
+                let code = unsafe { *((lp as usize + 16) as *const u32) };
+                if code == (-177i32) as u32 {
+                    let out = unsafe { *((lp as usize + 48) as *const *mut u16) };
+                    let lp_val = unsafe { *((lp as usize + 64) as *const isize) };
+                    let label = format!("Item-{lp_val}");
+                    unsafe { write_utf16z(out, 260, &label); }
+                    return 0;
+                }
+            }
+            DefWindowProcW(hwnd, msg, _wp, lp)
+        }
+        set_window_wnd_proc(hwnd, lv_parent_proc as *const () as usize);
+        let lv_cls: Vec<u16> = "SysListView32\0".encode_utf16().collect();
+        let lv = CreateWindowExW(0, lv_cls.as_ptr(), ttl.as_ptr(), WS_CHILD | 0x1000_0000, 0, 0, 200, 200, hwnd, 77, 0, 0);
+        let mut lvi = [0u8; 88];
+        unsafe {
+            *(lvi.as_mut_ptr().add(4) as *mut i32) = 0;
+            *(lvi.as_mut_ptr().add(24) as *mut usize) = usize::MAX; // LPSTR_TEXTCALLBACK
+            *(lvi.as_mut_ptr().add(40) as *mut isize) = 42;
+        }
+        assert_eq!(SendMessageW(lv, 0x104D, 0, lvi.as_ptr() as isize), 0);
+        assert_eq!(SendMessageW(lv, 0x1030, 0, 0), 1); // LVM_SORTITEMS triggers callback refresh
+        {
+            let g = gui().lock().unwrap();
+            let c = g.controls.get(&lv).unwrap();
+            assert_eq!(c.lv_rows[0][0], "Item-42");
+        }
+        DestroyWindow(lv);
         DestroyWindow(hwnd);
     }
 
