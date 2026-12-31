@@ -7,8 +7,10 @@ Column {
     objectName: "pin-pad"
     property int entered: 0            // digits so far; they are never shown, only counted
     property bool busy: false
-    readonly property int keySize: 84
+    readonly property int keySize: Theme.phoneOsmund ? 84 : 92
+    readonly property var words: ({ "2": "ABC", "3": "DEF", "4": "GHI", "5": "JKL", "6": "MNO", "7": "PQRS", "8": "TUV", "9": "WXYZ" })
 
+    readonly property color dot: Theme.phoneIos ? Theme.c.fg : Theme.c.accent
     signal digit(string value)
     signal backspace()
     signal accepted()
@@ -28,9 +30,9 @@ Column {
                 width: 16
                 height: 16
                 radius: Theme.radiusMd
-                color: on ? Theme.c.accent : "transparent"
+                color: on ? pad.dot : "transparent"
                 border.width: 1.5
-                border.color: on ? Theme.c.accent : Theme.c.muted
+                border.color: on ? pad.dot : Theme.c.muted
             }
         }
     }
@@ -62,18 +64,30 @@ Column {
                 radius: height / 2
                 opacity: pad.busy ? Theme.disabledOpacity : 1
                 color: ok ? (ma.pressed ? Qt.darker(Theme.c.accent, 1.18) : Theme.c.accent)
-                    : ma.pressed ? Theme.alpha(Theme.c.accent, Theme.pressAlpha) : del ? "transparent" : Theme.alpha(Theme.c.surface, 0.82)
-                border.width: ok || del ? 0 : 1
+                    : ma.pressed ? Theme.alpha(Theme.c.accent, Theme.pressAlpha) : Theme.phoneAndroid ? (del ? Theme.c.accent2 : Theme.c.surface) : del ? "transparent" : Theme.phoneIos ? Theme.alpha(Theme.c.fg, 0.16) : Theme.alpha(Theme.c.surface, 0.82)
+                border.width: ok || del || !Theme.phoneOsmund ? 0 : 1
                 border.color: ma.pressed ? Theme.c.accent : Theme.c.border
 
                 Text {
-                    anchors.centerIn: parent
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    y: Theme.phoneIos ? 13 : Math.round((parent.height - height) / 2)
                     visible: !key.ok && !key.del
                     text: key.modelData
                     color: Theme.c.fg
                     font.family: Theme.font
-                    font.pixelSize: 28
-                    font.weight: Font.Medium
+                    font.pixelSize: Theme.phoneIos ? 38 : 28
+                    font.weight: Theme.phoneIos ? Font.Normal : Font.Medium
+                }
+                Text {
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    y: 60
+                    visible: Theme.phoneIos && text !== ""
+                    text: pad.words[key.modelData] || ""
+                    color: Theme.c.fg
+                    font.family: Theme.font
+                    font.pixelSize: Theme.textXs
+                    font.weight: Font.Bold
+                    font.letterSpacing: 2
                 }
                 Glyph {
                     anchors.centerIn: parent
