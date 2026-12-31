@@ -187,6 +187,7 @@ def query_live_monitors() -> list[dict[str, object]]:
     if os.environ.get("OBUNTU_TESTING") == "1" and not os.environ.get("OSMUND_ALLOW_MOCK_HYPRCTL"):
         return []
     import shutil
+    import socket
     import subprocess
     if not os.environ.get("HYPRLAND_INSTANCE_SIGNATURE") or not shutil.which("hyprctl"):
         return []
@@ -236,6 +237,7 @@ def hot_apply_live(display: str, top: int, bottom: int, left: int, right: int) -
         return applied
 
     import shutil
+    import socket
     import subprocess
 
     # 1. Hyprland live monitor reserved inset (single IPC call)
@@ -252,7 +254,7 @@ def hot_apply_live(display: str, top: int, bottom: int, left: int, right: int) -
         except Exception:
             pass
 
-    # 2. osmund-wm & osmund-shell AF_UNIX sub-ms notification
+    # 2. osmund-wm (Bloodlang compositor v2.0) & osmund-shell AF_UNIX sub-ms notification
     rt = runtime_dir()
     req = {
         "jsonrpc": "2.0",
@@ -260,7 +262,28 @@ def hot_apply_live(display: str, top: int, bottom: int, left: int, right: int) -
         "method": "set_safe_area",
         "params": {"display": display, "top": top, "bottom": bottom, "left": left, "right": right},
     }
-    applied["osmund_wm"] = _notify_unix_socket(rt / "osmund-wm.sock", req)
+    wm_ok = _notify_unix_socket(rt / "osmund-wm.sock", req)
+    hypr_dir = rt / "hypr"
+    sig = os.environ.get("HYPRLAND_INSTANCE_SIGNATURE", "")
+    cand_socks: list[pathlib.Path] = []
+    if sig.startswith("osmund_wm_"):
+        cand_socks.append(hypr_dir / sig / ".socket.sock")
+    elif hypr_dir.is_dir():
+        for entry in sorted(hypr_dir.iterdir()):
+            if entry.name.startswith("osmund_wm_"):
+                cand_socks.append(entry / ".socket.sock")
+    for sock_path in cand_socks:
+        if sock_path.exists():
+            try:
+                with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
+                    s.settimeout(0.2)
+                    s.connect(str(sock_path))
+                    s.sendall(b"reload_safe_areas")
+                    if s.recv(64):
+                        wm_ok = True
+            except Exception:
+                pass
+    applied["osmund_wm"] = wm_ok
     applied["osmund_shell"] = _notify_unix_socket(rt / "osmund-shell.sock", req)
     return applied
 

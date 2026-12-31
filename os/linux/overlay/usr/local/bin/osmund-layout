@@ -648,18 +648,39 @@ def _hot_reload_live(spec: dict[str, Any], hypr_layout: str) -> None:
         except Exception:
             pass
 
-    # 2. osmund-wm (Bloodlang compositor) IPC reload when running
+    # 2. osmund-wm (Bloodlang compositor v2.0) sub-ms native IPC reload (`reload_layout`)
     rt = os.environ.get("XDG_RUNTIME_DIR", "")
-    if rt and (pathlib.Path(rt) / "osmund-wm.sock").exists() and shutil.which("osmund-wm-ctl"):
-        try:
-            subprocess.Popen(
-                ["osmund-wm-ctl", "reload"],
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                start_new_session=True,
-            )
-        except Exception:
-            pass
+    if rt:
+        hypr_dir = pathlib.Path(rt) / "hypr"
+        sig = os.environ.get("HYPRLAND_INSTANCE_SIGNATURE", "")
+        cand_socks: list[pathlib.Path] = []
+        if sig.startswith("osmund_wm_"):
+            cand_socks.append(hypr_dir / sig / ".socket.sock")
+        elif hypr_dir.is_dir():
+            for entry in sorted(hypr_dir.iterdir()):
+                if entry.name.startswith("osmund_wm_"):
+                    cand_socks.append(entry / ".socket.sock")
+        for sock_path in cand_socks:
+            if sock_path.exists():
+                try:
+                    import socket as _sock
+                    with _sock.socket(_sock.AF_UNIX, _sock.SOCK_STREAM) as s:
+                        s.settimeout(0.2)
+                        s.connect(str(sock_path))
+                        s.sendall(b"reload_layout")
+                        s.recv(64)
+                except Exception:
+                    pass
+        if (pathlib.Path(rt) / "osmund-wm.sock").exists() and shutil.which("osmund-wm-ctl"):
+            try:
+                subprocess.Popen(
+                    ["osmund-wm-ctl", "reload"],
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    start_new_session=True,
+                )
+            except Exception:
+                pass
     # Note: Quickshell (Theme.qml) and osmund-shell watch ~/.config/osmund/current/layout.json
     # via FileView / inotify and apply layout changes automatically in <5ms.
 
