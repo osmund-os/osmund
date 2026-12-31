@@ -494,7 +494,7 @@ impl Data {
                     "ringing"
                 } else if t.ends.is_some() {
                     "running"
-                } else if t.left < t.length {
+                } else if t.left != t.length {
                     "paused"
                 } else {
                     "ready"

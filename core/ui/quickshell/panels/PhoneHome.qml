@@ -56,6 +56,7 @@ Item {
         { id: "messages", name: "Messages", glyph: "chat" },
         { id: "contacts", name: "Contacts", glyph: "user" },
         { id: "camera", name: "Camera", glyph: "camera" },
+        { id: "clock", name: "Clock", glyph: "clock" },
         { id: "settings", name: "Settings", glyph: "settings" },
         { id: "terminal", name: "Terminal", glyph: "terminal" },
         { id: "files", name: "Files", glyph: "folder" },

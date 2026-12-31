@@ -190,7 +190,7 @@ fn act(cmd: &str, q: &Ask, data: &mut Data, now: &Moment, zone: &Zone) -> Result
         "timer-pause" => {
             let t = data.timer(id)?;
             if let Some(e) = t.ends.take() {
-                t.left = (e.wall(now) - now.wall).clamp(1, t.length);
+                t.left = (e.wall(now) - now.wall).max(1);
             }
         }
         "timer-resume" => {
@@ -212,12 +212,9 @@ fn act(cmd: &str, q: &Ask, data: &mut Data, now: &Moment, zone: &Zone) -> Result
             let t = data.timer(id)?;
             match &t.ends {
                 Some(e) => t.ends = Some(e.plus(ms)),
-                None if t.left < t.length => t.left += ms,
+                None if t.left != t.length => t.left += ms,
                 None => t.ends = Some(now.plus(ms)),
             }
-            // Its bar is never more than full
-            let left = t.ends.as_ref().map_or(t.left, |e| e.wall(now) - now.wall);
-            t.length = t.length.max(left);
         }
         "timer-delete" => {
             data.timer(id)?;

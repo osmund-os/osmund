@@ -21,6 +21,7 @@ ARCH="aarch64"
 KERNEL_IMAGE=""
 OSMUND_BIN=""
 TELEPHONY_BIN=""
+CLOCK_BIN=""
 ROOTFS_SIZE_MB=64
 OUTPUT_DIR="${MOBILE_ROOT}/out/images"
 
@@ -36,6 +37,7 @@ Options:
   --kernel <path>           Path to real Linux kernel Image / Image.gz / vmlinuz (optional placeholder if omitted)
   --osmund-bin <path>       Path to pre-built target-arch osmund-mobile binary
   --telephony-bin <path>    Path to pre-built target-arch osmund-telephony binary (calls, texts, contacts)
+  --clock-bin <path>        Path to pre-built target-arch osmund-clock binary (alarms, timers, stopwatch)
   --rootfs-size-mb <N>      ext4 rootfs.img size in MiB (default: 64)
   --output-dir <dir>        Output directory (default: os/mobile/out/images)
   -h, --help                Show this help
@@ -51,6 +53,7 @@ while [[ $# -gt 0 ]]; do
     --kernel) KERNEL_IMAGE="${2:?}"; shift 2 ;;
     --osmund-bin) OSMUND_BIN="${2:?}"; shift 2 ;;
     --telephony-bin) TELEPHONY_BIN="${2:?}"; shift 2 ;;
+    --clock-bin) CLOCK_BIN="${2:?}"; shift 2 ;;
     --rootfs-size-mb) ROOTFS_SIZE_MB="${2:?}"; shift 2 ;;
     --output-dir) OUTPUT_DIR="${2:?}"; shift 2 ;;
     -h|--help) usage; exit 0 ;;
@@ -165,6 +168,7 @@ ln -sf /etc/systemd/system/osmund-touch.service "${ROOTFS_DIR}/etc/systemd/syste
 ln -sf /etc/systemd/system/osmund-boot-ok.service "${ROOTFS_DIR}/etc/systemd/system/graphical.target.wants/osmund-boot-ok.service"
 ln -sf /etc/systemd/system/osmund-usb-gadget.service "${ROOTFS_DIR}/etc/systemd/system/multi-user.target.wants/osmund-usb-gadget.service"
 ln -sf /etc/systemd/system/osmund-mobile-keys.service "${ROOTFS_DIR}/etc/systemd/system/multi-user.target.wants/osmund-mobile-keys.service"
+ln -sf /etc/systemd/system/osmund-clock-wake.path "${ROOTFS_DIR}/etc/systemd/system/multi-user.target.wants/osmund-clock-wake.path"
 ln -sf /etc/systemd/system/osmund-grow-root.service "${ROOTFS_DIR}/etc/systemd/system/multi-user.target.wants/osmund-grow-root.service"
 ln -sf /usr/lib/systemd/system/graphical.target "${ROOTFS_DIR}/etc/systemd/system/default.target"
 ln -sf /dev/null "${ROOTFS_DIR}/etc/systemd/system/getty@tty1.service"
@@ -181,6 +185,11 @@ fi
 # Calls, texts and contacts. /usr/lib/osmund/telephony starts it.
 if [[ -n "${TELEPHONY_BIN}" ]]; then
   install -m 0755 "${TELEPHONY_BIN}" "${ROOTFS_DIR}/usr/local/bin/osmund-telephony"
+fi
+
+# Alarms, timers and the stopwatch. /usr/lib/osmund/clock starts it.
+if [[ -n "${CLOCK_BIN}" ]]; then
+  install -m 0755 "${CLOCK_BIN}" "${ROOTFS_DIR}/usr/local/bin/osmund-clock"
 fi
 
 # 2. Create real executable `/init` inside initramfs (mounts proc/sys/dev, mounts ext4 rootfs, runs osmund-mobile)

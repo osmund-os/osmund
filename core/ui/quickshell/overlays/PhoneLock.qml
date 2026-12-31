@@ -31,6 +31,7 @@ Item {
     property string fingerSeen: ""
     readonly property bool fingerOn: visible && !pinNeeded && !lockdownActive && fingerFails < 5 && fingerReady
     property bool fingerReady: false
+    property string nextAlarm: ""      // when it rings, or nothing
 
     signal unlocked()
 
@@ -127,6 +128,14 @@ Item {
         anchors.fill: parent
         timeText: lockRoot.timeText
         dateText: lockRoot.dateText
+    }
+    Row {
+        visible: lockRoot.nextAlarm !== ""
+        anchors.horizontalCenter: parent.horizontalCenter
+        y: 144
+        spacing: Theme.space2
+        Glyph { anchors.verticalCenter: parent.verticalCenter; name: "bell"; size: Theme.icon; ink: Theme.c.fg }
+        Text { anchors.verticalCenter: parent.verticalCenter; text: lockRoot.nextAlarm; color: Theme.c.fg; font.family: Theme.font; font.pixelSize: Theme.text; Accessible.role: Accessible.StaticText; Accessible.name: "Next alarm " + text }
     }
     OsmundWordmark {
         anchors.horizontalCenter: parent.horizontalCenter

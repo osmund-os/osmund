@@ -74,6 +74,28 @@ def test_calls_on_the_lock_screen():
     assert 'root.locked ? "New message" :' in session, "the lock screen never says who wrote"
 
 
+def test_alarms_on_the_lock_screen():
+    qml = REPO / "core/ui/quickshell"
+    session, ring = (qml / "phone-session.qml").read_text(), (qml / "panels/PhoneClockRing.qml").read_text()
+    lock = session[session.index('"osmund-phone-lock"'):session.index('"osmund-phone-ring-card"')]
+    assert "PhoneClockRing {" in lock, "an alarm shows on the lock screen"
+    assert "locked" not in ring and "unlock" not in re.sub(r"//.*", "", ring), "an alarm can't unlock the phone"
+    assert "!root.litForRing" in session, "an alarm lights a dark screen"
+    # Stopping takes a slide; nothing on this screen stops it with a tap
+    for line in ring.splitlines():
+        assert "alarms.stop()" not in line or "onDone" in line, line
+    volume = (OVERLAY / "usr/lib/osmund/volume").read_text()
+    sound = (ROOT / "crates/osmund-clock/src/sound.rs").read_text()
+    assert "-lt 30" in volume and "LEAST: f64 = 30.0" in sound, "both keep the same least alarm volume"
+
+
+def test_labels_stay_out_of_the_process_list():
+    panels = REPO / "core/ui/quickshell/panels"
+    for name in ("PhoneAlarms", "PhoneClock", "PhoneAlarmEdit", "PhoneTimers", "PhoneStopwatch", "PhoneClockRing"):
+        text = (panels / f"{name}.qml").read_text()
+        assert set(re.findall(r"command: (\[.*?\])", text)) <= {'[alarms.helper, "watch"]'} and "execDetached" not in text, name
+
+
 def test_numbers_and_texts_stay_out_of_the_process_list():
     panels = REPO / "core/ui/quickshell/panels"
     for name in ("PhoneAsk", "PhoneComms", "PhoneDialer", "PhoneMessages", "PhoneContacts", "PhoneCall"):

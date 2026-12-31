@@ -14,7 +14,7 @@ ShellRoot {
     id: root
     property bool locked: Quickshell.env("OSMUND_PHONE_VIEW") !== "home"
     property bool screenOff: false
-    property string panel: ""          // apps | recents | shade | settings | dialer | messages | contacts | camera | tailscale | about
+    property string panel: ""          // apps | recents | shade | settings | dialer | messages | contacts | camera | clock | tailscale | about
     property string timeText: Qt.formatTime(new Date(), "HH:mm")
     property string wifiText: "Offline"
     property int buttonSeq: -1
@@ -38,7 +38,26 @@ ShellRoot {
     }
     // Bindings go through this: set once the object is whole, or they would never see it change
     property var comms: null
-    Component.onCompleted: root.comms = link
+    Component.onCompleted: { root.comms = link; root.alarms = bells; root.hearBells(); }
+
+    // Alarms and timers. One that rings has the whole screen, on the lock screen too, and lights a dark
+    // one. During a call it is a small card, so the call can still be ended.
+    PhoneAlarms {
+        id: bells
+        awake: !root.dark
+        onNextShortChanged: root.hearBells()
+        onRingsChanged: root.hearBells()
+    }
+    // Once more when the session is whole: what was read before that told nobody
+    function hearBells() { root.nextAlarm = bells.nextShort || ""; root.ringing = bells.rings.length > 0; root.litForRing = bells.rings.some(r => !r.quiet); }
+    property var alarms: null
+    property string nextAlarm: ""
+    property bool ringing: false
+    property bool litForRing: false
+    readonly property bool ringShown: root.ringing && root.callPhase === "" && !root.dark
+    readonly property bool ringCard: root.ringing && root.callPhase !== "" && root.callPhase !== "incoming" && !root.dark
+    readonly property int missedAlarms: root.alarms ? root.alarms.missed.length : 0
+
     readonly property int missed: root.comms ? root.comms.missed : 0
     readonly property int unread: root.comms ? root.comms.unread : 0
     readonly property string talkTime: root.comms ? root.comms.talkTime : ""
@@ -47,7 +66,7 @@ ShellRoot {
     property bool callHidden: false
     property bool litForCall: false
     property string hudOpens: ""
-    readonly property bool dark: root.screenOff && !root.litForCall
+    readonly property bool dark: root.screenOff && !root.litForCall && !root.litForRing
     readonly property bool callShown: root.callPhase !== "" && !root.callHidden && !root.dark
     function writeTo(number) { root.panel = "messages"; messagesPanel.open(number); }
     function showPerson(id) { root.panel = "contacts"; contactsPanel.open(id); }
@@ -77,6 +96,7 @@ ShellRoot {
         else if (root.panel === "dialer" && dialerPanel.goBack()) return;
         else if (root.panel === "messages" && messagesPanel.goBack()) return;
         else if (root.panel === "contacts" && contactsPanel.goBack()) return;
+        else if (root.panel === "clock" && clockPanel.goBack()) return;
         else if (root.panel !== "") root.panel = "";
         else if (root.keysShown && !root.openApps.some(a => a.front && a.app === "foot")) root.keysPutAway = true;
         else root.apps(["back"]);
@@ -127,12 +147,12 @@ ShellRoot {
                 root.screenOff = b.screen_off === true;
                 if (first) return;
                 // The power button while it rings: quiet. After that it darkens the screen as always
-                if (b.event === "power") { if (link.phase === "incoming") link.silence(); else root.litForCall = false; }
+                if (b.event === "power") { if (link.phase === "incoming") link.silence(); else { root.litForCall = false; if (root.ringing) bells.hush(); } }
                 root.hudOpens = "";
                 if (b.event === "volume") {
                     root.hudLevel = b.volume / 100;
                     if (b.name === "ringing") return;
-                    root.hudText = !b.speaker ? "No sound device" : { ringer: "Ringer", media: "Media", call: "Call" }[b.name] || "Volume";
+                    root.hudText = !b.speaker ? "No sound device" : { ringer: "Ringer", media: "Media", call: "Call", alarm: "Alarm" }[b.name] || "Volume";
                     hudTimer.restart();
                 } else if (b.event === "screenshot") {
                     root.hudLevel = -1;
@@ -189,7 +209,7 @@ ShellRoot {
             anchors.topMargin: 44
             onSearch: root.panel = "apps"
             onAllApps: root.panel = "apps"
-            badges: ({ dialer: root.missed, messages: root.unread })
+            badges: ({ dialer: root.missed, messages: root.unread, clock: root.missedAlarms })
             onOpenApp: id => root.openApp(id)
             onAppLaunched: (id, command) => { root.panel = ""; if (command !== "") root.openOne(id, command); }
         }
@@ -395,6 +415,7 @@ ShellRoot {
             comms: root.comms
             onMessageRequested: number => root.writeTo(number)
         }
+        PhoneClock { id: clockPanel; visible: root.panel === "clock"; anchors.fill: parent; anchors.bottomMargin: 0; alarms: root.alarms }
         PhoneCamera { visible: root.panel === "camera"; anchors.fill: parent; anchors.bottomMargin: 0; onCloseRequested: root.panel = "" }
         PhoneTailscale { visible: root.panel === "tailscale"; anchors.fill: parent; anchors.bottomMargin: 0; onCloseRequested: root.panel = ""; onOpenLink: url => root.openLink(url) }
         PhoneAboutSection { visible: root.panel === "about"; anchors.fill: parent; anchors.margins: 8; anchors.bottomMargin: 8; onCloseRequested: root.panel = "" }
@@ -411,6 +432,17 @@ ShellRoot {
         PhoneCall { anchors.fill: parent; anchors.topMargin: 44; comms: root.comms }
     }
 
+    // An alarm or a timer that rings, the same way
+    PanelWindow {
+        visible: root.ringShown && !root.locked
+        anchors { top: true; bottom: true; left: true; right: true }
+        exclusionMode: ExclusionMode.Ignore
+        WlrLayershell.namespace: "osmund-phone-ring"
+        WlrLayershell.layer: WlrLayer.Overlay
+        color: Theme.c.bg
+        PhoneClockRing { anchors.fill: parent; alarms: root.alarms; timeText: root.timeText }
+    }
+
     // Lock screen, and the dark screen the power button leaves. Black pixels on OLED are off.
     PanelWindow {
         visible: root.locked || root.dark
@@ -425,14 +457,15 @@ ShellRoot {
             id: lockPanel
             visible: root.locked && !root.dark
             onUnlocked: root.locked = false
+            nextAlarm: root.nextAlarm
         }
         // How many, never who or what
         Text {
-            visible: root.locked && !root.dark && !lockPanel.pinOpen && root.missed + root.unread > 0
+            visible: root.locked && !root.dark && !lockPanel.pinOpen && root.missed + root.unread + root.missedAlarms > 0
             anchors.horizontalCenter: parent.horizontalCenter
             anchors.bottom: parent.bottom
             anchors.bottomMargin: 112
-            text: [root.missed > 0 ? root.missed + (root.missed === 1 ? " missed call" : " missed calls") : "", root.unread > 0 ? root.unread + (root.unread === 1 ? " new message" : " new messages") : ""].filter(t => t !== "").join(" · ")
+            text: [root.missed > 0 ? root.missed + (root.missed === 1 ? " missed call" : " missed calls") : "", root.unread > 0 ? root.unread + (root.unread === 1 ? " new message" : " new messages") : "", root.missedAlarms > 0 ? root.missedAlarms + (root.missedAlarms === 1 ? " missed alarm" : " missed alarms") : ""].filter(t => t !== "").join(" · ")
             color: Theme.c.fg
             font.family: Theme.font
             font.pixelSize: Theme.text
@@ -448,7 +481,23 @@ ShellRoot {
         }
         // The call sits on the lock screen and can only be answered or ended. The phone stays locked.
         PhoneCall { anchors.fill: parent; visible: root.locked && root.callShown; comms: root.comms }
+        // An alarm too: it can be snoozed or stopped here, and nothing else
+        PhoneClockRing { anchors.fill: parent; visible: root.locked && root.ringShown; alarms: root.alarms; timeText: root.timeText }
         MouseArea { anchors.fill: parent; visible: root.dark; enabled: root.dark }
+    }
+
+    // An alarm during a call
+    PanelWindow {
+        visible: root.ringCard
+        anchors { top: true }
+        margins { top: 56 }
+        implicitWidth: 456
+        implicitHeight: 136
+        exclusionMode: ExclusionMode.Ignore
+        WlrLayershell.namespace: "osmund-phone-ring-card"
+        WlrLayershell.layer: WlrLayer.Overlay
+        color: "transparent"
+        PhoneClockRing { anchors.fill: parent; small: true; radius: 18; border.width: 1; border.color: Theme.c.border; alarms: root.alarms }
     }
 
     // Volume and screenshot message

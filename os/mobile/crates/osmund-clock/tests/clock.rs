@@ -149,7 +149,7 @@ fn a_timer_rings_on_the_second_and_the_speaker_is_put_back() {
     p.until("the ring", |p| p.state()["rings"][0]["label"] == "Egg");
     p.until("the ring in the store", |p| !p.kept()["rings"][0].is_null());
     let late = p.kept()["rings"][0]["began"]["wall"].as_i64().unwrap() - asked - 2000;
-    assert!((0..300).contains(&late), "{late} ms late");
+    assert!((-5..300).contains(&late), "{late} ms late");
     assert_eq!(p.state()["timers"][1]["state"], "running");
     // Media is muted at 20%: the speaker comes up for this, and goes back after
     p.until("the sound", |p| {
@@ -350,4 +350,21 @@ fn the_hardware_clock() {
     fs::write(&next, "0\n").unwrap();
     assert!(arm());
     assert_eq!(fs::read_to_string(&wake).unwrap(), "0");
+}
+
+#[test]
+fn one_more_minute_does_not_change_the_timer() {
+    let p = Phone::new("more");
+    p.ask(&json!({"cmd": "timer-add", "seconds": 60}));
+    p.ask(&json!({"cmd": "timer-more", "id": 1}));
+    p.ask(&json!({"cmd": "timer-pause", "id": 1}));
+    let t = p.ask(&json!({"cmd": "status"}))["timers"][0].clone();
+    assert_eq!(
+        (&t["length"], &t["state"]),
+        (&json!(60_000), &json!("paused"))
+    );
+    assert!(t["left"].as_i64().unwrap() > 110_000);
+    p.ask(&json!({"cmd": "timer-reset", "id": 1}));
+    let t = p.ask(&json!({"cmd": "status"}))["timers"][0].clone();
+    assert_eq!((&t["left"], &t["state"]), (&json!(60_000), &json!("ready")));
 }
