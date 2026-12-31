@@ -59,4 +59,5 @@ CONF="$XDG_RUNTIME_DIR/compositor.conf"
 { echo "output * scale $SCALE"; cat /etc/osmund/mobile/compositor.conf; } > "$CONF"
 
 cd "$HOME"
-exec sway -c "$CONF"
+# Apps, sound and notifications find each other over a session bus
+exec dbus-run-session -- sway -c "$CONF"
