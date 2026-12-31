@@ -170,6 +170,8 @@ class Phone:
         for p in reversed(self.up):
             p.kill()
             p.wait()
+        # What the shell started, which it can't end when it is killed
+        subprocess.run(["pkill", "-f", str(self.tmp / "bin") + "/"], check=False)
 
     def call(self, *a):
         for _ in range(4):                                          # the shell hangs up on one now and then
