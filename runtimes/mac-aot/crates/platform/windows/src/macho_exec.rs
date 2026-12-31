@@ -1737,6 +1737,27 @@ pub struct HostAbiHooks {
     ) -> *mut c_void,
     pub objc_msg_send_fpret:
         extern "C-unwind" fn(*mut c_void, *const c_char, usize, usize, usize, usize) -> f64,
+    pub objc_msg_send_super:
+        extern "C-unwind" fn(*const c_void, *const c_char, usize, usize, usize, usize) -> *mut c_void,
+    pub objc_msg_send_super2:
+        extern "C-unwind" fn(*const c_void, *const c_char, usize, usize, usize, usize) -> *mut c_void,
+    pub objc_msg_send_super_stret: extern "C-unwind" fn(
+        *mut c_void,
+        *const c_void,
+        *const c_char,
+        usize,
+        usize,
+        usize,
+    ) -> *mut c_void,
+    pub objc_msg_send_super2_stret: extern "C-unwind" fn(
+        *mut c_void,
+        *const c_void,
+        *const c_char,
+        usize,
+        usize,
+        usize,
+    ) -> *mut c_void,
+    pub sel_register_name: fn(&str) -> *const c_char,
     pub set_guest_c_invoker: fn(fn(usize, &[u64]) -> Option<u64>),
     pub set_guest_c_fp_invoker: fn(fn(usize, &[u64], &[f64]) -> Option<(u64, [f64; 4])>),
 }
@@ -1910,6 +1931,74 @@ fn emit_sysv_objc_msg_send_stret_stub() -> Vec<u8> {
 
 fn emit_sysv_objc_msg_send_fpret_stub() -> Vec<u8> {
     emit_sysv_objc_msg_send_stub_for(sysv_objc_msg_send_fpret_dispatch as *const () as usize as u64)
+}
+
+extern "sysv64" fn sysv_objc_msg_send_super_dispatch(save: *const SysVRegSave, overflow: *const u64) -> *mut c_void {
+    let Some(hooks) = active_hooks() else { return std::ptr::null_mut(); };
+    let s = unsafe { &*save };
+    let fp = [f64::from_bits(s.xmm[0][0]), f64::from_bits(s.xmm[1][0]), f64::from_bits(s.xmm[2][0]), f64::from_bits(s.xmm[3][0])];
+    let rect = if !overflow.is_null() {
+        unsafe { [f64::from_bits(*overflow.add(0)), f64::from_bits(*overflow.add(1)), f64::from_bits(*overflow.add(2)), f64::from_bits(*overflow.add(3))] }
+    } else { [0.0; 4] };
+    (hooks.set_objc_fp_args)(fp, rect, true);
+    (hooks.objc_msg_send_super)(s.gp[0] as *const c_void, s.gp[1] as *const c_char, s.gp[2] as usize, s.gp[3] as usize, s.gp[4] as usize, s.gp[5] as usize)
+}
+
+extern "sysv64" fn sysv_objc_msg_send_super2_dispatch(save: *const SysVRegSave, overflow: *const u64) -> *mut c_void {
+    let Some(hooks) = active_hooks() else { return std::ptr::null_mut(); };
+    let s = unsafe { &*save };
+    let fp = [f64::from_bits(s.xmm[0][0]), f64::from_bits(s.xmm[1][0]), f64::from_bits(s.xmm[2][0]), f64::from_bits(s.xmm[3][0])];
+    let rect = if !overflow.is_null() {
+        unsafe { [f64::from_bits(*overflow.add(0)), f64::from_bits(*overflow.add(1)), f64::from_bits(*overflow.add(2)), f64::from_bits(*overflow.add(3))] }
+    } else { [0.0; 4] };
+    (hooks.set_objc_fp_args)(fp, rect, true);
+    (hooks.objc_msg_send_super2)(s.gp[0] as *const c_void, s.gp[1] as *const c_char, s.gp[2] as usize, s.gp[3] as usize, s.gp[4] as usize, s.gp[5] as usize)
+}
+
+extern "sysv64" fn sysv_objc_msg_send_super_stret_dispatch(save: *const SysVRegSave, overflow: *const u64) -> *mut c_void {
+    let Some(hooks) = active_hooks() else { return std::ptr::null_mut(); };
+    let s = unsafe { &*save };
+    let fp = [f64::from_bits(s.xmm[0][0]), f64::from_bits(s.xmm[1][0]), f64::from_bits(s.xmm[2][0]), f64::from_bits(s.xmm[3][0])];
+    let rect = if !overflow.is_null() {
+        unsafe { [f64::from_bits(*overflow.add(0)), f64::from_bits(*overflow.add(1)), f64::from_bits(*overflow.add(2)), f64::from_bits(*overflow.add(3))] }
+    } else { [0.0; 4] };
+    (hooks.set_objc_fp_args)(fp, rect, true);
+    (hooks.objc_msg_send_super_stret)(s.gp[0] as *mut c_void, s.gp[1] as *const c_void, s.gp[2] as *const c_char, s.gp[3] as usize, s.gp[4] as usize, s.gp[5] as usize)
+}
+
+extern "sysv64" fn sysv_objc_msg_send_super2_stret_dispatch(save: *const SysVRegSave, overflow: *const u64) -> *mut c_void {
+    let Some(hooks) = active_hooks() else { return std::ptr::null_mut(); };
+    let s = unsafe { &*save };
+    let fp = [f64::from_bits(s.xmm[0][0]), f64::from_bits(s.xmm[1][0]), f64::from_bits(s.xmm[2][0]), f64::from_bits(s.xmm[3][0])];
+    let rect = if !overflow.is_null() {
+        unsafe { [f64::from_bits(*overflow.add(0)), f64::from_bits(*overflow.add(1)), f64::from_bits(*overflow.add(2)), f64::from_bits(*overflow.add(3))] }
+    } else { [0.0; 4] };
+    (hooks.set_objc_fp_args)(fp, rect, true);
+    (hooks.objc_msg_send_super2_stret)(s.gp[0] as *mut c_void, s.gp[1] as *const c_void, s.gp[2] as *const c_char, s.gp[3] as usize, s.gp[4] as usize, s.gp[5] as usize)
+}
+
+fn emit_sysv_objc_msg_send_super_stub() -> Vec<u8> {
+    emit_sysv_objc_msg_send_stub_for(sysv_objc_msg_send_super_dispatch as *const () as usize as u64)
+}
+fn emit_sysv_objc_msg_send_super2_stub() -> Vec<u8> {
+    emit_sysv_objc_msg_send_stub_for(sysv_objc_msg_send_super2_dispatch as *const () as usize as u64)
+}
+fn emit_sysv_objc_msg_send_super_stret_stub() -> Vec<u8> {
+    emit_sysv_objc_msg_send_stub_for(sysv_objc_msg_send_super_stret_dispatch as *const () as usize as u64)
+}
+fn emit_sysv_objc_msg_send_super2_stret_stub() -> Vec<u8> {
+    emit_sysv_objc_msg_send_stub_for(sysv_objc_msg_send_super2_stret_dispatch as *const () as usize as u64)
+}
+
+fn cached_sel_for_stub(hooks: &HostAbiHooks, sel_name: &str) -> *const c_char {
+    static CACHE: OnceLock<Mutex<HashMap<String, usize>>> = OnceLock::new();
+    let map = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    if let Some(&ptr) = map.lock().unwrap().get(sel_name) {
+        return ptr as *const c_char;
+    }
+    let ptr = (hooks.sel_register_name)(sel_name);
+    map.lock().unwrap().insert(sel_name.to_string(), ptr as usize);
+    ptr
 }
 
 // SysV64 -> Win64 CoreGraphics FP / CGRect ABI wrappers (exact MSVC LLVM marshaling)
@@ -2704,6 +2793,132 @@ extern "C" fn arm64_abi_dispatch(ctx: *mut Arm64Context, import_idx: u32) {
             "___cxa_guard_abort" => cxa_guard_abort_impl(c.x[0] as *mut AtomicU64),
             "___cxa_atexit" => c.x[0] = 0,
             other if other.starts_with("__Unwind_") => c.x[0] = 0,
+            other if other.starts_with("_objc_msgSend$") => {
+                if let Some(hooks) = active_hooks() {
+                    let sel_name = &other["_objc_msgSend$".len()..];
+                    let sel_ptr = cached_sel_for_stub(&hooks, sel_name);
+                    let d3 = f64::from_bits(c.v[3][0]);
+                    let (fp, rect) = if sel_name == "bezierPathWithRoundedRect:xRadius:yRadius:" {
+                        (
+                            [f64::from_bits(c.v[4][0]), f64::from_bits(c.v[5][0]), 0.0, 0.0],
+                            [d0, d1, d2, d3],
+                        )
+                    } else {
+                        ([d0, d1, d2, d3], [d0, d1, d2, d3])
+                    };
+                    (hooks.set_objc_fp_args)(fp, rect, false);
+                    if matches!(
+                        sel_name,
+                        "bounds"
+                            | "frame"
+                            | "visibleRect"
+                            | "contentRect"
+                            | "contentLayoutRect"
+                            | "alignmentRectForFrame:"
+                            | "frameForAlignmentRect:"
+                            | "convertRect:toView:"
+                            | "convertRect:fromView:"
+                    ) {
+                        let mut out = AbiCGRect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 };
+                        (hooks.objc_msg_send_stret)(
+                            &mut out as *mut AbiCGRect as *mut c_void,
+                            c.x[0] as *mut c_void,
+                            sel_ptr,
+                            c.x[1] as usize,
+                            c.x[2] as usize,
+                            c.x[3] as usize,
+                        );
+                        c.v[0][0] = out.x.to_bits();
+                        c.v[1][0] = out.y.to_bits();
+                        c.v[2][0] = out.w.to_bits();
+                        c.v[3][0] = out.h.to_bits();
+                        return;
+                    }
+                    if matches!(
+                        sel_name,
+                        "doubleValue"
+                            | "floatValue"
+                            | "timeInterval"
+                            | "backingScaleFactor"
+                            | "alphaValue"
+                            | "lineWidth"
+                            | "fontSize"
+                            | "pointSize"
+                    ) {
+                        let val = (hooks.objc_msg_send_fpret)(
+                            c.x[0] as *mut c_void,
+                            sel_ptr,
+                            c.x[1] as usize,
+                            c.x[2] as usize,
+                            c.x[3] as usize,
+                            c.x[4] as usize,
+                        );
+                        set_d0(c, val);
+                        return;
+                    }
+                    c.x[0] = (hooks.objc_msg_send)(
+                        c.x[0] as *mut c_void,
+                        sel_ptr,
+                        c.x[1] as usize,
+                        c.x[2] as usize,
+                        c.x[3] as usize,
+                        c.x[4] as usize,
+                    ) as usize as u64;
+                    return;
+                }
+                c.x[0] = 0;
+            }
+            "_objc_msgSendSuper" | "_objc_msgSendSuper2" => {
+                if let Some(hooks) = active_hooks() {
+                    let d3 = f64::from_bits(c.v[3][0]);
+                    let fp = [d0, d1, d2, d3];
+                    (hooks.set_objc_fp_args)(fp, fp, false);
+                    let sel_name = if c.x[1] != 0 {
+                        CStr::from_ptr(c.x[1] as *const c_char).to_str().unwrap_or("")
+                    } else {
+                        ""
+                    };
+                    if matches!(
+                        sel_name,
+                        "bounds" | "frame" | "visibleRect" | "contentRect" | "contentLayoutRect"
+                    ) {
+                        let mut out = AbiCGRect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 };
+                        let f = if name == "_objc_msgSendSuper2" {
+                            hooks.objc_msg_send_super2_stret
+                        } else {
+                            hooks.objc_msg_send_super_stret
+                        };
+                        f(
+                            &mut out as *mut AbiCGRect as *mut c_void,
+                            c.x[0] as *const c_void,
+                            c.x[1] as *const c_char,
+                            c.x[2] as usize,
+                            c.x[3] as usize,
+                            c.x[4] as usize,
+                        );
+                        c.v[0][0] = out.x.to_bits();
+                        c.v[1][0] = out.y.to_bits();
+                        c.v[2][0] = out.w.to_bits();
+                        c.v[3][0] = out.h.to_bits();
+                        return;
+                    }
+                    let f = if name == "_objc_msgSendSuper2" {
+                        hooks.objc_msg_send_super2
+                    } else {
+                        hooks.objc_msg_send_super
+                    };
+                    c.x[0] = f(
+                        c.x[0] as *const c_void,
+                        c.x[1] as *const c_char,
+                        c.x[2] as usize,
+                        c.x[3] as usize,
+                        c.x[4] as usize,
+                        c.x[5] as usize,
+                    ) as usize as u64;
+                    return;
+                }
+                c.x[0] = 0;
+            }
             other => {
                 // First check bundled Mach-O `.dylib` exports (cross-module ARM64 AOT call!)
                 let dylib_target = {
@@ -3263,6 +3478,133 @@ fn load_image_graph(
     Ok((dylibs, exports))
 }
 
+// ---------------------------------------------------------------------------
+// Persistent W^X-Safe Windows ARM64 AOT Disk Cache (`OMAW64V1`)
+// ---------------------------------------------------------------------------
+
+const WIN_AOT_CACHE_MAGIC: &[u8; 8] = b"OMAW64V1";
+
+fn fnv1a_64(init: u64, bytes: &[u8]) -> u64 {
+    let mut h = init;
+    for &b in bytes {
+        h ^= b as u64;
+        h = h.wrapping_mul(0x0000_0100_0000_01B3);
+    }
+    h
+}
+
+fn win_aot_cache_dir() -> Option<PathBuf> {
+    if std::env::var_os("OSMUND_MAC_NO_AOT_CACHE").is_some()
+        || std::env::var_os("OBUNTU_MAC_NO_AOT_CACHE").is_some()
+    {
+        return None;
+    }
+    if let Some(d) = std::env::var_os("OSMUND_MAC_CACHE_DIR")
+        .or_else(|| std::env::var_os("OBUNTU_MAC_CACHE_DIR"))
+    {
+        return Some(PathBuf::from(d).join("win-aot"));
+    }
+    std::env::var_os("LOCALAPPDATA")
+        .map(|d| PathBuf::from(d).join("osmund").join("mac-aot").join("win-aot"))
+}
+
+fn compute_win_aot_cache_key(
+    text_slice: &[u8],
+    text_addr: u64,
+    min_va: u64,
+    stub_targets: &HashMap<u64, u32>,
+) -> u64 {
+    let mut h = 0xcbf2_9ce4_8422_2325u64;
+    h = fnv1a_64(h, WIN_AOT_CACHE_MAGIC);
+    h = fnv1a_64(h, &text_addr.to_le_bytes());
+    h = fnv1a_64(h, &min_va.to_le_bytes());
+    h = fnv1a_64(h, &(text_slice.len() as u64).to_le_bytes());
+    h = fnv1a_64(h, text_slice);
+    let mut stubs: Vec<(u64, u32)> = stub_targets.iter().map(|(&k, &v)| (k, v)).collect();
+    stubs.sort_unstable();
+    for (va, idx) in stubs {
+        h = fnv1a_64(h, &va.to_le_bytes());
+        h = fnv1a_64(h, &idx.to_le_bytes());
+    }
+    h
+}
+
+fn try_load_win_aot_cache(cache_file: &Path) -> Option<(Vec<u8>, Vec<u32>)> {
+    let data = std::fs::read(cache_file).ok()?;
+    if data.len() < 32 || &data[0..8] != WIN_AOT_CACHE_MAGIC {
+        return None;
+    }
+    let native_len = u64::from_le_bytes(data[8..16].try_into().ok()?) as usize;
+    let pcmap_count = u64::from_le_bytes(data[16..24].try_into().ok()?) as usize;
+    let expected_sum = u64::from_le_bytes(data[24..32].try_into().ok()?);
+    let total = 32usize.checked_add(native_len)?.checked_add(pcmap_count.checked_mul(4)?)?;
+    if data.len() != total {
+        return None;
+    }
+    let payload = &data[32..];
+    if fnv1a_64(0xcbf2_9ce4_8422_2325, payload) != expected_sum {
+        return None;
+    }
+    let native_text = payload[..native_len].to_vec();
+    let pc_bytes = &payload[native_len..];
+    let mut pc_map_offsets = Vec::with_capacity(pcmap_count);
+    for chunk in pc_bytes.chunks_exact(4) {
+        pc_map_offsets.push(u32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]));
+    }
+    Some((native_text, pc_map_offsets))
+}
+
+fn save_win_aot_cache(cache_file: &Path, native_text: &[u8], pc_map_offsets: &[u32]) {
+    if let Some(parent) = cache_file.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let payload_len = native_text.len() + pc_map_offsets.len() * 4;
+    let mut buf = Vec::with_capacity(32 + payload_len);
+    buf.extend_from_slice(WIN_AOT_CACHE_MAGIC);
+    buf.extend_from_slice(&(native_text.len() as u64).to_le_bytes());
+    buf.extend_from_slice(&(pc_map_offsets.len() as u64).to_le_bytes());
+    buf.extend_from_slice(&0u64.to_le_bytes()); // checksum placeholder
+    buf.extend_from_slice(native_text);
+    for &off in pc_map_offsets {
+        buf.extend_from_slice(&off.to_le_bytes());
+    }
+    let sum = fnv1a_64(0xcbf2_9ce4_8422_2325, &buf[32..]);
+    buf[24..32].copy_from_slice(&sum.to_le_bytes());
+    let tmp = cache_file.with_extension(format!("tmp.{}", std::process::id()));
+    if std::fs::write(&tmp, &buf).is_ok() {
+        let _ = std::fs::rename(&tmp, cache_file);
+    }
+}
+
+fn load_or_translate_win_arm64_aot(
+    text_slice: &[u8],
+    text_addr: u64,
+    min_va: u64,
+    stub_targets: &HashMap<u64, u32>,
+) -> (Vec<u8>, Vec<u32>) {
+    let cache_path = win_aot_cache_dir().map(|dir| {
+        let key = compute_win_aot_cache_key(text_slice, text_addr, min_va, stub_targets);
+        dir.join(format!("{key:016x}.waot"))
+    });
+    if let Some(ref p) = cache_path {
+        if let Some(hit) = try_load_win_aot_cache(p) {
+            return hit;
+        }
+    }
+    let aot = translate_arm64_text_for_abi(
+        text_slice,
+        text_addr,
+        min_va,
+        stub_targets,
+        TargetAbi::Win64,
+    );
+    let pc_map_offsets: Vec<u32> = aot.pc_map.iter().map(|&(_, off)| off).collect();
+    if let Some(ref p) = cache_path {
+        save_win_aot_cache(p, &aot.native_text, &pc_map_offsets);
+    }
+    (aot.native_text, pc_map_offsets)
+}
+
 /// Load and execute an unmodified macOS Mach-O executable (or `.app` bundle main binary) natively
 /// on Windows 11, optionally bridged to the full 16,800+ symbol OSmund Apple ABI table & ObjC runtime.
 /// Recursively loads bundled `@executable_path`/`@loader_path`/`@rpath` `.dylib` dependencies.
@@ -3313,6 +3655,10 @@ pub fn run_macho_binary_with_hooks(
                 let objc_msg_stub = emit_sysv_objc_msg_send_stub();
                 let objc_stret_stub = emit_sysv_objc_msg_send_stret_stub();
                 let objc_fpret_stub = emit_sysv_objc_msg_send_fpret_stub();
+                let objc_super_stub = emit_sysv_objc_msg_send_super_stub();
+                let objc_super2_stub = emit_sysv_objc_msg_send_super2_stub();
+                let objc_super_stret_stub = emit_sysv_objc_msg_send_super_stret_stub();
+                let objc_super2_stret_stub = emit_sysv_objc_msg_send_super2_stret_stub();
                 for m in &images {
                     for b in &m.fixups.binds {
                         if syms.contains_key(&b.symbol)
@@ -3331,6 +3677,22 @@ pub fn run_macho_binary_with_hooks(
                         }
                         if b.symbol == "_objc_msgSend_fpret" {
                             extra_slab.push_code(&b.symbol, &objc_fpret_stub);
+                            continue;
+                        }
+                        if b.symbol == "_objc_msgSendSuper" {
+                            extra_slab.push_code(&b.symbol, &objc_super_stub);
+                            continue;
+                        }
+                        if b.symbol == "_objc_msgSendSuper2" {
+                            extra_slab.push_code(&b.symbol, &objc_super2_stub);
+                            continue;
+                        }
+                        if b.symbol == "_objc_msgSendSuper_stret" {
+                            extra_slab.push_code(&b.symbol, &objc_super_stret_stub);
+                            continue;
+                        }
+                        if b.symbol == "_objc_msgSendSuper2_stret" {
+                            extra_slab.push_code(&b.symbol, &objc_super2_stret_stub);
                             continue;
                         }
                         if let Some(wrapper) = sysv_cg_fp_wrapper(&b.symbol) {
@@ -3544,21 +3906,19 @@ pub fn run_macho_binary_with_hooks(
                     let t_end = t_start.saturating_add(text_sec.size as usize).min(slice.len());
                     let text_slice = &slice[t_start..t_end];
 
-                    let aot = translate_arm64_text_for_abi(
+                    let (native_text, pc_map_offsets) = load_or_translate_win_arm64_aot(
                         text_slice,
                         text_sec.addr,
                         m.min_va,
                         &stub_targets,
-                        TargetAbi::Win64,
                     );
-                    let native_len = page_align(aot.native_text.len());
+                    let native_len = page_align(native_text.len());
                     let native_ptr = platform().exec.alloc_pages(native_len, MemProt::ReadWrite)?;
                     unsafe {
-                        std::ptr::copy_nonoverlapping(aot.native_text.as_ptr(), native_ptr, aot.native_text.len());
+                        std::ptr::copy_nonoverlapping(native_text.as_ptr(), native_ptr, native_text.len());
                         platform().exec.protect_pages(native_ptr, native_len, MemProt::ReadExec)?;
                     }
                     native_allocs.push((native_ptr, native_len));
-                    let pc_map_offsets: Vec<u32> = aot.pc_map.iter().map(|&(_, off)| off).collect();
                     let text_live_start = text_sec.addr.wrapping_add(m.slide);
                     let text_live_end = text_live_start + text_sec.size;
                     modules.push(Arm64LoadedModule {
@@ -3688,4 +4048,48 @@ pub fn run_macho_binary_with_hooks(
         unsafe { VirtualFree(m.base as LPVOID, 0, MEM_RELEASE) };
     }
     Ok(exit_code)
+}
+
+#[cfg(test)]
+mod win_aot_cache_tests {
+    use super::*;
+
+    #[test]
+    fn omaw64v1_cache_roundtrip_and_tamper_rejection() {
+        let dir = std::env::temp_dir().join(format!("osmund-win-aot-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let path = dir.join("sample.waot");
+        let native = vec![0x90u8, 0x48, 0x89, 0xe5, 0xc3, 0x0f, 0x1f, 0x44];
+        let pcmap = vec![0u32, 4, 8, 16, 42];
+        save_win_aot_cache(&path, &native, &pcmap);
+
+        let (loaded_text, loaded_pcmap) =
+            try_load_win_aot_cache(&path).expect("valid OMAW64V1 cache must load");
+        assert_eq!(loaded_text, native);
+        assert_eq!(loaded_pcmap, pcmap);
+
+        // Corrupt a single payload byte and verify fail-closed checksum rejection
+        let mut raw = std::fs::read(&path).unwrap();
+        raw[33] ^= 0x01;
+        std::fs::write(&path, &raw).unwrap();
+        assert!(
+            try_load_win_aot_cache(&path).is_none(),
+            "corrupted OMAW64V1 cache must be rejected"
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn omaw64v1_cache_key_sensitive_to_stubs_and_text() {
+        let mut s1 = HashMap::new();
+        s1.insert(0x1000u64, 1u32);
+        let mut s2 = HashMap::new();
+        s2.insert(0x1000u64, 2u32);
+        let k1 = compute_win_aot_cache_key(&[0x1f, 0x20, 0x03, 0xd5], 0x1000, 0x0, &s1);
+        let k2 = compute_win_aot_cache_key(&[0x1f, 0x20, 0x03, 0xd5], 0x1000, 0x0, &s2);
+        let k3 = compute_win_aot_cache_key(&[0xc0, 0x03, 0x5f, 0xd6], 0x1000, 0x0, &s1);
+        assert_ne!(k1, k2);
+        assert_ne!(k1, k3);
+    }
 }

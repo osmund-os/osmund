@@ -1248,6 +1248,78 @@ fn cmd_exec(args: &[String]) -> Result<(), String> {
             f(target, sel, a0, a1, a2, a3)
         }
 
+        extern "C-unwind" fn win_objc_msg_send_super(
+            sup: *const std::ffi::c_void,
+            sel: *const std::ffi::c_char,
+            a0: usize,
+            a1: usize,
+            a2: usize,
+            a3: usize,
+        ) -> *mut std::ffi::c_void {
+            obuntu_abi_objc::dispatch::objc_msgSendSuper(
+                sup as *const obuntu_abi_objc::dispatch::ObjcSuper,
+                sel,
+                a0,
+                a1,
+                a2,
+                a3,
+            )
+        }
+
+        extern "C-unwind" fn win_objc_msg_send_super2(
+            sup: *const std::ffi::c_void,
+            sel: *const std::ffi::c_char,
+            a0: usize,
+            a1: usize,
+            a2: usize,
+            a3: usize,
+        ) -> *mut std::ffi::c_void {
+            obuntu_abi_objc::dispatch::objc_msgSendSuper2(
+                sup as *const obuntu_abi_objc::dispatch::ObjcSuper,
+                sel,
+                a0,
+                a1,
+                a2,
+                a3,
+            )
+        }
+
+        extern "C-unwind" fn win_objc_msg_send_super_stret(
+            sret: *mut std::ffi::c_void,
+            sup: *const std::ffi::c_void,
+            sel: *const std::ffi::c_char,
+            a0: usize,
+            a1: usize,
+            a2: usize,
+        ) -> *mut std::ffi::c_void {
+            obuntu_abi_objc::dispatch::objc_msgSendSuper_stret(
+                sret,
+                sup as *const obuntu_abi_objc::dispatch::ObjcSuper,
+                sel,
+                a0,
+                a1,
+                a2,
+            )
+        }
+
+        extern "C-unwind" fn win_objc_msg_send_super2_stret(
+            sret: *mut std::ffi::c_void,
+            sup: *const std::ffi::c_void,
+            sel: *const std::ffi::c_char,
+            a0: usize,
+            a1: usize,
+            a2: usize,
+        ) -> *mut std::ffi::c_void {
+            obuntu_abi_objc::dispatch::objc_msgSendSuper2_stret(
+                sret,
+                sup as *const obuntu_abi_objc::dispatch::ObjcSuper,
+                sel,
+                a0,
+                a1,
+                a2,
+            )
+        }
+
         let hooks = HostAbiHooks {
             resolve_symbol: win_resolve_host_symbol,
             init_runtime: win_init_runtime,
@@ -1257,6 +1329,11 @@ fn cmd_exec(args: &[String]) -> Result<(), String> {
             objc_msg_send: obuntu_abi_objc::dispatch::objc_msgSend,
             objc_msg_send_stret: win_objc_msg_send_stret,
             objc_msg_send_fpret: win_objc_msg_send_fpret,
+            objc_msg_send_super: win_objc_msg_send_super,
+            objc_msg_send_super2: win_objc_msg_send_super2,
+            objc_msg_send_super_stret: win_objc_msg_send_super_stret,
+            objc_msg_send_super2_stret: win_objc_msg_send_super2_stret,
+            sel_register_name: obuntu_abi_objc::intern_sel,
             set_guest_c_invoker: obuntu_abi_darwin::guest_call::set_guest_c_invoker,
             set_guest_c_fp_invoker: obuntu_abi_darwin::guest_call::set_guest_c_fp_invoker,
         };
