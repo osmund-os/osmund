@@ -21,6 +21,7 @@ Scope {
     property bool lockdownActive: false
     property bool shade: false
     property bool aboutOpen: false
+    property bool settingsOpen: false
     property bool dialerOpen: false
     property bool messagesOpen: false
     property bool cameraOpen: false
@@ -60,6 +61,7 @@ Scope {
     function openPanel(name) {
         ph.shade = false;
         if (name === "about") { ph.aboutOpen = true; return; }
+        if (name === "settings") { ph.settingsOpen = true; return; }
         if (name === "dialer") { ph.dialerOpen = true; return; }
         if (name === "messages") { ph.messagesOpen = true; return; }
         if (name === "camera") { ph.cameraOpen = true; return; }
@@ -88,6 +90,7 @@ Scope {
         function aihub(): void { if (!ph.locked) ph.openAiHub(); }
         function pilot(): void { if (!ph.locked) ph.openPilot(); }
         function dialer(): void { if (!ph.locked) ph.dialerOpen = !ph.dialerOpen; }
+        function settings(): void { if (!ph.locked) ph.settingsOpen = !ph.settingsOpen; }
         function messages(): void { if (!ph.locked) ph.messagesOpen = !ph.messagesOpen; }
         function camera(): void { if (!ph.locked) ph.cameraOpen = !ph.cameraOpen; }
     }
@@ -318,6 +321,24 @@ Scope {
             y: ph.safeViewport.y + 16
             width: ph.safeViewport.width - 16
             onCloseRequested: ph.messagesOpen = false
+        }
+    }
+
+    PanelWindow {
+        visible: ph.settingsOpen && !ph.locked
+        screen: ph.screen
+        anchors { top: true; bottom: true; left: true; right: true }
+        exclusionMode: ExclusionMode.Ignore
+        WlrLayershell.layer: WlrLayer.Overlay
+        WlrLayershell.namespace: "osmund-settings"
+        color: Theme.scrim
+        MouseArea { anchors.fill: parent; onClicked: ph.settingsOpen = false }
+        PhoneSettings {
+            x: ph.safeViewport.x + 8
+            y: ph.safeViewport.y + 12
+            width: ph.safeViewport.width - 16
+            onCloseRequested: ph.settingsOpen = false
+            onOpenAboutRequested: ph.aboutOpen = true
         }
     }
 

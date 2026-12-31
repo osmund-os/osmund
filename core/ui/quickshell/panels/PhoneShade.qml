@@ -103,6 +103,7 @@ Rectangle {
                     { key: "ai", icon: "sparkle", label: "OSmund AI" },
                     { key: "aihub", icon: "cpu", label: "AI Hub" },
                     { key: "keyboard", icon: "keyboard", label: "Keyboard" },
+                    { key: "settings", icon: "settings", label: "Settings" },
                     { key: "about", icon: "info", label: "About" },
                     { key: "lock", icon: "lock", label: "Lock" },
                     { key: "session", icon: "power", label: "Power off" }
