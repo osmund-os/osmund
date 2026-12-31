@@ -19,7 +19,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: "mobile-companion-${{ github.ref }}"
@@ -45,6 +45,10 @@ jobs:
 
   build-android:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
     steps:
       - uses: actions/checkout@v4
 
@@ -102,14 +106,26 @@ jobs:
           cat dist/SHA256SUMS
           ls -lh dist/
 
+      - name: Attest Android Companion APK build provenance
+        if: github.event_name != 'pull_request'
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: mobile/osmund-companion/android/dist/*.apk
+
       - name: Upload Android APK artifact
         uses: actions/upload-artifact@v4
         with:
           name: osmund-companion-android
           path: mobile/osmund-companion/android/dist/
+          if-no-files-found: error
+          retention-days: 14
 
   build-ios:
     runs-on: macos-15
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
     steps:
       - uses: actions/checkout@v4
 
@@ -157,16 +173,28 @@ jobs:
           cat dist/SHA256SUMS
           ls -lh dist/
 
+      - name: Attest iOS Companion IPA build provenance
+        if: github.event_name != 'pull_request'
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: mobile/osmund-companion/ios/dist/*.ipa
+
       - name: Upload iOS unsigned IPA artifact
         uses: actions/upload-artifact@v4
         with:
           name: osmund-companion-ios
           path: mobile/osmund-companion/ios/dist/
+          if-no-files-found: error
+          retention-days: 14
 
   publish-release:
     needs: [test-companion-python, build-android, build-ios]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
     steps:
       - name: Download Android artifact
         uses: actions/download-artifact@v4
@@ -189,6 +217,13 @@ jobs:
           (cd dist-release && sha256sum *.apk *.ipa > SHA256SUMS-phone-companion)
           cat dist-release/SHA256SUMS-phone-companion
           ls -lh dist-release/
+
+      - name: Attest release Companion artifacts build provenance
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: |
+            dist-release/*.apk
+            dist-release/*.ipa
 
       - name: Attach Phone Companion apps to GitHub Release
         env:
