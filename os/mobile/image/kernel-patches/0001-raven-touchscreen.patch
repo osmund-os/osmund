@@ -113,8 +113,8 @@ diff -urN a/drivers/input/touchscreen/Makefile b/drivers/input/touchscreen/Makef
  obj-$(CONFIG_TOUCHSCREEN_ST1232)	+= st1232.o
 diff -urN a/drivers/input/touchscreen/s6sy79x.c b/drivers/input/touchscreen/s6sy79x.c
 --- a/drivers/input/touchscreen/s6sy79x.c	1970-01-01 00:00:00.000000000 +0000
-+++ b/drivers/input/touchscreen/s6sy79x.c	2026-12-30 21:31:01.689456491 +0000
-@@ -0,0 +1,421 @@
++++ b/drivers/input/touchscreen/s6sy79x.c	2026-12-31 14:00:00.000000000 +0000
+@@ -0,0 +1,437 @@
 +// SPDX-License-Identifier: GPL-2.0-only
 +/*
 + * Samsung S6SY79x touch controller on SPI, as fitted to the Google Pixel 6 Pro.
@@ -179,6 +179,7 @@ diff -urN a/drivers/input/touchscreen/s6sy79x.c b/drivers/input/touchscreen/s6sy
 +	struct spi_device *spi;
 +	struct input_dev *input;
 +	struct gpio_desc *reset;
++	struct gpio_desc *select;
 +	struct regulator_bulk_data supplies[2];
 +	struct touchscreen_properties prop;
 +	struct mutex lock;	/* one exchange with the controller at a time */
@@ -262,6 +263,9 @@ diff -urN a/drivers/input/touchscreen/s6sy79x.c b/drivers/input/touchscreen/s6sy
 +			memcpy(data, ts->rx + S6SY_RX_HEADER, len);
 +			return 0;
 +		}
++		dev_dbg(&ts->spi->dev, "bad rx (reg=0x%02x): %*ph\n", reg, 16, ts->rx);
++		if (tries == S6SY_RETRIES - 1)
++			dev_warn(&ts->spi->dev, "bad rx (reg=0x%02x): %*ph\n", reg, 16, ts->rx);
 +		ret = -EBADMSG;
 +	}
 +	return ret;
@@ -397,11 +401,21 @@ diff -urN a/drivers/input/touchscreen/s6sy79x.c b/drivers/input/touchscreen/s6sy
 +	gpiod_set_value_cansleep(ts->reset, 0);
 +	msleep(80);
 +
-+	for (tries = 0; tries < 10; tries++) {
-+		ret = s6sy_read(ts, S6SY_READ_ONE_EVENT, ev, sizeof(ev));
-+		if (!ret && ((ev[0] >> 2) & 0xf) == S6SY_STATUS_INFO && ev[1] == S6SY_INFO_BOOTED)
-+			return 0;
-+		msleep(20);
++	for (tries = 0; tries < 2; tries++) {
++		int poll;
++
++		if (ts->select)
++			gpiod_set_value_cansleep(ts->select, 1);
++		gpiod_set_value_cansleep(ts->reset, 1);
++		msleep(10);
++		gpiod_set_value_cansleep(ts->reset, 0);
++		msleep(80);
++		for (poll = 0; poll < 5; poll++) {
++			ret = s6sy_read(ts, S6SY_READ_ONE_EVENT, ev, sizeof(ev));
++			if (!ret)
++				return 0;
++			msleep(20);
++		}
 +	}
 +	/* Answering without the message is fine; not answering isn't */
 +	if (ret)
@@ -413,7 +427,6 @@ diff -urN a/drivers/input/touchscreen/s6sy79x.c b/drivers/input/touchscreen/s6sy
 +{
 +	struct device *dev = &spi->dev;
 +	unsigned int max_x, max_y;
-+	struct gpio_desc *select;
 +	u8 id[3], panel[11];
 +	struct s6sy *ts;
 +	int ret;
@@ -436,9 +449,9 @@ diff -urN a/drivers/input/touchscreen/s6sy79x.c b/drivers/input/touchscreen/s6sy
 +	if (IS_ERR(ts->reset))
 +		return dev_err_probe(dev, PTR_ERR(ts->reset), "no reset line\n");
 +	/* The sound and sensor processor can share this bus; keep it on ours */
-+	select = devm_gpiod_get_optional(dev, "select", GPIOD_OUT_HIGH);
-+	if (IS_ERR(select))
-+		return dev_err_probe(dev, PTR_ERR(select), "no bus select line\n");
++	ts->select = devm_gpiod_get_optional(dev, "select", GPIOD_OUT_HIGH);
++	if (IS_ERR(ts->select))
++		return dev_err_probe(dev, PTR_ERR(ts->select), "no bus select line\n");
 +
 +	spi->bits_per_word = 8;
 +	ret = spi_setup(spi);

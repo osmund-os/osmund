@@ -1,5 +1,22 @@
 {
   "schema_version": "1.0.0",
   "comment": "Fastboot products whose release images have booted on a real phone. Add one only with evidence. Releases refuse every other device.",
-  "devices": {}
+  "devices": {
+    "raven": {
+      "codename": "google-raven",
+      "model": "Google Pixel 6 Pro",
+      "soc": "Google Tensor GS101",
+      "kernel": "7.4.0-osmund",
+      "verified_date": "2026-12-31",
+      "verified_subsystems": [
+        "boot-slot-b-v4",
+        "oled-simpledrm-decon-flush-1440x3120",
+        "osmund-shell-bloodlang-direct-fb",
+        "usb-ncm-dhcp-ssh",
+        "gpio-keys-power-volume-screenshot",
+        "s6sy79x-touchscreen-ac3792-1440x3120",
+        "pcie1-gs101-gen2x1-bcm4389-enumerated"
+      ]
+    }
+  }
 }
