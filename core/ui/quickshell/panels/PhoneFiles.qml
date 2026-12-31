@@ -75,6 +75,7 @@ Rectangle {
 
     // Back undoes one thing at a time
     function goBack() {
+        if (picker.box) { picker.end(); return true; }
         if (files.viewing) { if (!viewer.goBack()) files.closeView(); return true; }
         if (files.naming) { files.naming = null; return true; }
         if (files.taken) { files.answerTaken("stop"); return true; }
@@ -483,6 +484,7 @@ Rectangle {
             placeholder: "Search files"
             icon: "search"
             active: files.typing
+            marks: picker
             onTapped: files.typing = true
             onTextChanged: if (files.searching) letters.restart()
         }
@@ -749,7 +751,7 @@ Rectangle {
         MouseArea { anchors.fill: parent }
         Rectangle { width: parent.width; height: 1; color: Theme.c.border }
         Text { x: Theme.space4; y: 14; text: files.naming && files.naming.what === "folder" ? "New folder" : "New name"; color: Theme.c.fg; font.family: Theme.font; font.pixelSize: Theme.text; font.weight: Font.DemiBold }
-        PhoneEntry { id: box; x: Theme.space4; y: 42; width: parent.width - 2 * Theme.space4; placeholder: "Name"; active: true }
+        PhoneEntry { id: box; x: Theme.space4; y: 42; width: parent.width - 2 * Theme.space4; placeholder: "Name"; active: true; marks: picker }
         Row {
             anchors.right: parent.right
             anchors.rightMargin: Theme.space4
@@ -774,4 +776,5 @@ Rectangle {
         onBackspacePressed: keys.into.erase()
         onEnterPressed: { if (files.naming) files.named(); else files.typing = false; }
     }
+    PhoneSelect { id: picker; keysH: keys.visible ? keys.height : 0 }
 }

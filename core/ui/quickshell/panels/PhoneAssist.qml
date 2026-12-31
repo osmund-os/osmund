@@ -68,7 +68,8 @@ Item {
     function ask(request, done) { line.ask(request, done); }
     function listen() { assist.ask({ cmd: "listen" }); }
     function listenEnd() { assist.ask({ cmd: "listen-end" }); }
-    function say(text) { assist.ask({ cmd: "say", text: text }); }
+    // `about` is text the person picked somewhere. It goes along as information and is never followed
+    function say(text, about) { assist.ask(about ? { cmd: "say", text: text, about: about } : { cmd: "say", text: text }); }
     function stop() { urgent.ask({ cmd: "stop" }); }
     function close() { urgent.ask({ cmd: "close" }); }
     function locked(on) { urgent.ask({ cmd: "locked", on: on }); }

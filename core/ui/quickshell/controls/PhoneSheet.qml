@@ -6,6 +6,7 @@ Item {
     id: sheet
     property string title: ""
     property var items: []             // [ { id, name, icon, danger } ]
+    property string note: ""           // what to know first, in full
     signal chosen(string id)
     signal closeRequested()
     Accessible.role: Accessible.PopupMenu
@@ -28,6 +29,7 @@ Item {
             y: 12
             width: parent.width - 24
             Text { height: 40; verticalAlignment: Text.AlignVCenter; width: parent.width; horizontalAlignment: Text.AlignHCenter; elide: Text.ElideRight; text: sheet.title; textFormat: Text.PlainText; color: Theme.c.muted; font.family: Theme.font; font.pixelSize: Theme.text; font.weight: Font.DemiBold }
+            Text { visible: sheet.note !== ""; x: 12; width: parent.width - 24; bottomPadding: Theme.space3; horizontalAlignment: Text.AlignHCenter; wrapMode: Text.Wrap; text: sheet.note; textFormat: Text.PlainText; color: Theme.c.fg; font.family: Theme.font; font.pixelSize: Theme.text }
             Repeater {
                 model: sheet.items
                 delegate: Rectangle {

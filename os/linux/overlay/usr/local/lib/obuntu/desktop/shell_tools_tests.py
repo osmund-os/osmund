@@ -330,7 +330,7 @@ class GlassThemes(unittest.TestCase):
                           # phones: solid on every theme
                           "osmund-home", "osmund-nav", "osmund-keyboard", "osmund-lock", "osmund-setup", "osmund-dead-zone",
                           "osmund-phone-home", "osmund-phone-bar", "osmund-phone-nav", "osmund-phone-panel",
-                          "osmund-phone-call", "osmund-phone-ring", "osmund-phone-ring-card", "osmund-phone-lock", "osmund-phone-hud", "osmund-phone-volume", "osmund-phone-keys", "osmund-phone-edge", "osmund-phone-assistant-sign", "osmund-phone-assistant", "osmund-phone-sheet", "osmund-phone-volumes",
+                          "osmund-phone-call", "osmund-phone-ring", "osmund-phone-ring-card", "osmund-phone-lock", "osmund-phone-hud", "osmund-phone-volume", "osmund-phone-edge", "osmund-phone-keys", "osmund-phone-assistant-sign", "osmund-phone-assistant", "osmund-phone-sheet", "osmund-phone-volumes",
                           "osmund-call", "osmund-gesture-bottom", "osmund-gesture-left", "osmund-gesture-right", "osmund-gesture-top"}:
             self.assertRegex(ns, f"^({self.ts.GLASS_LAYERS})$")
 

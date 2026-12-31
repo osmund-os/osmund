@@ -99,6 +99,9 @@ Singleton {
     signal keysEdited(int erase, string text)   // it changes the box in a panel: letters away, then text in
     signal keysPressed(string key)
     signal keysClips()                 // the clipboard, or the recent copies, changed
+    property var words: null           // picking text: letter widths, the clipboard, what a text is (PhoneWords)
+    signal wordsMeasured()             // letters that were asked about have their width
+    signal wordsLinked()               // texts that were asked about have their links
     signal fieldTapped()               // a text box was tapped: the phone shows its keyboard
     function setLook(isDark) {
         t.dark = isDark;

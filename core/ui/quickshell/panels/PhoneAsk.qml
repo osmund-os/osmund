@@ -9,7 +9,8 @@ Item {
     property var queue: []
     readonly property bool busy: line.queue.length > 0
 
-    // `done` gets the reply: { ok: true, ... } or { ok: false, error: "words to show" }
+    // `done` gets the reply: { ok: true, ... } or { ok: false, error: "words to show" }, and the request again.
+    // Our engine forgets the variables around a function that runs later, so what it needs comes with the request
     function ask(request, done) {
         line.queue = line.queue.concat([{ request: request, done: done || null }]);
         if (line.queue.length === 1) line.next();
@@ -37,7 +38,7 @@ Item {
             let reply = { ok: false, error: "The phone did not answer" };
             try { reply = JSON.parse(out.text); } catch (e) {}
             line.queue = line.queue.slice(1);
-            if (was.done) was.done(reply);
+            if (was.done) was.done(reply, was.request);
             if (line.queue.length > 0 && !proc.running) line.next();
         }
     }

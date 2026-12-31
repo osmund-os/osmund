@@ -1,0 +1,4 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT
+# What a piece of text is, and what can be done with it: os/mobile/crates/osmund-text. "text --help" lists what it does.
+exec "${OSMUND_TEXT_BIN:-/usr/local/bin/osmund-text}" "$@"

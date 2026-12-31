@@ -146,7 +146,7 @@ def drive(style, shell):
         quiet = {"stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL, "env": env}
         (tmp / "sway.conf").write_text(f"output HEADLESS-1 mode {W * 3}x{H * 3} scale 3\nxwayland disable\n")
         env.update(WLR_BACKENDS="headless", WLR_LIBINPUT_NO_DEVICES="1", WLR_RENDERER="pixman")
-        up = [subprocess.Popen(["sway", "-c", str(tmp / "sway.conf")], **quiet)]
+        up = [subprocess.Popen([shutil.which("sway"), "-c", str(tmp / "sway.conf")], **quiet)]
         call = lambda *a: subprocess.run([shell, "-p", str(f), "ipc", "call", "t", *a], env=env, capture_output=True, text=True, timeout=20).stdout.strip()
 
         def wait_for(want, what):
