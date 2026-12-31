@@ -13,10 +13,11 @@ Item {
     property bool typing: false
     property string group: ""          // one opened group of the App Library
     signal closeRequested()
-    onVisibleChanged: if (!visible) { all.typing = false; all.group = ""; find.text = ""; }
+    onVisibleChanged: if (!visible) { picker.end(); all.typing = false; all.group = ""; find.text = ""; }
     function search() { all.typing = true; }
     // Back: the keyboard first, then what was looked for
     function goBack() {
+        if (picker.box) { picker.end(); return true; }
         if (all.typing) { all.typing = false; return true; }
         if (find.text !== "" || all.group !== "") { find.text = ""; all.group = ""; return true; }
         return false;
@@ -60,6 +61,7 @@ Item {
         icon: "search"
         placeholder: Theme.phoneIos ? "App Library" : "Search apps"
         active: all.typing
+        marks: picker
         onTapped: all.typing = true
     }
     ObButton {
@@ -182,4 +184,5 @@ Item {
         onEnterPressed: { if (all.wanted !== "" && all.shown.length > 0) all.home.launch(all.shown[0]); else all.typing = false; }
         onHideRequested: all.typing = false
     }
+    PhoneSelect { id: picker; keysH: keys.visible ? keys.height : 0 }
 }

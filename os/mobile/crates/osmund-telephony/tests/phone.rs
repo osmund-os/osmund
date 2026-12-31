@@ -680,6 +680,38 @@ fn sending_and_trying_again() {
 }
 
 #[test]
+fn a_one_time_code_is_offered_for_a_while_on_an_unlocked_phone() {
+    let p = Phone::new();
+    let ask = |unlocked: bool| p.ask(&json!({"cmd": "code", "unlocked": unlocked}));
+    let none = json!({"ok": true});
+    assert_eq!(ask(true), none);
+    let text = "Your one-time passcode is 204881. Never share it.";
+    p.run(&["sms-receive", "Lloyds", text]);
+    let said = ask(true);
+    assert_eq!(said["code"], "204881");
+    assert!(said["age_s"].as_i64().unwrap() < 5);
+    assert_eq!(
+        said.as_object().unwrap().len(),
+        3,
+        "the code and its age, never the text or who sent it"
+    );
+    assert_eq!(ask(false), none, "a locked phone says nothing");
+    assert_eq!(
+        p.run(&["code"]),
+        none,
+        "nor does one that isn't said to be unlocked"
+    );
+    let db = Connection::open(p.root.join("data/comms.db")).unwrap();
+    db.execute("UPDATE texts SET at = at - 299", []).unwrap();
+    assert_eq!(ask(true)["code"], "204881");
+    db.execute("UPDATE texts SET at = at - 5", []).unwrap();
+    assert_eq!(ask(true), none, "too old");
+    db.execute("UPDATE texts SET at = at + 304", []).unwrap();
+    p.run(&["sms-receive", "07700 900123", "Are you nearly here?"]);
+    assert_eq!(ask(true), none, "only the newest text counts");
+}
+
+#[test]
 fn long_threads_come_in_pages() {
     let p = Phone::new();
     p.run(&["sms-receive", "07700 900123", "n0"]);

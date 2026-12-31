@@ -77,6 +77,24 @@ Alarms ring today because the phone never suspends. Before suspend is turned on,
 
 The kernel may not start a phone that is fully off for an alarm. That depends on the bootloader, and is not planned here.
 
+## Picking text
+
+Hold a word, or tap it twice, in any of our own panels: two handles, a magnifier, and a bar with what can be done. A panel has one `controls/PhoneSelect.qml`; `PhoneText`, `PhoneEntry` and `EditLine` hand it the finger. `controls/TextPlaces.js` works out where letters are and never cuts one in half. `controls/PhoneClip.qml` is the only file that knows the clipboard.
+
+`crates/osmund-text` says what a text is (link, phone number, address, time, code, sum), with no network. It offers; the person taps. Calls, texts, contacts and alarms are only filled in. A link that is not encrypted, or is written to look like another, asks first. Which map and mail service opens an address is in Settings, Maps & Email; `src/choices.rs` is the only file that knows them.
+
+```bash
+CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER=rust-lld \
+  cargo build --manifest-path os/mobile/Cargo.toml -p osmund-text --release --target aarch64-unknown-linux-musl
+cargo test --manifest-path os/mobile/Cargo.toml -p osmund-text
+node os/mobile/tests/test-text-places.mjs <osmund-shell>
+os/mobile/tests/test-text-select.py <osmund-shell> <osmund-text> <osmund-keys>
+```
+
+It goes to `/usr/local/bin/osmund-text` (`build-osmund-mobile-os.sh --text-bin`). `/usr/lib/osmund/text` starts it.
+
+Apps pick text their own way. Firefox and web apps have handles and a menu, which `/usr/lib/osmund/firefox-touch` makes large enough. In the terminal two taps pick a word, four a line, and a hold and a drag the rest; it is copied at once.
+
 ## The assistant
 
 `crates/osmund-assistant` understands simple commands by itself, and asks an AI only if the owner turned one on. How it works, what is shared with the desktop, the speech engines there are to choose from, and what a wake word would cost: [`docs/ASSISTANT.md`](./docs/ASSISTANT.md).

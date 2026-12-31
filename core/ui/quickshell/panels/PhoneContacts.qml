@@ -42,7 +42,6 @@ Item {
     }
     function typed(t) {
         if (people.numberAt >= 0) {
-            if (!/^[0-9+*# ()-]$/.test(t)) return;
             if (people.numberBox) people.numberBox.type(t);
         } else if (people.field) {
             people.field.type(t);
@@ -62,7 +61,9 @@ Item {
         });
     }
     // Back, one step at a time. False when there is nothing left to go back from.
+    onVisibleChanged: if (!people.visible) picker.end()
     function goBack() {
+        if (picker.box) { picker.end(); return true; }
         if (people.confirming) { people.confirming = false; return true; }
         if (people.page === "edit" && (people.field || people.numberAt >= 0)) { people.typeIn(null, -1); return true; }
         if (people.page === "edit" && people.draft.id > 0) { people.page = "view"; return true; }
@@ -128,17 +129,18 @@ Item {
         x: Theme.space3
         y: parent.height - 64 - (keys.visible ? keys.height : 0)
         spacing: Theme.space2
-        PhoneEntry { id: find; width: people.width - 2 * Theme.space3 - Theme.space2 - 92; placeholder: "Search contacts"; icon: "search"; active: people.field === find; onTapped: people.typeIn(find, -1); onTextChanged: list.toTop() }
+        PhoneEntry { id: find; marks: picker; width: people.width - 2 * Theme.space3 - Theme.space2 - 92; placeholder: "Search contacts"; icon: "search"; active: people.field === find; onTapped: people.typeIn(find, -1); onTextChanged: list.toTop() }
         ObButton { semanticId: "contacts-add"; width: 92; kind: "primary"; text: "Add"; onClicked: people.edit(null, "") }
     }
 
     // ---- One person
     Flickable {
+        id: cardPage
         visible: people.page === "view" && people.person !== null
         y: 64
         width: parent.width
         height: parent.height - 64 - 76
-        contentHeight: card.height + 24
+        contentHeight: picker.still ? 0 : card.height + 24
         clip: true
         Column {
             id: card
@@ -155,7 +157,7 @@ Item {
                 border.color: Theme.c.border
                 Text { anchors.centerIn: parent; text: people.person ? people.person.name.charAt(0).toUpperCase() : ""; color: Theme.c.fg; font.family: Theme.font; font.pixelSize: Theme.textDisplay; font.weight: Font.DemiBold }
             }
-            Text { width: parent.width; horizontalAlignment: Text.AlignHCenter; wrapMode: Text.WordWrap; text: people.person ? people.person.name : ""; textFormat: Text.PlainText; color: Theme.c.fg; font.family: Theme.font; font.pixelSize: Theme.textXl; font.weight: Font.Bold }
+            PhoneText { width: parent.width; align: Text.AlignHCenter; text: people.person ? people.person.name : ""; size: Theme.textXl; face: "b"; marks: picker; page: cardPage; pageTall: card.height + 24 }
             Text { visible: people.note !== ""; width: parent.width; horizontalAlignment: Text.AlignHCenter; wrapMode: Text.WordWrap; text: people.note; color: Theme.redText; font.family: Theme.font; font.pixelSize: Theme.textMd }
             Repeater {
                 model: people.person ? people.person.numbers : []
@@ -168,7 +170,7 @@ Item {
                     color: Theme.c.surface
                     border.width: 1
                     border.color: Theme.c.border
-                    Text { x: Theme.space4; y: 14; text: num.modelData.show; color: Theme.c.fg; font.family: Theme.font; font.pixelSize: Theme.textLg }
+                    PhoneText { x: Theme.space4; y: 14; width: Math.min(naturalWidth + 1, card.width - 190); most: 1; text: num.modelData.show; size: Theme.textLg; reach: 12; marks: picker; page: cardPage; pageTall: card.height + 24 }
                     Text { x: Theme.space4; y: 42; text: num.modelData.label; color: Theme.c.muted; font.family: Theme.font; font.pixelSize: Theme.textSm }
                     Row {
                         anchors.right: parent.right
@@ -187,7 +189,7 @@ Item {
                     width: card.width
                     spacing: 2
                     Text { x: Theme.space4; text: modelData.name; color: Theme.c.muted; font.family: Theme.font; font.pixelSize: Theme.textSm }
-                    Text { x: Theme.space4; width: parent.width - 2 * Theme.space4; wrapMode: Text.Wrap; text: modelData.value; textFormat: Text.PlainText; color: Theme.c.fg; font.family: Theme.font; font.pixelSize: Theme.text }
+                    PhoneText { x: Theme.space4; width: parent.width - 2 * Theme.space4; text: modelData.value; linked: true; reach: 8; marks: picker; page: cardPage; pageTall: card.height + 24 }
                 }
             }
         }
@@ -213,11 +215,12 @@ Item {
 
     // ---- Adding and editing
     Flickable {
+        id: sheet
         visible: people.page === "edit"
         y: 64
         width: parent.width
         height: parent.height - 64 - (keys.visible ? keys.height : 0)
-        contentHeight: form.height + 24
+        contentHeight: picker.still ? 0 : form.height + 24
         clip: true
         Column {
             id: form
@@ -225,7 +228,7 @@ Item {
             width: parent.width - 2 * Theme.space4
             spacing: Theme.space3
             Text { visible: people.note !== ""; width: parent.width; wrapMode: Text.WordWrap; text: people.note; color: Theme.redText; font.family: Theme.font; font.pixelSize: Theme.textMd }
-            PhoneEntry { id: nameBox; width: form.width; placeholder: "Name"; active: people.field === nameBox; onTapped: people.typeIn(nameBox, -1) }
+            PhoneEntry { id: nameBox; marks: picker; page: sheet; pageTall: form.height + 24; width: form.width; placeholder: "Name"; active: people.field === nameBox; onTapped: people.typeIn(nameBox, -1) }
             Repeater {
                 model: people.draftNumbers.length
                 delegate: Row {
@@ -242,7 +245,7 @@ Item {
                         accessibleName: line.number.label + ", change"
                         onClicked: { const all = ["Mobile", "Home", "Work", "Other"]; people.setNumber(line.index, { label: all[(all.indexOf(line.number.label) + 1) % 4] }); }
                     }
-                    PhoneEntry { id: numberEntry; width: form.width - 92 - 52 - 2 * Theme.space2; placeholder: "Number"; given: true; most: 30; text: line.number.number; active: people.numberAt === line.index; onEdited: next => people.setNumber(line.index, { number: next }); onTapped: { people.numberBox = numberEntry; people.typeIn(null, line.index); } }
+                    PhoneEntry { id: numberEntry; numbers: true; marks: picker; page: sheet; pageTall: form.height + 24; width: form.width - 92 - 52 - 2 * Theme.space2; placeholder: "Number"; given: true; most: 30; text: line.number.number; active: people.numberAt === line.index; onEdited: next => people.setNumber(line.index, { number: next }); onTapped: { people.numberBox = numberEntry; people.typeIn(null, line.index); } }
                     Item {
                         width: 52
                         height: Theme.controlH
@@ -255,8 +258,8 @@ Item {
                 }
             }
             ObButton { semanticId: "number-add"; text: "Add a number"; onClicked: { people.draftNumbers = people.draftNumbers.concat([{ label: "Mobile", number: "" }]); people.typeIn(null, people.draftNumbers.length - 1); } }
-            PhoneEntry { id: emailBox; width: form.width; placeholder: "Email"; active: people.field === emailBox; onTapped: people.typeIn(emailBox, -1) }
-            PhoneEntry { id: notesBox; width: form.width; placeholder: "Notes"; lines: 5; most: 2000; active: people.field === notesBox; onTapped: people.typeIn(notesBox, -1) }
+            PhoneEntry { id: emailBox; marks: picker; page: sheet; pageTall: form.height + 24; width: form.width; placeholder: "Email"; active: people.field === emailBox; onTapped: people.typeIn(emailBox, -1) }
+            PhoneEntry { id: notesBox; marks: picker; page: sheet; pageTall: form.height + 24; width: form.width; placeholder: "Notes"; lines: 5; most: 2000; active: people.field === notesBox; onTapped: people.typeIn(notesBox, -1) }
             ObButton { semanticId: "edit-favourite"; height: Theme.controlH; text: people.draft.favourite ? "In favourites. Take out" : "Add to favourites"; onClicked: people.draft = { id: people.draft.id, favourite: !people.draft.favourite } }
         }
     }
@@ -307,4 +310,5 @@ Item {
         onBackspacePressed: people.erased()
         onEnterPressed: { if (people.field === notesBox) notesBox.type("\n"); else if (people.page === "list") people.field = null; else people.typeIn(null, -1); }
     }
+    PhoneSelect { id: picker; keysH: keys.visible ? keys.height : 0 }
 }

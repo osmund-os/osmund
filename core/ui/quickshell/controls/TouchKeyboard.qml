@@ -28,6 +28,8 @@ Rectangle {
     signal enterPressed()
     signal hideRequested()
     signal settingsRequested()
+    property string code: ""              // the one-time code in the newest text, while it may be offered
+    signal codeUsed()
 
     // ---- Its program. A secret box in a panel never leaves this file.
     readonly property bool quiet: kbd.secret || kbd.kind === "password" || kbd.kind === "pin"
@@ -52,6 +54,8 @@ Rectangle {
         function onKeysEdited(erase, text) {
             if (kbd.apps || !kbd.visible || !kbd.into) return;
             kbd.ours = true;
+            // What is picked goes first, and a Delete on its own means only that
+            if (kbd.into.markB > kbd.into.markA) { kbd.into.put(kbd.into.markA, kbd.into.markB, ""); if (text === "") { kbd.ours = false; kbd.moved(); return; } }
             for (let i = 0; i < erase; i++) kbd.backspacePressed();
             if (text !== "") kbd.keyPressed(text);
             kbd.ours = false;
@@ -285,6 +289,9 @@ Rectangle {
         else kbd.type(kbd.up && k !== ".com" && k !== ".co.uk" ? kbd.big(k) : k);
     }
 
+    // Put in whole, so it is neither learned nor changed
+    function useCode() { if (kbd.code === "") return; kbd.felt(); kbd.tell({ op: "put", text: kbd.code }); kbd.codeUsed(); }
+
     // ---- Fingers. Two at once come one after the other: the second lets go of the first
     property var held: null
     property var offered: []               // what the held key offers, and which of it the finger is on
@@ -294,6 +301,7 @@ Rectangle {
     property real slidX: 0
     property bool sliding: false
     property int erased: 0
+    function felt() { if (kbd.linked && Theme.keys && Theme.keys.feel) kbd.tell({ op: "down" }); }
     function down(x, y) {
         const c = kbd.keyAt(x, y);
         if (!c) return;
@@ -304,6 +312,7 @@ Rectangle {
         kbd.sliding = false;
         lit.x = c.x; lit.y = c.y; lit.width = c.w; lit.height = c.h;
         lit.visible = true;
+        kbd.felt();
         const shows = !kbd.named(c.id) && kbd.page !== 3;
         if (shows) {
             shown.text = kbd.up ? kbd.big(c.id) : c.id;
@@ -515,11 +524,31 @@ Rectangle {
             }
         }
         Rectangle {
+            objectName: "tool-code"
+            readonly property bool offered: kbd.code !== "" && kbd.apps && (kbd.kind === "number" || kbd.kind === "pin" || kbd.kind === "code")
+            Accessible.role: Accessible.Button
+            Accessible.name: "Code from your newest text"
+            Accessible.onPressAction: kbd.useCode()
+            visible: offered
+            anchors.verticalCenter: parent.verticalCenter
+            width: offered ? 176 : 0
+            height: 38
+            radius: 19
+            color: codeMa.pressed ? Qt.darker(Theme.c.accent, 1.18) : Theme.c.accent
+            Row {
+                anchors.centerIn: parent
+                spacing: 6
+                Glyph { anchors.verticalCenter: parent.verticalCenter; name: "chat"; size: Theme.icon; ink: Theme.onAccent }
+                Text { anchors.verticalCenter: parent.verticalCenter; text: kbd.code; color: Theme.onAccent; font.family: Theme.font; font.pixelSize: 17; font.weight: Font.DemiBold }
+            }
+            MouseArea { id: codeMa; anchors.fill: parent; anchors.margins: -4; onClicked: kbd.useCode() }
+        }
+        Rectangle {
             objectName: "tool-paste"
             Accessible.role: Accessible.Button
             Accessible.name: "Paste"
             Accessible.onPressAction: Theme.keys.paste()
-            visible: kbd.canPaste && kbd.linked && (kbd.apps || kbd.helped)
+            visible: kbd.canPaste && kbd.code === "" && kbd.linked && (kbd.apps || kbd.helped)
             anchors.verticalCenter: parent.verticalCenter
             width: 84
             height: 38
@@ -588,6 +617,7 @@ Rectangle {
                             id: termMa
                             anchors.fill: parent
                             onPressed: {
+                                kbd.felt();
                                 kbd.toolPress(termKey.modelData);
                                 if (["left", "right", "up", "down"].indexOf(termKey.modelData) >= 0) { kbd.toolHeld = termKey.modelData; toolRepeat.interval = 380; toolRepeat.restart(); }
                             }
@@ -691,7 +721,7 @@ Rectangle {
                 id: editMa
                 anchors.fill: parent
                 enabled: editKey.can
-                onPressed: { kbd.editPress(editKey.modelData.id); if (["left", "right", "up", "down", "erase", "wordleft", "wordright"].indexOf(editKey.modelData.id) >= 0) { editRepeat.interval = 380; editRepeat.restart(); } }
+                onPressed: { kbd.felt(); kbd.editPress(editKey.modelData.id); if (["left", "right", "up", "down", "erase", "wordleft", "wordright"].indexOf(editKey.modelData.id) >= 0) { editRepeat.interval = 380; editRepeat.restart(); } }
                 onReleased: editRepeat.stop()
             }
         }

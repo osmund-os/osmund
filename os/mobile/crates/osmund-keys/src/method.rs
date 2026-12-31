@@ -52,6 +52,8 @@ pub struct Method {
     pub asked: u32,
     started: Instant,
     pub clip: Option<Clip>,
+    /// The box turned out to hide its text
+    pub hidden: bool,
     /// Another input method runs already
     pub refused: bool,
 }
@@ -68,6 +70,7 @@ impl Method {
             asked: 0,
             started: Instant::now(),
             clip: None,
+            hidden: false,
             refused: false,
         };
         m.wire
@@ -195,7 +198,7 @@ impl Method {
             }
             (METHOD, 6) => self.refused = true,
             (n, _) if n >= CLIPS_NEXT => {
-                let private = self.now.on && self.field().private;
+                let private = self.now.on && (self.field().private || self.hidden);
                 if let Some(mut c) = self.clip.take() {
                     c.private = private;
                     let heard = c.hear(&mut self.wire, e);

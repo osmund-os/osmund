@@ -462,6 +462,18 @@ impl Store {
         })
     }
 
+    /// What the newest text that came in says, and when it came.
+    pub fn newest_words(&self) -> Result<Option<(String, i64)>> {
+        Ok(self
+            .db
+            .query_row(
+                "SELECT text, at FROM texts WHERE incoming=1 ORDER BY id DESC LIMIT 1",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?)
+    }
+
     /// The newest text that came in: its row and who sent it.
     pub fn newest_text(&self) -> Result<Option<(i64, String)>> {
         let row: Option<(i64, String)> = self

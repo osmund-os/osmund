@@ -11,6 +11,7 @@ use rustix::event::{poll, PollFd, PollFlags, Timespec};
 use rustix::fs::inotify;
 
 use crate::clip::Clip;
+use crate::feel::Feel;
 use crate::learned::Learned;
 use crate::link::{newer, Clips, Edit, Local, Op, Places, Press, State};
 use crate::method::Method;
@@ -25,6 +26,7 @@ const KEEP: Duration = Duration::from_secs(20);
 struct Desk {
     typist: Typist,
     method: Method,
+    feel: Feel,
     places: Places,
     /// One of the shell's own boxes has the keyboard
     local: bool,
@@ -61,12 +63,13 @@ impl Desk {
         let field = self.method.field();
         if fresh {
             self.typist.enter(field);
-        } else if *self.typist.field() != field {
+        } else {
             self.typist.change(field);
         }
         if let Some((before, after)) = self.method.around() {
             let quiet = fresh || self.quiet();
             self.unsure = !self.typist.told(before, after, quiet);
+            self.method.hidden = self.typist.field().private;
         }
     }
 
@@ -94,6 +97,7 @@ impl Desk {
                     known: true,
                     ..field
                 });
+                self.typist.ours();
                 self.typist.told(&before, &after, true);
                 return Ok(());
             }
@@ -136,6 +140,15 @@ impl Desk {
                         1,
                     )
                 }
+            }
+            Op::Down => {
+                let set = &self.typist.set;
+                self.feel.key(set.vibration, set.strength, set.sound);
+                return Ok(());
+            }
+            Op::Buzz { ms, strength } => {
+                self.feel.buzz(ms, strength);
+                return Ok(());
             }
             Op::Moved => {
                 self.typist.moved();
@@ -221,6 +234,7 @@ impl Desk {
             enter: f.enter,
             lines: f.lines,
             private: f.private,
+            feel: self.typist.set.sound || self.typist.set.vibration && self.feel.there(),
             shown: self.typist.shown(),
             done: self.done,
         };
@@ -248,7 +262,12 @@ impl Desk {
         let keep = self
             .keep_at
             .map(|t| t.saturating_duration_since(Instant::now()));
-        quiet.into_iter().chain(keep).chain(clip).min()
+        quiet
+            .into_iter()
+            .chain(keep)
+            .chain(clip)
+            .chain(self.feel.tidy())
+            .min()
     }
 }
 
@@ -293,6 +312,10 @@ pub fn run(places: Places) -> io::Result<()> {
     let mut desk = Desk {
         typist,
         method: Method::open()?,
+        feel: Feel::new(
+            private_dir(&places.queue)?.to_path_buf(),
+            places.volume.clone(),
+        ),
         places,
         local: false,
         done: 0,

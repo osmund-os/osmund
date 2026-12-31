@@ -12,6 +12,7 @@ Item {
     property int bar: 0                // the tabs below
     property int keysH: 0              // Clock's keyboard, which types into `box`
     readonly property var box: label
+    property var marks: null           // Clock's PhoneSelect
     property bool setting: false
     property bool typing: false
     property string note: ""
@@ -83,7 +84,7 @@ Item {
             chosen: page.picked
             onPicked: s => page.set(s)
         }
-        PhoneEntry { id: label; x: Theme.space4; y: page.typing ? 84 : usual.y + 64; width: parent.width - 2 * Theme.space4; placeholder: "Label"; most: 60; active: page.typing; onTapped: page.typing = true }
+        PhoneEntry { id: label; x: Theme.space4; y: page.typing ? 84 : usual.y + 64; width: parent.width - 2 * Theme.space4; placeholder: "Label"; most: 60; marks: page.marks; active: page.typing; onTapped: page.typing = true }
         Text { visible: page.note !== ""; x: 20; y: label.y + 60; width: parent.width - 40; wrapMode: Text.WordWrap; text: page.note; color: Theme.redText; font.family: Theme.font; font.pixelSize: Theme.textMd }
         ObButton { semanticId: "timer-start"; x: Theme.space3; y: parent.height - 76; width: parent.width - 2 * Theme.space3; height: 64; kind: "primary"; enabled_: page.picked > 0; text: page.picked > 0 && page.alarms ? "Start " + page.alarms.length(page.picked) : "Start"; onClicked: page.start() }
     }

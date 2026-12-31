@@ -343,7 +343,7 @@ impl Service {
                 }
                 let step = match self.hands.look_up(a, None, work) {
                     // "Open the thing I was reading" is for the AI
-                    Err(_) if opens && s.ai != "off" => return self.think(work, text, &s),
+                    Err(_) if opens && s.ai != "off" => return self.think(work, text, "", &s),
                     r => r?,
                 };
                 let away = leads_away(&step);
@@ -353,20 +353,40 @@ impl Service {
             Heard::Other if s.ai == "off" => {
                 said("I don't know that one. I can open apps, call, text, set alarms and timers, and change the sound, screen and Wi-Fi. For more, turn on AI in Settings, Assistant")
             }
-            Heard::Other => self.think(work, text, &s),
+            Heard::Other => self.think(work, text, "", &s),
         }
     }
 
+    /// A question about picked text is for the AI: no simple command is about a text.
+    fn answer_about(&self, work: &Work, text: &str, about: &str) -> Result<End> {
+        note(&self.p, "heard", text);
+        if self.hands.whereabouts().locked {
+            return said(gate::UNLOCK_FIRST);
+        }
+        let s = self.settings();
+        if s.ai == "off" {
+            return said(
+                "Questions about a text need AI. You can turn it on in Settings, Assistant",
+            );
+        }
+        self.think(work, text, about, &s)
+    }
+
     /// The AI and the phone in turn, until one of them is done.
-    fn think(&self, work: &Work, text: &str, s: &Settings) -> Result<End> {
+    fn think(&self, work: &Work, text: &str, about: &str, s: &Settings) -> Result<End> {
         mind::ready(s, &self.p)?;
         let who = mind::who(s);
         let mut talk = Talk {
-            turns: vec![(format!("USER ({}): {}", date(), one_line(text, 1000)), None)],
+            turns: vec![(mind::first(&date(), text, about), None)],
         };
         let mut last: Option<Reading> = None;
-        let mut has_read = false;
-        let mut sent = "your words";
+        // Words of a stranger, as those on a screen: what the AI wants after them is asked about more strictly
+        let mut has_read = !about.is_empty();
+        let mut sent = if about.is_empty() {
+            "your words"
+        } else {
+            "your words and the text you picked"
+        };
         for _ in 0..MOST_STEPS {
             if self.hands.whereabouts().locked {
                 return said(gate::UNLOCK_FIRST);
@@ -504,15 +524,25 @@ impl Service {
         self.answer(work, &text)
     }
 
-    fn say(self: &Arc<Self>, text: &str) -> Result<()> {
+    /// `about` is text the person picked somewhere: a message, a web page. Whoever wrote it, it is information.
+    fn say(self: &Arc<Self>, text: &str, about: &str) -> Result<()> {
         let text = one_line(text, 1000);
+        let about: String = about
+            .chars()
+            .filter(|c| !crate::is_hidden(*c))
+            .take(4000)
+            .collect();
         if text.is_empty() {
             return said("Say or type something first");
         }
         let work = self.begin("acting", &text);
         let me = self.clone();
         thread::spawn(move || {
-            let r = me.answer(&work, &text);
+            let r = if about.trim().is_empty() {
+                me.answer(&work, &text)
+            } else {
+                me.answer_about(&work, &text, &about)
+            };
             me.end(&work, r);
         });
         Ok(())
@@ -523,7 +553,10 @@ impl Service {
     fn request(self: &Arc<Self>, q: &Value) -> Result<Value> {
         match q["cmd"].as_str().unwrap_or("") {
             "status" => return Ok(self.picture(&self.lock())),
-            "say" => self.say(q["text"].as_str().unwrap_or(""))?,
+            "say" => self.say(
+                q["text"].as_str().unwrap_or(""),
+                q["about"].as_str().unwrap_or(""),
+            )?,
             "listen" => self.listen()?,
             "listen-end" => self.finish.store(true, Ordering::SeqCst),
             "stop" => self.stop(STOPPED),

@@ -16,7 +16,12 @@ Item {
     property bool sorting: false       // the cities
     property string note: ""
 
+    // From a time or a length of time picked in some text. Nothing is set until it is saved or started
+    function alarmAt(hour, minute) { picker.end(); clock.adding = false; clock.tab = "alarm"; clock.edit(null); editor.timeIs(hour, minute); }
+    function timerFor(seconds) { picker.end(); clock.editing = false; clock.adding = false; clock.tab = "timer"; timers.setting = true; timers.set(seconds); }
+    onVisibleChanged: if (!clock.visible) picker.end()
     function goBack() {
+        if (picker.box) { picker.end(); return true; }
         if (clock.editing) return editor.goBack();
         if (clock.adding) { clock.adding = false; return true; }
         if (clock.sorting) { clock.sorting = false; return true; }
@@ -147,6 +152,7 @@ Item {
         ObButton { semanticId: "alarm-add"; x: Theme.space3; y: parent.height - 68; width: parent.width - 2 * Theme.space3; height: 56; kind: "primary"; text: "Add alarm"; onClicked: clock.edit(null) }
     }
     PhoneAlarmEdit {
+        marks: picker
         id: editor
         visible: clock.tab === "alarm" && clock.editing
         anchors.fill: parent
@@ -255,11 +261,11 @@ Item {
             empty: search.all.length === 0 ? "" : "No city by that name. Try the country, or the nearest big city."
             onOpened: r => { clock.adding = false; clock.alarms.ask({ cmd: "city-add", zone: r.zone }, clock.tell); }
         }
-        PhoneEntry { id: find; x: Theme.space3; y: parent.height - keys.height - 56; width: parent.width - 2 * Theme.space3; placeholder: "City or country"; icon: "search"; most: 40; active: search.visible; onTextChanged: hits.toTop() }
+        PhoneEntry { id: find; x: Theme.space3; y: parent.height - keys.height - 56; width: parent.width - 2 * Theme.space3; placeholder: "City or country"; icon: "search"; most: 40; active: search.visible; marks: picker; onTextChanged: hits.toTop() }
     }
 
     PhoneStopwatch { visible: clock.tab === "stopwatch"; width: parent.width; height: clock.room; alarms: clock.alarms }
-    PhoneTimers { id: timers; visible: clock.tab === "timer"; width: parent.width; height: clock.height; bar: tabs.height; keysH: keys.height; alarms: clock.alarms }
+    PhoneTimers { id: timers; visible: clock.tab === "timer"; width: parent.width; height: clock.height; bar: tabs.height; keysH: keys.height; alarms: clock.alarms; marks: picker }
 
     // ---- One keyboard for whichever box is typed in
     readonly property var box: !clock.visible ? null : clock.tab === "alarm" && clock.editing && editor.typing ? editor.box : clock.tab === "world" && clock.adding ? find : clock.tab === "timer" && timers.typing ? timers.box : null
@@ -309,4 +315,5 @@ Item {
             }
         }
     }
+    PhoneSelect { id: picker; keysH: keys.visible ? keys.height : 0 }
 }

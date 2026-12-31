@@ -10,6 +10,7 @@ use std::time::{Duration, UNIX_EPOCH};
 
 use serde_json::{json, Value};
 
+use crate::code::find;
 use crate::modem::{Call, CallState, IncomingText, Modem, Sent};
 use crate::numbers::{countries, dialable, known_country, shown, textable, EMERGENCY};
 use crate::store::{write_new, Outgoing, Places, Store, LABELS};
@@ -33,6 +34,8 @@ pub const HELP: &str = "Calls, texts and contacts for OSmund's phone.
   telephony sms-send <number> <text>     telephony sms-retry <id>  telephony sms-delete <id>
   telephony sms-read <number>            telephony thread-delete <number>
   telephony sms-receive <number> <text>  store a text as if it had just come
+  telephony ask with {\"cmd\": \"code\", \"unlocked\": true}  the one-time code in the newest text, for
+                                         five minutes. The keyboard offers it; it is kept nowhere
   telephony contacts                     telephony contact-delete <id>
   telephony contacts-files               telephony contacts-import <file.vcf>
   telephony contacts-export [file] [3.0|4.0]
@@ -44,7 +47,7 @@ pub const HELP: &str = "Calls, texts and contacts for OSmund's phone.
 /// `contact-save` and `contact-star` take JSON only.
 pub fn arguments(cmd: &str) -> Option<&'static [&'static str]> {
     Some(match cmd {
-        "status" | "silence" | "calls" | "calls-seen" | "sms-list" | "contacts"
+        "status" | "code" | "silence" | "calls" | "calls-seen" | "sms-list" | "contacts"
         | "contacts-files" | "contact-save" | "contact-star" => &[],
         "dial" | "calls-delete" | "sms-read" | "thread-delete" => &["number"],
         "hangup" | "accept" | "sms-retry" | "sms-delete" | "contact-delete" => &["id"],
@@ -93,6 +96,7 @@ pub fn run(cmd: &str, request: &Value, modem: &impl Modem, places: &Places) -> R
         },
         "calls" => return store.calls(),
         "sms-list" => return store.threads(),
+        "code" => return code(&store, q.on("unlocked")),
         "sms-thread" => return store.thread(number, q.number("before")),
         "contacts" => return store.contacts(),
         "contacts-files" => return Ok(card_files(places)),
@@ -331,6 +335,25 @@ fn retry(store: &Store, modem: &impl Modem, q: &Ask<'_>) -> Result<Value> {
         return Ok(json!({"state": "sending"})); // another tap got here first
     }
     start(store, modem, t.id, q.on("wait"))
+}
+
+/// How long a one-time code is offered, in seconds
+const FRESH: i64 = 300;
+
+/// The code in the newest text. Nothing on a locked phone, nothing old, and nothing that may be another number.
+fn code(store: &Store, unlocked: bool) -> Result<Value> {
+    if !unlocked {
+        return Ok(json!({}));
+    }
+    let Some((text, at)) = store.newest_words()? else {
+        return Ok(json!({}));
+    };
+    let age = now() - at;
+    // The network's clock may be a little ahead of ours
+    if !(-30..FRESH).contains(&age) {
+        return Ok(json!({}));
+    }
+    Ok(find(&text).map_or_else(|| json!({}), |c| json!({ "code": c, "age_s": age.max(0) })))
 }
 
 fn receive(store: &Store, number: &str, text: &str) -> Result<Value> {

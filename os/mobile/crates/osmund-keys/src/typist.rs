@@ -76,6 +76,8 @@ pub struct Settings {
     pub learning: bool,
     pub full_stop: bool,
     pub vibration: bool,
+    /// Percent
+    pub strength: u32,
     pub sound: bool,
 }
 
@@ -88,6 +90,7 @@ impl Default for Settings {
             learning: true,
             full_stop: true,
             vibration: true,
+            strength: 30,
             sound: false,
         }
     }
@@ -125,6 +128,11 @@ pub struct Typist {
     run: usize,
     /// What the text was after each thing typed that the program hasn't shown yet
     unseen: VecDeque<String>,
+    /// The program has shown what was typed, so this is no box with hidden text. Firefox calls a password box that a page
+    /// opens with plain text; only the dots it shows give it away. Until then nothing typed is guessed at or learned
+    shows: bool,
+    /// It showed dots
+    hidden: bool,
     /// This program shows its text as it was before the last key
     late: bool,
     last: String,
@@ -179,6 +187,8 @@ impl Typist {
             inside: false,
             run: 0,
             unseen: VecDeque::new(),
+            shows: false,
+            hidden: false,
             late: false,
             last: String::new(),
             fixed: None,
@@ -196,6 +206,8 @@ impl Typist {
     /// Another box, or the same one again
     pub fn enter(&mut self, field: Field) {
         self.field = field;
+        self.shows = false;
+        self.hidden = false;
         self.before.clear();
         self.inside = false;
         self.run = 0;
@@ -206,6 +218,7 @@ impl Typist {
 
     pub fn change(&mut self, field: Field) {
         self.field = field;
+        self.field.private |= self.hidden;
     }
 
     /// Backspace no longer takes back what happened before this
@@ -215,11 +228,29 @@ impl Typist {
         self.space_at = None;
     }
 
+    /// One of the shell's own boxes, which says itself when it is private
+    pub fn ours(&mut self) {
+        self.shows = true;
+    }
+
     /// The program says what is before and after the cursor. It may be behind: what it shows can be from before the
     /// last few keys, and Firefox is always one behind. Text that never was there means the cursor moved. `quiet`:
     /// nothing was typed for a while, so it isn't something in between. False: ask again when it is quiet.
     pub fn told(&mut self, before: &str, after: &str, quiet: bool) -> bool {
         let same = |ours: &str| tail(ours, 40) == tail(before, 40);
+        if !before.is_empty()
+            && !same(&self.before)
+            && before
+                .chars()
+                .all(|c| "\u{2022}\u{25cf}\u{2b24}\u{2217}*".contains(c))
+        {
+            self.hidden = true;
+            self.field.private = true;
+            self.unseen.clear();
+            self.settle();
+            return true;
+        }
+        self.shows |= !before.is_empty();
         if same(&self.before) {
             self.inside = after.chars().next().is_some_and(is_letter);
             self.unseen.clear();
@@ -380,6 +411,9 @@ impl Typist {
             return Guess::default();
         }
         let word = self.word();
+        if !word.is_empty() && !self.shows {
+            return Guess::default();
+        }
         // People's names are nobody's slips, and no sentence goes before them
         let name = self.field.kind == Kind::Name;
         if name && word.is_empty() {
@@ -411,7 +445,7 @@ impl Typist {
             Vec::new()
         };
         // The word itself only where words are guessed: a password isn't even said to the shell
-        let typed = if self.field.guesses() {
+        let typed = if self.field.guesses() && self.shows {
             self.word().to_string()
         } else {
             String::new()
@@ -426,7 +460,7 @@ impl Typist {
 
     /// The word before the cursor is finished
     fn hear(&mut self, kept: bool) {
-        if !self.set.learning || !self.field.guesses() || self.inside {
+        if !self.set.learning || !self.field.guesses() || self.inside || !self.shows {
             return;
         }
         let word = self.word().to_string();
@@ -537,7 +571,7 @@ impl Typist {
                 if let Some(Fixed { typed, put }) = self.fixed.take() {
                     if self.before.ends_with(&put) {
                         let word = typed[..typed.len() - 1].to_string();
-                        if self.set.learning && self.field.guesses() {
+                        if self.set.learning && self.field.guesses() && self.shows {
                             self.mine.hear(None, &word, true);
                         }
                         self.left = Some(word);
@@ -611,6 +645,7 @@ mod tests {
                 private: matches!(kind, Kind::Password | Kind::Pin),
                 ..Field::default()
             });
+            typist.ours();
             Self {
                 typist,
                 text: String::new(),
@@ -744,6 +779,42 @@ mod tests {
         let mut d = Desk::new(Kind::Name);
         assert_eq!(d.types("jon smyth ").text, "Jon Smyth ");
         assert!(d.typist.shown().words.is_empty());
+    }
+
+    #[test]
+    fn a_hidden_box_that_says_it_is_plain_text() {
+        let mut t = Typist::new(Words::new(), Learned::default(), Settings::default());
+        t.enter(Field {
+            known: true,
+            ..Field::default()
+        });
+        t.told("", "", true);
+        let at = Duration::from_millis;
+        for (i, c) in "Hunter tw".chars().enumerate() {
+            t.text(&c.to_string(), at(80 * i as u64));
+            let s = t.shown();
+            assert!(
+                s.typed.is_empty()
+                    && !s.fixing
+                    && s.words.iter().all(|w| !w.to_lowercase().starts_with('h')),
+                "{s:?}"
+            );
+            // One behind, as Firefox is
+            t.told(&"\u{2022}".repeat(i), "", false);
+        }
+        assert!(t.field().private && t.shown().words.is_empty());
+        t.change(Field {
+            known: true,
+            ..Field::default()
+        });
+        assert!(t.field().private, "it stays private whatever is said later");
+        t.press("enter", false, false, false, 1);
+        assert_eq!(t.mine, Learned::default());
+        t.enter(Field {
+            known: true,
+            ..Field::default()
+        });
+        assert!(!t.field().private, "the next box is another one");
     }
 
     #[test]
