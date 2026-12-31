@@ -2,7 +2,11 @@
 resolver = "2"
 members = [
     "crates/osmund-mobile",
+    "crates/osmund-telephony",
 ]
+# osmund-telephony has SQLite in it, which needs a C compiler for the target. Name it, or use --workspace,
+# to build it; plain builds stay free of C.
+default-members = ["crates/osmund-mobile"]
 
 [workspace.package]
 version = "0.1.0"
