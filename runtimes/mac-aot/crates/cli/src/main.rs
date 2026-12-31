@@ -1206,13 +1206,57 @@ fn cmd_exec(args: &[String]) -> Result<(), String> {
             let _ = obuntu_abi_objc::macho_init::register_macho_objc_sections(lo, hi, &mapped);
         }
 
+        extern "C-unwind" fn win_objc_msg_send_stret(
+            sret: *mut std::ffi::c_void,
+            target: *mut std::ffi::c_void,
+            sel: *const std::ffi::c_char,
+            a0: usize,
+            a1: usize,
+            a2: usize,
+        ) -> *mut std::ffi::c_void {
+            let f: extern "C-unwind" fn(
+                *mut std::ffi::c_void,
+                *mut std::ffi::c_void,
+                *const std::ffi::c_char,
+                usize,
+                usize,
+                usize,
+            ) -> *mut std::ffi::c_void = unsafe {
+                std::mem::transmute(obuntu_abi_objc::dispatch::objc_msgSend_stret_x64_trampoline as *const ())
+            };
+            f(sret, target, sel, a0, a1, a2)
+        }
+
+        extern "C-unwind" fn win_objc_msg_send_fpret(
+            target: *mut std::ffi::c_void,
+            sel: *const std::ffi::c_char,
+            a0: usize,
+            a1: usize,
+            a2: usize,
+            a3: usize,
+        ) -> f64 {
+            let f: extern "C-unwind" fn(
+                *mut std::ffi::c_void,
+                *const std::ffi::c_char,
+                usize,
+                usize,
+                usize,
+                usize,
+            ) -> f64 = unsafe {
+                std::mem::transmute(obuntu_abi_objc::dispatch::objc_msgSend_fpret_x64_trampoline as *const ())
+            };
+            f(target, sel, a0, a1, a2, a3)
+        }
+
         let hooks = HostAbiHooks {
             resolve_symbol: win_resolve_host_symbol,
             init_runtime: win_init_runtime,
             register_objc_image: win_register_objc_image,
             register_guest_imp_hook: obuntu_abi_objc::dispatch::register_guest_imp_hook,
-            set_objc_fp_args: obuntu_abi_objc::dispatch::set_app_msg_fp_and_rect,
+            set_objc_fp_args: obuntu_abi_objc::dispatch::set_app_msg_fp_and_rect_with_stack,
             objc_msg_send: obuntu_abi_objc::dispatch::objc_msgSend,
+            objc_msg_send_stret: win_objc_msg_send_stret,
+            objc_msg_send_fpret: win_objc_msg_send_fpret,
             set_guest_c_invoker: obuntu_abi_darwin::guest_call::set_guest_c_invoker,
             set_guest_c_fp_invoker: obuntu_abi_darwin::guest_call::set_guest_c_fp_invoker,
         };

@@ -1257,14 +1257,17 @@ fn compile_and_link_rust(
 
     // Check content-addressed cache for single-file Rust builds
     let flags_sig = format!(
-        "rust|{}|{}|{:?}|{}|{}|{:?}|{:?}",
+        "rust|{}|{}|{:?}|{}|{}|{:?}|{:?}|{}|{:?}|{:?}",
         arch.rust_triple(),
         req.effective_opt_level(),
         req.effective_lto(),
         req.arm64_cpu,
         req.x86_64_cpu,
         req.frameworks,
-        req.libraries
+        req.libraries,
+        req.build_dylib,
+        req.install_name,
+        req.embedded_dylibs
     );
     let cache_path = req.cache_dir.as_ref().and_then(|cdir| {
         let ver = tc.rustc_version.as_deref().unwrap_or("rustc");
@@ -1288,6 +1291,24 @@ fn compile_and_link_rust(
     let out_bin = arch_dir.join(format!("{}_rust", req.name));
     let mut cmd = Command::new(rustc);
     cmd.args(["--edition", "2021", "--target", arch.rust_triple()]);
+    if req.build_dylib {
+        let install_name = req.install_name.clone().unwrap_or_else(|| {
+            let dylib_file = if req.name.ends_with(".dylib") {
+                req.name.clone()
+            } else {
+                format!("{}.dylib", req.name)
+            };
+            format!("@rpath/{dylib_file}")
+        });
+        cmd.args([
+            "--crate-type",
+            "cdylib",
+            "-C",
+            "link-arg=-install_name",
+            "-C",
+            &format!("link-arg={install_name}"),
+        ]);
+    }
     cmd.arg("-C").arg(format!("opt-level={}", req.effective_opt_level()));
 
     match req.effective_lto() {
@@ -1666,6 +1687,11 @@ pub fn maybe_run_darwin_ld_trampoline() -> ! {
         let a = &raw_args[i];
         if a == "-arch" || a == "-target" {
             i += 2;
+            continue;
+        }
+        if a == "-dynamiclib" {
+            cmd.arg("-dylib");
+            i += 1;
             continue;
         }
         if a == "-m64"
