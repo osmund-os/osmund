@@ -139,10 +139,20 @@ struct RailSectionData {
 struct PickerSession {
     title: String,
     result_file: Option<PathBuf>,
+    selected_paths: Vec<PathBuf>,
     completed: bool,
 }
 
 impl PickerSession {
+    fn toggle_path(&mut self, path: PathBuf) -> usize {
+        if let Some(pos) = self.selected_paths.iter().position(|p| p == &path) {
+            self.selected_paths.remove(pos);
+        } else {
+            self.selected_paths.push(path);
+        }
+        self.selected_paths.len()
+    }
+
     fn finish(&mut self, result: FleaPickerResult, hwnd: HWND) {
         if self.completed {
             return;
@@ -472,6 +482,17 @@ fn open_selected(app: &mut GuiApp, hwnd: HWND) {
     let entries = app.filtered_entries(app.active_pane);
     let sel_idx = app.active_browser().selected;
     if let Some(entry) = entries.get(sel_idx).cloned() {
+        if let Some(ref mut picker) = app.picker {
+            if !picker.selected_paths.is_empty() && !entry.is_dir {
+                let paths: Vec<String> = picker
+                    .selected_paths
+                    .iter()
+                    .map(|p| p.display().to_string())
+                    .collect();
+                picker.finish(FleaPickerResult::Picked { paths }, hwnd);
+                return;
+            }
+        }
         if entry.is_dir {
             if app.view_mode == FleaViewMode::Dual && app.active_pane == 1 {
                 app.secondary_pane.navigate(entry.path);
@@ -480,12 +501,16 @@ fn open_selected(app: &mut GuiApp, hwnd: HWND) {
             }
             update_window_title(app, hwnd);
         } else if let Some(ref mut picker) = app.picker {
-            picker.finish(
-                FleaPickerResult::Picked {
-                    paths: vec![entry.path.display().to_string()],
-                },
-                hwnd,
-            );
+            let paths = if !picker.selected_paths.is_empty() {
+                picker
+                    .selected_paths
+                    .iter()
+                    .map(|p| p.display().to_string())
+                    .collect()
+            } else {
+                vec![entry.path.display().to_string()]
+            };
+            picker.finish(FleaPickerResult::Picked { paths }, hwnd);
         } else if is_image_ext(&entry.path) {
             if let Ok(cur) = std::env::current_exe() {
                 let _ = Command::new(cur).arg("--view").arg(&entry.path).spawn();
@@ -1175,7 +1200,20 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
                     } else if let Some((pane, idx)) = hit_item {
                         app.active_pane = pane;
                         app.active_browser_mut().selected = idx;
-                        if msg == WM_LBUTTONDBLCLK {
+                        if msg == WM_LBUTTONDOWN && ctrl_down() && app.picker.is_some() {
+                            let entries = app.filtered_entries(app.active_pane);
+                            if let Some(e) = entries.get(idx).cloned() {
+                                if !e.is_dir {
+                                    let count = app
+                                        .picker
+                                        .as_mut()
+                                        .map(|p| p.toggle_path(e.path))
+                                        .unwrap_or(0);
+                                    app.active_browser_mut().status_msg =
+                                        format!("Multi-select: {count} file(s) queued — Enter to upload");
+                                }
+                            }
+                        } else if msg == WM_LBUTTONDBLCLK {
                             open_selected(&mut app, hwnd);
                         }
                     }
@@ -1354,8 +1392,25 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
                                 }
                             }
                             0x20 => {
-                                let cur = app.cur_tab().browser.show_preview;
-                                app.cur_tab_mut().browser.show_preview = !cur;
+                                if app.picker.is_some() {
+                                    let entries = app.filtered_entries(app.active_pane);
+                                    let sel = app.active_browser().selected;
+                                    if let Some(e) = entries.get(sel).cloned() {
+                                        if !e.is_dir {
+                                            let count = app
+                                                .picker
+                                                .as_mut()
+                                                .map(|p| p.toggle_path(e.path))
+                                                .unwrap_or(0);
+                                            app.active_browser_mut().status_msg = format!(
+                                                "Multi-select: {count} file(s) queued — Enter to upload"
+                                            );
+                                        }
+                                    }
+                                } else {
+                                    let cur = app.cur_tab().browser.show_preview;
+                                    app.cur_tab_mut().browser.show_preview = !cur;
+                                }
                             }
                             0x53 => {
                                 // S: Stage selected item to Shelf
@@ -1973,9 +2028,14 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
                     FillRect(hdc, &fline, border_brush);
                     SelectObject(hdc, font_sm as _);
                     SetTextColor(hdc, hex_to_colorref(&c.muted));
-                    let foot_text = if app.picker.is_some() {
+                    let foot_text = if let Some(ref p) = app.picker {
+                        let sel_note = if p.selected_paths.is_empty() {
+                            String::new()
+                        } else {
+                            format!(" ({} selected)", p.selected_paths.len())
+                        };
                         format!(
-                            " FILE PICKER  ·  Enter / Double-Click: Select File  ·  Esc: Cancel  ·  F9 / Alt+W: Windows Dialog  ·  /: Filter  ·  Space: Preview  ·  {}",
+                            " FILE PICKER{sel_note}  ·  Enter / Dbl-Click: Upload  ·  Ctrl+Click / Space: Multi-Select  ·  Esc: Cancel  ·  F9 / Alt+W: Windows Dialog  ·  /: Filter  ·  {}",
                             app.active_browser().status_msg
                         )
                     } else {
@@ -2041,6 +2101,7 @@ pub fn run_picker(
         Some(PickerSession {
             title,
             result_file,
+            selected_paths: Vec::new(),
             completed: false,
         }),
     )
