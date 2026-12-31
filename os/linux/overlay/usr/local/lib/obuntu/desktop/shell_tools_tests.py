@@ -15,11 +15,17 @@ import importlib.util
 import re
 import json
 import os
+import shutil
 import subprocess
 import tempfile
+import time
 import unittest
 import unittest.mock
 from pathlib import Path
+
+from companion import polkit_agent
+from computer import perception
+from system import mem_stats, perf_snapshot
 
 BIN = Path(__file__).resolve().parents[2].parent / "bin"   # .../usr/local/bin
 QS = Path(__file__).resolve().parents[8] / "core/ui/quickshell"   # monorepo shared core/ui/quickshell
@@ -723,6 +729,67 @@ class ShellLauncherLeavesCallersScope(unittest.TestCase):
         calls, continued = self.launch("0::/app.slice/foot.scope", systemd_run_ok=False)
         self.assertTrue(calls)
         self.assertTrue(continued)
+
+
+class ShellIsFoundUnderEitherEngine(unittest.TestCase):
+    """The desktop shell runs as `osmund-shell` or `quickshell`; what asks whether it runs must know both."""
+
+    def pretend(self, name):
+        """A process of that name, as pgrep and /proc/<pid>/comm see it."""
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        exe = Path(tmp.name) / name
+        shutil.copy(os.path.realpath(shutil.which("tail")), exe)
+        p = subprocess.Popen([str(exe), "-f", "/dev/null"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        self.addCleanup(lambda: (p.kill(), p.wait()))
+        for _ in range(100):
+            if Path(f"/proc/{p.pid}/comm").read_text().strip() == name:
+                return p.pid
+            time.sleep(0.02)
+        self.skipTest("this system's tail does not keep its name when copied")
+
+    def test_menu_asks_for_both(self):
+        menu = load("obuntu-menu")
+        with unittest.mock.patch.object(menu.subprocess, "run") as run:
+            run.return_value.returncode = 0
+            self.assertTrue(menu.shell_running())
+        pattern = run.call_args.args[0][-1]
+        for name, runs in (("osmund-shell", True), ("quickshell", True), ("osmund-shell-helper", False)):
+            self.assertEqual(re.fullmatch(pattern, name) is not None, runs, name)
+
+    def test_menu_opens_in_osmund_shell(self):
+        self.pretend("osmund-shell")
+        menu = load("obuntu-menu")
+        with tempfile.TemporaryDirectory() as d, unittest.mock.patch.object(menu, "QS_TRIGGER", Path(d) / "trigger"), \
+                unittest.mock.patch.object(menu, "MENU_FILE", QS.parents[2] / "os/linux/overlay/usr/share/obuntu/menu/obuntu-menu.json"), \
+                unittest.mock.patch.dict(os.environ, WAYLAND_DISPLAY="wayland-test"), \
+                unittest.mock.patch.object(menu.sys, "argv", ["obuntu-menu"]):
+            menu.main()
+            self.assertEqual(json.loads((Path(d) / "trigger").read_text())["menu"], "root")
+
+    def test_ai_never_sees_the_approval_card(self):
+        self.assertIn(self.pretend("osmund-shell"), perception._quickshell_pids())
+
+    def test_polkit_prompt_of_osmund_shell_counts(self):
+        with tempfile.TemporaryDirectory() as d:
+            (Path(d) / "polkit-shell.pid").write_text(str(self.pretend("osmund-shell")))
+            self.assertTrue(polkit_agent.shell_agent_registered(Path(d)))
+
+    def test_ending_the_shell_is_not_offered(self):
+        self.assertIn("osmund-shell", perf_snapshot.ESSENTIAL_COMMS)
+        self.assertIn("osmund-shell", mem_stats.SHELL_EXACT_COMMS)
+
+    def test_no_check_knows_only_quickshell(self):
+        root = BIN.parents[1]
+        only = re.compile(r"""pgrep[^\n]*-x[", ]+quickshell|== "quickshell"|_proc_running\("quickshell"\)""")
+        for f in [*BIN.iterdir(), *(root / "local/lib/obuntu").rglob("*.py")]:
+            if not f.is_file() or f.name.endswith("_tests.py"):
+                continue
+            for n, line in enumerate(f.read_text(errors="ignore").splitlines(), 1):
+                if only.search(line) and "osmund-shell" not in line:
+                    # `osmund` and obuntu-capture ask for osmund-shell in the line before
+                    before = f.read_text(errors="ignore").splitlines()[max(0, n - 12):n]
+                    self.assertTrue(any("osmund-shell" in b for b in before), f"{f.name}:{n}: {line.strip()}")
 
 
 class ThemeKeepsWallpaper(unittest.TestCase):

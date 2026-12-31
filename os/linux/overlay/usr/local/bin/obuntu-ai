@@ -133,6 +133,11 @@ def _show_text(title: str, text: str, markdown: bool = False) -> None:
     ])
 
 
+def _shell_running() -> bool:
+    """The desktop shell, whichever engine runs it."""
+    return any(_proc_running(n) for n in ("osmund-shell", "quickshell"))
+
+
 def _proc_running(name: str) -> bool:
     try:
         for p in pathlib.Path("/proc").iterdir():
@@ -1545,7 +1550,7 @@ def cmd_status(cfg: dict, as_json: bool = False):
 
 
 def cmd_panel(cfg: dict, force_tui: bool = False):
-    if not force_tui and os.environ.get("WAYLAND_DISPLAY") and _proc_running("quickshell"):
+    if not force_tui and os.environ.get("WAYLAND_DISPLAY") and _shell_running():
         QS_HUB_TRIGGER.write_text(json.dumps({"toggle": True, "ts": time.time()}) + "\n")
         return
 
@@ -1601,7 +1606,7 @@ def cmd_explain(args, cfg: dict):
         pv = ex.preview(pack, cfg)
         if args.json:
             out(pv)
-        elif os.environ.get("WAYLAND_DISPLAY") and _proc_running("quickshell"):
+        elif os.environ.get("WAYLAND_DISPLAY") and _shell_running():
             QS_AI_TRIGGER.write_text(json.dumps({"explain": pack["id"], "ts": time.time()}) + "\n")
         else:
             print(f"{pv['title']}\n{pv['route']['note']}\n\n--- What would be shared ({pv['bytes']} bytes) ---\n{pv['text']}\n")
@@ -1788,7 +1793,7 @@ def main():
         cmd_usage(cfg, as_json=args.json)
     elif cmd == "overlay":
         init_q = " ".join(args.query)
-        if os.environ.get("WAYLAND_DISPLAY") and _proc_running("quickshell"):
+        if os.environ.get("WAYLAND_DISPLAY") and _shell_running():
             QS_AI_TRIGGER.write_text(json.dumps({"query": init_q, "ts": time.time()}) + "\n")
         else:
             cmd_panel(cfg)

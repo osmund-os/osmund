@@ -503,7 +503,8 @@ def _matching_pids(env: dict[str, str]) -> list[int]:
             if entry.stat().st_uid != uid:
                 continue
             cmdline = (entry / "cmdline").read_bytes().decode("utf-8", errors="ignore")
-            if "quickshell" not in cmdline or hq not in cmdline:
+            argv0 = os.path.basename(cmdline.split("\0", 1)[0])
+            if argv0 not in ("osmund-shell", "quickshell", "qs") or hq not in cmdline:
                 continue
             environ = (entry / "environ").read_bytes().decode("utf-8", errors="ignore").split("\0")
             if f"WAYLAND_DISPLAY={wl}" in environ:
