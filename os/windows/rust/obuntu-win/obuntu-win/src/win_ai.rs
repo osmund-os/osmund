@@ -1,6 +1,6 @@
 //! Native Windows AI Control, Windows Built-In AI Purger, Win32 Computer-Use Engine,
-//! Local Stdio JSON-RPC 2.0 MCP Server (`obuntu-win mcp [--computer]`), and
-//! Portable Plugin CLI Runner (`obuntu-win plugin`).
+//! Local Stdio JSON-RPC 2.0 MCP Server (`osmund-win mcp [--computer]`), and
+//! Portable Plugin CLI Runner (`osmund-win plugin`).
 
 use crate::win_ops::{
     capture_screenshot, collect_footprint, reg_query_dword, reg_set_dword, run_audit, run_doctor,
@@ -288,7 +288,7 @@ pub fn purge_windows_builtin_ai(dry_run: bool) -> Result<(), String> {
 }
 
 // ============================================================================
-// 2. Local & CLI AI Inventory (`obuntu-win ai models`)
+// 2. Local & CLI AI Inventory (`osmund-win ai models`)
 // ============================================================================
 
 #[derive(Debug, Clone, Serialize)]
@@ -354,7 +354,7 @@ pub fn collect_ai_inventory() -> AiInventory {
 }
 
 // ============================================================================
-// 3. Native Win32 Semantic Computer Control (`obuntu-win computer`)
+// 3. Native Win32 Semantic Computer Control (`osmund-win computer`)
 // ============================================================================
 
 #[derive(Debug, Clone, Serialize)]
@@ -561,7 +561,7 @@ pub fn computer_observe(include_clipboard: bool) -> DesktopObservation {
 }
 
 /// Builds a complete zero-vision (`vision_tokens: 0`) semantic UI + window tree snapshot
-/// across OSmund shell / Quickshell widgets, `obuntu-win-wm` windows, and live Win32 UIA controls.
+/// across OSmund shell / Quickshell widgets, `osmund-win-wm` windows, and live Win32 UIA controls.
 pub fn observe_semantic_tree() -> SemanticTreeSnapshot {
     let obs = computer_observe(false);
     let cur_dir = default_state_root().join("current");
@@ -888,17 +888,17 @@ fn check_control_gate(owner: &str, caption: &str, from_mcp: bool) -> Result<AiCo
     let ai_dir = default_ai_dir();
     let policy = load_ai_policy(&ai_dir);
     if !policy.enabled {
-        return Err("DENIED: Obuntu AI Computer Control is disabled (enable via `obuntu-win ai enable` or Alt+Shift+A)".into());
+        return Err("DENIED: Obuntu AI Computer Control is disabled (enable via `osmund-win ai enable` or Alt+Shift+A)".into());
     }
     if from_mcp && !policy.allow_mcp_control {
-        return Err("DENIED: MCP computer control is disabled (`obuntu-win ai enable --mcp`)".into());
+        return Err("DENIED: MCP computer control is disabled (`osmund-win ai enable --mcp`)".into());
     }
     if is_workstation_locked() {
         return Err("PAUSED: screen locked — refusing to act on lock screen".into());
     }
     let mut st = load_control_state(&ai_dir);
     if st.aborted {
-        return Err("ABORTED: human took back control (clear with `obuntu-win ai resume`)".into());
+        return Err("ABORTED: human took back control (clear with `osmund-win ai resume`)".into());
     }
     if st.paused {
         return Err("PAUSED: AI control is paused by the owner".into());
@@ -1341,12 +1341,12 @@ pub fn computer_open_app(name: &str, from_mcp: bool) -> Result<String, String> {
             let _ = Command::new(exe).spawn();
         }
         "notes" | "notepad" => {
-            let _ = Command::new(find_obuntu_bin("obuntu-win-shell.exe"))
+            let _ = Command::new(find_obuntu_bin("osmund-win-shell.exe"))
                 .arg("--notes")
                 .spawn();
         }
         "perf" | "tasks" => {
-            let _ = Command::new(find_obuntu_bin("obuntu-win-shell.exe"))
+            let _ = Command::new(find_obuntu_bin("osmund-win-shell.exe"))
                 .arg("--perf")
                 .spawn();
         }
@@ -1609,9 +1609,9 @@ pub fn computer_request_access(reason: &str, duration_minutes: u32) -> Value {
         } else if locked {
             "Screen is locked; refusing to act until unlocked."
         } else if control.aborted || control.paused {
-            "Paused/aborted by user; run `obuntu-win ai resume` to re-enable."
+            "Paused/aborted by user; run `osmund-win ai resume` to re-enable."
         } else {
-            "Enable via `obuntu-win ai enable --mcp` or `obuntu-win mcp register --enable-control`."
+            "Enable via `osmund-win ai enable --mcp` or `osmund-win mcp register --enable-control`."
         }
     })
 }
@@ -1811,7 +1811,7 @@ pub fn computer_stop(owner_abort: bool) -> Result<(), String> {
 }
 
 // ============================================================================
-// 4. Local Stdio JSON-RPC 2.0 MCP Server (`obuntu-win mcp [--computer]`)
+// 4. Local Stdio JSON-RPC 2.0 MCP Server (`osmund-win mcp [--computer]`)
 // ============================================================================
 
 static MCP_COMPUTER_STEP: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
@@ -2151,7 +2151,7 @@ pub fn dispatch_mcp_jsonrpc(req: &Value, include_computer: bool) -> Option<Value
     id.map(|id_v| json!({ "jsonrpc": "2.0", "id": id_v, "result": result }))
 }
 
-/// Live Win32/UIA + Quickshell + `obuntu-win-wm` implementation of Core's canonical
+/// Live Win32/UIA + Quickshell + `osmund-win-wm` implementation of Core's canonical
 /// `osmund_mcp::semantic::SemanticUiBackend` (`servers.osmund-ui`, 13 `ui_*` tools, 0 vision tokens).
 pub struct LiveWindowsSemanticUiBackend;
 
@@ -2442,24 +2442,21 @@ pub struct McpRegisterReport {
     pub allow_mcp_control: bool,
 }
 
-/// Auto-registers `obuntu-local` and `obuntu-computer` MCP servers across local AI clients
+/// Auto-registers `osmund-local` and `osmund-computer` MCP servers across local AI clients
 /// (Claude `~/.claude.json`, Codex `~/.codex/config.toml`, Gemini/Antigravity `~/.gemini/settings.json`),
-/// creates `obuntu-mcp.cmd` / `obuntu-computer.cmd` PATH wrappers, and initializes `policy.json`
+/// creates `osmund-mcp.cmd` / `osmund-computer.cmd` PATH wrappers, and initializes `policy.json`
 /// on fresh installs (without clobbering existing user entries or explicit policy choices).
 pub fn register_mcp_clients(enable_control: bool, dry_run: bool, as_json: bool) -> Result<McpRegisterReport, String> {
     let exe = canonical_mcp_exe_path();
     let mut shims_written = Vec::new();
     let mut clients_updated = Vec::new();
 
-    // 1. Expose primary `osmund-mcp.cmd` / `osmund-computer.cmd` AND backward-compatible
-    //    `obuntu-mcp.cmd` / `obuntu-computer.cmd` on PATH (Program Files when writable + LocalAppData)
+    // 1. Expose `osmund-mcp.cmd` / `osmund-computer.cmd` on PATH (Program Files when writable + LocalAppData)
     let mcp_cmd_body = format!("@echo off\r\n\"{exe}\" mcp %*\r\n");
     let comp_cmd_body = format!("@echo off\r\n\"{exe}\" mcp --computer %*\r\n");
     let shim_specs = [
         ("osmund-mcp.cmd", &mcp_cmd_body),
         ("osmund-computer.cmd", &comp_cmd_body),
-        ("obuntu-mcp.cmd", &mcp_cmd_body),
-        ("obuntu-computer.cmd", &comp_cmd_body),
     ];
     for bin_dir in [default_bin_dir(), default_state_root().join("bin")] {
         if dry_run {
@@ -2565,7 +2562,7 @@ pub fn register_mcp_clients_quiet(dry_run: bool) {
 }
 
 // ============================================================================
-// 5. Portable Top Bar Plugin Runner (`obuntu-win plugin`)
+// 5. Portable Top Bar Plugin Runner (`osmund-win plugin`)
 // ============================================================================
 
 /// Executes a portable plugin command inside its directory with a 4-second timeout and zero console flash.
@@ -2622,7 +2619,7 @@ pub fn plugin_cli(args: &[String], as_json: bool) -> Result<(), String> {
             if as_json {
                 println!("{}", serde_json::to_string_pretty(&plugins).unwrap_or_else(|_| "[]".into()));
             } else if plugins.is_empty() {
-                println!("No plugins installed in {} (run `obuntu-win plugin new <name>` to create one).", dir.display());
+                println!("No plugins installed in {} (run `osmund-win plugin new <name>` to create one).", dir.display());
             } else {
                 println!("=== Obuntu Portable Top Bar Plugins ({}) ===", plugins.len());
                 for p in &plugins {
@@ -2643,24 +2640,24 @@ pub fn plugin_cli(args: &[String], as_json: bool) -> Result<(), String> {
             let root = scaffold_portable_plugin(&dir, name)?;
             println!("[plugin] Scaffolded cross-platform Obuntu plugin: {}", root.display());
             println!("  Manifest: {}", root.join("plugin.json").display());
-            println!("  Test now: obuntu-win plugin test {}", root.file_name().unwrap_or_default().to_string_lossy());
-            println!("  Disable:  obuntu-win plugin disable {}  (or create a 'disabled' file, same as Linux)", root.file_name().unwrap_or_default().to_string_lossy());
+            println!("  Test now: osmund-win plugin test {}", root.file_name().unwrap_or_default().to_string_lossy());
+            println!("  Disable:  osmund-win plugin disable {}  (or create a 'disabled' file, same as Linux)", root.file_name().unwrap_or_default().to_string_lossy());
             Ok(())
         }
         "enable" => {
-            let id = args.get(2).ok_or("usage: obuntu-win plugin enable <id>")?;
+            let id = args.get(2).ok_or("usage: osmund-win plugin enable <id>")?;
             set_plugin_enabled(&dir, id, true)?;
             println!("[plugin] Enabled '{id}' (Top Bar hot-reloads automatically).");
             Ok(())
         }
         "disable" => {
-            let id = args.get(2).ok_or("usage: obuntu-win plugin disable <id>")?;
+            let id = args.get(2).ok_or("usage: osmund-win plugin disable <id>")?;
             set_plugin_enabled(&dir, id, false)?;
             println!("[plugin] Disabled '{id}' without deleting.");
             Ok(())
         }
         "test" => {
-            let id = args.get(2).ok_or("usage: obuntu-win plugin test <id>")?;
+            let id = args.get(2).ok_or("usage: osmund-win plugin test <id>")?;
             let plugins = discover_all_plugins();
             let p = plugins
                 .iter()
@@ -2677,7 +2674,7 @@ pub fn plugin_cli(args: &[String], as_json: bool) -> Result<(), String> {
             }
             Ok(())
         }
-        _ => Err("usage: obuntu-win plugin list|new <name>|enable <id>|disable <id>|test <id>|dir".into()),
+        _ => Err("usage: osmund-win plugin list|new <name>|enable <id>|disable <id>|test <id>|dir".into()),
     }
 }
 
@@ -2768,7 +2765,7 @@ pub fn ai_cli(args: &[String], dry_run: bool, as_json: bool) -> Result<(), Strin
         "grace" => {
             let raw = args
                 .get(2)
-                .ok_or("usage: obuntu-win ai grace <ms>  (0..=10000, default 2500)")?;
+                .ok_or("usage: osmund-win ai grace <ms>  (0..=10000, default 2500)")?;
             let ms: u64 = raw
                 .parse()
                 .map_err(|_| format!("invalid grace duration '{raw}' (expected integer 0..={MAX_TAKEOVER_GRACE_MS})"))?;
@@ -2784,12 +2781,12 @@ pub fn ai_cli(args: &[String], dry_run: bool, as_json: bool) -> Result<(), Strin
             let ask_ai = args.iter().any(|a| a == "--ask");
             run_ai_diagnose(ask_ai, as_json)
         }
-        _ => Err("usage: obuntu-win ai status|models|enable [--mcp]|disable|pause|resume|stop|grace <ms>|purge-windows-ai|diagnose [--ask]".into()),
+        _ => Err("usage: osmund-win ai status|models|enable [--mcp]|disable|pause|resume|stop|grace <ms>|purge-windows-ai|diagnose [--ask]".into()),
     }
 }
 
 // ============================================================================
-// 6. AI Crash & System Diagnostic (`obuntu-win ai diagnose [--ask]`)
+// 6. AI Crash & System Diagnostic (`osmund-win ai diagnose [--ask]`)
 // ============================================================================
 
 #[derive(Debug, Clone, Serialize)]
@@ -2813,9 +2810,9 @@ pub fn collect_diagnose_report() -> DiagnoseReport {
     let windows_ai = check_windows_ai_status();
 
     // Pure native Win32 process counts + schtasks + wevtutil error scan (zero PowerShell!)
-    let shell_processes = crate::win_native::count_processes_by_exe("obuntu-win-shell.exe");
-    let wm_processes = crate::win_native::count_processes_by_exe("obuntu-win-wm.exe");
-    let watchdog_registered = crate::win_native::scheduled_task_exists_native("ObuntuWinShellWatchdog");
+    let shell_processes = crate::win_native::count_shell_processes();
+    let wm_processes = crate::win_native::count_wm_processes();
+    let watchdog_registered = crate::win_native::scheduled_task_exists_native("OSmundShellWatchdog");
     let mut recent_event_errors = Vec::new();
     if let Ok(o) = Command::new("wevtutil.exe")
         .args([
@@ -2843,16 +2840,16 @@ pub fn collect_diagnose_report() -> DiagnoseReport {
 
     let mut recommendations = Vec::new();
     if shell_processes < 3 || wm_processes == 0 || !wm_pipe_alive {
-        recommendations.push("Obuntu Top Bar / Dock / WM stack is incomplete — run `obuntu-win shell replace --kill-waste` to restore & register the self-healing watchdog.".into());
+        recommendations.push("Obuntu Top Bar / Dock / WM stack is incomplete — run `osmund-win shell replace --kill-waste` to restore & register the self-healing watchdog.".into());
     }
     if !watchdog_registered {
-        recommendations.push("Self-healing Task Scheduler watchdog (`ObuntuWinShellWatchdog`) not registered yet — re-run `obuntu-win apply --shell replace`.".into());
+        recommendations.push("Self-healing Task Scheduler watchdog (`OSmundShellWatchdog`) not registered yet — re-run `osmund-win apply --shell replace`.".into());
     }
     if !windows_ai.remaining_ai_appx.is_empty() || !windows_ai.copilot_disabled_policy {
-        recommendations.push("Windows built-in AI remnants detected — run `obuntu-win ai purge-windows-ai`.".into());
+        recommendations.push("Windows built-in AI remnants detected — run `osmund-win ai purge-windows-ai`.".into());
     }
-    if footprint.explorer_running && footprint.active_shell.contains("obuntu-win-shell") {
-        recommendations.push("explorer.exe is still consuming RAM — run `obuntu-win kill-waste`.".into());
+    if footprint.explorer_running && footprint.active_shell.contains("osmund-win-shell") {
+        recommendations.push("explorer.exe is still consuming RAM — run `osmund-win kill-waste`.".into());
     }
     if recommendations.is_empty() {
         recommendations.push("All checks healthy: Explorer-free Obuntu shell, WM pipe, watchdog, security & Windows AI removal look clean.".into());
@@ -2892,7 +2889,7 @@ pub fn run_ai_diagnose(ask_ai: bool, as_json: bool) -> Result<(), String> {
         rep.footprint.used_ram_mb, rep.footprint.total_ram_mb, rep.footprint.free_ram_mb
     );
     println!(
-        "  Shell Stack:       obuntu-win-shell={} procs, obuntu-win-wm={} procs, WM IPC={}, Watchdog={}",
+        "  Shell Stack:       osmund-win-shell={} procs, osmund-win-wm={} procs, WM IPC={}, Watchdog={}",
         rep.shell_processes, rep.wm_processes, rep.wm_pipe_alive, rep.watchdog_registered
     );
     println!(
@@ -2928,7 +2925,7 @@ pub fn run_ai_diagnose(ask_ai: bool, as_json: bool) -> Result<(), String> {
                 println!("{}", String::from_utf8_lossy(&out.stdout));
             }
         } else {
-            println!("[ai-diagnose] No local Ollama model installed; connect any agent via `obuntu-win mcp` and call `obuntu_diagnose`!");
+            println!("[ai-diagnose] No local Ollama model installed; connect any agent via `osmund-win mcp` and call `obuntu_diagnose`!");
         }
     }
     Ok(())
@@ -2957,30 +2954,30 @@ pub fn computer_cli(args: &[String], as_json: bool) -> Result<(), String> {
             Ok(())
         }
         "click" => {
-            let t = args.get(2).ok_or("usage: obuntu-win computer click <target>")?;
+            let t = args.get(2).ok_or("usage: osmund-win computer click <target>")?;
             let msg = computer_click(t, args.iter().any(|a| a == "--double"), args.iter().any(|a| a == "--right"), "Click", false)?;
             println!("{msg}");
             Ok(())
         }
         "hover" => {
-            let t = args.get(2).ok_or("usage: obuntu-win computer hover <target>")?;
+            let t = args.get(2).ok_or("usage: osmund-win computer hover <target>")?;
             println!("{}", computer_hover(t, "Hover", false)?);
             Ok(())
         }
         "drag" => {
-            let f = args.get(2).ok_or("usage: obuntu-win computer drag <from> <to>")?;
-            let t = args.get(3).ok_or("usage: obuntu-win computer drag <from> <to>")?;
+            let f = args.get(2).ok_or("usage: osmund-win computer drag <from> <to>")?;
+            let t = args.get(3).ok_or("usage: osmund-win computer drag <from> <to>")?;
             println!("{}", computer_drag(f, t, "Drag", false)?);
             Ok(())
         }
         "type" => {
-            let text = args.get(2).ok_or("usage: obuntu-win computer type <text> [--submit]")?;
+            let text = args.get(2).ok_or("usage: osmund-win computer type <text> [--submit]")?;
             let submit = args.iter().any(|a| a == "--submit");
             println!("{}", computer_type(text, None, submit, "Type", false)?);
             Ok(())
         }
         "key" => {
-            let combo = args.get(2).ok_or("usage: obuntu-win computer key <combo>")?;
+            let combo = args.get(2).ok_or("usage: osmund-win computer key <combo>")?;
             println!("{}", computer_key(combo, "Key", false)?);
             Ok(())
         }
@@ -2990,17 +2987,17 @@ pub fn computer_cli(args: &[String], as_json: bool) -> Result<(), String> {
             Ok(())
         }
         "focus" => {
-            let q = args.get(2).ok_or("usage: obuntu-win computer focus <query>")?;
+            let q = args.get(2).ok_or("usage: osmund-win computer focus <query>")?;
             println!("{}", computer_focus_window(q, false)?);
             Ok(())
         }
         "open-app" => {
-            let n = args.get(2).ok_or("usage: obuntu-win computer open-app <name>")?;
+            let n = args.get(2).ok_or("usage: osmund-win computer open-app <name>")?;
             println!("{}", computer_open_app(n, false)?);
             Ok(())
         }
         "open-url" => {
-            let u = args.get(2).ok_or("usage: obuntu-win computer open-url <url>")?;
+            let u = args.get(2).ok_or("usage: osmund-win computer open-url <url>")?;
             println!("{}", computer_open_url(u, false)?);
             Ok(())
         }
@@ -3014,6 +3011,6 @@ pub fn computer_cli(args: &[String], as_json: bool) -> Result<(), String> {
             println!("[computer] Stopped AI control.");
             Ok(())
         }
-        _ => Err("usage: obuntu-win computer observe|click|hover|drag|type|key|scroll|focus|open-app|open-url|screenshot|stop".into()),
+        _ => Err("usage: osmund-win computer observe|click|hover|drag|type|key|scroll|focus|open-app|open-url|screenshot|stop".into()),
     }
 }

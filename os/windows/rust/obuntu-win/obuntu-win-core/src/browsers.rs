@@ -3,7 +3,7 @@
 //! Lets the user select their preferred lightweight/privacy browser (Zen, Brave,
 //! Firefox, LibreWolf, Vivaldi, Ungoogled Chromium, or Chrome) and records it in
 //! `%LOCALAPPDATA%\Obuntu\current\browser.json` so the Obuntu dock, `Alt+B`,
-//! and `obuntu-win open <url>` launch it directly — enabling safe removal of
+//! and `osmund-win open <url>` launch it directly — enabling safe removal of
 //! Microsoft Edge & legacy Internet Explorer once an alternative is confirmed.
 
 use serde::{Deserialize, Serialize};

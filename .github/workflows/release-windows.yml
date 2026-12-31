@@ -79,9 +79,9 @@ jobs:
           Copy-Item rust\obuntu-win\target\x86_64-pc-windows-msvc\release\osmund-win.exe dist\windows\ -Force
           Copy-Item rust\obuntu-win\target\x86_64-pc-windows-msvc\release\osmund.exe dist\windows\ -Force
           Copy-Item rust\obuntu-win\target\x86_64-pc-windows-msvc\release\obuntu-win.exe dist\windows\ -Force
-          Copy-Item rust\obuntu-win\target\x86_64-pc-windows-msvc\release\obuntu-win-shell.exe dist\windows\ -Force
-          Copy-Item rust\obuntu-win\target\x86_64-pc-windows-msvc\release\obuntu-win-wm.exe dist\windows\ -Force
-          Copy-Item rust\obuntu-win\target\x86_64-pc-windows-msvc\release\obuntu-win-files.exe dist\windows\ -Force
+          Copy-Item rust\obuntu-win\target\x86_64-pc-windows-msvc\release\osmund-win-shell.exe dist\windows\ -Force
+          Copy-Item rust\obuntu-win\target\x86_64-pc-windows-msvc\release\osmund-win-wm.exe dist\windows\ -Force
+          Copy-Item rust\obuntu-win\target\x86_64-pc-windows-msvc\release\osmund-win-files.exe dist\windows\ -Force
 
       - name: Build OSmundCredentialProvider.dll (MSVC C++20)
         shell: pwsh
@@ -120,7 +120,7 @@ jobs:
           trusted-signing-account-name: ${{ secrets.AZURE_TRUSTED_SIGNING_ACCOUNT || steps.meta.outputs.ts_account }}
           certificate-profile-name: ${{ secrets.AZURE_TRUSTED_SIGNING_PROFILE || steps.meta.outputs.ts_profile }}
           files-folder: os/windows/dist
-          files-folder-filter: 'osmund-win.exe,osmund.exe,obuntu-win.exe,obuntu-win-shell.exe,obuntu-win-wm.exe,obuntu-win-files.exe,OSmundCredentialProvider.dll,ObuntuCredentialProvider.dll,quickshell.exe,qs.exe,flea.exe,flea-gui.exe'
+          files-folder-filter: 'osmund-win.exe,osmund.exe,obuntu-win.exe,osmund-win-shell.exe,osmund-win-wm.exe,osmund-win-files.exe,OSmundCredentialProvider.dll,ObuntuCredentialProvider.dll,quickshell.exe,qs.exe,flea.exe,flea-gui.exe'
           files-folder-recurse: true
           file-digest: SHA256
           timestamp-rfc3161: http://timestamp.acs.microsoft.com

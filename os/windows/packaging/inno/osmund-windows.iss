@@ -78,9 +78,9 @@ Source: "..\..\dist\windows\osmund-win.exe"; DestDir: "{app}\bin"; Flags: ignore
 Source: "..\..\dist\windows\osmund.exe"; DestDir: "{app}\bin"; Flags: ignoreversion
 ; Backward-compatible `obuntu-win.exe` alias binary for existing scripts/scheduled tasks/MCP configs
 Source: "..\..\dist\windows\obuntu-win.exe"; DestDir: "{app}\bin"; Flags: ignoreversion
-Source: "..\..\dist\windows\obuntu-win-shell.exe"; DestDir: "{app}\bin"; Flags: ignoreversion
-Source: "..\..\dist\windows\obuntu-win-wm.exe"; DestDir: "{app}\bin"; Flags: ignoreversion
-Source: "..\..\dist\windows\obuntu-win-files.exe"; DestDir: "{app}\bin"; Flags: ignoreversion
+Source: "..\..\dist\windows\osmund-win-shell.exe"; DestDir: "{app}\bin"; Flags: ignoreversion
+Source: "..\..\dist\windows\osmund-win-wm.exe"; DestDir: "{app}\bin"; Flags: ignoreversion
+Source: "..\..\dist\windows\osmund-win-files.exe"; DestDir: "{app}\bin"; Flags: ignoreversion
 ; CLI shims (`osmund.cmd` for cross-OS CLI spec parity + `obuntu-win.cmd` legacy safety alias)
 Source: "..\shims\osmund.cmd"; DestDir: "{app}\bin"; Flags: ignoreversion
 Source: "..\shims\obuntu-win.cmd"; DestDir: "{app}\bin"; Flags: ignoreversion

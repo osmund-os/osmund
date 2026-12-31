@@ -563,6 +563,7 @@ pub fn default_dock_pins() -> Vec<DockPin> {
             glyph: "files".into(),
             cmd: "obuntu-launch files".into(),
             app_ids: vec![
+                "osmund-win-files".into(),
                 "obuntu-win-files".into(),
                 "flea".into(),
                 "flea-gui".into(),
@@ -668,13 +669,13 @@ fn default_engine_quickshell() -> String {
 
 /// Selects the primary live desktop WM and Shell engine (`~/.config/osmund/engine.json`).
 ///
-/// Defaults to Bloodlang WM (`wm: "blood"` -> `osmund-wm-win.exe`, fallback `obuntu-win-wm.exe`)
+/// Defaults to Bloodlang WM (`wm: "blood"` -> `osmund-wm-win.exe`, fallback `osmund-win-wm.exe`)
 /// and Qt6 Quickshell (`shell: "quickshell"` -> `quickshell.exe`, matching Linux PR #150 until
 /// Bloodlang `osmund-shell.exe` renders native Win32 TopBar/Dock surfaces; opt-in via
 /// `osmund engine set --shell blood`).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct DesktopEngineConfig {
-    /// `"blood"` (default: `osmund-wm-win.exe` -> fallback `obuntu-win-wm.exe`) or `"legacy"`.
+    /// `"blood"` (default: `osmund-wm-win.exe` -> fallback `osmund-win-wm.exe`) or `"legacy"`.
     #[serde(default = "default_engine_blood")]
     pub wm: String,
     /// `"quickshell"` (default: `quickshell.exe` -> fallback `osmund-shell.exe`), `"blood"`, or `"gdi"`.
@@ -724,7 +725,7 @@ impl DesktopEngineConfig {
     /// Ordered WM executable candidates to try in the live supervisor.
     pub fn wm_candidates(&self, bin_dir: &Path) -> Vec<PathBuf> {
         let blood = bin_dir.join("osmund-wm-win.exe");
-        let legacy = bin_dir.join("obuntu-win-wm.exe");
+        let legacy = bin_dir.join("osmund-win-wm.exe");
         let mut out = Vec::with_capacity(2);
         if self.wm.eq_ignore_ascii_case("legacy") || self.wm.eq_ignore_ascii_case("rust") {
             if legacy.is_file() {

@@ -1,7 +1,7 @@
 //! Obuntu AI Control, Local MCP Protocol Types, Safety Gates, Audit Log,
 //! and Complete Windows Built-In AI Removal Catalog.
 //!
-//! Mirrors Obuntu Linux's `obuntu-mcp` + `obuntu-computer` security-first design:
+//! Mirrors Obuntu Linux's `obuntu-mcp` + `osmund-computer` security-first design:
 //! - Strictly opt-in (`policy.json`: `enabled`, `allow_mcp_control`, `allow_clipboard_read`)
 //! - Single-owner control lock (`control.json`) with live Top Bar HUD indicator
 //! - Instant human override (physical mouse yank, Esc, Alt+Shift+Escape, Top Bar `[Stop]` pill)
@@ -123,7 +123,7 @@ impl Default for AiPolicy {
 }
 
 /// Out-of-the-box AI Computer Control policy initialized once on Windows install /
-/// `obuntu-win mcp register` (only when `policy.json` does not exist yet so user overrides
+/// `osmund-win mcp register` (only when `policy.json` does not exist yet so user overrides
 /// are never clobbered). Keeps clipboard privacy shield, mouse-yank override, lock-screen
 /// guard, pre-takeover grace countdown (2.5s), and sensitive-action confirmation 100% ON.
 pub fn default_installed_ai_policy() -> AiPolicy {
@@ -815,11 +815,11 @@ pub fn render_mcp_client_config(exe_path: &str, include_computer: bool) -> Strin
     let cfg = if include_computer {
         json!({
             "mcpServers": {
-                "obuntu-local": {
+                "osmund-local": {
                     "command": exe_path,
                     "args": ["mcp"]
                 },
-                "obuntu-computer": {
+                "osmund-computer": {
                     "command": exe_path,
                     "args": ["mcp", "--computer"]
                 }
@@ -828,7 +828,7 @@ pub fn render_mcp_client_config(exe_path: &str, include_computer: bool) -> Strin
     } else {
         json!({
             "mcpServers": {
-                "obuntu-local": {
+                "osmund-local": {
                     "command": exe_path,
                     "args": ["mcp"]
                 }
@@ -838,7 +838,7 @@ pub fn render_mcp_client_config(exe_path: &str, include_computer: bool) -> Strin
     serde_json::to_string_pretty(&cfg).unwrap_or_else(|_| "{}".into())
 }
 
-/// Non-destructively merges `obuntu-local` and `obuntu-computer` into a JSON MCP client config
+/// Non-destructively merges `osmund-local` and `osmund-computer` into a JSON MCP client config
 /// (Claude `~/.claude.json` or Gemini/Antigravity `~/.gemini/settings.json`), preserving every
 /// existing user setting and third-party MCP server untouched.
 pub fn merge_mcp_json_config(existing: &str, exe_path: &str) -> Result<String, String> {
@@ -857,18 +857,21 @@ pub fn merge_mcp_json_config(existing: &str, exe_path: &str) -> Result<String, S
         .get_mut("mcpServers")
         .and_then(Value::as_object_mut)
         .ok_or_else(|| "mcpServers is not an object".to_string())?;
+    // The same two servers under their previous names; leaving them would list every tool twice.
+    servers.remove("obuntu-local");
+    servers.remove("obuntu-computer");
     servers.insert(
-        "obuntu-local".into(),
+        "osmund-local".into(),
         json!({ "command": exe_path, "args": ["mcp"] }),
     );
     servers.insert(
-        "obuntu-computer".into(),
+        "osmund-computer".into(),
         json!({ "command": exe_path, "args": ["mcp", "--computer"] }),
     );
     serde_json::to_string_pretty(&root).map_err(|e| e.to_string())
 }
 
-/// Non-destructively merges `[mcp_servers.obuntu-local]` and `[mcp_servers.obuntu-computer]`
+/// Non-destructively merges `[mcp_servers.osmund-local]` and `[mcp_servers.osmund-computer]`
 /// into Codex's `~/.codex/config.toml`, preserving all existing user tables, keys, and comments.
 pub fn merge_codex_toml_mcp_config(existing: &str, exe_path: &str) -> String {
     let mut kept_lines: Vec<&str> = Vec::new();
@@ -877,7 +880,9 @@ pub fn merge_codex_toml_mcp_config(existing: &str, exe_path: &str) -> String {
         let trimmed = line.trim();
         if trimmed.starts_with('[') && trimmed.ends_with(']') {
             let hdr = trimmed.trim_start_matches('[').trim_end_matches(']').trim();
-            skipping = hdr == "mcp_servers.obuntu-local" || hdr == "mcp_servers.obuntu-computer";
+            skipping = ["osmund-local", "osmund-computer", "obuntu-local", "obuntu-computer"]
+                .iter()
+                .any(|n| hdr.strip_prefix("mcp_servers.") == Some(*n));
             if skipping {
                 continue;
             }
@@ -895,8 +900,8 @@ pub fn merge_codex_toml_mcp_config(existing: &str, exe_path: &str) -> String {
         out.push_str("\n\n");
     }
     out.push_str(&format!(
-        "[mcp_servers.obuntu-local]\ncommand = \"{escaped}\"\nargs = [\"mcp\"]\n\n\
-         [mcp_servers.obuntu-computer]\ncommand = \"{escaped}\"\nargs = [\"mcp\", \"--computer\"]\n"
+        "[mcp_servers.osmund-local]\ncommand = \"{escaped}\"\nargs = [\"mcp\"]\n\n\
+         [mcp_servers.osmund-computer]\ncommand = \"{escaped}\"\nargs = [\"mcp\", \"--computer\"]\n"
     ));
     out
 }

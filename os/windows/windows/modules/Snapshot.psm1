@@ -1,4 +1,4 @@
-﻿# Obuntu for Windows — Snapshot, Footprint Measurement & Full Rollback Module
+﻿﻿# Obuntu for Windows — Snapshot, Footprint Measurement & Full Rollback Module
 # Compatible with Windows PowerShell 5.1+ and PowerShell 7+
 
 Set-StrictMode -Version Latest
@@ -141,7 +141,7 @@ function Restore-ObuntuShellOnly {
     }
 
     # Stop custom Obuntu shell/WM if running and ensure explorer.exe is up
-    Get-Process -Name "obuntu-win-wm", "obuntu-win-shell" -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+    Get-Process -Name "osmund-win-wm", "osmund-win-shell" -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
     if (-not (Get-Process -Name "explorer" -ErrorAction SilentlyContinue)) {
         Start-Process "explorer.exe"
     }

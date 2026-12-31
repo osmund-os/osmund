@@ -82,7 +82,7 @@ jobs:
           New-Item -ItemType Directory -Force -Path ..\..\dist\windows | Out-Null
           Copy-Item target\release\osmund-win.exe ..\..\dist\windows\ -Force
           Copy-Item target\release\osmund.exe ..\..\dist\windows\ -Force
-          Copy-Item target\release\obuntu-win*.exe ..\..\dist\windows\ -Force
+          Copy-Item target\release\obuntu-win.exe, target\release\osmund-win-shell.exe, target\release\osmund-win-files.exe, target\release\osmund-win-wm.exe ..\..\dist\windows\ -Force
           Get-ChildItem ..\..\dist\windows\*.exe | Format-Table Name, Length
 
       - name: Build native C++20 OSmund Credential Provider DLL (`OSmundCredentialProvider.dll`)

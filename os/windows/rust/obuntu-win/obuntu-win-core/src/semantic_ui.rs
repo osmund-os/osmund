@@ -5,7 +5,7 @@
 //! Exposes a single deterministic semantic tree across:
 //! - OSmund shell / shared 73-QML Quickshell widgets (TopBar / 48px Windows 11 bottom taskbar,
 //!   Start button, workspaces, Quick Settings, notifications, clock, Dock pins)
-//! - Native Rust `obuntu-win-wm` managed windows & workspaces (`wm:win:<hwnd>`)
+//! - Native Rust `osmund-win-wm` managed windows & workspaces (`wm:win:<hwnd>`)
 //! - Live Win32 / UIA application controls (`uia:<hwnd>:<idx>`)
 //!
 //! Every node carries `role`, `name` (`Accessible.name`), `text`, `rect`, `state`, `actions`,
@@ -308,7 +308,7 @@ fn slug_id(raw: &str) -> String {
 
 /// Synthesizes deterministic zero-vision semantic nodes for the active OSmund desktop shell
 /// (shared 73-QML Quickshell TopBar/48px Windows 11 Taskbar, Start button, workspaces,
-/// Quick Settings, notifications, clock, Dock pins, and `obuntu-win-wm` windows).
+/// Quick Settings, notifications, clock, Dock pins, and `osmund-win-wm` windows).
 pub fn synthesize_osmund_shell_nodes(
     screen: (i32, i32),
     layout: &LayoutSpec,
@@ -583,7 +583,7 @@ pub fn synthesize_osmund_shell_nodes_in_safe_area(
         nodes.extend(pin_nodes);
     }
 
-    // 3. Managed WM Windows (from live obuntu-win-wm IPC snapshot)
+    // 3. Managed WM Windows (from live osmund-win-wm IPC snapshot)
     if let Some(wm) = wm_state {
         for win in &wm.windows {
             let safe_title = sanitize_semantic_text(&win.title);

@@ -150,7 +150,7 @@ fn clip_ring() -> &'static Mutex<ClipboardRing> {
 }
 
 fn spawn_osd_message(msg: &str) {
-    let exe = std::env::current_exe().unwrap_or_else(|_| sibling_exe("obuntu-win-shell.exe"));
+    let exe = std::env::current_exe().unwrap_or_else(|_| sibling_exe("osmund-win-shell.exe"));
     let _ = Command::new(exe)
         .args(["--osd", msg])
         .creation_flags(CREATE_NO_WINDOW)
@@ -508,7 +508,7 @@ fn collect_running_procs_and_windows() -> (Vec<String>, Vec<String>) {
     (procs, titles)
 }
 
-/// Dedicated low-overhead kernel Keep-Awake thread inside `obuntu-win-shell --supervisor`.
+/// Dedicated low-overhead kernel Keep-Awake thread inside `osmund-win-shell --supervisor`.
 ///
 /// Holds `SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED)` while any app
 /// listed in `~/.config/obuntu/keep-awake-apps.conf` (e.g. `T3 Code`, `T3 Chat`,
@@ -1089,7 +1089,7 @@ fn is_process_running_fast(target_lower: &str) -> bool {
 }
 
 fn query_bar_sec_alert() -> Option<String> {
-    let exe = sibling_exe("obuntu-win.exe");
+    let exe = sibling_exe("osmund-win.exe");
     let out = Command::new(exe)
         .args(["security-status", "--json"])
         .creation_flags(CREATE_NO_WINDOW)
@@ -1160,7 +1160,7 @@ fn launch_chosen_browser() {
     if let Some(b) = resolve_preferred_browser(&cur_dir) {
         let _ = Command::new(&b.exe_path).spawn();
     } else {
-        let cli = sibling_exe("obuntu-win.exe");
+        let cli = sibling_exe("osmund-win.exe");
         let _ = Command::new("powershell.exe")
             .args([
                 "-NoExit",
@@ -1626,7 +1626,7 @@ fn show_bar_settings_menu(hwnd: HWND, cx: i32, cy: i32) {
                 InvalidateRect(hwnd, std::ptr::null(), 0);
             }
             7 => {
-                let _ = Command::new(sibling_exe("obuntu-win-shell.exe"))
+                let _ = Command::new(sibling_exe("osmund-win-shell.exe"))
                     .arg("--security")
                     .spawn();
             }
@@ -1749,7 +1749,7 @@ unsafe extern "system" fn topbar_wnd_proc(
             }
             match action {
                 Some(0) => {
-                    let _ = Command::new(sibling_exe("obuntu-win-shell.exe"))
+                    let _ = Command::new(sibling_exe("osmund-win-shell.exe"))
                         .arg("--palette")
                         .spawn();
                 }
@@ -1770,34 +1770,34 @@ unsafe extern "system" fn topbar_wnd_proc(
                 }
                 Some(92) => {
                     // Instant one-click human STOP PILOT pill
-                    let _ = Command::new(sibling_exe("obuntu-win.exe"))
+                    let _ = Command::new(sibling_exe("osmund-win.exe"))
                         .args(["ai", "stop"])
                         .creation_flags(CREATE_NO_WINDOW)
                         .spawn();
                 }
                 Some(93) => {
-                    let _ = Command::new(sibling_exe("obuntu-win-shell.exe"))
+                    let _ = Command::new(sibling_exe("osmund-win-shell.exe"))
                         .arg("--ai")
                         .spawn();
                 }
                 Some(98) => {
-                    let _ = Command::new(sibling_exe("obuntu-win-shell.exe"))
+                    let _ = Command::new(sibling_exe("osmund-win-shell.exe"))
                         .arg("--updates")
                         .spawn();
                 }
                 Some(94) => {
-                    let _ = Command::new(sibling_exe("obuntu-win-shell.exe"))
+                    let _ = Command::new(sibling_exe("osmund-win-shell.exe"))
                         .arg("--perf")
                         .spawn();
                 }
                 Some(95) => toggle_system_mute(),
                 Some(96) => {
-                    let _ = Command::new(sibling_exe("obuntu-win-shell.exe"))
+                    let _ = Command::new(sibling_exe("osmund-win-shell.exe"))
                         .arg("--power")
                         .spawn();
                 }
                 Some(97) => {
-                    let _ = Command::new(sibling_exe("obuntu-win-shell.exe"))
+                    let _ = Command::new(sibling_exe("osmund-win-shell.exe"))
                         .arg("--security")
                         .spawn();
                 }
@@ -2508,7 +2508,7 @@ fn execute_palette_action(action: &PaletteAction) {
                 let _ = Command::new(exe).spawn();
             }
             "notes" => {
-                let _ = Command::new(sibling_exe("obuntu-win-shell.exe"))
+                let _ = Command::new(sibling_exe("osmund-win-shell.exe"))
                     .arg("--notes")
                     .spawn();
             }
@@ -2518,105 +2518,105 @@ fn execute_palette_action(action: &PaletteAction) {
                 }
             }
             "perf" | "taskmgr" => {
-                let _ = Command::new(sibling_exe("obuntu-win-shell.exe"))
+                let _ = Command::new(sibling_exe("osmund-win-shell.exe"))
                     .arg("--perf")
                     .spawn();
             }
             "cheatsheet" => {
-                let _ = Command::new(sibling_exe("obuntu-win-shell.exe"))
+                let _ = Command::new(sibling_exe("osmund-win-shell.exe"))
                     .arg("--cheatsheet")
                     .spawn();
             }
             "power" => {
-                let _ = Command::new(sibling_exe("obuntu-win-shell.exe"))
+                let _ = Command::new(sibling_exe("osmund-win-shell.exe"))
                     .arg("--power")
                     .spawn();
             }
             "security_center" => {
-                let _ = Command::new(sibling_exe("obuntu-win-shell.exe"))
+                let _ = Command::new(sibling_exe("osmund-win-shell.exe"))
                     .arg("--security")
                     .spawn();
             }
             "ai_control" => {
-                let _ = Command::new(sibling_exe("obuntu-win-shell.exe"))
+                let _ = Command::new(sibling_exe("osmund-win-shell.exe"))
                     .arg("--ai")
                     .spawn();
             }
             "ai_diagnose" => {
-                let cli = sibling_exe("obuntu-win.exe");
+                let cli = sibling_exe("osmund-win.exe");
                 let _ = Command::new("wt.exe")
                     .args(["--", &cli.display().to_string(), "ai", "diagnose"])
                     .spawn();
             }
             "purge_windows_ai" => {
-                let cli = sibling_exe("obuntu-win.exe");
+                let cli = sibling_exe("osmund-win.exe");
                 let _ = Command::new("wt.exe")
                     .args(["--", &cli.display().to_string(), "ai", "purge-windows-ai"])
                     .spawn();
             }
             "plugins" => {
-                let cli = sibling_exe("obuntu-win.exe");
+                let cli = sibling_exe("osmund-win.exe");
                 let _ = Command::new("wt.exe")
                     .args(["--", &cli.display().to_string(), "plugin", "list"])
                     .spawn();
             }
             "doctor" => {
-                let cli = sibling_exe("obuntu-win.exe");
+                let cli = sibling_exe("osmund-win.exe");
                 let _ = Command::new("wt.exe")
                     .args(["--", &cli.display().to_string(), "doctor"])
                     .spawn();
             }
             "browser_pick" => {
-                let cli = sibling_exe("obuntu-win.exe");
+                let cli = sibling_exe("osmund-win.exe");
                 let _ = Command::new("wt.exe")
                     .args(["--", &cli.display().to_string(), "browser", "pick"])
                     .spawn();
             }
             "clipboard" => {
-                let _ = Command::new(sibling_exe("obuntu-win-shell.exe"))
+                let _ = Command::new(sibling_exe("osmund-win-shell.exe"))
                     .arg("--clipboard")
                     .spawn();
             }
             "capture" => {
-                let _ = Command::new(sibling_exe("obuntu-win.exe"))
+                let _ = Command::new(sibling_exe("osmund-win.exe"))
                     .arg("capture")
                     .spawn();
             }
             "switcher" => {
-                let _ = Command::new(sibling_exe("obuntu-win-shell.exe"))
+                let _ = Command::new(sibling_exe("osmund-win-shell.exe"))
                     .arg("--switcher")
                     .spawn();
             }
             "trim_ram" => {
-                let _ = Command::new(sibling_exe("obuntu-win.exe"))
+                let _ = Command::new(sibling_exe("osmund-win.exe"))
                     .arg("trim-ram")
                     .spawn();
             }
             "purge_replaced" => {
-                let cli = sibling_exe("obuntu-win.exe");
+                let cli = sibling_exe("osmund-win.exe");
                 let _ = Command::new("wt.exe")
                     .args(["--", &cli.display().to_string(), "purge-replaced"])
                     .spawn();
             }
             "audit" => {
-                let cli = sibling_exe("obuntu-win.exe");
+                let cli = sibling_exe("osmund-win.exe");
                 let _ = Command::new("wt.exe")
                     .args(["--", &cli.display().to_string(), "audit"])
                     .spawn();
             }
             "updates_center" => {
-                let _ = Command::new(sibling_exe("obuntu-win-shell.exe"))
+                let _ = Command::new(sibling_exe("osmund-win-shell.exe"))
                     .arg("--updates")
                     .spawn();
             }
             "live_patch_now" => {
-                let cli = sibling_exe("obuntu-win.exe");
+                let cli = sibling_exe("osmund-win.exe");
                 let _ = Command::new("wt.exe")
                     .args(["--", &cli.display().to_string(), "update", "--live-only"])
                     .spawn();
             }
             "hotswap_obuntu" => {
-                let cli = sibling_exe("obuntu-win.exe");
+                let cli = sibling_exe("osmund-win.exe");
                 let _ = Command::new(cli)
                     .args(["update", "--obuntu-only"])
                     .creation_flags(CREATE_NO_WINDOW)
@@ -2626,7 +2626,7 @@ fn execute_palette_action(action: &PaletteAction) {
                 let _ = send_wm_ipc(&WmCommand::CycleLayout);
             }
             "restore_shell" => {
-                let cli = sibling_exe("obuntu-win.exe");
+                let cli = sibling_exe("osmund-win.exe");
                 let _ = Command::new(cli).args(["shell", "restore"]).spawn();
             }
             "greeter_preview" => {
@@ -3136,24 +3136,24 @@ pub fn run_supervisor() -> Result<(), String> {
     // so both MenuOverlay.qml and the native Rust palette open in <5 ms with zero install clutter.
     crate::win_app_index::spawn_async_app_index_refresh();
 
-    let shell_exe = std::env::current_exe().unwrap_or_else(|_| sibling_exe("obuntu-win-shell.exe"));
+    let shell_exe = std::env::current_exe().unwrap_or_else(|_| sibling_exe("osmund-win-shell.exe"));
     let bin_dir = shell_exe
         .parent()
         .map(Path::to_path_buf)
         .unwrap_or_else(obuntu_win_core::theme::default_bin_dir);
     let engine_cfg = obuntu_win_core::obuntu_config::DesktopEngineConfig::load();
 
-    // Primary WM: Bloodlang `osmund-wm-win.exe` (default when present), with automatic fallback to `obuntu-win-wm.exe`.
+    // Primary WM: Bloodlang `osmund-wm-win.exe` (default when present), with automatic fallback to `osmund-win-wm.exe`.
     let mut wm_candidates = engine_cfg.wm_candidates(&bin_dir);
     if wm_candidates.is_empty() {
-        let legacy = sibling_exe("obuntu-win-wm.exe");
+        let legacy = sibling_exe("osmund-win-wm.exe");
         if legacy.is_file() {
             wm_candidates.push(legacy);
         }
     }
     if wm_candidates.is_empty() {
         let _ = Command::new("explorer.exe").spawn();
-        return Err("osmund-wm-win.exe and obuntu-win-wm.exe both missing; fell back to explorer.exe".into());
+        return Err("osmund-wm-win.exe and osmund-win-wm.exe both missing; fell back to explorer.exe".into());
     }
     let mut wm_idx: usize = 0;
 
@@ -3334,7 +3334,7 @@ pub fn run_supervisor() -> Result<(), String> {
                     let _ = dock.kill();
                     let _ = dock.wait();
                 }
-                let latest_shell = sibling_exe("obuntu-win-shell.exe");
+                let latest_shell = sibling_exe("osmund-win-shell.exe");
                 let refreshed_engine = obuntu_win_core::obuntu_config::DesktopEngineConfig::load();
                 shell_host_candidates = refreshed_engine.shell_candidates(&bin_dir);
                 shell_host_idx = 0;
@@ -3503,7 +3503,7 @@ pub fn run_supervisor() -> Result<(), String> {
         crashes.push(now);
         if crashes.len() >= 3 {
             if wm_idx + 1 < wm_candidates.len() {
-                // Bloodlang osmund-wm-win crashed 3x -> seamlessly promote to fallback obuntu-win-wm.exe!
+                // Bloodlang osmund-wm-win crashed 3x -> seamlessly promote to fallback osmund-win-wm.exe!
                 wm_idx += 1;
                 crashes.clear();
                 std::thread::sleep(Duration::from_millis(500));
@@ -3578,15 +3578,15 @@ fn launch_dock_pin(pin: &DockPin) {
             let _ = Command::new("powershell.exe").arg("-NoLogo").spawn();
         }
     } else if cmd.contains("monitor") || cmd.contains("btop") || pin.glyph == "monitor" {
-        let _ = Command::new(sibling_exe("obuntu-win-shell.exe"))
+        let _ = Command::new(sibling_exe("osmund-win-shell.exe"))
             .arg("--perf")
             .spawn();
     } else if cmd.contains("obuntu-ai") || pin.glyph == "ai" {
-        let _ = Command::new(sibling_exe("obuntu-win-shell.exe"))
+        let _ = Command::new(sibling_exe("osmund-win-shell.exe"))
             .arg("--ai")
             .spawn();
     } else if cmd.contains("setup") || pin.glyph == "settings" {
-        let _ = Command::new(sibling_exe("obuntu-win-shell.exe"))
+        let _ = Command::new(sibling_exe("osmund-win-shell.exe"))
             .arg("--setup")
             .spawn();
     } else if !pin.cmd.trim().is_empty() {
@@ -3772,13 +3772,13 @@ fn show_dock_context_menu(hwnd: HWND, cx: i32, cy: i32, target: Option<DockClick
             }
             20 => {
                 let p = obuntu_config_dir().join("dock.json");
-                let _ = Command::new(sibling_exe("obuntu-win-shell.exe"))
+                let _ = Command::new(sibling_exe("osmund-win-shell.exe"))
                     .args(["--notes", &p.display().to_string()])
                     .spawn();
             }
             21 => {
                 let p = obuntu_config_dir().join("dock-settings.json");
-                let _ = Command::new(sibling_exe("obuntu-win-shell.exe"))
+                let _ = Command::new(sibling_exe("osmund-win-shell.exe"))
                     .args(["--notes", &p.display().to_string()])
                     .spawn();
             }
@@ -3847,7 +3847,7 @@ unsafe extern "system" fn dock_wnd_proc(
             }
             match chosen {
                 Some(DockClick::Menu) => {
-                    let _ = Command::new(sibling_exe("obuntu-win-shell.exe"))
+                    let _ = Command::new(sibling_exe("osmund-win-shell.exe"))
                         .arg("--palette")
                         .spawn();
                 }
@@ -4442,7 +4442,7 @@ unsafe extern "system" fn perf_wnd_proc(
                         }
                         0x54 => {
                             // T -> trim RAM
-                            let _ = Command::new(sibling_exe("obuntu-win.exe"))
+                            let _ = Command::new(sibling_exe("osmund-win.exe"))
                                 .arg("trim-ram")
                                 .output();
                             let s = sample_top_processes(14, st.sort_mode);
@@ -5333,7 +5333,7 @@ fn run_power_choice(choice: char) {
             let _ = Command::new("shutdown.exe").args(["/s", "/t", "0"]).spawn();
         }
         'R' => {
-            let _ = Command::new(sibling_exe("obuntu-win.exe"))
+            let _ = Command::new(sibling_exe("osmund-win.exe"))
                 .args(["shell", "restore"])
                 .spawn();
         }
@@ -5564,21 +5564,21 @@ unsafe extern "system" fn ai_panel_wnd_proc(
                             st.status_line = "Emergency STOP sent — human owns desktop".into();
                         }
                         0x57 => {
-                            let _ = Command::new(sibling_exe("obuntu-win.exe"))
+                            let _ = Command::new(sibling_exe("osmund-win.exe"))
                                 .args(["ai", "purge-windows-ai"])
                                 .creation_flags(CREATE_NO_WINDOW)
                                 .spawn();
                             st.status_line = "Purging Windows built-in AI (Copilot/Recall/ClickToDo)...".into();
                         }
                         0x4D => {
-                            let cli = sibling_exe("obuntu-win.exe");
+                            let cli = sibling_exe("osmund-win.exe");
                             let cfg = render_mcp_client_config(&cli.display().to_string(), true);
                             copy_text_to_clipboard(&cfg);
                             st.status_line = "Copied MCP client JSON config to clipboard!".into();
                         }
                         0x4C => {
                             let log = ai_dir.join("audit.jsonl");
-                            let _ = Command::new(sibling_exe("obuntu-win-shell.exe"))
+                            let _ = Command::new(sibling_exe("osmund-win-shell.exe"))
                                 .arg("--notes")
                                 .arg(&log)
                                 .spawn();
@@ -5586,7 +5586,7 @@ unsafe extern "system" fn ai_panel_wnd_proc(
                             return 0;
                         }
                         0x44 => {
-                            let cli = sibling_exe("obuntu-win.exe");
+                            let cli = sibling_exe("osmund-win.exe");
                             let _ = Command::new("powershell.exe")
                                 .args([
                                     "-NoExit",
@@ -5728,7 +5728,7 @@ unsafe extern "system" fn updates_panel_wnd_proc(
                 DestroyWindow(hwnd);
                 return 0;
             }
-            let cli = sibling_exe("obuntu-win.exe");
+            let cli = sibling_exe("osmund-win.exe");
             if let Some(lock) = UPDATES_PANEL_STATE.get() {
                 if let Ok(mut st) = lock.lock() {
                     match vk {

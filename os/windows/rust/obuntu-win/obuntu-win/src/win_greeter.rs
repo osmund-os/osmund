@@ -1,5 +1,5 @@
 //! Obuntu-Branded Windows Lock Screen, LogonUI & Winlogon-Safe Greeter Manager
-//! (`obuntu-win lockscreen` / `obuntu-win greeter`).
+//! (`osmund-win lockscreen` / `osmund-win greeter`).
 //!
 //! Security guarantee: NEVER disables Windows Lock Screen, NEVER bypasses Windows Hello,
 //! PIN, password, BitLocker, or Winlogon authentication! Syncs Obuntu theme wallpaper &
@@ -399,17 +399,17 @@ pub fn apply_winrt_lockscreen_image(image_path: &Path) {
 fn find_shell_exe() -> PathBuf {
     if let Ok(cur) = std::env::current_exe() {
         if let Some(dir) = cur.parent() {
-            let p = dir.join("obuntu-win-shell.exe");
+            let p = dir.join("osmund-win-shell.exe");
             if p.is_file() {
                 return p;
             }
         }
     }
-    let bin = default_bin_dir().join("obuntu-win-shell.exe");
+    let bin = default_bin_dir().join("osmund-win-shell.exe");
     if bin.is_file() {
         return bin;
     }
-    PathBuf::from("obuntu-win-shell.exe")
+    PathBuf::from("osmund-win-shell.exe")
 }
 
 pub fn launch_greeter_ui(preview: bool) -> Result<(), String> {

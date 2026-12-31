@@ -1,7 +1,7 @@
 #![forbid(unsafe_code)]
 //! Sends OSmund window commands to the Bloodlang window manager (`osmund-wm-win.exe`).
 //!
-//! `obuntu-win-wm` listens on a named pipe; `osmund-wm-win` speaks Hyprland-style text over
+//! `osmund-win-wm` listens on a named pipe; `osmund-wm-win` speaks Hyprland-style text over
 //! loopback TCP. Menus and settings build a [`WmCommand`] and try the pipe first, so without this
 //! route every window setting was silently dropped while the Bloodlang manager was running.
 
@@ -173,7 +173,7 @@ pub const MENU_LAYOUTS: [(&str, &str, LayoutMode); 4] = [
 ];
 
 /// `window-layout.conf` for a menu choice. The marker line is what `osmund-wm-win` and
-/// [`saved_menu_layout`] read; the block keeps the choice for `obuntu-win-wm`.
+/// [`saved_menu_layout`] read; the block keeps the choice for `osmund-win-wm`.
 pub fn menu_layout_conf(name: &str) -> Option<String> {
     let (value, _, mode) = MENU_LAYOUTS.iter().find(|(v, _, _)| *v == name)?;
     let conf = match mode {

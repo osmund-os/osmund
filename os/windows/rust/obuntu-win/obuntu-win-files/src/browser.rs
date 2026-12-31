@@ -402,7 +402,7 @@ mod tests {
 
     #[test]
     fn lists_sorts_filters_and_previews_files() {
-        let tmp = std::env::temp_dir().join(format!("obuntu-win-files-test-{}", std::process::id()));
+        let tmp = std::env::temp_dir().join(format!("osmund-win-files-test-{}", std::process::id()));
         let _ = fs::remove_dir_all(&tmp);
         fs::create_dir_all(tmp.join("alpha_dir")).unwrap();
         fs::write(tmp.join("zeta.txt"), "hello obuntu flea\nline 2\n").unwrap();
