@@ -12,6 +12,18 @@ set -euo pipefail
 # starts: the first app opened from the launcher or dock would appear on the bar's workspace instead of yours.
 unset HL_INITIAL_WORKSPACE_TOKEN XDG_ACTIVATION_TOKEN DESKTOP_STARTUP_ID
 
+# systemd kills everything in a scope when it stops that scope. Restarted from an agent, IDE or terminal scope, the
+# bar and its supervisor would vanish together when that program closes. Move to a scope of our own first; a normal
+# login already runs in session-N.scope and skips this. Without a user manager, carry on where we are.
+if [[ -z "${OSMUND_SHELL_SCOPED:-}" ]] && command -v systemd-run >/dev/null 2>&1; then
+  _cgroup="$(cat "${OSMUND_CGROUP_FILE:-/proc/self/cgroup}" 2>/dev/null || true)"
+  _unit="${_cgroup##*/}"
+  if [[ "$_unit" == *.scope && "$_unit" != session-*.scope ]]; then
+    OSMUND_SHELL_SCOPED=1 systemd-run --user --scope --quiet --collect --slice=session.slice "$0" "$@" && exit 0
+  fi
+fi
+unset OSMUND_SHELL_SCOPED
+
 QS_CONFIG="/usr/share/obuntu/quickshell/shell.qml"
 USER_QS_CONFIG="${XDG_CONFIG_HOME:-$HOME/.config}/quickshell/obuntu/shell.qml"
 [[ -f "$USER_QS_CONFIG" ]] && QS_CONFIG="$USER_QS_CONFIG"

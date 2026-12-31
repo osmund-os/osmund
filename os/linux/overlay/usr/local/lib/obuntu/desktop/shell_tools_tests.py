@@ -671,6 +671,43 @@ class RemoveOneNotification(unittest.TestCase):
         self.assertEqual((self.ids(), self.ran), ([7, 6, 5], []))
 
 
+class ShellLauncherLeavesCallersScope(unittest.TestCase):
+    """The bar must outlive the agent, IDE or terminal that restarted it (systemd kills a stopped scope whole)."""
+
+    def launch(self, cgroup, systemd_run_ok=True, **env):
+        with tempfile.TemporaryDirectory() as tmp:
+            d = Path(tmp)
+            (d / "cgroup").write_text(cgroup + "\n")
+            stub = d / "systemd-run"
+            stub.write_text(f'#!/bin/bash\necho "$OSMUND_SHELL_SCOPED $*" >> "{d}/calls"\nexit {0 if systemd_run_ok else 1}\n')
+            stub.chmod(0o755)
+            # Run only the hand-off: everything after it would start a real shell.
+            head, sep, _ = (BIN / "obuntu-shell-launcher").read_text().partition("unset OSMUND_SHELL_SCOPED\n")
+            self.assertTrue(sep)
+            script = d / "launcher"
+            script.write_text(head + sep + "echo continued\n")
+            r = subprocess.run(["bash", str(script)], capture_output=True, text=True, check=True, env={
+                **os.environ, "PATH": f"{d}:/usr/bin:/bin", "OSMUND_CGROUP_FILE": str(d / "cgroup"), **env})
+            calls = (d / "calls").read_text() if (d / "calls").exists() else ""
+            return calls, "continued" in r.stdout
+
+    def test_agent_scope_is_left(self):
+        calls, continued = self.launch("0::/user.slice/app.slice/t3code-claude-1.scope")
+        self.assertIn("1 --user --scope", calls)
+        self.assertFalse(continued)
+
+    def test_login_session_starts_directly(self):
+        self.assertEqual(self.launch("0::/user.slice/user-1000.slice/session-2.scope"), ("", True))
+
+    def test_already_moved_does_not_loop(self):
+        self.assertEqual(self.launch("0::/session.slice/run-1.scope", OSMUND_SHELL_SCOPED="1"), ("", True))
+
+    def test_no_user_manager_still_starts_the_shell(self):
+        calls, continued = self.launch("0::/app.slice/foot.scope", systemd_run_ok=False)
+        self.assertTrue(calls)
+        self.assertTrue(continued)
+
+
 class ThemeKeepsWallpaper(unittest.TestCase):
     """Themes are colour/surface schemas: switching themes keeps the active desktop background
     while Appearance > Wallpaper (obuntu-wallpaper) chooses desktop images."""
