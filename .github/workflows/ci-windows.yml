@@ -146,6 +146,11 @@ jobs:
           Invoke-Checked @(".\dist\windows\osmund-win.exe", "snapshot", "restore", "latest")
           Invoke-Checked @(".\dist\windows\osmund-win.exe", "audit")
 
+      - name: Move an existing install off the previous product name (sign-in, tasks, data, undo)
+        shell: pwsh
+        working-directory: os/windows
+        run: .\tests\ci-migrate-names.ps1 -Dist (Resolve-Path .\dist\windows)
+
       - name: Parse-check all PowerShell scripts & modules (AST validation)
         shell: pwsh
         working-directory: os/windows
