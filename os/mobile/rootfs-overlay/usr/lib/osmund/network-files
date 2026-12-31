@@ -1,0 +1,163 @@
+#!/usr/bin/python3
+# SPDX-License-Identifier: MIT
+"""OSmund Mobile Tailscale & Network Files Helper (/usr/lib/osmund/network-files).
+
+Manages Tailscale VPN/MagicDNS and private network file shares (SMB/CIFS, SFTP,
+Tailscale Taildrive) seamlessly in Files on OSmund Mobile.
+
+Security invariant (TRUST.md):
+  - Refuses cleartext SMB/WebDAV mounts to public internet hosts — only private
+    RFC1918 LAN, Tailscale CGNAT (100.64.0.0/10), *.ts.net, and *.local hosts
+    are permitted for network file mounts.
+
+Commands:
+  network-files status
+  network-files tailscale-up [--exit-node <node>]
+  network-files tailscale-down
+  network-files mount <smb://|sftp://|davs://|http://100.100.100.100:8080/...>
+  network-files mounts
+"""
+from __future__ import annotations
+
+import ipaddress
+import json
+import os
+import pathlib
+import shutil
+import subprocess
+import sys
+import urllib.parse
+
+STATE_DIR = pathlib.Path(os.environ.get("OSMUND_NETFILES_STATE_DIR", "/var/lib/osmund/network-files"))
+DRY_RUN = os.environ.get("OSMUND_NETFILES_DRY_RUN", "0") == "1"
+MOUNTS_FILE = STATE_DIR / "mounts.json"
+ALLOWED_SCHEMES = {"smb", "sftp", "ssh", "davs", "taildrive"}
+
+
+def emit(payload: dict, code: int = 0) -> int:
+    print(json.dumps(payload), flush=True)
+    return code
+
+
+def is_private_or_tailscale_host(host: str) -> bool:
+    h = host.strip().lower().rstrip(".")
+    if not h:
+        return False
+    if h.endswith(".ts.net") or h.endswith(".local") or h.endswith(".lan") or h == "localhost":
+        return True
+    try:
+        ip = ipaddress.ip_address(h)
+        if ip.is_private or ip.is_loopback or ip.is_link_local:
+            return True
+        if isinstance(ip, ipaddress.IPv4Address) and ip in ipaddress.IPv4Network("100.64.0.0/10"):
+            return True
+    except ValueError:
+        return False
+    return False
+
+
+def load_mounts() -> list:
+    if not MOUNTS_FILE.is_file():
+        return []
+    try:
+        data = json.loads(MOUNTS_FILE.read_text(encoding="utf-8"))
+        return data if isinstance(data, list) else []
+    except Exception:
+        return []
+
+
+def save_mounts(items: list) -> None:
+    STATE_DIR.mkdir(parents=True, exist_ok=True)
+    MOUNTS_FILE.write_text(json.dumps(items, indent=2) + "\n", encoding="utf-8")
+
+
+def tailscale_status() -> dict:
+    if DRY_RUN or shutil.which("tailscale") is None:
+        return {
+            "installed": shutil.which("tailscale") is not None,
+            "connected": False,
+            "backend_state": "DryRun" if DRY_RUN else "NotInstalled",
+            "tailscale_ip": None,
+            "magic_dns_suffix": None,
+            "taildrive_url": "http://100.100.100.100:8080",
+        }
+    res = subprocess.run(["tailscale", "status", "--json"], text=True, capture_output=True)
+    if res.returncode != 0:
+        return {"installed": True, "connected": False, "backend_state": "Stopped", "tailscale_ip": None, "magic_dns_suffix": None}
+    try:
+        j = json.loads(res.stdout)
+        self_node = j.get("Self") or {}
+        ips = self_node.get("TailscaleIPs") or []
+        return {
+            "installed": True,
+            "connected": j.get("BackendState") == "Running",
+            "backend_state": j.get("BackendState", "Unknown"),
+            "tailscale_ip": ips[0] if ips else None,
+            "magic_dns_suffix": j.get("MagicDNSSuffix"),
+            "taildrive_url": "http://100.100.100.100:8080",
+        }
+    except Exception:
+        return {"installed": True, "connected": False, "backend_state": "Error", "tailscale_ip": None, "magic_dns_suffix": None}
+
+
+def cmd_mount(uri: str) -> int:
+    parsed = urllib.parse.urlparse(uri)
+    scheme = parsed.scheme.lower()
+    host = parsed.hostname or ""
+
+    is_taildrive = (scheme == "http" and host == "100.100.100.100")
+    if scheme not in ALLOWED_SCHEMES and not is_taildrive:
+        return emit({"ok": False, "error": f"unsupported or insecure URI scheme: {scheme}"}, 1)
+
+    if not is_private_or_tailscale_host(host):
+        return emit({
+            "ok": False,
+            "error": f"refusing network share mount to non-private/non-Tailscale host: {host}",
+        }, 1)
+
+    if not DRY_RUN and shutil.which("gio") is not None:
+        res = subprocess.run(["gio", "mount", uri], text=True, capture_output=True)
+        if res.returncode != 0:
+            return emit({"ok": False, "error": res.stderr.strip() or "gio mount failed"}, 1)
+
+    mounts = load_mounts()
+    entry = {"uri": uri, "scheme": scheme, "host": host, "dry_run": DRY_RUN}
+    if not any(m.get("uri") == uri for m in mounts):
+        mounts.append(entry)
+        save_mounts(mounts)
+    return emit({"ok": True, "mount": entry})
+
+
+def main() -> int:
+    cmd = sys.argv[1] if len(sys.argv) >= 2 else "status"
+    if cmd == "status":
+        return emit({
+            "ok": True,
+            "tailscale": tailscale_status(),
+            "mounts": load_mounts(),
+            "private_hosts_only": True,
+        })
+    if cmd == "mounts":
+        return emit({"ok": True, "mounts": load_mounts()})
+    if cmd == "mount" and len(sys.argv) == 3:
+        return cmd_mount(sys.argv[2])
+    if cmd == "tailscale-up":
+        if DRY_RUN:
+            return emit({"ok": True, "action": "tailscale-up", "dry_run": True})
+        if shutil.which("tailscale") is None:
+            return emit({"ok": False, "error": "tailscale not installed"}, 1)
+        args = ["tailscale", "up", *sys.argv[2:]]
+        res = subprocess.run(args, text=True, capture_output=True)
+        return emit({"ok": res.returncode == 0, "stdout": res.stdout.strip(), "stderr": res.stderr.strip()}, res.returncode)
+    if cmd == "tailscale-down":
+        if DRY_RUN:
+            return emit({"ok": True, "action": "tailscale-down", "dry_run": True})
+        if shutil.which("tailscale") is None:
+            return emit({"ok": False, "error": "tailscale not installed"}, 1)
+        res = subprocess.run(["tailscale", "down"], text=True, capture_output=True)
+        return emit({"ok": res.returncode == 0}, res.returncode)
+    return emit({"ok": False, "error": "usage: network-files status|mounts|mount <uri>|tailscale-up|tailscale-down"}, 2)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
