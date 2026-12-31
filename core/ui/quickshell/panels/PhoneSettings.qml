@@ -17,6 +17,7 @@ Rectangle {
     signal openAboutRequested()
     signal openAssistantRequested()
 
+    property var openApps: []
     property string page: "root" // root | wifi | display | privacy | developer
     property bool busy: false
     property string statusNote: ""
@@ -350,6 +351,7 @@ Rectangle {
                         : settings.page === "sounds" ? "Sounds"
                         : settings.page === "buttons" ? "Buttons"
                         : settings.page === "links" ? "Maps & Email"
+                        : settings.page === "keyboard" ? "Keyboard"
                         : settings.page === "privacy" ? "Privacy & Security"
                         : "Developer Options"
                     color: Theme.c.fg
@@ -387,6 +389,7 @@ Rectangle {
                                 { id: "wifi", icon: "wifi", title: "Wi-Fi & Hotspot", sub: settings.wifiSubtitle },
                                 { id: "display", icon: "sun", title: "Display & Style", sub: (settings.mobileLayout === "ios" ? "iOS" : settings.mobileLayout === "android" ? "Android" : "OSmund") + " · " + (Theme.dark ? "Dark" : "Light") },
                                 { id: "sounds", icon: "sound", title: "Sounds", sub: settings.silent ? "Silent, except alarms" : "Ringer, media, call and alarm volume" },
+                                { id: "keyboard", icon: "keyboard", title: "Keyboard", sub: "Height, numbers, suggestions and layout" },
                                 { id: "buttons", icon: "power", title: "Buttons", sub: "What holding and double presses do" },
                                 { id: "assistant", icon: "mic", title: "Assistant", sub: "Voice, AI, and what leaves the phone" },
                                 { id: "links", icon: "pin", title: "Maps & Email", sub: "Where addresses and email open" },
@@ -736,6 +739,8 @@ Rectangle {
                     wrapMode: Text.WordWrap
                 }
             }
+
+            PhoneKeyboardSettings { visible: settings.page === "keyboard"; width: parent.width; apps: settings.openApps }
 
             // ---- BUTTONS PAGE ----
             Column {

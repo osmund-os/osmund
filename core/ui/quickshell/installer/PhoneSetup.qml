@@ -513,6 +513,9 @@ Item {
         ObButton {
             visible: setup.step > 0
             semanticId: "setup-back"
+            // Beside the main button, or under it on the last page, where that one is in the middle
+            x: setup.splash ? Math.round((parent.width - width) / 2) : 0
+            y: setup.splash ? parent.height + 16 : 0
             width: 112
             height: parent.height
             text: "Back"

@@ -380,7 +380,13 @@ impl Typist {
             return Guess::default();
         }
         let word = self.word();
-        let fixing = self.set.correction
+        // People's names are nobody's slips, and no sentence goes before them
+        let name = self.field.kind == Kind::Name;
+        if name && word.is_empty() {
+            return Guess::default();
+        }
+        let fixing = !name
+            && self.set.correction
             && self.run >= word.chars().count()
             && self.field.known
             && !self.field.exact
@@ -731,6 +737,13 @@ mod tests {
             (d.typist.shown().words.len(), &d.typist.mine),
             (0, &Learned::default())
         );
+    }
+
+    #[test]
+    fn names_are_left_as_they_are() {
+        let mut d = Desk::new(Kind::Name);
+        assert_eq!(d.types("jon smyth ").text, "Jon Smyth ");
+        assert!(d.typist.shown().words.is_empty());
     }
 
     #[test]

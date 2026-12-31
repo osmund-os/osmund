@@ -239,7 +239,7 @@ Item {
         anchors.bottom: parent.bottom
         height: implicitHeight
         into: field
-        kind: "password"
+        kind: page.typing === "key" ? "password" : "url"
         enter: "done"
         onKeyPressed: t => field.insert(t)
         onBackspacePressed: field.erase()

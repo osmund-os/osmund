@@ -53,6 +53,48 @@ Singleton {
         border: "#d8d2c5", red: "#c8102e", green: "#2e5e4e", yellow: "#9a6b20", cyan: "#2b5f75"
     })
     property var keys: null            // the on-screen keyboard's program (KeyLink), when the session has one
+    // ---- Letters in text. Our engine counts a string's bytes, and will count as JavaScript does; an emoji has two or
+    // more of either. These only trust a place that cuts the text cleanly, so they are right both ways.
+    readonly property string flagLetters: "🇦🇧🇨🇩🇪🇫🇬🇭🇮🇯🇰🇱🇲🇳🇴🇵🇶🇷🇸🇹🇺🇻🇼🇽🇾🇿"
+    readonly property string letterParts: "\ufe0f\u200d\u20e3\u0300\u0301\u0302\u0303\u0308\u030c\u0327🏻🏼🏽🏾🏿"
+    function letterCut(text, at) {
+        if (at <= 0 || at >= text.length) return true;
+        const code = text.charCodeAt(at);
+        return text.slice(0, at).length === at && !(code >= 0xdc00 && code <= 0xdfff);
+    }
+    function letterBack(text, at) { let n = at - 1; while (n > 0 && !t.letterCut(text, n)) n--; return Math.max(0, n); }
+    function letterOn(text, at) { let n = at + 1; while (n < text.length && !t.letterCut(text, n)) n++; return Math.min(text.length, n); }
+    // Where the letter that ends at `at` begins, with all that belongs to it: a flag, or the parts of a joined emoji
+    function letterBefore(text, at) {
+        let from = t.letterBack(text, at), last = text.slice(from, at);
+        if (from === 0) return 0;
+        if (t.flagLetters.indexOf(last) >= 0) {
+            const more = t.letterBack(text, from);
+            return t.flagLetters.indexOf(text.slice(more, from)) >= 0 ? more : from;
+        }
+        while (from > 0) {
+            const prev = t.letterBack(text, from), it = text.slice(prev, from);
+            if (t.letterParts.indexOf(last) < 0 && it !== "\u200d") break;
+            from = prev;
+            last = it;
+        }
+        return from;
+    }
+    // Where the letter that begins at `at` ends
+    function letterAfter(text, at) {
+        let to = t.letterOn(text, at);
+        if (to >= text.length) return text.length;
+        if (t.flagLetters.indexOf(text.slice(at, to)) >= 0) {
+            const more = t.letterOn(text, to);
+            return t.flagLetters.indexOf(text.slice(to, more)) >= 0 ? more : to;
+        }
+        while (to < text.length) {
+            const more = t.letterOn(text, to), it = text.slice(to, more);
+            if (t.letterParts.indexOf(it) < 0) break;
+            to = it === "\u200d" ? t.letterOn(text, more) : more;
+        }
+        return to;
+    }
     signal keysHeard()                 // it has news
     signal keysEdited(int erase, string text)   // it changes the box in a panel: letters away, then text in
     signal keysPressed(string key)
