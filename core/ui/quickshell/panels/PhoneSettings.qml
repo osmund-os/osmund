@@ -15,6 +15,7 @@ Rectangle {
     Accessible.name: "Phone Settings"
     signal closeRequested()
     signal openAboutRequested()
+    signal openAssistantRequested()
 
     property string page: "root" // root | wifi | display | privacy | developer
     property bool busy: false
@@ -96,6 +97,7 @@ Rectangle {
     ]
     readonly property var buttonActions: [
         { id: "volume", name: "Keep changing the volume", icon: "sound" },
+        { id: "assistant", name: "Assistant", icon: "mic" },
         { id: "menu", name: "Power menu", icon: "power" },
         { id: "torch", name: "Torch", icon: "torch" },
         { id: "camera", name: "Camera", icon: "camera" },
@@ -394,6 +396,7 @@ Rectangle {
                                 { id: "display", icon: "sun", title: "Display & Home Layout", sub: (settings.mobileLayout === "ios" ? "iOS Layout" : settings.mobileLayout === "android" ? "Android Layout" : "OSmund Layout") + " · " + (Theme.dark ? "Dark" : "Light") },
                                 { id: "sounds", icon: "sound", title: "Sounds", sub: settings.silent ? "Silent, except alarms" : "Ringer, media, call and alarm volume" },
                                 { id: "buttons", icon: "power", title: "Buttons", sub: "What holding and double presses do" },
+                                { id: "assistant", icon: "mic", title: "Assistant", sub: "Voice, AI, and what leaves the phone" },
                                 { id: "privacy", icon: "shield", title: "Privacy & Security", sub: "Randomised MAC · CE+ v3.3.1" },
                                 { id: "developer", icon: "terminal", title: "Developer Options", sub: "USB & Wireless Debugging · Sideload" },
                                 { id: "about", icon: "info", title: "About This Phone", sub: "OSmund Mobile 26.04 LTS · OTA" }
@@ -431,6 +434,8 @@ Rectangle {
                                         if (rowItem.modelData.id === "about") {
                                             settings.closeRequested();
                                             settings.openAboutRequested();
+                                        } else if (rowItem.modelData.id === "assistant") {
+                                            settings.openAssistantRequested();
                                         } else {
                                             settings.page = rowItem.modelData.id;
                                             if (rowItem.modelData.id === "wifi") {

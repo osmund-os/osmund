@@ -260,6 +260,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "osmund-assistant"
+version = "0.1.0"
+dependencies = [
+ "osmund-clock",
+ "rustix",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "osmund-camera"
 version = "0.1.0"
 dependencies = [

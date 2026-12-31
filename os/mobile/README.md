@@ -77,6 +77,19 @@ Alarms ring today because the phone never suspends. Before suspend is turned on,
 
 The kernel may not start a phone that is fully off for an alarm. That depends on the bootloader, and is not planned here.
 
+## The assistant
+
+`crates/osmund-assistant` understands simple commands by itself, and asks an AI only if the owner turned one on. How it works, what is shared with the desktop, the speech engines there are to choose from, and what a wake word would cost: [`docs/ASSISTANT.md`](./docs/ASSISTANT.md).
+
+```bash
+CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER=rust-lld \
+  cargo build --manifest-path os/mobile/Cargo.toml -p osmund-assistant --release --target aarch64-unknown-linux-musl
+cargo test --manifest-path os/mobile/Cargo.toml -p osmund-assistant
+os/mobile/tests/test-phone-assistant.sh <osmund-shell> <osmund-assistant>
+```
+
+It goes to `/usr/local/bin/osmund-assistant` (`build-osmund-mobile-os.sh --assistant-bin`). `/usr/lib/osmund/assistant` starts it, and `assistant --help` lists what it does. It needs `curl`, `at-spi2-core` (to read apps) and `pipewire` (for the microphone).
+
 ## Quick Verification
 
 ```bash
