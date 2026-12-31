@@ -54,11 +54,47 @@ pub struct SemanticSockets {
 }
 
 impl SemanticSockets {
+    fn resolve_shell_sock(rt: &Path) -> PathBuf {
+        let direct = rt.join("osmund-shell.sock");
+        if direct.exists() {
+            return direct;
+        }
+        // Bloodlang `osmund-shell` publishes its live AF_UNIX socket path in `$XDG_RUNTIME_DIR/osmund-shell/default.path`.
+        let ptr = rt.join("osmund-shell/default.path");
+        if let Ok(raw) = std::fs::read_to_string(&ptr) {
+            let trimmed = raw.trim();
+            if !trimmed.is_empty() {
+                let candidate = PathBuf::from(trimmed);
+                if candidate.starts_with(rt) && candidate.exists() {
+                    return candidate;
+                }
+            }
+        }
+        direct
+    }
+
+    fn resolve_wm_sock(rt: &Path) -> PathBuf {
+        let direct = rt.join("osmund-wm.sock");
+        if direct.exists() {
+            return direct;
+        }
+        // Bloodlang `osmund-wm` exposes a Hyprland-compatible IPC socket under `$XDG_RUNTIME_DIR/hypr/osmund_wm_*/.socket.sock`.
+        if let Ok(sig) = std::env::var("HYPRLAND_INSTANCE_SIGNATURE") {
+            if sig.starts_with("osmund_wm_") && !sig.contains('/') && !sig.contains("..") {
+                let candidate = rt.join("hypr").join(&sig).join(".socket.sock");
+                if candidate.exists() {
+                    return candidate;
+                }
+            }
+        }
+        direct
+    }
+
     pub fn from_runtime_dir(runtime_dir: impl AsRef<Path>) -> Self {
         let rt = runtime_dir.as_ref();
         Self {
-            shell_sock: rt.join("osmund-shell.sock"),
-            wm_sock: rt.join("osmund-wm.sock"),
+            shell_sock: Self::resolve_shell_sock(rt),
+            wm_sock: Self::resolve_wm_sock(rt),
             doctor_sock: rt.join("osmund-doctor.sock"),
             agentd_sock: rt.join("obuntu/agentd.sock"),
         }
