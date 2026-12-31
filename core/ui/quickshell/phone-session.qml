@@ -1,0 +1,708 @@
+//@ pragma AppId uk.osmund.mobile.session
+import Quickshell
+import Quickshell.Io
+import Quickshell.Wayland
+import QtQuick
+import qs.controls
+import qs.overlays
+import qs.panels
+import qs.theme
+
+// OSmund on a phone after setup: home, status bar, navigation bar, panels and the lock screen.
+// Each is its own window on the compositor, so real Linux apps open between the bars.
+ShellRoot {
+    id: root
+    property bool locked: Quickshell.env("OSMUND_PHONE_VIEW") !== "home"
+    property bool screenOff: false
+    property string panel: ""          // apps | recents | shade | settings | dialer | messages | contacts | camera | clock | tailscale | about
+    property string timeText: Qt.formatTime(new Date(), "HH:mm")
+    property string wifiText: "Offline"
+    property int buttonSeq: -1
+    property string hudText: ""
+    property real hudLevel: -1
+
+    onLockedChanged: if (locked) panel = "";
+
+    // Calls, texts and contacts. A call has the whole screen, on the lock screen too, and lights a dark one.
+    PhoneComms {
+        id: link
+        onTextArrived: name => {
+            root.hudLevel = -1;
+            root.hudText = root.locked ? "New message" : "New message from " + name;
+            root.hudOpens = "messages";
+            hudTimer.restart();
+        }
+        onPhaseChanged: { root.callPhase = link.phase; if (link.phase === "incoming") root.litForCall = true; else if (link.phase === "") root.litForCall = false; }
+        onHiddenChanged: root.callHidden = link.hidden
+        onModemChanged: root.modem = link.modem
+    }
+    PhoneVolume {
+        id: sounds
+        onCurrentChanged: root.volumeBar = sounds.current
+        onAllChanged: root.volumeAll = sounds.all
+        onLevelsChanged: root.volumeLevels = sounds.levels
+        onSilentChanged: root.volumeSilent = sounds.silent
+    }
+    property string volumeBar: ""
+    property bool volumeAll: false
+    property bool volumeSilent: false
+    property var volumeLevels: ({ ringer: 0, media: 0, call: 0, alarm: 0 })
+    readonly property var volumeKinds: [
+        { id: "ringer", name: "Ringer", icon: root.volumeSilent ? "mute-bell" : "bell" },
+        { id: "media", name: "Media", icon: "sound" },
+        { id: "call", name: "Call", icon: "phone" },
+        { id: "alarm", name: "Alarm", icon: "clock" }
+    ]
+    readonly property var volumeKind: root.volumeKinds.find(k => k.id === root.volumeBar) || root.volumeKinds[1]
+    readonly property real volumeLevel: root.volumeBar === "" ? 0 : root.volumeLevels[root.volumeBar]
+    // ---- Short menus from the bottom: an app held down, home held down, the power button held down
+    property var sheet: null           // { kind, id, title, items }
+    readonly property var powerItems: [
+        { id: "poweroff", name: "Power off", icon: "power", danger: true },
+        { id: "reboot", name: "Restart", icon: "restart" },
+        { id: "lock", name: "Lock", icon: "lock" }
+    ]
+    function appMenu(id) {
+        if (id === "") { root.sheet = { kind: "home", id: "", title: "Home screen", items: [ { id: "add", name: "Add apps", icon: "plus" }, { id: "settings", name: "Settings", icon: "settings" }, { id: "usual", name: "Put the usual apps back", icon: "restart" } ] }; return; }
+        const app = home.appNamed(id), there = home.onHome(id);
+        if (!app) return;
+        root.sheet = { kind: "app", id: id, title: app.name, items: there && root.panel === "" ? [ { id: "open", name: "Open", icon: "apps" }, { id: "move", name: "Move", icon: "move" }, { id: "remove", name: "Remove from home", icon: "minus" } ]
+            : there ? [ { id: "open", name: "Open", icon: "apps" }, { id: "remove", name: "Remove from home", icon: "minus" } ] : [ { id: "open", name: "Open", icon: "apps" }, { id: "addone", name: "Add to home", icon: "plus" } ] };
+    }
+    function say(words) { root.hudLevel = -1; root.hudOpens = ""; root.hudText = words; hudTimer.restart(); }
+    function sheetChosen(what) {
+        const s = root.sheet;
+        root.sheet = null;
+        if (what === "open") home.launch(home.appNamed(s.id));
+        else if (what === "remove") { home.remove(s.id); root.say(s.title + " is still in all apps"); }
+        else if (what === "addone") root.say(home.add(s.id) ? s.title + " is on home" : "Home is full. Remove an app first");
+        else if (what === "move") { home.moving = s.id; root.say("Tap where " + s.title + " should go"); }
+        else if (what === "add") { root.panel = "apps"; root.say("Hold an app to add it to home"); }
+        else if (what === "settings") root.openApp("settings");
+        else if (what === "usual") home.usual();
+        else if (what === "lock") root.locked = true;
+        else if (what === "poweroff" || what === "reboot") Quickshell.execDetached(["systemctl", what]);
+    }
+    // What a button was set to do, in Settings
+    function buttonAction(what) {
+        if (what === "menu") root.sheet = { kind: "power", id: "", title: "Power", items: root.powerItems };
+        else if (what === "silent") sounds.flipSilent();
+        else if (what === "camera") { if (root.locked) root.say("Unlock to use the camera"); else root.openApp("camera"); }
+        else if (what === "assistant") root.say("The assistant isn't here yet");
+    }
+    // Bindings go through this: set once the object is whole, or they would never see it change
+    property var comms: null
+    Component.onCompleted: { root.comms = link; root.alarms = bells; root.hearBells(); }
+
+    // Alarms and timers. One that rings has the whole screen, on the lock screen too, and lights a dark
+    // one. During a call it is a small card, so the call can still be ended.
+    PhoneAlarms {
+        id: bells
+        awake: !root.dark
+        onNextShortChanged: root.hearBells()
+        onRingsChanged: root.hearBells()
+    }
+    // Once more when the session is whole: what was read before that told nobody
+    function hearBells() { root.nextAlarm = bells.nextShort || ""; root.ringing = bells.rings.length > 0; root.litForRing = bells.rings.some(r => !r.quiet); }
+    property var alarms: null
+    property string nextAlarm: ""
+    property bool ringing: false
+    property bool litForRing: false
+    readonly property bool ringShown: root.ringing && root.callPhase === "" && !root.dark
+    readonly property bool ringCard: root.ringing && root.callPhase !== "" && root.callPhase !== "incoming" && !root.dark
+    readonly property int missedAlarms: root.alarms ? root.alarms.missed.length : 0
+
+    readonly property int missed: root.comms ? root.comms.missed : 0
+    readonly property int unread: root.comms ? root.comms.unread : 0
+    readonly property string talkTime: root.comms ? root.comms.talkTime : ""
+    property string callPhase: ""
+    property var modem: ({ present: false, calls: false, short: "", signal: 0 })
+    property bool callHidden: false
+    property bool litForCall: false
+    property string hudOpens: ""
+    readonly property bool dark: root.screenOff && !root.litForCall && !root.litForRing
+    readonly property bool callShown: root.callPhase !== "" && !root.callHidden && !root.dark
+    function writeTo(number) { root.panel = "messages"; messagesPanel.open(number); }
+    function showPerson(id) { root.panel = "contacts"; contactsPanel.open(id); }
+    function addPerson(number) { root.panel = "contacts"; contactsPanel.edit(null, number); }
+    function openLink(url) { root.panel = ""; root.sway("exec firefox \"" + url.replace(/["\\$`;]/g, "") + "\""); }
+
+    function sway(cmd) { Quickshell.execDetached(["swaymsg", cmd]); }
+    // wvkbd is told what to do by signal
+    function osk(what) { Quickshell.execDetached(["pkill", what === "show" ? "-USR2" : what === "hide" ? "-USR1" : "-RTMIN", "-x", "wvkbd-mobintl"]); }
+    function apps(what) { Quickshell.execDetached(["/usr/lib/osmund/phone-apps"].concat(what)); }
+    // The keyboard comes when a program asks for typing, and goes when it stops
+    property bool keysWanted: false
+    property bool keysPutAway: false       // Back was pressed: stay away until asked for again
+    readonly property bool keysShown: root.keysWanted && !root.keysPutAway && root.panel === "" && !root.locked && root.appInFront
+    onKeysShownChanged: root.osk(root.keysShown ? "show" : "hide")
+    FileView {
+        path: Quickshell.env("XDG_RUNTIME_DIR") + "/keys.json"
+        watchChanges: true
+        printErrors: false
+        onFileChanged: reload()
+        onLoaded: { try { const w = JSON.parse(text()).wanted === true; if (w && !root.keysWanted) root.keysPutAway = false; root.keysWanted = w; } catch (e) {} }
+    }
+    Timer { id: tapTimer; interval: 180; onTriggered: if (root.keysWanted) root.keysPutAway = false }
+    function goHome() { panel = ""; root.sheet = null; root.apps(["home"]); }
+    // Back undoes one thing at a time, the way Android does
+    function goBack() {
+        if (root.sheet) { root.sheet = null; return; }
+        if (root.panel === "settings" && settingsPanel.page !== "root") settingsPanel.goBack();
+        else if (root.panel === "dialer" && dialerPanel.goBack()) return;
+        else if (root.panel === "messages" && messagesPanel.goBack()) return;
+        else if (root.panel === "contacts" && contactsPanel.goBack()) return;
+        else if (root.panel === "clock" && clockPanel.goBack()) return;
+        else if (root.panel !== "") root.panel = "";
+        else if (root.keysShown && !root.openApps.some(a => a.front && a.app === "foot")) root.keysPutAway = true;
+        else root.apps(["back"]);
+    }
+
+    // The switcher opens once the app on screen has been pictured, or it would picture itself
+    Process {
+        id: pictureProc
+        command: ["/usr/lib/osmund/phone-apps", "picture"]
+        onExited: (code, status) => root.panel = "recents"
+    }
+
+    // Apps that are open, kept by phone-apps
+    property var openApps: []
+    readonly property bool appInFront: root.openApps.some(a => a.front)
+    FileView {
+        path: Quickshell.env("XDG_RUNTIME_DIR") + "/apps.json"
+        watchChanges: true
+        printErrors: false
+        onFileChanged: reload()
+        onLoaded: { try { root.openApps = JSON.parse(text()).apps; } catch (e) {} }
+    }
+    // One that is already open comes back as it was left
+    function openOne(app, command) {
+        const had = root.openApps.find(a => (a.title === "Claude" ? "claude-code" : String(a.app).toLowerCase()) === app);
+        if (had) root.apps(["show", String(had.id)]);
+        else root.sway("exec " + command);
+    }
+    function openApp(id) {
+        if (id === "terminal") { panel = ""; root.openOne("foot", "foot -c /etc/osmund/mobile/foot.ini"); }
+        else if (id === "files") { panel = ""; root.openOne("thunar", "/usr/lib/osmund/phone-files"); }
+        else panel = id;
+    }
+
+    // The side buttons: osmund-mobile-keys says what was pressed
+    FileView {
+        path: "/run/osmund/buttons.json"
+        watchChanges: true
+        printErrors: false
+        onFileChanged: reload()
+        onLoaded: {
+            try {
+                const b = JSON.parse(text());
+                const first = root.buttonSeq < 0;
+                if (b.seq === root.buttonSeq) return;
+                root.buttonSeq = b.seq;
+                if (b.screen_off) root.locked = true;
+                root.screenOff = b.screen_off === true;
+                if (first) return;
+                // The power button while it rings: quiet. After that it darkens the screen as always
+                if (b.event === "power") { if (link.phase === "incoming") link.silence(); else { root.litForCall = false; if (root.ringing) bells.hush(); } }
+                root.hudOpens = "";
+                if (b.event === "volume") {
+                    if (b.name === "ringing") return;
+                    if (b.speaker && b.name) sounds.pressed(b.name, b.volume);
+                    else { root.hudLevel = -1; root.hudText = "No sound device"; hudTimer.restart(); }
+                } else if (b.event === "tap") {
+                    // A tap in the app, with a text box still in use: the keyboard comes back. The moment is
+                    // for a tap outside the box, which ends the typing
+                    if (root.keysPutAway) tapTimer.restart();
+                } else if (b.event === "action") {
+                    root.buttonAction(b.name);
+                } else if (b.event === "screenshot") {
+                    root.hudLevel = -1;
+                    root.hudText = b.ok ? "Screenshot saved in Pictures" : "Screenshot failed";
+                    hudTimer.restart();
+                }
+            } catch (e) {}
+        }
+    }
+    Timer { id: hudTimer; interval: 3000; onTriggered: root.hudText = "" }
+    Timer { interval: 1000; running: !root.screenOff; repeat: true; onTriggered: root.timeText = Qt.formatTime(new Date(), "HH:mm") }
+    Timer { interval: 15000; running: !root.screenOff; repeat: true; onTriggered: { wifiProc.running = true; batteryProc.running = true; } }
+    // What people call each kind of network
+    readonly property string radioName: {
+        const t = root.modem.short;
+        return /NR|5G/.test(t) ? "5G" : /LTE/.test(t) ? "4G" : /UMTS|HSPA|HSDPA|HSUPA/.test(t) ? "3G" : /GSM|EDGE|GPRS/.test(t) ? "2G" : "";
+    }
+    property int battery: -1
+    property bool charging: false
+    Process {
+        id: batteryProc
+        running: true
+        command: ["sh", "-c", "for b in /sys/class/power_supply/*; do [ \"$(cat $b/type)\" = Battery ] && cat $b/capacity $b/status && break; done"]
+        stdout: StdioCollector { id: batteryOut }
+        onExited: (code, status) => {
+            const w = batteryOut.text.trim().split("\n"), n = parseInt(w[0]);
+            root.battery = isNaN(n) ? -1 : n;
+            root.charging = w[1] === "Charging" || w[1] === "Full";
+        }
+    }
+    Process {
+        id: wifiProc
+        running: true
+        command: ["/usr/lib/osmund/mobile-wifi", "status"]
+        stdout: StdioCollector { id: wifiOut }
+        onExited: (code, status) => {
+            try {
+                const j = JSON.parse(wifiOut.text);
+                root.wifiText = j.connected && j.network ? j.network.ssid : "Offline";
+            } catch (e) { root.wifiText = "Offline"; }
+        }
+    }
+
+    // Home, behind everything
+    PanelWindow {
+        anchors { top: true; bottom: true; left: true; right: true }
+        exclusionMode: ExclusionMode.Ignore
+        WlrLayershell.namespace: "osmund-phone-home"
+        WlrLayershell.layer: WlrLayer.Background
+        color: Theme.c.bg
+        PhoneHome {
+            id: home
+            anchors.fill: parent
+            anchors.topMargin: 44
+            onSearch: root.panel = "apps"
+            onAllApps: root.panel = "apps"
+            onMenuRequested: id => root.appMenu(id)
+            badges: ({ dialer: root.missed, messages: root.unread, clock: root.missedAlarms })
+            onOpenApp: id => root.openApp(id)
+            onAppLaunched: (id, command) => { root.panel = ""; if (command !== "") root.openOne(id, command); }
+        }
+    }
+
+    // Status bar: time left, network, Wi-Fi and battery right of the camera hole. Pulling down opens quick settings.
+    PanelWindow {
+        anchors { top: true; left: true; right: true }
+        implicitHeight: 44
+        exclusiveZone: 44
+        WlrLayershell.namespace: "osmund-phone-bar"
+        WlrLayershell.layer: WlrLayer.Top
+        color: Theme.c.bg
+        Text {
+            x: 20
+            anchors.verticalCenter: parent.verticalCenter
+            text: root.timeText
+            color: Theme.c.fg
+            font.family: Theme.font
+            font.pixelSize: 17
+            font.weight: Font.DemiBold
+        }
+        Row {
+            anchors.right: parent.right
+            anchors.rightMargin: 20
+            anchors.verticalCenter: parent.verticalCenter
+            spacing: Theme.space2
+            Text {
+                visible: root.modem.calls && root.radioName !== ""
+                anchors.verticalCenter: parent.verticalCenter
+                text: root.radioName
+                color: Theme.c.fg
+                font.family: Theme.font
+                font.pixelSize: Theme.textSm
+                font.weight: Font.DemiBold
+            }
+            // Four bars: how well the phone hears the network
+            Row {
+                visible: root.modem.present
+                anchors.verticalCenter: parent.verticalCenter
+                height: 14
+                spacing: 2
+                Repeater {
+                    model: 4
+                    delegate: Item {
+                        required property int index
+                        readonly property bool on: root.modem.calls && root.modem.signal > index * 20 + 5
+                        width: 4
+                        height: 14
+                        Rectangle { anchors.bottom: parent.bottom; width: 4; height: 5 + index * 3; radius: 1; color: parent.on ? Theme.c.fg : Theme.alpha(Theme.c.muted, 0.4) }
+                    }
+                }
+            }
+            Glyph { visible: root.wifiText !== "Offline"; anchors.verticalCenter: parent.verticalCenter; name: "wifi"; size: 18; ink: Theme.c.fg }
+            Text {
+                visible: root.battery >= 0
+                anchors.verticalCenter: parent.verticalCenter
+                text: root.battery + "%" + (root.charging ? " +" : "")
+                color: root.battery <= 15 && !root.charging ? Theme.redText : Theme.c.fg
+                font.family: Theme.font
+                font.pixelSize: Theme.textSm
+                font.weight: Font.DemiBold
+            }
+        }
+        // The way back to a call that was hidden
+        Rectangle {
+            visible: root.callHidden && root.callPhase !== ""
+            x: 76
+            anchors.verticalCenter: parent.verticalCenter
+            width: 112
+            height: 30
+            radius: 15
+            color: Theme.c.green
+            Text { anchors.centerIn: parent; text: "Call " + root.talkTime; color: Theme.onColor(Theme.c.green); font.family: Theme.font; font.pixelSize: Theme.textMd; font.weight: Font.DemiBold }
+        }
+        MouseArea {
+            objectName: "status-bar"
+            anchors.fill: parent
+            property real from: 0
+            onPressed: m => { from = m.y; }
+            property bool pulled: false
+            onReleased: m => { pulled = m.y - from > 20; if (pulled) root.panel = "shade"; }
+            onClicked: m => { if (pulled) return; if (root.callHidden && root.callPhase !== "" && m.x > 64 && m.x < 200) link.hidden = false; else root.panel = root.panel === "shade" ? "" : "shade"; }
+        }
+    }
+
+    // Navigation, as on Android: back, home, open apps
+    PanelWindow {
+        anchors { bottom: true; left: true; right: true }
+        implicitHeight: 52
+        exclusiveZone: 52
+        WlrLayershell.namespace: "osmund-phone-nav"
+        WlrLayershell.layer: WlrLayer.Top
+        color: Theme.c.bg
+        Row {
+            anchors.fill: parent
+            Repeater {
+                model: [ { id: "back", name: "Back" }, { id: "home", name: "Home" }, { id: "apps", name: "Open apps" } ]
+                delegate: Item {
+                    id: nav
+                    required property var modelData
+                    objectName: "nav-" + modelData.id
+                    Accessible.role: Accessible.Button
+                    Accessible.name: modelData.name
+                    width: Math.floor(parent.width / 3)
+                    height: 52
+                    Rectangle { anchors.centerIn: parent; width: 88; height: 44; radius: 22; color: navMa.pressed ? Theme.alpha(Theme.c.fg, 0.14) : "transparent" }
+                    Glyph { anchors.centerIn: parent; name: "nav" + nav.modelData.id; size: 26; ink: Theme.c.fg }
+                    MouseArea {
+                        id: navMa
+                        anchors.fill: parent
+                        onClicked: {
+                            if (nav.modelData.id === "home") root.goHome();
+                            else if (nav.modelData.id === "back") root.goBack();
+                            else if (root.panel === "recents") root.panel = "";
+                            else pictureProc.running = true;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Panels: over the apps, between the bars, so Home always works
+    PanelWindow {
+        visible: root.panel !== "" && !root.locked
+        anchors { top: true; bottom: true; left: true; right: true }
+        WlrLayershell.namespace: "osmund-phone-panel"
+        WlrLayershell.layer: WlrLayer.Top
+        color: Theme.c.bg
+        // The compositor already keeps this between the bars
+
+        PhoneApps {
+            visible: root.panel === "apps"
+            anchors.fill: parent
+            anchors.bottomMargin: 0
+            home: home
+            onCloseRequested: root.panel = ""
+        }
+        PhoneRecents {
+            visible: root.panel === "recents"
+            anchors.fill: parent
+            anchors.bottomMargin: 0
+            apps: root.openApps
+            onShow: id => { root.panel = ""; root.apps(["show", String(id)]); }
+            onClose: id => root.apps(["close", String(id)])
+        }
+        // Anywhere outside the pull-down puts it away: a tap, or a swipe up
+        MouseArea {
+            objectName: "shade-outside"
+            visible: root.panel === "shade"
+            anchors.fill: parent
+            onReleased: root.panel = ""
+        }
+        PhoneShade {
+            visible: root.panel === "shade"
+            x: 12
+            y: 6
+            width: parent.width - 24
+            // Only what does something here. Bluetooth, sound and battery have no driver yet.
+            only: ["network", "sun", "torch", "look", "settings", "about", "lock", "priv-cam", "priv-mic", "priv-loc"]
+            onPanelRequested: name => {
+                // Wi-Fi lives in Settings
+                root.openApp(["dialer", "messages", "camera", "about"].indexOf(name) >= 0 ? name : "settings");
+            }
+            onLockRequested: root.locked = true
+            onCloseRequested: root.panel = ""
+        }
+        PhoneSettings {
+            id: settingsPanel
+            visible: root.panel === "settings"
+            anchors.fill: parent
+            anchors.margins: 8
+            anchors.bottomMargin: 8
+            onCloseRequested: root.panel = ""
+            onOpenAboutRequested: root.panel = "about"
+        }
+        PhoneDialer {
+            id: dialerPanel
+            visible: root.panel === "dialer"
+            anchors.fill: parent
+            anchors.bottomMargin: 0
+            comms: root.comms
+            onContactRequested: id => root.showPerson(id)
+            onNewContactRequested: number => root.addPerson(number)
+            onMessageRequested: number => root.writeTo(number)
+        }
+        PhoneMessages {
+            id: messagesPanel
+            visible: root.panel === "messages"
+            anchors.fill: parent
+            anchors.bottomMargin: 0
+            comms: root.comms
+            onContactRequested: id => root.showPerson(id)
+            onNewContactRequested: number => root.addPerson(number)
+            onOpenLink: url => root.openLink(url)
+        }
+        PhoneContacts {
+            id: contactsPanel
+            visible: root.panel === "contacts"
+            anchors.fill: parent
+            anchors.bottomMargin: 0
+            comms: root.comms
+            onMessageRequested: number => root.writeTo(number)
+        }
+        PhoneClock { id: clockPanel; visible: root.panel === "clock"; anchors.fill: parent; anchors.bottomMargin: 0; alarms: root.alarms }
+        PhoneCamera { visible: root.panel === "camera"; anchors.fill: parent; anchors.bottomMargin: 0; onCloseRequested: root.panel = "" }
+        PhoneTailscale { visible: root.panel === "tailscale"; anchors.fill: parent; anchors.bottomMargin: 0; onCloseRequested: root.panel = ""; onOpenLink: url => root.openLink(url) }
+        PhoneAboutSection { visible: root.panel === "about"; anchors.fill: parent; anchors.margins: 8; anchors.bottomMargin: 8; onCloseRequested: root.panel = "" }
+    }
+
+    // A call, over everything while the phone is in use
+    PanelWindow {
+        visible: root.callShown && !root.locked
+        anchors { top: true; bottom: true; left: true; right: true }
+        exclusionMode: ExclusionMode.Ignore
+        WlrLayershell.namespace: "osmund-phone-call"
+        WlrLayershell.layer: WlrLayer.Overlay
+        color: Theme.c.bg
+        PhoneCall { anchors.fill: parent; anchors.topMargin: 44; comms: root.comms }
+    }
+
+    // An alarm or a timer that rings, the same way
+    PanelWindow {
+        visible: root.ringShown && !root.locked
+        anchors { top: true; bottom: true; left: true; right: true }
+        exclusionMode: ExclusionMode.Ignore
+        WlrLayershell.namespace: "osmund-phone-ring"
+        WlrLayershell.layer: WlrLayer.Overlay
+        color: Theme.c.bg
+        PhoneClockRing { anchors.fill: parent; alarms: root.alarms; timeText: root.timeText }
+    }
+
+    // Lock screen, and the dark screen the power button leaves. Black pixels on OLED are off.
+    PanelWindow {
+        visible: root.locked || root.dark
+        anchors { top: true; bottom: true; left: true; right: true }
+        exclusionMode: ExclusionMode.Ignore
+        WlrLayershell.namespace: "osmund-phone-lock"
+        WlrLayershell.layer: WlrLayer.Overlay
+        WlrLayershell.keyboardFocus: WlrKeyboardFocus.Exclusive
+        color: "#000000"
+        PhoneLock {
+            anchors.fill: parent
+            id: lockPanel
+            visible: root.locked && !root.dark
+            onUnlocked: root.locked = false
+            nextAlarm: root.nextAlarm
+        }
+        // How many, never who or what
+        Text {
+            visible: root.locked && !root.dark && !lockPanel.pinOpen && root.missed + root.unread + root.missedAlarms > 0
+            anchors.horizontalCenter: parent.horizontalCenter
+            anchors.bottom: parent.bottom
+            anchors.bottomMargin: 112
+            text: [root.missed > 0 ? root.missed + (root.missed === 1 ? " missed call" : " missed calls") : "", root.unread > 0 ? root.unread + (root.unread === 1 ? " new message" : " new messages") : "", root.missedAlarms > 0 ? root.missedAlarms + (root.missedAlarms === 1 ? " missed alarm" : " missed alarms") : ""].filter(t => t !== "").join(" · ")
+            color: Theme.c.fg
+            font.family: Theme.font
+            font.pixelSize: Theme.text
+        }
+        ObButton {
+            visible: root.locked && !root.dark && root.callHidden && root.callPhase !== ""
+            semanticId: "lock-call"
+            anchors.horizontalCenter: parent.horizontalCenter
+            y: 104
+            height: Theme.controlH
+            text: "Back to the call " + root.talkTime
+            onClicked: link.hidden = false
+        }
+        // The call sits on the lock screen and can only be answered or ended. The phone stays locked.
+        PhoneCall { anchors.fill: parent; visible: root.locked && root.callShown; comms: root.comms }
+        // An alarm too: it can be snoozed or stopped here, and nothing else
+        PhoneClockRing { anchors.fill: parent; visible: root.locked && root.ringShown; alarms: root.alarms; timeText: root.timeText }
+        MouseArea { anchors.fill: parent; visible: root.dark; enabled: root.dark }
+    }
+
+    // An alarm during a call
+    PanelWindow {
+        visible: root.ringCard
+        anchors { top: true }
+        margins { top: 56 }
+        implicitWidth: 456
+        implicitHeight: 136
+        exclusionMode: ExclusionMode.Ignore
+        WlrLayershell.namespace: "osmund-phone-ring-card"
+        WlrLayershell.layer: WlrLayer.Overlay
+        color: "transparent"
+        PhoneClockRing { anchors.fill: parent; small: true; radius: 18; border.width: 1; border.color: Theme.c.border; alarms: root.alarms }
+    }
+
+    // Volume and screenshot message
+    PanelWindow {
+        visible: root.hudText !== "" && !root.dark
+        anchors { top: true }
+        margins { top: 56 }
+        implicitWidth: 400
+        implicitHeight: 72
+        exclusionMode: ExclusionMode.Ignore
+        WlrLayershell.namespace: "osmund-phone-hud"
+        WlrLayershell.layer: WlrLayer.Overlay
+        color: "transparent"
+        Rectangle {
+            anchors.fill: parent
+            radius: 18
+            color: Theme.c.surface
+            border.width: 1
+            border.color: Theme.c.border
+            Text { x: 18; y: root.hudLevel >= 0 ? 14 : 25; width: parent.width - 36; elide: Text.ElideRight; text: root.hudText; textFormat: Text.PlainText; color: Theme.c.fg; font.family: Theme.font; font.pixelSize: 16 }
+            MouseArea { anchors.fill: parent; enabled: root.hudOpens !== "" && !root.locked; onClicked: { root.hudText = ""; root.openApp(root.hudOpens); } }
+            Rectangle {
+                visible: root.hudLevel >= 0
+                x: 18; y: 46
+                width: parent.width - 36; height: 8; radius: 4
+                color: Theme.c.border
+                Rectangle { width: Math.round(parent.width * Math.max(0, root.hudLevel)); height: 8; radius: 4; color: Theme.c.accent }
+            }
+        }
+    }
+
+    // ---- Volume
+    // One bar, beside the buttons
+    PanelWindow {
+        visible: root.volumeBar !== "" && !root.dark
+        anchors { top: true; right: true }
+        margins { top: 300; right: 14 }
+        implicitWidth: 64
+        implicitHeight: 300
+        exclusionMode: ExclusionMode.Ignore
+        WlrLayershell.namespace: "osmund-phone-volume"
+        WlrLayershell.layer: WlrLayer.Overlay
+        color: "transparent"
+        PhoneTallSlider {
+            anchors.fill: parent
+            top: 56
+            name: root.volumeKind.name
+            icon: root.volumeKind.icon
+            level: root.volumeLevel
+            onMoved: v => sounds.move(root.volumeBar, v)
+            onReleased: sounds.letGo()
+        }
+        Item {
+            objectName: "volume-all"
+            Accessible.role: Accessible.Button
+            Accessible.name: "All volumes"
+            width: parent.width
+            height: 56
+            Glyph { anchors.centerIn: parent; name: "dots"; size: Theme.iconLg; stroke: 3; ink: root.volumeLevel > 0.9 ? Theme.c.bg : Theme.c.fg }
+            MouseArea { anchors.fill: parent; onClicked: sounds.openAll() }
+        }
+    }
+    PanelWindow {
+        visible: root.sheet !== null && !root.dark && (!root.locked || root.sheet.kind === "power")
+        anchors { top: true; bottom: true; left: true; right: true }
+        exclusionMode: ExclusionMode.Ignore
+        WlrLayershell.namespace: "osmund-phone-sheet"
+        WlrLayershell.layer: WlrLayer.Overlay
+        color: Theme.alpha(Theme.c.bg, 0.6)
+        PhoneSheet {
+            anchors.fill: parent
+            title: root.sheet ? root.sheet.title : ""
+            items: root.sheet ? root.sheet.items : []
+            onChosen: id => root.sheetChosen(id)
+            onCloseRequested: root.sheet = null
+        }
+    }
+    // Every volume. A tap outside puts it away.
+    PanelWindow {
+        visible: root.volumeAll && !root.dark
+        anchors { top: true; bottom: true; left: true; right: true }
+        exclusionMode: ExclusionMode.Ignore
+        WlrLayershell.namespace: "osmund-phone-volumes"
+        WlrLayershell.layer: WlrLayer.Overlay
+        color: Theme.alpha(Theme.c.bg, 0.6)
+        MouseArea { anchors.fill: parent; onClicked: sounds.close() }
+        Rectangle {
+            x: 24
+            y: 230
+            width: parent.width - 48
+            height: 452
+            radius: Theme.panelRadius(Theme.radiusLg)
+            color: Theme.panelBg
+            border.width: 1
+            border.color: Theme.panelBorder
+            MouseArea { anchors.fill: parent }
+            Text { anchors.horizontalCenter: parent.horizontalCenter; y: 24; text: "Volume"; color: Theme.c.fg; font.family: Theme.font; font.pixelSize: Theme.textLg; font.weight: Font.Bold }
+            Repeater {
+                model: [ { id: "silent", x: 8, name: root.volumeSilent ? "Silent is on" : "Silent is off", icon: root.volumeSilent ? "mute-bell" : "bell" }, { id: "settings", x: 376, name: "Sound settings", icon: "settings" } ]
+                delegate: Item {
+                    id: corner
+                    required property var modelData
+                    x: modelData.x
+                    y: 8
+                    width: 48
+                    height: 56
+                    objectName: "volumes-" + modelData.id
+                    Accessible.role: Accessible.Button
+                    Accessible.name: modelData.name
+                    Glyph { anchors.centerIn: parent; name: corner.modelData.icon; size: Theme.iconLg; ink: corner.modelData.id === "silent" && root.volumeSilent ? Theme.c.accent : Theme.c.fg }
+                    MouseArea {
+                        anchors.fill: parent
+                        onClicked: {
+                            if (corner.modelData.id === "silent") sounds.setSilent(!root.volumeSilent);
+                            else if (!root.locked) { sounds.close(); root.panel = "settings"; settingsPanel.page = "sounds"; }
+                        }
+                    }
+                }
+            }
+            Row {
+                anchors.horizontalCenter: parent.horizontalCenter
+                y: 76
+                spacing: 20
+                Repeater {
+                    model: root.volumeKinds
+                    delegate: Item {
+                        id: column
+                        required property var modelData
+                        width: 80
+                        height: 350
+                        PhoneTallSlider {
+                            width: parent.width
+                            height: 310
+                            name: column.modelData.name
+                            icon: column.modelData.icon
+                            level: root.volumeLevels[column.modelData.id]
+                            onMoved: v => sounds.move(column.modelData.id, v)
+                            onReleased: sounds.letGo()
+                        }
+                        Text { anchors.horizontalCenter: parent.horizontalCenter; y: 322; text: column.modelData.name; color: Theme.c.muted; font.family: Theme.font; font.pixelSize: Theme.textSm; font.weight: Font.DemiBold }
+                    }
+                }
+            }
+        }
+    }
+}

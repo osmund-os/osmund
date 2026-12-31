@@ -1,0 +1,16 @@
+[package]
+name = "osmund-limiter"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+homepage.workspace = true
+repository.workspace = true
+description = "Makes the phone's speakers louder without higher peaks: a look-ahead limiter that PipeWire loads as a plugin."
+
+# The first for PipeWire, the second for the tests
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+# The plugin interface is C and lives in src/plugin.rs, the only file here that may use unsafe.
+[lints.rust]
+unsafe_code = "deny"

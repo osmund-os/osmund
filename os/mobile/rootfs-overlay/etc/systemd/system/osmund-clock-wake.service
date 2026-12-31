@@ -1,0 +1,16 @@
+[Unit]
+Description=Set the hardware clock to wake the phone for the next alarm
+ConditionPathExists=/sys/class/rtc/rtc0/wakealarm
+
+[Service]
+Type=oneshot
+ExecStart=/usr/lib/osmund/clock arm-rtc
+# It reads one number and writes one file
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateNetwork=true
+# The session's folder is private to its owner, so root needs this one to look in
+CapabilityBoundingSet=CAP_DAC_READ_SEARCH
+MemoryMax=16M

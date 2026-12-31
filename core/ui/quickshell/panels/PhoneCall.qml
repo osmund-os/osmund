@@ -1,0 +1,195 @@
+import QtQuick
+import qs.controls
+import qs.theme
+
+// The call on screen: ringing, dialling, talking, and just ended. It fills whatever holds it, over the
+// apps or over the lock screen, and has no way to unlock the phone.
+Rectangle {
+    id: screen
+    objectName: "phone-call"
+    Accessible.role: Accessible.Pane
+    Accessible.name: screen.phase === "incoming" ? "Incoming call from " + screen.name : "Call with " + screen.name
+    property var comms: null           // PhoneComms
+    property bool pad: false
+    property string sent: ""           // tones sent, to see what was pressed
+    readonly property string phase: screen.comms ? screen.comms.phase : ""
+    readonly property var front: screen.comms ? screen.comms.front : null
+    readonly property string name: screen.front ? screen.front.name : ""
+    readonly property bool ringing: screen.phase === "incoming"
+    readonly property bool talking: screen.phase === "active"
+    readonly property var audio: screen.comms ? screen.comms.audio : ({})
+    onPhaseChanged: if (!screen.talking) { screen.pad = false; screen.sent = ""; }
+
+    color: Theme.c.bg
+    MouseArea { anchors.fill: parent }     // nothing behind it can be pressed
+
+    // Only what this modem can do
+    readonly property var controls: {
+        const out = [];
+        if (screen.talking && screen.audio.can_mute) out.push({ id: "mute", name: "Mute", glyph: screen.audio.muted ? "mute" : "mic", on: screen.audio.muted });
+        if (screen.talking) out.push({ id: "keypad", name: "Keypad", glyph: "keypad", on: screen.pad });
+        // The speaker can be chosen while it still rings
+        if ((screen.talking || screen.phase === "dialling") && screen.audio.can_speaker) out.push({ id: "speaker", name: "Speaker", glyph: "sound", on: screen.audio.speaker });
+        if (screen.talking && screen.audio.can_record) out.push({ id: "record", name: screen.audio.recording ? "Recording" : "Record", glyph: "record", on: screen.audio.recording });
+        return out;
+    }
+    function press(id) {
+        if (id === "mute") screen.comms.mute(!screen.audio.muted);
+        else if (id === "speaker") screen.comms.speaker(!screen.audio.speaker);
+        else if (id === "record") screen.comms.record(!screen.audio.recording);
+        else screen.pad = !screen.pad;
+    }
+
+    Column {
+        y: screen.pad ? 72 : 120
+        width: parent.width
+        spacing: Theme.space3
+        Text {
+            anchors.horizontalCenter: parent.horizontalCenter
+            text: screen.ringing ? "Incoming call" : screen.phase === "dialling" ? (screen.front && screen.front.state === "calling" ? "Ringing" : "Calling")
+                : screen.phase === "held" ? "On hold" : screen.phase === "failed" ? "Call failed" : screen.phase === "ended" ? (screen.front ? screen.front.words : "") : screen.comms ? screen.comms.talkTime : ""
+            color: screen.phase === "failed" ? Theme.redText : Theme.c.muted
+            font.family: Theme.font
+            font.pixelSize: Theme.textLg
+        }
+        Rectangle {
+            visible: !screen.pad
+            anchors.horizontalCenter: parent.horizontalCenter
+            width: 132
+            height: 132
+            radius: 66
+            color: Theme.c.surface
+            border.width: 2
+            border.color: screen.ringing ? Theme.c.green : Theme.c.border
+            Text { id: initial; anchors.centerIn: parent; visible: /[A-Za-z]/.test(text) && screen.name !== "No caller ID"; text: screen.name.charAt(0).toUpperCase(); color: Theme.c.fg; font.family: Theme.font; font.pixelSize: 52; font.weight: Font.DemiBold }
+            Glyph { anchors.centerIn: parent; visible: !initial.visible; name: "user"; size: 60 }
+        }
+        Text {
+            x: 24
+            width: parent.width - 48
+            horizontalAlignment: Text.AlignHCenter
+            wrapMode: Text.WordWrap
+            maximumLineCount: 2
+            elide: Text.ElideRight
+            text: screen.name
+            textFormat: Text.PlainText
+            color: Theme.c.fg
+            font.family: Theme.font
+            font.pixelSize: Theme.textDisplay
+            font.weight: Font.Bold
+        }
+        Text { visible: text !== "" && text !== screen.name; anchors.horizontalCenter: parent.horizontalCenter; text: screen.front ? screen.front.number || "" : ""; color: Theme.c.muted; font.family: Theme.font; font.pixelSize: Theme.textLg }
+        Text {
+            visible: text !== ""
+            x: 32
+            width: parent.width - 64
+            horizontalAlignment: Text.AlignHCenter
+            wrapMode: Text.WordWrap
+            text: !screen.comms ? "" : screen.phase === "failed" ? screen.comms.failure : screen.comms.callNote !== "" ? screen.comms.callNote
+                : screen.talking && !screen.audio.running ? "There is no sound on this call. This phone's call audio is not working yet."
+                : screen.phase === "ended" && screen.front && screen.front.seconds > 0 ? screen.comms.length(screen.front.seconds) : ""
+            color: screen.phase === "ended" ? Theme.c.muted : Theme.yellowText
+            font.family: Theme.font
+            font.pixelSize: Theme.text
+        }
+    }
+
+    // ---- Someone else rings
+    Rectangle {
+        visible: screen.comms !== null && screen.comms.waiting !== null && screen.comms.waiting.ringing && !screen.ringing
+        x: Theme.space3
+        y: Theme.space3
+        width: parent.width - 2 * Theme.space3
+        height: 64
+        radius: Theme.radiusLg
+        color: Theme.c.surface
+        border.width: 1
+        border.color: Theme.c.border
+        Text { x: Theme.space4; anchors.verticalCenter: parent.verticalCenter; width: parent.width - 140; elide: Text.ElideRight; text: screen.comms && screen.comms.waiting ? screen.comms.waiting.name + " is calling" : ""; textFormat: Text.PlainText; color: Theme.c.fg; font.family: Theme.font; font.pixelSize: Theme.text }
+        ObButton { semanticId: "call-waiting-decline"; anchors.right: parent.right; anchors.rightMargin: Theme.space2; anchors.verticalCenter: parent.verticalCenter; kind: "danger"; text: "Decline"; onClicked: screen.comms.decline(screen.comms.waiting.id) }
+    }
+
+    // ---- Tones
+    Text { visible: screen.pad; anchors.horizontalCenter: parent.horizontalCenter; anchors.bottom: tones.top; anchors.bottomMargin: Theme.space3; width: parent.width - 48; horizontalAlignment: Text.AlignHCenter; elide: Text.ElideLeft; text: screen.sent; color: Theme.c.fg; font.family: Theme.font; font.pixelSize: Theme.textXl }
+    PhoneKeys {
+        id: tones
+        visible: screen.pad
+        anchors.horizontalCenter: parent.horizontalCenter
+        anchors.bottom: row.top
+        anchors.bottomMargin: Theme.space5
+        onPressed: k => { screen.sent += k; screen.comms.tones(k); }
+    }
+
+    // ---- Mute, keypad, speaker
+    Row {
+        id: row
+        visible: screen.controls.length > 0
+        anchors.horizontalCenter: parent.horizontalCenter
+        anchors.bottom: parent.bottom
+        anchors.bottomMargin: 200
+        spacing: screen.controls.length > 3 ? 12 : 28
+        Repeater {
+            model: screen.controls
+            delegate: Item {
+                id: control
+                required property var modelData
+                width: 92
+                height: 100
+                objectName: "call-" + modelData.id
+                Accessible.role: Accessible.Button
+                Accessible.name: modelData.name + (modelData.on ? ", on" : ", off")
+                Accessible.onPressAction: screen.press(modelData.id)
+                Rectangle {
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    width: 72
+                    height: 72
+                    radius: 36
+                    color: control.modelData.id === "record" && control.modelData.on ? Theme.c.red : control.modelData.on ? Theme.c.fg : controlMa.pressed ? Theme.alpha(Theme.c.accent, Theme.pressAlpha) : Theme.c.surface
+                    border.width: 1
+                    border.color: Theme.c.border
+                    Glyph { anchors.centerIn: parent; name: control.modelData.glyph; size: 30; stroke: control.modelData.id === "keypad" ? 3 : 1.75; ink: control.modelData.on ? Theme.c.bg : Theme.c.fg }
+                }
+                Text { anchors.horizontalCenter: parent.horizontalCenter; y: 80; text: control.modelData.name; color: Theme.c.fg; font.family: Theme.font; font.pixelSize: Theme.textMd }
+                MouseArea { id: controlMa; anchors.fill: parent; onClicked: screen.press(control.modelData.id) }
+            }
+        }
+    }
+
+    // ---- Answer, decline, end
+    Repeater {
+        model: screen.ringing ? [ { id: "decline", name: "Decline", glyph: "hangup" }, { id: "answer", name: "Answer", glyph: "phone" } ]
+            : screen.phase === "failed" ? [ { id: "close", name: "Close", glyph: "close" } ] : screen.phase === "ended" || screen.phase === "" ? [] : [ { id: "end", name: "End call", glyph: "hangup" } ]
+        delegate: Item {
+            id: big
+            required property var modelData
+            readonly property color fill: modelData.id === "answer" ? Theme.c.green : modelData.id === "close" ? Theme.c.surface : Theme.c.red
+            function go() {
+                if (big.modelData.id === "answer") screen.comms.answer();
+                else if (big.modelData.id === "close") screen.comms.dismiss();
+                else if (big.modelData.id === "decline") screen.comms.decline(screen.front.id);
+                else screen.comms.end();
+            }
+            width: 120
+            height: 128
+            x: modelData.id === "decline" ? 56 : modelData.id === "answer" ? screen.width - 56 - width : Math.round((screen.width - width) / 2)
+            y: screen.height - height - 48
+            objectName: "call-" + modelData.id
+            Accessible.role: Accessible.Button
+            Accessible.name: modelData.name
+            Accessible.onPressAction: big.go()
+            Rectangle {
+                anchors.horizontalCenter: parent.horizontalCenter
+                width: 92
+                height: 92
+                radius: 46
+                color: bigMa.pressed ? Qt.darker(big.fill, 1.25) : big.fill
+                Glyph { anchors.centerIn: parent; name: big.modelData.glyph; size: 40; stroke: 2; ink: Theme.onColor(big.fill) }
+            }
+            Text { anchors.horizontalCenter: parent.horizontalCenter; y: 102; text: big.modelData.name; color: Theme.c.fg; font.family: Theme.font; font.pixelSize: Theme.text; font.weight: Font.DemiBold }
+            MouseArea { id: bigMa; anchors.fill: parent; onClicked: big.go() }
+        }
+    }
+    ObButton { visible: screen.ringing; semanticId: "call-silence"; anchors.horizontalCenter: parent.horizontalCenter; y: screen.height - 250; text: "Silence"; onClicked: screen.comms.silence() }
+    // The call goes on; the phone can be used
+    ObButton { visible: screen.talking || screen.phase === "dialling" || screen.phase === "held"; semanticId: "call-hide"; x: Theme.space3; y: Theme.space3; kind: "ghost"; text: "Hide"; onClicked: screen.comms.hidden = true }
+}

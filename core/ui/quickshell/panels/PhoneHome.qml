@@ -12,9 +12,13 @@ Item {
     Accessible.role: Accessible.Pane
     Accessible.name: "Home"
     property var actions: null         // LauncherActions: favourites and recent apps
+    property var badges: ({})          // new things to see, by app
     signal search()
     signal allApps()
     signal pullDown()
+    signal openApp(string id)
+    signal appLaunched(string id, string command)
+    signal menuRequested(string id)    // an app's id, or empty for home itself
 
     property string timeText: Qt.formatTime(new Date(), "HH:mm")
     property string dateText: Qt.formatDate(new Date(), "dddd d MMMM")
@@ -22,7 +26,7 @@ Item {
     readonly property bool isIosLayout: mobileLayout === "ios"
     readonly property bool isAndroidLayout: mobileLayout === "android"
     readonly property int gridCols: isAndroidLayout ? 5 : 4
-    readonly property int maxHomeApps: isAndroidLayout ? 15 : (isIosLayout ? 12 : 8)
+    readonly property int maxHomeApps: isAndroidLayout ? 15 : (isIosLayout ? 12 : 12)
 
     FileView {
         path: Quickshell.env("HOME") + "/.config/osmund/mobile-layout.json"
@@ -48,15 +52,66 @@ Item {
     }
 
     // Favourites first, then the most used, then by name
-    readonly property var apps: {
-        const all = DesktopEntries.applications.values.filter(a => a && !a.noDisplay);
+    readonly property var builtIn: [
+        { id: "dialer", name: "Phone", glyph: "phone" },
+        { id: "messages", name: "Messages", glyph: "chat" },
+        { id: "contacts", name: "Contacts", glyph: "user" },
+        { id: "camera", name: "Camera", glyph: "camera" },
+        { id: "clock", name: "Clock", glyph: "clock" },
+        { id: "settings", name: "Settings", glyph: "settings" },
+        { id: "terminal", name: "Terminal", glyph: "terminal" },
+        { id: "files", name: "Files", glyph: "folder" },
+        { id: "tailscale", name: "Tailscale", icon: "/usr/share/osmund/mobile/tailscale.png", own: true }
+    ]
+    // OSmund's own apps first, then every installed Linux app
+    readonly property var allAppsList: {
+        const own = ["foot", "footclient", "foot-server", "thunar", "thunar-bulk-rename", "thunar-settings"];
+        const all = DesktopEntries.applications.values.filter(a => a && !a.noDisplay && own.indexOf(String(a.id).toLowerCase()) < 0);
         const favs = home.actions ? home.actions.favs : [], recent = home.actions ? home.actions.recent : ({});
-        const rank = a => favs.indexOf("app:" + a.id) >= 0 ? 1e6 - favs.indexOf("app:" + a.id) : recent[a.id] ? recent[a.id].n : 0;
-        return all.slice().sort((a, b) => rank(b) - rank(a) || a.name.localeCompare(b.name)).slice(0, home.maxHomeApps);
+        const first = ["firefox", "zen", "claude-code", "t3-code", "x"];
+        const rank = a => first.indexOf(String(a.id)) >= 0 ? 2e6 - first.indexOf(String(a.id)) : favs.indexOf("app:" + a.id) >= 0 ? 1e6 - favs.indexOf("app:" + a.id) : recent[a.id] ? recent[a.id].n : 0;
+        return home.builtIn.concat(all.slice().sort((a, b) => rank(b) - rank(a) || a.name.localeCompare(b.name)));
     }
+    // What is on home, in order. Until someone changes it: the first apps of the list. The file is
+    // {"version": 1, "items": [{"kind": "app", "id": "dialer"}]}, and kinds we don't know are kept.
+    property var items: null
+    FileView {
+        id: itemsFile
+        path: Quickshell.env("HOME") + "/.config/osmund/home.json"
+        printErrors: false
+        onLoaded: { try { const p = JSON.parse(text()); if (p.version === 1 && Array.isArray(p.items)) home.items = p.items; } catch (e) {} }
+    }
+    readonly property var apps: {
+        const all = home.allAppsList;
+        if (home.items === null) return all.slice(0, home.maxHomeApps);
+        return home.items.filter(i => i.kind === "app").map(i => all.find(a => String(a.id) === i.id)).filter(a => a).slice(0, home.maxHomeApps);
+    }
+    property string moving: ""         // the app that goes where the next tap lands
+    function onHome(id) { return home.apps.some(a => String(a.id) === id); }
+    function appNamed(id) { return home.allAppsList.find(a => String(a.id) === id) || null; }
+    function keepItems(list) { home.items = list; itemsFile.setText(JSON.stringify({ version: 1, items: list }) + "\n"); }
+    function current() { return home.items !== null ? home.items.slice() : home.apps.map(a => ({ kind: "app", id: String(a.id) })); }
+    // False when home is full
+    function add(id) {
+        if (home.onHome(id)) return true;
+        if (home.apps.length >= home.maxHomeApps) return false;
+        home.keepItems(home.current().filter(i => i.id !== id).concat([{ kind: "app", id: id }]));
+        return true;
+    }
+    function remove(id) { home.keepItems(home.current().filter(i => i.kind !== "app" || i.id !== id)); }
+    function moveTo(id, place) {
+        const list = home.current(), from = list.findIndex(i => i.id === id), to = list.findIndex(i => i.id === place);
+        if (from < 0 || to < 0 || from === to) return;
+        const rest = list.filter(i => i.id !== id);
+        home.keepItems(rest.slice(0, to).concat([list[from]], rest.slice(to)));
+    }
+    function usual() { home.items = null; itemsFile.setText("{}\n"); }
     function launch(a) {
+        if (!a) return;
+        if (a.glyph || a.own) { home.openApp(a.id); return; }
         if (home.actions) home.actions.remember(a.id);
-        a.execute();
+        // The command from the app's own file, without the marks that stand for files to open
+        home.appLaunched(String(a.id), String(a.execString || "").replace(/%[a-zA-Z]/g, "").trim());
     }
 
     PhoneBackdrop {
@@ -102,89 +157,41 @@ Item {
 
     MouseArea {
         anchors.fill: parent
-        property real from: 0
-        onPressed: m => { from = m.y; }
-        onReleased: m => { if (from - m.y > 60) home.allApps(); else if (m.y - from > 60) home.pullDown(); }
+        property real fromX: 0
+        property real fromY: 0
+        onPressed: m => { fromX = m.x; fromY = m.y; holdHome.restart(); }
+        onPositionChanged: m => { if (Math.abs(m.x - fromX) + Math.abs(m.y - fromY) > 20) holdHome.stop(); }
+        onCanceled: holdHome.stop()
+        onReleased: m => {
+            holdHome.stop();
+            home.moving = "";
+            // Up anywhere on home for every app; the shade opens only from the status bar above
+            if (fromY - m.y > 60 && Math.abs(m.x - fromX) < fromY - m.y) home.allApps();
+        }
     }
+
+    Timer { id: holdHome; interval: 450; onTriggered: home.menuRequested("") }
 
     Grid {
         id: grid
         anchors.horizontalCenter: parent.horizontalCenter
-        anchors.bottom: store.visible ? store.top : searchBox.top
+        anchors.bottom: searchBox.top
         anchors.bottomMargin: home.isIosLayout ? 14 : 18
         columns: home.gridCols
         rowSpacing: home.isAndroidLayout ? 8 : 10
         Repeater {
             model: home.apps
-            delegate: Item {
-                id: app
+            delegate: PhoneAppIcon {
                 required property var modelData
-                objectName: "home-app-" + modelData.id
-                Accessible.role: Accessible.Button
-                Accessible.name: modelData.name
-                Accessible.onPressAction: home.launch(modelData)
+                app: modelData
+                badge: home.badges[modelData.id] || 0
                 width: Math.floor((home.width - 24) / home.gridCols)
-                height: home.isAndroidLayout ? 86 : 96
-                Rectangle {
-                    id: plate
-                    anchors.horizontalCenter: parent.horizontalCenter
-                    width: home.isAndroidLayout ? 54 : 60
-                    height: home.isAndroidLayout ? 54 : 60
-                    radius: home.isAndroidLayout ? 27 : (home.isIosLayout ? 14 : Theme.radiusLg)
-                    color: appMa.pressed ? Theme.alpha(Theme.c.accent, Theme.pressAlpha) : Theme.alpha(Theme.c.surface, 0.82)
-                    border.width: 1
-                    border.color: appMa.pressed ? Theme.c.accent : Theme.c.border
-                    Image {
-                        id: appIcon
-                        anchors.centerIn: parent
-                        width: 40; height: 40
-                        visible: status === Image.Ready
-                        source: !app.modelData.icon ? "" : app.modelData.icon.startsWith("/") ? "file://" + app.modelData.icon : (Quickshell.iconPath(app.modelData.icon, true) || "")
-                        sourceSize.width: 120; sourceSize.height: 120
-                        fillMode: Image.PreserveAspectFit
-                        asynchronous: true
-                    }
-                    Glyph { anchors.centerIn: parent; visible: !appIcon.visible; name: "apps"; size: 28; ink: Theme.c.muted }
-                }
-                Text {
-                    anchors.top: plate.bottom
-                    anchors.topMargin: 6
-                    anchors.horizontalCenter: parent.horizontalCenter
-                    width: parent.width - 8
-                    horizontalAlignment: Text.AlignHCenter
-                    text: app.modelData.name
-                    color: Theme.c.fg
-                    font.family: Theme.font
-                    font.pixelSize: Theme.textSm
-                    elide: Text.ElideRight
-                }
-                MouseArea { id: appMa; anchors.fill: parent; onClicked: home.launch(app.modelData) }
+                marked: home.moving !== "" && home.moving === String(modelData.id)
+                onOpened: { if (home.moving === "") home.launch(modelData); else { const id = home.moving; home.moving = ""; home.moveTo(id, String(modelData.id)); } }
+                onSwipedUp: home.allApps()
+                onHeld: home.menuRequested(String(modelData.id))
             }
         }
-    }
-
-    // Until the Android side is installed, one plain way to get it (only when this image can do it)
-    readonly property bool hasStore: !!DesktopEntries.byId("waydroid.org.fdroid.fdroid")
-    property bool canInstall: false
-    Process { running: true; command: ["test", "-x", "/usr/lib/osmund/android-apps"]; onExited: (code, status) => home.canInstall = code === 0 }
-    Process {
-        id: androidSetup
-        property string line: ""
-        property bool failed: false
-        command: ["sudo", "-n", "/usr/lib/osmund/android-apps", "install"]
-        stdout: SplitParser { onRead: line => androidSetup.line = line }
-        onExited: (code, status) => { androidSetup.failed = code !== 0; }
-    }
-    ObButton {
-        id: store
-        visible: home.canInstall && !home.hasStore
-        semanticId: "get-android-apps"
-        anchors.horizontalCenter: parent.horizontalCenter
-        anchors.bottom: searchBox.top
-        anchors.bottomMargin: 12
-        width: parent.width - 48
-        text: androidSetup.running ? androidSetup.line || "Starting" : androidSetup.failed ? androidSetup.line + ". Tap to retry" : "Get Android apps with F-Droid"
-        onClicked: if (!androidSetup.running) { androidSetup.failed = false; androidSetup.line = ""; androidSetup.running = true; }
     }
 
     Rectangle {
@@ -195,9 +202,9 @@ Item {
         Accessible.onPressAction: home.search()
         anchors.horizontalCenter: parent.horizontalCenter
         anchors.bottom: parent.bottom
-        anchors.bottomMargin: home.isIosLayout ? 96 : 88        // clear of the dock
-        width: home.isIosLayout ? Math.min(200, parent.width - 96) : (parent.width - 48)
-        height: home.isIosLayout ? 36 : Theme.rowH
+        anchors.bottomMargin: 72        // clear of the navigation bar
+        width: home.isIosLayout ? Math.min(240, parent.width - 72) : (parent.width - 40)
+        height: home.isIosLayout ? 48 : 56
         radius: home.isIosLayout ? 18 : Theme.radiusLg
         color: Theme.alpha(Theme.c.bg, 0.86)
         border.width: 1
@@ -210,17 +217,7 @@ Item {
             Glyph { name: "search"; size: home.isIosLayout ? 16 : 20; ink: Theme.c.muted; anchors.verticalCenter: parent.verticalCenter }
             Text { text: home.isIosLayout ? "Search" : "Search apps, files, settings…"; color: Theme.c.muted; font.family: Theme.font; font.pixelSize: home.isIosLayout ? Theme.textSm : Theme.text; anchors.verticalCenter: parent.verticalCenter }
         }
-        MouseArea { id: searchMa; anchors.fill: parent; onClicked: home.search() }
-    }
-
-    // Bottom home gesture indicator pill (iOS / Android gesture bar in OSmund Admiralty tone)
-    Rectangle {
-        anchors.horizontalCenter: parent.horizontalCenter
-        anchors.bottom: parent.bottom
-        anchors.bottomMargin: 8
-        width: 120
-        height: 4
-        radius: 2
-        color: Theme.alpha(Theme.c.fg, 0.42)
+        // A tap searches and a swipe up lists every app: the same page
+        MouseArea { id: searchMa; anchors.fill: parent; onReleased: home.search() }
     }
 }

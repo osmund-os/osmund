@@ -2,6 +2,10 @@
 # Display backlight (Samsung S6E3HC3 120Hz LTPO OLED)
 SUBSYSTEM=="backlight", ACTION=="add", RUN+="/bin/chgrp video /sys/class/backlight/%k/brightness", RUN+="/bin/chmod g+w /sys/class/backlight/%k/brightness"
 
+# Outdoor brightness and the camera's light, for the person at the phone
+SUBSYSTEM=="module", KERNEL=="osmund_sun", ACTION=="add", RUN+="/bin/chgrp video /sys/kernel/osmund_sun/level", RUN+="/bin/chmod 0660 /sys/kernel/osmund_sun/level"
+SUBSYSTEM=="leds", KERNEL=="*torch*", ACTION=="add", RUN+="/bin/chgrp video /sys/class/leds/%k/brightness", RUN+="/bin/chmod g+w /sys/class/leds/%k/brightness"
+
 # Mali-G78 / Panfrost / Adreno DRM render node permissions
 SUBSYSTEM=="drm", KERNEL=="renderD*", GROUP="video", MODE="0660"
 

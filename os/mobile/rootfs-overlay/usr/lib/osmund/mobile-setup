@@ -10,7 +10,8 @@
   mobile-setup finish                 end setup and go to the lock screen
 
 The setup screen runs as an unprivileged user that may run only this file, and
-only until setup is finished. Secrets arrive on stdin, never as arguments.
+only until setup is finished. After that, setup stays gone until a factory reset.
+Secrets arrive on stdin, never as arguments.
 """
 import json, os, pathlib, pwd, re, subprocess, sys
 
@@ -82,6 +83,9 @@ def wifi_connect(req):
         raise SetupError("Wi-Fi passwords have 8 to 64 characters")
     # --ask reads the password from stdin
     argv = ["nmcli"] + (["--ask"] if pw else []) + ["--wait", "25", "device", "wifi", "connect", ssid]
+    # The phone's scan can land on the wrong radio. Join on the real Wi-Fi interface.
+    if pathlib.Path("/sys/class/net/wlan0").exists():
+        argv += ["ifname", "wlan0"]
     if hidden:
         argv += ["hidden", "yes"]
     try:
@@ -199,17 +203,31 @@ def fingerprint():
     os.execvp("fprintd-enroll", ["fprintd-enroll", "-f", "right-index-finger", user])
 
 
+def handoff(user):
+    """Leave setup and start the lock screen. Safe to call again after setup is done."""
+    write(ROOT / "etc/systemd/system/osmund-phone.service.d/user.conf",
+          f"[Service]\nUser={user}\nEnvironment=OSMUND_PHONE_MODE=phone\n")
+    (ROOT / "etc/sudoers.d/osmund-setup").unlink(missing_ok=True)
+    # Only what the owner's own Settings and quick settings switch; everything else needs the PIN
+    lib = "/usr/lib/osmund"
+    allowed = [f"{lib}/mobile-dev {c} {v}" for c in ("usb-debug", "wireless-debug", "sideload-policy") for v in ("on", "off")]
+    allowed += [f"{lib}/privacy-switches set {c} {v}" for c in ("camera", "microphone", "location") for v in ("on", "off")]
+    allowed += [f"{lib}/android-apps install", f"{lib}/ota-update pull-live"]
+    write(ROOT / "etc/sudoers.d/osmund-owner", f"{user} ALL=(root) NOPASSWD: {', '.join(allowed)}\n", 0o440)
+    run(["systemctl", "daemon-reload"])
+    run(["systemctl", "enable", "osmund-phone.service"])
+    # Setup owns the panel until it stops. Then the lock screen starts as the new user.
+    run(["systemctl", "stop", "osmund-wm-mobile.service"])
+    run(["systemctl", "restart", "osmund-phone.service"])
+
+
 def finish():
     user = made_user()
     if not user:
         raise SetupError("Choose a name and PIN first")
-    write(ROOT / "etc/systemd/system/osmund-phone.service.d/user.conf",
-          f"[Service]\nUser={user}\nEnvironment=OSMUND_PHONE_MODE=phone\n")
     # Last, so an interrupted setup starts again instead of leaving a phone nobody can open
     write(DONE, "1\n")
-    (ROOT / "etc/sudoers.d/osmund-setup").unlink(missing_ok=True)
-    run(["systemctl", "daemon-reload"])
-    run(["systemctl", "--no-block", "restart", "osmund-phone.service"])
+    handoff(user)
     return {"user": user}
 
 
@@ -217,6 +235,16 @@ def main():
     what = sys.argv[1] if len(sys.argv) == 2 else ""
     try:
         if DONE.exists():
+            # Setup is finished. Finish may still hand over to the lock screen;
+            # every other setup step stays closed until a factory reset.
+            if what == "finish":
+                user = made_user()
+                if not user:
+                    raise SetupError("This phone is already set up")
+                handoff(user)
+                out = {"ok": True, "user": user}
+                print(json.dumps(out))
+                return 0
             raise SetupError("This phone is already set up")
         if what == "wifi-list":
             out = {"ok": True, "networks": wifi_list()}

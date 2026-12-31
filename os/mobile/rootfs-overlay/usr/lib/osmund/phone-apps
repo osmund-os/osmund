@@ -1,0 +1,318 @@
+#!/usr/bin/python3
+# SPDX-License-Identifier: MIT
+"""Open apps on the phone: one on screen at a time, the rest frozen until they are wanted again.
+
+  phone-apps run            keeps the list, freezes and thaws (started with the session)
+  phone-apps show ID        bring an app to the front
+  phone-apps close ID       close an app
+  phone-apps back           what the Back button does in an app
+  phone-apps home           leave the app for the home screen
+
+An app out of sight is stopped by the kernel (cgroup freezer), so it uses no processor time at all,
+and carries on exactly where it was. One that is busy with something worth finishing keeps running:
+playing sound, downloading, or a terminal with a program in it.
+"""
+import json
+import os
+import pathlib
+import select
+import signal
+import socket
+import struct
+import subprocess
+import sys
+import time
+
+RUNTIME = pathlib.Path(os.environ.get("XDG_RUNTIME_DIR", "/run/osmund-phone"))
+LIST = RUNTIME / "apps.json"
+SHOTS = RUNTIME / "shots"
+HOME_WS = "home"
+GRACE = 8.0           # seconds an app has to finish up after it leaves the screen
+RECHECK = 20.0        # how often a busy one is looked at again
+BUTTONS = pathlib.Path("/run/osmund/buttons.json")
+SHELLS = {"bash", "sh", "dash", "zsh", "fish", "login"}
+
+
+class Sway:
+    def __init__(self):
+        self.sock = socket.socket(socket.AF_UNIX)
+        self.sock.connect(os.environ["SWAYSOCK"])
+
+    def send(self, kind, text=""):
+        body = text.encode()
+        self.sock.sendall(b"i3-ipc" + struct.pack("<II", len(body), kind) + body)
+
+    def receive(self):
+        head = self._exactly(14)
+        size, kind = struct.unpack("<II", head[6:])
+        return kind, json.loads(self._exactly(size))
+
+    def _exactly(self, n):
+        data = b""
+        while len(data) < n:
+            part = self.sock.recv(n - len(data))
+            if not part:
+                raise EOFError
+            data += part
+        return data
+
+    def ask(self, kind, text=""):
+        self.send(kind, text)
+        return self.receive()[1]
+
+    def do(self, command):
+        return self.ask(0, command)
+
+
+def windows(node, workspace=None):
+    """(window, workspace) for everything open."""
+    if node.get("type") == "workspace":
+        workspace = node["name"]
+    if node.get("pid") and node.get("type") in ("con", "floating_con") and not node.get("nodes"):
+        yield node, workspace
+    for child in node.get("nodes", []) + node.get("floating_nodes", []):
+        yield from windows(child, workspace)
+
+
+def children(pid):
+    found, todo = [], [pid]
+    while todo:
+        p = todo.pop()
+        try:
+            kids = [int(k) for t in pathlib.Path(f"/proc/{p}/task").iterdir()
+                    for k in (t / "children").read_text().split()]
+        except (OSError, ValueError):
+            continue
+        found += kids
+        todo += kids
+    return found
+
+
+def name_of(pid):
+    try:
+        return pathlib.Path(f"/proc/{pid}/comm").read_text().strip()
+    except OSError:
+        return ""
+
+
+def busy(pid, app_id):
+    """Why an app should keep running out of sight, or ''."""
+    family = [pid] + children(pid)
+    if app_id in ("foot", "footclient"):
+        for p in family[1:]:
+            if name_of(p) not in SHELLS:
+                return name_of(p) or "program"
+    for p in family:
+        try:
+            for fd in pathlib.Path(f"/proc/{p}/fd").iterdir():
+                target = os.readlink(fd)
+                if target.endswith((".part", ".crdownload")):
+                    return "download"
+                if target.startswith("/dev/snd/pcm"):
+                    return "sound"
+        except OSError:
+            continue
+    try:
+        r = subprocess.run(["pactl", "-f", "json", "list", "sink-inputs"], capture_output=True, text=True, timeout=1)
+        for s in json.loads(r.stdout or "[]"):
+            if not s.get("corked") and int(s["properties"].get("application.process.id", 0)) in family:
+                return "sound"
+    except (OSError, ValueError, KeyError, subprocess.TimeoutExpired):
+        pass
+    return ""
+
+
+class Freezer:
+    """One control group for each app, below this service's own."""
+
+    def __init__(self):
+        here = pathlib.Path("/proc/self/cgroup").read_text().strip().split("::")[-1]
+        base = pathlib.Path("/sys/fs/cgroup" + here)
+        self.base = base.parent if base.name == "session" else base
+
+    def adopt(self, pid):
+        group = self.base / f"app-{pid}"
+        try:
+            group.mkdir(exist_ok=True)
+            for p in [pid] + children(pid):
+                try:
+                    (group / "cgroup.procs").write_text(str(p))
+                except OSError:
+                    pass
+        except OSError as e:
+            print(f"phone-apps: cannot freeze {pid}: {e}", flush=True)
+
+    def set(self, pid, frozen):
+        try:
+            (self.base / f"app-{pid}" / "cgroup.freeze").write_text("1" if frozen else "0")
+            return True
+        except OSError:
+            return False
+
+    def tidy(self, alive):
+        for group in self.base.glob("app-*"):
+            if int(group.name[4:]) not in alive:
+                try:
+                    group.rmdir()
+                except OSError:
+                    pass
+
+
+class Apps:
+    def __init__(self):
+        self.sway = Sway()
+        self.freezer = Freezer()
+        self.apps = {}          # pid -> what is known about it
+        self.current = HOME_WS
+        self.dark = False
+        SHOTS.mkdir(exist_ok=True)
+
+    def look(self):
+        """Match the list to what is really open."""
+        open_now = {}
+        for w, ws in windows(self.sway.ask(4)):
+            open_now.setdefault(w["pid"], []).append((w, ws))
+        for pid in set(self.apps) - set(open_now):
+            (SHOTS / f"{pid}.png").unlink(missing_ok=True)
+            del self.apps[pid]
+        for pid, wins in open_now.items():
+            place = f"app-{pid}"
+            if pid not in self.apps:
+                self.freezer.adopt(pid)
+                self.apps[pid] = {"frozen": False, "left": None, "why": "", "order": time.time()}
+                for w, _ in wins:
+                    self.sway.do(f'[con_id={w["id"]}] move container to workspace "{place}"')
+                self.sway.do(f'workspace "{place}"')
+            else:
+                for w, ws in wins:
+                    if ws != place:
+                        self.sway.do(f'[con_id={w["id"]}] move container to workspace "{place}"')
+            main = wins[0][0]
+            self.apps[pid].update(app=main.get("app_id") or "", title=main.get("name") or "", win=main["id"])
+        self.freezer.tidy(set(self.apps))
+        for ws in self.sway.ask(1):
+            if ws.get("focused"):
+                self.enter(ws["name"])
+        self.tell()
+
+    def enter(self, name):
+        for pid, a in self.apps.items():
+            if f"app-{pid}" == name and not self.dark:
+                a.update(left=None, order=time.time(), why="")
+                if a["frozen"]:
+                    self.freezer.set(pid, False)
+                    a["frozen"] = False
+            elif a["left"] is None and not a["frozen"]:
+                a["left"] = time.time()
+        self.current = name
+
+    def rest(self):
+        """Freeze what has been out of sight long enough and isn't busy."""
+        now, changed = time.time(), False
+        for pid, a in self.apps.items():
+            if a["left"] is None or a["frozen"] or now < a["left"] + GRACE:
+                continue
+            a["why"] = busy(pid, a.get("app", ""))
+            if a["why"]:
+                a["left"] = now + RECHECK - GRACE
+            else:
+                a["frozen"] = self.freezer.set(pid, True)
+                a["left"] = None if a["frozen"] else now + RECHECK
+            changed = True
+        if changed:
+            self.tell()
+
+    def next_look(self):
+        waits = [a["left"] + GRACE - time.time() for a in self.apps.values() if a["left"] is not None and not a["frozen"]]
+        return max(0.1, min(waits)) if waits else None
+
+    def tell(self):
+        rows = [{"id": pid, "app": a.get("app", ""), "title": a.get("title", ""), "frozen": a["frozen"], "busy": a["why"],
+                 "front": self.current == f"app-{pid}", "shot": str(SHOTS / f"{pid}.png") if (SHOTS / f"{pid}.png").exists() else ""}
+                for pid, a in sorted(self.apps.items(), key=lambda kv: -kv[1]["order"])]
+        text = json.dumps({"apps": rows, "at": int(time.time() * 1000)}) + "\n"
+        # Swapped in whole, so the shell never reads half a list
+        tmp = LIST.with_suffix(".new")
+        tmp.write_text(text)
+        os.replace(tmp, LIST)
+
+    def run(self):
+        events = Sway()
+        events.ask(2, json.dumps(["window", "workspace"]))
+        signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+        self.look()
+        try:
+            while True:
+                wait = self.next_look()
+                ready, _, _ = select.select([events.sock], [], [], wait)
+                if ready:
+                    kind, what = events.receive()
+                    change = what.get("change")
+                    # Only "focus" is about what is on screen; others name a workspace that came or went
+                    if kind & 0xFF == 0:
+                        if change != "focus":
+                            continue
+                        self.enter(what["current"]["name"])
+                        self.tell()
+                    elif change in ("new", "close", "title"):
+                        self.look()
+                self.rest()
+        finally:
+            for pid in self.apps:
+                self.freezer.set(pid, False)
+
+
+def thaw(pid):
+    Freezer().set(pid, False)
+
+
+def keep_picture(sway):
+    """A small picture of the app being left, for the switcher."""
+    for ws in sway.ask(1):
+        if ws.get("focused") and ws["name"].startswith("app-"):
+            SHOTS.mkdir(exist_ok=True)
+            out = SHOTS / f"{ws['name'][4:]}.png"
+            tmp = out.with_suffix(".new")
+            r = subprocess.run(["grim", "-t", "png", "-l", "1", "-s", "0.5", "-g", "0,44 480x944", str(tmp)], capture_output=True)
+            if r.returncode == 0:
+                os.replace(tmp, out)
+
+
+def main():
+    what = sys.argv[1] if len(sys.argv) > 1 else ""
+    if what == "run":
+        Apps().run()
+        return 0
+    sway = Sway()
+    if what in ("show", "close") and len(sys.argv) == 3 and sys.argv[2].isdigit():
+        pid = int(sys.argv[2])
+        thaw(pid)              # a frozen app can neither draw nor close
+        if what == "show":
+            sway.do(f'workspace "app-{pid}"')
+        else:
+            sway.do(f"[pid={pid}] kill")
+        return 0
+    if what == "home":
+        keep_picture(sway)
+        sway.do(f"workspace {HOME_WS}")
+        return 0
+    if what == "picture":
+        keep_picture(sway)
+        return 0
+    if what == "back":
+        focus = next((w for w, _ in windows(sway.ask(4)) if w.get("focused")), None)
+        if focus and focus.get("app_id") in ("firefox", "thunar", "Thunar", "org.mozilla.firefox"):
+            subprocess.run(["wtype", "-M", "alt", "-k", "Left", "-m", "alt"], check=False)
+        else:
+            keep_picture(sway)
+            sway.do(f"workspace {HOME_WS}")
+        return 0
+    print(__doc__.split("\n\n")[1], file=sys.stderr)
+    return 2
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except (EOFError, ConnectionError):
+        sys.exit(0)

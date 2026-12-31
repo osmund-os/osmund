@@ -39,5 +39,12 @@ if [ ! -f /var/lib/osmund/setup-done ] && command -v osmund-shell >/dev/null 2>&
   fi
 fi
 
+# After setup the lock and home screen run as the person who set the phone up
+# (osmund-phone.service). Keep this unit alive so that service can stay ordered
+# after it, and leave the framebuffer alone.
+if [ -f /var/lib/osmund/setup-done ]; then
+  exec sleep infinity
+fi
+
 # Full OSmund Mobile Hyprland + Liquid Glass QML Shell
 exec /usr/bin/Hyprland -c /etc/osmund/mobile/osmund-wm-mobile.conf

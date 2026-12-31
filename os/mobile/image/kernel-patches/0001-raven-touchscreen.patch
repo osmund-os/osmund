@@ -187,6 +187,7 @@ diff -urN a/drivers/input/touchscreen/s6sy79x.c b/drivers/input/touchscreen/s6sy
 +	u8 events[S6SY_MAX_EVENTS][S6SY_EVENT_SIZE];
 +	u8 tx[16] __aligned(ARCH_DMA_MINALIGN);
 +	u8 rx[S6SY_BUF_SIZE] __aligned(ARCH_DMA_MINALIGN);
++	u8 zeros[S6SY_BUF_SIZE] __aligned(ARCH_DMA_MINALIGN);
 +};
 +
 +static u8 s6sy_sum(const u8 *buf, size_t len)
@@ -255,7 +256,20 @@ diff -urN a/drivers/input/touchscreen/s6sy79x.c b/drivers/input/touchscreen/s6sy
 +			usleep_range(550, 600);
 +		else
 +			usleep_range(100, 120);
-+		ret = spi_read(ts->spi, ts->rx, total);
++		/*
++		 * Clock the reply out with zeros on MOSI. A receive-only
++		 * transfer leaves MOSI undriven on this SPI controller, and
++		 * the touch chip then answers with an empty frame.
++		 */
++		{
++			struct spi_transfer reply = {
++				.tx_buf = ts->zeros,
++				.rx_buf = ts->rx,
++				.len = total,
++			};
++
++			ret = spi_sync_transfer(ts->spi, &reply, 1);
++		}
 +		if (ret)
 +			continue;
 +		if (ts->rx[0] == S6SY_SYNC && ts->rx[5] == reg &&

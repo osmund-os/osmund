@@ -1,0 +1,10 @@
+// SPDX-License-Identifier: MIT
+// The phone's owner may restart it and turn it off from the power menu. The phone shell is a system
+// service, not a login session, so logind's own default never matches it.
+polkit.addRule(function(action, subject) {
+    var may = ["org.freedesktop.login1.power-off", "org.freedesktop.login1.power-off-multiple-sessions",
+               "org.freedesktop.login1.reboot", "org.freedesktop.login1.reboot-multiple-sessions"];
+    if (may.indexOf(action.id) >= 0 && subject.isInGroup("netdev")) {
+        return polkit.Result.YES;
+    }
+});

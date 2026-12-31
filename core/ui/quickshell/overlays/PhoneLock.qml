@@ -25,11 +25,13 @@ Item {
     // - Lockdown mode immediately disables biometrics until primary PIN is entered.
     // - Five failed biometric reads fall back to primary PIN.
     property bool pinNeeded: true
+    property bool pinOpen: false
     property bool lockdownActive: false
     property int fingerFails: 0
     property string fingerSeen: ""
     readonly property bool fingerOn: visible && !pinNeeded && !lockdownActive && fingerFails < 5 && fingerReady
     property bool fingerReady: false
+    property string nextAlarm: ""      // when it rings, or nothing
 
     signal unlocked()
 
@@ -47,6 +49,7 @@ Item {
         lockdownActive = false;
         pin = "";
         message = "";
+        pinOpen = false;
         unlocked();
     }
     function fingerAnswered(code) {
@@ -126,17 +129,46 @@ Item {
         timeText: lockRoot.timeText
         dateText: lockRoot.dateText
     }
+    Row {
+        visible: lockRoot.nextAlarm !== ""
+        anchors.horizontalCenter: parent.horizontalCenter
+        y: 144
+        spacing: Theme.space2
+        Glyph { anchors.verticalCenter: parent.verticalCenter; name: "bell"; size: Theme.icon; ink: Theme.c.fg }
+        Text { anchors.verticalCenter: parent.verticalCenter; text: lockRoot.nextAlarm; color: Theme.c.fg; font.family: Theme.font; font.pixelSize: Theme.text; Accessible.role: Accessible.StaticText; Accessible.name: "Next alarm " + text }
+    }
     OsmundWordmark {
         anchors.horizontalCenter: parent.horizontalCenter
-        y: 26
-        size: 26
+        y: 52
+        size: 28
+    }
+
+    MouseArea {
+        anchors.fill: parent
+        enabled: !lockRoot.pinOpen
+        property real from: 0
+        onPressed: m => { from = m.y; }
+        onReleased: m => { if (from - m.y > 72) lockRoot.pinOpen = true; }
+        onClicked: lockRoot.pinOpen = true
+    }
+
+    Text {
+        visible: !lockRoot.pinOpen
+        anchors.horizontalCenter: parent.horizontalCenter
+        anchors.bottom: parent.bottom
+        anchors.bottomMargin: 56
+        text: "Swipe up to unlock"
+        color: Theme.c.fg
+        font.family: Theme.font
+        font.pixelSize: Theme.textLg
     }
 
     Column {
+        visible: lockRoot.pinOpen
         anchors.horizontalCenter: parent.horizontalCenter
         anchors.bottom: parent.bottom
-        anchors.bottomMargin: 44
-        spacing: 20
+        anchors.bottomMargin: 36
+        spacing: 18
         Text {
             anchors.horizontalCenter: parent.horizontalCenter
             text: lockRoot.waitSeconds > 0 ? "Try again in " + lockRoot.waitSeconds + " s"
@@ -146,7 +178,7 @@ Item {
                 : lockRoot.fingerOn ? "Touch the fingerprint sensor or enter your PIN" : "Enter your PIN"
             color: Theme.c.fg
             font.family: Theme.font
-            font.pixelSize: Theme.text
+            font.pixelSize: Theme.textLg
             font.weight: lockRoot.message !== "" || lockRoot.waitSeconds > 0 || lockRoot.lockdownActive ? Font.DemiBold : Font.Normal
         }
         Rectangle {

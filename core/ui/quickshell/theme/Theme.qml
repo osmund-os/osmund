@@ -396,6 +396,8 @@ Singleton {
         t.setLook(isDark);
         t._ownLook = true;
         Quickshell.execDetached(["sh", "-c", "mkdir -p \"$1\" && printf '%s\\n' \"$2\" > \"$1/look\"", "_", Quickshell.env("HOME") + "/.config/osmund", isDark ? "dark" : "light"]);
+        // Browsers and other apps follow it too
+        if (t.phone) Quickshell.execDetached(["/usr/lib/osmund/look", isDark ? "dark" : "light"]);
     }
     FileView {
         path: t.phone ? "/etc/osmund/mobile/theme" : ""

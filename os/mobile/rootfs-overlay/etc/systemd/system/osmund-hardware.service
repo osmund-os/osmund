@@ -1,0 +1,13 @@
+[Unit]
+Description=Start the phone's hardware drivers
+DefaultDependencies=no
+After=local-fs.target systemd-modules-load.service
+Before=NetworkManager.service osmund-phone.service osmund-wm-mobile.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/lib/osmund/hardware-start
+
+[Install]
+WantedBy=multi-user.target
