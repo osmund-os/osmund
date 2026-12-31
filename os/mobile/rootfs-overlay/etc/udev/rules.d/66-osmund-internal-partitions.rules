@@ -1,0 +1,6 @@
+# SPDX-License-Identifier: MIT
+# The phone's own storage is dozens of partitions: modem, calibration, start-up, secrets. No file manager
+# may list or mount them, because writing to some would break calls for good. Only memory cards and USB
+# drives are for people; their own files are on the root partition, which is mounted already.
+ACTION=="add|change", SUBSYSTEM=="block", KERNEL=="sd*", DRIVERS=="exynos-ufshc|exynos-ufs*|ufshcd*|ufs*", ENV{UDISKS_IGNORE}="1", ENV{UDISKS_AUTO}="0", ENV{UDISKS_SYSTEM}="1"
+ACTION=="add|change", SUBSYSTEM=="block", KERNEL=="mmcblk0*", ATTRS{removable}=="0", ENV{UDISKS_IGNORE}="1", ENV{UDISKS_AUTO}="0", ENV{UDISKS_SYSTEM}="1"

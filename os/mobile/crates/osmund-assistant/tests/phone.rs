@@ -719,11 +719,15 @@ fn listening_from_the_press_to_the_words() {
     p.until("it says so", |s| s["phase"] == "listening");
     assert_eq!(p.done(), "Timer set for 10 minutes");
     assert_eq!(p.state()["words"], "Set a timer for ten minutes.");
-    // Letting go ends it at once
+    // Letting go ends it at once. Someone who goes on talking, or it could be over before we look
+    let microphone = p.root.join("bin/pw-record");
+    let usual = fs::read_to_string(&microphone).unwrap();
+    tool(&microphone, "while printf '\\000\\100\\000\\300\\000\\100\\000\\300\\000\\100\\000\\300\\000\\100\\000\\300'; do :; done");
     p.ask(&json!({"cmd": "listen"}));
     p.until("it hears", |s| s["level"].as_f64() > Some(0.1));
     p.ask(&json!({"cmd": "listen-end"}));
     assert_eq!(p.done(), "Timer set for 10 minutes");
+    fs::write(&microphone, usual).unwrap();
     // The owner's own computer, and nothing left behind
     let port = fs::read_to_string(p.root.join("port")).unwrap();
     p.set("speech_computer", format!("127.0.0.1:{port}"));
