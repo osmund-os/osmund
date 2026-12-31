@@ -30,6 +30,9 @@ osmund-headless doctor --synthetic --fix
 osmund-headless doctor --synthetic --playbooks
 osmund-headless doctor --synthetic --markdown
 
+# One project in a sandbox, for you or an agent: no Docker, no daemon (docs/DEV-SANDBOX.md)
+osmund-headless dev ~/code/shop -- claude
+
 # Bubblewrap sandboxing & isolated per-agent Wayland/CDP/Headless-GPUI sessions
 osmund-headless sandbox-plan --agent worker-01 --workspace /var/lib/osmund-agents/worker-01/workspace --cmd "cargo test"
 osmund-headless sandbox-run --agent worker-01 --workspace /var/lib/osmund-agents/worker-01/workspace --cmd "cargo test" --dry-run
