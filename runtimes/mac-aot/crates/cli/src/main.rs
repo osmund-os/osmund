@@ -1257,7 +1257,7 @@ fn cmd_exec(args: &[String]) -> Result<(), String> {
             a3: usize,
         ) -> *mut std::ffi::c_void {
             obuntu_abi_objc::dispatch::objc_msgSendSuper(
-                sup as *const obuntu_abi_objc::dispatch::ObjcSuper,
+                sup as *const obuntu_abi_objc::runtime::ObjcSuper,
                 sel,
                 a0,
                 a1,
@@ -1275,7 +1275,7 @@ fn cmd_exec(args: &[String]) -> Result<(), String> {
             a3: usize,
         ) -> *mut std::ffi::c_void {
             obuntu_abi_objc::dispatch::objc_msgSendSuper2(
-                sup as *const obuntu_abi_objc::dispatch::ObjcSuper,
+                sup as *const obuntu_abi_objc::runtime::ObjcSuper,
                 sel,
                 a0,
                 a1,
@@ -1294,7 +1294,7 @@ fn cmd_exec(args: &[String]) -> Result<(), String> {
         ) -> *mut std::ffi::c_void {
             obuntu_abi_objc::dispatch::objc_msgSendSuper_stret(
                 sret,
-                sup as *const obuntu_abi_objc::dispatch::ObjcSuper,
+                sup as *const obuntu_abi_objc::runtime::ObjcSuper,
                 sel,
                 a0,
                 a1,
@@ -1312,7 +1312,7 @@ fn cmd_exec(args: &[String]) -> Result<(), String> {
         ) -> *mut std::ffi::c_void {
             obuntu_abi_objc::dispatch::objc_msgSendSuper2_stret(
                 sret,
-                sup as *const obuntu_abi_objc::dispatch::ObjcSuper,
+                sup as *const obuntu_abi_objc::runtime::ObjcSuper,
                 sel,
                 a0,
                 a1,
@@ -1333,7 +1333,7 @@ fn cmd_exec(args: &[String]) -> Result<(), String> {
             objc_msg_send_super2: win_objc_msg_send_super2,
             objc_msg_send_super_stret: win_objc_msg_send_super_stret,
             objc_msg_send_super2_stret: win_objc_msg_send_super2_stret,
-            sel_register_name: obuntu_abi_objc::intern_sel,
+            sel_register_name: obuntu_abi_objc::selector::intern_sel,
             set_guest_c_invoker: obuntu_abi_darwin::guest_call::set_guest_c_invoker,
             set_guest_c_fp_invoker: obuntu_abi_darwin::guest_call::set_guest_c_fp_invoker,
         };
