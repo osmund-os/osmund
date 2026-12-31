@@ -327,6 +327,7 @@ name = "osmund-sound"
 version = "0.1.0"
 dependencies = [
  "nix",
+ "osmund-limiter",
  "serde_json",
  "sha2",
  "tempfile",
