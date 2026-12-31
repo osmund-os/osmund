@@ -58,11 +58,13 @@ Rectangle {
     border.width: 1
     border.color: Theme.panelBorder
     GlassRim {}
+    // Swiping up puts it away, wherever the finger starts
+    readonly property int swipe: 40
     MouseArea {
         anchors.fill: parent
         property real from: 0
         onPressed: m => { from = m.y; }
-        onReleased: m => { if (from - m.y > 40) shade.closeRequested(); }
+        onReleased: m => { if (from - m.y > shade.swipe) shade.closeRequested(); }
     }
 
     Column {
@@ -148,7 +150,16 @@ Rectangle {
                             font.pixelSize: Theme.textSm
                         }
                     }
-                    MouseArea { id: tileMa; anchors.fill: parent; onClicked: tile.go() }
+                    MouseArea {
+                        id: tileMa
+                        anchors.fill: parent
+                        property real from: 0
+                        property real moved: 0
+                        onPressed: m => { from = m.y; moved = 0; }
+                        onReleased: m => { moved = from - m.y; if (moved > shade.swipe) shade.closeRequested(); }
+                        // A drag that ends on the tile it began on is not a tap
+                        onClicked: if (Math.abs(moved) < 20) tile.go()
+                    }
                 }
             }
         }

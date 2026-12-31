@@ -5,7 +5,11 @@
 set -eu
 name="$1"; url="$2"
 case "$name" in *[!a-z0-9-]*|"") echo "phone-webapp: bad name" >&2; exit 2 ;; esac
-case "$url" in https://*) ;; *) echo "phone-webapp: only https" >&2; exit 2 ;; esac
+# Plain http only to your own computers on Tailscale (100.64.0.0/10), which encrypts it already
+private=no
+case "$url" in http://100.*) o="${url#http://100.}"; o="${o%%.*}"
+  case "$o" in ""|*[!0-9]*) ;; *) [ "$o" -ge 64 ] && [ "$o" -le 127 ] && private=yes ;; esac ;; esac
+case "$private$url" in nohttps://*|yeshttp://*) ;; *) echo "phone-webapp: only https" >&2; exit 2 ;; esac
 dir="$HOME/.local/share/osmund/webapps/$name"
 mkdir -p "$dir/chrome"
 cat > "$dir/user.js" <<J

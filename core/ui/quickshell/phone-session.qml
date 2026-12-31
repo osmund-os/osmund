@@ -94,7 +94,7 @@ ShellRoot {
                 if (first) return;
                 if (b.event === "volume") {
                     root.hudLevel = b.volume / 100;
-                    root.hudText = b.speaker ? "Volume " + b.volume + "%" : "Volume " + b.volume + "% · no sound yet (driver missing)";
+                    root.hudText = b.speaker ? "Volume " + b.volume + "%" : "Volume " + b.volume + "% · sound is not set up yet";
                     hudTimer.restart();
                 } else if (b.event === "screenshot") {
                     root.hudLevel = -1;
@@ -172,8 +172,9 @@ ShellRoot {
             anchors.fill: parent
             property real from: 0
             onPressed: m => { from = m.y; }
-            onReleased: m => { if (m.y - from > 20) root.panel = "shade"; }
-            onClicked: root.panel = root.panel === "shade" ? "" : "shade"
+            property bool pulled: false
+            onReleased: m => { pulled = m.y - from > 20; if (pulled) root.panel = "shade"; }
+            onClicked: if (!pulled) root.panel = root.panel === "shade" ? "" : "shade"
         }
     }
 
@@ -237,6 +238,13 @@ ShellRoot {
             apps: root.openApps
             onShow: id => { root.panel = ""; root.apps(["show", String(id)]); }
             onClose: id => root.apps(["close", String(id)])
+        }
+        // Anywhere outside the pull-down puts it away: a tap, or a swipe up
+        MouseArea {
+            objectName: "shade-outside"
+            visible: root.panel === "shade"
+            anchors.fill: parent
+            onReleased: root.panel = ""
         }
         PhoneShade {
             visible: root.panel === "shade"

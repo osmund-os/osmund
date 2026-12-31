@@ -28,20 +28,31 @@ if [ ! -e /etc/osmund/mobile/use-gpu ]; then
   export WLR_RENDERER=pixman WLR_NO_HARDWARE_CURSORS=1 LIBGL_ALWAYS_SOFTWARE=1 GSK_RENDERER=cairo
   export VK_DRIVER_FILES=/usr/share/vulkan/icd.d/lvp_icd.json
 fi
-# With more than one graphics device, use the one a screen is connected to
-for port in /sys/class/drm/card*-*; do
-  if [ "$(cat "$port/status" 2>/dev/null)" = connected ]; then
+# The screen's driver may still be starting, or taking over from the boot screen. Wait for a real screen
+# with a size, up to 5 s: a session on the wrong one is the wrong size, or stops when it goes.
+W=
+tries=0
+while [ "$tries" -lt 50 ]; do
+  for port in /sys/class/drm/card*-*; do
+    [ "$(cat "$port/status" 2>/dev/null)" = connected ] || continue
+    case "$port" in *-Unknown-*) [ "$tries" -ge 40 ] || continue ;; esac
+    mode="$(head -n1 "$port/modes" 2>/dev/null || true)"
+    [ -n "$mode" ] || continue
+    W="${mode%%x*}"
     card="${port##*/}"
     export WLR_DRM_DEVICES="/dev/dri/${card%%-*}"
-    break
-  fi
+    break 2
+  done
+  tries=$((tries + 1))
+  sleep 0.1
 done
 # The shell shows its own pixels and takes touches itself, with or without a graphics driver
 export OSMUND_SHELL_DISPLAY=direct
 export LIBSEAT_BACKEND=seatd MOZ_ENABLE_WAYLAND=1 QT_QPA_PLATFORM=wayland
 
 # Whole-number scale that gives a screen about 480 wide, the width the phone shell is drawn for
-W="$(cut -d, -f1 /sys/class/graphics/fb0/virtual_size 2>/dev/null || echo 1080)"
+[ -n "$W" ] || W="$(cut -d, -f1 /sys/class/graphics/fb0/virtual_size 2>/dev/null || true)"
+case "$W" in ""|*[!0-9]*) W=1440 ;; esac
 SCALE="${OSMUND_FB_SCALE:-$(( (W + 240) / 480 ))}"
 [ "$SCALE" -ge 1 ] || SCALE=1
 CONF="$XDG_RUNTIME_DIR/compositor.conf"

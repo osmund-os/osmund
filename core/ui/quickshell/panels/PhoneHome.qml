@@ -65,7 +65,7 @@ Item {
         const own = ["foot", "footclient", "foot-server", "thunar", "thunar-bulk-rename", "thunar-settings"];
         const all = DesktopEntries.applications.values.filter(a => a && !a.noDisplay && own.indexOf(String(a.id).toLowerCase()) < 0);
         const favs = home.actions ? home.actions.favs : [], recent = home.actions ? home.actions.recent : ({});
-        const first = ["firefox", "zen", "claude-code", "t3-chat", "x"];
+        const first = ["firefox", "zen", "claude-code", "t3-code", "x"];
         const rank = a => first.indexOf(String(a.id)) >= 0 ? 2e6 - first.indexOf(String(a.id)) : favs.indexOf("app:" + a.id) >= 0 ? 1e6 - favs.indexOf("app:" + a.id) : recent[a.id] ? recent[a.id].n : 0;
         return home.builtIn.concat(all.slice().sort((a, b) => rank(b) - rank(a) || a.name.localeCompare(b.name)));
     }
@@ -125,7 +125,7 @@ Item {
         property real fromY: 0
         onPressed: m => { fromX = m.x; fromY = m.y; }
         onReleased: m => {
-// Up anywhere on home for every app; the shade opens only from the status bar above
+            // Up anywhere on home for every app; the shade opens only from the status bar above
             if (fromY - m.y > 60 && Math.abs(m.x - fromX) < fromY - m.y) home.allApps();
         }
     }
@@ -144,6 +144,7 @@ Item {
                 app: modelData
                 width: Math.floor((home.width - 24) / home.gridCols)
                 onOpened: home.launch(modelData)
+                onSwipedUp: home.allApps()
             }
         }
     }
@@ -171,6 +172,7 @@ Item {
             Glyph { name: "search"; size: home.isIosLayout ? 16 : 20; ink: Theme.c.muted; anchors.verticalCenter: parent.verticalCenter }
             Text { text: home.isIosLayout ? "Search" : "Search apps, files, settings…"; color: Theme.c.muted; font.family: Theme.font; font.pixelSize: home.isIosLayout ? Theme.textSm : Theme.text; anchors.verticalCenter: parent.verticalCenter }
         }
-        MouseArea { id: searchMa; anchors.fill: parent; onClicked: home.search() }
+        // A tap searches and a swipe up lists every app: the same page
+        MouseArea { id: searchMa; anchors.fill: parent; onReleased: home.search() }
     }
 }

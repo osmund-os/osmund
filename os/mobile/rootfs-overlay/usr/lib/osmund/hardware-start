@@ -1,10 +1,48 @@
-#!/bin/sh
+#!/usr/bin/python3
 # SPDX-License-Identifier: MIT
-# Drivers that are named differently from one kernel to the next. Asks for each only where it exists.
-have() { modinfo "$1" >/dev/null 2>&1; }
-# The gs101 kernel: Wi-Fi through brcmfmac. The older one uses bcmdhd, so brcmfmac is not loaded by itself.
-if have pcie_gs201; then
-  modprobe -a phy_gs201_pcie pcie_gs201 2>/dev/null
-  modprobe brcmfmac
-fi
-exit 0
+"""Start the phone's hardware before the screen is needed.
+
+Pixel 6 Pro: the bootloader leaves the panel's frame trigger off, and then nothing drawn ever reaches
+the glass. It is one register, written only on this model.
+"""
+import mmap
+import os
+import pathlib
+import struct
+import subprocess
+
+DECON0, TRIG_CON, TRIG_ON = 0x1C300000, 0x30, 0x3061
+
+
+def model():
+    try:
+        return pathlib.Path("/proc/device-tree/compatible").read_bytes().split(b"\0")[0].decode()
+    except OSError:
+        return ""
+
+
+def have(module):
+    return subprocess.run(["modinfo", module], capture_output=True).returncode == 0
+
+
+def panel_trigger():
+    fd = os.open("/dev/mem", os.O_RDWR | os.O_SYNC)
+    regs = mmap.mmap(fd, 4096, offset=DECON0)
+    was = struct.unpack_from("<I", regs, TRIG_CON)[0]
+    if was != TRIG_ON:
+        regs[TRIG_CON:TRIG_CON + 4] = struct.pack("<I", TRIG_ON)
+    print(f"hardware-start: panel trigger {was:#x} -> {TRIG_ON:#x}", flush=True)
+    regs.close()
+    os.close(fd)
+
+
+def main():
+    # The gs101 kernel. The older one has its own display path and its own Wi-Fi driver.
+    if model() == "google,gs101-raven" and have("gs_decon"):
+        panel_trigger()
+        subprocess.run(["modprobe", "-a", "panel_samsung_s6e3hc3", "gs_dsim_cmd", "gs_decon"], check=False)
+        subprocess.run(["modprobe", "brcmfmac"], check=False)
+
+
+if __name__ == "__main__":
+    main()

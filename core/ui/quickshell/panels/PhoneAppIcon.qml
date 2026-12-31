@@ -8,6 +8,7 @@ Item {
     id: icon
     property var app: ({})
     signal opened()
+    signal swipedUp()
     objectName: "app-" + (icon.app.id || "")
     Accessible.role: Accessible.Button
     Accessible.name: icon.app.name || ""
@@ -45,5 +46,19 @@ Item {
         font.pixelSize: 14
         elide: Text.ElideRight
     }
-    MouseArea { id: ma; anchors.fill: parent; onClicked: icon.opened() }
+    MouseArea {
+        id: ma
+        anchors.fill: parent
+        property real fromX: 0
+        property real fromY: 0
+        property real moved: 0
+        onPressed: m => { fromX = m.x; fromY = m.y; moved = 0; }
+        onReleased: m => {
+            const up = fromY - m.y, across = Math.abs(m.x - fromX);
+            moved = Math.max(Math.abs(up), across);
+            if (up > 60 && across < up) icon.swipedUp();
+        }
+        // A drag that ends where it began is not a tap
+        onClicked: if (moved < 20) icon.opened()
+    }
 }
