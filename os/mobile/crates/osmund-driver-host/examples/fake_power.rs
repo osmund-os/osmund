@@ -16,6 +16,19 @@ fn main() -> Result<()> {
         "fake: may add a service that is not in the profile: {}",
         !refused
     );
+    let opens = |p: &str| std::fs::File::open(p).is_ok();
+    println!("fake: my device opens: {}", opens("/dev/cpu_dma_latency"));
+    let others = [
+        "/dev/kmsg",
+        "/dev/mem",
+        "/dev/wwan0at0",
+        "/dev/.given/hwrng",
+        "/dev/hwrng",
+    ];
+    println!(
+        "fake: another device opens: {}",
+        others.iter().any(|p| opens(p))
+    );
     b.serve(|l| {
         let mut r = Reader::new(&l.data);
         if r.interface()? != INTERFACE {

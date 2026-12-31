@@ -496,6 +496,8 @@ fn drivers(t: &mut Checks) {
             "nonsense stops at the bridge",
             "power: boost touch 9999: error: unknown: \"boost touch 9999\"",
         ),
+        ("its own device opens", "fake: my device opens: true"),
+        ("and no other", "fake: another device opens: false"),
         (
             "it cannot pose as the modem",
             "fake: may add a service that is not in the profile: false",
@@ -503,6 +505,16 @@ fn drivers(t: &mut Checks) {
     ] {
         t.is(what, said(line), true);
     }
+    let real = fs::metadata("/dev/cpu_dma_latency").unwrap();
+    t.is("the phone's own device file is unchanged", real.uid(), 0);
+    let data = format!("{VAR}/driver");
+    let mut memory = vec!["run", "driver", "--image", "/drivers/fake", "--data", &data];
+    memory.extend(["--device", "/dev/mem:1000", "--", "/x"]);
+    t.is(
+        "a box cannot be given all memory",
+        tool(&memory),
+        "a box may not have /dev/mem",
+    );
     if !said("power: version: 5") {
         println!("{text}");
     }

@@ -17,7 +17,8 @@ Each number says whether it was **measured** by us, **reported** by a source, or
 **Settled on 31 December 2026:** AOSP (framework, ART, WebView) is accepted as the part that is not ours. `unsafe`
 Rust is allowed in the launcher's `src/sys.rs` and its two test programs, and CI names exactly those three files.
 
-**State today:** LABSTATE
+**State today:** real Android 16 starts inside our container on the phone's own kernel, in an emulator, but does not
+finish starting. The window bridge works with a stand-in for Android. No APK and no real Android window has been run.
 
 ## What can be ours and what cannot
 
@@ -258,23 +259,58 @@ What this does **not** give:
 
 | Option | Now | Why |
 | :--- | :--- | :--- |
-| `CONFIG_USERFAULTFD` | off | Android's current memory cleaner uses it; a crash without it has been reported [15] |
+| `CONFIG_USERFAULTFD` | off | **Needed, confirmed by test.** Without it Android rejects all its ready-made code and runs far too slowly |
 | `CONFIG_EROFS_FS` | off | Usual format for Android images |
 | `CONFIG_DM_VERITY` | off | Lets us check the image has not been changed |
 | `CONFIG_LSM` | no `apparmor` | A second wall around the launcher |
 
 Already there: binder with binderfs, all namespaces, seccomp, Landlock, memfd, dma-buf heaps, 4K pages and the freezer.
 
-LABSECTION
+## What broke when real Android started
+
+A published Android 16 image (redroid, 734 MB, built June 2025) was started under our launcher as a throwaway test, on
+the phone's exact kernel in an emulator. **It never finished starting.** It got as far as about 150 processes, with
+its service managers, log, key store, drawing service and the Zygote running. The system server, which comes next, never
+started.
+The image and everything made from it were deleted.
+
+**Faults in our launcher, now fixed and tested:**
+
+| What broke | Fix |
+| :--- | :--- |
+| Android's settings did not fit in our 1 MB `/dev` | 64 MB |
+| It could not make control groups for its apps | It may now, below its own. Our limits stay ours |
+| It must set two kernel protections, or it stops | It gets files of its own to write. The phone's real settings do not change |
+| Log and key services want certain capabilities and limits | Kept where they only count inside; ceilings raised by the launcher |
+| Its first boot stage mounts over what we prepared | Our launcher does that stage's work, and Android starts at the second |
+
+**What our own image must change:**
+
+| What broke | Why | Change |
+| :--- | :--- | :--- |
+| APEX modules cannot be mounted | A container gets no loop devices | Unpack them when the image is built |
+| `ueventd` stops, and takes Android down | It listens for new hardware, which a container never hears of | Leave it out |
+| `netd` stops, and restarts the Zygote each time | It needs BPF, which we refuse | Our own network rules on the host, and a `netd` that does without |
+| A limit on locked memory is lowered, then raised again | Raising it needs the phone's real root | Remove the line from `init.rc` |
+| Sound and camera services ask for real-time priority | We do not give it | Remove those lines; both go through the broker anyway |
+| Drawing service: "output buffer not gpu writeable" | The container offers no graphics memory | Our own buffer allocator, using ordinary shared memory first |
+| Wi-Fi, USB, GPU and modem services keep ending | There is no such hardware inside | Leave them out |
+
+**What the phone's kernel must change:** `CONFIG_USERFAULTFD`. Without it Android chose an older memory cleaner and
+refused its ready-made code ("read barrier state mismatch"). With only that option turned on in a private copy of the
+same kernel, the refusal was gone.
+
+The last three rows of the middle table were worked round or left broken in the test, so more faults will come after
+them. Others report trouble with shared memory on kernels without Android's patches [15]; we did not get that far.
 
 ## What was proved
 
 Everything is our own Rust. The only outside code is the standard `libc` crate, for the kernel's numbers.
 
 **The container:** `tests/test-android-sandbox-vm.sh KERNEL` runs the launcher as real root on the phone's exact kernel
-image, in an emulator. **74 of 74 checks pass.** They cover the walls listed above, two containers with their own
-binder at once, the true sender of a message, freezing, limits, and what happens when the launcher is killed. The same
-probe runs outside first, to show the checks can fail.
+image, in an emulator. **85 of 85 checks pass**, 11 of them for the driver host (see `ANDROID-DRIVERS.md`). They cover the
+walls listed above, two containers with their own binder at once, the true sender of a message, freezing, limits, and
+what happens when the launcher is killed. The same probe runs outside first, to show the checks can fail.
 
 **The windows:** `tests/test-android-windows.py` uses a real Sway and the phone's real `phone-apps`, with a stand-in for
 Android. **All 26 checks pass.** They cover separate windows and recents entries, colours, touch, Back, freezing and
@@ -313,5 +349,4 @@ All read 31 December 2026. Dates are the source's own where it gives one.
 12. GrapheneOS features: https://grapheneos.org/features
 13. GrapheneOS usage: https://grapheneos.org/usage
 14. Android build requirements: https://source.android.com/docs/setup/start/requirements
-15. simee issue 6241, seen through a search summary: https://github.com/auto-mobile-oss/simee/issues/6241
-16. Holtdroid's notes on Android 16 with a mainline kernel: https://github.com/holtdroid/holtdroid-redroid
+15. Holtdroid's notes on Android 16 with a mainline kernel: https://github.com/holtdroid/holtdroid-redroid

@@ -31,6 +31,7 @@
 | [`docs/ARCHITECTURE.md`](./docs/ARCHITECTURE.md) | Universal phone abstraction, shared `osmund-core` / `osmund-mcp` / `osmund-doctor-core` traits, `osmund-shell` QML touch UI, `osmund-wm` mobile compositor, and `0 MiB` idle local AI |
 | [`docs/RESEARCH-OMARCHY-MOBILE-LINUX.md`](./docs/RESEARCH-OMARCHY-MOBILE-LINUX.md) | Research on Omarchy Mobile (`Omamobile`, `Omdroid`, `Omalauncher`, `Portal`), postmarketOS (`linux-postmarketos-gs101`), Ubuntu Touch/Halium, Droidian, Mobian, Sailfish OS, Phosh/Plasma Mobile/Hyprland Mobile, and GrapheneOS |
 | [`docs/ANDROID-SANDBOX.md`](./docs/ANDROID-SANDBOX.md) | Decision on running Android apps without Waydroid: what must be AOSP, what is ours, which apps will refuse, and what the first container tests prove |
+| [`docs/ANDROID-DRIVERS.md`](./docs/ANDROID-DRIVERS.md) | Running a phone maker's own hardware services in a closed box: what is generic, what each phone needs, and which kernel to use |
 | [`docs/PIXEL6PRO-HARDWARE-MATRIX.md`](./docs/PIXEL6PRO-HARDWARE-MATRIX.md) | Subsystem-by-subsystem hardware support matrix for **Pixel 6 Pro (`raven` / Tensor GS101)** + cross-family comparison across Pixel 8/9/10, Fairphone 5, PinePhone Pro, and generic ARM64 phones |
 | [`docs/UK-TAP-TO-PAY-PRIVACY-SPEC.md`](./docs/UK-TAP-TO-PAY-PRIVACY-SPEC.md) | Cryptographic reality of Play Integrity, Titan M2 `avb_custom_key`, UK banks, Curve Pay, Garmin Pay, Fidesmo, Linux `neard`/`libnfc`, and sandboxed NFC limits |
 
