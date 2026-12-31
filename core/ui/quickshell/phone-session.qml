@@ -143,6 +143,7 @@ ShellRoot {
         onFileChanged: reload()
         onLoaded: { try { const w = JSON.parse(text()).wanted === true; if (w && !root.keysWanted) root.keysPutAway = false; root.keysWanted = w; } catch (e) {} }
     }
+    Timer { id: tapTimer; interval: 180; onTriggered: if (root.keysWanted) root.keysPutAway = false }
     function goHome() { panel = ""; root.sheet = null; root.apps(["home"]); }
     // Back undoes one thing at a time, the way Android does
     function goBack() {
@@ -208,6 +209,10 @@ ShellRoot {
                     if (b.name === "ringing") return;
                     if (b.speaker && b.name) sounds.pressed(b.name, b.volume);
                     else { root.hudLevel = -1; root.hudText = "No sound device"; hudTimer.restart(); }
+                } else if (b.event === "tap") {
+                    // A tap in the app, with a text box still in use: the keyboard comes back. The moment is
+                    // for a tap outside the box, which ends the typing
+                    if (root.keysPutAway) tapTimer.restart();
                 } else if (b.event === "action") {
                     root.buttonAction(b.name);
                 } else if (b.event === "screenshot") {
