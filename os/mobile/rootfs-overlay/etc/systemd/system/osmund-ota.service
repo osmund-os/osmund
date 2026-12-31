@@ -5,7 +5,7 @@ Wants=network-online.target
 
 [Service]
 Type=oneshot
-ExecStart=/usr/lib/osmund/ota-update status
+ExecStart=/usr/lib/osmund/ota-update pull-live
 Nice=19
 IOSchedulingClass=idle
 NoNewPrivileges=yes

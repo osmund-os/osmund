@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import http.server
 import json
 import os
 import pathlib
@@ -10,6 +11,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import threading
 
 MOBILE_ROOT = pathlib.Path(__file__).resolve().parents[1]
 ANDROID_APPS = MOBILE_ROOT / "rootfs-overlay/usr/lib/osmund/android-apps"
@@ -17,6 +19,7 @@ APK_LAUNCH = MOBILE_ROOT / "rootfs-overlay/usr/local/bin/osmund-apk-launch"
 TRACKER_BLOCKLIST = MOBILE_ROOT / "rootfs-overlay/etc/osmund/mobile/sandbox-tracker-blocklist.conf"
 BOOTLOADER = MOBILE_ROOT / "rootfs-overlay/usr/lib/osmund/bootloader"
 OTA_UPDATE = MOBILE_ROOT / "rootfs-overlay/usr/lib/osmund/ota-update"
+TELEPHONY = MOBILE_ROOT / "rootfs-overlay/usr/lib/osmund/telephony"
 
 
 def run_helper(script: pathlib.Path, args: list[str], env_extra: dict[str, str]) -> subprocess.CompletedProcess[str]:
@@ -184,12 +187,88 @@ def test_ota_update_helper() -> None:
         assert staged["reboot_required"] is False
         assert staged["activates_on_next_natural_reboot"] is True
 
+        # Live HTTPS OTA check + pull-live against a local hermetic HTTP server (0 reboots!)
+        srv_dir = root / "ota-server"
+        srv_dir.mkdir()
+        live_name = "osmund-mobile-ota-live-mobile-v0.3.0.tar.gz"
+        live_tar = srv_dir / live_name
+        (src_bundle / "shell.qml").write_text("// live-pulled-v0.3.0\n")
+        with tarfile.open(live_tar, "w:gz") as tf:
+            tf.add(src_bundle / "shell.qml", arcname="shell.qml")
+        live_sha = hashlib.sha256(live_tar.read_bytes()).hexdigest()
+        (srv_dir / "SHA256SUMS").write_text(f"{live_sha}  {live_name}\n", encoding="utf-8")
+
+        class QuietHandler(http.server.SimpleHTTPRequestHandler):
+            def __init__(self, *a, **kw):
+                super().__init__(*a, directory=str(srv_dir), **kw)
+            def log_message(self, *a):
+                pass
+
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), QuietHandler)
+        port = server.server_address[1]
+        base = f"http://127.0.0.1:{port}"
+        (srv_dir / "releases.json").write_text(json.dumps([{
+            "tag_name": "mobile-v0.3.0",
+            "prerelease": True,
+            "assets": [
+                {"name": live_name, "browser_download_url": f"{base}/{live_name}"},
+                {"name": "SHA256SUMS", "browser_download_url": f"{base}/SHA256SUMS"},
+            ],
+        }]), encoding="utf-8")
+        t = threading.Thread(target=server.serve_forever, daemon=True)
+        t.start()
+        try:
+            env_ota = dict(env, OSMUND_OTA_FEED_URL=f"{base}/releases.json")
+            chk = json.loads(subprocess.check_output([str(OTA_UPDATE), "check"], text=True, env=env_ota))
+            assert chk["ok"] is True and chk["update_available"] is True and chk["reboot_required"] is False
+            pulled = json.loads(subprocess.check_output([str(OTA_UPDATE), "pull-live"], text=True, env=env_ota))
+            assert pulled["ok"] is True and pulled["version"] == "mobile-v0.3.0" and pulled["reboot_required"] is False
+            assert (live_dir / "shell.qml").read_text() == "// live-pulled-v0.3.0\n"
+            again = json.loads(subprocess.check_output([str(OTA_UPDATE), "pull-live"], text=True, env=env_ota))
+            assert again["ok"] is True and again["updated"] is False
+        finally:
+            server.shutdown()
+
+
+def test_telephony_helper() -> None:
+    assert TELEPHONY.is_file(), "missing telephony helper"
+    assert os.access(TELEPHONY, os.X_OK), "telephony helper must be executable"
+
+    with tempfile.TemporaryDirectory() as tmp:
+        env = os.environ.copy()
+        env["OSMUND_TELEPHONY_STATE_DIR"] = tmp
+        env["OSMUND_TELEPHONY_DRY_RUN"] = "1"
+
+        st = json.loads(subprocess.check_output([str(TELEPHONY), "status"], text=True, env=env))
+        assert st["ok"] is True and st["esim_supported"] is True
+
+        # Reject invalid phone number fail-closed
+        bad = subprocess.run([str(TELEPHONY), "dial", "not-a-number!"], text=True, capture_output=True, env=env)
+        assert bad.returncode != 0
+
+        # Dial, inspect active call, and hang up
+        d = json.loads(subprocess.check_output([str(TELEPHONY), "dial", "+44 7700 900123"], text=True, env=env))
+        assert d["ok"] is True and d["call"]["number"] == "+447700900123"
+        calls = json.loads(subprocess.check_output([str(TELEPHONY), "calls"], text=True, env=env))
+        assert calls["active"] is not None
+        hu = json.loads(subprocess.check_output([str(TELEPHONY), "hangup"], text=True, env=env))
+        assert hu["ok"] is True and hu["ended"] == 1
+
+        # Send + receive SMS and verify threaded history
+        s1 = json.loads(subprocess.check_output([str(TELEPHONY), "sms-send", "+447700900123", "Hello", "from", "OSmund"], text=True, env=env))
+        assert s1["ok"] is True and s1["message"]["text"] == "Hello from OSmund"
+        r1 = json.loads(subprocess.check_output([str(TELEPHONY), "sms-receive", "+447700900123", "Loud", "and", "clear"], text=True, env=env))
+        assert r1["ok"] is True and r1["message"]["direction"] == "incoming"
+        lst = json.loads(subprocess.check_output([str(TELEPHONY), "sms-list"], text=True, env=env))
+        assert lst["ok"] is True and len(lst["threads"]) == 1 and lst["threads"][0]["count"] == 2
+
 
 def main() -> int:
     test_android_apps_helper()
     test_bootloader_helper()
     test_ota_update_helper()
-    print("OK: OSmund Mobile android-apps, bootloader, and zero-restart OTA helpers verified.")
+    test_telephony_helper()
+    print("OK: OSmund Mobile android-apps, bootloader, zero-restart OTA, and telephony helpers verified.")
     return 0
 
 

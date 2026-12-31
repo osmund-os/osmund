@@ -54,6 +54,25 @@ Rectangle {
         }
     }
     Process {
+        id: otaPullProc
+        command: ["sudo", "-n", "/usr/lib/osmund/ota-update", "pull-live"]
+        stdout: StdioCollector { id: oPullOut }
+        onExited: (code, status) => {
+            about.checkingOta = false;
+            try {
+                const j = JSON.parse(oPullOut.text);
+                if (j && j.ok && j.mode === "live-hot-swap-zero-reboot") {
+                    about.osVersion = j.version || about.osVersion;
+                    about.otaMessage = "Updated live to " + about.osVersion + " (0 reboots!)";
+                } else if (j && j.ok) {
+                    about.otaMessage = "Up to date (" + (j.current_version || about.osVersion) + ") · 0 reboots";
+                } else if (j && j.error) {
+                    about.otaMessage = "OTA: " + j.error;
+                }
+            } catch (e) {}
+        }
+    }
+    Process {
         id: bootProc
         command: ["/usr/lib/osmund/bootloader", "status"]
         stdout: StdioCollector { id: bOut }
@@ -168,9 +187,9 @@ Rectangle {
                 semanticId: "about-check-ota"
                 width: col.width
                 kind: "primary"
-                text: about.checkingOta ? "Checking…" : "Check Zero-Restart OTA Updates"
+                text: about.checkingOta ? "Updating live (0 reboots)…" : "Check & Apply Live Update (0 Reboots)"
                 enabled_: !about.checkingOta
-                onClicked: { about.checkingOta = true; otaProc.running = true; }
+                onClicked: { about.checkingOta = true; otaPullProc.running = true; }
             }
         }
     }

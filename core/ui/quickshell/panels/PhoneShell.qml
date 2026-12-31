@@ -21,6 +21,8 @@ Scope {
     property bool lockdownActive: false
     property bool shade: false
     property bool aboutOpen: false
+    property bool dialerOpen: false
+    property bool messagesOpen: false
     property bool keyboard: false
     property var screen: null
     readonly property bool appInFront: {
@@ -57,6 +59,8 @@ Scope {
     function openPanel(name) {
         ph.shade = false;
         if (name === "about") { ph.aboutOpen = true; return; }
+        if (name === "dialer") { ph.dialerOpen = true; return; }
+        if (name === "messages") { ph.messagesOpen = true; return; }
         if (name === "ai") { ph.openAi(); return; }
         if (name === "aihub") { ph.openAiHub(); return; }
         if (name === "pilot") { ph.openPilot(); return; }
@@ -81,6 +85,8 @@ Scope {
         function ai(): void { if (!ph.locked) ph.openAi(); }
         function aihub(): void { if (!ph.locked) ph.openAiHub(); }
         function pilot(): void { if (!ph.locked) ph.openPilot(); }
+        function dialer(): void { if (!ph.locked) ph.dialerOpen = !ph.dialerOpen; }
+        function messages(): void { if (!ph.locked) ph.messagesOpen = !ph.messagesOpen; }
     }
 
     // ---- Keyboard ------------------------------------------------------
@@ -275,6 +281,40 @@ Scope {
             y: ph.safeViewport.y + 16
             width: ph.safeViewport.width - 16
             onCloseRequested: ph.aboutOpen = false
+        }
+    }
+
+    PanelWindow {
+        visible: ph.dialerOpen && !ph.locked
+        screen: ph.screen
+        anchors { top: true; bottom: true; left: true; right: true }
+        exclusionMode: ExclusionMode.Ignore
+        WlrLayershell.layer: WlrLayer.Overlay
+        WlrLayershell.namespace: "osmund-dialer"
+        color: Theme.scrim
+        MouseArea { anchors.fill: parent; onClicked: ph.dialerOpen = false }
+        PhoneDialer {
+            x: ph.safeViewport.x + 8
+            y: ph.safeViewport.y + 16
+            width: ph.safeViewport.width - 16
+            onCloseRequested: ph.dialerOpen = false
+        }
+    }
+
+    PanelWindow {
+        visible: ph.messagesOpen && !ph.locked
+        screen: ph.screen
+        anchors { top: true; bottom: true; left: true; right: true }
+        exclusionMode: ExclusionMode.Ignore
+        WlrLayershell.layer: WlrLayer.Overlay
+        WlrLayershell.namespace: "osmund-messages"
+        color: Theme.scrim
+        MouseArea { anchors.fill: parent; onClicked: ph.messagesOpen = false }
+        PhoneMessages {
+            x: ph.safeViewport.x + 8
+            y: ph.safeViewport.y + 16
+            width: ph.safeViewport.width - 16
+            onCloseRequested: ph.messagesOpen = false
         }
     }
 
