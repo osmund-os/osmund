@@ -7,6 +7,8 @@ import "TextPlaces.js" as Places
 // The engine draws and wraps the text; the lines are worked out here the same way only when a finger asks.
 Item {
     id: txt
+    Accessible.role: Accessible.StaticText
+    Accessible.name: txt.text
     property var marks: null
     property string text: ""
     property color color: Theme.c.fg
