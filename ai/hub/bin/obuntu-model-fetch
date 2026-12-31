@@ -34,14 +34,14 @@ MODELS=(
 DIRECT=(
   "turn|silero_vad.onnx|https://raw.githubusercontent.com/snakers4/silero-vad/v5.1.2/src/silero_vad/data/silero_vad.onnx|2623a2953f6ff3d2c1e61740c6cdb7168133479b267dfef114a4a3cc5bdd788f"
   "turn|smart-turn-v3.2-cpu.onnx|https://huggingface.co/pipecat-ai/smart-turn-v3/resolve/f766f81d3cfdf7737ac64aad813d91bbfd56bf93/smart-turn-v3.2-cpu.onnx|2bb026316b14a660486a75b1733cd3fbab8c2fd0314dc9af7be49f8cca967e4f"
-  "pilot|obuntu-actor-pro-IQ4_XS.gguf|https://huggingface.co/obuntu-os/obuntu-actor-pro-4b-GGUF/resolve/a71e6e9ccfc219c36c677852008d9d2af111f412/obuntu-actor-pro-IQ4_XS.gguf|9e9c869224c77f3c3dc2888c294e33e60829f0666e1ac2d7e8f65163eb48369e"
-  "pilot|obuntu-actor-pro-mmproj-q8_0.gguf|https://huggingface.co/obuntu-os/obuntu-actor-pro-4b-GGUF/resolve/a71e6e9ccfc219c36c677852008d9d2af111f412/obuntu-actor-pro-mmproj-q8_0.gguf|6006f5bfc9d3e6d9ba2b466c54277c5ed7dd3831e99b7e01092c934c2c1946b7"
+  "pilot|obuntu-actor-pro-IQ4_XS.gguf|https://huggingface.co/osmund-os/obuntu-actor-pro-4b-GGUF/resolve/a71e6e9ccfc219c36c677852008d9d2af111f412/obuntu-actor-pro-IQ4_XS.gguf|9e9c869224c77f3c3dc2888c294e33e60829f0666e1ac2d7e8f65163eb48369e"
+  "pilot|obuntu-actor-pro-mmproj-q8_0.gguf|https://huggingface.co/osmund-os/obuntu-actor-pro-4b-GGUF/resolve/a71e6e9ccfc219c36c677852008d9d2af111f412/obuntu-actor-pro-mmproj-q8_0.gguf|6006f5bfc9d3e6d9ba2b466c54277c5ed7dd3831e99b7e01092c934c2c1946b7"
 )
 declare -A DIRECT_NOTE=(
   [turn]="Silero VAD v5.1.2: MIT License, Copyright (c) 2020-present Silero Team (github.com/snakers4/silero-vad).
 Smart Turn v3.2: BSD 2-Clause License, Copyright (c) Daily / pipecat-ai (huggingface.co/pipecat-ai/smart-turn-v3).
 Obuntu Voice uses them on this computer only; no audio leaves it."
-  [pilot]="Obuntu Actor Pro 4B (GRPO v7): MIT License, Obuntu contributors (huggingface.co/obuntu-os/obuntu-actor-pro-4b-GGUF).
+  [pilot]="OSmund Actor Pro 4B (GRPO v7): MIT License, OSmund Contributors (huggingface.co/osmund-os/obuntu-actor-pro-4b-GGUF).
 Derived from mPLUG/GUI-Owl-1.5-4B-Instruct: MIT License, Copyright (c) 2022 mPLUG.
 Training data and its licences are listed in the model card at the address above."
 )
