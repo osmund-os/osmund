@@ -86,7 +86,8 @@ Rectangle {
                 font.pixelSize: Theme.textSm
             }
         }
-        PhoneBrightness { visible: Theme.phone; width: parent.width }
+        PhoneSlider { visible: Theme.phone; width: parent.width }
+        PhoneSlider { visible: Theme.phone; name: "Media volume"; icon: "sound"; read: ["/usr/lib/osmund/volume", "get"]; field: "media"; write: ["/usr/lib/osmund/volume", "set", "media"]; least: 0; width: parent.width }
         Grid {
             columns: 3
             spacing: 10

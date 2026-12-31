@@ -98,17 +98,19 @@ def toggle_screen():
 
 
 def adjust_volume(delta):
+    """/usr/lib/osmund/volume knows which volume the buttons mean now."""
     global volume
-    volume = max(0, min(100, volume + delta))
+    name = ""
     speaker = pathlib.Path("/proc/asound/card0").exists()
     if speaker:
-        user = session_user()
         try:
-            as_user(user, ["wpctl", "set-volume", "@DEFAULT_AUDIO_SINK@", f"{volume}%"], "/run/osmund-phone", 2)
-        except subprocess.TimeoutExpired:
+            r = as_user(session_user(), ["/usr/lib/osmund/volume", "step", "up" if delta > 0 else "down"], PHONE_RUNTIME, 3)
+            name, level = r.stdout.split()
+            volume = int(level)
+        except (subprocess.TimeoutExpired, ValueError) as exc:
+            print(f"osmund-mobile-keys: volume did not change: {type(exc).__name__}", flush=True)
             speaker = False
-    tell(event="volume", volume=volume, speaker=speaker)
-    print(f"osmund-mobile-keys: volume {volume}%{'' if speaker else ' (no sound device)'}", flush=True)
+    tell(event="volume", volume=volume, name=name, speaker=speaker)
 
 
 volume = 50
