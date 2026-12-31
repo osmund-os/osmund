@@ -1,0 +1,84 @@
+//! Limits, freezing and killing, all through one control group for each sandbox.
+
+use crate::policy::check_name;
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+const TREE: &str = "/sys/fs/cgroup";
+const PARENT: &str = "osmund-android";
+
+pub struct Group(PathBuf);
+
+fn at<T>(p: &Path, r: io::Result<T>) -> Result<T, String> {
+    r.map_err(|e| format!("{}: {e}", p.display()))
+}
+
+impl Group {
+    pub fn named(name: &str) -> Result<Self, String> {
+        check_name(name)?;
+        Ok(Self(Path::new(TREE).join(PARENT).join(name)))
+    }
+
+    pub fn create(name: &str, memory_max_mb: u64, pids_max: u32) -> Result<Self, String> {
+        let g = Self::named(name)?;
+        let parent = Path::new(TREE).join(PARENT);
+        at(&parent, fs::create_dir_all(&parent))?;
+        for dir in [Path::new(TREE), &parent] {
+            let f = dir.join("cgroup.subtree_control");
+            at(&f, fs::write(&f, "+memory +pids"))?;
+        }
+        // One left by a launcher that was killed goes; one with something in it cannot be removed
+        let _ = fs::remove_dir(&g.0);
+        // Fails if it exists, so two sandboxes never share a name
+        at(&g.0, fs::create_dir(&g.0))?;
+        g.set("memory.max", &format!("{}", memory_max_mb * 1024 * 1024))?;
+        g.set("pids.max", &pids_max.to_string())?;
+        Ok(g)
+    }
+
+    fn set(&self, file: &str, value: &str) -> Result<(), String> {
+        let f = self.0.join(file);
+        at(&f, fs::write(&f, value))
+    }
+
+    pub fn get(&self, file: &str) -> Result<String, String> {
+        let f = self.0.join(file);
+        at(&f, fs::read_to_string(&f)).map(|s| s.trim().to_string())
+    }
+
+    pub fn add(&self, pid: i32) -> Result<(), String> {
+        self.set("cgroup.procs", &pid.to_string())
+    }
+
+    /// Stops or continues everything in the sandbox, and waits until the kernel says it is done.
+    pub fn freeze(&self, frozen: bool) -> Result<(), String> {
+        self.set("cgroup.freeze", if frozen { "1" } else { "0" })?;
+        let want = format!("frozen {}", frozen as u8);
+        let end = Instant::now() + Duration::from_secs(5);
+        while !self.get("cgroup.events")?.lines().any(|l| l == want) {
+            if Instant::now() > end {
+                return Err(format!("still waiting for {want:?}"));
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        Ok(())
+    }
+
+    pub fn kill(&self) -> Result<(), String> {
+        self.set("cgroup.kill", "1")
+    }
+
+    pub fn remove(&self) {
+        // The last process can take a moment to go
+        for _ in 0..100 {
+            match fs::remove_dir(&self.0) {
+                Err(e) if e.raw_os_error() == Some(libc::EBUSY) => {
+                    std::thread::sleep(Duration::from_millis(20))
+                }
+                _ => return,
+            }
+        }
+    }
+}

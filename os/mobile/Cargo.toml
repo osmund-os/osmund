@@ -2,6 +2,7 @@
 resolver = "2"
 members = [
     "crates/osmund-mobile",
+    "crates/osmund-android-sandbox",
 ]
 
 [workspace.package]
