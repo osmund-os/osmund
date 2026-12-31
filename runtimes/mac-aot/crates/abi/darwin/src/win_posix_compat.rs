@@ -441,7 +441,7 @@ pub unsafe extern "C" fn mmap(
     addr: *mut u8,
     len: usize,
     prot: c_int,
-    _flags: c_int,
+    flags: c_int,
     fd: c_int,
     off: i64,
 ) -> *mut u8 {
@@ -450,6 +450,14 @@ pub unsafe extern "C" fn mmap(
     let init_prot = if fd >= 0 { PAGE_READWRITE } else { win_prot };
     let mut p = unsafe { VirtualAlloc(addr.cast(), sz, MEM_COMMIT | MEM_RESERVE, init_prot) };
     if p.is_null() && !addr.is_null() {
+        // MAP_FIXED (0x10) on an already-reserved/committed region (e.g. stack guard page):
+        // update page protection in place if possible before falling back to an OS-chosen address.
+        if (flags & 0x10) != 0 && fd < 0 {
+            let mut old = 0u32;
+            if unsafe { VirtualProtect(addr.cast(), sz, win_prot, &mut old) } != 0 {
+                return addr;
+            }
+        }
         p = unsafe { VirtualAlloc(std::ptr::null_mut(), sz, MEM_COMMIT | MEM_RESERVE, init_prot) };
     }
     if p.is_null() {
@@ -836,10 +844,50 @@ pub unsafe extern "C" fn isatty(fd: c_int) -> c_int {
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn fcntl(_fd: c_int, cmd: c_int, _arg: isize) -> c_int {
+pub unsafe extern "C" fn getcwd(buf: *mut c_char, size: usize) -> *mut c_char {
+    let Ok(cwd) = std::env::current_dir() else {
+        unsafe { *_errno() = 2 }; // ENOENT
+        return std::ptr::null_mut();
+    };
+    let s = cwd.to_string_lossy();
+    let bytes = s.as_bytes();
+    if buf.is_null() {
+        let alloc_sz = if size == 0 { bytes.len() + 1 } else { size.max(bytes.len() + 1) };
+        let p = unsafe { malloc(alloc_sz) } as *mut c_char;
+        if p.is_null() {
+            unsafe { *_errno() = 12 }; // ENOMEM
+            return std::ptr::null_mut();
+        }
+        unsafe {
+            std::ptr::copy_nonoverlapping(bytes.as_ptr().cast::<c_char>(), p, bytes.len());
+            *p.add(bytes.len()) = 0;
+        }
+        return p;
+    }
+    if size <= bytes.len() {
+        unsafe { *_errno() = 34 }; // ERANGE
+        return std::ptr::null_mut();
+    }
+    unsafe {
+        std::ptr::copy_nonoverlapping(bytes.as_ptr().cast::<c_char>(), buf, bytes.len());
+        *buf.add(bytes.len()) = 0;
+    }
+    buf
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn pause() -> c_int {
+    unsafe { Sleep(u32::MAX) };
+    unsafe { *_errno() = 4 }; // EINTR
+    -1
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn fcntl(fd: c_int, cmd: c_int, _arg: isize) -> c_int {
     match cmd {
-        1 | 3 => 0, // F_GETFD | F_GETFL
-        2 | 4 => 0, // F_SETFD | F_SETFL
+        0 | 1030 => unsafe { dup(fd) }, // F_DUPFD | F_DUPFD_CLOEXEC
+        1 | 3 => 0,                     // F_GETFD | F_GETFL
+        2 | 4 => 0,                     // F_SETFD | F_SETFL
         _ => 0,
     }
 }
@@ -1369,7 +1417,7 @@ pub unsafe extern "C" fn pthread_attr_setstacksize(_attr: *mut c_void, _sz: usiz
 #[no_mangle]
 pub unsafe extern "C" fn pthread_attr_getstack(_attr: *const c_void, addr: *mut *mut c_void, sz: *mut usize) -> c_int {
     let mut stack_var = 0usize;
-    let sp = (&mut stack_var as *mut usize as usize) & !0xfff;
+    let sp = (&mut stack_var as *mut usize as usize) & !0xffff;
     if !addr.is_null() { unsafe { *addr = sp.saturating_sub(8 * 1024 * 1024) as *mut c_void }; }
     if !sz.is_null() { unsafe { *sz = 8 * 1024 * 1024 }; }
     0

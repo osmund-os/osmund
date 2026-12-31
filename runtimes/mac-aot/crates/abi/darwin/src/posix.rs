@@ -166,6 +166,16 @@ pub extern "C" fn darwin_mmap(
     if (flags & 0x0010) != 0 { lflags |= 0x10; } // MAP_FIXED
     if (flags & 0x1000) != 0 { lflags |= 0x20; } // Darwin MAP_ANON (0x1000) -> Linux MAP_ANONYMOUS (0x20)!
     if (flags & 0x0040) != 0 { lflags |= 0x4000; } // MAP_NORESERVE
+    #[cfg(windows)]
+    {
+        let r = unsafe { crate::win_posix_compat::mmap(addr.cast(), len, prot, lflags, fd, offset) };
+        if r as isize == -1 {
+            translate_last_errno();
+        }
+        return r.cast();
+    }
+    #[cfg(not(windows))]
+    {
     let Some(watch) = arm64_memory() else {
         // SAFETY: the program's own request.
         let r = unsafe { syscall(9, addr as i64, len as i64, prot as i64, lflags as i64, fd as i64, offset) };
@@ -209,6 +219,7 @@ pub extern "C" fn darwin_mmap(
         watch(r as usize, len, prot & PROT_EXEC != 0);
     }
     r as usize as *mut c_void
+    }
 }
 
 const PROT_READ: c_int = 1;
@@ -474,6 +485,9 @@ pub extern "C" fn darwin_fcntl(fd: c_int, cmd: c_int, arg: isize) -> c_int {
         0 | 1 | 2 | 3 | 4 | 67 => {
             let linux_cmd = if cmd == 67 { 1030 } else { cmd }; // F_DUPFD_CLOEXEC -> 1030
             let linux_arg = if cmd == 4 { darwin_to_linux_open_flags(arg as c_int) as isize } else { arg };
+            #[cfg(windows)]
+            let r = unsafe { crate::win_posix_compat::fcntl(fd, linux_cmd, linux_arg) as i64 };
+            #[cfg(not(windows))]
             let r = unsafe { syscall(72, fd as i64, linux_cmd as i64, linux_arg as i64) }; // SYS_fcntl
             if r < 0 {
                 translate_last_errno();
@@ -1303,6 +1317,14 @@ pub fn register_glibc_and_libm(syms: &mut HashMap<&'static str, usize>) {
     syms.insert("_mmap", darwin_mmap as *const () as usize);
     syms.insert("_mprotect", darwin_mprotect as *const () as usize);
     syms.insert("_munmap", darwin_munmap as *const () as usize);
+    #[cfg(windows)]
+    {
+        syms.insert("_posix_memalign", crate::win_posix_compat::posix_memalign as *const () as usize);
+        syms.insert("_dup", crate::win_posix_compat::dup as *const () as usize);
+        syms.insert("_dup2", crate::win_posix_compat::dup2 as *const () as usize);
+        syms.insert("_getcwd", crate::win_posix_compat::getcwd as *const () as usize);
+        syms.insert("_pause", crate::win_posix_compat::pause as *const () as usize);
+    }
     syms.insert("_fcntl", darwin_fcntl as *const () as usize);
     syms.insert("_fcntl$NOCANCEL", darwin_fcntl as *const () as usize);
     syms.insert("_ioctl", darwin_ioctl as *const () as usize);

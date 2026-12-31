@@ -1118,10 +1118,109 @@ fn cmd_exec(args: &[String]) -> Result<(), String> {
 
     #[cfg(target_os = "windows")]
     if !link_only {
-        let code = obuntu_platform_windows::macho_exec::run_macho_binary_with_pref(
+        use obuntu_platform_windows::macho_exec::{HostAbiHooks, HostSymbolKind};
+
+        fn classify_win_host_symbol(raw: &str) -> HostSymbolKind {
+            if raw.starts_with("_OBJC_CLASS_$_")
+                || raw.starts_with("_OBJC_METACLASS_$_")
+                || raw.starts_with("_OBJC_EHTYPE_$_")
+                || raw.starts_with("_OBJC_IVAR_$_")
+                || raw.starts_with("_kCF")
+                || raw.starts_with("_kCG")
+                || raw.starts_with("_kCT")
+                || raw.starts_with("_kUT")
+                || raw.starts_with("_kSec")
+                || raw.starts_with("_kCV")
+                || raw.starts_with("_kCM")
+                || raw.starts_with("_kCI")
+                || raw.starts_with("_kCA")
+                || raw.starts_with("_kMTL")
+                || raw.starts_with("_kIO")
+                || raw.starts_with("_kAudio")
+                || raw.starts_with("_kAX")
+                || raw.starts_with("__dispatch_source_type_")
+                || matches!(
+                    raw,
+                    "__NSConcreteGlobalBlock"
+                        | "__NSConcreteStackBlock"
+                        | "__NSConcreteMallocBlock"
+                        | "___CFConstantStringClassReference"
+                        | "_NSApp"
+                        | "_NSAppKitVersionNumber"
+                        | "_NSFoundationVersionNumber"
+                        | "__dispatch_main_q"
+                        | "__dispatch_queue_attr_concurrent"
+                        | "___os_log_default"
+                        | "_optarg"
+                        | "_optind"
+                        | "_opterr"
+                        | "_optopt"
+                )
+            {
+                return HostSymbolKind::Data;
+            }
+            if raw.starts_with("_NS")
+                && (raw.ends_with("AttributeName")
+                    || raw.ends_with("Notification")
+                    || raw.ends_with("RunLoopMode")
+                    || raw.ends_with("PasteboardType")
+                    || raw.ends_with("ErrorDomain")
+                    || raw.ends_with("Exception")
+                    || raw.ends_with("ColorSpace")
+                    || raw.ends_with("Key"))
+            {
+                return HostSymbolKind::Data;
+            }
+            if raw.starts_with("_$s") || raw.starts_with("$s") {
+                return HostSymbolKind::SysV64Fn;
+            }
+            HostSymbolKind::Win64Fn
+        }
+
+        fn win_resolve_host_symbol(sym: &str) -> Option<(usize, HostSymbolKind)> {
+            abi_host::resolve_symbol(sym).map(|addr| (addr, classify_win_host_symbol(sym)))
+        }
+
+        fn win_init_runtime() {
+            let _ = abi_host::symbol_table();
+            let _ = obuntu_bridge_appkit::init_appkit_classes();
+        }
+
+        fn win_register_objc_image(
+            lo: usize,
+            hi: usize,
+            secs: &[(String, String, u64, u64)],
+            img_path: &Path,
+        ) {
+            let path_str = img_path.display().to_string();
+            obuntu_abi_objc::introspection::register_image_path(lo, hi, &path_str);
+            let mapped: Vec<obuntu_abi_objc::macho_init::MachoSection> = secs
+                .iter()
+                .map(|(seg, sec, addr, size)| obuntu_abi_objc::macho_init::MachoSection {
+                    segname: seg.clone(),
+                    sectname: sec.clone(),
+                    addr: *addr as usize,
+                    size: *size as usize,
+                })
+                .collect();
+            let _ = obuntu_abi_objc::macho_init::register_macho_objc_sections(lo, hi, &mapped);
+        }
+
+        let hooks = HostAbiHooks {
+            resolve_symbol: win_resolve_host_symbol,
+            init_runtime: win_init_runtime,
+            register_objc_image: win_register_objc_image,
+            register_guest_imp_hook: obuntu_abi_objc::dispatch::register_guest_imp_hook,
+            set_objc_fp_args: obuntu_abi_objc::dispatch::set_app_msg_fp_and_rect,
+            objc_msg_send: obuntu_abi_objc::dispatch::objc_msgSend,
+            set_guest_c_invoker: obuntu_abi_darwin::guest_call::set_guest_c_invoker,
+            set_guest_c_fp_invoker: obuntu_abi_darwin::guest_call::set_guest_c_fp_invoker,
+        };
+        let code = obuntu_platform_windows::macho_exec::run_macho_binary_with_hooks(
             &macho_path,
             &prog_args,
             pref,
+            Some(hooks),
         )?;
         std::process::exit(code);
     }
