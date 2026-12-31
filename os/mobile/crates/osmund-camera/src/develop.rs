@@ -1,5 +1,6 @@
 //! From a raw frame to a picture: black level, white balance, colour for every pixel, tone.
 
+use crate::cores;
 use crate::raw::{Bayer, Raw};
 
 /// Interleaved 8-bit RGB.
@@ -184,21 +185,13 @@ impl Recipe {
     }
 }
 
-/// Splits the rows of `out` between the processor's cores.
+/// Shares the rows of `out` between the processor's cores.
 fn rows(out: &mut [u8], line: usize, work: impl Fn(usize, &mut [u8]) + Sync) {
-    let height = out.len() / line;
-    let cores = std::thread::available_parallelism()
-        .map_or(1, usize::from)
-        .min(8);
-    let each = height.div_ceil(cores).max(1);
-    std::thread::scope(|s| {
-        for (part, chunk) in out.chunks_mut(each * line).enumerate() {
-            let work = &work;
-            s.spawn(move || {
-                for (i, row) in chunk.chunks_exact_mut(line).enumerate() {
-                    work(part * each + i, row);
-                }
-            });
+    const TOGETHER: usize = 32;
+    let parts = out.chunks_mut(TOGETHER * line).enumerate();
+    cores::share(parts, cores::threads(8), |(part, rows)| {
+        for (i, row) in rows.chunks_exact_mut(line).enumerate() {
+            work(part * TOGETHER + i, row);
         }
     });
 }

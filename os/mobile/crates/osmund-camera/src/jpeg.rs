@@ -1,6 +1,7 @@
 //! A baseline JPEG writer (ITU-T T.81), colour at half size. The tables are the standard's own
 //! examples (annex K). It writes no camera details and no place: there is nothing to strip.
 
+use crate::cores;
 use crate::develop::Picture;
 
 const ZIGZAG: [usize; 64] = [
@@ -261,19 +262,10 @@ pub fn encode(p: &Picture, quality: u8) -> Result<Vec<u8>, String> {
         bits.out
     };
     let count = h.div_ceil(16);
-    let cores = std::thread::available_parallelism()
-        .map_or(1, usize::from)
-        .min(8);
     let mut done: Vec<Vec<u8>> = vec![Vec::new(); count];
-    std::thread::scope(|s| {
-        for (n, share) in done.chunks_mut(count.div_ceil(cores)).enumerate() {
-            let row = &row;
-            s.spawn(move || {
-                for (i, r) in share.iter_mut().enumerate() {
-                    *r = row((n * count.div_ceil(cores) + i) * 16);
-                }
-            });
-        }
+    let threads = cores::threads(8);
+    cores::share(done.iter_mut().enumerate(), threads, |(n, r)| {
+        *r = row(n * 16)
     });
     for (i, r) in done.iter().enumerate() {
         if i > 0 {
