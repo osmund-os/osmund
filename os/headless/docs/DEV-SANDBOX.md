@@ -27,6 +27,26 @@ An agent signs in once per project, inside. Your own login is not lent to it.
 `.envrc`, `.husky`, `.cargo`, `.mcp.json`, and Claude, Codex and Cursor settings. If the project had none
 and one appears, it is named when the sandbox ends. Look at it before you open the project outside.
 
+## From your phone, or another computer
+
+```bash
+# On the laptop, once
+osmund-headless dev share ~/code/shop --with pixel
+osmund-headless dev shared
+osmund-headless dev unshare shop
+
+# On the phone
+osmund-headless dev join laptop            # Ctrl-] leaves it running
+```
+
+- **The phone never gets a shell on the laptop.** It can open the projects shared with it, each in the sandbox above, and nothing else. A stolen phone gets no further than that; `dev unshare` ends open sessions too.
+- **Who is calling** is what Tailscale says: your own account, and the device you named. Tagged devices and devices shared with you by others are refused. There is no password to leak.
+- **Where it listens:** port 7717 on the laptop's Tailscale address, never on the local network or the internet. Tailscale encrypts it, and connects directly when it can.
+- **A session goes on** when the phone sleeps, loses signal or leaves with Ctrl-], and shows its screen again when it returns. It ends with `exit`, `dev unshare`, or when the laptop turns off.
+- The laptop has to be awake. The usual sites apply; `--allow` for a shared project is not there yet, and neither is opening a web page the project serves.
+
+Checked by `os/headless/scripts/test-dev-link.sh`, with a stand-in for Tailscale.
+
 ## What it does not stop
 
 - **The project itself is not protected from what you run in it.** Keep it in git and pushed.
