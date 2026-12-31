@@ -98,6 +98,11 @@ EOF
 # Copy static rootfs overlay (systemd services, udev, WirePlumber audio, NetworkManager privacy, sleep, Waydroid LXC)
 if [[ -d "${MOBILE_ROOT}/rootfs-overlay" ]]; then
   cp -a "${MOBILE_ROOT}/rootfs-overlay/." "${ROOTFS_DIR}/"
+  # `cp -a` copies the checkout's directory modes (775 under umask 002) onto /etc, /usr, ...
+  # sshd, sudo and systemd expect 755 system directories, so normalise every overlay directory.
+  (cd "${MOBILE_ROOT}/rootfs-overlay" && find . -type d -print0) | while IFS= read -r -d '' d; do
+    chmod 0755 "${ROOTFS_DIR}/${d#./}"
+  done
 fi
 
 # Render tailored device-specific configs via osmund-mobile CLI
@@ -146,6 +151,17 @@ cp "${REPO_ROOT}/core/brand/svg/osmund-logo-dark.svg" \
 cp "${MOBILE_ROOT}/profiles/"*.toml "${ROOTFS_DIR}/etc/osmund/mobile/"
 cp "${REPO_ROOT}/TRUST.md" "${ROOTFS_DIR}/etc/osmund/mobile/TRUST.md"
 chmod 0755 "${ROOTFS_DIR}/usr/lib/osmund/"* 2>/dev/null || true
+
+# Pre-enable graphical Get Started GUI + mobile shell + USB gadget keeper & mask tty1 console
+mkdir -p "${ROOTFS_DIR}/etc/systemd/system/graphical.target.wants" \
+         "${ROOTFS_DIR}/etc/systemd/system/multi-user.target.wants"
+ln -sf /etc/systemd/system/osmund-wm-mobile.service "${ROOTFS_DIR}/etc/systemd/system/graphical.target.wants/osmund-wm-mobile.service"
+ln -sf /etc/systemd/system/osmund-phone.service "${ROOTFS_DIR}/etc/systemd/system/graphical.target.wants/osmund-phone.service"
+ln -sf /etc/systemd/system/osmund-boot-ok.service "${ROOTFS_DIR}/etc/systemd/system/graphical.target.wants/osmund-boot-ok.service"
+ln -sf /etc/systemd/system/osmund-usb-gadget.service "${ROOTFS_DIR}/etc/systemd/system/multi-user.target.wants/osmund-usb-gadget.service"
+ln -sf /etc/systemd/system/osmund-mobile-keys.service "${ROOTFS_DIR}/etc/systemd/system/multi-user.target.wants/osmund-mobile-keys.service"
+ln -sf /usr/lib/systemd/system/graphical.target "${ROOTFS_DIR}/etc/systemd/system/default.target"
+ln -sf /dev/null "${ROOTFS_DIR}/etc/systemd/system/getty@tty1.service"
 
 # Stage target-architecture `osmund-mobile` binary into /usr/local/bin/osmund-mobile
 if [[ -n "${OSMUND_BIN}" && -x "${OSMUND_BIN}" ]]; then

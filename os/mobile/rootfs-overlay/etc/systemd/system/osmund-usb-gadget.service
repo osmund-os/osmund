@@ -1,0 +1,13 @@
+[Unit]
+Description=OSmund Mobile Universal USB-NCM & Serial Gadget Keeper
+After=local-fs.target
+DefaultDependencies=no
+
+[Service]
+Type=simple
+ExecStart=/usr/lib/osmund/usb-gadget-keeper
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target

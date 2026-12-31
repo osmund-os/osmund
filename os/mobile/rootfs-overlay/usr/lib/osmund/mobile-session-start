@@ -1,0 +1,43 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT
+# OSmund Mobile Wayland Session Launcher (Touch-First + Cage-Style Zero-Chrome Setup & simpledrm Fallback)
+set -eu
+
+export OSMUND_FORM=phone
+export XDG_SESSION_TYPE=wayland
+export QT_QPA_PLATFORM=wayland
+export WLR_NO_HARDWARE_CURSORS=1
+# Safe area (curved edges, camera, gesture bar): one source of truth, the generated WM config
+if [ -r /etc/osmund/mobile/osmund-wm-mobile.conf ]; then
+  eval "$(sed -n 's/^env = \(OSMUND_SAFE_AREA_[A-Z_]*\),\([0-9a-z]*\)$/export \1=\2/p' /etc/osmund/mobile/osmund-wm-mobile.conf)"
+fi
+export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/osmund-session}"
+if [ ! -d "$XDG_RUNTIME_DIR" ] || [ ! -w "$XDG_RUNTIME_DIR" ]; then
+  echo "mobile-session-start: XDG_RUNTIME_DIR $XDG_RUNTIME_DIR is not writable" >&2
+  exit 1
+fi
+
+# Auto-detect hardware 3D GPU render node vs simpledrm (e.g. Pixel 6 Pro early mainline bring-up)
+if [ ! -e /dev/dri/renderD128 ]; then
+  export WLR_RENDERER=pixman
+  export LIBGL_ALWAYS_SOFTWARE=1
+  export AQ_NO_MODIFIERS=1
+  export AQ_DRM_DEVICES=/dev/dri/card0
+fi
+
+# Native OSmund Shell first-boot Get Started GUI (pure Blood + zero-unsafe Rust, no cage).
+# Size comes from the framebuffer itself; high-density panels render at half size and scale x2.
+if [ ! -f /var/lib/osmund/setup-done ] && command -v osmund-shell >/dev/null 2>&1 && [ -w /dev/fb0 ]; then
+  if osmund-shell --help 2>&1 | grep -q -- '--direct-fb'; then
+    FB_SIZE="$(cat /sys/class/graphics/fb0/virtual_size 2>/dev/null || echo 1080,2400)"
+    FB_W="${FB_SIZE%,*}"; FB_H="${FB_SIZE#*,}"
+    SCALE="${OSMUND_FB_SCALE:-1}"
+    [ "$SCALE" = 1 ] && [ "$FB_W" -ge 1080 ] && SCALE=2
+    exec osmund-shell --direct-fb /dev/fb0 --fb-scale "$SCALE" \
+      --width "$((FB_W / SCALE))" --height "$((FB_H / SCALE))" \
+      --enable-processes -p /usr/share/osmund/mobile/quickshell/phone-setup.qml
+  fi
+fi
+
+# Full OSmund Mobile Hyprland + Liquid Glass QML Shell
+exec /usr/bin/Hyprland -c /etc/osmund/mobile/osmund-wm-mobile.conf

@@ -271,6 +271,8 @@ pub struct DisplaySpec {
     pub dp_alt_mode: bool,
     pub top_safe_inset_dp: u32,
     pub bottom_gesture_inset_dp: u32,
+    /// Inset on each long side for curved/waterfall edges and rounded corners (0 = flat panel).
+    pub side_edge_inset_dp: u32,
 }
 
 impl DisplaySpec {
@@ -386,6 +388,7 @@ impl DeviceProfile {
                 dp_alt_mode: false,
                 top_safe_inset_dp: 36,
                 bottom_gesture_inset_dp: 24,
+                side_edge_inset_dp: 10,
             },
             hardware_security_module: "Google Titan M2".into(),
             supports_custom_avb_relock: true,
@@ -451,6 +454,7 @@ impl DeviceProfile {
                 dp_alt_mode: true,
                 top_safe_inset_dp: 38,
                 bottom_gesture_inset_dp: 24,
+                side_edge_inset_dp: 0,
             },
             hardware_security_module: "Google Titan M2".into(),
             supports_custom_avb_relock: true,
@@ -516,6 +520,7 @@ impl DeviceProfile {
                 dp_alt_mode: true,
                 top_safe_inset_dp: 34,
                 bottom_gesture_inset_dp: 22,
+                side_edge_inset_dp: 0,
             },
             hardware_security_module: "Qualcomm StrongBox / TEE".into(),
             supports_custom_avb_relock: true,
@@ -581,6 +586,7 @@ impl DeviceProfile {
                 dp_alt_mode: true,
                 top_safe_inset_dp: 24,
                 bottom_gesture_inset_dp: 20,
+                side_edge_inset_dp: 0,
             },
             hardware_security_module: "Software LUKS2 + Optional Smartcard/OpenPGP".into(),
             supports_custom_avb_relock: false,
@@ -642,6 +648,7 @@ impl DeviceProfile {
                 dp_alt_mode: false,
                 top_safe_inset_dp: 32,
                 bottom_gesture_inset_dp: 22,
+                side_edge_inset_dp: 0,
             },
             hardware_security_module: "OEM TEE / StrongBox".into(),
             supports_custom_avb_relock: false,
@@ -763,6 +770,7 @@ impl DeviceProfile {
                 dp_alt_mode: get_bool("display.dp_alt_mode")?,
                 top_safe_inset_dp: get_u32("display.top_safe_inset_dp")?,
                 bottom_gesture_inset_dp: get_u32("display.bottom_gesture_inset_dp")?,
+                side_edge_inset_dp: get_u32("display.side_edge_inset_dp").unwrap_or(0),
             },
             hardware_security_module: get("security.hardware_security_module")?.to_string(),
             supports_custom_avb_relock: get_bool("security.supports_custom_avb_relock")?,

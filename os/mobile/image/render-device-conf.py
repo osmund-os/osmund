@@ -40,6 +40,14 @@ def render_device_conf(profile_path: pathlib.Path) -> str:
         'ROOT_PARTLABEL="userdata"',
         'ROOT_FSLABEL="osmund-mobile"',
     ]
+    # Boot console margins (8x16 font, physical pixels) so early text clears curved edges and
+    # rounded corners: derived from the profile's safe-area insets, 0 on flat panels.
+    disp = data.get("display") or {}
+    scale = float(disp.get("scale_factor", 1.0) or 1.0)
+    side_px = int(disp.get("side_edge_inset_dp", 0)) * scale
+    top_px = int(disp.get("top_safe_inset_dp", 0)) * scale
+    lines.append(f'CONSOLE_INDENT_COLS="{int(-(-side_px // 8))}"')
+    lines.append(f'CONSOLE_TOP_ROWS="{int(-(-top_px // 16))}"')
     for k, v in MAINLINE_QUIRKS.get(dev_id, {}).items():
         lines.append(f'{k}="{v}"')
     return "\n".join(lines) + "\n"

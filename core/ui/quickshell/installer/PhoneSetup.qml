@@ -34,13 +34,21 @@ Item {
     property bool fingerDone: false
     property bool fingerError: false
 
+    // Safe area: the same insets Hyprland reserves (curved edges, camera, gesture bar)
+    readonly property int padL: 24 + Number(Quickshell.env("OSMUND_SAFE_AREA_LEFT_DP") || 0)
+    readonly property int padR: 24 + Number(Quickshell.env("OSMUND_SAFE_AREA_RIGHT_DP") || 0)
+    readonly property int padT: 16 + Number(Quickshell.env("OSMUND_SAFE_AREA_TOP_DP") || 28)
+    readonly property int padB: 20 + Number(Quickshell.env("OSMUND_SAFE_AREA_BOTTOM_DP") || 16)
+    readonly property int innerW: width - padL - padR
+
+    readonly property bool landscape: width > height
     readonly property bool splash: step === 0 || step === 6
     readonly property bool typing: step === 2 || (step === 1 && ssid !== "" && ssidSecure && !wifiJoined)
     readonly property int steps: hasReader ? 5 : 4               // between welcome and finish
     readonly property string heading: ["Welcome to OSmund", ssid !== "" && !wifiJoined ? ssid : "Connect to Wi-Fi",
         "What's your name?", firstPin === "" ? "Choose a PIN" : "Enter it again", "Pick a look",
         fingerDone ? "Fingerprint added" : "Add your fingerprint", fullName.trim() !== "" ? "You're ready, " + fullName.trim().split(" ")[0] : "You're ready"][step]
-    readonly property string blurb: ["Your phone, running real Linux. Setting it up takes about two minutes.",
+    readonly property string blurb: ["Private, fast, and made in Britain. Setup takes about two minutes.",
         wifiJoined ? "Connected to " + ssid + "." : ssid !== "" ? (ssidSecure ? "Enter the Wi-Fi password." : "This network has no password.") : "Needed for updates and apps. You can skip it and connect later.",
         "It's used on this phone only. No account is needed.",
         firstPin === "" ? "4 to 16 digits. It unlocks the phone, and 6 or more is safer." : "So we know it's the one you meant.",
@@ -154,11 +162,11 @@ Item {
     PhoneBackdrop { id: backdrop; anchors.fill: parent; visible: setup.splash }
 
     // The mark on every step, and how far along
-    OsmundWordmark { id: brand; x: 24; y: 44; size: 28 }
+    OsmundWordmark { id: brand; visible: !setup.splash; x: setup.padL; y: setup.padT; size: 26 }
     Text {
         visible: !setup.splash
         anchors.right: parent.right
-        anchors.rightMargin: 24
+        anchors.rightMargin: setup.padR
         anchors.verticalCenter: brand.verticalCenter
         text: setup.step + " of " + setup.steps
         color: Theme.c.muted
@@ -167,9 +175,9 @@ Item {
     }
     Rectangle {
         visible: !setup.splash
-        x: 24
-        y: 88
-        width: parent.width - 48
+        x: setup.padL
+        y: brand.y + brand.height + 18
+        width: setup.innerW
         height: 3
         radius: 1.5
         color: Theme.c.border
@@ -184,16 +192,19 @@ Item {
 
     Column {
         id: head
-        x: 24
-        y: setup.splash ? Math.round(backdrop.sweepBottom + 130) : 116
-        width: parent.width - 48
-        spacing: 10
+        x: setup.padL
+        y: setup.splash
+            ? (setup.landscape ? Math.round(setup.height * 0.14) : Math.round(setup.height * 0.47))
+            : brand.y + brand.height + (setup.landscape ? 20 : 44)
+        width: setup.innerW
+        spacing: setup.splash ? 14 : 10
         Text {
             width: parent.width
+            horizontalAlignment: setup.splash ? Text.AlignHCenter : Text.AlignLeft
             text: setup.heading
             color: Theme.c.fg
             font.family: Theme.font
-            font.pixelSize: setup.splash ? 38 : 30
+            font.pixelSize: setup.splash ? 36 : 30
             font.weight: Font.Bold
             wrapMode: Text.WordWrap
             maximumLineCount: 2
@@ -203,6 +214,7 @@ Item {
         }
         Text {
             width: parent.width
+            horizontalAlignment: setup.splash ? Text.AlignHCenter : Text.AlignLeft
             text: setup.blurb
             color: Theme.c.muted
             font.family: Theme.font
@@ -226,10 +238,10 @@ Item {
     Rectangle {
         id: wifiCard
         visible: setup.step === 1 && setup.ssid === "" && setup.networks.length > 0
-        x: 16
+        x: setup.padL - 8
         anchors.top: head.bottom
         anchors.topMargin: 20
-        width: parent.width - 32
+        width: setup.innerW + 16
         height: wifiList.height
         radius: Theme.radiusLg
         color: Theme.c.surface
@@ -295,10 +307,10 @@ Item {
     // Text being typed: Wi-Fi password or name
     Rectangle {
         visible: setup.typing
-        x: 24
+        x: setup.padL
         anchors.top: head.bottom
         anchors.topMargin: 22
-        width: parent.width - 48
+        width: setup.innerW
         height: 58
         radius: Theme.radiusLg
         color: Theme.c.surface
@@ -458,11 +470,13 @@ Item {
 
     Item {
         id: buttons
-        x: 24
-        anchors.bottom: parent.bottom
-        anchors.bottomMargin: setup.typing ? keyboard.implicitHeight + 16 : 36
-        width: parent.width - 48
-        height: 54
+        x: setup.padL
+        anchors.top: setup.splash ? head.bottom : undefined
+        anchors.topMargin: setup.splash ? (setup.landscape ? 24 : 36) : 0
+        anchors.bottom: setup.splash ? undefined : parent.bottom
+        anchors.bottomMargin: setup.splash ? 0 : (setup.typing ? keyboard.implicitHeight + 16 : setup.padB)
+        width: setup.innerW
+        height: 56
         ObButton {
             visible: setup.step > 0
             semanticId: "setup-back"
@@ -474,17 +488,29 @@ Item {
         }
         ObButton {
             semanticId: "setup-next"
-            anchors.right: parent.right
-            width: setup.step === 0 ? parent.width : parent.width - 124
+            anchors.right: setup.splash ? undefined : parent.right
+            anchors.horizontalCenter: setup.splash ? parent.horizontalCenter : undefined
+            width: setup.splash ? Math.min(parent.width, 340) : parent.width - 124
             height: parent.height
             kind: "primary"
             enabled_: !setup.busy && (setup.step !== 5 || setup.fingerDone || setup.fingerError)
-            text: setup.step === 0 ? "Set up this phone" : setup.step === 6 ? "Finish"
+            text: setup.step === 0 ? "Get started" : setup.step === 6 ? "Finish"
                 : setup.step === 5 && !setup.fingerDone && !setup.fingerError ? "Touch sensor to enrol"
                 : setup.step === 5 && setup.fingerError ? "Continue with PIN"
                 : setup.step === 1 && setup.ssid === "" ? "Skip for now" : setup.step === 1 && !setup.wifiJoined ? "Connect" : "Continue"
             onClicked: setup.next()
         }
+    }
+
+    Text {
+        visible: setup.step === 0
+        anchors.horizontalCenter: parent.horizontalCenter
+        anchors.top: buttons.bottom
+        anchors.topMargin: 14
+        text: "English (United Kingdom)"
+        color: Theme.c.muted
+        font.family: Theme.font
+        font.pixelSize: Theme.textSm
     }
 
     TouchKeyboard {
