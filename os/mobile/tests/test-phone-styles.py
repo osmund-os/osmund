@@ -25,6 +25,8 @@ W, H = 480, 1040
 PROBE = """    IpcHandler { target: "t"
         function at(): string { return (root.locked ? "locked" : root.panel === "" ? "home" : root.panel === "settings" && settingsPanel.page !== "root" ? settingsPanel.page : root.panel) + (appsPanel.typing ? "+keys" : ""); }
         function go(p: string): void { root.panel = p; }
+        function home(): string { return home.describe(); }
+        function back(): void { root.goBack(); }
         function found(): string { return String(appsPanel.shown.length) + " " + String(appsPanel.wanted); }
     }
 """
@@ -82,6 +84,24 @@ class Finger:
     def tap(self, x, y):
         self.swipe(x, y, x, y)
 
+    def pick_up(self, x, y):
+        """Holds until the menu is there, then the tile comes along."""
+        self.move(x, y)
+        time.sleep(0.05)
+        self.button(True)
+        time.sleep(0.7)
+
+    def carry(self, x, y, to_x, to_y):
+        for k in range(1, 13):
+            self.move(x + (to_x - x) * k / 12, y + (to_y - y) * k / 12)
+            time.sleep(0.015)
+
+    def drag(self, start, end, rest=0.1):
+        self.pick_up(*start)
+        self.carry(*start, *end)
+        time.sleep(rest)
+        self.button(False)
+
 
 def check_helper():
     with tempfile.TemporaryDirectory() as home:
@@ -119,6 +139,87 @@ STEPS = {
                ("open apps button", (400, 1014), "recents"), ("the same again", (400, 1014), "home"),
                ("no side swipe with buttons", (4, 300, 160, 300), "home")],
 }
+
+
+# Where a cell of home is, and where the places in the dock are
+CELLS = {"osmund": (4, 546, 112), "ios": (4, 52, 112), "android": (5, 52, 100)}
+DOCK = {"ios": 954, "android": 885}
+
+
+def cell(style, x, y):
+    columns, top, high = CELLS[style]
+    return round(12 + (x + 0.5) * 456 / columns), round(top + (y + 0.4) * high)
+
+
+def arrange(style, finger, call, saved):
+    """Moves things about on home the way a hand does, and looks at what home says it holds."""
+    def home():
+        text = call("home")
+        tiles = dict(reversed(t.rsplit("@", 1)) for t in text.split("; ") if "@" in t)
+        return {k.split(" ")[0]: v for k, v in tiles.items()}, next((t[5:].split(",") for t in text.split("; ") if t.startswith("dock:")), []), text.split("; menu ")[1]
+
+    def until(what, check):
+        end = time.time() + 4
+        while not check(*(now := home())):
+            assert time.time() < end, f"{style}: {what}: {now}"
+            time.sleep(0.1)
+        time.sleep(0.3)
+        return now
+
+    tiles, dock, _ = until("home at first", lambda t, d, m: len(t) > 4)
+    low = max(int(k.split(",")[2]) for k in tiles)
+    a, b = [k for k in sorted(tiles) if int(k.split(",")[2]) == low][:2]
+    (ax, ay), (bx, by) = [tuple(map(int, k.split(",")[1:])) for k in (a, b)]
+    # The OSmund style's twelve apps fill its page
+    free = next(((x, y) for y in range(low + 1 if style == "ios" else 0, 7) for x in range(CELLS[style][0]) if (x, y) not in taken(call("home"))), None) if style != "osmund" else None
+
+    # Back while a tile is in the hand: it stays where it was, and no page opens
+    finger.pick_up(*cell(style, ax, ay))
+    until("the menu of a held app", lambda t, d, m: m.startswith("Open"))
+    finger.carry(*cell(style, ax, ay), 240, 500)
+    call("back")
+    finger.carry(240, 500, 240, 200)
+    finger.button(False)
+    assert until("Back during a drag", lambda t, d, m: m == "closed")[0] == tiles and call("at") == "home", f"{style}: Back during a drag moved something"
+
+    if free:
+        finger.drag(cell(style, ax, ay), cell(style, *free))
+        until("moved to a free place", lambda t, d, m: t.get(f"0,{free[0]},{free[1]}") == tiles[a] and a not in t)
+        finger.drag(cell(style, *free), cell(style, ax, ay))
+        until("and back", lambda t, d, m: t == tiles)
+    # Onto another app: a folder, which opens, and from which one is taken out
+    finger.drag(cell(style, ax, ay), cell(style, bx, by))
+    until("a folder", lambda t, d, m: t.get(b, "").startswith("folder:") and a not in t)
+    assert call("at") == "home"
+    if dock:
+        first = dock[0]
+        wide = 456 / len(dock)
+        # Full: takes no more. One out makes room
+        finger.drag((round(12 + wide / 2), DOCK[style]), cell(style, ax, ay))
+        until("out of the dock", lambda t, d, m: first not in d and a in t)
+        finger.drag(cell(style, ax, ay), (round(12 + wide / 2), DOCK[style]))
+        until("into the dock", lambda t, d, m: first in d and a not in t)
+    # An empty place
+    x, y = cell(style, ax, ay)
+    finger.pick_up(x, y)
+    finger.button(False)
+    until("the menu of an empty place", lambda t, d, m: m == "Add apps; Widgets; Settings; Put the usual apps back")
+    call("back")
+    until("Back closes it", lambda t, d, m: m == "closed")
+    kept = json.loads(saved.read_text())
+    assert kept["schema"] == "osmund.home-grid/v1" and any(i["kind"] == "folder" for i in kept["phone"]["screens"][style]["items"]), kept
+
+
+def taken(text):
+    """The cells of the first page that something is on."""
+    out = set()
+    for t in text.split("; "):
+        if "@" in t:
+            place, size = t.rsplit("@", 1)[1].split(" ")
+            page, x, y = map(int, place.split(","))
+            w, h = map(int, size.split("x"))
+            out |= {(x + i, y + k) for i in range(w) for k in range(h) if page == 0}
+    return out
 
 
 def drive(style, shell):
@@ -179,11 +280,12 @@ def drive(style, shell):
                         if subprocess.run(["grim", "-s", "1", str(pathlib.Path(os.environ["PICTURES"]) / name)], env=env).returncode == 0:
                             break
                         time.sleep(0.1)
+            arrange(style, finger, call, tmp / ".config/osmund/home-grid.json")
         finally:
             for p in reversed(up):
                 p.kill()
                 p.wait()
-    print(f"OK: {style}: {len(STEPS[style])} taps and swipes")
+    print(f"OK: {style}: {len(STEPS[style])} taps and swipes, and home rearranged")
 
 
 if __name__ == "__main__":

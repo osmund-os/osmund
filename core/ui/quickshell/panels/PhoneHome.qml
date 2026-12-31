@@ -62,6 +62,7 @@ Item {
     function add(id) { return grid.addApp(id); }      // false when home is full
     function remove(id) { grid.removeApp(id); }
     function cancel() { return grid.cancel(); }       // Back and Home: a drag or menu under way
+    function describe() { return grid.describe() + "; menu " + grid.menu.describe(); }
     readonly property var usualDock: Theme.phoneOsmund ? [] : home.builtIn.slice(0, Theme.phoneDockApps).map(a => a.id)
     // Until someone changes it: iOS with its two cards on top, Android with the date there and the apps at the thumb
     readonly property var usual: {
