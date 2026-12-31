@@ -385,14 +385,17 @@ diff -urN a/drivers/input/touchscreen/s6sy79x.c b/drivers/input/touchscreen/s6sy
 +	u8 ev[S6SY_EVENT_SIZE];
 +	int ret, tries;
 +
-+	gpiod_set_value_cansleep(ts->reset, 1);
 +	ret = regulator_bulk_enable(ARRAY_SIZE(ts->supplies), ts->supplies);
 +	if (ret)
 +		return ret;
 +	ts->running = true;
-+	usleep_range(10000, 11000);
++	msleep(10);
 +	gpiod_set_value_cansleep(ts->reset, 0);
-+	msleep(70);
++	msleep(10);
++	gpiod_set_value_cansleep(ts->reset, 1);
++	msleep(10);
++	gpiod_set_value_cansleep(ts->reset, 0);
++	msleep(80);
 +
 +	for (tries = 0; tries < 10; tries++) {
 +		ret = s6sy_read(ts, S6SY_READ_ONE_EVENT, ev, sizeof(ev));
