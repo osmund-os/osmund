@@ -48,9 +48,11 @@ Item {
         border.color: Theme.focusRing
     }
 
+    HomeFace { visible: !!tile.home.face && tile.item.kind === "app"; width: parent.width; home: tile.home; app: tile.app || ({ id: tile.item.id, name: tile.item.id }); badge: tile.badge; pressed: tile.home.pressedKey === tile.item.key }
+
     // App or folder: a plate with its name below
     Item {
-        visible: !tile.isWidget
+        visible: !tile.isWidget && !(tile.home.face && tile.item.kind === "app")
         anchors.fill: parent
         Rectangle {
             id: plateBox

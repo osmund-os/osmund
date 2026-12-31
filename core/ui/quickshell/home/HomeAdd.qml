@@ -11,12 +11,12 @@ Item {
         const out = [];
         if (!sheet.visible) return out;
         const said = field.text.toLowerCase();
-        for (let i = 0; i < Widgets.LIST.length; i++) {
+        for (let i = 0; i < Widgets.LIST.length && sheet.only !== "app"; i++) {
             const w = Widgets.LIST[i];
             if (w.name.toLowerCase().indexOf(said) >= 0) out.push({ kind: "widget", id: w.id, name: w.name, glyph: w.glyph, note: "Widget" });
         }
         const apps = sheet.home.apps;
-        for (let i = 0; i < apps.length; i++) {
+        for (let i = 0; i < apps.length && sheet.only !== "widget"; i++) {
             const a = apps[i];
             if (String(a.name).toLowerCase().indexOf(said) >= 0 && !sheet.home.isOnHome(String(a.id))) out.push({ kind: "app", id: String(a.id), name: a.name, icon: a.icon || "", glyph: a.glyph || "", note: "App" });
         }
@@ -24,7 +24,8 @@ Item {
     }
     property string said: ""           // what came of the last one
     visible: false
-    function show() { field.text = ""; sheet.said = ""; sheet.visible = true; field.input.forceActiveFocus(); }
+    property string only: ""           // "app" or "widget"
+    function show(only) { sheet.only = only || ""; field.text = ""; sheet.said = ""; sheet.visible = true; field.input.forceActiveFocus(); }
     function close() { sheet.visible = false; sheet.home.takeKeys(); }
     function add(row) {
         const done = row.kind === "widget" ? sheet.home.addWidget(row.id) : sheet.home.addApp(row.id);
@@ -47,7 +48,7 @@ Item {
         Accessible.name: "Add to home"
         Keys.onEscapePressed: sheet.close()
         MouseArea { anchors.fill: parent }
-        ObField { id: field; x: Theme.pad; y: Theme.pad; width: parent.width - 2 * Theme.pad; placeholder: "Find an app or widget"; semanticId: "home-add-search" }
+        ObField { id: field; x: Theme.pad; y: Theme.pad; width: parent.width - 2 * Theme.pad; placeholder: sheet.only === "app" ? "Find an app" : sheet.only === "widget" ? "Find a widget" : "Find an app or widget"; semanticId: "home-add-search" }
         Flickable {
             id: scroll
             anchors.fill: parent

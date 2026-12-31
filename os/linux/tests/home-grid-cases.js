@@ -71,6 +71,13 @@ function check(G) {
     is("and stays when only tiles change", G.readDock(G.write(docked, "phone", "", big), "phone", ""), ["a", "b"]);
     is("an odd one", G.readDock(JSON.stringify({ schema: G.SCHEMA, phone: { dock: [1, "a", "a", null, ""] } }), "phone", ""), ["a"]);
 
+    // The phone's three styles are arranged each on its own, and start from the old list
+    const ios = G.write(two, "phone", "ios", big, ["a"]);
+    is("a style of its own", [spots(G.read(ios, "", "phone", "ios", 4, 3)), G.readDock(ios, "phone", "ios"), G.read(ios, "", "phone", "android", 5, 3), spots(G.read(ios, old, "phone", "android", 5, 3)), spots(G.read(ios, "", "phone", "", 4, 3))], [spots(big), ["a"], null, "t1@0,0,0 1x1 t2@0,1,0 1x1", spots(home)]);
+    is("the old list's dock", [G.olderDock(old, 1), G.olderDock("{}", 4), spots(G.tidy(G.without(G.read("", old, "phone", "", 4, 3), ["dialer"]), 4, 3))], [["dialer"], null, "t2@0,1,0 1x1"]);
+    is("damaged or not", [G.isDamaged(""), G.isDamaged("{"), G.isDamaged("[1]"), G.isDamaged("{}"), G.isDamaged(two), G.isDamaged("{\"schema\":\"osmund.home-grid/v9\"}")], [false, true, true, true, false, false]);
+    is("from the bottom", spots(G.tidy(G.fromBottom([{ kind: "app", id: "a", page: 0, x: 1, y: -1 }], 3), 4, 3)), "t1@0,1,2 1x1");
+
     // Many random changes, never a tile over another and never one lost
     let list = [], seed = 7, made = 0;
     for (let n = 0; n < 300; n++) {

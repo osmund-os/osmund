@@ -18,7 +18,7 @@ Item {
     readonly property var rows: {
         const out = [];
         const it = menu.item;
-        if (!it) return [{ id: "add", name: "Add apps and widgets" }];
+        if (!it) return [{ id: "add", name: "Add apps" }, { id: "widgets", name: "Widgets" }].concat(menu.home.emptyRows, [{ id: "usual", name: "Put the usual apps back" }]);
         if (menu.sizes) {
             const all = Rules.sizesFor(menu.home.columns, menu.home.rows);
             for (let i = 0; i < all.length; i++) out.push({ id: "size-" + all[i].id, name: all[i].name + "  " + all[i].w + " × " + all[i].h, on: all[i].w === it.w && all[i].h === it.h });
@@ -32,7 +32,7 @@ Item {
             if (it.kind === "app" && menu.home.dock.length < menu.home.dockMost) out.push({ id: "dock", name: "Move to the dock" });
         }
         out.push({ id: "remove", name: "Remove from home" });
-        if (it.kind === "app" && menu.home.canUninstall && menu.home.appNamed(it.id) && !menu.home.appNamed(it.id).glyph) out.push({ id: "uninstall", name: "Uninstall…", danger: true });
+        if (it.kind === "app" && menu.home.canUninstall && menu.home.appNamed(it.id) && !menu.home.appNamed(it.id).glyph && !menu.home.appNamed(it.id).own) out.push({ id: "uninstall", name: "Uninstall…", danger: true });
         return out;
     }
     visible: false
@@ -47,7 +47,10 @@ Item {
         const key = menu.key, it = menu.item, home = menu.home, inDock = menu.inDock;
         if (id === "sizes") { menu.sizes = true; menu.at = 0; return; }
         menu.close();
-        if (id === "add") home.chooser.show();
+        if (id === "add") home.chooser.show("app");
+        else if (id === "widgets") home.chooser.show("widget");
+        else if (id === "usual") home.putUsualBack();
+        else if (!it) home.emptyChosen(id);
         else if (id === "open") home.open(it);
         else if (id === "move") home.startMoving(key);
         else if (id === "dock") home.keep(Rules.remove(home.items, key), Rules.dockPut(home.dock, it.id, 99, home.dockMost));

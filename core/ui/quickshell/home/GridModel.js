@@ -129,15 +129,20 @@ function join(items, key, onto, name) {
 }
 // Takes an app out of a folder and gives it a tile of its own. A folder with one app left becomes that app.
 function takeOut(items, key, id, columns, rows) {
+    const folder = find(items, key);
+    const left = leaveFolder(items, key, id);
+    return left === null ? null : add(left, { kind: "app", id: id, w: 1, h: 1 }, columns, rows, folder.page);
+}
+// The same without a tile for it. Null when it isn't in there.
+function leaveFolder(items, key, id) {
     const out = copyAll(items);
     const folder = find(out, key);
     if (!folder || folder.kind !== "folder" || folder.apps.indexOf(id) < 0) return null;
     const left = [];
     for (let i = 0; i < folder.apps.length; i++) if (folder.apps[i] !== id) left.push(folder.apps[i]);
     folder.apps = left;
-    const page = folder.page;
     if (left.length === 1) { folder.kind = "app"; folder.id = left[0]; delete folder.apps; delete folder.name; }
-    return add(out, { kind: "app", id: id, w: 1, h: 1 }, columns, rows, page);
+    return left.length ? out : remove(out, key);
 }
 
 function add(items, item, columns, rows, fromPage) {
@@ -221,13 +226,13 @@ function tidy(list, columns, rows) {
 }
 
 // Reads what is saved for a form ("phone" or "desktop") and screen. Null when nothing is, so the usual
-// apps can be shown. `older` is the list the phone's home kept before there was a grid.
+// apps can be shown. A phone's "screens" are its styles: each is arranged on its own. `older` is the list the phone's home kept before there was a grid.
 function read(text, older, form, screen, columns, rows) {
     let doc = null;
     try { doc = JSON.parse(text); } catch (e) { doc = null; }
     if (doc && doc.schema === SCHEMA && doc[form]) {
         const part = doc[form];
-        const own = part.screens && part.screens[screen] ? part.screens[screen] : part;
+        const own = part.screens && part.screens[screen] ? part.screens[screen] : form === "phone" && screen ? {} : part;
         if (Array.isArray(own.items)) return tidy(own.items, columns, rows);
     }
     if (form !== "phone") return null;
@@ -243,7 +248,7 @@ function write(text, form, screen, items, dock) {
     if (doc && typeof doc.schema === "string" && doc.schema !== SCHEMA && doc.schema.indexOf("osmund.home-grid/") === 0) return null;
     if (!doc || typeof doc !== "object" || doc.schema !== SCHEMA) doc = { schema: SCHEMA };
     const part = doc[form] && typeof doc[form] === "object" ? doc[form] : {};
-    if (form === "desktop" && screen) {
+    if (screen) {
         const screens = part.screens && typeof part.screens === "object" ? part.screens : {};
         const own = screens[screen] && typeof screens[screen] === "object" ? screens[screen] : {};
         own.items = items;
@@ -251,9 +256,9 @@ function write(text, form, screen, items, dock) {
         screens[screen] = own;
         part.screens = screens;
         // A screen nobody arranged starts like the one arranged last
-        part.items = items;
+        if (form === "desktop") part.items = items;
     } else part.items = items;
-    if (dock) part.dock = dock;
+    if (dock && !screen) part.dock = dock;
     doc[form] = part;
     return JSON.stringify(doc, null, 1) + "\n";
 }
@@ -276,9 +281,37 @@ function readDock(text, form, screen) {
     try { doc = JSON.parse(text); } catch (e) { doc = null; }
     if (!doc || doc.schema !== SCHEMA || !doc[form]) return null;
     const part = doc[form];
-    const own = part.screens && part.screens[screen] ? part.screens[screen] : part;
+    const own = part.screens && part.screens[screen] ? part.screens[screen] : form === "phone" && screen ? {} : part;
     if (!Array.isArray(own.dock)) return null;
     const out = [];
     for (let i = 0; i < own.dock.length && out.length < 12; i++) if (typeof own.dock[i] === "string" && own.dock[i] !== "" && out.indexOf(own.dock[i]) < 0) out.push(own.dock[i]);
+    return out;
+}
+
+// Something is in the file, and it isn't a layout: worth keeping aside before a new one is written.
+function isDamaged(text) {
+    if (String(text || "").trim() === "") return false;
+    let doc = null;
+    try { doc = JSON.parse(text); } catch (e) { return true; }
+    return !doc || typeof doc !== "object" || typeof doc.schema !== "string" || doc.schema.indexOf("osmund.home-grid/") !== 0;
+}
+// The old list with its first apps in the dock, where that phone showed them.
+function olderDock(older, most) {
+    let doc = null;
+    try { doc = JSON.parse(older); } catch (e) { doc = null; }
+    if (!doc || doc.version !== 1 || !Array.isArray(doc.items)) return null;
+    const out = [];
+    for (let i = 0; i < doc.items.length && out.length < most; i++) if (doc.items[i] && doc.items[i].kind === "app" && typeof doc.items[i].id === "string") out.push(doc.items[i].id);
+    return out;
+}
+function without(items, ids) {
+    const out = [];
+    for (let i = 0; i < items.length; i++) if (items[i].kind !== "app" || ids.indexOf(items[i].id) < 0) out.push(items[i]);
+    return out;
+}
+// Places counted from the bottom (y: -1 is the last row) made into real ones.
+function fromBottom(list, rows) {
+    const out = [];
+    for (let i = 0; i < list.length; i++) { const it = copyOf(list[i]); if (it.y < 0) it.y = Math.max(0, rows + it.y); out.push(it); }
     return out;
 }
