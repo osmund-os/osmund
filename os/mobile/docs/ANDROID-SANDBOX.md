@@ -8,19 +8,23 @@ Each number says whether it was **measured** by us, **reported** by a source, or
 1. Run a real Android system (AOSP) in our own container. Nothing smaller runs apps like X.
 2. Write everything around it ourselves in Rust: launcher, window bridge, permission broker, installer.
 3. Build our own small AOSP image on a rented machine. This laptop cannot do it.
-4. Offer Google's apps as an optional download, as ordinary apps with no special rights. Never ship them.
-5. Do not promise the X app. It will probably refuse to log in, and nothing we build can honestly change that.
+4. **Phone, Messages, Contacts and the modem stay outside Android**, as OSmund's own apps. Android has no modem, no
+   dialler and no text app.
+5. Offer Google's apps as an optional download, as ordinary apps with no special rights. Never ship them.
+6. Do not promise the X app. It will probably refuse to log in, and nothing we build can honestly change that.
    The x.com web app already on the phone is the dependable way to use X.
 
-**State today:** the outer container works on the phone's own kernel in an emulator. No Android system, no APK and no
-Android window has been run yet.
+**Settled on 31 December 2026:** AOSP (framework, ART, WebView) is accepted as the part that is not ours. `unsafe`
+Rust is allowed in the launcher's `src/sys.rs` and its two test programs, and CI names exactly those three files.
+
+**State today:** LABSTATE
 
 ## What can be ours and what cannot
 
 The rule is that nothing in our repo is copied or adapted from another project, and new programs are ours, in Rust
 or Bloodlang. Waydroid, ATL, GrapheneOS, redroid and scrcpy were read about for this document; no code was taken.
 
-### Cannot be ours: Jordan to decide
+### Cannot be ours
 
 | Part | Why | Licence |
 | :--- | :--- | :--- |
@@ -31,7 +35,6 @@ or Bloodlang. Waydroid, ATL, GrapheneOS, redroid and scrcpy were read about for 
 | Google Play services and Play Store | Closed, and many apps need them | Google's, not redistributable |
 | The apps, X included | Closed | Their owners' |
 
-If AOSP is not acceptable, the answer is web apps only. There is no third way that runs the X app.
 AOSP can stay outside our repo: we would keep a build recipe and our own patches, and the image would be a separate
 download carrying AOSP's licence notices.
 
@@ -40,23 +43,73 @@ download carrying AOSP's licence notices.
 | Part | How it should work | State |
 | :--- | :--- | :--- |
 | Container launcher | Separate users, files, processes, network and binder for Android | **Built and tested**, see below |
-| Window bridge | Each app gets its own virtual display in Android. One host process per app shows it as one Wayland window | Design |
+| Window bridge | Each app gets its own virtual display in Android. One host process per app shows it as one Wayland window | **Host side built and tested** with a stand-in for Android. Android's side is not written |
 | Install flow | Read the APK's name, icon and signer, show the permissions, install, write a `.desktop` file | Design |
-| Permission broker | Host service that holds camera, microphone, location, files and contacts. Android's side asks it; the phone shows our dialog | Design |
-| Notifications, share, clipboard | Small messages through the broker. Clipboard only moves for the app in front | Design |
-| Back gesture | `phone-apps back` sends Android's Back key to the bridge, and goes home only if the app has nothing to go back to | Design |
-| Freezer | See below | Container part tested |
+| Broker | Decides what an app's request may do: calls, texts, contacts, shares, notifications, clipboard. Camera, microphone, location and files come later | **Rules built and tested**. Not yet connected to our apps |
+| Back gesture | `phone-apps back` asks the app first, and goes home only if it has nothing to go back to, or does not answer within a second | **Built and tested** with the stand-in |
+| Freezer | See below | **Built and tested** with the stand-in |
 
-Two facts in our code shape this:
+Two facts in our code shaped this:
 
 - `phone-apps` keeps one entry **per window process**. If one process drew all Android windows, they would be one
-  recents entry. So the bridge must be one process per app, with its own `app_id`.
+  recents entry. So the bridge is one process per app, with its own `app_id` (`android.` and the package name).
 - `phone-apps` freezes a window's process and its children. An Android app is not a child of its bridge, so that alone
-  would freeze the picture and leave the app running. The bridge has to pass the freeze on. An app in the background is
-  frozen inside Android, using the kernel's `BINDER_FREEZE` so messages are not lost. When no Android app is wanted,
-  the whole container is frozen. A frozen container receives no push messages, so that must be a visible choice.
+  would freeze the picture and leave the app running. So `phone-apps` now asks the bridge first, the bridge asks
+  Android, and only when Android says the app has stopped is the window frozen too. An app that will not stop is never
+  shown as frozen. Inside Android, stopping an app should use the kernel's `BINDER_FREEZE`, so messages are not lost.
+
+When no Android app is wanted, the whole container can be frozen. It then receives no push messages, so that must be a
+visible choice.
 
 One virtual display per app is known to work: scrcpy opens a single app in its own window that way [2].
+
+### How a window works
+
+1. Android's window service connects to one socket, `/dev/osmund-window`, once for each app. The bridge checks with the
+   kernel that it really is that service, and starts a window process for it.
+2. The window appears at once in OSmund's dark blue, so a slow app still shows that it was opened.
+3. Android draws in shared memory and hands it over. The compositor reads the same memory; nothing is copied. Memory
+   that could shrink later is refused, because it could crash the compositor.
+4. The bridge sends touches, size and scale, "draw the next frame", Back, freeze and close.
+
+Not done: typing (it needs the phone keyboard's text protocol), GPU buffers, turning the phone, pop-up windows, and
+sizes that are not whole multiples.
+
+## Phone, Messages, Contacts and the modem stay ours
+
+**What our image leaves out:** the radio service (`rild`), the telephony provider and service, the dialler and the
+messaging app, and the "this device has a phone" flag. Apps then treat it like a Wi-Fi tablet. The redroid image starts
+`rild`, so leaving it out is a real change to make.
+
+**What the container cannot reach:** no modem device, no system bus and so no ModemManager. A test lists everything in
+`/dev` inside the sandbox and fails if anything is added.
+
+**How Android apps still work with our apps.** A small link app of ours inside Android receives these requests and
+passes them to the broker on the host. It would be a Rust native activity, so no Java is needed for it.
+
+| An app does this | What happens |
+| :--- | :--- |
+| Opens a `tel:` link, or asks to call | Our Phone app opens with the number filled in. The person presses Call |
+| Number contains `*` or `#` | The same, but marked as a code, because codes can change settings at the phone company. Phone must say so |
+| Opens an `sms:` link, with or without text | Our Messages app opens with a draft. The person presses Send |
+| Asks the person to choose a contact | Our picker opens. The app gets only the choice, and only the detail it asked for |
+| Reads the whole contact list | It sees only contacts the owner has chosen for it. By default the list is empty |
+| Shares text or files | Our share sheet opens. Files travel as open handles, never as paths |
+| Shows a notification | It appears with ours, marked with the app. No app can replace or remove another's |
+| Copies or pastes | Works for the app on screen only |
+
+Rules the code enforces (`osmund-android-bridge/src/broker.rs`):
+
+- **There is no "call" or "send" outcome at all.** The code has no way to say it, so no mistake in it can place a call.
+- Only the app on screen can open something or use the clipboard. Nothing jumps up from the background.
+- Numbers are checked, long texts are cut, and characters that disguise text are removed.
+
+**What will not work, by design:** apps that read a text by themselves to confirm a phone number, apps that read your
+number or SIM, and apps that want to be the main dialler or text app. Codes have to be typed or pasted.
+
+**Still to do:** Phone and Messages are being built on another branch. They need to accept "open with this number" and
+"open with this draft", and nothing in the broker is connected to them yet. Which app is on screen must come from
+`phone-apps`, not from Android.
 
 ## The three routes
 
@@ -77,8 +130,7 @@ not a route to X.
 
 **redroid:** made for containers, but its instructions use `--privileged` [4], which removes the protection we want.
 
-**Recommendation:** our own image. Before renting a machine, boot a published image once under our launcher as a lab
-test. That tells us what must change in Android, and nothing from it is kept.
+**Recommendation:** our own image. A published one was started once as a lab test, and nothing from it is kept.
 
 ## Will the X app work?
 
@@ -182,6 +234,7 @@ day at a time, and again for each monthly security update.
 | Wall | Built |
 | :--- | :--- |
 | Own user range: 100,000 numbers from 1,900,000,000. Linux's usual 65,536 are too few, because Android goes up to 99,999 | Yes |
+| No modem, camera, sound, input or graphics device, and no system bus | Yes |
 | Own files, processes, network, messages, host name and control group | Yes |
 | Only the image (read only) and Android's data. No home folder; `/sys` holds only processor facts | Yes |
 | No setuid: the launcher is started by a system service, and setuid files do nothing inside | Yes |
@@ -198,6 +251,8 @@ What this does **not** give:
   given to a container separately. Inside, apps are kept apart by user numbers, Android's permissions and filters only.
 - **AppArmor is not active either.** It is built in, but `CONFIG_LSM` does not list it.
 - `mount` and `setns` stay allowed, because Android's init needs them.
+- Android's root keeps most capabilities, because its services stop without them. They count only inside its own user
+  range. Loading modules, raw hardware, making devices, tracing and BPF are taken away.
 
 ### Kernel changes to make
 
@@ -210,38 +265,34 @@ What this does **not** give:
 
 Already there: binder with binderfs, all namespaces, seccomp, Landlock, memfd, dma-buf heaps, 4K pages and the freezer.
 
-Known clashes with Android 16 on a normal Linux kernel, reported by others [16]: its network loader checks the kernel
-version, wants `bpf` (which our filter refuses), and reboots Android on failure; and its shared memory expects a
-patch only Android kernels have. Android's packaged modules (APEX) also want loop devices, which a container does not
-get, so our image must unpack them when it is built. **Expect Android not to boot unchanged.**
+LABSECTION
 
 ## What was proved
 
-`os/mobile/crates/osmund-android-sandbox` is our own Rust. Its only outside code is the standard `libc` crate, for the
-kernel's numbers. `tests/test-android-sandbox-vm.sh KERNEL` starts the phone's exact kernel image in an emulator and
-runs the launcher as real root, with a test program in place of Android:
+Everything is our own Rust. The only outside code is the standard `libc` crate, for the kernel's numbers.
 
-- 63 of 63 checks pass. Eight of them run the same probe outside first, to show the checks can fail.
-- Two containers each ran their own binder at the same time. A message was sent and answered, and the kernel gave the
-  true user number of the sender, which is what the permission broker will rely on.
-- One pretend app could not read another's files or see other processes.
-- Freeze, continue, stop, the memory limit, and a socket for the window bridge all work.
-- The test found a real fault, now fixed: killing the launcher would have left Android running.
+**The container:** `tests/test-android-sandbox-vm.sh KERNEL` runs the launcher as real root on the phone's exact kernel
+image, in an emulator. **74 of 74 checks pass.** They cover the walls listed above, two containers with their own
+binder at once, the true sender of a message, freezing, limits, and what happens when the launcher is killed. The same
+probe runs outside first, to show the checks can fail.
 
-Not proved: Android starting, any APK, windows, graphics, network, sound, real speed or memory, or anything on the phone.
+**The windows:** `tests/test-android-windows.py` uses a real Sway and the phone's real `phone-apps`, with a stand-in for
+Android. **All 26 checks pass.** They cover separate windows and recents entries, colours, touch, Back, freezing and
+waking, an app that plays sound, one that ignores everything, closing, crashing, and broken or hostile messages.
 
-**One rule clash to settle:** CI refuses any `unsafe` code under `os/mobile/crates`. Asking the kernel for namespaces and
-filters is not possible without it. It is confined to `src/sys.rs`, plus the two test programs. CI will fail on
-this branch until that check allows those files. The check was left as it is.
+**The broker:** unit tests for every rule in the table above.
+
+Not proved: any APK, a real Android window, graphics, network, sound, typing, real speed or memory, or anything on the
+phone. The changed `phone-apps` has not run on the phone either.
 
 ## Next steps
 
-1. Decide on AOSP as the part that is not ours, and on the `unsafe` exception.
-2. Boot a published AOSP image once under this launcher on the laptop, as a throwaway test, and list what breaks.
-3. Write the window bridge with a stand-in for Android, so windows, recents, back and freezing can be tested early.
+1. Turn on `CONFIG_USERFAULTFD` in the phone's kernel.
+2. Rent the build machine and build the first image with the changes listed under "What broke".
+3. Write Android's side: the window service first, then the link app.
+4. Connect the broker to Phone and Messages when that branch lands.
 
-Then turn on the kernel options, rent the build machine, and build the first image. The current `android-apps` helper
-still installs Waydroid and should be replaced once an image starts.
+The current `android-apps` helper still installs Waydroid and should be replaced once an image starts.
 
 ## Sources
 

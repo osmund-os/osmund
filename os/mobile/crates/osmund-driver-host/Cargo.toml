@@ -1,0 +1,14 @@
+[package]
+name = "osmund-driver-host"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+homepage.workspace = true
+repository.workspace = true
+description = "Runs a phone maker's own hardware services in a closed box, and gives OSmund one small bridge for each kind."
+
+[dependencies]
+osmund-android-sandbox = { path = "../osmund-android-sandbox" }
+
+[lints]
+workspace = true

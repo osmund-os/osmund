@@ -1,10 +1,15 @@
 //! osmund-android-sandbox: starts, freezes and stops the Android container.
 
-use osmund_android_sandbox::{cgroup::Group, launch, policy::Policy};
+use osmund_android_sandbox::{
+    cgroup::Group,
+    launch,
+    policy::{Device, Policy},
+};
 use std::path::Path;
 
 const USAGE: &str = "Usage:
-  osmund-android-sandbox run NAME --image DIR --data DIR [--memory MB] [--window SOCKET] -- PROGRAM [ARGS]
+  osmund-android-sandbox run NAME --image DIR --data DIR [--memory MB] [--window SOCKET]
+      [--device /dev/NAME:USER ...] -- PROGRAM [ARGS]
   osmund-android-sandbox freeze|thaw|stop|state NAME";
 
 fn run(args: &[String]) -> Result<i32, String> {
@@ -30,6 +35,16 @@ fn run(args: &[String]) -> Result<i32, String> {
                 match key.as_str() {
                     "--image" => p.image = value.into(),
                     "--data" => p.data = value.into(),
+                    "--device" => {
+                        let (path, user) = value
+                            .rsplit_once(':')
+                            .ok_or("--device takes /dev/NAME:USER")?;
+                        let user = user.parse().map_err(|_| "--device takes /dev/NAME:USER")?;
+                        p.devices.push(Device {
+                            path: path.into(),
+                            user,
+                        });
+                    }
                     "--window" => p.window_socket = Some(value.into()),
                     "--memory" => {
                         p.memory_max_mb = value.parse().map_err(|_| "--memory takes a number")?

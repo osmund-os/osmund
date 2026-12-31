@@ -404,6 +404,317 @@ pub fn add_binder(control: &std::fs::File, name: &str) -> Result<()> {
     }
 }
 
+/// A new, empty folder in memory that is not attached anywhere, and may hold device nodes.
+pub fn new_folder() -> Result<OwnedFd> {
+    // SAFETY: valid C strings; every result is a new descriptor that we own.
+    unsafe {
+        let fs = check(libc::syscall(libc::SYS_fsopen, c"tmpfs".as_ptr(), 1))?;
+        let fs = OwnedFd::from_raw_fd(fs as RawFd);
+        for (key, value) in [(c"mode", c"0755"), (c"size", c"64k")] {
+            let (k, v) = (key.as_ptr(), value.as_ptr());
+            check(libc::syscall(
+                libc::SYS_fsconfig,
+                fs.as_raw_fd(),
+                1,
+                k,
+                v,
+                0,
+            ))?;
+        }
+        let none = std::ptr::null::<libc::c_char>();
+        check(libc::syscall(
+            libc::SYS_fsconfig,
+            fs.as_raw_fd(),
+            6,
+            none,
+            none,
+            0,
+        ))?;
+        let m = check(libc::syscall(libc::SYS_fsmount, fs.as_raw_fd(), 1, 0))?;
+        Ok(OwnedFd::from_raw_fd(m as RawFd))
+    }
+}
+
+/// Puts a second node for the same device in `folder`, for `user` alone.
+pub fn device_for(folder: &OwnedFd, name: &str, device: u64, user: u32) -> Result<()> {
+    let n = c(name)?;
+    let at = folder.as_raw_fd();
+    // SAFETY: valid descriptor and C string.
+    unsafe {
+        check(libc::mknodat(at, n.as_ptr(), libc::S_IFCHR | 0o600, device as _) as _)?;
+        check(libc::fchownat(at, n.as_ptr(), user, user, libc::AT_SYMLINK_NOFOLLOW) as _).map(drop)
+    }
+}
+
+/// One end of a binder: the kernel's way for Android's programs to call each other.
+pub struct Binder {
+    file: std::fs::File,
+    map: *const u8,
+}
+
+/// A call or an answer, copied out of the kernel's memory.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Letter {
+    /// Which of our objects it is for. We choose these numbers.
+    pub target: u64,
+    pub code: u32,
+    /// Nobody waits for an answer.
+    pub one_way: bool,
+    /// An answer that is only an error number.
+    pub failed: bool,
+    pub user: u32,
+    pub data: Vec<u8>,
+    /// Where in `data` the objects are.
+    pub objects: Vec<u64>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Heard {
+    Call(Letter),
+    Answer(Letter),
+    /// What we sent was taken.
+    Taken,
+    /// What we called is gone, or would not take it.
+    Gone,
+}
+
+const BINDER_MAP: usize = 1 << 20;
+const HANDLE: u32 = 0x7368_2a85;
+
+#[repr(C)]
+#[derive(Default, Clone, Copy)]
+struct Transaction {
+    target: u64,
+    cookie: u64,
+    code: u32,
+    flags: u32,
+    pid: i32,
+    user: u32,
+    size: u64,
+    objects_size: u64,
+    data: u64,
+    objects: u64,
+}
+
+impl Binder {
+    pub fn open(path: &Path) -> Result<Self> {
+        let file = std::fs::File::options().read(true).write(true).open(path)?;
+        // SAFETY: a new read-only mapping, private to this value and unmapped when it is dropped.
+        let map = unsafe {
+            libc::mmap(
+                std::ptr::null_mut(),
+                BINDER_MAP,
+                libc::PROT_READ,
+                libc::MAP_PRIVATE,
+                file.as_raw_fd(),
+                0,
+            )
+        };
+        if map == libc::MAP_FAILED {
+            return Err(Error::last_os_error());
+        }
+        let b = Self {
+            file,
+            map: map.cast(),
+        };
+        b.talk(&0x630cu32.to_ne_bytes(), &mut [])?; // this thread takes calls
+        Ok(b)
+    }
+
+    /// Becomes the one everybody finds as number 0. Only one can.
+    pub fn become_manager(&self) -> Result<()> {
+        let mut zero = 0i32;
+        // SAFETY: the request takes a pointer to one i32.
+        check(unsafe { libc::ioctl(self.file.as_raw_fd(), 0x4004_6207u32 as _, &mut zero) } as _)
+            .map(drop)
+    }
+
+    fn talk(&self, write: &[u8], read: &mut [u8]) -> Result<usize> {
+        #[repr(C)]
+        struct Exchange {
+            write_size: u64,
+            write_used: u64,
+            write: u64,
+            read_size: u64,
+            read_used: u64,
+            read: u64,
+        }
+        let mut x = Exchange {
+            write_size: write.len() as u64,
+            write_used: 0,
+            write: write.as_ptr() as u64,
+            read_size: read.len() as u64,
+            read_used: 0,
+            read: read.as_mut_ptr() as u64,
+        };
+        loop {
+            // SAFETY: matches struct binder_write_read, and both buffers outlive the call. The kernel
+            // reads what `write` points at and writes only inside `read`.
+            match check(
+                unsafe { libc::ioctl(self.file.as_raw_fd(), 0xC030_6201u32 as _, &mut x) } as _,
+            ) {
+                Err(e) if e.raw_os_error() == Some(libc::EINTR) => continue,
+                r => return r.map(|_| x.read_used as usize),
+            }
+        }
+    }
+
+    fn post(
+        &self,
+        kind: u32,
+        target: u64,
+        code: u32,
+        flags: u32,
+        data: &[u8],
+        objects: &[u64],
+    ) -> Result<()> {
+        let t = Transaction {
+            target,
+            code,
+            flags: flags | 0x10, // descriptors are welcome in the answer
+            size: data.len() as u64,
+            objects_size: size_of_val(objects) as u64,
+            data: data.as_ptr() as u64,
+            objects: objects.as_ptr() as u64,
+            ..Default::default()
+        };
+        let mut b = kind.to_ne_bytes().to_vec();
+        // SAFETY: Transaction is plain numbers without gaps.
+        b.extend(unsafe { std::mem::transmute::<Transaction, [u8; 64]>(t) });
+        self.talk(&b, &mut []).map(drop)
+    }
+
+    pub fn call(
+        &self,
+        handle: u32,
+        code: u32,
+        one_way: bool,
+        data: &[u8],
+        objects: &[u64],
+    ) -> Result<()> {
+        self.post(
+            0x4040_6300,
+            handle as u64,
+            code,
+            one_way as u32,
+            data,
+            objects,
+        )
+    }
+
+    pub fn answer(&self, data: &[u8], objects: &[u64]) -> Result<()> {
+        self.post(0x4040_6301, 0, 0, 0, data, objects)
+    }
+
+    /// Answers with only an error number.
+    pub fn answer_error(&self, error: i32) -> Result<()> {
+        self.post(0x4040_6301, 0, 0, 8, &error.to_ne_bytes(), &[])
+    }
+
+    /// Waits for something to happen. Objects that arrive are kept for as long as this binder is open.
+    pub fn listen(&self) -> Result<Vec<Heard>> {
+        let mut b = [0u8; 4096];
+        let n = self.talk(&[], &mut b)?;
+        let (mut at, mut out, mut reply) = (0, vec![], vec![]);
+        while at + 4 <= n {
+            let kind = u32::from_ne_bytes(b[at..at + 4].try_into().expect("four bytes"));
+            at += 4;
+            let size = (kind >> 16 & 0x3fff) as usize;
+            let body = b[..n]
+                .get(at..at + size)
+                .ok_or_else(|| Error::other("binder: cut short"))?;
+            at += size;
+            match kind & 0xff {
+                2 | 3 if size >= size_of::<Transaction>() => {
+                    // SAFETY: at least 64 bytes of plain numbers, just checked, read unaligned.
+                    let t = unsafe { body.as_ptr().cast::<Transaction>().read_unaligned() };
+                    let letter = self.take(&t, &mut reply)?;
+                    out.push(if kind & 0xff == 2 {
+                        Heard::Call(letter)
+                    } else {
+                        Heard::Answer(letter)
+                    });
+                }
+                5 | 17 | 18 => out.push(Heard::Gone),
+                6 => out.push(Heard::Taken),
+                // Somebody begins to hold one of our objects: say yes
+                7 | 8 => {
+                    let yes = if kind & 0xff == 7 {
+                        0x4010_6308u32
+                    } else {
+                        0x4010_6309
+                    };
+                    reply.extend(yes.to_ne_bytes());
+                    reply.extend(body);
+                }
+                _ => {}
+            }
+        }
+        if !reply.is_empty() {
+            self.talk(&reply, &mut [])?;
+        }
+        Ok(out)
+    }
+
+    fn take(&self, t: &Transaction, reply: &mut Vec<u8>) -> Result<Letter> {
+        let data = self.copy(t.data, t.size)?;
+        let objects = self.copy(t.objects, t.objects_size)?;
+        let objects: Vec<u64> = objects
+            .as_chunks::<8>()
+            .0
+            .iter()
+            .map(|c| u64::from_ne_bytes(*c))
+            .collect();
+        for o in &objects {
+            let o = data
+                .get(*o as usize..)
+                .and_then(|d| d.get(..12))
+                .ok_or_else(|| Error::other("binder: bad object"))?;
+            if o[..4] == HANDLE.to_ne_bytes() {
+                for hold in [0x4004_6304u32, 0x4004_6305] {
+                    reply.extend(hold.to_ne_bytes());
+                    reply.extend(&o[8..12]);
+                }
+            }
+        }
+        // Only after its objects are held may the kernel have the memory back
+        reply.extend(0x4008_6303u32.to_ne_bytes());
+        reply.extend(t.data.to_ne_bytes());
+        Ok(Letter {
+            target: t.target,
+            code: t.code,
+            one_way: t.flags & 1 != 0,
+            failed: t.flags & 8 != 0,
+            user: t.user,
+            data,
+            objects,
+        })
+    }
+
+    fn copy(&self, from: u64, size: u64) -> Result<Vec<u8>> {
+        if size == 0 {
+            return Ok(vec![]);
+        }
+        let start = (from as usize).checked_sub(self.map as usize);
+        let inside = start.is_some_and(|s| {
+            s.checked_add(size as usize)
+                .is_some_and(|e| e <= BINDER_MAP)
+        });
+        if !inside {
+            return Err(Error::other("binder: memory that is not ours"));
+        }
+        // SAFETY: just checked to be inside our mapping, and ours until we give it back.
+        Ok(unsafe { std::slice::from_raw_parts(from as *const u8, size as usize) }.to_vec())
+    }
+}
+
+impl Drop for Binder {
+    fn drop(&mut self) {
+        // SAFETY: our own mapping, and nothing borrowed from it is left.
+        unsafe { libc::munmap(self.map.cast_mut().cast(), BINDER_MAP) };
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -4,6 +4,7 @@ members = [
     "crates/osmund-mobile",
     "crates/osmund-android-sandbox",
     "crates/osmund-android-bridge",
+    "crates/osmund-driver-host",
 ]
 
 [workspace.package]

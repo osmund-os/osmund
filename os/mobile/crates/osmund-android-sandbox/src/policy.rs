@@ -27,6 +27,45 @@ pub struct Policy {
     pub pids_max: u32,
     /// One Wayland socket, made by the window bridge. Never the compositor's own.
     pub window_socket: Option<PathBuf>,
+    /// Devices of the phone it may use, each for one user inside. Android's apps get none; a box for
+    /// a phone maker's driver gets exactly those its profile names.
+    pub devices: Vec<Device>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Device {
+    /// Directly in /dev, such as /dev/goodix_fp.
+    pub path: PathBuf,
+    pub user: u32,
+}
+
+/// Whole disks, all memory, other people's input: no profile may ask for these.
+const NEVER_DEVICES: &[&str] = &[
+    "mem", "kmem", "port", "kmsg", "sd", "sg", "bsg", "ufs", "nvme", "mmcblk", "loop", "dm-",
+    "mapper", "block", "input", "uinput", "uhid", "tty", "console", "ptmx", "pts", "kvm", "fuse",
+    "net", "vhost", "watchdog", "snapshot",
+];
+
+impl Device {
+    pub fn check(&self) -> Result<&str, String> {
+        let name = self
+            .path
+            .strip_prefix("/dev")
+            .ok()
+            .and_then(|p| p.to_str())
+            .unwrap_or("");
+        let plain = !name.is_empty()
+            && name
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"_-.".contains(&b));
+        if !plain || name.starts_with('.') || NEVER_DEVICES.iter().any(|n| name.starts_with(n)) {
+            return Err(format!("a box may not have {}", self.path.display()));
+        }
+        if self.user >= ID_COUNT {
+            return Err(format!("no user {} inside", self.user));
+        }
+        Ok(name)
+    }
 }
 
 impl Policy {
@@ -39,6 +78,7 @@ impl Policy {
             memory_max_mb: 4096,
             pids_max: 4096,
             window_socket: None,
+            devices: vec![],
         }
     }
 
@@ -52,6 +92,7 @@ impl Policy {
         if let Some(s) = &self.window_socket {
             check_plain("window socket", s)?;
         }
+        self.devices.iter().try_for_each(|d| d.check().map(drop))?;
         if self.id_base < 524_288 || self.id_base.checked_add(ID_COUNT).is_none() {
             return Err(format!("id base {} would overlap real users", self.id_base));
         }
@@ -160,6 +201,36 @@ mod tests {
             p.image = bad.into();
             assert!(p.check().is_err(), "image {bad}");
         }
+    }
+
+    #[test]
+    fn only_a_drivers_own_devices() {
+        let d = |p: &str, user| Device {
+            path: p.into(),
+            user,
+        };
+        for good in [
+            "/dev/goodix_fp",
+            "/dev/lwis-top",
+            "/dev/aoc",
+            "/dev/umts_ipc0",
+        ] {
+            d(good, 1000).check().unwrap();
+        }
+        for bad in [
+            "/dev/sda",
+            "/dev/mem",
+            "/dev/input/event0",
+            "/dev/../etc/x",
+            "/etc/passwd",
+            "/dev/",
+            "/dev/.x",
+            "/dev/ttyS0",
+            "/dev/sg0",
+        ] {
+            assert!(d(bad, 0).check().is_err(), "{bad}");
+        }
+        assert!(d("/dev/aoc", ID_COUNT).check().is_err());
     }
 
     #[test]

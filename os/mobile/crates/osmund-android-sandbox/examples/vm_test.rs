@@ -100,6 +100,20 @@ fn stop(name: &str, mut c: Child) -> i32 {
     c.wait().unwrap().code().unwrap_or(-1)
 }
 
+fn copy_all(from: &Path, to: &Path) {
+    fs::create_dir_all(to).unwrap();
+    for e in fs::read_dir(from).unwrap().flatten() {
+        let (kind, to) = (e.file_type().unwrap(), to.join(e.file_name()));
+        if kind.is_dir() {
+            copy_all(&e.path(), &to);
+        } else if kind.is_symlink() {
+            std::os::unix::fs::symlink(fs::read_link(e.path()).unwrap(), to).unwrap();
+        } else {
+            fs::copy(e.path(), to).unwrap();
+        }
+    }
+}
+
 fn set_up() {
     // Off the boot archive, which can never be let go of, onto a normal root
     let new = Path::new("/new");
@@ -119,6 +133,10 @@ fn set_up() {
     }
     for f in ["osmund-android-sandbox", "probe"] {
         fs::copy(format!("/{f}"), new.join("bin").join(f)).unwrap();
+    }
+    if Path::new("/drivers").exists() {
+        fs::copy("/osmund-driver-host", new.join("bin/osmund-driver-host")).unwrap();
+        copy_all(Path::new("/drivers"), &new.join("drivers"));
     }
     std::env::set_current_dir(new).unwrap();
     mount(".", Path::new("/"), "", libc::MS_MOVE, "").unwrap();
@@ -182,6 +200,10 @@ fn tests() -> (u32, u32) {
     fs::write("/dev/wwan0at0", "").unwrap();
     fs::create_dir_all("/run/dbus").unwrap();
     fs::write("/run/dbus/system_bus_socket", "").unwrap();
+    if Path::new("/drivers/only").exists() {
+        drivers(&mut t);
+        return (t.0, t.1);
+    }
     println!("-- control: the same probe outside the sandbox");
     fs::create_dir_all("/data").unwrap();
     fs::create_dir_all("/system").unwrap();
@@ -450,5 +472,113 @@ fn tests() -> (u32, u32) {
         get(&answers(&mut sandbox("one", &[], "id")), "euid"),
         0,
     );
+    if Path::new("/drivers").exists() {
+        drivers(&mut t);
+    }
     (t.0, t.1)
+}
+
+/// The box for a phone maker's hardware services: a stand-in for one, and the real one if the owner's
+/// files were given.
+fn drivers(t: &mut Checks) {
+    println!("-- a box for a stand-in driver");
+    let (text, said) = driver_box("/drivers/fake", "version\ncan launch\ncan idle\nmode launch on\nboost touch 80\nboost touch 9999\nversion\n");
+    for (what, line) in [
+        ("it says its version", "power: version: 5"),
+        ("it knows this", "power: can launch: yes"),
+        ("but not that", "power: can idle: no"),
+        (
+            "it is told of a launch",
+            "fake: mode 5 is true for user 90000",
+        ),
+        ("and of a touch", "fake: boost 0 for 80 ms"),
+        (
+            "nonsense stops at the bridge",
+            "power: boost touch 9999: error: unknown: \"boost touch 9999\"",
+        ),
+        (
+            "it cannot pose as the modem",
+            "fake: may add a service that is not in the profile: false",
+        ),
+    ] {
+        t.is(what, said(line), true);
+    }
+    if !said("power: version: 5") {
+        println!("{text}");
+    }
+    if Path::new("/drivers/maker").exists() {
+        println!("-- the phone maker's own power service");
+        let (_, said) = driver_box(
+            "/drivers/maker",
+            "version\ncan launch\ncan low-power\nmode heavy-drawing on\nversion\n",
+        );
+        t.is(
+            "it is here",
+            said("driver-host: android.hardware.power.IPower/default is here"),
+            true,
+        );
+        t.is("it answers our bridge", said("power: version: 7"), true);
+        t.is(
+            "it acts on what we say",
+            said("driver-host: setting vendor.powerhal.rendering=EXPENSIVE_RENDERING"),
+            true,
+        );
+    }
+}
+
+fn driver_box(image: &str, lines: &str) -> (String, impl Fn(&str) -> bool) {
+    let profile = format!("{image}/osmund/profile");
+    let asked = Command::new("/bin/osmund-driver-host")
+        .args(["devices", &profile])
+        .output()
+        .unwrap();
+    let devices = String::from_utf8(asked.stdout).unwrap();
+    let mut c = Command::new(TOOL);
+    c.args([
+        "run",
+        "driver",
+        "--image",
+        image,
+        "--data",
+        &format!("{VAR}/driver"),
+    ])
+    .args(devices.lines());
+    c.args([
+        "--",
+        "/osmund/driver-host",
+        "box",
+        "/osmund/profile",
+        "power",
+    ]);
+    let began = Instant::now();
+    let mut c = c
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut to = c.stdin.take().unwrap();
+    for l in lines.lines() {
+        std::io::Write::write_all(&mut to, format!("{l}\n").as_bytes()).unwrap();
+    }
+    // Its last line answers "version" for the second time. Then a moment to act on what it was told,
+    // which nothing answers, before the box ends
+    let mut out = std::io::BufReader::new(c.stdout.take().unwrap());
+    let (mut text, mut versions) = (String::new(), 0);
+    while versions < 2 && std::io::BufRead::read_line(&mut out, &mut text).unwrap() > 0 {
+        println!("  | {}", text.lines().last().unwrap());
+        versions += text.lines().last().unwrap().starts_with("power: version") as u32;
+    }
+    pause(2000);
+    drop(to);
+    out.read_to_string(&mut text).unwrap();
+    let o = c.wait_with_output().unwrap();
+    println!(
+        "TIME driver box: {} ms, ended {:?}",
+        began.elapsed().as_millis(),
+        o.status.code()
+    );
+    text += &String::from_utf8_lossy(&o.stderr);
+    let all = text.clone();
+    (text, move |line: &str| all.lines().any(|l| l == line))
 }

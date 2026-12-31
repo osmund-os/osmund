@@ -41,6 +41,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "osmund-driver-host"
+version = "0.1.0"
+dependencies = [
+ "osmund-android-sandbox",
+]
+
+[[package]]
 name = "osmund-mcp"
 version = "0.1.0"
 dependencies = [

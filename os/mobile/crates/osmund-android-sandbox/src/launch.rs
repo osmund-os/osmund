@@ -9,7 +9,7 @@ use crate::policy::{Policy, ID_COUNT};
 use crate::{filter, sys};
 use std::fs;
 use std::io::{Read, Write};
-use std::os::unix::fs::{chown, symlink, DirBuilderExt, MetadataExt};
+use std::os::unix::fs::{chown, symlink, DirBuilderExt, FileTypeExt, MetadataExt};
 use std::os::unix::net::UnixStream;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
@@ -162,6 +162,19 @@ fn outside(p: &Policy, pid: i32, group: &Group, child: &mut UnixStream) -> Done 
     for tree in [&data, &cpu] {
         err("hand over", sys::send_fd(child, tree))?;
     }
+    if !p.devices.is_empty() {
+        let folder = err("devices", sys::new_folder())?;
+        for d in &p.devices {
+            let what = d.path.display().to_string();
+            let real = err(&what, fs::symlink_metadata(&d.path))?;
+            if !real.file_type().is_char_device() {
+                return Err(format!("{what} is not a character device"));
+            }
+            let made = sys::device_for(&folder, d.check()?, real.rdev(), p.id_base + d.user);
+            err(&what, made)?;
+        }
+        err("hand over", sys::send_fd(child, &folder))?;
+    }
     if let Some(s) = &p.window_socket {
         err(
             "hand over",
@@ -191,6 +204,11 @@ fn inside(
     err("parent", sys::die_with_parent())?;
     err("parent", (&parent).write_all(b"1"))?;
     let (data, cpu) = (next()?, next()?);
+    let given = if p.devices.is_empty() {
+        None
+    } else {
+        Some(next()?)
+    };
     let window = p.window_socket.as_ref().map(|_| next()).transpose()?;
     err(
         "control group namespace",
@@ -274,6 +292,20 @@ fn inside(
             std::os::unix::fs::PermissionsExt::from_mode(0o000),
         ),
     )?;
+    if let Some(g) = given {
+        let folder = dev.join(".given");
+        self::folder(&folder)?;
+        err("devices", sys::attach(&g, &folder))?;
+        for d in &p.devices {
+            let at = dev.join(d.check()?);
+            err("device", fs::File::create_new(&at))?;
+            let from = folder.join(d.check()?);
+            err(
+                "device",
+                sys::attach(&err("device", sys::open_tree(&from, false))?, &at),
+            )?;
+        }
+    }
     if let Some(w) = window {
         let at = dev.join("osmund-window");
         err("window socket", fs::File::create(&at))?;
