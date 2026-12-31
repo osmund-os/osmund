@@ -1,0 +1,4 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT
+# Types what the on-screen keyboard says, and guesses words: os/mobile/crates/osmund-keys. The shell starts it.
+exec "${OSMUND_KEYS_BIN:-/usr/local/bin/osmund-keys}" "$@"

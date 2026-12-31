@@ -257,7 +257,8 @@ Rectangle {
         x: 1
         width: parent.width - 2
         height: implicitHeight
-        enterGlyph: "send"
+        into: box
+        enter: "send"
         onKeyPressed: t => box.type(t)
         onBackspacePressed: box.erase()
         onEnterPressed: sheet.send()

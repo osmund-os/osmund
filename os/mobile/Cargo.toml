@@ -8,6 +8,7 @@ members = [
     "crates/osmund-telephony",
     "crates/osmund-clock",
     "crates/osmund-camera",
+    "crates/osmund-keys",
     "crates/osmund-assistant",
 ]
 # osmund-telephony and osmund-modemd have SQLite in them, which needs a C compiler for the target. Name them,

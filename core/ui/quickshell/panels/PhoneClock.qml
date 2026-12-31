@@ -263,13 +263,15 @@ Item {
 
     // ---- One keyboard for whichever box is typed in
     readonly property var box: !clock.visible ? null : clock.tab === "alarm" && clock.editing && editor.typing ? editor.box : clock.tab === "world" && clock.adding ? find : clock.tab === "timer" && timers.typing ? timers.box : null
-    onBoxChanged: { keys.page = 0; keys.shifted = clock.box !== null && clock.box.text === ""; }
     TouchKeyboard {
         id: keys
         visible: clock.box !== null
         anchors.left: parent.left
         anchors.right: parent.right
         anchors.bottom: parent.bottom
+        into: clock.box
+        kind: clock.adding ? "search" : "text"
+        enter: clock.adding ? "" : "done"
         onKeyPressed: t => clock.box.type(t)
         onBackspacePressed: clock.box.erase()
         onEnterPressed: { if (clock.adding) { if (search.found.length === 1) hits.opened(search.found[0]); } else { editor.typing = false; timers.typing = false; } }

@@ -40,9 +40,8 @@ Rectangle {
     function erase() {
         const at = Math.min(entry.cursor, entry.text.length);
         if (at <= 0) return;
-        // A pair that makes one character goes together
-        const size = at > 1 && /[\uDC00-\uDFFF]/.test(entry.text[at - 1]) ? 2 : 1;
-        entry.change(entry.text.slice(0, at - size) + entry.text.slice(at), at - size);
+        const from = Theme.letterBefore(entry.text, at);
+        entry.change(entry.text.slice(0, from) + entry.text.slice(at), from);
     }
 
     // Letters of one width, so a tap finds its place exactly and the lines break where we say

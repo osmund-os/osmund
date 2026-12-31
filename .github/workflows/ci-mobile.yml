@@ -45,7 +45,7 @@ jobs:
           fi
 
       - name: Check formatting
-        run: cargo fmt --manifest-path os/mobile/Cargo.toml -p osmund-mobile -p osmund-telephony -p osmund-modemd -p osmund-sound -p osmund-limiter -p osmund-clock -p osmund-camera -p osmund-assistant -- --check
+        run: cargo fmt --manifest-path os/mobile/Cargo.toml -p osmund-mobile -p osmund-telephony -p osmund-modemd -p osmund-sound -p osmund-limiter -p osmund-clock -p osmund-camera -p osmund-assistant -p osmund-keys -- --check
 
       - name: Run Clippy (-D warnings)
         run: cargo clippy --manifest-path os/mobile/Cargo.toml --workspace --all-targets -- -D warnings
@@ -61,6 +61,7 @@ jobs:
           python3 os/mobile/tests/test-phone-styles.py
           python3 os/mobile/tests/test-mobile-profiles.py
           node os/mobile/tests/test-gesture-physics.mjs
+          node os/mobile/tests/test-keyboard-letters.mjs
           node os/mobile/tests/test-webusb-fastboot.mjs
 
       - name: Lint and smoke-test scripts, CLI & benchmarks

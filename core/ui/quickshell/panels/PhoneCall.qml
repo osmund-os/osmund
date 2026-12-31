@@ -18,10 +18,21 @@ Rectangle {
     readonly property bool ringing: screen.phase === "incoming"
     readonly property bool talking: screen.phase === "active"
     readonly property var audio: screen.comms ? screen.comms.audio : ({})
-    onPhaseChanged: if (!screen.talking) { screen.pad = false; screen.sent = ""; }
+    onPhaseChanged: { if (!screen.talking) { screen.pad = false; screen.sent = ""; } screen.stir(); }
+
+    // Held to the ear, a cheek must not press End. After a few seconds without a touch the screen goes
+    // black and only two quick taps, or the power button, bring it back. Not with the loudspeaker on or
+    // the keypad open, when people look at it. A distance sensor will do this better one day.
+    readonly property bool atEar: (screen.talking || screen.phase === "dialling") && screen.audio.speaker !== true && !screen.pad
+    property bool asleep: false
+    property double tapped: 0
+    onAtEarChanged: screen.stir()
+    onVisibleChanged: screen.stir()
+    function stir() { screen.asleep = false; screen.tapped = 0; if (screen.atEar && screen.visible) nap.restart(); else nap.stop(); }
+    Timer { id: nap; interval: 6000; onTriggered: screen.asleep = screen.atEar && screen.visible }
 
     color: Theme.c.bg
-    MouseArea { anchors.fill: parent }     // nothing behind it can be pressed
+    MouseArea { anchors.fill: parent; onPressed: m => screen.stir() }     // nothing behind it can be pressed
 
     // Only what this modem can do
     readonly property var controls: {
@@ -34,6 +45,7 @@ Rectangle {
         return out;
     }
     function press(id) {
+        screen.stir();
         if (id === "mute") screen.comms.mute(!screen.audio.muted);
         else if (id === "speaker") screen.comms.speaker(!screen.audio.speaker);
         else if (id === "record") screen.comms.record(!screen.audio.recording);
@@ -192,4 +204,19 @@ Rectangle {
     ObButton { visible: screen.ringing; semanticId: "call-silence"; anchors.horizontalCenter: parent.horizontalCenter; y: screen.height - 250; text: "Silence"; onClicked: screen.comms.silence() }
     // The call goes on; the phone can be used
     ObButton { visible: screen.talking || screen.phase === "dialling" || screen.phase === "held"; semanticId: "call-hide"; x: Theme.space3; y: Theme.space3; kind: "ghost"; text: "Hide"; onClicked: screen.comms.hidden = true }
+
+    Rectangle {
+        objectName: "call-asleep"
+        visible: screen.asleep
+        anchors.fill: parent
+        color: "black"
+        Text { visible: screen.tapped > 0; anchors.horizontalCenter: parent.horizontalCenter; y: Math.round(parent.height / 3); text: "Tap twice for the call"; color: Theme.c.muted; font.family: Theme.font; font.pixelSize: Theme.text }
+        MouseArea {
+            anchors.fill: parent
+            onPressed: m => {
+                const now = Date.now(), quick = now - screen.tapped < 450;
+                if (quick) screen.stir(); else screen.tapped = now;
+            }
+        }
+    }
 }

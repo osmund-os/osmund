@@ -39,8 +39,6 @@ Item {
     function typeIn(box, at) {
         people.field = box;
         people.numberAt = at;
-        keys.page = at >= 0 ? 1 : 0;
-        keys.shifted = box === nameBox && nameBox.text === "";
     }
     function typed(t) {
         if (people.numberAt >= 0) {
@@ -48,7 +46,6 @@ Item {
             if (people.numberBox) people.numberBox.type(t);
         } else if (people.field) {
             people.field.type(t);
-            if (people.field === nameBox && t === " ") keys.shifted = true;
         }
     }
     function erased() {
@@ -302,6 +299,10 @@ Item {
         anchors.left: parent.left
         anchors.right: parent.right
         anchors.bottom: parent.bottom
+        into: people.numberAt >= 0 ? people.numberBox : people.field
+        kind: people.numberAt >= 0 ? "phone" : people.field === emailBox ? "email" : people.field === find ? "search" : people.field === nameBox ? "name" : "text"
+        lines: people.field === notesBox
+        enter: people.field === notesBox || people.field === find ? "" : "done"
         onKeyPressed: t => people.typed(t)
         onBackspacePressed: people.erased()
         onEnterPressed: { if (people.field === notesBox) notesBox.type("\n"); else if (people.page === "list") people.field = null; else people.typeIn(null, -1); }

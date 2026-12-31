@@ -25,6 +25,7 @@ MODEMD_BIN=""
 SOUND_BIN=""
 LIMITER_LIB=""
 CLOCK_BIN=""
+KEYS_BIN=""
 CAMERA_BIN=""
 ASSISTANT_BIN=""
 ROOTFS_SIZE_MB=64
@@ -45,6 +46,7 @@ Options:
   --modemd-bin <path>       Path to pre-built target-arch osmund-modemd binary (the modem; Pixel 6 Pro)
   --sound-bin <path>        Path to pre-built target-arch osmund-sound binary (sound processor and speakers)
   --limiter-lib <path>      Path to pre-built target-arch osmund_limiter.so (louder speakers, same peaks)
+  --keys-bin <path>         Path to pre-built target-arch osmund-keys binary (the on-screen keyboard's typist)
   --clock-bin <path>        Path to pre-built target-arch osmund-clock binary (alarms, timers, stopwatch)
   --camera-bin <path>       Path to pre-built target-arch osmund-camera binary (photos and video)
   --assistant-bin <path>    Path to pre-built target-arch osmund-assistant binary (commands, voice, AI)
@@ -67,6 +69,7 @@ while [[ $# -gt 0 ]]; do
     --sound-bin) SOUND_BIN="${2:?}"; shift 2 ;;
     --limiter-lib) LIMITER_LIB="${2:?}"; shift 2 ;;
     --clock-bin) CLOCK_BIN="${2:?}"; shift 2 ;;
+    --keys-bin) KEYS_BIN="${2:?}"; shift 2 ;;
     --camera-bin) CAMERA_BIN="${2:?}"; shift 2 ;;
     --assistant-bin) ASSISTANT_BIN="${2:?}"; shift 2 ;;
     --rootfs-size-mb) ROOTFS_SIZE_MB="${2:?}"; shift 2 ;;
@@ -183,6 +186,8 @@ ln -sf /etc/systemd/system/osmund-touch.service "${ROOTFS_DIR}/etc/systemd/syste
 ln -sf /etc/systemd/system/osmund-boot-ok.service "${ROOTFS_DIR}/etc/systemd/system/graphical.target.wants/osmund-boot-ok.service"
 ln -sf /etc/systemd/system/osmund-usb-gadget.service "${ROOTFS_DIR}/etc/systemd/system/multi-user.target.wants/osmund-usb-gadget.service"
 ln -sf /etc/systemd/system/osmund-mobile-keys.service "${ROOTFS_DIR}/etc/systemd/system/multi-user.target.wants/osmund-mobile-keys.service"
+mkdir -p "${ROOTFS_DIR}/etc/systemd/system/timers.target.wants"
+ln -sf /etc/systemd/system/osmund-battery.timer "${ROOTFS_DIR}/etc/systemd/system/timers.target.wants/osmund-battery.timer"
 ln -sf /etc/systemd/system/osmund-clock-wake.path "${ROOTFS_DIR}/etc/systemd/system/multi-user.target.wants/osmund-clock-wake.path"
 mkdir -p "${ROOTFS_DIR}/etc/systemd/system/sockets.target.wants"
 ln -sf /etc/systemd/system/osmund-apps.socket "${ROOTFS_DIR}/etc/systemd/system/sockets.target.wants/osmund-apps.socket"
@@ -225,6 +230,9 @@ fi
 # Alarms, timers and the stopwatch. /usr/lib/osmund/clock starts it.
 if [[ -n "${CLOCK_BIN}" ]]; then
   install -m 0755 "${CLOCK_BIN}" "${ROOTFS_DIR}/usr/local/bin/osmund-clock"
+fi
+if [[ -n "${KEYS_BIN}" ]]; then
+  install -m 0755 "${KEYS_BIN}" "${ROOTFS_DIR}/usr/local/bin/osmund-keys"
 fi
 
 # Simple commands, voice and AI. /usr/lib/osmund/assistant starts it. AI and the microphone are off until

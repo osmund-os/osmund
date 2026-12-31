@@ -17,6 +17,7 @@ Rectangle {
     signal openAboutRequested()
     signal openAssistantRequested()
 
+    property var openApps: []
     property string page: "root" // root | wifi | display | privacy | developer
     property bool busy: false
     property string statusNote: ""
@@ -347,6 +348,7 @@ Rectangle {
                         : settings.page === "display" ? "Display"
                         : settings.page === "sounds" ? "Sounds"
                         : settings.page === "buttons" ? "Buttons"
+                        : settings.page === "keyboard" ? "Keyboard"
                         : settings.page === "privacy" ? "Privacy & Security"
                         : "Developer Options"
                     color: Theme.c.fg
@@ -384,6 +386,7 @@ Rectangle {
                                 { id: "wifi", icon: "wifi", title: "Wi-Fi & Hotspot", sub: settings.wifiSubtitle },
                                 { id: "display", icon: "sun", title: "Display & Style", sub: (settings.mobileLayout === "ios" ? "iOS" : settings.mobileLayout === "android" ? "Android" : "OSmund") + " · " + (Theme.dark ? "Dark" : "Light") },
                                 { id: "sounds", icon: "sound", title: "Sounds", sub: settings.silent ? "Silent, except alarms" : "Ringer, media, call and alarm volume" },
+                                { id: "keyboard", icon: "keyboard", title: "Keyboard", sub: "Height, numbers, suggestions and layout" },
                                 { id: "buttons", icon: "power", title: "Buttons", sub: "What holding and double presses do" },
                                 { id: "assistant", icon: "mic", title: "Assistant", sub: "Voice, AI, and what leaves the phone" },
                                 { id: "privacy", icon: "shield", title: "Privacy & Security", sub: "Randomised MAC · CE+ v3.3.1" },
@@ -728,6 +731,8 @@ Rectangle {
                 }
             }
 
+            PhoneKeyboardSettings { visible: settings.page === "keyboard"; width: parent.width; apps: settings.openApps }
+
             // ---- BUTTONS PAGE ----
             Column {
                 visible: settings.page === "buttons"
@@ -822,6 +827,9 @@ Rectangle {
         anchors.right: parent.right
         anchors.bottom: parent.bottom
         anchors.bottomMargin: 12
+        into: joinField
+        kind: "password"
+        enter: "go"
         onKeyPressed: t => joinField.insert(t)
         onBackspacePressed: joinField.erase()
         onEnterPressed: settings.joinNetwork()
