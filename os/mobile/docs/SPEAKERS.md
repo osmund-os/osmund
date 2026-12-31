@@ -131,7 +131,7 @@ amplifiers go up. The script below sees to that.
 Install (the old programs go on until the restart of the service at the end):
 
 ```sh
-cd ~/.cache/osmund-raven/own
+cd ~/.cache/osmund-raven/own/speaker-level
 scp osmund-sound root@PHONE:/usr/local/bin/osmund-sound.new
 scp osmund-modemd root@PHONE:/usr/local/bin/osmund-modemd.new
 scp osmund_limiter.so root@PHONE:/usr/lib/osmund/ladspa/osmund_limiter.so.new
