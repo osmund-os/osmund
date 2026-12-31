@@ -1724,7 +1724,7 @@ pub struct HostAbiHooks {
     pub init_runtime: fn(),
     pub register_objc_image: fn(usize, usize, &[(String, String, u64, u64)], &Path),
     pub register_guest_imp_hook: fn(WinGuestImpHook),
-    pub set_objc_fp_args: fn([f64; 4], [f64; 4]),
+    pub set_objc_fp_args: fn([f64; 4], [f64; 4], bool),
     pub objc_msg_send:
         extern "C-unwind" fn(*mut c_void, *const c_char, usize, usize, usize, usize) -> *mut c_void,
     pub objc_msg_send_stret: extern "C-unwind" fn(
@@ -1790,7 +1790,7 @@ extern "sysv64" fn sysv_objc_msg_send_dispatch(save: *const SysVRegSave, overflo
     } else {
         [0.0; 4]
     };
-    (hooks.set_objc_fp_args)(fp, rect);
+    (hooks.set_objc_fp_args)(fp, rect, true);
     (hooks.objc_msg_send)(
         s.gp[0] as *mut c_void,
         s.gp[1] as *const c_char,
@@ -1824,7 +1824,7 @@ extern "sysv64" fn sysv_objc_msg_send_stret_dispatch(save: *const SysVRegSave, o
     } else {
         [0.0; 4]
     };
-    (hooks.set_objc_fp_args)(fp, rect);
+    (hooks.set_objc_fp_args)(fp, rect, true);
     (hooks.objc_msg_send_stret)(
         s.gp[0] as *mut c_void,
         s.gp[1] as *mut c_void,
@@ -1858,7 +1858,7 @@ extern "sysv64" fn sysv_objc_msg_send_fpret_dispatch(save: *const SysVRegSave, o
     } else {
         [0.0; 4]
     };
-    (hooks.set_objc_fp_args)(fp, rect);
+    (hooks.set_objc_fp_args)(fp, rect, true);
     (hooks.objc_msg_send_fpret)(
         s.gp[0] as *mut c_void,
         s.gp[1] as *const c_char,
@@ -2748,7 +2748,7 @@ extern "C" fn arm64_abi_dispatch(ctx: *mut Arm64Context, import_idx: u32) {
                                         } else {
                                             ([d0, d1, d2, d3], [d0, d1, d2, d3])
                                         };
-                                        (hooks.set_objc_fp_args)(fp, rect);
+                                        (hooks.set_objc_fp_args)(fp, rect, false);
                                         if matches!(
                                             sel_name,
                                             "bounds"

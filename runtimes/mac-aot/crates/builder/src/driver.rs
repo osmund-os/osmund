@@ -1257,14 +1257,17 @@ fn compile_and_link_rust(
 
     // Check content-addressed cache for single-file Rust builds
     let flags_sig = format!(
-        "rust|{}|{}|{:?}|{}|{}|{:?}|{:?}",
+        "rust|{}|{}|{:?}|{}|{}|{:?}|{:?}|{}|{:?}|{:?}",
         arch.rust_triple(),
         req.effective_opt_level(),
         req.effective_lto(),
         req.arm64_cpu,
         req.x86_64_cpu,
         req.frameworks,
-        req.libraries
+        req.libraries,
+        req.build_dylib,
+        req.install_name,
+        req.embedded_dylibs
     );
     let cache_path = req.cache_dir.as_ref().and_then(|cdir| {
         let ver = tc.rustc_version.as_deref().unwrap_or("rustc");
@@ -1684,6 +1687,11 @@ pub fn maybe_run_darwin_ld_trampoline() -> ! {
         let a = &raw_args[i];
         if a == "-arch" || a == "-target" {
             i += 2;
+            continue;
+        }
+        if a == "-dynamiclib" {
+            cmd.arg("-dylib");
+            i += 1;
             continue;
         }
         if a == "-m64"

@@ -44,14 +44,24 @@ thread_local! {
     static MSG_FROM_APP: Cell<bool> = const { Cell::new(false) };
     /// See [`msg_has_stack_args`].
     static MSG_STACK_ARGS: Cell<bool> = const { Cell::new(false) };
-    /// The next `objc_msgSend` carries an app's message (set by the arm64 host-call bridge).
+    /// The next `objc_msgSend` carries an app's message (set by the arm64/Win64 host-call bridge).
     static MSG_APP_PENDING: Cell<bool> = const { Cell::new(false) };
+    /// Whether the pending app message carries by-value structs on the x86_64 SysV stack.
+    static MSG_APP_STACK_PENDING: Cell<bool> = const { Cell::new(false) };
 }
 
 /// Records the floating-point arguments of an app's message about to be sent.
 pub fn set_app_msg_fp_and_rect(fp: [f64; 4], rect: [f64; 4]) {
+    set_app_msg_fp_and_rect_with_stack(fp, rect, false);
+}
+
+/// Records the floating-point and stack-overflow arguments of an app's message about to be sent,
+/// specifying whether by-value structs >16 bytes (such as `CGRect` or `MTLClearColor`) were
+/// passed on the stack (true for x86_64 SysV callers, false for arm64 AAPCS64 callers).
+pub fn set_app_msg_fp_and_rect_with_stack(fp: [f64; 4], rect: [f64; 4], has_stack_args: bool) {
     set_msg_fp_and_rect(fp, rect);
     MSG_APP_PENDING.with(|c| c.set(true));
+    MSG_APP_STACK_PENDING.with(|c| c.set(has_stack_args));
 }
 
 /// Whether an app sent the message, so its floating-point and rectangle arguments are the
@@ -290,6 +300,7 @@ pub extern "C-unwind" fn objc_msgSend(
     // The handler reads its arguments by who sent the message; restore that for a handler
     // that is itself in the middle of an app's message.
     let app = MSG_APP_PENDING.with(|c| c.replace(false));
+    let stack = MSG_APP_STACK_PENDING.with(|c| c.replace(false));
     // Also when it ends by throwing.
     struct Before(bool, bool);
     impl Drop for Before {
@@ -298,7 +309,10 @@ pub extern "C-unwind" fn objc_msgSend(
             MSG_STACK_ARGS.with(|c| c.set(self.1));
         }
     }
-    let _before = Before(MSG_FROM_APP.with(|c| c.replace(app)), MSG_STACK_ARGS.with(|c| c.replace(false)));
+    let _before = Before(
+        MSG_FROM_APP.with(|c| c.replace(app)),
+        MSG_STACK_ARGS.with(|c| c.replace(stack)),
+    );
     dispatch_imp(imp, target, sel, a0, a1, a2, a3)
 }
 
@@ -1909,5 +1923,41 @@ mod release_tests {
         objc_retain(src);
         objc_release(src);
         objc_release(src);
+    }
+
+    #[test]
+    fn app_msg_stack_args_propagates_and_restores() {
+        static SAW_STACK: AtomicUsize = AtomicUsize::new(0);
+        extern "C-unwind" fn check_stack(
+            _: *mut c_void,
+            _: *const c_char,
+            _: usize,
+            _: usize,
+            _: usize,
+            _: usize,
+        ) -> *mut c_void {
+            let bits = (usize::from(msg_from_app()) << 1) | usize::from(msg_has_stack_args());
+            SAW_STACK.store(bits, Ordering::SeqCst);
+            std::ptr::null_mut()
+        }
+
+        let root = crate::runtime::ns_object_class();
+        let c = objc_allocateClassPair(root, c"TestStackArgProbe".as_ptr(), 0) as *mut ObjcClass;
+        let sel = intern_sel("probeStackArgs:");
+        class_addMethod(c, sel, check_stack as *const c_void, std::ptr::null());
+        objc_registerClassPair(c);
+        let obj = class_createInstance(c, 0);
+
+        set_app_msg_fp_and_rect_with_stack([1.0, 2.0, 3.0, 4.0], [0.05, 0.07, 0.16, 1.0], true);
+        objc_msgSend(obj, sel, 0, 0, 0, 0);
+        assert_eq!(SAW_STACK.load(Ordering::SeqCst), 0b11);
+        assert!(!msg_has_stack_args());
+
+        set_app_msg_fp_and_rect_with_stack([0.05, 0.07, 0.16, 1.0], [0.05, 0.07, 0.16, 1.0], false);
+        objc_msgSend(obj, sel, 0, 0, 0, 0);
+        assert_eq!(SAW_STACK.load(Ordering::SeqCst), 0b10);
+        assert!(!msg_has_stack_args());
+
+        objc_release(obj);
     }
 }

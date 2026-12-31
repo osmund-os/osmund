@@ -1253,7 +1253,7 @@ fn cmd_exec(args: &[String]) -> Result<(), String> {
             init_runtime: win_init_runtime,
             register_objc_image: win_register_objc_image,
             register_guest_imp_hook: obuntu_abi_objc::dispatch::register_guest_imp_hook,
-            set_objc_fp_args: obuntu_abi_objc::dispatch::set_app_msg_fp_and_rect,
+            set_objc_fp_args: obuntu_abi_objc::dispatch::set_app_msg_fp_and_rect_with_stack,
             objc_msg_send: obuntu_abi_objc::dispatch::objc_msgSend,
             objc_msg_send_stret: win_objc_msg_send_stret,
             objc_msg_send_fpret: win_objc_msg_send_fpret,
