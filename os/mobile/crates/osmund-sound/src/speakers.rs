@@ -818,23 +818,53 @@ fn alive(amp: &str, seen: &[Firmware]) -> io::Result<()> {
     }
 }
 
-/// Five seconds of twelve tones from 300 Hz to 8 kHz at -20 dBFS, as 16-bit stereo at 48 kHz.
+/// A short tune of our own at about -20 dBFS, five seconds, as 16-bit stereo at 48 kHz. Each note has
+/// overtones and rings on under the next, so both speakers are driven over most of their range throughout.
 fn test_sound() -> Vec<u8> {
-    const RATE: f64 = 48_000.0;
-    let loud = 32767.0 * 0.1 * (2.0_f64 / 12.0).sqrt();
-    let tones: Vec<f64> = (0..12)
-        .map(|i| 300.0 * (8000.0_f64 / 300.0).powf(f64::from(i) / 11.0))
-        .collect();
-    (0..5 * 48_000)
-        .flat_map(|n| {
-            let t = f64::from(n) / RATE;
-            let fade = (t * 20.0).min((5.0 - t) * 20.0).min(1.0);
-            let sum: f64 = tones
-                .iter()
-                .enumerate()
-                .map(|(i, f)| (std::f64::consts::TAU * (f * t + (i * i) as f64 * 0.31)).sin())
-                .sum();
-            let v = (sum * loud * fade).clamp(-32767.0, 32767.0) as i16;
+    const RATE: usize = 48_000;
+    const LENGTH: usize = 5 * RATE;
+    const BEAT: f64 = 0.25;
+    // (beat, keys counted as on a piano's 440 Hz = 69)
+    const TUNE: [(u32, &[u32]); 13] = [
+        (0, &[60, 64, 76]),
+        (1, &[79]),
+        (2, &[67, 84]),
+        (4, &[59, 62, 83]),
+        (5, &[79]),
+        (6, &[67, 81]),
+        (8, &[57, 60, 76]),
+        (9, &[79]),
+        (10, &[64, 88]),
+        (12, &[53, 57, 86]),
+        (13, &[84]),
+        (14, &[55, 62, 83]),
+        (16, &[60, 64, 67, 84]),
+    ];
+    let mut wave = vec![0.0_f64; LENGTH];
+    for (beat, keys) in TUNE {
+        let start = (f64::from(beat) * BEAT * RATE as f64) as usize;
+        for key in keys {
+            let pitch = 440.0 * 2.0_f64.powf((f64::from(*key) - 69.0) / 12.0);
+            for (i, out) in wave[start..].iter_mut().enumerate() {
+                let t = i as f64 / RATE as f64;
+                let ring = (t * 150.0).min(1.0) * (-t * 1.6).exp();
+                *out += ring
+                    * (1..=8)
+                        .map(|n| {
+                            let n = f64::from(n);
+                            (std::f64::consts::TAU * pitch * n * t).sin() / n
+                        })
+                        .sum::<f64>();
+            }
+        }
+    }
+    let power = wave.iter().map(|v| v * v).sum::<f64>() / LENGTH as f64;
+    let loud = 32767.0 * 0.1 / power.sqrt();
+    wave.iter()
+        .enumerate()
+        .flat_map(|(i, v)| {
+            let fade = ((LENGTH - i) as f64 / (RATE as f64 / 20.0)).min(1.0);
+            let v = (v * loud * fade).clamp(-32767.0, 32767.0) as i16;
             [v, v].map(i16::to_le_bytes).concat()
         })
         .collect()
