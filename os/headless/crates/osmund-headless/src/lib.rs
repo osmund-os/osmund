@@ -12,6 +12,8 @@ pub mod dev;
 pub mod doctor;
 pub mod egress;
 pub mod lifecycle;
+#[cfg(target_os = "linux")]
+pub mod link;
 pub mod llm;
 pub mod mcp;
 pub mod network;

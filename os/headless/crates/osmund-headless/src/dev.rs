@@ -101,7 +101,9 @@ pub const USAGE: &str = "usage: osmund-headless dev <folder> [--allow <site>]...
   Opens a shell, or runs the command, with the folder as the only place it can change.
   --allow   one more site (docs.rs or *.example.com) besides the usual code, package and AI sites
   --only    only these sites
-  --offline no sites at all";
+  --offline no sites at all
+A folder called share, shared, unshare, join or serve is written ./share.
+From another device: dev share, shared, unshare, join";
 
 /// Reads the words after `dev`.
 pub fn parse_options(words: &[String]) -> Result<DevOptions, String> {
@@ -446,6 +448,14 @@ impl Drop for RunFolder {
 
 /// `dev`: the outside half.
 pub fn run(words: &[String]) -> Result<ExitCode, String> {
+    match words.first().map(String::as_str) {
+        Some("share") => return crate::link::share(&words[1..]),
+        Some("shared") => return crate::link::shared(),
+        Some("unshare") => return crate::link::unshare(&words[1..]),
+        Some("join") => return crate::link::join(&words[1..]),
+        Some("serve") => return crate::link::serve(),
+        _ => {}
+    }
     let o = parse_options(words)?;
     let home = PathBuf::from(std::env::var_os("HOME").ok_or("HOME is not set")?);
     let uid = fs::metadata("/proc/self").map_err(|e| e.to_string())?.uid();
