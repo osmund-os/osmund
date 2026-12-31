@@ -19,11 +19,11 @@ PanelWindow {
     property bool blackoutMask: true
 
     readonly property string monitorName: cal.screen ? String(cal.screen.name || "primary") : "primary"
-    readonly property int usableW: Math.max(SafeArea.minUsableW, cal.width - cal.leftPx - cal.rightPx)
-    readonly property int usableH: Math.max(SafeArea.minUsableH, cal.height - cal.topPx - cal.bottomPx)
+    readonly property int usableW: Math.max(DisplaySafeArea.minUsableW, cal.width - cal.leftPx - cal.rightPx)
+    readonly property int usableH: Math.max(DisplaySafeArea.minUsableH, cal.height - cal.topPx - cal.bottomPx)
 
     function openForCurrentScreen() {
-        const cur = SafeArea.insetsFor(cal.monitorName, cal.width, cal.height);
+        const cur = DisplaySafeArea.insetsFor(cal.monitorName, cal.width, cal.height);
         cal.leftPx = cur.left;
         cal.rightPx = cur.right;
         cal.topPx = cur.top;
@@ -74,8 +74,8 @@ PanelWindow {
         Rectangle {
             x: cal.leftPx
             y: cal.topPx
-            width: Math.max(SafeArea.minUsableW, parent.width - cal.leftPx - cal.rightPx)
-            height: Math.max(SafeArea.minUsableH, parent.height - cal.topPx - cal.bottomPx)
+            width: Math.max(DisplaySafeArea.minUsableW, parent.width - cal.leftPx - cal.rightPx)
+            height: Math.max(DisplaySafeArea.minUsableH, parent.height - cal.topPx - cal.bottomPx)
             color: "transparent"
             border.color: Theme.c.red
             border.width: 2
@@ -100,7 +100,7 @@ PanelWindow {
                 cursorShape: Qt.SizeHorCursor
                 onPositionChanged: m => {
                     if (!pressed) return;
-                    const maxL = Math.max(0, cal.width - cal.rightPx - SafeArea.minUsableW);
+                    const maxL = Math.max(0, cal.width - cal.rightPx - DisplaySafeArea.minUsableW);
                     cal.leftPx = Math.max(0, Math.min(maxL, Math.round(leftHandle.x + m.x)));
                 }
             }
@@ -125,7 +125,7 @@ PanelWindow {
                 cursorShape: Qt.SizeHorCursor
                 onPositionChanged: m => {
                     if (!pressed) return;
-                    const maxR = Math.max(0, cal.width - cal.leftPx - SafeArea.minUsableW);
+                    const maxR = Math.max(0, cal.width - cal.leftPx - DisplaySafeArea.minUsableW);
                     const nextX = rightHandle.x + m.x;
                     cal.rightPx = Math.max(0, Math.min(maxR, Math.round(cal.width - nextX)));
                 }
@@ -151,7 +151,7 @@ PanelWindow {
                 cursorShape: Qt.SizeVerCursor
                 onPositionChanged: m => {
                     if (!pressed) return;
-                    const maxT = Math.max(0, cal.height - cal.bottomPx - SafeArea.minUsableH);
+                    const maxT = Math.max(0, cal.height - cal.bottomPx - DisplaySafeArea.minUsableH);
                     cal.topPx = Math.max(0, Math.min(maxT, Math.round(topHandle.y + m.y)));
                 }
             }
@@ -176,7 +176,7 @@ PanelWindow {
                 cursorShape: Qt.SizeVerCursor
                 onPositionChanged: m => {
                     if (!pressed) return;
-                    const maxB = Math.max(0, cal.height - cal.topPx - SafeArea.minUsableH);
+                    const maxB = Math.max(0, cal.height - cal.topPx - DisplaySafeArea.minUsableH);
                     const nextY = bottomHandle.y + m.y;
                     cal.bottomPx = Math.max(0, Math.min(maxB, Math.round(cal.height - nextY)));
                 }

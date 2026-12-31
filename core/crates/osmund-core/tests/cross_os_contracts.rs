@@ -55,7 +55,12 @@ fn shared_quickshell_contains_expected_91_qml_files_and_admiralty_fallback() {
         !menu_qml.contains("color: Theme.scrim"),
         "MenuOverlay.qml must not paint a full-screen Theme.scrim backdrop"
     );
-    assert!(menu_qml.contains("SafeArea.insetsFor"));
+    assert!(
+        !quickshell_dir.join("theme").join("SafeArea.qml").exists(),
+        "theme/SafeArea.qml collides with Qt 6.9+ QtQuick.SafeArea"
+    );
+    assert!(quickshell_dir.join("theme").join("DisplaySafeArea.qml").is_file());
+    assert!(menu_qml.contains("DisplaySafeArea.insetsFor"));
 
     let paths = OsPaths::resolve(OsKind::Linux, "/home/alice", None, None, None);
     assert!(paths
