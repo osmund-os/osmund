@@ -1,6 +1,8 @@
 adwaita-icon-theme
 alsa-ucm-conf
 alsa-utils
+at-spi2-core
+curl
 dbus-daemon
 firefox
 fontconfig

@@ -23,3 +23,5 @@ alsa-utils
 alsa-ucm-conf
 iputils-ping
 socat
+at-spi2-core
+curl
