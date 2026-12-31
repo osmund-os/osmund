@@ -288,6 +288,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "osmund-keys"
+version = "0.1.0"
+dependencies = [
+ "rustix",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "osmund-limiter"
 version = "0.1.0"
 

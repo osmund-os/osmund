@@ -1,0 +1,17 @@
+[package]
+name = "osmund-keys"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+homepage.workspace = true
+repository.workspace = true
+description = "The typist behind OSmund's on-screen keyboard: speaks to the compositor, guesses words on the phone, and keeps nothing it shouldn't."
+
+[dependencies]
+# Safe calls to the kernel. No C.
+rustix = { version = "1.1", features = ["event", "fs", "mm", "net", "process", "shm"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[lints]
+workspace = true
