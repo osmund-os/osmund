@@ -5,9 +5,8 @@ import qs.controls
 import qs.theme
 
 // Native OSmund Mobile Flagship Camera & Video App (libcamera + PipeWire/GStreamer).
-// Sculpted full-bleed viewfinder, frosted floating capsules, spring-press double-ring shutter,
-// offline QR/eSIM/Wi-Fi scanner, 8K/4K60/Slow-Mo, Pro RAW (ISO/EV/Shutter), and strict
-// Camera & Microphone hardware kill-switch enforcement.
+// Uses 100% canonical OSmund Theme design tokens so every frosted capsule, viewfinder,
+// lens selector, and shutter adapts seamlessly across all 33 OSmund themes.
 Rectangle {
     id: cam
     objectName: "phone-camera"
@@ -97,32 +96,32 @@ Rectangle {
     }
 
     height: Math.min(parent ? parent.height - 20 : 780, col.height + 24)
-    radius: 28
-    color: "#03050a"
+    radius: Theme.panelRadius(Theme.radiusLg)
+    color: Theme.panelBg
     border.width: 1
-    border.color: "#22ffffff"
+    border.color: Theme.panelBorder
     GlassRim {}
 
     Column {
         id: col
-        x: 12
-        y: 12
-        width: parent.width - 24
-        spacing: 14
+        x: Theme.space3
+        y: Theme.space3
+        width: parent.width - Theme.space3 * 2
+        spacing: Theme.space3
 
         // Sculpted Frosted Top Control Capsule (iPhone / Pixel feel)
         Rectangle {
             width: parent.width
             height: 42
-            radius: 21
-            color: "#880b1326"
+            radius: height / 2
+            color: Theme.alpha(Theme.c.surface, 0.88)
             border.width: 1
-            border.color: "#1effffff"
+            border.color: Theme.c.border
             Row {
                 anchors.verticalCenter: parent.verticalCenter
                 anchors.left: parent.left
-                anchors.leftMargin: 10
-                spacing: 10
+                anchors.leftMargin: Theme.space2
+                spacing: Theme.space2
                 Repeater {
                     model: [
                         { id: "flash", label: "⚡ " + cam.flash },
@@ -133,15 +132,15 @@ Rectangle {
                     delegate: Rectangle {
                         required property var modelData
                         height: 28
-                        width: pillTxt.implicitWidth + 18
-                        radius: 14
-                        color: pillMa.pressed ? "#44ffffff" : "#18ffffff"
+                        width: pillTxt.implicitWidth + Theme.space4
+                        radius: height / 2
+                        color: pillMa.pressed ? Theme.alpha(Theme.c.accent, Theme.pressAlpha) : Theme.alpha(Theme.c.fg, 0.10)
                         Behavior on color { ColorAnimation { duration: Theme.fast } }
                         Text {
                             id: pillTxt
                             anchors.centerIn: parent
                             text: modelData.label
-                            color: "#f8fafc"
+                            color: Theme.c.fg
                             font.family: Theme.font
                             font.pixelSize: Theme.textXs
                             font.weight: Font.DemiBold
@@ -162,10 +161,10 @@ Rectangle {
             Rectangle {
                 anchors.verticalCenter: parent.verticalCenter
                 anchors.right: parent.right
-                anchors.rightMargin: 8
-                width: 30; height: 30; radius: 15
-                color: closeMa.pressed ? "#44ffffff" : "#22ffffff"
-                Text { anchors.centerIn: parent; text: "✕"; color: "#f8fafc"; font.pixelSize: 13; font.weight: Font.Bold }
+                anchors.rightMargin: Theme.space2
+                width: 30; height: 30; radius: height / 2
+                color: closeMa.pressed ? Theme.alpha(Theme.c.accent, Theme.pressAlpha) : Theme.alpha(Theme.c.fg, 0.12)
+                Text { anchors.centerIn: parent; text: "✕"; color: Theme.c.fg; font.pixelSize: Theme.textMd; font.weight: Font.Bold }
                 MouseArea { id: closeMa; anchors.fill: parent; onClicked: cam.closeRequested() }
             }
         }
@@ -174,35 +173,33 @@ Rectangle {
         Rectangle {
             width: parent.width
             height: 360
-            radius: 24
-            color: cam.cameraAllowed ? "#070e1f" : "#1a070c"
+            radius: Theme.panelRadius(Theme.radiusLg)
+            color: cam.cameraAllowed ? Theme.c.bg : Theme.alpha(Theme.c.red, 0.18)
             border.width: 1
-            border.color: cam.recording ? Theme.c.accent : "#18ffffff"
+            border.color: cam.recording ? Theme.c.accent : Theme.c.border
             clip: true
 
-            // Subtle Rule-of-Thirds hairline grid
-            Rectangle { visible: cam.showGrid && cam.cameraAllowed; x: parent.width / 3; width: 1; height: parent.height; color: "#16ffffff" }
-            Rectangle { visible: cam.showGrid && cam.cameraAllowed; x: parent.width * 2 / 3; width: 1; height: parent.height; color: "#16ffffff" }
-            Rectangle { visible: cam.showGrid && cam.cameraAllowed; y: parent.height / 3; width: parent.width; height: 1; color: "#16ffffff" }
-            Rectangle { visible: cam.showGrid && cam.cameraAllowed; y: parent.height * 2 / 3; width: parent.width; height: 1; color: "#16ffffff" }
+            Rectangle { visible: cam.showGrid && cam.cameraAllowed; x: parent.width / 3; width: 1; height: parent.height; color: Theme.alpha(Theme.c.fg, 0.10) }
+            Rectangle { visible: cam.showGrid && cam.cameraAllowed; x: parent.width * 2 / 3; width: 1; height: parent.height; color: Theme.alpha(Theme.c.fg, 0.10) }
+            Rectangle { visible: cam.showGrid && cam.cameraAllowed; y: parent.height / 3; width: parent.width; height: 1; color: Theme.alpha(Theme.c.fg, 0.10) }
+            Rectangle { visible: cam.showGrid && cam.cameraAllowed; y: parent.height * 2 / 3; width: parent.width; height: 1; color: Theme.alpha(Theme.c.fg, 0.10) }
 
-            // QR Scanner Focus Frame when in QR mode
             Rectangle {
                 visible: cam.mode === "qr_scan" && cam.cameraAllowed
                 anchors.centerIn: parent
-                width: 170; height: 170; radius: 22
+                width: 170; height: 170; radius: Theme.radiusLg
                 color: "transparent"
                 border.width: 2
-                border.color: "#88f8fafc"
+                border.color: Theme.alpha(Theme.c.fg, 0.55)
             }
 
             Column {
                 anchors.centerIn: parent
-                spacing: 6
+                spacing: Theme.space2
                 Text {
                     anchors.horizontalCenter: parent.horizontalCenter
                     text: cam.cameraAllowed ? (cam.mode === "qr_scan" ? "Scan QR · Wi-Fi · eSIM" : (cam.mode.toUpperCase() + " · " + cam.lens)) : "CAMERA BLOCKED"
-                    color: cam.cameraAllowed ? "#f8fafc" : "#fb7185"
+                    color: cam.cameraAllowed ? Theme.c.fg : Theme.c.red
                     font.family: Theme.font
                     font.pixelSize: Theme.textLg
                     font.weight: Font.DemiBold
@@ -210,7 +207,7 @@ Rectangle {
                 Text {
                     anchors.horizontalCenter: parent.horizontalCenter
                     text: cam.statusLine
-                    color: "#94a3b8"
+                    color: Theme.c.muted
                     font.family: Theme.font
                     font.pixelSize: Theme.textXs
                 }
@@ -220,30 +217,30 @@ Rectangle {
             Rectangle {
                 anchors.horizontalCenter: parent.horizontalCenter
                 anchors.bottom: parent.bottom
-                anchors.bottomMargin: 14
+                anchors.bottomMargin: Theme.space3
                 height: 36
-                width: lensRow.width + 12
-                radius: 18
-                color: "#aa050a14"
+                width: lensRow.width + Theme.space3
+                radius: height / 2
+                color: Theme.alpha(Theme.c.surface, 0.88)
                 border.width: 1
-                border.color: "#22ffffff"
+                border.color: Theme.c.border
                 Row {
                     id: lensRow
                     anchors.centerIn: parent
-                    spacing: 6
+                    spacing: Theme.space1
                     Repeater {
                         model: ["0.7x", "1x", "2x", "4x"]
                         delegate: Rectangle {
                             required property string modelData
-                            width: 34; height: 28; radius: 14
-                            color: cam.lens === modelData ? "#f8fafc" : "transparent"
+                            width: 34; height: 28; radius: height / 2
+                            color: cam.lens === modelData ? Theme.c.accent : "transparent"
                             Behavior on color { ColorAnimation { duration: Theme.fast } }
                             Text {
                                 anchors.centerIn: parent
                                 text: modelData
-                                color: cam.lens === modelData ? "#040b1c" : "#e2e8f0"
+                                color: cam.lens === modelData ? Theme.onAccent : Theme.c.fg
                                 font.family: Theme.mono
-                                font.pixelSize: 11
+                                font.pixelSize: Theme.textSm
                                 font.weight: Font.Bold
                             }
                             MouseArea { anchors.fill: parent; onClicked: cam.lens = modelData }
@@ -256,7 +253,7 @@ Rectangle {
         // Clean Borderless Mode Strip (Apple / Pixel typography with subtle active dot)
         Row {
             anchors.horizontalCenter: parent.horizontalCenter
-            spacing: 12
+            spacing: Theme.space3
             Repeater {
                 model: [
                     { id: "qr_scan", label: "QR" },
@@ -268,19 +265,19 @@ Rectangle {
                 ]
                 delegate: Column {
                     required property var modelData
-                    spacing: 4
+                    spacing: Theme.space1
                     Text {
                         anchors.horizontalCenter: parent.horizontalCenter
                         text: modelData.label
-                        color: cam.mode === modelData.id ? "#f8fafc" : "#64748b"
+                        color: cam.mode === modelData.id ? Theme.c.fg : Theme.c.muted
                         font.family: Theme.font
-                        font.pixelSize: 11
+                        font.pixelSize: Theme.textSm
                         font.weight: cam.mode === modelData.id ? Font.Bold : Font.Medium
                         MouseArea { anchors.fill: parent; onClicked: cam.mode = modelData.id }
                     }
                     Rectangle {
                         anchors.horizontalCenter: parent.horizontalCenter
-                        width: 5; height: 5; radius: 2.5
+                        width: 5; height: 5; radius: height / 2
                         color: cam.mode === modelData.id ? Theme.c.accent : "transparent"
                     }
                 }
@@ -292,54 +289,51 @@ Rectangle {
             width: parent.width
             height: 82
 
-            // Gallery preview pill
             Rectangle {
                 anchors.left: parent.left
-                anchors.leftMargin: 24
+                anchors.leftMargin: Theme.space5
                 anchors.verticalCenter: parent.verticalCenter
-                width: 48; height: 48; radius: 14
-                color: "#1a2540"
+                width: 48; height: 48; radius: Theme.radiusLg
+                color: Theme.c.surface
                 border.width: 1
-                border.color: "#33ffffff"
-                Glyph { anchors.centerIn: parent; name: "image"; size: 22; ink: "#cbd5e1" }
+                border.color: Theme.c.border
+                Glyph { anchors.centerIn: parent; name: "image"; size: Theme.iconLg; ink: Theme.c.muted }
             }
 
-            // Sculpted Double-Ring Shutter with spring press
             Rectangle {
                 objectName: "cam-shutter"
                 Accessible.role: Accessible.Button
                 Accessible.name: cam.recording ? "Stop recording" : "Capture"
                 Accessible.onPressAction: cam.triggerShutter()
                 anchors.centerIn: parent
-                width: 76; height: 76; radius: 38
+                width: 76; height: 76; radius: height / 2
                 color: "transparent"
                 border.width: 4
-                border.color: "#f8fafc"
+                border.color: Theme.c.fg
                 scale: shMa.pressed ? 0.90 : 1.0
-                Behavior on scale { NumberAnimation { duration: 110; easing.type: Easing.OutCubic } }
+                Behavior on scale { NumberAnimation { duration: Theme.fast; easing.type: Theme.easing } }
                 Rectangle {
                     anchors.centerIn: parent
                     width: cam.recording ? 30 : 60
                     height: cam.recording ? 30 : 60
-                    radius: cam.recording ? 8 : 30
-                    color: (cam.mode === "video" || cam.mode === "slowmo" || cam.recording) ? Theme.c.accent : "#f8fafc"
-                    Behavior on width { NumberAnimation { duration: 160; easing.type: Easing.OutCubic } }
-                    Behavior on height { NumberAnimation { duration: 160; easing.type: Easing.OutCubic } }
-                    Behavior on radius { NumberAnimation { duration: 160; easing.type: Easing.OutCubic } }
+                    radius: cam.recording ? Theme.radiusMd : height / 2
+                    color: (cam.mode === "video" || cam.mode === "slowmo" || cam.recording) ? Theme.c.accent : Theme.c.fg
+                    Behavior on width { NumberAnimation { duration: Theme.normal; easing.type: Theme.easing } }
+                    Behavior on height { NumberAnimation { duration: Theme.normal; easing.type: Theme.easing } }
+                    Behavior on radius { NumberAnimation { duration: Theme.normal; easing.type: Theme.easing } }
                 }
                 MouseArea { id: shMa; anchors.fill: parent; onClicked: cam.triggerShutter() }
             }
 
-            // Flip Front/Rear Lens circular button
             Rectangle {
                 anchors.right: parent.right
-                anchors.rightMargin: 24
+                anchors.rightMargin: Theme.space5
                 anchors.verticalCenter: parent.verticalCenter
-                width: 48; height: 48; radius: 24
-                color: flipMa.pressed ? "#33ffffff" : "#18ffffff"
+                width: 48; height: 48; radius: height / 2
+                color: flipMa.pressed ? Theme.alpha(Theme.c.accent, Theme.pressAlpha) : Theme.c.surface
                 border.width: 1
-                border.color: "#22ffffff"
-                Text { anchors.centerIn: parent; text: "⇄"; color: "#f8fafc"; font.pixelSize: 20; font.weight: Font.Bold }
+                border.color: Theme.c.border
+                Text { anchors.centerIn: parent; text: "⇄"; color: Theme.c.fg; font.pixelSize: Theme.textXl; font.weight: Font.Bold }
                 MouseArea { id: flipMa; anchors.fill: parent; onClicked: cam.lens = cam.lens === "front" ? "1x" : "front" }
             }
         }
