@@ -1,0 +1,23 @@
+[package]
+name = "osmund-files"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+homepage.workspace = true
+repository.workspace = true
+description = "What stands between the phone's Files page and Flea's engine: folders, the Trash, pictures, text and sound, in small answers a light page can show."
+
+[dependencies]
+# Pictures are decoded here, in memory-safe code, because the shell itself only reads PNG
+image = { version = "0.25", default-features = false, features = ["bmp", "gif", "jpeg", "png", "webp"] }
+# The time zone of this phone
+osmund-clock = { path = "../osmund-clock" }
+# Safe calls to the kernel: free space, moving without replacing, pausing a player. No C.
+rustix = { version = "1.1", features = ["fs", "process"] }
+serde_json = "1"
+
+[dev-dependencies]
+tempfile = "3"
+
+[lints]
+workspace = true

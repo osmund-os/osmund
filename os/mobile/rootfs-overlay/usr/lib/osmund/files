@@ -1,0 +1,5 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT
+# What the Files page talks to: os/mobile/crates/osmund-files, with Flea's engine behind it. "files --help" lists what it does.
+export OSMUND_FLEA="${OSMUND_FLEA:-/usr/lib/osmund/flea}"
+exec "${OSMUND_FILES_BIN:-/usr/local/bin/osmund-files}" "$@"
