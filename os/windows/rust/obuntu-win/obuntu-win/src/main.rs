@@ -99,6 +99,8 @@ USAGE:
   osmund-win shell status|replace|overlay|restart|restore [--kill-waste] [--dry-run]
   osmund-win theme list|current|dark|light|set <dark|light|theme-id> [--dry-run]
   osmund-win layout list|current|set <osmund|windows-11|omarchy|ubuntu|macos|id>|install <file.json>|remove <id> [--dry-run] [--json]
+  osmund-win dock set style <obuntu|spacedock|toggle> | size <small|medium|large> | autohide <off|on|smart>
+  osmund-win spacedock status|install|start|stop|toggle|restart|settings
   osmund-win window shake|layout|gestures ...  (1:1 Linux window controls: Aero Shake, gestures, tiling layout)
   obuntu-win snapshot create [label]|restore <latest|path> [--dry-run]
   obuntu-win kill-waste [--dry-run]
@@ -1276,6 +1278,34 @@ fn main() {
             #[cfg(not(windows))]
             {
                 println!("[linux] firewall (read-only Windows Defender Firewall profile/rule viewer replacing wf.msc) runs on Windows");
+            }
+        }
+        "dock" => {
+            #[cfg(windows)]
+            {
+                let rest: Vec<String> = args.iter().skip(1).cloned().collect();
+                if let Some(Err(e)) = win_qml_bridge::dispatch_qml_shim("obuntu-dock", &rest) {
+                    eprintln!("dock error: {e}");
+                    std::process::exit(1);
+                }
+            }
+            #[cfg(not(windows))]
+            {
+                println!("[linux] dock controls run on Windows");
+            }
+        }
+        "spacedock" => {
+            #[cfg(windows)]
+            {
+                let rest: Vec<String> = args.iter().skip(1).cloned().collect();
+                if let Some(Err(e)) = win_qml_bridge::dispatch_qml_shim("obuntu-spacedock", &rest) {
+                    eprintln!("spacedock error: {e}");
+                    std::process::exit(1);
+                }
+            }
+            #[cfg(not(windows))]
+            {
+                println!("[linux] spacedock manager runs on Windows");
             }
         }
         "window" => {
