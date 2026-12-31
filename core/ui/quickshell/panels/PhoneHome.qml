@@ -2,6 +2,7 @@ import Quickshell
 import Quickshell.Io
 import QtQuick
 import qs.controls
+import qs.home
 import qs.theme
 
 // Home: the clock in the OSmund ring, your apps, and the search box that opens the same menu as
@@ -19,7 +20,8 @@ Item {
     signal pullDown()
     signal openApp(string id)
     signal appLaunched(string id, string command)
-    signal menuRequested(string id)    // an app's id, or empty for home itself
+    signal menuRequested(string id)    // an app held in the list of all apps
+    signal uninstallRequested(string id, string name)
 
     property string timeText: Qt.formatTime(new Date(), "HH:mm")
     property string dateText: Qt.formatDate(new Date(), "dddd d MMMM")
@@ -54,46 +56,20 @@ Item {
         const rank = a => first.indexOf(String(a.id)) >= 0 ? 2e6 - first.indexOf(String(a.id)) : favs.indexOf("app:" + a.id) >= 0 ? 1e6 - favs.indexOf("app:" + a.id) : recent[a.id] ? recent[a.id].n : 0;
         return home.builtIn.concat(all.slice().sort((a, b) => rank(b) - rank(a) || a.name.localeCompare(b.name)), [{ id: "assistant", name: "Assistant", glyph: "mic" }]);
     }
-    // What is on home, in order. Until someone changes it: the first apps of the list. The file is
-    // {"version": 1, "items": [{"kind": "app", "id": "dialer"}]}, and kinds we don't know are kept.
-    property var items: null
-    FileView {
-        id: itemsFile
-        path: Quickshell.env("HOME") + "/.config/osmund/home.json"
-        printErrors: false
-        onLoaded: { try { const p = JSON.parse(text()); if (p.version === 1 && Array.isArray(p.items)) home.items = p.items; } catch (e) {} }
-    }
-    readonly property var apps: {
-        const all = home.allAppsList;
-        if (home.items === null) return all.slice(0, Theme.phoneUsualApps);
-        return home.items.filter(i => i.kind === "app").map(i => all.find(a => String(a.id) === i.id)).filter(a => a).slice(0, Theme.phoneMostApps);
-    }
-    property string moving: ""         // the app that goes where the next tap lands
-    function onHome(id) { return home.apps.some(a => String(a.id) === id); }
+    // What is on home is the grid's to know (home/HomeGrid.qml)
+    function onHome(id) { return grid.isOnHome(id); }
     function appNamed(id) { return home.allAppsList.find(a => String(a.id) === id) || null; }
-    function keepItems(list) { home.items = list; itemsFile.setText(JSON.stringify({ version: 1, items: list }) + "\n"); }
-    function current() { return home.items !== null ? home.items.slice() : home.apps.map(a => ({ kind: "app", id: String(a.id) })); }
-    // False when home is full
-    function add(id) {
-        if (home.onHome(id)) return true;
-        if (home.apps.length >= Theme.phoneMostApps) return false;
-        home.keepItems(home.current().filter(i => i.id !== id).concat([{ kind: "app", id: id }]));
-        return true;
-    }
-    function remove(id) { home.keepItems(home.current().filter(i => i.kind !== "app" || i.id !== id)); }
-    function moveTo(id, place) {
-        const list = home.current(), from = list.findIndex(i => i.id === id), to = list.findIndex(i => i.id === place);
-        if (from < 0 || to < 0 || from === to) return;
-        const rest = list.filter(i => i.id !== id);
-        home.keepItems(rest.slice(0, to).concat([list[from]], rest.slice(to)));
-    }
-    function usual() { home.items = null; itemsFile.setText("{}\n"); }
-    // A tap opens an app, or puts the one being moved in its place
-    function tapped(a) {
-        if (home.moving === "") { home.launch(a); return; }
-        const id = home.moving;
-        home.moving = "";
-        home.moveTo(id, String(a.id));
+    function add(id) { return grid.addApp(id); }      // false when home is full
+    function remove(id) { grid.removeApp(id); }
+    function cancel() { return grid.cancel(); }       // Back and Home: a drag or menu under way
+    function describe() { return grid.describe() + "; menu " + grid.menu.describe(); }
+    readonly property var usualDock: Theme.phoneOsmund ? [] : home.builtIn.slice(0, Theme.phoneDockApps).map(a => a.id)
+    // Until someone changes it: iOS with its two cards on top, Android with the date there and the apps at the thumb
+    readonly property var usual: {
+        const ids = home.allAppsList.map(a => String(a.id)).filter(id => home.usualDock.indexOf(id) < 0).slice(0, Theme.phoneUsualApps - home.usualDock.length);
+        if (Theme.phoneIos) return [{ kind: "widget", id: "today", page: 0, x: 0, y: 0, w: 2, h: 2 }, { kind: "widget", id: "analog", page: 0, x: 2, y: 0, w: 2, h: 2 }].concat(ids);
+        if (Theme.phoneAndroid) return [{ kind: "widget", id: "date", page: 0, x: 0, y: 0, w: 3, h: 1 }].concat(ids.map((id, n) => ({ kind: "app", id: id, page: 0, x: n % 5, y: -1 })));
+        return ids;
     }
     // OSmund and Android: up for every app. iOS: down to search, left for the App Library.
     function swiped(across, up) {
@@ -117,19 +93,7 @@ Item {
         dateText: Theme.phoneOsmund ? home.dateText : ""
     }
 
-    PhoneWidgets { visible: Theme.phoneIos; live: visible && home.visible; x: 28; y: home.barH + 16; width: parent.width - 56 }
-
-    // Android: the date at a glance
-    Text {
-        visible: Theme.phoneAndroid
-        x: 28
-        y: home.barH + 28
-        text: Qt.formatDate(new Date(), "ddd, d MMM") + (home.dateText === "" ? " " : "")
-        color: Theme.c.fg
-        font.family: Theme.font
-        font.pixelSize: Theme.textXl
-    }
-
+    // Beside the grid: the wallpaper above it in the OSmund style
     MouseArea {
         anchors.fill: parent
         property real fromX: 0
@@ -137,45 +101,39 @@ Item {
         onPressed: m => { fromX = m.x; fromY = m.y; holdHome.restart(); }
         onPositionChanged: m => { if (Math.abs(m.x - fromX) + Math.abs(m.y - fromY) > 20) holdHome.stop(); }
         onCanceled: holdHome.stop()
-        onReleased: m => {
-            holdHome.stop();
-            home.moving = "";
-            home.swiped(m.x - fromX, fromY - m.y);
-        }
+        onReleased: m => { holdHome.stop(); home.swiped(m.x - fromX, fromY - m.y); }
     }
+    Timer { id: holdHome; interval: 450; onTriggered: grid.menuFor("") }
 
-    Timer { id: holdHome; interval: 450; onTriggered: home.menuRequested("") }
-
-    PhoneIconGrid {
+    HomeGrid {
         id: grid
-        home: home
-        apps: home.apps.slice(Theme.phoneDockApps)
+        form: "phone"
+        screenName: Theme.phoneId
+        apps: home.allAppsList
+        usual: home.usual
+        badges: home.badges
+        columns: Theme.phoneColumns
+        cellHeight: Theme.phoneCellH
+        face: Component { PhoneAppIcon { passive: true } }
+        dockMost: Theme.phoneDockApps
+        usualDock: home.usualDock
         x: 12
         width: parent.width - 24
-        // iOS fills home from the top, the others from the thumb up
-        y: Theme.phoneIos ? home.barH + 212 : (Theme.phoneAndroid ? dock.y - 14 : searchBox.y - 18) - height
-        rowSpacing: Theme.phoneOsmund ? 10 : 4
-    }
-
-    // The dock: iOS on a glass shelf at the very bottom, Android above the search box
-    Rectangle {
-        visible: Theme.phoneIos
-        x: 12
-        y: dock.y - 14
-        width: parent.width - 24
-        height: dock.height + 28
-        radius: 36
-        color: Theme.dark ? Qt.rgba(0.32, 0.33, 0.38, 0.55) : Qt.rgba(1, 1, 1, 0.5)
-    }
-    PhoneIconGrid {
-        id: dock
-        visible: !Theme.phoneOsmund
-        bare: true
-        home: home
-        apps: home.apps.slice(0, Theme.phoneDockApps)
-        x: Theme.phoneIos ? 20 : 12
-        width: parent.width - 2 * x
-        y: Theme.phoneIos ? parent.height - home.navH - 98 : searchBox.y - 86
+        // OSmund: three rows from the thumb up, under the clock. The others: all of it, down to the dock
+        y: Theme.phoneOsmund ? searchBox.y - 14 - height : home.barH + 8
+        height: Theme.phoneOsmund ? 3 * Theme.phoneCellH + Theme.space4 : (Theme.phoneIos ? parent.height - home.navH - 4 : searchBox.y - 16) - y
+        // iOS: on a glass shelf with the search button above it. Android: straight on the wallpaper
+        dockInset: 0
+        dockHeight: Theme.phoneIos ? 108 : Theme.phonePlate + 8
+        dockGap: Theme.phoneIos ? 48 : Theme.space2
+        dockRadius: Theme.phoneIos ? 36 : Theme.radiusLg
+        dockLine: false
+        dockColor: Theme.phoneIos ? (Theme.dark ? Qt.rgba(0.32, 0.33, 0.38, 0.55) : Qt.rgba(1, 1, 1, 0.5)) : "transparent"
+        emptyRows: [{ id: "settings", name: "Settings" }]
+        onEmptyChosen: id => home.openApp(id)
+        onOpened: app => home.launch(app)
+        onUninstallRequested: app => home.uninstallRequested(String(app.id), app.name)
+        onSwiped: (across, up) => home.swiped(across, up)
     }
 
     Rectangle {

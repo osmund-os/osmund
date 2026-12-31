@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+# The home grid's rules in a real shell, off screen: the cases of test-home-grid.mjs, in Quickshell or, with
+# OSMUND_QS=/path/to/osmund-shell, in OSmund Shell. Its own runtime folder; it never talks to the running shell.
+set -uo pipefail
+HERE="$(cd "$(dirname "$0")" && pwd)"
+QS="${OSMUND_QS:-$(command -v quickshell || command -v qs || true)}"
+[ -n "$QS" ] || { echo "SKIP: home grid in a shell needs quickshell"; exit 0; }
+T="$(mktemp -d)"; trap 'rm -rf "${T:?}"' EXIT; chmod 700 "$T"
+cp "$HERE/../../../core/ui/quickshell/home/GridModel.js" "$T/GridModel.js"
+{ echo ".pragma library"; cat "$HERE/home-grid-cases.js"; } > "$T/Cases.js"
+cat > "$T/shell.qml" <<'Q'
+import Quickshell
+import QtQuick
+import "GridModel.js" as G
+import "Cases.js" as Cases
+ShellRoot { Component.onCompleted: { const bad = Cases.check(G); console.log("home-grid " + (bad.length ? "FAIL\n  " + bad.join("\n  ") : "PASS")); Qt.quit(); } }
+Q
+env -u WAYLAND_DISPLAY -u DISPLAY XDG_RUNTIME_DIR="$T" HOME="$T" XDG_CONFIG_HOME="$T" XDG_CACHE_HOME="$T" QT_QPA_PLATFORM=offscreen \
+    timeout 20 "$QS" ${OSMUND_QS:+--headless --max-frames 3} -p "$T/shell.qml" > "$T/log" 2>&1
+if grep -q "home-grid PASS" "$T/log"; then echo "PASS: home grid rules in $(basename "$QS")"; else echo "FAIL: home grid rules in $(basename "$QS")"; tail -20 "$T/log"; exit 1; fi

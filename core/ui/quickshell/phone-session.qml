@@ -56,7 +56,7 @@ ShellRoot {
     ]
     readonly property var volumeKind: root.volumeKinds.find(k => k.id === root.volumeBar) || root.volumeKinds[1]
     readonly property real volumeLevel: root.volumeBar === "" ? 0 : root.volumeLevels[root.volumeBar]
-    // ---- Short menus from the bottom: an app held down, home held down, the power button held down
+    // ---- Short menus from the bottom: an app held in the list, the power button held down
     property var sheet: null           // { kind, id, title, items }
     readonly property var powerItems: [
         { id: "poweroff", name: "Power off", icon: "power", danger: true },
@@ -64,13 +64,11 @@ ShellRoot {
         { id: "lock", name: "Lock", icon: "lock" }
     ]
     function appMenu(id) {
-        if (id === "") { root.sheet = { kind: "home", id: "", title: "Home screen", items: [ { id: "add", name: "Add apps", icon: "plus" }, { id: "settings", name: "Settings", icon: "settings" }, { id: "usual", name: "Put the usual apps back", icon: "restart" } ] }; return; }
         const app = home.appNamed(id), there = home.onHome(id);
         if (!app) return;
         // Our own apps stay
         const gone = app.glyph || app.own ? [] : [ { id: "uninstall", name: "Uninstall", icon: "trash", danger: true } ];
-        root.sheet = { kind: "app", id: id, title: app.name, items: there && root.panel === "" ? [ { id: "open", name: "Open", icon: "apps" }, { id: "move", name: "Move", icon: "move" }, { id: "remove", name: "Remove from home", icon: "minus" } ]
-            : there ? [ { id: "open", name: "Open", icon: "apps" }, { id: "remove", name: "Remove from home", icon: "minus" } ] : [ { id: "open", name: "Open", icon: "apps" }, { id: "addone", name: "Add to home", icon: "plus" } ] };
+        root.sheet = { kind: "app", id: id, title: app.name, items: there ? [ { id: "open", name: "Open", icon: "apps" }, { id: "remove", name: "Remove from home", icon: "minus" } ] : [ { id: "open", name: "Open", icon: "apps" }, { id: "addone", name: "Add to home", icon: "plus" } ] };
         root.sheet = Object.assign({}, root.sheet, { items: root.sheet.items.concat(gone) });
     }
     function say(words) { root.hudLevel = -1; root.hudOpens = ""; root.hudText = words; hudTimer.restart(); }
@@ -80,10 +78,6 @@ ShellRoot {
         if (what === "open") home.launch(home.appNamed(s.id));
         else if (what === "remove") { home.remove(s.id); root.say(s.title + " is still in all apps"); }
         else if (what === "addone") root.say(home.add(s.id) ? s.title + " is on home" : "Home is full. Remove an app first");
-        else if (what === "move") { home.moving = s.id; root.say("Tap where " + s.title + " should go"); }
-        else if (what === "add") { root.panel = "apps"; root.say("Hold an app to add it to home"); }
-        else if (what === "settings") root.openApp("settings");
-        else if (what === "usual") home.usual();
         else if (what === "uninstall") root.askApps("can-remove", s);
         else if (what === "really") { root.say("Uninstalling " + s.app); root.askApps("remove", s); }
         else if (what === "lock") root.locked = true;
@@ -324,7 +318,7 @@ ShellRoot {
         const list = root.openApps, at = list.findIndex(a => a.front), next = list[at < 0 ? 0 : (at + step + list.length) % list.length];
         if (next && !next.front) { root.panel = ""; root.apps(["show", String(next.id)]); }
     }
-    function goHome() { if (root.assistOpen && !root.assistBusy) root.closeAssist(); panel = ""; root.sheet = null; root.apps(["home"]); }
+    function goHome() { home.cancel(); if (root.assistOpen && !root.assistBusy) root.closeAssist(); panel = ""; root.sheet = null; root.apps(["home"]); }
     // Back undoes one thing at a time, the way Android does
     function goBack() {
         if (root.sheet) { root.sheet = null; return; }
@@ -339,6 +333,7 @@ ShellRoot {
         else if (root.panel === "assistant" && assistantPage.goBack()) return;
         else if (root.panel !== "") root.panel = "";
         else if (root.keysShown) root.putKeysAway();
+        else if (!root.appInFront && home.cancel()) return;
         else root.apps(["back"]);
     }
 
@@ -459,13 +454,10 @@ ShellRoot {
             navH: Theme.phoneNavH
             onSearch: { root.panel = "apps"; appsPanel.search(); }
             onTalk: root.assistOpen = true
-            // Hidden while something covers it: the shell gives a press to the newest thing under the finger,
-            // in whatever window, and app icons that came late are newer than the panels and the sheet.
-            // The iOS and Android looks show it through their pages
-            visible: !root.sheetShown && (root.panel === "" || !Theme.phoneOsmund)
             Accessible.ignored: root.appInFront
             onAllApps: root.panel = "apps"
             onMenuRequested: id => root.appMenu(id)
+            onUninstallRequested: (id, name) => root.askApps("can-remove", { id: id, title: name })
             badges: ({ dialer: root.missed, messages: root.unread, clock: root.missedAlarms })
             onOpenApp: id => { if (id === "assistant") root.assistOpen = true; else root.openApp(id); }
             onAppLaunched: (id, command) => { root.panel = ""; if (command !== "") root.openOne(id, command); }
