@@ -84,21 +84,36 @@ PanelWindow {
         onTriggered: bar.hovering = edgeHover.containsMouse
     }
 
-    // Bar settings: ~/.config/obuntu/bar.json (obuntu-bar / right-click the bar), reloaded live
-    readonly property var cfgDefaults: ({ visible: true, autohide: false, clock: "24h", seconds: false, date: "long", battery_pct: true, world_tz: "", world_label: "", notifications: true })
+    // Bar settings: ~/.config/osmund/bar.json (primary) with ~/.config/obuntu/bar.json compat fallback, reloaded live
+    readonly property var cfgDefaults: ({ visible: true, autohide: false, clock: "24h", seconds: false, date: "long", battery_pct: true, world_tz: "", world_label: "", notifications: true, show_workspaces: null })
     property var cfg: bar.cfgDefaults
+    property bool _hasPrimaryBarCfg: false
+    // Hide desktop/workspace numbers (1–5) by default in Windows 11 bottom-taskbar layout
+    // (1:1 Windows 11 taskbar = Start + app icons + right tray/clock). Users can explicitly
+    // override via `show_workspaces` in bar.json / Top bar settings.
+    readonly property bool showWorkspaces: (bar.cfg.show_workspaces === true || bar.cfg.show_workspaces === false)
+        ? bar.cfg.show_workspaces
+        : !Theme.isBottomTaskbar
+    function _applyBarCfg(raw) {
+        try {
+            const j = JSON.parse(raw);
+            if (j && typeof j === "object") bar.cfg = Object.assign({}, bar.cfgDefaults, j);
+        } catch (e) {}
+    }
     FileView {
-        path: Quickshell.env("HOME") + "/.config/obuntu/bar.json"
+        path: (Quickshell.env("XDG_CONFIG_HOME") || (Quickshell.env("HOME") + "/.config")) + "/obuntu/bar.json"
         printErrors: false   // optional file: a missing one is normal, not log spam
         watchChanges: true
         onFileChanged: reload()
-        onLoaded: {
-            try {
-                const j = JSON.parse(text());
-                if (j && typeof j === "object") bar.cfg = Object.assign({}, bar.cfgDefaults, j);
-            } catch (e) {}
-        }
-        onLoadFailed: bar.cfg = bar.cfgDefaults
+        onLoaded: if (!bar._hasPrimaryBarCfg) bar._applyBarCfg(text())
+        onLoadFailed: if (!bar._hasPrimaryBarCfg) bar.cfg = bar.cfgDefaults
+    }
+    FileView {
+        path: (Quickshell.env("XDG_CONFIG_HOME") || (Quickshell.env("HOME") + "/.config")) + "/osmund/bar.json"
+        printErrors: false
+        watchChanges: true
+        onFileChanged: reload()
+        onLoaded: { bar._hasPrimaryBarCfg = true; bar._applyBarCfg(text()); }
     }
     readonly property string timeFmt: (bar.cfg.clock === "12h" ? "h:mm" : "HH:mm") + (bar.cfg.seconds ? ":ss" : "") + (bar.cfg.clock === "12h" ? " AP" : "")
     readonly property string dateFmt: Theme.phone ? "" : bar.cfg.date === "off" ? "" : (bar.cfg.date === "short" ? "ddd d" : "ddd dd MMM")
@@ -496,7 +511,9 @@ PanelWindow {
         }
 
         Row {
-            visible: !Theme.phone
+            id: workspaceStrip
+            objectName: "topbar.workspaces"
+            visible: !Theme.phone && bar.showWorkspaces
             spacing: 2
             Repeater {
                 model: 10

@@ -37,15 +37,26 @@ Scope {
         function close(): void { bp.open = false; }
     }
 
+    property bool _hasPrimaryBarCfg: false
     FileView {
-        path: Quickshell.env("HOME") + "/.config/obuntu/bar.json"
+        path: (Quickshell.env("XDG_CONFIG_HOME") || (Quickshell.env("HOME") + "/.config")) + "/obuntu/bar.json"
         printErrors: false   // optional file: a missing one is normal, not log spam
         watchChanges: true
         onFileChanged: reload()
-        onLoaded: { try { bp.cfg = JSON.parse(text()) || {}; } catch (e) {} }
-        onLoadFailed: bp.cfg = ({})
+        onLoaded: if (!bp._hasPrimaryBarCfg) { try { bp.cfg = JSON.parse(text()) || {}; } catch (e) {} }
+        onLoadFailed: if (!bp._hasPrimaryBarCfg) bp.cfg = ({})
+    }
+    FileView {
+        path: (Quickshell.env("XDG_CONFIG_HOME") || (Quickshell.env("HOME") + "/.config")) + "/osmund/bar.json"
+        printErrors: false
+        watchChanges: true
+        onFileChanged: reload()
+        onLoaded: { bp._hasPrimaryBarCfg = true; try { bp.cfg = JSON.parse(text()) || {}; } catch (e) {} }
     }
     readonly property bool shown: bp.cfg.visible !== false
+    readonly property bool showWorkspacesEffective: (bp.cfg.show_workspaces === true || bp.cfg.show_workspaces === false)
+        ? bp.cfg.show_workspaces
+        : !Theme.isBottomTaskbar
 
     component Choice: RowLayout {
         id: ch
@@ -246,6 +257,12 @@ Scope {
                 }
                 Sep {}
 
+                SwitchRow {
+                    text: "Show workspace numbers"
+                    sub: "Desktop switcher (1–5) in the bar; off by default in Windows 11 taskbar layout"
+                    checked: bp.showWorkspacesEffective
+                    onToggled: bp.setKey("show_workspaces", !bp.showWorkspacesEffective)
+                }
                 SwitchRow {
                     text: "Battery percentage"
                     sub: "Next to the battery icon (laptops)"
