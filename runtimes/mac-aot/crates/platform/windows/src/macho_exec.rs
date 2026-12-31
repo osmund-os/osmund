@@ -1591,11 +1591,166 @@ fn build_x64_symbol_table(slab: &mut ThunkSlab) -> Result<HashMap<String, usize>
         ("_cbrt", sysv_cbrt as *const () as usize),
         ("_fma", sysv_fma as *const () as usize),
         ("_fmod", sysv_fmod as *const () as usize),
+        // Safe libunwind shims for full-std Rust/C++ macOS binaries on Windows
+        ("__Unwind_RaiseException", sysv_unwind_stub as *const () as usize),
+        ("__Unwind_Resume", sysv_unwind_stub as *const () as usize),
+        ("__Unwind_DeleteException", sysv_unwind_stub as *const () as usize),
+        ("__Unwind_Backtrace", sysv_unwind_stub as *const () as usize),
+        ("__Unwind_GetIP", sysv_unwind_stub as *const () as usize),
+        ("__Unwind_GetIPInfo", sysv_unwind_stub as *const () as usize),
+        ("__Unwind_SetIP", sysv_unwind_stub as *const () as usize),
+        ("__Unwind_GetGR", sysv_unwind_stub as *const () as usize),
+        ("__Unwind_SetGR", sysv_unwind_stub as *const () as usize),
+        ("__Unwind_GetLanguageSpecificData", sysv_unwind_stub as *const () as usize),
+        ("__Unwind_GetRegionStart", sysv_unwind_stub as *const () as usize),
+        ("__Unwind_GetDataRelBase", sysv_unwind_stub as *const () as usize),
+        ("__Unwind_GetTextRelBase", sysv_unwind_stub as *const () as usize),
+        ("__Unwind_FindEnclosingFunction", sysv_unwind_stub as *const () as usize),
     ];
     for &(k, v) in direct {
         syms.insert(k.to_string(), v);
     }
     Ok(syms)
+}
+
+extern "sysv64" fn sysv_unwind_stub() -> usize {
+    0
+}
+
+// ---------------------------------------------------------------------------
+// Zero-`dyn` Static Host ABI Hooks (bridges to 16,800+ symbol OSmund ABI)
+// ---------------------------------------------------------------------------
+
+/// Classification of a symbol resolved from the unified OSmund Apple ABI table on Windows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HostSymbolKind {
+    /// Data symbol (`_OBJC_CLASS_$_*`, `_kCF*`, `_NS*Name`, blocks, etc.) — bind raw address.
+    Data,
+    /// Host Win64 `extern "C"` ABI function — wrap in `emit_sysv_to_win64_thunk` for x86_64 guests.
+    Win64Fn,
+    /// Already `extern "sysv64"` function (e.g. Swift metadata accessors `_$s*`).
+    SysV64Fn,
+}
+
+/// Guest ObjC IMP dispatch hook signature matching `obuntu_abi_objc::dispatch::GuestImpHook`.
+pub type WinGuestImpHook = fn(
+    imp: usize,
+    target: *mut c_void,
+    sel: *const c_char,
+    a0: usize,
+    a1: usize,
+    a2: usize,
+    a3: usize,
+) -> Option<*mut c_void>;
+
+/// Plain function-pointer hooks supplied by `obuntu-mac-cli` (zero `dyn`, zero circular deps).
+#[derive(Clone, Copy)]
+pub struct HostAbiHooks {
+    pub resolve_symbol: fn(&str) -> Option<(usize, HostSymbolKind)>,
+    pub init_runtime: fn(),
+    pub register_objc_image: fn(usize, usize, &[(String, String, u64, u64)], &Path),
+    pub register_guest_imp_hook: fn(WinGuestImpHook),
+    pub set_objc_fp_args: fn([f64; 4], [f64; 4]),
+}
+
+static ACTIVE_HOOKS: OnceLock<Mutex<Option<HostAbiHooks>>> = OnceLock::new();
+fn active_hooks() -> Option<HostAbiHooks> {
+    ACTIVE_HOOKS.get_or_init(|| Mutex::new(None)).lock().unwrap().as_ref().copied()
+}
+
+struct X64GuestRange {
+    lo: usize,
+    hi: usize,
+    thunks: HashMap<usize, usize>,
+    pages: Vec<(*mut u8, usize)>,
+}
+
+unsafe impl Send for X64GuestRange {}
+
+impl Drop for X64GuestRange {
+    fn drop(&mut self) {
+        for &(ptr, len) in &self.pages {
+            if !ptr.is_null() && len > 0 {
+                unsafe {
+                    let _ = platform().exec.free_pages(ptr, len);
+                }
+            }
+        }
+    }
+}
+
+static X64_GUEST_STATE: OnceLock<Mutex<Option<X64GuestRange>>> = OnceLock::new();
+
+fn win_x64_objc_imp_hook(
+    imp: usize,
+    target: *mut c_void,
+    sel: *const c_char,
+    a0: usize,
+    a1: usize,
+    a2: usize,
+    a3: usize,
+) -> Option<*mut c_void> {
+    let thunk_addr = {
+        let mut guard = X64_GUEST_STATE.get_or_init(|| Mutex::new(None)).lock().unwrap();
+        let st = guard.as_mut()?;
+        if imp < st.lo || imp >= st.hi {
+            return None;
+        }
+        if let Some(&t) = st.thunks.get(&imp) {
+            t
+        } else {
+            let code = emit_win64_to_sysv_thunk(imp as u64, 2);
+            let len = page_align(code.len());
+            let ptr = platform().exec.alloc_pages(len, MemProt::ReadWrite).ok()?;
+            unsafe {
+                std::ptr::copy_nonoverlapping(code.as_ptr(), ptr, code.len());
+                platform().exec.protect_pages(ptr, len, MemProt::ReadExec).ok()?;
+            }
+            st.pages.push((ptr, len));
+            let addr = ptr as usize;
+            st.thunks.insert(imp, addr);
+            addr
+        }
+    };
+    let f: extern "win64" fn(*mut c_void, *const c_char, usize, usize, usize, usize) -> *mut c_void =
+        unsafe { std::mem::transmute(thunk_addr) };
+    Some(f(target, sel, a0, a1, a2, a3))
+}
+
+fn win_arm64_objc_imp_hook(
+    imp: usize,
+    target: *mut c_void,
+    sel: *const c_char,
+    a0: usize,
+    a1: usize,
+    a2: usize,
+    a3: usize,
+) -> Option<*mut c_void> {
+    let native = arm64_lookup_native(imp as u64)?;
+    let ctx_ptr = CURRENT_ARM64_CTX.with(|c| c.get());
+    let tramp = CURRENT_ARM64_TRAMP.with(|c| c.get());
+    if ctx_ptr == 0 || tramp == 0 {
+        return None;
+    }
+    let ctx = ctx_ptr as *mut Arm64Context;
+    let c = unsafe { &mut *ctx };
+    let saved_x = c.x;
+    let saved_v = c.v;
+    let saved_nzcv = c.nzcv;
+    c.x[31] = (c.x[31] - 128) & !15;
+    c.x[0] = target as usize as u64;
+    c.x[1] = sel as usize as u64;
+    c.x[2] = a0 as u64;
+    c.x[3] = a1 as u64;
+    c.x[4] = a2 as u64;
+    c.x[5] = a3 as u64;
+    let enter: extern "win64" fn(*mut Arm64Context, *const u8) = unsafe { std::mem::transmute(tramp) };
+    enter(ctx, native as *const u8);
+    let ret = c.x[0] as usize as *mut c_void;
+    c.x = saved_x;
+    c.v = saved_v;
+    c.nzcv = saved_nzcv;
+    Some(ret)
 }
 
 // ---------------------------------------------------------------------------
@@ -1619,6 +1774,7 @@ fn arm64_state() -> &'static Mutex<Option<Arm64ExecState>> {
 
 thread_local! {
     static CURRENT_ARM64_TRAMP: Cell<usize> = const { Cell::new(0) };
+    static CURRENT_ARM64_CTX: Cell<usize> = const { Cell::new(0) };
 }
 
 fn arm64_lookup_native(target_live_va: u64) -> Option<usize> {
@@ -1976,7 +2132,41 @@ extern "C" fn arm64_abi_dispatch(ctx: *mut Arm64Context, import_idx: u32) {
             "_y0" => set_d0(c, call_bessel1("_y0", d0)),
             "_y1" => set_d0(c, call_bessel1("_y1", d0)),
             "_yn" => set_d0(c, call_bessel2("_yn", c.x[0] as c_int, d0)),
+            other if other.starts_with("__Unwind_") => c.x[0] = 0,
             other => {
+                if let Some(hooks) = active_hooks() {
+                    if let Some((addr, kind)) = (hooks.resolve_symbol)(other) {
+                        match kind {
+                            HostSymbolKind::Data => {
+                                c.x[0] = addr as u64;
+                                return;
+                            }
+                            HostSymbolKind::SysV64Fn => {
+                                let f: extern "sysv64" fn(u64, u64, u64, u64, u64, u64) -> u64 =
+                                    std::mem::transmute(addr);
+                                c.x[0] = f(c.x[0], c.x[1], c.x[2], c.x[3], c.x[4], c.x[5]);
+                                return;
+                            }
+                            HostSymbolKind::Win64Fn => {
+                                if other.starts_with("_objc_msgSend") {
+                                    let fp = [
+                                        f64::from_bits(c.v[0][0]),
+                                        f64::from_bits(c.v[1][0]),
+                                        f64::from_bits(c.v[2][0]),
+                                        f64::from_bits(c.v[3][0]),
+                                    ];
+                                    (hooks.set_objc_fp_args)(fp, fp);
+                                }
+                                let f: extern "win64" fn(u64, u64, u64, u64, u64, u64, u64, u64) -> u64 =
+                                    std::mem::transmute(addr);
+                                c.x[0] = f(
+                                    c.x[0], c.x[1], c.x[2], c.x[3], c.x[4], c.x[5], c.x[6], c.x[7],
+                                );
+                                return;
+                            }
+                        }
+                    }
+                }
                 eprintln!("[obuntu-win-macho] unresolved ARM64 import: {other}");
                 c.x[0] = 0;
             }
@@ -2062,7 +2252,22 @@ pub fn run_macho_binary_with_pref(
     args: &[String],
     pref: ArchPreference,
 ) -> Result<i32, String> {
+    run_macho_binary_with_hooks(path, args, pref, None)
+}
+
+/// Load and execute an unmodified macOS Mach-O executable (or `.app` bundle main binary) natively
+/// on Windows 11, optionally bridged to the full 16,800+ symbol OSmund Apple ABI table & ObjC runtime.
+pub fn run_macho_binary_with_hooks(
+    path: &Path,
+    args: &[String],
+    pref: ArchPreference,
+    hooks: Option<HostAbiHooks>,
+) -> Result<i32, String> {
     init_darwin_stdio_and_env();
+    *ACTIVE_HOOKS.get_or_init(|| Mutex::new(None)).lock().unwrap() = hooks;
+    if let Some(h) = hooks {
+        (h.init_runtime)();
+    }
     let bytes = std::fs::read(path).map_err(|e| format!("read {}: {e}", path.display()))?;
     let slice_info = select_slice(&bytes, pref).map_err(|e| e.to_string())?;
     let slice = &bytes[slice_info.offset..slice_info.offset + slice_info.size];
@@ -2124,10 +2329,59 @@ pub fn run_macho_binary_with_pref(
 
     let entry_va = img.entry_va.ok_or("Mach-O missing LC_MAIN entry_va")?;
 
+    // Collect Objective-C metadata sections for registration into `obuntu-abi-objc`.
+    let mut objc_sections: Vec<(String, String, u64, u64)> = Vec::new();
+    for seg in &img.segments {
+        for sec in &seg.sections {
+            if sec.sectname.starts_with("__objc_") {
+                objc_sections.push((
+                    seg.name.clone(),
+                    sec.sectname.clone(),
+                    sec.addr.wrapping_add(slide),
+                    sec.size,
+                ));
+            }
+        }
+    }
+
     let exit_code = match img.arch {
         Arch::X86_64 => {
             let mut slab = ThunkSlab::new();
-            let syms = build_x64_symbol_table(&mut slab)?;
+            let mut syms = build_x64_symbol_table(&mut slab)?;
+            // Bridge any remaining imports through the full 16,800+ symbol OSmund Apple ABI table!
+            let mut extra_slab = ThunkSlab::new();
+            let mut extra_direct: HashMap<String, usize> = HashMap::new();
+            if let Some(h) = hooks {
+                for b in &fixups.binds {
+                    if syms.contains_key(&b.symbol)
+                        || extra_direct.contains_key(&b.symbol)
+                        || extra_slab.offsets.contains_key(&b.symbol)
+                    {
+                        continue;
+                    }
+                    if let Some((addr, kind)) = (h.resolve_symbol)(&b.symbol) {
+                        match kind {
+                            HostSymbolKind::Data | HostSymbolKind::SysV64Fn => {
+                                extra_direct.insert(b.symbol.clone(), addr);
+                            }
+                            HostSymbolKind::Win64Fn => {
+                                // Forward up to 4 extra SysV stack args (10 total args) for AppKit/CG calls!
+                                let code = emit_sysv_to_win64_thunk(addr as u64, 4);
+                                extra_slab.push_code(&b.symbol, &code);
+                            }
+                        }
+                    }
+                }
+                extra_slab.finalize()?;
+                for (k, v) in extra_direct {
+                    syms.insert(k, v);
+                }
+                for k in extra_slab.offsets.keys() {
+                    if let Some(a) = extra_slab.addr(k) {
+                        syms.insert(k.clone(), a);
+                    }
+                }
+            }
             let mut missing: Vec<String> = Vec::new();
             for b in &fixups.binds {
                 if b.address >= min_va && b.address + 8 <= max_va {
@@ -2144,6 +2398,21 @@ pub fn run_macho_binary_with_pref(
                 return Err(format!("unresolved x86_64 Mach-O imports: {}", missing.join(", ")));
             }
             init_tlv_sections(&img, base, min_va, win_tlv_get_addr_sysv as *const () as usize as u64);
+
+            // Register Objective-C classes/selectors/categories & Win64 -> SysV64 guest IMP hook!
+            if let Some(h) = hooks {
+                *X64_GUEST_STATE.get_or_init(|| Mutex::new(None)).lock().unwrap() =
+                    Some(X64GuestRange {
+                        lo: base as usize,
+                        hi: base as usize + span,
+                        thunks: HashMap::new(),
+                        pages: Vec::new(),
+                    });
+                (h.register_guest_imp_hook)(win_x64_objc_imp_hook);
+                if !objc_sections.is_empty() {
+                    (h.register_objc_image)(base as usize, base as usize + span, &objc_sections, path);
+                }
+            }
 
             // Strict W^X: protect __TEXT as ReadExec and __DATA_CONST as ReadOnly!
             for seg in &img.segments {
@@ -2205,6 +2474,7 @@ pub fn run_macho_binary_with_pref(
                 apple.as_ptr() as u64,
             )?;
             unsafe { fflush(std::ptr::null_mut()) };
+            *X64_GUEST_STATE.get_or_init(|| Mutex::new(None)).lock().unwrap() = None;
             rc
         }
         Arch::Arm64 => {
@@ -2248,6 +2518,13 @@ pub fn run_macho_binary_with_pref(
                     let off = (b.address - min_va) as usize;
                     if let Some(&daddr) = data_addrs.get(b.symbol.as_str()) {
                         unsafe { *(base.add(off) as *mut u64) = daddr.wrapping_add(b.addend as u64); }
+                    } else if let Some((haddr, HostSymbolKind::Data)) =
+                        hooks.and_then(|h| (h.resolve_symbol)(&b.symbol))
+                    {
+                        unsafe {
+                            *(base.add(off) as *mut u64) =
+                                (haddr as u64).wrapping_add(b.addend as u64);
+                        }
                     } else {
                         let idx = intern(&b.symbol);
                         let synth = SYNTH_IMPORT_BASE + (idx as u64) * 8;
@@ -2257,6 +2534,12 @@ pub fn run_macho_binary_with_pref(
                 }
             }
             init_tlv_sections(&img, base, min_va, ARM64_TLV_THUNK_SENTINEL);
+            if let Some(h) = hooks {
+                (h.register_guest_imp_hook)(win_arm64_objc_imp_hook);
+                if !objc_sections.is_empty() {
+                    (h.register_objc_image)(base as usize, base as usize + span, &objc_sections, path);
+                }
+            }
 
             let text_sec = img.section("__TEXT", "__text").ok_or("ARM64 Mach-O missing __TEXT,__text")?;
             let t_start = text_sec.offset as usize;
@@ -2324,6 +2607,7 @@ pub fn run_macho_binary_with_pref(
             ctx.simd_exec = obuntu_a64_simd_exec as *const () as usize as u64;
 
             let enter: extern "win64" fn(*mut Arm64Context, *const u8) = unsafe { std::mem::transmute(tramp_ptr) };
+            CURRENT_ARM64_CTX.with(|c| c.set(&mut ctx as *mut Arm64Context as usize));
 
             // Run __mod_init_func constructors
             for seg in &img.segments {
@@ -2361,6 +2645,7 @@ pub fn run_macho_binary_with_pref(
                 let _ = platform().exec.free_pages(tramp_ptr, 4096);
                 let _ = platform().exec.free_pages(native_ptr, native_len);
             }
+            CURRENT_ARM64_CTX.with(|c| c.set(0));
             *arm64_state().lock().unwrap() = None;
             rc
         }

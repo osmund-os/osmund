@@ -351,7 +351,7 @@ impl HostToolchain {
             }
         };
         format!(
-            "=== Obuntu Apple-Free macOS Cross-Build Toolchain ({} / {}) ===\n\
+            "=== OSmund Apple-Free macOS Cross-Build Toolchain ({} / {}) ===\n\
              clang:           {}\n\
              clang++:         {}\n\
              ld64.lld:        {}\n\
