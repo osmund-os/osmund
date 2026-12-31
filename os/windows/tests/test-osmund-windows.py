@@ -558,6 +558,8 @@ class OsmundWindowsTests(unittest.TestCase):
         ).read_text(encoding="utf-8")
         for needle in (
             "pub show_layout: bool",
+            "pub show_workspaces: Option<bool>",
+            "pub fn effective_show_workspaces",
             "pub struct WindowGesturesConfig",
             "pub struct TitlebarUiConfig",
             "pub struct AeroShakeDetector",

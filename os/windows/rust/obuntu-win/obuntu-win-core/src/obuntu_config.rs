@@ -81,6 +81,11 @@ pub struct BarConfig {
     /// Show the active window layout indicator chip in the bar (`tiling`/`master`/`floating`).
     #[serde(default = "default_true")]
     pub show_layout: bool,
+    /// Show desktop/workspace numbers (`1..5`) in the bar:
+    /// `None` (`"auto"`) hides them in Windows 11 bottom-taskbar layout and shows them in top bars;
+    /// `Some(true)` / `Some(false)` explicitly forces them on or off.
+    #[serde(default)]
+    pub show_workspaces: Option<bool>,
     /// `"24h"` or `"12h"`
     #[serde(default = "default_clock")]
     pub clock: String,
@@ -115,6 +120,7 @@ impl Default for BarConfig {
             visible: true,
             autohide: false,
             show_layout: true,
+            show_workspaces: None,
             clock: default_clock(),
             seconds: false,
             date: default_date(),
@@ -127,6 +133,12 @@ impl Default for BarConfig {
 }
 
 impl BarConfig {
+    /// Resolves whether workspace/desktop numbers should be rendered in the bar,
+    /// matching Core's `TopBar.qml` / `BarPanel.qml` (`auto` = hidden on bottom taskbars).
+    pub fn effective_show_workspaces(&self, is_bottom_taskbar: bool) -> bool {
+        self.show_workspaces.unwrap_or(!is_bottom_taskbar)
+    }
+
     pub fn load_from(dir: &Path) -> Self {
         let path = dir.join("bar.json");
         if let Ok(raw) = std::fs::read_to_string(&path) {

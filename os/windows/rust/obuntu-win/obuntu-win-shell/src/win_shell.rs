@@ -1523,6 +1523,7 @@ fn show_bar_settings_menu(hwnd: HWND, cx: i32, cy: i32) {
             AppendMenuW(menu, MF_STRING, id, w.as_ptr());
         };
         add(10, &chk(bar_cfg.show_layout, "Show Window Layout Indicator"));
+        add(18, &chk(bar_cfg.effective_show_workspaces(false), "Show Desktop Numbers (1..5)"));
         add(11, &chk(bar_cfg.autohide, "Auto-Hide Top Bar"));
         add(12, &chk(bar_cfg.visible, "Show Top Bar"));
         add(13, &chk(dock_visible, "Show Bottom Dock"));
@@ -1549,7 +1550,7 @@ fn show_bar_settings_menu(hwnd: HWND, cx: i32, cy: i32) {
         ) as usize;
         DestroyMenu(menu);
         match pick {
-            1..=3 | 10..=12 => {
+            1..=3 | 10..=12 | 18 => {
                 let mut cfg = BarConfig::load();
                 match pick {
                     1 => cfg.clock = if cfg.clock == "12h" { "24h".into() } else { "12h".into() },
@@ -1564,6 +1565,7 @@ fn show_bar_settings_menu(hwnd: HWND, cx: i32, cy: i32) {
                     10 => cfg.show_layout = !cfg.show_layout,
                     11 => cfg.autohide = !cfg.autohide,
                     12 => cfg.visible = !cfg.visible,
+                    18 => cfg.show_workspaces = Some(!cfg.effective_show_workspaces(false)),
                     _ => {}
                 }
                 let _ = cfg.save_all();
@@ -1839,35 +1841,37 @@ unsafe extern "system" fn topbar_wnd_proc(
                     let mark_col = if logo_hov { &c.cyan } else { &c.accent };
                     draw_obuntu_logo_mark(hdc, logo_rc.left, logo_rc.top, 15, mark_col, mark_col);
 
-                    // Workspaces (exact TopBar.qml: 1..5 + active, 18px wide, NO boxes, 2px bottom accent underline!)
+                    // Workspaces (exact TopBar.qml: 1..5 + active, hidden when show_workspaces is false)
                     st.ws_hitboxes.clear();
                     let active_ws = st.wm_state.as_ref().map_or(1, |wm| wm.active_workspace);
                     let mut x = 38;
-                    for ws in 1..=WORKSPACE_COUNT {
-                        let is_focused = ws == active_ws;
-                        let count = st
-                            .wm_state
-                            .as_ref()
-                            .and_then(|wm| wm.workspaces.iter().find(|i| i.id == ws))
-                            .map_or(0, |i| i.window_count);
-                        if ws > 5 && !is_focused && count == 0 {
-                            continue;
+                    if st.bar_cfg.effective_show_workspaces(false) {
+                        for ws in 1..=WORKSPACE_COUNT {
+                            let is_focused = ws == active_ws;
+                            let count = st
+                                .wm_state
+                                .as_ref()
+                                .and_then(|wm| wm.workspaces.iter().find(|i| i.id == ws))
+                                .map_or(0, |i| i.window_count);
+                            if ws > 5 && !is_focused && count == 0 {
+                                continue;
+                            }
+                            let slot = RECT { left: x, top: 0, right: x + 18, bottom: h - 1 };
+                            SelectObject(hdc, if is_focused { font_mono_b } else { font_mono } as _);
+                            SetTextColor(
+                                hdc,
+                                hex_to_colorref(if is_focused { &c.fg } else { &c.muted }),
+                            );
+                            let lbl = to_wide(&ws.to_string());
+                            let mut d = slot;
+                            DrawTextW(hdc, lbl.as_ptr(), -1, &mut d, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+                            if is_focused {
+                                let ul = RECT { left: x + 3, top: h - 3, right: x + 15, bottom: h - 1 };
+                                FillRect(hdc, &ul, accent_brush);
+                            }
+                            st.ws_hitboxes.push((ws, slot));
+                            x += 20;
                         }
-                        let slot = RECT { left: x, top: 0, right: x + 18, bottom: h - 1 };
-                        SelectObject(hdc, if is_focused { font_mono_b } else { font_mono } as _);
-                        SetTextColor(
-                            hdc,
-                            hex_to_colorref(if is_focused { &c.fg } else { &c.muted }),
-                        );
-                        let lbl = to_wide(&ws.to_string());
-                        let mut d = slot;
-                        DrawTextW(hdc, lbl.as_ptr(), -1, &mut d, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
-                        if is_focused {
-                            let ul = RECT { left: x + 3, top: h - 3, right: x + 15, bottom: h - 1 };
-                            FillRect(hdc, &ul, accent_brush);
-                        }
-                        st.ws_hitboxes.push((ws, slot));
-                        x += 20;
                     }
 
                     // Active window `×` close + elided muted title (exact TopBar.qml)
