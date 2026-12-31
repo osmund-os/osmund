@@ -18,10 +18,11 @@ Keys:
   date          long | short | off       "Mon 15 Dec" | "Mon 15" | hidden
   battery_pct   true | false             battery percentage next to the icon
   world_tz      <Area/City> | ""         second clock, e.g. America/New_York
-  world_label   <text> | ""              its label (default: the city name)
-  notifications true | false             bell icon for the notification history
+  world_label     <text> | ""            its label (default: the city name)
+  notifications   true | false           bell icon for the notification history
+  show_workspaces true | false | auto    desktop/workspace numbers (auto = hidden in Windows 11 taskbar layout)
 
-Stored in ~/.config/obuntu/bar.json.
+Stored in ~/.config/osmund/bar.json (mirrored to ~/.config/obuntu/bar.json for compatibility).
 """
 import json
 import os
@@ -30,7 +31,9 @@ import subprocess
 import sys
 
 HOME = pathlib.Path.home()
-CFG = pathlib.Path(os.environ.get("XDG_CONFIG_HOME", str(HOME / ".config"))) / "obuntu"
+CFG_ROOT = pathlib.Path(os.environ.get("XDG_CONFIG_HOME", str(HOME / ".config")))
+OSMUND_PATH = CFG_ROOT / "osmund" / "bar.json"
+CFG = CFG_ROOT / "obuntu"
 PATH = CFG / "bar.json"
 ZONEINFO = pathlib.Path("/usr/share/zoneinfo")
 DEFAULTS = {
@@ -43,26 +46,31 @@ DEFAULTS = {
     "world_tz": "",
     "world_label": "",
     "notifications": True,
+    "show_workspaces": None,
 }
 CHOICES = {"clock": ("24h", "12h"), "date": ("long", "short", "off")}
 BOOLS = {"visible", "autohide", "seconds", "battery_pct", "notifications"}
+OPTIONAL_BOOLS = {"show_workspaces"}
 
 
 def load() -> dict:
-    try:
-        data = json.loads(PATH.read_text())
-        if isinstance(data, dict):
-            return {**DEFAULTS, **{k: v for k, v in data.items() if k in DEFAULTS}}
-    except Exception:
-        pass
+    for candidate in (OSMUND_PATH, PATH):
+        try:
+            data = json.loads(candidate.read_text())
+            if isinstance(data, dict):
+                return {**DEFAULTS, **{k: v for k, v in data.items() if k in DEFAULTS}}
+        except Exception:
+            pass
     return dict(DEFAULTS)
 
 
 def save(data: dict) -> None:
-    PATH.parent.mkdir(parents=True, exist_ok=True)
-    tmp = PATH.with_suffix(".tmp")
-    tmp.write_text(json.dumps(data, indent=2) + "\n")
-    tmp.replace(PATH)
+    payload = json.dumps(data, indent=2) + "\n"
+    for target in (OSMUND_PATH, PATH):
+        target.parent.mkdir(parents=True, exist_ok=True)
+        tmp = target.with_suffix(".tmp")
+        tmp.write_text(payload)
+        tmp.replace(target)
 
 
 def to_bool(v: str) -> bool:
@@ -87,6 +95,14 @@ def set_key(key: str, value: str) -> dict:
         raise ValueError(f"unknown key {key!r} (keys: {', '.join(DEFAULTS)})")
     if key in BOOLS:
         data[key] = to_bool(value) if value != "toggle" else not data[key]
+    elif key in OPTIONAL_BOOLS:
+        s = str(value).strip().lower()
+        if s in ("auto", "default", "null", "none"):
+            data[key] = None
+        elif s == "toggle":
+            data[key] = False if data[key] is True else True
+        else:
+            data[key] = to_bool(value)
     elif key in CHOICES:
         if value not in CHOICES[key]:
             raise ValueError(f"{key} must be one of: {', '.join(CHOICES[key])}")

@@ -255,6 +255,16 @@ def validate_quickshell(admiralty: dict[str, str]) -> list[str]:
     if not (QUICKSHELL_DIR / "overlays" / "SafeAreaCalibrationOverlay.qml").is_file():
         errors.append("overlays/SafeAreaCalibrationOverlay.qml missing")
 
+    topbar_qml = (QUICKSHELL_DIR / "panels" / "TopBar.qml").read_text(encoding="utf-8")
+    if "showWorkspaces" not in topbar_qml or "show_workspaces" not in topbar_qml or "!Theme.isBottomTaskbar" not in topbar_qml:
+        errors.append("panels/TopBar.qml must gate workspace numbers on show_workspaces and hide by default in bottom-taskbar (windows-11) layout")
+    barpanel_qml = (QUICKSHELL_DIR / "panels" / "BarPanel.qml").read_text(encoding="utf-8")
+    if "show_workspaces" not in barpanel_qml:
+        errors.append("panels/BarPanel.qml must expose a show_workspaces toggle")
+    dock_qml = (QUICKSHELL_DIR / "panels" / "Dock.qml").read_text(encoding="utf-8")
+    if "Workspace " in dock_qml or "topbar.workspaces" in dock_qml:
+        errors.append("panels/Dock.qml must never render workspace number strips")
+
     trust_md = REPO_ROOT / "TRUST.md"
     if not trust_md.is_file():
         errors.append("TRUST.md missing at repository root")

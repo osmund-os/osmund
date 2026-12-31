@@ -62,6 +62,18 @@ fn shared_quickshell_contains_expected_91_qml_files_and_admiralty_fallback() {
     assert!(quickshell_dir.join("theme").join("DisplaySafeArea.qml").is_file());
     assert!(menu_qml.contains("DisplaySafeArea.insetsFor"));
 
+    let topbar_qml = std::fs::read_to_string(quickshell_dir.join("panels").join("TopBar.qml"))
+        .expect("TopBar.qml must exist");
+    assert!(topbar_qml.contains("showWorkspaces"));
+    assert!(topbar_qml.contains("show_workspaces"));
+    assert!(topbar_qml.contains("!Theme.isBottomTaskbar"));
+    let barpanel_qml = std::fs::read_to_string(quickshell_dir.join("panels").join("BarPanel.qml"))
+        .expect("BarPanel.qml must exist");
+    assert!(barpanel_qml.contains("show_workspaces"));
+    let dock_qml = std::fs::read_to_string(quickshell_dir.join("panels").join("Dock.qml"))
+        .expect("Dock.qml must exist");
+    assert!(!dock_qml.contains("Workspace "));
+
     let paths = OsPaths::resolve(OsKind::Linux, "/home/alice", None, None, None);
     assert!(paths
         .display_safe_areas_json()
