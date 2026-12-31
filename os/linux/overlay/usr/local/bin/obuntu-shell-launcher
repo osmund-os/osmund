@@ -19,7 +19,32 @@ if [[ -z "${OSMUND_SHELL_SCOPED:-}" ]] && command -v systemd-run >/dev/null 2>&1
   _cgroup="$(cat "${OSMUND_CGROUP_FILE:-/proc/self/cgroup}" 2>/dev/null || true)"
   _unit="${_cgroup##*/}"
   if [[ "$_unit" == *.scope && "$_unit" != session-*.scope ]]; then
-    OSMUND_SHELL_SCOPED=1 systemd-run --user --scope --quiet --collect --slice=session.slice "$0" "$@" && exit 0
+    # Leave the caller's environment behind too: the shell hands its own to every app it opens, and an agent's or
+    # AppImage's LD_LIBRARY_PATH, schema path and session tokens don't belong there. Start from the user manager's
+    # environment and keep only what says which display and settings this is.
+    mapfile -d '' -t _clean < <(systemctl --user show-environment 2>/dev/null | python3 -c '
+import os, re, shlex, sys
+env = {}
+for line in sys.stdin.read().splitlines():
+    name, sep, value = line.partition("=")
+    if sep and not value.startswith("$"):
+        env[name] = "".join(shlex.split(value))
+if env.get("PATH"):
+    drop = re.compile(r"LD_|CLAUDE|T3CODE|APPIMAGE|APPDIR|GSETTINGS_SCHEMA_DIR|PYTHON")
+    env = {k: v for k, v in env.items() if not drop.match(k)}
+    keep = ("HOME", "USER", "LOGNAME", "SHELL", "WAYLAND_DISPLAY", "DISPLAY", "HYPRLAND_INSTANCE_SIGNATURE",
+            "XDG_RUNTIME_DIR", "XDG_CONFIG_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME", "XDG_CURRENT_DESKTOP",
+            "XDG_SESSION_TYPE", "DBUS_SESSION_BUS_ADDRESS", "OSMUND_SHELL_ENGINE", "OSMUND_SHELL_BIN")
+    for k in keep:
+        env.pop(k, None)
+        if k in os.environ:
+            env[k] = os.environ[k]
+    sys.stdout.write("".join(f"{k}={v}\0" for k, v in env.items()))
+' 2>/dev/null)
+    if (( ${#_clean[@]} > 0 )); then
+      systemd-run --user --scope --quiet --collect --slice=session.slice \
+        env -i "${_clean[@]}" OSMUND_SHELL_SCOPED=1 "$0" "$@" && exit 0
+    fi
   fi
 fi
 unset OSMUND_SHELL_SCOPED

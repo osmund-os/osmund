@@ -679,8 +679,12 @@ class ShellLauncherLeavesCallersScope(unittest.TestCase):
             d = Path(tmp)
             (d / "cgroup").write_text(cgroup + "\n")
             stub = d / "systemd-run"
-            stub.write_text(f'#!/bin/bash\necho "$OSMUND_SHELL_SCOPED $*" >> "{d}/calls"\nexit {0 if systemd_run_ok else 1}\n')
+            stub.write_text(f'#!/bin/bash\nprintf "%s\\n" "$@" >> "{d}/calls"\nexit {0 if systemd_run_ok else 1}\n')
             stub.chmod(0o755)
+            manager = d / "systemctl"
+            manager.write_text("#!/bin/bash\nprintf '%s\\n' PATH=/usr/bin:/bin WAYLAND_DISPLAY=wayland-9 "
+                               "XDG_DATA_DIRS=/usr/share \"GREETING=\\$'a b'\" LD_LIBRARY_PATH=/old\n")
+            manager.chmod(0o755)
             # Run only the hand-off: everything after it would start a real shell.
             head, sep, _ = (BIN / "obuntu-shell-launcher").read_text().partition("unset OSMUND_SHELL_SCOPED\n")
             self.assertTrue(sep)
@@ -693,8 +697,21 @@ class ShellLauncherLeavesCallersScope(unittest.TestCase):
 
     def test_agent_scope_is_left(self):
         calls, continued = self.launch("0::/user.slice/app.slice/t3code-claude-1.scope")
-        self.assertIn("1 --user --scope", calls)
+        self.assertIn("--scope", calls.splitlines())
+        self.assertIn("OSMUND_SHELL_SCOPED=1", calls.splitlines())
         self.assertFalse(continued)
+
+    def test_callers_environment_does_not_reach_the_shell(self):
+        calls, _ = self.launch("0::/app.slice/t3code-claude-1.scope", WAYLAND_DISPLAY="wayland-1",
+                               LD_LIBRARY_PATH="/tmp/.mount_x/lib", XDG_DATA_DIRS="/tmp/.mount_x/share",
+                               CLAUDE_CODE_MESSAGING_TOKEN="secret", OSMUND_SHELL_ENGINE="bloodlang")
+        args = calls.splitlines()
+        self.assertEqual(args[args.index("env") + 1], "-i")
+        self.assertIn("WAYLAND_DISPLAY=wayland-1", args)      # the caller's display, not the manager's stale one
+        self.assertIn("XDG_DATA_DIRS=/usr/share", args)
+        self.assertIn("OSMUND_SHELL_ENGINE=bloodlang", args)
+        for leaked in (".mount_x", "secret", "LD_LIBRARY_PATH", "wayland-9"):
+            self.assertNotIn(leaked, calls)
 
     def test_login_session_starts_directly(self):
         self.assertEqual(self.launch("0::/user.slice/user-1000.slice/session-2.scope"), ("", True))
