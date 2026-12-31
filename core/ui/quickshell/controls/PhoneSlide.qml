@@ -24,7 +24,7 @@ Rectangle {
     property bool held: false
     property bool back: false
     onVisibleChanged: { slide.back = false; slide.held = false; slide.at = 0; }
-    Behavior on at { enabled: slide.back && !Theme.reduceMotion; NumberAnimation { duration: 180; easing.type: Easing.OutCubic } }
+    Behavior on at { enabled: slide.back && !Theme.reduceMotion; NumberAnimation { duration: Theme.normal; easing.type: Theme.easing } }
 
     Text {
         anchors.centerIn: parent

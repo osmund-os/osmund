@@ -34,7 +34,7 @@ Item {
         const v = wheel.number(row);
         if (v !== wheel.value) { wheel.value = v; wheel.picked(v); }
     }
-    Behavior on at { enabled: wheel.moving && !Theme.reduceMotion; NumberAnimation { duration: 240; easing.type: Easing.OutCubic } }
+    Behavior on at { enabled: wheel.moving && !Theme.reduceMotion; NumberAnimation { duration: 240; easing.type: Theme.easing } }
 
     Rectangle { anchors.centerIn: parent; width: parent.width; height: wheel.rowH; radius: Theme.radiusLg; color: Theme.c.surface; border.width: 1; border.color: Theme.c.border }
     Repeater {
