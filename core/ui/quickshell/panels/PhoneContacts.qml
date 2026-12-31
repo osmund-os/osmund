@@ -23,6 +23,7 @@ Item {
     property var draftNumbers: []      // { label, number }
     property var field: null           // the box being typed in
     property int numberAt: -1          // or which number is
+    property var numberBox: null
 
     function open(id) { people.openId = id; people.page = "view"; people.confirming = false; people.note = ""; }
     function edit(c, number) {
@@ -44,14 +45,14 @@ Item {
     function typed(t) {
         if (people.numberAt >= 0) {
             if (!/^[0-9+*# ()-]$/.test(t)) return;
-            people.setNumber(people.numberAt, { number: (people.draftNumbers[people.numberAt].number + t).slice(0, 30) });
+            if (people.numberBox) people.numberBox.type(t);
         } else if (people.field) {
             people.field.type(t);
             if (people.field === nameBox && t === " ") keys.shifted = true;
         }
     }
     function erased() {
-        if (people.numberAt >= 0) people.setNumber(people.numberAt, { number: people.draftNumbers[people.numberAt].number.slice(0, -1) });
+        if (people.numberAt >= 0) { if (people.numberBox) people.numberBox.erase(); }
         else if (people.field) people.field.erase();
     }
     function setNumber(at, what) { people.draftNumbers = people.draftNumbers.map((n, i) => i === at ? Object.assign({}, n, what) : n); }
@@ -244,7 +245,7 @@ Item {
                         accessibleName: line.number.label + ", change"
                         onClicked: { const all = ["Mobile", "Home", "Work", "Other"]; people.setNumber(line.index, { label: all[(all.indexOf(line.number.label) + 1) % 4] }); }
                     }
-                    PhoneEntry { width: form.width - 92 - 52 - 2 * Theme.space2; placeholder: "Number"; text: line.number.number; active: people.numberAt === line.index; onTapped: people.typeIn(null, line.index) }
+                    PhoneEntry { id: numberEntry; width: form.width - 92 - 52 - 2 * Theme.space2; placeholder: "Number"; given: true; most: 30; text: line.number.number; active: people.numberAt === line.index; onEdited: next => people.setNumber(line.index, { number: next }); onTapped: { people.numberBox = numberEntry; people.typeIn(null, line.index); } }
                     Item {
                         width: 52
                         height: Theme.controlH

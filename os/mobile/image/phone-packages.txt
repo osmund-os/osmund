@@ -4,6 +4,7 @@ swaybg
 foot
 wvkbd
 wl-clipboard
+fontconfig
 grim
 thunar
 adwaita-icon-theme

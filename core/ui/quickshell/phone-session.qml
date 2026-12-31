@@ -269,19 +269,19 @@ ShellRoot {
         WlrLayershell.namespace: "osmund-phone-panel"
         WlrLayershell.layer: WlrLayer.Top
         color: Theme.c.bg
-        // The bars take 96 of the screen's height, which is what the bottom margins below leave
+        // The compositor already keeps this between the bars
 
         PhoneApps {
             visible: root.panel === "apps"
             anchors.fill: parent
-            anchors.bottomMargin: 96
+            anchors.bottomMargin: 0
             home: home
             onCloseRequested: root.panel = ""
         }
         PhoneRecents {
             visible: root.panel === "recents"
             anchors.fill: parent
-            anchors.bottomMargin: 96
+            anchors.bottomMargin: 0
             apps: root.openApps
             onShow: id => { root.panel = ""; root.apps(["show", String(id)]); }
             onClose: id => root.apps(["close", String(id)])
@@ -312,7 +312,7 @@ ShellRoot {
             visible: root.panel === "settings"
             anchors.fill: parent
             anchors.margins: 8
-            anchors.bottomMargin: 104
+            anchors.bottomMargin: 8
             onCloseRequested: root.panel = ""
             onOpenAboutRequested: root.panel = "about"
         }
@@ -320,7 +320,7 @@ ShellRoot {
             id: dialerPanel
             visible: root.panel === "dialer"
             anchors.fill: parent
-            anchors.bottomMargin: 96
+            anchors.bottomMargin: 0
             comms: root.comms
             onContactRequested: id => root.showPerson(id)
             onNewContactRequested: number => root.addPerson(number)
@@ -330,7 +330,7 @@ ShellRoot {
             id: messagesPanel
             visible: root.panel === "messages"
             anchors.fill: parent
-            anchors.bottomMargin: 96
+            anchors.bottomMargin: 0
             comms: root.comms
             onContactRequested: id => root.showPerson(id)
             onNewContactRequested: number => root.addPerson(number)
@@ -340,13 +340,13 @@ ShellRoot {
             id: contactsPanel
             visible: root.panel === "contacts"
             anchors.fill: parent
-            anchors.bottomMargin: 96
+            anchors.bottomMargin: 0
             comms: root.comms
             onMessageRequested: number => root.writeTo(number)
         }
-        PhoneCamera { visible: root.panel === "camera"; anchors.fill: parent; anchors.bottomMargin: 96; onCloseRequested: root.panel = "" }
-        PhoneTailscale { visible: root.panel === "tailscale"; anchors.fill: parent; anchors.bottomMargin: 96; onCloseRequested: root.panel = ""; onOpenLink: url => root.openLink(url) }
-        PhoneAboutSection { visible: root.panel === "about"; anchors.fill: parent; anchors.margins: 8; anchors.bottomMargin: 104; onCloseRequested: root.panel = "" }
+        PhoneCamera { visible: root.panel === "camera"; anchors.fill: parent; anchors.bottomMargin: 0; onCloseRequested: root.panel = "" }
+        PhoneTailscale { visible: root.panel === "tailscale"; anchors.fill: parent; anchors.bottomMargin: 0; onCloseRequested: root.panel = ""; onOpenLink: url => root.openLink(url) }
+        PhoneAboutSection { visible: root.panel === "about"; anchors.fill: parent; anchors.margins: 8; anchors.bottomMargin: 8; onCloseRequested: root.panel = "" }
     }
 
     // A call, over everything while the phone is in use

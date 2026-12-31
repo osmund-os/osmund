@@ -16,6 +16,12 @@ Item {
 
     property string tab: "recents"     // favourites | recents | contacts | keypad
     property string number: ""
+    property int cursor: 0             // digits before the cursor
+    property bool own: false
+    onNumberChanged: if (!phone.own) phone.cursor = phone.number.length
+    function put(next, at) { phone.own = true; phone.number = next; phone.cursor = Math.max(0, Math.min(next.length, at)); phone.own = false; }
+    function digit(k) { if (phone.number.length < 30) phone.put(phone.number.slice(0, phone.cursor) + k + phone.number.slice(phone.cursor), phone.cursor + 1); }
+    function wipeOne() { if (phone.cursor > 0) phone.put(phone.number.slice(0, phone.cursor - 1) + phone.number.slice(phone.cursor), phone.cursor - 1); }
     property var asking: null          // the recent call whose history may go
     readonly property string problem: phone.comms ? phone.comms.callsProblem : ""
     readonly property bool urgent: phone.comms !== null && phone.comms.emergency.indexOf(phone.number) >= 0
@@ -170,20 +176,36 @@ Item {
             verticalAlignment: Text.AlignVCenter
             text: phone.number
             color: Theme.c.fg
-            font.family: Theme.font
-            font.pixelSize: phone.number.length > 16 ? Theme.textXl : Theme.textDisplay
+            font.family: Theme.mono
+            font.pixelSize: phone.number.length > 16 ? Theme.textLg : Theme.textXl
             font.weight: Font.Medium
-            elide: Text.ElideLeft
             Accessible.role: Accessible.StaticText
             Accessible.name: phone.number === "" ? "No number typed" : phone.number
+            // Tap or drag between two digits to change them there
+            readonly property real cell: font.pixelSize * 0.6
+            readonly property real left: (width - phone.number.length * cell) / 2
+            Rectangle {
+                visible: phone.number !== ""
+                x: typed.left + phone.cursor * typed.cell
+                anchors.verticalCenter: parent.verticalCenter
+                width: 2
+                height: typed.font.pixelSize + 8
+                color: Theme.c.accent
+            }
+            MouseArea {
+                anchors.fill: parent
+                function at(x) { phone.cursor = Math.max(0, Math.min(phone.number.length, Math.round((x - typed.left) / typed.cell))); }
+                onPressed: m => at(m.x)
+                onPositionChanged: m => { if (pressed) at(m.x); }
+            }
         }
         PhoneKeys {
             id: pad
             anchors.horizontalCenter: parent.horizontalCenter
             anchors.bottom: dialRow.top
             anchors.bottomMargin: Theme.space3
-            onPressed: k => { if (phone.number.length < 30) phone.number += k; }
-            onHeldZero: phone.number = phone.number.slice(0, -1) + "+"
+            onPressed: k => phone.digit(k)
+            onHeldZero: { phone.wipeOne(); phone.digit("+"); }
         }
         Item {
             id: dialRow
@@ -222,9 +244,9 @@ Item {
                 objectName: "dialer-backspace"
                 Accessible.role: Accessible.Button
                 Accessible.name: "Delete"
-                Accessible.onPressAction: phone.number = phone.number.slice(0, -1)
+                Accessible.onPressAction: phone.wipeOne()
                 Glyph { anchors.centerIn: parent; name: "erase"; size: 28; ink: wipe.pressed ? Theme.c.muted : Theme.c.fg }
-                MouseArea { id: wipe; anchors.fill: parent; onClicked: phone.number = phone.number.slice(0, -1) }
+                MouseArea { id: wipe; anchors.fill: parent; onClicked: phone.wipeOne() }
                 Timer { interval: 500; running: wipe.pressed; onTriggered: phone.number = "" }
             }
         }
