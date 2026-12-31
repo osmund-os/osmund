@@ -56,7 +56,7 @@ ShellRoot {
     ]
     readonly property var volumeKind: root.volumeKinds.find(k => k.id === root.volumeBar) || root.volumeKinds[1]
     readonly property real volumeLevel: root.volumeBar === "" ? 0 : root.volumeLevels[root.volumeBar]
-    // ---- Short menus from the bottom: an app held down, home held down, the power button held down
+    // ---- Short menus from the bottom: an app held in the list, the power button held down
     property var sheet: null           // { kind, id, title, items }
     readonly property var powerItems: [
         { id: "poweroff", name: "Power off", icon: "power", danger: true },
@@ -64,13 +64,11 @@ ShellRoot {
         { id: "lock", name: "Lock", icon: "lock" }
     ]
     function appMenu(id) {
-        if (id === "") { root.sheet = { kind: "home", id: "", title: "Home screen", items: [ { id: "add", name: "Add apps", icon: "plus" }, { id: "settings", name: "Settings", icon: "settings" }, { id: "usual", name: "Put the usual apps back", icon: "restart" } ] }; return; }
         const app = home.appNamed(id), there = home.onHome(id);
         if (!app) return;
         // Our own apps stay
         const gone = app.glyph || app.own ? [] : [ { id: "uninstall", name: "Uninstall", icon: "trash", danger: true } ];
-        root.sheet = { kind: "app", id: id, title: app.name, items: there && root.panel === "" ? [ { id: "open", name: "Open", icon: "apps" }, { id: "move", name: "Move", icon: "move" }, { id: "remove", name: "Remove from home", icon: "minus" } ]
-            : there ? [ { id: "open", name: "Open", icon: "apps" }, { id: "remove", name: "Remove from home", icon: "minus" } ] : [ { id: "open", name: "Open", icon: "apps" }, { id: "addone", name: "Add to home", icon: "plus" } ] };
+        root.sheet = { kind: "app", id: id, title: app.name, items: there ? [ { id: "open", name: "Open", icon: "apps" }, { id: "remove", name: "Remove from home", icon: "minus" } ] : [ { id: "open", name: "Open", icon: "apps" }, { id: "addone", name: "Add to home", icon: "plus" } ] };
         root.sheet = Object.assign({}, root.sheet, { items: root.sheet.items.concat(gone) });
     }
     function say(words) { root.hudLevel = -1; root.hudOpens = ""; root.hudText = words; hudTimer.restart(); }
@@ -80,10 +78,6 @@ ShellRoot {
         if (what === "open") home.launch(home.appNamed(s.id));
         else if (what === "remove") { home.remove(s.id); root.say(s.title + " is still in all apps"); }
         else if (what === "addone") root.say(home.add(s.id) ? s.title + " is on home" : "Home is full. Remove an app first");
-        else if (what === "move") { home.moving = s.id; root.say("Tap where " + s.title + " should go"); }
-        else if (what === "add") { root.panel = "apps"; root.say("Hold an app to add it to home"); }
-        else if (what === "settings") root.openApp("settings");
-        else if (what === "usual") home.usual();
         else if (what === "uninstall") root.askApps("can-remove", s);
         else if (what === "really") { root.say("Uninstalling " + s.app); root.askApps("remove", s); }
         else if (what === "lock") root.locked = true;
@@ -287,7 +281,7 @@ ShellRoot {
     // Any terminal gets a terminal's keys: one we know, one whose desktop file says so (phone-apps looks), or one
     // added by hand in Settings
     readonly property var front: root.openApps.find(a => a.front) || null
-    readonly property bool frontClaude: root.front !== null && root.front.title === "Claude"
+    readonly property bool frontClaude: root.front !== null && (root.front.claude === true || root.front.title === "Claude")
     readonly property bool frontTerminal: root.front !== null && (root.frontClaude || root.front.terminal === true || root.keysTerminals.indexOf(root.front.app) >= 0)
     property var keysTerminals: []
     readonly property int keysCover: root.keysShown ? keys.implicitHeight : 0
@@ -324,7 +318,7 @@ ShellRoot {
         const list = root.openApps, at = list.findIndex(a => a.front), next = list[at < 0 ? 0 : (at + step + list.length) % list.length];
         if (next && !next.front) { root.panel = ""; root.apps(["show", String(next.id)]); }
     }
-    function goHome() { if (root.assistOpen && !root.assistBusy) root.closeAssist(); panel = ""; root.sheet = null; root.apps(["home"]); }
+    function goHome() { home.cancel(); if (root.assistOpen && !root.assistBusy) root.closeAssist(); panel = ""; root.sheet = null; root.apps(["home"]); }
     // Back undoes one thing at a time, the way Android does
     function goBack() {
         if (root.sheet) { root.sheet = null; return; }
@@ -339,8 +333,26 @@ ShellRoot {
         else if (root.panel === "assistant" && assistantPage.goBack()) return;
         else if (root.panel !== "") root.panel = "";
         else if (root.keysShown) root.putKeysAway();
+        else if (!root.appInFront && home.cancel()) return;
         else root.apps(["back"]);
     }
+
+    // Files sent to this phone from the owner's other devices land in Downloads
+    Process {
+        id: inbox
+        running: true
+        command: [Quickshell.env("OSMUND_INBOX_HELPER") || "/usr/lib/osmund/inbox"]
+        stdout: SplitParser {
+            onRead: line => {
+                const n = parseInt(line);
+                if (!(n > 0)) return;
+                root.say(n === 1 ? "A file has arrived in Downloads" : n + " files have arrived in Downloads");
+                root.hudOpens = "files";
+            }
+        }
+        onExited: (code, status) => inboxAgain.restart()
+    }
+    Timer { id: inboxAgain; interval: 60000; onTriggered: inbox.running = true }
 
     // The switcher opens once the app on screen has been pictured, or it would picture itself
     Process {
@@ -459,13 +471,10 @@ ShellRoot {
             navH: Theme.phoneNavH
             onSearch: { root.panel = "apps"; appsPanel.search(); }
             onTalk: root.assistOpen = true
-            // Hidden while something covers it: the shell gives a press to the newest thing under the finger,
-            // in whatever window, and app icons that came late are newer than the panels and the sheet.
-            // The iOS and Android looks show it through their pages
-            visible: !root.sheetShown && (root.panel === "" || !Theme.phoneOsmund)
             Accessible.ignored: root.appInFront
             onAllApps: root.panel = "apps"
             onMenuRequested: id => root.appMenu(id)
+            onUninstallRequested: (id, name) => root.askApps("can-remove", { id: id, title: name })
             badges: ({ dialer: root.missed, messages: root.unread, clock: root.missedAlarms })
             onOpenApp: id => { if (id === "assistant") root.assistOpen = true; else root.openApp(id); }
             onAppLaunched: (id, command) => { root.panel = ""; if (command !== "") root.openOne(id, command); }
@@ -673,7 +682,7 @@ ShellRoot {
 
     // Panels: over the apps, between the bars, so Home always works
     PanelWindow {
-        visible: root.panel !== "" && !root.locked && !root.sheetShown
+        visible: root.panel !== "" && !root.locked
         anchors { top: true; bottom: true; left: true; right: true }
         WlrLayershell.namespace: "osmund-phone-panel"
         WlrLayershell.layer: WlrLayer.Top
@@ -712,7 +721,7 @@ ShellRoot {
             online: root.wifiText !== "Offline"
             network: root.wifiText === "Offline" ? "" : root.wifiText
             // Only what does something here. Bluetooth, sound and battery have no driver yet.
-            only: ["network", "sun", "torch", "look", "settings", "about", "lock", "priv-cam", "priv-mic", "priv-loc"]
+            only: ["network", "bluetooth", "sun", "torch", "look", "settings", "about", "lock", "priv-cam", "priv-mic", "priv-loc"]
             onPanelRequested: name => {
                 // Wi-Fi lives in Settings
                 root.openApp(["dialer", "messages", "camera", "about"].indexOf(name) >= 0 ? name : "settings");
@@ -853,7 +862,8 @@ ShellRoot {
         exclusionMode: ExclusionMode.Ignore
         WlrLayershell.namespace: "osmund-phone-assistant"
         WlrLayershell.layer: WlrLayer.Overlay
-        color: Theme.alpha(Theme.c.bg, 0.8)
+        // It floats over what you were doing, which stays in sight. Only a question that needs a yes dims it
+        color: Theme.alpha(Theme.c.bg, root.assistCard ? 0.7 : 0.12)
         Item {
             anchors.fill: parent
             Accessible.ignored: true
@@ -863,14 +873,14 @@ ShellRoot {
                 x: 8
                 width: parent.width - 16
                 anchors.bottom: parent.bottom
-                anchors.bottomMargin: 8
+                anchors.bottomMargin: Theme.phoneNavH + 4
                 assist: root.assist
                 locked: root.locked
                 marks: answerPicker
                 onCloseRequested: root.closeAssist()
                 onSettingsRequested: { root.closeAssist(); root.panel = "assistant"; }
             }
-            PhoneSelect { id: answerPicker; roof: Theme.phoneBarH; keysH: assistantSheet.keysH > 0 ? assistantSheet.keysH + 8 : 0 }
+            PhoneSelect { id: answerPicker; roof: Theme.phoneBarH; keysH: assistantSheet.keysH > 0 ? assistantSheet.keysH + Theme.phoneNavH + 4 : 0 }
         }
     }
     // The sign that it is acting, with Stop

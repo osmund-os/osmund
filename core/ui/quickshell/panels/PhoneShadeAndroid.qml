@@ -22,12 +22,14 @@ Rectangle {
         Text { text: Qt.formatDate(new Date(), "ddd, d MMM") + (view.visible ? "" : " "); color: Theme.c.fg; font.family: Theme.font; font.pixelSize: Theme.text; font.weight: Font.Medium }
         PhoneSlider { width: parent.width; height: 56; radius: 28 }
         PhoneSlider { width: parent.width; height: 56; radius: 28; name: "Media volume"; icon: "sound"; read: ["/usr/lib/osmund/volume", "get"]; field: "media"; write: ["/usr/lib/osmund/volume", "set", "media"]; least: 0 }
+        PhoneBattery { width: parent.width; info: view.shade ? view.shade.bat : ({ present: false }) }
         Grid {
             columns: 2
             spacing: 10
             Repeater {
                 model: [
-                    { key: "network", icon: "wifi", name: "Internet" }, { key: "torch", icon: "torch", name: "Torch" },
+                    { key: "network", icon: "wifi", name: "Internet" }, { key: "bluetooth", icon: "bluetooth", name: "Bluetooth" },
+                    { key: "torch", icon: "torch", name: "Torch" },
                     { key: "look", icon: "dark", name: "Dark theme" }, { key: "sun", icon: "light", name: "Extra bright" },
                     { key: "priv-cam", icon: "camera", name: "Camera access" }, { key: "priv-mic", icon: "mic", name: "Mic access" },
                     { key: "priv-loc", icon: "pin", name: "Location" }, { key: "about", icon: "info", name: "About phone" }
@@ -37,7 +39,7 @@ Rectangle {
                     required property var modelData
                     readonly property bool on: view.shade.isOn(modelData.key)
                     readonly property color ink: on ? Theme.onColor(Theme.c.accent) : Theme.c.fg
-                    readonly property string state_: modelData.key === "about" ? "OSmund Mobile" : modelData.key === "network" && view.shade.network !== "" ? view.shade.network : on ? "On" : "Off"
+                    readonly property string state_: modelData.key === "about" ? "OSmund Mobile" : modelData.key === "network" && view.shade.network !== "" ? view.shade.network : modelData.key === "bluetooth" ? view.shade.btName : on ? "On" : "Off"
                     objectName: "tile-" + modelData.key
                     Accessible.role: Accessible.Button
                     Accessible.name: modelData.name + ", " + tile.state_

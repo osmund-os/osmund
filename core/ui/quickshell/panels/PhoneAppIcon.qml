@@ -13,8 +13,11 @@ Item {
     property bool bare: false         // no name: in the dock
     readonly property bool own: !pic.visible   // drawn by us: no picture of its own
     signal held()
-    property bool marked: false       // the one being moved
-    objectName: "app-" + (icon.app.id || "")
+    property bool passive: false      // only drawn: home's grid has the hand
+    property bool pressed: false
+    readonly property bool down: icon.passive ? icon.pressed : ma.pressed
+    objectName: icon.passive ? "" : "app-" + (icon.app.id || "")
+    Accessible.ignored: icon.passive
     Accessible.role: Accessible.Button
     Accessible.name: (icon.app.name || "") + (icon.badge > 0 ? ", " + icon.badge + " new" : "")
     Accessible.onPressAction: icon.opened()
@@ -27,11 +30,11 @@ Item {
         height: Theme.phonePlate
         radius: Theme.phonePlateRadius
         // OSmund: glass. iOS: a colour of its own. Android: one quiet tone for every icon.
-        color: Theme.phoneOsmund ? (ma.pressed ? Theme.alpha(Theme.c.accent, Theme.pressAlpha) : Theme.alpha(Theme.c.surface, 0.88))
+        color: Theme.phoneOsmund ? (icon.down ? Theme.alpha(Theme.c.accent, Theme.pressAlpha) : Theme.alpha(Theme.c.surface, 0.88))
             : Theme.phoneAndroid ? (icon.own ? Theme.c.accent2 : "white") : icon.own ? Theme.phoneTint(icon.app.id || "") : "white"
-        opacity: ma.pressed && !Theme.phoneOsmund ? 0.7 : 1
-        border.width: Theme.phoneOsmund || icon.marked ? 1 : 0
-        border.color: ma.pressed || icon.marked ? Theme.c.accent : Theme.c.border
+        opacity: icon.down && !Theme.phoneOsmund ? 0.7 : 1
+        border.width: Theme.phoneOsmund ? 1 : 0
+        border.color: ma.pressed ? Theme.c.accent : Theme.c.border
         Image {
             id: pic
             anchors.centerIn: parent
@@ -68,6 +71,8 @@ Item {
     MouseArea {
         id: ma
         anchors.fill: parent
+        enabled: !icon.passive
+        visible: !icon.passive
         property real fromX: 0
         property real fromY: 0
         property real moved: 0
