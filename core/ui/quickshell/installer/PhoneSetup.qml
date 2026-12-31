@@ -25,6 +25,27 @@ Item {
     property bool showPassword: false
     property bool wifiJoined: false
     property string fullName: ""
+    property string selectedLang: "English (United Kingdom)"
+    property string selectedLocale: "en_GB.UTF-8"
+    property bool langPickerOpen: false
+    readonly property var languages: [
+        { label: "English (United Kingdom)", locale: "en_GB.UTF-8" },
+        { label: "English (United States)", locale: "en_US.UTF-8" },
+        { label: "Cymraeg (Welsh)", locale: "cy_GB.UTF-8" },
+        { label: "Gàidhlig (Scottish Gaelic)", locale: "gd_GB.UTF-8" },
+        { label: "Français", locale: "fr_FR.UTF-8" },
+        { label: "Deutsch", locale: "de_DE.UTF-8" },
+        { label: "Español", locale: "es_ES.UTF-8" },
+        { label: "Italiano", locale: "it_IT.UTF-8" },
+        { label: "Português", locale: "pt_PT.UTF-8" },
+        { label: "Nederlands", locale: "nl_NL.UTF-8" },
+        { label: "Polski", locale: "pl_PL.UTF-8" },
+        { label: "Svenska", locale: "sv_SE.UTF-8" },
+        { label: "日本語", locale: "ja_JP.UTF-8" },
+        { label: "한국어", locale: "ko_KR.UTF-8" },
+        { label: "العربية", locale: "ar_SA.UTF-8" },
+        { label: "中文 (简体)", locale: "zh_CN.UTF-8" }
+    ]
     property string pin: ""
     property string firstPin: ""
     property bool busy: false
@@ -83,7 +104,7 @@ Item {
             else if (pin !== firstPin) { firstPin = ""; pin = ""; message = "Those didn't match. Choose a PIN again."; }
             else go(4);
         } else if (step === 4) {
-            ask("create", { name: fullName.trim(), pin: firstPin, theme: Theme.dark ? "dark" : "light", timezone: "Europe/London" });
+            ask("create", { name: fullName.trim(), pin: firstPin, theme: Theme.dark ? "dark" : "light", timezone: "Europe/London", locale: selectedLocale });
         } else if (step === 5) {
             if (!fingerDone && !fingerError) {
                 message = "Enrol your fingerprint first (required when a sensor is present)";
@@ -516,15 +537,80 @@ Item {
         }
     }
 
-    Text {
+    ObButton {
+        id: langButton
         visible: setup.step === 0
+        objectName: "setup-language-button"
         anchors.horizontalCenter: parent.horizontalCenter
         anchors.top: buttons.bottom
         anchors.topMargin: 14
-        text: "English (United Kingdom)"
-        color: Theme.c.muted
-        font.family: Theme.font
-        font.pixelSize: Theme.textSm
+        kind: "ghost"
+        text: setup.selectedLang + " ▾"
+        onClicked: setup.langPickerOpen = !setup.langPickerOpen
+    }
+
+    // GrapheneOS-style language picker overlay (British English first, Admiralty theme)
+    Rectangle {
+        visible: setup.step === 0 && setup.langPickerOpen
+        objectName: "setup-language-picker"
+        x: setup.padL
+        anchors.top: langButton.bottom
+        anchors.topMargin: 8
+        width: setup.innerW
+        height: Math.min(260, setup.height - y - setup.padB - 12)
+        radius: Theme.radiusLg
+        color: Theme.c.surface
+        border.width: 1
+        border.color: Theme.c.border
+        clip: true
+        Flickable {
+            anchors.fill: parent
+            contentHeight: langCol.height
+            clip: true
+            Column {
+                id: langCol
+                width: parent.width
+                Repeater {
+                    model: setup.languages
+                    delegate: Item {
+                        required property var modelData
+                        required property int index
+                        objectName: "lang-" + index
+                        Accessible.role: Accessible.Button
+                        Accessible.name: modelData.label
+                        width: parent.width
+                        height: 46
+                        Rectangle {
+                            anchors.fill: parent
+                            anchors.margins: 3
+                            radius: Theme.radius
+                            color: setup.selectedLocale === modelData.locale
+                                ? Theme.alpha(Theme.c.accent, Theme.selectedAlpha)
+                                : (langMa.pressed ? Theme.alpha(Theme.c.accent, Theme.pressAlpha) : "transparent")
+                        }
+                        Rectangle { visible: index > 0; x: 14; width: parent.width - 14; height: 1; color: Theme.c.border }
+                        Text {
+                            x: 16
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: modelData.label
+                            color: setup.selectedLocale === modelData.locale ? Theme.c.accent : Theme.c.fg
+                            font.family: Theme.font
+                            font.pixelSize: Theme.text
+                            font.weight: setup.selectedLocale === modelData.locale ? Font.DemiBold : Font.Normal
+                        }
+                        MouseArea {
+                            id: langMa
+                            anchors.fill: parent
+                            onClicked: {
+                                setup.selectedLang = modelData.label;
+                                setup.selectedLocale = modelData.locale;
+                                setup.langPickerOpen = false;
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 
     TouchKeyboard {
