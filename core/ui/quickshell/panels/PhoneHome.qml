@@ -60,8 +60,7 @@ Item {
         { id: "settings", name: "Settings", glyph: "settings" },
         { id: "terminal", name: "Terminal", glyph: "terminal" },
         { id: "files", name: "Files", glyph: "folder" },
-        { id: "tailscale", name: "Tailscale", glyph: "net" },
-        { id: "about", name: "About", glyph: "info" }
+        { id: "tailscale", name: "Tailscale", glyph: "net" }
     ]
     // OSmund's own apps first, then every installed Linux app
     readonly property var allAppsList: {
