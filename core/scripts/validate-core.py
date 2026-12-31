@@ -245,11 +245,13 @@ def validate_quickshell(admiralty: dict[str, str]) -> list[str]:
     menu_qml = (QUICKSHELL_DIR / "overlays" / "MenuOverlay.qml").read_text(encoding="utf-8")
     if "color: Theme.scrim" in menu_qml:
         errors.append("overlays/MenuOverlay.qml must NOT paint a full-screen Theme.scrim backdrop (must match Windows floating card 1:1)")
-    if "SafeArea.insetsFor" not in menu_qml:
-        errors.append("overlays/MenuOverlay.qml must apply SafeArea.insetsFor margins")
+    if "DisplaySafeArea.insetsFor" not in menu_qml:
+        errors.append("overlays/MenuOverlay.qml must apply DisplaySafeArea.insetsFor margins")
 
-    if not (QUICKSHELL_DIR / "theme" / "SafeArea.qml").is_file():
-        errors.append("theme/SafeArea.qml singleton missing")
+    if (QUICKSHELL_DIR / "theme" / "SafeArea.qml").exists():
+        errors.append("theme/SafeArea.qml collides with Qt 6.9+ QtQuick.SafeArea — must be theme/DisplaySafeArea.qml")
+    if not (QUICKSHELL_DIR / "theme" / "DisplaySafeArea.qml").is_file():
+        errors.append("theme/DisplaySafeArea.qml singleton missing")
     if not (QUICKSHELL_DIR / "overlays" / "SafeAreaCalibrationOverlay.qml").is_file():
         errors.append("overlays/SafeAreaCalibrationOverlay.qml missing")
 
@@ -357,8 +359,8 @@ def validate_specs() -> tuple[list[str], dict[str, str]]:
         else:
             ptxt = pq.read_text(encoding="utf-8")
             errors.extend(check_balanced_qml(pq, ptxt))
-            if "SafeArea.insetsFor" not in ptxt:
-                errors.append(f"{pq.relative_to(REPO_ROOT)} must respect SafeArea.insetsFor")
+            if "DisplaySafeArea.insetsFor" not in ptxt:
+                errors.append(f"{pq.relative_to(REPO_ROOT)} must respect DisplaySafeArea.insetsFor")
 
     return errors, admiralty
 

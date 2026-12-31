@@ -19,7 +19,7 @@ PanelWindow {
     signal notificationsToggled()
     signal appActivated(string appId)
 
-    readonly property var safeInsets: SafeArea.insetsFor(
+    readonly property var safeInsets: DisplaySafeArea.insetsFor(
         winBar.screen ? winBar.screen.name : "",
         winBar.screen ? winBar.screen.width : 1920,
         winBar.screen ? winBar.screen.height : 1080

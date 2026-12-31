@@ -19,13 +19,13 @@ PanelWindow {
     signal openAllApps()
     signal openPowerMenu()
 
-    readonly property var safeInsets: SafeArea.insetsFor(
+    readonly property var safeInsets: DisplaySafeArea.insetsFor(
         startMenu.screen ? startMenu.screen.name : "",
         startMenu.width,
         startMenu.height
     )
-    readonly property int usableW: Math.max(SafeArea.minUsableW, startMenu.width - safeInsets.left - safeInsets.right)
-    readonly property int usableH: Math.max(SafeArea.minUsableH, startMenu.height - safeInsets.top - safeInsets.bottom)
+    readonly property int usableW: Math.max(DisplaySafeArea.minUsableW, startMenu.width - safeInsets.left - safeInsets.right)
+    readonly property int usableH: Math.max(DisplaySafeArea.minUsableH, startMenu.height - safeInsets.top - safeInsets.bottom)
 
     visible: startMenu.open
     anchors { top: true; bottom: true; left: true; right: true }

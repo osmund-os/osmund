@@ -17,7 +17,7 @@ PanelWindow {
     signal spotlightRequested()
     signal controlCentreRequested()
 
-    readonly property var safeInsets: SafeArea.insetsFor(
+    readonly property var safeInsets: DisplaySafeArea.insetsFor(
         macBar.screen ? macBar.screen.name : "",
         macBar.screen ? macBar.screen.width : 1920,
         macBar.screen ? macBar.screen.height : 1080

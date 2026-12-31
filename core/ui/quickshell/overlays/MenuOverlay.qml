@@ -1332,9 +1332,9 @@ PanelWindow {
         onDismissed: overlay.open = false
     }
 
-    readonly property var safeInsets: SafeArea.insetsFor(overlay.screen ? overlay.screen.name : "", overlay.width, overlay.height)
-    readonly property int usableW: Math.max(SafeArea.minUsableW, overlay.width - safeInsets.left - safeInsets.right)
-    readonly property int usableH: Math.max(SafeArea.minUsableH, overlay.height - safeInsets.top - safeInsets.bottom)
+    readonly property var safeInsets: DisplaySafeArea.insetsFor(overlay.screen ? overlay.screen.name : "", overlay.width, overlay.height)
+    readonly property int usableW: Math.max(DisplaySafeArea.minUsableW, overlay.width - safeInsets.left - safeInsets.right)
+    readonly property int usableH: Math.max(DisplaySafeArea.minUsableH, overlay.height - safeInsets.top - safeInsets.bottom)
 
     Rectangle {
         id: card
