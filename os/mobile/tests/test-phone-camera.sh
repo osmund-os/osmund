@@ -4,7 +4,8 @@
 # osmund-camera showing one saved frame. Uses its own folders: no camera, no files of yours.
 #   test-phone-camera.sh <osmund-shell binary> <osmund-camera binary> [frame]
 # With "frame", the live picture goes into one file (--live-file), and a second program reads that file by the rules in
-# os/mobile/camera/INTERFACE.md. The shell needn't be able to show it: "stale" is pretended.
+# os/mobile/camera/INTERFACE.md. The shell needn't be able to show it: "stale" and
+# the size it covers are pretended.
 set -euo pipefail
 shell="$(realpath "${1:?osmund-shell binary}")" camera="$(realpath "${2:?osmund-camera binary}")" way="${3:-png}"
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
@@ -14,7 +15,7 @@ finish() { if [[ -n "$pid" ]]; then kill "$pid" 2>/dev/null || true; wait "$pid"
 trap finish EXIT
 cp -r "$here/core/ui/quickshell" "$d/shell"; cp "$here/os/mobile/tests/CameraTest.qml" "$d/shell/"
 if [[ $way == frame ]]; then
-  sed -i -e 's/^            id: picture$/&; property bool stale: cam.testStale/' -e 's/^    signal closeRequested()$/&; property bool testStale: false/' \
+  sed -i -e 's/^            id: picture$/&; property bool stale: cam.testStale; property int pixelWidth: cam.testWide; property int pixelHeight: cam.testHigh/' -e 's/^    signal closeRequested()$/&; property bool testStale: false; property int testWide: 0; property int testHigh: 0/' \
     "$d/shell/panels/PhoneCamera.qml"
   [[ $(grep -c testStale "$d/shell/panels/PhoneCamera.qml") == 2 ]]
 fi
@@ -50,7 +51,7 @@ def header(f):
     b = os.pread(f, 64, 0)
     assert len(b) == 64 and b[:8] == b"OSFRAME1" and not any(b[36:]), b
     return struct.unpack_from("<4IQI", b, 8)
-f, last, seen, late, inode = None, 0, 0, 0, None
+f, last, seen, late, inode, sizes = None, 0, 0, 0, None, set()
 while not ended():
     time.sleep(0.01)
     if f is None:
@@ -60,16 +61,17 @@ while not ended():
         f, inode = os.open(path, os.O_RDONLY | os.O_NOFOLLOW), s.st_ino
     w, h, row, kind, n, at = header(f)
     if n in (0, last): continue
-    assert (w, h, row, kind) == (252, 188, 1008, 0) and at >= 64, (w, h, row, kind, at)
+    assert (w, h) in ((252, 188), (300, 400)) and (row, kind) == (w * 4, 0) and at >= 64, (w, h, row, kind, at)
     p = os.pread(f, row * h, at)
     if header(f)[4] - n not in (0, 1): late += 1; continue
-    # The test's picture: every row the same, two greys in turn (the frame's low bits differ)
-    assert len(p) == row * h and p == p[:8] * (w * h // 2) and max(p[:3]) - min(p[:3]) < 9, (n, p[:8])
+    # The test's picture is grey, two shades in turn (the frame's low bits differ)
+    assert len(p) == row * h and all(max(p[c::4]) - min(p[c::4]) < 12 for c in range(3)), (n, p[:8])
     last, seen = n, seen + 1
+    sizes.add((w, h))
 time.sleep(0.5)
 assert os.lstat(path).st_ino == inode, "another file"
 assert header(f)[4] == 0 and not any(os.pread(f, 1 << 24, 64)), "a picture left in memory"
-assert seen > 100, seen
+assert seen > 100 and len(sizes) == 2, (seen, sizes)
 print(f"reader: {seen} live pictures, all right; {late} too late; none left behind")
 P
   reader=$!

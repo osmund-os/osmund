@@ -359,15 +359,51 @@ impl Drop for Mapping {
     }
 }
 
-/// Gives a file's memory back and leaves zeros. The file keeps its size, so whoever is reading it isn't cut short.
-pub fn blank(file: &File) -> io::Result<()> {
-    let len = i64::try_from(file.metadata()?.len()).map_err(io::Error::other)?;
-    if len == 0 {
+/// Gives the memory of a part of a file back and leaves zeros. The file keeps its size, so whoever is reading it
+/// isn't cut short.
+pub fn blank(file: &File, from: u64, to: u64) -> io::Result<()> {
+    if to <= from {
         return Ok(());
     }
+    let at = i64::try_from(from).map_err(io::Error::other)?;
+    let len = i64::try_from(to - from).map_err(io::Error::other)?;
     let how = libc::FALLOC_FL_PUNCH_HOLE | libc::FALLOC_FL_KEEP_SIZE;
     // SAFETY: plain numbers and a file descriptor that `file` keeps open
-    if unsafe { libc::fallocate(file.as_raw_fd(), how, 0, len) } == 0 {
+    if unsafe { libc::fallocate(file.as_raw_fd(), how, at, len) } == 0 {
+        Ok(())
+    } else {
+        Err(io::Error::last_os_error())
+    }
+}
+
+/// One bit for each processor core, enough for 1024.
+type Cores = [u64; 16];
+
+/// The cores this thread may run on.
+pub fn cores() -> io::Result<Vec<usize>> {
+    let mut set: Cores = [0; 16];
+    // SAFETY: the kernel writes at most the given size into `set`, and any bits are valid there
+    let r = unsafe {
+        libc::sched_getaffinity(0, size_of::<Cores>(), std::ptr::from_mut(&mut set).cast())
+    };
+    if r != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok((0..1024)
+        .filter(|c| set[c / 64] >> (c % 64) & 1 == 1)
+        .collect())
+}
+
+/// Keeps this thread, and those it starts later, on these cores.
+pub fn stay_on(cores: &[usize]) -> io::Result<()> {
+    let mut set: Cores = [0; 16];
+    for c in cores.iter().filter(|c| **c < 1024) {
+        set[c / 64] |= 1 << (c % 64);
+    }
+    // SAFETY: the kernel only reads the given size from `set`, which outlives the call
+    let r =
+        unsafe { libc::sched_setaffinity(0, size_of::<Cores>(), std::ptr::from_ref(&set).cast()) };
+    if r == 0 {
         Ok(())
     } else {
         Err(io::Error::last_os_error())

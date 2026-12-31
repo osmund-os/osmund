@@ -48,7 +48,7 @@ fn the_fast_picture_is_the_careful_one_in_every_layout_and_turn() {
                     let (w, h) = live::size(&raw, turns);
                     assert_eq!((w, h), (want.width, want.height));
                     let mut got = vec![9; w * h * 4];
-                    live::develop(&raw, &look, &develop::meter(&raw, look.black), &mut got);
+                    live::develop(&raw, &look, &develop::meter(&raw, look.black), &mut got, 3);
                     assert!(got.chunks(4).all(|p| p[3] == 255));
                     let rgb = live::picture(w, h, &got).rgb;
                     let off = rgb.iter().zip(&want.rgb).map(|(a, b)| a.abs_diff(*b)).max();
@@ -255,11 +255,8 @@ fn no_reader_ever_gets_a_torn_picture() {
             .collect();
         let (since, mut n) = (Instant::now(), 0u64);
         while since.elapsed() < Duration::from_secs(seconds) {
-            let (w, h) = if n / 500 % 2 == 0 {
-                (754, 1008)
-            } else {
-                (504, 377)
-            };
+            // Larger twice: the file grows, and the old places are given back, under the readers' hands
+            let (w, h) = [(504, 377), (754, 1008), (900, 1200)][n as usize / 300 % 3];
             let c = colour(f.next());
             f.write(w, h, |b| b.fill(c)).unwrap();
             n += 1;
@@ -330,6 +327,7 @@ fn a_camera_that_faces_you_is_mirrored_on_screen_but_not_in_the_video() {
         out: &mut out,
         frame: Some(FrameFile::open(&p).unwrap()),
         mirror: true,
+        fit: None,
         live: d.clone(),
         photos: d.clone(),
         ev: 0.0,
@@ -351,7 +349,7 @@ fn a_camera_that_faces_you_is_mirrored_on_screen_but_not_in_the_video() {
     let (w, h) = live::size(&raw, look.turns);
     assert_eq!((w, h), (48, 80));
     let mut want = vec![0; w * h * 4];
-    live::develop(&raw, &look, &m, &mut want);
+    live::develop(&raw, &look, &m, &mut want, 1);
     let saved = osmund_camera::jpeg::encode(&live::picture(w, h, &want), 82).unwrap();
     live::mirror(w, &mut want);
     assert!(seen.pixels == want, "the viewfinder isn't mirrored");
@@ -376,4 +374,175 @@ fn a_camera_that_faces_you_is_mirrored_on_screen_but_not_in_the_video() {
     );
     std::fs::remove_dir_all(d).unwrap();
     std::fs::remove_file(p).unwrap();
+}
+
+#[test]
+fn a_picture_fits_the_size_asked_for_exactly() {
+    use osmund_camera::fit;
+    // Red says how far right, green how far down, blue is always the same
+    let ramp = |w: usize, h: usize| -> Vec<u8> {
+        (0..w * h)
+            .flat_map(|i| {
+                let part = |n: usize, of: usize| ((n as f32 + 0.5) / of as f32 * 255.0) as u8;
+                [77, part(i / w, h), part(i % w, w), 255]
+            })
+            .collect()
+    };
+    let old = (150, 200);
+    let from = ramp(old.0, old.1);
+    for threads in [1, 3] {
+        for new in [
+            (150, 200),
+            (300, 400),
+            (283, 377),
+            (90, 120),
+            (40, 50),
+            (16, 16),
+            (400, 100),
+            (60, 390),
+        ] {
+            let (w, h) = new;
+            let mut out = vec![1; w * h * 4];
+            fit::fill(old, &from, new, &mut out, threads);
+            // Nothing stretched: the same number of old pixels to a new one both ways, around the middle
+            let scale = (w as f32 / 150.0).max(h as f32 / 200.0);
+            let want = |n: usize, new: usize, old: f32| {
+                (((n as f32 + 0.5 - new as f32 / 2.0) / scale + old / 2.0) / old * 255.0)
+                    .clamp(0.0, 255.0)
+            };
+            for (i, p) in out.chunks(4).enumerate() {
+                let (r, g) = (want(i % w, w, 150.0), want(i / w, h, 200.0));
+                assert_eq!((p[0], p[3]), (77, 255));
+                assert!(
+                    (f32::from(p[2]) - r).abs() < 3.0 && (f32::from(p[1]) - g).abs() < 3.0,
+                    "{new:?} at {},{}: {p:?}, not {r} {g}",
+                    i % w,
+                    i / w
+                );
+            }
+        }
+    }
+    let mut same = vec![0; from.len()];
+    fit::fill(old, &from, old, &mut same, 2);
+    assert!(same == from);
+    // The smallest there can be
+    let mut out = vec![0; 16 * 16 * 4];
+    fit::fill((1, 1), &[1, 2, 3, 4], (16, 16), &mut out, 2);
+    assert!(out.chunks(4).all(|p| p == [1, 2, 3, 4]));
+
+    assert_eq!(fit::parse("1440x1920"), Ok((1440, 1920)));
+    for bad in [
+        "",
+        "x",
+        "0x0",
+        "15x900",
+        "1441x1920",
+        "1920x1920",
+        "-4x99",
+        "99999999999999999999x20",
+        "100",
+    ] {
+        assert!(fit::parse(bad).is_err(), "{bad}");
+    }
+}
+
+#[test]
+fn the_size_changes_while_it_runs_and_old_places_are_given_back() {
+    use osmund_camera::serve::{Next, Serve};
+    let (p, d) = (file("size"), file("size-saved"));
+    let (send, commands) = std::sync::mpsc::channel();
+    let mut out = Vec::new();
+    let mut s = Serve {
+        out: &mut out,
+        frame: Some(FrameFile::open(&p).unwrap()),
+        mirror: false,
+        fit: Some((100, 100)),
+        live: d.clone(),
+        photos: d,
+        ev: 0.0,
+        count: 0,
+        step: 2,
+        allowed: || Ok(()),
+    };
+    let raw = scene(Bayer::Rggb, 160, 96);
+    let mut r = Reader::open(&p).unwrap();
+    let mut run = |s: &mut Serve<Vec<u8>>, size: Option<&str>| {
+        if let Some(size) = size {
+            send.send(format!(r#"{{"do":"size","size":"{size}"}}"#))
+                .unwrap();
+        }
+        let end = s.run(
+            &mut Few(raw.clone(), 9, send.clone()),
+            &Look::default(),
+            &commands,
+        );
+        assert_eq!(end, Ok(Next::Quit));
+        match r.read(64, || {}).unwrap() {
+            Seen::Picture(h) => (h.width, h.height, h.stride),
+            other => panic!("{other:?}"),
+        }
+    };
+    assert_eq!(run(&mut s, None), (100, 100, 400));
+    assert_eq!(run(&mut s, Some("1440x1920")), (1440, 1920, 5760));
+    let used = |p: &Path| std::fs::metadata(p).unwrap().blocks() * 512;
+    let four = 4 * (1440 * 1920 * 4 + 4096);
+    assert!(used(&p) <= four + 4096, "{} bytes are kept", used(&p));
+    assert_eq!(run(&mut s, Some("720x960")), (720, 960, 2880));
+    // A size that can't be: it says so and goes on as it was
+    assert_eq!(run(&mut s, Some("9000x9000")), (720, 960, 2880));
+    drop(s);
+    assert!(String::from_utf8(out)
+        .unwrap()
+        .contains("can't be 9000x9000"));
+    assert!(used(&p) <= 4096);
+    std::fs::remove_file(p).unwrap();
+}
+
+#[test]
+fn only_the_slowest_kind_of_core_is_left_out() {
+    use osmund_camera::cores;
+    let d = file("cpus");
+    let fast = |file: &str, speeds: &[u32]| {
+        let _ = std::fs::remove_dir_all(&d);
+        for (n, s) in speeds.iter().enumerate() {
+            let f = d.join(format!("cpu{n}")).join(file);
+            std::fs::create_dir_all(f.parent().unwrap()).unwrap();
+            std::fs::write(f, format!("{s}\n")).unwrap();
+        }
+        // Things that are there too and aren't cores
+        std::fs::create_dir_all(d.join("cpufreq")).unwrap();
+        std::fs::create_dir_all(d.join("cpuidle")).unwrap();
+        cores::fast(&d)
+    };
+    // The phone: four small, two middle, two large
+    let phone = [250, 250, 250, 250, 620, 620, 1024, 1024];
+    assert_eq!(fast("cpu_capacity", &phone), [4, 5, 6, 7]);
+    let clock = [
+        1_803_000, 1_803_000, 1_803_000, 1_803_000, 2_253_000, 2_253_000, 2_802_000, 2_802_000,
+    ];
+    assert_eq!(fast("cpufreq/cpuinfo_max_freq", &clock), [4, 5, 6, 7]);
+    // All alike, or nearly
+    assert!(fast("cpu_capacity", &[1024; 4]).is_empty());
+    assert!(fast("cpufreq/cpuinfo_max_freq", &[5_000, 5_100, 5_300]).is_empty());
+    assert!(fast("cpu_capacity", &[]).is_empty());
+    std::fs::remove_dir_all(&d).unwrap();
+
+    // Each thing is done once, with more threads than things and with one
+    for threads in [1, 4, 9] {
+        let sum = std::sync::atomic::AtomicU32::new(0);
+        cores::share(1..=7u32, threads, |n| {
+            sum.fetch_add(n, Ordering::Relaxed);
+        });
+        assert_eq!(sum.into_inner(), 28);
+    }
+    // It never takes cores it wasn't given
+    std::thread::spawn(|| {
+        let all = osmund_camera::sys::cores().unwrap();
+        osmund_camera::sys::stay_on(&all[..1]).unwrap();
+        assert_eq!(cores::stay_on_fast(), all[..1]);
+        assert_eq!(osmund_camera::sys::cores().unwrap(), all[..1]);
+        assert_eq!(cores::threads(4), 1);
+    })
+    .join()
+    .unwrap();
 }

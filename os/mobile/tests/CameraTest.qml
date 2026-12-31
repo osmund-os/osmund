@@ -24,6 +24,7 @@ ShellRoot {
         ["the picture moves on", () => { t.first = cam.live; }, () => t.oneFile ? cam.live === "frame://" + cam.liveFile : cam.live !== t.first],
         ["a picture that stands still: it says so", () => t.still(true), () => t.oneFile ? cam.stopped && !cam.ready : cam.ready],
         ["and goes on when it does", () => t.still(false), () => cam.ready && !cam.stopped],
+        ["another size of picture is asked for", () => { if (t.oneFile) { cam.testWide = 300; cam.testHigh = 400; } }, () => cam.ready && cam.note === "" && cam.askedSize === (t.oneFile ? "300x400" : "")],
         ["photo", () => cam.shoot(), () => cam.note === "Photo saved" && !cam.busy],
         ["photo by timer", () => { cam.note = ""; cam.timerSeconds = 3; cam.shoot(); }, () => cam.countdown === 0 && cam.note === "Photo saved"],
         ["video starts when it really does", () => { cam.timerSeconds = 0; cam.mode = "video"; cam.shoot(); }, () => cam.recording && cam.seconds >= 2],
