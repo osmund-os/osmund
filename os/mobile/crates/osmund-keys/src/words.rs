@@ -32,9 +32,9 @@ pub struct Guess {
 const ROWS: [(&str, i32); 3] = [("qwertyuiop", 0), ("asdfghjkl", 1), ("zxcvbnm", 3)];
 
 fn place(c: u8) -> Option<(i32, i32)> {
-    ROWS.iter()
-        .zip(0..)
-        .find_map(|((keys, shift), row)| Some((keys.bytes().position(|k| k == c)? as i32 * 2 + shift, row)))
+    ROWS.iter().zip(0..).find_map(|((keys, shift), row)| {
+        Some((keys.bytes().position(|k| k == c)? as i32 * 2 + shift, row))
+    })
 }
 
 /// What it costs to have typed `typed` for `meant`
@@ -67,7 +67,8 @@ fn in_case_of(typed: &str, word: &str) -> String {
 /// `word` with a capital first letter
 pub fn capital(word: &str) -> String {
     let mut c = word.chars();
-    c.next().map_or_else(String::new, |f| f.to_uppercase().chain(c).collect())
+    c.next()
+        .map_or_else(String::new, |f| f.to_uppercase().chain(c).collect())
 }
 
 impl Default for Words {
@@ -89,18 +90,28 @@ impl Words {
                 } else {
                     shown
                 };
-                Some(Entry { key, shown, common: common.parse().ok()? })
+                Some(Entry {
+                    key,
+                    shown,
+                    common: common.parse().ok()?,
+                })
             })
             .collect();
         Self {
             all,
-            next: include_str!("../data/en-GB.next").lines().filter_map(|l| l.split_once('\t')).collect(),
+            next: include_str!("../data/en-GB.next")
+                .lines()
+                .filter_map(|l| l.split_once('\t'))
+                .collect(),
             rude: include_str!("../data/not-suggested").lines().collect(),
         }
     }
 
     fn find(&self, key: &str) -> Option<&Entry> {
-        self.all.binary_search_by(|e| e.key.cmp(key)).ok().map(|i| &self.all[i])
+        self.all
+            .binary_search_by(|e| e.key.cmp(key))
+            .ok()
+            .map(|i| &self.all[i])
     }
 
     pub fn knows(&self, key: &str) -> bool {
@@ -109,7 +120,10 @@ impl Words {
 
     fn after(&self, head: &str) -> impl Iterator<Item = &'static str> {
         let at = self.next.binary_search_by(|e| e.0.cmp(head));
-        at.ok().map_or("", |i| self.next[i].1).split(' ').filter(|w| !w.is_empty())
+        at.ok()
+            .map_or("", |i| self.next[i].1)
+            .split(' ')
+            .filter(|w| !w.is_empty())
     }
 
     fn offered(&self, key: &str) -> bool {
@@ -120,7 +134,10 @@ impl Words {
     /// `typed` is the word so far, empty between words.
     pub fn guess(&self, said: &[String], typed: &str, mine: &Learned, fixing: bool) -> Guess {
         let one = said.last().map_or("", String::as_str);
-        let two = said.len().checked_sub(2).map(|i| format!("{} {one}", said[i]));
+        let two = said
+            .len()
+            .checked_sub(2)
+            .map(|i| format!("{} {one}", said[i]));
         let mut best = Best::default();
 
         // What tends to follow, from the list and from this person
@@ -147,24 +164,36 @@ impl Words {
             for (w, score) in likely {
                 best.put(self.shown(w, mine), score);
             }
-            return Guess { words: best.top(3), fix: None };
+            return Guess {
+                words: best.top(3),
+                fix: None,
+            };
         }
 
         // Words that begin like this
         let bonus = |w: &str| likely.iter().find(|l| l.0 == w).map_or(0.0, |l| l.1);
         let from = self.all.partition_point(|e| e.key < key.as_str());
-        for e in self.all[from..].iter().take_while(|e| e.key.starts_with(&key)) {
+        for e in self.all[from..]
+            .iter()
+            .take_while(|e| e.key.starts_with(&key))
+        {
             if e.common == 0 && e.key != key || !self.offered(e.key) {
                 continue;
             }
             let more = (e.key.len() - key.len()) as f32;
             let whole = if more == 0.0 { 3.0 } else { 0.0 };
             let known = 2.0 * (1.0 + mine.times(e.key) as f32).log2();
-            best.put(e.shown.to_string(), f32::from(e.common) / 10.0 + bonus(e.key) + whole + known - 0.25 * more);
+            best.put(
+                e.shown,
+                f32::from(e.common) / 10.0 + bonus(e.key) + whole + known - 0.25 * more,
+            );
         }
         for (w, n) in mine.starting(&key) {
             if !self.knows(w) {
-                best.put(mine.shown(w), 9.0 + 2.0 * (1.0 + n as f32).log2() + bonus(w));
+                best.put(
+                    mine.shown(w),
+                    9.0 + 2.0 * (1.0 + n as f32).log2() + bonus(w),
+                );
             }
         }
 
@@ -174,7 +203,10 @@ impl Words {
             let near = self.near(&key);
             for (e, cost) in &near {
                 if self.offered(e.key) {
-                    best.put(e.shown.to_string(), f32::from(e.common) / 10.0 + bonus(e.key) - 6.0 * cost - 1.0);
+                    best.put(
+                        e.shown,
+                        f32::from(e.common) / 10.0 + bonus(e.key) - 6.0 * cost - 1.0,
+                    );
                 }
             }
             if fixing {
@@ -189,22 +221,34 @@ impl Words {
         let mut words: Vec<String> = words.iter().map(|w| in_case_of(typed, w)).collect();
         words.dedup();
         words.truncate(3);
-        Guess { words, fix: fix.map(|w| in_case_of(typed, &w)).filter(|w| w != typed) }
+        Guess {
+            words,
+            fix: fix.map(|w| in_case_of(typed, &w)).filter(|w| w != typed),
+        }
     }
 
-    fn shown(&self, key: &str, mine: &Learned) -> String {
-        self.find(key).map_or_else(|| mine.shown(key), |e| e.shown.to_string())
+    fn shown<'a>(&self, key: &'a str, mine: &'a Learned) -> &'a str {
+        self.find(key).map_or_else(|| mine.shown(key), |e| e.shown)
     }
 
     /// What `typed` was meant to be, if that is clear enough to change it unasked
-    fn fix(&self, typed: &str, key: &str, mine: &Learned, near: &[(&Entry, f32)], bonus: &dyn Fn(&str) -> f32) -> Option<String> {
+    fn fix(
+        &self,
+        typed: &str,
+        key: &str,
+        mine: &Learned,
+        near: &[(&Entry, f32)],
+        bonus: &dyn Fn(&str) -> f32,
+    ) -> Option<String> {
         // Capitals inside a word were meant
         if typed.chars().skip(1).any(char::is_uppercase) || mine.kept(key) {
             return None;
         }
         let there = self.find(key);
         // "cant", "im": the same letters without the apostrophe
-        let twin = near.iter().filter(|(e, _)| e.key.len() == key.len() + 1 && e.key.replace('\'', "") == key);
+        let twin = near
+            .iter()
+            .filter(|(e, _)| e.key.len() == key.len() + 1 && e.key.replace('\'', "") == key);
         if let Some((e, _)) = twin.max_by_key(|(e, _)| e.common) {
             if e.common > 60 && there.is_none_or(|t| t.common < 60 && t.common + 40 < e.common) {
                 return Some(e.shown.to_string());
@@ -225,12 +269,25 @@ impl Words {
             6 | 7 => 1.4,
             _ => 1.9,
         };
-        let score = |e: &Entry, cost: f32| f32::from(e.common) / 20.0 + 0.6 * bonus(e.key) - 8.0 * cost;
+        let score =
+            |e: &Entry, cost: f32| f32::from(e.common) / 20.0 + 0.6 * bonus(e.key) - 8.0 * cost;
         near.iter()
             .filter(|(e, cost)| *cost <= far && e.common >= 25 && self.offered(e.key))
             .max_by(|a, b| score(a.0, a.1).total_cmp(&score(b.0, b.1)))
             .filter(|(e, cost)| score(e, *cost) > if key.len() > 5 { -12.0 } else { -1.0 })
             .map(|(e, _)| e.shown.to_string())
+    }
+
+    /// How many words from `from` on begin with `start`, found in ever longer steps
+    fn skip(&self, from: usize, start: &[u8]) -> usize {
+        let rest = &self.all[from..];
+        let begins = |e: &Entry| e.key.as_bytes().starts_with(start);
+        let mut step = 1;
+        while rest.get(step - 1).is_some_and(begins) {
+            step *= 2;
+        }
+        let known = step / 2;
+        known + rest[known..rest.len().min(step)].partition_point(begins)
     }
 
     /// Words at most a couple of slips away. The list is in order, so what neighbours begin with in common is
@@ -250,22 +307,19 @@ impl Words {
         }
         let mut out = Vec::new();
         let mut last: &[u8] = &[];
-        // Letters of `last` whose row is right, and the length at which it was given up
+        // Letters of `last` whose row is right
         let mut good = 0usize;
-        let mut dead = usize::MAX;
-        for e in &self.all {
+        let mut i = 0;
+        while let Some(e) = self.all.get(i) {
             let w = e.key.as_bytes();
             let same = w.iter().zip(last).take_while(|(a, b)| a == b).count();
             last = w;
-            if same >= dead {
-                continue;
-            }
-            dead = usize::MAX;
             good = good.min(same);
+            i += 1;
             if w.len() >= WIDE {
-                good = good.min(same);
                 continue;
             }
+            let mut dead = false;
             while good < w.len() {
                 let (r, c) = (good + 1, w[good]);
                 // A letter left out. An apostrophe always is; a doubled one often
@@ -277,9 +331,19 @@ impl Words {
                 rows[r][0] = rows[r - 1][0] + skip;
                 let mut least = rows[r][0];
                 for i in 1..=t.len() {
-                    let swap = if t[i - 1] == c { 0.0 } else { slip(t[i - 1], c) + if r == 1 && i == 1 { 0.3 } else { 0.0 } };
-                    let twice = if i > 1 && t[i - 1] == t[i - 2] { 0.4 } else { 0.9 };
-                    let mut v = (rows[r - 1][i - 1] + swap).min(rows[r - 1][i] + skip).min(rows[r][i - 1] + twice);
+                    let swap = if t[i - 1] == c {
+                        0.0
+                    } else {
+                        slip(t[i - 1], c) + if r == 1 && i == 1 { 0.3 } else { 0.0 }
+                    };
+                    let twice = if i > 1 && t[i - 1] == t[i - 2] {
+                        0.4
+                    } else {
+                        0.9
+                    };
+                    let mut v = (rows[r - 1][i - 1] + swap)
+                        .min(rows[r - 1][i] + skip)
+                        .min(rows[r][i - 1] + twice);
                     if r > 1 && i > 1 && t[i - 1] == w[good - 1] && t[i - 2] == c && t[i - 1] != c {
                         v = v.min(rows[r - 2][i - 2] + 0.6);
                     }
@@ -287,12 +351,22 @@ impl Words {
                     least = least.min(v);
                 }
                 good += 1;
-                if least > most && rows[r - 1].iter().take(t.len() + 1).copied().fold(f32::MAX, f32::min) > most - 0.6 {
-                    dead = good;
+                if least > most
+                    && rows[r - 1]
+                        .iter()
+                        .take(t.len() + 1)
+                        .copied()
+                        .fold(f32::MAX, f32::min)
+                        > most - 0.6
+                {
+                    // Nothing that begins like this can fit: on to the first word that doesn't
+                    let start = &w[..good];
+                    i += self.skip(i, start);
+                    dead = true;
                     break;
                 }
             }
-            if dead == usize::MAX && e.common > 0 && rows[w.len()][t.len()] <= most && w != t {
+            if !dead && e.common > 0 && rows[w.len()][t.len()] <= most && w != t {
                 out.push((e, rows[w.len()][t.len()]));
             }
         }
@@ -302,15 +376,15 @@ impl Words {
 
 /// The few best, each once
 #[derive(Default)]
-struct Best(Vec<(String, f32)>);
+struct Best<'a>(Vec<(&'a str, f32)>);
 
-impl Best {
-    fn put(&mut self, word: String, score: f32) {
+impl<'a> Best<'a> {
+    fn put(&mut self, word: &'a str, score: f32) {
         match self.0.iter_mut().find(|b| b.0 == word) {
             Some(b) => b.1 = b.1.max(score),
             None => self.0.push((word, score)),
         }
-        if self.0.len() > 8 {
+        if self.0.len() > 12 {
             self.0.sort_by(|a, b| b.1.total_cmp(&a.1));
             self.0.truncate(6);
         }
@@ -319,7 +393,7 @@ impl Best {
     fn top(mut self, n: usize) -> Vec<String> {
         self.0.sort_by(|a, b| b.1.total_cmp(&a.1));
         self.0.truncate(n);
-        self.0.into_iter().map(|b| b.0).collect()
+        self.0.into_iter().map(|b| b.0.to_string()).collect()
     }
 }
 
@@ -343,18 +417,55 @@ mod tests {
     #[test]
     fn slips_are_put_right() {
         for (typed, meant) in [
-            ("teh", "the"), ("becuase", "because"), ("dont", "don't"), ("im", "I'm"), ("cant", "can't"), ("i", "I"),
-            ("london", "London"), ("tomorow", "tomorrow"), ("definately", "definitely"), ("recieve", "receive"),
-            ("Teh", "The"), ("wprld", "world"), ("helo", "hello"), ("thsi", "this"), ("adn", "and"), ("yuo", "you"),
-            ("seperate", "separate"), ("freind", "friend"),
+            ("teh", "the"),
+            ("becuase", "because"),
+            ("dont", "don't"),
+            ("im", "I'm"),
+            ("cant", "can't"),
+            ("i", "I"),
+            ("london", "London"),
+            ("tomorow", "tomorrow"),
+            ("definately", "definitely"),
+            ("recieve", "receive"),
+            ("Teh", "The"),
+            ("wprld", "world"),
+            ("helo", "hello"),
+            ("thsi", "this"),
+            ("adn", "and"),
+            ("yuo", "you"),
+            ("seperate", "separate"),
+            ("freind", "friend"),
+            ("whats", "what's"),
+            ("thats", "that's"),
+            ("Its", "Its"),
         ] {
-            assert_eq!(guess(&[], typed).fix.as_deref(), Some(meant), "{typed}");
+            assert_eq!(
+                guess(&[], typed).fix.as_deref().unwrap_or(typed),
+                meant,
+                "{typed}"
+            );
         }
     }
 
     #[test]
     fn words_that_are_right_stay() {
-        for w in ["the", "colour", "color", "its", "ill", "well", "were", "Jordan", "NHS", "OSmund", "kg", "hte2", "xq", "favourite", "realise"] {
+        for w in [
+            "the",
+            "colour",
+            "color",
+            "its",
+            "ill",
+            "well",
+            "were",
+            "Jordan",
+            "NHS",
+            "OSmund",
+            "kg",
+            "hte2",
+            "xq",
+            "favourite",
+            "realise",
+        ] {
             assert_eq!(guess(&[], w).fix, None, "{w}");
         }
     }
@@ -366,7 +477,13 @@ mod tests {
         assert!(guess(&["thank"], "y").words[0] == "you");
         assert!(guess(&[], "tomor").words.contains(&"tomorrow".to_string()));
         assert!(guess(&[], "Tomor").words.contains(&"Tomorrow".to_string()));
-        assert!(guess(&[], "favour").words.iter().any(|w| w.starts_with("favourite")));
-        assert!(guess(&[], "fuc").words.iter().all(|w| !w.starts_with("fuck")));
+        assert!(guess(&[], "favour")
+            .words
+            .iter()
+            .any(|w| w.starts_with("favourite")));
+        assert!(guess(&[], "fuc")
+            .words
+            .iter()
+            .all(|w| !w.starts_with("fuck")));
     }
 }

@@ -616,7 +616,9 @@ Item {
         visible: setup.typing
         anchors.bottom: parent.bottom
         width: parent.width
-        enterGlyph: "next"
+        into: typedLine
+        kind: setup.step === 1 ? "password" : "name"
+        enter: "next"
         onKeyPressed: text => setup.typed(text)
         onBackspacePressed: setup.erase()
         onEnterPressed: setup.next()

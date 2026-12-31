@@ -25,6 +25,7 @@ MODEMD_BIN=""
 SOUND_BIN=""
 LIMITER_LIB=""
 CLOCK_BIN=""
+KEYS_BIN=""
 CAMERA_BIN=""
 ROOTFS_SIZE_MB=64
 OUTPUT_DIR="${MOBILE_ROOT}/out/images"
@@ -44,6 +45,7 @@ Options:
   --modemd-bin <path>       Path to pre-built target-arch osmund-modemd binary (the modem; Pixel 6 Pro)
   --sound-bin <path>        Path to pre-built target-arch osmund-sound binary (sound processor and speakers)
   --limiter-lib <path>      Path to pre-built target-arch osmund_limiter.so (louder speakers, same peaks)
+  --keys-bin <path>         Path to pre-built target-arch osmund-keys binary (the on-screen keyboard's typist)
   --clock-bin <path>        Path to pre-built target-arch osmund-clock binary (alarms, timers, stopwatch)
   --camera-bin <path>       Path to pre-built target-arch osmund-camera binary (photos and video)
   --rootfs-size-mb <N>      ext4 rootfs.img size in MiB (default: 64)
@@ -65,6 +67,7 @@ while [[ $# -gt 0 ]]; do
     --sound-bin) SOUND_BIN="${2:?}"; shift 2 ;;
     --limiter-lib) LIMITER_LIB="${2:?}"; shift 2 ;;
     --clock-bin) CLOCK_BIN="${2:?}"; shift 2 ;;
+    --keys-bin) KEYS_BIN="${2:?}"; shift 2 ;;
     --camera-bin) CAMERA_BIN="${2:?}"; shift 2 ;;
     --rootfs-size-mb) ROOTFS_SIZE_MB="${2:?}"; shift 2 ;;
     --output-dir) OUTPUT_DIR="${2:?}"; shift 2 ;;
@@ -220,6 +223,9 @@ fi
 # Alarms, timers and the stopwatch. /usr/lib/osmund/clock starts it.
 if [[ -n "${CLOCK_BIN}" ]]; then
   install -m 0755 "${CLOCK_BIN}" "${ROOTFS_DIR}/usr/local/bin/osmund-clock"
+fi
+if [[ -n "${KEYS_BIN}" ]]; then
+  install -m 0755 "${KEYS_BIN}" "${ROOTFS_DIR}/usr/local/bin/osmund-keys"
 fi
 
 # Photos and video. /usr/lib/osmund/camera starts it. The sensor's settings files are Google's and

@@ -51,6 +51,10 @@ Singleton {
         bg: "#f7f5f0", surface: "#efece4", fg: "#0d1b2a", muted: "#4b5b6b", accent: "#c8102e", accent2: "#012169",
         border: "#d8d2c5", red: "#c8102e", green: "#2e5e4e", yellow: "#9a6b20", cyan: "#2b5f75"
     })
+    property var keys: null            // the on-screen keyboard's program (KeyLink), when the session has one
+    signal keysHeard()                 // it has news
+    signal keysEdited(int erase, string text)   // it changes the box in a panel: letters away, then text in
+    signal keysPressed(string key)
     signal fieldTapped()               // a text box was tapped: the phone shows its keyboard
     function setLook(isDark) {
         t.dark = isDark;

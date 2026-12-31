@@ -42,7 +42,8 @@ Rectangle {
         if (at <= 0) return;
         // A pair that makes one character goes together
         const size = at > 1 && /[\uDC00-\uDFFF]/.test(entry.text[at - 1]) ? 2 : 1;
-        entry.change(entry.text.slice(0, at - size) + entry.text.slice(at), at - size);
+        const left = entry.text.slice(0, at - size);
+        entry.change(left + entry.text.slice(at), left.length);   // counted again: our engine counts bytes, and é has two
     }
 
     // Letters of one width, so a tap finds its place exactly and the lines break where we say

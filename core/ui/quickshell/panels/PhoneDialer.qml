@@ -324,6 +324,8 @@ Item {
         anchors.left: parent.left
         anchors.right: parent.right
         anchors.bottom: parent.bottom
+        into: find
+        kind: "search"
         onKeyPressed: t => find.type(t)
         onBackspacePressed: find.erase()
         onEnterPressed: phone.searching = false

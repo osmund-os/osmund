@@ -5,7 +5,8 @@ use std::process::ExitCode;
 
 use osmund_keys::{link::Places, run};
 
-const HELP: &str = "osmund-keys: types what OSmund's on-screen keyboard says, and guesses words on the phone.
+const HELP: &str =
+    "osmund-keys: types what OSmund's on-screen keyboard says, and guesses words on the phone.
 
   osmund-keys          run beside the shell, which starts it
   osmund-keys forget   forget every learned word

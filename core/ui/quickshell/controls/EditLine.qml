@@ -38,8 +38,9 @@ Item {
     function erase() {
         if (line.cursor <= 0) return;
         const at = line.cursor;
-        line.text = line.text.slice(0, at - 1) + line.text.slice(at);
-        line.cursor = at - 1;
+        const left = line.text.slice(0, at - 1);
+        line.text = left + line.text.slice(at);
+        line.cursor = left.length;
         blink.restart();
         beam.on = true;
         line.edited();

@@ -1,5 +1,5 @@
-//! The compositor's one input method, and a pretend keyboard beside it. Text goes through the first and
-//! keys through the second. A program that never asks for text gets everything as keys.
+//! The compositor's one input method, and a pretend keyboard beside it. The first hears what is typed into;
+//! the second types. A program that never asks for text can be typed into just the same.
 
 use std::collections::HashMap;
 use std::io::{self, Error, ErrorKind};
@@ -9,7 +9,7 @@ use std::time::Instant;
 use rustix::fs::{memfd_create, MemfdFlags};
 
 use crate::keymap::{Keymap, ALT, CTRL, SHIFT};
-use crate::typist::{Act, Field, Kind};
+use crate::typist::{last_letter, Act, Field, Kind};
 use crate::wire::{message, Arg, Event, Wire};
 
 const DISPLAY: u32 = 1;
@@ -21,8 +21,8 @@ const BOARDS: u32 = 6;
 const METHOD: u32 = 7;
 const BOARD: u32 = 8;
 
-/// What a terminal calls its box
-const TERMINAL: u32 = 13;
+/// Text longer than this goes in whole
+const LONG: usize = 60;
 /// The most text in one message
 const MOST: usize = 3000;
 
@@ -32,8 +32,6 @@ struct Told {
     on: bool,
     /// Text around the cursor, and where in it the cursor is
     around: Option<(String, usize)>,
-    /// Some of it is marked
-    marked: bool,
     hint: u32,
     purpose: u32,
 }
@@ -67,8 +65,10 @@ impl Method {
             started: Instant::now(),
             refused: false,
         };
-        m.wire.send(&message(DISPLAY, 1, &[Arg::Uint(REGISTRY)]), None)?;
-        m.wire.send(&message(DISPLAY, 0, &[Arg::Uint(LISTED)]), None)?;
+        m.wire
+            .send(&message(DISPLAY, 1, &[Arg::Uint(REGISTRY)]), None)?;
+        m.wire
+            .send(&message(DISPLAY, 0, &[Arg::Uint(LISTED)]), None)?;
         let mut all = false;
         while !all {
             for e in m.wire.read()? {
@@ -76,12 +76,34 @@ impl Method {
                 m.hear(&e)?;
             }
         }
-        for (name, id) in [("wl_seat", SEAT), ("zwp_input_method_manager_v2", METHODS), ("zwp_virtual_keyboard_manager_v1", BOARDS)] {
-            let n = *m.names.get(name).ok_or_else(|| Error::new(ErrorKind::Unsupported, format!("this compositor has no {name}")))?;
-            m.wire.send(&message(REGISTRY, 0, &[Arg::Uint(n), Arg::Text(name), Arg::Uint(1), Arg::Uint(id)]), None)?;
+        for (name, id) in [
+            ("wl_seat", SEAT),
+            ("zwp_input_method_manager_v2", METHODS),
+            ("zwp_virtual_keyboard_manager_v1", BOARDS),
+        ] {
+            let n = *m.names.get(name).ok_or_else(|| {
+                Error::new(
+                    ErrorKind::Unsupported,
+                    format!("this compositor has no {name}"),
+                )
+            })?;
+            m.wire.send(
+                &message(
+                    REGISTRY,
+                    0,
+                    &[Arg::Uint(n), Arg::Text(name), Arg::Uint(1), Arg::Uint(id)],
+                ),
+                None,
+            )?;
         }
-        m.wire.send(&message(METHODS, 0, &[Arg::Uint(SEAT), Arg::Uint(METHOD)]), None)?;
-        m.wire.send(&message(BOARDS, 0, &[Arg::Uint(SEAT), Arg::Uint(BOARD)]), None)?;
+        m.wire.send(
+            &message(METHODS, 0, &[Arg::Uint(SEAT), Arg::Uint(METHOD)]),
+            None,
+        )?;
+        m.wire.send(
+            &message(BOARDS, 0, &[Arg::Uint(SEAT), Arg::Uint(BOARD)]),
+            None,
+        )?;
         m.send_keymap()?;
         Ok(m)
     }
@@ -98,7 +120,10 @@ impl Method {
         while at < text.len() {
             at += rustix::io::write(&file, &text[at..])?;
         }
-        self.wire.send(&message(BOARD, 0, &[Arg::Uint(1), Arg::Uint(text.len() as u32)]), Some(&file))
+        self.wire.send(
+            &message(BOARD, 0, &[Arg::Uint(1), Arg::Uint(text.len() as u32)]),
+            Some(&file),
+        )
     }
 
     /// Reads what the compositor has to say. True if something about the box may have changed.
@@ -112,18 +137,25 @@ impl Method {
 
     fn hear(&mut self, e: &Event) -> io::Result<bool> {
         match (e.from, e.code) {
-            (DISPLAY, 0) => return Err(Error::other(format!("the compositor refused: {}", e.text(8).0))),
+            (DISPLAY, 0) => {
+                return Err(Error::other(format!(
+                    "the compositor refused: {}",
+                    e.text(8).0
+                )))
+            }
             (REGISTRY, 0) => {
                 self.names.entry(e.text(4).0).or_insert(e.uint(0));
             }
             (METHOD, 0) => {
-                self.coming = Told { on: true, ..Told::default() };
+                self.coming = Told {
+                    on: true,
+                    ..Told::default()
+                };
                 self.asked += 1;
             }
             (METHOD, 1) => self.coming = Told::default(),
             (METHOD, 2) => {
                 let (text, next) = e.text(0);
-                self.coming.marked = e.uint(next) != e.uint(next + 4);
                 let mut at = (e.uint(next) as usize).min(text.len());
                 while !text.is_char_boundary(at) {
                     at -= 1;
@@ -158,12 +190,16 @@ impl Method {
             8 => Kind::Password,
             9 => Kind::Pin,
             10..=12 => Kind::Date,
-            TERMINAL => Kind::Terminal,
+            13 => Kind::Terminal,
             _ => Kind::Text,
         };
         Field {
             kind,
-            enter: if kind == Kind::Url { "go".into() } else { String::new() },
+            enter: if kind == Kind::Url {
+                "go".into()
+            } else {
+                String::new()
+            },
             lines: has(0x200),
             // Hidden text or something secret, whatever kind it is. Without a program that asks, nobody knows
             private: has(0x40) || has(0x80) || matches!(kind, Kind::Password | Kind::Pin) || !t.on,
@@ -173,59 +209,43 @@ impl Method {
         }
     }
 
-    pub fn marked(&self) -> bool {
-        self.now.marked
-    }
-
     pub fn around(&self) -> Option<(&str, &str)> {
-        self.now.around.as_ref().map(|(text, at)| text.split_at(*at))
+        self.now
+            .around
+            .as_ref()
+            .map(|(text, at)| text.split_at(*at))
     }
 
     pub fn act(&mut self, a: &Act) -> io::Result<()> {
         match a {
-            // A terminal gets keys: foot drops text that crosses its own news of where the cursor is
-            Act::Edit { erase, text } if self.now.on && self.now.purpose != TERMINAL => {
-                let mut all = Vec::new();
-                if !erase.is_empty() {
-                    if self.now.around.is_some() {
-                        all.extend(message(METHOD, 2, &[Arg::Uint(erase.len() as u32), Arg::Uint(0)]));
-                    } else {
-                        for _ in erase.chars() {
-                            self.tap(14, 0)?;
-                        }
-                    }
-                }
-                let mut rest = text.as_str();
-                loop {
-                    let mut cut = rest.len().min(MOST);
-                    while !rest.is_char_boundary(cut) {
-                        cut -= 1;
-                    }
-                    if cut > 0 {
-                        all.extend(message(METHOD, 0, &[Arg::Text(&rest[..cut])]));
-                    }
-                    if !all.is_empty() {
-                        all.extend(message(METHOD, 3, &[Arg::Uint(self.serial)]));
-                        self.wire.send(&all, None)?;
-                        all.clear();
-                    }
-                    rest = &rest[cut..];
-                    if rest.is_empty() {
-                        return Ok(());
-                    }
-                }
-            }
+            // As keys, the way a real keyboard does it. Programs take in keys and an input method's text apart from
+            // each other, so mixing them turns letters round when a program is busy; foot drops text that crosses
+            // its own news of the cursor; and Firefox takes letters away from where its cursor was a moment ago.
+            // Only long text, from the clipboard, goes in whole
             Act::Edit { erase, text } => {
-                for _ in erase.chars() {
+                let mut left = erase.as_str();
+                while !left.is_empty() {
+                    left = &left[..left.len() - last_letter(left)];
                     self.tap(14, 0)?;
+                }
+                if self.now.on && text.chars().count() > LONG {
+                    return self.whole(text);
                 }
                 for c in text.chars() {
                     self.letter(c, 0)?;
                 }
                 Ok(())
             }
-            Act::Press { key, ctrl, alt, shift, times } => {
-                let with = if *ctrl { CTRL } else { 0 } | if *alt { ALT } else { 0 } | if *shift { SHIFT } else { 0 };
+            Act::Press {
+                key,
+                ctrl,
+                alt,
+                shift,
+                times,
+            } => {
+                let with = if *ctrl { CTRL } else { 0 }
+                    | if *alt { ALT } else { 0 }
+                    | if *shift { SHIFT } else { 0 };
                 for _ in 0..*times {
                     match (Keymap::named(key), key.chars().next()) {
                         (Some(code), _) => self.tap(code, with)?,
@@ -236,6 +256,21 @@ impl Method {
                 Ok(())
             }
         }
+    }
+
+    fn whole(&self, text: &str) -> io::Result<()> {
+        let mut rest = text;
+        while !rest.is_empty() {
+            let mut cut = rest.len().min(MOST);
+            while !rest.is_char_boundary(cut) {
+                cut -= 1;
+            }
+            let mut all = message(METHOD, 0, &[Arg::Text(&rest[..cut])]);
+            all.extend(message(METHOD, 3, &[Arg::Uint(self.serial)]));
+            self.wire.send(&all, None)?;
+            rest = &rest[cut..];
+        }
+        Ok(())
     }
 
     fn letter(&mut self, c: char, with: u32) -> io::Result<()> {
@@ -256,7 +291,13 @@ impl Method {
     /// A key down and up, with the held keys that go with it
     fn tap(&self, code: u32, with: u32) -> io::Result<()> {
         let at = self.started.elapsed().as_millis() as u32;
-        let held = |m: u32| message(BOARD, 2, &[Arg::Uint(m), Arg::Uint(0), Arg::Uint(0), Arg::Uint(0)]);
+        let held = |m: u32| {
+            message(
+                BOARD,
+                2,
+                &[Arg::Uint(m), Arg::Uint(0), Arg::Uint(0), Arg::Uint(0)],
+            )
+        };
         let key = |down: u32| message(BOARD, 1, &[Arg::Uint(at), Arg::Uint(code), Arg::Uint(down)]);
         let mut all = Vec::new();
         if with != 0 {

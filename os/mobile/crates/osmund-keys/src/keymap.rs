@@ -5,20 +5,71 @@ use std::fmt::Write as _;
 
 /// Keys by their number in the kernel, with what they give alone and with Shift
 const KEYS: [(u32, char, char); 48] = [
-    (2, '1', '!'), (3, '2', '@'), (4, '3', '#'), (5, '4', '$'), (6, '5', '%'), (7, '6', '^'), (8, '7', '&'),
-    (9, '8', '*'), (10, '9', '('), (11, '0', ')'), (12, '-', '_'), (13, '=', '+'), (16, 'q', 'Q'), (17, 'w', 'W'),
-    (18, 'e', 'E'), (19, 'r', 'R'), (20, 't', 'T'), (21, 'y', 'Y'), (22, 'u', 'U'), (23, 'i', 'I'), (24, 'o', 'O'),
-    (25, 'p', 'P'), (26, '[', '{'), (27, ']', '}'), (30, 'a', 'A'), (31, 's', 'S'), (32, 'd', 'D'), (33, 'f', 'F'),
-    (34, 'g', 'G'), (35, 'h', 'H'), (36, 'j', 'J'), (37, 'k', 'K'), (38, 'l', 'L'), (39, ';', ':'), (40, '\'', '"'),
-    (41, '`', '~'), (43, '\\', '|'), (44, 'z', 'Z'), (45, 'x', 'X'), (46, 'c', 'C'), (47, 'v', 'V'), (48, 'b', 'B'),
-    (49, 'n', 'N'), (50, 'm', 'M'), (51, ',', '<'), (52, '.', '>'), (53, '/', '?'), (57, ' ', ' '),
+    (2, '1', '!'),
+    (3, '2', '@'),
+    (4, '3', '#'),
+    (5, '4', '$'),
+    (6, '5', '%'),
+    (7, '6', '^'),
+    (8, '7', '&'),
+    (9, '8', '*'),
+    (10, '9', '('),
+    (11, '0', ')'),
+    (12, '-', '_'),
+    (13, '=', '+'),
+    (16, 'q', 'Q'),
+    (17, 'w', 'W'),
+    (18, 'e', 'E'),
+    (19, 'r', 'R'),
+    (20, 't', 'T'),
+    (21, 'y', 'Y'),
+    (22, 'u', 'U'),
+    (23, 'i', 'I'),
+    (24, 'o', 'O'),
+    (25, 'p', 'P'),
+    (26, '[', '{'),
+    (27, ']', '}'),
+    (30, 'a', 'A'),
+    (31, 's', 'S'),
+    (32, 'd', 'D'),
+    (33, 'f', 'F'),
+    (34, 'g', 'G'),
+    (35, 'h', 'H'),
+    (36, 'j', 'J'),
+    (37, 'k', 'K'),
+    (38, 'l', 'L'),
+    (39, ';', ':'),
+    (40, '\'', '"'),
+    (41, '`', '~'),
+    (43, '\\', '|'),
+    (44, 'z', 'Z'),
+    (45, 'x', 'X'),
+    (46, 'c', 'C'),
+    (47, 'v', 'V'),
+    (48, 'b', 'B'),
+    (49, 'n', 'N'),
+    (50, 'm', 'M'),
+    (51, ',', '<'),
+    (52, '.', '>'),
+    (53, '/', '?'),
+    (57, ' ', ' '),
 ];
 
 const NAMED: [(&str, u32, &str); 14] = [
-    ("esc", 1, "Escape"), ("erase", 14, "BackSpace"), ("tab", 15, "Tab"), ("enter", 28, "Return"),
-    ("home", 102, "Home"), ("up", 103, "Up"), ("pageup", 104, "Prior"), ("left", 105, "Left"),
-    ("right", 106, "Right"), ("end", 107, "End"), ("down", 108, "Down"), ("pagedown", 109, "Next"),
-    ("delete", 111, "Delete"), ("space", 57, "space"),
+    ("esc", 1, "Escape"),
+    ("erase", 14, "BackSpace"),
+    ("tab", 15, "Tab"),
+    ("enter", 28, "Return"),
+    ("home", 102, "Home"),
+    ("up", 103, "Up"),
+    ("pageup", 104, "Prior"),
+    ("left", 105, "Left"),
+    ("right", 106, "Right"),
+    ("end", 107, "End"),
+    ("down", 108, "Down"),
+    ("pagedown", 109, "Next"),
+    ("delete", 111, "Delete"),
+    ("space", 57, "space"),
 ];
 
 /// The first spare key, and how many there are
@@ -70,7 +121,17 @@ impl Keymap {
         for (code, low, high) in KEYS.iter().filter(|k| k.1 != ' ') {
             // Letters by name, so that Ctrl with them works everywhere
             if low.is_ascii_alphanumeric() {
-                put(*code, &format!("{low}, {}", if high.is_ascii_alphabetic() { high.to_string() } else { sym(*high) }));
+                put(
+                    *code,
+                    &format!(
+                        "{low}, {}",
+                        if high.is_ascii_alphabetic() {
+                            high.to_string()
+                        } else {
+                            sym(*high)
+                        }
+                    ),
+                );
             } else {
                 put(*code, &format!("{}, {}", sym(*low), sym(*high)));
             }

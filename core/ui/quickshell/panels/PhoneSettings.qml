@@ -810,6 +810,9 @@ Rectangle {
         anchors.right: parent.right
         anchors.bottom: parent.bottom
         anchors.bottomMargin: 12
+        into: joinField
+        kind: "password"
+        enter: "go"
         onKeyPressed: t => joinField.insert(t)
         onBackspacePressed: joinField.erase()
         onEnterPressed: settings.joinNetwork()

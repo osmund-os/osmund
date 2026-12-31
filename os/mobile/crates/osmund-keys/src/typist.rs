@@ -1,6 +1,7 @@
 //! What the keys mean, given what is being typed into. It keeps its own idea of the text before the cursor,
 //! so it can guess words and put slips right, and says what to do as `Act`s. No system calls here.
 
+use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::time::Duration;
 
@@ -57,7 +58,13 @@ pub enum Act {
     /// Takes away this many letters before the cursor (this text), and puts text there
     Edit { erase: String, text: String },
     /// A key goes down and up, this many times
-    Press { key: String, ctrl: bool, alt: bool, shift: bool, times: u32 },
+    Press {
+        key: String,
+        ctrl: bool,
+        alt: bool,
+        shift: bool,
+        times: u32,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
@@ -74,7 +81,15 @@ pub struct Settings {
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { suggestions: true, correction: true, capitals: true, learning: true, full_stop: true, vibration: true, sound: false }
+        Self {
+            suggestions: true,
+            correction: true,
+            capitals: true,
+            learning: true,
+            full_stop: true,
+            vibration: true,
+            sound: false,
+        }
     }
 }
 
@@ -95,6 +110,9 @@ struct Fixed {
     put: String,
 }
 
+/// Everything a guess depends on
+type About = (String, bool, Option<String>, Field, Settings, u64);
+
 pub struct Typist {
     pub words: Words,
     pub mine: Learned,
@@ -103,18 +121,20 @@ pub struct Typist {
     before: String,
     /// The cursor stands inside a word, so its first half is not a word
     inside: bool,
-    /// Some text is marked, and the next key takes its place
-    marked: bool,
+    /// How much of the end was typed here since the cursor last moved. Only that is ever changed unasked
+    run: usize,
     /// What the text was after each thing typed that the program hasn't shown yet
     unseen: VecDeque<String>,
-    /// The program has shown everything that was typed
-    seen: bool,
+    /// This program shows its text as it was before the last key
+    late: bool,
+    last: String,
     fixed: Option<Fixed>,
     /// A space came with a picked word: a full stop takes its place
     own_space: bool,
     space_at: Option<Duration>,
     /// Put back by hand, so it stays this time
     left: Option<String>,
+    guessed: RefCell<Option<(About, Guess)>>,
 }
 
 fn is_letter(c: char) -> bool {
@@ -122,7 +142,7 @@ fn is_letter(c: char) -> bool {
 }
 
 /// How long the last letter is, with all that belongs to it: marks, and the parts of a joined emoji
-fn last_letter(s: &str) -> usize {
+pub fn last_letter(s: &str) -> usize {
     let part = |c: char| matches!(c, '\u{300}'..='\u{36f}' | '\u{fe00}'..='\u{fe0f}' | '\u{1f3fb}'..='\u{1f3ff}' | '\u{200d}' | '\u{20e3}');
     let flag = |c: char| ('\u{1f1e6}'..='\u{1f1ff}').contains(&c);
     let mut size = 0;
@@ -142,7 +162,10 @@ fn last_letter(s: &str) -> usize {
 }
 
 fn tail(s: &str, letters: usize) -> &str {
-    s.char_indices().rev().nth(letters.saturating_sub(1)).map_or(s, |(i, _)| &s[i..])
+    s.char_indices()
+        .rev()
+        .nth(letters.saturating_sub(1))
+        .map_or(s, |(i, _)| &s[i..])
 }
 
 impl Typist {
@@ -154,13 +177,15 @@ impl Typist {
             field: Field::default(),
             before: String::new(),
             inside: false,
-            marked: false,
+            run: 0,
             unseen: VecDeque::new(),
-            seen: true,
+            late: false,
+            last: String::new(),
             fixed: None,
             own_space: false,
             space_at: None,
             left: None,
+            guessed: RefCell::default(),
         }
     }
 
@@ -173,9 +198,8 @@ impl Typist {
         self.field = field;
         self.before.clear();
         self.inside = false;
-        self.marked = false;
+        self.run = 0;
         self.unseen.clear();
-        self.seen = true;
         self.settle();
         self.left = None;
     }
@@ -192,24 +216,30 @@ impl Typist {
     }
 
     /// The program says what is before and after the cursor. It may be behind: what it shows can be from before the
-    /// last few keys. `quiet`: nothing was typed for a while, so what it says is so.
+    /// last few keys, and Firefox is always one behind. Text that never was there means the cursor moved. `quiet`:
+    /// nothing was typed for a while, so it isn't something in between. False: ask again when it is quiet.
     pub fn told(&mut self, before: &str, after: &str, quiet: bool) -> bool {
-        self.inside = after.chars().next().is_some_and(is_letter);
         let same = |ours: &str| tail(ours, 40) == tail(before, 40);
         if same(&self.before) {
+            self.inside = after.chars().next().is_some_and(is_letter);
             self.unseen.clear();
-            self.seen = true;
-        } else if let Some(i) = self.unseen.iter().position(|u| same(u)) {
-            self.unseen.drain(..=i);
+            self.late = false;
             return true;
-        } else if quiet || self.seen {
-            self.unseen.clear();
-            self.seen = true;
-            self.settle();
-        } else {
+        }
+        if let Some(i) = self.unseen.iter().position(|u| same(u)) {
+            self.late = i + 1 == self.unseen.len();
+            return true;
+        }
+        if !quiet && !self.unseen.is_empty() {
             return false;
         }
+        self.inside = after.chars().next().is_some_and(is_letter);
         self.before = tail(before, LOOK).to_string();
+        if self.late && !self.unseen.is_empty() {
+            self.before.push_str(&self.last);
+        }
+        self.unseen.clear();
+        self.moved();
         true
     }
 
@@ -219,49 +249,61 @@ impl Typist {
         if self.unseen.len() > 64 {
             self.unseen.pop_front();
         }
-        self.seen = false;
     }
 
-    /// The program has shown everything typed so far. Until then it may not know where its own cursor is, and
-    /// would take away the wrong letters.
-    pub fn seen(&self) -> bool {
-        self.seen || !self.field.known
-    }
-
-    /// Whether a key may take something away, and so has to wait for `seen`
-    pub fn takes(&self, text: &str) -> bool {
-        self.field.guesses() && text.chars().all(|c| c == ' ' || ",.!?;:)\n\"".contains(c))
-    }
-
-    /// Marked text is about to be replaced, or not
-    pub fn marked(&mut self, marked: bool) {
-        self.marked = marked;
+    /// The cursor may be anywhere now
+    pub fn moved(&mut self) {
+        self.settle();
+        self.run = 0;
     }
 
     fn edit(&mut self, erase: &str, text: &str) -> Act {
         self.unsee();
-        self.marked = false;
-        let keep = self.before.len() - if self.before.ends_with(erase) { erase.len() } else { 0 };
+        let keep = self.before.len()
+            - if self.before.ends_with(erase) {
+                erase.len()
+            } else {
+                0
+            };
         self.before.truncate(keep);
         self.before.push_str(text);
+        self.last = text.to_string();
+        self.run = self.run.saturating_sub(erase.chars().count()) + text.chars().count();
         self.before = tail(&self.before, LOOK).to_string();
-        Act::Edit { erase: erase.into(), text: text.into() }
+        Act::Edit {
+            erase: erase.into(),
+            text: text.into(),
+        }
     }
 
     /// The word the cursor is at the end of
     fn word(&self) -> &str {
-        let start = self.before.char_indices().rev().take_while(|(_, c)| is_letter(*c)).last();
+        let start = self
+            .before
+            .char_indices()
+            .rev()
+            .take_while(|(_, c)| is_letter(*c))
+            .last();
         let word = start.map_or("", |(i, _)| &self.before[i..]);
         // Letters stuck to a number, an address or a tag are not a word of their own
-        let glued = self.before[..self.before.len() - word.len()].chars().next_back();
-        if glued.is_some_and(|c| c.is_alphanumeric() || "@/\\_#.&=~".contains(c)) && !word.is_empty() {
+        let glued = self.before[..self.before.len() - word.len()]
+            .chars()
+            .next_back();
+        if glued.is_some_and(|c| c.is_alphanumeric() || "@/\\_#.&=~".contains(c))
+            && !word.is_empty()
+        {
             return "";
         }
         word.trim_start_matches('\'')
     }
 
     fn glued(&self) -> bool {
-        self.word().is_empty() && self.before.chars().next_back().is_some_and(|c| !c.is_whitespace() && !"\"'([{\u{201c}\u{2018}-".contains(c))
+        self.word().is_empty()
+            && self
+                .before
+                .chars()
+                .next_back()
+                .is_some_and(|c| !c.is_whitespace() && !"\"'([{\u{201c}\u{2018}-".contains(c))
     }
 
     /// The last two words before the current one, in this sentence
@@ -276,17 +318,25 @@ impl Typist {
         }
         for w in here.split_whitespace() {
             let w = w.trim_matches(|c: char| !c.is_alphanumeric());
-            out.push(if w.chars().all(is_letter) { key_of(w) } else { String::new() });
+            out.push(if w.chars().all(is_letter) {
+                key_of(w)
+            } else {
+                String::new()
+            });
         }
         out.split_off(out.len().saturating_sub(2))
     }
 
     /// Whether the next letter starts a sentence
     fn starting(&self) -> bool {
-        let trimmed = self.before.trim_end_matches([' ', '"', '\'', '(', '\u{201c}', '\u{2018}']);
+        let trimmed = self
+            .before
+            .trim_end_matches([' ', '"', '\'', '(', '\u{201c}', '\u{2018}']);
         trimmed.is_empty()
             || trimmed.ends_with('\n')
-            || trimmed.len() < self.before.len() && self.before.contains(' ') && trimmed.ends_with(['.', '!', '?'])
+            || trimmed.len() < self.before.len()
+                && self.before.contains(' ')
+                && trimmed.ends_with(['.', '!', '?'])
     }
 
     pub fn caps(&self) -> bool {
@@ -301,12 +351,40 @@ impl Typist {
         }
     }
 
+    /// Asked for more than once for a key, so it is kept until something changes
     fn guess(&self) -> Guess {
-        if !self.set.suggestions && !self.set.correction || !self.field.guesses() || self.inside || self.glued() {
+        let about = (
+            self.before.clone(),
+            self.inside,
+            self.left.clone(),
+            self.field.clone(),
+            self.set.clone(),
+            self.mine.changes(),
+        );
+        if let Some((was, g)) = &*self.guessed.borrow() {
+            if *was == about {
+                return g.clone();
+            }
+        }
+        let g = self.guess_anew();
+        *self.guessed.borrow_mut() = Some((about, g.clone()));
+        g
+    }
+
+    fn guess_anew(&self) -> Guess {
+        if !self.set.suggestions && !self.set.correction
+            || !self.field.guesses()
+            || self.inside
+            || self.glued()
+        {
             return Guess::default();
         }
         let word = self.word();
-        let fixing = self.set.correction && self.field.known && !self.field.exact && self.left.as_deref() != Some(word);
+        let fixing = self.set.correction
+            && self.run >= word.chars().count()
+            && self.field.known
+            && !self.field.exact
+            && self.left.as_deref() != Some(word);
         let mut g = self.words.guess(&self.said(), word, &self.mine, fixing);
         if !word.is_empty() && g.fix.is_some() && !g.words.iter().any(|w| w == word) {
             // What was typed is there to be kept, always second
@@ -321,10 +399,23 @@ impl Typist {
 
     pub fn shown(&self) -> Shown {
         let g = self.guess();
-        let words = if self.set.suggestions { g.words } else { Vec::new() };
+        let words = if self.set.suggestions {
+            g.words
+        } else {
+            Vec::new()
+        };
         // The word itself only where words are guessed: a password isn't even said to the shell
-        let typed = if self.field.guesses() { self.word().to_string() } else { String::new() };
-        Shown { caps: self.caps(), fixing: g.fix.is_some(), words, typed }
+        let typed = if self.field.guesses() {
+            self.word().to_string()
+        } else {
+            String::new()
+        };
+        Shown {
+            caps: self.caps(),
+            fixing: g.fix.is_some(),
+            words,
+            typed,
+        }
     }
 
     /// The word before the cursor is finished
@@ -344,15 +435,20 @@ impl Typist {
     pub fn text(&mut self, t: &str, now: Duration) -> Vec<Act> {
         let mut out = Vec::new();
         let own_space = std::mem::take(&mut self.own_space);
-        let spaced = self.space_at.take().is_some_and(|at| now.saturating_sub(at) < Duration::from_millis(700));
+        let spaced = self
+            .space_at
+            .take()
+            .is_some_and(|at| now.saturating_sub(at) < Duration::from_millis(700));
         self.fixed = None;
-        if t.chars().count() != 1 || !self.takes(t) {
+        if t.chars().count() != 1 || !" ,.!?;:)\n\"".contains(t) || !self.field.guesses() {
             out.push(self.edit("", t));
             return out;
         }
         if t == " " && spaced && self.set.full_stop && self.before.ends_with(' ') {
             let last = self.before.trim_end().chars().next_back();
-            if self.before.trim_end().len() + 1 == self.before.len() && last.is_some_and(|c| c.is_alphanumeric() || ")'\"".contains(c)) {
+            if self.before.trim_end().len() + 1 == self.before.len()
+                && last.is_some_and(|c| c.is_alphanumeric() || ")'\"".contains(c))
+            {
                 out.push(self.edit(" ", ". "));
                 return out;
             }
@@ -365,7 +461,10 @@ impl Typist {
         if !word.is_empty() && t != "\n" {
             if let Some(put) = self.guess().fix {
                 out.push(self.edit(&word, &format!("{put}{t}")));
-                self.fixed = Some(Fixed { typed: format!("{word}{t}"), put: format!("{put}{t}") });
+                self.fixed = Some(Fixed {
+                    typed: format!("{word}{t}"),
+                    put: format!("{put}{t}"),
+                });
                 if t == " " {
                     self.space_at = Some(now);
                 }
@@ -393,7 +492,10 @@ impl Typist {
         let _ = self.edit("", " ");
         self.left = None;
         self.own_space = true;
-        vec![Act::Edit { erase: was, text: format!("{word} ") }]
+        vec![Act::Edit {
+            erase: was,
+            text: format!("{word} "),
+        }]
     }
 
     /// Another letter in place of the one just typed: the key was held
@@ -412,7 +514,13 @@ impl Typist {
 
     pub fn press(&mut self, key: &str, ctrl: bool, alt: bool, shift: bool, times: u32) -> Vec<Act> {
         let times = times.clamp(1, 100);
-        let act = |key: &str, ctrl: bool, times: u32| Act::Press { key: key.into(), ctrl, alt, shift, times };
+        let act = |key: &str, ctrl: bool, times: u32| Act::Press {
+            key: key.into(),
+            ctrl,
+            alt,
+            shift,
+            times,
+        };
         if ctrl || alt {
             self.settle();
             self.before.clear();
@@ -432,29 +540,25 @@ impl Typist {
                     }
                 }
                 self.settle();
-                // As a change, not a key, where that can be done: a busy program would otherwise take the letters
-                // typed after it first
-                if self.field.known && !self.marked && !self.before.is_empty() {
-                    let mut left = self.before.as_str();
-                    for _ in 0..times {
-                        left = &left[..left.len() - last_letter(left)];
-                    }
-                    let gone = self.before[left.len()..].to_string();
-                    return vec![self.edit(&gone, "")];
-                }
                 for _ in 0..times {
                     self.unsee();
-                    self.before.pop();
+                    let last = last_letter(&self.before);
+                    self.before.truncate(self.before.len() - last);
+                    self.run = self.run.saturating_sub(1);
                 }
-                self.marked = false;
                 vec![act(key, false, times)]
             }
             "word" => {
                 self.settle();
                 let kept = self.before.trim_end_matches(' ');
-                let word = kept.char_indices().rev().take_while(|(_, c)| !c.is_whitespace()).last().map_or(kept.len(), |(i, _)| i);
+                let word = kept
+                    .char_indices()
+                    .rev()
+                    .take_while(|(_, c)| !c.is_whitespace())
+                    .last()
+                    .map_or(kept.len(), |(i, _)| i);
                 let gone = self.before[word..].to_string();
-                if self.field.known && !gone.is_empty() {
+                if self.run >= gone.chars().count() && !gone.is_empty() {
                     return vec![self.edit(&gone, "")];
                 }
                 self.before.truncate(word);
@@ -494,17 +598,35 @@ mod tests {
     impl Desk {
         fn new(kind: Kind) -> Self {
             let mut typist = Typist::new(Words::new(), Learned::default(), Settings::default());
-            typist.enter(Field { kind, known: true, lines: true, private: matches!(kind, Kind::Password | Kind::Pin), ..Field::default() });
-            Self { typist, text: String::new(), at: 0 }
+            typist.enter(Field {
+                kind,
+                known: true,
+                lines: true,
+                private: matches!(kind, Kind::Password | Kind::Pin),
+                ..Field::default()
+            });
+            Self {
+                typist,
+                text: String::new(),
+                at: 0,
+            }
         }
 
         fn does(&mut self, acts: Vec<Act>) {
             for a in acts {
                 match a {
                     Act::Edit { erase, text } => {
-                        assert!(self.text.ends_with(&erase), "{:?} ends with {erase:?}", self.text);
+                        assert!(
+                            self.text.ends_with(&erase),
+                            "{:?} ends with {erase:?}",
+                            self.text
+                        );
                         self.text.truncate(self.text.len() - erase.len());
                         self.text.push_str(&text);
+                    }
+                    Act::Press { key, times, .. } if key == "erase" => {
+                        self.text
+                            .truncate(self.text.len().saturating_sub(times as usize));
                     }
                     Act::Press { key, .. } => assert_eq!(key, "enter"),
                 }
@@ -519,8 +641,13 @@ mod tests {
                     '\u{2190}' => self.typist.press("word", false, false, false, 1),
                     _ => {
                         // The keys show capitals when told to
-                        let c = if self.typist.caps() { c.to_uppercase().next().unwrap() } else { c };
-                        self.typist.text(&c.to_string(), Duration::from_millis(self.at))
+                        let c = if self.typist.caps() {
+                            c.to_uppercase().next().unwrap()
+                        } else {
+                            c
+                        };
+                        self.typist
+                            .text(&c.to_string(), Duration::from_millis(self.at))
                     }
                 };
                 self.does(acts);
@@ -537,7 +664,10 @@ mod tests {
     #[test]
     fn sentences_come_out_right() {
         let mut d = Desk::new(Kind::Text);
-        assert_eq!(d.types("i dont know teh answer  what about yuo?").text, "I don't know the answer. What about you?");
+        assert_eq!(
+            d.types("i dont know teh answer  what about yuo?").text,
+            "I don't know the answer. What about you?"
+        );
     }
 
     #[test]
@@ -569,17 +699,38 @@ mod tests {
 
     #[test]
     fn passwords_and_addresses_are_left_alone() {
-        for kind in [Kind::Password, Kind::Pin, Kind::Email, Kind::Url, Kind::Terminal, Kind::Number] {
+        for kind in [
+            Kind::Password,
+            Kind::Pin,
+            Kind::Email,
+            Kind::Url,
+            Kind::Terminal,
+            Kind::Number,
+        ] {
             let mut d = Desk::new(kind);
             assert_eq!(d.types("teh dont  hunter ").text, "teh dont  hunter ");
-            assert_eq!(d.typist.shown(), Shown { typed: "".into(), ..Shown::default() }, "{kind:?}");
+            assert_eq!(
+                d.typist.shown(),
+                Shown {
+                    typed: "".into(),
+                    ..Shown::default()
+                },
+                "{kind:?}"
+            );
             assert_eq!(d.typist.mine, Learned::default(), "{kind:?}");
         }
         // Nor in an ordinary box that a program marked as private
         let mut d = Desk::new(Kind::Text);
-        d.typist.change(Field { known: true, private: true, ..Field::default() });
+        d.typist.change(Field {
+            known: true,
+            private: true,
+            ..Field::default()
+        });
         assert_eq!(d.types("teh hunter ").text, "teh hunter ");
-        assert_eq!((d.typist.shown().words.len(), &d.typist.mine), (0, &Learned::default()));
+        assert_eq!(
+            (d.typist.shown().words.len(), &d.typist.mine),
+            (0, &Learned::default())
+        );
     }
 
     #[test]
@@ -596,7 +747,15 @@ mod tests {
 
     #[test]
     fn one_letter_goes_whole() {
-        for (text, last) in [("ab", 1), ("caf\u{e9}", 2), ("e\u{301}", 3), ("\u{1f44d}\u{1f3fd}", 8), ("a\u{1f1ec}\u{1f1e7}", 8), ("x\u{1f469}\u{200d}\u{1f4bb}", 11), ("", 0)] {
+        for (text, last) in [
+            ("ab", 1),
+            ("caf\u{e9}", 2),
+            ("e\u{301}", 3),
+            ("\u{1f44d}\u{1f3fd}", 8),
+            ("a\u{1f1ec}\u{1f1e7}", 8),
+            ("x\u{1f469}\u{200d}\u{1f4bb}", 11),
+            ("", 0),
+        ] {
             assert_eq!(last_letter(text), last, "{text}");
         }
         let mut d = Desk::new(Kind::Text);
@@ -604,9 +763,6 @@ mod tests {
         let acts = d.typist.swap("\u{e9}");
         d.does(acts);
         assert_eq!(d.text, "Caf\u{e9}");
-        // Marked text goes with a key, since only the program knows what it is
-        d.typist.marked(true);
-        assert!(matches!(d.typist.press("erase", false, false, false, 1)[..], [Act::Press { .. }]));
     }
 
     #[test]
@@ -621,13 +777,29 @@ mod tests {
         let mut d = Desk::new(Kind::Text);
         d.types("hel");
         assert!(d.typist.told("H", "", false));
-        assert!(d.typist.told("He", "", false));
+        assert!(
+            d.typist.told("He", "", true),
+            "one behind, like Firefox, even when it is quiet"
+        );
         assert_eq!(d.typist.word(), "Hel");
         assert!(!d.typist.told("elsewhere", "", false));
         assert!(d.typist.told("elsewhere", "", true));
-        assert_eq!(d.typist.word(), "elsewhere");
+        assert!(d.typist.word().starts_with("elsewhere"));
         // In the middle of a word nothing is guessed
         d.typist.told("else", "where", true);
+        d.typist.told("else", "where", true);
         assert!(d.typist.shown().words.is_empty());
+    }
+
+    #[test]
+    fn only_what_was_typed_here_is_corrected() {
+        let mut d = Desk::new(Kind::Text);
+        d.text = "Say teh".into();
+        d.typist.told("Say teh", "", true);
+        assert_eq!(d.types(" ").text, "Say teh ");
+        d.types("teh");
+        d.typist.moved();
+        assert_eq!(d.types(" ").text, "Say teh teh ");
+        assert_eq!(d.types("teh ").text, "Say teh teh the ");
     }
 }

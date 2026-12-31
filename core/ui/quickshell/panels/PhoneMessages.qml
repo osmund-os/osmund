@@ -85,7 +85,6 @@ Item {
         // The bubble is there before the store has answered
         msgs.messages = msgs.messages.concat([{ id: -Date.now(), out: true, text: text, at: Math.floor(Date.now() / 1000), state: "sending", error: "", picture: false }]);
         box.text = "";
-        keys.shifted = true;
         msgs.note = "";
         toEnd.restart();
         msgs.comms.ask({ cmd: "sms-send", number: msgs.thread.key, text: text }, r => {
@@ -185,7 +184,7 @@ Item {
         height: 56
         kind: "primary"
         text: "New message"
-        onClicked: { to.text = ""; msgs.note = ""; msgs.page = "new"; msgs.typing = true; keys.page = 0; keys.shifted = false; }
+        onClicked: { to.text = ""; msgs.note = ""; msgs.page = "new"; msgs.typing = true; }
     }
     PhoneConfirm {
         visible: msgs.asking !== null
@@ -232,7 +231,7 @@ Item {
         m: m, stamped: i === 0 || m.at - msgs.messages[i - 1].at > 3600, bad: m.state === "failed" || m.state === "unknown",
         under: m.state === "failed" ? "Not sent. Tap to try again" : m.state === "unknown" ? "Not confirmed. Tap to check and send again"
             : m.state === "sending" ? "Sending" : m.out && i === msgs.messages.length - 1 ? "Sent" : "" }))
-    function write() { msgs.typing = true; keys.page = 0; keys.shifted = box.text === ""; toEnd.restart(); }
+    function write() { msgs.typing = true; toEnd.restart(); }
     Flickable {
         id: flick
         visible: msgs.page === "thread"
@@ -395,9 +394,12 @@ Item {
         anchors.left: parent.left
         anchors.right: parent.right
         anchors.bottom: parent.bottom
-        readonly property var into: msgs.page === "new" ? to : box
-        onKeyPressed: t => { keys.into.type(t); if (msgs.page === "thread" && /[.!?] $/.test(box.text)) keys.shifted = true; }
-        onBackspacePressed: { keys.into.erase(); if (msgs.page === "thread" && box.text === "") keys.shifted = true; }
-        onEnterPressed: { if (msgs.page === "thread") { box.type("\n"); keys.shifted = true; } else msgs.typing = false; }
+        into: msgs.page === "new" ? to : box
+        kind: msgs.page === "new" ? "name" : "text"
+        lines: msgs.page === "thread"
+        enter: msgs.page === "new" ? "done" : ""
+        onKeyPressed: t => keys.into.type(t)
+        onBackspacePressed: keys.into.erase()
+        onEnterPressed: { if (msgs.page === "thread") box.type("\n"); else msgs.typing = false; }
     }
 }

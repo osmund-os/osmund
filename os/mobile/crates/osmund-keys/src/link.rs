@@ -13,13 +13,21 @@ use crate::typist::{Field, Kind, Shown};
 #[serde(tag = "op", rename_all = "lowercase")]
 pub enum Op {
     /// From a key
-    Text { text: String },
+    Text {
+        text: String,
+    },
     /// From the strip
-    Pick { text: String },
+    Pick {
+        text: String,
+    },
     /// In place of the letter just typed, whose key was held
-    Swap { text: String },
+    Swap {
+        text: String,
+    },
     /// Whole, from the clipboard or the emoji page
-    Put { text: String },
+    Put {
+        text: String,
+    },
     Press {
         key: String,
         #[serde(default)]
@@ -46,6 +54,8 @@ pub enum Op {
         #[serde(default)]
         after: String,
     },
+    /// A finger was somewhere else on the screen, so the cursor may be too
+    Moved,
     /// Back to the programs
     Away,
     Forget,
@@ -131,7 +141,9 @@ impl Places {
     pub fn from_env() -> Option<Self> {
         let home = PathBuf::from(env::var_os("HOME")?);
         let dir = |name: &str, usual: &str| {
-            env::var_os(name).filter(|v| !v.is_empty()).map_or_else(|| home.join(usual), PathBuf::from)
+            env::var_os(name)
+                .filter(|v| !v.is_empty())
+                .map_or_else(|| home.join(usual), PathBuf::from)
         };
         Some(Self {
             queue: PathBuf::from(env::var_os("XDG_RUNTIME_DIR")?).join("keyboard-queue.json"),
@@ -141,7 +153,10 @@ impl Places {
     }
 
     pub fn read_settings(&self) -> crate::typist::Settings {
-        fs::read_to_string(&self.settings).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
+        fs::read_to_string(&self.settings)
+            .ok()
+            .and_then(|t| serde_json::from_str(&t).ok())
+            .unwrap_or_default()
     }
 }
 
@@ -152,7 +167,8 @@ mod tests {
     #[test]
     fn each_thing_is_done_once_and_in_order() {
         let mut last = 0;
-        let first = r#"{"ops":[{"n":1,"op":"text","text":"a"},{"n":2,"op":"press","key":"erase"}]}"#;
+        let first =
+            r#"{"ops":[{"n":1,"op":"text","text":"a"},{"n":2,"op":"press","key":"erase"}]}"#;
         assert_eq!(newer(first, &mut last).len(), 2);
         assert_eq!(newer(first, &mut last).len(), 0);
         assert_eq!(newer(r#"{"ops":[{"n":2,"op":"pre"#, &mut last).len(), 0);

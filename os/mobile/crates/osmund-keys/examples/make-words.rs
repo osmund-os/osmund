@@ -14,8 +14,20 @@ use std::{env, fs, io};
 
 /// Names in the example sentences that hardly anyone types as often
 const OVERUSED: [&str; 14] = [
-    "tom", "tom's", "mary", "mary's", "boston", "john", "ziri", "yanni", "sami", "layla", "algeria", "berber",
-    "kabyle", "esperanto",
+    "tom",
+    "tom's",
+    "mary",
+    "mary's",
+    "boston",
+    "john",
+    "ziri",
+    "yanni",
+    "sami",
+    "layla",
+    "algeria",
+    "berber",
+    "kabyle",
+    "esperanto",
 ];
 
 /// Left out of suggestions by the keyboard, so they needn't be guessed either
@@ -47,25 +59,32 @@ fn main() -> io::Result<()> {
 
     // How a word is written, and whether it is British
     let mut spelt: BTreeMap<String, (String, bool)> = BTreeMap::new();
-    let plain = |w: &str| w.len() < 25 && w.bytes().all(|b| b.is_ascii_alphabetic() || b == b'\'') && !w.ends_with("'s");
-    let mut add = |text: &str, british: bool| {
-        for w in text.lines().filter(|w| plain(w) && (w.len() > 1 || ["a", "I"].contains(w))) {
+    let plain = |w: &str| w.len() < 25 && w.bytes().all(|b| b.is_ascii_alphabetic() || b == b'\'');
+    let mut add = |text: &str, british: bool, owned: bool| {
+        // "dog's" can be made of any word, so the lists' own are left out
+        for w in text.lines().filter(|w| {
+            plain(w) && (owned || !w.ends_with("'s")) && (w.len() > 1 || ["a", "I"].contains(w))
+        }) {
             // Initials and codes would be guessed all the time
             if w.len() > 1 && w.bytes().all(|b| b.is_ascii_uppercase()) && w.len() < 3 {
                 continue;
             }
-            let e = spelt.entry(w.to_ascii_lowercase()).or_insert_with(|| (w.to_string(), british));
+            let e = spelt
+                .entry(w.to_ascii_lowercase())
+                .or_insert_with(|| (w.to_string(), british));
             // "march" and "March": lower case unless a name is all it is
             if w.bytes().all(|b| b.is_ascii_lowercase() || b == b'\'') {
                 e.0 = w.to_string();
             }
         }
     };
-    add(&read("british-english")?, true);
-    add(&read("american-english")?, false);
-    add("it's\nthat's\nwhat's\nhe's\nshe's\nthere's\nwho's\nwhere's\nhow's\nlet's\nhere's\nemail\nemails\nok\nonline\nwifi\napp\napps\nselfie\ngoogle\nyoutube\nhaha\nlol\nhmm\nhey\nyeah\nyep\nnope\nbye\nthx\npls", true);
-    let everyday: std::collections::HashSet<String> =
-        read("british-english-small")?.lines().map(str::to_ascii_lowercase).collect();
+    add(&read("british-english")?, true, false);
+    add(&read("american-english")?, false, false);
+    add("it's\nthat's\nwhat's\nhe's\nshe's\nthere's\nwho's\nwhere's\nhow's\nlet's\nhere's\nemail\nemails\nok\nonline\nwifi\napp\napps\nselfie\ngoogle\nyoutube\nhaha\nlol\nhmm\nhey\nyeah\nyep\nnope\nbye\nthx\npls\nwhen's\nwhy's\nsomeone's\neveryone's\ntoday's\ntomorrow's", true, true);
+    let everyday: std::collections::HashSet<String> = read("british-english-small")?
+        .lines()
+        .map(str::to_ascii_lowercase)
+        .collect();
 
     let text = fs::read_to_string(sentences)?;
     let mut count: HashMap<String, u32> = HashMap::new();
@@ -85,10 +104,18 @@ fn main() -> io::Result<()> {
             }
             *count.entry(w.clone()).or_default() += 1;
             if !one.is_empty() {
-                *pairs.entry(one.clone()).or_default().entry(w.clone()).or_default() += 1;
+                *pairs
+                    .entry(one.clone())
+                    .or_default()
+                    .entry(w.clone())
+                    .or_default() += 1;
             }
             if !two.is_empty() {
-                *pairs.entry(format!("{two} {one}")).or_default().entry(w.clone()).or_default() += 1;
+                *pairs
+                    .entry(format!("{two} {one}"))
+                    .or_default()
+                    .entry(w.clone())
+                    .or_default() += 1;
             }
             two = std::mem::replace(&mut one, w);
         }
@@ -98,7 +125,11 @@ fn main() -> io::Result<()> {
     let mut words = String::new();
     for (key, (word, british)) in &spelt {
         let n = count.get(key).copied().unwrap_or(0) + u32::from(everyday.contains(key));
-        let common = if n == 0 { 0 } else { (f64::from(n).log2() * 10.0) as u32 + 1 };
+        let common = if n == 0 {
+            0
+        } else {
+            (f64::from(n).log2() * 10.0) as u32 + 1
+        };
         // American spellings are known, so they are left alone, but come after ours
         let common = if *british { common } else { common / 3 };
         let _ = writeln!(words, "{word}\t{common}");
@@ -111,7 +142,9 @@ fn main() -> io::Result<()> {
         let all: u32 = after.values().sum();
         let mut best: Vec<_> = after
             .into_iter()
-            .filter(|(w, n)| *n >= if two { 14 } else { 6 } && *n * 60 >= all && !RUDE.lines().any(|r| r == w))
+            .filter(|(w, n)| {
+                *n >= if two { 14 } else { 6 } && *n * 60 >= all && !RUDE.lines().any(|r| r == w)
+            })
             .collect();
         best.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
         best.truncate(if two { 4 } else { 10 });
@@ -122,6 +155,12 @@ fn main() -> io::Result<()> {
     }
     fs::write(format!("{out}/en-GB.words"), &words)?;
     fs::write(format!("{out}/en-GB.next"), &next)?;
-    println!("{} words, {} bytes; {} beginnings, {} bytes", spelt.len(), words.len(), next.lines().count(), next.len());
+    println!(
+        "{} words, {} bytes; {} beginnings, {} bytes",
+        spelt.len(),
+        words.len(),
+        next.lines().count(),
+        next.len()
+    );
     Ok(())
 }
