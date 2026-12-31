@@ -1,4 +1,3 @@
-import Quickshell
 import QtQuick
 import qs.theme
 
@@ -86,7 +85,8 @@ Rectangle {
         if (kbd.hand !== link.hand) kbd.hand = link.hand;
         if (kbd.layout !== link.layout) kbd.layout = link.layout;
         if (kbd.digits !== link.digits) kbd.digits = link.digits;
-        kbd.swipes = link.set.swipe === true;
+        if (kbd.swipes !== (link.set.swipe === true)) kbd.swipes = !kbd.swipes;
+        if (kbd.drawsEmoji !== link.drawsEmoji) kbd.drawsEmoji = link.drawsEmoji;
         if (kbd.chosenKeys !== link.set) kbd.chosenKeys = link.set;
         if (!was && kbd.linked) kbd.take();
         if (!mine || !kbd.apps && !kbd.visible) { if (kbd.words.length > 0) kbd.words = []; return; }
@@ -333,8 +333,7 @@ Rectangle {
         kbd.fromX = x;
         kbd.slidX = x;
         kbd.sliding = false;
-        kbd.swiping = false;
-        kbd.path = [[Math.round(x), Math.round(y)]];
+        if (kbd.canSwipe) kbd.path = [[Math.round(x), Math.round(y)]];
         lit.x = c.x; lit.y = c.y; lit.width = c.w; lit.height = c.h;
         lit.visible = true;
         kbd.felt();
@@ -385,7 +384,7 @@ Rectangle {
     function letGo() {
         hold.stop();
         repeat.stop();
-        kbd.swiping = false;
+        if (kbd.swiping) kbd.swiping = false;
         kbd.held = null;
         lit.visible = false;
         bubble.visible = false;
@@ -787,10 +786,8 @@ Rectangle {
     }
 
     // ---- Emoji
-    // Our engine is learning to draw them. Until it can, there is no emoji key, rather than a page of empty boxes: a face
-    // is about 1.2 times as wide as its size, and the sign for a missing letter much narrower
-    TextMetrics { id: face; text: "😀"; font.family: "Noto Color Emoji"; font.pixelSize: 40 }
-    readonly property bool drawsEmoji: (face.width > 38 && face.width < 60) || Quickshell.env("OSMUND_KEYBOARD_EMOJI") === "on"
+    // No emoji key until our engine can draw them (KeyLink looks once), rather than a page of empty boxes
+    property bool drawsEmoji: false
     property var emoji: []
     property var emojiGroups: []
     property var emojiRecent: []
@@ -823,145 +820,155 @@ Rectangle {
         kbd.offered = list;
     }
     property real slidY: 0
-    Item {
-        visible: kbd.sheet === "emoji"
+    Loader {
+        active: kbd.sheet === "emoji"
         x: kbd.x0
         y: kbd.stripH
         width: kbd.wide
         height: kbd.keysH + kbd.foot
-        readonly property real cellW: width / 8
-        id: emojiSheet
-        readonly property real cellH: (height - 46) / kbd.emojiRows
-        Text { visible: kbd.emojiPage === 0 && kbd.emojiRecent.length === 0; anchors.centerIn: parent; text: "The ones you use show here"; color: Theme.c.muted; font.family: Theme.font; font.pixelSize: Theme.text }
-        Rectangle { visible: pick.on >= 0; x: pick.on % 8 * emojiSheet.cellW + 3; y: Math.floor(Math.max(0, pick.on) / 8) * emojiSheet.cellH + 1; width: emojiSheet.cellW - 6; height: emojiSheet.cellH - 2; radius: kbd.corner; color: Theme.alpha(Theme.c.fg, 0.16) }
-        Repeater {
-            model: kbd.emojiShown
-            delegate: Text {
-                required property int index
-                required property string modelData
-                objectName: "emoji-" + index
-                Accessible.role: Accessible.Button
-                Accessible.name: modelData
-                Accessible.onPressAction: kbd.useEmoji(modelData)
-                x: index % 8 * emojiSheet.cellW
-                y: Math.floor(index / 8) * emojiSheet.cellH
-                width: emojiSheet.cellW
-                height: emojiSheet.cellH
-                horizontalAlignment: Text.AlignHCenter
-                verticalAlignment: Text.AlignVCenter
-                text: modelData
-                font.family: "Noto Color Emoji"
-                font.pixelSize: 30
-                color: Theme.c.fg
-            }
-        }
-        // A tap puts one in, holding offers skin tones, and a slide turns the page
-        MouseArea {
-            id: pick
-            property int on: -1
-            property real fromX: 0
-            property bool turned: false
-            width: parent.width
-            height: parent.height - 46
-            onPressed: m => {
-                const i = Math.floor(m.y / emojiSheet.cellH) * 8 + Math.floor(m.x / emojiSheet.cellW);
-                pick.fromX = m.x;
-                pick.turned = false;
-                pick.on = i < kbd.emojiShown.length ? i : -1;
-                kbd.fromX = m.x + kbd.x0;
-                kbd.slidY = m.y + kbd.stripH;
-                if (pick.on >= 0) pickHold.restart();
-            }
-            onPositionChanged: m => {
-                if (!pressed) return;
-                if (kbd.offered.length > 0) { kbd.offerAt = Math.max(0, Math.min(kbd.offered.length - 1, Math.floor((m.x + kbd.x0 - more.x - 4) / more.each))); return; }
-                if (!pick.turned && Math.abs(m.x - pick.fromX) > 40) {
-                    pick.turned = true;
-                    pick.on = -1;
-                    pickHold.stop();
-                    kbd.emojiPage = Math.max(0, Math.min(kbd.emojiPages.length - 1, kbd.emojiPage + (m.x < pick.fromX ? 1 : -1)));
-                }
-            }
-            onReleased: {
-                pickHold.stop();
-                kbd.toneOf = "";
-                if (kbd.offered.length > 0) { kbd.useEmoji(kbd.offered[kbd.offerAt]); kbd.offered = []; }
-                else if (pick.on >= 0) kbd.useEmoji(kbd.emojiShown[pick.on]);
-                pick.on = -1;
-            }
-        }
-        Timer { id: pickHold; interval: 380; onTriggered: { if (pick.on < 0) return; kbd.toneOf = kbd.emojiShown[pick.on]; kbd.tell({ op: "tones", text: kbd.toneOf }); } }
-        Row {
-            y: parent.height - 46
-            Repeater {
-                // One picture for each group, from our own icons
-                model: ["ABC", "search", "clock", "smile", "user", "globe", "sun", "pin", "star", "bell", "check", "net", "erase"]
-                delegate: Item {
-                    id: tab
-                    required property int index
-                    required property string modelData
-                    readonly property int group: index - 3
-                    readonly property bool on: index > 1 && index < 12 && kbd.emojiNow.group === group
-                    objectName: "emoji-tab-" + index
-                    Accessible.role: Accessible.Button
-                    Accessible.name: ["Letters", "Search emoji", "Recent", "Faces", "People", "Animals and nature", "Food and drink", "Travel", "Activities", "Objects", "Symbols", "Flags", "Delete"][index]
-                    Accessible.onPressAction: tab.act()
-                    function act() {
-                        if (index === 0) { kbd.sheet = ""; kbd.toolsOpen = false; }
-                        else if (index === 1) { kbd.asked = ""; kbd.found = []; kbd.sheet = ""; kbd.page = 0; kbd.finding = true; }
-                        else if (index === 12) kbd.key("erase");
-                        else kbd.emojiPage = Math.max(0, kbd.emojiPages.findIndex(p => p.group === group));
+        sourceComponent: Component {
+            Item {
+                anchors.fill: parent
+                readonly property real cellW: width / 8
+                id: emojiSheet
+                readonly property real cellH: (height - 46) / kbd.emojiRows
+                Text { visible: kbd.emojiPage === 0 && kbd.emojiRecent.length === 0; anchors.centerIn: parent; text: "The ones you use show here"; color: Theme.c.muted; font.family: Theme.font; font.pixelSize: Theme.text }
+                Rectangle { visible: pick.on >= 0; x: pick.on % 8 * emojiSheet.cellW + 3; y: Math.floor(Math.max(0, pick.on) / 8) * emojiSheet.cellH + 1; width: emojiSheet.cellW - 6; height: emojiSheet.cellH - 2; radius: kbd.corner; color: Theme.alpha(Theme.c.fg, 0.16) }
+                Repeater {
+                    model: kbd.emojiShown
+                    delegate: Text {
+                        required property int index
+                        required property string modelData
+                        objectName: "emoji-" + index
+                        Accessible.role: Accessible.Button
+                        Accessible.name: modelData
+                        Accessible.onPressAction: kbd.useEmoji(modelData)
+                        x: index % 8 * emojiSheet.cellW
+                        y: Math.floor(index / 8) * emojiSheet.cellH
+                        width: emojiSheet.cellW
+                        height: emojiSheet.cellH
+                        horizontalAlignment: Text.AlignHCenter
+                        verticalAlignment: Text.AlignVCenter
+                        text: modelData
+                        font.family: "Noto Color Emoji"
+                        font.pixelSize: 30
+                        color: Theme.c.fg
                     }
-                    width: kbd.wide / 13
-                    height: 46
-                    Rectangle { anchors.centerIn: parent; width: 34; height: 34; radius: 17; color: tab.on ? Theme.alpha(Theme.c.fg, 0.18) : "transparent" }
-                    Text { visible: tab.index === 0; anchors.centerIn: parent; text: tab.index === 0 ? "ABC" : ""; color: Theme.c.fg; font.family: Theme.font; font.pixelSize: Theme.textSm; font.weight: Font.DemiBold }
-                    Glyph { visible: tab.index > 0; anchors.centerIn: parent; name: tab.index > 0 ? tab.modelData : ""; size: Theme.icon; ink: tab.on ? Theme.c.fg : Theme.c.muted }
-                    MouseArea { anchors.fill: parent; onPressed: { kbd.felt(); tab.act(); } }
+                }
+                // A tap puts one in, holding offers skin tones, and a slide turns the page
+                MouseArea {
+                    id: pick
+                    property int on: -1
+                    property real fromX: 0
+                    property bool turned: false
+                    width: parent.width
+                    height: parent.height - 46
+                    onPressed: m => {
+                        const i = Math.floor(m.y / emojiSheet.cellH) * 8 + Math.floor(m.x / emojiSheet.cellW);
+                        pick.fromX = m.x;
+                        pick.turned = false;
+                        pick.on = i < kbd.emojiShown.length ? i : -1;
+                        kbd.fromX = m.x + kbd.x0;
+                        kbd.slidY = m.y + kbd.stripH;
+                        if (pick.on >= 0) pickHold.restart();
+                    }
+                    onPositionChanged: m => {
+                        if (!pressed) return;
+                        if (kbd.offered.length > 0) { kbd.offerAt = Math.max(0, Math.min(kbd.offered.length - 1, Math.floor((m.x + kbd.x0 - more.x - 4) / more.each))); return; }
+                        if (!pick.turned && Math.abs(m.x - pick.fromX) > 40) {
+                            pick.turned = true;
+                            pick.on = -1;
+                            pickHold.stop();
+                            kbd.emojiPage = Math.max(0, Math.min(kbd.emojiPages.length - 1, kbd.emojiPage + (m.x < pick.fromX ? 1 : -1)));
+                        }
+                    }
+                    onReleased: {
+                        pickHold.stop();
+                        kbd.toneOf = "";
+                        if (kbd.offered.length > 0) { kbd.useEmoji(kbd.offered[kbd.offerAt]); kbd.offered = []; }
+                        else if (pick.on >= 0) kbd.useEmoji(kbd.emojiShown[pick.on]);
+                        pick.on = -1;
+                    }
+                }
+                Timer { id: pickHold; interval: 380; onTriggered: { if (pick.on < 0) return; kbd.toneOf = kbd.emojiShown[pick.on]; kbd.tell({ op: "tones", text: kbd.toneOf }); } }
+                Row {
+                    y: parent.height - 46
+                    Repeater {
+                        // One picture for each group, from our own icons
+                        model: ["ABC", "search", "clock", "smile", "user", "globe", "sun", "pin", "star", "bell", "check", "net", "erase"]
+                        delegate: Item {
+                            id: tab
+                            required property int index
+                            required property string modelData
+                            readonly property int group: index - 3
+                            readonly property bool on: index > 1 && index < 12 && kbd.emojiNow.group === group
+                            objectName: "emoji-tab-" + index
+                            Accessible.role: Accessible.Button
+                            Accessible.name: ["Letters", "Search emoji", "Recent", "Faces", "People", "Animals and nature", "Food and drink", "Travel", "Activities", "Objects", "Symbols", "Flags", "Delete"][index]
+                            Accessible.onPressAction: tab.act()
+                            function act() {
+                                if (index === 0) { kbd.sheet = ""; kbd.toolsOpen = false; }
+                                else if (index === 1) { kbd.asked = ""; kbd.found = []; kbd.sheet = ""; kbd.page = 0; kbd.finding = true; }
+                                else if (index === 12) kbd.key("erase");
+                                else kbd.emojiPage = Math.max(0, kbd.emojiPages.findIndex(p => p.group === group));
+                            }
+                            width: kbd.wide / 13
+                            height: 46
+                            Rectangle { anchors.centerIn: parent; width: 34; height: 34; radius: 17; color: tab.on ? Theme.alpha(Theme.c.fg, 0.18) : "transparent" }
+                            Text { visible: tab.index === 0; anchors.centerIn: parent; text: tab.index === 0 ? "ABC" : ""; color: Theme.c.fg; font.family: Theme.font; font.pixelSize: Theme.textSm; font.weight: Font.DemiBold }
+                            Glyph { visible: tab.index > 0; anchors.centerIn: parent; name: tab.index > 0 ? tab.modelData : ""; size: Theme.icon; ink: tab.on ? Theme.c.fg : Theme.c.muted }
+                            MouseArea { anchors.fill: parent; onPressed: { kbd.felt(); tab.act(); } }
+                        }
+                    }
                 }
             }
         }
     }
     // Looking for one: what is typed goes here, not into the app
-    Item {
-        visible: kbd.finding
+    Loader {
+        active: kbd.finding
         x: kbd.x0
         width: kbd.wide
         height: kbd.stripH
-        Rectangle {
-            x: 6; y: 5; width: 126; height: 36; radius: 18
-            color: kbd.plain
-            Text { x: 14; width: parent.width - 22; height: parent.height; verticalAlignment: Text.AlignVCenter; elide: Text.ElideLeft; text: kbd.asked === "" ? "Find an emoji" : kbd.asked; textFormat: Text.PlainText; color: kbd.asked === "" ? Theme.c.muted : Theme.c.fg; font.family: Theme.font; font.pixelSize: Theme.textMd }
-        }
-        Row {
-            x: 138
-            Repeater {
-                model: kbd.finding ? kbd.found.slice(0, 7) : []
-                delegate: Item {
-                    required property int index
-                    required property string modelData
-                    objectName: "found-" + index
+        sourceComponent: Component {
+            Item {
+                anchors.fill: parent
+                Rectangle {
+                    x: 6; y: 5; width: 126; height: 36; radius: 18
+                    color: kbd.plain
+                    Text { x: 14; width: parent.width - 22; height: parent.height; verticalAlignment: Text.AlignVCenter; elide: Text.ElideLeft; text: kbd.asked === "" ? "Find an emoji" : kbd.asked; textFormat: Text.PlainText; color: kbd.asked === "" ? Theme.c.muted : Theme.c.fg; font.family: Theme.font; font.pixelSize: Theme.textMd }
+                }
+                Row {
+                    x: 138
+                    Repeater {
+                        model: kbd.finding ? kbd.found.slice(0, 7) : []
+                        delegate: Item {
+                            required property int index
+                            required property string modelData
+                            objectName: "found-" + index
+                            Accessible.role: Accessible.Button
+                            Accessible.name: modelData
+                            Accessible.onPressAction: kbd.useEmoji(modelData)
+                            width: (kbd.wide - 138 - 44) / 7
+                            height: kbd.stripH
+                            Text { anchors.centerIn: parent; text: parent.modelData; font.family: "Noto Color Emoji"; font.pixelSize: 26; color: Theme.c.fg }
+                            MouseArea { anchors.fill: parent; onClicked: kbd.useEmoji(parent.modelData) }
+                        }
+                    }
+                }
+                Text { visible: kbd.asked !== "" && kbd.found.length === 0; x: 146; height: kbd.stripH; verticalAlignment: Text.AlignVCenter; text: "None by that name"; color: Theme.c.muted; font.family: Theme.font; font.pixelSize: Theme.textSm }
+                Item {
+                    objectName: "find-close"
                     Accessible.role: Accessible.Button
-                    Accessible.name: modelData
-                    Accessible.onPressAction: kbd.useEmoji(modelData)
-                    width: (kbd.wide - 138 - 44) / 7
+                    Accessible.name: "Back to emoji"
+                    Accessible.onPressAction: kbd.openEmoji()
+                    anchors.right: parent.right
+                    width: 44
                     height: kbd.stripH
-                    Text { anchors.centerIn: parent; text: parent.modelData; font.family: "Noto Color Emoji"; font.pixelSize: 26; color: Theme.c.fg }
-                    MouseArea { anchors.fill: parent; onClicked: kbd.useEmoji(parent.modelData) }
+                    Glyph { anchors.centerIn: parent; name: "close"; size: Theme.icon; ink: Theme.c.muted }
+                    MouseArea { anchors.fill: parent; onClicked: kbd.openEmoji() }
                 }
             }
-        }
-        Text { visible: kbd.asked !== "" && kbd.found.length === 0; x: 146; height: kbd.stripH; verticalAlignment: Text.AlignVCenter; text: "None by that name"; color: Theme.c.muted; font.family: Theme.font; font.pixelSize: Theme.textSm }
-        Item {
-            objectName: "find-close"
-            Accessible.role: Accessible.Button
-            Accessible.name: "Back to emoji"
-            Accessible.onPressAction: kbd.openEmoji()
-            anchors.right: parent.right
-            width: 44
-            height: kbd.stripH
-            Glyph { anchors.centerIn: parent; name: "close"; size: Theme.icon; ink: Theme.c.muted }
-            MouseArea { anchors.fill: parent; onClicked: kbd.openEmoji() }
         }
     }
 

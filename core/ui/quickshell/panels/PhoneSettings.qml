@@ -743,7 +743,8 @@ Rectangle {
             }
 
             PhoneKeyboardSettings { visible: settings.page === "keyboard"; width: parent.width; apps: settings.openApps; onTermKeysRequested: settings.page = "termkeys" }
-            PhoneTermKeysSettings { visible: settings.page === "termkeys"; width: parent.width }
+            // Made when it is opened: it has some eighty keys, and every item there is makes every key press dearer
+            Loader { active: settings.page === "termkeys"; visible: active; width: parent.width; height: item ? item.height : 0; sourceComponent: Component { PhoneTermKeysSettings { width: parent.width } } }
 
             // ---- BUTTONS PAGE ----
             Column {

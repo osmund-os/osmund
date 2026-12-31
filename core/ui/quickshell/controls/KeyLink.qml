@@ -32,6 +32,15 @@ Item {
 
     // The clipboard. Recent copies, the newest first, are only in memory, for an hour; what is copied in a private box
     // isn't among them. Theme.keysClips() says when any of it changed
+    // Whether our engine can draw emoji: a face is about 1.2 times as wide as its size, the sign for a missing letter is not.
+    // Looked at once and thrown away, as the engine measures such a thing again with every change
+    property bool drawsEmoji: Quickshell.env("OSMUND_KEYBOARD_EMOJI") === "on"
+    Loader {
+        id: probe
+        active: true
+        sourceComponent: Component { TextMetrics { text: "😀"; font.family: "Noto Color Emoji"; font.pixelSize: 40 } }
+    }
+    Timer { running: true; interval: 500; onTriggered: { const w = probe.item ? probe.item.width : 0; if (w > 38 && w < 60) link.drawsEmoji = true; probe.active = false; link.heard(); Theme.keysHeard(); } }
     property var emoji: []
     property var emojiGroups: []
     property var emojiRecent: []
