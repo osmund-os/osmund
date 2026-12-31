@@ -1304,7 +1304,9 @@ fn cmd_wifi_qr(args: &[String]) -> Result<(), String> {
             );
             Ok(())
         }
-        other => Err(format!("unknown wifi-qr action '{other}' (expected encode|parse)")),
+        other => Err(format!(
+            "unknown wifi-qr action '{other}' (expected encode|parse)"
+        )),
     }
 }
 

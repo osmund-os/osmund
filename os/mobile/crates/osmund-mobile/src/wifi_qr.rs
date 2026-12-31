@@ -354,10 +354,11 @@ pub fn encode_qr_matrix(payload: &[u8]) -> Result<Vec<Vec<bool>>, String> {
     let mut modules = vec![vec![false; size]; size];
     let mut is_func = vec![vec![false; size]; size];
 
-    let set_func = |modules: &mut [Vec<bool>], is_func: &mut [Vec<bool>], x: usize, y: usize, v: bool| {
-        modules[y][x] = v;
-        is_func[y][x] = true;
-    };
+    let set_func =
+        |modules: &mut [Vec<bool>], is_func: &mut [Vec<bool>], x: usize, y: usize, v: bool| {
+            modules[y][x] = v;
+            is_func[y][x] = true;
+        };
 
     // Finder patterns + separators (top-left, top-right, bottom-left).
     for &(fx, fy) in &[(0usize, 0usize), (size - 7, 0), (0, size - 7)] {
@@ -391,9 +392,8 @@ pub fn encode_qr_matrix(payload: &[u8]) -> Result<Vec<Vec<bool>>, String> {
     let centers = alignment_centers(ver);
     for &cy in centers {
         for &cx in centers {
-            let overlaps_finder = (cx <= 8 && cy <= 8)
-                || (cx >= size - 9 && cy <= 8)
-                || (cx <= 8 && cy >= size - 9);
+            let overlaps_finder =
+                (cx <= 8 && cy <= 8) || (cx >= size - 9 && cy <= 8) || (cx <= 8 && cy >= size - 9);
             if overlaps_finder {
                 continue;
             }
