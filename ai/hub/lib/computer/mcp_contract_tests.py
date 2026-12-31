@@ -138,6 +138,15 @@ class McpContractParityTests(unittest.TestCase):
         data = tomllib.loads(pol_path.read_text(encoding="utf-8"))
         self.assertEqual(data["computer"]["takeover_grace_ms"], DEFAULT_TAKEOVER_GRACE_MS)
 
+    def test_mcp_cli_self_test_computer_passes(self):
+        import subprocess
+        r = subprocess.run(
+            [_sys.executable, str(MCP_BIN), "--self-test", "--computer"],
+            capture_output=True, text=True, timeout=15,
+        )
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("self-test PASSED", r.stdout)
+
 
 if __name__ == "__main__":
     unittest.main()

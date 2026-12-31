@@ -177,9 +177,15 @@ def classify_action_safety(
             target_element.name if target_element else "",
             dest_element.name if dest_element else "",
         ])).strip()
+        disp_label = _human_button_label(
+            str(params.get("target", "")),
+            target_element,
+            dest_target=str(params.get("to_target", "")),
+            dest_element=dest_element,
+        ) or label
         for pat in SENSITIVE_BUTTON_PATTERNS:
             if re.search(pat, label, re.IGNORECASE):
-                return True, f"Irreversible or sensitive button ('{label[:48]}')"
+                return True, f'Irreversible or sensitive button ("{disp_label[:48]}")'
 
     if action == "type":
         txt = str(params.get("text", ""))
@@ -219,6 +225,115 @@ def classify_action_safety(
             return True, f"Non-HTTP URL scheme: '{url[:48]}'"
 
     return False, ""
+
+
+_INTERNAL_EL_ID_RE = re.compile(r"^\[?(?:[betdsul]\d+[a-z]?|\d+)\]?$", re.I)
+
+
+def _is_internal_el_id(raw: str) -> bool:
+    return bool(_INTERNAL_EL_ID_RE.fullmatch((raw or "").strip()))
+
+
+def _human_button_label(
+    raw_target: str,
+    el: UIElement | None,
+    *,
+    dest_target: str = "",
+    dest_element: UIElement | None = None,
+) -> str:
+    """Return a plain human-readable element label, stripping synthetic IDs like `b7k`, `t23`, `e4`, `s1`."""
+    def _one(raw: str, elem: UIElement | None) -> str:
+        name = (getattr(elem, "name", "") or "").strip() if elem is not None else ""
+        if name and not _is_internal_el_id(name):
+            return name[:64]
+        cleaned = (raw or "").strip()
+        if cleaned and not _is_internal_el_id(cleaned):
+            return cleaned[:64]
+        role = (getattr(elem, "role", "") or "").strip() if elem is not None else ""
+        if role:
+            return role[:40]
+        return cleaned[:40]
+
+    src = _one(raw_target, el)
+    if dest_target or dest_element is not None:
+        dst = _one(dest_target, dest_element)
+        if src and dst and dst != src:
+            return f"{src} -> {dst}"
+        return dst or src
+    return src
+
+
+def format_confirmation_summary(
+    action: str,
+    params: dict[str, Any],
+    *,
+    active_window: dict[str, Any] | None = None,
+    target_element: UIElement | None = None,
+    dest_element: UIElement | None = None,
+    app_name: str = "",
+) -> str:
+    """Build a clear, human-readable approval summary for desktop & mobile companion cards.
+
+    Always uses the real button/field name and app/window context rather than raw internal IDs
+    such as `b7k`, `t23`, `e4`, or `s1`.
+    """
+    aw = active_window or {}
+    app = (app_name or str(aw.get("class") or "")).strip()
+    title = str(aw.get("title") or "").strip()
+    where = ""
+    if app and title and app.lower() not in title.lower():
+        where = f" in {app} — {title[:36]}"
+    elif title:
+        where = f" in {title[:44]}"
+    elif app:
+        where = f" in {app[:36]}"
+
+    act = (action or "").strip().lower()
+    if act == "click":
+        btn = _human_button_label(str(params.get("target", "")), target_element)
+        role = (getattr(target_element, "role", "") or "").strip().lower() if target_element else ""
+        role_word = " button" if ("button" in role and "button" not in btn.lower()) else ""
+        verb = (
+            "Right-click" if params.get("right")
+            else ("Double-click" if params.get("double") else "Click")
+        )
+        if btn:
+            return f'{verb} "{btn}"{role_word}{where}'[:160]
+        return f"{verb}{where}"[:160]
+
+    if act == "drag":
+        src = _human_button_label(str(params.get("target", "")), target_element)
+        dst = _human_button_label(str(params.get("to_target", "")), dest_element)
+        if src and dst:
+            return f'Drag "{src}" to "{dst}"{where}'[:160]
+        return f"Drag item{where}"[:160]
+
+    if act == "type":
+        fld = _human_button_label(str(params.get("target", "")), target_element)
+        enter = " and press Enter" if params.get("submit") else ""
+        if fld:
+            return f'Type into "{fld}"{where}{enter}'[:160]
+        return f"Type text{where}{enter}"[:160]
+
+    if act == "key":
+        combo = str(params.get("combo") or params.get("key") or params.get("keys") or "").strip()
+        return f"Press {combo or 'key'}{where}"[:160]
+
+    if act == "open_url":
+        url = str(params.get("url") or params.get("text") or "").strip()
+        return f"Open URL {url[:90]}"[:160]
+
+    if act == "recipe":
+        rname = str(params.get("target") or params.get("name") or "").strip()
+        return f'Run "{rname}"{where}'[:160]
+
+    if act == "set":
+        cap = str(params.get("target") or params.get("capability") or "").strip()
+        val = str(params.get("text") or params.get("value") or "").strip()
+        return f'Change setting {cap} to "{val}"'[:160] if val else f"Change setting {cap}"[:160]
+
+    btn = _human_button_label(str(params.get("target", "")), target_element)
+    return f'{act.capitalize()}: "{btn}"{where}'[:160] if btn else f"{act.capitalize()}{where}"[:160]
 
 
 def log_computer_audit(
