@@ -359,7 +359,7 @@ Rectangle {
                             model: [
                                 { id: "wifi", icon: "wifi", title: "Wi-Fi & Hotspot", sub: settings.wifiSubtitle },
                                 { id: "display", icon: "sun", title: "Display & Home Layout", sub: (settings.mobileLayout === "ios" ? "iOS Layout" : settings.mobileLayout === "android" ? "Android Layout" : "OSmund Layout") + " · " + (Theme.dark ? "Dark" : "Light") },
-                                { id: "sounds", icon: "sound", title: "Sounds", sub: settings.silent ? "Silent" : "Ringer, media and call volume" },
+                                { id: "sounds", icon: "sound", title: "Sounds", sub: settings.silent ? "Silent, except alarms" : "Ringer, media, call and alarm volume" },
                                 { id: "privacy", icon: "shield", title: "Privacy & Security", sub: "Randomised MAC · CE+ v3.3.1" },
                                 { id: "developer", icon: "terminal", title: "Developer Options", sub: "USB & Wireless Debugging · Sideload" },
                                 { id: "about", icon: "info", title: "About This Phone", sub: "OSmund Mobile 26.04 LTS · OTA" }
@@ -670,9 +670,11 @@ Rectangle {
                 PhoneSlider { name: "Media volume"; icon: "sound"; read: ["/usr/lib/osmund/volume", "get"]; field: "media"; write: ["/usr/lib/osmund/volume", "set", "media"]; least: 0; width: parent.width }
                 Text { text: "Calls"; color: Theme.c.muted; font.family: Theme.font; font.pixelSize: Theme.textSm; font.weight: Font.DemiBold }
                 PhoneSlider { name: "Call volume"; icon: "phone"; read: ["/usr/lib/osmund/volume", "get"]; field: "call"; write: ["/usr/lib/osmund/volume", "set", "call"]; least: 0; width: parent.width }
+                Text { text: "Alarms and timers"; color: Theme.c.muted; font.family: Theme.font; font.pixelSize: Theme.textSm; font.weight: Font.DemiBold }
+                PhoneSlider { name: "Alarm volume"; icon: "clock"; read: ["/usr/lib/osmund/volume", "get"]; field: "alarm"; write: ["/usr/lib/osmund/volume", "set", "alarm"]; least: 0.3; width: parent.width }
                 Text {
                     width: parent.width
-                    text: "The side buttons change the call in a call, media while something plays, and the ringer the rest of the time. Either one hushes a ringing phone."
+                    text: "The side buttons change the call in a call, media while something plays, and the ringer the rest of the time. Either one hushes a ringing phone. Alarms sound in Silent too."
                     color: Theme.c.muted
                     font.family: Theme.font
                     font.pixelSize: Theme.textSm

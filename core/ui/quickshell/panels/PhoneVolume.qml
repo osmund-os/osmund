@@ -12,7 +12,7 @@ Item {
     property string current: ""        // the bar on show: ringer | media | call, or none
     property bool all: false           // every volume
     property bool silent: false
-    property var levels: ({ ringer: 0, media: 0, call: 0 })
+    property var levels: ({ ringer: 0, media: 0, call: 0, alarm: 0 })
     // A button was pressed, and this is where it left things
     function pressed(id, level) {
         vol.keep(id, level / 100);
@@ -45,7 +45,7 @@ Item {
         onExited: (code, status) => {
             try {
                 const v = JSON.parse(readOut.text);
-                vol.levels = { ringer: v.ringer / 100, media: v.media / 100, call: v.call / 100 };
+                vol.levels = { ringer: v.ringer / 100, media: v.media / 100, call: v.call / 100, alarm: (v.alarm || 0) / 100 };
                 vol.silent = v.silent === true;
             } catch (e) {}
         }

@@ -50,6 +50,32 @@ cargo test --manifest-path os/mobile/Cargo.toml -p osmund-telephony
 
 It goes to `/usr/local/bin/osmund-telephony` (`build-osmund-mobile-os.sh --telephony-bin`). `/usr/lib/osmund/telephony` starts it, and `telephony --help` lists what it does.
 
+## Alarms, timers and the stopwatch
+
+`crates/osmund-clock` is the one program behind Clock. It keeps everything in `~/.local/share/osmund/clock.json`, which only its owner can read. `clock watch` belongs to the shell: it sleeps on a kernel timer until the next thing is due, rings, and writes the small state file the shell follows. It has no C in it, so no C compiler is needed:
+
+```bash
+CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER=rust-lld \
+  cargo build --manifest-path os/mobile/Cargo.toml -p osmund-clock --release --target aarch64-unknown-linux-musl
+cargo test --manifest-path os/mobile/Cargo.toml -p osmund-clock
+```
+
+It goes to `/usr/local/bin/osmund-clock` (`build-osmund-mobile-os.sh --clock-bin`). `/usr/lib/osmund/clock` starts it, and `clock --help` lists what it does. It needs the `tzdata` package.
+
+- An alarm sounds in Silent. Its own volume (`volume set alarm`) never goes below 30, and it rises over 30 seconds. If the speaker is turned down or muted, it is turned up while the alarm rings and put back afterwards.
+- If the phone was off when an alarm was due, it still rings within 5 minutes. After that it is reported as missed. So is one that rings for 10 minutes with nobody there.
+- During a call it makes one soft note, and rings properly if it is still waiting when the call ends.
+
+### When the phone learns to sleep
+
+Alarms ring today because the phone never suspends. Before suspend is turned on, all of this must be true:
+
+1. The kernel has a driver for the hardware clock and can wake from it: `/sys/class/rtc/rtc0/wakealarm` exists, and `rtcwake -m mem -s 60` wakes the phone.
+2. `osmund-clock-wake.path` is enabled. When the next ring changes, it runs `clock arm-rtc` as root, which sets the wake-up 20 seconds early. Nothing else may use `rtc0`'s wake-up, or the last one to write wins.
+3. Whatever suspends the phone waits until that has run, and does not suspend while something rings or is due within a minute. `$XDG_RUNTIME_DIR/clock-next` has the time of the next ring, in seconds since 1970, or 0.
+
+The kernel may not start a phone that is fully off for an alarm. That depends on the bootloader, and is not planned here.
+
 ## Quick Verification
 
 ```bash

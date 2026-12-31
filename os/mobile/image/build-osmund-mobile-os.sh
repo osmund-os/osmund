@@ -24,6 +24,7 @@ TELEPHONY_BIN=""
 MODEMD_BIN=""
 SOUND_BIN=""
 LIMITER_LIB=""
+CLOCK_BIN=""
 ROOTFS_SIZE_MB=64
 OUTPUT_DIR="${MOBILE_ROOT}/out/images"
 
@@ -42,6 +43,7 @@ Options:
   --modemd-bin <path>       Path to pre-built target-arch osmund-modemd binary (the modem; Pixel 6 Pro)
   --sound-bin <path>        Path to pre-built target-arch osmund-sound binary (sound processor and speakers)
   --limiter-lib <path>      Path to pre-built target-arch osmund_limiter.so (louder speakers, same peaks)
+  --clock-bin <path>        Path to pre-built target-arch osmund-clock binary (alarms, timers, stopwatch)
   --rootfs-size-mb <N>      ext4 rootfs.img size in MiB (default: 64)
   --output-dir <dir>        Output directory (default: os/mobile/out/images)
   -h, --help                Show this help
@@ -60,6 +62,7 @@ while [[ $# -gt 0 ]]; do
     --modemd-bin) MODEMD_BIN="${2:?}"; shift 2 ;;
     --sound-bin) SOUND_BIN="${2:?}"; shift 2 ;;
     --limiter-lib) LIMITER_LIB="${2:?}"; shift 2 ;;
+    --clock-bin) CLOCK_BIN="${2:?}"; shift 2 ;;
     --rootfs-size-mb) ROOTFS_SIZE_MB="${2:?}"; shift 2 ;;
     --output-dir) OUTPUT_DIR="${2:?}"; shift 2 ;;
     -h|--help) usage; exit 0 ;;
@@ -174,6 +177,7 @@ ln -sf /etc/systemd/system/osmund-touch.service "${ROOTFS_DIR}/etc/systemd/syste
 ln -sf /etc/systemd/system/osmund-boot-ok.service "${ROOTFS_DIR}/etc/systemd/system/graphical.target.wants/osmund-boot-ok.service"
 ln -sf /etc/systemd/system/osmund-usb-gadget.service "${ROOTFS_DIR}/etc/systemd/system/multi-user.target.wants/osmund-usb-gadget.service"
 ln -sf /etc/systemd/system/osmund-mobile-keys.service "${ROOTFS_DIR}/etc/systemd/system/multi-user.target.wants/osmund-mobile-keys.service"
+ln -sf /etc/systemd/system/osmund-clock-wake.path "${ROOTFS_DIR}/etc/systemd/system/multi-user.target.wants/osmund-clock-wake.path"
 ln -sf /etc/systemd/system/osmund-grow-root.service "${ROOTFS_DIR}/etc/systemd/system/multi-user.target.wants/osmund-grow-root.service"
 ln -sf /usr/lib/systemd/system/graphical.target "${ROOTFS_DIR}/etc/systemd/system/default.target"
 ln -sf /dev/null "${ROOTFS_DIR}/etc/systemd/system/getty@tty1.service"
@@ -208,6 +212,11 @@ stage_service "${SOUND_BIN}" osmund-sound osmund-aoc osmund-speakers
 stage_service "${MODEMD_BIN}" osmund-modemd osmund-modem osmund-modemd
 if [[ -n "${LIMITER_LIB}" ]]; then
   install -D -m 0644 "${LIMITER_LIB}" "${ROOTFS_DIR}/usr/lib/osmund/ladspa/osmund_limiter.so"
+fi
+
+# Alarms, timers and the stopwatch. /usr/lib/osmund/clock starts it.
+if [[ -n "${CLOCK_BIN}" ]]; then
+  install -m 0755 "${CLOCK_BIN}" "${ROOTFS_DIR}/usr/local/bin/osmund-clock"
 fi
 
 # 2. Create real executable `/init` inside initramfs (mounts proc/sys/dev, mounts ext4 rootfs, runs osmund-mobile)

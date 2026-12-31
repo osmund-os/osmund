@@ -1,21 +1,24 @@
 #!/bin/sh
 # SPDX-License-Identifier: MIT
-# volume get | set media|ringer|call PERCENT | silent on|off | step up|down
-# Three volumes, as people expect of a phone: what plays, what rings, and who you talk to. The buttons
-# change whichever is in use: the call in a call, media while something plays, the ringer otherwise.
+# volume get | set media|ringer|call|alarm PERCENT | silent on|off | step up|down
+# Four volumes, as people expect of a phone: what plays, what rings, who you talk to, and what wakes you.
+# The buttons change whichever is in use: the call in a call, an alarm while it rings, media while something
+# plays, the ringer otherwise. An alarm sounds in Silent too, and never goes below 30.
 set -eu
 dir="${XDG_CONFIG_HOME:-$HOME/.config}/osmund/volume"
 kept() { v="$(cat "$dir/$1" 2>/dev/null || true)"; case "$v" in ""|*[!0-9]*) v="$2" ;; esac; echo "$v"; }
 keep() { mkdir -p "$dir"; echo "$2" > "$dir/$1.new"; mv "$dir/$1.new" "$dir/$1"; }
 silent() { [ -e "$dir/silent" ]; }
 media() { wpctl get-volume @DEFAULT_AUDIO_SINK@ 2>/dev/null | awk '{ printf "%d", $2 * 100 + 0.5; f = 1 } END { if (!f) printf "0" }'; }
-level() { case "$1" in media) media ;; ringer) kept ringer 70 ;; call) kept call 100 ;; esac; }
+level() { case "$1" in media) media ;; ringer) kept ringer 70 ;; call) kept call 100 ;; alarm) kept alarm 80 ;; esac; }
+least() { if [ "$1" = alarm ] && [ "$2" -lt 30 ]; then echo 30; else echo "$2"; fi; }
 put() {
   case "$1" in
     media) wpctl set-volume @DEFAULT_AUDIO_SINK@ "$2%"; [ "$2" -eq 0 ] || wpctl set-mute @DEFAULT_AUDIO_SINK@ 0 ;;
     ringer) keep ringer "$2" ;;
     call) keep call "$2"; /usr/lib/osmund/telephony call-volume "$2" >/dev/null 2>&1 || true ;;
-    *) echo "volume: media, ringer or call" >&2; exit 2 ;;
+    alarm) keep alarm "$2" ;;
+    *) echo "volume: media, ringer, call or alarm" >&2; exit 2 ;;
   esac
 }
 # What the buttons mean now
@@ -24,14 +27,15 @@ now() {
   case "$calls" in
     *ringing-in*) echo ringing ;;
     ?*) echo call ;;
-    *) if cat /proc/asound/card*/pcm*p/sub0/status 2>/dev/null | grep -q RUNNING; then echo media; else echo ringer; fi ;;
+    *) if grep -q '"rings":\[{' "${XDG_RUNTIME_DIR:-/run/osmund-phone}/clock.json" 2>/dev/null; then echo alarm
+      elif cat /proc/asound/card*/pcm*p/sub0/status 2>/dev/null | grep -q RUNNING; then echo media; else echo ringer; fi ;;
   esac
 }
 case "${1:-get}" in
   get) if silent; then s=true; else s=false; fi
-    printf '{"media":%s,"ringer":%s,"call":%s,"silent":%s}\n' "$(level media)" "$(level ringer)" "$(level call)" "$s" ;;
+    printf '{"media":%s,"ringer":%s,"call":%s,"alarm":%s,"silent":%s}\n' "$(level media)" "$(level ringer)" "$(level call)" "$(level alarm)" "$s" ;;
   set) case "${3:-}" in ""|*[!0-9]*) echo "volume: 0 to 100" >&2; exit 2 ;; esac
-    n="$3"; [ "$n" -le 100 ] || n=100; put "$2" "$n" ;;
+    n="$3"; [ "$n" -le 100 ] || n=100; put "$2" "$(least "$2" "$n")" ;;
   silent) mkdir -p "$dir"; if [ "${2:-}" = on ]; then : > "$dir/silent"; else rm -f "$dir/silent"; fi ;;
   step)
     which="$(now)"
@@ -43,6 +47,7 @@ case "${1:-get}" in
     n=$(((i * 100 + 8) / 16))
     [ "$n" -le 100 ] || n=100
     [ "$n" -ge 0 ] || n=0
+    n="$(least "$which" "$n")"
     put "$which" "$n"; echo "$which $n" ;;
-  *) echo "volume: get | set media|ringer|call N | silent on|off | step up|down" >&2; exit 2 ;;
+  *) echo "volume: get | set media|ringer|call|alarm N | silent on|off | step up|down" >&2; exit 2 ;;
 esac

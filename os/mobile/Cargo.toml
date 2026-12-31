@@ -6,6 +6,7 @@ members = [
     "crates/osmund-modemd",
     "crates/osmund-sound",
     "crates/osmund-telephony",
+    "crates/osmund-clock",
 ]
 # osmund-telephony and osmund-modemd have SQLite in them, which needs a C compiler for the target. Name them,
 # or use --workspace, to build them; plain builds stay free of C.
