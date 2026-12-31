@@ -6,6 +6,7 @@
 
 pub mod ai_control;
 pub mod awake;
+pub mod blood_ipc;
 pub mod boot_greeter;
 pub mod browsers;
 pub mod display_safe_area;

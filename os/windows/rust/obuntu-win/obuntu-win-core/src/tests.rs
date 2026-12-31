@@ -1637,6 +1637,18 @@ fn phase8_super_hotkeys_extended_ipc_and_110_plus_qml_shims() {
     assert!(win_menu["menus"]["windows.tools"]["items"].as_array().map(|a| a.len()).unwrap_or(0) >= 15);
     assert!(win_menu_str.contains("Control Panel"));
     assert!(win_menu_str.contains("Windows Defender Firewall"));
+
+    // MorphGlass is a window layout of its own, and a switch on Freedom.
+    let win_items = win_menu["menus"]["look.windows"]["items"].as_array().expect("look.windows items");
+    let layouts: Vec<&str> = win_items[0]["choices"]
+        .as_array()
+        .expect("window layout choices")
+        .iter()
+        .filter_map(|c| c["value"].as_str())
+        .collect();
+    let known: Vec<&str> = crate::blood_ipc::MENU_LAYOUTS.iter().map(|(n, _, _)| *n).collect();
+    assert_eq!(layouts, known);
+    assert!(win_items.iter().any(|i| i["action"] == "obuntu-morphglass toggle"));
     assert!(crate::linux_compat::NATIVE_LINUX_SHIMS.iter().any(|&(s, _)| s == "obuntu-install-item"));
     assert!(crate::linux_compat::NATIVE_LINUX_SHIMS.iter().any(|&(s, _)| s == "obuntu-pkg"));
     assert!(crate::linux_compat::NATIVE_LINUX_SHIMS.iter().any(|&(s, _)| s == "obuntu-win-tool"));
