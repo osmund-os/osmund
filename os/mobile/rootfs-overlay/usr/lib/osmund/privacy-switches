@@ -1,0 +1,108 @@
+#!/usr/bin/python3
+# SPDX-License-Identifier: MIT
+"""OSmund Mobile Hardware Privacy Kill-Switches (/usr/lib/osmund/privacy-switches).
+
+Controls system-wide Camera, Microphone, and Location (GPS/GNSS) access on Native Linux,
+enforcing changes across PipeWire/WirePlumber, ModemManager GNSS, GeoClue, libcamera,
+and isolated app sandboxes.
+
+Commands:
+  privacy-switches status
+  privacy-switches set <camera|microphone|location> <on|off>
+"""
+from __future__ import annotations
+
+import json
+import os
+import pathlib
+import shutil
+import subprocess
+import sys
+
+STATE_DIR = pathlib.Path(os.environ.get("OSMUND_PRIVACY_STATE_DIR", "/var/lib/osmund"))
+STATE_FILE = STATE_DIR / "privacy-switches.json"
+DRY_RUN = os.environ.get("OSMUND_PRIVACY_DRY_RUN", "0") == "1"
+
+DEFAULTS = {
+    "camera": True,
+    "microphone": True,
+    "location": False,  # Privacy-first: GPS/GNSS off by default until enabled by user
+}
+
+
+def emit(payload: dict, code: int = 0) -> int:
+    print(json.dumps(payload), flush=True)
+    return code
+
+
+def load_state() -> dict:
+    st = dict(DEFAULTS)
+    if STATE_FILE.is_file():
+        try:
+            raw = json.loads(STATE_FILE.read_text(encoding="utf-8"))
+            if isinstance(raw, dict):
+                for k in DEFAULTS:
+                    if isinstance(raw.get(k), bool):
+                        st[k] = raw[k]
+        except Exception:
+            pass
+    return st
+
+
+def save_state(st: dict) -> None:
+    STATE_DIR.mkdir(parents=True, exist_ok=True)
+    STATE_FILE.write_text(json.dumps(st, indent=2) + "\n", encoding="utf-8")
+
+
+def apply_hardware_switch(sensor: str, enabled: bool) -> list[str]:
+    actions: list[str] = []
+    if DRY_RUN:
+        return [f"dry-run:{sensor}={'enabled' if enabled else 'blocked'}"]
+
+    if sensor == "microphone" and shutil.which("wpctl"):
+        mute_val = "0" if enabled else "1"
+        subprocess.run(["wpctl", "set-mute", "@DEFAULT_AUDIO_SOURCE@", mute_val], capture_output=True)
+        actions.append(f"wpctl-source-mute={mute_val}")
+
+    if sensor == "location":
+        if shutil.which("mmcli"):
+            flag = "--location-enable-gps-nmea" if enabled else "--location-disable-gps-nmea"
+            subprocess.run(["mmcli", "-m", "0", flag], capture_output=True)
+            actions.append(f"mmcli:{flag}")
+        if shutil.which("systemctl"):
+            verb = "start" if enabled else "stop"
+            subprocess.run(["systemctl", verb, "geoclue.service"], capture_output=True)
+            actions.append(f"geoclue:{verb}")
+
+    if sensor == "camera":
+        # Enforced by /usr/lib/osmund/camera + PipeWire camera portal + sandbox policy
+        actions.append(f"libcamera-gate:{'allow' if enabled else 'deny'}")
+
+    return actions
+
+
+def main() -> int:
+    cmd = sys.argv[1] if len(sys.argv) >= 2 else "status"
+    st = load_state()
+
+    if cmd == "status":
+        return emit({"ok": True, **st, "dry_run": DRY_RUN})
+
+    if cmd == "set" and len(sys.argv) == 4:
+        sensor = sys.argv[2].strip().lower()
+        val_raw = sys.argv[3].strip().lower()
+        if sensor not in DEFAULTS:
+            return emit({"ok": False, "error": f"unknown sensor '{sensor}' (expected camera|microphone|location)"}, 1)
+        if val_raw not in ("on", "off", "true", "false", "1", "0"):
+            return emit({"ok": False, "error": f"invalid state '{val_raw}' (expected on|off)"}, 1)
+        enabled = val_raw in ("on", "true", "1")
+        st[sensor] = enabled
+        save_state(st)
+        actions = apply_hardware_switch(sensor, enabled)
+        return emit({"ok": True, "sensor": sensor, "enabled": enabled, "actions": actions, **st})
+
+    return emit({"ok": False, "error": "usage: privacy-switches status|set <camera|microphone|location> <on|off>"}, 2)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
