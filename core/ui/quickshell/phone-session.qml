@@ -36,6 +36,24 @@ ShellRoot {
         onHiddenChanged: root.callHidden = link.hidden
         onModemChanged: root.modem = link.modem
     }
+    PhoneVolume {
+        id: sounds
+        onCurrentChanged: root.volumeBar = sounds.current
+        onAllChanged: root.volumeAll = sounds.all
+        onLevelsChanged: root.volumeLevels = sounds.levels
+        onSilentChanged: root.volumeSilent = sounds.silent
+    }
+    property string volumeBar: ""
+    property bool volumeAll: false
+    property bool volumeSilent: false
+    property var volumeLevels: ({ ringer: 0, media: 0, call: 0 })
+    readonly property var volumeKinds: [
+        { id: "ringer", name: "Ringer", icon: root.volumeSilent ? "mute-bell" : "bell" },
+        { id: "media", name: "Media", icon: "sound" },
+        { id: "call", name: "Call", icon: "phone" }
+    ]
+    readonly property var volumeKind: root.volumeKinds.find(k => k.id === root.volumeBar) || root.volumeKinds[1]
+    readonly property real volumeLevel: root.volumeBar === "" ? 0 : root.volumeLevels[root.volumeBar]
     // Bindings go through this: set once the object is whole, or they would never see it change
     property var comms: null
     Component.onCompleted: root.comms = link
@@ -130,10 +148,9 @@ ShellRoot {
                 if (b.event === "power") { if (link.phase === "incoming") link.silence(); else root.litForCall = false; }
                 root.hudOpens = "";
                 if (b.event === "volume") {
-                    root.hudLevel = b.volume / 100;
                     if (b.name === "ringing") return;
-                    root.hudText = !b.speaker ? "No sound device" : { ringer: "Ringer", media: "Media", call: "Call" }[b.name] || "Volume";
-                    hudTimer.restart();
+                    if (b.speaker && b.name) sounds.pressed(b.name, b.volume);
+                    else { root.hudLevel = -1; root.hudText = "No sound device"; hudTimer.restart(); }
                 } else if (b.event === "screenshot") {
                     root.hudLevel = -1;
                     root.hudText = b.ok ? "Screenshot saved in Pictures" : "Screenshot failed";
@@ -476,6 +493,106 @@ ShellRoot {
                 width: parent.width - 36; height: 8; radius: 4
                 color: Theme.c.border
                 Rectangle { width: Math.round(parent.width * Math.max(0, root.hudLevel)); height: 8; radius: 4; color: Theme.c.accent }
+            }
+        }
+    }
+
+    // ---- Volume
+    // One bar, beside the buttons
+    PanelWindow {
+        visible: root.volumeBar !== "" && !root.dark
+        anchors { top: true; right: true }
+        margins { top: 300; right: 14 }
+        implicitWidth: 64
+        implicitHeight: 300
+        exclusionMode: ExclusionMode.Ignore
+        WlrLayershell.namespace: "osmund-phone-volume"
+        WlrLayershell.layer: WlrLayer.Overlay
+        color: "transparent"
+        PhoneTallSlider {
+            anchors.fill: parent
+            top: 56
+            name: root.volumeKind.name
+            icon: root.volumeKind.icon
+            level: root.volumeLevel
+            onMoved: v => sounds.move(root.volumeBar, v)
+            onReleased: sounds.letGo()
+        }
+        Item {
+            objectName: "volume-all"
+            Accessible.role: Accessible.Button
+            Accessible.name: "All volumes"
+            width: parent.width
+            height: 56
+            Glyph { anchors.centerIn: parent; name: "dots"; size: Theme.iconLg; stroke: 3; ink: root.volumeLevel > 0.9 ? Theme.c.bg : Theme.c.fg }
+            MouseArea { anchors.fill: parent; onClicked: sounds.openAll() }
+        }
+    }
+    // Every volume. A tap outside puts it away.
+    PanelWindow {
+        visible: root.volumeAll && !root.dark
+        anchors { top: true; bottom: true; left: true; right: true }
+        exclusionMode: ExclusionMode.Ignore
+        WlrLayershell.namespace: "osmund-phone-volumes"
+        WlrLayershell.layer: WlrLayer.Overlay
+        color: Theme.alpha(Theme.c.bg, 0.6)
+        MouseArea { anchors.fill: parent; onClicked: sounds.close() }
+        Rectangle {
+            x: 24
+            y: 230
+            width: parent.width - 48
+            height: 452
+            radius: Theme.panelRadius(Theme.radiusLg)
+            color: Theme.panelBg
+            border.width: 1
+            border.color: Theme.panelBorder
+            MouseArea { anchors.fill: parent }
+            Text { anchors.horizontalCenter: parent.horizontalCenter; y: 24; text: "Volume"; color: Theme.c.fg; font.family: Theme.font; font.pixelSize: Theme.textLg; font.weight: Font.Bold }
+            Repeater {
+                model: [ { id: "silent", x: 8, name: root.volumeSilent ? "Silent is on" : "Silent is off", icon: root.volumeSilent ? "mute-bell" : "bell" }, { id: "settings", x: 376, name: "Sound settings", icon: "settings" } ]
+                delegate: Item {
+                    id: corner
+                    required property var modelData
+                    x: modelData.x
+                    y: 8
+                    width: 48
+                    height: 56
+                    objectName: "volumes-" + modelData.id
+                    Accessible.role: Accessible.Button
+                    Accessible.name: modelData.name
+                    Glyph { anchors.centerIn: parent; name: corner.modelData.icon; size: Theme.iconLg; ink: corner.modelData.id === "silent" && root.volumeSilent ? Theme.c.accent : Theme.c.fg }
+                    MouseArea {
+                        anchors.fill: parent
+                        onClicked: {
+                            if (corner.modelData.id === "silent") sounds.setSilent(!root.volumeSilent);
+                            else if (!root.locked) { sounds.close(); root.panel = "settings"; settingsPanel.page = "sounds"; }
+                        }
+                    }
+                }
+            }
+            Row {
+                anchors.horizontalCenter: parent.horizontalCenter
+                y: 76
+                spacing: 36
+                Repeater {
+                    model: root.volumeKinds
+                    delegate: Item {
+                        id: column
+                        required property var modelData
+                        width: 80
+                        height: 350
+                        PhoneTallSlider {
+                            width: parent.width
+                            height: 310
+                            name: column.modelData.name
+                            icon: column.modelData.icon
+                            level: root.volumeLevels[column.modelData.id]
+                            onMoved: v => sounds.move(column.modelData.id, v)
+                            onReleased: sounds.letGo()
+                        }
+                        Text { anchors.horizontalCenter: parent.horizontalCenter; y: 322; text: column.modelData.name; color: Theme.c.muted; font.family: Theme.font; font.pixelSize: Theme.textSm; font.weight: Font.DemiBold }
+                    }
+                }
             }
         }
     }
