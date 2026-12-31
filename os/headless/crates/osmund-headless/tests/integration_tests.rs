@@ -645,3 +645,74 @@ fn cli_native_zero_vision_semantic_mcp_controls_virtual_session() {
     assert!(ui_lines[0].contains("ui_stop"));
     assert!(ui_lines[1].contains("wayland-osmund-worker-sem-01"));
 }
+
+#[test]
+fn cli_agentic_web_extract_egress_ssrf_and_browser_pool_work_end_to_end() {
+    let dir = unique_temp_dir("agentic-web");
+    let html_path = dir.join("sample.html");
+    fs::write(
+        &html_path,
+        "<html><head><title>Agent Guide</title></head><body><h1>Hello</h1><p>Read <a href=\"https://osmund.uk\">OSmund</a>.</p></body></html>",
+    )
+    .unwrap();
+
+    // 1. Zero-vision HTML -> Markdown extraction CLI
+    let ext = Command::new(bin_path())
+        .args([
+            "web",
+            "extract",
+            "--html-file",
+            html_path.to_str().unwrap(),
+            "--url",
+            "https://osmund.uk/headless",
+            "--json",
+        ])
+        .output()
+        .expect("run web extract");
+    assert!(ext.status.success());
+    let ext_out = String::from_utf8_lossy(&ext.stdout);
+    assert!(ext_out.contains("\"vision_tokens\":0"));
+    assert!(ext_out.contains("[OSmund](https://osmund.uk)"));
+
+    // 2. SSRF metadata block returns exit code 2
+    let blocked = Command::new(bin_path())
+        .args([
+            "egress",
+            "check",
+            "--url",
+            "http://169.254.169.254/latest/meta-data/",
+            "--json",
+        ])
+        .output()
+        .expect("run egress check blocked");
+    assert!(!blocked.status.success());
+    assert!(String::from_utf8_lossy(&blocked.stdout).contains("\"allowed\":false"));
+
+    // 3. Allowed public domain passes
+    let allowed = Command::new(bin_path())
+        .args([
+            "egress",
+            "check",
+            "--url",
+            "https://docs.rs/osmund",
+            "--allow-domain",
+            "docs.rs",
+            "--json",
+        ])
+        .output()
+        .expect("run egress check allowed");
+    assert!(allowed.status.success());
+    assert!(String::from_utf8_lossy(&allowed.stdout).contains("\"allowed\":true"));
+
+    // 4. BrowserContext pool acquire CLI
+    let pool = Command::new(bin_path())
+        .args(["browser-pool", "acquire", "--agent", "scraper-01", "--json"])
+        .output()
+        .expect("run browser-pool acquire");
+    assert!(pool.status.success());
+    let pool_out = String::from_utf8_lossy(&pool.stdout);
+    assert!(pool_out.contains("\"active_contexts\":1"));
+    assert!(pool_out.contains("scraper-01"));
+
+    let _ = fs::remove_dir_all(&dir);
+}

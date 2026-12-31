@@ -21,8 +21,10 @@ use osmund_mcp::{
     SUPPORTED_PROTOCOL_VERSIONS,
 };
 
+use crate::browser::{extract_web_page, BrowserContextPool, DEFAULT_BROWSER_POOL_CAPACITY};
 use crate::btrfs::{evaluate_boot_health, BootRollbackDecision};
 use crate::doctor::propose_headless_playbooks;
+use crate::egress::{validate_egress_static, EgressPolicy};
 use crate::lifecycle::{evaluate_reboot_policy, RebootDecision};
 use crate::llm::compute_four_tier_plan;
 use crate::sandbox::{
@@ -39,6 +41,7 @@ use crate::HeadlessNode;
 pub struct HeadlessMcpServer {
     node: HeadlessNode,
     sessions: Mutex<VirtualSessionAllocator>,
+    browser_pool: Mutex<BrowserContextPool>,
     semantic: Mutex<SystemSemanticMcpProvider>,
     now_unix: u64,
 }
@@ -56,9 +59,13 @@ impl HeadlessMcpServer {
                 )
             });
         provider.arm_at(osmund_mcp::semantic::system_unix_secs());
+        let browser_pool =
+            BrowserContextPool::new("http://127.0.0.1:19222", DEFAULT_BROWSER_POOL_CAPACITY)
+                .unwrap_or_else(|_| unreachable!());
         Self {
             node,
             sessions: Mutex::new(VirtualSessionAllocator::new()),
+            browser_pool: Mutex::new(browser_pool),
             semantic: Mutex::new(provider),
             now_unix,
         }
@@ -488,6 +495,55 @@ impl HeadlessMcpServer {
                     json_escape(&report.sanitized_excerpt)
                 ))
             }
+            "headless_web_extract" => {
+                let url = args.get_str("url").unwrap_or("about:blank");
+                let html = args
+                    .get_str("html")
+                    .ok_or_else(|| "missing required 'html' argument".to_string())?;
+                Ok(extract_web_page(url, html).to_json())
+            }
+            "headless_egress_check" => {
+                let url = args
+                    .get_str("url")
+                    .ok_or_else(|| "missing required 'url' argument".to_string())?;
+                let mut policy = EgressPolicy::default();
+                if let Some(allow) = args.get_str("allow_domain") {
+                    policy.allowed_domains.push(allow.to_string());
+                }
+                Ok(validate_egress_static(url, &policy).to_json())
+            }
+            "headless_browser_pool" => {
+                let action = args.get_str("action").unwrap_or("status");
+                let mut pool = self
+                    .browser_pool
+                    .lock()
+                    .map_err(|_| "browser context pool lock poisoned".to_string())?;
+                match action {
+                    "acquire" => {
+                        let agent_id = args.get_str("agent_id").unwrap_or("agent-01");
+                        let ctx = pool.acquire(agent_id, self.now_unix)?;
+                        Ok(format!(
+                            "{{\"agent_id\":\"{}\",\"context_id\":\"{}\",\"cdp_endpoint\":\"{}\",\"incognito\":{},\"est_ram_mb\":{}}}",
+                            json_escape(&ctx.agent_id),
+                            json_escape(&ctx.context_id),
+                            json_escape(&ctx.cdp_endpoint),
+                            ctx.incognito,
+                            ctx.est_ram_mb
+                        ))
+                    }
+                    "release" => {
+                        let agent_id = args.get_str("agent_id").unwrap_or("agent-01");
+                        let released = pool.release(agent_id).is_some();
+                        Ok(format!(
+                            "{{\"agent_id\":\"{}\",\"released\":{},\"active_contexts\":{}}}",
+                            json_escape(agent_id),
+                            released,
+                            pool.active_count()
+                        ))
+                    }
+                    _ => Ok(pool.to_status_json()),
+                }
+            }
             other => Err(format!("unknown headless MCP tool: '{other}'")),
         }
     }
@@ -514,6 +570,9 @@ impl McpToolProvider for HeadlessMcpServer {
             "headless_boot_verify",
             "headless_llm_plan",
             "headless_redact_crash_report",
+            "headless_web_extract",
+            "headless_egress_check",
+            "headless_browser_pool",
             // Drop-in `osmund-local` / `obuntu-local` compatibility aliases
             "obuntu_state",
             "obuntu_system_health",
@@ -594,6 +653,15 @@ fn tool_description(name: &str) -> &'static str {
         }
         "headless_redact_crash_report" => {
             "Redact secrets and PII from raw crash logs before export."
+        }
+        "headless_web_extract" => {
+            "Extract clean Markdown, OpenGraph, JSON-LD, and SPA JS-escalation signal from raw HTML (0 vision tokens)."
+        }
+        "headless_egress_check" => {
+            "Evaluate zero-trust SSRF & domain-allowlist policy against a target URL."
+        }
+        "headless_browser_pool" => {
+            "Inspect, acquire, or release isolated incognito BrowserContext leases inside the shared headless browser pool."
         }
         "ui_observe" => {
             "Observe per-agent headless virtual Wayland/GPUI/browser semantic tree (0 vision tokens, PII-redacted)."

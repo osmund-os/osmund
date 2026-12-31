@@ -11,12 +11,16 @@ use std::process::ExitCode;
 use std::time::Instant;
 
 use osmund_core::{OsAdapter, SecurityAuditor};
+use osmund_headless::browser::{
+    extract_web_page, BrowserContextPool, DEFAULT_BROWSER_POOL_CAPACITY,
+};
 use osmund_headless::btrfs::{
     evaluate_boot_health, BootRollbackDecision, FileManifestSnapshotBackend,
 };
 use osmund_headless::doctor::{
     propose_headless_playbooks, render_headless_doctor_json, render_headless_doctor_markdown,
 };
+use osmund_headless::egress::{serve_egress_proxy, validate_egress_static, EgressPolicy};
 use osmund_headless::lifecycle::{
     run_reboot_gate, LeaseStore, RebootDecision, DEFAULT_LEASE_TTL_SECS,
 };
@@ -711,6 +715,100 @@ fn run_cli(args: &[String]) -> Result<ExitCode, String> {
             }
             Ok(ExitCode::SUCCESS)
         }
+        "web" => {
+            let sub = rest.first().map(String::as_str).ok_or_else(|| {
+                "usage: osmund-headless web extract --html-file <path> [--url <url>] [--json]"
+                    .to_string()
+            })?;
+            let sub_rest = &rest[1..];
+            match sub {
+                "extract" => {
+                    let html_file = get_opt(sub_rest, "--html-file")
+                        .ok_or_else(|| "missing required --html-file <path>".to_string())?;
+                    let url = get_opt(sub_rest, "--url").unwrap_or_else(|| "about:blank".into());
+                    let html = std::fs::read_to_string(&html_file)
+                        .map_err(|e| format!("failed to read '{html_file}': {e}"))?;
+                    let page = extract_web_page(&url, &html);
+                    if as_json {
+                        println!("{}", page.to_json());
+                    } else {
+                        println!("# {}\n\n{}", page.title, page.markdown);
+                    }
+                }
+                other => return Err(format!("unknown web subcommand '{other}'")),
+            }
+            Ok(ExitCode::SUCCESS)
+        }
+        "egress" => {
+            let sub = rest
+                .first()
+                .map(String::as_str)
+                .ok_or_else(|| "usage: osmund-headless egress <check|serve> ...".to_string())?;
+            let sub_rest = &rest[1..];
+            let mut policy = EgressPolicy::default();
+            for w in sub_rest.windows(2) {
+                if w[0] == "--allow-domain" {
+                    policy.allowed_domains.push(w[1].clone());
+                }
+            }
+            match sub {
+                "check" => {
+                    let url = get_opt(sub_rest, "--url")
+                        .ok_or_else(|| "missing required --url <url>".to_string())?;
+                    let dec = validate_egress_static(&url, &policy);
+                    if as_json {
+                        println!("{}", dec.to_json());
+                    } else {
+                        println!(
+                            "Egress {}: {}:{} ({})",
+                            if dec.allowed { "ALLOWED" } else { "BLOCKED" },
+                            dec.host,
+                            dec.port,
+                            dec.reason
+                        );
+                    }
+                    if dec.allowed {
+                        return Ok(ExitCode::SUCCESS);
+                    }
+                    return Ok(ExitCode::from(2));
+                }
+                "serve" => {
+                    let port = get_opt(sub_rest, "--port")
+                        .and_then(|v| v.parse::<u16>().ok())
+                        .unwrap_or(18080);
+                    let max_requests =
+                        get_opt(sub_rest, "--max-requests").and_then(|v| v.parse::<u32>().ok());
+                    serve_egress_proxy(port, &policy, max_requests)?;
+                }
+                other => return Err(format!("unknown egress subcommand '{other}'")),
+            }
+            Ok(ExitCode::SUCCESS)
+        }
+        "browser-pool" => {
+            let sub = rest.first().map(String::as_str).unwrap_or("status");
+            let sub_rest = if rest.is_empty() { rest } else { &rest[1..] };
+            let cdp = get_opt(sub_rest, "--cdp-endpoint")
+                .unwrap_or_else(|| "http://127.0.0.1:19222".into());
+            let mut pool = BrowserContextPool::new(cdp, DEFAULT_BROWSER_POOL_CAPACITY)?;
+            match sub {
+                "acquire" => {
+                    let agent = get_opt(sub_rest, "--agent").unwrap_or_else(|| "agent-01".into());
+                    let ctx = pool.acquire(&agent, now)?;
+                    if as_json {
+                        println!("{}", pool.to_status_json());
+                    } else {
+                        println!(
+                            "Acquired incognito BrowserContext {} for {} (est {} MiB)",
+                            ctx.context_id, ctx.agent_id, ctx.est_ram_mb
+                        );
+                    }
+                }
+                _ => {
+                    println!("{}", pool.to_status_json());
+                }
+            }
+            Ok(ExitCode::SUCCESS)
+        }
         "bench" => {
             let iters = get_opt(rest, "--iterations")
                 .and_then(|v| v.parse::<u32>().ok())
@@ -800,9 +898,34 @@ fn run_benchmarks(iters: u32, as_json: bool) -> Result<(), String> {
     }
     let sem_find_ns = t7.elapsed().as_nanos() / u128::from(iters);
 
+    let sample_html = "<html><head><title>OSmund Agent Docs</title><meta property=\"og:title\" content=\"OSmund\"><script>noise()</script></head><body><h1>Agentic Scraping</h1><p>Zero-vision <a href=\"https://osmund.uk\">OSmund</a> extraction.</p><ul><li>138 MiB RAM</li><li>0 vision tokens</li></ul></body></html>";
+    let t8 = Instant::now();
+    for _ in 0..iters {
+        sink ^= extract_web_page("https://osmund.uk/headless", sample_html)
+            .markdown
+            .len();
+    }
+    let html_md_ns = t8.elapsed().as_nanos() / u128::from(iters);
+
+    let egress_policy = EgressPolicy {
+        allowed_domains: vec!["docs.rs".into(), "*.github.com".into()],
+        ..EgressPolicy::default()
+    };
+    let t9 = Instant::now();
+    for _ in 0..iters {
+        sink ^= usize::from(
+            validate_egress_static(
+                "https://api.github.com/repos/osmund-os/osmund",
+                &egress_policy,
+            )
+            .allowed,
+        );
+    }
+    let egress_ns = t9.elapsed().as_nanos() / u128::from(iters);
+
     if as_json {
         println!(
-            "{{\"iterations\":{iters},\"audit_ce_plus_ns\":{audit_ns},\"static_doctor_ns\":{static_doc_ns},\"dyn_doctor_ns\":{dyn_doc_ns},\"bwrap_plan_ns\":{bwrap_ns},\"mcp_jsonrpc_audit_ns\":{mcp_ns},\"render_provision_ns\":{prov_ns},\"semantic_observe_ns\":{sem_obs_ns},\"semantic_find_ns\":{sem_find_ns},\"sink\":{sink}}}"
+            "{{\"iterations\":{iters},\"audit_ce_plus_ns\":{audit_ns},\"static_doctor_ns\":{static_doc_ns},\"dyn_doctor_ns\":{dyn_doc_ns},\"bwrap_plan_ns\":{bwrap_ns},\"mcp_jsonrpc_audit_ns\":{mcp_ns},\"render_provision_ns\":{prov_ns},\"semantic_observe_ns\":{sem_obs_ns},\"semantic_find_ns\":{sem_find_ns},\"html_to_markdown_ns\":{html_md_ns},\"egress_ssrf_check_ns\":{egress_ns},\"sink\":{sink}}}"
         );
     } else {
         println!("OSmund Headless Micro-Benchmarks ({iters} iterations, sink={sink}):");
@@ -820,6 +943,11 @@ fn run_benchmarks(iters: u32, as_json: bool) -> Result<(), String> {
             "  semantic_find:         {:>8} ns/op (0 vision tokens)",
             sem_find_ns
         );
+        println!(
+            "  html_to_markdown:      {:>8} ns/op (0 vision tokens)",
+            html_md_ns
+        );
+        println!("  egress_ssrf_check:     {:>8} ns/op", egress_ns);
     }
     Ok(())
 }
@@ -848,6 +976,9 @@ USAGE:\n\
   osmund-headless boot-verify [--synthetic] [--json]\n\
   osmund-headless llm <plan|render-units|serve-router> [--model <name>] [--size-mb <n>] [--vram-mb <n>] [--ram-mb <n>] [--port <p>] [--tailscale-ipv4 <ip>] [--output-dir <dir>] [--json]\n\
   osmund-headless render-config --hostname <name> --admin-user <user> --ssh-pubkey <key> --tailscale-ipv4 <100.x.y.z> [--target vps|bare-metal] [--arch amd64|arm64] [--tpm2-luks] [--enable-llm] [--output-dir <dir>]\n\
+  osmund-headless web extract --html-file <path> [--url <url>] [--json]\n\
+  osmund-headless egress <check|serve> [--url <url>] [--port <p>] [--allow-domain <d>] [--json]\n\
+  osmund-headless browser-pool <status|acquire> [--agent <id>] [--cdp-endpoint <url>] [--json]\n\
   osmund-headless mcp [--unix-socket <path>] [--ui-only --agent <id>] [--max-connections <n>] [--synthetic]\n\
   osmund-headless mcp-stdio [--synthetic]\n\
   osmund-headless bench [--iterations <n>] [--json]",
