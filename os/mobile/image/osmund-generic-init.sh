@@ -36,16 +36,24 @@ if [ -r /etc/osmund/device.conf ]; then
   . /etc/osmund/device.conf
 fi
 
-# Visible boot log: every step goes to the screen (tty0, so the bootloader logo is replaced
-# at once), to the kernel log, and to /run/osmund-boot.log (copied to userdata before handover).
+# Early boot display: clear the bootloader logo immediately on tty0.
+# Normal boots show a clean OSmund Mobile header; osmund.verbose prints every step.
 $B mkdir -p /sys/fs/pstore /run 2>/dev/null || true
 CONSOLE_INDENT_COLS="${CONSOLE_INDENT_COLS:-0}"
 CONSOLE_TOP_ROWS="${CONSOLE_TOP_ROWS:-0}"
+VERBOSE_BOOT=0
+$B grep -qw 'osmund\.verbose' /proc/cmdline 2>/dev/null && VERBOSE_BOOT=1
 PAD=""
 _c=0; while [ "$_c" -lt "$CONSOLE_INDENT_COLS" ]; do PAD="$PAD "; _c=$((_c + 1)); done
+printf '\033[2J\033[H' > /dev/tty0 2>/dev/null || true
 _r=0; while [ "$_r" -lt "$CONSOLE_TOP_ROWS" ]; do echo > /dev/tty0 2>/dev/null; _r=$((_r + 1)); done
+if [ "$VERBOSE_BOOT" -eq 0 ]; then
+  echo "${PAD}OSmund Mobile" > /dev/tty0 2>/dev/null || true
+fi
 say() {
-  echo "${PAD}osmund: $*" > /dev/tty0 2>/dev/null || true
+  if [ "$VERBOSE_BOOT" -eq 1 ]; then
+    echo "${PAD}osmund: $*" > /dev/tty0 2>/dev/null || true
+  fi
   echo "osmund: $*" > /dev/kmsg 2>/dev/null || true
   echo "[$($B cut -d' ' -f1 /proc/uptime)] $*" >> /run/osmund-boot.log 2>/dev/null || true
 }
