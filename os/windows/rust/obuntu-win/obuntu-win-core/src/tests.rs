@@ -2350,7 +2350,9 @@ fn aero_shake_state_machine_and_linux_parity_ui_toggle_configs() {
     }
     let eng = DesktopEngineConfig::default();
     assert_eq!(eng.wm_candidates(&bin_dir), vec![blood_wm.clone(), legacy_wm.clone()]);
-    assert_eq!(eng.shell_candidates(&bin_dir), vec![blood_shell.clone(), legacy_shell.clone()]);
+    assert_eq!(eng.shell_candidates(&bin_dir), vec![legacy_shell.clone(), blood_shell.clone()]);
+    let blood_all = DesktopEngineConfig { wm: "blood".into(), shell: "blood".into() };
+    assert_eq!(blood_all.shell_candidates(&bin_dir), vec![blood_shell.clone(), legacy_shell.clone()]);
     let leg = DesktopEngineConfig { wm: "legacy".into(), shell: "quickshell".into() };
     assert_eq!(leg.wm_candidates(&bin_dir), vec![legacy_wm, blood_wm]);
     assert_eq!(leg.shell_candidates(&bin_dir), vec![legacy_shell, blood_shell]);

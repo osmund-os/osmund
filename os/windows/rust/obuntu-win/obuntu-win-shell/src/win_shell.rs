@@ -3287,10 +3287,15 @@ pub fn run_supervisor() -> Result<(), String> {
     loop {
         let started_at = Instant::now();
         let active_wm_exe = wm_candidates[wm_idx].clone();
-        let mut wm_child = match Command::new(&active_wm_exe)
-            .creation_flags(CREATE_NO_WINDOW)
-            .spawn()
+        let mut wm_cmd = Command::new(&active_wm_exe);
+        if active_wm_exe
+            .file_name()
+            .and_then(|n| n.to_str())
+            .is_some_and(|n| n.eq_ignore_ascii_case("osmund-wm-win.exe"))
         {
+            wm_cmd.args(["--config", "auto", "--port", "49200"]);
+        }
+        let mut wm_child = match wm_cmd.creation_flags(CREATE_NO_WINDOW).spawn() {
             Ok(c) => c,
             Err(_) => {
                 if wm_idx + 1 < wm_candidates.len() {

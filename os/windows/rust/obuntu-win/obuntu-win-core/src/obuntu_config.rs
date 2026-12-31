@@ -662,18 +662,23 @@ fn default_engine_blood() -> String {
     "blood".into()
 }
 
+fn default_engine_quickshell() -> String {
+    "quickshell".into()
+}
+
 /// Selects the primary live desktop WM and Shell engine (`~/.config/osmund/engine.json`).
 ///
-/// Defaults to `"blood"` (`osmund-wm-win.exe` + `osmund-shell.exe`) whenever installed,
-/// with automatic graceful fallback to `"legacy"` (`obuntu-win-wm.exe` + `quickshell.exe`)
-/// if a Bloodlang binary is missing or crashes repeatedly.
+/// Defaults to Bloodlang WM (`wm: "blood"` -> `osmund-wm-win.exe`, fallback `obuntu-win-wm.exe`)
+/// and Qt6 Quickshell (`shell: "quickshell"` -> `quickshell.exe`, matching Linux PR #150 until
+/// Bloodlang `osmund-shell.exe` renders native Win32 TopBar/Dock surfaces; opt-in via
+/// `osmund engine set --shell blood`).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct DesktopEngineConfig {
     /// `"blood"` (default: `osmund-wm-win.exe` -> fallback `obuntu-win-wm.exe`) or `"legacy"`.
     #[serde(default = "default_engine_blood")]
     pub wm: String,
-    /// `"blood"` (default: `osmund-shell.exe` -> fallback `quickshell.exe`), `"quickshell"`, or `"gdi"`.
-    #[serde(default = "default_engine_blood")]
+    /// `"quickshell"` (default: `quickshell.exe` -> fallback `osmund-shell.exe`), `"blood"`, or `"gdi"`.
+    #[serde(default = "default_engine_quickshell")]
     pub shell: String,
 }
 
@@ -681,7 +686,7 @@ impl Default for DesktopEngineConfig {
     fn default() -> Self {
         Self {
             wm: default_engine_blood(),
-            shell: default_engine_blood(),
+            shell: default_engine_quickshell(),
         }
     }
 }
