@@ -14,7 +14,7 @@ use crate::clip::Clip;
 use crate::learned::Learned;
 use crate::link::{newer, Clips, Edit, Local, Op, Places, Press, State};
 use crate::method::Method;
-use crate::typist::{Act, Field, Kind, Typist};
+use crate::typist::{last_letter, Act, Field, Kind, Typist};
 use crate::words::Words;
 
 /// A program that says something this long after the last key isn't catching up any more
@@ -156,7 +156,7 @@ impl Desk {
                 say(&match a {
                     Act::Edit { erase, text } => Local {
                         edit: Some(Edit {
-                            erase: erase.chars().count(),
+                            erase: letters(erase),
                             text,
                         }),
                         press: None,
@@ -250,6 +250,16 @@ impl Desk {
             .map(|t| t.saturating_duration_since(Instant::now()));
         quiet.into_iter().chain(keep).chain(clip).min()
     }
+}
+
+/// How many letters there are, a flag or a joined emoji being one
+fn letters(mut text: &str) -> usize {
+    let mut n = 0;
+    while !text.is_empty() {
+        text = &text[..text.len() - last_letter(text)];
+        n += 1;
+    }
+    n
 }
 
 fn private_dir(path: &Path) -> io::Result<&Path> {

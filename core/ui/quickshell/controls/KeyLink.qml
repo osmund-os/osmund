@@ -93,6 +93,7 @@ Item {
     readonly property real size: link.set.size || 1
     readonly property string hand: link.set.hand || ""          // "left" or "right": all keys on that side
     readonly property string layout: link.set.layout || "gb"
+    readonly property bool digits: link.set.digits !== false       // a row of numbers over the letters
     readonly property bool suggestions: link.set.suggestions !== false
     readonly property string path: (Quickshell.env("XDG_CONFIG_HOME") || Quickshell.env("HOME") + "/.config") + "/osmund/keyboard.json"
     FileView {

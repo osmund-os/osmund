@@ -237,6 +237,7 @@ ShellRoot {
     KeyLink {
         id: typist
         onHeard: {
+            root.keysTerminals = typist.set.terminals || [];
             if (typist.local) return;
             if (typist.on && (!root.keysWanted || typist.asked !== root.keysAsked)) { root.keysPutAway = false; root.keysCalled = false; }
             root.keysAsked = typist.asked;
@@ -245,6 +246,14 @@ ShellRoot {
             root.keysWanted = typist.on;
         }
     }
+    // Any terminal gets a terminal's keys: one we know, one whose desktop file says so (phone-apps looks), or one
+    // added by hand in Settings
+    readonly property var front: root.openApps.find(a => a.front) || null
+    readonly property bool frontClaude: root.front !== null && root.front.title === "Claude"
+    readonly property bool frontTerminal: root.front !== null && (root.frontClaude || root.front.terminal === true || root.keysTerminals.indexOf(root.front.app) >= 0)
+    property var keysTerminals: []
+    readonly property int keysCover: root.keysShown ? keys.implicitHeight : 0
+    onKeysCoverChanged: typist.send({ op: "covers", points: root.keysCover })
     function putKeysAway() { root.keysPutAway = true; root.keysCalled = false; root.keysPutAwayAt = Date.now(); }
     // A tap in the app, told by osmund-mobile-keys. The program knows whether it was in its box: it would have stopped
     // asking otherwise. The tap on Back itself comes this way too, and doesn't count
@@ -566,6 +575,9 @@ ShellRoot {
             enter: root.keysEnter
             lines: root.keysLines
             secret: root.keysSecret && root.keysWanted
+            terminal: root.frontTerminal
+            claude: root.frontClaude
+            onSettingsRequested: { root.panel = "settings"; settingsPanel.page = "keyboard"; }
         }
     }
 
@@ -647,6 +659,7 @@ ShellRoot {
         }
         PhoneSettings {
             id: settingsPanel
+            openApps: root.openApps
             visible: root.panel === "settings"
             anchors.fill: parent
             anchors.margins: 8

@@ -18,6 +18,8 @@ Rectangle {
     property string enter: ""              // go, search, send, next, done
     property bool lines: false
     property bool secret: false            // nothing is guessed or learned
+    property bool terminal: false          // a terminal is in front: its keys take the strip's place
+    property bool claude: false            // and Claude Code runs in it
     property int page: 0                   // 0 letters, 1 numbers and symbols, 2 more symbols, 3 number pad
     property bool shifted: false           // capitals, when nobody else decides
 
@@ -25,6 +27,7 @@ Rectangle {
     signal backspacePressed()
     signal enterPressed()
     signal hideRequested()
+    signal settingsRequested()
 
     // ---- Its program. A secret box in a panel never leaves this file.
     readonly property bool quiet: kbd.secret || kbd.kind === "password" || kbd.kind === "pin"
@@ -35,6 +38,9 @@ Rectangle {
     property real size: 1
     property string hand: ""
     property string layout: "gb"
+    property bool digits: true
+    property var clips: []
+    property bool canPaste: false
     property bool auto: false              // the next letter starts a sentence
     property var words: []
     property bool fixing: false
@@ -42,6 +48,7 @@ Rectangle {
     Connections {
         target: Theme
         function onKeysHeard() { kbd.look(); }
+        function onKeysClips() { kbd.clips = Theme.keys.clips; kbd.canPaste = Theme.keys.clip !== ""; }
         function onKeysEdited(erase, text) {
             if (kbd.apps || !kbd.visible || !kbd.into) return;
             kbd.ours = true;
@@ -66,6 +73,7 @@ Rectangle {
         if (kbd.size !== link.size) kbd.size = link.size;
         if (kbd.hand !== link.hand) kbd.hand = link.hand;
         if (kbd.layout !== link.layout) kbd.layout = link.layout;
+        if (kbd.digits !== link.digits) kbd.digits = link.digits;
         if (!was && kbd.linked) kbd.take();
         if (!mine || !kbd.apps && !kbd.visible) { if (kbd.words.length > 0) kbd.words = []; return; }
         kbd.auto = link.caps;
@@ -78,7 +86,7 @@ Rectangle {
         if (kbd.into === null || kbd.quiet) { kbd.tell({ op: "away" }); return; }
         kbd.tell({ op: "local", field: { kind: kbd.kind, enter: kbd.enter, lines: kbd.lines }, before: kbd.before(), after: kbd.after() });
     }
-    function step(key) { const at = kbd.into.cursor; kbd.into.cursor = key === "left" ? kbd.into.text.slice(0, Math.max(0, at - 1)).length : Math.min(kbd.into.text.length, at + 1); }
+    function step(key) { kbd.into.cursor = key === "left" ? Theme.letterBefore(kbd.into.text, kbd.into.cursor) : Theme.letterAfter(kbd.into.text, kbd.into.cursor); }
     function before() { return kbd.into.text.slice(Math.max(0, kbd.into.cursor - 300), kbd.into.cursor); }
     function after() { return kbd.into.text.slice(kbd.into.cursor, kbd.into.cursor + 1); }
     function moved() { if (!kbd.ours && kbd.helped && !kbd.apps && kbd.visible) kbd.tell({ op: "here", before: kbd.before(), after: kbd.after() }); }
@@ -89,7 +97,7 @@ Rectangle {
     }
     onIntoChanged: { kbd.reset(); kbd.take(); }
     onKindChanged: { kbd.reset(); kbd.take(); }
-    onVisibleChanged: { kbd.letGo(); if (kbd.visible) { kbd.look(); kbd.reset(); kbd.take(); } else if (!kbd.apps && kbd.linked) kbd.tell({ op: "away" }); }
+    onVisibleChanged: { kbd.letGo(); toolRepeat.stop(); kbd.ctrl = false; kbd.alt = false; if (kbd.visible) { kbd.look(); kbd.reset(); kbd.take(); } else if (!kbd.apps && kbd.linked) kbd.tell({ op: "away" }); }
     Component.onCompleted: { kbd.look(); kbd.reset(); }
     // A fresh box: the page that suits it, and no shift left from the last one
     function reset() {
@@ -97,6 +105,9 @@ Rectangle {
         kbd.shifted = kbd.kind === "name";
         kbd.ctrl = false;
         kbd.alt = false;
+        kbd.sheet = "";
+        kbd.toolsOpen = false;
+        kbd.marking = false;
         kbd.page = ["number", "phone", "pin", "date"].indexOf(kbd.kind) >= 0 ? 3 : 0;
     }
 
@@ -106,20 +117,36 @@ Rectangle {
     readonly property bool up: kbd.over === -1 ? (kbd.helped ? kbd.auto : kbd.shifted) : kbd.over > 0
     property bool ctrl: false
     property bool alt: false
+    // Held for one key, and let go by itself when none comes
+    onCtrlChanged: if (kbd.ctrl) unhold.restart()
+    onAltChanged: if (kbd.alt) unhold.restart()
+    Timer { id: unhold; interval: 6000; onTriggered: { kbd.ctrl = false; kbd.alt = false; } }
 
     // ---- Measures
-    readonly property int pitch: Math.round(60 * kbd.size)
-    readonly property int stripH: kbd.kind === "terminal" || kbd.page !== 3 ? 46 : 8
+    readonly property bool pad: kbd.page === 3
+    readonly property bool numbered: kbd.digits && !kbd.pad
+    readonly property int digitH: kbd.digits ? Math.round(46 * kbd.size) : 0
+    readonly property int keysH: kbd.digitH + 4 * Math.round((kbd.digits ? 56 : 60) * kbd.size)
+    readonly property int pitch: (kbd.keysH - (kbd.numbered ? kbd.digitH : 0)) / 4
+    readonly property bool tools: kbd.terminal || kbd.termOn || kbd.kind === "terminal"
+    property bool termOn: false            // asked for in another program, such as a terminal on a web page
+    readonly property int stripH: kbd.tools ? 84 : 46
+    property bool toolsOpen: false
+    property string sheet: ""              // clips or edit, in place of the keys
+    property bool marking: false           // moving the cursor marks text
     readonly property int foot: 8
     readonly property int side: kbd.hand === "" ? 0 : Math.round(kbd.width * 0.18)
     readonly property real x0: kbd.hand === "right" ? kbd.side : 0
     readonly property real wide: kbd.width - kbd.side
     readonly property int gapX: 6
     readonly property int gapY: 10
-    implicitHeight: kbd.stripH + 4 * kbd.pitch + kbd.foot
+    implicitHeight: kbd.stripH + kbd.keysH + kbd.foot
     height: implicitHeight
     color: Theme.dark ? Theme.c.surface : Theme.c.border
     readonly property color plain: Theme.dark ? Theme.alpha(Theme.c.fg, 0.12) : Theme.c.bg
+    readonly property int corner: Theme.phoneIos ? Theme.radiusSm : Theme.phoneAndroid ? 12 : Theme.radiusMd
+    // iOS keeps a plain return key grey, and colours one that does something
+    readonly property bool calls: !Theme.phoneIos || kbd.enterPic !== "enter"
     readonly property color other: Theme.dark ? Theme.alpha(Theme.c.fg, 0.05) : Theme.alpha(Theme.c.fg, 0.1)
 
     // ---- Layouts. A key is what it types, or a name with its share of the row in tenths
@@ -137,6 +164,11 @@ Rectangle {
         ["1 2 3 4 5 6 7 8 9 0", "@ # " + kbd.money + " _ & - + ( ) /", "* \" ' : ; ! ?"],
         ["~ ` | • √ π ÷ × ¶ ∆", (kbd.money === "£" ? "€ $" : kbd.money === "$" ? "£ €" : "£ $") + " ¢ ^ ° = { } \\ %", "© ® ™ ✓ [ ] < >"]
     ]
+    // With the numbers in a row of their own there is room for more
+    readonly property var moreSymbols: [
+        ["@ # " + kbd.money + " _ & - + ( ) /", "= % < > [ ] { } |", "* \" ' : ; ! ?"],
+        ["~ ` • √ π ÷ × ¶ ∆ \\", (kbd.money === "£" ? "€ $" : kbd.money === "$" ? "£ €" : "£ $") + " ¢ ¥ ^ ° © ® ™", "« » “ ” – — …"]
+    ]
     readonly property var pads: ({
         number: [["1", "2", "3", "-"], ["4", "5", "6", "space"], ["7", "8", "9", "erase"], ["mode", "0", ".", "enter"]],
         phone: [["1", "2", "3", "-"], ["4", "5", "6", "+"], ["7", "8", "9", "erase"], ["*", "0", "#", "enter"]],
@@ -145,14 +177,15 @@ Rectangle {
     })
     function rowsNow() {
         if (kbd.page === 3) return (kbd.pads[kbd.kind] || kbd.pads.number).map(r => r.map(k => ({ id: k, share: 2.5 })));
-        const from = (kbd.page === 0 ? (kbd.letters[kbd.layout] || kbd.letters.gb) : kbd.symbols[kbd.page - 1]).map(r => r.split(" "));
+        const from = (kbd.page === 0 ? (kbd.letters[kbd.layout] || kbd.letters.gb) : (kbd.digits ? kbd.moreSymbols : kbd.symbols)[kbd.page - 1]).map(r => r.split(" "));
         const most = Math.max(10, from[0].length, from[1].length);
         const one = row => row.map(k => ({ id: k, share: 10 / most }));
         const edge = (10 - from[2].length * 10 / most) / 2;
         const foot = kbd.kind === "email" ? [["mode", 1.5], ["@", 1], ["space", 4], [".", 1], [".com", 1], ["enter", 1.5]]
             : kbd.kind === "url" ? [["mode", 1.5], ["/", 1], ["space", 2.7], [".", 1], [".co.uk", 1.3], [".com", 1], ["enter", 1.5]]
             : [["mode", 1.5], [",", 1], ["space", 5], [".", 1], ["enter", 1.5]];
-        return [one(from[0]), one(from[1]), [{ id: kbd.page === 0 ? "shift" : "more", share: edge }].concat(one(from[2]), [{ id: "erase", share: edge }]), foot.map(f => ({ id: f[0], share: f[1] }))];
+        const top = kbd.digits ? [["1", "2", "3", "4", "5", "6", "7", "8", "9", "0"].map(k => ({ id: k, share: 1 }))] : [];
+        return top.concat([one(from[0]), one(from[1]), [{ id: kbd.page === 0 ? "shift" : "more", share: edge }].concat(one(from[2]), [{ id: "erase", share: edge }]), foot.map(f => ({ id: f[0], share: f[1] }))]);
     }
     // Where every key is, worked out once for a page. `x` and `w` are what is drawn; a finger may land anywhere up
     // to `to`, half way to the next key
@@ -164,15 +197,19 @@ Rectangle {
             let x = kbd.x0 + (kbd.wide - all * unit) / 2;
             for (const k of rows[r]) {
                 const w = k.share * unit;
-                if (k.id !== "") out.push({ id: k.id, row: r, x: Math.round(x + kbd.gapX / 2), w: Math.round(w - kbd.gapX), y: kbd.stripH + r * kbd.pitch + kbd.gapY / 2, h: kbd.pitch - kbd.gapY, to: x + w,
-                    hint: r === 0 && kbd.page === 0 && out.length < 10 ? String((out.length + 1) % 10) : "", pic: ["shift", "erase", "enter"].indexOf(k.id) >= 0 });
+                if (k.id !== "") out.push({ id: k.id, row: r, x: Math.round(x + kbd.gapX / 2), w: Math.round(w - kbd.gapX), y: kbd.stripH + kbd.top(r) + kbd.gapY / 2, h: kbd.top(r + 1) - kbd.top(r) - kbd.gapY, to: x + w,
+                    hint: r === 0 && kbd.page === 0 && !kbd.digits && out.length < 10 ? String((out.length + 1) % 10) : "", pic: ["shift", "erase", "enter"].indexOf(k.id) >= 0 });
                 x += w;
             }
         }
         return out;
     }
+    // Where a row begins, under the strip
+    function top(r) { return kbd.numbered ? (r === 0 ? 0 : kbd.digitH + (r - 1) * kbd.pitch) : r * kbd.pitch; }
     function keyAt(x, y) {
-        const r = Math.max(0, Math.min(3, Math.floor((y - kbd.stripH) / kbd.pitch)));
+        const rows = kbd.numbered ? 4 : 3;
+        let r = 0;
+        while (r < rows && y - kbd.stripH >= kbd.top(r + 1)) r++;
         let last = null;
         for (const c of kbd.cells) {
             if (c.row !== r) continue;
@@ -226,6 +263,7 @@ Rectangle {
         if (kbd.auto) kbd.auto = false;
         if (kbd.shifted && !kbd.helped) kbd.shifted = false;
         if (kbd.page > 0 && kbd.page < 3 && t === " ") kbd.page = 0;
+        kbd.toolsOpen = false;
     }
     function key(name) {
         if (kbd.helped) kbd.tell({ op: "press", key: name, ctrl: kbd.ctrl, alt: kbd.alt });
@@ -338,6 +376,7 @@ Rectangle {
         model: kbd.cells
         delegate: Rectangle {
             id: cap
+            visible: kbd.sheet === ""
             required property var modelData
             readonly property bool wordy: kbd.named(modelData.id)
             readonly property bool go: modelData.id === "enter"
@@ -349,8 +388,8 @@ Rectangle {
             y: modelData.y
             width: modelData.w
             height: modelData.h
-            radius: cap.go ? height / 2 : Theme.radiusMd
-            color: cap.go ? Theme.c.accent : cap.wordy && modelData.id !== "space" ? kbd.other : kbd.plain
+            radius: cap.go && !Theme.phoneIos ? height / 2 : kbd.corner
+            color: cap.go && kbd.calls ? Theme.c.accent : cap.wordy && modelData.id !== "space" ? kbd.other : kbd.plain
             Text {
                 visible: !cap.modelData.pic
                 anchors.centerIn: parent
@@ -374,6 +413,7 @@ Rectangle {
     Repeater {
         model: kbd.cells.filter(c => c.pic)
         delegate: Glyph {
+            visible: kbd.sheet === ""
             required property var modelData
             readonly property bool shift: modelData.id === "shift"
             x: modelData.x + (modelData.w - size) / 2
@@ -381,12 +421,13 @@ Rectangle {
             name: shift ? (kbd.over === 2 ? "capslock" : "shift") : modelData.id === "enter" ? kbd.enterPic : "erase"
             size: Theme.iconLg
             stroke: shift && kbd.up ? 2.6 : 1.75
-            ink: modelData.id === "enter" ? Theme.onAccent : shift && kbd.up ? Theme.redText : Theme.c.fg
+            ink: modelData.id === "enter" ? (kbd.calls ? Theme.onAccent : Theme.c.fg) : shift && kbd.up ? Theme.redText : Theme.c.fg
         }
     }
-    Rectangle { id: lit; visible: false; radius: Theme.radiusMd; color: Theme.alpha(Theme.c.fg, 0.2) }
+    Rectangle { id: lit; visible: false; radius: kbd.corner; color: Theme.alpha(Theme.c.fg, 0.2) }
     MouseArea {
         objectName: "keyboard-keys"
+        visible: kbd.sheet === ""
         y: kbd.stripH
         width: parent.width
         height: parent.height - y
@@ -395,10 +436,22 @@ Rectangle {
         onReleased: kbd.lift()
     }
 
-    // ---- The strip: words, or a terminal's keys, or why there is nothing
-    Row {
-        visible: kbd.kind !== "terminal" && kbd.words.length > 0
+    // ---- The strip: words, or tools, or why there is nothing
+    readonly property bool wordsShown: !kbd.tools && !kbd.toolsOpen && kbd.words.length > 0 && !kbd.quiet
+    Item {
+        objectName: "keyboard-tools"
+        Accessible.role: Accessible.Button
+        Accessible.name: "Keyboard tools"
+        visible: !kbd.tools
         x: kbd.x0
+        width: 42
+        height: kbd.stripH
+        Glyph { anchors.centerIn: parent; name: kbd.toolsOpen || !kbd.wordsShown ? "next" : "dots"; size: Theme.icon; ink: kbd.wordsShown ? Theme.c.muted : Theme.alpha(Theme.c.muted, 0.4) }
+        MouseArea { anchors.fill: parent; onClicked: kbd.toolsOpen = !kbd.toolsOpen }
+    }
+    Row {
+        visible: kbd.wordsShown
+        x: kbd.x0 + 42
         height: kbd.stripH
         Repeater {
             model: 3
@@ -412,11 +465,11 @@ Rectangle {
                 Accessible.role: Accessible.Button
                 Accessible.name: says
                 Accessible.onPressAction: kbd.tell({ op: "pick", text: word.says })
-                width: kbd.wide / 3
+                width: (kbd.wide - 48) / 3
                 height: kbd.stripH
                 Text {
                     anchors.centerIn: parent
-                    width: parent.width - 12
+                    width: parent.width - 10
                     horizontalAlignment: Text.AlignHCenter
                     elide: Text.ElideRight
                     text: word.says
@@ -433,46 +486,221 @@ Rectangle {
         }
     }
     Row {
-        visible: kbd.kind === "terminal"
-        x: kbd.x0 + 2
-        y: 4
+        visible: !kbd.tools && !kbd.wordsShown
+        x: kbd.x0 + 46
+        height: kbd.stripH
+        spacing: 12
         Repeater {
-            model: kbd.kind === "terminal" ? ["Esc", "Tab", "Ctrl", "Alt", "|", "/", "-", "left", "down", "up", "right"] : []
-            delegate: Item {
+            model: kbd.linked ? [{ id: "clips", name: "Clipboard", pic: "clipboard" }, { id: "edit", name: "Edit text", pic: "textedit" }].concat(kbd.apps ? [{ id: "term", name: "Terminal keys", pic: "terminal" }, { id: "settings", name: "Keyboard settings", pic: "settings" }] : []) : []
+            delegate: Rectangle {
                 id: tool
-                required property string modelData
-                readonly property bool on: modelData === "Ctrl" && kbd.ctrl || modelData === "Alt" && kbd.alt
-                readonly property int turn: ["right", "down", "left", "up"].indexOf(modelData)
-                objectName: "tool-" + modelData
+                required property var modelData
+                readonly property bool on: kbd.sheet === modelData.id
+                objectName: "tool-" + modelData.id
                 Accessible.role: Accessible.Button
-                Accessible.name: modelData
+                Accessible.name: modelData.name
                 Accessible.onPressAction: tool.act()
-                width: (kbd.wide - 4) / 11
-                height: kbd.stripH - 6
                 function act() {
-                    if (modelData === "Ctrl") kbd.ctrl = !kbd.ctrl;
-                    else if (modelData === "Alt") kbd.alt = !kbd.alt;
-                    else if (modelData.length === 1) kbd.type(modelData);
-                    else kbd.key(modelData.toLowerCase());
+                    if (modelData.id === "settings") kbd.settingsRequested();
+                    else if (modelData.id === "term") { kbd.sheet = ""; kbd.termOn = true; }
+                    else { kbd.sheet = kbd.sheet === modelData.id ? "" : modelData.id; kbd.toolsOpen = true; }
                 }
-                Rectangle { anchors.fill: parent; anchors.margins: 2; radius: Theme.radiusMd; color: tool.on ? Theme.c.accent : toolMa.pressed ? Theme.alpha(Theme.c.fg, 0.24) : kbd.other }
-                Text { visible: tool.turn < 0; anchors.centerIn: parent; text: tool.modelData; color: tool.on ? Theme.onAccent : Theme.c.fg; font.family: Theme.font; font.pixelSize: Theme.textSm }
-                Glyph { visible: tool.turn >= 0; anchors.centerIn: parent; name: ["next", "down", "back", "upward"][Math.max(0, tool.turn)]; size: Theme.icon; ink: Theme.c.fg }
-                MouseArea { id: toolMa; anchors.fill: parent; onPressed: tool.act() }
+                anchors.verticalCenter: parent.verticalCenter
+                width: 46
+                height: 38
+                radius: 19
+                color: tool.on ? Theme.c.accent : toolMa.pressed ? Theme.alpha(Theme.c.fg, 0.24) : kbd.other
+                Glyph { anchors.centerIn: parent; name: tool.modelData.pic; size: 22; ink: tool.on ? Theme.onAccent : Theme.c.fg }
+                MouseArea { id: toolMa; anchors.fill: parent; anchors.margins: -4; onClicked: tool.act() }
+            }
+        }
+        Rectangle {
+            objectName: "tool-paste"
+            Accessible.role: Accessible.Button
+            Accessible.name: "Paste"
+            Accessible.onPressAction: Theme.keys.paste()
+            visible: kbd.canPaste && kbd.linked && (kbd.apps || kbd.helped)
+            anchors.verticalCenter: parent.verticalCenter
+            width: 84
+            height: 38
+            radius: 19
+            color: pasteMa.pressed ? Theme.alpha(Theme.c.fg, 0.24) : kbd.other
+            Text { anchors.centerIn: parent; text: "Paste"; color: Theme.c.fg; font.family: Theme.font; font.pixelSize: Theme.text }
+            MouseArea { id: pasteMa; anchors.fill: parent; anchors.margins: -4; onClicked: Theme.keys.paste() }
+        }
+        Text {
+            visible: kbd.quiet && !kbd.canPaste
+            height: kbd.stripH
+            verticalAlignment: Text.AlignVCenter
+            text: "Nothing here is suggested or kept"
+            color: Theme.c.muted
+            font.family: Theme.font
+            font.pixelSize: Theme.textSm
+        }
+    }
+
+    // ---- A terminal's keys, in two rows. Ctrl and Alt stay down for one key; arrows repeat while held
+    readonly property var toolRows: kbd.claude
+        ? [["Esc", "Esc Esc", "Mode", "^C", "^R", "^O", "newline", "clipboard"], ["Tab", "Ctrl", "Alt", "/", "@", "#", "!", "left", "down", "up", "right"]]
+        : [["Esc", "Tab", "S-Tab", "Ctrl", "Alt"].concat(kbd.kind === "terminal" || kbd.terminal ? ["clipboard"] : ["close"], ["left", "down", "up", "right"]), ["/", "|", "-", "~", "_", "`", "$", "&", "*", ">", "="]]
+    readonly property var toolNames: ({ "Mode": "Change mode, Shift and Tab", "S-Tab": "Shift and Tab", "^C": "Stop, Control and C", "^R": "Search earlier prompts", "^O": "Show the details", newline: "New line", clipboard: "Paste", close: "Back to words" })
+    readonly property var toolPics: ({ left: "back", right: "next", up: "upward", down: "down", clipboard: "clipboard", close: "close" })
+    function toolPress(k) {
+        if (k === "Ctrl") kbd.ctrl = !kbd.ctrl;
+        else if (k === "Alt") kbd.alt = !kbd.alt;
+        else if (k === "Esc Esc") { kbd.tell({ op: "press", key: "esc" }); kbd.tell({ op: "press", key: "esc" }); }
+        else if (k === "Mode" || k === "S-Tab") kbd.tell({ op: "press", key: "tab", shift: true });
+        else if (k === "^C" || k === "^R" || k === "^O") kbd.tell({ op: "press", key: k === "^C" ? "c" : k === "^R" ? "r" : "o", ctrl: true });
+        else if (k === "newline") kbd.tell({ op: "press", key: "j", ctrl: true });      // works in Claude Code in any terminal
+        else if (k === "clipboard") Theme.keys.paste();
+        else if (k === "close") kbd.termOn = false;
+        else if (["Esc", "Tab", "left", "right", "up", "down"].indexOf(k) >= 0) kbd.key(k.toLowerCase());
+        else kbd.type(k);
+    }
+    property string toolHeld: ""
+    Timer { id: toolRepeat; repeat: true; onTriggered: { toolRepeat.interval = 60; kbd.toolPress(kbd.toolHeld); } }
+    Column {
+        visible: kbd.tools
+        x: kbd.x0 + 2
+        y: 3
+        Repeater {
+            model: kbd.tools ? kbd.toolRows : []
+            delegate: Row {
+                id: toolRow
+                required property var modelData
+                Repeater {
+                    model: toolRow.modelData
+                    delegate: Item {
+                        id: termKey
+                        required property string modelData
+                        readonly property bool on: modelData === "Ctrl" && kbd.ctrl || modelData === "Alt" && kbd.alt
+                        readonly property string pic: kbd.toolPics[modelData] || ""
+                        objectName: "term-" + modelData
+                        Accessible.role: Accessible.Button
+                        Accessible.name: kbd.toolNames[modelData] || modelData
+                        Accessible.onPressAction: kbd.toolPress(modelData)
+                        width: (kbd.wide - 4) / toolRow.modelData.length
+                        height: 40
+                        Rectangle { anchors.fill: parent; anchors.margins: 2; radius: kbd.corner; color: termKey.on ? Theme.c.accent : termMa.pressed ? Theme.alpha(Theme.c.fg, 0.26) : kbd.other }
+                        Text { visible: termKey.pic === ""; anchors.centerIn: parent; text: termKey.pic !== "" ? "" : termKey.modelData === "newline" ? "Line" : termKey.modelData === "S-Tab" ? "\u21e7Tab" : termKey.modelData; color: termKey.on ? Theme.onAccent : Theme.c.fg; font.family: Theme.font; font.pixelSize: termKey.modelData.length > 1 ? Theme.textSm : 18 }
+                        Glyph { visible: termKey.pic !== ""; anchors.centerIn: parent; name: termKey.pic; size: Theme.icon; ink: Theme.c.fg }
+                        MouseArea {
+                            id: termMa
+                            anchors.fill: parent
+                            onPressed: {
+                                kbd.toolPress(termKey.modelData);
+                                if (["left", "right", "up", "down"].indexOf(termKey.modelData) >= 0) { kbd.toolHeld = termKey.modelData; toolRepeat.interval = 380; toolRepeat.restart(); }
+                            }
+                            onReleased: toolRepeat.stop()
+                        }
+                    }
+                }
             }
         }
     }
-    Text {
-        visible: kbd.quiet && kbd.stripH > 20
-        width: parent.width
-        height: kbd.stripH
-        horizontalAlignment: Text.AlignHCenter
-        verticalAlignment: Text.AlignVCenter
-        text: "Nothing typed here is suggested or kept"
-        color: Theme.c.muted
-        font.family: Theme.font
-        font.pixelSize: Theme.textSm
+
+    // ---- Recent copies
+    Item {
+        visible: kbd.sheet === "clips"
+        x: kbd.x0 + 8
+        y: kbd.stripH
+        width: kbd.wide - 16
+        height: kbd.keysH
+        Text {
+            visible: kbd.clips.length === 0
+            anchors.centerIn: parent
+            width: parent.width - 40
+            horizontalAlignment: Text.AlignHCenter
+            wrapMode: Text.WordWrap
+            text: "What you copy shows here for an hour. It is never saved, and nothing from a password box is shown."
+            color: Theme.c.muted
+            font.family: Theme.font
+            font.pixelSize: Theme.text
+        }
+        Repeater {
+            model: kbd.sheet === "clips" ? kbd.clips.slice(0, 6) : []
+            delegate: Rectangle {
+                id: copied
+                required property int index
+                required property string modelData
+                objectName: "clip-" + index
+                Accessible.role: Accessible.Button
+                Accessible.name: modelData
+                Accessible.onPressAction: Theme.keys.paste(modelData)
+                readonly property int tall: (kbd.keysH - 52) / 3
+                width: parent.width / 2 - 4
+                height: tall - 8
+                x: index % 2 * (parent.width / 2 + 4)
+                y: Math.floor(index / 2) * tall + 4
+                radius: kbd.corner
+                color: copiedMa.pressed ? Theme.alpha(Theme.c.fg, 0.24) : kbd.plain
+                clip: true
+                Text { x: 10; y: 8; width: parent.width - 20; height: parent.height - 14; wrapMode: Text.WordWrap; maximumLineCount: 3; elide: Text.ElideRight; text: copied.modelData.slice(0, 160).replace(/\n/g, " "); textFormat: Text.PlainText; color: Theme.c.fg; font.family: Theme.font; font.pixelSize: Theme.textMd }
+                MouseArea { id: copiedMa; anchors.fill: parent; onClicked: Theme.keys.paste(copied.modelData) }
+            }
+        }
+        ObButton { visible: kbd.clips.length > 0; semanticId: "clips-forget"; anchors.right: parent.right; anchors.bottom: parent.bottom; anchors.bottomMargin: 4; height: 40; kind: "ghost"; text: "Forget all"; onClicked: kbd.tell({ op: "unclip" }) }
+        ObButton { semanticId: "clips-back"; anchors.left: parent.left; anchors.bottom: parent.bottom; anchors.bottomMargin: 4; height: 40; kind: "ghost"; text: "Keys"; onClicked: { kbd.sheet = ""; kbd.toolsOpen = false; } }
     }
+
+    // ---- Moving around in text, marking it, and what can be done with it
+    readonly property var edits: [
+        { id: "home", text: "Start" }, { id: "up", pic: "upward" }, { id: "end", text: "End" }, { id: "all", text: "Select all" },
+        { id: "left", pic: "back" }, { id: "mark", text: "Select" }, { id: "right", pic: "next" }, { id: "copy", text: "Copy" },
+        { id: "wordleft", text: "Word left" }, { id: "down", pic: "down" }, { id: "wordright", text: "Word right" }, { id: "cut", text: "Cut" },
+        { id: "keys", text: "Keys" }, { id: "erase", pic: "erase" }, { id: "undo", text: "Undo" }, { id: "paste", text: "Paste" }
+    ]
+    function editPress(k) {
+        const inTerminal = kbd.kind === "terminal" || kbd.terminal;
+        const send = (key, ctrl, shift) => { if (kbd.apps) kbd.tell({ op: "press", key: key, ctrl: ctrl, shift: shift }); };
+        if (k === "keys") { kbd.sheet = ""; kbd.toolsOpen = false; kbd.marking = false; }
+        else if (k === "mark") kbd.marking = !kbd.marking;
+        else if (k === "paste") { Theme.keys.paste(); kbd.marking = false; }
+        else if (k === "copy" || k === "cut") { send(k === "copy" ? "c" : "x", true, inTerminal); kbd.marking = false; }
+        else if (k === "all") send("a", true, false);
+        else if (k === "undo") send("z", true, false);
+        else if (k === "wordleft" || k === "wordright") send(k.slice(4), true, kbd.marking);
+        else if (!kbd.apps) kbd.key(k);
+        else send(k, false, kbd.marking);
+    }
+    Repeater {
+        model: kbd.sheet === "edit" ? kbd.edits : []
+        delegate: Rectangle {
+            id: editKey
+            required property int index
+            required property var modelData
+            readonly property bool on: modelData.id === "mark" && kbd.marking
+            // A box in a panel has its own way of marking text: press and hold in it
+            readonly property bool can: kbd.apps || ["left", "right", "keys", "erase", "paste"].indexOf(modelData.id) >= 0
+            objectName: "edit-" + modelData.id
+            Accessible.role: Accessible.Button
+            Accessible.name: modelData.text || modelData.id
+            Accessible.onPressAction: kbd.editPress(modelData.id)
+            readonly property int tall: kbd.keysH / 4
+            x: kbd.x0 + index % 4 * kbd.wide / 4 + 4
+            y: kbd.stripH + Math.floor(index / 4) * tall + 4
+            width: kbd.wide / 4 - 8
+            height: tall - 8
+            radius: kbd.corner
+            opacity: can ? 1 : Theme.disabledOpacity
+            color: on ? Theme.c.accent : editMa.pressed ? Theme.alpha(Theme.c.fg, 0.26) : index % 4 === 3 || index > 11 ? kbd.other : kbd.plain
+            Text { visible: !editKey.modelData.pic; anchors.centerIn: parent; text: editKey.modelData.text || ""; color: editKey.on ? Theme.onAccent : Theme.c.fg; font.family: Theme.font; font.pixelSize: Theme.textMd }
+            Glyph { visible: !!editKey.modelData.pic; anchors.centerIn: parent; name: editKey.modelData.pic || ""; size: Theme.iconLg; ink: Theme.c.fg }
+            Timer { id: editRepeat; repeat: true; onTriggered: { editRepeat.interval = 70; kbd.editPress(editKey.modelData.id); } }
+            MouseArea {
+                id: editMa
+                anchors.fill: parent
+                enabled: editKey.can
+                onPressed: { kbd.editPress(editKey.modelData.id); if (["left", "right", "up", "down", "erase", "wordleft", "wordright"].indexOf(editKey.modelData.id) >= 0) { editRepeat.interval = 380; editRepeat.restart(); } }
+                onReleased: editRepeat.stop()
+            }
+        }
+    }
+
+    // Our engine doesn't draw again when the compositor has made the window taller, so something has to change then
+    onImplicitHeightChanged: { grown.left = 4; grown.restart(); }
+    Timer { id: grown; property int left: 0; interval: 50; repeat: true; onTriggered: { grown.left -= 1; speck.width = 1 + grown.left % 2; if (grown.left <= 0) grown.stop(); } }
+    Rectangle { id: speck; anchors.bottom: parent.bottom; width: 1; height: 1; color: kbd.color }
 
     // ---- Above the finger
     Rectangle {

@@ -160,11 +160,11 @@ def test_terminal(env, keys):
     foot = subprocess.Popen(["foot", "sh", "-c", f"cat > {out}; sleep 0.2; exec cat > {out}2"], env=env, stderr=subprocess.DEVNULL)
     s = keys.until(lambda s: s["on"])
     assert s["kind"] == "terminal" and not s["words"], s
-    text = "echo dont teh | grep -v \"$HOME\" && ls ~/x_y; {a}\n"
+    text = "echo dont teh | grep -v \"$HOME\" && ls ~/x_y; {a} \u00e9\u00a3\u20ac\U0001f600\n"
     keys.types(text)
     keys.press("d", ctrl=True)
     time.sleep(0.6)
-    assert out.read_text() == text
+    assert out.read_text() == text, out.read_text()
     keys.types("ab\bc\n")
     keys.press("tab")
     keys.types("x\n", pace=0)
@@ -284,7 +284,7 @@ def test_firefox(env, keys):
         keys.until(lambda s: s["on"] and s["kind"] == "text", within=40)
         time.sleep(1)
         keys.types("i dont know teh answer ")
-        text = "abcdefghijklmnopqrstuvwxyz0123456789"
+        text = "abcdefghijklmnopqrstuvwxyz0123456789\u00e9\u00a3\u20ac\U0001f600"
         # A phone's browser is busy now and then: what is typed meanwhile must all arrive
         stop = threading.Event()
 
