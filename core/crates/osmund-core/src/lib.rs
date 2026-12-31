@@ -14,6 +14,7 @@ pub mod morphglass;
 pub mod paths;
 pub mod safe_area;
 pub mod sha256;
+pub mod snap;
 
 use std::borrow::Cow;
 use std::collections::HashSet;
@@ -56,6 +57,7 @@ pub use safe_area::{
     MIN_USABLE_WIDTH,
 };
 pub use sha256::{sha256, sha256_hex};
+pub use snap::{detect_screen_snap_zone, solve_screen_snap_rect, SnapZone};
 
 pub const DEFAULT_DARK_THEME_ID: &str = "osmund-admiralty";
 pub const DEFAULT_LIGHT_THEME_ID: &str = "osmund-dover-chalk";
