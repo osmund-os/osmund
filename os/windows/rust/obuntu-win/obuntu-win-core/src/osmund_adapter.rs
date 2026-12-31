@@ -320,7 +320,7 @@ pub fn sync_modular_layout_packages(
 #[inline]
 pub const fn wm_layout_mode_for_spec(spec: &LayoutSpec) -> LayoutMode {
     match spec.window_layout {
-        WindowLayoutMode::Freedom => LayoutMode::Floating,
+        WindowLayoutMode::Freedom | WindowLayoutMode::MorphGlass => LayoutMode::Floating,
         WindowLayoutMode::Master => LayoutMode::Master,
         WindowLayoutMode::Tiling | WindowLayoutMode::Dwindle => LayoutMode::Dwindle,
     }

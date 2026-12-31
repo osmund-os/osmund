@@ -10,6 +10,7 @@ pub mod companion;
 pub mod glass;
 pub mod json;
 pub mod layout;
+pub mod morphglass;
 pub mod paths;
 pub mod safe_area;
 pub mod sha256;
@@ -42,6 +43,11 @@ pub use layout::{
     LayoutSwitchReport, ShellLayoutAdapter, TaskbarMode, TitlebarButtons, WindowLayoutMode,
     BUILTIN_LAYOUT_IDS, DEFAULT_LAYOUT_ID, LAYOUT_PACKAGE_MACOS, LAYOUT_PACKAGE_OMARCHY,
     LAYOUT_PACKAGE_UBUNTU, LAYOUT_PACKAGE_WINDOWS,
+};
+pub use morphglass::{
+    ClusterDivider, DividerAxis, DockEdge, FusionOutcome, MetaballBridge, MorphCluster,
+    MorphGlassConfig, MorphGlassEngine, MorphGlassWmAdapter, MorphWindow, MIN_MORPH_WINDOW_H,
+    MIN_MORPH_WINDOW_W, MORPHGLASS_CONFIG_SCHEMA,
 };
 pub use paths::{is_safe_path_segment, OsPaths};
 pub use safe_area::{

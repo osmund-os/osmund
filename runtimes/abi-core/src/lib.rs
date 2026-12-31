@@ -203,6 +203,12 @@ pub enum InputEvent {
 pub enum SurfaceMaterial {
     Solid,
     LiquidGlass { radius_px: u16, dark: bool },
+    /// Unified MorphGlass liquid-fusion shell (frosted Dual-Kawase glass rim + metaball bridge).
+    MorphGlass {
+        radius_px: u16,
+        metaball_tension_milli: u16,
+        dark: bool,
+    },
 }
 
 impl SurfaceMaterial {
@@ -215,16 +221,30 @@ impl SurfaceMaterial {
         }
     }
 
-    /// Returns the canonical Dual-Kawase backdrop blur contract for Liquid Glass surfaces,
-    /// or `None` for solid surfaces (zero blur GPU cost).
+    /// Builds a `MorphGlass` material directly from a canonical `osmund_core::GlassSpec`.
+    #[inline(always)]
+    pub const fn morph_glass_from_spec(
+        glass: &GlassSpec,
+        metaball_tension_milli: u16,
+        dark: bool,
+    ) -> Self {
+        Self::MorphGlass {
+            radius_px: glass.radius,
+            metaball_tension_milli,
+            dark,
+        }
+    }
+
+    /// Returns the canonical Dual-Kawase backdrop blur contract for Liquid Glass / MorphGlass
+    /// surfaces, or `None` for solid surfaces (zero blur GPU cost).
     #[inline]
     pub fn backdrop_blur(self) -> Option<BackdropBlurSpec> {
         match self {
             Self::Solid => None,
-            Self::LiquidGlass { dark: true, .. } => {
+            Self::LiquidGlass { dark: true, .. } | Self::MorphGlass { dark: true, .. } => {
                 Some(BackdropBlurSpec::from_glass_spec(&OSMUND_LIQUID_GLASS_DARK))
             }
-            Self::LiquidGlass { dark: false, .. } => {
+            Self::LiquidGlass { dark: false, .. } | Self::MorphGlass { dark: false, .. } => {
                 Some(BackdropBlurSpec::from_glass_spec(&OSMUND_LIQUID_GLASS_LIGHT))
             }
         }
@@ -253,6 +273,11 @@ impl WindowSurfaceOptions {
         let radius_ok = match self.material {
             SurfaceMaterial::Solid => true,
             SurfaceMaterial::LiquidGlass { radius_px, .. } => radius_px <= 48,
+            SurfaceMaterial::MorphGlass {
+                radius_px,
+                metaball_tension_milli,
+                ..
+            } => radius_px <= 48 && metaball_tension_milli >= 100 && metaball_tension_milli <= 1000,
         };
         self.spec.is_valid() && radius_ok
     }

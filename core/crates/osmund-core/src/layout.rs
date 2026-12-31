@@ -139,6 +139,7 @@ impl FromStr for LauncherStyle {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum WindowLayoutMode {
     Freedom,
+    MorphGlass,
     Tiling,
     Dwindle,
     Master,
@@ -149,10 +150,18 @@ impl WindowLayoutMode {
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Freedom => "freedom",
+            Self::MorphGlass => "morphglass",
             Self::Tiling => "tiling",
             Self::Dwindle => "dwindle",
             Self::Master => "master",
         }
+    }
+
+    /// MorphGlass liquid window fusion is native in `MorphGlass` mode and also supported
+    /// interactively on `Freedom` mode.
+    #[inline(always)]
+    pub const fn supports_morphglass(self) -> bool {
+        matches!(self, Self::MorphGlass | Self::Freedom)
     }
 }
 
@@ -161,6 +170,7 @@ impl FromStr for WindowLayoutMode {
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         match s.trim().to_ascii_lowercase().as_str() {
             "freedom" => Ok(Self::Freedom),
+            "morphglass" | "morph-glass" | "morph_glass" => Ok(Self::MorphGlass),
             "tiling" => Ok(Self::Tiling),
             "dwindle" => Ok(Self::Dwindle),
             "master" => Ok(Self::Master),
@@ -217,6 +227,9 @@ pub struct LayoutSpec {
     pub dock: DockMode,
     pub launcher: LauncherStyle,
     pub window_layout: WindowLayoutMode,
+    /// Enables magnetic MorphGlass liquid window fusion on `Freedom` mode (always active when
+    /// `window_layout == WindowLayoutMode::MorphGlass`).
+    pub morphglass_enabled: bool,
     pub titlebar_buttons: TitlebarButtons,
     pub gaps_in_px: u16,
     pub gaps_out_px: u16,
@@ -263,6 +276,13 @@ impl LayoutSpec {
             && flea_ok
     }
 
+    /// Returns `true` when MorphGlass magnetic fusion & unified cluster shells are active.
+    #[inline(always)]
+    pub const fn is_morphglass_active(&self) -> bool {
+        matches!(self.window_layout, WindowLayoutMode::MorphGlass)
+            || (matches!(self.window_layout, WindowLayoutMode::Freedom) && self.morphglass_enabled)
+    }
+
     /// Serializes a deterministic canonical JSON document for `~/.config/osmund/current/layout.json`.
     pub fn to_layout_json(&self) -> String {
         let mut out = String::with_capacity(420);
@@ -283,6 +303,8 @@ impl LayoutSpec {
         push_json_string(&mut out, self.launcher.as_str());
         out.push_str(",\"window_layout\":");
         push_json_string(&mut out, self.window_layout.as_str());
+        out.push_str(",\"morphglass_enabled\":");
+        out.push_str(if self.morphglass_enabled { "true" } else { "false" });
         out.push_str(",\"titlebar_buttons\":");
         push_json_string(&mut out, self.titlebar_buttons.as_str());
         out.push_str(&format!(
@@ -333,6 +355,20 @@ impl LayoutSpec {
             }
         };
 
+        let window_layout = WindowLayoutMode::from_str(&req_str("window_layout")?)?;
+        let morphglass_enabled = match fields
+            .iter()
+            .find(|(fk, _)| fk == "morphglass_enabled")
+            .map(|(_, v)| v)
+        {
+            Some(JsonVal::Bool(b)) => *b,
+            None => matches!(
+                window_layout,
+                WindowLayoutMode::MorphGlass | WindowLayoutMode::Freedom
+            ),
+            _ => return Err("layout field 'morphglass_enabled' must be a boolean".to_string()),
+        };
+
         let spec = Self {
             id: req_str("id")?,
             display_name: req_str("display_name")?,
@@ -342,7 +378,8 @@ impl LayoutSpec {
             taskbar: TaskbarMode::from_str(&req_str("taskbar")?)?,
             dock: DockMode::from_str(&req_str("dock")?)?,
             launcher: LauncherStyle::from_str(&req_str("launcher")?)?,
-            window_layout: WindowLayoutMode::from_str(&req_str("window_layout")?)?,
+            window_layout,
+            morphglass_enabled,
             titlebar_buttons: TitlebarButtons::from_str(&req_str("titlebar_buttons")?)?,
             gaps_in_px: req_u16("gaps_in_px", 6)?,
             gaps_out_px: req_u16("gaps_out_px", 10)?,
@@ -372,6 +409,7 @@ pub fn builtin_layout(id: &str) -> Option<LayoutSpec> {
             dock: DockMode::BottomPill,
             launcher: LauncherStyle::Spotlight,
             window_layout: WindowLayoutMode::Freedom,
+            morphglass_enabled: true,
             titlebar_buttons: TitlebarButtons::RightIcons,
             gaps_in_px: 6,
             gaps_out_px: 10,
@@ -391,6 +429,7 @@ pub fn builtin_layout(id: &str) -> Option<LayoutSpec> {
             dock: DockMode::Hidden,
             launcher: LauncherStyle::StartMenuCenter,
             window_layout: WindowLayoutMode::Freedom,
+            morphglass_enabled: true,
             titlebar_buttons: TitlebarButtons::RightIcons,
             gaps_in_px: 0,
             gaps_out_px: 0,
@@ -410,6 +449,7 @@ pub fn builtin_layout(id: &str) -> Option<LayoutSpec> {
             dock: DockMode::Hidden,
             launcher: LauncherStyle::Spotlight,
             window_layout: WindowLayoutMode::Dwindle,
+            morphglass_enabled: false,
             titlebar_buttons: TitlebarButtons::None,
             gaps_in_px: 4,
             gaps_out_px: 8,
@@ -429,6 +469,7 @@ pub fn builtin_layout(id: &str) -> Option<LayoutSpec> {
             dock: DockMode::LeftRail,
             launcher: LauncherStyle::StartMenuLeft,
             window_layout: WindowLayoutMode::Freedom,
+            morphglass_enabled: true,
             titlebar_buttons: TitlebarButtons::RightIcons,
             gaps_in_px: 4,
             gaps_out_px: 6,
@@ -448,6 +489,7 @@ pub fn builtin_layout(id: &str) -> Option<LayoutSpec> {
             dock: DockMode::BottomPill,
             launcher: LauncherStyle::Spotlight,
             window_layout: WindowLayoutMode::Freedom,
+            morphglass_enabled: true,
             titlebar_buttons: TitlebarButtons::LeftDots,
             gaps_in_px: 8,
             gaps_out_px: 12,
@@ -583,6 +625,7 @@ pub fn install_validated_addon_layout<A: ShellLayoutAdapter>(
 enum JsonVal {
     Str(String),
     Num(i64),
+    Bool(bool),
     Null,
 }
 
@@ -662,6 +705,12 @@ fn parse_flat_json_object(raw: &str) -> Result<Vec<(String, JsonVal)>, String> {
         }
         let val = if bytes[i] == b'"' {
             JsonVal::Str(parse_str(&mut i)?)
+        } else if bytes[i..].starts_with(b"true") {
+            i += 4;
+            JsonVal::Bool(true)
+        } else if bytes[i..].starts_with(b"false") {
+            i += 5;
+            JsonVal::Bool(false)
         } else if bytes[i..].starts_with(b"null") {
             i += 4;
             JsonVal::Null
