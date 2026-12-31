@@ -220,7 +220,7 @@ def save(changes: dict, dry: bool) -> None:
 
 
 def notify(title: str, body: str = "") -> None:
-    subprocess.run(["notify-send", "-a", "Obuntu", title, body], stderr=subprocess.DEVNULL)
+    subprocess.run(["notify-send", "-a", "OSmund", title, body], stderr=subprocess.DEVNULL)
 
 
 def installable(entries=None) -> list[tuple[str, str, str, str]]:

@@ -246,19 +246,36 @@ case "$cmd" in
     fi
     ;;
   about)
+    # From the menu or a launcher there is no terminal, so open the About window.
+    if [[ -n "${WAYLAND_DISPLAY:-}" && ! -t 1 && "${OSMUND_ABOUT_TEXT:-}" != 1 ]]; then
+      exec_tool obuntu-menu about
+    fi
     # shellcheck disable=SC1091
     [[ -f /etc/obuntu/release ]] && source /etc/obuntu/release
-    echo "${OSMUND_NAME:-${OBUNTU_NAME:-OSmund}} ${OSMUND_VERSION:-${OBUNTU_VERSION:-1.8.0}} (${OBUNTU_BASE_OS:-Ubuntu 26.04 LTS})"
-    [[ "$(cat /etc/obuntu/edition 2>/dev/null)" == server ]] && echo "Edition:    No desktop"
-    echo "Base OS:    $(grep '^PRETTY_NAME=' /etc/os-release 2>/dev/null | cut -d= -f2- | tr -d '"')"
+    echo "${OSMUND_NAME:-${OBUNTU_NAME:-OSmund}} ${OSMUND_VERSION:-${OBUNTU_VERSION:-1.8.0}}"
+    echo "Based on:   $(grep '^PRETTY_NAME=' /etc/os-release 2>/dev/null | cut -d= -f2- | tr -d '"')"
     echo "Kernel:     $(uname -r)"
+    [[ "$(cat /etc/obuntu/edition 2>/dev/null)" == server ]] && echo "Edition:    No desktop"
     if [[ -f /usr/local/lib/obuntu/sh/common.sh ]]; then
       # shellcheck disable=SC1091
       source /usr/local/lib/obuntu/sh/common.sh
       echo "Profile:    $(obuntu_profile)"
     fi
-    echo "GNOME:      Excluded (stripped-back official Ubuntu LTS)"
-    echo "Qualys ID:  $(grep '^ID=' /etc/os-release 2>/dev/null | cut -d= -f2) $(grep '^VERSION_ID=' /etc/os-release 2>/dev/null | cut -d= -f2- | tr -d '"')"
+    compositor="not running"
+    if pgrep -x osmund-wm >/dev/null 2>&1; then
+      compositor="OSmund compositor (Bloodlang)"
+    elif pgrep -x Hyprland >/dev/null 2>&1 || pgrep -x hyprland >/dev/null 2>&1; then
+      compositor="Hyprland (OSmund compositor is not running)"
+    fi
+    shell="not running"
+    if pgrep -x osmund-shell >/dev/null 2>&1; then
+      shell="OSmund shell (Bloodlang)"
+    elif pgrep -x quickshell >/dev/null 2>&1; then
+      shell="Quickshell (OSmund shell is not running)"
+    fi
+    echo "Compositor: ${compositor}"
+    echo "Shell:      ${shell}"
+    echo "Website:    ${OSMUND_URL:-https://osmund.uk}"
     ;;
   menu)          exec_tool obuntu-menu "$@" ;;
   quick-actions) exec_tool obuntu-quick-actions "$@" ;;

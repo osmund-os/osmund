@@ -601,7 +601,7 @@ def cmd_route(role: str | None, target: str | None, cfg: dict, as_json: bool = F
                 msg = buf.getvalue().strip() or f"Couldn't use '{v['target'].strip()}'. Use provider:model, e.g. ollama:qwen3:8b, or auto."
             print(msg)
             if shutil.which("notify-send"):
-                subprocess.run(["notify-send", "-a", "Obuntu AI", "Model for each job", msg], check=False)
+                subprocess.run(["notify-send", "-a", "OSmund AI", "Model for each job", msg], check=False)
             return
     if not role:
         items = ap.inspect_all_providers(cfg)
@@ -1368,7 +1368,7 @@ def cmd_selection(cfg: dict):
         except Exception:
             pass
     if not text:
-        subprocess.run(["notify-send", "-a", "Obuntu AI", "Selection AI", "Clipboard / selection is empty"], check=False)
+        subprocess.run(["notify-send", "-a", "OSmund AI", "Selection AI", "Clipboard / selection is empty"], check=False)
         return
 
     actions = [
@@ -1395,7 +1395,7 @@ def cmd_selection(cfg: dict):
     ans, backend = infer(prompt, "You are a concise, direct technical assistant. Return only the requested output.", cfg, task="selection", role=role)
     if shutil.which("wl-copy"):
         subprocess.run(["wl-copy"], input=ans, text=True, check=False)
-    subprocess.run(["notify-send", "-a", "Obuntu AI", f"Selection AI ({backend})", _plain(ans)[:220]], check=False)
+    subprocess.run(["notify-send", "-a", "OSmund AI", f"Selection AI ({backend})", _plain(ans)[:220]], check=False)
     if os.environ.get("WAYLAND_DISPLAY"):
         _show_text(f"AI: {choice}", f"{ans}\n\n(Copied to the clipboard. Answered by {backend}.)\n", markdown=True)
 

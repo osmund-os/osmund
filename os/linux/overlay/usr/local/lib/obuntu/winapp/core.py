@@ -574,7 +574,7 @@ def toast(msg: str, tag: str = "obuntu-winapp") -> None:
     """A small 'Starting 7-Zip…' state in the notifier (replaces itself, short-lived)."""
     if os.environ.get("OBUNTU_TESTING") or not shutil.which("notify-send") or not os.environ.get("WAYLAND_DISPLAY"):
         return
-    subprocess.run(["notify-send", "-a", "Obuntu", "-t", "3500", "-h", f"string:x-canonical-private-synchronous:{tag}",
+    subprocess.run(["notify-send", "-a", "OSmund", "-t", "3500", "-h", f"string:x-canonical-private-synchronous:{tag}",
                     "-h", "int:transient:1", msg], capture_output=True, timeout=10)
 
 

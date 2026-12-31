@@ -552,7 +552,7 @@ def main():
         if shutil.which("obuntu-task"):
             # Run the check, then show the report in a window (no terminal).
             if shutil.which("notify-send"):
-                subprocess.run(["notify-send", "-a", "Obuntu", "System check-up",
+                subprocess.run(["notify-send", "-a", "OSmund", "System check-up",
                                 "Checking your system. The report opens when it's ready."], check=False)
             os.execvp("obuntu-task", ["obuntu-task", "--show", "System check-up", "obuntu-diag --ai"])
         if shutil.which("obuntu-launch"):

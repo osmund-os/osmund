@@ -106,7 +106,7 @@ USAGE = """usage: obuntu-menu [MENU-ID | apps | grid | themes | emoji | about]
        obuntu-menu --dump          list every menu id with its title and item count
        obuntu-menu MENU-ID --dmenu use Fuzzel/fzf instead of the Obuntu launcher
 
-Opens the Obuntu menu (Super+Space): nine job groups, then their actions.
+Opens the OSmund menu (Super+Space): nine job groups, then their actions.
 With no MENU-ID it opens the top level. Old ids (setup, trigger.capture, ...) still work.
 The launcher is also scriptable: qs -p /usr/share/obuntu/quickshell/shell.qml ipc call launcher open MENU-ID"""
 
@@ -252,8 +252,8 @@ def main():
 
     if arg == "about":
         # Read-only window, no terminal (obuntu-task falls back to one if the shell is down)
-        subprocess.Popen(["obuntu-task", "--show", "About Obuntu",
-                          "obuntu about; echo; fastfetch --logo none --pipe 2>/dev/null || true"])
+        subprocess.Popen(["obuntu-task", "--show", "About OSmund",
+                          "OSMUND_ABOUT_TEXT=1 osmund about"])
         return
 
     navigate(arg)

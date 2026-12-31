@@ -166,7 +166,7 @@ def save_json(path: str, data: dict) -> None:
 
 
 def notify(title: str, body: str = "") -> None:
-    subprocess.run(["notify-send", "-a", "Obuntu", title, body], stderr=subprocess.DEVNULL)
+    subprocess.run(["notify-send", "-a", "OSmund", title, body], stderr=subprocess.DEVNULL)
 
 
 def client(addr: str | None) -> dict | None:
@@ -655,7 +655,7 @@ def main(a: list[str]) -> int:
         wins = minimised()
         addr = a[1] if len(a) > 1 else (wins[0]["address"] if wins else "")
         if not addr:
-            subprocess.run(["notify-send", "-a", "Obuntu", "Nothing minimised"], stderr=subprocess.DEVNULL)
+            subprocess.run(["notify-send", "-a", "OSmund", "Nothing minimised"], stderr=subprocess.DEVNULL)
             return 1
         disp("movetoworkspace", f"{current_ws()},address:{addr}")
         disp("focuswindow", f"address:{addr}")
