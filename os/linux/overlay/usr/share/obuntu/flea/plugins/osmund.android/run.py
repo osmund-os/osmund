@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Obuntu Android APK menu-action plugin for Flea (protocolVersion 1)."""
+"""OSmund Android APK menu-action plugin for Flea (protocolVersion 1)."""
 import json
 import os
 import shutil
@@ -13,7 +13,12 @@ def send(obj: dict) -> None:
 
 
 def find_helper() -> str | None:
-    for candidate in (shutil.which("obuntu-android"), "/usr/local/bin/obuntu-android"):
+    for candidate in (
+        shutil.which("osmund-android"),
+        shutil.which("obuntu-android"),
+        "/usr/local/bin/osmund-android",
+        "/usr/local/bin/obuntu-android",
+    ):
         if candidate and os.path.isfile(candidate) and os.access(candidate, os.X_OK):
             return candidate
     return None

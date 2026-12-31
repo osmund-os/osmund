@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Obuntu Tailscale file-sharing peers rail-section plugin for Flea (protocolVersion 1)."""
+"""OSmund Tailscale file-sharing peers rail-section plugin for Flea (protocolVersion 1)."""
 import concurrent.futures
 import json
 import os
@@ -17,8 +17,12 @@ def send(obj: dict) -> None:
 
 
 def cache_path() -> pathlib.Path:
-    base = os.environ.get("XDG_CACHE_HOME") or str(pathlib.Path.home() / ".cache")
-    return pathlib.Path(base) / "obuntu/tailscale-places.json"
+    base = pathlib.Path(os.environ.get("XDG_CACHE_HOME") or str(pathlib.Path.home() / ".cache"))
+    primary = base / "osmund/tailscale-places.json"
+    if primary.is_file():
+        return primary
+    legacy = base / "obuntu/tailscale-places.json"
+    return legacy if legacy.is_file() else primary
 
 
 def port_open(ip: str, port: int, timeout: float = 0.45) -> bool:

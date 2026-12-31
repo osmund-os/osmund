@@ -15,17 +15,17 @@ trap 'rm -rf "$T"' EXIT
 fail() { echo "FAIL: $*" >&2; exit 1; }
 
 # 1. Validate manifests + live `flea plugin validate` when flea is installed
-for pid in obuntu.appimage obuntu.android obuntu.tailscale; do
+for pid in osmund.appimage osmund.android osmund.tailscale; do
   pdir="$ROOT/overlay/usr/share/obuntu/flea/plugins/$pid"
   [[ -f "$pdir/manifest.json" ]] || fail "missing manifest for $pid"
   [[ -x "$pdir/run.py" ]] || fail "non-executable run.py for $pid"
-  python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); assert d["schemaVersion"]==1 and d["id"]==sys.argv[2]' "$pdir/manifest.json" "$pid"
+  python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); assert d["schemaVersion"]==1 and d["id"]==sys.argv[2] and d["author"]=="OSmund" and "OSmund" in d["name"]' "$pdir/manifest.json" "$pid"
   if command -v flea >/dev/null 2>&1; then
     flea plugin validate "$pdir" || fail "flea plugin validate failed for $pid"
   fi
 done
 
-# 2. Test obuntu.appimage NDJSON protocol (hello -> ready, run add & sandbox -> done)
+# 2. Test osmund.appimage NDJSON protocol (hello -> ready, run add & sandbox -> done)
 mkdir -p "$T/bin"
 cat > "$T/bin/obuntu-appimage" <<'EOF'
 #!/usr/bin/env bash
@@ -34,7 +34,7 @@ exit 0
 EOF
 chmod +x "$T/bin/obuntu-appimage"
 
-app_out="$(FAKE_LOG="$T/appimage.log" PATH="$T/bin:/usr/bin:/bin" python3 - "$ROOT/overlay/usr/share/obuntu/flea/plugins/obuntu.appimage/run.py" <<'PY'
+app_out="$(FAKE_LOG="$T/appimage.log" PATH="$T/bin:/usr/bin:/bin" python3 - "$ROOT/overlay/usr/share/obuntu/flea/plugins/osmund.appimage/run.py" <<'PY'
 import json, subprocess, sys
 p = subprocess.Popen([sys.executable, sys.argv[1]], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
 def rpc(obj):
@@ -74,7 +74,7 @@ exit 0
 EOF
 chmod +x "$T/bin/obuntu-android"
 
-and_out="$(FAKE_ANDROID_LOG="$T/android.log" PATH="$T/bin:/usr/bin:/bin" python3 - "$ROOT/overlay/usr/share/obuntu/flea/plugins/obuntu.android/run.py" <<'PY'
+and_out="$(FAKE_ANDROID_LOG="$T/android.log" PATH="$T/bin:/usr/bin:/bin" python3 - "$ROOT/overlay/usr/share/obuntu/flea/plugins/osmund.android/run.py" <<'PY'
 import json, subprocess, sys
 p = subprocess.Popen([sys.executable, sys.argv[1]], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
 def rpc(obj):
@@ -101,8 +101,8 @@ PY
 [[ "$and_out" == "android-ok" ]] || fail "android plugin protocol failed: $and_out"
 grep -q "install /tmp/Demo.apk" "$T/android.log" || fail "android install did not call helper"
 
-# 3. Test obuntu.tailscale NDJSON protocol (offline + mocked tailnet peers)
-ts_off="$(PATH="/usr/bin:/bin" XDG_CACHE_HOME="$T/empty-cache" python3 - "$ROOT/overlay/usr/share/obuntu/flea/plugins/obuntu.tailscale/run.py" <<'PY'
+# 3. Test osmund.tailscale NDJSON protocol (offline + mocked tailnet peers)
+ts_off="$(PATH="/usr/bin:/bin" XDG_CACHE_HOME="$T/empty-cache" python3 - "$ROOT/overlay/usr/share/obuntu/flea/plugins/osmund.tailscale/run.py" <<'PY'
 import json, subprocess, sys
 p = subprocess.Popen([sys.executable, sys.argv[1]], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
 p.stdin.write(json.dumps({"op": "hello", "protocolVersion": 1}) + "\n")
@@ -136,7 +136,7 @@ chmod +x "$T/bin/tailscale"
 mkdir -p "$T/cache/obuntu"
 printf '{"nas-win": "smb://nas-win.tail.example/"}\n' > "$T/cache/obuntu/tailscale-places.json"
 
-ts_on="$(PATH="$T/bin:/usr/bin:/bin" XDG_CACHE_HOME="$T/cache" python3 - "$ROOT/overlay/usr/share/obuntu/flea/plugins/obuntu.tailscale/run.py" <<'PY'
+ts_on="$(PATH="$T/bin:/usr/bin:/bin" XDG_CACHE_HOME="$T/cache" python3 - "$ROOT/overlay/usr/share/obuntu/flea/plugins/osmund.tailscale/run.py" <<'PY'
 import json, subprocess, sys
 p = subprocess.Popen([sys.executable, sys.argv[1]], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
 p.stdin.write(json.dumps({"op": "hello", "protocolVersion": 1}) + "\n")
@@ -242,10 +242,29 @@ printf '#!/usr/bin/env bash\nexit 0\n' > "$T/setup-bin/obuntu-connect"
 chmod +x "$T/setup-bin/obuntu-connect"
 : > "$T/setup.log"
 SETUP_LOG="$T/setup.log" HOME="$T/setup-home" XDG_CONFIG_HOME="$T/setup-home/.config" XDG_STATE_HOME="$T/setup-home/.local/state" \
+  OSMUND_FLEA_PLUGIN_SRC="$ROOT/overlay/usr/share/obuntu/flea/plugins" \
   PATH="$T/setup-bin:/usr/bin:/bin" "$ROOT/overlay/usr/local/bin/obuntu-flea-setup"
-grep -q "flea plugin disable obuntu.tailscale" "$T/setup.log" || fail "Obuntu's Tailscale list did not step aside for Flea's own"
+grep -q "flea plugin disable osmund.tailscale" "$T/setup.log" || fail "OSmund's Tailscale list did not step aside for Flea's own"
 if grep -q "showOffline" "$T/setup.log"; then
   fail "obuntu-flea-setup changed Flea's choice to list only machines that are online"
 fi
+
+# 9. Legacy ~/.config/flea/plugins/obuntu.* dirs are cleanly migrated/removed on upgrade (zero duplicates)
+mkdir -p "$T/mig-home/.config/flea/plugins/obuntu.appimage" \
+         "$T/mig-home/.config/flea/plugins/obuntu.android" \
+         "$T/mig-home/.config/flea/plugins/obuntu.tailscale" \
+         "$T/mig-home/.local/state/obuntu"
+printf 'background = "#000000"\n' > "$T/mig-home/.config/flea/colors.toml"
+touch "$T/mig-home/.local/state/obuntu/flea-plugin-obuntu.appimage.init"
+: > "$T/mig.log"
+SETUP_LOG="$T/mig.log" HOME="$T/mig-home" XDG_CONFIG_HOME="$T/mig-home/.config" XDG_STATE_HOME="$T/mig-home/.local/state" \
+  OSMUND_FLEA_PLUGIN_SRC="$ROOT/overlay/usr/share/obuntu/flea/plugins" \
+  PATH="$T/setup-bin:/usr/bin:/bin" "$ROOT/overlay/usr/local/bin/obuntu-flea-setup"
+for old in obuntu.appimage obuntu.android obuntu.tailscale; do
+  [[ ! -e "$T/mig-home/.config/flea/plugins/$old" ]] || fail "legacy $old dir was not removed"
+  grep -q "flea plugin remove $old" "$T/mig.log" || fail "did not remove legacy $old plugin"
+done
+grep -q "flea plugin add .*/osmund.appimage" "$T/mig.log" || fail "did not install osmund.appimage"
+grep -q "flea plugin add .*/osmund.android" "$T/mig.log" || fail "did not install osmund.android"
 
 echo "flea integration tests ok"

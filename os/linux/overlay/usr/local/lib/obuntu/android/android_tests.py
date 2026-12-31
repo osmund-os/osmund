@@ -420,10 +420,12 @@ class DesktopAndFleaIntegrationTests(Fresh):
         self.assertIn("Terminal=false", txt)
 
     def test_flea_plugin_manifest_and_protocol(self):
-        pdir = REPO / "overlay/usr/share/obuntu/flea/plugins/obuntu.android"
+        pdir = REPO / "overlay/usr/share/obuntu/flea/plugins/osmund.android"
         manifest = json.loads((pdir / "manifest.json").read_text(encoding="utf-8"))
         self.assertEqual(manifest["schemaVersion"], 1)
-        self.assertEqual(manifest["id"], "obuntu.android")
+        self.assertEqual(manifest["id"], "osmund.android")
+        self.assertEqual(manifest["author"], "OSmund")
+        self.assertIn("OSmund", manifest["name"])
         action = manifest["menuActions"][0]
         self.assertEqual(action["id"], "install")
         self.assertEqual(action["label"], "Install Android App (.apk)")

@@ -1,20 +1,37 @@
 #!/usr/bin/env bash
-# Per-user Flea file manager integration for Obuntu:
-# - Installs and enables Obuntu's AppImage context-menu and Tailscale sidebar plugins
+# Per-user Flea file manager integration for OSmund:
+# - Migrates/removes legacy `obuntu.*` Flea plugins so Flea never shows duplicate plugins.
+# - Installs and enables OSmund's AppImage, Android APK, and Tailscale plugins
 #   (once per plugin, respecting if the user later disables or removes them).
 # - Sets Flea (com.thisisgm.flea.desktop) as default inode/directory handler when
 #   currently unset or still pointing at Thunar (never clobbers custom choices).
-# - Ensures ~/.config/flea/colors.toml is synced to the active Obuntu theme.
+# - Ensures ~/.config/flea/colors.toml is synced to the active OSmund theme.
 set -euo pipefail
 
 command -v flea >/dev/null 2>&1 || exit 0
 
 CFG="${XDG_CONFIG_HOME:-$HOME/.config}"
 STATE="${XDG_STATE_HOME:-$HOME/.local/state}/obuntu"
-PLUGIN_SRC="/usr/share/obuntu/flea/plugins"
+if [[ -n "${OSMUND_FLEA_PLUGIN_SRC:-}" ]]; then
+  PLUGIN_SRC="${OSMUND_FLEA_PLUGIN_SRC}"
+elif [[ -d /usr/share/osmund/flea/plugins ]]; then
+  PLUGIN_SRC="/usr/share/osmund/flea/plugins"
+else
+  PLUGIN_SRC="/usr/share/obuntu/flea/plugins"
+fi
 mkdir -p "${STATE}"
 
-# 1. Install & enable Obuntu's Flea plugins once (AppImage actions + Tailscale shares rail)
+# 0. Cleanly remove legacy `obuntu.*` plugins so upgrades never leave duplicate Obuntu + OSmund entries in Flea
+for legacy_id in obuntu.appimage obuntu.android obuntu.tailscale; do
+  legacy_dir="${CFG}/flea/plugins/${legacy_id}"
+  if [[ -d "${legacy_dir}" ]] || [[ -f "${STATE}/flea-plugin-${legacy_id}.init" ]]; then
+    flea plugin disable "${legacy_id}" >/dev/null 2>&1 || true
+    flea plugin remove "${legacy_id}" >/dev/null 2>&1 || true
+    rm -rf "${legacy_dir}" "${STATE}/flea-plugin-${legacy_id}.init"
+  fi
+done
+
+# 1. Install & enable OSmund's Flea plugins once (AppImage actions + Android APK + Tailscale shares rail)
 install_plugin() {
   local id="$1"
   local src="${PLUGIN_SRC}/${id}"
@@ -29,22 +46,22 @@ install_plugin() {
   fi
 }
 
-install_plugin "obuntu.appimage"
-install_plugin "obuntu.android"
+install_plugin "osmund.appimage"
+install_plugin "osmund.android"
 
 # From 0.6 Flea lists the Tailscale machines itself (with Taildrop, SSH and more), so ours would show each one twice. It
 # steps aside once; whoever wants it back can switch it on in Flea. With an older Flea again, it comes back.
 own_tailnet="${STATE}/flea-own-tailnet.init"
 if flea plugin list 2>/dev/null | awk -F'\t' '$1 == "flea.tailscale" && $4 ~ /rail-section/ { found = 1 } END { exit !found }'; then
   if [[ ! -f "${own_tailnet}" ]]; then
-    flea plugin disable obuntu.tailscale >/dev/null 2>&1 || true
+    flea plugin disable osmund.tailscale >/dev/null 2>&1 || true
     touch "${own_tailnet}"
-    timeout 30 obuntu-connect sync --quiet >/dev/null 2>&1 || true      # and out of Network, where Obuntu had put them too
+    timeout 30 obuntu-connect sync --quiet >/dev/null 2>&1 || true      # and out of Network, where OSmund had put them too
   fi
 else
-  install_plugin "obuntu.tailscale"
+  install_plugin "osmund.tailscale"
   if [[ -f "${own_tailnet}" ]]; then
-    flea plugin enable obuntu.tailscale >/dev/null 2>&1 || true
+    flea plugin enable osmund.tailscale >/dev/null 2>&1 || true
     rm -f "${own_tailnet}"
   fi
 fi
