@@ -1199,8 +1199,8 @@ fn cmd_exec(args: &[String]) -> Result<(), String> {
                 .map(|(seg, sec, addr, size)| obuntu_abi_objc::macho_init::MachoSection {
                     segname: seg.clone(),
                     sectname: sec.clone(),
-                    addr: *addr,
-                    size: *size,
+                    addr: *addr as usize,
+                    size: *size as usize,
                 })
                 .collect();
             let _ = obuntu_abi_objc::macho_init::register_macho_objc_sections(lo, hi, &mapped);
@@ -1212,6 +1212,9 @@ fn cmd_exec(args: &[String]) -> Result<(), String> {
             register_objc_image: win_register_objc_image,
             register_guest_imp_hook: obuntu_abi_objc::dispatch::register_guest_imp_hook,
             set_objc_fp_args: obuntu_abi_objc::dispatch::set_app_msg_fp_and_rect,
+            objc_msg_send: obuntu_abi_objc::dispatch::objc_msgSend,
+            set_guest_c_invoker: obuntu_abi_darwin::guest_call::set_guest_c_invoker,
+            set_guest_c_fp_invoker: obuntu_abi_darwin::guest_call::set_guest_c_fp_invoker,
         };
         let code = obuntu_platform_windows::macho_exec::run_macho_binary_with_hooks(
             &macho_path,

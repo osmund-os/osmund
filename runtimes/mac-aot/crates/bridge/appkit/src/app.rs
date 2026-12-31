@@ -433,7 +433,7 @@ extern "C-unwind" fn app_run(app: *mut c_void, _sel: *const c_char, _: usize, _:
         };
         // Without a compositor there is nothing to attach to; trying would re-render every
         // window on every loop pass.
-        if std::env::var_os("WAYLAND_DISPLAY").is_some() {
+        if cfg!(target_os = "windows") || std::env::var_os("WAYLAND_DISPLAY").is_some() {
             for id in need_wl {
                 let _ = attach_and_present_wayland(id);
             }
