@@ -658,6 +658,114 @@ impl AppearanceConfig {
     }
 }
 
+fn default_engine_blood() -> String {
+    "blood".into()
+}
+
+/// Selects the primary live desktop WM and Shell engine (`~/.config/osmund/engine.json`).
+///
+/// Defaults to `"blood"` (`osmund-wm-win.exe` + `osmund-shell.exe`) whenever installed,
+/// with automatic graceful fallback to `"legacy"` (`obuntu-win-wm.exe` + `quickshell.exe`)
+/// if a Bloodlang binary is missing or crashes repeatedly.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct DesktopEngineConfig {
+    /// `"blood"` (default: `osmund-wm-win.exe` -> fallback `obuntu-win-wm.exe`) or `"legacy"`.
+    #[serde(default = "default_engine_blood")]
+    pub wm: String,
+    /// `"blood"` (default: `osmund-shell.exe` -> fallback `quickshell.exe`), `"quickshell"`, or `"gdi"`.
+    #[serde(default = "default_engine_blood")]
+    pub shell: String,
+}
+
+impl Default for DesktopEngineConfig {
+    fn default() -> Self {
+        Self {
+            wm: default_engine_blood(),
+            shell: default_engine_blood(),
+        }
+    }
+}
+
+impl DesktopEngineConfig {
+    pub fn load_from(dir: &Path) -> Self {
+        let p = dir.join("engine.json");
+        std::fs::read_to_string(&p)
+            .ok()
+            .and_then(|raw| serde_json::from_str::<Self>(&raw).ok())
+            .unwrap_or_default()
+    }
+
+    pub fn load() -> Self {
+        for dir in [osmund_config_dir(), obuntu_config_dir(), crate::theme::default_state_root()] {
+            let p = dir.join("engine.json");
+            if p.is_file() {
+                return Self::load_from(&dir);
+            }
+        }
+        Self::default()
+    }
+
+    pub fn save_all(&self) -> Result<(), String> {
+        let payload = serde_json::to_string_pretty(self)
+            .map_err(|e| format!("serialize engine.json: {e}"))?;
+        for dir in [osmund_config_dir(), obuntu_config_dir(), crate::theme::default_state_root()] {
+            std::fs::create_dir_all(&dir).map_err(|e| format!("create {}: {e}", dir.display()))?;
+            std::fs::write(dir.join("engine.json"), &payload)
+                .map_err(|e| format!("write engine.json: {e}"))?;
+        }
+        Ok(())
+    }
+
+    /// Ordered WM executable candidates to try in the live supervisor.
+    pub fn wm_candidates(&self, bin_dir: &Path) -> Vec<PathBuf> {
+        let blood = bin_dir.join("osmund-wm-win.exe");
+        let legacy = bin_dir.join("obuntu-win-wm.exe");
+        let mut out = Vec::with_capacity(2);
+        if self.wm.eq_ignore_ascii_case("legacy") || self.wm.eq_ignore_ascii_case("rust") {
+            if legacy.is_file() {
+                out.push(legacy);
+            }
+            if blood.is_file() {
+                out.push(blood);
+            }
+        } else {
+            if blood.is_file() {
+                out.push(blood);
+            }
+            if legacy.is_file() {
+                out.push(legacy);
+            }
+        }
+        out
+    }
+
+    /// Ordered QML shell host executable candidates to try in the live supervisor.
+    pub fn shell_candidates(&self, bin_dir: &Path) -> Vec<PathBuf> {
+        if self.shell.eq_ignore_ascii_case("gdi") {
+            return Vec::new();
+        }
+        let blood = bin_dir.join("osmund-shell.exe");
+        let qs = bin_dir.join("quickshell.exe");
+        let mut out = Vec::with_capacity(2);
+        if self.shell.eq_ignore_ascii_case("quickshell") || self.shell.eq_ignore_ascii_case("qt") {
+            if qs.is_file() {
+                out.push(qs);
+            }
+            if blood.is_file() {
+                out.push(blood);
+            }
+        } else {
+            if blood.is_file() {
+                out.push(blood);
+            }
+            if qs.is_file() {
+                out.push(qs);
+            }
+        }
+        out
+    }
+}
+
 /// Seeds starter Obuntu Linux config files under `~/.config/obuntu/` & `~/.config/hypr/`
 /// if they don't already exist (never overwrites existing user customizations).
 pub fn ensure_default_obuntu_configs() {

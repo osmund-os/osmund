@@ -1532,6 +1532,8 @@ fn show_bar_settings_menu(hwnd: HWND, cx: i32, cy: i32) {
         AppendMenuW(menu, MF_SEPARATOR, 0, std::ptr::null());
         add(15, &chk(gestures.shake_minimize, "Aero Shake (Shake to Minimize Others)"));
         add(16, &chk(gestures.edge_snap, "Edge Snap (Drag to Screen Edge)"));
+        let mg_enabled = obuntu_win_core::morphglass_win::load_morphglass_config().enabled;
+        add(19, &chk(mg_enabled, "MorphGlass Magnetic Window Fusion"));
         AppendMenuW(menu, MF_SEPARATOR, 0, std::ptr::null());
         add(1, &chk(bar_cfg.clock == "12h", "12-Hour Clock"));
         add(2, &chk(bar_cfg.seconds, "Show Seconds in Clock"));
@@ -1608,6 +1610,12 @@ fn show_bar_settings_menu(hwnd: HWND, cx: i32, cy: i32) {
                     g.edge_snap = !g.edge_snap;
                 }
                 let _ = g.save_all();
+                let _ = send_wm_ipc(&WmCommand::ReloadConfig);
+            }
+            19 => {
+                let mut mg = obuntu_win_core::morphglass_win::load_morphglass_config();
+                mg.enabled = !mg.enabled;
+                let _ = obuntu_win_core::morphglass_win::save_morphglass_config(&mg);
                 let _ = send_wm_ipc(&WmCommand::ReloadConfig);
             }
             6 => {
@@ -3127,27 +3135,41 @@ pub fn run_supervisor() -> Result<(), String> {
     // so both MenuOverlay.qml and the native Rust palette open in <5 ms with zero install clutter.
     crate::win_app_index::spawn_async_app_index_refresh();
 
-    let wm_exe = sibling_exe("obuntu-win-wm.exe");
     let shell_exe = std::env::current_exe().unwrap_or_else(|_| sibling_exe("obuntu-win-shell.exe"));
+    let bin_dir = shell_exe
+        .parent()
+        .map(Path::to_path_buf)
+        .unwrap_or_else(|| obuntu_win_core::theme::default_bin_dir());
+    let engine_cfg = obuntu_win_core::obuntu_config::DesktopEngineConfig::load();
 
-    if !wm_exe.is_file() {
-        let _ = Command::new("explorer.exe").spawn();
-        return Err(format!("{} missing; fell back to explorer.exe", wm_exe.display()));
+    // Primary WM: Bloodlang `osmund-wm-win.exe` (default when present), with automatic fallback to `obuntu-win-wm.exe`.
+    let mut wm_candidates = engine_cfg.wm_candidates(&bin_dir);
+    if wm_candidates.is_empty() {
+        let legacy = sibling_exe("obuntu-win-wm.exe");
+        if legacy.is_file() {
+            wm_candidates.push(legacy);
+        }
     }
+    if wm_candidates.is_empty() {
+        let _ = Command::new("explorer.exe").spawn();
+        return Err("osmund-wm-win.exe and obuntu-win-wm.exe both missing; fell back to explorer.exe".into());
+    }
+    let mut wm_idx: usize = 0;
 
     // Named event signaled when `osmund-win update --obuntu-only` or `osmund-win shell restart` reloads shell
     let hotswap_ev_w = to_wide(HOT_SWAP_EVENT_NAME);
     let hotswap_ev = unsafe { CreateEventW(std::ptr::null(), 0, 0, hotswap_ev_w.as_ptr()) };
 
-    // Resolve Quickshell + QML path immediately (prefer Admin-owned Program Files\OSmund or sibling ..\quickshell)
-    let qs_exe = sibling_exe("quickshell.exe");
-    let sibling_qml = qs_exe
+    // Primary QML Shell Host: Bloodlang `osmund-shell.exe` (default when present), with automatic
+    // fallback to Qt6 `quickshell.exe`, then native GDI bar/dock if both fail.
+    let mut shell_host_candidates = engine_cfg.shell_candidates(&bin_dir);
+    let mut shell_host_idx: usize = 0;
+    let sibling_qml = bin_dir
         .parent()
-        .and_then(|p| p.parent())
         .map(|root| root.join("quickshell").join("shell.qml"))
         .filter(|p| p.is_file());
     let qs_shell_qml = sibling_qml.unwrap_or_else(|| default_state_root().join("quickshell").join("shell.qml"));
-    let use_real_quickshell = qs_exe.is_file() && qs_shell_qml.is_file();
+    let use_real_quickshell = !shell_host_candidates.is_empty() && qs_shell_qml.is_file();
 
     let spawn_quickshell = |exe: &Path, qml: &Path| -> Option<std::process::Child> {
         let mut c = Command::new(exe);
@@ -3175,7 +3197,9 @@ pub fn run_supervisor() -> Result<(), String> {
         .spawn()
         .ok();
     let mut qs_child = if use_real_quickshell {
-        spawn_quickshell(&qs_exe, &qs_shell_qml)
+        shell_host_candidates
+            .get(shell_host_idx)
+            .and_then(|exe| spawn_quickshell(exe, &qs_shell_qml))
     } else {
         None
     };
@@ -3262,11 +3286,19 @@ pub fn run_supervisor() -> Result<(), String> {
 
     loop {
         let started_at = Instant::now();
-        let mut wm_child = match Command::new(&wm_exe).spawn() {
+        let active_wm_exe = wm_candidates[wm_idx].clone();
+        let mut wm_child = match Command::new(&active_wm_exe)
+            .creation_flags(CREATE_NO_WINDOW)
+            .spawn()
+        {
             Ok(c) => c,
             Err(_) => {
+                if wm_idx + 1 < wm_candidates.len() {
+                    wm_idx += 1;
+                    continue;
+                }
                 let _ = Command::new("explorer.exe").spawn();
-                return Err("failed to spawn obuntu-win-wm.exe".into());
+                return Err(format!("failed to spawn {}", active_wm_exe.display()));
             }
         };
 
@@ -3293,9 +3325,16 @@ pub fn run_supervisor() -> Result<(), String> {
                     let _ = dock.wait();
                 }
                 let latest_shell = sibling_exe("obuntu-win-shell.exe");
+                let refreshed_engine = obuntu_win_core::obuntu_config::DesktopEngineConfig::load();
+                shell_host_candidates = refreshed_engine.shell_candidates(&bin_dir);
+                shell_host_idx = 0;
+                use_real_quickshell = !shell_host_candidates.is_empty() && qs_shell_qml.is_file();
+                qs_crashes.clear();
                 wp_child = Command::new(&latest_shell).arg("--wallpaper").spawn().ok();
                 if use_real_quickshell {
-                    qs_child = spawn_quickshell(&qs_exe, &qs_shell_qml);
+                    qs_child = shell_host_candidates
+                        .get(shell_host_idx)
+                        .and_then(|exe| spawn_quickshell(exe, &qs_shell_qml));
                 } else {
                     bar_child = Command::new(&latest_shell).spawn().ok();
                     dock_child = Command::new(&latest_shell).arg("--dock").spawn().ok();
@@ -3328,14 +3367,25 @@ pub fn run_supervisor() -> Result<(), String> {
                     qs_crashes.retain(|t| now.duration_since(*t) < Duration::from_secs(20));
                     qs_crashes.push(now);
                     if qs_crashes.len() >= 3 {
-                        // Prevent CPU-burning Quickshell crash loop -> drop seamlessly to ultra-lightweight native GDI TopBar + Dock (~3 MB RAM, 0% GPU)
-                        use_real_quickshell = false;
-                        qs_child = None;
-                        bar_child = Command::new(&shell_exe).spawn().ok();
-                        dock_child = Command::new(&shell_exe).arg("--dock").spawn().ok();
+                        if shell_host_idx + 1 < shell_host_candidates.len() {
+                            // Bloodlang osmund-shell crashed 3x -> seamlessly promote to fallback quickshell.exe!
+                            shell_host_idx += 1;
+                            qs_crashes.clear();
+                            qs_child = shell_host_candidates
+                                .get(shell_host_idx)
+                                .and_then(|exe| spawn_quickshell(exe, &qs_shell_qml));
+                        } else {
+                            // Prevent CPU-burning shell crash loop -> drop seamlessly to ultra-lightweight native GDI TopBar + Dock (~3 MB RAM, 0% GPU)
+                            use_real_quickshell = false;
+                            qs_child = None;
+                            bar_child = Command::new(&shell_exe).spawn().ok();
+                            dock_child = Command::new(&shell_exe).arg("--dock").spawn().ok();
+                        }
                     } else {
                         std::thread::sleep(Duration::from_millis(1200));
-                        qs_child = spawn_quickshell(&qs_exe, &qs_shell_qml);
+                        qs_child = shell_host_candidates
+                            .get(shell_host_idx)
+                            .and_then(|exe| spawn_quickshell(exe, &qs_shell_qml));
                     }
                 }
             } else {
@@ -3398,14 +3448,19 @@ pub fn run_supervisor() -> Result<(), String> {
         // Code 43 = intentional atomic binary hot-reload (`WmCommand::HotReload`):
         // skip crash accounting & explorer.exe fallback, reap stale .old.*, respawn immediately!
         if matches!(&exit_status, Ok(s) if s.code() == Some(EXIT_CODE_HOT_RELOAD)) {
-            if let Some(bin_dir) = wm_exe.parent() {
-                if let Ok(rd) = std::fs::read_dir(bin_dir) {
+            if let Some(bdir) = active_wm_exe.parent() {
+                if let Ok(rd) = std::fs::read_dir(bdir) {
                     for e in rd.flatten() {
                         if e.file_name().to_string_lossy().contains(".old.") {
                             let _ = std::fs::remove_file(e.path());
                         }
                     }
                 }
+            }
+            let refreshed = obuntu_win_core::obuntu_config::DesktopEngineConfig::load().wm_candidates(&bin_dir);
+            if !refreshed.is_empty() {
+                wm_candidates = refreshed;
+                wm_idx = 0;
             }
             continue;
         }
@@ -3437,6 +3492,13 @@ pub fn run_supervisor() -> Result<(), String> {
         crashes.retain(|t| now.duration_since(*t) < Duration::from_secs(30));
         crashes.push(now);
         if crashes.len() >= 3 {
+            if wm_idx + 1 < wm_candidates.len() {
+                // Bloodlang osmund-wm-win crashed 3x -> seamlessly promote to fallback obuntu-win-wm.exe!
+                wm_idx += 1;
+                crashes.clear();
+                std::thread::sleep(Duration::from_millis(500));
+                continue;
+            }
             if let Some(mut wp) = wp_child.take() {
                 let _ = wp.kill();
             }
@@ -3450,7 +3512,7 @@ pub fn run_supervisor() -> Result<(), String> {
                 let _ = dock.kill();
             }
             let _ = Command::new("explorer.exe").spawn();
-            return Err("obuntu-win-wm crashed 3x in 30s; fell back to explorer.exe".into());
+            return Err("all configured OSmund WMs crashed 3x in 30s; fell back to explorer.exe".into());
         }
         std::thread::sleep(Duration::from_millis(800));
     }

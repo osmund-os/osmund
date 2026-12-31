@@ -19,6 +19,7 @@ pub mod launcher;
 pub mod layout;
 pub mod linux_compat;
 pub mod manifests;
+pub mod morphglass_win;
 pub mod ntfs_index;
 pub mod obuntu_config;
 pub mod osmund_adapter;

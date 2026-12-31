@@ -166,9 +166,18 @@ pub fn solve_snap_zone(zone: &str, work_area: Rect, gaps_out: i32, gaps_in: i32)
     let bottom_y = usable.y + half_h + gaps_in;
     let bottom_h = (usable.height - half_h - gaps_in).max(1);
 
+    let third_w = ((usable.width - gaps_in * 2) / 3).max(1);
+    let mid_third_x = usable.x + third_w + gaps_in;
+    let right_third_x = mid_third_x + third_w + gaps_in;
+    let right_third_w = (usable.width - third_w * 2 - gaps_in * 2).max(1);
+    let two_thirds_w = (third_w * 2 + gaps_in).min(usable.width);
+    let right_two_thirds_w = (usable.width - third_w - gaps_in).max(1);
+
     match zone.trim().to_ascii_lowercase().as_str() {
-        "left" => Some(Rect::new(usable.x, usable.y, half_w, usable.height)),
-        "right" => Some(Rect::new(right_x, usable.y, right_w, usable.height)),
+        "left" | "left-half" => Some(Rect::new(usable.x, usable.y, half_w, usable.height)),
+        "right" | "right-half" => Some(Rect::new(right_x, usable.y, right_w, usable.height)),
+        "top" | "top-half" => Some(Rect::new(usable.x, usable.y, usable.width, half_h)),
+        "bottom" | "bottom-half" => Some(Rect::new(usable.x, bottom_y, usable.width, bottom_h)),
         "maximize" | "max" | "full" => Some(usable),
         "center" | "centre" => {
             let cw = (usable.width * 70 / 100).max(640).min(usable.width);
@@ -184,6 +193,11 @@ pub fn solve_snap_zone(zone: &str, work_area: Rect, gaps_out: i32, gaps_in: i32)
         "top-right" | "tr" => Some(Rect::new(right_x, usable.y, right_w, half_h)),
         "bottom-left" | "bl" => Some(Rect::new(usable.x, bottom_y, half_w, bottom_h)),
         "bottom-right" | "br" => Some(Rect::new(right_x, bottom_y, right_w, bottom_h)),
+        "left-third" => Some(Rect::new(usable.x, usable.y, third_w, usable.height)),
+        "center-third" | "centre-third" => Some(Rect::new(mid_third_x, usable.y, third_w, usable.height)),
+        "right-third" => Some(Rect::new(right_third_x, usable.y, right_third_w, usable.height)),
+        "left-two-thirds" => Some(Rect::new(usable.x, usable.y, two_thirds_w, usable.height)),
+        "right-two-thirds" => Some(Rect::new(mid_third_x, usable.y, right_two_thirds_w, usable.height)),
         _ => None,
     }
 }
@@ -224,7 +238,9 @@ pub fn solve_master(windows: &[u64], work_area: Rect, cfg: LayoutConfig) -> Vec<
 }
 
 /// Detects an Aero Snap zone & human label when dragging a window's cursor inside `work_area`.
-/// Uses 16px edges and 48px corner zones matching Obuntu Linux's magnetic snap feel.
+/// Uses 16px edges and 48px corner zones matching Obuntu Linux's magnetic snap feel, and NEVER
+/// cancels snap when the cursor overshoots into a `DisplaySafeArea` dead-zone inset strip
+/// (e.g. a 160px damaged left LCD strip) or top/bottom bar reservation.
 pub fn detect_edge_snap_zone(
     cursor_x: i32,
     cursor_y: i32,
@@ -237,7 +253,15 @@ pub fn detect_edge_snap_zone(
     let top = work_area.y;
     let bottom = work_area.y + work_area.height;
 
-    if cursor_x < left - 4 || cursor_x > right + 4 || cursor_y < top - 32 || cursor_y > bottom + 48 {
+    // Allow generous overshoot for DisplaySafeArea dead strips & taskbar/bar margins
+    // while still rejecting cursors clearly on a distant secondary monitor.
+    let dead_margin_x = (work_area.width / 3).clamp(240, 640);
+    let dead_margin_y = (work_area.height / 3).clamp(160, 400);
+    if cursor_x < left - dead_margin_x
+        || cursor_x > right + dead_margin_x
+        || cursor_y < top - dead_margin_y
+        || cursor_y > bottom + dead_margin_y
+    {
         return None;
     }
 
@@ -266,6 +290,9 @@ pub fn detect_edge_snap_zone(
     }
     if near_top {
         return Some(("maximize", "Maximize"));
+    }
+    if near_bottom {
+        return Some(("bottom", "Bottom Half"));
     }
     None
 }

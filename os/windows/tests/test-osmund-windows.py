@@ -639,6 +639,42 @@ class OsmundWindowsTests(unittest.TestCase):
                 f"{rel} must use obuntu_win_core::theme::resolve_files_gui_exe()",
             )
 
+    def test_morphglass_windows_wm_and_overlay_wiring(self) -> None:
+        mg_core = (
+            OS_WIN_ROOT / "rust/obuntu-win/obuntu-win-core/src/morphglass_win.rs"
+        ).read_text(encoding="utf-8")
+        self.assertIn("#![forbid(unsafe_code)]", mg_core)
+        for needle in (
+            "WindowsMorphGlassController",
+            "on_drag_move",
+            "on_drag_drop",
+            "on_resize_shared_edge",
+            "on_cluster_minimize_toggle",
+        ):
+            self.assertIn(needle, mg_core)
+
+        wm_rs = (
+            OS_WIN_ROOT / "rust/obuntu-win/obuntu-win-wm/src/win_wm.rs"
+        ).read_text(encoding="utf-8")
+        for needle in (
+            "Win32MorphGlassAdapter",
+            "MorphGlassWmAdapter",
+            'try_qs_ipc("morphglass"',
+            "on_drag_move",
+            "on_drag_drop",
+            "on_resize_shared_edge",
+            "on_cluster_minimize_toggle",
+        ):
+            self.assertIn(needle, wm_rs)
+
+        shell_rs = (
+            OS_WIN_ROOT / "rust/obuntu-win/obuntu-win-shell/src/win_shell.rs"
+        ).read_text(encoding="utf-8")
+        self.assertIn("MorphGlass Magnetic Window Fusion", shell_rs)
+        self.assertIn("DesktopEngineConfig::load", shell_rs)
+        self.assertIn("wm_candidates", shell_rs)
+        self.assertIn("shell_candidates", shell_rs)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

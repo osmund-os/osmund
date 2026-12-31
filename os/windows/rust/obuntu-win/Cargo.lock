@@ -63,6 +63,7 @@ name = "obuntu-win-wm"
 version = "0.2.0"
 dependencies = [
  "obuntu-win-core",
+ "osmund-core",
  "serde_json",
  "windows-sys",
 ]

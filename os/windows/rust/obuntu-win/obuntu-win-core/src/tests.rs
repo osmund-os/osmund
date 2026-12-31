@@ -2337,5 +2337,35 @@ fn aero_shake_state_machine_and_linux_parity_ui_toggle_configs() {
     std::fs::write(tmp.join("titlebars.json"), serde_json::to_string(&tb).unwrap()).unwrap();
     assert_eq!(TitlebarUiConfig::load_from(&tmp), tb);
 
+    // 5. DesktopEngineConfig prefers Bloodlang osmund-wm-win.exe & osmund-shell.exe by default
+    use crate::obuntu_config::DesktopEngineConfig;
+    let bin_dir = tmp.join("bin");
+    std::fs::create_dir_all(&bin_dir).unwrap();
+    let blood_wm = bin_dir.join("osmund-wm-win.exe");
+    let legacy_wm = bin_dir.join("obuntu-win-wm.exe");
+    let blood_shell = bin_dir.join("osmund-shell.exe");
+    let legacy_shell = bin_dir.join("quickshell.exe");
+    for p in [&blood_wm, &legacy_wm, &blood_shell, &legacy_shell] {
+        std::fs::write(p, b"bin").unwrap();
+    }
+    let eng = DesktopEngineConfig::default();
+    assert_eq!(eng.wm_candidates(&bin_dir), vec![blood_wm.clone(), legacy_wm.clone()]);
+    assert_eq!(eng.shell_candidates(&bin_dir), vec![blood_shell.clone(), legacy_shell.clone()]);
+    let leg = DesktopEngineConfig { wm: "legacy".into(), shell: "quickshell".into() };
+    assert_eq!(leg.wm_candidates(&bin_dir), vec![legacy_wm, blood_wm]);
+    assert_eq!(leg.shell_candidates(&bin_dir), vec![legacy_shell, blood_shell]);
+
+    // 6. Dead-zone-safe edge snap (160px DisplaySafeArea left strip never cancels Left/Corner snap!)
+    use crate::layout::{detect_edge_snap_zone, solve_snap_zone};
+    let safe_wa = Rect::new(160, 28, 1760, 1004);
+    assert_eq!(detect_edge_snap_zone(10, 500, safe_wa), Some(("left", "Left Half")));
+    assert_eq!(detect_edge_snap_zone(10, 40, safe_wa), Some(("top-left", "Top Left")));
+    assert_eq!(detect_edge_snap_zone(10, 1010, safe_wa), Some(("bottom-left", "Bottom Left")));
+    assert_eq!(detect_edge_snap_zone(1915, 500, safe_wa), Some(("right", "Right Half")));
+    assert_eq!(detect_edge_snap_zone(900, 1028, safe_wa), Some(("bottom", "Bottom Half")));
+    assert!(solve_snap_zone("bottom", safe_wa, 8, 8).is_some());
+    assert!(solve_snap_zone("left-third", safe_wa, 8, 8).is_some());
+    assert!(solve_snap_zone("right-two-thirds", safe_wa, 8, 8).is_some());
+
     let _ = std::fs::remove_dir_all(&tmp);
 }

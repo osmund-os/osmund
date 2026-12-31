@@ -11,5 +11,6 @@ path = "src/main.rs"
 
 [target.'cfg(windows)'.dependencies]
 obuntu-win-core = { path = "../obuntu-win-core" }
+osmund-core.workspace = true
 serde_json.workspace = true
 windows-sys.workspace = true

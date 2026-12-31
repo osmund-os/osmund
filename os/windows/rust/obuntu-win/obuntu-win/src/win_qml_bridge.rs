@@ -108,6 +108,8 @@ pub fn dispatch_qml_shim(cmd: &str, args: &[String]) -> Option<Result<(), String
         "obuntu-cooling" => Some(handle_obuntu_cooling(args)),
         "obuntu-wallpaper" => Some(handle_obuntu_wallpaper(args)),
         "obuntu-bar" => Some(handle_obuntu_bar(args)),
+        "obuntu-morphglass" => Some(handle_obuntu_morphglass(args)),
+        "obuntu-engine" => Some(handle_obuntu_engine(args)),
         "obuntu-titlebars" => Some(handle_obuntu_titlebars(args)),
         "obuntu-font" => Some(handle_obuntu_font(args)),
         "obuntu-expose" => Some(handle_obuntu_expose(args)),
@@ -1472,6 +1474,97 @@ fn handle_obuntu_dock(args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
+fn handle_obuntu_morphglass(args: &[String]) -> Result<(), String> {
+    let sub = args.first().map(String::as_str).unwrap_or("status");
+    let mut cfg = obuntu_win_core::morphglass_win::load_morphglass_config();
+    match sub {
+        "on" | "enable" => {
+            cfg.enabled = true;
+            obuntu_win_core::morphglass_win::save_morphglass_config(&cfg)?;
+            let _ = send_wm_cmd(&obuntu_win_core::ipc::WmCommand::ReloadConfig);
+        }
+        "off" | "disable" => {
+            cfg.enabled = false;
+            obuntu_win_core::morphglass_win::save_morphglass_config(&cfg)?;
+            let _ = send_wm_cmd(&obuntu_win_core::ipc::WmCommand::ReloadConfig);
+            let _ = try_qs_ipc("morphglass", "clear", &[]);
+        }
+        "toggle" => {
+            cfg.enabled = !cfg.enabled;
+            obuntu_win_core::morphglass_win::save_morphglass_config(&cfg)?;
+            let _ = send_wm_cmd(&obuntu_win_core::ipc::WmCommand::ReloadConfig);
+            if !cfg.enabled {
+                let _ = try_qs_ipc("morphglass", "clear", &[]);
+            }
+        }
+        _ => {}
+    }
+    println!("{}", cfg.to_json());
+    Ok(())
+}
+
+fn handle_obuntu_engine(args: &[String]) -> Result<(), String> {
+    let sub = args.first().map(String::as_str).unwrap_or("status");
+    let mut cfg = obuntu_win_core::obuntu_config::DesktopEngineConfig::load();
+    if sub == "set" {
+        let mut i = 1usize;
+        while i < args.len() {
+            match args[i].as_str() {
+                "blood" => {
+                    cfg.wm = "blood".into();
+                    cfg.shell = "blood".into();
+                    i += 1;
+                }
+                "legacy" | "rust" => {
+                    cfg.wm = "legacy".into();
+                    cfg.shell = "quickshell".into();
+                    i += 1;
+                }
+                "--wm" => {
+                    if let Some(v) = args.get(i + 1) {
+                        cfg.wm = v.clone();
+                        i += 2;
+                    } else {
+                        i += 1;
+                    }
+                }
+                "--shell" => {
+                    if let Some(v) = args.get(i + 1) {
+                        cfg.shell = v.clone();
+                        i += 2;
+                    } else {
+                        i += 1;
+                    }
+                }
+                _ => i += 1,
+            }
+        }
+        cfg.save_all()?;
+        let _ = send_wm_cmd(&obuntu_win_core::ipc::WmCommand::HotReload);
+    }
+    let bin_dir = obuntu_win_core::theme::default_state_root().join("bin");
+    let wm_cands: Vec<String> = cfg
+        .wm_candidates(&bin_dir)
+        .into_iter()
+        .map(|p| p.display().to_string())
+        .collect();
+    let shell_cands: Vec<String> = cfg
+        .shell_candidates(&bin_dir)
+        .into_iter()
+        .map(|p| p.display().to_string())
+        .collect();
+    println!(
+        "{}",
+        serde_json::json!({
+            "wm": cfg.wm,
+            "shell": cfg.shell,
+            "wm_candidates": wm_cands,
+            "shell_candidates": shell_cands,
+        })
+    );
+    Ok(())
+}
+
 fn stop_spacedock_processes() {
     let _ = Command::new("powershell.exe")
         .args([
@@ -1863,6 +1956,97 @@ fn handle_obuntu_bar(args: &[String]) -> Result<(), String> {
         _ => {}
     }
     println!("{}", serde_json::to_string(&cfg).unwrap_or_else(|_| "{}".into()));
+    Ok(())
+}
+
+fn handle_obuntu_morphglass(args: &[String]) -> Result<(), String> {
+    let sub = args.first().map(String::as_str).unwrap_or("status");
+    let mut cfg = obuntu_win_core::morphglass_win::load_morphglass_config();
+    match sub {
+        "on" | "enable" => {
+            cfg.enabled = true;
+            obuntu_win_core::morphglass_win::save_morphglass_config(&cfg)?;
+            let _ = send_wm_cmd(&obuntu_win_core::ipc::WmCommand::ReloadConfig);
+        }
+        "off" | "disable" => {
+            cfg.enabled = false;
+            obuntu_win_core::morphglass_win::save_morphglass_config(&cfg)?;
+            let _ = send_wm_cmd(&obuntu_win_core::ipc::WmCommand::ReloadConfig);
+            let _ = try_qs_ipc("morphglass", "clear", &[]);
+        }
+        "toggle" => {
+            cfg.enabled = !cfg.enabled;
+            obuntu_win_core::morphglass_win::save_morphglass_config(&cfg)?;
+            let _ = send_wm_cmd(&obuntu_win_core::ipc::WmCommand::ReloadConfig);
+            if !cfg.enabled {
+                let _ = try_qs_ipc("morphglass", "clear", &[]);
+            }
+        }
+        _ => {}
+    }
+    println!("{}", cfg.to_json());
+    Ok(())
+}
+
+fn handle_obuntu_engine(args: &[String]) -> Result<(), String> {
+    let sub = args.first().map(String::as_str).unwrap_or("status");
+    let mut cfg = obuntu_win_core::obuntu_config::DesktopEngineConfig::load();
+    if sub == "set" {
+        let mut i = 1usize;
+        while i < args.len() {
+            match args[i].as_str() {
+                "blood" => {
+                    cfg.wm = "blood".into();
+                    cfg.shell = "blood".into();
+                    i += 1;
+                }
+                "legacy" | "rust" => {
+                    cfg.wm = "legacy".into();
+                    cfg.shell = "quickshell".into();
+                    i += 1;
+                }
+                "--wm" => {
+                    if let Some(v) = args.get(i + 1) {
+                        cfg.wm = v.clone();
+                        i += 2;
+                    } else {
+                        i += 1;
+                    }
+                }
+                "--shell" => {
+                    if let Some(v) = args.get(i + 1) {
+                        cfg.shell = v.clone();
+                        i += 2;
+                    } else {
+                        i += 1;
+                    }
+                }
+                _ => i += 1,
+            }
+        }
+        cfg.save_all()?;
+        let _ = send_wm_cmd(&obuntu_win_core::ipc::WmCommand::HotReload);
+    }
+    let bin_dir = obuntu_win_core::theme::default_state_root().join("bin");
+    let wm_cands: Vec<String> = cfg
+        .wm_candidates(&bin_dir)
+        .into_iter()
+        .map(|p| p.display().to_string())
+        .collect();
+    let shell_cands: Vec<String> = cfg
+        .shell_candidates(&bin_dir)
+        .into_iter()
+        .map(|p| p.display().to_string())
+        .collect();
+    println!(
+        "{}",
+        serde_json::json!({
+            "wm": cfg.wm,
+            "shell": cfg.shell,
+            "wm_candidates": wm_cands,
+            "shell_candidates": shell_cands,
+        })
+    );
     Ok(())
 }
 
