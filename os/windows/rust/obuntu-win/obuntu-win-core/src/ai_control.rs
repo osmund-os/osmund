@@ -857,9 +857,14 @@ pub fn merge_mcp_json_config(existing: &str, exe_path: &str) -> Result<String, S
         .get_mut("mcpServers")
         .and_then(Value::as_object_mut)
         .ok_or_else(|| "mcpServers is not an object".to_string())?;
-    // The same two servers under their previous names; leaving them would list every tool twice.
-    servers.remove("obuntu-local");
-    servers.remove("obuntu-computer");
+    // Permissions and agent instructions may refer to the previous names, so entries already there
+    // keep answering, from the current program. They are never added to a config without them.
+    for (name, args) in [("obuntu-local", json!(["mcp"])), ("obuntu-computer", json!(["mcp", "--computer"]))] {
+        if let Some(entry) = servers.get_mut(name).and_then(Value::as_object_mut) {
+            entry.insert("command".into(), json!(exe_path));
+            entry.insert("args".into(), args);
+        }
+    }
     servers.insert(
         "osmund-local".into(),
         json!({ "command": exe_path, "args": ["mcp"] }),
@@ -876,6 +881,7 @@ pub fn merge_mcp_json_config(existing: &str, exe_path: &str) -> Result<String, S
 pub fn merge_codex_toml_mcp_config(existing: &str, exe_path: &str) -> String {
     let mut kept_lines: Vec<&str> = Vec::new();
     let mut skipping = false;
+    let mut old_names: Vec<&str> = Vec::new();
     for line in existing.lines() {
         let trimmed = line.trim();
         if trimmed.starts_with('[') && trimmed.ends_with(']') {
@@ -884,6 +890,7 @@ pub fn merge_codex_toml_mcp_config(existing: &str, exe_path: &str) -> String {
                 .iter()
                 .any(|n| hdr.strip_prefix("mcp_servers.") == Some(*n));
             if skipping {
+                old_names.extend(["obuntu-local", "obuntu-computer"].iter().filter(|n| hdr.ends_with(**n)));
                 continue;
             }
         }
@@ -903,5 +910,10 @@ pub fn merge_codex_toml_mcp_config(existing: &str, exe_path: &str) -> String {
         "[mcp_servers.osmund-local]\ncommand = \"{escaped}\"\nargs = [\"mcp\"]\n\n\
          [mcp_servers.osmund-computer]\ncommand = \"{escaped}\"\nargs = [\"mcp\", \"--computer\"]\n"
     ));
+    // As in the JSON configs: previous names stay if they were there, and run the current program.
+    for name in old_names {
+        let args = if name.ends_with("computer") { r#""mcp", "--computer""# } else { r#""mcp""# };
+        out.push_str(&format!("\n[mcp_servers.{name}]\ncommand = \"{escaped}\"\nargs = [{args}]\n"));
+    }
     out
 }

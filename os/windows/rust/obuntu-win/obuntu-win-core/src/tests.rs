@@ -398,7 +398,11 @@ fn ai_control_policy_mcp_schemas_and_windows_ai_purge_guards_hold() {
     let parsed: serde_json::Value = serde_json::from_str(&merged_json).unwrap();
     assert_eq!(parsed["security"]["auth"]["selectedType"], "oauth-personal");
     assert_eq!(parsed["mcpServers"]["custom"]["command"], "foo");
-    assert_eq!(parsed["mcpServers"].as_object().unwrap().len(), 3, "previous names must be replaced");
+    assert_eq!(parsed["mcpServers"]["obuntu-local"]["command"], exe, "previous names keep answering");
+    assert_eq!(parsed["mcpServers"]["obuntu-computer"]["args"][1], "--computer");
+    let fresh = crate::ai_control::merge_mcp_json_config("", exe).unwrap();
+    assert!(!fresh.contains("obuntu"), "previous names must not be added to a new config");
+    assert!(!crate::ai_control::merge_codex_toml_mcp_config("", exe).contains("obuntu"));
     assert_eq!(parsed["mcpServers"]["osmund-local"]["command"], exe);
     assert_eq!(parsed["mcpServers"]["osmund-computer"]["args"][1], "--computer");
 
@@ -407,7 +411,9 @@ fn ai_control_policy_mcp_schemas_and_windows_ai_purge_guards_hold() {
     let merged_toml = crate::ai_control::merge_codex_toml_mcp_config(existing_toml, exe);
     assert!(merged_toml.contains("model = \"gpt-5\""));
     assert!(merged_toml.contains("[mcp_servers.other]"));
-    assert!(!merged_toml.contains("obuntu"));
+    assert_eq!(merged_toml.matches("[mcp_servers.obuntu-local]").count(), 1);
+    assert!(!merged_toml.contains("[mcp_servers.obuntu-computer]"));
+    assert!(!merged_toml.contains("\"old\""), "the previous name must run the current program");
     assert!(merged_toml.contains("[mcp_servers.osmund-local]"));
     assert!(merged_toml.contains("[mcp_servers.osmund-computer]"));
     assert!(merged_toml.contains(r"C:\\Program Files\\OSmund\\bin\\osmund-win.exe"));

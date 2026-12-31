@@ -2466,7 +2466,10 @@ pub fn register_mcp_clients(enable_control: bool, dry_run: bool, as_json: bool) 
             continue;
         }
         if std::fs::create_dir_all(&bin_dir).is_ok() {
-            for (name, body) in &shim_specs {
+            // Wrappers under the previous names are kept working where they exist, not created.
+            let old_specs = [("obuntu-mcp.cmd", &mcp_cmd_body), ("obuntu-computer.cmd", &comp_cmd_body)];
+            let old_specs = old_specs.iter().filter(|(name, _)| bin_dir.join(name).is_file());
+            for (name, body) in shim_specs.iter().chain(old_specs) {
                 let p = bin_dir.join(name);
                 if std::fs::write(&p, body).is_ok() {
                     shims_written.push(p.display().to_string());
