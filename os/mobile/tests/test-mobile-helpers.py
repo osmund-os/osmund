@@ -183,6 +183,7 @@ def test_ota_update_helper() -> None:
                              text=True, capture_output=True, env=env)
         assert old.returncode != 0 and "older than" in old.stdout, old.stdout
         assert (live_dir / "phone-session.qml").read_text() == "// new\n"
+        (live_dir / "phone-session.qml").unlink()
 
         # Seamless A/B slot staging also requires zero immediate reboot
         img = root / "boot.img"
