@@ -1,0 +1,6 @@
+# The modem's memory and firmware: nothing on this phone writes them. The modem's service checks this again.
+SUBSYSTEM=="block", ENV{ID_PART_ENTRY_NAME}=="efs|efs_backup|modem_userdata|modem_a|modem_b", RUN+="/usr/sbin/blockdev --setro $devnode"
+# Its copies of them are no drives for the user to open
+SUBSYSTEM=="block", KERNEL=="loop*", ATTR{loop/backing_file}=="/run/osmund-modem/*", ENV{UDISKS_IGNORE}="1"
+# The speakers' protection doesn't come back from the amplifiers' power saving
+ACTION=="bind", SUBSYSTEM=="spi", DRIVER=="cs35l41", ATTR{power/control}="on"

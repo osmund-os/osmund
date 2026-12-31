@@ -14,7 +14,7 @@ use nix::unistd::Group;
 use osmund_modemd::at::Typed;
 use osmund_modemd::carrier::Settings;
 use osmund_modemd::link::Link;
-use osmund_modemd::net::Linux;
+use osmund_modemd::net::{Linux, Route};
 use osmund_modemd::service::{Pace, Parts, Service};
 use osmund_modemd::store::Store;
 use osmund_modemd::{recording, server, start};
@@ -71,6 +71,7 @@ fn serve() -> io::Result<()> {
             return Ok(());
         }
         if Instant::now() > end {
+            route.clear(); // nothing may still lead to a modem that has gone
             return Err(io::Error::other("the modem is not running"));
         }
     };
@@ -104,6 +105,7 @@ fn serve() -> io::Result<()> {
     let mut result = Ok(());
     while !stop.asked(Duration::from_secs(2)) {
         if keeper.is_finished() || start::state(&boot) != start::RUNNING {
+            service.route.clear();
             result = Err(io::Error::other("the modem has gone"));
             break;
         }

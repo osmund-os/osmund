@@ -1,0 +1,31 @@
+[Unit]
+Description=The phone's modem, on copies of its memory
+# Never restart this one by itself: the modem starts once, and then only after the phone restarts
+Requires=osmund-modem-awake.service
+After=osmund-modem-awake.service local-fs.target systemd-modules-load.service osmund-aoc.service osmund-speakers.service
+ConditionPathExists=/usr/lib/osmund/modem-vendor
+ConditionPathExists=/etc/osmund/modem/memory.sha256
+ConditionPathExists=/etc/osmund/modem/board.props
+
+[Service]
+Type=notify
+ExecStart=/usr/local/bin/osmund-modemd start
+Restart=no
+KillMode=mixed
+TimeoutStartSec=4min
+# A stuck modem must not hold up a restart of the phone
+TimeoutStopSec=7
+# Google's two programs run in here: no other process to see, no network, no way up
+PrivatePIDs=yes
+PrivateMounts=yes
+PrivateNetwork=yes
+NoNewPrivileges=yes
+UMask=0077
+RuntimeDirectory=osmund-modem
+RuntimeDirectoryMode=0711
+RuntimeDirectoryPreserve=yes
+StateDirectory=osmund-modem
+StateDirectoryMode=0700
+
+[Install]
+WantedBy=multi-user.target

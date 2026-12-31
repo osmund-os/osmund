@@ -203,7 +203,11 @@ impl Mixer for Card {
     }
 
     fn items(&self, name: &str) -> io::Result<Vec<String>> {
-        let count = number(&self.info(name, 0)?, 80);
+        let first = self.info(name, 0)?;
+        if number(&first, 64) != 3 {
+            return Err(wrong(format!("{name} has no items")));
+        }
+        let count = number(&first, 80);
         (0..count.min(256))
             .map(|i| {
                 let raw = self.info(name, i)?;

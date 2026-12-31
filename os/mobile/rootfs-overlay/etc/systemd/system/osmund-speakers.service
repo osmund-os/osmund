@@ -1,0 +1,22 @@
+[Unit]
+Description=Protect the phone's speakers and keep watching them
+Requires=osmund-aoc.service
+After=osmund-aoc.service
+# The sound server looks at the card once, when the phone's session starts
+Before=osmund-phone.service
+# Two watchers would fight over the same amplifiers
+Conflicts=omamobile-speaker-protection.service omamobile-speaker-watch.service omamobile-audio-mics.service
+After=omamobile-speaker-protection.service omamobile-speaker-watch.service omamobile-audio-mics.service
+ConditionPathExists=/sys/bus/platform/devices/175d0000.aoc
+
+[Service]
+Type=notify
+ExecStart=/usr/local/bin/osmund-sound speakers
+# Whatever ended the watcher, the speakers go quiet
+ExecStopPost=/usr/local/bin/osmund-sound mute
+Restart=no
+TimeoutStartSec=90
+TimeoutStopSec=5
+
+[Install]
+WantedBy=multi-user.target

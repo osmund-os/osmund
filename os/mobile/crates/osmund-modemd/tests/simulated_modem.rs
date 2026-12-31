@@ -52,6 +52,7 @@ struct World {
     bearer: Option<[u8; 4]>,
     calls: Vec<Vec<u8>>,
     text_cause: u32,
+    signal: u8,
     /// Run when the service says that a text is stored
     on_stored: Option<Box<dyn FnMut() + Send>>,
     line: Option<UnixStream>,
@@ -77,6 +78,7 @@ fn world() -> Shared {
         bearer: None,
         calls: vec![],
         text_cause: 0,
+        signal: 92,
         on_stored: None,
         line: None,
         typed_no: false,
@@ -157,7 +159,7 @@ impl World {
             ids::SIGNAL => {
                 let mut b = vec![0; 198];
                 b[0] = 4;
-                b[66] = 92;
+                b[66] = self.signal;
                 b
             }
             ids::CARRIER_PROFILE => {
@@ -807,6 +809,22 @@ fn a_call_survives_a_restart_of_the_service() {
 }
 
 #[test]
+fn a_call_just_dialled_survives_a_restart_too() {
+    let phone = Phone::new();
+    let on = phone.start();
+    on.ready();
+    let id = on.app.dial("07700900999").unwrap();
+    on.stop();
+    phone.world.lock().unwrap().calls = vec![a_call(0, 1, false, "07700900999")];
+    let on = phone.start();
+    let s = on.wait_status("the call", |s| {
+        let first = s.calls.first();
+        first.is_some_and(|c| c.state == CallState::Active) && s.sound.running
+    });
+    assert_eq!((s.calls.len(), &s.calls[0].id), (1, &id));
+}
+
+#[test]
 fn emergency_numbers_are_dialled_with_no_sim_and_no_network() {
     for number in ["999", "112"] {
         let phone = Phone::new();
@@ -821,6 +839,18 @@ fn emergency_numbers_are_dialled_with_no_sim_and_no_network() {
             ["AT+CFUN=1".to_string(), format!("ATD{number};")]
         );
     }
+}
+
+#[test]
+fn an_ordinary_call_is_dropped_when_nobody_waits_but_an_emergency_is_not() {
+    let phone = Phone::new();
+    let on = phone.start();
+    on.ready();
+    on.forget_seen();
+    assert!(on.service.dial("07700900999", &|| true).is_err());
+    assert_eq!(on.typed(), [""; 0]);
+    on.service.dial("999", &|| true).unwrap();
+    assert_eq!(on.typed(), ["ATD999;"]);
 }
 
 #[test]
@@ -908,11 +938,11 @@ fn the_app_hears_every_change_and_the_end() {
     let mut stronger = vec![0; 198];
     stronger[0] = 4;
     stronger[66] = 44;
-    phone
-        .world
-        .lock()
-        .unwrap()
-        .news(ids::SIGNAL_CHANGED, &stronger);
+    {
+        let mut w = phone.world.lock().unwrap();
+        w.signal = 44;
+        w.news(ids::SIGNAL_CHANGED, &stronger);
+    }
     wait_until("the signal", || heard.lock().unwrap().contains(&100));
     on.stop();
     assert!(follower.join().unwrap().is_err());

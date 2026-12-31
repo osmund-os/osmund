@@ -125,10 +125,13 @@ impl Service {
         let Ok(list) = list.and_then(|b| wire::calls(&b)) else {
             return; // it doesn't always answer while it changes from 4G to 2G for a call
         };
-        let before: Vec<_> = self.state().calls.clone();
-        let after = self.change(|s| {
+        let (before, after) = self.change(|s| {
+            let before = s.calls.clone();
             match_up(&mut s.calls, &list, now());
-            s.calls.clone()
+            if s.calls != before {
+                self.keep_calls(&s.calls);
+            }
+            (before, s.calls.clone())
         });
         for c in &after {
             let was = before.iter().find(|b| b.id == c.id).map(|b| b.state);
@@ -136,13 +139,11 @@ impl Service {
                 println!("modem: a call: {}", c.state.map_or("over", CallState::word));
             }
         }
-        if after != before {
-            self.keep_calls(&after);
-        }
         self.fit_sound();
     }
 
-    /// Numbers are in this file, so it is private and in memory only.
+    /// Notes the calls before anyone hears of a change: after a restart each must still have the name the
+    /// app knows it by. Numbers are in this file, so it is private and in memory only.
     fn keep_calls(&self, calls: &[Call]) {
         let list: Vec<Value> = calls
             .iter()
@@ -180,8 +181,7 @@ impl Service {
                 state: Some(CallState::Active), // the first look puts this right
                 since: v["since"].as_i64().unwrap_or_else(now),
                 failed: false,
-                // Without a place in the modem's list it can't be found again, so it counts as over
-                index: Some(v["index"].as_u64().map_or(u8::MAX, |i| i as u8)),
+                index: v["index"].as_u64().map(|i| i as u8),
             })
             .collect();
     }
@@ -246,12 +246,16 @@ impl Service {
         } else if !self.state().voice {
             return Err(wrong("No service for calls"));
         }
-        if gave_up() {
+        // An emergency call goes out however long the radio took to come on
+        if !emergency && gave_up() {
             return Err(wrong("Not called"));
         }
         let call = Call::new(&number, false, CallState::Dialling, None);
         let id = call.id.clone();
-        self.change(|s| s.calls.push(call));
+        self.change(|s| {
+            s.calls.push(call);
+            self.keep_calls(&s.calls);
+        });
         // The call first: setting up its sound would only delay it
         let reply = self.typed.send(Command::Dial(&number));
         if reply == Reply::No {

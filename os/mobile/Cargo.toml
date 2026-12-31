@@ -6,8 +6,8 @@ members = [
     "crates/osmund-sound",
     "crates/osmund-telephony",
 ]
-# osmund-telephony has SQLite in it, which needs a C compiler for the target. Name it, or use --workspace,
-# to build it; plain builds stay free of C.
+# osmund-telephony and osmund-modemd have SQLite in them, which needs a C compiler for the target. Name them,
+# or use --workspace, to build them; plain builds stay free of C.
 default-members = ["crates/osmund-mobile"]
 
 [workspace.package]

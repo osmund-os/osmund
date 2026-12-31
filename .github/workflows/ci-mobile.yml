@@ -34,20 +34,22 @@ jobs:
         with:
           components: rustfmt, clippy
 
-      - name: Verify zero unsafe code in os/mobile
+      # Two files hold the kernel calls for the modem, its loop devices and the sound card. Nowhere else.
+      - name: Verify unsafe code stays in the two named files
         run: |
-          if grep -rnE '(^|[^[:alnum:]_])unsafe[[:space:]]*(\{|fn\b|impl\b|trait\b)' os/mobile/crates/; then
-            echo "ERROR: unsafe code is forbidden in os/mobile/crates" >&2
+          if grep -rnE '(^|[^[:alnum:]_])unsafe[[:space:]]*(\{|fn\b|impl\b|trait\b|extern\b)|allow\(unsafe_code\)' os/mobile/crates/ \
+              | grep -vE '^os/mobile/crates/(osmund-modemd|osmund-sound)/src/sys\.rs:'; then
+            echo "ERROR: unsafe code is forbidden in os/mobile/crates outside the two named files" >&2
             exit 1
           fi
 
-      - name: Check formatting (osmund-mobile)
-        run: cargo fmt --manifest-path os/mobile/Cargo.toml -p osmund-mobile -p osmund-telephony -- --check
+      - name: Check formatting
+        run: cargo fmt --manifest-path os/mobile/Cargo.toml -p osmund-mobile -p osmund-telephony -p osmund-modemd -p osmund-sound -- --check
 
       - name: Run Clippy (-D warnings)
         run: cargo clippy --manifest-path os/mobile/Cargo.toml --workspace --all-targets -- -D warnings
 
-      - name: Run osmund-mobile & osmund-telephony unit & integration tests
+      - name: Run unit & integration tests (the modem service against a pretend modem)
         run: cargo test --manifest-path os/mobile/Cargo.toml --workspace --all-targets
 
       - name: Validate device manifests, canonical theme parity, Liquid Glass QML, WebUSB, helpers & Wallet specs
