@@ -615,6 +615,28 @@ class OsmundWindowsTests(unittest.TestCase):
             self.assertEqual(mf["author"], "OSmund")
             self.assertTrue(mf["name"].startswith("OSmund "))
 
+    def test_real_flea_gui_discovery_wired_everywhere(self) -> None:
+        theme_rs = (
+            OS_WIN_ROOT / "rust/obuntu-win/obuntu-win-core/src/theme.rs"
+        ).read_text(encoding="utf-8")
+        self.assertIn("pub fn find_flea_gui_exe()", theme_rs)
+        self.assertIn("pub fn resolve_files_gui_exe()", theme_rs)
+
+        for rel in (
+            "rust/obuntu-win/obuntu-win-wm/src/win_wm.rs",
+            "rust/obuntu-win/obuntu-win-shell/src/win_shell.rs",
+            "rust/obuntu-win/obuntu-win/src/win_qml_bridge.rs",
+            "rust/obuntu-win/obuntu-win/src/win_ops.rs",
+            "rust/obuntu-win/obuntu-win/src/win_linux.rs",
+            "rust/obuntu-win/obuntu-win/src/win_ai.rs",
+        ):
+            src = (OS_WIN_ROOT / rel).read_text(encoding="utf-8")
+            self.assertIn(
+                "resolve_files_gui_exe",
+                src,
+                f"{rel} must use obuntu_win_core::theme::resolve_files_gui_exe()",
+            )
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

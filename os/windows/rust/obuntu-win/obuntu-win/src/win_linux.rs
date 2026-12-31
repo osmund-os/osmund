@@ -966,13 +966,12 @@ pub fn run_native_linux_cmd(cmd: &str, args: &[String]) -> Result<(), String> {
         }
         "flea" => {
             let flea_cli = bin_dir.join("flea.exe");
-            let flea_gui = bin_dir.join("flea-gui.exe");
-            let exe = if args.is_empty() && flea_gui.is_file() {
-                flea_gui
+            let exe = if args.is_empty() {
+                obuntu_win_core::theme::resolve_files_gui_exe()
             } else if flea_cli.is_file() {
                 flea_cli
             } else {
-                bin_dir.join("obuntu-win-files.exe")
+                obuntu_win_core::theme::resolve_files_gui_exe()
             };
             if args.is_empty() {
                 let _ = Command::new(exe).spawn();
