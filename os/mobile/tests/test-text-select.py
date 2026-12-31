@@ -420,7 +420,46 @@ def reading(ph):
     ph.picture("ask")
 
 
-SCENES = (address, words, links, number, box, password, reading)
+def scrolling(ph):
+    f = ph.finger
+    (ph.tmp / "messages").write_text(json.dumps(MESSAGES * 4 + [(False, "The end of zebra it")] + MESSAGES))
+    ph.call("thread")
+    was = ph.where("zebra")["a"]
+    time.sleep(0.6)
+    was = ph.where("zebra")["a"]
+    # A finger that starts on words and moves scrolls, and picks nothing, however long it stays
+    f.move(100, 600)
+    f.button(True)
+    ph.slide(100, 600, [(100, 700)])
+    time.sleep(0.6)
+    f.button(False)
+    time.sleep(0.2)
+    now = ph.where("zebra")["a"]
+    assert now[1] > was[1] + 80 and not ph.picked()["on"], (was, now, ph.picked())
+    # With words picked, a drag beside them scrolls and keeps them
+    ph.hold(*now)
+    before = ph.until(ph.picked, lambda p: p.get("text") == "zebra")
+    ph.hold(420, 500, [(420, 460)], rest=0.05)
+    after = ph.picked()
+    assert after["on"] and after["text"] == "zebra" and after["from"][1] < before["from"][1] - 25, (before, after)
+    # A handle at the edge brings the page along
+    x, y, h = after["from"]
+    ios = ph.style == "ios"
+    f.move(x - 8, y - 6 if ios else y + h + 14)
+    f.button(True)
+    ph.slide(x - 8, y - 6 if ios else y + h + 14, [(20, 130)])
+    time.sleep(0.5)
+    f.button(False)
+    p = ph.until(ph.picked, lambda p: p["phase"] == "")
+    assert p["to"][1] > after["to"][1] + 40, (after, p)
+    assert p["text"].endswith("zebra") and p["text"].startswith("The end"), p
+    ph.outside()
+    ph.call("page", "links")
+    time.sleep(0.6)
+    ph.picture("maps-and-email")
+
+
+SCENES = (address, words, links, number, box, password, reading, scrolling)
 
 
 def play(job):

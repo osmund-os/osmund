@@ -18,5 +18,7 @@ user_pref("browser.startup.homepage", "$url");
 user_pref("browser.startup.page", 1);
 user_pref("browser.sessionstore.resume_from_crash", false);
 J
-echo '#navigator-toolbox { display: none !important; }' > "$dir/chrome/userChrome.css"
+rm -f "$dir/chrome/userChrome.css"
+"${0%/*}/firefox-touch" "$dir"
+echo '#navigator-toolbox { display: none !important; }' >> "$dir/chrome/userChrome.css"
 exec firefox --profile "$dir" --name "$name" --no-remote "$url"

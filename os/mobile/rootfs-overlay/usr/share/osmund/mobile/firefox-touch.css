@@ -1,0 +1,13 @@
+/* OSmund: Firefox's menus for a finger. Written again at each start; take this line out to keep your own.
+   Rows are tall enough to hit, and what is no use on a phone is left out. */
+menupopup > menuitem, menupopup > menu { min-height: 54px !important; font-size: 17px !important; }
+#context-navigation > menuitem { min-width: 56px !important; }
+/* A held finger opens the menu just before the word under it is picked, so Copy would be missing. By the time it
+   is tapped there is something to copy. */
+#context-copy { display: flex !important; }
+#context-copy label, #context-copy { color: MenuText !important; }
+#context-undo, #context-redo, #context-delete, #context-sep-undo, #context-sep-redo,
+#context-ask-chat, #context-sep-ai, #context-openlinkinsplitview, #context-openlinkinusercontext-menu, #context-openlink,
+#context-previewlink, #context-stripOnShareLink, #context-viewsource, #context-inspect, #context-inspect-a11y, #inspect-separator,
+#context-take-screenshot, #context-sep-screenshots, #context-sep-viewsource, #spell-check-enabled, #spell-separator,
+#context-move-section, #context-sep-navigation { display: none !important; }

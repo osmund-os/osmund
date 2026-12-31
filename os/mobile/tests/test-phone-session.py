@@ -128,8 +128,25 @@ def test_numbers_and_texts_stay_out_of_the_process_list():
         assert "execDetached" not in text
     # Text from strangers is never read as rich text, which could fetch pictures
     messages = (panels / "PhoneMessages.qml").read_text()
-    said = messages[messages.index("id: said"):]
+    assert "PhoneText {\n                            id: said" in messages
+    said = (REPO / "core/ui/quickshell/controls/PhoneText.qml").read_text()
+    said = said[said.index("id: said"):]
     assert "textFormat: Text.PlainText" in said[:said.index("}")]
+
+
+def test_picked_text_does_nothing_by_itself():
+    qml = REPO / "core/ui/quickshell"
+    session = (qml / "phone-session.qml").read_text()
+    act = session[session.index("function wordsAct("):session.index("function openLink(")]
+    # A number is filled in, never dialled, and no text is sent
+    assert "dialerPanel.fill(v)" in act and "root.writeTo(v)" in act and not re.search(r"\.dial\(|\.send\(|\.save\(|sms|cmd: \"(?!page)", act), act
+    assert "if (root.locked) return;" in act
+    assert "act.warnings.length === 0" in act, "a link with something wrong asks first"
+    select = (qml / "controls/PhoneSelect.qml").read_text()
+    assert "box.editable && !box.secret" in select and "if (marks.picked && !box.secret) out.push({ id: \"copy-picked\"" in select, "a password is never copied"
+    for name in ("PhoneText", "PhoneSelect", "PhoneWords", "PhoneEntry", "EditLine", "PhoneClip"):
+        text = (qml / f"controls/{name}.qml").read_text()
+        assert "execDetached" not in text and set(re.findall(r"command: (\[.*?\])", text)) <= {'["wl-copy", "--type", "text/plain;charset=utf-8"]', '["wl-paste", "--no-newline", "--type", "text"]'}, name
 
 
 if __name__ == "__main__":
