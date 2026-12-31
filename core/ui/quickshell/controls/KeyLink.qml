@@ -23,6 +23,7 @@ Item {
     property bool secret: false
     property bool caps: false
     property var words: []
+    property bool feel: false          // a key can be felt or heard, so the program is told when one goes down
     property bool fixing: false        // a space puts the first word in place of what was typed
     property string typed: ""
 
@@ -33,6 +34,8 @@ Item {
     // isn't among them. Theme.keysClips() says when any of it changed
     property var clips: []
     property string clip: ""
+    // A pulse of the vibrator for any touch: at most 60 ms and 60 percent, and nothing on a phone without one
+    function buzz(ms, strength) { link.send({ op: "buzz", ms: ms, strength: strength }); }
     function copy(text, secret) { link.send({ op: "copy", text: text, secret: secret === true }); }
     // Into what is typed into now: a program, or the box of the keyboard that shows
     function paste(text) { link.send(text === undefined ? { op: "paste" } : { op: "paste", text: text }); }
@@ -68,6 +71,7 @@ Item {
         link.secret = s.private;
         link.caps = s.caps;
         link.fixing = s.fixing;
+        link.feel = s.feel === true;
         link.typed = s.typed;
         if (s.words.join("\n") !== link.words.join("\n")) link.words = s.words;
         link.asked = s.asked;

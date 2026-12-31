@@ -71,6 +71,13 @@ pub enum Op {
     Covers {
         points: u32,
     },
+    /// A key went down: what Settings wants felt and heard
+    Down,
+    /// A pulse for any other touch in the shell, within hard limits: at most 60 ms and 60 percent
+    Buzz {
+        ms: u32,
+        strength: u32,
+    },
     /// A finger was somewhere else on the screen, so the cursor may be too
     Moved,
     /// Back to the programs
@@ -120,6 +127,8 @@ pub struct State {
     pub enter: String,
     pub lines: bool,
     pub private: bool,
+    /// Keys can be felt or heard, so the shell says when one goes down
+    pub feel: bool,
     #[serde(flatten)]
     pub shown: Shown,
     /// The number of the last thing that was done
@@ -160,6 +169,8 @@ pub struct Places {
     /// For osmund-mobile-keys: whether typing is wanted, and where the keyboard is
     pub wanted: PathBuf,
     pub settings: PathBuf,
+    /// What /usr/lib/osmund/volume keeps
+    pub volume: PathBuf,
     pub learned: PathBuf,
 }
 
@@ -175,6 +186,7 @@ impl Places {
             queue: PathBuf::from(env::var_os("XDG_RUNTIME_DIR")?).join("keyboard-queue.json"),
             wanted: PathBuf::from(env::var_os("XDG_RUNTIME_DIR")?).join("keys.json"),
             settings: dir("XDG_CONFIG_HOME", ".config").join("osmund/keyboard.json"),
+            volume: dir("XDG_CONFIG_HOME", ".config").join("osmund/volume"),
             learned: dir("XDG_DATA_HOME", ".local/share").join("osmund/keyboard/learned.json"),
         })
     }
