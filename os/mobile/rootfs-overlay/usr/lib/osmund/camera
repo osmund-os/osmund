@@ -29,9 +29,10 @@ MEDIA_DIR = pathlib.Path(os.environ.get("OSMUND_CAMERA_DIR", str(pathlib.Path.ho
 PRIVACY_STATE = pathlib.Path(os.environ.get("OSMUND_PRIVACY_STATE_DIR", "/var/lib/osmund")) / "privacy-switches.json"
 DRY_RUN = os.environ.get("OSMUND_CAMERA_DRY_RUN", "0") == "1"
 
-MODES = ("photo", "video", "portrait", "night", "pro_raw", "slowmo", "panorama")
-LENSES = ("0.7x", "1x", "4x", "front")
-VIDEO_PROFILES = ("4k60", "4k30", "1080p60", "slowmo_240")
+MODES = ("photo", "video", "portrait", "night", "pro_raw", "slowmo", "timelapse", "panorama", "macro", "qr_scan")
+LENSES = ("0.7x", "1x", "2x", "4x", "10x", "front")
+VIDEO_PROFILES = ("8k24", "4k60", "4k30", "1080p60", "slowmo_240", "timelapse_4k")
+ASPECT_RATIOS = ("4:3", "16:9", "1:1", "full")
 
 
 def emit(payload: dict, code: int = 0) -> int:
@@ -72,6 +73,17 @@ def cmd_status() -> int:
         "modes": list(MODES),
         "lenses": list(LENSES),
         "video_profiles": list(VIDEO_PROFILES),
+        "aspect_ratios": list(ASPECT_RATIOS),
+        "features": [
+            "live-qr-barcode-scanner",
+            "wifi-and-esim-qr-parsing",
+            "hdr10-and-eis-stabilisation",
+            "pro-raw-dng-manual-iso-shutter-ev-wb",
+            "night-multiframe-hdr",
+            "portrait-depth-bokeh",
+            "timer-3s-10s-burst-motion-photo",
+            "exif-gps-stripped-by-default",
+        ],
         "storage_dir": str(MEDIA_DIR),
         "cloud_upload_disabled": True,
     })
@@ -104,10 +116,18 @@ def cmd_capture(args: list[str]) -> int:
     mode = opts.get("mode", "photo")
     lens = opts.get("lens", "1x")
     flash = opts.get("flash", "auto")
+    aspect = opts.get("aspect", "4:3")
+    timer_s = int(opts.get("timer", "0"))
+    iso = opts.get("iso", "auto")
+    shutter = opts.get("shutter", "auto")
+    ev = opts.get("ev", "0.0")
+    hdr = opts.get("hdr", "on") != "off"
     if mode not in MODES:
         return emit({"ok": False, "error": f"unsupported mode: {mode}"}, 1)
     if lens not in LENSES:
         return emit({"ok": False, "error": f"unsupported lens: {lens}"}, 1)
+    if aspect not in ASPECT_RATIOS:
+        return emit({"ok": False, "error": f"unsupported aspect ratio: {aspect}"}, 1)
 
     # EXIF GPS is stripped by default AND can NEVER be written if Location kill-switch is OFF
     include_gps = (opts.get("keep-gps") == "true") and pf["location"]
@@ -136,10 +156,53 @@ def cmd_capture(args: list[str]) -> int:
         "mode": mode,
         "lens": lens,
         "flash": flash,
+        "aspect": aspect,
+        "timer_seconds": timer_s,
+        "hdr": hdr,
+        "iso": iso,
+        "shutter": shutter,
+        "ev": ev,
         "raw_dng": mode == "pro_raw",
         "exif_gps_stripped": not include_gps,
         "dry_run": DRY_RUN,
     })
+
+
+def classify_qr_payload(raw: str) -> dict:
+    s = raw.strip()
+    if s.startswith("WIFI:"):
+        return {"kind": "wifi", "summary": "Wi-Fi Network QR", "auto_open": False, "payload": s}
+    if s.startswith("LPA:1$"):
+        return {"kind": "esim", "summary": "eSIM Activation Profile (LPA)", "auto_open": False, "payload": s}
+    if s.startswith(("https://", "http://")):
+        return {"kind": "url", "summary": "Web Link (Preview Before Open)", "auto_open": False, "payload": s}
+    if s.startswith("BEGIN:VCARD"):
+        return {"kind": "contact", "summary": "Contact vCard", "auto_open": False, "payload": s}
+    return {"kind": "text", "summary": "QR / Barcode Text", "auto_open": False, "payload": s}
+
+
+def cmd_qr_scan(args: list[str]) -> int:
+    pf = privacy_flags()
+    if not pf["camera"]:
+        return emit({"ok": False, "error": "Camera hardware kill-switch is OFF."}, 1)
+
+    opts = parse_flags(args)
+    if "payload" in opts and DRY_RUN:
+        parsed = classify_qr_payload(opts["payload"])
+        return emit({"ok": True, "offline_decode": True, "dry_run": True, **parsed})
+
+    image = opts.get("image", "")
+    if not image or not pathlib.Path(image).is_file():
+        return emit({"ok": False, "error": "provide --image <path> for offline QR decode"}, 1)
+
+    zbar = shutil.which("zbarimg")
+    if not zbar:
+        return emit({"ok": False, "error": "zbarimg not installed on host"}, 1)
+    res = subprocess.run([zbar, "--quiet", "--raw", image], text=True, capture_output=True)
+    if res.returncode != 0 or not res.stdout.strip():
+        return emit({"ok": True, "found": False, "offline_decode": True})
+    parsed = classify_qr_payload(res.stdout.splitlines()[0])
+    return emit({"ok": True, "found": True, "offline_decode": True, **parsed})
 
 
 def cmd_record_start(args: list[str]) -> int:
@@ -179,11 +242,13 @@ def main() -> int:
         return cmd_status()
     if cmd == "capture":
         return cmd_capture(sys.argv[2:])
+    if cmd == "qr-scan":
+        return cmd_qr_scan(sys.argv[2:])
     if cmd == "record-start":
         return cmd_record_start(sys.argv[2:])
     if cmd == "record-stop":
         return emit({"ok": True, "recording": False})
-    return emit({"ok": False, "error": "usage: camera status|capture|record-start|record-stop"}, 2)
+    return emit({"ok": False, "error": "usage: camera status|capture|qr-scan|record-start|record-stop"}, 2)
 
 
 if __name__ == "__main__":

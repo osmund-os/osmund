@@ -305,15 +305,24 @@ def test_privacy_switches_and_camera_helpers() -> None:
         st = json.loads(subprocess.check_output([str(PRIVACY_SWITCHES), "status"], text=True, env=env))
         assert st["ok"] is True and st["camera"] is True and st["microphone"] is True and st["location"] is False
 
-        # Capture RAW DNG photo with EXIF GPS stripped by default
+        # Capture Pro RAW DNG photo with manual ISO/EV/timer & EXIF GPS stripped by default
         cap = json.loads(
             subprocess.check_output(
-                [str(CAMERA), "capture", "--mode", "pro_raw", "--lens", "4x"],
+                [str(CAMERA), "capture", "--mode", "pro_raw", "--lens", "4x", "--aspect", "16:9", "--timer", "3", "--iso", "400", "--ev", "-0.5"],
                 text=True, env=env,
             )
         )
         assert cap["ok"] is True and cap["raw_dng"] is True and cap["exif_gps_stripped"] is True
+        assert cap["aspect"] == "16:9" and cap["timer_seconds"] == 3 and cap["iso"] == "400"
         assert pathlib.Path(cap["path"]).is_file()
+
+        # Built-in offline QR scanner classifies Wi-Fi, eSIM LPA, and URLs safely (auto_open=False)
+        qr_wifi = json.loads(subprocess.check_output([str(CAMERA), "qr-scan", "--payload", "WIFI:T:WPA;S:OSmund;P:secret;;"], text=True, env=env))
+        assert qr_wifi["ok"] is True and qr_wifi["kind"] == "wifi" and qr_wifi["auto_open"] is False
+        qr_esim = json.loads(subprocess.check_output([str(CAMERA), "qr-scan", "--payload", "LPA:1$smdp.uk$MATCHING-ID"], text=True, env=env))
+        assert qr_esim["ok"] is True and qr_esim["kind"] == "esim" and qr_esim["auto_open"] is False
+        qr_url = json.loads(subprocess.check_output([str(CAMERA), "qr-scan", "--payload", "https://osmund.uk/mobile/"], text=True, env=env))
+        assert qr_url["ok"] is True and qr_url["kind"] == "url" and qr_url["auto_open"] is False
 
         # Kill Microphone -> 4K60 video records silently (audio_recorded == False)
         mic_off = json.loads(subprocess.check_output([str(PRIVACY_SWITCHES), "set", "microphone", "off"], text=True, env=env))

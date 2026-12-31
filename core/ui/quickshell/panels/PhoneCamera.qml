@@ -15,15 +15,22 @@ Rectangle {
     signal closeRequested()
 
     property string helper: Quickshell.env("OSMUND_CAMERA_HELPER") || "/usr/lib/osmund/camera"
-    property string mode: "photo"           // photo | video | portrait | night | pro_raw | slowmo
-    property string lens: "1x"              // 0.7x | 1x | 4x | front
-    property string flash: "auto"           // auto | on | off
+    property string mode: "photo"           // photo | video | portrait | night | pro_raw | slowmo | timelapse | panorama | macro | qr_scan
+    property string lens: "1x"              // 0.7x | 1x | 2x | 4x | front
+    property string flash: "auto"           // auto | on | off | torch
+    property string aspect: "4:3"           // 4:3 | 16:9 | 1:1 | full
+    property int timerSeconds: 0            // 0 | 3 | 10
+    property bool hdrOn: true
+    property bool eisOn: true
     property bool showGrid: true
     property bool stripGps: true
+    property string proIso: "auto"
+    property string proEv: "0.0"
+    property string qrDetected: ""
     property bool cameraAllowed: true
     property bool micAllowed: true
     property bool recording: false
-    property string statusLine: "libcamera · 50MP GN1 · EXIF GPS Stripped"
+    property string statusLine: "libcamera · 50MP GN1 · HDR+ · QR Ready · EXIF GPS Stripped"
 
     Component.onCompleted: statusProc.running = true
 
@@ -59,7 +66,7 @@ Rectangle {
     }
     Process {
         id: captureProc
-        command: [cam.helper, "capture", "--mode", cam.mode, "--lens", cam.lens, "--flash", cam.flash]
+        command: [cam.helper, "capture", "--mode", cam.mode, "--lens", cam.lens, "--flash", cam.flash, "--aspect", cam.aspect, "--timer", String(cam.timerSeconds), "--iso", cam.proIso, "--ev", cam.proEv, "--hdr", cam.hdrOn ? "on" : "off"]
         stdout: StdioCollector { id: capOut }
         onExited: (code, status) => {
             try {
@@ -104,21 +111,30 @@ Rectangle {
         width: parent.width - 28
         spacing: 12
 
-        // Top controls (Flash, Grid, EXIF Privacy, Done)
+        // Top flagship controls (Flash, Timer, Aspect, HDR, Done)
         Row {
             width: parent.width
-            spacing: 8
+            spacing: 6
             ObButton {
                 semanticId: "cam-flash"
-                text: "Flash: " + cam.flash
-                onClicked: cam.flash = cam.flash === "auto" ? "on" : cam.flash === "on" ? "off" : "auto"
+                text: "⚡" + cam.flash
+                onClicked: cam.flash = cam.flash === "auto" ? "on" : cam.flash === "on" ? "off" : cam.flash === "off" ? "torch" : "auto"
             }
             ObButton {
-                semanticId: "cam-grid"
-                text: cam.showGrid ? "Grid: On" : "Grid: Off"
-                onClicked: cam.showGrid = !cam.showGrid
+                semanticId: "cam-timer"
+                text: cam.timerSeconds === 0 ? "⏱Off" : ("⏱" + cam.timerSeconds + "s")
+                onClicked: cam.timerSeconds = cam.timerSeconds === 0 ? 3 : cam.timerSeconds === 3 ? 10 : 0
             }
-            Item { width: Math.max(4, parent.width - 260); height: 1 }
+            ObButton {
+                semanticId: "cam-aspect"
+                text: cam.aspect
+                onClicked: cam.aspect = cam.aspect === "4:3" ? "16:9" : cam.aspect === "16:9" ? "1:1" : "4:3"
+            }
+            ObButton {
+                semanticId: "cam-hdr"
+                text: cam.hdrOn ? "HDR+" : "SDR"
+                onClicked: cam.hdrOn = !cam.hdrOn
+            }
             ObButton { semanticId: "cam-close"; text: "Done"; onClicked: cam.closeRequested() }
         }
 
@@ -188,24 +204,25 @@ Rectangle {
             }
         }
 
-        // Mode Carousel (Night · Portrait · Photo · Video · Pro RAW · Slow-Mo)
+        // Flagship Mode Carousel (QR · Night · Portrait · Photo · 4K60 · Pro RAW · Slow-Mo)
         Row {
             anchors.horizontalCenter: parent.horizontalCenter
-            spacing: 6
+            spacing: 4
             Repeater {
                 model: [
+                    { id: "qr_scan", label: "QR" },
                     { id: "night", label: "Night" },
                     { id: "portrait", label: "Portrait" },
                     { id: "photo", label: "Photo" },
                     { id: "video", label: "4K60" },
-                    { id: "pro_raw", label: "Pro RAW" },
-                    { id: "slowmo", label: "Slow-Mo" }
+                    { id: "pro_raw", label: "Pro" },
+                    { id: "slowmo", label: "Slow" }
                 ]
                 delegate: Rectangle {
                     required property var modelData
-                    width: 58
-                    height: 32
-                    radius: 16
+                    width: 48
+                    height: 30
+                    radius: 15
                     color: cam.mode === modelData.id ? Theme.c.accent : Theme.c.surface
                     Text {
                         anchors.centerIn: parent
