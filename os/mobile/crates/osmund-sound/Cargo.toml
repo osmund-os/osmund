@@ -1,0 +1,19 @@
+[package]
+name = "osmund-sound"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+homepage.workspace = true
+repository.workspace = true
+description = "Starts the Pixel 6 Pro's sound processor and its two speaker amplifiers, and keeps the amplifiers muted unless their protection works."
+
+[dependencies]
+nix = { version = "0.31", features = ["poll", "signal"] }
+serde_json = "1"
+
+[dev-dependencies]
+tempfile = "3"
+
+# The sound card's kernel calls live in src/sys.rs, the only file here that may use unsafe.
+[lints.rust]
+unsafe_code = "deny"

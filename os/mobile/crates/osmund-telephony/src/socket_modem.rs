@@ -1,5 +1,5 @@
-//! A temporary peer for [`Modem`]: a service on a Unix socket that takes one JSON request per line and
-//! gives one JSON reply per line. It goes when OSmund's own modem service takes over.
+//! OSmund's modem service (`osmund-modemd`), on a Unix socket: one JSON request per line, one JSON reply per
+//! line.
 
 use std::env;
 use std::io::{BufRead, BufReader, ErrorKind, Write};
@@ -12,28 +12,38 @@ use serde_json::{json, Value};
 use crate::modem::{Call, CallState, IncomingText, Modem, Sent, Sim, Sound, Status};
 use crate::{now, said, Problem, Result};
 
+/// The modem service, and the test service it replaces while a phone still runs that one.
+const PLACES: [&str; 2] = ["/run/osmund-modem/socket", "/run/omamobile-sit/socket"];
+
 pub struct SocketModem {
-    path: PathBuf,
+    /// The first one that answers is used
+    places: Vec<PathBuf>,
 }
 
 impl SocketModem {
     pub fn from_env() -> Self {
-        let path = env::var_os("OSMUND_MODEM_SOCKET")
-            .unwrap_or_else(|| "/run/omamobile-sit/socket".into());
-        Self { path: path.into() }
+        match env::var_os("OSMUND_MODEM_SOCKET") {
+            Some(path) => Self::at(vec![path.into()]),
+            None => Self::at(PLACES.map(PathBuf::from).to_vec()),
+        }
+    }
+
+    pub fn at(places: Vec<PathBuf>) -> Self {
+        Self { places }
     }
 
     fn connect(&self, wait: u64) -> Result<UnixStream> {
-        let line = UnixStream::connect(&self.path).map_err(|e| {
-            Problem::NoModem(
-                if e.kind() == ErrorKind::PermissionDenied {
-                    "This user is not allowed to use the modem"
-                } else {
-                    "No modem"
-                }
-                .into(),
-            )
-        })?;
+        let mut why = "No modem";
+        let line = self.places.iter().find_map(|path| {
+            UnixStream::connect(path)
+                .map_err(|e| {
+                    if e.kind() == ErrorKind::PermissionDenied {
+                        why = "This user is not allowed to use the modem";
+                    }
+                })
+                .ok()
+        });
+        let line = line.ok_or_else(|| Problem::NoModem(why.into()))?;
         let wait = Some(Duration::from_secs(wait));
         if line.set_read_timeout(wait).is_err() || line.set_write_timeout(wait).is_err() {
             return Err(Problem::NoModem("No modem".into()));
@@ -258,7 +268,24 @@ fn seconds(stamp: &str) -> Option<i64> {
 
 #[cfg(test)]
 mod tests {
-    use super::seconds;
+    use super::*;
+    use std::os::unix::net::UnixListener;
+
+    #[test]
+    fn the_first_service_that_answers_is_used() {
+        let dir = env::temp_dir().join(format!("osmund-sockets-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (new, old) = (dir.join("new"), dir.join("old"));
+        let modem = SocketModem::at(vec![new.clone(), old.clone()]);
+        assert!(modem.connect(1).is_err());
+        let first = UnixListener::bind(&old).unwrap();
+        assert!(modem.connect(1).is_ok());
+        first.accept().unwrap();
+        let second = UnixListener::bind(&new).unwrap();
+        assert!(modem.connect(1).is_ok());
+        second.accept().unwrap();
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn times_are_read_with_their_zone() {

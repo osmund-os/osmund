@@ -1,6 +1,6 @@
 //! What the rest of this crate needs from a modem, and nothing about how it is reached.
 //!
-//! OSmund's own modem service will implement [`Modem`]. Until then `socket_modem` talks to a stand-in.
+//! `socket_modem` reaches OSmund's modem service through [`Modem`].
 
 use crate::Result;
 

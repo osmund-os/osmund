@@ -2,6 +2,8 @@
 resolver = "2"
 members = [
     "crates/osmund-mobile",
+    "crates/osmund-modemd",
+    "crates/osmund-sound",
     "crates/osmund-telephony",
 ]
 # osmund-telephony has SQLite in it, which needs a C compiler for the target. Name it, or use --workspace,
