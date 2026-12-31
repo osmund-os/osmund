@@ -14,7 +14,9 @@ use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
-use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpListener, TcpStream, ToSocketAddrs};
+use std::net::{
+    IpAddr, Ipv4Addr, Ipv6Addr, Shutdown, SocketAddr, TcpListener, TcpStream, ToSocketAddrs,
+};
 use std::path::{Path, PathBuf};
 use std::thread;
 use std::time::Duration;
@@ -351,35 +353,102 @@ pub fn serve_egress_proxy(
     Ok((bound_port, handled))
 }
 
-fn handle_proxy_client(client: &mut TcpStream, policy: &EgressPolicy) -> Result<(), String> {
-    let timeout = Some(Duration::from_secs(10));
-    let _ = client.set_read_timeout(timeout);
-    let _ = client.set_write_timeout(timeout);
+/// What the proxy needs of a connection, so it can listen on a port or on a Unix socket.
+pub(crate) trait ProxyStream: Read + Write + Send + Sized + 'static {
+    fn twin(&self) -> std::io::Result<Self>;
+    fn wait_at_most(&self, time: Option<Duration>);
+    fn no_more_writes(&self);
+}
 
-    let cloned = client.try_clone().map_err(|e| e.to_string())?;
-    let mut reader = BufReader::new(cloned);
-    let mut request_line = String::new();
-    let n = reader
-        .read_line(&mut request_line)
-        .map_err(|e| e.to_string())?;
-    if n == 0 {
-        return Ok(());
+impl ProxyStream for TcpStream {
+    fn twin(&self) -> std::io::Result<Self> {
+        self.try_clone()
+    }
+    fn wait_at_most(&self, time: Option<Duration>) {
+        let _ = self.set_read_timeout(time);
+        let _ = self.set_write_timeout(time);
+    }
+    fn no_more_writes(&self) {
+        let _ = self.shutdown(Shutdown::Write);
+    }
+}
+
+#[cfg(unix)]
+impl ProxyStream for std::os::unix::net::UnixStream {
+    fn twin(&self) -> std::io::Result<Self> {
+        self.try_clone()
+    }
+    fn wait_at_most(&self, time: Option<Duration>) {
+        let _ = self.set_read_timeout(time);
+        let _ = self.set_write_timeout(time);
+    }
+    fn no_more_writes(&self) {
+        let _ = self.shutdown(Shutdown::Write);
+    }
+}
+
+/// Longest request line or header, and most headers, before a client is turned away.
+const MAX_HEAD_LINE: u64 = 16 * 1024;
+const MAX_HEADERS: usize = 100;
+
+/// Carries bytes both ways until both sides are done. `from` is `a`'s reading half, which may
+/// already hold bytes that came in with the request.
+pub(crate) fn join_streams<A: ProxyStream, B: ProxyStream>(
+    mut from: impl Read + Send + 'static,
+    a: &A,
+    b: &B,
+) -> Result<(), String> {
+    let mut to_b = b.twin().map_err(|e| e.to_string())?;
+    let mut from_b = b.twin().map_err(|e| e.to_string())?;
+    let mut to_a = a.twin().map_err(|e| e.to_string())?;
+    let up = thread::spawn(move || {
+        let _ = std::io::copy(&mut from, &mut to_b);
+        to_b.no_more_writes();
+    });
+    let _ = std::io::copy(&mut from_b, &mut to_a);
+    to_a.no_more_writes();
+    let _ = up.join();
+    Ok(())
+}
+
+/// Answers one request. `Ok(Some(host))` names a host that was refused.
+pub(crate) fn handle_proxy_client<S: ProxyStream>(
+    client: &mut S,
+    policy: &EgressPolicy,
+) -> Result<Option<String>, String> {
+    client.wait_at_most(Some(Duration::from_secs(10)));
+    let mut reader = BufReader::new(client.twin().map_err(|e| e.to_string())?);
+    let head_line = |reader: &mut BufReader<S>| -> Result<String, String> {
+        let mut line = String::new();
+        reader
+            .by_ref()
+            .take(MAX_HEAD_LINE)
+            .read_line(&mut line)
+            .map_err(|e| e.to_string())?;
+        if line.len() as u64 >= MAX_HEAD_LINE {
+            return Err("request head too long".into());
+        }
+        Ok(line)
+    };
+    let request_line = head_line(&mut reader)?;
+    if request_line.is_empty() {
+        return Ok(None);
     }
     let parts: Vec<&str> = request_line.split_whitespace().collect();
-    if parts.len() < 3 {
+    if parts.len() != 3 {
         let _ = write_http_error(client, 400, "Bad Request", "malformed HTTP request line");
-        return Ok(());
+        return Ok(None);
     }
-    let method = parts[0];
-    let target = parts[1];
-    let version = parts[2];
+    let (method, target, version) = (parts[0], parts[1], parts[2]);
 
     let mut headers = Vec::new();
     loop {
-        let mut line = String::new();
-        let rn = reader.read_line(&mut line).map_err(|e| e.to_string())?;
-        if rn == 0 || line == "\r\n" || line == "\n" {
+        let line = head_line(&mut reader)?;
+        if line.is_empty() || line == "\r\n" || line == "\n" {
             break;
+        }
+        if headers.len() == MAX_HEADERS {
+            return Err("too many headers".into());
         }
         headers.push(line);
     }
@@ -388,29 +457,26 @@ fn handle_proxy_client(client: &mut TcpStream, policy: &EgressPolicy) -> Result<
         Ok(a) => a,
         Err(decision) => {
             let _ = write_http_error(client, 403, "Forbidden", &decision.to_json());
-            return Ok(());
+            return Ok(Some(format!("{}:{}", decision.host, decision.port)));
         }
+    };
+    let Some(mut upstream) = addrs
+        .iter()
+        .find_map(|a| TcpStream::connect_timeout(a, Duration::from_secs(5)).ok())
+    else {
+        let _ = write_http_error(client, 502, "Bad Gateway", "the server did not answer");
+        return Ok(None);
     };
 
     if method.eq_ignore_ascii_case("CONNECT") {
-        let upstream = TcpStream::connect_timeout(&addrs[0], Duration::from_secs(5))
-            .map_err(|e| format!("upstream connect failed: {e}"))?;
         client
             .write_all(b"HTTP/1.1 200 Connection Established\r\n\r\n")
+            .and_then(|()| client.flush())
             .map_err(|e| e.to_string())?;
-        client.flush().map_err(|e| e.to_string())?;
-
-        let mut c_read = client.try_clone().map_err(|e| e.to_string())?;
-        let mut u_write = upstream.try_clone().map_err(|e| e.to_string())?;
-        let mut u_read = upstream;
-        let mut c_write = client.try_clone().map_err(|e| e.to_string())?;
-
-        let t1 = thread::spawn(move || {
-            let _ = std::io::copy(&mut c_read, &mut u_write);
-        });
-        let _ = std::io::copy(&mut u_read, &mut c_write);
-        let _ = t1.join();
-        return Ok(());
+        // A tunnel may be quiet for minutes, as when a model thinks
+        client.wait_at_most(None);
+        join_streams(reader, client, &upstream)?;
+        return Ok(None);
     }
 
     // Plain HTTP proxy forwarding with origin-scoped credential injection
@@ -421,15 +487,10 @@ fn handle_proxy_client(client: &mut TcpStream, policy: &EgressPolicy) -> Result<
         .and_then(|rest| rest.find('/').map(|idx| &rest[idx..]))
         .unwrap_or("/");
 
-    let mut upstream = TcpStream::connect_timeout(&addrs[0], Duration::from_secs(5))
-        .map_err(|e| format!("upstream connect failed: {e}"))?;
-    let _ = upstream.set_read_timeout(timeout);
-    let _ = upstream.set_write_timeout(timeout);
-
     let mut out_req = format!("{method} {path} {version}\r\n");
     for h in &headers {
         let lower = h.to_ascii_lowercase();
-        if lower.starts_with("proxy-connection:") {
+        if lower.starts_with("proxy-connection:") || lower.starts_with("connection:") {
             continue;
         }
         out_req.push_str(h);
@@ -440,31 +501,42 @@ fn handle_proxy_client(client: &mut TcpStream, policy: &EgressPolicy) -> Result<
             let _ = write!(out_req, "{}: {}\r\n", cred.header_name, cred.header_value);
         }
     }
-    out_req.push_str("\r\n");
-
+    // One request to a connection: a second one could be meant for another host
+    out_req.push_str("Connection: close\r\n\r\n");
     upstream
         .write_all(out_req.as_bytes())
+        .and_then(|()| upstream.flush())
         .map_err(|e| e.to_string())?;
-    upstream.flush().map_err(|e| e.to_string())?;
 
-    let mut resp_buf = [0u8; 8192];
-    loop {
-        match upstream.read(&mut resp_buf) {
-            Ok(0) => break,
-            Ok(k) => {
-                client
-                    .write_all(&resp_buf[..k])
-                    .map_err(|e| e.to_string())?;
-            }
-            Err(_) => break,
-        }
-    }
+    // The body goes up while the answer comes down
+    let body = headers
+        .iter()
+        .filter_map(|h| h.split_once(':'))
+        .find(|(k, _)| k.eq_ignore_ascii_case("content-length"))
+        .and_then(|(_, v)| v.trim().parse::<u64>().ok());
+    let chunked = headers
+        .iter()
+        .any(|h| h.to_ascii_lowercase().starts_with("transfer-encoding:"));
+    client.wait_at_most(Some(Duration::from_secs(120)));
+    let mut to_server = upstream.twin().map_err(|e| e.to_string())?;
+    let up = thread::spawn(move || {
+        let _ = match body {
+            Some(n) => std::io::copy(&mut reader.take(n), &mut to_server),
+            None if chunked => std::io::copy(&mut reader, &mut to_server),
+            None => Ok(0),
+        };
+    });
+    let _ = std::io::copy(&mut upstream, client);
     let _ = client.flush();
-    Ok(())
+    client.no_more_writes();
+    if !chunked {
+        let _ = up.join();
+    }
+    Ok(None)
 }
 
-fn write_http_error(
-    stream: &mut TcpStream,
+fn write_http_error<S: ProxyStream>(
+    stream: &mut S,
     code: u16,
     reason: &str,
     body: &str,
@@ -607,6 +679,68 @@ impl ScrapeCache {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Ubuntu gives a computer's own name the address 127.0.1.1: a name that is allowed and leads home.
+    #[test]
+    fn an_allowed_name_that_leads_home_is_refused() {
+        let Ok(name) = fs::read_to_string("/etc/hostname") else {
+            return;
+        };
+        let name = name.trim().to_string();
+        let leads_home = (name.as_str(), 80)
+            .to_socket_addrs()
+            .is_ok_and(|a| a.into_iter().all(|a| is_forbidden_egress_ip(a.ip())));
+        if !leads_home {
+            return;
+        }
+        let policy = EgressPolicy {
+            allowed_domains: vec![name.clone()],
+            ..EgressPolicy::default()
+        };
+        let no = resolve_and_validate_egress(&format!("http://{name}/"), &policy).unwrap_err();
+        assert!(no.reason.contains("resolved to forbidden"), "{}", no.reason);
+    }
+
+    /// A body goes up, an answer comes down, and a tunnel carries both ways.
+    #[cfg(unix)]
+    #[test]
+    fn the_proxy_carries_bodies_and_tunnels() {
+        use std::os::unix::net::UnixStream;
+        let server = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = server.local_addr().unwrap().port();
+        thread::spawn(move || {
+            for mut c in server.incoming().flatten() {
+                let mut got = Vec::new();
+                let mut b = [0u8; 256];
+                while !got.ends_with(b"END") {
+                    let n = c.read(&mut b).unwrap();
+                    got.extend_from_slice(&b[..n]);
+                }
+                let _ = c.write_all(format!("GOT {}", got.len()).as_bytes());
+            }
+        });
+        // Only here: the real policy never reaches this computer
+        let policy = EgressPolicy {
+            allowed_ports: vec![port],
+            block_private_and_metadata: false,
+            ..EgressPolicy::default()
+        };
+        for (ask, want) in [
+            (format!("POST http://127.0.0.1:{port}/x HTTP/1.1\r\nHost: h\r\nContent-Length: 8\r\n\r\nhelloEND"), "GOT "),
+            // The first words of a tunnel sent along with the request are not lost
+            (format!("CONNECT 127.0.0.1:{port} HTTP/1.1\r\n\r\nearlyEND"), "GOT 8"),
+        ] {
+            let (mut us, mut them) = UnixStream::pair().unwrap();
+            let policy = policy.clone();
+            let t = thread::spawn(move || handle_proxy_client(&mut them, &policy));
+            us.write_all(ask.as_bytes()).unwrap();
+            us.shutdown(Shutdown::Write).unwrap();
+            let mut said = String::new();
+            us.read_to_string(&mut said).unwrap();
+            assert!(said.contains(want), "{said}");
+            assert_eq!(t.join().unwrap(), Ok(None));
+        }
+    }
 
     #[test]
     fn ssrf_validator_blocks_all_metadata_private_tailscale_and_ipv6_mapped_bypasses() {
