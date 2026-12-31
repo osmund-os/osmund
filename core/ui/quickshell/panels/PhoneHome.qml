@@ -186,7 +186,7 @@ Item {
         Accessible.onPressAction: home.search()
         anchors.horizontalCenter: parent.horizontalCenter
         y: parent.height - home.navH - height - (Theme.phoneIos ? 122 : 20)
-        width: Theme.phoneIos ? 96 : parent.width - 40
+        width: Theme.phoneIos ? 136 : parent.width - 40
         height: Theme.phoneIos ? 34 : 56
         radius: Theme.phoneOsmund ? Theme.radiusLg : height / 2
         color: Theme.phoneIos ? (Theme.dark ? Qt.rgba(0.32, 0.33, 0.38, 0.55) : Qt.rgba(1, 1, 1, 0.5)) : Theme.phoneAndroid ? Theme.c.surface : Theme.alpha(Theme.c.bg, 0.86)
@@ -194,7 +194,7 @@ Item {
         border.color: searchMa.pressed ? Theme.c.accent : Theme.c.border
         Row {
             y: Math.round((parent.height - height) / 2)
-            x: Theme.phoneIos ? Math.round((parent.width - width) / 2) : 18
+            x: Theme.phoneIos ? 16 : 18
             spacing: Theme.phoneIos ? 5 : 12
             Glyph { name: "search"; size: Theme.phoneIos ? 15 : 22; ink: Theme.phoneOsmund ? Theme.c.muted : Theme.c.fg; anchors.verticalCenter: parent.verticalCenter }
             Text { text: Theme.phoneIos ? "Search" : Theme.phoneAndroid ? "Search" : "Search apps…"; color: Theme.phoneIos ? Theme.c.fg : Theme.c.muted; font.family: Theme.font; font.pixelSize: Theme.phoneIos ? Theme.textSm : Theme.text; anchors.verticalCenter: parent.verticalCenter }
@@ -206,9 +206,9 @@ Item {
             Accessible.name: "Assistant"
             Accessible.onPressAction: home.talk()
             anchors.right: parent.right
-            width: 56
+            width: Theme.phoneIos ? 46 : 56
             height: parent.height
-            Glyph { anchors.centerIn: parent; name: "mic"; size: 20; ink: talkMa.pressed ? Theme.c.accent : Theme.c.fg }
+            Glyph { anchors.centerIn: parent; name: "mic"; size: Theme.phoneIos ? 16 : 20; ink: talkMa.pressed ? Theme.c.accent : Theme.c.fg }
             MouseArea { id: talkMa; anchors.fill: parent; onClicked: home.talk() }
         }
     }
