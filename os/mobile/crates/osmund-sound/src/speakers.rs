@@ -28,6 +28,9 @@ const ANALOG_MOST: i64 = 17;
 pub enum Trust {
     Checked,
     Unchecked,
+    /// Checked, and louder: the test in `trial` got up to this digital level at full analog gain on this
+    /// phone, with the voltage booster on and with coils that were really measured
+    Proven(i64),
 }
 
 /// One amplifier's two controls: digital in steps of an eighth of a decibel, and analog in decibels.
@@ -43,15 +46,16 @@ const fn level(digital: i64, analog: i64) -> Level {
 
 impl Trust {
     /// How music, rings and tones play, and the most a phone that was not checked may have.
-    const fn everyday(self) -> Level {
+    pub const fn everyday(self) -> Level {
         match self {
             Self::Checked => level(757, 17),
+            Self::Proven(digital) => level(digital, ANALOG_MOST),
             Self::Unchecked => level(737, 10),
         }
     }
 
-    /// The hard rule. Together the two controls may be 9.5 dB over 737/10: the protection was measured to
-    /// read the coils right up to there, and wrong from 10 dB on. A muted amplifier has no level.
+    /// The hard rule. Together the two controls may be 9.5 dB over 737/10: from there on, a phone has to have
+    /// shown in the test that its protection measures the coils. A muted amplifier has no level.
     pub fn allows(self, l: Level) -> bool {
         l.digital == 0
             || match self {
@@ -61,26 +65,34 @@ impl Trust {
                         && (l.digital - 737) + 8 * (l.analog - 10) <= 76
                 }
                 Self::Unchecked => l.digital <= 737 && l.analog <= 10,
+                Self::Proven(digital) => {
+                    Self::Checked.allows(l)
+                        || (l.digital <= digital.min(DIGITAL_MOST) && l.analog <= ANALOG_MOST)
+                }
             }
     }
 }
 
 /// The kernel's limits; without them in force something is wrong with the card
 const KERNEL: [(&str, i64); 2] = [("Digital PCM Volume", 817), ("Analog PCM Volume", 17)];
-const HOTTEST: f64 = 65.0;
+pub(crate) const HOTTEST: f64 = 65.0;
 const COLDEST: f64 = 10.0;
 
 const DRIVER: &str = "sys/bus/spi/drivers/cs35l41";
 const STATE: &str = "run/osmund-sound/speakers.json";
 /// Names the firmware that passed `verify` on this phone
 const CHECKED: &str = "var/lib/osmund-sound/checked";
+/// The level that `keep` chose after the test, for this firmware
+const PROVEN: &str = "var/lib/osmund-sound/proven.json";
+/// Every level the test may prove, lowest first
+pub const LADDER: [i64; 3] = [777, 797, DIGITAL_MOST];
 const FIRMWARE: [&str; 3] = [
     "cs35l41-dsp1-spk-prot-raven.wmfw",
     "cs35l41-dsp1-spk-prot-raven-top.bin",
     "cs35l41-dsp1-spk-prot-raven-bottom.bin",
 ];
 
-fn wait_for(limit: Duration, mut ready: impl FnMut() -> bool) -> bool {
+pub(crate) fn wait_for(limit: Duration, mut ready: impl FnMut() -> bool) -> bool {
     let end = Instant::now() + limit;
     loop {
         if ready() {
@@ -128,7 +140,7 @@ pub fn calibration(raw: &[u8]) -> io::Result<[Calibration; 2]> {
 }
 
 /// Reads the calibration from the `persist` partition without mounting it or opening it for writing.
-fn factory_calibration(root: &Path) -> io::Result<[Calibration; 2]> {
+pub(crate) fn factory_calibration(root: &Path) -> io::Result<[Calibration; 2]> {
     let named = |e: &fs::DirEntry| {
         fs::read_to_string(e.path().join("uevent"))
             .is_ok_and(|t| t.lines().any(|l| l == "PARTNAME=persist"))
@@ -155,7 +167,7 @@ fn firmware_file(root: &Path, name: &str) -> io::Result<PathBuf> {
 }
 
 /// Names the protection firmware and its two tunings, all three as one.
-fn firmware_digest(root: &Path) -> io::Result<String> {
+pub fn firmware_digest(root: &Path) -> io::Result<String> {
     let mut sum = Sha256::new();
     for name in FIRMWARE {
         sum.update(Sha256::digest(fs::read(firmware_file(root, name)?)?));
@@ -171,7 +183,7 @@ pub fn check(root: &Path) -> io::Result<()> {
 
 /// The full name of one of the firmware's controls. The kernel shortens long names to 43 letters by
 /// cutting the front of the last word. The protection algorithm is the one called "cd".
-fn firmware_control(names: &[String], amp: &str, key: &str) -> Option<String> {
+pub(crate) fn firmware_control(names: &[String], amp: &str, key: &str) -> Option<String> {
     let start = format!("{amp} DSP1 ");
     let mut fits: Vec<&String> = names
         .iter()
@@ -185,7 +197,7 @@ fn firmware_control(names: &[String], amp: &str, key: &str) -> Option<String> {
     fits.first().map(|n| (*n).clone())
 }
 
-fn firmware_word(m: &dyn Mixer, name: &str) -> io::Result<u32> {
+pub(crate) fn firmware_word(m: &dyn Mixer, name: &str) -> io::Result<u32> {
     let raw = m.bytes(name)?;
     let raw = <[u8; 4]>::try_from(raw).map_err(|_| wrong(format!("{name} is not a number")))?;
     Ok(u32::from_be_bytes(raw))
@@ -329,7 +341,7 @@ pub fn set_loudness(
         Loudness::Everyday => (usual, usual, "ASPRX1"),
         Loudness::Ear(v) => {
             let most = match trust {
-                Trust::Checked => 817, // what Android uses at the ear
+                Trust::Checked | Trust::Proven(_) => 817, // what Android uses at the ear
                 Trust::Unchecked => 737,
             };
             (level(voice(most, v), 6), muted, "ASPRX1")
@@ -353,7 +365,12 @@ pub fn set_loudness(
 /// The digital level is put down before the analog gain changes, for long enough that nobody can see an old
 /// value of one beside a new value of the other. Neither the coils nor the watchdog meet a pair that is too
 /// loud.
-fn change_levels(m: &dyn Mixer, top: Level, bottom: Level, second: &str) -> io::Result<()> {
+pub(crate) fn change_levels(
+    m: &dyn Mixer,
+    top: Level,
+    bottom: Level,
+    second: &str,
+) -> io::Result<()> {
     let same = |amp: &str, analog: i64| -> io::Result<bool> {
         Ok(m.get(&format!("{amp} Analog PCM Volume"))?
             .iter()
@@ -395,11 +412,11 @@ fn broken(line: &str) -> bool {
     amp || command || power
 }
 
-struct KernelLog(File);
+pub(crate) struct KernelLog(File);
 
 impl KernelLog {
     /// From here on; what the log holds already is not looked at.
-    fn follow(root: &Path) -> io::Result<Self> {
+    pub(crate) fn follow(root: &Path) -> io::Result<Self> {
         let mut log = OpenOptions::new()
             .read(true)
             .custom_flags(libc::O_NONBLOCK)
@@ -407,7 +424,7 @@ impl KernelLog {
         log.seek(SeekFrom::End(0))?;
         Ok(Self(log))
     }
-    fn trouble(&mut self) -> io::Result<()> {
+    pub(crate) fn trouble(&mut self) -> io::Result<()> {
         let mut raw = [0; 8192];
         loop {
             match self.0.read(&mut raw) {
@@ -443,7 +460,7 @@ fn devices(root: &Path) -> io::Result<[PathBuf; 2]> {
 }
 
 /// The protection doesn't come back from the driver's power saving, so that stays off.
-fn awake(root: &Path, set: bool) -> io::Result<()> {
+pub(crate) fn awake(root: &Path, set: bool) -> io::Result<()> {
     for d in devices(root)? {
         if set {
             fs::write(d.join("power/control"), "on")?;
@@ -502,7 +519,13 @@ fn tell(root: &Path, trust: Option<Trust>, text: &str) {
         .and_then(|()| {
             fs::write(
                 &fresh,
-                json!({"protected": trust.is_some(), "checked": trust == Some(Trust::Checked), "text": text}).to_string(),
+                json!({
+                    "protected": trust.is_some(),
+                    "checked": trust.is_some_and(|t| t != Trust::Unchecked),
+                    "proven": match trust { Some(Trust::Proven(d)) => d, _ => 0 },
+                    "text": text,
+                })
+                .to_string(),
             )
         })
         .and_then(|()| fs::rename(&fresh, &path));
@@ -521,36 +544,81 @@ pub fn protected(root: &Path) -> Option<Trust> {
         .ok()
         .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok());
     let said = said.filter(|v| fresh && v["protected"] == true)?;
-    Some(if said["checked"] == true {
-        Trust::Checked
-    } else {
-        Trust::Unchecked
+    Some(match said["proven"].as_i64() {
+        Some(d) if LADDER.contains(&d) => Trust::Proven(d),
+        _ if said["checked"] == true => Trust::Checked,
+        _ => Trust::Unchecked,
     })
 }
 
-fn load_driver(root: &Path) -> io::Result<Card> {
-    // The voltage booster droops and crackles at these levels, so it stays off. The driver takes that only
-    // while it loads.
-    let bound = fs::read_dir(root.join(DRIVER)).is_ok_and(|mut d| {
-        d.any(|e| e.is_ok_and(|e| e.file_name().to_string_lossy().starts_with("spi")))
-    });
-    if bound {
+/// The level kept after the test, if it was for this firmware.
+fn proven(root: &Path, firmware: &str) -> Option<i64> {
+    let text = fs::read_to_string(root.join(PROVEN)).ok()?;
+    let v: serde_json::Value = serde_json::from_str(&text).ok()?;
+    let digital = v["digital"].as_i64().filter(|d| LADDER.contains(d))?;
+    (v["firmware"] == firmware).then_some(digital)
+}
+
+/// The level that is kept for the firmware now installed.
+pub fn kept(root: &Path) -> io::Result<Option<i64>> {
+    firmware_digest(root).map(|f| proven(root, &f))
+}
+
+/// Notes what the test found. `None` goes back to the everyday level.
+pub fn prove(root: &Path, digital: Option<i64>) -> io::Result<()> {
+    let path = root.join(PROVEN);
+    let Some(digital) = digital else {
+        return match fs::remove_file(&path) {
+            Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
+            _ => Ok(()),
+        };
+    };
+    let text = json!({"firmware": firmware_digest(root)?, "digital": digital}).to_string();
+    fs::write(&path, text)?;
+    File::open(&path)?.sync_all()
+}
+
+fn booster(root: &Path) -> Option<bool> {
+    let path = root.join("sys/module/snd_soc_cs35l41/parameters/boost_en");
+    fs::read_to_string(path).ok().map(|t| t.trim() == "Y")
+}
+
+/// Brings the card up with fresh amplifiers. The voltage booster droops and crackles at low levels, and at high
+/// ones there is no headroom without it. The driver takes that setting only while it loads.
+pub fn load_driver(root: &Path, boost: bool) -> io::Result<Card> {
+    let loaded = root.join("sys/module/snd_soc_cs35l41").exists();
+    let mut names = Vec::new();
+    if loaded {
         println!("speakers: resetting the amplifiers");
         if let Some(n) = find_card(root) {
             let _ = Card::open(n).and_then(|c| mute(&c));
         }
-        let names = unbind(root)?;
-        wait_for(Duration::from_secs(20), || find_card(root).is_none());
+        names = unbind(root)?;
+        if !wait_for(Duration::from_secs(20), || find_card(root).is_none()) {
+            return Err(wrong("the old sound card does not go away"));
+        }
+    }
+    let wrong_way = booster(root).is_some_and(|b| b != boost);
+    if loaded && !wrong_way {
         for name in names {
             fs::write(root.join(DRIVER).join("bind"), name)?;
         }
     } else {
-        // An older kernel has no such setting, and then the load below does it all
-        let _ = modprobe("snd_soc_cs35l41", &["boost_en=N"]);
+        if loaded {
+            // Their users went with the card
+            modprobe("-r", &["snd_soc_cs35l41_spi"])?;
+            if root.join("sys/module/snd_soc_cs35l41").exists() {
+                modprobe("-r", &["snd_soc_cs35l41"])?;
+            }
+        }
+        // An older kernel has no such setting, and then the second line does it all
+        let _ = modprobe(
+            "snd_soc_cs35l41",
+            &[if boost { "boost_en=Y" } else { "boost_en=N" }],
+        );
         modprobe("snd_soc_cs35l41_spi", &[])?;
     }
-    let booster = root.join("sys/module/snd_soc_cs35l41/parameters/boost_en");
-    if !fs::read_to_string(booster).is_ok_and(|t| t.trim() == "N") {
+    if booster(root).unwrap_or(true) != boost {
         println!("speakers: the voltage booster is on, so they may crackle");
     }
     let mut card = None;
@@ -602,7 +670,7 @@ pub fn fault(r: &Reading, trust: Trust) -> Option<String> {
     }
 }
 
-struct Watch<'a> {
+pub(crate) struct Watch<'a> {
     m: &'a dyn Mixer,
     names: HashMap<(&'static str, &'static str), String>,
 }
@@ -617,7 +685,7 @@ const LIVE: [&str; 6] = [
 ];
 
 impl<'a> Watch<'a> {
-    fn new(m: &'a dyn Mixer) -> io::Result<Self> {
+    pub(crate) fn new(m: &'a dyn Mixer) -> io::Result<Self> {
         let all = m.names()?;
         let mut names = HashMap::new();
         for amp in AMPS {
@@ -630,7 +698,7 @@ impl<'a> Watch<'a> {
         Ok(Self { m, names })
     }
 
-    fn read(&self, amp: &'static str, playing: bool) -> io::Result<Reading> {
+    pub(crate) fn read(&self, amp: &'static str, playing: bool) -> io::Result<Reading> {
         let number = |what: &str| {
             let v = self.m.get(&format!("{amp} {what}"))?;
             v.into_iter().max().ok_or_else(|| wrong("no value"))
@@ -658,7 +726,7 @@ impl<'a> Watch<'a> {
 
 /// Whether anything plays into the amplifiers. The card's first seven streams can be led there; the
 /// fifth is a phone call and the sixth is everything else.
-fn playing(root: &Path, card: u32) -> bool {
+pub(crate) fn playing(root: &Path, card: u32) -> bool {
     (0..7).any(|n| {
         let status = root.join(format!("proc/asound/card{card}/pcm{n}p/sub0/status"));
         fs::read_to_string(status).is_ok_and(|t| t.starts_with("state: RUNNING"))
@@ -744,21 +812,22 @@ pub fn run(
 
 fn guard(root: &Path, stopping: &dyn Fn(Duration) -> bool, ready: &dyn Fn()) -> io::Result<()> {
     let mut log = KernelLog::follow(root)?;
-    let card = load_driver(root)?;
+    let firmware = firmware_digest(root)?;
+    let checked = fs::read_to_string(root.join(CHECKED)).is_ok_and(|t| t.trim() == firmware);
+    let louder = proven(root, &firmware).filter(|_| checked);
+    let card = load_driver(root, louder.is_some())?;
     mute(&card)?;
     awake(root, true)?;
-    let firmware = firmware_digest(root)?;
     // The kernel allows more than 10 only when it is told that there is protection
     let most = |what: &str, want: i64| {
         AMPS.iter()
             .all(|a| card.max(&format!("{a} {what}")).is_ok_and(|m| m >= want))
     };
-    let checked = fs::read_to_string(root.join(CHECKED)).is_ok_and(|t| t.trim() == firmware);
     let room = most("Digital PCM Volume", DIGITAL_MOST) && most("Analog PCM Volume", ANALOG_MOST);
-    let trust = if checked && room {
-        Trust::Checked
-    } else {
-        Trust::Unchecked
+    let trust = match louder {
+        Some(digital) if room && booster(root) == Some(true) => Trust::Proven(digital),
+        _ if checked && room => Trust::Checked,
+        _ => Trust::Unchecked,
     };
     let calibration = factory_calibration(root)?;
     arm(&card, &calibration, trust, &|| {
@@ -945,7 +1014,7 @@ fn listen(root: &Path, card: &Card) -> io::Result<()> {
 
 /// Brings the card up with both amplifiers muted and nothing more, so the microphones work.
 pub fn microphones_only(root: &Path) -> io::Result<()> {
-    let card = load_driver(root)?;
+    let card = load_driver(root, false)?;
     mute(&card)?;
     tell(root, None, "microphones only");
     let _ = io::stdout().flush();
@@ -1077,7 +1146,7 @@ mod tests {
             Loudness::Loud(100),
             Loudness::Loud(0),
         ];
-        for trust in [Trust::Checked, Trust::Unchecked] {
+        for trust in [Trust::Checked, Trust::Unchecked, Trust::Proven(797)] {
             for from in ways {
                 for to in ways {
                     let m = Fake::with_firmware();
@@ -1115,6 +1184,9 @@ mod tests {
         );
         assert!(!ok(758, 17) && !ok(817, 17) && !ok(777, 17) && !ok(817, 10) && !ok(818, 0));
         assert!(!ok(577, 18));
+        let ok = |d, a| Trust::Proven(777).allows(level(d, a));
+        assert!(ok(777, 17) && ok(817, 6) && ok(813, 10));
+        assert!(!ok(778, 17) && !ok(817, 17) && !ok(777, 18) && !ok(817, 10));
         let ok = |d, a| Trust::Unchecked.allows(level(d, a));
         assert!(ok(737, 10) && !ok(738, 10) && !ok(737, 11) && !ok(738, 6));
     }

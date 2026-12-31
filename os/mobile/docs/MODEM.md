@@ -7,7 +7,7 @@ is our own Rust. It replaces the test software that ran on the phone while we le
 | --- | --- |
 | `osmund-modemd start` | Switches the modem on, on copies of its memory. Runs once per start of the phone. |
 | `osmund-modemd serve` | Registers on the network. Serves calls, texts and mobile data. May restart at any time. |
-| `osmund-limiter` | Makes the speakers louder without higher peaks. A plugin for PipeWire. |
+| `osmund-limiter` | Makes the speakers louder for no more heat. A plugin for PipeWire. |
 | `osmund-sound` | Starts the sound processor. Protects the speakers and watches them. Opens the sound of calls. |
 
 The phone app (`osmund-telephony`) talks to `serve` through `/run/osmund-modem/socket`.
@@ -143,12 +143,8 @@ pair exists even for a moment.
 protection runs, uses the calibration, has a heartbeat, and measures coils between 10 and 65 C. It counts for
 exactly those firmware files, from the next start of the speakers.
 
-**Louder without higher peaks.** Music and speech have short peaks and are quiet most of the time. `osmund-limiter`
-makes everything 6 dB louder and turns itself down for the peaks. It holds the sound back 5 ms to see them coming.
-PipeWire loads it in front of the phone's own speakers only; headphones and Bluetooth stay as they were, and calls
-don't pass through it. To change the 6 dB, copy `/usr/share/pipewire/pipewire.conf.d/60-osmund-limiter.conf` to
-`/etc/pipewire/pipewire.conf.d/`, edit it there, and restart the phone's session. The coils do get warmer with it,
-so watch the first long, loud song.
+**Louder.** What is behind these levels, the sound processing for music, and the test that can allow higher ones
+are in [`SPEAKERS.md`](./SPEAKERS.md).
 
 The sound processor has the same note on disk against hangs. After one, run it once with `--retry`.
 

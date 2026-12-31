@@ -3,12 +3,16 @@
 //! The sound is held back for five milliseconds. In that time the limiter sees every peak coming and turns
 //! the gain down for it, gently and never too late.
 
+mod loud;
 mod plugin;
+pub mod tune;
+
+pub use loud::{Loud, Settings};
 
 pub const LOOK_AHEAD: f32 = 0.005;
 const RELEASE: f32 = 0.15;
 
-fn factor(decibels: f32) -> f32 {
+pub(crate) fn factor(decibels: f32) -> f32 {
     10.0_f32.powf(decibels / 20.0)
 }
 
