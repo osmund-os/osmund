@@ -1445,6 +1445,14 @@
           "submenu": "look.windows.layout"
         },
         {
+          "id": "morphglass",
+          "icon": "󰘷",
+          "label": "MorphGlass in Freedom: on / off",
+          "keywords": "morphglass fuse join merge windows glass freedom",
+          "action": "obuntu-window morphglass toggle",
+          "state": "obuntu-window morphglass status"
+        },
+        {
           "id": "titlebars",
           "icon": "󰖯",
           "label": "Title bars & moving windows",

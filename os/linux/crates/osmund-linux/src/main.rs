@@ -432,6 +432,10 @@ fn run_cli(args: &[String]) -> Result<ExitCode, String> {
                         println!("MorphGlass overlay cleared.");
                     }
                 }
+                "serve" => {
+                    let (stdin, stdout) = (std::io::stdin(), std::io::stdout());
+                    osmund_linux::morphglass_serve::serve(stdin.lock(), stdout.lock(), cfg)?;
+                }
                 "preview-drag" | "commit-drop" => {
                     let wid = osmund_linux::morphglass::parse_window_id(
                         &get_opt(rest, "--id").ok_or("missing --id <window-id>")?,
@@ -469,7 +473,7 @@ fn run_cli(args: &[String]) -> Result<ExitCode, String> {
                 }
                 other => {
                     return Err(format!(
-                        "unknown morphglass subcommand '{other}' (expected status|config|preview-drag|commit-drop|clear)"
+                        "unknown morphglass subcommand '{other}' (expected status|config|serve|preview-drag|commit-drop|clear)"
                     ));
                 }
             }
@@ -502,7 +506,7 @@ USAGE:\n\
   osmund-linux doctor [--fix [--apply]] [--json] [--synthetic | --root <dir>]\n\
   osmund-linux theme [list | current | dark | light | <id>] [--json] [--root <dir>]\n\
   osmund-linux layout [list | current | set <id>] [--json] [--root <dir>]\n\
-  osmund-linux morphglass [status | config [--enabled true|false] | preview-drag | commit-drop | clear]\n\
+  osmund-linux morphglass [status | config [--enabled true|false] | serve | preview-drag | commit-drop | clear]\n\
   osmund-linux snapshot [list | create --description <desc>] [--json] [--root <dir>]\n\
   osmund-linux package-migration [--json]\n\
   osmund-linux mcp-stdio [--ui | --semantic | --computer] [--synthetic | --root <dir>]",
