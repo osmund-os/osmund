@@ -1395,9 +1395,20 @@ fn handle_obuntu_window(args: &[String]) -> Result<(), String> {
     }
 }
 
+fn write_dock_settings_all(cfg: &DockSettings) {
+    let payload = serde_json::to_string_pretty(cfg).unwrap_or_default();
+    for dir in [
+        obuntu_win_core::obuntu_config::osmund_config_dir(),
+        obuntu_config_dir(),
+        obuntu_win_core::theme::default_state_root(),
+    ] {
+        let _ = std::fs::create_dir_all(&dir);
+        let _ = std::fs::write(dir.join("dock-settings.json"), &payload);
+    }
+}
+
 fn handle_obuntu_dock(args: &[String]) -> Result<(), String> {
     let sub = args.first().map(String::as_str).unwrap_or("get");
-    let _cfg_path = obuntu_config_dir().join("dock-settings.json");
     let mut cfg = DockSettings::load();
     match sub {
         "pin" | "unpin" => {
@@ -1461,21 +1472,11 @@ fn handle_obuntu_dock(args: &[String]) -> Result<(), String> {
                     }
                     _ => {}
                 }
-                let payload = serde_json::to_string_pretty(&cfg).unwrap_or_default();
-                for dir in [
-                    obuntu_win_core::obuntu_config::osmund_config_dir(),
-                    obuntu_config_dir(),
-                    obuntu_win_core::theme::default_state_root(),
-                ] {
-                    let _ = std::fs::create_dir_all(&dir);
-                    let _ = std::fs::write(dir.join("dock-settings.json"), &payload);
-                }
+                write_dock_settings_all(&cfg);
                 if k == "style" {
-                    if cfg.style == "spacedock" {
-                        let _ = handle_obuntu_spacedock(&["start".into()]);
-                    } else {
-                        let _ = handle_obuntu_spacedock(&["stop".into()]);
-                    }
+                    // Native Windows Spacedock renders directly inside Dock.qml (0 extra RAM);
+                    // ensure no stale standalone spacedock/shell.qml process lingers.
+                    stop_spacedock_processes();
                 }
             }
         }
@@ -1483,54 +1484,6 @@ fn handle_obuntu_dock(args: &[String]) -> Result<(), String> {
     }
     println!("{}", serde_json::to_string(&cfg).unwrap_or_else(|_| "{}".into()));
     Ok(())
-}
-
-const SPACEDOCK_PINNED_REF: &str = "v0.13.2";
-const SPACEDOCK_TARBALL_URL: &str =
-    "https://github.com/priard/spacedock/archive/refs/tags/v0.13.2.tar.gz";
-
-fn spacedock_upstream_dir() -> std::path::PathBuf {
-    if let Ok(env_dir) = std::env::var("OBUNTU_SPACEDOCK_DIR") {
-        if !env_dir.trim().is_empty() {
-            return std::path::PathBuf::from(env_dir);
-        }
-    }
-    obuntu_win_core::obuntu_config::user_home_dir()
-        .join(".local")
-        .join("share")
-        .join("obuntu")
-        .join("spacedock")
-        .join("upstream")
-}
-
-fn spacedock_host_qml() -> std::path::PathBuf {
-    let qs_exe = obuntu_win_core::theme::resolve_sibling_exe("quickshell.exe", "quickshell.exe");
-    if let Some(parent) = qs_exe.parent().and_then(|p| p.parent()) {
-        let cand = parent.join("quickshell").join("spacedock").join("shell.qml");
-        if cand.is_file() {
-            return cand;
-        }
-    }
-    obuntu_win_core::theme::default_state_root()
-        .join("quickshell")
-        .join("spacedock")
-        .join("shell.qml")
-}
-
-fn is_spacedock_running() -> bool {
-    let out = Command::new("powershell.exe")
-        .args([
-            "-NoProfile",
-            "-NonInteractive",
-            "-Command",
-            "(Get-CimInstance Win32_Process -Filter \"Name='quickshell.exe'\" -ErrorAction SilentlyContinue | Where-Object { $_.CommandLine -like '*spacedock*shell.qml*' } | Measure-Object).Count",
-        ])
-        .creation_flags(CREATE_NO_WINDOW)
-        .output();
-    out.ok()
-        .and_then(|o| String::from_utf8_lossy(&o.stdout).trim().parse::<u32>().ok())
-        .unwrap_or(0)
-        > 0
 }
 
 fn stop_spacedock_processes() {
@@ -1545,109 +1498,64 @@ fn stop_spacedock_processes() {
         .status();
 }
 
-fn install_spacedock_upstream() -> Result<std::path::PathBuf, String> {
-    let dest = spacedock_upstream_dir();
-    if dest.join("Spacedock.qml").is_file() {
-        return Ok(dest);
-    }
-    std::fs::create_dir_all(&dest).map_err(|e| format!("create spacedock dir: {e}"))?;
-    let tgz = std::env::temp_dir().join(format!("osmund-spacedock-{SPACEDOCK_PINNED_REF}.tar.gz"));
-    let dl = Command::new("curl.exe")
-        .args(["-fsSL", "-o", &tgz.display().to_string(), SPACEDOCK_TARBALL_URL])
-        .creation_flags(CREATE_NO_WINDOW)
-        .status()
-        .map_err(|e| format!("curl.exe download spacedock: {e}"))?;
-    if !dl.success() {
-        return Err(format!("failed to download priard/spacedock {SPACEDOCK_PINNED_REF}"));
-    }
-    let ex = Command::new("tar.exe")
-        .args([
-            "--strip-components=1",
-            "-xzf",
-            &tgz.display().to_string(),
-            "-C",
-            &dest.display().to_string(),
-        ])
-        .creation_flags(CREATE_NO_WINDOW)
-        .status()
-        .map_err(|e| format!("tar.exe extract spacedock: {e}"))?;
-    let _ = std::fs::remove_file(&tgz);
-    if !ex.success() || !dest.join("Spacedock.qml").is_file() {
-        return Err("failed to extract Spacedock.qml from priard/spacedock archive".into());
-    }
-    // Seed high-contrast OSmund defaults into ~/.config/omarchy/spacedock.json
-    let omarchy_dir = obuntu_win_core::obuntu_config::xdg_config_root().join("omarchy");
-    let _ = std::fs::create_dir_all(&omarchy_dir);
-    let prefs = omarchy_dir.join("spacedock.json");
-    if !prefs.is_file() {
-        let _ = std::fs::write(
-            &prefs,
-            "{\n  \"background\": \"bar\",\n  \"opacity\": 94,\n  \"border\": true\n}\n",
-        );
-    }
-    Ok(dest)
-}
-
+/// Windows Spacedock controller.
+///
+/// Upstream `priard/spacedock` targets Linux/Wayland (`SplitParser.splitMarker` +
+/// `/usr/bin/python3` `.desktop` scanning). On Windows, `core/ui/quickshell/panels/Dock.qml`
+/// provides a native Direct3D 11 Spacedock mode (`nativeSpacedockMode`: elevated floating
+/// Liquid Glass capsule + workspace switcher pills `1..5` + app icons) with zero extra
+/// `quickshell.exe` process and 0 MB extra RAM.
 fn handle_obuntu_spacedock(args: &[String]) -> Result<(), String> {
     let sub = args.first().map(String::as_str).unwrap_or("status");
-    let upstream = spacedock_upstream_dir();
+    let mut cfg = DockSettings::load();
     match sub {
         "install" => {
-            let dir = install_spacedock_upstream()?;
             println!(
                 "{}",
                 serde_json::json!({
                     "ok": true,
+                    "mode": "native-windows-dock",
                     "installed": true,
-                    "version": SPACEDOCK_PINNED_REF,
-                    "upstream_dir": dir.display().to_string(),
+                    "running": cfg.style == "spacedock",
+                    "style": cfg.style,
                 })
             );
             Ok(())
         }
-        "start" => {
-            let dir = install_spacedock_upstream()?;
-            if !is_spacedock_running() {
-                let qs_exe =
-                    obuntu_win_core::theme::resolve_sibling_exe("quickshell.exe", "quickshell.exe");
-                let host = spacedock_host_qml();
-                if !qs_exe.is_file() {
-                    return Err(format!("quickshell.exe not found at {}", qs_exe.display()));
-                }
-                if !host.is_file() {
-                    return Err(format!("spacedock/shell.qml not found at {}", host.display()));
-                }
-                let mut cmd = Command::new(&qs_exe);
-                cmd.args(["-p", &host.display().to_string()])
-                    .env("OBUNTU_SPACEDOCK_DIR", dir.display().to_string())
-                    .creation_flags(CREATE_NO_WINDOW);
-                if std::env::var_os("QSG_RHI_BACKEND").is_none() {
-                    cmd.env("QSG_RHI_BACKEND", "d3d11");
-                }
-                cmd.spawn()
-                    .map_err(|e| format!("spawn quickshell spacedock: {e}"))?;
-            }
+        "start" | "restart" => {
+            stop_spacedock_processes();
+            cfg.style = "spacedock".into();
+            write_dock_settings_all(&cfg);
             println!(
                 "{}",
                 serde_json::json!({
                     "ok": true,
+                    "mode": "native-windows-dock",
+                    "installed": true,
                     "running": true,
-                    "upstream_dir": dir.display().to_string(),
+                    "style": cfg.style,
                 })
             );
             Ok(())
         }
         "stop" => {
             stop_spacedock_processes();
-            println!("{}", serde_json::json!({ "ok": true, "running": false }));
+            cfg.style = "obuntu".into();
+            write_dock_settings_all(&cfg);
+            println!(
+                "{}",
+                serde_json::json!({
+                    "ok": true,
+                    "mode": "native-windows-dock",
+                    "installed": true,
+                    "running": false,
+                    "style": cfg.style,
+                })
+            );
             Ok(())
         }
-        "restart" => {
-            stop_spacedock_processes();
-            handle_obuntu_spacedock(&["start".into()])
-        }
         "toggle" => {
-            if is_spacedock_running() {
+            if cfg.style == "spacedock" {
                 handle_obuntu_spacedock(&["stop".into()])
             } else {
                 handle_obuntu_spacedock(&["start".into()])
@@ -1658,11 +1566,10 @@ fn handle_obuntu_spacedock(args: &[String]) -> Result<(), String> {
             println!(
                 "{}",
                 serde_json::json!({
-                    "installed": upstream.join("Spacedock.qml").is_file(),
-                    "running": is_spacedock_running(),
-                    "version": SPACEDOCK_PINNED_REF,
-                    "upstream_dir": upstream.display().to_string(),
-                    "host_qml": spacedock_host_qml().display().to_string(),
+                    "mode": "native-windows-dock",
+                    "installed": true,
+                    "running": cfg.style == "spacedock",
+                    "style": cfg.style,
                 })
             );
             Ok(())

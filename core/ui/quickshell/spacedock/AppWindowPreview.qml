@@ -2,7 +2,7 @@ import QtQuick
 import Quickshell
 import Quickshell.Hyprland
 import Quickshell.Wayland
-import qs.Commons as Commons
+import "Commons" as Commons
 
 // Live per-app window previews for priard/spacedock.
 //

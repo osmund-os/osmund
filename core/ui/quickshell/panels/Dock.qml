@@ -35,8 +35,11 @@ PanelWindow {
     property string autohide: "off"           // off | on | smart (hide when windows are open)
     property bool hovering: false
     property string previews: "on"            // on | off (off = titles only in the popover)
-    property string dockStyle: "obuntu"       // obuntu | spacedock (hides built-in dock when spacedock is active)
-    readonly property real k: Theme.phone ? Math.min(1.65, ((dock.screen ? dock.screen.width : 480) - 16) / (row.implicitWidth + 16)) : dsize === "large" ? 1.55 : dsize === "medium" ? 1.25 : 1.0
+    property string dockStyle: "obuntu"       // obuntu | spacedock (Linux uses priard/spacedock; Windows uses native Spacedock mode)
+    readonly property bool isWindowsHost: Qt.platform.os === "windows"
+    readonly property bool nativeSpacedockMode: isWindowsHost && dockStyle === "spacedock"
+    readonly property real baseK: Theme.phone ? Math.min(1.65, ((dock.screen ? dock.screen.width : 480) - 16) / (row.implicitWidth + 16)) : dsize === "large" ? 1.55 : dsize === "medium" ? 1.25 : 1.0
+    readonly property real k: nativeSpacedockMode ? Math.max(1.28, baseK) : baseK
     readonly property bool busyDesk: {
         const ws = Hyprland.focusedWorkspace;
         if (!ws) return false;
@@ -148,15 +151,15 @@ PanelWindow {
     property bool settingsLoaded: false
     readonly property bool leftRail: Theme.isLeftDock
     readonly property var safeInsets: SafeArea.insetsFor(dock.screen ? dock.screen.name : "", dock.screen ? dock.screen.width : 1920, dock.screen ? dock.screen.height : 1080)
-    visible: settingsLoaded && !(Theme.phone && busyDesk) && !hiddenByUser && dockStyle !== "spacedock" && Theme.dockMode !== "hidden"
+    visible: settingsLoaded && !(Theme.phone && busyDesk) && !hiddenByUser && (isWindowsHost || dockStyle !== "spacedock") && Theme.dockMode !== "hidden"
     anchors.bottom: !leftRail
     anchors.left: leftRail
     anchors.top: leftRail
     margins.top: leftRail ? safeInsets.top : 0
-    margins.bottom: safeInsets.bottom + ((!leftRail && autohide === "off") ? 6 : 0)
+    margins.bottom: safeInsets.bottom + ((!leftRail && autohide === "off") ? (nativeSpacedockMode ? 12 : 6) : 0)
     margins.left: safeInsets.left + ((leftRail && autohide === "off") ? 4 : 0)
     margins.right: safeInsets.right
-    exclusiveZone: (visible && autohide === "off") ? ((leftRail ? implicitWidth : implicitHeight) + (leftRail ? 4 : 6)) : 0
+    exclusiveZone: (visible && autohide === "off") ? ((leftRail ? implicitWidth : implicitHeight) + (leftRail ? 4 : (nativeSpacedockMode ? 12 : 6))) : 0
     implicitWidth: leftRail
         ? (shown ? Math.ceil(44 * k) : 3)
         : Math.ceil((row.implicitWidth + 16) * k)
@@ -640,14 +643,14 @@ PanelWindow {
         Behavior on y { NumberAnimation { duration: Theme.normal; easing.type: Theme.easing } }
         Behavior on opacity { NumberAnimation { duration: Theme.normal } }
 
-        // Crisp flat obsidian strip (or sculpted full-capsule liquid glass pill on glass themes)
+        // Crisp flat obsidian strip (or sculpted full-capsule liquid glass pill on glass themes / native Windows Spacedock)
         Rectangle {
             anchors.fill: parent
-            radius: Theme.isGlass ? (dock.leftRail ? 14 : height / 2) : Theme.menuRadius(4)
+            radius: (Theme.isGlass || dock.nativeSpacedockMode) ? (dock.leftRail ? 14 : height / 2) : Theme.menuRadius(4)
             color: Theme.isGlass ? Theme.barBg : Theme.panelBg
-            opacity: Theme.isGlass ? 1.0 : 0.96
+            opacity: Theme.isGlass ? 1.0 : (dock.nativeSpacedockMode ? 0.94 : 0.96)
             border.width: 1
-            border.color: Theme.panelBorder
+            border.color: dock.nativeSpacedockMode ? Qt.alpha(dock.theme.accent, 0.48) : Theme.panelBorder
             GlassRim {}
         }
 
@@ -763,6 +766,71 @@ PanelWindow {
 
             // Hairline separator
             Rectangle {
+                Layout.preferredWidth: 1
+                Layout.preferredHeight: 16
+                Layout.leftMargin: 3
+                Layout.rightMargin: 3
+                color: dock.theme.border
+            }
+
+            // Native Windows Spacedock workspace pills (zero extra quickshell.exe, 0 MB extra RAM)
+            Repeater {
+                model: dock.nativeSpacedockMode ? [1, 2, 3, 4, 5] : []
+                delegate: Item {
+                    required property int modelData
+                    readonly property bool isActive: Hyprland.focusedWorkspace ? (Hyprland.focusedWorkspace.id === modelData) : (modelData === 1)
+                    readonly property bool hasWindows: {
+                        Hyprland.toplevels.values.length;
+                        return Hyprland.toplevels.values.some(t => t.workspace && t.workspace.id === modelData);
+                    }
+                    implicitWidth: 24
+                    implicitHeight: 24
+                    Accessible.role: Accessible.Button
+                    Accessible.name: "Workspace " + modelData
+
+                    Rectangle {
+                        anchors.fill: parent
+                        radius: 12
+                        color: parent.isActive
+                            ? dock.theme.accent
+                            : (wsMouse.containsMouse ? dock.theme.surface : "transparent")
+                        border.width: parent.hasWindows && !parent.isActive ? 1 : 0
+                        border.color: Qt.alpha(dock.theme.fg, 0.35)
+                        Behavior on color { ColorAnimation { duration: Theme.fast } }
+
+                        Text {
+                            anchors.centerIn: parent
+                            text: String(modelData)
+                            color: parent.parent.isActive ? dock.theme.bg : dock.theme.fg
+                            font.family: Theme.mono
+                            font.pixelSize: 11
+                            font.bold: parent.parent.isActive
+                        }
+
+                        Rectangle {
+                            visible: parent.parent.hasWindows && !parent.parent.isActive
+                            anchors.horizontalCenter: parent.horizontalCenter
+                            anchors.bottom: parent.bottom
+                            anchors.bottomMargin: 2
+                            width: 4
+                            height: 2
+                            radius: 1
+                            color: dock.theme.accent
+                        }
+                    }
+
+                    MouseArea {
+                        id: wsMouse
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: Hyprland.dispatch("workspace " + modelData)
+                    }
+                }
+            }
+
+            Rectangle {
+                visible: dock.nativeSpacedockMode
                 Layout.preferredWidth: 1
                 Layout.preferredHeight: 16
                 Layout.leftMargin: 3

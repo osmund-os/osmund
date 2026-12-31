@@ -587,11 +587,22 @@ class OsmundWindowsTests(unittest.TestCase):
         self.assertIn('import "Commons" as Commons', sd_qml)
         self.assertIn("function fileUrl(", sd_qml)
 
+        pv_qml = (
+            REPO_ROOT / "core/ui/quickshell/spacedock/AppWindowPreview.qml"
+        ).read_text(encoding="utf-8")
+        self.assertIn('import "Commons" as Commons', pv_qml)
+
+        dock_qml = (
+            REPO_ROOT / "core/ui/quickshell/panels/Dock.qml"
+        ).read_text(encoding="utf-8")
+        self.assertIn("nativeSpacedockMode", dock_qml)
+        self.assertIn("isWindowsHost || dockStyle !== \"spacedock\"", dock_qml)
+
         bridge_rs = (
             OS_WIN_ROOT / "rust/obuntu-win/obuntu-win/src/win_qml_bridge.rs"
         ).read_text(encoding="utf-8")
         self.assertIn("fn handle_obuntu_spacedock", bridge_rs)
-        self.assertIn("fn install_spacedock_upstream", bridge_rs)
+        self.assertIn("native-windows-dock", bridge_rs)
 
         plugins_dir = OS_WIN_ROOT / "upstream/flea/plugins"
         for legacy in ("obuntu.tailscale", "obuntu.appimage", "obuntu.android"):
