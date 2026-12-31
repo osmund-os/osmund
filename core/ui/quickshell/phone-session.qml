@@ -144,10 +144,19 @@ ShellRoot {
         onLoaded: { try { const w = JSON.parse(text()).wanted === true; if (w && !root.keysWanted) root.keysPutAway = false; root.keysWanted = w; } catch (e) {} }
     }
     Timer { id: tapTimer; interval: 180; onTriggered: if (root.keysWanted) root.keysPutAway = false }
+    // The bars lie over the wallpaper on home and take the page's colour everywhere else
+    readonly property color barColor: root.panel === "" ? (root.appInFront ? Theme.c.bg : "transparent")
+        : (Theme.phoneIos && ["apps", "recents", "shade"].indexOf(root.panel) >= 0) || (Theme.phoneAndroid && root.panel === "recents") ? Theme.phoneVeil : Theme.c.bg
+    // Sideways along the gesture bar: the app before this one
+    function otherApp(step) {
+        const list = root.openApps, at = list.findIndex(a => a.front), next = list[at < 0 ? 0 : (at + step + list.length) % list.length];
+        if (next && !next.front) { root.panel = ""; root.apps(["show", String(next.id)]); }
+    }
     function goHome() { panel = ""; root.sheet = null; root.apps(["home"]); }
     // Back undoes one thing at a time, the way Android does
     function goBack() {
         if (root.sheet) { root.sheet = null; return; }
+        if (root.panel === "apps" && appsPanel.goBack()) return;
         if (root.panel === "settings" && settingsPanel.page !== "root") settingsPanel.goBack();
         else if (root.panel === "dialer" && dialerPanel.goBack()) return;
         else if (root.panel === "messages" && messagesPanel.goBack()) return;
@@ -267,8 +276,9 @@ ShellRoot {
         PhoneHome {
             id: home
             anchors.fill: parent
-            anchors.topMargin: 44
-            onSearch: root.panel = "apps"
+            barH: Theme.phoneBarH
+            navH: Theme.phoneNavH
+            onSearch: { root.panel = "apps"; appsPanel.search(); }
             onAllApps: root.panel = "apps"
             onMenuRequested: id => root.appMenu(id)
             badges: ({ dialer: root.missed, messages: root.unread, clock: root.missedAlarms })
@@ -284,19 +294,19 @@ ShellRoot {
         exclusiveZone: 44
         WlrLayershell.namespace: "osmund-phone-bar"
         WlrLayershell.layer: WlrLayer.Top
-        color: Theme.c.bg
+        color: root.barColor
         Text {
-            x: 20
+            x: Theme.phoneIos ? 44 : 20
             anchors.verticalCenter: parent.verticalCenter
             text: root.timeText
             color: Theme.c.fg
             font.family: Theme.font
-            font.pixelSize: 17
-            font.weight: Font.DemiBold
+            font.pixelSize: Theme.phoneAndroid ? Theme.text : 17
+            font.weight: Theme.phoneAndroid ? Font.Medium : Font.DemiBold
         }
         Row {
             anchors.right: parent.right
-            anchors.rightMargin: 20
+            anchors.rightMargin: Theme.phoneIos ? 34 : 20
             anchors.verticalCenter: parent.verticalCenter
             spacing: Theme.space2
             Text {
@@ -326,8 +336,19 @@ ShellRoot {
                 }
             }
             Glyph { visible: root.wifiText !== "Offline"; anchors.verticalCenter: parent.verticalCenter; name: "wifi"; size: 18; ink: Theme.c.fg }
+            // iOS and Android draw the battery, with what is left written in it
+            Item {
+                visible: root.battery >= 0 && !Theme.phoneOsmund
+                anchors.verticalCenter: parent.verticalCenter
+                width: 34
+                height: 17
+                Rectangle { width: 31; height: 17; radius: 5; color: Theme.alpha(Theme.c.fg, 0.4) }
+                Item { width: Math.max(5, Math.round(31 * root.battery / 100)); height: 17; clip: true; Rectangle { width: 31; height: 17; radius: 5; color: root.charging ? Theme.c.green : root.battery <= 15 ? Theme.c.red : Theme.c.fg } }
+                Rectangle { x: 32; y: 5; width: 2; height: 7; radius: 1; color: Theme.alpha(Theme.c.fg, 0.4) }
+                Text { width: 31; height: 17; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter; text: root.battery; color: root.charging || root.battery <= 15 ? "black" : Theme.c.bg; font.family: Theme.font; font.pixelSize: Theme.textXs; font.weight: Font.Bold }
+            }
             Text {
-                visible: root.battery >= 0
+                visible: root.battery >= 0 && Theme.phoneOsmund
                 anchors.verticalCenter: parent.verticalCenter
                 text: root.battery + "%" + (root.charging ? " +" : "")
                 color: root.battery <= 15 && !root.charging ? Theme.redText : Theme.c.fg
@@ -361,12 +382,20 @@ ShellRoot {
     // Navigation, as on Android: back, home, open apps
     PanelWindow {
         anchors { bottom: true; left: true; right: true }
-        implicitHeight: 52
-        exclusiveZone: 52
+        implicitHeight: Theme.phoneNavH
+        exclusiveZone: Theme.phoneNavH
         WlrLayershell.namespace: "osmund-phone-nav"
         WlrLayershell.layer: WlrLayer.Top
-        color: Theme.c.bg
+        color: root.barColor
+        PhoneGestureBar {
+            visible: Theme.phoneGestures
+            anchors.fill: parent
+            onHome: root.goHome()
+            onSwitcher: { if (root.panel === "recents") root.panel = ""; else pictureProc.running = true; }
+            onOther: step => root.otherApp(step)
+        }
         Row {
+            visible: !Theme.phoneGestures
             anchors.fill: parent
             Repeater {
                 model: [ { id: "back", name: "Back" }, { id: "home", name: "Home" }, { id: "apps", name: "Open apps" } ]
@@ -395,6 +424,33 @@ ShellRoot {
         }
     }
 
+    // Gestures: in from the side is Back, as on Android and iOS. Only while there is something to go back from.
+    Variants {
+        model: ["left", "right"]
+        PanelWindow {
+            required property string modelData
+            visible: Theme.phoneGestures && !root.locked && !root.dark && (root.panel !== "" || root.appInFront) && (modelData === "left" || !Theme.phoneIos)
+            anchors { top: true; bottom: true; left: modelData === "left"; right: modelData === "right" }
+            margins { top: Theme.phoneBarH; bottom: Theme.phoneNavH }
+            implicitWidth: 14
+            exclusionMode: ExclusionMode.Ignore
+            WlrLayershell.namespace: "osmund-phone-edge"
+            WlrLayershell.layer: WlrLayer.Overlay
+            color: "transparent"
+            MouseArea {
+                objectName: "edge-" + parent.modelData
+                Accessible.role: Accessible.Button
+                Accessible.name: "Back"
+                Accessible.onPressAction: root.goBack()
+                anchors.fill: parent
+                property real fromX: 0
+                property real fromY: 0
+                onPressed: m => { fromX = m.x; fromY = m.y; }
+                onReleased: m => { const far = Math.abs(m.x - fromX); if (far > 48 && far > Math.abs(m.y - fromY)) root.goBack(); }
+            }
+        }
+    }
+
     // Panels: over the apps, between the bars, so Home always works
     PanelWindow {
         visible: root.panel !== "" && !root.locked
@@ -405,6 +461,7 @@ ShellRoot {
         // The compositor already keeps this between the bars
 
         PhoneApps {
+            id: appsPanel
             visible: root.panel === "apps"
             anchors.fill: parent
             anchors.bottomMargin: 0
@@ -428,9 +485,12 @@ ShellRoot {
         }
         PhoneShade {
             visible: root.panel === "shade"
-            x: 12
-            y: 6
-            width: parent.width - 24
+            x: Theme.phoneOsmund ? 12 : 0
+            y: Theme.phoneOsmund ? 6 : 0
+            width: parent.width - 2 * x
+            fullHeight: parent.height
+            online: root.wifiText !== "Offline"
+            network: root.wifiText === "Offline" ? "" : root.wifiText
             // Only what does something here. Bluetooth, sound and battery have no driver yet.
             only: ["network", "sun", "torch", "look", "settings", "about", "lock", "priv-cam", "priv-mic", "priv-loc"]
             onPanelRequested: name => {
@@ -518,7 +578,7 @@ ShellRoot {
             anchors.fill: parent
             id: lockPanel
             visible: root.locked && !root.dark
-            onUnlocked: root.locked = false
+            onUnlocked: { root.locked = false; if (lockPanel.after !== "") { root.openApp(lockPanel.after); lockPanel.after = ""; } }
             nextAlarm: root.nextAlarm
         }
         // How many, never who or what
