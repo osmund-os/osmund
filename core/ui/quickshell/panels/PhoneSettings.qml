@@ -85,6 +85,12 @@ Rectangle {
     // Joining: tap a network, type its password if it needs one
     property string joinSsid: ""
     property bool joinShow: false
+    property int screenOffAfter: 120
+    FileView {
+        path: Quickshell.env("HOME") + "/.config/osmund/screen-off-after"
+        printErrors: false
+        onLoaded: { const n = parseInt(text()); if (!isNaN(n)) settings.screenOffAfter = n; }
+    }
     function goBack() {
         joinField.clear();
         settings.page = settings.page === "join" ? "wifi" : "root";
@@ -585,6 +591,22 @@ Rectangle {
                 spacing: 10
                 Text { text: "Brightness"; color: Theme.c.muted; font.family: Theme.font; font.pixelSize: Theme.textSm; font.weight: Font.DemiBold }
                 PhoneBrightness { width: parent.width }
+                Text { text: "Turn the screen off after"; color: Theme.c.muted; font.family: Theme.font; font.pixelSize: Theme.textSm; font.weight: Font.DemiBold }
+                Row {
+                    width: parent.width
+                    spacing: 8
+                    Repeater {
+                        model: [ { s: 30, t: "30 s" }, { s: 60, t: "1 min" }, { s: 120, t: "2 min" }, { s: 300, t: "5 min" }, { s: 0, t: "Never" } ]
+                        delegate: ObButton {
+                            required property var modelData
+                            semanticId: "screen-off-" + modelData.s
+                            width: Math.floor((parent.width - 32) / 5)
+                            kind: settings.screenOffAfter === modelData.s ? "primary" : "secondary"
+                            text: modelData.t
+                            onClicked: { settings.screenOffAfter = modelData.s; Quickshell.execDetached(["sh", "-c", "mkdir -p \"$HOME/.config/osmund\" && echo " + modelData.s + " > \"$HOME/.config/osmund/screen-off-after\""]); }
+                        }
+                    }
+                }
                 Text {
                     width: parent.width
                     text: "Home Screen Layout (OSmund Admiralty Theme)"
@@ -615,9 +637,10 @@ Rectangle {
                         onClicked: settings.setMobileLayout("android")
                     }
                 }
-                ObRow {
-                    label: "Admiralty Dark Theme"
-                    ObToggle { checked: Theme.dark; onToggled: Theme.setDark(!Theme.dark) }
+                PhoneSwitch {
+                    label: "Dark look"
+                    checked: Theme.dark
+                    onToggled: Theme.saveLook(!Theme.dark)
                 }
             }
 
@@ -641,34 +664,28 @@ Rectangle {
                 visible: settings.page === "developer"
                 width: parent.width
                 spacing: 8
-                ObRow {
+                PhoneSwitch {
                     label: "USB Debugging (SSH " + settings.devUsbIp + ")"
-                    ObToggle {
-                        checked: settings.usbDebugging
-                        onToggled: {
-                            settings.usbDebugging = !settings.usbDebugging;
-                            settings.setDevOption("usb-debug", settings.usbDebugging);
-                        }
+                    checked: settings.usbDebugging
+                    onToggled: {
+                        settings.usbDebugging = !settings.usbDebugging;
+                        settings.setDevOption("usb-debug", settings.usbDebugging);
                     }
                 }
-                ObRow {
+                PhoneSwitch {
                     label: "Wireless Debugging" + (settings.devWifiIp !== "" ? " (" + settings.devWifiIp + ")" : "")
-                    ObToggle {
-                        checked: settings.wirelessDebugging
-                        onToggled: {
-                            settings.wirelessDebugging = !settings.wirelessDebugging;
-                            settings.setDevOption("wireless-debug", settings.wirelessDebugging);
-                        }
+                    checked: settings.wirelessDebugging
+                    onToggled: {
+                        settings.wirelessDebugging = !settings.wirelessDebugging;
+                        settings.setDevOption("wireless-debug", settings.wirelessDebugging);
                     }
                 }
-                ObRow {
+                PhoneSwitch {
                     label: "Allow App Sideloading (.apk / .ipa / .deb)"
-                    ObToggle {
-                        checked: settings.sideloadingEnabled
-                        onToggled: {
-                            settings.sideloadingEnabled = !settings.sideloadingEnabled;
-                            settings.setDevOption("sideload-policy", settings.sideloadingEnabled);
-                        }
+                    checked: settings.sideloadingEnabled
+                    onToggled: {
+                        settings.sideloadingEnabled = !settings.sideloadingEnabled;
+                        settings.setDevOption("sideload-policy", settings.sideloadingEnabled);
                     }
                 }
                 Text {

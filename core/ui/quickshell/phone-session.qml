@@ -34,6 +34,7 @@ ShellRoot {
         }
         onPhaseChanged: { root.callPhase = link.phase; if (link.phase === "incoming") root.litForCall = true; else if (link.phase === "") root.litForCall = false; }
         onHiddenChanged: root.callHidden = link.hidden
+        onModemChanged: root.modem = link.modem
     }
     // Bindings go through this: set once the object is whole, or they would never see it change
     property var comms: null
@@ -42,6 +43,7 @@ ShellRoot {
     readonly property int unread: root.comms ? root.comms.unread : 0
     readonly property string talkTime: root.comms ? root.comms.talkTime : ""
     property string callPhase: ""
+    property var modem: ({ present: false, calls: false, short: "", signal: 0 })
     property bool callHidden: false
     property bool litForCall: false
     property string hudOpens: ""
@@ -141,7 +143,25 @@ ShellRoot {
     }
     Timer { id: hudTimer; interval: 3000; onTriggered: root.hudText = "" }
     Timer { interval: 1000; running: !root.screenOff; repeat: true; onTriggered: root.timeText = Qt.formatTime(new Date(), "HH:mm") }
-    Timer { interval: 15000; running: !root.screenOff; repeat: true; onTriggered: wifiProc.running = true }
+    Timer { interval: 15000; running: !root.screenOff; repeat: true; onTriggered: { wifiProc.running = true; batteryProc.running = true; } }
+    // What people call each kind of network
+    readonly property string radioName: {
+        const t = root.modem.short;
+        return /NR|5G/.test(t) ? "5G" : /LTE/.test(t) ? "4G" : /UMTS|HSPA|HSDPA|HSUPA/.test(t) ? "3G" : /GSM|EDGE|GPRS/.test(t) ? "2G" : "";
+    }
+    property int battery: -1
+    property bool charging: false
+    Process {
+        id: batteryProc
+        running: true
+        command: ["sh", "-c", "for b in /sys/class/power_supply/*; do [ \"$(cat $b/type)\" = Battery ] && cat $b/capacity $b/status && break; done"]
+        stdout: StdioCollector { id: batteryOut }
+        onExited: (code, status) => {
+            const w = batteryOut.text.trim().split("\n"), n = parseInt(w[0]);
+            root.battery = isNaN(n) ? -1 : n;
+            root.charging = w[1] === "Charging" || w[1] === "Full";
+        }
+    }
     Process {
         id: wifiProc
         running: true
@@ -174,7 +194,7 @@ ShellRoot {
         }
     }
 
-    // Status bar: time left and Wi-Fi right of the camera hole. Pulling down opens quick settings.
+    // Status bar: time left, network, Wi-Fi and battery right of the camera hole. Pulling down opens quick settings.
     PanelWindow {
         anchors { top: true; left: true; right: true }
         implicitHeight: 44
@@ -191,17 +211,47 @@ ShellRoot {
             font.pixelSize: 17
             font.weight: Font.DemiBold
         }
-        Text {
+        Row {
             anchors.right: parent.right
             anchors.rightMargin: 20
             anchors.verticalCenter: parent.verticalCenter
-            width: 170
-            horizontalAlignment: Text.AlignRight
-            text: root.wifiText
-            color: Theme.c.fg
-            font.family: Theme.font
-            font.pixelSize: 15
-            elide: Text.ElideRight
+            spacing: Theme.space2
+            Text {
+                visible: root.modem.calls && root.radioName !== ""
+                anchors.verticalCenter: parent.verticalCenter
+                text: root.radioName
+                color: Theme.c.fg
+                font.family: Theme.font
+                font.pixelSize: Theme.textSm
+                font.weight: Font.DemiBold
+            }
+            // Four bars: how well the phone hears the network
+            Row {
+                visible: root.modem.present
+                anchors.verticalCenter: parent.verticalCenter
+                height: 14
+                spacing: 2
+                Repeater {
+                    model: 4
+                    delegate: Item {
+                        required property int index
+                        readonly property bool on: root.modem.calls && root.modem.signal > index * 20 + 5
+                        width: 4
+                        height: 14
+                        Rectangle { anchors.bottom: parent.bottom; width: 4; height: 5 + index * 3; radius: 1; color: parent.on ? Theme.c.fg : Theme.alpha(Theme.c.muted, 0.4) }
+                    }
+                }
+            }
+            Glyph { visible: root.wifiText !== "Offline"; anchors.verticalCenter: parent.verticalCenter; name: "wifi"; size: 18; ink: Theme.c.fg }
+            Text {
+                visible: root.battery >= 0
+                anchors.verticalCenter: parent.verticalCenter
+                text: root.battery + "%" + (root.charging ? " +" : "")
+                color: root.battery <= 15 && !root.charging ? Theme.redText : Theme.c.fg
+                font.family: Theme.font
+                font.pixelSize: Theme.textSm
+                font.weight: Font.DemiBold
+            }
         }
         // The way back to a call that was hidden
         Rectangle {

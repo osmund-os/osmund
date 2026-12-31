@@ -114,6 +114,43 @@ def adjust_volume(delta):
 volume = 50
 
 
+def find_touch_devices():
+    """The touchscreen, only to know that someone is using the phone."""
+    fds = []
+    for name in pathlib.Path("/sys/class/input").glob("event*/device/name"):
+        try:
+            if "s6sy" in name.read_text() or "touch" in name.read_text().lower():
+                fds.append(os.open(f"/dev/input/{name.parts[-3]}", os.O_RDONLY | os.O_NONBLOCK))
+        except OSError:
+            pass
+    return fds
+
+
+def screen_off_after():
+    """Seconds without a touch before the screen goes off; 0 is never. Settings writes it."""
+    try:
+        return max(0, int((pathlib.Path(session_user().pw_dir) / ".config/osmund/screen-off-after").read_text()))
+    except (OSError, ValueError, AttributeError, KeyError):
+        return 120
+
+
+def busy():
+    """A call, or sound playing: leave the screen alone."""
+    for state_file in ("/run/osmund-modem/state.json", "/run/omamobile-sit/state.json"):
+        try:
+            if any(c.get("state") != "terminated" for c in json.loads(pathlib.Path(state_file).read_text())["calls"]):
+                return True
+        except (OSError, ValueError, KeyError):
+            pass
+    for pcm in pathlib.Path("/proc/asound").glob("card*/pcm*p/sub0/status"):
+        try:
+            if "RUNNING" in pcm.read_text():
+                return True
+        except OSError:
+            pass
+    return False
+
+
 def main():
     fds = find_key_devices()
     if not fds:
@@ -131,9 +168,31 @@ def main():
     power_down_at = None
     combo_used = False
 
+    touches = find_touch_devices()
+    used = time.monotonic()
+
     while True:
-        r, _, _ = select.select(fds, [], [], 0.25)
+        # Often only while a button is down, to time it. Otherwise the wait is long, for the battery
+        r, _, _ = select.select(fds + touches, [], [], 0.25 if power_down_at is not None else 5)
         now = time.monotonic()
+        if r:
+            used = now
+        for fd in [f for f in r if f in touches]:
+            r.remove(fd)
+            try:
+                os.read(fd, EVENT_SIZE * 512)
+            except BlockingIOError:
+                pass
+            except OSError:
+                touches.remove(fd)
+                os.close(fd)
+        if not state["screen_off"] and touches and now - used > 25:
+            limit = screen_off_after()
+            if limit and now - used >= limit:
+                if busy():
+                    used = now
+                else:
+                    toggle_screen()
         if power_down_at is not None and (now - power_down_at) >= 4.0 and not combo_used:
             print("osmund-mobile-keys: power held 4s -> clean reboot", flush=True)
             subprocess.run(["systemctl", "reboot"], check=False)

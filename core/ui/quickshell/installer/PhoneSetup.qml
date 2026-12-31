@@ -124,12 +124,10 @@ Item {
     }
     function typed(t) {
         message = "";
-        if (step === 1) wifiPassword = (wifiPassword + t).slice(0, 64);
-        else if (step === 2) fullName = (fullName + t).slice(0, 60);
+        typedLine.insert(t);
     }
     function erase() {
-        if (step === 1) wifiPassword = wifiPassword.slice(0, -1);
-        else if (step === 2) fullName = fullName.slice(0, -1);
+        typedLine.erase();
     }
     function answered(raw) {
         busy = false;
@@ -355,22 +353,19 @@ Item {
         border.width: Theme.focusWidth
         border.color: Theme.c.accent
         Glyph { x: 16; anchors.verticalCenter: parent.verticalCenter; name: setup.step === 1 ? "lock" : "user"; size: 20; ink: Theme.c.muted }
-        Text {
-            id: typedText
+        EditLine {
+            id: typedLine
             x: 48
-            anchors.verticalCenter: parent.verticalCenter
-            text: setup.step === 2 ? setup.fullName : setup.showPassword ? setup.wifiPassword : "•".repeat(setup.wifiPassword.length)
-            color: Theme.c.fg
-            font.family: Theme.font
-            font.pixelSize: 19
+            width: parent.width - 48 - (setup.step === 1 ? 58 : 12)
+            height: parent.height
+            size: 19
+            limit: setup.step === 1 ? 64 : 60
+            hidden: setup.step === 1 && !setup.showPassword
+            onEdited: { if (setup.step === 1) setup.wifiPassword = text; else setup.fullName = text; }
         }
-        Rectangle {
-            x: 50 + typedText.width
-            anchors.verticalCenter: parent.verticalCenter
-            width: 2
-            height: 24
-            color: Theme.c.accent
-        }
+        // Each box opens with what was typed in it before
+        readonly property string which: setup.typing ? setup.step + setup.ssid : ""
+        onWhichChanged: { typedLine.text = setup.step === 1 ? setup.wifiPassword : setup.fullName; typedLine.cursor = typedLine.text.length; }
         Item {
             visible: setup.step === 1
             objectName: "show-password"
