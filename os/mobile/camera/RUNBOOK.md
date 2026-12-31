@@ -78,7 +78,12 @@ For the app, also copy `os/mobile/rootfs-overlay/usr/lib/osmund/camera` to `/usr
     /usr/lib/osmund/camera list                # "ready":false, "camera_allowed":true, "error":null
     /usr/lib/osmund/camera capture             # "ok":false, "The 0.7x lens isn't running: its driver isn't loaded"
 
-Expect three blacklist lines. **They must be there before step 2.** Leave the `.ko` files in `/root/camera`: in
+What the live picture will cost can be measured on the phone without a camera, in about 20 seconds (it only
+calculates, and removes its file):
+
+    scp camera-kit/osmund-camera-speed $PHONE:/root/camera/ && ssh $PHONE /root/camera/osmund-camera-speed
+
+**30 a second needs well under 33 ms "from start to end".** Expect three blacklist lines. **They must be there before step 2.** Leave the `.ko` files in `/root/camera`: in
 `/lib/modules` they could load by themselves.
 Undo: `rm -r /root/camera /usr/lib/firmware/osmund/camera /etc/modprobe.d/osmund-camera.conf /usr/local/bin/osmund-camera`
 

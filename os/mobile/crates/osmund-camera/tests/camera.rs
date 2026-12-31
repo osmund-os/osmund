@@ -301,6 +301,8 @@ fn live_pictures_video_and_commands() {
     let mut out = Vec::new();
     let mut s = Serve {
         out: &mut out,
+        frame: None,
+        mirror: false,
         live: d.clone(),
         photos: d.join("p"),
         ev: 0.0,
@@ -343,6 +345,8 @@ fn switching_the_camera_off_stops_it_and_keeps_the_video() {
     };
     let mut s = Serve {
         out: &mut out,
+        frame: None,
+        mirror: false,
         live: d.clone(),
         photos: d.clone(),
         ev: 0.0,
@@ -372,15 +376,22 @@ fn a_frame_gets_exactly_the_time_it_may_take() {
 #[test]
 fn other_layouts_fill_the_same_ten_bits() {
     let f = Packing::Eight
-        .unpack(&[0, 255, 9, 128, 1, 9], 2, 2, 3, Bayer::Rggb)
+        .unpack(vec![7; 99], &[0, 255, 9, 128, 1, 9], 2, 2, 3, Bayer::Rggb)
         .unwrap();
     assert_eq!(f.data, [0, 1023, 514, 4]);
     let f = Packing::Words
-        .unpack(&[1, 0, 0xff, 3, 0, 2, 0xff, 0xff], 2, 2, 4, Bayer::Rggb)
+        .unpack(
+            vec![7; 99],
+            &[1, 0, 0xff, 3, 0, 2, 0xff, 0xff],
+            2,
+            2,
+            4,
+            Bayer::Rggb,
+        )
         .unwrap();
     assert_eq!(f.data, [1, 1023, 512, 1023]);
     assert!(Packing::Words
-        .unpack(&[0; 7], 2, 2, 4, Bayer::Rggb)
+        .unpack(vec![7; 99], &[0; 7], 2, 2, 4, Bayer::Rggb)
         .is_err());
 }
 

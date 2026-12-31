@@ -14,6 +14,8 @@ const WAIT: Duration = Duration::from_secs(3);
 
 pub trait Source {
     fn frame(&mut self) -> Result<Raw, String>;
+    /// Gives a frame back whose memory can be used for the next one.
+    fn done(&mut self, _: Raw) {}
     /// Sets the exposure for the frames to come from what the last one looked like. True when
     /// it changed something.
     fn adjust(&mut self, m: &Meter, ev: f32) -> Result<bool, String>;
@@ -100,6 +102,7 @@ impl Camera {
             bayer: l.bayer,
             packing: l.packing,
             bytes: Vec::new(),
+            old: Vec::new(),
         })
     }
 }
@@ -190,6 +193,8 @@ pub struct Live<'a> {
     bayer: Bayer,
     packing: Packing,
     bytes: Vec<u8>,
+    /// The memory of the last frame that was given back
+    old: Vec<u16>,
 }
 
 impl Source for Live<'_> {
@@ -198,8 +203,13 @@ impl Source for Live<'_> {
             .next(WAIT, &mut self.bytes)
             .map_err(|e| e.to_string())?;
         let s = self.shape;
+        let old = std::mem::take(&mut self.old);
         self.packing
-            .unpack(&self.bytes, s.width, s.height, s.stride, self.bayer)
+            .unpack(old, &self.bytes, s.width, s.height, s.stride, self.bayer)
+    }
+
+    fn done(&mut self, raw: Raw) {
+        self.old = raw.data;
     }
 
     fn adjust(&mut self, m: &Meter, ev: f32) -> Result<bool, String> {
