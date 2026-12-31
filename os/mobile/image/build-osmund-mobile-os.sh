@@ -28,6 +28,8 @@ CLOCK_BIN=""
 KEYS_BIN=""
 CAMERA_BIN=""
 ASSISTANT_BIN=""
+FILES_BIN=""
+FLEA_DEB=""
 ROOTFS_SIZE_MB=64
 OUTPUT_DIR="${MOBILE_ROOT}/out/images"
 
@@ -49,6 +51,8 @@ Options:
   --keys-bin <path>         Path to pre-built target-arch osmund-keys binary (the on-screen keyboard's typist)
   --clock-bin <path>        Path to pre-built target-arch osmund-clock binary (alarms, timers, stopwatch)
   --camera-bin <path>       Path to pre-built target-arch osmund-camera binary (photos and video)
+  --files-bin <path>        Path to pre-built target-arch osmund-files binary (the Files app)
+  --flea-deb <path>         Flea's package for the target arch: its engine, for the Files app
   --assistant-bin <path>    Path to pre-built target-arch osmund-assistant binary (commands, voice, AI)
   --rootfs-size-mb <N>      ext4 rootfs.img size in MiB (default: 64)
   --output-dir <dir>        Output directory (default: os/mobile/out/images)
@@ -72,6 +76,8 @@ while [[ $# -gt 0 ]]; do
     --keys-bin) KEYS_BIN="${2:?}"; shift 2 ;;
     --camera-bin) CAMERA_BIN="${2:?}"; shift 2 ;;
     --assistant-bin) ASSISTANT_BIN="${2:?}"; shift 2 ;;
+    --files-bin) FILES_BIN="${2:?}"; shift 2 ;;
+    --flea-deb) FLEA_DEB="${2:?}"; shift 2 ;;
     --rootfs-size-mb) ROOTFS_SIZE_MB="${2:?}"; shift 2 ;;
     --output-dir) OUTPUT_DIR="${2:?}"; shift 2 ;;
     -h|--help) usage; exit 0 ;;
@@ -239,6 +245,19 @@ fi
 # the owner turns them on, and no speech engine is included.
 if [[ -n "${ASSISTANT_BIN}" ]]; then
   install -m 0755 "${ASSISTANT_BIN}" "${ROOTFS_DIR}/usr/local/bin/osmund-assistant"
+fi
+
+# Files. /usr/lib/osmund/files starts it. Of Flea (MIT) only the engine is taken, never its window, with its
+# licence and the notices of what is built into it: both must go wherever the program goes.
+if [[ -n "${FILES_BIN}" ]]; then
+  install -m 0755 "${FILES_BIN}" "${ROOTFS_DIR}/usr/local/bin/osmund-files"
+fi
+if [[ -n "${FLEA_DEB}" ]]; then
+  flea="$(mktemp -d)"
+  dpkg-deb -x "${FLEA_DEB}" "${flea}"
+  install -m 0755 "${flea}/usr/bin/flea" "${ROOTFS_DIR}/usr/lib/osmund/flea"
+  install -D -m 0644 -t "${ROOTFS_DIR}/usr/share/doc/osmund-flea" "${flea}/usr/share/licenses/flea/LICENSE" "${flea}/usr/share/licenses/flea/THIRD-PARTY-LICENSES.txt"
+  rm -rf "${flea}"
 fi
 
 # Photos and video. /usr/lib/osmund/camera starts it. The sensor's settings files are Google's and
