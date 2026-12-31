@@ -63,6 +63,30 @@ def test_session_files():
     assert "Restart=always" in unit, "a shell that ends must come back locked"
 
 
+def test_calls_on_the_lock_screen():
+    qml = REPO / "core/ui/quickshell"
+    session, call = (qml / "phone-session.qml").read_text(), (qml / "panels/PhoneCall.qml").read_text()
+    lock = session[session.index('"osmund-phone-lock"'):]
+    assert "PhoneCall {" in lock, "a call shows on the lock screen"
+    assert "locked" not in call and "unlock" not in re.sub(r"//.*", "", call), "the call screen can't unlock the phone"
+    unlocks = re.findall(r".*root\.locked = false.*", session)
+    assert len(unlocks) == 1 and "onUnlocked" in unlocks[0], "only the PIN or a finger unlocks"
+    assert 'root.locked ? "New message" :' in session, "the lock screen never says who wrote"
+
+
+def test_numbers_and_texts_stay_out_of_the_process_list():
+    panels = REPO / "core/ui/quickshell/panels"
+    for name in ("PhoneAsk", "PhoneComms", "PhoneDialer", "PhoneMessages", "PhoneContacts", "PhoneCall"):
+        text = (panels / f"{name}.qml").read_text()
+        for command in re.findall(r"command: (\[.*?\])", text):
+            assert command in ('[line.helper, "ask"]', '[comms.helper, "watch"]', '["wl-copy", "--type", "text/plain;charset=utf-8"]'), command
+        assert "execDetached" not in text
+    # Text from strangers is never read as rich text, which could fetch pictures
+    messages = (panels / "PhoneMessages.qml").read_text()
+    said = messages[messages.index("id: said"):]
+    assert "textFormat: Text.PlainText" in said[:said.index("}")]
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):

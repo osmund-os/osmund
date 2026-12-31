@@ -20,6 +20,7 @@ THEME="dark"
 ARCH="aarch64"
 KERNEL_IMAGE=""
 OSMUND_BIN=""
+TELEPHONY_BIN=""
 ROOTFS_SIZE_MB=64
 OUTPUT_DIR="${MOBILE_ROOT}/out/images"
 
@@ -34,6 +35,7 @@ Options:
   --arch <aarch64|x86_64>   Target CPU architecture (default: aarch64)
   --kernel <path>           Path to real Linux kernel Image / Image.gz / vmlinuz (optional placeholder if omitted)
   --osmund-bin <path>       Path to pre-built target-arch osmund-mobile binary
+  --telephony-bin <path>    Path to pre-built target-arch osmund-telephony binary (calls, texts, contacts)
   --rootfs-size-mb <N>      ext4 rootfs.img size in MiB (default: 64)
   --output-dir <dir>        Output directory (default: os/mobile/out/images)
   -h, --help                Show this help
@@ -48,6 +50,7 @@ while [[ $# -gt 0 ]]; do
     --arch) ARCH="${2:?}"; shift 2 ;;
     --kernel) KERNEL_IMAGE="${2:?}"; shift 2 ;;
     --osmund-bin) OSMUND_BIN="${2:?}"; shift 2 ;;
+    --telephony-bin) TELEPHONY_BIN="${2:?}"; shift 2 ;;
     --rootfs-size-mb) ROOTFS_SIZE_MB="${2:?}"; shift 2 ;;
     --output-dir) OUTPUT_DIR="${2:?}"; shift 2 ;;
     -h|--help) usage; exit 0 ;;
@@ -173,6 +176,11 @@ if [[ -n "${OSMUND_BIN}" && -x "${OSMUND_BIN}" ]]; then
 elif [[ "${ARCH}" == "$(uname -m)" ]]; then
   cp "${HOST_CLI}" "${ROOTFS_DIR}/usr/local/bin/osmund-mobile"
   chmod 0755 "${ROOTFS_DIR}/usr/local/bin/osmund-mobile"
+fi
+
+# Calls, texts and contacts. /usr/lib/osmund/telephony starts it.
+if [[ -n "${TELEPHONY_BIN}" ]]; then
+  install -m 0755 "${TELEPHONY_BIN}" "${ROOTFS_DIR}/usr/local/bin/osmund-telephony"
 fi
 
 # 2. Create real executable `/init` inside initramfs (mounts proc/sys/dev, mounts ext4 rootfs, runs osmund-mobile)

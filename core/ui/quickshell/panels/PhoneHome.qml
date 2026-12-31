@@ -12,6 +12,7 @@ Item {
     Accessible.role: Accessible.Pane
     Accessible.name: "Home"
     property var actions: null         // LauncherActions: favourites and recent apps
+    property var badges: ({})          // new things to see, by app
     signal search()
     signal allApps()
     signal pullDown()
@@ -53,6 +54,7 @@ Item {
     readonly property var builtIn: [
         { id: "dialer", name: "Phone", glyph: "phone" },
         { id: "messages", name: "Messages", glyph: "chat" },
+        { id: "contacts", name: "Contacts", glyph: "user" },
         { id: "camera", name: "Camera", glyph: "camera" },
         { id: "settings", name: "Settings", glyph: "settings" },
         { id: "terminal", name: "Terminal", glyph: "terminal" },
@@ -142,6 +144,7 @@ Item {
             delegate: PhoneAppIcon {
                 required property var modelData
                 app: modelData
+                badge: home.badges[modelData.id] || 0
                 width: Math.floor((home.width - 24) / home.gridCols)
                 onOpened: home.launch(modelData)
                 onSwipedUp: home.allApps()

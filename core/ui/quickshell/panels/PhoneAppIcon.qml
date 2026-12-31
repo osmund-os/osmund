@@ -7,11 +7,12 @@ import qs.theme
 Item {
     id: icon
     property var app: ({})
+    property int badge: 0              // missed calls or new messages
     signal opened()
     signal swipedUp()
     objectName: "app-" + (icon.app.id || "")
     Accessible.role: Accessible.Button
-    Accessible.name: icon.app.name || ""
+    Accessible.name: (icon.app.name || "") + (icon.badge > 0 ? ", " + icon.badge + " new" : "")
     Accessible.onPressAction: icon.opened()
     height: 112
     Rectangle {
@@ -34,6 +35,16 @@ Item {
             fillMode: Image.PreserveAspectFit
         }
         Glyph { anchors.centerIn: parent; visible: !pic.visible; name: icon.app.glyph || "apps"; size: 34; ink: Theme.c.fg }
+    }
+    Rectangle {
+        visible: icon.badge > 0
+        x: plate.x + plate.width - 16
+        y: 0
+        width: Math.max(24, many.implicitWidth + 12)
+        height: 24
+        radius: 12
+        color: Theme.c.accent
+        Text { id: many; anchors.centerIn: parent; text: icon.badge > 99 ? "99+" : icon.badge; color: Theme.onAccent; font.family: Theme.font; font.pixelSize: Theme.textXs; font.weight: Font.Bold }
     }
     Text {
         y: 82

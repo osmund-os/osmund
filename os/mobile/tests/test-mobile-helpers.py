@@ -19,7 +19,6 @@ APK_LAUNCH = MOBILE_ROOT / "rootfs-overlay/usr/local/bin/osmund-apk-launch"
 TRACKER_BLOCKLIST = MOBILE_ROOT / "rootfs-overlay/etc/osmund/mobile/sandbox-tracker-blocklist.conf"
 BOOTLOADER = MOBILE_ROOT / "rootfs-overlay/usr/lib/osmund/bootloader"
 OTA_UPDATE = MOBILE_ROOT / "rootfs-overlay/usr/lib/osmund/ota-update"
-TELEPHONY = MOBILE_ROOT / "rootfs-overlay/usr/lib/osmund/telephony"
 NETFILES = MOBILE_ROOT / "rootfs-overlay/usr/lib/osmund/network-files"
 PRIVACY_SWITCHES = MOBILE_ROOT / "rootfs-overlay/usr/lib/osmund/privacy-switches"
 CAMERA = MOBILE_ROOT / "rootfs-overlay/usr/lib/osmund/camera"
@@ -242,39 +241,6 @@ def test_ota_update_helper() -> None:
             server.shutdown()
 
 
-def test_telephony_helper() -> None:
-    assert TELEPHONY.is_file(), "missing telephony helper"
-    assert os.access(TELEPHONY, os.X_OK), "telephony helper must be executable"
-
-    with tempfile.TemporaryDirectory() as tmp:
-        env = os.environ.copy()
-        env["OSMUND_TELEPHONY_STATE_DIR"] = tmp
-        env["OSMUND_TELEPHONY_DRY_RUN"] = "1"
-
-        st = json.loads(subprocess.check_output([str(TELEPHONY), "status"], text=True, env=env))
-        assert st["ok"] is True and st["esim_supported"] is True
-
-        # Reject invalid phone number fail-closed
-        bad = subprocess.run([str(TELEPHONY), "dial", "not-a-number!"], text=True, capture_output=True, env=env)
-        assert bad.returncode != 0
-
-        # Dial, inspect active call, and hang up
-        d = json.loads(subprocess.check_output([str(TELEPHONY), "dial", "+44 7700 900123"], text=True, env=env))
-        assert d["ok"] is True and d["call"]["number"] == "+447700900123"
-        calls = json.loads(subprocess.check_output([str(TELEPHONY), "calls"], text=True, env=env))
-        assert calls["active"] is not None
-        hu = json.loads(subprocess.check_output([str(TELEPHONY), "hangup"], text=True, env=env))
-        assert hu["ok"] is True and hu["ended"] == 1
-
-        # Send + receive SMS and verify threaded history
-        s1 = json.loads(subprocess.check_output([str(TELEPHONY), "sms-send", "+447700900123", "Hello", "from", "OSmund"], text=True, env=env))
-        assert s1["ok"] is True and s1["message"]["text"] == "Hello from OSmund"
-        r1 = json.loads(subprocess.check_output([str(TELEPHONY), "sms-receive", "+447700900123", "Loud", "and", "clear"], text=True, env=env))
-        assert r1["ok"] is True and r1["message"]["direction"] == "incoming"
-        lst = json.loads(subprocess.check_output([str(TELEPHONY), "sms-list"], text=True, env=env))
-        assert lst["ok"] is True and len(lst["threads"]) == 1 and lst["threads"][0]["count"] == 2
-
-
 def test_network_files_helper() -> None:
     assert NETFILES.is_file(), "missing network-files helper"
     assert os.access(NETFILES, os.X_OK), "network-files helper must be executable"
@@ -378,11 +344,10 @@ def main() -> int:
     test_android_apps_helper()
     test_bootloader_helper()
     test_ota_update_helper()
-    test_telephony_helper()
     test_network_files_helper()
     test_privacy_switches_and_camera_helpers()
     test_ai_clis_helper()
-    print("OK: OSmund Mobile helpers (android-apps, bootloader, OTA, telephony, Tailscale/netfiles, privacy, camera, ai-clis) verified.")
+    print("OK: OSmund Mobile helpers (android-apps, bootloader, OTA, Tailscale/netfiles, privacy, camera, ai-clis) verified.")
     return 0
 
 

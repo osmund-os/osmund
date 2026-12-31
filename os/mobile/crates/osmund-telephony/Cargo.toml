@@ -1,0 +1,16 @@
+[package]
+name = "osmund-telephony"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+homepage.workspace = true
+repository.workspace = true
+description = "Calls, texts and contacts for OSmund's phone: one private store, one command, and a watcher the shell reads."
+
+[dependencies]
+# SQLite is built in, so the phone needs no library of its own for it
+rusqlite = { version = "0.32", features = ["bundled"] }
+serde_json = "1"
+
+[lints]
+workspace = true

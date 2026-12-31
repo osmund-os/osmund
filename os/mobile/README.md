@@ -35,6 +35,20 @@
 
 ---
 
+## Calls, texts and contacts
+
+`crates/osmund-telephony` is the one program behind Phone, Messages and Contacts. It keeps everything in one SQLite file only its owner can read (`~/.local/share/osmund/comms.db`), and `telephony watch` writes the small state file the shell follows. The modem is behind the `Modem` trait in `src/modem.rs`; `src/socket_modem.rs` is a stand-in until OSmund's own modem service takes over.
+
+It has SQLite in it, so building it for the phone needs a C compiler for arm64 (`gcc-aarch64-linux-gnu` on Ubuntu). Plain `cargo build` leaves it out:
+
+```bash
+CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER=aarch64-linux-gnu-gcc \
+  cargo build --manifest-path os/mobile/Cargo.toml -p osmund-telephony --release --target aarch64-unknown-linux-gnu
+cargo test --manifest-path os/mobile/Cargo.toml -p osmund-telephony
+```
+
+It goes to `/usr/local/bin/osmund-telephony` (`build-osmund-mobile-os.sh --telephony-bin`). `/usr/lib/osmund/telephony` starts it, and `telephony --help` lists what it does.
+
 ## Quick Verification
 
 ```bash
