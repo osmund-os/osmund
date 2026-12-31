@@ -78,9 +78,15 @@ LAYOUT_ALIASES: dict[str, str] = {
 
 SNAP_ALIASES: dict[str, str] = {
     "left": "left",
+    "left-half": "left",
     "l": "left",
     "right": "right",
+    "right-half": "right",
     "r": "right",
+    "top": "top",
+    "top-half": "top",
+    "bottom": "bottom",
+    "bottom-half": "bottom",
     "maximize": "maximize",
     "maximise": "maximize",
     "max": "maximize",
@@ -96,6 +102,12 @@ SNAP_ALIASES: dict[str, str] = {
     "top-right": "top-right",
     "bottom-left": "bottom-left",
     "bottom-right": "bottom-right",
+    "left-third": "left-third",
+    "center-third": "center-third",
+    "centre-third": "center-third",
+    "right-third": "right-third",
+    "left-two-thirds": "left-two-thirds",
+    "right-two-thirds": "right-two-thirds",
 }
 
 
@@ -433,14 +445,34 @@ def compute_snap_rect(
             rx, ry, rw, rh = x + g, y + g, half_w, inner_h
         elif mode == "right":
             rx, ry, rw, rh = x + g + half_w + g, y + g, right_w, inner_h
+        elif mode == "top":
+            rx, ry, rw, rh = x + g, y + g, inner_w, half_h
+        elif mode == "bottom":
+            rx, ry, rw, rh = x + g, y + g + half_h + g, inner_w, bottom_h
         elif mode == "top-left":
             rx, ry, rw, rh = x + g, y + g, half_w, half_h
         elif mode == "top-right":
             rx, ry, rw, rh = x + g + half_w + g, y + g, right_w, half_h
         elif mode == "bottom-left":
             rx, ry, rw, rh = x + g, y + g + half_h + g, half_w, bottom_h
+        elif mode == "bottom-right":
+            rx, ry, rw, rh = x + g + half_w + g, y + g + half_h + g, right_w, bottom_h
+        elif mode in ("left-third", "center-third", "right-third", "left-two-thirds", "right-two-thirds"):
+            third_w = max(160, (w - 4 * g) // 3)
+            right_third_w = max(160, inner_w - 2 * third_w - 2 * g)
+            if mode == "left-third":
+                rx, ry, rw, rh = x + g, y + g, third_w, inner_h
+            elif mode == "center-third":
+                rx, ry, rw, rh = x + g + third_w + g, y + g, third_w, inner_h
+            elif mode == "right-third":
+                rx, ry, rw, rh = x + g + 2 * (third_w + g), y + g, right_third_w, inner_h
+            elif mode == "left-two-thirds":
+                rx, ry, rw, rh = x + g, y + g, 2 * third_w + g, inner_h
+            else:
+                # right-two-thirds
+                rx, ry, rw, rh = x + g + third_w + g, y + g, third_w + g + right_third_w, inner_h
         else:
-            # bottom-right
+            # bottom-right fallback
             rx, ry, rw, rh = x + g + half_w + g, y + g + half_h + g, right_w, bottom_h
 
     tb = max(0, int(titlebar_h))

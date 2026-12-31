@@ -525,6 +525,38 @@ class BindingsAndWindowRulesAuditTests(unittest.TestCase):
         self.assertEqual(agent_api.match_intent("switch to freedom layout"), ("windows.layout", "freedom"))
         self.assertEqual(agent_api.match_intent("use stacked window layout"), ("windows.layout", "stacked"))
 
+    def test_all_15_snap_zones_and_display_safe_area_dead_strip(self):
+        from desktop import window_gestures as wg
+        area = (0, 24, 1920, 1056)
+        zones = (
+            "left", "right", "top", "bottom",
+            "top-left", "top-right", "bottom-left", "bottom-right",
+            "maximize", "center",
+            "left-third", "center-third", "right-third",
+            "left-two-thirds", "right-two-thirds",
+        )
+        for z in zones:
+            rx, ry, rw, rh = wl.compute_snap_rect(area, z, gap=8)
+            self.assertGreaterEqual(rx, area[0], z)
+            self.assertGreaterEqual(ry, area[1], z)
+            self.assertLessEqual(rx + rw, area[0] + area[2], z)
+            self.assertLessEqual(ry + rh, area[1] + area[3], z)
+            self.assertGreater(rw, 100, z)
+            self.assertGreater(rh, 100, z)
+            self.assertIn(z, wg.SNAP_LABELS)
+
+        # Dead-zone-safe snapping: dragging into a 180px broken right strip must still snap right (never cancel)
+        safe_cfg = wl.config_home() / "osmund" / "display-safe-areas.json"
+        safe_cfg.parent.mkdir(parents=True, exist_ok=True)
+        safe_cfg.write_text(
+            json.dumps({"version": 1, "monitors": {"eDP-1": {"insets": {"top": 0, "bottom": 0, "left": 0, "right": 180}}}}),
+            encoding="utf-8",
+        )
+        mons = [{"id": 0, "name": "eDP-1", "x": 0, "y": 0, "width": 1920, "height": 1200, "scale": 1.0, "reserved": [0, 24, 0, 0], "focused": True}]
+        usable, raw = wg.monitor_areas_for_point(mons, 1850, 600)
+        self.assertEqual(usable[2], 1740)
+        self.assertEqual(wg.detect_snap_zone(1850, 600, usable, threshold_px=32, raw_area=raw), "right")
+
 
 if __name__ == "__main__":
     unittest.main()

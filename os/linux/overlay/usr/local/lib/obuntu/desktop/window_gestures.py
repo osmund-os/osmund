@@ -47,12 +47,19 @@ INT_KEYS: frozenset[str] = frozenset({"snap_threshold_px", "corner_band_px"})
 SNAP_LABELS: dict[str, str] = {
     "left": "Left Half",
     "right": "Right Half",
+    "top": "Top Half",
+    "bottom": "Bottom Half",
     "maximize": "Maximise",
     "top-left": "Top-Left Quarter",
     "top-right": "Top-Right Quarter",
     "bottom-left": "Bottom-Left Quarter",
     "bottom-right": "Bottom-Right Quarter",
     "center": "Centre",
+    "left-third": "Left Third",
+    "center-third": "Centre Third",
+    "right-third": "Right Third",
+    "left-two-thirds": "Left Two-Thirds",
+    "right-two-thirds": "Right Two-Thirds",
 }
 
 MINIMIZED_WS = "special:minimized"
@@ -270,13 +277,33 @@ def monitor_raw_area(m: dict[str, Any]) -> tuple[int, int, int, int]:
     return int(m.get("x", 0)), int(m.get("y", 0)), max(200, int(round(w))), max(160, int(round(h)))
 
 
+def _display_safe_area_insets(monitor_name: str) -> tuple[int, int, int, int]:
+    """Read (top, bottom, left, right) dead-zone insets from ~/.config/osmund/display-safe-areas.json."""
+    if not monitor_name:
+        return (0, 0, 0, 0)
+    data = _read_json_dict(wl.config_home() / "osmund" / "display-safe-areas.json")
+    mons = data.get("monitors")
+    if not isinstance(mons, dict):
+        return (0, 0, 0, 0)
+    entry = mons.get(monitor_name)
+    if not isinstance(entry, dict):
+        return (0, 0, 0, 0)
+    ins = entry.get("insets") if isinstance(entry.get("insets"), dict) else entry
+    return (
+        max(0, int(ins.get("top", 0) or 0)),
+        max(0, int(ins.get("bottom", 0) or 0)),
+        max(0, int(ins.get("left", 0) or 0)),
+        max(0, int(ins.get("right", 0) or 0)),
+    )
+
+
 def monitor_areas_for_point(
     monitors: list[dict[str, Any]],
     cx: float,
     cy: float,
     fallback_monitor_id: Any = None,
 ) -> tuple[tuple[int, int, int, int], tuple[int, int, int, int]]:
-    """Return (usable_area, raw_area) for the monitor containing (cx, cy)."""
+    """Return (usable_area, raw_area) for the monitor containing (cx, cy), respecting DisplaySafeArea."""
     if not monitors:
         return (0, 0, 1920, 1080), (0, 0, 1920, 1080)
     chosen = None
@@ -290,8 +317,17 @@ def monitor_areas_for_point(
     if chosen is None:
         chosen = next((m for m in monitors if m.get("focused")), monitors[0])
     raw = monitor_raw_area(chosen)
-    usable = wl.monitor_usable_area([chosen], chosen.get("id"))
-    return usable, raw
+    ux, uy, uw, uh = wl.monitor_usable_area([chosen], chosen.get("id"))
+    st, sb, sl, sr = _display_safe_area_insets(str(chosen.get("name") or ""))
+    if st or sb or sl or sr:
+        rx, ry, rw, rh = raw
+        safe_x0 = max(ux, rx + sl)
+        safe_y0 = max(uy, ry + st)
+        safe_x1 = min(ux + uw, rx + rw - sr)
+        safe_y1 = min(uy + uh, ry + rh - sb)
+        if safe_x1 - safe_x0 >= 320 and safe_y1 - safe_y0 >= 240:
+            ux, uy, uw, uh = safe_x0, safe_y0, safe_x1 - safe_x0, safe_y1 - safe_y0
+    return (ux, uy, uw, uh), raw
 
 
 def detect_snap_zone(
