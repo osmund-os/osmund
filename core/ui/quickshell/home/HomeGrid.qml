@@ -171,7 +171,7 @@ FocusScope {
                     width: modelData.w * grid.cellWidth
                     height: modelData.h * grid.cellHeight
                     lifted: grid.dragKey === modelData.key
-                    picked: grid.activeFocus && grid.selected === modelData.key
+                    picked: grid.byKeys && grid.activeFocus && grid.selected === modelData.key
                     moving: grid.movingKey === modelData.key
                     z: grid.dragKey === modelData.key ? 2 : 1
                     visible: Math.abs(modelData.page - grid.page) <= 1 || grid.dragKey === modelData.key
@@ -271,6 +271,7 @@ FocusScope {
         property real gripY: 0
         onPressed: m => {
             const under = Rules.at(grid.items, grid.page, Math.floor(m.x / grid.cellWidth), Math.floor(m.y / grid.cellHeight));
+            grid.byKeys = false;
             hand.how = "";
             hand.key = under ? under.key : "";
             hand.fromX = m.x; hand.fromY = m.y;
@@ -308,6 +309,7 @@ FocusScope {
 
     // ---- Keys ----------------------------------------------------------
     property string selected: ""
+    property bool byKeys: false        // the ring is for who uses them
     property string movingKey: ""      // the arrow keys move this one
     property var beforeMoving: null
     activeFocusOnTab: true
@@ -339,6 +341,7 @@ FocusScope {
         if (best) { grid.selected = best.key; grid.page = best.page; }
     }
     Keys.onPressed: ev => {
+        grid.byKeys = true;
         const dx = ev.key === Qt.Key_Left ? -1 : ev.key === Qt.Key_Right ? 1 : 0;
         const dy = ev.key === Qt.Key_Up ? -1 : ev.key === Qt.Key_Down ? 1 : 0;
         if (grid.movingKey !== "") {

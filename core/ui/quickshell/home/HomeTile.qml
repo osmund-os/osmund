@@ -18,6 +18,13 @@ Item {
     readonly property string title: tile.home.nameOf(tile.item)
     readonly property int badge: tile.item.kind === "app" ? tile.home.badges[tile.item.id] || 0 : 0
     readonly property int plate: Math.min(72, tile.width - Theme.space4, tile.height - Theme.space5 - Theme.space2)
+    // A widget is told its size and what it saved whenever its tile changes
+    function feed() {
+        if (!widget.item) return;
+        widget.item.span = { w: tile.item.w, h: tile.item.h };
+        widget.item.settings = tile.item.settings || ({});
+    }
+    onItemChanged: tile.feed()
     function activate() { if (widget.item) widget.item.activate(); }
 
     objectName: "home-" + tile.item.kind + "-" + (tile.item.id || tile.item.key)
@@ -97,7 +104,7 @@ Item {
         anchors.fill: parent
         anchors.margins: Theme.space1 + 2
         source: tile.file
-        onLoaded: { item.span = Qt.binding(() => ({ w: tile.item.w, h: tile.item.h })); item.settings = Qt.binding(() => tile.item.settings || ({})); }
+        onLoaded: tile.feed()
         Connections {
             target: widget.item
             ignoreUnknownSignals: true
