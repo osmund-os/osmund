@@ -4,12 +4,16 @@ use std::time::Duration;
 
 use nix::sys::signal::{SigSet, Signal};
 use nix::sys::signalfd::SignalFd;
-use osmund_sound::{aoc, notify, speakers};
+use osmund_sound::speakers::{self, Trust};
+use osmund_sound::{aoc, notify};
 
 const HELP: &str = "osmund-sound: the Pixel 6 Pro's sound processor and speakers
   aoc [--retry]       start the sound processor (once per boot)
   speakers [--retry]  protect the speakers, unmute them and keep watching
   microphones         bring the sound card up with the speakers muted
+  verify              play a quiet test sound and check that the protection works. After that this phone
+                      may play a little louder, from the next start of the speakers
+  check               check that everything the speakers need is there, without touching them
   mute                mute the speakers now
   status              say whether the speakers are protected";
 
@@ -40,14 +44,20 @@ fn main() -> ExitCode {
         ["speakers"] => return ExitCode::from(u8::from(!speakers(root, false))),
         ["speakers", "--retry"] => return ExitCode::from(u8::from(!speakers(root, true))),
         ["microphones"] => speakers::microphones_only(root),
+        ["verify"] => speakers::verify(root).map(|()| println!("speakers: checked")),
+        ["check"] => speakers::check(root).map(|()| println!("sound: everything is in place")),
         ["mute"] => {
             speakers::silence(root, "asked to");
             Ok(())
         }
         ["status"] => {
             let on = speakers::protected(root);
-            println!("{}", if on { "protected" } else { "muted" });
-            return ExitCode::from(u8::from(!on));
+            match on {
+                Some(Trust::Checked) => println!("protected, checked"),
+                Some(Trust::Unchecked) => println!("protected, not checked yet: quieter"),
+                None => println!("muted"),
+            }
+            return ExitCode::from(u8::from(on.is_none()));
         }
         _ => {
             println!("{HELP}");

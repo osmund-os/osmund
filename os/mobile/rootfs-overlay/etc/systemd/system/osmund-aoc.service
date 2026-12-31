@@ -2,6 +2,9 @@
 Description=Start the phone's sound processor
 After=local-fs.target systemd-modules-load.service
 ConditionPathExists=/sys/bus/platform/devices/175d0000.aoc
+# Google's firmware for it, which every phone has to bring itself
+ConditionPathExists=|/usr/lib/firmware/updates/aoc.bin
+ConditionPathExists=|/usr/lib/firmware/aoc.bin
 
 [Service]
 Type=oneshot

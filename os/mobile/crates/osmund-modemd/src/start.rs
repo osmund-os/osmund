@@ -146,9 +146,27 @@ pub fn forgive() -> io::Result<()> {
 
 // ---- The checks, which can also be run by themselves ------------------------------------------------
 
+/// Where the things are that this phone has to bring.
+pub struct Needs {
+    pub vendor: PathBuf,
+    pub sums: PathBuf,
+    pub board: PathBuf,
+}
+
+impl Needs {
+    pub fn usual() -> Self {
+        Self {
+            vendor: vendor(),
+            sums: SUMS.into(),
+            board: BOARD.into(),
+        }
+    }
+}
+
 /// Everything that can be checked without touching the modem. `deep` also reads the partitions.
-pub fn check(deep: bool) -> io::Result<()> {
-    let vendor = vendor();
+pub fn check(needs: &Needs, deep: bool) -> io::Result<()> {
+    let vendor = &needs.vendor;
+    let (sums_at, board_at) = (needs.sums.display(), needs.board.display());
     for file in [
         "vendor/bin/cbd",
         "vendor/bin/rfsd",
@@ -156,22 +174,27 @@ pub fn check(deep: bool) -> io::Result<()> {
         "vendor/build.prop",
     ] {
         if !vendor.join(file).exists() {
-            return Err(wrong(format!("Google's {file} is missing from {VENDOR}")));
+            return Err(wrong(format!(
+                "Google's {file} is missing from {}",
+                vendor.display()
+            )));
         }
     }
-    let board = fs::read_to_string(BOARD).map_err(|_| wrong(format!("{BOARD} is missing")))?;
+    let board =
+        fs::read_to_string(&needs.board).map_err(|_| wrong(format!("{board_at} is missing")))?;
     if !board.lines().any(|l| {
         l.strip_prefix("ro.boot.cdt_hwid=")
             .is_some_and(|v| !v.is_empty())
     }) {
         return Err(wrong(format!(
-            "{BOARD} has no board number: the modem would hang"
+            "{board_at} has no board number: the modem would hang"
         )));
     }
-    let sums = fs::read_to_string(SUMS).map_err(|_| wrong(format!("{SUMS} is missing")))?;
+    let sums =
+        fs::read_to_string(&needs.sums).map_err(|_| wrong(format!("{sums_at} is missing")))?;
     for name in COPIED {
         let want = stored_sum(&sums, name)
-            .ok_or_else(|| wrong(format!("{SUMS} has no line for {name}")))?;
+            .ok_or_else(|| wrong(format!("{sums_at} has no line for {name}")))?;
         if deep {
             let kernel = partition(Path::new("/"), name)?;
             if copy(File::open(Path::new("/dev").join(kernel))?, io::sink())? != want {
@@ -578,7 +601,7 @@ pub fn run(stopping: &dyn Fn(Duration) -> bool, ready: &dyn Fn()) -> io::Result<
             "the modem starts once; restart the phone to start it again",
         ));
     }
-    check(false)?;
+    check(&Needs::usual(), false)?;
     let notes = Notes::read(Path::new(STATE), false)?;
     if notes.bad_ends > 0 {
         println!("modem: the phone ended in a hang with the modem on; starting it all the same, this once");

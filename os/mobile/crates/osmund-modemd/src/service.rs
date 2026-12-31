@@ -22,7 +22,8 @@ use crate::net::Route;
 use crate::store::Store;
 use crate::wire::{self, Bearer, Clock, Registration, Sim, SimState};
 
-pub type SoundMaker = Box<dyn Fn() -> io::Result<Box<dyn CallSound>> + Send + Sync>;
+/// Opens the sound of a call, this loud from 0 to 100.
+pub type SoundMaker = Box<dyn Fn(u8) -> io::Result<Box<dyn CallSound>> + Send + Sync>;
 
 pub struct Service {
     pub link: Arc<Link>,
@@ -33,6 +34,8 @@ pub struct Service {
     pub store: Mutex<Store>,
     /// Gone at a restart of the phone, as the modem's own state is
     pub run: PathBuf,
+    /// Kept for good
+    pub keep: PathBuf,
     pub vendor: PathBuf,
     /// How long things may take; the tests are in more of a hurry
     pub pace: Pace,
@@ -41,6 +44,7 @@ pub struct Service {
     /// One at a time: starting, answering and ending calls
     pub calling: Mutex<()>,
     pub sending: Mutex<()>,
+    pub unlocking: Mutex<()>,
 }
 
 #[derive(Clone, Copy)]
@@ -119,8 +123,11 @@ pub struct State {
     pub calls: Vec<Call>,
     pub sound: Option<Box<dyn CallSound>>,
     pub sound_failed: String,
+    pub sound_tried: Option<Instant>,
     pub muted: bool,
     pub loud: bool,
+    /// How loud calls are, from 0 to 100
+    pub volume: u8,
     /// Texts waiting for the app
     pub texts: Vec<i64>,
     /// When the modem last said something that matters
@@ -137,6 +144,7 @@ pub struct Parts {
     pub sound: SoundMaker,
     pub store: Store,
     pub run: PathBuf,
+    pub keep: PathBuf,
     pub vendor: PathBuf,
     pub pace: Pace,
 }
@@ -151,12 +159,14 @@ impl Service {
             sound: parts.sound,
             store: Mutex::new(parts.store),
             run: parts.run,
+            keep: parts.keep,
             vendor: parts.vendor,
             pace: parts.pace,
             state: Mutex::default(),
             changed: Condvar::new(),
             calling: Mutex::default(),
             sending: Mutex::default(),
+            unlocking: Mutex::default(),
         })
     }
 
@@ -201,6 +211,7 @@ impl Service {
     /// Starts everything. The returned thread ends when the modem goes away.
     pub fn start(self: &Arc<Self>, news: Receiver<News>) -> io::Result<thread::JoinHandle<()>> {
         self.restore_calls();
+        self.state().volume = self.kept_volume();
         self.sort_texts();
         let hears = Arc::clone(self);
         thread::Builder::new()
@@ -243,7 +254,11 @@ impl Service {
             for c in now["calls"].as_array_mut().into_iter().flatten() {
                 *c = json!({"state": c["state"], "direction": c["direction"]});
             }
-            let now = json!({"modem": now["modem"], "calls": now["calls"]});
+            let now = json!({
+                "modem": now["modem"],
+                "calls": now["calls"],
+                "sms": {"unread": now["sms"]["received"].as_array().map_or(0, Vec::len)},
+            });
             if now != last {
                 let written = fs::write(&fresh, now.to_string())
                     .and_then(|()| fs::set_permissions(&fresh, Permissions::from_mode(0o644)))
@@ -413,6 +428,7 @@ impl Service {
                     "state": s.sim.state.word(),
                     "esim": s.sim.esim,
                     "no_plan": s.sim.no_plan,
+                    "pin_tries": s.sim.pin_tries,
                     "slots": s.slots,
                 },
                 "registration": s.registration.word(),
@@ -431,6 +447,7 @@ impl Service {
                 "running": s.sound.is_some(),
                 "mute": s.muted,
                 "speaker_on": s.loud,
+                "volume": s.volume,
                 "speaker_available": s.sound.is_some(),
                 "recording": s.sound.as_ref().is_some_and(|a| a.recording()),
                 "record_available": s.sound.is_some(),

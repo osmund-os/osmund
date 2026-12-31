@@ -13,20 +13,67 @@ use std::time::{Duration, Instant};
 
 use nix::libc;
 use serde_json::json;
+use sha2::{Digest, Sha256};
 
-use crate::alsa::{find_card, wrong, Card, Mixer};
+use crate::alsa::{find_card, wrong, Card, Mixer, Shape, Stream};
 use crate::{marker, modprobe};
 
 pub const AMPS: [&str; 2] = ["Top", "Bottom"];
-/// 10 dB below the kernel's own limit
-pub const DIGITAL: i64 = 737;
-pub const ANALOG: i64 = 10;
+/// The highest each control is ever set to, by anyone
+const DIGITAL_MOST: i64 = 817;
+const ANALOG_MOST: i64 = 17;
+
+/// Whether this phone's protection was seen to work while it played, see [`verify`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Trust {
+    Checked,
+    Unchecked,
+}
+
+/// One amplifier's two controls: digital in steps of an eighth of a decibel, and analog in decibels.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Level {
+    pub digital: i64,
+    pub analog: i64,
+}
+
+const fn level(digital: i64, analog: i64) -> Level {
+    Level { digital, analog }
+}
+
+impl Trust {
+    /// How music, rings and tones play, and the most a phone that was not checked may have.
+    const fn everyday(self) -> Level {
+        match self {
+            Self::Checked => level(757, 17),
+            Self::Unchecked => level(737, 10),
+        }
+    }
+
+    /// The hard rule. Together the two controls may be 9.5 dB over 737/10: the protection was measured to
+    /// read the coils right up to there, and wrong from 10 dB on. A muted amplifier has no level.
+    pub fn allows(self, l: Level) -> bool {
+        l.digital == 0
+            || match self {
+                Self::Checked => {
+                    l.digital <= DIGITAL_MOST
+                        && l.analog <= ANALOG_MOST
+                        && (l.digital - 737) + 8 * (l.analog - 10) <= 76
+                }
+                Self::Unchecked => l.digital <= 737 && l.analog <= 10,
+            }
+    }
+}
+
 /// The kernel's limits; without them in force something is wrong with the card
 const KERNEL: [(&str, i64); 2] = [("Digital PCM Volume", 817), ("Analog PCM Volume", 17)];
-const HOTTEST: f64 = 80.0;
+const HOTTEST: f64 = 65.0;
+const COLDEST: f64 = 10.0;
 
 const DRIVER: &str = "sys/bus/spi/drivers/cs35l41";
 const STATE: &str = "run/osmund-sound/speakers.json";
+/// Names the firmware that passed `verify` on this phone
+const CHECKED: &str = "var/lib/osmund-sound/checked";
 const FIRMWARE: [&str; 3] = [
     "cs35l41-dsp1-spk-prot-raven.wmfw",
     "cs35l41-dsp1-spk-prot-raven-top.bin",
@@ -98,6 +145,30 @@ fn factory_calibration(root: &Path) -> io::Result<[Calibration; 2]> {
     calibration(&out.stdout)
 }
 
+/// Which firmware file is used: the first of the places the kernel looks in.
+fn firmware_file(root: &Path, name: &str) -> io::Result<PathBuf> {
+    ["usr/lib/firmware/updates/cirrus", "usr/lib/firmware/cirrus"]
+        .iter()
+        .flat_map(|d| ["", ".zst", ".xz"].map(|x| root.join(d).join(format!("{name}{x}"))))
+        .find(|p| p.exists())
+        .ok_or_else(|| wrong(format!("the protection firmware {name} is missing")))
+}
+
+/// Names the protection firmware and its two tunings, all three as one.
+fn firmware_digest(root: &Path) -> io::Result<String> {
+    let mut sum = Sha256::new();
+    for name in FIRMWARE {
+        sum.update(Sha256::digest(fs::read(firmware_file(root, name)?)?));
+    }
+    Ok(sum.finalize().iter().map(|b| format!("{b:02x}")).collect())
+}
+
+/// Everything the protection needs, without touching the amplifiers.
+pub fn check(root: &Path) -> io::Result<()> {
+    firmware_digest(root)?;
+    factory_calibration(root).map(|_| ())
+}
+
 /// The full name of one of the firmware's controls. The kernel shortens long names to 43 letters by
 /// cutting the front of the last word. The protection algorithm is the one called "cd".
 fn firmware_control(names: &[String], amp: &str, key: &str) -> Option<String> {
@@ -162,14 +233,17 @@ fn set_choice(m: &dyn Mixer, name: &str, item: &str) -> io::Result<()> {
 pub fn arm(
     m: &dyn Mixer,
     calibration: &[Calibration; 2],
+    trust: Trust,
     healthy: &dyn Fn() -> io::Result<()>,
 ) -> io::Result<()> {
+    let usual = trust.everyday();
     let done = mute(m)
-        .and_then(|()| protect(m, calibration))
+        .and_then(|()| protect(m, calibration, usual.analog))
         .and_then(|()| healthy())
         .and_then(|()| {
-            AMPS.iter()
-                .try_for_each(|amp| set_number(m, &format!("{amp} Digital PCM Volume"), DIGITAL))
+            AMPS.iter().try_for_each(|amp| {
+                set_number(m, &format!("{amp} Digital PCM Volume"), usual.digital)
+            })
         });
     if done.is_err() {
         mute(m)?;
@@ -177,7 +251,7 @@ pub fn arm(
     done
 }
 
-fn protect(m: &dyn Mixer, calibration: &[Calibration; 2]) -> io::Result<()> {
+fn protect(m: &dyn Mixer, calibration: &[Calibration; 2], analog: i64) -> io::Result<()> {
     for amp in AMPS {
         for (what, most) in KERNEL {
             if !(1..=most).contains(&m.max(&format!("{amp} {what}"))?) {
@@ -219,7 +293,7 @@ fn protect(m: &dyn Mixer, calibration: &[Calibration; 2]) -> io::Result<()> {
         set_choice(m, &format!("{amp} PCM Source"), "DSP")?;
         set_number(m, &format!("{amp} DRE Switch"), 1)?;
         set_number(m, &format!("{amp} HW Noise Gate Enable"), 63)?;
-        set_number(m, &format!("{amp} Analog PCM Volume"), ANALOG)?;
+        set_number(m, &format!("{amp} Analog PCM Volume"), analog)?;
     }
     Ok(())
 }
@@ -229,46 +303,75 @@ fn protect(m: &dyn Mixer, calibration: &[Calibration; 2]) -> io::Result<()> {
 pub enum Loudness {
     /// Music and everything else
     Everyday,
-    /// A call held to the ear: the top one alone
-    Ear,
+    /// A call held to the ear: the top one alone, this loud from 0 to 100
+    Ear(u8),
     /// A call on the loudspeaker
-    Loud,
+    Loud(u8),
 }
+
+/// Longer than the watchdog takes to read both controls of an amplifier
+const ONE_LOOK: Duration = Duration::from_millis(if cfg!(test) { 1 } else { 250 });
 
 /// Changes the loudness of protected amplifiers. If the watchdog mutes them meanwhile, they stay muted:
 /// it says so before it mutes, and we look again after we have changed anything.
 pub fn set_loudness(
     m: &dyn Mixer,
     loudness: Loudness,
-    protected: &dyn Fn() -> bool,
+    protected: &dyn Fn() -> Option<Trust>,
 ) -> io::Result<()> {
-    if !protected() {
-        return Err(wrong("The speakers' protection is not running"));
-    }
-    let (top, bottom, top_analog) = match loudness {
-        Loudness::Everyday => (DIGITAL, DIGITAL, ANALOG),
-        Loudness::Ear => (697, 0, 6),
-        Loudness::Loud => (DIGITAL, DIGITAL, 6),
-    };
+    let trust = protected().ok_or_else(|| wrong("The speakers' protection is not running"))?;
+    let usual = trust.everyday();
+    // A call's volume is the last 20 dB below where it may go
+    let voice = |most: i64, volume: u8| most - 160 + i64::from(volume.min(100)) * 160 / 100;
+    let muted = level(0, usual.analog);
     // A call comes on one channel, the top one's. On the loudspeaker the bottom one listens to it too
-    let second = if loudness == Loudness::Loud {
-        "ASPRX2"
-    } else {
-        "ASPRX1"
+    let (top, bottom, second) = match loudness {
+        Loudness::Everyday => (usual, usual, "ASPRX1"),
+        Loudness::Ear(v) => {
+            let most = match trust {
+                Trust::Checked => 817, // what Android uses at the ear
+                Trust::Unchecked => 737,
+            };
+            (level(voice(most, v), 6), muted, "ASPRX1")
+        }
+        Loudness::Loud(v) => {
+            let l = level(voice(usual.digital, v), usual.analog);
+            (l, l, "ASPRX2")
+        }
     };
-    let set = || {
-        set_choice(m, "Bottom DSP RX2 Source", second)?;
-        set_number(m, "Bottom Digital PCM Volume", bottom)?;
-        set_number(m, "Bottom Analog PCM Volume", ANALOG)?;
-        set_number(m, "Top Analog PCM Volume", top_analog)?;
-        set_number(m, "Top Digital PCM Volume", top)
-    };
-    let done = set();
-    if done.is_ok() && protected() {
+    if !trust.allows(top) || !trust.allows(bottom) {
+        return Err(wrong("that is too loud"));
+    }
+    let done = change_levels(m, top, bottom, second);
+    if done.is_ok() && protected().is_some() {
         return Ok(());
     }
     mute(m)?;
     done.and_then(|()| Err(wrong("The speakers' protection has stopped")))
+}
+
+/// The digital level is put down before the analog gain changes, for long enough that nobody can see an old
+/// value of one beside a new value of the other. Neither the coils nor the watchdog meet a pair that is too
+/// loud.
+fn change_levels(m: &dyn Mixer, top: Level, bottom: Level, second: &str) -> io::Result<()> {
+    let same = |amp: &str, analog: i64| -> io::Result<bool> {
+        Ok(m.get(&format!("{amp} Analog PCM Volume"))?
+            .iter()
+            .all(|v| *v == analog))
+    };
+    let new_gain = !same("Top", top.analog)? || !same("Bottom", bottom.analog)?;
+    if new_gain {
+        set_number(m, "Bottom Digital PCM Volume", 0)?;
+        set_number(m, "Top Digital PCM Volume", 577)?;
+        sleep(ONE_LOOK);
+    }
+    set_choice(m, "Bottom DSP RX2 Source", second)?;
+    if new_gain {
+        set_number(m, "Top Analog PCM Volume", top.analog)?;
+        set_number(m, "Bottom Analog PCM Volume", bottom.analog)?;
+    }
+    set_number(m, "Bottom Digital PCM Volume", bottom.digital)?;
+    set_number(m, "Top Digital PCM Volume", top.digital)
 }
 
 /// Kernel messages after which an amplifier's firmware can't be trusted until it is reset.
@@ -377,7 +480,7 @@ fn unbind(root: &Path) -> io::Result<Vec<String>> {
 
 /// Mutes whatever card is there, and pulls the driver when muting doesn't work.
 pub fn silence(root: &Path, why: &str) {
-    tell(root, false, why); // first, see set_loudness
+    tell(root, None, why); // first, see set_loudness
     let muted = match find_card(root) {
         None => Ok(()), // no card, no sound
         Some(n) => Card::open(n).and_then(|c| mute(&c)),
@@ -391,14 +494,15 @@ pub fn silence(root: &Path, why: &str) {
     println!("speakers: muted: {why}");
 }
 
-fn tell(root: &Path, protected: bool, text: &str) {
+/// `trust` is given for protected amplifiers only.
+fn tell(root: &Path, trust: Option<Trust>, text: &str) {
     let path = root.join(STATE);
     let fresh = path.with_extension("new");
     let written = fs::create_dir_all(path.parent().unwrap_or(root))
         .and_then(|()| {
             fs::write(
                 &fresh,
-                json!({"protected": protected, "text": text}).to_string(),
+                json!({"protected": trust.is_some(), "checked": trust == Some(Trust::Checked), "text": text}).to_string(),
             )
         })
         .and_then(|()| fs::rename(&fresh, &path));
@@ -407,8 +511,8 @@ fn tell(root: &Path, protected: bool, text: &str) {
     }
 }
 
-/// Whether the watchdog said so within the last few seconds.
-pub fn protected(root: &Path) -> bool {
+/// Whether the watchdog said within the last few seconds that all is well, and how far this phone is trusted.
+pub fn protected(root: &Path) -> Option<Trust> {
     let path = root.join(STATE);
     let fresh = fs::metadata(&path)
         .and_then(|m| m.modified())
@@ -416,7 +520,12 @@ pub fn protected(root: &Path) -> bool {
     let said = fs::read_to_string(&path)
         .ok()
         .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok());
-    fresh && said.is_some_and(|v| v["protected"] == true)
+    let said = said.filter(|v| fresh && v["protected"] == true)?;
+    Some(if said["checked"] == true {
+        Trust::Checked
+    } else {
+        Trust::Unchecked
+    })
 }
 
 fn load_driver(root: &Path) -> io::Result<Card> {
@@ -472,11 +581,11 @@ pub struct Firmware {
 }
 
 /// What is wrong with one amplifier, if anything.
-pub fn fault(r: &Reading) -> Option<String> {
+pub fn fault(r: &Reading, trust: Trust) -> Option<String> {
     if r.source != "DSP" {
         return Some("goes around its protection".into());
     }
-    if r.digital > DIGITAL || r.analog > ANALOG {
+    if !trust.allows(level(r.digital, r.analog)) {
         return Some("is set too loud".into());
     }
     let f = r.firmware?;
@@ -578,6 +687,7 @@ impl Judge {
     pub fn round(
         &mut self,
         playing: bool,
+        trust: Trust,
         now: Instant,
         read: &dyn Fn(&'static str, bool) -> io::Result<Reading>,
     ) -> io::Result<()> {
@@ -593,7 +703,7 @@ impl Judge {
                     return Err(wrong(format!("{amp} does not answer: {e}")));
                 }
             };
-            if let Some(what) = fault(&r) {
+            if let Some(what) = fault(&r, trust) {
                 return Err(wrong(format!("{amp} {what}")));
             }
             if let Some(f) = r.firmware {
@@ -637,27 +747,25 @@ fn guard(root: &Path, stopping: &dyn Fn(Duration) -> bool, ready: &dyn Fn()) -> 
     let card = load_driver(root)?;
     mute(&card)?;
     awake(root, true)?;
-    for file in FIRMWARE {
-        let there = ["usr/lib/firmware/updates/cirrus", "usr/lib/firmware/cirrus"]
-            .iter()
-            .any(|d| {
-                ["", ".zst", ".xz"]
-                    .iter()
-                    .any(|x| root.join(d).join(format!("{file}{x}")).exists())
-            });
-        if !there {
-            return Err(wrong(format!("the protection firmware {file} is missing")));
-        }
-    }
+    let firmware = firmware_digest(root)?;
+    // The kernel allows more than 10 only when it is told that there is protection
+    let most = |what: &str, want: i64| {
+        AMPS.iter()
+            .all(|a| card.max(&format!("{a} {what}")).is_ok_and(|m| m >= want))
+    };
+    let checked = fs::read_to_string(root.join(CHECKED)).is_ok_and(|t| t.trim() == firmware);
+    let room = most("Digital PCM Volume", DIGITAL_MOST) && most("Analog PCM Volume", ANALOG_MOST);
+    let trust = if checked && room {
+        Trust::Checked
+    } else {
+        Trust::Unchecked
+    };
     let calibration = factory_calibration(root)?;
-    arm(&card, &calibration, &|| {
+    arm(&card, &calibration, trust, &|| {
         awake(root, false)?;
         let watch = Watch::new(&card)?;
         for amp in AMPS {
-            if let Some(what) = fault(&Reading {
-                digital: DIGITAL,
-                ..watch.read(amp, false)?
-            }) {
+            if let Some(what) = fault(&watch.read(amp, false)?, trust) {
                 return Err(wrong(format!("{amp} {what}")));
             }
         }
@@ -665,8 +773,12 @@ fn guard(root: &Path, stopping: &dyn Fn(Duration) -> bool, ready: &dyn Fn()) -> 
     })?;
     log.trouble()?;
     marker::end(root, "speakers-starting")?;
-    tell(root, true, "protected");
-    println!("speakers: protected, digital {DIGITAL}, analog {ANALOG}");
+    tell(root, Some(trust), "protected");
+    let usual = trust.everyday();
+    println!(
+        "speakers: protected, digital {}, analog {}",
+        usual.digital, usual.analog
+    );
     ready();
 
     let number = find_card(root).ok_or_else(|| wrong("the sound card has gone"))?;
@@ -675,10 +787,128 @@ fn guard(root: &Path, stopping: &dyn Fn(Duration) -> bool, ready: &dyn Fn()) -> 
     while !stopping(Duration::from_secs(1)) {
         log.trouble()?;
         awake(root, false)?;
-        judge.round(playing(root, number), Instant::now(), &|amp, live| {
-            watch.read(amp, live)
-        })?;
-        tell(root, true, "protected");
+        judge.round(
+            playing(root, number),
+            trust,
+            Instant::now(),
+            &|amp, live| watch.read(amp, live),
+        )?;
+        tell(root, Some(trust), "protected");
+    }
+    Ok(())
+}
+
+/// How the check's readings of one amplifier must be. The first and last heartbeat are compared.
+fn alive(amp: &str, seen: &[Firmware]) -> io::Result<()> {
+    let bad = |what: &str| Err(wrong(format!("{amp}: {what}")));
+    let (Some(first), Some(last)) = (seen.first(), seen.last()) else {
+        return bad("nothing was read");
+    };
+    if seen.iter().any(|f| !f.running || f.error || !f.calibrated) {
+        bad("its protection does not run as it should")
+    } else if first.beat == last.beat {
+        bad("its protection stands still")
+    } else if seen
+        .iter()
+        .any(|f| !(COLDEST..=HOTTEST).contains(&f.degrees))
+    {
+        bad("its coil's heat makes no sense")
+    } else {
+        Ok(())
+    }
+}
+
+/// Five seconds of twelve tones from 300 Hz to 8 kHz at -20 dBFS, as 16-bit stereo at 48 kHz.
+fn test_sound() -> Vec<u8> {
+    const RATE: f64 = 48_000.0;
+    let loud = 32767.0 * 0.1 * (2.0_f64 / 12.0).sqrt();
+    let tones: Vec<f64> = (0..12)
+        .map(|i| 300.0 * (8000.0_f64 / 300.0).powf(f64::from(i) / 11.0))
+        .collect();
+    (0..5 * 48_000)
+        .flat_map(|n| {
+            let t = f64::from(n) / RATE;
+            let fade = (t * 20.0).min((5.0 - t) * 20.0).min(1.0);
+            let sum: f64 = tones
+                .iter()
+                .enumerate()
+                .map(|(i, f)| (std::f64::consts::TAU * (f * t + (i * i) as f64 * 0.31)).sin())
+                .sum();
+            let v = (sum * loud * fade).clamp(-32767.0, 32767.0) as i16;
+            [v, v].map(i16::to_le_bytes).concat()
+        })
+        .collect()
+}
+
+/// Plays a test sound at the safe level while the watchdog runs, and notes this phone's firmware as checked
+/// when the protection of both amplifiers was seen to work.
+pub fn verify(root: &Path) -> io::Result<()> {
+    if protected(root).is_none() {
+        return Err(wrong("The speakers' protection is not running"));
+    }
+    let number = find_card(root).ok_or_else(|| wrong("There is no sound card"))?;
+    let card = Card::open(number)?;
+    if playing(root, number) {
+        return Err(wrong("Something is playing; stop it first"));
+    }
+    for (name, item) in [
+        ("TDM_0_RX Format", "S32_LE"),
+        ("TDM_0_RX Chan", "Four"),
+        ("TDM_0_RX Sample Rate", "SR_48K"),
+    ] {
+        card.set_item(name, item)?;
+    }
+    const WAY: &str = "TDM_0_RX Mixer EP6";
+    let before = card.get(WAY)?.first().copied().unwrap_or(0);
+    card.set(WAY, 1)?;
+    let result = listen(root, &card);
+    card.set(WAY, before)?;
+    result?;
+    let path = root.join(CHECKED);
+    fs::write(&path, firmware_digest(root)?)?;
+    File::open(&path)?.sync_all()
+}
+
+fn listen(root: &Path, card: &Card) -> io::Result<()> {
+    let shape = Shape {
+        channels: 2,
+        rate: 48_000,
+    };
+    let mut out = None;
+    // The sound server lets go of the card a few seconds after the last sound
+    wait_for(Duration::from_secs(15), || {
+        out = Stream::open(card, 5, false, shape).ok();
+        out.is_some()
+    });
+    let mut out = out.ok_or_else(|| wrong("The sound card is in use"))?;
+    let player = std::thread::spawn(move || out.play(&test_sound()));
+    let watch = Watch::new(card)?;
+    let mut seen: [Vec<Firmware>; 2] = Default::default();
+    sleep(Duration::from_millis(1500));
+    while !player.is_finished() && seen[0].len() < 6 {
+        for (amp, seen) in AMPS.into_iter().zip(&mut seen) {
+            let r = watch.read(amp, true)?;
+            let trust = protected(root).ok_or_else(|| wrong("The protection stopped meanwhile"))?;
+            if let Some(what) = fault(&r, trust) {
+                return Err(wrong(format!("{amp} {what}")));
+            }
+            if r.digital != trust.everyday().digital {
+                return Err(wrong(format!("{amp} is not at its everyday level")));
+            }
+            seen.extend(r.firmware);
+        }
+        sleep(Duration::from_millis(500));
+    }
+    if seen[0].len() < 4 {
+        return Err(wrong("The test sound did not play long enough"));
+    }
+    player
+        .join()
+        .map_err(|_| wrong("The test sound broke off"))??;
+    for (amp, seen) in AMPS.iter().zip(&seen) {
+        alive(amp, seen)?;
+        let last = seen.last().map_or(0.0, |f| f.degrees);
+        println!("speakers: {amp}: protection works, coil at {last:.0} C");
     }
     Ok(())
 }
@@ -687,7 +917,7 @@ fn guard(root: &Path, stopping: &dyn Fn(Duration) -> bool, ready: &dyn Fn()) -> 
 pub fn microphones_only(root: &Path) -> io::Result<()> {
     let card = load_driver(root)?;
     mute(&card)?;
-    tell(root, false, "microphones only");
+    tell(root, None, "microphones only");
     let _ = io::stdout().flush();
     Ok(())
 }
@@ -710,8 +940,8 @@ mod tests {
     #[test]
     fn unmuting_is_the_last_thing_that_happens() {
         let m = Fake::with_firmware();
-        arm(&m, &fake::calibration(), &fine).unwrap();
-        assert_eq!(levels(&m), [DIGITAL, DIGITAL]);
+        arm(&m, &fake::calibration(), Trust::Unchecked, &fine).unwrap();
+        assert_eq!(levels(&m), [737, 737]);
         let log = m.log();
         let loud = log
             .iter()
@@ -722,10 +952,7 @@ mod tests {
             .all(|(n, _)| n.ends_with("Digital PCM Volume")));
         for amp in AMPS {
             assert_eq!(m.item(&format!("{amp} PCM Source")).unwrap(), "DSP");
-            assert_eq!(
-                m.get(&format!("{amp} Analog PCM Volume")).unwrap(),
-                [ANALOG]
-            );
+            assert_eq!(m.get(&format!("{amp} Analog PCM Volume")).unwrap(), [10]);
         }
     }
 
@@ -733,7 +960,7 @@ mod tests {
     fn nothing_plays_without_the_firmware() {
         let m = Fake::without_firmware();
         m.set("Top Digital PCM Volume", 657).unwrap();
-        assert!(arm(&m, &fake::calibration(), &fine).is_err());
+        assert!(arm(&m, &fake::calibration(), Trust::Unchecked, &fine).is_err());
         assert_eq!(levels(&m), [0, 0]);
         assert!(m
             .log()
@@ -745,7 +972,7 @@ mod tests {
     #[test]
     fn every_failing_step_leaves_both_muted() {
         let m = Fake::with_firmware();
-        arm(&m, &fake::calibration(), &fine).unwrap();
+        arm(&m, &fake::calibration(), Trust::Unchecked, &fine).unwrap();
         let steps: Vec<String> = m.log().into_iter().map(|(n, _)| n).collect();
         for step in steps {
             if step.ends_with("Digital PCM Volume") {
@@ -753,39 +980,147 @@ mod tests {
             }
             let m = Fake::with_firmware();
             m.fail(&step);
-            assert!(arm(&m, &fake::calibration(), &fine).is_err(), "{step}");
+            assert!(
+                arm(&m, &fake::calibration(), Trust::Unchecked, &fine).is_err(),
+                "{step}"
+            );
             assert_eq!(levels(&m), [0, 0], "{step}");
         }
         let m = Fake::with_firmware();
-        assert!(arm(&m, &fake::calibration(), &|| Err(wrong("ill"))).is_err());
+        assert!(
+            arm(&m, &fake::calibration(), Trust::Unchecked, &|| Err(wrong(
+                "ill"
+            )))
+            .is_err()
+        );
         assert_eq!(levels(&m), [0, 0]);
     }
 
     #[test]
     fn a_call_is_private_unless_asked_and_a_fault_wins_every_race() {
         let m = Fake::with_firmware();
-        arm(&m, &fake::calibration(), &fine).unwrap();
+        arm(&m, &fake::calibration(), Trust::Unchecked, &fine).unwrap();
         let analog = |a: &str| m.get(&format!("{a} Analog PCM Volume")).unwrap()[0];
-        set_loudness(&m, Loudness::Ear, &|| true).unwrap();
-        assert_eq!((levels(&m), analog("Top")), (vec![697, 0], 6));
-        set_loudness(&m, Loudness::Loud, &|| true).unwrap();
-        assert_eq!(
-            (levels(&m), analog("Top"), analog("Bottom")),
-            (vec![737, 737], 6, 10)
-        );
-        set_loudness(&m, Loudness::Everyday, &|| true).unwrap();
-        assert_eq!(
-            (levels(&m), analog("Top")),
-            (vec![DIGITAL, DIGITAL], ANALOG)
-        );
+        let second = |want| m.item("Bottom DSP RX2 Source").unwrap() == want;
+        let now = || (levels(&m), analog("Top"), analog("Bottom"));
+        let set = |l| set_loudness(&m, l, &|| Some(Trust::Checked)).unwrap();
+        set(Loudness::Ear(100));
+        assert_eq!(now(), (vec![817, 0], 6, 17));
+        set(Loudness::Ear(0));
+        assert_eq!(now(), (vec![657, 0], 6, 17));
+        assert!(second("ASPRX1"));
+        set(Loudness::Loud(100));
+        assert_eq!(now(), (vec![757, 757], 17, 17));
+        assert!(second("ASPRX2"));
+        // The same gain: only the digital level moves
+        let before = m.log().len();
+        set(Loudness::Loud(50));
+        assert_eq!(now(), (vec![677, 677], 17, 17));
+        assert!(m.log()[before..].iter().all(|(n, _)| !n.contains("Analog")));
+        set(Loudness::Everyday);
+        assert_eq!(now(), (vec![757, 757], 17, 17));
+        assert!(second("ASPRX1"));
+        // A phone that was never checked
+        let set = |l| set_loudness(&m, l, &|| Some(Trust::Unchecked)).unwrap();
+        set(Loudness::Everyday);
+        assert_eq!(now(), (vec![737, 737], 10, 10));
+        set(Loudness::Loud(100));
+        assert_eq!(now(), (vec![737, 737], 10, 10));
+        set(Loudness::Ear(100));
+        assert_eq!(now(), (vec![737, 0], 6, 10));
         // The watchdog mutes between our two looks
         let looks = std::cell::Cell::new(0);
-        let once = || looks.replace(looks.get() + 1) == 0;
-        assert!(set_loudness(&m, Loudness::Loud, &once).is_err());
+        let once = || (looks.replace(looks.get() + 1) == 0).then_some(Trust::Checked);
+        assert!(set_loudness(&m, Loudness::Loud(100), &once).is_err());
         assert_eq!(levels(&m), [0, 0]);
         // And muted ones are never brought back by a call
-        assert!(set_loudness(&m, Loudness::Everyday, &|| false).is_err());
+        assert!(set_loudness(&m, Loudness::Everyday, &|| None).is_err());
         assert_eq!(levels(&m), [0, 0]);
+    }
+
+    #[test]
+    fn no_step_of_any_change_is_ever_too_loud() {
+        let ways = [
+            Loudness::Everyday,
+            Loudness::Ear(100),
+            Loudness::Ear(0),
+            Loudness::Loud(100),
+            Loudness::Loud(0),
+        ];
+        for trust in [Trust::Checked, Trust::Unchecked] {
+            for from in ways {
+                for to in ways {
+                    let m = Fake::with_firmware();
+                    arm(&m, &fake::calibration(), trust, &fine).unwrap();
+                    set_loudness(&m, from, &|| Some(trust)).unwrap();
+                    let mut at: HashMap<String, i64> = m.values().into_iter().collect();
+                    let before = m.log().len();
+                    set_loudness(&m, to, &|| Some(trust)).unwrap();
+                    let mut was = at.clone();
+                    for (name, value) in &m.log()[before..] {
+                        at.insert(name.clone(), *value);
+                        for amp in AMPS {
+                            let digital = format!("{amp} Digital PCM Volume");
+                            let analog = format!("{amp} Analog PCM Volume");
+                            // Also as the watchdog may see it: the digital level from just before
+                            for seen in [&at, &was] {
+                                assert!(
+                                    trust.allows(level(seen[&digital], at[&analog])),
+                                    "{from:?} to {to:?}: {name}"
+                                );
+                            }
+                        }
+                        was = at.clone();
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_hard_rule_holds() {
+        let ok = |d, a| Trust::Checked.allows(level(d, a));
+        assert!(
+            ok(757, 17) && ok(817, 6) && ok(737, 17) && ok(737, 10) && ok(0, 17) && ok(813, 10)
+        );
+        assert!(!ok(758, 17) && !ok(817, 17) && !ok(777, 17) && !ok(817, 10) && !ok(818, 0));
+        assert!(!ok(577, 18));
+        let ok = |d, a| Trust::Unchecked.allows(level(d, a));
+        assert!(ok(737, 10) && !ok(738, 10) && !ok(737, 11) && !ok(738, 6));
+    }
+
+    #[test]
+    fn the_check_wants_a_living_protection() {
+        let f = |beat, degrees| Firmware {
+            beat,
+            degrees,
+            ..well().firmware.unwrap()
+        };
+        assert!(alive("Top", &[f(1, 25.0), f(2, 30.0)]).is_ok());
+        assert!(alive("Top", &[]).is_err());
+        assert!(alive("Top", &[f(1, 25.0), f(1, 25.0)]).is_err());
+        assert!(alive("Top", &[f(1, 25.0), f(2, 66.0)]).is_err());
+        assert!(alive("Top", &[f(1, 9.0), f(2, 25.0)]).is_err());
+        let still = Firmware {
+            calibrated: false,
+            ..f(3, 25.0)
+        };
+        assert!(alive("Top", &[f(1, 25.0), still]).is_err());
+    }
+
+    #[test]
+    fn the_test_sound_is_quiet() {
+        let raw = test_sound();
+        assert_eq!(raw.len(), 5 * 48_000 * 4);
+        let v: Vec<f64> = raw
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|b| f64::from(i16::from_le_bytes(*b)) / 32768.0)
+            .collect();
+        let rms = (v.iter().map(|x| x * x).sum::<f64>() / v.len() as f64).sqrt();
+        assert!((20.0 * rms.log10() + 20.0).abs() < 0.5, "{rms}");
+        assert!(v.iter().all(|x| x.abs() < 0.6));
     }
 
     #[test]
@@ -804,8 +1139,8 @@ mod tests {
     fn well() -> Reading {
         Reading {
             source: "DSP".into(),
-            digital: DIGITAL,
-            analog: ANALOG,
+            digital: 737,
+            analog: 10,
             firmware: Some(Firmware {
                 running: true,
                 error: false,
@@ -818,21 +1153,36 @@ mod tests {
 
     #[test]
     fn faults_are_seen() {
-        assert_eq!(fault(&well()), None);
+        assert_eq!(fault(&well(), Trust::Unchecked), None);
+        let louder = Reading {
+            analog: 17,
+            digital: 757,
+            ..well()
+        };
+        assert!(fault(&louder, Trust::Unchecked).is_some());
+        assert!(fault(&louder, Trust::Checked).is_none());
+        assert!(fault(
+            &Reading {
+                digital: 758,
+                ..louder
+            },
+            Trust::Checked
+        )
+        .is_some());
         let with = |f: &dyn Fn(&mut Reading, &mut Firmware)| {
             let mut r = well();
             let mut w = r.firmware.unwrap();
             f(&mut r, &mut w);
             r.firmware = Some(w);
-            fault(&r).is_some()
+            fault(&r, Trust::Unchecked).is_some()
         };
         assert!(with(&|r, _| r.source = "ASP".into()));
-        assert!(with(&|r, _| r.digital = DIGITAL + 1));
-        assert!(with(&|r, _| r.analog = ANALOG + 1));
+        assert!(with(&|r, _| r.digital = 738));
+        assert!(with(&|r, _| r.analog = 11));
         assert!(with(&|_, w| w.running = false));
         assert!(with(&|_, w| w.error = true));
         assert!(with(&|_, w| w.calibrated = false));
-        assert!(with(&|_, w| w.degrees = 80.5));
+        assert!(with(&|_, w| w.degrees = 65.5));
         assert!(broken("3,1,2,-;cs35l41 spi1.0: CSPL Error Detected"));
         assert!(broken(
             "3,1,2,-;cs35l41 spi1.0: Failed to set mailbox cmd 2: -110"
@@ -856,17 +1206,17 @@ mod tests {
             })
         };
         for s in 0..5 {
-            assert!(j.round(true, at(s), &same).is_ok(), "{s}");
+            assert!(j.round(true, Trust::Unchecked, at(s), &same).is_ok(), "{s}");
         }
-        assert!(j.round(true, at(5), &same).is_err());
-        assert!(j.round(false, at(6), &same).is_ok());
-        assert!(j.round(true, at(7), &same).is_ok());
+        assert!(j.round(true, Trust::Unchecked, at(5), &same).is_err());
+        assert!(j.round(false, Trust::Unchecked, at(6), &same).is_ok());
+        assert!(j.round(true, Trust::Unchecked, at(7), &same).is_ok());
 
         let mut j = Judge::default();
         let deaf = |_, _: bool| Err(wrong("no"));
-        assert!(j.round(false, at(0), &deaf).is_ok());
-        assert!(j.round(false, at(1), &deaf).is_ok());
-        assert!(j.round(false, at(2), &deaf).is_err());
+        assert!(j.round(false, Trust::Unchecked, at(0), &deaf).is_ok());
+        assert!(j.round(false, Trust::Unchecked, at(1), &deaf).is_ok());
+        assert!(j.round(false, Trust::Unchecked, at(2), &deaf).is_err());
     }
 
     #[test]
@@ -889,18 +1239,18 @@ mod tests {
     #[test]
     fn protection_is_only_believed_while_fresh() {
         let dir = tempfile::tempdir().unwrap();
-        assert!(!protected(dir.path()));
-        tell(dir.path(), true, "protected");
-        assert!(protected(dir.path()));
-        tell(dir.path(), false, "stopped");
-        assert!(!protected(dir.path()));
-        tell(dir.path(), true, "protected");
+        assert_eq!(protected(dir.path()), None);
+        tell(dir.path(), Some(Trust::Checked), "protected");
+        assert_eq!(protected(dir.path()), Some(Trust::Checked));
+        tell(dir.path(), None, "stopped");
+        assert_eq!(protected(dir.path()), None);
+        tell(dir.path(), Some(Trust::Checked), "protected");
         let f = File::options()
             .write(true)
             .open(dir.path().join(STATE))
             .unwrap();
         f.set_modified(std::time::SystemTime::now() - Duration::from_secs(20))
             .unwrap();
-        assert!(!protected(dir.path()));
+        assert_eq!(protected(dir.path()), None);
     }
 }

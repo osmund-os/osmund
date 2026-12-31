@@ -125,6 +125,15 @@ fn act(
         "hangup" => service.hang_up(text("id")?).map(nothing),
         "delete-call" => service.forget_call(text("id")?).map(nothing),
         "dtmf" => service.tones(text("id")?, text("keys")?).map(nothing),
+        "sim-pin" => service
+            .unlock(text("pin")?, request["last_try"] == true)
+            .map(nothing),
+        "audio" if request["what"] == "volume" => {
+            let level = request["value"].as_u64().filter(|v| *v <= 100);
+            let level = level.ok_or_else(|| wrong("Say a volume from 0 to 100"))?;
+            service.set_volume(level as u8)?;
+            Ok(service.status()["audio"].take())
+        }
         "audio" => {
             let on = match text("value")? {
                 "on" => true,

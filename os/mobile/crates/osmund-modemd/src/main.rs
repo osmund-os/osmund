@@ -23,9 +23,11 @@ use osmund_sound::{notify, voice::VoiceCall};
 const HELP: &str = "osmund-modemd: OSmund's modem service for the Pixel 6 Pro
   start     start the modem and serve its memory (osmund-modem.service)
   serve     register, and serve calls, texts and mobile data (osmund-modemd.service)
-  check     check everything the start needs, without touching the modem
+  check     check everything the start needs, without touching the modem. May be followed by the folder
+            with Google's files, the file with the checksums and the file with the board's number
   forgive   let the modem start again after a hang that you have looked at";
 
+const FINE: &str = "modem: everything is in place";
 const RUN: &str = "/run/osmund-modem";
 const STATE: &str = "/var/lib/osmund-modem";
 const SETTINGS: &str = "/etc/osmund/modem.conf";
@@ -89,9 +91,10 @@ fn serve() -> io::Result<()> {
         typed: Typed::new(Box::new(|| device("/dev/umts_router"))),
         settings,
         route: Box::new(route),
-        sound: Box::new(|| Ok(Box::new(VoiceCall::start()?))),
+        sound: Box::new(|volume| Ok(Box::new(VoiceCall::start(volume)?))),
         store: Store::open(Path::new(STATE))?,
         run: run.clone(),
+        keep: PathBuf::from(STATE),
         vendor: start::vendor(),
         pace: Pace::default(),
     };
@@ -129,7 +132,15 @@ fn main() -> ExitCode {
     let done = match words[..] {
         ["start"] => Stop::new().and_then(|s| start::run(&|w| s.asked(w), &|| notify::ready())),
         ["serve"] => serve(),
-        ["check"] => start::check(true).map(|()| println!("modem: everything is in place")),
+        ["check"] => start::check(&start::Needs::usual(), true).map(|()| println!("{FINE}")),
+        ["check", vendor, sums, board] => {
+            let needs = start::Needs {
+                vendor: vendor.into(),
+                sums: sums.into(),
+                board: board.into(),
+            };
+            start::check(&needs, true).map(|()| println!("{FINE}"))
+        }
         ["forgive"] => start::forgive(),
         // The two below are for this program itself
         ["inside", root, program, ..] => Err(start::inside(Path::new(root), program, &args[3..])),

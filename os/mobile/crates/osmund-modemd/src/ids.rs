@@ -12,6 +12,8 @@ pub const NEW_TEXT: u16 = 0x010c;
 pub const TEXT_REPORT: u16 = 0x010d;
 
 pub const SIM_STATUS: u16 = 0x0200;
+/// Uses up a try when it is wrong; see `Service::unlock`
+pub const SIM_PIN: u16 = 0x0201;
 pub const SIM_FILE: u16 = 0x0208;
 pub const SIM_CHANGED: u16 = 0x0210;
 pub const SLOTS: u16 = 0x024d;
@@ -52,13 +54,14 @@ pub const CARRIER_PROFILE_STATUS: u16 = 0x4601;
 pub const CARRIER_PROFILE_WANTED: u16 = 0x4602;
 
 /// Everything this service sends.
-const ALLOWED: [u16; 27] = [
+const ALLOWED: [u16; 28] = [
     CALLS,
     SEND_TEXT,
     TEXT_STORED,
     TEXT_CENTRE,
     ROOM_FOR_TEXTS,
     SIM_STATUS,
+    SIM_PIN,
     SIM_FILE,
     SLOTS,
     SUBSCRIBER,
@@ -84,9 +87,9 @@ const ALLOWED: [u16; 27] = [
 
 /// What must never leave this service, whatever is added above: it would write the modem's memory, read or
 /// change the phone's identity, or use up a try at a lock.
-const NEVER: [u16; 45] = [
+const NEVER: [u16; 44] = [
     0x0103, 0x0104, 0x0109, // texts on the SIM, the text centre
-    0x0201, 0x0202, 0x0203, 0x0204, 0x0205, 0x0206, 0x0207, 0x020a, // PIN, PUK and locks
+    0x0202, 0x0203, 0x0204, 0x0205, 0x0206, 0x0207, 0x020a, // PUK, PIN2, a new PIN, and locks
     0x020c, 0x020d, 0x020f, 0x0241, 0x0249, 0x024c,
     0x0250, // raw SIM access, SIM power and slots
     0x0401, 0x0402, 0x0403, 0x0404, 0x0406, 0x0413, // IMEI and other identities
@@ -128,6 +131,14 @@ pub fn may_send(id: u16, payload: &[u8]) -> bool {
                 && payload
                     == carrier_name_file(&payload[544..544 + usize::from(payload[543]).min(16)])
         }
+        SIM_PIN => {
+            payload.len() == 26
+                && (4..=8).contains(&payload[0])
+                && payload[1..9].iter().enumerate().all(|(i, b)| {
+                    let digit = i < usize::from(payload[0]);
+                    b.is_ascii_digit() == digit && (digit || *b == 0)
+                })
+        }
         CARRIER_PROFILE => {
             payload.len() == 520
                 && payload[..4] == (PROFILE_FOLDER.len() as u32).to_le_bytes()
@@ -155,9 +166,23 @@ mod tests {
         assert!(!may_send(0x0d00, &[]));
         let allowed = (0..=u16::MAX).filter(|id| {
             let with = |p: &[u8]| may_send(*id, p);
-            with(&[]) || *id == SIM_FILE || *id == CARRIER_PROFILE
+            with(&[]) || [SIM_PIN, SIM_FILE, CARRIER_PROFILE].contains(id)
         });
-        assert_eq!(allowed.count(), 27);
+        assert_eq!(allowed.count(), 28);
+    }
+
+    #[test]
+    fn only_a_proper_pin_is_sent() {
+        let good = crate::wire::pin(&[0xa0; 16], "1234").unwrap();
+        assert!(may_send(SIM_PIN, &good));
+        for bad in ["123", "123456789", "12a4", ""] {
+            assert!(crate::wire::pin(&[0xa0; 16], bad).is_none());
+        }
+        for (at, value) in [(0, 5), (0, 3), (2, b'x'), (6, b'1')] {
+            let mut other = good.clone();
+            other[at] = value;
+            assert!(!may_send(SIM_PIN, &other), "byte {at}");
+        }
     }
 
     #[test]

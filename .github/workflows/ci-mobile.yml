@@ -34,17 +34,18 @@ jobs:
         with:
           components: rustfmt, clippy
 
-      # Two files hold the kernel calls for the modem, its loop devices and the sound card. Nowhere else.
-      - name: Verify unsafe code stays in the two named files
+      # Three files hold the kernel calls for the modem, its loop devices and the sound card, and the C face of
+      # the limiter. Nowhere else.
+      - name: Verify unsafe code stays in the three named files
         run: |
           if grep -rnE '(^|[^[:alnum:]_])unsafe[[:space:]]*(\{|fn\b|impl\b|trait\b|extern\b)|allow\(unsafe_code\)' os/mobile/crates/ \
-              | grep -vE '^os/mobile/crates/(osmund-modemd|osmund-sound)/src/sys\.rs:'; then
-            echo "ERROR: unsafe code is forbidden in os/mobile/crates outside the two named files" >&2
+              | grep -vE '^os/mobile/crates/((osmund-modemd|osmund-sound)/src/sys|osmund-limiter/src/plugin)\.rs:'; then
+            echo "ERROR: unsafe code is forbidden in os/mobile/crates outside the three named files" >&2
             exit 1
           fi
 
       - name: Check formatting
-        run: cargo fmt --manifest-path os/mobile/Cargo.toml -p osmund-mobile -p osmund-telephony -p osmund-modemd -p osmund-sound -- --check
+        run: cargo fmt --manifest-path os/mobile/Cargo.toml -p osmund-mobile -p osmund-telephony -p osmund-modemd -p osmund-sound -p osmund-limiter -- --check
 
       - name: Run Clippy (-D warnings)
         run: cargo clippy --manifest-path os/mobile/Cargo.toml --workspace --all-targets -- -D warnings
@@ -74,6 +75,8 @@ jobs:
                   os/mobile/scripts/package-mobile-release.sh \
                   os/mobile/image/build-osmund-mobile-os.sh \
                   os/mobile/image/gs101-kernel-bringup.sh
+          for f in os/mobile/scripts/modem-switch/*.sh os/mobile/tests/test-modem-switch.sh; do bash -n "$f"; done
+          sudo bash os/mobile/tests/test-modem-switch.sh
           shellcheck os/mobile/scripts/build-mobile-image.sh \
                      os/mobile/scripts/flash-mobile-device.sh \
                      os/mobile/scripts/bench-mobile.sh \

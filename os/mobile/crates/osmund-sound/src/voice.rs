@@ -9,7 +9,7 @@ use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
 use crate::alsa::{find_card, wrong, Card, Mixer, Shape, Stream};
-use crate::speakers::{self, set_loudness, Loudness, AMPS, ANALOG, DIGITAL};
+use crate::speakers::{self, set_loudness, Level, Loudness, Trust, AMPS};
 
 const TO_SPEAKER: u32 = 4;
 const FROM_MICROPHONE: u32 = 11;
@@ -37,7 +37,7 @@ const ROUTE: [(&str, i64); 10] = [
     (MUTE, 0),
     ("Incall Sink Mute", 0),
     ("AoC Modem Downlink ASRC Mode", 1),
-    ("MIC HW Gain At High Power Mode (cB)", 190),
+    ("MIC HW Gain At High Power Mode (cB)", 130),
     ("MIC Record Soft Gain (dB)", 0),
     ("TDM_0_RX Mixer EP5", 1),
     ("EP4 TX Mixer INTERNAL_MIC_TX", 1),
@@ -71,19 +71,19 @@ fn close_route(mixer: &dyn Mixer, before: &[(&str, i64)]) {
 }
 
 /// Calls play through the amplifiers, so their protection must be running and their levels safe.
-fn check(mixer: &dyn Mixer, protected: bool) -> io::Result<()> {
-    if !protected {
-        return Err(wrong("The speakers' protection is not running"));
-    }
+fn check(mixer: &dyn Mixer, protected: Option<Trust>) -> io::Result<()> {
+    let trust = protected.ok_or_else(|| wrong("The speakers' protection is not running"))?;
     for amp in AMPS {
-        for (what, most) in [
-            ("Digital PCM Volume", DIGITAL),
-            ("Analog PCM Volume", ANALOG),
-        ] {
-            let name = format!("{amp} {what}");
-            if mixer.get(&name)?.iter().any(|v| *v > most) {
-                return Err(wrong(format!("{name} is too high")));
-            }
+        let most = |what: &str| -> io::Result<i64> {
+            let v = mixer.get(&format!("{amp} {what}"))?;
+            v.into_iter().max().ok_or_else(|| wrong("no value"))
+        };
+        let now = Level {
+            digital: most("Digital PCM Volume")?,
+            analog: most("Analog PCM Volume")?,
+        };
+        if !trust.allows(now) {
+            return Err(wrong(format!("{amp} is set too loud")));
         }
         if mixer.item(&format!("{amp} PCM Source"))? != "DSP" {
             return Err(wrong(format!("{amp} goes around its protection")));
@@ -96,7 +96,10 @@ fn check(mixer: &dyn Mixer, protected: bool) -> io::Result<()> {
 pub trait CallSound: Send {
     /// Returns an error unless the microphone really is as asked.
     fn mute(&mut self, on: bool) -> io::Result<()>;
-    fn loudspeaker(&mut self, on: bool) -> io::Result<()>;
+    /// On the loudspeaker or at the ear, and how loud from 0 to 100.
+    fn loudness(&mut self, loudspeaker: bool, volume: u8) -> io::Result<()>;
+    /// False once the speakers or the card have gone from under it.
+    fn works(&self) -> bool;
     /// Writes both sides to `to` as 16-bit sound in the shape of [`KEPT`], until `stop_recording` or the end of the call.
     fn record(&mut self, to: Box<dyn Write + Send>) -> io::Result<()>;
     fn stop_recording(&mut self);
@@ -116,7 +119,7 @@ pub struct VoiceCall {
     recording: Option<Recording>,
 }
 
-fn protected() -> bool {
+fn protected() -> Option<Trust> {
     speakers::protected(Path::new("/"))
 }
 
@@ -125,7 +128,7 @@ fn card() -> io::Result<Card> {
 }
 
 impl VoiceCall {
-    pub fn start() -> io::Result<Self> {
+    pub fn start(volume: u8) -> io::Result<Self> {
         let card = card()?;
         check(&card, protected())?;
         let before = open_route(&card)?;
@@ -135,7 +138,7 @@ impl VoiceCall {
             streams: Vec::new(),
             recording: None,
         };
-        set_loudness(&call.card, Loudness::Ear, &protected)?;
+        set_loudness(&call.card, Loudness::Ear(volume), &protected)?;
         // The microphone first: opening the way to the speaker is what starts the modem's side
         for (device, record) in [(FROM_MICROPHONE, true), (TO_SPEAKER, false)] {
             call.streams
@@ -147,7 +150,7 @@ impl VoiceCall {
 
 /// Puts the everyday levels back after a call whose end was missed.
 pub fn tidy() {
-    if protected() {
+    if protected().is_some() {
         let _ = card().and_then(|c| set_loudness(&c, Loudness::Everyday, &protected));
     }
 }
@@ -175,9 +178,17 @@ impl CallSound for VoiceCall {
         }
     }
 
-    fn loudspeaker(&mut self, on: bool) -> io::Result<()> {
-        let loudness = if on { Loudness::Loud } else { Loudness::Ear };
+    fn loudness(&mut self, loudspeaker: bool, volume: u8) -> io::Result<()> {
+        let loudness = if loudspeaker {
+            Loudness::Loud(volume)
+        } else {
+            Loudness::Ear(volume)
+        };
         set_loudness(&self.card, loudness, &protected)
+    }
+
+    fn works(&self) -> bool {
+        protected().is_some() && self.card.get(MUTE).is_ok()
     }
 
     fn record(&mut self, to: Box<dyn Write + Send>) -> io::Result<()> {
@@ -245,14 +256,20 @@ mod tests {
     #[test]
     fn a_call_has_no_sound_without_healthy_protection() {
         let m = Fake::with_firmware();
-        speakers::arm(&m, &crate::fake::calibration(), &|| Ok(())).unwrap();
-        assert!(check(&m, false).is_err());
-        assert!(check(&m, true).is_ok());
+        speakers::arm(
+            &m,
+            &crate::fake::calibration(),
+            Trust::Unchecked,
+            &|| Ok(()),
+        )
+        .unwrap();
+        assert!(check(&m, None).is_err());
+        assert!(check(&m, Some(Trust::Unchecked)).is_ok());
         m.set("Top Analog PCM Volume", 11).unwrap();
-        assert!(check(&m, true).is_err());
+        assert!(check(&m, Some(Trust::Unchecked)).is_err());
         m.set("Top Analog PCM Volume", 10).unwrap();
         m.set_item("Bottom PCM Source", "ASP").unwrap();
-        assert!(check(&m, true).is_err());
+        assert!(check(&m, Some(Trust::Unchecked)).is_err());
     }
 
     #[test]

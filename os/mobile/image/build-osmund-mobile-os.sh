@@ -21,6 +21,9 @@ ARCH="aarch64"
 KERNEL_IMAGE=""
 OSMUND_BIN=""
 TELEPHONY_BIN=""
+MODEMD_BIN=""
+SOUND_BIN=""
+LIMITER_LIB=""
 ROOTFS_SIZE_MB=64
 OUTPUT_DIR="${MOBILE_ROOT}/out/images"
 
@@ -36,6 +39,9 @@ Options:
   --kernel <path>           Path to real Linux kernel Image / Image.gz / vmlinuz (optional placeholder if omitted)
   --osmund-bin <path>       Path to pre-built target-arch osmund-mobile binary
   --telephony-bin <path>    Path to pre-built target-arch osmund-telephony binary (calls, texts, contacts)
+  --modemd-bin <path>       Path to pre-built target-arch osmund-modemd binary (the modem; Pixel 6 Pro)
+  --sound-bin <path>        Path to pre-built target-arch osmund-sound binary (sound processor and speakers)
+  --limiter-lib <path>      Path to pre-built target-arch osmund_limiter.so (louder speakers, same peaks)
   --rootfs-size-mb <N>      ext4 rootfs.img size in MiB (default: 64)
   --output-dir <dir>        Output directory (default: os/mobile/out/images)
   -h, --help                Show this help
@@ -51,6 +57,9 @@ while [[ $# -gt 0 ]]; do
     --kernel) KERNEL_IMAGE="${2:?}"; shift 2 ;;
     --osmund-bin) OSMUND_BIN="${2:?}"; shift 2 ;;
     --telephony-bin) TELEPHONY_BIN="${2:?}"; shift 2 ;;
+    --modemd-bin) MODEMD_BIN="${2:?}"; shift 2 ;;
+    --sound-bin) SOUND_BIN="${2:?}"; shift 2 ;;
+    --limiter-lib) LIMITER_LIB="${2:?}"; shift 2 ;;
     --rootfs-size-mb) ROOTFS_SIZE_MB="${2:?}"; shift 2 ;;
     --output-dir) OUTPUT_DIR="${2:?}"; shift 2 ;;
     -h|--help) usage; exit 0 ;;
@@ -181,6 +190,24 @@ fi
 # Calls, texts and contacts. /usr/lib/osmund/telephony starts it.
 if [[ -n "${TELEPHONY_BIN}" ]]; then
   install -m 0755 "${TELEPHONY_BIN}" "${ROOTFS_DIR}/usr/local/bin/osmund-telephony"
+fi
+
+# The modem and sound services, switched on when their programs are there. They skip themselves on a phone
+# without Google's files (docs/MODEM.md), which are never part of an image.
+stage_service() {
+  local bin="$1" name="$2" unit
+  shift 2
+  [[ -n "${bin}" ]] || return 0
+  install -m 0755 "${bin}" "${ROOTFS_DIR}/usr/local/bin/${name}"
+  for unit in "$@"; do
+    ln -sf "/etc/systemd/system/${unit}.service" \
+      "${ROOTFS_DIR}/etc/systemd/system/multi-user.target.wants/${unit}.service"
+  done
+}
+stage_service "${SOUND_BIN}" osmund-sound osmund-aoc osmund-speakers
+stage_service "${MODEMD_BIN}" osmund-modemd osmund-modem osmund-modemd
+if [[ -n "${LIMITER_LIB}" ]]; then
+  install -D -m 0644 "${LIMITER_LIB}" "${ROOTFS_DIR}/usr/lib/osmund/ladspa/osmund_limiter.so"
 fi
 
 # 2. Create real executable `/init` inside initramfs (mounts proc/sys/dev, mounts ext4 rootfs, runs osmund-mobile)

@@ -7,6 +7,7 @@ is our own Rust. It replaces the test software that ran on the phone while we le
 | --- | --- |
 | `osmund-modemd start` | Switches the modem on, on copies of its memory. Runs once per start of the phone. |
 | `osmund-modemd serve` | Registers on the network. Serves calls, texts and mobile data. May restart at any time. |
+| `osmund-limiter` | Makes the speakers louder without higher peaks. A plugin for PipeWire. |
 | `osmund-sound` | Starts the sound processor. Protects the speakers and watches them. Opens the sound of calls. |
 
 The phone app (`osmund-telephony`) talks to `serve` through `/run/osmund-modem/socket`.
@@ -73,8 +74,11 @@ comes from the list in its firmware. `/etc/osmund/modem.conf` overrides all of i
 - Restarting `osmund-modemd` by hand ends a running call. If the service fails by itself, the call goes on and is
   found again.
 - The call goes out first, and its sound is set up after that.
-- A call is private: only the top speaker plays, quietly. The loudspeaker plays both. Afterwards the everyday
-  levels come back.
+- A call is private: only the top speaker plays. The loudspeaker plays both. Afterwards the everyday levels come
+  back.
+- Call volume goes from 0 to 100, over 20 dB, and is kept for later calls. 0 is quiet, not silent.
+- If the speakers' protection starts again during a call, the call gets its sound back within seconds, still
+  muted or on the loudspeaker if it was.
 - Recording keeps both sides as a WAV file in the user's `Recordings/Calls`, a private folder. A helper that
   runs as that user writes it, so root never touches the user's files. File names carry the time, not the
   number.
@@ -90,13 +94,17 @@ sent again by itself.
 
 ## What may be sent to the modem
 
-`src/ids.rs` holds two lists: the 27 requests this service sends, and requests that must never be sent even if
+`src/ids.rs` holds two lists: the 28 requests this service sends, and requests that must never be sent even if
 someone adds them to the first list. The second has everything that writes the modem's memory, reads or
-changes the phone's identity, or uses up a try at a PIN or lock. Two requests are checked down to their
-contents: reading a SIM file is only allowed for the carrier's name, and the carrier profile only from the
-firmware's own folder.
+changes the phone's identity, or touches a lock. Three requests are checked down to their contents: reading a SIM
+file is only allowed for the carrier's name, the carrier profile only from the firmware's own folder, and a PIN
+only with 4 to 8 digits.
 
-Phone numbers, message text, and the numbers that identify the SIM and the phone are never logged.
+The SIM's PIN can be entered through the socket: `{"action":"sim-pin","pin":"…"}`. It is never logged or kept, and
+nothing tries one by itself. The card is asked how many tries are left just before. The last one is only made
+with `"last_try":true`, because a wrong PIN then blocks the SIM. The phone's screens don't offer this yet.
+
+Phone numbers, message text, PINs, and the numbers that identify the SIM and the phone are never logged.
 
 ## Mobile data
 
@@ -111,11 +119,36 @@ The speakers can be burned out by the amplifiers when nothing watches the heat o
 
 - The calibration comes from the `persist` partition, which is only ever read.
 - The unmute is the last step. Any failure before it leaves both muted.
-- After that they are checked every second: the levels, the firmware, its heartbeat, the calibration, the heat,
-  and the kernel's messages. Any fault mutes them. If muting fails, their driver is taken away, which switches
-  them off.
-- Levels are never above digital 737 and analog 10.
-- If the protection stops during a call, the call goes on without sound.
+- After that they are checked every second: the levels, the firmware, its heartbeat, the calibration, the heat
+  (65 C at most), and the kernel's messages. Any fault mutes them. If muting fails, their driver is taken away,
+  which switches them off.
+- After a fault, protection starts again from the beginning ten seconds later. Four starts in half an hour is the
+  end of it, and then they stay muted.
+- A new start makes a new sound card, so the session's sound manager is started again too.
+
+| | Top speaker | Bottom speaker |
+| --- | --- | --- |
+| Everyday: music, rings, tones | digital 757, analog 17 | the same |
+| Call on the loudspeaker | digital 597 to 757 by call volume, analog 17 | the same |
+| Private call | digital 657 to 817 by call volume, analog 6 | muted |
+| Before the check | never over 737 and 10 | the same |
+
+One rule holds for the service and the watchdog alike, on every amplifier that is not muted: digital at most 817,
+analog at most 17, and **together at most 9.5 dB over 737/10**. Up to there the protection reads the coils right;
+from 10 dB on it was measured to read them wrong, and then it can't protect. So 817 with 17 can never happen. When
+the analog gain changes, the digital level goes down first and stays down for a quarter of a second, so no wrong
+pair exists even for a moment.
+
+**The check.** `osmund-sound verify` plays a quiet sound for five seconds. It looks whether both amplifiers'
+protection runs, uses the calibration, has a heartbeat, and measures coils between 10 and 65 C. It counts for
+exactly those firmware files, from the next start of the speakers.
+
+**Louder without higher peaks.** Music and speech have short peaks and are quiet most of the time. `osmund-limiter`
+makes everything 6 dB louder and turns itself down for the peaks. It holds the sound back 5 ms to see them coming.
+PipeWire loads it in front of the phone's own speakers only; headphones and Bluetooth stay as they were, and calls
+don't pass through it. To change the 6 dB, copy `/usr/share/pipewire/pipewire.conf.d/60-osmund-limiter.conf` to
+`/etc/pipewire/pipewire.conf.d/`, edit it there, and restart the phone's session. The coils do get warmer with it,
+so watch the first long, loud song.
 
 The sound processor has the same note on disk against hangs. After one, run it once with `--retry`.
 
@@ -124,7 +157,6 @@ The sound processor has the same note on disk against hangs. After one, run it o
 | Missing | Why |
 | --- | --- |
 | 4G calling | The network refuses its connection on our SIM (2253, the same answer as for a made-up name). Nothing after that point could be tested, so none of it is written. The status says `"ims": "off"`. |
-| SIM PIN entry | A wrong try costs one of three, so it waits until it can be tested. A locked SIM is shown as locked. |
 | Switching between SIM and eSIM | The slots are shown, but changing them is on the never-send list. |
 | 5G | It registered on this phone but carried nothing. |
 | IPv6 on mobile data | Only IPv4 was ever tried. |
@@ -133,7 +165,7 @@ The sound processor has the same note on disk against hangs. After one, run it o
 
 ## Tests
 
-`cargo test -p osmund-modemd -p osmund-sound` runs the whole service against a pretend modem, through the phone
+`cargo test -p osmund-modemd -p osmund-sound -p osmund-limiter` runs the whole service against a pretend modem, through the phone
 app's own code. It covers the order above, the sign-in, texts on disk before they are acknowledged, the states
 of calls, restarts, and what must never be sent.
 
@@ -141,6 +173,9 @@ The parts that need root were run in a virtual machine with stand-ins for Google
 protection, the copies, the closed-off folder and its settings, a failed start, changed partitions, and sound
 streams on a pretend sound card. Google's real programs were run on an emulator without a modem: they read our
 settings file, change settings through our socket, and log to us.
+
+The limiter was run in a private PipeWire of the phone's version, with pretend speakers and a pretend headset.
+`tests/test-modem-switch.sh` moves a pretend phone over and back.
 
 **None of it has run on the phone yet.** On the phone, look out for:
 
@@ -150,127 +185,61 @@ settings file, change settings through our socket, and log to us.
   below types the access point in, so this can't matter on the first day.
 - Holding one call while answering another, and turning a waiting call away.
 - The loudspeaker and recording.
+- The coils' heat with the limiter: a few minutes of loud music while watching `journalctl -fu osmund-speakers`.
 
 ## Moving a phone over from the test software
 
-You need root over SSH, preferably by USB, and one restart. Sound can be changed without a restart. The modem
-can't: it starts once.
+You need root over SSH, preferably by USB. The phone restarts once: the modem can only start once per start of the
+phone. Both scripts run on the phone. They check everything before they change anything, stop if a call is in
+progress or texts still wait to be fetched, and never stop the old modem by hand.
 
-### 1. Get ready. This changes nothing that runs.
-
-On the computer:
-
-```sh
-OWN=~/.cache/osmund-raven/own
-ssh root@PHONE mkdir -p /root/new
-scp $OWN/osmund-modemd $OWN/osmund-sound $OWN/osmund-telephony root@PHONE:/root/new/
-(cd os/mobile/rootfs-overlay && tar cf - \
-    etc/osmund/modem.conf etc/modprobe.d/osmund-raven.conf etc/udev/rules.d/65-osmund-modem.rules \
-    etc/NetworkManager/conf.d/99-osmund-mobile-privacy.conf \
-    etc/systemd/system/osmund-{aoc,speakers,modem-awake,modem,modemd}.service \
-    usr/share/alsa/ucm2 usr/share/wireplumber/wireplumber.conf.d/60-osmund-raven-sound.conf) > switch.tar
-scp switch.tar root@PHONE:/root/
-```
-
-On the phone:
+Pack and copy, from the computer:
 
 ```sh
-# What gets replaced, for the way back
-cd / && tar czf /root/before-switch.tgz --ignore-failed-read \
-    etc/modprobe.d/osmund-raven.conf etc/NetworkManager/conf.d/99-osmund-mobile-privacy.conf \
-    usr/local/bin/osmund-telephony usr/share/alsa/ucm2/conf.d/aoc-snd-card usr/share/wireplumber/wireplumber.conf.d
-systemctl list-unit-files 'omamobile-*' --state=enabled --no-legend | awk '{print $1}' > /root/old-units
-
-install -m 755 /root/new/osmund-modemd /root/new/osmund-sound /usr/local/bin/
-tar xf /root/switch.tar -C / --no-same-owner
-systemctl daemon-reload
-
-# Google's files, the checksums and the board's number, from where the test software keeps them
-cp -a /usr/lib/omamobile-vendor/modem/root /usr/lib/osmund/modem-vendor
-install -d -m 700 /etc/osmund/modem
-install -m 600 /etc/omamobile/modem-nv.sha256 /etc/osmund/modem/memory.sha256
-(umask 077; grep cdt_hwid /var/lib/omamobile-vendor/modem/props.conf > /etc/osmund/modem/board.props)
-
-# This SIM's access point, typed in for the first day
-sed -i 's/^apn = auto/apn = uk.lebara.mobi/; s/^apn_user =$/apn_user = wap/; s/^apn_password =$/apn_password = wap/' /etc/osmund/modem.conf
-
-osmund-modemd check          # reads the partitions, touches nothing
+os/mobile/scripts/modem-switch/make-bundle.sh ~/.cache/osmund-raven/own osmund-switch.tar
+ssh root@PHONE 'mkdir -p /root/osmund-switch && tar x -C /root/osmund-switch' < osmund-switch.tar
 ```
 
-**Go on only if it says "everything is in place".** Open Messages once, so that no text is left in the old
-service.
-
-### 2. Sound, without a restart
+### There
 
 ```sh
-systemctl disable omamobile-speaker-protection omamobile-aoc
-mkdir -p /root/old-wireplumber && mv /usr/share/wireplumber/wireplumber.conf.d/5?-omamobile-* /root/old-wireplumber/
-systemctl start osmund-aoc osmund-speakers     # this also stops the old watcher, which mutes first
-osmund-sound status                            # protected
-systemctl restart osmund-phone                 # the sound server looks at the card again
+ssh root@PHONE /root/osmund-switch/switch-over.sh --check    # changes nothing
+ssh root@PHONE /root/osmund-switch/switch-over.sh            # changes, then restarts the phone
+ssh root@PHONE /root/osmund-switch/switch-over.sh --after    # once it is back
 ```
 
-Play something quiet. Then test the mute: `systemctl stop osmund-speakers` must silence it, and
-`systemctl start osmund-speakers` must bring it back within half a minute. If that is good:
+The first reads the modem's partitions and compares them with their checksums. The second keeps a copy of
+everything it replaces in `/var/lib/osmund-switch`, installs our programs, copies Google's files and the
+checksums to their new place, types in Lebara's access point, takes the call volume over, and keeps the old
+services from starting. If any of that fails, it undoes it and does not restart.
 
-```sh
-systemctl enable osmund-aoc osmund-speakers
-```
+The third waits for the network, looks at the four services, plays the test sound for the speakers, and puts them
+on their everyday level. Keep the phone quiet for it. If something doesn't work, it shows the log.
 
-If it isn't, `journalctl -u osmund-speakers` says why. The speakers are muted, not in danger.
-
-### 3. The modem, with a restart
-
-```sh
-install -m 755 /root/new/osmund-telephony /usr/local/bin/
-grep -v -e speaker -e aoc -e audio -e earpiece /root/old-units | xargs -r systemctl mask
-systemctl enable osmund-modem osmund-modemd
-systemctl reboot
-```
-
-Mask the old units, don't stop them: stopping the old modem by hand is not needed and can hang.
-
-### 4. Look
-
-```sh
-systemctl --no-pager status osmund-modem osmund-modemd osmund-speakers | grep -E '●|Active'
-journalctl -b --no-pager -u osmund-modem -u osmund-modemd
-cat /run/osmund-modem/state.json
-```
-
-A good start says, in this order: `its memory and firmware are copied and checked`, `running`, `SIM: ready`,
-`carrier: …`, `carrier profile: 1`, `network: home LTE`, `calls and texts: home`, `ready`,
-`mobile data is up`.
+For another SIM, put `APN=… APN_USER=… APN_PASSWORD=…` before the command on the phone, or `APN=auto`.
 
 Then try, one at a time:
 
-1. `ping -I rmnet0 -c 3 1.1.1.1`. Then Wi-Fi off: pages still load. Wi-Fi on again: it is used again.
+1. `ping -I rmnet0 -c 3 1.1.1.1`. Wi-Fi off: pages still load. Wi-Fi on: it is used again.
 2. A text out and a text in.
-3. A call out and a call in. Listen both ways. Then mute, loudspeaker and recording.
+3. A call out and a call in. Listen both ways. Then mute, volume, loudspeaker and recording.
 4. `systemctl restart osmund-modemd`. The log must say `the data connection from before is still up`, and the
    ping must go on.
-5. `systemctl reboot`. It must not hang, and all of the above must come back by itself.
+5. `systemctl kill -s KILL osmund-speakers` while music plays. It must go silent, and come back within half a
+   minute.
+6. `systemctl reboot`. It must not hang, and all of the above must come back by itself.
 
-### 5. The way back
-
-Needs a restart too, for the same reason.
+### Back
 
 ```sh
-systemctl disable osmund-modem osmund-modemd osmund-speakers osmund-aoc
-xargs -r systemctl unmask < /root/old-units
-xargs -r systemctl enable < /root/old-units
-rm /etc/udev/rules.d/65-osmund-modem.rules /usr/share/wireplumber/wireplumber.conf.d/60-osmund-raven-sound.conf
-mv /root/old-wireplumber/* /usr/share/wireplumber/wireplumber.conf.d/
-tar xzf /root/before-switch.tgz -C /
-systemctl daemon-reload
-systemctl reboot
+ssh root@PHONE /root/osmund-switch/roll-back.sh              # goes back, then restarts the phone
 ```
 
-The new phone app works with the old service as well, so it doesn't matter if it stays. Texts that arrived on
-the new service are in the app already; any that weren't fetched yet are in `/var/lib/osmund-modem/texts.db`.
+It is also in `/var/lib/osmund-switch`, in case the folder is gone. Every replaced file comes back as it was, and
+the old services start again. Texts and settings of the new service stay in `/var/lib/osmund-modem`.
 
-If the phone doesn't come up at all, start the other slot from the bootloader. Nothing here touches the boot
-images or any partition but the root one.
+If the phone doesn't come up at all, start the other slot from the bootloader. Nothing here touches the boot images
+or any partition but the root one.
 
 ### When something is wrong
 

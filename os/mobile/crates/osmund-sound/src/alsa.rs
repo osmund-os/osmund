@@ -2,10 +2,13 @@
 
 use std::collections::HashMap;
 use std::fs::{self, File, OpenOptions};
-use std::io::{self, Read};
+use std::io::{self, Read, Write};
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
 use std::sync::Mutex;
 use std::time::Duration;
+
+use nix::libc::O_NONBLOCK;
 
 use crate::notify;
 use crate::sys::{self, Block, Plain, ID};
@@ -283,17 +286,41 @@ fn params(shape: Shape) -> Vec<u8> {
 }
 
 impl Stream {
-    pub fn start(card: &Card, device: u32, record: bool, shape: Shape) -> io::Result<Self> {
+    /// Opened and ready, but not running yet.
+    pub fn open(card: &Card, device: u32, record: bool, shape: Shape) -> io::Result<Self> {
         let way = if record { 'c' } else { 'p' };
         let file = OpenOptions::new()
             .read(true)
             .write(true)
+            .custom_flags(O_NONBLOCK)
             .open(format!("/dev/snd/pcmC{}D{device}{way}", card.number))?;
         sys::block(&file, Block::HwParams, &mut params(shape))?;
         let stream = Self(file);
         sys::plain(&stream.0, Plain::Prepare)?;
+        Ok(stream)
+    }
+
+    pub fn start(card: &Card, device: u32, record: bool, shape: Shape) -> io::Result<Self> {
+        let stream = Self::open(card, device, record, shape)?;
         sys::plain(&stream.0, Plain::Start)?;
         Ok(stream)
+    }
+
+    /// Plays all of this. The first of it starts the stream.
+    pub fn play(&mut self, sound: &[u8]) -> io::Result<()> {
+        let mut left = sound;
+        while !left.is_empty() {
+            match self.0.write(left) {
+                Ok(n) => left = &left[n..],
+                Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
+                    if !notify::writable(&self.0, Duration::from_secs(1)) {
+                        return Err(wrong("the sound card stands still"));
+                    }
+                }
+                Err(e) => return Err(e),
+            }
+        }
+        Ok(())
     }
 }
 
@@ -301,7 +328,10 @@ impl Stream {
     /// Reads what was recorded, or nothing when none came within `wait`.
     pub fn read(&mut self, into: &mut [u8], wait: Duration) -> io::Result<usize> {
         if notify::readable(&self.0, wait) {
-            self.0.read(into)
+            match self.0.read(into) {
+                Err(e) if e.kind() == io::ErrorKind::WouldBlock => Ok(0),
+                other => other,
+            }
         } else {
             Ok(0)
         }

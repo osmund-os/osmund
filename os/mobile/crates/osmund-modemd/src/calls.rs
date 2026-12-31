@@ -4,7 +4,7 @@
 use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
 use std::os::unix::fs::OpenOptionsExt;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde_json::{json, Value};
 
@@ -186,7 +186,9 @@ impl Service {
             .collect();
     }
 
-    /// Sound runs while a call is under way, not while one only rings here.
+    /// Sound runs while a call is under way, not while one only rings here. When the speakers' protection
+    /// starts again in the middle of a call, the sound card is a new one, and the call gets its sound back
+    /// as it was.
     fn fit_sound(&self) {
         let needed = self.state().calls.iter().any(|c| {
             matches!(
@@ -196,33 +198,92 @@ impl Service {
                 )
             )
         });
-        let (running, failed) = {
-            let s = self.state();
-            (s.sound.is_some(), !s.sound_failed.is_empty())
+        // Taken out first: ending it takes a moment, and nobody should wait for the state meanwhile
+        let done = {
+            let mut s = self.state();
+            if s.sound.as_ref().is_some_and(|a| !needed || !a.works()) {
+                s.sound.take()
+            } else {
+                None
+            }
         };
+        if done.is_some() {
+            if needed {
+                println!("modem: this call has lost its sound");
+            }
+            drop(done);
+            self.change(|_| ());
+        }
         if !needed {
-            if running || failed {
-                // Taken out first: ending it takes a moment, and nobody should wait for the state
-                let sound = self.change(|s| {
-                    s.sound_failed.clear();
-                    (s.muted, s.loud) = (false, false);
-                    s.sound.take()
-                });
-                drop(sound);
+            let mut s = self.state();
+            let was = !s.sound_failed.is_empty() || s.muted || s.loud;
+            s.sound_failed.clear();
+            s.sound_tried = None;
+            (s.muted, s.loud) = (false, false);
+            drop(s);
+            if was {
                 self.change(|_| ());
             }
             return;
         }
-        if running || failed || !self.settings.call_sound {
-            return;
-        }
-        match (self.sound)() {
-            Ok(sound) => self.change(|s| s.sound = Some(sound)),
+        let (volume, loud, muted) = {
+            let mut s = self.state();
+            let again = self.pace.call * 2;
+            if s.sound.is_some()
+                || !self.settings.call_sound
+                || s.sound_tried.is_some_and(|t| t.elapsed() < again)
+            {
+                return;
+            }
+            s.sound_tried = Some(Instant::now());
+            (s.volume, s.loud, s.muted)
+        };
+        let made = (self.sound)(volume).and_then(|mut sound| {
+            if muted {
+                sound.mute(true)?;
+            }
+            if loud {
+                sound.loudness(true, volume)?;
+            }
+            Ok(sound)
+        });
+        match made {
+            Ok(sound) => self.change(|s| {
+                s.sound = Some(sound);
+                s.sound_failed.clear();
+            }),
             Err(e) => {
-                println!("modem: this call has no sound: {e}");
-                self.change(|s| s.sound_failed = e.to_string());
+                let e = e.to_string();
+                if self.state().sound_failed != e {
+                    println!("modem: this call has no sound: {e}");
+                    self.change(|s| s.sound_failed = e);
+                }
             }
         }
+    }
+
+    pub fn kept_volume(&self) -> u8 {
+        fs::read_to_string(self.keep.join("call-volume"))
+            .ok()
+            .and_then(|t| t.trim().parse().ok())
+            .map_or(100, |v: u8| v.min(100))
+    }
+
+    /// For this call and every later one.
+    pub fn set_volume(&self, volume: u8) -> io::Result<()> {
+        let volume = volume.min(100);
+        let path = self.keep.join("call-volume");
+        let fresh = path.with_extension("new");
+        fs::write(&fresh, volume.to_string())?;
+        fs::rename(&fresh, &path)?;
+        self.change(|s| {
+            s.volume = volume;
+            let loud = s.loud;
+            match &mut s.sound {
+                Some(sound) => sound.loudness(loud, volume),
+                None => Ok(()),
+            }
+        })
     }
 
     /// `gave_up` tells whether whoever asked has stopped waiting: then the call must not start later.
@@ -342,6 +403,7 @@ impl Service {
     /// `user` is who asked, for a recording's place.
     pub fn sound_switch(&self, what: &str, on: bool, user: u32) -> io::Result<()> {
         let mut s = self.state();
+        let volume = s.volume;
         let sound = s
             .sound
             .as_mut()
@@ -354,7 +416,7 @@ impl Service {
                 done?;
             }
             "speaker" => {
-                sound.loudspeaker(on)?;
+                sound.loudness(on, volume)?;
                 s.loud = on;
             }
             "record" if !on => sound.stop_recording(),

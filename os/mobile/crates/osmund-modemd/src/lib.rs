@@ -17,4 +17,5 @@ pub mod store;
 mod sys;
 pub mod text;
 pub mod texts;
+pub mod unlock;
 pub mod wire;

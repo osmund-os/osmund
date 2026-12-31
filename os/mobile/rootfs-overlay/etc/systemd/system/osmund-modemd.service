@@ -4,6 +4,10 @@ Description=Calls, texts and mobile data
 Requires=osmund-modem.service
 After=osmund-modem.service
 StartLimitIntervalSec=0
+# The same as the modem's own: without these there is no modem to serve
+ConditionPathExists=/usr/lib/osmund/modem-vendor
+ConditionPathExists=/etc/osmund/modem/memory.sha256
+ConditionPathExists=/etc/osmund/modem/board.props
 
 [Service]
 Type=notify

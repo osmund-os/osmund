@@ -8,13 +8,22 @@ Before=osmund-phone.service
 Conflicts=omamobile-speaker-protection.service omamobile-speaker-watch.service omamobile-audio-mics.service
 After=omamobile-speaker-protection.service omamobile-speaker-watch.service omamobile-audio-mics.service
 ConditionPathExists=/sys/bus/platform/devices/175d0000.aoc
+ConditionPathExists=|/usr/lib/firmware/updates/aoc.bin
+ConditionPathExists=|/usr/lib/firmware/aoc.bin
+# After a fault the protection starts again from the beginning, but four times in half an hour is the end of
+# it: then something is really wrong, and the speakers stay muted
+StartLimitIntervalSec=30min
+StartLimitBurst=4
 
 [Service]
 Type=notify
 ExecStart=/usr/local/bin/osmund-sound speakers
+# The sound card is a new one now, and the session's sound manager only looks once. Its session starts it again
+ExecStartPost=-/usr/bin/pkill -x wireplumber
 # Whatever ended the watcher, the speakers go quiet
 ExecStopPost=/usr/local/bin/osmund-sound mute
-Restart=no
+Restart=always
+RestartSec=10
 TimeoutStartSec=90
 TimeoutStopSec=5
 

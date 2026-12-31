@@ -1,6 +1,7 @@
 [workspace]
 resolver = "2"
 members = [
+    "crates/osmund-limiter",
     "crates/osmund-mobile",
     "crates/osmund-modemd",
     "crates/osmund-sound",

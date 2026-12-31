@@ -23,9 +23,17 @@ pub fn ready() {
     }
 }
 
-/// Waits until `source` has something to read, at most `wait`.
-pub fn readable(source: &impl AsFd, wait: Duration) -> bool {
-    let wait = PollTimeout::try_from(wait).unwrap_or(PollTimeout::MAX);
-    let mut one = [PollFd::new(source.as_fd(), PollFlags::POLLIN)];
-    poll(&mut one, wait).is_ok_and(|n| n > 0)
+fn wait(on: &impl AsFd, what: PollFlags, limit: Duration) -> bool {
+    let limit = PollTimeout::try_from(limit).unwrap_or(PollTimeout::MAX);
+    poll(&mut [PollFd::new(on.as_fd(), what)], limit).is_ok_and(|n| n > 0)
+}
+
+/// Waits until `source` has something to read, at most `limit`.
+pub fn readable(source: &impl AsFd, limit: Duration) -> bool {
+    wait(source, PollFlags::POLLIN, limit)
+}
+
+/// Waits until `sink` has room, at most `limit`.
+pub fn writable(sink: &impl AsFd, limit: Duration) -> bool {
+    wait(sink, PollFlags::POLLOUT, limit)
 }

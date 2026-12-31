@@ -279,7 +279,7 @@ mod tests {
     fn a_forbidden_request_never_reaches_the_line() {
         let (ours, modem) = line();
         let (link, _news) = Link::open(ours).unwrap();
-        for id in [0x0201, 0x0401, 0x0947, 0x0250, 0x4104, 0x0e02, 0x1300] {
+        for id in [0x0202, 0x0401, 0x0947, 0x0250, 0x4104, 0x0e02, 0x1300] {
             assert_eq!(link.ask(id, &[], 1), Err(Fault::Forbidden));
         }
         modem.set_nonblocking(true).unwrap();

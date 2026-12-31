@@ -45,7 +45,7 @@ impl Fake {
         let m = Self::default();
         for amp in AMPS {
             m.add(&format!("{amp} Digital PCM Volume"), 657, 817);
-            m.add(&format!("{amp} Analog PCM Volume"), 0, 10);
+            m.add(&format!("{amp} Analog PCM Volume"), 0, 17);
             m.add(&format!("{amp} DRE Switch"), 0, 1);
             m.add(&format!("{amp} HW Noise Gate Enable"), 0, 63);
             m.add(&format!("{amp} DSP1 Preload Switch"), 0, 1);

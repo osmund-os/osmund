@@ -271,6 +271,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "osmund-limiter"
+version = "0.1.0"
+
+[[package]]
 name = "osmund-mcp"
 version = "0.1.0"
 dependencies = [
@@ -307,6 +311,7 @@ version = "0.1.0"
 dependencies = [
  "nix",
  "serde_json",
+ "sha2",
  "tempfile",
 ]
 

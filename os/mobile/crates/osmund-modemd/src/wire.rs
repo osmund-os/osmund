@@ -290,6 +290,8 @@ pub struct Sim {
     pub esim: bool,
     /// The eSIM is there but holds no switched-on plan
     pub no_plan: bool,
+    /// How often a wrong PIN may still be tried, while the SIM asks for it
+    pub pin_tries: Option<u8>,
     /// Names the SIM's phone application, for reading the subscriber number. Never shown.
     pub application: Vec<u8>,
 }
@@ -329,8 +331,21 @@ pub fn sim(b: &[u8]) -> Result<Sim, Fault> {
         state,
         esim: extra.get(47).is_some_and(|n| *n > 0),
         no_plan: extra.first() == Some(&1),
+        pin_tries: app.filter(|_| state == SimState::Pin).map(|a| a[59]),
         application,
     })
+}
+
+/// The PIN as digits, for the SIM's phone application. `None` unless it has 4 to 8 of them.
+pub fn pin(application: &[u8], pin: &str) -> Option<Vec<u8>> {
+    if !(4..=8).contains(&pin.len()) || !pin.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let mut m = vec![0; 9];
+    m[0] = pin.len() as u8;
+    put(&mut m, 1, pin.as_bytes());
+    m.extend(named(application));
+    Some(m)
 }
 
 /// The SIM's application name in the form requests want it.

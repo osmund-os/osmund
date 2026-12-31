@@ -57,6 +57,8 @@ struct World {
     on_stored: Option<Box<dyn FnMut() + Send>>,
     line: Option<UnixStream>,
     typed_no: bool,
+    unprotected: bool,
+    tries: u8,
 }
 
 type Shared = Arc<Mutex<World>>;
@@ -82,6 +84,8 @@ fn world() -> Shared {
         on_stored: None,
         line: None,
         typed_no: false,
+        unprotected: false,
+        tries: 3,
     }))
 }
 
@@ -123,6 +127,7 @@ impl World {
                 b.resize(66, 0);
                 b[3..7].copy_from_slice(&[2, self.sim, 1, 16]);
                 b[7..23].copy_from_slice(&[0xa0; 16]);
+                b[62] = self.tries;
                 b
             }
             ids::SUBSCRIBER => {
@@ -252,7 +257,15 @@ fn plug(world: &Shared) -> (File, Typed) {
             if w.silent.contains(&id) {
                 continue;
             }
-            let no = w.refuse.get(&id).copied().unwrap_or(0);
+            let mut no = w.refuse.get(&id).copied().unwrap_or(0);
+            if id == ids::SIM_PIN {
+                if &payload[..9] == b"\x044321\0\0\0\0" {
+                    w.sim = 5;
+                } else {
+                    w.tries -= 1;
+                    no = 3;
+                }
+            }
             let body = if no == 0 {
                 w.answer(id, &payload)
             } else {
@@ -321,9 +334,12 @@ impl CallSound for FakeSound {
         self.say(if on { "mute" } else { "unmute" });
         Ok(())
     }
-    fn loudspeaker(&mut self, on: bool) -> io::Result<()> {
-        self.say(if on { "loud" } else { "ear" });
+    fn loudness(&mut self, loud: bool, volume: u8) -> io::Result<()> {
+        self.say(&format!("{} {volume}", if loud { "loud" } else { "ear" }));
         Ok(())
+    }
+    fn works(&self) -> bool {
+        !self.0.lock().unwrap().unprotected
     }
     fn record(&mut self, _: Box<dyn Write + Send>) -> io::Result<()> {
         self.1 = true;
@@ -399,13 +415,17 @@ impl Phone {
             typed,
             settings: Settings::read(settings),
             route: Box::new(FakeRoute(Arc::clone(&self.world))),
-            sound: Box::new(move || {
+            sound: Box::new(move |volume| {
+                if sound.lock().unwrap().unprotected {
+                    return Err(io::Error::other("no protection"));
+                }
                 let s = FakeSound(Arc::clone(&sound), false);
-                s.say("start");
+                s.say(&format!("start {volume}"));
                 Ok(Box::new(s))
             }),
             store: Store::open(&self.path("state")).unwrap(),
             run: self.path("run"),
+            keep: self.path("state"),
             vendor: self.path("vendor"),
             pace: Pace {
                 look: quick(50),
@@ -729,10 +749,18 @@ fn a_call_goes_through_its_states_with_sound() {
     wait_until("the public file", || {
         fs::read_to_string(&public).is_ok_and(|t| t.contains("\"active\""))
     });
-    assert!(!fs::read_to_string(&public).unwrap().contains("7700900999"));
+    let text = fs::read_to_string(&public).unwrap();
+    assert!(!text.contains("7700900999"));
+    let mode =
+        std::os::unix::fs::PermissionsExt::mode(&fs::metadata(&public).unwrap().permissions());
+    assert_eq!(mode & 0o777, 0o644);
+    // The way the phone's volume buttons look for a call
+    let calls = text.replace('{', "\n");
+    let mut calls = calls.lines().filter(|l| l.contains("\"direction\""));
+    assert!(calls.any(|l| !l.contains("terminated")));
     let seen = on.seen();
     let dialled = at(&seen, |s| *s == Seen::Typed("ATD07700900999;".into())).unwrap();
-    let sound = at(&seen, |s| *s == Seen::Sound("start".into())).unwrap();
+    let sound = at(&seen, |s| *s == Seen::Sound("start 100".into())).unwrap();
     assert!(
         dialled < sound,
         "the call goes out before its sound is set up"
@@ -757,6 +785,67 @@ fn a_call_goes_through_its_states_with_sound() {
     );
     on.app.forget(&id).unwrap();
     assert_eq!(on.status().calls, []);
+}
+
+#[test]
+fn the_call_volume_is_kept_and_lost_sound_comes_back_as_it_was() {
+    let phone = Phone::new();
+    let on = phone.start();
+    on.ready();
+    on.app.volume(40).unwrap(); // with no call
+    on.stop();
+    let on = phone.start();
+    on.ready();
+    on.forget_seen();
+    phone.world.lock().unwrap().calls = vec![a_call(0, 1, false, FRIEND)];
+    on.app.dial(FRIEND).unwrap();
+    on.wait_status("sound", |s| s.sound.running);
+    on.app.speaker(true).unwrap();
+    on.app.volume(70).unwrap();
+    on.app.mute(true).unwrap();
+    phone.world.lock().unwrap().unprotected = true;
+    on.wait_status("the loss", |s| !s.sound.running);
+    phone.world.lock().unwrap().unprotected = false;
+    let s = on.wait_status("its return", |s| s.sound.running);
+    assert!(s.sound.muted && s.sound.speaker);
+    let sounds = |s| match s {
+        Seen::Sound(s) => Some(s),
+        _ => None,
+    };
+    let sounds: Vec<String> = on.seen().into_iter().filter_map(sounds).collect();
+    let want = [
+        "start 40", "loud 40", "loud 70", "mute", "end", "start 70", "mute", "loud 70",
+    ];
+    assert_eq!(sounds, want);
+    let mut line = UnixStream::connect(phone.path("run/socket")).unwrap();
+    writeln!(
+        line,
+        "{{\"action\":\"audio\",\"what\":\"volume\",\"value\":101}}"
+    )
+    .unwrap();
+    let mut reply = String::new();
+    line.read_to_string(&mut reply).unwrap();
+    assert!(reply.contains("\"ok\":false"));
+}
+
+#[test]
+fn the_last_try_at_a_pin_is_only_made_when_asked_for() {
+    let phone = Phone::new();
+    phone.world.lock().unwrap().sim = 2;
+    let on = phone.start();
+    on.wait_status("the lock", |s| s.sim == SimWord::NeedsPin);
+    let left = |on: &Running| on.world.lock().unwrap().tries;
+    assert!(on.service.unlock("12", false).is_err());
+    assert_eq!(left(&on), 3);
+    let said = on.service.unlock("1111", false).unwrap_err().to_string();
+    assert!(said.contains("left: 2") && !said.contains("1111"));
+    assert!(on.service.unlock("1111", false).is_err());
+    assert_eq!(left(&on), 1);
+    assert!(on.service.unlock("4321", false).is_err());
+    assert_eq!(left(&on), 1);
+    on.service.unlock("4321", true).unwrap();
+    on.ready();
+    assert!(on.service.unlock("4321", true).is_err()); // nothing to unlock any more
 }
 
 #[test]
