@@ -578,6 +578,31 @@ class OsmundWindowsTests(unittest.TestCase):
         self.assertIn("Show Window Layout Indicator", shell_rs)
         self.assertIn("Aero Shake (Shake to Minimize Others)", shell_rs)
         self.assertIn("Edge Snap (Drag to Screen Edge)", shell_rs)
+        self.assertIn("Use Spacedock (Switch OSmund / Spacedock)", shell_rs)
+
+    def test_spacedock_windows_host_and_flea_plugins_osmund_rebrand(self) -> None:
+        sd_qml = (
+            REPO_ROOT / "core/ui/quickshell/spacedock/shell.qml"
+        ).read_text(encoding="utf-8")
+        self.assertIn('import "Commons" as Commons', sd_qml)
+        self.assertIn("function fileUrl(", sd_qml)
+
+        bridge_rs = (
+            OS_WIN_ROOT / "rust/obuntu-win/obuntu-win/src/win_qml_bridge.rs"
+        ).read_text(encoding="utf-8")
+        self.assertIn("fn handle_obuntu_spacedock", bridge_rs)
+        self.assertIn("fn install_spacedock_upstream", bridge_rs)
+
+        plugins_dir = OS_WIN_ROOT / "upstream/flea/plugins"
+        for legacy in ("obuntu.tailscale", "obuntu.appimage", "obuntu.android"):
+            self.assertFalse((plugins_dir / legacy).exists(), f"Legacy plugin {legacy} must be rebranded")
+        for plugin_id in ("osmund.tailscale", "osmund.appimage", "osmund.android"):
+            mf_path = plugins_dir / plugin_id / "manifest.json"
+            self.assertTrue(mf_path.is_file(), f"Missing {mf_path}")
+            mf = json.loads(mf_path.read_text(encoding="utf-8"))
+            self.assertEqual(mf["id"], plugin_id)
+            self.assertEqual(mf["author"], "OSmund")
+            self.assertTrue(mf["name"].startswith("OSmund "))
 
 
 if __name__ == "__main__":

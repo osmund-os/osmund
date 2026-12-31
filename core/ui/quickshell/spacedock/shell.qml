@@ -2,7 +2,7 @@
 import QtQuick
 import Quickshell
 import Quickshell.Io
-import qs.Commons as Commons
+import "Commons" as Commons
 
 // Obuntu Quickshell host for upstream priard/spacedock.
 // Loads upstream Spacedock.qml from OBUNTU_SPACEDOCK_DIR, provides live-themed
@@ -11,17 +11,26 @@ import qs.Commons as Commons
 ShellRoot {
     id: host
 
+    function fileUrl(pathStr) {
+        const norm = String(pathStr || "").replace(/\\/g, "/");
+        if (!norm) return "";
+        if (/^[A-Za-z]:\//.test(norm)) return "file:///" + norm;
+        return norm.startsWith("/") ? ("file://" + norm) : ("file:///" + norm);
+    }
+
     readonly property string upstreamDir: {
         const envDir = Quickshell.env("OBUNTU_SPACEDOCK_DIR");
-        if (envDir) return envDir;
-        const dataHome = Quickshell.env("XDG_DATA_HOME") || (Quickshell.env("HOME") + "/.local/share");
+        if (envDir) return envDir.replace(/\\/g, "/");
+        const dataHome = (Quickshell.env("XDG_DATA_HOME") || (Quickshell.env("HOME") + "/.local/share")).replace(/\\/g, "/");
         return dataHome + "/obuntu/spacedock/upstream";
     }
 
     readonly property string omarchyPath: {
         const envDir = Quickshell.env("OBUNTU_SPACEDOCK_OMARCHY");
-        if (envDir) return envDir;
-        return decodeURIComponent(Qt.resolvedUrl("omarchy").toString().replace(/^file:\/\//, ""));
+        if (envDir) return envDir.replace(/\\/g, "/");
+        let u = decodeURIComponent(Qt.resolvedUrl("omarchy").toString().replace(/^file:\/\//, ""));
+        if (/^\/[A-Za-z]:\//.test(u)) u = u.slice(1);
+        return u;
     }
 
     property var manifestObj: ({ id: "priard.spacedock", name: "Spacedock", version: "" })
@@ -64,7 +73,7 @@ ShellRoot {
         id: spacedockLoader
         Component.onCompleted: {
             if (host.upstreamDir.length > 0) {
-                setSource("file://" + host.upstreamDir + "/Spacedock.qml", {
+                setSource(host.fileUrl(host.upstreamDir + "/Spacedock.qml"), {
                     shell: shellBridge,
                     omarchyPath: host.omarchyPath,
                     manifest: Qt.binding(function() { return host.manifestObj; })

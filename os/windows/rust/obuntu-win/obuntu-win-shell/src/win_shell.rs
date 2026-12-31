@@ -1508,6 +1508,8 @@ fn show_bar_settings_menu(hwnd: HWND, cx: i32, cy: i32) {
         let titlebars = TitlebarUiConfig::load();
         let dock_visible = !DockSettings::is_hidden_by_file(&osmund_config_dir())
             && !DockSettings::is_hidden_by_file(&obuntu_config_dir());
+        let dock_is_spacedock = DockSettings::load_from(&osmund_config_dir()).style == "spacedock"
+            || DockSettings::load_from(&obuntu_config_dir()).style == "spacedock";
 
         let chk = |on: bool, label: &str| -> String {
             if on {
@@ -1524,6 +1526,7 @@ fn show_bar_settings_menu(hwnd: HWND, cx: i32, cy: i32) {
         add(11, &chk(bar_cfg.autohide, "Auto-Hide Top Bar"));
         add(12, &chk(bar_cfg.visible, "Show Top Bar"));
         add(13, &chk(dock_visible, "Show Bottom Dock"));
+        add(17, &chk(dock_is_spacedock, "Use Spacedock (Switch OSmund / Spacedock)"));
         add(14, &chk(titlebars.enabled, "Show Window Titlebars"));
         AppendMenuW(menu, MF_SEPARATOR, 0, std::ptr::null());
         add(15, &chk(gestures.shake_minimize, "Aero Shake (Shake to Minimize Others)"));
@@ -1581,6 +1584,13 @@ fn show_bar_settings_menu(hwnd: HWND, cx: i32, cy: i32) {
                 }
                 let _ = send_wm_ipc(&WmCommand::ReloadConfig);
                 refresh_bar_state();
+            }
+            17 => {
+                let cli = obuntu_win_core::theme::resolve_sibling_exe("osmund-win.exe", "obuntu-win.exe");
+                let _ = Command::new(cli)
+                    .args(["dock", "set", "style", "toggle"])
+                    .creation_flags(CREATE_NO_WINDOW)
+                    .spawn();
             }
             14 => {
                 let mut tb = TitlebarUiConfig::load();

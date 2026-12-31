@@ -3436,8 +3436,8 @@ pub fn install_obuntu_wallpapers_and_fonts(
         }
     }
 
-    // 6. Sync ALL official Obuntu Flea plugins (obuntu.tailscale, obuntu.android, obuntu.appimage)
-    //    into ~/.config/flea/plugins/ so real GPUI Flea loads them immediately on Windows!
+    // 6. Sync ALL official OSmund Flea plugins (osmund.tailscale, osmund.android, osmund.appimage)
+    //    into ~/.config/flea/plugins/ and remove legacy `obuntu.*` plugin duplicates cleanly!
     let plugin_src_candidates = [
         cur_dir.join(r"..\..\upstream\flea\plugins"),
         cur_dir.join(r"..\upstream\flea\plugins"),
@@ -3449,6 +3449,12 @@ pub fn install_obuntu_wallpapers_and_fonts(
             .join("flea")
             .join("plugins");
         let _ = std::fs::create_dir_all(&flea_plugins_dst);
+        for legacy in ["obuntu.tailscale", "obuntu.android", "obuntu.appimage"] {
+            let legacy_dir = flea_plugins_dst.join(legacy);
+            if legacy_dir.is_dir() {
+                let _ = std::fs::remove_dir_all(&legacy_dir);
+            }
+        }
         for src_root in &plugin_src_candidates {
             if src_root.is_dir() {
                 copy_dir_tree_best_effort(src_root, &flea_plugins_dst);

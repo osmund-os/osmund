@@ -1,9 +1,9 @@
 {
   "schemaVersion": 1,
-  "id": "obuntu.tailscale",
-  "name": "Obuntu Tailscale Shares",
+  "id": "osmund.tailscale",
+  "name": "OSmund Tailscale Shares",
   "version": "1.0.0",
-  "author": "Obuntu",
+  "author": "OSmund",
   "license": "MIT",
   "description": "Show Tailscale peers that share files (SMB on Windows, SFTP on Linux/macOS) directly in Flea's sidebar.",
   "kinds": ["rail-section"],
