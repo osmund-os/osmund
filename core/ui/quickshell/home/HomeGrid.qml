@@ -45,7 +45,9 @@ FocusScope {
     property bool ready: false
     property bool changed: false       // someone arranged it: kept in the file from then on
     property int page: 0
-    readonly property int pages: Math.max(Rules.pageCount(grid.items), grid.dragKey !== "" ? Math.min(Rules.pageCount(grid.items) + 1, grid.page + 2) : 1)
+    property bool spare: false         // an empty page after the last, made by swiping past it. Gone again when it is left empty
+    onPageChanged: if (grid.spare && grid.page < Rules.pageCount(grid.items)) grid.spare = false
+    readonly property int pages: Math.max(Rules.pageCount(grid.items) + (grid.spare ? 1 : 0), grid.dragKey !== "" ? Math.min(Rules.pageCount(grid.items) + 1, grid.page + 2) : 1)
     readonly property string configDir: (Quickshell.env("XDG_CONFIG_HOME") || (Quickshell.env("HOME") + "/.config")) + "/osmund"
     property bool fileRead: false
     property bool olderRead: false
@@ -83,7 +85,7 @@ FocusScope {
             grid.items = Rules.tidy(Rules.fromBottom(list, grid.rows), grid.columns, grid.rows);
             grid.changed = false;
         }
-        grid.page = Math.min(grid.page, Rules.pageCount(grid.items) - 1);
+        grid.page = Math.min(grid.page, Rules.pageCount(grid.items) - (grid.spare ? 0 : 1));
         grid.ready = true;
     }
     onUsualChanged: if (!grid.changed) grid.load()
@@ -118,7 +120,7 @@ FocusScope {
         grid.items = Rules.closeGaps(list);
         if (dock !== undefined) grid.dock = dock;
         grid.changed = true;
-        grid.page = Math.min(grid.page, Rules.pageCount(grid.items) - 1);
+        grid.page = Math.min(grid.page, Rules.pageCount(grid.items) - (grid.spare ? 0 : 1));
         const text = Rules.write(file.text() || "", grid.form, grid.screenName, grid.items, grid.dockMost > 0 ? grid.dock : null);
         if (text !== null) file.setText(text);
         return true;
@@ -431,6 +433,7 @@ FocusScope {
                 strip.pull = 0;
                 const next = grid.page + (dx < 0 ? 1 : -1);
                 if (Math.abs(dx) > 60 && next >= 0 && next < grid.pages) grid.page = next;
+                else if (Theme.phone && !Theme.phoneIos && dx < -60 && next === grid.pages && !grid.spare) { grid.spare = true; grid.page = next; }
                 else grid.swiped(dx, -dy);
             } else if (how === "" || how === "up") {
                 if (Math.abs(dy) > 60 && Math.abs(dx) < Math.abs(dy)) grid.swiped(dx, -dy);
@@ -505,6 +508,20 @@ FocusScope {
     }
 
     readonly property alias menu: menu
+    Text {
+        visible: grid.spare && grid.page >= Rules.pageCount(grid.items) && !grid.covers && grid.dragKey === ""
+        anchors.horizontalCenter: parent.horizontalCenter
+        y: Math.round(parent.height / 3)
+        width: parent.width - 48
+        horizontalAlignment: Text.AlignHCenter
+        wrapMode: Text.WordWrap
+        text: "A new screen. Hold here to add apps and widgets"
+        color: Theme.c.fg
+        font.family: Theme.font
+        font.pixelSize: Theme.text
+    }
+    // Something of the grid's lies over everything: the page keeps its own buttons under it then
+    readonly property bool covers: menu.visible || folder.visible || chooser.visible
     readonly property alias folder: folder
     readonly property alias chooser: chooser
     HomeFolder { id: folder; home: grid; anchors.fill: parent; z: 10 }

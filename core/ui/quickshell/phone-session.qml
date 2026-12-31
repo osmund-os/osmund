@@ -665,7 +665,7 @@ ShellRoot {
 
     // Panels: over the apps, between the bars, so Home always works
     PanelWindow {
-        visible: root.panel !== "" && !root.locked && !root.sheetShown
+        visible: root.panel !== "" && !root.locked
         anchors { top: true; bottom: true; left: true; right: true }
         WlrLayershell.namespace: "osmund-phone-panel"
         WlrLayershell.layer: WlrLayer.Top
@@ -704,7 +704,7 @@ ShellRoot {
             online: root.wifiText !== "Offline"
             network: root.wifiText === "Offline" ? "" : root.wifiText
             // Only what does something here. Bluetooth, sound and battery have no driver yet.
-            only: ["network", "sun", "torch", "look", "settings", "about", "lock", "priv-cam", "priv-mic", "priv-loc"]
+            only: ["network", "bluetooth", "sun", "torch", "look", "settings", "about", "lock", "priv-cam", "priv-mic", "priv-loc"]
             onPanelRequested: name => {
                 // Wi-Fi lives in Settings
                 root.openApp(["dialer", "messages", "camera", "about"].indexOf(name) >= 0 ? name : "settings");
@@ -845,7 +845,8 @@ ShellRoot {
         exclusionMode: ExclusionMode.Ignore
         WlrLayershell.namespace: "osmund-phone-assistant"
         WlrLayershell.layer: WlrLayer.Overlay
-        color: Theme.alpha(Theme.c.bg, 0.8)
+        // It floats over what you were doing, which stays in sight. Only a question that needs a yes dims it
+        color: Theme.alpha(Theme.c.bg, root.assistCard ? 0.7 : 0.12)
         Item {
             anchors.fill: parent
             Accessible.ignored: true
@@ -855,14 +856,14 @@ ShellRoot {
                 x: 8
                 width: parent.width - 16
                 anchors.bottom: parent.bottom
-                anchors.bottomMargin: 8
+                anchors.bottomMargin: Theme.phoneNavH + 4
                 assist: root.assist
                 locked: root.locked
                 marks: answerPicker
                 onCloseRequested: root.closeAssist()
                 onSettingsRequested: { root.closeAssist(); root.panel = "assistant"; }
             }
-            PhoneSelect { id: answerPicker; roof: Theme.phoneBarH; keysH: assistantSheet.keysH > 0 ? assistantSheet.keysH + 8 : 0 }
+            PhoneSelect { id: answerPicker; roof: Theme.phoneBarH; keysH: assistantSheet.keysH > 0 ? assistantSheet.keysH + Theme.phoneNavH + 4 : 0 }
         }
     }
     // The sign that it is acting, with Stop

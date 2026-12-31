@@ -69,7 +69,36 @@ Item {
         x: 28
         y: view.gridY + view.side + 124
         spacing: Math.floor((view.width - 56 - 4 * 84) / 3)
+        PhoneRound { key: "bluetooth"; name: "Bluetooth"; icon: "bluetooth"; width: 84; unlit: view.card; on: view.shade.isOn("bluetooth"); onPressed: view.shade.go("bluetooth") }
         PhoneRound { key: "settings"; name: "Settings"; icon: "settings"; width: 84; unlit: view.card; onPressed: view.shade.go("settings") }
         PhoneRound { key: "about"; name: "About this phone"; icon: "info"; width: 84; unlit: view.card; onPressed: view.shade.go("about") }
+    }
+    // In words: what it is connected to, and the battery
+    Column {
+        x: 28
+        y: view.gridY + view.side + 228
+        width: view.width - 56
+        spacing: 12
+        Rectangle {
+            width: parent.width
+            height: 88
+            radius: 24
+            color: view.card
+            Repeater {
+                model: [ { key: "network", icon: "wifi", name: "Wi-Fi" }, { key: "bluetooth", icon: "bluetooth", name: "Bluetooth" } ]
+                delegate: Item {
+                    id: said
+                    required property var modelData
+                    required property int index
+                    y: 4 + index * 40
+                    width: parent.width
+                    height: 40
+                    Glyph { x: 18; anchors.verticalCenter: parent.verticalCenter; name: said.modelData.icon; size: 20; ink: Theme.c.fg }
+                    Text { x: 52; anchors.verticalCenter: parent.verticalCenter; text: said.modelData.name; color: Theme.c.fg; font.family: Theme.font; font.pixelSize: Theme.textMd; font.weight: Font.DemiBold }
+                    Text { x: 140; width: parent.width - 158; anchors.verticalCenter: parent.verticalCenter; horizontalAlignment: Text.AlignRight; elide: Text.ElideRight; text: said.modelData.key === "network" ? (view.shade.network !== "" ? view.shade.network : "Not connected") : view.shade.btName; textFormat: Text.PlainText; color: Theme.c.muted; font.family: Theme.font; font.pixelSize: Theme.textSm }
+                }
+            }
+        }
+        PhoneBattery { width: parent.width; color: view.card; info: view.shade ? view.shade.bat : ({ present: false }) }
     }
 }

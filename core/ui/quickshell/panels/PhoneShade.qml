@@ -29,7 +29,7 @@ Rectangle {
         flipProc.command = k === "sun" ? ["/usr/lib/osmund/brightness", "sun", on ? "on" : "off"] : ["/usr/lib/osmund/torch", on ? "on" : "off"];
         flipProc.running = true;
     }
-    onVisibleChanged: if (shade.visible && Theme.phone) lightsRead.running = true
+    onVisibleChanged: if (shade.visible && Theme.phone) { lightsRead.running = true; shade.look(); }
     Process { id: flipProc; onExited: (code, status) => lightsRead.running = true }
     Process {
         id: lightsRead
@@ -92,13 +92,33 @@ Rectangle {
     // Whether a switch is on, and what a tap on it does: the same in every style
     function isOn(k) {
         return k === "keyboard" ? shade.keyboardOn : k === "sun" ? shade.sun : k === "torch" ? shade.torch : k === "priv-cam" ? shade.camOn
-            : k === "priv-mic" ? shade.micOn : k === "priv-loc" ? shade.locOn : k === "network" ? shade.online : k === "look" ? Theme.dark : false;
+            : k === "priv-mic" ? shade.micOn : k === "priv-loc" ? shade.locOn : k === "bluetooth" ? shade.bt.on : k === "network" ? shade.online : k === "look" ? Theme.dark : false;
     }
+    // Bluetooth, and what is connected to it
+    property var bt: ({ present: false, on: false, devices: [] })
+    readonly property string btName: !shade.bt.present ? "Not found" : !shade.bt.on ? "Off" : shade.bt.devices.length === 0 ? "On, nothing connected" : shade.bt.devices.map(d => d.name + (d.battery !== null ? " " + d.battery + "%" : "")).join(", ")
+    property var bat: ({ present: false })
+    Process {
+        id: btProc
+        command: ["/usr/lib/osmund/bluetooth", "get"]
+        stdout: StdioCollector { id: btOut }
+        onExited: (code, status) => { try { shade.bt = JSON.parse(btOut.text); } catch (e) {} }
+    }
+    Process {
+        id: batProc
+        command: ["/usr/lib/osmund/battery"]
+        stdout: StdioCollector { id: batOut }
+        onExited: (code, status) => { try { shade.bat = JSON.parse(batOut.text); } catch (e) {} }
+    }
+    function look() { batProc.running = true; if (!btProc.running) { btProc.command = ["/usr/lib/osmund/bluetooth", "get"]; btProc.running = true; } }
+    Timer { interval: 5000; repeat: true; running: shade.visible && Theme.phone; onTriggered: shade.look() }
+    function flipBluetooth() { if (btProc.running) return; const want = !shade.bt.on; shade.bt = Object.assign({}, shade.bt, { on: want, devices: [] }); btProc.command = ["/usr/lib/osmund/bluetooth", want ? "on" : "off"]; btProc.running = true; }
     property bool online: false
     property string network: ""
     function go(k) {
         if (k === "look") Theme.saveLook(!Theme.dark);
         else if (k === "sun" || k === "torch") shade.flip(k);
+        else if (k === "bluetooth") shade.flipBluetooth();
         else if (k === "keyboard") shade.keyboardRequested();
         else if (k === "lock") shade.lockRequested();
         else if (k === "priv-cam") shade.toggleSensor("camera", shade.camOn);
@@ -129,13 +149,14 @@ Rectangle {
         }
         PhoneSlider { visible: Theme.phone; width: parent.width }
         PhoneSlider { visible: Theme.phone; name: "Media volume"; icon: "sound"; read: ["/usr/lib/osmund/volume", "get"]; field: "media"; write: ["/usr/lib/osmund/volume", "set", "media"]; least: 0; width: parent.width }
+        PhoneBattery { visible: Theme.phone; width: parent.width; info: shade.bat }
         Grid {
             columns: 3
             spacing: 10
             Repeater {
                 model: [
-                    { key: "network", icon: "wifi", label: "Network" },
-                    { key: "bluetooth", icon: "bluetooth", label: "Bluetooth" },
+                    { key: "network", icon: "wifi", label: "Wi-Fi", sub: shade.online ? shade.network : "Off" },
+                    { key: "bluetooth", icon: "bluetooth", label: "Bluetooth", sub: !shade.bt.on ? "Off" : shade.bt.devices.length === 0 ? "On" : shade.bt.devices[0].name },
                     { key: "audio", icon: "sound", label: "Sound" },
                     { key: "power", icon: "battery", label: "Battery" },
                     { key: "notifications", icon: "bell", label: "Notifications" },
@@ -173,7 +194,7 @@ Rectangle {
                     border.color: on || tileMa.pressed ? Theme.c.accent : Theme.c.border
                     Column {
                         anchors.centerIn: parent
-                        spacing: 8
+                        spacing: tile.modelData.sub ? 4 : 8
                         Glyph { anchors.horizontalCenter: parent.horizontalCenter; name: tile.modelData.icon; size: 26 }
                         Text {
                             anchors.horizontalCenter: parent.horizontalCenter
@@ -181,6 +202,18 @@ Rectangle {
                             color: Theme.c.fg
                             font.family: Theme.font
                             font.pixelSize: Theme.textSm
+                        }
+                        Text {
+                            visible: (tile.modelData.sub || "") !== ""
+                            anchors.horizontalCenter: parent.horizontalCenter
+                            width: tile.width - 12
+                            horizontalAlignment: Text.AlignHCenter
+                            elide: Text.ElideRight
+                            text: tile.modelData.sub || ""
+                            textFormat: Text.PlainText
+                            color: Theme.c.muted
+                            font.family: Theme.font
+                            font.pixelSize: Theme.textXs
                         }
                     }
                     MouseArea {

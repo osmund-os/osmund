@@ -107,6 +107,7 @@ Item {
 
     HomeGrid {
         id: grid
+        z: grid.covers || grid.dragKey !== "" ? 2 : 0
         form: "phone"
         screenName: Theme.phoneId
         apps: home.allAppsList
