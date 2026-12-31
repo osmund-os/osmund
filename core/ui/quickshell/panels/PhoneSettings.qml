@@ -86,6 +86,14 @@ Rectangle {
     property string joinSsid: ""
     property bool joinShow: false
     property int screenOffAfter: 120
+    property bool silent: false
+    onPageChanged: if (settings.page === "root" || settings.page === "sounds") volumeProc.running = true
+    Process {
+        id: volumeProc
+        command: ["/usr/lib/osmund/volume", "get"]
+        stdout: StdioCollector { id: volumeOut }
+        onExited: (code, status) => { try { settings.silent = JSON.parse(volumeOut.text).silent === true; } catch (e) {} }
+    }
     FileView {
         path: Quickshell.env("HOME") + "/.config/osmund/screen-off-after"
         printErrors: false
@@ -314,6 +322,7 @@ Rectangle {
                         : settings.page === "wifi" ? "Wi-Fi & Hotspot"
                         : settings.page === "join" ? "Join network"
                         : settings.page === "display" ? "Display"
+                        : settings.page === "sounds" ? "Sounds"
                         : settings.page === "privacy" ? "Privacy & Security"
                         : "Developer Options"
                     color: Theme.c.fg
@@ -350,6 +359,7 @@ Rectangle {
                             model: [
                                 { id: "wifi", icon: "wifi", title: "Wi-Fi & Hotspot", sub: settings.wifiSubtitle },
                                 { id: "display", icon: "sun", title: "Display & Home Layout", sub: (settings.mobileLayout === "ios" ? "iOS Layout" : settings.mobileLayout === "android" ? "Android Layout" : "OSmund Layout") + " · " + (Theme.dark ? "Dark" : "Light") },
+                                { id: "sounds", icon: "sound", title: "Sounds", sub: settings.silent ? "Silent" : "Ringer, media and call volume" },
                                 { id: "privacy", icon: "shield", title: "Privacy & Security", sub: "Randomised MAC · CE+ v3.3.1" },
                                 { id: "developer", icon: "terminal", title: "Developer Options", sub: "USB & Wireless Debugging · Sideload" },
                                 { id: "about", icon: "info", title: "About This Phone", sub: "OSmund Mobile 26.04 LTS · OTA" }
@@ -590,7 +600,7 @@ Rectangle {
                 width: parent.width
                 spacing: 10
                 Text { text: "Brightness"; color: Theme.c.muted; font.family: Theme.font; font.pixelSize: Theme.textSm; font.weight: Font.DemiBold }
-                PhoneBrightness { width: parent.width }
+                PhoneSlider { width: parent.width }
                 Text { text: "Turn the screen off after"; color: Theme.c.muted; font.family: Theme.font; font.pixelSize: Theme.textSm; font.weight: Font.DemiBold }
                 Row {
                     width: parent.width
@@ -641,6 +651,32 @@ Rectangle {
                     label: "Dark look"
                     checked: Theme.dark
                     onToggled: Theme.saveLook(!Theme.dark)
+                }
+            }
+
+            // ---- SOUNDS PAGE ----
+            Column {
+                visible: settings.page === "sounds"
+                width: parent.width
+                spacing: 10
+                PhoneSwitch {
+                    label: "Silent"
+                    checked: settings.silent
+                    onToggled: { settings.silent = !settings.silent; Quickshell.execDetached(["/usr/lib/osmund/volume", "silent", settings.silent ? "on" : "off"]); }
+                }
+                Text { text: "Ringer and texts"; color: Theme.c.muted; font.family: Theme.font; font.pixelSize: Theme.textSm; font.weight: Font.DemiBold }
+                PhoneSlider { name: "Ringer volume"; icon: "bell"; read: ["/usr/lib/osmund/volume", "get"]; field: "ringer"; write: ["/usr/lib/osmund/volume", "set", "ringer"]; least: 0; width: parent.width }
+                Text { text: "Music, videos and apps"; color: Theme.c.muted; font.family: Theme.font; font.pixelSize: Theme.textSm; font.weight: Font.DemiBold }
+                PhoneSlider { name: "Media volume"; icon: "sound"; read: ["/usr/lib/osmund/volume", "get"]; field: "media"; write: ["/usr/lib/osmund/volume", "set", "media"]; least: 0; width: parent.width }
+                Text { text: "Calls"; color: Theme.c.muted; font.family: Theme.font; font.pixelSize: Theme.textSm; font.weight: Font.DemiBold }
+                PhoneSlider { name: "Call volume"; icon: "phone"; read: ["/usr/lib/osmund/volume", "get"]; field: "call"; write: ["/usr/lib/osmund/volume", "set", "call"]; least: 0; width: parent.width }
+                Text {
+                    width: parent.width
+                    text: "The side buttons change the call in a call, media while something plays, and the ringer the rest of the time. Either one hushes a ringing phone."
+                    color: Theme.c.muted
+                    font.family: Theme.font
+                    font.pixelSize: Theme.textSm
+                    wrapMode: Text.WordWrap
                 }
             }
 

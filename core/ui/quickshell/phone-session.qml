@@ -131,7 +131,8 @@ ShellRoot {
                 root.hudOpens = "";
                 if (b.event === "volume") {
                     root.hudLevel = b.volume / 100;
-                    root.hudText = b.speaker ? "Volume " + b.volume + "%" : "Volume " + b.volume + "% · sound is not set up yet";
+                    if (b.name === "ringing") return;
+                    root.hudText = !b.speaker ? "No sound device" : { ringer: "Ringer", media: "Media", call: "Call" }[b.name] || "Volume";
                     hudTimer.restart();
                 } else if (b.event === "screenshot") {
                     root.hudLevel = -1;

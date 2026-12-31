@@ -137,6 +137,8 @@ pub trait Modem {
     fn mute(&self, on: bool) -> Result<()>;
     fn speaker(&self, on: bool) -> Result<()>;
     fn record(&self, on: bool) -> Result<()>;
+    /// How loud the other person is, 0 to 100. Kept for later calls too.
+    fn volume(&self, level: u8) -> Result<()>;
     /// Sends a text at most once for each token of 32 hex digits. Returns what became of it and why.
     fn send(&self, token: &str, number: &str, text: &str) -> Result<(Sent, String)>;
     fn outcome(&self, token: &str) -> Result<(Sent, String)>;

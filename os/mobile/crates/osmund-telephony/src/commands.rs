@@ -23,6 +23,7 @@ pub const HELP: &str = "Calls, texts and contacts for OSmund's phone.
   telephony watch                        stay running: follow the modem, keep telephony.json true
   telephony dial <number>                telephony hangup [id]     telephony accept [id]
   telephony dtmf <keys>                  telephony mute on|off     telephony speaker on|off
+  telephony call-volume <0-100>          how loud the other person is
   telephony record on|off                keep both sides of this call in Recordings/Calls
   telephony silence                      stop ringing, but leave the call
   telephony calls                        the call in progress and recent calls, grouped
@@ -48,7 +49,7 @@ pub fn arguments(cmd: &str) -> Option<&'static [&'static str]> {
         "dial" | "calls-delete" | "sms-read" | "thread-delete" => &["number"],
         "hangup" | "accept" | "sms-retry" | "sms-delete" | "contact-delete" => &["id"],
         "dtmf" => &["keys"],
-        "mute" | "speaker" | "record" => &["value"],
+        "mute" | "speaker" | "record" | "call-volume" => &["value"],
         "sms-thread" => &["number", "before"],
         "sms-send" | "sms-receive" => &["number", "text"],
         "contacts-import" => &["path"],
@@ -115,6 +116,13 @@ pub fn run(cmd: &str, request: &Value, modem: &impl Modem, places: &Places) -> R
                 "speaker" => modem.speaker(on)?,
                 _ => modem.record(on)?,
             }
+            json!({})
+        }
+        "call-volume" => {
+            let Ok(level) = q.text("value").parse::<u8>() else {
+                return said("Say a volume from 0 to 100");
+            };
+            modem.volume(level)?;
             json!({})
         }
         "calls-seen" => json!({ "seen": store.calls_seen()? }),
