@@ -25,8 +25,11 @@ MODEMD_BIN=""
 SOUND_BIN=""
 LIMITER_LIB=""
 CLOCK_BIN=""
+KEYS_BIN=""
 CAMERA_BIN=""
 ASSISTANT_BIN=""
+FILES_BIN=""
+FLEA_DEB=""
 ROOTFS_SIZE_MB=64
 OUTPUT_DIR="${MOBILE_ROOT}/out/images"
 
@@ -45,8 +48,11 @@ Options:
   --modemd-bin <path>       Path to pre-built target-arch osmund-modemd binary (the modem; Pixel 6 Pro)
   --sound-bin <path>        Path to pre-built target-arch osmund-sound binary (sound processor and speakers)
   --limiter-lib <path>      Path to pre-built target-arch osmund_limiter.so (louder speakers, same peaks)
+  --keys-bin <path>         Path to pre-built target-arch osmund-keys binary (the on-screen keyboard's typist)
   --clock-bin <path>        Path to pre-built target-arch osmund-clock binary (alarms, timers, stopwatch)
   --camera-bin <path>       Path to pre-built target-arch osmund-camera binary (photos and video)
+  --files-bin <path>        Path to pre-built target-arch osmund-files binary (the Files app)
+  --flea-deb <path>         Flea's package for the target arch: its engine, for the Files app
   --assistant-bin <path>    Path to pre-built target-arch osmund-assistant binary (commands, voice, AI)
   --rootfs-size-mb <N>      ext4 rootfs.img size in MiB (default: 64)
   --output-dir <dir>        Output directory (default: os/mobile/out/images)
@@ -67,8 +73,11 @@ while [[ $# -gt 0 ]]; do
     --sound-bin) SOUND_BIN="${2:?}"; shift 2 ;;
     --limiter-lib) LIMITER_LIB="${2:?}"; shift 2 ;;
     --clock-bin) CLOCK_BIN="${2:?}"; shift 2 ;;
+    --keys-bin) KEYS_BIN="${2:?}"; shift 2 ;;
     --camera-bin) CAMERA_BIN="${2:?}"; shift 2 ;;
     --assistant-bin) ASSISTANT_BIN="${2:?}"; shift 2 ;;
+    --files-bin) FILES_BIN="${2:?}"; shift 2 ;;
+    --flea-deb) FLEA_DEB="${2:?}"; shift 2 ;;
     --rootfs-size-mb) ROOTFS_SIZE_MB="${2:?}"; shift 2 ;;
     --output-dir) OUTPUT_DIR="${2:?}"; shift 2 ;;
     -h|--help) usage; exit 0 ;;
@@ -183,6 +192,8 @@ ln -sf /etc/systemd/system/osmund-touch.service "${ROOTFS_DIR}/etc/systemd/syste
 ln -sf /etc/systemd/system/osmund-boot-ok.service "${ROOTFS_DIR}/etc/systemd/system/graphical.target.wants/osmund-boot-ok.service"
 ln -sf /etc/systemd/system/osmund-usb-gadget.service "${ROOTFS_DIR}/etc/systemd/system/multi-user.target.wants/osmund-usb-gadget.service"
 ln -sf /etc/systemd/system/osmund-mobile-keys.service "${ROOTFS_DIR}/etc/systemd/system/multi-user.target.wants/osmund-mobile-keys.service"
+mkdir -p "${ROOTFS_DIR}/etc/systemd/system/timers.target.wants"
+ln -sf /etc/systemd/system/osmund-battery.timer "${ROOTFS_DIR}/etc/systemd/system/timers.target.wants/osmund-battery.timer"
 ln -sf /etc/systemd/system/osmund-clock-wake.path "${ROOTFS_DIR}/etc/systemd/system/multi-user.target.wants/osmund-clock-wake.path"
 mkdir -p "${ROOTFS_DIR}/etc/systemd/system/sockets.target.wants"
 ln -sf /etc/systemd/system/osmund-apps.socket "${ROOTFS_DIR}/etc/systemd/system/sockets.target.wants/osmund-apps.socket"
@@ -226,11 +237,27 @@ fi
 if [[ -n "${CLOCK_BIN}" ]]; then
   install -m 0755 "${CLOCK_BIN}" "${ROOTFS_DIR}/usr/local/bin/osmund-clock"
 fi
+if [[ -n "${KEYS_BIN}" ]]; then
+  install -m 0755 "${KEYS_BIN}" "${ROOTFS_DIR}/usr/local/bin/osmund-keys"
+fi
 
 # Simple commands, voice and AI. /usr/lib/osmund/assistant starts it. AI and the microphone are off until
 # the owner turns them on, and no speech engine is included.
 if [[ -n "${ASSISTANT_BIN}" ]]; then
   install -m 0755 "${ASSISTANT_BIN}" "${ROOTFS_DIR}/usr/local/bin/osmund-assistant"
+fi
+
+# Files. /usr/lib/osmund/files starts it. Of Flea (MIT) only the engine is taken, never its window, with its
+# licence and the notices of what is built into it: both must go wherever the program goes.
+if [[ -n "${FILES_BIN}" ]]; then
+  install -m 0755 "${FILES_BIN}" "${ROOTFS_DIR}/usr/local/bin/osmund-files"
+fi
+if [[ -n "${FLEA_DEB}" ]]; then
+  flea="$(mktemp -d)"
+  dpkg-deb -x "${FLEA_DEB}" "${flea}"
+  install -m 0755 "${flea}/usr/bin/flea" "${ROOTFS_DIR}/usr/lib/osmund/flea"
+  install -D -m 0644 -t "${ROOTFS_DIR}/usr/share/doc/osmund-flea" "${flea}/usr/share/licenses/flea/LICENSE" "${flea}/usr/share/licenses/flea/THIRD-PARTY-LICENSES.txt"
+  rm -rf "${flea}"
 fi
 
 # Photos and video. /usr/lib/osmund/camera starts it. The sensor's settings files are Google's and

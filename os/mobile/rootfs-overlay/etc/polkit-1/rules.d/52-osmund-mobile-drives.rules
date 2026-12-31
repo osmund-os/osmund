@@ -1,0 +1,10 @@
+// SPDX-License-Identifier: MIT
+// The phone's owner may open and unplug memory cards and USB drives. The phone shell is a system service,
+// not a login session, so udisks' own default never matches it. The phone's own partitions are marked as
+// the system's (66-osmund-internal-partitions.rules), which is another action, and stay closed.
+polkit.addRule(function(action, subject) {
+    var may = ["org.freedesktop.udisks2.filesystem-mount", "org.freedesktop.udisks2.filesystem-mount-other-seat"];
+    if (may.indexOf(action.id) >= 0 && subject.isInGroup("netdev")) {
+        return polkit.Result.YES;
+    }
+});

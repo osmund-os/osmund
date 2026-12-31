@@ -14,7 +14,7 @@ ShellRoot {
     id: root
     property bool locked: Quickshell.env("OSMUND_PHONE_VIEW") !== "home"
     property bool screenOff: false
-    property string panel: ""          // apps | recents | shade | settings | dialer | messages | contacts | camera | clock | tailscale | about
+    property string panel: ""          // apps | recents | shade | settings | dialer | messages | contacts | camera | clock | files | tailscale | about
     property string timeText: Qt.formatTime(new Date(), "HH:mm")
     property string wifiText: "Offline"
     property int buttonSeq: -1
@@ -119,7 +119,7 @@ ShellRoot {
     }
     // Bindings go through this: set once the object is whole, or they would never see it change
     property var comms: null
-    Component.onCompleted: { root.comms = link; root.alarms = bells; root.assist = helper; root.hearBells(); }
+    Component.onCompleted: { Theme.keys = typist; root.comms = link; root.alarms = bells; root.assist = helper; root.hearBells(); }
 
     // Alarms and timers. One that rings has the whole screen, on the lock screen too, and lights a dark
     // one. During a call it is a small card, so the call can still be ended.
@@ -221,21 +221,44 @@ ShellRoot {
     function openLink(url) { root.panel = ""; root.sway("exec firefox \"" + url.replace(/["\\$`;]/g, "") + "\""); }
 
     function sway(cmd) { Quickshell.execDetached(["swaymsg", cmd]); }
-    // wvkbd is told what to do by signal
-    function osk(what) { Quickshell.execDetached(["pkill", what === "show" ? "-USR2" : what === "hide" ? "-USR1" : "-RTMIN", "-x", "wvkbd-mobintl"]); }
     function apps(what) { Quickshell.execDetached(["/usr/lib/osmund/phone-apps"].concat(what)); }
-    // The keyboard comes when a program asks for typing, and goes when it stops
+    // ---- The keyboard under apps. It comes when a program asks for typing, and goes when it stops
     property bool keysWanted: false
-    property bool keysPutAway: false       // Back was pressed: stay away until asked for again
-    readonly property bool keysShown: root.keysWanted && !root.keysPutAway && root.panel === "" && !root.locked && root.appInFront
-    onKeysShownChanged: root.osk(root.keysShown ? "show" : "hide")
-    FileView {
-        path: Quickshell.env("XDG_RUNTIME_DIR") + "/keys.json"
-        watchChanges: true
-        printErrors: false
-        onFileChanged: reload()
-        onLoaded: { try { const w = JSON.parse(text()).wanted === true; if (w && !root.keysWanted) root.keysPutAway = false; root.keysWanted = w; } catch (e) {} }
+    property bool keysPutAway: false       // Back was pressed: stay away until a box is tapped again
+    property real keysPutAwayAt: 0
+    property bool keysCalled: false        // Back was held: for programs that never ask
+    property int keysAsked: 0
+    property string keysKind: "text"
+    property string keysEnter: ""
+    property bool keysLines: false
+    property bool keysSecret: false
+    readonly property bool keysShown: ((root.keysWanted && !root.keysPutAway) || root.keysCalled) && root.panel === "" && !root.locked && root.appInFront && root.sheet === null
+    onAppInFrontChanged: if (!root.appInFront) root.keysCalled = false
+    KeyLink {
+        id: typist
+        onHeard: {
+            root.keysTerminals = typist.set.terminals || [];
+            if (typist.local) return;
+            if (typist.on && (!root.keysWanted || typist.asked !== root.keysAsked)) { root.keysPutAway = false; root.keysCalled = false; }
+            root.keysAsked = typist.asked;
+            // While it leaves it stays what it was
+            if (typist.on) { root.keysKind = typist.kind; root.keysEnter = typist.enter; root.keysLines = typist.lines; root.keysSecret = typist.secret; }
+            root.keysWanted = typist.on;
+        }
     }
+    // Any terminal gets a terminal's keys: one we know, one whose desktop file says so (phone-apps looks), or one
+    // added by hand in Settings
+    readonly property var front: root.openApps.find(a => a.front) || null
+    readonly property bool frontClaude: root.front !== null && root.front.title === "Claude"
+    readonly property bool frontTerminal: root.front !== null && (root.frontClaude || root.front.terminal === true || root.keysTerminals.indexOf(root.front.app) >= 0)
+    property var keysTerminals: []
+    readonly property int keysCover: root.keysShown ? keys.implicitHeight : 0
+    onKeysCoverChanged: typist.send({ op: "covers", points: root.keysCover })
+    function putKeysAway() { root.keysPutAway = true; root.keysCalled = false; root.keysPutAwayAt = Date.now(); }
+    // A tap in the app, told by osmund-mobile-keys. The program knows whether it was in its box: it would have stopped
+    // asking otherwise. The tap on Back itself comes this way too, and doesn't count
+    function tapped() { if (root.keysPutAway && Date.now() - root.keysPutAwayAt > 350) tapTimer.restart(); typist.send({ op: "moved" }); }
+    // The moment is for a tap outside the box, which ends the typing
     Timer { id: tapTimer; interval: 180; onTriggered: if (root.keysWanted) root.keysPutAway = false }
     // The bars lie over the wallpaper on home and take the page's colour everywhere else
     readonly property color barColor: root.panel === "" ? (root.appInFront ? Theme.c.bg : "transparent")
@@ -256,9 +279,10 @@ ShellRoot {
         else if (root.panel === "messages" && messagesPanel.goBack()) return;
         else if (root.panel === "contacts" && contactsPanel.goBack()) return;
         else if (root.panel === "clock" && clockPanel.goBack()) return;
+        else if (root.panel === "files" && filesPanel.goBack()) return;
         else if (root.panel === "assistant" && assistantPage.goBack()) return;
         else if (root.panel !== "") root.panel = "";
-        else if (root.keysShown && !root.openApps.some(a => a.front && a.app === "foot")) root.keysPutAway = true;
+        else if (root.keysShown) root.putKeysAway();
         else root.apps(["back"]);
     }
 
@@ -287,7 +311,6 @@ ShellRoot {
     }
     function openApp(id) {
         if (id === "terminal") { panel = ""; root.openOne("foot", "foot -c /etc/osmund/mobile/foot.ini"); }
-        else if (id === "files") { panel = ""; root.openOne("thunar", "/usr/lib/osmund/phone-files"); }
         else panel = id;
     }
 
@@ -316,7 +339,7 @@ ShellRoot {
                 } else if (b.event === "tap") {
                     // A tap in the app, with a text box still in use: the keyboard comes back. The moment is
                     // for a tap outside the box, which ends the typing
-                    if (root.keysPutAway) tapTimer.restart();
+                    root.tapped();
                 } else if (b.event === "action") {
                     root.buttonAction(b.name);
                 } else if (b.event === "screenshot") {
@@ -336,6 +359,7 @@ ShellRoot {
         return /NR|5G/.test(t) ? "5G" : /LTE/.test(t) ? "4G" : /UMTS|HSPA|HSDPA|HSUPA/.test(t) ? "3G" : /GSM|EDGE|GPRS/.test(t) ? "2G" : "";
     }
     property int battery: -1
+    property int batterySaid: 0
     property bool charging: false
     Process {
         id: batteryProc
@@ -346,6 +370,10 @@ ShellRoot {
             const w = batteryOut.text.trim().split("\n"), n = parseInt(w[0]);
             root.battery = isNaN(n) ? -1 : n;
             root.charging = w[1] === "Charging" || w[1] === "Full";
+            // Said once at each step down, and again after it has charged
+            const step = root.battery < 0 || root.charging ? 0 : root.battery <= 3 ? 3 : root.battery <= 5 ? 2 : root.battery <= 15 ? 1 : 0;
+            if (step > root.batterySaid) root.say(step === 3 ? "Battery " + root.battery + "%. The phone turns itself off soon" : "Battery " + root.battery + "%. Plug it in");
+            root.batterySaid = step;
         }
     }
     Process {
@@ -510,10 +538,15 @@ ShellRoot {
                     height: 52
                     Rectangle { anchors.centerIn: parent; width: 88; height: 44; radius: 22; color: navMa.pressed ? Theme.alpha(Theme.c.fg, 0.14) : "transparent" }
                     Glyph { anchors.centerIn: parent; name: "nav" + nav.modelData.id; size: 26; ink: Theme.c.fg }
+                    Timer { id: navHold; interval: 500; onTriggered: { nav.wasHeld = true; if (root.panel === "" && root.appInFront) { root.keysPutAway = false; root.keysCalled = true; } } }
+                    property bool wasHeld: false
                     MouseArea {
                         id: navMa
                         anchors.fill: parent
+                        onPressed: { nav.wasHeld = false; if (nav.modelData.id === "back") navHold.restart(); }
+                        onReleased: navHold.stop()
                         onClicked: {
+                            if (nav.wasHeld) return;
                             if (nav.modelData.id === "home") root.goHome();
                             else if (nav.modelData.id === "back") root.goBack();
                             else if (root.panel === "recents") root.panel = "";
@@ -522,6 +555,34 @@ ShellRoot {
                     }
                 }
             }
+        }
+    }
+
+    // The keyboard, over the navigation bar. The app gets its new size once; only the keys slide
+    PanelWindow {
+        id: keysWin
+        property real up: root.keysShown ? 1 : 0
+        Behavior on up { NumberAnimation { duration: Theme.normal; easing.type: Theme.easing } }
+        visible: root.keysShown || keysWin.up > 0
+        anchors { bottom: true; left: true; right: true }
+        implicitHeight: keys.implicitHeight
+        exclusiveZone: root.keysShown ? keys.implicitHeight : 0
+        WlrLayershell.namespace: "osmund-phone-keys"
+        WlrLayershell.layer: WlrLayer.Top
+        WlrLayershell.keyboardFocus: WlrKeyboardFocus.None
+        color: "transparent"
+        TouchKeyboard {
+            id: keys
+            apps: true
+            width: parent.width
+            y: Math.round((1 - keysWin.up) * height)
+            kind: root.keysKind
+            enter: root.keysEnter
+            lines: root.keysLines
+            secret: root.keysSecret && root.keysWanted
+            terminal: root.frontTerminal
+            claude: root.frontClaude
+            onSettingsRequested: { root.panel = "settings"; settingsPanel.page = "keyboard"; }
         }
     }
 
@@ -603,6 +664,7 @@ ShellRoot {
         }
         PhoneSettings {
             id: settingsPanel
+            openApps: root.openApps
             visible: root.panel === "settings"
             anchors.fill: parent
             anchors.margins: 8
@@ -640,6 +702,7 @@ ShellRoot {
             onMessageRequested: number => root.writeTo(number)
         }
         PhoneClock { id: clockPanel; visible: root.panel === "clock"; anchors.fill: parent; anchors.bottomMargin: 0; alarms: root.alarms }
+        PhoneFiles { id: filesPanel; visible: root.panel === "files"; anchors.fill: parent; anchors.bottomMargin: 0; onCloseRequested: root.panel = ""; onOpenLink: url => root.openLink(url); onAppOpened: root.panel = "" }
         PhoneCamera { visible: root.panel === "camera"; anchors.fill: parent; anchors.bottomMargin: 0; onCloseRequested: root.panel = "" }
         PhoneAssistantSettings { id: assistantPage; visible: root.panel === "assistant"; anchors.fill: parent; anchors.bottomMargin: 0; assist: root.assist }
         PhoneTailscale { visible: root.panel === "tailscale"; anchors.fill: parent; anchors.bottomMargin: 0; onCloseRequested: root.panel = ""; onOpenLink: url => root.openLink(url) }

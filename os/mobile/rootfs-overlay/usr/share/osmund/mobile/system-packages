@@ -16,11 +16,11 @@ mesa-vulkan-drivers
 pipewire
 pipewire-pulse
 procps
+shared-mime-info
 socat
 sway
 swaybg
 tailscale
-thunar
+udisks2
 wireplumber
 wl-clipboard
-wvkbd

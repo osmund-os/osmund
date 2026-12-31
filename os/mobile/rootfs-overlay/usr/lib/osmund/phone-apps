@@ -33,6 +33,32 @@ BUTTONS = pathlib.Path("/run/osmund/buttons.json")
 SHELLS = {"bash", "sh", "dash", "zsh", "fish", "login"}
 
 
+# Terminals whose desktop file may not be there or not say so
+TERMINALS = {"foot", "footclient", "org.codeberg.dnkl.foot", "kitty", "alacritty", "org.wezfurlong.wezterm", "wezterm",
+             "com.mitchellh.ghostty", "ghostty", "org.kde.konsole", "konsole", "gnome-terminal", "org.gnome.terminal",
+             "org.gnome.console", "kgx", "org.gnome.ptyxis", "ptyxis", "app.devsuite.ptyxis", "xterm", "uxterm", "urxvt", "st", "st-256color",
+             "rio", "blackbox", "com.raggesilver.blackbox", "xfce4-terminal", "lxterminal", "qterminal", "terminator", "tilix",
+             "com.gexperts.tilix", "terminology", "contour", "termius", "warp", "dev.warp.warp", "tabby", "hyper", "mate-terminal", "deepin-terminal"}
+_terminals = {}
+
+
+def is_terminal(app):
+    """A terminal by name, or by the category in its desktop file. Looked up once for each app."""
+    if app not in _terminals:
+        found = app.lower() in TERMINALS
+        for folder in [] if found or not app or "/" in app else [
+                os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share"),
+                *(os.environ.get("XDG_DATA_DIRS") or "/usr/local/share:/usr/share").split(":")]:
+            try:
+                text = (pathlib.Path(folder) / "applications" / f"{app}.desktop").read_text(errors="replace")
+            except OSError:
+                continue
+            found = any(line.startswith("Categories=") and "TerminalEmulator" in line[11:].split(";") for line in text.splitlines())
+            break
+        _terminals[app] = found
+    return _terminals[app]
+
+
 class Sway:
     def __init__(self):
         self.sock = socket.socket(socket.AF_UNIX)
@@ -228,6 +254,7 @@ class Apps:
 
     def tell(self):
         rows = [{"id": pid, "app": a.get("app", ""), "title": a.get("title", ""), "frozen": a["frozen"], "busy": a["why"],
+                 "terminal": is_terminal(a.get("app", "")),
                  "front": self.current == f"app-{pid}", "shot": str(SHOTS / f"{pid}.png") if (SHOTS / f"{pid}.png").exists() else ""}
                 for pid, a in sorted(self.apps.items(), key=lambda kv: -kv[1]["order"])]
         text = json.dumps({"apps": rows, "at": int(time.time() * 1000)}) + "\n"
@@ -301,7 +328,7 @@ def main():
         return 0
     if what == "back":
         focus = next((w for w, _ in windows(sway.ask(4)) if w.get("focused")), None)
-        if focus and focus.get("app_id") in ("firefox", "thunar", "Thunar", "org.mozilla.firefox"):
+        if focus and focus.get("app_id") in ("firefox", "org.mozilla.firefox"):
             subprocess.run(["wtype", "-M", "alt", "-k", "Left", "-m", "alt"], check=False)
         else:
             keep_picture(sway)

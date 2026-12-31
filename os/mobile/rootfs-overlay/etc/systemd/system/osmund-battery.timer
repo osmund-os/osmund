@@ -1,0 +1,10 @@
+[Unit]
+Description=Look at the battery each minute
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=60
+AccuracySec=10
+
+[Install]
+WantedBy=timers.target
