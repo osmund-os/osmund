@@ -21,6 +21,7 @@ pub mod sandbox;
 pub mod semantic_ui;
 pub mod shell_wm;
 pub mod wallet;
+pub mod wifi_qr;
 
 use std::cell::RefCell;
 

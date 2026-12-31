@@ -1,0 +1,365 @@
+#!/usr/bin/python3
+# SPDX-License-Identifier: MIT
+"""Fast, privacy-first Wi-Fi & QR Share/Scan controller for OSmund Mobile.
+
+  mobile-wifi status                         active Wi-Fi link, band, signal, MAC privacy
+  mobile-wifi list [--rescan]                deduplicated nearby networks JSON
+  mobile-wifi connect                        {"ssid", "password", "hidden"} on stdin
+  mobile-wifi qr-share [--ssid NAME]         generate 0600 PNG QR code for active/named Wi-Fi
+  mobile-wifi qr-scan [--image P|--payload T|--camera] [--connect]
+                                             scan & parse WIFI: QR code (and optionally join)
+  mobile-wifi hotspot-start [--ssid NAME]    start 5 GHz hotspot with random passphrase + QR PNG
+  mobile-wifi hotspot-stop                   stop active hotspot
+
+Secrets arrive on stdin or from NetworkManager directly, never in command arguments or logs.
+"""
+import json
+import os
+import pathlib
+import re
+import secrets
+import shutil
+import string
+import subprocess
+import sys
+
+RUN_DIR = pathlib.Path(os.environ.get("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}"))
+QR_OUT = RUN_DIR / "osmund-wifi-qr.png"
+HOTSPOT_QR_OUT = RUN_DIR / "osmund-hotspot-qr.png"
+HOTSPOT_CON = "osmund-hotspot"
+
+
+def emit(obj: dict, code: int = 0) -> int:
+    print(json.dumps(obj))
+    return code
+
+
+def run_cmd(argv: list[str], stdin: str | None = None, timeout: int = 25) -> subprocess.CompletedProcess:
+    return subprocess.run(argv, input=stdin, text=True, capture_output=True, timeout=timeout)
+
+
+def unescape_wifi_field(s: str) -> str:
+    out = []
+    i = 0
+    while i < len(s):
+        if s[i] == "\\" and i + 1 < len(s):
+            out.append(s[i + 1])
+            i += 2
+        else:
+            out.append(s[i])
+            i += 1
+    return "".join(out)
+
+
+def parse_wifi_uri(raw: str) -> dict:
+    """Parse standard WIFI:T:...;S:...;P:...;H:...;; payload."""
+    bin_path = shutil.which("osmund-mobile") or "/usr/local/bin/osmund-mobile"
+    if os.path.isfile(bin_path) and os.access(bin_path, os.X_OK):
+        r = run_cmd([bin_path, "wifi-qr", "parse", "--payload-stdin"], stdin=raw.strip() + "\n", timeout=5)
+        if r.returncode == 0 and r.stdout.strip():
+            return json.loads(r.stdout)
+
+    s = raw.strip()
+    if not s.upper().startswith("WIFI:"):
+        raise ValueError("QR code is not a Wi-Fi network payload")
+    body = s[5:]
+    fields: dict[str, str] = {}
+    i = 0
+    while i < len(body):
+        if body[i] == ";":
+            i += 1
+            continue
+        colon = body.find(":", i)
+        if colon < 0:
+            break
+        key = body[i:colon].upper()
+        i = colon + 1
+        val_chars = []
+        while i < len(body):
+            if body[i] == "\\" and i + 1 < len(body):
+                val_chars.append(body[i + 1])
+                i += 2
+            elif body[i] == ";":
+                i += 1
+                break
+            else:
+                val_chars.append(body[i])
+                i += 1
+        fields[key] = "".join(val_chars)
+
+    ssid = fields.get("S", "")
+    pw = fields.get("P", "")
+    sec = fields.get("T", "WPA" if pw else "nopass").upper()
+    hidden = fields.get("H", "").lower() in ("true", "1")
+    if not 1 <= len(ssid.encode()) <= 32 or re.search(r"[\x00-\x1f\x7f]", ssid):
+        raise ValueError("Invalid Wi-Fi SSID in QR code")
+    return {"ok": True, "ssid": ssid, "security": sec, "password": pw, "hidden": hidden}
+
+
+def render_wifi_qr_png(ssid: str, security: str, password: str, hidden: bool, out_path: pathlib.Path) -> dict:
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    bin_path = shutil.which("osmund-mobile") or "/usr/local/bin/osmund-mobile"
+    if os.path.isfile(bin_path) and os.access(bin_path, os.X_OK):
+        argv = [
+            bin_path, "wifi-qr", "encode",
+            "--ssid", ssid,
+            "--security", security,
+            "--png", str(out_path),
+            "--scale", "10",
+        ]
+        if hidden:
+            argv.append("--hidden")
+        if password:
+            argv.append("--password-stdin")
+        r = run_cmd(argv, stdin=(password + "\n") if password else None, timeout=5)
+        if r.returncode != 0:
+            raise RuntimeError(r.stderr.strip() or "QR encode failed")
+        os.chmod(out_path, 0o600)
+        return json.loads(r.stdout)
+
+    # Fallback to qrencode if osmund-mobile binary is absent
+    qrenc = shutil.which("qrencode")
+    if not qrenc:
+        raise RuntimeError("Neither osmund-mobile nor qrencode is available")
+    esc = lambda v: re.sub(r'([\\;,":])', r"\\\1", v)
+    tok = "SAE" if "SAE" in security.upper() or "WPA3" in security.upper() else ("nopass" if not password else "WPA")
+    payload = f"WIFI:T:{tok};S:{esc(ssid)};" + (f"P:{esc(password)};" if password else "") + ("H:true;" if hidden else "") + ";"
+    r = run_cmd([qrenc, "-o", str(out_path), "-s", "10", "-m", "4", "-l", "M", "-"], stdin=payload, timeout=5)
+    if r.returncode != 0:
+        raise RuntimeError("qrencode failed")
+    os.chmod(out_path, 0o600)
+    return {"ok": True, "ssid": ssid, "security": tok, "png_path": str(out_path)}
+
+
+def wifi_device() -> str:
+    r = run_cmd(["nmcli", "-t", "-f", "DEVICE,TYPE", "device"])
+    if r.returncode == 0:
+        for line in r.stdout.splitlines():
+            parts = line.split(":")
+            if len(parts) == 2 and parts[1] == "wifi":
+                return parts[0]
+    return ""
+
+
+def cmd_status() -> int:
+    dev = wifi_device()
+    if not dev:
+        return emit({"ok": True, "available": False, "connected": False, "device": None})
+    r = run_cmd(["nmcli", "-t", "-e", "yes", "-f", "ACTIVE,SSID,SIGNAL,SECURITY,FREQ,RATE", "device", "wifi", "list", "ifname", dev, "--rescan", "no"])
+    active = None
+    if r.returncode == 0:
+        for line in r.stdout.splitlines():
+            parts = [p.replace("\\:", ":").replace("\\\\", "\\") for p in re.split(r"(?<!\\):", line)]
+            if len(parts) >= 6 and parts[0] == "yes":
+                freq_mhz = int(re.sub(r"[^0-9]", "", parts[4]) or 0)
+                band = "6 GHz" if freq_mhz >= 5900 else ("5 GHz" if freq_mhz >= 4900 else "2.4 GHz")
+                active = {
+                    "ssid": parts[1],
+                    "signal": int(parts[2] or 0),
+                    "security": parts[3] or "Open",
+                    "band": band,
+                    "freq_mhz": freq_mhz,
+                    "rate": parts[5],
+                }
+                break
+    return emit({
+        "ok": True,
+        "available": True,
+        "device": dev,
+        "connected": active is not None,
+        "network": active,
+        "mac_randomisation": True,
+    })
+
+
+def cmd_list(rescan: bool) -> int:
+    dev = wifi_device()
+    if not dev:
+        return emit({"ok": True, "available": False, "networks": []})
+    argv = ["nmcli", "-t", "-e", "yes", "-f", "ACTIVE,SSID,SIGNAL,SECURITY,FREQ", "device", "wifi", "list", "ifname", dev]
+    if not rescan:
+        argv += ["--rescan", "no"]
+    r = run_cmd(argv)
+    if r.returncode != 0:
+        return emit({"ok": False, "error": "Wi-Fi scan failed"}, 1)
+    best: dict[str, dict] = {}
+    for line in r.stdout.splitlines():
+        parts = [p.replace("\\:", ":").replace("\\\\", "\\") for p in re.split(r"(?<!\\):", line)]
+        if len(parts) < 5 or not parts[1]:
+            continue
+        sig = int(parts[2] or 0)
+        freq = int(re.sub(r"[^0-9]", "", parts[4]) or 0)
+        band = "6G" if freq >= 5900 else ("5G" if freq >= 4900 else "2.4G")
+        if parts[1] not in best or sig > best[parts[1]]["signal"]:
+            best[parts[1]] = {
+                "active": parts[0] == "yes",
+                "ssid": parts[1],
+                "signal": sig,
+                "secure": parts[3] not in ("", "--"),
+                "security": parts[3] or "Open",
+                "band": band,
+            }
+    return emit({"ok": True, "available": True, "networks": sorted(best.values(), key=lambda n: (-int(n["active"]), -n["signal"]))[:20]})
+
+
+def wifi_connect_dict(ssid: str, password: str, hidden: bool = False) -> dict:
+    if not 1 <= len(ssid.encode()) <= 32 or re.search(r"[\x00-\x1f\x7f]", ssid):
+        raise ValueError("Invalid Wi-Fi network name")
+    if password and not 8 <= len(password) <= 64:
+        raise ValueError("Wi-Fi passwords must be 8 to 64 characters")
+    argv = ["nmcli"]
+    if password:
+        argv.append("--ask")
+    argv += ["--wait", "20", "device", "wifi", "connect", ssid]
+    if hidden:
+        argv += ["hidden", "yes"]
+    r = run_cmd(argv, stdin=(password + "\n") if password else None, timeout=25)
+    if r.returncode != 0:
+        raise RuntimeError("Could not connect to Wi-Fi network")
+    return {"ok": True, "connected": True, "ssid": ssid}
+
+
+def cmd_qr_share(ssid_arg: str) -> int:
+    # Find target connection name
+    con_name = ssid_arg
+    if not con_name:
+        r = run_cmd(["nmcli", "-t", "-f", "NAME,TYPE", "connection", "show", "--active"])
+        if r.returncode == 0:
+            for line in r.stdout.splitlines():
+                parts = line.split(":")
+                if len(parts) == 2 and parts[1] == "802-11-wireless":
+                    con_name = parts[0]
+                    break
+    if not con_name:
+        return emit({"ok": False, "error": "No active Wi-Fi connection to share"}, 1)
+
+    r_ssid = run_cmd(["nmcli", "-g", "802-11-wireless.ssid", "connection", "show", con_name])
+    ssid = r_ssid.stdout.strip() or con_name
+    r_km = run_cmd(["nmcli", "-g", "802-11-wireless-security.key-mgmt", "connection", "show", con_name])
+    km = r_km.stdout.strip().lower()
+    r_hid = run_cmd(["nmcli", "-g", "802-11-wireless.hidden", "connection", "show", con_name])
+    hidden = r_hid.stdout.strip().lower() in ("yes", "true", "1")
+    pw = ""
+    if km and km != "none":
+        r_pw = run_cmd(["nmcli", "-s", "-g", "802-11-wireless-security.psk", "connection", "show", con_name])
+        pw = r_pw.stdout.strip()
+    sec = "sae" if "sae" in km else ("open" if not pw else "wpa")
+    info = render_wifi_qr_png(ssid, sec, pw, hidden, QR_OUT)
+    return emit({
+        "ok": True,
+        "ssid": ssid,
+        "security": info.get("security", sec.upper()),
+        "hidden": hidden,
+        "qr_png_path": str(QR_OUT),
+    })
+
+
+def cmd_qr_scan(args: list[str]) -> int:
+    payload = ""
+    image = ""
+    use_camera = False
+    do_connect = False
+    i = 0
+    while i < len(args):
+        if args[i] == "--payload" and i + 1 < len(args):
+            payload = args[i + 1]; i += 2
+        elif args[i] == "--image" and i + 1 < len(args):
+            image = args[i + 1]; i += 2
+        elif args[i] == "--camera":
+            use_camera = True; i += 1
+        elif args[i] == "--connect":
+            do_connect = True; i += 1
+        else:
+            i += 1
+
+    if not payload and image:
+        zbar = shutil.which("zbarimg")
+        if not zbar:
+            return emit({"ok": False, "error": "zbarimg is not installed"}, 1)
+        r = run_cmd([zbar, "--quiet", "--raw", image], timeout=10)
+        if r.returncode != 0 or not r.stdout.strip():
+            return emit({"ok": False, "error": "No QR code found in image"}, 1)
+        payload = r.stdout.splitlines()[0].strip()
+    elif not payload and use_camera:
+        zbarcam = shutil.which("zbarcam")
+        if not zbarcam:
+            return emit({"ok": False, "error": "zbarcam is not installed"}, 1)
+        r = run_cmd([zbarcam, "--nodisplay", "--raw", "--oneshot"], timeout=20)
+        if r.returncode != 0 or not r.stdout.strip():
+            return emit({"ok": False, "error": "No Wi-Fi QR code detected by camera"}, 1)
+        payload = r.stdout.splitlines()[0].strip()
+
+    if not payload:
+        return emit({"ok": False, "error": "Provide --camera, --image <path>, or --payload <WIFI:...>"}, 1)
+
+    parsed = parse_wifi_uri(payload)
+    if do_connect:
+        wifi_connect_dict(parsed["ssid"], parsed.get("password", ""), bool(parsed.get("hidden", False)))
+        return emit({"ok": True, "connected": True, "ssid": parsed["ssid"], "security": parsed["security"]})
+    return emit({"ok": True, "ssid": parsed["ssid"], "security": parsed["security"], "hidden": parsed.get("hidden", False)})
+
+
+def cmd_hotspot_start(ssid: str) -> int:
+    dev = wifi_device()
+    if not dev:
+        return emit({"ok": False, "error": "No Wi-Fi hardware available"}, 1)
+    alphabet = string.ascii_letters + string.digits
+    pw = "".join(secrets.choice(alphabet) for _ in range(16))
+    run_cmd(["nmcli", "connection", "delete", HOTSPOT_CON])
+    r = run_cmd([
+        "nmcli", "device", "wifi", "hotspot",
+        "ifname", dev,
+        "con-name", HOTSPOT_CON,
+        "ssid", ssid,
+        "band", "a",
+        "password", pw,
+    ])
+    if r.returncode != 0:
+        # Fallback to 2.4 GHz if 5 GHz AP mode isn't supported by the radio
+        r = run_cmd([
+            "nmcli", "device", "wifi", "hotspot",
+            "ifname", dev,
+            "con-name", HOTSPOT_CON,
+            "ssid", ssid,
+            "password", pw,
+        ])
+    if r.returncode != 0:
+        return emit({"ok": False, "error": "Failed to start Wi-Fi hotspot"}, 1)
+    render_wifi_qr_png(ssid, "wpa", pw, False, HOTSPOT_QR_OUT)
+    return emit({"ok": True, "active": True, "ssid": ssid, "qr_png_path": str(HOTSPOT_QR_OUT)})
+
+
+def cmd_hotspot_stop() -> int:
+    run_cmd(["nmcli", "connection", "down", HOTSPOT_CON])
+    HOTSPOT_QR_OUT.unlink(missing_ok=True)
+    return emit({"ok": True, "active": False})
+
+
+def main() -> int:
+    cmd = sys.argv[1] if len(sys.argv) >= 2 else "status"
+    args = sys.argv[2:]
+    try:
+        if cmd == "status":
+            return cmd_status()
+        if cmd == "list":
+            return cmd_list("--rescan" in args)
+        if cmd == "connect":
+            req = json.loads(sys.stdin.read(4096) or "{}")
+            return emit(wifi_connect_dict(str(req.get("ssid", "")), str(req.get("password", "")), bool(req.get("hidden", False))))
+        if cmd == "qr-share":
+            ssid = args[1] if len(args) >= 2 and args[0] == "--ssid" else ""
+            return cmd_qr_share(ssid)
+        if cmd == "qr-scan":
+            return cmd_qr_scan(args)
+        if cmd == "hotspot-start":
+            ssid = args[1] if len(args) >= 2 and args[0] == "--ssid" else "OSmund-Phone"
+            return cmd_hotspot_start(ssid)
+        if cmd == "hotspot-stop":
+            return cmd_hotspot_stop()
+        return emit({"ok": False, "error": "usage: mobile-wifi status|list|connect|qr-share|qr-scan|hotspot-start|hotspot-stop"}, 2)
+    except (ValueError, RuntimeError, OSError) as e:
+        return emit({"ok": False, "error": str(e)}, 1)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

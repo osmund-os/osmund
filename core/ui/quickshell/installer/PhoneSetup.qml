@@ -123,7 +123,12 @@ Item {
             return;
         }
         if (backend.what === "wifi-list") networks = r.networks;
-        else if (backend.what === "wifi-connect") { wifiJoined = true; wifiPassword = ""; go(2); }
+        else if (backend.what === "wifi-connect" || backend.what === "wifi-qr") {
+            if (r.ssid) ssid = r.ssid;
+            wifiJoined = true;
+            wifiPassword = "";
+            go(2);
+        }
         else if (backend.what === "create") {
             hasReader = r.fingerprint === true;
             go(hasReader ? 5 : 6);
@@ -294,14 +299,23 @@ Item {
             }
         }
     }
-    ObButton {
+    Row {
         visible: setup.step === 1 && setup.ssid === "" && !setup.busy && setup.scanned
         anchors.horizontalCenter: parent.horizontalCenter
         anchors.top: wifiCard.visible ? wifiCard.bottom : head.bottom
         anchors.topMargin: 16
-        kind: "ghost"
-        text: setup.networks.length ? "Look again" : "No networks found. Look again"
-        onClicked: setup.scan()
+        spacing: 12
+        ObButton {
+            kind: "ghost"
+            text: setup.networks.length ? "Look again" : "No networks found. Look again"
+            onClicked: setup.scan()
+        }
+        ObButton {
+            objectName: "wifi-qr-scan"
+            kind: "secondary"
+            text: "Scan Wi-Fi QR"
+            onClicked: setup.ask("wifi-qr", { camera: true })
+        }
     }
 
     // Text being typed: Wi-Fi password or name

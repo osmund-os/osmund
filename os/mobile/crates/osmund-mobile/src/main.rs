@@ -39,6 +39,9 @@ use osmund_mobile::wallet::{
     evaluate_google_and_apple_wallet, render_wallet_apps_json, WalletPassFormat,
     INSTALLABLE_WALLET_APPS,
 };
+use osmund_mobile::wifi_qr::{
+    encode_qr_matrix, encode_wifi_qr, parse_wifi_qr, render_qr_png, WifiNetworkQr, WifiSecurity,
+};
 use osmund_mobile::MobileAdapter;
 
 fn main() -> ExitCode {
@@ -183,6 +186,7 @@ fn run(args: Vec<String>) -> Result<(), String> {
             let parsed = parse_device_args(rest)?;
             cmd_bench(&parsed.device, parsed.track, parsed.json_mode)
         }
+        "wifi-qr" => cmd_wifi_qr(rest),
         other => Err(format!(
             "unknown subcommand '{other}'. Run `osmund-mobile --help`."
         )),
@@ -1171,6 +1175,139 @@ fn cmd_bench(device: &DeviceProfile, track: MobileTrack, json_mode: bool) -> Res
     Ok(())
 }
 
+fn json_escape_str(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for ch in s.chars() {
+        match ch {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if (c as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", c as u32)),
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+fn cmd_wifi_qr(args: &[String]) -> Result<(), String> {
+    if args.is_empty() {
+        return Err("usage: osmund-mobile wifi-qr encode|parse [...]".into());
+    }
+    match args[0].as_str() {
+        "parse" => {
+            let mut payload = String::new();
+            let mut from_stdin = false;
+            let mut i = 1;
+            while i < args.len() {
+                match args[i].as_str() {
+                    "--payload" => {
+                        i += 1;
+                        payload = args.get(i).ok_or("--payload requires a value")?.clone();
+                    }
+                    "--payload-stdin" => from_stdin = true,
+                    other => return Err(format!("unknown wifi-qr parse flag: {other}")),
+                }
+                i += 1;
+            }
+            if from_stdin {
+                use std::io::Read;
+                io::stdin()
+                    .read_to_string(&mut payload)
+                    .map_err(|e| format!("failed to read stdin: {e}"))?;
+            }
+            let net = parse_wifi_qr(&payload)?;
+            println!(
+                "{{\"ok\":true,\"ssid\":\"{}\",\"security\":\"{}\",\"password\":\"{}\",\"hidden\":{}}}",
+                json_escape_str(&net.ssid),
+                net.security.as_qr_token(),
+                json_escape_str(&net.password),
+                net.hidden
+            );
+            Ok(())
+        }
+        "encode" => {
+            let mut ssid = String::new();
+            let mut security = WifiSecurity::Wpa;
+            let mut password = String::new();
+            let mut password_stdin = false;
+            let mut hidden = false;
+            let mut png_path: Option<String> = None;
+            let mut scale: usize = 10;
+            let mut i = 1;
+            while i < args.len() {
+                match args[i].as_str() {
+                    "--ssid" => {
+                        i += 1;
+                        ssid = args.get(i).ok_or("--ssid requires a value")?.clone();
+                    }
+                    "--security" => {
+                        i += 1;
+                        let s = args.get(i).ok_or("--security requires a value")?;
+                        security = WifiSecurity::from_qr_token(s);
+                    }
+                    "--password" => {
+                        i += 1;
+                        password = args.get(i).ok_or("--password requires a value")?.clone();
+                    }
+                    "--password-stdin" => password_stdin = true,
+                    "--hidden" => hidden = true,
+                    "--png" => {
+                        i += 1;
+                        png_path = Some(args.get(i).ok_or("--png requires a path")?.clone());
+                    }
+                    "--scale" => {
+                        i += 1;
+                        scale = args
+                            .get(i)
+                            .ok_or("--scale requires a number")?
+                            .parse::<usize>()
+                            .map_err(|_| "--scale must be a positive integer")?;
+                    }
+                    other => return Err(format!("unknown wifi-qr encode flag: {other}")),
+                }
+                i += 1;
+            }
+            if password_stdin {
+                use std::io::Read;
+                let mut buf = String::new();
+                io::stdin()
+                    .read_to_string(&mut buf)
+                    .map_err(|e| format!("failed to read password from stdin: {e}"))?;
+                password = buf.trim_end_matches(&['\r', '\n'][..]).to_string();
+            }
+            let net = WifiNetworkQr {
+                ssid,
+                security,
+                password,
+                hidden,
+            };
+            let payload = encode_wifi_qr(&net)?;
+            let matrix = encode_qr_matrix(payload.as_bytes())?;
+            let qr_size = matrix.len();
+            if let Some(ref p) = png_path {
+                let png = render_qr_png(&matrix, scale, 4);
+                std::fs::write(p, png).map_err(|e| format!("failed to write {p}: {e}"))?;
+            }
+            let png_json = png_path
+                .as_deref()
+                .map(|p| format!("\"{}\"", json_escape_str(p)))
+                .unwrap_or_else(|| "null".to_string());
+            println!(
+                "{{\"ok\":true,\"ssid\":\"{}\",\"security\":\"{}\",\"hidden\":{},\"qr_modules\":{},\"png_path\":{}}}",
+                json_escape_str(&net.ssid),
+                net.security.as_qr_token(),
+                net.hidden,
+                qr_size,
+                png_json
+            );
+            Ok(())
+        }
+        other => Err(format!("unknown wifi-qr action '{other}' (expected encode|parse)")),
+    }
+}
+
 fn print_usage() {
     println!(
         "osmund-mobile — Native-Linux-First Hardware-Agnostic OSmund Mobile CLI\n\
@@ -1194,6 +1331,7 @@ USAGE:\n\
   osmund-mobile mcp [--device <codename> | --profile <toml>] [--unlocked] [--arm-now] [--ipc-dir <dir>] [--socket <path>]\n\
   osmund-mobile mcp-selftest [--device <codename> | --profile <toml>]\n\
   osmund-mobile safe-area show|set|reset|render-wm [--device <codename>] [--top N] [--bottom N] [--left N] [--right N] [--dead-zone x,y,w,h[,label]] [--preset <name>] [--write <path>] [--json]\n\
+  osmund-mobile wifi-qr encode|parse [--ssid <S>] [--security wpa|sae|wep|open] [--password-stdin] [--hidden] [--png <OUT.png>] [--payload-stdin]\n\
   osmund-mobile nfcd-selftest\n\
   osmund-mobile daemon [--device <codename>] [--track ...] [--state-out <path>] [--once]\n\
   osmund-mobile bench [--device <codename> | --profile <toml>] [--track ...] [--json]"
