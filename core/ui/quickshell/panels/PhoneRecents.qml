@@ -12,7 +12,7 @@ Item {
     signal show(int id)
     signal close(int id)
 
-    readonly property var names: ({ foot: "Terminal", footclient: "Terminal", thunar: "Files", firefox: "Firefox", zen: "Zen" })
+    readonly property var names: ({ foot: "Terminal", footclient: "Terminal", firefox: "Firefox", zen: "Zen" })
     function nameOf(a) { return a.title === "Claude" ? "Claude" : recents.names[String(a.app).toLowerCase()] || a.app || a.title || "App"; }
 
     // iOS and Android: big cards side by side. Swipe one up to close it.

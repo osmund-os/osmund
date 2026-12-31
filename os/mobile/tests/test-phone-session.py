@@ -149,6 +149,26 @@ def test_picked_text_does_nothing_by_itself():
         assert "execDetached" not in text and set(re.findall(r"command: (\[.*?\])", text)) <= {'["wl-copy", "--type", "text/plain;charset=utf-8"]', '["wl-paste", "--no-newline", "--type", "text"]'}, name
 
 
+def test_files():
+    panels = REPO / "core/ui/quickshell/panels"
+    # File names go in on stdin, never into the process list, and names from anywhere are plain text
+    for name in ("PhoneFiles", "PhoneFileList", "PhoneFileView", "PhoneFileStart", "PhoneFilesLink"):
+        text = (panels / f"{name}.qml").read_text()
+        assert set(re.findall(r"command: (\[.*?\])", text)) <= {'[link.helper, "serve", link.page]'} and "execDetached" not in text, name
+        # In each Text that shows a name from outside
+        for m in re.finditer(r"\btext: [^;\n]*(?:row\.n\b|view\.name|files\.title|files\.toast|busy\.text|view\.lines)", text):
+            assert "textFormat: Text.PlainText" in text[m.start():m.start() + 420], (name, m.group()[:80])
+    # Holding is the only way to select, and it takes as long as everywhere else on the phone
+    glide = (REPO / "core/ui/quickshell/controls/PhoneGlide.qml").read_text()
+    assert "interval: 450" in glide
+    # Nothing needs Thunar any more
+    for f in (ROOT / "image/phone-packages.txt", OVERLAY / "usr/share/osmund/mobile/system-packages"):
+        assert "thunar" not in f.read_text(), f
+    # The phone's own partitions can't be mounted with what the owner may do
+    rules = (OVERLAY / "etc/polkit-1/rules.d/52-osmund-mobile-drives.rules").read_text()
+    assert "filesystem-mount-system" not in rules
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):

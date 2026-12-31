@@ -108,6 +108,10 @@ os/mobile/tests/test-phone-assistant.sh <osmund-shell> <osmund-assistant>
 
 It goes to `/usr/local/bin/osmund-assistant` (`build-osmund-mobile-os.sh --assistant-bin`). `/usr/lib/osmund/assistant` starts it, and `assistant --help` lists what it does. It needs `curl`, `at-spi2-core` (to read apps) and `pipewire` (for the microphone).
 
+## Files
+
+`crates/osmund-files` stands between the Files page and Flea's engine: folders, search, the Trash, pictures, text and call recordings. How it works, Flea's licence, choosing a file from another panel, and what the browser's file dialog would need: [`docs/FILES.md`](./docs/FILES.md).
+
 ## Quick Verification
 
 ```bash

@@ -328,7 +328,7 @@ def main():
         return 0
     if what == "back":
         focus = next((w for w, _ in windows(sway.ask(4)) if w.get("focused")), None)
-        if focus and focus.get("app_id") in ("firefox", "thunar", "Thunar", "org.mozilla.firefox"):
+        if focus and focus.get("app_id") in ("firefox", "org.mozilla.firefox"):
             subprocess.run(["wtype", "-M", "alt", "-k", "Left", "-m", "alt"], check=False)
         else:
             keep_picture(sway)
