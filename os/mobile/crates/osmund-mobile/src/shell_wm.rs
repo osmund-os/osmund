@@ -132,6 +132,8 @@ pub fn render_wm_mobile_config_with_safe_area(
 # Theme: {} ({}) | Liquid Glass: enabled (radius={}px, mobile blur_passes={}) | Brand: {}\n\
 # Logical viewport: {}x{} dp | External DP: {}\n\
 monitor = DSI-1, {}x{}@{}, 0x0, {:.2}\n\
+# Fallback for any panel name (simpledrm reports Unknown-1 before a native DSI driver loads)\n\
+monitor = , preferred, 0x0, {:.2}\n\
 {}\n\
 general {{\n\
     gaps_in = 0\n\
@@ -181,6 +183,7 @@ env = OSMUND_MOBILE_BOTTOM_INSET_DP,{}\n",
         device.display.width_px,
         device.display.height_px,
         device.display.max_refresh_hz,
+        device.display.scale_factor,
         device.display.scale_factor,
         safe_rules,
         active_rgba,

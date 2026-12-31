@@ -26,6 +26,8 @@ oled = true
 dp_alt_mode = false
 top_safe_inset_dp = 36
 bottom_gesture_inset_dp = 24
+# Curved left/right OLED edges and rounded corners: keep text and touch targets clear
+side_edge_inset_dp = 10
 
 [security]
 hardware_security_module = "Google Titan M2"

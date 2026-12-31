@@ -1,0 +1,13 @@
+[Unit]
+Description=OSmund Mobile Hardware Buttons & Screenshot Daemon
+After=local-fs.target systemd-udevd.service
+
+[Service]
+Type=simple
+ExecStart=/usr/lib/osmund/osmund-mobile-keys
+Restart=always
+RestartSec=2
+MemoryMax=24M
+
+[Install]
+WantedBy=multi-user.target

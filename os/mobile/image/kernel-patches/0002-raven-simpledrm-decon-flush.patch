@@ -1,0 +1,84 @@
+OSmund: GS101 DECON command-mode OLED flush for simpledrm
+
+Triggers DECON_TRIG_CON (0x1c300030 <- 0x3061) after simpledrm blits on
+Google Pixel 6 / 6 Pro (google,gs101-raven / google,gs101-oriole) so the
+Samsung S6E3HC3 command-mode OLED refreshes while keeping CONFIG_STRICT_DEVMEM=y.
+
+--- a/drivers/gpu/drm/sysfb/drm_sysfb_modeset.c
++++ b/drivers/gpu/drm/sysfb/drm_sysfb_modeset.c
+@@ -18,6 +18,40 @@
+ 
+ #include "drm_sysfb_helper.h"
+ 
++#ifdef CONFIG_OF
++#include <linux/io.h>
++#include <linux/of.h>
++
++/*
++ * Google Pixel 6 / 6 Pro (GS101) leaves the Samsung S6E3HC3 OLED panel in
++ * MIPI DSI command mode after ABL hands off simple-framebuffer at 0xfac00000.
++ * Triggering DECON_TRIG_CON after each simpledrm blit refreshes the OLED while
++ * preserving CONFIG_STRICT_DEVMEM=y.
++ */
++#define GS101_DECON_TRIG_CON_PHYS	0x1c300030UL
++#define GS101_DECON_TRIG_CON_VAL	0x00003061U
++
++static void drm_sysfb_gs101_decon_flush(void)
++{
++	static bool checked;
++	static void __iomem *trig_con;
++
++	if (unlikely(!checked)) {
++		checked = true;
++		if (of_machine_is_compatible("google,gs101-raven") ||
++		    of_machine_is_compatible("google,gs101-oriole"))
++			trig_con = ioremap(GS101_DECON_TRIG_CON_PHYS, sizeof(u32));
++	}
++
++	if (trig_con) {
++		wmb();
++		writel(GS101_DECON_TRIG_CON_VAL, trig_con);
++	}
++}
++#else
++static inline void drm_sysfb_gs101_decon_flush(void) {}
++#endif
++
+ struct drm_display_mode drm_sysfb_mode(unsigned int width,
+ 				       unsigned int height,
+ 				       unsigned int width_mm,
+@@ -352,16 +386,24 @@
+ 		goto out_drm_gem_fb_end_cpu_access;
+ 
+ 	drm_atomic_helper_damage_iter_init(&iter, old_plane_state, plane_state);
+-	drm_atomic_for_each_plane_damage(&iter, &damage) {
+-		struct iosys_map dst = sysfb->fb_addr;
+-		struct drm_rect dst_clip = plane_state->dst;
+-
+-		if (!drm_rect_intersect(&dst_clip, &damage))
+-			continue;
+-
+-		iosys_map_incr(&dst, drm_fb_clip_offset(dst_pitch, dst_format, &dst_clip));
+-		blit_to_crtc(&dst, &dst_pitch, shadow_plane_state->data, fb, &damage,
+-			     &shadow_plane_state->fmtcnv_state);
++	{
++		bool flushed = false;
++
++		drm_atomic_for_each_plane_damage(&iter, &damage) {
++			struct iosys_map dst = sysfb->fb_addr;
++			struct drm_rect dst_clip = plane_state->dst;
++
++			if (!drm_rect_intersect(&dst_clip, &damage))
++				continue;
++
++			iosys_map_incr(&dst, drm_fb_clip_offset(dst_pitch, dst_format, &dst_clip));
++			blit_to_crtc(&dst, &dst_pitch, shadow_plane_state->data, fb, &damage,
++				     &shadow_plane_state->fmtcnv_state);
++			flushed = true;
++		}
++
++		if (flushed)
++			drm_sysfb_gs101_decon_flush();
+ 	}
+ 
+ 	drm_dev_exit(idx);

@@ -3,7 +3,8 @@
 """Root side of OSmund Mobile's first-time setup.
 
   mobile-setup wifi-list              nearby networks, as JSON
-  mobile-setup wifi-connect           {"ssid", "password"} on stdin
+  mobile-setup wifi-connect           {"ssid", "password", "hidden"} on stdin
+  mobile-setup wifi-qr                {"payload" | "image" | "camera"} on stdin — scan & join WIFI: QR
   mobile-setup create                 {"name", "pin", "theme", "timezone"} on stdin
   mobile-setup fingerprint            enrol a finger; prints fprintd's progress lines
   mobile-setup finish                 end setup and go to the lock screen
@@ -74,16 +75,64 @@ def wifi_list():
 
 def wifi_connect(req):
     ssid, pw = str(req.get("ssid", "")), str(req.get("password", ""))
+    hidden = bool(req.get("hidden", False))
     if not 1 <= len(ssid.encode()) <= 32 or re.search(r"[\x00-\x1f]", ssid):
         raise SetupError("Choose a network")
     if pw and not 8 <= len(pw) <= 64:
         raise SetupError("Wi-Fi passwords have 8 to 64 characters")
     # --ask reads the password from stdin
     argv = ["nmcli"] + (["--ask"] if pw else []) + ["--wait", "25", "device", "wifi", "connect", ssid]
+    if hidden:
+        argv += ["hidden", "yes"]
     try:
         run(argv, stdin=pw + "\n" if pw else None)
     except SetupError:
         raise SetupError("Couldn't join that network. Check the password.")
+    return {"ssid": ssid}
+
+
+def wifi_qr(req):
+    payload = str(req.get("payload", "")).strip()
+    if not payload:
+        image = str(req.get("image", "")).strip()
+        if image and pathlib.Path(image).is_file():
+            payload = run(["zbarimg", "--quiet", "--raw", image]).splitlines()[0].strip()
+        else:
+            # Scan one QR frame from the live camera
+            out = run(["zbarcam", "--nodisplay", "--raw", "--oneshot"]).splitlines()
+            payload = out[0].strip() if out else ""
+    if not payload.upper().startswith("WIFI:"):
+        raise SetupError("No Wi-Fi QR code found")
+    # Parse standard WIFI:T:...;S:...;P:...;H:...;; payload
+    body = payload[5:]
+    fields = {}
+    i = 0
+    while i < len(body):
+        if body[i] == ";":
+            i += 1
+            continue
+        colon = body.find(":", i)
+        if colon < 0:
+            break
+        key = body[i:colon].upper()
+        i = colon + 1
+        vals = []
+        while i < len(body):
+            if body[i] == "\\" and i + 1 < len(body):
+                vals.append(body[i + 1])
+                i += 2
+            elif body[i] == ";":
+                i += 1
+                break
+            else:
+                vals.append(body[i])
+                i += 1
+        fields[key] = "".join(vals)
+    return wifi_connect({
+        "ssid": fields.get("S", ""),
+        "password": fields.get("P", ""),
+        "hidden": fields.get("H", "").lower() in ("true", "1"),
+    })
 
 
 def write(path, text, mode=0o644):
@@ -172,11 +221,12 @@ def main():
             fingerprint()
         elif what == "finish":
             out = {"ok": True, **finish()}
-        elif what in ("wifi-connect", "create"):
+        elif what in ("wifi-connect", "wifi-qr", "create"):
             req = json.loads(sys.stdin.read(4096) or "{}")
             if not isinstance(req, dict):
                 raise SetupError("Bad request")
-            out = {"ok": True, **((wifi_connect if what == "wifi-connect" else create)(req) or {})}
+            handler = {"wifi-connect": wifi_connect, "wifi-qr": wifi_qr, "create": create}[what]
+            out = {"ok": True, **(handler(req) or {})}
         else:
             raise SetupError("Unknown request")
     except SetupError as e:

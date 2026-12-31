@@ -1,0 +1,133 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+"""OSmund Mobile Hardware Buttons & Screenshot Daemon (/dev/input/event* gpio-keys).
+
+Handles real phone hardware keys on any ARM64 Linux phone:
+  - Power + Volume Down (or Power + Volume Up): full-res PNG screenshot from /dev/fb0
+  - Power short press: screen sleep / wake toggle
+  - Power long press (>= 4.0s): clean reboot (never stuck on a dead power button)
+  - Volume Up / Down: PipeWire / ALSA audio volume +/- 5%
+"""
+import datetime
+import glob
+import os
+import pathlib
+import select
+import struct
+import subprocess
+import time
+
+EV_KEY = 0x01
+KEY_VOLUMEDOWN = 114
+KEY_VOLUMEUP = 115
+KEY_POWER = 116
+EVENT_FMT = "llHHi"
+EVENT_SIZE = struct.calcsize(EVENT_FMT)
+SHOT_DIR = pathlib.Path("/home/osmund/Pictures/Screenshots")
+
+
+def find_key_devices():
+    devs = []
+    for path in sorted(glob.glob("/sys/class/input/event*")):
+        name_p = pathlib.Path(path) / "device" / "name"
+        try:
+            name = name_p.read_text().strip().lower()
+        except OSError:
+            continue
+        if any(k in name for k in ("gpio-keys", "pwrkey", "pmic", "key")):
+            dev = f"/dev/input/{os.path.basename(path)}"
+            try:
+                devs.append(os.open(dev, os.O_RDONLY | os.O_NONBLOCK))
+            except OSError:
+                pass
+    return devs
+
+
+def take_screenshot():
+    try:
+        from PIL import Image
+        SHOT_DIR.mkdir(parents=True, exist_ok=True)
+        w, h = map(int, pathlib.Path("/sys/class/graphics/fb0/virtual_size").read_text().strip().split(","))
+        raw = pathlib.Path("/dev/fb0").read_bytes()[: w * h * 4]
+        im = Image.frombytes("RGBA", (w, h), raw, "raw", "BGRA").convert("RGB")
+        ts = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
+        out = SHOT_DIR / f"osmund-{ts}.png"
+        im.save(out)
+        try:
+            os.chown(out, 1001, 1001)
+            os.chown(SHOT_DIR, 1001, 1001)
+        except OSError:
+            pass
+        print(f"osmund-mobile-keys: screenshot saved -> {out}", flush=True)
+    except Exception as exc:
+        print(f"osmund-mobile-keys: screenshot failed: {exc}", flush=True)
+
+
+def toggle_screen_blank():
+    blank_p = pathlib.Path("/sys/class/graphics/fb0/blank")
+    try:
+        cur = blank_p.read_text().strip()
+        nxt = "0" if cur != "0" else "1"
+        blank_p.write_text(nxt + "\n")
+        print(f"osmund-mobile-keys: screen blank -> {nxt}", flush=True)
+    except OSError as exc:
+        print(f"osmund-mobile-keys: blank toggle skipped: {exc}", flush=True)
+
+
+def adjust_volume(delta):
+    try:
+        subprocess.run(["wpctl", "set-volume", "@DEFAULT_AUDIO_SINK@", delta], check=False, timeout=2)
+    except Exception:
+        pass
+
+
+def main():
+    fds = find_key_devices()
+    if not fds:
+        print("osmund-mobile-keys: no gpio-keys input device found, sleeping", flush=True)
+        while True:
+            time.sleep(60)
+    print(f"osmund-mobile-keys: listening on {len(fds)} hardware key device(s)", flush=True)
+    pressed = set()
+    power_down_at = None
+    combo_used = False
+
+    while True:
+        r, _, _ = select.select(fds, [], [], 0.25)
+        now = time.monotonic()
+        if power_down_at is not None and (now - power_down_at) >= 4.0 and not combo_used:
+            print("osmund-mobile-keys: power held 4s -> clean reboot", flush=True)
+            subprocess.run(["systemctl", "reboot"], check=False)
+            power_down_at = None
+        for fd in r:
+            try:
+                data = os.read(fd, EVENT_SIZE * 16)
+            except BlockingIOError:
+                continue
+            for off in range(0, len(data) - (len(data) % EVENT_SIZE), EVENT_SIZE):
+                _, _, etype, code, val = struct.unpack_from(EVENT_FMT, data, off)
+                if etype != EV_KEY:
+                    continue
+                if val == 1:  # press
+                    pressed.add(code)
+                    if code == KEY_POWER:
+                        power_down_at = now
+                        combo_used = False
+                    if KEY_POWER in pressed and (KEY_VOLUMEDOWN in pressed or KEY_VOLUMEUP in pressed):
+                        combo_used = True
+                        take_screenshot()
+                    elif code == KEY_VOLUMEUP and KEY_POWER not in pressed:
+                        adjust_volume("5%+")
+                    elif code == KEY_VOLUMEDOWN and KEY_POWER not in pressed:
+                        adjust_volume("5%-")
+                elif val == 0:  # release
+                    pressed.discard(code)
+                    if code == KEY_POWER:
+                        if power_down_at is not None and not combo_used and (now - power_down_at) < 1.5:
+                            toggle_screen_blank()
+                        power_down_at = None
+                        combo_used = False
+
+
+if __name__ == "__main__":
+    main()

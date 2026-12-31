@@ -173,8 +173,8 @@ impl DisplaySafeArea {
             insets: EdgeInsets::new(
                 device.display.top_safe_inset_dp,
                 device.display.bottom_gesture_inset_dp,
-                0,
-                0,
+                device.display.side_edge_inset_dp,
+                device.display.side_edge_inset_dp,
             ),
             dead_zones: Vec::new(),
             mask_oled_black: true,
@@ -410,6 +410,7 @@ impl DisplaySafeArea {
             "# OSmund Mobile Display Safe Area / Broken Screen Dead-Zone Masking\n\
 # Output: {} | Healthy viewport: {}x{} dp @ ({},{}) | OLED black mask: {}\n\
 monitor = {}, addreserved, {}, {}, {}, {}\n\
+monitor = , addreserved, {}, {}, {}, {}\n\
 env = OSMUND_SAFE_AREA_ENABLED,{}\n\
 env = OSMUND_SAFE_AREA_TOP_DP,{}\n\
 env = OSMUND_SAFE_AREA_BOTTOM_DP,{}\n\
@@ -423,6 +424,10 @@ env = OSMUND_SAFE_AREA_DEAD_ZONES,{}\n",
             hv.y,
             self.mask_oled_black,
             self.output,
+            eff.top,
+            eff.bottom,
+            eff.left,
+            eff.right,
             eff.top,
             eff.bottom,
             eff.left,

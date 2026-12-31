@@ -1,0 +1,43 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT
+# OSmund Mobile Universal USB-NCM & Serial Gadget Keeper
+# Reads optional per-device descriptor from /etc/osmund/device.conf.
+set -u
+
+USB_SWITCH_BUS_MATCH=""
+USB_SWITCH_ADDR=""
+USB_SWITCH_REG=""
+USB_SWITCH_VAL=""
+if [ -r /etc/osmund/device.conf ]; then
+  # shellcheck disable=SC1091
+  . /etc/osmund/device.conf
+fi
+
+apply_switch() {
+  [ -n "$USB_SWITCH_BUS_MATCH" ] || return 0
+  [ -n "$USB_SWITCH_ADDR" ] || return 0
+  [ -n "$USB_SWITCH_REG" ] || return 0
+  [ -n "$USB_SWITCH_VAL" ] || return 0
+  for d in /sys/bus/i2c/devices/i2c-*; do
+    [ -e "$d" ] || continue
+    case "$(readlink -f "$d" 2>/dev/null)" in
+      *"$USB_SWITCH_BUS_MATCH"*)
+        BUS="${d##*i2c-}"
+        if command -v i2cset >/dev/null 2>&1; then
+          i2cset -f -y "$BUS" "$USB_SWITCH_ADDR" "$USB_SWITCH_REG" "$USB_SWITCH_VAL" 2>/dev/null || true
+        elif command -v busybox >/dev/null 2>&1; then
+          busybox i2cset -f -y "$BUS" "$USB_SWITCH_ADDR" "$USB_SWITCH_REG" "$USB_SWITCH_VAL" 2>/dev/null || true
+        fi
+        ;;
+    esac
+  done
+}
+
+# Ensure usb0 has 172.16.42.1/24 and stays up
+ip link set usb0 up 2>/dev/null || true
+ip addr add 172.16.42.1/24 dev usb0 2>/dev/null || true
+
+while true; do
+  apply_switch
+  sleep 3
+done
