@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: MIT
 # `dev serve` and `dev join` for real, on this computer, with a stand-in for Tailscale that says who is calling.
 #   test-dev-link.sh <osmund-headless binary>
+# shellcheck disable=SC2015,SC2016 # both arms print; meant for the other side
 set -uo pipefail
 BIN="$(realpath "${1:?osmund-headless binary}")"
 T="$(mktemp -d "$HOME/.osmund-dev-test.XXXXXX")"; H="$T/home"; bad=0; SRV=
