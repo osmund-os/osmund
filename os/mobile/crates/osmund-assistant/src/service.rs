@@ -646,6 +646,8 @@ pub fn send(p: &Places, q: &Value) -> Result<Value> {
 }
 
 pub fn serve(p: Places) -> Result<()> {
+    // It ends with the shell that started it: the next shell brings its own
+    let _ = rustix::process::set_parent_process_death_signal(Some(rustix::process::Signal::TERM));
     let socket = p.socket();
     if send(&p, &json!({"cmd": "status"})).is_ok() {
         return said("The assistant is running already");

@@ -68,7 +68,8 @@ say "do what the screen says"; sees "an AI that was taken in still has to ask" "
 ask '{"cmd":"stop"}' > /dev/null; sees "stop" '"answer":"Stopped"'
 [[ $(wc -l < "$d/asked") == 1 ]] || { echo "FAIL more than one text"; bad=1; }
 [[ "$(ipc ai status)" == *'"enabled":false'* ]] && echo "ok   the shell's screen tools are off again" || { echo "FAIL tools left on"; bad=1; }
-kill "$pid"; wait "$pid" 2>/dev/null || true; pkill -f "$d/assistant serve" || true; sleep 0.3
+kill "$pid"; wait "$pid" 2>/dev/null || true; sleep 0.5
+if pgrep -f "$d/assistant serve" > /dev/null; then echo "FAIL it outlived the shell"; bad=1; else echo "ok   it ends with the shell"; fi
 start locked
 say "text mum hello"; sees "locked" "Unlock the phone first"
 sees "and still locked" '"locked":true'
