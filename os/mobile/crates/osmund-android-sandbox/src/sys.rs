@@ -8,6 +8,8 @@ use std::os::unix::ffi::OsStrExt;
 use std::os::unix::net::UnixStream;
 use std::path::Path;
 
+/// Descriptors that fit in one message.
+pub const MAX_FDS: usize = 8;
 const OPEN_TREE_CLONE: libc::c_ulong = 1;
 const AT_RECURSIVE: libc::c_ulong = 0x8000;
 const MOVE_MOUNT_F_EMPTY_PATH: libc::c_ulong = 4;
@@ -155,6 +157,20 @@ pub fn hostname(name: &str) -> Result<()> {
     check(unsafe { libc::sethostname(name.as_ptr().cast(), name.len()) } as _).map(drop)
 }
 
+/// Lifts what another process may raise its limit to, and leaves the limit itself.
+pub fn raise_ceiling(pid: i32, which: i32, most: u64) -> Result<()> {
+    let mut l = libc::rlimit {
+        rlim_cur: 0,
+        rlim_max: 0,
+    };
+    // SAFETY: l is a valid place to read from and write to; null means "not wanted".
+    unsafe {
+        check(libc::prlimit(pid, which as _, std::ptr::null(), &mut l) as _)?;
+        l.rlim_max = l.rlim_max.max(most as libc::rlim_t);
+        check(libc::prlimit(pid, which as _, &l, std::ptr::null_mut()) as _).map(drop)
+    }
+}
+
 /// Becomes one id, with no other groups.
 pub fn become_id(id: u32) -> Result<()> {
     // SAFETY: an empty list and plain numbers. Groups first, while that is still allowed.
@@ -228,54 +244,142 @@ pub fn close_rest() -> Result<()> {
     .map(drop)
 }
 
-pub fn send_fd(to: &UnixStream, fd: &OwnedFd) -> Result<()> {
-    let mut byte = [1u8];
-    let mut iov = libc::iovec {
-        iov_base: byte.as_mut_ptr().cast(),
-        iov_len: 1,
-    };
-    let mut space = [0u64; 4];
-    // SAFETY: msghdr is plain data; the control buffer is aligned and larger than one descriptor needs.
-    unsafe {
-        let mut m: libc::msghdr = std::mem::zeroed();
-        m.msg_iov = &mut iov;
-        m.msg_iovlen = 1;
-        m.msg_control = space.as_mut_ptr().cast();
-        m.msg_controllen = libc::CMSG_SPACE(4) as _;
-        let h = libc::CMSG_FIRSTHDR(&m);
-        (*h).cmsg_level = libc::SOL_SOCKET;
-        (*h).cmsg_type = libc::SCM_RIGHTS;
-        (*h).cmsg_len = libc::CMSG_LEN(4) as _;
-        libc::CMSG_DATA(h)
-            .cast::<RawFd>()
-            .write_unaligned(fd.as_raw_fd());
-        check(libc::sendmsg(to.as_raw_fd(), &m, 0) as _).map(drop)
+/// Sends bytes with descriptors attached to the first of them.
+pub fn send_with(to: &UnixStream, bytes: &[u8], fds: &[RawFd]) -> Result<()> {
+    if bytes.is_empty() || fds.len() > MAX_FDS {
+        return Err(Error::from_raw_os_error(libc::EINVAL));
     }
+    let mut sent = 0;
+    while sent < bytes.len() {
+        let rest = &bytes[sent..];
+        let mut iov = libc::iovec {
+            iov_base: rest.as_ptr().cast_mut().cast(),
+            iov_len: rest.len(),
+        };
+        let mut space = [0u64; 8];
+        // SAFETY: the kernel only reads through these; the control buffer is aligned and has room
+        // for MAX_FDS descriptors.
+        let n = unsafe {
+            let mut m: libc::msghdr = std::mem::zeroed();
+            m.msg_iov = &mut iov;
+            m.msg_iovlen = 1;
+            if sent == 0 && !fds.is_empty() {
+                let size = size_of_val(fds) as u32;
+                m.msg_control = space.as_mut_ptr().cast();
+                m.msg_controllen = libc::CMSG_SPACE(size) as _;
+                let h = libc::CMSG_FIRSTHDR(&m);
+                (*h).cmsg_level = libc::SOL_SOCKET;
+                (*h).cmsg_type = libc::SCM_RIGHTS;
+                (*h).cmsg_len = libc::CMSG_LEN(size) as _;
+                std::ptr::copy_nonoverlapping(
+                    fds.as_ptr().cast(),
+                    libc::CMSG_DATA(h),
+                    size as usize,
+                );
+            }
+            check(libc::sendmsg(to.as_raw_fd(), &m, libc::MSG_NOSIGNAL) as _)
+        };
+        match n {
+            Err(e) if e.raw_os_error() == Some(libc::EINTR) => continue,
+            n => sent += n? as usize,
+        }
+    }
+    Ok(())
 }
 
-pub fn receive_fd(from: &UnixStream) -> Result<OwnedFd> {
-    let mut byte = [0u8];
+/// Reads some bytes, and any descriptors that came with them. More than MAX_FDS is an error.
+pub fn receive_with(from: &UnixStream, bytes: &mut [u8], fds: &mut Vec<OwnedFd>) -> Result<usize> {
     let mut iov = libc::iovec {
-        iov_base: byte.as_mut_ptr().cast(),
-        iov_len: 1,
+        iov_base: bytes.as_mut_ptr().cast(),
+        iov_len: bytes.len(),
     };
-    let mut space = [0u64; 4];
-    // SAFETY: as in send_fd; the header is checked before the descriptor is read.
+    let mut space = [0u64; 8];
+    // SAFETY: the kernel fills these within the sizes given. Every descriptor it lists is new and
+    // ours, and is wrapped once.
     unsafe {
         let mut m: libc::msghdr = std::mem::zeroed();
         m.msg_iov = &mut iov;
         m.msg_iovlen = 1;
         m.msg_control = space.as_mut_ptr().cast();
         m.msg_controllen = size_of_val(&space) as _;
-        check(libc::recvmsg(from.as_raw_fd(), &mut m, libc::MSG_CMSG_CLOEXEC) as _)?;
-        let h = libc::CMSG_FIRSTHDR(&m);
-        if h.is_null() || (*h).cmsg_type != libc::SCM_RIGHTS {
-            return Err(Error::other("the launcher stopped"));
+        let n = loop {
+            match check(libc::recvmsg(from.as_raw_fd(), &mut m, libc::MSG_CMSG_CLOEXEC) as _) {
+                Err(e) if e.raw_os_error() == Some(libc::EINTR) => continue,
+                n => break n? as usize,
+            }
+        };
+        let mut h = libc::CMSG_FIRSTHDR(&m);
+        while !h.is_null() {
+            if (*h).cmsg_level == libc::SOL_SOCKET && (*h).cmsg_type == libc::SCM_RIGHTS {
+                let count =
+                    ((*h).cmsg_len as usize - libc::CMSG_LEN(0) as usize) / size_of::<RawFd>();
+                for i in 0..count {
+                    let fd = libc::CMSG_DATA(h).cast::<RawFd>().add(i).read_unaligned();
+                    fds.push(OwnedFd::from_raw_fd(fd));
+                }
+            }
+            h = libc::CMSG_NXTHDR(&m, h);
         }
-        Ok(OwnedFd::from_raw_fd(
-            libc::CMSG_DATA(h).cast::<RawFd>().read_unaligned(),
-        ))
+        if m.msg_flags & libc::MSG_CTRUNC != 0 {
+            return Err(Error::other("too many descriptors"));
+        }
+        Ok(n)
     }
+}
+
+/// Shared memory that can never shrink, so nobody who maps it can be tripped up.
+pub fn shared_memory(name: &str, size: u64) -> Result<std::fs::File> {
+    let n = c(name)?;
+    // SAFETY: valid name; the result is a new descriptor that we own.
+    let f = unsafe {
+        let fd = check(
+            libc::memfd_create(n.as_ptr(), libc::MFD_CLOEXEC | libc::MFD_ALLOW_SEALING) as _,
+        )?;
+        std::fs::File::from_raw_fd(fd as RawFd)
+    };
+    f.set_len(size)?;
+    // SAFETY: a number in.
+    check(unsafe { libc::fcntl(f.as_raw_fd(), libc::F_ADD_SEALS, libc::F_SEAL_SHRINK) } as _)?;
+    Ok(f)
+}
+
+/// Whether somebody else's shared memory is promised never to shrink. False for anything else.
+pub fn cannot_shrink(f: &OwnedFd) -> bool {
+    // SAFETY: a number in, a number out.
+    let seals = unsafe { libc::fcntl(f.as_raw_fd(), libc::F_GET_SEALS) };
+    seals >= 0 && seals & libc::F_SEAL_SHRINK != 0
+}
+
+/// The user on the other end of a socket, as the kernel knows it.
+pub fn peer_user(s: &UnixStream) -> Result<u32> {
+    let mut who = libc::ucred {
+        pid: 0,
+        uid: 0,
+        gid: 0,
+    };
+    let mut size = size_of::<libc::ucred>() as libc::socklen_t;
+    // SAFETY: who and size are valid places to write, and size is who's.
+    check(unsafe {
+        libc::getsockopt(
+            s.as_raw_fd(),
+            libc::SOL_SOCKET,
+            libc::SO_PEERCRED,
+            (&raw mut who).cast(),
+            &mut size,
+        )
+    } as _)?;
+    Ok(who.uid)
+}
+
+pub fn send_fd(to: &UnixStream, fd: &OwnedFd) -> Result<()> {
+    send_with(to, &[1], &[fd.as_raw_fd()])
+}
+
+pub fn receive_fd(from: &UnixStream) -> Result<OwnedFd> {
+    let mut fds = Vec::new();
+    receive_with(from, &mut [0], &mut fds)?;
+    fds.pop()
+        .ok_or_else(|| Error::other("the launcher stopped"))
 }
 
 /// Adds a binder device to a binderfs mount. One that is there already is fine.
@@ -297,5 +401,46 @@ pub fn add_binder(control: &std::fs::File, name: &str) -> Result<()> {
     match check(unsafe { libc::ioctl(control.as_raw_fd(), BINDER_CTL_ADD as _, &mut d) } as _) {
         Err(e) if e.raw_os_error() == Some(libc::EEXIST) => Ok(()),
         r => r.map(drop),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Read;
+
+    #[test]
+    fn descriptors_travel_with_their_bytes() {
+        let (a, b) = UnixStream::pair().unwrap();
+        let files: Vec<_> = (0..3)
+            .map(|n| shared_memory("t", 100 + n).unwrap())
+            .collect();
+        let raw: Vec<_> = files.iter().map(|f| f.as_raw_fd()).collect();
+        send_with(&a, b"hello", &raw).unwrap();
+        let (mut got, mut buf) = (Vec::new(), [0; 16]);
+        assert_eq!(receive_with(&b, &mut buf, &mut got).unwrap(), 5);
+        let sizes: Vec<_> = got
+            .into_iter()
+            .map(|f| std::fs::File::from(f).metadata().unwrap().len())
+            .collect();
+        assert_eq!(sizes, [100, 101, 102]);
+        drop(a);
+        assert_eq!((&b).read(&mut buf).unwrap(), 0);
+    }
+
+    #[test]
+    fn only_sealed_memory_counts() {
+        assert!(cannot_shrink(&shared_memory("t", 10).unwrap().into()));
+        assert!(shared_memory("t", 10).unwrap().set_len(5).is_err());
+        assert!(!cannot_shrink(
+            &std::fs::File::open("/dev/null").unwrap().into()
+        ));
+    }
+
+    #[test]
+    fn the_other_end_is_known() {
+        let (a, _b) = UnixStream::pair().unwrap();
+        // SAFETY: no arguments.
+        assert_eq!(peer_user(&a).unwrap(), unsafe { libc::getuid() });
     }
 }

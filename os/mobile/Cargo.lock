@@ -16,6 +16,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "osmund-android-bridge"
+version = "0.1.0"
+dependencies = [
+ "osmund-android-sandbox",
+]
+
+[[package]]
 name = "osmund-android-sandbox"
 version = "0.1.0"
 dependencies = [

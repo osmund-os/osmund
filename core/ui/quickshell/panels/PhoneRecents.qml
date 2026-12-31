@@ -13,7 +13,7 @@ Item {
     signal close(int id)
 
     readonly property var names: ({ foot: "Terminal", footclient: "Terminal", thunar: "Files", firefox: "Firefox", zen: "Zen" })
-    function nameOf(a) { return a.title === "Claude" ? "Claude" : recents.names[String(a.app).toLowerCase()] || a.app || a.title || "App"; }
+    function nameOf(a) { return a.title === "Claude" ? "Claude" : String(a.app).startsWith("android.") ? a.title : recents.names[String(a.app).toLowerCase()] || a.app || a.title || "App"; }
 
     Text { x: 20; y: 14; text: "Open apps"; color: Theme.c.fg; font.family: Theme.font; font.pixelSize: 26; font.weight: Font.Bold }
     Text {

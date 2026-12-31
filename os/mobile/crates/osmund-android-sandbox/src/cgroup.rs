@@ -30,12 +30,27 @@ impl Group {
             at(&f, fs::write(&f, "+memory +pids"))?;
         }
         // One left by a launcher that was killed goes; one with something in it cannot be removed
-        let _ = fs::remove_dir(&g.0);
+        let _ = remove_tree(&g.0);
         // Fails if it exists, so two sandboxes never share a name
         at(&g.0, fs::create_dir(&g.0))?;
         g.set("memory.max", &format!("{}", memory_max_mb * 1024 * 1024))?;
         g.set("pids.max", &pids_max.to_string())?;
         Ok(g)
+    }
+
+    /// Lets the sandbox's root sort its own processes into groups below this one. The limits, the
+    /// freezer and the kill switch of this one stay ours.
+    pub fn delegate(&self, id: u32) -> Result<(), String> {
+        for f in [
+            "",
+            "cgroup.procs",
+            "cgroup.threads",
+            "cgroup.subtree_control",
+        ] {
+            let f = self.0.join(f);
+            at(&f, std::os::unix::fs::chown(&f, Some(id), Some(id)))?;
+        }
+        Ok(())
     }
 
     fn set(&self, file: &str, value: &str) -> Result<(), String> {
@@ -73,7 +88,7 @@ impl Group {
     pub fn remove(&self) {
         // The last process can take a moment to go
         for _ in 0..100 {
-            match fs::remove_dir(&self.0) {
+            match remove_tree(&self.0) {
                 Err(e) if e.raw_os_error() == Some(libc::EBUSY) => {
                     std::thread::sleep(Duration::from_millis(20))
                 }
@@ -81,4 +96,14 @@ impl Group {
             }
         }
     }
+}
+
+/// Control groups go from the inside out, and only as empty folders.
+fn remove_tree(dir: &Path) -> io::Result<()> {
+    for e in fs::read_dir(dir)?.flatten() {
+        if e.file_type()?.is_dir() {
+            remove_tree(&e.path())?;
+        }
+    }
+    fs::remove_dir(dir)
 }

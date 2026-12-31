@@ -89,11 +89,58 @@ fn look() {
                 .trim(),
         );
     }
+    let mut devices: Vec<_> = fs::read_dir("/dev")
+        .unwrap()
+        .map(|e| e.unwrap().file_name().into_string().unwrap())
+        .collect();
+    devices.sort();
+    say("devices", devices.join(","));
+    say(
+        "modem_or_system_bus",
+        [
+            "/dev/wwan0at0",
+            "/dev/umts_ipc0",
+            "/run/dbus/system_bus_socket",
+        ]
+        .iter()
+        .any(|p| fs::exists(p).unwrap_or(true)),
+    );
+    let group = "/sys/fs/cgroup";
+    say(
+        "own_groups",
+        fs::create_dir_all(format!("{group}/apps/uid_10001")).is_ok()
+            && fs::write(format!("{group}/apps/uid_10001/cgroup.freeze"), "1").is_ok(),
+    );
+    say(
+        "raise_memory",
+        fs::write(format!("{group}/memory.max"), "max").is_ok(),
+    );
+    say(
+        "setting",
+        fs::write("/proc/sys/kernel/kptr_restrict", "2").is_ok()
+            && fs::read_to_string("/proc/sys/kernel/kptr_restrict")
+                .unwrap()
+                .trim()
+                == "2",
+    );
+    say(
+        "other_setting",
+        fs::write("/proc/sys/kernel/panic", "1").is_ok(),
+    );
     let zero = 0usize;
     let params = [0u8; 256];
     call!("io_uring", libc::SYS_io_uring_setup, 1, params.as_ptr());
     call!("keyctl", libc::SYS_keyctl, 0, -3, 1); // the session keyring's number, made if missing
     call!("clone3", libc::SYS_clone3, zero, zero);
+    let now = [0i64; 2];
+    call!("set_clock", libc::SYS_clock_settime, 99, now.as_ptr()); // no such clock, so never set
+                                                                   // As Android's init does: up to the ceiling first, then the priority
+    let most = libc::rlimit {
+        rlim_cur: 40,
+        rlim_max: 40,
+    };
+    unsafe { libc::setrlimit(libc::RLIMIT_NICE, &most) };
+    call!("priority", libc::SYS_setpriority, 0, 0, -5);
     call!(
         "socket_inet",
         libc::SYS_socket,

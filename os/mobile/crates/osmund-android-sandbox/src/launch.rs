@@ -20,6 +20,13 @@ const DEVICES: &[&str] = &["null", "zero", "full", "random", "urandom"];
 const BINDERS: &[&str] = &["binder", "hwbinder", "vndbinder"];
 /// CPU facts are all Android gets of /sys. Serial numbers, batteries and disks are left out.
 const CPU: &str = "/sys/devices/system/cpu";
+/// Kernel settings Android's first process must set or it gives up. It gets files of its own to
+/// write to, so it goes on and the phone's real settings stay as they are.
+const STAND_INS: &[&str] = &[
+    "kernel/kptr_restrict",
+    "vm/mmap_rnd_bits",
+    "vm/mmap_rnd_compat_bits",
+];
 const NAMESPACES: i32 = libc::CLONE_NEWUSER
     | libc::CLONE_NEWNS
     | libc::CLONE_NEWPID
@@ -27,9 +34,19 @@ const NAMESPACES: i32 = libc::CLONE_NEWUSER
     | libc::CLONE_NEWIPC
     | libc::CLONE_NEWUTS;
 
-/// linux/capability.h: SYS_MODULE, SYS_RAWIO, SYS_PACCT, SYS_TIME, MKNOD, AUDIT_WRITE,
-/// AUDIT_CONTROL, MAC_OVERRIDE, MAC_ADMIN, SYSLOG, AUDIT_READ, PERFMON, BPF, CHECKPOINT_RESTORE.
-const LOST_CAPS: &[u32] = &[16, 17, 20, 25, 27, 29, 30, 32, 33, 34, 37, 38, 39, 40];
+/// linux/capability.h: SYS_MODULE, SYS_RAWIO, SYS_PACCT, MKNOD, MAC_OVERRIDE, MAC_ADMIN, PERFMON, BPF.
+/// The rest only count inside the sandbox's own user range, and Android's services stop at once if
+/// one they ask for is missing: its log service wants SYSLOG and AUDIT_CONTROL, for example.
+const LOST_CAPS: &[u32] = &[16, 17, 20, 27, 32, 33, 38, 39];
+
+/// Ceilings Android's services raise themselves to, which only the phone's own root may lift.
+/// Memory stays bound by the control group. NICE at 40 allows every ordinary priority, and no
+/// real-time one.
+const CEILINGS: [(i32, u64); 3] = [
+    (libc::RLIMIT_MEMLOCK as i32, libc::RLIM_INFINITY),
+    (libc::RLIMIT_NOFILE as i32, 1 << 20),
+    (libc::RLIMIT_NICE as i32, 40),
+];
 
 type Done<T = ()> = Result<T, String>;
 
@@ -111,6 +128,10 @@ fn prepare_data(p: &Policy) -> Done {
 
 fn outside(p: &Policy, pid: i32, group: &Group, child: &mut UnixStream) -> Done {
     group.add(pid)?;
+    group.delegate(p.id_base)?;
+    for (which, most) in CEILINGS {
+        err("limits", sys::raise_ceiling(pid, which, most))?;
+    }
     let map = format!("0 {} {ID_COUNT}\n", p.id_base);
     err("gid map", fs::write(format!("/proc/{pid}/gid_map"), &map))?;
     err("uid map", fs::write(format!("/proc/{pid}/uid_map"), &map))?;
@@ -197,7 +218,8 @@ fn inside(
     err("attach data", sys::attach(&data, &root.join("data")))?;
 
     let dev = root.join("dev");
-    tmpfs(&dev, "mode=0755,size=1m")?;
+    // Android keeps its system properties in here, each group in its own 128 KB file
+    tmpfs(&dev, "mode=0755,size=64m")?;
     for d in DEVICES {
         let at = dev.join(d);
         err("device", fs::File::create(&at))?;
@@ -206,9 +228,24 @@ fn inside(
             sys::mount(&format!("/dev/{d}"), &at, "", libc::MS_BIND, ""),
         )?;
     }
+    // What the first stage of Android's boot would make. We do that stage's work, so Android starts
+    // at its second and never mounts a /proc of its own over ours.
+    folder(&dev.join("socket"))?;
+    let mnt = root.join("mnt");
+    if mnt.is_dir() {
+        tmpfs(&mnt, "mode=0755,gid=1000,size=16m")?;
+    }
+    let pts = dev.join("pts");
+    folder(&pts)?;
+    let quiet = libc::MS_NOSUID | libc::MS_NOEXEC;
+    let own = "newinstance,ptmxmode=0666,mode=0620";
+    err(
+        "terminals",
+        sys::mount("devpts", &pts, "devpts", quiet, own),
+    )?;
+    err("terminals", symlink("pts/ptmx", dev.join("ptmx")))?;
     let binderfs = dev.join("binderfs");
     folder(&binderfs)?;
-    let quiet = libc::MS_NOSUID | libc::MS_NOEXEC;
     err(
         "binder",
         sys::mount("binder", &binderfs, "binder", quiet, "max=16"),
@@ -254,6 +291,18 @@ fn inside(
             "hidepid=invisible",
         ),
     )?;
+    let aside = dev.join(".settings");
+    folder(&aside)?;
+    for s in STAND_INS {
+        let real = root.join("proc/sys").join(s);
+        let own = aside.join(s.replace('/', "-"));
+        // A copy, so what Android reads before it writes is true. Not every kernel has them all
+        let Ok(value) = fs::read(&real).or_else(|_| fs::metadata(&real).map(|_| Vec::new())) else {
+            continue;
+        };
+        err(s, fs::write(&own, value))?;
+        err(s, sys::attach(&err(s, sys::open_tree(&own, false))?, &real))?;
+    }
     let sysfs = root.join("sys");
     tmpfs(&sysfs, "mode=0755,size=64k")?;
     let at = sysfs.join("devices/system/cpu");

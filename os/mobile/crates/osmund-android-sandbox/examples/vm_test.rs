@@ -179,6 +179,9 @@ fn tests() -> (u32, u32) {
         fs::read_to_string("/proc/version").unwrap().trim()
     );
 
+    fs::write("/dev/wwan0at0", "").unwrap();
+    fs::create_dir_all("/run/dbus").unwrap();
+    fs::write("/run/dbus/system_bus_socket", "").unwrap();
     println!("-- control: the same probe outside the sandbox");
     fs::create_dir_all("/data").unwrap();
     fs::create_dir_all("/system").unwrap();
@@ -193,12 +196,16 @@ fn tests() -> (u32, u32) {
         ("new_user_namespace", "yes"),
         ("socket_packet", "yes"),
         ("Seccomp", "0"),
+        ("modem_or_system_bus", "true"),
     ] {
         t.is(k, get(&o, k), want);
     }
     let host_mounts: usize = get(&o, "mounts").parse().unwrap();
 
     println!("-- inside");
+    let setting = || fs::read_to_string("/proc/sys/kernel/kptr_restrict").unwrap();
+    fs::write("/proc/sys/kernel/kptr_restrict", "1").unwrap();
+    let before = setting();
     let began = Instant::now();
     let i = answers(&mut sandbox("one", &[], "look"));
     println!(
@@ -228,6 +235,18 @@ fn tests() -> (u32, u32) {
         ("socket_packet", "no(1)"),
         ("setns", "no(9)"),
         ("new_user_namespace", "no(1)"),
+        ("own_groups", "true"),
+        ("raise_memory", "false"),
+        ("setting", "true"),
+        ("other_setting", "false"),
+        // All of it: no modem, camera, sound, input or graphics device
+        (
+            "devices",
+            ".settings,binder,binderfs,full,hwbinder,null,ptmx,pts,random,socket,urandom,vndbinder,zero",
+        ),
+        ("modem_or_system_bus", "false"),
+        ("set_clock", "no(1)"),
+        ("priority", "yes"),
     ] {
         t.is(k, get(&i, k), want);
     }
@@ -238,9 +257,14 @@ fn tests() -> (u32, u32) {
     );
     let caps = u64::from_str_radix(&get(&i, "CapBnd"), 16).unwrap_or(u64::MAX);
     t.is(
-        "module, raw io, time, bpf capabilities",
-        caps & (1 << 16 | 1 << 17 | 1 << 25 | 1 << 39),
+        "module, raw io, device and bpf capabilities",
+        caps & (1 << 16 | 1 << 17 | 1 << 27 | 1 << 39),
         0,
+    );
+    t.is(
+        "the phone's own setting is untouched",
+        setting() == before,
+        true,
     );
     let kept = fs::metadata(format!("{VAR}/one/x")).unwrap();
     t.is("file on the host belongs to", kept.uid(), BASE);
@@ -374,6 +398,8 @@ fn tests() -> (u32, u32) {
     c.wait().unwrap();
     l.set_nonblocking(true).unwrap();
     if let Ok((mut s, _)) = l.accept() {
+        let who = osmund_android_sandbox::sys::peer_user(&s).unwrap();
+        t.is("and the kernel says who it is", who, BASE);
         s.read_to_string(&mut heard).unwrap();
     }
     t.is("window socket reaches the bridge", heard, "hello");

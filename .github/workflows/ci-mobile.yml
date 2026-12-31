@@ -34,10 +34,12 @@ jobs:
         with:
           components: rustfmt, clippy
 
-      - name: Verify zero unsafe code in os/mobile
+      - name: Verify unsafe code is only in the Android launcher's three named files
         run: |
-          if grep -rnE '(^|[^[:alnum:]_])unsafe[[:space:]]*(\{|fn\b|impl\b|trait\b)' os/mobile/crates/; then
-            echo "ERROR: unsafe code is forbidden in os/mobile/crates" >&2
+          # src/sys.rs asks the kernel for namespaces and filters; the other two are its test programs.
+          allowed='os/mobile/crates/osmund-android-sandbox/(src/sys\.rs|examples/probe\.rs|examples/vm_test\.rs)'
+          if grep -rnE '(^|[^[:alnum:]_])unsafe[[:space:]]*(\{|fn\b|impl\b|trait\b)' os/mobile/crates/ | grep -vE "^${allowed}:"; then
+            echo "ERROR: unsafe code is forbidden in os/mobile/crates outside the three named files" >&2
             exit 1
           fi
 
