@@ -13,7 +13,8 @@ Item {
     property int at: 0
     property real spotX: 0
     property real spotY: 0
-    readonly property var item: menu.key !== "" ? menu.home.tileNamed(menu.key) : null
+    readonly property bool inDock: menu.key.indexOf("dock:") === 0
+    readonly property var item: menu.inDock ? { kind: "app", id: menu.key.slice(5) } : menu.key !== "" ? menu.home.tileNamed(menu.key) : null
     readonly property var rows: {
         const out = [];
         const it = menu.item;
@@ -25,7 +26,11 @@ Item {
         }
         out.push({ id: "open", name: it.kind === "widget" ? "Open or edit" : "Open" });
         if (it.kind === "widget") out.push({ id: "sizes", name: "Change size" });
-        out.push({ id: "move", name: "Move" });
+        if (menu.inDock) out.push({ id: "undock", name: "Move to the page" });
+        else {
+            out.push({ id: "move", name: "Move" });
+            if (it.kind === "app" && menu.home.dock.length < menu.home.dockMost) out.push({ id: "dock", name: "Move to the dock" });
+        }
         out.push({ id: "remove", name: "Remove from home" });
         if (it.kind === "app" && menu.home.canUninstall && menu.home.appNamed(it.id) && !menu.home.appNamed(it.id).glyph) out.push({ id: "uninstall", name: "Uninstall…", danger: true });
         return out;
@@ -37,14 +42,17 @@ Item {
         menu.visible = true;
         list.forceActiveFocus();
     }
-    function close() { if (!menu.visible) return; menu.visible = false; menu.home.forceActiveFocus(); }
+    function close() { if (!menu.visible) return; menu.visible = false; menu.home.takeKeys(); }
     function choose(id) {
-        const key = menu.key, it = menu.item, home = menu.home;
+        const key = menu.key, it = menu.item, home = menu.home, inDock = menu.inDock;
         if (id === "sizes") { menu.sizes = true; menu.at = 0; return; }
         menu.close();
         if (id === "add") home.chooser.show();
         else if (id === "open") home.open(it);
         else if (id === "move") home.startMoving(key);
+        else if (id === "dock") home.keep(Rules.remove(home.items, key), Rules.dockPut(home.dock, it.id, 99, home.dockMost));
+        else if (id === "undock") home.keep(Rules.add(home.items, { kind: "app", id: it.id, w: 1, h: 1 }, home.columns, home.rows, home.page), Rules.dockTake(home.dock, it.id));
+        else if (id === "remove" && inDock) home.keep(home.items, Rules.dockTake(home.dock, it.id));
         else if (id === "remove") home.removeTile(key);
         else if (id === "uninstall") home.uninstallRequested(home.appNamed(it.id));
         else for (let i = 0; i < Rules.SIZES.length; i++) {
@@ -77,7 +85,7 @@ Item {
             const n = menu.rows.length;
             if (ev.key === Qt.Key_Down) menu.at = (menu.at + 1) % n;
             else if (ev.key === Qt.Key_Up) menu.at = (menu.at + n - 1) % n;
-            else if (Theme.isActivate(ev)) menu.choose(menu.rows[menu.at].id);
+            else if (Theme.isActivate(ev)) { const row = menu.rows[menu.at]; if (row) menu.choose(row.id); }
             else if (ev.key === Qt.Key_Escape) menu.close();
             else return;
             ev.accepted = true;

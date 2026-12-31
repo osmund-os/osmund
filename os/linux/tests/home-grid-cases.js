@@ -61,6 +61,16 @@ function check(G) {
     is("saved empty stays empty", G.read(G.write(two, "phone", "", []), old, "phone", "", 4, 3), []);
     is("a newer file is left alone", G.write("{\"schema\":\"osmund.home-grid/v2\"}", "phone", "", home), null);
 
+    // The dock
+    is("into the dock", G.dockPut(["a", "b"], "c", 1, 4), ["a", "c", "b"]);
+    is("moved along it", G.dockPut(["a", "b", "c"], "a", 2, 3), ["b", "c", "a"]);
+    is("a full one takes no more", G.dockPut(["a", "b"], "c", 0, 2), null);
+    is("out of it", G.dockTake(["a", "b"], "a"), ["b"]);
+    const docked = G.write(two, "phone", "", home, ["a", "b"]);
+    is("the dock is kept", [G.readDock(docked, "phone", ""), G.readDock(docked, "desktop", "DP-1"), spots(G.read(docked, "", "phone", "", 4, 3))], [["a", "b"], null, spots(home)]);
+    is("and stays when only tiles change", G.readDock(G.write(docked, "phone", "", big), "phone", ""), ["a", "b"]);
+    is("an odd one", G.readDock(JSON.stringify({ schema: G.SCHEMA, phone: { dock: [1, "a", "a", null, ""] } }), "phone", ""), ["a"]);
+
     // Many random changes, never a tile over another and never one lost
     let list = [], seed = 7, made = 0;
     for (let n = 0; n < 300; n++) {

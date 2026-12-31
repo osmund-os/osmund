@@ -22,7 +22,7 @@ Item {
             Rules.find(list, sheet.key).name = said.slice(0, 40);
             sheet.home.keep(list);
         }
-        sheet.home.forceActiveFocus();
+        sheet.home.takeKeys();
     }
     Rectangle { anchors.fill: parent; color: Theme.scrim }
     MouseArea { anchors.fill: parent; onClicked: sheet.close() }

@@ -25,7 +25,7 @@ Item {
     property string said: ""           // what came of the last one
     visible: false
     function show() { field.text = ""; sheet.said = ""; sheet.visible = true; field.input.forceActiveFocus(); }
-    function close() { sheet.visible = false; sheet.home.forceActiveFocus(); }
+    function close() { sheet.visible = false; sheet.home.takeKeys(); }
     function add(row) {
         const done = row.kind === "widget" ? sheet.home.addWidget(row.id) : sheet.home.addApp(row.id);
         sheet.said = done ? row.name + " is on home" : "Home is full";

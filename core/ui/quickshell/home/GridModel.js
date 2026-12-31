@@ -237,7 +237,7 @@ function read(text, older, form, screen, columns, rows) {
 }
 // The whole file with this form's part changed and everything else as it was.
 // Null when a newer version wrote the file: this one must not spoil it.
-function write(text, form, screen, items) {
+function write(text, form, screen, items, dock) {
     let doc = null;
     try { doc = JSON.parse(text); } catch (e) { doc = null; }
     if (doc && typeof doc.schema === "string" && doc.schema !== SCHEMA && doc.schema.indexOf("osmund.home-grid/") === 0) return null;
@@ -245,11 +245,40 @@ function write(text, form, screen, items) {
     const part = doc[form] && typeof doc[form] === "object" ? doc[form] : {};
     if (form === "desktop" && screen) {
         const screens = part.screens && typeof part.screens === "object" ? part.screens : {};
-        screens[screen] = { items: items };
+        const own = screens[screen] && typeof screens[screen] === "object" ? screens[screen] : {};
+        own.items = items;
+        if (dock) own.dock = dock;
+        screens[screen] = own;
         part.screens = screens;
         // A screen nobody arranged starts like the one arranged last
         part.items = items;
     } else part.items = items;
+    if (dock) part.dock = dock;
     doc[form] = part;
     return JSON.stringify(doc, null, 1) + "\n";
+}
+
+// The dock: one row that is there on every page, for apps only. It is a list of ids beside the tiles.
+function dockPut(dock, id, at, most) {
+    const out = [];
+    for (let i = 0; i < dock.length; i++) if (dock[i] !== id) out.push(dock[i]);
+    if (out.length >= most) return null;
+    out.splice(Math.max(0, Math.min(out.length, at)), 0, id);
+    return out;
+}
+function dockTake(dock, id) {
+    const out = [];
+    for (let i = 0; i < dock.length; i++) if (dock[i] !== id) out.push(dock[i]);
+    return out;
+}
+function readDock(text, form, screen) {
+    let doc = null;
+    try { doc = JSON.parse(text); } catch (e) { doc = null; }
+    if (!doc || doc.schema !== SCHEMA || !doc[form]) return null;
+    const part = doc[form];
+    const own = part.screens && part.screens[screen] ? part.screens[screen] : part;
+    if (!Array.isArray(own.dock)) return null;
+    const out = [];
+    for (let i = 0; i < own.dock.length && out.length < 12; i++) if (typeof own.dock[i] === "string" && own.dock[i] !== "" && out.indexOf(own.dock[i]) < 0) out.push(own.dock[i]);
+    return out;
 }

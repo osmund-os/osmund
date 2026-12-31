@@ -17,12 +17,14 @@ FocusScope {
     property string screenName: ""
     property int columns: 4
     property int cellHeight: 112
-    readonly property int rows: Math.max(1, Math.floor((height - dots.height) / cellHeight))
+    readonly property int rows: Math.max(1, Math.floor((height - dots.height - dockBar.height) / cellHeight))
     readonly property real cellWidth: width / columns
     property var apps: []              // { id, name, icon or glyph }, every app there is
     property var usual: []             // ids shown until someone changes something
     property var badges: ({})          // new things to see, by app
     property bool canUninstall: true
+    property int dockMost: 0           // how many apps the row at the bottom holds; 0 for none
+    property var usualDock: []
     signal opened(var app)
     signal uninstallRequested(var app)
     signal swipedUp()
@@ -30,6 +32,7 @@ FocusScope {
 
     // ---- What is where -------------------------------------------------
     property var items: []
+    property var dock: []
     property bool ready: false
     property bool changed: false       // someone arranged it: kept in the file from then on
     property int page: 0
@@ -55,6 +58,8 @@ FocusScope {
     }
     function load() {
         if (!grid.fileRead || (grid.form === "phone" && !grid.olderRead) || grid.width <= 0 || grid.height <= 0) return;
+        const row = grid.dockMost > 0 ? Rules.readDock(file.text() || "", grid.form, grid.screenName) : null;
+        grid.dock = row !== null ? row.slice(0, grid.dockMost) : grid.dockMost > 0 ? grid.usualDock.slice(0, grid.dockMost) : [];
         const saved = Rules.read(file.text() || "", grid.form === "phone" ? older.text() || "" : "", grid.form, grid.screenName, grid.columns, grid.rows);
         if (saved !== null) { grid.items = saved; grid.changed = true; }
         else {
@@ -69,14 +74,16 @@ FocusScope {
     onUsualChanged: if (!grid.changed) grid.load()
     onColumnsChanged: grid.load()
     onRowsChanged: grid.load()
+    onDockMostChanged: grid.load()
 
     // Null leaves everything as it was: there was no room, or it can't be done
-    function keep(list) {
-        if (list === null) return false;
+    function keep(list, dock) {
+        if (list === null || dock === null) return false;
         grid.items = Rules.closeGaps(list);
+        if (dock !== undefined) grid.dock = dock;
         grid.changed = true;
         grid.page = Math.min(grid.page, Rules.pageCount(grid.items) - 1);
-        const text = Rules.write(file.text() || "", grid.form, grid.screenName, grid.items);
+        const text = Rules.write(file.text() || "", grid.form, grid.screenName, grid.items, grid.dockMost > 0 ? grid.dock : null);
         if (text !== null) file.setText(text);
         return true;
     }
@@ -93,6 +100,7 @@ FocusScope {
         return app ? app.name : item.id;
     }
     function isOnHome(id) {
+        if (grid.dock.indexOf(id) >= 0) return true;
         for (let i = 0; i < grid.items.length; i++) {
             const it = grid.items[i];
             if ((it.kind === "app" && it.id === id) || (it.kind === "folder" && it.apps.indexOf(id) >= 0)) return true;
@@ -114,6 +122,11 @@ FocusScope {
         it.settings = settings;
         grid.keep(list);
     }
+    function openKey(key) {
+        if (key.indexOf("dock:") !== 0) { grid.open(grid.tileNamed(key)); return; }
+        const app = grid.appNamed(key.slice(5));
+        if (app) grid.opened(app);
+    }
     function open(item) {
         if (!item) return;
         if (item.kind === "folder") folder.show(item.key);
@@ -128,7 +141,7 @@ FocusScope {
     function describe(): string {
         const out = [];
         for (let i = 0; i < grid.items.length; i++) { const t = grid.items[i]; out.push(t.kind + ":" + grid.nameOf(t) + "@" + t.page + "," + t.x + "," + t.y + " " + t.w + "x" + t.h); }
-        return "page " + (grid.page + 1) + " of " + grid.pages + "; " + out.join("; ");
+        return "page " + (grid.page + 1) + " of " + grid.pages + "; " + out.join("; ") + (grid.dockMost > 0 ? "; dock:" + grid.dock.join(",") : "");
     }
 
     // ---- Pages ---------------------------------------------------------
@@ -171,7 +184,7 @@ FocusScope {
                     width: modelData.w * grid.cellWidth
                     height: modelData.h * grid.cellHeight
                     lifted: grid.dragKey === modelData.key
-                    picked: grid.byKeys && grid.activeFocus && grid.selected === modelData.key
+                    picked: grid.byKeys && keysPlace.activeFocus && grid.selected === modelData.key
                     moving: grid.movingKey === modelData.key
                     z: grid.dragKey === modelData.key ? 2 : 1
                     visible: Math.abs(modelData.page - grid.page) <= 1 || grid.dragKey === modelData.key
@@ -184,7 +197,7 @@ FocusScope {
     Row {
         id: dots
         anchors.horizontalCenter: parent.horizontalCenter
-        anchors.bottom: parent.bottom
+        anchors.bottom: dockBar.top
         height: Theme.space4
         spacing: Theme.space2
         visible: grid.pages > 1
@@ -203,6 +216,53 @@ FocusScope {
         }
     }
 
+    // ---- The dock ------------------------------------------------------
+    Rectangle {
+        id: dockBar
+        visible: grid.dockMost > 0
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.bottom: parent.bottom
+        anchors.leftMargin: Theme.space2
+        anchors.rightMargin: Theme.space2
+        height: visible ? 88 : 0
+        radius: Theme.radiusLg
+        color: Theme.alpha(Theme.c.surface, grid.overDock ? 0.9 : 0.6)
+        border.width: 1
+        border.color: grid.overDock ? Theme.c.accent : Theme.c.border
+        Repeater {
+            model: grid.dock
+            delegate: Item {
+                id: slot
+                required property string modelData
+                required property int index
+                readonly property var app: grid.appNamed(slot.modelData)
+                readonly property string title: slot.app ? slot.app.name : slot.modelData
+                width: dockBar.width / grid.dockMost
+                height: dockBar.height
+                x: slot.index * width + (dockBar.width - grid.dock.length * width) / 2
+                visible: grid.dragKey !== "dock:" + slot.modelData
+                Behavior on x { NumberAnimation { duration: Theme.fast; easing.type: Theme.easing } }
+                objectName: "home-dock-" + slot.modelData
+                Accessible.role: Accessible.Button
+                Accessible.name: slot.title + ((grid.badges[slot.modelData] || 0) > 0 ? ", " + grid.badges[slot.modelData] + " new" : "")
+                Accessible.onPressAction: if (slot.app) grid.opened(slot.app)
+                HomeIcon { anchors.centerIn: parent; app: slot.app; size: 48 }
+                Rectangle { visible: (grid.badges[slot.modelData] || 0) > 0; x: parent.width / 2 + 16; y: 14; width: Theme.space3; height: width; radius: width / 2; color: Theme.c.accent }
+            }
+        }
+    }
+    // An app on its way from the dock has no tile of its own yet
+    HomeIcon {
+        visible: grid.dragKey.indexOf("dock:") === 0
+        app: visible ? grid.appNamed(grid.dragKey.slice(5)) : null
+        size: 52
+        x: grid.dragX
+        y: grid.dragY
+        z: 3
+        opacity: 0.86
+    }
+
     // ---- The hand ------------------------------------------------------
     property string dragKey: ""
     property real dragX: 0             // where the lifted tile is on the page
@@ -212,36 +272,56 @@ FocusScope {
     property int dropW: 1
     property int dropH: 1
     property bool joining: false
+    property bool overDock: false
+    function dockPlace(x) { return Math.round((x - dockBar.x - (dockBar.width - grid.dock.length * dockBar.width / grid.dockMost) / 2) / (dockBar.width / grid.dockMost) - 0.5); }
+    function inDock(y) { return grid.dockMost > 0 && y >= dockBar.y - Theme.space2; }
     function aim(x, y) {
-        const it = grid.tileNamed(grid.dragKey);
+        const fromDock = grid.dragKey.indexOf("dock:") === 0;
+        const it = fromDock ? { kind: "app", w: 1, h: 1 } : grid.tileNamed(grid.dragKey);
         if (!it) return;
         grid.dragX = x - hand.gripX;
         grid.dragY = y - hand.gripY;
+        grid.overDock = grid.inDock(y) && it.kind === "app";
+        if (grid.overDock) { grid.dropX = -1; grid.joining = false; turn.way = 0; turn.stop(); return; }
         const cx = Math.floor(x / grid.cellWidth), cy = Math.floor(y / grid.cellHeight);
         const under = Rules.at(grid.items, grid.page, cx, cy);
         // The middle of an app is a folder, its edge is a place beside it
         const inX = x / grid.cellWidth - cx, inY = y / grid.cellHeight - cy;
-        grid.joining = !!under && inX > 0.2 && inX < 0.8 && inY > 0.15 && inY < 0.85 && Rules.canJoin(grid.items, grid.dragKey, under.key);
+        grid.joining = !!under && inX > 0.2 && inX < 0.8 && inY > 0.15 && inY < 0.85 && (fromDock ? under.kind !== "widget" : Rules.canJoin(grid.items, grid.dragKey, under.key));
         grid.dropW = grid.joining ? under.w : it.w;
         grid.dropH = grid.joining ? under.h : it.h;
-        grid.dropX = grid.joining ? under.x : Math.max(0, Math.min(grid.columns - it.w, Math.round(grid.dragX / grid.cellWidth)));
-        grid.dropY = grid.joining ? under.y : Math.max(0, Math.min(grid.rows - it.h, Math.round(grid.dragY / grid.cellHeight)));
+        grid.dropX = grid.joining ? under.x : Math.max(0, Math.min(grid.columns - it.w, fromDock ? cx : Math.round(grid.dragX / grid.cellWidth)));
+        grid.dropY = grid.joining ? under.y : Math.max(0, Math.min(grid.rows - it.h, fromDock ? cy : Math.round(grid.dragY / grid.cellHeight)));
         const edge = x < grid.cellWidth * 0.25 ? -1 : x > grid.width - grid.cellWidth * 0.25 ? 1 : 0;
         if (edge !== turn.way) { turn.way = edge; if (edge === 0) turn.stop(); else turn.restart(); }
     }
-    function drop() {
-        const key = grid.dragKey;
-        const it = grid.tileNamed(key);
+    function drop(x) {
+        const key = grid.dragKey, into = grid.overDock;
         turn.stop();
         turn.way = 0;
         grid.dragKey = "";
+        grid.overDock = false;
+        if (key.indexOf("dock:") === 0) { grid.dropFromDock(key.slice(5), x, into); grid.joining = false; grid.dropX = -1; return; }
+        const it = grid.tileNamed(key);
         if (!it) return;
+        if (into) { grid.keep(Rules.remove(grid.items, key), Rules.dockPut(grid.dock, it.id, grid.dockPlace(x), grid.dockMost)); return; }
         if (grid.joining) {
             const onto = Rules.at(grid.items, grid.page, grid.dropX, grid.dropY);
             if (onto) grid.keep(Rules.join(grid.items, key, onto.key, "Folder"));
         } else grid.keep(Rules.settle(grid.items, key, grid.page, grid.dropX, grid.dropY, it.w, it.h, grid.columns, grid.rows));
         grid.joining = false;
         grid.dropX = -1;
+    }
+    function dropFromDock(id, x, into) {
+        const left = Rules.dockTake(grid.dock, id);
+        if (into) { grid.keep(grid.items, Rules.dockPut(grid.dock, id, grid.dockPlace(x), grid.dockMost)); return; }
+        if (grid.dropX < 0) return;
+        // First a tile somewhere, then to where it was let go
+        const added = Rules.add(grid.items, { kind: "app", id: id, w: 1, h: 1 }, grid.columns, grid.rows, grid.page);
+        if (added === null) return;
+        const key = added[added.length - 1].key;
+        const onto = grid.joining ? Rules.at(grid.items, grid.page, grid.dropX, grid.dropY) : null;
+        grid.keep(onto ? Rules.join(added, key, onto.key, "Folder") : Rules.settle(added, key, grid.page, grid.dropX, grid.dropY, 1, 1, grid.columns, grid.rows), left);
     }
     Timer {
         id: turn
@@ -261,7 +341,7 @@ FocusScope {
     }
     MouseArea {
         id: hand
-        anchors.fill: sheet
+        anchors.fill: parent
         acceptedButtons: Qt.LeftButton | Qt.RightButton
         property string how: ""         // "", held, drag, swipe
         property string key: ""
@@ -270,13 +350,14 @@ FocusScope {
         property real gripX: 0
         property real gripY: 0
         onPressed: m => {
-            const under = Rules.at(grid.items, grid.page, Math.floor(m.x / grid.cellWidth), Math.floor(m.y / grid.cellHeight));
+            const low = grid.inDock(m.y), place = low ? grid.dockPlace(m.x) : -1;
+            const under = low ? null : Rules.at(grid.items, grid.page, Math.floor(m.x / grid.cellWidth), Math.floor(m.y / grid.cellHeight));
             grid.byKeys = false;
             hand.how = "";
-            hand.key = under ? under.key : "";
+            hand.key = under ? under.key : place >= 0 && place < grid.dock.length ? "dock:" + grid.dock[place] : "";
             hand.fromX = m.x; hand.fromY = m.y;
-            hand.gripX = under ? m.x - under.x * grid.cellWidth : 0;
-            hand.gripY = under ? m.y - under.y * grid.cellHeight : 0;
+            hand.gripX = under ? m.x - under.x * grid.cellWidth : 26;
+            hand.gripY = under ? m.y - under.y * grid.cellHeight : 26;
             grid.finishMoving(true);
             if (m.button === Qt.RightButton) { hand.how = "held"; grid.selected = hand.key; menu.show(hand.key, m.x, m.y); }
             else hold.restart();
@@ -295,16 +376,16 @@ FocusScope {
             hold.stop();
             const dx = m.x - hand.fromX, dy = m.y - hand.fromY, how = hand.how;
             hand.how = "";
-            if (how === "drag") grid.drop();
+            if (how === "drag") grid.drop(m.x);
             else if (how === "swipe") {
                 strip.pull = 0;
                 if (Math.abs(dx) > grid.cellWidth * 0.5) grid.page = Math.max(0, Math.min(grid.pages - 1, grid.page + (dx < 0 ? 1 : -1)));
             } else if (how === "") {
                 if (dy < -60 && Math.abs(dx) < -dy) grid.swipedUp();
-                else if (Math.abs(dx) + Math.abs(dy) < 14 && hand.key !== "") grid.open(grid.tileNamed(hand.key));
+                else if (Math.abs(dx) + Math.abs(dy) < 14 && hand.key !== "") grid.openKey(hand.key);
             }
         }
-        onCanceled: { hold.stop(); hand.how = ""; strip.pull = 0; turn.stop(); grid.dragKey = ""; grid.joining = false; grid.dropX = -1; }
+        onCanceled: { hold.stop(); hand.how = ""; strip.pull = 0; turn.stop(); grid.dragKey = ""; grid.joining = false; grid.overDock = false; grid.dropX = -1; }
     }
 
     // ---- Keys ----------------------------------------------------------
@@ -312,9 +393,16 @@ FocusScope {
     property bool byKeys: false        // the ring is for who uses them
     property string movingKey: ""      // the arrow keys move this one
     property var beforeMoving: null
-    activeFocusOnTab: true
-    onActiveFocusChanged: if (activeFocus && !grid.tileNamed(grid.selected)) grid.select(0, 0)
-    function startMoving(key) { grid.selected = key; grid.movingKey = key; grid.beforeMoving = grid.items; grid.forceActiveFocus(); }
+    // The tiles' own place for the keyboard: a scope hands it to whatever had it last, even a closed menu
+    Item {
+        id: keysPlace
+        focus: true
+        activeFocusOnTab: true
+        onActiveFocusChanged: if (activeFocus && !grid.tileNamed(grid.selected)) grid.select(0, 0)
+        Keys.onPressed: ev => grid.pressed(ev)
+    }
+    function takeKeys() { keysPlace.forceActiveFocus(); }
+    function startMoving(key) { grid.selected = key; grid.movingKey = key; grid.beforeMoving = grid.items; grid.takeKeys(); }
     function finishMoving(yes) {
         if (grid.movingKey === "") return;
         if (!yes) grid.keep(grid.beforeMoving);
@@ -340,7 +428,7 @@ FocusScope {
         }
         if (best) { grid.selected = best.key; grid.page = best.page; }
     }
-    Keys.onPressed: ev => {
+    function pressed(ev) {
         grid.byKeys = true;
         const dx = ev.key === Qt.Key_Left ? -1 : ev.key === Qt.Key_Right ? 1 : 0;
         const dy = ev.key === Qt.Key_Up ? -1 : ev.key === Qt.Key_Down ? 1 : 0;
