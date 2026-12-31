@@ -583,6 +583,8 @@ Rectangle {
                 visible: settings.page === "display"
                 width: parent.width
                 spacing: 10
+                Text { text: "Brightness"; color: Theme.c.muted; font.family: Theme.font; font.pixelSize: Theme.textSm; font.weight: Font.DemiBold }
+                PhoneBrightness { width: parent.width }
                 Text {
                     width: parent.width
                     text: "Home Screen Layout (OSmund Admiralty Theme)"

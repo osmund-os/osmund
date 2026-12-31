@@ -1,0 +1,17 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT
+# brightness get | set PERCENT: the screen's brightness, as the eye sees it. Never fully dark.
+set -eu
+for dir in /sys/class/backlight/*; do [ -e "$dir/brightness" ] && break; done
+[ -e "$dir/brightness" ] || { echo "brightness: no screen control" >&2; exit 1; }
+max="$(cat "$dir/max_brightness")"
+floor=$((max / 200 + 1))
+case "${1:-get}" in
+  get) awk -v v="$(cat "$dir/brightness")" -v m="$max" 'BEGIN { printf "%d\n", sqrt(v / m) * 100 + 0.5 }' ;;
+  set)
+    case "${2:-}" in ""|*[!0-9]*) echo "brightness: 0 to 100" >&2; exit 2 ;; esac
+    p="$2"; [ "$p" -le 100 ] || p=100
+    v=$((max * p * p / 10000)); [ "$v" -ge "$floor" ] || v="$floor"
+    echo "$v" > "$dir/brightness" ;;
+  *) echo "brightness: get | set PERCENT" >&2; exit 2 ;;
+esac

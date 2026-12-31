@@ -86,6 +86,7 @@ Rectangle {
                 font.pixelSize: Theme.textSm
             }
         }
+        PhoneBrightness { visible: Theme.phone; width: parent.width }
         Grid {
             columns: 3
             spacing: 10
