@@ -156,36 +156,25 @@ pub fn solve_aspect_center_rect(work_area: Rect, gaps_out: i32) -> Rect {
     Rect::new(x, usable.y, target_w, usable.height)
 }
 
-/// Computes Aero Snap target rectangle for a named snap zone inside `work_area`.
+/// Computes Aero Snap target rectangle for a named snap zone inside `work_area`,
+/// delegating to the canonical cross-OS 15-zone [`osmund_core::snap::solve_screen_snap_rect`].
 pub fn solve_snap_zone(zone: &str, work_area: Rect, gaps_out: i32, gaps_in: i32) -> Option<Rect> {
-    let usable = work_area.inset(gaps_out, gaps_out, gaps_out, gaps_out);
-    let half_w = ((usable.width - gaps_in) / 2).max(1);
-    let half_h = ((usable.height - gaps_in) / 2).max(1);
-    let right_x = usable.x + half_w + gaps_in;
-    let right_w = (usable.width - half_w - gaps_in).max(1);
-    let bottom_y = usable.y + half_h + gaps_in;
-    let bottom_h = (usable.height - half_h - gaps_in).max(1);
-
-    match zone.trim().to_ascii_lowercase().as_str() {
-        "left" => Some(Rect::new(usable.x, usable.y, half_w, usable.height)),
-        "right" => Some(Rect::new(right_x, usable.y, right_w, usable.height)),
-        "maximize" | "max" | "full" => Some(usable),
-        "center" | "centre" => {
-            let cw = (usable.width * 70 / 100).max(640).min(usable.width);
-            let ch = (usable.height * 72 / 100).max(420).min(usable.height);
-            Some(Rect::new(
-                usable.x + (usable.width - cw) / 2,
-                usable.y + (usable.height - ch) / 2,
-                cw,
-                ch,
-            ))
-        }
-        "top-left" | "tl" => Some(Rect::new(usable.x, usable.y, half_w, half_h)),
-        "top-right" | "tr" => Some(Rect::new(right_x, usable.y, right_w, half_h)),
-        "bottom-left" | "bl" => Some(Rect::new(usable.x, bottom_y, half_w, bottom_h)),
-        "bottom-right" | "br" => Some(Rect::new(right_x, bottom_y, right_w, bottom_h)),
-        _ => None,
-    }
+    use osmund_core::snap::{solve_screen_snap_rect, SnapZone};
+    let lower = zone.trim().to_ascii_lowercase();
+    let norm = match lower.as_str() {
+        "tl" => "top-left",
+        "tr" => "top-right",
+        "bl" => "bottom-left",
+        "br" => "bottom-right",
+        "centre" => "center",
+        "centre-third" => "center-third",
+        other => other,
+    };
+    let parsed: SnapZone = norm.parse().ok()?;
+    let usable = crate::morphglass_win::rect_to_screen(work_area);
+    let go = gaps_out.clamp(0, 64) as u16;
+    let gi = gaps_in.clamp(0, 32) as u16;
+    solve_screen_snap_rect(parsed, usable, go, gi).map(crate::morphglass_win::screen_to_rect)
 }
 
 /// Computes Master-Stack tiling rectangles (1 primary master on left, stack on right).
@@ -223,51 +212,32 @@ pub fn solve_master(windows: &[u64], work_area: Rect, cfg: LayoutConfig) -> Vec<
     out
 }
 
-/// Detects an Aero Snap zone & human label when dragging a window's cursor inside `work_area`.
-/// Uses 16px edges and 48px corner zones matching Obuntu Linux's magnetic snap feel.
+/// Detects an Aero Snap zone & human label when dragging a window's cursor inside `work_area`,
+/// delegating to the canonical dead-zone-safe [`osmund_core::snap::detect_screen_snap_zone`].
 pub fn detect_edge_snap_zone(
     cursor_x: i32,
     cursor_y: i32,
     work_area: Rect,
 ) -> Option<(&'static str, &'static str)> {
-    let edge = 16;
-    let corner = 48;
     let left = work_area.x;
     let right = work_area.x + work_area.width;
     let top = work_area.y;
     let bottom = work_area.y + work_area.height;
 
-    if cursor_x < left - 4 || cursor_x > right + 4 || cursor_y < top - 32 || cursor_y > bottom + 48 {
+    // Reject cursors clearly on a distant secondary monitor while allowing dead-zone strips.
+    let dead_margin_x = (work_area.width / 3).clamp(240, 640);
+    let dead_margin_y = (work_area.height / 3).clamp(160, 400);
+    if cursor_x < left - dead_margin_x
+        || cursor_x > right + dead_margin_x
+        || cursor_y < top - dead_margin_y
+        || cursor_y > bottom + dead_margin_y
+    {
         return None;
     }
 
-    let near_left = cursor_x <= left + edge;
-    let near_right = cursor_x >= right - edge;
-    let near_top = cursor_y <= top + edge;
-    let near_bottom = cursor_y >= bottom - edge;
-
-    if (near_left && cursor_y <= top + corner) || (near_top && cursor_x <= left + corner) {
-        return Some(("top-left", "Top Left"));
-    }
-    if (near_right && cursor_y <= top + corner) || (near_top && cursor_x >= right - corner) {
-        return Some(("top-right", "Top Right"));
-    }
-    if (near_left && cursor_y >= bottom - corner) || (near_bottom && cursor_x <= left + corner) {
-        return Some(("bottom-left", "Bottom Left"));
-    }
-    if (near_right && cursor_y >= bottom - corner) || (near_bottom && cursor_x >= right - corner) {
-        return Some(("bottom-right", "Bottom Right"));
-    }
-    if near_left {
-        return Some(("left", "Left Half"));
-    }
-    if near_right {
-        return Some(("right", "Right Half"));
-    }
-    if near_top {
-        return Some(("maximize", "Maximize"));
-    }
-    None
+    let usable = crate::morphglass_win::rect_to_screen(work_area);
+    let z = osmund_core::snap::detect_screen_snap_zone(cursor_x, cursor_y, usable)?;
+    Some((z.as_str(), z.label()))
 }
 
 /// Returns `true` if a Win32 `WM_NCHITTEST` hit-test code corresponds to a window resize border

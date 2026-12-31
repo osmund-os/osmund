@@ -1294,6 +1294,34 @@ fn main() {
                 println!("[linux] bar controls run on Windows");
             }
         }
+        "morphglass" => {
+            #[cfg(windows)]
+            {
+                let rest: Vec<String> = args.iter().skip(1).cloned().collect();
+                if let Some(Err(e)) = win_qml_bridge::dispatch_qml_shim("obuntu-morphglass", &rest) {
+                    eprintln!("morphglass error: {e}");
+                    std::process::exit(1);
+                }
+            }
+            #[cfg(not(windows))]
+            {
+                println!("[linux] morphglass controls run on Windows");
+            }
+        }
+        "engine" => {
+            #[cfg(windows)]
+            {
+                let rest: Vec<String> = args.iter().skip(1).cloned().collect();
+                if let Some(Err(e)) = win_qml_bridge::dispatch_qml_shim("obuntu-engine", &rest) {
+                    eprintln!("engine error: {e}");
+                    std::process::exit(1);
+                }
+            }
+            #[cfg(not(windows))]
+            {
+                println!("[linux] engine controls run on Windows");
+            }
+        }
         "dock" => {
             #[cfg(windows)]
             {

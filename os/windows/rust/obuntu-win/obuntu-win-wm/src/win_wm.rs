@@ -697,6 +697,90 @@ struct WmRuntime {
     cached_monitors: Vec<(isize, Rect)>,
     ui_thread_id: u32,
     pending_cmds: VecDeque<WmCommand>,
+    morphglass: obuntu_win_core::morphglass_win::WindowsMorphGlassController,
+}
+
+static MORPHGLASS_LAST_PREVIEW_MS: AtomicU64 = AtomicU64::new(0);
+
+/// Static-dispatch Win32/DWM adapter for `osmund-core::morphglass::MorphGlassWmAdapter`.
+struct Win32MorphGlassAdapter;
+
+impl obuntu_win_core::morphglass_win::MorphGlassWmAdapter for Win32MorphGlassAdapter {
+    type Error = ();
+
+    fn apply_window_rect(
+        &mut self,
+        window_id: u64,
+        rect: osmund_core::ScreenRect,
+    ) -> Result<(), ()> {
+        let hwnd = id_to_hwnd(window_id);
+        if hwnd.is_null() {
+            return Ok(());
+        }
+        let target = obuntu_win_core::morphglass_win::screen_to_rect(rect);
+        let adj = unsafe { adjust_for_dwm_frame(hwnd, target) };
+        IS_APPLYING.store(true, Ordering::SeqCst);
+        unsafe {
+            SetWindowPos(
+                hwnd,
+                std::ptr::null_mut(),
+                adj.x,
+                adj.y,
+                adj.width,
+                adj.height,
+                SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS,
+            );
+        }
+        IS_APPLYING.store(false, Ordering::SeqCst);
+        Ok(())
+    }
+
+    fn set_window_minimized(&mut self, window_id: u64, minimized: bool) -> Result<(), ()> {
+        let hwnd = id_to_hwnd(window_id);
+        if hwnd.is_null() {
+            return Ok(());
+        }
+        IS_APPLYING.store(true, Ordering::SeqCst);
+        unsafe {
+            ShowWindowAsync(hwnd, if minimized { SW_HIDE } else { SW_SHOW });
+        }
+        IS_APPLYING.store(false, Ordering::SeqCst);
+        Ok(())
+    }
+
+    fn publish_overlay_json(&mut self, overlay_json: &str) -> Result<(), ()> {
+        let _ = try_qs_ipc("morphglass", "setState", &[overlay_json]);
+        Ok(())
+    }
+}
+
+fn sync_morphglass_visible_windows(rt: &mut WmRuntime) {
+    let ids = rt.manager.active_workspace_windows();
+    let mut visible = Vec::with_capacity(ids.len());
+    for wid in ids {
+        if rt.minimized_ids.contains(&wid) {
+            continue;
+        }
+        let mut rc = RECT {
+            left: 0,
+            top: 0,
+            right: 0,
+            bottom: 0,
+        };
+        if unsafe { GetWindowRect(id_to_hwnd(wid), &mut rc) } != 0 {
+            let r = Rect::new(rc.left, rc.top, rc.right - rc.left, rc.bottom - rc.top);
+            visible.push((wid, obuntu_win_core::morphglass_win::rect_to_screen(r)));
+        }
+    }
+    rt.morphglass.sync_visible_windows(&visible);
+}
+
+fn publish_morphglass_json(json: &str, active: bool) {
+    if active {
+        let _ = try_qs_ipc("morphglass", "setState", &[json]);
+    } else {
+        let _ = try_qs_ipc("morphglass", "clear", &[]);
+    }
 }
 
 impl WmRuntime {
@@ -2187,6 +2271,39 @@ unsafe extern "system" fn win_event_cb(
                 }
             }
         }
+        // Live MorphGlass magnetic metaball bridge preview (60Hz throttled, zero idle CPU)
+        let now_ms = now_unix_ms();
+        let prev_ms = MORPHGLASS_LAST_PREVIEW_MS.load(Ordering::Relaxed);
+        if now_ms.saturating_sub(prev_ms) >= 16
+            && MORPHGLASS_LAST_PREVIEW_MS
+                .compare_exchange(prev_ms, now_ms, Ordering::AcqRel, Ordering::Relaxed)
+                .is_ok()
+        {
+            let overlay_update = STATE.get().and_then(|lock| {
+                let mut rt = lock.lock().ok()?;
+                let mg_enabled = rt.morphglass.config().enabled;
+                if !mg_enabled
+                    || !(obuntu_win_core::morphglass_win::is_morphglass_active(
+                        rt.manager.layout,
+                        &rt.morphglass.config(),
+                    ) || rt.manager.floating.contains(&drag_id))
+                {
+                    return None;
+                }
+                let wa = get_work_area_for_hwnd(hwnd, &rt.user_cfg);
+                let safe = obuntu_win_core::morphglass_win::rect_to_screen(wa);
+                let cand = obuntu_win_core::morphglass_win::rect_to_screen(Rect::new(
+                    rc.left,
+                    rc.top,
+                    rc.right - rc.left,
+                    rc.bottom - rc.top,
+                ));
+                rt.morphglass.on_drag_move(drag_id, cand, safe)
+            });
+            if let Some(json) = overlay_update {
+                let _ = try_qs_ipc("morphglass", "setState", &[&json]);
+            }
+        }
         return;
     }
     // Pre-lock fast-reject: skip child controls, tooltips, popups, and no-activate overlays
@@ -2236,9 +2353,30 @@ unsafe extern "system" fn win_event_cb(
         }
         EVENT_SYSTEM_MINIMIZESTART => {
             // Obuntu `special:minimized`: hide immediately (kills ugly Win95 bottom-left stub!) & keep in Dock
-            rt.manager.remove_window(id);
-            if !rt.minimized_ids.contains(&id) {
-                rt.minimized_ids.push(id);
+            if let Some((members, minimized, json)) = rt.morphglass.on_cluster_minimize_toggle(id) {
+                let mut adapter = Win32MorphGlassAdapter;
+                for mid in members {
+                    if minimized {
+                        rt.manager.remove_window(mid);
+                        if !rt.minimized_ids.contains(&mid) {
+                            rt.minimized_ids.push(mid);
+                        }
+                    }
+                    let _ = obuntu_win_core::morphglass_win::MorphGlassWmAdapter::set_window_minimized(
+                        &mut adapter,
+                        mid,
+                        minimized,
+                    );
+                }
+                let _ = obuntu_win_core::morphglass_win::MorphGlassWmAdapter::publish_overlay_json(
+                    &mut adapter,
+                    &json,
+                );
+            } else {
+                rt.manager.remove_window(id);
+                if !rt.minimized_ids.contains(&id) {
+                    rt.minimized_ids.push(id);
+                }
             }
             changed = true;
         }
@@ -2250,6 +2388,9 @@ unsafe extern "system" fn win_event_cb(
                 changed = rt.minimized_ids.len() != before;
                 rt.borderless_ids.remove(&id);
                 rt.meta_cache.remove(&id);
+                if let Some(json) = rt.morphglass.unregister_window(id) {
+                    publish_morphglass_json(&json, rt.morphglass.has_active_visuals());
+                }
             }
             if rt.manager.find_window_workspace(id).is_some()
                 && (event == EVENT_OBJECT_DESTROY
@@ -2329,6 +2470,14 @@ unsafe extern "system" fn win_event_cb(
                     }
                 }
                 ACTIVE_DRAG_IS_RESIZE.store(is_resize, Ordering::Release);
+                if rt.morphglass.config().enabled
+                    && (obuntu_win_core::morphglass_win::is_morphglass_active(
+                        rt.manager.layout,
+                        &rt.morphglass.config(),
+                    ) || rt.manager.floating.contains(&id))
+                {
+                    sync_morphglass_visible_windows(&mut rt);
+                }
                 if !is_resize {
                     ACTIVE_DRAG_HWND.store(id, Ordering::Release);
                     if let Ok(mut g) = SHAKE_DETECTOR
@@ -2407,6 +2556,62 @@ unsafe extern "system" fn win_event_cb(
                     changed = true;
                 }
             } else if rt.manager.find_window_workspace(id).is_some() {
+                let mg_active = rt.morphglass.config().enabled
+                    && (obuntu_win_core::morphglass_win::is_morphglass_active(
+                        rt.manager.layout,
+                        &rt.morphglass.config(),
+                    ) || rt.manager.floating.contains(&id));
+                if mg_active {
+                    let mut end_rc = RECT {
+                        left: 0,
+                        top: 0,
+                        right: 0,
+                        bottom: 0,
+                    };
+                    if GetWindowRect(hwnd, &mut end_rc) != 0 {
+                        let start_screen = obuntu_win_core::morphglass_win::rect_to_screen(Rect::new(
+                            ACTIVE_DRAG_START_X.load(Ordering::Acquire),
+                            ACTIVE_DRAG_START_Y.load(Ordering::Acquire),
+                            ACTIVE_DRAG_START_W.load(Ordering::Acquire).max(1),
+                            ACTIVE_DRAG_START_H.load(Ordering::Acquire).max(1),
+                        ));
+                        let end_screen = obuntu_win_core::morphglass_win::rect_to_screen(Rect::new(
+                            end_rc.left,
+                            end_rc.top,
+                            end_rc.right - end_rc.left,
+                            end_rc.bottom - end_rc.top,
+                        ));
+                        let wa = get_work_area_for_hwnd(hwnd, &rt.user_cfg);
+                        let safe = obuntu_win_core::morphglass_win::rect_to_screen(wa);
+                        let mut adapter = Win32MorphGlassAdapter;
+                        if was_resize {
+                            if let Some((updates, json)) =
+                                rt.morphglass.on_resize_shared_edge(id, start_screen, end_screen)
+                            {
+                                for (wid, rect) in updates {
+                                    let _ = obuntu_win_core::morphglass_win::MorphGlassWmAdapter::apply_window_rect(
+                                        &mut adapter,
+                                        wid,
+                                        rect,
+                                    );
+                                }
+                                publish_morphglass_json(&json, rt.morphglass.has_active_visuals());
+                            }
+                        } else {
+                            let (_outcome, updates, json) =
+                                rt.morphglass.on_drag_drop(id, start_screen, end_screen, safe);
+                            for (wid, rect) in updates {
+                                rt.manager.floating.insert(wid);
+                                let _ = obuntu_win_core::morphglass_win::MorphGlassWmAdapter::apply_window_rect(
+                                    &mut adapter,
+                                    wid,
+                                    rect,
+                                );
+                            }
+                            publish_morphglass_json(&json, rt.morphglass.has_active_visuals());
+                        }
+                    }
+                }
                 if rt.manager.floating.contains(&id) {
                     // User dragged or resized an already-floating window: preserve their exact geometry!
                     changed = false;
@@ -3793,6 +3998,9 @@ fn drain_pending_ipc_cmds() {
                         rt.user_cfg = WmUserConfig::load_or_create(&cur_dir);
                         rt.manager.config = rt.user_cfg.to_layout_config();
                         rt.manager.layout = rt.user_cfg.parsed_layout_mode();
+                        let mg_cfg = obuntu_win_core::morphglass_win::load_morphglass_config();
+                        let mg_json = rt.morphglass.reload_config(mg_cfg);
+                        publish_morphglass_json(&mg_json, mg_cfg.enabled && rt.morphglass.has_active_visuals());
                         rt.refresh_monitors();
                         install_runtime_keymap(&rt.user_cfg);
                         need_apply = true;
@@ -4046,6 +4254,9 @@ pub fn run() -> Result<(), String> {
             cached_monitors,
             ui_thread_id,
             pending_cmds: VecDeque::new(),
+            morphglass: obuntu_win_core::morphglass_win::WindowsMorphGlassController::new(
+                obuntu_win_core::morphglass_win::load_morphglass_config(),
+            ),
         }))
         .map_err(|_| "wm state already initialized")?;
 
