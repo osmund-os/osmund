@@ -1,17 +1,25 @@
 [Unit]
-Description=OSmund Mobile Branded Shell (OSMUND_FORM=phone — First-Time Setup or Lock/Home)
-After=osmund-wm-mobile.service osmund-mobiled.service
-Wants=osmund-wm-mobile.service osmund-mobiled.service
+Description=OSmund Mobile lock screen, home and apps
+After=osmund-wm-mobile.service osmund-mobiled.service seatd.service
+Wants=osmund-wm-mobile.service osmund-mobiled.service seatd.service
+ConditionPathExists=/var/lib/osmund/setup-done
 
 [Service]
 Type=simple
 Environment=OSMUND_FORM=phone
-Environment=XDG_SESSION_TYPE=wayland
-Environment=QT_QPA_PLATFORM=wayland
-ExecStart=/bin/sh -ec 'if [ -f /var/lib/osmund/setup-done ]; then exec osmund-shell -p /usr/share/osmund/mobile/quickshell/shell.qml; else exec osmund-shell --enable-processes -p /usr/share/osmund/mobile/quickshell/phone-setup.qml; fi'
-Restart=on-failure
+Environment=OSMUND_PHONE_MODE=phone
+Environment=XDG_RUNTIME_DIR=/run/osmund-phone
+SupplementaryGroups=video render input audio
+RuntimeDirectory=osmund-phone
+RuntimeDirectoryMode=0700
+# A compositor that died can leave its seat claimed, and the next one would then never start
+ExecStartPre=+/usr/bin/systemctl restart seatd.service
+ExecStart=/usr/lib/osmund/mobile-phone-session
+# Always: the shell ending must bring the lock screen back, never leave a bare screen
+Restart=always
 RestartSec=1
-MemoryMax=220M
+# Apps live in this service too, so there is no small memory cap here
+MemoryHigh=70%
 
 [Install]
 WantedBy=graphical.target

@@ -1,0 +1,40 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT
+# Lock screen, home and apps after setup: OSmund's shell on a Wayland compositor, so real Linux apps
+# (terminal, files) open beside it.
+set -eu
+
+export OSMUND_FORM=phone
+export OSMUND_PHONE_MODE="${OSMUND_PHONE_MODE:-phone}"
+export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/osmund-phone}"
+export XDG_SESSION_TYPE=wayland XDG_CURRENT_DESKTOP=OSmund
+export USER="${USER:-$(id -un)}"
+export HOME="${HOME:-$(getent passwd "$USER" | cut -d: -f6)}"
+
+if [ ! -f /var/lib/osmund/setup-done ]; then
+  echo "mobile-phone-session: setup is not finished" >&2
+  exit 1
+fi
+if [ -r /etc/default/locale ]; then
+  LANG="$(sed -n 's/^LANG=//p' /etc/default/locale | tr -d '"')"
+  # Naming a locale that isn't built makes every program complain
+  locale -a 2>/dev/null | grep -qix "$(echo "$LANG" | sed 's/UTF-8/utf8/')" || LANG=C.UTF-8
+  export LANG
+fi
+
+# No graphics driver: draw on the processor.
+if [ ! -e /dev/dri/renderD128 ]; then
+  export WLR_RENDERER=pixman WLR_NO_HARDWARE_CURSORS=1 LIBGL_ALWAYS_SOFTWARE=1 GSK_RENDERER=cairo
+  export VK_DRIVER_FILES=/usr/share/vulkan/icd.d/lvp_icd.json
+fi
+export LIBSEAT_BACKEND=seatd MOZ_ENABLE_WAYLAND=1 QT_QPA_PLATFORM=wayland
+
+# Whole-number scale that gives a screen about 480 wide, the width the phone shell is drawn for
+W="$(cut -d, -f1 /sys/class/graphics/fb0/virtual_size 2>/dev/null || echo 1080)"
+SCALE="${OSMUND_FB_SCALE:-$(( (W + 240) / 480 ))}"
+[ "$SCALE" -ge 1 ] || SCALE=1
+CONF="$XDG_RUNTIME_DIR/compositor.conf"
+{ echo "output * scale $SCALE"; cat /etc/osmund/mobile/compositor.conf; } > "$CONF"
+
+cd "$HOME"
+exec sway -c "$CONF"

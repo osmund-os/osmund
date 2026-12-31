@@ -31,11 +31,11 @@ Rectangle {
     property string qrPngPath: ""
     property string qrTitle: ""
     property bool hotspotActive: false
+    property bool hasCamera: false
+    Process { running: true; command: ["test", "-e", "/dev/video0"]; onExited: (code, status) => settings.hasCamera = code === 0 }
 
     // Display, Layout, Privacy & Developer state
     property string mobileLayout: "osmund" // osmund | ios | android
-    property bool autoRotate: true
-    property bool highRefresh: true
     property bool macRandomised: true
     property bool usbDebugging: true
     property bool wirelessDebugging: false
@@ -47,8 +47,16 @@ Rectangle {
         ? (wifiSsid + (wifiBand !== "" ? " · " + wifiBand : ""))
         : (wifiAvailable ? "Not connected" : "Hardware offline")
 
-    Component.onCompleted: {
-        refreshWifi();
+    Component.onCompleted: settings.refreshAll()
+    onVisibleChanged: if (visible) settings.refreshAll()
+    Timer {
+        interval: 300
+        running: settings.visible
+        repeat: false
+        onTriggered: settings.refreshAll()
+    }
+    function refreshAll() {
+        settings.refreshWifi();
         layoutStatusProc.running = true;
         devStatusProc.running = true;
     }
@@ -73,6 +81,44 @@ Rectangle {
             ? ["/usr/lib/osmund/mobile-wifi", "list", "--rescan"]
             : ["/usr/lib/osmund/mobile-wifi", "list"];
         wifiListProc.running = true;
+    }
+    // Joining: tap a network, type its password if it needs one
+    property string joinSsid: ""
+    property string joinPassword: ""
+    property bool joinShow: false
+    function pickNetwork(n) {
+        if (settings.busy || n.active) return;
+        settings.joinPassword = "";
+        settings.joinShow = false;
+        settings.statusNote = "";
+        settings.joinSsid = n.ssid;
+        if (n.secure) settings.page = "join";
+        else settings.joinNetwork();
+    }
+    function joinNetwork() {
+        if (settings.busy) return;
+        settings.busy = true;
+        settings.statusNote = "Joining " + settings.joinSsid + "…";
+        joinProc.stdinText = JSON.stringify({ ssid: settings.joinSsid, password: settings.joinPassword });
+        joinProc.running = true;
+    }
+    Process {
+        id: joinProc
+        property string stdinText: ""
+        command: ["/usr/lib/osmund/mobile-wifi", "connect"]
+        stdout: StdioCollector { id: joinOut }
+        onExited: (code, status) => {
+            joinProc.stdinText = "";
+            settings.busy = false;
+            let j = null;
+            try { j = JSON.parse(joinOut.text); } catch (e) {}
+            if (j && j.ok) {
+                settings.joinPassword = "";
+                settings.page = "wifi";
+                settings.refreshWifi();
+                settings.scanNetworks(false);
+            } else settings.statusNote = j && j.error ? j.error : "Couldn't join that network";
+        }
     }
     function shareActiveWifiQr() {
         settings.busy = true;
@@ -242,19 +288,20 @@ Rectangle {
             // Header bar with Back / Done
             Item {
                 width: parent.width
-                height: 36
+                height: 52
                 ObButton {
                     visible: settings.page !== "root"
                     anchors.left: parent.left
                     anchors.verticalCenter: parent.verticalCenter
                     kind: "ghost"
                     text: "Back"
-                    onClicked: { settings.page = "root"; settings.qrPngPath = ""; settings.statusNote = ""; }
+                    onClicked: { settings.joinPassword = ""; settings.page = settings.page === "join" ? "wifi" : "root"; settings.qrPngPath = ""; settings.statusNote = ""; }
                 }
                 Text {
                     anchors.centerIn: parent
                     text: settings.page === "root" ? "Settings"
                         : settings.page === "wifi" ? "Wi-Fi & Hotspot"
+                        : settings.page === "join" ? "Join network"
                         : settings.page === "display" ? "Display"
                         : settings.page === "privacy" ? "Privacy & Security"
                         : "Developer Options"
@@ -304,7 +351,7 @@ Rectangle {
                                 Accessible.role: Accessible.Button
                                 Accessible.name: modelData.title + ", " + modelData.sub
                                 width: parent.width
-                                height: 62
+                                height: 68
                                 Rectangle {
                                     anchors.fill: parent
                                     anchors.margins: 4
@@ -333,7 +380,7 @@ Rectangle {
                                             settings.page = rowItem.modelData.id;
                                             if (rowItem.modelData.id === "wifi") {
                                                 settings.refreshWifi();
-                                                settings.scanNetworks(false);
+                                                settings.scanNetworks(true);
                                             }
                                         }
                                     }
@@ -366,8 +413,9 @@ Rectangle {
                     spacing: 8
                     ObButton {
                         objectName: "settings-wifi-qr-scan"
-                        kind: "primary"
-                        text: "Scan Wi-Fi QR"
+                        visible: settings.hasCamera
+                        kind: "secondary"
+                        text: "Scan QR"
                         enabled: !settings.busy
                         onClicked: settings.scanWifiQr()
                     }
@@ -446,7 +494,13 @@ Rectangle {
                                 required property var modelData
                                 required property int index
                                 width: parent.width
-                                height: 54
+                                height: 60
+                                objectName: "wifi-network-" + index
+                                Accessible.role: Accessible.Button
+                                Accessible.name: modelData.ssid
+                                Accessible.onPressAction: settings.pickNetwork(modelData)
+                                Rectangle { anchors.fill: parent; anchors.margins: 4; radius: Theme.radius; color: netMa.pressed ? Theme.alpha(Theme.c.accent, Theme.pressAlpha) : "transparent" }
+                                MouseArea { id: netMa; anchors.fill: parent; onClicked: settings.pickNetwork(modelData) }
                                 Rectangle { visible: index > 0; x: 16; width: parent.width - 16; height: 1; color: Theme.c.border }
                                 Text {
                                     x: 16
@@ -491,6 +545,35 @@ Rectangle {
                 }
             }
 
+            // ---- JOIN A NETWORK ----
+            Column {
+                visible: settings.page === "join"
+                width: parent.width
+                spacing: 14
+                Text { width: parent.width; text: settings.joinSsid; color: Theme.c.fg; font.family: Theme.font; font.pixelSize: 22; font.weight: Font.Bold; elide: Text.ElideRight }
+                Rectangle {
+                    width: parent.width
+                    height: 60
+                    radius: Theme.radiusLg
+                    color: Theme.c.surface
+                    border.width: 1
+                    border.color: Theme.c.accent
+                    Text {
+                        x: 16
+                        width: parent.width - 100
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: settings.joinPassword === "" ? "Password" : settings.joinShow ? settings.joinPassword : "•".repeat(settings.joinPassword.length)
+                        color: settings.joinPassword === "" ? Theme.c.muted : Theme.c.fg
+                        font.family: Theme.font
+                        font.pixelSize: 18
+                        elide: Text.ElideLeft
+                    }
+                    ObButton { anchors.right: parent.right; anchors.rightMargin: 8; anchors.verticalCenter: parent.verticalCenter; kind: "ghost"; text: settings.joinShow ? "Hide" : "Show"; onClicked: settings.joinShow = !settings.joinShow }
+                }
+                Text { visible: settings.statusNote !== ""; width: parent.width; text: settings.statusNote; color: Theme.c.fg; font.family: Theme.font; font.pixelSize: Theme.text; wrapMode: Text.WordWrap }
+                ObButton { objectName: "wifi-join"; width: parent.width; height: 54; kind: "primary"; text: settings.busy ? "Joining…" : "Join"; onClicked: settings.joinNetwork() }
+            }
+
             // ---- DISPLAY & HOME LAYOUT PAGE ----
             Column {
                 visible: settings.page === "display"
@@ -530,14 +613,6 @@ Rectangle {
                     label: "Admiralty Dark Theme"
                     ObToggle { checked: Theme.dark; onToggled: Theme.setDark(!Theme.dark) }
                 }
-                ObRow {
-                    label: "Auto-rotate screen"
-                    ObToggle { checked: settings.autoRotate; onToggled: settings.autoRotate = !settings.autoRotate }
-                }
-                ObRow {
-                    label: "120 Hz LTPO adaptive refresh"
-                    ObToggle { checked: settings.highRefresh; onToggled: settings.highRefresh = !settings.highRefresh }
-                }
             }
 
             // ---- PRIVACY & SECURITY PAGE ----
@@ -545,13 +620,9 @@ Rectangle {
                 visible: settings.page === "privacy"
                 width: parent.width
                 spacing: 8
-                ObRow {
-                    label: "Per-SSID MAC randomisation"
-                    ObToggle { checked: settings.macRandomised; onToggled: settings.macRandomised = !settings.macRandomised }
-                }
                 Text {
                     width: parent.width
-                    text: "Cyber Essentials Plus v3.3.1 · Default-deny nftables · Zero telemetry · Hardware mic/camera kill-switches available in Quick Shade."
+                    text: "Cyber Essentials Plus v3.3.1 · Default-deny nftables · Zero telemetry · Wi-Fi uses a random hardware address. Camera, microphone and location switches are in quick settings."
                     color: Theme.c.muted
                     font.family: Theme.font
                     font.pixelSize: Theme.textSm
@@ -604,5 +675,16 @@ Rectangle {
                 }
             }
         }
+    }
+
+    TouchKeyboard {
+        visible: settings.page === "join"
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.bottom: parent.bottom
+        anchors.bottomMargin: 12
+        onKeyPressed: t => settings.joinPassword = (settings.joinPassword + t).slice(0, 64)
+        onBackspacePressed: settings.joinPassword = settings.joinPassword.slice(0, -1)
+        onEnterPressed: settings.joinNetwork()
     }
 }

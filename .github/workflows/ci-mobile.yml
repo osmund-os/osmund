@@ -54,6 +54,7 @@ jobs:
         run: |
           python3 core/scripts/generate-themes.py --check
           python3 os/mobile/tests/test-mobile-helpers.py
+          python3 os/mobile/tests/test-phone-session.py
           python3 os/mobile/tests/test-mobile-profiles.py
           node os/mobile/tests/test-gesture-physics.mjs
           node os/mobile/tests/test-webusb-fastboot.mjs

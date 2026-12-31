@@ -12,6 +12,7 @@ Rectangle {
     Accessible.role: Accessible.Pane
     Accessible.name: "Quick settings"
     property bool keyboardOn: false
+    property var only: []              // tiles to show, by key; empty shows them all
     property bool camOn: true
     property bool micOn: true
     property bool locOn: false
@@ -107,7 +108,7 @@ Rectangle {
                     { key: "about", icon: "info", label: "About" },
                     { key: "lock", icon: "lock", label: "Lock" },
                     { key: "session", icon: "power", label: "Power off" }
-                ]
+                ].filter(t => shade.only.length === 0 || shade.only.indexOf(t.key) >= 0)
                 delegate: Rectangle {
                     id: tile
                     required property var modelData

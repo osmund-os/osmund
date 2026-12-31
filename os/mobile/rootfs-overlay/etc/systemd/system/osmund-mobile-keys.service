@@ -7,7 +7,7 @@ Type=simple
 ExecStart=/usr/lib/osmund/osmund-mobile-keys
 Restart=always
 RestartSec=2
-MemoryMax=24M
+MemoryMax=64M
 
 [Install]
 WantedBy=multi-user.target

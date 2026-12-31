@@ -1,0 +1,13 @@
+# Ubuntu packages the phone session needs on top of the base image (one per line)
+sway
+swaybg
+foot
+wvkbd
+grim
+thunar
+adwaita-icon-theme
+librsvg2-common
+locales
+procps
+mesa-vulkan-drivers
+fonts-inter

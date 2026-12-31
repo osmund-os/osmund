@@ -15,6 +15,8 @@ Item {
     signal search()
     signal allApps()
     signal pullDown()
+    signal openApp(string id)
+    signal appLaunched()
 
     property string timeText: Qt.formatTime(new Date(), "HH:mm")
     property string dateText: Qt.formatDate(new Date(), "dddd d MMMM")
@@ -48,14 +50,29 @@ Item {
     }
 
     // Favourites first, then the most used, then by name
-    readonly property var apps: {
-        const all = DesktopEntries.applications.values.filter(a => a && !a.noDisplay);
+    readonly property var builtIn: [
+        { id: "dialer", name: "Phone", glyph: "phone" },
+        { id: "messages", name: "Messages", glyph: "chat" },
+        { id: "camera", name: "Camera", glyph: "camera" },
+        { id: "settings", name: "Settings", glyph: "settings" },
+        { id: "terminal", name: "Terminal", glyph: "terminal" },
+        { id: "files", name: "Files", glyph: "folder" },
+        { id: "about", name: "About", glyph: "info" }
+    ]
+    // OSmund's own apps first, then every installed Linux app
+    readonly property var allAppsList: {
+        const own = ["foot", "footclient", "foot-server", "thunar", "thunar-bulk-rename", "thunar-settings"];
+        const all = DesktopEntries.applications.values.filter(a => a && !a.noDisplay && own.indexOf(String(a.id).toLowerCase()) < 0);
         const favs = home.actions ? home.actions.favs : [], recent = home.actions ? home.actions.recent : ({});
         const rank = a => favs.indexOf("app:" + a.id) >= 0 ? 1e6 - favs.indexOf("app:" + a.id) : recent[a.id] ? recent[a.id].n : 0;
-        return all.slice().sort((a, b) => rank(b) - rank(a) || a.name.localeCompare(b.name)).slice(0, home.maxHomeApps);
+        return home.builtIn.concat(all.slice().sort((a, b) => rank(b) - rank(a) || a.name.localeCompare(b.name)));
     }
+    readonly property var apps: home.allAppsList.slice(0, home.maxHomeApps)
     function launch(a) {
+        if (!a) return;
+        if (a.glyph) { home.openApp(a.id); return; }
         if (home.actions) home.actions.remember(a.id);
+        home.appLaunched();
         a.execute();
     }
 
@@ -102,9 +119,13 @@ Item {
 
     MouseArea {
         anchors.fill: parent
-        property real from: 0
-        onPressed: m => { from = m.y; }
-        onReleased: m => { if (from - m.y > 60) home.allApps(); else if (m.y - from > 60) home.pullDown(); }
+        property real fromX: 0
+        property real fromY: 0
+        onPressed: m => { fromX = m.x; fromY = m.y; }
+        onReleased: m => {
+            // The shade opens only from the top status edge, which sits above this home view.
+            if (fromY >= home.height - 72 && fromY - m.y > 60) home.allApps();
+        }
     }
 
     Grid {
@@ -116,49 +137,11 @@ Item {
         rowSpacing: home.isAndroidLayout ? 8 : 10
         Repeater {
             model: home.apps
-            delegate: Item {
-                id: app
+            delegate: PhoneAppIcon {
                 required property var modelData
-                objectName: "home-app-" + modelData.id
-                Accessible.role: Accessible.Button
-                Accessible.name: modelData.name
-                Accessible.onPressAction: home.launch(modelData)
+                app: modelData
                 width: Math.floor((home.width - 24) / home.gridCols)
-                height: home.isAndroidLayout ? 86 : 96
-                Rectangle {
-                    id: plate
-                    anchors.horizontalCenter: parent.horizontalCenter
-                    width: home.isAndroidLayout ? 54 : 60
-                    height: home.isAndroidLayout ? 54 : 60
-                    radius: home.isAndroidLayout ? 27 : (home.isIosLayout ? 14 : Theme.radiusLg)
-                    color: appMa.pressed ? Theme.alpha(Theme.c.accent, Theme.pressAlpha) : Theme.alpha(Theme.c.surface, 0.82)
-                    border.width: 1
-                    border.color: appMa.pressed ? Theme.c.accent : Theme.c.border
-                    Image {
-                        id: appIcon
-                        anchors.centerIn: parent
-                        width: 40; height: 40
-                        visible: status === Image.Ready
-                        source: !app.modelData.icon ? "" : app.modelData.icon.startsWith("/") ? "file://" + app.modelData.icon : (Quickshell.iconPath(app.modelData.icon, true) || "")
-                        sourceSize.width: 120; sourceSize.height: 120
-                        fillMode: Image.PreserveAspectFit
-                        asynchronous: true
-                    }
-                    Glyph { anchors.centerIn: parent; visible: !appIcon.visible; name: "apps"; size: 28; ink: Theme.c.muted }
-                }
-                Text {
-                    anchors.top: plate.bottom
-                    anchors.topMargin: 6
-                    anchors.horizontalCenter: parent.horizontalCenter
-                    width: parent.width - 8
-                    horizontalAlignment: Text.AlignHCenter
-                    text: app.modelData.name
-                    color: Theme.c.fg
-                    font.family: Theme.font
-                    font.pixelSize: Theme.textSm
-                    elide: Text.ElideRight
-                }
-                MouseArea { id: appMa; anchors.fill: parent; onClicked: home.launch(app.modelData) }
+                onOpened: home.launch(modelData)
             }
         }
     }
@@ -177,7 +160,7 @@ Item {
     }
     ObButton {
         id: store
-        visible: home.canInstall && !home.hasStore
+        visible: home.canInstall && !home.hasStore && !androidSetup.failed
         semanticId: "get-android-apps"
         anchors.horizontalCenter: parent.horizontalCenter
         anchors.bottom: searchBox.top
@@ -195,9 +178,9 @@ Item {
         Accessible.onPressAction: home.search()
         anchors.horizontalCenter: parent.horizontalCenter
         anchors.bottom: parent.bottom
-        anchors.bottomMargin: home.isIosLayout ? 96 : 88        // clear of the dock
-        width: home.isIosLayout ? Math.min(200, parent.width - 96) : (parent.width - 48)
-        height: home.isIosLayout ? 36 : Theme.rowH
+        anchors.bottomMargin: 72        // clear of the navigation bar
+        width: home.isIosLayout ? Math.min(240, parent.width - 72) : (parent.width - 40)
+        height: home.isIosLayout ? 48 : 56
         radius: home.isIosLayout ? 18 : Theme.radiusLg
         color: Theme.alpha(Theme.c.bg, 0.86)
         border.width: 1
@@ -211,16 +194,5 @@ Item {
             Text { text: home.isIosLayout ? "Search" : "Search apps, files, settings…"; color: Theme.c.muted; font.family: Theme.font; font.pixelSize: home.isIosLayout ? Theme.textSm : Theme.text; anchors.verticalCenter: parent.verticalCenter }
         }
         MouseArea { id: searchMa; anchors.fill: parent; onClicked: home.search() }
-    }
-
-    // Bottom home gesture indicator pill (iOS / Android gesture bar in OSmund Admiralty tone)
-    Rectangle {
-        anchors.horizontalCenter: parent.horizontalCenter
-        anchors.bottom: parent.bottom
-        anchors.bottomMargin: 8
-        width: 120
-        height: 4
-        radius: 2
-        color: Theme.alpha(Theme.c.fg, 0.42)
     }
 }

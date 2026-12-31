@@ -155,6 +155,9 @@ Item {
             go(hasReader ? 5 : 6);
             if (hasReader && !fingerDone) { touches = 0; enroll.running = true; }
         }
+        else if (backend.what === "finish") {
+            message = "Setup is finished";
+        }
     }
 
     Process {

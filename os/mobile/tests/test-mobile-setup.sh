@@ -43,5 +43,10 @@ unlock 482615 && fail "old PIN still works"
 [[ -e /var/lib/osmund/setup-done && ! -e /etc/sudoers.d/osmund-setup ]] || fail "setup rights left behind"
 grep -qx 'User=sam' /etc/systemd/system/osmund-phone.service.d/user.conf
 grep -q 'restart osmund-phone.service' /tmp/systemctl
+grep -q 'stop osmund-wm-mobile.service' /tmp/systemctl
+grep -q 'enable osmund-phone.service' /tmp/systemctl
 refused create '{"name":"Eve","pin":"4826"}'
+# Finish after setup is done still leaves setup; it does not reopen it
+"$setup" finish >/dev/null || fail "finish after setup should still hand over"
+refused wifi-list ''
 echo "mobile setup: ok"

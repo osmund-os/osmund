@@ -7,7 +7,7 @@ Column {
     objectName: "pin-pad"
     property int entered: 0            // digits so far; they are never shown, only counted
     property bool busy: false
-    readonly property int keySize: 74
+    readonly property int keySize: 84
 
     signal digit(string value)
     signal backspace()
@@ -21,13 +21,13 @@ Column {
         Accessible.role: Accessible.StaticText
         Accessible.name: pad.entered + " digits entered"
         Repeater {
-            model: Math.max(4, pad.entered)
+            model: Math.max(1, pad.entered)
             delegate: Rectangle {
                 required property int index
                 readonly property bool on: index < pad.entered
-                width: 13
-                height: 13
-                radius: 6.5
+                width: 16
+                height: 16
+                radius: 8
                 color: on ? Theme.c.accent : "transparent"
                 border.width: 1.5
                 border.color: on ? Theme.c.accent : Theme.c.muted

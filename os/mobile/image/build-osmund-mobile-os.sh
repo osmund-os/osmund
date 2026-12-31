@@ -151,6 +151,7 @@ cp "${REPO_ROOT}/core/brand/svg/osmund-logo-dark.svg" \
 cp "${MOBILE_ROOT}/profiles/"*.toml "${ROOTFS_DIR}/etc/osmund/mobile/"
 cp "${REPO_ROOT}/TRUST.md" "${ROOTFS_DIR}/etc/osmund/mobile/TRUST.md"
 chmod 0755 "${ROOTFS_DIR}/usr/lib/osmund/"* 2>/dev/null || true
+chmod 0755 "${ROOTFS_DIR}/usr/lib/osmund/mobile-phone-session" 2>/dev/null || true
 
 # Pre-enable graphical Get Started GUI + mobile shell + USB gadget keeper & mask tty1 console
 mkdir -p "${ROOTFS_DIR}/etc/systemd/system/graphical.target.wants" \
@@ -160,6 +161,7 @@ ln -sf /etc/systemd/system/osmund-phone.service "${ROOTFS_DIR}/etc/systemd/syste
 ln -sf /etc/systemd/system/osmund-boot-ok.service "${ROOTFS_DIR}/etc/systemd/system/graphical.target.wants/osmund-boot-ok.service"
 ln -sf /etc/systemd/system/osmund-usb-gadget.service "${ROOTFS_DIR}/etc/systemd/system/multi-user.target.wants/osmund-usb-gadget.service"
 ln -sf /etc/systemd/system/osmund-mobile-keys.service "${ROOTFS_DIR}/etc/systemd/system/multi-user.target.wants/osmund-mobile-keys.service"
+ln -sf /etc/systemd/system/osmund-grow-root.service "${ROOTFS_DIR}/etc/systemd/system/multi-user.target.wants/osmund-grow-root.service"
 ln -sf /usr/lib/systemd/system/graphical.target "${ROOTFS_DIR}/etc/systemd/system/default.target"
 ln -sf /dev/null "${ROOTFS_DIR}/etc/systemd/system/getty@tty1.service"
 

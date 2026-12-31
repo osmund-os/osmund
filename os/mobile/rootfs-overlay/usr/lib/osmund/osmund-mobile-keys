@@ -3,15 +3,17 @@
 """OSmund Mobile Hardware Buttons & Screenshot Daemon (/dev/input/event* gpio-keys).
 
 Handles real phone hardware keys on any ARM64 Linux phone:
-  - Power + Volume Down (or Power + Volume Up): full-res PNG screenshot from /dev/fb0
-  - Power short press: screen sleep / wake toggle
+  - Power + Volume Down (or Power + Volume Up): full-res PNG screenshot, in the owner's Pictures/Screenshots
+  - Power short press: lock and turn the picture off, or turn it on again
   - Power long press (>= 4.0s): clean reboot (never stuck on a dead power button)
-  - Volume Up / Down: PipeWire / ALSA audio volume +/- 5%
+  - Volume Up / Down: volume +/- 5%, shown on screen
 """
 import datetime
 import glob
+import json
 import os
 import pathlib
+import pwd
 import select
 import struct
 import subprocess
@@ -23,7 +25,6 @@ KEY_VOLUMEUP = 115
 KEY_POWER = 116
 EVENT_FMT = "llHHi"
 EVENT_SIZE = struct.calcsize(EVENT_FMT)
-SHOT_DIR = pathlib.Path("/home/osmund/Pictures/Screenshots")
 
 
 def find_key_devices():
@@ -43,42 +44,74 @@ def find_key_devices():
     return devs
 
 
+def session_user():
+    """(name, uid, gid) of the person this phone belongs to."""
+    try:
+        p = pwd.getpwnam(pathlib.Path("/var/lib/osmund/setup-user").read_text().strip())
+    except (OSError, KeyError):
+        p = pwd.getpwnam("osmund")
+    return p
+
+
+def as_user(user, argv, runtime, timeout=8):
+    env = [f"XDG_RUNTIME_DIR={runtime}", f"HOME={user.pw_dir}"]
+    socks = sorted(p.name for p in pathlib.Path(runtime).glob("wayland-*") if not p.name.endswith(".lock"))
+    if socks:
+        env.append(f"WAYLAND_DISPLAY={socks[0]}")
+    return subprocess.run(["runuser", "-u", user.pw_name, "--", "env", *env, *argv],
+                          check=False, timeout=timeout, capture_output=True, text=True)
+
+
 def take_screenshot():
     try:
-        from PIL import Image
-        SHOT_DIR.mkdir(parents=True, exist_ok=True)
-        w, h = map(int, pathlib.Path("/sys/class/graphics/fb0/virtual_size").read_text().strip().split(","))
-        raw = pathlib.Path("/dev/fb0").read_bytes()[: w * h * 4]
-        im = Image.frombytes("RGBA", (w, h), raw, "raw", "BGRA").convert("RGB")
-        ts = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
-        out = SHOT_DIR / f"osmund-{ts}.png"
-        im.save(out)
-        try:
-            os.chown(out, 1001, 1001)
-            os.chown(SHOT_DIR, 1001, 1001)
-        except OSError:
-            pass
-        print(f"osmund-mobile-keys: screenshot saved -> {out}", flush=True)
+        user = session_user()
+        shots = pathlib.Path(user.pw_dir) / "Pictures/Screenshots"
+        out = shots / f"osmund-{datetime.datetime.now():%Y%m%d-%H%M%S}.png"
+        as_user(user, ["mkdir", "-p", str(shots)], PHONE_RUNTIME)
+        r = as_user(user, ["grim", str(out)], PHONE_RUNTIME)
+        ok = r.returncode == 0
+        tell(event="screenshot", ok=ok)
+        print(f"osmund-mobile-keys: screenshot {'saved -> ' + str(out) if ok else 'failed: ' + r.stderr.strip()}", flush=True)
     except Exception as exc:
         print(f"osmund-mobile-keys: screenshot failed: {exc}", flush=True)
 
 
-def toggle_screen_blank():
-    blank_p = pathlib.Path("/sys/class/graphics/fb0/blank")
-    try:
-        cur = blank_p.read_text().strip()
-        nxt = "0" if cur != "0" else "1"
-        blank_p.write_text(nxt + "\n")
-        print(f"osmund-mobile-keys: screen blank -> {nxt}", flush=True)
-    except OSError as exc:
-        print(f"osmund-mobile-keys: blank toggle skipped: {exc}", flush=True)
+# What the buttons did, for the shell to act on: it locks, turns the picture off, and shows volume.
+RUN = pathlib.Path("/run/osmund")
+STATE = RUN / "buttons.json"
+PHONE_RUNTIME = "/run/osmund-phone"
+state = {"seq": 0, "screen_off": False}
+
+
+def tell(**what):
+    # From the clock, so it still rises after this service restarts
+    state.update(what, seq=max(state["seq"] + 1, int(time.time() * 1000)))
+    RUN.mkdir(parents=True, exist_ok=True)
+    # Written in place: the shell watches this file, and a replaced file ends its watch
+    STATE.write_text(json.dumps(state) + "\n")
+
+
+def toggle_screen():
+    """Off locks as well, so waking always lands on the lock screen."""
+    tell(event="power", screen_off=not state["screen_off"])
+    print(f"osmund-mobile-keys: screen {'off and locked' if state['screen_off'] else 'on'}", flush=True)
 
 
 def adjust_volume(delta):
-    try:
-        subprocess.run(["wpctl", "set-volume", "@DEFAULT_AUDIO_SINK@", delta], check=False, timeout=2)
-    except Exception:
-        pass
+    global volume
+    volume = max(0, min(100, volume + delta))
+    speaker = pathlib.Path("/proc/asound/cards").exists()
+    if speaker:
+        user = session_user()
+        try:
+            as_user(user, ["wpctl", "set-volume", "@DEFAULT_AUDIO_SINK@", f"{volume}%"], f"/run/user/{user.pw_uid}", 2)
+        except subprocess.TimeoutExpired:
+            speaker = False
+    tell(event="volume", volume=volume, speaker=speaker)
+    print(f"osmund-mobile-keys: volume {volume}%{'' if speaker else ' (no sound device)'}", flush=True)
+
+
+volume = 50
 
 
 def main():
@@ -88,6 +121,12 @@ def main():
         while True:
             time.sleep(60)
     print(f"osmund-mobile-keys: listening on {len(fds)} hardware key device(s)", flush=True)
+    try:
+        # A restart of this service must not turn a dark screen back on
+        state["screen_off"] = json.loads(STATE.read_text()).get("screen_off") is True
+    except (OSError, ValueError):
+        pass
+    tell(event="start")
     pressed = set()
     power_down_at = None
     combo_used = False
@@ -104,6 +143,13 @@ def main():
                 data = os.read(fd, EVENT_SIZE * 16)
             except BlockingIOError:
                 continue
+            except OSError:
+                # That input device has gone. The others still work.
+                fds.remove(fd)
+                os.close(fd)
+                if not fds:
+                    raise
+                continue
             for off in range(0, len(data) - (len(data) % EVENT_SIZE), EVENT_SIZE):
                 _, _, etype, code, val = struct.unpack_from(EVENT_FMT, data, off)
                 if etype != EV_KEY:
@@ -117,14 +163,14 @@ def main():
                         combo_used = True
                         take_screenshot()
                     elif code == KEY_VOLUMEUP and KEY_POWER not in pressed:
-                        adjust_volume("5%+")
+                        adjust_volume(5)
                     elif code == KEY_VOLUMEDOWN and KEY_POWER not in pressed:
-                        adjust_volume("5%-")
+                        adjust_volume(-5)
                 elif val == 0:  # release
                     pressed.discard(code)
                     if code == KEY_POWER:
                         if power_down_at is not None and not combo_used and (now - power_down_at) < 1.5:
-                            toggle_screen_blank()
+                            toggle_screen()
                         power_down_at = None
                         combo_used = False
 

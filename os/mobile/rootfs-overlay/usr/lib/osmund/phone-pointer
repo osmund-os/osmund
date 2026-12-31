@@ -1,0 +1,62 @@
+#!/usr/bin/python3
+# SPDX-License-Identifier: MIT
+"""Give the phone's seat a pointer, so touch reaches programs that only know a mouse.
+
+The compositor turns a finger into pointer events for such programs (OSmund's own shell is one), but
+they only listen once a pointer exists, and a phone has none. This holds an idle virtual pointer open
+for as long as the session lives.
+"""
+import os
+import socket
+import struct
+import sys
+
+
+def message(obj, opcode, *args):
+    body = b""
+    for a in args:
+        if isinstance(a, str):
+            raw = a.encode() + b"\0"
+            body += struct.pack("<I", len(raw)) + raw + b"\0" * (-len(raw) % 4)
+        else:
+            body += struct.pack("<I", a)
+    return struct.pack("<II", obj, (len(body) + 8) << 16 | opcode) + body
+
+
+def events(sock):
+    """Yields (object, opcode, body) until the compositor goes away."""
+    buf = b""
+    while data := sock.recv(65536):
+        buf += data
+        while len(buf) >= 8:
+            obj, head = struct.unpack_from("<II", buf)
+            size = head >> 16
+            if len(buf) < size:
+                break
+            yield obj, head & 0xFFFF, buf[8:size]
+            buf = buf[size:]
+
+
+def main():
+    sock = socket.socket(socket.AF_UNIX)
+    sock.connect(os.path.join(os.environ["XDG_RUNTIME_DIR"], os.environ["WAYLAND_DISPLAY"]))
+    display, registry, listed, manager, pointer = 1, 2, 3, 4, 5
+    sock.sendall(message(display, 1, registry) + message(display, 0, listed))
+    found = None
+    for obj, opcode, body in events(sock):
+        if obj == registry and opcode == 0:
+            name, length = struct.unpack_from("<II", body)
+            if body[8:8 + length - 1] == b"zwlr_virtual_pointer_manager_v1":
+                found = name
+        elif obj == listed:
+            if found is None:
+                sys.exit("phone-pointer: this compositor has no virtual pointer")
+            # Seat 0 (none named) means the compositor's own seat
+            sock.sendall(message(registry, 0, found, "zwlr_virtual_pointer_manager_v1", 1, manager)
+                         + message(manager, 0, 0, pointer))
+        elif obj == display and opcode == 0:
+            sys.exit(f"phone-pointer: refused: {body[12:].rstrip(bytes(1)).decode(errors='replace')}")
+
+
+if __name__ == "__main__":
+    main()
