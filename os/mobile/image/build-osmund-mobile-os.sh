@@ -186,6 +186,8 @@ ln -sf /etc/systemd/system/osmund-touch.service "${ROOTFS_DIR}/etc/systemd/syste
 ln -sf /etc/systemd/system/osmund-boot-ok.service "${ROOTFS_DIR}/etc/systemd/system/graphical.target.wants/osmund-boot-ok.service"
 ln -sf /etc/systemd/system/osmund-usb-gadget.service "${ROOTFS_DIR}/etc/systemd/system/multi-user.target.wants/osmund-usb-gadget.service"
 ln -sf /etc/systemd/system/osmund-mobile-keys.service "${ROOTFS_DIR}/etc/systemd/system/multi-user.target.wants/osmund-mobile-keys.service"
+mkdir -p "${ROOTFS_DIR}/etc/systemd/system/timers.target.wants"
+ln -sf /etc/systemd/system/osmund-battery.timer "${ROOTFS_DIR}/etc/systemd/system/timers.target.wants/osmund-battery.timer"
 ln -sf /etc/systemd/system/osmund-clock-wake.path "${ROOTFS_DIR}/etc/systemd/system/multi-user.target.wants/osmund-clock-wake.path"
 mkdir -p "${ROOTFS_DIR}/etc/systemd/system/sockets.target.wants"
 ln -sf /etc/systemd/system/osmund-apps.socket "${ROOTFS_DIR}/etc/systemd/system/sockets.target.wants/osmund-apps.socket"

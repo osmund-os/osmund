@@ -359,6 +359,7 @@ ShellRoot {
         return /NR|5G/.test(t) ? "5G" : /LTE/.test(t) ? "4G" : /UMTS|HSPA|HSDPA|HSUPA/.test(t) ? "3G" : /GSM|EDGE|GPRS/.test(t) ? "2G" : "";
     }
     property int battery: -1
+    property int batterySaid: 0
     property bool charging: false
     Process {
         id: batteryProc
@@ -369,6 +370,10 @@ ShellRoot {
             const w = batteryOut.text.trim().split("\n"), n = parseInt(w[0]);
             root.battery = isNaN(n) ? -1 : n;
             root.charging = w[1] === "Charging" || w[1] === "Full";
+            // Said once at each step down, and again after it has charged
+            const step = root.battery < 0 || root.charging ? 0 : root.battery <= 3 ? 3 : root.battery <= 5 ? 2 : root.battery <= 15 ? 1 : 0;
+            if (step > root.batterySaid) root.say(step === 3 ? "Battery " + root.battery + "%. The phone turns itself off soon" : "Battery " + root.battery + "%. Plug it in");
+            root.batterySaid = step;
         }
     }
     Process {
