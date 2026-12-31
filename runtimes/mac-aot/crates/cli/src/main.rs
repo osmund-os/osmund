@@ -1177,13 +1177,22 @@ fn cmd_exec(args: &[String]) -> Result<(), String> {
             HostSymbolKind::Win64Fn
         }
 
+        fn ensure_win_abi_init() {
+            static ONCE: std::sync::OnceLock<()> = std::sync::OnceLock::new();
+            ONCE.get_or_init(|| {
+                let _ = abi_host::symbol_table();
+                let _ = obuntu_bridge_appkit::init_appkit_classes();
+            });
+        }
+
         fn win_resolve_host_symbol(sym: &str) -> Option<(usize, HostSymbolKind)> {
+            ensure_win_abi_init();
             abi_host::resolve_symbol(sym).map(|addr| (addr, classify_win_host_symbol(sym)))
         }
 
         fn win_init_runtime() {
-            let _ = abi_host::symbol_table();
-            let _ = obuntu_bridge_appkit::init_appkit_classes();
+            // Lazy: initialized on first host ABI symbol lookup or ObjC image registration
+            // so pure-POSIX macOS CLI binaries pay 0 ms for AppKit/Metal/Foundation init.
         }
 
         fn win_register_objc_image(
@@ -1192,6 +1201,7 @@ fn cmd_exec(args: &[String]) -> Result<(), String> {
             secs: &[(String, String, u64, u64)],
             img_path: &Path,
         ) {
+            ensure_win_abi_init();
             let path_str = img_path.display().to_string();
             obuntu_abi_objc::introspection::register_image_path(lo, hi, &path_str);
             let mapped: Vec<obuntu_abi_objc::macho_init::MachoSection> = secs

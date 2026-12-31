@@ -3576,6 +3576,32 @@ fn save_win_aot_cache(cache_file: &Path, native_text: &[u8], pc_map_offsets: &[u
     }
 }
 
+/// Fast prefix check so pure-POSIX ARM64 CLI binaries (e.g. `jq`) skip eager 16,800-symbol
+/// Apple framework/AppKit initialization when binding GOT slots.
+#[inline]
+fn is_likely_host_data_symbol(raw: &str) -> bool {
+    raw.starts_with("_OBJC_")
+        || raw.starts_with("_kCF")
+        || raw.starts_with("_kCG")
+        || raw.starts_with("_kCT")
+        || raw.starts_with("_kUT")
+        || raw.starts_with("_kSec")
+        || raw.starts_with("_kCV")
+        || raw.starts_with("_kCM")
+        || raw.starts_with("_kCI")
+        || raw.starts_with("_kCA")
+        || raw.starts_with("_kMTL")
+        || raw.starts_with("_kIO")
+        || raw.starts_with("_kAudio")
+        || raw.starts_with("_kAX")
+        || raw.starts_with("__dispatch_")
+        || raw.starts_with("__NSConcrete")
+        || raw.starts_with("___CFConstant")
+        || raw.starts_with("___os_log")
+        || raw.starts_with("_NS")
+        || matches!(raw, "_optarg" | "_optind" | "_opterr" | "_optopt")
+}
+
 fn load_or_translate_win_arm64_aot(
     text_slice: &[u8],
     text_addr: u64,
@@ -3883,13 +3909,21 @@ pub fn run_macho_binary_with_hooks(
                             unsafe { *(m.base.add(off) as *mut u64) = live_va.wrapping_add(b.addend as u64); }
                         } else if let Some(&daddr) = data_addrs.get(b.symbol.as_str()) {
                             unsafe { *(m.base.add(off) as *mut u64) = daddr.wrapping_add(b.addend as u64); }
-                        } else if let Some((haddr, HostSymbolKind::Data)) =
-                            hooks.and_then(|h| (h.resolve_symbol)(&b.symbol))
+                        } else if is_likely_host_data_symbol(&b.symbol)
+                            && hooks
+                                .and_then(|h| (h.resolve_symbol)(&b.symbol))
+                                .is_some_and(|(haddr, kind)| {
+                                    if kind == HostSymbolKind::Data {
+                                        unsafe {
+                                            *(m.base.add(off) as *mut u64) =
+                                                (haddr as u64).wrapping_add(b.addend as u64);
+                                        }
+                                        true
+                                    } else {
+                                        false
+                                    }
+                                })
                         {
-                            unsafe {
-                                *(m.base.add(off) as *mut u64) =
-                                    (haddr as u64).wrapping_add(b.addend as u64);
-                            }
                         } else {
                             let idx = intern(&b.symbol);
                             let synth = SYNTH_IMPORT_BASE + (idx as u64) * 8;
