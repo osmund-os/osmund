@@ -250,13 +250,13 @@ fn build_findings(s: &SecurityCenterSummary) -> Vec<Finding> {
             id: "explorer_free",
             area: AreaId::Privacy,
             state: if s.explorer_free { FindingState::Ok } else { FindingState::Action },
-            title: "Explorer-Free Obuntu shell".into(),
+            title: "Explorer-Free OSmund shell".into(),
             text: if s.explorer_free {
-                "explorer.exe is not running (0 MB RAM); Obuntu native Rust shell is active.".into()
+                "explorer.exe is not running (0 MB RAM); OSmund native Rust shell is active.".into()
             } else {
-                "explorer.exe is still running alongside Obuntu.".into()
+                "explorer.exe is still running alongside OSmund.".into()
             },
-            why: "Running Obuntu without explorer.exe reclaims ~220-1200 MB of idle desktop RAM.".into(),
+            why: "Running OSmund without explorer.exe reclaims ~220-1200 MB of idle desktop RAM.".into(),
             fix_args: if s.explorer_free { None } else { Some(vec!["shell", "replace", "--kill-waste"]) },
         },
         Finding {

@@ -440,7 +440,7 @@ pub fn run_wallpaper() -> Result<(), String> {
         let hwnd = CreateWindowExW(
             WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW,
             class_name.as_ptr(),
-            to_wide("Obuntu Wallpaper").as_ptr(),
+            to_wide("OSmund Wallpaper").as_ptr(),
             WS_POPUP | WS_VISIBLE,
             vx,
             vy,
