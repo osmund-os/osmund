@@ -675,6 +675,67 @@ class OsmundWindowsTests(unittest.TestCase):
         self.assertIn("wm_candidates", shell_rs)
         self.assertIn("shell_candidates", shell_rs)
 
+    def test_windows_shell_user_visible_titles_use_osmund_brand(self) -> None:
+        shell_root = OS_WIN_ROOT / "rust/obuntu-win/obuntu-win-shell/src"
+        sources = {
+            name: (shell_root / name).read_text(encoding="utf-8")
+            for name in (
+                "win_shell.rs",
+                "main.rs",
+                "setup_app.rs",
+                "security_center.rs",
+                "wallpaper.rs",
+                "snip.rs",
+            )
+        }
+        combined = "\n".join(sources.values())
+        for stale in (
+            '"Obuntu Launcher"',
+            '"Obuntu Dock"',
+            '"Obuntu Clipboard"',
+            '"Obuntu Clipboard (',
+            '"Obuntu Notes',
+            '"Obuntu Shortcuts"',
+            '"Obuntu Switcher"',
+            '"Obuntu Window Switcher',
+            '"Obuntu AI Control"',
+            '"Obuntu OSD"',
+            '"Obuntu Wallpaper"',
+            '"Obuntu Capture"',
+            '"Obuntu Session & Power',
+            "Open Obuntu Flea",
+            "Obuntu Notes & Scratchpad",
+            "Explorer-Free Obuntu",
+            "alongside Obuntu",
+            "Hot-Swap Obuntu",
+            "Obuntu / Flea",
+        ):
+            self.assertNotIn(stale, combined, f"stale user-visible Windows shell brand: {stale}")
+        for required in (
+            '"OSmund Launcher"',
+            '"OSmund Dock"',
+            '"OSmund Clipboard"',
+            '"OSmund Notes',
+            '"OSmund Shortcuts"',
+            '"OSmund Switcher"',
+            '"OSmund AI Control"',
+            '"OSmund OSD"',
+            '"OSmund Wallpaper"',
+            '"OSmund Capture"',
+            "OSmund Notes & Scratchpad",
+        ):
+            self.assertIn(required, combined, f"missing OSmund Windows shell title: {required}")
+        # Internal class, mutex, and CLI names stay backward-compatible.
+        self.assertIn("ObuntuPaletteClass", sources["win_shell.rs"])
+        self.assertIn("ObuntuDockClass", sources["win_shell.rs"])
+        self.assertIn("ObuntuClipClass", sources["win_shell.rs"])
+        self.assertIn("ObuntuNotesClass", sources["win_shell.rs"])
+        self.assertIn("ObuntuCheatClass", sources["win_shell.rs"])
+        self.assertIn("--clipboard", sources["main.rs"])
+        self.assertIn("--notes", sources["main.rs"])
+        self.assertIn("--cheatsheet", sources["main.rs"])
+        self.assertIn("obuntu-win-shell.exe", sources["setup_app.rs"])
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

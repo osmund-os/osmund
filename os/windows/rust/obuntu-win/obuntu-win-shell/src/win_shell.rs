@@ -2938,7 +2938,7 @@ pub fn run_palette() -> Result<(), String> {
         CreateWindowExW(
             WS_EX_TOPMOST | WS_EX_TOOLWINDOW,
             class_name.as_ptr(),
-            to_wide("Obuntu Launcher").as_ptr(),
+            to_wide("OSmund Launcher").as_ptr(),
             WS_POPUP | WS_VISIBLE,
             x,
             y,
@@ -4191,7 +4191,7 @@ pub fn run_dock() -> Result<(), String> {
         CreateWindowExW(
             WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
             class_name.as_ptr(),
-            to_wide("Obuntu Dock").as_ptr(),
+            to_wide("OSmund Dock").as_ptr(),
             WS_POPUP | WS_VISIBLE,
             dock_x,
             dock_y,
@@ -4657,13 +4657,13 @@ unsafe extern "system" fn clip_wnd_proc(
                     SetTextColor(hdc, hex_to_colorref(if total_secrets > 0 { &c.red } else { &c.accent2 }));
                     let hdr = if total_secrets > 0 {
                         format!(
-                            "Obuntu Clipboard ({} RAM-only items, Cloud OFF) — {} secret(s) detected!",
+                            "OSmund Clipboard ({} RAM-only items, Cloud OFF) — {} secret(s) detected!",
                             st.entries.len(),
                             total_secrets
                         )
                     } else {
                         format!(
-                            "Obuntu Clipboard ({} RAM-only items, Cloud Sync OFF)",
+                            "OSmund Clipboard ({} RAM-only items, Cloud Sync OFF)",
                             st.entries.len()
                         )
                     };
@@ -4750,7 +4750,7 @@ pub fn run_clipboard_overlay() -> Result<(), String> {
         selected: 0,
         status: "RAM-only history".into(),
     }));
-    run_centered_popup("ObuntuClipClass", "Obuntu Clipboard", 620, 380, clip_wnd_proc, &theme)
+    run_centered_popup("ObuntuClipClass", "OSmund Clipboard", 620, 380, clip_wnd_proc, &theme)
 }
 
 // ============================================================================
@@ -4827,7 +4827,7 @@ unsafe extern "system" fn switcher_wnd_proc(
                     SelectObject(hdc, f_hdr as _);
                     SetTextColor(hdc, hex_to_colorref(&c.accent2));
                     let mut hrc = RECT { left: 14, top: 10, right: rc.right - 14, bottom: 34 };
-                    let hw = to_wide("Obuntu Window Switcher (Workspaces 1-9)");
+                    let hw = to_wide("OSmund Window Switcher (Workspaces 1-9)");
                     DrawTextW(hdc, hw.as_ptr(), -1, &mut hrc, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
 
                     SelectObject(hdc, f_row as _);
@@ -4873,7 +4873,7 @@ pub fn run_switcher_overlay() -> Result<(), String> {
         windows,
         selected: 0,
     }));
-    run_centered_popup("ObuntuSwitcherClass", "Obuntu Switcher", 540, 360, switcher_wnd_proc, &theme)
+    run_centered_popup("ObuntuSwitcherClass", "OSmund Switcher", 540, 360, switcher_wnd_proc, &theme)
 }
 
 fn run_centered_popup(
@@ -4976,7 +4976,7 @@ fn save_notes_now(hwnd: HWND) {
             Ok(_) => st.status = format!("Saved {} ({} bytes)", st.path.display(), text.len()),
             Err(e) => st.status = format!("Save failed: {e}"),
         }
-        let title = to_wide(&format!("Obuntu Notes — {}", st.path.display()));
+        let title = to_wide(&format!("OSmund Notes — {}", st.path.display()));
         unsafe { SetWindowTextW(hwnd, title.as_ptr()) };
         unsafe { InvalidateRect(hwnd, std::ptr::null(), 0) };
     }
@@ -5071,7 +5071,7 @@ pub fn run_notes_overlay(file: Option<PathBuf>) -> Result<(), String> {
     let theme = load_active_theme(Some(&cur_dir));
     let path = file.unwrap_or_else(|| default_state_root().join("notes.md"));
     let initial = std::fs::read_to_string(&path)
-        .unwrap_or_else(|_| "# Obuntu Scratchpad\n\nWrite quick notes here — auto-saved locally.\n".into())
+        .unwrap_or_else(|_| "# OSmund Scratchpad\n\nWrite quick notes here — auto-saved locally.\n".into())
         .replace('\n', "\r\n");
 
     let bg_brush = unsafe { CreateSolidBrush(hex_to_colorref(&theme.colors.surface)) };
@@ -5095,7 +5095,7 @@ pub fn run_notes_overlay(file: Option<PathBuf>) -> Result<(), String> {
         CreateWindowExW(
             0,
             class_name.as_ptr(),
-            to_wide(&format!("Obuntu Notes — {}", path.display())).as_ptr(),
+            to_wide(&format!("OSmund Notes — {}", path.display())).as_ptr(),
             WS_OVERLAPPEDWINDOW | WS_VISIBLE,
             180,
             100,
@@ -5203,9 +5203,9 @@ static CHEAT_THEME: OnceLock<Theme> = OnceLock::new();
 const SHORTCUT_ROWS: &[(&str, &str)] = &[
     ("Alt + Space", "Command Palette, 27 Themes & =calc"),
     ("Alt + B", "Launch Chosen Web Browser (non-Edge)"),
-    ("Alt + E", "Open Obuntu Flea File Manager & Image Viewer"),
+    ("Alt + E", "Open Flea File Manager & Image Viewer"),
     ("Alt + Enter", "Open Terminal"),
-    ("Alt + Shift + N", "Obuntu Notes & Scratchpad (replaces Notepad)"),
+    ("Alt + Shift + N", "OSmund Notes & Scratchpad (replaces Notepad)"),
     ("Alt + Shift + P", "Performance & Process Killer (replaces TaskMgr)"),
     ("Alt + Shift + V", "Clipboard Privacy & Offline Secret Redactor"),
     ("Alt + Shift + C", "RAM-Only Screenshot (replaces Snipping Tool)"),
@@ -5299,7 +5299,7 @@ pub fn run_cheatsheet_overlay() -> Result<(), String> {
     let cur_dir = default_state_root().join("current");
     let theme = load_active_theme(Some(&cur_dir));
     let _ = CHEAT_THEME.set(theme.clone());
-    run_centered_popup("ObuntuCheatClass", "Obuntu Shortcuts", 640, 512, cheat_wnd_proc, &theme)
+    run_centered_popup("ObuntuCheatClass", "OSmund Shortcuts", 640, 512, cheat_wnd_proc, &theme)
 }
 
 // ============================================================================
@@ -5411,7 +5411,7 @@ unsafe extern "system" fn power_wnd_proc(
                 SelectObject(hdc, f_hdr as _);
                 SetTextColor(hdc, hex_to_colorref(&c.accent2));
                 let mut hrc = RECT { left: 16, top: 12, right: rc.right - 16, bottom: 40 };
-                let hw = to_wide("Obuntu Session & Power  (1–5, R, Esc)");
+                let hw = to_wide("OSmund Session & Power  (1–5, R, Esc)");
                 DrawTextW(hdc, hw.as_ptr(), -1, &mut hrc, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
 
                 let baseline_pending = load_cached_update_state(&default_state_root())
@@ -5619,7 +5619,7 @@ unsafe extern "system" fn ai_panel_wnd_proc(
                     SelectObject(hdc, f_hdr as _);
                     SetTextColor(hdc, hex_to_colorref(&c.accent2));
                     let mut hrc = RECT { left: 16, top: 12, right: rc.right - 16, bottom: 38 };
-                    let hw = to_wide("Obuntu AI Control & Local MCP  (Alt+Shift+Esc = Emergency Stop)");
+                    let hw = to_wide("OSmund AI Control & Local MCP  (Alt+Shift+Esc = Emergency Stop)");
                     DrawTextW(hdc, hw.as_ptr(), -1, &mut hrc, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
 
                     let rows = [
@@ -5689,7 +5689,7 @@ pub fn run_ai_overlay() -> Result<(), String> {
         status_line: "Press 1/2/3/P/S/W/M/L or Esc to close".into(),
     }));
     refresh_ai_panel();
-    run_centered_popup("ObuntuAiPanelClass", "Obuntu AI Control", 560, 424, ai_panel_wnd_proc, &theme)
+    run_centered_popup("ObuntuAiPanelClass", "OSmund AI Control", 560, 424, ai_panel_wnd_proc, &theme)
 }
 
 // ============================================================================
@@ -5757,7 +5757,7 @@ unsafe extern "system" fn updates_panel_wnd_proc(
                                 .args(["update", "--obuntu-only"])
                                 .creation_flags(CREATE_NO_WINDOW)
                                 .spawn();
-                            st.status_line = "Running atomic NTFS hot-swap for Obuntu & Flea binaries...".into();
+                            st.status_line = "Running atomic NTFS hot-swap for OSmund & Flea binaries...".into();
                         }
                         0x43 => {
                             // C: Re-check all layers
@@ -5839,21 +5839,21 @@ unsafe extern "system" fn updates_panel_wnd_proc(
                             (format!("Defender Live:    {}", s.live_layers.defender.summary), &c.green),
                             (format!("Apps (winget):    {}", s.live_layers.apps_winget.summary), &c.fg),
                             (format!("Store / MSIX:     {}", s.live_layers.msix_store.summary), &c.fg),
-                            (format!("Obuntu / Flea:    {}", s.live_layers.obuntu_binaries.summary), &c.cyan),
+                            (format!("OSmund / Flea:    {}", s.live_layers.obuntu_binaries.summary), &c.cyan),
                             (format!("WUA Zero-Reboot:  {}", s.live_layers.wua_non_reboot.summary), &c.fg),
                             (hp_line, &c.muted),
                             (kb_line, if s.kernel_baseline.reboot_required { &c.yellow } else { &c.green }),
                             (sla_line, if s.ceplus_sla.compliant { &c.green } else { &c.red }),
                             ("[L] Live-Patch All (0 Reboots)   [A] Live-Patch + Cycle Running Apps".into(), &c.accent2),
-                            ("[S] Stage Win Updates   [O] Hot-Swap Obuntu   [C] Re-Check   [R/U] Commit".into(), &c.muted),
+                            ("[S] Stage Win Updates   [O] Hot-Swap OSmund   [C] Re-Check   [R/U] Commit".into(), &c.muted),
                         ]
                     } else {
                         vec![
                             ("No cached update snapshot yet — press [C] to scan all 6 live layers.".into(), &c.fg),
-                            ("[L] Live-Patch All Now (0 Reboots: Defender, winget, MSIX, Obuntu, WUA)".into(), &c.cyan),
+                            ("[L] Live-Patch All Now (0 Reboots: Defender, winget, MSIX, OSmund, WUA)".into(), &c.cyan),
                             ("[A] Live-Patch + Gracefully Cycle Locked Running Apps & Relaunch".into(), &c.fg),
                             ("[S] Hot-Stage Windows Updates Silently on Disk (0 Reboots)".into(), &c.fg),
-                            ("[O] Atomic NTFS Hot-Swap Obuntu & Flea Binaries (No Explorer Flash)".into(), &c.fg),
+                            ("[O] Atomic NTFS Hot-Swap OSmund & Flea Binaries (No Explorer Flash)".into(), &c.fg),
                             ("[R] Commit Staged Kernel Baseline & Restart   [U] Commit & Shut Down".into(), &c.yellow),
                         ]
                     };
@@ -6000,7 +6000,7 @@ pub fn run_osd_toast(text: &str) -> Result<(), String> {
         text: text.trim().to_string(),
     });
     let cls_w = to_wide("ObuntuOsdClass");
-    let title_w = to_wide("Obuntu OSD");
+    let title_w = to_wide("OSmund OSD");
     unsafe {
         let hinst = GetModuleHandleW(std::ptr::null());
         let wc = WNDCLASSW {
