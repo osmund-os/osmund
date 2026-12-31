@@ -718,7 +718,7 @@ impl obuntu_win_core::morphglass_win::MorphGlassWmAdapter for Win32MorphGlassAda
             return Ok(());
         }
         let target = obuntu_win_core::morphglass_win::screen_to_rect(rect);
-        let adj = adjust_for_dwm_frame(hwnd, target);
+        let adj = unsafe { adjust_for_dwm_frame(hwnd, target) };
         IS_APPLYING.store(true, Ordering::SeqCst);
         unsafe {
             SetWindowPos(
@@ -742,7 +742,7 @@ impl obuntu_win_core::morphglass_win::MorphGlassWmAdapter for Win32MorphGlassAda
         }
         IS_APPLYING.store(true, Ordering::SeqCst);
         unsafe {
-            ShowWindow(hwnd, if minimized { SW_HIDE } else { SW_SHOWNOACTIVATE });
+            ShowWindowAsync(hwnd, if minimized { SW_HIDE } else { SW_SHOW });
         }
         IS_APPLYING.store(false, Ordering::SeqCst);
         Ok(())
@@ -755,8 +755,7 @@ impl obuntu_win_core::morphglass_win::MorphGlassWmAdapter for Win32MorphGlassAda
 }
 
 fn sync_morphglass_visible_windows(rt: &mut WmRuntime) {
-    let ws = rt.manager.active_workspace;
-    let ids = rt.manager.windows_on(ws).to_vec();
+    let ids = rt.manager.active_workspace_windows();
     let mut visible = Vec::with_capacity(ids.len());
     for wid in ids {
         if rt.minimized_ids.contains(&wid) {
