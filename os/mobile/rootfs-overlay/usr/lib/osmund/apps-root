@@ -1,0 +1,44 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# The part of `apps` that runs as root, one connection at a time (osmund-apps.socket). It takes an app's
+# name, never a package or a path, and decides for itself what may go.
+set -u
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin DEBIAN_FRONTEND=noninteractive LC_ALL=C
+say() { printf '{"%s":%s,"how":"%s","why":"%s"}\n' "$1" "$2" "${3:-}" "${4:-}"; exit 0; }
+IFS=' ' read -r -t 5 what id rest || exit 0
+[[ $what == can || $what == remove ]] && [[ $id =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,80}$ ]] && [[ -z $rest ]] || say ok false "" "Not an app"
+key=can; [[ $what == remove ]] && key=ok
+file=/usr/share/applications/$id.desktop
+[[ -f $file && ! -L $file ]] || say $key false "" "No such app"
+package=$(dpkg-query -S "$file" 2>/dev/null | cut -d: -f1 | head -n1)
+
+if [[ -n $package ]]; then
+  # What the phone needs, by name. Firefox is an app like any other, but web apps run in it.
+  if [[ $package != firefox ]] && grep -qxF "$package" /usr/share/osmund/mobile/system-packages 2>/dev/null; then
+    say $key false "" "It is part of OSmund"
+  fi
+  if [[ $package == firefox ]] && grep -qs '^Exec=/usr/lib/osmund/phone-\(webapp\|t3code\)' /usr/share/applications/*.desktop; then
+    say $key false "" "T3 Code and X run in Firefox"
+  fi
+  # Nothing else may go with it but its own parts, such as its languages
+  gone=$(apt-get -s remove -- "$package" 2>/dev/null | awk '$1 == "Remv" { print $2 }')
+  [[ -n $gone ]] || say $key false "" "It can't be removed"
+  while read -r one; do
+    [[ $one == "$package" || $one == "$package"-* ]] || say $key false "" "Other parts of the phone need it"
+  done <<< "$gone"
+  [[ $what == can ]] && say can true uninstall
+  apt-get -y -q remove -- "$package" >/dev/null 2>&1 && [[ ! -e $file ]] && say ok true
+  say ok false "" "It could not be uninstalled"
+fi
+
+# An app that lives in a folder of its own under /opt
+program=$(sed -n 's/^Exec=\([^ ]*\).*/\1/p' "$file" | head -n1)
+if [[ $program =~ ^/opt/([A-Za-z0-9][A-Za-z0-9._-]*)/ ]]; then
+  folder=/opt/${BASH_REMATCH[1]}
+  [[ -d $folder && ! -L $folder ]] || say $key false "" "It can't be removed"
+  dpkg-query -S "$folder" >/dev/null 2>&1 && say $key false "" "Other parts of the phone need it"
+  [[ $what == can ]] && say can true uninstall
+  rm -rf --one-file-system -- "$folder" && rm -f -- "$file" && say ok true
+  say ok false "" "It could not be uninstalled"
+fi
+say $key false "" "It is part of OSmund"

@@ -22,3 +22,4 @@ wireplumber
 alsa-utils
 alsa-ucm-conf
 iputils-ping
+socat

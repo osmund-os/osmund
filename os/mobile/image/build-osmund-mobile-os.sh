@@ -181,6 +181,8 @@ ln -sf /etc/systemd/system/osmund-boot-ok.service "${ROOTFS_DIR}/etc/systemd/sys
 ln -sf /etc/systemd/system/osmund-usb-gadget.service "${ROOTFS_DIR}/etc/systemd/system/multi-user.target.wants/osmund-usb-gadget.service"
 ln -sf /etc/systemd/system/osmund-mobile-keys.service "${ROOTFS_DIR}/etc/systemd/system/multi-user.target.wants/osmund-mobile-keys.service"
 ln -sf /etc/systemd/system/osmund-clock-wake.path "${ROOTFS_DIR}/etc/systemd/system/multi-user.target.wants/osmund-clock-wake.path"
+mkdir -p "${ROOTFS_DIR}/etc/systemd/system/sockets.target.wants"
+ln -sf /etc/systemd/system/osmund-apps.socket "${ROOTFS_DIR}/etc/systemd/system/sockets.target.wants/osmund-apps.socket"
 ln -sf /etc/systemd/system/osmund-grow-root.service "${ROOTFS_DIR}/etc/systemd/system/multi-user.target.wants/osmund-grow-root.service"
 ln -sf /usr/lib/systemd/system/graphical.target "${ROOTFS_DIR}/etc/systemd/system/default.target"
 ln -sf /dev/null "${ROOTFS_DIR}/etc/systemd/system/getty@tty1.service"

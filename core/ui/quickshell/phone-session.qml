@@ -66,8 +66,11 @@ ShellRoot {
         if (id === "") { root.sheet = { kind: "home", id: "", title: "Home screen", items: [ { id: "add", name: "Add apps", icon: "plus" }, { id: "settings", name: "Settings", icon: "settings" }, { id: "usual", name: "Put the usual apps back", icon: "restart" } ] }; return; }
         const app = home.appNamed(id), there = home.onHome(id);
         if (!app) return;
+        // Our own apps stay
+        const gone = app.glyph || app.own ? [] : [ { id: "uninstall", name: "Uninstall", icon: "trash", danger: true } ];
         root.sheet = { kind: "app", id: id, title: app.name, items: there && root.panel === "" ? [ { id: "open", name: "Open", icon: "apps" }, { id: "move", name: "Move", icon: "move" }, { id: "remove", name: "Remove from home", icon: "minus" } ]
             : there ? [ { id: "open", name: "Open", icon: "apps" }, { id: "remove", name: "Remove from home", icon: "minus" } ] : [ { id: "open", name: "Open", icon: "apps" }, { id: "addone", name: "Add to home", icon: "plus" } ] };
+        root.sheet = Object.assign({}, root.sheet, { items: root.sheet.items.concat(gone) });
     }
     function say(words) { root.hudLevel = -1; root.hudOpens = ""; root.hudText = words; hudTimer.restart(); }
     function sheetChosen(what) {
@@ -80,8 +83,32 @@ ShellRoot {
         else if (what === "add") { root.panel = "apps"; root.say("Hold an app to add it to home"); }
         else if (what === "settings") root.openApp("settings");
         else if (what === "usual") home.usual();
+        else if (what === "uninstall") root.askApps("can-remove", s);
+        else if (what === "really") { root.say("Uninstalling " + s.app); root.askApps("remove", s); }
         else if (what === "lock") root.locked = true;
         else if (what === "poweroff" || what === "reboot") Quickshell.execDetached(["systemctl", what]);
+    }
+    // Uninstalling: first whether it may go, then the question, then the deed
+    property var going: null
+    function askApps(what, s) {
+        if (appsProc.running) { root.say("Still busy with the last one"); return; }
+        root.going = { what: what, id: s.id, name: s.app || s.title };
+        appsProc.command = ["/usr/lib/osmund/apps", what, s.id];
+        appsProc.running = true;
+    }
+    Process {
+        id: appsProc
+        stdout: StdioCollector { id: appsOut }
+        onExited: (code, status) => {
+            const g = root.going;
+            let r = {};
+            try { r = JSON.parse(appsOut.text); } catch (e) {}
+            if (g.what === "can-remove") {
+                if (r.can === true) root.sheet = { kind: "sure", id: g.id, app: g.name, title: "Uninstall " + g.name + (r.how === "web" ? "? You will be signed out" : "?"), items: [ { id: "really", name: "Uninstall", icon: "trash", danger: true }, { id: "no", name: "Keep it", icon: "close" } ] };
+                else root.say(g.name + " stays. " + (r.why || "It could not be checked"));
+            } else if (r.ok === true) { home.remove(g.id); root.say(g.name + " is uninstalled"); }
+            else root.say(g.name + " is still here. " + (r.why || "It could not be uninstalled"));
+        }
     }
     // What a button was set to do, in Settings
     function buttonAction(what) {
