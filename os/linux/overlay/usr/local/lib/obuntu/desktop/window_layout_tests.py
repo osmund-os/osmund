@@ -113,10 +113,10 @@ class LayoutConfigTests(unittest.TestCase):
     def test_cycle_order(self):
         cur = "freedom"
         seen = [cur]
-        for _ in range(4):
+        for _ in range(5):
             cur = wl.next_layout(cur)
             seen.append(cur)
-        self.assertEqual(seen, ["freedom", "stacked", "tiling", "master", "freedom"])
+        self.assertEqual(seen, ["freedom", "morphglass", "stacked", "tiling", "master", "freedom"])
 
     def test_cli_status_json_and_cycle(self):
         w = load_obuntu_window()
@@ -126,7 +126,7 @@ class LayoutConfigTests(unittest.TestCase):
         self.assertEqual(rc, 0)
         data = json.loads(buf.getvalue())
         self.assertEqual(data["layout"], "tiling")
-        self.assertEqual([x["id"] for x in data["layouts"]], ["freedom", "stacked", "tiling", "master"])
+        self.assertEqual([x["id"] for x in data["layouts"]], ["freedom", "morphglass", "stacked", "tiling", "master"])
 
         buf = io.StringIO()
         with redirect_stdout(buf):
@@ -141,7 +141,7 @@ class LayoutConfigTests(unittest.TestCase):
         with redirect_stdout(buf):
             rc = w.main(["layout", "cycle", "--quiet", "--json"])
         self.assertEqual(rc, 0)
-        self.assertEqual(json.loads(buf.getvalue())["layout"], "stacked")
+        self.assertEqual(json.loads(buf.getvalue())["layout"], "morphglass")
 
         self.assertEqual(w.main(["layout", "bogus", "--quiet"]), 2)
 

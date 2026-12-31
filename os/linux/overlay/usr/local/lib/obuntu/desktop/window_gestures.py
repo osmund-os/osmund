@@ -1420,6 +1420,119 @@ def run_daemon() -> int:
         os.close(lock_fd)
 
 
+def morphglass_config_path() -> pathlib.Path:
+    return wl.config_home() / "osmund" / "morphglass.json"
+
+
+def morphglass_is_enabled() -> bool:
+    """Return True when MorphGlass magnetic fusion is active (MorphGlass or Freedom mode)."""
+    cur_layout = wl.current_layout()
+    if cur_layout == "morphglass":
+        return True
+    if cur_layout != "freedom":
+        return False
+    cfg = _read_json_dict(morphglass_config_path())
+    return _coerce_bool(cfg.get("enabled"), True)
+
+
+def morphglass_ipc(action: str, payload: str | None = None) -> bool:
+    """Send a MorphGlassOverlay IPC call (`setState` / `clear`) to Quickshell / osmund-shell."""
+    if os.environ.get("OBUNTU_TESTING") == "1":
+        return True
+    shell_bin = shutil.which("qs") or shutil.which("quickshell") or shutil.which("osmund-shell")
+    if not shell_bin:
+        return False
+    cmd = [shell_bin, "-p", SHELL_QML, "ipc", "call", "morphglass", action]
+    if payload is not None:
+        cmd.append(payload)
+    try:
+        r = subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=0.5, check=False)
+        return r.returncode == 0
+    except Exception:
+        return False
+
+
+def _format_morphglass_windows(clients: list[dict[str, Any]]) -> str:
+    parts: list[str] = []
+    for c in clients:
+        addr = str(c.get("address") or "").strip()
+        at = c.get("at") or [0, 0]
+        sz = c.get("size") or [0, 0]
+        if addr and len(at) == 2 and len(sz) == 2 and int(sz[0]) > 0 and int(sz[1]) > 0:
+            parts.append(f"{addr}:{int(at[0])},{int(at[1])},{int(sz[0])},{int(sz[1])}")
+    return ";".join(parts)
+
+
+def morphglass_preview_drag(
+    dragged_addr: str,
+    candidate_rect: tuple[int, int, int, int],
+    safe_bounds: tuple[int, int, int, int],
+    clients: list[dict[str, Any]],
+) -> dict[str, Any] | None:
+    """Delegate live magnetic metaball bridge computation to canonical Rust `osmund-linux morphglass`."""
+    if not morphglass_is_enabled():
+        return None
+    bin_path = shutil.which("osmund-linux") or "/usr/local/bin/osmund-linux"
+    if not os.path.isfile(bin_path):
+        return None
+    x, y, w, h = candidate_rect
+    sx, sy, sw, sh = safe_bounds
+    try:
+        r = subprocess.run(
+            [
+                bin_path, "morphglass", "preview-drag",
+                "--id", dragged_addr,
+                "--rect", f"{x},{y},{w},{h}",
+                "--safe", f"{sx},{sy},{sw},{sh}",
+                "--windows", _format_morphglass_windows(clients),
+            ],
+            capture_output=True,
+            text=True,
+            timeout=0.5,
+            check=False,
+        )
+        if r.returncode == 0 and r.stdout.strip():
+            return json.loads(r.stdout)
+    except Exception:
+        pass
+    return None
+
+
+def morphglass_commit_drop(
+    dragged_addr: str,
+    dropped_rect: tuple[int, int, int, int],
+    safe_bounds: tuple[int, int, int, int],
+    clients: list[dict[str, Any]],
+) -> dict[str, Any] | None:
+    """Delegate MorphGlass drop fusion & Hyprland sync to canonical Rust `osmund-linux morphglass`."""
+    if not morphglass_is_enabled():
+        return None
+    bin_path = shutil.which("osmund-linux") or "/usr/local/bin/osmund-linux"
+    if not os.path.isfile(bin_path):
+        return None
+    x, y, w, h = dropped_rect
+    sx, sy, sw, sh = safe_bounds
+    try:
+        r = subprocess.run(
+            [
+                bin_path, "morphglass", "commit-drop",
+                "--id", dragged_addr,
+                "--rect", f"{x},{y},{w},{h}",
+                "--safe", f"{sx},{sy},{sw},{sh}",
+                "--windows", _format_morphglass_windows(clients),
+            ],
+            capture_output=True,
+            text=True,
+            timeout=0.8,
+            check=False,
+        )
+        if r.returncode == 0 and r.stdout.strip():
+            return json.loads(r.stdout)
+    except Exception:
+        pass
+    return None
+
+
 def main(argv: list[str] | None = None) -> int:
     args = sys.argv[1:] if argv is None else list(argv)
     cmd = args[0] if args else "daemon"

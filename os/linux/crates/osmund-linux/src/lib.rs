@@ -7,6 +7,7 @@
 pub mod doctor;
 pub mod driver;
 pub mod mcp;
+pub mod morphglass;
 pub mod semantic_mcp;
 pub mod system;
 
