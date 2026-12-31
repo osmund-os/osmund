@@ -281,7 +281,7 @@ ShellRoot {
     // Any terminal gets a terminal's keys: one we know, one whose desktop file says so (phone-apps looks), or one
     // added by hand in Settings
     readonly property var front: root.openApps.find(a => a.front) || null
-    readonly property bool frontClaude: root.front !== null && root.front.title === "Claude"
+    readonly property bool frontClaude: root.front !== null && (root.front.claude === true || root.front.title === "Claude")
     readonly property bool frontTerminal: root.front !== null && (root.frontClaude || root.front.terminal === true || root.keysTerminals.indexOf(root.front.app) >= 0)
     property var keysTerminals: []
     readonly property int keysCover: root.keysShown ? keys.implicitHeight : 0
@@ -336,6 +336,23 @@ ShellRoot {
         else if (!root.appInFront && home.cancel()) return;
         else root.apps(["back"]);
     }
+
+    // Files sent to this phone from the owner's other devices land in Downloads
+    Process {
+        id: inbox
+        running: true
+        command: [Quickshell.env("OSMUND_INBOX_HELPER") || "/usr/lib/osmund/inbox"]
+        stdout: SplitParser {
+            onRead: line => {
+                const n = parseInt(line);
+                if (!(n > 0)) return;
+                root.say(n === 1 ? "A file has arrived in Downloads" : n + " files have arrived in Downloads");
+                root.hudOpens = "files";
+            }
+        }
+        onExited: (code, status) => inboxAgain.restart()
+    }
+    Timer { id: inboxAgain; interval: 60000; onTriggered: inbox.running = true }
 
     // The switcher opens once the app on screen has been pictured, or it would picture itself
     Process {
