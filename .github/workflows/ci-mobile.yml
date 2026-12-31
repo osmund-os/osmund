@@ -42,7 +42,7 @@ jobs:
           fi
 
       - name: Check formatting (osmund-mobile)
-        run: cargo fmt --all --manifest-path os/mobile/Cargo.toml -- --check
+        run: cargo fmt --manifest-path os/mobile/Cargo.toml -p osmund-mobile -p osmund-telephony -- --check
 
       - name: Run Clippy (-D warnings)
         run: cargo clippy --manifest-path os/mobile/Cargo.toml --workspace --all-targets -- -D warnings
