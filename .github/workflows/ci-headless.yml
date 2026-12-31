@@ -55,6 +55,15 @@ jobs:
       - name: Run workspace tests (-D warnings)
         run: cargo test --workspace --all-targets
 
+      - name: Attack the project sandbox from the inside
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq bubblewrap
+          # Ubuntu lets only programs with an AppArmor profile make namespaces; this machine is thrown away after
+          sudo sysctl -q kernel.apparmor_restrict_unprivileged_userns=0 || true
+          export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-$(mktemp -d)}"
+          cargo build -p osmund-headless
+          bash os/headless/scripts/test-dev-sandbox.sh target/debug/osmund-headless
+
       - name: Build optimized release binary, benchmark, and verify .deb packaging + scripts
         run: |
           set -euo pipefail
@@ -82,7 +91,8 @@ jobs:
             os/headless/scripts/build-autoinstall-seed.sh \
             os/headless/scripts/build-headless-deb.sh \
             os/headless/scripts/build-headless-image.sh \
-            os/headless/scripts/verify-qemu-boot.sh
+            os/headless/scripts/verify-qemu-boot.sh \
+            os/headless/scripts/test-dev-sandbox.sh
 
           # Dry-run single-command VPS provisioner with 0%-idle LLM units enabled
           os/headless/scripts/install-headless.sh \

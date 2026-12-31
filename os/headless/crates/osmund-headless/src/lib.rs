@@ -7,6 +7,8 @@
 pub mod browser;
 pub mod btrfs;
 pub mod delta;
+#[cfg(target_os = "linux")]
+pub mod dev;
 pub mod doctor;
 pub mod egress;
 pub mod lifecycle;
@@ -15,6 +17,7 @@ pub mod mcp;
 pub mod network;
 pub mod provision;
 pub mod sandbox;
+pub mod seccomp;
 pub mod semantic;
 pub mod system;
 
