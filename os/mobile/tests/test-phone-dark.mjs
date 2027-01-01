@@ -82,11 +82,16 @@ try {
 const q = await Phone.start(shell, sway, { view: "home", files });
 try {
   q.call("page", "battery");
-  await sleep(1500);
-  await q.finger.tap(200, 290);
-  await sleep(600);
-  await q.finger.tap(390, 345);
   const last = () => { try { return fs.readFileSync(path.join(q.dir, "battery"), "utf8").trim().split("\n").at(-1); } catch { return ""; } };
+  await q.until(() => last() !== "", "the page asks");
+  // The first app opens its choices, and the third is tapped. On a busy computer the list may come after a tap
+  await q.until(async () => {
+    await q.finger.tap(200, 290);
+    await sleep(1000);
+    await q.finger.tap(390, 345);
+    await sleep(1000);
+    return last().includes("choose");
+  }, "a choice can be tapped", 30000);
   await q.until(() => last() === '{"cmd":"choose","app":"firefox","how":"frozen"}', "Always frozen is asked for when it is tapped");
   console.log("ok a tap chooses");
 } finally { q.stop(); }
