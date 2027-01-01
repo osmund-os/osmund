@@ -39,7 +39,19 @@ unlock 90210 || fail "new PIN refused"
 unlock 482615 && fail "old PIN still works"
 [[ -e /var/lib/osmund/setup-done ]] && fail "done too early"
 
-"$setup" finish >/dev/null
+# What the later pages chose ends up with the owner, and nothing odd does
+printf '#!/bin/sh\necho "$@" >> /tmp/privacy\n' > /tmp/privacy-switches; chmod +x /tmp/privacy-switches
+mkdir -p /usr/lib/osmund; ln -sf /tmp/privacy-switches /usr/lib/osmund/privacy-switches
+echo '{}' | "$setup" sim | grep -q '"state": "unknown"' || fail "sim without a modem"
+mkdir -p /run/osmund-modem; echo '{"modem":{"sim":{"state":"ready"},"operator":"Lebara"}}' > /run/osmund-modem/state.json
+echo '{}' | "$setup" sim | grep -q '"operator": "Lebara"' || fail "sim with one"
+echo '{"theme":"light","style":"ios","ai":true,"apps":["signal","../x","$(id)",7,"brave"],"privacy":{"location":true,"camera":"maybe"},"screen":{"enabled":true,"output":"DSI-1","marked_on":{"width":480,"height":1040},"dead_zones":[{"x":0,"y":520,"width":480,"height":520},"x",{"x":-4}]}}' | "$setup" finish >/dev/null
+kept=/home/sam/.config/osmund
+[[ "$(cat $kept/setup-next.json)" == '{"apps": ["signal", "brave"], "ai": true}' ]] || fail "$(cat $kept/setup-next.json)"
+grep -q '"ios"' $kept/mobile-layout.json && grep -qx light $kept/look && grep -qx light /etc/osmund/mobile/theme || fail "look"
+grep -q '"y": 520.*"marked_on": {"width": 480, "height": 1040}' $kept/display-safe-areas.json || fail "broken part"
+[[ "$(cat /tmp/privacy)" == "set location on" ]] || fail "privacy: $(cat /tmp/privacy)"
+[[ -z "$(find /home/sam/.config ! -user sam)" ]] || fail "not the owner's"
 [[ -e /var/lib/osmund/setup-done && ! -e /etc/sudoers.d/osmund-setup ]] || fail "setup rights left behind"
 grep -qx 'User=sam' /etc/systemd/system/osmund-phone.service.d/user.conf
 grep -q 'restart osmund-phone.service' /tmp/systemctl
@@ -49,4 +61,5 @@ refused create '{"name":"Eve","pin":"4826"}'
 # Finish after setup is done still leaves setup; it does not reopen it
 "$setup" finish >/dev/null || fail "finish after setup should still hand over"
 refused wifi-list ''
+refused sim ''
 echo "mobile setup: ok"

@@ -12,6 +12,7 @@ pub mod glass;
 pub mod guard;
 mod job;
 pub mod picture;
+mod target;
 
 use std::path::Path;
 
@@ -65,6 +66,20 @@ pub struct Tools<'a> {
     pub work: &'a Work,
     pub host: &'a dyn Host,
     pub limits: Limits,
+    /// Where the chosen plan of Claude Code keeps its sign-in, when it isn't Claude Code's own place
+    pub plan: Option<std::path::PathBuf>,
+}
+
+/// What is to be done, and whose words are whose.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Task<'a> {
+    /// The person's own words. What is free is decided from these, so nothing else may ever be here: no AI's words,
+    /// no attachment, no rule, no answer from a computer
+    pub words: &'a str,
+    /// What an AI says it must know from the conversation. Information, which the gate never sees
+    pub about: &'a str,
+    /// The conversation holds words that others wrote: every change is asked about
+    pub has_read: bool,
 }
 
 /// How a task ended.
@@ -74,9 +89,9 @@ pub struct End {
     pub done: bool,
 }
 
-/// Does what the person asked for in the apps on the phone. `request` is their own words, never an AI's.
-pub fn run(request: &str, t: &Tools) -> Result<End> {
-    job::run(request, t)
+/// Does what the person asked for in the apps on the phone.
+pub fn run(task: &Task, t: &Tools) -> Result<End> {
+    job::run(task, t)
 }
 
 /// What a terminal shows, handed over by the terminal itself: foot runs `assistant terminal` with its visible

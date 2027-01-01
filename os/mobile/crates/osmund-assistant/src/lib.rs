@@ -7,20 +7,33 @@
 //! [`hands`] only does what is [`gate::Allowed`], so nothing gets round it. [`screen`] reads and touches
 //! what is on the screen. [`ears`] records and hands the sound to a speech engine. [`service`] runs it all
 //! and tells the shell what to show.
+//!
+//! The AI app is on top of that: [`threads`] keeps and runs its threads in the AI Hub's format ([`keep`]),
+//! [`stream`] gets the answers, [`ways`] knows who can answer, and [`page`] and [`blocks`] make rows of it.
+//! What a thread wants done on the phone goes through the same gate.
 
 pub mod action;
 pub mod apps;
+pub mod attach;
+pub mod blocks;
 pub mod bus;
 pub mod ears;
+pub mod find;
 pub mod gate;
 pub mod grammar;
 pub mod hands;
+pub mod keep;
+pub mod link;
 pub mod mind;
+pub mod page;
 pub mod pilot;
 pub mod run;
 pub mod screen;
 pub mod service;
 pub mod store;
+pub mod stream;
+pub mod threads;
+pub mod ways;
 
 use std::fmt;
 

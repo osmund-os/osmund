@@ -1,37 +1,184 @@
-#!/bin/sh
+#!/bin/bash
 # SPDX-License-Identifier: MIT
-# apps can-remove ID | remove ID: uninstall an app from home. ID is its desktop file's name.
-# Answers one line of JSON. Parts of the system are never offered.
-#   {"can": true, "how": "uninstall" | "web" | "hide", "why": ""}      {"ok": true, "why": ""}
+# Apps come and go here. Answers are lines of JSON. Parts of the system are never offered.
+#   apps can-remove ID | remove ID   an app on home; ID is its desktop file's name
+#       {"can": true, "how": "uninstall" | "web" | "hide", "why": ""}      {"ok": true, "why": ""}
+#   apps list                        what get-apps knows: {"apps": [{"id", "how", "in", "file", "run"}]}
+#   apps look ID                     how big: {"ok": true, "get", "use", "free", "shared"}, in bytes
+#   apps get ID                      installs it: {"at": "start" | "download" | "install", "part", "stop"} as it goes, then
+#                                    {"ok": true} or {"ok": false, "wrong": "internet" | "space" | "phones" | "busy" | "stopped" | "other", "why"}
+#   apps stop                        ends the one under way, while its "stop" is true
+#   apps drop ID                     removes one that get-apps knows
 set -u
 say() { printf '{"%s":%s,"how":"%s","why":"%s"}\n' "$1" "$2" "${3:-}" "${4:-}"; }
+fail() { printf '{"ok":false,"wrong":"%s","why":"%s"}\n' "$1" "$2"; exit 0; }
 what="${1:-}"; id="${2:-}"
-case "$id" in ""|*[!A-Za-z0-9._-]*|.*|-*) say ok false "" "Not an app"; exit 2 ;; esac
-mine="$HOME/.local/share/applications/$id.desktop"
-file="/usr/share/applications/$id.desktop"
-socket=/run/osmund-apps.sock
-# Android apps and system tools have their own ways
-case "$id" in foot*|thunar*|python3*|osmund-*|org.freedesktop.*) say can false "" "It is part of OSmund"; exit 0 ;; esac
-webapp() { sed -n 's|^Exec=/usr/lib/osmund/phone-webapp \([a-z0-9-]*\) .*|\1|p; s|^Exec=/usr/lib/osmund/phone-t3code.*|t3-code|p' "$1" | head -n1; }
-ask() { printf '%s %s\n' "$1" "$id" | timeout 180 socat - "UNIX-CONNECT:$socket" 2>/dev/null || say ok false "" "The part that uninstalls isn't running"; }
-hide() {
-  mkdir -p "${mine%/*}"
-  printf '[Desktop Entry]\nType=Application\nName=%s\nNoDisplay=true\n' "$id" > "$mine"
-  name="$(webapp "$file")"
-  # Its sign-in and storage go too
-  [ -z "$name" ] || rm -rf "$HOME/.local/share/osmund/webapps/$name"
+goods=${OSMUND_GET_APPS:-/usr/share/osmund/mobile/get-apps}
+system=${OSMUND_SYSTEM_APPS:-/usr/share/applications}
+socket=${OSMUND_APPS_SOCKET:-/run/osmund-apps.sock}
+desk="${HOME:?}/.local/share/applications"
+flat=${OSMUND_FLATPAK:-/var/lib/flatpak}
+here="${0%/*}"
+asked="${XDG_RUNTIME_DIR:-/tmp}/osmund-apps-stop"      # there while someone wants the one under way to end
+terminal="foot -c /etc/osmund/mobile/foot.ini -T"
+export PATH="$HOME/.local/bin:$PATH"
+
+# One line of get-apps
+know() { how=""; IFS='|' read -r _ how thing name file run < <(grep -m1 "^$1|" "$goods"); [[ -n $how ]]; }
+have() {
+  local p
+  case $how in
+    apt) for p in $thing; do [[ $(dpkg-query -W -f '${db:Status-Status}' "$p" 2>/dev/null) == installed ]] || return 1; done ;;
+    flatpak) [[ -e $flat/app/$thing ]] ;;
+    cli) command -v "$run" >/dev/null 2>&1 && ! grep -qs '^NoDisplay=true' "$desk/$file.desktop" ;;
+    web) [[ -e $desk/$file.desktop ]] ;;
+    own) [[ -e $system/$file.desktop ]] && ! grep -qs '^NoDisplay=true' "$desk/$file.desktop" ;;
+  esac
 }
+if [[ $what == list ]]; then
+  first=1
+  printf '{"apps":['
+  while IFS='|' read -r id how thing name file run; do
+    [[ $id =~ ^[a-z0-9] ]] || continue
+    [[ $first == 1 ]] || printf ','
+    first=0
+    there=false; have && there=true
+    printf '{"id":"%s","how":"%s","in":%s,"file":"%s","run":"%s"}' "$id" "$how" "$there" "$file" "$run"
+  done < "$goods"
+  printf ']}\n'
+  exit 0
+fi
+if [[ $what == stop ]]; then : > "$asked"; exit 0; fi
+case "$id" in ""|*[!A-Za-z0-9._-]*|.*|-*) say ok false "" "Not an app"; exit 2 ;; esac
+mine="$desk/$id.desktop"
+theirs="$system/$id.desktop"
+# Without -t, socat leaves half a second after the question, whatever the answer
+ask() {
+  local r; r=$(printf '%s %s\n' "$1" "$2" | socat -t 900 - "UNIX-CONNECT:$socket" 2>/dev/null)
+  if [[ -n $r ]]; then echo "$r"; else say ok false "" "The part that installs and uninstalls isn't running"; fi
+}
+# Installs by way of the root side, and passes its words on. Hanging up is how it hears "stop". Its last line, which
+# says how it went, is for the caller
+pass_on() {
+  local line last="" me=$$
+  while IFS= read -r line; do
+    case $line in '{"ok"'*) last=$line; break ;; *) echo "$line" ;; esac
+  done < <({ printf 'get %s\n' "$1"; while [[ ! -e $asked ]] && kill -0 "$me" 2>/dev/null; do sleep 0.3; done; } | socat -t 900 - "UNIX-CONNECT:$socket" 2>/dev/null)
+  [[ $last == '{"ok":true}' ]] && return
+  if [[ -n $last ]]; then echo "$last"; exit 0; fi
+  fail other "The part that installs isn't running"
+}
+
+# Its place among the apps, which home sees at once
+entry() {
+  mkdir -p "$desk"
+  printf '[Desktop Entry]\nType=Application\nName=%s\nExec=%s\nIcon=%s\nX-OSmund-Get=%s\n' "$name" "$1" "$2" "$id" > "$desk/.$id.new" && mv "$desk/.$id.new" "$desk/$file.desktop"
+}
+no_entry() { rm -f "${desk:?}/${file:?}.desktop"; }
+picture() {
+  local size kind f
+  for size in scalable 512x512 256x256 192x192 128x128; do for kind in svg png; do
+    f=$flat/exports/share/icons/hicolor/$size/apps/$thing.$kind
+    if [[ -e $f ]]; then echo "$f"; return; fi
+  done; done
+}
+place() {
+  case $how in
+    apt) if [[ -n $file && -n $run ]]; then entry "$terminal $name $run" utilities-terminal; fi ;;
+    flatpak) entry "flatpak run --socket=wayland --env=ELECTRON_OZONE_PLATFORM_HINT=wayland $thing" "$(picture)" ;;
+    cli) if [[ -e $system/$file.desktop ]]; then no_entry; else entry "$terminal $name bash -ic $run" utilities-terminal; fi ;;
+    web) entry "/usr/lib/osmund/phone-webapp $file $thing" "" ;;
+    own) no_entry ;;
+  esac
+}
+
+# A tool that npm gets, for this person only. npm says nothing while it works
+tool() {
+  command -v npm >/dev/null 2>&1 || pass_on node
+  echo '{"at":"download","stop":true,"part":-1}'
+  local out job
+  out=$(mktemp)
+  setsid "$here/ai-clis" install "$thing" > "$out" 2>&1 < /dev/null &
+  job=$!
+  while kill -0 "$job" 2>/dev/null; do
+    if [[ -e $asked ]]; then
+      kill -TERM -- "-$job" 2>/dev/null; wait "$job" 2>/dev/null
+      fail stopped "Stopped. Nothing was installed"
+    fi
+    sleep 0.4
+  done
+  wait "$job" && return
+  if grep -qi 'ENOSPC\|no space' "$out"; then fail space "There isn't enough room on the phone"; fi
+  if grep -qi 'EBADPLATFORM\|unsupported platform' "$out"; then fail phones "There is no version of it for phones"; fi
+  if grep -qi 'ENOTFOUND\|EAI_AGAIN\|ETIMEDOUT\|ECONN\|ENETUNREACH\|network' "$out"; then fail internet "No internet. Check Wi-Fi and try again"; fi
+  fail other "It could not be installed"
+}
+# The name of the npm package a command belongs to, if npm put it in this person's folder
+package_of() {
+  local p; p=$(readlink -f "$(command -v "$1")")
+  [[ $p == "$HOME/.local/lib/node_modules/"* ]] || return
+  p=${p#"$HOME/.local/lib/node_modules/"}
+  if [[ $p == @* ]]; then cut -d/ -f1,2 <<< "$p"; else echo "${p%%/*}"; fi
+}
+drop() {
+  local r p
+  case $how in
+    apt|flatpak) r=$(ask drop "$id"); if [[ $r != '{"ok":true}' ]]; then echo "$r"; return; fi ;;
+    cli)
+      p=$(package_of "$run")
+      if [[ -n $p ]]; then npm uninstall -g --prefix "$HOME/.local" --no-fund --no-audit "$p" >/dev/null 2>&1 || fail other "It could not be removed"; fi
+      # One that came with the phone is put out of sight
+      if [[ -e $system/$file.desktop ]]; then hide "$file"; echo '{"ok":true}'; return; fi ;;
+    web) forget "$file" ;;
+    own) hide "$file"; echo '{"ok":true}'; return ;;
+  esac
+  [[ -z $file ]] || no_entry
+  echo '{"ok":true}'
+}
+
+webapp() { sed -n 's|^Exec=/usr/lib/osmund/phone-webapp \([a-z0-9-]*\) .*|\1|p; s|^Exec=/usr/lib/osmund/phone-t3code.*|t3-code|p' "$1" | head -n1; }
+# A web app's sign-in and storage
+forget() { rm -rf "${HOME:?}/.local/share/osmund/webapps/${1:?}"; }
+hide() {
+  local web
+  mkdir -p "$desk"
+  printf '[Desktop Entry]\nType=Application\nName=%s\nNoDisplay=true\n' "$1" > "$desk/$1.desktop"
+  web="$(webapp "$system/$1.desktop")"
+  [[ -z $web ]] || forget "$web"
+}
+got="$(sed -n 's/^X-OSmund-Get=\([a-z0-9-]*\)$/\1/p' "$mine" 2>/dev/null | head -n1)"
 case "$what" in
+  look|get|drop) know "$id" || fail phones "There is no version of it for phones" ;;
+  # Android apps and system tools have their own ways
+  can-remove|remove) case "$id" in foot*|thunar*|python3*|osmund-*|org.freedesktop.*) say can false "" "It is part of OSmund"; exit 0 ;; esac ;;
+esac
+case "$what" in
+  look)
+    case $how in
+      apt|flatpak) ask look "$id" ;;
+      *) printf '{"ok":true,"get":0,"use":0,"free":%s,"shared":false}\n' "$(df -B1 --output=avail "$HOME" | tail -n1 | tr -dc 0-9)" ;;
+    esac ;;
+  get)
+    rm -f "${asked:?}"
+    case $how in
+      apt|flatpak) pass_on "$id" ;;
+      cli) tool ;;
+    esac
+    if place; then echo '{"ok":true}'; else fail other "It could not be put among your apps"; fi ;;
+  drop) drop ;;
   can-remove)
-    if [ -e "$mine" ] && [ ! -e "$file" ]; then say can true uninstall
-    elif [ ! -e "$file" ]; then say can false "" "It is part of OSmund"
-    elif [ -n "$(webapp "$file")" ]; then say can true web
-    elif [ "$id" = claude-code ]; then say can true hide
-    else ask can; fi ;;
+    if [[ -n $got ]] && know "$got"; then
+      if [[ $how == web ]]; then say can true web; else say can true uninstall; fi
+    elif [[ -e $mine && ! -e $theirs ]]; then say can true uninstall
+    elif [[ ! -e $theirs ]]; then say can false "" "It is part of OSmund"
+    elif [[ -n "$(webapp "$theirs")" ]]; then say can true web
+    elif [[ $id == claude-code ]]; then say can true hide
+    else ask can "$id"; fi ;;
   remove)
-    if [ -e "$mine" ] && [ ! -e "$file" ]; then rm -f "$mine"; say ok true
-    elif [ ! -e "$file" ]; then say ok false "" "It is part of OSmund"
-    elif [ -n "$(webapp "$file")" ] || [ "$id" = claude-code ]; then hide; say ok true
-    else ask remove; fi ;;
-  *) echo "apps: can-remove ID | remove ID" >&2; exit 2 ;;
+    if [[ -n $got ]] && know "$got"; then id=$got; drop
+    elif [[ -e $mine && ! -e $theirs ]]; then rm -f "${mine:?}"; say ok true
+    elif [[ ! -e $theirs ]]; then say ok false "" "It is part of OSmund"
+    elif [[ -n "$(webapp "$theirs")" || $id == claude-code ]]; then hide "$id"; say ok true
+    else ask remove "$id"; fi ;;
+  *) echo "apps: list | look ID | get ID | stop | drop ID | can-remove ID | remove ID" >&2; exit 2 ;;
 esac

@@ -71,6 +71,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+      - name: Check osmund-ai-core for the phone (no unsafe, no libc)
+        working-directory: ai/crates
+        run: |
+          rustup target add aarch64-unknown-linux-musl
+          cargo check -p osmund-ai-core --no-default-features --features link --target aarch64-unknown-linux-musl
       - name: Run osmund-ai-core & osmund-s1 CPU unit tests
         working-directory: ai/crates
         run: cargo test --workspace --all-targets

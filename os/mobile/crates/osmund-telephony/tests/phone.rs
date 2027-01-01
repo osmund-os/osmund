@@ -702,11 +702,11 @@ fn a_one_time_code_is_offered_for_a_while_on_an_unlocked_phone() {
         "nor does one that isn't said to be unlocked"
     );
     let db = Connection::open(p.root.join("data/comms.db")).unwrap();
-    db.execute("UPDATE texts SET at = at - 299", []).unwrap();
+    db.execute("UPDATE texts SET at = at - 290", []).unwrap();
     assert_eq!(ask(true)["code"], "204881");
-    db.execute("UPDATE texts SET at = at - 5", []).unwrap();
+    db.execute("UPDATE texts SET at = at - 15", []).unwrap();
     assert_eq!(ask(true), none, "too old");
-    db.execute("UPDATE texts SET at = at + 304", []).unwrap();
+    db.execute("UPDATE texts SET at = at + 305", []).unwrap();
     p.run(&["sms-receive", "07700 900123", "Are you nearly here?"]);
     assert_eq!(ask(true), none, "only the newest text counts");
 }

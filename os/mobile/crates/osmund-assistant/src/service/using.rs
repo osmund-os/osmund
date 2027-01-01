@@ -6,11 +6,12 @@ use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
-use super::{End, Service};
+use super::Service;
 use crate::gate::{Answer, Card};
-use crate::pilot::{self, diary, Host, Limits, Tools};
+use crate::keep::Way;
+use crate::pilot::{self, diary, Host, Limits, Task, Tools};
 use crate::run::Work;
-use crate::{said, Result};
+use crate::{said, ways, Result};
 
 /// How long the person may keep the phone in the middle of a task before it ends
 const THEIRS: Duration = Duration::from_secs(300);
@@ -123,9 +124,33 @@ fn limits() -> Limits {
 }
 
 impl Service {
-    /// Does what the person said in the apps on the phone. `text` is their own words.
-    pub(super) fn use_apps(&self, work: &Work, text: &str) -> Result<End> {
-        let settings = self.settings();
+    /// Does what the person said in the apps on the phone. `way` is the AI of a thread, which may be
+    /// another than the assistant's.
+    pub(super) fn use_apps(
+        &self,
+        work: &Work,
+        task: &Task,
+        way: Option<&Way>,
+    ) -> Result<pilot::End> {
+        let mut settings = self.settings();
+        let mut plan = None;
+        // A thread has an AI of its own
+        if let Some(w) = way {
+            settings.ai = match w.provider.as_str() {
+                ways::PLAN if ways::PLAN_OFFERED => "claude-code",
+                ways::KEY => "claude-api",
+                ways::LOCAL => "computer",
+                _ => "off",
+            }
+            .into();
+            if w.provider == ways::LOCAL {
+                settings.computer.clone_from(&w.account);
+                settings.computer_model.clone_from(&w.model);
+            }
+            plan = ways::plan_folder(&self.p, &w.account);
+        }
+        // Asked at every step, so it is a choice of its own
+        settings.model.clone_from(&settings.apps_model);
         if settings.ai == "off" {
             return said("Using apps needs AI. You can turn it on in Settings, Assistant");
         }
@@ -145,7 +170,7 @@ impl Service {
         });
         let host = Person { s: self, work };
         let r = pilot::run(
-            text,
+            task,
             &Tools {
                 places: &self.p,
                 settings: &settings,
@@ -153,14 +178,11 @@ impl Service {
                 work,
                 host: &host,
                 limits: limits(),
+                plan,
             },
         );
         self.show(work, |s| s.using = Using::default());
-        r.map(|e| End {
-            words: e.words,
-            // What it says matters more here than what is on the screen
-            away: false,
-        })
+        r
     }
 
     /// What the shell asks about using apps. `None`: it isn't about that.

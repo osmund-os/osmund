@@ -47,6 +47,7 @@ FocusScope {
     property color dockColor: Theme.alpha(Theme.c.surface, 0.6)
     property bool dockLine: true
     signal opened(var app)
+    signal appAsked(string id, string what)   // a widget opens one of our own apps
     signal uninstallRequested(var app)
     signal swiped(real across, real up)   // a swipe that turned no page
     signal emptyChosen(string id)

@@ -121,7 +121,12 @@ impl Spent {
     }
 }
 
-pub fn open(s: &Settings, p: &Places, pictures: bool) -> Result<Box<dyn Brain>> {
+pub fn open(
+    s: &Settings,
+    p: &Places,
+    pictures: bool,
+    plan: Option<&std::path::Path>,
+) -> Result<Box<dyn Brain>> {
     crate::mind::ready(s, p)?;
     Ok(match s.ai.as_str() {
         "claude-api" => Box::new(Api {
@@ -132,7 +137,7 @@ pub fn open(s: &Settings, p: &Places, pictures: bool) -> Result<Box<dyn Brain>> 
             messages: Vec::new(),
             spent: Spent::default(),
         }),
-        "claude-code" => Box::new(Code::start(s, p, pictures)?),
+        "claude-code" => Box::new(Code::start(s, p, pictures, plan)?),
         _ => Box::new(Own {
             url: format!("{}/v1/chat/completions", store::own_computer(&s.computer)?),
             model: s.computer_model.clone(),
@@ -379,7 +384,12 @@ struct Code {
 }
 
 impl Code {
-    fn start(s: &Settings, p: &Places, pictures: bool) -> Result<Self> {
+    fn start(
+        s: &Settings,
+        p: &Places,
+        pictures: bool,
+        plan: Option<&std::path::Path>,
+    ) -> Result<Self> {
         let Some(bin) = claude(p) else {
             return said("Claude Code is not installed on this phone");
         };
@@ -406,6 +416,9 @@ impl Code {
             .args(["--effort", "medium", "--model", &s.model])
             .args(["--json-schema", &act::shape(pictures).to_string()])
             .args(["--system-prompt", &act::rules(pictures, false)]);
+        if let Some(at) = plan {
+            c.env("CLAUDE_CONFIG_DIR", at);
+        }
         let child = c
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())

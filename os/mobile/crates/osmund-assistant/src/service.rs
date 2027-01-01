@@ -20,10 +20,14 @@ use crate::gate::{self, describe, Answer, Card, Now, Step};
 use crate::grammar::{self, Heard, Here};
 use crate::hands::{date, minute, Hands};
 use crate::mind::{self, Talk};
+use crate::pilot::Task;
 use crate::run::{Stops, Work, STOPPED};
 use crate::screen::{self, Reading};
 use crate::store::{self, clear_log, lines, note, replace, set_key, Places, Settings, MODELS};
 use crate::{one_line, said, Problem, Result};
+
+#[path = "hand.rs"]
+pub(crate) mod hand;
 
 /// How long a card waits for an answer. No answer is a no.
 const CARD: Duration = Duration::from_secs(60);
@@ -52,6 +56,8 @@ struct Shown {
     locked: bool,
     settings: Settings,
     using: using::Using,
+    /// A thread of the AI app is acting, and shows the rest itself
+    thread: bool,
 }
 
 pub struct Service {
@@ -61,12 +67,20 @@ pub struct Service {
     shown: Mutex<Shown>,
     changed: Condvar,
     finish: AtomicBool,
+    pub(crate) ai: crate::threads::Hub,
 }
 
 /// How a request ended.
 struct End {
     words: String,
     away: bool,
+}
+
+impl From<crate::pilot::End> for End {
+    /// What it says matters more here than what is on the screen
+    fn from(e: crate::pilot::End) -> Self {
+        Self::say(e.words)
+    }
 }
 
 impl End {
@@ -110,6 +124,7 @@ impl Service {
             ..Shown::default()
         };
         Arc::new(Self {
+            ai: crate::threads::Hub::new(&p),
             hands: Hands::new(&p),
             p,
             stops: Stops::default(),
@@ -134,6 +149,7 @@ impl Service {
             "card": s.card.as_ref().map(|(id, c, _)| { let mut v = c.picture(); v["id"] = json!(id); v }),
             "settings": s.settings, "engines": ears::engines(&self.p),
             "key": store::key(&self.p).is_some(), "claude": mind::claude(&self.p).is_some(),
+            "thread": s.thread, "ai": self.ai.brief(),
             "models": MODELS.iter().map(|m| json!({"id": m.0, "name": m.1})).collect::<Vec<_>>(),
         });
         s.using.tell(&mut v);
@@ -186,6 +202,10 @@ impl Service {
     }
 
     fn begin(&self, phase: &'static str, words: &str) -> Work {
+        self.begin_as(phase, words, false)
+    }
+
+    fn begin_as(&self, phase: &'static str, words: &str, thread: bool) -> Work {
         self.stops.stop();
         let mut s = self.lock();
         let work = self.stops.begin();
@@ -195,6 +215,7 @@ impl Service {
             locked: s.locked,
             settings: s.settings.clone(),
             cards: s.cards,
+            thread,
             ..Shown::default()
         };
         self.tell(&s);
@@ -423,11 +444,18 @@ impl Service {
                         r.say
                     }))
                 }
-                Ok(Some(Action::UseApps)) if s.apps == "off" => {
+                Ok(Some(Action::UseApps(_))) if s.apps == "off" => {
                     json!({"problem": "The user has not allowed apps to be used. It is a choice in Settings, Assistant"})
                 }
                 // With the person's own words, not the AI's
-                Ok(Some(Action::UseApps)) => return self.use_apps(work, text),
+                Ok(Some(Action::UseApps(about))) => {
+                    let task = Task {
+                        words: text,
+                        about: &about,
+                        has_read,
+                    };
+                    return self.use_apps(work, &task, None).map(End::from);
+                }
                 Ok(Some(Action::ReadScreen)) if !s.screen => {
                     json!({"problem": "The user has not allowed the screen to be read. It is a switch in Settings, Assistant"})
                 }
@@ -572,7 +600,11 @@ impl Service {
         let me = self.clone();
         thread::spawn(move || {
             note(&me.p, "heard", &text);
-            let r = me.use_apps(&work, &text);
+            let task = Task {
+                words: &text,
+                ..Task::default()
+            };
+            let r = me.use_apps(&work, &task, None).map(End::from);
             me.end(&work, r);
         });
         Ok(())
@@ -638,6 +670,11 @@ impl Service {
                 );
                 self.tell(&self.lock());
             }
+            "ai" => {
+                let r = crate::threads::request(self, q);
+                self.retell();
+                return r;
+            }
             "log" => return Ok(json!({"lines": lines(&self.p, 200)})),
             "log-clear" => clear_log(&self.p)?,
             _ => return said("That is not something the assistant does. See assistant --help"),
@@ -650,13 +687,19 @@ impl Service {
         let _ = s.set_write_timeout(Some(Duration::from_secs(5)));
         let mut line = String::new();
         let Ok(from) = s.try_clone() else { return };
-        if BufReader::new(from.take(20_000))
+        // A long question, or a page of text that was picked
+        if BufReader::new(from.take(400_000))
             .read_line(&mut line)
             .is_err()
         {
             return;
         }
         let q: Value = serde_json::from_str(&line).unwrap_or(Value::Null);
+        // The page stays on the line and is told of everything as it happens
+        if q["cmd"] == "ai-watch" {
+            crate::threads::watch(self, s);
+            return;
+        }
         let reply = match self.request(&q) {
             Ok(mut v) => {
                 v["ok"] = json!(true);
@@ -729,6 +772,7 @@ pub fn serve(p: Places) -> Result<()> {
     ] {
         let _ = fs::remove_file(p.runtime.join(name));
     }
+    crate::keep::sweep(&p);
     let me = Service::new(p);
     {
         let s = me.lock();

@@ -60,6 +60,10 @@ impl Places {
 
 /// A new file in place of the old one, whole or not at all.
 pub fn replace(path: &Path, text: &str) -> std::io::Result<()> {
+    replace_bytes(path, text.as_bytes())
+}
+
+pub fn replace_bytes(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     if let Some(dir) = path.parent() {
         DirBuilder::new().recursive(true).mode(0o700).create(dir)?;
     }
@@ -70,7 +74,7 @@ pub fn replace(path: &Path, text: &str) -> std::io::Result<()> {
         .create_new(true)
         .mode(0o600)
         .open(&fresh)?
-        .write_all(text.as_bytes())?;
+        .write_all(bytes)?;
     fs::rename(&fresh, path)
 }
 
@@ -89,6 +93,8 @@ pub struct Settings {
     pub screen: bool,
     /// It may use other apps: off, names (it is told what they say), or pictures (and may see them)
     pub apps: String,
+    /// The Claude that uses apps. Its own choice, as it is asked at every step
+    pub apps_model: String,
     /// off, computer, or the name of an engine in /usr/lib/osmund/speech
     pub speech: String,
     pub speech_computer: String,
@@ -96,10 +102,13 @@ pub struct Settings {
 
 /// The latest Opus: what Anthropic suggests for most work.
 pub const MODEL: &str = "claude-opus-5-6";
-pub const MODELS: [(&str, &str); 3] = [
+/// Suggested for using apps: half the price of Opus, and asked many times for one task.
+pub const APPS_MODEL: &str = "claude-sonnet-5-6";
+pub const MODELS: [(&str, &str); 4] = [
     (MODEL, "Opus 5.6"),
     ("claude-sonnet-5-6", "Sonnet 5.6"),
     ("claude-haiku-5-5", "Haiku 5.5"),
+    ("claude-fable-5-2", "Fable 5.2"),
 ];
 
 impl Default for Settings {
@@ -111,6 +120,7 @@ impl Default for Settings {
             computer_model: String::new(),
             screen: false,
             apps: "off".into(),
+            apps_model: APPS_MODEL.into(),
             speech: "off".into(),
             speech_computer: String::new(),
         }
@@ -134,6 +144,7 @@ impl Settings {
             "ai" if ["off", "claude-code", "claude-api", "computer"].contains(&v.as_str()) => {
                 self.ai = v
             }
+            "apps_model" if MODELS.iter().any(|m| m.0 == v) => self.apps_model = v,
             "model" if MODELS.iter().any(|m| m.0 == v) => self.model = v,
             "computer" => self.computer = if v.is_empty() { v } else { own_computer(&v)? },
             "speech_computer" => {

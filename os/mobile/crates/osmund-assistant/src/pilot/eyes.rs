@@ -53,6 +53,8 @@ pub struct Thing {
     pub in_page: bool,
     /// In points on the screen
     pub rect: Rect,
+    /// Where a link goes, as the browser says and not the page's words
+    pub link: String,
     pub(super) at: (String, String),
 }
 
@@ -67,7 +69,10 @@ impl Thing {
     }
     /// The same control as `other`, wherever it is by now.
     pub fn same(&self, other: &Self) -> bool {
-        self.at == other.at && self.kind == other.kind && self.name == other.name
+        self.at == other.at
+            && self.kind == other.kind
+            && self.name == other.name
+            && self.link == other.link
     }
     pub fn called(&self) -> String {
         if self.name.is_empty() {
@@ -235,6 +240,7 @@ struct Node {
     text: String,
     letters: i32,
     in_page: bool,
+    link: String,
 }
 
 impl Node {
@@ -367,6 +373,7 @@ impl Eyes {
                 deeper.push(n);
             }
             self.second_look(who, &mut nodes, &deeper)?;
+            self.third_look(who, &mut nodes, &deeper)?;
             for n in deeper {
                 // What is in a box stays there
                 if nodes[n].types() {
@@ -532,6 +539,31 @@ impl Eyes {
         Ok(())
     }
 
+    /// Where links go.
+    fn third_look(&mut self, who: &str, nodes: &mut [Node], now: &[usize]) -> Result<()> {
+        let links: Vec<usize> = now
+            .iter()
+            .copied()
+            .filter(|n| nodes[*n].role == "link")
+            .collect();
+        let first = [V::I32(0)];
+        let asks: Vec<Ask> = links
+            .iter()
+            .map(|n| Ask {
+                path: &nodes[*n].path,
+                face: "org.a11y.atspi.Hyperlink",
+                what: "GetURI",
+                sig: "i",
+                args: &first,
+            })
+            .collect();
+        let all = self.bus.many(who, &asks)?;
+        for (n, a) in links.into_iter().zip(&all) {
+            nodes[n].link = words(a).chars().take(2000).collect();
+        }
+        Ok(())
+    }
+
     /// What is really at a point: every control there, from the window inwards, by their paths. Empty when the app
     /// can't say.
     pub fn under(
@@ -612,6 +644,7 @@ impl Eyes {
         }];
         self.first_look(who, &mut nodes, &[0]).ok()?;
         self.second_look(who, &mut nodes, &[0]).ok()?;
+        self.third_look(who, &mut nodes, &[0]).ok()?;
         nodes.truncate(1);
         nodes[0].kids.clear();
         nodes[0].rect = match nodes[0].rect {
@@ -712,6 +745,7 @@ fn tell(nodes: &[Node], n: usize, at: Rect, inside: bool, out: &mut Seen) {
             off_screen: false,
             in_page: node.in_page,
             rect,
+            link: node.link.clone(),
             at: (String::new(), node.path.clone()),
         };
         let (x, y) = t.middle();

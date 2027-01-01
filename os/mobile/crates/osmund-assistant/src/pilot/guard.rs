@@ -8,10 +8,11 @@
 use serde_json::Value;
 
 use super::eyes::{Seen, Thing};
+use super::target;
 use crate::apps::App;
-use crate::gate::{has_grave_word, is_emergency, refused, Answer, Card, Verdict};
+use crate::gate::{calls_emergency, clear, has_grave_word, Answer, Card, Now, Verdict};
 use crate::screen::is_secret;
-use crate::{one_line, said, Result};
+use crate::{one_line, Result};
 
 /// Something to do, with everything about it looked up.
 #[derive(Debug, Clone, PartialEq)]
@@ -42,7 +43,9 @@ pub enum Deed {
 /// What is true at this moment.
 #[derive(Debug, Clone, Copy)]
 pub struct Scene<'a> {
-    pub locked: bool,
+    /// The same as the assistant's gate looks at. `has_read`: the conversation this came from holds words that
+    /// others wrote, so the task itself may be theirs. Then every change is asked about
+    pub now: Now,
     /// A call or an alarm has the phone
     pub busy: bool,
     /// The person's own words
@@ -241,12 +244,14 @@ const MONEY: [&str; 48] = [
     "ybs",
 ];
 
+/// Whether an address is a bank's or a payment service's.
+fn is_bank(address: &str) -> bool {
+    let h = host(address).to_lowercase();
+    h.split('.').any(|part| MONEY.contains(&part)) || h.ends_with(".bank")
+}
+
 /// Whether this is a bank's or a payment page: there every act is asked about.
 pub fn is_money(seen: &Seen) -> bool {
-    let bank = |a: &String| {
-        let h = host(a).to_lowercase();
-        h.split('.').any(|part| MONEY.contains(&part)) || h.ends_with(".bank")
-    };
     let path = seen
         .address
         .split_once("://")
@@ -277,8 +282,8 @@ pub fn is_money(seen: &Seen) -> bool {
             .iter()
             .any(|w| n.contains(w))
     };
-    bank(&seen.address)
-        || seen.inner.iter().any(bank)
+    is_bank(&seen.address)
+        || seen.inner.iter().any(|a| is_bank(a))
         || says(path.split(['?', '#']).next().unwrap_or(""))
         || says(&seen.title)
         || seen.things.iter().any(asks)
@@ -379,21 +384,29 @@ fn judge_tap(t: &Thing, s: &Scene) -> Verdict {
     if is_private(t) {
         return Verdict::Never(YOURS.into());
     }
-    let digits = t.name.split(|c: char| !c.is_ascii_digit() && c != '+');
-    if digits.clone().any(|w| w.len() >= 3 && is_emergency(w))
+    if calls_emergency(&t.name)
         && (has_grave_word(&t.name) || !t.name.chars().any(char::is_alphabetic))
     {
         return Verdict::Never(crate::gate::NOT_EMERGENCY.into());
     }
     let grave = has_grave_word(&t.name);
+    // What can be seen of a link besides its name: where it goes
+    let why: Vec<String> = target::disagrees(&t.name, &t.link, &is_bank)
+        .into_iter()
+        .collect();
     let question = |grave| {
         let title = format!("Tap {}?", one_line(&t.called(), 120));
-        ask(title, along(s), s, "Tap it", grave)
+        let mut lines = why.clone();
+        lines.extend(along(s));
+        if t.kind == "link" && !t.link.is_empty() {
+            lines.push(format!("It goes to {}", target::short(&t.link)));
+        }
+        ask(title, lines, s, "Tap it", grave)
     };
     if is_money(s.seen) {
         return question(true);
     }
-    if grave {
+    if grave || !why.is_empty() {
         return question(true);
     }
     if t.name.is_empty() || does_something(&t.name) && !t.can_type {
@@ -401,6 +414,8 @@ fn judge_tap(t: &Thing, s: &Scene) -> Verdict {
     }
     let fine = match t.kind.as_str() {
         _ if t.can_type => true,
+        // Going somewhere to look changes nothing. Any other press might
+        kind if s.now.has_read => matches!(kind, "link" | "page tab"),
         "link" | "page tab" | "option" | "combo box" => true,
         "list item" | "tree item" | "table row" => true,
         "radio button" | "check box" => {
@@ -430,7 +445,7 @@ fn judge_tap(t: &Thing, s: &Scene) -> Verdict {
 
 /// What the gate says. Nothing here can be turned off.
 pub fn judge(deed: &Deed, s: &Scene) -> Verdict {
-    if s.locked {
+    if s.now.locked {
         return Verdict::Never(crate::gate::UNLOCK_FIRST.into());
     }
     if s.busy {
@@ -440,15 +455,19 @@ pub fn judge(deed: &Deed, s: &Scene) -> Verdict {
         Deed::Look(_) => Verdict::Free,
         Deed::Open(a) => {
             let said = words_of(s.request);
-            if words_of(&a.name)
+            let named = words_of(&a.name)
                 .iter()
-                .any(|w| w.len() > 1 && said.contains(w))
-            {
+                .any(|w| w.len() > 1 && said.contains(w));
+            if named && !s.now.has_read {
                 Verdict::Free
             } else {
                 ask(
                     format!("Open {}?", a.name),
-                    vec!["You didn't name this app".into()],
+                    vec![if named {
+                        "It chose this after reading what others wrote".into()
+                    } else {
+                        "You didn't name this app".into()
+                    }],
                     s,
                     "Open it",
                     false,
@@ -482,7 +501,10 @@ pub fn judge(deed: &Deed, s: &Scene) -> Verdict {
             {
                 return Verdict::Never(YOURS.into());
             }
-            if let Some(t) = into.as_ref().filter(|_| !is_money(s.seen)) {
+            if let Some(t) = into
+                .as_ref()
+                .filter(|_| !is_money(s.seen) && !s.now.has_read)
+            {
                 if is_search(t, words, s.request) {
                     return Verdict::Free;
                 }
@@ -525,7 +547,7 @@ pub fn judge(deed: &Deed, s: &Scene) -> Verdict {
         }
         Deed::Key { key, on } => match *key {
             "enter" | "space" => {
-                if s.searching && *key == "enter" && !is_money(s.seen) {
+                if s.searching && *key == "enter" && !is_money(s.seen) && !s.now.has_read {
                     return Verdict::Free;
                 }
                 match on {
@@ -582,21 +604,18 @@ pub fn pass(
     again: &mut dyn FnMut() -> (bool, bool),
     ask: &mut dyn FnMut(&Card) -> Answer,
 ) -> Result<Cleared> {
-    match judge(&deed, s) {
-        Verdict::Free => Ok(Cleared(deed)),
-        Verdict::Never(why) => said(why),
-        Verdict::Ask(card) => match ask(&card) {
-            Answer::Yes => {
-                let (locked, busy) = again();
-                match judge(&deed, &Scene { locked, busy, ..*s }) {
-                    Verdict::Never(why) => said(why),
-                    _ => Ok(Cleared(deed)),
-                }
+    clear(
+        &mut |second| {
+            if !second {
+                return judge(&deed, s);
             }
-            Answer::No => Err(refused()),
-            Answer::Gone => said("Nothing was done. There was no answer"),
+            let (locked, busy) = again();
+            let now = Now { locked, ..s.now };
+            judge(&deed, &Scene { now, busy, ..*s })
         },
-    }
+        ask,
+    )?;
+    Ok(Cleared(deed))
 }
 
 /// A deed in words, for the sign and the log. What was typed is not among them.
@@ -636,6 +655,7 @@ pub fn is_terminal(apps: &Value, pid: u64, app: &str) -> bool {
 mod tests {
     use super::super::eyes::terminal;
     use super::*;
+    use crate::gate::refused;
 
     fn thing(kind: &str, name: &str) -> Thing {
         Thing {
@@ -656,7 +676,10 @@ mod tests {
     }
     fn scene<'a>(seen: &'a Seen, request: &'a str) -> Scene<'a> {
         Scene {
-            locked: false,
+            now: Now {
+                from_ai: true,
+                ..Now::default()
+            },
             busy: false,
             request,
             seen,
@@ -924,7 +947,16 @@ mod tests {
     fn locked_or_in_a_call_nothing_goes() {
         let p = page("https://a.example/");
         let s = scene(&p, "");
-        for s in [Scene { locked: true, ..s }, Scene { busy: true, ..s }] {
+        for s in [
+            Scene {
+                now: Now {
+                    locked: true,
+                    ..s.now
+                },
+                ..s
+            },
+            Scene { busy: true, ..s },
+        ] {
             assert!(
                 never(&Deed::Look("Scrolling"), &s) && never(&Deed::Tap(thing("link", "x")), &s)
             );
@@ -952,5 +984,90 @@ mod tests {
         };
         assert!(free(&a("T3 Code"), &scene(&p, "reply to this in T3 Code")));
         assert!(asks(&a("Terminal"), &scene(&p, "reply to this in T3 Code")));
+    }
+
+    /// A thread that holds what others wrote: a change is asked about even where the person's own words name it
+    #[test]
+    fn words_of_others_make_it_strict() {
+        let p = page("https://shop.example/");
+        let s = scene(&p, "search for a red kettle in T3 Code");
+        let strict = Scene {
+            now: Now {
+                has_read: true,
+                ..s.now
+            },
+            ..s
+        };
+        let t = |kind: &str, name: &str| Deed::Tap(thing(kind, name));
+        let search = Deed::Type {
+            into: Some(thing("entry", "Search")),
+            words: "red kettle".into(),
+            enter: true,
+        };
+        let open = Deed::Open(App {
+            id: "x".into(),
+            name: "T3 Code".into(),
+        });
+        for d in [
+            search,
+            open,
+            t("button", "Show more"),
+            t("check box", "In stock"),
+            t("combo box", "Size"),
+            Deed::Key {
+                key: "enter",
+                on: None,
+            },
+        ] {
+            let d_searching = Scene {
+                searching: true,
+                ..strict
+            };
+            assert!(
+                free(
+                    &d,
+                    &Scene {
+                        searching: true,
+                        ..s
+                    }
+                ),
+                "{d:?}"
+            );
+            assert!(asks(&d, &d_searching), "{d:?}");
+        }
+        for d in [
+            Deed::Look("Scrolling"),
+            t("link", "Page 2"),
+            t("page tab", "Reviews"),
+            t("entry", "Name"),
+        ] {
+            assert!(free(&d, &strict), "{d:?}");
+        }
+    }
+
+    #[test]
+    fn a_link_that_lies_is_asked_about() {
+        let p = page("https://shop.example/");
+        let s = scene(&p, "");
+        let to = |name: &str, link: &str| {
+            Deed::Tap(Thing {
+                link: link.into(),
+                ..thing("link", name)
+            })
+        };
+        assert!(free(&to("Page 2", "https://shop.example/?page=2"), &s));
+        let Verdict::Ask(c) = judge(&to("bbc.co.uk", "https://evil.example/x"), &s) else {
+            panic!()
+        };
+        assert!(c.grave);
+        assert_eq!(
+            c.lines,
+            [
+                "It says bbc.co.uk, but goes to evil.example",
+                "It goes to evil.example/x",
+                "On shop.example"
+            ]
+        );
+        assert!(asks(&to("Next page", "https://shop.example/checkout"), &s));
     }
 }

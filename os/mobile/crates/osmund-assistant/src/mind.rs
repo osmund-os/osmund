@@ -197,7 +197,7 @@ fn claude_code(s: &Settings, p: &Places, talk: &Talk, work: &Work) -> Result<Rep
 // ---- Over the network, with curl: it brings the certificates and stays up to date by itself
 
 /// One value in curl's own file format.
-fn quoted(s: &str) -> String {
+pub(crate) fn quoted(s: &str) -> String {
     let mut out = String::from("\"");
     for c in s.chars() {
         match c {
