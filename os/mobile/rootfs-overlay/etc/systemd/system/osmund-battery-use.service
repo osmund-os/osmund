@@ -1,0 +1,26 @@
+[Unit]
+Description=Count what uses the battery, and slow the processor while the screen is dark
+After=local-fs.target osmund-mobile-keys.service
+ConditionPathExists=/usr/local/bin/osmund-battery
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/osmund-battery serve
+# Whatever ends it, the processor is as fast as before
+ExecStopPost=/usr/local/bin/osmund-battery light
+Restart=on-failure
+RestartSec=10
+Nice=10
+NoNewPrivileges=true
+ProtectSystem=strict
+# Counts, speeds and one parameter of the display's driver
+ReadWritePaths=/run/osmund /var/lib/osmund -/sys/devices/system/cpu/cpufreq -/sys/module/gs_decon/parameters
+ProtectHome=true
+PrivateTmp=true
+PrivateNetwork=true
+# The session's folder is its owner's alone, and so is the list of apps they use
+CapabilityBoundingSet=CAP_DAC_READ_SEARCH CAP_DAC_OVERRIDE CAP_CHOWN
+MemoryMax=16M
+
+[Install]
+WantedBy=multi-user.target

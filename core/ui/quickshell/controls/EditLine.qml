@@ -8,6 +8,7 @@ import "TextPlaces.js" as Places
 // the same panel) a finger that is held picks words. What is hidden is only picked whole, and never copied.
 Item {
     id: line
+    property bool shown: true          // its page is open. `visible` is its own only, and the beam would blink behind closed pages
     property string text: ""
     property int cursor: 0             // a place in the text
     property bool hidden: false        // show dots
@@ -124,7 +125,7 @@ Item {
         radius: 1
         color: Theme.c.accent
     }
-    Timer { id: blink; interval: 550; running: line.visible; repeat: true; onTriggered: beam.on = !beam.on }
+    Timer { id: blink; interval: 550; running: line.visible && line.shown && Theme.awake; repeat: true; onTriggered: beam.on = !beam.on }
     MouseArea {
         id: ma
         property real pressX: 0

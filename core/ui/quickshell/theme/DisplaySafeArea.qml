@@ -313,7 +313,8 @@ Singleton {
 
     Timer { id: trial; onTriggered: if (sa._hasPrimary) sa._applyRaw(primary.text()) }
     // The shell writes files when it next looks at one. This makes it look now
-    FileView { id: nudge; path: Theme.phone ? "/dev/null" : ""; printErrors: false }
+    // A path whose changes our engine doesn't follow: on /dev/null it would wake for every program that throws words away
+    FileView { id: nudge; path: Theme.phone ? "/proc/self/comm" : ""; printErrors: false }
     FileView {
         id: primary
         path: (Quickshell.env("XDG_CONFIG_HOME") || (Quickshell.env("HOME") + "/.config")) + "/osmund/display-safe-areas.json"

@@ -363,6 +363,7 @@ Rectangle {
                         : settings.page === "display" ? "Display"
                         : settings.page === "sounds" ? "Sounds"
                         : settings.page === "buttons" ? "Buttons"
+                        : settings.page === "battery" ? "Battery"
                         : settings.page === "links" ? "Maps & Email"
                         : settings.page === "keyboard" ? "Keyboard"
                         : settings.page === "termkeys" ? "Terminal keys"
@@ -404,6 +405,7 @@ Rectangle {
                                 { id: "wifi", icon: "wifi", title: "Wi-Fi & Hotspot", sub: settings.wifiSubtitle },
                                 { id: "display", icon: "sun", title: "Display & Style", sub: (settings.mobileLayout === "ios" ? "iOS" : settings.mobileLayout === "android" ? "Android" : "OSmund") + " · " + (Theme.dark ? "Dark" : "Light") },
                                 { id: "sounds", icon: "sound", title: "Sounds", sub: settings.silent ? "Silent, except alarms" : "Ringer, media, call and alarm volume" },
+                                { id: "battery", icon: "battery", title: "Battery", sub: "What used it, and what may go on out of sight" },
                                 { id: "keyboard", icon: "keyboard", title: "Keyboard", sub: "Height, numbers, suggestions and layout" },
                                 { id: "buttons", icon: "power", title: "Buttons", sub: "What holding and double presses do" },
                                 { id: "assistant", icon: "mic", title: "Assistant", sub: "Voice, AI, and what leaves the phone" },
@@ -622,6 +624,7 @@ Rectangle {
                     border.color: Theme.c.accent
                     EditLine {
                         id: joinField
+                        shown: settings.visible && settings.page === "join"
                         objectName: "wifi-password"
                         x: 16
                         width: parent.width - 100
@@ -757,6 +760,8 @@ Rectangle {
             PhoneKeyboardSettings { visible: settings.page === "keyboard"; width: parent.width; apps: settings.openApps; onTermKeysRequested: settings.page = "termkeys" }
             // Made when it is opened: it has some eighty keys, and every item there is makes every key press dearer
             Loader { active: settings.page === "termkeys"; visible: active; width: parent.width; height: item ? item.height : 0; sourceComponent: Component { PhoneTermKeysSettings { width: parent.width } } }
+
+            PhoneBatterySettings { visible: settings.visible && settings.page === "battery"; width: parent.width }
 
             // ---- BUTTONS PAGE ----
             Column {

@@ -110,6 +110,20 @@ os/mobile/tests/test-phone-assistant.sh <osmund-shell> <osmund-assistant>
 
 It goes to `/usr/local/bin/osmund-assistant` (`build-osmund-mobile-os.sh --assistant-bin`). `/usr/lib/osmund/assistant` starts it, and `assistant --help` lists what it does. It needs `curl`, `at-spi2-core` (to read apps) and `pipewire` (for the microphone).
 
+## Battery
+
+`crates/osmund-battery` counts what uses the processor, app by app, and slows the larger cores while the screen is dark. `phone-apps` freezes apps that are out of sight. What was found, what it saves, the settings, and how to try real sleep: [`docs/BATTERY.md`](./docs/BATTERY.md).
+
+```bash
+RUSTFLAGS="-C linker=rust-lld" \
+  cargo build --manifest-path os/mobile/Cargo.toml -p osmund-battery --release --target aarch64-unknown-linux-musl
+cargo test --manifest-path os/mobile/Cargo.toml -p osmund-battery
+python3 os/mobile/tests/test-phone-freeze.py
+node os/mobile/tests/test-phone-dark.mjs <osmund-shell>
+```
+
+It goes to `/usr/local/bin/osmund-battery` (`build-osmund-mobile-os.sh --battery-bin`). `osmund-battery-use.service` runs it, and `/usr/lib/osmund/battery-use` answers Settings.
+
 ## Files
 
 `crates/osmund-files` stands between the Files page and Flea's engine: folders, search, the Trash, pictures, text and call recordings. How it works, Flea's licence, choosing a file from another panel, and what the browser's file dialog would need: [`docs/FILES.md`](./docs/FILES.md).

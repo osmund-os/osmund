@@ -157,7 +157,7 @@ Item {
                     opacity: dot.lit ? 1 : 0.35
                 }
                 Text { text: list.sign || "One moment"; color: Theme.c.muted; font.family: Theme.font; font.pixelSize: Theme.textMd }
-                Timer { interval: 600; repeat: true; running: list.busy && list.visible; onTriggered: dot.lit = !dot.lit }
+                Timer { interval: 600; repeat: true; running: list.busy && list.visible && Theme.awake; onTriggered: dot.lit = !dot.lit }
             }
         }
     }

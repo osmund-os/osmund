@@ -78,7 +78,8 @@ Item {
         nudge.reload();
     }
     FileView { id: queue; path: Quickshell.env("XDG_RUNTIME_DIR") + "/keyboard-queue.json"; printErrors: false }
-    FileView { id: nudge; path: "/dev/null"; printErrors: false }
+    // A path whose changes our engine doesn't follow: on /dev/null it would wake for every program that throws words away
+    FileView { id: nudge; path: "/proc/self/comm"; printErrors: false }
 
     function hear(line) {
         let s = null;
