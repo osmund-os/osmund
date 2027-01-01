@@ -9,6 +9,7 @@ use osmund_files::trash::{bins, Bin};
 use serde_json::{json, Value};
 
 use crate::calc::{is_sum, work, Last};
+use crate::calendar;
 use crate::files;
 use crate::notes;
 use crate::{said, Result};
@@ -61,6 +62,7 @@ impl Places {
 pub fn answer(q: &Value, places: &Places) -> Value {
     let done = match q["app"].as_str() {
         Some("calc") => calc(q, places),
+        Some("calendar") => calendar::answer(q, places),
         Some("notes") => notes::answer(q, places),
         _ => said("That is not something the phone does"),
     };

@@ -43,6 +43,8 @@ Item {
     ].concat(home.everyday)
     // These start on the second screen of home, and never take the place of what people had on the first
     readonly property var everyday: [
+        { id: "calendar", name: "Calendar", glyph: "calendar" },
+        { id: "notes", name: "Notes", glyph: "note" },
         { id: "calculator", name: "Calculator", glyph: "calculator" }
     ]
     // OSmund's own apps first, then every installed Linux app

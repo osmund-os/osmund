@@ -28,6 +28,18 @@ async function phone(style, name, opts = {}) {
   p.sees = async (id, what = id) => { let n; await p.until(() => (n = p.node(id)), what + " is there", 20000); return n; };
   p.gone = id => p.until(() => { const all = p.nodes(); return all.length > 0 && !all.some(n => n.id === id); }, id + " is gone", 20000);
   p.says = words => p.until(() => p.nodes().some(n => String(n.name).includes(words)), "“" + words + "” is there", 20000);
+  // The phone's own keyboard. Each key is looked up once
+  const keys = {};
+  p.type = async text => {
+    await p.sees("key-space");
+    for (const c of text) {
+      const id = "key-" + (c === " " ? "space" : c === "\n" ? "enter" : c === "\b" ? "erase" : c);
+      const n = keys[id] || (keys[id] = p.node(id));
+      assert.ok(n, "no " + id);
+      await p.finger.tap(n.x + n.w / 2, n.y + n.h / 2);
+      await sleep(90);
+    }
+  };
   p.tap = async id => {
     const n = await p.sees(id);
     await p.finger.tap(n.x + n.w / 2, n.y + n.h / 2);
@@ -100,6 +112,130 @@ const apps = {
       side.shot("turned");
     } finally { side.stop(); }
   },
+};
+
+apps.notes = async style => {
+  const dir = "Documents/Notes/", p = await phone(style, "notes", { files: {
+    [dir + "Shopping.md"]: "Shopping\n- [ ] Milk\n- [x] Eggs\n- [ ] Bread\n", [dir + "Garden.md"]: "Garden\nPlant the roses in March. A longer line, which goes on to the next one and shows how words are broken.\n- spade\n- gloves\n" } });
+  const file = n => fs.readFileSync(path.join(p.dir, dir, n), "utf8"), all = () => fs.readdirSync(path.join(p.dir, dir)).sort();
+  try {
+    p.call("go", "notes");
+    await p.sees("row-Garden.md");
+    p.shot("list");
+    await p.tap("row-Shopping.md");
+    await p.tap("note-box-1");
+    await p.until(() => file("Shopping.md").includes("- [x] Milk"), "a tick is in the file");
+    p.shot("ticks");
+    // Writing: a new line after the last, with its own box
+    await p.tap("note-line-3");
+    await p.type("\ntea");
+    await p.until(() => file("Shopping.md").endsWith("- [ ] Bread\n- [ ] tea\n"), "the line is in the file");
+    p.shot("writing");
+    // Enter on an empty box ends the list, and Delete at its start goes back up
+    await p.type("\n\nx\b\b");
+    await p.until(() => p.node("entry-") && !p.node("note-line-5"), "back on the line before");
+    // A tick while writing
+    await p.tap("note-tick");
+    await p.until(() => file("Shopping.md").endsWith("- [ ] Bread\ntea\n"), "no longer a box");
+    await p.tap("note-back");
+    await p.sees("row-Shopping.md");
+    // A new one is named after its first line
+    await p.tap("note-new");
+    await p.type("party\nballoons");
+    p.shot("new");
+    await p.tap("note-back");
+    await p.until(() => all().some(n => /^party\.md$/i.test(n)), "its file has its name: " + all());
+    // Held: pinned, then deleted, then back
+    const hold = async id => { const n = await p.sees(id); p.finger.move(n.x + 150, n.y + 30); await sleep(60); p.finger.button(true); await sleep(900); p.finger.button(false); };
+    await hold("row-Garden.md");
+    await p.tap("sheet-pin");
+    await p.sees("row-Pinned");
+    p.shot("pinned");
+    await hold("row-Garden.md");
+    await p.tap("sheet-delete");
+    await p.tap("toast-undo");
+    await p.sees("row-Garden.md");
+    // Found by a word inside
+    await p.tap("entry-Search notes");
+    await p.type("roses");
+    await p.gone("row-Shopping.md");
+    p.shot("found");
+    assert.equal(fs.statSync(path.join(p.dir, dir, "Shopping.md")).mode & 0o077, 0, "for its owner only");
+  } finally { p.stop(); }
+};
+
+const PROBE = `    IpcHandler { target: "w"
+        function add(id: string): string { return String(home.grid.addWidget(id)); }
+        function page(n: int): string { home.grid.page = n; return String(home.grid.page); }
+    }
+`;
+const ics = lines => `BEGIN:VCALENDAR\r\nVERSION:2.0\r\n${lines.map(l => `BEGIN:VEVENT\r\n${l}\r\nEND:VEVENT\r\n`).join("")}END:VCALENDAR\r\n`;
+const ymd = (d, t) => { const x = new Date(Date.now() + d * 864e5); return `${x.getFullYear()}${String(x.getMonth() + 1).padStart(2, "0")}${String(x.getDate()).padStart(2, "0")}${t ? "T" + t + "00" : ""}`; };
+apps.calendar = async style => {
+  const dir = "Documents/Calendar/", p = await phone(style, "calendar", { probe: PROBE, files: {
+    [dir + "Dentist.ics"]: ics([`UID:1\r\nSUMMARY:Dentist\r\nLOCATION:12 High Street\r\nDTSTART;TZID=Europe/London:${ymd(0, "2330")}\r\nDTEND;TZID=Europe/London:${ymd(0, "2350")}`]),
+    [dir + "Swimming.ics"]: ics([`UID:2\r\nSUMMARY:Swimming lesson\r\nDTSTART;TZID=Europe/London:${ymd(-7, "1600")}\r\nDTEND;TZID=Europe/London:${ymd(-7, "1730")}\r\nRRULE:FREQ=WEEKLY`]),
+    [dir + "Bins.ics"]: ics([`UID:3\r\nSUMMARY:Bins\r\nDTSTART;TZID=Europe/London:${ymd(0, "1630")}\r\nDTEND;TZID=Europe/London:${ymd(0, "1700")}`]),
+    [dir + "Away.ics"]: ics([`UID:4\r\nSUMMARY:Visitors\r\nDTSTART;VALUE=DATE:${ymd(-1)}\r\nDTEND;VALUE=DATE:${ymd(3)}`]) } });
+  const all = () => fs.readdirSync(path.join(p.dir, dir)).sort(), file = n => fs.readFileSync(path.join(p.dir, dir, n), "utf8");
+  const clock = () => JSON.parse(fs.readFileSync(p.dir + "/.local/share/osmund/clock.json", "utf8"));
+  const w = p.target("w");
+  try {
+    for (const id of ["calendar", "date", "today", "notes"]) w("add", id);
+    w("page", "1");
+    await sleep(1500);
+    p.shot("home");
+    p.call("go", "calendar");
+    await p.says("Dentist");
+    p.shot("month");
+    await p.tap("show-week");
+    await p.sees("week-event-Dentist");
+    await sleep(300);
+    p.shot("week");
+    await p.tap("show-list");
+    await p.says("Today, ");
+    p.shot("list");
+    // A new one, every week, with a reminder
+    await p.tap("event-new");
+    await p.type("choir");
+    await p.tap("key-enter");
+    p.shot("new");
+    await p.tap("pick-minute");
+    await p.sees("wheel-hours");
+    p.shot("time");
+    await p.tap("pick-day");
+    await p.sees("month-after");
+    await p.tap("month-after");
+    const next = new Date(new Date().getFullYear(), new Date().getMonth() + 1, 10);
+    await p.sees("day-10-" + (next.getMonth() + 1));
+    const cell = p.node("day-10-" + (next.getMonth() + 1));
+    await p.finger.tap(cell.x + cell.w / 2, cell.y + cell.h / 2);
+    await p.tap("event-every");
+    await p.tap("sheet-every-week");
+    await p.tap("event-remind");
+    await p.tap("sheet-m30");
+    await p.tap("sheet-done");
+    p.shot("filled");
+    await p.tap("event-save");
+    await p.until(() => all().some(n => /^choir/i.test(n)), "its file is there: " + all());
+    const mine = file(all().find(n => /^choir/i.test(n)));
+    assert.match(mine, /RRULE:FREQ=WEEKLY\r\n/);
+    assert.match(mine, /TRIGGER:-PT30M\r\n/);
+    assert.ok(mine.includes("DTSTART;TZID=") || /DTSTART:\d+T\d+Z/.test(mine), mine);
+    assert.ok(clock().reminders.some(r => r.label.startsWith("choir") || r.label.startsWith("Choir")), "the clock knows");
+    // Only this one goes, and comes back
+    await p.tap("show-month");
+    await p.says("hoir");
+    await p.tap("row-event-0");
+    await p.sees("event-delete");
+    p.shot("event");
+    await p.tap("event-delete");
+    await p.tap("sheet-one");
+    await p.sees("toast-undo");
+    assert.match(file(all().find(n => /^choir/i.test(n))), /EXDATE/);
+    await p.tap("toast-undo");
+    await p.until(() => !file(all().find(n => /^choir/i.test(n))).includes("EXDATE"), "it is back");
+  } finally { p.stop(); }
 };
 
 const only = (process.env.ONLY || Object.keys(apps).join()).split(","), styles = (process.env.STYLES || "osmund,ios,android").split(",");

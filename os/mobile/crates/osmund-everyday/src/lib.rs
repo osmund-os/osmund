@@ -4,8 +4,10 @@
 
 pub mod ask;
 pub mod calc;
+pub mod calendar;
 pub mod days;
 pub mod files;
+pub mod ics;
 pub mod notes;
 
 pub use osmund_clock::{said, Problem, Result};

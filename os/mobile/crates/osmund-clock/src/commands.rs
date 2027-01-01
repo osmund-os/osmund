@@ -14,7 +14,7 @@ pub const HELP: &str = "Alarms, timers, a stopwatch and world times for OSmund's
   clock watch                                 stay running: ring on time, keep clock.json true
   clock alarm-save <07:30> [days] [label]     days are 1 to 7 from Monday, like 1,2,3,4,5. - is once
   clock alarm-set <id> on|off                 clock alarm-delete <id>
-  clock snooze <alarm|timer> <id>             clock stop <alarm|timer> <id>
+  clock snooze <alarm|timer|reminder> <id>    clock stop <alarm|timer|reminder> <id>
   clock hush                                  snooze what rings, or quieten it. Nothing is stopped
   clock timer-add <seconds> [label]           start a new timer
   clock timer-pause <id>                      clock timer-resume <id>    clock timer-reset <id>
@@ -24,6 +24,7 @@ pub const HELP: &str = "Alarms, timers, a stopwatch and world times for OSmund's
   clock cities                                every city the world clock knows
   clock city-add <Asia/Tokyo>                 clock city-delete <zone>   clock city-move <zone> <place>
   clock sound-try <sound>                     clock sound-stop
+  clock reminders                             by ask only: the whole list of what the calendar reminds of
   clock missed-seen                           forget the missed alarms
   clock arm-rtc                               as root: set the phone's wake-up for the next ring
   clock ask                                   one request as JSON on stdin: {\"cmd\": \"alarm-save\", ...}.
@@ -32,7 +33,7 @@ pub const HELP: &str = "Alarms, timers, a stopwatch and world times for OSmund's
 /// The names of a command's arguments on the command line, or `None` for a command that isn't one.
 pub fn arguments(cmd: &str) -> Option<&'static [&'static str]> {
     Some(match cmd {
-        "status" | "hush" | "cities" | "sound-stop" | "missed-seen" | "stopwatch-start"
+        "status" | "hush" | "cities" | "reminders" | "sound-stop" | "missed-seen" | "stopwatch-start"
         | "stopwatch-stop" | "stopwatch-lap" | "stopwatch-reset" => &[],
         "alarm-save" => &["time", "days", "label"],
         "alarm-set" => &["id", "on"],
@@ -99,7 +100,8 @@ fn kind(word: &str) -> Result<Kind> {
     match word {
         "alarm" => Ok(Kind::Alarm),
         "timer" => Ok(Kind::Timer),
-        _ => said("Say alarm or timer"),
+        "reminder" => Ok(Kind::Reminder),
+        _ => said("Say alarm, timer or reminder"),
     }
 }
 
@@ -260,6 +262,19 @@ fn act(cmd: &str, q: &Ask, data: &mut Data, now: &Moment, zone: &Zone) -> Result
                 let to = usize::try_from(q.number("to").unwrap_or(0)).unwrap_or(0);
                 data.cities.insert(to.min(data.cities.len()), c);
             }
+        }
+        "reminders" => {
+            // Only by JSON: {"list": [{"key", "at", "label"}]}
+            let list = q.0["list"].as_array().map_or(&[][..], Vec::as_slice);
+            let list = list
+                .iter()
+                .filter_map(|r| {
+                    let at = r["at"].as_i64().filter(|at| *at > 0)?;
+                    let key = r["key"].as_str()?.chars().take(200).collect();
+                    Some((key, at, Ask(r).label()))
+                })
+                .collect();
+            return Ok(json!({ "count": data.set_reminders(list, now) }));
         }
         "missed-seen" => data.missed.clear(),
         _ => return said("That is not something the clock does"),

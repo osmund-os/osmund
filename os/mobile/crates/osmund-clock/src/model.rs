@@ -22,6 +22,9 @@ pub const SOUNDS: [(&str, &str); 4] = [
 ];
 const MOST_TIMERS: usize = 20;
 const MOST_ALARMS: usize = 100;
+const MOST_REMINDERS: usize = 500;
+/// How long a reminder waits when it is put off, in minutes.
+const PUT_OFF: i64 = 10;
 const LONGEST: i64 = 100 * 3_600_000 - 1000;
 
 /// Now, on both of the phone's clocks: the one people read, which can be set, and the time since it
@@ -86,6 +89,20 @@ pub struct Timer {
 pub enum Kind {
     Alarm,
     Timer,
+    Reminder,
+}
+
+/// Something another app wants to be told at one moment: the calendar's events. That app gives the whole list each
+/// time, and `key` says which is which.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Reminder {
+    pub id: u32,
+    pub key: String,
+    pub at: i64,
+    pub label: String,
+    /// It has rung, or was missed
+    pub done: bool,
+    pub snoozed: Option<Moment>,
 }
 
 /// Something that rings now.
@@ -132,6 +149,7 @@ pub struct Data {
     pub zone: String,
     pub alarms: Vec<Alarm>,
     pub timers: Vec<Timer>,
+    pub reminders: Vec<Reminder>,
     pub stopwatch: Stopwatch,
     pub cities: Vec<String>,
     pub rings: Vec<Ring>,
@@ -287,6 +305,38 @@ impl Data {
                 });
             }
         }
+        for r in &mut self.reminders {
+            let late = r.snoozed.as_ref().map(|s| s.wall(now));
+            let Some(at) = late.or((!r.done).then_some(r.at)) else {
+                continue;
+            };
+            if at > now.wall || now.wall < CLOCK_SET {
+                continue;
+            }
+            r.done = true;
+            r.snoozed = None;
+            let time = zone.clock(r.at.div_euclid(1000));
+            if now.wall - at <= LATE {
+                new.push(Ring {
+                    kind: Kind::Reminder,
+                    id: r.id,
+                    label: r.label.clone(),
+                    sound: "bells".into(),
+                    time,
+                    snooze: PUT_OFF,
+                    began: now.clone(),
+                    quiet: false,
+                });
+            } else {
+                missed.push(Missed {
+                    kind: Kind::Reminder,
+                    label: r.label.clone(),
+                    time,
+                    at,
+                    rang: false,
+                });
+            }
+        }
         if !in_call {
             self.rings.retain(|r| {
                 let over = now.wall - r.began.wall(now) >= GIVE_UP;
@@ -340,7 +390,11 @@ impl Data {
             .timers
             .iter()
             .filter_map(|t| t.ends.as_ref().map(|e| e.wall(now)));
-        alarms.chain(timers).min()
+        let reminders = self.reminders.iter().filter_map(|r| {
+            let later = r.snoozed.as_ref().map(|s| s.wall(now));
+            later.or((!r.done).then_some(r.at))
+        });
+        alarms.chain(timers).chain(reminders).min()
     }
 
     /// When [`Self::tick`] next has something to do.
@@ -414,6 +468,43 @@ impl Data {
         Ok(id)
     }
 
+    /// The whole list of reminders, in place of the last one. What is there already stays as it is, and so does one
+    /// that rings or was put off.
+    pub fn set_reminders(&mut self, list: Vec<(String, i64, String)>, now: &Moment) -> usize {
+        let was = std::mem::take(&mut self.reminders);
+        let rings = |r: &Reminder| {
+            self.rings
+                .iter()
+                .any(|o| (o.kind, o.id) == (Kind::Reminder, r.id))
+        };
+        let (busy, was): (Vec<_>, Vec<_>) =
+            was.into_iter().partition(|r| r.snoozed.is_some() || rings(r));
+        let mut all = busy;
+        for (key, at, label) in list.into_iter().take(MOST_REMINDERS) {
+            if all.iter().any(|r| r.key == key && r.at == at) {
+                continue;
+            }
+            if let Some(old) = was.iter().find(|r| r.key == key && r.at == at) {
+                all.push(Reminder {
+                    label,
+                    ..old.clone()
+                });
+            } else if at > now.wall {
+                self.last_id += 1;
+                all.push(Reminder {
+                    id: self.last_id,
+                    key,
+                    at,
+                    label,
+                    done: false,
+                    snoozed: None,
+                });
+            }
+        }
+        self.reminders = all;
+        self.reminders.len()
+    }
+
     /// Stops one that rings. False if it did not.
     pub fn stop(&mut self, kind: Kind, id: u32) -> bool {
         let was = self.rings.len();
@@ -438,6 +529,10 @@ impl Data {
             Kind::Timer => {
                 self.timer(id)?.ends = Some(now.plus(60_000));
             }
+            Kind::Reminder => match self.reminders.iter_mut().find(|r| r.id == id) {
+                Some(r) => r.snoozed = Some(now.plus(PUT_OFF * 60_000)),
+                None => return said("That reminder is gone"),
+            },
         }
         self.stop(kind, id);
         Ok(())

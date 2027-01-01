@@ -13,6 +13,7 @@ Item {
     Accessible.role: Accessible.Pane
     Accessible.name: "Calculator"
 
+    function asked(what) {}
     property string typed: ""
     property string shown: ""          // the answer so far
     property string held: ""           // and what it is exactly

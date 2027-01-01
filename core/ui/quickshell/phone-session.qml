@@ -4,6 +4,7 @@ import Quickshell.Io
 import Quickshell.Wayland
 import QtQuick
 import qs.controls
+import qs.home
 import qs.overlays
 import qs.panels
 import qs.theme
@@ -14,7 +15,7 @@ ShellRoot {
     id: root
     property bool locked: Quickshell.env("OSMUND_PHONE_VIEW") !== "home"
     property bool screenOff: false
-    property string panel: ""          // menu | apps | recents | shade | settings | dialer | messages | contacts | ai | camera | clock | files | tailscale | about | calculator
+    property string panel: ""          // menu | apps | recents | shade | settings | dialer | messages | contacts | ai | camera | clock | files | tailscale | about | calculator | notes | calendar
     property string timeText: Qt.formatTime(new Date(), "HH:mm")
     property string wifiText: "Offline"
     property int buttonSeq: -1
@@ -189,6 +190,8 @@ ShellRoot {
         awake: !root.dark
         onNextShortChanged: root.hearBells()
         onRingsChanged: root.hearBells()
+        // The clocks changed, or the phone is in another zone: the calendar's reminders are at other moments
+        onOffsetChanged: Everyday.remind()
     }
     // Once more when the session is whole: what was read before that told nobody
     function hearBells() { root.nextAlarm = bells.nextShort || ""; root.ringing = bells.rings.length > 0; root.litForRing = bells.rings.some(r => !r.quiet); }
@@ -274,6 +277,30 @@ ShellRoot {
     }
     Timer { id: assistAway; interval: 8000; onTriggered: if (root.locked && !root.assistBusy) root.closeAssist() }
     function closeAssist() { answerPicker.end(); assistantSheet.about = ""; root.assistOpen = false; helper.close(); }
+    // ---- The everyday apps. One of them is there at a time, made when it is opened and kept until another is: every
+    // page that is there takes room in our engine, which has a limit, and time at the start, which nobody has
+    readonly property var everydayApps: ["calculator", "notes", "calendar"]
+    readonly property bool everydayShown: root.everydayApps.indexOf(root.panel) >= 0
+    property string everydayPage: ""
+    property var everydayNext: null    // what to do in it once it is there
+    onPanelChanged: if (root.everydayShown && root.everydayPage !== root.panel) everydaySoon.restart()
+    // The one before sees that it is hidden, and keeps what was written, before it goes
+    // First it goes, and only when its room is given back does the next one come
+    Timer { id: everydaySoon; interval: 10; onTriggered: if (root.everydayShown && root.everydayPage !== root.panel) { if (root.everydayPage === "") root.everydayPage = root.panel; else { root.everydayPage = ""; everydaySoon.restart(); } } }
+    Component { id: calculatorPage; PhoneCalculator {} }
+    Component { id: notesPage; PhoneNotes {} }
+    Component { id: calendarPage; PhoneCalendar {} }
+    function openEveryday(id, what) {
+        root.everydayNext = { page: id, what: what };
+        root.panel = id;
+        if (root.everydayPage === id) root.everydayReady();
+    }
+    function everydayReady() {
+        const n = root.everydayNext, page = everyday.item;
+        if (!n || !page || n.page !== root.everydayPage) return;
+        root.everydayNext = null;
+        page.asked(n.what);
+    }
     // For the assistant only: where things are, and opening what it was asked to open. It answers "ok" or
     // what is wrong. Nothing here works while the phone is locked, and nothing here can unlock it.
     IpcHandler {
@@ -480,7 +507,7 @@ ShellRoot {
         else if (root.panel === "contacts" && contactsPanel.goBack()) return;
         else if (root.panel === "clock" && clockPanel.goBack()) return;
         else if (root.panel === "files" && filesPanel.goBack()) return;
-        else if (root.panel === "calculator" && calculatorPanel.goBack()) return;
+        else if (root.everydayShown && everyday.item && everyday.item.goBack()) return;
         else if (root.panel === "assistant" && assistantPage.goBack()) return;
         else if (root.shownPanel === "ai" && aiPanel.goBack()) return;
         else if (root.shownPanel !== "") root.panel = "";
@@ -639,7 +666,7 @@ ShellRoot {
             onMenuRequested: id => root.appMenu(id)
             onUninstallRequested: (id, name) => root.askApps("can-remove", { id: id, title: name })
             badges: ({ dialer: root.missed, messages: root.unread, clock: root.missedAlarms, ai: root.aiWaiting ? 1 : 0 })
-            onAppAsked: (id, what) => { root.openApp(id); if (id === "ai" && what === "new") aiPanel.start(""); }
+            onAppAsked: (id, what) => { if (root.everydayApps.indexOf(id) >= 0) { root.openEveryday(id, what); return; } root.openApp(id); if (id === "ai" && what === "new") aiPanel.start(""); }
             onOpenApp: id => { if (id === "assistant") root.assistOpen = true; else root.openApp(id); }
             onAppLaunched: (id, command) => { root.panel = ""; if (command !== "") root.openOne(id, command); }
         }
@@ -962,8 +989,15 @@ ShellRoot {
             onMessageRequested: number => root.writeTo(number)
         }
         PhoneClock { id: clockPanel; visible: root.panel === "clock"; anchors.fill: parent; anchors.bottomMargin: 0; alarms: root.alarms }
-        PhoneFiles { id: filesPanel; visible: root.panel === "files"; anchors.fill: parent; anchors.bottomMargin: 0; onCloseRequested: root.panel = ""; onOpenLink: url => root.openLink(url); onAppOpened: root.panel = "" }
-        PhoneCalculator { id: calculatorPanel; visible: root.panel === "calculator"; anchors.fill: parent; anchors.bottomMargin: 0 }
+        PhoneFiles { id: filesPanel; visible: root.panel === "files"; anchors.fill: parent; anchors.bottomMargin: 0; onCloseRequested: root.panel = ""; onOpenLink: url => root.openLink(url); onAppOpened: root.panel = ""; onDatesOpened: path => { root.openEveryday("calendar", path); } }
+        Loader {
+            id: everyday
+            visible: root.everydayShown && root.everydayPage === root.panel
+            anchors.fill: parent
+            active: root.everydayPage !== ""
+            sourceComponent: ({ calculator: calculatorPage, notes: notesPage, calendar: calendarPage })[root.everydayPage] || null
+            onLoaded: root.everydayReady()
+        }
         PhoneCamera { visible: root.panel === "camera"; anchors.fill: parent; anchors.bottomMargin: 0; onCloseRequested: root.panel = "" }
         PhoneAssistantSettings { id: assistantPage; visible: root.panel === "assistant"; anchors.fill: parent; anchors.bottomMargin: 0; assist: root.assist }
         PhoneAi {

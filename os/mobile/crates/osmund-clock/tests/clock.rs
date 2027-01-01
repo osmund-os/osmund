@@ -368,3 +368,34 @@ fn one_more_minute_does_not_change_the_timer() {
     let t = p.ask(&json!({"cmd": "status"}))["timers"][0].clone();
     assert_eq!((&t["left"], &t["state"]), (&json!(60_000), &json!("ready")));
 }
+
+#[test]
+fn a_reminder_rings_once_and_can_be_put_off() {
+    let mut p = Phone::new("reminder");
+    p.start();
+    let soon = wall() + 1500;
+    let list = |at: i64| {
+        json!({"cmd": "reminders", "list": [
+            {"key": "a", "at": at, "label": "Dentist, 14:30"},
+            {"key": "b", "at": at + 86_400_000, "label": "Later"},
+            {"key": "old", "at": 1000, "label": "Long ago"},
+        ]})
+    };
+    assert_eq!(p.ask(&list(soon))["count"], 2);
+    p.until("it rings", |p| p.state()["rings"][0]["kind"] == "reminder");
+    let ring = p.state()["rings"][0].clone();
+    assert_eq!(
+        (&ring["label"], &ring["snooze"]),
+        (&json!("Dentist, 14:30"), &json!(10))
+    );
+    // The same list again neither stops it nor makes another
+    p.ask(&list(soon));
+    assert_eq!(p.state()["rings"].as_array().unwrap().len(), 1);
+    p.ask(&json!({"cmd": "snooze", "kind": "reminder", "id": ring["id"]}));
+    p.until("it is put off", |p| p.state()["rings"] == json!([]));
+    // Put off, it outlives a list without it
+    p.ask(&json!({"cmd": "reminders", "list": []}));
+    let kept = p.kept();
+    assert_eq!(kept["reminders"].as_array().unwrap().len(), 1);
+    assert!(kept["reminders"][0]["snoozed"].is_object());
+}
