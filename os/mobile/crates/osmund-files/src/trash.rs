@@ -266,7 +266,7 @@ mod tests {
         let it = d.path().join("50% off \u{e9}.md");
         for n in 0..3 {
             fs::write(&it, n.to_string()).unwrap();
-            put(&bins[0], &it, "2027-01-31T10:00:00").unwrap();
+            super::put(&bins[0], &it, "2027-01-31T10:00:00").unwrap();
         }
         let all = list(&bins);
         assert_eq!((all.len(), &all[0].from), (3, &it));
@@ -275,7 +275,7 @@ mod tests {
             restore(&bins, &g.held).unwrap();
         }
         assert_eq!(count(&bins), 0);
-        assert!(put(&bins[0], &d.path().join("nothing"), "").is_err());
+        assert!(super::put(&bins[0], &d.path().join("nothing"), "").is_err());
         assert_eq!(fs::read_dir(bins[0].at.join("info")).unwrap().count(), 0);
     }
 
