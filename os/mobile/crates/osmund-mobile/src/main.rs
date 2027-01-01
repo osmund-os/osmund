@@ -795,10 +795,19 @@ fn cmd_safe_area(args: &[String]) -> Result<(), String> {
         let wm = osmund_mobile::good_part::sockets().ok_or("osmund-wm isn't running here")?;
         return match (sub, rest) {
             ("cut", []) => osmund_mobile::good_part::tell(&wm, false, &mut std::io::stdout()),
-            ("cut", [watch]) if watch == "--watch" => osmund_mobile::good_part::tell(&wm, true, &mut std::io::stdout()),
+            ("cut", [watch]) if watch == "--watch" => {
+                osmund_mobile::good_part::tell(&wm, true, &mut std::io::stdout())
+            }
             ("whole", [screen]) if !screen.contains(char::is_whitespace) => {
-                let said = osmund_mobile::good_part::ask(&wm, &format!("dispatch safearea whole {screen}"))?;
-                if said.trim() == "ok" { Ok(()) } else { Err(format!("osmund-wm: {}", said.trim())) }
+                let said = osmund_mobile::good_part::ask(
+                    &wm,
+                    &format!("dispatch safearea whole {screen}"),
+                )?;
+                if said.trim() == "ok" {
+                    Ok(())
+                } else {
+                    Err(format!("osmund-wm: {}", said.trim()))
+                }
             }
             _ => Err("usage: osmund-mobile safe-area cut [--watch] | whole SCREEN".into()),
         };

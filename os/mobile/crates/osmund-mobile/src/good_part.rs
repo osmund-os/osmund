@@ -14,12 +14,19 @@ const PATIENCE: Duration = Duration::from_secs(3);
 
 /// The folder with the compositor's sockets, when that is osmund-wm.
 pub fn sockets() -> Option<PathBuf> {
-    let name = env::var("HYPRLAND_INSTANCE_SIGNATURE").ok().filter(|n| n.starts_with("osmund_wm_") && !n.contains('/'))?;
-    Some(PathBuf::from(env::var_os("XDG_RUNTIME_DIR")?).join("hypr").join(name))
+    let name = env::var("HYPRLAND_INSTANCE_SIGNATURE")
+        .ok()
+        .filter(|n| n.starts_with("osmund_wm_") && !n.contains('/'))?;
+    Some(
+        PathBuf::from(env::var_os("XDG_RUNTIME_DIR")?)
+            .join("hypr")
+            .join(name),
+    )
 }
 
 pub fn ask(sockets: &Path, words: &str) -> Result<String, String> {
-    let mut s = UnixStream::connect(sockets.join(".socket.sock")).map_err(|e| format!("osmund-wm: {e}"))?;
+    let mut s =
+        UnixStream::connect(sockets.join(".socket.sock")).map_err(|e| format!("osmund-wm: {e}"))?;
     let mut answer = String::new();
     s.set_read_timeout(Some(PATIENCE))
         .and_then(|()| s.set_write_timeout(Some(PATIENCE)))
@@ -33,7 +40,10 @@ pub fn ask(sockets: &Path, words: &str) -> Result<String, String> {
 pub fn cut_of(monitors: &str) -> Result<String, String> {
     let all = Json::parse(monitors).map_err(|e| format!("osmund-wm's list of screens: {e}"))?;
     let cut = all.items().iter().filter_map(|m| {
-        let both = vec![("goodPart".into(), m.get("goodPart")?.clone()), ("panel".into(), m.get("panel")?.clone())];
+        let both = vec![
+            ("goodPart".into(), m.get("goodPart")?.clone()),
+            ("panel".into(), m.get("panel")?.clone()),
+        ];
         Some((m.get("name")?.as_str()?.to_string(), Json::Obj(both)))
     });
     let mut out = String::new();
@@ -44,12 +54,21 @@ pub fn cut_of(monitors: &str) -> Result<String, String> {
 /// One line now and, with `watch`, one for every change, until the compositor or the reader goes away.
 pub fn tell(sockets: &Path, watch: bool, out: &mut impl Write) -> Result<(), String> {
     // Listen before asking, so nothing that changes in between is missed
-    let events = if watch { Some(UnixStream::connect(sockets.join(".socket2.sock")).map_err(|e| format!("osmund-wm: {e}"))?) } else { None };
+    let events = if watch {
+        Some(
+            UnixStream::connect(sockets.join(".socket2.sock"))
+                .map_err(|e| format!("osmund-wm: {e}"))?,
+        )
+    } else {
+        None
+    };
     let mut last = String::new();
     let mut say = |out: &mut dyn Write| -> Result<(), String> {
         let now = cut_of(&ask(sockets, "j/monitors")?)?;
         if now != last {
-            writeln!(out, "{now}").and_then(|()| out.flush()).map_err(|e| e.to_string())?;
+            writeln!(out, "{now}")
+                .and_then(|()| out.flush())
+                .map_err(|e| e.to_string())?;
             last = now;
         }
         Ok(())
@@ -57,7 +76,10 @@ pub fn tell(sockets: &Path, watch: bool, out: &mut impl Write) -> Result<(), Str
     say(out)?;
     for line in events.into_iter().flat_map(|e| BufReader::new(e).lines()) {
         let line = line.map_err(|e| e.to_string())?;
-        if ["safearea>>", "monitor", "configreloaded>>"].iter().any(|what| line.starts_with(what)) {
+        if ["safearea>>", "monitor", "configreloaded>>"]
+            .iter()
+            .any(|what| line.starts_with(what))
+        {
             say(out)?;
         }
     }
@@ -85,7 +107,10 @@ mod tests {
     fn every_change_is_told_once() {
         let dir = env::temp_dir().join(format!("osmund-good-part-{}", std::process::id()));
         fs::create_dir_all(&dir).unwrap();
-        let (requests, events) = (UnixListener::bind(dir.join(".socket.sock")).unwrap(), UnixListener::bind(dir.join(".socket2.sock")).unwrap());
+        let (requests, events) = (
+            UnixListener::bind(dir.join(".socket.sock")).unwrap(),
+            UnixListener::bind(dir.join(".socket2.sock")).unwrap(),
+        );
         let wm = thread::spawn(move || {
             let (mut e, _) = events.accept().unwrap();
             let answer = |with: &str| {
