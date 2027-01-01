@@ -1,0 +1,28 @@
+name: The desktop shell loads
+
+# One bad QML file takes the whole desktop down, and only Quickshell itself finds that. This starts the real shell
+# in real Quickshell on Ubuntu 26.04. The APT release runs it too, so a desktop that doesn't start is never published.
+on:
+  pull_request:
+    paths:
+      - 'core/ui/quickshell/**'
+      - 'core/themes/**'
+      - 'core/layouts/**'
+      - 'os/linux/tests/container-desktop-loads.sh'
+      - '.github/workflows/desktop-loads.yml'
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  desktop-loads:
+    name: Real Quickshell starts the desktop
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Start the shell in an Ubuntu 26.04 container
+        run: |
+          image="$(os/linux/scripts/base-image.sh)"
+          docker run --rm -v "$PWD:/src:ro" "$image" bash /src/os/linux/tests/container-desktop-loads.sh

@@ -29,8 +29,8 @@ import tomllib
 HOME = pathlib.Path.home()
 CFG_DIR = pathlib.Path(os.environ.get("XDG_CONFIG_HOME", HOME / ".config"))
 DATA_DIR = pathlib.Path(os.environ.get("XDG_DATA_HOME", HOME / ".local/share"))
-SYS_SKILLS = pathlib.Path("/usr/share/obuntu/skills")
-SYS_THEMES = pathlib.Path("/usr/share/obuntu/themes")
+SYS_SKILLS = pathlib.Path("/usr/share/osmund/skills")
+SYS_THEMES = pathlib.Path("/usr/share/osmund/themes")
 USER_THEMES = CFG_DIR / "obuntu/themes"
 PLUGIN_DIR = CFG_DIR / "quickshell/obuntu/plugins"
 
@@ -589,7 +589,7 @@ mod tests {{
 
 
 # ---------------------------------------------------------------------------
-# Themes (same layout as /usr/share/obuntu/themes/<name>/)
+# Themes (same layout as /usr/share/osmund/themes/<name>/)
 # ---------------------------------------------------------------------------
 def scaffold_theme(name, base=None, force=False):
     slug = slugify(name)

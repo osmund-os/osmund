@@ -13,6 +13,7 @@ pub mod layout;
 pub mod morphglass;
 pub mod paths;
 pub mod safe_area;
+pub mod screen_damage;
 pub mod sha256;
 pub mod snap;
 
@@ -55,6 +56,10 @@ pub use safe_area::{
     is_valid_display_name, DeadZoneRect, DisplaySafeAreaConfig, EdgeInsets, MonitorSafeArea,
     ScreenRect, DEFAULT_MONITOR_KEY, DISPLAY_SAFE_AREAS_FILENAME, MAX_INSET_PX, MIN_USABLE_HEIGHT,
     MIN_USABLE_WIDTH,
+};
+pub use screen_damage::{
+    DamageChoice, DamagedZone, DisplayDamage, GoodPart, KeptKind, KeptZone, PartLimits,
+    ScreenDamageFile,
 };
 pub use sha256::{sha256, sha256_hex};
 pub use snap::{detect_screen_snap_zone, solve_screen_snap_rect, SnapZone};

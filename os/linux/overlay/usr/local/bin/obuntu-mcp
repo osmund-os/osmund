@@ -34,7 +34,7 @@ import sys
 import time
 
 for _lib in (
-    pathlib.Path("/usr/local/lib/obuntu"),
+    pathlib.Path("/usr/local/lib/osmund"),
     pathlib.Path(__file__).resolve().parent.parent / "lib/obuntu",
 ):
     if _lib.is_dir() and str(_lib) not in sys.path:
@@ -802,7 +802,7 @@ class ComputerSession:
         if not cpol.get("enabled", True) or not cpol.get("allow_mcp_control", True):
             who = ap.managed_label("ai.allow_mcp_control", full) or ap.managed_label("ai.computer_control", full)
             return ("BLOCKED: computer control for AI agents is off" + (f" (s{who[1:]})." if who else
-                    " in /etc/obuntu/ai-policy.toml ([computer].enabled / allow_mcp_control is false)."))
+                    " in /etc/osmund/ai-policy.toml ([computer].enabled / allow_mcp_control is false)."))
 
         if name == "computer_stop":
             self.close()
@@ -878,7 +878,7 @@ class ComputerSession:
             if not cpol.get("allow_secret_requests", True):
                 who = ap.managed_label("ai.allow_secret_requests", full)
                 return ("BLOCKED: private passwords for AI agents are turned off" + (f" (s{who[1:]})." if who else
-                        " in /etc/obuntu/ai-policy.toml ([computer].allow_secret_requests is false)."))
+                        " in /etc/osmund/ai-policy.toml ([computer].allow_secret_requests is false)."))
             return self._secret_tool(name, args, cpol)
         if name == "computer_request_access":
             want = _grants.clean_scopes(args.get("scopes"))

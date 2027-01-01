@@ -29,7 +29,7 @@ import subprocess
 import sys
 import tempfile
 
-for _lib in (pathlib.Path(__file__).resolve().parent.parent / "lib/obuntu", pathlib.Path("/usr/local/lib/obuntu")):
+for _lib in (pathlib.Path(__file__).resolve().parent.parent / "lib/obuntu", pathlib.Path("/usr/local/lib/osmund")):
     if (_lib / "security/secureboot.py").is_file() and str(_lib) not in sys.path:
         sys.path.insert(0, str(_lib))
         break

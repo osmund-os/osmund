@@ -352,10 +352,7 @@ def settle(tid: str, force: bool = False) -> dict[str, Any]:
         raise Error("stop the thread (and its sub-threads) before settling")
     if not force:
         for v in victims:
-            d: dict[str, Any] = {}
-            with contextlib.suppress(Exception):
-                d = sbx.diff(v.get("workspace") or {}, max_patch=0)
-            if d.get("files"):
+            if sbx.has_changes(v.get("workspace") or {}):
                 raise Error(f"“{v.get('title')}” has changes you haven't applied: apply or discard them first")
     freed = 0
     for v in victims:

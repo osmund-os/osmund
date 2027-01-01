@@ -3,15 +3,17 @@
 """OSmund Mobile Hardware Buttons & Screenshot Daemon (/dev/input/event* gpio-keys).
 
 Handles real phone hardware keys on any ARM64 Linux phone:
-  - Power + Volume Down (or Power + Volume Up): full-res PNG screenshot from /dev/fb0
-  - Power short press: screen sleep / wake toggle
+  - Power + Volume Down (or Power + Volume Up): full-res PNG screenshot, in the owner's Pictures/Screenshots
+  - Power short press: lock and turn the picture off, or turn it on again
   - Power long press (>= 4.0s): clean reboot (never stuck on a dead power button)
-  - Volume Up / Down: PipeWire / ALSA audio volume +/- 5%
+  - Volume Up / Down: volume +/- 5%, shown on screen
 """
 import datetime
 import glob
+import json
 import os
 import pathlib
+import pwd
 import select
 import struct
 import subprocess
@@ -23,7 +25,6 @@ KEY_VOLUMEUP = 115
 KEY_POWER = 116
 EVENT_FMT = "llHHi"
 EVENT_SIZE = struct.calcsize(EVENT_FMT)
-SHOT_DIR = pathlib.Path("/home/osmund/Pictures/Screenshots")
 
 
 def find_key_devices():
@@ -43,42 +44,279 @@ def find_key_devices():
     return devs
 
 
+def session_user():
+    """(name, uid, gid) of the person this phone belongs to."""
+    try:
+        p = pwd.getpwnam(pathlib.Path("/var/lib/osmund/setup-user").read_text().strip())
+    except (OSError, KeyError):
+        p = pwd.getpwnam("osmund")
+    return p
+
+
+def as_user(user, argv, runtime, timeout=8):
+    env = [f"XDG_RUNTIME_DIR={runtime}", f"HOME={user.pw_dir}"]
+    socks = sorted(p.name for p in pathlib.Path(runtime).glob("wayland-*") if not p.name.endswith(".lock"))
+    if socks:
+        env.append(f"WAYLAND_DISPLAY={socks[0]}")
+    return subprocess.run(["runuser", "-u", user.pw_name, "--", "env", *env, *argv],
+                          check=False, timeout=timeout, capture_output=True, text=True)
+
+
 def take_screenshot():
     try:
-        from PIL import Image
-        SHOT_DIR.mkdir(parents=True, exist_ok=True)
-        w, h = map(int, pathlib.Path("/sys/class/graphics/fb0/virtual_size").read_text().strip().split(","))
-        raw = pathlib.Path("/dev/fb0").read_bytes()[: w * h * 4]
-        im = Image.frombytes("RGBA", (w, h), raw, "raw", "BGRA").convert("RGB")
-        ts = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
-        out = SHOT_DIR / f"osmund-{ts}.png"
-        im.save(out)
-        try:
-            os.chown(out, 1001, 1001)
-            os.chown(SHOT_DIR, 1001, 1001)
-        except OSError:
-            pass
-        print(f"osmund-mobile-keys: screenshot saved -> {out}", flush=True)
+        user = session_user()
+        shots = pathlib.Path(user.pw_dir) / "Pictures/Screenshots"
+        out = shots / f"osmund-{datetime.datetime.now():%Y%m%d-%H%M%S}.png"
+        as_user(user, ["mkdir", "-p", str(shots)], PHONE_RUNTIME)
+        r = as_user(user, ["grim", str(out)], PHONE_RUNTIME)
+        ok = r.returncode == 0
+        tell(event="screenshot", ok=ok)
+        print(f"osmund-mobile-keys: screenshot {'saved -> ' + str(out) if ok else 'failed: ' + r.stderr.strip()}", flush=True)
     except Exception as exc:
         print(f"osmund-mobile-keys: screenshot failed: {exc}", flush=True)
 
 
-def toggle_screen_blank():
-    blank_p = pathlib.Path("/sys/class/graphics/fb0/blank")
+# What the buttons did, for the shell to act on: it locks, turns the picture off, and shows volume.
+RUN = pathlib.Path("/run/osmund")
+STATE = RUN / "buttons.json"
+PHONE_RUNTIME = "/run/osmund-phone"
+state = {"seq": 0, "screen_off": False}
+
+
+def tell(**what):
+    # From the clock, so it still rises after this service restarts
+    state.update(what, seq=max(state["seq"] + 1, int(time.time() * 1000)))
+    RUN.mkdir(parents=True, exist_ok=True)
+    # Written in place: the shell watches this file, and a replaced file ends its watch
+    STATE.write_text(json.dumps(state) + "\n")
+
+
+def toggle_screen():
+    """Off locks as well, so waking always lands on the lock screen."""
+    tell(event="power", screen_off=not state["screen_off"])
+    if state["screen_off"]:
+        try:
+            pathlib.Path("/sys/kernel/osmund_sun/level").write_text("0")
+        except OSError:
+            pass
+    print(f"osmund-mobile-keys: screen {'off and locked' if state['screen_off'] else 'on'}", flush=True)
+
+
+def asked():
+    """The shell is showing a question about the screen, which may be broken where its buttons are: volume and power
+    answer it. It says until when, never far ahead, so the power button can't lose its own job for long."""
     try:
-        cur = blank_p.read_text().strip()
-        nxt = "0" if cur != "0" else "1"
-        blank_p.write_text(nxt + "\n")
-        print(f"osmund-mobile-keys: screen blank -> {nxt}", flush=True)
-    except OSError as exc:
-        print(f"osmund-mobile-keys: blank toggle skipped: {exc}", flush=True)
+        left = json.loads((pathlib.Path(PHONE_RUNTIME) / "ask.json").read_text())["until"] / 1000 - time.time()
+        return 0 < left < 10 and not state["screen_off"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
 
 
 def adjust_volume(delta):
+    """/usr/lib/osmund/volume knows which volume the buttons mean now."""
+    global volume
+    name = ""
+    speaker = pathlib.Path("/proc/asound/card0").exists()
+    if speaker:
+        try:
+            r = as_user(session_user(), ["/usr/lib/osmund/volume", "step", "up" if delta > 0 else "down"], PHONE_RUNTIME, 3)
+            name, level = r.stdout.split()
+            volume = int(level)
+        except (subprocess.TimeoutExpired, ValueError) as exc:
+            print(f"osmund-mobile-keys: volume did not change: {type(exc).__name__}", flush=True)
+            speaker = False
+    tell(event="volume", volume=volume, name=name, speaker=speaker)
+
+
+volume = 50
+
+
+def find_touch_devices():
+    """The touchscreen, only to know that someone is using the phone."""
+    fds = []
+    for name in pathlib.Path("/sys/class/input").glob("event*/device/name"):
+        try:
+            if "s6sy" in name.read_text() or "touch" in name.read_text().lower():
+                fds.append(os.open(f"/dev/input/{name.parts[-3]}", os.O_RDONLY | os.O_NONBLOCK))
+        except OSError:
+            pass
+    return fds
+
+
+class Taps:
+    """Short touches that stay where they began. After Back hid the keyboard, one in the app brings it
+    back while a text box still has the typing; a tap elsewhere ends the typing first."""
+
+    def __init__(self):
+        self.down = None        # when the finger landed
+        self.x = self.y = None
+        self.start = None       # where it landed, once known
+        self.slot = 0           # whose events these are: each finger has a slot
+        self.fingers = set()
+        self.alone = True       # no second finger joined in
+        self.landed = 0         # how many ever did
+
+    def land(self, now):
+        # The place is kept: a finger that lands on the same line as last time doesn't say it again
+        self.down, self.start, self.alone = now, None, True
+
+    def lift(self, now):
+        s, self.start = self.start, None
+        short = self.down is not None and now - self.down < 0.4
+        self.down = None
+        # Not the bars: the status bar's 44 points and the navigation bar's 52, at three dots each
+        return bool(self.alone and short and s and 132 < s[1] < 2964 and abs(self.x - s[0]) + abs(self.y - s[1]) < 60)
+
+    def feed(self, data, now):
+        """True when a tap in the app area just ended. This phone's screen speaks only of fingers with a
+        number each (ABS_MT_TRACKING_ID, -1 when one leaves), and never sends BTN_TOUCH."""
+        ended = False
+        for off in range(0, len(data) - len(data) % EVENT_SIZE, EVENT_SIZE):
+            _, _, etype, code, val = struct.unpack_from(EVENT_FMT, data, off)
+            if etype == 3 and code == 0x2f:
+                self.slot = val
+            elif etype == 3 and code == 0x39:
+                if val >= 0:
+                    self.landed += 1
+                    if self.fingers - {self.slot}:
+                        self.alone = False
+                    else:
+                        self.land(now)
+                    self.fingers.add(self.slot)
+                else:
+                    self.fingers.discard(self.slot)
+                    if not self.fingers:
+                        ended = self.lift(now) or ended
+            elif etype == 3 and code == 0x35:             # where the finger is, across and down
+                self.x = val
+            elif etype == 3 and code == 0x36:
+                self.y = val
+            elif etype == 0 and self.down is not None and self.start is None and None not in (self.x, self.y):
+                self.start = (self.x, self.y)
+        return ended
+
+
+def typing_wanted(y=0):
+    """A program wants typing, and the finger was not on the keyboard, which covers some points above the bar."""
     try:
-        subprocess.run(["wpctl", "set-volume", "@DEFAULT_AUDIO_SINK@", delta], check=False, timeout=2)
-    except Exception:
+        keys = json.loads((pathlib.Path(PHONE_RUNTIME) / "keys.json").read_text())
+        return keys.get("wanted") is True and y < 2964 - 3 * keys.get("covers", 0)
+    except (OSError, ValueError):
+        return False
+
+
+class Pace:
+    """Processor speed for a finger on the glass. Left alone it idles on its slowest setting and needs
+    many milliseconds to notice work, which is felt as lag on every tap. A touch lifts the floor at
+    once; it drops again soon after the last one, so standing by costs nothing extra."""
+
+    HOLD = 1.5
+
+    def __init__(self):
+        self.level = None
+        self.until = 0.0
+        self.policies = []
+        for policy in sorted(pathlib.Path("/sys/devices/system/cpu/cpufreq").glob("policy*")):
+            try:
+                low = int((policy / "cpuinfo_min_freq").read_text())
+                high = int((policy / "cpuinfo_max_freq").read_text())
+            except (OSError, ValueError):
+                continue
+            self.policies.append((policy / "scaling_min_freq", low, high))
+        # The small cores stay as they are; drawing is kept off them
+        self.policies = self.policies[1:]
+
+    def set(self, level):
+        if level == self.level:
+            return
+        self.level = level
+        for path, low, high in self.policies:
+            floor = {"touch": high * 85 // 100, "on": max(low, high * 40 // 100), "off": low}[level]
+            try:
+                path.write_text(str(floor))
+            except OSError:
+                pass
+
+    def touched(self, now):
+        self.until = now + self.HOLD
+        self.set("touch")
+
+    def settle(self, now, screen_off):
+        if now >= self.until:
+            self.set("off" if screen_off else "on")
+
+
+def screen_off_after():
+    """Seconds without a touch before the screen goes off; 0 is never. Settings writes it."""
+    try:
+        return max(0, int((pathlib.Path(session_user().pw_dir) / ".config/osmund/screen-off-after").read_text()))
+    except (OSError, ValueError, AttributeError, KeyError):
+        return 120
+
+
+TOUCHED = RUN / "touched"
+
+
+def say_touched():
+    """That a finger landed, for the assistant: it stops at once when its owner touches the screen."""
+    try:
+        TOUCHED.write_text(f"{time.time_ns()}\n")
+    except OSError:
         pass
+
+
+def busy():
+    """A call, sound playing, or the assistant using an app while its owner watches: leave the screen alone."""
+    try:
+        now = json.loads((pathlib.Path(PHONE_RUNTIME) / "assistant.json").read_text())
+        if now.get("using") is True and not now.get("yours"):
+            return True
+    except (OSError, ValueError):
+        pass
+    for state_file in ("/run/osmund-modem/state.json", "/run/omamobile-sit/state.json"):
+        try:
+            if any(c.get("state") != "terminated" for c in json.loads(pathlib.Path(state_file).read_text())["calls"]):
+                return True
+        except (OSError, ValueError, KeyError):
+            pass
+    for pcm in pathlib.Path("/proc/asound").glob("card*/pcm*p/sub0/status"):
+        try:
+            if "RUNNING" in pcm.read_text():
+                return True
+        except OSError:
+            pass
+    return False
+
+
+# What each button can do besides its everyday press. Settings writes the choices.
+USUAL = {"power_double": "none", "power_long": "menu", "volume_up_long": "volume", "volume_down_long": "volume"}
+LONG = 0.6
+TWICE = 0.35
+BOTH = 1.0
+
+
+def chosen(what):
+    try:
+        kept = json.loads((pathlib.Path(session_user().pw_dir) / ".config/osmund/buttons.json").read_text())
+        return str(kept.get(what, USUAL[what]))
+    except (OSError, ValueError, AttributeError, KeyError):
+        return USUAL[what]
+
+
+def act(what):
+    """One of the choices in Settings. Those with a screen are the shell's to show."""
+    if what == "none":
+        return
+    print(f"osmund-mobile-keys: button action: {what}", flush=True)
+    try:
+        if what == "torch":
+            as_user(session_user(), ["/usr/lib/osmund/torch", "toggle"], PHONE_RUNTIME, 3)
+        elif what == "screenshot":
+            take_screenshot()
+        elif what in ("menu", "search", "assistant", "camera", "silent", "half"):
+            tell(event="action", name=what, screen_off=False if what in ("menu", "assistant", "half") else state["screen_off"])
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        print(f"osmund-mobile-keys: {what} did not work: {type(exc).__name__}", flush=True)
 
 
 def main():
@@ -88,21 +326,99 @@ def main():
         while True:
             time.sleep(60)
     print(f"osmund-mobile-keys: listening on {len(fds)} hardware key device(s)", flush=True)
+    try:
+        # A restart of this service must not turn a dark screen back on
+        state["screen_off"] = json.loads(STATE.read_text()).get("screen_off") is True
+    except (OSError, ValueError):
+        pass
+    tell(event="start")
     pressed = set()
     power_down_at = None
     combo_used = False
+    long_done = False        # this press has had its long action
+    waiting = None           # a first short press of the power button, until a second could still come
+    volume_down_at = None    # (when, button) while a volume button is held
+    both_at = None           # since when both are
+
+    touches = find_touch_devices()
+    look_again = 0.0
+    used = time.monotonic()
+    pace = Pace()
+    taps = Taps()
 
     while True:
-        r, _, _ = select.select(fds, [], [], 0.25)
+        # Often only while a button is down, to time it. Otherwise the wait is long, for the battery
+        r, _, _ = select.select(fds + touches, [], [], 0.05 if power_down_at is not None or waiting is not None or volume_down_at is not None or both_at is not None else 0.5 if pace.level == "touch" else 5)
         now = time.monotonic()
-        if power_down_at is not None and (now - power_down_at) >= 4.0 and not combo_used:
-            print("osmund-mobile-keys: power held 4s -> clean reboot", flush=True)
-            subprocess.run(["systemctl", "reboot"], check=False)
-            power_down_at = None
+        if not touches and now >= look_again:
+            # At start the touchscreen's driver may come later than this program, and it can go and come back
+            touches, look_again = find_touch_devices(), now + 2
+            if touches:
+                used = now
+                print("osmund-mobile-keys: touchscreen found", flush=True)
+        if r:
+            used = now
+            pace.touched(now)
+        else:
+            pace.settle(now, state["screen_off"])
+        for fd in [f for f in r if f in touches]:
+            r.remove(fd)
+            try:
+                landed = taps.landed
+                if taps.feed(os.read(fd, EVENT_SIZE * 512), now) and typing_wanted(taps.y):
+                    tell(event="tap")
+                if taps.landed != landed:
+                    say_touched()
+            except BlockingIOError:
+                pass
+            except OSError:
+                touches.remove(fd)
+                os.close(fd)
+        if not state["screen_off"] and touches and now - used > 25:
+            limit = screen_off_after()
+            if limit and now - used >= limit:
+                if busy():
+                    used = now
+                else:
+                    toggle_screen()
+        if waiting is not None and now - waiting >= TWICE:
+            waiting = None
+            toggle_screen()
+        if power_down_at is not None and not combo_used:
+            held = now - power_down_at
+            if held >= LONG and not long_done:
+                long_done = True
+                act(chosen("power_long"))
+            # The way out when nothing else answers
+            if held >= 10.0:
+                print("osmund-mobile-keys: power held 10 s -> clean restart", flush=True)
+                subprocess.run(["systemctl", "reboot"], check=False)
+                power_down_at = None
+        if both_at is not None and now - both_at >= BOTH:
+            both_at = None
+            act("half")
+        if volume_down_at is not None and now - volume_down_at[0] >= LONG:
+            up = volume_down_at[1] == KEY_VOLUMEUP
+            what = chosen("volume_up_long" if up else "volume_down_long")
+            if what == "volume":
+                # Goes on while it is held
+                adjust_volume(5 if up else -5)
+                volume_down_at = (now - LONG + 0.12, volume_down_at[1])
+            else:
+                volume_down_at = None
+                adjust_volume(-5 if up else 5)      # the press had already moved it one step
+                act(what)
         for fd in r:
             try:
                 data = os.read(fd, EVENT_SIZE * 16)
             except BlockingIOError:
+                continue
+            except OSError:
+                # That input device has gone. The others still work.
+                fds.remove(fd)
+                os.close(fd)
+                if not fds:
+                    raise
                 continue
             for off in range(0, len(data) - (len(data) % EVENT_SIZE), EVENT_SIZE):
                 _, _, etype, code, val = struct.unpack_from(EVENT_FMT, data, off)
@@ -110,21 +426,43 @@ def main():
                     continue
                 if val == 1:  # press
                     pressed.add(code)
+                    if code in (KEY_POWER, KEY_VOLUMEUP, KEY_VOLUMEDOWN) and len(pressed) == 1 and asked():
+                        tell(event="answer", name={KEY_POWER: "power", KEY_VOLUMEUP: "up", KEY_VOLUMEDOWN: "down"}[code])
+                        # Held for ten seconds it still restarts the phone; let go it does nothing more
+                        power_down_at, long_done, combo_used = (now if code == KEY_POWER else None), True, False
+                        continue
                     if code == KEY_POWER:
                         power_down_at = now
                         combo_used = False
+                        long_done = False
                     if KEY_POWER in pressed and (KEY_VOLUMEDOWN in pressed or KEY_VOLUMEUP in pressed):
                         combo_used = True
+                        volume_down_at = None
                         take_screenshot()
+                    elif {KEY_VOLUMEUP, KEY_VOLUMEDOWN} <= pressed:
+                        # Both volume buttons: the good half of a damaged screen, without having to see anything
+                        volume_down_at, both_at = None, now
                     elif code == KEY_VOLUMEUP and KEY_POWER not in pressed:
-                        adjust_volume("5%+")
+                        adjust_volume(5)
+                        volume_down_at = (now, code)
                     elif code == KEY_VOLUMEDOWN and KEY_POWER not in pressed:
-                        adjust_volume("5%-")
+                        adjust_volume(-5)
+                        volume_down_at = (now, code)
                 elif val == 0:  # release
                     pressed.discard(code)
+                    both_at = None
+                    if volume_down_at is not None and code == volume_down_at[1]:
+                        volume_down_at = None
                     if code == KEY_POWER:
-                        if power_down_at is not None and not combo_used and (now - power_down_at) < 1.5:
-                            toggle_screen_blank()
+                        if power_down_at is not None and not combo_used and not long_done:
+                            if waiting is not None:
+                                waiting = None
+                                act(chosen("power_double"))
+                            # Only waits for a second press when that would do something
+                            elif not state["screen_off"] and chosen("power_double") != "none":
+                                waiting = now
+                            else:
+                                toggle_screen()
                         power_down_at = None
                         combo_used = False
 

@@ -14,7 +14,7 @@ PanelWindow {
     signal appActivated(string appId)
     signal spotlightRequested()
 
-    readonly property var safeInsets: DisplaySafeArea.insetsFor(
+    readonly property var safeInsets: DisplaySafeArea.barInsetsFor(
         macDock.screen ? macDock.screen.name : "",
         macDock.screen ? macDock.screen.width : 1920,
         macDock.screen ? macDock.screen.height : 1080

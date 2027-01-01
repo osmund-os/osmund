@@ -1,0 +1,13 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT
+# Sound for every app, for as long as the session lives. Each part waits for the one it needs, and any
+# that stops is started again.
+set -u
+# Over when the session is
+keep() { while [ -S "${SWAYSOCK:-}" ]; do "$@"; sleep 1; done; }
+keep pipewire &
+tries=0
+while [ ! -S "$XDG_RUNTIME_DIR/pipewire-0" ] && [ "$tries" -lt 100 ]; do tries=$((tries + 1)); sleep 0.1; done
+keep wireplumber &
+keep pipewire-pulse &
+wait

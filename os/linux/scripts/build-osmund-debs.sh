@@ -396,6 +396,7 @@ def classify(rel: str) -> str | None:
         "usr/local/bin/obuntu-zen",
         "usr/local/bin/obuntu-display",
         "usr/local/bin/osmund-display-safe-area",
+        "usr/local/bin/osmund-screen-damage",
         "usr/local/bin/obuntu-form",
         "usr/local/bin/obuntu-task",
         "usr/local/bin/obuntu-dock",
@@ -481,6 +482,11 @@ set -e
 if [ "$1" = "configure" ]; then
   # Clean up old multi-user.target symlink that caused an ordering cycle with power-profiles-daemon
   rm -f /etc/systemd/system/multi-user.target.wants/obuntu-cooling.service
+  # Folders tools made in /usr/share/obuntu themselves (cursor cache, models): reachable as osmund too
+  for old in /usr/share/obuntu/*; do
+    new="/usr/share/osmund/${old##*/}"
+    [ -e "$old" ] && [ ! -e "$new" ] && [ ! -L "$new" ] && ln -s "../obuntu/${old##*/}" "$new" || true
+  done
   # Automatically migrate existing obuntu.dev APT sources -> osmund.uk once reachable
   if [ -x /usr/local/lib/obuntu/sh/migrate-apt-domain.sh ]; then
     /usr/local/lib/obuntu/sh/migrate-apt-domain.sh || true
@@ -506,7 +512,7 @@ exit 0
             "alsa-utils, alsa-ucm-conf, locales, less, rfkill, wlsunset, pulseaudio-utils, x11-xserver-utils, xdg-desktop-portal-hyprland, hyprpolkitagent, pkexec, "
             "wtype, grim, slurp, jq, python3-dbus"
         ),
-        "recommends": "obuntu-flea, hyprland-plugin-hyprbars, python3-pil, pulseaudio-utils, ghostty, network-manager-openvpn, libsecret-tools, vainfo, aardvark-dns",
+        "recommends": "osmund-linux, obuntu-flea, hyprland-plugin-hyprbars, python3-pil, pulseaudio-utils, ghostty, network-manager-openvpn, libsecret-tools, vainfo, aardvark-dns",
         "suggests": "mpv, ddcutil, uidmap, osmund-layout-windows, osmund-layout-macos, osmund-layout-omarchy, osmund-layout-ubuntu",
         "provides": f"obuntu-desktop (= {version})",
         "breaks": f"obuntu-desktop (<< {version})",
@@ -574,7 +580,7 @@ exit 0
     },
     "osmund-ai": {
         "legacy": "obuntu-ai",
-        "depends": f"osmund-core (= {version}), waypilot-core, python3, python3-cryptography",
+        "depends": f"osmund-core (= {version}), waypilot-core, python3, python3-cryptography, git, bubblewrap",
         "recommends": "python3-gi, gir1.2-atspi-2.0, acl, python3-onnxruntime, python3-numpy, systemd-coredump",
         "provides": f"obuntu-ai (= {version})",
         "breaks": f"obuntu-ai (<< {version})",
@@ -709,6 +715,7 @@ def build_deb(pkg_root: Path, out_deb: Path) -> None:
 with tempfile.TemporaryDirectory(prefix="osmund-debs-") as td:
     td_path = Path(td)
     build_jobs: list[tuple[str, Path, Path, str]] = []
+    share_link_owner: dict[str, str] = {}
 
     # 1. Stage the 6 primary osmund-* packages
     for pkg_name, meta in PACKAGES.items():
@@ -824,22 +831,26 @@ with tempfile.TemporaryDirectory(prefix="osmund-debs-") as td:
                     pkg_file_count += 1
                     shared_core_files += 1
 
-            # Expose canonical /usr/share/osmund/* symlinks for all OSmund desktop assets
-            osmund_share = pkg_root / "usr/share/osmund"
-            osmund_share.mkdir(parents=True, exist_ok=True)
-            for sub in (
-                "quickshell", "themes", "layouts", "branding", "hypr", "menu", "greeter", "greetd",
-                "foot", "fuzzel", "mako", "waybar", "flea", "thunar", "android", "winapp", "migrations",
-            ):
-                link_dst = osmund_share / sub
-                if not link_dst.exists() and not link_dst.is_symlink():
-                    os.symlink(f"../obuntu/{sub}", link_dst)
-                    pkg_file_count += 1
             # Expose canonical Wayland session entry alongside compat obuntu.desktop
             ws_osmund = pkg_root / "usr/share/wayland-sessions/osmund.desktop"
             if (pkg_root / "usr/share/wayland-sessions/obuntu.desktop").is_file() and not ws_osmund.exists():
                 os.symlink("obuntu.desktop", ws_osmund)
                 pkg_file_count += 1
+
+        # /usr/share/osmund/<name> for everything this package ships in /usr/share/obuntu. The code uses only
+        # the osmund paths, so every one of them has to exist, and each may belong to only one package.
+        share_obuntu = pkg_root / "usr/share/obuntu"
+        if share_obuntu.is_dir():
+            osmund_share = pkg_root / "usr/share/osmund"
+            osmund_share.mkdir(parents=True, exist_ok=True)
+            for entry in sorted(share_obuntu.iterdir()):
+                owner = share_link_owner.setdefault(entry.name, pkg_name)
+                if owner != pkg_name:
+                    raise SystemExit(f"ERROR: {owner} and {pkg_name} both ship /usr/share/obuntu/{entry.name}")
+                link_dst = osmund_share / entry.name
+                if not link_dst.exists() and not link_dst.is_symlink():
+                    os.symlink(f"../obuntu/{entry.name}", link_dst)
+                    pkg_file_count += 1
 
         installed_kb = max(1, (installed_bytes + 1023) // 1024)
         control = (
@@ -851,7 +862,10 @@ with tempfile.TemporaryDirectory(prefix="osmund-debs-") as td:
             f"Installed-Size: {installed_kb}\n"
             f"Maintainer: OSmund Maintainers <security@osmund.uk>\n"
             f"Homepage: https://osmund.uk\n"
-            f"Depends: {meta['depends']}\n"
+            # The others use the /usr/share/osmund links core ships, so core has to be there before they are
+            # unpacked: an upgrade that stops half-way then never leaves new scripts without their files.
+            + (f"Pre-Depends: osmund-core (= {version})\n" if pkg_name != "osmund-core" else "")
+            + f"Depends: {meta['depends']}\n"
             + (f"Recommends: {meta['recommends']}\n" if meta.get("recommends") else "")
             + (f"Suggests: {meta['suggests']}\n" if meta.get("suggests") else "")
             + (f"Provides: {meta['provides']}\n" if meta.get("provides") else "")

@@ -33,7 +33,7 @@ Scope {
     }
 
     onLockedChanged: ph.lockState()
-    Component.onCompleted: ph.lockState()
+    Component.onCompleted: { ph.comms = link; ph.lockState(); }
     function lockState() {
         if (ph.locked) { ph.shade = false; ph.keyboard = false; }
         FocusGuard.setLocked(ph.locked);
@@ -58,6 +58,45 @@ Scope {
     function openAi() { ph.shade = false; if (ph.late && ph.late.ai) ph.late.ai.open = true; }
     function openAiHub() { ph.shade = false; if (ph.late && ph.late.aiHub) ph.late.aiHub.open = true; }
     function openPilot() { ph.shade = false; if (ph.late && ph.late.pilot) ph.late.pilot.open = !ph.late.pilot.open; }
+    function goBack() {
+        if (ph.locked) return;
+        if (ph.keyboard) { ph.keyboard = false; return; }
+        if (ph.shade) { ph.shade = false; return; }
+        if (ph.aboutOpen) { ph.aboutOpen = false; return; }
+        if (ph.settingsOpen) { ph.settingsOpen = false; return; }
+        if (ph.dialerOpen) { ph.dialerOpen = false; return; }
+        if (ph.messagesOpen) { ph.messagesOpen = false; return; }
+        if (ph.cameraOpen) { ph.cameraOpen = false; return; }
+        if (ph.late) {
+            if (ph.late.notify.open) { ph.late.notify.open = false; return; }
+            if (ph.late.menu.open) { ph.late.menu.open = false; return; }
+            if (ph.late.grid.open) { ph.late.grid.open = false; return; }
+            if (ph.late.quick.section !== "") { ph.late.quick.close(); return; }
+            if (ph.late.ai && ph.late.ai.open) { ph.late.ai.open = false; return; }
+            if (ph.late.aiHub && ph.late.aiHub.open) { ph.late.aiHub.open = false; return; }
+            if (ph.late.pilot && ph.late.pilot.open) { ph.late.pilot.open = false; return; }
+        }
+        if (ph.appInFront) Hyprland.dispatch("killactive");
+    }
+    function applyGesture(startX, startY, endX, endY, startedMs) {
+        if (ph.locked) return;
+        const g = GesturePhysics.classifyGesture({
+            startX: startX,
+            startY: startY,
+            endX: endX,
+            endY: endY,
+            screenWidthDp: ph.screen ? ph.screen.width : 720,
+            screenHeightDp: ph.screen ? ph.screen.height : 1560,
+            durationMs: Math.max(1, Date.now() - startedMs),
+            safeArea: ph.safeArea
+        });
+        if (!g.committed) return;
+        if (g.action === "home") ph.goHome();
+        else if (g.action === "overview") ph.openApps();
+        else if (g.action === "notifications") ph.openPanel("notifications");
+        else if (g.action === "quick-privacy") { ph.closePanels(); ph.shade = true; }
+        else if (g.action === "back") ph.goBack();
+    }
     function openPanel(name) {
         ph.shade = false;
         if (name === "about") { ph.aboutOpen = true; return; }
@@ -297,13 +336,16 @@ Scope {
         exclusionMode: ExclusionMode.Ignore
         WlrLayershell.layer: WlrLayer.Overlay
         WlrLayershell.namespace: "osmund-dialer"
-        color: Theme.scrim
+        color: Theme.c.bg
         MouseArea { anchors.fill: parent; onClicked: ph.dialerOpen = false }
         PhoneDialer {
             x: ph.safeViewport.x + 8
             y: ph.safeViewport.y + 16
             width: ph.safeViewport.width - 16
+            height: ph.safeViewport.height - 32
+            comms: ph.comms
             onCloseRequested: ph.dialerOpen = false
+            onMessageRequested: number => { ph.dialerOpen = false; ph.messagesOpen = true; shellMessages.open(number); }
         }
     }
 
@@ -314,14 +356,33 @@ Scope {
         exclusionMode: ExclusionMode.Ignore
         WlrLayershell.layer: WlrLayer.Overlay
         WlrLayershell.namespace: "osmund-messages"
-        color: Theme.scrim
+        color: Theme.c.bg
         MouseArea { anchors.fill: parent; onClicked: ph.messagesOpen = false }
         PhoneMessages {
+            id: shellMessages
             x: ph.safeViewport.x + 8
             y: ph.safeViewport.y + 16
             width: ph.safeViewport.width - 16
+            height: ph.safeViewport.height - 32
+            comms: ph.comms
             onCloseRequested: ph.messagesOpen = false
         }
+    }
+
+    // Calls, texts and contacts, and the call itself over everything, locked or not
+    PhoneComms { id: link; onPhaseChanged: ph.callPhase = link.phase; onHiddenChanged: ph.callHidden = link.hidden }
+    property var comms: null
+    property string callPhase: ""
+    property bool callHidden: false
+    PanelWindow {
+        visible: ph.callPhase !== "" && !ph.callHidden
+        screen: ph.screen
+        anchors { top: true; bottom: true; left: true; right: true }
+        exclusionMode: ExclusionMode.Ignore
+        WlrLayershell.layer: WlrLayer.Overlay
+        WlrLayershell.namespace: "osmund-call"
+        color: Theme.c.bg
+        PhoneCall { x: ph.safeViewport.x; y: ph.safeViewport.y; width: ph.safeViewport.width; height: ph.safeViewport.height; comms: ph.comms }
     }
 
     PanelWindow {
@@ -401,6 +462,90 @@ Scope {
             visible: ph.locked
             lockdownActive: ph.lockdownActive
             onUnlocked: { ph.locked = false; ph.lockdownActive = false; ph.goHome(); }
+        }
+    }
+
+    // System gestures sit on the overlay layer, above apps and panels, and stay off the lock screen.
+    // Top and bottom strips own the corners so a pull-down or Home swipe wins over Back.
+    readonly property int gestureEdge: GesturePhysics.EDGE_THRESHOLD_DP
+    PanelWindow {
+        visible: !ph.locked
+        screen: ph.screen
+        anchors { top: true; left: true; right: true }
+        margins { top: ph.safeViewport.y; left: ph.safeViewport.x; right: (ph.screen ? ph.screen.width : 720) - ph.safeViewport.x - ph.safeViewport.width }
+        implicitHeight: ph.gestureEdge
+        exclusionMode: ExclusionMode.Ignore
+        WlrLayershell.layer: WlrLayer.Overlay
+        WlrLayershell.namespace: "osmund-gesture-top"
+        color: "transparent"
+        MouseArea {
+            objectName: "gesture-top"
+            anchors.fill: parent
+            property real sx: 0
+            property real sy: 0
+            property real started: 0
+            onPressed: m => { sx = m.x; sy = m.y; started = Date.now(); }
+            onReleased: m => ph.applyGesture(ph.safeViewport.x + sx, ph.safeViewport.y + sy, ph.safeViewport.x + m.x, ph.safeViewport.y + m.y, started)
+        }
+    }
+    PanelWindow {
+        visible: !ph.locked
+        screen: ph.screen
+        anchors { bottom: true; left: true; right: true }
+        margins { bottom: (ph.screen ? ph.screen.height : 1560) - ph.safeViewport.y - ph.safeViewport.height; left: ph.safeViewport.x; right: (ph.screen ? ph.screen.width : 720) - ph.safeViewport.x - ph.safeViewport.width }
+        implicitHeight: ph.gestureEdge
+        exclusionMode: ExclusionMode.Ignore
+        WlrLayershell.layer: WlrLayer.Overlay
+        WlrLayershell.namespace: "osmund-gesture-bottom"
+        color: "transparent"
+        MouseArea {
+            objectName: "gesture-bottom"
+            anchors.fill: parent
+            property real sx: 0
+            property real sy: 0
+            property real started: 0
+            onPressed: m => { sx = m.x; sy = m.y; started = Date.now(); }
+            onReleased: m => ph.applyGesture(ph.safeViewport.x + sx, ph.safeViewport.y + ph.safeViewport.height - ph.gestureEdge + sy, ph.safeViewport.x + m.x, ph.safeViewport.y + ph.safeViewport.height - ph.gestureEdge + m.y, started)
+        }
+    }
+    PanelWindow {
+        visible: !ph.locked
+        screen: ph.screen
+        anchors { top: true; bottom: true; left: true }
+        margins { top: ph.safeViewport.y + ph.gestureEdge; bottom: (ph.screen ? ph.screen.height : 1560) - ph.safeViewport.y - ph.safeViewport.height + ph.gestureEdge; left: ph.safeViewport.x }
+        implicitWidth: ph.gestureEdge
+        exclusionMode: ExclusionMode.Ignore
+        WlrLayershell.layer: WlrLayer.Overlay
+        WlrLayershell.namespace: "osmund-gesture-left"
+        color: "transparent"
+        MouseArea {
+            objectName: "gesture-left"
+            anchors.fill: parent
+            property real sx: 0
+            property real sy: 0
+            property real started: 0
+            onPressed: m => { sx = m.x; sy = m.y; started = Date.now(); }
+            onReleased: m => ph.applyGesture(ph.safeViewport.x + sx, ph.safeViewport.y + ph.gestureEdge + sy, ph.safeViewport.x + m.x, ph.safeViewport.y + ph.gestureEdge + m.y, started)
+        }
+    }
+    PanelWindow {
+        visible: !ph.locked
+        screen: ph.screen
+        anchors { top: true; bottom: true; right: true }
+        margins { top: ph.safeViewport.y + ph.gestureEdge; bottom: (ph.screen ? ph.screen.height : 1560) - ph.safeViewport.y - ph.safeViewport.height + ph.gestureEdge; right: (ph.screen ? ph.screen.width : 720) - ph.safeViewport.x - ph.safeViewport.width }
+        implicitWidth: ph.gestureEdge
+        exclusionMode: ExclusionMode.Ignore
+        WlrLayershell.layer: WlrLayer.Overlay
+        WlrLayershell.namespace: "osmund-gesture-right"
+        color: "transparent"
+        MouseArea {
+            objectName: "gesture-right"
+            anchors.fill: parent
+            property real sx: 0
+            property real sy: 0
+            property real started: 0
+            onPressed: m => { sx = m.x; sy = m.y; started = Date.now(); }
+            onReleased: m => ph.applyGesture(ph.safeViewport.x + ph.safeViewport.width - ph.gestureEdge + sx, ph.safeViewport.y + ph.gestureEdge + sy, ph.safeViewport.x + ph.safeViewport.width - ph.gestureEdge + m.x, ph.safeViewport.y + ph.gestureEdge + m.y, started)
         }
     }
 

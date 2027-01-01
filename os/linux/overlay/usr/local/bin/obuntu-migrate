@@ -5,17 +5,17 @@
 #   obuntu-migrate --status   list migrations and whether they've run
 #   obuntu-migrate --dry-run  list what would run
 #
-# Migrations live in /usr/share/obuntu/migrations/<YYYYMMDDHHMMSS>-<name>.sh and run in
+# Migrations live in /usr/share/osmund/migrations/<YYYYMMDDHHMMSS>-<name>.sh and run in
 # name order as the desktop user (never as root), before Hyprland starts at login, so
 # keep each one quick (killed after 2 minutes). A migration that exits 0 is recorded in
 # ~/.local/state/obuntu/migrations/<file name> and never runs again. One that fails stops
 # the run (later ones may depend on it) and is retried next time; failures are logged to
 # ~/.local/state/obuntu/migrations/migrate.log.
 set -uo pipefail
-source /usr/local/lib/obuntu/sh/common.sh
+source /usr/local/lib/osmund/sh/common.sh
 set +e
 
-DIR="${OBUNTU_MIGRATIONS_DIR:-/usr/share/obuntu/migrations}"
+DIR="${OBUNTU_MIGRATIONS_DIR:-/usr/share/osmund/migrations}"
 STATE="${OBUNTU_USER_STATE}/migrations"
 LOGF="${STATE}/migrate.log"
 mode="${1:-run}"

@@ -1,0 +1,39 @@
+[package]
+name = "osmund-assistant"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+homepage.workspace = true
+repository.workspace = true
+description = "The assistant on OSmund's phone: simple commands with no AI, an AI of the owner's choice for the rest, and a gate every action goes through."
+
+[dependencies]
+# The time here, and the alarm rules
+osmund-clock = { path = "../osmund-clock" }
+# Our own Wayland wire and keymap, for using apps
+osmund-keys = { path = "../osmund-keys" }
+# Our own JPEG and PNG writers, for pictures of an app
+osmund-camera = { path = "../osmund-camera" }
+# Safe calls to the kernel: our own user number, stopping what we started, and memory shared with the
+# compositor. No C.
+rustix = { version = "1.1", features = ["fs", "process"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+# The AI Hub's threads: the same format on the phone and on the desktop
+osmund-ai-core = { path = "../../../../ai/crates/osmund-ai-core", default-features = false, features = ["link"] }
+# Reading pictures in memory-safe code, and making them small enough to send
+osmund-files = { path = "../osmund-files" }
+image = { version = "0.25", default-features = false, features = ["jpeg"] }
+
+[features]
+default = ["claude-plan"]
+# "Claude, with a plan": the owner's own Claude Code. Leave it out of an image for other people until Anthropic
+# has said yes: see docs/AI-APP.md
+claude-plan = []
+
+[dev-dependencies]
+# The pretend desktop in the tests has a key of its own
+p256 = "0.13"
+
+[lints]
+workspace = true

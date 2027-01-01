@@ -149,14 +149,14 @@ class LayoutConfigTests(unittest.TestCase):
         hc = self.tmp / "config/hypr/hyprland.conf"
         hc.parent.mkdir(parents=True, exist_ok=True)
         hc.write_text(
-            "source = /usr/share/obuntu/hypr/input.conf\n"
-            "source = /usr/share/obuntu/hypr/windowrules.conf\n"
+            "source = /usr/share/osmund/hypr/input.conf\n"
+            "source = /usr/share/osmund/hypr/windowrules.conf\n"
             "source = ~/.config/hypr/user.conf\n"
         )
         self.assertTrue(wl.ensure_source_line(hc))
         lines = hc.read_text().splitlines()
         self.assertIn(wl.SOURCE_LINE, lines)
-        self.assertLess(lines.index(wl.SOURCE_LINE), lines.index("source = /usr/share/obuntu/hypr/windowrules.conf"))
+        self.assertLess(lines.index(wl.SOURCE_LINE), lines.index("source = /usr/share/osmund/hypr/windowrules.conf"))
         self.assertFalse(wl.ensure_source_line(hc))
 
     def test_init_user_creates_window_layout_conf_safely(self):
@@ -184,7 +184,7 @@ class LayoutConfigTests(unittest.TestCase):
         self.assertIn(wl.SOURCE_LINE, lines)
         self.assertLess(
             lines.index(wl.SOURCE_LINE),
-            lines.index("source = /usr/share/obuntu/hypr/windowrules.conf"),
+            lines.index("source = /usr/share/osmund/hypr/windowrules.conf"),
         )
 
 

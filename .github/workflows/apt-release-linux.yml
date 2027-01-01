@@ -57,6 +57,12 @@ jobs:
             echo "::warning::OBUNTU_GPG_PRIVATE_KEY secret is not configured in ${GITHUB_REPOSITORY}; skipping live APT publish (never generating a throwaway key)."
           fi
 
+  desktop-loads:
+    name: Desktop Shell Loads
+    permissions:
+      contents: read
+    uses: ./.github/workflows/desktop-loads.yml
+
   build-arch-debs:
     name: Build Native .debs (${{ matrix.arch }})
     needs: verify-signing-key
@@ -93,6 +99,9 @@ jobs:
       - name: Build waypilot-core .deb (${{ matrix.arch }})
         run: os/linux/scripts/build-waypilot-core-deb.sh
 
+      - name: Build osmund-linux .deb (${{ matrix.arch }})
+        run: os/linux/scripts/build-osmund-linux-deb.sh
+
       - name: Build obuntu-flea .deb (${{ matrix.arch }})
         run: os/linux/scripts/build-flea-deb.sh
 
@@ -106,6 +115,7 @@ jobs:
           path: |
             os/linux/build/debs/quickshell_*.deb
             os/linux/build/debs/waypilot-core_*.deb
+            os/linux/build/debs/osmund-linux_*.deb
             os/linux/build/debs/obuntu-flea_*.deb
             os/linux/build/debs/obuntu-gliff_*.deb
           if-no-files-found: error
@@ -113,7 +123,7 @@ jobs:
 
   build-and-publish-apt-repo:
     name: Assemble Signed APT Repo & Deploy to osmund.uk
-    needs: [verify-signing-key, build-arch-debs]
+    needs: [verify-signing-key, desktop-loads, build-arch-debs]
     if: needs.verify-signing-key.outputs.ready == 'true'
     concurrency:
       group: cloudflare-pages-obuntu

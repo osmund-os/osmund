@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # Obuntu Multi-Agent Skills Manager
-# Syncs built-in Obuntu skills (/usr/share/obuntu/skills/*) cleanly via symlinks into
+# Syncs built-in Obuntu skills (/usr/share/osmund/skills/*) cleanly via symlinks into
 # Claude Code (~/.claude/skills), Codex (~/.codex/skills), and universal ~/.agents/skills
 # without ever overwriting user-authored custom skills.
 set -euo pipefail
 
-SYS_SKILLS="/usr/share/obuntu/skills"
+SYS_SKILLS="/usr/share/osmund/skills"
 TARGETS=(
   "${HOME}/.claude/skills"
   "${HOME}/.codex/skills"

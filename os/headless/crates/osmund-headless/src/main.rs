@@ -67,6 +67,13 @@ fn default_state_dir(rest: &[String]) -> PathBuf {
 fn run_cli(args: &[String]) -> Result<ExitCode, String> {
     let cmd = args[0].as_str();
     let rest = &args[1..];
+    // These two pass the user's own words on, so nothing else may read them first
+    #[cfg(target_os = "linux")]
+    match cmd {
+        "dev" => return osmund_headless::dev::run(rest),
+        "dev-inside" => return osmund_headless::dev::run_inside(rest),
+        _ => {}
+    }
     let use_synthetic = has_flag(rest, "--synthetic");
     let as_json = has_flag(rest, "--json");
 
@@ -969,6 +976,7 @@ USAGE:\n\
   osmund-headless audit [--json] [--synthetic]\n\
   osmund-headless doctor [--fix [--apply]] [--playbooks] [--json | --markdown] [--synthetic]\n\
   osmund-headless sandbox-plan --agent <id> --workspace <abs-path> [--cmd <cmd>] [--allow-net] [--json]\n\
+  osmund-headless dev <folder> [--allow <site>]... [--only <site>]... [--offline] [-- <command>...]\n\
   osmund-headless sandbox-run --agent <id> --workspace <abs-path> --cmd <cmd> [--allow-net] [--dry-run] [--state-dir <dir>] [--json]\n\
   osmund-headless session <allocate|release|list|browser-plan> [--agent <id>] [--binary <bin>] [--state-dir <dir>] [--json]\n\
   osmund-headless lease <acquire|release|list|reap> [--agent <id>] [--summary <text>] [--ttl-secs <n>] [--state-dir <dir>] [--json]\n\

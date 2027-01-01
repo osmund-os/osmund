@@ -4239,7 +4239,7 @@ pub fn send_wm_ipc(cmd: &WmCommand) -> Option<WmResponse> {
         }
     }
     unsafe { CloseHandle(handle) };
-    resp
+    obuntu_win_core::blood_ipc::or_send(resp, cmd)
 }
 
 /// Automated end-to-end proof harness meant to run inside a Windows VM before touching a real laptop.

@@ -75,7 +75,9 @@ jobs:
         shell: pwsh
         working-directory: os/windows/rust/obuntu-win
         run: |
+          # PowerShell carries on after a failed program unless told not to
           $ErrorActionPreference = "Stop"
+          $PSNativeCommandUseErrorActionPreference = $true
           cargo clippy --workspace --all-targets -- -D warnings
           cargo test --workspace --all-targets
           cargo build --release --workspace
@@ -89,7 +91,9 @@ jobs:
         shell: pwsh
         working-directory: os/windows/windows/greeter/ObuntuCredentialProvider
         run: |
+          # PowerShell carries on after a failed program unless told not to
           $ErrorActionPreference = "Stop"
+          $PSNativeCommandUseErrorActionPreference = $true
           cmake -S . -B build -A x64
           cmake --build build --config Release
           $dll = "build\Release\OSmundCredentialProvider.dll"
@@ -145,6 +149,11 @@ jobs:
           Write-Host "=== 6. Full Rollback Verification ==="
           Invoke-Checked @(".\dist\windows\osmund-win.exe", "snapshot", "restore", "latest")
           Invoke-Checked @(".\dist\windows\osmund-win.exe", "audit")
+
+      - name: Sign-in DLL is only ever registered from Program Files
+        shell: pwsh
+        working-directory: os/windows
+        run: .\tests\ci-sign-in-dll.ps1 -Dist (Resolve-Path .\dist\windows)
 
       - name: Move an existing install off the previous product name (sign-in, tasks, data, undo)
         shell: pwsh

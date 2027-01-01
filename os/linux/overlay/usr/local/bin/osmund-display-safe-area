@@ -117,7 +117,8 @@ def load_store() -> dict[str, object]:
             try:
                 raw = json.loads(p.read_text(encoding="utf-8"))
                 if isinstance(raw, dict) and isinstance(raw.get("monitors"), dict):
-                    return {"version": 1, "monitors": dict(raw["monitors"])}
+                    # Anything else in the file (drawn marks, newer settings) is kept as it is.
+                    return {**raw, "version": raw.get("version", 1), "monitors": dict(raw["monitors"])}
             except Exception:
                 pass
     return {"version": 1, "monitors": {}}
@@ -141,16 +142,68 @@ def save_store(store: dict[str, object]) -> None:
             atomic_write(compat, payload)
 
 
-def render_hypr_safe_area_lines(monitors: dict[str, dict[str, object]]) -> list[str]:
+def _rules(text: str) -> list[tuple[str, str]]:
+    """(screen, its settings) of every `monitor =` line, in order. Our own block is left out."""
+    rules: list[tuple[str, str]] = []
+    in_block = False
+    for line in text.splitlines():
+        line = line.strip()
+        if line in (BLOCK_BEGIN, BLOCK_END):
+            in_block = line == BLOCK_BEGIN
+            continue
+        key, eq, value = line.partition("=")
+        fields = [f.strip() for f in value.split(",")]
+        if eq and key.strip() == "monitor" and not in_block and len(fields) > 1 and fields[1] != "addreserved":
+            rules.append((fields[0], ", ".join(fields[1:])))
+    return rules
+
+
+def monitor_rule(name: str, live: list[dict[str, object]], conf_text: str | None = None) -> tuple[str, str | None]:
+    """(the name to reserve room under, a rule to set first or None).
+
+    Hyprland keeps reserved room with the rule of exactly that name. Without one it answers "ok", reserves
+    nothing and puts the screen back to its default mode and scale. Screens set up in the Display panel
+    have a rule by description (`desc:`), not by connector.
+    """
+    if conf_text is None:
+        conf_text = ""
+        for f in ("hyprland.conf", "monitors.conf", "user.conf"):
+            try:
+                conf_text += (config_home() / "hypr" / f).read_text(encoding="utf-8", errors="replace") + "\n"
+            except OSError:
+                pass
+    mon = next((m for m in live if m.get("name") == name), None)
+    description = str((mon or {}).get("description") or "")
+    rules = _rules(conf_text)
+    for rule, _settings in reversed(rules):
+        if rule == name or (description and rule.startswith("desc:") and len(rule) > 5 and description.startswith(rule[5:].strip())):
+            return rule, None
+    # A rule by name wins over the general one (`monitor = , ...`), so it has to say the same.
+    general = next((settings for rule, settings in reversed(rules) if not rule), None)
+    if general or mon is None:
+        return name, f"{name}, {general or 'preferred, auto, auto'}"
+    rate = float(mon.get("refreshRate") or 60.0)
+    first = f"{name}, {int(mon['width'])}x{int(mon['height'])}@{rate:.2f}, {int(mon.get('x') or 0)}x{int(mon.get('y') or 0)}, {float(mon.get('scale') or 1.0):.6g}"
+    if int(mon.get("transform") or 0):
+        first += f", transform, {int(mon['transform'])}"
+    return name, first
+
+
+def render_hypr_safe_area_lines(
+    monitors: dict[str, dict[str, object]],
+    live: list[dict[str, object]] | None = None,
+    conf_text: str | None = None,
+) -> list[str]:
     lines: list[str] = []
+    live = query_live_monitors() if live is None else live
     for name in sorted(monitors):
         entry = monitors[name]
-        t = int(entry.get("top", 0))
-        b = int(entry.get("bottom", 0))
-        l = int(entry.get("left", 0))
-        r = int(entry.get("right", 0))
+        t, b, l, r = (int(entry.get(k, 0)) for k in ("top", "bottom", "left", "right"))
         if t or b or l or r:
-            lines.append(f"monitor = {name}, addreserved, {t}, {b}, {l}, {r}")
+            target, first = monitor_rule(name, live, conf_text)
+            if first:
+                lines.append(f"monitor = {first}")
+            lines.append(f"monitor = {target}, addreserved, {t}, {b}, {l}, {r}")
     return lines
 
 
@@ -192,7 +245,9 @@ def query_live_monitors() -> list[dict[str, object]]:
     if not os.environ.get("HYPRLAND_INSTANCE_SIGNATURE") or not shutil.which("hyprctl"):
         return []
     try:
-        r = subprocess.run(["hyprctl", "-j", "monitors", "all"], capture_output=True, text=True, timeout=1.0)
+        # "all" has the ones that are switched off too, but osmund-wm doesn't know the word
+        which = [] if os.environ.get("HYPRLAND_INSTANCE_SIGNATURE", "").startswith("osmund_wm_") else ["all"]
+        r = subprocess.run(["hyprctl", "-j", "monitors", *which], capture_output=True, text=True, timeout=5.0)   # a busy computer is not one without screens
         data = json.loads(r.stdout or "[]")
         return data if isinstance(data, list) else []
     except Exception:
@@ -202,6 +257,9 @@ def query_live_monitors() -> list[dict[str, object]]:
 def live_dimensions_for(display: str) -> tuple[int | None, int | None]:
     for m in query_live_monitors():
         if m.get("name") == display:
+            panel = m.get("panel")      # osmund-wm: the monitor is as large as its good part, this is all of it
+            if isinstance(panel, dict):
+                return int(panel.get("width") or 0), int(panel.get("height") or 0)
             w = int(m.get("width") or 0)
             h = int(m.get("height") or 0)
             scale = float(m.get("scale") or 1.0) or 1.0
@@ -241,16 +299,18 @@ def hot_apply_live(display: str, top: int, bottom: int, left: int, right: int) -
     import subprocess
 
     # 1. Hyprland live monitor reserved inset (single IPC call)
-    if (os.environ.get("HYPRLAND_INSTANCE_SIGNATURE") or os.environ.get("OSMUND_ALLOW_MOCK_HYPRCTL")) and shutil.which("hyprctl"):
+    # Not on osmund-wm: it takes the margins from the file (below), and this would count them twice.
+    on_osmund_wm = os.environ.get("HYPRLAND_INSTANCE_SIGNATURE", "").startswith("osmund_wm_")
+    if not on_osmund_wm and (os.environ.get("HYPRLAND_INSTANCE_SIGNATURE") or os.environ.get("OSMUND_ALLOW_MOCK_HYPRCTL")) and shutil.which("hyprctl"):
         try:
-            r = subprocess.run(
-                ["hyprctl", "keyword", "monitor", f"{display},addreserved,{top},{bottom},{left},{right}"],
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                timeout=1.0,
-                check=False,
-            )
-            applied["hyprland"] = r.returncode == 0
+            target, first = monitor_rule(display, query_live_monitors())
+            keywords = [first] if first else []
+            keywords.append(f"{target},addreserved,{top},{bottom},{left},{right}")
+            results = [
+                subprocess.run(["hyprctl", "keyword", "monitor", k], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5.0, check=False)
+                for k in keywords
+            ]
+            applied["hyprland"] = all(r.returncode == 0 for r in results)
         except Exception:
             pass
 
@@ -285,10 +345,10 @@ def hot_apply_live(display: str, top: int, bottom: int, left: int, right: int) -
         if sock_path.exists():
             try:
                 with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
-                    s.settimeout(0.2)
+                    s.settimeout(5.0)
                     s.connect(str(sock_path))
                     s.sendall(b"reload_safe_areas")
-                    if s.recv(64):
+                    if s.recv(64).strip() == b"ok":     # anything else says why not
                         wm_ok = True
             except Exception:
                 pass
@@ -396,6 +456,11 @@ def cmd_set(args: list[str]) -> int:
 
     store = load_store()
     monitors: dict[str, dict[str, object]] = store["monitors"]  # type: ignore[assignment]
+    marked = next((d for d in store.get("displays") or [] if isinstance(d, dict) and d.get("output") == display), None)  # type: ignore[union-attr]
+    if marked and marked.get("dead_zones"):
+        # The margins follow from the drawn marks; on their own they would be undone by the next program that reads the file
+        print(f"osmund display safe-area: {display} has drawn marks. Use osmund-screen-damage, or reset them first.", file=sys.stderr)
+        return 1
     prev = monitors.get(display, {})
     top = updates.get("top", int(prev.get("top", 0)))
     bottom = updates.get("bottom", int(prev.get("bottom", 0)))
@@ -619,6 +684,21 @@ def main(argv: list[str]) -> int:
     cmd, rest = argv[0], argv[1:]
     if cmd == "set":
         return cmd_set(rest)
+    if cmd == "sync" and not rest:
+        # For osmund-screen-damage, which has just written the file: Hyprland's settings and the older copy follow it
+        store = load_store()
+        save_store(store)
+        sync_monitors_conf(store["monitors"])  # type: ignore[arg-type]
+        return 0
+    if cmd == "apply" and len(rest) == 5:
+        # Only the screen as it is now, nothing kept
+        try:
+            display, px = validate_display_name(rest[0]), [max(0, int(v)) for v in rest[1:]]
+        except ValueError as exc:
+            print(f"osmund display safe-area: {exc}", file=sys.stderr)
+            return 2
+        done = hot_apply_live(display, *px)
+        return 0 if done["hyprland"] or done["osmund_wm"] else 1
     if cmd == "show":
         return cmd_show(rest)
     if cmd == "reset":

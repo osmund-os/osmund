@@ -12,8 +12,11 @@ from __future__ import annotations
 
 import importlib.machinery
 import importlib.util
+import os
 import pathlib
 import re
+import subprocess
+import tempfile
 import unittest
 
 LINUX_DIR = pathlib.Path(__file__).resolve().parents[1]
@@ -23,7 +26,7 @@ THEME_SET_BIN = LINUX_DIR / "overlay/usr/local/bin/obuntu-theme-set"
 
 def parse_blocks(text: str) -> list[tuple[str, dict[str, str]]]:
     blocks: list[tuple[str, dict[str, str]]] = []
-    for m in re.finditer(r"^(background|shape|image|label|input-field)\s*\{([^}]*)\}", text, re.M | re.S):
+    for m in re.finditer(r"^(background|shape|image|label|input-field)\s*\{(.*?)^\}", text, re.M | re.S):
         kind = m.group(1)
         kv: dict[str, str] = {}
         for line in m.group(2).splitlines():
@@ -36,8 +39,9 @@ def parse_blocks(text: str) -> list[tuple[str, dict[str, str]]]:
 
 
 def parse_pair(val: str) -> tuple[float, float]:
-    a, b = val.split(",")
-    return float(a.strip()), float(b.strip())
+    # `{{lock_x + 10}}`: the place without any move
+    a, b = (re.sub(r"\{\{lock_[xy] ([+-]) (\d+)\}\}", r"\1\2", v.strip()) for v in val.split(","))
+    return float(a), float(b)
 
 
 def load_theme_set():
@@ -129,6 +133,32 @@ class HyprlockLayoutTests(unittest.TestCase):
                 t2 + 6,
                 f"Vertical overlap/crowding between {n1} (bottom={b1:.1f}) and {n2} (top={t2:.1f})",
             )
+
+
+class MovedLockScreen(unittest.TestCase):
+    def test_every_box_and_the_card_move_together(self) -> None:
+        glass = load_theme_set().glass_lock_conf({"bg": "#0c111a", "fg": "#ffffff"})
+        lock = HYPRLOCK_CONF.read_text(encoding="utf-8")
+        places = [kv["position"] for kind, kv in parse_blocks(lock) + parse_blocks(glass) if kind != "background"]
+        self.assertEqual(len(places), 6)
+        for p in places:
+            self.assertRegex(p, r"^\{\{lock_x [+-] \d+\}\}, \{\{lock_y [+-] \d+\}\}$")
+        # Names without a value would put every box on top of the others: they are set before anything uses them
+        self.assertLess(lock.index("$lock_x = 0"), lock.index("lock-place.conf\n", lock.index("source =")))
+        self.assertLess(lock.index("$lock_y = 0"), lock.index("{{lock_x"))
+
+    def test_an_unchanged_copy_follows_the_default_and_a_changed_one_is_kept(self) -> None:
+        script = LINUX_DIR / "overlay/usr/share/obuntu/migrations/20270101040000-hyprlock-follow-default.sh"
+        for text, follows in ((HYPRLOCK_CONF.read_text(), True), (HYPRLOCK_CONF.read_text() + "# mine\n", False)):
+            with tempfile.TemporaryDirectory() as td:
+                conf = pathlib.Path(td) / "hypr/hyprlock.conf"
+                conf.parent.mkdir()
+                conf.write_text(text)
+                env = {**os.environ, "XDG_CONFIG_HOME": td, "OSMUND_HYPRLOCK_DEFAULT": str(HYPRLOCK_CONF)}
+                for _ in range(2):
+                    subprocess.run(["bash", str(script)], check=True, env=env)
+                self.assertEqual(f"source = {HYPRLOCK_CONF}" in conf.read_text(), follows)
+                self.assertEqual(len(list(conf.parent.glob("*.bak-*"))), int(follows))
 
 
 if __name__ == "__main__":

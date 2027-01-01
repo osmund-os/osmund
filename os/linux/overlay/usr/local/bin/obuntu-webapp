@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Obuntu Web Apps Manager (isolated browser profiles & desktop entries)
 set -euo pipefail
-source /usr/local/lib/obuntu/sh/common.sh
+source /usr/local/lib/osmund/sh/common.sh
 
 APP_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
 PROFILE_ROOT="${XDG_DATA_HOME:-$HOME/.local/share}/obuntu/webapps"
@@ -46,7 +46,7 @@ fetch_icon() {
   local slug="$1" url="$2" dir f
   dir="${XDG_DATA_HOME:-$HOME/.local/share}/obuntu/webapp-icons"
   for f in "${dir}/${slug}.png" "${dir}/${slug}.svg"; do [[ -s "$f" ]] && { echo "$f"; return; }; done
-  python3 /usr/local/lib/obuntu/desktop/webapp_icon.py "$url" "${dir}/${slug}" 2>/dev/null || echo "web-browser"
+  python3 /usr/local/lib/osmund/desktop/webapp_icon.py "$url" "${dir}/${slug}" 2>/dev/null || echo "web-browser"
 }
 
 # An app added while the site couldn't be reached keeps the plain icon: look again whenever it is opened

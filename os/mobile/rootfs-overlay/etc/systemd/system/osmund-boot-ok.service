@@ -1,12 +1,12 @@
 [Unit]
 Description=OSmund Mobile boot reached the session (clears rescue-first marker)
-After=osmund-wm-mobile.service
-Requires=osmund-wm-mobile.service
+After=osmund-wm-mobile.service osmund-phone.service
 
 [Service]
 Type=oneshot
 ExecStartPre=/bin/sleep 20
-ExecStart=/bin/sh -c 'systemctl is-active --quiet osmund-wm-mobile.service && rm -f /var/lib/osmund/boot-pending'
+# Setup before it is finished, the lock and home screen after
+ExecStart=/bin/sh -c '{ systemctl is-active --quiet osmund-phone.service || systemctl is-active --quiet osmund-wm-mobile.service; } && rm -f /var/lib/osmund/boot-pending'
 RemainAfterExit=yes
 
 [Install]

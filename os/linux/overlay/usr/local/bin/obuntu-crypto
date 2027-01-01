@@ -4,7 +4,7 @@ import pathlib
 import sys
 
 _LOCAL_SEC = pathlib.Path(__file__).resolve().parents[1] / "lib/obuntu/security"
-_SYS_SEC = pathlib.Path("/usr/local/lib/obuntu/security")
+_SYS_SEC = pathlib.Path("/usr/local/lib/osmund/security")
 _SEC_DIR = _LOCAL_SEC if (_LOCAL_SEC / "pqc_crypto.py").is_file() else _SYS_SEC
 if str(_SEC_DIR) not in sys.path:
     sys.path.insert(0, str(_SEC_DIR))

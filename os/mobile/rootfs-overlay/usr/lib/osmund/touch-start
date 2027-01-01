@@ -1,0 +1,19 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT
+# Make sure the Pixel 6 Pro's touchscreen is really running before the lock screen appears.
+# Early in a cold start the controller doesn't answer yet and its driver gives up for good, which
+# leaves a phone nobody can unlock.
+[ -e /sys/bus/spi/devices/spi11.0 ] || exit 0          # another phone
+modinfo s6sy79x >/dev/null 2>&1 || exit 0
+for try in 1 2 3 4 5 6 7 8 9 10; do
+  if grep -q s6sy79x /proc/interrupts; then
+    echo "touch-start: touchscreen running (try $try)"
+    exit 0
+  fi
+  modprobe -r s6sy79x 2>/dev/null
+  sleep 0.5
+  modprobe s6sy79x
+  sleep 0.5
+done
+echo "touch-start: the touchscreen does not answer" >&2
+exit 1

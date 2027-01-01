@@ -1,0 +1,23 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT
+# Puts files sent to this phone over Tailscale into Downloads. The phone's screen starts it, and reads a line
+# with the number of files each time some arrive.
+# Only the owner's own Tailscale devices can send. It sleeps until something arrives, and never opens a file.
+set -u
+dir="${INBOX_DIR:-$HOME/Downloads}"
+umask 077
+mkdir -p "$dir" || exit 1
+# One at a time, and the newest: the screen starts another when it is updated, and only hears that one
+mine="${XDG_RUNTIME_DIR:-/tmp}/inbox.pid"
+for p in $(cat "$mine" 2>/dev/null); do
+  case "$(tr '\0' ' ' < "/proc/$p/cmdline" 2>/dev/null)" in *"${0##*/}"*) pkill -P "$p" 2>/dev/null; kill "$p" 2>/dev/null ;; esac
+done
+echo $$ > "$mine"
+while :; do
+  before="$(mktemp)" || exit 1
+  if ! tailscale file get --wait --conflict=rename "$dir" >&2; then rm -f "$before"; sleep 60; [ -z "${INBOX_ONCE:-}" ] && continue || exit 1; fi
+  # Counted, not named: a name is the sender's text, and the lock screen may be up
+  n="$(find "$dir" -maxdepth 1 -type f -cnewer "$before" | wc -l)"; rm -f "$before"
+  if [ "$n" -gt 0 ]; then echo "$n"; else sleep 5; fi
+  [ -z "${INBOX_ONCE:-}" ] || exit 0
+done

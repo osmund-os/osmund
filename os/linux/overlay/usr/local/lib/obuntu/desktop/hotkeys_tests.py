@@ -1,6 +1,6 @@
 """Tests for the keyboard shortcuts backend (hotkeys.py / obuntu-hotkeys).
 
-    python3 /usr/local/lib/obuntu/desktop/hotkeys_tests.py
+    python3 /usr/local/lib/osmund/desktop/hotkeys_tests.py
 
 Each test uses a temp HOME with its own hyprland.conf and a fake `hyprctl` that serves
 `binds -j` from the config files (so a "reload" really changes the live list), reports
@@ -402,13 +402,13 @@ class SourceLineTests(unittest.TestCase):
         d = Path(tempfile.mkdtemp(prefix="obk-src-"))
         try:
             c = d / "hyprland.conf"
-            c.write_text("source = /usr/share/obuntu/hypr/bindings.conf\nsource = /usr/share/obuntu/hypr/input.conf\n\n"
+            c.write_text("source = /usr/share/osmund/hypr/bindings.conf\nsource = /usr/share/osmund/hypr/input.conf\n\n"
                          "# User overrides (preserved across upgrades)\n\nsource = ~/.config/hypr/user.conf\n"
                          "source = /x/openwhispr-binds.conf\n")
             self.assertTrue(hk.ensure_source_line(c))
             lines = c.read_text().splitlines()
             i = lines.index(hk.SOURCE_LINE)
-            self.assertLess(lines.index("source = /usr/share/obuntu/hypr/bindings.conf"), i)
+            self.assertLess(lines.index("source = /usr/share/osmund/hypr/bindings.conf"), i)
             self.assertLess(i, lines.index("# User overrides (preserved across upgrades)"))
             self.assertFalse(hk.ensure_source_line(c))
             self.assertEqual(c.read_text().count("obuntu-keys.conf"), 1)

@@ -91,6 +91,21 @@ pub fn send(cmd: &WmCommand) -> Option<WmResponse> {
     }
 }
 
+/// The pipe's answer, or this manager's own route if the pipe did not know the command.
+///
+/// `osmund-wm-win` serves the pipe too, but only the commands the shell needs, so settings such as
+/// a reload would otherwise be refused there and lost.
+pub fn or_send(pipe: Option<WmResponse>, cmd: &WmCommand) -> Option<WmResponse> {
+    or_else(pipe, || send(cmd))
+}
+
+fn or_else(pipe: Option<WmResponse>, other: impl FnOnce() -> Option<WmResponse>) -> Option<WmResponse> {
+    match pipe {
+        Some(WmResponse::Ok { .. }) => pipe,
+        _ => other().or(pipe),
+    }
+}
+
 fn reply(text: &str) -> Option<WmResponse> {
     Some(if text.trim() == "ok" {
         WmResponse::Ok { state: None }
@@ -227,6 +242,16 @@ mod tests {
         assert_eq!(request_on(port, "reload").as_deref(), Some("ok"));
         assert_eq!(t.join().unwrap(), "reload");
         assert_eq!(request_on(port, "reload"), None);
+    }
+
+    #[test]
+    fn a_command_the_pipe_refuses_takes_the_other_route() {
+        let ok = || Some(WmResponse::Ok { state: None });
+        let no = || Some(WmResponse::Error { message: "unknown".into() });
+        assert_eq!(or_else(ok(), || panic!("must not be sent twice")), ok());
+        assert_eq!(or_else(no(), ok), ok());
+        assert_eq!(or_else(None, ok), ok());
+        assert_eq!(or_else(no(), || None), no());
     }
 
     #[test]

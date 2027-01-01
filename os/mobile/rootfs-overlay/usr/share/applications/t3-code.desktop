@@ -1,0 +1,6 @@
+[Desktop Entry]
+Type=Application
+Name=T3 Code
+Exec=/usr/lib/osmund/phone-t3code
+Icon=/usr/share/osmund/mobile/t3-code.svg
+Terminal=false

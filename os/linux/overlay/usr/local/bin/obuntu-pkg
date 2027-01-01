@@ -3,14 +3,14 @@
 # Supports multi-package batch install/remove and unprivileged apt-get -s pre-flight previews.
 set -euo pipefail
 
-_OBUNTU_COMMON="${OBUNTU_COMMON_SH:-/usr/local/lib/obuntu/sh/common.sh}"
+_OBUNTU_COMMON="${OBUNTU_COMMON_SH:-/usr/local/lib/osmund/sh/common.sh}"
 if [[ ! -r "$_OBUNTU_COMMON" ]]; then
   _OBUNTU_COMMON="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/lib/obuntu/sh/common.sh"
 fi
-# shellcheck source=/usr/local/lib/obuntu/sh/common.sh
+# shellcheck source=/usr/local/lib/osmund/sh/common.sh
 source "$_OBUNTU_COMMON"
 
-CATALOGUE="${OBUNTU_CATALOGUE:-/usr/share/obuntu/catalogue/approved-packages.json}"
+CATALOGUE="${OBUNTU_CATALOGUE:-/usr/share/osmund/catalogue/approved-packages.json}"
 if [[ ! -r "$CATALOGUE" ]]; then
   _repo_cat="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)/share/obuntu/catalogue/approved-packages.json"
   [[ -r "$_repo_cat" ]] && CATALOGUE="$_repo_cat"

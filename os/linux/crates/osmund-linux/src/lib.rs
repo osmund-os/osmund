@@ -8,6 +8,8 @@ pub mod doctor;
 pub mod driver;
 pub mod mcp;
 pub mod morphglass;
+pub mod morphglass_serve;
+pub mod screen_damage;
 pub mod semantic_mcp;
 pub mod system;
 

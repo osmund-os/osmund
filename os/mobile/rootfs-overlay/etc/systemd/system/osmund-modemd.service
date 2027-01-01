@@ -1,0 +1,30 @@
+[Unit]
+Description=Calls, texts and mobile data
+# This one may restart at any time: the connection stays and the radio is left alone
+Requires=osmund-modem.service
+After=osmund-modem.service
+StartLimitIntervalSec=0
+# The same as the modem's own: without these there is no modem to serve
+ConditionPathExists=/usr/lib/osmund/modem-vendor
+ConditionPathExists=/etc/osmund/modem/memory.sha256
+ConditionPathExists=/etc/osmund/modem/board.props
+
+[Service]
+Type=notify
+ExecStart=/usr/local/bin/osmund-modemd serve
+Restart=always
+RestartSec=3
+TimeoutStartSec=2min
+TimeoutStopSec=4
+ProtectSystem=true
+NoNewPrivileges=yes
+RestrictAddressFamilies=AF_UNIX AF_NETLINK AF_INET AF_INET6
+UMask=0077
+RuntimeDirectory=osmund-modem
+RuntimeDirectoryMode=0711
+RuntimeDirectoryPreserve=yes
+StateDirectory=osmund-modem
+StateDirectoryMode=0700
+
+[Install]
+WantedBy=multi-user.target

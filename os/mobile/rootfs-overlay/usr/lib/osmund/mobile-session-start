@@ -26,17 +26,24 @@ if [ ! -e /dev/dri/renderD128 ]; then
 fi
 
 # Native OSmund Shell first-boot Get Started GUI (pure Blood + zero-unsafe Rust, no cage).
-# Size comes from the framebuffer itself; high-density panels render at half size and scale x2.
+# Size comes from the framebuffer itself. The scale gives a screen about 480 wide, as after setup (mobile-phone-session).
 if [ ! -f /var/lib/osmund/setup-done ] && command -v osmund-shell >/dev/null 2>&1 && [ -w /dev/fb0 ]; then
   if osmund-shell --help 2>&1 | grep -q -- '--direct-fb'; then
     FB_SIZE="$(cat /sys/class/graphics/fb0/virtual_size 2>/dev/null || echo 1080,2400)"
     FB_W="${FB_SIZE%,*}"; FB_H="${FB_SIZE#*,}"
-    SCALE="${OSMUND_FB_SCALE:-1}"
-    [ "$SCALE" = 1 ] && [ "$FB_W" -ge 1080 ] && SCALE=2
+    SCALE="${OSMUND_FB_SCALE:-$(( (FB_W + 240) / 480 ))}"
+    [ "$SCALE" -ge 1 ] || SCALE=1
     exec osmund-shell --direct-fb /dev/fb0 --fb-scale "$SCALE" \
       --width "$((FB_W / SCALE))" --height "$((FB_H / SCALE))" \
       --enable-processes -p /usr/share/osmund/mobile/quickshell/phone-setup.qml
   fi
+fi
+
+# After setup the lock and home screen run as the person who set the phone up
+# (osmund-phone.service). Keep this unit alive so that service can stay ordered
+# after it, and leave the framebuffer alone.
+if [ -f /var/lib/osmund/setup-done ]; then
+  exec sleep infinity
 fi
 
 # Full OSmund Mobile Hyprland + Liquid Glass QML Shell

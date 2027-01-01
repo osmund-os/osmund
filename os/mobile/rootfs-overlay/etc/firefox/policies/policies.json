@@ -1,0 +1,19 @@
+{
+  "policies": {
+    "DisableTelemetry": true,
+    "DisableFirefoxStudies": true,
+    "DontCheckDefaultBrowser": true,
+    "OverrideFirstRunPage": "",
+    "OverridePostUpdatePage": "",
+    "SkipTermsOfUse": false,
+    "UserMessaging": { "WhatsNew": false, "ExtensionRecommendations": false, "FeatureRecommendations": false, "MoreFromMozilla": false },
+    "Preferences": {
+      "layout.css.devPixelsPerPx": { "Value": "2.6", "Status": "default", "Type": "string" },
+      "toolkit.legacyUserProfileCustomizations.stylesheets": { "Value": true, "Status": "default" },
+      "layout.accessiblecaret.enabled_on_touch": { "Value": true, "Status": "default" },
+      "dom.w3c_touch_events.enabled": { "Value": 1, "Status": "default" },
+      "browser.uidensity": { "Value": 2, "Status": "default" },
+      "browser.tabs.inTitlebar": { "Value": 0, "Status": "default" }
+    }
+  }
+}

@@ -1,4 +1,5 @@
 import Quickshell
+import Quickshell.Io
 import Quickshell.Wayland
 import QtQuick
 import qs.controls
@@ -8,7 +9,8 @@ import qs.theme
 // Renders:
 //   1. Live magnetic metaball liquid-glass bridge while dragging a window near another window/cluster
 //   2. Unified MorphGlass cluster outer frosted shell + inner hairline dividers for fused bento clusters
-// Driven by compositor/WM IPC (`qs -p shell.qml ipc call morphglass setState '<json>'`).
+// Driven by compositor/WM IPC (`qs -p shell.qml ipc call morphglass setState '<json>'`), or on Linux by
+// $XDG_RUNTIME_DIR/osmund-morphglass.json: starting a process per frame cannot keep up with a drag.
 // Zero CPU and completely hidden when idle; click-through mask so windows underneath stay interactive.
 PanelWindow {
     id: mg
@@ -34,13 +36,31 @@ PanelWindow {
             mg.active = parsed.enabled !== false;
             mg.shellPaddingPx = Math.max(2, Math.min(24, Number(parsed.shell_padding_px) || 8));
             mg.cornerRadiusPx = Math.max(8, Math.min(32, Number(parsed.corner_radius_px) || 18));
-            mg.bridge = (parsed.bridge && typeof parsed.bridge === "object") ? parsed.bridge : null;
-            mg.clusters = Array.isArray(parsed.clusters) ? parsed.clusters : [];
+            const bridge = (parsed.bridge && typeof parsed.bridge === "object") ? parsed.bridge : null;
+            const clusters = Array.isArray(parsed.clusters) ? parsed.clusters : [];
+            // Coordinates cover the whole desktop; this surface covers one screen of it.
+            const at = (bridge && bridge.rect) || (clusters.length > 0 && clusters[0].bounds) || null;
+            const sc = at ? mg.screenAt(at.x + at.w / 2, at.y + at.h / 2) : null;
+            if (sc && mg.screen !== sc) mg.screen = sc;
+            const ox = sc ? sc.x : 0;
+            const oy = sc ? sc.y : 0;
+            const local = r => ({ x: r.x - ox, y: r.y - oy, w: r.w, h: r.h });
+            mg.bridge = bridge && bridge.rect ? Object.assign({}, bridge, { rect: local(bridge.rect) }) : null;
+            mg.clusters = clusters.filter(c => c && c.bounds).map(c => Object.assign({}, c, {
+                bounds: local(c.bounds),
+                dividers: (c.dividers || []).filter(d => d && d.rect).map(d => Object.assign({}, d, { rect: local(d.rect) }))
+            }));
             bridgeCanvas.requestPaint();
             return true;
         } catch (e) {
             return false;
         }
+    }
+
+    function screenAt(x, y) {
+        for (const s of Quickshell.screens)
+            if (x >= s.x && x < s.x + s.width && y >= s.y && y < s.y + s.height) return s;
+        return null;
     }
 
     function clearState() {
@@ -58,6 +78,15 @@ PanelWindow {
             shell_padding_px: mg.shellPaddingPx,
             corner_radius_px: mg.cornerRadiusPx
         });
+    }
+
+    FileView {
+        id: stateFile
+        path: (Quickshell.env("XDG_RUNTIME_DIR") || "/run/user/none") + "/osmund-morphglass.json"
+        printErrors: false   // optional file: a missing one is normal, not log spam
+        watchChanges: true
+        onFileChanged: reload()
+        onLoaded: mg.applyStateJson(stateFile.text())
     }
 
     visible: mg.hasActiveVisuals

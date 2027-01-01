@@ -1,0 +1,9 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT
+# phone-t3code: T3 Code's phone screens, from the computer it runs on. That computer's address is in
+# ~/.config/osmund/t3code-url, reached over Tailscale; without one, the page that explains T3 Code opens.
+set -eu
+conf="${XDG_CONFIG_HOME:-$HOME/.config}/osmund/t3code-url"
+url=
+[ -r "$conf" ] && url="$(head -n1 "$conf")"
+exec /usr/lib/osmund/phone-webapp t3-code "${url:-https://t3.codes}"

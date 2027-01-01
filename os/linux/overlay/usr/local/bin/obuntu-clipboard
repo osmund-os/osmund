@@ -2,9 +2,9 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-if [[ -f /usr/local/lib/obuntu/sh/common.sh ]]; then
+if [[ -f /usr/local/lib/osmund/sh/common.sh ]]; then
   # shellcheck source=/dev/null
-  source /usr/local/lib/obuntu/sh/common.sh
+  source /usr/local/lib/osmund/sh/common.sh
 elif [[ -f "${SCRIPT_DIR}/../lib/obuntu/sh/common.sh" ]]; then
   # shellcheck source=/dev/null
   source "${SCRIPT_DIR}/../lib/obuntu/sh/common.sh"
@@ -15,7 +15,7 @@ if [[ -z "$CLIPBOARD_SHARE_PY" ]]; then
   if [[ -f "${SCRIPT_DIR}/../lib/obuntu/desktop/clipboard_share.py" ]]; then
     CLIPBOARD_SHARE_PY="${SCRIPT_DIR}/../lib/obuntu/desktop/clipboard_share.py"
   else
-    CLIPBOARD_SHARE_PY="/usr/local/lib/obuntu/desktop/clipboard_share.py"
+    CLIPBOARD_SHARE_PY="/usr/local/lib/osmund/desktop/clipboard_share.py"
   fi
 fi
 

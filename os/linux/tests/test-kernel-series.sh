@@ -3,7 +3,7 @@
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"; T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT; mkdir "$T/bin"
 V="$(. /etc/os-release; echo "${VERSION_ID:-26.04}")"; NV=linux-modules-nvidia-620-open-generic
-sed "s#^source /usr/local/lib/obuntu#source $ROOT/overlay/usr/local/lib/obuntu#" "$ROOT/overlay/usr/local/bin/obuntu-kernel" > "$T/k"
+sed "s#^source /usr/local/lib/osmund#source $ROOT/overlay/usr/local/lib/obuntu#" "$ROOT/overlay/usr/local/bin/obuntu-kernel" > "$T/k"
 cat > "$T/bin/dpkg-query" <<X
 #!/bin/bash
 args=("\${@:3}"); while read -r p; do for g in "\${args[@]}"; do [[ "\$p" == \$g ]] && { [[ "\$2" == *Package* ]] && echo "ii  \$p" || echo -n "ii "; }; done; done < "$T/installed"; exit 0

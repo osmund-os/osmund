@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "_comment": "Optional open-source Android app stores Obuntu can install into Waydroid. Every APK download is an official release pinned by SHA-256; Obuntu refuses the file if the hash differs. Organisations can add or override entries in /etc/obuntu/android/stores.d/*.json.",
+  "_comment": "Optional open-source Android app stores Obuntu can install into Waydroid. Every APK download is an official release pinned by SHA-256; Obuntu refuses the file if the hash differs. Organisations can add or override entries in /etc/osmund/android/stores.d/*.json.",
   "stores": [
     {
       "id": "fdroid",

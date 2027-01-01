@@ -377,9 +377,9 @@ class SectionBuilderTests(unittest.TestCase):
         self.assertIn("wine-9.0", win_rows["Wine"]["value"])
         self.assertEqual([a["id"] for a in apps_doc["actions"]], ["winapp"])
 
-        # Corrupt /etc/obuntu/managed/windows-apps.json fails closed
+        # Corrupt /etc/osmund/managed/windows-apps.json fails closed
         bad_root = self.root / "badwa"
-        ctx_bad, _ = make_ctx(root=bad_root, extra_files={"/etc/obuntu/managed/windows-apps.json": "{not-json"})
+        ctx_bad, _ = make_ctx(root=bad_root, extra_files={"/etc/osmund/managed/windows-apps.json": "{not-json"})
         bad_doc = center.build("apps", ctx_bad)
         bad_win = next(g for g in bad_doc["groups"] if g["title"] == "Windows apps")["rows"]
         self.assertEqual(bad_win[0]["value"], "Blocked")

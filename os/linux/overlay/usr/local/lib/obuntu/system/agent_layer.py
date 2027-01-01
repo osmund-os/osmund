@@ -35,7 +35,7 @@ MARK = "# Written by obuntu-agent-layer (Obuntu agent layer). `obuntu-agent-laye
 ENV = {"QT_LINUX_ACCESSIBILITY_ALWAYS_ON": "1", "ACCESSIBILITY_ENABLED": "1"}
 GSCHEMA, GKEY = "org.gnome.desktop.interface", "toolkit-accessibility"
 UINPUT_GROUP = "obuntu-agent"
-UINPUT_RULE_SRC = pathlib.Path("/usr/share/obuntu/agent-layer/70-obuntu-agent-uinput.rules")
+UINPUT_RULE_SRC = pathlib.Path("/usr/share/osmund/agent-layer/70-obuntu-agent-uinput.rules")
 UINPUT_RULE_DST = pathlib.Path("/etc/udev/rules.d/70-obuntu-agent-uinput.rules")
 CHROMIUM_NOTE = ("Chromium/Electron: ACCESSIBILITY_ENABLED=1 for apps started after the next login; Chromium-family "
                  "browser launchers get --force-renderer-accessibility through a per-user override "
@@ -110,9 +110,9 @@ class Layer:
                 who = ""
             if who:
                 return f"computer control for AI is off: s{who[1:]}"
-            return "computer control is disabled in /etc/obuntu/ai-policy.toml ([computer].enabled = false)"
+            return "computer control is disabled in /etc/osmund/ai-policy.toml ([computer].enabled = false)"
         if p.get("agent_layer") is False:
-            return "the agent layer is disabled in /etc/obuntu/ai-policy.toml ([computer].agent_layer = false)"
+            return "the agent layer is disabled in /etc/osmund/ai-policy.toml ([computer].agent_layer = false)"
         return ""
 
     # -- Chromium launchers ------------------------------------------------
