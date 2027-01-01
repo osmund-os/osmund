@@ -252,6 +252,8 @@ impl Node {
                 | "spin button"
                 | "autocomplete"
         ) && (!self.in_page || self.is(EDITABLE) || self.role == "password text")
+            // The browser's address bar
+            || self.role == "combo box" && self.is(EDITABLE)
             || self.in_page
                 && self.is(EDITABLE)
                 && self.is(FOCUSABLE)

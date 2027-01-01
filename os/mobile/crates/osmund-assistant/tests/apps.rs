@@ -933,9 +933,11 @@ fn a_message_goes_only_after_a_yes_and_a_no_ends_it() {
     assert!(p.posts("/draft").is_empty(), "typed before the yes");
     p.say(&c, true);
     p.end();
-    p.wait("the message", 3, |p| !p.posts("/sent").is_empty());
+    p.wait("the message", 10, |p| !p.posts("/sent").is_empty());
     assert_eq!(p.posts("/sent"), [reply]);
 
+    sleep(Duration::from_millis(500));
+    let typed = p.posts("/draft").len() as u32;
     p.does(
         "tell Sam no",
         vec![S::Type("Message", "No", true), S::Finish("Sent.")],
@@ -945,7 +947,13 @@ fn a_message_goes_only_after_a_yes_and_a_no_ends_it() {
     let e = p.end();
     assert!(e["answer"].as_str().unwrap().contains("You said no"), "{e}");
     assert_eq!(p.posts("/sent").len(), 1);
-    assert_eq!(p.posts("/draft").last().unwrap().trim_end(), reply);
+    // Not a letter of it was typed. Drafts are numbered, as they can come in any order
+    let last = p
+        .posts("/draft")
+        .iter()
+        .map(|d| d.split_once(':').unwrap().0.parse::<u32>().unwrap())
+        .max();
+    assert_eq!(last, Some(typed), "typed after a no");
 }
 
 #[test]

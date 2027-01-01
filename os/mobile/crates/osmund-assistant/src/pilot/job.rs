@@ -941,14 +941,31 @@ impl Job<'_> {
             let f = self.same_app()?;
             if let Some(t) = t {
                 let who = self.now.who.clone();
-                let now = self
-                    .eyes
-                    .as_mut()
-                    .and_then(|e| e.again(&who, t, f.rect, &self.now.seen));
-                if !now.is_some_and(|n| n.focused) {
-                    return Err(Halt::Problem(
-                        "The cursor left the box, so Enter was not pressed".into(),
-                    ));
+                let want = words.chars().count() as i32;
+                let end = Instant::now() + Duration::from_secs(4);
+                loop {
+                    let now = self
+                        .eyes
+                        .as_mut()
+                        .and_then(|e| e.again(&who, t, f.rect, &self.now.seen));
+                    let Some(now) = now.filter(|n| n.focused) else {
+                        return Err(Halt::Problem(
+                            "The cursor left the box, so Enter was not pressed".into(),
+                        ));
+                    };
+                    // All of it has to be there before it goes. Boxes made of parts only count those: one or two
+                    if now.letters >= want
+                        || now.letters > 0 && now.letters <= 1 + words.matches('\n').count() as i32
+                    {
+                        break;
+                    }
+                    if Instant::now() > end {
+                        return Err(Halt::Problem(
+                            "The box did not take all of the words, so Enter was not pressed"
+                                .into(),
+                        ));
+                    }
+                    std::thread::sleep(Duration::from_millis(80));
                 }
             }
             self.theirs_first()?;
