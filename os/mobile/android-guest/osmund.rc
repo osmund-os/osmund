@@ -1,0 +1,14 @@
+# What OSmund adds to Android
+service osmund_network /osmund/osmund-guest network
+    class main
+    user root
+    group system
+
+service osmund_agent /system/bin/app_process64 -Djava.class.path=/system/framework/osmund-agent.dex /system/bin --nice-name=osmund_agent uk.osmund.Agent
+    class late_start
+    user system
+    group system input readproc
+    disabled
+
+on property:sys.boot_completed=1
+    start osmund_agent

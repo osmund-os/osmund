@@ -16,6 +16,8 @@ use std::os::unix::fs::FileExt;
 use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard};
 
+/// A folder that is open, what is in it, and whether it is the app's own.
+type Listed = (File, Vec<(OsString, u32)>, bool);
 type R<T> = std::result::Result<T, Errno>;
 
 const ROOT: u64 = 1;
@@ -673,10 +675,10 @@ impl Server {
         }
     }
 
-    fn list(&self, who: &Asker, path: &[OsString]) -> R<(File, Vec<(OsString, u32)>, bool)> {
+    fn list(&self, who: &Asker, path: &[OsString]) -> R<Listed> {
         let rules = self.state().rules.clone();
         let real = rules.find(who.user, path).ok_or(Errno::NOENT)?;
-        let Real::At { own, .. } = &real else {
+        let Real::At { .. } = &real else {
             let names = rules.phone(who.user).into_iter().filter_map(|n| {
                 let p = [OsString::from(PHONE), n.clone()];
                 let (f, _) = self

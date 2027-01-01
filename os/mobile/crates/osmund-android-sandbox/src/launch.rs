@@ -116,8 +116,9 @@ fn prepare_data(p: &Policy) -> Done {
         )?;
         err("data", chown(&p.data, Some(p.id_base), Some(p.id_base)))?;
     }
+    // Android gives it to its "system" user on its first start
     let owner = err("data", fs::symlink_metadata(&p.data))?;
-    if !owner.is_dir() || owner.uid() != p.id_base {
+    if !owner.is_dir() || !(p.id_base..p.id_base + ID_COUNT).contains(&owner.uid()) {
         return Err(format!(
             "{} does not belong to this sandbox",
             p.data.display()

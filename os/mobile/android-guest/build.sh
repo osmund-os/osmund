@@ -22,3 +22,19 @@ rustc "${common[@]}" --crate-name osmund_ashmem -C link-args="--no-as-needed $wo
 CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$here/tool/target}" RUSTFLAGS="-C linker=rust-lld" \
   cargo build --quiet --release --manifest-path "$here/tool/Cargo.toml" --target "$arch-unknown-linux-musl"
 install -m 755 "${CARGO_TARGET_DIR:-$here/tool/target}/$arch-unknown-linux-musl/release/osmund-guest" "$out/osmund-guest"
+
+# The agent is linked the same way: against names alone
+android="$arch-linux-android"
+stub dl dl_iterate_phdr
+stub m fmod
+stub log __android_log_write
+stub android ANativeWindow_toSurface
+stub mediandk AImageReader_newWithUsage AImageReader_delete AImageReader_getWindow AImageReader_setImageListener \
+  AImageReader_acquireLatestImage AImage_delete AImage_getPlaneData AImage_getPlaneRowStride
+printf '!<arch>\n' > "$work/libunwind.a"; cp "$work/libunwind.a" "$work/libgcc.a"
+CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$here/agent/target}" \
+RUSTFLAGS="-C linker=rust-lld -C linker-flavor=ld.lld -L native=$work -C link-args=-z -C link-args=undefs -C link-args=-soname -C link-args=libosmund_agent.so -C link-args=$work/libmediandk.so -C link-args=$work/libandroid.so -C link-args=$work/liblog.so" \
+  cargo build --quiet --release --manifest-path "$here/agent/Cargo.toml" --target "$android"
+install -m 644 "${CARGO_TARGET_DIR:-$here/agent/target}/$android/release/libosmund_agent.so" "$out/libosmund_agent.so"
+rustc --edition 2021 -O -o "$work/make-dex" "$here/dex/src/main.rs"
+"$work/make-dex" "$out/osmund-agent.dex"

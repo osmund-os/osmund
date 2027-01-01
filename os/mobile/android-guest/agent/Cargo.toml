@@ -1,0 +1,26 @@
+# Android's side of the window bridge. It runs inside Android, as its "system" user, and calls Android's
+# framework. It is a library, loaded by the one small class that `make-dex` writes.
+[package]
+name = "osmund-agent"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+path = "src/lib.rs"
+test = false
+
+[dependencies]
+# What is said to the window on the phone's side
+osmund-android-bridge = { path = "../../crates/osmund-android-bridge" }
+osmund-android-sandbox = { path = "../../crates/osmund-android-sandbox" }
+
+[profile.release]
+panic = "abort"
+opt-level = "s"
+lto = true
+strip = true
+
+[workspace]

@@ -160,6 +160,15 @@ pub enum ToApp {
     Freeze {
         frozen: bool,
     },
+    /// Something was typed.
+    Text {
+        text: String,
+    },
+    /// A key that is not text, by Android's number for it: 67 deletes, 66 is Enter, 19 to 22 move.
+    Key {
+        code: i32,
+        down: bool,
+    },
     Close,
 }
 
@@ -253,6 +262,11 @@ impl ToApp {
             7 => Self::Back,
             8 => Self::Freeze { frozen: f.flag()? },
             9 => Self::Close,
+            10 => Self::Text { text: f.text()? },
+            11 => Self::Key {
+                code: f.i32()?,
+                down: f.flag()?,
+            },
             _ => return Err(bad("unknown message")),
         };
         f.end()?;
@@ -287,6 +301,8 @@ impl ToApp {
             Self::Back => p.u8(7),
             Self::Freeze { frozen } => p.u8(8).u8(*frozen as u8),
             Self::Close => p.u8(9),
+            Self::Text { text } => p.u8(10).text(text),
+            Self::Key { code, down } => p.u8(11).u32(*code as u32).u8(*down as u8),
         };
         post(to, &p.0, &[])
     }
@@ -395,6 +411,13 @@ mod tests {
             ToApp::Back,
             ToApp::Freeze { frozen: true },
             ToApp::Close,
+            ToApp::Text {
+                text: "naïve 字".into(),
+            },
+            ToApp::Key {
+                code: 67,
+                down: true,
+            },
         ];
         all.iter().for_each(|m| m.send(&a).unwrap());
         for m in &all {

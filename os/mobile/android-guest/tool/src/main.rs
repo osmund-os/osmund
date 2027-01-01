@@ -3,6 +3,7 @@
 //!   osmund-guest apex           puts the unpacked modules in /flat where Android looks for them
 //!   osmund-guest modules        tells Android which modules it has, in place of its own module service
 //!   osmund-guest network        answers for Android's network service, which the phone does instead
+//!   osmund-guest open PACKAGE   opens an app in a window of its own on the phone
 //!
 //! Android mounts its modules (APEX files) from loop devices, which a container does not get. Our image
 //! has them unpacked already.
@@ -73,14 +74,27 @@ fn init(args: &[String]) -> Result<(), Error> {
     Err(Command::new("/init").args(args).exec())
 }
 
+/// Asks the agent to open an app, and waits until its window is on the way.
+fn open(package: &str) -> Result<(), Error> {
+    use std::io::{BufRead, BufReader};
+    use std::os::linux::net::SocketAddrExt;
+    use std::os::unix::net::{SocketAddr, UnixStream};
+    let mut s = UnixStream::connect_addr(&SocketAddr::from_abstract_name("osmund-agent")?)?;
+    writeln!(s, "open {package}")?;
+    let mut line = String::new();
+    BufReader::new(s).read_line(&mut line)?;
+    if line.trim() == "ok" { Ok(()) } else { Err(Error::other(line.trim().to_string())) }
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let r = match args.first().map(String::as_str) {
         Some("apex") => apex(),
         Some("modules") => modules::serve().map_err(Error::other),
         Some("network") => network::serve().map_err(Error::other),
+        Some("open") => open(args.get(1).map_or("", String::as_str)),
         Some("init") => init(&args[1..]),
-        _ => Err(Error::other("osmund-guest init|apex|modules|network")),
+        _ => Err(Error::other("osmund-guest init|apex|modules|network|open")),
     };
     if let Err(e) = r {
         eprintln!("osmund-guest: {e}");

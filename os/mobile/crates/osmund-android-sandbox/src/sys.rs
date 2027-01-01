@@ -250,7 +250,7 @@ pub fn close_rest() -> Result<()> {
             libc::SYS_close_range,
             3,
             libc::c_uint::MAX,
-            libc::CLOSE_RANGE_CLOEXEC,
+            4, // CLOSE_RANGE_CLOEXEC, which not every C library names
         )
     })
     .map(drop)
