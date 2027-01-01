@@ -109,6 +109,9 @@ Item {
         id: grid
         z: grid.covers || grid.dragKey !== "" ? 2 : 0
         form: "phone"
+        over: home
+        overTop: home.barH
+        overBottom: home.navH
         screenName: Theme.phoneId
         apps: home.allAppsList
         usual: home.usual
