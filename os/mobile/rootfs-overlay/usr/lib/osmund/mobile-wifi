@@ -133,12 +133,9 @@ def render_wifi_qr_png(ssid: str, security: str, password: str, hidden: bool, ou
 
 def wifi_device() -> str:
     r = run_cmd(["nmcli", "-t", "-f", "DEVICE,TYPE", "device"])
-    if r.returncode == 0:
-        for line in r.stdout.splitlines():
-            parts = line.split(":")
-            if len(parts) == 2 and parts[1] == "wifi":
-                return parts[0]
-    return ""
+    devs = [ln.split(":")[0] for ln in r.stdout.splitlines() if ln.endswith(":wifi")] if r.returncode == 0 else []
+    # The driver also makes helper interfaces. The real one is wlan0 where it exists.
+    return "wlan0" if "wlan0" in devs else (devs[0] if devs else "")
 
 
 def cmd_status() -> int:
@@ -190,9 +187,13 @@ def cmd_list(rescan: bool) -> int:
         sig = int(parts[2] or 0)
         freq = int(re.sub(r"[^0-9]", "", parts[4]) or 0)
         band = "6G" if freq >= 5900 else ("5G" if freq >= 4900 else "2.4G")
+        # One network can have several access points: joined to any of them means joined
+        active = parts[0] == "yes" or best.get(parts[1], {}).get("active", False)
+        if parts[1] in best:
+            best[parts[1]]["active"] = active
         if parts[1] not in best or sig > best[parts[1]]["signal"]:
             best[parts[1]] = {
-                "active": parts[0] == "yes",
+                "active": active,
                 "ssid": parts[1],
                 "signal": sig,
                 "secure": parts[3] not in ("", "--"),
@@ -211,11 +212,14 @@ def wifi_connect_dict(ssid: str, password: str, hidden: bool = False) -> dict:
     if password:
         argv.append("--ask")
     argv += ["--wait", "20", "device", "wifi", "connect", ssid]
+    dev = wifi_device()
+    if dev:
+        argv += ["ifname", dev]
     if hidden:
         argv += ["hidden", "yes"]
     r = run_cmd(argv, stdin=(password + "\n") if password else None, timeout=25)
     if r.returncode != 0:
-        raise RuntimeError("Could not connect to Wi-Fi network")
+        raise RuntimeError("Couldn't join. Check the password and try again.")
     return {"ok": True, "connected": True, "ssid": ssid}
 
 

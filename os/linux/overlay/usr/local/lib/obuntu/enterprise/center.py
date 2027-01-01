@@ -547,7 +547,7 @@ def sec_network(ctx: Ctx) -> dict:
           for m in re.finditer(r"^printer (\S+) (.+?)\.?\s*(?:since|$)", lp, re.M)]
     dflt = re.search(r"system default destination: (\S+)", lp)
     certs = []
-    for d, label in (("/usr/local/share/ca-certificates", "Installed"), ("/etc/obuntu/managed", "From your organisation")):
+    for d, label in (("/usr/local/share/ca-certificates", "Installed"), ("/etc/osmund/managed", "From your organisation")):
         for n in ctx.listdir(d):
             if n.endswith((".crt", ".pem")):
                 info = ctx.run(["openssl", "x509", "-noout", "-subject", "-enddate", "-in", str(ctx.root / d.lstrip("/") / n)], 8)[1]
@@ -596,7 +596,7 @@ def winapp_rows(ctx: Ctx, policy_doc: dict, org: str) -> list[dict]:
            "allowed_apps": [], "blocked_apps": []}
     managed, porg = False, org
     sources = [((policy_doc.get("settings") or {}).get("windows_apps"), policy_doc.get("org", ""))]
-    raw_wa = ctx.read("/etc/obuntu/managed/windows-apps.json")
+    raw_wa = ctx.read("/etc/osmund/managed/windows-apps.json")
     if raw_wa is not None:
         try:
             wdoc = json.loads(raw_wa)
@@ -769,5 +769,5 @@ def export_bundle(ctx: Ctx, dest: pathlib.Path | None = None) -> pathlib.Path:
     return dest
 
 
-CA_HELPER = "/usr/local/lib/obuntu/enterprise/center-apply"
-DIRECTORY_SERVER_JSON = "/etc/obuntu/directory/server.json"
+CA_HELPER = "/usr/local/lib/osmund/enterprise/center-apply"
+DIRECTORY_SERVER_JSON = "/etc/osmund/directory/server.json"

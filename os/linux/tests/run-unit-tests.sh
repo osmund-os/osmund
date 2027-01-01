@@ -68,6 +68,7 @@ run "test-qml-design-tokens.py" python3 "$ROOT/tests/test-qml-design-tokens.py"
 
 # Package lists that install the desktop name every runtime tool (night light needs wlsunset)
 run "test-osmund-packaging.py" python3 "$ROOT/tests/test-osmund-packaging.py"
+run "test-osmund-system-paths.py" python3 "$ROOT/tests/test-osmund-system-paths.py"
 run "test-osmund-cli.sh" bash "$ROOT/tests/test-osmund-cli.sh"
 run "test-osmund-layout.py" python3 "$ROOT/tests/test-osmund-layout.py"
 run "test-osmund-cleanup.py" python3 "$ROOT/tests/test-osmund-cleanup.py"
@@ -94,6 +95,7 @@ done
 # Offscreen QML smoke + popup behaviour checks (software rendering, no compositor;
 # skips itself when Quickshell isn't installed)
 run "test-nightlight-start.sh" bash "$ROOT/tests/test-nightlight-start.sh"
+run "qml-compiles" bash "$ROOT/tests/qml-compiles.sh"
 run "qml-smoke" bash "$ROOT/tests/qml-smoke.sh"
 run "qml-smoke-aihub" bash "$ROOT/tests/qml-smoke-aihub.sh"
 run "qml-smoke-access" bash "$ROOT/tests/qml-smoke-access.sh"
@@ -102,6 +104,8 @@ run "qml-smoke-ask-ai" bash "$ROOT/tests/qml-smoke-ask-ai.sh"
 run "qml-smoke-phone" bash "$ROOT/tests/qml-smoke-phone.sh"
 run "qml-smoke-voice" bash "$ROOT/tests/qml-smoke-voice.sh"
 run "qml-smoke-problems" bash "$ROOT/tests/qml-smoke-problems.sh"
+run "qml-smoke-home-grid" bash "$ROOT/tests/qml-smoke-home-grid.sh"
+run "qml-smoke-damage-trial" bash "$ROOT/tests/qml-smoke-damage-trial.sh"
 run "qml-smoke-enterprise" bash "$ROOT/tests/qml-smoke-enterprise.sh"
 run "qml-smoke-dock-previews" bash "$ROOT/tests/qml-smoke-dock-previews.sh"
 run "qml-smoke-expose" bash "$ROOT/tests/qml-smoke-expose.sh"

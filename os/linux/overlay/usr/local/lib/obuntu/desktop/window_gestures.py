@@ -73,6 +73,7 @@ REST_AFTER_S = 3.0           # mouse and window still this long: rest
 REST_POLL_S = 0.500          # while resting, only ask where the mouse is: it moves before a window is dragged
 DEEP_REST_AFTER_S = 20.0     # mouse still this long while resting: slow down further to save idle power
 DEEP_REST_POLL_S = 1.500     # deep-rest cursor poll (any Hyprland window event still wakes at once)
+HELD_POLL_S = 0.400          # while an app is full screen in the good part of a damaged screen
 DROP_SETTLE_S = 0.180        # 180 ms of stillness marks drag release
 CURSOR_RELEASE_PX = 3.0      # cursor moving >= 3 px while window is stationary proves release
 POST_SNAP_GRACE_S = 0.450    # 450 ms grace after snapping so release twitch never auto-unsnaps
@@ -1122,8 +1123,10 @@ class GestureController:
         clock_fn: Callable[[], float] = time.monotonic,
         morph: Any | None = None,
         morph_config_file: pathlib.Path | None = None,
+        compositor_snaps: bool = False,
     ) -> None:
         self.hypr = hypr
+        self.compositor_snaps = compositor_snaps    # it snaps to edges itself: doing it here too would place a window twice
         self.morph = morph                      # None: no MorphGlass (tests of the other gestures)
         self.morph_config_file = morph_config_file
         self.morph_on = False
@@ -1147,7 +1150,7 @@ class GestureController:
             self._is_locked = lambda: False
 
         self.shake = ShakeDetector()
-        self.config: dict[str, Any] = load_config(self.config_file)
+        self.config: dict[str, Any] = self._load_config(self.config_file)
         self._cfg_mtime: float = -1.0
         self._layout_mtime: float = -1.0
         self._layout_mode: str = wl.read_layout(self.layout_conf_file)
@@ -1172,6 +1175,7 @@ class GestureController:
         self._monitors_cache: list[dict[str, Any]] = []
         self._monitors_ts: float = 0.0
         self._focus_follows_mouse: bool | None = None
+        self._held_full_screen: set[str] = set()    # full screen, as far as the app knows, in the good part of a damaged screen
 
     def _cursor(self) -> tuple[float, float] | None:
         c = self.hypr.query("cursorpos")
@@ -1193,6 +1197,12 @@ class GestureController:
                 return REST_POLL_S
         return IDLE_POLL_S
 
+    def _load_config(self, path: pathlib.Path | None) -> dict[str, Any]:
+        cfg = load_config(path)
+        if self.compositor_snaps:
+            cfg["edge_snap"] = False
+        return cfg
+
     def reload_config(self, *, force: bool = False) -> dict[str, Any]:
         p = self.config_file or config_path()
         try:
@@ -1201,7 +1211,7 @@ class GestureController:
             mt = 0.0
         if force or mt != self._cfg_mtime:
             self._cfg_mtime = mt
-            self.config = load_config(p)
+            self.config = self._load_config(p)
 
         lp = self.layout_conf_file or wl.layout_conf_path()
         try:
@@ -1282,14 +1292,42 @@ class GestureController:
             self._wake()
             win = self._refresh_active_window()
             self._morph_refresh()
+            if name == "fullscreen" and _data.strip() == "1" and win:
+                self._full_screen_in_good_part(win)
             if name == "activewindowv2" and win:
                 self._raise_focused(win, _data)
 
+            if name == "closewindow":
+                self._held_full_screen.discard(f"0x{_data.strip().removeprefix('0x')}")
         elif name == "movewindowv2" and self.morph is not None and self.morph_on:
             addr, _, rest = _data.partition(",")
             ws_id, _, ws_name = rest.partition(",")
             self.morph.moved_to_workspace(f"0x{addr.removeprefix('0x')}", ws_name, _coerce_int(ws_id, 1, 1, 1 << 30))
             self._morph_refresh()
+
+    def _full_screen_in_good_part(self, win: dict[str, Any]) -> None:
+        """On a screen that is broken in part, full screen means the whole good part. The app is told it is full screen;
+        Hyprland keeps it where a maximised window goes. osmund-wm makes the screen itself smaller instead."""
+        if self.compositor_snaps or _coerce_int(win.get("fullscreen"), 0, 0, 3) != 2:
+            return
+        addr = str(win["address"])
+        if addr in self._held_full_screen:      # the key again: Hyprland goes from "maximised" to real full screen, but it means "leave"
+            self._held_full_screen.discard(addr)
+            self.hypr.dispatch("fullscreenstate", "0 0")
+            return
+        mon = next((m for m in self._get_monitors(self.clock_fn()) if m.get("id") == win.get("monitor")), None)
+        if mon and any(_display_safe_area_insets(str(mon.get("name") or ""))):
+            self._held_full_screen.add(addr)
+            self.hypr.dispatch("fullscreenstate", "1 2")
+
+    def _release_full_screen(self) -> None:
+        """An app that leaves full screen by itself only changes what it is told, and nothing says so: the window stays big."""
+        win = self.hypr.query("activewindow")
+        addr = str(win.get("address") or "") if isinstance(win, dict) else ""
+        if addr in self._held_full_screen and not (win.get("fullscreen") == 1 and win.get("fullscreenClient") == 2):
+            self._held_full_screen.discard(addr)
+            if win.get("fullscreen"):
+                self.hypr.dispatch("fullscreenstate", "0 0")
 
     def _morph_refresh(self) -> None:
         if self.morph is None or not self.morph_on or not self.morph.used or self.dragging or self._resize_from is not None:
@@ -1438,6 +1476,14 @@ class GestureController:
             self._morph_drop(addr, ctx, (pre_at, pre_size or self.last_size))
 
     def poll_once(self) -> float | None:
+        """Run one poll cycle, and look after held full-screen windows while there are any."""
+        wait = self._poll_gestures()
+        if self._held_full_screen:
+            self._release_full_screen()
+            return min(wait or HELD_POLL_S, HELD_POLL_S)
+        return wait
+
+    def _poll_gestures(self) -> float | None:
         """Run one poll cycle. Returns the recommended select() timeout in seconds (or None to sleep)."""
         now = self.clock_fn()
         self.reload_config()
@@ -1699,6 +1745,19 @@ def stop_daemon(timeout: float = 2.0) -> bool:
     return running_pid() is None
 
 
+def make_controller(hypr: Any, overlay: Any) -> GestureController:
+    """The gestures this session needs. osmund-wm does edge snapping and MorphGlass itself, so there
+    only the shake is left; Hyprland does none of them."""
+    if os.environ.get("HYPRLAND_INSTANCE_SIGNATURE", "").startswith("osmund_wm_"):
+        state = MorphOverlayClient()
+        if state.path.exists():                 # groups of an earlier Hyprland session
+            state.hide()
+        return GestureController(hypr, overlay=overlay, compositor_snaps=True)
+    morph = MorphGlass(hypr)
+    morph.hide()                                # whatever an earlier run left behind
+    return GestureController(hypr, overlay=overlay, morph=morph)
+
+
 def run_daemon() -> int:
     """Run the event-driven window gestures daemon until SIGTERM/SIGINT or Hyprland exit."""
     lock_fd = _acquire_singleton_lock()
@@ -1707,9 +1766,7 @@ def run_daemon() -> int:
 
     hypr = HyprSocket()
     overlay = SnapOverlayClient()
-    morph = MorphGlass(hypr)
-    morph.hide()                                # whatever an earlier run left behind
-    ctrl = GestureController(hypr, overlay=overlay, morph=morph)
+    ctrl = make_controller(hypr, overlay)
 
     stop_flag = False
     reload_flag = False
@@ -1787,7 +1844,8 @@ def run_daemon() -> int:
     finally:
         ctrl.cancel_drag()
         overlay.close()
-        morph.close()
+        if ctrl.morph is not None:
+            ctrl.morph.close()
         if ev_sock is not None:
             try:
                 ev_sock.close()

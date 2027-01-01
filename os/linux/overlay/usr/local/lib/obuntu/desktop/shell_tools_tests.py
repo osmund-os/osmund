@@ -2,7 +2,7 @@
 history, ...). They load the scripts as modules and replace the calls that would talk
 to mako or Hyprland, so nothing here needs a session.
 
-    python3 -m unittest desktop.shell_tools_tests     (from /usr/local/lib/obuntu)
+    python3 -m unittest desktop.shell_tools_tests     (from /usr/local/lib/osmund)
 """
 from __future__ import annotations
 import pathlib as _pl  # noqa: E402  test sandbox first: temp HOME/XDG_*, never the live session
@@ -334,7 +334,11 @@ class GlassThemes(unittest.TestCase):
         for ns in used - {"obuntu-panel-backdrop", "obuntu-computer-hud", "obuntu-screensaver", "obuntu-dock-keys",
                           "obuntu-snap-preview", "obuntu-voice-corner", "obuntu-capture-picker", "obuntu-dock", "obuntu-hotcorner-",
                           # phones: solid on every theme
-                          "osmund-home", "osmund-nav", "osmund-keyboard", "osmund-lock", "osmund-setup", "osmund-dead-zone"}:
+                          "osmund-home", "osmund-nav", "osmund-keyboard", "osmund-lock", "osmund-setup", "osmund-dead-zone", "osmund-dead-patch", "osmund-screen-damage",
+                          "osmund-phone-home", "osmund-phone-bar", "osmund-phone-nav", "osmund-phone-panel",
+                          "osmund-phone-call", "osmund-phone-ring", "osmund-phone-ring-card", "osmund-phone-lock", "osmund-phone-hud", "osmund-phone-volume", "osmund-phone-edge", "osmund-phone-keys", "osmund-phone-assistant-sign", "osmund-phone-assistant-bar", "osmund-phone-assistant-frame", "osmund-phone-assistant", "osmund-phone-sheet", "osmund-phone-volumes",
+                          "osmund-phone-damage", "osmund-phone-damage-ask", "osmund-phone-page-name",
+                          "osmund-call", "osmund-gesture-bottom", "osmund-gesture-left", "osmund-gesture-right", "osmund-gesture-top"}:
             self.assertRegex(ns, f"^({self.ts.GLASS_LAYERS})$")
 
 

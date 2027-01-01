@@ -3,10 +3,12 @@ import Quickshell.Io
 import QtQuick
 import qs.controls
 import qs.theme
+import "../panels/PhoneMenu.js" as Menu
 
-// First-time setup on a phone: welcome, Wi-Fi, name, PIN, look, fingerprint (when the phone
-// has a reader Linux can use), finish. System changes go through /usr/lib/osmund/mobile-setup;
-// this screen has no rights of its own.
+// First-time setup on a phone, in the order of the computer's own (SetupWizard.qml) where that has a part here: language, a
+// damaged screen, SIM, Wi-Fi, name and PIN, fingerprint (when Linux can use the reader), look, privacy, AI, apps, and
+// what was chosen. System changes go through /usr/lib/osmund/mobile-setup; this screen has no rights of its own.
+// Apps are only noted here: they install after the first unlock, where their progress shows (phone-session.qml).
 Item {
     id: setup
     objectName: "phone-setup"
@@ -14,7 +16,9 @@ Item {
     Accessible.name: "OSmund setup"
 
     // OSMUND_SETUP_STEP opens one step, for screenshots and tests
-    property int step: Number(Quickshell.env("OSMUND_SETUP_STEP") || 0)
+    property string at: setup.order.indexOf(Quickshell.env("OSMUND_SETUP_STEP") || "") >= 0 ? Quickshell.env("OSMUND_SETUP_STEP") : "welcome"
+    readonly property var order: ["welcome", "language", "screen", "sim", "wifi", "name", "pin"].concat(setup.hasReader ? ["finger"] : [], ["look", "privacy", "ai", "apps", "review"])
+    readonly property int step: setup.order.indexOf(setup.at)
     property string helper: Quickshell.env("OSMUND_SETUP_HELPER") || "/usr/lib/osmund/mobile-setup"
 
     property var networks: []
@@ -27,7 +31,29 @@ Item {
     property string fullName: ""
     property string selectedLang: "English (United Kingdom)"
     property string selectedLocale: "en_GB.UTF-8"
-    property bool langPickerOpen: false
+    property var sim: null             // { state, operator }: null until asked
+    property var privacy: ({ location: false, camera: true, microphone: true })
+    property bool wantsAi: false
+    property var wanted: []            // ids in get-apps
+    property var offers: []            // { head } and { id, name }, from the same menu file as Get apps
+    FileView {
+        path: Quickshell.env("OSMUND_MENU_FILE") || "/usr/share/obuntu/menu/obuntu-menu.json"
+        printErrors: false
+        onLoaded: {
+            try {
+                const tree = Menu.shape(JSON.parse(text()).menus, {}), out = [];
+                for (const id of ["install.browser", "install.apps", "install.ai"]) {
+                    const m = tree[id];
+                    if (!m) continue;
+                    out.push({ head: m.title });
+                    for (const row of m.rows) if (row.act && row.act.kind === "get" && ["firefox", "t3-code"].indexOf(row.act.to) < 0) out.push({ id: row.act.to, name: row.label });
+                }
+                setup.offers = out;
+            } catch (e) {}
+        }
+    }
+    function nameOf(id) { const o = setup.offers.find(x => x.id === id); return o ? o.name : id; }
+    function want(id) { setup.wanted = setup.wanted.indexOf(id) >= 0 ? setup.wanted.filter(x => x !== id) : setup.wanted.concat([id]); }
     readonly property var languages: [
         { label: "English (United Kingdom)", locale: "en_GB.UTF-8" },
         { label: "English (United States)", locale: "en_US.UTF-8" },
@@ -63,23 +89,50 @@ Item {
     readonly property int innerW: width - padL - padR
 
     readonly property bool landscape: width > height
-    readonly property bool splash: step === 0 || step === 6
-    readonly property bool typing: step === 2 || (step === 1 && ssid !== "" && ssidSecure && !wifiJoined)
-    readonly property int steps: hasReader ? 5 : 4               // between welcome and finish
-    readonly property string heading: ["Welcome to OSmund", ssid !== "" && !wifiJoined ? ssid : "Connect to Wi-Fi",
-        "What's your name?", firstPin === "" ? "Choose a PIN" : "Enter it again", "Pick a look",
-        fingerDone ? "Fingerprint added" : "Add your fingerprint", fullName.trim() !== "" ? "You're ready, " + fullName.trim().split(" ")[0] : "You're ready"][step]
-    readonly property string blurb: ["Private, fast, and made in Britain. Setup takes about two minutes.",
-        wifiJoined ? "Connected to " + ssid + "." : ssid !== "" ? (ssidSecure ? "Enter the Wi-Fi password." : "This network has no password.") : "Needed for updates and apps. You can skip it and connect later.",
-        "It's used on this phone only. No account is needed.",
-        firstPin === "" ? "4 to 16 digits. It unlocks the phone, and 6 or more is safer." : "So we know it's the one you meant.",
-        "The same two looks as OSmund on a computer. You can switch at any time.",
-        fingerDone ? "You can use it from the second unlock. The first one after a restart needs your PIN."
-            : "Touch the reader with your right index finger, lift, and repeat until it's done.",
-        "Next is the lock screen. Unlock it with your PIN."][step]
+    readonly property bool splash: at === "welcome"
+    readonly property bool joining: at === "wifi" && ssid !== "" && !wifiJoined
+    readonly property bool typing: at === "name" || (joining && ssidSecure)
+    readonly property int steps: order.length - 1
+    readonly property var words: ({
+        welcome: ["Welcome to OSmund", "Private, fast, and made in Britain. Setup takes about three minutes."],
+        language: ["Choose your language", "For dates, numbers, and apps that have it. The phone's own pages are in English for now."],
+        screen: ["Is part of the screen broken?", DisplaySafeArea.on ? "From now on only the good part is used. Settings, Display can mark it exactly." : "The phone can keep to the part that works. If all of it is fine, just continue."],
+        sim: ["Your SIM", setup.simText],
+        wifi: [joining ? ssid : "Connect to Wi-Fi", wifiJoined ? "Connected to " + ssid + "." : ssid !== "" ? (ssidSecure ? "Enter the Wi-Fi password." : "This network has no password.") : "Needed for updates and apps. You can skip it and connect later."],
+        name: ["What's your name?", "It's used on this phone only. No account is needed."],
+        pin: [firstPin === "" ? "Choose a PIN" : "Enter it again", firstPin === "" ? "4 to 16 digits. It unlocks the phone, and 6 or more is safer." : "So we know it's the one you meant."],
+        finger: [fingerDone ? "Fingerprint added" : "Add your fingerprint", fingerDone ? "You can use it from the second unlock. The first one after a restart needs your PIN." : "Touch the reader with your right index finger, lift, and repeat until it's done."],
+        look: ["Desktop & layout", "How the phone looks and is moved around in. You can switch at any time."],
+        privacy: ["Privacy", "OSmund sends nothing about you or the phone to anyone. These switches hold for every app, and are in quick settings too."],
+        ai: ["AI & voice", "Strictly opt-in. Without it nothing you say or write goes to an AI, and the phone does everything else."],
+        apps: ["Apps to install", "Strictly opt-in: nothing is ticked for you. What you tick installs after the first unlock, over Wi-Fi."],
+        review: [fullName.trim() !== "" ? "You're ready, " + fullName.trim().split(" ")[0] : "You're ready", "This is what you chose. Next is the lock screen: unlock it with your PIN."]
+    })
+    readonly property string heading: words[at][0]
+    readonly property string blurb: words[at][1]
+    readonly property string simText: {
+        const s = setup.sim;
+        if (!s) return "Looking for it…";
+        if (s.state === "ready") return s.operator ? "It works: " + s.operator + "." : "It is there, and is looking for its network.";
+        if (s.state === "pin") return "It is there and is locked with a PIN. This phone has no page for that yet: turn the PIN off in another phone, then put it back.";
+        if (s.state === "puk") return "It is blocked and needs the PUK from your network.";
+        if (s.state === "absent") return "There is no SIM in the phone. You can put one in at any time, or carry on without.";
+        return "The phone can't say yet. Carry on: calls and texts start by themselves once it works.";
+    }
+    readonly property var choices: [
+        { k: "Language", v: selectedLang },
+        { k: "Screen", v: DisplaySafeArea.on ? "Only the good part" : "All of it" },
+        { k: "Wi-Fi", v: wifiJoined ? ssid : "Later" },
+        { k: "Look", v: (Theme.phoneIos ? "iOS" : Theme.phoneAndroid ? "Android" : "OSmund") + ", " + (Theme.dark ? "dark" : "light") },
+        { k: "Privacy", v: "Location " + (privacy.location ? "on" : "off") + ", camera " + (privacy.camera ? "on" : "off") + ", microphone " + (privacy.microphone ? "on" : "off") },
+        { k: "AI", v: wantsAi ? "Set it up after the first unlock" : "Off" },
+        { k: "Apps", v: wanted.length > 0 ? wanted.map(id => setup.nameOf(id)).join(", ") : "None" }
+    ]
 
-    Component.onCompleted: if (step === 1) scan()
-    function go(n) { message = ""; step = n; if (n === 1 && !wifiJoined) scan(); }
+    Component.onCompleted: setup.entered()
+    function go(where) { message = ""; at = where; setup.entered(); }
+    function entered() { if (at === "wifi" && !wifiJoined) scan(); else if (at === "sim") ask("sim", {}); }
+    function forward() { setup.go(setup.order[Math.min(setup.order.length - 1, setup.step + 1)]); }
     function ask(what, body) {
         busy = true;
         message = "";
@@ -91,45 +144,41 @@ Item {
 
     function next() {
         if (busy) return;
-        if (step === 0) go(1);
-        else if (step === 1) {
-            if (wifiJoined || ssid === "") go(2);
-            else ask("wifi-connect", { ssid: ssid, password: wifiPassword });
-        } else if (step === 2) {
-            if (fullName.trim() === "") message = "Enter a name to continue";
-            else go(3);
-        } else if (step === 3) {
+        if (joining) ask("wifi-connect", { ssid: ssid, password: wifiPassword });
+        else if (at === "name" && fullName.trim() === "") message = "Enter a name to continue";
+        else if (at === "pin") {
             if (pin.length < 4) message = "Use at least 4 digits";
             else if (firstPin === "") { firstPin = pin; pin = ""; message = ""; }
             else if (pin !== firstPin) { firstPin = ""; pin = ""; message = "Those didn't match. Choose a PIN again."; }
-            else go(4);
-        } else if (step === 4) {
-            ask("create", { name: fullName.trim(), pin: firstPin, theme: Theme.dark ? "dark" : "light", timezone: "Europe/London", locale: selectedLocale });
-        } else if (step === 5) {
-            if (!fingerDone && !fingerError) {
-                message = "Enrol your fingerprint first (required when a sensor is present)";
-                return;
-            }
+            else ask("create", { name: fullName.trim(), pin: firstPin, theme: Theme.dark ? "dark" : "light", timezone: "Europe/London", locale: selectedLocale });
+        } else if (at === "finger") {
+            if (!fingerDone && !fingerError) { message = "Enrol your fingerprint first (required when a sensor is present)"; return; }
             enroll.running = false;
-            go(6);
-        }
-        else ask("finish", {});
+            forward();
+        } else if (at === "review")
+            ask("finish", { theme: Theme.dark ? "dark" : "light", style: Theme.phoneId, privacy: privacy, ai: wantsAi, apps: wanted, screen: DisplaySafeArea.saved });
+        else forward();
     }
     function back() {
         if (busy) return;
-        if (step === 1 && ssid !== "" && !wifiJoined) { ssid = ""; wifiPassword = ""; message = ""; }
-        else if (step === 3 && firstPin !== "") { firstPin = ""; pin = ""; message = ""; }
-        else if (step >= 4) { enroll.running = false; firstPin = ""; pin = ""; go(3); }
-        else if (step > 0) go(step - 1);
+        if (joining) { ssid = ""; wifiPassword = ""; message = ""; }
+        else if (at === "pin" && firstPin !== "") { firstPin = ""; pin = ""; message = ""; }
+        else if (step > 0) { enroll.running = false; firstPin = ""; pin = ""; go(order[step - 1]); }
+    }
+    // A rough mark for now; the page in Settings has a finger to draw with
+    property string broken: "none"
+    function breakAt(where) {
+        const w = DisplaySafeArea.panelW, h = DisplaySafeArea.panelH, half = Math.round(h / 2);
+        const zone = ({ top: [0, 0, w, half], bottom: [0, half, w, h - half], left: [0, 0, 80, h], right: [w - 80, 0, 80, h] })[where];
+        setup.broken = where;
+        DisplaySafeArea.keep(Object.assign({}, DisplaySafeArea.saved, { enabled: !!zone, dead_zones: zone ? [{ x: zone[0], y: zone[1], width: zone[2], height: zone[3] }] : [] }));
     }
     function typed(t) {
         message = "";
-        if (step === 1) wifiPassword = (wifiPassword + t).slice(0, 64);
-        else if (step === 2) fullName = (fullName + t).slice(0, 60);
+        typedLine.insert(t);
     }
     function erase() {
-        if (step === 1) wifiPassword = wifiPassword.slice(0, -1);
-        else if (step === 2) fullName = fullName.slice(0, -1);
+        typedLine.erase();
     }
     function answered(raw) {
         busy = false;
@@ -137,10 +186,11 @@ Item {
         let r = { ok: false, error: "Something went wrong. Try again." };
         try { r = JSON.parse(raw); } catch (e) {}
         if (backend.what === "wifi-list") scanned = true;
+        if (backend.what === "sim") { sim = r.ok ? r : { state: "unknown" }; return; }
         if (!r.ok) {
             message = r.error;
             // A PIN the phone refused has to be chosen again
-            if (backend.what === "create") { firstPin = ""; pin = ""; step = 3; }
+            if (backend.what === "create") { firstPin = ""; pin = ""; at = "pin"; }
             return;
         }
         if (backend.what === "wifi-list") networks = r.networks;
@@ -148,12 +198,17 @@ Item {
             if (r.ssid) ssid = r.ssid;
             wifiJoined = true;
             wifiPassword = "";
-            go(2);
+            go("name");
         }
         else if (backend.what === "create") {
             hasReader = r.fingerprint === true;
-            go(hasReader ? 5 : 6);
+            firstPin = "";
+            pin = "";
+            go(hasReader ? "finger" : "look");
             if (hasReader && !fingerDone) { touches = 0; enroll.running = true; }
+        }
+        else if (backend.what === "finish") {
+            message = "Setup is finished";
         }
     }
 
@@ -177,7 +232,7 @@ Item {
             }
         }
         onExited: (code, status) => {
-            if (setup.step === 5 && !setup.fingerDone) {
+            if (setup.at === "finger" && !setup.fingerDone) {
                 setup.fingerError = true;
                 setup.message = "The fingerprint reader returned an error. You may retry or continue with your PIN.";
             }
@@ -251,7 +306,7 @@ Item {
         Text {
             visible: text !== ""
             width: parent.width
-            text: setup.busy ? (setup.step === 1 && setup.ssid === "" ? "Looking for networks" : "One moment") : setup.message
+            text: setup.busy ? (setup.at === "wifi" && setup.ssid === "" ? "Looking for networks" : "One moment") : setup.message
             color: setup.busy ? Theme.c.muted : Theme.c.fg
             font.family: Theme.font
             font.pixelSize: Theme.text
@@ -263,7 +318,7 @@ Item {
     // Wi-Fi networks
     Rectangle {
         id: wifiCard
-        visible: setup.step === 1 && setup.ssid === "" && setup.networks.length > 0
+        visible: setup.at === "wifi" && setup.ssid === "" && setup.networks.length > 0
         x: setup.padL - 8
         anchors.top: head.bottom
         anchors.topMargin: 20
@@ -321,7 +376,7 @@ Item {
         }
     }
     Row {
-        visible: setup.step === 1 && setup.ssid === "" && !setup.busy && setup.scanned
+        visible: setup.at === "wifi" && setup.ssid === "" && !setup.busy && setup.scanned
         anchors.horizontalCenter: parent.horizontalCenter
         anchors.top: wifiCard.visible ? wifiCard.bottom : head.bottom
         anchors.topMargin: 16
@@ -351,25 +406,22 @@ Item {
         color: Theme.c.surface
         border.width: Theme.focusWidth
         border.color: Theme.c.accent
-        Glyph { x: 16; anchors.verticalCenter: parent.verticalCenter; name: setup.step === 1 ? "lock" : "user"; size: 20; ink: Theme.c.muted }
-        Text {
-            id: typedText
+        Glyph { x: 16; anchors.verticalCenter: parent.verticalCenter; name: setup.at === "wifi" ? "lock" : "user"; size: 20; ink: Theme.c.muted }
+        EditLine {
+            id: typedLine
             x: 48
-            anchors.verticalCenter: parent.verticalCenter
-            text: setup.step === 2 ? setup.fullName : setup.showPassword ? setup.wifiPassword : "•".repeat(setup.wifiPassword.length)
-            color: Theme.c.fg
-            font.family: Theme.font
-            font.pixelSize: 19
+            width: parent.width - 48 - (setup.at === "wifi" ? 58 : 12)
+            height: parent.height
+            size: 19
+            limit: setup.at === "wifi" ? 64 : 60
+            hidden: setup.at === "wifi" && !setup.showPassword
+            onEdited: { if (setup.at === "wifi") setup.wifiPassword = text; else setup.fullName = text; }
         }
-        Rectangle {
-            x: 50 + typedText.width
-            anchors.verticalCenter: parent.verticalCenter
-            width: 2
-            height: 24
-            color: Theme.c.accent
-        }
+        // Each box opens with what was typed in it before
+        readonly property string which: setup.typing ? setup.at + setup.ssid : ""
+        onWhichChanged: { typedLine.text = setup.at === "wifi" ? setup.wifiPassword : setup.fullName; typedLine.cursor = typedLine.text.length; }
         Item {
-            visible: setup.step === 1
+            visible: setup.at === "wifi"
             objectName: "show-password"
             Accessible.role: Accessible.CheckBox
             Accessible.name: "Show password"
@@ -383,7 +435,7 @@ Item {
     }
 
     PinPad {
-        visible: setup.step === 3
+        visible: setup.at === "pin"
         anchors.horizontalCenter: parent.horizontalCenter
         anchors.bottom: buttons.top
         anchors.bottomMargin: 36
@@ -394,12 +446,23 @@ Item {
         onAccepted: setup.next()
     }
 
+    PhoneChoice {
+        visible: setup.at === "look"
+        x: setup.padL
+        anchors.top: head.bottom
+        anchors.topMargin: 20
+        width: setup.innerW
+        name: "Style"
+        options: [ { id: "osmund", name: "OSmund" }, { id: "ios", name: "iOS" }, { id: "android", name: "Android" } ]
+        chosen: Theme.phoneId
+        onPicked: id => Theme.phoneId = id
+    }
     // The two looks, shown with their own wallpaper
     Row {
-        visible: setup.step === 4
+        visible: setup.at === "look"
         anchors.horizontalCenter: parent.horizontalCenter
         anchors.top: head.bottom
-        anchors.topMargin: 28
+        anchors.topMargin: 84
         spacing: 16
         Repeater {
             model: [
@@ -426,7 +489,7 @@ Item {
                     x: 10
                     y: 10
                     width: parent.width - 20
-                    height: Math.round(width * 2.05)
+                    height: Math.max(40, Math.min(Math.round(width * 2.05), setup.height - head.y - head.height - 84 - 84 - 56 - setup.padB - 30))
                     source: "file://" + Theme.brandDir + "/wallpapers/" + look.modelData.wall
                     sourceSize.width: 400
                     fillMode: Image.PreserveAspectCrop
@@ -475,7 +538,7 @@ Item {
     }
 
     Rectangle {
-        visible: setup.step === 5
+        visible: setup.at === "finger"
         anchors.centerIn: parent
         anchors.verticalCenterOffset: 40
         width: 200
@@ -515,6 +578,9 @@ Item {
         ObButton {
             visible: setup.step > 0
             semanticId: "setup-back"
+            // Beside the main button, or under it on the last page, where that one is in the middle
+            x: setup.splash ? Math.round((parent.width - width) / 2) : 0
+            y: setup.splash ? parent.height + 16 : 0
             width: 112
             height: parent.height
             text: "Back"
@@ -528,86 +594,70 @@ Item {
             width: setup.splash ? Math.min(parent.width, 340) : parent.width - 124
             height: parent.height
             kind: "primary"
-            enabled_: !setup.busy && (setup.step !== 5 || setup.fingerDone || setup.fingerError)
-            text: setup.step === 0 ? "Get started" : setup.step === 6 ? "Finish"
-                : setup.step === 5 && !setup.fingerDone && !setup.fingerError ? "Touch sensor to enrol"
-                : setup.step === 5 && setup.fingerError ? "Continue with PIN"
-                : setup.step === 1 && setup.ssid === "" ? "Skip for now" : setup.step === 1 && !setup.wifiJoined ? "Connect" : "Continue"
+            enabled_: !setup.busy && (setup.at !== "finger" || setup.fingerDone || setup.fingerError)
+            text: setup.splash ? "Get started" : setup.at === "review" ? "Finish"
+                : setup.at === "finger" && !setup.fingerDone ? (setup.fingerError ? "Continue with PIN" : "Touch sensor to enrol")
+                : setup.joining ? "Connect" : (setup.at === "wifi" && !setup.wifiJoined) ? "Skip for now" : "Continue"
             onClicked: setup.next()
         }
     }
 
-    ObButton {
-        id: langButton
-        visible: setup.step === 0
-        objectName: "setup-language-button"
-        anchors.horizontalCenter: parent.horizontalCenter
-        anchors.top: buttons.bottom
-        anchors.topMargin: 14
-        kind: "ghost"
-        text: setup.selectedLang + " ▾"
-        onClicked: setup.langPickerOpen = !setup.langPickerOpen
-    }
-
-    // GrapheneOS-style language picker overlay (British English first, Admiralty theme)
-    Rectangle {
-        visible: setup.step === 0 && setup.langPickerOpen
-        objectName: "setup-language-picker"
+    // ---- Steps that are a list of choices, between the words and the buttons
+    Flickable {
+        id: body
+        visible: ["language", "screen", "privacy", "ai", "apps", "review"].indexOf(setup.at) >= 0
         x: setup.padL
-        anchors.top: langButton.bottom
-        anchors.topMargin: 8
+        anchors.top: head.bottom
+        anchors.topMargin: 20
+        anchors.bottom: buttons.top
+        anchors.bottomMargin: 16
         width: setup.innerW
-        height: Math.min(260, setup.height - y - setup.padB - 12)
-        radius: Theme.radiusLg
-        color: Theme.c.surface
-        border.width: 1
-        border.color: Theme.c.border
+        contentHeight: list.height
         clip: true
-        Flickable {
-            anchors.fill: parent
-            contentHeight: langCol.height
-            clip: true
-            Column {
-                id: langCol
-                width: parent.width
-                Repeater {
-                    model: setup.languages
-                    delegate: Item {
-                        required property var modelData
-                        required property int index
-                        objectName: "lang-" + index
-                        Accessible.role: Accessible.Button
-                        Accessible.name: modelData.label
-                        width: parent.width
-                        height: 46
-                        Rectangle {
-                            anchors.fill: parent
-                            anchors.margins: 3
-                            radius: Theme.radius
-                            color: setup.selectedLocale === modelData.locale
-                                ? Theme.alpha(Theme.c.accent, Theme.selectedAlpha)
-                                : (langMa.pressed ? Theme.alpha(Theme.c.accent, Theme.pressAlpha) : "transparent")
-                        }
-                        Rectangle { visible: index > 0; x: 14; width: parent.width - 14; height: 1; color: Theme.c.border }
-                        Text {
-                            x: 16
-                            anchors.verticalCenter: parent.verticalCenter
-                            text: modelData.label
-                            color: setup.selectedLocale === modelData.locale ? Theme.c.accent : Theme.c.fg
-                            font.family: Theme.font
-                            font.pixelSize: Theme.text
-                            font.weight: setup.selectedLocale === modelData.locale ? Font.DemiBold : Font.Normal
-                        }
-                        MouseArea {
-                            id: langMa
-                            anchors.fill: parent
-                            onClicked: {
-                                setup.selectedLang = modelData.label;
-                                setup.selectedLocale = modelData.locale;
-                                setup.langPickerOpen = false;
-                            }
-                        }
-                    }
+        Connections { target: setup; function onAtChanged() { body.contentY = 0; } }
+        Column {
+            id: list
+            width: parent.width
+            spacing: setup.at === "language" ? 0 : Theme.space2
+            Repeater {
+                model: setup.at === "language" ? setup.languages : []
+                delegate: PhonePick { required property var modelData; semanticId: "lang-" + modelData.locale; width: list.width; text: modelData.label; on: setup.selectedLocale === modelData.locale; onPicked: { setup.selectedLang = modelData.label; setup.selectedLocale = modelData.locale; } }
+            }
+            Repeater {
+                model: setup.at === "screen" ? [ { id: "none", name: "All of it is fine" }, { id: "top", name: "The top half is broken" }, { id: "bottom", name: "The bottom half is broken" }, { id: "left", name: "The left edge is broken" }, { id: "right", name: "The right edge is broken" } ] : []
+                delegate: PhonePick { required property var modelData; semanticId: "screen-" + modelData.id; width: list.width; text: modelData.name; on: setup.broken === modelData.id; onPicked: setup.breakAt(modelData.id) }
+            }
+            Repeater {
+                model: setup.at === "privacy" ? [ { id: "location", name: "Location" }, { id: "camera", name: "Camera" }, { id: "microphone", name: "Microphone" } ] : []
+                delegate: PhoneSwitch { required property var modelData; objectName: "privacy-" + modelData.id; width: list.width; label: modelData.name; checked: setup.privacy[modelData.id]; onToggled: { const n = Object.assign({}, setup.privacy); n[modelData.id] = !n[modelData.id]; setup.privacy = n; } }
+            }
+            Repeater {
+                model: setup.at === "ai" ? [ { id: "off", name: "No AI" }, { id: "on", name: "Set it up after the first unlock" } ] : []
+                delegate: PhonePick { required property var modelData; semanticId: "ai-" + modelData.id; width: list.width; text: modelData.name; on: setup.wantsAi === (modelData.id === "on"); onPicked: setup.wantsAi = modelData.id === "on" }
+            }
+            Repeater {
+                model: setup.at === "apps" ? setup.offers : []
+                delegate: Item {
+                    id: offer
+                    required property var modelData
+                    width: list.width
+                    height: modelData.head ? 40 : 52
+                    Text { visible: !!offer.modelData.head; anchors.bottom: parent.bottom; anchors.bottomMargin: 6; text: offer.modelData.head || ""; color: Theme.c.muted; font.family: Theme.font; font.pixelSize: Theme.textSm; font.weight: Font.DemiBold }
+                    PhonePick { visible: !offer.modelData.head; semanticId: "app-" + (offer.modelData.id || ""); width: parent.width; many: true; text: offer.modelData.name || ""; on: setup.wanted.indexOf(offer.modelData.id) >= 0; onPicked: setup.want(offer.modelData.id) }
+                }
+            }
+            Repeater {
+                model: setup.at === "review" ? setup.choices : []
+                delegate: Item {
+                    id: choice
+                    required property var modelData
+                    objectName: "review-" + modelData.k.toLowerCase()
+                    Accessible.role: Accessible.StaticText
+                    Accessible.name: modelData.k + ", " + modelData.v
+                    width: list.width
+                    height: value.height + 16
+                    Text { y: 8; text: choice.modelData.k; color: Theme.c.muted; font.family: Theme.font; font.pixelSize: Theme.text }
+                    Text { id: value; x: 110; y: 8; width: parent.width - 110; wrapMode: Text.Wrap; textFormat: Text.PlainText; text: choice.modelData.v; color: Theme.c.fg; font.family: Theme.font; font.pixelSize: Theme.text; font.weight: Font.DemiBold }
                 }
             }
         }
@@ -618,7 +668,9 @@ Item {
         visible: setup.typing
         anchors.bottom: parent.bottom
         width: parent.width
-        enterGlyph: "next"
+        into: typedLine
+        kind: setup.at === "wifi" ? "password" : "name"
+        enter: "next"
         onKeyPressed: text => setup.typed(text)
         onBackspacePressed: setup.erase()
         onEnterPressed: setup.next()

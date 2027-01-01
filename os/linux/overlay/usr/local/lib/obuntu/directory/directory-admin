@@ -15,7 +15,7 @@ import pathlib
 import sys
 import time
 
-sys.path.insert(0, "/usr/local/lib/obuntu")
+sys.path.insert(0, "/usr/local/lib/osmund")
 _root = pathlib.Path(__file__).resolve().parents[1]
 if (_root / "directory/core.py").is_file():
     sys.path.insert(0, str(_root))

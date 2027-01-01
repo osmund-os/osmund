@@ -13,6 +13,7 @@ Item {
     objectName: t.semanticId !== "" ? t.semanticId : t.label
     implicitWidth: 36
     implicitHeight: 20
+    readonly property color lit: Theme.styled && Theme.phoneIos ? Theme.c.green : Theme.c.accent
     readonly property real radius: height / 2          // for the focus ring
 
     activeFocusOnTab: true
@@ -30,15 +31,15 @@ Item {
     Rectangle {
         anchors.fill: parent
         radius: height / 2
-        color: t.checked ? Theme.c.accent : Theme.c.surface
-        border.color: t.checked ? Theme.c.accent : Theme.c.muted     // off: a track outline that shows on light and dark
+        color: t.checked ? t.lit : Theme.styled && Theme.phoneIos ? Theme.c.border : Theme.c.surface
+        border.color: t.checked ? t.lit : Theme.styled && Theme.phoneIos ? Theme.c.border : Theme.c.muted     // off: a track outline that shows on light and dark
         Behavior on color { ColorAnimation { duration: Theme.fast } }
         Rectangle {
-            width: 16; height: 16; radius: width / 2
+            width: t.height - 4; height: width; radius: width / 2
             y: 2
             x: t.checked ? parent.width - width - 2 : 2
             // on: reads against the accent; off: the muted tone, never white-on-white
-            color: t.checked ? Theme.onAccent : Theme.c.muted
+            color: Theme.styled && Theme.phoneIos ? "white" : t.checked ? Theme.onAccent : Theme.c.muted
             Behavior on x { NumberAnimation { duration: Theme.normal; easing.type: Theme.easing } }
             Behavior on color { ColorAnimation { duration: Theme.fast } }
         }

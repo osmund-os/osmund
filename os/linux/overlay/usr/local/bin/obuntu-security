@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Complete Obuntu Cyber Essentials Plus Security Hub
 set -euo pipefail
-source /usr/local/lib/obuntu/sh/common.sh
+source /usr/local/lib/osmund/sh/common.sh
 
 act="${1:-menu}"
 
@@ -41,15 +41,15 @@ crypttab_add_tpm() {
 
 # Security backports: installed packages whose fixes Ubuntu ships only in Ubuntu Pro, and
 # whether Obuntu has a signed backport (status is read-only; enable/disable need root).
-[[ "$act" == "backports" ]] && { shift; exec python3 /usr/local/lib/obuntu/security/backports.py "${@:-status}"; }
+[[ "$act" == "backports" ]] && { shift; exec python3 /usr/local/lib/osmund/security/backports.py "${@:-status}"; }
 
 # The Security Center's report: every area and finding in plain words, what Obuntu handles in the background,
 # and what each fix would change. Read-only.
-[[ "$act" == "center" ]] && { shift; exec python3 /usr/local/lib/obuntu/security/center.py "$@"; }
+[[ "$act" == "center" ]] && { shift; exec python3 /usr/local/lib/osmund/security/center.py "$@"; }
 
 # Obuntu's own vulnerability self-check: the classes an external scanner reports (Pro-only fixes,
 # repositories the updater skips, held packages, old kernels, hand-installed debs). Read-only.
-[[ "$act" == "vulns" ]] && { shift; exec python3 /usr/local/lib/obuntu/security/vulnscan.py "$@"; }
+[[ "$act" == "vulns" ]] && { shift; exec python3 /usr/local/lib/osmund/security/vulnscan.py "$@"; }
 
 # One-click remediation for all auto-fixable security checks (elevates once via pkexec when needed)
 if [[ "$act" == "fix-all" ]]; then
@@ -61,9 +61,9 @@ if [[ "$act" == "fix-all" ]]; then
       # org.obuntu.security.fix (polkit action): the card says "Obuntu Security needs your password", not "python3"
       exec pkexec /usr/local/lib/obuntu/security/fix_all.py "$@"
     fi
-    exec sudo /usr/bin/python3 /usr/local/lib/obuntu/security/fix_all.py "$@"
+    exec sudo /usr/bin/python3 /usr/local/lib/osmund/security/fix_all.py "$@"
   fi
-  exec /usr/bin/python3 /usr/local/lib/obuntu/security/fix_all.py "$@"
+  exec /usr/bin/python3 /usr/local/lib/osmund/security/fix_all.py "$@"
 fi
 
 # AppArmor confinement of untrusted-file decoders (mpv, ffmpeg, tesseract, tumblerd, imv).
@@ -71,7 +71,7 @@ fi
 # apply); "enforce" confines them fully, "complain" goes back to logging.
 if [[ "$act" == "confine" ]]; then
   case "${2:-status}" in
-    status|enforce|complain) exec /usr/local/lib/obuntu/sh/obuntu-confine "${2:-status}" ;;
+    status|enforce|complain) exec /usr/local/lib/osmund/sh/obuntu-confine "${2:-status}" ;;
     *) echo "usage: obuntu-security confine status|enforce|complain" >&2; exit 2 ;;
   esac
 fi
@@ -81,7 +81,7 @@ if [[ "$act" == "pqc" ]]; then
   shift
   sub="${1:-status}"
   shift || true
-  pqc_mod="/usr/local/lib/obuntu/security/pqc_crypto.py"
+  pqc_mod="/usr/local/lib/osmund/security/pqc_crypto.py"
   case "$sub" in
     status)
       exec /usr/bin/python3 "$pqc_mod" audit "$@"
@@ -115,7 +115,7 @@ if [[ "$act" == "kernel" ]]; then
   shift
   sub="${1:-status}"
   shift || true
-  pqc_mod="/usr/local/lib/obuntu/security/pqc_crypto.py"
+  pqc_mod="/usr/local/lib/osmund/security/pqc_crypto.py"
   case "$sub" in
     status)
       exec /usr/bin/python3 "$pqc_mod" audit "$@"
@@ -144,7 +144,7 @@ gui() { [[ -n "${WAYLAND_DISPLAY:-}" && ( ! -t 0 || "$(readlink /proc/self/fd/0)
 FDE_CMD="echo '=== Secure Boot ==='; mokutil --sb-state 2>/dev/null || echo 'mokutil unavailable'; echo; echo '=== Encrypted disks (LUKS2) and drives ==='; lsblk -o NAME,TYPE,FSTYPE,MOUNTPOINT,SIZE"
 SSH_CMD='echo "=== SSH keys ==="; ls -la ~/.ssh/*.pub 2>/dev/null || echo "No SSH public keys yet. Create one with: ssh-keygen -t ed25519"; echo; echo "Add a key to GitHub: Go… → Setup → SSH keys on GitHub (obuntu-ssh-github)"; echo; echo "=== SSH server ==="; systemctl status ssh sshd --no-pager 2>/dev/null | head -n 10 || echo "SSH server not running (recommended default for workstations)."'
 LOGIN_CMD="echo 'Checking greetd for automatic login...'; grep -rn 'initial_session' /etc/greetd/ 2>/dev/null || echo 'PASS: automatic login is off (CE+ compliant).'"
-USB_CMD="echo '=== USB policy ==='; cat /etc/obuntu/policies/usb-policy.conf 2>/dev/null || echo '(no policy file)'; echo; echo '=== Connected USB devices ==='; lsusb 2>/dev/null || true"
+USB_CMD="echo '=== USB policy ==='; cat /etc/osmund/policies/usb-policy.conf 2>/dev/null || echo '(no policy file)'; echo; echo '=== Connected USB devices ==='; lsusb 2>/dev/null || true"
 PURGE_PKGS="ubuntu-desktop ubuntu-desktop-minimal ubuntu-session gnome-shell gdm3 gnome-control-center nautilus xubuntu-desktop xubuntu-core xfce4 xfce4-session xfce4-panel xfwm4 xfdesktop4 lightdm"
 
 tpm_gui() {
@@ -270,7 +270,7 @@ case "$act" in
   apparmor) obuntu_term_run "AppArmor & Auditd" bash -lc "sudo aa-status 2>/dev/null | head -n 30 || true; echo; systemctl status auditd fail2ban --no-pager 2>/dev/null | head -n 30 || true; read -rp 'Press Enter...'" ;;
   sudo)     obuntu_term_run "Passwordless Sudo Check (CE+)" bash -lc "echo 'Checking /etc/sudoers* for NOPASSWD...'; sudo grep -rn 'NOPASSWD' /etc/sudoers /etc/sudoers.d/ 2>/dev/null || echo 'PASS: Passwordless sudo is disabled (CE+ compliant).'; echo; getent group sudo; read -rp 'Press Enter...'" ;;
   login)    obuntu_term_run "Passwordless Login Check (CE+)" bash -lc "echo 'Checking greetd & PAM for autologin...'; grep -rn 'initial_session' /etc/greetd/ 2>/dev/null || echo 'PASS: Passwordless autologin is disabled (CE+ compliant).'; read -rp 'Press Enter...'" ;;
-  usb)      obuntu_term_run "USB & Clipboard Policy" bash -lc "cat /etc/obuntu/policies/usb-policy.conf 2>/dev/null || true; echo; lsusb 2>/dev/null || true; read -rp 'Press Enter...'" ;;
+  usb)      obuntu_term_run "USB & Clipboard Policy" bash -lc "cat /etc/osmund/policies/usb-policy.conf 2>/dev/null || true; echo; lsusb 2>/dev/null || true; read -rp 'Press Enter...'" ;;
   purge-gnome) obuntu_term_run "Purge GNOME & XFCE Bloat" bash -lc "sudo apt-get purge -y ubuntu-desktop ubuntu-desktop-minimal ubuntu-session gnome-shell gdm3 gnome-control-center nautilus xubuntu-desktop xubuntu-core xfce4 xfce4-session xfce4-panel xfwm4 xfdesktop4 lightdm || true; sudo apt-get autoremove --purge -y; read -rp 'Press Enter...'" ;;
   lock)     hyprlock ;;
   wipe)     obuntu-clipboard wipe; obuntu-capture purge; obuntu_notify "CE+ Hygiene" "Clipboard and temporary captures cleared" ;;

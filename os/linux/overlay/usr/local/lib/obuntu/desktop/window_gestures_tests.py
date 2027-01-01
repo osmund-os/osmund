@@ -24,6 +24,7 @@ import sys
 import tempfile
 import threading
 import unittest
+from unittest import mock
 from contextlib import redirect_stdout
 
 LIB = pathlib.Path(__file__).resolve().parents[1]  # .../overlay/usr/local/lib/obuntu
@@ -1200,6 +1201,63 @@ class MorphGlassTests(unittest.TestCase):
         self.assertFalse(path.exists())
         overlay.close()
         self.assertEqual(json.loads(path.read_text()), {"enabled": False})
+
+    def test_full_screen_stays_in_the_good_part_and_ends_either_way(self):
+        ctrl = self._ctrl(FakeEngine())
+        self.hypr.monitors[0]["name"] = "eDP-1"
+        win = self.hypr.active
+        damaged = (0, 0, 150, 0)
+        with mock.patch.object(wg, "_display_safe_area_insets", lambda name: damaged if name == "eDP-1" else (0, 0, 0, 0)):
+            def enter():
+                win.update(fullscreen=2, fullscreenClient=2)
+                ctrl.handle_hypr_event("fullscreen>>1")
+                self.assertEqual(self.hypr.dispatches[-1], ("fullscreenstate", "1 2"))
+                win.update(fullscreen=1)
+                self.assertEqual(ctrl.poll_once(), wg.HELD_POLL_S)
+                self.assertEqual(self.hypr.dispatches[-1], ("fullscreenstate", "1 2"))      # and it is left alone
+            enter()
+            win.update(fullscreenClient=0)                              # the app leaves by itself
+            ctrl.poll_once()
+            self.assertEqual(self.hypr.dispatches[-1], ("fullscreenstate", "0 0"))
+            enter()
+            win.update(fullscreen=2)                                    # the full-screen key again
+            ctrl.handle_hypr_event("fullscreen>>1")
+            self.assertEqual(self.hypr.dispatches[-1], ("fullscreenstate", "0 0"))
+            enter()
+            ctrl.handle_hypr_event("closewindow>>b")
+            self.assertEqual(ctrl._held_full_screen, set())
+            damaged = (0, 0, 0, 0)
+            self.hypr.dispatches.clear()
+            win.update(fullscreen=2, fullscreenClient=2)
+            ctrl.handle_hypr_event("fullscreen>>1")
+            self.assertEqual(self.hypr.dispatches, [])                  # a whole screen is not touched
+
+    def test_osmund_wm_snaps_and_fuses_itself_so_only_the_shake_is_left(self):
+        state = self.tmp / "osmund-morphglass.json"
+        env = {"XDG_RUNTIME_DIR": str(self.tmp), "XDG_CONFIG_HOME": str(self.tmp / "config")}
+        for sig, own in (("osmund_wm_3945025025", True), ("dd220efe_1798738081_449354463", False)):
+            with self.subTest(sig=sig), mock.patch.dict(os.environ, {**env, "HYPRLAND_INSTANCE_SIGNATURE": sig}):
+                state.write_text('{"enabled":true,"clusters":[{"id":1}]}')
+                self.hypr.batches.clear()
+                self.hypr.active = self._win("0xb", 900, 200)
+                overlay = FakeOverlay()
+                ctrl = wg.make_controller(self.hypr, overlay)
+                ctrl.clock_fn, ctrl._is_locked = (lambda: self.now), (lambda: False)
+                self.assertEqual(json.loads(state.read_text()), {"enabled": False})     # stale groups are gone
+                self.assertEqual(ctrl.morph is None, own)
+                ctrl.morph = None                                       # from here on: edge snapping
+                ctrl.poll_once()
+                self._drag_to(ctrl, 5, 400, cursor=2)
+                self._release(ctrl)
+                self.assertEqual(bool(overlay.events), not own)
+                self.assertEqual(bool(self.hypr.batches), not own)
+                ctrl.reload_config(force=True)                          # and changed settings do not bring it back
+                self.assertEqual(ctrl.config["edge_snap"], not own)
+                self.assertTrue(ctrl.config["shake_minimize"] and ctrl.gestures_enabled_now())
+        state.unlink()
+        with mock.patch.dict(os.environ, {**env, "HYPRLAND_INSTANCE_SIGNATURE": "osmund_wm_1"}):
+            wg.make_controller(self.hypr, FakeOverlay())
+            self.assertFalse(state.exists())
 
     def test_a_missing_hanging_or_old_helper_only_turns_morphglass_off(self):
         for argv in (["/nonexistent"], ["/bin/false"], [sys.executable, "-c", "import time; time.sleep(30)"]):

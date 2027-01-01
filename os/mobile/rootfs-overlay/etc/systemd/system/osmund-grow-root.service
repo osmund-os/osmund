@@ -1,0 +1,12 @@
+[Unit]
+Description=Use the whole phone's storage (the image is only as big as what it holds)
+After=local-fs.target
+ConditionPathExists=!/var/lib/osmund/root-grown
+
+[Service]
+Type=oneshot
+# Growing a mounted ext4 is safe and keeps everything on it
+ExecStart=/bin/sh -ec 'resize2fs "$(findmnt -no SOURCE /)"; mkdir -p /var/lib/osmund; touch /var/lib/osmund/root-grown'
+
+[Install]
+WantedBy=multi-user.target

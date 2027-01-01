@@ -1,0 +1,54 @@
+#!/usr/bin/python3
+# SPDX-License-Identifier: MIT
+"""Erase this phone and show first-time setup again.
+
+  mobile-factory-reset --yes
+
+This is the only way back to setup. It removes the person who set the phone up,
+their files, the PIN, and the finished-setup mark, then starts setup again.
+"""
+import os, pathlib, pwd, shutil, subprocess, sys
+
+ROOT = pathlib.Path("/")
+DONE = ROOT / "var/lib/osmund/setup-done"
+USER = ROOT / "var/lib/osmund/setup-user"
+DROPIN = ROOT / "etc/systemd/system/osmund-phone.service.d/user.conf"
+SUDOERS = ROOT / "etc/sudoers.d/osmund-setup"
+
+
+def run(argv):
+    subprocess.run(argv, check=False)
+
+
+def main():
+    if os.geteuid() != 0:
+        print("Factory reset needs root", file=sys.stderr)
+        return 1
+    if sys.argv[1:] != ["--yes"]:
+        print("This erases the phone and shows setup again. Run: mobile-factory-reset --yes", file=sys.stderr)
+        return 1
+
+    user = USER.read_text().strip() if USER.exists() else ""
+    run(["systemctl", "stop", "osmund-phone.service"])
+    run(["systemctl", "stop", "osmund-wm-mobile.service"])
+    run(["systemctl", "disable", "osmund-phone.service"])
+    DROPIN.unlink(missing_ok=True)
+    DONE.unlink(missing_ok=True)
+    USER.unlink(missing_ok=True)
+    if user:
+        try:
+            pwd.getpwnam(user)
+        except KeyError:
+            pass
+        else:
+            run(["userdel", "--remove", "--force", user])
+    SUDOERS.write_text("osmund ALL=(root) NOPASSWD: /usr/lib/osmund/mobile-setup\n")
+    SUDOERS.chmod(0o440)
+    run(["systemctl", "daemon-reload"])
+    run(["systemctl", "start", "osmund-wm-mobile.service"])
+    print("Factory reset finished. Setup will start again.")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

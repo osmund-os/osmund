@@ -12,9 +12,9 @@ Type=simple
 ExecStart=/usr/local/bin/obuntu-cooling daemon
 Restart=on-failure
 RestartSec=10
-# Only /etc/obuntu (the saved mode) and the platform profile file are written
+# Only /etc/osmund (the saved mode) and the platform profile file are written
 ProtectSystem=full
-ReadWritePaths=/etc/obuntu
+ReadWritePaths=/etc/osmund
 ProtectHome=yes
 PrivateTmp=yes
 NoNewPrivileges=yes

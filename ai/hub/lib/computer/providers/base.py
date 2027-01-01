@@ -323,7 +323,7 @@ class Session:
 # ---------------------------------------------------------------------------
 
 def default_policy() -> dict[str, Any]:
-    """Load /etc/obuntu/ai-policy.toml through ai.providers (falls back to the safest defaults)."""
+    """Load /etc/osmund/ai-policy.toml through ai.providers (falls back to the safest defaults)."""
     try:
         from ai import providers as ap  # type: ignore
         return ap.load_full_policy()

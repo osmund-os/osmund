@@ -18,7 +18,7 @@ import os
 import pathlib
 import sys
 
-sys.path.insert(0, "/usr/local/lib/obuntu")
+sys.path.insert(0, "/usr/local/lib/osmund")
 _root = pathlib.Path(__file__).resolve().parents[1]
 if (_root / "enterprise/cloud.py").is_file():
     sys.path.insert(0, str(_root))

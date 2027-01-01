@@ -1,7 +1,7 @@
 [Unit]
 Description=Obuntu Windows VM (optional, for Windows apps Wine cannot run)
 Documentation=file:///usr/share/doc/obuntu/WINDOWS-APPS.md
-ConditionPathExists=/etc/obuntu/winapps/vm.json
+ConditionPathExists=/etc/osmund/winapps/vm.json
 Wants=obuntu-winvm-idle.service
 After=network-online.target
 

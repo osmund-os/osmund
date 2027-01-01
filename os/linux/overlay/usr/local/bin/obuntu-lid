@@ -28,7 +28,7 @@ case "$action" in
     else
       loginctl lock-session >/dev/null 2>&1 || true
       # A program may forbid sleep (T3 Code does while agents work): ask on the phone, and sleep anyway after 5 minutes
-      systemctl suspend >/dev/null 2>&1 || setsid -f python3 /usr/local/lib/obuntu/power/lidwait.py >/dev/null 2>&1 || true
+      systemctl suspend >/dev/null 2>&1 || setsid -f python3 /usr/local/lib/osmund/power/lidwait.py >/dev/null 2>&1 || true
     fi
     ;;
   open)

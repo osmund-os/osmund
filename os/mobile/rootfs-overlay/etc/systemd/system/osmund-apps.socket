@@ -1,0 +1,12 @@
+[Unit]
+Description=Install and uninstall apps, for the person at the phone
+
+[Socket]
+ListenStream=/run/osmund-apps.sock
+SocketGroup=netdev
+SocketMode=0660
+Accept=yes
+MaxConnections=4
+
+[Install]
+WantedBy=sockets.target

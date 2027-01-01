@@ -58,7 +58,7 @@ import tempfile
 import time
 
 for _lib in (
-    pathlib.Path("/usr/local/lib/obuntu"),
+    pathlib.Path("/usr/local/lib/osmund"),
     pathlib.Path(__file__).resolve().parent.parent / "lib/obuntu",
 ):
     if _lib.is_dir():

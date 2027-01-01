@@ -380,7 +380,7 @@ def _pick_s2_in_dir(directory: pathlib.Path) -> pathlib.Path | None:
 
 def _pilot_search_roots() -> list[tuple[str, pathlib.Path]]:
     home = pathlib.Path.home()
-    sys_dir = pathlib.Path(os.environ.get("OBUNTU_SYSTEM_MODELS_DIR", "/usr/share/obuntu/models"))
+    sys_dir = pathlib.Path(os.environ.get("OBUNTU_SYSTEM_MODELS_DIR", "/usr/share/osmund/models"))
     roots: list[tuple[str, pathlib.Path]] = []
 
     xdg = os.environ.get("XDG_DATA_HOME", "").strip()
@@ -407,7 +407,7 @@ def _pilot_search_roots() -> list[tuple[str, pathlib.Path]]:
 
 def _s2_search_dirs(env_pilot: pathlib.Path | None) -> list[pathlib.Path]:
     home = pathlib.Path.home()
-    sys_dir = pathlib.Path(os.environ.get("OBUNTU_SYSTEM_MODELS_DIR", "/usr/share/obuntu/models"))
+    sys_dir = pathlib.Path(os.environ.get("OBUNTU_SYSTEM_MODELS_DIR", "/usr/share/osmund/models"))
     dirs: list[pathlib.Path] = []
 
     if env_pilot is not None:

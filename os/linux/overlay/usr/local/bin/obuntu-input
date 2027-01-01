@@ -9,7 +9,7 @@
 # Devices are found with `hyprctl devices -j`; the change lasts until the next
 # Hyprland config reload or login (both turn the device back on).
 set -euo pipefail
-source /usr/local/lib/obuntu/sh/common.sh
+source /usr/local/lib/osmund/sh/common.sh
 
 kind="${1:-}"
 action="${2:-toggle}"

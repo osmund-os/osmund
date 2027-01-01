@@ -23,7 +23,7 @@ from typing import Any, Callable
 from ai import fixer as fx
 
 OBUNTU = "obuntu-os/obuntu"
-MANAGED = pathlib.Path("/etc/obuntu/managed/ai.json")
+MANAGED = pathlib.Path("/etc/osmund/managed/ai.json")
 MAX_FILES, MAX_LINES = 8, 300
 NOTE = "PULL_REQUEST_DRAFT.md"
 REPO = re.compile(r"github\.com[/:]([A-Za-z0-9][A-Za-z0-9-]{0,38})/([A-Za-z0-9._-]{1,100}?)(?:\.git)?(?:[/\s?#]|$)")
@@ -210,7 +210,6 @@ class Upstream:
             if rc != 0:
                 raise fx.FixError("The change did not pass its own test (%s): %s" % (" ".join(c[1:]), (out.strip().splitlines() or ["failed"])[-1][:200]))
             ran.append(" ".join(c))
-        self.run(["git", "-C", str(work), "clean", "-qfdX"], 60)
         return "Checked: " + ", ".join("`%s`" % r for r in dict.fromkeys(ran)) + "." if ran else "No automatic test covers these files."
 
     # ---- 3. post it

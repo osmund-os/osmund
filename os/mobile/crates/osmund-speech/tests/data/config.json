@@ -1,0 +1,42 @@
+{
+ "architecture": "zipformer",
+ "runtime_config": {
+  "num_encoder_layers.0": 1,
+  "num_encoder_layers.1": 2,
+  "num_encoder_layers.2": 1,
+  "downsampling_factor.0": 1,
+  "downsampling_factor.1": 2,
+  "downsampling_factor.2": 4,
+  "feedforward_dim.0": 32,
+  "feedforward_dim.1": 48,
+  "feedforward_dim.2": 32,
+  "num_heads.0": 2,
+  "num_heads.1": 4,
+  "num_heads.2": 2,
+  "encoder_dim.0": 16,
+  "encoder_dim.1": 24,
+  "encoder_dim.2": 20,
+  "query_head_dim.0": 8,
+  "query_head_dim.1": 8,
+  "query_head_dim.2": 8,
+  "value_head_dim.0": 4,
+  "value_head_dim.1": 4,
+  "value_head_dim.2": 4,
+  "pos_head_dim.0": 4,
+  "pos_head_dim.1": 4,
+  "pos_head_dim.2": 4,
+  "cnn_module_kernel.0": 7,
+  "cnn_module_kernel.1": 5,
+  "cnn_module_kernel.2": 5,
+  "shared": 4,
+  "lang_size": 24,
+  "n_langs": 2,
+  "context": 2,
+  "blank": 0,
+  "n_stacks": 3
+ },
+ "text_config": {
+  "lang.0": "xx",
+  "lang.1": "en"
+ }
+}

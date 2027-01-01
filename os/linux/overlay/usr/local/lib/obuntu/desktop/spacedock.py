@@ -86,7 +86,7 @@ def install_dir(env: dict[str, str] | None = None) -> pathlib.Path:
     user_dir = _xdg_data(e) / "obuntu/spacedock/upstream"
     if (user_dir / "Spacedock.qml").is_file():
         return user_dir
-    sys_dir = pathlib.Path("/usr/share/obuntu/spacedock/upstream")
+    sys_dir = pathlib.Path("/usr/share/osmund/spacedock/upstream")
     if (sys_dir / "Spacedock.qml").is_file():
         return sys_dir
     return user_dir
@@ -109,7 +109,7 @@ def bridge_bin(env: dict[str, str] | None = None) -> pathlib.Path:
     e = os.environ if env is None else env
     if e.get("OBUNTU_SPACEDOCK_BRIDGE_BIN"):
         return pathlib.Path(e["OBUNTU_SPACEDOCK_BRIDGE_BIN"])
-    sys_bin = pathlib.Path("/usr/local/lib/obuntu/spacedock/bin")
+    sys_bin = pathlib.Path("/usr/local/lib/osmund/spacedock/bin")
     if sys_bin.is_dir():
         return sys_bin
     ov = _repo_overlay()

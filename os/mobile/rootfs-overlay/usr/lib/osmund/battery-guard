@@ -1,0 +1,20 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT
+# Run each minute. Turns the phone off properly just before the battery is empty, so files stay whole and
+# the modem is put away. Never during a call, and never while it charges.
+set -eu
+for b in "${1:-/sys/class/power_supply}"/*; do
+  [ "$(cat "$b/type" 2>/dev/null)" = Battery ] || continue
+  [ "$(cat "$b/status" 2>/dev/null)" = Discharging ] || exit 0
+  left="$(cat "$b/capacity" 2>/dev/null || echo 100)"
+  volts="$(cat "$b/voltage_now" 2>/dev/null || echo 9000000)"
+  # Nearly nothing left, or a voltage at which the phone would cut out by itself (read twice: it dips)
+  if [ "$left" -gt 1 ]; then
+    [ "$volts" -lt 3300000 ] && [ "$left" -le 10 ] || exit 0
+    sleep "${2:-5}"
+    [ "$(cat "$b/voltage_now")" -lt 3300000 ] || exit 0
+  fi
+  if grep -q '"calls":\[[^]]' "${3:-/run/osmund-modem/state.json}" 2>/dev/null; then echo "battery-guard: $left %, but a call is on"; exit 0; fi
+  echo "battery-guard: $left %, turning off"
+  exec ${POWEROFF:-systemctl poweroff}
+done

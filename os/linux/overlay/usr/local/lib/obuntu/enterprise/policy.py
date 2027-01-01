@@ -9,10 +9,10 @@ no universe package is needed on clients.
 
 Layout (all paths can be moved under a test root with OBUNTU_POLICY_ROOT):
 
-  /etc/obuntu/enterprise/policy-source.json  trust config: url, pubkeys, org, host_groups
-  /etc/obuntu/managed/policy.json            effective merged policy + provenance
-  /etc/obuntu/managed/locks.json             what panels read: org, lock globs, flat values
-  /etc/obuntu/managed/ai.json                AI / voice managed settings (see ENTERPRISE.md)
+  /etc/osmund/enterprise/policy-source.json  trust config: url, pubkeys, org, host_groups
+  /etc/osmund/managed/policy.json            effective merged policy + provenance
+  /etc/osmund/managed/locks.json             what panels read: org, lock globs, flat values
+  /etc/osmund/managed/ai.json                AI / voice managed settings (see ENTERPRISE.md)
   /var/lib/obuntu/policy/state.json          last serials, hashes, enforcer state
   /var/lib/obuntu/policy/bundles/<src>.*     last accepted bundle + signature per source
   /var/lib/obuntu/policy/receipts/<id>/      receipt.json + backups of touched files
@@ -57,9 +57,9 @@ class Paths:
         return self.root / path.lstrip("/")
 
     @property
-    def source_cfg(self): return self.p("/etc/obuntu/enterprise/policy-source.json")
+    def source_cfg(self): return self.p("/etc/osmund/enterprise/policy-source.json")
     @property
-    def managed(self): return self.p("/etc/obuntu/managed")
+    def managed(self): return self.p("/etc/osmund/managed")
     @property
     def policy_json(self): return self.managed / "policy.json"
     @property
