@@ -320,6 +320,7 @@ def main():
     volume_down_at = None    # (when, button) while a volume button is held
 
     touches = find_touch_devices()
+    look_again = 0.0
     used = time.monotonic()
     pace = Pace()
     taps = Taps()
@@ -328,6 +329,12 @@ def main():
         # Often only while a button is down, to time it. Otherwise the wait is long, for the battery
         r, _, _ = select.select(fds + touches, [], [], 0.05 if power_down_at is not None or waiting is not None or volume_down_at is not None else 0.5 if pace.level == "touch" else 5)
         now = time.monotonic()
+        if not touches and now >= look_again:
+            # At start the touchscreen's driver may come later than this program, and it can go and come back
+            touches, look_again = find_touch_devices(), now + 2
+            if touches:
+                used = now
+                print("osmund-mobile-keys: touchscreen found", flush=True)
         if r:
             used = now
             pace.touched(now)
