@@ -209,7 +209,7 @@ ColumnLayout {
 
                 Switch {
                     label: "Threads without a project"; on: phone.modelData.no_project
-                    words: "Start threads without a project. Each works in a new, empty folder."
+                    words: "Start threads without a project. Each works in a copy, and nothing is kept until you apply it."
                     onFlipped: phone.set(["no-project", on ? "off" : "on"])
                 }
                 Switch {

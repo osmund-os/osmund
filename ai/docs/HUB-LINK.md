@@ -183,8 +183,8 @@ Set per phone, on the desktop. The first column is what a phone gets when you sw
 | --- | --- | --- |
 | Projects | none | folders you name, with what is in them |
 | A thread may | read only, which the sandbox enforces | change a private copy. Never the folder itself |
-| Threads without a project | no | yes, each in a new empty folder |
-| Answer "needs you" (apply, discard, carry on a stopped thread) | no | yes. More work on a finished thread it started itself is always allowed |
+| Threads without a project | no | yes, each in a copy of a new empty folder. Nothing lands there until it is applied |
+| Answer "needs you" (apply, discard, carry on a stopped thread) | no | yes, where changes can be applied from a phone at all: see *Taking changes out*. More work on a finished thread it started itself is always allowed |
 | Set rules | for threads it started itself | no more than that. Global and group rules are set at the computer |
 
 It can't see threads outside its projects: they are "not found". Writing to a thread that may do more than this phone is refused.
@@ -193,7 +193,8 @@ Stopping, renaming and archiving a thread it can see are always allowed.
 ### A stolen phone
 
 Unlocked, it can do what that phone was allowed: read those projects through an AI, spend your plans' allowance, and with
-the `answer` permission change those projects. It can't reach other folders, sign in or out, see a key, raise its own permissions,
+the `answer` permission change those projects, except where changes are for the computer only. What it puts in a project can still run later, when you
+build or start that project. It can't reach other folders, sign in or out, see a key, raise its own permissions,
 get a shell from us, or use the companion's other features beyond their own settings. **Remove it** in Phone companion: that
 ends its connections within a second, and its key is worthless. Also remove it from Tailscale. Threads it started go on until
 you stop them. `osmund-hub-link log` says what it did.
@@ -213,6 +214,7 @@ A key copied off the phone is no use from another device: step 4 and 5 fail.
 | `../`, links and odd paths as a project | The path is resolved first, then compared folder by folder |
 | Attachment names, types, sizes | See the contract. A phone sends bytes and never a path on the laptop |
 | Hostile text in a title, message or file name | Goes to the hub as one argument or on standard input, never through a shell; words that look like options stay words |
+| A title given by a phone | Shown to people. Other AIs are told the title the thread had before |
 | Keys leaving | Answers are built from a list of known fields. Token shapes are blanked. No operation reads an account's files |
 | A front end that lies about itself | Permissions are checked on the desktop, for every request |
 
@@ -227,7 +229,9 @@ it to run.** If the sandbox can't start, the thread fails and the AI isn't start
   not there at all.
 - **Internet**: the usual code, package and AI sites through the proxy. Not this computer, the local network or Tailscale.
 - **For good**: once a phone's words are in a thread, it runs there for everyone, you at the desk too, and so do its sub-threads and the
-  threads above it, which read its reports. A thread that works in the project folder itself can't be carried on from a phone.
+  threads above it, which read its reports. A thread that works in a folder itself and not in a copy can't be
+  carried on from a phone, and that includes threads without a project that were started at the desk. That a thread is a phone's is written down
+  before the phone's words are, and every run looks for it after reading the words and before choosing how to start.
 - **The home folder in `box/`** is kept for the thread's next run. The AI wrote everything in it. Nothing of ours reads, runs or opens it.
 - Inside, the project has no git history.
 
@@ -237,25 +241,35 @@ An AI wrote the copy, so nothing in it is trusted:
 
 1. **git works on the copy only in a box of its own**, with no network and no home folder. That is so for every thread, also those at the desk
    (`sandbox.py`). What can't be read is refused. A phone's thread has no `.git` of the project's in its copy either.
-2. **The project has to be readable throughout**: checked when it is added, when a thread starts and before changes from a phone go in.
+2. **The project has to be readable throughout**, every folder and file: checked when it is added, when a thread starts and before changes from a phone go in.
 3. **The changes are read a second time**, by a program of ours that refuses what it doesn't fully understand (`patch.rs`): every name has to lie in
    the project and be one that can be shown, no link may lead out, and no line may pass for a heading.
 4. **What is shown is what is applied.** `diff` gives an `id` that stands for exactly these changes, and a phone has to give it back to `apply`.
    The store is locked from the check that no AI is at work until it is done.
 
+5. **Nothing that would make a folder count as a git repository goes in**, from a phone or at the desk, when the thread is a phone's.
+
 If any of these says no, the thread says why, and *Discard* puts the copy back to where it started.
 
 **Files that can run something** are marked (`runs`, `look_at`): editor and AI settings, build files, package lists, workflows, programs, links, and
-the files that tell an AI at the desk what to do (`CLAUDE.md`, `AGENTS.md` ...). The list is `runs.rs`, the same one `dev` uses. From a phone,
-changes with one of those aren't applied at all. **No such list is complete**: any source file runs once you build it. So a phone has to show every
-changed name before it applies.
+the files that tell an AI at the desk what to do (`CLAUDE.md`, `AGENTS.md` ...). The list is `runs.rs`, the same one `dev` uses. **No such list is complete**: any source file runs once you build it. So a phone has to show every changed name before it applies.
+
+**For the computer only.** A phone can't apply, and `at_desk` says why, when:
+
+- one of the changed files is marked, or a marked file leads to it: through a link, or by naming it as a script;
+- the project has anything that runs or reads its files by itself: hooks, servers or settings of an editor or AI tool, git hooks, or git settings that
+  start programs. Then no change at all is applied from a phone, because what those use in turn can't be worked out for certain;
+- the phone wasn't shown everything: too many changes, something blanked because it looks like a key, or characters that a screen hides or turns round.
+
+At the computer the same changes can be applied after a look.
 
 Look at the changes in the Hub, not by opening the copy. The Hub's *Folder* button opens your project for these threads.
 
 **Signing in.** Nothing of an account is inside. The AI tool is told its service is at a port of its own; what it sends there comes out to
 `osmund-hub-link box`, which adds the sign-in and passes it on with `curl`. Only asking a model passes (`POST /v1/messages` and its
 token count), so what is inside can use the plan and nothing else of the account. The service's own tools would fetch addresses and run code
-on its side, past our list of sites. So web search, web fetch, code execution and connectors are taken out of every question, and one that wants a picture or
+on its side, past our list of sites. Only the
+fields of a question that we know pass, so nothing that costs extra, such as faster service, can be asked for. So web search, web fetch, code execution and connectors are taken out of every question, and one that wants a picture or
 document fetched by its address, or a file stored in the account, is refused.
 
 | AI | On a phone | |

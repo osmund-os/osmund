@@ -505,7 +505,9 @@ fn odd_words_and_no_project() {
     // No project at all is its own permission
     d.set(&["phone", PIXEL, "no-project", "on"]);
     let id = c.new_thread(new("a fresh start", "")).unwrap().id;
-    assert!(d.finished(&c, &id).summary.project.contains("AI Threads"));
+    let t = d.finished(&c, &id);
+    assert!(t.summary.project.contains("AI Threads") && t.summary.sandbox.is_isolated());
+    assert_eq!(fs::read_dir(&t.summary.project).unwrap().count(), 0, "nothing goes there before somebody applies it");
     d.set(&["phone", PIXEL, "no-project", "off"]);
     assert_eq!(code(c.show(&id, 0)), Code::NotFound);
     for bad in ["/", "/home", d.dir.join("home").to_str().unwrap(), d.dir.join("home/.config").to_str().unwrap(), "/none"] {
@@ -951,13 +953,19 @@ fn a_project_nobody_can_look_through() {
     fs::create_dir(&shut).unwrap();
     fs::set_permissions(&shut, fs::Permissions::from_mode(0o000)).unwrap();
     let e = apply(&c, &id).unwrap_err();
-    assert!(e.message.contains("can't be looked into"), "before applying: {e}");
+    assert!(e.message.contains("can't be read"), "before applying: {e}");
     let n = c.new_thread(new("hello there", &shop)).unwrap().id;
     let t = d.finished(&c, &n);
-    assert!(t.summary.status == "failed" && t.summary.reason.contains("can't be looked into"), "before starting: {}", t.summary.reason);
+    assert!(t.summary.status == "failed" && t.summary.reason.contains("can't be read"), "before starting: {}", t.summary.reason);
     assert!(!d.sent_to_ai().contains("hello there"));
     assert!(!d.link(&["phone", PIXEL, "add", &shop]).status.success(), "nor is it taken as a project");
     fs::set_permissions(&shut, fs::Permissions::from_mode(0o755)).unwrap();
+    // The same for a single file
+    let file = shut.join("notes");
+    fs::write(&file, "").unwrap();
+    fs::set_permissions(&file, fs::Permissions::from_mode(0o000)).unwrap();
+    assert!(apply(&c, &id).unwrap_err().message.contains("can't be read"));
+    fs::set_permissions(&file, fs::Permissions::from_mode(0o644)).unwrap();
     apply(&c, &id).unwrap();
 }
 
@@ -1072,4 +1080,31 @@ fn the_sign_in_stays_outside() {
     }
     fs::write(d.dir.join("home/.claude/.credentials.json"), r#"{"claudeAiOauth":{"accessToken":"SECRET-TOKEN","expiresAt":1000}}"#).unwrap();
     assert!(d.attack(&c, &ask("/v1/messages", "-d '{}'")).contains("Open Claude Code there once"));
+}
+
+#[test]
+fn some_changes_are_for_the_computer() {
+    let d = Desk::started();
+    let c = d.pixel();
+    d.set(&["phone", PIXEL, "answer", "on"]);
+    let shop = d.project("shop");
+    let at_desk = |id: &str, why: &str| {
+        let diff = c.diff(id).unwrap();
+        assert!(diff.at_desk.contains(why), "{why}: {:?}", diff.at_desk);
+        assert_eq!(code(apply(&c, id)), Code::NotAllowed, "{why}");
+    };
+    // Something in them can't be shown on a phone
+    for (make, why) in [("printf 'a\\033[8mb\\n' > notes", "characters"), ("echo AKIAABCDEFGHIJKLMNOP > notes", "looks like a key"), ("seq 60000 > notes", "too many")] {
+        let id = c.new_thread(new(&format!("RUN: {make}"), &shop)).unwrap().id;
+        d.finished(&c, &id);
+        at_desk(&id, why);
+    }
+    let id = c.new_thread(new("RUN: echo more >> app.py", &shop)).unwrap().id;
+    d.finished(&c, &id);
+    assert_eq!(c.diff(&id).unwrap().at_desk, "");
+    // A project that runs things by itself
+    fs::create_dir(format!("{shop}/.claude")).unwrap();
+    fs::write(format!("{shop}/.claude/settings.json"), "{}").unwrap();
+    at_desk(&id, ".claude");
+    assert_eq!(d.hub(&["threads", "apply", &id])["applied"], 1, "at the computer it goes in");
 }

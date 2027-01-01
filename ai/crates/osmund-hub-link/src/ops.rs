@@ -88,7 +88,7 @@ impl<'a> Sight<'a> {
     /// What a thread may do, by our own three steps.
     fn level(&self, t: &ThreadSummary) -> Level {
         // "settled": its copy was freed, and it gets a new one if it goes on
-        let in_folder = !t.sandbox.is_isolated() && t.sandbox_kind != "settled" && !self.is_scratch(&t.project);
+        let in_folder = !t.sandbox.is_isolated() && t.sandbox_kind != "settled";
         match (in_folder, t.mode == "plan") {
             // Not every AI tool has a read-only mode, so in the folder itself it isn't relied on
             (true, _) => Level::Direct,
@@ -171,6 +171,15 @@ impl Ask<'_> {
             t.needs_user.on = false;
         }
         t
+    }
+
+    /// The changes as this phone sees them. Where it can't be shown all of them, it can't apply them.
+    fn diff(&self, id: &str) -> Result<Diff> {
+        let mut d: Diff = hub::typed(self.verb("diff", id, vec!["--marks".into()])?)?;
+        if d.at_desk.is_empty() {
+            d.at_desk = hidden(&d).unwrap_or_default();
+        }
+        Ok(d)
     }
 
     fn answerer(&self) -> Result<()> {
@@ -389,21 +398,24 @@ impl Ask<'_> {
             }
             Request::Rename { id, title } => {
                 self.head(id)?;
-                self.verb("rename", id, vec!["--".into(), one_line(title)])
+                self.verb("rename", id, vec![format!("--origin={}", self.me()), "--".into(), one_line(title)])
             }
             Request::Diff { id } => {
                 self.head(id)?;
-                out(hub::typed::<Diff>(self.verb("diff", id, vec!["--marks".into()])?)?)
+                out(self.diff(id)?)
             }
             Request::Apply { id, seen } => {
                 self.answerer()?;
                 self.mine(id)?;
-                // The hub works the changes out again, and compares: see `changes.rs`
-                let mut a = vec![WALLED.to_string()];
-                if !seen.is_empty() {
-                    a.push(format!("--seen={}", plain_word(seen, "diff")?));
+                // What this phone was shown, once more: the id stands for exactly these changes, and the hub compares it again
+                let d = self.diff(id)?;
+                if seen.is_empty() || *seen != d.id {
+                    return Err(failed("These aren't the changes you looked at. Look again, then apply."));
                 }
-                self.verb("apply", id, a)
+                if !d.at_desk.is_empty() {
+                    return Err(no(&d.at_desk));
+                }
+                self.verb("apply", id, vec![WALLED.into(), format!("--seen={}", plain_word(seen, "diff")?)])
             }
             Request::Discard { id } => {
                 self.answerer()?;
@@ -465,6 +477,27 @@ impl Ask<'_> {
         v["sha256"] = auth::sha256_hex(&bytes).into();
         Ok((v, bytes))
     }
+}
+
+/// Why a phone doesn't show all of these changes.
+fn hidden(d: &Diff) -> Option<String> {
+    let at = "so they can be applied at the computer only.";
+    if d.truncated {
+        return Some(format!("There are too many changes to show here, {at}"));
+    }
+    for f in &d.files {
+        let mut v = json!([f.path, f.patch]);
+        crate::guard::blank_secrets(&mut v);
+        if v != json!([f.path, f.patch]) {
+            return Some(format!("{} has something that looks like a key, which isn't shown on a phone. The changes aren't all here, {at}", f.path));
+        }
+        // What a screen leaves out, turns round or shows as something else
+        let odd = |c: char| (c.is_control() && !matches!(c, '\n' | '\t' | '\r')) || matches!(c, '\u{fffd}' | '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}');
+        if f.patch.contains(odd) || f.patch.replace("\r\n", "\n").contains('\r') {
+            return Some(format!("{} has characters that a screen doesn't show as they are, {at}", f.path));
+        }
+    }
+    None
 }
 
 /// Words for a title or a group: one line, nothing that isn't text.

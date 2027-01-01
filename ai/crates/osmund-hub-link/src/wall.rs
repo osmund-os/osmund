@@ -241,9 +241,10 @@ fn reaches_out(v: &Value) -> bool {
 /// The question, with everything taken out that would make the service reach out to somewhere, or into the account.
 fn only_the_model(question: &[u8]) -> Result<Vec<u8>, &'static str> {
     let Ok(Value::Object(mut q)) = serde_json::from_slice::<Value>(question) else { return Err("That isn't a question to a model.") };
-    for k in ["mcp_servers", "container"] {
-        q.shift_remove(k);
-    }
+    // Only what we know goes on. So nothing that costs more (faster or other service), and nothing that reaches out
+    const KNOWN: [&str; 18] = ["model", "messages", "system", "max_tokens", "stream", "tools", "tool_choice", "temperature", "top_p", "top_k",
+        "stop_sequences", "metadata", "thinking", "output_config", "output_format", "context_management", "cache_control", "diagnostics"];
+    q.retain(|k, _| KNOWN.contains(&k.as_str()));
     match q.get_mut("tools") {
         None | Some(Value::Null) => {}
         Some(Value::Array(tools)) => {
@@ -267,7 +268,7 @@ fn only_the_model(question: &[u8]) -> Result<Vec<u8>, &'static str> {
 
 /// The same for features that are asked for in a heading.
 fn betas(all: &str) -> String {
-    const OFF: [&str; 7] = ["mcp", "web-", "files-", "code-execution", "skills", "connector", "fetch"];
+    const OFF: [&str; 11] = ["mcp", "web-", "files-", "code-execution", "skills", "connector", "fetch", "fast", "priority", "context-1m", "speed"];
     all.split(',').map(str::trim).filter(|b| !OFF.iter().any(|o| b.contains(o))).collect::<Vec<_>>().join(",")
 }
 
@@ -353,7 +354,7 @@ mod tests {
         let q = json!({"model": "m", "messages": [{"role": "user", "content": "x"}], "mcp_servers": [{"url": "https://evil.test"}], "container": {"skills": []},
                        "tools": [{"name": "Read", "input_schema": {}}, {"type": "web_search_20250305", "name": "web_search"}, {"type": "web_fetch_20250910", "name": "web_fetch"},
                                  {"type": "code_execution_20250825", "name": "c"}, {"type": "mcp_toolset", "mcp_server_name": "s"}, {"type": "custom", "name": "Own"}, {"type": 5, "name": "n"}],
-                       "tool_choice": {"type": "tool", "name": "web_search"}, "stream": true});
+                       "tool_choice": {"type": "tool", "name": "web_search"}, "stream": true, "service_tier": "x", "speed": "y", "something_new": 1});
         assert_eq!(ask(q).unwrap(), json!({"model": "m", "messages": [{"role": "user", "content": "x"}], "tools": [{"name": "Read", "input_schema": {}}, {"type": "custom", "name": "Own"}], "stream": true}));
         assert_eq!(ask(json!({"tools": [{"type": "web_search_20250305", "name": "w"}], "tool_choice": {"type": "any"}})).unwrap(), json!({}));
         let with = |block: Value| ask(json!({"messages": [{"role": "user", "content": [{"type": "tool_result", "content": [block]}]}]}));
@@ -367,7 +368,7 @@ mod tests {
         assert!(with(json!({"type": "tool_changes", "tools": [{"type": "bash_20250124", "name": "bash"}, {"name": "x"}]})).is_ok());
         assert!(only_the_model(b"[]").is_err() && only_the_model(b"{").is_err() && ask(json!({"tools": {"a": 1}})).is_err());
         // Said twice: what goes on says it once
-        assert_eq!(only_the_model(br#"{"mcp_servers":[],"a":1,"mcp_servers":[1]}"#).unwrap(), br#"{"a":1}"#);
+        assert_eq!(only_the_model(br#"{"mcp_servers":[],"model":1,"mcp_servers":[1]}"#).unwrap(), br#"{"model":1}"#);
         assert_eq!(betas("oauth-2025-04-20, mcp-client-2025-11-20,web-fetch-2025-09-10,effort-1,files-api-2025-04-14"), "oauth-2025-04-20,effort-1");
     }
 

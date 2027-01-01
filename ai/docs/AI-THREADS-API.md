@@ -24,7 +24,7 @@ kinds they don't know. How a phone gets the same answers is in [HUB-LINK.md](HUB
 | `groups --json` | `[{name, threads, running, waiting, failed, done}]` |
 | `providers --json` | `[Provider]`: every provider and account, ready or not, with its models |
 | `models --json` | `[Model]`: all of those models in one list, local ones first |
-| `diff ID --json` | `{sandbox, files: [{path, status, add, del, patch}], truncated, look_at: [paths], id}`; each file also has `runs`. `look_at`: the names that can run something |
+| `diff ID --json` | `{sandbox, files: [{path, status, add, del, patch}], truncated, look_at: [paths], at_desk, id}`; each file also has `runs`. `look_at`: the names that can run something. `at_desk`: why a phone can't apply these changes, or empty; show it in place of *Apply*. Both are filled for a phone's thread, or with `--marks` |
 | `rules [ID \| --global \| --group NAME] --json` | `[Rule]`; for a thread, all that apply |
 | `attachments ID --json` | `[Attachment]`, oldest first |
 | `attachment ID ATTACHMENT --out PATH\|-` | the bytes; to a file, `{"ok": true}` |
@@ -56,7 +56,7 @@ kinds they don't know. How a phone gets the same answers is in [HUB-LINK.md](HUB
 
 **`--walled`**, on `new`, `send`, `queue`, `steer`, `delegate`, `switch`, `retry` and a thread's `rules --set`: from now on this thread, those
 above it and those it starts run only in the sandbox for phones ([HUB-LINK.md](HUB-LINK.md)). There is no way back. On `providers` and
-`models` it leaves only what can run there. **`--origin`**, on `new` and `delegate`, says who asked, as `phone:<id>`.
+`models` it leaves only what can run there. **`--origin`**, on `new`, `delegate` and `rename`, says who asked, as `phone:<id>`.
 
 **`--client-id`** is the front end's own id for a message: 1 to 64 of `A-Za-z0-9_-`. The same id again
 gives the first answer again and starts nothing. It comes back as `data.client_id` in the user event.
