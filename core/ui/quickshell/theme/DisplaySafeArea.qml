@@ -5,15 +5,20 @@ import Quickshell.Io
 import QtQuick
 import "../panels/GesturePhysics.js" as GesturePhysics
 
-// Per-monitor Display Safe Area insets (~/.config/osmund/display-safe-areas.json,
-// with ~/.config/obuntu/display-safe-areas.json compat fallback). Zero polling:
-// hot-reloads via FileView and clamps safely so usable area is always >= 320x240.
+// The good part of every screen, from ~/.config/osmund/display-safe-areas.json (core/docs/SCREEN-DAMAGE.md; the
+// obuntu path is read when there is no osmund one). The usable part is always at least 320x240.
+//
+// Margins are counted once. Who adds them depends on the window and on the compositor:
+//   insetsFor      a window over the whole screen (ExclusionMode.Ignore) keeps its content clear of them itself
+//   barInsetsFor   a bar or dock. Hyprland and osmund-wm already put those inside the good part, so it is nothing there
+//   enforced       osmund-wm or the system made the good part the whole screen: nobody adds anything
 Singleton {
     id: sa
 
     readonly property int minUsableW: 320
     readonly property int minUsableH: 240
     property var monitors: ({})
+    property var displays: ({})        // what was marked, by screen. Newer than `monitors`, which only has the margins
     property int revision: 0
     property bool _hasPrimary: false
 
@@ -30,8 +35,14 @@ Singleton {
     function insetsFor(screenName, screenW, screenH) {
         // Touch revision so QML bindings re-evaluate immediately on hot-reload.
         const _rev = sa.revision;
-        const m = sa.monitors || {};
         const key = String(screenName || "");
+        if (sa.enforced(key)) return { top: 0, bottom: 0, left: 0, right: 0, blackout_mask: false };
+        const marked = sa.displays[key] || sa.displays["primary"] || null;
+        if (marked && !Theme.phone) {
+            const p = sa.partOf(marked, Number(screenW) > 0 ? Number(screenW) : 1920, Number(screenH) > 0 ? Number(screenH) : 1080);
+            return { top: p.insets.top, bottom: p.insets.bottom, left: p.insets.left, right: p.insets.right, blackout_mask: marked.mask_oled_black };
+        }
+        const m = sa.monitors || {};
         const entry = (key && m[key]) ? m[key] : (m["primary"] || null);
         if (!entry || typeof entry !== "object") {
             return { top: 0, bottom: 0, left: 0, right: 0, blackout_mask: true };
@@ -49,6 +60,36 @@ Singleton {
         };
     }
 
+    readonly property string session: Quickshell.env("HYPRLAND_INSTANCE_SIGNATURE") || ""
+    readonly property bool compositorPlacesBars: sa.session !== ""
+    function enforced(screenName) {
+        const _rev = sa.revision, key = String(screenName || ""), marked = sa.displays[key];
+        return (!!marked && marked.applied_by === "system") || (!!cut.item && cut.item.names.indexOf(key) >= 0);
+    }
+    function barInsetsFor(screenName, screenW, screenH) {
+        const i = sa.insetsFor(screenName, screenW, screenH);
+        return sa.compositorPlacesBars ? { top: 0, bottom: 0, left: 0, right: 0, blackout_mask: i.blackout_mask } : i;
+    }
+    LazyLoader { id: cut; active: sa.session.indexOf("osmund_wm_") === 0; source: "CutScreens.qml" }
+
+    // The good part of a screen of w by h. Too little left, or turned since it was marked: the whole screen, `clamped`
+    property var _parts: ({})          // worked out once for each screen: every window on it asks
+    function partOf(marked, w, h) {
+        const key = sa.revision + " " + marked.output + " " + w + " " + h;
+        if (!sa._parts[key]) {
+            if (Object.keys(sa._parts).length > 16) sa._parts = {};
+            sa._parts[key] = sa._work(marked, w, h);
+        }
+        return sa._parts[key];
+    }
+    function _work(marked, w, h) {
+        const whole = { x: 0, y: 0, width: w, height: h, insets: { top: 0, bottom: 0, left: 0, right: 0 }, kept: [], clamped: false };
+        if (!marked.enabled) return whole;
+        const area = GesturePhysics.fittedTo(w, h, marked);
+        const p = area ? GesturePhysics.computeHealthyViewport(w, h, area, { width: sa.minUsableW, height: sa.minUsableH }) : null;
+        return !p || p.clamped ? Object.assign(whole, { clamped: true }) : p;
+    }
+
     // ---- The phone. The same file, in its "displays" form: what is broken, as rectangles, and whether that counts
     // now. Everything the phone shows lives in the good part: phone-session.qml gives its windows these margins, and
     // the black windows of PhoneDamage.qml keep apps and the rest inside it. A file that can't be read, or that
@@ -56,7 +97,7 @@ Singleton {
     readonly property int screenW: Quickshell.screens.length ? Quickshell.screens[0].width : 480
     readonly property int screenH: Quickshell.screens.length ? Quickshell.screens[0].height : 1040
     property var _root: ({})           // the file, so what others keep in it stays
-    property var saved: ({ enabled: false, insets: {}, dead_zones: [], line_choice: "clear", touch_works: false })
+    property var saved: ({ enabled: false, insets: {}, dead_zones: [], choice: "clear", touch_works: false })
     property var trying: null          // being tried out, not kept yet
     readonly property var now: sa.trying || sa.saved
     readonly property bool on: sa.now.enabled
@@ -74,14 +115,18 @@ Singleton {
     function measure(area) {
         const whole = { x: 0, y: 0, width: sa.screenW, height: sa.screenH, insets: { top: 0, bottom: 0, left: 0, right: 0 }, kept: [], clamped: false };
         if (!area.enabled) return whole;
-        const p = GesturePhysics.computeHealthyViewport(sa.screenW, sa.screenH, area);
+        const fitted = GesturePhysics.fittedTo(sa.screenW, sa.screenH, area);
+        let p = fitted ? GesturePhysics.computeHealthyViewport(sa.screenW, sa.screenH, fitted) : { clamped: true };
+        // The phone's pages know how to keep clear of a line and a spot, not of a larger patch: Answer or a PIN key
+        // could lie under it. Until they do, a patch means living in the good part
+        if (!p.clamped && p.kept.some(k => k.kind === "patch")) p = GesturePhysics.computeHealthyViewport(sa.screenW, sa.screenH, Object.assign({}, fitted, { choice: "beside" }));
         return p.clamped ? Object.assign(whole, { clamped: true }) : p;
     }
 
     // A thin line across the part, with some room round it, counted from the top of the part. Things that matter
     // are placed beside it
     readonly property int lineRoom: 6
-    readonly property var line: sa.part.kept.find(k => k.kind === "line") || null
+    readonly property var line: { const k = sa.part.kept.find(k => k.kind === "line"); return k ? k.round : null; }
     readonly property int lineTop: sa.line ? sa.line.y - sa.top - sa.lineRoom : -1
     readonly property int lineEnd: sa.line ? sa.line.y + sa.line.height - sa.top + sa.lineRoom : -1
     // A line in the upper or lower third: pages keep to the bigger side, from here down or up to here
@@ -111,35 +156,63 @@ Singleton {
     }
     function _some(insets) { return insets.top > 0 || insets.bottom > 0 || insets.left > 0 || insets.right > 0; }
     function keep(area) {
+        area = Object.assign({}, area, { applied_by: undefined, line_choice: undefined, output: sa.screenName || "DSI-1", marked_on: area.marked_on || { width: sa.screenW, height: sa.screenH } });
         sa.saved = area;
-        const root = Object.assign({ schema_version: "1.0.0" }, sa._root), first = root.displays && root.displays[0] ? root.displays[0] : { output: "DSI-1", mask_oled_black: true, auto_collapse_dead_zones: true };
-        root.displays = [Object.assign({}, first, area)].concat(root.displays ? root.displays.slice(1) : []);
+        const root = Object.assign({}, sa._root, { version: 2 }), all = Array.isArray(root.displays) ? root.displays.slice() : [], at = sa._mine(all);
+        const kept = Object.assign({ mask_oled_black: true }, at >= 0 ? all[at] : {}, area);
+        if (at >= 0) all[at] = kept; else all.push(kept);
+        root.displays = all;
+        // The margins that follow from it, for programs that know nothing else
+        const i = sa.measure(area).insets, margins = Object.assign({}, root.monitors && typeof root.monitors === "object" ? root.monitors : {});
+        if (sa._some(i)) margins[area.output] = { top: i.top, bottom: i.bottom, left: i.left, right: i.right, blackout_mask: kept.mask_oled_black };
+        else delete margins[area.output];
+        root.monitors = margins;
         sa._root = root;
         primary.setText(JSON.stringify(root) + "\n");
         nudge.reload();
     }
     function _number(v) { return typeof v === "number" && v >= 0 && v < 100000 ? Math.round(v) : 0; }
-    function _applyPhone(parsed) {
-        const e = Array.isArray(parsed.displays) && parsed.displays.length > 0 && parsed.displays[0] && typeof parsed.displays[0] === "object" ? parsed.displays[0] : null;
-        sa._root = parsed;
-        if (!e) return;
+    function _entry(e) {
         const i = e.insets && typeof e.insets === "object" ? e.insets : {};
-        sa.saved = {
+        return {
+            output: String(e.output || ""),
             enabled: e.enabled !== false,
             insets: { top: sa._number(i.top), bottom: sa._number(i.bottom), left: sa._number(i.left), right: sa._number(i.right) },
             dead_zones: (Array.isArray(e.dead_zones) ? e.dead_zones : []).filter(z => z && typeof z === "object").slice(0, 400)
                 .map(z => ({ x: sa._number(z.x), y: sa._number(z.y), width: sa._number(z.width !== undefined ? z.width : z.w), height: sa._number(z.height !== undefined ? z.height : z.h) })).filter(z => z.width > 0 && z.height > 0),
-            line_choice: e.line_choice === "beside" ? "beside" : "clear",
-            touch_works: e.touch_works === true
+            choice: (e.choice || e.line_choice) === "beside" ? "beside" : "clear",
+            touch_works: e.touch_works === true,
+            applied_by: e.applied_by === "system" ? "system" : "shell",
+            mask_oled_black: e.mask_oled_black !== false,
+            marked_on: e.marked_on && sa._number(e.marked_on.width) > 0 && sa._number(e.marked_on.height) > 0 ? { width: sa._number(e.marked_on.width), height: sa._number(e.marked_on.height) } : null
         };
+    }
+    readonly property string screenName: Quickshell.screens.length ? String(Quickshell.screens[0].name || "") : ""
+    // The phone's own entry. It has one screen, so an entry under another name is still about that one: a name that
+    // doesn't match must not show things on the broken part
+    function _mine(all) {
+        const named = all.findIndex(d => d && d.output === sa.screenName);
+        return named >= 0 ? named : all.findIndex(d => d && typeof d === "object");
+    }
+    function _applyPhone(parsed) {
+        const all = Array.isArray(parsed.displays) ? parsed.displays : [], e = all[sa._mine(all)] || null;
+        sa._root = parsed;
+        if (!e) return;
+        sa.saved = sa._entry(e);
     }
 
     function _applyRaw(raw) {
         try {
             const parsed = JSON.parse(raw);
             if (Theme.phone && parsed && typeof parsed === "object" && !Array.isArray(parsed)) sa._applyPhone(parsed);
-            if (parsed && typeof parsed === "object" && parsed.monitors && typeof parsed.monitors === "object") {
-                sa.monitors = parsed.monitors;
+            if (!Theme.phone && parsed && typeof parsed === "object") {
+                const found = {}, listed = Array.isArray(parsed.displays) ? parsed.displays : [];
+                for (let i = 0; i < listed.length; i++) if (listed[i] && typeof listed[i].output === "string") found[listed[i].output] = sa._entry(listed[i]);
+                sa.displays = found;
+                sa.revision += 1;
+            }
+            if (parsed && typeof parsed === "object") {
+                sa.monitors = parsed.monitors && typeof parsed.monitors === "object" ? parsed.monitors : {};
                 sa.revision += 1;
             }
         } catch (e) {}

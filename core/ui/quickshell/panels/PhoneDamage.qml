@@ -74,7 +74,7 @@ Scope {
         }
         damage.rows = rows;
         damage.lines = s.dead_zones.filter(thin).map(z => ({ y: z.y, height: z.height }));
-        damage.lineChoice = s.line_choice;
+        damage.lineChoice = s.choice;
         damage.before = [];
         damage.tool = damage.lines.length > 0 ? "line" : "brush";
         damage.atBottom = false;
@@ -82,7 +82,7 @@ Scope {
         damage.open = true;
     }
     function joined(a, b) { return a.map((r, i) => { if (b[i].indexOf("1") < 0) return r; const f = b[i].indexOf("1"), t = b[i].lastIndexOf("1") + 1; return r.slice(0, f) + "1".repeat(t - f) + r.slice(t); }); }
-    function weigh() { damage.part = GesturePhysics.computeHealthyViewport(DisplaySafeArea.screenW, DisplaySafeArea.screenH, { insets: {}, dead_zones: damage.zones, line_choice: damage.lineChoice }); }
+    function weigh() { damage.part = DisplaySafeArea.measure({ enabled: true, insets: {}, dead_zones: damage.zones, choice: damage.lineChoice }); }
     function remember() { damage.before = damage.before.slice(-29).concat([{ rows: damage.rows, lines: damage.lines }]); }
     function undo() {
         if (damage.before.length === 0) return;
@@ -118,7 +118,7 @@ Scope {
     property int seconds: 15
     function tryOut() {
         if (!damage.usable) { damage.said("Too little of the screen is left. Mark less"); return; }
-        DisplaySafeArea.trying = { enabled: damage.zones.length > 0, insets: {}, dead_zones: damage.zones, line_choice: damage.lineChoice, touch_works: DisplaySafeArea.saved.touch_works };
+        DisplaySafeArea.trying = { enabled: damage.zones.length > 0, insets: {}, dead_zones: damage.zones, choice: damage.lineChoice, touch_works: DisplaySafeArea.saved.touch_works };
         damage.until = Date.now() + 15000;
         damage.seconds = 15;
         damage.asking = true;

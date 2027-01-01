@@ -11,7 +11,7 @@ Rectangle {
     readonly property bool low: card.percent <= 15 && card.info.charging !== true
     function span(m) { return m >= 60 ? Math.floor(m / 60) + " h " + (m % 60) + " min" : m + " min"; }
     readonly property string line: !card.known ? "" : card.info.full ? "Full" : card.info.charging ? (card.info.minutes !== null ? "Full in " + card.span(card.info.minutes) : "Charging") : card.info.minutes !== null ? "About " + card.span(card.info.minutes) + " left" : "On battery"
-    readonly property string worn: !card.known ? "" : [card.info.health !== null ? "Health " + card.info.health + "%" : "", card.info.cycles !== null ? card.info.cycles + " charges" : "", card.info.temp !== null ? card.info.temp + "°C" : ""].filter(t => t !== "").join(" · ")
+    readonly property string worn: !card.known ? "" : [card.info.health !== null ? "Health " + card.info.health + "%" : "", card.info.temp !== null ? card.info.temp + "°C" : ""].filter(t => t !== "").join(" · ")
     objectName: "shade-battery"
     Accessible.role: Accessible.StaticText
     Accessible.name: "Battery " + card.percent + "%, " + card.line + ", " + card.worn
