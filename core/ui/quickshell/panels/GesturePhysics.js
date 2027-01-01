@@ -12,6 +12,8 @@ const SPOT_DP = 48;
 const LINE_DP = 40;
 // A finger on a button still works with this much of it dead
 const SPECK_DP = 10;
+// More marks than this are merged, outwards, so that all of them stay covered
+const MAX_ZONES = 256;
 
 /**
  * Computes the largest unobstructed healthy viewport rectangle from a shared
@@ -129,7 +131,41 @@ function deadZoneList(safeArea, w, h) {
         const y1 = Math.min(h, y + Math.round(Number(dz.height !== undefined ? dz.height : dz.h || 0)));
         if (x1 > x && y1 > y) out.push({ x0: x, y0: y, x1: x1, y1: y1 });
     }
-    return out;
+    return merged(out, w, h);
+}
+
+// At most MAX_ZONES rectangles that cover everything in `zones`. A few stay exactly as they are; many are put on a grid,
+// a coarser one until they fit, and a cell with anything broken in it counts as broken. As in screen_damage.rs
+function merged(zones, w, h) {
+    if (zones.length <= MAX_ZONES) return zones;
+    for (let cell = 8; ; cell *= 2) {
+        const across = Math.ceil(w / cell), down = Math.ceil(h / cell), wide = across + 1, marks = new Array(wide * (down + 1)).fill(0);
+        // Each zone is noted at its corners only, and summed up once: the time doesn't grow with their size
+        for (let i = 0; i < zones.length; i++) {
+            const z = zones[i], x0 = Math.floor(z.x0 / cell), y0 = Math.floor(z.y0 / cell) * wide, x1 = Math.ceil(z.x1 / cell), y1 = Math.ceil(z.y1 / cell) * wide;
+            marks[y0 + x0]++; marks[y0 + x1]--; marks[y1 + x0]--; marks[y1 + x1]++;
+        }
+        const out = [];
+        let before = "", from = 0;
+        for (let y = 0; y <= down; y++) {
+            for (let x = 0; x < wide; x++) marks[y * wide + x] += (x > 0 ? marks[y * wide + x - 1] : 0) + (y > 0 ? marks[(y - 1) * wide + x] : 0) - (x > 0 && y > 0 ? marks[(y - 1) * wide + x - 1] : 0);
+            if (y === down) break;
+            const runs = [], bottom = Math.min(h, (y + 1) * cell);
+            for (let x = 0; x < across; x++) {
+                const a = x;
+                while (x < across && marks[y * wide + x] > 0) x++;
+                if (x > a) runs.push(a, x);
+            }
+            const now = runs.join(" ");
+            if (now !== "" && now === before) for (let i = from; i < out.length; i++) out[i].y1 = bottom;
+            else {
+                from = out.length;
+                for (let i = 0; i < runs.length; i += 2) out.push({ x0: runs[i] * cell, y0: y * cell, x1: Math.min(w, runs[i + 1] * cell), y1: bottom });
+            }
+            before = now;
+        }
+        if (out.length <= MAX_ZONES) return out;
+    }
 }
 
 // Zones that touch are one piece: { x0, y0, x1, y1, zones }
@@ -378,6 +414,7 @@ if (typeof module !== "undefined" && module.exports) {
         SWIPE_COMMIT_DP,
         QUICK_FLING_VELOCITY_DP_S,
         HOLD_OVERVIEW_MS,
+        merged,
         fittedTo,
         MIN_HEALTHY_WIDTH_DP,
         MIN_HEALTHY_HEIGHT_DP,
