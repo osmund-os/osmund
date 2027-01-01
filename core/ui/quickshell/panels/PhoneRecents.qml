@@ -9,11 +9,12 @@ Item {
     Accessible.role: Accessible.Pane
     Accessible.name: "Open apps"
     property var apps: []
+    property var called: null          // function(app id): an Android app's own name
     signal show(int id)
     signal close(int id)
 
     readonly property var names: ({ foot: "Terminal", footclient: "Terminal", firefox: "Firefox", zen: "Zen" })
-    function nameOf(a) { return a.title === "Claude" ? "Claude" : String(a.app).startsWith("android.") ? a.title : recents.names[String(a.app).toLowerCase()] || a.app || a.title || "App"; }
+    function nameOf(a) { return String(a.app).indexOf("android.") === 0 ? (recents.called && recents.called(a.app)) || "Android app" : a.title === "Claude" ? "Claude" : recents.names[String(a.app).toLowerCase()] || a.app || a.title || "App"; }
 
     // iOS and Android: big cards side by side. Swipe one up to close it.
     PhoneBackdrop { visible: !Theme.phoneOsmund; y: -Theme.phoneBarH; width: parent.width; height: parent.height + Theme.phoneBarH + Theme.phoneNavH }
@@ -48,6 +49,7 @@ Item {
                         width: parent.width - 2 * x
                         horizontalAlignment: Theme.phoneIos ? Text.AlignLeft : Text.AlignHCenter
                         text: recents.nameOf(big.modelData)
+                        textFormat: Text.PlainText
                         color: Theme.c.fg
                         font.family: Theme.font
                         font.pixelSize: Theme.text
@@ -155,6 +157,7 @@ Item {
                         y: 15
                         width: parent.width - 60
                         text: recents.nameOf(card.modelData)
+                        textFormat: Text.PlainText
                         color: Theme.c.fg
                         font.family: Theme.font
                         font.pixelSize: 16

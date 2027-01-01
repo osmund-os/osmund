@@ -4,6 +4,7 @@ import QtQuick
 import qs.controls
 import qs.home
 import qs.theme
+import "AndroidWords.js" as Words
 
 // Home: the clock in the OSmund ring, your apps, and the search box that opens the same menu as
 // Super+Space on the desktop. Swipe up for all apps, down for quick settings.
@@ -44,7 +45,9 @@ Item {
     // OSmund's own apps first, then every installed Linux app
     readonly property var allAppsList: {
         const own = ["foot", "footclient", "foot-server", "thunar", "thunar-bulk-rename", "thunar-settings"];
-        const all = DesktopEntries.applications.values.filter(a => a && !a.noDisplay && own.indexOf(String(a.id).toLowerCase()) < 0);
+        const all = DesktopEntries.applications.values.filter(a => a && !a.noDisplay && own.indexOf(String(a.id).toLowerCase()) < 0)
+            // A name from an APK is a stranger's: shown short, and without tricks
+            .map(a => String(a.id).indexOf("android.") !== 0 ? a : { id: String(a.id), name: Words.nameOf(a), icon: a.icon, execString: "", categories: a.categories, android: true });
         const favs = home.actions ? home.actions.favs : [], recent = home.actions ? home.actions.recent : ({});
         const first = ["firefox", "zen", "claude-code", "t3-code", "x"];
         const rank = a => first.indexOf(String(a.id)) >= 0 ? 2e6 - first.indexOf(String(a.id)) : favs.indexOf("app:" + a.id) >= 0 ? 1e6 - favs.indexOf("app:" + a.id) : recent[a.id] ? recent[a.id].n : 0;

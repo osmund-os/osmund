@@ -68,6 +68,7 @@ Item {
         width: parent.width - 6
         horizontalAlignment: Text.AlignHCenter
         text: icon.app.name || ""
+        textFormat: Text.PlainText
         color: Theme.c.fg
         font.family: Theme.font
         font.pixelSize: Theme.phoneOsmund ? 14 : Theme.textSm
