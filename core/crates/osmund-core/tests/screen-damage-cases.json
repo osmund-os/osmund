@@ -32,5 +32,10 @@
   {"name": "desktop: two patches and a dead pixel", "screen": [1920, 1080], "zones": [[500, 300, 200, 100], [1300, 600, 100, 200], [960, 540, 1, 1]], "want": [0, 0, 1920, 1080], "kept": ["patch", "spot", "patch"]},
   {"name": "desktop: a brush stroke is one patch of its own shape", "screen": [1920, 1080], "zones": [[500, 300, 60, 40], [540, 340, 60, 40], [580, 380, 60, 40]], "want": [0, 0, 1920, 1080], "kept": ["patch"]},
   {"name": "desktop: a corner just under a tenth is cut", "screen": [1920, 1080], "zones": [[0, 0, 150, 150]], "want": [150, 0, 1770, 1080], "kept": []},
-  {"name": "desktop: a corner just over a tenth stays", "screen": [1920, 1080], "zones": [[0, 0, 250, 250]], "want": [0, 0, 1920, 1080], "kept": ["patch"]}
+  {"name": "desktop: a corner just over a tenth stays", "screen": [1920, 1080], "zones": [[0, 0, 250, 250]], "want": [0, 0, 1920, 1080], "kept": ["patch"]},
+  {"name": "a dead half and a patch in the other", "zones": [[0, 0, 480, 520], [200, 760, 60, 60]], "want": [0, 520, 480, 520], "kept": ["patch"]},
+  {"name": "a dead top and a patch below it", "zones": [[0, 0, 480, 400], [200, 760, 60, 60]], "want": [0, 400, 480, 640], "kept": ["patch"]},
+  {"name": "a dead half and a band right across the other", "zones": [[0, 0, 480, 520], [0, 760, 480, 60]], "want": [0, 0, 480, 1040], "clamped": true, "kept": []},
+  {"name": "the other half more than a quarter broken", "zones": [[0, 0, 480, 520], [110, 650, 260, 260]], "want": [0, 0, 480, 1040], "clamped": true, "kept": []},
+  {"name": "desktop: a dead half and a patch in the other", "screen": [800, 600], "zones": [[0, 0, 400, 600], [560, 250, 100, 100]], "want": [400, 0, 400, 600], "kept": ["patch"]}
 ]
