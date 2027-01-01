@@ -1,0 +1,117 @@
+# Words from speech, on the phone
+
+`crates/osmund-speech` turns speech into words on the phone's own processor. The program is ours, in Rust, with no `unsafe`, no C and no other runtime. Only the weights (the numbers a model learned) are someone else's. Nothing it hears is written down or sent.
+
+**Not yet timed or tried on the phone.** Accuracy is measured; speed there is only worked out.
+
+## For the one who installs it
+
+| File | Where it goes |
+| :-- | :-- |
+| the program, 1 MB | `/usr/lib/osmund/speech/osmund`. The assistant then lists it as `osmund` |
+| `model`, 69 MB, with its licence and notice | `/usr/share/osmund/speech/` |
+
+How fast it is on the phone, from a file, with no microphone and no sound played:
+
+    OSMUND_SPEECH_MODEL=./model ./osmund bench sample.wav
+
+Building both:
+
+    RUSTFLAGS="-C target-cpu=cortex-a76 -C linker=rust-lld" cargo build --release -p osmund-speech --target aarch64-unknown-linux-musl
+    cargo run --release -p osmund-speech --bin osmund-speech-convert -- <folder> model
+
+`<folder>` holds `model.safetensors`, `config.json` and `tokens.json` from `checkpoints/float32/en-ru-uk` of [TinyASR](https://huggingface.co/TelegramMessenger/TinyASR), commit `0b8ad96`. Without `target-cpu` it works, several times slower: the phone's 8-bit dot product (`sdot`) is then not used.
+
+## Which model, and why
+
+Wrong words in a hundred (fewer is better), all measured here on the same 324 recordings:
+
+| Model | Licence | Numbers in it | Read aloud | Talking | People talking behind | Hiss and rumble |
+| :-- | :-- | --: | --: | --: | --: | --: |
+| Parakeet 110M (NVIDIA) | CC BY 4.0 | 110 M | 5.1 | 15.9 | 9.9 | 8.2 |
+| **TinyASR English** | Apache-2.0 | 61 M | 6.6 | 17.7 | 12.3 | 10.7 |
+| **the same, our engine, 8 bits** | | | OURS |
+| Moonshine v2 Small | MIT | 123 M | 6.4 | 19.2 | 26.0 | 13.6 |
+| Whisper base.en | Apache-2.0 | 73 M | 6.6 | 23.3 | 16.2 | 13.2 |
+| Moonshine v2 Tiny | MIT | 34 M | 9.3 | 27.5 | 47.8 | 22.7 |
+
+- **The recordings:** 132 sentences read by people from Scotland, Wales, Ireland, the Midlands, the north and the south ([OpenSLR 83](https://www.openslr.org/83/), CC BY-SA 4.0), and 60 pieces of real conversation by Scottish, southern and Irish speakers ([EdAcc](https://huggingface.co/datasets/edinburghcstr/edacc), CC BY-SA 4.0). The last two columns are the read ones with noise added: six other voices 10 dB quieter, or pink noise 5 dB quieter. That is small: a difference of one or two in a hundred proves little.
+- **Why not Moonshine:** with voices behind, it makes up smooth sentences nobody said. That is the worst mistake for something that acts on what it hears. TinyASR ties every word to a moment in the sound.
+- **Why not Parakeet,** which made the fewest mistakes: every moment needs the whole recording, so it can't give words while someone speaks, and it is twice the size. It is the one to try if TinyASR isn't good enough.
+- **Not measured here:** Moonshine v2 Medium and the first Moonshine, and Whisper tiny.en. Their makers' averages over public test sets are 6.65, 10 to 13, and worse than base.en.
+- **Ruled out by licence:** VoxNexus 24M. Each business that sells it has to register first.
+- **Never tried:** Whistle (17 MB, Apache-2.0), Cohere Transcribe 2 Nano (450 M numbers, too large for here).
+
+All of them may be sold in a product. TinyASR asks for its licence and notice to come with it. Its makers trained it mainly on YODAS v3, speech that people put on YouTube under Creative Commons (CC BY 3.0).
+
+## Is our engine right?
+
+Compared with the published PyTorch code on real recordings, with the weights as published: the same best choice at every moment, and no score off by more than 0.00002. `tests/engine.rs` does the same with a tiny random model, whole and live, so CI needs no download and no Python.
+
+In 8 bits, one best choice in 155 changed, and the mistakes stayed the same (the table). The first convolutions stay as they are, because they are small and everything after them depends on them.
+
+## How much work it is
+
+| | Multiplications |
+| :-- | --: |
+| a second of sound | 890 million |
+| each guess kept open, for a second of sound (4 for the final words) | 14 million |
+| each piece of a word | 2.6 million |
+
+The inner loop is two `sdot` for 32 of them, written by the compiler from plain Rust. If a large core manages 20 to 40 thousand million a second, as its data sheet allows, a second of sound takes 20 to 45 ms. `unsafe` code could at most halve that, so there is none. It works on one thread, kept off the four small cores by the rule the camera measured.
+
+## How it is used
+
+- **The assistant:** a WAV file on stdin, the words on stdout. Nothing in the assistant had to change.
+- **Live:** `osmund listen` takes 16-bit sound at 16 kHz on stdin and writes lines of JSON: `{"so_far": "..."}` while someone speaks, then `{"words": "..."}` when they have finished (0.8 s of quiet, or no new words for 1.8 s where it is never quiet). The final words are worked out after 0.3 s of quiet, so they are ready by then. The assistant doesn't use this yet; it would save the second of waiting it has now.
+- **Cancel:** kill the program that asked. All work for it stops.
+- **Memory:** the first request starts `osmund serve`, which reads the model (about 110 MB in all) and answers over `$XDG_RUNTIME_DIR/speech.sock`, for its owner only. A minute after the last request it ends, and everything it held is gone. It asks the kernel for no crash dumps.
+
+### Names
+
+A guess that is spelling a likely name gets a little help, and loses it again if the name isn't finished. The names are, in this order and 600 at most: `$XDG_RUNTIME_DIR/speech-names` (one to a line; whoever knows the contacts writes it there, in memory, and deletes it), the installed apps, and 130 places in the UK (`data/places`). **Nothing writes the contacts there yet.**
+
+NAMES
+
+## Voice typing: what the keyboard would do
+
+`osmund type` records, types and ends by itself after 10 s without a voice. The microphone switch in quick settings is obeyed. It writes:
+
+| Line | Meaning |
+| :-- | :-- |
+| `{"level": 0.04}` | how loud it is, for a moving sign |
+| `{"so_far": "see you"}` | to show in the strip. Not typed |
+| `{"put": "See you at six."}` | type this |
+| `{"problem": "..."}` or `{"over": true}` | the last line |
+
+Write `finish` to its stdin to end and keep what was said. Kill it to cancel.
+
+Said, and typed as a mark: full stop, comma, question mark, exclamation mark, colon, semicolon, hyphen, open and close brackets, open and close quotes, new line, new paragraph. After "a", "the" and the like they stay words ("came to a full stop").
+
+**With `osmund-keys`, as it is today:** the shell runs it when the microphone key is pressed, and passes each `put` on as `{"op": "put", "text": ...}`.
+
+1. The key is there only while the typist says `"private": false` and `"on"` or `"local"` is true. Never for a password or PIN.
+2. The moment `private` turns true or `asked` changes, the shell kills it. So words can't land in another box.
+3. `osmund type lines` only where the typist says `"lines": true`, and never in a terminal. Elsewhere "new line" types nothing, because Enter would send a message or run a command.
+
+Between a box changing and the shell hearing of it, one `put` could slip through. To close that gap `osmund-keys` should get its own request, `{"op": "say", "text": ..., "asked": N}`, which it refuses if its box is private or `asked` has moved on. That, the key and its sign are still to be built.
+
+## Speaking back
+
+Not built. What there is:
+
+| Voice | Licence | Size | UK voices | To run it ourselves |
+| :-- | :-- | --: | :-- | :-- |
+| [Phonon 31M](https://huggingface.co/gradium/phonon-31m-en) | Apache-2.0, [its voices](https://huggingface.co/gradium/phonon-voices) too | 65 MB | yes, 8 or more | Takes letters, not sounds. A transformer and a decoder for its sound format (Mimi) |
+| [Kokoro 82M](https://huggingface.co/hexgrad/Kokoro-82M) | Apache-2.0 | about 80 MB in 8 bits | 8, its makers grade them B- to D | Needs every word as sounds first: a dictionary, and rules for the words it lacks. What others use for that (espeak-ng) is GPL |
+| [Piper](https://huggingface.co/rhasspy/piper-voices), by voice | the recordings decide: Cori and Alba CC BY 4.0, Alan not for sale | about 60 MB each | yes | The same need for sounds |
+| [Pocket TTS](https://huggingface.co/kyutai/pocket-tts) | CC BY 4.0 | 100 M numbers | not checked | What Phonon was made from |
+
+Suggested: Phonon 31M. It needs no dictionary, and its small transformer can use this crate's matrices and file format. New would be the decoder that turns its frames into sound, and a reader for numbers, dates and money in the British way. Its English figures come from its makers, and nobody here has listened to its UK voices.
+
+## Not tested
+
+- Anything on the phone: speed, heat, battery, and its own microphone with this model.
+- Real noise: a car, a street, wind, music. Far away from the phone. Children.
+- Voice typing with the real keyboard.
+- More than English. Names from outside Britain were only tried in small numbers.

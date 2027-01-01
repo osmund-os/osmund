@@ -68,22 +68,13 @@ The default model is `claude-opus-5-6`, which Anthropic suggests for most work. 
 | Voice router, Pilot loop, computer use | Python built around Hyprland and desktop windows. The ideas are here in Rust; the code is not shared |
 | Voice typing and voice profiles | Python with CTranslate2, CUDA or ONNX, set up for x86. They don't listen on the network, so the phone can't use them yet |
 
-## Speech to text: a decision
+## Speech to text
 
-Nothing is included. An engine is any program in `/usr/lib/osmund/speech/`: a WAV file (16 kHz, one channel) on its stdin, the words on its stdout. It then shows up in Settings by its file name. These are other people's work, under their own licences.
+Our own engine, `osmund-speech`, does it on the phone. Which model it runs, how it compares with the others, and how to install and time it: [`SPEECH.md`](./SPEECH.md). It has not been tried on the phone yet, so speech is still off until its owner chooses an engine.
 
-**None of these has been timed on this phone.** The speeds are published ones from other computers, so use them only to compare the engines.
+An engine is any program in `/usr/lib/osmund/speech/`: a WAV file (16 kHz, one channel) on its stdin, the words on its stdout. It shows up in Settings by its file name.
 
-| Choice | Licence | Download | Published speed | Notes |
-| :-- | :-- | :-- | :-- | :-- |
-| Moonshine v2, English | MIT | not checked for each size | Raspberry Pi 5, after you stop: Tiny 237 ms, Small 527 ms, Medium 802 ms. Its makers' own figures | Works while you speak, so live words would be possible |
-| whisper.cpp with base.en | MIT | 148 MB | about half of real time on a 2-core cloud server | The best known. Handles a whole sentence at a time |
-| Parakeet TDT 0.6B v3 int8, with sherpa-onnx | CC-BY-4.0 (credit NVIDIA) and Apache-2.0 | 488 MB, about 1.8 GB of memory | v2 took about a sixth of real time on that server | The one the desktop offers. v2 made the fewest mistakes of the three there |
-| Your computer, over Tailscale | the server's own | nothing on the phone | not measured | Needs a server that speaks `/v1/audio/transcriptions`, awake and reachable |
-
-Sources: [Moonshine v2](https://github.com/moonshine-ai/moonshine-v2) and [its figures as quoted here](https://github.com/Jairik/clanka-bot/issues/2), [the test on a 2-core server](https://github.com/ryanlewis/stt-exe-benchmark), [whisper.cpp](https://github.com/ggml-org/whisper.cpp), and the desktop's catalogue in `ai/hub/lib/voice/models.py`.
-
-Suggested: try Moonshine v2 Small first, and time it on the phone against whisper.cpp base.en.
+The other choice is your computer, over Tailscale: a server that speaks `/v1/audio/transcriptions`, awake and reachable. Nothing is then needed on the phone.
 
 ## A wake word: what it would cost
 
