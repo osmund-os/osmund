@@ -99,7 +99,8 @@ press() { ipc ai enable > /dev/null; r="$(ipc ai click "$1")"; ipc ai disable > 
 press_quiet() { ipc ai enable > /dev/null; ipc ai click "$1" > /dev/null; ipc ai disable > /dev/null; }
 shot() { [[ -z "${PICTURES:-}" ]] && return; mkdir -p "$PICTURES"; sleep "${2:-0.5}"; for _ in 1 2 3 4 5 6; do "${envs[@]}" grim -s "${SCALE:-1}" "$PICTURES/$style-$1.png" 2>/dev/null && return; sleep 0.1; done; }
 for _ in $(seq 600); do [[ "$(t at)" == *'"panel":""'* ]] && break; sleep 0.1; done
-ask '{"cmd":"locked","on":false}' > /dev/null
+# The shell may be up before the assistant listens
+for _ in $(seq 300); do ask '{"cmd":"locked","on":false}' > /dev/null 2>&1 && break; sleep 0.1; done
 source "$here/os/mobile/tests/phone-ai-steps.sh"
 [[ $bad == 0 ]] && echo "OK: OSmund AI, $style"
 exit $bad

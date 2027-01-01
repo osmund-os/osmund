@@ -429,8 +429,16 @@ fn serve(mut s: TcpStream, desk: &Arc<Mutex<Desk>>, id: &p256::SecretKey, public
             };
             tell(&mut s, json!({"ok": true, "data": {}}));
             tell(&mut s, json!({"cursor": {}}));
+            let mut ping = std::time::Instant::now();
             loop {
                 sleep(Duration::from_millis(30));
+                // As the real one: without it the phone takes the line for dead after a minute
+                if ping.elapsed() >= Duration::from_secs(20) {
+                    ping = std::time::Instant::now();
+                    if !tell(&mut s, json!({"ping": 1})) {
+                        return;
+                    }
+                }
                 let new = {
                     let d = desk.lock().unwrap();
                     // As the real one: a change of what the phone may do ends the line
