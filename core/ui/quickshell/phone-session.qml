@@ -262,6 +262,32 @@ ShellRoot {
         onHome: root.goHome()
         onBack: root.goBack()
     }
+    // Where every button has to be reachable, what is broken is kept out, and the page lives in a part without it. Only
+    // where the buttons are: a patch above the keyboard is no reason to give up half the screen. Lists scroll and apps
+    // can't be helped, so they always have the whole screen. Home keeps clear until its tiles can go round a patch
+    readonly property bool buttonPage: root.panel === "shade" || root.panel === "camera" || root.panel === "dialer" || root.panel === "assistant"
+    readonly property bool pinOpen: root.locked && lockPanel.pinOpen
+    readonly property bool helpOpen: root.locked && lockPanel.helpOpen
+    readonly property bool pageTyping: Theme.keysUp > 0
+    // [is it up, what must not be in its way, how tall it is from the bottom], the first that is up counts
+    readonly property var reaches: [
+        [damage.asking, "spot", 0],
+        [root.callShown, "spot", root.comms !== null && root.comms.waiting !== null ? 0 : callPage.pad || lockCall.pad ? 690 : 340],
+        [root.ringShown, "spot", 480],
+        [root.helpOpen, "spot", 0],
+        [root.pinOpen, "spot", 720],
+        [root.sheet !== null || root.volumeAll, "patch", 0],
+        [root.buttonPage, "patch", 0],
+        [root.assistOpen, "patch", 0],
+        [root.keysShown, "patch", Theme.phoneNavH + keys.implicitHeight],
+        [root.pageTyping, "patch", Theme.phoneNavH + 340],
+        [root.panel === "" && !root.appInFront && !root.locked && !root.dark, "patch", 0]
+    ]
+    readonly property var reachNow: root.reaches.find(r => r[0]) || [false, "", 0]
+    readonly property string reach: root.reachNow[1]
+    readonly property int reachTall: root.reachNow[2]
+    onReachTallChanged: DisplaySafeArea.reachTall = root.reachTall
+    onReachChanged: DisplaySafeArea.reach = root.reach
     // How far pages start below the status bar, or end above the navigation bar, to be clear of a thin line
     readonly property int pageDrop: Math.max(0, DisplaySafeArea.skipTop - Theme.phoneBarH)
     readonly property int pageLift: Math.max(0, DisplaySafeArea.skipBottom - Theme.phoneNavH)
@@ -761,7 +787,8 @@ ShellRoot {
                 root.openApp(["dialer", "messages", "camera", "about"].indexOf(name) >= 0 ? name : "settings");
             }
             onLockRequested: root.locked = true
-            onHalfRequested: damage.flip()
+            // With nothing marked it opens the page. Only the side buttons take half the screen then: who presses them can't see
+            onHalfRequested: if (DisplaySafeArea.marked) damage.flip(); else { root.panel = ""; damage.start(); }
             onCloseRequested: root.panel = ""
         }
         PhoneSettings {
@@ -844,7 +871,7 @@ ShellRoot {
         WlrLayershell.namespace: "osmund-phone-call"
         WlrLayershell.layer: WlrLayer.Overlay
         color: Theme.c.bg
-        PhoneCall { anchors.fill: parent; anchors.topMargin: 44; comms: root.comms }
+        PhoneCall { id: callPage; anchors.fill: parent; anchors.topMargin: 44; comms: root.comms }
     }
 
     // An alarm or a timer that rings, the same way
@@ -898,7 +925,7 @@ ShellRoot {
             onClicked: link.hidden = false
         }
         // The call sits on the lock screen and can only be answered or ended. The phone stays locked.
-        PhoneCall { anchors.fill: parent; visible: root.locked && root.callShown; comms: root.comms }
+        PhoneCall { id: lockCall; anchors.fill: parent; visible: root.locked && root.callShown; comms: root.comms }
         // An alarm too: it can be snoozed or stopped here, and nothing else
         PhoneClockRing { anchors.fill: parent; visible: root.locked && root.ringShown; alarms: root.alarms; timeText: root.timeText }
         MouseArea { anchors.fill: parent; visible: root.dark; enabled: root.dark }

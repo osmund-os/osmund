@@ -10,6 +10,8 @@ const MIN_HEALTHY_HEIGHT_DP = 400;
 // Smaller than this each way is a spot; lower than LINE_DP right across the screen is a line. Anything else is a patch.
 const SPOT_DP = 48;
 const LINE_DP = 40;
+// A finger on a button still works with this much of it dead
+const SPECK_DP = 10;
 
 /**
  * Computes the largest unobstructed healthy viewport rectangle from a shared
@@ -217,14 +219,16 @@ function roundDeadZones(base, w, h, safeArea, leastW, leastH) {
     for (let i = 0; i < pieces.length; i++) {
         const p = pieces[i], pw = p.x1 - p.x0, ph = p.y1 - p.y0;
         p.kind = pw * 10 >= w * 9 && ph <= LINE_DP ? "line" : ph * 10 >= h * 9 && pw <= LINE_DP ? "upright" : pw <= SPOT_DP && ph <= SPOT_DP ? "spot" : "patch";
-        p.cut = beside && p.kind !== "spot";
+        // `reach` is for a page whose buttons all have to work: "patch" cuts those off too, "spot" also every spot that
+        // could make a button fail
+        p.cut = (beside && p.kind !== "spot") || (!!safeArea.reach && p.kind === "patch") || (safeArea.reach === "spot" && p.kind === "spot" && Math.max(pw, ph) >= SPECK_DP);
     }
     pieces.sort((m, n) => m.y0 - n.y0 || m.x0 - n.x0 || m.y1 - n.y1 || m.x1 - n.x1);
     const zonesOf = list => list.reduce((all, p) => all.concat(p.zones), []);
     let gone = zonesOf(pieces.filter(p => p.cut));
     let best = largestClear(base, gone, leastW, leastH);
     // Is anything left at all, apart from specks?
-    if (!best || (!beside && !largestClear(base, zonesOf(pieces.filter(p => p.kind === "patch")), leastW, leastH))) return { best: null, kept: [] };
+    if (!best || (!beside && !safeArea.reach && !largestClear(base, zonesOf(pieces.filter(p => p.kind === "patch")), leastW, leastH))) return { best: null, kept: [] };
 
     const broken = withoutOverlaps(zones);
     const working = part => broken.reduce((left, z) => overlap(z, part) ? left - (Math.min(z.x1, part.x1) - Math.max(z.x0, part.x0)) * (Math.min(z.y1, part.y1) - Math.max(z.y0, part.y0)) : left, size(part));
