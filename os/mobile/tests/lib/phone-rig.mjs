@@ -189,6 +189,13 @@ export class Phone {
     for (let py = 0; py < H; py++) for (let px = 0; px < W; px++) if (px < x - 1 || px > x + w || py < y - 1 || py > y + h) { const o = at + (py * W + px) * 3; if (r.stdout[o] + r.stdout[o + 1] + r.stdout[o + 2] > 0) n++; }
     return n;
   }
+  // How many points in this part are not black
+  lit([x, y, w, h]) {
+    const r = spawnSync("grim", ["-s", "1", "-t", "ppm", "-"], { env: this.env, maxBuffer: 1 << 26 }), at = r.stdout.length - W * H * 3;
+    let n = 0;
+    for (let py = y + 1; py < y + h - 1; py++) for (let px = x + 1; px < x + w - 1; px++) { const o = at + (py * W + px) * 3; if (r.stdout[o] + r.stdout[o + 1] + r.stdout[o + 2] > 0) n++; }
+    return n;
+  }
   asked() { try { return fs.readFileSync(this.dir + "/asked", "utf8"); } catch { return ""; } }
   ringing(name = "Test Caller") { this.telephone({ id: 7, name, number: "+44 7700 900123", incoming: true, ringing: true, state: "incoming", answered: 0 }); }
   talking(name = "Test Caller") { this.telephone({ id: 7, name, number: "+44 7700 900123", incoming: true, ringing: false, state: "active", answered: Math.floor(Date.now() / 1000) - 65 }); }

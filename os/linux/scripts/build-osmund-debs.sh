@@ -396,6 +396,7 @@ def classify(rel: str) -> str | None:
         "usr/local/bin/obuntu-zen",
         "usr/local/bin/obuntu-display",
         "usr/local/bin/osmund-display-safe-area",
+        "usr/local/bin/osmund-screen-damage",
         "usr/local/bin/obuntu-form",
         "usr/local/bin/obuntu-task",
         "usr/local/bin/obuntu-dock",

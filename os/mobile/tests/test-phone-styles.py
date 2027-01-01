@@ -206,6 +206,13 @@ def arrange(style, finger, call, saved):
     until("the menu of an empty place", lambda t, d, m: m == "Add apps; Widgets; Settings; Put the usual apps back")
     call("back")
     until("Back closes it", lambda t, d, m: m == "closed")
+    # So does a tap beside the grid, where the clock or the status bar is
+    finger.pick_up(x, y)
+    finger.button(False)
+    until("the menu once more", lambda t, d, m: m.startswith("Add apps"))
+    finger.tap(240, 60)
+    until("a tap beside the grid closes it", lambda t, d, m: m == "closed")
+    assert call("at") == "home", f"{style}: the tap that closed the menu did something else too"
     kept = json.loads(saved.read_text())
     assert kept["schema"] == "osmund.home-grid/v1" and any(i["kind"] == "folder" for i in kept["phone"]["screens"][style]["items"]), kept
 

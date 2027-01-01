@@ -292,6 +292,7 @@ def busy():
 USUAL = {"power_double": "none", "power_long": "menu", "volume_up_long": "volume", "volume_down_long": "volume"}
 LONG = 0.6
 TWICE = 0.35
+BOTH = 1.0
 
 
 def chosen(what):
@@ -337,6 +338,7 @@ def main():
     long_done = False        # this press has had its long action
     waiting = None           # a first short press of the power button, until a second could still come
     volume_down_at = None    # (when, button) while a volume button is held
+    both_at = None           # since when both are
 
     touches = find_touch_devices()
     look_again = 0.0
@@ -346,7 +348,7 @@ def main():
 
     while True:
         # Often only while a button is down, to time it. Otherwise the wait is long, for the battery
-        r, _, _ = select.select(fds + touches, [], [], 0.05 if power_down_at is not None or waiting is not None or volume_down_at is not None else 0.5 if pace.level == "touch" else 5)
+        r, _, _ = select.select(fds + touches, [], [], 0.05 if power_down_at is not None or waiting is not None or volume_down_at is not None or both_at is not None else 0.5 if pace.level == "touch" else 5)
         now = time.monotonic()
         if not touches and now >= look_again:
             # At start the touchscreen's driver may come later than this program, and it can go and come back
@@ -392,6 +394,9 @@ def main():
                 print("osmund-mobile-keys: power held 10 s -> clean restart", flush=True)
                 subprocess.run(["systemctl", "reboot"], check=False)
                 power_down_at = None
+        if both_at is not None and now - both_at >= BOTH:
+            both_at = None
+            act("half")
         if volume_down_at is not None and now - volume_down_at[0] >= LONG:
             up = volume_down_at[1] == KEY_VOLUMEUP
             what = chosen("volume_up_long" if up else "volume_down_long")
@@ -434,6 +439,9 @@ def main():
                         combo_used = True
                         volume_down_at = None
                         take_screenshot()
+                    elif {KEY_VOLUMEUP, KEY_VOLUMEDOWN} <= pressed:
+                        # Both volume buttons: the good half of a damaged screen, without having to see anything
+                        volume_down_at, both_at = None, now
                     elif code == KEY_VOLUMEUP and KEY_POWER not in pressed:
                         adjust_volume(5)
                         volume_down_at = (now, code)
@@ -442,6 +450,7 @@ def main():
                         volume_down_at = (now, code)
                 elif val == 0:  # release
                     pressed.discard(code)
+                    both_at = None
                     if volume_down_at is not None and code == volume_down_at[1]:
                         volume_down_at = None
                     if code == KEY_POWER:

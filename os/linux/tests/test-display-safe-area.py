@@ -2,6 +2,8 @@
 """Unit & latency tests for `osmund display safe-area` (`osmund-display-safe-area`)."""
 from __future__ import annotations
 
+import importlib.machinery
+import importlib.util
 import json
 import os
 import pathlib
@@ -93,6 +95,42 @@ class DisplaySafeAreaTests(unittest.TestCase):
         self.assertTrue(rst["ok"])
         self.assertEqual(json.loads(self.run_cli("show", "--json").stdout)["monitors"], {})
         self.assertNotIn("addreserved", (self.cfg / "hypr/monitors.conf").read_text(encoding="utf-8"))
+
+    def test_room_is_reserved_under_the_rule_the_screen_already_has(self) -> None:
+        """Under any other name Hyprland reserves nothing and resets the screen's mode and scale."""
+        loader = importlib.machinery.SourceFileLoader("sa_mod", str(SA_BIN))
+        sa = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+        loader.exec_module(sa)
+        panel = {"name": "eDP-1", "description": "BOE 0x0A34 (eDP-1)", "width": 1920, "height": 1200, "refreshRate": 60.001,
+                 "x": 0, "y": 0, "scale": 1.25, "transform": 0}
+        area = {"eDP-1": {"top": 10, "left": 20}}
+        cases = {
+            "monitor = desc:BOE 0x0A34, preferred, 0x0, 1.25": ["monitor = desc:BOE 0x0A34, addreserved, 10, 0, 20, 0"],
+            "monitor = eDP-1, preferred, auto, 1.5": ["monitor = eDP-1, addreserved, 10, 0, 20, 0"],
+            "monitor = desc:Dell, preferred, auto, 1":
+                ["monitor = eDP-1, 1920x1200@60.00, 0x0, 1.25", "monitor = eDP-1, addreserved, 10, 0, 20, 0"],
+            "monitor = , preferred, auto, 1.5, vrr, 1":      # somebody's own default for every screen still counts
+                ["monitor = eDP-1, preferred, auto, 1.5, vrr, 1", "monitor = eDP-1, addreserved, 10, 0, 20, 0"],
+        }
+        for conf, want in cases.items():
+            self.assertEqual(sa.render_hypr_safe_area_lines(area, [panel], conf), want, conf)
+            # Our own block is not mistaken for the screen's rule the next time
+            again = "\n".join([conf, sa.BLOCK_BEGIN, *want, sa.BLOCK_END])
+            self.assertEqual(sa.render_hypr_safe_area_lines(area, [panel], again), want, conf)
+        unplugged = sa.render_hypr_safe_area_lines(area, [], "monitor = , preferred, auto, 1.5")
+        self.assertEqual(unplugged[0], "monitor = eDP-1, preferred, auto, 1.5")
+        turned = sa.render_hypr_safe_area_lines(area, [{**panel, "transform": 1}], "")
+        self.assertTrue(turned[0].endswith(", transform, 1"))
+
+    def test_settings_it_does_not_know_survive_a_change(self) -> None:
+        store = self.cfg / "osmund/display-safe-areas.json"
+        store.parent.mkdir(parents=True)
+        marks = {"eDP-1": {"spots": [[1, 2, 3]]}}
+        store.write_text(json.dumps({"version": 2, "displays": marks, "monitors": {}}))
+        self.run_cli("set", "eDP-1", "--left", "40")
+        self.run_cli("reset", "eDP-1")
+        saved = json.loads(store.read_text())
+        self.assertEqual((saved["version"], saved["displays"]), (2, marks))
 
     def test_hot_apply_hyprctl_and_unix_sockets(self) -> None:
         mock_bin = self.root / "bin"

@@ -45,6 +45,14 @@ FocusScope {
     property bool ready: false
     property bool changed: false       // someone arranged it: kept in the file from then on
     property int page: 0
+    // The page it is on, if that is bigger: an item it lies in directly. Bars along its top and bottom stay free
+    property Item over: null
+    property int overTop: 0
+    property int overBottom: 0
+    readonly property real pageX: grid.over ? grid.x : 0
+    readonly property real pageY: grid.over ? grid.y : 0
+    readonly property real pageWidth: grid.over ? grid.over.width : grid.width
+    readonly property real pageHeight: grid.over ? grid.over.height : grid.height
     property bool spare: false         // an empty page after the last, made by swiping past it. Gone again when it is left empty
     onPageChanged: if (grid.spare && grid.page < Rules.pageCount(grid.items)) grid.spare = false
     readonly property int pages: Math.max(Rules.pageCount(grid.items) + (grid.spare ? 1 : 0), grid.dragKey !== "" ? Math.min(Rules.pageCount(grid.items) + 1, grid.page + 2) : 1)
@@ -524,9 +532,10 @@ FocusScope {
     readonly property bool covers: menu.visible || folder.visible || chooser.visible
     readonly property alias folder: folder
     readonly property alias chooser: chooser
-    HomeFolder { id: folder; home: grid; anchors.fill: parent; z: 10 }
-    HomeAdd { id: chooser; home: grid; anchors.fill: parent; z: 11 }
-    HomeMenu { id: menu; home: grid; anchors.fill: parent; z: 12 }
+    // They lie over the whole page the grid is on, not only over the grid: a tap anywhere beside them closes them
+    HomeFolder { id: folder; home: grid; x: -grid.pageX; y: -grid.pageY; width: grid.pageWidth; height: grid.pageHeight; z: 10 }
+    HomeAdd { id: chooser; home: grid; x: -grid.pageX; y: -grid.pageY; width: grid.pageWidth; height: grid.pageHeight; z: 11 }
+    HomeMenu { id: menu; home: grid; x: -grid.pageX; y: -grid.pageY; width: grid.pageWidth; height: grid.pageHeight; z: 12 }
 
     Accessible.role: Accessible.Pane
     Accessible.name: "Home, page " + (grid.page + 1) + " of " + grid.pages

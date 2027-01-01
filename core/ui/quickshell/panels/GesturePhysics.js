@@ -7,24 +7,27 @@ const QUICK_FLING_VELOCITY_DP_S = 650;
 const HOLD_OVERVIEW_MS = 280;
 const MIN_HEALTHY_WIDTH_DP = 320;
 const MIN_HEALTHY_HEIGHT_DP = 400;
-// Smaller than this each way is a spot; lower than LINE_DP right across the screen is a line. Both are kept, and
-// kept clear of, unless going round them costs less than a tenth of the screen.
+// Smaller than this each way is a spot; lower than LINE_DP right across the screen is a line. Anything else is a patch.
 const SPOT_DP = 48;
 const LINE_DP = 40;
-const WORTH_KEEPING = 0.9;
+// A finger on a button still works with this much of it dead
+const SPECK_DP = 10;
+// More marks than this are merged, outwards, so that all of them stay covered
+const MAX_ZONES = 256;
 
 /**
  * Computes the largest unobstructed healthy viewport rectangle from a shared
  * `~/.config/osmund/display-safe-areas.json` DisplaySafeArea object
  * (`{ enabled, insets: { top, bottom, left, right }, dead_zones: [{ x, y, width, height, mask_black }] }`).
  * Guarantees at least 320x400dp usable area so broken-screen masks can never brick touch control.
- * Small spots and thin lines stay inside the rectangle and come back in `kept`, for the layout to keep clear of;
- * `line_choice: "beside"` gives up one side of a line instead. The same as safe_area.rs, and tested with the same cases
- * (os/mobile/tests/safe-area-cases.json).
+ * What is broken but stays inside the rectangle comes back in `kept`, for the layout to keep clear of (roundDeadZones).
+ * Tested with core/crates/osmund-core/tests/screen-damage-cases.json.
  */
-function computeHealthyViewport(screenWidthDp, screenHeightDp, safeArea) {
-    const w = Math.max(MIN_HEALTHY_WIDTH_DP, Number(screenWidthDp || 480));
-    const h = Math.max(MIN_HEALTHY_HEIGHT_DP, Number(screenHeightDp || 1040));
+// `least` is the smallest part worth using, { width, height }: a phone's when it is not given
+function computeHealthyViewport(screenWidthDp, screenHeightDp, safeArea, least) {
+    const leastW = least ? least.width : MIN_HEALTHY_WIDTH_DP, leastH = least ? least.height : MIN_HEALTHY_HEIGHT_DP;
+    const w = Math.max(leastW, Number(screenWidthDp || 480));
+    const h = Math.max(leastH, Number(screenHeightDp || 1040));
 
     if (!safeArea || safeArea.enabled === false) {
         return {
@@ -45,7 +48,7 @@ function computeHealthyViewport(screenWidthDp, screenHeightDp, safeArea) {
     let bottomInset = Math.max(0, Math.round(Number(rawInsets.bottom || 0)));
     let clamped = false;
 
-    const maxH = Math.max(0, w - MIN_HEALTHY_WIDTH_DP);
+    const maxH = Math.max(0, w - leastW);
     if (left + rightInset > maxH) {
         clamped = true;
         const sum = Math.max(1, left + rightInset);
@@ -53,7 +56,7 @@ function computeHealthyViewport(screenWidthDp, screenHeightDp, safeArea) {
         rightInset = maxH - left;
     }
 
-    const maxV = Math.max(0, h - MIN_HEALTHY_HEIGHT_DP);
+    const maxV = Math.max(0, h - leastH);
     if (top + bottomInset > maxV) {
         clamped = true;
         const sum = Math.max(1, top + bottomInset);
@@ -68,24 +71,27 @@ function computeHealthyViewport(screenWidthDp, screenHeightDp, safeArea) {
 
     const kept = [];
     if (safeArea.auto_collapse_dead_zones !== false) {
-        const found = roundDeadZones({ x0: rx0, y0: ry0, x1: rx1, y1: ry1 }, w, h, safeArea);
+        const found = roundDeadZones({ x0: rx0, y0: ry0, x1: rx1, y1: ry1 }, w, h, safeArea, leastW, leastH);
         if (found.best) {
             rx0 = found.best.x0;
             ry0 = found.best.y0;
             rx1 = found.best.x1;
             ry1 = found.best.y1;
         } else clamped = true;
+        // One for each rectangle: `piece` says which belong together, `round` is the box round all of those
+        let piece = 0;
         for (let i = 0; i < found.kept.length; i++) {
-            const k = found.kept[i];
-            if (k.x1 > rx0 && k.x0 < rx1 && k.y1 > ry0 && k.y0 < ry1) kept.push({ kind: k.kind, x: k.x0, y: k.y0, width: k.x1 - k.x0, height: k.y1 - k.y0 });
+            const k = found.kept[i], inside = k.zones.filter(z => z.x1 > rx0 && z.x0 < rx1 && z.y1 > ry0 && z.y0 < ry1);
+            for (let j = 0; j < inside.length; j++) kept.push({ kind: k.kind, piece: piece, x: inside[j].x0, y: inside[j].y0, width: inside[j].x1 - inside[j].x0, height: inside[j].y1 - inside[j].y0, round: { x: k.x0, y: k.y0, width: k.x1 - k.x0, height: k.y1 - k.y0 } });
+            if (inside.length) piece++;
         }
     }
 
     return {
         x: rx0,
         y: ry0,
-        width: Math.max(MIN_HEALTHY_WIDTH_DP, rx1 - rx0),
-        height: Math.max(MIN_HEALTHY_HEIGHT_DP, ry1 - ry0),
+        width: Math.max(leastW, rx1 - rx0),
+        height: Math.max(leastH, ry1 - ry0),
         insets: {
             top: ry0,
             bottom: Math.max(0, h - ry1),
@@ -95,6 +101,23 @@ function computeHealthyViewport(screenWidthDp, screenHeightDp, safeArea) {
         clamped: clamped,
         kept: kept,
     };
+}
+
+// What was marked on a screen of another size (`marked_on`), for one of w by h: after a change of scale or resolution.
+// Rounded outwards, so nothing broken is uncovered. Null when the screen was turned: where the marks went isn't known.
+function fittedTo(w, h, safeArea) {
+    const on = safeArea.marked_on;
+    if (!on || !(on.width > 0) || !(on.height > 0) || (on.width === w && on.height === h)) return safeArea;
+    if (on.width !== on.height && w !== h && on.width > on.height !== w > h) return null;
+    const low = (v, from, to) => Math.floor(v * to / from), high = (v, from, to) => Math.min(to, Math.ceil(v * to / from));
+    const i = safeArea.insets || {}, out = {};
+    for (const k in safeArea) out[k] = safeArea[k];
+    out.insets = { top: high(i.top || 0, on.height, h), bottom: high(i.bottom || 0, on.height, h), left: high(i.left || 0, on.width, w), right: high(i.right || 0, on.width, w) };
+    out.dead_zones = (safeArea.dead_zones || []).map(z => {
+        const x = low(z.x, on.width, w), y = low(z.y, on.height, h);
+        return { x: x, y: y, width: high(z.x + z.width, on.width, w) - x, height: high(z.y + z.height, on.height, h) - y };
+    });
+    return out;
 }
 
 // The dead zones as { x0, y0, x1, y1 }, on the screen
@@ -108,7 +131,41 @@ function deadZoneList(safeArea, w, h) {
         const y1 = Math.min(h, y + Math.round(Number(dz.height !== undefined ? dz.height : dz.h || 0)));
         if (x1 > x && y1 > y) out.push({ x0: x, y0: y, x1: x1, y1: y1 });
     }
-    return out;
+    return merged(out, w, h);
+}
+
+// At most MAX_ZONES rectangles that cover everything in `zones`. A few stay exactly as they are; many are put on a grid,
+// a coarser one until they fit, and a cell with anything broken in it counts as broken. As in screen_damage.rs
+function merged(zones, w, h) {
+    if (zones.length <= MAX_ZONES) return zones;
+    for (let cell = 8; ; cell *= 2) {
+        const across = Math.ceil(w / cell), down = Math.ceil(h / cell), wide = across + 1, marks = new Array(wide * (down + 1)).fill(0);
+        // Each zone is noted at its corners only, and summed up once: the time doesn't grow with their size
+        for (let i = 0; i < zones.length; i++) {
+            const z = zones[i], x0 = Math.floor(z.x0 / cell), y0 = Math.floor(z.y0 / cell) * wide, x1 = Math.ceil(z.x1 / cell), y1 = Math.ceil(z.y1 / cell) * wide;
+            marks[y0 + x0]++; marks[y0 + x1]--; marks[y1 + x0]--; marks[y1 + x1]++;
+        }
+        const out = [];
+        let before = "", from = 0;
+        for (let y = 0; y <= down; y++) {
+            for (let x = 0; x < wide; x++) marks[y * wide + x] += (x > 0 ? marks[y * wide + x - 1] : 0) + (y > 0 ? marks[(y - 1) * wide + x] : 0) - (x > 0 && y > 0 ? marks[(y - 1) * wide + x - 1] : 0);
+            if (y === down) break;
+            const runs = [], bottom = Math.min(h, (y + 1) * cell);
+            for (let x = 0; x < across; x++) {
+                const a = x;
+                while (x < across && marks[y * wide + x] > 0) x++;
+                if (x > a) runs.push(a, x);
+            }
+            const now = runs.join(" ");
+            if (now !== "" && now === before) for (let i = from; i < out.length; i++) out[i].y1 = bottom;
+            else {
+                from = out.length;
+                for (let i = 0; i < runs.length; i += 2) out.push({ x0: runs[i] * cell, y0: y * cell, x1: Math.min(w, runs[i + 1] * cell), y1: bottom });
+            }
+            before = now;
+        }
+        if (out.length <= MAX_ZONES) return out;
+    }
 }
 
 // Zones that touch are one piece: { x0, y0, x1, y1, zones }
@@ -142,7 +199,7 @@ function edges(from, to, zones, a, b) {
 }
 
 // The largest rectangle in `base` with none of the zones in it, or null when none is big enough to use
-function largestClear(base, zones) {
+function largestClear(base, zones, leastW, leastH) {
     const xs = edges(base.x0, base.x1, zones, "x0", "x1"), ys = edges(base.y0, base.y1, zones, "y0", "y1");
     const since = [];                  // for each column: where the clear run that reaches this row began
     for (let c = 0; c < xs.length - 1; c++) since.push(base.y0);
@@ -162,7 +219,7 @@ function largestClear(base, zones) {
             while (open.length > 0 && open[open.length - 1].since < now) {
                 const o = open.pop(), cw = xs[c] - o.from, ch = bottom - o.since;
                 from = o.from;
-                if (cw >= MIN_HEALTHY_WIDTH_DP && ch >= MIN_HEALTHY_HEIGHT_DP && (!best || cw * ch > best.area)) best = { x0: o.from, y0: o.since, x1: xs[c], y1: bottom, area: cw * ch };
+                if (cw >= leastW && ch >= leastH && (!best || cw * ch > best.area)) best = { x0: o.from, y0: o.since, x1: xs[c], y1: bottom, area: cw * ch };
             }
             if (now < bottom && (open.length === 0 || open[open.length - 1].since > now)) open.push({ from: from, since: now });
         }
@@ -170,23 +227,65 @@ function largestClear(base, zones) {
     return best;
 }
 
-function roundDeadZones(base, w, h, safeArea) {
-    const zones = deadZoneList(safeArea, w, h), pieces = deadPieces(zones), kept = [];
-    let must = [], small = [];
+// The same ground as rectangles that don't overlap, so that areas can be added up
+function withoutOverlaps(zones) {
+    const ys = [], out = [];
+    for (let i = 0; i < zones.length; i++) ys.push(zones[i].y0, zones[i].y1);
+    ys.sort((m, n) => m - n);
+    for (let r = 0; r + 1 < ys.length; r++) {
+        if (ys[r] === ys[r + 1]) continue;
+        const row = zones.filter(z => z.y0 <= ys[r] && z.y1 >= ys[r + 1]).sort((m, n) => m.x0 - n.x0);
+        let upto = 0;
+        for (let i = 0; i < row.length; i++) {
+            if (row[i].x1 <= upto) continue;
+            out.push({ x0: Math.max(upto, row[i].x0), y0: ys[r], x1: row[i].x1, y1: ys[r + 1] });
+            upto = row[i].x1;
+        }
+    }
+    return out;
+}
+function overlap(a, b) { return a.x1 > b.x0 && a.x0 < b.x1 && a.y1 > b.y0 && a.y0 < b.y1; }
+
+// Only what is marked should be lost. A piece is cut off when that gives up less than a tenth of the screen that still
+// works (a strip along an edge, a dead half); the others stay inside and are kept clear of. "beside" cuts off all but
+// spots. The same as screen_damage.rs in osmund-core, and tested with the same cases
+function roundDeadZones(base, w, h, safeArea, leastW, leastH) {
+    const zones = deadZoneList(safeArea, w, h), pieces = deadPieces(zones), beside = (safeArea.choice || safeArea.line_choice) === "beside";
+    const size = a => (a.x1 - a.x0) * (a.y1 - a.y0), tenth = size(base) / 10;
     for (let i = 0; i < pieces.length; i++) {
         const p = pieces[i], pw = p.x1 - p.x0, ph = p.y1 - p.y0;
-        p.kind = pw >= w * 0.9 && ph <= LINE_DP ? "line" : ph >= h * 0.9 && pw <= LINE_DP ? "upright" : pw <= SPOT_DP && ph <= SPOT_DP ? "spot" : "";
-        if (p.kind === "" || (p.kind !== "spot" && safeArea.line_choice === "beside")) must = must.concat(p.zones);
-        else small.push(p);
+        p.kind = pw * 10 >= w * 9 && ph <= LINE_DP ? "line" : ph * 10 >= h * 9 && pw <= LINE_DP ? "upright" : pw <= SPOT_DP && ph <= SPOT_DP ? "spot" : "patch";
+        // `reach` is for a page whose buttons all have to work: "patch" cuts those off too, "spot" also every spot that
+        // could make a button fail
+        p.cut = (beside && p.kind !== "spot") || (!!safeArea.reach && p.kind === "patch") || (safeArea.reach === "spot" && p.kind === "spot" && Math.max(pw, ph) >= SPECK_DP);
     }
-    let best = largestClear(base, must);
-    if (!best) return { best: null, kept: small };
-    for (let i = 0; i < small.length; i++) {
-        const round = largestClear(base, must.concat(small[i].zones));
-        if (round && round.area >= best.area * WORTH_KEEPING) { best = round; must = must.concat(small[i].zones); }
-        else kept.push(small[i]);
+    pieces.sort((m, n) => m.y0 - n.y0 || m.x0 - n.x0 || m.y1 - n.y1 || m.x1 - n.x1);
+    const zonesOf = list => list.reduce((all, p) => all.concat(p.zones), []);
+    let gone = zonesOf(pieces.filter(p => p.cut));
+    let best = largestClear(base, gone, leastW, leastH);
+    // Is anything left at all, apart from specks?
+    if (!best || (!beside && !safeArea.reach && !largestClear(base, zonesOf(pieces.filter(p => p.kind === "patch")), leastW, leastH))) return { best: null, kept: [] };
+
+    const broken = withoutOverlaps(zones);
+    const working = part => broken.reduce((left, z) => overlap(z, part) ? left - (Math.min(z.x1, part.x1) - Math.max(z.x0, part.x0)) * (Math.min(z.y1, part.y1) - Math.max(z.y0, part.y0)) : left, size(part));
+    const from = working(best), order = [];
+    for (let i = 0; i < pieces.length; i++) {
+        const part = pieces[i].cut ? null : largestClear(best, pieces[i].zones, leastW, leastH);
+        if (part) order.push({ loss: from - working(part), at: i });
     }
-    return { best: best, kept: kept };
+    order.sort((m, n) => m.loss - n.loss || m.at - n.at);
+    // A piece can become cheap once its neighbour has gone, like a spot just above a dead half: look again then
+    for (let pass = 0; pass < 4; pass++) {
+        const before = gone.length;
+        for (let i = 0; i < order.length; i++) {
+            const p = pieces[order[i].at];
+            if (p.cut) continue;
+            const more = gone.concat(p.zones), part = largestClear(base, more, leastW, leastH);
+            if (part && from - working(part) < tenth) { best = part; gone = more; p.cut = true; }
+        }
+        if (gone.length === before) break;
+    }
+    return { best: best, kept: pieces.filter(p => !p.cut) };
 }
 
 /**
@@ -315,6 +414,8 @@ if (typeof module !== "undefined" && module.exports) {
         SWIPE_COMMIT_DP,
         QUICK_FLING_VELOCITY_DP_S,
         HOLD_OVERVIEW_MS,
+        merged,
+        fittedTo,
         MIN_HEALTHY_WIDTH_DP,
         MIN_HEALTHY_HEIGHT_DP,
         computeHealthyViewport,

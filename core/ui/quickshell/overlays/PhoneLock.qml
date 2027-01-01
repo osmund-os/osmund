@@ -14,6 +14,9 @@ Item {
 
     property string pin: ""
     property string message: ""
+    property bool helpOpen: false      // the page for emergency calls
+    property string callsProblem: ""
+    signal emergency(string number)
     property int failedAttempts: 0
     property int waitSeconds: 0
     property bool checking: false
@@ -70,7 +73,7 @@ Item {
         else fingerReady = false;
         if (fingerOn) fingerRetry.restart();
     }
-    onVisibleChanged: if (visible && !pinNeeded) readerCheck.running = true
+    onVisibleChanged: { lockRoot.helpOpen = false; if (visible && !pinNeeded) readerCheck.running = true; }
 
     Process {
         id: readerCheck
@@ -209,7 +212,7 @@ Item {
     Column {
         visible: lockRoot.pinOpen
         anchors.horizontalCenter: parent.horizontalCenter
-        y: DisplaySafeArea.beside(parent.height - height - (DisplaySafeArea.low ? 24 : Theme.phoneIos ? 120 : 36), height, 24, parent.height)
+        y: DisplaySafeArea.beside(parent.height - height - (DisplaySafeArea.low ? 24 : Theme.phoneIos ? 120 : 100), height, 24, parent.height)
         spacing: DisplaySafeArea.low ? 10 : 18
         Text {
             anchors.horizontalCenter: parent.horizontalCenter
@@ -247,5 +250,25 @@ Item {
             onBackspace: lockRoot.pin = lockRoot.pin.slice(0, -1)
             onAccepted: lockRoot.submit()
         }
+    }
+
+    // Anyone can call for help without the PIN
+    ObButton {
+        visible: lockRoot.pinOpen && !lockRoot.helpOpen
+        semanticId: "lock-emergency"
+        x: DisplaySafeArea.low ? parent.width - width - 12 : Math.round((parent.width - width) / 2)
+        y: DisplaySafeArea.low ? 8 : DisplaySafeArea.beside(parent.height - 76, height, 0, parent.height)
+        width: 140
+        height: 52
+        kind: "ghost"
+        text: "Emergency"
+        onClicked: lockRoot.helpOpen = true
+    }
+    PhoneEmergency {
+        visible: lockRoot.helpOpen
+        anchors.fill: parent
+        problem: lockRoot.callsProblem
+        onCalled: number => { lockRoot.helpOpen = false; lockRoot.emergency(number); }
+        onCloseRequested: lockRoot.helpOpen = false
     }
 }

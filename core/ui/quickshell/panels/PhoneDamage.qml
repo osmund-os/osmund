@@ -6,7 +6,7 @@ import qs.controls
 import qs.theme
 import "GesturePhysics.js" as GesturePhysics
 
-// A screen that is broken in part. This holds the black windows over the bad part; the page where the bad part is marked with a finger; and the question that takes a
+// A screen that is broken in part. This holds the black windows over what is broken; the page where the bad part is marked with a finger; and the question that takes a
 // change back unless someone says they can see it. What is marked is kept by DisplaySafeArea.
 Scope {
     id: damage
@@ -38,7 +38,9 @@ Scope {
     readonly property var zones: damage.boxes.concat(damage.lines.map(l => ({ x: 0, y: l.y, width: DisplaySafeArea.screenW, height: l.height })))
     // Worked out when the finger lifts, not at each move
     property var part: ({ x: 0, y: 0, width: DisplaySafeArea.screenW, height: DisplaySafeArea.screenH, clamped: false, kept: [] })
-    readonly property int left_: Math.round(100 * damage.part.width * damage.part.height / (DisplaySafeArea.screenW * DisplaySafeArea.screenH))
+    // Where the controls of this page can be, which is never on a patch
+    property var calm: damage.part
+    readonly property int left_: Math.floor(100 * (damage.part.width * damage.part.height - damage.part.kept.reduce((n, k) => n + k.width * k.height, 0)) / (DisplaySafeArea.screenW * DisplaySafeArea.screenH))
 
     function row(from, to) { return "0".repeat(from) + "1".repeat(to - from) + "0".repeat(damage.across - to); }
     function fill(x, y, wide, tall) {
@@ -74,7 +76,7 @@ Scope {
         }
         damage.rows = rows;
         damage.lines = s.dead_zones.filter(thin).map(z => ({ y: z.y, height: z.height }));
-        damage.lineChoice = s.line_choice;
+        damage.lineChoice = s.choice;
         damage.before = [];
         damage.tool = damage.lines.length > 0 ? "line" : "brush";
         damage.atBottom = false;
@@ -82,7 +84,11 @@ Scope {
         damage.open = true;
     }
     function joined(a, b) { return a.map((r, i) => { if (b[i].indexOf("1") < 0) return r; const f = b[i].indexOf("1"), t = b[i].lastIndexOf("1") + 1; return r.slice(0, f) + "1".repeat(t - f) + r.slice(t); }); }
-    function weigh() { damage.part = GesturePhysics.computeHealthyViewport(DisplaySafeArea.screenW, DisplaySafeArea.screenH, { insets: {}, dead_zones: damage.zones, line_choice: damage.lineChoice }); }
+    function weigh() {
+        const area = { enabled: true, insets: {}, dead_zones: damage.zones, choice: damage.lineChoice };
+        damage.part = DisplaySafeArea.measure(area, "", 0);
+        damage.calm = DisplaySafeArea.measure(area, "spot", 0);
+    }
     function remember() { damage.before = damage.before.slice(-29).concat([{ rows: damage.rows, lines: damage.lines }]); }
     function undo() {
         if (damage.before.length === 0) return;
@@ -118,7 +124,7 @@ Scope {
     property int seconds: 15
     function tryOut() {
         if (!damage.usable) { damage.said("Too little of the screen is left. Mark less"); return; }
-        DisplaySafeArea.trying = { enabled: damage.zones.length > 0, insets: {}, dead_zones: damage.zones, line_choice: damage.lineChoice, touch_works: DisplaySafeArea.saved.touch_works };
+        DisplaySafeArea.trying = { enabled: damage.zones.length > 0, insets: {}, dead_zones: damage.zones, choice: damage.lineChoice, touch_works: DisplaySafeArea.saved.touch_works };
         damage.until = Date.now() + 15000;
         damage.seconds = 15;
         damage.asking = true;
@@ -199,6 +205,64 @@ Scope {
                 }
             }
         }
+    }
+
+    // A patch, a line or a spot inside the part: black just where it was painted, over everything, and out of the way of
+    // the finger. Small ones let a tap through, or one dead pixel would swallow it
+    Variants {
+        model: DisplaySafeArea.pieces
+        PanelWindow {
+            id: patch
+            required property var modelData
+            anchors { top: true; left: true }
+            margins { left: modelData.round.x; top: modelData.round.y }
+            implicitWidth: modelData.round.width
+            implicitHeight: modelData.round.height
+            exclusionMode: ExclusionMode.Ignore
+            WlrLayershell.namespace: "osmund-dead-patch"
+            WlrLayershell.layer: WlrLayer.Overlay
+            color: "transparent"
+            mask: Region {}
+            Item {
+                objectName: "dead-patch-" + patch.modelData.kind
+                Accessible.role: Accessible.Pane
+                Accessible.name: "Broken part of the screen"
+                anchors.fill: parent
+                Repeater {
+                    model: patch.modelData.rects
+                    delegate: Rectangle { required property var modelData; x: modelData.x - patch.modelData.round.x; y: modelData.y - patch.modelData.round.y; width: modelData.width; height: modelData.height; color: "black" }
+                }
+            }
+        }
+    }
+    // What takes the taps on a patch: nothing to see, and no more than a few for each
+    Variants {
+        model: DisplaySafeArea.pieces.filter(p => p.kind === "patch").reduce((all, p) => all.concat(damage.covers(p)), [])
+        PanelWindow {
+            id: cover
+            required property var modelData
+            anchors { top: true; left: true }
+            margins { left: modelData.x; top: modelData.y }
+            implicitWidth: modelData.width
+            implicitHeight: modelData.height
+            exclusionMode: ExclusionMode.Ignore
+            WlrLayershell.namespace: "osmund-dead-patch"
+            WlrLayershell.layer: WlrLayer.Overlay
+            color: "transparent"
+            MouseArea { objectName: "dead-zone-patch"; Accessible.role: Accessible.Pane; Accessible.name: "Broken part of the screen"; anchors.fill: parent; preventStealing: true }
+        }
+    }
+    // A painted shape as at most eight rectangles: its own when it has no more, or else one for each slice of it
+    function covers(piece) {
+        if (piece.rects.length <= 8) return piece.rects;
+        const out = [], tall = piece.round.height / 8;
+        for (let i = 0; i < 8; i++) {
+            const from = Math.floor(piece.round.y + i * tall), to = Math.floor(piece.round.y + (i + 1) * tall), here = piece.rects.filter(r => r.y < to && r.y + r.height > from);
+            if (here.length === 0 || to <= from) continue;
+            const x = Math.min.apply(null, here.map(r => r.x)), x1 = Math.max.apply(null, here.map(r => r.x + r.width));
+            out.push({ x: x, y: from, width: x1 - x, height: to - from });
+        }
+        return out;
     }
 
     // The bars keep apps out of the top and the bottom. This does it for the sides, behind everything, where it is no
@@ -289,7 +353,7 @@ Scope {
         // The controls, always in the good part, and out of the way of the finger
         Rectangle {
             id: card
-            readonly property var room: damage.usable ? damage.part : { x: 0, y: 0, width: DisplaySafeArea.screenW, height: DisplaySafeArea.screenH, kept: [] }
+            readonly property var room: damage.usable ? damage.calm : { x: 0, y: 0, width: DisplaySafeArea.screenW, height: DisplaySafeArea.screenH, kept: [] }
             readonly property var line: room.kept.find(k => k.kind === "line") || null
             readonly property int roof: Math.max(room.y + 8, Theme.phoneBarH)
             readonly property int highY: line && line.y < roof + height && line.y + line.height > roof ? line.y + line.height + 8 : roof
@@ -323,7 +387,7 @@ Scope {
                         verticalAlignment: Text.AlignVCenter
                         wrapMode: Text.WordWrap
                         maximumLineCount: 2
-                        text: !damage.usable ? "Too little is left" : damage.zones.length === 0 ? "Paint what is broken" : damage.left_ + "% of the screen is left"
+                        text: !damage.usable ? "Too little is left" : damage.zones.length === 0 ? "Paint what is broken" : damage.left_ + "% stays in use"
                         color: damage.usable ? Theme.c.fg : Theme.redText
                         font.family: Theme.font
                         font.pixelSize: Theme.textMd
@@ -373,6 +437,15 @@ Scope {
                         delegate: ObButton { required property var modelData; semanticId: "damage-" + modelData.id; width: Math.floor((quicks.width - 6) / 2); height: Theme.controlH; text: modelData.name; onClicked: damage.quick(modelData.id) }
                     }
                 }
+                Text {
+                    visible: damage.zones.length > 0 && damage.lineChoice === "clear" && damage.left_ < 75 && damage.part.kept.length > 0
+                    width: parent.width
+                    text: "A lot is marked. Apps can't move round it: using only the good part may be easier."
+                    color: Theme.c.muted
+                    font.family: Theme.font
+                    font.pixelSize: Theme.textSm
+                    wrapMode: Text.WordWrap
+                }
                 ObButton { visible: damage.tool !== "line"; semanticId: "damage-onehand"; width: parent.width; height: Theme.controlH; text: "One-handed: lower half"; onClicked: damage.quick("onehand") }
                 // A thin line, to the point
                 Row {
@@ -394,11 +467,12 @@ Scope {
                     font.pixelSize: Theme.textSm
                     wrapMode: Text.WordWrap
                 }
+                // Jordan: "We should be able to just sort the dead pixel, not half"
                 PhoneChoice {
-                    visible: damage.tool === "line"
-                    name: "Line"
+                    visible: damage.zones.length > 0
+                    name: "Lose"
                     width: parent.width
-                    options: [ { id: "clear", name: "Keep clear of it" }, { id: "beside", name: damage.lines.length > 0 && damage.lines[damage.lines.length - 1].y > DisplaySafeArea.screenH / 2 ? "Only above it" : "Only below it" } ]
+                    options: [ { id: "clear", name: "Just what is marked" }, { id: "beside", name: "All beside the good part" } ]
                     chosen: damage.lineChoice
                     onPicked: id => { damage.lineChoice = id; damage.weigh(); }
                 }

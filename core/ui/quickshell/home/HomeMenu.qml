@@ -37,7 +37,7 @@ Item {
     }
     visible: false
     function show(key, x, y) {
-        menu.key = key; menu.spotX = x; menu.spotY = y;
+        menu.key = key; menu.spotX = x + menu.home.pageX; menu.spotY = y + menu.home.pageY;
         menu.sizes = false; menu.at = 0;
         menu.visible = true;
         list.forceActiveFocus();
@@ -76,7 +76,7 @@ Item {
         width: Math.min(menu.width - Theme.space4, Theme.phone ? 260 : 220)
         height: rowsCol.height + Theme.space2
         x: Math.max(Theme.space2, Math.min(menu.width - width - Theme.space2, menu.spotX - width / 2))
-        y: Math.max(Theme.space2, Math.min(menu.height - height - Theme.space2, menu.spotY + Theme.space3))
+        y: Math.max(menu.home.overTop + Theme.space2, Math.min(menu.height - menu.home.overBottom - height - Theme.space2, menu.spotY + Theme.space3))
         radius: Theme.menuRadius(Theme.radiusLg)
         color: Theme.sheetBg
         border.width: 1

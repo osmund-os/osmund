@@ -243,6 +243,16 @@ def test_terminals_with_a_program_stay_awake():
         p.wait()
 
 
+def test_help_from_the_lock_screen():
+    """Anyone holding the phone can call for help: only these numbers, and not with one press."""
+    page = (REPO / "core/ui/quickshell/overlays/PhoneEmergency.qml").read_text()
+    lock = (REPO / "core/ui/quickshell/overlays/PhoneLock.qml").read_text()
+    session = (REPO / "core/ui/quickshell/phone-session.qml").read_text()
+    assert set(re.findall(r'(?:number: |called\()"(\d+)"', page)) == {"999", "112", "111", "101"}
+    assert 'text: "Emergency"' in lock and "onClicked: lockRoot.helpOpen = true" in lock
+    assert 'onEmergency: number => link.dial(number, "")' in session
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):

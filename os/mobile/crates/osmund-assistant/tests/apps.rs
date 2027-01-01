@@ -858,7 +858,40 @@ impl Phone {
         let s = self.state();
         let w = self.world.lock().unwrap();
         assert!(w.faults.is_empty(), "{:?}", w.faults);
+        drop(w);
+        self.measure();
         s
+    }
+
+    /// With MEASURE set: what the assistant itself used so far, and how long its last task took.
+    fn measure(&self) {
+        if std::env::var_os("MEASURE").is_none() {
+            return;
+        }
+        let id = self.kids.last().unwrap().id();
+        let stat = fs::read_to_string(format!("/proc/{id}/stat")).unwrap();
+        let n: Vec<u64> = stat
+            .rsplit(')')
+            .next()
+            .unwrap()
+            .split(' ')
+            .map(|n| n.parse().unwrap_or(0))
+            .collect();
+        let most = fs::read_to_string(format!("/proc/{id}/status")).unwrap();
+        let most = most
+            .lines()
+            .find(|l| l.starts_with("VmHWM"))
+            .unwrap_or("")
+            .to_string();
+        let t = self.ask(&json!({"cmd": "tasks"}))["tasks"][0].clone();
+        println!(
+            "MEASURED {}: {} ticks of processor, {most}, {} steps, {} questions, {} s",
+            t["request"],
+            n[12] + n[13],
+            t["steps"].as_array().map_or(0, Vec::len),
+            t["turns"],
+            t["seconds"]
+        );
     }
 
     fn posts(&self, path: &str) -> Vec<String> {

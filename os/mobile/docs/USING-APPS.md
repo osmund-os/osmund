@@ -84,7 +84,16 @@ Worked out from the sizes of our own requests and the published prices. **No rea
 
 ## Measurements
 
-MEASURED
+On a laptop that was busy with other work, **not on the phone**, where all of it will be slower. Time that the AI thinks is not in here; a pretend one answers at once.
+
+| | |
+| :-- | :-- |
+| The assistant itself, a whole task | 0.2 to 1.5 s of processor time, 17 to 40 MB of memory at most |
+| A step: act, wait until the app stops moving, look again | 1 to 4 s |
+| Reading a page's names | 0.05 to 0.3 s; 1 to 3 s for a whole page with 40 things for sale |
+| A picture of the whole screen, and making it small | 0.1 to 0.15 s each |
+| Waking Firefox | 0.1 to 0.3 s |
+| Firefox once it speaks, one run with and one without | nothing extra while still or scrolling; about half as much processor again to load a page; no more memory that could be told from the noise |
 
 ## Another compositor
 
