@@ -245,7 +245,7 @@ def query_live_monitors() -> list[dict[str, object]]:
     if not os.environ.get("HYPRLAND_INSTANCE_SIGNATURE") or not shutil.which("hyprctl"):
         return []
     try:
-        r = subprocess.run(["hyprctl", "-j", "monitors", "all"], capture_output=True, text=True, timeout=1.0)
+        r = subprocess.run(["hyprctl", "-j", "monitors", "all"], capture_output=True, text=True, timeout=5.0)   # a busy computer is not one without screens
         data = json.loads(r.stdout or "[]")
         return data if isinstance(data, list) else []
     except Exception:
@@ -302,7 +302,7 @@ def hot_apply_live(display: str, top: int, bottom: int, left: int, right: int) -
             keywords = [first] if first else []
             keywords.append(f"{target},addreserved,{top},{bottom},{left},{right}")
             results = [
-                subprocess.run(["hyprctl", "keyword", "monitor", k], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=1.0, check=False)
+                subprocess.run(["hyprctl", "keyword", "monitor", k], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5.0, check=False)
                 for k in keywords
             ]
             applied["hyprland"] = all(r.returncode == 0 for r in results)

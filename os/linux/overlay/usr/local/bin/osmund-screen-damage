@@ -131,6 +131,35 @@ def apply(output: str, insets: dict) -> None:
     raise Refused("The compositor did not take it.")
 
 
+def place_lock_screen(store: dict) -> None:
+    """Puts the middle of the lock screen in the largest part with no mark in it at all: a password box may not lose a
+    corner, also where windows are allowed round a mark. hyprlock has one place for every screen, so the first damaged
+    one that is on decides. It measures in real pixels, upwards."""
+    x = y = 0
+    for m in sa.query_live_monitors():
+        entry = saved_entry(store, str(m.get("name") or ""))
+        w, h = sa.live_dimensions_for(str(m.get("name") or ""))
+        if not w or not h:
+            continue
+        part = part_of({**entry, "choice": "beside"}, str(m["name"]), w, h)
+        r, scale = part["rect"], float(m.get("scale") or 1.0)
+        x = round((r["x"] + r["width"] / 2 - w / 2) * scale)
+        y = round((h / 2 - r["y"] - r["height"] / 2) * scale)
+        if x or y:
+            break
+    conf = sa.config_home() / "hypr/hyprlock.conf"
+    try:
+        own = conf.read_text(encoding="utf-8")
+    except OSError:
+        own = "lock_x"
+    if (x or y) and "lock_x" not in own and "/hypr/hyprlock.conf" not in own:
+        print("osmund-screen-damage: you have your own lock screen settings (~/.config/hypr/hyprlock.conf), so it was not moved.",
+              file=sys.stderr)
+        x = y = 0
+    sa.atomic_write(sa.config_home() / "osmund/lock-place.conf",
+                    f"# Written by osmund-screen-damage: how far the lock screen is moved from the middle, in pixels.\n$lock_x = {x}\n$lock_y = {y}\n")
+
+
 def commit(store: dict, output: str, entry: dict, size: tuple[int, int] | None = None) -> None:
     """Keeps an entry with the margins that follow from it, and applies it."""
     width, height = size or size_now(output)
@@ -144,6 +173,7 @@ def commit(store: dict, output: str, entry: dict, size: tuple[int, int] | None =
         store["monitors"].pop(output, None)
     save(store)
     sa.sync_monitors_conf(store["monitors"])
+    place_lock_screen(store)
     apply(output, part["insets"])
 
 
@@ -246,6 +276,7 @@ def cmd_reset(output: str) -> None:
     store["monitors"].pop(output, None)
     save(store)
     sa.sync_monitors_conf(store["monitors"])
+    place_lock_screen(store)
     apply(output, dict.fromkeys(EDGES, 0))
 
 

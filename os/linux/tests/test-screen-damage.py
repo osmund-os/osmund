@@ -87,7 +87,11 @@ class ScreenDamage(unittest.TestCase):
         self.assertEqual(s["displays"][0]["note"], "keep me")
         self.assertNotIn("trying", s["displays"][0])
         self.assertIn("addreserved, 0, 0, 150, 0", (self.t / "hypr/monitors.conf").read_text())
+        # 75 logical pixels to the right of the middle, in real pixels at 1.25x
+        place = self.t / "osmund/lock-place.conf"
+        self.assertIn("$lock_x = 94\n$lock_y = 0\n", place.read_text())
         self.run_tool("toggle")
+        self.assertIn("$lock_x = 0\n$lock_y = 0\n", place.read_text())
         self.assertEqual((self.left(), self.store()["displays"][0]["enabled"]), (0, False))
         self.run_tool("toggle", "eDP-1")
         self.assertEqual(self.left(), 150)
