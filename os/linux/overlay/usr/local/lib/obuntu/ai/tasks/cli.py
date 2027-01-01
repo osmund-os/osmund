@@ -397,35 +397,37 @@ def diff(tid: str) -> dict[str, Any]:
         raise Error(str(e)) from None
     return {"sandbox": d.get("sandbox", False), "path": d.get("path"), "truncated": d.get("truncated", False),
             "files": [{"path": f["path"], "status": f["status"], "add": f["add"], "del": f["del"],
-                       "patch": f["patch"]} for f in d.get("files", [])], **({"error": d["error"]} if d.get("error") else {})}
+                       "patch": f["patch"]} for f in d.get("files", [])], "id": d.get("id"), **({"error": d["error"]} if d.get("error") else {})}
 
 
-def apply(tid: str) -> dict[str, Any]:
-    t = _get(tid)
-    if t.get("status") in store.RUNNING and store.supervisor_alive(t):
-        raise Error("wait for the thread to finish (or stop it) before applying")
-    try:
-        n = sbx.apply(t.get("workspace") or {})
-    except sbx.SandboxError as e:
-        raise Error(str(e)) from None
-    store.add_event(t, "diff", f"Applied {n} changed file{'s' if n != 1 else ''} to {t['workspace']['root']}",
-                    applied=n)
-    t["needs_user"] = None
-    store.save(t)
+def apply(tid: str, seen: str | None = None) -> dict[str, Any]:
+    with store.lock():          # no AI starts in the copy until this is done
+        t = _get(tid)
+        if t.get("status") in store.RUNNING and store.supervisor_alive(t):
+            raise Error("wait for the thread to finish (or stop it) before applying")
+        try:
+            n = sbx.apply(t.get("workspace") or {}, seen)
+        except sbx.SandboxError as e:
+            raise Error(str(e)) from None
+        store.add_event(t, "diff", f"Applied {n} changed file{'s' if n != 1 else ''} to {t['workspace']['root']}",
+                        applied=n)
+        t["needs_user"] = None
+        store.save(t)
     return {"applied": n, "root": t["workspace"]["root"]}
 
 
 def discard(tid: str) -> dict[str, Any]:
-    t = _get(tid)
-    if t.get("status") in store.RUNNING and store.supervisor_alive(t):
-        raise Error("stop the thread before discarding its changes")
-    try:
-        sbx.discard(t.get("workspace") or {})
-    except sbx.SandboxError as e:
-        raise Error(str(e)) from None
-    store.add_event(t, "diff", "Discarded the sandbox changes", discarded=True)
-    t["needs_user"] = None
-    store.save(t)
+    with store.lock():
+        t = _get(tid)
+        if t.get("status") in store.RUNNING and store.supervisor_alive(t):
+            raise Error("stop the thread before discarding its changes")
+        try:
+            sbx.discard(t.get("workspace") or {})
+        except sbx.SandboxError as e:
+            raise Error(str(e)) from None
+        store.add_event(t, "diff", "Discarded the sandbox changes", discarded=True)
+        t["needs_user"] = None
+        store.save(t)
     return {"discarded": True}
 
 
@@ -450,9 +452,8 @@ def prune(keep: int = MAX_KEEP) -> None:
     for t in store.all_tasks()[keep:]:
         if t.get("status") in store.ACTIVE or any(orchestra.is_active(k) for k in idx.get(t["id"], [])):
             continue
-        with contextlib.suppress(Exception):
-            if sbx.diff(t.get("workspace") or {}, max_patch=0).get("files"):
-                continue                     # never throw away unapplied work
+        if sbx.has_changes(t.get("workspace") or {}):
+            continue                         # never throw away unapplied work
         with contextlib.suppress(Exception):
             delete(t["id"])
 
@@ -572,6 +573,8 @@ def main(argv: list[str] | None = None) -> int:
     for name in ("stop", "apply", "discard", "delete"):
         x = sub.add_parser(name, aliases=["remove"] if name == "delete" else [])
         x.add_argument("id")
+        if name == "apply":
+            x.add_argument("--seen", metavar="ID", help="the id of the diff you looked at: anything else is refused")
         x.add_argument("--json", action="store_true")
     dg = sub.add_parser("delegate", aliases=["spawn-child"], help="Start a sub-thread of a thread")
     dg.add_argument("id")
@@ -691,7 +694,7 @@ def main(argv: list[str] | None = None) -> int:
         elif cmd == "stop":
             emit({"ok": True, "status": stop(a.id).get("status")})
         elif cmd == "apply":
-            emit({"ok": True, **apply(a.id)})
+            emit({"ok": True, **apply(a.id, a.seen)})
         elif cmd == "discard":
             emit({"ok": True, **discard(a.id)})
         elif cmd in ("delete", "remove"):

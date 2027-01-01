@@ -68,7 +68,10 @@ jobs:
             gir1.2-glib-2.0 \
             perl \
             openssl \
+            bubblewrap \
             curl
+          # Ubuntu lets only programs with an AppArmor profile make namespaces; this machine is thrown away after
+          sudo sysctl -q kernel.apparmor_restrict_unprivileged_userns=0 || true
 
       - name: Verify shared core themes manifest parity
         run: python3 core/scripts/generate-themes.py --check
