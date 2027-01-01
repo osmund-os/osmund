@@ -15,6 +15,15 @@ import "GridModel.js" as G
 import "Cases.js" as Cases
 ShellRoot { Component.onCompleted: { const bad = Cases.check(G); console.log("home-grid " + (bad.length ? "FAIL\n  " + bad.join("\n  ") : "PASS")); Qt.quit(); } }
 Q
-env -u WAYLAND_DISPLAY -u DISPLAY XDG_RUNTIME_DIR="$T" HOME="$T" XDG_CONFIG_HOME="$T" XDG_CACHE_HOME="$T" QT_QPA_PLATFORM=offscreen \
-    timeout 20 "$QS" ${OSMUND_QS:+--headless --max-frames 3} -p "$T/shell.qml" > "$T/log" 2>&1
-if grep -q "home-grid PASS" "$T/log"; then echo "PASS: home grid rules in $(basename "$QS")"; else echo "FAIL: home grid rules in $(basename "$QS")"; tail -20 "$T/log"; exit 1; fi
+run() { env -u WAYLAND_DISPLAY -u DISPLAY XDG_RUNTIME_DIR="$T" HOME="$T" XDG_CONFIG_HOME="$T" XDG_CACHE_HOME="$T" QT_QPA_PLATFORM=offscreen OSMUND_FORM= timeout 30 "$QS" "$@" > "$T/log" 2>&1; }
+ok() { if grep -q "$1 PASS" "$T/log"; then echo "PASS: $2 in $(basename "$QS")"; else echo "FAIL: $2 in $(basename "$QS")"; tail -20 "$T/log"; exit 1; fi; }
+run ${OSMUND_QS:+--headless --max-frames 3} -p "$T/shell.qml"
+ok "home-grid" "home grid rules"
+
+# Real grids: two screens that share the file
+cp -r "$HERE/../../../core/ui/quickshell" "$T/two"
+cp "$HERE/home-grid-screens.qml" "$T/two/shell.qml"
+mkdir -p "$T/osmund"
+echo '{"schema":"osmund.home-grid/v1","phone":{"screens":{"osmund":{"items":[{"key":"t1","kind":"app","id":"a","page":0,"x":0,"y":0,"w":1,"h":1},{"key":"t2","kind":"app","id":"b","page":0,"x":3,"y":2,"w":1,"h":1}]}}}}' > "$T/osmund/home-grid.json"
+run ${OSMUND_QS:+--headless --max-frames 400000000} -p "$T/two/shell.qml"
+ok "home-grid screens" "two screens' home grids"
