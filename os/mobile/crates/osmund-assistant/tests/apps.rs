@@ -1565,14 +1565,14 @@ fn off_is_off() {
 /// The whole of it, with the shell people will see and a finger on its own buttons.
 #[test]
 fn with_the_real_shell() {
-    whole_task("shell", "", 972, 22);
+    whole_task("shell", "", 925, 22);
 }
 
 /// The same on a screen whose lower half is broken: the questions, the bar and Stop are in the upper half.
 #[test]
 fn with_the_real_shell_on_a_broken_screen() {
     let area = r#"{"displays":[{"output":"DSI-1","enabled":true,"insets":{},"dead_zones":[{"x":0,"y":520,"width":480,"height":520}]}]}"#;
-    whole_task("broken", area, 452, 22);
+    whole_task("broken", area, 405, 22);
 }
 
 fn whole_task(name: &str, area: &str, yes: i32, bar: i32) {

@@ -9,7 +9,9 @@ Rectangle {
     property var assist: null          // PhoneAssist
     readonly property bool yours: !!bar.assist && bar.assist.yours !== ""
     color: Theme.c.surface
+    // The assistant can't see this, or it could press its own Stop
     Accessible.ignored: true
+    readonly property var presses: [take, stop]
     Rectangle { x: 14; anchors.verticalCenter: parent.verticalCenter; width: 10; height: 10; radius: 5; color: bar.yours ? Theme.c.green : Theme.c.cyan }
     readonly property int takeW: bar.width < 420 ? 96 : 118
     readonly property int stopW: bar.width < 420 ? 68 : 90

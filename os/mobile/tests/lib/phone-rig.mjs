@@ -25,13 +25,16 @@ const PROBE = `    IpcHandler { target: "t"
             else if (p === "pin") lockPanel.pinOpen = true;
             else if (p === "assist") root.assistOpen = true;
             else if (p === "sign") { root.assistOpen = false; root.assistBusy = true; root.assistSign = "Reading"; }
+            else if (p === "using") { root.assistOpen = false; root.assistBusy = true; root.assistWorking = true; root.assistUsing = true; helper.sign = "Tapping \u201cShow more of these\u201d"; }
+            else if (p === "yours") { look("using"); helper.yours = "You touched the screen, so I stopped"; root.assistYours = true; }
             else if (p === "keys") { root.keysCalled = true; }
             else if (p === "lock") root.locked = true;
-            else if (p === "none") { root.sheet = null; root.volumeBar = ""; root.volumeAll = false; root.hudText = ""; root.assistBusy = false; root.assistOpen = false; root.keysCalled = false; root.panel = ""; }
+            else if (p === "none") { root.sheet = null; root.volumeBar = ""; root.volumeAll = false; root.hudText = ""; root.assistBusy = false; root.assistUsing = false; root.assistYours = false; root.assistWorking = false; root.assistOpen = false; root.keysCalled = false; root.panel = ""; }
             return "ok";
         }
         function mark(): string { root.panel = ""; damage.start(); return "ok"; }
         function flip(): string { damage.flip(); return "ok"; }
+        function presses(): string { return JSON.stringify(usingBar.presses.map(b => ({ x: DisplaySafeArea.left + b.x, y: usingWin.margins.top + b.y, w: b.width, h: b.height }))); }
         function asking(): string { return String(damage.asking); }
         function zones(): string { return damage.zones.map(z => [z.x, z.y, z.width, z.height].join(" ")).join("; "); }
         function keysCut(): string { return String(keys.cells.filter(c => c.y + c.h > keys.height).length); }

@@ -56,6 +56,18 @@ async function places(shell, sway, style, name) {
     for (const panel of ["shade", "settings", "apps", "recents", "dialer", "messages", "contacts", "clock", "files", "about", "assistant", "tailscale", "camera"]) { p.call("go", panel); await look(panel); }
     p.call("go", "");
     for (const l of ["power", "volume", "volumes", "hud", "assist", "sign"]) { p.call("look", l); await look(l); p.call("look", "none"); }
+    // The assistant using an app: Stop and the way to take over are as tall as the bar they are in
+    for (const l of ["using", "yours"]) {
+      p.call("look", l);
+      await look(l, 600);
+      const two = JSON.parse(p.call("presses"));
+      assert.equal(two.length, 2);
+      for (const n of two) {
+        assert.ok(inside(n, area.good) && n.w >= 60 && n.h >= 44, `${l}: ${JSON.stringify(n)}`);
+        if (area.line) assert.ok(n.y >= area.line[1] || n.y + n.h <= area.line[0], "clear of the line: " + JSON.stringify(n));
+      }
+      p.call("look", "none");
+    }
     p.ringing(); must(await look("ringing"), area, "call-answer", "call-decline", "call-silence");
     p.talking(); must(await look("call"), area, "call-end", "call-mute", "call-keypad");
     p.press("call-keypad"); must(await look("call-keypad"), area, "call-end", "key-5", "key-#");

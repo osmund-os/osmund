@@ -990,6 +990,7 @@ ShellRoot {
     // While it uses an app: a bar where the status bar was, and a frame around the app that touches go through. Both
     // in the good part of the screen, as Stop has to be seen and pressed
     PanelWindow {
+        id: usingWin
         visible: root.usingShown
         anchors { top: true; left: true; right: true }
         margins { top: DisplaySafeArea.top + DisplaySafeArea.clearOf(0, 0, DisplaySafeArea.partW, Theme.phoneBarH); left: DisplaySafeArea.left; right: DisplaySafeArea.right }
@@ -998,7 +999,7 @@ ShellRoot {
         WlrLayershell.namespace: "osmund-phone-assistant-bar"
         WlrLayershell.layer: WlrLayer.Overlay
         color: Theme.c.surface
-        PhoneAssistantBar { anchors.fill: parent; assist: root.assist }
+        PhoneAssistantBar { id: usingBar; anchors.fill: parent; assist: root.assist }
     }
     Variants {
         model: ["top", "bottom", "left", "right"]
