@@ -22,6 +22,8 @@ Item {
     property var ways: ({ phone: [], computer: [], projects: [], first: { provider: "", model: "", account: "", effort: "" }, first_label: "", first_model: "", plans: true, screen: false, rules: [] })
     property var tray: ({ files: [], ids: [], busy: false, note: "" })
     property var setup: null
+    property var changes: null         // what a thread on the computer changed
+    signal linesCame(var part)
     signal rowsOpened(var rows)
     signal rowsCame(int from, var rows)
     signal said(string text)
@@ -50,6 +52,8 @@ Item {
         else if (k === "ways") { link.ways = e; link.loaded = true; }
         else if (k === "tray") link.tray = e;
         else if (k === "setup") link.setup = e.setup;
+        else if (k === "changes") link.changes = e;
+        else if (k === "lines") link.linesCame(e);
         else if (k === "say") link.said(e.text);
     }
 }

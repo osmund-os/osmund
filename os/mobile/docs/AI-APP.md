@@ -25,6 +25,18 @@ Threads are in the hub's format, with the types of `osmund-ai-core`. The rules f
 
 "Keep threads on this phone" off: new threads are only in memory. Deleting a thread deletes its folder, its rules and its sub-threads. Flash storage may keep old blocks until they are used again; the phone's encryption is what protects those.
 
+## Changes of a thread on the computer
+
+A thread that waits has "See changes". It shows every file with what was added and removed, the ones that can run something first, and each opens to its lines. The page is `PhoneAiChanges.qml`; `changes.rs` reads the patches and decides what can be pressed.
+
+- **Apply** is there only when all of it arrived and could be read, this phone may answer, and the computer doesn't want it done at the desk. Otherwise the reason is in its place. It sends the id of what was shown. If the changes are different by then, nothing is applied: the new ones are shown, and it asks again.
+- **Discard** asks once. It also works for changes that can't be shown.
+- With "Answer needs you" off on the computer, this phone may only look, and the page says so.
+- If the line breaks while applying, the page says that it isn't known whether it was done.
+- A patch is someone else's words: plain text, with hidden characters written out (`⟨U+202E⟩`). It is kept in memory only, and no AI on the phone gets it.
+
+`CHANGES=1 os/mobile/tests/test-phone-ai.sh …` goes through all of this with a pretend computer, and with `HALF=1` on half a screen.
+
 ## What an AI may do
 
 An answer may end in one action, in a block marked with a word that is made up for each thread. So no file, page or message can contain one that counts. It then goes through `gate.rs` like everything else: the same cards, which no program can press, and the same log. Once a thread has a file, a picture, picked text or the screen in it, everything it wants to change is asked about, for as long as the thread lasts. A sub-thread hands that on to its parent.

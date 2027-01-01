@@ -25,7 +25,31 @@ fn main() {
     );
     std::fs::write(at.join("link-port"), c.port.to_string()).expect("a file");
     std::fs::write(at.join("port"), port.to_string()).expect("a file");
+    // FOLDER/changes says what the first thread changed, and may be another word later: d1, d2, desk or runs, and
+    // "look" after it when this phone may only look
+    let mut was = String::new();
     loop {
-        std::thread::park();
+        let now = std::fs::read_to_string(at.join("changes")).unwrap_or_default();
+        if now != was {
+            let mut d = c.desk.lock().expect("the desk");
+            let kind = now.split_whitespace().next().unwrap_or("d1");
+            d.answer = !now.contains("look");
+            d.diff = pretend::changes(kind);
+            match kind {
+                "desk" => d.diff["at_desk"] = json!("The project has settings of an editor that run its files, so apply these at the computer."),
+                "runs" => d.diff["files"][1]["runs"] = json!(true),
+                "odd" => d.diff["files"][0]["patch"] = json!("--- a/x\n+++ b/x\n@@ -1,2 +1,2 @@\n-if admin {\n+if admin\u{202e} // \u{200b}checked {\n\tgo();  \n"),
+                _ => {}
+            }
+            if let Some(t) = d.threads.first_mut() {
+                t.summary.needs_user = serde_json::from_value(json!(
+                    "3 files changed in the sandbox: review, then Apply or Discard"
+                ))
+                .expect("words");
+                t.summary.sandbox = serde_json::from_value(json!(true)).expect("a sandbox");
+            }
+            was = now;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
     }
 }

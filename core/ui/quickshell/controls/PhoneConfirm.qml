@@ -6,6 +6,7 @@ Rectangle {
     id: sheet
     property string question: ""
     property string yes: "Delete"
+    property string no: "Keep"
     signal confirmed()
     signal cancelled()
     objectName: "confirm"
@@ -35,7 +36,7 @@ Rectangle {
         anchors.bottom: parent.bottom
         anchors.bottomMargin: Theme.space4
         spacing: Theme.space2
-        ObButton { semanticId: "confirm-no"; width: Math.floor((sheet.width - 2 * Theme.space4 - Theme.space2) / 2); text: "Keep"; onClicked: sheet.cancelled() }
+        ObButton { semanticId: "confirm-no"; width: Math.floor((sheet.width - 2 * Theme.space4 - Theme.space2) / 2); text: sheet.no; onClicked: sheet.cancelled() }
         ObButton { semanticId: "confirm-yes"; height: Theme.controlH; width: Math.floor((sheet.width - 2 * Theme.space4 - Theme.space2) / 2); kind: "danger"; text: sheet.yes; onClicked: sheet.confirmed() }
     }
 }

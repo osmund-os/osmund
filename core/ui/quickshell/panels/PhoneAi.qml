@@ -66,6 +66,8 @@ Item {
     onShownChanged: {
         if (!app.shown) { picker.end(); app.typing = false; app.sheet = null; return; }
         link.ask("ways");
+        // They can be others by now
+        if (changes.visible) changes.look();
         // How wide letters are, before the first words come
         if (Theme.words) for (const f of ["r", "b", "s"]) Theme.words.learn(f, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 .,:;!?'\"()[]/+-=*&%£$#@_<>|\u2019\u2018\u201c\u201d\u2022\u2013\u2026\u00b0\u00e9");
     }
@@ -97,6 +99,7 @@ Item {
         if (app.sheet) { app.sheet = null; return true; }
         if (app.sure) { app.sure = null; return true; }
         if (app.picking) { app.picking = false; return true; }
+        if (changes.goBack()) return true;
         if (rules.visible) { rules.open = false; return true; }
         if (app.typing) { app.typing = false; return true; }
         if (app.subFor !== "") { app.subFor = ""; return true; }
@@ -171,12 +174,13 @@ Item {
         // One that waits for a yes at the computer can only be looked at from here
         const shut = app.remote && !!t.needs && link.pc.answer === false;
         const items = [{ id: "rename", name: "Rename", icon: "edit" }, { id: "group", name: t.group ? "Group: " + t.group : "Put in a group", icon: "folder" }];
+        if (app.remote && !!t.needs) items.unshift({ id: "changes", name: "See changes", icon: "words" });
         if (!shut) items.push({ id: "sub", name: "Start a sub-thread", icon: "branch" });
         // On the computer a phone only sets the rules of threads it started. The rest can be read in the thread
         if (!app.remote || t.ours === true) items.push({ id: "rules", name: "Rules for this thread", icon: "words" });
         if (t.group && !app.remote) items.push({ id: "grouprules", name: "Rules for " + t.group, icon: "words" });
         if (!shut) { items.push(t.archived ? { id: "unsettle", name: "Back to the list", icon: "undo" } : { id: "settle", name: "Settle: done with it", icon: "check" }); items.push({ id: "delete", name: "Delete", icon: "trash", danger: true }); }
-        app.sheet = { title: t.title, what: "thread", thread: t, items: items, note: shut ? "Its changes wait for you at your computer. Apply or discard them there; then it can be settled or deleted." : "" };
+        app.sheet = { title: t.title, what: "thread", thread: t, items: items, note: shut ? "Its changes wait for you. You can look at them here. Once they are applied or discarded, it can be settled or deleted." : "" };
     }
     function sheetChosen(id) {
         const s = app.sheet, place = app.remote ? "computer" : "phone";
@@ -190,7 +194,8 @@ Item {
         }
         if (s.what === "project") { app.project = id === "none" ? "" : id; return; }
         const t = s.thread;
-        if (id === "rename") app.form_({ id: "rename", title: "Rename", value: t.title, kind: "text", most: 80, thread: t.id });
+        if (id === "changes") app.seeChanges(t.id);
+        else if (id === "rename") app.form_({ id: "rename", title: "Rename", value: t.title, kind: "text", most: 80, thread: t.id });
         else if (id === "group") app.form_({ id: "group", title: "Group", note: "Threads with the same group stand together, and can have rules of their own. Leave it empty to take it out.", value: t.group || "", hint: "Holiday", most: 60, thread: t.id });
         else if (id === "sub") { if (link.head.id !== t.id) app.open(t.id, app.remote); app.startSub(t.id); }
         else if (id === "rules") app.rulesFor("thread", t.id, t.title);
@@ -198,6 +203,7 @@ Item {
         else if (id === "delete") app.sure = { words: "Delete “" + t.title + "” for good" + (t.kids && (t.kids.length || t.kids) > 0 ? ", with its sub-threads" : "") + (app.remote ? "? It goes from your computer too." : "? Its files go too."), yes: "Delete", what: "delete", more: { id: t.id, place: place } };
         else link.ask(id, { id: t.id, place: place });
     }
+    function seeChanges(id) { app.typing = false; changes.open(id); }
     function rulesFor(scope, target, name) {
         const known = link.head.id === target || scope === "group" ? (link.head.rules || []).find(r => r.scope === scope && r.target === target) : null, all = app.remote ? null : link.ways.rules.find(r => r.scope === scope && r.target === target);
         const was = known || all;
@@ -329,7 +335,8 @@ Item {
                 spacing: Theme.space2
                 Repeater {
                     model: {
-                        const h = link.head, out = [{ id: "model", name: app.modelName + (app.remote ? "" : app.local ? " · local" : ""), icon: "spark" }];
+                        const h = link.head, out = h.changes === true && !app.fresh ? [{ id: "changes", name: "See changes", icon: "words" }] : [];
+                        out.push({ id: "model", name: app.modelName + (app.remote ? "" : app.local ? " · local" : ""), icon: "spark" });
                         if (app.fresh) {
                             if (app.remote) out.push({ id: "project", name: app.project === "" ? (link.pc.no_project ? "No project" : "Choose a project") : app.project.split("/").pop(), icon: "folder" });
                             return out;
@@ -350,7 +357,7 @@ Item {
                         width: Math.min(230, chipText.implicitWidth + 46)
                         height: 48
                         color: "transparent"
-                        Rectangle { y: 6; width: parent.width; height: 36; radius: 18; color: chipMa.pressed ? Theme.alpha(Theme.c.accent, Theme.pressAlpha) : Theme.c.surface; border.width: 1; border.color: Theme.c.border }
+                        Rectangle { y: 6; width: parent.width; height: 36; radius: 18; color: chipMa.pressed ? Theme.alpha(Theme.c.accent, Theme.pressAlpha) : chip.modelData.id === "changes" ? Theme.alpha(Theme.c.accent, Theme.selectedAlpha) : Theme.c.surface; border.width: chip.modelData.id === "changes" ? 2 : 1; border.color: chip.modelData.id === "changes" ? Theme.focusRing : Theme.c.border }
                         Glyph { x: 12; y: 15; name: chip.modelData.icon; size: 18; ink: Theme.c.muted }
                         Text { id: chipText; x: 35; y: 14; width: Math.min(implicitWidth, chip.width - 46); elide: Text.ElideRight; text: chip.modelData.name; textFormat: Text.PlainText; color: Theme.c.fg; font.family: Theme.font; font.pixelSize: Theme.textMd; font.weight: Font.Medium }
                         MouseArea { id: chipMa; anchors.fill: parent; onClicked: app.chip(chip.modelData.id) }
@@ -518,7 +525,8 @@ Item {
     function neverMind() { if (app.editing) box.text = ""; app.subFor = ""; app.editing = false; link.ask("untray", { id: "" }); }
     function openPicker() { app.typing = false; app.picking = true; if (!app.remote) link.ask("ways", { find: true }); }
     function chip(id) {
-        if (id === "model" && app.blocked !== "") app.said(app.blocked);
+        if (id === "changes") app.seeChanges(link.head.id);
+        else if (id === "model" && app.blocked !== "") app.said(app.blocked);
         else if (id === "model") { app.pickFor = app.fresh ? "new" : "thread"; app.openPicker(); }
         else if (id === "project") app.sheet = { title: "Which project", what: "project", items: (link.pc.no_project ? [{ id: "none", name: "No project", icon: "chat" }] : []).concat(link.ways.projects.slice(0, 9).map(p => ({ id: p.path, name: p.name, icon: "folder" }))), note: link.ways.projects.length === 0 && !link.pc.no_project ? "This phone may not use any project yet. Add some in Phone companion, on your computer." : "" };
         else if (id === "parent") app.open(link.head.parent.id, app.remote);
@@ -624,9 +632,28 @@ Item {
         onCloseRequested: app.picking = false
     }
 
+    // ================= What a thread on the computer changed
+    PhoneAiChanges {
+        id: changes
+        anchors.fill: parent
+        link: link_
+        onApplyRequested: (id, files, project) => app.sure = { words: "Apply " + (files === 1 ? "this changed file" : "these " + files + " changed files") + (project !== "" ? " to " + project : "") + " on your computer?", yes: "Apply", no: "Not yet", what: "apply", more: { id: changes.thread, seen: id } }
+        onDiscardRequested: app.sure = { words: "Throw these changes away? The project stays as it was, and what the thread did is lost.", yes: "Discard", what: "discard", more: { id: changes.thread } }
+        onCloseRequested: changes.close()
+    }
+    Connections {
+        target: link
+        function onChangesChanged() {
+            const c = link.changes, s = app.sure;
+            // Done: there is nothing left to look at. And a question about other changes than those on the page is no question
+            if (changes.visible && c !== null && c.thread === "") changes.thread = "";
+            if (s !== null && s.what === "apply" && (c === null || c.id !== s.more.seen || !c.apply)) app.sure = null;
+        }
+    }
+
     TouchKeyboard {
         id: keys
-        visible: app.typing && !app.picking && form.ask === null && (app.page === "list" || app.page === "thread") && app.sheet === null && app.sure === null && !rules.visible
+        visible: app.typing && !changes.visible && !app.picking && form.ask === null && (app.page === "list" || app.page === "thread") && app.sheet === null && app.sure === null && !rules.visible
         anchors.left: parent.left
         anchors.right: parent.right
         anchors.bottom: parent.bottom
@@ -664,6 +691,7 @@ Item {
         visible: app.sure !== null
         question: app.sure ? app.sure.words : ""
         yes: app.sure ? app.sure.yes : ""
+        no: app.sure && app.sure.no ? app.sure.no : "Keep"
         onConfirmed: { const s = app.sure; app.sure = null; link.ask(s.what, s.more); if (s.what === "delete") app.page = "list"; }
         onCancelled: app.sure = null
     }

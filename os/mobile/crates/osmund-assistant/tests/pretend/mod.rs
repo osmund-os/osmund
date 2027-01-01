@@ -423,14 +423,18 @@ fn serve(mut s: TcpStream, desk: &Arc<Mutex<Desk>>, id: &p256::SecretKey, public
             tell(&mut s, ok(json!({"upload": format!("up{n}")})));
         }
         Request::Watch { .. } => {
-            let mut at = desk.lock().unwrap().told.len();
+            let (mut at, may) = {
+                let d = desk.lock().unwrap();
+                (d.told.len(), d.answer)
+            };
             tell(&mut s, json!({"ok": true, "data": {}}));
             tell(&mut s, json!({"cursor": {}}));
             loop {
                 sleep(Duration::from_millis(30));
                 let new = {
                     let d = desk.lock().unwrap();
-                    if d.gone || d.revoked {
+                    // As the real one: a change of what the phone may do ends the line
+                    if d.gone || d.revoked || d.answer != may {
                         return;
                     }
                     let v = d.told[at..].to_vec();

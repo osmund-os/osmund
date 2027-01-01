@@ -5,6 +5,30 @@ ai() { ask "{\"cmd\":\"ai\",$1}"; }
 first() { ai '"do":"list"' | grep -oE '"id":"[^"]*"' | head -1 | cut -d'"' -f4; }
 card() { grep -oE '"id":[0-9]+' "$d/run/assistant.json" | head -1 | cut -d: -f2; }
 
+# ---- With CHANGES=1: what a thread on the computer changed
+if [[ -n "${CHANGES:-}" ]]; then
+  h="${HALF:+half-}"; say() { echo "$1" > "$d/servers/changes"; sleep 0.3; }
+  t go ai; sees "the computer is there" '"pc":"on"'
+  [[ -n "${HALF:-}" ]] && { a="$(t at)"; a="${a#*\"tall\":}"; a="${a%%,*}"; (( a > 300 && a <= 520 )) && ok "it is on half a screen" || no "half a screen: it is $a high"; }
+  press place-computer; sleep 0.5; press ai-row-1231-shed-roof; sleep 1.2; shot "${h}50-thread"
+  press ai-chip-changes; sees "its changes are shown" '"step":"ready","id":"d1","apply":false,"discard":false'; shot "${h}51-look-only"
+  say "d1"; t back; sees "Back puts them away" '"changes":""'
+  # The switch on the computer ends the line, and the next one knows
+  kill -0 "$pretendpid"; ask '{"cmd":"locked","on":false}' > /dev/null
+  t go ""; sleep 1; t go ai
+  for _ in $(seq 60); do press_quiet ai-chip-changes; [[ "$(t at)" == *'"apply":true'* ]] && break; t back; sleep 1; done
+  sees "and now they can be applied" '"apply":true,"discard":true'; shot "${h}52-changes"
+  press ai-change-0; sees "a file opens to its lines" '"lineCount":12'; shot "${h}53-file"
+  press ai-tool-after; sees "and the next one" '"file":1'; press ai-back; sees "Back goes to the files" '"file":-1'; press ai-change-2; sees "words in it stay words" '"file":2'; shot "${h}54-words"; t back
+  press ai-apply; sees "applying asks first" '"sure":"Apply these 3 changed files to shed'; shot "${h}55-sure"
+  say "d2"; press confirm-yes; sees "other changes are shown, and nothing is applied" '"id":"d2","apply":true,"discard":true,"note":"The changes are different now'; shot "${h}56-different"
+  say "runs"; press ai-tool-look; sees "one that can run something" '"id":"runs","apply":false,"discard":true'; shot "${h}57-runs"
+  say "odd"; press ai-tool-look; sees "hidden signs" '"id":"odd"'; press ai-change-0; sleep 0.6; shot "${h}58-odd"; t back
+  say "desk"; press ai-tool-look; sees "for the desk only" '"id":"desk","apply":false,"discard":true'; shot "${h}59-desk"
+  press ai-discard; sees "discarding asks once" '"sure":"Throw these changes away'; press confirm-yes; sees "and then they are gone" '"changes":""'; shot "${h}60-gone"
+  say "d3"; press_quiet ai-chip-changes; t go ""; sleep 0.5; t go ai; sleep 1.5; t back; t back; sees "the keyboard and Back are as elsewhere" '"page":"list"'
+  return 0
+fi
 # ---- With PAIRED=1: the threads on a computer, and nothing else
 if [[ -n "${PAIRED:-}" ]]; then
   t go ai; sees "a paired phone needs no setting up" '"page":"list"'
