@@ -6,9 +6,9 @@
 # Turning ANY telemetry ON requires passing a big explicit warning gate.
 set -euo pipefail
 
-if [[ -f /usr/local/lib/obuntu/sh/common.sh ]]; then
+if [[ -f /usr/local/lib/osmund/sh/common.sh ]]; then
   # shellcheck source=/dev/null
-  source /usr/local/lib/obuntu/sh/common.sh
+  source /usr/local/lib/osmund/sh/common.sh
 fi
 
 RED=$'\033[1;31m'
@@ -18,7 +18,7 @@ DIM=$'\033[2m'
 BLD=$'\033[1m'
 RST=$'\033[0m'
 
-PRIV_CONF="/etc/obuntu/privacy.conf"
+PRIV_CONF="/etc/osmund/privacy.conf"
 APT_PIN="/etc/apt/preferences.d/99-obuntu-no-telemetry"
 APPORT_DEF="/etc/default/apport"
 MOTD_DEF="/etc/default/motd-news"
@@ -128,7 +128,7 @@ state_cli() {
 }
 
 state_ai() {
-  if [[ -f /etc/obuntu/ai-policy.toml ]] && grep -qE '^allow_cloud_providers\s*=\s*false' /etc/obuntu/ai-policy.toml 2>/dev/null; then
+  if [[ -f /etc/osmund/ai-policy.toml ]] && grep -qE '^allow_cloud_providers\s*=\s*false' /etc/osmund/ai-policy.toml 2>/dev/null; then
     echo 1
   else
     echo 0
@@ -136,7 +136,7 @@ state_ai() {
 }
 
 write_state_conf() {
-  mkdir -p /etc/obuntu
+  mkdir -p /etc/osmund
   cat > "$PRIV_CONF" <<EOF
 # Obuntu Privacy Policy State (managed by obuntu-privacy)
 CANONICAL_TELEMETRY=$( [[ "$(state_canonical policy)" == "1" ]] && echo off || echo on )
@@ -545,7 +545,7 @@ cmd_toggle() {
 CAM_MOD="uvcvideo"
 CAM_STATE="/run/obuntu-camera-off"          # USB devices we switched off (root-owned, cleared on boot)
 FW_CAM="/sys/class/firmware-attributes/dell-wmi-sysman/attributes/Camera"
-CAM_KEEP="/etc/obuntu/camera-off"           # "keep off after a restart" (udev rule 70-obuntu-camera-off)
+CAM_KEEP="/etc/osmund/camera-off"           # "keep off after a restart" (udev rule 70-obuntu-camera-off)
 export PATH="$PATH:/usr/sbin:/sbin"         # lsmod/modprobe live there; GUI sessions often lack it
 
 as_root() {

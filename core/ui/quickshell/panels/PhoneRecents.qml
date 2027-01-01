@@ -100,7 +100,7 @@ Item {
         anchors.bottom: parent.bottom
         anchors.bottomMargin: 24
         text: "Close all"
-        onClicked: for (const a of recents.apps) recents.close(a.id)
+        onClicked: { for (const a of recents.apps) recents.close(a.id); }
     }
 
     Text { visible: Theme.phoneOsmund; x: 20; y: 14; text: "Open apps"; color: Theme.c.fg; font.family: Theme.font; font.pixelSize: 26; font.weight: Font.Bold }

@@ -23,7 +23,7 @@ from typing import Any, Callable
 from ai import fixer as fx
 
 OBUNTU = "obuntu-os/obuntu"
-MANAGED = pathlib.Path("/etc/obuntu/managed/ai.json")
+MANAGED = pathlib.Path("/etc/osmund/managed/ai.json")
 MAX_FILES, MAX_LINES = 8, 300
 NOTE = "PULL_REQUEST_DRAFT.md"
 REPO = re.compile(r"github\.com[/:]([A-Za-z0-9][A-Za-z0-9-]{0,38})/([A-Za-z0-9._-]{1,100}?)(?:\.git)?(?:[/\s?#]|$)")

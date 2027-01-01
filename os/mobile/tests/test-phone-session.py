@@ -8,8 +8,10 @@ import io
 import json
 import pathlib
 import re
+import struct
 import subprocess
 import tempfile
+import time
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 REPO = ROOT.parents[1]
@@ -36,6 +38,34 @@ def test_buttons():
         keys.toggle_screen()
         assert not read()["screen_off"] and read()["seq"] > first["seq"]
         assert keys.STATE.stat().st_ino == inode, "the shell watches this file, so it must not be replaced"
+
+
+def test_buttons_answer_a_question():
+    keys = load("osmund-mobile-keys")
+    with tempfile.TemporaryDirectory() as tmp:
+        keys.PHONE_RUNTIME = tmp
+        ask = pathlib.Path(tmp) / "ask.json"
+        assert not keys.asked(), "no question"
+        for text, yes in ((json.dumps({"until": (time.time() + 5) * 1000}), True), (json.dumps({"until": 0}), False), ("{", False), ("[]", False), ('{"until": "x"}', False),
+                          (json.dumps({"until": (time.time() + 3600) * 1000}), False)):
+            ask.write_text(text)
+            assert keys.asked() == yes, text
+        ask.write_text(json.dumps({"until": (time.time() + 5) * 1000}))
+        keys.state["screen_off"] = True
+        assert not keys.asked(), "a dark screen asks nothing: the power button lights it"
+        keys.state["screen_off"] = False
+
+
+def test_every_window_is_in_the_good_part():
+    session = (REPO / "core/ui/quickshell/phone-session.qml").read_text()
+    windows = session.split("PanelWindow {")[1:]
+    assert len(windows) > 15
+    for w in windows:
+        name = re.search(r'namespace: "([\w-]+)"', w).group(1)
+        margins = re.search(r"margins \{(.*)\}", w[:w.index("namespace")])
+        assert margins, f"{name} has no margins, so it could lie on a broken part"
+        sides = set(re.findall(r"(top|bottom|left|right): (?:DisplaySafeArea|root\.pageLift)", margins.group(1)))
+        assert len(sides) >= 2, name
 
 
 def test_joined_network_is_marked():
@@ -167,6 +197,46 @@ def test_files():
     # The phone's own partitions can't be mounted with what the owner may do
     rules = (OVERLAY / "etc/polkit-1/rules.d/52-osmund-mobile-drives.rules").read_text()
     assert "filesystem-mount-system" not in rules
+
+def test_taps():
+    """The signals this phone's screen really sends: fingers with a number, and never BTN_TOUCH."""
+    keys = load("osmund-mobile-keys")
+    done = (0, 0, 0)
+    slot, finger, across, down = 0x2f, 0x39, 0x35, 0x36
+
+    def run(*steps):
+        taps = keys.Taps()
+        return [taps.feed(b"".join(struct.pack(keys.EVENT_FMT, 0, 0, *(e if e is done else (3, *e))) for e in events), when)
+                for when, *events in steps]
+
+    def tap(y, held=0.1):
+        return (0, (finger, 5), (across, 700), (down, y), done), (held, (finger, -1), done)
+
+    assert run(*tap(1500)) == [False, True]
+    assert run(*tap(1500, 0.6)) == [False, False], "a hold is no tap"
+    assert run(*tap(3050)) == [False, False], "the bar is not the app"
+    assert run(tap(900)[0], (0.1, (down, 1400), done), (0.2, (finger, -1), done))[-1] is False, "a swipe is no tap"
+    assert run(*tap(1500), (1, (finger, 6), done), (1.1, (finger, -1), done))[-1] is True, "the same place is not said again"
+    assert not any(run(tap(900)[0], (0.05, (slot, 1), (finger, 6), done), (0.1, (finger, -1), done), (0.15, (slot, 0), (finger, -1), done))), "two fingers are no tap"
+
+
+
+def test_terminals_with_a_program_stay_awake():
+    """What an app started is found without the kernel's children list, which the phone doesn't have."""
+    apps = load("phone-apps")
+    p = subprocess.Popen(["sh", "-c", "sleep 20 & wait"])
+    try:
+        for _ in range(50):
+            names = [apps.name_of(k) for k in apps.children(p.pid)]
+            if names == ["sleep"]:
+                break
+            time.sleep(0.05)
+        assert names == ["sleep"], names
+        assert apps.busy(p.pid, "foot") == "sleep"
+    finally:
+        for k in apps.children(p.pid):
+            subprocess.run(["kill", str(k)], check=False)
+        p.wait()
 
 
 if __name__ == "__main__":

@@ -1,7 +1,7 @@
 [Unit]
 Description=Obuntu LAPS: rotate the local admin password and escrow it (Experimental)
 Documentation=file:///usr/share/doc/obuntu/ENTERPRISE.md
-ConditionPathExists=/etc/obuntu/enterprise/laps.json
+ConditionPathExists=/etc/osmund/enterprise/laps.json
 Wants=network-online.target
 After=network-online.target
 

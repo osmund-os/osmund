@@ -31,7 +31,7 @@ FILES = {"/etc/os-release": 'PRETTY_NAME="Obuntu Test 26.04"\n', "/proc/uptime":
 if SC != "none":
     FILES["/run/obuntu/diagnostics.json"] = json.dumps({"timestamp": iso(30), "ce_status": "ATTENTION", "checks": CHECKS})
 if SC == "cloud":
-    FILES["/etc/obuntu/directory/server.json"] = json.dumps({"domain": "example.test", "org": "Example Ltd"})
+    FILES["/etc/osmund/directory/server.json"] = json.dumps({"domain": "example.test", "org": "Example Ltd"})
 FILES["/var/run/reboot-required"] = ""
 
 

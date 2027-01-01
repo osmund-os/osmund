@@ -9,7 +9,7 @@ fail() { echo "  [FAIL] $*" >&2; exit 1; }
 command -v jq >/dev/null || fail "jq is needed"
 mkdir -p "${WORK}/bin" "${WORK}/cfg/obuntu"
 # Private copies of the /tmp state paths, so the real session is never touched
-sed "s#/tmp/obuntu-awake#${WORK}/awake#g; s#^source /usr/local/lib/obuntu#source ${ROOT_DIR}/overlay/usr/local/lib/obuntu#; s#^is_on_ac() {#is_on_ac() { [[ -e ${WORK}/ac ]]; return; #" \
+sed "s#/tmp/obuntu-awake#${WORK}/awake#g; s#^source /usr/local/lib/osmund#source ${ROOT_DIR}/overlay/usr/local/lib/obuntu#; s#^is_on_ac() {#is_on_ac() { [[ -e ${WORK}/ac ]]; return; #" \
   "${ROOT_DIR}/overlay/usr/local/bin/obuntu-awake" > "${WORK}/bin/obuntu-awake"
 fake() { printf '#!/bin/bash\n%s\n' "$2" > "${WORK}/bin/$1"; chmod +x "${WORK}/bin/$1"; }
 chmod +x "${WORK}/bin/obuntu-awake"

@@ -7,7 +7,7 @@
 #   obuntu-osd fine-steps [on|off|toggle|status]     1% brightness steps instead of 5%
 # Pop-ups replace each other and stay out of the notification history.
 set -euo pipefail
-_COMMON_SH="/usr/local/lib/obuntu/sh/common.sh"
+_COMMON_SH="/usr/local/lib/osmund/sh/common.sh"
 [[ -f "$_COMMON_SH" ]] || _COMMON_SH="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/lib/obuntu/sh/common.sh"
 # shellcheck source=/dev/null
 source "$_COMMON_SH"

@@ -152,16 +152,16 @@ POLICY_DEFAULT = {"enabled": True, "allow_wine": True, "allow_vm": True, "allow_
 
 def load_policy() -> dict:
     """Effective organisation policy for Windows apps, from the managed layer (world-readable, root-owned):
-         /etc/obuntu/managed/windows-apps.json   {"org": "...", "windows_apps": {...}}  (its own file, no other file needed)
-         /etc/obuntu/managed/policy.json         settings.windows_apps, once the policy schema carries that section
+         /etc/osmund/managed/windows-apps.json   {"org": "...", "windows_apps": {...}}  (its own file, no other file needed)
+         /etc/osmund/managed/policy.json         settings.windows_apps, once the policy schema carries that section
        [windows_apps]  enabled, allow_wine, allow_vm, allow_own_installers (bool), allowed_apps / blocked_apps (list of
        app ids or globs; allowed empty = any), backends (table: app id -> auto|wine|vm|native).
        Fails closed: a managed file that exists but cannot be read turns Windows apps off."""
     pol = json.loads(json.dumps(POLICY_DEFAULT))
     pol.update(managed=False, org="", error="")
     found = []
-    for rel, getter in (("/etc/obuntu/managed/policy.json", lambda d: (d.get("settings") or {}).get("windows_apps")),
-                        ("/etc/obuntu/managed/windows-apps.json", lambda d: d.get("windows_apps", d))):
+    for rel, getter in (("/etc/osmund/managed/policy.json", lambda d: (d.get("settings") or {}).get("windows_apps")),
+                        ("/etc/osmund/managed/windows-apps.json", lambda d: d.get("windows_apps", d))):
         p = sysp(rel)
         if not p.exists():
             continue
@@ -245,11 +245,11 @@ def store_allowed(policy: dict, app_id: str = "", winget_id: str = "") -> tuple[
 # --------------------------------------------------------------------------- catalog
 
 def _catalog_files() -> list[pathlib.Path]:
-    files = [sysp("/usr/share/obuntu/winapp/catalog.json")]
+    files = [sysp("/usr/share/osmund/winapp/catalog.json")]
     here = pathlib.Path(__file__).resolve().parents[4] / "share" / "obuntu" / "winapp" / "catalog.json"
     if not files[0].exists() and here.exists():
         files = [here]
-    d = sysp("/etc/obuntu/winapps/catalog.d")
+    d = sysp("/etc/osmund/winapps/catalog.d")
     if d.is_dir():
         files += sorted(d.glob("*.json"))
     return files
@@ -562,7 +562,7 @@ def extract_icon(exe: pathlib.Path, app_id: str) -> str:
 
 def say_error(title: str, body: str = "") -> None:
     """An error in Obuntu's notifier; clicking it offers Ask AI, and Obuntu Doctor keeps a quiet record."""
-    common = "/usr/local/lib/obuntu/sh/common.sh"
+    common = "/usr/local/lib/osmund/sh/common.sh"
     if os.path.exists(common) and not os.environ.get("OBUNTU_TESTING"):
         subprocess.run(["bash", "-c", f'source {common}; obuntu_notify "$1" "$2" critical obuntu-winapp', "x", title, body],
                        capture_output=True, timeout=30)

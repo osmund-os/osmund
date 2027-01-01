@@ -158,12 +158,12 @@ Item {
         border.color: Theme.yellowText
         Text { id: wrong; x: 14; y: 12; width: parent.width - 28; wrapMode: Text.WordWrap; text: msgs.note !== "" ? msgs.note : msgs.problem; color: Theme.yellowText; font.family: Theme.font; font.pixelSize: Theme.textMd }
     }
-    readonly property int top: banner.visible ? banner.y + banner.height + Theme.space2 : 65
+    readonly property int roomTop: banner.visible ? banner.y + banner.height + Theme.space2 : 65
 
     // ---- Conversations
     PhoneRowList {
         visible: msgs.page === "threads"
-        y: msgs.top
+        y: msgs.roomTop
         width: parent.width
         height: parent.height - y
         rows: msgs.comms ? msgs.comms.threads.map(t => ({ key: "thread-" + t.key, number: t.key, title: t.name, letter: /[A-Za-z]/.test(t.name.charAt(0)) ? t.name.charAt(0).toUpperCase() : "", glyph: /[A-Za-z]/.test(t.name.charAt(0)) ? "" : "user",
@@ -195,7 +195,7 @@ Item {
     // ---- Who to write to
     PhoneRowList {
         visible: msgs.page === "new"
-        y: msgs.top
+        y: msgs.roomTop
         width: parent.width
         height: parent.height - y - 64 - (keys.visible ? keys.height : 0)
         rows: {
@@ -234,7 +234,7 @@ Item {
     Flickable {
         id: flick
         visible: msgs.page === "thread"
-        y: msgs.top
+        y: msgs.roomTop
         width: parent.width
         height: parent.height - y - foot.height - (keys.visible ? keys.height : 0)
         contentHeight: picker.still ? 0 : bubbles.height + 24

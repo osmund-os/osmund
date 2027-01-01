@@ -22,7 +22,7 @@ hits="$(grep -rnE '(^|[^-])\bqs( |", ")ipc' "$ROOT/overlay" "$ROOT/tools/vm/gues
 # may pop up a notification; with no device the row is hidden ("present" fails)
 T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
 mkdir -p "$T/bin" "$T/run"
-sed "s|/usr/local/lib/obuntu/sh/common.sh|$ROOT/overlay/usr/local/lib/obuntu/sh/common.sh|" "$B/obuntu-input" > "$T/obuntu-input"
+sed "s|/usr/local/lib/osmund/sh/common.sh|$ROOT/overlay/usr/local/lib/obuntu/sh/common.sh|" "$B/obuntu-input" > "$T/obuntu-input"
 printf '#!/bin/sh\necho "$*" >> "%s/notified"\n' "$T" > "$T/bin/notify-send"
 printf '#!/bin/sh\ncat "%s/devices.json"\n' "$T" > "$T/bin/hyprctl"
 chmod +x "$T/bin/"* "$T/obuntu-input"
@@ -86,7 +86,7 @@ if [ "\$1" = getoption ]; then v=\$(cat "$F/live" 2>/dev/null); [ -n "\$v" ] && 
 exit 0
 SH
 chmod +x "$F/bin/hyprctl"
-sed "s|/usr/local/lib/obuntu/sh/common.sh|$ROOT/overlay/usr/local/lib/obuntu/sh/common.sh|" "$B/obuntu-input" > "$F/bin/obuntu-input"; chmod +x "$F/bin/obuntu-input"
+sed "s|/usr/local/lib/osmund/sh/common.sh|$ROOT/overlay/usr/local/lib/obuntu/sh/common.sh|" "$B/obuntu-input" > "$F/bin/obuntu-input"; chmod +x "$F/bin/obuntu-input"
 fenv() { env PATH="$F/bin:/usr/bin:/bin" XDG_RUNTIME_DIR="$T/run" XDG_CONFIG_HOME="$F/cfg" HOME="$F" "$@"; }
 echo 1 > "$F/live"
 [[ "$(fenv obuntu-input focus status)" == mouse ]] && ok "focus status reads Hyprland (1 = follow the mouse)" || bad "focus status"
@@ -127,7 +127,7 @@ SP="$T/speed"; mkdir -p "$SP"
 printf '#!/bin/sh\necho 3125000\n' > "$SP/curl"
 printf '#!/bin/sh\necho "{\\"ok\\": true, \\"ms\\": 12.0}"\n' > "$SP/obuntu-netinfo"
 chmod +x "$SP/curl" "$SP/obuntu-netinfo"
-sed "s|/usr/local/lib/obuntu/sh/common.sh|$ROOT/overlay/usr/local/lib/obuntu/sh/common.sh|" "$B/obuntu-speedtest" > "$SP/obuntu-speedtest"
+sed "s|/usr/local/lib/osmund/sh/common.sh|$ROOT/overlay/usr/local/lib/obuntu/sh/common.sh|" "$B/obuntu-speedtest" > "$SP/obuntu-speedtest"
 out="$(env PATH="$SP:/usr/bin:/bin" HOME="$T" bash "$SP/obuntu-speedtest" network --plain 2>&1)"; rc=$?
 [[ $rc -eq 0 && "$out" == *"Ping: 12 ms"* && "$out" == *"Download: 25.0 Mbit/s"* && "$out" == *"Upload: 25.0 Mbit/s"* && "$out" == *"100%"* ]] \
   && ok "speed test prints ping, download and upload" || bad "speed test: rc=$rc $out"

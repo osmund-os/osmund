@@ -21,7 +21,7 @@ import sys
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[2]
 CORE_ROOT = REPO_ROOT / "core"
 QUICKSHELL_DIR = CORE_ROOT / "ui" / "quickshell"
-EXPECTED_QML_COUNT = 158
+EXPECTED_QML_COUNT = 162
 LEGACY_HEX_TOKENS = (
     "#0b0e14",
     "#0b0f17",
@@ -144,6 +144,10 @@ def validate_quickshell(admiralty: dict[str, str]) -> list[str]:
     qml_files = sorted(QUICKSHELL_DIR.rglob("*.qml"))
     if len(qml_files) != EXPECTED_QML_COUNT:
         errors.append(f"expected {EXPECTED_QML_COUNT} QML files, found {len(qml_files)}")
+    # The Rust contract test keeps the same number
+    contract = pathlib.Path(__file__).resolve().parents[1] / "crates/osmund-core/tests/cross_os_contracts.rs"
+    if f"count_qml_files(&quickshell_dir), {EXPECTED_QML_COUNT})" not in contract.read_text(encoding="utf-8"):
+        errors.append(f"{contract.name} expects another number of QML files than {EXPECTED_QML_COUNT}")
 
     for qml in qml_files:
         text = qml.read_text(encoding="utf-8")

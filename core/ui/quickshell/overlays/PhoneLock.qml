@@ -134,25 +134,26 @@ Item {
 
     PhoneBackdrop {
         anchors.fill: parent
-        timeText: Theme.phoneOsmund ? lockRoot.timeText : ""
+        timeText: Theme.phoneOsmund && !(DisplaySafeArea.low && lockRoot.pinOpen) ? lockRoot.timeText : ""
         dateText: Theme.phoneOsmund ? lockRoot.dateText : ""
     }
     Rectangle { visible: lockRoot.pinOpen && !Theme.phoneOsmund; anchors.fill: parent; color: Theme.alpha(Theme.c.bg, 0.5) }
     // iOS: the date over one bold line. Android: the date on the left, hours over minutes.
     Column {
         visible: Theme.phoneIos && !lockRoot.pinOpen
+        id: iosClock
         width: parent.width
-        y: 84
+        y: DisplaySafeArea.beside(84, height, 24, lockRoot.height)
         spacing: -6
         Text { width: parent.width; horizontalAlignment: Text.AlignHCenter; text: lockRoot.dateText; color: Theme.c.fg; font.family: Theme.font; font.pixelSize: 22; font.weight: Font.DemiBold }
         Text { width: parent.width; horizontalAlignment: Text.AlignHCenter; text: lockRoot.timeText; color: Theme.c.fg; font.family: Theme.font; font.pixelSize: 118; font.weight: Font.Bold }
     }
-    Text { visible: Theme.phoneAndroid && !lockRoot.pinOpen; x: 28; y: 72; text: Qt.formatDate(new Date(), "ddd, d MMM") + (lockRoot.dateText === "" ? " " : ""); color: Theme.c.fg; font.family: Theme.font; font.pixelSize: Theme.textXl }
+    Text { visible: Theme.phoneAndroid && !lockRoot.pinOpen; x: 28; y: DisplaySafeArea.beside(72, height, 24, lockRoot.height); text: Qt.formatDate(new Date(), "ddd, d MMM") + (lockRoot.dateText === "" ? " " : ""); color: Theme.c.fg; font.family: Theme.font; font.pixelSize: Theme.textXl }
     Column {
         visible: Theme.phoneAndroid && !lockRoot.pinOpen
         width: parent.width
-        y: 232
-        spacing: -60
+        y: DisplaySafeArea.low ? 136 : DisplaySafeArea.beside(232, height, 160, lockRoot.height)
+        spacing: DisplaySafeArea.low ? -34 : -60
         Repeater {
             model: 2
             delegate: Text {
@@ -162,23 +163,23 @@ Item {
                 text: lockRoot.timeText.split(":")[index] || ""
                 color: Theme.c.accent
                 font.family: Theme.font
-                font.pixelSize: 190
+                font.pixelSize: DisplaySafeArea.low ? 100 : 190
                 font.weight: Font.Medium
             }
         }
     }
     Row {
-        visible: lockRoot.nextAlarm !== ""
+        visible: lockRoot.nextAlarm !== "" && !(DisplaySafeArea.low && lockRoot.pinOpen)
         anchors.horizontalCenter: parent.horizontalCenter
-        y: Theme.phoneIos ? 262 : Theme.phoneAndroid ? 116 : 144
+        y: DisplaySafeArea.beside(Theme.phoneIos ? iosClock.y + 178 : Theme.phoneAndroid ? 116 : 144, 24, 24, lockRoot.height)
         spacing: Theme.space2
         Glyph { anchors.verticalCenter: parent.verticalCenter; name: "bell"; size: Theme.icon; ink: Theme.c.fg }
         Text { anchors.verticalCenter: parent.verticalCenter; text: lockRoot.nextAlarm; color: Theme.c.fg; font.family: Theme.font; font.pixelSize: Theme.text; Accessible.role: Accessible.StaticText; Accessible.name: "Next alarm " + text }
     }
     OsmundWordmark {
-        visible: Theme.phoneOsmund
+        visible: Theme.phoneOsmund && !DisplaySafeArea.low
         anchors.horizontalCenter: parent.horizontalCenter
-        y: 52
+        y: DisplaySafeArea.beside(52, 28, 0, lockRoot.height)
         size: 28
     }
 
@@ -194,24 +195,22 @@ Item {
     Text {
         visible: !lockRoot.pinOpen
         anchors.horizontalCenter: parent.horizontalCenter
-        anchors.bottom: parent.bottom
-        anchors.bottomMargin: Theme.phoneOsmund ? 56 : 32
+        y: DisplaySafeArea.beside(parent.height - height - (Theme.phoneOsmund ? 56 : 32), height, 0, parent.height)
         text: Theme.phoneIos ? "Swipe up to open" : "Swipe up to unlock"
         color: Theme.c.fg
         font.family: Theme.font
         font.pixelSize: Theme.phoneOsmund ? Theme.textLg : Theme.text
     }
     // iOS: torch and camera in the corners. The camera still asks for the PIN first.
-    PhoneRound { visible: Theme.phoneIos && !lockRoot.pinOpen; key: "lock-torch"; name: "Torch"; icon: "torch"; width: 60; x: 48; y: parent.height - 132; unlit: Theme.alpha(Theme.c.bg, 0.5); lit: "white"; on: lockRoot.torch; onPressed: lockRoot.flipTorch() }
-    PhoneRound { visible: Theme.phoneIos && !lockRoot.pinOpen; key: "lock-camera"; name: "Camera"; icon: "camera"; width: 60; x: parent.width - 108; y: parent.height - 132; unlit: Theme.alpha(Theme.c.bg, 0.5); onPressed: { lockRoot.after = "camera"; lockRoot.pinOpen = true; } }
+    PhoneRound { visible: Theme.phoneIos && !lockRoot.pinOpen; key: "lock-torch"; name: "Torch"; icon: "torch"; width: 60; x: 48; y: DisplaySafeArea.beside(parent.height - 132, 60, 0, parent.height); unlit: Theme.alpha(Theme.c.bg, 0.5); lit: "white"; on: lockRoot.torch; onPressed: lockRoot.flipTorch() }
+    PhoneRound { visible: Theme.phoneIos && !lockRoot.pinOpen; key: "lock-camera"; name: "Camera"; icon: "camera"; width: 60; x: parent.width - 108; y: DisplaySafeArea.beside(parent.height - 132, 60, 0, parent.height); unlit: Theme.alpha(Theme.c.bg, 0.5); onPressed: { lockRoot.after = "camera"; lockRoot.pinOpen = true; } }
     Rectangle { visible: Theme.phoneGestures; anchors.horizontalCenter: parent.horizontalCenter; y: parent.height - 14; width: 150; height: 5; radius: 2.5; color: Theme.c.fg }
 
     Column {
         visible: lockRoot.pinOpen
         anchors.horizontalCenter: parent.horizontalCenter
-        anchors.bottom: parent.bottom
-        anchors.bottomMargin: Theme.phoneIos ? 120 : 36
-        spacing: 18
+        y: DisplaySafeArea.beside(parent.height - height - (DisplaySafeArea.low ? 24 : Theme.phoneIos ? 120 : 36), height, 24, parent.height)
+        spacing: DisplaySafeArea.low ? 10 : 18
         Text {
             anchors.horizontalCenter: parent.horizontalCenter
             text: lockRoot.waitSeconds > 0 ? "Try again in " + lockRoot.waitSeconds + " s"
@@ -225,7 +224,7 @@ Item {
             font.weight: lockRoot.message !== "" || lockRoot.waitSeconds > 0 || lockRoot.lockdownActive ? Font.DemiBold : Font.Normal
         }
         Rectangle {
-            visible: lockRoot.fingerOn
+            visible: lockRoot.fingerOn && !DisplaySafeArea.low
             anchors.horizontalCenter: parent.horizontalCenter
             width: 64
             height: 64

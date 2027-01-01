@@ -10,7 +10,7 @@ request first. One of three things happens:
   none       S1 isn't installed / failed: exactly the old behaviour.
 
 All thresholds live in one place and are calibrated on held-out DEV data only (tools/bench/cascade_calibrate.py,
-never a benchmark); packaged defaults in /usr/share/obuntu/ai/cascade.json, per-user overrides in
+never a benchmark); packaged defaults in /usr/share/osmund/ai/cascade.json, per-user overrides in
 ~/.config/obuntu/cascade.json. A counter file shows how often each branch is taken.
 """
 from __future__ import annotations

@@ -26,7 +26,7 @@ import shutil
 import subprocess
 import sys
 
-_lib = pathlib.Path("/usr/local/lib/obuntu")
+_lib = pathlib.Path("/usr/local/lib/osmund")
 if not (_lib / "system/gpu_detect.py").is_file():  # running from a source checkout
     _lib = pathlib.Path(__file__).resolve().parent.parent / "lib/obuntu"
 sys.path.insert(0, str(_lib))

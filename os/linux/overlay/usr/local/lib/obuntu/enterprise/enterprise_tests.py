@@ -148,7 +148,7 @@ class PreflightTests(Root):
         self.assertEqual(checks["local-admin"]["status"], "fail")
 
     def test_already_joined_blocks(self):
-        self.f("/etc/obuntu/enterprise").mkdir(parents=True)
+        self.f("/etc/osmund/enterprise").mkdir(parents=True)
         self.f(oe.STATE).write_text(json.dumps({"kind": "ad", "domain": "old.example.com"}))
         checks = {c["id"]: c for c in oe.preflight(oe.validate_params("ad", AD), self.r, fake_probes())}
         self.assertEqual(checks["not-joined"]["status"], "fail")
@@ -351,7 +351,7 @@ class GreeterLastUserTests(unittest.TestCase):
             cls.greeter_bin = pathlib.Path("/usr/local/bin/obuntu-greeter")
         cls.greeter_qml = overlay_root / "usr/share/obuntu/greeter/greeter.qml"
         if not cls.greeter_qml.is_file():
-            cls.greeter_qml = pathlib.Path("/usr/share/obuntu/greeter/greeter.qml")
+            cls.greeter_qml = pathlib.Path("/usr/share/osmund/greeter/greeter.qml")
         lines = cls.greeter_bin.read_text().splitlines()
         body = []
         inside = False

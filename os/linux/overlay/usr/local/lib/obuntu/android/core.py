@@ -39,7 +39,7 @@ PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
 WAYDROID_REPO_URL = "https://repo.waydro.id"
 WAYDROID_KEY_URL = "https://repo.waydro.id/waydroid.gpg"
 WAYDROID_GPG_FPR = "7CE0331F71E0A238BB1002D70E406D181DCEE19C"
-VERIFY_GPG_SCRIPT = "/usr/local/lib/obuntu/sh/verify-gpg-key.sh"
+VERIFY_GPG_SCRIPT = "/usr/local/lib/osmund/sh/verify-gpg-key.sh"
 
 APT_KEYRING_FILE = "/usr/share/keyrings/waydroid.gpg"
 APT_SOURCES_FILE = "/etc/apt/sources.list.d/waydroid.sources"
@@ -161,7 +161,7 @@ def _extract_policy_sections(doc: dict, rel: str) -> list[dict]:
     """Pull Android-app policy dicts out of managed JSON files."""
     sections: list[dict] = []
     if rel.endswith("/ai.json"):
-        # /etc/obuntu/managed/ai.json may set top-level or nested allow_android_apps / android_apps
+        # /etc/osmund/managed/ai.json may set top-level or nested allow_android_apps / android_apps
         if isinstance(doc.get("android_apps"), dict):
             sections.append(doc["android_apps"])
         if isinstance(doc.get("allow_android_apps"), bool):
@@ -185,7 +185,7 @@ def _extract_policy_sections(doc: dict, rel: str) -> list[dict]:
         if isinstance(doc.get("allow_android_apps"), bool):
             sections.append({"allow_android_apps": doc["allow_android_apps"]})
     else:
-        # Dedicated /etc/obuntu/managed/android-apps.json
+        # Dedicated /etc/osmund/managed/android-apps.json
         sec = doc.get("android_apps") if isinstance(doc.get("android_apps"), dict) else doc
         if isinstance(sec, dict):
             sections.append(sec)
@@ -194,18 +194,18 @@ def _extract_policy_sections(doc: dict, rel: str) -> list[dict]:
 
 def load_policy() -> dict:
     """Effective enterprise policy for Android apps from root-owned managed files:
-      - /etc/obuntu/managed/policy.json         (settings.android_apps or settings.allow_android_apps)
-      - /etc/obuntu/managed/ai.json             (allow_android_apps / keys.allow_android_apps / android_apps)
-      - /etc/obuntu/managed/android-apps.json   (dedicated Android policy file)
+      - /etc/osmund/managed/policy.json         (settings.android_apps or settings.allow_android_apps)
+      - /etc/osmund/managed/ai.json             (allow_android_apps / keys.allow_android_apps / android_apps)
+      - /etc/osmund/managed/android-apps.json   (dedicated Android policy file)
     Fails closed: if any existing managed policy file is unreadable or malformed, Android apps are blocked.
     """
     pol = json.loads(json.dumps(POLICY_DEFAULT))
     pol.update(managed=False, org="", error="")
 
     sources = (
-        "/etc/obuntu/managed/policy.json",
-        "/etc/obuntu/managed/ai.json",
-        "/etc/obuntu/managed/android-apps.json",
+        "/etc/osmund/managed/policy.json",
+        "/etc/osmund/managed/ai.json",
+        "/etc/osmund/managed/android-apps.json",
     )
     for rel in sources:
         p = sysp(rel)
@@ -914,7 +914,7 @@ def build_doctor_checks(status: dict) -> list[dict]:
 # --------------------------------------------------------------------------- notifications & helpers
 
 def say_error(title: str, body: str = "") -> None:
-    common = "/usr/local/lib/obuntu/sh/common.sh"
+    common = "/usr/local/lib/osmund/sh/common.sh"
     if os.path.exists(common) and not os.environ.get("OBUNTU_TESTING"):
         subprocess.run(
             ["bash", "-c", f'source {common}; obuntu_notify "$1" "$2" critical obuntu-android', "x", title, body],

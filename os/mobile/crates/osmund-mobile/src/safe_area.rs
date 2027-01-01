@@ -22,8 +22,11 @@ pub const DISPLAY_SAFE_AREAS_REL_PATH: &str = ".config/osmund/display-safe-areas
 pub const DISPLAY_SAFE_AREAS_RUN_PATH: &str = "/run/osmund/display-safe-areas.json";
 /// Minimum usable logical mobile viewport dimensions (dp) enforced so a misconfigured
 /// safe area can never collapse the touch UI or lock screen into an unusable sliver.
-pub const MIN_HEALTHY_WIDTH_DP: u32 = 240;
-pub const MIN_HEALTHY_HEIGHT_DP: u32 = 320;
+pub const MIN_HEALTHY_WIDTH_DP: u32 = 320;
+pub const MIN_HEALTHY_HEIGHT_DP: u32 = 400;
+/// Smaller than this each way is a spot; lower than `LINE_DP` right across the screen is a line.
+const SPOT_DP: u32 = 48;
+const LINE_DP: u32 = 40;
 
 /// Edge insets in density-independent pixels (`dp`) reserved around the physical display perimeter.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -149,6 +152,10 @@ pub struct DisplaySafeArea {
     pub dead_zones: Vec<DeadZoneRect>,
     pub mask_oled_black: bool,
     pub auto_collapse_dead_zones: bool,
+    /// Give up one side of a thin line, instead of keeping the layout clear of it.
+    pub beside_lines: bool,
+    /// Taps in the black part are for getting around, instead of nothing.
+    pub touch_works: bool,
 }
 
 impl Default for DisplaySafeArea {
@@ -160,6 +167,8 @@ impl Default for DisplaySafeArea {
             dead_zones: Vec::new(),
             mask_oled_black: true,
             auto_collapse_dead_zones: true,
+            beside_lines: false,
+            touch_works: false,
         }
     }
 }
@@ -179,6 +188,8 @@ impl DisplaySafeArea {
             dead_zones: Vec::new(),
             mask_oled_black: true,
             auto_collapse_dead_zones: true,
+            beside_lines: false,
+            touch_works: false,
         }
     }
 
@@ -264,9 +275,9 @@ impl DisplaySafeArea {
     ///
     /// Guarantees:
     /// 1. When `enabled == false`, returns the full screen with zero insets.
-    /// 2. Applies explicit `EdgeInsets` and optionally collapses all intersecting `DeadZoneRect`s
-    ///    by choosing the largest unobstructed sub-rectangle (top/bottom/left/right carve) at each
-    ///    step so touch controls never sit under cracked glass or dead digitizer bands.
+    /// 2. Applies explicit `EdgeInsets`, then finds the largest rectangle with no `DeadZoneRect` in it.
+    ///    Small spots and thin lines stay inside it (see `kept_zones`) unless going round them costs
+    ///    less than a tenth of the screen. The same as GesturePhysics.js, tested with the same cases.
     /// 3. Never shrinks below `MIN_HEALTHY_WIDTH_DP × MIN_HEALTHY_HEIGHT_DP` (setting
     ///    `clamped_for_usability = true` if clamping was required).
     pub fn compute_healthy_viewport(&self, screen_w: u32, screen_h: u32) -> HealthyViewportRect {
@@ -312,50 +323,9 @@ impl DisplaySafeArea {
         let mut ry1 = h.saturating_sub(bottom_inset);
 
         if self.auto_collapse_dead_zones {
-            for dz in &self.dead_zones {
-                if dz.width == 0 || dz.height == 0 {
-                    continue;
-                }
-                let dz_x0 = dz.x;
-                let dz_y0 = dz.y;
-                let dz_x1 = dz.right().min(w);
-                let dz_y1 = dz.bottom().min(h);
-
-                // Skip dead zones that do not intersect the current healthy rect
-                if dz_x1 <= rx0 || dz_x0 >= rx1 || dz_y1 <= ry0 || dz_y0 >= ry1 {
-                    continue;
-                }
-
-                // Evaluate the 4 axis-aligned carves that exclude this dead zone while staying >= min size
-                let candidates = [
-                    (rx0, ry0, dz_x0.min(rx1), ry1), // Keep left of dead zone
-                    (dz_x1.max(rx0), ry0, rx1, ry1), // Keep right of dead zone
-                    (rx0, ry0, rx1, dz_y0.min(ry1)), // Keep above dead zone
-                    (rx0, dz_y1.max(ry0), rx1, ry1), // Keep below dead zone
-                ];
-
-                let mut best: Option<(u32, u32, u32, u32, u64)> = None;
-                for (cx0, cy0, cx1, cy1) in candidates {
-                    if cx1 > cx0 && cy1 > cy0 {
-                        let cw = cx1 - cx0;
-                        let ch = cy1 - cy0;
-                        if cw >= MIN_HEALTHY_WIDTH_DP && ch >= MIN_HEALTHY_HEIGHT_DP {
-                            let area = (cw as u64) * (ch as u64);
-                            if best.is_none_or(|b| area > b.4) {
-                                best = Some((cx0, cy0, cx1, cy1, area));
-                            }
-                        }
-                    }
-                }
-
-                if let Some((bx0, by0, bx1, by1, _)) = best {
-                    rx0 = bx0;
-                    ry0 = by0;
-                    rx1 = bx1;
-                    ry1 = by1;
-                } else {
-                    clamped = true;
-                }
+            match self.round_dead_zones((rx0, ry0, rx1, ry1), w, h).0 {
+                Some(best) => (rx0, ry0, rx1, ry1) = best,
+                None => clamped = true,
             }
         }
 
@@ -369,6 +339,86 @@ impl DisplaySafeArea {
             effective_insets: eff,
             clamped_for_usability: clamped,
         }
+    }
+
+    /// Spots and lines left inside the healthy rectangle, for the layout to keep clear of.
+    pub fn kept_zones(
+        &self,
+        screen_w: u32,
+        screen_h: u32,
+    ) -> Vec<(&'static str, u32, u32, u32, u32)> {
+        if !self.enabled || !self.auto_collapse_dead_zones {
+            return Vec::new();
+        }
+        let hv = self.compute_healthy_viewport(screen_w, screen_h);
+        let good = (hv.x, hv.y, hv.x + hv.width, hv.y + hv.height);
+        let (w, h) = (
+            screen_w.max(MIN_HEALTHY_WIDTH_DP),
+            screen_h.max(MIN_HEALTHY_HEIGHT_DP),
+        );
+        // From the insets again: what was cut off for a spot is not in the way of the next one
+        let insets = Self {
+            dead_zones: Vec::new(),
+            ..self.clone()
+        }
+        .compute_healthy_viewport(w, h);
+        let base = (
+            insets.x,
+            insets.y,
+            insets.x + insets.width,
+            insets.y + insets.height,
+        );
+        let kept = self.round_dead_zones(base, w, h).1;
+        kept.into_iter()
+            .filter(|(_, r)| r.2 > good.0 && r.0 < good.2 && r.3 > good.1 && r.1 < good.3)
+            .map(|(kind, r)| (kind, r.0, r.1, r.2 - r.0, r.3 - r.1))
+            .collect()
+    }
+
+    fn round_dead_zones(
+        &self,
+        base: Rect,
+        w: u32,
+        h: u32,
+    ) -> (Option<Rect>, Vec<(&'static str, Rect)>) {
+        let zones: Vec<Rect> = self
+            .dead_zones
+            .iter()
+            .map(|z| (z.x, z.y, z.right().min(w), z.bottom().min(h)))
+            .filter(|z| z.2 > z.0 && z.3 > z.1)
+            .collect();
+        let (mut must, mut small, mut kept) = (Vec::new(), Vec::new(), Vec::new());
+        for (r, parts) in dead_pieces(&zones) {
+            let (pw, ph) = (r.2 - r.0, r.3 - r.1);
+            let kind = if pw * 10 >= w * 9 && ph <= LINE_DP {
+                "line"
+            } else if ph * 10 >= h * 9 && pw <= LINE_DP {
+                "upright"
+            } else if pw <= SPOT_DP && ph <= SPOT_DP {
+                "spot"
+            } else {
+                ""
+            };
+            if kind.is_empty() || (kind != "spot" && self.beside_lines) {
+                must.extend(parts);
+            } else {
+                small.push((kind, r, parts));
+            }
+        }
+        let Some(mut best) = largest_clear(base, &must) else {
+            return (
+                None,
+                small.into_iter().map(|(kind, r, _)| (kind, r)).collect(),
+            );
+        };
+        for (kind, r, parts) in small {
+            let more: Vec<Rect> = must.iter().copied().chain(parts).collect();
+            match largest_clear(base, &more) {
+                Some(round) if area(round) * 10 >= area(best) * 9 => (best, must) = (round, more),
+                _ => kept.push((kind, r)),
+            }
+        }
+        (Some(best), kept)
     }
 
     /// Returns `true` if logical point `(px, py)` falls inside a masked edge inset or dead zone.
@@ -450,10 +500,12 @@ env = OSMUND_SAFE_AREA_DEAD_ZONES,{}\n",
         push_json_string(&mut out, &self.output);
         let _ = write!(
             out,
-            ",\n      \"enabled\": {},\n      \"mask_oled_black\": {},\n      \"auto_collapse_dead_zones\": {},\n      \"insets\": {{ \"top\": {}, \"bottom\": {}, \"left\": {}, \"right\": {} }},\n      \"dead_zones\": [",
+            ",\n      \"enabled\": {},\n      \"mask_oled_black\": {},\n      \"auto_collapse_dead_zones\": {},\n      \"line_choice\": \"{}\",\n      \"touch_works\": {},\n      \"insets\": {{ \"top\": {}, \"bottom\": {}, \"left\": {}, \"right\": {} }},\n      \"dead_zones\": [",
             self.enabled,
             self.mask_oled_black,
             self.auto_collapse_dead_zones,
+            if self.beside_lines { "beside" } else { "clear" },
+            self.touch_works,
             self.insets.top,
             self.insets.bottom,
             self.insets.left,
@@ -508,6 +560,8 @@ env = OSMUND_SAFE_AREA_DEAD_ZONES,{}\n",
         if let Some(auto) = extract_bool_field(scope, "auto_collapse_dead_zones") {
             area.auto_collapse_dead_zones = auto;
         }
+        area.beside_lines = extract_str_field(scope, "line_choice").as_deref() == Some("beside");
+        area.touch_works = extract_bool_field(scope, "touch_works") == Some(true);
 
         if let Some(insets_obj) = extract_field(scope, "insets") {
             area.insets = EdgeInsets {
@@ -580,6 +634,87 @@ env = OSMUND_SAFE_AREA_DEAD_ZONES,{}\n",
         })?;
         Self::from_json(&raw)
     }
+}
+
+/// Left, top, right, bottom.
+type Rect = (u32, u32, u32, u32);
+
+const fn area(r: Rect) -> u64 {
+    (r.2 - r.0) as u64 * (r.3 - r.1) as u64
+}
+
+/// Zones that touch are one piece: the box round it, and the zones in it.
+fn dead_pieces(zones: &[Rect]) -> Vec<(Rect, Vec<Rect>)> {
+    let mut pieces: Vec<(Rect, Vec<Rect>)> = Vec::new();
+    for &z in zones {
+        let (mut r, mut parts) = (z, vec![z]);
+        let mut rest = Vec::new();
+        for (q, theirs) in pieces {
+            if theirs
+                .iter()
+                .any(|o| o.0 <= z.2 && o.2 >= z.0 && o.1 <= z.3 && o.3 >= z.1)
+            {
+                r = (r.0.min(q.0), r.1.min(q.1), r.2.max(q.2), r.3.max(q.3));
+                parts.extend(theirs);
+            } else {
+                rest.push((q, theirs));
+            }
+        }
+        rest.push((r, parts));
+        pieces = rest;
+    }
+    pieces
+}
+
+/// The largest rectangle in `base` with none of the zones in it, or none when none is big enough to use.
+fn largest_clear(base: Rect, zones: &[Rect]) -> Option<Rect> {
+    let edges = |from: u32, to: u32, pick: fn(&Rect) -> [u32; 2]| {
+        let mut all: Vec<u32> = zones
+            .iter()
+            .flat_map(pick)
+            .filter(|v| *v > from && *v < to)
+            .chain([from, to])
+            .collect();
+        all.sort_unstable();
+        all.dedup();
+        all
+    };
+    let xs = edges(base.0, base.2, |z| [z.0, z.2]);
+    let ys = edges(base.1, base.3, |z| [z.1, z.3]);
+    // For each column: where the clear run that reaches this row began
+    let mut since = vec![base.1; xs.len().saturating_sub(1)];
+    let mut best: Option<Rect> = None;
+    for row in ys.windows(2) {
+        let bottom = row[1];
+        for z in zones.iter().filter(|z| z.1 < bottom && z.3 > row[0]) {
+            for (c, s) in since.iter_mut().enumerate() {
+                if z.0 < xs[c + 1] && z.2 > xs[c] {
+                    *s = bottom;
+                }
+            }
+        }
+        // Every rectangle that ends at this row and can't grow sideways
+        let mut open: Vec<(u32, u32)> = Vec::new();
+        for (c, &x) in xs.iter().enumerate() {
+            let now = since.get(c).copied().unwrap_or(bottom);
+            let mut from = x;
+            while let Some(&(left, top)) = open.last().filter(|o| o.1 < now) {
+                open.pop();
+                from = left;
+                let r = (left, top, x, bottom);
+                if x - left >= MIN_HEALTHY_WIDTH_DP
+                    && bottom - top >= MIN_HEALTHY_HEIGHT_DP
+                    && best.is_none_or(|b| area(r) > area(b))
+                {
+                    best = Some(r);
+                }
+            }
+            if now < bottom && open.last().is_none_or(|o| o.1 > now) {
+                open.push((from, now));
+            }
+        }
+    }
+    best
 }
 
 /// Parses a CLI `--dead-zone x,y,w,h[,label]` specification.
@@ -760,4 +895,62 @@ fn extract_objects_in_array(arr: &str) -> Vec<&str> {
         i = end;
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The cases GesturePhysics.js is tested with too.
+    #[test]
+    fn the_same_answer_as_the_shell() {
+        let cases = include_str!("../../../tests/safe-area-cases.json");
+        let numbers = |list: &str| -> Vec<u32> {
+            list.split(|c: char| !c.is_ascii_digit())
+                .filter_map(|n| n.parse().ok())
+                .collect()
+        };
+        let mut seen = 0;
+        for case in extract_objects_in_array(cases) {
+            let name = extract_str_field(case, "name").unwrap();
+            let zones = numbers(extract_field(case, "zones").unwrap());
+            let area = DisplaySafeArea {
+                dead_zones: zones
+                    .chunks(4)
+                    .map(|z| DeadZoneRect::new(z[0], z[1], z[2], z[3], ""))
+                    .collect(),
+                beside_lines: extract_bool_field(case, "beside") == Some(true),
+                ..Default::default()
+            };
+            let got = area.compute_healthy_viewport(480, 1040);
+            assert_eq!(
+                vec![got.x, got.y, got.width, got.height],
+                numbers(extract_field(case, "want").unwrap()),
+                "{name}"
+            );
+            assert_eq!(
+                got.clamped_for_usability,
+                extract_bool_field(case, "clamped") == Some(true),
+                "{name}"
+            );
+            let kept: Vec<String> = area
+                .kept_zones(480, 1040)
+                .iter()
+                .map(|k| format!("\"{}\"", k.0))
+                .collect();
+            assert_eq!(
+                format!("[{}]", kept.join(", ")),
+                extract_field(case, "kept").unwrap(),
+                "{name}"
+            );
+            // And it survives its own file
+            assert_eq!(
+                DisplaySafeArea::from_json(&area.render_json()).unwrap(),
+                area,
+                "{name}"
+            );
+            seen += 1;
+        }
+        assert!(seen > 10);
+    }
 }

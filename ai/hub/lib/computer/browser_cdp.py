@@ -884,7 +884,7 @@ def launch_cdp_browser(
          primary daily browser profile cookies isolated).
     """
     if not _cdp_policy_enabled():
-        return False, "Browser CDP disabled in /etc/obuntu/ai-policy.toml ([computer].browser_cdp = 'off')"
+        return False, "Browser CDP disabled in /etc/osmund/ai-policy.toml ([computer].browser_cdp = 'off')"
 
     existing = discover_cdp_port()
     if existing is not None:

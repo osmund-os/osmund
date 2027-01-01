@@ -20,9 +20,9 @@ case "$target" in
     cdp_port="${OBUNTU_CDP_PORT:-9222}"
     if [[ -f "${XDG_CONFIG_HOME:-$HOME/.config}/obuntu/browser-cdp-enabled" ]] \
       && [[ "$cdp_port" =~ ^[0-9]+$ ]] && (( cdp_port >= 1024 && cdp_port <= 65535 )); then
-      # Respect /etc/obuntu/ai-policy.toml ([computer].enabled & browser_cdp != "off")
-      if ! grep -Eq '^[[:space:]]*browser_cdp[[:space:]]*=[[:space:]]*"off"' /etc/obuntu/ai-policy.toml 2>/dev/null \
-        && ! grep -Eq '^[[:space:]]*enabled[[:space:]]*=[[:space:]]*false' /etc/obuntu/ai-policy.toml 2>/dev/null; then
+      # Respect /etc/osmund/ai-policy.toml ([computer].enabled & browser_cdp != "off")
+      if ! grep -Eq '^[[:space:]]*browser_cdp[[:space:]]*=[[:space:]]*"off"' /etc/osmund/ai-policy.toml 2>/dev/null \
+        && ! grep -Eq '^[[:space:]]*enabled[[:space:]]*=[[:space:]]*false' /etc/osmund/ai-policy.toml 2>/dev/null; then
         cdp_on=1
       fi
     fi

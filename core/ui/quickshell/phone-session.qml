@@ -112,6 +112,7 @@ ShellRoot {
         if (what === "menu") root.sheet = { kind: "power", id: "", title: "Power", items: root.powerItems };
         else if (what === "silent") sounds.flipSilent();
         else if (what === "camera") { if (root.locked) root.say("Unlock to use the camera"); else root.openApp("camera"); }
+        else if (what === "half") damage.flip();
         else if (what === "assistant") Quickshell.execDetached(["/usr/lib/osmund/assistant", "listen"]);
     }
     // Bindings go through this: set once the object is whole, or they would never see it change
@@ -267,6 +268,19 @@ ShellRoot {
     function searchWeb(words) { root.panel = ""; root.sway("exec firefox --search \"" + words.replace(/["\\$`;\n]/g, " ") + "\""); }
     function openLink(url) { root.panel = ""; root.sway("exec firefox \"" + url.replace(/["\\$`;]/g, "") + "\""); }
 
+    // A screen that is broken in part: DisplaySafeArea knows the good part, and every window here has its margins.
+    // Apps follow the bars: what a bar keeps for itself starts at the edge of the screen, margin and all
+    PhoneDamage {
+        id: damage
+        locked: root.locked || root.dark
+        onSaid: words => root.say(words)
+        onHome: root.goHome()
+        onBack: root.goBack()
+    }
+    // How far pages start below the status bar, or end above the navigation bar, to be clear of a thin line
+    readonly property int pageDrop: Math.max(0, DisplaySafeArea.skipTop - Theme.phoneBarH)
+    readonly property int pageLift: Math.max(0, DisplaySafeArea.skipBottom - Theme.phoneNavH)
+
     function sway(cmd) { Quickshell.execDetached(["swaymsg", cmd]); }
     function apps(what) { Quickshell.execDetached(["/usr/lib/osmund/phone-apps"].concat(what)); }
     // ---- The keyboard under apps. It comes when a program asks for typing, and goes when it stops
@@ -281,6 +295,10 @@ ShellRoot {
     property bool keysSecret: false
     readonly property bool keysShown: ((root.keysWanted && !root.keysPutAway) || root.keysCalled) && root.panel === "" && !root.locked && root.appInFront && root.sheet === null && (!root.assistUsing || root.assistYours)
     onAppInFrontChanged: if (!root.appInFront) root.keysCalled = false
+    // Our own pages have the keyboard for their boxes. When the last one closes, apps get it back: the page's keyboard
+    // can't be relied on to say so, as it isn't told when the page around it goes
+    readonly property bool ownPage: root.panel !== "" || root.assistOpen
+    onOwnPageChanged: if (!root.ownPage) typist.send({ op: "away" })
     KeyLink {
         id: typist
         onHeard: {
@@ -296,10 +314,10 @@ ShellRoot {
     // Any terminal gets a terminal's keys: one we know, one whose desktop file says so (phone-apps looks), or one
     // added by hand in Settings
     readonly property var front: root.openApps.find(a => a.front) || null
-    readonly property bool frontClaude: root.front !== null && root.front.title === "Claude"
+    readonly property bool frontClaude: root.front !== null && (root.front.claude === true || root.front.title === "Claude")
     readonly property bool frontTerminal: root.front !== null && (root.frontClaude || root.front.terminal === true || root.keysTerminals.indexOf(root.front.app) >= 0)
     property var keysTerminals: []
-    readonly property int keysCover: root.keysShown ? keys.implicitHeight : 0
+    readonly property int keysCover: DisplaySafeArea.bottom + (root.keysShown ? keys.implicitHeight + root.pageLift : 0)
     onKeysCoverChanged: typist.send({ op: "covers", points: root.keysCover })
     // A one-time code from the newest text, for a box that takes numbers. Only in memory, only on an unlocked phone,
     // and gone when it is used, five minutes old, or the box is left
@@ -352,6 +370,23 @@ ShellRoot {
         else root.apps(["back"]);
     }
 
+    // Files sent to this phone from the owner's other devices land in Downloads
+    Process {
+        id: inbox
+        running: true
+        command: [Quickshell.env("OSMUND_INBOX_HELPER") || "/usr/lib/osmund/inbox"]
+        stdout: SplitParser {
+            onRead: line => {
+                const n = parseInt(line);
+                if (!(n > 0)) return;
+                root.say(n === 1 ? "A file has arrived in Downloads" : n + " files have arrived in Downloads");
+                root.hudOpens = "files";
+            }
+        }
+        onExited: (code, status) => inboxAgain.restart()
+    }
+    Timer { id: inboxAgain; interval: 60000; onTriggered: inbox.running = true }
+
     // The switcher opens once the app on screen has been pictured, or it would picture itself
     Process {
         id: pictureProc
@@ -374,6 +409,13 @@ ShellRoot {
         const had = root.openApps.find(a => (a.title === "Claude" ? "claude-code" : String(a.app).toLowerCase()) === app);
         if (had) root.apps(["show", String(had.id)]);
         else root.sway("exec " + command);
+    }
+    // A project on another computer, in a terminal. The session lives there, and is found again after a break
+    function openProject(computer, project) {
+        const plain = /^[A-Za-z0-9_][A-Za-z0-9._-]{0,99}$/;
+        if (!plain.test(computer) || !plain.test(project)) return;
+        root.panel = "";
+        root.sway("exec foot -c /etc/osmund/mobile/foot.ini -T " + project + " /usr/local/bin/osmund-headless dev join " + computer + " " + project);
     }
     function openApp(id) {
         if (id === "terminal") { panel = ""; root.openOne("foot", "foot -c /etc/osmund/mobile/foot.ini"); }
@@ -406,6 +448,8 @@ ShellRoot {
                     // A tap in the app, with a text box still in use: the keyboard comes back. The moment is
                     // for a tap outside the box, which ends the typing
                     root.tapped();
+                } else if (b.event === "answer") {
+                    damage.button(b.name);
                 } else if (b.event === "action") {
                     root.buttonAction(b.name);
                 } else if (b.event === "screenshot") {
@@ -458,6 +502,7 @@ ShellRoot {
     // Home, behind everything
     PanelWindow {
         anchors { top: true; bottom: true; left: true; right: true }
+        margins { top: DisplaySafeArea.top; bottom: DisplaySafeArea.bottom; left: DisplaySafeArea.left; right: DisplaySafeArea.right }
         exclusionMode: ExclusionMode.Ignore
         WlrLayershell.namespace: "osmund-phone-home"
         WlrLayershell.layer: WlrLayer.Background
@@ -465,8 +510,8 @@ ShellRoot {
         PhoneHome {
             id: home
             anchors.fill: parent
-            barH: Theme.phoneBarH
-            navH: Theme.phoneNavH
+            barH: Theme.phoneBarH + root.pageDrop
+            navH: Theme.phoneNavH + root.pageLift
             onSearch: { root.panel = "apps"; appsPanel.search(); }
             onTalk: root.assistOpen = true
             Accessible.ignored: root.appInFront
@@ -482,6 +527,7 @@ ShellRoot {
     // Status bar: time left, network, Wi-Fi and battery right of the camera hole. Pulling down opens quick settings.
     PanelWindow {
         anchors { top: true; left: true; right: true }
+        margins { top: DisplaySafeArea.top; left: DisplaySafeArea.left; right: DisplaySafeArea.right }
         implicitHeight: 44
         exclusiveZone: 44
         WlrLayershell.namespace: "osmund-phone-bar"
@@ -574,8 +620,9 @@ ShellRoot {
     // Navigation, as on Android: back, home, open apps
     PanelWindow {
         anchors { bottom: true; left: true; right: true }
+        margins { bottom: DisplaySafeArea.bottom; left: DisplaySafeArea.left; right: DisplaySafeArea.right }
         implicitHeight: Theme.phoneNavH
-        exclusiveZone: Theme.phoneNavH
+        exclusiveZone: Theme.phoneNavH + (root.keysShown ? keys.implicitHeight + root.pageLift : 0)
         WlrLayershell.namespace: "osmund-phone-nav"
         WlrLayershell.layer: WlrLayer.Top
         color: root.barColor
@@ -629,7 +676,9 @@ ShellRoot {
         visible: root.keysShown || keysWin.up > 0
         anchors { bottom: true; left: true; right: true }
         implicitHeight: keys.implicitHeight
-        exclusiveZone: root.keysShown ? keys.implicitHeight : 0
+        // The navigation bar keeps its room from the apps
+        exclusionMode: ExclusionMode.Ignore
+        margins { bottom: DisplaySafeArea.bottom + Theme.phoneNavH + root.pageLift; left: DisplaySafeArea.left; right: DisplaySafeArea.right }
         WlrLayershell.namespace: "osmund-phone-keys"
         WlrLayershell.layer: WlrLayer.Top
         WlrLayershell.keyboardFocus: WlrKeyboardFocus.None
@@ -658,7 +707,7 @@ ShellRoot {
             required property string modelData
             visible: Theme.phoneGestures && !root.locked && !root.dark && (root.panel !== "" || root.appInFront) && (modelData === "left" || !Theme.phoneIos)
             anchors { top: true; bottom: true; left: modelData === "left"; right: modelData === "right" }
-            margins { top: Theme.phoneBarH; bottom: Theme.phoneNavH }
+            margins { top: DisplaySafeArea.top + Theme.phoneBarH; bottom: DisplaySafeArea.bottom + Theme.phoneNavH; left: DisplaySafeArea.left; right: DisplaySafeArea.right }
             implicitWidth: 14
             exclusionMode: ExclusionMode.Ignore
             WlrLayershell.namespace: "osmund-phone-edge"
@@ -680,12 +729,13 @@ ShellRoot {
 
     // Panels: over the apps, between the bars, so Home always works
     PanelWindow {
-        visible: root.panel !== "" && !root.locked && !root.sheetShown
+        visible: root.panel !== "" && !root.locked
         anchors { top: true; bottom: true; left: true; right: true }
+        margins { top: DisplaySafeArea.top + Theme.phoneBarH + (root.panel === "shade" ? 0 : root.pageDrop); bottom: DisplaySafeArea.bottom + Theme.phoneNavH + root.pageLift; left: DisplaySafeArea.left; right: DisplaySafeArea.right }
+        exclusionMode: ExclusionMode.Ignore
         WlrLayershell.namespace: "osmund-phone-panel"
         WlrLayershell.layer: WlrLayer.Top
         color: Theme.c.bg
-        // The compositor already keeps this between the bars
 
         PhoneApps {
             id: appsPanel
@@ -713,18 +763,19 @@ ShellRoot {
         PhoneShade {
             visible: root.panel === "shade"
             x: Theme.phoneOsmund ? 12 : 0
-            y: Theme.phoneOsmund ? 6 : 0
+            y: Theme.phoneOsmund ? Math.max(6, root.pageDrop + 8) : 0
             width: parent.width - 2 * x
             fullHeight: parent.height
             online: root.wifiText !== "Offline"
             network: root.wifiText === "Offline" ? "" : root.wifiText
             // Only what does something here. Bluetooth, sound and battery have no driver yet.
-            only: ["network", "sun", "torch", "look", "settings", "about", "lock", "priv-cam", "priv-mic", "priv-loc"]
+            only: ["network", "bluetooth", "sun", "torch", "half", "look", "settings", "about", "lock", "priv-cam", "priv-mic", "priv-loc"]
             onPanelRequested: name => {
                 // Wi-Fi lives in Settings
                 root.openApp(["dialer", "messages", "camera", "about"].indexOf(name) >= 0 ? name : "settings");
             }
             onLockRequested: root.locked = true
+            onHalfRequested: damage.flip()
             onCloseRequested: root.panel = ""
         }
         PhoneSettings {
@@ -737,6 +788,7 @@ ShellRoot {
             onCloseRequested: root.panel = ""
             onOpenAboutRequested: root.panel = "about"
             onOpenAssistantRequested: root.panel = "assistant"
+            onDamageRequested: { root.panel = ""; damage.start(); }
         }
         PhoneDialer {
             id: dialerPanel
@@ -769,14 +821,39 @@ ShellRoot {
         PhoneFiles { id: filesPanel; visible: root.panel === "files"; anchors.fill: parent; anchors.bottomMargin: 0; onCloseRequested: root.panel = ""; onOpenLink: url => root.openLink(url); onAppOpened: root.panel = "" }
         PhoneCamera { visible: root.panel === "camera"; anchors.fill: parent; anchors.bottomMargin: 0; onCloseRequested: root.panel = "" }
         PhoneAssistantSettings { id: assistantPage; visible: root.panel === "assistant"; anchors.fill: parent; anchors.bottomMargin: 0; assist: root.assist }
-        PhoneTailscale { visible: root.panel === "tailscale"; anchors.fill: parent; anchors.bottomMargin: 0; onCloseRequested: root.panel = ""; onOpenLink: url => root.openLink(url) }
+        PhoneTailscale { visible: root.panel === "tailscale"; anchors.fill: parent; anchors.bottomMargin: 0; onCloseRequested: root.panel = ""; onOpenLink: url => root.openLink(url)
+            onSendFile: { root.panel = "files"; root.say("Hold a file, then Share"); }
+            onOpenProject: (computer, project) => root.openProject(computer, project) }
         PhoneAboutSection { visible: root.panel === "about"; anchors.fill: parent; anchors.margins: 8; anchors.bottomMargin: 8; onCloseRequested: root.panel = "" }
+    }
+
+    // Pages start below a dead line; the room above it says which page this is
+    PanelWindow {
+        visible: root.panel !== "" && root.panel !== "shade" && !root.locked && root.pageDrop > 0
+        anchors { top: true; left: true; right: true }
+        margins { top: DisplaySafeArea.top + Theme.phoneBarH; left: DisplaySafeArea.left; right: DisplaySafeArea.right }
+        implicitHeight: Math.max(1, root.pageDrop)
+        exclusionMode: ExclusionMode.Ignore
+        WlrLayershell.namespace: "osmund-phone-page-name"
+        WlrLayershell.layer: WlrLayer.Top
+        color: Theme.c.bg
+        Text {
+            x: 24
+            // Above the line itself, not on it
+            y: Math.round((DisplaySafeArea.lineTop - Theme.phoneBarH - height) / 2)
+            text: ({ apps: "All apps", recents: "Open apps", dialer: "Phone" })[root.panel] || root.panel.charAt(0).toUpperCase() + root.panel.slice(1)
+            color: Theme.c.fg
+            font.family: Theme.font
+            font.pixelSize: Theme.textDisplay
+            font.weight: Font.DemiBold
+        }
     }
 
     // A call, over everything while the phone is in use
     PanelWindow {
         visible: root.callShown && !root.locked
         anchors { top: true; bottom: true; left: true; right: true }
+        margins { top: DisplaySafeArea.top; bottom: DisplaySafeArea.bottom; left: DisplaySafeArea.left; right: DisplaySafeArea.right }
         exclusionMode: ExclusionMode.Ignore
         WlrLayershell.namespace: "osmund-phone-call"
         WlrLayershell.layer: WlrLayer.Overlay
@@ -788,6 +865,7 @@ ShellRoot {
     PanelWindow {
         visible: root.ringShown && !root.locked
         anchors { top: true; bottom: true; left: true; right: true }
+        margins { top: DisplaySafeArea.top; bottom: DisplaySafeArea.bottom; left: DisplaySafeArea.left; right: DisplaySafeArea.right }
         exclusionMode: ExclusionMode.Ignore
         WlrLayershell.namespace: "osmund-phone-ring"
         WlrLayershell.layer: WlrLayer.Overlay
@@ -799,6 +877,7 @@ ShellRoot {
     PanelWindow {
         visible: root.locked || root.dark
         anchors { top: true; bottom: true; left: true; right: true }
+        margins { top: DisplaySafeArea.top; bottom: DisplaySafeArea.bottom; left: DisplaySafeArea.left; right: DisplaySafeArea.right }
         exclusionMode: ExclusionMode.Ignore
         WlrLayershell.namespace: "osmund-phone-lock"
         WlrLayershell.layer: WlrLayer.Overlay
@@ -815,8 +894,7 @@ ShellRoot {
         Text {
             visible: root.locked && !root.dark && !lockPanel.pinOpen && root.missed + root.unread + root.missedAlarms > 0
             anchors.horizontalCenter: parent.horizontalCenter
-            anchors.bottom: parent.bottom
-            anchors.bottomMargin: 112
+            y: DisplaySafeArea.beside(parent.height - 112 - height, height, 0, parent.height)
             text: [root.missed > 0 ? root.missed + (root.missed === 1 ? " missed call" : " missed calls") : "", root.unread > 0 ? root.unread + (root.unread === 1 ? " new message" : " new messages") : "", root.missedAlarms > 0 ? root.missedAlarms + (root.missedAlarms === 1 ? " missed alarm" : " missed alarms") : ""].filter(t => t !== "").join(" · ")
             color: Theme.c.fg
             font.family: Theme.font
@@ -826,7 +904,7 @@ ShellRoot {
             visible: root.locked && !root.dark && root.callHidden && root.callPhase !== ""
             semanticId: "lock-call"
             anchors.horizontalCenter: parent.horizontalCenter
-            y: 104
+            y: DisplaySafeArea.low ? parent.height - 160 : DisplaySafeArea.beside(104, Theme.controlH, 0, parent.height)
             height: Theme.controlH
             text: "Back to the call " + root.talkTime
             onClicked: link.hidden = false
@@ -841,9 +919,9 @@ ShellRoot {
     // An alarm during a call
     PanelWindow {
         visible: root.ringCard
-        anchors { top: true }
-        margins { top: 56 }
-        implicitWidth: 456
+        anchors { top: true; left: true }
+        margins { top: DisplaySafeArea.top + DisplaySafeArea.clearOf(0, 56, DisplaySafeArea.partW, 136); left: DisplaySafeArea.left + 12 }
+        implicitWidth: DisplaySafeArea.partW - 24
         implicitHeight: 136
         exclusionMode: ExclusionMode.Ignore
         WlrLayershell.namespace: "osmund-phone-ring-card"
@@ -857,10 +935,12 @@ ShellRoot {
     PanelWindow {
         visible: root.sheetShown
         anchors { top: true; bottom: true; left: true; right: true }
+        margins { top: DisplaySafeArea.top; bottom: DisplaySafeArea.bottom; left: DisplaySafeArea.left; right: DisplaySafeArea.right }
         exclusionMode: ExclusionMode.Ignore
         WlrLayershell.namespace: "osmund-phone-assistant"
         WlrLayershell.layer: WlrLayer.Overlay
-        color: Theme.alpha(Theme.c.bg, 0.8)
+        // It floats over what you were doing, which stays in sight. Only a question that needs a yes dims it
+        color: Theme.alpha(Theme.c.bg, root.assistCard ? 0.7 : 0.12)
         Item {
             anchors.fill: parent
             Accessible.ignored: true
@@ -870,22 +950,22 @@ ShellRoot {
                 x: 8
                 width: parent.width - 16
                 anchors.bottom: parent.bottom
-                anchors.bottomMargin: 8
+                anchors.bottomMargin: Theme.phoneNavH + 4
                 assist: root.assist
                 locked: root.locked
                 marks: answerPicker
                 onCloseRequested: root.closeAssist()
                 onSettingsRequested: { root.closeAssist(); root.panel = "assistant"; }
             }
-            PhoneSelect { id: answerPicker; roof: Theme.phoneBarH; keysH: assistantSheet.keysH > 0 ? assistantSheet.keysH + 8 : 0 }
+            PhoneSelect { id: answerPicker; roof: Theme.phoneBarH; keysH: assistantSheet.keysH > 0 ? assistantSheet.keysH + Theme.phoneNavH + 4 : 0 }
         }
     }
     // The sign that it is acting, with Stop
     PanelWindow {
         visible: root.signShown
-        anchors { top: true }
-        margins { top: 48 }
-        implicitWidth: 456
+        anchors { top: true; left: true }
+        margins { top: DisplaySafeArea.top + DisplaySafeArea.clearOf(0, 48, DisplaySafeArea.partW, 64); left: DisplaySafeArea.left + 12 }
+        implicitWidth: DisplaySafeArea.partW - 24
         implicitHeight: 64
         exclusionMode: ExclusionMode.Ignore
         WlrLayershell.namespace: "osmund-phone-assistant-sign"
@@ -936,9 +1016,9 @@ ShellRoot {
     // Volume and screenshot message
     PanelWindow {
         visible: root.hudText !== "" && !root.dark
-        anchors { top: true }
-        margins { top: 56 }
-        implicitWidth: 400
+        anchors { top: true; left: true }
+        margins { top: DisplaySafeArea.top + DisplaySafeArea.clearOf(0, 56, DisplaySafeArea.partW, 72); left: DisplaySafeArea.left + Math.round((DisplaySafeArea.partW - width) / 2) }
+        implicitWidth: Math.min(400, DisplaySafeArea.partW - 24)
         implicitHeight: 72
         exclusionMode: ExclusionMode.Ignore
         WlrLayershell.namespace: "osmund-phone-hud"
@@ -968,7 +1048,7 @@ ShellRoot {
     PanelWindow {
         visible: root.volumeBar !== "" && !root.dark
         anchors { top: true; right: true }
-        margins { top: 300; right: 14 }
+        margins { top: DisplaySafeArea.top + DisplaySafeArea.clearOf(DisplaySafeArea.partW - 78, DisplaySafeArea.low ? Math.round((DisplaySafeArea.partH - 300) / 2) : 300, 64, 300); right: DisplaySafeArea.right + 14 }
         implicitWidth: 64
         implicitHeight: 300
         exclusionMode: ExclusionMode.Ignore
@@ -977,7 +1057,7 @@ ShellRoot {
         color: "transparent"
         PhoneTallSlider {
             anchors.fill: parent
-            top: 56
+            headroom: 56
             name: root.volumeKind.name
             icon: root.volumeKind.icon
             level: root.volumeLevel
@@ -997,6 +1077,7 @@ ShellRoot {
     PanelWindow {
         visible: root.sheet !== null && !root.dark && (!root.locked || root.sheet.kind === "power")
         anchors { top: true; bottom: true; left: true; right: true }
+        margins { top: DisplaySafeArea.top; bottom: DisplaySafeArea.bottom; left: DisplaySafeArea.left; right: DisplaySafeArea.right }
         exclusionMode: ExclusionMode.Ignore
         WlrLayershell.namespace: "osmund-phone-sheet"
         WlrLayershell.layer: WlrLayer.Overlay
@@ -1014,6 +1095,7 @@ ShellRoot {
     PanelWindow {
         visible: root.volumeAll && !root.dark
         anchors { top: true; bottom: true; left: true; right: true }
+        margins { top: DisplaySafeArea.top; bottom: DisplaySafeArea.bottom; left: DisplaySafeArea.left; right: DisplaySafeArea.right }
         exclusionMode: ExclusionMode.Ignore
         WlrLayershell.namespace: "osmund-phone-volumes"
         WlrLayershell.layer: WlrLayer.Overlay
@@ -1021,9 +1103,10 @@ ShellRoot {
         MouseArea { anchors.fill: parent; onClicked: sounds.close() }
         Rectangle {
             x: 24
-            y: 230
+            id: volumesCard
+            y: DisplaySafeArea.low ? Math.round((parent.height - height) / 2) : DisplaySafeArea.beside(230, height, 0, parent.height)
             width: parent.width - 48
-            height: 452
+            height: Math.min(452, parent.height - 16)
             radius: Theme.panelRadius(Theme.radiusLg)
             color: Theme.panelBg
             border.width: 1
@@ -1031,7 +1114,7 @@ ShellRoot {
             MouseArea { anchors.fill: parent }
             Text { anchors.horizontalCenter: parent.horizontalCenter; y: 24; text: "Volume"; color: Theme.c.fg; font.family: Theme.font; font.pixelSize: Theme.textLg; font.weight: Font.Bold }
             Repeater {
-                model: [ { id: "silent", x: 8, name: root.volumeSilent ? "Silent is on" : "Silent is off", icon: root.volumeSilent ? "mute-bell" : "bell" }, { id: "settings", x: 376, name: "Sound settings", icon: "settings" } ]
+                model: [ { id: "silent", x: 8, name: root.volumeSilent ? "Silent is on" : "Silent is off", icon: root.volumeSilent ? "mute-bell" : "bell" }, { id: "settings", x: volumesCard.width - 56, name: "Sound settings", icon: "settings" } ]
                 delegate: Item {
                     id: corner
                     required property var modelData
@@ -1055,24 +1138,24 @@ ShellRoot {
             Row {
                 anchors.horizontalCenter: parent.horizontalCenter
                 y: 76
-                spacing: 20
+                spacing: Math.min(20, Math.floor((volumesCard.width - 336) / 3))
                 Repeater {
                     model: root.volumeKinds
                     delegate: Item {
                         id: column
                         required property var modelData
                         width: 80
-                        height: 350
+                        height: volumesCard.height - 102
                         PhoneTallSlider {
                             width: parent.width
-                            height: 310
+                            height: parent.height - 40
                             name: column.modelData.name
                             icon: column.modelData.icon
                             level: root.volumeLevels[column.modelData.id]
                             onMoved: v => sounds.move(column.modelData.id, v)
                             onReleased: sounds.letGo()
                         }
-                        Text { anchors.horizontalCenter: parent.horizontalCenter; y: 322; text: column.modelData.name; color: Theme.c.muted; font.family: Theme.font; font.pixelSize: Theme.textSm; font.weight: Font.DemiBold }
+                        Text { anchors.horizontalCenter: parent.horizontalCenter; y: parent.height - 28; text: column.modelData.name; color: Theme.c.muted; font.family: Theme.font; font.pixelSize: Theme.textSm; font.weight: Font.DemiBold }
                     }
                 }
             }

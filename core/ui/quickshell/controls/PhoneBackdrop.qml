@@ -23,14 +23,15 @@ Item {
     Column {
         visible: back.timeText !== ""
         anchors.horizontalCenter: parent.horizontalCenter
-        y: back.ringY - 355 * back.k
+        // In a part of the screen too low for the ring, right under the status bar; and never on a dead line
+        y: DisplaySafeArea.low ? Theme.phoneBarH : DisplaySafeArea.beside(Math.round(back.ringY - 355 * back.k), height, Theme.phoneBarH, back.height)
         spacing: -2
         Text {
             anchors.horizontalCenter: parent.horizontalCenter
             text: back.timeText
             color: Theme.c.fg
             font.family: Theme.font
-            font.pixelSize: Math.round(185 * back.k)
+            font.pixelSize: DisplaySafeArea.low ? 56 : Math.round(185 * back.k)
             font.weight: Font.Light
         }
         Text {

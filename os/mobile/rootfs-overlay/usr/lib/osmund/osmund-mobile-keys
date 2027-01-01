@@ -102,6 +102,16 @@ def toggle_screen():
     print(f"osmund-mobile-keys: screen {'off and locked' if state['screen_off'] else 'on'}", flush=True)
 
 
+def asked():
+    """The shell is showing a question about the screen, which may be broken where its buttons are: volume and power
+    answer it. It says until when, never far ahead, so the power button can't lose its own job for long."""
+    try:
+        left = json.loads((pathlib.Path(PHONE_RUNTIME) / "ask.json").read_text())["until"] / 1000 - time.time()
+        return 0 < left < 10 and not state["screen_off"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
+
+
 def adjust_volume(delta):
     """/usr/lib/osmund/volume knows which volume the buttons mean now."""
     global volume
@@ -138,34 +148,49 @@ class Taps:
     back while a text box still has the typing; a tap elsewhere ends the typing first."""
 
     def __init__(self):
-        self.down = None        # when, and where once known
+        self.down = None        # when the finger landed
         self.x = self.y = None
-        self.start = None
-        self.fingers = 0
+        self.start = None       # where it landed, once known
+        self.slot = 0           # whose events these are: each finger has a slot
+        self.fingers = set()
+        self.alone = True       # no second finger joined in
+
+    def land(self, now):
+        # The place is kept: a finger that lands on the same line as last time doesn't say it again
+        self.down, self.start, self.alone = now, None, True
+
+    def lift(self, now):
+        s, self.start = self.start, None
+        short = self.down is not None and now - self.down < 0.4
+        self.down = None
+        # Not the bars: the status bar's 44 points and the navigation bar's 52, at three dots each
+        return bool(self.alone and short and s and 132 < s[1] < 2964 and abs(self.x - s[0]) + abs(self.y - s[1]) < 60)
 
     def feed(self, data, now):
-        """True when a tap in the app area just ended."""
+        """True when a tap in the app area just ended. This phone's screen speaks only of fingers with a
+        number each (ABS_MT_TRACKING_ID, -1 when one leaves), and never sends BTN_TOUCH."""
         ended = False
         for off in range(0, len(data) - len(data) % EVENT_SIZE, EVENT_SIZE):
             _, _, etype, code, val = struct.unpack_from(EVENT_FMT, data, off)
-            if etype == 3 and code in (0x35, 0x36):       # where the finger is, across and down
-                if code == 0x35:
-                    self.x = val
+            if etype == 3 and code == 0x2f:
+                self.slot = val
+            elif etype == 3 and code == 0x39:
+                if val >= 0:
+                    if self.fingers - {self.slot}:
+                        self.alone = False
+                    else:
+                        self.land(now)
+                    self.fingers.add(self.slot)
                 else:
-                    self.y = val
+                    self.fingers.discard(self.slot)
+                    if not self.fingers:
+                        ended = self.lift(now) or ended
+            elif etype == 3 and code == 0x35:             # where the finger is, across and down
+                self.x = val
+            elif etype == 3 and code == 0x36:
+                self.y = val
             elif etype == 0 and self.down is not None and self.start is None and None not in (self.x, self.y):
                 self.start = (self.x, self.y)
-            elif etype == 1 and code == 0x14a:            # touching, or no longer
-                if val:
-                    # The place is kept: a finger that lands on the same line as last time doesn't say it again
-                    self.down, self.start = now, None
-                elif self.down is not None:
-                    s, self.start = self.start, None
-                    short = now - self.down < 0.4
-                    self.down = None
-                    # Not the bars: the status bar's 44 points and the navigation bar's 52, at three dots each
-                    if short and s and 132 < s[1] < 2964 and abs(self.x - s[0]) + abs(self.y - s[1]) < 60:
-                        ended = True
         return ended
 
 
@@ -268,8 +293,8 @@ def act(what):
             as_user(session_user(), ["/usr/lib/osmund/torch", "toggle"], PHONE_RUNTIME, 3)
         elif what == "screenshot":
             take_screenshot()
-        elif what in ("menu", "assistant", "camera", "silent"):
-            tell(event="action", name=what, screen_off=False if what in ("menu", "assistant") else state["screen_off"])
+        elif what in ("menu", "assistant", "camera", "silent", "half"):
+            tell(event="action", name=what, screen_off=False if what in ("menu", "assistant", "half") else state["screen_off"])
     except (OSError, subprocess.TimeoutExpired) as exc:
         print(f"osmund-mobile-keys: {what} did not work: {type(exc).__name__}", flush=True)
 
@@ -295,6 +320,7 @@ def main():
     volume_down_at = None    # (when, button) while a volume button is held
 
     touches = find_touch_devices()
+    look_again = 0.0
     used = time.monotonic()
     pace = Pace()
     taps = Taps()
@@ -303,6 +329,12 @@ def main():
         # Often only while a button is down, to time it. Otherwise the wait is long, for the battery
         r, _, _ = select.select(fds + touches, [], [], 0.05 if power_down_at is not None or waiting is not None or volume_down_at is not None else 0.5 if pace.level == "touch" else 5)
         now = time.monotonic()
+        if not touches and now >= look_again:
+            # At start the touchscreen's driver may come later than this program, and it can go and come back
+            touches, look_again = find_touch_devices(), now + 2
+            if touches:
+                used = now
+                print("osmund-mobile-keys: touchscreen found", flush=True)
         if r:
             used = now
             pace.touched(now)
@@ -367,6 +399,11 @@ def main():
                     continue
                 if val == 1:  # press
                     pressed.add(code)
+                    if code in (KEY_POWER, KEY_VOLUMEUP, KEY_VOLUMEDOWN) and len(pressed) == 1 and asked():
+                        tell(event="answer", name={KEY_POWER: "power", KEY_VOLUMEUP: "up", KEY_VOLUMEDOWN: "down"}[code])
+                        # Held for ten seconds it still restarts the phone; let go it does nothing more
+                        power_down_at, long_done, combo_used = (now if code == KEY_POWER else None), True, False
+                        continue
                     if code == KEY_POWER:
                         power_down_at = now
                         combo_used = False
