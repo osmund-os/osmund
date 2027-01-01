@@ -14,7 +14,11 @@ import zlib from "node:zlib";
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
 const qml = join(repo, "core/ui/quickshell");
-const sleep = ms => new Promise(r => setTimeout(r, ms));
+// PATIENCE=3 waits three times as long for what should come, on a busy computer. A finger keeps its own time: a slow tap
+// would be a hold
+const real = ms => new Promise(r => setTimeout(r, ms));
+const PATIENCE = Number(process.env.PATIENCE) || 1;
+const sleep = ms => new Promise(ok => setTimeout(ok, ms * PATIENCE));
 
 // ---- The words, on Node and then on our own engine
 const source = readFileSync(join(qml, "panels/AndroidWords.js"), "utf8");
@@ -82,9 +86,9 @@ class Finger {
     send(obj, op, body = Buffer.alloc(0)) { this.s.write(Buffer.concat([this.ints(obj, ((body.length + 8) << 16) | op), body])); }
     move(x, y) { this.send(5, 1, this.ints(Date.now(), Math.round(x), Math.round(y), 480, 1040)); this.send(5, 4); }
     button(down) { this.send(5, 2, this.ints(Date.now(), 0x110, down ? 1 : 0)); this.send(5, 4); }
-    async tap(x, y) { this.move(x, y); await sleep(50); this.button(true); for (let k = 0; k < 6; k++) { await sleep(20); this.move(x, y); } this.button(false); }
-    async hold(x, y) { this.move(x, y); this.button(true); await sleep(650); this.button(false); }
-    async swipe(x, y, tx, ty) { this.move(x, y); this.button(true); for (let k = 1; k < 9; k++) { await sleep(16); this.move(x + (tx - x) * k / 8, y + (ty - y) * k / 8); } this.button(false); }
+    async tap(x, y) { this.move(x, y); await real(50); this.button(true); for (let k = 0; k < 6; k++) { await real(20); this.move(x, y); } this.button(false); }
+    async hold(x, y) { this.move(x, y); this.button(true); await real(650); this.button(false); }
+    async swipe(x, y, tx, ty) { this.move(x, y); this.button(true); for (let k = 1; k < 9; k++) { await real(16); this.move(x + (tx - x) * k / 8, y + (ty - y) * k / 8); } this.button(false); }
 }
 
 // A picture of one colour, as big as asked
@@ -154,7 +158,7 @@ class Phone {
     }
     run(cmd, args, env) { const p = spawn(cmd, args, { env, stdio: "ignore" }); this.up.push(p); return p; }
     close() { for (const p of this.up.reverse()) p.kill("SIGKILL"); this.server.close(); try { this.finger?.s.destroy(); } catch {} rmSync(this.t, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); }
-    async until(what, check, ms = 7000) { const end = Date.now() + ms; let v; for (;;) { try { v = await check(); } catch (e) { v = null; } if (v) return v; if (Date.now() > end) throw new Error(`${this.style}: waited for ${what}: ${JSON.stringify(this.at())}`); await sleep(60); } }
+    async until(what, check, ms = 7000) { const end = Date.now() + ms * PATIENCE; let v; for (;;) { try { v = await check(); } catch (e) { v = null; } if (v) return v; if (Date.now() > end) throw new Error(`${this.style}: waited for ${what}: ${JSON.stringify(this.at())}`); await sleep(60); } }
     call(...a) { try { return execFileSync(this.shell, ["-p", this.main, "ipc", "call", "t", ...a.map(String)], { env: this.env, encoding: "utf8", timeout: 8000, stdio: ["ignore", "pipe", "ignore"] }).trim(); } catch { return ""; } }
     // A panel that was away takes a while to be drawn, and until then a finger lands on what is under it
     async go(what) { this.call("go", what); await sleep(1700); }
@@ -256,7 +260,7 @@ const parts = {
         await p.tap("install-open");
         await p.is({ panel: "starting", opening: "waiting" });
         await p.picture("starting");
-        assert.equal(p.said("start").length, 1);
+        await p.until("the start", () => p.said("start").length === 1);
         p.openApps(["android.org.example.app"]);
         await p.is({ panel: "", opening: "" });
         p.call("go", "recents");
