@@ -35,6 +35,7 @@ const PROBE = `    IpcHandler { target: "t"
         function mark(): string { root.panel = ""; damage.start(); return "ok"; }
         function flip(): string { damage.flip(); return "ok"; }
         function presses(): string { return JSON.stringify(usingBar.presses.map(b => ({ x: DisplaySafeArea.left + b.x, y: usingWin.margins.top + b.y, w: b.width, h: b.height }))); }
+        function covers(): string { return JSON.stringify(root.covers()); }
         function asking(): string { return String(damage.asking); }
         function zones(): string { return damage.zones.map(z => [z.x, z.y, z.width, z.height].join(" ")).join("; "); }
         function keysCut(): string { return String(keys.cells.filter(c => c.y + c.h > keys.height).length); }

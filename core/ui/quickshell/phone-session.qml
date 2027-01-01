@@ -177,9 +177,12 @@ ShellRoot {
     // What of ours lies over an app now, on the whole screen. The assistant paints it over in pictures and doesn't tap
     // there. So too with what is kept black of a broken screen
     function covers() {
-        const w = DisplaySafeArea.partW, tall = DisplaySafeAretall, left = DisplaySafeArea.left, top = DisplaySafeArea.top, all = [];
+        const w = DisplaySafeArea.partW, tall = DisplaySafeArea.partH, left = DisplaySafeArea.left, top = DisplaySafeArea.top, all = [];
         for (const k of DisplaySafeArea.part.kept) all.push([k.x, k.y, k.width, k.height]);
         const add = (x, y, wide, high) => all.push([left + x, top + y, wide, high]);
+        // The bar moves down for a broken spot, and is over the app then
+        const bar = DisplaySafeArea.clearOf(0, 0, w, Theme.phoneBarH);
+        if (root.usingShown && bar > 0) add(0, bar, w, Theme.phoneBarH);
         if (root.keysShown) add(0, tall - Theme.phoneNavH - root.pageLift - keys.implicitHeight, w, keys.implicitHeight);
         if (root.hudText !== "") add(0, DisplaySafeArea.clearOf(0, 56, w, 72), w, 72);
         if (root.volumeBar !== "") add(w - 78, DisplaySafeArea.clearOf(w - 78, DisplaySafeArea.low ? Math.round((tall - 300) / 2) : 300, 64, 300), 64, 300);
