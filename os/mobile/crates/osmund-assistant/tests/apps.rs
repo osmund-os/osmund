@@ -32,6 +32,8 @@ enum S {
     Finish(&'static str),
     Status(u16),
     Slow,
+    /// The same, after so many milliseconds of thinking
+    After(u64, Box<S>),
 }
 
 #[derive(Default)]
@@ -180,7 +182,7 @@ fn calls(s: S, screen: &str) -> Vec<Value> {
         S::All(all) => return all.into_iter().flat_map(|s| calls(s, screen)).collect(),
         S::Think(f) => return calls(f(screen), screen),
         S::Finish(w) => tool("finish", json!({"say": w, "done": true})),
-        S::Status(_) | S::Slow => return Vec::new(),
+        S::Status(_) | S::Slow | S::After(..) => return Vec::new(),
     }]
 }
 
@@ -333,7 +335,7 @@ fn ai(world: &Arc<Mutex<World>>, s: &TcpStream) {
         return thread_ai(world, s, v);
     }
     let own_shape = head.is_empty() || v["response_format"].is_object();
-    let (step, screen) = {
+    let (mut step, screen) = {
         let mut w = world.lock().unwrap();
         if !own_shape {
             check(&mut w, &v);
@@ -347,6 +349,10 @@ fn ai(world: &Arc<Mutex<World>>, s: &TcpStream) {
         };
         (step, screen)
     };
+    if let S::After(ms, next) = step {
+        sleep(Duration::from_millis(ms));
+        step = *next;
+    }
     match step {
         S::Status(n) => {
             return answer(
@@ -1574,6 +1580,112 @@ fn the_person_takes_over() {
     assert_eq!(
         (p.state()["phase"].clone(), p.state()["using"].clone()),
         (json!("done"), json!(false))
+    );
+}
+
+/// The person never waits for the AI: a finger, Take over, a call or the lock show at once while it thinks.
+#[test]
+fn nobody_waits_for_the_ai() {
+    let _turn = Turn::wait();
+    let mut p = phone!("think", &["zenity"]);
+    p.start("zenity", &["--entry", "--text", "Your name"]);
+    p.wait("the window", 20, |p| p.in_front() != 0);
+    p.assistant(&json!({}), "");
+    let own = p_api(&p);
+    let bin = p.root.join("home/.local/bin/claude");
+    fs::create_dir_all(bin.parent().unwrap()).unwrap();
+    fs::write(&bin, "#!/bin/sh\nread -r a\nsleep 60\n").unwrap();
+    fs::set_permissions(&bin, fs::Permissions::from_mode(0o755)).unwrap();
+    let thinks = |p: &Phone| {
+        p.does("put my name in", vec![S::Slow]);
+        p.wait("it to think", 20, |p| {
+            p.state()["sign"]
+                .as_str()
+                .is_some_and(|s| s.starts_with("Asking"))
+        });
+        sleep(Duration::from_millis(700));
+    };
+    let soon = |p: &Phone, what: &str, phase: &str| {
+        let t = Instant::now();
+        p.wait(what, 3, |p| p.state()["phase"] == phase);
+        t.elapsed()
+    };
+    for ai in ["claude-api", "computer", "claude-code"] {
+        if ai == "computer" {
+            assert_eq!(
+                p.ask(&json!({"cmd": "set", "name": "computer", "value": own}))["ok"],
+                true
+            );
+        }
+        assert_eq!(
+            p.ask(&json!({"cmd": "set", "name": "ai", "value": ai}))["ok"],
+            true
+        );
+        // By the compositor, and by the touchscreen's own reader
+        thinks(&p);
+        p.touch(240, 420);
+        soon(&p, &format!("{ai}: a finger"), "yours");
+        p.ask(&json!({"cmd": "carry-on"}));
+        p.wait("it to think again", 5, |p| {
+            p.state()["sign"]
+                .as_str()
+                .is_some_and(|s| s.starts_with("Asking"))
+                && p.state()["phase"] == "acting"
+        });
+        sleep(Duration::from_millis(300));
+        fs::write(p.root.join("run/touched"), ai).unwrap();
+        soon(&p, &format!("{ai}: a finger on the glass"), "yours");
+        p.ask(&json!({"cmd": "stop"}));
+        // A call ends it, and so does the lock
+        thinks(&p);
+        p.world.lock().unwrap().busy = "call".into();
+        let took = soon(&p, &format!("{ai}: a call"), "done");
+        assert!(
+            p.state()["answer"].as_str().unwrap().contains("call") && took < Duration::from_secs(3),
+            "{}",
+            p.state()
+        );
+        p.world.lock().unwrap().busy.clear();
+        thinks(&p);
+        p.world.lock().unwrap().locked = true;
+        soon(&p, &format!("{ai}: the lock"), "done");
+        p.world.lock().unwrap().locked = false;
+    }
+    let left = Command::new("pgrep")
+        .args(["-f", &bin.display().to_string()])
+        .output()
+        .unwrap();
+    assert!(left.stdout.is_empty(), "a claude was left running");
+    // An answer that comes while the person has the phone is kept, and nothing in it is done
+    p.ask(&json!({"cmd": "set", "name": "ai", "value": "claude-api"}));
+    p.does(
+        "put my name in",
+        vec![
+            S::After(2500, Box::new(S::All(vec![S::Tap("OK"), S::Tap("Cancel")]))),
+            S::Think(|s| {
+                assert!(s.contains("Your name"), "{s}");
+                S::Finish("I looked again.")
+            }),
+        ],
+    );
+    p.wait("it to think", 20, |p| {
+        p.state()["sign"] == "Asking Anthropic"
+    });
+    sleep(Duration::from_millis(500));
+    assert_eq!(p.ask(&json!({"cmd": "take-over"}))["ok"], true);
+    sleep(Duration::from_millis(3500));
+    assert_eq!(p.state()["phase"], "yours");
+    assert_eq!(p.ask(&json!({"cmd": "carry-on"}))["ok"], true);
+    let e = p.end();
+    assert_eq!(
+        (e["answer"].as_str(), e["problem"].as_bool()),
+        (Some("I looked again."), Some(false))
+    );
+    assert!(p.in_front() != 0, "OK or Cancel was pressed");
+    let last = p.world.lock().unwrap().asked.last().unwrap().to_string();
+    assert!(
+        last.contains("had the phone for a moment") && last.contains("Not executed"),
+        "{last}"
     );
 }
 

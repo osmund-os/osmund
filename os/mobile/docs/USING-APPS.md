@@ -71,6 +71,7 @@ The same app is in front; the control is still there under the same name; Firefo
 ## Stopping
 
 - **A finger on the screen** stops it at once. Two ways to know: the compositor tells of every use that wasn't ours (`ext_idle_notifier_v1`), and `osmund-mobile-keys`, which reads the touchscreen by `ABS_MT_TRACKING_ID`, writes `/run/osmund/touched`.
+- **Nobody waits for the AI.** While it thinks, a finger, Take over, a call and the lock show at once. An answer that comes while the person has the phone is kept, but nothing in it is done: the AI gets the screen as it is then.
 - **Take over** and **Stop** are in a bar where the status bar was, in the good part of a broken screen.
 - It ends by itself after 40 questions to the AI, 60 acts, 10 minutes, or $0.50. Time that the person takes doesn't count.
 

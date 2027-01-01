@@ -14,7 +14,7 @@ use super::there::There;
 use super::{End, Task, Tools};
 use crate::apps;
 use crate::gate::{refused, Answer, Card, UNLOCK_FIRST};
-use crate::run::STOPPED;
+use crate::run::{Stops, STOPPED};
 use crate::screen::Where;
 use crate::store::Places;
 use crate::{one_line, said, Problem, Result};
@@ -22,6 +22,8 @@ use crate::{one_line, said, Problem, Result};
 /// Dots across in a picture for the AI: half of the phone's, so it stays sharp. 1,300 tokens or so
 const PICTURE: usize = 720;
 const CHANGED: &str = "The screen changed first, so nothing was touched";
+const THEIRS: &str =
+    "The user had the phone for a moment and gave it back. The screen is as it is now";
 const NOT_FOR_IT: &str = "Something else has the screen now";
 
 pub(super) fn terminal_file(p: &Places) -> PathBuf {
@@ -60,6 +62,8 @@ struct Job<'a> {
     theirs: Duration,
     /// Where the touchscreen's reader says that a finger landed, and what it said last
     finger: PathBuf,
+    /// Found while something was being finished, for the next time it is asked
+    held: Option<Halt>,
     fingers: Vec<u8>,
 }
 
@@ -130,6 +134,7 @@ pub(super) fn run(task: &Task, t: &Tools) -> Result<End> {
         finger: std::env::var_os("OSMUND_TOUCHED")
             .map_or_else(|| "/run/osmund/touched".into(), PathBuf::from),
         fingers: Vec::new(),
+        held: None,
     };
     job.felt();
     let began = Instant::now();
@@ -194,10 +199,7 @@ impl Job<'_> {
                     }
                 ),
             );
-            let turn = brain.next(news, self.t.work)?;
-            if self.t.work.stopped() {
-                return said(STOPPED);
-            }
+            let (turn, had) = self.ask_ai(brain, news)?;
             if turn.wants.is_empty() {
                 return Ok(End {
                     words: if turn.say.is_empty() {
@@ -208,7 +210,7 @@ impl Job<'_> {
                     done: true,
                 });
             }
-            news = match self.do_all(turn, brain.tools())? {
+            news = match self.do_all(turn, brain.tools(), had)? {
                 Ok(outcomes) => News {
                     outcomes,
                     screen: self.now.seen.for_ai(),
@@ -223,6 +225,70 @@ impl Job<'_> {
                 news.picture = self.show().ok();
             }
         }
+    }
+
+    /// Waits for the AI, and watches for the person all the while: they don't wait for it. With the answer comes
+    /// whether they had the phone meanwhile, as then it is about a screen that may be gone.
+    fn ask_ai(&mut self, brain: &mut dyn Brain, news: News) -> Result<(Turn, bool)> {
+        // Its own stop, as a call ends the waiting too and not only the person's Stop
+        let stops = Stops::default();
+        let work = stops.begin();
+        std::thread::scope(|s| {
+            let asked = s.spawn(|| brain.next(news, &work));
+            let mut had = false;
+            let mut looked = Instant::now();
+            let watched = loop {
+                if asked.is_finished() {
+                    break Ok(());
+                }
+                std::thread::sleep(Duration::from_millis(60));
+                // Where things are is a question for the shell, so that is asked less often
+                let now = if looked.elapsed() > Duration::from_millis(400) {
+                    looked = Instant::now();
+                    self.theirs_first()
+                } else {
+                    self.taken()
+                };
+                match now {
+                    Ok(()) => {}
+                    Err(Halt::Theirs(why)) => {
+                        had = true;
+                        // The answer may come while they have it. It is kept, and nothing in it is done
+                        if !self.give(&why) {
+                            break Err(Problem(STOPPED.into()));
+                        }
+                        let who = crate::mind::who(self.t.settings);
+                        self.sign(&format!("Asking {who}"));
+                    }
+                    Err(Halt::Over(e)) => break Err(e),
+                    Err(Halt::Problem(p)) => break Err(Problem(p)),
+                }
+            };
+            if watched.is_err() {
+                stops.stop();
+            }
+            let turn = asked
+                .join()
+                .unwrap_or_else(|_| said("Something went wrong, so I stopped here"));
+            watched?;
+            if self.t.work.stopped() {
+                return said(STOPPED);
+            }
+            Ok((turn?, had))
+        })
+    }
+
+    /// The phone goes to the person until they give it back (true), or end it.
+    fn give(&mut self, why: &str) -> bool {
+        let since = Instant::now();
+        self.diary.step("You had the phone", None);
+        let back = self.t.host.yours(why);
+        self.theirs += since.elapsed();
+        let _ = (self.glass.touched(), self.felt());
+        self.held = None;
+        // What they did there is not ours to show or to count on
+        self.searching = false;
+        back
     }
 
     /// The task for the AI. What another AI said about it comes as JSON, so nothing in it can pass for a task.
@@ -259,18 +325,24 @@ impl Job<'_> {
         &mut self,
         turn: Turn,
         tools: bool,
+        had: bool,
     ) -> Result<std::result::Result<Vec<Outcome>, End>> {
         let mut out: Vec<Outcome> = Vec::new();
-        let mut halted = false;
-        let mut old = false;
+        // The person had the phone while the AI thought: what it wants was for another screen
+        let (mut halted, mut old) = (had, had);
         for want in turn.wants {
             let mut o = Outcome {
                 want,
                 ok: false,
-                words: NOT_RUN.into(),
+                words: if had && out.is_empty() {
+                    THEIRS
+                } else {
+                    NOT_RUN
+                }
+                .into(),
                 picture: None,
             };
-            if !halted {
+            if !halted || had && out.is_empty() {
                 let scale = self.given.as_ref().map(|g| g.0);
                 let act = if tools {
                     act::from_tool(&o.want.raw, scale)
@@ -279,6 +351,10 @@ impl Job<'_> {
                 };
                 if let Ok(Act::Finish { words, done }) = act {
                     return Ok(Err(End { words, done }));
+                }
+                if halted {
+                    out.push(o);
+                    continue;
                 }
                 match act.map_err(Halt::from).and_then(|a| self.one(a, &turn.say)) {
                     Ok((words, picture)) => {
@@ -295,17 +371,10 @@ impl Job<'_> {
                         old = true;
                     }
                     Err(Halt::Theirs(why)) => {
-                        let since = Instant::now();
-                        self.diary.step("You had the phone", None);
-                        let back = self.t.host.yours(&why);
-                        self.theirs += since.elapsed();
-                        if !back {
+                        if !self.give(&why) {
                             return Err(Problem(STOPPED.into()));
                         }
-                        let _ = (self.glass.touched(), self.felt());
-                        o.words = "The user had the phone for a moment and gave it back. The screen is as it is now".into();
-                        // What they did there is not ours to show or to count on
-                        self.searching = false;
+                        o.words = THEIRS.into();
                         halted = true;
                         old = true;
                     }
@@ -576,7 +645,7 @@ impl Job<'_> {
             }
             Act::Wait(s) => {
                 self.sign("Waiting for the app");
-                self.wait(s);
+                self.wait(s)?;
                 self.settle(false)?;
                 return Ok(("Waited".into(), None));
             }
@@ -665,7 +734,11 @@ impl Job<'_> {
             && Instant::now() < end
             && !self.t.work.stopped()
         {
-            self.wait(1);
+            // The tap is done. Who has the phone now is for what comes next
+            if let Err(h) = self.wait(1) {
+                self.held = Some(h);
+                break;
+            }
             self.settle(false)?;
         }
         Ok((
@@ -711,6 +784,18 @@ impl Job<'_> {
 
     /// The person comes first: their touch, or their asking for the phone, ends what we were at.
     fn theirs_first(&mut self) -> Go<()> {
+        self.taken()?;
+        match self.whereabouts() {
+            Ok(_) => Ok(()),
+            Err(e) => Err(Halt::Over(e)),
+        }
+    }
+
+    /// Whether the person wants the phone, or has it in their fingers.
+    fn taken(&mut self) -> Go<()> {
+        if let Some(h) = self.held.take() {
+            return Err(h);
+        }
         if self.t.work.stopped() {
             return Err(Halt::Over(Problem(STOPPED.into())));
         }
@@ -723,10 +808,7 @@ impl Job<'_> {
         if self.glass.touched().map_err(|e| Halt::Over(broken(&e)))? || felt {
             return Err(Halt::Theirs("You touched the screen, so I stopped".into()));
         }
-        match self.whereabouts() {
-            Ok(_) => Ok(()),
-            Err(e) => Err(Halt::Over(e)),
-        }
+        Ok(())
     }
 
     /// Whether the touchscreen's own reader told of a finger since this was last asked.
@@ -1203,19 +1285,23 @@ impl Job<'_> {
     }
 
     /// Until something on the screen changes, or that many seconds.
-    fn wait(&mut self, seconds: u8) {
+    fn wait(&mut self, seconds: u8) -> Go<()> {
         let end = Instant::now() + Duration::from_secs(seconds.into());
         let small = |j: &mut Self| {
             let r = j.now.front.as_ref()?.rect;
             j.glass.glance(r).ok()
         };
-        let Some(was) = small(self) else { return };
+        let Some(was) = small(self) else {
+            return Ok(());
+        };
         while Instant::now() < end && !self.t.work.stopped() {
             std::thread::sleep(Duration::from_millis(250));
+            self.taken()?;
             if small(self).is_none_or(|p| p.differs(&was) > 0.01) {
-                return;
+                break;
             }
         }
+        Ok(())
     }
 }
 
