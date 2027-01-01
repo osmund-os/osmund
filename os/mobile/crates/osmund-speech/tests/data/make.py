@@ -1,6 +1,6 @@
 # Makes the small model in this folder, with random weights, and what the published network works out from it.
 # The reference is TinyASR's own training code (huggingface.co/TelegramMessenger/TinyASR, train/zipformer_v9a), in a
-# test setup only, with its k2, icefall and lhotse imports stubbed:  PYTHONPATH=<it>:<stubs> python make.py <folder>
+# test setup only, with its k2, icefall and lhotse imports stubbed:  PYTHONPATH=<it>:stubs python make.py <folder>
 import json, sys
 import kaldi_native_fbank as kaldi
 import numpy as np, torch
