@@ -158,7 +158,7 @@ def public(t: dict[str, Any], full: bool = False, tail: int = 6,
         "tokens_total": orchestra.tokens_total(t, idx),
         "queued": sum(1 for e in evs if e["kind"] in ("user", "child") and e["data"].get("pending")),
         "imported": t.get("imported"), "cancelled": bool(t.get("cancelled")),
-        "walled": bool(t.get("walled")), "origin": t.get("origin"),
+        "walled": store.walled(t["id"]), "origin": t.get("origin"),
     }
     if full:
         out["prompt"] = t.get("prompt")
@@ -282,7 +282,8 @@ def new(prompt: str, project: str | None = None, provider: str | None = None, ac
     else:
         wd = au.HOME / "AI Threads" / tid
         wd.mkdir(parents=True, exist_ok=True)
-        ws_mode = "direct"            # a brand-new empty folder needs no sandbox
+        # A brand-new empty folder needs no sandbox, but what a phone's AI makes goes nowhere before somebody looked at it
+        ws_mode = "sandbox" if (extra or {}).get("walled") else "direct"
     if ws_mode not in ("sandbox", "direct"):
         raise Error("workspace is sandbox or direct")
     mode = mode or c["default_mode"]
@@ -303,6 +304,8 @@ def new(prompt: str, project: str | None = None, provider: str | None = None, ac
     t.update(extra or {})
     store.TASKS_DIR.mkdir(parents=True, exist_ok=True, mode=0o700)
     store.task_dir(tid).mkdir(mode=0o700)
+    if t.get("walled"):
+        store.set_walled(tid)
     store.add_event(t, "user", prompt, pending=True,
                     **orchestra.extras({"attachments": attach.keep(tid, files or []), "client_id": client_id}))
     store.add_event(t, "status", "queued", status="queued", job=t["job"], mode=mode, workspace=ws_mode,
@@ -430,16 +433,16 @@ def pin(tid: str, provider: str | None = None, account: str | None = None, model
 
 def diff(tid: str, marks: bool = False) -> dict[str, Any]:
     t = _get(tid)
-    if t.get("walled") and t.get("status") in store.ACTIVE and store.supervisor_alive(t):
+    if store.walled(t["id"]) and t.get("status") in store.ACTIVE and store.supervisor_alive(t):
         raise Error("the thread is still working: its changes can be shown when it is done")
     try:
-        d = sbx.diff(t.get("workspace") or {}, marks=marks or bool(t.get("walled")))
+        d = sbx.diff(t.get("workspace") or {}, marks=marks or store.walled(t["id"]))
     except sbx.SandboxError as e:
         raise Error(str(e)) from None
     return {"sandbox": d.get("sandbox", False), "path": d.get("path"), "truncated": d.get("truncated", False),
             "files": [{"path": f["path"], "status": f["status"], "add": f["add"], "del": f["del"],
                        "patch": f["patch"],
-                       "runs": bool(f.get("runs"))} for f in d.get("files", [])], "look_at": d.get("look_at", []), "id": d.get("id"), **({"error": d["error"]} if d.get("error") else {})}
+                       "runs": bool(f.get("runs"))} for f in d.get("files", [])], "look_at": d.get("look_at", []), "at_desk": d.get("at_desk", ""), "id": d.get("id"), **({"error": d["error"]} if d.get("error") else {})}
 
 
 def apply(tid: str, seen: str | None = None, phone: bool = False) -> dict[str, Any]:
@@ -448,7 +451,7 @@ def apply(tid: str, seen: str | None = None, phone: bool = False) -> dict[str, A
         if t.get("status") in store.RUNNING and store.supervisor_alive(t):
             raise Error("wait for the thread to finish (or stop it) before applying")
         try:
-            n = sbx.apply(t.get("workspace") or {}, seen, phone)
+            n = sbx.apply(t.get("workspace") or {}, seen, phone, store.walled(t["id"]))
         except sbx.SandboxError as e:
             raise Error(str(e)) from None
         store.add_event(t, "diff", f"Applied {n} changed file{'s' if n != 1 else ''} to {t['workspace']['root']}",
@@ -693,6 +696,7 @@ def main(argv: list[str] | None = None) -> int:
     rn = sub.add_parser("rename", help="Give a thread another title")
     rn.add_argument("id")
     rn.add_argument("title")
+    rn.add_argument("--origin", help="who asked for it, e.g. phone:ID")
     rn.add_argument("--json", action="store_true")
     ru = sub.add_parser("rules", help="Standing instructions: for a thread, a group or everything")
     ru.add_argument("id", nargs="?")
@@ -804,7 +808,7 @@ def main(argv: list[str] | None = None) -> int:
         elif cmd == "diff":
             emit(diff(a.id, a.marks))
         elif cmd == "rename":
-            emit({"ok": True, **orchestra.rename(a.id, a.title)})
+            emit({"ok": True, **orchestra.rename(a.id, a.title, a.origin)})
         elif cmd == "rules":
             if bool(a.id) + a.everything + bool(a.group) != 1:
                 raise Error("say which rules: a thread, --group NAME or --global")

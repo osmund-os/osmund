@@ -279,10 +279,8 @@ class Supervisor:
                 store.add_event(t, "child", text, **(it.get("data") if isinstance(it.get("data"), dict) else {}))
             elif kind == "group":
                 t["group"] = text or None
-            elif kind == "wall":
-                orchestra.put_behind_wall(t)
             elif kind == "title" and text:
-                t["title"] = text
+                orchestra.retitle(t, text, it.get("origin"))
         if got:
             store.save(t)
         return got
@@ -309,7 +307,7 @@ class Supervisor:
             return
         store.set_status(t, "preparing", "making the sandbox")
         store.save(t)
-        if t.get("walled"):
+        if store.walled(self.tid):
             sbx.check_project(t["project"])
         ws = sbx.prepare(t["project"], store.task_dir(self.tid) / "work", float(rt.cfg()["sandbox_max_mb"]))
         ws["ready"] = True
@@ -324,8 +322,9 @@ class Supervisor:
         ws = t.get("workspace") or {}
         if not shutil.which("osmund-hub-link") or not shutil.which("bwrap"):
             raise RuntimeError("osmund-hub-link or bubblewrap isn't installed")
-        if ws.get("kind") == "direct" and not store.own_folder(t):
-            raise RuntimeError("this thread works in the project folder itself")
+        if ws.get("kind") not in ("worktree", "copy"):
+            raise RuntimeError("this thread has no copy of its own")
+        sbx.check_project(t["project"])
         sbx.hide_git(ws)
         t["workspace"] = ws
         store.save(t)
@@ -378,6 +377,10 @@ class Supervisor:
                     why_switch = why_switch or (f"you switched it to {rt.provider_label(force)}" if force else "")
                 with store.lock():
                     t = store.load(self.tid) or t
+                    # First every word there is, then whether some may be a phone's: store.walled says why in this order
+                    self.drain_inbox(t)
+                    if store.walled(self.tid):
+                        orchestra.put_behind_wall(t)
                     inp = rt.gather(exclude=self.tid)
                     r = rt.decide(t.get("job") or "coding", au.estimate_tokens(t.get("prompt", "")),
                                   rt.walled(inp) if t.get("walled") else inp, avoid=avoid, force=force, prefer=prefer,
@@ -430,7 +433,9 @@ class Supervisor:
             if rules and uses_claude_cli(pid):
                 rules_file = str(store.task_dir(self.tid) / "rules-given.md")
                 store.write_private(pathlib.Path(rules_file), rl.block(rules))
-            elif rules:
+            if store.walled(self.tid) and not t.get("walled"):
+                continue        # since the choice was made; the rules just read may be a phone's. Choose again
+            if rules and not rules_file:
                 prompt = rl.block(rules) + "\n\n---\n\n" + prompt
             if prev:
                 store.write_private(store.task_dir(self.tid) / f"handoff-{len(t.get('attempts', []))}.md", prompt)
@@ -539,11 +544,7 @@ class Supervisor:
             notify(t, f"Something needs you: {title}", reason)
         store.save(t)
         for it in store.inbox_pop(self.tid):      # a message that arrived as the run ended: start again
-            if str(it.get("kind")) == "wall":
-                t = store.load(self.tid) or t
-                orchestra.put_behind_wall(t)
-                store.save(t)
-            elif str(it.get("kind")) == "child":    # a sub-thread's report: kept; the parent continues if it can
+            if str(it.get("kind")) == "child":    # a sub-thread's report: kept; the parent continues if it can
                 t = store.load(self.tid) or t
                 store.add_event(t, "child", str(it.get("text") or ""), **(it.get("data") if isinstance(it.get("data"), dict) else {}))
                 store.save(t)

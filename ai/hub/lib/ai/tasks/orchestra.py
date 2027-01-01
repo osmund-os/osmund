@@ -150,7 +150,7 @@ def delegate(parent_id: str, prompt: str, provider: str | None = None, account: 
                 model=model, workspace=parent.get("workspace_mode"), mode=mode or parent.get("mode"),
                 title=title or prompt.splitlines()[0].strip()[:80], spawn=False,
                 effort=effort, files=files, client_id=client_id,
-                extra={"walled": walled or bool(parent.get("walled")), "origin": origin, "parent": parent["id"], "group": group or parent.get("group"),
+                extra={"walled": walled or store.walled(parent["id"]), "origin": origin, "parent": parent["id"], "group": group or parent.get("group"),
                        "tier": tier or ("off" if named else "auto")})
     if parent.get("status") == "done" and not store.supervisor_alive(parent):
         with store.lock():                       # an idle parent waits for the report, then continues by itself
@@ -170,7 +170,7 @@ def result_text(t: dict[str, Any]) -> str:
     who = rt.provider_label(t.get("key")) + (f" · {t['model']}" if t.get("model") else "")
     st = {"done": "finished", "failed": "failed", "stopped": "was stopped", "limited": "hit its limit"}.get(
         t.get("status") or "", t.get("status") or "ended")
-    head = f"Sub-thread “{t.get('title')}” {st}" + (f" ({who})" if t.get("key") else "")
+    head = f"Sub-thread “{t.get('title_for_ai', t.get('title'))}” {st}" + (f" ({who})" if t.get("key") else "")
     if t.get("status") != "done" and t.get("reason"):
         head += f": {t['reason']}"
     return head + (":\n" + body[-RESULT_CHARS:] if body else ".")
@@ -236,22 +236,22 @@ def on_finish(tid: str) -> None:
 
 def wall(tid: str) -> None:
     """From now on this thread runs only in the sandbox for phones (runner.Supervisor.walled_argv), and so does every
-    thread above it, because its report goes there and they carry on with it. There is no way back."""
-    chain: list[dict[str, Any]] = []
-    t: dict[str, Any] | None = _get(tid)
-    while t and t["id"] not in [x["id"] for x in chain]:
-        chain.append(t)
-        if not t.get("walled") and t.get("workspace_mode") == "direct" and not store.own_folder(t):
-            raise Error("this thread, or one above it, works in the project folder itself, so a phone can't carry it on")
-        t = store.load(t["parent"]) if t.get("parent") else None
-    for t in chain:
-        if t.get("walled"):
-            continue
-        if _live(t):
-            store.inbox_push(t["id"], {"kind": "wall"})
-        else:
-            put_behind_wall(t)
-            store.save(t)
+    thread above it, because its report goes there and they carry on with it. There is no way back. Call it before the
+    phone's words are written anywhere."""
+    with store.lock():          # a helper chooses how to start with the same lock held
+        chain: list[dict[str, Any]] = []
+        t: dict[str, Any] | None = _get(tid)
+        while t and t["id"] not in [x["id"] for x in chain]:
+            chain.append(t)
+            if not store.walled(t["id"]) and t.get("workspace_mode") == "direct":
+                raise Error("this thread, or one above it, works in a folder itself and not in a copy, so a phone can't carry it on")
+            t = store.load(t["parent"]) if t.get("parent") else None
+        for t in reversed(chain):
+            store.set_walled(t["id"])
+        for t in chain:
+            if not t.get("walled") and not _live(t):    # a live helper sees the file and says so itself
+                put_behind_wall(t)
+                store.save(t)
 
 
 def put_behind_wall(t: dict[str, Any]) -> None:
@@ -365,15 +365,24 @@ def set_group(tid: str, name: str | None, with_children: bool = True) -> dict[st
     return {"group": name, "threads": [v["id"] for v in changed]}
 
 
-def rename(tid: str, title: str) -> dict[str, Any]:
+def retitle(t: dict[str, Any], title: str, origin: str | None) -> None:
+    """A title goes to other AIs (`result_text`). One that a phone gave is for people only."""
+    if origin and "title_for_ai" not in t:
+        t["title_for_ai"] = t.get("title")
+    elif not origin:
+        t.pop("title_for_ai", None)
+    t["title"] = title
+
+
+def rename(tid: str, title: str, origin: str | None = None) -> dict[str, Any]:
     title = " ".join(store.redact(title or "").split())[:80]
     if not title:
         raise Error("write a title first")
     t = _get(tid)
     if _live(t):
-        store.inbox_push(t["id"], {"kind": "title", "text": title})
+        store.inbox_push(t["id"], {"kind": "title", "text": title, "origin": origin})
     else:
-        t["title"] = title
+        retitle(t, title, origin)
         store.save(t)
     return {"id": t["id"], "title": title}
 

@@ -163,9 +163,17 @@ def client_seen(client_id: str | None, tid: str | None = None) -> dict[str, Any]
     return None
 
 
-def own_folder(t: dict[str, Any]) -> bool:
-    """A thread without a project has a new folder to itself."""
-    return pathlib.Path(t.get("project") or "/") == (au.HOME / "AI Threads" / t["id"]).resolve()
+# That a thread runs only in the sandbox for phones is a file of its own: a helper that runs right now writes the whole
+# task.json from what it remembers. The file is made before a phone's words are written anywhere, and never goes away,
+# so whoever reads the words first and looks for it then can't miss it.
+def walled(tid: str) -> bool:
+    return os.path.lexists(task_dir(tid) / "walled")
+
+
+def set_walled(tid: str) -> None:
+    fd = os.open(task_dir(tid) / "walled", os.O_WRONLY | os.O_CREAT, 0o600)
+    os.fsync(fd)
+    os.close(fd)
 
 
 def pid_alive(pid: int | None, marker: str = "") -> bool:
