@@ -57,6 +57,12 @@ jobs:
             echo "::warning::OBUNTU_GPG_PRIVATE_KEY secret is not configured in ${GITHUB_REPOSITORY}; skipping live APT publish (never generating a throwaway key)."
           fi
 
+  desktop-loads:
+    name: Desktop Shell Loads
+    permissions:
+      contents: read
+    uses: ./.github/workflows/desktop-loads.yml
+
   build-arch-debs:
     name: Build Native .debs (${{ matrix.arch }})
     needs: verify-signing-key
@@ -117,7 +123,7 @@ jobs:
 
   build-and-publish-apt-repo:
     name: Assemble Signed APT Repo & Deploy to osmund.uk
-    needs: [verify-signing-key, build-arch-debs]
+    needs: [verify-signing-key, desktop-loads, build-arch-debs]
     if: needs.verify-signing-key.outputs.ready == 'true'
     concurrency:
       group: cloudflare-pages-obuntu
