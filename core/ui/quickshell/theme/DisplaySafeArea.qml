@@ -73,7 +73,16 @@ Singleton {
     LazyLoader { id: cut; active: sa.session.indexOf("osmund_wm_") === 0; source: "CutScreens.qml" }
 
     // The good part of a screen of w by h. Too little left, or turned since it was marked: the whole screen, `clamped`
+    property var _parts: ({})          // worked out once for each screen: every window on it asks
     function partOf(marked, w, h) {
+        const key = sa.revision + " " + marked.output + " " + w + " " + h;
+        if (!sa._parts[key]) {
+            if (Object.keys(sa._parts).length > 16) sa._parts = {};
+            sa._parts[key] = sa._work(marked, w, h);
+        }
+        return sa._parts[key];
+    }
+    function _work(marked, w, h) {
         const whole = { x: 0, y: 0, width: w, height: h, insets: { top: 0, bottom: 0, left: 0, right: 0 }, kept: [], clamped: false };
         if (!marked.enabled) return whole;
         const area = GesturePhysics.fittedTo(w, h, marked);
@@ -88,7 +97,7 @@ Singleton {
     readonly property int screenW: Quickshell.screens.length ? Quickshell.screens[0].width : 480
     readonly property int screenH: Quickshell.screens.length ? Quickshell.screens[0].height : 1040
     property var _root: ({})           // the file, so what others keep in it stays
-    property var saved: ({ enabled: false, insets: {}, dead_zones: [], line_choice: "clear", touch_works: false })
+    property var saved: ({ enabled: false, insets: {}, dead_zones: [], choice: "clear", touch_works: false })
     property var trying: null          // being tried out, not kept yet
     readonly property var now: sa.trying || sa.saved
     readonly property bool on: sa.now.enabled
@@ -107,14 +116,17 @@ Singleton {
         const whole = { x: 0, y: 0, width: sa.screenW, height: sa.screenH, insets: { top: 0, bottom: 0, left: 0, right: 0 }, kept: [], clamped: false };
         if (!area.enabled) return whole;
         const fitted = GesturePhysics.fittedTo(sa.screenW, sa.screenH, area);
-        const p = fitted ? GesturePhysics.computeHealthyViewport(sa.screenW, sa.screenH, fitted) : { clamped: true };
+        let p = fitted ? GesturePhysics.computeHealthyViewport(sa.screenW, sa.screenH, fitted) : { clamped: true };
+        // The phone's pages know how to keep clear of a line and a spot, not of a larger patch: Answer or a PIN key
+        // could lie under it. Until they do, a patch means living in the good part
+        if (!p.clamped && p.kept.some(k => k.kind === "patch")) p = GesturePhysics.computeHealthyViewport(sa.screenW, sa.screenH, Object.assign({}, fitted, { choice: "beside" }));
         return p.clamped ? Object.assign(whole, { clamped: true }) : p;
     }
 
     // A thin line across the part, with some room round it, counted from the top of the part. Things that matter
     // are placed beside it
     readonly property int lineRoom: 6
-    readonly property var line: sa.part.kept.find(k => k.kind === "line") || null
+    readonly property var line: { const k = sa.part.kept.find(k => k.kind === "line"); return k ? k.round : null; }
     readonly property int lineTop: sa.line ? sa.line.y - sa.top - sa.lineRoom : -1
     readonly property int lineEnd: sa.line ? sa.line.y + sa.line.height - sa.top + sa.lineRoom : -1
     // A line in the upper or lower third: pages keep to the bigger side, from here down or up to here
@@ -144,7 +156,7 @@ Singleton {
     }
     function _some(insets) { return insets.top > 0 || insets.bottom > 0 || insets.left > 0 || insets.right > 0; }
     function keep(area) {
-        area = Object.assign({}, area, { applied_by: undefined, output: sa.screenName || "DSI-1", marked_on: area.marked_on || { width: sa.screenW, height: sa.screenH } });
+        area = Object.assign({}, area, { applied_by: undefined, line_choice: undefined, output: sa.screenName || "DSI-1", marked_on: area.marked_on || { width: sa.screenW, height: sa.screenH } });
         sa.saved = area;
         const root = Object.assign({}, sa._root, { version: 2 }), all = Array.isArray(root.displays) ? root.displays.slice() : [], at = sa._mine(all);
         const kept = Object.assign({ mask_oled_black: true }, at >= 0 ? all[at] : {}, area);
@@ -163,11 +175,12 @@ Singleton {
     function _entry(e) {
         const i = e.insets && typeof e.insets === "object" ? e.insets : {};
         return {
+            output: String(e.output || ""),
             enabled: e.enabled !== false,
             insets: { top: sa._number(i.top), bottom: sa._number(i.bottom), left: sa._number(i.left), right: sa._number(i.right) },
             dead_zones: (Array.isArray(e.dead_zones) ? e.dead_zones : []).filter(z => z && typeof z === "object").slice(0, 400)
                 .map(z => ({ x: sa._number(z.x), y: sa._number(z.y), width: sa._number(z.width !== undefined ? z.width : z.w), height: sa._number(z.height !== undefined ? z.height : z.h) })).filter(z => z.width > 0 && z.height > 0),
-            line_choice: e.line_choice === "beside" ? "beside" : "clear",
+            choice: (e.choice || e.line_choice) === "beside" ? "beside" : "clear",
             touch_works: e.touch_works === true,
             applied_by: e.applied_by === "system" ? "system" : "shell",
             mask_oled_black: e.mask_oled_black !== false,

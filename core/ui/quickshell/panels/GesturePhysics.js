@@ -7,20 +7,17 @@ const QUICK_FLING_VELOCITY_DP_S = 650;
 const HOLD_OVERVIEW_MS = 280;
 const MIN_HEALTHY_WIDTH_DP = 320;
 const MIN_HEALTHY_HEIGHT_DP = 400;
-// Smaller than this each way is a spot; lower than LINE_DP right across the screen is a line. Both are kept, and
-// kept clear of, unless going round them costs less than a tenth of the screen.
+// Smaller than this each way is a spot; lower than LINE_DP right across the screen is a line. Anything else is a patch.
 const SPOT_DP = 48;
 const LINE_DP = 40;
-const WORTH_KEEPING = 0.9;
 
 /**
  * Computes the largest unobstructed healthy viewport rectangle from a shared
  * `~/.config/osmund/display-safe-areas.json` DisplaySafeArea object
  * (`{ enabled, insets: { top, bottom, left, right }, dead_zones: [{ x, y, width, height, mask_black }] }`).
  * Guarantees at least 320x400dp usable area so broken-screen masks can never brick touch control.
- * Small spots and thin lines stay inside the rectangle and come back in `kept`, for the layout to keep clear of;
- * `line_choice: "beside"` gives up one side of a line instead. The same as safe_area.rs, and tested with the same cases
- * (os/mobile/tests/safe-area-cases.json).
+ * What is broken but stays inside the rectangle comes back in `kept`, for the layout to keep clear of (roundDeadZones).
+ * Tested with core/crates/osmund-core/tests/screen-damage-cases.json.
  */
 // `least` is the smallest part worth using, { width, height }: a phone's when it is not given
 function computeHealthyViewport(screenWidthDp, screenHeightDp, safeArea, least) {
@@ -77,9 +74,12 @@ function computeHealthyViewport(screenWidthDp, screenHeightDp, safeArea, least) 
             rx1 = found.best.x1;
             ry1 = found.best.y1;
         } else clamped = true;
+        // One for each rectangle: `piece` says which belong together, `round` is the box round all of those
+        let piece = 0;
         for (let i = 0; i < found.kept.length; i++) {
-            const k = found.kept[i];
-            if (k.x1 > rx0 && k.x0 < rx1 && k.y1 > ry0 && k.y0 < ry1) kept.push({ kind: k.kind, x: k.x0, y: k.y0, width: k.x1 - k.x0, height: k.y1 - k.y0 });
+            const k = found.kept[i], inside = k.zones.filter(z => z.x1 > rx0 && z.x0 < rx1 && z.y1 > ry0 && z.y0 < ry1);
+            for (let j = 0; j < inside.length; j++) kept.push({ kind: k.kind, piece: piece, x: inside[j].x0, y: inside[j].y0, width: inside[j].x1 - inside[j].x0, height: inside[j].y1 - inside[j].y0, round: { x: k.x0, y: k.y0, width: k.x1 - k.x0, height: k.y1 - k.y0 } });
+            if (inside.length) piece++;
         }
     }
 
@@ -189,23 +189,63 @@ function largestClear(base, zones, leastW, leastH) {
     return best;
 }
 
+// The same ground as rectangles that don't overlap, so that areas can be added up
+function withoutOverlaps(zones) {
+    const ys = [], out = [];
+    for (let i = 0; i < zones.length; i++) ys.push(zones[i].y0, zones[i].y1);
+    ys.sort((m, n) => m - n);
+    for (let r = 0; r + 1 < ys.length; r++) {
+        if (ys[r] === ys[r + 1]) continue;
+        const row = zones.filter(z => z.y0 <= ys[r] && z.y1 >= ys[r + 1]).sort((m, n) => m.x0 - n.x0);
+        let upto = 0;
+        for (let i = 0; i < row.length; i++) {
+            if (row[i].x1 <= upto) continue;
+            out.push({ x0: Math.max(upto, row[i].x0), y0: ys[r], x1: row[i].x1, y1: ys[r + 1] });
+            upto = row[i].x1;
+        }
+    }
+    return out;
+}
+function overlap(a, b) { return a.x1 > b.x0 && a.x0 < b.x1 && a.y1 > b.y0 && a.y0 < b.y1; }
+
+// Only what is marked should be lost. A piece is cut off when that gives up less than a tenth of the screen that still
+// works (a strip along an edge, a dead half); the others stay inside and are kept clear of. "beside" cuts off all but
+// spots. The same as screen_damage.rs in osmund-core, and tested with the same cases
 function roundDeadZones(base, w, h, safeArea, leastW, leastH) {
-    const zones = deadZoneList(safeArea, w, h), pieces = deadPieces(zones), kept = [];
-    let must = [], small = [];
+    const zones = deadZoneList(safeArea, w, h), pieces = deadPieces(zones), beside = (safeArea.choice || safeArea.line_choice) === "beside";
+    const size = a => (a.x1 - a.x0) * (a.y1 - a.y0), tenth = size(base) / 10;
     for (let i = 0; i < pieces.length; i++) {
         const p = pieces[i], pw = p.x1 - p.x0, ph = p.y1 - p.y0;
-        p.kind = pw >= w * 0.9 && ph <= LINE_DP ? "line" : ph >= h * 0.9 && pw <= LINE_DP ? "upright" : pw <= SPOT_DP && ph <= SPOT_DP ? "spot" : "";
-        if (p.kind === "" || (p.kind !== "spot" && safeArea.line_choice === "beside")) must = must.concat(p.zones);
-        else small.push(p);
+        p.kind = pw * 10 >= w * 9 && ph <= LINE_DP ? "line" : ph * 10 >= h * 9 && pw <= LINE_DP ? "upright" : pw <= SPOT_DP && ph <= SPOT_DP ? "spot" : "patch";
+        p.cut = beside && p.kind !== "spot";
     }
-    let best = largestClear(base, must, leastW, leastH);
-    if (!best) return { best: null, kept: small };
-    for (let i = 0; i < small.length; i++) {
-        const round = largestClear(base, must.concat(small[i].zones), leastW, leastH);
-        if (round && round.area >= best.area * WORTH_KEEPING) { best = round; must = must.concat(small[i].zones); }
-        else kept.push(small[i]);
+    pieces.sort((m, n) => m.y0 - n.y0 || m.x0 - n.x0 || m.y1 - n.y1 || m.x1 - n.x1);
+    const zonesOf = list => list.reduce((all, p) => all.concat(p.zones), []);
+    let gone = zonesOf(pieces.filter(p => p.cut));
+    let best = largestClear(base, gone, leastW, leastH);
+    // Is anything left at all, apart from specks?
+    if (!best || (!beside && !largestClear(base, zonesOf(pieces.filter(p => p.kind === "patch")), leastW, leastH))) return { best: null, kept: [] };
+
+    const broken = withoutOverlaps(zones);
+    const working = part => broken.reduce((left, z) => overlap(z, part) ? left - (Math.min(z.x1, part.x1) - Math.max(z.x0, part.x0)) * (Math.min(z.y1, part.y1) - Math.max(z.y0, part.y0)) : left, size(part));
+    const from = working(best), order = [];
+    for (let i = 0; i < pieces.length; i++) {
+        const part = pieces[i].cut ? null : largestClear(best, pieces[i].zones, leastW, leastH);
+        if (part) order.push({ loss: from - working(part), at: i });
     }
-    return { best: best, kept: kept };
+    order.sort((m, n) => m.loss - n.loss || m.at - n.at);
+    // A piece can become cheap once its neighbour has gone, like a spot just above a dead half: look again then
+    for (let pass = 0; pass < 4; pass++) {
+        const before = gone.length;
+        for (let i = 0; i < order.length; i++) {
+            const p = pieces[order[i].at];
+            if (p.cut) continue;
+            const more = gone.concat(p.zones), part = largestClear(base, more, leastW, leastH);
+            if (part && from - working(part) < tenth) { best = part; gone = more; p.cut = true; }
+        }
+        if (gone.length === before) break;
+    }
+    return { best: best, kept: pieces.filter(p => !p.cut) };
 }
 
 /**

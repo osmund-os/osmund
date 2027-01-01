@@ -58,7 +58,8 @@ pub use safe_area::{
     MIN_USABLE_WIDTH,
 };
 pub use screen_damage::{
-    DamagedZone, DisplayDamage, GoodPart, KeptKind, KeptZone, LineChoice, PartLimits, ScreenDamageFile,
+    DamageChoice, DamagedZone, DisplayDamage, GoodPart, KeptKind, KeptZone, PartLimits,
+    ScreenDamageFile,
 };
 pub use sha256::{sha256, sha256_hex};
 pub use snap::{detect_screen_snap_zone, solve_screen_snap_rect, SnapZone};
