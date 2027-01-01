@@ -97,7 +97,20 @@ function nearPlace(items, it, columns, rows, blocked) {
             const far = Math.abs(x - it.x) + Math.abs(y - it.y);
             if (far < least && isFree(items, it.page, x, y, it.w, it.h, columns, rows, it.key, blocked)) { least = far; best = { page: it.page, x: x, y: y }; }
         }
-    return best || freePlace(items, it.w, it.h, columns, rows, Math.max(0, it.page), it.key, blocked);
+    if (best) return best;
+    // A hole took its place: rather smaller here than as large on another page
+    if (it.page >= 0 && it.w * it.h > 1 && isBlocked(blocked, it.x, it.y, it.w, it.h)) {
+        let size = 0;
+        for (let h = it.h; h > 0; h--) for (let w = it.w; w > 0; w--) {
+            if (w * h <= size) continue;
+            for (let y = 0; y + h <= rows; y++) for (let x = 0; x + w <= columns; x++) {
+                const far = Math.abs(x - it.x) + Math.abs(y - it.y);
+                if ((w * h > size || far < least) && isFree(items, it.page, x, y, w, h, columns, rows, it.key, blocked)) { size = w * h; least = far; best = { page: it.page, x: x, y: y, w: w, h: h }; }
+            }
+        }
+        if (size > 1) return best;
+    }
+    return freePlace(items, it.w, it.h, columns, rows, Math.max(0, it.page), it.key, blocked);
 }
 // A whole page to another place among them; the others keep their order
 function movePage(items, from, to) {
@@ -296,6 +309,7 @@ function fit(list, columns, rows, blocked) {
         const place = nearPlace(out, it, columns, rows, blocked);
         if (!place) continue;
         it.page = place.page; it.x = place.x; it.y = place.y;
+        if (place.w) { it.w = place.w; it.h = place.h; }
         out.push(it);
     }
     return closeGaps(out);
@@ -429,6 +443,48 @@ function write(text, form, screen, items, dock, cells, grid) {
     if (dock && !screen) part.dock = dock;
     doc[form] = part;
     return JSON.stringify(doc, null, 1) + "\n";
+}
+
+// Where something of w by h can lie in `area` without touching a hole, as near to x, y as it goes. All in one and the
+// same points, rectangles as { x, y, width, height }. With no such place: the highest free strip for it, and how high.
+function clearSpot(w, h, x, y, holes, area) {
+    const hits = (ax, ay, ah) => holes.some(o => o.width > 0 && o.height > 0 && o.x < ax + w && ax < o.x + o.width && o.y < ay + ah && ay < o.y + o.height);
+    const right = Math.max(area.x, area.x + area.width - w), bottom = Math.max(area.y, area.y + area.height - h);
+    const inX = v => Math.max(area.x, Math.min(right, v)), inY = v => Math.max(area.y, Math.min(bottom, v));
+    const xs = [inX(x), area.x, right], ys = [inY(y), area.y, bottom];
+    for (let i = 0; i < holes.length; i++) {
+        xs.push(inX(holes[i].x - w), inX(holes[i].x + holes[i].width));
+        ys.push(inY(holes[i].y - h), inY(holes[i].y + holes[i].height));
+    }
+    let best = null, least = 1e9;
+    for (let i = 0; i < xs.length; i++) for (let k = 0; k < ys.length; k++) {
+        const far = Math.abs(xs[i] - x) + Math.abs(ys[k] - y);
+        if (far < least && !hits(xs[i], ys[k], h)) { least = far; best = { x: xs[i], y: ys[k], height: h }; }
+    }
+    if (best || h > area.height && !hits(inX(x), area.y, area.height)) return best || { x: inX(x), y: area.y, height: area.height };
+    let most = 0;
+    best = { x: inX(x), y: inY(y), height: Math.min(h, area.height) };
+    for (let i = 0; i < xs.length; i++) {
+        // From the top or from under a hole, down to the next one
+        const tops = [area.y].concat(holes.map(o => inYLow(o, area)));
+        for (let k = 0; k < tops.length; k++) {
+            let end = area.y + area.height;
+            if (tops[k] >= end || hits(xs[i], tops[k], 1)) continue;
+            for (let n = 0; n < holes.length; n++) { const o = holes[n]; if (o.x < xs[i] + w && xs[i] < o.x + o.width && o.y >= tops[k] && o.y < end) end = o.y; }
+            if (end - tops[k] > most) { most = end - tops[k]; best = { x: xs[i], y: tops[k], height: Math.min(h, most) }; }
+        }
+    }
+    return best;
+}
+function inYLow(o, area) { return Math.max(area.y, o.y + o.height); }
+// Room to leave at the end of what scrolls behind holes, so its last row can be pulled clear of them
+function roomUnder(box, holes) {
+    let most = 0;
+    for (let i = 0; i < holes.length; i++) {
+        const o = holes[i];
+        if (o.width > 0 && o.x < box.x + box.width && box.x < o.x + o.width && o.y < box.y + box.height && box.y < o.y + o.height) most = Math.max(most, box.y + box.height - Math.max(box.y, o.y));
+    }
+    return most;
 }
 
 // Where an app can go without a hand: every folder, and the apps beside it on its page
