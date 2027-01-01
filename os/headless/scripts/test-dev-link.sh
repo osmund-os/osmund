@@ -32,6 +32,7 @@ client() { local out="$1"; shift; ( for w in "$@"; do case "$w" in wait) sleep 1
   env HOME="$H" PATH="$T/bin:$PATH" XDG_RUNTIME_DIR="$T/run" OSMUND_DEV_PORT=$PORT SHELL=/bin/sh OSMUND_BIN="$BIN" timeout 25 script -qfec 'stty rows 31 columns 90; "$OSMUND_BIN" dev join laptop shop; echo CODE=$?' /dev/null > "$out" 2>&1; }
 
 echo '42 nTABLET' > "$T/who"; ok "one project shared: joins it by itself" "0" "$(echo 'exit 0' | run join laptop >/dev/null 2>&1; echo $?)"
+ok "the list alone, opening nothing" "secret" "$(run projects laptop 2>&1 </dev/null)"
 echo '42 nPHONE' > "$T/who"
 client "$T/1" wait wait 'echo in=$OSMUND_SANDBOX size=$(stty size | tr " " x)\r' 'cat ../secret/key; env | grep -c ENV-SECRET\r' 'echo made > file; N=still-here\r' wait '\x1d'
 has "a shell in the sandbox" "in=dev" "$T/1"; has "as big as the phone's window" "size=31x90" "$T/1"

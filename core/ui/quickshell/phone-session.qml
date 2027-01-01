@@ -281,7 +281,7 @@ ShellRoot {
     // Any terminal gets a terminal's keys: one we know, one whose desktop file says so (phone-apps looks), or one
     // added by hand in Settings
     readonly property var front: root.openApps.find(a => a.front) || null
-    readonly property bool frontClaude: root.front !== null && root.front.title === "Claude"
+    readonly property bool frontClaude: root.front !== null && (root.front.claude === true || root.front.title === "Claude")
     readonly property bool frontTerminal: root.front !== null && (root.frontClaude || root.front.terminal === true || root.keysTerminals.indexOf(root.front.app) >= 0)
     property var keysTerminals: []
     readonly property int keysCover: root.keysShown ? keys.implicitHeight : 0
@@ -337,6 +337,23 @@ ShellRoot {
         else root.apps(["back"]);
     }
 
+    // Files sent to this phone from the owner's other devices land in Downloads
+    Process {
+        id: inbox
+        running: true
+        command: [Quickshell.env("OSMUND_INBOX_HELPER") || "/usr/lib/osmund/inbox"]
+        stdout: SplitParser {
+            onRead: line => {
+                const n = parseInt(line);
+                if (!(n > 0)) return;
+                root.say(n === 1 ? "A file has arrived in Downloads" : n + " files have arrived in Downloads");
+                root.hudOpens = "files";
+            }
+        }
+        onExited: (code, status) => inboxAgain.restart()
+    }
+    Timer { id: inboxAgain; interval: 60000; onTriggered: inbox.running = true }
+
     // The switcher opens once the app on screen has been pictured, or it would picture itself
     Process {
         id: pictureProc
@@ -359,6 +376,13 @@ ShellRoot {
         const had = root.openApps.find(a => (a.title === "Claude" ? "claude-code" : String(a.app).toLowerCase()) === app);
         if (had) root.apps(["show", String(had.id)]);
         else root.sway("exec " + command);
+    }
+    // A project on another computer, in a terminal. The session lives there, and is found again after a break
+    function openProject(computer, project) {
+        const plain = /^[A-Za-z0-9_][A-Za-z0-9._-]{0,99}$/;
+        if (!plain.test(computer) || !plain.test(project)) return;
+        root.panel = "";
+        root.sway("exec foot -c /etc/osmund/mobile/foot.ini -T " + project + " /usr/local/bin/osmund-headless dev join " + computer + " " + project);
     }
     function openApp(id) {
         if (id === "terminal") { panel = ""; root.openOne("foot", "foot -c /etc/osmund/mobile/foot.ini"); }
@@ -754,7 +778,9 @@ ShellRoot {
         PhoneFiles { id: filesPanel; visible: root.panel === "files"; anchors.fill: parent; anchors.bottomMargin: 0; onCloseRequested: root.panel = ""; onOpenLink: url => root.openLink(url); onAppOpened: root.panel = "" }
         PhoneCamera { visible: root.panel === "camera"; anchors.fill: parent; anchors.bottomMargin: 0; onCloseRequested: root.panel = "" }
         PhoneAssistantSettings { id: assistantPage; visible: root.panel === "assistant"; anchors.fill: parent; anchors.bottomMargin: 0; assist: root.assist }
-        PhoneTailscale { visible: root.panel === "tailscale"; anchors.fill: parent; anchors.bottomMargin: 0; onCloseRequested: root.panel = ""; onOpenLink: url => root.openLink(url) }
+        PhoneTailscale { visible: root.panel === "tailscale"; anchors.fill: parent; anchors.bottomMargin: 0; onCloseRequested: root.panel = ""; onOpenLink: url => root.openLink(url)
+            onSendFile: { root.panel = "files"; root.say("Hold a file, then Share"); }
+            onOpenProject: (computer, project) => root.openProject(computer, project) }
         PhoneAboutSection { visible: root.panel === "about"; anchors.fill: parent; anchors.margins: 8; anchors.bottomMargin: 8; onCloseRequested: root.panel = "" }
     }
 
@@ -934,7 +960,7 @@ ShellRoot {
         color: "transparent"
         PhoneTallSlider {
             anchors.fill: parent
-            top: 56
+            headroom: 56
             name: root.volumeKind.name
             icon: root.volumeKind.icon
             level: root.volumeLevel

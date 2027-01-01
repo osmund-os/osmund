@@ -16,7 +16,7 @@ HomeWidget {
     readonly property var sines: [0, 105, 208, 309, 407, 500, 588, 669, 743, 809, 866, 914, 951, 978, 995, 1000]
     function sine(m) { const a = ((m % 60) + 60) % 60; return (a <= 15 ? cards.sines[a] : a <= 30 ? cards.sines[30 - a] : a <= 45 ? -cards.sines[a - 30] : -cards.sines[60 - a]) / 1000; }
     // A line from the middle of the clock towards a minute
-    function hand(m, long) { return "M72 72 L" + (72 + cards.sine(m) * long) + " " + (72 - cards.sine(m + 15) * long); }
+    function hand(m, reach) { return "M72 72 L" + (72 + cards.sine(m) * reach) + " " + (72 - cards.sine(m + 15) * reach); }
     color: Theme.c.accent2
     Accessible.role: Accessible.StaticText
     Accessible.name: "Clock, " + Qt.formatTime(cards.now, "HH:mm")

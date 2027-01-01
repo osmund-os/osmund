@@ -39,7 +39,8 @@ pub const USAGE: &str = "usage:
   osmund-headless dev share <folder>... --with <device>   let one of your devices open these projects
   osmund-headless dev shared                              what is shared, and with which device
   osmund-headless dev unshare [<project or device>]       stop sharing it, or everything
-  osmund-headless dev join <computer> [<project>]         open a project shared by that computer; Ctrl-] leaves it running";
+  osmund-headless dev join <computer> [<project>]         open a project shared by that computer; Ctrl-] leaves it running
+  osmund-headless dev projects <computer>                 list them, one per line, and open nothing";
 
 // ---- Just enough JSON to read what `tailscale` says -------------------------------------------------
 
@@ -819,6 +820,19 @@ fn call(address: &str, ask: &str) -> Result<(TcpStream, String), String> {
         ("NO", why) => Err(format!("refused: {why}")),
         _ => Err("it doesn't speak OSmund".into()),
     }
+}
+
+/// `dev projects`: the list alone, for a page to show
+pub fn projects(words: &[String]) -> Result<ExitCode, String> {
+    let [computer] = words else {
+        return Err(USAGE.into());
+    };
+    let (_, names) =
+        call(&device_named(computer)?.address, "LIST").map_err(|e| format!("{computer}: {e}"))?;
+    for name in names.split_whitespace() {
+        println!("{name}");
+    }
+    Ok(ExitCode::SUCCESS)
 }
 
 /// `dev join`
