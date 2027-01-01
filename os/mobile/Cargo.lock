@@ -637,8 +637,10 @@ version = "0.1.0"
 dependencies = [
  "image",
  "osmund-ai-core",
+ "osmund-camera",
  "osmund-clock",
  "osmund-files",
+ "osmund-keys",
  "p256",
  "rustix",
  "serde",

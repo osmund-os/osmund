@@ -9,6 +9,7 @@ One program, `osmund-assistant`, started by the shell. It hears a request (spoke
 | Kind | Actions | Asks first? |
 | :-- | :-- | :-- |
 | Free | open an app or a settings page, alarms, timers, snooze, silence, volume, brightness, Wi-Fi on or off, torch, the time, home, back, scroll, read the screen | No, unless an AI chose it after reading the screen |
+| Using apps | whole tasks in any app | See [USING-APPS.md](USING-APPS.md) |
 | Free touches | our own navigation: back, home, app icons, settings rows, tabs, close buttons | No |
 | Asks | call, text, type, and every other tap | Every time. It can't be turned off |
 | Never | emergency numbers, network codes (`*` and `#`), the keys in Phone, its own settings, boxes marked as passwords | |
@@ -50,12 +51,12 @@ The default model is `claude-opus-5-6`, which Anthropic suggests for most work. 
 ## Seeing and touching the screen
 
 - **OSmund's own screens:** the semantic tools in `osmund-shell`. They are switched on for one reading or one touch, and off again.
-- **Apps:** the accessibility bus that screen readers use, through our own small D-Bus client (`bus.rs`). Apps that were open before the switch was turned on may need opening again.
-- No pictures are taken or sent.
+- **Apps:** the accessibility bus that screen readers use, through our own small D-Bus client (`bus.rs`). It is switched on only while the assistant works.
+- No pictures are taken or sent here. Doing whole tasks in apps is its own part, with its own choice in Settings: [USING-APPS.md](USING-APPS.md).
 - `osmund-shell` gives a press to the newest touch area under it, whichever window that is in. So everything behind the sheet is hidden while it is up, and before a tap the program works out where it would land and refuses if that is something else. The shell should choose by window instead: then both can go.
 - Pages with a Wi-Fi password or the API key on them are not read.
 - GTK 4 doesn't mark password boxes, so in those apps one can only be told by its name. What is in an app's box is never read, and typing always asks.
-- It can't scroll inside apps yet, and an app that says nothing about itself (a terminal, a game) can't be read.
+- Here it can't scroll inside apps, and an app that says nothing about itself (a game) can't be read. Using apps can do both.
 
 ## Shared with the desktop
 
