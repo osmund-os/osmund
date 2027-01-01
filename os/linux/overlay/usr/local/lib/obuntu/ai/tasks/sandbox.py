@@ -11,6 +11,7 @@ last Apply). Uses git only; no other dependencies.
 from __future__ import annotations
 
 import contextlib
+import json
 import os
 import pathlib
 import shutil
@@ -32,6 +33,46 @@ def git(args: list[str], cwd: str | pathlib.Path, inp: bytes | None = None, chec
     if check and r.returncode != 0:
         raise SandboxError((r.stderr or r.stdout).decode(errors="replace").strip()[:300] or f"git {args[0]} failed")
     return r
+
+
+# A walled sandbox (ws["git"]: where its git data is, outside the copy) is one for a thread from a phone. All that is
+# done with it is osmund-hub-link's to do, in a box (ai/crates/osmund-hub-link, changes.rs).
+
+def box(verb: str, ws: dict[str, Any], *args: str) -> dict[str, Any]:
+    try:
+        r = subprocess.run(["osmund-hub-link", "copy", verb, "--folder", ws["path"], "--git", ws["git"], *args],
+                           capture_output=True, stdin=subprocess.DEVNULL, timeout=900)
+        d = json.loads(r.stdout)
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        raise SandboxError("osmund-hub-link didn't work, and nothing else may touch this thread's copy") from None
+    if r.returncode != 0 or d.get("error"):
+        raise SandboxError(str(d.get("error") or "the copy couldn't be looked at")[:600])
+    return d
+
+
+def check_project(folder: str) -> None:
+    """A folder nobody can look into makes a project unfit for a walled thread: a plain error, before anything else."""
+    box("check", {"path": folder, "git": "-"})
+
+
+def wall(ws: dict[str, Any], store: pathlib.Path, fresh: bool) -> None:
+    """Make a sandbox a walled one. `fresh`: no AI has worked in it yet, so the starting point is the copy as it is."""
+    if ws.get("git") or ws.get("kind") not in ("worktree", "copy"):
+        return
+    dot = pathlib.Path(ws["path"]) / ".git"
+    new = {**ws, "git": str(store), "kind": "copy"}
+    start: list[str] = []
+    if not fresh:
+        objects = dot / "objects" if ws["kind"] == "copy" else pathlib.Path(ws["root"]) / git(
+            ["rev-parse", "--git-path", "objects"], ws["root"]).stdout.decode().strip()
+        start = ["--from", str(objects), "--base", ws["base"]]
+    if dot.is_symlink() or dot.is_file():
+        dot.unlink()                # what ties a worktree to its project; not needed any more
+    new["base"] = box("start", new, *start)["base"]
+    shutil.rmtree(dot) if dot.is_dir() and not dot.is_symlink() else dot.unlink(missing_ok=True)
+    if ws["kind"] == "worktree":
+        git(["worktree", "prune"], ws["root"], check=False)
+    ws.update(new)
 
 
 def git_top(path: str) -> str | None:
@@ -104,6 +145,11 @@ def diff(ws: dict[str, Any], max_patch: int = 150_000) -> dict[str, Any]:
     work = ws["path"]
     if not os.path.isdir(work):
         return {"sandbox": True, "files": [], "truncated": False, "error": "the sandbox is gone"}
+    if ws.get("git"):
+        d = box("diff", ws)
+        if not max_patch:
+            d["files"] = [{**f, "patch": ""} for f in d["files"]]
+        return {**d, "kind": ws["kind"], "path": work}
     git(["add", "-A"], work)
     stats = {}
     for ln in git(["diff", "--cached", "--numstat", "-M", ws["base"]], work).stdout.decode(errors="replace").splitlines():
@@ -130,8 +176,13 @@ def diff(ws: dict[str, Any], max_patch: int = 150_000) -> dict[str, Any]:
     return {"sandbox": True, "kind": ws["kind"], "path": work, "files": files, "truncated": truncated}
 
 
-def apply(ws: dict[str, Any]) -> int:
-    """Apply the sandbox changes to the real folder; atomically or not at all. Returns files."""
+def apply(ws: dict[str, Any], seen: str | None = None, phone: bool = False) -> int:
+    """Apply the sandbox changes to the real folder; atomically or not at all. Returns files. Of a walled
+    one only the changes that were looked at (`seen`, diff's id), and for a phone only ones that run nothing."""
+    if ws.get("git"):
+        d = box("apply", ws, "--root", ws["root"], *(["--seen", seen] if seen else []), *(["--phone"] if phone else []))
+        ws["base"] = d["base"]
+        return int(d["applied"])
     d = diff(ws, max_patch=0)
     if not d["sandbox"]:
         raise SandboxError("this thread works directly in the folder: nothing to apply")
@@ -151,6 +202,9 @@ def apply(ws: dict[str, Any]) -> int:
 def discard(ws: dict[str, Any]) -> None:
     if not ws or ws.get("kind") not in ("worktree", "copy"):
         raise SandboxError("this thread works directly in the folder: there is no sandbox to discard")
+    if ws.get("git"):
+        box("discard", ws)
+        return
     git(["reset", "-q", "--hard", ws["base"]], ws["path"])
     git(["clean", "-q", "-fd"], ws["path"])
 
@@ -159,3 +213,14 @@ def drop(ws: dict[str, Any]) -> None:
     if ws and ws.get("kind") == "worktree" and ws.get("root"):
         git(["worktree", "remove", "--force", ws["path"]], ws["root"], check=False)
         git(["worktree", "prune"], ws["root"], check=False)
+
+
+def remove_tree(path: pathlib.Path) -> None:
+    """Delete a thread's folder whatever an AI did to the folders in it. Links are never followed."""
+    for root, dirs, _files in os.walk(path):
+        for d in dirs:
+            p = os.path.join(root, d)
+            if not os.path.islink(p):
+                with contextlib.suppress(OSError):
+                    os.chmod(p, 0o700)
+    shutil.rmtree(path, ignore_errors=True)

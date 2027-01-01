@@ -144,6 +144,30 @@ def inbox_pop(tid: str) -> list[dict[str, Any]]:
     return out
 
 
+def client_seen(client_id: str | None, tid: str | None = None) -> dict[str, Any] | None:
+    """The thread that already has the message with this front end's id: anywhere (a new thread), or
+    in `tid`, where it may still wait in the inbox."""
+    if not client_id:
+        return None
+    if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", client_id):
+        raise ValueError("a client id is 1 to 64 letters, digits, - and _")
+    if tid:
+        with contextlib.suppress(OSError):
+            for p in task_dir(tid).glob("inbox*"):
+                if any(json.loads(ln).get("client_id") == client_id for ln in p.read_text().splitlines() if ln.strip()):
+                    return load(tid)
+    for t in ([load(tid)] if tid else all_tasks()):
+        ev = [e for e in (t or {}).get("events", []) if e["kind"] == "user"]
+        if any(e["data"].get("client_id") == client_id for e in (ev if tid else ev[:1])):
+            return t
+    return None
+
+
+def own_folder(t: dict[str, Any]) -> bool:
+    """A thread without a project has a new folder to itself."""
+    return pathlib.Path(t.get("project") or "/") == (au.HOME / "AI Threads" / t["id"]).resolve()
+
+
 def pid_alive(pid: int | None, marker: str = "") -> bool:
     if not pid:
         return False

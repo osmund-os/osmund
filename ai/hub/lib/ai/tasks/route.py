@@ -75,6 +75,40 @@ HARNESS: dict[str, dict[str, str]] = {
 }
 
 
+# Providers whose tool can work in the sandbox for phones, signed in from outside it
+# (osmund-hub-link, wall.rs). The others need their sign-in files inside, so phones don't get them.
+WALLED = ("claude-sub", "ollama")
+
+
+def walled(inp: dict[str, Any]) -> dict[str, Any]:
+    """The same inputs for a thread that may run only there."""
+    can = {p: p in WALLED and bool(inp["installed"].get(p)) and bool(shutil.which("claude")) for p in HARNESS}
+    return {**inp, "installed": can, "why_not": {p: "can't be used from a phone yet" for p in HARNESS if p not in WALLED}}
+
+
+def efforts(pid: str | None, model: str | None = None) -> list[str]:
+    """Reasoning efforts a provider's tool takes on its command line, least first."""
+    if pid == "claude-sub" and "haiku" not in (model or ""):
+        return ["low", "medium", "high", "xhigh", "max"]
+    return ["low", "medium", "high"] if pid in ("codex-sub", "openai", "grok-sub") else []
+
+
+def models(pid: str, info: dict[str, Any] | None = None) -> list[dict[str, Any]]:
+    """What the model picker shows for a provider: [{id, label, efforts, local}]."""
+    fake = _fake()
+    if fake is not None:
+        rows = (fake.get("models") or {}).get(pid) or []
+    else:
+        from ai import providers as ap  # type: ignore
+        try:
+            rows = [{"id": n, "label": n} for n in ap._ollama_installed_names(ap.load_policy()) if "embed" not in n.lower()] \
+                if pid == "ollama" else ap.provider_models(pid, info)
+        except Exception:  # noqa: BLE001  a tool that can't list its models still runs on its own default
+            rows = []
+    return [{"id": str(m["id"]), "label": str(m.get("label") or m["id"]), "efforts": efforts(pid, str(m["id"])),
+             "local": pid == "ollama"} for m in rows if m.get("id") and m["id"] not in ("auto", "default")]
+
+
 def cfg() -> dict[str, Any]:
     raw = au.load_config().get("tasks") or {}
     out = dict(DEFAULTS)
@@ -471,7 +505,7 @@ def decide(job: str, est_tokens: int, inp: dict[str, Any], *, avoid: set[str] | 
             if not why and key in avoid and key != want:
                 why = "hit its limit in this run"
             if not why and not inp["installed"].get(pid):
-                why = f"{HARNESS[pid]['bin']} is not installed"
+                why = (inp.get("why_not") or {}).get(pid) or f"{HARNESS[pid]['bin']} is not installed"
             if not why:
                 why = limited_why(key, snap, inp["limits"], now)
             u = usage_entry(key, snap)

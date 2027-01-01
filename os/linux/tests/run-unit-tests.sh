@@ -53,6 +53,8 @@ for req_mod in companion.native_app_tests; do
   fi
 done
 
+run "ai hub copy" bash "$ROOT/../../ai/scripts/check-hub-copy.sh"
+
 # Tool tests (practice VM) — only if tools/ exists in this workspace
 if [[ -d "$ROOT/tools" ]]; then
   while IFS= read -r f; do
@@ -102,6 +104,7 @@ run "qml-smoke-access" bash "$ROOT/tests/qml-smoke-access.sh"
 run "qml-smoke-cooling" bash "$ROOT/tests/qml-smoke-cooling.sh"
 run "qml-smoke-ask-ai" bash "$ROOT/tests/qml-smoke-ask-ai.sh"
 run "qml-smoke-phone" bash "$ROOT/tests/qml-smoke-phone.sh"
+run "qml-smoke-phone-hub" bash "$ROOT/tests/qml-smoke-phone-hub.sh"
 run "qml-smoke-voice" bash "$ROOT/tests/qml-smoke-voice.sh"
 run "qml-smoke-problems" bash "$ROOT/tests/qml-smoke-problems.sh"
 run "qml-smoke-home-grid" bash "$ROOT/tests/qml-smoke-home-grid.sh"
