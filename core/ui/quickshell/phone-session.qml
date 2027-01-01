@@ -177,13 +177,14 @@ ShellRoot {
     // What of ours lies over an app now, on the whole screen. The assistant paints it over in pictures and doesn't tap
     // there. So too with what is kept black of a broken screen
     function covers() {
-        const a = DisplaySafeArea, w = a.partW, all = a.part.kept.map(k => [k.x, k.y, k.width, k.height]);
-        const add = (x, y, wide, tall) => all.push([a.left + x, a.top + y, wide, tall]);
-        if (root.keysShown) add(0, a.partH - Theme.phoneNavH - root.pageLift - keys.implicitHeight, w, keys.implicitHeight);
-        if (root.hudText !== "") add(0, a.clearOf(0, 56, w, 72), w, 72);
-        if (root.volumeBar !== "") add(w - 78, a.clearOf(w - 78, a.low ? Math.round((a.partH - 300) / 2) : 300, 64, 300), 64, 300);
-        if (root.ringCard) add(0, a.clearOf(0, 56, w, 136), w, 136);
-        if (root.sheet !== null || root.volumeAll) add(0, 0, w, a.partH);
+        const w = DisplaySafeArea.partW, tall = DisplaySafeAretall, left = DisplaySafeArea.left, top = DisplaySafeArea.top, all = [];
+        for (const k of DisplaySafeArea.part.kept) all.push([k.x, k.y, k.width, k.height]);
+        const add = (x, y, wide, high) => all.push([left + x, top + y, wide, high]);
+        if (root.keysShown) add(0, tall - Theme.phoneNavH - root.pageLift - keys.implicitHeight, w, keys.implicitHeight);
+        if (root.hudText !== "") add(0, DisplaySafeArea.clearOf(0, 56, w, 72), w, 72);
+        if (root.volumeBar !== "") add(w - 78, DisplaySafeArea.clearOf(w - 78, DisplaySafeArea.low ? Math.round((tall - 300) / 2) : 300, 64, 300), 64, 300);
+        if (root.ringCard) add(0, DisplaySafeArea.clearOf(0, 56, w, 136), w, 136);
+        if (root.sheet !== null || root.volumeAll) add(0, 0, w, tall);
         return all;
     }
     Timer { id: assistAway; interval: 8000; onTriggered: if (root.locked && !root.assistBusy) root.closeAssist() }

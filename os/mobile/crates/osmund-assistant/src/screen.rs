@@ -197,6 +197,10 @@ impl Shell {
 
     pub fn whereabouts(&self) -> Result<Where> {
         let v = self.json(&["CALL", "assistant", "whereabouts"])?;
+        // It always says what of its own lies over an app. Not being able to is not the same as nothing
+        if v.get("covers").is_some_and(|c| !c.is_array()) {
+            return said(NO_SHELL);
+        }
         let s = |k: &str| v[k].as_str().unwrap_or("").to_string();
         Ok(Where {
             locked: v["locked"] != false,

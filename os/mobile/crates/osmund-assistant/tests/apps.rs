@@ -1606,6 +1606,11 @@ fn whole_task(name: &str, area: &str, yes: i32, bar: i32) {
             .unwrap();
         String::from_utf8_lossy(&out.stdout).into_owned()
     };
+    // On a busy computer it takes a while until the shell has drawn everything and answers at once
+    p.wait("the shell", 60, |_| {
+        let t = Instant::now();
+        call(&["whereabouts"]).contains("\"covers\":[]") && t.elapsed() < Duration::from_millis(900)
+    });
     let look = S::Tool("read_screen", json!({}));
     p.does(
         "book a table for Jordan, 2 people at 8",
