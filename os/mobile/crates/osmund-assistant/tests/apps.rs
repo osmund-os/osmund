@@ -1714,7 +1714,7 @@ fn it_ends_at_its_limits() {
         .unwrap()
         .contains("longer than one task may"));
     assert_eq!(p.world.lock().unwrap().asked.len(), 4);
-    // Money: 700 new, 5000 reused and 120 out is 0.62 cents a turn
+    // Money: 700 new, 5000 reused and 120 out is 0.31 cents a turn with Sonnet
     p.kids.pop().map(|mut k| (k.kill(), k.wait()));
     let _ = fs::remove_file(p.root.join("run/assistant.json"));
     p.env.retain(|e| e.0 != "OSMUND_ASSISTANT_LIMITS");
@@ -1723,7 +1723,7 @@ fn it_ends_at_its_limits() {
     p.does("go on for ever", many);
     let e = p.end();
     assert!(e["answer"].as_str().unwrap().contains("cost about"), "{e}");
-    assert_eq!(p.world.lock().unwrap().asked.len(), 2);
+    assert_eq!(p.world.lock().unwrap().asked.len(), 4);
 }
 
 #[test]
