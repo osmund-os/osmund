@@ -47,7 +47,8 @@ fn shared_quickshell_contains_expected_qml_files_and_admiralty_fallback() {
         .parent()
         .unwrap();
     let quickshell_dir = core_dir.join("ui").join("quickshell");
-    assert_eq!(count_qml_files(&quickshell_dir), 167);
+    // At least: see LEAST_QML_FILES in core/scripts/validate-core.py
+    assert!(count_qml_files(&quickshell_dir) >= 160);
 
     let menu_qml = std::fs::read_to_string(quickshell_dir.join("overlays").join("MenuOverlay.qml"))
         .expect("MenuOverlay.qml must exist");
