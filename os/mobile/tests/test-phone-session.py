@@ -206,6 +206,21 @@ def test_files():
     rules = (OVERLAY / "etc/polkit-1/rules.d/52-osmund-mobile-drives.rules").read_text()
     assert "filesystem-mount-system" not in rules
 
+def test_bluetooth_asks_on_its_page_only():
+    qml = REPO / "core/ui/quickshell"
+    session, state, page = ((qml / f).read_text() for f in ("phone-session.qml", "panels/PhoneBluez.qml", "panels/PhoneBluetooth.qml"))
+    # To be found and to pair: only with the page open, unlocked, lit, and nothing over it
+    line = session[session.index("readonly property bool bluePage:"):].split("\n")[0]
+    for need in ('root.panel === "bluetooth"', "!root.locked", "!root.dark", "!root.callShown", "!root.ringShown"):
+        assert need in line, need
+    # A yes comes from the page and nowhere else
+    assert [f.name for f in qml.rglob("*.qml") if 'cmd: "answer"' in f.read_text()] == ["PhoneBluetooth.qml"]
+    # Names and codes stay out of the process list, and names from strangers are plain text
+    assert re.findall(r"command: (\[.*?\])", state + page) == ['[radio.helper, "serve"]'] and "execDetached" not in state + page
+    for m in re.finditer(r"\btext: [^\n]*(?:modelData\.name|sheet\.who|now\.name|note\.text|blu\.how)", page):
+        assert "textFormat: Text.PlainText" in page[m.start():m.start() + 900] or "Words {" in page[page.rindex("\n", 0, m.start()):m.start()], m.group()[:80]
+
+
 def test_taps():
     """The signals this phone's screen really sends: fingers with a number, and never BTN_TOUCH."""
     keys = load("osmund-mobile-keys")

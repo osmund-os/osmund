@@ -293,6 +293,10 @@ def listen(f, _):
     return True
 
 
+# Never the computer's own bus, and never a real session
+if not os.environ.get("DBUS_SYSTEM_BUS_ADDRESS", "").startswith("unix:path=/tmp/") or not os.environ.get("XDG_RUNTIME_DIR", "").startswith("/tmp/") or any(
+        k in os.environ for k in ("DISPLAY", "HYPRLAND_INSTANCE_SIGNATURE", "SWAYSOCK")):
+    sys.exit("pretend_bluez: only on a bus of its own, in a folder of its own under /tmp")
 dbus.mainloop.glib.DBusGMainLoop(set_as_default=True)
 BUS = dbus.bus.BusConnection(os.environ["DBUS_SYSTEM_BUS_ADDRESS"])
 root = Root(BUS, "/")

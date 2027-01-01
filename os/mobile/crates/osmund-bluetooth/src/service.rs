@@ -1164,11 +1164,11 @@ impl Service {
             }
         };
         let acts = l.talk.hear(&raw[..len], &self.calls);
+        // In one piece: some headsets don't wait for the rest of an answer
+        let mut words = String::new();
         for a in acts {
             match a {
-                Act::Say(t) => {
-                    let _ = self.links[n].file.write_all(t.as_bytes());
-                }
+                Act::Say(t) => words.push_str(&t),
                 Act::Answer => helper(&self.p, "telephony", &["accept", &self.calls.id]),
                 Act::End => helper(&self.p, "telephony", &["hangup", &self.calls.id]),
                 Act::Battery(v) => {
@@ -1176,6 +1176,7 @@ impl Service {
                 }
             }
         }
+        let _ = self.links[n].file.write_all(words.as_bytes());
     }
 
     fn call_news(&mut self) {

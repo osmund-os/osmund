@@ -85,6 +85,7 @@ class Rig:
         f.chmod(0o755)
 
     def run(self, *cmd, **more):
+        assert self.env["XDG_RUNTIME_DIR"].startswith("/tmp/") and not {"WAYLAND_DISPLAY", "DISPLAY", "HYPRLAND_INSTANCE_SIGNATURE", "SWAYSOCK"} & self.env.keys(), "never in a real session"
         p = subprocess.Popen(cmd, env=self.env, **{"stdin": subprocess.DEVNULL, "stdout": subprocess.DEVNULL, "stderr": None if os.environ.get("LOUD") else subprocess.DEVNULL, **more})
         self.up.append(p)
         return p

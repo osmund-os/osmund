@@ -41,7 +41,10 @@ async function run(style) {
       const f = path.join(dir, "core/ui/quickshell/panels/PhoneBluetooth.qml"), t = fs.readFileSync(f, "utf8");
       fs.writeFileSync(f, t.replace("    id: blu\n", "    id: blu\n    function boxes() { return [codeBox, nameBox]; }\n    function slide(y) { scroller.contentY = Math.max(0, Math.min(y, scroller.contentHeight - scroller.height)); }\n"));
     } });
-  const own = (cmd, args, stdio) => { const c = spawn(cmd, args, { env: p.env, stdio }); up.push(c); return c; };
+  // The bus gets nothing of any session but its own folder, not even the compositor nobody sees
+  const { WAYLAND_DISPLAY: _, ...alone } = p.env;
+  assert.ok(alone.XDG_RUNTIME_DIR.startsWith("/tmp/"), "never in a real session");
+  const own = (cmd, args, stdio) => { const c = spawn(cmd, args, { env: alone, stdio }); up.push(c); return c; };
   const t = p.target("b"), now = () => { for (let k = 0; ; k++) { const said = t("now"); if (said || k > 5) return JSON.parse(said); } };
   const until = async (test, what) => { let n; await p.until(() => test(n = now()), `${name}: ${what}: ${JSON.stringify(now())} ${JSON.stringify(did.slice(-4))}`, 12000); return n; };
   const picture = async what => { if (process.env.PICTURES) { await sleep(600); await p.until(() => p.picture(`${process.env.PICTURES}/${name}-${what}.png`), "a picture", 15000); } };
