@@ -315,3 +315,50 @@ fn the_processor_is_slowed_and_put_back() {
         None
     );
 }
+
+#[test]
+fn the_service_follows_the_screen() {
+    let p = Phone::new("serve");
+    p.put("etc/osmund/mobile/battery.conf", "dark_fastest = 75\n");
+    p.put("run/osmund-phone/apps.json", r#"{"apps":[]}"#);
+    p.used(&[("", 100), ("system.slice", 60), (PHONE, 50)]);
+    let run = |word: &str| {
+        let mut c = std::process::Command::new(env!("CARGO_BIN_EXE_osmund-battery"));
+        c.arg(word).env("OSMUND_BATTERY_ROOT", &p.root);
+        c
+    };
+    let mut service = run("serve").spawn().unwrap();
+    let speed = || p.get("sys/devices/system/cpu/cpufreq/policy6/scaling_max_freq");
+    let until = |what: &str| {
+        for _ in 0..200 {
+            if speed() == what {
+                return true;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(25));
+        }
+        false
+    };
+    for _ in 0..200 {
+        if p.root.join("run/osmund/battery-use.json").exists() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(25));
+    }
+    p.put("run/osmund/buttons.json", "{\"screen_off\": true}");
+    let (slowed, _) = (
+        until("2048000"),
+        p.put("run/osmund/buttons.json", "{\"screen_off\": false}"),
+    );
+    let back = until("2802000");
+    p.put("run/osmund/buttons.json", "{\"screen_off\": true}");
+    let again = until("2048000");
+    // It is stopped in the dark: what systemd runs after it puts the speed back
+    service.kill().unwrap();
+    service.wait().unwrap();
+    assert!(slowed && back && again);
+    assert!(run("light").status().unwrap().success());
+    assert_eq!(speed(), "2802000");
+    let shown = run("use").output().unwrap();
+    let shown: Value = serde_json::from_slice(&shown.stdout).unwrap();
+    assert_eq!(shown["ok"], true);
+}

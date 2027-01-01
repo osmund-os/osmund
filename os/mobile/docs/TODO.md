@@ -19,7 +19,7 @@ Jordan's list, in the order we work on it. Nothing is merged before it has run o
 | Emoji, ordering the terminal keys, swipe typing | Being built: `feat/mobile-keyboard` |
 | Notifications: pull-down and lock screen | Not started |
 | Bluetooth page: pair, connect, call sound | Tile only |
-| Battery life: real sleep, freezing, fewer wake-ups | Not started |
+| Battery life: freezing, fewer wake-ups, real sleep | Built, waiting to be put on the phone: apps rest in the dark too, the shell no longer wakes for other programs, a slower processor in the dark, and Settings, Battery with a choice for each app. To try next to Jordan: switching the display really off, then sleep, step by step. The modem wakes the phone about every 5 seconds, and real sleep saves little until that is solved: BATTERY.md |
 | Graphics chip | Not started; everything is drawn by the processor |
 | Android apps | Android begins to start in our sandbox. Needs CONFIG_USERFAULTFD and our own image |
 | Fingerprint | Offline work done. The last step can't be undone and needs Jordan's yes |
