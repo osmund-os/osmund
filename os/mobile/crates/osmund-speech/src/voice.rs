@@ -313,7 +313,8 @@ pub struct Voice {
     weights: Weights,
     letters: Letters,
     words: Matrix,
-    voice: Vec<f32>,
+    /// What the mind remembers of having heard the voice
+    heard: Past,
     layers: Layers,
     last: Norm,
     end: Matrix,
@@ -352,11 +353,29 @@ impl Voice {
             .find(|n| *n == who)
             .or(names.first())
             .ok_or_else(|| wrong("voices"))?;
-        let voice = w.floats(&format!("voice.{who}"), w.number("voice_frames")? * width)?;
+        let layers = Layers::open(&w, "mind", 4096, false)?;
+        let frames = w.number("voice_frames")?;
+        let one = frames * width;
+        let heard = if w.has(&format!("voice.{who}.heard")) {
+            let all = w.floats(&format!("voice.{who}.heard"), layers.all.len() * 2 * one)?;
+            let kept = all.chunks_exact(2 * one).map(|k| Kept {
+                keys: k[..one].to_vec(),
+                values: k[one..].to_vec(),
+            });
+            Past {
+                kept: kept.collect(),
+                seen: frames,
+            }
+        } else {
+            // Only while the file is being made: the converter keeps what comes out of this
+            let mut past = Past::default();
+            layers.step(&w, &mut past, &mut w.floats(&format!("voice.{who}"), one)?);
+            past
+        };
         Ok(Self {
             words: w.matrix("words", letters.count(), width)?,
-            voice,
-            layers: Layers::open(&w, "mind", 4096, false)?,
+            heard,
+            layers,
             last: Norm::open(&w, "mind.last", width, 1e-5)?,
             end: w.matrix("mind.end", 1, width)?,
             hand: Hand::open(&w)?,
@@ -389,14 +408,14 @@ impl Voice {
     pub fn say(&self, text: &str, warmth: f32, seed: u64) -> Saying<'_> {
         let w = &self.weights;
         let pieces = self.letters.spell(text.trim());
-        let mut x = self.voice.clone();
+        let mut x = Vec::new();
         for p in &pieces {
             x.extend(self.words.row(w, *p));
         }
         x.extend(self.back_in(&self.begin));
         let mut s = Saying {
             voice: self,
-            past: Past::default(),
+            past: self.heard.clone(),
             thought: Vec::new(),
             dice: Dice(seed | 1),
             warmth: warmth.sqrt(),
@@ -726,8 +745,17 @@ impl Letters {
     }
 }
 
-/// For proving the sums
+/// For proving the sums, and for the converter
 impl Voice {
+    /// What hearing the voice leaves behind: for each layer its keys and then its values
+    pub fn heard(&self) -> Vec<f32> {
+        self.heard
+            .kept
+            .iter()
+            .flat_map(|k| [&k.keys[..], &k.values[..]].concat())
+            .collect()
+    }
+
     pub fn spell(&self, text: &str) -> Vec<usize> {
         self.letters.spell(text)
     }

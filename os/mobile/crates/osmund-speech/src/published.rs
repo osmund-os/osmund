@@ -3,7 +3,6 @@
 use std::collections::BTreeSet;
 use std::error::Error;
 use std::fs;
-use std::io::Write;
 use std::path::Path;
 
 use serde_json::{json, Map, Value};
@@ -131,22 +130,22 @@ impl Ours {
         self.put(&name, rows, cols, "i8", b);
     }
 
-    /// Writes the file. `about` says what it is, and gets the list of parts.
-    pub fn save(self, mut about: Value, out: &str) -> Done<()> {
-        about["parts"] = Value::Object(self.parts);
+    /// The whole file. `about` says what it is, and gets the list of parts.
+    pub fn file(&self, mut about: Value) -> Done<Vec<u8>> {
+        about["parts"] = Value::Object(self.parts.clone());
         let about = serde_json::to_vec(&about)?;
-        let mut f = fs::File::create(out)?;
-        f.write_all(MAGIC)?;
-        f.write_all(&u32::try_from(about.len())?.to_le_bytes())?;
-        f.write_all(&about)?;
-        f.write_all(&vec![
-            0;
-            (12 + about.len()).next_multiple_of(ALIGN)
-                - 12
-                - about.len()
-        ])?;
-        f.write_all(&self.data)?;
-        println!("{out}: {} bytes", self.data.len());
+        let mut f = MAGIC.to_vec();
+        f.extend(u32::try_from(about.len())?.to_le_bytes());
+        f.extend(&about);
+        f.resize(f.len().next_multiple_of(ALIGN), 0);
+        f.extend(&self.data);
+        Ok(f)
+    }
+
+    pub fn save(&self, about: Value, out: &str) -> Done<()> {
+        let f = self.file(about)?;
+        fs::write(out, &f)?;
+        println!("{out}: {} bytes", f.len());
         Ok(())
     }
 }

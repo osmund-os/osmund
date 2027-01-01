@@ -11,6 +11,8 @@ use std::path::Path;
 
 use osmund_speech::maths::{dot, silu};
 use osmund_speech::published::{Done, Ours, Published};
+use osmund_speech::voice::Voice;
+use osmund_speech::weights::Weights;
 use serde_json::{json, Value};
 
 /// These stay as they are: small, or with few numbers to a row, or heard at once in the sound
@@ -332,5 +334,11 @@ fn main() -> Done<()> {
         "made": "by osmund-voice-convert from Phonon 31M (gradium/phonon-31m-en, gradium/phonon-voices), Apache-2.0",
         "sizes": sizes, "voices": names,
     });
+    // The voices are heard here, once. The phone begins where that ends
+    let whole = t.to.file(about.clone())?;
+    for name in names {
+        let heard = Voice::open(Weights::new(whole.clone())?, name)?.heard();
+        t.to.floats(&format!("voice.{name}.heard"), 1, heard.len(), &heard);
+    }
     t.to.save(about, out)
 }
