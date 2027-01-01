@@ -6,7 +6,8 @@
 
 use std::env;
 use std::fs::{self, File, OpenOptions};
-use std::io::{self, Read};
+use std::io::{self, Read, Write};
+use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
 use std::thread;
@@ -217,14 +218,17 @@ fn part_json(p: &GoodPart) -> Json {
 struct Screen {
     name: String,
     focused: bool,
+    /// The whole screen, broken parts included
     size: (u32, u32),
+    /// Where the compositor lets things be. osmund-wm makes the monitor as large as its good part
+    used: ScreenRect,
     scale: f64,
     /// Left, top, right, bottom, as Hyprland gives it
     reserved: Vec<f64>,
 }
 
 fn screens() -> Vec<Screen> {
-    let out = Command::new("hyprctl").args(["-j", "monitors", "all"]).stderr(Stdio::null()).output();
+    let out = Command::new("hyprctl").args(["-j", "monitors"]).stderr(Stdio::null()).output();
     let Some(all) = out.ok().and_then(|o| String::from_utf8(o.stdout).ok()).and_then(|s| Json::parse(&s).ok()) else {
         return Vec::new();
     };
@@ -232,10 +236,18 @@ fn screens() -> Vec<Screen> {
         let n = |k: &str| m.get(k).and_then(Json::as_f64).unwrap_or(0.0);
         let scale = if n("scale") > 0.0 { n("scale") } else { 1.0 };
         let (w, h) = ((n("width") / scale).round() as u32, (n("height") / scale).round() as u32);
+        let size = if n("transform") as u32 % 2 == 1 { (h, w) } else { (w, h) };
+        let of = |j: &Json, k: &str| j.get(k).and_then(Json::as_f64).unwrap_or(0.0);
+        // Only osmund-wm has these, and only on a damaged screen. They are in logical pixels already
+        let size = m.get("panel").map_or(size, |p| (of(p, "width") as u32, of(p, "height") as u32));
+        let used = m.get("goodPart").map_or(ScreenRect::new(0, 0, size.0, size.1), |g| {
+            ScreenRect::new(of(g, "x") as i32, of(g, "y") as i32, of(g, "width") as u32, of(g, "height") as u32)
+        });
         Some(Screen {
             name: m.get("name")?.as_str()?.to_string(),
             focused: m.get("focused").and_then(Json::as_bool).unwrap_or(false),
-            size: if n("transform") as u32 % 2 == 1 { (h, w) } else { (w, h) },
+            size,
+            used,
             scale,
             reserved: m.get("reserved").map_or(&[][..], Json::items).iter().filter_map(Json::as_f64).collect(),
         })
@@ -249,6 +261,37 @@ fn screen(output: &str) -> Result<Screen> {
 
 fn on_osmund_wm() -> bool {
     env::var("HYPRLAND_INSTANCE_SIGNATURE").is_ok_and(|s| s.starts_with("osmund_wm_"))
+}
+
+/// One request to osmund-wm, and its answer.
+fn ask_osmund_wm(request: &str) -> Result<String> {
+    let signature = env::var("HYPRLAND_INSTANCE_SIGNATURE").unwrap_or_default();
+    let door = PathBuf::from(env::var_os("XDG_RUNTIME_DIR").unwrap_or_default()).join("hypr").join(signature).join(".socket.sock");
+    let ask = || {
+        let mut s = UnixStream::connect(&door)?;
+        s.set_read_timeout(Some(Duration::from_secs(5)))?;
+        s.write_all(request.as_bytes())?;
+        let mut answer = String::new();
+        s.read_to_string(&mut answer)?;
+        Ok::<_, io::Error>(answer)
+    };
+    ask().or_else(|e| refuse(format!("osmund-wm didn't answer: {e}")))
+}
+
+/// Anything but "ok" is a refusal.
+fn tell_osmund_wm(request: &str) -> Result<()> {
+    match ask_osmund_wm(request)?.trim() {
+        "ok" => Ok(()),
+        "err: not while locked" => refuse("Not while the screen is locked."),
+        other => refuse(format!("osmund-wm did not take it: {}", other.trim_start_matches("err: "))),
+    }
+}
+
+/// What osmund-wm says about a damaged screen now: `on`, `trying`.
+fn osmund_wm_says(output: &str, what: &str) -> Option<bool> {
+    let state = ask_osmund_wm("j/safeareas").ok().and_then(|s| Json::parse(&s).ok());
+    let all = state.as_ref().and_then(|s| s.get("monitors")).map_or(&[][..], Json::items);
+    all.iter().find(|m| m.get("monitor").and_then(Json::as_str) == Some(output))?.get(what)?.as_bool()
 }
 
 /// The tool that knows the compositors: next to us, or on the path.
@@ -265,12 +308,14 @@ fn safe_area_tool(args: &[String]) -> Result<bool> {
 
 /// Reserves the room, and looks whether it is there: Hyprland says "ok" to things it does not do.
 fn apply(output: &str, want: [u32; 4]) -> Result<()> {
+    if on_osmund_wm() {
+        // It takes the marks from the file. A try goes on through that, so it has to be ended too
+        tell_osmund_wm(&format!("dispatch safearea back {output}"))?;
+        return tell_osmund_wm("reload_safe_areas");
+    }
     let mut args = vec!["apply".to_string(), output.to_string()];
     args.extend(want.iter().map(u32::to_string));
-    let took = safe_area_tool(&args)?;
-    if on_osmund_wm() {
-        return if took { Ok(()) } else { refuse("osmund-wm did not take it.") };
-    }
+    safe_area_tool(&args)?;
     let [top, bottom, left, right] = want.map(f64::from);
     for _ in 0..10 {
         // Bars reserve room of their own on top of this
@@ -287,16 +332,16 @@ fn apply(output: &str, want: [u32; 4]) -> Result<()> {
 
 /// Puts the middle of the lock screen in the largest part with no mark in it at all: a password box may not lose a
 /// corner, also where windows are allowed round a mark. hyprlock has one place for every screen, so the first
-/// damaged one that is on decides. It measures in real pixels, upwards.
+/// damaged one that is on decides. It measures in real pixels, upwards, from the middle of what the compositor uses.
 fn place_lock_screen(store: &Store) -> Result<()> {
     let (mut x, mut y) = (0, 0);
     for s in screens() {
         let mut entry = store.kept(&s.name);
         entry.set("choice", Json::Str("beside".into()));
         let r = part_of(&entry, &s.name, s.size)?.rect;
-        let middle = |from: i32, len: u32, all: u32| f64::from(from) + f64::from(len) / 2.0 - f64::from(all) / 2.0;
-        x = (middle(r.x, r.w, s.size.0) * s.scale).round() as i32;
-        y = (-middle(r.y, r.h, s.size.1) * s.scale).round() as i32;
+        let middle = |from: i32, len: u32| f64::from(from) + f64::from(len) / 2.0;
+        x = ((middle(r.x, r.w) - middle(s.used.x, s.used.w)) * s.scale).round() as i32;
+        y = ((middle(s.used.y, s.used.h) - middle(r.y, r.h)) * s.scale).round() as i32;
         if (x, y) != (0, 0) {
             break;
         }
@@ -340,8 +385,10 @@ fn commit(mut store: Store, output: &str, entry: Option<Json>) -> Result<()> {
     if !safe_area_tool(&["sync".into()])? {
         return refuse("The screen's settings could not be written.");
     }
+    // The lock screen after it: osmund-wm's monitor has its new size then
+    let applied = apply(output, margins);
     place_lock_screen(&store)?;
-    apply(output, margins)
+    applied
 }
 
 // ---- the commands -----------------------------------------------------------------------------
@@ -379,9 +426,6 @@ fn go_back_later(output: &str, token: &str, seconds: u32) -> Result<()> {
 }
 
 fn try_marks(output: &str, width: &str, height: &str, raw: &str, seconds: u32) -> Result<()> {
-    if on_osmund_wm() {
-        return refuse("Trying marks needs a newer osmund-wm. They can be kept straight away there.");
-    }
     let (Ok(w), Ok(h)) = (width.parse::<u32>(), height.parse::<u32>()) else {
         return wrong("The size can't be read.");
     };
@@ -413,6 +457,17 @@ fn try_marks(output: &str, width: &str, height: &str, raw: &str, seconds: u32) -
     marks.set("token", Json::Str(token.clone()));
     entry.set("trying", marks);
     store.put(output, Some(entry));
+    if on_osmund_wm() {
+        // It reads the file, and goes back by itself: no timer of ours needed
+        store.save()?;
+        // Older versions take the same words for something else, so what counts is that it says it is trying
+        let tried = tell_osmund_wm(&format!("dispatch safearea try {output} {seconds}")).and_then(|()| {
+            if osmund_wm_says(output, "trying") == Some(true) { Ok(()) } else { refuse("Trying marks needs a newer osmund-wm.") }
+        });
+        return tried.inspect_err(|_| {
+            let _ = back(output, Some(&token));
+        });
+    }
     // Before the change: if that goes wrong, this still puts it right
     go_back_later(output, &token, seconds)?;
     store.save()?;
@@ -429,6 +484,10 @@ fn keep(output: &str) -> Result<()> {
     let mut entry = store.kept(output);
     for (k, v) in without(trying, &OURS).fields() {
         entry.set(k, v.clone());
+    }
+    if on_osmund_wm() {
+        // First, because it refuses when the time is over or the screen is locked
+        tell_osmund_wm(&format!("dispatch safearea keep {output}"))?;
     }
     commit(store, output, Some(entry))
 }
@@ -456,7 +515,9 @@ fn toggle(output: &str) -> Result<()> {
     if !margins && entry.get("dead_zones").map_or(&[][..], Json::items).is_empty() {
         return refuse(format!("Nothing is marked on {output}."));
     }
-    let on = entry.get("enabled").and_then(Json::as_bool).unwrap_or(true);
+    // osmund-wm has a switch of its own, which the file doesn't know about
+    let switched = if on_osmund_wm() { osmund_wm_says(output, "on") } else { None };
+    let on = switched.or_else(|| entry.get("enabled").and_then(Json::as_bool)).unwrap_or(true);
     entry.set("enabled", Json::Bool(!on));
     commit(store, output, Some(entry))
 }

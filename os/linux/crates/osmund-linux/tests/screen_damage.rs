@@ -2,9 +2,12 @@
 //! for Hyprland that remembers what was reserved.
 
 use std::fs;
+use std::io::{Read, Write};
 use std::os::unix::fs::PermissionsExt;
+use std::os::unix::net::UnixListener;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use osmund_core::json::Json;
@@ -48,6 +51,10 @@ impl Home {
     }
 
     fn run(&self, args: &[&str]) -> Output {
+        self.run_on("x", args)
+    }
+
+    fn run_on(&self, compositor: &str, args: &[&str]) -> Output {
         let tool = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../overlay/usr/local/bin/osmund-display-safe-area");
         Command::new(env!("CARGO_BIN_EXE_osmund-linux"))
             .arg("screen-damage")
@@ -57,7 +64,7 @@ impl Home {
             .env("HOME", &self.0)
             .env("XDG_CONFIG_HOME", &self.0)
             .env("XDG_RUNTIME_DIR", &self.0)
-            .env("HYPRLAND_INSTANCE_SIGNATURE", "x")
+            .env("HYPRLAND_INSTANCE_SIGNATURE", compositor)
             .env("FAKE_STATE", self.0.join("state"))
             .env("OSMUND_SAFE_AREA_BIN", tool)
             .env("PYTHONDONTWRITEBYTECODE", "1")
@@ -197,4 +204,64 @@ fn a_mark_in_the_middle_costs_nothing_and_says_which_rectangles_belong_together(
     // The password box does move clear of it
     assert!(!h.read("osmund/lock-place.conf").contains("$lock_x = 0\n$lock_y = 0\n"));
     assert!(h.ok(&["show"]).starts_with("eDP-1: on, 2 marks, using 1536x960"));
+}
+
+/// Stands in for osmund-wm: writes down what it is told, and answers as `answer` says.
+fn osmund_wm(h: &Home, answer: fn(&str) -> &'static str) -> Arc<Mutex<Vec<String>>> {
+    let dir = h.0.join("hypr/osmund_wm_1");
+    fs::create_dir_all(&dir).unwrap();
+    let door = UnixListener::bind(dir.join(".socket.sock")).unwrap();
+    let told = Arc::new(Mutex::new(Vec::new()));
+    let list = Arc::clone(&told);
+    std::thread::spawn(move || {
+        for mut c in door.incoming().flatten() {
+            let mut b = [0; 256];
+            let n = c.read(&mut b).unwrap_or(0);
+            let what = String::from_utf8_lossy(&b[..n]).into_owned();
+            let _ = c.write_all(answer(&what).as_bytes());
+            if what != "j/safeareas" {
+                list.lock().unwrap().push(what);
+            }
+        }
+    });
+    // A strip of 150 is cut off already: the monitor is smaller than the screen
+    let screens = r#"[{"name":"eDP-1","focused":true,"width":1732,"height":1200,"scale":1.25,"transform":0,"reserved":[0,0,0,0],"panel":{"width":1536,"height":960},"goodPart":{"x":150,"y":0,"width":1386,"height":960}}]"#;
+    fs::write(h.0.join("bin/hyprctl"), format!("#!/bin/sh\n[ \"$*\" = \"-j monitors\" ] && echo '{screens}'\n")).unwrap();
+    told
+}
+
+const TRYING: &str = r#"{"monitors":[{"monitor":"eDP-1","on":true,"trying":true}]}"#;
+
+#[test]
+fn osmund_wm_tries_and_goes_back_itself() {
+    let h = Home::new("wm");
+    let told = osmund_wm(&h, |what| if what == "j/safeareas" { TRYING } else { "ok" });
+    let run = |args: &[&str]| {
+        let o = h.run_on("osmund_wm_1", args);
+        assert!(o.status.success(), "{args:?}: {}", String::from_utf8_lossy(&o.stderr));
+        std::mem::take(&mut *told.lock().unwrap())
+    };
+    assert_eq!(run(&["try", "eDP-1", "1536", "960", &strip(150), "--seconds", "20"]), ["dispatch safearea try eDP-1 20"]);
+    let end = ["dispatch safearea back eDP-1", "reload_safe_areas"];
+    assert_eq!(run(&["keep", "eDP-1"]), ["dispatch safearea keep eDP-1", end[0], end[1]]);
+    // Of the whole screen, not of what is left of it
+    assert_eq!(number(&h.store(), &["monitors", "eDP-1", "left"]), Some(150.0));
+    // And the lock screen is in the middle of that monitor already
+    assert!(h.read("osmund/lock-place.conf").contains("$lock_x = 0\n$lock_y = 0\n"));
+    assert_eq!(run(&["toggle"]), end);
+    assert_eq!(run(&["reset", "eDP-1"]), end);
+}
+
+#[test]
+fn osmund_wm_says_no() {
+    let locked = Home::new("locked");
+    osmund_wm(&locked, |what| if what.contains("try") { "err: not while locked" } else { "ok" });
+    let older = Home::new("older");
+    osmund_wm(&older, |what| if what == "j/safeareas" { r#"{"monitors":[]}"# } else { "ok" });
+    for (h, words) in [(&locked, "locked"), (&older, "newer osmund-wm")] {
+        let o = h.run_on("osmund_wm_1", &["try", "eDP-1", "1536", "960", &strip(150)]);
+        let said = String::from_utf8(o.stderr).unwrap();
+        assert!(o.status.code() == Some(1) && said.contains(words), "{said}");
+        assert!(h.store().get("displays").unwrap().items().is_empty(), "nothing is left behind");
+    }
 }
