@@ -59,7 +59,8 @@ const STORAGE: [&str; 4] = [
     "/mnt/androidwritable/0/emulated",
     "/mnt/pass_through/0/emulated",
 ];
-const LONGEST_START: Duration = Duration::from_secs(300);
+/// The very first start makes all its data, which takes minutes on a busy machine.
+const LONGEST_START: Duration = Duration::from_secs(900);
 
 fn failed(e: impl std::fmt::Display) -> Problem {
     Problem {
