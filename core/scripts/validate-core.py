@@ -144,6 +144,10 @@ def validate_quickshell(admiralty: dict[str, str]) -> list[str]:
     qml_files = sorted(QUICKSHELL_DIR.rglob("*.qml"))
     if len(qml_files) != EXPECTED_QML_COUNT:
         errors.append(f"expected {EXPECTED_QML_COUNT} QML files, found {len(qml_files)}")
+    # The Rust contract test keeps the same number
+    contract = pathlib.Path(__file__).resolve().parents[1] / "crates/osmund-core/tests/cross_os_contracts.rs"
+    if f"count_qml_files(&quickshell_dir), {EXPECTED_QML_COUNT})" not in contract.read_text(encoding="utf-8"):
+        errors.append(f"{contract.name} expects another number of QML files than {EXPECTED_QML_COUNT}")
 
     for qml in qml_files:
         text = qml.read_text(encoding="utf-8")
