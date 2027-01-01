@@ -13,8 +13,8 @@ use std::fs;
 use std::path::Path;
 
 use osmund_core::{
-    push_json_string, DamagedZone, DisplayDamage, EdgeInsets as CoreInsets, GoodPart, KeptKind, DamageChoice,
-    PartLimits,
+    push_json_string, DamageChoice, DamagedZone, DisplayDamage, EdgeInsets as CoreInsets, GoodPart,
+    KeptKind, PartLimits,
 };
 
 use crate::device::DeviceProfile;
@@ -502,7 +502,8 @@ env = OSMUND_SAFE_AREA_DEAD_ZONES,{}\n",
         }
         area.only_good_part = extract_str_field(scope, "choice")
             .or_else(|| extract_str_field(scope, "line_choice"))
-            .as_deref() == Some("beside");
+            .as_deref()
+            == Some("beside");
         area.touch_works = extract_bool_field(scope, "touch_works") == Some(true);
 
         if let Some(insets_obj) = extract_field(scope, "insets") {
