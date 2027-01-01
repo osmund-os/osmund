@@ -385,7 +385,10 @@ fn tests() -> (u32, u32) {
             .and_then(|s| s.parse::<u64>().ok())
             .unwrap_or(0)
     };
-    let c = sandbox("one", &[], "tick").spawn().unwrap();
+    // On the phone's network, because going into such a one needs another right than its other parts
+    let c = sandbox("one", &["--network", "phone"], "tick")
+        .spawn()
+        .unwrap();
     t.is("counting", until(|| tick() > 3), true);
     let began = Instant::now();
     t.is("freeze", tool(&["freeze", "one"]), "");
@@ -413,6 +416,8 @@ fn tests() -> (u32, u32) {
         ("Seccomp", "2"),
         ("NoNewPrivs", "1"),
         ("io_uring", "no(1)"),
+        ("interfaces", "lo"),
+        ("change_network", "no(1)"),
     ] {
         t.is(&format!("a second program, {k}"), get(&again, k), want);
     }

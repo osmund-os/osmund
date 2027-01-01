@@ -155,8 +155,9 @@ pub fn unshare(flags: i32) -> Result<()> {
 /// Goes into the namespaces of another process. Only the next program started is in its process list.
 /// Only possible with one thread.
 pub fn join(pid: i32) -> Result<()> {
-    // The user range comes first: it gives the right to enter the others
-    join_some(pid, &["user", "mnt", "net", "ipc", "uts", "cgroup", "pid"])
+    // The network comes first: with "--network phone" it belongs to the phone's root, and who has gone
+    // into the user range has no right to it any more. The user range then gives the right to the others.
+    join_some(pid, &["net", "user", "mnt", "ipc", "uts", "cgroup", "pid"])
 }
 
 /// Goes only into another process's user range and its view of files.
