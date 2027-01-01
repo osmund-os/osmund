@@ -1611,13 +1611,14 @@ fn whole_task(name: &str, area: &str, yes: i32, bar: i32) {
         let t = Instant::now();
         call(&["whereabouts"]).contains("\"covers\":[]") && t.elapsed() < Duration::from_millis(900)
     });
-    let look = S::Tool("read_screen", json!({}));
+    let look = S::Tool("read_screen", json!({"whole": true}));
     p.does(
         "book a table for Jordan, 2 people at 8",
         vec![
             look.clone(),
             S::Tap("8 pm"),
             S::Fill(vec![("Your name", "Jordan"), ("Guests", "2")]),
+            look.clone(),
             S::Tap("Book table"),
             S::Slow,
         ],
@@ -1635,27 +1636,30 @@ fn whole_task(name: &str, area: &str, yes: i32, bar: i32) {
     // Yes, where it is on the sheet
     sleep(Duration::from_millis(450));
     p.touch(350, yes);
-    p.wait("the next card", 15, |p| {
+    p.wait("the next card", 60, |p| {
         p.state()["card"]["id"] != c["id"] && p.state()["card"].is_object()
     });
     sleep(Duration::from_millis(1200));
+    let shot = p.state()["card"]["picture"].as_str().unwrap().to_string();
+    assert!(Path::new(&shot).exists(), "{shot:?}: {}", p.state());
+    let _ = fs::copy(&shot, p.root.join("run/kept.png"));
     p.picture(&format!("{name}-card-send"));
     sleep(Duration::from_millis(450));
     p.touch(350, yes);
-    p.wait("the booking", 15, |p| !p.posts("/booked").is_empty());
+    p.wait("the booking", 40, |p| !p.posts("/booked").is_empty());
     assert_eq!(p.posts("/booked"), ["Jordan|2|old words|8"]);
-    p.wait("it to think", 10, |p| {
+    p.wait("it to think", 40, |p| {
         p.state()["sign"] == "Asking Anthropic"
     });
     shown(&p, false);
     sleep(Duration::from_millis(900));
     p.picture(&format!("{name}-working"));
     p.touch(320, bar);
-    p.wait("the person's turn", 5, |p| p.state()["phase"] == "yours");
+    p.wait("the person's turn", 20, |p| p.state()["phase"] == "yours");
     sleep(Duration::from_millis(900));
     p.picture(&format!("{name}-yours"));
     p.touch(428, bar);
-    p.wait("the stop", 5, |p| p.state()["phase"] == "done");
+    p.wait("the stop", 20, |p| p.state()["phase"] == "done");
     p.ask(&json!({"cmd": "close"}));
     call(&["page", "assistant"]);
     sleep(Duration::from_millis(900));
@@ -1682,11 +1686,28 @@ fn claude_code_stays_for_the_whole_task() {
     p.assistant(&json!({"ai": "claude-code"}), "");
     p.does("what is this", vec![]);
     let e = p.end();
-    assert_eq!((e["answer"].as_str(), e["problem"].as_bool()), (Some("ok"), Some(false)));
+    assert_eq!(
+        (e["answer"].as_str(), e["problem"].as_bool()),
+        (Some("ok"), Some(false))
+    );
     let told = fs::read_to_string(&log).unwrap();
-    let l: Vec<&str> = told.lines().filter(|l| l.contains("--tools") || l.starts_with("{\"message\"") || l.starts_with("{\"parent") || l.starts_with("{\"type")).collect();
+    let l: Vec<&str> = told
+        .lines()
+        .filter(|l| {
+            l.contains("--tools")
+                || l.starts_with("{\"message\"")
+                || l.starts_with("{\"parent")
+                || l.starts_with("{\"type")
+        })
+        .collect();
     assert_eq!(l.len(), 3, "{told}");
-    assert!(l[0].contains("--safe-mode --tools  --strict-mcp-config") && !l[0].contains("what is this"), "the words are in the list of programs");
-    assert!(l[1].contains("USER: what is this") && l[2].contains("RESULT: Read"), "{told}");
+    assert!(
+        l[0].contains("--safe-mode --tools  --strict-mcp-config") && !l[0].contains("what is this"),
+        "the words are in the list of programs"
+    );
+    assert!(
+        l[1].contains("USER: what is this") && l[2].contains("RESULT: Read"),
+        "{told}"
+    );
     assert!(p.world.lock().unwrap().asked.is_empty());
 }

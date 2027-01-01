@@ -922,7 +922,7 @@ impl Job<'_> {
             // The box has the cursor before a letter is typed, or the letters would go somewhere else
             let f = self.same_app()?;
             let who = self.now.who.clone();
-            let end = Instant::now() + Duration::from_millis(1200);
+            let end = Instant::now() + Duration::from_secs(5);
             loop {
                 std::thread::sleep(Duration::from_millis(60));
                 let at = self.same_app().map_or(f.rect, |f| f.rect);
