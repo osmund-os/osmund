@@ -459,11 +459,11 @@ def _state_dir() -> pathlib.Path:
 
 def shell_agent_registered(state: pathlib.Path | None = None) -> bool:
     """True while the Obuntu shell's own polkit prompt (PolkitPrompt.qml) is the registered agent: it keeps its PID in
-    polkit-shell.pid, and that PID is still a running quickshell."""
+    polkit-shell.pid, and that PID is still a running shell (either engine)."""
     state = state or _state_dir()
     try:
         pid = int((state / "polkit-shell.pid").read_text().strip())
-        return pathlib.Path(f"/proc/{pid}/comm").read_text().strip() == "quickshell"
+        return pathlib.Path(f"/proc/{pid}/comm").read_text().strip() in ("osmund-shell", "quickshell")
     except (OSError, ValueError):
         return False
 
@@ -505,7 +505,7 @@ def restore_desk_agent(run: Callable[..., Any] = subprocess.run, exists: Callabl
     except OSError:
         pass
     if shell_running is None:
-        shell_running = lambda: run(["pgrep", "-u", str(os.getuid()), "-x", "quickshell"], capture_output=True, timeout=5).returncode == 0
+        shell_running = lambda: run(["pgrep", "-u", str(os.getuid()), "-x", "osmund-shell|quickshell"], capture_output=True, timeout=5).returncode == 0
     try:
         if shell_running() and _wait(lambda: shell_agent_registered(state), 8.0, sleep):
             return True
