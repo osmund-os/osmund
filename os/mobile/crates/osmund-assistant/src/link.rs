@@ -80,6 +80,8 @@ pub struct Link {
     sending: String,
     /// Halfway through pairing: the computer is known, its owner's password is still to be typed
     pairer: Option<Pairer>,
+    /// The changes the page is looking at. Only in memory
+    pub looked: crate::changes::Looked,
 }
 
 /// Said by the computer until its owner has let this phone in
@@ -114,6 +116,7 @@ impl Link {
             poke: false,
             sending: String::new(),
             pairer: None,
+            looked: crate::changes::Looked::default(),
         }
     }
 
@@ -218,7 +221,26 @@ impl Link {
         json!({"e": "head", "id": id, "place": "computer", "title": s.display_title(), "state": s.state, "status": s.status, "said": s.state_label(), "sign": if working { "Working on your computer" } else { "" },
             "way": {"provider": s.provider, "account": s.account, "model": s.model, "effort": s.effort}, "way_label": s.provider_label, "model_label": self.model_label(&s.model),
             "local": self.is_local(&s.provider), "group": s.group, "parent": name(&s.parent), "kids": kids, "rules": rules, "tokens": s.tokens.label(), "archived": s.archived, "kept": true,
-            "active": working, "project": osmund_ai_core::project_name(&s.project), "mode": s.mode, "blocked": self.blocked(&s), "ours": self.ours(&s), "needs": s.needs_user.reason, "loaded": self.thread(id).is_some(), "can_again": !working, "old": self.state != "on"})
+            "active": working, "project": osmund_ai_core::project_name(&s.project), "mode": s.mode, "blocked": self.blocked(&s), "ours": self.ours(&s), "changes": s.needs_user.on && s.sandbox.is_isolated() && !working, "needs": s.needs_user.reason, "loaded": self.thread(id).is_some(), "can_again": !working, "old": self.state != "on"})
+    }
+
+    /// The computer, when it is there
+    pub fn client_on(&self) -> Option<Client> {
+        self.client.clone().filter(|_| self.state == "on")
+    }
+    /// Its owner lets this phone apply and throw away. Not known is no
+    pub fn may_answer(&self) -> bool {
+        self.hello.as_ref().is_some_and(|h| h.permissions.answer)
+    }
+    pub fn changes_picture(&self) -> Value {
+        let project = self
+            .kept
+            .list
+            .iter()
+            .find(|t| t.id == self.looked.thread)
+            .map_or("", |t| &t.project);
+        self.looked
+            .picture(self.may_answer(), &crate::changes::project_of(project))
     }
 
     /// This phone started it: then it may go on with it, and give it rules
@@ -714,6 +736,20 @@ fn get(svc: &Service, c: &Client, id: &str) -> std::result::Result<(), LinkError
     i.link.save();
     i.sync_computer(id);
     Ok(())
+}
+
+/// How a thread and the list are after something was done there.
+pub fn refresh(svc: &Service, c: &Client, id: &str) {
+    if let Ok(list) = c.list(false) {
+        listed(svc, list);
+    }
+    let open = {
+        let i = svc.ai.lock();
+        i.view.computer && i.view.id == id
+    };
+    if open {
+        let _ = get(svc, c, id);
+    }
 }
 
 /// The whole of a thread, when it is opened.

@@ -17,6 +17,7 @@ pub mod apps;
 pub mod attach;
 pub mod blocks;
 pub mod bus;
+pub mod changes;
 pub mod ears;
 pub mod find;
 pub mod gate;

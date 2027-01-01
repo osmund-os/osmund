@@ -1121,6 +1121,9 @@ pub fn request(svc: &Arc<Service>, q: &Value) -> Result<Value> {
         "login" | "try" | "find-computers" | "sign-in" | "add-plan" | "drop-plan" => {
             return setup(svc, q)
         }
+        "changes" | "changes-file" | "changes-lines" | "changes-close" | "apply" | "discard" => {
+            return crate::changes::request(svc, q)
+        }
         "pair" | "password" | "unpair" | "wake" | "find-link" => {
             return crate::link::manage(svc, q)
         }

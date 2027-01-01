@@ -1350,3 +1350,224 @@ fn with_the_real_service() {
         l["e"] == "say" && l["text"].as_str().unwrap().contains("waiting for a person")
     });
 }
+
+/// The changes of a thread there, as the page is told of them.
+fn looking(answer: bool, name: &str) -> (Phone, pretend::Computer) {
+    let c: Mutex<Option<pretend::Computer>> = Mutex::new(None);
+    let p = Phone::with(name, &|root| {
+        let d = pretend::computer(
+            &root.join("home/.config/osmund/hub-link.json"),
+            0,
+            vec![pretend::thread_(
+                "1231-a",
+                "Fix the roof",
+                &json!({"needs_user": "3 files changed: review, then Apply or Discard", "sandbox": true}),
+                &[("user", "fix it"), ("assistant", "Done.")],
+            )],
+        );
+        {
+            let mut k = d.desk.lock().unwrap();
+            k.answer = answer;
+            k.diff = pretend::changes("d1");
+        }
+        let port = d.port;
+        *c.lock().unwrap() = Some(d);
+        port
+    });
+    p.hear("it is there", |l| {
+        l["e"] == "list" && l["link"]["state"] == "on"
+    });
+    p.good("open", json!({"place": "computer", "id": "1231-a"}));
+    p.hear("it has changes", |l| {
+        l["e"] == "head" && l["changes"] == true
+    });
+    (p, c.into_inner().unwrap().unwrap())
+}
+
+impl Phone {
+    fn changes(&self, what: &str, test: impl Fn(&Value) -> bool) -> Value {
+        self.hear(what, |l| l["e"] == "changes" && test(l))
+    }
+    fn see(&self) -> Value {
+        self.good("changes", json!({"id": "1231-a", "columns": 50}));
+        self.changes("the changes", |l| l["step"] == "ready")
+    }
+}
+
+#[test]
+fn what_was_shown_is_what_is_applied() {
+    let (p, c) = looking(true, "apply");
+    let v = p.see();
+    assert!(
+        v["apply"] == true
+            && v["discard"] == true
+            && v["why"] == ""
+            && v["id"] == "d1"
+            && v["project"] == "shed",
+        "{v}"
+    );
+    assert_eq!(v["files"].as_array().unwrap().len(), 3);
+    // One file, as lines: numbers, what happened, and the words as they are
+    p.good(
+        "changes-file",
+        json!({"id": "1231-a", "file": 2, "columns": 50}),
+    );
+    let l = p.hear("its lines", |l| l["e"] == "lines" && l["file"] == 2);
+    assert!(l["lines"].to_string().contains("<b>send a text</b>"), "{l}");
+    // The computer has other changes by now: nothing is applied, they are shown, and it asks again
+    c.desk.lock().unwrap().diff = pretend::changes("d2");
+    p.good("apply", json!({"id": "1231-a", "seen": "d1"}));
+    let v = p.changes("the new ones", |l| {
+        l["step"] == "ready" && l["id"] == "d2" && l["note"] != ""
+    });
+    assert!(v["note"].as_str().unwrap().contains("different now"), "{v}");
+    assert!(c.desk.lock().unwrap().applied.is_empty());
+    // What the page no longer shows can't be applied, nor can nothing
+    for seen in ["d1", "", "d3"] {
+        assert_eq!(
+            p.ai("apply", json!({"id": "1231-a", "seen": seen}))["ok"],
+            false
+        );
+    }
+    assert_eq!(
+        p.ai("apply", json!({"id": "other", "seen": "d2"}))["ok"],
+        false
+    );
+    p.good("apply", json!({"id": "1231-a", "seen": "d2"}));
+    p.hear("it is done", |l| {
+        l["e"] == "say" && l["text"] == "3 changed files are in the project now"
+    });
+    p.hear("and waits no more", |l| {
+        l["e"] == "head" && l["changes"] == false && l["id"] == "1231-a"
+    });
+    assert_eq!(c.desk.lock().unwrap().applied, ["d2"]);
+    // None of it went to an AI, and none of it is on the phone's disk
+    assert!(p.sent().is_empty() && p.on_disk("rafters").is_empty());
+}
+
+#[test]
+fn nothing_is_applied_that_was_not_wholly_seen() {
+    let (p, c) = looking(true, "partly");
+    let no = |what: &str, change: &dyn Fn(&mut Value)| {
+        let mut d = pretend::changes(what);
+        change(&mut d);
+        c.desk.lock().unwrap().diff = d;
+        p.good("changes", json!({"id": "1231-a", "columns": 50}));
+        let v = p.changes(what, |l| l["step"] == "ready" && l["id"] == what);
+        assert!(
+            v["apply"] == false && v["why"] != "" && v["discard"] == true,
+            "{what}: {v}"
+        );
+        assert_eq!(
+            p.ai("apply", json!({"id": "1231-a", "seen": what}))["ok"],
+            false,
+            "{what}"
+        );
+        v
+    };
+    let v = no("desk", &|d| {
+        d["at_desk"] = json!("The project has hooks, so apply at the computer.")
+    });
+    assert_eq!(v["why"], "The project has hooks, so apply at the computer.");
+    no("cut", &|d| d["truncated"] = json!(true));
+    let v = no("runs", &|d| d["files"][1]["runs"] = json!(true));
+    assert!(
+        v["files"][0]["runs"] == true && v["files"][0]["i"] == 1,
+        "marked ones come first: {v}"
+    );
+    no("half", &|d| d["files"][0]["add"] = json!(40));
+    no("picture", &|d| {
+        d["files"][0]["patch"] = json!("Binary files a/x and b/x differ\n")
+    });
+    assert!(c.desk.lock().unwrap().applied.is_empty());
+    // What can't be looked at at all can still be thrown away
+    c.desk.lock().unwrap().diff =
+        json!({"error": "The copy has a link that leads out of it.", "code": "failed"});
+    p.good("changes", json!({"id": "1231-a", "columns": 50}));
+    let v = p.changes("why not", |l| l["step"] == "cant");
+    assert!(
+        v["discard"] == true
+            && v["apply"] == false
+            && v["note"].as_str().unwrap().contains("leads out")
+    );
+    p.good("discard", json!({"id": "1231-a"}));
+    p.hear("gone", |l| {
+        l["e"] == "say"
+            && l["text"]
+                .as_str()
+                .unwrap()
+                .starts_with("The changes are gone")
+    });
+    assert_eq!(c.desk.lock().unwrap().applied, ["discard"]);
+}
+
+#[test]
+fn a_phone_that_may_only_look() {
+    let (p, c) = looking(false, "look");
+    let v = p.see();
+    assert!(
+        v["apply"] == false
+            && v["discard"] == false
+            && v["why"]
+                .as_str()
+                .unwrap()
+                .starts_with("This phone may only look"),
+        "{v}"
+    );
+    assert_eq!(
+        p.ai("apply", json!({"id": "1231-a", "seen": "d1"}))["ok"],
+        false
+    );
+    assert_eq!(p.ai("discard", json!({"id": "1231-a"}))["ok"], false);
+    assert!(
+        !c.desk
+            .lock()
+            .unwrap()
+            .asked
+            .iter()
+            .any(|q| q["op"] == "apply" || q["op"] == "discard"),
+        "it isn't even asked"
+    );
+}
+
+#[test]
+fn a_line_that_breaks_while_applying_is_not_taken_for_done() {
+    let (p, c) = looking(true, "broke");
+    p.see();
+    c.desk.lock().unwrap().hang_up = true;
+    p.good("apply", json!({"id": "1231-a", "seen": "d1"}));
+    let v = p.changes("not known", |l| l["step"] == "away");
+    assert!(
+        v["note"].as_str().unwrap().contains("isn't known")
+            && v["apply"] == false
+            && v["discard"] == false,
+        "{v}"
+    );
+    assert!(!p.lines.lock().unwrap().iter().any(|l| l["e"] == "say"));
+    p.good("changes", json!({"id": "1231-a", "columns": 50}));
+    p.changes("looked again: nothing is left", |l| {
+        l["step"] == "ready" && l["files"].as_array().unwrap().is_empty()
+    });
+}
+
+#[test]
+fn long_changes_come_in_parts() {
+    let (p, c) = looking(true, "long");
+    let body: String = (0..2000).map(|i| format!("+line {i}\n")).collect();
+    c.desk.lock().unwrap().diff = json!({"id": "big", "files": [{"path": "big.txt", "status": "added", "add": 2000, "del": 0, "patch": format!("diff --git a/big.txt b/big.txt\nnew file mode 100644\n--- /dev/null\n+++ b/big.txt\n@@ -0,0 +1,2000 @@\n{body}")}]});
+    p.see();
+    p.good(
+        "changes-file",
+        json!({"id": "1231-a", "file": 0, "columns": 50}),
+    );
+    let l = p.hear("the first part", |l| l["e"] == "lines");
+    assert!(
+        l["lines"].as_array().unwrap().len() == 300 && l["count"] == 2002,
+        "{}",
+        l["count"]
+    );
+    p.good("changes-lines", json!({"id": "1231-a", "from": 1800}));
+    p.hear("the last part", |l| {
+        l["e"] == "lines" && l["from"] == 1800 && l["lines"].to_string().contains("line 1999")
+    });
+}
