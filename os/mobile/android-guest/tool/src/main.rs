@@ -14,7 +14,7 @@ mod tables;
 
 use std::ffi::CString;
 use std::fs;
-use std::io::{Error, Read, Write};
+use std::io::{Error, ErrorKind, Read, Write};
 use std::os::fd::AsRawFd;
 use std::os::unix::process::CommandExt;
 use std::process::Command;
@@ -75,14 +75,32 @@ fn init(args: &[String]) -> Result<(), Error> {
 }
 
 /// Asks the agent to open an app, and waits until its window is on the way.
+///
+/// The agent starts only after Android has said that it is ready, and starts again when Android's system does.
+/// So for a while nobody may answer.
 fn open(package: &str) -> Result<(), Error> {
+    let began = std::time::Instant::now();
+    loop {
+        let r = open_once(package);
+        let Err(e) = &r else { return r };
+        let not_there = matches!(e.kind(), ErrorKind::ConnectionRefused | ErrorKind::ConnectionReset | ErrorKind::UnexpectedEof);
+        if !(not_there || e.to_string().contains("DeadSystem")) || began.elapsed().as_secs() >= 90 {
+            return r;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(300));
+    }
+}
+
+fn open_once(package: &str) -> Result<(), Error> {
     use std::io::{BufRead, BufReader};
     use std::os::linux::net::SocketAddrExt;
     use std::os::unix::net::{SocketAddr, UnixStream};
     let mut s = UnixStream::connect_addr(&SocketAddr::from_abstract_name("osmund-agent")?)?;
     writeln!(s, "open {package}")?;
     let mut line = String::new();
-    BufReader::new(s).read_line(&mut line)?;
+    if BufReader::new(s).read_line(&mut line)? == 0 {
+        return Err(ErrorKind::UnexpectedEof.into());
+    }
     if line.trim() == "ok" { Ok(()) } else { Err(Error::other(line.trim().to_string())) }
 }
 

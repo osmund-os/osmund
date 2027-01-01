@@ -46,6 +46,17 @@ fn requests(a: Android, l: UnixListener) {
     }
 }
 
+/// When Android's system ends, every app and all we hold of it is gone. Then this ends too, and `init` starts
+/// it anew for the next system.
+fn stay_with(system: Android) {
+    let env = system.machine.here();
+    while env.yes(system.context, "isBinderAlive", "()Z", &[]).unwrap_or(false) {
+        std::thread::sleep(std::time::Duration::from_secs(1));
+    }
+    say("Android's system ended");
+    std::process::exit(1);
+}
+
 fn start(env: Env) -> Result<()> {
     env.of("android/os/Looper", "prepareMainLooper", "()V", &[])?;
     let thread = env.of("android/app/ActivityThread", "systemMain", "()Landroid/app/ActivityThread;", &[])?;
@@ -53,6 +64,9 @@ fn start(env: Env) -> Result<()> {
     let a = Android { machine: env.machine(), context: env.keep(context) };
     let name = SocketAddr::from_abstract_name("osmund-agent").map_err(|e| e.to_string())?;
     let l = UnixListener::bind_addr(&name).map_err(|e| e.to_string())?;
+    let system = env.of("android/os/ServiceManager", "getService", "(Ljava/lang/String;)Landroid/os/IBinder;", &[env.string("activity").into()])?;
+    let system = Android { context: env.keep(system), ..a };
+    std::thread::spawn(move || stay_with(system));
     std::thread::spawn(move || requests(a, l));
     say("ready");
     env.of("android/os/Looper", "loop", "()V", &[]).map(drop)

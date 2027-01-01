@@ -1,4 +1,10 @@
 # What OSmund adds to Android
+
+# Everything is drawn without the graphics chip, and a first start is slow. Android's own watchdog would
+# take that for a hang and start its system again.
+on early-init
+    setprop ro.hw_timeout_multiplier 3
+
 service osmund_network /osmund/osmund-guest network
     class main
     user root

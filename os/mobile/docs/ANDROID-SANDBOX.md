@@ -52,7 +52,7 @@ download carrying AOSP's licence notices.
 | Android's side of the bridge | A small program of ours inside Android opens the displays and passes on touches, keys and Back | **Works** on the PC |
 | Install flow | Read the APK's name, icon and signer, show the permissions, install, write a `.desktop` file | **Works** on the PC; hostile APKs are in its tests |
 | Files | A file server of ours decides for each app: its own folder, chosen folders, or all | **Works** on the PC. Android's own file picker isn't connected |
-| Internet | Each app's switch is a firewall rule outside Android | NETSTATE |
+| Internet | Each app's switch is a firewall rule outside Android | **Works** on the PC, with a test server instead of the real internet |
 | Broker | Decides what an app's request may do: calls, texts, contacts, shares, notifications, clipboard. Camera, microphone, location and files come later | **Rules built and tested**. Not yet connected to our apps |
 | Back gesture | `phone-apps back` asks the app first, and goes home only if it has nothing to go back to, or does not answer within a second | **Built and tested** with the stand-in |
 | Freezer | See below | **Built and tested** with the stand-in |
@@ -310,7 +310,7 @@ Others report trouble with shared memory on kernels without Android's patches [1
 Everything is our own Rust. The only outside code is the standard `libc` crate, for the kernel's numbers.
 
 **The container:** `tests/test-android-sandbox-vm.sh KERNEL` runs the launcher as real root on a phone kernel, in an
-emulator. All checks pass on the new kernel for the phone (`ANDROID-KERNEL.md`), 93 of them,
+emulator. All checks pass on the new kernel for the phone (`ANDROID-KERNEL.md`), 95 of them,
 and 15 more when it is also given that kernel's modules. They cover the walls listed above, two containers with their own binder at once, the true sender of a
 message, freezing, limits, and what happens when the launcher is killed. The same probe runs outside first, to show the
 checks can fail.
@@ -322,8 +322,19 @@ Android. All 27 checks pass.
 
 **The install service:** unit and service tests, with broken and hostile APKs.
 
-**Real Android, on a PC:** started in 54 to 79 s when the PC was not busy (the first start takes longer). Installed a notes app through the service,
-its window appeared in about 0.6 s, and it drew, took touch and typing, and was uninstalled.
+**Real Android, on a PC:** started in 54 to 79 s when the PC was quiet and in about 110 s when it was busy. Two real apps were installed
+through our service:
+
+- **Fossify Notes:** its window appeared in about 0.6 s. It draws, takes touch and typing ("£5, café" too), and was uninstalled.
+- **FOSS Browser:** opens, draws and takes touch. BROWSERSTATE
+
+**Internet, in the same run:** the browser's user reached a test server by name and by number. Switched off, it reached neither, and switched
+on again it did. The notes app, which doesn't ask for internet, and Android's own system user reached nothing. The browser's user couldn't
+reach the phone itself, and root inside Android couldn't change the network. The test computer had no real internet.
+
+**A fault this found:** once the network belonged to the phone, our own commands could no longer go into the running container, so the
+service never saw that Android was ready. That is fixed and has a check now. Opening an app while Android was still off failed
+too; that is fixed as well.
 
 **The broker:** unit tests for every rule in the table above.
 
