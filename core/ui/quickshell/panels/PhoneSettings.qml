@@ -51,7 +51,7 @@ Rectangle {
         : (wifiAvailable ? "Not connected" : "Hardware offline")
 
     Component.onCompleted: settings.refreshAll()
-    onVisibleChanged: if (visible) settings.refreshAll()
+    onVisibleChanged: { if (settings.visible) settings.refreshAll(); else picker.end(); }
     Timer {
         interval: 300
         running: settings.visible
@@ -134,7 +134,6 @@ Rectangle {
         printErrors: false
         onLoaded: { const n = parseInt(text()); if (!isNaN(n)) settings.screenOffAfter = n; }
     }
-    onVisibleChanged: if (!settings.visible) picker.end()
     function goBack() {
         if (picker.box) { picker.end(); return; }
         joinField.clear();

@@ -452,6 +452,7 @@ pub fn run(words: &[String]) -> Result<ExitCode, String> {
         Some("share") => return crate::link::share(&words[1..]),
         Some("shared") => return crate::link::shared(),
         Some("unshare") => return crate::link::unshare(&words[1..]),
+        Some("projects") => return crate::link::projects(&words[1..]),
         Some("join") => return crate::link::join(&words[1..]),
         Some("serve") => return crate::link::serve(),
         _ => {}

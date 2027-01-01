@@ -184,10 +184,10 @@ Item {
     }
 
     // A handle for a long way
-    readonly property bool long: list.total > list.height * 6
+    readonly property bool isLong: list.total > list.height * 6
     readonly property real run: list.height - 56 - list.foot
     Rectangle {
-        visible: list.long && (!glide.still || grip.pressed || linger.running)
+        visible: list.isLong && (!glide.still || grip.pressed || linger.running)
         x: parent.width - (grip.pressed ? 12 : 8)
         y: Math.round(4 + list.run * Math.min(1, list.at / Math.max(1, glide.most)))
         width: grip.pressed ? 8 : 5
@@ -199,7 +199,7 @@ Item {
     MouseArea {
         id: grip
         objectName: "files-grip"
-        visible: list.long && !list.selecting && (!glide.still || pressed || linger.running)
+        visible: list.isLong && !list.selecting && (!glide.still || pressed || linger.running)
         anchors.right: parent.right
         width: 32
         height: parent.height - list.foot

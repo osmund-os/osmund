@@ -82,15 +82,15 @@ Item {
         border.color: Theme.yellowText
         Text { id: wrong; x: 14; y: 12; width: parent.width - 28; wrapMode: Text.WordWrap; text: phone.problem; color: Theme.yellowText; font.family: Theme.font; font.pixelSize: Theme.textMd }
     }
-    readonly property int top: banner.visible ? banner.y + banner.height + Theme.space2 : Theme.space2
-    readonly property int bottom: phone.height - tabs.height
+    readonly property int roomTop: banner.visible ? banner.y + banner.height + Theme.space2 : Theme.space2
+    readonly property int roomEnd: phone.height - tabs.height
 
     PhoneRowList {
         id: list
         visible: phone.tab !== "keypad"
-        y: phone.top
+        y: phone.roomTop
         width: parent.width
-        height: phone.bottom - y - (phone.tab === "contacts" ? 64 : 0) - (keys.visible ? keys.height - tabs.height : 0)
+        height: phone.roomEnd - y - (phone.tab === "contacts" ? 64 : 0) - (keys.visible ? keys.height - tabs.height : 0)
         rows: phone.rows
         letters: phone.tab === "contacts" && find.text.trim() === ""
         empty: phone.tab === "favourites" ? "No favourites yet. Open a contact and press Favourite."
@@ -103,7 +103,7 @@ Item {
         id: find
         visible: phone.tab === "contacts"
         x: Theme.space3
-        y: phone.bottom - 56 - (keys.visible ? keys.height - tabs.height : 0)
+        y: phone.roomEnd - 56 - (keys.visible ? keys.height - tabs.height : 0)
         width: parent.width - 2 * Theme.space3
         placeholder: "Search contacts"
         icon: "search"
@@ -116,9 +116,9 @@ Item {
     // ---- Keypad
     Item {
         visible: phone.tab === "keypad"
-        y: phone.top
+        y: phone.roomTop
         width: parent.width
-        height: phone.bottom - y
+        height: phone.roomEnd - y
 
         Column {
             anchors.bottom: typed.top
