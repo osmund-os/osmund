@@ -29,6 +29,7 @@ use crate::typing::Typing;
 use crate::wav::{samples, MOST};
 use crate::{cores, Engine, Stop};
 
+/// The weights, as `osmund-speech-convert` writes them
 pub const MODEL: &str = "/usr/share/osmund/speech/model";
 /// What a contact's name is worth for each of its pieces. Measured: see docs/SPEECH.md
 pub const HELP: f32 = 1.5;

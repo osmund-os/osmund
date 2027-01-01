@@ -9,9 +9,11 @@ pub const BLOCK: usize = RATE / 50;
 /// Kept from before the first loud moment, in blocks: words start softly
 const BEFORE: usize = 20;
 /// New words are looked for this often, in blocks
-const LOOK: usize = 20;
+const LOOK: usize = 16;
 /// The words haven't changed for this long, though it isn't quiet: the noise isn't them
 const SAME: usize = 90;
+/// Quiet after which the final words are worked out, though more may come
+const EARLY: usize = 15;
 /// What one go can hold, in blocks: 25 s
 const LONGEST: usize = 50 * 25;
 
@@ -66,6 +68,7 @@ struct Now {
     looked: usize,
     text: String,
     changed: usize,
+    ready: Option<String>,
 }
 
 impl<'a> Listener<'a> {
@@ -106,7 +109,7 @@ impl<'a> Listener<'a> {
                 self.before.extend_from_slice(b);
                 if self.loud >= 4 {
                     let mut now = Now::default();
-                    now.saying.hear(self.engine, &self.before);
+                    now.saying.hear(&self.before);
                     (self.saying, self.silent) = (Some(now), 0);
                     self.before.clear();
                 } else if self.before.len() > BEFORE * BLOCK {
@@ -114,7 +117,7 @@ impl<'a> Listener<'a> {
                 }
                 continue;
             };
-            now.saying.hear(self.engine, b);
+            now.saying.hear(b);
             now.blocks += 1;
             now.quiet = if loud { 0 } else { now.quiet + 1 };
             if now.blocks - now.looked >= LOOK && !behind && now.quiet < self.pause {
@@ -125,6 +128,12 @@ impl<'a> Listener<'a> {
                     now.text.clone_from(&text);
                     out.push(Heard::SoFar(text));
                 }
+            }
+            // Most likely that was all. The final words are worked out now, and are ready when it turns out to be so
+            if loud {
+                now.ready = None;
+            } else if now.quiet == EARLY.min(self.pause - 1) && !behind {
+                now.ready = Some(now.saying.words(self.engine, self.names, LEAN, self.stop)?);
             }
             let same = now.looked > now.changed + SAME;
             if now.quiet >= self.pause || same || now.blocks >= LONGEST {
@@ -144,7 +153,10 @@ impl<'a> Listener<'a> {
         let Some(now) = self.saying.take() else {
             return Some(None);
         };
-        let words = now.saying.end(self.engine, self.names, LEAN, self.stop)?;
+        let words = match now.ready {
+            Some(words) => words,
+            None => now.saying.words(self.engine, self.names, LEAN, self.stop)?,
+        };
         Some(Some(Heard::Words(words)))
     }
 }

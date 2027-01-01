@@ -13,84 +13,58 @@ pub const NOWHERE: u32 = 0;
 pub const MOST: usize = 600;
 
 pub struct Pieces {
-    text: Vec<Vec<u8>>,
-    find: HashMap<Vec<u8>, u32>,
-    /// Two pieces that become one, and how early that is done
-    joins: HashMap<(u32, u32), (u32, u32)>,
+    text: Vec<String>,
+    find: HashMap<String, u32>,
 }
 
 impl Pieces {
     pub fn open(w: &Weights) -> Result<Self> {
-        let mut b = w.raw("spelling")?;
-        let mut text = Vec::new();
-        while let Some((n, rest)) = b.split_first() {
-            let t = rest
-                .get(..usize::from(*n))
-                .ok_or_else(|| wrong("spelling"))?;
-            text.push(t.to_vec());
-            b = &rest[usize::from(*n)..];
-        }
-        let joins = w.raw("joins")?.as_chunks::<12>().0;
-        let find = text.iter().enumerate().rev();
+        let all = std::str::from_utf8(w.raw("spelling")?).map_err(|_| wrong("spelling"))?;
+        let text: Vec<String> = all.split('\n').map(str::to_string).collect();
         #[allow(clippy::cast_possible_truncation)]
-        Ok(Self {
-            // The single bytes come first in the list and are for letters that have no piece of their own
-            find: find.map(|(i, t)| (t.clone(), i as u32)).collect(),
-            joins: joins
-                .iter()
-                .enumerate()
-                .map(|(i, j)| {
-                    let n = |k: usize| u32::from_le_bytes([j[k], j[k + 1], j[k + 2], j[k + 3]]);
-                    ((n(0), n(4)), (i as u32, n(8)))
-                })
-                .collect(),
-            text,
-        })
-    }
-
-    pub fn say(&self, pieces: &[u32]) -> String {
-        let b: Vec<u8> = pieces
+        let find = text
             .iter()
-            .filter(|p| **p > 2)
-            .filter_map(|p| self.text.get(*p as usize))
-            .flatten()
-            .copied()
+            .enumerate()
+            .filter(|t| !t.1.is_empty())
+            .map(|(i, t)| (t.clone(), i as u32))
             .collect();
-        String::from_utf8_lossy(&b).trim().to_string()
+        Ok(Self { text, find })
     }
 
-    /// How the model spells this after a space.
-    pub fn spell(&self, words: &str) -> Vec<u32> {
-        let mut p: Vec<u32> = Vec::new();
-        let mut buf = [0; 4];
-        for c in std::iter::once(' ').chain(words.trim().chars()) {
-            let s = c.encode_utf8(&mut buf).as_bytes();
-            match self.letter(s) {
-                Some(n) => p.push(n),
-                None => p.extend(s.iter().map(|b| u32::from(*b) + 3)),
-            }
-        }
-        loop {
-            let join = p
-                .windows(2)
-                .enumerate()
-                .filter_map(|(i, w)| self.joins.get(&(w[0], w[1])).map(|j| (j.0, i, j.1)))
-                .min();
-            let Some((_, i, to)) = join else { return p };
+    /// The text. The model puts a quotation mark here and there where nobody said one, so they are left out.
+    pub fn say(&self, pieces: &[u32]) -> String {
+        let all: String = pieces
+            .iter()
+            .filter_map(|p| self.text.get(*p as usize))
+            .map(String::as_str)
+            .collect();
+        all.replace(['"', '\u{ab}', '\u{bb}'], "")
+            .trim()
+            .to_string()
+    }
+
+    /// How the model spells this after a space: letters, of which the two that were joined first when the model was
+    /// made are joined first. None if there is a letter it doesn't have.
+    pub fn spell(&self, words: &str) -> Option<Vec<u32>> {
+        let mut p = std::iter::once(' ')
+            .chain(words.trim().chars())
+            .map(|c| self.find.get(c.encode_utf8(&mut [0; 4]) as &str).copied())
+            .collect::<Option<Vec<u32>>>()?;
+        let both = |w: &[u32]| {
+            let text = self.text[w[0] as usize].clone() + &self.text[w[1] as usize];
+            self.find.get(&text).copied()
+        };
+        // The order they were made in is the order they are numbered in
+        while let Some((to, i)) = p
+            .windows(2)
+            .enumerate()
+            .filter_map(|(i, w)| Some((both(w)?, i)))
+            .min()
+        {
             p[i] = to;
             p.remove(i + 1);
         }
-    }
-
-    fn letter(&self, s: &[u8]) -> Option<u32> {
-        // `find` holds the lowest number for a text, which for one byte is the byte piece
-        let n = *self.find.get(s)?;
-        if (3..259).contains(&n) {
-            return (259..self.text.len())
-                .find(|i| self.text[*i] == s)
-                .and_then(|i| u32::try_from(i).ok());
-        }
-        Some(n)
+        Some(p)
     }
 }
 
@@ -106,8 +80,6 @@ struct Spot {
 pub struct Names {
     spots: Vec<Spot>,
     help: f32,
-    /// Less likely than this (as a logarithm) and a piece isn't helped
-    pub least: f32,
 }
 
 impl Names {
@@ -115,7 +87,6 @@ impl Names {
         let mut all = Self {
             spots: vec![Spot::default()],
             help,
-            least: -9.0,
         };
         for n in names
             .into_iter()
@@ -123,7 +94,7 @@ impl Names {
             .take(MOST)
         {
             let mut at = 0_usize;
-            for piece in p.spell(n) {
+            for piece in p.spell(n).unwrap_or_default() {
                 let found = all.spots[at]
                     .next
                     .iter()
@@ -157,7 +128,6 @@ impl Names {
         Self {
             spots: vec![Spot::default()],
             help: 0.0,
-            least: 0.0,
         }
     }
 

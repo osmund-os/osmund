@@ -84,21 +84,38 @@ impl Plain for f32 {
     }
 }
 
-/// x · Φ(x), with the error function from Abramowitz and Stegun, 7.1.26 (off by at most 0.00000015).
+/// ln(1 + e^x), without a branch
 #[inline]
-pub fn gelu(x: f32) -> f32 {
-    let z = x.abs() * std::f32::consts::FRAC_1_SQRT_2;
-    let t = 1.0 / (1.0 + 0.327_591_1 * z);
-    let p = t
-        * (0.254_829_6
-            + t * (-0.284_496_72 + t * (1.421_413_8 + t * (-1.453_152_1 + t * 1.061_405_4))));
-    let erf = 1.0 - p * exp(-z * z);
-    0.5 * x + 0.5 * x.abs() * erf
+fn soft(x: f32) -> f32 {
+    // ln(1 + e) for an e from 0 to 1, by the series for the inverse hyperbolic tangent
+    let e = exp(-x.abs());
+    let s = e / (2.0 + e);
+    let q = s * s;
+    let ln = 2.0
+        * s
+        * (1.0 + q * (1.0 / 3.0 + q * (0.2 + q * (1.0 / 7.0 + q * (1.0 / 9.0 + q / 11.0)))));
+    x.max(0.0) + ln
+}
+
+/// The network's two bends: like a ramp, with a little dip before it
+#[inline]
+pub fn swoosh_l(x: f32) -> f32 {
+    soft(x - 4.0) - 0.08 * x - 0.035
 }
 
 #[inline]
-pub fn silu(x: f32) -> f32 {
-    x / (1.0 + exp(-x))
+pub fn swoosh_r(x: f32) -> f32 {
+    soft(x - 1.0) - 0.08 * x - 0.313_261_7
+}
+
+#[inline]
+pub fn sigmoid(x: f32) -> f32 {
+    1.0 / (1.0 + exp(-x))
+}
+
+#[inline]
+pub fn tanh(x: f32) -> f32 {
+    2.0 * sigmoid(2.0 * x) - 1.0
 }
 
 pub fn softmax(x: &mut [f32]) {
@@ -126,31 +143,6 @@ pub fn log_softmax(x: &mut [f32]) {
     }
 }
 
-/// Layer normalisation of one frame: mean 0, spread 1, then each number by its own weight.
-#[allow(clippy::cast_precision_loss)]
-pub fn norm(x: &mut [f32], weight: &[f32]) {
-    let n = x.len() as f32;
-    let mean = dot_ones(x) / n;
-    for v in x.iter_mut() {
-        *v -= mean;
-    }
-    let by = 1.0 / (dot(x, x) / n + 1e-5).sqrt();
-    for (v, w) in x.iter_mut().zip(weight) {
-        *v *= by * w;
-    }
-}
-
-fn dot_ones(x: &[f32]) -> f32 {
-    let (c, rest) = x.as_chunks::<16>();
-    let mut sums = [0_f32; 16];
-    for c in c {
-        for i in 0..16 {
-            sums[i] += c[i];
-        }
-    }
-    sums.iter().sum::<f32>() + rest.iter().sum::<f32>()
-}
-
 /// One row or frame in 8 bits, filled up to whole blocks, and what one is worth in each.
 #[allow(clippy::cast_possible_truncation)]
 pub fn to_8_bits(x: &[f32], out: &mut Vec<i8>, worth: &mut Vec<f32>) {
@@ -173,18 +165,21 @@ mod tests {
         let mut x = -20.0_f32;
         while x < 20.0 {
             assert!((exp(x) / x.exp() - 1.0).abs() < 1e-6, "exp {x}");
-            let s = f64::from(x) / (1.0 + (-f64::from(x)).exp());
-            assert!((f64::from(silu(x)) - s).abs() < 1e-5, "silu {x}");
+            let (x, d) = (x, f64::from(x));
+            let near = |got: f32, want: f64| {
+                assert!(
+                    (f64::from(got) - want).abs() < 2e-6 * (1.0 + d.abs()),
+                    "{d}: {got} {want}"
+                )
+            };
+            near(swoosh_l(x), (d - 4.0).exp().ln_1p() - 0.08 * d - 0.035);
+            near(
+                swoosh_r(x),
+                (d - 1.0).exp().ln_1p() - 0.08 * d - 0.313_261_687,
+            );
+            near(tanh(x), d.tanh());
+            near(sigmoid(x), 1.0 / (1.0 + (-d).exp()));
             x += 0.013;
-        }
-        // From tables
-        for (x, y) in [
-            (-1.0, -0.158_655_25),
-            (0.0, 0.0),
-            (0.5, 0.345_731_23),
-            (2.0, 1.954_499_7),
-        ] {
-            assert!((gelu(x) - y).abs() < 1e-6, "gelu {x}: {}", gelu(x));
         }
     }
 

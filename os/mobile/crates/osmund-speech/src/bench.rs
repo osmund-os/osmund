@@ -11,7 +11,7 @@ use crate::{cores, serve, Engine, Saying, Stop};
 fn memory(what: &str) -> f64 {
     let text = fs::read_to_string("/proc/self/status").unwrap_or_default();
     let line = text.lines().find_map(|l| l.strip_prefix(what));
-    line.and_then(|l| l.split_whitespace().nth(1)?.parse::<f64>().ok())
+    line.and_then(|l| l.split_whitespace().next()?.parse::<f64>().ok())
         .unwrap_or(0.0)
         / 1024.0
 }
@@ -47,55 +47,54 @@ pub fn run(file: Option<&str>) -> io::Result<()> {
         ms(began),
         memory("VmRSS:")
     );
-    let (ear, mouth) = e.work();
-    println!("work                 {:.2} thousand million products for a second of sound, {:.0} million for a piece of a word", ear / 1e9, mouth / 1e6);
+    let work = e.work();
+    println!(
+        "work                 {:.0} million products for a second of sound, {:.0} more for each guess, {:.1} for a piece of a word",
+        work.sound / 1e6,
+        work.guess / 1e6,
+        work.piece / 1e6
+    );
     let stop = Stop::default();
+    let none = Names::none();
 
     // The best of three: something else may be running
     let best = |f: &dyn Fn()| {
-        (0..3)
-            .map(|_| {
-                let t = Instant::now();
-                f();
-                ms(t)
-            })
-            .fold(f64::MAX, f64::min)
+        let once = |_| {
+            let t = Instant::now();
+            f();
+            ms(t)
+        };
+        (0..3).map(once).fold(f64::MAX, f64::min)
     };
-    let one = best(&|| Saying::default().hear(&e, &sound));
-    println!("hearing, one core    {:6.0} ms for {long:.1} s of sound: {:.1}% of the time it lasts, {:.1} thousand million a second", one, one / long / 10.0, ear * long / one / 1e6);
-    let two = best(&|| {
-        e.hear_only(&sound);
+    let hear = best(&|| {
+        e.hear(&sound);
     });
-    println!("hearing, two cores   {two:6.0} ms");
+    println!(
+        "hearing it whole     {hear:6.0} ms for {long:.1} s of sound, {:.1} thousand million products a second",
+        work.sound * long / hear / 1e6
+    );
+    let frames = e.hear(&sound);
     for lean in [1, crate::LEAN] {
-        let n = 30;
         let t = best(&|| {
-            e.pieces_only(&sound, lean, n);
+            e.put(&frames, &none, lean, &stop);
         });
-        println!(
-            "{n} pieces, {lean} at once {t:6.0} ms: {:.1} ms each",
-            t / n as f64
-        );
+        println!("words, {lean} guesses     {t:6.0} ms");
     }
-    // What the owner waits for: as it is done live, 80 ms at a time
+    // As it is done live, 320 ms at a time
     let mut s = Saying::default();
     let (mut worst, mut all) = (0.0_f64, 0.0);
-    for (i, b) in sound.chunks(RATE / 50 * 4).enumerate() {
+    for b in sound.chunks(RATE / 50 * 16) {
         let t = Instant::now();
-        s.hear(&e, b);
-        if i % 5 == 4 {
-            let _ = s.so_far(&e, &stop);
-        }
+        s.hear(b);
+        let _ = s.so_far(&e, &stop);
         worst = worst.max(ms(t));
         all += ms(t);
     }
+    println!("live                 {:.1}% of one core, {worst:.0} ms for the slowest step (320 is the limit to keep up)", all / long / 10.0);
     let t = Instant::now();
-    let text = s
-        .end(&e, &Names::none(), crate::LEAN, &stop)
-        .unwrap_or_default();
-    println!("live                 {:.1}% of one core, {worst:.0} ms for the slowest step (80 ms is the limit to keep up)", all / long / 10.0);
+    let text = s.words(&e, &none, crate::LEAN, &stop).unwrap_or_default();
     println!(
-        "after the last word  {:6.0} ms until the final words",
+        "the final words      {:6.0} ms, begun 300 ms after the last word",
         ms(t)
     );
     if file.is_some() {
