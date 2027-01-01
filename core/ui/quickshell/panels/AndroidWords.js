@@ -4,14 +4,21 @@
 // Everything in an APK was written by a stranger: a name goes through clean() before it is shown, always as
 // plain text. os/mobile/tests/test-phone-android.mjs holds this to that on Node and on our own engine.
 
-// What stands at a place, whole. Our engine counts bytes and gives a whole emoji, Node half of one
+// What stands at a place, whole. Our engine counts bytes and gives a whole letter, Node half an emoji
 function sign(t, i) {
     const c = t.charAt(i), n = t.charCodeAt(i);
     return n >= 0xd800 && n < 0xdc00 && c.length === 1 ? c + t.charAt(i + 1) : c;
 }
+// Its number in Unicode. In our engine charCodeAt gives one byte of it
+function code(c) {
+    const n = c.charCodeAt(0), at = k => c.charCodeAt(k) & 63;
+    if (c.length === 1) return n;
+    if (n >= 0xd800) return ((n & 1023) << 10) + (c.charCodeAt(1) & 1023) + 65536;
+    return c.length === 2 ? ((n & 31) << 6) + at(1) : c.length === 3 ? ((n & 15) << 12) + (at(1) << 6) + at(2) : ((n & 7) << 18) + (at(1) << 12) + (at(2) << 6) + at(3);
+}
 // Marks that turn the reading direction round, show nothing, or break a line
 function hidden(n) {
-    return n < 32 || (n >= 127 && n < 160) || n === 0xad || n === 0x61c || n === 0x115f || n === 0x1160 || n === 0x3164 || n === 0xfeff || n === 0xfffc || n === 0xffa0 || n === 0xe000
+    return n < 32 || (n >= 127 && n < 160) || n === 0xad || n === 0x61c || n === 0x115f || n === 0x1160 || n === 0x3164 || n === 0xfeff || n === 0xfffc || n === 0xffa0 || (n >= 0xe0000 && n < 0xe1000) || n === 0xe000
         || (n >= 0x200b && n <= 0x200f) || (n >= 0x2028 && n <= 0x202e) || (n >= 0x2060 && n <= 0x206f);
 }
 // Marks that stand on the letter before them. Hundreds of them would paint over the lines around
@@ -22,7 +29,7 @@ function clean(text, most) {
     const t = text === undefined || text === null ? "" : String(text);
     let out = "", count = 0, high = 0, gap = false;
     for (let i = 0; i < t.length;) {
-        const c = sign(t, i), n = t.charCodeAt(i);
+        const c = sign(t, i), n = code(c);
         i += Math.max(1, c.length);
         if (stacked(n)) { high += 1; if (high <= 2 && count > 0) out += c; continue; }
         if (hidden(n) || c === " " || n === 0xa0 || n === 0x3000) { gap = gap || n === 9 || n === 10 || n === 13 || n === 0x2028 || n === 0x2029 || c === " " || n === 0xa0 || n === 0x3000; continue; }
@@ -42,7 +49,7 @@ function pictureOf(path) { const p = String(path || ""); return p.charAt(0) === 
 
 function isApk(path) { const p = String(path).toLowerCase(); return p.slice(-4) === ".apk" || p.slice(-5) === ".apks" || p.slice(-5) === ".xapk" || p.slice(-5) === ".apkm"; }
 // Files marks a name that is no proper text: such a path can't be said in JSON
-function isMarked(path) { const p = String(path); for (let i = 0; i < p.length; i += Math.max(1, p.charAt(i).length)) if (p.charCodeAt(i) === 0xe000) return true; return false; }
+function isMarked(path) { const p = String(path); for (let i = 0; i < p.length; i += Math.max(1, sign(p, i).length)) if (code(sign(p, i)) === 0xe000) return true; return false; }
 function lastPart(path) { const a = String(path).split("/").filter(x => x !== ""); return a.length ? a[a.length - 1] : ""; }
 function folderOf(path) { const a = String(path).split("/").filter(x => x !== ""); return a.length > 1 ? a[a.length - 2] : ""; }
 
