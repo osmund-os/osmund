@@ -28,7 +28,7 @@ Item {
         id: pic
         // On a plate, as on home. Our engine calls a broken picture ready, and then the plate is what shows
         anchors.centerIn: parent
-        width: Math.round(face.size * 0.8)
+        width: Math.round(face.size * (Theme.phoneAndroid ? 0.64 : 0.8))
         height: width
         visible: status === Image.Ready && face.from !== ""
         source: face.from

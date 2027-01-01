@@ -62,6 +62,7 @@ jobs:
           python3 os/mobile/tests/test-mobile-profiles.py
           node os/mobile/tests/test-gesture-physics.mjs
           node os/mobile/tests/test-text-places.mjs
+          node os/mobile/tests/test-phone-android.mjs
           node os/mobile/tests/test-keyboard-letters.mjs
           node os/mobile/tests/test-webusb-fastboot.mjs
 
