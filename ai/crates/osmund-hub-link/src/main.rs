@@ -3,8 +3,10 @@
 
 mod changes;
 mod guard;
+mod hidden;
 mod hub;
 mod ops;
+mod own;
 mod patch;
 mod serve;
 mod settings;

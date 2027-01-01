@@ -1102,9 +1102,32 @@ fn some_changes_are_for_the_computer() {
     let id = c.new_thread(new("RUN: echo more >> app.py", &shop)).unwrap().id;
     d.finished(&c, &id);
     assert_eq!(c.diff(&id).unwrap().at_desk, "");
+    let plain = id;
+    // Ordinary emoji are shown as they are; a picture file isn't
+    let id = c.new_thread(new("RUN: echo '\u{1f469}\u{200d}\u{1f4bb} \u{2764}\u{fe0f}' > notes", &shop)).unwrap().id;
+    d.finished(&c, &id);
+    apply(&c, &id).unwrap();
+    let id = c.new_thread(new("RUN: printf 'a\\000b' > picture", &shop)).unwrap().id;
+    d.finished(&c, &id);
+    at_desk(&id, "can't be shown");
+    // What an AI at the desk is told to read
+    fs::write(format!("{shop}/AGENTS.md"), "@docs/style.txt").unwrap();
+    let id = c.new_thread(new("RUN: mkdir -p docs; echo x > docs/style.txt", &shop)).unwrap().id;
+    d.finished(&c, &id);
+    at_desk(&id, "docs/style.txt");
+    fs::remove_file(format!("{shop}/AGENTS.md")).unwrap();
+    // Your own settings name a file in whatever project is open
+    let own = d.dir.join("home/.claude/settings.json");
+    fs::write(&own, r#"{"statusLine": {"type": "command", "command": "sh docs/line"}}"#).unwrap();
+    assert_eq!(c.diff(&id).unwrap().at_desk, "", "there is no such file here");
+    fs::create_dir(format!("{shop}/docs")).unwrap();
+    fs::write(format!("{shop}/docs/line"), "").unwrap();
+    at_desk(&id, "~/.claude/settings.json");
+    fs::remove_file(own).unwrap();
+    fs::remove_dir_all(format!("{shop}/docs")).unwrap();
     // A project that runs things by itself
     fs::create_dir(format!("{shop}/.claude")).unwrap();
     fs::write(format!("{shop}/.claude/settings.json"), "{}").unwrap();
-    at_desk(&id, ".claude");
-    assert_eq!(d.hub(&["threads", "apply", &id])["applied"], 1, "at the computer it goes in");
+    at_desk(&plain, ".claude");
+    assert_eq!(d.hub(&["threads", "apply", &plain])["applied"], 1, "at the computer it goes in");
 }

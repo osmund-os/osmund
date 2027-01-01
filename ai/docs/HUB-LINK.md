@@ -231,7 +231,8 @@ it to run.** If the sandbox can't start, the thread fails and the AI isn't start
 - **For good**: once a phone's words are in a thread, it runs there for everyone, you at the desk too, and so do its sub-threads and the
   threads above it, which read its reports. A thread that works in a folder itself and not in a copy can't be
   carried on from a phone, and that includes threads without a project that were started at the desk. That a thread is a phone's is written down
-  before the phone's words are, and every run looks for it after reading the words and before choosing how to start.
+  before the phone's words are, and every run looks for it after reading the words and before choosing how to start. A thread that
+  was already running when the hub was updated has to end its turn before a phone can write to it or rename it.
 - **The home folder in `box/`** is kept for the thread's next run. The AI wrote everything in it. Nothing of ours reads, runs or opens it.
 - Inside, the project has no git history.
 
@@ -256,10 +257,14 @@ the files that tell an AI at the desk what to do (`CLAUDE.md`, `AGENTS.md` ...).
 
 **For the computer only.** A phone can't apply, and `at_desk` says why, when:
 
-- one of the changed files is marked, or a marked file leads to it: through a link, or by naming it as a script;
-- the project has anything that runs or reads its files by itself: hooks, servers or settings of an editor or AI tool, git hooks, or git settings that
-  start programs. Then no change at all is applied from a phone, because what those use in turn can't be worked out for certain;
-- the phone wasn't shown everything: too many changes, something blanked because it looks like a key, or characters that a screen hides or turns round.
+- one of the changed files is marked, or a marked file leads to it through a link, or a file that tells an AI what to do (`CLAUDE.md`, `AGENTS.md`, `GEMINI.md` ...)
+  takes it in with `@path`, however many files deep;
+- the project has anything that runs or reads its files by itself: hooks, servers or settings of an editor or AI tool, git hooks, or git settings of
+  the project that start programs. Then no change at all is applied from a phone, because what those use in turn can't be worked out for certain;
+- your own settings, outside the project, name a file of it, or a place that is only known when they run: global git settings, and the settings of your AI
+  tools and editors (`own.rs`). `at_desk` says which settings;
+- the phone wasn't shown everything: too many changes, something blanked because it looks like a key, a file whose contents git
+  doesn't show (pictures and other binary files), or characters that a screen hides or turns round (`hidden.rs`). Ordinary emoji are fine.
 
 At the computer the same changes can be applied after a look.
 

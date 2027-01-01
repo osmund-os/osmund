@@ -491,9 +491,7 @@ fn hidden(d: &Diff) -> Option<String> {
         if v != json!([f.path, f.patch]) {
             return Some(format!("{} has something that looks like a key, which isn't shown on a phone. The changes aren't all here, {at}", f.path));
         }
-        // What a screen leaves out, turns round or shows as something else
-        let odd = |c: char| (c.is_control() && !matches!(c, '\n' | '\t' | '\r')) || matches!(c, '\u{fffd}' | '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}');
-        if f.patch.contains(odd) || f.patch.replace("\r\n", "\n").contains('\r') {
+        if crate::hidden::hides(&f.path) || crate::hidden::hides(&f.patch) {
             return Some(format!("{} has characters that a screen doesn't show as they are, {at}", f.path));
         }
     }

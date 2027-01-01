@@ -8,7 +8,7 @@ use std::path::PathBuf;
 use osmund_headless::runs;
 use serde_json::{json, Value};
 
-use crate::{patch, settings};
+use crate::{own, patch, settings};
 
 const MOST: u64 = 256 * 1024 * 1024;
 
@@ -31,10 +31,13 @@ pub fn run(args: &[String]) -> Result<Value, String> {
             }
             let changes = patch::read(&p)?;
             let root = project(root)?;
-            let watched = runs::watch(&root).map_err(|e| format!("in your project, {e}"))?;
             let home = fs::canonicalize(settings::home()).unwrap_or_else(|_| settings::home());
+            let watched = runs::watch(&root, &home).map_err(|e| format!("in your project, {e}"))?;
             let look_at: Vec<&String> = changes.iter().filter(|c| c.runs || watched.leads_to(&c.path)).map(|c| &c.path).collect();
-            Ok(json!({"look_at": look_at, "by_itself": watched.by_itself.or_else(|| runs::by_itself_above(&root, &home))}))
+            // A binary file: git shows that it changed, and not what is in it
+            let unseen = changes.iter().find(|c| c.lines.is_none()).map(|c| &c.path);
+            let named_by = own::names_a_file(&root, &home, changes.iter().map(|c| c.path.as_str()).collect())?;
+            Ok(json!({"look_at": look_at, "unseen": unseen, "named_by": named_by, "by_itself": watched.by_itself.or_else(|| runs::by_itself_above(&root, &home))}))
         }
         _ => Err("copy: check --folder FOLDER, or read --root FOLDER".into()),
     }

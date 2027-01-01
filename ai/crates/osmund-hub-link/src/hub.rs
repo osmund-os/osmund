@@ -82,7 +82,7 @@ pub fn json(bin: &str, args: &[String], words: Option<&[u8]>) -> Result<Value> {
     if let Some(e) = v.get("error").and_then(Value::as_str) {
         let code = if e.starts_with("no thread") || e.starts_with("no such attachment") {
             Code::NotFound
-        } else if ["still working", "wait for the thread", "stop the thread", "stop its sub-threads", "before settling"]
+        } else if ["still working", "wait for the thread", "stop the thread", "stop its sub-threads", "before settling", "end its turn"]
             .iter()
             .any(|w| e.contains(w))
         {

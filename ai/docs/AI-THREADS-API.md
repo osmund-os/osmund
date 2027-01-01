@@ -55,7 +55,8 @@ kinds they don't know. How a phone gets the same answers is in [HUB-LINK.md](HUB
 *message*: `[--attach PATH]... [--selection TEXT]... [--selection-file PATH]... [--client-id ID]`.
 
 **`--walled`**, on `new`, `send`, `queue`, `steer`, `delegate`, `switch`, `retry` and a thread's `rules --set`: from now on this thread, those
-above it and those it starts run only in the sandbox for phones ([HUB-LINK.md](HUB-LINK.md)). There is no way back. On `providers` and
+above it and those it starts run only in the sandbox for phones ([HUB-LINK.md](HUB-LINK.md)). There is no way back. It is refused
+while a helper from before an update is at work on one of them ("has to end its turn first"). On `providers` and
 `models` it leaves only what can run there. **`--origin`**, on `new`, `delegate` and `rename`, says who asked, as `phone:<id>`.
 
 **`--client-id`** is the front end's own id for a message: 1 to 64 of `A-Za-z0-9_-`. The same id again
