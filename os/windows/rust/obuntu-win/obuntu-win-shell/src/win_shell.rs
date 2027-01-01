@@ -3293,7 +3293,9 @@ pub fn run_supervisor() -> Result<(), String> {
             .and_then(|n| n.to_str())
             .is_some_and(|n| n.eq_ignore_ascii_case("osmund-wm-win.exe"))
         {
-            wm_cmd.args(["--config", "auto", "--port", "49200"]);
+            // The shell asks for open windows on this pipe, whichever window manager runs
+            let shell_pipe = WM_PIPE_NAME.trim_start_matches(r"\\.\pipe\");
+            wm_cmd.args(["--config", "auto", "--port", "49200", "--shell-pipe", shell_pipe]);
         }
         let mut wm_child = match wm_cmd.creation_flags(CREATE_NO_WINDOW).spawn() {
             Ok(c) => c,
