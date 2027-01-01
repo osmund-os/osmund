@@ -874,10 +874,12 @@ ShellRoot {
             visible: root.locked && !root.dark
             onUnlocked: { root.locked = false; if (lockPanel.after !== "") { root.openApp(lockPanel.after); lockPanel.after = ""; } }
             nextAlarm: root.nextAlarm
+            callsProblem: link.callsProblem
+            onEmergency: number => link.dial(number, "")
         }
         // How many, never who or what
         Text {
-            visible: root.locked && !root.dark && !lockPanel.pinOpen && root.missed + root.unread + root.missedAlarms > 0
+            visible: root.locked && !root.dark && !lockPanel.pinOpen && !lockPanel.helpOpen && root.missed + root.unread + root.missedAlarms > 0
             anchors.horizontalCenter: parent.horizontalCenter
             y: DisplaySafeArea.beside(parent.height - 112 - height, height, 0, parent.height)
             text: [root.missed > 0 ? root.missed + (root.missed === 1 ? " missed call" : " missed calls") : "", root.unread > 0 ? root.unread + (root.unread === 1 ? " new message" : " new messages") : "", root.missedAlarms > 0 ? root.missedAlarms + (root.missedAlarms === 1 ? " missed alarm" : " missed alarms") : ""].filter(t => t !== "").join(" · ")
