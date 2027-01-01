@@ -5,7 +5,7 @@
 //! it: there the library is built to use memfd directly.
 //!
 //! It also answers for the kernel's BPF tables, which Android's own firewall keeps and the sandbox
-//! refuses. They look empty and accept everything. The real firewall is the phone's, outside.
+//! refuses, and for clocks that wake the phone. The tables look empty and accept everything. The real firewall is the phone's, outside.
 #![no_std]
 #![allow(clippy::missing_safety_doc)]
 
@@ -29,6 +29,7 @@ mod nr {
     pub const LSEEK: usize = 62;
     pub const OPENAT: usize = 56;
     pub const PREAD: usize = 67;
+    pub const TIMERFD: usize = 85;
     pub const BPF: usize = 280;
 }
 #[cfg(target_arch = "x86_64")]
@@ -39,6 +40,7 @@ mod nr {
     pub const LSEEK: usize = 8;
     pub const OPENAT: usize = 257;
     pub const PREAD: usize = 17;
+    pub const TIMERFD: usize = 283;
     pub const BPF: usize = 321;
 }
 
@@ -142,6 +144,18 @@ pub unsafe extern "C" fn syscall(n: c_long, a: usize, b: usize, c: usize, d: usi
         return -1;
     }
     r as c_long
+}
+
+/// Android's alarms ask for a clock that wakes the phone, which the phone keeps to itself. An ordinary one
+/// of the same kind rings all the same, whenever the phone is awake.
+#[no_mangle]
+pub unsafe extern "C" fn timerfd_create(clock: c_int, flags: c_int) -> c_int {
+    let clock = match clock {
+        8 => 0,
+        9 => 7,
+        other => other,
+    };
+    done(call(nr::TIMERFD, clock as usize, flags as usize, 0))
 }
 
 #[no_mangle]

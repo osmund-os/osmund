@@ -11,7 +11,7 @@ use std::os::unix::fs::FileExt;
 use std::os::unix::net::UnixStream;
 use std::process::{Command, Stdio};
 use std::ptr::null_mut;
-use std::sync::mpsc::{channel, Sender};
+use std::sync::mpsc::{channel, RecvTimeoutError, Sender};
 use std::time::Duration;
 
 /// Its display: it shows only this app, takes touches, has a focus of its own, is never locked, and what
@@ -58,6 +58,9 @@ struct App {
     fingers: Vec<(i32, f32, f32)>,
     moved: bool,
     down: i64,
+    typing: bool,
+    /// Look again whether something wants text, this many more times.
+    look: u32,
 }
 
 fn io(e: std::io::Error) -> String {
@@ -118,6 +121,8 @@ fn open(env: Env, a: Android, package: &str) -> Result<(App, std::sync::mpsc::Re
         fingers: vec![],
         moved: false,
         down: 0,
+        typing: false,
+        look: 0,
     };
     Ok((app, said))
 }
@@ -125,7 +130,8 @@ fn open(env: Env, a: Android, package: &str) -> Result<(App, std::sync::mpsc::Re
 impl App {
     fn serve(&mut self, said: &std::sync::mpsc::Receiver<Said>) -> Result<()> {
         loop {
-            match said.recv() {
+            let next = if self.look > 0 { said.recv_timeout(Duration::from_millis(250)) } else { said.recv().map_err(Into::into) };
+            match next {
                 Ok(Said::Phone(ToApp::Close)) => {
                     FromApp::Closed.send(&self.phone).map_err(io)?;
                     return Ok(());
@@ -134,6 +140,10 @@ impl App {
                 Ok(Said::Picture) => {
                     self.fresh = true;
                     self.show()?;
+                }
+                Err(RecvTimeoutError::Timeout) => {
+                    self.look -= 1;
+                    self.env.short(|| self.text_wanted())?;
                 }
                 Ok(Said::Gone) | Err(_) => return Ok(()),
             }
@@ -164,6 +174,7 @@ impl App {
                 self.fingers.clear();
             }
             ToApp::Back => {
+                self.look = 4;
                 let handled = self.back()?;
                 FromApp::BackDone { handled }.send(&self.phone).map_err(io)?;
             }
@@ -194,7 +205,15 @@ impl App {
             self.display = env.keep(d);
             let d = env.get(d, "getDisplay", "()Landroid/view/Display;", &[])?;
             self.number = env.int(d, "getDisplayId", "()I", &[])?;
-            self.start()?;
+            // Android needs a moment until it knows the new display
+            let mut left = 40;
+            while let Err(e) = self.start() {
+                left -= 1;
+                if left == 0 || !e.contains("SecurityException") {
+                    return Err(e);
+                }
+                std::thread::sleep(Duration::from_millis(150));
+            }
         } else {
             env.act(self.display, "resize", "(III)V", &[w.into(), h.into(), dots.into()])?;
             env.act(self.display, "setSurface", "(Landroid/view/Surface;)V", &[screen.surface().into()])?;
@@ -231,6 +250,18 @@ impl App {
         b.memory.write_all_at(&all, 0).map_err(io)?;
         (b.free, self.wanted) = (false, false);
         FromApp::Frame { id: b.id }.send(&self.phone).map_err(io)
+    }
+
+    /// Android brings its own keyboard up, on a display nobody sees, when something wants text. Then the
+    /// phone shows its keyboard.
+    fn text_wanted(&mut self) -> Result<()> {
+        let im = self.service("input_method")?;
+        let on = self.env.int(im, "getInputMethodWindowVisibleHeight", "()I", &[])? > 0;
+        if on != self.typing {
+            self.typing = on;
+            FromApp::Typing { on }.send(&self.phone).map_err(io)?;
+        }
+        Ok(())
     }
 
     fn service(&self, name: &str) -> Result<Object> {
@@ -274,6 +305,7 @@ impl App {
                 let last = self.fingers.len() == 1;
                 self.send_touch(if last { 1 } else { 6 | (i as i32) << 8 })?;
                 self.fingers.remove(i);
+                self.look = 6;
                 Ok(())
             }
             _ => Ok(()),
