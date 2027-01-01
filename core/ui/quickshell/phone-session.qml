@@ -521,8 +521,9 @@ ShellRoot {
         PhoneHome {
             id: home
             anchors.fill: parent
-            barH: Theme.phoneBarH + root.pageDrop
-            navH: Theme.phoneNavH + root.pageLift
+            // Its tiles go round a line, so home doesn't start below one. Only the search box can't: a line there lifts it
+            barH: Theme.phoneBarH
+            navH: Theme.phoneNavH + (DisplaySafeArea.line && DisplaySafeArea.lineEnd > DisplaySafeArea.partH - Theme.phoneNavH - (Theme.phoneIos ? 170 : 90) ? root.pageLift : 0)
             onSearch: { root.panel = "apps"; appsPanel.search(); }
             onTalk: root.assistOpen = true
             awake: !root.screenOff && !root.locked && !root.appInFront && root.panel === ""
