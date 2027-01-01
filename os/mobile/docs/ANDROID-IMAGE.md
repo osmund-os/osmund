@@ -1,9 +1,33 @@
 # Building our own Android image
 
-Written 1 January 2027. **Nothing has been rented and nothing has been built.** Spending is Jordan's decision. The list of
+Written 1 January 2027. **Nothing has been rented and nothing has been built.** The list of
 changes below comes from starting a published Android 16 in our sandbox; see `ANDROID-SANDBOX.md`.
 
-## What it costs
+## It fits on the laptop
+
+Worked out on 1 January 2027 from the size of every file of `android-16.0.0_r4`, as Google's source server gives it
+(`image/android-sizes.py`). Google's advice of 400 GB is for everything, with its history.
+
+| | GB | Kind |
+| :--- | ---: | :--- |
+| The whole source, newest version only, 1,013 parts | 107.5 | Measured |
+| Without what we don't use (`image/android/leave-out.txt`), 891 parts | 42.7 | Measured |
+| Room that 1.09 million small files waste on the disk | about 2 | Estimate |
+| Git's own compressed copy; can go once the files are there | about 13 | Estimate, from two parts that were fetched |
+| What the build makes: one target, no debug information, no tests | 50 to 75 | **Estimate. The one real unknown** |
+| **Highest point, without git's copies** | **95 to 120** | |
+| **Room on the laptop until it stops itself at 83% full** | **130** | Measured |
+
+What is left out: everything for Macs and Windows, other chips and boards, the emulator, Google's test suites, old compilers, and ten of
+the eleven web engines. The web engine comes ready-made with Android (Chromium 141); building our own needs about 100 GB more.
+"Left out" has not been tried in a build yet, so some parts may have to come back.
+
+- **Memory:** 62 GB, of which others use 20 to 25. The build gets a limit of its own, so that it is stopped before the laptop suffers.
+- **Time:** with 8 jobs at low priority, 8 to 15 hours for the first build. Estimate, from Google's 6 hours on 6 cores that do nothing else.
+
+## What a rented machine would cost
+
+Only if the above turns out not to fit.
 
 Prices read on 1 January 2027, before VAT. Times are estimates from the sources given.
 
