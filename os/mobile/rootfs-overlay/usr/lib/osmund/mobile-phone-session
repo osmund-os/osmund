@@ -22,9 +22,26 @@ if [ -r /etc/default/locale ]; then
   export LANG
 fi
 
-# Draw on the processor until the graphics chip has proved itself on this phone. What the shell changes
-# is small, so this is quick; a half-working graphics driver is not.
-if [ ! -e /etc/osmund/mobile/use-gpu ]; then
+# The compositor draws with the graphics chip when it is switched on and our Mesa is there. Apps go on drawing by
+# processor: app-env gives them that back. If the session ended twice within half a minute of starting this way, it
+# draws by processor until the phone is started again: a phone without a screen is worse than a slow one.
+GPU=/opt/osmund-mesa/with-gpu
+TRIED="$HOME/.cache/osmund-gpu-start"
+boot="$(cat /proc/sys/kernel/random/boot_id)"
+times=0
+if [ -e /etc/osmund/mobile/use-gpu ] && [ -x "$GPU" ]; then
+  # shellcheck disable=SC2034
+  read -r was n < "$TRIED" 2>/dev/null || was=
+  [ "$was" != "$boot" ] || times="${n:-0}"
+  case "$times" in *[!0-9]*) times=0 ;; esac
+fi
+if [ -e /etc/osmund/mobile/use-gpu ] && [ -x "$GPU" ] && [ "$times" -lt 2 ]; then
+  mkdir -p "$HOME/.cache"
+  echo "$boot $((times + 1))" > "$TRIED"
+  (sleep 30; echo "$boot 0" > "$TRIED") &
+  export WLR_RENDERER=gles2 WLR_NO_HARDWARE_CURSORS=1
+else
+  GPU=
   export WLR_RENDERER=pixman WLR_NO_HARDWARE_CURSORS=1 LIBGL_ALWAYS_SOFTWARE=1 GSK_RENDERER=cairo
   export VK_DRIVER_FILES=/usr/share/vulkan/icd.d/lvp_icd.json
 fi
@@ -56,11 +73,12 @@ case "$W" in ""|*[!0-9]*) W=1440 ;; esac
 SCALE="${OSMUND_FB_SCALE:-$(( (W + 240) / 480 ))}"
 [ "$SCALE" -ge 1 ] || SCALE=1
 CONF="$XDG_RUNTIME_DIR/compositor.conf"
-{ echo "output * scale $SCALE"; cat /etc/osmund/mobile/compositor.conf; } > "$CONF"
+{ echo "output * scale $SCALE"; sed 's#^exec #exec /usr/lib/osmund/app-env #' /etc/osmund/mobile/compositor.conf; } > "$CONF"
 
 cd "$HOME"
 # Drawing and touch stay on the faster cores: the small ones make every tap feel late
 FAST="$(cat /sys/devices/system/cpu/cpufreq/policy*/related_cpus 2>/dev/null | sed 1d | tr '\n ' ',,' | sed 's/,,*/,/g; s/,$//')"
 [ -n "$FAST" ] && taskset -pc "$FAST" $$ >/dev/null 2>&1 || true
 # Apps, sound and notifications find each other over a session bus
+if [ -n "$GPU" ]; then exec dbus-run-session -- "$GPU" sway -c "$CONF"; fi
 exec dbus-run-session -- sway -c "$CONF"

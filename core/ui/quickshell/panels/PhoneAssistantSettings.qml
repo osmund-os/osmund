@@ -234,6 +234,7 @@ Item {
             border.color: Theme.c.accent
             EditLine {
                 id: field
+                shown: page.visible && page.typing !== ""
                 x: Theme.space3
                 width: parent.width - 2 * Theme.space3
                 height: parent.height

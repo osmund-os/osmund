@@ -37,7 +37,17 @@ apply_switch() {
 ip link set usb0 up 2>/dev/null || true
 ip addr add 172.16.42.1/24 dev usb0 2>/dev/null || true
 
+# What undoes the switch is a cable that comes or goes, and the first minutes after a start. Finding the bus and
+# writing to it starts several programs: done every 3 seconds it was a quarter of all the phone's processor time
+SUPPLIES="${1:-/sys/class/power_supply}"
+plugged() { for s in "$SUPPLIES"/*/online; do [ -r "$s" ] && read -r v < "$s" && printf %s "$v"; done; }
+quick=40
+last=
+since=0
 while true; do
-  apply_switch
-  sleep 3
+  now="$(plugged)"
+  [ "$now" = "$last" ] || { last="$now"; [ "$quick" -ge 5 ] || quick=5; }
+  if [ "$quick" -gt 0 ] || [ "$since" -ge 60 ]; then apply_switch; since=0; fi
+  # Also once a minute, should anything else have undone it
+  if [ "$quick" -gt 0 ]; then quick=$((quick - 1)); sleep 3; else since=$((since + 10)); sleep 10; fi
 done
