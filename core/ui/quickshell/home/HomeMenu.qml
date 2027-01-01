@@ -10,6 +10,7 @@ Item {
     required property var home
     property string key: ""
     property bool sizes: false         // the sizes are showing instead
+    property bool partners: false      // or what an app can share a folder with
     property int at: 0
     property real spotX: 0
     property real spotY: 0
@@ -24,11 +25,17 @@ Item {
             for (let i = 0; i < all.length; i++) out.push({ id: "size-" + all[i].id, name: all[i].name + "  " + all[i].w + " × " + all[i].h, on: all[i].w === it.w && all[i].h === it.h });
             return out;
         }
+        if (menu.partners) {
+            const all = Rules.partners(menu.home.items, menu.key);
+            for (let i = 0; i < all.length; i++) out.push({ id: "join-" + all[i].key, name: (all[i].kind === "folder" ? "Into " : "With ") + menu.home.nameOf(all[i]) });
+            return out;
+        }
         out.push({ id: "open", name: it.kind === "widget" ? "Open or edit" : "Open" });
         if (it.kind === "widget") out.push({ id: "sizes", name: "Change size" });
         if (menu.inDock) out.push({ id: "undock", name: "Move to the page" });
         else {
             out.push({ id: "move", name: "Move" });
+            if (Rules.partners(menu.home.items, menu.key).length > 0) out.push({ id: "partners", name: "Put in a folder" });
             if (it.kind === "app" && menu.home.dock.length < menu.home.dockMost) out.push({ id: "dock", name: "Move to the dock" });
         }
         out.push({ id: "remove", name: "Remove from home" });
@@ -38,7 +45,7 @@ Item {
     visible: false
     function show(key, x, y) {
         menu.key = key; menu.spotX = x + menu.home.pageX; menu.spotY = y + menu.home.pageY;
-        menu.sizes = false; menu.at = 0;
+        menu.sizes = false; menu.partners = false; menu.at = 0;
         menu.visible = true;
         list.forceActiveFocus();
     }
@@ -46,12 +53,14 @@ Item {
     function choose(id) {
         const key = menu.key, it = menu.item, home = menu.home, inDock = menu.inDock;
         if (id === "sizes") { menu.sizes = true; menu.at = 0; return; }
+        if (id === "partners") { menu.partners = true; menu.at = 0; return; }
         menu.close();
         if (id === "add") home.chooser.show("app");
         else if (id === "widgets") home.chooser.show("widget");
         else if (id === "usual") home.putUsualBack();
         else if (!it) home.emptyChosen(id);
-        else if (id === "open") home.open(it);
+        else if (id.indexOf("join-") === 0) { if (home.keep(Rules.join(home.items, key, id.slice(5), "Folder"))) home.selected = id.slice(5); }
+        else if (id === "open") home.openKey(key);
         else if (id === "move") home.startMoving(key);
         else if (id === "dock") home.keep(Rules.remove(home.items, key), Rules.dockPut(home.dock, it.id, 99, home.dockMost));
         else if (id === "undock") home.keep(Rules.add(home.items, { kind: "app", id: it.id, w: 1, h: 1 }, home.columns, home.rows, home.page), Rules.dockTake(home.dock, it.id));
@@ -74,7 +83,7 @@ Item {
     Rectangle {
         id: list
         width: Math.min(menu.width - Theme.space4, Theme.phone ? 260 : 220)
-        height: rowsCol.height + Theme.space2
+        height: Math.min(rowsCol.height + Theme.space2, menu.height - menu.home.overTop - menu.home.overBottom - 2 * Theme.space2)
         x: Math.max(Theme.space2, Math.min(menu.width - width - Theme.space2, menu.spotX - width / 2))
         y: Math.max(menu.home.overTop + Theme.space2, Math.min(menu.height - menu.home.overBottom - height - Theme.space2, menu.spotY + Theme.space3))
         radius: Theme.menuRadius(Theme.radiusLg)
@@ -94,11 +103,19 @@ Item {
             ev.accepted = true;
         }
         MouseArea { anchors.fill: parent }
+        Flickable {
+            id: scroll
+            anchors.fill: parent
+            anchors.margins: Theme.space1
+            contentHeight: rowsCol.height
+            boundsBehavior: Flickable.StopAtBounds
+            clip: true
+            // The row the arrow keys are on stays in sight
+            readonly property int atY: menu.at * Theme.rowH
+            onAtYChanged: scroll.contentY = Math.max(0, Math.min(scroll.atY, Math.max(scroll.contentY, scroll.atY + Theme.rowH - scroll.height)))
         Column {
             id: rowsCol
-            x: Theme.space1
-            y: Theme.space1
-            width: parent.width - Theme.space2
+            width: scroll.width
             Repeater {
                 model: menu.rows
                 delegate: Rectangle {
@@ -118,6 +135,7 @@ Item {
                     MouseArea { id: rowMa; anchors.fill: parent; hoverEnabled: true; onClicked: menu.choose(row.modelData.id) }
                 }
             }
+        }
         }
     }
 }

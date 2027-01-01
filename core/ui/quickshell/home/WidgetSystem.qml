@@ -10,7 +10,7 @@ HomeWidget {
     property var last: null
     FileView { id: cpu; path: "/proc/stat"; printErrors: false; onLoaded: w.readCpu(text()) }
     FileView { id: mem; path: "/proc/meminfo"; printErrors: false; onLoaded: w.readMem(text()) }
-    Timer { interval: 5000; repeat: true; running: w.visible; onTriggered: { cpu.reload(); mem.reload(); } }
+    Timer { interval: 5000; repeat: true; running: w.awake && HomeStore.canMeasure; triggeredOnStart: true; onTriggered: { cpu.reload(); mem.reload(); } }
     function readCpu(text) {
         const n = String(text).split("\n")[0].trim().split(/\s+/);
         if (n.length < 6) return;
@@ -46,7 +46,9 @@ HomeWidget {
             Rectangle { width: parent.width * Math.max(0, Math.min(1, bar.part)); height: parent.height; radius: height / 2; color: bar.part > 0.9 ? Theme.c.red : Theme.c.accent }
         }
     }
+    Text { visible: !HomeStore.canMeasure; anchors.centerIn: parent; text: "Not available here"; color: Theme.c.muted; font.family: Theme.font; font.pixelSize: Theme.textXs }
     Column {
+        visible: HomeStore.canMeasure
         anchors.verticalCenter: parent.verticalCenter
         x: Theme.space3
         width: parent.width - 2 * Theme.space3

@@ -13,6 +13,7 @@ Item {
         const said = field.text.toLowerCase();
         for (let i = 0; i < Widgets.LIST.length && sheet.only !== "app"; i++) {
             const w = Widgets.LIST[i];
+            if (w.needs === "proc" && !HomeStore.canMeasure) continue;
             if (w.name.toLowerCase().indexOf(said) >= 0) out.push({ kind: "widget", id: w.id, name: w.name, glyph: w.glyph, note: "Widget" });
         }
         const apps = sheet.home.apps;

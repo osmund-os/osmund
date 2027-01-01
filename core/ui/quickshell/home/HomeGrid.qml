@@ -56,37 +56,30 @@ FocusScope {
     property bool spare: false         // an empty page after the last, made by swiping past it. Gone again when it is left empty
     onPageChanged: if (grid.spare && grid.page < Rules.pageCount(grid.items)) grid.spare = false
     readonly property int pages: Math.max(Rules.pageCount(grid.items) + (grid.spare ? 1 : 0), grid.dragKey !== "" ? Math.min(Rules.pageCount(grid.items) + 1, grid.page + 2) : 1)
-    readonly property string configDir: (Quickshell.env("XDG_CONFIG_HOME") || (Quickshell.env("HOME") + "/.config")) + "/osmund"
-    property bool fileRead: false
+    property bool awake: true          // it can be seen: nothing on it looks things up otherwise
+    property var saved: []             // as it was arranged; `items` is how that fits here
     property bool olderRead: false
-    property bool asideDone: false
-    FileView { id: aside; path: grid.configDir + "/home-grid.damaged.json"; printErrors: false; preload: false }
-
-    FileView {
-        id: file
-        path: grid.configDir + "/home-grid.json"
-        printErrors: false
-        atomicWrites: true
-        onLoaded: { grid.fileRead = true; grid.load(); }
-        onLoadFailed: { grid.fileRead = true; grid.load(); }
-    }
+    Connections { target: HomeStore; function onReadyChanged() { grid.load(); } }
+    Component.onCompleted: grid.load()
     FileView {
         id: older
-        path: grid.form === "phone" ? grid.configDir + "/home.json" : ""
+        path: grid.form === "phone" ? HomeStore.configDir + "/home.json" : ""
         printErrors: false
         onLoaded: { grid.olderRead = true; grid.load(); }
         onLoadFailed: { grid.olderRead = true; grid.load(); }
     }
     function load() {
-        if (!grid.fileRead || (grid.form === "phone" && !grid.olderRead) || grid.width <= 0 || grid.height <= 0) return;
-        const now = file.text() || "";
-        if (Rules.isDamaged(now) && !grid.asideDone) { grid.asideDone = true; aside.setText(now); }
-        const row = grid.dockMost > 0 ? Rules.readDock(file.text() || "", grid.form, grid.screenName) : null;
+        if (!HomeStore.ready || (grid.form === "phone" && !grid.olderRead) || grid.width <= 0 || grid.height <= 0) return;
+        const row = grid.dockMost > 0 ? Rules.readDock(HomeStore.said, grid.form, grid.screenName) : null;
         const was = grid.form === "phone" ? older.text() || "" : "";
         const wasDock = row === null && grid.dockMost > 0 ? Rules.olderDock(was, grid.dockMost) : null;
         grid.dock = row !== null ? row.slice(0, grid.dockMost) : wasDock !== null ? wasDock : grid.dockMost > 0 ? grid.usualDock.slice(0, grid.dockMost) : [];
-        const saved = Rules.read(file.text() || "", grid.form === "phone" ? older.text() || "" : "", grid.form, grid.screenName, grid.columns, grid.rows);
-        if (saved !== null) { grid.items = wasDock !== null ? Rules.tidy(Rules.without(saved, wasDock), grid.columns, grid.rows) : saved; grid.changed = true; }
+        const saved = Rules.readSaved(HomeStore.said, was, grid.form, grid.screenName);
+        if (saved !== null) {
+            grid.saved = wasDock !== null ? Rules.without(saved, wasDock) : saved;
+            grid.items = Rules.fit(grid.saved, grid.columns, grid.rows);
+            grid.changed = true;
+        }
         else {
             const list = [];
             for (let i = 0; i < grid.usual.length; i++) { const u = grid.usual[i]; list.push(typeof u === "string" ? { kind: "app", id: u } : u); }
@@ -109,7 +102,8 @@ FocusScope {
         const list = [];
         for (let i = 0; i < grid.usual.length; i++) { const u = grid.usual[i]; list.push(typeof u === "string" ? { kind: "app", id: u } : u); }
         grid.page = 0;
-        grid.keep(Rules.tidy(Rules.fromBottom(list, grid.rows), grid.columns, grid.rows), grid.usualDock.slice(0, grid.dockMost));
+        const all = Rules.tidy(Rules.fromBottom(list, grid.rows), grid.columns, grid.rows);
+        grid.keep(all, grid.usualDock.slice(0, grid.dockMost), all);
     }
     // Back and Home: stops what is under way. False when there was nothing.
     function cancel() {
@@ -123,14 +117,17 @@ FocusScope {
     function letGo() { hold.stop(); strip.pull = 0; turn.stop(); turn.way = 0; grid.dragKey = ""; grid.joining = false; grid.overDock = false; grid.dropX = -1; }
 
     // Null leaves everything as it was: there was no room, or it can't be done
-    function keep(list, dock) {
+    // `saved` says what goes into the file, where that isn't worked out from the change
+    function keep(list, dock, saved) {
         if (list === null || dock === null) return false;
-        grid.items = Rules.closeGaps(list);
+        const now = Rules.rekey(grid.saved, grid.items, Rules.closeGaps(list));
+        grid.saved = saved !== undefined ? saved : grid.changed ? Rules.carry(grid.saved, grid.items, now) : now;
+        grid.items = now;
         if (dock !== undefined) grid.dock = dock;
         grid.changed = true;
         grid.page = Math.min(grid.page, Rules.pageCount(grid.items) - (grid.spare ? 0 : 1));
-        const text = Rules.write(file.text() || "", grid.form, grid.screenName, grid.items, grid.dockMost > 0 ? grid.dock : null);
-        if (text !== null) file.setText(text);
+        const text = Rules.write(HomeStore.said, grid.form, grid.screenName, grid.saved, grid.dockMost > 0 ? grid.dock : null);
+        if (text !== null) HomeStore.put(text);
         return true;
     }
     function appNamed(id) {
@@ -304,6 +301,15 @@ FocusScope {
                 Accessible.role: Accessible.Button
                 Accessible.name: slot.title + ((grid.badges[slot.modelData] || 0) > 0 ? ", " + grid.badges[slot.modelData] + " new" : "")
                 Accessible.onPressAction: if (slot.app) grid.opened(slot.app)
+                Rectangle {
+                    visible: grid.byKeys && keysPlace.activeFocus && grid.selected === "dock:" + slot.modelData
+                    anchors.fill: parent
+                    anchors.margins: Theme.space1 / 2
+                    radius: Theme.radiusLg
+                    color: "transparent"
+                    border.width: Theme.focusWidth
+                    border.color: Theme.focusRing
+                }
                 HomeFace { visible: !!grid.face; anchors.horizontalCenter: parent.horizontalCenter; y: Math.round((parent.height - height) / 2); width: parent.width; home: grid; app: slot.app; badge: grid.badges[slot.modelData] || 0; bare: true; pressed: grid.pressedKey === "dock:" + slot.modelData }
                 HomeIcon { visible: !grid.face; anchors.centerIn: parent; app: slot.app; size: 48 }
                 Rectangle { visible: !grid.face && (grid.badges[slot.modelData] || 0) > 0; x: parent.width / 2 + 16; y: 14; width: Theme.space3; height: width; radius: width / 2; color: Theme.c.accent }
@@ -460,20 +466,37 @@ FocusScope {
     Item {
         id: keysPlace
         focus: true
-        activeFocusOnTab: true
-        onActiveFocusChanged: if (activeFocus && !grid.tileNamed(grid.selected)) grid.select(0, 0)
+        activeFocusOnTab: !grid.covers      // Tab stays in an open folder
+        onActiveFocusChanged: if (activeFocus && !grid.isThere(grid.selected)) grid.select(0, 0)
         Keys.onPressed: ev => grid.pressed(ev)
     }
     function takeKeys() { keysPlace.forceActiveFocus(); }
-    function startMoving(key) { grid.selected = key; grid.movingKey = key; grid.beforeMoving = grid.items; grid.takeKeys(); }
+    function startMoving(key) { grid.selected = key; grid.movingKey = key; grid.beforeMoving = { items: grid.items, saved: grid.saved }; grid.takeKeys(); }
     function finishMoving(yes) {
         if (grid.movingKey === "") return;
-        if (!yes) grid.keep(grid.beforeMoving);
+        if (!yes) grid.keep(grid.beforeMoving.items, undefined, grid.beforeMoving.saved);
         grid.movingKey = "";
         grid.beforeMoving = null;
     }
-    // The nearest tile in a direction; the first on the page for (0, 0)
+    function isThere(key) { return key.indexOf("dock:") === 0 ? grid.dock.indexOf(key.slice(5)) >= 0 : !!grid.tileNamed(key); }
+    // Along the dock, and up from it to the lowest tile above
+    function selectFromDock(dx, dy) {
+        const at = grid.dock.indexOf(grid.selected.slice(5));
+        if (dx !== 0) { const to = grid.dock[at + dx]; if (to !== undefined) grid.selected = "dock:" + to; return; }
+        if (dy > 0) return;
+        const across = (at + 0.5) / grid.dock.length * grid.columns;
+        let best = null, least = 1e9;
+        for (let i = 0; i < grid.items.length; i++) {
+            const t = grid.items[i];
+            if (t.page !== grid.page) continue;
+            const far = (grid.rows - t.y - t.h) * 100 + Math.abs(t.x + t.w / 2 - across);
+            if (far < least) { least = far; best = t; }
+        }
+        if (best) grid.selected = best.key;
+    }
+    // The nearest tile in a direction; the first on the page for (0, 0). Below the last row is the dock
     function select(dx, dy) {
+        if (grid.selected.indexOf("dock:") === 0 && grid.isThere(grid.selected)) { grid.selectFromDock(dx, dy); return; }
         const from = grid.tileNamed(grid.selected);
         let best = null, least = 1e9;
         for (let i = 0; i < grid.items.length; i++) {
@@ -490,6 +513,7 @@ FocusScope {
             if (far < least) { least = far; best = t; }
         }
         if (best) { grid.selected = best.key; grid.page = best.page; }
+        else if (grid.dock.length > 0 && (dy > 0 || !from)) grid.selected = "dock:" + grid.dock[from ? Math.min(grid.dock.length - 1, Math.floor((from.x + from.w / 2) / grid.columns * grid.dock.length)) : 0];
     }
     function pressed(ev) {
         grid.byKeys = true;
@@ -504,7 +528,7 @@ FocusScope {
         } else if (dx || dy) grid.select(dx, dy);
         else if (ev.key === Qt.Key_PageDown) grid.page = Math.min(grid.pages - 1, grid.page + 1);
         else if (ev.key === Qt.Key_PageUp) grid.page = Math.max(0, grid.page - 1);
-        else if (Theme.isActivate(ev)) grid.open(grid.tileNamed(grid.selected));
+        else if (Theme.isActivate(ev)) grid.openKey(grid.selected);
         else if (ev.key === Qt.Key_Menu || (ev.key === Qt.Key_F10 && (ev.modifiers & Qt.ShiftModifier))) grid.menuFor(grid.selected);
         else return;
         ev.accepted = true;
@@ -512,6 +536,7 @@ FocusScope {
     function menuFor(key) {
         const it = grid.tileNamed(key);
         if (it) menu.show(key, (it.x + it.w / 2) * grid.cellWidth, (it.y + it.h / 2) * grid.cellHeight);
+        else if (key.indexOf("dock:") === 0 && grid.isThere(key)) menu.show(key, dockBar.x + (grid.dock.indexOf(key.slice(5)) + 0.5) / grid.dock.length * dockBar.width, dockBar.y);
         else menu.show("", grid.width / 2, grid.height / 3);
     }
 

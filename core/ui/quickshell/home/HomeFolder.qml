@@ -57,20 +57,32 @@ Item {
                 columns: 4
                 width: scroll.width
                 Repeater {
+                    id: inside
                     model: sheet.apps
                     delegate: Item {
                         id: one
                         required property string modelData
+                        required property int index
                         readonly property var app: sheet.home.appNamed(one.modelData)
                         width: Math.floor(scroll.width / 4)
                         height: 124
                         objectName: "home-folder-" + one.modelData
                         Accessible.role: Accessible.Button
                         Accessible.name: one.app ? one.app.name : one.modelData
-                        Accessible.onPressAction: open.clicked(null)
+                        Accessible.onPressAction: one.start()
                         HomeIcon { id: pic; anchors.horizontalCenter: parent.horizontalCenter; y: Theme.space2; app: one.app; size: 48 }
                         Text { anchors.top: pic.bottom; anchors.topMargin: Theme.space1; width: parent.width - Theme.space1; horizontalAlignment: Text.AlignHCenter; elide: Text.ElideRight; text: one.app ? one.app.name : one.modelData; color: Theme.c.fg; font.family: Theme.font; font.pixelSize: Theme.textSm }
-                        MouseArea { id: open; anchors.fill: parent; onClicked: { sheet.close(); if (one.app) sheet.home.opened(one.app); } }
+                        function start() { const app = one.app; sheet.close(); if (app) sheet.home.opened(app); }
+                        activeFocusOnTab: true
+                        Keys.onPressed: ev => {
+                            const to = ev.key === Qt.Key_Left ? one.index - 1 : ev.key === Qt.Key_Right ? one.index + 1 : ev.key === Qt.Key_Up ? one.index - all.columns : ev.key === Qt.Key_Down ? one.index + all.columns : -1;
+                            if (Theme.isActivate(ev)) one.start();
+                            else if (to >= 0 && to < inside.count) inside.itemAt(to).forceActiveFocus(Qt.TabFocusReason);
+                            else return;
+                            ev.accepted = true;
+                        }
+                        FocusRing { gap: -Theme.focusWidth }
+                        MouseArea { id: open; anchors.fill: parent; onClicked: one.start() }
                         ObButton { anchors.bottom: parent.bottom; anchors.horizontalCenter: parent.horizontalCenter; kind: "ghost"; text: "Take out"; accessibleName: "Take " + (one.app ? one.app.name : one.modelData) + " out of the folder"; onClicked: sheet.home.keep(Rules.takeOut(sheet.home.items, sheet.key, one.modelData, sheet.home.columns, sheet.home.rows)) }
                     }
                 }
