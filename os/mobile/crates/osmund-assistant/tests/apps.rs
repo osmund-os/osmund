@@ -1617,6 +1617,7 @@ fn whole_task(name: &str, area: &str, yes: i32, bar: i32) {
         vec![
             look.clone(),
             S::Tap("8 pm"),
+            look.clone(),
             S::Fill(vec![("Your name", "Jordan"), ("Guests", "2")]),
             look.clone(),
             S::Tap("Book table"),
