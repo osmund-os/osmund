@@ -135,6 +135,8 @@ pub struct Typist {
     shows: bool,
     /// Emoji typed before the box had proved itself, to be remembered if it does
     emoji: Vec<String>,
+    /// A finger was in the program and it hasn't said where the cursor is since
+    lost: bool,
     /// It showed dots
     hidden: bool,
     /// This program shows its text as it was before the last key
@@ -195,6 +197,7 @@ impl Typist {
             unseen: VecDeque::new(),
             shows: false,
             emoji: Vec::new(),
+            lost: false,
             hidden: false,
             late: false,
             last: String::new(),
@@ -216,6 +219,7 @@ impl Typist {
         self.field = field;
         self.shows = false;
         self.hidden = false;
+        self.lost = false;
         self.emoji.clear();
         self.before.clear();
         self.inside = false;
@@ -270,6 +274,18 @@ impl Typist {
                 self.mine.hear_emoji(&e);
             }
         }
+        if self.lost {
+            // Firefox speaks up at the next key, with the text as it was before that
+            self.lost = false;
+            self.inside = after.chars().next().is_some_and(is_letter);
+            let typed = std::mem::take(&mut self.before);
+            self.before = tail(before, LOOK).to_string();
+            if !typed.is_empty() && !before.ends_with(&typed) {
+                self.before.push_str(&typed);
+            }
+            self.unseen.clear();
+            return true;
+        }
         if same(&self.before) {
             self.inside = after.chars().next().is_some_and(is_letter);
             self.unseen.clear();
@@ -305,6 +321,16 @@ impl Typist {
     pub fn moved(&mut self) {
         self.settle();
         self.run = 0;
+    }
+
+    /// A finger was in the program. What it said last may be from before it noticed, so nobody knows where the cursor is
+    /// until it says something new, and nothing is offered: a word picked then would take letters away in the wrong
+    /// place. The next key gets it to speak at the latest
+    pub fn tapped(&mut self) {
+        self.moved();
+        self.lost = true;
+        self.before.clear();
+        self.unseen.clear();
     }
 
     fn edit(&mut self, erase: &str, text: &str) -> Act {
@@ -391,7 +417,7 @@ impl Typist {
 
     pub fn caps(&self) -> bool {
         let f = &self.field;
-        if !self.set.capitals || f.private || f.small || !f.known {
+        if !self.set.capitals || f.private || f.small || !f.known || self.lost {
             return false;
         }
         match f.kind {
@@ -430,8 +456,8 @@ impl Typist {
             return Guess::default();
         }
         let word = self.word();
-        // Nothing at all is offered in a box that isn't known to be an ordinary one
-        if !self.shows {
+        // Nothing at all is offered in a box that isn't known to be an ordinary one, or at a cursor that may be elsewhere
+        if !self.shows || self.lost {
             return Guess::default();
         }
         // People's names are nobody's slips, and no sentence goes before them
@@ -1026,6 +1052,47 @@ mod tests {
         d.typist.told("else", "where", true);
         d.typist.told("else", "where", true);
         assert!(d.typist.shown().words.is_empty());
+    }
+
+    #[test]
+    fn a_tap_in_the_program_loses_the_cursor_until_it_speaks() {
+        let mut d = Desk::new(Kind::Text);
+        d.types("say teh");
+        // Nothing moved, but only the next key tells
+        d.typist.tapped();
+        assert!(d.typist.shown().words.is_empty() && !d.typist.caps());
+        d.typist.told("Say teh", "", false);
+        assert!(!d.typist.shown().words.is_empty());
+        assert_eq!(d.types(" ").text, "Say teh ");
+        d.types("more tex");
+        d.typist.tapped();
+        assert!(d.typist.shown().words.is_empty() && !d.typist.caps());
+        let acts = d.typist.text("a", Duration::ZERO);
+        assert_eq!(
+            acts,
+            [Act::Edit {
+                erase: "".into(),
+                text: "a".into()
+            }]
+        );
+        d.typist.told("Say ", "teh more tex", false);
+        assert_eq!(d.typist.before, "Say a");
+        assert!(
+            d.typist.shown().words.is_empty(),
+            "in front of a word nothing is guessed"
+        );
+        // At the end of another word, typed on from there: only what was typed since is ever changed
+        d.typist.tapped();
+        d.typist.text("h", Duration::ZERO);
+        d.typist.told("Say te", "", true);
+        assert_eq!(d.typist.word(), "teh");
+        assert_eq!(
+            d.typist.text(" ", Duration::ZERO),
+            [Act::Edit {
+                erase: "".into(),
+                text: " ".into()
+            }]
+        );
     }
 
     #[test]

@@ -182,7 +182,9 @@ impl Desk {
                 return Ok(());
             }
             Op::Moved => {
-                self.typist.moved();
+                if !self.local {
+                    self.typist.tapped();
+                }
                 return Ok(());
             }
             Op::Away => {

@@ -9,6 +9,7 @@ everything has its own runtime folder, home and session bus."""
 import concurrent.futures
 import contextlib
 import http.server
+import importlib.util
 import json
 import os
 import pathlib
@@ -188,6 +189,54 @@ def test_goes_and_returns(env, keys):
     keys.until(lambda s: not s["on"])
 
 
+def test_a_tap_moves_the_cursor(env, keys):
+    """After a tap in the program nothing at the old place may be offered or changed."""
+    spec = importlib.util.spec_from_file_location("styles", ROOT / "tests/test-phone-styles.py")
+    styles = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(styles)
+    finger = styles.Finger(str(pathlib.Path(env["XDG_RUNTIME_DIR"]) / env["WAYLAND_DISPLAY"]))
+    firefox = os.environ.get("OSMUND_FIREFOX")
+    if not firefox:
+        return print("SKIP: Firefox (OSMUND_FIREFOX is not set)")
+    got = [""]
+
+    class Web(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html")
+            self.end_headers()
+            self.wfile.write(b"""<body style="margin:0"><input id=a autofocus style="position:absolute;left:0;top:0;width:470px;height:60px;font:30px monospace">
+<script>a.oninput = () => fetch("/", { method: "POST", body: a.value })</script>""")
+
+        def do_POST(self):
+            got[0] = self.rfile.read(int(self.headers["Content-Length"])).decode()
+            self.send_response(204)
+            self.end_headers()
+
+        def log_message(self, *a):
+            pass
+
+    web = http.server.HTTPServer(("127.0.0.1", 0), Web)
+    threading.Thread(target=web.serve_forever, daemon=True).start()
+    fox = open_firefox(env, firefox, f"http://127.0.0.1:{web.server_port}/", "--kiosk")
+    try:
+        keys.until(lambda s: s["on"], within=40)
+        time.sleep(1.5)
+        keys.types("Well one two teh")
+        time.sleep(0.5)
+        finger.tap(2, 30)                   # in front of all of it
+        keys.send("moved")                  # the shell's word may be there before Firefox has noticed
+        keys.done()
+        assert not keys.state["words"] and not keys.state["fixing"], keys.state
+        time.sleep(1)
+        keys.types("so teh ")
+        time.sleep(1)
+        assert got[0].endswith("Well one two teh") and got[0].startswith("so t"), got
+    finally:
+        fox.terminate()
+        fox.wait(20)
+
+
 def test_the_shells_own_boxes(env, keys):
     keys.send("local", field={"kind": "text", "lines": True}, before="", after="")
     keys.until(lambda s: s["local"] and s["caps"])
@@ -355,7 +404,11 @@ def test_firefox(env, keys):
         keys.types(text)
         stop.set()
         busy.join()
-        time.sleep(1)
+        # On a busy machine it takes its time; what counts is that all of it comes, and in order
+        for _ in range(100):
+            if got.get("text", "").endswith(text[-1]):
+                break
+            time.sleep(0.2)
         assert got["text"] == "Well, I don't know the answer " + text, got
         kinds = {}
         for name in ("email", "url", "tel", "number", "password", "search", "area"):
