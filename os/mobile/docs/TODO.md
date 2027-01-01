@@ -7,7 +7,7 @@ Jordan's list, in the order we work on it. Nothing is merged before it has run o
 | Calls and texts | Outgoing calls work. Someone ringing the phone, a text each way and long calls are still to be tried |
 | OSmund AI app, computer use, voice | Being built: `feat/mobile-ai-app`, `feat/mobile-computer-use`, `feat/mobile-speech`. The assistant's overlay is on the phone |
 | AI Hub from the main OS on the phone: threads, sub-threads, attachments, rules, model picker, local models, subscriptions | Being built: phone side in `feat/mobile-ai-app`, desktop side in `feat/ai-hub-link` |
-| Damaged screen | Being built: `feat/mobile-safe-area`. Green line near the top, lower half sometimes dark |
+| Damaged screen | On the phone: Settings, Display, Damaged screen. Jordan still has to mark the line and try it |
 | Camera | Software ready. The first try needs the phone on the laptop's cable |
 | Louder loudspeaker | The clearer sound is installed. Jordan said no loudness test (1 January 2027): do not run it
 | Emoji, ordering the terminal keys, swipe typing | Being built: `feat/mobile-keyboard` |
