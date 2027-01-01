@@ -26,6 +26,7 @@ SOUND_BIN=""
 LIMITER_LIB=""
 CLOCK_BIN=""
 TEXT_BIN=""
+BLUETOOTH_BIN=""
 KEYS_BIN=""
 CAMERA_BIN=""
 ASSISTANT_BIN=""
@@ -51,6 +52,7 @@ Options:
   --limiter-lib <path>      Path to pre-built target-arch osmund_limiter.so (louder speakers, same peaks)
   --keys-bin <path>         Path to pre-built target-arch osmund-keys binary (the on-screen keyboard's typist)
   --clock-bin <path>        Path to pre-built target-arch osmund-clock binary (alarms, timers, stopwatch)
+  --bluetooth-bin <path>    Path to pre-built target-arch osmund-bluetooth binary (pairing, headphones)
   --text-bin <path>         Path to pre-built target-arch osmund-text binary (links, numbers and addresses in text)
   --camera-bin <path>       Path to pre-built target-arch osmund-camera binary (photos and video)
   --files-bin <path>        Path to pre-built target-arch osmund-files binary (the Files app)
@@ -75,6 +77,7 @@ while [[ $# -gt 0 ]]; do
     --sound-bin) SOUND_BIN="${2:?}"; shift 2 ;;
     --limiter-lib) LIMITER_LIB="${2:?}"; shift 2 ;;
     --clock-bin) CLOCK_BIN="${2:?}"; shift 2 ;;
+    --bluetooth-bin) BLUETOOTH_BIN="${2:?}"; shift 2 ;;
     --text-bin) TEXT_BIN="${2:?}"; shift 2 ;;
     --keys-bin) KEYS_BIN="${2:?}"; shift 2 ;;
     --camera-bin) CAMERA_BIN="${2:?}"; shift 2 ;;
@@ -241,6 +244,9 @@ fi
 # Alarms, timers and the stopwatch. /usr/lib/osmund/clock starts it.
 if [[ -n "${CLOCK_BIN}" ]]; then
   install -m 0755 "${CLOCK_BIN}" "${ROOTFS_DIR}/usr/local/bin/osmund-clock"
+fi
+if [[ -n "${BLUETOOTH_BIN}" ]]; then
+  install -m 0755 "${BLUETOOTH_BIN}" "${ROOTFS_DIR}/usr/local/bin/osmund-bluetooth"
 fi
 if [[ -n "${TEXT_BIN}" ]]; then
   install -m 0755 "${TEXT_BIN}" "${ROOTFS_DIR}/usr/local/bin/osmund-text"

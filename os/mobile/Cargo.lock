@@ -637,6 +637,7 @@ version = "0.1.0"
 dependencies = [
  "image",
  "osmund-ai-core",
+ "osmund-bus",
  "osmund-camera",
  "osmund-clock",
  "osmund-files",
@@ -645,6 +646,22 @@ dependencies = [
  "rustix",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "osmund-bluetooth"
+version = "0.1.0"
+dependencies = [
+ "osmund-bus",
+ "rustix",
+ "serde_json",
+]
+
+[[package]]
+name = "osmund-bus"
+version = "0.1.0"
+dependencies = [
+ "rustix",
 ]
 
 [[package]]

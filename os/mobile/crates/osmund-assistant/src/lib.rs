@@ -16,7 +16,6 @@ pub mod action;
 pub mod apps;
 pub mod attach;
 pub mod blocks;
-pub mod bus;
 pub mod ears;
 pub mod find;
 pub mod gate;
@@ -35,25 +34,15 @@ pub mod stream;
 pub mod threads;
 pub mod ways;
 
-use std::fmt;
+pub use osmund_bus as bus;
 
-/// Something to tell the user, in words they can use.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Problem(pub String);
+pub use osmund_bus::Problem;
 
 pub type Result<T> = std::result::Result<T, Problem>;
 
 pub fn said<T>(words: impl Into<String>) -> Result<T> {
     Err(Problem(words.into()))
 }
-
-impl fmt::Display for Problem {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.0)
-    }
-}
-
-impl std::error::Error for Problem {}
 
 /// One line, with nothing in it that a terminal or a protocol would act on.
 pub fn one_line(text: &str, most: usize) -> String {

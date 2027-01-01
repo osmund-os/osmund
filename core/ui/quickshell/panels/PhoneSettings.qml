@@ -16,6 +16,8 @@ Rectangle {
     signal closeRequested()
     signal openAboutRequested()
     signal openAssistantRequested()
+    signal openBluetoothRequested()
+    property string bluetoothSub: "Headphones, car, keyboard and more"
     signal damageRequested()
 
     property var openApps: []
@@ -69,6 +71,7 @@ Rectangle {
     function openRow(id) {
         if (id === "about") { settings.closeRequested(); settings.openAboutRequested(); }
         else if (id === "assistant") settings.openAssistantRequested();
+        else if (id === "bluetooth") settings.openBluetoothRequested();
         else {
             settings.page = id;
             if (id === "wifi") { settings.refreshWifi(); settings.scanNetworks(true); }
@@ -402,6 +405,7 @@ Rectangle {
                             id: rootRows
                             model: [
                                 { id: "wifi", icon: "wifi", title: "Wi-Fi & Hotspot", sub: settings.wifiSubtitle },
+                                { id: "bluetooth", icon: "bluetooth", title: "Bluetooth", sub: settings.bluetoothSub },
                                 { id: "display", icon: "sun", title: "Display & Style", sub: (settings.mobileLayout === "ios" ? "iOS" : settings.mobileLayout === "android" ? "Android" : "OSmund") + " · " + (Theme.dark ? "Dark" : "Light") },
                                 { id: "sounds", icon: "sound", title: "Sounds", sub: settings.silent ? "Silent, except alarms" : "Ringer, media, call and alarm volume" },
                                 { id: "keyboard", icon: "keyboard", title: "Keyboard", sub: "Height, numbers, suggestions and layout" },

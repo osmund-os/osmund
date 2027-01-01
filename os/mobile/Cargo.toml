@@ -10,6 +10,8 @@ members = [
     "crates/osmund-camera",
     "crates/osmund-keys",
     "crates/osmund-assistant",
+    "crates/osmund-bus",
+    "crates/osmund-bluetooth",
     "crates/osmund-text",
     "crates/osmund-files",
     "crates/osmund-speech",

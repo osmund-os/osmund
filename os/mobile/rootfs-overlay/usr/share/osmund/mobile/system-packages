@@ -2,6 +2,7 @@ adwaita-icon-theme
 alsa-ucm-conf
 alsa-utils
 at-spi2-core
+bluez
 curl
 dbus-daemon
 firefox
@@ -12,11 +13,13 @@ foot
 grim
 iputils-ping
 librsvg2-common
+libspa-0.2-bluetooth
 locales
 mesa-vulkan-drivers
 pipewire
 pipewire-pulse
 procps
+rfkill
 shared-mime-info
 socat
 sway

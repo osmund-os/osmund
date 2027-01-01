@@ -279,6 +279,12 @@ def busy():
                 return True
         except (OSError, ValueError, KeyError):
             pass
+    try:
+        # Headphones don't go through the phone's own sound card
+        if json.loads((pathlib.Path(PHONE_RUNTIME) / "bluetooth.json").read_text()).get("playing") is True:
+            return True
+    except (OSError, ValueError, AttributeError):
+        pass
     for pcm in pathlib.Path("/proc/asound").glob("card*/pcm*p/sub0/status"):
         try:
             if "RUNNING" in pcm.read_text():

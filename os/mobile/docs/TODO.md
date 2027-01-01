@@ -18,7 +18,7 @@ Jordan's list, in the order we work on it. Nothing is merged before it has run o
 | Louder loudspeaker | The clearer sound is installed. Jordan said no loudness test (1 January 2027): do not run it
 | Emoji, ordering the terminal keys, swipe typing | Being built: `feat/mobile-keyboard` |
 | Notifications: pull-down and lock screen | Not started |
-| Bluetooth page: pair, connect, call sound | Tile only |
+| Bluetooth page: pair, connect, call sound | Built, not yet on the phone: `feat/mobile-bluetooth`. The kernel needs low-energy and RFCOMM switched on for newer keyboards and watches, and for calls. Calls could go to a headset by wire; that is off, with steps to try it in BLUETOOTH.md |
 | Battery life: real sleep, freezing, fewer wake-ups | Not started |
 | Graphics chip | Not started; everything is drawn by the processor |
 | Android apps | Android begins to start in our sandbox. Needs CONFIG_USERFAULTFD and our own image |

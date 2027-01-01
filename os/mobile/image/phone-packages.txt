@@ -19,6 +19,9 @@ firefox
 dbus-daemon
 pipewire
 pipewire-pulse
+libspa-0.2-bluetooth
+bluez
+rfkill
 wireplumber
 alsa-utils
 alsa-ucm-conf

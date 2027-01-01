@@ -40,9 +40,10 @@ impl Volume {
 }
 
 /// The settings pages there are: what it is called here, what people say, and where the shell keeps it.
-pub const PAGES: [(&str, &[&str]); 10] = [
+pub const PAGES: [(&str, &[&str]); 11] = [
     ("root", &["settings", "all settings"]),
     ("wifi", &["wifi", "hotspot", "network", "internet"]),
+    ("bluetooth", &["bluetooth", "headphones"]),
     ("display", &["display", "screen", "brightness", "layout"]),
     ("sounds", &["sounds", "sound", "volume", "ringer"]),
     ("privacy", &["privacy", "security"]),
@@ -110,7 +111,7 @@ pub enum Action {
 pub const FOR_AI: [(&str, &str); 21] = [
     ("none", "nothing to do, or nothing more"),
     ("open_app", "target: the app's name"),
-    ("open_settings", "target: wifi, display, sounds, privacy, developer, assistant, about, clock, tailscale or root"),
+    ("open_settings", "target: wifi, bluetooth, display, sounds, privacy, developer, assistant, about, clock, tailscale or root"),
     ("call", "target: a contact's name, or a number the user said"),
     ("send_text", "target: a contact's name, or a number the user said. text: the whole message"),
     ("set_alarm", "value: HH:MM, 24 hour. target: days as 1 to 7 from Monday, like 1,2,3, or empty for once. text: a label"),

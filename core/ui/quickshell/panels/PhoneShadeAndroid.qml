@@ -59,7 +59,7 @@ Rectangle {
                         Text { width: parent.width; elide: Text.ElideRight; text: tile.modelData.name; color: tile.ink; font.family: Theme.font; font.pixelSize: Theme.textMd; font.weight: Font.DemiBold }
                         Text { width: parent.width; elide: Text.ElideRight; text: tile.state_; textFormat: Text.PlainText; color: tile.on ? tile.ink : Theme.c.muted; font.family: Theme.font; font.pixelSize: Theme.textSm }
                     }
-                    MouseArea { id: tileMa; anchors.fill: parent; onClicked: view.shade.go(tile.modelData.key) }
+                    MouseArea { id: tileMa; anchors.fill: parent; onPressed: view.shade.press(tile.modelData.key); onReleased: view.shade.letGo(); onClicked: if (!view.shade.wasHeld) view.shade.go(tile.modelData.key) }
                 }
             }
         }

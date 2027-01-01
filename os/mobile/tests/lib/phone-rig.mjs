@@ -90,7 +90,7 @@ class Finger {
 
 export class Phone {
   /** opts: style, view ("home" or "locked"), safe (what is in display-safe-areas.json, as text), probe (more to ask the
-   *  session), files (by name in its folder; @DIR@ is that folder), env, entry (another page than the session) */
+   *  session), files (by name in its folder; @DIR@ is that folder), change (is given the folder, to add to its pages), env, entry (another page than the session) */
   static async start(shell, sway, opts) {
     const p = new Phone(), dir = p.dir = fs.mkdtempSync("/tmp/odmg-");
     fs.chmodSync(dir, 0o700);
@@ -107,10 +107,12 @@ export class Phone {
     }
     p.main = path.join(qs, opts.entry || "phone-session.qml");
     fs.writeFileSync(p.main, fs.readFileSync(p.main, "utf8").replace("    id: root\n", "    id: root\n" + (opts.entry ? "" : PROBE) + (opts.probe || "")));
+    if (opts.change) opts.change(dir);
     const stub = (d, name, text) => { fs.mkdirSync(d, { recursive: true }); fs.writeFileSync(path.join(d, name), text, { mode: 0o755 }); };
     for (const name of ["swaymsg", "systemctl", "sudo", "pkill", "fprintd-list", "fprintd-verify", "nmcli", "tailscale", "pactl", "wpctl", "firefox", "notify-send"]) stub(dir + "/bin", name, "#!/bin/sh\nexit 1\n");
     // The telephone writes down what it was asked, and does nothing
     stub(p.lib, "telephony", `#!/bin/sh\n[ "$1" = watch ] && exec sleep 600\nread -r q; echo "$q" >> ${dir}/asked; echo '{"ok":true,"contacts":[],"threads":[],"groups":[],"country":"GB"}'\n`);
+    stub(p.lib, "bluetooth", "#!/bin/sh\nexec sleep 600\n");
     stub(p.lib, "clock", "#!/bin/sh\nexec sleep 600\n");
     fs.mkdirSync(dir + "/.config/osmund", { recursive: true });
     fs.writeFileSync(dir + "/.config/osmund/mobile-layout.json", JSON.stringify({ layout: opts.style || "osmund" }));
@@ -211,6 +213,6 @@ export class Phone {
   }
   stop() {
     for (const c of this.up.reverse()) c.kill("SIGKILL");
-    if (!process.env.KEEP) fs.rmSync(this.dir, { recursive: true, force: true });
+    if (!process.env.KEEP) fs.rmSync(this.dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 }
