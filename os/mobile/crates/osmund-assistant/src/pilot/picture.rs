@@ -28,7 +28,7 @@ impl Picture {
             _ => return None,
         };
         let was = self.rgb.len();
-        for d in line.chunks_exact(4).step_by(every.max(1)) {
+        for d in line.as_chunks::<4>().0.iter().step_by(every.max(1)) {
             self.rgb.extend(if red_first {
                 [d[0], d[1], d[2]]
             } else {
@@ -60,7 +60,7 @@ impl Picture {
                 let mut sum = [0u32; 3];
                 for sy in y0..y1 {
                     let line = &self.rgb[(sy * self.width + x0) * 3..(sy * self.width + x1) * 3];
-                    for d in line.chunks_exact(3) {
+                    for d in line.as_chunks::<3>().0 {
                         for (s, v) in sum.iter_mut().zip(d) {
                             *s += u32::from(*v);
                         }
@@ -101,8 +101,9 @@ impl Picture {
     fn paint(&mut self, r: Rect, with: [u8; 3]) {
         let [x0, y0, x1, y1] = self.inside(r);
         for y in y0..y1 {
-            for d in
-                self.rgb[(y * self.width + x0) * 3..(y * self.width + x1) * 3].chunks_exact_mut(3)
+            for d in self.rgb[(y * self.width + x0) * 3..(y * self.width + x1) * 3]
+                .as_chunks_mut::<3>()
+                .0
             {
                 d.copy_from_slice(&with);
             }
@@ -131,9 +132,11 @@ impl Picture {
         let light = |d: &[u8]| i32::from(d[0]) + 2 * i32::from(d[1]) + i32::from(d[2]);
         let n = self
             .rgb
-            .chunks_exact(3)
-            .zip(other.rgb.chunks_exact(3))
-            .filter(|(a, b)| (light(a) - light(b)).abs() > 48)
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .zip(other.rgb.as_chunks::<3>().0)
+            .filter(|(a, b)| (light(&a[..]) - light(&b[..])).abs() > 48)
             .count();
         n as f32 / (self.width * self.height) as f32
     }
