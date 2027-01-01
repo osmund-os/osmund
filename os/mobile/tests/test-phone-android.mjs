@@ -167,7 +167,7 @@ class Phone {
     async dump() { for (const n of await this.tree()) console.log(n.id, JSON.stringify(n.name), JSON.stringify(n.rect)); }
     async there(id) { return (await this.tree()).some(n => n.id === id && n.rect.w > 0); }
     async tap(id) { const n = await this.find(id); if (process.env.DUMP) console.log("tap", id, n.rect); await this.finger.tap(n.rect.x + n.rect.w / 2, n.rect.y + n.rect.h / 2); await sleep(200); }
-    async picture(what) { if (!process.env.PICTURES) return; await sleep(450); const f = join(process.env.PICTURES, `${this.style}-${String(++this.shots).padStart(2, "0")}-${what}.png`); for (let i = 0; i < 8; i++) try { execFileSync("grim", ["-s", "1", f], { env: this.env, stdio: "ignore" }); return; } catch { await sleep(100); } }
+    async picture(what) { if (!process.env.PICTURES) return; await sleep(450); const f = join(process.env.PICTURES, `${this.part}-${this.style}-${String(++this.shots).padStart(2, "0")}-${what}.png`); for (let i = 0; i < 8; i++) try { execFileSync("grim", ["-s", "1", f], { env: this.env, stdio: "ignore" }); return; } catch { await sleep(100); } }
 
     // ---- The stand-in for the installer
     swap(name, text) { writeFileSync(join(this.t, name + ".new"), text); renameSync(join(this.t, name + ".new"), join(this.t, name)); }
@@ -288,6 +288,10 @@ const parts = {
         assert.equal(p.said("update").length, 1); assert.equal(p.said("install").length, 0);
         await look({ fits: false, why_not: "It has only 32-bit code." }, { step: "ask" });
         assert(!(await p.there("install-go")));
+    },
+    async died(p) {
+        const look = async (more, check) => { const away = p.at().panel === ""; p.file = { ...base, ...more }; p.call("install", "/x/" + (more.path || "a") + ".apk"); const a = await p.is({ panel: "install", ...check }); await sleep(away ? 1700 : 300); return a; }, base = p.file;
+        writeFileSync(join(p.home, ".config/osmund/android-intro"), "seen\n"); p.call("install", "/x/a.apk"); await p.is({ step: "ask" }); p.call("back"); await sleep(1500);
         // The one who installs dies part way
         p.steps = [20, 40]; p.end = null;
         await look({}, { step: "ask" });
@@ -394,26 +398,27 @@ const parts = {
         p.call("lock", "false"); await p.is({ question: "q1", awake: true }); await sleep(900);
         await p.tap("answer-while-using");
         await p.is({ question: "" });
+        await sleep(300);
         assert.deepEqual(p.said("answer").map(q => [q.id, q.choice]), [["q2", "once"], ["q1", "while-using"]]);
         // Back is a no
         p.ask("q3", { name: "\u202e" + "Very long name ".repeat(40), permission: "location" }); await p.is({ question: "q3", awake: true }); await sleep(900);
         await p.picture("long-name");
         p.call("back"); await p.is({ question: "" });
-        assert.equal(p.said("answer").at(-1).choice, "no");
+        await p.until("a no", () => p.said("answer").at(-1).choice === "no" && p.said("answer").length === 3);
         // Files: only what is chosen, and a file that is saved stays in the folder that was picked
         p.ask("q4", { kind: "pick-files", many: false, write: false, types: [], folder: true }); await p.is({ question: "q4", awake: true }); await sleep(900);
         await p.tap("place-pictures"); await sleep(400); await p.picture("pick-folder"); await p.tap("choose-here");
-        await p.is({ question: "" }); assert.deepEqual(p.said("answer").at(-1).paths, [join(p.home, "Pictures")]);
+        await p.is({ question: "" }); await p.until("the folder", () => p.said("answer").at(-1).paths?.join() === join(p.home, "Pictures"));
         p.ask("q5", { kind: "save-file", suggested: "../../.bashrc" }); await p.is({ question: "q5", awake: true }); await sleep(900);
         await p.tap("place-documents"); await sleep(400); await p.tap("choose-here");
-        await p.is({ question: "" }); assert.deepEqual(p.said("answer").at(-1).paths, [join(p.home, "Documents", "bashrc")]);
+        await p.is({ question: "" }); await p.until("the new file", () => p.said("answer").at(-1).paths?.join() === join(p.home, "Documents/bashrc"));
         // One that runs out is simply gone
         p.ask("q6"); await p.is({ question: "q6" }); p.world.questions = []; p.write(); await p.is({ question: "" });
         // Real pixels: over a full screen app
         p.run(p.shell, ["-p", app], p.env); await sleep(2500);
         p.ask("q7"); await p.is({ question: "q7", awake: true }); await sleep(900); await p.picture("over-full-screen");
         await p.tap("answer-no"); await p.is({ question: "" });
-        assert.equal(p.said("answer").at(-1).choice, "no", "the finger reaches it over a full screen app");
+        await p.until("the finger reaches it over a full screen app", () => p.said("answer").at(-1).id === "q7" && p.said("answer").at(-1).choice === "no");
     }
 };
 const [, , shell, files, flea, only] = process.argv;
@@ -431,11 +436,11 @@ if (!only || only === "words") {
         console.log("OK: the same words on osmund-shell");
     } finally { run?.kill(); rmSync(t, { recursive: true, force: true }); }
 }
-const plan = { install: ["osmund", "ios", "android"], page: ["osmund", "ios", "android"], question: ["osmund", "ios", "android"], odd: ["osmund"] };
+const plan = { install: ["osmund", "ios", "android"], page: ["osmund", "ios", "android"], question: ["osmund", "ios", "android"], odd: ["osmund"], died: ["osmund"] };
 for (const [name, styles] of Object.entries(plan)) for (const style of styles) {
     if (only && only !== name && only !== `${name}-${style}`) continue;
     const p = new Phone(style, shell, files, flea);
-    try { await p.start(); await parts[name](p); console.log(`OK: ${name} (${style})`); }
+    p.part = name; try { await p.start(); await parts[name](p); console.log(`OK: ${name} (${style})`); }
     catch (e) { await p.picture("fail"); if (process.env.DUMP) await p.dump(); console.log(`FAIL: ${name} (${style}): ${e.message.slice(0, 900)}`); process.exitCode = 1; }
     finally { p.close(); }
 }

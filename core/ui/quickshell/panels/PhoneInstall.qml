@@ -253,7 +253,7 @@ Rectangle {
                         Text { id: meaning; x: 44; y: 22; width: parent.width - x; wrapMode: Text.WordWrap; text: want.say.means; textFormat: Text.PlainText; color: Theme.c.muted; font.family: Theme.font; font.pixelSize: Theme.textMd }
                     }
                 }
-                Text { visible: page.wants.length > 0; width: parent.width; wrapMode: Text.WordWrap; text: page.update ? "What you allowed before stays as it was." : "It gets none of these by installing. You are asked when it first wants one."; color: Theme.c.muted; font.family: Theme.font; font.pixelSize: Theme.textMd }
+                Text { visible: page.wants.length > 0; width: parent.width; wrapMode: Text.WordWrap; text: page.update ? "What you allowed before stays as it was." : "Installing gives it none of these. It has to ask you first."; color: Theme.c.muted; font.family: Theme.font; font.pixelSize: Theme.textMd }
                 PhoneSwitch { visible: !page.update && page.wants.some(p => p.id === "network"); objectName: "install-internet"; label: "Let it use the internet"; checked: page.internet; onToggled: page.internet = !page.internet }
 
                 // ---- Files
