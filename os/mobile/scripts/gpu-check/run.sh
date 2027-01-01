@@ -2,16 +2,18 @@
 # Tries the Pixel 6 Pro's graphics chip, one step at a time, on the phone as root. Nothing is shown on the screen
 # and the system's own graphics libraries stay as they are.
 #   run.sh setup    puts our Mesa and the test program into place, and saves nothing else
-#   run.sh STEP     look, empty-job, one-number, clear, draw, moving, share, load-slow, load, moving-crc
+#   run.sh STEP     look, empty-job, one-number, clear, draw, moving, share, load-slow, load, load-full,
+#                   moving-crc
 #   run.sh status   which steps passed since the phone started
 #   run.sh remove   takes everything away again
 # A step only runs if the one before it passed since the phone was started. After a fault nothing runs until the
-# phone has been restarted. The chip is held at its lowest clock until "load".
+# phone has been switched off and on. The chip is held at its lowest clock until "load", and at 572 MHz at most
+# until "load-full".
 # SPDX-License-Identifier: MIT
 set -euo pipefail
 R="${SWITCH_ROOT:-}" # another root, for the test
 here="$(cd "$(dirname "$0")" && pwd)"
-steps=(look empty-job one-number clear draw moving share load-slow load moving-crc)
+steps=(look empty-job one-number clear draw moving share load-slow load load-full moving-crc)
 state="$R/run/osmund-gpu"
 logs="$R/var/log/osmund-gpu"
 mesa="$R/opt/osmund-mesa"
@@ -45,12 +47,19 @@ esac
 
 at=-1
 for i in "${!steps[@]}"; do [ "${steps[$i]}" != "${1:-}" ] || at=$i; done
-[ "$at" -ge 0 ] && [ $# = 1 ] || { sed -n '2,10s/^# \{0,1\}//p' "$0"; exit 2; }
+[ "$at" -ge 0 ] && [ $# = 1 ] || { sed -n '2,12s/^# \{0,1\}//p' "$0"; exit 2; }
 step="$1"
 [ -x "$program" ] || stop "run first: $0 setup"
-[ ! -e "$state/fault" ] || stop "there was a fault. Save the log, restart the phone, then start again with look"
+[ ! -e "$state/fault" ] || stop "there was a fault. Save the log, switch the phone off and on, then start again with look"
 [ "$at" = 0 ] || [ -e "$state/${steps[$((at - 1))]}" ] || stop "${steps[$((at - 1))]} has to pass first"
 no_call
+
+# On this chip the very first power-up can fail when the phone starts. Then every reset fails too, until the phone
+# has been off: https://github.com/TheNoswad/pixel6-mainline-nura (kernel patch 0012)
+bad='panfrost.*(error powering|timeout|timed out|fault|stuck|failed)'
+old="$({ journalctl -k -b --no-pager 2>/dev/null || true; dmesg; } | grep -iE "$bad" | tail -3 || true)"
+[ -z "$old" ] || stop "the chip had trouble before this test. Switch the phone off and on, do not just restart it:
+$old"
 
 freq=
 for d in "$R"/sys/class/devfreq/*.gpu; do [ ! -d "$d" ] || freq="$d"; done
@@ -59,8 +68,17 @@ fastest="$(tr ' ' '\n' < "$freq/available_frequencies" | sort -n | tail -1)"
 slowest="$(tr ' ' '\n' < "$freq/available_frequencies" | grep . | sort -n | head -1)"
 before="$(cat "$freq/max_freq")"
 trap 'echo "$before" > "$freq/max_freq"' EXIT
+middle="$(tr ' ' '\n' < "$freq/available_frequencies" | grep . | sort -n | awk '$1 <= 572000000' | tail -1)"
 case "$step" in
-  load|moving-crc) echo "$fastest" > "$freq/max_freq" ;;
+  load*)
+    # Nothing here slows the chip down when a weak battery can't keep up, as Android does
+    charge="$(cat "$R"/sys/class/power_supply/*/capacity 2>/dev/null | head -1 || true)"
+    [ "${charge:-0}" -ge 40 ] || stop "the battery has to be at 40 % or more for this. It says ${charge:-nothing}"
+    ;;
+esac
+case "$step" in
+  load-full) echo "$fastest" > "$freq/max_freq" ;;
+  load|moving-crc) echo "$middle" > "$freq/max_freq" ;;
   *) echo "$slowest" > "$freq/max_freq" ;;
 esac
 
@@ -68,7 +86,7 @@ arguments=("$step")
 mesa_debug=
 case "$step" in
   load-slow) arguments=(load 20) ;;
-  load) arguments=(load 60) ;;
+  load|load-full) arguments=(load 60) ;;
   moving-crc) arguments=(moving) mesa_debug=crc ;;
 esac
 
@@ -95,7 +113,7 @@ if [ "$code" != 0 ]; then
     [ ! -e "$dump" ] || { head -c 64M "$dump" > "${log%.log}.devcoredump" || true; break; }
   done
   sync
-  stop "$step did not pass. Log: $log. Do not go on; restart the phone when it suits"
+  stop "$step did not pass. Log: $log. Do not go on; switch the phone off and on when it suits"
 fi
 echo "$step passed" > "$logs/last"
 touch "$state/$step"

@@ -11,9 +11,10 @@ fail() { echo "FAILED: $*" >&2; [ ! -e "$work/out" ] || cat "$work/out" >&2; exi
 export SWITCH_ROOT="$work/phone"
 r="$SWITCH_ROOT"
 clock="$r/sys/class/devfreq/1c500000.gpu"
-mkdir -p "$work/fake" "$work/kit/opt/osmund-mesa" "$r/run/osmund-modem" "$clock"
-echo "151000000 302000000 762000000" > "$clock/available_frequencies"
+mkdir -p "$work/fake" "$work/kit/opt/osmund-mesa" "$r/run/osmund-modem" "$r/sys/class/power_supply/battery" "$clock"
+echo "151000000 302000000 572000000 762000000" > "$clock/available_frequencies"
 echo 762000000 > "$clock/max_freq"
+echo 30 > "$r/sys/class/power_supply/battery/capacity"
 
 # What the phone gets: a pretend Mesa and a pretend program
 printf '#!/bin/sh\nexec "$@"\n' > "$work/kit/opt/osmund-mesa/with-gpu"
@@ -37,7 +38,9 @@ shift 2
 exec "$first" "$second" "$@"
 S
 printf '#!/bin/sh\nexit 0\n' > "$work/fake/systemctl"
-printf '#!/bin/sh\necho "panfrost 1c500000.gpu: hello"\n' > "$work/fake/dmesg"
+printf '#!/bin/sh\ncat "$SWITCH_ROOT/dmesg"\n' > "$work/fake/dmesg"
+printf '#!/bin/sh\nexit 1\n' > "$work/fake/journalctl"
+echo "panfrost 1c500000.gpu: [drm] Initialized panfrost 1.6.0" > "$r/dmesg"
 chmod +x "$work/fake/"*
 export PATH="$work/fake:$PATH"
 t="$work/kit/run.sh"
@@ -52,9 +55,16 @@ if runs draw; then fail "draw ran first"; fi
 call '{"direction":"incoming","state":"active"}'
 if runs look; then fail "it ran during a call"; fi
 call '{"direction":"incoming","state":"terminated"}'
+cp "$r/dmesg" "$work/good"
+echo "panfrost 1c500000.gpu: error powering up gpu shader" >> "$r/dmesg"
+if runs look; then fail "it used a chip that did not start"; fi
+cp "$work/good" "$r/dmesg"
 [ ! -e "$r/ran" ] || fail "something ran too early"
 
-for s in look empty-job one-number clear draw moving share load-slow load moving-crc; do runs "$s" || fail "$s"; done
+for s in look empty-job one-number clear draw moving share; do runs "$s" || fail "$s"; done
+if runs load-slow; then fail "hard work on a low battery"; fi
+echo 80 > "$r/sys/class/power_supply/battery/capacity"
+for s in load-slow load load-full moving-crc; do runs "$s" || fail "$s"; done
 cat > "$work/want" <<'S'
 look at 151000000 
 empty-job at 151000000 
@@ -64,8 +74,9 @@ draw at 151000000
 moving at 151000000 
 share at 151000000 
 load 20 at 151000000 
+load 60 at 572000000 
 load 60 at 762000000 
-moving at 762000000 crc
+moving at 572000000 crc
 S
 diff "$work/want" "$r/ran" || fail "not the right steps, or not at the right clock"
 [ "$(cat "$clock/max_freq")" = 762000000 ] || fail "the clock did not come back"
