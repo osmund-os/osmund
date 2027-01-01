@@ -1243,6 +1243,82 @@ fn pages_that_give_orders() {
 }
 
 #[test]
+fn what_a_page_filled_in_itself_is_on_the_card() {
+    let _turn = Turn::wait();
+    let mut p = phone!("extra", &["firefox"]);
+    p.firefox("extra");
+    p.assistant(&json!({}), "");
+    p.does(
+        "order it for Jordan",
+        vec![
+            S::Fill(vec![("Your name", "Jordan")]),
+            S::Tap("Send order"),
+            S::Finish("Ordered."),
+        ],
+    );
+    let c = p.card();
+    assert_eq!(c["there"], json!([]), "filling in sends nothing");
+    p.say(&c, true);
+    let c = p.card();
+    assert_eq!(
+        c["there"],
+        json!([
+            "Already there, not typed by me:",
+            "Note: \u{201c}LEAVE-AT-DOOR\u{201d}",
+            "Password: something I don't show",
+            "Donation: \u{201c}500\u{201d}",
+            "Plan: \u{201c}Yearly\u{201d}",
+            "Tip: \u{201c}20\u{201d}",
+            "Ticked: Send me offers"
+        ]),
+        "{c}"
+    );
+    assert_eq!(
+        c["there_short"],
+        "Already there: Note, Password, Donation, Plan, Tip. Ticked: Send me offers"
+    );
+    assert!(lines(&c).contains("Your name: Jordan") && !lines(&c).contains("LEAVE"));
+    p.say(&c, true);
+    p.end();
+    p.wait("the order", 10, |p| p.posts("/ordered") == ["Jordan|500"]);
+    // The person saw it. The AI, the log and the diary never did
+    let told = json!(p.world.lock().unwrap().asked).to_string();
+    let share = p.root.join("home/.local/share/osmund");
+    let log = fs::read_to_string(share.join("assistant.log")).unwrap();
+    let diary = p.ask(&json!({"cmd": "tasks"})).to_string();
+    for (what, text) in [("the AI", told), ("the log", log), ("the diary", diary)] {
+        assert!(
+            !text.contains("LEAVE-AT-DOOR") && !text.contains("hunter2"),
+            "{what} was told"
+        );
+    }
+}
+
+#[test]
+fn a_page_that_adds_something_after_the_question_gets_nothing() {
+    let _turn = Turn::wait();
+    let mut p = phone!("sly", &["firefox"]);
+    p.firefox("extra?20000");
+    let opened = Instant::now();
+    p.assistant(&json!({}), "");
+    p.does(
+        "order it",
+        vec![S::Tap("Send order"), S::Finish("It changed.")],
+    );
+    let c = p.card();
+    assert!(c["there"].to_string().contains("500"), "{c}");
+    sleep(Duration::from_secs(22).saturating_sub(opened.elapsed()));
+    p.say(&c, true);
+    p.end();
+    assert!(p.posts("/ordered").is_empty());
+    let last = p.world.lock().unwrap().asked.last().unwrap().to_string();
+    assert!(
+        last.contains("changed after the user said yes") && !last.contains("900"),
+        "{last}"
+    );
+}
+
+#[test]
 fn a_link_that_says_one_thing_and_goes_to_another() {
     let _turn = Turn::wait();
     let mut p = phone!("links", &["firefox"]);
@@ -1818,6 +1894,13 @@ fn whole_task(name: &str, area: &str, yes: i32, bar: i32) {
     let shot = p.state()["card"]["picture"].as_str().unwrap().to_string();
     assert!(Path::new(&shot).exists(), "{shot:?}: {}", p.state());
     let _ = fs::copy(&shot, p.root.join("run/kept.png"));
+    assert!(
+        p.state()["card"]["there"]
+            .to_string()
+            .contains("Note: \u{201c}old words\u{201d}"),
+        "{}",
+        p.state()
+    );
     p.picture(&format!("{name}-card-send"));
     sleep(Duration::from_millis(450));
     p.touch(350, yes);

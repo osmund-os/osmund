@@ -10,6 +10,7 @@ use super::eyes::{self, Awake, Eyes, Seen, Thing};
 use super::glass::{Front, Glass, Rect};
 use super::guard::{self, describe, host, is_money, Cleared, Deed, Scene};
 use super::picture::Picture;
+use super::there::There;
 use super::{End, Task, Tools};
 use crate::apps;
 use crate::gate::{refused, Answer, Card, UNLOCK_FIRST};
@@ -48,6 +49,8 @@ struct Job<'a> {
     /// The last picture the AI was given, and how to read places in it
     given: Option<(Scale, Rect, Picture)>,
     typed: Vec<(String, String)>,
+    /// The same by the boxes' own places on the bus, as two can have one name
+    mine: Vec<(String, String)>,
     typed_on: String,
     searching: bool,
     diary: Diary,
@@ -117,6 +120,7 @@ pub(super) fn run(task: &Task, t: &Tools) -> Result<End> {
         now: Now::default(),
         given: None,
         typed: Vec::new(),
+        mine: Vec::new(),
         typed_on: String::new(),
         searching: false,
         diary: Diary::begin(t.places, task.words),
@@ -393,6 +397,7 @@ impl Job<'_> {
         let page = host(&seen.address).to_string() + &seen.app;
         if page != self.typed_on {
             self.typed.clear();
+            self.mine.clear();
             self.searching = false;
             self.typed_on = page;
         }
@@ -732,7 +737,39 @@ impl Job<'_> {
         new
     }
 
+    fn is_mine(&mut self, t: &Thing, words: &str) {
+        self.mine.retain(|m| m.0 != t.path());
+        self.mine.push((t.path().into(), words.into()));
+    }
+
+    /// What the page holds already, when this press may send it. `None`: it doesn't matter here.
+    fn there(&mut self, deed: &Deed) -> Option<There> {
+        if self.now.seen.terminal || !guard::may_send(deed) {
+            return None;
+        }
+        let at = self.now.front.as_ref()?.rect;
+        let who = self.now.who.clone();
+        let look = self
+            .eyes
+            .as_mut()
+            .filter(|_| !who.is_empty())
+            .and_then(|e| There::look(e, &who, at, &self.mine).ok());
+        Some(look.unwrap_or_else(There::unknown))
+    }
+
     fn clear(&mut self, deed: Deed) -> Go<Cleared> {
+        let asks = {
+            let s = Scene {
+                now: self.now_for_gate(),
+                busy: false,
+                request: &self.request,
+                seen: &self.now.seen,
+                typed: &self.typed,
+                searching: self.searching,
+            };
+            matches!(guard::judge(&deed, &s), crate::gate::Verdict::Ask(_))
+        };
+        let there = if asks { self.there(&deed) } else { None };
         let picture = self.card_picture(&deed);
         let file = picture.and_then(|p| {
             self.cards += 1;
@@ -765,7 +802,12 @@ impl Job<'_> {
             },
             &mut |c: &Card| {
                 asked = true;
-                let a = self.t.host.ask(c, file.as_deref());
+                let mut c = c.clone();
+                if let Some(t) = &there {
+                    c.there = t.long();
+                    c.there_short = t.short();
+                }
+                let a = self.t.host.ask(&c, file.as_deref());
                 gone = a == Answer::Gone;
                 a
             },
@@ -782,7 +824,16 @@ impl Job<'_> {
             Err(_) if self.t.work.stopped() => Err(Halt::Over(Problem(STOPPED.into()))),
             // A no, or no answer, is a no to all of it
             Err(e) if gone || e == refused() => Err(Halt::Over(e)),
-            r => Ok(r?),
+            r => {
+                let cleared = r?;
+                // The yes was to what the card said. A page may have put something else in meanwhile
+                if there.is_some() && self.there(cleared.deed()) != there {
+                    return Err(Halt::Problem(
+                        "What is filled in on the page changed after the user said yes, so nothing was pressed".into(),
+                    ));
+                }
+                Ok(cleared)
+            }
         }
     }
 
@@ -976,6 +1027,7 @@ impl Job<'_> {
                             return Err(Halt::Problem("The app did not take that".into()));
                         }
                         self.typed.push((t.name.clone(), words.into()));
+                        self.is_mine(t, words);
                         return Ok(());
                     }
                     _ if Instant::now() > end => {
@@ -1005,6 +1057,9 @@ impl Job<'_> {
         let name = t.map_or(String::new(), |t| t.name.clone());
         self.typed.retain(|e| e.0 != name || name.is_empty());
         self.typed.push((name, words.into()));
+        if let Some(t) = t {
+            self.is_mine(t, words);
+        }
         if enter {
             std::thread::sleep(Duration::from_millis(150));
             let f = self.same_app()?;
