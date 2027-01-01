@@ -51,6 +51,9 @@ FocusScope {
     // by hand saves that. Give a grid with holes a screenName of its own, or that change is the one without holes too.
     property var holes: []
     readonly property var blocked: grid.holes.length > 0 ? Rules.cellsUnder(grid.holes, grid.across, grid.rows, grid.cellWidth, grid.cellHigh) : []
+    // The same on the page, and what of the page is free of bars: for what opens over it
+    readonly property var pageHoles: grid.holes.map(o => ({ x: o.x + grid.pageX, y: o.y + grid.pageY, width: o.width, height: o.height }))
+    readonly property var pageArea: ({ x: 0, y: grid.overTop + Theme.space2, width: grid.pageWidth, height: grid.pageHeight - grid.overTop - grid.overBottom - 2 * Theme.space2 })
     readonly property string blockedKey: JSON.stringify(grid.blocked) + (grid.dockSlots ? grid.dockSlots.join() : "")
     onBlockedKeyChanged: grid.load()
     signal opened(var app)
