@@ -83,7 +83,7 @@ Item {
                         }
                         FocusRing { gap: -Theme.focusWidth }
                         MouseArea { id: open; anchors.fill: parent; onClicked: one.start() }
-                        ObButton { anchors.bottom: parent.bottom; anchors.horizontalCenter: parent.horizontalCenter; kind: "ghost"; text: "Take out"; accessibleName: "Take " + (one.app ? one.app.name : one.modelData) + " out of the folder"; onClicked: sheet.home.keep(Rules.takeOut(sheet.home.items, sheet.key, one.modelData, sheet.home.columns, sheet.home.rows)) }
+                        ObButton { anchors.bottom: parent.bottom; anchors.horizontalCenter: parent.horizontalCenter; kind: "ghost"; text: "Take out"; accessibleName: "Take " + (one.app ? one.app.name : one.modelData) + " out of the folder"; onClicked: sheet.home.keep(Rules.takeOut(sheet.home.items, sheet.key, one.modelData, sheet.home.across, sheet.home.rows)) }
                     }
                 }
             }

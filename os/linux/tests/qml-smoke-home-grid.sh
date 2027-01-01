@@ -23,5 +23,7 @@ ok "home-grid" "home grid rules"
 # Real grids: two screens that share the file
 cp -r "$HERE/../../../core/ui/quickshell" "$T/two"
 cp "$HERE/home-grid-screens.qml" "$T/two/shell.qml"
+mkdir -p "$T/osmund"
+echo '{"schema":"osmund.home-grid/v1","phone":{"screens":{"osmund":{"items":[{"key":"t1","kind":"app","id":"a","page":0,"x":0,"y":0,"w":1,"h":1},{"key":"t2","kind":"app","id":"b","page":0,"x":3,"y":2,"w":1,"h":1}]}}}}' > "$T/osmund/home-grid.json"
 run ${OSMUND_QS:+--headless --max-frames 400000000} -p "$T/two/shell.qml"
 ok "home-grid screens" "two screens' home grids"
