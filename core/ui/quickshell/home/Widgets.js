@@ -3,6 +3,7 @@
 // The widgets there are. A widget is a HomeWidget in a file of its own, named here with the size it starts with.
 var LIST = [
     { id: "clock", name: "Clock", glyph: "sun", file: "WidgetClock.qml", w: 2, h: 1 },
+    { id: "bigclock", name: "Large clock", glyph: "sun", file: "WidgetBigClock.qml", w: 4, h: 2 },
     { id: "battery", name: "Battery", glyph: "battery", file: "WidgetBattery.qml", w: 1, h: 1 },
     { id: "calendar", name: "Calendar", glyph: "apps", file: "WidgetCalendar.qml", w: 2, h: 2 },
     { id: "today", name: "Today", glyph: "apps", file: "WidgetToday.qml", w: 2, h: 2 },

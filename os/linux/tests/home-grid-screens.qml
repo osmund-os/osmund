@@ -13,6 +13,8 @@ ShellRoot {
     readonly property var apps: ["a", "b", "c", "d", "e", "f"].map(id => ({ id: id, name: id, glyph: "user" }))
     HomeGrid { id: left; form: "desktop"; screenName: "DP-1"; columns: 8; cellHeight: 100; width: 800; height: 600; apps: root.apps; usual: ["a", "b"] }
     HomeGrid { id: right; form: "desktop"; screenName: "DP-2"; columns: 8; cellHeight: 100; width: 800; height: 600; apps: root.apps; usual: ["a"]; dockMost: 3; usualDock: ["d"] }
+    // A phone's home from before it filled the page: three rows at the bottom (the file is laid out by the script)
+    HomeGrid { id: phone; form: "phone"; screenName: "osmund"; columns: 4; cellHeight: 112; width: 456; height: 800; lowRows: 3; lowWidget: "bigclock"; apps: root.apps; usual: ["a"] }
     FileView { id: kept; path: HomeStore.configDir + "/home-grid.json"; printErrors: false; onLoaded: if (root.done) root.look(kept.text()) }
     function places(grid) { return grid.items.map(t => t.id + "@" + t.x + "," + t.y + " " + t.w + "x" + t.h).join(" "); }
     function own(doc, name) { return doc.desktop.screens[name].items.map(t => t.id + "@" + t.x + "," + t.y + " " + t.w + "x" + t.h).join(" "); }
@@ -46,6 +48,26 @@ ShellRoot {
             right.menu.choose(right.menu.rows[0].id);
             root.is("a folder", right.items.filter(t => t.kind === "folder").map(t => t.apps), [["f", "a"]]);
             root.is("the folder is selected", right.tileNamed(right.selected).kind, "folder");
+            root.is("three rows stay at the bottom, under the clock", root.places(phone), "a@0,4 1x1 b@3,6 1x1 bigclock@0,0 4x3");
+            phone.keep(Rules.settle(phone.items, "t1", 0, 1, 3, 1, 1, 4, 7));
+            phone.load();
+            root.is("and are only moved down once", root.places(phone), "a@1,3 1x1 b@3,6 1x1 bigclock@0,0 4x3");
+            phone.trySize({ columns: 5, rows: 8 });
+            phone.keepSize();
+            phone.load();
+            root.is("another size is kept", [phone.across, phone.rows, phone.items.length], [5, 8, 3]);
+            phone.addScreen();
+            root.is("a new screen", [phone.page, phone.pages], [1, 2]);
+            phone.addWidget("battery");
+            root.is("with something on it", [phone.page, phone.pages], [1, 2]);
+            phone.screens.show();
+            phone.screens.move(-1);
+            root.is("it moves to the front", phone.items.find(t => t.id === "battery").page, 0);
+            phone.screens.remove(false);
+            root.is("it asks first", [phone.screens.asking, phone.items.length], [true, 4]);
+            phone.screens.remove(true);
+            root.is("then it goes", [phone.screens.count, phone.items.length], [1, 3]);
+            phone.screens.close();
             after.start();
         }
     }

@@ -127,6 +127,23 @@ function check(G) {
     const full = G.clean([app("t1", "a", 0, 0, 0)].concat(Array.from({ length: 30 }, (_, n) => app("t" + (n + 2), "x" + n, 0, n % 8, 1 + Math.floor(n / 8)))));
     is("one without room here stays in the list", G.carry(full, G.fit(full, 1, 1), G.fit(full, 1, 1)).length, 31);
 
+    // The size of the grid
+    const sized = G.write(two, "phone", "osmund", home, null, { columns: 4, rows: 7 }, { columns: 5, rows: 7 });
+    is("a chosen size", [G.readSize(sized, "phone", "osmund"), G.readSize(two, "phone", ""), G.readSize("{", "phone", "")], [{ grid: { columns: 5, rows: 7 }, cells: { columns: 4, rows: 7 } }, { grid: null, cells: null }, { grid: null, cells: null }]);
+    is("the usual one again", G.readSize(G.write(sized, "phone", "osmund", home, null, { columns: 4, rows: 7 }, null), "phone", "osmund").grid, null);
+    is("an odd size", G.readSize(JSON.stringify({ schema: G.SCHEMA, phone: { grid: { columns: 0, rows: "x" }, cells: 4 } }), "phone", ""), { grid: null, cells: null });
+    const grids = G.gridsFor(456, 830, { columns: 4, rows: 7 });
+    is("sizes to choose from", [grids.some(g => g.columns === 4 && g.rows === 7), grids.some(g => g.columns === 5 && g.rows === 7), grids.some(g => g.columns === 6 && g.rows === 8), grids.every(g => 456 / g.columns >= 72 && 830 / g.rows >= 84)], [true, true, true, true]);
+    const many = G.tidy(Array.from({ length: 40 }, (_, n) => ({ kind: "app", id: "x" + n, page: Math.floor(n / 28), x: n % 4, y: Math.floor(n % 28 / 4) })), 4, 7);
+    for (const g of grids) { const other = G.fit(many, g.columns, g.rows); is("none is lost in " + g.columns + "x" + g.rows, other.length, 40); sound("another size", other, g.columns, g.rows); }
+    is("and they stay where they fit", spots(G.fit(G.fit(many, 5, 7), 4, 7)), spots(many));
+    is("three rows at the bottom", spots(G.lower([app("t1", "a", 0, 0, 0), app("t2", "b", 1, 3, 2), { key: "t3", y: -1, page: -1, x: -1, w: 1, h: 1 }], 4)), "t1@0,0,4 1x1 t2@1,3,6 1x1 t3@-1,-1,-1 1x1");
+
+    // Whole screens
+    const three = [app("t1", "a", 0, 0, 0), app("t2", "b", 1, 0, 0), app("t3", "c", 2, 0, 0)];
+    is("a screen moves", [G.movePage(three, 0, 2).map(t => t.page), G.movePage(three, 2, 0).map(t => t.page), G.movePage(three, 0, 3)], [[2, 0, 1], [1, 2, 0], null]);
+    is("a screen goes", [spots(G.removePage(three, 1)), G.onPage(three, 1).length], ["t1@0,0,0 1x1 t3@1,0,0 1x1", 1]);
+
     is("who an app can join", G.partners(G.join(home, "t1", "t2", "Work").concat([app("t9", "z", 1, 0, 0)]), "t3").map(t => t.key), ["t2"]);
     is("and who can't", G.partners(wide, "t1"), []);
 

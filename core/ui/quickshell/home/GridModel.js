@@ -68,6 +68,27 @@ function freePlace(items, w, h, columns, rows, fromPage, except) {
                 if (isFree(items, p, x, y, w, h, columns, rows, except)) return { page: p, x: x, y: y };
     return null;
 }
+// A whole page to another place among them; the others keep their order
+function movePage(items, from, to) {
+    const n = pageCount(items);
+    if (from === to || from < 0 || to < 0 || from >= n || to >= n) return null;
+    const out = copyAll(items);
+    for (let i = 0; i < out.length; i++) {
+        const p = out[i].page;
+        out[i].page = p === from ? to : from < to && p > from && p <= to ? p - 1 : from > to && p >= to && p < from ? p + 1 : p;
+    }
+    return out;
+}
+function onPage(items, page) {
+    const out = [];
+    for (let i = 0; i < items.length; i++) if (items[i].page === page) out.push(items[i]);
+    return out;
+}
+function removePage(items, page) {
+    const out = [];
+    for (let i = 0; i < items.length; i++) if (items[i].page !== page) out.push(copyOf(items[i]));
+    return closeGaps(out);
+}
 function pageCount(items) {
     let n = 1;
     for (let i = 0; i < items.length; i++) if (items[i].page + 1 > n) n = items[i].page + 1;
@@ -307,9 +328,46 @@ function read(text, older, form, screen, columns, rows) {
     const saved = readSaved(text, older, form, screen);
     return saved === null ? null : fit(saved, columns, rows);
 }
+function setSize(own, cells, grid) {
+    if (cells) own.cells = { columns: cells.columns, rows: cells.rows };
+    if (grid) own.grid = { columns: grid.columns, rows: grid.rows };
+    else if (grid === null) delete own.grid;
+}
+// { grid, cells }: the size someone chose, and the one it was arranged in. Null where the file doesn't say.
+function readSize(text, form, screen) {
+    const none = { grid: null, cells: null };
+    let doc = null;
+    try { doc = JSON.parse(text); } catch (e) { doc = null; }
+    if (!doc || doc.schema !== SCHEMA || !doc[form]) return none;
+    const own = ownPart(doc[form], form, screen);
+    const size = v => v && typeof v === "object" && whole(v.columns, 2, 12, 0) && whole(v.rows, 1, 20, 0) ? { columns: whole(v.columns, 2, 12, 0), rows: whole(v.rows, 1, 20, 0) } : null;
+    return { grid: size(own.grid), cells: size(own.cells) };
+}
+// Grids worth choosing from: cells no smaller than a finger and a name need. The usual one is among them.
+function gridsFor(width, height, usual) {
+    const out = [];
+    for (let c = 3; c <= 8; c++) for (let r = c + 1; r <= c + 2; r++) {
+        const own = c === usual.columns && r === usual.rows;
+        const w = width / c, h = height / r;
+        if (own || (w >= 72 && h >= 84 && h / w > 0.9 && h / w < 1.7)) out.push({ columns: c, rows: r });
+    }
+    let has = false;
+    for (let i = 0; i < out.length; i++) if (out[i].columns === usual.columns && out[i].rows === usual.rows) has = true;
+    if (!has) out.push({ columns: usual.columns, rows: usual.rows });
+    out.sort((a, b) => a.columns - b.columns || a.rows - b.rows);
+    return out;
+}
+// A home arranged when there were only `low` rows at the bottom of the page: they stay there, now that there are more.
+function lower(items, by) {
+    const out = copyAll(items);
+    for (let i = 0; i < out.length; i++) if (out[i].y >= 0) out[i].y += Math.max(0, by);
+    return out;
+}
+
 // The whole file with this form's part changed and everything else as it was.
 // Null when a newer version wrote the file: this one must not spoil it.
-function write(text, form, screen, items, dock) {
+// `cells` is the grid it was arranged in, `grid` the size someone chose (null for the usual one).
+function write(text, form, screen, items, dock, cells, grid) {
     let doc = null;
     try { doc = JSON.parse(text); } catch (e) { doc = null; }
     if (doc && typeof doc.schema === "string" && doc.schema !== SCHEMA && doc.schema.indexOf("osmund.home-grid/") === 0) return null;
@@ -320,11 +378,12 @@ function write(text, form, screen, items, dock) {
         const own = screens[screen] && typeof screens[screen] === "object" ? screens[screen] : {};
         own.items = items;
         if (dock) own.dock = dock;
+        setSize(own, cells, grid);
         screens[screen] = own;
         part.screens = screens;
         // A screen nobody arranged starts like the one arranged last
         if (form === "desktop") part.items = items;
-    } else part.items = items;
+    } else { part.items = items; setSize(part, cells, grid); }
     if (dock && !screen) part.dock = dock;
     doc[form] = part;
     return JSON.stringify(doc, null, 1) + "\n";
@@ -383,6 +442,17 @@ function olderDock(older, most) {
 function without(items, ids) {
     const out = [];
     for (let i = 0; i < items.length; i++) if (items[i].kind !== "app" || ids.indexOf(items[i].id) < 0) out.push(items[i]);
+    return out;
+}
+// A plain list without places, laid out in the last `low` rows of page after page
+function lowRows(items, columns, rows, low) {
+    const out = copyAll(items);
+    let n = 0;
+    for (let i = 0; i < out.length; i++) {
+        if (out[i].page >= 0 || out[i].w > 1 || out[i].h > 1) continue;
+        out[i].page = Math.floor(n / (columns * low)); out[i].x = n % columns; out[i].y = Math.max(0, rows - low) + Math.floor(n % (columns * low) / columns);
+        n++;
+    }
     return out;
 }
 // Places counted from the bottom (y: -1 is the last row) made into real ones.

@@ -17,7 +17,8 @@ Item {
     readonly property string file: tile.isWidget ? Widgets.fileOf(tile.item.id) : ""
     readonly property string title: tile.home.nameOf(tile.item)
     readonly property int badge: tile.item.kind === "app" ? tile.home.badges[tile.item.id] || 0 : 0
-    readonly property int plate: Math.min(72, tile.width - Theme.space4, tile.height - Theme.space5 - Theme.space2)
+    readonly property bool large: tile.item.w > 1 || tile.item.h > 1
+    readonly property int plate: Math.min(tile.large ? 400 : 72, tile.width - Theme.space4, tile.height - Theme.space5 - Theme.space2)
     // A widget is told its size and what it saved whenever its tile changes
     function feed() {
         if (!widget.item) return;
@@ -52,7 +53,7 @@ Item {
         border.color: Theme.focusRing
     }
 
-    HomeFace { visible: !!tile.home.face && tile.item.kind === "app"; width: parent.width; home: tile.home; app: tile.app || ({ id: tile.item.id, name: tile.item.id }); badge: tile.badge; pressed: tile.home.pressedKey === tile.item.key }
+    HomeFace { visible: !!tile.home.face && tile.item.kind === "app"; width: parent.width; tall: parent.height; large: tile.large; home: tile.home; app: tile.app || ({ id: tile.item.id, name: tile.item.id }); badge: tile.badge; pressed: tile.home.pressedKey === tile.item.key }
 
     // App or folder: a plate with its name below
     Item {
