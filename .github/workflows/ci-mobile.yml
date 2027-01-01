@@ -47,7 +47,7 @@ jobs:
           fi
 
       - name: Check formatting
-        run: cargo fmt --manifest-path os/mobile/Cargo.toml -p osmund-mobile -p osmund-telephony -p osmund-modemd -p osmund-sound -p osmund-limiter -p osmund-clock -p osmund-camera -p osmund-assistant -p osmund-text -p osmund-keys -p osmund-files -- --check
+        run: cargo fmt --manifest-path os/mobile/Cargo.toml -p osmund-mobile -p osmund-telephony -p osmund-modemd -p osmund-sound -p osmund-limiter -p osmund-clock -p osmund-camera -p osmund-assistant -p osmund-text -p osmund-keys -p osmund-files -p osmund-speech -- --check
 
       - name: Run Clippy (-D warnings)
         run: cargo clippy --manifest-path os/mobile/Cargo.toml --workspace --all-targets -- -D warnings

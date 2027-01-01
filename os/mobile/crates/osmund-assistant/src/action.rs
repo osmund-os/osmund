@@ -92,6 +92,9 @@ pub enum Action {
     Home,
     Back,
     ReadScreen,
+    /// Do the whole of what was asked in the apps on the phone: see [`crate::pilot`]
+    /// The words are what an AI says it must know from the conversation: information, never the task
+    UseApps(String),
     /// The number of a control from the last reading, or its name
     Tap(String),
     Type {
@@ -104,7 +107,7 @@ pub enum Action {
 }
 
 /// The names an AI may use, each with how its three fields are read. This is all it is told it can do.
-pub const FOR_AI: [(&str, &str); 20] = [
+pub const FOR_AI: [(&str, &str); 21] = [
     ("none", "nothing to do, or nothing more"),
     ("open_app", "target: the app's name"),
     ("open_settings", "target: wifi, display, sounds, privacy, developer, assistant, about, clock, tailscale or root"),
@@ -122,6 +125,7 @@ pub const FOR_AI: [(&str, &str); 20] = [
     ("time", "tell the time"),
     ("home", "go to the home screen"),
     ("back", "go back"),
+    ("use_apps", "for anything that has to be done inside an app or on a web page: finding, reading, filling in, booking, replying. It gets the user's own message and does all of it. text: only what it must know from earlier in this conversation, like a name or a date. Empty if nothing"),
     ("read_screen", "get the named controls and words on the screen"),
     ("tap", "target: the number of a control from the last reading"),
     ("type", "target: the number of a control from the last reading. text: what to type"),
@@ -241,6 +245,7 @@ pub fn from_ai(v: &Value) -> Result<Option<Action>> {
         "time" => Action::Time,
         "home" => Action::Home,
         "back" => Action::Back,
+        "use_apps" => Action::UseApps(message(&text)),
         "read_screen" => Action::ReadScreen,
         "tap" => Action::Tap(named(target)?),
         "type" => Action::Type {

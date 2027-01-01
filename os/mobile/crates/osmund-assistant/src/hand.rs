@@ -10,10 +10,20 @@ use super::{leads_away, uses_screen, Service, Shown};
 use crate::action::Action;
 use crate::grammar::{self, Heard, Here};
 use crate::hands::minute;
+use crate::keep::Way;
+use crate::pilot::Task;
 use crate::run::{Work, STOPPED};
 use crate::screen::{self, Reading};
 use crate::store::note;
 use crate::{said, Problem, Result};
+
+/// What using apps needs to know of the thread that asks for it.
+#[derive(Default)]
+pub(crate) struct Asker {
+    /// The person's last message, in their own words
+    pub words: String,
+    pub way: Way,
+}
 
 impl Service {
     /// A simple command, understood on the phone.
@@ -38,6 +48,7 @@ impl Service {
     pub(crate) fn for_thread(
         &self,
         a: Action,
+        asker: &Asker,
         last: &mut Option<Reading>,
         from_ai: bool,
         has_read: bool,
@@ -51,7 +62,7 @@ impl Service {
             sleep(Duration::from_millis(100));
         }
         let work = self.begin_as("acting", "", true);
-        let r = self.thread_step(&work, a, last, from_ai, has_read);
+        let r = self.thread_step(&work, a, asker, last, from_ai, has_read);
         if work.stopped() {
             return said(STOPPED);
         }
@@ -80,10 +91,23 @@ impl Service {
         &self,
         work: &Work,
         a: Action,
+        asker: &Asker,
         last: &mut Option<Reading>,
         from_ai: bool,
         has_read: bool,
     ) -> Result<(String, Value, bool)> {
+        // The same way in as the assistant's own, with its cards, limits, bar and Stop
+        if let Action::UseApps(about) = &a {
+            let task = Task {
+                words: &asker.words,
+                about,
+                has_read,
+            };
+            let end = self.use_apps(work, &task, Some(&asker.way))?;
+            // Written by an AI that read what others wrote
+            let v = json!({"finished": end.done, "it_said": end.words});
+            return Ok((end.words, v, false));
+        }
         if matches!(a, Action::ReadScreen) {
             if !self.settings().screen {
                 return said(

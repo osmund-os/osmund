@@ -1311,7 +1311,10 @@ fn with_the_real_service() {
         l["e"] == "head" && l["needs"].as_str().is_some_and(|b| !b.is_empty())
     });
     let id = h["id"].as_str().unwrap().to_string();
-    assert!(h["model_label"] == "Opus" && h["blocked"] == "", "{h}");
+    assert!(
+        h["model_label"] == "Opus" && h["blocked"] == "" && h["ours"] == true,
+        "{h}"
+    );
     p.good(
         "rename",
         json!({"place": "computer", "id": id, "text": "Lines"}),
@@ -1335,6 +1338,13 @@ fn with_the_real_service() {
         assert!(Instant::now() < end, "{:?}", p.rows());
         sleep(Duration::from_millis(100));
     }
+    // Rules of its own thread are this phone's to set, and the computer's for everything are not
+    p.good("rule", json!({"place": "computer", "id": id, "scope": "thread", "target": id, "text": "Be brief."}));
+    p.hear("its rule", |l| {
+        l["e"] == "head" && l["rules"].to_string().contains("Be brief.")
+    });
+    p.good("rule", json!({"place": "computer", "id": id, "scope": "global", "target": "", "text": "Mine now."}));
+    p.hear("not for everything", |l| l["e"] == "say");
     p.good("delete", json!({"place": "computer", "id": id}));
     p.hear("nor is it deleted from here", |l| {
         l["e"] == "say" && l["text"].as_str().unwrap().contains("waiting for a person")

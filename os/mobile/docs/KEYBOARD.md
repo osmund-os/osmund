@@ -31,6 +31,8 @@ One keyboard everywhere, all of it ours. `core/ui/quickshell/controls/TouchKeybo
 - **Vibration and sound**: `src/feel.rs`. Requests `down` (a key, as Settings says) and `buzz` (`ms`, `strength` in percent; from
   QML `Theme.keys.buzz(ms, strength)`), never more than 60 ms or 60 percent, and never two run together. `src/sys.rs` has the one
   kernel call. The click is as loud as the ringer, and Silent silences it.
+- **Voice typing**: `src/talk.rs`. Requests `talk` (`on`) and `hush`; the state says `talks`, `talk` and `trouble`. The rules, and why a
+  box has to show one letter first: [`SPEECH.md`](./SPEECH.md).
 - **Clipboard**: `src/clip.rs`. Recent copies are in memory for an hour and never come from a private box.
 - **Terminal keys** show for every terminal: a known app id, a desktop file with the TerminalEmulator category, a box that
   calls itself a terminal, or an app switched on in Settings. A window titled "Claude" gets Claude Code's keys.
