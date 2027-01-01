@@ -7,11 +7,21 @@ function check(G) {
     function spots(items) { const out = []; for (let i = 0; i < items.length; i++) { const t = items[i]; out.push(t.key + "@" + t.page + "," + t.x + "," + t.y + " " + t.w + "x" + t.h); } return out.join(" "); }
     // No two tiles share a cell and none hangs over the edge
     function sound(what, items, columns, rows) {
+        const taken = {};
         for (let i = 0; i < items.length; i++) {
             const t = items[i];
-            if (!G.isFree(items, t.page, t.x, t.y, t.w, t.h, columns, rows, t.key)) bad.push(what + ": " + t.key + " overlaps or sticks out: " + spots(items));
+            let ok = t.page >= 0 && t.x >= 0 && t.y >= 0 && t.x + t.w <= columns && t.y + t.h <= rows;
+            for (let x = t.x; x < t.x + t.w; x++) for (let y = t.y; y < t.y + t.h; y++) {
+                const cell = t.page + "," + x + "," + y;
+                if (taken[cell]) ok = false;
+                taken[cell] = true;
+            }
+            if (!ok) bad.push(what + ": " + t.key + " overlaps or sticks out: " + spots(items));
         }
     }
+    sound("one over another is noticed", [{ key: "x", page: 0, x: 0, y: 0, w: 2, h: 1 }, { key: "y", page: 0, x: 1, y: 0, w: 1, h: 1 }], 4, 3);
+    is("the check itself", bad.length, 1);
+    bad.length = 0;
     const home = [app("t1", "a", 0, 0, 0), app("t2", "b", 0, 1, 0), app("t3", "c", 0, 0, 1)];
 
     is("first free place", G.freePlace(home, 1, 1, 4, 3, 0, ""), { page: 0, x: 2, y: 0 });
@@ -77,6 +87,30 @@ function check(G) {
     is("the old list's dock", [G.olderDock(old, 1), G.olderDock("{}", 4), spots(G.tidy(G.without(G.read("", old, "phone", "", 4, 3), ["dialer"]), 4, 3))], [["dialer"], null, "t2@0,1,0 1x1"]);
     is("damaged or not", [G.isDamaged(""), G.isDamaged("{"), G.isDamaged("[1]"), G.isDamaged("{}"), G.isDamaged(two), G.isDamaged("{\"schema\":\"osmund.home-grid/v9\"}")], [false, true, true, true, false, false]);
     is("from the bottom", spots(G.tidy(G.fromBottom([{ kind: "app", id: "a", page: 0, x: 1, y: -1 }], 3), 4, 3)), "t1@0,1,2 1x1");
+
+    // A kind from a newer version has its own way to say what it is; the same app has one tile
+    const later = G.tidy([{ kind: "hologram", spin: 4, page: 0, x: 1, y: 0 }, app("t1", "a", 0, 0, 0), app("t2", "a", 0, 2, 0), { kind: "widget" }], 4, 3);
+    is("kept without an id, and no app twice", [later.length, later[0].kind, later[0].spin, later[1].id], [2, "hologram", 4, "a"]);
+
+    // A smaller screen shows a fitted copy, and what was arranged is still saved
+    const wide = [{ key: "t1", kind: "widget", id: "calendar", page: 0, x: 5, y: 1, w: 2, h: 2 }, app("t2", "a", 0, 7, 0), app("t3", "b", 1, 0, 0), app("t4", "c", 1, 1, 0)];
+    const saved = G.clean(wide), low = G.fit(saved, 4, 1);
+    is("fitted", [G.find(low, "t1").h, spots(saved)], [1, spots(wide)]);
+    sound("fitted", low, 4, 1);
+    is("nothing moved", spots(G.carry(saved, low, low)), spots(wide));
+    const noted = G.copyAll(low); G.find(noted, "t1").settings = { a: 1 };
+    const kept = G.carry(saved, low, noted);
+    is("a note is no move", [spots(kept), G.find(kept, "t1").settings], [spots(wide), { a: 1 }]);
+    is("nor is taking one away", spots(G.carry(saved, low, G.remove(low, "t4"))), spots(wide.slice(0, 3)));
+    is("nor is a new one", G.carry(saved, low, G.add(low, { kind: "app", id: "n", w: 1, h: 1 }, 4, 1, 0)).length, 5);
+    const pushed = G.step(low, "t3", 1, 0, 4, 1);
+    is("a move is", spots(G.carry(saved, low, pushed)), spots(pushed));
+    is("and back on the large one", spots(G.fit(G.carry(saved, low, noted), 8, 4)), spots(wide));
+    const full = G.clean([app("t1", "a", 0, 0, 0)].concat(Array.from({ length: 30 }, (_, n) => app("t" + (n + 2), "x" + n, 0, n % 8, 1 + Math.floor(n / 8)))));
+    is("one without room here stays in the list", G.carry(full, G.fit(full, 1, 1), G.fit(full, 1, 1)).length, 31);
+
+    is("who an app can join", G.partners(G.join(home, "t1", "t2", "Work").concat([app("t9", "z", 1, 0, 0)]), "t3").map(t => t.key), ["t2"]);
+    is("and who can't", G.partners(wide, "t1"), []);
 
     // Many random changes, never a tile over another and never one lost
     let list = [], seed = 7, made = 0;

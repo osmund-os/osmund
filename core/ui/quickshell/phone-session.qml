@@ -499,6 +499,7 @@ ShellRoot {
             navH: Theme.phoneNavH + root.pageLift
             onSearch: { root.panel = "apps"; appsPanel.search(); }
             onTalk: root.assistOpen = true
+            awake: !root.screenOff && !root.locked && !root.appInFront && root.panel === ""
             Accessible.ignored: root.appInFront
             onAllApps: root.panel = "apps"
             onMenuRequested: id => root.appMenu(id)

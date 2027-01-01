@@ -14,6 +14,7 @@ Item {
     Accessible.name: "Home"
     property var actions: null         // LauncherActions: favourites and recent apps
     property var badges: ({})          // new things to see, by app
+    property bool awake: true          // on the screen, with nothing over it
     signal search()
     signal talk()
     signal allApps()
@@ -109,6 +110,7 @@ Item {
         id: grid
         z: grid.covers || grid.dragKey !== "" ? 2 : 0
         form: "phone"
+        awake: home.awake
         over: home
         overTop: home.barH
         overBottom: home.navH

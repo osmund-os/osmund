@@ -23,7 +23,11 @@ Item {
         if (!widget.item) return;
         widget.item.span = { w: tile.item.w, h: tile.item.h };
         widget.item.settings = tile.item.settings || ({});
+        widget.item.awake = tile.awake;
     }
+    // Whether anybody can see it: a page beside this one is there too, for the swipe
+    readonly property bool awake: tile.home.awake && tile.item.page === tile.home.page
+    onAwakeChanged: if (widget.item) widget.item.awake = tile.awake
     onItemChanged: tile.feed()
     function activate() { if (widget.item) widget.item.activate(); }
 
