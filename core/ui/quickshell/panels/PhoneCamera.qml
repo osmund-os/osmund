@@ -20,13 +20,13 @@ Rectangle {
     property bool looked: false
     property bool cameraAllowed: true
     property string trouble: ""             // why there is no picture, in plain words
-    // One file the live picture is written into, shown with frame://, instead of a new PNG each time. Off until the
-    // phone's osmund-shell can show it; then this becomes true and the PNG way goes.
-    property bool oneFile: Quickshell.env("OSMUND_CAMERA_LIVE") === "frame"
+    // One file the live picture is written into, shown with frame://, instead of a new PNG each time: many times
+    // faster. A shell that can't show it gets the PNGs with OSMUND_CAMERA_LIVE=png.
+    property bool oneFile: Quickshell.env("OSMUND_CAMERA_LIVE") !== "png"
     readonly property string liveFile: Quickshell.env("XDG_RUNTIME_DIR") + "/osmund-camera.frame"
     // The size the picture covers on the screen, asked of osmund-camera so that the shell needn't scale it.
     // 2 asks for exactly half, 1 for all of it
-    property int liveShare: 1
+    property int liveShare: 2
     readonly property string liveSize: cam.sizeFor(picture.pixelWidth || 0, picture.pixelHeight || 0)
     property string startSize: ""
     property string askedSize: ""
