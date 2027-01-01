@@ -21,7 +21,9 @@ FocusScope {
     // The size someone chose for it, or is trying out: { columns, rows }. None: the page's own columns, and as many rows as go in
     property var chosen: null
     property var trial: null
-    readonly property var size: grid.trial || grid.chosen
+    // One chosen on a taller screen, or before part of this one broke, can have more rows than go in here. Then it is
+    // the usual grid, and the choice is kept for when there is room again
+    readonly property var size: grid.trial || (grid.chosen && Rules.isRoomy(grid.chosen, grid.width, grid.fullHeight - grid.extras) ? grid.chosen : null)
     readonly property int extras: dots.height + dockBar.height + (dockMost > 0 ? dockGap : 0)
     readonly property int across: grid.size ? grid.size.columns : grid.columns
     readonly property int rows: grid.size ? grid.size.rows : Math.max(1, Math.floor((height - grid.extras) / cellHeight))
