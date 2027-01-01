@@ -48,6 +48,8 @@ struct Job<'a> {
     glass: Glass,
     eyes: Option<Eyes>,
     now: Now,
+    /// The screen the AI was given last. Its numbers are the ones the AI means, however often we looked since
+    told: Seen,
     /// The last picture the AI was given, and how to read places in it
     given: Option<(Scale, Rect, Picture)>,
     typed: Vec<(String, String)>,
@@ -122,6 +124,7 @@ pub(super) fn run(task: &Task, t: &Tools) -> Result<End> {
         glass,
         eyes: Eyes::open().ok(),
         now: Now::default(),
+        told: Seen::default(),
         given: None,
         typed: Vec::new(),
         mine: Vec::new(),
@@ -167,7 +170,7 @@ impl Job<'_> {
         self.look(false)?;
         let mut news = News {
             request: Some(self.told()),
-            screen: self.now.seen.for_ai(),
+            screen: self.tell(),
             ..News::default()
         };
         if pictures && self.now.seen.is_poor() {
@@ -213,7 +216,7 @@ impl Job<'_> {
             news = match self.do_all(turn, brain.tools(), had)? {
                 Ok(outcomes) => News {
                     outcomes,
-                    screen: self.now.seen.for_ai(),
+                    screen: self.tell(),
                     ..News::default()
                 },
                 Err(end) => return Ok(end),
@@ -755,12 +758,23 @@ impl Job<'_> {
         self.t.host.sign(words);
     }
 
+    /// The screen for the AI, which answers by its numbers.
+    fn tell(&mut self) -> serde_json::Value {
+        self.told = self.now.seen.clone();
+        self.now.seen.for_ai()
+    }
+
+    /// The control the AI means by a number. An act before this one in the same answer may have changed the page
+    /// and with it our numbers, so it is found again by what it is. One that isn't in the last look may only be
+    /// scrolled away: it is looked for once more before it is touched.
     fn thing(&self, n: usize) -> Go<Thing> {
-        self.now
-            .seen
-            .thing(n)
-            .cloned()
-            .ok_or_else(|| Halt::Problem(format!("There is no [{n}] on the screen now")))
+        let Some(meant) = self.told.thing(n) else {
+            return Err(Halt::Problem(format!(
+                "There was no [{n}] on the screen you were given"
+            )));
+        };
+        let now = self.now.seen.things.iter().find(|t| t.same(meant));
+        Ok(now.unwrap_or(meant).clone())
     }
 
     /// What is under a place in the picture. Only a control that says so itself is one.

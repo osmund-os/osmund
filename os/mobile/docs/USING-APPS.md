@@ -66,7 +66,7 @@ The assistant, a thread of the AI app and using apps share one way past a card (
 
 ## Just before each act
 
-The same app is in front; the control is still there under the same name; Firefox itself says that it is what lies at that point (a hidden button on top of a link is found this way); nothing of the phone's own is over it; the person hasn't touched the screen. For a place in a picture, the picture around it must look as it did. Before Enter, all of the words must have arrived in the box. If anything differs, nothing is touched and the AI is told.
+A number means the control on the screen the AI was given, even if an act before it in the same answer changed the page. The same app is in front; the control is still there under the same name; Firefox itself says that it is what lies at that point (a hidden button on top of a link is found this way); nothing of the phone's own is over it; the person hasn't touched the screen. For a place in a picture, the picture around it must look as it did. Before Enter, all of the words must have arrived in the box. If anything differs, nothing is touched and the AI is told.
 
 ## Stopping
 

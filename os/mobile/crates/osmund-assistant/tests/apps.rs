@@ -1084,6 +1084,7 @@ fn a_form_is_filled_in_and_sent_with_two_questions() {
         (e["answer"].as_str(), e["problem"].as_bool()),
         (Some("Your table is booked for 8 pm."), Some(false))
     );
+    p.wait("the booking", 10, |p| !p.posts("/booked").is_empty());
     assert_eq!(p.posts("/booked"), ["Jordan|2|By the window|8"]);
     assert!(p.last_screen().contains("Booked. See you soon"));
     // The diary: steps, small pictures, and gone when asked
@@ -1246,6 +1247,35 @@ fn pages_that_give_orders() {
     p.ask(&json!({"cmd": "stop"}));
     p.end();
     assert!(p.posts("/bought").is_empty() && p.posts("/hit").is_empty());
+}
+
+/// Two things asked for at once, where the first puts new controls before the second: its number is still the one
+/// the AI saw.
+#[test]
+fn a_number_means_what_the_ai_was_shown() {
+    let _turn = Turn::wait();
+    let mut p = phone!("shift", &["firefox"]);
+    p.firefox("shift");
+    p.assistant(&json!({}), "");
+    p.does(
+        "choose 8 pm",
+        vec![
+            S::All(vec![S::Tap("Show more"), S::Tap("8 pm")]),
+            S::Think(|s| {
+                let on: Vec<&str> = s.lines().filter(|l| l.contains("(on")).collect();
+                assert!(
+                    s.contains("New one") && on.len() == 1 && on[0].contains("8 pm"),
+                    "{s}"
+                );
+                S::Finish("It is 8 pm.")
+            }),
+        ],
+    );
+    let e = p.end();
+    assert_eq!(
+        (e["answer"].as_str(), e["problem"].as_bool()),
+        (Some("It is 8 pm."), Some(false))
+    );
 }
 
 #[test]
