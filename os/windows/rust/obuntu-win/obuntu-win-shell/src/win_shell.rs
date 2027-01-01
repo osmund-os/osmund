@@ -761,7 +761,7 @@ fn send_wm_ipc(cmd: &WmCommand) -> Option<WmResponse> {
         }
     }
     unsafe { CloseHandle(handle) };
-    resp
+    obuntu_win_core::blood_ipc::or_send(resp, cmd)
 }
 
 fn query_memory_mb() -> (u64, u64, u32) {
