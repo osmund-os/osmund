@@ -210,7 +210,6 @@ class Upstream:
             if rc != 0:
                 raise fx.FixError("The change did not pass its own test (%s): %s" % (" ".join(c[1:]), (out.strip().splitlines() or ["failed"])[-1][:200]))
             ran.append(" ".join(c))
-        self.run(["git", "-C", str(work), "clean", "-qfdX"], 60)
         return "Checked: " + ", ".join("`%s`" % r for r in dict.fromkeys(ran)) + "." if ran else "No automatic test covers these files."
 
     # ---- 3. post it
