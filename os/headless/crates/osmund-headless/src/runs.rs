@@ -12,7 +12,12 @@ use std::path::{Component, Path, PathBuf};
 
 /// What your own tools read and run without asking when you next open the project. At the top of a project,
 /// those that exist are read-only in the sandbox; new ones are named when it ends.
-pub const GUARDED: [&str; 31] = [
+pub const GUARDED: [&str; 36] = [
+    ".kiro",
+    ".vimrc",
+    "mise.local.toml",
+    ".mise.local.toml",
+    "lefthook-local.yml",
     ".git/hooks",
     ".git/config",
     ".git/info/attributes",
@@ -47,7 +52,8 @@ pub const GUARDED: [&str; 31] = [
 ];
 
 /// Folders whose every file counts, at any depth.
-const FOLDERS: [&str; 50] = [
+const FOLDERS: [&str; 51] = [
+    ".kiro",
     ".agent",
     ".antigravity",
     ".claude-plugin",
@@ -102,7 +108,8 @@ const FOLDERS: [&str; 50] = [
 
 /// Files that run something, or say what to run, when a project is opened, installed, built or tested, and the
 /// files that tell an AI outside any sandbox what to do.
-const FILES: [&str; 118] = [
+const FILES: [&str; 119] = [
+    "agents.override.md",
     ".lsp.json",
     ".pnp.cjs",
     ".pnp.loader.mjs",
@@ -224,7 +231,11 @@ const FILES: [&str; 118] = [
 ];
 
 /// Starts and ends of names that come in many spellings.
-const STARTS: [&str; 20] = [
+const STARTS: [&str; 24] = [
+    "mise.",
+    ".mise.",
+    "lefthook",
+    ".lefthook",
     ".env.",
     ".yarnrc",
     ".eslintrc",
@@ -246,7 +257,8 @@ const STARTS: [&str; 20] = [
     "requirements",
     ".aider",
 ];
-const ENDS: [&str; 47] = [
+const ENDS: [&str; 48] = [
+    ".instructions.md",
     ".sh",
     ".bash",
     ".zsh",
@@ -385,12 +397,15 @@ pub fn check_tree(root: &Path) -> Result<(), String> {
 pub struct Watched {
     /// Something that is run or read by itself, and may name any other file: settings of AI tools, hooks, servers
     pub by_itself: Option<String>,
-    /// Files and folders that a link with a name that counts leads to
+    /// Files and folders that a link with a name that counts leads to, and what files for AIs take in
     pub behind: BTreeSet<String>,
 }
 
 /// Names that by themselves make a program run others, at any depth in a project.
-const BY_THEMSELVES: [&str; 37] = [
+const BY_THEMSELVES: [&str; 34] = [
+    ".kiro",
+    ".vscode",
+    ".vimrc",
     ".claude",
     ".claude-plugin",
     ".mcp.json",
@@ -414,14 +429,8 @@ const BY_THEMSELVES: [&str; 37] = [
     ".devcontainer.json",
     ".envrc",
     ".mise",
-    ".mise.toml",
-    "mise.toml",
     ".husky",
     ".githooks",
-    ".lefthook",
-    "lefthook.yml",
-    "lefthook.yaml",
-    ".lefthook.yml",
     ".pre-commit-config.yaml",
     ".exrc",
     ".nvim.lua",
@@ -430,44 +439,162 @@ const BY_THEMSELVES: [&str; 37] = [
     ".idea",
 ];
 
-/// Looks for those in a project, and follows the links whose names count.
-pub fn watch(root: &Path) -> Result<Watched, String> {
+/// Those, and the ones that come in many spellings (`mise.local.toml`, `lefthook-local.yml`).
+fn acts_by_itself(low: &str) -> bool {
+    let mise = low.strip_prefix('.').unwrap_or(low);
+    BY_THEMSELVES.contains(&low)
+        || (mise.starts_with("mise.") && mise.ends_with(".toml"))
+        || mise.starts_with("lefthook")
+}
+
+/// Files that tell an AI what to do, and may take in others with `@path`.
+const TELLS: [&str; 11] = [
+    "claude.md",
+    "claude.local.md",
+    "agents.md",
+    "agents.override.md",
+    "gemini.md",
+    "qwen.md",
+    "grok.md",
+    "copilot-instructions.md",
+    ".cursorrules",
+    ".windsurfrules",
+    ".clinerules",
+];
+
+fn tells(low: &str) -> bool {
+    TELLS.contains(&low) || low.ends_with(".mdc") || low.ends_with(".instructions.md")
+}
+
+/// Looks for those in a project, and follows the links whose names count and what the files for AIs take in.
+pub fn watch(root: &Path, home: &Path) -> Result<Watched, String> {
     let mut w = Watched::default();
-    let mut links = Vec::new();
+    let (mut links, mut told) = (Vec::new(), Vec::new());
     walk(root, &mut |path, rel, meta| {
         let low = rel.to_lowercase();
         let name = low.rsplit('/').next().unwrap_or("");
-        let editor = low.ends_with(".vscode/tasks.json");
-        if w.by_itself.is_none() && (BY_THEMSELVES.contains(&name) || editor) {
+        if w.by_itself.is_none() && acts_by_itself(name) {
             w.by_itself = Some(rel.to_string());
         }
         if meta.file_type().is_symlink() && can_run(rel) {
             links.push(path.to_path_buf());
         }
+        if tells(name) {
+            told.push(path.to_path_buf());
+        }
         // Packages that were fetched have their own, for their own makers; git's data isn't the project
         name != "node_modules" && name != ".git"
     })?;
     for l in links {
-        let mut at = l;
-        for _ in 0..40 {
-            let Ok(to) = fs::read_link(&at) else { break };
-            let next = at.parent().unwrap_or(root).join(to);
-            // Its folder for real, where there is one yet, and then the name
-            let (Some(dir), Some(name)) = (next.parent(), next.file_name()) else {
-                break;
+        w.add(root, &trail(&l)[1..]);
+    }
+    // An AI at the desk reads those of the folders above and your own as well
+    for dir in root.ancestors().skip(1).take_while(|d| d.starts_with(home)) {
+        let names = fs::read_dir(dir).into_iter().flatten().flatten();
+        told.extend(
+            names
+                .filter(|e| tells(&e.file_name().to_string_lossy().to_lowercase()))
+                .map(|e| e.path()),
+        );
+    }
+    for own in [
+        ".claude/CLAUDE.md",
+        ".codex/AGENTS.md",
+        ".codex/AGENTS.override.md",
+        ".gemini/GEMINI.md",
+        ".config/opencode/AGENTS.md",
+    ] {
+        told.push(home.join(own));
+    }
+    follow(root, home, told, &mut w)?;
+    Ok(w)
+}
+
+/// A name, and everything it leads to as a link. Folders are resolved for real, where there are any yet.
+fn trail(start: &Path) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    let mut at = start.to_path_buf();
+    for _ in 0..40 {
+        let here = match (at.parent().map(fs::canonicalize), at.file_name()) {
+            (Some(Ok(dir)), Some(name)) => dir.join(name),
+            _ => plain(&at),
+        };
+        let next = fs::read_link(&here);
+        let dir = here.parent().unwrap_or(Path::new("/")).to_path_buf();
+        out.push(here);
+        let Ok(to) = next else { break };
+        at = dir.join(to);
+    }
+    out
+}
+
+/// What these files take in, and what that takes in, to the end.
+fn follow(root: &Path, home: &Path, mut todo: Vec<PathBuf>, w: &mut Watched) -> Result<(), String> {
+    const MOST: u64 = 16 * 1024 * 1024;
+    let mut seen = BTreeSet::new();
+    while let Some(file) = todo.pop() {
+        if !seen.insert(file.clone()) || !fs::metadata(&file).is_ok_and(|m| m.is_file()) {
+            continue;
+        }
+        let much = || format!("{} takes in too much to look through", file.display());
+        if seen.len() > 20_000 || fs::metadata(&file).is_ok_and(|m| m.len() > MOST) {
+            return Err(much());
+        }
+        let text = fs::read(&file).map_err(|e| format!("{} can't be read: {e}", file.display()))?;
+        for name in taken_in(&String::from_utf8_lossy(&text)) {
+            let places = match name.strip_prefix("~/") {
+                Some(rest) => vec![home.join(rest)],
+                None => {
+                    let real = fs::canonicalize(&file).unwrap_or_else(|_| file.clone());
+                    [file.parent(), real.parent(), Some(root)]
+                        .into_iter()
+                        .flatten()
+                        .map(|d| d.join(&name))
+                        .collect()
+                }
             };
-            let next = match fs::canonicalize(dir) {
-                Ok(d) => d.join(name),
-                Err(_) => plain(&next),
-            };
-            let Ok(rel) = next.strip_prefix(root) else {
-                break;
-            };
-            w.behind.insert(rel.to_string_lossy().into_owned());
-            at = next;
+            for place in places {
+                // `@folder` takes nothing in, and would stand for all that is in it
+                if fs::metadata(&place).is_ok_and(|m| m.is_dir()) {
+                    continue;
+                }
+                let t = trail(&place);
+                w.add(root, &t);
+                todo.extend(t.last().cloned());
+            }
         }
     }
-    Ok(w)
+    Ok(())
+}
+
+/// Every `@path` in a text, with and without the marks that may end a sentence or a quote.
+fn taken_in(text: &str) -> BTreeSet<String> {
+    let mut out = BTreeSet::new();
+    for (i, _) in text.match_indices('@') {
+        let (mut name, mut it) = (String::new(), text[i + 1..].chars().peekable());
+        let quote = it.next_if(|c| matches!(c, '"' | '\'' | '<'));
+        while let Some(c) = it.next() {
+            match c {
+                '\\' if it.peek() == Some(&' ') => name.extend(it.next()),
+                '"' | '\'' | '>' if quote.is_some() => break,
+                c if c.is_whitespace() && (quote.is_none() || c == '\n') => break,
+                c => name.push(c),
+            }
+        }
+        let short =
+            name.trim_end_matches(|c: char| c.is_ascii_punctuation() && c != '/' && c != '_');
+        let cut = name
+            .split(['#', '`', ')', ']', ',', ';'])
+            .next()
+            .unwrap_or("");
+        out.extend(
+            [name.as_str(), short, cut]
+                .into_iter()
+                .filter(|n| !n.is_empty())
+                .map(str::to_string),
+        );
+    }
+    out
 }
 
 /// The same in the folders above the project, up to your home folder: AI tools look there as well.
@@ -475,8 +602,9 @@ pub fn by_itself_above(root: &Path, home: &Path) -> Option<String> {
     root.ancestors()
         .skip(1)
         .take_while(|d| d.starts_with(home) && *d != home)
-        .flat_map(|d| BY_THEMSELVES.iter().map(move |n| d.join(n)))
-        .find(|p| fs::symlink_metadata(p).is_ok())
+        .flat_map(|d| fs::read_dir(d).into_iter().flatten().flatten())
+        .find(|e| acts_by_itself(&e.file_name().to_string_lossy().to_lowercase()))
+        .map(|e| e.path())
         .map(|p| p.display().to_string())
 }
 
@@ -496,6 +624,12 @@ fn plain(p: &Path) -> PathBuf {
 }
 
 impl Watched {
+    fn add(&mut self, root: &Path, places: &[PathBuf]) {
+        for rel in places.iter().filter_map(|p| p.strip_prefix(root).ok()) {
+            self.behind.insert(rel.to_string_lossy().into_owned());
+        }
+    }
+
     /// Is this file, or a folder it is in, behind one of those links? Or does one lead to somewhere below it?
     pub fn leads_to(&self, path: &str) -> bool {
         self.behind.iter().any(|b| {
@@ -615,10 +749,64 @@ mod tests {
         for p in ["lib", "lib/inner", "lib/a"] {
             let was = fs::metadata(t.join(p)).unwrap().permissions();
             fs::set_permissions(t.join(p), fs::Permissions::from_mode(0o000)).unwrap();
-            assert!(check_tree(&t).is_err() && watch(&t).is_err(), "{p}");
+            assert!(check_tree(&t).is_err() && watch(&t, &t).is_err(), "{p}");
             fs::set_permissions(t.join(p), was).unwrap();
         }
         fs::remove_dir_all(t).unwrap();
+    }
+
+    #[test]
+    fn what_files_for_ais_take_in() {
+        let t = scratch("told");
+        let root = t.join("code/shop");
+        fs::create_dir_all(root.join("docs/in")).unwrap();
+        fs::create_dir_all(root.join("src")).unwrap();
+        for (f, text) in [
+            ("CLAUDE.md", "See @docs/style.md, `@docs/b.md` and @docs/with\\ space.md.\n@src me@example.test @~/mine.md"),
+            ("docs/style.md", "@in/deep.txt\n@CLAUDE.md"),
+            ("docs/in/deep.txt", "@./link"),
+            ("README.md", "@docs/not.md"),
+        ] {
+            fs::write(root.join(f), text).unwrap();
+        }
+        std::os::unix::fs::symlink("end.txt", root.join("docs/in/link")).unwrap();
+        fs::write(t.join("mine.md"), "@code/shop/docs/mine.md").unwrap();
+        fs::write(t.join("code/AGENTS.md"), "@shop/docs/above.md").unwrap();
+        let w = watch(&root, &t).unwrap();
+        for yes in [
+            "style.md",
+            "b.md",
+            "with space.md",
+            "in/deep.txt",
+            "in/link",
+            "in/end.txt",
+            "mine.md",
+            "above.md",
+        ] {
+            assert!(w.leads_to(&format!("docs/{yes}")), "{yes} {:?}", w.behind);
+        }
+        for no in ["docs/not.md", "src/main.rs", "README.md"] {
+            assert!(!w.leads_to(no), "{no} {:?}", w.behind);
+        }
+        fs::remove_dir_all(t).unwrap();
+    }
+
+    #[test]
+    fn what_acts_by_itself() {
+        for yes in [
+            "mise.local.toml",
+            ".mise.toml",
+            "mise.dev.toml",
+            "lefthook-local.yml",
+            ".lefthook.yaml",
+            ".vimrc",
+            ".kiro",
+            ".vscode",
+            ".claude",
+        ] {
+            assert!(acts_by_itself(yes) && can_run(yes), "{yes}");
+        }
+        assert!(!acts_by_itself("misery.toml") && !acts_by_itself("readme.md"));
     }
 
     #[test]
@@ -627,13 +815,13 @@ mod tests {
         fs::create_dir_all(t.join("a/b")).unwrap();
         fs::create_dir_all(t.join("node_modules/x/.claude")).unwrap();
         fs::write(t.join("a/b/plain.txt"), "").unwrap();
-        assert_eq!(watch(&t), Ok(Watched::default()));
+        assert_eq!(watch(&t, &t), Ok(Watched::default()));
         let link = |to: &str, at: &str| std::os::unix::fs::symlink(to, t.join(at)).unwrap();
         link("a/b/one", "Makefile");
         link("../a/b/../c/two", "a/.envrc");
         link("a/b", ".github");
         link("a/plain", "notes");
-        let w = watch(&t).unwrap();
+        let w = watch(&t, &t).unwrap();
         assert_eq!(w.by_itself.as_deref(), Some("a/.envrc"));
         for (p, yes) in [
             ("a/b/one", true),
