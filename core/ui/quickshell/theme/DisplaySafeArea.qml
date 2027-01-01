@@ -102,7 +102,13 @@ Singleton {
     readonly property var now: sa.trying || sa.saved
     readonly property bool on: sa.now.enabled
     readonly property bool marked: sa.saved.dead_zones.length > 0
-    readonly property var part: sa.measure(sa.now)
+    // What is up now has to be reachable whole, so what is broken is kept off it altogether, if enough is left. Set by
+    // phone-session.qml: "patch" for pages with a button everywhere, "spot" where a button must never fail
+    property string reach: ""
+    // How much of the screen that is about, from the bottom up; 0 is all of it. What is broken above it is no reason
+    // to give anything up
+    property int reachTall: 0
+    readonly property var part: sa.measure(sa.now, sa.reach, sa.reachTall)
     readonly property int top: sa.part.insets.top
     readonly property int bottom: sa.part.insets.bottom
     readonly property int left: sa.part.insets.left
@@ -112,14 +118,23 @@ Singleton {
     // Too low for a layout made for a whole phone
     readonly property bool low: sa.partH < 760
 
-    function measure(area) {
+    // What is broken inside a clear area is black (`patches`), and everything else of the screen stays in use. With
+    // `reach`, or when a patch lies where pages have their header or their buttons, it is a part without it
+    function measure(area, reach, tall) {
         const whole = { x: 0, y: 0, width: sa.screenW, height: sa.screenH, insets: { top: 0, bottom: 0, left: 0, right: 0 }, kept: [], clamped: false };
         if (!area.enabled) return whole;
         const fitted = GesturePhysics.fittedTo(sa.screenW, sa.screenH, area);
         let p = fitted ? GesturePhysics.computeHealthyViewport(sa.screenW, sa.screenH, fitted) : { clamped: true };
-        // The phone's pages know how to keep clear of a line and a spot, not of a larger patch: Answer or a PIN key
-        // could lie under it. Until they do, a patch means living in the good part
-        if (!p.clamped && p.kept.some(k => k.kind === "patch")) p = GesturePhysics.computeHealthyViewport(sa.screenW, sa.screenH, Object.assign({}, fitted, { choice: "beside" }));
+        const onBars = k => k.round.y < p.y + Theme.phoneBarH + 64 || k.round.y + k.round.height > p.y + p.height - Theme.phoneNavH - 72;
+        // In a low part pages are laid out another way, with buttons at the top too
+        const from = tall > 0 && p.height >= 760 ? p.y + p.height - tall : 0, near = k => k.round.y + k.round.height > from;
+        const asks = reach && p.kept.some(k => near(k) && (k.kind === "patch" || (reach === "spot" && k.kind === "spot"))) ? reach : "";
+        const want = asks || (!p.clamped && p.kept.some(k => k.kind === "patch" && onBars(k)) ? "patch" : "");
+        if (!p.clamped && want !== "" && p.kept.some(k => k.kind === "patch" || k.kind === "spot")) {
+            const q = GesturePhysics.computeHealthyViewport(sa.screenW, sa.screenH, Object.assign({}, fitted, { reach: want }));
+            const less = q.clamped && want === "spot" ? GesturePhysics.computeHealthyViewport(sa.screenW, sa.screenH, Object.assign({}, fitted, { reach: "patch" })) : q;
+            if (!less.clamped) p = less;
+        }
         return p.clamped ? Object.assign(whole, { clamped: true }) : p;
     }
 
@@ -132,13 +147,29 @@ Singleton {
     // A line in the upper or lower third: pages keep to the bigger side, from here down or up to here
     readonly property int skipTop: sa.line && sa.lineEnd < sa.partH * 0.35 ? sa.lineEnd : 0
     readonly property int skipBottom: sa.line && sa.lineTop > sa.partH * 0.65 ? sa.partH - sa.lineTop : 0
-    // Where something `tall` high that wants to be at `y` goes, from `least` to `most`: there, or just past the line,
-    // whichever way is nearer and has room
+    // What is black inside the part, by piece: { kind, round, rects }, on the screen
+    readonly property var pieces: {
+        const out = [];
+        for (let i = 0; i < sa.part.kept.length; i++) {
+            const k = sa.part.kept[i];
+            if (!out[k.piece]) out[k.piece] = { kind: k.kind, round: k.round, rects: [] };
+            out[k.piece].rects.push({ x: k.x, y: k.y, width: k.width, height: k.height });
+        }
+        return out;
+    }
+    // Lines and patches as bands across the part, with some room round them: { from, to }
+    readonly property var bands: sa.pieces.filter(p => p.kind === "line" || p.kind === "patch").map(p => ({ from: p.round.y - sa.top - sa.lineRoom, to: p.round.y + p.round.height - sa.top + sa.lineRoom }))
+    // Where something `tall` high that wants to be at `y` goes, from `least` to `most`: there, or just past a line or
+    // patch, whichever way is nearer and has room
     function beside(y, tall, least, most) {
-        if (!sa.line || y >= sa.lineEnd || y + tall <= sa.lineTop) return y;
-        const over = sa.lineTop - tall, under = sa.lineEnd;
-        const fitsOver = over >= least, fitsUnder = under + tall <= most;
-        return fitsOver && (!fitsUnder || y - over < under - y) ? over : fitsUnder ? under : y;
+        const free = v => v === y || (v >= least && v + tall <= most), hit = v => sa.bands.some(b => v < b.to && v + tall > b.from);
+        if (!hit(y)) return y;
+        let best = y, far = Infinity;
+        for (let i = 0; i < sa.bands.length; i++) {
+            const ways = [sa.bands[i].to, sa.bands[i].from - tall];
+            for (let w = 0; w < 2; w++) if (free(ways[w]) && !hit(ways[w]) && Math.abs(ways[w] - y) < far) { best = ways[w]; far = Math.abs(ways[w] - y); }
+        }
+        return best;
     }
     // The same for a small window that lies over others, and small spots count too
     function clearOf(x, y, wide, tall) {
@@ -147,7 +178,7 @@ Singleton {
         return y;
     }
 
-    // One press, from the pull-down or a side button. With nothing marked yet: the bottom half is the bad one
+    // One press. With nothing marked yet, which only the side buttons ask for: the bottom half is the bad one
     function flip() {
         sa.trying = null;
         const n = Object.assign({}, sa.saved, { enabled: !sa.saved.enabled });

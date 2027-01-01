@@ -111,8 +111,12 @@ Rectangle {
     }
     onIntoChanged: { kbd.reset(); kbd.take(); }
     onKindChanged: { kbd.reset(); kbd.take(); }
-    onVisibleChanged: { kbd.letGo(); toolRepeat.stop(); kbd.ctrl = false; kbd.alt = false; if (kbd.visible) { kbd.look(); kbd.reset(); kbd.take(); } else if (!kbd.apps && kbd.linked) kbd.tell({ op: "away" }); }
-    Component.onCompleted: { kbd.look(); kbd.reset(); }
+    // See Theme.keysUp. The one under apps is the session's own to know
+    property bool counted: false
+    function count(up) { if (up !== kbd.counted && !kbd.apps) { kbd.counted = up; Theme.keysUp += up ? 1 : -1; } }
+    Component.onDestruction: kbd.count(false)
+    onVisibleChanged: { kbd.count(kbd.visible); kbd.letGo(); toolRepeat.stop(); kbd.ctrl = false; kbd.alt = false; if (kbd.visible) { kbd.look(); kbd.reset(); kbd.take(); } else if (!kbd.apps && kbd.linked) kbd.tell({ op: "away" }); }
+    Component.onCompleted: { kbd.count(kbd.visible); kbd.look(); kbd.reset(); }
     // A fresh box: the page that suits it, and no shift left from the last one
     function reset() {
         kbd.over = -1;
