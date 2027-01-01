@@ -659,7 +659,7 @@ Rectangle {
             height: width
             radius: width / 2
             color: Theme.onRed
-            Behavior on width { NumberAnimation { duration: 90 } }
+            Behavior on width { NumberAnimation { duration: Theme.fast } }
         }
         Text {
             objectName: "keyboard-heard"
