@@ -185,7 +185,8 @@ fn flow(how: &str, lines: bool, mic: bool) -> io::Result<()> {
             }
         });
     }
-    let sender = thread::spawn(move || -> io::Result<()> {
+    let end = to.try_clone()?;
+    let send = move || -> io::Result<()> {
         let mut to: UnixStream = to;
         // 80 ms at a time
         let mut b = vec![0; listen::BLOCK * 8];
@@ -213,6 +214,14 @@ fn flow(how: &str, lines: bool, mic: bool) -> io::Result<()> {
                 };
             }
         }
+    };
+    let sender = thread::spawn(move || {
+        let r = send();
+        if r.is_err() {
+            // No sound, or nobody reads what is said: the other side needn't wait for more
+            let _ = end.shutdown(std::net::Shutdown::Both);
+        }
+        r
     });
     let mut fine = false;
     for line in back.lines().map_while(Result::ok) {

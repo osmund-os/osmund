@@ -601,6 +601,24 @@ impl Typist {
     }
 
     /// Text put in whole: from the clipboard, a code from a message, an emoji. Nothing in it is learned.
+    /// The box has shown what was typed, or is one of our own, so it doesn't hide it
+    pub fn proven(&self) -> bool {
+        self.shows && !self.field.private
+    }
+
+    /// Words from voice typing, with a space between them and a word before them
+    pub fn speak(&mut self, text: &str) -> Vec<Act> {
+        let word = text.starts_with(|c: char| c.is_alphanumeric());
+        let after = self
+            .before
+            .ends_with(|c: char| !c.is_whitespace() && !"([{\u{201c}\u{2018}/@#".contains(c));
+        if word && after {
+            self.put(&format!(" {text}"))
+        } else {
+            self.put(text)
+        }
+    }
+
     pub fn put(&mut self, text: &str) -> Vec<Act> {
         self.settle();
         vec![self.edit("", text)]
