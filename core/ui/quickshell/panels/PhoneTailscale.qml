@@ -25,17 +25,16 @@ Rectangle {
         ts.chosen = peer.dns; ts.projects = []; ts.projectNote = "Looking for projects…";
         askProc.running = false;
         askProc.about = peer.dns;
-        askProc.command = [ts.helper, "dev", "projects", peer.dns];
+        askProc.command = ["sh", "-c", "exec \"$0\" dev projects \"$1\" 2>&1", ts.helper, peer.dns];
         askProc.running = true;
     }
     Process {
         id: askProc
         property string about: ""
         stdout: StdioCollector { id: askOut }
-        stderr: StdioCollector { id: askErr }
         onExited: (code, status) => {
             if (askProc.about !== ts.chosen) return;
-            const why = askErr.text;
+            const why = askOut.text;
             // Only names that can be nothing but a name go on to a terminal
             ts.projects = code === 0 ? askOut.text.split("\n").filter(n => /^[A-Za-z0-9_][A-Za-z0-9._-]{0,99}$/.test(n)) : [];
             ts.projectNote = ts.projects.length > 0 ? "" : code === 0 || why.indexOf("nothing is shared") >= 0 ? "No projects are shared with this phone. On that computer, run:\nosmund-headless dev share <folder> --with " + ts.ownName
@@ -172,7 +171,7 @@ Rectangle {
                                 ObButton { semanticId: "send-file"; width: more.width; height: 48; text: "Send a file"; onClicked: ts.sendFile() }
                             }
                             Rectangle { visible: index > 0; x: 44; width: parent.width - 44; height: 1; color: Theme.c.border }
-                            Rectangle { x: 20; anchors.verticalCenter: parent.verticalCenter; width: 10; height: 10; radius: 5; color: modelData.online ? Theme.c.green : Theme.c.border }
+                            Rectangle { x: 20; y: 27; width: 10; height: 10; radius: 5; color: modelData.online ? Theme.c.green : Theme.c.border }
                             Text { x: 44; y: 12; width: parent.width - 60; text: modelData.name; color: Theme.c.fg; font.family: Theme.font; font.pixelSize: 16; font.weight: Font.Medium; elide: Text.ElideRight }
                             Text { x: 44; y: 35; width: parent.width - 60; text: modelData.ip + (modelData.os !== "" ? " · " + modelData.os : ""); color: Theme.c.muted; font.family: Theme.mono; font.pixelSize: Theme.text; elide: Text.ElideRight }
                         }
