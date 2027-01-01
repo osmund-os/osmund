@@ -5,7 +5,7 @@ VoxCeleb2-dev. Model and toolkit Apache-2.0; VoxCeleb is CC BY 4.0 "for commerci
 purposes" (attribution in the model folder's NOTICE). ~50-100 ms for a 2-3 s phrase on 2 CPU
 threads (chosen over ResNet34-LM, which is ~3x slower at the same accuracy on our check).
 Installed by `obuntu-model-fetch speaker` into
-    ~/.local/share/obuntu/models/speaker/   or   /usr/share/obuntu/models/speaker/
+    ~/.local/share/obuntu/models/speaker/   or   /usr/share/osmund/models/speaker/
 (or $OBUNTU_SPEAKER_MODEL = a .onnx file). Runs with onnxruntime when it is importable
 (the voice venv has it: faster-whisper needs it). No model or no onnxruntime: the
 feature is simply off and Obuntu Voice works as before.
@@ -28,7 +28,7 @@ MIN_SECONDS = 0.8           # shorter phrases are not identified (the session's 
 MAX_SECONDS = 8.0           # longer phrases: the middle 8 s is plenty and keeps it fast
 MODEL_DIRS = (
     pathlib.Path(os.environ.get("XDG_DATA_HOME", str(pathlib.Path.home() / ".local/share"))) / "obuntu/models/speaker",
-    pathlib.Path("/usr/share/obuntu/models/speaker"),
+    pathlib.Path("/usr/share/osmund/models/speaker"),
 )
 MODEL_NAME = "WeSpeaker CAM++ (VoxCeleb2)"
 THREADS = max(1, min(2, int(os.environ.get("OBUNTU_SPEAKER_THREADS", "2") or 2)))   # never more than 2 cores

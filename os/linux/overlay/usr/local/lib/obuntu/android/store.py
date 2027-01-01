@@ -41,11 +41,11 @@ def _default_https_opener(req, timeout: int = 60):
 
 
 def _store_catalog_files() -> list[pathlib.Path]:
-    files = [core.sysp("/usr/share/obuntu/android/stores.json")]
+    files = [core.sysp("/usr/share/osmund/android/stores.json")]
     repo_fallback = pathlib.Path(__file__).resolve().parents[4] / "share" / "obuntu" / "android" / "stores.json"
     if not files[0].exists() and repo_fallback.exists():
         files = [repo_fallback]
-    extra_dir = core.sysp("/etc/obuntu/android/stores.d")
+    extra_dir = core.sysp("/etc/osmund/android/stores.d")
     if extra_dir.is_dir():
         files += sorted(extra_dir.glob("*.json"))
     return files

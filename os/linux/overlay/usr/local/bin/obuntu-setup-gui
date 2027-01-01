@@ -23,7 +23,7 @@ import sys
 
 for _lib in (
     pathlib.Path(__file__).resolve().parent.parent / "lib" / "obuntu",
-    pathlib.Path("/usr/local/lib/obuntu"),
+    pathlib.Path("/usr/local/lib/osmund"),
 ):
     if (_lib / "installer" / "setup_backend.py").is_file():
         # The copy next to this program wins, also when it is on the path already

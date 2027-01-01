@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Obuntu One-Time First-Boot Readiness Checklist (runs once per user on first graphical login)
 set -euo pipefail
-source /usr/local/lib/obuntu/sh/common.sh
+source /usr/local/lib/osmund/sh/common.sh
 
 # Open the (client-side) "I just installed Obuntu" share card in the browser
 share_card() {
@@ -52,7 +52,7 @@ sleep 1.5
 
 # Installed next to Windows (iso/installer/dual-boot-menu.sh leaves this file): how to start it.
 windows_note() {
-  local f="${OBUNTU_DUAL_BOOT_FILE:-/etc/obuntu/dual-boot}"
+  local f="${OBUNTU_DUAL_BOOT_FILE:-/etc/osmund/dual-boot}"
   [[ -r "$f" ]] || return 0
   if grep -qx 'menu=ok' "$f"; then
     printf '%s' "Windows is still here. Pick it in the menu when the computer starts, or use Restart into Windows in the power menu."

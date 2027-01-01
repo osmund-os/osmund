@@ -6,7 +6,7 @@ and builds the command line. It only answers when it is confident, the action is
 every slot was understood -- anything else returns None and the existing rules / AI handle it.
 
 Experimental. Model bundle (s1.int8.onnx, tokenizer.json, labels.json, actions.jsonl) is looked up in
-$OBUNTU_S1_DIR, ~/.local/share/obuntu/models/s1, /usr/share/obuntu/models/s1. Missing binary or model
+$OBUNTU_S1_DIR, ~/.local/share/obuntu/models/s1, /usr/share/osmund/models/s1. Missing binary or model
 = feature off, nothing else changes.
 """
 from __future__ import annotations
@@ -41,7 +41,7 @@ def model_dirs() -> list[pathlib.Path]:
     if os.environ.get("OBUNTU_S1_DIR"):
         out.append(pathlib.Path(os.environ["OBUNTU_S1_DIR"]))
     out.append(pathlib.Path.home() / ".local/share/obuntu/models/s1")
-    out.append(pathlib.Path("/usr/share/obuntu/models/s1"))
+    out.append(pathlib.Path("/usr/share/osmund/models/s1"))
     return out
 
 

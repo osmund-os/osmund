@@ -38,7 +38,7 @@ def _ensure_lib_on_path() -> None:
     """The broker runs as `python3 -I secret_vault.py`: isolated mode leaves the script's directory off sys.path
     (and ignores PYTHON* variables), so sibling modules such as lockstate would not import. Add only the fixed,
     code-derived lib dir (never anything from the environment)."""
-    for d in (pathlib.Path(__file__).resolve().parent.parent, pathlib.Path("/usr/local/lib/obuntu")):
+    for d in (pathlib.Path(__file__).resolve().parent.parent, pathlib.Path("/usr/local/lib/osmund")):
         if (d / "lockstate.py").is_file():
             if str(d) not in sys.path:
                 sys.path.append(d.as_posix())

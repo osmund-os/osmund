@@ -21,12 +21,12 @@ import shutil
 import subprocess
 import sys
 
-sys.path.insert(0, "/usr/local/lib/obuntu")
+sys.path.insert(0, "/usr/local/lib/osmund")
 from desktop import appearance as ap  # noqa: E402
 
 HOME = pathlib.Path.home()
 USER_DIR = pathlib.Path(os.environ.get("XDG_PICTURES_DIR") or HOME / "Pictures") / "Wallpapers"
-THEMES_DIRS = (pathlib.Path("/usr/share/obuntu/themes"), ap.OB_CFG / "themes")
+THEMES_DIRS = (pathlib.Path("/usr/share/osmund/themes"), ap.OB_CFG / "themes")
 CUR_THEME = ap.STATE_DIR / "current-theme"
 
 

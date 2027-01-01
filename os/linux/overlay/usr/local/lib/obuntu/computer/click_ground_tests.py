@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Offline tests for click grounding (computer.click_ground) and the post-click check in the Pilot loop.
 
-Run:  python3 /usr/local/lib/obuntu/computer/click_ground_tests.py
+Run:  python3 /usr/local/lib/osmund/computer/click_ground_tests.py
 Synthetic screen states and a fake actuator: no screen capture, no input, no network.
 """
 from __future__ import annotations

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Offline tests for ai.usage + ai.orchestrator (synthetic data only).
 
-Run:  python3 /usr/local/lib/obuntu/ai/usage_tests.py
+Run:  python3 /usr/local/lib/osmund/ai/usage_tests.py
 Uses a throwaway HOME/XDG dirs; never reads real logs, never calls a provider.
 """
 from __future__ import annotations

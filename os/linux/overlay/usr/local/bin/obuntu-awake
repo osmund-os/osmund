@@ -19,7 +19,7 @@
 #   obuntu-awake status [--short]   Print current Keep-Awake state
 #   obuntu-awake menu               Interactive Fuzzel / terminal manager
 set -euo pipefail
-source /usr/local/lib/obuntu/sh/common.sh
+source /usr/local/lib/osmund/sh/common.sh
 
 CFG_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/obuntu"
 APPS_FILE="${CFG_DIR}/keep-awake-apps.conf"
@@ -206,7 +206,7 @@ sync_inhibit() {
 lock_is_managed() {
   if [[ "$(command -v obuntu-idle-lock 2>/dev/null || true)" == "/usr/local/bin/obuntu-idle-lock" ]]; then
     [[ -e /etc/systemd/logind.conf.d/50-obuntu-policy.conf ]] && return 0
-    [[ -r /etc/obuntu/managed/hypridle.conf ]] && grep -qE '^[[:space:]]*listener' /etc/obuntu/managed/hypridle.conf && return 0
+    [[ -r /etc/osmund/managed/hypridle.conf ]] && grep -qE '^[[:space:]]*listener' /etc/osmund/managed/hypridle.conf && return 0
     return 1
   fi
   obuntu-idle-lock managed >/dev/null 2>&1

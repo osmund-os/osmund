@@ -47,7 +47,7 @@ grep -Fqx 'SuccessExitStatus=1' "$ROOT/overlay/etc/systemd/user/xdg-desktop-port
 # 3. Verify instant-update unattended-upgrade dpkg lock deferral
 WRAPPER="$ROOT/overlay/usr/local/lib/obuntu/sh/run-unattended-upgrade.sh"
 bash -n "$WRAPPER"
-grep -Fqx 'ExecStart=/usr/local/lib/obuntu/sh/run-unattended-upgrade.sh' \
+grep -Fqx 'ExecStart=/usr/local/lib/osmund/sh/run-unattended-upgrade.sh' \
   "$ROOT/overlay/etc/systemd/system/obuntu-instant-update.service"
 
 mkdir -p "$T/dpkg"

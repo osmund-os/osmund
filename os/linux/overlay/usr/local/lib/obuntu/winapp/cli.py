@@ -518,7 +518,7 @@ def root_install(pkgs: list[str]) -> int:
     if os.geteuid() != 0 or not pkgs or not set(pkgs) <= allowed:
         return fail("Not allowed.", 2)
     if _enterprise_profile():
-        cat = core.read_json(pathlib.Path("/usr/share/obuntu/catalogue/approved-packages.json"), {})
+        cat = core.read_json(pathlib.Path("/usr/share/osmund/catalogue/approved-packages.json"), {})
         ok = {p.get("name") for p in cat.get("packages", [])}
         if not set(pkgs) <= ok:
             return fail("This computer only installs approved software. Ask your administrator to approve: " + ", ".join(sorted(set(pkgs) - ok)), 3)
@@ -528,7 +528,7 @@ def root_install(pkgs: list[str]) -> int:
 
 def _enterprise_profile() -> bool:
     try:
-        p = pathlib.Path("/etc/obuntu/profile").read_text().strip()
+        p = pathlib.Path("/etc/osmund/profile").read_text().strip()
     except OSError:
         return True
     return p in ("enterprise", "ubuntu-ceplus")

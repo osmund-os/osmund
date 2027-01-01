@@ -3,7 +3,7 @@
 and plans, slot limits, handoff on limits, context swaps, pin, stop, sandbox diff/apply,
 the JSON contract and watch.
 
-Run:  python3 /usr/local/lib/obuntu/ai/tasks/tasks_tests.py
+Run:  python3 /usr/local/lib/osmund/ai/tasks/tasks_tests.py
 Uses a throwaway HOME and stub `claude` / `codex` / `gemini` / `agy` CLIs on PATH; never
 runs a real AI CLI and never touches the network.
 """

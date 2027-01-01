@@ -160,10 +160,10 @@ def web_root() -> pathlib.Path:
     env = os.environ.get("OBUNTU_PHONE_WEB")
     if env:
         return pathlib.Path(env)
-    for p in (pathlib.Path("/usr/share/obuntu/phone"), pathlib.Path(__file__).resolve().parents[3] / "share" / "obuntu" / "phone"):
+    for p in (pathlib.Path("/usr/share/osmund/phone"), pathlib.Path(__file__).resolve().parents[3] / "share" / "obuntu" / "phone"):
         if p.is_dir():
             return p
-    return pathlib.Path("/usr/share/obuntu/phone")
+    return pathlib.Path("/usr/share/osmund/phone")
 
 
 def _json(status: int, obj: Any) -> tuple[int, dict[str, str], bytes]:

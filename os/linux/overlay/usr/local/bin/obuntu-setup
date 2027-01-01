@@ -2,7 +2,7 @@
 # Complete Obuntu Setup Hub (Defaults, Plugins, Security, Privacy, Git, Config,
 # Keyboard, Input, Region, Network + Tailscale/DNS/Hostname/Wi-Fi QR, Audio, BT, Display, Power)
 set -euo pipefail
-source /usr/local/lib/obuntu/sh/common.sh
+source /usr/local/lib/osmund/sh/common.sh
 
 mod="${1:-menu}"
 
@@ -289,7 +289,7 @@ EOF
     gui_edit_config "Foot config" "${XDG_CONFIG_HOME:-$HOME/.config}/foot/foot.ini"
     ;;
   ai-policy)
-    pol="${OBUNTU_AI_POLICY_FILE:-/etc/obuntu/ai-policy.toml}"
+    pol="${OBUNTU_AI_POLICY_FILE:-/etc/osmund/ai-policy.toml}"
     if gui; then
       sp="$(python3 - "$pol" <<'PY'
 import json, pathlib, sys

@@ -22,7 +22,7 @@ backed up in a receipt, restorable with `obuntu-policy rollback`):
     /etc/udev/rules.d/72-obuntu-permissions.rules   camera / microphone kernel access rules (strips uaccess, invokes media-acl)
     /etc/systemd/system/obuntu-media-acl.service    oneshot helper applying per-role POSIX ACLs to camera/microphone nodes
     /etc/systemd/system/obuntu-media-acl.path       watches /run/systemd/seats for login, logout, and VT switches
-    /etc/obuntu/managed/permissions.json            the effective table, read by Obuntu tools and the Organisation card
+    /etc/osmund/managed/permissions.json            the effective table, read by Obuntu tools and the Organisation card
 Screen sharing, AI and the phone companion per role are enforced by Obuntu's own tools reading permissions.json
 (see narrow_ai / allowed); camera and microphone per role are enforced at the Linux kernel via udev + POSIX ACLs.
 
@@ -54,7 +54,7 @@ RDP_PAM = "/etc/pam.d/obuntu-rdp-access"
 UDEV = "/etc/udev/rules.d/72-obuntu-permissions.rules"
 MEDIA_SERVICE = "/etc/systemd/system/obuntu-media-acl.service"
 MEDIA_PATH = "/etc/systemd/system/obuntu-media-acl.path"
-EFFECTIVE = "/etc/obuntu/managed/permissions.json"
+EFFECTIVE = "/etc/osmund/managed/permissions.json"
 FILES = (SUDOERS, POLKIT, SSHD, RDP_PAM, UDEV, MEDIA_SERVICE, MEDIA_PATH, EFFECTIVE)
 
 MEDIA_CAPS = ("camera", "microphone")
