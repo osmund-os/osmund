@@ -47,4 +47,20 @@ Rust: `osmund_core::ScreenDamageFile` reads and writes the file, and `good_part`
 
 Any other implementation has to pass `core/crates/osmund-core/tests/screen-damage-cases.json`. A case without `screen` is a phone of 480 by 1040.
 
-**Count the margins once.** Either the compositor takes them off the area it gives to bars and windows, or the bar adds them itself. Not both.
+## Count the margins once
+
+| Compositor | Bars and docks | Windows over the whole screen (`ExclusionMode.Ignore`) |
+|---|---|---|
+| Hyprland | the compositor moves them | add the margins themselves |
+| `osmund-wm` today | the compositor moves them | add the margins themselves |
+| `osmund-wm` with `goodPart` in `j/monitors` | nobody: the screen is the good part | nobody |
+| `"applied_by": "system"` in the screen's `displays` entry | nobody: the screen is the good part | nobody |
+| Sway (the phone), Windows | add the margins themselves | add the margins themselves |
+
+`applied_by` is for a system that can shrink the picture itself. Whoever does that writes the field once the smaller picture is really there, and removes it before going back; without it the shell adds the margins.
+
+In QML that is `DisplaySafeArea.barInsetsFor` for a bar and `insetsFor` for the rest. Measured on Hyprland 0.53.3: with 150 reserved on the left, a bar without a margin is at 150, and one with a margin of 150 is at 300.
+
+A compositor that cuts the screen itself rounds the good part inwards to whole physical pixels, gives `kept` from the top left of the good part, and keeps the last good state when the file can't be read.
+
+`touch_works` lets two swipes on the black part through: up for home and sideways for back. Never taps, and never while locked.
