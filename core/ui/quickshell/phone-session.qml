@@ -15,7 +15,7 @@ ShellRoot {
     id: root
     property bool locked: Quickshell.env("OSMUND_PHONE_VIEW") !== "home"
     property bool screenOff: false
-    property string panel: ""          // menu | apps | recents | shade | settings | dialer | messages | contacts | ai | camera | clock | files | tailscale | about | calculator | notes | calendar
+    property string panel: ""          // menu | apps | recents | shade | settings | dialer | messages | contacts | ai | camera | clock | files | tailscale | about | calculator | notes | calendar | photos | weather
     property string timeText: Qt.formatTime(new Date(), "HH:mm")
     property string wifiText: "Offline"
     property int buttonSeq: -1
@@ -181,7 +181,7 @@ ShellRoot {
     }
     // Bindings go through this: set once the object is whole, or they would never see it change
     property var comms: null
-    Component.onCompleted: { Theme.keys = typist; Theme.words = reader; root.comms = link; root.alarms = bells; root.assist = helper; root.getter = getting; root.hearBells(); }
+    Component.onCompleted: { Theme.keys = typist; Theme.words = reader; root.comms = link; root.alarms = bells; root.assist = helper; root.getter = getting; root.hearBells(); Everyday.awake = root.lookedAt; }
 
     // Alarms and timers. One that rings has the whole screen, on the lock screen too, and lights a dark
     // one. During a call it is a small card, so the call can still be ended.
@@ -279,9 +279,11 @@ ShellRoot {
     function closeAssist() { answerPicker.end(); assistantSheet.about = ""; root.assistOpen = false; helper.close(); }
     // ---- The everyday apps. One of them is there at a time, made when it is opened and kept until another is: every
     // page that is there takes room in our engine, which has a limit, and time at the start, which nobody has
-    readonly property var everydayApps: ["calculator", "notes", "calendar"]
+    readonly property var everydayApps: ["calculator", "notes", "calendar", "photos", "weather"]
     readonly property bool everydayShown: root.everydayApps.indexOf(root.panel) >= 0
     property string everydayPage: ""
+    readonly property bool lookedAt: !root.locked && !root.screenOff
+    onLookedAtChanged: Everyday.awake = root.lookedAt
     property var everydayNext: null    // what to do in it once it is there
     onPanelChanged: if (root.everydayShown && root.everydayPage !== root.panel) everydaySoon.restart()
     // The one before sees that it is hidden, and keeps what was written, before it goes
@@ -289,7 +291,9 @@ ShellRoot {
     Timer { id: everydaySoon; interval: 10; onTriggered: if (root.everydayShown && root.everydayPage !== root.panel) { if (root.everydayPage === "") root.everydayPage = root.panel; else { root.everydayPage = ""; everydaySoon.restart(); } } }
     Component { id: calculatorPage; PhoneCalculator {} }
     Component { id: notesPage; PhoneNotes {} }
+    Component { id: weatherPage; PhoneWeather {} }
     Component { id: calendarPage; PhoneCalendar {} }
+    Component { id: photosPage; PhonePhotos { onOpenLink: url => root.openLink(url); onAppOpened: root.panel = "" } }
     function openEveryday(id, what) {
         root.everydayNext = { page: id, what: what };
         root.panel = id;
@@ -995,7 +999,7 @@ ShellRoot {
             visible: root.everydayShown && root.everydayPage === root.panel
             anchors.fill: parent
             active: root.everydayPage !== ""
-            sourceComponent: ({ calculator: calculatorPage, notes: notesPage, calendar: calendarPage })[root.everydayPage] || null
+            sourceComponent: ({ calculator: calculatorPage, notes: notesPage, calendar: calendarPage, photos: photosPage, weather: weatherPage })[root.everydayPage] || null
             onLoaded: root.everydayReady()
         }
         PhoneCamera { visible: root.panel === "camera"; anchors.fill: parent; anchors.bottomMargin: 0; onCloseRequested: root.panel = "" }

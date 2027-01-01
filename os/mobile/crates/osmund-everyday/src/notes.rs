@@ -301,6 +301,7 @@ mod tests {
         let p = Places {
             home: d.path().into(),
             data: d.path().join("data/osmund"),
+            cache: d.path().join("cache"),
         };
         (d, p)
     }

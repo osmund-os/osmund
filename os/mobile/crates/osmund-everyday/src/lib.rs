@@ -9,5 +9,6 @@ pub mod days;
 pub mod files;
 pub mod ics;
 pub mod notes;
+pub mod weather;
 
 pub use osmund_clock::{said, Problem, Result};

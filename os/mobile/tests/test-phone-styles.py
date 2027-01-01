@@ -265,22 +265,22 @@ def sizes_and_screens(style, finger, call, until, free):
     call("size", str(next(n for n in range(12) if call("size", str(n)).startswith(usual.split(",")[0]))))
     call("size", "keep")
     assert call("size", "") == usual.split(",")[0] and names() == all_there, f"{style}: and back: {call('size', '')}"
-    # A new screen, gone when it's left empty and there to stay with something on it
+    # A new screen, gone when it's left empty and there to stay with something on it. The everyday apps have the second
     hold()
     call("pick", "screen")
-    says("a new screen", "page 2 of 2")
+    says("a new screen", "page 3 of 3")
     call("widget", "battery")
-    says("a widget on it", "widget:Battery@1,0,0 1x1", "page 2 of 2")
+    says("a widget on it", "widget:Battery@2,0,0 1x1", "page 3 of 3")
     hold_at = cell(style, columns - 1, 3)
     finger.pick_up(*hold_at)
     finger.button(False)
     until("its menu", lambda t, d, m: m.startswith("Add apps"))
     call("pick", "screens")
-    assert call("screens", "") == "screen 2 of 2"
+    assert call("screens", "") == "screen 3 of 3"
     call("screens", "remove")
-    assert call("screens", "") == "screen 2 of 2, asking", f"{style}: a screen with something on it has to be asked about"
+    assert call("screens", "") == "screen 3 of 3, asking", f"{style}: a screen with something on it has to be asked about"
     call("screens", "sure")
-    says("the screen is gone", "page 1 of 1")
+    says("the screen is gone", "page 2 of 2")
     call("back")
     assert names() == all_there, f"{style}: the screens lost something: {names()}"
 

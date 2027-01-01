@@ -477,8 +477,9 @@ impl Data {
                 .iter()
                 .any(|o| (o.kind, o.id) == (Kind::Reminder, r.id))
         };
-        let (busy, was): (Vec<_>, Vec<_>) =
-            was.into_iter().partition(|r| r.snoozed.is_some() || rings(r));
+        let (busy, was): (Vec<_>, Vec<_>) = was
+            .into_iter()
+            .partition(|r| r.snoozed.is_some() || rings(r));
         let mut all = busy;
         for (key, at, label) in list.into_iter().take(MOST_REMINDERS) {
             if all.iter().any(|r| r.key == key && r.at == at) {

@@ -43,8 +43,10 @@ Item {
     ].concat(home.everyday)
     // These start on the second screen of home, and never take the place of what people had on the first
     readonly property var everyday: [
+        { id: "photos", name: "Photos", glyph: "photos" },
         { id: "calendar", name: "Calendar", glyph: "calendar" },
         { id: "notes", name: "Notes", glyph: "note" },
+        { id: "weather", name: "Weather", glyph: "suncloud" },
         { id: "calculator", name: "Calculator", glyph: "calculator" }
     ]
     // OSmund's own apps first, then every installed Linux app
@@ -79,9 +81,11 @@ Item {
             home.cameDone = true;
             let had = [];
             try { had = JSON.parse(came.text()); } catch (e) {}
-            if (had.indexOf("ai") >= 0) return;
-            if (grid.changed && !grid.isOnHome("ai")) grid.addApp("ai");
-            came.setText(JSON.stringify(had.concat(["ai"])));
+            const fresh = ["ai"].concat(home.everyday.map(a => a.id)).filter(id => had.indexOf(id) < 0);
+            if (fresh.length === 0) return;
+            // Without room on home an app is still in the list of all apps
+            if (grid.changed) for (const id of fresh) if (!grid.isOnHome(id)) grid.addApp(id);
+            came.setText(JSON.stringify(had.concat(fresh)));
         }
     }
     property bool cameDone: false

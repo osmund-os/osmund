@@ -7,9 +7,10 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
+import { execFileSync } from "node:child_process";
 import { Phone, sleep, which } from "./lib/phone-rig.mjs";
 
-const [shell, everyday] = process.argv.slice(2).map(f => path.resolve(f));
+const [shell, everyday, files, flea] = process.argv.slice(2).map(f => path.resolve(f));
 const sway = process.env.SWAY || which("sway");
 if (!shell || !everyday || !sway) { console.log("SKIP: the everyday apps need osmund-shell, osmund-everyday and sway"); process.exit(0); }
 const HALF = JSON.stringify({ schema_version: "1.0.0", displays: [{ output: "DSI-1", enabled: true, insets: {}, dead_zones: [{ x: 0, y: 520, width: 480, height: 520 }] }] });
@@ -222,7 +223,7 @@ apps.calendar = async style => {
     assert.match(mine, /RRULE:FREQ=WEEKLY\r\n/);
     assert.match(mine, /TRIGGER:-PT30M\r\n/);
     assert.ok(mine.includes("DTSTART;TZID=") || /DTSTART:\d+T\d+Z/.test(mine), mine);
-    assert.ok(clock().reminders.some(r => r.label.startsWith("choir") || r.label.startsWith("Choir")), "the clock knows");
+    await p.until(() => { try { return clock().reminders.some(r => /^choir/i.test(r.label)); } catch { return false; } }, "the clock knows");
     // Only this one goes, and comes back
     await p.tap("show-month");
     await p.says("hoir");
@@ -235,6 +236,131 @@ apps.calendar = async style => {
     assert.match(file(all().find(n => /^choir/i.test(n))), /EXDATE/);
     await p.tap("toast-undo");
     await p.until(() => !file(all().find(n => /^choir/i.test(n))).includes("EXDATE"), "it is back");
+  } finally { p.stop(); }
+};
+
+apps.photos = async style => {
+  if (!files || !flea) { console.log("SKIP: Photos needs osmund-files and flea"); return; }
+  // Five thousand of them over three years, two that are large, and a video as the phone's camera makes them
+  const many = 5000, src = fs.mkdtempSync("/tmp/odmg-src-");
+  const ff = (...a) => execFileSync("ffmpeg", ["-v", "error", "-y", ...a]);
+  ff("-f", "lavfi", "-i", "testsrc2=s=320x240:r=50", "-frames:v", "60", src + "/s%03d.jpg");
+  ff("-f", "lavfi", "-i", "gradients=s=4000x3000:c0=0x3a5bd9:c1=0xf2c063:x0=0:y0=0:x1=4000:y1=3000", "-frames:v", "1", src + "/wide.jpg");
+  ff("-f", "lavfi", "-i", "gradients=s=3000x4000:c0=0x2e5e4e:c1=0xd8e8c5:x0=0:y0=0:x1=3000:y1=4000", "-frames:v", "1", src + "/tall.jpg");
+  ff("-f", "lavfi", "-i", "testsrc=s=640x480:r=15", "-frames:v", "30", "-c:v", "mjpeg", src + "/film.avi");
+  const p = await phone(style, "photos", { env: { OSMUND_FILES_HELPER: files, OSMUND_FLEA: flea } });
+  const at = path.join(p.dir, "Pictures/OSmund"), two = n => String(n).padStart(2, "0");
+  try {
+    fs.mkdirSync(at, { recursive: true });
+    for (let i = 0; i < many; i++) { const d = new Date(Date.UTC(2026, 11, 20) - i * 5.2 * 36e5); fs.copyFileSync(`${src}/s${String(i % 60 + 1).padStart(3, "0")}.jpg`, `${at}/IMG_${d.getUTCFullYear()}${two(d.getUTCMonth() + 1)}${two(d.getUTCDate())}_${two(d.getUTCHours())}${two(d.getUTCMinutes())}${two(i % 60)}.jpg`); }
+    const count = fs.readdirSync(at).length;
+    fs.copyFileSync(src + "/wide.jpg", at + "/IMG_20270101_090000.jpg");
+    fs.copyFileSync(src + "/tall.jpg", at + "/IMG_20270101_080000.jpg");
+    fs.copyFileSync(src + "/film.avi", at + "/VID_20270101_070000.avi");
+    const t = Date.now();
+    p.call("go", "photos");
+    await p.says("1 January 2027, 09:00");
+    console.log(`     ${style}: ${count + 3} pictures listed in ${Date.now() - t} ms`);
+    const kept = () => { try { return fs.readdirSync(p.dir + "/.cache/osmund/files").length; } catch { return 0; } };
+    await p.until(() => kept() >= 30, "small pictures are made", 20000);
+    await sleep(900);
+    assert.ok(kept() < 60, "only for what is on the screen: " + kept());
+    p.shot("months");
+    // A long way down, and only what it stops at is decoded
+    for (let i = 0; i < 6; i++) await p.finger.swipe(200, 850, 200, 250);
+    const before = kept();
+    await p.until(() => kept() > before + 20, "where it stopped is made", 20000);
+    await sleep(1500);
+    assert.ok(kept() < 160, "not what was passed by: " + kept());
+    p.shot("further");
+    for (let i = 0; i < 9; i++) await p.finger.swipe(200, 250, 200, 900);
+    await p.says("1 January 2027, 09:00");
+    await sleep(900);
+    await p.tap("photo-0");
+    await p.sees("view-crop");
+    await sleep(1500);
+    p.shot("one");
+    // Two taps, the second one held and slid down: bigger by as much as the finger says
+    await p.finger.tap(240, 500);
+    p.finger.button(true); for (let k = 1; k <= 8; k++) { await sleep(20); p.finger.move(240, 500 + k * 22); } p.finger.button(false);
+    await sleep(1500);
+    p.shot("bigger");
+    await p.sees("file-view");
+    await p.finger.tap(240, 500); await sleep(60); await p.finger.tap(240, 500);
+    await sleep(500);
+    await p.finger.swipe(400, 500, 80, 510);
+    await p.says("1 January 2027, 08:00");
+    // Turned and cut, into a copy
+    await sleep(1200);
+    await p.tap("view-crop");
+    await p.sees("edit-turn");
+    await p.tap("edit-turn");
+    const f = await p.sees("crop-finger");
+    await p.finger.swipe(f.x + f.w / 2 - 60, f.y + f.h / 2 - 60, f.x + f.w / 2 - 60, f.y + f.h / 2 - 60);
+    await sleep(2500);
+    p.shot("turned");
+    await p.tap("edit-save");
+    await p.until(() => fs.existsSync(at + "/IMG_20270101_080000 edited.jpg"), "a copy", 20000);
+    const size = execFileSync("ffprobe", ["-v", "error", "-show_entries", "stream=width,height", "-of", "csv=p=0", at + "/IMG_20270101_080000 edited.jpg"]).toString().trim();
+    assert.equal(size, "4000,3000");
+    // Two picked and deleted, and back
+    await p.sees("photo-1");
+    await sleep(800);
+    const n = p.node("photo-0");
+    p.finger.move(n.x + 50, n.y + 50); await sleep(60); p.finger.button(true); await sleep(900); p.finger.button(false);
+    await p.tap("photo-1");
+    await p.says("2 selected");
+    p.shot("picked");
+    await p.tap("photos-delete");
+    await p.until(() => !fs.existsSync(at + "/IMG_20270101_090000.jpg"), "gone");
+    await p.tap("toast-undo");
+    await p.until(() => fs.existsSync(at + "/IMG_20270101_090000.jpg"), "back");
+  } finally { p.stop(); fs.rmSync(src, { recursive: true, force: true }); }
+};
+
+apps.weather = async style => {
+  // A curl that only writes down that it was asked
+  const p = await phone(style, "weather", { files: { "bin/curl": "#!/bin/sh\necho asked >> @DIR@/curl\nexit 1\n" }, env: { OSMUND_WEATHER_SOURCE: "@DIR@/none.json" } });
+  try {
+    p.call("go", "weather");
+    await p.tap("entry-Town or village");
+    await p.type("whitby");
+    await p.sees("row-found-1");
+    p.shot("finding");
+    const at = p.nodes().find(n => n.id.startsWith("row-found") && /North Yorkshire/.test(n.name));
+    await p.finger.tap(at.x + 200, at.y + 30);
+    await p.says("This weather is made up");
+    await p.sees("day-3");
+    await sleep(500);
+    p.shot("weather");
+    const h = await p.sees("hours-finger");
+    await p.finger.swipe(h.x + 380, h.y + 70, h.x + 60, h.y + 70);
+    await sleep(600);
+    p.shot("later");
+    await p.tap("weather-places");
+    await p.sees("row-place-0");
+    const kept = JSON.parse(fs.readFileSync(p.dir + "/.local/share/osmund/weather.json", "utf8"));
+    assert.deepEqual(kept.places.map(x => x.name), ["Whitby"]);
+    assert.ok(!fs.existsSync(p.dir + "/curl"), "nobody was asked");
+  } finally { p.stop(); }
+};
+
+// Half a screen: every page has its buttons in the good half, with the keyboard up too
+apps.half = async style => {
+  const day = ymd(0), p = await phone(style, "pages", { safe: HALF, env: files && flea ? { OSMUND_FILES_HELPER: files, OSMUND_FLEA: flea } : {}, files: {
+    ".local/share/osmund/weather.json": JSON.stringify({ places: [{ id: "53.80,-1.55", name: "Leeds" }] }),
+    "Documents/Notes/Shopping.md": "Shopping\n- [ ] Milk\n- [x] Eggs\n",
+    "Documents/Calendar/Bins.ics": ics([`UID:3\r\nSUMMARY:Bins\r\nDTSTART;VALUE=DATE:${day}`]) } });
+  // What scrolls can be lower; what is fixed can't
+  const inside = (what, ids) => { for (const id of ids) { const n = p.node(id); assert.ok(n, `${what}: no ${id}`); assert.ok(n.y >= 0 && n.y + n.h <= 520 && n.x >= 0 && n.x + n.w <= 480, `${what}: ${id} at ${n.x},${n.y} ${n.w}x${n.h}`); assert.ok(id.startsWith("key-") || n.w >= 44 && n.h >= 44, `${what}: ${id} is small`); } };
+  try {
+    p.call("go", "notes"); await p.sees("row-Shopping.md"); inside("notes", ["note-new", "entry-Search notes"]); p.shot("notes");
+    await p.tap("row-Shopping.md"); await p.sees("note-line-2"); await p.tap("note-line-1"); await p.sees("key-space"); await sleep(600); inside("writing", ["note-back", "note-tick", "note-more", "key-enter"]); p.shot("writing");
+    p.call("go", "calendar"); await p.says("Bins"); inside("calendar", ["event-new", "show-week", "dates-menu"]); p.shot("calendar");
+    await p.tap("show-week"); await sleep(900); p.shot("week");
+    await p.tap("event-new"); await p.sees("key-space"); await sleep(500); inside("new event", ["event-cancel", "event-save", "key-enter"]); p.shot("event");
+    p.call("go", "weather"); await p.says("made up"); await sleep(500); inside("weather", ["weather-again"]); p.shot("weather");
+    p.call("go", "photos"); await p.sees("phone-photos"); await sleep(900); p.shot("photos");
   } finally { p.stop(); }
 };
 

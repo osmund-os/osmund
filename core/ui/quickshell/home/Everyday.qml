@@ -10,6 +10,7 @@ Singleton {
     id: days
     readonly property string helper: Quickshell.env("OSMUND_EVERYDAY_HELPER") || "/usr/lib/osmund/everyday"
     property bool there: false
+    property bool awake: true          // the screen is on and the phone unlocked: someone can see it
     property int notes: 0              // counts the changes
     property int dates: 0
     signal noteMoved(string from, string to)

@@ -25,5 +25,7 @@ Jordan's list, in the order we work on it. Nothing is merged before it has run o
 | Fingerprint | Offline work done. The last step can't be undone and needs Jordan's yes |
 | eSIM, 5G, 4G and Wi-Fi calling | Not started; Lebara's network refuses 4G calling on this SIM |
 | Updates, backup, app store | Not started |
-| Weather, calendar, notes, calculator, maps, photos | Not started |
+| Calculator, notes, calendar, photos, weather | Built in `feat/mobile-everyday-apps`, tried only in sealed tests on a computer: EVERYDAY.md. Weather is made up until Jordan chooses a source: WEATHER.md. Still to do: playing the camera's own videos, two fingers in our engine |
+| Maps | Not started |
+| Room in our engine | It stops at 16,384 items without a word, and the phone's pages were at 14,700. Now 13,050 (1 January 2027). The limit should go up, and say so when it is reached |
 | Distance sensor, auto-rotate, GPS, NFC | Not started |

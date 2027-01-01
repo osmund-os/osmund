@@ -33,8 +33,8 @@ pub const HELP: &str = "Alarms, timers, a stopwatch and world times for OSmund's
 /// The names of a command's arguments on the command line, or `None` for a command that isn't one.
 pub fn arguments(cmd: &str) -> Option<&'static [&'static str]> {
     Some(match cmd {
-        "status" | "hush" | "cities" | "reminders" | "sound-stop" | "missed-seen" | "stopwatch-start"
-        | "stopwatch-stop" | "stopwatch-lap" | "stopwatch-reset" => &[],
+        "status" | "hush" | "cities" | "reminders" | "sound-stop" | "missed-seen"
+        | "stopwatch-start" | "stopwatch-stop" | "stopwatch-lap" | "stopwatch-reset" => &[],
         "alarm-save" => &["time", "days", "label"],
         "alarm-set" => &["id", "on"],
         "alarm-delete" | "timer-pause" | "timer-resume" | "timer-reset" | "timer-delete" => &["id"],

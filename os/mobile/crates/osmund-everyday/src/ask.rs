@@ -12,6 +12,7 @@ use crate::calc::{is_sum, work, Last};
 use crate::calendar;
 use crate::files;
 use crate::notes;
+use crate::weather;
 use crate::{said, Result};
 
 /// Where things are kept.
@@ -21,6 +22,8 @@ pub struct Places {
     pub home: PathBuf,
     /// What the apps keep for themselves
     pub data: PathBuf,
+    /// What can be fetched again
+    pub cache: PathBuf,
 }
 
 impl Places {
@@ -35,6 +38,9 @@ impl Places {
             data: var("XDG_DATA_HOME")
                 .unwrap_or_else(|| home.join(".local/share"))
                 .join("osmund"),
+            cache: var("XDG_CACHE_HOME")
+                .unwrap_or_else(|| home.join(".cache"))
+                .join("osmund/everyday"),
             home,
         }
     }
@@ -63,6 +69,7 @@ pub fn answer(q: &Value, places: &Places) -> Value {
     let done = match q["app"].as_str() {
         Some("calc") => calc(q, places),
         Some("calendar") => calendar::answer(q, places),
+        Some("weather") => weather::answer(q, places),
         Some("notes") => notes::answer(q, places),
         _ => said("That is not something the phone does"),
     };
