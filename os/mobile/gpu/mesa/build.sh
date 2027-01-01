@@ -35,22 +35,20 @@ in_image() {
 }
 
 # Everything but the one driver is off. No LLVM: the system's Mesa stays for drawing on the processor.
-options="-Db_ndebug=true -Dgallium-drivers=panfrost -Dvulkan-drivers= -Dplatforms=wayland
-  -Dglx=disabled -Dglvnd=enabled -Degl=enabled -Dgbm=enabled -Dgles1=disabled -Dgles2=enabled -Dopengl=true
+options="-Db_ndebug=true -Dgallium-drivers=panfrost -Dvulkan-drivers= -Dplatforms=wayland \
+  -Dglx=disabled -Dglvnd=enabled -Degl=enabled -Dgbm=enabled -Dgles1=disabled -Dgles2=enabled -Dopengl=true \
   -Dgallium-va=disabled -Dvalgrind=disabled -Dlibunwind=disabled -Dlmsensors=disabled -Dtools=drm-shim"
 
 # The compiler for the driver's own small programs runs on the PC, once and briefly, so it is built fast and not good
 if [ ! -e "$work/tools/bin/panfrost_compile" ]; then
-  # shellcheck disable=SC2086
-  in_image "[ -e tools/build.ninja ] || meson setup tools src $(echo $options) -Dbuildtype=plain -Dllvm=enabled -Dmesa-clc=enabled -Dprecomp-compiler=enabled
+  in_image "[ -e tools/build.ninja ] || meson setup tools src $options -Dbuildtype=plain -Dllvm=enabled -Dmesa-clc=enabled -Dprecomp-compiler=enabled
     ninja -C tools -j$jobs src/compiler/clc/mesa_clc src/compiler/spirv/vtn_bindgen2 src/panfrost/clc/panfrost_compile
     mkdir -p tools/bin
     cp tools/src/compiler/clc/mesa_clc tools/src/compiler/spirv/vtn_bindgen2 tools/src/panfrost/clc/panfrost_compile tools/bin/"
 fi
 
-# shellcheck disable=SC2086
 in_image "export PATH=/work/tools/bin:\$PATH
-  [ -e arm64/build.ninja ] || meson setup arm64 src --cross-file /recipe/arm64.ini --prefix $prefix --libdir lib $(echo $options) \
+  [ -e arm64/build.ninja ] || meson setup arm64 src --cross-file /recipe/arm64.ini --prefix $prefix --libdir lib $options \
     -Dbuildtype=release -Doptimization=2 -Dllvm=disabled -Dmesa-clc=system -Dprecomp-compiler=system
   ninja -C arm64 -j$jobs
   rm -rf out && DESTDIR=/work/out meson install -C arm64 --no-rebuild --strip >/dev/null"
