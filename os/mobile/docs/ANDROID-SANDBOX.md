@@ -322,11 +322,11 @@ Android. All 27 checks pass.
 
 **The install service:** unit and service tests, with broken and hostile APKs.
 
-**Real Android, on a PC:** started in 54 to 79 s when the PC was quiet and in about 110 s when it was busy. Two real apps were installed
+**Real Android, on a PC:** started in 54 to 79 s when the PC was quiet and in 110 to 200 s when it was very busy. Two real apps were installed
 through our service:
 
 - **Fossify Notes:** its window appeared in about 0.6 s. It draws, takes touch and typing ("£5, café" too), and was uninstalled.
-- **FOSS Browser:** opens, draws and takes touch. BROWSERSTATE
+- **FOSS Browser:** opens, draws and takes touch. It loaded and showed a web page from a test server.
 
 **Internet, in the same run:** the browser's user reached a test server by name and by number. Switched off, it reached neither, and switched
 on again it did. The notes app, which doesn't ask for internet, and Android's own system user reached nothing. The browser's user couldn't
@@ -334,7 +334,9 @@ reach the phone itself, and root inside Android couldn't change the network. The
 
 **A fault this found:** once the network belonged to the phone, our own commands could no longer go into the running container, so the
 service never saw that Android was ready. That is fixed and has a check now. Opening an app while Android was still off failed
-too; that is fixed as well.
+too, and after Android's system had crashed no app could be opened at all. Both are fixed: the request now waits. After a crash made on
+purpose the next request was accepted after 37 s. Android then reported the app on
+screen 7 s later; our own picture was taken just before that.
 
 **The broker:** unit tests for every rule in the table above.
 

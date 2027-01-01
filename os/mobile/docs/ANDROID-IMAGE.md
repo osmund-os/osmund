@@ -55,6 +55,7 @@ limit of $60.
    | No Bluetooth, Wi-Fi, NFC, USB, telephony, dialler, messages, `rild` | They belong to the phone | yes, by feature list |
    | Storage from our file server instead of Android's own | Our rules for files | not yet |
    | Our agent instead of a launcher, with permission questions sent to us | Our windows and questions | windows yes, questions not yet |
+   | Android's own time limits tripled | On a busy PC its watchdog took a slow start for a hang, and restarted its system | yes |
    | Graphics: Google's software drawing first, Mesa for the Mali later | No GPU yet | software yes |
    | Time zone, languages and a smaller set of built-in apps | Size | no |
 
