@@ -168,19 +168,20 @@ const GRAVE: [&str; 42] = [
     "unlock",
 ];
 
+pub(crate) fn has_grave_word(s: &str) -> bool {
+    s.to_lowercase()
+        .split(|c: char| !c.is_alphanumeric())
+        .any(|w| {
+            GRAVE.contains(&w)
+                || GRAVE.iter().any(|g| {
+                    w.strip_prefix(g)
+                        .is_some_and(|r| ["s", "d", "ed", "ing"].contains(&r))
+                })
+        })
+}
+
 fn is_grave(c: &Control) -> bool {
-    let words = |s: &str| {
-        s.to_lowercase()
-            .split(|c: char| !c.is_alphanumeric())
-            .any(|w| {
-                GRAVE.contains(&w)
-                    || GRAVE.iter().any(|g| {
-                        w.strip_prefix(g)
-                            .is_some_and(|r| ["s", "d", "ed", "ing"].contains(&r))
-                    })
-            })
-    };
-    words(&c.name) || words(&c.id)
+    has_grave_word(&c.name) || has_grave_word(&c.id)
 }
 
 /// Controls of OSmund's own shell that only show something else. By the shell's own names for them, never
@@ -385,6 +386,7 @@ pub fn describe(step: &Step) -> String {
             A::Home => "Go home".into(),
             A::Back => "Go back".into(),
             A::ReadScreen => "Read the screen".into(),
+            A::UseApps => "Use your apps".into(),
             A::Tap(n) => format!("Tap {n}"),
             A::Type { into, .. } => format!("Type in {into}"),
             A::Scroll { down } => format!("Scroll {}", if *down { "down" } else { "up" }),

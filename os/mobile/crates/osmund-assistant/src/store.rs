@@ -87,6 +87,8 @@ pub struct Settings {
     pub computer_model: String,
     /// The AI may be told what is on the screen
     pub screen: bool,
+    /// It may use other apps: off, names (it is told what they say), or pictures (and may see them)
+    pub apps: String,
     /// off, computer, or the name of an engine in /usr/lib/osmund/speech
     pub speech: String,
     pub speech_computer: String,
@@ -108,6 +110,7 @@ impl Default for Settings {
             computer: String::new(),
             computer_model: String::new(),
             screen: false,
+            apps: "off".into(),
             speech: "off".into(),
             speech_computer: String::new(),
         }
@@ -140,6 +143,7 @@ impl Settings {
                 self.computer_model = v
             }
             "screen" => self.screen = value == true,
+            "apps" if ["off", "names", "pictures"].contains(&v.as_str()) => self.apps = v,
             "speech" if v == "off" || v == "computer" || engines.contains(&v) => self.speech = v,
             _ => return said("That is not a choice there is"),
         }

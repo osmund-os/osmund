@@ -16,6 +16,7 @@ pub mod gate;
 pub mod grammar;
 pub mod hands;
 pub mod mind;
+pub mod pilot;
 pub mod run;
 pub mod screen;
 pub mod service;

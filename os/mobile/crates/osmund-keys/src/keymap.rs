@@ -55,7 +55,7 @@ const KEYS: [(u32, char, char); 48] = [
     (57, ' ', ' '),
 ];
 
-const NAMED: [(&str, u32, &str); 14] = [
+const NAMED: [(&str, u32, &str); 16] = [
     ("esc", 1, "Escape"),
     ("erase", 14, "BackSpace"),
     ("tab", 15, "Tab, ISO_Left_Tab"),
@@ -70,6 +70,10 @@ const NAMED: [(&str, u32, &str); 14] = [
     ("pagedown", 109, "Next"),
     ("delete", 111, "Delete"),
     ("space", 57, "space"),
+    // For the assistant. The first means nothing to any program, but Firefox looks up at it; the second has
+    // OSmund's terminal say what it shows (foot.ini)
+    ("nothing", 240, "VoidSymbol"),
+    ("look", 241, "XF86LaunchF"),
 ];
 
 /// The first spare key, and how many there are

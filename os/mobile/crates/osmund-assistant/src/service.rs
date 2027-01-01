@@ -1,6 +1,8 @@
 //! The service: one at a time, it hears a request, understands it, asks where it must, does it, and keeps
 //! the state file the shell shows. The shell and the buttons talk to it over a socket only its owner can open.
 
+mod using;
+
 use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::os::unix::fs::PermissionsExt;
@@ -49,6 +51,7 @@ struct Shown {
     cards: u64,
     locked: bool,
     settings: Settings,
+    using: using::Using,
 }
 
 pub struct Service {
@@ -120,15 +123,21 @@ impl Service {
         self.shown.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
+    fn note(&self, kind: &str, words: &str) {
+        note(&self.p, kind, words);
+    }
+
     fn picture(&self, s: &Shown) -> Value {
-        json!({
+        let mut v = json!({
             "phase": s.phase, "words": s.words, "answer": s.answer, "sign": s.sign, "problem": s.problem,
             "working": s.working, "away": s.away, "level": (s.level * 100.0).round() / 100.0,
             "card": s.card.as_ref().map(|(id, c, _)| { let mut v = c.picture(); v["id"] = json!(id); v }),
             "settings": s.settings, "engines": ears::engines(&self.p),
             "key": store::key(&self.p).is_some(), "claude": mind::claude(&self.p).is_some(),
             "models": MODELS.iter().map(|m| json!({"id": m.0, "name": m.1})).collect::<Vec<_>>(),
-        })
+        });
+        s.using.tell(&mut v);
+        v
     }
 
     fn tell(&self, s: &Shown) {
@@ -164,6 +173,7 @@ impl Service {
         s.working = false;
         s.away = false;
         s.sign.clear();
+        s.using = using::Using::default();
         s.level = 0.0;
         if !matches!(was, "idle" | "done") {
             note(&self.p, "stop", words);
@@ -413,6 +423,11 @@ impl Service {
                         r.say
                     }))
                 }
+                Ok(Some(Action::UseApps)) if s.apps == "off" => {
+                    json!({"problem": "The user has not allowed apps to be used. It is a choice in Settings, Assistant"})
+                }
+                // With the person's own words, not the AI's
+                Ok(Some(Action::UseApps)) => return self.use_apps(work, text),
                 Ok(Some(Action::ReadScreen)) if !s.screen => {
                     json!({"problem": "The user has not allowed the screen to be read. It is a switch in Settings, Assistant"})
                 }
@@ -548,15 +563,35 @@ impl Service {
         Ok(())
     }
 
+    fn use_now(self: &Arc<Self>, text: &str) -> Result<()> {
+        let text = one_line(text, 1000);
+        if text.is_empty() {
+            return said("Say or type something first");
+        }
+        let work = self.begin("acting", &text);
+        let me = self.clone();
+        thread::spawn(move || {
+            note(&me.p, "heard", &text);
+            let r = me.use_apps(&work, &text);
+            me.end(&work, r);
+        });
+        Ok(())
+    }
+
     // ---- Requests
 
     fn request(self: &Arc<Self>, q: &Value) -> Result<Value> {
+        if let Some(r) = self.request_apps(q) {
+            return r;
+        }
         match q["cmd"].as_str().unwrap_or("") {
             "status" => return Ok(self.picture(&self.lock())),
             "say" => self.say(
                 q["text"].as_str().unwrap_or(""),
                 q["about"].as_str().unwrap_or(""),
             )?,
+            // Straight to using apps, for whoever knows already that this is what is wanted
+            "use" => self.use_now(q["text"].as_str().unwrap_or(""))?,
             "listen" => self.listen()?,
             "listen-end" => self.finish.store(true, Ordering::SeqCst),
             "stop" => self.stop(STOPPED),
@@ -587,10 +622,6 @@ impl Service {
                     "setting",
                     &format!("{name}: {}", q["value"].to_string().trim_matches('"')),
                 );
-                if name == "screen" {
-                    let on = s.settings.screen;
-                    thread::spawn(move || screen::wake_apps(on));
-                }
             }
             "key" => {
                 self.stop("A setting changed, so I stopped");
@@ -690,15 +721,18 @@ pub fn serve(p: Places) -> Result<()> {
         return said("The assistant's socket can't be made");
     };
     let _ = fs::set_permissions(&socket, fs::Permissions::from_mode(0o600));
-    // A recording that a crash left behind
-    let _ = fs::remove_file(p.runtime.join("assistant-speech.wav"));
+    // What a crash left behind: a recording, a request
+    for name in [
+        "assistant-speech.wav",
+        "assistant-request.json",
+        "assistant-terminal",
+    ] {
+        let _ = fs::remove_file(p.runtime.join(name));
+    }
     let me = Service::new(p);
     {
         let s = me.lock();
         me.tell(&s);
-        if s.settings.screen {
-            thread::spawn(|| screen::wake_apps(true));
-        }
     }
     for s in l.incoming().flatten() {
         let me = me.clone();
