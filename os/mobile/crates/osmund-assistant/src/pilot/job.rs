@@ -50,6 +50,8 @@ struct Job<'a> {
     now: Now,
     /// The screen the AI was given last. Its numbers are the ones the AI means, however often we looked since
     told: Seen,
+    /// The app and the page that were read before, and had all their words
+    known: (String, String),
     /// The last picture the AI was given, and how to read places in it
     given: Option<(Scale, Rect, Picture)>,
     typed: Vec<(String, String)>,
@@ -125,6 +127,7 @@ pub(super) fn run(task: &Task, t: &Tools) -> Result<End> {
         eyes: Eyes::open().ok(),
         now: Now::default(),
         told: Seen::default(),
+        known: Default::default(),
         given: None,
         typed: Vec::new(),
         mine: Vec::new(),
@@ -501,14 +504,24 @@ impl Job<'_> {
         };
         // A page says nothing for a moment after it opens, or after the app began to speak
         let end = Instant::now() + Duration::from_secs(6);
+        let mut last: Option<Vec<eyes::Line>> = None;
         loop {
             let seen = eyes.read(&who, f.rect, whole);
-            let ready = seen.as_ref().is_ok_and(|s| !browser || page_is_there(s));
+            let ready = seen.as_ref().is_ok_and(|s| {
+                // Firefox names the buttons of a page before its words. So a page that is new to us counts only once
+                // two looks at it agree
+                let same = last.as_ref() == Some(&s.lines);
+                let known = self.known == (who.clone(), s.address.clone());
+                !browser || page_is_there(s) && (known || same)
+            });
             if ready || Instant::now() > end || self.t.work.stopped() {
+                let seen = seen.unwrap_or_default();
+                self.known = (who.clone(), seen.address.clone());
                 self.now.who = who;
-                return Ok(seen.unwrap_or_default());
+                return Ok(seen);
             }
-            std::thread::sleep(Duration::from_millis(120));
+            last = seen.ok().map(|s| s.lines);
+            std::thread::sleep(Duration::from_millis(200));
         }
     }
 
