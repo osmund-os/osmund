@@ -120,8 +120,11 @@ is shown on the screen.
 Stop at the first step that doesn't say PASSED. Keep `/var/log/osmund-gpu` and, if the phone restarted by itself,
 `/sys/fs/pstore`: the last line that starts with `osmund-gpu:` is what it was doing.
 
-Tried on a PC: the pictures on the processor, the order of the steps and all refusals on a pretend phone, and the arm64
-build against Mesa's pretend chip, which says it is a G78 but computes nothing. `share` has never run at all.
+Tried on a PC: the pictures on the processor, and the order of the steps and all refusals on a pretend phone
+(`tests/test-gpu-check.sh`). `gpu/mesa/test.sh` runs the arm64 build against Mesa's pretend chip, which says it is a G78
+but computes nothing: our Mesa accepts it, and each step that needs a result notices that there is none. Mesa's list of
+jobs shows that `look` sends none, and that the optimisation is off unless asked for. `share` and `load` have never run
+with our Mesa, and no real chip has been used.
 
 ## 4. What comes after
 
