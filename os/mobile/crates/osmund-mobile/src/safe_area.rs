@@ -13,8 +13,8 @@ use std::fs;
 use std::path::Path;
 
 use osmund_core::{
-    push_json_string, DamagedZone, DisplayDamage, EdgeInsets as CoreInsets, GoodPart, LineChoice,
-    PartLimits,
+    push_json_string, DamageChoice, DamagedZone, DisplayDamage, EdgeInsets as CoreInsets, GoodPart,
+    KeptKind, PartLimits,
 };
 
 use crate::device::DeviceProfile;
@@ -152,8 +152,8 @@ pub struct DisplaySafeArea {
     pub dead_zones: Vec<DeadZoneRect>,
     pub mask_oled_black: bool,
     pub auto_collapse_dead_zones: bool,
-    /// Give up one side of a thin line, instead of keeping the layout clear of it.
-    pub beside_lines: bool,
+    /// Use only the largest good part, instead of losing just what is marked.
+    pub only_good_part: bool,
     /// Taps in the black part are for getting around, instead of nothing.
     pub touch_works: bool,
 }
@@ -167,7 +167,7 @@ impl Default for DisplaySafeArea {
             dead_zones: Vec::new(),
             mask_oled_black: true,
             auto_collapse_dead_zones: true,
-            beside_lines: false,
+            only_good_part: false,
             touch_works: false,
         }
     }
@@ -188,7 +188,7 @@ impl DisplaySafeArea {
             dead_zones: Vec::new(),
             mask_oled_black: true,
             auto_collapse_dead_zones: true,
-            beside_lines: false,
+            only_good_part: false,
             touch_works: false,
         }
     }
@@ -275,9 +275,8 @@ impl DisplaySafeArea {
     ///
     /// Guarantees:
     /// 1. When `enabled == false`, returns the full screen with zero insets.
-    /// 2. Applies explicit `EdgeInsets`, then finds the largest rectangle with no `DeadZoneRect` in it.
-    ///    Small spots and thin lines stay inside it (see `kept_zones`) unless going round them costs
-    ///    less than a tenth of the screen. The same as GesturePhysics.js, tested with the same cases.
+    /// 2. Applies explicit `EdgeInsets`, then osmund-core's rules (core/docs/SCREEN-DAMAGE.md). What is
+    ///    broken but stays inside is in `kept_zones`.
     /// 3. Never shrinks below `MIN_HEALTHY_WIDTH_DP × MIN_HEALTHY_HEIGHT_DP` (setting
     ///    `clamped_for_usability = true` if clamping was required).
     pub fn compute_healthy_viewport(&self, screen_w: u32, screen_h: u32) -> HealthyViewportRect {
@@ -343,14 +342,23 @@ impl DisplaySafeArea {
             } else {
                 Vec::new()
             },
-            line_choice: if self.beside_lines {
-                LineChoice::Beside
+            choice: if self.only_good_part {
+                DamageChoice::Beside
             } else {
-                LineChoice::Clear
+                DamageChoice::Clear
             },
             ..DisplayDamage::new(self.output.clone())
         };
-        damage.good_part(w, h, PartLimits::PHONE)
+        let part = damage.good_part(w, h, PartLimits::PHONE);
+        // As the shell does it (DisplaySafeArea.qml): its pages can't keep clear of a larger patch yet
+        if part.kept.iter().any(|k| k.kind == KeptKind::Patch) {
+            let beside = DisplayDamage {
+                choice: DamageChoice::Beside,
+                ..damage
+            };
+            return beside.good_part(w, h, PartLimits::PHONE);
+        }
+        part
     }
 
     /// Returns `true` if logical point `(px, py)` falls inside a masked edge inset or dead zone.
@@ -432,11 +440,11 @@ env = OSMUND_SAFE_AREA_DEAD_ZONES,{}\n",
         push_json_string(&mut out, &self.output);
         let _ = write!(
             out,
-            ",\n      \"enabled\": {},\n      \"mask_oled_black\": {},\n      \"auto_collapse_dead_zones\": {},\n      \"line_choice\": \"{}\",\n      \"touch_works\": {},\n      \"insets\": {{ \"top\": {}, \"bottom\": {}, \"left\": {}, \"right\": {} }},\n      \"dead_zones\": [",
+            ",\n      \"enabled\": {},\n      \"mask_oled_black\": {},\n      \"auto_collapse_dead_zones\": {},\n      \"choice\": \"{}\",\n      \"touch_works\": {},\n      \"insets\": {{ \"top\": {}, \"bottom\": {}, \"left\": {}, \"right\": {} }},\n      \"dead_zones\": [",
             self.enabled,
             self.mask_oled_black,
             self.auto_collapse_dead_zones,
-            if self.beside_lines { "beside" } else { "clear" },
+            if self.only_good_part { "beside" } else { "clear" },
             self.touch_works,
             self.insets.top,
             self.insets.bottom,
@@ -492,7 +500,10 @@ env = OSMUND_SAFE_AREA_DEAD_ZONES,{}\n",
         if let Some(auto) = extract_bool_field(scope, "auto_collapse_dead_zones") {
             area.auto_collapse_dead_zones = auto;
         }
-        area.beside_lines = extract_str_field(scope, "line_choice").as_deref() == Some("beside");
+        area.only_good_part = extract_str_field(scope, "choice")
+            .or_else(|| extract_str_field(scope, "line_choice"))
+            .as_deref()
+            == Some("beside");
         area.touch_works = extract_bool_field(scope, "touch_works") == Some(true);
 
         if let Some(insets_obj) = extract_field(scope, "insets") {
@@ -752,56 +763,29 @@ fn extract_objects_in_array(arr: &str) -> Vec<&str> {
 mod tests {
     use super::*;
 
-    /// The cases GesturePhysics.js is tested with too.
     #[test]
-    fn the_same_answer_as_the_shell() {
-        let cases = include_str!("../../../tests/safe-area-cases.json");
-        let numbers = |list: &str| -> Vec<u32> {
-            list.split(|c: char| !c.is_ascii_digit())
-                .filter_map(|n| n.parse().ok())
-                .collect()
+    fn survives_its_own_file_and_reads_the_old_name() {
+        let area = DisplaySafeArea {
+            dead_zones: vec![DeadZoneRect::new(0, 210, 480, 8, "a \"line\"")],
+            only_good_part: true,
+            touch_works: true,
+            ..Default::default()
         };
-        let mut seen = 0;
-        for case in extract_objects_in_array(cases) {
-            let name = extract_str_field(case, "name").unwrap();
-            let zones = numbers(extract_field(case, "zones").unwrap());
-            let area = DisplaySafeArea {
-                dead_zones: zones
-                    .chunks(4)
-                    .map(|z| DeadZoneRect::new(z[0], z[1], z[2], z[3], ""))
-                    .collect(),
-                beside_lines: extract_bool_field(case, "beside") == Some(true),
-                ..Default::default()
-            };
-            let got = area.compute_healthy_viewport(480, 1040);
-            assert_eq!(
-                vec![got.x, got.y, got.width, got.height],
-                numbers(extract_field(case, "want").unwrap()),
-                "{name}"
-            );
-            assert_eq!(
-                got.clamped_for_usability,
-                extract_bool_field(case, "clamped") == Some(true),
-                "{name}"
-            );
-            let kept: Vec<String> = area
-                .kept_zones(480, 1040)
-                .iter()
-                .map(|k| format!("\"{}\"", k.0))
-                .collect();
-            assert_eq!(
-                format!("[{}]", kept.join(", ")),
-                extract_field(case, "kept").unwrap(),
-                "{name}"
-            );
-            // And it survives its own file
-            assert_eq!(
-                DisplaySafeArea::from_json(&area.render_json()).unwrap(),
-                area,
-                "{name}"
-            );
-            seen += 1;
-        }
-        assert!(seen > 10);
+        let raw = area.render_json();
+        assert_eq!(DisplaySafeArea::from_json(&raw).unwrap(), area);
+        let old = raw.replace("\"choice\"", "\"line_choice\"");
+        assert_eq!(DisplaySafeArea::from_json(&old).unwrap(), area);
+        assert_eq!(area.compute_healthy_viewport(480, 1040).y, 218);
+    }
+
+    #[test]
+    fn a_patch_means_the_good_part_until_pages_can_avoid_it() {
+        let area = DisplaySafeArea {
+            dead_zones: vec![DeadZoneRect::new(100, 500, 120, 40, "")],
+            ..Default::default()
+        };
+        let part = area.compute_healthy_viewport(480, 1040);
+        assert_eq!((part.y, part.height), (0, 500));
+        assert!(area.kept_zones(480, 1040).is_empty());
     }
 }

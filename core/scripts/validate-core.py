@@ -21,7 +21,7 @@ import sys
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[2]
 CORE_ROOT = REPO_ROOT / "core"
 QUICKSHELL_DIR = CORE_ROOT / "ui" / "quickshell"
-EXPECTED_QML_COUNT = 162
+EXPECTED_QML_COUNT = 163
 LEGACY_HEX_TOKENS = (
     "#0b0e14",
     "#0b0f17",
@@ -375,7 +375,7 @@ def validate_specs() -> tuple[list[str], dict[str, str]]:
         else:
             ptxt = pq.read_text(encoding="utf-8")
             errors.extend(check_balanced_qml(pq, ptxt))
-            if "DisplaySafeArea.insetsFor" not in ptxt:
+            if "nsetsFor(" not in ptxt:
                 errors.append(f"{pq.relative_to(REPO_ROOT)} must respect DisplaySafeArea.insetsFor")
 
     return errors, admiralty

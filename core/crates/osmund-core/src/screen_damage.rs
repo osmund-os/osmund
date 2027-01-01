@@ -49,13 +49,13 @@ pub struct DamagedZone {
     pub h: u32,
 }
 
-/// What to do about a thin line across the screen.
+/// How much of the screen is given up.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
-pub enum LineChoice {
-    /// Use the whole screen and lay things out clear of the line.
+pub enum DamageChoice {
+    /// Only what is marked. The screen keeps its size, and things are laid out clear of the marks.
     #[default]
     Clear,
-    /// Give up the smaller side of it.
+    /// Everything beside the largest rectangle with nothing broken in it. Spots still stay inside.
     Beside,
 }
 
@@ -66,7 +66,7 @@ pub struct DisplayDamage {
     pub enabled: bool,
     pub insets: EdgeInsets,
     pub zones: Vec<DamagedZone>,
-    pub line_choice: LineChoice,
+    pub choice: DamageChoice,
     /// Swipes on the black part are for getting around, instead of nothing.
     pub touch_works: bool,
     pub mask_black: bool,
@@ -81,7 +81,7 @@ impl DisplayDamage {
             enabled: true,
             insets: EdgeInsets::default(),
             zones: Vec::new(),
-            line_choice: LineChoice::Clear,
+            choice: DamageChoice::Clear,
             touch_works: false,
             mask_black: true,
             marked_on: None,
@@ -92,9 +92,11 @@ impl DisplayDamage {
         self.insets.is_zero() && self.zones.is_empty()
     }
 
-    /// The part of a `w` by `h` screen to live in: the largest rectangle with nothing broken in it.
+    /// The part of a `w` by `h` screen to live in, and what is broken inside it.
     ///
-    /// Spots and thin lines stay inside it, in `kept`, unless going round them costs less than a tenth of it.
+    /// Only what is marked should be lost. So a piece is cut off when that gives up less than a tenth of the screen
+    /// that still works (a strip along an edge, a dead half), and otherwise stays inside, in `kept`, to be drawn black
+    /// and kept clear of. With `DamageChoice::Beside` all but spots are cut off, whatever that costs.
     /// When too little is left, or the screen was turned since it was marked, it is the whole screen with
     /// `clamped` set: a screen nobody can use is worse than one with a broken part.
     pub fn good_part(&self, w: u32, h: u32, limits: PartLimits) -> GoodPart {
@@ -141,7 +143,7 @@ impl DisplayDamage {
             })
             .filter(|z| z.x1 > z.x0 && z.y1 > z.y0)
             .collect();
-        let Some((best, kept)) = go_round(base, &zones, (w, h), self.line_choice, limits) else {
+        let Some((best, kept)) = go_round(base, &zones, (w, h), self.choice, limits) else {
             return too_little;
         };
         let edge = |v: u32| u16::try_from(v).unwrap_or(u16::MAX);
@@ -159,11 +161,15 @@ impl DisplayDamage {
     }
 }
 
-/// Something broken inside the good part, for the layout to keep clear of.
+/// One broken rectangle inside the good part. Pieces of several rectangles have one of these for each.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct KeptZone {
     pub kind: KeptKind,
+    /// The same number for all rectangles of one piece.
+    pub piece: u16,
     pub rect: ScreenRect,
+    /// The box round the whole piece.
+    pub round: ScreenRect,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -171,6 +177,8 @@ pub enum KeptKind {
     Spot,
     Line,
     Upright,
+    /// Any larger shape.
+    Patch,
 }
 
 impl KeptKind {
@@ -179,6 +187,7 @@ impl KeptKind {
             Self::Spot => "spot",
             Self::Line => "line",
             Self::Upright => "upright",
+            Self::Patch => "patch",
         }
     }
 }
@@ -233,6 +242,15 @@ impl Area {
         self.x1 >= o.x0 && self.x0 <= o.x1 && self.y1 >= o.y0 && self.y0 <= o.y1
     }
 
+    fn within(self, o: Self) -> Self {
+        Self {
+            x0: self.x0.max(o.x0),
+            y0: self.y0.max(o.y0),
+            x1: self.x1.min(o.x1),
+            y1: self.y1.min(o.y1),
+        }
+    }
+
     fn rect(self) -> ScreenRect {
         let at = |v: u32| i32::try_from(v).unwrap_or(i32::MAX);
         ScreenRect::new(at(self.x0), at(self.y0), self.w(), self.h())
@@ -264,50 +282,141 @@ fn pieces(zones: &[Area]) -> Vec<(Area, Vec<Area>)> {
     all
 }
 
+struct Piece {
+    kind: KeptKind,
+    round: Area,
+    parts: Vec<Area>,
+}
+
 fn go_round(
     base: Area,
     zones: &[Area],
     (w, h): (u32, u32),
-    line_choice: LineChoice,
+    choice: DamageChoice,
     limits: PartLimits,
 ) -> Option<(Area, Vec<KeptZone>)> {
-    let (mut must, mut small) = (Vec::new(), Vec::new());
-    for (round, parts) in pieces(zones) {
-        let across = |long: u32, screen: u32| u64::from(long) * 10 >= u64::from(screen) * 9;
-        let kind = if across(round.w(), w) && round.h() <= LINE {
-            Some(KeptKind::Line)
-        } else if across(round.h(), h) && round.w() <= LINE {
-            Some(KeptKind::Upright)
-        } else if round.w() <= SPOT && round.h() <= SPOT {
-            Some(KeptKind::Spot)
-        } else {
-            None
-        };
-        match kind {
-            Some(k) if k == KeptKind::Spot || line_choice == LineChoice::Clear => {
-                small.push((k, round, parts));
-            }
-            _ => must.extend(parts),
-        }
-    }
-    let mut best = largest_clear(base, &must, limits)?;
-    let mut kept = Vec::new();
-    for (kind, round, parts) in small {
-        let more: Vec<Area> = must.iter().copied().chain(parts).collect();
-        match largest_clear(base, &more, limits) {
-            Some(r) if r.size() * 10 >= best.size() * 9 => (best, must) = (r, more),
-            _ => kept.push((kind, round)),
-        }
-    }
-    let kept = kept
+    let across = |long: u32, screen: u32| u64::from(long) * 10 >= u64::from(screen) * 9;
+    let mut all: Vec<Piece> = pieces(zones)
         .into_iter()
-        .filter(|(_, r)| r.overlaps(best))
-        .map(|(kind, r)| KeptZone {
-            kind,
-            rect: r.rect(),
+        .map(|(round, parts)| Piece {
+            kind: if across(round.w(), w) && round.h() <= LINE {
+                KeptKind::Line
+            } else if across(round.h(), h) && round.w() <= LINE {
+                KeptKind::Upright
+            } else if round.w() <= SPOT && round.h() <= SPOT {
+                KeptKind::Spot
+            } else {
+                KeptKind::Patch
+            },
+            round,
+            parts,
+        })
+        .collect();
+    // So that the order they were painted in makes no difference
+    all.sort_by_key(|p| (p.round.y0, p.round.x0, p.round.y1, p.round.x1));
+
+    let must_go = |p: &Piece| choice == DamageChoice::Beside && p.kind != KeptKind::Spot;
+    let mut gone: Vec<Area> = all
+        .iter()
+        .filter(|p| must_go(p))
+        .flat_map(|p| p.parts.iter().copied())
+        .collect();
+    let mut best = largest_clear(base, &gone, limits)?;
+    if choice == DamageChoice::Clear {
+        // Is anything left at all, apart from specks?
+        let large: Vec<Area> = all
+            .iter()
+            .filter(|p| p.kind == KeptKind::Patch)
+            .flat_map(|p| p.parts.iter().copied())
+            .collect();
+        largest_clear(base, &large, limits)?;
+    }
+
+    // Working screen given up by living in `part` instead of in `from`
+    let broken = without_overlaps(zones);
+    let working = |part: Area| {
+        part.size() - broken.iter().map(|z| z.within(part).size()).sum::<u64>()
+    };
+    let from = working(best);
+    let loss = |part: Area| from.saturating_sub(working(part));
+    let mut order: Vec<(u64, usize)> = all
+        .iter()
+        .enumerate()
+        .filter(|(_, p)| !must_go(p))
+        .filter_map(|(i, p)| largest_clear(best, &p.parts, limits).map(|part| (loss(part), i)))
+        .collect();
+    order.sort_unstable();
+    let mut cut = vec![false; all.len()];
+    // A piece can become cheap once its neighbour has gone, like a spot just above a dead half: look again then
+    for _ in 0..4 {
+        let before = gone.len();
+        for &(_, i) in &order {
+            if cut[i] {
+                continue;
+            }
+            let more: Vec<Area> = gone.iter().chain(&all[i].parts).copied().collect();
+            if let Some(part) = largest_clear(base, &more, limits) {
+                if loss(part) * 10 < base.size() {
+                    (best, gone, cut[i]) = (part, more, true);
+                }
+            }
+        }
+        if gone.len() == before {
+            break;
+        }
+    }
+
+    let kept = all
+        .iter()
+        .zip(cut)
+        .filter(|(p, cut)| !cut && !must_go(p))
+        .filter(|(p, _)| p.parts.iter().any(|z| z.overlaps(best)))
+        .zip(0u16..)
+        .flat_map(|((p, _), piece)| {
+            p.parts
+                .iter()
+                .filter(|z| z.overlaps(best))
+                .map(move |z| KeptZone {
+                    kind: p.kind,
+                    piece,
+                    rect: z.rect(),
+                    round: p.round.rect(),
+                })
         })
         .collect();
     Some((best, kept))
+}
+
+/// The same ground as rectangles that don't overlap, so that areas can be added up.
+fn without_overlaps(zones: &[Area]) -> Vec<Area> {
+    let mut ys: Vec<u32> = zones.iter().flat_map(|z| [z.y0, z.y1]).collect();
+    ys.sort_unstable();
+    ys.dedup();
+    let mut out: Vec<Area> = Vec::with_capacity(zones.len());
+    let mut row: Vec<(u32, u32)> = Vec::new();
+    for band in ys.windows(2) {
+        row.clear();
+        row.extend(
+            zones
+                .iter()
+                .filter(|z| z.y0 <= band[0] && z.y1 >= band[1])
+                .map(|z| (z.x0, z.x1)),
+        );
+        row.sort_unstable();
+        let mut upto = 0;
+        for &(x0, x1) in &row {
+            if x1 > upto {
+                out.push(Area {
+                    x0: x0.max(upto),
+                    y0: band[0],
+                    x1,
+                    y1: band[1],
+                });
+                upto = x1;
+            }
+        }
+    }
+    out
 }
 
 /// The largest rectangle in `base` with none of the zones in it, or none when none is big enough to use.
@@ -556,10 +665,14 @@ fn read_display(output: &str, entry: &Json) -> DisplayDamage {
         enabled: flag("enabled").unwrap_or(true),
         insets: EdgeInsets::new(edge("top"), edge("bottom"), edge("left"), edge("right")),
         zones,
-        line_choice: if entry.get("line_choice").and_then(Json::as_str) == Some("beside") {
-            LineChoice::Beside
+        choice: if entry
+            .get("choice")
+            .or_else(|| entry.get("line_choice"))
+            .and_then(Json::as_str)
+            == Some("beside") {
+            DamageChoice::Beside
         } else {
-            LineChoice::Clear
+            DamageChoice::Clear
         },
         touch_works: flag("touch_works").unwrap_or(false),
         mask_black: flag("mask_oled_black")
@@ -581,11 +694,12 @@ fn write_display(entry: &mut Json, d: &DisplayDamage) {
     entry.set("output", Json::Str(d.output.clone()));
     entry.set("enabled", Json::Bool(d.enabled));
     entry.set("mask_oled_black", Json::Bool(d.mask_black));
-    let choice = match d.line_choice {
-        LineChoice::Clear => "clear",
-        LineChoice::Beside => "beside",
+    let choice = match d.choice {
+        DamageChoice::Clear => "clear",
+        DamageChoice::Beside => "beside",
     };
-    entry.set("line_choice", Json::Str(choice.into()));
+    entry.set("choice", Json::Str(choice.into()));
+    entry.remove("line_choice"); // its name when it was only about lines
     entry.set("touch_works", Json::Bool(d.touch_works));
     if let Some((w, h)) = d.marked_on {
         entry.set("marked_on", object(&[("width", w), ("height", h)]));
@@ -635,7 +749,7 @@ mod tests {
             let zones: Vec<[u32; 4]> = case.get("zones").unwrap().items().iter().map(four).collect();
             let mut d = damage(&zones);
             if case.get("beside").and_then(Json::as_bool) == Some(true) {
-                d.line_choice = LineChoice::Beside;
+                d.choice = DamageChoice::Beside;
             }
             let (w, h, limits) = match case.get("screen") {
                 Some(s) => (pixels(s.items().first()), pixels(s.items().get(1)), PartLimits::DESKTOP),
@@ -644,10 +758,17 @@ mod tests {
             let got = d.good_part(w, h, limits);
             let want = four(case.get("want").unwrap());
             let r = got.rect;
-            assert_eq!([r.x as u32, r.y as u32, r.w, r.h], want, "{name}");
+            let got_rect = [r.x as u32, r.y as u32, r.w, r.h];
+            assert_eq!(got_rect, want, "{name}");
             let clamped = case.get("clamped").and_then(Json::as_bool) == Some(true);
             assert_eq!(got.clamped, clamped, "{name}");
-            let kinds: Vec<&str> = got.kept.iter().map(|k| k.kind.as_str()).collect();
+            let mut seen = None;
+            let kinds: Vec<&str> = got
+                .kept
+                .iter()
+                .filter(|k| seen.replace(k.piece) != Some(k.piece))
+                .map(|k| k.kind.as_str())
+                .collect();
             let kept: Vec<&str> = case.get("kept").unwrap().items().iter().filter_map(Json::as_str).collect();
             assert_eq!(kinds, kept, "{name}");
         }
@@ -680,6 +801,30 @@ mod tests {
             assert_eq!(got.map_or(0, Area::size), most, "{zones:?}");
             assert!(got.is_none_or(|g| !zones.iter().any(|z| z.overlaps(g))));
         }
+    }
+
+    #[test]
+    fn a_patch_keeps_its_own_shape() {
+        let d = damage(&[[500, 300, 60, 40], [540, 340, 60, 40], [900, 700, 9, 9]]);
+        let kept = d.good_part(1920, 1080, PartLimits::DESKTOP).kept;
+        let rects: Vec<_> = kept.iter().map(|k| (k.piece, k.rect.x, k.rect.y)).collect();
+        assert_eq!(rects.len(), 3);
+        assert!(rects.contains(&(0, 500, 300)) && rects.contains(&(0, 540, 340)) && rects.contains(&(1, 900, 700)));
+        assert!(kept.iter().filter(|k| k.piece == 0).all(|k| k.round == ScreenRect::new(500, 300, 100, 80)));
+    }
+
+    /// Painting the same thing twice, or in another order, changes nothing; and no more than a tenth is given up.
+    #[test]
+    fn order_and_overlap_do_not_matter() {
+        let zones = [[0, 0, 80, 1080], [500, 300, 300, 200], [700, 400, 200, 200], [1500, 1060, 30, 20]];
+        let first = damage(&zones).good_part(1920, 1080, PartLimits::DESKTOP);
+        let mut again = zones.to_vec();
+        again.reverse();
+        again.push([500, 300, 300, 200]);
+        let second = damage(&again).good_part(1920, 1080, PartLimits::DESKTOP);
+        assert_eq!(first.rect, second.rect);
+        assert_eq!(first.rect, ScreenRect::new(80, 0, 1840, 1060));
+        assert_eq!(without_overlaps(&[Area { x0: 0, y0: 0, x1: 10, y1: 10 }, Area { x0: 5, y0: 5, x1: 15, y1: 15 }]).iter().map(|a| a.size()).sum::<u64>(), 175);
     }
 
     #[test]
@@ -749,7 +894,7 @@ mod tests {
             "dead_zones":[{"x":0,"y":520,"width":480,"height":520}],"line_choice":"beside","touch_works":true}]}"#;
         let file = ScreenDamageFile::from_json(phone).unwrap();
         let d = file.for_output("DSI-1").unwrap();
-        assert!(d.touch_works && d.line_choice == LineChoice::Beside);
+        assert!(d.touch_works && d.choice == DamageChoice::Beside);
         assert_eq!(d.good_part(480, 1040, PartLimits::PHONE).rect, ScreenRect::new(0, 0, 480, 520));
     }
 
