@@ -599,6 +599,7 @@ exit 0
         "legacy": "obuntu-phone",
         "depends": f"osmund-core (= {version}), python3, python3-cryptography",
         "recommends": "qrencode, python3-gi, wf-recorder, wtype",
+        "suggests": "osmund-hub-link",
         "provides": f"obuntu-phone (= {version})",
         "breaks": f"obuntu-phone (<< {version}), obuntu-ai (<< {version}), osmund-ai (<< {version})",
         "replaces": f"obuntu-phone (<< {version}), obuntu-ai (<< {version}), osmund-ai (<< {version})",
