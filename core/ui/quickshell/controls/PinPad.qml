@@ -7,7 +7,8 @@ Column {
     objectName: "pin-pad"
     property int entered: 0            // digits so far; they are never shown, only counted
     property bool busy: false
-    readonly property int keySize: Theme.phoneOsmund ? 84 : 92
+    // Four rows have to fit in the good part of a broken screen
+    readonly property int keySize: Math.min(Theme.phoneOsmund ? 84 : 92, Math.floor((DisplaySafeArea.partH - 160) / 4))
     readonly property var words: ({ "2": "ABC", "3": "DEF", "4": "GHI", "5": "JKL", "6": "MNO", "7": "PQRS", "8": "TUV", "9": "WXYZ" })
 
     readonly property color dot: Theme.phoneIos ? Theme.c.fg : Theme.c.accent
@@ -15,7 +16,7 @@ Column {
     signal backspace()
     signal accepted()
 
-    spacing: 26
+    spacing: DisplaySafeArea.low ? 14 : 26
 
     Row {
         anchors.horizontalCenter: parent.horizontalCenter
@@ -70,7 +71,7 @@ Column {
 
                 Text {
                     anchors.horizontalCenter: parent.horizontalCenter
-                    y: Theme.phoneIos ? 13 : Math.round((parent.height - height) / 2)
+                    y: Theme.phoneIos && pad.keySize > 88 ? 13 : Math.round((parent.height - height) / 2)
                     visible: !key.ok && !key.del
                     text: key.modelData
                     color: Theme.c.fg
@@ -81,7 +82,7 @@ Column {
                 Text {
                     anchors.horizontalCenter: parent.horizontalCenter
                     y: 60
-                    visible: Theme.phoneIos && text !== ""
+                    visible: Theme.phoneIos && pad.keySize > 88 && text !== ""
                     text: pad.words[key.modelData] || ""
                     color: Theme.c.fg
                     font.family: Theme.font

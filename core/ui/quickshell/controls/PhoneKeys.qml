@@ -5,7 +5,7 @@ import qs.theme
 Grid {
     id: pad
     objectName: "phone-keys"
-    property int keyW: 124
+    property int keyW: Math.min(124, Math.floor((DisplaySafeArea.partW - 48) / 3))
     property int keyH: 70
     signal pressed(string key)
     signal heldZero()
@@ -28,8 +28,8 @@ Grid {
             color: ma.pressed ? Theme.alpha(Theme.c.accent, Theme.pressAlpha) : Theme.c.surface
             border.width: 1
             border.color: ma.pressed ? Theme.c.accent : Theme.c.border
-            Text { anchors.horizontalCenter: parent.horizontalCenter; y: key.modelData[1] === "" ? Math.round((parent.height - height) / 2) : 9; text: key.digit; color: Theme.c.fg; font.family: Theme.font; font.pixelSize: 28; font.weight: Font.Medium }
-            Text { visible: text !== ""; anchors.horizontalCenter: parent.horizontalCenter; y: 45; text: key.modelData[1]; color: Theme.c.muted; font.family: Theme.font; font.pixelSize: Theme.textXs; font.weight: Font.DemiBold }
+            Text { anchors.horizontalCenter: parent.horizontalCenter; y: key.modelData[1] === "" || pad.keyH < 64 ? Math.round((parent.height - height) / 2) : 9; text: key.digit; color: Theme.c.fg; font.family: Theme.font; font.pixelSize: 28; font.weight: Font.Medium }
+            Text { visible: text !== "" && pad.keyH >= 64; anchors.horizontalCenter: parent.horizontalCenter; y: 45; text: key.modelData[1]; color: Theme.c.muted; font.family: Theme.font; font.pixelSize: Theme.textXs; font.weight: Font.DemiBold }
             // On the way down, not up: fast typing never loses a digit
             MouseArea { id: ma; anchors.fill: parent; onPressed: pad.pressed(key.digit) }
             Timer { interval: 450; running: ma.pressed && key.digit === "0"; onTriggered: pad.heldZero() }

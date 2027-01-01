@@ -82,6 +82,7 @@ Shares the cross-OS **`~/.config/osmund/display-safe-areas.json`** contract (`Di
 
 - **Compositor (`osmund-wm`):** `osmund-mobile safe-area render-wm` and `render_wm_mobile_config_with_safe_area()` emit `monitor = DSI-1, addreserved, <top>, <bottom>, <left>, <right>` so every native Linux, Apple `.ipa` AOT, and Android `.apk` AOT app window tiles strictly inside the unobstructed healthy screen area.
 - **Liquid Glass Touch Shell (`MobileShell.qml` + `GesturePhysics.js`):** Live-watches `~/.config/osmund/display-safe-areas.json`, anchors the entire touch shell (StatusBar, Wallet, Quick Settings, App Launcher, Virtual Keyboard, Dock, Gesture Pill, and LockScreen PIN pad) inside `safeViewport`, paints masked broken regions pure `#000000` OLED black, swallows phantom digitizer ghost touches, and remaps edge gestures (`home`, `overview`, `back`, `quick-privacy`) to the new healthy screen borders.
-- **Usability Safety Clamp:** Always guarantees `>= 240×320 dp` minimum usable viewport so misconfigured insets can never lock the user out of their phone.
+- **Phone session (`phone-session.qml`):** see [DAMAGED-SCREEN.md](./DAMAGED-SCREEN.md).
+- **Usability Safety Clamp:** Always guarantees `>= 320×400 dp` minimum usable viewport so misconfigured insets can never lock the user out of their phone.
 
 
