@@ -294,7 +294,9 @@ def hot_apply_live(display: str, top: int, bottom: int, left: int, right: int) -
     import subprocess
 
     # 1. Hyprland live monitor reserved inset (single IPC call)
-    if (os.environ.get("HYPRLAND_INSTANCE_SIGNATURE") or os.environ.get("OSMUND_ALLOW_MOCK_HYPRCTL")) and shutil.which("hyprctl"):
+    # Not on osmund-wm: it takes the margins from the file (below), and this would count them twice.
+    on_osmund_wm = os.environ.get("HYPRLAND_INSTANCE_SIGNATURE", "").startswith("osmund_wm_")
+    if not on_osmund_wm and (os.environ.get("HYPRLAND_INSTANCE_SIGNATURE") or os.environ.get("OSMUND_ALLOW_MOCK_HYPRCTL")) and shutil.which("hyprctl"):
         try:
             target, first = monitor_rule(display, query_live_monitors())
             keywords = [first] if first else []
@@ -449,6 +451,11 @@ def cmd_set(args: list[str]) -> int:
 
     store = load_store()
     monitors: dict[str, dict[str, object]] = store["monitors"]  # type: ignore[assignment]
+    marked = next((d for d in store.get("displays") or [] if isinstance(d, dict) and d.get("output") == display), None)  # type: ignore[union-attr]
+    if marked and marked.get("dead_zones"):
+        # The margins follow from the drawn marks; on their own they would be undone by the next program that reads the file
+        print(f"osmund display safe-area: {display} has drawn marks. Use osmund-screen-damage, or reset them first.", file=sys.stderr)
+        return 1
     prev = monitors.get(display, {})
     top = updates.get("top", int(prev.get("top", 0)))
     bottom = updates.get("bottom", int(prev.get("bottom", 0)))
