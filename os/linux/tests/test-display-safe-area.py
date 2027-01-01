@@ -107,14 +107,18 @@ class DisplaySafeAreaTests(unittest.TestCase):
         cases = {
             "monitor = desc:BOE 0x0A34, preferred, 0x0, 1.25": ["monitor = desc:BOE 0x0A34, addreserved, 10, 0, 20, 0"],
             "monitor = eDP-1, preferred, auto, 1.5": ["monitor = eDP-1, addreserved, 10, 0, 20, 0"],
-            "monitor = , preferred, auto, auto\nmonitor = desc:Dell, preferred, auto, 1":
+            "monitor = desc:Dell, preferred, auto, 1":
                 ["monitor = eDP-1, 1920x1200@60.00, 0x0, 1.25", "monitor = eDP-1, addreserved, 10, 0, 20, 0"],
+            "monitor = , preferred, auto, 1.5, vrr, 1":      # somebody's own default for every screen still counts
+                ["monitor = eDP-1, preferred, auto, 1.5, vrr, 1", "monitor = eDP-1, addreserved, 10, 0, 20, 0"],
         }
         for conf, want in cases.items():
             self.assertEqual(sa.render_hypr_safe_area_lines(area, [panel], conf), want, conf)
             # Our own block is not mistaken for the screen's rule the next time
             again = "\n".join([conf, sa.BLOCK_BEGIN, *want, sa.BLOCK_END])
             self.assertEqual(sa.render_hypr_safe_area_lines(area, [panel], again), want, conf)
+        unplugged = sa.render_hypr_safe_area_lines(area, [], "monitor = , preferred, auto, 1.5")
+        self.assertEqual(unplugged[0], "monitor = eDP-1, preferred, auto, 1.5")
         turned = sa.render_hypr_safe_area_lines(area, [{**panel, "transform": 1}], "")
         self.assertTrue(turned[0].endswith(", transform, 1"))
 
