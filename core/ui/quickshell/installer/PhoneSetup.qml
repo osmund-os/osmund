@@ -168,7 +168,7 @@ Item {
     // A rough mark for now; the page in Settings has a finger to draw with
     property string broken: "none"
     function breakAt(where) {
-        const w = DisplaySafeArea.screenW, h = DisplaySafeArea.screenH, half = Math.round(h / 2);
+        const w = DisplaySafeArea.panelW, h = DisplaySafeArea.panelH, half = Math.round(h / 2);
         const zone = ({ top: [0, 0, w, half], bottom: [0, half, w, h - half], left: [0, 0, 80, h], right: [w - 80, 0, 80, h] })[where];
         setup.broken = where;
         DisplaySafeArea.keep(Object.assign({}, DisplaySafeArea.saved, { enabled: !!zone, dead_zones: zone ? [{ x: zone[0], y: zone[1], width: zone[2], height: zone[3] }] : [] }));

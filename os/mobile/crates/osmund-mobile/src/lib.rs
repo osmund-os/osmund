@@ -10,6 +10,7 @@ pub mod bench;
 pub mod daemon;
 pub mod device;
 pub mod doctor;
+pub mod good_part;
 pub mod mcp;
 pub mod mcp_server;
 pub mod nfcd;

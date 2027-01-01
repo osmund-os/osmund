@@ -9,4 +9,9 @@ QtObject {
         for (let i = 0; i < all.length; i++) if (all[i].lastIpcObject && all[i].lastIpcObject.goodPart) out.push(all[i].name);
         return out;
     }
+    // That list is only read again when somebody asks
+    readonly property Connections listen: Connections {
+        target: Hyprland
+        function onRawEvent(event) { if (event.name === "safearea") Hyprland.refreshMonitors(); }
+    }
 }
