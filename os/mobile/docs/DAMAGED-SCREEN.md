@@ -4,8 +4,9 @@ Settings, Display, "Damaged screen". You mark what is broken, and the phone live
 
 ## For the person with the phone
 
-- **Mark the damaged part** opens a page in one colour. Six test colours help to see the fault. Paint it with a finger, or choose a half, a side, or "One-handed: lower half".
-- **A thin line** has its own tool: touch where it is, then use Up, Down and Thicker until it is covered.
+- **Mark the damaged part** opens a page in one colour. Six test colours help to see the fault, and "Find" moves a white band slowly over black, down and then across. Paint the fault with a finger, in four sizes from fine to wide, or choose a half, a side, or "One-handed: lower half".
+- **One dead pixel** has its own tool: touch near it, then move the point onto it with Left, Up, Down and Right, one step at a time. Size goes down to 2 points.
+- **A thin line**, across or up and down, works the same way: touch where it is, then move it until it is covered.
 - **What to lose:** "Just what is marked" keeps the rest of the screen. "All beside the good part" uses only the largest clean part; the page suggests it when a quarter or more is marked.
 - **Try it** shows the result for 15 seconds. Without "Keep it", everything goes back.
 - On the page, volume up is Try it, volume down moves the controls to the other end, and the power button cancels. In the 15 seconds, either volume button keeps it and the power button takes it back.
