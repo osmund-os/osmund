@@ -28,9 +28,12 @@ Item {
     MouseArea { anchors.fill: parent; onClicked: sheet.close() }
     Rectangle {
         id: card
-        anchors.centerIn: parent
+        // In the middle of what the bars leave free, and never taller than that: a full folder scrolls
+        readonly property int room: sheet.height - sheet.home.overTop - sheet.home.overBottom - Theme.space5
+        anchors.horizontalCenter: parent.horizontalCenter
+        y: sheet.home.overTop + Math.round((sheet.height - sheet.home.overTop - sheet.home.overBottom - height) / 2)
         width: Math.min(parent.width - Theme.space5, Theme.panelWide)
-        height: inside.height + 2 * Theme.pad
+        height: Math.min(card.room, name.height + Theme.space3 + all.height + 2 * Theme.pad)
         radius: Theme.panelRadius(Theme.radiusLg)
         color: Theme.sheetBg
         border.width: 1
@@ -40,23 +43,26 @@ Item {
         Accessible.name: "Folder " + (sheet.item ? sheet.item.name : "")
         Keys.onEscapePressed: sheet.close()
         MouseArea { anchors.fill: parent }
-        Column {
-            id: inside
-            x: Theme.pad
-            y: Theme.pad
-            width: parent.width - 2 * Theme.pad
-            spacing: Theme.space3
-            ObField { id: name; width: parent.width; placeholder: "Folder name"; semanticId: "home-folder-name"; input.onAccepted: sheet.close() }
+        ObField { id: name; x: Theme.pad; y: Theme.pad; width: parent.width - 2 * Theme.pad; placeholder: "Folder name"; semanticId: "home-folder-name"; input.onAccepted: sheet.close() }
+        Flickable {
+            id: scroll
+            anchors.fill: parent
+            anchors.margins: Theme.pad
+            anchors.topMargin: Theme.pad + name.height + Theme.space3
+            contentHeight: all.height
+            boundsBehavior: Flickable.StopAtBounds
+            clip: true
             Grid {
+                id: all
                 columns: 4
-                width: parent.width
+                width: scroll.width
                 Repeater {
                     model: sheet.apps
                     delegate: Item {
                         id: one
                         required property string modelData
                         readonly property var app: sheet.home.appNamed(one.modelData)
-                        width: Math.floor(inside.width / 4)
+                        width: Math.floor(scroll.width / 4)
                         height: 124
                         objectName: "home-folder-" + one.modelData
                         Accessible.role: Accessible.Button

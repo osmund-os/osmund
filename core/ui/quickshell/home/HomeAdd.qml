@@ -36,9 +36,9 @@ Item {
     Rectangle {
         anchors.horizontalCenter: parent.horizontalCenter
         anchors.bottom: parent.bottom
-        anchors.bottomMargin: Theme.space3
+        anchors.bottomMargin: sheet.home.overBottom + Theme.space3
         width: Math.min(parent.width - Theme.space4, Theme.panelWide)
-        height: Math.min(parent.height - Theme.space5, 560)
+        height: Math.min(parent.height - sheet.home.overTop - sheet.home.overBottom - Theme.space5, 560)
         radius: Theme.panelRadius(Theme.radiusLg)
         color: Theme.sheetBg
         border.width: 1
