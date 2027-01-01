@@ -827,8 +827,8 @@ pub fn projects(words: &[String]) -> Result<ExitCode, String> {
     let [computer] = words else {
         return Err(USAGE.into());
     };
-    let (_, names) = call(&device_named(computer)?.address, "LIST")
-        .map_err(|e| format!("{computer}: {e}"))?;
+    let (_, names) =
+        call(&device_named(computer)?.address, "LIST").map_err(|e| format!("{computer}: {e}"))?;
     for name in names.split_whitespace() {
         println!("{name}");
     }
