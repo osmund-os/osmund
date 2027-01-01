@@ -23,7 +23,7 @@ REPO = pathlib.Path(__file__).resolve().parents[3]
 HELPER = REPO / "os/mobile/rootfs-overlay/usr/lib/osmund/mobile-layout"
 W, H = 480, 1040
 PROBE = """    IpcHandler { target: "t"
-        function at(): string { return (root.locked ? "locked" : root.panel === "" ? "home" : root.panel === "settings" && settingsPanel.page !== "root" ? settingsPanel.page : root.panel) + (appsPanel.typing ? "+keys" : ""); }
+        function at(): string { return (root.locked ? "locked" : root.panel === "" ? "home" : root.panel === "settings" && settingsPanel.page !== "root" ? settingsPanel.page : root.panel) + (menuPanel.typing ? "+keys" : ""); }
         function go(p: string): void { root.panel = p; }
         function home(): string { return home.describe(); }
         function pick(id: string): void { home.grid.menu.choose(id); }
@@ -31,7 +31,7 @@ PROBE = """    IpcHandler { target: "t"
         function size(what: string): string { const s = home.grid.sizes; if (what === "keep") s.keep(); else if (what !== "") s.choose(Number(what)); return home.grid.across + "x" + home.grid.rows + (s.visible ? ", trying" : ""); }
         function widget(id: string): bool { return home.grid.addWidget(id); }
         function back(): void { root.goBack(); }
-        function found(): string { return String(appsPanel.shown.length) + " " + String(appsPanel.wanted); }
+        function found(): string { return String(menuPanel.rows.length) + " " + menuPanel.typed; }
     }
 """
 
@@ -125,20 +125,20 @@ def check_helper():
 UP, LONG = (240, 1026, 240, 930), (240, 1026, 240, 620)
 STEPS = {
     "ios": [("swipe left: App Library", (400, 640, 160, 640), "apps"), ("line up: home", UP, "home"),
-            ("swipe down: search", (240, 560, 240, 760), "apps+keys"), ("line up: home", UP, "home"),
+            ("swipe down: search", (240, 560, 240, 760), "menu+keys"), ("line up: home", UP, "home"),
             ("swipe up on home: nothing", (240, 760, 240, 560), "home"),
             ("pull from the top", (400, 20, 400, 300), "shade"), ("tap outside", (240, 900), "home"),
             ("first app in the dock", (75, 955), "dialer"), ("in from the left: back", (4, 500, 160, 500), "home"),
             ("line far up: open apps", LONG, "recents"), ("line up: home", UP, "home"),
-            ("Settings", (184, 296), "settings"), ("Display", (240, 236), "display"),
+            ("Settings", (297, 296), "settings"), ("Display", (240, 236), "display"),
             ("in from the left: back a page", (4, 500, 160, 500), "settings"), ("and again", (4, 500, 160, 500), "home")],
     "android": [("swipe up: every app", (240, 560, 240, 300), "apps"), ("in from the right: back", (476, 500, 300, 500), "home"),
-                ("search box", (240, 962), "apps+keys"), ("back: keys first", (476, 400, 300, 400), "apps"), ("line up: home", UP, "home"),
+                ("search box", (240, 962), "menu+keys"), ("back: keys first", (476, 400, 300, 400), "menu"), ("line up: home", UP, "home"),
                 ("pull from the top", (240, 20, 240, 300), "shade"), ("swipe it up", (240, 900, 240, 600), "home"),
                 ("first app in the dock", (57, 885), "dialer"), ("in from the left: back", (4, 500, 160, 500), "home"),
                 ("up and rest: open apps", (*UP[:3], 880, 0.5), "recents"), ("line up: home", UP, "home")],
     "osmund": [("swipe up: every app", (240, 480, 240, 260), "apps"), ("Home button", (240, 1014), "home"),
-               ("search box", (240, 940), "apps+keys"), ("Back: keys first", (80, 1014), "apps"), ("Back", (80, 1014), "home"),
+               ("search box", (240, 940), "menu+keys"), ("Back: keys first", (80, 1014), "menu"), ("Back", (80, 1014), "home"),
                ("pull from the top", (240, 20, 240, 300), "shade"), ("Home button", (240, 1014), "home"),
                ("open apps button", (400, 1014), "recents"), ("the same again", (400, 1014), "home"),
                ("no side swipe with buttons", (4, 300, 160, 300), "home")],

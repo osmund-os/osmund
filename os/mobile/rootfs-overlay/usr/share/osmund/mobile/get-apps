@@ -1,0 +1,51 @@
+# What the menu's Get apps can put on the phone, and how. `apps` and `apps-root` read it; names and order on
+# screen come from the menu (obuntu-menu.json, "get:<id>"). Everything here exists for arm64.
+# id|how|what|name|its desktop file|what it runs in the terminal
+#   apt: Ubuntu packages   flatpak: an app on Flathub   cli: a tool `ai-clis` knows   web: a page   own: came with the phone
+zen|flatpak|app.zen_browser.zen|Zen|zen|
+firefox|apt|firefox|Firefox|firefox|
+chromium|flatpak|org.chromium.Chromium|Chromium|chromium|
+chrome|flatpak|com.google.Chrome|Google Chrome|chrome|
+brave|flatpak|com.brave.Browser|Brave|brave|
+signal|flatpak|org.signal.Signal|Signal|signal|
+slack|web|https://app.slack.com/client|Slack|slack|
+bitwarden|flatpak|com.bitwarden.desktop|Bitwarden|bitwarden|
+keepassxc|apt|keepassxc|KeePassXC|org.keepassxc.KeePassXC|
+1password|flatpak|com.onepassword.OnePassword|1Password|1password|
+notion|web|https://www.notion.so|Notion|notion|
+m365|web|https://www.microsoft365.com|Microsoft 365|m365|
+claude-web|web|https://claude.ai|Claude web|claude-web|
+chatgpt|web|https://chatgpt.com|ChatGPT|chatgpt|
+remmina|apt|remmina|Remmina|org.remmina.Remmina|
+neovim|apt|neovim|Neovim|nvim|nvim
+helix|apt|hx|Helix|Helix|hx
+vscode|flatpak|com.visualstudio.code|VS Code|vscode|
+claude|cli|claude|Claude|claude-code|claude
+codex|cli|codex|Codex|codex|codex
+gemini|cli|gemini|Gemini|gemini|gemini
+copilot|cli|copilot|Copilot|copilot|copilot
+opencode|cli|opencode|OpenCode|opencode|opencode
+pi|cli|pi|Pi|pi|pi
+t3-code|own|t3-code|T3 Code|t3-code|
+python|apt|python3-venv python3-pip|Python||python3
+node|apt|nodejs npm|Node.js||node
+rust|apt|cargo|Rust||cargo
+go|apt|golang-go|Go||go
+java|apt|openjdk-21-jdk-headless|Java||java
+clang|apt|clang|Clang||clang
+dotnet|apt|dotnet-sdk-10.0|.NET||dotnet
+ruby|apt|ruby|Ruby||ruby
+php|apt|php-cli composer|PHP||php
+elixir|apt|elixir|Elixir||iex
+zig|apt|zig|Zig||zig
+ocaml|apt|ocaml|OCaml||ocaml
+clojure|apt|clojure|Clojure||clojure
+scala|apt|scala|Scala||scala
+kotlin|apt|kotlin|Kotlin||kotlinc
+gh|apt|gh|GitHub CLI||gh
+podman|apt|podman|Podman||podman
+ansible|apt|ansible|Ansible||ansible
+postgresql-client|apt|postgresql-client|PostgreSQL client||psql
+redis-tools|apt|redis-tools|Redis CLI||redis-cli
+retroarch|apt|retroarch|RetroArch|com.libretro.RetroArch|
+moonlight|flatpak|com.moonlight_stream.Moonlight|Moonlight|moonlight|

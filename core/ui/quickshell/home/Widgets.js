@@ -10,7 +10,8 @@ var LIST = [
     { id: "analog", name: "Clock with hands", glyph: "sun", file: "WidgetAnalog.qml", w: 2, h: 2 },
     { id: "date", name: "Date", glyph: "apps", file: "WidgetDate.qml", w: 3, h: 1 },
     { id: "notes", name: "Notes", glyph: "keyboard", file: "WidgetNotes.qml", w: 2, h: 2 },
-    { id: "system", name: "System", glyph: "settings", file: "WidgetSystem.qml", w: 2, h: 1, needs: "proc" }
+    { id: "system", name: "System", glyph: "settings", file: "WidgetSystem.qml", w: 2, h: 1, needs: "proc" },
+    { id: "ai", name: "Ask OSmund AI", glyph: "spark", file: "WidgetAi.qml", w: 4, h: 1 }
 ];
 function find(id) {
     for (let i = 0; i < LIST.length; i++) if (LIST[i].id === id) return LIST[i];

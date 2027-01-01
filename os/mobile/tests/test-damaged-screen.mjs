@@ -18,7 +18,7 @@ const AREAS = {
 };
 const file = (zones, more = {}) => JSON.stringify({ schema_version: "1.0.0", displays: [{ output: "DSI-1", enabled: true, insets: {}, dead_zones: zones.map(([x, y, width, height]) => ({ x, y, width, height })), ...more }] });
 const inside = (r, [x, y, w, h]) => r.x >= x && r.y >= y && r.x + r.w <= x + w && r.y + r.h <= y + h;
-const LISTS = ["settings", "apps", "assistant", "about", "clock", "files", "tailscale"];
+const LISTS = ["menu", "settings", "apps", "assistant", "about", "clock", "files", "tailscale"];
 const STYLES = ["osmund", "ios", "android"];
 
 // Every window, and every button on it
@@ -60,12 +60,31 @@ async function places(shell, sway, style, name) {
     picture(what);
     return nodes;
   };
+  // The assistant is told where our own windows lie over an app: each of these is where one really is
+  const covered = what => {
+    const told = JSON.parse(p.call("covers")).filter(r => !area.zones.some(z => r.join() === z.join()));
+    const { surfaces } = p.tree();
+    assert.ok(told.length > 0 && told.some(([x, y, w, h]) => surfaces.some(s => s.w > 40 && s.h > 40 && s.h < 900 && Math.abs(s.y - y) < 3 && Math.abs(s.h - h) < 3 && s.x >= x - 1 && s.x + s.w <= x + w + 1)),
+      `${what}: told ${JSON.stringify(told)}, there are ${JSON.stringify(surfaces)}`);
+  };
   try {
     p.tools();
     await look("home");
-    for (const panel of ["shade", "settings", "apps", "recents", "dialer", "messages", "contacts", "clock", "files", "about", "assistant", "tailscale", "camera"]) { p.call("go", panel); await look(panel); }
+    for (const panel of ["menu", "shade", "settings", "apps", "recents", "dialer", "messages", "contacts", "clock", "files", "about", "assistant", "tailscale", "camera"]) { p.call("go", panel); await look(panel); }
     p.call("go", "");
-    for (const l of ["power", "volume", "volumes", "hud", "assist", "sign"]) { p.call("look", l); await look(l); p.call("look", "none"); }
+    for (const l of ["power", "volume", "volumes", "hud", "assist", "sign"]) { p.call("look", l); await look(l); if (["volume", "hud"].includes(l)) covered(l); p.call("look", "none"); }
+    // The assistant using an app: Stop and the way to take over are as tall as the bar they are in
+    for (const l of ["using", "yours"]) {
+      p.call("look", l);
+      await look(l, 600);
+      const two = JSON.parse(p.call("presses"));
+      assert.equal(two.length, 2);
+      for (const n of two) {
+        assert.ok(inside(n, area.good) && n.w >= 60 && n.h >= 44, `${l}: ${JSON.stringify(n)}`);
+        if (area.line) assert.ok(n.y >= area.line[1] || n.y + n.h <= area.line[0], "clear of the line: " + JSON.stringify(n));
+      }
+      p.call("look", "none");
+    }
     p.ringing(); await look("ringing", 350, "call-answer", "call-decline", "call-silence");
     p.talking(); await look("call", 350, "call-end", "call-mute", "call-keypad");
     p.press("call-keypad"); await look("call-keypad", 350, "call-end", "key-5", "key-#");
@@ -76,6 +95,7 @@ async function places(shell, sway, style, name) {
     const app = await settled(async () => { const [a] = await p.apps(); assert.ok(inside(a, area.good) && a.h > area.good[3] - 150, "the app: " + JSON.stringify(a)); return a; });
     p.call("look", "keys");
     await look("keyboard", 600);
+    covered("keyboard");
     await settled(() => assert.equal(p.call("keysCut"), "0", "every row of keys is there"));
     await settled(async () => { const [less] = await p.apps(); assert.ok(inside(less, area.good) && less.h < app.h && less.h > 120, `the app over the keyboard: ${JSON.stringify(less)}, before ${app.h}`); });
     p.talking(); await look("call-over-keyboard", 350, "call-end");

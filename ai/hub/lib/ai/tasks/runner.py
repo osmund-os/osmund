@@ -352,6 +352,11 @@ class Supervisor:
                     store.save(t)
                 time.sleep(float(os.environ.get("OBUNTU_AI_TASKS_POLL", "3")))
             key, pid, acct, model = r["pick"], r["provider"], r["account"], r["model"]
+            new = sbx.new_starts(t.get("workspace") or {})
+            if new:
+                return self.finish("failed", "It changed " + ", ".join(new[:5]) + (f" and {len(new) - 5} more" if len(new) > 5 else "")
+                                   + ", which an AI tool uses to run things when it starts. So it doesn't carry on yet. Look at the changes: Apply "
+                                   "them if they are right, or Discard them. If they aren't shown there, start a new thread.", needs=True)
             sessions = t.setdefault("sessions", {})
             prev = next((a for a in reversed(t.get("attempts", [])) if a.get("kind")), None)
             native = bool(uses_claude_cli(pid) and sessions.get(key))
@@ -445,11 +450,19 @@ class Supervisor:
         store.set_status(t, status, reason)
         title = t.get("title", "AI thread")
         if status == "done":
-            d = {}
-            with contextlib.suppress(Exception):
+            d, unseen = {}, ""
+            try:
                 d = sbx.diff(t.get("workspace") or {}, max_patch=0)
+            except sbx.SandboxError as e:
+                unseen = str(e)
+            except Exception as e:  # noqa: BLE001
+                unseen = f"{type(e).__name__}: {e}"
             n = len(d.get("files") or [])
-            if n:
+            if unseen:
+                t["needs_user"] = f"It finished, but what it changed can't be shown: {unseen}"[:600]
+                store.add_event(t, "needs_user", t["needs_user"])
+                notify(t, f"Something needs you: {title}", t["needs_user"])
+            elif n:
                 msg = f"{n} file{'s' if n != 1 else ''} changed in the sandbox: review, then Apply or Discard"
                 t["needs_user"] = msg
                 store.add_event(t, "diff", msg, files=[{"path": f["path"], "status": f["status"]} for f in d["files"]][:50])

@@ -154,6 +154,7 @@ class Taps:
         self.slot = 0           # whose events these are: each finger has a slot
         self.fingers = set()
         self.alone = True       # no second finger joined in
+        self.landed = 0         # how many ever did
 
     def land(self, now):
         # The place is kept: a finger that lands on the same line as last time doesn't say it again
@@ -176,6 +177,7 @@ class Taps:
                 self.slot = val
             elif etype == 3 and code == 0x39:
                 if val >= 0:
+                    self.landed += 1
                     if self.fingers - {self.slot}:
                         self.alone = False
                     else:
@@ -252,8 +254,25 @@ def screen_off_after():
         return 120
 
 
+TOUCHED = RUN / "touched"
+
+
+def say_touched():
+    """That a finger landed, for the assistant: it stops at once when its owner touches the screen."""
+    try:
+        TOUCHED.write_text(f"{time.time_ns()}\n")
+    except OSError:
+        pass
+
+
 def busy():
-    """A call, or sound playing: leave the screen alone."""
+    """A call, sound playing, or the assistant using an app while its owner watches: leave the screen alone."""
+    try:
+        now = json.loads((pathlib.Path(PHONE_RUNTIME) / "assistant.json").read_text())
+        if now.get("using") is True and not now.get("yours"):
+            return True
+    except (OSError, ValueError):
+        pass
     for state_file in ("/run/osmund-modem/state.json", "/run/omamobile-sit/state.json"):
         try:
             if any(c.get("state") != "terminated" for c in json.loads(pathlib.Path(state_file).read_text())["calls"]):
@@ -294,7 +313,7 @@ def act(what):
             as_user(session_user(), ["/usr/lib/osmund/torch", "toggle"], PHONE_RUNTIME, 3)
         elif what == "screenshot":
             take_screenshot()
-        elif what in ("menu", "assistant", "camera", "silent", "half"):
+        elif what in ("menu", "search", "assistant", "camera", "silent", "half"):
             tell(event="action", name=what, screen_off=False if what in ("menu", "assistant", "half") else state["screen_off"])
     except (OSError, subprocess.TimeoutExpired) as exc:
         print(f"osmund-mobile-keys: {what} did not work: {type(exc).__name__}", flush=True)
@@ -345,8 +364,11 @@ def main():
         for fd in [f for f in r if f in touches]:
             r.remove(fd)
             try:
+                landed = taps.landed
                 if taps.feed(os.read(fd, EVENT_SIZE * 512), now) and typing_wanted(taps.y):
                     tell(event="tap")
+                if taps.landed != landed:
+                    say_touched()
             except BlockingIOError:
                 pass
             except OSError:

@@ -1,10 +1,12 @@
 #![forbid(unsafe_code)]
 //! `osmund-assistant`, which the shell and the buttons know as /usr/lib/osmund/assistant.
 
+use std::io::Read;
 use std::process::ExitCode;
 
 use osmund_assistant::service::{send, serve};
 use osmund_assistant::store::{lines, Places};
+use osmund_assistant::threads::follow;
 use serde_json::{json, Value};
 
 const HELP: &str = "The assistant on OSmund's phone.
@@ -15,7 +17,9 @@ const HELP: &str = "The assistant on OSmund's phone.
   assistant say <words>      the same as speaking them
   assistant stop             stop listening, thinking or acting, at once
   assistant status           everything, as the shell sees it
+  assistant ai-watch         what the AI app shows, a line for each change, until it is ended
   assistant log              what it heard, asked, did and sent, newest first
+  assistant terminal         what a terminal shows, on stdin. foot runs this when the assistant asks it to
   assistant ask              one request as JSON on stdin: {\"cmd\": \"say\", ...}. The shell uses this,
                              so that words stay out of the process list";
 
@@ -36,10 +40,23 @@ fn main() -> ExitCode {
                 }
             }
         }
+        "ai-watch" => {
+            return if follow(&p) {
+                ExitCode::SUCCESS
+            } else {
+                ExitCode::FAILURE
+            }
+        }
         "log" => {
             for l in lines(&p, 200) {
                 println!("{l}");
             }
+            return ExitCode::SUCCESS;
+        }
+        "terminal" => {
+            let mut text = Vec::new();
+            let _ = std::io::stdin().take(200_000).read_to_end(&mut text);
+            osmund_assistant::pilot::take_terminal(&p, &String::from_utf8_lossy(&text));
             return ExitCode::SUCCESS;
         }
         "say" => json!({"cmd": "say", "text": args[1..].join(" ")}),

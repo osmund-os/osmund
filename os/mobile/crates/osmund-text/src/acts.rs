@@ -105,7 +105,7 @@ pub fn look(before: &str, picked: &str, after: &str) -> Value {
             if few && !words.contains(' ') && kinds == 0 {
                 more.push(json!({"id": "page", "name": "Define", "icon": "info", "url": format!("https://en.wiktionary.org/wiki/Special:Search?search={}", asked(&words.to_lowercase()))}));
             }
-            more.push(json!({"id": "ask", "name": "Ask the assistant", "icon": "chat", "value": start(picked)}));
+            more.push(json!({"id": "ask", "name": "Ask OSmund AI", "icon": "chat", "value": start(picked)}));
         }
     }
     json!({"ok": true, "acts": out, "more": more})
@@ -203,7 +203,7 @@ mod tests {
         assert_eq!(names("", "£12.50 x 3", "").0, ["= £37.50"]);
         assert_eq!(
             names("the ", "cat", " sat").1,
-            ["Search the web", "Translate", "Define", "Ask the assistant"]
+            ["Search the web", "Translate", "Define", "Ask OSmund AI"]
         );
         assert_eq!(names("", "\u{1f600}", "").1, Vec::<String>::new());
         assert!(names("x", "", "y").1.is_empty());

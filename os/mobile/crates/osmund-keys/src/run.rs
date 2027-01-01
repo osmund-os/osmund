@@ -16,11 +16,14 @@ use crate::feel::Feel;
 use crate::learned::Learned;
 use crate::link::{newer, Clips, Edit, Found, Local, Op, Page, Places, Press, State};
 use crate::method::Method;
+use crate::talk::{self, Said, Talk};
 use crate::typist::{last_letter, Act, Field, Kind, Typist};
 use crate::words::Words;
 
 /// A program that says something this long after the last key isn't catching up any more
 const QUIET: Duration = Duration::from_millis(300);
+/// A box that says what is in it has shown a letter by then
+const PROOF: Duration = Duration::from_millis(1200);
 /// Learned words are written this long after they were typed
 const KEEP: Duration = Duration::from_secs(20);
 
@@ -40,6 +43,12 @@ struct Desk {
     unsure: bool,
     keep_at: Option<Instant>,
     covers: u32,
+    talk: Option<Talk>,
+    /// Spoken words that wait until the box has shown their first letter, since when, and which box
+    held: Option<(String, Instant, talk::Box)>,
+    /// A speech engine is there. Looked up when a box begins
+    talks: bool,
+    trouble: String,
     said: State,
     noted: Option<(bool, u32)>,
 }
@@ -57,6 +66,88 @@ impl Desk {
         self.typed_at.is_none_or(|t| t.elapsed() >= QUIET)
     }
 
+    fn this_box(&self) -> talk::Box {
+        talk::Box {
+            asked: self.method.asked,
+            local: self.local,
+            kind: self.typist.field().kind,
+        }
+    }
+
+    /// Voice typing ends with its box
+    fn mind_talk(&mut self) -> io::Result<()> {
+        let (now, field) = (self.this_box(), self.typist.field());
+        if self.talk.as_ref().is_some_and(|t| !t.belongs(now, field)) {
+            self.talk = None;
+        }
+        let Some((rest, since, at)) = self.held.take() else {
+            return Ok(());
+        };
+        if at != now && !(field.private && at.asked == now.asked && at.local == now.local) {
+            // Another box: what was for the last one is gone
+        } else if self.typist.proven() {
+            let acts = self.typist.put(&rest);
+            self.acts(&acts)?;
+        } else if field.private || since.elapsed() >= PROOF && field.known {
+            self.take_back()?;
+            self.trouble = "This box hides what is typed, so voice typing stays out of it".into();
+        } else if since.elapsed() >= PROOF {
+            // This program never says what is in its boxes, and called this one ordinary
+            let acts = self.typist.put(&rest);
+            self.acts(&acts)?;
+        } else {
+            self.held = Some((rest, since, at));
+        }
+        Ok(())
+    }
+
+    /// The one letter that was to show whether the box hides it
+    fn take_back(&mut self) -> io::Result<()> {
+        self.talk = None;
+        self.held = None;
+        let acts = self.typist.press("erase", false, false, false, 1);
+        self.acts(&acts)
+    }
+
+    fn speak(&mut self, text: &str) -> io::Result<()> {
+        if let Some((rest, ..)) = &mut self.held {
+            rest.push_str(text);
+            return Ok(());
+        }
+        let first = text.chars().next().map_or(0, char::len_utf8);
+        let now = if self.typist.proven() {
+            text
+        } else {
+            &text[..first]
+        };
+        if now.len() < text.len() {
+            self.held = Some((text[now.len()..].into(), Instant::now(), self.this_box()));
+        }
+        let acts = self.typist.speak(now);
+        self.acts(&acts)
+    }
+
+    fn hear_talk(&mut self) -> io::Result<()> {
+        let all = self.talk.as_mut().map(Talk::read).unwrap_or_default();
+        for said in all {
+            // Each time: typing can show that the box was private after all
+            self.mind_talk()?;
+            if self.talk.is_none() {
+                break;
+            }
+            match said {
+                Said::Put(text) => {
+                    self.speak(&text)?;
+                }
+                Said::Over(why) => {
+                    self.talk = None;
+                    self.trouble = why;
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// The compositor said something about the box
     fn look(&mut self, fresh: bool) {
         if self.local {
@@ -64,6 +155,7 @@ impl Desk {
         }
         let field = self.method.field();
         if fresh {
+            self.talks = talk::engine(&self.places.settings).is_some();
             self.typist.enter(field);
         } else {
             self.typist.change(field);
@@ -124,6 +216,7 @@ impl Desk {
                 after,
             } => {
                 self.local = true;
+                self.talks = talk::engine(&self.places.settings).is_some();
                 self.typist.enter(Field {
                     known: true,
                     ..field
@@ -187,6 +280,33 @@ impl Desk {
                 }
                 return Ok(());
             }
+            Op::Talk { on: true } => {
+                self.trouble.clear();
+                let f = self.typist.field();
+                if self.talk.is_none() && talk::fits(f) {
+                    if let Some(e) = talk::engine(&self.places.settings) {
+                        match Talk::start(&e, f.lines, self.this_box()) {
+                            Ok(t) => self.talk = Some(t),
+                            Err(_) => self.trouble = "The speech engine didn't start".into(),
+                        }
+                    }
+                }
+                return Ok(());
+            }
+            Op::Talk { on: false } => {
+                if let Some(t) = &mut self.talk {
+                    t.finish();
+                }
+                return Ok(());
+            }
+            Op::Hush => {
+                self.talk = None;
+                self.trouble.clear();
+                if self.held.is_some() {
+                    self.take_back()?;
+                }
+                return Ok(());
+            }
             Op::Away => {
                 if self.local {
                     self.local = false;
@@ -196,8 +316,12 @@ impl Desk {
             }
             Op::Forget => return self.typist.mine.forget(&self.places.learned),
         };
+        self.acts(&acts)
+    }
+
+    fn acts(&mut self, acts: &[Act]) -> io::Result<()> {
         self.typed_at = Some(Instant::now());
-        for a in &acts {
+        for a in acts {
             if self.local {
                 say(&match a {
                     Act::Edit { erase, text } => Local {
@@ -268,6 +392,9 @@ impl Desk {
             lines: f.lines,
             private: f.private,
             feel: self.typist.set.sound || self.typist.set.vibration && self.feel.there(),
+            talks: self.talk.is_some() || self.talks && talk::fits(self.typist.field()),
+            talk: self.talk.as_ref().map(|t| t.sign.clone()),
+            trouble: self.trouble.clone(),
             shown: self.typist.shown(),
             done: self.done,
         };
@@ -300,6 +427,11 @@ impl Desk {
             .chain(keep)
             .chain(clip)
             .chain(self.feel.tidy())
+            .chain(
+                self.held
+                    .as_ref()
+                    .map(|h| PROOF.saturating_sub(h.1.elapsed())),
+            )
             .min()
     }
 }
@@ -358,6 +490,10 @@ pub fn run(places: Places) -> io::Result<()> {
         unsure: false,
         keep_at: None,
         covers: 0,
+        talk: None,
+        held: None,
+        talks: false,
+        trouble: String::new(),
         said: State::default(),
         noted: None,
     };
@@ -384,12 +520,19 @@ pub fn run(places: Places) -> io::Result<()> {
             PollFd::new(&out, PollFlags::empty()),
         ];
         fds.extend(coming.map(|c| PollFd::from_borrowed_fd(c, PollFlags::IN)));
+        let talk_at = desk.talk.as_ref().map(|t| {
+            fds.push(PollFd::from_borrowed_fd(t.fd(), PollFlags::IN));
+            fds.len() - 1
+        });
+        let has_clip = coming.is_some();
         match poll(&mut fds, wait.as_ref()) {
             Ok(_) | Err(rustix::io::Errno::INTR) => {}
             Err(e) => return Err(e.into()),
         }
         let got = |i: usize| fds.get(i).map_or(PollFlags::empty(), PollFd::revents);
-        let (wayland, noted, gone, clip) = (got(0), got(1), got(2), got(3));
+        let (wayland, noted, gone) = (got(0), got(1), got(2));
+        let clip = if has_clip { got(3) } else { PollFlags::empty() };
+        let talked = talk_at.is_some_and(|i| !got(i).is_empty());
         if !clip.is_empty() {
             if let Some(c) = &mut desk.method.clip {
                 c.read();
@@ -428,6 +571,11 @@ pub fn run(places: Places) -> io::Result<()> {
                 desk.typist.set = desk.places.read_settings();
             }
             desk.take_queue()?;
+        }
+        desk.mind_talk()?;
+        // After the compositor's news and the shell's, so that words never go to a box that has gone
+        if talked && desk.talk.is_some() {
+            desk.hear_talk()?;
         }
         if desk.unsure && desk.quiet() {
             desk.look(false);
