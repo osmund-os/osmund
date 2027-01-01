@@ -728,6 +728,50 @@ fn listening_from_the_press_to_the_words() {
     p.ask(&json!({"cmd": "listen-end"}));
     assert_eq!(p.done(), "Timer set for 10 minutes");
     fs::write(&microphone, usual).unwrap();
+    // An engine that gives words while they are said, and says itself when they are over
+    let live = p.root.join("lib/speech/live-engine");
+    let slow = |then: &str| {
+        format!("[ \"$1\" = listen ] || exit 1\nhead -c 9600 >/dev/null; echo '{{\"so_far\":\"Set a\"}}'; {then}")
+    };
+    tool(
+        &live,
+        &slow("sleep 1; echo '{\"words\":\"Set a timer for seven minutes.\"}'; exec sleep 30"),
+    );
+    fs::write(p.root.join("lib/speech/live-engine.live"), "").unwrap();
+    assert!(!p.state()["engines"].to_string().contains(".live"));
+    p.set("speech", "live-engine");
+    p.ask(&json!({"cmd": "listen"}));
+    p.until("words while listening", |s| {
+        s["phase"] == "listening" && s["words"] == "Set a"
+    });
+    assert_eq!(p.done(), "Timer set for 7 minutes");
+    assert_eq!(p.state()["words"], "Set a timer for seven minutes.");
+    // Letting go closes the sound, and the engine then says the rest
+    tool(
+        &live,
+        &slow("cat >/dev/null; echo '{\"words\":\"Set a timer for eight minutes.\"}'"),
+    );
+    p.ask(&json!({"cmd": "listen"}));
+    p.until("it hears", |s| s["words"] == "Set a");
+    p.ask(&json!({"cmd": "listen-end"}));
+    assert_eq!(p.done(), "Timer set for 8 minutes");
+    // Stop ends the microphone and the engine at once; an engine that breaks is said to have
+    p.ask(&json!({"cmd": "listen"}));
+    p.until("it hears", |s| s["words"] == "Set a");
+    p.ask(&json!({"cmd": "stop"}));
+    assert_eq!(p.done(), "Stopped");
+    sleep(Duration::from_millis(500));
+    let left = Command::new("pgrep")
+        .args([
+            "-f",
+            &format!("{}.*(pw-record|live-engine)", p.root.display()),
+        ])
+        .output()
+        .unwrap();
+    assert!(left.stdout.is_empty(), "still running");
+    tool(&live, &slow("exit 1"));
+    p.ask(&json!({"cmd": "listen"}));
+    assert!(p.done().contains("engine failed"));
     // The owner's own computer, and nothing left behind
     let port = fs::read_to_string(p.root.join("port")).unwrap();
     p.set("speech_computer", format!("127.0.0.1:{port}"));

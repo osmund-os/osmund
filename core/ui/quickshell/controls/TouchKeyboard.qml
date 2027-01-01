@@ -48,6 +48,13 @@ Rectangle {
     property bool auto: false              // the next letter starts a sentence
     property var words: []
     property bool fixing: false
+    // Voice typing, as osmund-keys says
+    property bool talks: false
+    property var talk: null
+    property string trouble: ""
+    property string troubled: ""           // the last one that was shown
+    onTroubleChanged: if (kbd.trouble !== "") troubleTimer.restart()
+    Timer { id: troubleTimer; interval: 5000; onTriggered: kbd.trouble = "" }
     property bool ours: false              // the box changed because of a key
     Connections {
         target: Theme
@@ -89,6 +96,11 @@ Rectangle {
         if (kbd.drawsEmoji !== link.drawsEmoji) kbd.drawsEmoji = link.drawsEmoji;
         if (kbd.chosenKeys !== link.set) kbd.chosenKeys = link.set;
         if (!was && kbd.linked) kbd.take();
+        const here = mine && (kbd.apps || kbd.visible);
+        const talks = here && link.talks && !link.busy && !kbd.quiet;
+        if (kbd.talks !== talks) kbd.talks = talks;
+        if (kbd.talk !== (here ? link.talk : null)) kbd.talk = here ? link.talk : null;
+        if (here && link.trouble !== kbd.troubled) { kbd.troubled = link.trouble; kbd.trouble = link.trouble; }
         if (!mine || !kbd.apps && !kbd.visible) { if (kbd.words.length > 0) kbd.words = []; return; }
         kbd.auto = link.caps;
         kbd.fixing = link.fixing;
@@ -515,7 +527,7 @@ Rectangle {
                 Accessible.role: Accessible.Button
                 Accessible.name: says
                 Accessible.onPressAction: kbd.tell({ op: "pick", text: word.says })
-                width: (kbd.wide - 48) / 3
+                width: (kbd.wide - 48 - (mic.visible ? mic.width : 0)) / 3
                 height: kbd.stripH
                 Text {
                     anchors.centerIn: parent
@@ -539,7 +551,7 @@ Rectangle {
         visible: !kbd.tools && !kbd.wordsShown && !kbd.finding
         x: kbd.x0 + 46
         height: kbd.stripH
-        spacing: 8
+        spacing: mic.visible ? 5 : 8
         Repeater {
             model: kbd.linked ? (kbd.drawsEmoji ? [{ id: "emoji", name: "Emoji", pic: "smile" }] : []).concat([{ id: "clips", name: "Clipboard", pic: "clipboard" }, { id: "edit", name: "Edit text", pic: "textedit" }], kbd.apps ? [{ id: "term", name: "Terminal keys", pic: "terminal" }, { id: "settings", name: "Keyboard settings", pic: "settings" }] : []) : []
             delegate: Rectangle {
@@ -557,7 +569,7 @@ Rectangle {
                     else { kbd.sheet = kbd.sheet === modelData.id ? "" : modelData.id; kbd.toolsOpen = true; }
                 }
                 anchors.verticalCenter: parent.verticalCenter
-                width: 46
+                width: mic.visible ? 40 : 46
                 height: 38
                 radius: 19
                 color: tool.on ? Theme.c.accent : toolMa.pressed ? Theme.alpha(Theme.c.fg, 0.24) : kbd.other
@@ -607,6 +619,85 @@ Rectangle {
             color: Theme.c.muted
             font.family: Theme.font
             font.pixelSize: Theme.textSm
+        }
+    }
+
+    Item {
+        id: mic
+        objectName: "keyboard-talk"
+        Accessible.role: Accessible.Button
+        Accessible.name: "Type by voice"
+        Accessible.onPressAction: Theme.keys.listen()
+        visible: kbd.talks && !kbd.talk && !kbd.tools && !kbd.finding
+        x: kbd.x0 + kbd.wide - width
+        width: 46
+        height: kbd.stripH
+        Rectangle { anchors.centerIn: parent; width: 38; height: 38; radius: 19; visible: micMa.pressed; color: Theme.alpha(Theme.c.fg, 0.24) }
+        Glyph { anchors.centerIn: parent; name: "mic"; size: 22; ink: Theme.c.fg }
+        MouseArea { id: micMa; anchors.fill: parent; onClicked: { kbd.felt(); Theme.keys.listen(); } }
+    }
+
+    // While it listens nothing else is in the strip: red, moving with the voice, with what it hears
+    Rectangle {
+        id: heard
+        objectName: "keyboard-listening"
+        visible: kbd.talk !== null || kbd.trouble !== ""
+        readonly property bool on: kbd.talk !== null
+        z: 5
+        x: kbd.x0 + 4
+        y: 3
+        width: kbd.wide - 8
+        height: kbd.stripH - 6
+        radius: kbd.corner
+        color: heard.on ? Theme.c.red : Theme.c.bg
+        MouseArea { anchors.fill: parent }
+        Rectangle {
+            visible: heard.on
+            anchors.verticalCenter: parent.verticalCenter
+            x: 20 - width / 2
+            width: 12 + (kbd.talk ? kbd.talk.level : 0) * 0.16
+            height: width
+            radius: width / 2
+            color: Theme.onRed
+            Behavior on width { NumberAnimation { duration: 90 } }
+        }
+        Text {
+            objectName: "keyboard-heard"
+            anchors.verticalCenter: parent.verticalCenter
+            x: heard.on ? 40 : 12
+            width: parent.width - x - (heard.on ? 124 : 12)
+            // The newest words are the ones to see
+            elide: heard.on ? Text.ElideLeft : Text.ElideRight
+            text: !kbd.talk ? kbd.trouble : kbd.talk.so_far !== "" ? kbd.talk.so_far : kbd.talk.ending ? "One moment" : "Listening"
+            textFormat: Text.PlainText
+            color: heard.on ? Theme.onRed : Theme.c.fg
+            font.family: Theme.font
+            font.pixelSize: heard.on ? 17 : Theme.textSm
+        }
+        Item {
+            objectName: "keyboard-talk-stop"
+            Accessible.role: Accessible.Button
+            Accessible.name: "Stop, and type nothing more"
+            Accessible.onPressAction: Theme.keys.hush()
+            visible: heard.on
+            anchors.right: done.left
+            width: 44
+            height: parent.height
+            Glyph { anchors.centerIn: parent; name: "close"; size: Theme.icon; ink: Theme.onRed }
+            MouseArea { anchors.fill: parent; onClicked: Theme.keys.hush() }
+        }
+        Item {
+            id: done
+            objectName: "keyboard-talk-done"
+            Accessible.role: Accessible.Button
+            Accessible.name: "Done"
+            Accessible.onPressAction: Theme.keys.listened()
+            visible: heard.on && !kbd.talk.ending
+            anchors.right: parent.right
+            width: 66
+            height: parent.height
+            Text { anchors.centerIn: parent; text: "Done"; color: Theme.onRed; font.family: Theme.font; font.pixelSize: 17; font.weight: Font.DemiBold }
+            MouseArea { anchors.fill: parent; onClicked: Theme.keys.listened() }
         }
     }
 

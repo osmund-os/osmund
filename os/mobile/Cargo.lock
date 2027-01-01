@@ -743,6 +743,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "osmund-speech"
+version = "0.1.0"
+dependencies = [
+ "rustix",
+ "serde_json",
+]
+
+[[package]]
 name = "osmund-telephony"
 version = "0.1.0"
 dependencies = [
