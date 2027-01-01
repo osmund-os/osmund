@@ -234,7 +234,7 @@ async function shape(shell, sway) {
 // One dead pixel, an upright line and a fine stroke: put down with a finger, then to the point with the buttons
 async function fine(shell, sway) {
   const p = await Phone.start(shell, sway, {});
-  const press = async id => { const n = p.tree().nodes.find(n => n.id === id); assert.ok(n, id + " is there"); await p.finger.tap(n.x + n.w / 2, n.y + n.h / 2); await sleep(120); };
+  const press = async id => { const n = await settled(() => { const n = p.tree().nodes.find(n => n.id === id); assert.ok(n, id + " is there"); return n; }); await p.finger.tap(n.x + n.w / 2, n.y + n.h / 2); await sleep(120); };
   const zones = want => settled(() => assert.equal(p.call("zones"), want));
   const picture = what => { if (process.env.PICTURES) p.picture(`${process.env.PICTURES}/fine-${what}.png`); };
   try {
@@ -279,7 +279,7 @@ async function fine(shell, sway) {
 
 async function marking(shell, sway) {
   const p = await Phone.start(shell, sway, {});
-  const press = async id => { const n = p.tree().nodes.find(n => n.id === id); assert.ok(n, id + " is there"); await p.finger.tap(n.x + n.w / 2, n.y + n.h / 2); await sleep(150); };
+  const press = async id => { const n = await settled(() => { const n = p.tree().nodes.find(n => n.id === id); assert.ok(n, id + " is there"); return n; }); await p.finger.tap(n.x + n.w / 2, n.y + n.h / 2); await sleep(150); };
   const kept = () => { try { return JSON.parse(fs.readFileSync(p.safeFile, "utf8")).displays[0]; } catch { return null; } };
   const good = () => p.call("good");
   const picture = what => { if (process.env.PICTURES) p.picture(`${process.env.PICTURES}/marking-${what}.png`); };
@@ -288,6 +288,7 @@ async function marking(shell, sway) {
     p.tools();
     // ---- Painting with a finger: the bottom third
     p.call("mark");
+    await settled(() => assert.ok(p.tree().nodes.some(n => n.id === "damage-try"), "the page is there"));
     await sleep(400);
     picture("start");
     for (let y = 725; y < 1040; y += 45) await p.finger.swipe(5, y, 475, y);
