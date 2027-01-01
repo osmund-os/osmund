@@ -212,7 +212,7 @@ Rectangle {
             let x = kbd.x0 + (kbd.wide - all * unit) / 2;
             for (const k of rows[r]) {
                 const w = k.share * unit;
-                if (k.id !== "") out.push({ id: k.id, row: r, x: Math.round(x + kbd.gapX / 2), w: Math.round(w - kbd.gapX), y: kbd.stripH + kbd.top(r) + kbd.gapY / 2, h: kbd.top(r + 1) - kbd.top(r) - kbd.gapY, to: x + w,
+                if (k.id !== "") out.push({ id: k.id, row: r, x: Math.round(x + kbd.gapX / 2), w: Math.round(w - kbd.gapX), y: kbd.stripH + kbd.rowTop(r) + kbd.gapY / 2, h: kbd.rowTop(r + 1) - kbd.rowTop(r) - kbd.gapY, to: x + w,
                     hint: r === 0 && kbd.page === 0 && !kbd.digits && out.length < 10 ? String((out.length + 1) % 10) : "", pic: ["shift", "erase", "enter", "emoji"].indexOf(k.id) >= 0 });
                 x += w;
             }
@@ -220,11 +220,11 @@ Rectangle {
         return out;
     }
     // Where a row begins, under the strip
-    function top(r) { return kbd.numbered ? (r === 0 ? 0 : kbd.digitH + (r - 1) * kbd.pitch) : r * kbd.pitch; }
+    function rowTop(r) { return kbd.numbered ? (r === 0 ? 0 : kbd.digitH + (r - 1) * kbd.pitch) : r * kbd.pitch; }
     function keyAt(x, y) {
         const rows = kbd.numbered ? 4 : 3;
         let r = 0;
-        while (r < rows && y - kbd.stripH >= kbd.top(r + 1)) r++;
+        while (r < rows && y - kbd.stripH >= kbd.rowTop(r + 1)) r++;
         let last = null;
         for (const c of kbd.cells) {
             if (c.row !== r) continue;

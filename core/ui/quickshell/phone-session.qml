@@ -377,6 +377,13 @@ ShellRoot {
         if (had) root.apps(["show", String(had.id)]);
         else root.sway("exec " + command);
     }
+    // A project on another computer, in a terminal. The session lives there, and is found again after a break
+    function openProject(computer, project) {
+        const plain = /^[A-Za-z0-9_][A-Za-z0-9._-]{0,99}$/;
+        if (!plain.test(computer) || !plain.test(project)) return;
+        root.panel = "";
+        root.sway("exec foot -c /etc/osmund/mobile/foot.ini -T " + project + " /usr/local/bin/osmund-headless dev join " + computer + " " + project);
+    }
     function openApp(id) {
         if (id === "terminal") { panel = ""; root.openOne("foot", "foot -c /etc/osmund/mobile/foot.ini"); }
         else panel = id;
@@ -771,7 +778,9 @@ ShellRoot {
         PhoneFiles { id: filesPanel; visible: root.panel === "files"; anchors.fill: parent; anchors.bottomMargin: 0; onCloseRequested: root.panel = ""; onOpenLink: url => root.openLink(url); onAppOpened: root.panel = "" }
         PhoneCamera { visible: root.panel === "camera"; anchors.fill: parent; anchors.bottomMargin: 0; onCloseRequested: root.panel = "" }
         PhoneAssistantSettings { id: assistantPage; visible: root.panel === "assistant"; anchors.fill: parent; anchors.bottomMargin: 0; assist: root.assist }
-        PhoneTailscale { visible: root.panel === "tailscale"; anchors.fill: parent; anchors.bottomMargin: 0; onCloseRequested: root.panel = ""; onOpenLink: url => root.openLink(url) }
+        PhoneTailscale { visible: root.panel === "tailscale"; anchors.fill: parent; anchors.bottomMargin: 0; onCloseRequested: root.panel = ""; onOpenLink: url => root.openLink(url)
+            onSendFile: { root.panel = "files"; root.say("Hold a file, then Share"); }
+            onOpenProject: (computer, project) => root.openProject(computer, project) }
         PhoneAboutSection { visible: root.panel === "about"; anchors.fill: parent; anchors.margins: 8; anchors.bottomMargin: 8; onCloseRequested: root.panel = "" }
     }
 
@@ -951,7 +960,7 @@ ShellRoot {
         color: "transparent"
         PhoneTallSlider {
             anchors.fill: parent
-            top: 56
+            headroom: 56
             name: root.volumeKind.name
             icon: root.volumeKind.icon
             level: root.volumeLevel

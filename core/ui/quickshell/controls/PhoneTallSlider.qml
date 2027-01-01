@@ -8,7 +8,7 @@ Rectangle {
     property string name: ""
     property string icon: "sound"
     property real level: 0
-    property int top: 0                // left alone at the top, for a button there
+    property int headroom: 0                // left alone at the top, for a button there
     readonly property bool held: slide.pressed
     signal moved(real level)
     signal released()
@@ -41,7 +41,7 @@ Rectangle {
     MouseArea {
         id: slide
         anchors.fill: parent
-        anchors.topMargin: bar.top
+        anchors.topMargin: bar.headroom
         property real fromY: 0
         property real fromLevel: 0
         onPressed: m => { fromY = m.y; fromLevel = bar.level; }

@@ -26,30 +26,30 @@ impl OsPaths {
         xdg_runtime_dir: Option<&str>,
         xdg_state_home: Option<&str>,
     ) -> Self {
+        // Settings live in `~/.config/osmund` on every OS: the shared QML and the Windows apps both
+        // read them there, so `%APPDATA%` would point at a folder nothing uses.
+        let base_config = match xdg_config_home.filter(|s| !s.trim().is_empty()) {
+            Some(v) => PathBuf::from(v),
+            None => PathBuf::from(home).join(".config"),
+        };
+        let config_dir = base_config.join("osmund");
+        let legacy_config_dir = base_config.join("obuntu");
         match os {
             OsKind::Windows => {
-                let base_config = match xdg_config_home.filter(|s| !s.trim().is_empty()) {
-                    Some(v) => PathBuf::from(v),
-                    None => PathBuf::from(home).join("AppData").join("Roaming"),
-                };
                 let base_local = match xdg_runtime_dir.filter(|s| !s.trim().is_empty()) {
                     Some(v) => PathBuf::from(v),
                     None => PathBuf::from(home).join("AppData").join("Local"),
                 };
                 Self {
                     os,
-                    config_dir: base_config.join("OSmund"),
-                    legacy_config_dir: base_config.join("Obuntu"),
+                    config_dir,
+                    legacy_config_dir,
                     runtime_dir: base_local.join("OSmund").join("run"),
                     legacy_runtime_dir: base_local.join("Obuntu").join("run"),
                     state_dir: base_local.join("OSmund").join("state"),
                 }
             }
             OsKind::Linux | OsKind::Headless => {
-                let base_config = match xdg_config_home.filter(|s| !s.trim().is_empty()) {
-                    Some(v) => PathBuf::from(v),
-                    None => PathBuf::from(home).join(".config"),
-                };
                 let base_state = match xdg_state_home.filter(|s| !s.trim().is_empty()) {
                     Some(v) => PathBuf::from(v),
                     None => PathBuf::from(home).join(".local").join("state"),
@@ -60,8 +60,8 @@ impl OsPaths {
                 };
                 Self {
                     os,
-                    config_dir: base_config.join("osmund"),
-                    legacy_config_dir: base_config.join("obuntu"),
+                    config_dir,
+                    legacy_config_dir,
                     runtime_dir: base_runtime.join("osmund"),
                     legacy_runtime_dir: base_runtime.join("obuntu"),
                     state_dir: base_state.join("osmund"),

@@ -14,15 +14,15 @@ Rectangle {
     property var file: null            // { as, path, name }
     property string wrong: ""
     readonly property string path: view.file ? view.file.path : ""
-    readonly property string as: view.file ? view.file.as : ""
+    readonly property string shownAs: view.file ? view.file.as : ""
     readonly property string name: view.file ? view.file.name : ""
     readonly property int dots: Quickshell.screens.length ? Quickshell.screens[0].devicePixelRatio || 1 : 1
     signal closeRequested()
     signal shareRequested()
     signal deleteRequested()
     signal otherRequested(int step)    // the picture before or after
-    color: view.as === "picture" ? "#000000" : Theme.c.bg       // lint-ok: pictures are looked at on black
-    readonly property color ink: view.as === "picture" ? "#ffffff" : Theme.c.fg       // lint-ok: over a picture
+    color: view.shownAs === "picture" ? "#000000" : Theme.c.bg       // lint-ok: pictures are looked at on black
+    readonly property color ink: view.shownAs === "picture" ? "#ffffff" : Theme.c.fg       // lint-ok: over a picture
     MouseArea { anchors.fill: parent }
 
     // From the file itself: what is worked out from it may not be yet
@@ -64,13 +64,13 @@ Rectangle {
     property real high: 0
     property real midX: 0.5            // which spot of it is in the middle
     property real midY: 0.5
-    readonly property real left: view.width / 2 - view.midX * view.wide * view.zoom
-    readonly property real top: view.height / 2 - view.midY * view.high * view.zoom
+    readonly property real picX: view.width / 2 - view.midX * view.wide * view.zoom
+    readonly property real picY: view.height / 2 - view.midY * view.high * view.zoom
     function keep(mid, all, box) { const half = box / 2 / all; return half >= 0.5 ? 0.5 : Math.max(half, Math.min(1 - half, mid)); }
     function small() { view.zoom = 1; view.midX = 0.5; view.midY = 0.5; view.part = ""; }
     function big(x, y) {
         const z = Math.max(2.5, view.width / Math.max(1, view.wide), Math.min(4, view.height / Math.max(1, view.high)));
-        const mx = (x - view.left) / view.wide, my = (y - view.top) / view.high;
+        const mx = (x - view.picX) / view.wide, my = (y - view.picY) / view.high;
         view.zoom = z;
         view.midX = view.keep(mx + (view.width / 2 - x) / view.wide / z, view.wide * z, view.width);
         view.midY = view.keep(my + (view.height / 2 - y) / view.high / z, view.high * z, view.height);
@@ -84,17 +84,17 @@ Rectangle {
             if (view.zoom <= 1) return;
             const w = view.wide * view.zoom, h = view.high * view.zoom;
             const pw = Math.min(view.width, w), ph = Math.min(view.height, h);
-            view.link.ask({ cmd: "part", path: view.path, x: Math.max(0, -view.left) / w, y: Math.max(0, -view.top) / h, w: pw / w, h: ph / h, wide: Math.round(pw * view.dots), high: Math.round(ph * view.dots) });
+            view.link.ask({ cmd: "part", path: view.path, x: Math.max(0, -view.picX) / w, y: Math.max(0, -view.picY) / h, w: pw / w, h: ph / h, wide: Math.round(pw * view.dots), high: Math.round(ph * view.dots) });
         }
     }
     Item {
-        visible: view.as === "picture"
+        visible: view.shownAs === "picture"
         anchors.fill: parent
         clip: true
         Image {
             visible: view.source !== ""
-            x: Math.round(view.left)
-            y: Math.round(view.top)
+            x: Math.round(view.picX)
+            y: Math.round(view.picY)
             width: Math.round(view.wide * view.zoom)
             height: Math.round(view.high * view.zoom)
             source: view.source
@@ -106,7 +106,7 @@ Rectangle {
             id: finger
             objectName: "picture-finger"
             anchors.fill: parent
-            enabled: view.as === "picture"
+            enabled: view.shownAs === "picture"
             property real fromX: 0
             property real fromY: 0
             property real midX: 0
@@ -149,17 +149,17 @@ Rectangle {
     readonly property int lineTop: Math.max(0, Math.floor(paper.at / view.lineH))
     onLineTopChanged: {
         const want = Math.max(0, view.lineTop - 70), end = view.lineFrom + view.lines.length;
-        if (view.as !== "text" || view.lineAsked >= 0) return;
+        if (view.shownAs !== "text" || view.lineAsked >= 0) return;
         if ((view.lineTop + 60 > end && end < view.lineCount) || view.lineTop < view.lineFrom) { view.lineAsked = want; view.link.ask({ cmd: "lines", from: want }); }
     }
     Item {
-        visible: view.as === "text"
+        visible: view.shownAs === "text"
         y: 64
         width: parent.width
         height: parent.height - 64
         clip: true
         Repeater {
-            model: view.as === "text" ? Math.ceil((view.height - 64) / view.lineH) + 1 : 0
+            model: view.shownAs === "text" ? Math.ceil((view.height - 64) / view.lineH) + 1 : 0
             delegate: Text {
                 required property int index
                 x: 16
@@ -172,7 +172,7 @@ Rectangle {
                 font.pixelSize: view.textSize
             }
         }
-        PhoneGlide { id: paper; objectName: "text-glide"; enabled: view.as === "text"; anchors.fill: parent; most: Math.max(0, view.lineCount * view.lineH + 80 - height) }
+        PhoneGlide { id: paper; objectName: "text-glide"; enabled: view.shownAs === "text"; anchors.fill: parent; most: Math.max(0, view.lineCount * view.lineH + 80 - height) }
         Text { visible: view.cut && paper.at > paper.most - 60; anchors.horizontalCenter: parent.horizontalCenter; anchors.bottom: parent.bottom; anchors.bottomMargin: 20; text: "The file goes on. Only its start is shown"; color: Theme.c.muted; font.family: Theme.font; font.pixelSize: Theme.textSm }
     }
 
@@ -181,7 +181,7 @@ Rectangle {
     function clock(s) { const n = Math.floor(s), m = Math.floor(n / 60); return m + ":" + String(n % 60).padStart(2, "0"); }
     function seek(to) { view.sound = Object.assign({}, view.sound, { at: to }); view.link.ask({ cmd: "sound", "do": "seek", path: view.path, at: to }); }
     Item {
-        visible: view.as === "sound" && view.wrong === ""
+        visible: view.shownAs === "sound" && view.wrong === ""
         anchors.fill: parent
         Rectangle {
             anchors.horizontalCenter: parent.horizontalCenter
@@ -264,10 +264,10 @@ Rectangle {
 
     // ---- The bars
     Rectangle {
-        visible: view.as !== "picture" || view.bars
+        visible: view.shownAs !== "picture" || view.bars
         width: parent.width
         height: 64
-        color: view.as === "picture" ? "#8c000000" : Theme.c.bg       // lint-ok: over a picture
+        color: view.shownAs === "picture" ? "#8c000000" : Theme.c.bg       // lint-ok: over a picture
         Item {
             width: 60
             height: 64
@@ -278,7 +278,7 @@ Rectangle {
             Glyph { anchors.centerIn: parent; name: "back"; size: 26; ink: view.ink }
             MouseArea { anchors.fill: parent; onClicked: view.closeRequested() }
         }
-        Text { x: 60; width: parent.width - 60 - 120; anchors.verticalCenter: parent.verticalCenter; elide: Text.ElideRight; text: view.as === "sound" ? "" : view.name; textFormat: Text.PlainText; color: view.ink; font.family: Theme.font; font.pixelSize: Theme.text; font.weight: Font.DemiBold }
+        Text { x: 60; width: parent.width - 60 - 120; anchors.verticalCenter: parent.verticalCenter; elide: Text.ElideRight; text: view.shownAs === "sound" ? "" : view.name; textFormat: Text.PlainText; color: view.ink; font.family: Theme.font; font.pixelSize: Theme.text; font.weight: Font.DemiBold }
         Row {
             anchors.right: parent.right
             anchors.rightMargin: 4

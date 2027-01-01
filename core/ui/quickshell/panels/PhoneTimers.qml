@@ -109,7 +109,7 @@ Item {
                     id: card
                     required property var modelData
                     readonly property string state_: modelData.state
-                    readonly property int left: state_ === "running" ? Math.max(0, Math.ceil((modelData.ends - page.now) / 1000)) : state_ === "ringing" ? 0 : Math.ceil(modelData.left / 1000)
+                    readonly property int secondsLeft: state_ === "running" ? Math.max(0, Math.ceil((modelData.ends - page.now) / 1000)) : state_ === "ringing" ? 0 : Math.ceil(modelData.left / 1000)
                     readonly property string title: modelData.label !== "" ? modelData.label : page.alarms.length(Math.round(modelData.length / 1000)) + " timer"
                     width: cards.width
                     height: 176
@@ -119,9 +119,9 @@ Item {
                     border.color: card.state_ === "ringing" ? Theme.redText : Theme.c.border
                     objectName: "timer-" + modelData.id
                     Accessible.role: Accessible.Grouping
-                    Accessible.name: card.title + ", " + page.alarms.clock(card.left) + " left, " + card.state_
+                    Accessible.name: card.title + ", " + page.alarms.clock(card.secondsLeft) + " left, " + card.state_
                     Text { x: Theme.space4; y: 14; width: parent.width - 90; elide: Text.ElideRight; text: card.title; textFormat: Text.PlainText; color: Theme.c.muted; font.family: Theme.font; font.pixelSize: Theme.text }
-                    Text { x: Theme.space4; y: 36; text: page.alarms.clock(card.left); color: card.state_ === "paused" ? Theme.c.muted : Theme.c.fg; font.family: Theme.mono; font.pixelSize: 48; font.weight: Font.Light }
+                    Text { x: Theme.space4; y: 36; text: page.alarms.clock(card.secondsLeft); color: card.state_ === "paused" ? Theme.c.muted : Theme.c.fg; font.family: Theme.mono; font.pixelSize: 48; font.weight: Font.Light }
                     Rectangle {
                         x: Theme.space4
                         y: 101
@@ -129,7 +129,7 @@ Item {
                         height: 4
                         radius: 2
                         color: Theme.c.border
-                        Rectangle { height: 4; radius: 2; width: Math.round(parent.width * Math.min(1, card.left * 1000 / card.modelData.length)); color: Theme.c.accent }
+                        Rectangle { height: 4; radius: 2; width: Math.round(parent.width * Math.min(1, card.secondsLeft * 1000 / card.modelData.length)); color: Theme.c.accent }
                     }
                     Item {
                         anchors.right: parent.right

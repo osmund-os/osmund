@@ -37,6 +37,7 @@ osmund-headless dev unshare shop
 
 # On the phone
 osmund-headless dev join laptop            # Ctrl-] leaves it running
+osmund-headless dev projects laptop        # only lists them
 ```
 
 - **The phone never gets a shell on the laptop.** It can open the projects shared with it, each in the sandbox above, and nothing else. A stolen phone gets no further than that; `dev unshare` ends open sessions too.
