@@ -72,6 +72,27 @@ Singleton {
     }
     LazyLoader { id: cut; active: sa.session.indexOf("osmund_wm_") === 0; source: "CutScreens.qml" }
 
+    // What is black inside a monitor, and the margins that are. Nothing where the compositor does it, or where only an
+    // older program's margins are known
+    function blackOn(screenName, w, h) {
+        const _rev = sa.revision, key = String(screenName || ""), marked = sa.displays[key];
+        if (!marked || !marked.mask_oled_black || w <= 0 || h <= 0 || sa.enforced(key)) return { pieces: [], insets: { top: 0, bottom: 0, left: 0, right: 0 } };
+        const p = sa.partOf(marked, w, h);
+        return { pieces: sa.grouped(p.kept), insets: p.insets };
+    }
+    // For the marking page on a monitor: what would be left with these marks
+    function weigh(area, w, h, reach) { return sa._work(Object.assign({ output: "" }, area, { reach: reach }), w, h); }
+    // What is marked there now, an older program's margins as strips
+    function marksOn(screenName, w, h) {
+        const key = String(screenName || ""), marked = sa.displays[key], i = marked ? marked.insets : sa.insetsFor(key, w, h), out = marked ? marked.dead_zones.slice() : [];
+        if (i.top > 0) out.push({ x: 0, y: 0, width: w, height: i.top });
+        if (i.bottom > 0) out.push({ x: 0, y: h - i.bottom, width: w, height: i.bottom });
+        if (i.left > 0) out.push({ x: 0, y: 0, width: i.left, height: h });
+        if (i.right > 0) out.push({ x: w - i.right, y: 0, width: i.right, height: h });
+        return { zones: out, choice: marked ? marked.choice : "clear", on: !marked || marked.enabled };
+    }
+    signal pageAsked(string screenName)      // somebody wants to mark that screen
+
     // The good part of a screen of w by h. Too little left, or turned since it was marked: the whole screen, `clamped`
     property var _parts: ({})          // worked out once for each screen: every window on it asks
     function partOf(marked, w, h) {
@@ -148,10 +169,11 @@ Singleton {
     readonly property int skipTop: sa.line && sa.lineEnd < sa.partH * 0.35 ? sa.lineEnd : 0
     readonly property int skipBottom: sa.line && sa.lineTop > sa.partH * 0.65 ? sa.partH - sa.lineTop : 0
     // What is black inside the part, by piece: { kind, round, rects }, on the screen
-    readonly property var pieces: {
+    readonly property var pieces: sa.grouped(sa.part.kept)
+    function grouped(kept) {
         const out = [];
-        for (let i = 0; i < sa.part.kept.length; i++) {
-            const k = sa.part.kept[i];
+        for (let i = 0; i < kept.length; i++) {
+            const k = kept[i];
             if (!out[k.piece]) out[k.piece] = { kind: k.kind, round: k.round, rects: [] };
             out[k.piece].rects.push({ x: k.x, y: k.y, width: k.width, height: k.height });
         }

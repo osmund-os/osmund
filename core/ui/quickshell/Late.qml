@@ -183,24 +183,34 @@ Scope {
     // Voices: learn several people's voices, who may do what (AI Hub > Voice > Manage voices)
     VoiceProfiles { id: voiceProfiles }
 
-    // Interactive "Mark Broken Screen Area" calibration overlay (`qs -p shell.qml ipc call safeArea open` / `safearea toggle`)
+    // A screen that is broken in part. Windows has no osmund-screen-damage yet, so it keeps the page for straight strips
+    readonly property bool strips: (Quickshell.env("OS") || "") === "Windows_NT"
     SafeAreaCalibrationOverlay { id: safeAreaOverlay }
+    ScreenDamage { id: screenDamage }
+    Connections { target: DisplaySafeArea; function onPageAsked(screenName) { late.markScreen(screenName); } }
+    function markScreen(name) {
+        if (late.strips) { safeAreaOverlay.openForCurrentScreen(); return; }
+        const mon = Hyprland.focusedMonitor, want = name !== "" ? name : mon ? mon.name : "";
+        for (let i = 0; i < Quickshell.screens.length; i++) if (Quickshell.screens[i].name === want) { screenDamage.start(Quickshell.screens[i]); return; }
+        if (Quickshell.screens.length) screenDamage.start(Quickshell.screens[0]);
+    }
+    readonly property bool marking: safeAreaOverlay.open || screenDamage.open
+    function closeMarking() { safeAreaOverlay.open = false; screenDamage.close(); }
 
+    // `qs -p shell.qml ipc call safeArea open`, and in small letters for `osmund display safe-area calibrate` on Windows
     IpcHandler {
         target: "safeArea"
-        function open(): void { safeAreaOverlay.openForCurrentScreen(); }
-        function close(): void { safeAreaOverlay.open = false; }
-        function toggle(): void { if (safeAreaOverlay.open) safeAreaOverlay.open = false; else safeAreaOverlay.openForCurrentScreen(); }
-        function isOpen(): bool { return safeAreaOverlay.open; }
+        function open(): void { late.markScreen(""); }
+        function close(): void { late.closeMarking(); }
+        function toggle(): void { if (late.marking) late.closeMarking(); else late.markScreen(""); }
+        function isOpen(): bool { return late.marking; }
     }
-
-    // Lowercase alias matching Windows `osmund display safe-area calibrate` (`safearea toggle`)
     IpcHandler {
         target: "safearea"
-        function open(): void { safeAreaOverlay.openForCurrentScreen(); }
-        function close(): void { safeAreaOverlay.open = false; }
-        function toggle(): void { if (safeAreaOverlay.open) safeAreaOverlay.open = false; else safeAreaOverlay.openForCurrentScreen(); }
-        function isOpen(): bool { return safeAreaOverlay.open; }
+        function open(): void { late.markScreen(""); }
+        function close(): void { late.closeMarking(); }
+        function toggle(): void { if (late.marking) late.closeMarking(); else late.markScreen(""); }
+        function isOpen(): bool { return late.marking; }
     }
 
     // MorphGlass liquid window-fusion bridge & unified cluster shell overlay
