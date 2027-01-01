@@ -8,7 +8,7 @@ sys=/usr/share/obuntu/hypr/input.conf
 usr="${XDG_CONFIG_HOME:-$HOME/.config}/hypr/hyprland.conf"
 line="source = ${sys}"
 [[ -f "$sys" && -f "$usr" ]] || exit 0
-grep -qF -- "$sys" "$usr" && exit 0
+grep -qE "/usr/share/(osmund|obuntu)/hypr/input\.conf" "$usr" && exit 0
 cp -p "$usr" "$usr.bak-$(date +%Y%m%d%H%M%S)"
 tmp="$(mktemp "${usr}.XXXXXX")"
 if grep -qE '^source *= *~/\.config/hypr/user\.conf' "$usr"; then

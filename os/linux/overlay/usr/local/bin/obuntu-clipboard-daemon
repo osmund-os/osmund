@@ -5,7 +5,7 @@
 # expire automatically after sensitive_ttl_sec (default 45s), and password
 # manager copies (x-kde-passwordManagerHint=secret) are skipped completely.
 set -euo pipefail
-source /usr/local/lib/obuntu/sh/common.sh
+source /usr/local/lib/osmund/sh/common.sh
 obuntu_cliphist_env
 
 pkill -f "wl-paste.*cliphist" 2>/dev/null || true

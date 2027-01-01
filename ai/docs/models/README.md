@@ -11,9 +11,9 @@ Primary local model paths are `~/.local/share/osmund/models/` and `/usr/share/os
 | OSmund S1 v4 (command router, `all-MiniLM-L6-v2` + synthetic traps/paraphrases + ensemble KD + exact RLVR, fused `QAttention` int8, 23.1 MB) | `osmund-model-fetch s1` (legacy release asset [`model-s1-v4`](https://github.com/obuntu-os/obuntu/releases/tag/model-s1-v4); `91.16%` 6-set macro, `44.2%` `intent-kinds` with `0` `open_app` misuse, `4.2×` fewer voice-trap misfires; see [obuntu-s1.md](obuntu-s1.md)) |
 | OSmund Screen Vision v2 (Screen Det 0.2.0 + OCR v2 7-bit QDQ) | `osmund-model-fetch vision` (legacy release asset [`model-vision-v2`](https://github.com/obuntu-os/obuntu/releases/tag/model-vision-v2)) |
 | OSmund Verifier v2 (post-action step & goal verifier) | `osmund-model-fetch verifier` (legacy release asset [`model-verifier-v2`](https://github.com/obuntu-os/obuntu/releases/tag/model-verifier-v2)) |
-| OSmund Actor Pro 4B, GRPO v7 (2.6 GB with its vision projector) | [`obuntu-os/obuntu-actor-pro-4b-GGUF`](https://huggingface.co/obuntu-os/obuntu-actor-pro-4b-GGUF) on Hugging Face (migrating to [`huggingface.co/osmund-os`](https://huggingface.co/osmund-os)); `osmund-model-fetch pilot` |
+| OSmund Actor Pro 4B, GRPO v7 (2.6 GB with its vision projector) | [`osmund-os/obuntu-actor-pro-4b-GGUF`](https://huggingface.co/osmund-os/obuntu-actor-pro-4b-GGUF) on Hugging Face; `osmund-model-fetch pilot` |
 
-**`osmund-model-fetch` does not download the other models below yet.** Canonical weights are migrating to [Hugging Face (`osmund-os`)](https://huggingface.co/osmund-os) (with transitional mirrors under `obuntu-os`), GitHub Releases on [`osmund-os/osmund`](https://github.com/osmund-os/osmund), and signed packages on `osmund.uk`. Model weights are never committed to git. See [`registry.json`](registry.json) for the machine-readable catalog.
+**`osmund-model-fetch` does not download the other models below yet.** Canonical weights are on [Hugging Face (`osmund-os`)](https://huggingface.co/osmund-os) (renamed from `obuntu-os` on 31 December 2026; old repo links redirect), GitHub Releases on [`osmund-os/osmund`](https://github.com/osmund-os/osmund), and signed packages on `osmund.uk`. Model weights are never committed to git. See [`registry.json`](registry.json) for the machine-readable catalog.
 
 ## Model catalog (current builds)
 

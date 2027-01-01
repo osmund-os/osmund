@@ -50,7 +50,7 @@ import subprocess
 import sys
 import tempfile
 
-for _lib in (pathlib.Path(__file__).resolve().parent.parent / "lib/obuntu", pathlib.Path("/usr/local/lib/obuntu")):
+for _lib in (pathlib.Path(__file__).resolve().parent.parent / "lib/obuntu", pathlib.Path("/usr/local/lib/osmund")):
     if _lib.is_dir() and str(_lib) not in sys.path:
         sys.path.insert(0, str(_lib))
 
@@ -59,7 +59,7 @@ from enterprise import cloud as oc  # noqa: E402
 from enterprise import permissions as operm  # noqa: E402
 
 ICON = "󰒃"
-HELPER_CANDIDATES = ("/usr/local/lib/obuntu/enterprise/enterprise-apply",
+HELPER_CANDIDATES = ("/usr/local/lib/osmund/enterprise/enterprise-apply",
                      str(pathlib.Path(__file__).resolve().parent.parent / "lib/obuntu/enterprise/enterprise-apply"))
 
 

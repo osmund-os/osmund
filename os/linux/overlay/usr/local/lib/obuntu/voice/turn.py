@@ -46,7 +46,7 @@ def model_dirs() -> list[pathlib.Path]:
     if os.environ.get("OBUNTU_TURN_DIR"):
         out.append(pathlib.Path(os.environ["OBUNTU_TURN_DIR"]))
     out.append(pathlib.Path.home() / ".local/share/obuntu/models/turn")
-    out.append(pathlib.Path("/usr/share/obuntu/models/turn"))
+    out.append(pathlib.Path("/usr/share/osmund/models/turn"))
     return out
 
 

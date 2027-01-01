@@ -525,7 +525,7 @@ def _policy_block() -> str:
     try:
         from ai import providers as ap
         if ap.load_computer_policy().get("enabled") is False:
-            return "computer control is disabled in /etc/obuntu/ai-policy.toml"
+            return "computer control is disabled in /etc/osmund/ai-policy.toml"
     except Exception:
         pass
     return ""

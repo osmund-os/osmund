@@ -85,7 +85,7 @@ docker run --rm \
     command -v ghostty
 
     echo "[6/10] Verifying Theme Engine (25 themes) & User Init..."
-    /usr/local/lib/obuntu/sh/init-user.sh
+    /usr/local/lib/osmund/sh/init-user.sh
     test "$(obuntu-theme-set --list | wc -l)" -ge 16
     obuntu-theme-set --no-reload tokyo-night
     obuntu-theme-set --no-reload obuntu-obsidian
@@ -101,15 +101,15 @@ docker run --rm \
     command -v obuntu-tailscale
     test "$(obuntu-hotkeys --plain | wc -l)" -ge 50
     obuntu-pkg list | grep -q "thunar"
-    grep -q "obuntu-scaffold menu" /usr/share/obuntu/menu/obuntu-menu.json
+    grep -q "obuntu-scaffold menu" /usr/share/osmund/menu/obuntu-menu.json
     test -x /usr/local/bin/obuntu-appimage
     test -x /usr/local/bin/obuntu-privacy
     test -x /usr/local/bin/obuntu-remote
     test -x /usr/local/bin/obuntu-sync
     test -x /usr/local/bin/obuntu-project
     test -x /usr/local/bin/obuntu-connect
-    test -x /usr/local/lib/obuntu/sh/verify-gpg-key.sh
-    python3 /usr/local/lib/obuntu/voice/dictate_live.py self-test
+    test -x /usr/local/lib/osmund/sh/verify-gpg-key.sh
+    python3 /usr/local/lib/osmund/voice/dictate_live.py self-test
     dpkg-query -W --showformat="\${Status}" gvfs-backends 2>/dev/null | grep -q "install ok installed"
     test -f /usr/share/applications/obuntu-appimage-handler.desktop
     test -f /etc/systemd/user/obuntu-appimage-watch.path
@@ -143,8 +143,8 @@ docker run --rm \
     test -L ~/.claude/skills/obuntu-computer-use
     test -L ~/.gemini/config/skills/obuntu-computer-use
     test -L ~/.claude/skills/obuntu-llm-tune
-    test -f /etc/obuntu/llm-profiles/dell-precision-7680.toml
-    test -f /etc/obuntu/llm-profiles/adaptive-generic.toml
+    test -f /etc/osmund/llm-profiles/dell-precision-7680.toml
+    test -f /etc/osmund/llm-profiles/adaptive-generic.toml
     test -f /etc/systemd/system/obuntu-hardware-tune.service
     obuntu-llm self-test
     obuntu-llm disk-plan --json | jq -e ".nvme_drives and .example_commands" >/dev/null

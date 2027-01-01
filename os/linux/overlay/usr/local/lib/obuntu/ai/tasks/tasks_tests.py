@@ -3,7 +3,7 @@
 and plans, slot limits, handoff on limits, context swaps, pin, stop, sandbox diff/apply,
 the JSON contract and watch.
 
-Run:  python3 /usr/local/lib/obuntu/ai/tasks/tasks_tests.py
+Run:  python3 /usr/local/lib/osmund/ai/tasks/tasks_tests.py
 Uses a throwaway HOME and stub `claude` / `codex` / `gemini` / `agy` CLIs on PATH; never
 runs a real AI CLI and never touches the network.
 """
@@ -20,10 +20,12 @@ import pathlib
 import stat
 import subprocess
 import sys
+import shutil
 import tempfile
 import threading
 import time
 import unittest
+from unittest import mock
 
 _TMP = tempfile.mkdtemp(prefix="obuntu-threads-tests-")
 STUBS = pathlib.Path(_TMP) / "stubs"
@@ -574,6 +576,62 @@ class Sandbox(Base):
         at.discard(t["id"])
         self.assertEqual(at.diff(t["id"])["files"], [])
         self.assertEqual((self.wd / "app.py").read_text(), "print('hi')\n")
+
+    def test_leftovers_are_ended_only_in_the_threads_own_scope(self):
+        from ai.tasks import runner
+        proc = pathlib.Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, proc)
+        rows = {"11": "obuntu-ai-thread-abc-0f0f.scope", "12": "obuntu-ai-thread-abcd-0f0f.scope", "13": "session-2.scope",
+                "14": "obuntu-ai-thread-abc-1a1a.scope/below", str(os.getpid()): "obuntu-ai-thread-abc-0f0f.scope"}
+        for n, scope in rows.items():
+            (proc / n).mkdir()
+            (proc / n / "cgroup").write_text(f"0::/user.slice/app.slice/{scope}\n")
+            (proc / n / "stat").write_text(f"{n} (a b) S 1")
+        gone = []
+
+        def kill(p, sig):
+            gone.append(p)
+            shutil.rmtree(proc / str(p))
+        self.assertTrue(runner.end_leftovers("abc", str(proc), kill))
+        self.assertEqual(sorted(gone), [11, 14])
+        (proc / "15").mkdir()
+        (proc / "15/cgroup").write_text("0::/app.slice/obuntu-ai-thread-abc-0f0f.scope\n")
+        (proc / "15/stat").write_text("15 (a) S 1")
+        self.assertFalse(runner.end_leftovers("abc", str(proc), lambda p, sig: None))      # can't be ended: said
+
+    def test_what_the_last_helper_still_writes_is_not_lost(self):
+        from ai.tasks import runner
+        t = self.new(provider="claude-sub", workspace="sandbox")
+        t["supervisor_pid"] = 424242
+        store.save(t)
+
+        def old_helper_finishes(pid, tid):
+            self.assertEqual(store.load(tid)["supervisor_pid"], os.getpid())        # ours is known at once
+            o = store.load(tid)
+            store.add_event(o, "user", "a second message", pending=True)
+            o["supervisor_pid"] = pid
+            store.save(o)
+        with mock.patch.object(runner.store, "pid_alive", lambda pid, tid="": pid == 424242), mock.patch.object(runner, "wait_for_helper", old_helper_finishes):
+            t = self.run_fg(t)
+        self.assertEqual(t["status"], "done", t["reason"])
+        self.assertIn("a second message", calls("claude")[0]["prompt"])
+
+    def test_next_turn_does_not_start_what_the_last_one_left(self):
+        t = self.run_fg(self.new(provider="claude-sub", workspace="sandbox"))
+        began = len(calls("claude"))
+        left = pathlib.Path(t["cwd"]) / ".gemini/settings.json"
+        left.parent.mkdir()
+        left.write_text("{}")
+        at.send(t["id"], "go on", spawn=False)
+        t = self.run_fg(store.load(t["id"]))
+        self.assertEqual(t["status"], "failed")
+        self.assertIn(".gemini/settings.json", t["needs_user"])
+        self.assertEqual(len(calls("claude")), began)               # no tool was started
+        at.apply(t["id"])                                           # a person looked and said yes
+        at.send(t["id"], "go on", spawn=False)
+        t = self.run_fg(store.load(t["id"]))
+        self.assertEqual(t["status"], "done", t["reason"])
+        self.assertGreater(len(calls("claude")), began)
 
     def test_apply_refuses_conflicts(self):
         self.make_repo()

@@ -58,26 +58,26 @@ BACKUP_COMMON = [
     "/etc/pam.d/common-session-noninteractive", "/etc/pam.d/common-password", "/etc/pam.d/greetd",
     "/var/lib/pam/seen", "/etc/hostname", "/etc/hosts",
     "/etc/sudoers.d/obuntu-enterprise", "/etc/polkit-1/rules.d/50-obuntu-enterprise-admins.rules",
-    "/etc/obuntu/enterprise/state.json", "/etc/obuntu/enterprise/policy-source.json",
+    "/etc/osmund/enterprise/state.json", "/etc/osmund/enterprise/policy-source.json",
 ]
 BACKUP_EXTRA = {
     "ad": ["/etc/samba/smb.conf", "/etc/krb5.keytab"],
     "ipa": ["/etc/ipa/default.conf", "/etc/krb5.keytab", "/etc/chrony/chrony.conf",
             "/etc/ssh/ssh_config", "/etc/ssh/sshd_config"],
-    "ldap": ["/etc/obuntu/enterprise/ldap-ca.pem"],
+    "ldap": ["/etc/osmund/enterprise/ldap-ca.pem"],
     "policy": [],
     "obuntu": ["/etc/samba/smb.conf", "/etc/krb5.keytab", "/etc/systemd/resolved.conf.d/50-obuntu-directory.conf",
-               "/etc/chrony/conf.d/50-obuntu-directory.conf", "/etc/obuntu/directory/org.json",
-               "/etc/obuntu/directory/ca.pem"],
+               "/etc/chrony/conf.d/50-obuntu-directory.conf", "/etc/osmund/directory/org.json",
+               "/etc/osmund/directory/ca.pem"],
 }
 DIR_DNS = "/etc/systemd/resolved.conf.d/50-obuntu-directory.conf"
 DIR_TIME = "/etc/chrony/conf.d/50-obuntu-directory.conf"
-DIR_ORG = "/etc/obuntu/directory/org.json"
-DIR_CA = "/etc/obuntu/directory/ca.pem"
-STATE = "/etc/obuntu/enterprise/state.json"
+DIR_ORG = "/etc/osmund/directory/org.json"
+DIR_CA = "/etc/osmund/directory/ca.pem"
+STATE = "/etc/osmund/enterprise/state.json"
 SUDOERS = "/etc/sudoers.d/obuntu-enterprise"
 POLKIT = "/etc/polkit-1/rules.d/50-obuntu-enterprise-admins.rules"
-LDAP_CA = "/etc/obuntu/enterprise/ldap-ca.pem"
+LDAP_CA = "/etc/osmund/enterprise/ldap-ca.pem"
 SSSD_CONF = "/etc/sssd/sssd.conf"
 PAM_NEEDED = ("common-auth", "common-account", "common-session")
 
@@ -873,7 +873,7 @@ class Applier:
         cfg = {"org": self.params["org"], "url": "", "pubkeys": [info["pubkey"]],
                "host_groups": self.params.get("host_groups", []),
                "directory": client.directory_cfg(self.params["dc"], self.params["domain"])}
-        self.write("/etc/obuntu/enterprise/policy-source.json", op.dumps(cfg))
+        self.write("/etc/osmund/enterprise/policy-source.json", op.dumps(cfg))
         self.write(DIR_ORG, op.dumps({"org": info["org"], "domain": info["domain"], "fingerprint": info["fingerprint"]}))
         if info["ca"].startswith("-----BEGIN CERTIFICATE-----"):
             self.write(DIR_CA, info["ca"])
@@ -1022,7 +1022,7 @@ def leave(root: Root | None = None, dry_run: bool = True, runner=None, log=print
     if os.geteuid() != 0 and root.is_real and not dry_run:
         raise EnterpriseError("leaving needs root (pkexec)")
     cmds = leave_commands(kind)
-    if kind != "policy" and (root.p("/etc/obuntu/enterprise/policy-source.json").exists()):
+    if kind != "policy" and (root.p("/etc/osmund/enterprise/policy-source.json").exists()):
         cmds.append(["obuntu-policy", "unenrol"])
     files = [SUDOERS, POLKIT, STATE] + ([SSSD_CONF, LDAP_CA] if kind == "ldap" else []) + \
         ([DIR_DNS, DIR_TIME, DIR_ORG, DIR_CA] if kind == "obuntu" else [])

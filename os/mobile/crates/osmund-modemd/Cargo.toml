@@ -1,0 +1,24 @@
+[package]
+name = "osmund-modemd"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+homepage.workspace = true
+repository.workspace = true
+description = "OSmund's own modem service for the Pixel 6 Pro: starts the modem on copies of its memory, then serves calls, texts and mobile data."
+
+[dependencies]
+osmund-sound = { path = "../osmund-sound" }
+md-5 = "0.10"
+nix = { version = "0.31", features = ["fs", "ioctl", "mount", "poll", "process", "sched", "signal", "socket", "user"] }
+rusqlite = { version = "0.32", features = ["bundled"] }
+serde_json = "1"
+sha2 = "0.10"
+
+[dev-dependencies]
+osmund-telephony = { path = "../osmund-telephony" }
+tempfile = "3"
+
+# The modem's and the loop devices' kernel calls live in src/sys.rs, the only file here that may use unsafe.
+[lints.rust]
+unsafe_code = "deny"

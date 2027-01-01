@@ -1,0 +1,8 @@
+// SPDX-License-Identifier: MIT
+// The phone's owner may scan, join and switch Wi-Fi. The phone shell is a system service, not a
+// login session, so NetworkManager's "active local user" default never matches it.
+polkit.addRule(function(action, subject) {
+    if (action.id.indexOf("org.freedesktop.NetworkManager.") === 0 && subject.isInGroup("netdev")) {
+        return polkit.Result.YES;
+    }
+});

@@ -857,7 +857,7 @@ def run_computer_task(
     comp_pol = full_pol["computer"]
 
     if not comp_pol.get("enabled", True):
-        return {"ok": False, "status": "disabled", "summary": "Computer control disabled in /etc/obuntu/ai-policy.toml ([computer].enabled = false)."}
+        return {"ok": False, "status": "disabled", "summary": "Computer control disabled in /etc/osmund/ai-policy.toml ([computer].enabled = false)."}
 
     # Long goals ("in Teams message Sam ..., then look up ...") are planned into steps first;
     # each step then runs as its own visible Pilot run on this desktop.

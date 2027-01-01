@@ -1,0 +1,18 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT
+# firefox-touch [PROFILE...]: Firefox's menus the size of a finger. Without a profile, all that Firefox keeps here.
+# A stylesheet its owner wrote stays as it is.
+set -eu
+css="${OSMUND_FIREFOX_CSS:-/usr/share/osmund/mobile/firefox-touch.css}"
+[ -r "$css" ] || exit 0
+if [ $# -eq 0 ]; then
+  for ini in "$HOME"/.mozilla/firefox/*/prefs.js "$HOME"/.config/mozilla/firefox/*/prefs.js; do
+    [ -f "$ini" ] && set -- "$@" "${ini%/*}"
+  done
+fi
+for dir in "$@"; do
+  f="$dir/chrome/userChrome.css"
+  if [ -e "$f" ] && ! head -n1 "$f" | grep -q '^/\* OSmund:'; then continue; fi
+  mkdir -p "$dir/chrome"
+  cp "$css" "$f"
+done

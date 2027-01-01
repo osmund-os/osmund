@@ -33,7 +33,7 @@ Don't post anything public without Jordan's explicit approval. Use a unique pass
 - **Avatar & Social Preview:** `pictures/osmund/profile-800.png` + `pictures/osmund/og-card-1280x640.png`
 
 ## Hugging Face
-- **Action:** Rename existing live `https://huggingface.co/obuntu-os` → **`https://huggingface.co/osmund-os`** *(verified OPEN 29 Dec 2026)*.
+- **Live:** `https://huggingface.co/osmund-os` (renamed from `obuntu-os` on 31 Dec 2026; the name cannot be changed again).
 - **Avatar:** `pictures/osmund/profile-800.png`
 - **Existing Live Assets (25 Dec 2026):** 9 open models (`obuntu-actor-pro-4b-GGUF`, `obuntu-s2-GGUF`, `obuntu-actor-lite-GGUF`, `obuntu-s1-v4`, `obuntu-screen-vision-v2`, `obuntu-screen-vision-v1`, `obuntu-verifier-v2`, `obuntu-actor-pointer`, `obuntu-stt-en`) and 4 audited open datasets (`obuntu-intents-v1`, `obuntu-planner-v1`, `obuntu-desktop-gym-v1`, `obuntu-ui-ocr-v1`) — migrate to `osmund-*` naming on next model release while keeping old repo pointers intact.
 

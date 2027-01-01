@@ -20,6 +20,17 @@ THEME="dark"
 ARCH="aarch64"
 KERNEL_IMAGE=""
 OSMUND_BIN=""
+TELEPHONY_BIN=""
+MODEMD_BIN=""
+SOUND_BIN=""
+LIMITER_LIB=""
+CLOCK_BIN=""
+TEXT_BIN=""
+KEYS_BIN=""
+CAMERA_BIN=""
+ASSISTANT_BIN=""
+FILES_BIN=""
+FLEA_DEB=""
 ROOTFS_SIZE_MB=64
 OUTPUT_DIR="${MOBILE_ROOT}/out/images"
 
@@ -34,6 +45,17 @@ Options:
   --arch <aarch64|x86_64>   Target CPU architecture (default: aarch64)
   --kernel <path>           Path to real Linux kernel Image / Image.gz / vmlinuz (optional placeholder if omitted)
   --osmund-bin <path>       Path to pre-built target-arch osmund-mobile binary
+  --telephony-bin <path>    Path to pre-built target-arch osmund-telephony binary (calls, texts, contacts)
+  --modemd-bin <path>       Path to pre-built target-arch osmund-modemd binary (the modem; Pixel 6 Pro)
+  --sound-bin <path>        Path to pre-built target-arch osmund-sound binary (sound processor and speakers)
+  --limiter-lib <path>      Path to pre-built target-arch osmund_limiter.so (louder speakers, same peaks)
+  --keys-bin <path>         Path to pre-built target-arch osmund-keys binary (the on-screen keyboard's typist)
+  --clock-bin <path>        Path to pre-built target-arch osmund-clock binary (alarms, timers, stopwatch)
+  --text-bin <path>         Path to pre-built target-arch osmund-text binary (links, numbers and addresses in text)
+  --camera-bin <path>       Path to pre-built target-arch osmund-camera binary (photos and video)
+  --files-bin <path>        Path to pre-built target-arch osmund-files binary (the Files app)
+  --flea-deb <path>         Flea's package for the target arch: its engine, for the Files app
+  --assistant-bin <path>    Path to pre-built target-arch osmund-assistant binary (commands, voice, AI)
   --rootfs-size-mb <N>      ext4 rootfs.img size in MiB (default: 64)
   --output-dir <dir>        Output directory (default: os/mobile/out/images)
   -h, --help                Show this help
@@ -48,6 +70,17 @@ while [[ $# -gt 0 ]]; do
     --arch) ARCH="${2:?}"; shift 2 ;;
     --kernel) KERNEL_IMAGE="${2:?}"; shift 2 ;;
     --osmund-bin) OSMUND_BIN="${2:?}"; shift 2 ;;
+    --telephony-bin) TELEPHONY_BIN="${2:?}"; shift 2 ;;
+    --modemd-bin) MODEMD_BIN="${2:?}"; shift 2 ;;
+    --sound-bin) SOUND_BIN="${2:?}"; shift 2 ;;
+    --limiter-lib) LIMITER_LIB="${2:?}"; shift 2 ;;
+    --clock-bin) CLOCK_BIN="${2:?}"; shift 2 ;;
+    --text-bin) TEXT_BIN="${2:?}"; shift 2 ;;
+    --keys-bin) KEYS_BIN="${2:?}"; shift 2 ;;
+    --camera-bin) CAMERA_BIN="${2:?}"; shift 2 ;;
+    --assistant-bin) ASSISTANT_BIN="${2:?}"; shift 2 ;;
+    --files-bin) FILES_BIN="${2:?}"; shift 2 ;;
+    --flea-deb) FLEA_DEB="${2:?}"; shift 2 ;;
     --rootfs-size-mb) ROOTFS_SIZE_MB="${2:?}"; shift 2 ;;
     --output-dir) OUTPUT_DIR="${2:?}"; shift 2 ;;
     -h|--help) usage; exit 0 ;;
@@ -127,6 +160,8 @@ fi
 # ALL brand wallpapers, and ALL 33 desktop themes + theme switcher into `/usr/share/osmund/themes/`.
 mkdir -p "${ROOTFS_DIR}/usr/share/osmund/themes" "${ROOTFS_DIR}/usr/local/bin"
 cp -a "${REPO_ROOT}/core/ui/quickshell/." "${ROOTFS_DIR}/usr/share/osmund/mobile/quickshell/"
+# The menu is the desktop's own file: it says which entries a phone has (docs/MENU.md)
+install -Dm 0644 "${REPO_ROOT}/os/linux/overlay/usr/share/obuntu/menu/obuntu-menu.json" "${ROOTFS_DIR}/usr/share/obuntu/menu/obuntu-menu.json"
 cp "${REPO_ROOT}/core/brand/wallpapers/"*.png \
    "${ROOTFS_DIR}/usr/share/osmund/brand/wallpapers/"
 if [[ -d "${REPO_ROOT}/core/themes/linux" ]]; then
@@ -151,15 +186,23 @@ cp "${REPO_ROOT}/core/brand/svg/osmund-logo-dark.svg" \
 cp "${MOBILE_ROOT}/profiles/"*.toml "${ROOTFS_DIR}/etc/osmund/mobile/"
 cp "${REPO_ROOT}/TRUST.md" "${ROOTFS_DIR}/etc/osmund/mobile/TRUST.md"
 chmod 0755 "${ROOTFS_DIR}/usr/lib/osmund/"* 2>/dev/null || true
+chmod 0755 "${ROOTFS_DIR}/usr/lib/osmund/mobile-phone-session" 2>/dev/null || true
 
 # Pre-enable graphical Get Started GUI + mobile shell + USB gadget keeper & mask tty1 console
 mkdir -p "${ROOTFS_DIR}/etc/systemd/system/graphical.target.wants" \
          "${ROOTFS_DIR}/etc/systemd/system/multi-user.target.wants"
 ln -sf /etc/systemd/system/osmund-wm-mobile.service "${ROOTFS_DIR}/etc/systemd/system/graphical.target.wants/osmund-wm-mobile.service"
 ln -sf /etc/systemd/system/osmund-phone.service "${ROOTFS_DIR}/etc/systemd/system/graphical.target.wants/osmund-phone.service"
+ln -sf /etc/systemd/system/osmund-touch.service "${ROOTFS_DIR}/etc/systemd/system/graphical.target.wants/osmund-touch.service"
 ln -sf /etc/systemd/system/osmund-boot-ok.service "${ROOTFS_DIR}/etc/systemd/system/graphical.target.wants/osmund-boot-ok.service"
 ln -sf /etc/systemd/system/osmund-usb-gadget.service "${ROOTFS_DIR}/etc/systemd/system/multi-user.target.wants/osmund-usb-gadget.service"
 ln -sf /etc/systemd/system/osmund-mobile-keys.service "${ROOTFS_DIR}/etc/systemd/system/multi-user.target.wants/osmund-mobile-keys.service"
+mkdir -p "${ROOTFS_DIR}/etc/systemd/system/timers.target.wants"
+ln -sf /etc/systemd/system/osmund-battery.timer "${ROOTFS_DIR}/etc/systemd/system/timers.target.wants/osmund-battery.timer"
+ln -sf /etc/systemd/system/osmund-clock-wake.path "${ROOTFS_DIR}/etc/systemd/system/multi-user.target.wants/osmund-clock-wake.path"
+mkdir -p "${ROOTFS_DIR}/etc/systemd/system/sockets.target.wants"
+ln -sf /etc/systemd/system/osmund-apps.socket "${ROOTFS_DIR}/etc/systemd/system/sockets.target.wants/osmund-apps.socket"
+ln -sf /etc/systemd/system/osmund-grow-root.service "${ROOTFS_DIR}/etc/systemd/system/multi-user.target.wants/osmund-grow-root.service"
 ln -sf /usr/lib/systemd/system/graphical.target "${ROOTFS_DIR}/etc/systemd/system/default.target"
 ln -sf /dev/null "${ROOTFS_DIR}/etc/systemd/system/getty@tty1.service"
 
@@ -170,6 +213,69 @@ if [[ -n "${OSMUND_BIN}" && -x "${OSMUND_BIN}" ]]; then
 elif [[ "${ARCH}" == "$(uname -m)" ]]; then
   cp "${HOST_CLI}" "${ROOTFS_DIR}/usr/local/bin/osmund-mobile"
   chmod 0755 "${ROOTFS_DIR}/usr/local/bin/osmund-mobile"
+fi
+
+# Calls, texts and contacts. /usr/lib/osmund/telephony starts it.
+if [[ -n "${TELEPHONY_BIN}" ]]; then
+  install -m 0755 "${TELEPHONY_BIN}" "${ROOTFS_DIR}/usr/local/bin/osmund-telephony"
+fi
+
+# The modem and sound services, switched on when their programs are there. They skip themselves on a phone
+# without Google's files (docs/MODEM.md), which are never part of an image.
+stage_service() {
+  local bin="$1" name="$2" unit
+  shift 2
+  [[ -n "${bin}" ]] || return 0
+  install -m 0755 "${bin}" "${ROOTFS_DIR}/usr/local/bin/${name}"
+  for unit in "$@"; do
+    ln -sf "/etc/systemd/system/${unit}.service" \
+      "${ROOTFS_DIR}/etc/systemd/system/multi-user.target.wants/${unit}.service"
+  done
+}
+stage_service "${SOUND_BIN}" osmund-sound osmund-aoc osmund-speakers
+stage_service "${MODEMD_BIN}" osmund-modemd osmund-modem osmund-modemd
+if [[ -n "${LIMITER_LIB}" ]]; then
+  install -D -m 0644 "${LIMITER_LIB}" "${ROOTFS_DIR}/usr/lib/osmund/ladspa/osmund_limiter.so"
+fi
+
+# Alarms, timers and the stopwatch. /usr/lib/osmund/clock starts it.
+if [[ -n "${CLOCK_BIN}" ]]; then
+  install -m 0755 "${CLOCK_BIN}" "${ROOTFS_DIR}/usr/local/bin/osmund-clock"
+fi
+if [[ -n "${TEXT_BIN}" ]]; then
+  install -m 0755 "${TEXT_BIN}" "${ROOTFS_DIR}/usr/local/bin/osmund-text"
+fi
+if [[ -n "${KEYS_BIN}" ]]; then
+  install -m 0755 "${KEYS_BIN}" "${ROOTFS_DIR}/usr/local/bin/osmund-keys"
+fi
+
+# Simple commands, voice and AI. /usr/lib/osmund/assistant starts it. AI and the microphone are off until
+# the owner turns them on, and no speech engine is included.
+if [[ -n "${ASSISTANT_BIN}" ]]; then
+  install -m 0755 "${ASSISTANT_BIN}" "${ROOTFS_DIR}/usr/local/bin/osmund-assistant"
+fi
+
+# Files. /usr/lib/osmund/files starts it. Of Flea (MIT) only the engine is taken, never its window, with its
+# licence and the notices of what is built into it: both must go wherever the program goes.
+if [[ -n "${FILES_BIN}" ]]; then
+  install -m 0755 "${FILES_BIN}" "${ROOTFS_DIR}/usr/local/bin/osmund-files"
+fi
+if [[ -n "${FLEA_DEB}" ]]; then
+  flea="$(mktemp -d)"
+  dpkg-deb -x "${FLEA_DEB}" "${flea}"
+  install -m 0755 "${flea}/usr/bin/flea" "${ROOTFS_DIR}/usr/lib/osmund/flea"
+  install -D -m 0644 -t "${ROOTFS_DIR}/usr/share/doc/osmund-flea" "${flea}/usr/share/licenses/flea/LICENSE" "${flea}/usr/share/licenses/flea/THIRD-PARTY-LICENSES.txt"
+  rm -rf "${flea}"
+fi
+
+# Photos and video. /usr/lib/osmund/camera starts it. The sensor's settings files are Google's and
+# made from each owner's own factory image (osmund-camera-settings): never in an image.
+if [[ -n "${CAMERA_BIN}" ]]; then
+  install -m 0755 "${CAMERA_BIN}" "${ROOTFS_DIR}/usr/local/bin/osmund-camera"
+fi
+if [[ -e "${ROOTFS_DIR}/usr/lib/firmware/osmund/camera" ]]; then
+  echo "error: the camera's settings files must not be in an image" >&2
+  exit 1
 fi
 
 # 2. Create real executable `/init` inside initramfs (mounts proc/sys/dev, mounts ext4 rootfs, runs osmund-mobile)

@@ -221,7 +221,7 @@ Item {
             anchors.verticalCenter: parent.verticalCenter
             spacing: 10
             Image {
-                source: "file:///usr/share/obuntu/branding/obuntu-mark-white-160.png"
+                source: "file:///usr/share/osmund/branding/obuntu-mark-white-160.png"
                 width: 22; height: 22
                 sourceSize.width: 44
                 anchors.verticalCenter: parent.verticalCenter

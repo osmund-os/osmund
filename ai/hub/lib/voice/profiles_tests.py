@@ -755,7 +755,7 @@ class TuneLightTests(Base):
             menu = (hub / "share/menu/obuntu-menu.json").read_text()
         else:
             script = pathlib.Path("/usr/local/bin/obuntu-voice-profiles")
-            menu = pathlib.Path("/usr/share/obuntu/menu/obuntu-menu.json").read_text()
+            menu = pathlib.Path("/usr/share/osmund/menu/obuntu-menu.json").read_text()
         self.assertTrue(os.access(script, os.X_OK), f"missing executable {script}")
         self.assertIn("Train OSmund on my voice", menu)
 

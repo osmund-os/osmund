@@ -1,6 +1,6 @@
 {
   "rootLabel": "Menu",
-  "_comment": "Nine job groups (Apps, Connect, Look & feel, AI & voice, Capture, Devices, Privacy & security, System, Help). Items: label says what happens; hint = keyboard shortcut (shown on the right); state = shell command printing on/off (shown as the toggle's state); when = show only if the command succeeds. aliases: old menu ids that still open the right group. Checked by usr/local/lib/obuntu/desktop/menu_tests.py.",
+  "_comment": "Nine job groups (Apps, Connect, Look & feel, AI & voice, Capture, Devices, Privacy & security, System, Help). Items: label says what happens; hint = keyboard shortcut (shown on the right); state = shell command printing on/off (shown as the toggle's state); when = show only if the command succeeds. aliases: old menu ids that still open the right group. Checked by usr/local/lib/obuntu/desktop/menu_tests.py. The phone reads this file too (core/ui/quickshell/panels/PhoneMenu.js, os/mobile/docs/MENU.md). phone = what the entry does there: page:<Settings page>, open:<page>, get:<app to install>, do:<action> or web:<address>; an entry without it is for computers only. phone_label = its words on the phone, when the computer's are wrong there. phone_needs = shown once the phone has that page. phone_items = entries only a phone has.",
   "aliases": {
     "trigger": "root",
     "trigger.ai": "ai",
@@ -95,7 +95,9 @@
           "icon": "󰀻",
           "label": "Open an app",
           "action": "obuntu-menu apps",
-          "hint": "Super+Alt+Space"
+          "hint": "Super+Alt+Space",
+          "phone": "open:apps",
+          "phone_label": "All apps"
         },
         {
           "id": "apps_grid",
@@ -119,7 +121,9 @@
           "id": "default_apps",
           "icon": "󰘔",
           "label": "Default apps & browser",
-          "action": "obuntu-default-apps"
+          "action": "obuntu-default-apps",
+          "phone": "page:links",
+          "phone_label": "Default maps & email"
         },
         {
           "id": "apps_windows",
@@ -144,7 +148,9 @@
           "icon": "󱐋",
           "label": "Quick actions",
           "action": "obuntu-quick-actions",
-          "hint": "Super+Ctrl+Alt+Space"
+          "hint": "Super+Ctrl+Alt+Space",
+          "phone": "open:shade",
+          "phone_label": "Quick settings"
         },
         {
           "id": "clipboard",
@@ -253,31 +259,37 @@
           "id": "brw_zen",
           "icon": "󰖟",
           "label": "Zen (the default browser)",
-          "action": "obuntu-install-item zen"
+          "action": "obuntu-install-item zen",
+          "phone": "get:zen",
+          "phone_label": "Zen"
         },
         {
           "id": "brw_ff",
           "icon": "󰈹",
           "label": "Firefox",
-          "action": "obuntu-install-item firefox"
+          "action": "obuntu-install-item firefox",
+          "phone": "get:firefox"
         },
         {
           "id": "brw_chr",
           "icon": "󰊯",
           "label": "Chromium",
-          "action": "obuntu-install-item chromium-browser"
+          "action": "obuntu-install-item chromium-browser",
+          "phone": "get:chromium"
         },
         {
           "id": "brw_chrome",
           "icon": "󰊯",
           "label": "Google Chrome",
-          "action": "obuntu-install-item google-chrome"
+          "action": "obuntu-install-item google-chrome",
+          "phone": "get:chrome"
         },
         {
           "id": "brw_brave",
           "icon": "󰖟",
           "label": "Brave",
-          "action": "obuntu-install-item brave"
+          "action": "obuntu-install-item brave",
+          "phone": "get:brave"
         }
       ]
     },
@@ -289,13 +301,16 @@
           "id": "signal",
           "icon": "󰭹",
           "label": "Signal",
-          "action": "obuntu-install-item signal"
+          "action": "obuntu-install-item signal",
+          "phone": "get:signal"
         },
         {
           "id": "slack",
           "icon": "󰒱",
           "label": "Slack",
-          "action": "obuntu-install-item slack"
+          "action": "obuntu-install-item slack",
+          "phone": "get:slack",
+          "phone_label": "Slack (web app)"
         },
         {
           "id": "dropbox",
@@ -307,49 +322,58 @@
           "id": "bitwarden",
           "icon": "󰞀",
           "label": "Bitwarden",
-          "action": "obuntu-install-item bitwarden"
+          "action": "obuntu-install-item bitwarden",
+          "phone": "get:bitwarden"
         },
         {
           "id": "svc_kp",
           "icon": "󰌋",
           "label": "KeePassXC password manager",
-          "action": "obuntu-install-item keepassxc"
+          "action": "obuntu-install-item keepassxc",
+          "phone": "get:keepassxc"
         },
         {
           "id": "svc_1p",
           "icon": "󰌋",
           "label": "1Password",
-          "action": "obuntu-install-item 1password"
+          "action": "obuntu-install-item 1password",
+          "phone": "get:1password"
         },
         {
           "id": "notion",
           "icon": "󰈙",
           "label": "Notion (web app)",
-          "action": "obuntu-install-item notion"
+          "action": "obuntu-install-item notion",
+          "phone": "get:notion"
         },
         {
           "id": "svc_m365",
           "icon": "󰏆",
           "label": "Microsoft 365 & Teams (web apps)",
-          "action": "obuntu-webapp install-presets"
+          "action": "obuntu-webapp install-presets",
+          "phone": "get:m365",
+          "phone_label": "Microsoft 365 (web app)"
         },
         {
           "id": "ai_wa_cl",
           "icon": "󰖟",
           "label": "Claude (web app)",
-          "action": "obuntu-webapp launch claude"
+          "action": "obuntu-webapp launch claude",
+          "phone": "get:claude-web"
         },
         {
           "id": "ai_wa_gpt",
           "icon": "󰖟",
           "label": "ChatGPT (web app)",
-          "action": "obuntu-webapp launch chatgpt"
+          "action": "obuntu-webapp launch chatgpt",
+          "phone": "get:chatgpt"
         },
         {
           "id": "svc_remmina",
           "icon": "󰢹",
           "label": "Remmina remote desktop",
-          "action": "obuntu-install-item remmina"
+          "action": "obuntu-install-item remmina",
+          "phone": "get:remmina"
         }
       ]
     },
@@ -361,19 +385,23 @@
           "id": "ed_nvim",
           "icon": "󰕷",
           "label": "Neovim (already installed)",
-          "action": "obuntu-install-item neovim"
+          "action": "obuntu-install-item neovim",
+          "phone": "get:neovim",
+          "phone_label": "Neovim"
         },
         {
           "id": "ed_helix",
           "icon": "󰈙",
           "label": "Helix",
-          "action": "obuntu-install-item helix"
+          "action": "obuntu-install-item helix",
+          "phone": "get:helix"
         },
         {
           "id": "ed_vscode",
           "icon": "󰨞",
           "label": "VS Code",
-          "action": "obuntu-install-item vscode"
+          "action": "obuntu-install-item vscode",
+          "phone": "get:vscode"
         },
         {
           "id": "ed_zed",
@@ -397,25 +425,29 @@
           "id": "ai_claude",
           "icon": "✦",
           "label": "Claude Code",
-          "action": "obuntu-ai-setup claude"
+          "action": "obuntu-ai-setup claude",
+          "phone": "get:claude"
         },
         {
           "id": "ai_codex",
           "icon": "✦",
           "label": "OpenAI Codex",
-          "action": "obuntu-ai-setup codex"
+          "action": "obuntu-ai-setup codex",
+          "phone": "get:codex"
         },
         {
           "id": "ai_gemini",
           "icon": "✦",
           "label": "Gemini CLI",
-          "action": "obuntu-ai-setup gemini"
+          "action": "obuntu-ai-setup gemini",
+          "phone": "get:gemini"
         },
         {
           "id": "ai_copilot",
           "icon": "✦",
           "label": "GitHub Copilot CLI",
-          "action": "obuntu-ai-setup copilot"
+          "action": "obuntu-ai-setup copilot",
+          "phone": "get:copilot"
         },
         {
           "id": "ai_cursor",
@@ -427,7 +459,8 @@
           "id": "ai_opencode",
           "icon": "✦",
           "label": "OpenCode",
-          "action": "obuntu-ai-setup opencode"
+          "action": "obuntu-ai-setup opencode",
+          "phone": "get:opencode"
         },
         {
           "id": "ai_agy",
@@ -451,13 +484,15 @@
           "id": "ai_pi",
           "icon": "✦",
           "label": "Pi coding agent",
-          "action": "obuntu-install-item pi-agent"
+          "action": "obuntu-install-item pi-agent",
+          "phone": "get:pi"
         },
         {
           "id": "ai_t3",
           "icon": "✦",
           "label": "T3 Code",
-          "action": "obuntu-install-item t3-code"
+          "action": "obuntu-install-item t3-code",
+          "phone": "get:t3-code"
         }
       ]
     },
@@ -542,55 +577,69 @@
           "id": "dev_py",
           "icon": "󰌠",
           "label": "Python (venv + uv)",
-          "action": "obuntu-install-item python-uv"
+          "action": "obuntu-install-item python-uv",
+          "phone": "get:python",
+          "phone_label": "Python"
         },
         {
           "id": "dev_node",
           "icon": "󰎙",
           "label": "Node.js LTS",
-          "action": "obuntu-install-item node"
+          "action": "obuntu-install-item node",
+          "phone": "get:node",
+          "phone_label": "Node.js"
         },
         {
           "id": "dev_rust",
           "icon": "󱘗",
           "label": "Rust",
-          "action": "obuntu-install-item rust"
+          "action": "obuntu-install-item rust",
+          "phone": "get:rust"
         },
         {
           "id": "dev_go",
           "icon": "󰟓",
           "label": "Go",
-          "action": "obuntu-install-item golang-go"
+          "action": "obuntu-install-item golang-go",
+          "phone": "get:go"
         },
         {
           "id": "dev_java",
           "icon": "󰬷",
           "label": "Java (OpenJDK 21)",
-          "action": "obuntu-install-item openjdk-21-jdk"
+          "action": "obuntu-install-item openjdk-21-jdk",
+          "phone": "get:java"
         },
         {
           "id": "dev_cpp",
           "icon": "󰙲",
           "label": "C / C++ (GCC + Clang)",
-          "action": "obuntu-install-item clang"
+          "action": "obuntu-install-item clang",
+          "phone": "get:clang",
+          "phone_label": "C / C++ (Clang)"
         },
         {
           "id": "dev_dotnet",
           "icon": "󰪮",
           "label": ".NET SDK",
-          "action": "obuntu-install-item dotnet"
+          "action": "obuntu-install-item dotnet",
+          "phone": "get:dotnet"
         },
         {
           "id": "dev_ruby",
           "icon": "󰴭",
           "label": "Ruby + Rails",
-          "action": "obuntu-install-item ruby"
+          "action": "obuntu-install-item ruby",
+          "phone": "get:ruby",
+          "phone_label": "Ruby"
         },
         {
           "id": "dev_php",
           "icon": "󰌟",
           "label": "PHP + Composer + Laravel",
-          "action": "obuntu-install-item php"
+          "action": "obuntu-install-item php",
+          "phone": "get:php",
+          "phone_label": "PHP + Composer"
         },
         {
           "id": "dev_bun",
@@ -620,37 +669,45 @@
           "id": "dev_elixir",
           "icon": "󰬃",
           "label": "Elixir + Phoenix",
-          "action": "obuntu-install-item elixir"
+          "action": "obuntu-install-item elixir",
+          "phone": "get:elixir",
+          "phone_label": "Elixir"
         },
         {
           "id": "dev_zig",
           "icon": "󰬃",
           "label": "Zig",
-          "action": "obuntu-install-item zig"
+          "action": "obuntu-install-item zig",
+          "phone": "get:zig"
         },
         {
           "id": "dev_ocaml",
           "icon": "󰬃",
           "label": "OCaml",
-          "action": "obuntu-install-item ocaml"
+          "action": "obuntu-install-item ocaml",
+          "phone": "get:ocaml"
         },
         {
           "id": "dev_clojure",
           "icon": "󰬃",
           "label": "Clojure",
-          "action": "obuntu-install-item clojure"
+          "action": "obuntu-install-item clojure",
+          "phone": "get:clojure"
         },
         {
           "id": "dev_scala",
           "icon": "󰬃",
           "label": "Scala + sbt",
-          "action": "obuntu-install-item scala"
+          "action": "obuntu-install-item scala",
+          "phone": "get:scala",
+          "phone_label": "Scala"
         },
         {
           "id": "dev_kotlin",
           "icon": "󰬃",
           "label": "Kotlin",
-          "action": "obuntu-install-item kotlin"
+          "action": "obuntu-install-item kotlin",
+          "phone": "get:kotlin"
         }
       ]
     },
@@ -662,7 +719,8 @@
           "id": "cli_gh",
           "icon": "󰊤",
           "label": "GitHub CLI (gh)",
-          "action": "obuntu-install-item gh"
+          "action": "obuntu-install-item gh",
+          "phone": "get:gh"
         },
         {
           "id": "cli_docker",
@@ -674,7 +732,8 @@
           "id": "cli_podman",
           "icon": "󰡨",
           "label": "Podman (rootless)",
-          "action": "obuntu-install-item podman"
+          "action": "obuntu-install-item podman",
+          "phone": "get:podman"
         },
         {
           "id": "dev_kvm",
@@ -686,19 +745,22 @@
           "id": "cli_ansible",
           "icon": "󰒓",
           "label": "Ansible",
-          "action": "obuntu-install-item ansible"
+          "action": "obuntu-install-item ansible",
+          "phone": "get:ansible"
         },
         {
           "id": "cli_psql",
           "icon": "󰆼",
           "label": "PostgreSQL client",
-          "action": "obuntu-install-item postgresql-client"
+          "action": "obuntu-install-item postgresql-client",
+          "phone": "get:postgresql-client"
         },
         {
           "id": "cli_redis",
           "icon": "󰆼",
           "label": "Redis CLI",
-          "action": "obuntu-install-item redis-tools"
+          "action": "obuntu-install-item redis-tools",
+          "phone": "get:redis-tools"
         }
       ]
     },
@@ -728,7 +790,8 @@
           "id": "retroarch",
           "icon": "󰊴",
           "label": "RetroArch",
-          "action": "obuntu-install-item retroarch"
+          "action": "obuntu-install-item retroarch",
+          "phone": "get:retroarch"
         },
         {
           "id": "minecraft",
@@ -740,7 +803,8 @@
           "id": "moonlight",
           "icon": "󰊴",
           "label": "Moonlight (play games streamed from another PC)",
-          "action": "obuntu-install-item moonlight"
+          "action": "obuntu-install-item moonlight",
+          "phone": "get:moonlight"
         },
         {
           "id": "sunshine",
@@ -845,7 +909,9 @@
           "id": "and_install",
           "icon": "󰈔",
           "label": "Install an Android .apk file",
-          "action": "obuntu-android gui install"
+          "action": "obuntu-android gui install",
+          "phone": "open:downloads",
+          "phone_needs": "install"
         },
         {
           "id": "and_setup",
@@ -857,7 +923,9 @@
           "id": "and_list",
           "icon": "󰀻",
           "label": "Installed Android apps",
-          "action": "obuntu-android gui apps"
+          "action": "obuntu-android gui apps",
+          "phone": "open:appsettings",
+          "phone_needs": "appsettings"
         },
         {
           "id": "and_runtime",
@@ -900,7 +968,9 @@
           "id": "rem_pkg",
           "icon": "󰆴",
           "label": "Remove a package",
-          "action": "obuntu-pkg interactive-remove"
+          "action": "obuntu-pkg interactive-remove",
+          "phone": "open:remove",
+          "phone_label": "Remove an app"
         },
         {
           "id": "rem_mac",
@@ -942,7 +1012,8 @@
           "id": "rem_set",
           "icon": "󰃰",
           "label": "Set a reminder",
-          "action": "obuntu-reminder set"
+          "action": "obuntu-reminder set",
+          "phone": "open:clock"
         },
         {
           "id": "rem_show",
@@ -967,7 +1038,9 @@
           "icon": "󰖩",
           "label": "Network: Wi-Fi, VPN, Tailscale, cable",
           "action": "obuntu-setup network",
-          "hint": "Super+Ctrl+N"
+          "hint": "Super+Ctrl+N",
+          "phone": "page:wifi",
+          "phone_label": "Wi-Fi & hotspot"
         },
         {
           "id": "net_vpn",
@@ -985,20 +1058,24 @@
           "id": "tailscale",
           "icon": "󰖂",
           "label": "Tailscale",
-          "action": "obuntu-tailscale menu"
+          "action": "obuntu-tailscale menu",
+          "phone": "open:tailscale"
         },
         {
           "id": "hw_bt",
           "icon": "󰂯",
           "label": "Bluetooth",
           "action": "obuntu-setup bluetooth",
-          "hint": "Super+Ctrl+B"
+          "hint": "Super+Ctrl+B",
+          "phone": "open:shade"
         },
         {
           "id": "share",
           "icon": "󰒖",
           "label": "Share files (Taildrop / QR code)",
-          "action": "obuntu-share"
+          "action": "obuntu-share",
+          "phone": "open:share",
+          "phone_label": "Share files"
         },
         {
           "id": "net_conn",
@@ -1030,7 +1107,8 @@
           "id": "wifi_portal",
           "icon": "󰖟",
           "label": "Open the Wi-Fi sign-in page (hotel, café)",
-          "action": "obuntu-wifi portal"
+          "action": "obuntu-wifi portal",
+          "phone": "web:http://detectportal.firefox.com/canonical.html"
         },
         {
           "id": "net_settings",
@@ -1054,7 +1132,8 @@
           "id": "net_qr",
           "icon": "󰐲",
           "label": "Show the Wi-Fi QR code",
-          "action": "obuntu-setup wifi-qr"
+          "action": "obuntu-setup wifi-qr",
+          "phone": "page:wifi"
         },
         {
           "id": "net_dns",
@@ -1163,13 +1242,17 @@
           "icon": "󰕰",
           "label": "Desktop layout (OSmund / Win 11 / macOS)",
           "keywords": "layout windows 11 macos omarchy ubuntu taskbar dock start menu",
-          "submenu": "layouts"
+          "submenu": "layouts",
+          "phone": "page:display",
+          "phone_label": "Phone style (OSmund / iOS / Android)"
         },
         {
           "id": "look",
           "icon": "󰏘",
           "label": "Theme & dark / light",
-          "action": "obuntu-setup appearance"
+          "action": "obuntu-setup appearance",
+          "phone": "page:display",
+          "phone_label": "Dark or light look"
         },
         {
           "id": "mode_toggle",
@@ -1445,6 +1528,14 @@
           "submenu": "look.windows.layout"
         },
         {
+          "id": "morphglass",
+          "icon": "󰘷",
+          "label": "MorphGlass in Freedom: on / off",
+          "keywords": "morphglass fuse join merge windows glass freedom",
+          "action": "obuntu-window morphglass toggle",
+          "state": "obuntu-window morphglass status"
+        },
+        {
           "id": "titlebars",
           "icon": "󰖯",
           "label": "Title bars & moving windows",
@@ -1581,7 +1672,9 @@
               "label": "Presentation",
               "cmd": "obuntu-notify-ctl quiet presentation"
             }
-          ]
+          ],
+          "phone": "page:sounds",
+          "phone_label": "Silent"
         },
         {
           "id": "notif_history",
@@ -1661,21 +1754,27 @@
           "icon": "✦",
           "label": "Ask AI",
           "action": "obuntu-ai overlay",
-          "hint": "Super+A"
+          "hint": "Super+A",
+          "phone": "do:ask"
         },
         {
           "id": "ai_pilot",
           "icon": "󰚩",
           "label": "Let AI use the computer (Pilot)",
           "action": "obuntu-computer pilot panel",
-          "hint": "Super+Alt+P"
+          "hint": "Super+Alt+P",
+          "phone": "open:assistant",
+          "phone_label": "Let AI use my apps",
+          "phone_needs": "tasks"
         },
         {
           "id": "dictate",
           "icon": "󰍬",
           "label": "Talk: dictate or give a command",
           "action": "obuntu-voice toggle",
-          "hint": "Alt+Space"
+          "hint": "Alt+Space",
+          "phone": "do:talk",
+          "phone_label": "Talk: give a command"
         },
         {
           "id": "voice_handsfree",
@@ -1689,14 +1788,19 @@
           "icon": "󰧑",
           "label": "AI Hub: accounts, models, usage",
           "action": "obuntu-ai panel",
-          "hint": "Super+Ctrl+X"
+          "hint": "Super+Ctrl+X",
+          "phone": "open:assistant",
+          "phone_label": "Assistant: accounts, models, voice"
         },
         {
           "id": "ai_threads",
           "icon": "󰅩",
           "label": "AI threads: several coding AIs at once",
           "action": "obuntu-ai threads open",
-          "hint": "Super+Ctrl+Shift+X"
+          "hint": "Super+Ctrl+Shift+X",
+          "phone": "open:ai",
+          "phone_label": "OSmund AI: threads",
+          "phone_needs": "ai"
         },
         {
           "id": "ai_scratch",
@@ -1885,7 +1989,8 @@
               "label": "Annotate",
               "cmd": "obuntu-capture region --edit"
             }
-          ]
+          ],
+          "phone": "do:screenshot"
         },
         {
           "id": "shot_last",
@@ -1947,6 +2052,13 @@
           "label": "Convert a video or audio file",
           "action": "obuntu-transcode"
         }
+      ],
+      "phone_items": [
+        {
+          "id": "ph_camera",
+          "label": "Camera",
+          "phone": "open:camera"
+        }
       ]
     },
     "devices": {
@@ -1958,7 +2070,9 @@
           "icon": "󰍹",
           "label": "Displays & scaling",
           "action": "obuntu-setup display",
-          "hint": "Super+Ctrl+D"
+          "hint": "Super+Ctrl+D",
+          "phone": "page:display",
+          "phone_label": "Display & brightness"
         },
         {
           "id": "dev_phone_vscreen",
@@ -1989,7 +2103,8 @@
           "icon": "󰕾",
           "label": "Sound",
           "action": "obuntu-setup audio",
-          "hint": "Super+Ctrl+A"
+          "hint": "Super+Ctrl+A",
+          "phone": "page:sounds"
         },
         {
           "id": "dev_kb",
@@ -2019,7 +2134,9 @@
           "id": "hw_check",
           "icon": "󰄬",
           "label": "Check my hardware",
-          "action": "obuntu-hardware check"
+          "action": "obuntu-hardware check",
+          "phone": "open:about",
+          "phone_label": "About this phone: hardware"
         },
         {
           "id": "dev_region",
@@ -2034,6 +2151,14 @@
           "action": "obuntu-osd fine-steps toggle",
           "state": "obuntu-osd fine-steps status"
         }
+      ],
+      "phone_items": [
+        {
+          "id": "ph_damage",
+          "label": "Damaged screen",
+          "phone": "open:damage",
+          "keywords": "broken cracked line black dead half"
+        }
       ]
     },
     "devices.keyboard": {
@@ -2045,13 +2170,16 @@
           "icon": "󰘳",
           "label": "See & change keyboard shortcuts",
           "action": "obuntu-hotkeys open",
-          "hint": "Super+K"
+          "hint": "Super+K",
+          "phone": "page:buttons",
+          "phone_label": "What the side buttons do"
         },
         {
           "id": "kb_layout",
           "icon": "󰌌",
           "label": "Keyboard layout",
-          "action": "obuntu-setup keyboard"
+          "action": "obuntu-setup keyboard",
+          "phone": "page:keyboard"
         },
         {
           "id": "input_method",
@@ -2333,7 +2461,9 @@
               "label": "Always off",
               "cmd": "obuntu-privacy camera off --keep"
             }
-          ]
+          ],
+          "phone": "open:shade",
+          "phone_label": "Camera, microphone & location switches"
         },
         {
           "id": "clip_wipe",
@@ -2387,7 +2517,8 @@
           "id": "priv_status",
           "icon": "󰗹",
           "label": "What's being shared (status)",
-          "action": "obuntu-task --show 'Privacy status' 'obuntu-privacy status'"
+          "action": "obuntu-task --show 'Privacy status' 'obuntu-privacy status'",
+          "phone": "page:privacy"
         },
         {
           "id": "priv_harden",
@@ -2429,7 +2560,9 @@
           "id": "priv_ai",
           "icon": "✦",
           "label": "What AI may send off this PC",
-          "action": "obuntu-setup ai-policy"
+          "action": "obuntu-setup ai-policy",
+          "phone": "open:assistant",
+          "phone_label": "What AI may send off this phone"
         }
       ]
     },
@@ -2453,7 +2586,9 @@
           "id": "sec_ssh",
           "icon": "󰣀",
           "label": "SSH keys, agent & server",
-          "action": "obuntu-security ssh"
+          "action": "obuntu-security ssh",
+          "phone": "page:developer",
+          "phone_label": "Developer options: USB & wireless (SSH)"
         },
         {
           "id": "sec_login",
@@ -2647,7 +2782,8 @@
           "icon": "󰋼",
           "label": "About OSmund",
           "keywords": "about osmund version ubuntu",
-          "action": "obuntu-menu about"
+          "action": "obuntu-menu about",
+          "phone": "open:about"
         },
         {
           "id": "sys_power",
@@ -2665,7 +2801,9 @@
           "id": "upd_all",
           "icon": "󰚰",
           "label": "Update everything now",
-          "action": "obuntu-update --interactive"
+          "action": "obuntu-update --interactive",
+          "phone": "open:about",
+          "phone_label": "Update this phone"
         },
         {
           "id": "upd_fw",
@@ -2750,7 +2888,8 @@
           "icon": "󰌾",
           "label": "Lock",
           "action": "hyprlock",
-          "hint": "Super+L"
+          "hint": "Super+L",
+          "phone": "do:lock"
         },
         {
           "id": "sys_lock_ai",
@@ -2782,7 +2921,8 @@
           "id": "sys_reboot",
           "icon": "󰜉",
           "label": "Restart",
-          "action": "systemctl reboot"
+          "action": "systemctl reboot",
+          "phone": "do:reboot"
         },
         {
           "id": "sys_windows",
@@ -2802,7 +2942,9 @@
           "id": "sys_power",
           "icon": "󰐥",
           "label": "Shut down",
-          "action": "systemctl poweroff"
+          "action": "systemctl poweroff",
+          "phone": "do:poweroff",
+          "phone_label": "Power off"
         }
       ]
     },
@@ -2821,7 +2963,8 @@
           "id": "lrn_obuntu",
           "icon": "󰈙",
           "label": "OSmund guide",
-          "action": "xdg-open https://osmund.uk/"
+          "action": "xdg-open https://osmund.uk/",
+          "phone": "web:https://osmund.uk/"
         },
         {
           "id": "lrn_ceplus",
@@ -2839,13 +2982,15 @@
           "id": "lrn_repo",
           "icon": "󰊤",
           "label": "OSmund on GitHub",
-          "action": "xdg-open https://github.com/osmund-os/osmund"
+          "action": "xdg-open https://github.com/osmund-os/osmund",
+          "phone": "web:https://github.com/osmund-os/osmund"
         },
         {
           "id": "lrn_share",
           "icon": "󰒖",
           "label": "Share OSmund (card maker)",
-          "action": "xdg-open https://osmund.uk/share/"
+          "action": "xdg-open https://osmund.uk/share/",
+          "phone": "web:https://osmund.uk/share/"
         },
         {
           "id": "help_adv",
@@ -2935,7 +3080,7 @@
           "id": "upd_sync",
           "icon": "󰕌",
           "label": "Re-apply OSmund's default settings (safe)",
-          "action": "/usr/local/lib/obuntu/sh/init-user.sh"
+          "action": "/usr/local/lib/osmund/sh/init-user.sh"
         }
       ]
     },

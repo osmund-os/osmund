@@ -40,14 +40,15 @@ fn count_qml_files(dir: &Path) -> usize {
 }
 
 #[test]
-fn shared_quickshell_contains_expected_92_qml_files_and_admiralty_fallback() {
+fn shared_quickshell_contains_expected_qml_files_and_admiralty_fallback() {
     let core_dir = Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
         .unwrap()
         .parent()
         .unwrap();
     let quickshell_dir = core_dir.join("ui").join("quickshell");
-    assert_eq!(count_qml_files(&quickshell_dir), 93);
+    // At least: see LEAST_QML_FILES in core/scripts/validate-core.py
+    assert!(count_qml_files(&quickshell_dir) >= 160);
 
     let menu_qml = std::fs::read_to_string(quickshell_dir.join("overlays").join("MenuOverlay.qml"))
         .expect("MenuOverlay.qml must exist");
@@ -492,9 +493,14 @@ fn cross_os_paths_safe_segments_trust_posture_and_compact_struct_sizes() {
     assert_eq!(linux.trivy_json(), std::path::Path::new("/run/osmund/trivy.json"));
 
     let win = OsPaths::resolve(OsKind::Windows, r"C:\Users\Alice", None, None, None);
-    assert!(win.config_dir.ends_with("OSmund"));
-    assert!(win.legacy_config_dir.ends_with("Obuntu"));
-    assert!(win.appearance_json().ends_with("appearance.json"));
+    // Same settings folders as Linux: the shared QML and the Windows apps read ~/.config, not %APPDATA%.
+    let win_home = std::path::Path::new(r"C:\Users\Alice");
+    assert_eq!(win.config_dir, win_home.join(".config").join("osmund"));
+    assert_eq!(win.legacy_config_dir, win_home.join(".config").join("obuntu"));
+    assert_eq!(win.layout_json(), win.config_dir.join("current").join("layout.json"));
+    assert_eq!(win.appearance_json(), win.config_dir.join("appearance.json"));
+    let win_xdg = OsPaths::resolve(OsKind::Windows, r"C:\Users\Alice", Some(r"D:\cfg"), None, None);
+    assert_eq!(win_xdg.config_dir, std::path::Path::new(r"D:\cfg").join("osmund"));
     assert_eq!(win.system_share_dir(), std::path::Path::new(r"C:\Program Files\OSmund"));
 
     let headless = OsPaths::resolve(OsKind::Headless, "/var/lib/osmund-agent", Some("/etc"), None, None);

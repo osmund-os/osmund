@@ -36,7 +36,7 @@ def model_dirs() -> list[pathlib.Path]:
     xdg = os.environ.get("XDG_DATA_HOME", "").strip()
     if xdg:
         out.append(pathlib.Path(xdg).expanduser() / "obuntu/models/actor-pointer")
-    sys_dir = pathlib.Path(os.environ.get("OBUNTU_SYSTEM_MODELS_DIR", "/usr/share/obuntu/models"))
+    sys_dir = pathlib.Path(os.environ.get("OBUNTU_SYSTEM_MODELS_DIR", "/usr/share/osmund/models"))
     for d in (
         home / ".local/share/obuntu/models/actor-pointer",
         sys_dir / "actor-pointer",

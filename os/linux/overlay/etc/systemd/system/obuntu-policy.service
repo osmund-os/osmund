@@ -1,7 +1,7 @@
 [Unit]
 Description=Obuntu organisation policy: fetch, verify and apply (Experimental)
 Documentation=file:///usr/share/doc/obuntu/ENTERPRISE.md
-ConditionPathExists=/etc/obuntu/enterprise/policy-source.json
+ConditionPathExists=/etc/osmund/enterprise/policy-source.json
 Wants=network-online.target
 After=network-online.target
 

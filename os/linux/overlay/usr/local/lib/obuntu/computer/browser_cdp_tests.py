@@ -2,7 +2,7 @@
 """Offline tests: visible page elements from the browser control (CDP) reach perception's observation.
 
 The DevTools transport is stubbed (no browser, no port, no compositor). Run:
-  cd /usr/local/lib/obuntu && python3 -m unittest computer.browser_cdp_tests
+  cd /usr/local/lib/osmund && python3 -m unittest computer.browser_cdp_tests
 """
 from __future__ import annotations
 import pathlib as _pl  # noqa: E402  test sandbox first: temp HOME/XDG_*, never the live session

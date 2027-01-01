@@ -71,7 +71,7 @@ SSH_CLIENT_STRICT_CONF = pathlib.Path("/etc/ssh/ssh_config.d/99-obuntu-pqc-stric
 SSH_SERVER_CONF = pathlib.Path("/etc/ssh/sshd_config.d/99-obuntu-pqc.conf")
 SSH_SERVER_STRICT_CONF = pathlib.Path("/etc/ssh/sshd_config.d/99-obuntu-pqc-strict.conf")
 
-KERNEL_MODE_FILE = pathlib.Path("/etc/obuntu/kernel-hardening.mode")
+KERNEL_MODE_FILE = pathlib.Path("/etc/osmund/kernel-hardening.mode")
 SYSCTL_CEPLUS_CONF = pathlib.Path("/etc/sysctl.d/99-obuntu-ceplus.conf")
 MODPROBE_HARDENING_CONF = pathlib.Path("/etc/modprobe.d/99-obuntu-hardening.conf")
 GRUB_HARDENING_CFG = pathlib.Path("/etc/default/grub.d/99-obuntu-hardening.cfg")

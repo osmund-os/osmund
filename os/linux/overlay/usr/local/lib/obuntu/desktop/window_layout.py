@@ -317,7 +317,7 @@ def ensure_source_line(hypr_conf: pathlib.Path | None = None) -> bool:
         return False
     lines = text.splitlines()
     insert_at = len(lines)
-    for marker in ("/usr/share/obuntu/hypr/windowrules.conf", "hypr/user.conf", "# User overrides"):
+    for marker in ("/usr/share/osmund/hypr/windowrules.conf", "/usr/share/obuntu/hypr/windowrules.conf", "hypr/user.conf", "# User overrides"):
         idx = next((i for i, ln in enumerate(lines) if marker in ln), None)
         if idx is not None:
             insert_at = idx

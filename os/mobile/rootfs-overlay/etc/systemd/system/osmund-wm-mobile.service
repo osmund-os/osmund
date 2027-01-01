@@ -3,6 +3,8 @@ Description=OSmund Mobile Native Wayland Compositor & Liquid Glass QML Shell
 After=osmund-mobiled.service seatd.service systemd-user-sessions.service
 Wants=seatd.service pipewire.service wireplumber.service ModemManager.service NetworkManager.service
 Conflicts=getty@tty1.service
+# First-time setup only. Afterwards osmund-phone.service has the screen, and two would fight over it
+ConditionPathExists=!/var/lib/osmund/setup-done
 
 [Service]
 Type=simple

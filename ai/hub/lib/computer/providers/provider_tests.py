@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Offline tests for Obuntu Pilot computer-use backends.
 
-Run:  python3 /usr/local/lib/obuntu/computer/providers/provider_tests.py
+Run:  python3 /usr/local/lib/osmund/computer/providers/provider_tests.py
 Recorded / synthetic responses only: no network, no API keys, no CLIs, no screen capture,
 no input injection. A transport or runner that is called when it must not be fails the test.
 """

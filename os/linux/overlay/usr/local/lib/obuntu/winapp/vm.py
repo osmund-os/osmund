@@ -39,8 +39,8 @@ VERSIONS = ("11", "11l", "11e", "10", "10l", "10e", "8e", "7u", "ltsc10", "ltsc1
 
 
 def paths() -> dict:
-    return {"cfg": core.sysp("/etc/obuntu/winapps/vm.json"), "env": core.sysp("/etc/obuntu/winapps/vm.env"),
-            "oem": core.sysp("/etc/obuntu/winapps/oem"), "storage": core.sysp("/var/lib/obuntu/winvm"),
+    return {"cfg": core.sysp("/etc/osmund/winapps/vm.json"), "env": core.sysp("/etc/osmund/winapps/vm.env"),
+            "oem": core.sysp("/etc/osmund/winapps/oem"), "storage": core.sysp("/var/lib/obuntu/winvm"),
             "state": core.sysp("/run/obuntu/winvm/state.json")}
 
 

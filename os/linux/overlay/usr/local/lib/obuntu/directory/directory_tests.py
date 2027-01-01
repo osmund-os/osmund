@@ -603,7 +603,7 @@ class JoinKind(unittest.TestCase):
         self.assertIn("DNS=10.0.0.5", dns)
         self.assertIn("Domains=~corp.example", dns, "the directory must only answer for its own domain")
         self.assertIn("server dc1.corp.example iburst", pathlib.Path(tmp, "etc/chrony/conf.d/50-obuntu-directory.conf").read_text())
-        state = json.loads(pathlib.Path(tmp, "etc/obuntu/enterprise/state.json").read_text())
+        state = json.loads(pathlib.Path(tmp, "etc/osmund/enterprise/state.json").read_text())
         self.assertEqual(state["kind"], "obuntu")
         self.assertNotIn(s["password"], json.dumps(state))
         self.assertIn("Obuntu\\ Admins", pathlib.Path(tmp, "etc/sudoers.d/obuntu-enterprise").read_text())

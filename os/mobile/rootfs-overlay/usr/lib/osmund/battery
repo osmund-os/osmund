@@ -1,0 +1,22 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT
+# battery: one line of JSON about the battery, from the phone's own gauge. Unknown things are null. Its count of
+# charges is left out: on the Pixel 6 Pro it grows with every few percent, so it isn't what people take it for.
+set -u
+for b in "${1:-/sys/class/power_supply}"/*; do [ "$(cat "$b/type" 2>/dev/null)" = Battery ] && break; b=; done
+[ -n "${b:-}" ] || { echo '{"present":false}'; exit 0; }
+n() { v="$(cat "$b/$1" 2>/dev/null || true)"; case "$v" in ""|*[!0-9-]*) echo null ;; *) echo "$v" ;; esac; }
+status="$(cat "$b/status" 2>/dev/null || true)"; full="$(n charge_full)"; new="$(n charge_full_design)"; temp="$(n temp)"
+health=null
+if [ "$full" != null ] && [ "$new" != null ] && [ "$new" -gt 0 ]; then health=$((full * 100 / new)); [ "$health" -le 100 ] || health=100; fi
+minutes=null; s=null
+# What is left to fill or to use, over the average current. The gauge's own times jump about: it once said 14 minutes at 22 %
+left="$(n charge_now)"; draw="$(n current_avg)"
+if [ "$left" != null ] && [ "$draw" != null ]; then
+  if [ "$status" = Charging ]; then [ "$full" = null ] || [ "$draw" -lt 20000 ] || s=$(((full - left) * 36 / (draw / 100)))
+  elif [ "$draw" -lt -20000 ]; then s=$((left * 36 / (-draw / 100))); fi
+fi
+[ "$s" = null ] || { [ "$s" -gt 0 ] && [ "$s" -lt 360000 ] && minutes=$((s / 60)); }
+[ "$temp" = null ] || temp=$((temp / 10))
+charging=false; case "$status" in Charging|Full) charging=true ;; esac
+printf '{"present":true,"percent":%s,"charging":%s,"full":%s,"minutes":%s,"health":%s,"temp":%s}\n' "$(n capacity)" "$charging" "$([ "$status" = Full ] && echo true || echo false)" "$minutes" "$health" "$temp"

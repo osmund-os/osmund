@@ -6,14 +6,14 @@ import pathlib
 import stat
 import sys
 
-LIB = pathlib.Path("/usr/local/lib/obuntu")
+LIB = pathlib.Path("/usr/local/lib/osmund")
 if not LIB.is_dir():
     LIB = pathlib.Path(__file__).resolve().parents[1] / "lib/obuntu"
 sys.path.insert(0, str(LIB))
 
 from desktop.spacedock import main  # noqa: E402
 
-SYSTEM_DIR = pathlib.Path("/usr/share/obuntu/spacedock/upstream")
+SYSTEM_DIR = pathlib.Path("/usr/share/osmund/spacedock/upstream")
 
 
 def _ensure_world_readable(root: pathlib.Path) -> None:
