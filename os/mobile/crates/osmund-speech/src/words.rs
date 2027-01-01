@@ -170,6 +170,23 @@ impl Words {
         lean: usize,
         stop: &AtomicBool,
     ) -> Option<Vec<u32>> {
+        let words = self.search(w, frames, names, lean, stop)?;
+        if words.is_empty() && lean > 1 {
+            // Where speech is hard to make out, "nobody spoke" can beat every one of many unsure guesses. One guess,
+            // that takes the likeliest piece each time, still hears words then, and none in silence
+            return self.search(w, frames, &Names::none(), 1, stop);
+        }
+        Some(words)
+    }
+
+    fn search(
+        &self,
+        w: &Weights,
+        frames: &[f32],
+        names: &Names,
+        lean: usize,
+        stop: &AtomicBool,
+    ) -> Option<Vec<u32>> {
         let frames = self.from_sound.times(w, frames);
         let count = frames.len() / self.from_sound.rows;
         let lean = lean.max(1);
@@ -196,8 +213,12 @@ impl Words {
                 }
                 here.sort_by(|a, b| b.score.total_cmp(&a.score));
                 here.truncate(lean);
-                let least = here.first().map_or(0.0, |g| g.score).max(ahead[t]) - HOPELESS;
-                here.retain(|g| g.score >= least);
+                // Help for a name that isn't finished doesn't count here: it may all have to be given back. And the best
+                // guess always goes on, or there could be none left
+                let sure = |g: &Guess| g.score + names.over(g.at).1;
+                let least = here.iter().map(sure).fold(ahead[t], f32::max) - HOPELESS;
+                let mut first = true;
+                here.retain(|g| std::mem::take(&mut first) || sure(g) >= least);
                 for g in here.iter_mut().filter(|g| g.new) {
                     self.learn(w, &mut g.mind, g.pieces.last().copied().unwrap_or(NOTHING));
                     g.new = false;
@@ -212,8 +233,11 @@ impl Words {
                 let rows = pieces
                     .chunks_exact(self.choose.rows)
                     .zip(onward.chunks_exact(self.onward.rows));
-                for (g, (pieces, onward)) in here.iter().zip(rows) {
-                    for (piece, go, score, at) in Self::ways(g, pieces, onward, names, lean) {
+                for (i, (g, (pieces, onward))) in here.iter().zip(rows).enumerate() {
+                    for (j, (piece, go, score, at)) in Self::ways(g, pieces, onward, names, lean)
+                        .into_iter()
+                        .enumerate()
+                    {
                         // Enough at once: now it has to move
                         let go = if round == MOST_AT_ONCE { go.max(1) } else { go };
                         let mut g = Guess {
@@ -225,14 +249,14 @@ impl Words {
                             g.pieces.push(piece);
                             g.new = true;
                         }
-                        if g.score < least {
+                        if (i, j) != (0, 0) && sure(&g) < least {
                             continue;
                         }
                         if go == 0 {
                             put(&mut stay, g);
                         } else {
                             let to = (t + go).min(count);
-                            ahead[t..=to].iter_mut().for_each(|a| *a = a.max(g.score));
+                            ahead[t..=to].iter_mut().for_each(|a| *a = a.max(sure(&g)));
                             put(&mut waiting[to], g);
                         }
                     }
