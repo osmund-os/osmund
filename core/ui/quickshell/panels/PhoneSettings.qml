@@ -16,6 +16,7 @@ Rectangle {
     signal closeRequested()
     signal openAboutRequested()
     signal openAssistantRequested()
+    signal damageRequested()
 
     property var openApps: []
     property string page: "root" // root | wifi | display | privacy | developer
@@ -104,6 +105,7 @@ Rectangle {
         { id: "camera", name: "Camera", icon: "camera" },
         { id: "silent", name: "Silent on or off", icon: "mute-bell" },
         { id: "screenshot", name: "Screenshot", icon: "image" },
+        { id: "half", name: "Use the good half", icon: "half" },
         { id: "none", name: "Nothing", icon: "close" }
     ]
     function actionName(id) { const a = settings.buttonActions.find(x => x.id === id); return a ? a.name : "Nothing"; }
@@ -122,7 +124,7 @@ Rectangle {
     }
     property int screenOffAfter: 120
     property bool silent: false
-    onPageChanged: if (settings.page === "root" || settings.page === "sounds") volumeProc.running = true
+    onPageChanged: { scroller.contentY = 0; if (settings.page === "root" || settings.page === "sounds") volumeProc.running = true; }
     Process {
         id: volumeProc
         command: ["/usr/lib/osmund/volume", "get"]
@@ -137,7 +139,7 @@ Rectangle {
     function goBack() {
         if (picker.box) { picker.end(); return; }
         joinField.clear();
-        settings.page = settings.page === "join" ? "wifi" : "root";
+        settings.page = settings.page === "join" ? "wifi" : settings.page === "termkeys" ? "keyboard" : "root";
         settings.qrPngPath = "";
         settings.statusNote = "";
     }
@@ -320,6 +322,7 @@ Rectangle {
     GlassRim {}
 
     Flickable {
+        id: scroller
         anchors.fill: parent
         anchors.margins: 16
         contentHeight: col.height
@@ -351,6 +354,7 @@ Rectangle {
                         : settings.page === "buttons" ? "Buttons"
                         : settings.page === "links" ? "Maps & Email"
                         : settings.page === "keyboard" ? "Keyboard"
+                        : settings.page === "termkeys" ? "Terminal keys"
                         : settings.page === "privacy" ? "Privacy & Security"
                         : "Developer Options"
                     color: Theme.c.fg
@@ -709,6 +713,18 @@ Rectangle {
                     checked: Theme.dark
                     onToggled: Theme.saveLook(!Theme.dark)
                 }
+                Text { width: parent.width; text: "Damaged screen"; color: Theme.c.muted; font.family: Theme.font; font.pixelSize: Theme.textSm; font.weight: Font.DemiBold }
+                PhoneSwitch { label: "Use only the good part"; checked: DisplaySafeArea.on; onToggled: DisplaySafeArea.flip() }
+                ObButton { semanticId: "damage-mark"; width: parent.width; height: Theme.controlH; text: DisplaySafeArea.marked ? "Change the damaged part" : "Mark the damaged part"; onClicked: settings.damageRequested() }
+                PhoneSwitch { label: "Swipe on the black part"; checked: DisplaySafeArea.saved.touch_works; onToggled: DisplaySafeArea.keep(Object.assign({}, DisplaySafeArea.saved, { touch_works: !DisplaySafeArea.saved.touch_works })) }
+                Text {
+                    width: parent.width
+                    text: "The black part takes no taps. If touch still works there, swipes can: up for home, sideways for back. The pull-down and Settings, Buttons can turn the good part on in one press."
+                    color: Theme.c.muted
+                    font.family: Theme.font
+                    font.pixelSize: Theme.textSm
+                    wrapMode: Text.WordWrap
+                }
             }
 
             // ---- SOUNDS PAGE ----
@@ -739,7 +755,9 @@ Rectangle {
                 }
             }
 
-            PhoneKeyboardSettings { visible: settings.page === "keyboard"; width: parent.width; apps: settings.openApps }
+            PhoneKeyboardSettings { visible: settings.page === "keyboard"; width: parent.width; apps: settings.openApps; onTermKeysRequested: settings.page = "termkeys" }
+            // Made when it is opened: it has some eighty keys, and every item there is makes every key press dearer
+            Loader { active: settings.page === "termkeys"; visible: active; width: parent.width; height: item ? item.height : 0; sourceComponent: Component { PhoneTermKeysSettings { width: parent.width } } }
 
             // ---- BUTTONS PAGE ----
             Column {

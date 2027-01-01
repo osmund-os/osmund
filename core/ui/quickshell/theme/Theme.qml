@@ -98,10 +98,13 @@ Singleton {
     signal keysHeard()                 // it has news
     signal keysEdited(int erase, string text)   // it changes the box in a panel: letters away, then text in
     signal keysPressed(string key)
+    signal keysEmoji()                 // the emoji, or the recent ones
+    signal keysFound(string asked, var found)   // emoji that fit some words, or the skin tones of one
     signal keysClips()                 // the clipboard, or the recent copies, changed
     property var words: null           // picking text: letter widths, the clipboard, what a text is (PhoneWords)
     signal wordsMeasured()             // letters that were asked about have their width
     signal wordsLinked()               // texts that were asked about have their links
+    property int keysUp: 0             // keyboards in our own pages: every key has to be clear of a broken part
     signal fieldTapped()               // a text box was tapped: the phone shows its keyboard
     function setLook(isDark) {
         t.dark = isDark;

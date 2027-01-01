@@ -186,7 +186,8 @@ Rectangle {
         id: view
         anchors.top: top.bottom
         width: parent.width
-        height: Math.round(width * 4 / 3)
+        // Lower in the good part of a broken screen: the shutter is always in reach
+        height: Math.min(Math.round(width * 4 / 3), cam.height - top.height - 168)
         color: cam.empty
         clip: true
         Image {
@@ -196,7 +197,7 @@ Rectangle {
             visible: cam.live !== ""
             anchors.fill: parent
             source: cam.live
-            fillMode: Image.PreserveAspectCrop
+            fillMode: DisplaySafeArea.low ? Image.PreserveAspectFit : Image.PreserveAspectCrop
             cache: false
         }
         Repeater {
@@ -214,7 +215,7 @@ Rectangle {
             anchors.centerIn: parent
             width: parent.width - 72
             spacing: 14
-            Glyph { anchors.horizontalCenter: parent.horizontalCenter; name: "camera"; size: 56; ink: cam.dim }
+            Glyph { visible: !DisplaySafeArea.low; anchors.horizontalCenter: parent.horizontalCenter; name: "camera"; size: 56; ink: cam.dim }
             Text {
                 width: parent.width
                 horizontalAlignment: Text.AlignHCenter

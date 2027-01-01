@@ -28,9 +28,12 @@ Item {
     MouseArea { anchors.fill: parent; onClicked: sheet.close() }
     Rectangle {
         id: card
-        anchors.centerIn: parent
+        // In the middle of what the bars leave free, and never taller than that: a full folder scrolls
+        readonly property int room: sheet.height - sheet.home.overTop - sheet.home.overBottom - Theme.space5
+        anchors.horizontalCenter: parent.horizontalCenter
+        y: sheet.home.overTop + Math.round((sheet.height - sheet.home.overTop - sheet.home.overBottom - height) / 2)
         width: Math.min(parent.width - Theme.space5, Theme.panelWide)
-        height: inside.height + 2 * Theme.pad
+        height: Math.min(card.room, name.height + Theme.space3 + all.height + 2 * Theme.pad)
         radius: Theme.panelRadius(Theme.radiusLg)
         color: Theme.sheetBg
         border.width: 1
@@ -40,32 +43,47 @@ Item {
         Accessible.name: "Folder " + (sheet.item ? sheet.item.name : "")
         Keys.onEscapePressed: sheet.close()
         MouseArea { anchors.fill: parent }
-        Column {
-            id: inside
-            x: Theme.pad
-            y: Theme.pad
-            width: parent.width - 2 * Theme.pad
-            spacing: Theme.space3
-            ObField { id: name; width: parent.width; placeholder: "Folder name"; semanticId: "home-folder-name"; input.onAccepted: sheet.close() }
+        ObField { id: name; x: Theme.pad; y: Theme.pad; width: parent.width - 2 * Theme.pad; placeholder: "Folder name"; semanticId: "home-folder-name"; input.onAccepted: sheet.close() }
+        Flickable {
+            id: scroll
+            anchors.fill: parent
+            anchors.margins: Theme.pad
+            anchors.topMargin: Theme.pad + name.height + Theme.space3
+            contentHeight: all.height
+            boundsBehavior: Flickable.StopAtBounds
+            clip: true
             Grid {
+                id: all
                 columns: 4
-                width: parent.width
+                width: scroll.width
                 Repeater {
+                    id: inside
                     model: sheet.apps
                     delegate: Item {
                         id: one
                         required property string modelData
+                        required property int index
                         readonly property var app: sheet.home.appNamed(one.modelData)
-                        width: Math.floor(inside.width / 4)
+                        width: Math.floor(scroll.width / 4)
                         height: 124
                         objectName: "home-folder-" + one.modelData
                         Accessible.role: Accessible.Button
                         Accessible.name: one.app ? one.app.name : one.modelData
-                        Accessible.onPressAction: open.clicked(null)
+                        Accessible.onPressAction: one.start()
                         HomeIcon { id: pic; anchors.horizontalCenter: parent.horizontalCenter; y: Theme.space2; app: one.app; size: 48 }
                         Text { anchors.top: pic.bottom; anchors.topMargin: Theme.space1; width: parent.width - Theme.space1; horizontalAlignment: Text.AlignHCenter; elide: Text.ElideRight; text: one.app ? one.app.name : one.modelData; color: Theme.c.fg; font.family: Theme.font; font.pixelSize: Theme.textSm }
-                        MouseArea { id: open; anchors.fill: parent; onClicked: { sheet.close(); if (one.app) sheet.home.opened(one.app); } }
-                        ObButton { anchors.bottom: parent.bottom; anchors.horizontalCenter: parent.horizontalCenter; kind: "ghost"; text: "Take out"; accessibleName: "Take " + (one.app ? one.app.name : one.modelData) + " out of the folder"; onClicked: sheet.home.keep(Rules.takeOut(sheet.home.items, sheet.key, one.modelData, sheet.home.columns, sheet.home.rows)) }
+                        function start() { const app = one.app; sheet.close(); if (app) sheet.home.opened(app); }
+                        activeFocusOnTab: true
+                        Keys.onPressed: ev => {
+                            const to = ev.key === Qt.Key_Left ? one.index - 1 : ev.key === Qt.Key_Right ? one.index + 1 : ev.key === Qt.Key_Up ? one.index - all.columns : ev.key === Qt.Key_Down ? one.index + all.columns : -1;
+                            if (Theme.isActivate(ev)) one.start();
+                            else if (to >= 0 && to < inside.count) inside.itemAt(to).forceActiveFocus(Qt.TabFocusReason);
+                            else return;
+                            ev.accepted = true;
+                        }
+                        FocusRing { gap: -Theme.focusWidth }
+                        MouseArea { id: open; anchors.fill: parent; onClicked: one.start() }
+                        ObButton { anchors.bottom: parent.bottom; anchors.horizontalCenter: parent.horizontalCenter; kind: "ghost"; text: "Take out"; accessibleName: "Take " + (one.app ? one.app.name : one.modelData) + " out of the folder"; onClicked: sheet.home.keep(Rules.takeOut(sheet.home.items, sheet.key, one.modelData, sheet.home.across, sheet.home.rows)) }
                     }
                 }
             }

@@ -92,6 +92,8 @@ jobs:
           node os/linux/tests/test-spotlight-helpers.mjs
           node os/linux/tests/test-qml-rich-render.mjs
           node os/linux/tests/test-home-grid.mjs
+          node os/linux/tests/test-screen-damage.mjs
+          node os/linux/tests/test-damage-marks.mjs
 
       - name: Verify package lists, system tuning, lockscreen & fast-login handoff
         run: |

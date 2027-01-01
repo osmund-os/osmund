@@ -15,20 +15,25 @@ Item {
     signal held()
     property bool passive: false      // only drawn: home's grid has the hand
     property bool pressed: false
+    // Home's tiles come in more sizes: as much plate as goes in, over a name
+    property int tall: 0
+    property bool large: false
+    readonly property int plateSize: icon.tall === 0 ? Theme.phonePlate : Math.max(32, Math.min(icon.large ? 400 : Theme.phonePlate, icon.width - 8, icon.tall - (icon.bare ? 8 : 36)))
+    readonly property real k: icon.plateSize / Theme.phonePlate
     readonly property bool down: icon.passive ? icon.pressed : ma.pressed
     objectName: icon.passive ? "" : "app-" + (icon.app.id || "")
     Accessible.ignored: icon.passive
     Accessible.role: Accessible.Button
     Accessible.name: (icon.app.name || "") + (icon.badge > 0 ? ", " + icon.badge + " new" : "")
     Accessible.onPressAction: icon.opened()
-    height: icon.bare ? Theme.phonePlate + 8 : Theme.phoneCellH
+    height: icon.tall > 0 ? icon.tall : icon.bare ? Theme.phonePlate + 8 : Theme.phoneCellH
     Rectangle {
         id: plate
         anchors.horizontalCenter: parent.horizontalCenter
         y: 4
-        width: Theme.phonePlate
-        height: Theme.phonePlate
-        radius: Theme.phonePlateRadius
+        width: icon.plateSize
+        height: icon.plateSize
+        radius: Math.round(Theme.phonePlateRadius * icon.k)
         // OSmund: glass. iOS: a colour of its own. Android: one quiet tone for every icon.
         color: Theme.phoneOsmund ? (icon.down ? Theme.alpha(Theme.c.accent, Theme.pressAlpha) : Theme.alpha(Theme.c.surface, 0.88))
             : Theme.phoneAndroid ? (icon.own ? Theme.c.accent2 : "white") : icon.own ? Theme.phoneTint(icon.app.id || "") : "white"
@@ -38,13 +43,13 @@ Item {
         Image {
             id: pic
             anchors.centerIn: parent
-            width: Theme.phonePicture; height: Theme.phonePicture
+            width: Math.round(Theme.phonePicture * icon.k); height: width
             visible: status === Image.Ready && !icon.app.glyph
             source: icon.app.glyph || !icon.app.icon ? "" : icon.app.icon.startsWith("/") ? "file://" + icon.app.icon : (Quickshell.iconPath(icon.app.icon, true) || "")
-            sourceSize.width: 144; sourceSize.height: 144
+            sourceSize.width: icon.large ? 512 : 144; sourceSize.height: icon.large ? 512 : 144
             fillMode: Image.PreserveAspectFit
         }
-        Glyph { anchors.centerIn: parent; visible: !pic.visible; name: icon.app.glyph || "apps"; size: Theme.phoneAndroid ? 30 : Theme.phoneIos ? 42 : 34; stroke: Theme.phoneIos ? 2 : 1.75; ink: Theme.phoneIos ? (icon.own ? "white" : "black") : Theme.phoneAndroid ? (icon.own ? Theme.onColor(Theme.c.accent2) : "black") : Theme.c.fg }
+        Glyph { anchors.centerIn: parent; visible: !pic.visible; name: icon.app.glyph || "apps"; size: Math.round((Theme.phoneAndroid ? 30 : Theme.phoneIos ? 42 : 34) * icon.k); stroke: Theme.phoneIos ? 2 : 1.75; ink: Theme.phoneIos ? (icon.own ? "white" : "black") : Theme.phoneAndroid ? (icon.own ? Theme.onColor(Theme.c.accent2) : "black") : Theme.c.fg }
     }
     Rectangle {
         visible: icon.badge > 0
@@ -58,7 +63,7 @@ Item {
     }
     Text {
         visible: !icon.bare
-        y: Theme.phonePlate + 10
+        y: icon.plateSize + 10
         anchors.horizontalCenter: parent.horizontalCenter
         width: parent.width - 6
         horizontalAlignment: Text.AlignHCenter

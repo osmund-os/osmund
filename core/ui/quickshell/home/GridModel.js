@@ -68,6 +68,27 @@ function freePlace(items, w, h, columns, rows, fromPage, except) {
                 if (isFree(items, p, x, y, w, h, columns, rows, except)) return { page: p, x: x, y: y };
     return null;
 }
+// A whole page to another place among them; the others keep their order
+function movePage(items, from, to) {
+    const n = pageCount(items);
+    if (from === to || from < 0 || to < 0 || from >= n || to >= n) return null;
+    const out = copyAll(items);
+    for (let i = 0; i < out.length; i++) {
+        const p = out[i].page;
+        out[i].page = p === from ? to : from < to && p > from && p <= to ? p - 1 : from > to && p >= to && p < from ? p + 1 : p;
+    }
+    return out;
+}
+function onPage(items, page) {
+    const out = [];
+    for (let i = 0; i < items.length; i++) if (items[i].page === page) out.push(items[i]);
+    return out;
+}
+function removePage(items, page) {
+    const out = [];
+    for (let i = 0; i < items.length; i++) if (items[i].page !== page) out.push(copyOf(items[i]));
+    return closeGaps(out);
+}
 function pageCount(items) {
     let n = 1;
     for (let i = 0; i < items.length; i++) if (items[i].page + 1 > n) n = items[i].page + 1;
@@ -186,11 +207,10 @@ function step(items, key, dx, dy, columns, rows) {
     return settle(items, key, page, x, y, it.w, it.h, columns, rows);
 }
 
-// Makes a list from a file safe to show in this many cells: broken entries go, what doesn't fit finds room.
-function tidy(list, columns, rows) {
-    const out = [];
-    const later = [];
-    const keys = {};
+// A list from a file with its broken entries gone. Places and sizes stay as they were arranged, whether or not they
+// fit here; page -1 is no place yet. An app has one tile, so a second one goes.
+function clean(list) {
+    const out = [], keys = {}, apps = {};
     if (!Array.isArray(list)) return out;
     for (let i = 0; i < list.length && i < 500; i++) {
         const from = list[i];
@@ -198,19 +218,34 @@ function tidy(list, columns, rows) {
         const it = copyOf(from);
         it.id = typeof it.id === "string" ? it.id : "";
         if (it.kind === "folder") {
-            const apps = [];
-            if (Array.isArray(it.apps)) for (let k = 0; k < it.apps.length; k++) if (typeof it.apps[k] === "string" && apps.indexOf(it.apps[k]) < 0) apps.push(it.apps[k]);
-            if (!apps.length) continue;
-            it.apps = apps;
+            const inside = [];
+            if (Array.isArray(it.apps)) for (let k = 0; k < it.apps.length; k++) if (typeof it.apps[k] === "string" && inside.indexOf(it.apps[k]) < 0) inside.push(it.apps[k]);
+            if (!inside.length) continue;
+            it.apps = inside;
             it.name = typeof it.name === "string" ? it.name : "Folder";
-        } else if (it.id === "") continue;
-        it.w = Math.min(whole(it.w, 1, 99, 1), columns);
-        it.h = Math.min(whole(it.h, 1, 99, 1), rows);
+        } else if (it.kind === "app") {
+            if (it.id === "" || apps["a:" + it.id]) continue;
+            apps["a:" + it.id] = true;
+        } else if (it.kind === "widget" && it.id === "") continue;
+        it.w = whole(it.w, 1, 99, 1);
+        it.h = whole(it.h, 1, 99, 1);
         it.page = whole(it.page, 0, MOST_PAGES - 1, -1);
         it.x = whole(it.x, 0, 99, -1);
         it.y = whole(it.y, 0, 99, -1);
         if (typeof it.key !== "string" || !/^t[0-9]+$/.test(it.key) || keys[it.key]) it.key = "";
         if (it.key) keys[it.key] = true;
+        out.push(it);
+    }
+    for (let i = 0; i < out.length; i++) if (!out[i].key) out[i].key = nextKey(out);
+    return out;
+}
+// The same list as it shows in this many cells: too large ones are cut down, what has no room here finds some.
+function fit(list, columns, rows) {
+    const out = [], later = [];
+    for (let i = 0; i < list.length; i++) {
+        const it = copyOf(list[i]);
+        it.w = Math.min(it.w, columns);
+        it.h = Math.min(it.h, rows);
         if (it.page >= 0 && it.x >= 0 && it.y >= 0 && isFree(out, it.page, it.x, it.y, it.w, it.h, columns, rows, null)) out.push(it);
         else later.push(it);
     }
@@ -221,28 +256,118 @@ function tidy(list, columns, rows) {
         it.page = place.page; it.x = place.x; it.y = place.y;
         out.push(it);
     }
-    for (let i = 0; i < out.length; i++) if (!out[i].key) out[i].key = nextKey(out);
     return closeGaps(out);
+}
+function tidy(list, columns, rows) { return fit(clean(list), columns, rows); }
+
+// A new tile gets its key from what shows here; one that had no room here may have that key already.
+function rekey(saved, shown, after) {
+    const out = copyAll(after);
+    for (let i = 0; i < out.length; i++)
+        if (!find(shown, out[i].key) && find(saved, out[i].key)) out[i].key = nextKey(saved.concat(out));
+    return out;
+}
+
+// What to save after a change. `saved` is how it was arranged, `shown` how that looked here, `after` what it is now.
+// A smaller screen shows a fitted copy; as long as nobody moved or resized a tile on it, the places of old are kept.
+function carry(saved, shown, after) {
+    const was = closeGaps(shown), now = closeGaps(after);
+    // What had no room here isn't in `after` at all
+    const unseen = saved.filter(t => !find(shown, t.key) && !find(after, t.key));
+    // Pages move up when one empties. So each old page must have become one page of its own, in the same order;
+    // anything else is somebody moving a tile, if only to the same cell of another page
+    const page = [];
+    for (let i = 0; i < now.length; i++) {
+        const a = now[i], b = find(was, a.key);
+        if (!b) continue;
+        if (a.x !== b.x || a.y !== b.y || a.w !== b.w || a.h !== b.h || (page[b.page] !== undefined && page[b.page] !== a.page)) return after.concat(copyAll(unseen));
+        page[b.page] = a.page;
+    }
+    let last = -1;
+    for (let p = 0; p < page.length; p++) {
+        if (page[p] === undefined) continue;
+        if (page[p] <= last) return after.concat(copyAll(unseen));
+        last = page[p];
+    }
+    const out = [];
+    for (let i = 0; i < saved.length; i++) {
+        const own = saved[i], a = find(after, own.key);
+        // One there was no room for here is still in the list
+        if (!a) { if (!find(shown, own.key)) out.push(copyOf(own)); continue; }
+        const it = copyOf(a);
+        it.page = own.page; it.x = own.x; it.y = own.y; it.w = own.w; it.h = own.h;
+        out.push(it);
+    }
+    for (let i = 0; i < after.length; i++) if (!find(saved, after[i].key)) out.push(copyOf(after[i]));
+    return out;
 }
 
 // Reads what is saved for a form ("phone" or "desktop") and screen. Null when nothing is, so the usual
 // apps can be shown. A phone's "screens" are its styles: each is arranged on its own. `older` is the list the phone's home kept before there was a grid.
-function read(text, older, form, screen, columns, rows) {
+// "android@part" is the Android style in the good part of a broken screen: arranged on its own, and like the whole one until then.
+function ownPart(part, form, screen) {
+    if (part.screens && part.screens[screen]) return part.screens[screen];
+    const whole = String(screen || "").split("@")[0];
+    if (whole !== screen && part.screens && part.screens[whole]) return part.screens[whole];
+    return form === "phone" && screen ? {} : part;
+}
+function readSaved(text, older, form, screen) {
     let doc = null;
     try { doc = JSON.parse(text); } catch (e) { doc = null; }
     if (doc && doc.schema === SCHEMA && doc[form]) {
         const part = doc[form];
-        const own = part.screens && part.screens[screen] ? part.screens[screen] : form === "phone" && screen ? {} : part;
-        if (Array.isArray(own.items)) return tidy(own.items, columns, rows);
+        const own = ownPart(part, form, screen);
+        if (Array.isArray(own.items)) return clean(own.items);
     }
     if (form !== "phone") return null;
     try { doc = JSON.parse(older); } catch (e) { doc = null; }
-    if (doc && doc.version === 1 && Array.isArray(doc.items)) return tidy(doc.items, columns, rows);
+    if (doc && doc.version === 1 && Array.isArray(doc.items)) return clean(doc.items);
     return null;
 }
+function read(text, older, form, screen, columns, rows) {
+    const saved = readSaved(text, older, form, screen);
+    return saved === null ? null : fit(saved, columns, rows);
+}
+function setSize(own, cells, grid) {
+    if (cells) own.cells = { columns: cells.columns, rows: cells.rows };
+    if (grid) own.grid = { columns: grid.columns, rows: grid.rows };
+    else if (grid === null) delete own.grid;
+}
+// { grid, cells }: the size someone chose, and the one it was arranged in. Null where the file doesn't say.
+function readSize(text, form, screen) {
+    const none = { grid: null, cells: null };
+    let doc = null;
+    try { doc = JSON.parse(text); } catch (e) { doc = null; }
+    if (!doc || doc.schema !== SCHEMA || !doc[form]) return none;
+    const own = ownPart(doc[form], form, screen);
+    const size = v => v && typeof v === "object" && whole(v.columns, 2, 12, 0) && whole(v.rows, 1, 20, 0) ? { columns: whole(v.columns, 2, 12, 0), rows: whole(v.rows, 1, 20, 0) } : null;
+    return { grid: size(own.grid), cells: size(own.cells) };
+}
+// Grids worth choosing from: cells no smaller than a finger and a name need. The usual one is among them.
+function gridsFor(width, height, usual) {
+    const out = [];
+    for (let c = 3; c <= 8; c++) for (let r = c + 1; r <= c + 2; r++) {
+        const own = c === usual.columns && r === usual.rows;
+        const w = width / c, h = height / r;
+        if (own || (w >= 72 && h >= 84 && h / w > 0.9 && h / w < 1.7)) out.push({ columns: c, rows: r });
+    }
+    let has = false;
+    for (let i = 0; i < out.length; i++) if (out[i].columns === usual.columns && out[i].rows === usual.rows) has = true;
+    if (!has) out.push({ columns: usual.columns, rows: usual.rows });
+    out.sort((a, b) => a.columns - b.columns || a.rows - b.rows);
+    return out;
+}
+// A home arranged when there were only `low` rows at the bottom of the page: they stay there, now that there are more.
+function lower(items, by) {
+    const out = copyAll(items);
+    for (let i = 0; i < out.length; i++) if (out[i].y >= 0) out[i].y += Math.max(0, by);
+    return out;
+}
+
 // The whole file with this form's part changed and everything else as it was.
 // Null when a newer version wrote the file: this one must not spoil it.
-function write(text, form, screen, items, dock) {
+// `cells` is the grid it was arranged in, `grid` the size someone chose (null for the usual one).
+function write(text, form, screen, items, dock, cells, grid) {
     let doc = null;
     try { doc = JSON.parse(text); } catch (e) { doc = null; }
     if (doc && typeof doc.schema === "string" && doc.schema !== SCHEMA && doc.schema.indexOf("osmund.home-grid/") === 0) return null;
@@ -253,14 +378,24 @@ function write(text, form, screen, items, dock) {
         const own = screens[screen] && typeof screens[screen] === "object" ? screens[screen] : {};
         own.items = items;
         if (dock) own.dock = dock;
+        setSize(own, cells, grid);
         screens[screen] = own;
         part.screens = screens;
         // A screen nobody arranged starts like the one arranged last
         if (form === "desktop") part.items = items;
-    } else part.items = items;
+    } else { part.items = items; setSize(part, cells, grid); }
     if (dock && !screen) part.dock = dock;
     doc[form] = part;
     return JSON.stringify(doc, null, 1) + "\n";
+}
+
+// Where an app can go without a hand: every folder, and the apps beside it on its page
+function partners(items, key) {
+    const out = [], me = find(items, key);
+    if (!me || me.kind !== "app") return out;
+    for (let i = 0; i < items.length; i++) if (items[i].kind === "folder") out.push(items[i]);
+    for (let i = 0; i < items.length; i++) if (items[i].kind === "app" && items[i].key !== key && items[i].page === me.page) out.push(items[i]);
+    return out;
 }
 
 // The dock: one row that is there on every page, for apps only. It is a list of ids beside the tiles.
@@ -281,7 +416,7 @@ function readDock(text, form, screen) {
     try { doc = JSON.parse(text); } catch (e) { doc = null; }
     if (!doc || doc.schema !== SCHEMA || !doc[form]) return null;
     const part = doc[form];
-    const own = part.screens && part.screens[screen] ? part.screens[screen] : form === "phone" && screen ? {} : part;
+    const own = ownPart(part, form, screen);
     if (!Array.isArray(own.dock)) return null;
     const out = [];
     for (let i = 0; i < own.dock.length && out.length < 12; i++) if (typeof own.dock[i] === "string" && own.dock[i] !== "" && out.indexOf(own.dock[i]) < 0) out.push(own.dock[i]);
@@ -307,6 +442,17 @@ function olderDock(older, most) {
 function without(items, ids) {
     const out = [];
     for (let i = 0; i < items.length; i++) if (items[i].kind !== "app" || ids.indexOf(items[i].id) < 0) out.push(items[i]);
+    return out;
+}
+// A plain list without places, laid out in the last `low` rows of page after page
+function lowRows(items, columns, rows, low) {
+    const out = copyAll(items);
+    let n = 0;
+    for (let i = 0; i < out.length; i++) {
+        if (out[i].page >= 0 || out[i].w > 1 || out[i].h > 1) continue;
+        out[i].page = Math.floor(n / (columns * low)); out[i].x = n % columns; out[i].y = Math.max(0, rows - low) + Math.floor(n % (columns * low) / columns);
+        n++;
+    }
     return out;
 }
 // Places counted from the bottom (y: -1 is the last row) made into real ones.

@@ -59,6 +59,7 @@ jobs:
           python3 os/mobile/tests/test-mobile-helpers.py
           python3 os/mobile/tests/test-phone-session.py
           python3 os/mobile/tests/test-phone-styles.py
+          node os/mobile/tests/test-damaged-screen.mjs
           python3 os/mobile/tests/test-mobile-profiles.py
           node os/mobile/tests/test-gesture-physics.mjs
           node os/mobile/tests/test-text-places.mjs

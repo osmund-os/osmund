@@ -13,6 +13,7 @@ Item {
         const said = field.text.toLowerCase();
         for (let i = 0; i < Widgets.LIST.length && sheet.only !== "app"; i++) {
             const w = Widgets.LIST[i];
+            if (w.needs === "proc" && !HomeStore.canMeasure) continue;
             if (w.name.toLowerCase().indexOf(said) >= 0) out.push({ kind: "widget", id: w.id, name: w.name, glyph: w.glyph, note: "Widget" });
         }
         const apps = sheet.home.apps;
@@ -36,9 +37,9 @@ Item {
     Rectangle {
         anchors.horizontalCenter: parent.horizontalCenter
         anchors.bottom: parent.bottom
-        anchors.bottomMargin: Theme.space3
+        anchors.bottomMargin: sheet.home.overBottom + Theme.space3
         width: Math.min(parent.width - Theme.space4, Theme.panelWide)
-        height: Math.min(parent.height - Theme.space5, 560)
+        height: Math.min(parent.height - sheet.home.overTop - sheet.home.overBottom - Theme.space5, 560)
         radius: Theme.panelRadius(Theme.radiusLg)
         color: Theme.sheetBg
         border.width: 1

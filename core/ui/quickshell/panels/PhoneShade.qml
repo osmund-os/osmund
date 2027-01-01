@@ -19,6 +19,7 @@ Rectangle {
     signal panelRequested(string name)
     signal keyboardRequested()
     signal lockRequested()
+    signal halfRequested()             // use only the good part of a broken screen, or all of it again
     signal closeRequested()
 
     // Outdoor brightness and the camera's light. Both can end without us, so ask when this opens
@@ -71,6 +72,8 @@ Rectangle {
 
     property int fullHeight: 0         // the room there is: iOS and Android use all of it
     readonly property bool plain: Theme.phoneOsmund
+    // The good part of a broken screen: every switch still in sight, without scrolling
+    readonly property bool low: DisplaySafeArea.low
     height: shade.plain ? col.height + 32 : shade.fullHeight
     radius: shade.plain ? Theme.panelRadius(Theme.radiusLg) : 0
     color: shade.plain ? Theme.panelBg : "transparent"
@@ -92,7 +95,7 @@ Rectangle {
     // Whether a switch is on, and what a tap on it does: the same in every style
     function isOn(k) {
         return k === "keyboard" ? shade.keyboardOn : k === "sun" ? shade.sun : k === "torch" ? shade.torch : k === "priv-cam" ? shade.camOn
-            : k === "priv-mic" ? shade.micOn : k === "priv-loc" ? shade.locOn : k === "bluetooth" ? shade.bt.on : k === "network" ? shade.online : k === "look" ? Theme.dark : false;
+            : k === "priv-mic" ? shade.micOn : k === "priv-loc" ? shade.locOn : k === "bluetooth" ? shade.bt.on : k === "network" ? shade.online : k === "look" ? Theme.dark : k === "half" ? DisplaySafeArea.on : false;
     }
     // Bluetooth, and what is connected to it
     property var bt: ({ present: false, on: false, devices: [] })
@@ -121,6 +124,7 @@ Rectangle {
         else if (k === "bluetooth") shade.flipBluetooth();
         else if (k === "keyboard") shade.keyboardRequested();
         else if (k === "lock") shade.lockRequested();
+        else if (k === "half") shade.halfRequested();
         else if (k === "priv-cam") shade.toggleSensor("camera", shade.camOn);
         else if (k === "priv-mic") shade.toggleSensor("microphone", shade.micOn);
         else if (k === "priv-loc") shade.toggleSensor("location", shade.locOn);
@@ -133,8 +137,9 @@ Rectangle {
         x: 16
         y: 16
         width: parent.width - 32
-        spacing: 16
+        spacing: shade.low ? 10 : 16
         Item {
+            visible: !shade.low
             width: parent.width
             height: 28
             OsmundWordmark { size: 26; anchors.verticalCenter: parent.verticalCenter }
@@ -149,7 +154,7 @@ Rectangle {
         }
         PhoneSlider { visible: Theme.phone; width: parent.width }
         PhoneSlider { visible: Theme.phone; name: "Media volume"; icon: "sound"; read: ["/usr/lib/osmund/volume", "get"]; field: "media"; write: ["/usr/lib/osmund/volume", "set", "media"]; least: 0; width: parent.width }
-        PhoneBattery { visible: Theme.phone; width: parent.width; info: shade.bat }
+        PhoneBattery { visible: Theme.phone && !shade.low; width: parent.width; info: shade.bat }
         Grid {
             columns: 3
             spacing: 10
@@ -162,6 +167,7 @@ Rectangle {
                     { key: "notifications", icon: "bell", label: "Notifications" },
                     { key: "sun", icon: "light", label: shade.sun ? "Extra: On" : "Extra bright" },
                     { key: "torch", icon: "torch", label: shade.torch ? "Torch: On" : "Torch" },
+                    { key: "half", icon: "half", label: DisplaySafeArea.on ? "Damaged: On" : "Damaged: Off", name: "Damaged screen" + (DisplaySafeArea.on ? ", on" : ", off") },
                     { key: "look", icon: Theme.dark ? "light" : "dark", label: Theme.dark ? "Light look" : "Dark look" },
                     { key: "dialer", icon: "phone", label: "Phone" },
                     { key: "messages", icon: "chat", label: "SMS" },
@@ -183,16 +189,19 @@ Rectangle {
                     readonly property bool on: shade.isOn(modelData.key) && ["network", "look"].indexOf(modelData.key) < 0
                     objectName: "tile-" + modelData.key
                     Accessible.role: Accessible.Button
-                    Accessible.name: modelData.label
+                    Accessible.name: modelData.name || modelData.label
                     Accessible.onPressAction: tile.go()
                     function go() { shade.go(modelData.key); }
                     width: Math.floor((col.width - 20) / 3)
-                    height: 84
+                    height: shade.low ? 48 : 84
                     radius: 12
                     color: tileMa.pressed ? Theme.alpha(Theme.c.accent, Theme.pressAlpha) : on ? Theme.alpha(Theme.c.accent, Theme.activeAlpha) : Theme.c.surface
                     border.width: 1
                     border.color: on || tileMa.pressed ? Theme.c.accent : Theme.c.border
+                    Glyph { visible: shade.low; x: 10; anchors.verticalCenter: parent.verticalCenter; name: tile.modelData.icon; size: Theme.icon }
+                    Text { visible: shade.low; x: 36; width: parent.width - 40; anchors.verticalCenter: parent.verticalCenter; elide: Text.ElideRight; text: tile.modelData.label; color: Theme.c.fg; font.family: Theme.font; font.pixelSize: Theme.textSm }
                     Column {
+                        visible: !shade.low
                         anchors.centerIn: parent
                         spacing: tile.modelData.sub ? 4 : 8
                         Glyph { anchors.horizontalCenter: parent.horizontalCenter; name: tile.modelData.icon; size: 26 }
@@ -229,6 +238,6 @@ Rectangle {
                 }
             }
         }
-        Rectangle { anchors.horizontalCenter: parent.horizontalCenter; width: 44; height: 4; radius: 2; color: Theme.c.border }
+        Rectangle { visible: !shade.low; anchors.horizontalCenter: parent.horizontalCenter; width: 44; height: 4; radius: 2; color: Theme.c.border }
     }
 }

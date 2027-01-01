@@ -9,6 +9,7 @@ Column {
     property var apps: []              // open apps, to give one a terminal's keys
     property var set: ({})
     property bool forgot: false
+    signal termKeysRequested()
     spacing: 10
     function look() { if (Theme.keys) page.set = Theme.keys.set; }
     function choose(what) { if (!Theme.keys) return; Theme.keys.choose(what); page.look(); }
@@ -32,6 +33,7 @@ Column {
     // Once the program has read the choice, so it can be felt
     Timer { id: tryOut; interval: 150; onTriggered: if (Theme.keys) Theme.keys.send({ op: "down" }) }
     PhoneSwitch { width: page.width; label: "Key sound"; checked: page.set.sound === true; onToggled: { page.choose({ sound: page.set.sound !== true }); tryOut.restart(); } }
+    PhoneSwitch { width: page.width; label: "Swipe across letters to write (trial)"; checked: page.set.swipe === true; onToggled: page.choose({ swipe: page.set.swipe !== true }) }
     Repeater {
         model: [
             { id: "digits", name: "Row of numbers" }, { id: "suggestions", name: "Suggest words" }, { id: "correction", name: "Put slips right" },
@@ -48,6 +50,7 @@ Column {
     ObButton { semanticId: "keyboard-forget"; width: page.width; text: page.forgot ? "Forgotten" : "Forget learned words"; onClicked: { if (Theme.keys) Theme.keys.send({ op: "forget" }); page.forgot = true; } }
     Words { text: "Key sounds are as loud as the ringer, and Silent silences them." }
     Words { text: "Words are guessed on this phone and never sent anywhere. Nothing is learned or suggested in password boxes, addresses, numbers or terminals. Slips are put right in British English only." }
+    ObButton { semanticId: "keyboard-termkeys"; width: page.width; text: "Choose the terminal keys"; onClicked: page.termKeysRequested() }
     Head { visible: page.apps.length > 0; text: "Terminal keys in open apps" }
     Repeater {
         model: page.apps.filter(a => !a.terminal && a.app !== "")

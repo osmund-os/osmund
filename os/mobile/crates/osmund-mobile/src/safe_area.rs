@@ -12,7 +12,10 @@ use std::fmt::Write as _;
 use std::fs;
 use std::path::Path;
 
-use osmund_core::push_json_string;
+use osmund_core::{
+    push_json_string, DamageChoice, DamagedZone, DisplayDamage, EdgeInsets as CoreInsets, GoodPart,
+    KeptKind, PartLimits,
+};
 
 use crate::device::DeviceProfile;
 
@@ -22,8 +25,8 @@ pub const DISPLAY_SAFE_AREAS_REL_PATH: &str = ".config/osmund/display-safe-areas
 pub const DISPLAY_SAFE_AREAS_RUN_PATH: &str = "/run/osmund/display-safe-areas.json";
 /// Minimum usable logical mobile viewport dimensions (dp) enforced so a misconfigured
 /// safe area can never collapse the touch UI or lock screen into an unusable sliver.
-pub const MIN_HEALTHY_WIDTH_DP: u32 = 240;
-pub const MIN_HEALTHY_HEIGHT_DP: u32 = 320;
+pub const MIN_HEALTHY_WIDTH_DP: u32 = 320;
+pub const MIN_HEALTHY_HEIGHT_DP: u32 = 400;
 
 /// Edge insets in density-independent pixels (`dp`) reserved around the physical display perimeter.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -149,6 +152,10 @@ pub struct DisplaySafeArea {
     pub dead_zones: Vec<DeadZoneRect>,
     pub mask_oled_black: bool,
     pub auto_collapse_dead_zones: bool,
+    /// Use only the largest good part, instead of losing just what is marked.
+    pub only_good_part: bool,
+    /// Taps in the black part are for getting around, instead of nothing.
+    pub touch_works: bool,
 }
 
 impl Default for DisplaySafeArea {
@@ -160,6 +167,8 @@ impl Default for DisplaySafeArea {
             dead_zones: Vec::new(),
             mask_oled_black: true,
             auto_collapse_dead_zones: true,
+            only_good_part: false,
+            touch_works: false,
         }
     }
 }
@@ -179,6 +188,8 @@ impl DisplaySafeArea {
             dead_zones: Vec::new(),
             mask_oled_black: true,
             auto_collapse_dead_zones: true,
+            only_good_part: false,
+            touch_works: false,
         }
     }
 
@@ -264,111 +275,90 @@ impl DisplaySafeArea {
     ///
     /// Guarantees:
     /// 1. When `enabled == false`, returns the full screen with zero insets.
-    /// 2. Applies explicit `EdgeInsets` and optionally collapses all intersecting `DeadZoneRect`s
-    ///    by choosing the largest unobstructed sub-rectangle (top/bottom/left/right carve) at each
-    ///    step so touch controls never sit under cracked glass or dead digitizer bands.
+    /// 2. Applies explicit `EdgeInsets`, then osmund-core's rules (core/docs/SCREEN-DAMAGE.md). What is
+    ///    broken but stays inside is in `kept_zones`.
     /// 3. Never shrinks below `MIN_HEALTHY_WIDTH_DP × MIN_HEALTHY_HEIGHT_DP` (setting
     ///    `clamped_for_usability = true` if clamping was required).
     pub fn compute_healthy_viewport(&self, screen_w: u32, screen_h: u32) -> HealthyViewportRect {
-        let w = screen_w.max(MIN_HEALTHY_WIDTH_DP);
-        let h = screen_h.max(MIN_HEALTHY_HEIGHT_DP);
-
-        if !self.enabled {
-            return HealthyViewportRect {
-                x: 0,
-                y: 0,
-                width: w,
-                height: h,
-                effective_insets: EdgeInsets::default(),
-                clamped_for_usability: false,
-            };
-        }
-
-        let mut left = self.insets.left;
-        let mut right_inset = self.insets.right;
-        let mut top = self.insets.top;
-        let mut bottom_inset = self.insets.bottom;
-        let mut clamped = false;
-
-        // Clamp explicit insets before dead-zone carving
-        if left.saturating_add(right_inset) > w.saturating_sub(MIN_HEALTHY_WIDTH_DP) {
-            clamped = true;
-            let max_h = w.saturating_sub(MIN_HEALTHY_WIDTH_DP);
-            let sum = left.saturating_add(right_inset).max(1);
-            left = ((left as u64 * max_h as u64) / sum as u64) as u32;
-            right_inset = max_h.saturating_sub(left);
-        }
-        if top.saturating_add(bottom_inset) > h.saturating_sub(MIN_HEALTHY_HEIGHT_DP) {
-            clamped = true;
-            let max_v = h.saturating_sub(MIN_HEALTHY_HEIGHT_DP);
-            let sum = top.saturating_add(bottom_inset).max(1);
-            top = ((top as u64 * max_v as u64) / sum as u64) as u32;
-            bottom_inset = max_v.saturating_sub(top);
-        }
-
-        let mut rx0 = left;
-        let mut ry0 = top;
-        let mut rx1 = w.saturating_sub(right_inset);
-        let mut ry1 = h.saturating_sub(bottom_inset);
-
-        if self.auto_collapse_dead_zones {
-            for dz in &self.dead_zones {
-                if dz.width == 0 || dz.height == 0 {
-                    continue;
-                }
-                let dz_x0 = dz.x;
-                let dz_y0 = dz.y;
-                let dz_x1 = dz.right().min(w);
-                let dz_y1 = dz.bottom().min(h);
-
-                // Skip dead zones that do not intersect the current healthy rect
-                if dz_x1 <= rx0 || dz_x0 >= rx1 || dz_y1 <= ry0 || dz_y0 >= ry1 {
-                    continue;
-                }
-
-                // Evaluate the 4 axis-aligned carves that exclude this dead zone while staying >= min size
-                let candidates = [
-                    (rx0, ry0, dz_x0.min(rx1), ry1), // Keep left of dead zone
-                    (dz_x1.max(rx0), ry0, rx1, ry1), // Keep right of dead zone
-                    (rx0, ry0, rx1, dz_y0.min(ry1)), // Keep above dead zone
-                    (rx0, dz_y1.max(ry0), rx1, ry1), // Keep below dead zone
-                ];
-
-                let mut best: Option<(u32, u32, u32, u32, u64)> = None;
-                for (cx0, cy0, cx1, cy1) in candidates {
-                    if cx1 > cx0 && cy1 > cy0 {
-                        let cw = cx1 - cx0;
-                        let ch = cy1 - cy0;
-                        if cw >= MIN_HEALTHY_WIDTH_DP && ch >= MIN_HEALTHY_HEIGHT_DP {
-                            let area = (cw as u64) * (ch as u64);
-                            if best.is_none_or(|b| area > b.4) {
-                                best = Some((cx0, cy0, cx1, cy1, area));
-                            }
-                        }
-                    }
-                }
-
-                if let Some((bx0, by0, bx1, by1, _)) = best {
-                    rx0 = bx0;
-                    ry0 = by0;
-                    rx1 = bx1;
-                    ry1 = by1;
-                } else {
-                    clamped = true;
-                }
-            }
-        }
-
-        let eff = EdgeInsets::new(ry0, h.saturating_sub(ry1), rx0, w.saturating_sub(rx1));
-
+        let part = self.good_part(screen_w, screen_h);
+        let at = |v: i32| u32::try_from(v).unwrap_or(0);
+        let i = part.insets;
         HealthyViewportRect {
-            x: rx0,
-            y: ry0,
-            width: rx1.saturating_sub(rx0),
-            height: ry1.saturating_sub(ry0),
-            effective_insets: eff,
-            clamped_for_usability: clamped,
+            x: at(part.rect.x),
+            y: at(part.rect.y),
+            width: part.rect.w,
+            height: part.rect.h,
+            effective_insets: EdgeInsets::new(
+                i.top.into(),
+                i.bottom.into(),
+                i.left.into(),
+                i.right.into(),
+            ),
+            clamped_for_usability: part.clamped,
         }
+    }
+
+    /// Spots and lines left inside the healthy rectangle, for the layout to keep clear of.
+    pub fn kept_zones(
+        &self,
+        screen_w: u32,
+        screen_h: u32,
+    ) -> Vec<(&'static str, u32, u32, u32, u32)> {
+        let at = |v: i32| u32::try_from(v).unwrap_or(0);
+        self.good_part(screen_w, screen_h)
+            .kept
+            .iter()
+            .map(|k| {
+                (
+                    k.kind.as_str(),
+                    at(k.rect.x),
+                    at(k.rect.y),
+                    k.rect.w,
+                    k.rect.h,
+                )
+            })
+            .collect()
+    }
+
+    /// The rules are osmund-core's, the same on every device (core/docs/SCREEN-DAMAGE.md).
+    fn good_part(&self, screen_w: u32, screen_h: u32) -> GoodPart {
+        let (w, h) = (
+            screen_w.max(MIN_HEALTHY_WIDTH_DP),
+            screen_h.max(MIN_HEALTHY_HEIGHT_DP),
+        );
+        let edge = |v: u32| u16::try_from(v).unwrap_or(u16::MAX);
+        let i = self.insets;
+        let damage = DisplayDamage {
+            enabled: self.enabled,
+            insets: CoreInsets::new(edge(i.top), edge(i.bottom), edge(i.left), edge(i.right)),
+            zones: if self.auto_collapse_dead_zones {
+                let zone = |z: &DeadZoneRect| DamagedZone {
+                    x: z.x,
+                    y: z.y,
+                    w: z.width,
+                    h: z.height,
+                };
+                self.dead_zones.iter().map(zone).collect()
+            } else {
+                Vec::new()
+            },
+            choice: if self.only_good_part {
+                DamageChoice::Beside
+            } else {
+                DamageChoice::Clear
+            },
+            ..DisplayDamage::new(self.output.clone())
+        };
+        let part = damage.good_part(w, h, PartLimits::PHONE);
+        // As the shell does it (DisplaySafeArea.qml): its pages can't keep clear of a larger patch yet
+        if part.kept.iter().any(|k| k.kind == KeptKind::Patch) {
+            let beside = DisplayDamage {
+                choice: DamageChoice::Beside,
+                ..damage
+            };
+            return beside.good_part(w, h, PartLimits::PHONE);
+        }
+        part
     }
 
     /// Returns `true` if logical point `(px, py)` falls inside a masked edge inset or dead zone.
@@ -450,10 +440,12 @@ env = OSMUND_SAFE_AREA_DEAD_ZONES,{}\n",
         push_json_string(&mut out, &self.output);
         let _ = write!(
             out,
-            ",\n      \"enabled\": {},\n      \"mask_oled_black\": {},\n      \"auto_collapse_dead_zones\": {},\n      \"insets\": {{ \"top\": {}, \"bottom\": {}, \"left\": {}, \"right\": {} }},\n      \"dead_zones\": [",
+            ",\n      \"enabled\": {},\n      \"mask_oled_black\": {},\n      \"auto_collapse_dead_zones\": {},\n      \"choice\": \"{}\",\n      \"touch_works\": {},\n      \"insets\": {{ \"top\": {}, \"bottom\": {}, \"left\": {}, \"right\": {} }},\n      \"dead_zones\": [",
             self.enabled,
             self.mask_oled_black,
             self.auto_collapse_dead_zones,
+            if self.only_good_part { "beside" } else { "clear" },
+            self.touch_works,
             self.insets.top,
             self.insets.bottom,
             self.insets.left,
@@ -508,6 +500,11 @@ env = OSMUND_SAFE_AREA_DEAD_ZONES,{}\n",
         if let Some(auto) = extract_bool_field(scope, "auto_collapse_dead_zones") {
             area.auto_collapse_dead_zones = auto;
         }
+        area.only_good_part = extract_str_field(scope, "choice")
+            .or_else(|| extract_str_field(scope, "line_choice"))
+            .as_deref()
+            == Some("beside");
+        area.touch_works = extract_bool_field(scope, "touch_works") == Some(true);
 
         if let Some(insets_obj) = extract_field(scope, "insets") {
             area.insets = EdgeInsets {
@@ -760,4 +757,35 @@ fn extract_objects_in_array(arr: &str) -> Vec<&str> {
         i = end;
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn survives_its_own_file_and_reads_the_old_name() {
+        let area = DisplaySafeArea {
+            dead_zones: vec![DeadZoneRect::new(0, 210, 480, 8, "a \"line\"")],
+            only_good_part: true,
+            touch_works: true,
+            ..Default::default()
+        };
+        let raw = area.render_json();
+        assert_eq!(DisplaySafeArea::from_json(&raw).unwrap(), area);
+        let old = raw.replace("\"choice\"", "\"line_choice\"");
+        assert_eq!(DisplaySafeArea::from_json(&old).unwrap(), area);
+        assert_eq!(area.compute_healthy_viewport(480, 1040).y, 218);
+    }
+
+    #[test]
+    fn a_patch_means_the_good_part_until_pages_can_avoid_it() {
+        let area = DisplaySafeArea {
+            dead_zones: vec![DeadZoneRect::new(100, 500, 120, 40, "")],
+            ..Default::default()
+        };
+        let part = area.compute_healthy_viewport(480, 1040);
+        assert_eq!((part.y, part.height), (0, 500));
+        assert!(area.kept_zones(480, 1040).is_empty());
+    }
 }

@@ -4,14 +4,25 @@ function check(G) {
     const bad = [];
     function is(what, got, want) { const a = JSON.stringify(got), b = JSON.stringify(want); if (a !== b) bad.push(what + ": " + a + ", not " + b); }
     function app(key, id, page, x, y) { return { key: key, kind: "app", id: id, page: page, x: x, y: y, w: 1, h: 1 }; }
+    function three0() { return [app("t1", "a", 0, 0, 0), app("t2", "b", 1, 0, 0), app("t3", "c", 2, 0, 0)]; }
     function spots(items) { const out = []; for (let i = 0; i < items.length; i++) { const t = items[i]; out.push(t.key + "@" + t.page + "," + t.x + "," + t.y + " " + t.w + "x" + t.h); } return out.join(" "); }
     // No two tiles share a cell and none hangs over the edge
     function sound(what, items, columns, rows) {
+        const taken = {};
         for (let i = 0; i < items.length; i++) {
             const t = items[i];
-            if (!G.isFree(items, t.page, t.x, t.y, t.w, t.h, columns, rows, t.key)) bad.push(what + ": " + t.key + " overlaps or sticks out: " + spots(items));
+            let ok = t.page >= 0 && t.x >= 0 && t.y >= 0 && t.x + t.w <= columns && t.y + t.h <= rows;
+            for (let x = t.x; x < t.x + t.w; x++) for (let y = t.y; y < t.y + t.h; y++) {
+                const cell = t.page + "," + x + "," + y;
+                if (taken[cell]) ok = false;
+                taken[cell] = true;
+            }
+            if (!ok) bad.push(what + ": " + t.key + " overlaps or sticks out: " + spots(items));
         }
     }
+    sound("one over another is noticed", [{ key: "x", page: 0, x: 0, y: 0, w: 2, h: 1 }, { key: "y", page: 0, x: 1, y: 0, w: 1, h: 1 }], 4, 3);
+    is("the check itself", bad.length, 1);
+    bad.length = 0;
     const home = [app("t1", "a", 0, 0, 0), app("t2", "b", 0, 1, 0), app("t3", "c", 0, 0, 1)];
 
     is("first free place", G.freePlace(home, 1, 1, 4, 3, 0, ""), { page: 0, x: 2, y: 0 });
@@ -77,6 +88,64 @@ function check(G) {
     is("the old list's dock", [G.olderDock(old, 1), G.olderDock("{}", 4), spots(G.tidy(G.without(G.read("", old, "phone", "", 4, 3), ["dialer"]), 4, 3))], [["dialer"], null, "t2@0,1,0 1x1"]);
     is("damaged or not", [G.isDamaged(""), G.isDamaged("{"), G.isDamaged("[1]"), G.isDamaged("{}"), G.isDamaged(two), G.isDamaged("{\"schema\":\"osmund.home-grid/v9\"}")], [false, true, true, true, false, false]);
     is("from the bottom", spots(G.tidy(G.fromBottom([{ kind: "app", id: "a", page: 0, x: 1, y: -1 }], 3), 4, 3)), "t1@0,1,2 1x1");
+
+    // A kind from a newer version has its own way to say what it is; the same app has one tile
+    const later = G.tidy([{ kind: "hologram", spin: 4, page: 0, x: 1, y: 0 }, app("t1", "a", 0, 0, 0), app("t2", "a", 0, 2, 0), { kind: "widget" }], 4, 3);
+    is("kept without an id, and no app twice", [later.length, later[0].kind, later[0].spin, later[1].id], [2, "hologram", 4, "a"]);
+
+    // A smaller screen shows a fitted copy, and what was arranged is still saved
+    const wide = [{ key: "t1", kind: "widget", id: "calendar", page: 0, x: 5, y: 1, w: 2, h: 2 }, app("t2", "a", 0, 7, 0), app("t3", "b", 1, 0, 0), app("t4", "c", 1, 1, 0)];
+    const saved = G.clean(wide), low = G.fit(saved, 4, 1);
+    is("fitted", [G.find(low, "t1").h, spots(saved)], [1, spots(wide)]);
+    sound("fitted", low, 4, 1);
+    is("nothing moved", spots(G.carry(saved, low, low)), spots(wide));
+    const noted = G.copyAll(low); G.find(noted, "t1").settings = { a: 1 };
+    const kept = G.carry(saved, low, noted);
+    is("a note is no move", [spots(kept), G.find(kept, "t1").settings], [spots(wide), { a: 1 }]);
+    is("nor is taking one away", spots(G.carry(saved, low, G.remove(low, "t4"))), spots(wide.slice(0, 3)));
+    is("nor is a new one", G.carry(saved, low, G.add(low, { kind: "app", id: "n", w: 1, h: 1 }, 4, 1, 0)).length, 5);
+    const pushed = G.step(low, "t3", 1, 0, 4, 1);
+    is("a move is", spots(G.carry(saved, low, pushed)), spots(pushed));
+    is("and back on the large one", spots(G.fit(G.carry(saved, low, noted), 8, 4)), spots(wide));
+    // Only to another page, in the same cell: that is a move as well
+    const pair = [app("t1", "a", 0, 0, 0), app("t2", "b", 1, 1, 0)];
+    is("to the page before, same cell", spots(G.carry(pair, pair, G.settle(pair, "t2", 0, 1, 0, 1, 1, 4, 3))), "t1@0,0,0 1x1 t2@0,1,0 1x1");
+    const both = [app("t1", "a", 0, 0, 0), app("t2", "b", 1, 0, 0)];
+    is("two pages swapped", spots(G.carry(both, both, [app("t1", "a", 1, 0, 0), app("t2", "b", 0, 0, 0)])), "t1@1,0,0 1x1 t2@0,0,0 1x1");
+    is("a page that closes is no move", spots(G.carry(three0(), three0(), G.remove(three0(), "t2"))), "t1@0,0,0 1x1 t3@2,0,0 1x1");
+    // More than there is room for: what doesn't show is neither lost nor taken for something new
+    const crowd = G.clean(Array.from({ length: 22 }, (_, n) => app("t" + (n + 1), "app" + (n + 1), 0, n % 8, Math.floor(n / 8))));
+    const few = G.fit(crowd, 1, 1);
+    is("twenty pages of one", few.length, 20);
+    const swapped = G.rekey(crowd, few, G.add(G.remove(few, "t3"), { kind: "app", id: "new", w: 1, h: 1 }, 1, 1, 0));
+    const left = G.carry(crowd, few, swapped).map(t => t.id);
+    is("a new one takes nobody's place", [left.length, left.indexOf("app21") >= 0, left.indexOf("app22") >= 0, left.indexOf("new") >= 0, left.indexOf("app3")], [22, true, true, true, -1]);
+    const crowd2 = G.clean(Array.from({ length: 42 }, (_, n) => app("t" + (n + 1), "app" + (n + 1), 0, n % 8, Math.floor(n / 8))));
+    const few2 = G.fit(crowd2, 2, 1), turned = G.carry(crowd2, few2, G.settle(few2, "t1", 0, 1, 0, 1, 1, 2, 1)).map(t => t.id);
+    is("and a move keeps those that don't show", [few2.length, turned.length, turned.indexOf("app41") >= 0, turned.indexOf("app42") >= 0], [40, 42, true, true]);
+
+    const full = G.clean([app("t1", "a", 0, 0, 0)].concat(Array.from({ length: 30 }, (_, n) => app("t" + (n + 2), "x" + n, 0, n % 8, 1 + Math.floor(n / 8)))));
+    is("one without room here stays in the list", G.carry(full, G.fit(full, 1, 1), G.fit(full, 1, 1)).length, 31);
+
+    // The size of the grid
+    const sized = G.write(two, "phone", "osmund", home, null, { columns: 4, rows: 7 }, { columns: 5, rows: 7 });
+    is("a chosen size", [G.readSize(sized, "phone", "osmund"), G.readSize(two, "phone", ""), G.readSize("{", "phone", "")], [{ grid: { columns: 5, rows: 7 }, cells: { columns: 4, rows: 7 } }, { grid: null, cells: null }, { grid: null, cells: null }]);
+    is("the usual one again", G.readSize(G.write(sized, "phone", "osmund", home, null, { columns: 4, rows: 7 }, null), "phone", "osmund").grid, null);
+    is("an odd size", G.readSize(JSON.stringify({ schema: G.SCHEMA, phone: { grid: { columns: 0, rows: "x" }, cells: 4 } }), "phone", ""), { grid: null, cells: null });
+    const grids = G.gridsFor(456, 830, { columns: 4, rows: 7 });
+    is("sizes to choose from", [grids.some(g => g.columns === 4 && g.rows === 7), grids.some(g => g.columns === 5 && g.rows === 7), grids.some(g => g.columns === 6 && g.rows === 8), grids.every(g => 456 / g.columns >= 72 && 830 / g.rows >= 84)], [true, true, true, true]);
+    const many = G.tidy(Array.from({ length: 40 }, (_, n) => ({ kind: "app", id: "x" + n, page: Math.floor(n / 28), x: n % 4, y: Math.floor(n % 28 / 4) })), 4, 7);
+    for (const g of grids) { const other = G.fit(many, g.columns, g.rows); is("none is lost in " + g.columns + "x" + g.rows, other.length, 40); sound("another size", other, g.columns, g.rows); }
+    is("and they stay where they fit", spots(G.fit(G.fit(many, 5, 7), 4, 7)), spots(many));
+    is("three rows at the bottom", spots(G.lower([app("t1", "a", 0, 0, 0), app("t2", "b", 1, 3, 2), { key: "t3", y: -1, page: -1, x: -1, w: 1, h: 1 }], 4)), "t1@0,0,4 1x1 t2@1,3,6 1x1 t3@-1,-1,-1 1x1");
+
+    // Whole screens
+    const three = [app("t1", "a", 0, 0, 0), app("t2", "b", 1, 0, 0), app("t3", "c", 2, 0, 0)];
+    is("a screen moves", [G.movePage(three, 0, 2).map(t => t.page), G.movePage(three, 2, 0).map(t => t.page), G.movePage(three, 0, 3)], [[2, 0, 1], [1, 2, 0], null]);
+    is("a screen goes", [spots(G.removePage(three, 1)), G.onPage(three, 1).length], ["t1@0,0,0 1x1 t3@1,0,0 1x1", 1]);
+
+    is("who an app can join", G.partners(G.join(home, "t1", "t2", "Work").concat([app("t9", "z", 1, 0, 0)]), "t3").map(t => t.key), ["t2"]);
+    is("and who can't", G.partners(wide, "t1"), []);
 
     // Many random changes, never a tile over another and never one lost
     let list = [], seed = 7, made = 0;

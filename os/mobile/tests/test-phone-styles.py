@@ -26,6 +26,10 @@ PROBE = """    IpcHandler { target: "t"
         function at(): string { return (root.locked ? "locked" : root.panel === "" ? "home" : root.panel === "settings" && settingsPanel.page !== "root" ? settingsPanel.page : root.panel) + (appsPanel.typing ? "+keys" : ""); }
         function go(p: string): void { root.panel = p; }
         function home(): string { return home.describe(); }
+        function pick(id: string): void { home.grid.menu.choose(id); }
+        function screens(what: string): string { const s = home.grid.screens; if (what === "later") s.move(1); else if (what === "remove") s.remove(false); else if (what === "sure") s.remove(true); return s.describe(); }
+        function size(what: string): string { const s = home.grid.sizes; if (what === "keep") s.keep(); else if (what !== "") s.choose(Number(what)); return home.grid.across + "x" + home.grid.rows + (s.visible ? ", trying" : ""); }
+        function widget(id: string): bool { return home.grid.addWidget(id); }
         function back(): void { root.goBack(); }
         function found(): string { return String(appsPanel.shown.length) + " " + String(appsPanel.wanted); }
     }
@@ -142,7 +146,7 @@ STEPS = {
 
 
 # Where a cell of home is, and where the places in the dock are
-CELLS = {"osmund": (4, 546, 112), "ios": (4, 52, 112), "android": (5, 52, 100)}
+CELLS = {"osmund": (4, 98, 112), "ios": (4, 52, 112), "android": (5, 52, 100)}
 DOCK = {"ios": 954, "android": 885}
 
 
@@ -167,11 +171,10 @@ def arrange(style, finger, call, saved):
         return now
 
     tiles, dock, _ = until("home at first", lambda t, d, m: len(t) > 4)
-    low = max(int(k.split(",")[2]) for k in tiles)
+    low = max(int(k.split(",")[2]) for k, t in tiles.items() if t.startswith("app:"))
     a, b = [k for k in sorted(tiles) if int(k.split(",")[2]) == low][:2]
     (ax, ay), (bx, by) = [tuple(map(int, k.split(",")[1:])) for k in (a, b)]
-    # The OSmund style's twelve apps fill its page
-    free = next(((x, y) for y in range(low + 1 if style == "ios" else 0, 7) for x in range(CELLS[style][0]) if (x, y) not in taken(call("home"))), None) if style != "osmund" else None
+    free = next(((x, y) for y in range(low + 1 if style == "ios" else 0, 7) for x in range(CELLS[style][0]) if (x, y) not in taken(call("home"))), None)
 
     # Back while a tile is in the hand: it stays where it was, and no page opens
     finger.pick_up(*cell(style, ax, ay))
@@ -203,11 +206,83 @@ def arrange(style, finger, call, saved):
     x, y = cell(style, ax, ay)
     finger.pick_up(x, y)
     finger.button(False)
-    until("the menu of an empty place", lambda t, d, m: m == "Add apps; Widgets; Settings; Put the usual apps back")
+    until("the menu of an empty place", lambda t, d, m: m == "Add apps; Widgets; Add a screen; All screens; Grid size; Settings; Put the usual apps back")
     call("back")
     until("Back closes it", lambda t, d, m: m == "closed")
+    # So does a tap beside the grid, where the clock or the status bar is
+    finger.pick_up(x, y)
+    finger.button(False)
+    until("the menu once more", lambda t, d, m: m.startswith("Add apps"))
+    finger.tap(240, 60)
+    until("a tap beside the grid closes it", lambda t, d, m: m == "closed")
+    assert call("at") == "home", f"{style}: the tap that closed the menu did something else too"
+    sizes_and_screens(style, finger, call, until, free)
     kept = json.loads(saved.read_text())
     assert kept["schema"] == "osmund.home-grid/v1" and any(i["kind"] == "folder" for i in kept["phone"]["screens"][style]["items"]), kept
+
+
+def sizes_and_screens(style, finger, call, until, free):
+    """A tile gets bigger by its handle, the grid gets another size, and screens come and go."""
+    def says(what, *parts):
+        return until(what, lambda t, d, m: all(p in call("home") for p in parts))
+
+    names = lambda: sorted(t.rsplit("@", 1)[0] for t in call("home").split("; ") if "@" in t)
+    columns, top, high = CELLS[style]
+    # An app pulled wider by the handle on its right
+    fx, fy = free
+    app = next(t.rsplit("@", 1) for t in call("home").split("; ") if t.startswith("app:") and "@0," in t)
+    x, y = map(int, app[1].split(" ")[0].split(",")[1:])
+    finger.drag(cell(style, x, y), cell(style, fx, fy))
+    says("an app in a free place", f"{app[0]}@0,{fx},{fy} 1x1")
+    finger.pick_up(*cell(style, fx, fy))
+    finger.button(False)
+    until("its menu", lambda t, d, m: m.startswith("Open"))
+    edge, middle, wide = round(12 + (fx + 1) * 456 / columns) - 2, round(top + (fy + 0.5) * high), round(456 / columns)
+    finger.swipe(edge, middle, edge + wide, middle)
+    says("twice as wide", f"{app[0]}@0,{fx},{fy} 2x1")
+    finger.swipe(edge + wide, middle, edge, middle)
+    says("and back", f"{app[0]}@0,{fx},{fy} 1x1")
+    call("back")
+    # Another grid: shown at once, back with Back, kept when asked, and nothing lost
+    before, all_there = call("home"), names()
+    spot = next((x, y) for y in range(6, -1, -1) for x in range(columns) if (x, y) not in taken(before))
+    hold = lambda: (finger.pick_up(*cell(style, *spot)), finger.button(False), until("the menu of an empty place", lambda t, d, m: m.startswith("Add apps")))
+    hold()
+    call("pick", "grids")
+    usual = call("size", "")
+    call("size", "0")
+    assert call("size", "") not in (usual, usual.split(",")[0]) and call("size", "").endswith("trying"), f"{style}: no other grid: {call('size', '')}"
+    assert names() == all_there, f"{style}: another grid lost something: {names()}"
+    call("back")
+    assert call("home") == before, f"{style}: Back didn't bring the old grid back: {call('home')}"
+    hold()
+    call("pick", "grids")
+    call("size", "3")
+    call("size", "keep")
+    other = call("size", "")
+    assert other != usual.split(",")[0] and "trying" not in other and names() == all_there, f"{style}: kept {other}: {names()}"
+    call("pick", "grids")
+    call("size", str(next(n for n in range(12) if call("size", str(n)).startswith(usual.split(",")[0]))))
+    call("size", "keep")
+    assert call("size", "") == usual.split(",")[0] and names() == all_there, f"{style}: and back: {call('size', '')}"
+    # A new screen, gone when it's left empty and there to stay with something on it
+    hold()
+    call("pick", "screen")
+    says("a new screen", "page 2 of 2")
+    call("widget", "battery")
+    says("a widget on it", "widget:Battery@1,0,0 1x1", "page 2 of 2")
+    hold_at = cell(style, columns - 1, 3)
+    finger.pick_up(*hold_at)
+    finger.button(False)
+    until("its menu", lambda t, d, m: m.startswith("Add apps"))
+    call("pick", "screens")
+    assert call("screens", "") == "screen 2 of 2"
+    call("screens", "remove")
+    assert call("screens", "") == "screen 2 of 2, asking", f"{style}: a screen with something on it has to be asked about"
+    call("screens", "sure")
+    says("the screen is gone", "page 1 of 1")
+    call("back")
+    assert names() == all_there, f"{style}: the screens lost something: {names()}"
 
 
 def taken(text):
@@ -250,8 +325,8 @@ def drive(style, shell):
         up = [subprocess.Popen([shutil.which("sway"), "-c", str(tmp / "sway.conf")], **quiet)]
         call = lambda *a: subprocess.run([shell, "-p", str(f), "ipc", "call", "t", *a], env=env, capture_output=True, text=True, timeout=20).stdout.strip()
 
-        def wait_for(want, what):
-            end, got = time.time() + 5, ""
+        def wait_for(want, what, most=5):
+            end, got = time.time() + most, ""
             while time.time() < end:
                 got = call("at")
                 if got == want:
@@ -267,7 +342,7 @@ def drive(style, shell):
                 time.sleep(0.05)
             env["WAYLAND_DISPLAY"] = names[0]
             up.append(subprocess.Popen([shell, "--enable-processes", "-p", str(f)], **quiet))
-            wait_for("home", "start")
+            wait_for("home", "start", 30)                         # a busy machine takes its time
             time.sleep(1.5)                                         # the first frames
             finger = Finger(str(tmp / names[0]))
             for what, way, want in STEPS[style]:

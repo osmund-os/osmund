@@ -4,12 +4,17 @@ Jordan's list, in the order we work on it. Nothing is merged before it has run o
 
 | What | State on 31 December 2026 |
 | --- | --- |
+| Emergency calls from the locked phone | The button is there (999, 112, 111, 101). Never dialled for a test: it stays unproven |
 | Calls and texts | Outgoing calls work. Someone ringing the phone, a text each way and long calls are still to be tried |
 | OSmund AI app, computer use, voice | Being built: `feat/mobile-ai-app`, `feat/mobile-computer-use`, `feat/mobile-speech`. The assistant's overlay is on the phone |
 | AI Hub from the main OS on the phone: threads, sub-threads, attachments, rules, model picker, local models, subscriptions | Being built: phone side in `feat/mobile-ai-app`, desktop side in `feat/ai-hub-link` |
-| Damaged screen | Being built: `feat/mobile-safe-area`. Green line near the top, lower half sometimes dark |
+| Damaged screen | On the phone: Settings, Display, Damaged screen. Jordan still has to mark the line and try it |
+| Damaged screen on every device, drawn the same way | Core leads the rules (#180). Proposed: the compositor keeps everything out of the broken part on Linux and Windows, the shell has the drawing page |
+| The OSmund menu, installer and first-time setup, same flow as the desktop | Being built: `feat/mobile-menu` |
+| Home: apps anywhere, resizing, grid sizes, adding and removing screens | With the Shell thread |
+| Flea, fast and made for touch, instead of our Files page | With the Flea thread |
 | Camera | Software ready. The first try needs the phone on the laptop's cable |
-| Louder loudspeaker | Test ready. Needs 40% battery |
+| Louder loudspeaker | The clearer sound is installed. Jordan said no loudness test (1 January 2027): do not run it
 | Emoji, ordering the terminal keys, swipe typing | Being built: `feat/mobile-keyboard` |
 | Notifications: pull-down and lock screen | Not started |
 | Bluetooth page: pair, connect, call sound | Tile only |

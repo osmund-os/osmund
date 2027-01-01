@@ -411,6 +411,7 @@ fn run_cli(args: &[String]) -> Result<ExitCode, String> {
             }
             Ok(ExitCode::SUCCESS)
         }
+        "screen-damage" => Ok(osmund_linux::screen_damage::run(rest)),
         "morphglass" => {
             let sub = rest.first().map(String::as_str).unwrap_or("status");
             let cfg_path = osmund_linux::morphglass::config_path();
@@ -507,6 +508,7 @@ USAGE:\n\
   osmund-linux theme [list | current | dark | light | <id>] [--json] [--root <dir>]\n\
   osmund-linux layout [list | current | set <id>] [--json] [--root <dir>]\n\
   osmund-linux morphglass [status | config [--enabled true|false] | serve | preview-drag | commit-drop | clear]\n\
+  osmund-linux screen-damage try | keep | back | toggle | reset | show | part   (also: osmund-screen-damage --help)\n\
   osmund-linux snapshot [list | create --description <desc>] [--json] [--root <dir>]\n\
   osmund-linux package-migration [--json]\n\
   osmund-linux mcp-stdio [--ui | --semantic | --computer] [--synthetic | --root <dir>]",

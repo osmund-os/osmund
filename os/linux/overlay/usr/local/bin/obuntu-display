@@ -14,6 +14,8 @@ which Hyprland loads at login; changes apply live straight away.
   obuntu-display reset <name>              back to automatic for that screen
   obuntu-display write                     regenerate monitors.conf (login)
 """
+import importlib.machinery
+import importlib.util
 import json
 import os
 import pathlib
@@ -156,11 +158,11 @@ def write_conf(apply: bool = False):
     if sa_path.is_file():
         try:
             sa_mons = json.loads(sa_path.read_text()).get("monitors", {})
-            sa_rules = []
-            for mname, e in sorted(sa_mons.items()):
-                t, b, l, r = int(e.get("top", 0)), int(e.get("bottom", 0)), int(e.get("left", 0)), int(e.get("right", 0))
-                if t or b or l or r:
-                    sa_rules.append(f"monitor = {mname}, addreserved, {t}, {b}, {l}, {r}")
+            tool = pathlib.Path(__file__).resolve().with_name("osmund-display-safe-area")
+            loader = importlib.machinery.SourceFileLoader("osmund_display_safe_area", str(tool))
+            safe_area = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+            loader.exec_module(safe_area)
+            sa_rules = safe_area.render_hypr_safe_area_lines(sa_mons, list(live.values()), "\n".join(lines))
             if sa_rules:
                 lines.append("")
                 lines.append("# BEGIN OSMUND SAFE-AREA (managed by `osmund display safe-area`)")

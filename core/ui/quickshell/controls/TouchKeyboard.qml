@@ -41,6 +41,8 @@ Rectangle {
     property string hand: ""
     property string layout: "gb"
     property bool digits: true
+    property bool swipes: false
+    property var chosenKeys: ({})
     property var clips: []
     property bool canPaste: false
     property bool auto: false              // the next letter starts a sentence
@@ -50,6 +52,11 @@ Rectangle {
     Connections {
         target: Theme
         function onKeysHeard() { kbd.look(); }
+        function onKeysEmoji() { kbd.emoji = Theme.keys.emoji; kbd.emojiGroups = Theme.keys.emojiGroups; kbd.emojiRecent = Theme.keys.emojiRecent; if (kbd.emojiPage < 0) kbd.emojiPage = kbd.emojiRecent.length > 0 ? 0 : 1; }
+        function onKeysFound(asked, found) {
+            if (kbd.finding && asked === kbd.asked) kbd.found = found;
+            else if (kbd.toneOf !== "" && asked === kbd.toneOf && found.length > 0) kbd.offerTones(found);
+        }
         function onKeysClips() { kbd.clips = Theme.keys.clips; kbd.canPaste = Theme.keys.clip !== ""; }
         function onKeysEdited(erase, text) {
             if (kbd.apps || !kbd.visible || !kbd.into) return;
@@ -78,6 +85,9 @@ Rectangle {
         if (kbd.hand !== link.hand) kbd.hand = link.hand;
         if (kbd.layout !== link.layout) kbd.layout = link.layout;
         if (kbd.digits !== link.digits) kbd.digits = link.digits;
+        if (kbd.swipes !== (link.set.swipe === true)) kbd.swipes = !kbd.swipes;
+        if (kbd.drawsEmoji !== link.drawsEmoji) kbd.drawsEmoji = link.drawsEmoji;
+        if (kbd.chosenKeys !== link.set) kbd.chosenKeys = link.set;
         if (!was && kbd.linked) kbd.take();
         if (!mine || !kbd.apps && !kbd.visible) { if (kbd.words.length > 0) kbd.words = []; return; }
         kbd.auto = link.caps;
@@ -101,8 +111,12 @@ Rectangle {
     }
     onIntoChanged: { kbd.reset(); kbd.take(); }
     onKindChanged: { kbd.reset(); kbd.take(); }
-    onVisibleChanged: { kbd.letGo(); toolRepeat.stop(); kbd.ctrl = false; kbd.alt = false; if (kbd.visible) { kbd.look(); kbd.reset(); kbd.take(); } else if (!kbd.apps && kbd.linked) kbd.tell({ op: "away" }); }
-    Component.onCompleted: { kbd.look(); kbd.reset(); }
+    // See Theme.keysUp. The one under apps is the session's own to know
+    property bool counted: false
+    function count(up) { if (up !== kbd.counted && !kbd.apps) { kbd.counted = up; Theme.keysUp += up ? 1 : -1; } }
+    Component.onDestruction: kbd.count(false)
+    onVisibleChanged: { kbd.count(kbd.visible); kbd.letGo(); toolRepeat.stop(); kbd.ctrl = false; kbd.alt = false; if (kbd.visible) { kbd.look(); kbd.reset(); kbd.take(); } else if (!kbd.apps && kbd.linked) kbd.tell({ op: "away" }); }
+    Component.onCompleted: { kbd.count(kbd.visible); kbd.look(); kbd.reset(); }
     // A fresh box: the page that suits it, and no shift left from the last one
     function reset() {
         kbd.over = -1;
@@ -110,6 +124,7 @@ Rectangle {
         kbd.ctrl = false;
         kbd.alt = false;
         kbd.sheet = "";
+        kbd.finding = false;
         kbd.toolsOpen = false;
         kbd.marking = false;
         kbd.page = ["number", "phone", "pin", "date"].indexOf(kbd.kind) >= 0 ? 3 : 0;
@@ -128,13 +143,16 @@ Rectangle {
 
     // ---- Measures
     readonly property bool pad: kbd.page === 3
-    readonly property bool numbered: kbd.digits && !kbd.pad
-    readonly property int digitH: kbd.digits ? Math.round(46 * kbd.size) : 0
-    readonly property int keysH: kbd.digitH + 4 * Math.round((kbd.digits ? 56 : 60) * kbd.size)
+    // In the good part of a broken screen: no row of numbers, one row of tools, and keys just big enough for a finger
+    readonly property bool low: DisplaySafeArea.low
+    readonly property bool digitRow: kbd.digits && !kbd.low
+    readonly property bool numbered: kbd.digitRow && !kbd.pad
+    readonly property int digitH: kbd.digitRow ? Math.round(46 * kbd.size) : 0
+    readonly property int keysH: kbd.low ? 4 * 50 : kbd.digitH + 4 * Math.round((kbd.digits ? 56 : 60) * kbd.size)
     readonly property int pitch: (kbd.keysH - (kbd.numbered ? kbd.digitH : 0)) / 4
     readonly property bool tools: kbd.terminal || kbd.termOn || kbd.kind === "terminal"
     property bool termOn: false            // asked for in another program, such as a terminal on a web page
-    readonly property int stripH: kbd.tools ? 84 : 46
+    readonly property int stripH: kbd.tools && !kbd.low ? 84 : 46
     property bool toolsOpen: false
     property string sheet: ""              // clips or edit, in place of the keys
     property bool marking: false           // moving the cursor marks text
@@ -181,14 +199,14 @@ Rectangle {
     })
     function rowsNow() {
         if (kbd.page === 3) return (kbd.pads[kbd.kind] || kbd.pads.number).map(r => r.map(k => ({ id: k, share: 2.5 })));
-        const from = (kbd.page === 0 ? (kbd.letters[kbd.layout] || kbd.letters.gb) : (kbd.digits ? kbd.moreSymbols : kbd.symbols)[kbd.page - 1]).map(r => r.split(" "));
+        const from = (kbd.page === 0 ? (kbd.letters[kbd.layout] || kbd.letters.gb) : (kbd.digitRow ? kbd.moreSymbols : kbd.symbols)[kbd.page - 1]).map(r => r.split(" "));
         const most = Math.max(10, from[0].length, from[1].length);
         const one = row => row.map(k => ({ id: k, share: 10 / most }));
         const edge = (10 - from[2].length * 10 / most) / 2;
         const foot = kbd.kind === "email" ? [["mode", 1.5], ["@", 1], ["space", 4], [".", 1], [".com", 1], ["enter", 1.5]]
             : kbd.kind === "url" ? [["mode", 1.5], ["/", 1], ["space", 2.7], [".", 1], [".co.uk", 1.3], [".com", 1], ["enter", 1.5]]
-            : [["mode", 1.5], [",", 1], ["space", 5], [".", 1], ["enter", 1.5]];
-        const top = kbd.digits ? [["1", "2", "3", "4", "5", "6", "7", "8", "9", "0"].map(k => ({ id: k, share: 1 }))] : [];
+            : kbd.linked && kbd.drawsEmoji && !kbd.finding ? [["mode", 1.5], [",", 1], ["emoji", 1], ["space", 4], [".", 1], ["enter", 1.5]] : [["mode", 1.5], [",", 1], ["space", 5], [".", 1], ["enter", 1.5]];
+        const top = kbd.digitRow ? [["1", "2", "3", "4", "5", "6", "7", "8", "9", "0"].map(k => ({ id: k, share: 1 }))] : [];
         return top.concat([one(from[0]), one(from[1]), [{ id: kbd.page === 0 ? "shift" : "more", share: edge }].concat(one(from[2]), [{ id: "erase", share: edge }]), foot.map(f => ({ id: f[0], share: f[1] }))]);
     }
     // Where every key is, worked out once for a page. `x` and `w` are what is drawn; a finger may land anywhere up
@@ -202,7 +220,7 @@ Rectangle {
             for (const k of rows[r]) {
                 const w = k.share * unit;
                 if (k.id !== "") out.push({ id: k.id, row: r, x: Math.round(x + kbd.gapX / 2), w: Math.round(w - kbd.gapX), y: kbd.stripH + kbd.rowTop(r) + kbd.gapY / 2, h: kbd.rowTop(r + 1) - kbd.rowTop(r) - kbd.gapY, to: x + w,
-                    hint: r === 0 && kbd.page === 0 && !kbd.digits && out.length < 10 ? String((out.length + 1) % 10) : "", pic: ["shift", "erase", "enter"].indexOf(k.id) >= 0 });
+                    hint: r === 0 && kbd.page === 0 && !kbd.digitRow && out.length < 10 ? String((out.length + 1) % 10) : "", pic: ["shift", "erase", "enter", "emoji"].indexOf(k.id) >= 0 });
                 x += w;
             }
         }
@@ -229,9 +247,9 @@ Rectangle {
         return id;
     }
     readonly property string enterPic: ({ go: "go", search: "search", send: "send", next: "go", done: "check" })[kbd.enter || (kbd.kind === "search" ? "search" : kbd.kind === "url" ? "go" : "")] || "enter"
-    readonly property var names: ["shift", "erase", "more", "mode", "space", "enter", ".com", ".co.uk"]
+    readonly property var names: ["emoji", "shift", "erase", "more", "mode", "space", "enter", ".com", ".co.uk"]
     function named(k) { return kbd.names.indexOf(k) >= 0; }
-    function say(k) { return { shift: "Shift", erase: "Delete", more: kbd.page === 1 ? "More symbols" : "Numbers", mode: kbd.page === 0 ? "Numbers and symbols" : "Letters", space: "Space", enter: "Enter" }[k] || k; }
+    function say(k) { return { emoji: "Emoji", shift: "Shift", erase: "Delete", more: kbd.page === 1 ? "More symbols" : "Numbers", mode: kbd.page === 0 ? "Numbers and symbols" : "Letters", space: "Space", enter: "Enter" }[k] || k; }
 
     // What a held key offers, the likeliest first
     readonly property var holds: ({
@@ -255,6 +273,7 @@ Rectangle {
 
     // ---- Typing
     function type(t) {
+        if (kbd.finding) { kbd.asked += t; kbd.tell({ op: "find", text: kbd.asked }); return; }
         if (kbd.ctrl || kbd.alt) {
             kbd.tell({ op: "press", key: t.toLowerCase(), ctrl: kbd.ctrl, alt: kbd.alt });
             kbd.ctrl = false;
@@ -270,6 +289,12 @@ Rectangle {
         kbd.toolsOpen = false;
     }
     function key(name) {
+        if (kbd.finding) {
+            if (name === "erase" && kbd.asked !== "") { kbd.asked = kbd.asked.slice(0, Theme.letterBefore(kbd.asked, kbd.asked.length)); kbd.found = []; if (kbd.asked !== "") kbd.tell({ op: "find", text: kbd.asked }); }
+            else if (name === "enter" && kbd.found.length > 0) kbd.useEmoji(kbd.found[0]);
+            else kbd.finding = false;
+            return;
+        }
         if (kbd.helped) kbd.tell({ op: "press", key: name, ctrl: kbd.ctrl, alt: kbd.alt });
         else if (name === "erase" || name === "word") kbd.backspacePressed();
         else if (name === "enter") kbd.enterPressed();
@@ -286,6 +311,7 @@ Rectangle {
         else if (k === "more") kbd.page = kbd.page === 1 ? 2 : 1;
         else if (k === "mode") kbd.page = kbd.page === 0 ? 1 : 0;
         else if (k === "space") kbd.type(" ");
+        else if (k === "emoji") kbd.openEmoji();
         else kbd.type(kbd.up && k !== ".com" && k !== ".co.uk" ? kbd.big(k) : k);
     }
 
@@ -293,6 +319,10 @@ Rectangle {
     function useCode() { if (kbd.code === "") return; kbd.felt(); kbd.tell({ op: "put", text: kbd.code }); kbd.codeUsed(); }
 
     // ---- Fingers. Two at once come one after the other: the second lets go of the first
+    // A word written by sliding over its letters. The first is typed when the finger lands, and gives way to the word
+    readonly property bool canSwipe: kbd.swipes && kbd.helped && !kbd.quiet && !kbd.finding && kbd.page === 0 && !kbd.ctrl && !kbd.alt && ["text", "search", "name"].indexOf(kbd.kind) >= 0
+    property bool swiping: false
+    property var path: []
     property var held: null
     property var offered: []               // what the held key offers, and which of it the finger is on
     property int offerAt: 0
@@ -310,6 +340,7 @@ Rectangle {
         kbd.fromX = x;
         kbd.slidX = x;
         kbd.sliding = false;
+        if (kbd.canSwipe) kbd.path = [[Math.round(x), Math.round(y)]];
         lit.x = c.x; lit.y = c.y; lit.width = c.w; lit.height = c.h;
         lit.visible = true;
         kbd.felt();
@@ -330,6 +361,11 @@ Rectangle {
         if (!c) return;
         if (kbd.offered.length > 0) {
             kbd.offerAt = Math.max(0, Math.min(kbd.offered.length - 1, Math.floor((x - more.x - 4) / more.each)));
+        } else if (kbd.canSwipe && !kbd.named(c.id) && c.row > (kbd.numbered ? 0 : -1)) {
+            const last = kbd.path[kbd.path.length - 1];
+            if (Math.abs(x - last[0]) + Math.abs(y - last[1]) < 5) return;
+            kbd.path = kbd.path.concat([[Math.round(x), Math.round(y)]]);
+            if (!kbd.swiping && Math.abs(x - kbd.path[0][0]) + Math.abs(y - kbd.path[0][1]) > kbd.wide / 11) { kbd.swiping = true; hold.stop(); bubble.visible = false; lit.visible = false; }
         } else if (c.id === "space") {
             if (!kbd.sliding && Math.abs(x - kbd.fromX) > 14) { kbd.sliding = true; kbd.slidX = x; hold.stop(); }
             while (kbd.sliding && Math.abs(x - kbd.slidX) >= 11) {
@@ -345,12 +381,17 @@ Rectangle {
         if (kbd.offered.length > 0) {
             const t = kbd.offered[kbd.offerAt];
             if (t !== kbd.was) { if (kbd.helped) kbd.tell({ op: "swap", text: t }); else { kbd.backspacePressed(); kbd.keyPressed(t); } }
+        } else if (kbd.swiping) {
+            const letters = [];
+            for (const k of kbd.cells) if (/^[a-z]$/.test(k.id)) letters.push([k.id, Math.round(k.x + k.w / 2), Math.round(k.y + k.h / 2)]);
+            kbd.tell({ op: "swipe", points: kbd.path, keys: letters, wide: kbd.wide / 10 });
         } else if (c.id === "space" && !kbd.sliding) kbd.press("space");
         kbd.letGo();
     }
     function letGo() {
         hold.stop();
         repeat.stop();
+        if (kbd.swiping) kbd.swiping = false;
         kbd.held = null;
         lit.visible = false;
         bubble.visible = false;
@@ -427,7 +468,7 @@ Rectangle {
             readonly property bool shift: modelData.id === "shift"
             x: modelData.x + (modelData.w - size) / 2
             y: modelData.y + (modelData.h - size) / 2
-            name: shift ? (kbd.over === 2 ? "capslock" : "shift") : modelData.id === "enter" ? kbd.enterPic : "erase"
+            name: shift ? (kbd.over === 2 ? "capslock" : "shift") : modelData.id === "enter" ? kbd.enterPic : modelData.id === "emoji" ? "smile" : "erase"
             size: Theme.iconLg
             stroke: shift && kbd.up ? 2.6 : 1.75
             ink: modelData.id === "enter" ? (kbd.calls ? Theme.onAccent : Theme.c.fg) : shift && kbd.up ? Theme.redText : Theme.c.fg
@@ -446,12 +487,12 @@ Rectangle {
     }
 
     // ---- The strip: words, or tools, or why there is nothing
-    readonly property bool wordsShown: !kbd.tools && !kbd.toolsOpen && kbd.words.length > 0 && !kbd.quiet
+    readonly property bool wordsShown: !kbd.finding && !kbd.tools && !kbd.toolsOpen && kbd.words.length > 0 && !kbd.quiet
     Item {
         objectName: "keyboard-tools"
         Accessible.role: Accessible.Button
         Accessible.name: "Keyboard tools"
-        visible: !kbd.tools
+        visible: !kbd.tools && !kbd.finding
         x: kbd.x0
         width: 42
         height: kbd.stripH
@@ -495,12 +536,12 @@ Rectangle {
         }
     }
     Row {
-        visible: !kbd.tools && !kbd.wordsShown
+        visible: !kbd.tools && !kbd.wordsShown && !kbd.finding
         x: kbd.x0 + 46
         height: kbd.stripH
-        spacing: 12
+        spacing: 8
         Repeater {
-            model: kbd.linked ? [{ id: "clips", name: "Clipboard", pic: "clipboard" }, { id: "edit", name: "Edit text", pic: "textedit" }].concat(kbd.apps ? [{ id: "term", name: "Terminal keys", pic: "terminal" }, { id: "settings", name: "Keyboard settings", pic: "settings" }] : []) : []
+            model: kbd.linked ? (kbd.drawsEmoji ? [{ id: "emoji", name: "Emoji", pic: "smile" }] : []).concat([{ id: "clips", name: "Clipboard", pic: "clipboard" }, { id: "edit", name: "Edit text", pic: "textedit" }], kbd.apps ? [{ id: "term", name: "Terminal keys", pic: "terminal" }, { id: "settings", name: "Keyboard settings", pic: "settings" }] : []) : []
             delegate: Rectangle {
                 id: tool
                 required property var modelData
@@ -511,6 +552,7 @@ Rectangle {
                 Accessible.onPressAction: tool.act()
                 function act() {
                     if (modelData.id === "settings") kbd.settingsRequested();
+                    else if (modelData.id === "emoji") { if (kbd.sheet === "emoji") kbd.sheet = ""; else kbd.openEmoji(); }
                     else if (modelData.id === "term") { kbd.sheet = ""; kbd.termOn = true; }
                     else { kbd.sheet = kbd.sheet === modelData.id ? "" : modelData.id; kbd.toolsOpen = true; }
                 }
@@ -531,7 +573,7 @@ Rectangle {
             Accessible.onPressAction: kbd.useCode()
             visible: offered
             anchors.verticalCenter: parent.verticalCenter
-            width: offered ? 176 : 0
+            width: offered ? 146 : 0
             height: 38
             radius: 19
             color: codeMa.pressed ? Qt.darker(Theme.c.accent, 1.18) : Theme.c.accent
@@ -569,21 +611,24 @@ Rectangle {
     }
 
     // ---- A terminal's keys, in two rows. Ctrl and Alt stay down for one key; arrows repeat while held
-    readonly property var toolRows: kbd.claude
-        ? [["Esc", "Esc Esc", "Mode", "^C", "^R", "^O", "newline", "clipboard"], ["Tab", "Ctrl", "Alt", "/", "@", "#", "!", "left", "down", "up", "right"]]
-        : [["Esc", "Tab", "S-Tab", "Ctrl", "Alt"].concat(kbd.kind === "terminal" || kbd.terminal ? ["clipboard"] : ["close"], ["left", "down", "up", "right"]), ["/", "|", "-", "~", "_", "`", "$", "&", "*", ">", "="]]
-    readonly property var toolNames: ({ "Mode": "Change mode, Shift and Tab", "S-Tab": "Shift and Tab", "^C": "Stop, Control and C", "^R": "Search earlier prompts", "^O": "Show the details", newline: "New line", clipboard: "Paste", close: "Back to words" })
-    readonly property var toolPics: ({ left: "back", right: "next", up: "upward", down: "down", clipboard: "clipboard", close: "close" })
+    TermKeys { id: term }
+    readonly property bool inTerminal: kbd.kind === "terminal" || kbd.terminal
+    readonly property var toolRows: {
+        const rows = term.rows(kbd.chosenKeys, kbd.claude ? "claude_keys" : "terminal_keys");
+        // Asked for in another app, they need a way back
+        return kbd.inTerminal ? rows : [["close"].concat(rows[0]), rows[1]];
+    }
     function toolPress(k) {
         if (k === "Ctrl") kbd.ctrl = !kbd.ctrl;
         else if (k === "Alt") kbd.alt = !kbd.alt;
         else if (k === "Esc Esc") { kbd.tell({ op: "press", key: "esc" }); kbd.tell({ op: "press", key: "esc" }); }
         else if (k === "Mode" || k === "S-Tab") kbd.tell({ op: "press", key: "tab", shift: true });
-        else if (k === "^C" || k === "^R" || k === "^O") kbd.tell({ op: "press", key: k === "^C" ? "c" : k === "^R" ? "r" : "o", ctrl: true });
+        else if (k.length === 2 && k.slice(0, 1) === "^") kbd.tell({ op: "press", key: k.slice(1).toLowerCase(), ctrl: true });
         else if (k === "newline") kbd.tell({ op: "press", key: "j", ctrl: true });      // works in Claude Code in any terminal
         else if (k === "clipboard") Theme.keys.paste();
         else if (k === "close") kbd.termOn = false;
-        else if (["Esc", "Tab", "left", "right", "up", "down"].indexOf(k) >= 0) kbd.key(k.toLowerCase());
+        else if (["Esc", "Tab", "left", "right", "up", "down", "Home", "End"].indexOf(k) >= 0 || /^F[0-9]+$/.test(k)) kbd.key(k.toLowerCase());
+        else if (k === "PgUp" || k === "PgDn" || k === "Del") kbd.key(k === "PgUp" ? "pageup" : k === "PgDn" ? "pagedown" : "delete");
         else kbd.type(k);
     }
     property string toolHeld: ""
@@ -593,7 +638,7 @@ Rectangle {
         x: kbd.x0 + 2
         y: 3
         Repeater {
-            model: kbd.tools ? kbd.toolRows : []
+            model: !kbd.tools ? [] : kbd.low ? kbd.toolRows.slice(0, 1) : kbd.toolRows
             delegate: Row {
                 id: toolRow
                 required property var modelData
@@ -603,15 +648,15 @@ Rectangle {
                         id: termKey
                         required property string modelData
                         readonly property bool on: modelData === "Ctrl" && kbd.ctrl || modelData === "Alt" && kbd.alt
-                        readonly property string pic: kbd.toolPics[modelData] || ""
+                        readonly property string pic: term.pics[modelData] || ""
                         objectName: "term-" + modelData
                         Accessible.role: Accessible.Button
-                        Accessible.name: kbd.toolNames[modelData] || modelData
+                        Accessible.name: term.say(modelData)
                         Accessible.onPressAction: kbd.toolPress(modelData)
                         width: (kbd.wide - 4) / toolRow.modelData.length
                         height: 40
                         Rectangle { anchors.fill: parent; anchors.margins: 2; radius: kbd.corner; color: termKey.on ? Theme.c.accent : termMa.pressed ? Theme.alpha(Theme.c.fg, 0.26) : kbd.other }
-                        Text { visible: termKey.pic === ""; anchors.centerIn: parent; text: termKey.pic !== "" ? "" : termKey.modelData === "newline" ? "Line" : termKey.modelData === "S-Tab" ? "\u21e7Tab" : termKey.modelData; color: termKey.on ? Theme.onAccent : Theme.c.fg; font.family: Theme.font; font.pixelSize: termKey.modelData.length > 1 ? Theme.textSm : 18 }
+                        Text { visible: termKey.pic === ""; anchors.centerIn: parent; text: termKey.pic !== "" ? "" : term.face(termKey.modelData); color: termKey.on ? Theme.onAccent : Theme.c.fg; font.family: Theme.font; font.pixelSize: termKey.modelData.length > 1 ? Theme.textSm : 18 }
                         Glyph { visible: termKey.pic !== ""; anchors.centerIn: parent; name: termKey.pic; size: Theme.icon; ink: Theme.c.fg }
                         MouseArea {
                             id: termMa
@@ -681,12 +726,11 @@ Rectangle {
         { id: "keys", text: "Keys" }, { id: "erase", pic: "erase" }, { id: "undo", text: "Undo" }, { id: "paste", text: "Paste" }
     ]
     function editPress(k) {
-        const inTerminal = kbd.kind === "terminal" || kbd.terminal;
         const send = (key, ctrl, shift) => { if (kbd.apps) kbd.tell({ op: "press", key: key, ctrl: ctrl, shift: shift }); };
         if (k === "keys") { kbd.sheet = ""; kbd.toolsOpen = false; kbd.marking = false; }
         else if (k === "mark") kbd.marking = !kbd.marking;
         else if (k === "paste") { Theme.keys.paste(); kbd.marking = false; }
-        else if (k === "copy" || k === "cut") { send(k === "copy" ? "c" : "x", true, inTerminal); kbd.marking = false; }
+        else if (k === "copy" || k === "cut") { send(k === "copy" ? "c" : "x", true, kbd.inTerminal); kbd.marking = false; }
         else if (k === "all") send("a", true, false);
         else if (k === "undo") send("z", true, false);
         else if (k === "wordleft" || k === "wordright") send(k.slice(4), true, kbd.marking);
@@ -731,6 +775,209 @@ Rectangle {
     onImplicitHeightChanged: { grown.left = 4; grown.restart(); }
     Timer { id: grown; property int left: 0; interval: 50; repeat: true; onTriggered: { grown.left -= 1; speck.width = 1 + grown.left % 2; if (grown.left <= 0) grown.stop(); } }
     Rectangle { id: speck; anchors.bottom: parent.bottom; width: 1; height: 1; color: kbd.color }
+
+    // ---- Where a sliding finger has been
+    Repeater {
+        model: kbd.swiping ? 12 : 0
+        delegate: Rectangle {
+            required property int index
+            readonly property var spot: kbd.path[kbd.path.length - 1 - index] || null
+            visible: spot !== null
+            width: 14 - index
+            height: width
+            radius: width / 2
+            x: spot ? spot[0] - width / 2 : 0
+            y: spot ? spot[1] - width / 2 : 0
+            color: Theme.alpha(Theme.c.accent, 0.8 - index * 0.06)
+        }
+    }
+
+    // ---- Emoji
+    // No emoji key until our engine can draw them (KeyLink looks once), rather than a page of empty boxes
+    property bool drawsEmoji: false
+    property var emoji: []
+    property var emojiGroups: []
+    property var emojiRecent: []
+    property int emojiPage: -1             // 0 is the recent ones
+    property bool finding: false           // the keys look for an emoji
+    property string asked: ""
+    property var found: []
+    property string toneOf: ""
+    readonly property int emojiRows: 5
+    readonly property int emojiEach: 8 * kbd.emojiRows
+    // The pages: the recent ones, then each group's, so a page never mixes two
+    readonly property var emojiPages: {
+        const out = [{ group: -1, from: 0, to: Math.min(kbd.emojiEach, kbd.emojiRecent.length) }];
+        for (let g = 0; g < kbd.emojiGroups.length; g++) {
+            const end = g + 1 < kbd.emojiGroups.length ? kbd.emojiGroups[g + 1] : kbd.emoji.length;
+            for (let i = kbd.emojiGroups[g]; i < end; i += kbd.emojiEach) out.push({ group: g, from: i, to: Math.min(end, i + kbd.emojiEach) });
+        }
+        return out;
+    }
+    readonly property var emojiNow: kbd.emojiPages[Math.max(0, kbd.emojiPage)] || kbd.emojiPages[0]
+    readonly property var emojiShown: kbd.sheet !== "emoji" ? [] : (kbd.emojiNow.group < 0 ? kbd.emojiRecent : kbd.emoji).slice(kbd.emojiNow.from, kbd.emojiNow.to)
+    function openEmoji() { kbd.finding = false; kbd.sheet = "emoji"; kbd.toolsOpen = true; kbd.emojiPage = -1; kbd.tell({ op: "emojis" }); }
+    function useEmoji(e) { kbd.felt(); kbd.tell({ op: "emoji", text: e }); }
+    function offerTones(list) {
+        more.each = 46;
+        more.width = list.length * more.each + 8;
+        more.x = Math.max(4, Math.min(kbd.width - more.width - 4, kbd.fromX - more.each / 2));
+        more.y = Math.max(0, kbd.slidY - 80);
+        kbd.offerAt = 0;
+        kbd.offered = list;
+    }
+    property real slidY: 0
+    Loader {
+        active: kbd.sheet === "emoji"
+        x: kbd.x0
+        y: kbd.stripH
+        width: kbd.wide
+        height: kbd.keysH + kbd.foot
+        sourceComponent: Component {
+            Item {
+                anchors.fill: parent
+                readonly property real cellW: width / 8
+                id: emojiSheet
+                readonly property real cellH: (height - 46) / kbd.emojiRows
+                Text { visible: kbd.emojiPage === 0 && kbd.emojiRecent.length === 0; anchors.centerIn: parent; text: "The ones you use show here"; color: Theme.c.muted; font.family: Theme.font; font.pixelSize: Theme.text }
+                Rectangle { visible: pick.on >= 0; x: pick.on % 8 * emojiSheet.cellW + 3; y: Math.floor(Math.max(0, pick.on) / 8) * emojiSheet.cellH + 1; width: emojiSheet.cellW - 6; height: emojiSheet.cellH - 2; radius: kbd.corner; color: Theme.alpha(Theme.c.fg, 0.16) }
+                Repeater {
+                    model: kbd.emojiShown
+                    delegate: Text {
+                        required property int index
+                        required property string modelData
+                        objectName: "emoji-" + index
+                        Accessible.role: Accessible.Button
+                        Accessible.name: modelData
+                        Accessible.onPressAction: kbd.useEmoji(modelData)
+                        x: index % 8 * emojiSheet.cellW
+                        y: Math.floor(index / 8) * emojiSheet.cellH
+                        width: emojiSheet.cellW
+                        height: emojiSheet.cellH
+                        horizontalAlignment: Text.AlignHCenter
+                        verticalAlignment: Text.AlignVCenter
+                        text: modelData
+                        font.family: "Noto Color Emoji"
+                        font.pixelSize: 30
+                        color: Theme.c.fg
+                    }
+                }
+                // A tap puts one in, holding offers skin tones, and a slide turns the page
+                MouseArea {
+                    id: pick
+                    property int on: -1
+                    property real fromX: 0
+                    property bool turned: false
+                    width: parent.width
+                    height: parent.height - 46
+                    onPressed: m => {
+                        const i = Math.floor(m.y / emojiSheet.cellH) * 8 + Math.floor(m.x / emojiSheet.cellW);
+                        pick.fromX = m.x;
+                        pick.turned = false;
+                        pick.on = i < kbd.emojiShown.length ? i : -1;
+                        kbd.fromX = m.x + kbd.x0;
+                        kbd.slidY = m.y + kbd.stripH;
+                        if (pick.on >= 0) pickHold.restart();
+                    }
+                    onPositionChanged: m => {
+                        if (!pressed) return;
+                        if (kbd.offered.length > 0) { kbd.offerAt = Math.max(0, Math.min(kbd.offered.length - 1, Math.floor((m.x + kbd.x0 - more.x - 4) / more.each))); return; }
+                        if (!pick.turned && Math.abs(m.x - pick.fromX) > 40) {
+                            pick.turned = true;
+                            pick.on = -1;
+                            pickHold.stop();
+                            kbd.emojiPage = Math.max(0, Math.min(kbd.emojiPages.length - 1, kbd.emojiPage + (m.x < pick.fromX ? 1 : -1)));
+                        }
+                    }
+                    onReleased: {
+                        pickHold.stop();
+                        kbd.toneOf = "";
+                        if (kbd.offered.length > 0) { kbd.useEmoji(kbd.offered[kbd.offerAt]); kbd.offered = []; }
+                        else if (pick.on >= 0) kbd.useEmoji(kbd.emojiShown[pick.on]);
+                        pick.on = -1;
+                    }
+                }
+                Timer { id: pickHold; interval: 380; onTriggered: { if (pick.on < 0) return; kbd.toneOf = kbd.emojiShown[pick.on]; kbd.tell({ op: "tones", text: kbd.toneOf }); } }
+                Row {
+                    y: parent.height - 46
+                    Repeater {
+                        // One picture for each group, from our own icons
+                        model: ["ABC", "search", "clock", "smile", "user", "globe", "sun", "pin", "star", "bell", "check", "net", "erase"]
+                        delegate: Item {
+                            id: tab
+                            required property int index
+                            required property string modelData
+                            readonly property int group: index - 3
+                            readonly property bool on: index > 1 && index < 12 && kbd.emojiNow.group === group
+                            objectName: "emoji-tab-" + index
+                            Accessible.role: Accessible.Button
+                            Accessible.name: ["Letters", "Search emoji", "Recent", "Faces", "People", "Animals and nature", "Food and drink", "Travel", "Activities", "Objects", "Symbols", "Flags", "Delete"][index]
+                            Accessible.onPressAction: tab.act()
+                            function act() {
+                                if (index === 0) { kbd.sheet = ""; kbd.toolsOpen = false; }
+                                else if (index === 1) { kbd.asked = ""; kbd.found = []; kbd.sheet = ""; kbd.page = 0; kbd.finding = true; }
+                                else if (index === 12) kbd.key("erase");
+                                else kbd.emojiPage = Math.max(0, kbd.emojiPages.findIndex(p => p.group === group));
+                            }
+                            width: kbd.wide / 13
+                            height: 46
+                            Rectangle { anchors.centerIn: parent; width: 34; height: 34; radius: 17; color: tab.on ? Theme.alpha(Theme.c.fg, 0.18) : "transparent" }
+                            Text { visible: tab.index === 0; anchors.centerIn: parent; text: tab.index === 0 ? "ABC" : ""; color: Theme.c.fg; font.family: Theme.font; font.pixelSize: Theme.textSm; font.weight: Font.DemiBold }
+                            Glyph { visible: tab.index > 0; anchors.centerIn: parent; name: tab.index > 0 ? tab.modelData : ""; size: Theme.icon; ink: tab.on ? Theme.c.fg : Theme.c.muted }
+                            MouseArea { anchors.fill: parent; onPressed: { kbd.felt(); tab.act(); } }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    // Looking for one: what is typed goes here, not into the app
+    Loader {
+        active: kbd.finding
+        x: kbd.x0
+        width: kbd.wide
+        height: kbd.stripH
+        sourceComponent: Component {
+            Item {
+                anchors.fill: parent
+                Rectangle {
+                    x: 6; y: 5; width: 126; height: 36; radius: 18
+                    color: kbd.plain
+                    Text { x: 14; width: parent.width - 22; height: parent.height; verticalAlignment: Text.AlignVCenter; elide: Text.ElideLeft; text: kbd.asked === "" ? "Find an emoji" : kbd.asked; textFormat: Text.PlainText; color: kbd.asked === "" ? Theme.c.muted : Theme.c.fg; font.family: Theme.font; font.pixelSize: Theme.textMd }
+                }
+                Row {
+                    x: 138
+                    Repeater {
+                        model: kbd.finding ? kbd.found.slice(0, 7) : []
+                        delegate: Item {
+                            required property int index
+                            required property string modelData
+                            objectName: "found-" + index
+                            Accessible.role: Accessible.Button
+                            Accessible.name: modelData
+                            Accessible.onPressAction: kbd.useEmoji(modelData)
+                            width: (kbd.wide - 138 - 44) / 7
+                            height: kbd.stripH
+                            Text { anchors.centerIn: parent; text: parent.modelData; font.family: "Noto Color Emoji"; font.pixelSize: 26; color: Theme.c.fg }
+                            MouseArea { anchors.fill: parent; onClicked: kbd.useEmoji(parent.modelData) }
+                        }
+                    }
+                }
+                Text { visible: kbd.asked !== "" && kbd.found.length === 0; x: 146; height: kbd.stripH; verticalAlignment: Text.AlignVCenter; text: "None by that name"; color: Theme.c.muted; font.family: Theme.font; font.pixelSize: Theme.textSm }
+                Item {
+                    objectName: "find-close"
+                    Accessible.role: Accessible.Button
+                    Accessible.name: "Back to emoji"
+                    Accessible.onPressAction: kbd.openEmoji()
+                    anchors.right: parent.right
+                    width: 44
+                    height: kbd.stripH
+                    Glyph { anchors.centerIn: parent; name: "close"; size: Theme.icon; ink: Theme.c.muted }
+                    MouseArea { anchors.fill: parent; onClicked: kbd.openEmoji() }
+                }
+            }
+        }
+    }
 
     // ---- Above the finger
     Rectangle {
