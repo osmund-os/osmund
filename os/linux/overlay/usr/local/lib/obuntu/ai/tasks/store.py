@@ -236,9 +236,14 @@ def all_tasks() -> list[dict[str, Any]]:
     return out
 
 
+NEXT_HELPER = 120       # seconds it may take to start, on a busy computer
+
+
 def reap(t: dict[str, Any]) -> dict[str, Any]:
-    """A thread marked active whose helper is gone (logout, crash) failed; it isn't running. One that waits for its next
-    helper names none: whoever queues it again clears that."""
+    """A thread marked active whose helper is gone (logout, crash) failed; it isn't running. One that was just
+    queued again still names its last helper, until the next one has started."""
+    if t.get("status") == "queued" and time.time() - float(t.get("queued_again") or 0) < NEXT_HELPER:
+        return t
     if t.get("status") in ACTIVE and t.get("supervisor_pid") and not supervisor_alive(t) \
             and t.get("supervisor_pid") != os.getpid():
         why = "stopped unexpectedly (session ended or the helper crashed)"

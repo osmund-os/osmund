@@ -26,6 +26,7 @@ pub mod keep;
 pub mod link;
 pub mod mind;
 pub mod page;
+pub mod pilot;
 pub mod run;
 pub mod screen;
 pub mod service;

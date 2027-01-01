@@ -103,6 +103,29 @@ function computeHealthyViewport(screenWidthDp, screenHeightDp, safeArea, least) 
     };
 }
 
+// The same part as seen on a screen that already is only `cut` of the panel: what is left to keep clear of, and what is
+// black, from the top left of the cut. Nothing is counted twice
+function withinCut(part, cut) {
+    const x = Math.max(part.x, cut.x), y = Math.max(part.y, cut.y);
+    const x1 = Math.min(part.x + part.width, cut.x + cut.width), y1 = Math.min(part.y + part.height, cut.y + cut.height);
+    const out = {}, move = r => ({ x: r.x - cut.x, y: r.y - cut.y, width: r.width, height: r.height });
+    for (const k in part) out[k] = part[k];
+    // Marks that changed a moment ago, and the screen not yet: all there is
+    const apart = x1 <= x || y1 <= y;
+    out.x = apart ? 0 : x - cut.x;
+    out.y = apart ? 0 : y - cut.y;
+    out.width = apart ? cut.width : x1 - x;
+    out.height = apart ? cut.height : y1 - y;
+    out.insets = { top: out.y, left: out.x, right: cut.width - out.x - out.width, bottom: cut.height - out.y - out.height };
+    out.kept = apart ? [] : part.kept.filter(k => k.x < x1 && k.x + k.width > x && k.y < y1 && k.y + k.height > y).map(k => {
+        const at = move(k), moved = {};
+        for (const n in k) moved[n] = k[n];
+        moved.x = at.x; moved.y = at.y; moved.round = move(k.round);
+        return moved;
+    });
+    return out;
+}
+
 // What was marked on a screen of another size (`marked_on`), for one of w by h: after a change of scale or resolution.
 // Rounded outwards, so nothing broken is uncovered. Null when the screen was turned: where the marks went isn't known.
 function fittedTo(w, h, safeArea) {
@@ -263,11 +286,19 @@ function roundDeadZones(base, w, h, safeArea, leastW, leastH) {
     const zonesOf = list => list.reduce((all, p) => all.concat(p.zones), []);
     let gone = zonesOf(pieces.filter(p => p.cut));
     let best = largestClear(base, gone, leastW, leastH);
-    // Is anything left at all, apart from specks?
-    if (!best || (!beside && !safeArea.reach && !largestClear(base, zonesOf(pieces.filter(p => p.kind === "patch")), leastW, leastH))) return { best: null, kept: [] };
+    if (!best) return { best: null, kept: [] };
 
     const broken = withoutOverlaps(zones);
     const working = part => broken.reduce((left, z) => overlap(z, part) ? left - (Math.min(z.x1, part.x1) - Math.max(z.x0, part.x0)) * (Math.min(z.y1, part.y1) - Math.max(z.y0, part.y0)) : left, size(part));
+    // Is anything left worth using? A part with no patch in it, or one that is for a quarter broken at most, with
+    // nothing right across it: leave out the smallest patches until there is a part
+    if (!beside && !safeArea.reach) {
+        const large = pieces.filter(p => p.kind === "patch").map((p, at) => ({ zones: p.zones, size: size(p), at: at, x0: p.x0, y0: p.y0, x1: p.x1, y1: p.y1 })).sort((m, n) => n.size - m.size || m.at - n.at);
+        let n = large.length, part = null;
+        while (!(part = largestClear(base, zonesOf(large.slice(0, n)), leastW, leastH)) && n > 0) n--;
+        const across = p => overlap(p, part) && ((Math.min(p.x1, part.x1) - Math.max(p.x0, part.x0)) * 10 >= (part.x1 - part.x0) * 9 || (Math.min(p.y1, part.y1) - Math.max(p.y0, part.y0)) * 10 >= (part.y1 - part.y0) * 9);
+        if (!part || large.slice(n).some(across) || (n < large.length && (size(part) - working(part)) * 4 > size(part))) return { best: null, kept: [] };
+    }
     const from = working(best), order = [];
     for (let i = 0; i < pieces.length; i++) {
         const part = pieces[i].cut ? null : largestClear(best, pieces[i].zones, leastW, leastH);
@@ -416,6 +447,7 @@ if (typeof module !== "undefined" && module.exports) {
         HOLD_OVERVIEW_MS,
         merged,
         fittedTo,
+        withinCut,
         MIN_HEALTHY_WIDTH_DP,
         MIN_HEALTHY_HEIGHT_DP,
         computeHealthyViewport,

@@ -211,7 +211,7 @@ def maybe_resume(tid: str) -> bool:
         t["auto_resumes"] = int(t.get("auto_resumes", 0)) + 1
         t["needs_user"] = None
         store.set_status(t, "queued", "sub-thread results are in")
-        t["supervisor_pid"] = None
+        t["queued_again"] = time.time()
         store.save(t)
     _spawn(tid)
     return True
@@ -351,7 +351,7 @@ def escalate(tid: str, spawn: bool = True) -> dict[str, Any]:
     t["cancelled"] = False
     t["handoff_reason"] = f"retrying on a larger model ({t['tier']})"
     store.set_status(t, "queued", f"retrying on a larger model ({t['tier']})")
-    t["supervisor_pid"] = None
+    t["queued_again"] = time.time()
     store.save(t)
     if spawn:
         _spawn(t["id"])

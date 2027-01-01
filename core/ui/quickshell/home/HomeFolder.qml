@@ -49,7 +49,8 @@ Item {
             anchors.fill: parent
             anchors.margins: Theme.pad
             anchors.topMargin: Theme.pad + name.height + Theme.space3
-            contentHeight: all.height
+            // Behind a dead patch the last row can still be pulled clear of it
+            contentHeight: all.height + Rules.roomUnder({ x: card.x + scroll.x, y: card.y + scroll.y, width: scroll.width, height: scroll.height }, sheet.home.pageHoles)
             boundsBehavior: Flickable.StopAtBounds
             clip: true
             Grid {
@@ -83,7 +84,7 @@ Item {
                         }
                         FocusRing { gap: -Theme.focusWidth }
                         MouseArea { id: open; anchors.fill: parent; onClicked: one.start() }
-                        ObButton { anchors.bottom: parent.bottom; anchors.horizontalCenter: parent.horizontalCenter; kind: "ghost"; text: "Take out"; accessibleName: "Take " + (one.app ? one.app.name : one.modelData) + " out of the folder"; onClicked: sheet.home.keep(Rules.takeOut(sheet.home.items, sheet.key, one.modelData, sheet.home.across, sheet.home.rows)) }
+                        ObButton { anchors.bottom: parent.bottom; anchors.horizontalCenter: parent.horizontalCenter; kind: "ghost"; text: "Take out"; accessibleName: "Take " + (one.app ? one.app.name : one.modelData) + " out of the folder"; onClicked: sheet.home.keep(Rules.takeOut(sheet.home.items, sheet.key, one.modelData, sheet.home.across, sheet.home.rows, sheet.home.blocked)) }
                     }
                 }
             }

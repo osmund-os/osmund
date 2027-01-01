@@ -1,0 +1,7 @@
+The file `model` holds the weights of TinyASR, its English, Russian and Ukrainian model, commit
+0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239 of huggingface.co/TelegramMessenger/TinyASR.
+Licence: Apache License 2.0 (LICENCE-MODEL). Selling it, alone or in a product, is allowed.
+
+Changed for OSmund: only the English part is kept, in 8 bits, in another file format (osmund-speech-convert).
+
+Its makers trained it mainly on YODAS v3 (ESPnet, CC BY 3.0): speech people put on YouTube under Creative Commons.

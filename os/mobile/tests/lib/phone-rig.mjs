@@ -25,13 +25,17 @@ const PROBE = `    IpcHandler { target: "t"
             else if (p === "pin") lockPanel.pinOpen = true;
             else if (p === "assist") root.assistOpen = true;
             else if (p === "sign") { root.assistOpen = false; root.assistBusy = true; root.assistSign = "Reading"; }
+            else if (p === "using") { root.assistOpen = false; root.assistBusy = true; root.assistWorking = true; root.assistUsing = true; helper.sign = "Tapping \u201cShow more of these\u201d"; }
+            else if (p === "yours") { look("using"); helper.yours = "You touched the screen, so I stopped"; root.assistYours = true; }
             else if (p === "keys") { root.keysCalled = true; }
             else if (p === "lock") root.locked = true;
-            else if (p === "none") { root.sheet = null; root.volumeBar = ""; root.volumeAll = false; root.hudText = ""; root.assistBusy = false; root.assistOpen = false; root.keysCalled = false; root.panel = ""; }
+            else if (p === "none") { root.sheet = null; root.volumeBar = ""; root.volumeAll = false; root.hudText = ""; root.assistBusy = false; root.assistUsing = false; root.assistYours = false; root.assistWorking = false; root.assistOpen = false; root.keysCalled = false; root.panel = ""; }
             return "ok";
         }
         function mark(): string { root.panel = ""; damage.start(); return "ok"; }
         function flip(): string { damage.flip(); return "ok"; }
+        function presses(): string { return JSON.stringify(usingBar.presses.map(b => ({ x: DisplaySafeArea.left + b.x, y: usingWin.margins.top + b.y, w: b.width, h: b.height }))); }
+        function covers(): string { return JSON.stringify(root.covers()); }
         function asking(): string { return String(damage.asking); }
         function zones(): string { return damage.zones.map(z => [z.x, z.y, z.width, z.height].join(" ")).join("; "); }
         function keysCut(): string { return String(keys.cells.filter(c => c.y + c.h > keys.height).length); }
@@ -86,7 +90,7 @@ class Finger {
 
 export class Phone {
   /** opts: style, view ("home" or "locked"), safe (what is in display-safe-areas.json, as text), probe (more to ask the
-   *  session), files (by name in its folder; @DIR@ is that folder), env, entry (another page than the session) */
+   *  session), files (by name in its folder; @DIR@ is that folder), env, high (of the screen, when it is not a whole phone), entry (another page than the session) */
   static async start(shell, sway, opts) {
     const p = new Phone(), dir = p.dir = fs.mkdtempSync("/tmp/odmg-");
     fs.chmodSync(dir, 0o700);
@@ -119,7 +123,7 @@ export class Phone {
       OSMUND_TELEPHONY_HELPER: p.lib + "/telephony", OSMUND_CLOCK_HELPER: p.lib + "/clock",
       WLR_BACKENDS: "headless", WLR_LIBINPUT_NO_DEVICES: "1", WLR_RENDERER: "pixman", DBUS_SESSION_BUS_ADDRESS: "unix:path=/nonexistent", ...opts.env };
     for (const k of Object.keys(p.env)) p.env[k] = p.env[k].replaceAll("@DIR@", dir);
-    fs.writeFileSync(dir + "/sway.conf", `output HEADLESS-1 mode ${W * 3}x${H * 3} scale 3\noutput HEADLESS-1 bg #305030 solid_color\nxwayland disable\ndefault_border none\n`);
+    fs.writeFileSync(dir + "/sway.conf", `output HEADLESS-1 mode ${W * 3}x${(opts.high || H) * 3} scale 3\noutput HEADLESS-1 bg #305030 solid_color\nxwayland disable\ndefault_border none\n`);
     p.run(sway, ["-c", dir + "/sway.conf"], "sway.log");
     const found = re => fs.readdirSync(dir).find(f => re.test(f));
     for (let n = 0; !(found(/^wayland-\d+$/) && found(/^sway-ipc/)); n++) { if (n > 100) throw new Error("no compositor: " + p.log("sway.log")); await sleep(50); }

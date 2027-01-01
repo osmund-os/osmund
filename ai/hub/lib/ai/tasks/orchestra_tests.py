@@ -454,7 +454,11 @@ class Again(Base):
         t["supervisor_pid"] = 999999            # the last one has gone
         store.save(t)
         at.send(t["id"], "more", spawn=False)
-        self.assertEqual(store.reap(store.load(t["id"]))["status"], "queued")
+        t = store.load(t["id"])
+        self.assertEqual(store.reap(t)["status"], "queued")
+        self.assertEqual(t["supervisor_pid"], 999999, "the next one waits for it")
+        t["queued_again"] -= store.NEXT_HELPER
+        self.assertEqual(store.reap(t)["status"], "failed", "but not for ever")
 
 
 class FromAPhone(Base):

@@ -346,8 +346,18 @@ class Supervisor:
         t = store.load(self.tid)
         if not t:
             return 1
+        before = t.get("supervisor_pid")
         t["supervisor_pid"] = os.getpid()
         t["helper"] = [os.getpid(), store.HELPER]
+        t.pop("queued_again", None)
+        if before and before != os.getpid() and store.pid_alive(before, self.tid):
+            # Our helper of the turn before is still writing things down. Ours is known already; then take what it wrote
+            store.save(t)
+            wait_for_helper(before, self.tid)
+            t = store.load(self.tid) or t
+            t["supervisor_pid"] = os.getpid()
+            t["helper"] = [os.getpid(), store.HELPER]       # the other one wrote its own
+            t.pop("queued_again", None)
         t["_in_process"] = self.in_process
         force: str | None = t.pop("force_key", None)
         why_switch = t.pop("handoff_reason", "") or ""
@@ -399,16 +409,32 @@ class Supervisor:
                     store.save(t)
                 time.sleep(float(os.environ.get("OBUNTU_AI_TASKS_POLL", "3")))
             key, pid, acct, model = r["pick"], r["provider"], r["account"], r["model"]
+            # So that nothing changes the copy between this look and the start
+            if not end_leftovers(self.tid):
+                return self.finish("failed", "Something the last turn started is still running and can't be ended, so it doesn't carry on. "
+                                   "Log out and in again, then retry.", needs=True)
+            if t.get("attempts") and not self.in_process and not in_own_scope(self.tid) and not t.get("no_scope"):
+                t["no_scope"] = True
+                store.add_event(t, "status", "Programs an AI leaves running can't be ended between turns on this computer, because it has no "
+                                "systemd user session", status=t.get("status"))
             if t.get("walled"):
                 try:
                     self._wall(t)
                 except Exception as e:  # noqa: BLE001
                     return self.finish("failed", f"The sandbox didn't start, so neither did the AI: {e}", needs=True)
+            ws = t.get("workspace") or {}
             # A walled thread's tool starts in the sandbox too, whatever it is told to run
-            new = [] if t.get("walled") else sbx.new_starts(t.get("workspace") or {})
+            new = [] if t.get("walled") else sbx.new_starts(ws)
+            if not t.get("walled") and sbx.LIMIT in (ws.get("starts") or {}) and not t.get("limit_said"):
+                t["limit_said"] = True
+                store.add_event(t, "status", "This project's settings name more scripts than the hub looks through before each turn, so it may "
+                                "not notice when one of them was changed", status=t.get("status"))
+            if new and ws.get("starts_version") != sbx.STARTS_VERSION:
+                return self.finish("failed", "This thread is from before a safety update, so it can't carry on. Its changes are safe: Apply or "
+                                   "Discard them, and start a new thread.", needs=True)
             if new:
                 return self.finish("failed", "It changed " + ", ".join(new[:5]) + (f" and {len(new) - 5} more" if len(new) > 5 else "")
-                                   + ", which an AI tool uses to run things when it starts. So it doesn't carry on yet. Look at the changes: Apply "
+                                   + ", which an AI tool uses when it starts, or runs then. So it doesn't carry on yet. Look at the changes: Apply "
                                    "them if they are right, or Discard them. If they aren't shown there, start a new thread.", needs=True)
             sessions = t.setdefault("sessions", {})
             prev = next((a for a in reversed(t.get("attempts", [])) if a.get("kind")), None)
@@ -554,7 +580,7 @@ class Supervisor:
                 store.add_event(t, "user", str(it["text"]), pending=True, queued=True, **orchestra.extras(it))
                 t["needs_user"] = None
                 store.set_status(t, "queued", "new message")
-                t["supervisor_pid"] = None
+                t["queued_again"] = time.time()
                 store.save(t)
                 if not self.in_process:
                     spawn(self.tid)
@@ -732,6 +758,53 @@ class Supervisor:
         return {"kind": kind, "detail": detail}
 
 
+def _scope_name(tid: str) -> str:
+    return f"obuntu-ai-thread-{re.sub(r'[^A-Za-z0-9_-]', '', tid)[:60]}-"
+
+
+def in_own_scope(tid: str) -> bool:
+    try:
+        return f"/{_scope_name(tid)}" in pathlib.Path("/proc/self/cgroup").read_text()
+    except OSError:
+        return False
+
+
+def wait_for_helper(pid: int, tid: str, patience: float = 15.0) -> None:
+    end = time.monotonic() + patience
+    while time.monotonic() < end and store.pid_alive(pid, tid):
+        time.sleep(0.1)
+
+
+def end_leftovers(tid: str, proc: str = "/proc", kill: Any = os.kill) -> bool:
+    """Ends what an AI tool of this thread left running: everything in the thread's own scopes. That is nothing of a
+    sub-thread, which has a scope of its own, but it can be a service for more than this thread that its tool was the
+    first to start. False when something is still there. Without systemd scopes there is no safe way to tell what belongs to it."""
+    mine = re.compile("/" + re.escape(_scope_name(tid)) + r"[0-9a-f]+\.scope(/|$)")
+
+    def left() -> list[int]:
+        out = []
+        for d in os.listdir(proc):
+            if not d.isdigit() or int(d) == os.getpid():
+                continue
+            with contextlib.suppress(OSError):
+                with open(f"{proc}/{d}/cgroup") as f:
+                    there = any(mine.search(ln.strip()) for ln in f)
+                with open(f"{proc}/{d}/stat") as f:
+                    state = f.read().rsplit(")", 1)[-1].split()[0]
+                if there and state not in "ZX":
+                    out.append(int(d))
+        return out
+    for _ in range(100):        # until no new one appears
+        pids = left()
+        if not pids:
+            return True
+        for p in pids:
+            with contextlib.suppress(OSError):
+                kill(p, signal.SIGKILL)
+        time.sleep(0.05)
+    return False
+
+
 def spawn(tid: str) -> None:
     """Start the helper for a thread, in its own systemd --user scope when possible."""
     import pathlib
@@ -743,7 +816,7 @@ def spawn(tid: str) -> None:
     kw = dict(stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
               start_new_session=True, close_fds=True)
     if use_scope:
-        unit = f"obuntu-ai-thread-{re.sub(r'[^A-Za-z0-9_-]', '', tid)[:60]}-{secrets.token_hex(2)}"
+        unit = _scope_name(tid) + secrets.token_hex(2)
         p = subprocess.Popen(["systemd-run", "--user", "--scope", "--quiet", "--collect", f"--unit={unit}",
                               "--description=Obuntu AI thread", *cmd], **kw)
         for _ in range(30):                     # did the scope start the helper?

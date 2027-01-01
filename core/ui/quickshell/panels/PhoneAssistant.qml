@@ -169,13 +169,15 @@ Rectangle {
                 }
                 Flickable {
                     width: parent.width
-                    height: Math.min(260, details.height)
+                    height: Math.min(DisplaySafeArea.low ? 150 : 260, details.height)
                     contentHeight: details.height
                     clip: true
                     Column {
                         id: details
                         width: parent.width
                         spacing: Theme.space2
+                        // What is meant, with a ring around it
+                        Image { visible: !!sheet.card && !!sheet.card.picture; width: parent.width; height: !visible ? 0 : DisplaySafeArea.low ? 64 : 100; fillMode: Image.PreserveAspectFit; source: visible ? "file://" + sheet.card.picture : "" }
                         Repeater {
                             model: sheet.card ? sheet.card.lines : []
                             delegate: Text {

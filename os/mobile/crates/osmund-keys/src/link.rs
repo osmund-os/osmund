@@ -7,6 +7,7 @@ use std::{env, fs};
 
 use serde::{Deserialize, Serialize};
 
+use crate::talk::Sign;
 use crate::typist::{Field, Kind, Shown};
 
 #[derive(Clone, Debug, Deserialize)]
@@ -99,9 +100,20 @@ pub enum Op {
     },
     /// A finger was somewhere else on the screen, so the cursor may be too
     Moved,
+    /// Voice typing into this box: begins, or with `on` false ends and keeps what was said
+    Talk {
+        #[serde(default = "yes")]
+        on: bool,
+    },
+    /// Voice typing ends at once, and what wasn't typed yet is thrown away
+    Hush,
     /// Back to the programs
     Away,
     Forget,
+}
+
+fn yes() -> bool {
+    true
 }
 
 fn one() -> u32 {
@@ -148,6 +160,12 @@ pub struct State {
     pub private: bool,
     /// Keys can be felt or heard, so the shell says when one goes down
     pub feel: bool,
+    /// Voice typing would work here
+    pub talks: bool,
+    /// It listens now
+    pub talk: Option<Sign>,
+    /// Why voice typing ended, if it wasn't asked to
+    pub trouble: String,
     #[serde(flatten)]
     pub shown: Shown,
     /// The number of the last thing that was done

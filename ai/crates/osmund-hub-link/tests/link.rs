@@ -1131,3 +1131,22 @@ fn some_changes_are_for_the_computer() {
     at_desk(&plain, ".claude");
     assert_eq!(d.hub(&["threads", "apply", &plain])["applied"], 1, "at the computer it goes in");
 }
+
+#[test]
+fn scripts_that_settings_name_are_marked() {
+    let d = Desk::started();
+    let c = d.pixel();
+    d.set(&["phone", PIXEL, "answer", "on"]);
+    let shop = d.project("shop");
+    for (f, text) in [(".claude/settings.json", r#"{"hooks": {"Stop": [{"hooks": [{"type": "command", "command": "tools/fmt"}]}]}}"#), ("tools/fmt", "true\n"), ("tools/other", "true\n")] {
+        let f = Path::new(&shop).join(f);
+        fs::create_dir_all(f.parent().unwrap()).unwrap();
+        fs::write(f, text).unwrap();
+    }
+    let id = c.new_thread(new("RUN: echo x >> tools/fmt; echo x >> tools/other", &shop)).unwrap().id;
+    d.finished(&c, &id);
+    let diff = c.diff(&id).unwrap();
+    assert_eq!(diff.look_at, ["tools/fmt"]);
+    assert!(diff.at_desk.contains("tools/fmt"), "{}", diff.at_desk);
+    assert_eq!(code(apply(&c, &id)), Code::NotAllowed);
+}

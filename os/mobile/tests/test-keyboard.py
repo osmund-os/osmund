@@ -90,7 +90,7 @@ def session():
         gone = ("WAYLAND_DISPLAY", "DISPLAY", "DBUS_SESSION_BUS_ADDRESS", "HYPRLAND_INSTANCE_SIGNATURE", "SWAYSOCK")
         env = {k: v for k, v in os.environ.items() if k not in gone and not k.startswith("XDG_")}
         (pathlib.Path(tmp) / "home").mkdir()
-        env.update(XDG_RUNTIME_DIR=tmp, HOME=tmp + "/home", WLR_BACKENDS="headless", WLR_LIBINPUT_NO_DEVICES="1", LANG="C.UTF-8",
+        env.update(XDG_RUNTIME_DIR=tmp, HOME=tmp + "/home", OSMUND_HELPERS=tmp + "/helpers", WLR_BACKENDS="headless", WLR_LIBINPUT_NO_DEVICES="1", LANG="C.UTF-8",
                    WLR_RENDERER="pixman", LIBGL_ALWAYS_SOFTWARE="1", GSK_RENDERER="cairo", GTK_A11Y="none", GDK_BACKEND="wayland",
                    DBUS_SESSION_BUS_ADDRESS="unix:path=/nonexistent", GSETTINGS_BACKEND="memory", MOZ_ENABLE_WAYLAND="1")
         conf = pathlib.Path(tmp) / "conf"
@@ -251,6 +251,131 @@ def test_the_shells_own_boxes(env, keys):
     keys.until(lambda s: s["words"] and s["words"][0] == "you")
     keys.send("away")
     keys.until(lambda s: not s["local"] and s["private"])
+
+
+def test_voice_typing(env, keys):
+    helpers = pathlib.Path(env["OSMUND_HELPERS"]) / "speech"
+    helpers.mkdir(parents=True, exist_ok=True)
+    asked = helpers / "asked"
+    engine = helpers / "ours"
+    config = pathlib.Path(env["HOME"]) / ".config/osmund"
+    config.mkdir(parents=True, exist_ok=True)
+
+    def says(then):
+        # It waits for a file before it says more, so that the test decides when
+        engine.write_text(f"""#!/bin/sh
+echo "$*" > {asked}
+echo '{{"level":0.05}}'; echo '{{"so_far":"see"}}'
+{then}""")
+        engine.chmod(0o755)
+
+    go = helpers / "go"
+    wait = f"while [ ! -e {go} ]; do sleep 0.05; done; rm {go}\n"
+    put = """echo '{"put":"See you at six."}'\n"""
+    says(wait + put + wait + put.replace("See", " And") + "read -r w; echo '{\"put\":\" Bye.\"}'; echo '{\"over\":true}'")
+
+    def box(program="text", **field):
+        keys.send("away")
+        keys.send("local", field={"kind": program, **field}, before="Hello.", after="")
+        keys.done()
+        return keys.until(lambda s: s["kind"] == program)
+
+    def typed():
+        return "".join(x["edit"]["text"] for x in keys.local if "edit" in x)
+
+    # No engine chosen, or one that can't: no key for it, and asking does nothing
+    assert not box()["talks"]
+    (config / "assistant.json").write_text('{"speech": "ours"}')
+    assert not box()["talks"]
+    keys.send("talk")
+    keys.done()
+    assert keys.state["talk"] is None and not asked.exists()
+    (helpers / "ours.live").write_text("")
+    # Into a box: what is heard is shown, what is said is typed, with a space after the word before
+    keys.local.clear()
+    assert box(lines=True)["talks"]
+    keys.send("talk")
+    keys.until(lambda s: s["talk"] and s["talk"]["so_far"] == "see" and s["talk"]["level"] == 30)
+    assert asked.read_text() == "type lines\n" and typed() == ""
+    go.touch()
+    keys.until(lambda s: s["talk"] and s["talk"]["so_far"] == "")
+    assert typed() == " See you at six."
+    go.touch()
+    deadline = time.time() + 5
+    while "And" not in typed() and time.time() < deadline:
+        time.sleep(0.05)
+    keys.send("talk", on=False)
+    keys.until(lambda s: s["talk"] is None)
+    assert typed() == " See you at six. And you at six. Bye." and keys.state["trouble"] == ""
+
+    def running():
+        return subprocess.run(["pgrep", "-f", str(engine)], capture_output=True, text=True).stdout.split()
+
+    # It ends at once, program and all, with its box, when asked to, and nothing it says later is typed
+    for end in [lambda: keys.send("hush"), lambda: keys.send("away"), lambda: box("password"), lambda: box("search")]:
+        box()
+        keys.local.clear()
+        keys.send("talk")
+        keys.until(lambda s: s["talk"] and s["talk"]["so_far"] == "see")
+        end()
+        keys.until(lambda s: s["talk"] is None)
+        go.touch()
+        time.sleep(0.3)
+        assert typed() == "" and not running(), (typed(), running())
+        go.unlink()
+    # Never in these, whatever is asked
+    for kind in ["password", "pin", "number", "email", "terminal"]:
+        asked.unlink(missing_ok=True)
+        assert not box(kind)["talks"], kind
+        keys.send("talk")
+        keys.done()
+        assert keys.state["talk"] is None and not asked.exists(), kind
+    # It says why it ended
+    says("echo '{\"problem\":\"The microphone is switched off in quick settings\"}'")
+    box()
+    keys.send("talk")
+    keys.until(lambda s: "switched off" in s["trouble"])
+    keys.send("away")
+
+
+def test_voice_typing_in_programs(env, keys):
+    """The password box of another program, and a program that goes away while someone speaks."""
+    helpers = pathlib.Path(env["OSMUND_HELPERS"]) / "speech"
+    helpers.mkdir(parents=True)
+    config = pathlib.Path(env["HOME"]) / ".config/osmund"
+    config.mkdir(parents=True, exist_ok=True)
+    (config / "assistant.json").write_text('{"speech": "ours"}')
+    (helpers / "ours.live").write_text("")
+    (helpers / "ours").touch(0o755)
+    (helpers / "ours").write_text("""#!/bin/sh
+echo '{"so_far":"see"}'; sleep 1; echo '{"put":"See you at six."}'; exec sleep 30""")
+    secret = zenity(env, "--password")
+    keys.until(lambda s: s["on"] and s["private"])
+    assert not keys.state["talks"]
+    keys.send("talk")
+    keys.done()
+    assert keys.state["talk"] is None
+    keys.press("esc")
+    secret.wait(10)
+    keys.until(lambda s: not s["on"])
+    # One that hides its text and doesn't say so: a single letter shows it, and is taken back
+    hides = zenity(env, "--entry", "--hide-text", "--text", "x")
+    keys.until(lambda s: s["on"])
+    keys.send("talk")
+    keys.until(lambda s: "hides" in s["trouble"])
+    assert keys.state["talk"] is None
+    keys.press("enter")
+    assert said_by(hides) == ""
+    keys.until(lambda s: not s["on"])
+    plain = zenity(env, "--entry", "--text", "x")
+    keys.until(lambda s: s["on"] and s["talks"])
+    keys.send("talk")
+    keys.until(lambda s: s["talk"] and s["talk"]["so_far"] == "see")
+    time.sleep(1.5)
+    keys.press("enter")
+    assert said_by(plain) == "See you at six."
+    keys.until(lambda s: not s["on"] and s["talk"] is None)
+    assert not subprocess.run(["pgrep", "-f", str(helpers / "ours")], capture_output=True).stdout
 
 
 def test_emoji(env, keys):
