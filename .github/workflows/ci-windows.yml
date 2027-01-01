@@ -75,7 +75,9 @@ jobs:
         shell: pwsh
         working-directory: os/windows/rust/obuntu-win
         run: |
+          # PowerShell carries on after a failed program unless told not to
           $ErrorActionPreference = "Stop"
+          $PSNativeCommandUseErrorActionPreference = $true
           cargo clippy --workspace --all-targets -- -D warnings
           cargo test --workspace --all-targets
           cargo build --release --workspace
@@ -89,7 +91,9 @@ jobs:
         shell: pwsh
         working-directory: os/windows/windows/greeter/ObuntuCredentialProvider
         run: |
+          # PowerShell carries on after a failed program unless told not to
           $ErrorActionPreference = "Stop"
+          $PSNativeCommandUseErrorActionPreference = $true
           cmake -S . -B build -A x64
           cmake --build build --config Release
           $dll = "build\Release\OSmundCredentialProvider.dll"
