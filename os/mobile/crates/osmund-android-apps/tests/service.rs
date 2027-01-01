@@ -20,12 +20,15 @@ enum V {
     N(u32),
 }
 
+/// An element: how deep, its name, and its attributes by number and name.
+type Part<'a> = (usize, &'a str, Vec<(u32, &'a str, V)>);
+
 fn t(s: &str) -> V {
     V::T(s.into())
 }
 
 /// Android's packed XML: elements with their depth and attributes (number, name, value).
-fn axml(all: &[(usize, &str, Vec<(u32, &str, V)>)]) -> Vec<u8> {
+fn axml(all: &[Part]) -> Vec<u8> {
     let mut names: Vec<String> = vec![];
     let mut ids = vec![];
     // Attributes with a number come first in the list of texts
@@ -190,7 +193,7 @@ struct Make {
     permissions: Vec<&'static str>,
     libs: Vec<&'static str>,
     split: &'static str,
-    extra: Vec<(usize, &'static str, Vec<(u32, &'static str, V)>)>,
+    extra: Vec<Part<'static>>,
 }
 
 fn make() -> Make {

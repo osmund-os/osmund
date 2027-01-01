@@ -15,6 +15,11 @@ const USAGE: &str = "Usage:
 fn serve(path: &str, user: u32) -> Result<()> {
     let _ = std::fs::remove_file(path);
     let l = UnixListener::bind(path)?;
+    // Nobody else can even knock
+    std::fs::set_permissions(path, std::os::unix::fs::PermissionsExt::from_mode(0o600))?;
+    if let Err(e) = std::os::unix::fs::chown(path, Some(user), Some(user)) {
+        eprintln!("osmund-android-bridge: {path} stays ours: {e}");
+    }
     let me = std::env::current_exe()?;
     for s in l.incoming() {
         let s = s?;

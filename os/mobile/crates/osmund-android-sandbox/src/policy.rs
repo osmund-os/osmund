@@ -40,10 +40,11 @@ pub struct Device {
 }
 
 /// Whole disks, all memory, other people's input: no profile may ask for these.
+/// (`fuse` is not among them: a stock Android wants it for its own storage, and can only mount it inside.)
 const NEVER_DEVICES: &[&str] = &[
     "mem", "kmem", "port", "kmsg", "sd", "sg", "bsg", "ufs", "nvme", "mmcblk", "loop", "dm-",
-    "mapper", "block", "input", "uinput", "uhid", "tty", "console", "ptmx", "pts", "kvm", "fuse",
-    "net", "vhost", "watchdog", "snapshot",
+    "mapper", "block", "input", "uinput", "uhid", "tty", "console", "ptmx", "pts", "kvm", "net",
+    "vhost", "watchdog", "snapshot",
 ];
 
 impl Device {

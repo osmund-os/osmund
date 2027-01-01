@@ -152,6 +152,13 @@ pub fn unshare(flags: i32) -> Result<()> {
     check(unsafe { libc::unshare(flags) } as _).map(drop)
 }
 
+/// Goes into another process's view of files, and nothing else of it.
+pub fn join_files(pid: i32) -> Result<()> {
+    let f = std::fs::File::open(format!("/proc/{pid}/ns/mnt"))?;
+    // SAFETY: a valid descriptor and a number.
+    check(unsafe { libc::setns(f.as_raw_fd(), libc::CLONE_NEWNS) } as _).map(drop)
+}
+
 /// Goes into the namespaces of another process. Only the next program started is in its process list.
 /// Only possible with one thread.
 pub fn join(pid: i32) -> Result<()> {

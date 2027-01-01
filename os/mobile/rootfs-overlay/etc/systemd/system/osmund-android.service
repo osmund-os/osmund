@@ -1,0 +1,26 @@
+[Unit]
+Description=Android apps: installing them, their permissions and their files
+After=local-fs.target
+# Android itself only starts when an app is opened. Without an image there is nothing to do
+ConditionPathExists=/usr/local/bin/osmund-android-sandbox
+
+[Service]
+Type=simple
+Environment=OSMUND_HOME=/root
+Environment=XDG_RUNTIME_DIR=/run/osmund-phone
+ExecStart=/usr/local/bin/osmund-android-apps serve
+RuntimeDirectory=osmund-android
+RuntimeDirectoryMode=0711
+RuntimeDirectoryPreserve=yes
+Restart=on-failure
+RestartSec=2
+# It makes a control group for Android next to its own
+Delegate=yes
+# The phone's other secrets are no business of this service, whatever happens in it
+InaccessiblePaths=-/var/lib/osmund/telephony -/var/lib/osmund-modem -/etc/osmund/modem
+ProtectClock=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+
+[Install]
+WantedBy=multi-user.target

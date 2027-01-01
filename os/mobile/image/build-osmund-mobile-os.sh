@@ -26,6 +26,7 @@ SOUND_BIN=""
 LIMITER_LIB=""
 CLOCK_BIN=""
 TEXT_BIN=""
+ANDROID_BINS=""
 KEYS_BIN=""
 CAMERA_BIN=""
 ASSISTANT_BIN=""
@@ -51,6 +52,7 @@ Options:
   --limiter-lib <path>      Path to pre-built target-arch osmund_limiter.so (louder speakers, same peaks)
   --keys-bin <path>         Path to pre-built target-arch osmund-keys binary (the on-screen keyboard's typist)
   --clock-bin <path>        Path to pre-built target-arch osmund-clock binary (alarms, timers, stopwatch)
+  --android-bins <dir>      Folder with target-arch osmund-android-apps, -sandbox and -bridge (Android apps, without Android)
   --text-bin <path>         Path to pre-built target-arch osmund-text binary (links, numbers and addresses in text)
   --camera-bin <path>       Path to pre-built target-arch osmund-camera binary (photos and video)
   --files-bin <path>        Path to pre-built target-arch osmund-files binary (the Files app)
@@ -75,6 +77,7 @@ while [[ $# -gt 0 ]]; do
     --sound-bin) SOUND_BIN="${2:?}"; shift 2 ;;
     --limiter-lib) LIMITER_LIB="${2:?}"; shift 2 ;;
     --clock-bin) CLOCK_BIN="${2:?}"; shift 2 ;;
+    --android-bins) ANDROID_BINS="${2:?}"; shift 2 ;;
     --text-bin) TEXT_BIN="${2:?}"; shift 2 ;;
     --keys-bin) KEYS_BIN="${2:?}"; shift 2 ;;
     --camera-bin) CAMERA_BIN="${2:?}"; shift 2 ;;
@@ -242,6 +245,14 @@ if [[ -n "${CLOCK_BIN}" ]]; then
 fi
 if [[ -n "${TEXT_BIN}" ]]; then
   install -m 0755 "${TEXT_BIN}" "${ROOTFS_DIR}/usr/local/bin/osmund-text"
+fi
+# Android apps: the installer, the container and the windows. Android itself is an image of its own.
+if [[ -n "${ANDROID_BINS}" ]]; then
+  for part in apps sandbox bridge; do
+    install -m 0755 "${ANDROID_BINS}/osmund-android-${part}" "${ROOTFS_DIR}/usr/local/bin/osmund-android-${part}"
+  done
+  ln -sf /etc/systemd/system/osmund-android.service \
+    "${ROOTFS_DIR}/etc/systemd/system/multi-user.target.wants/osmund-android.service"
 fi
 if [[ -n "${KEYS_BIN}" ]]; then
   install -m 0755 "${KEYS_BIN}" "${ROOTFS_DIR}/usr/local/bin/osmund-keys"

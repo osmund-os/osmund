@@ -44,6 +44,13 @@ pub struct Boxed {
 }
 
 const NAME: &str = "android";
+/// Where the different kinds of Android programs find the storage of the first user.
+const STORAGE: [&str; 4] = [
+    "/mnt/user/0/emulated/0",
+    "/mnt/installer/0/emulated/0",
+    "/mnt/androidwritable/0/emulated/0",
+    "/mnt/pass_through/0/emulated/0",
+];
 const LONGEST_START: Duration = Duration::from_secs(300);
 
 fn failed(e: impl std::fmt::Display) -> Problem {
@@ -60,6 +67,31 @@ impl Boxed {
             .args(args)
             .stdin(Stdio::null());
         c
+    }
+
+    /// Puts our file server where Android shows apps their storage. No app is opened before this.
+    fn our_files(&self) -> Result<()> {
+        let end = Instant::now() + Duration::from_secs(60);
+        loop {
+            let mut c = Command::new(&self.tool);
+            c.args(["place", NAME]).arg(&self.files).args(STORAGE);
+            let o = c.output().map_err(failed)?;
+            if o.status.success() {
+                return Ok(());
+            }
+            if Instant::now() > end {
+                let _ = self.stop();
+                return problem(
+                    "android-not-ready",
+                    format!(
+                        "The storage for apps did not start: {}",
+                        String::from_utf8_lossy(&o.stderr).trim()
+                    ),
+                );
+            }
+            // Android makes the places itself, a moment after it says that it is ready
+            std::thread::sleep(Duration::from_millis(500));
+        }
     }
 
     /// Runs one of Android's commands and gives back what it said.
@@ -157,9 +189,7 @@ impl Android for Boxed {
                     .arg(&self.data);
                 c.arg("--window")
                     .arg(&self.window)
-                    .arg("--files")
-                    .arg(&self.files)
-                    .arg("--")
+                    .args(["--device", "/dev/fuse:0", "--"])
                     .args(&self.first);
                 *running = Some(c.stdin(Stdio::null()).spawn().map_err(failed)?);
             }
@@ -178,7 +208,7 @@ impl Android for Boxed {
             }
             std::thread::sleep(Duration::from_millis(500));
         }
-        Ok(())
+        self.our_files()
     }
 
     fn stop(&self) -> Result<()> {

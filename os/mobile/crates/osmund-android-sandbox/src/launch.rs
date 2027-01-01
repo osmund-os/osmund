@@ -367,6 +367,22 @@ fn inside(
     Err(format!("{}: {e}", command[0]))
 }
 
+/// Puts a folder of the phone, such as the file server's, over places in a sandbox that is up. Programs in it
+/// see it from then on, also those that run already. Nothing in it can be run or be a device there.
+pub fn place(name: &str, from: &Path, at: &[String]) -> Done {
+    let first = Group::named(name)?.first()?;
+    let safe = sys::ATTR_NOSUID | sys::ATTR_NODEV | sys::ATTR_NOEXEC;
+    let trees: Vec<_> = at
+        .iter()
+        .map(|_| sys::open_tree(from, false).and_then(|t| sys::restrict(&t, safe, None).map(|_| t)))
+        .collect();
+    err("enter", sys::join_files(first))?;
+    for (tree, at) in trees.into_iter().zip(at) {
+        err(at, sys::attach(&err("folder", tree)?, Path::new(at)))?;
+    }
+    Ok(())
+}
+
 /// Runs one more program in a sandbox that is up, as `user` inside, behind the same walls. Its input and
 /// output are ours. Returns its exit code.
 pub fn enter(name: &str, user: u32, command: &[String]) -> Done<i32> {

@@ -11,6 +11,7 @@ const USAGE: &str = "Usage:
   osmund-android-sandbox run NAME --image DIR --data DIR [--memory MB] [--window SOCKET]
       [--device /dev/NAME:USER ...] -- PROGRAM [ARGS]
   osmund-android-sandbox enter NAME USER -- PROGRAM [ARGS]
+  osmund-android-sandbox place NAME FOLDER AT...
   osmund-android-sandbox freeze|thaw|stop|state NAME";
 
 fn run(args: &[String]) -> Result<i32, String> {
@@ -30,6 +31,7 @@ fn run(args: &[String]) -> Result<i32, String> {
             let user = args[2].parse().map_err(|_| USAGE)?;
             launch::enter(name, user, &args[4..])
         }
+        ("place", 4..) => launch::place(name, Path::new(&args[2]), &args[3..]).map(|_| 0),
         ("run", _) => {
             let split = args.iter().position(|a| a == "--").ok_or(USAGE)?;
             let mut p = Policy::new(name, Path::new(""), Path::new(""));

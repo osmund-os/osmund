@@ -1,15 +1,21 @@
 //! osmund-android-apps, which the shell knows as /usr/lib/osmund/android-apps.
 
+use osmund_android_apps::android::Boxed;
 use osmund_android_apps::serve_files::Server;
+use osmund_android_apps::service::{Places, Service};
 use osmund_android_apps::share::Rules;
 use osmund_android_apps::{apk, sign};
 use osmund_android_sandbox::sys;
 use serde_json::{json, Value};
-use std::io::BufRead;
-use std::path::Path;
+use std::io::{BufRead, Read, Write};
+use std::os::unix::net::{UnixListener, UnixStream};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 
 const USAGE: &str = "Usage:
   android-apps ask                       one request as JSON on standard input, see ANDROID-APPS-API.md
+  android-apps start PACKAGE             opens an app
+  android-apps serve                     the service behind both, as root
   android-apps files RULES AT BASE       the file server alone: each line on standard input reads RULES again";
 
 fn rules(path: &str) -> Rules {
@@ -37,12 +43,135 @@ fn files(path: &str, at: &str, base: u32) -> std::io::Result<()> {
     Ok(())
 }
 
+fn print_answer(q: &str) -> std::io::Result<()> {
+    let a = ask(q).unwrap_or_else(|_| json!({"ok": false, "error": "android-not-ready", "message": "The service for Android apps is not running."}).to_string());
+    println!("{}", a.trim());
+    if a.contains("\"ok\":true") {
+        Ok(())
+    } else {
+        std::process::exit(1)
+    }
+}
+
+const DOOR: &str = "/run/osmund-android/apps.sock";
+
+fn ask(q: &str) -> std::io::Result<String> {
+    let mut s = UnixStream::connect(DOOR)?;
+    s.write_all(format!("{}\n", q.replace('\n', " ")).as_bytes())?;
+    let mut line = String::new();
+    std::io::BufReader::new(s).read_line(&mut line)?;
+    Ok(line)
+}
+
+/// One setting, which the service file gives.
+fn setting(name: &str, or: &str) -> PathBuf {
+    std::env::var_os(name).unwrap_or(or.into()).into()
+}
+
+/// Runs as root, started by the system. Keeps the file server and Android, and answers requests from root and
+/// from the phone's owner.
+fn serve() -> std::result::Result<(), String> {
+    let words = |e: std::io::Error| e.to_string();
+    let run = Path::new("/run/osmund-android");
+    std::fs::create_dir_all(run.join("files")).map_err(words)?;
+    let (home, state) = (
+        setting("OSMUND_HOME", "/root"),
+        setting("OSMUND_ANDROID", "/var/lib/osmund/android"),
+    );
+    let base = osmund_android_sandbox::policy::DEFAULT_ID_BASE;
+    let fuse = std::fs::File::options()
+        .read(true)
+        .write(true)
+        .open("/dev/fuse")
+        .map_err(words)?;
+    let at = run.join("files");
+    // Left by one that ended badly
+    let _ = std::process::Command::new("umount")
+        .arg("-l")
+        .arg(&at)
+        .stderr(std::process::Stdio::null())
+        .status();
+    sys::attach(&sys::mount_files(&fuse).map_err(words)?, &at).map_err(words)?;
+    let files = Server::new(fuse, base, Rules::default());
+    for _ in 0..4 {
+        let f = files.clone();
+        std::thread::spawn(move || f.run());
+    }
+    let first = setting(
+        "OSMUND_ANDROID_FIRST",
+        "/osmund/osmund-guest init second_stage",
+    );
+    let android = Boxed {
+        tool: setting(
+            "OSMUND_ANDROID_TOOL",
+            "/usr/local/bin/osmund-android-sandbox",
+        ),
+        image: state.join("image"),
+        data: state.join("data"),
+        window: run.join("window"),
+        files: at,
+        first: first
+            .to_string_lossy()
+            .split_whitespace()
+            .map(Into::into)
+            .collect(),
+        running: Mutex::default(),
+    };
+    let told = setting("XDG_RUNTIME_DIR", "/run/osmund-phone").join("osmund-android.json");
+    let places = Places {
+        desktop: setting("OSMUND_DESKTOP_FILES", "/usr/local/share/applications"),
+        state,
+        home: home.clone(),
+        told,
+    };
+    let s = Service::new(
+        places,
+        Arc::new(android),
+        Box::new(move |r| files.change(r)),
+    )
+    .map_err(|e| e.message)?;
+
+    let _ = std::fs::remove_file(DOOR);
+    let l = UnixListener::bind(DOOR).map_err(words)?;
+    std::fs::set_permissions(DOOR, std::os::unix::fs::PermissionsExt::from_mode(0o666))
+        .map_err(words)?;
+    let owner = std::os::unix::fs::MetadataExt::uid(&home.metadata().map_err(words)?);
+    println!("ready");
+    for c in l.incoming().flatten() {
+        if !sys::peer_user(&c).is_ok_and(|u| u == 0 || u == owner) {
+            continue;
+        }
+        let s = s.clone();
+        std::thread::spawn(move || {
+            let mut line = String::new();
+            let read = std::io::BufReader::new(&c)
+                .take(1 << 20)
+                .read_line(&mut line);
+            if read.is_ok_and(|n| n > 0) {
+                let a = s.ask(&serde_json::from_str(&line).unwrap_or(Value::Null));
+                let _ = (&c).write_all(format!("{a}\n").as_bytes());
+            }
+        });
+    }
+    Ok(())
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     let r = match args[..] {
         ["files", rules, at, base] if base.parse::<u32>().is_ok() => {
             files(rules, at, base.parse().expect("just checked"))
+        }
+        ["serve"] => serve().map_err(std::io::Error::other),
+        ["ask"] => {
+            let mut q = String::new();
+            let _ = std::io::stdin().lock().read_line(&mut q);
+            print_answer(&q)
+        }
+        // For `.desktop` files
+        ["start", package] => {
+            print_answer(&json!({"cmd": "start", "package": package}).to_string())
         }
         ["inspect", path] => {
             let work = std::env::temp_dir().join(format!("osmund-apk-{}", std::process::id()));
