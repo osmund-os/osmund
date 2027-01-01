@@ -60,7 +60,7 @@ Rectangle {
     property int markB: 0
     readonly property bool editable: true
     readonly property bool secret: false
-    readonly property string face: "m"
+    property string face: "m"          // one width; or r, s, b: the letters of the page, for writing in it
     property var page: null            // the Flickable it is in, and how tall that really is
     property real pageTall: 0
     readonly property var extras: []
@@ -88,12 +88,14 @@ Rectangle {
     // the face it is borrowed from
     property int size: Theme.text
     readonly property int rowH: Math.round(entry.size * 1.375)
-    readonly property int inset: entry.icon !== "" ? 44 : 16
-    readonly property real room: Math.max(40, entry.width - entry.inset - 18)
+    property bool bare: false          // no box round it: a line of the page it is in
+    readonly property int edge: entry.bare ? 6 : 13
+    readonly property int inset: entry.icon !== "" ? 44 : entry.bare ? 0 : 16
+    readonly property real room: Math.max(40, entry.width - entry.inset - (entry.bare ? 2 : 18))
     property int known: 0
-    readonly property var places: { entry.known; return Places.lines(entry.text, entry.size, entry.lines > 1 ? Math.floor(entry.room) : 0, c => Theme.words ? Theme.words.em("m", c) : 0.6); }
-    onPlacesChanged: if (Theme.words) Theme.words.learn("m", entry.text)
-    Connections { target: Theme; function onWordsMeasured() { if (!/^[ -~\n]*$/.test(entry.text)) { entry.known += 1; entry.follow(entry.cursor); } } }
+    readonly property var places: { entry.known; return Places.lines(entry.text, entry.size, entry.lines > 1 ? Math.floor(entry.room) : 0, c => Theme.words ? Theme.words.em(entry.face, c) : 0.6); }
+    onPlacesChanged: if (Theme.words) Theme.words.learn(entry.face, entry.text)
+    Connections { target: Theme; function onWordsMeasured() { if (entry.face !== "m" || !/^[ -~\n]*$/.test(entry.text)) { entry.known += 1; entry.follow(entry.cursor); } } }
 
     // One line slides sideways to keep a place in view, several slide up
     property real slideX: 0
@@ -116,19 +118,19 @@ Rectangle {
     Timer { id: settle; interval: 1; onTriggered: if (entry.markA === entry.markB) entry.follow(entry.cursor) }
     readonly property var beamAt: Places.spot(entry.places, entry.cursor)
 
-    height: Math.max(Theme.controlH, Math.min(entry.places.length, entry.lines) * entry.rowH + 26)
+    height: Math.max(entry.bare ? 0 : Theme.controlH, Math.min(entry.places.length, entry.lines) * entry.rowH + 2 * entry.edge)
     radius: Theme.radiusLg
-    color: Theme.c.surface
-    border.width: entry.active ? Theme.focusWidth : 1
+    color: entry.bare ? "transparent" : Theme.c.surface
+    border.width: entry.bare ? 0 : entry.active ? Theme.focusWidth : 1
     border.color: entry.active ? Theme.focusRing : Theme.c.border
     clip: true
     Glyph { id: pic; visible: entry.icon !== ""; x: 14; anchors.verticalCenter: parent.verticalCenter; name: entry.icon; size: Theme.icon; ink: Theme.c.muted }
     Item {
         x: entry.inset
         id: page_
-        y: entry.lines > 1 ? 13 : Math.round((entry.height - entry.rowH) / 2)
-        width: parent.width - x - 14
-        height: entry.lines > 1 ? parent.height - 26 : entry.rowH
+        y: entry.lines > 1 ? entry.edge : Math.round((entry.height - entry.rowH) / 2)
+        width: parent.width - x - (entry.bare ? 0 : 14)
+        height: entry.lines > 1 ? parent.height - 2 * entry.edge : entry.rowH
         clip: true
         Repeater {
             model: entry.markB > entry.markA ? Places.runs(entry.places, entry.markA, entry.markB) : []
@@ -145,8 +147,9 @@ Rectangle {
                 text: index < entry.places.length ? entry.text.slice(entry.places[index].from, entry.places[index].to) : ""
                 textFormat: Text.PlainText
                 color: Theme.c.fg
-                font.family: Theme.mono
+                font.family: entry.face === "m" ? Theme.mono : Theme.font
                 font.pixelSize: entry.size
+                font.weight: entry.face === "b" ? Font.Bold : entry.face === "s" ? Font.DemiBold : Font.Normal
             }
         }
         Rectangle {

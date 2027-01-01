@@ -9,6 +9,9 @@ pub fn date(day: i64) -> (i64, i64, i64) {
     while day_of(y + 1, 1, 1) <= day {
         y += 1;
     }
+    while day_of(y, 1, 1) > day {
+        y -= 1;
+    }
     let mut m = 1;
     while m < 12 && day_of(y, m + 1, 1) <= day {
         m += 1;

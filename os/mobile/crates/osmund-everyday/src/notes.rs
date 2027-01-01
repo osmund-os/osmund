@@ -141,6 +141,30 @@ fn list(p: &Places, find: &str) -> Value {
     json!({"notes": out.into_iter().map(|o| o.2).collect::<Vec<_>>()})
 }
 
+/// A note as a widget on home shows it: the one that is asked for, or else the one at the top of the list.
+fn glance(p: &Places, name: &str) -> Value {
+    let all = list(p, "");
+    let notes = all["notes"].as_array().map_or(&[][..], Vec::as_slice);
+    let Some(n) = notes.iter().find(|n| n["name"] == name).or(notes.first()) else {
+        return json!({ "note": null });
+    };
+    let at = folder(p).join(words(n, "name"));
+    let text = files::read(&at, LONGEST).unwrap_or_default();
+    let text = String::from_utf8_lossy(&text);
+    let lines = text
+        .lines()
+        .filter(|l| !l.trim().is_empty())
+        .skip(1)
+        .take(20)
+        .map(|l| {
+            let t: String = bare(l).chars().take(120).collect();
+            let on = ticked(l).map(|t| t.0);
+            json!({"t": t, "box": on.is_some(), "on": on == Some(true)})
+        })
+        .collect::<Vec<_>>();
+    json!({"note": {"name": n["name"], "title": n["title"], "lines": lines}})
+}
+
 /// A line to tick: whether it is, and where its words begin.
 pub fn ticked(line: &str) -> Option<(bool, usize)> {
     let from = line.len() - line.trim_start().len();
@@ -172,10 +196,12 @@ fn open(p: &Places, name: &str) -> Result<Value> {
     };
     let mark = mark(&bytes);
     Ok(match String::from_utf8(bytes) {
-        Ok(text) => json!({"name": name, "text": text, "mark": mark, "locked": false}),
+        Ok(text) => {
+            json!({"name": name, "title": title(&text), "text": text, "mark": mark, "locked": false})
+        }
         // Saving would change letters that are in no alphabet we know
         Err(e) => {
-            json!({"name": name, "text": String::from_utf8_lossy(e.as_bytes()), "mark": mark, "locked": true})
+            json!({"name": name, "title": "", "text": String::from_utf8_lossy(e.as_bytes()), "mark": mark, "locked": true})
         }
     })
 }
@@ -231,13 +257,14 @@ fn save(p: &Places, q: &Value) -> Result<Value> {
             name = to;
         }
     }
-    Ok(json!({"name": name, "mark": mark(text.as_bytes()), "apart": apart}))
+    Ok(json!({"name": name, "title": title(text), "mark": mark(text.as_bytes()), "apart": apart}))
 }
 
 pub fn answer(q: &Value, p: &Places) -> Result<Value> {
     let name = words(q, "name");
     match words(q, "cmd") {
         "list" => Ok(list(p, words(q, "find"))),
+        "glance" => Ok(glance(p, name)),
         "open" => open(p, name),
         "save" => save(p, q),
         "pin" => {
@@ -317,6 +344,14 @@ mod tests {
         assert_eq!(
             ask(&p, json!({"app": "notes", "cmd": "list"}))["notes"][0]["pinned"],
             true
+        );
+        let g = ask(
+            &p,
+            json!({"app": "notes", "cmd": "glance", "name": "nothing"}),
+        );
+        assert_eq!(
+            (&g["note"]["name"], &g["note"]["lines"]),
+            (&json!("Party.md"), &json!([]))
         );
         // One that someone named themselves keeps its name
         fs::write(folder(&p).join("mine.txt"), "One").unwrap();
