@@ -24,6 +24,7 @@ Jordan's list, in the order we work on it. Nothing is merged before it has run o
 | Android apps | Android begins to start in our sandbox. Needs CONFIG_USERFAULTFD and our own image |
 | Fingerprint | Offline work done. The last step can't be undone and needs Jordan's yes |
 | eSIM, 5G, 4G and Wi-Fi calling | Not started; Lebara's network refuses 4G calling on this SIM |
-| Updates, backup, app store | Not started |
+| Updates and backup | Next. Today's updater (off on the phone) replaces only the screens, in Python, and trusts the download's own checksum. Wanted: one signed update for screens, programs and system, tried before it is kept, with the way back; and a backup of the person's own things |
+| App store | The installer and its menu are on the phone. A list of our own: not started |
 | Calculator, notes, calendar, photos, weather | Being built: `feat/mobile-everyday-apps`. Maps: not started |
 | Distance sensor, auto-rotate, GPS, NFC | Not started |
