@@ -46,3 +46,5 @@ Put these on the phone together:
 
         cargo test --manifest-path os/mobile/Cargo.toml -p osmund-notify      # uses a private dbus-daemon
         node os/mobile/tests/test-phone-notify.mjs <osmund-shell> <osmund-notify>     # SWAY=, PICTURES=, ONLY=
+
+The tests run apart from the desktop they are started on: a home and a runtime folder of their own, no screen, and a bus that can start nothing (`apart` and `privateBus` in `tests/lib/phone-rig.mjs`). They refuse to run on the real runtime folder. Keep it so: an app on an ordinary bus starts portals, and those work on whatever folder and screen the bus was started with.

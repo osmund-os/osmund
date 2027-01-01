@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { Phone, sleep, which } from "./lib/phone-rig.mjs";
+import { Phone, privateBus, sleep, which } from "./lib/phone-rig.mjs";
 
 const [shell, notify] = process.argv.slice(2, 4).map(p => path.resolve(p)), sway = process.env.SWAY || which("sway");
 if (!shell || !notify || !sway) { console.log("needs osmund-shell, osmund-notify and sway: skipped"); process.exit(0); }
@@ -30,12 +30,7 @@ const thread = (name, id, text, unread = 1, number = "+447700900123") => ({ key:
 
 async function start(style, opts = {}) {
   const dir = fs.mkdtempSync("/tmp/onb-");
-  const address = `unix:path=${dir}/bus`;
-  // No service files and nothing of this desktop's environment: an app on the usual session bus would start portals,
-  // and those look for the screen of whoever runs the test
-  fs.writeFileSync(dir + "/bus.conf", `<busconfig><type>session</type><listen>unix:path=${dir}/bus</listen><policy context="default"><allow send_destination="*"/><allow receive_sender="*"/><allow own="*"/></policy></busconfig>`);
-  const bus = spawn("dbus-daemon", [`--config-file=${dir}/bus.conf`, "--nofork", "--nopidfile"], { stdio: "ignore", env: { PATH: "/usr/bin:/bin", HOME: dir, XDG_RUNTIME_DIR: dir } });
-  for (let n = 0; !fs.existsSync(dir + "/bus"); n++) { if (n > 100) throw new Error("no bus"); await sleep(30); }
+  const bus = await privateBus(dir), address = bus.address;
   const p = await Phone.start(shell, sway, {
     style, probe: PROBE, ...opts,
     env: { DBUS_SESSION_BUS_ADDRESS: address, OSMUND_NOTIFY_PLAYER: "@DIR@/bin/player", OSMUND_NOTIFY_HELPER: "@DIR@/lib/notify", ...opts.env },
@@ -50,7 +45,7 @@ async function start(style, opts = {}) {
   p.played = () => { try { return fs.readFileSync(p.dir + "/played", "utf8").split("\n").length - 1; } catch { return 0; } };
   // A busy machine draws late
   p.shot = async what => { if (pictures) await sleep(900); if (pictures) p.picture(`${pictures}/${opts.name || style}-${what}.png`); };
-  p.over = () => { p.stop(); bus.kill("SIGKILL"); if (!process.env.KEEP) fs.rmSync(dir, { recursive: true, force: true }); };
+  p.over = () => { p.stop(); bus.stop(); if (!process.env.KEEP) fs.rmSync(dir, { recursive: true, force: true }); };
   p.node = id => p.tree().nodes.find(x => x.id === id);
   p.tapOn = async id => { await p.until(() => p.node(id), id + " is there"); const b = p.node(id); await p.finger.tap(b.x + b.w / 2, b.y + b.h / 2); };
   await p.until(() => p.see().loaded, "the service is up");

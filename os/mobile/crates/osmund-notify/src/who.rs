@@ -136,7 +136,7 @@ fn vouched(id: &str, exec: &str, family: &Family) -> bool {
         .into_iter()
         .collect();
     // An app in a box of its own is started by its full name
-    if words.iter().any(|w| *w == id) {
+    if words.contains(&id) {
         ours.push(id.to_lowercase());
     }
     let like = |a: &str, b: &str| {

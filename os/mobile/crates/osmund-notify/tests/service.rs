@@ -20,6 +20,18 @@ struct Phone {
     service: Option<Child>,
 }
 
+/// A folder of the test's own, which is its home and its runtime folder. Never the real one: whoever runs this may be
+/// at a desktop that is in use, and what is started there works on it.
+fn own() -> tempfile::TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    let real = dir.path().canonicalize().unwrap();
+    assert!(
+        !real.starts_with("/run"),
+        "refused: {real:?} is not a folder of the test's own"
+    );
+    dir
+}
+
 impl Drop for Phone {
     fn drop(&mut self) {
         for c in [Some(&mut self.bus), self.service.as_mut()]
@@ -46,7 +58,7 @@ fn until<T>(what: &str, mut f: impl FnMut() -> Option<T>) -> T {
 impl Phone {
     /// None where there is no D-Bus to test with.
     fn start() -> Option<Self> {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = own();
         // No service files and nothing of this desktop's environment: nothing can be started from this bus
         let at = dir.path().display();
         let conf = format!(
@@ -55,6 +67,9 @@ impl Phone {
         fs::write(dir.path().join("bus.conf"), conf).unwrap();
         let bus = Command::new("dbus-daemon")
             .env_clear()
+            .env("PATH", "/usr/bin:/bin")
+            .env("HOME", dir.path())
+            .env("XDG_RUNTIME_DIR", dir.path())
             .args(["--nofork", "--nopidfile"])
             .arg(format!("--config-file={at}/bus.conf"))
             .stdout(Stdio::null())
@@ -462,7 +477,7 @@ fn nobody_is_disturbed() {
 
 #[test]
 fn a_phone_without_a_bus_still_has_its_own() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = own();
     let mut c = Command::new(BIN)
         .arg("watch")
         .env_clear()

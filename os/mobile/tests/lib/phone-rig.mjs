@@ -4,11 +4,36 @@
 import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import net from "node:net";
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 export const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../../..");
 export const W = 480, H = 1040;
+
+// Whoever runs this may be at a desktop that is in use. A bus, an app or a compositor that is started with that desktop's
+// folder or screen works on it: a portal once took its documents away. So a test forgets where that is, before anything
+// starts, and nothing is started with an environment that still knows
+const LIVE = ["WAYLAND_DISPLAY", "WAYLAND_SOCKET", "DISPLAY", "HYPRLAND_INSTANCE_SIGNATURE", "SWAYSOCK", "I3SOCK", "DBUS_SESSION_BUS_ADDRESS", "DBUS_STARTER_ADDRESS"];
+for (const k of LIVE) delete process.env[k];
+const away = fs.mkdtempSync("/tmp/odmg-own-");                       // 0700
+process.env.XDG_RUNTIME_DIR = away;
+process.on("exit", () => fs.rmSync(away, { recursive: true, force: true }));
+export function apart(env) {
+  const run = env.XDG_RUNTIME_DIR ? fs.realpathSync(env.XDG_RUNTIME_DIR) : "";
+  if (!run || /^\/run(\/|$)/.test(run)) throw new Error("refused: XDG_RUNTIME_DIR has to be a folder of the test's own, and is " + (run || "not set"));
+  if (!env.HOME || fs.realpathSync(env.HOME) === fs.realpathSync(os.userInfo().homedir)) throw new Error("refused: HOME has to be the test's own");
+  if (/\/run\/user\//.test(env.DBUS_SESSION_BUS_ADDRESS || "")) throw new Error("refused: that is the desktop's own bus");
+  return env;
+}
+/** A bus that can start nothing: it has no service folders, so no app on it brings up a portal. */
+export async function privateBus(dir) {
+  const address = `unix:path=${dir}/bus`;
+  fs.writeFileSync(dir + "/bus.conf", `<busconfig><type>session</type><listen>${address}</listen><policy context="default"><allow send_destination="*"/><allow receive_sender="*"/><allow own="*"/></policy></busconfig>`);
+  const bus = spawn("dbus-daemon", [`--config-file=${dir}/bus.conf`, "--nofork", "--nopidfile"], { stdio: "ignore", env: apart({ PATH: "/usr/bin:/bin", HOME: dir, XDG_RUNTIME_DIR: dir }) });
+  for (let n = 0; !fs.existsSync(dir + "/bus"); n++) { if (n > 100) throw new Error("no bus"); await sleep(30); }
+  return { address, stop: () => bus.kill("SIGKILL") };
+}
 export const sleep = ms => new Promise(r => setTimeout(r, ms));
 export const which = name => (process.env.PATH || "").split(":").map(d => path.join(d, name)).find(f => fs.existsSync(f));
 
@@ -124,6 +149,7 @@ export class Phone {
       OSMUND_TELEPHONY_HELPER: p.lib + "/telephony", OSMUND_CLOCK_HELPER: p.lib + "/clock",
       WLR_BACKENDS: "headless", WLR_LIBINPUT_NO_DEVICES: "1", WLR_RENDERER: "pixman", DBUS_SESSION_BUS_ADDRESS: "unix:path=/nonexistent", ...opts.env };
     for (const k of Object.keys(p.env)) p.env[k] = p.env[k].replaceAll("@DIR@", dir);
+    apart(p.env);
     fs.writeFileSync(dir + "/sway.conf", `output HEADLESS-1 mode ${W * 3}x${(opts.high || H) * 3} scale 3\noutput HEADLESS-1 bg #305030 solid_color\nxwayland disable\ndefault_border none\n`);
     p.run(sway, ["-c", dir + "/sway.conf"], "sway.log");
     const found = re => fs.readdirSync(dir).find(f => re.test(f));
@@ -215,6 +241,8 @@ export class Phone {
   }
   stop() {
     for (const c of this.up.reverse()) c.kill("SIGKILL");
+    // What the shell had started goes too: it is known by its folder
+    for (const q of fs.readdirSync("/proc").filter(q => /^\d+$/.test(q) && Number(q) !== process.pid)) try { if (fs.readFileSync(`/proc/${q}/environ`, "utf8").split("\0").includes("XDG_RUNTIME_DIR=" + this.dir)) process.kill(Number(q), "SIGKILL"); } catch {}
     if (!process.env.KEEP) fs.rmSync(this.dir, { recursive: true, force: true });
   }
 }
