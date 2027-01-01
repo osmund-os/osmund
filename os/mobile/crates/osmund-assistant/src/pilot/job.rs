@@ -1,6 +1,8 @@
 //! One task from start to end.
 
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use super::act::{self, Act, Scale, Target, Way};
@@ -90,6 +92,17 @@ type Go<T> = std::result::Result<T, Halt>;
 
 fn broken(e: &std::io::Error) -> Problem {
     Problem(format!("The screen can't be used: {e}"))
+}
+
+/// Whether apps may be used at all now.
+fn free(w: &Where) -> Result<()> {
+    if w.locked {
+        said(UNLOCK_FIRST)
+    } else if w.busy.is_empty() {
+        Ok(())
+    } else {
+        said("There is a call or an alarm, so I stopped here")
+    }
 }
 
 /// Where things are. A shell that is busy drawing is asked again; until it answers nothing is done.
@@ -205,6 +218,21 @@ impl Job<'_> {
                     }
                 ),
             );
+            // Not while the person has the phone: what they do there isn't for the AI
+            match self.theirs_first() {
+                Ok(()) => {}
+                Err(Halt::Theirs(why)) => {
+                    if !self.give(&why) {
+                        return said(STOPPED);
+                    }
+                    self.look(false)?;
+                    news.screen = self.tell();
+                    news.picture = None;
+                    self.t.host.sign(&format!("Asking {who}"));
+                }
+                Err(Halt::Over(e)) => return Err(e),
+                Err(Halt::Problem(p)) => return said(p),
+            }
             let (turn, had) = self.ask_ai(brain, news)?;
             if turn.wants.is_empty() {
                 return Ok(End {
@@ -239,23 +267,30 @@ impl Job<'_> {
         // Its own stop, as a call ends the waiting too and not only the person's Stop
         let stops = Stops::default();
         let work = stops.begin();
+        // A call or the lock. The shell may be slow to say, and a finger must not wait for that either
+        let (shell, over, done) = (self.t.shell, Mutex::new(None), AtomicBool::new(false));
         std::thread::scope(|s| {
             let asked = s.spawn(|| brain.next(news, &work));
+            s.spawn(|| {
+                while !done.load(Ordering::SeqCst) {
+                    std::thread::sleep(Duration::from_millis(500));
+                    let Ok(w) = shell.whereabouts() else { continue };
+                    if let Err(e) = free(&w) {
+                        *over.lock().unwrap_or_else(PoisonError::into_inner) = Some(e);
+                        return;
+                    }
+                }
+            });
             let mut had = false;
-            let mut looked = Instant::now();
             let watched = loop {
                 if asked.is_finished() {
                     break Ok(());
                 }
                 std::thread::sleep(Duration::from_millis(60));
-                // Where things are is a question for the shell, so that is asked less often
-                let now = if looked.elapsed() > Duration::from_millis(400) {
-                    looked = Instant::now();
-                    self.theirs_first()
-                } else {
-                    self.taken()
-                };
-                match now {
+                if let Some(e) = over.lock().unwrap_or_else(PoisonError::into_inner).take() {
+                    break Err(e);
+                }
+                match self.taken() {
                     Ok(()) => {}
                     Err(Halt::Theirs(why)) => {
                         had = true;
@@ -270,6 +305,7 @@ impl Job<'_> {
                     Err(Halt::Problem(p)) => break Err(Problem(p)),
                 }
             };
+            done.store(true, Ordering::SeqCst);
             if watched.is_err() {
                 stops.stop();
             }
@@ -404,12 +440,7 @@ impl Job<'_> {
                 return said(STOPPED);
             }
             let w = patiently(self.t)?;
-            if w.locked {
-                return said(UNLOCK_FIRST);
-            }
-            if !w.busy.is_empty() {
-                return said("There is a call or an alarm, so I stopped here");
-            }
+            free(&w)?;
             if !w.sheet {
                 return Ok(w);
             }
@@ -866,6 +897,17 @@ impl Job<'_> {
         Some(look.unwrap_or_else(There::unknown))
     }
 
+    /// Whether the page holds what the card said. A busy phone may not get to read all of it at once, so a
+    /// difference counts only when it stays.
+    fn still_there(&mut self, deed: &Deed, said: &Option<There>) -> bool {
+        (0..3).any(|n| {
+            if n > 0 {
+                std::thread::sleep(Duration::from_millis(300));
+            }
+            self.there(deed) == *said
+        })
+    }
+
     fn clear(&mut self, deed: Deed) -> Go<Cleared> {
         let asks = {
             let s = Scene {
@@ -936,7 +978,7 @@ impl Job<'_> {
             r => {
                 let cleared = r?;
                 // The yes was to what the card said. A page may have put something else in meanwhile
-                if there.is_some() && self.there(cleared.deed()) != there {
+                if there.is_some() && !self.still_there(cleared.deed(), &there) {
                     return Err(Halt::Problem(
                         "What is filled in on the page changed after the user said yes, so nothing was pressed".into(),
                     ));

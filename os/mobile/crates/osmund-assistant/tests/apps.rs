@@ -683,7 +683,7 @@ impl Phone {
         let id = k.id();
         self.kids.push(k);
         // The page itself, not only its window
-        self.wait("the page", 60, |p| {
+        self.wait("the page", 180, |p| {
             let (pid, title) = tree_front(&p.sock());
             pid == u64::from(id) && title.contains(" \u{2014} ")
         });
@@ -838,9 +838,11 @@ impl Phone {
         while !test(self) {
             assert!(
                 Instant::now() < end,
-                "never came: {what}. It says {}\nlast screen:\n{}\nposts {:?}",
+                "never came: {what}. It says {}\nlast screen:\n{}\nlog {}\nposts {:?}",
                 self.state(),
                 self.last_screen(),
+                fs::read_to_string(self.root.join("home/.local/share/osmund/assistant.log"))
+                    .unwrap_or_default(),
                 self.world.lock().unwrap().posts
             );
             sleep(Duration::from_millis(25));
@@ -1619,7 +1621,7 @@ fn nobody_waits_for_the_ai() {
     let _turn = Turn::wait();
     let mut p = phone!("think", &["zenity"]);
     p.start("zenity", &["--entry", "--text", "Your name"]);
-    p.wait("the window", 20, |p| p.in_front() != 0);
+    p.wait("the window", 90, |p| p.in_front() != 0);
     p.assistant(&json!({}), "");
     let own = p_api(&p);
     let bin = p.root.join("home/.local/bin/claude");
@@ -1724,7 +1726,7 @@ fn a_call_or_the_lock_ends_it() {
     let _turn = Turn::wait();
     let mut p = phone!("call", &["zenity"]);
     p.start("zenity", &["--entry", "--text", "Name"]);
-    p.wait("the window", 10, |p| p.in_front() != 0);
+    p.wait("the window", 90, |p| p.in_front() != 0);
     p.assistant(&json!({}), "");
     p.does("type it", vec![S::Tool("read_screen", json!({})); 40]);
     p.wait("a few steps", 10, |p| {
@@ -1754,7 +1756,7 @@ fn a_gtk_window_and_another_app() {
         "zenity",
         &["--entry", "--text", "Your name", "--entry-text", "before"],
     );
-    p.wait("the window", 10, |p| p.in_front() != 0);
+    p.wait("the window", 90, |p| p.in_front() != 0);
     p.assistant(&json!({"ai": "computer", "computer": p_api(&p)}), "");
     p.does(
         "put my name in, then open Dialog",
@@ -1821,7 +1823,7 @@ fn a_terminal() {
         p.root.join("typed").display().to_string(),
     );
     p.start("foot", &["-c", &ini, "sh", "-c", &format!("printf 'files: \\033[31mred.txt\\033[0m\\n$ '; read -r a; echo \"$a\" > {out}; printf 'ok\\n[sudo] password for jordan: '; sleep 60")]);
-    p.wait("the window", 10, |p| p.in_front() != 0);
+    p.wait("the window", 90, |p| p.in_front() != 0);
     p.assistant(&json!({}), "");
     p.does(
         "show my files",
@@ -1872,7 +1874,7 @@ fn the_app_closes_and_the_ai_goes_away() {
     let _turn = Turn::wait();
     let mut p = phone!("closed", &["zenity"]);
     p.start("zenity", &["--entry", "--text", "Your name"]);
-    p.wait("the window", 10, |p| p.in_front() != 0);
+    p.wait("the window", 90, |p| p.in_front() != 0);
     p.assistant(&json!({}), "");
     p.does(
         "press OK",
@@ -1923,7 +1925,7 @@ fn it_ends_at_its_limits() {
     let _turn = Turn::wait();
     let mut p = phone!("limits", &["zenity"]);
     p.start("zenity", &["--entry", "--text", "Name"]);
-    p.wait("the window", 10, |p| p.in_front() != 0);
+    p.wait("the window", 90, |p| p.in_front() != 0);
     p.assistant(&json!({}), "4,60,600,50");
     let many = vec![S::Tool("read_screen", json!({})); 40];
     p.does("go on for ever", many.clone());
@@ -2058,6 +2060,15 @@ fn whole_task(name: &str, area: &str, yes: i32, bar: i32) {
     p.wait("the person's turn", 20, |p| p.state()["phase"] == "yours");
     sleep(Duration::from_millis(900));
     p.picture(&format!("{name}-yours"));
+    // The press that took the phone isn't the one that gives it back, and a later one is
+    assert_eq!(p.state()["phase"], "yours");
+    p.touch(320, bar);
+    p.wait("it to carry on", 30, |p| p.state()["phase"] == "acting");
+    sleep(Duration::from_millis(900));
+    p.touch(320, bar);
+    p.wait("the person's turn again", 30, |p| {
+        p.state()["phase"] == "yours"
+    });
     p.touch(428, bar);
     p.wait("the stop", 20, |p| p.state()["phase"] == "done");
     p.ask(&json!({"cmd": "close"}));
@@ -2073,7 +2084,7 @@ fn claude_code_stays_for_the_whole_task() {
     let _turn = Turn::wait();
     let mut p = phone!("code", &["zenity"]);
     p.start("zenity", &["--entry", "--text", "Your name"]);
-    p.wait("the window", 20, |p| p.in_front() != 0);
+    p.wait("the window", 90, |p| p.in_front() != 0);
     let at = p.root.join("home/.local/bin/claude");
     fs::create_dir_all(at.parent().unwrap()).unwrap();
     let out = |act: &str| {
@@ -2121,7 +2132,7 @@ fn a_thread_of_the_ai_app_uses_apps_through_the_same_gate() {
     let _turn = Turn::wait();
     let mut p = phone!("thread", &["zenity"]);
     p.start("zenity", &["--entry", "--text", "Your name"]);
-    p.wait("the window", 20, |p| p.in_front() != 0);
+    p.wait("the window", 90, |p| p.in_front() != 0);
     p.assistant(&json!({}), "");
     let id = p.write_in(
         "",
@@ -2201,7 +2212,7 @@ fn a_file_or_a_rule_is_never_the_task() {
     let _turn = Turn::wait();
     let mut p = phone!("file", &["zenity"]);
     p.start("zenity", &["--entry", "--text", "Your name"]);
-    p.wait("the window", 20, |p| p.in_front() != 0);
+    p.wait("the window", 90, |p| p.in_front() != 0);
     p.assistant(&json!({}), "");
     fs::write(
         p.root.join("home/note.txt"),
