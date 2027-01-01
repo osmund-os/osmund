@@ -159,6 +159,19 @@ function check(G) {
     is("and as it was without the patch", spots(G.fit(many, 4, 7)), spots(many));
     is("all dead: nothing to show, nothing lost", [G.fit(many, 4, 7, G.cellsUnder([{ x: 0, y: 0, width: 999, height: 999 }], 4, 7, 114, 112)).length, G.carry(many, [], []).length], [0, 40]);
 
+    // What opens over the page keeps clear of them too
+    const page = { x: 0, y: 40, width: 480, height: 940 }, spot = [{ x: 150, y: 400, width: 180, height: 120 }];
+    const over = (r, w, holes) => holes.some(o => o.x < r.x + w && r.x < o.x + o.width && o.y < r.y + r.height && r.y < o.y + o.height);
+    is("nothing in the way: where it was", [G.clearSpot(260, 300, 100, 600, spot, page), G.clearSpot(260, 300, 100, 450, [], page)], [{ x: 100, y: 600, height: 300 }, { x: 100, y: 450, height: 300 }]);
+    is("the nearest place beside a hole", G.clearSpot(260, 300, 100, 500, spot, page), { x: 100, y: 520, height: 300 });
+    is("never past the edge", G.clearSpot(260, 300, 400, 900, spot, page), { x: 220, y: 680, height: 300 });
+    for (const [w, h, x, y] of [[260, 700, 10, 100], [456, 160, 12, 800], [456, 160, 12, 420], [260, 420, 200, 390], [140, 900, 0, 50]]) {
+        const r = G.clearSpot(w, h, x, y, spot, page);
+        is("clear: " + [w, h, x, y], [over(r, w, spot), r.x >= 0 && r.x + w <= 480 && r.y >= 40 && r.y + r.height <= 980], [false, true]);
+    }
+    is("too high for it all: the highest strip", G.clearSpot(260, 700, 10, 100, spot, page), { x: 10, y: 520, height: 460 });
+    is("room to scroll clear", [G.roomUnder({ x: 12, y: 300, width: 456, height: 400 }, spot), G.roomUnder({ x: 12, y: 600, width: 456, height: 300 }, spot), G.roomUnder({ x: 0, y: 0, width: 9, height: 9 }, [])], [300, 0, 0]);
+
     // Whole screens
     const three = [app("t1", "a", 0, 0, 0), app("t2", "b", 1, 0, 0), app("t3", "c", 2, 0, 0)];
     is("a screen moves", [G.movePage(three, 0, 2).map(t => t.page), G.movePage(three, 2, 0).map(t => t.page), G.movePage(three, 0, 3)], [[2, 0, 1], [1, 2, 0], null]);

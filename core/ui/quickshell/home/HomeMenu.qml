@@ -88,15 +88,19 @@ Item {
     Rectangle {
         id: list
         width: Math.min(menu.width - Theme.space4, Theme.phone ? 260 : 220)
-        height: Math.min(rowsCol.height + Theme.space2, menu.height - menu.home.overTop - menu.home.overBottom - 2 * Theme.space2)
-        x: Math.max(Theme.space2, Math.min(menu.width - width - Theme.space2, menu.spotX - width / 2))
+        // Clear of dead patches too; when it's too high for that it scrolls
+        readonly property int want: Math.min(rowsCol.height + Theme.space2, menu.home.pageArea.height)
+        readonly property var spot: Rules.clearSpot(list.width, list.want, Math.max(Theme.space2, Math.min(menu.width - width - Theme.space2, menu.spotX - width / 2)), list.bestY, menu.home.pageHoles, { x: Theme.space2, y: menu.home.pageArea.y, width: menu.width - 2 * Theme.space2, height: menu.home.pageArea.height })
+        height: list.spot.height
+        x: list.spot.x
+        y: list.spot.y
         // Under a tile, above it when there is no room, and clear of its handles either way
         readonly property var tile: menu.key !== "" && !menu.inDock ? menu.item : null
         readonly property int knob: Theme.phone ? 22 : 10
-        readonly property int lowest: menu.height - menu.home.overBottom - height - Theme.space2
+        readonly property int lowest: menu.height - menu.home.overBottom - list.want - Theme.space2
         readonly property int under: list.tile ? menu.home.pageY + menu.home.topY + (list.tile.y + list.tile.h) * menu.home.cellHigh + list.knob : menu.spotY + Theme.space3
-        readonly property int above: list.tile ? menu.home.pageY + menu.home.topY + list.tile.y * menu.home.cellHigh - list.knob - height : list.lowest
-        y: Math.max(menu.home.overTop + Theme.space2, list.under <= list.lowest ? list.under : list.tile && list.above >= menu.home.overTop ? list.above : list.lowest)
+        readonly property int above: list.tile ? menu.home.pageY + menu.home.topY + list.tile.y * menu.home.cellHigh - list.knob - list.want : list.lowest
+        readonly property int bestY: Math.max(menu.home.overTop + Theme.space2, list.under <= list.lowest ? list.under : list.tile && list.above >= menu.home.overTop ? list.above : list.lowest)
         radius: Theme.menuRadius(Theme.radiusLg)
         color: Theme.sheetBg
         border.width: 1

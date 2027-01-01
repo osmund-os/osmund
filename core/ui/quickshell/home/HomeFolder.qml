@@ -49,7 +49,8 @@ Item {
             anchors.fill: parent
             anchors.margins: Theme.pad
             anchors.topMargin: Theme.pad + name.height + Theme.space3
-            contentHeight: all.height
+            // Behind a dead patch the last row can still be pulled clear of it
+            contentHeight: all.height + Rules.roomUnder({ x: card.x + scroll.x, y: card.y + scroll.y, width: scroll.width, height: scroll.height }, sheet.home.pageHoles)
             boundsBehavior: Flickable.StopAtBounds
             clip: true
             Grid {

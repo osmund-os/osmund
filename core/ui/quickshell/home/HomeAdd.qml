@@ -1,6 +1,7 @@
 import QtQuick
 import qs.controls
 import qs.theme
+import "GridModel.js" as Rules
 import "Widgets.js" as Widgets
 
 // What can go on home: every widget, and the apps that aren't there yet.
@@ -35,6 +36,7 @@ Item {
     Rectangle { anchors.fill: parent; color: Theme.scrim }
     MouseArea { anchors.fill: parent; onClicked: sheet.close() }
     Rectangle {
+        id: card
         anchors.horizontalCenter: parent.horizontalCenter
         anchors.bottom: parent.bottom
         anchors.bottomMargin: sheet.home.overBottom + Theme.space3
@@ -56,7 +58,7 @@ Item {
             anchors.margins: Theme.pad
             anchors.topMargin: Theme.pad + field.height + Theme.space2
             anchors.bottomMargin: Theme.pad + foot.height + Theme.space2
-            contentHeight: col.height
+            contentHeight: col.height + Rules.roomUnder({ x: card.x + scroll.x, y: card.y + scroll.y, width: scroll.width, height: scroll.height }, sheet.home.pageHoles)
             clip: true
             Column {
                 id: col
