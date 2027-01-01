@@ -165,7 +165,7 @@ mod tests {
         let mut x = -20.0_f32;
         while x < 20.0 {
             assert!((exp(x) / x.exp() - 1.0).abs() < 1e-6, "exp {x}");
-            let (x, d) = (x, f64::from(x));
+            let d = f64::from(x);
             let near = |got: f32, want: f64| {
                 assert!(
                     (f64::from(got) - want).abs() < 2e-6 * (1.0 + d.abs()),
