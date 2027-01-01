@@ -190,6 +190,27 @@ async function underButton(shell, sway, id) {
   assert.ok(n.x >= x + w || n.x + n.w <= x || n.y >= y + h || n.y + n.h <= y, `${id} at ${n.x},${n.y} ${n.w}x${n.h} is clear of the spot at ${x},${y}`);
 }
 
+// A shape as a finger paints it, of many pieces: black in its own form, and no tap goes through anywhere on it
+async function shape(shell, sway) {
+  const steps = Array.from({ length: 14 }, (_, i) => [150 + 6 * i, 420 + 10 * i, 90, 10]);
+  const p = await Phone.start(shell, sway, { safe: file(steps) });
+  try {
+    p.tools();
+    p.call("go", "settings");
+    const covers = await settled(() => {
+      const c = p.tree().nodes.filter(n => n.id === "dead-zone-patch");
+      assert.ok(c.length > 0 && c.length <= 8, "a few pieces take the taps: " + c.length);
+      for (const [x, y, w, h] of steps) for (const [px, py] of [[x + 1, y + 1], [x + w - 2, y + h - 2], [x + w / 2, y + h / 2]])
+        assert.ok(c.some(n => px >= n.x && px < n.x + n.w && py >= n.y && py < n.y + n.h), `${px},${py} takes no tap`);
+      return c;
+    });
+    assert.ok(covers.every(n => n.w <= 110), "and no more than about its own width: " + covers.map(n => n.w));
+    for (const s of steps) assert.equal(p.lit(s), 0, "black where it was painted");
+    const was = p.call("at");
+    for (const [x, y, w, h] of [steps[0], steps[6], steps[13]]) { await p.finger.tap(x + w / 2, y + h / 2); await sleep(120); assert.equal(p.call("at"), was, "a tap on it does nothing"); }
+  } finally { p.stop(); }
+}
+
 // One dead pixel, an upright line and a fine stroke: put down with a finger, then to the point with the buttons
 async function fine(shell, sway) {
   const p = await Phone.start(shell, sway, {});
@@ -364,10 +385,10 @@ if (!shell || !sway || !which("grim") || !which("foot")) {
   console.log("SKIP: the damaged screen needs sway, grim, foot and osmund-shell");
 } else if (process.env.PART) {
   const [style, name] = process.env.PART.split("/");
-  await (style === "below" ? patchBelow(shell, sway) : style === "button" ? underButton(shell, sway, name) : name === "patch" ? patched(shell, sway, style) : style === "fine" ? fine(shell, sway) : style === "marking" ? marking(shell, sway) : style === "broken" ? broken(shell, sway) : places(shell, sway, style, name));
+  await (style === "below" ? patchBelow(shell, sway) : style === "button" ? underButton(shell, sway, name) : name === "patch" ? patched(shell, sway, style) : style === "shape" ? shape(shell, sway) : style === "fine" ? fine(shell, sway) : style === "marking" ? marking(shell, sway) : style === "broken" ? broken(shell, sway) : places(shell, sway, style, name));
   console.log("OK: " + process.env.PART);
 } else {
-  const parts = ["marking/", "fine/", "broken/", "below/", ...Object.keys(BUTTONS).map(id => "button/" + id), ...STYLES.flatMap(s => [...Object.keys(AREAS), "patch"].map(a => s + "/" + a))].filter(p => !process.env.ONLY || p.startsWith(process.env.ONLY));
+  const parts = ["marking/", "fine/", "shape/", "broken/", "below/", ...Object.keys(BUTTONS).map(id => "button/" + id), ...STYLES.flatMap(s => [...Object.keys(AREAS), "patch"].map(a => s + "/" + a))].filter(p => !process.env.ONLY || p.startsWith(process.env.ONLY));
   let failed = 0;
   // Each has its own compositor and home, so a few run side by side
   const up = new Set();

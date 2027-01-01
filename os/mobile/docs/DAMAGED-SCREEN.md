@@ -7,7 +7,7 @@ Settings, Display, "Damaged screen". You mark what is broken, and the phone live
 - **Mark the damaged part** opens a page in one colour. Six test colours help to see the fault, and "Find" moves a white band slowly over black, down and then across. Paint the fault with a finger, in four sizes from fine to wide, or choose a half, a side, or "One-handed: lower half".
 - **One dead pixel** has its own tool: touch near it, then move the point onto it with Left, Up, Down and Right, one step at a time. Size goes down to 2 points.
 - **A thin line**, across or up and down, works the same way: touch where it is, then move it until it is covered.
-- **What to lose:** "Just what is marked" keeps the rest of the screen. "All beside the good part" uses only the largest clean part; the page suggests it when a quarter or more is marked.
+- **What to lose:** "Just what is marked" keeps the rest of the screen. "Only use the good part" uses the largest clean part; the page suggests it when a quarter or more is marked.
 - **Try it** shows the result for 15 seconds. Without "Keep it", everything goes back.
 - On the page, volume up is Try it, volume down moves the controls to the other end, and the power button cancels. In the 15 seconds, either volume button keeps it and the power button takes it back.
 - **On and off** in one press: "Damaged screen" in the pull-down, or a side button set to "Use the good half" in Settings, Buttons. Holding both volume buttons for a second does the same, without having to see anything. All of these work on the lock screen. With nothing marked yet it uses the top half.
@@ -24,7 +24,7 @@ Settings, Display, "Damaged screen". You mark what is broken, and the phone live
 
 ## Limits
 
-- An app can't be told about a mark: with "Just what is marked" it crosses the app. Choose "All beside the good part" for that.
+- An app can't be told about a mark: with "Just what is marked" it crosses the app. Choose "Only use the good part" for that.
 - A line in the middle third doesn't move whole pages, only the clock, calls, alarms, the PIN pad and small windows. Lists can be scrolled past it.
 - First-time setup and the camera program's own picture don't use any of this.
 

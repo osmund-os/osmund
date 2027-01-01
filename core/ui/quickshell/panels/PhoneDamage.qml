@@ -163,7 +163,9 @@ Scope {
         for (let i = 0; i < 8; i++) {
             const from = Math.floor(piece.round.y + i * tall), to = Math.floor(piece.round.y + (i + 1) * tall), here = piece.rects.filter(r => r.y < to && r.y + r.height > from);
             if (here.length === 0 || to <= from) continue;
-            const x = Math.min.apply(null, here.map(r => r.x)), x1 = Math.max.apply(null, here.map(r => r.x + r.width));
+            // Not Math.min.apply: osmund-shell gives undefined for it, and then far too much beside the patch takes no tap
+            let x = here[0].x, x1 = x;
+            for (let k = 0; k < here.length; k++) { x = Math.min(x, here[k].x); x1 = Math.max(x1, here[k].x + here[k].width); }
             out.push({ x: x, y: from, width: x1 - x, height: to - from });
         }
         return out;
@@ -232,8 +234,8 @@ Scope {
                 y: 14
                 width: parent.width - 32
                 spacing: 6
-                Text { width: parent.width; text: "Is everything in the good part?"; color: Theme.c.fg; font.family: Theme.font; font.pixelSize: Theme.textLg; font.weight: Font.Bold; elide: Text.ElideRight }
-                Text { width: parent.width; height: 60; wrapMode: Text.WordWrap; maximumLineCount: 3; text: "It goes back in " + damage.seconds + (damage.seconds === 1 ? " second" : " seconds") + ". The volume buttons keep it too, and the power button takes it back."; color: Theme.c.muted; font.family: Theme.font; font.pixelSize: Theme.textMd }
+                Text { width: parent.width; text: "Is the damage covered?"; color: Theme.c.fg; font.family: Theme.font; font.pixelSize: Theme.textLg; font.weight: Font.Bold; elide: Text.ElideRight }
+                Text { width: parent.width; height: 60; wrapMode: Text.WordWrap; maximumLineCount: 3; text: "And can you reach everything? It goes back in " + damage.seconds + (damage.seconds === 1 ? " second" : " seconds") + ". The volume buttons keep it too, and the power button takes it back."; color: Theme.c.muted; font.family: Theme.font; font.pixelSize: Theme.textMd }
             }
             ObButton { semanticId: "damage-no"; x: 16; anchors.bottom: parent.bottom; anchors.bottomMargin: 14; width: Math.floor((parent.width - 44) / 2); height: Theme.controlH; text: "Take it back"; onClicked: damage.no() }
             ObButton { semanticId: "damage-yes"; anchors.right: parent.right; anchors.rightMargin: 16; anchors.bottom: parent.bottom; anchors.bottomMargin: 14; width: Math.floor((parent.width - 44) / 2); height: Theme.controlH; kind: "primary"; text: "Keep it"; onClicked: damage.yes() }

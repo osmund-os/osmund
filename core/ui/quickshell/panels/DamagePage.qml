@@ -294,7 +294,7 @@ Item {
                 visible: !page.empty && !page.finding
                 name: "Lose"
                 width: parent.width
-                options: [ { id: "clear", name: "Just what is marked" }, { id: "beside", name: "All beside the good part" } ]
+                options: [ { id: "clear", name: "Just what is marked" }, { id: "beside", name: "Only use the good part" } ]
                 chosen: page.choice
                 onPicked: id => { page.choice = id; page.weigh(); }
             }
