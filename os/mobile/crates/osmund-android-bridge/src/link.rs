@@ -120,6 +120,10 @@ pub enum FromApp {
     Busy {
         why: String,
     },
+    /// Something to write in is waiting for text, or no longer.
+    Typing {
+        on: bool,
+    },
     Closed,
 }
 
@@ -198,6 +202,7 @@ impl FromApp {
             6 => Self::Frozen { frozen: f.flag()? },
             7 => Self::Busy { why: f.text()? },
             8 => Self::Closed,
+            9 => Self::Typing { on: f.flag()? },
             _ => return Err(bad("unknown message")),
         };
         f.end()?;
@@ -229,6 +234,7 @@ impl FromApp {
             Self::Frozen { frozen } => p.u8(6).u8(*frozen as u8),
             Self::Busy { why } => p.u8(7).text(why),
             Self::Closed => p.u8(8),
+            Self::Typing { on } => p.u8(9).u8(*on as u8),
         };
         post(to, &p.0, &fds)
     }

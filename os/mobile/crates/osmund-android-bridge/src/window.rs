@@ -1,6 +1,7 @@
 //! One Android app as one window. One process each, because the phone's list of open apps, its
 //! switcher and its freezer all go by process.
 
+use crate::keys::Keyboard;
 use crate::link::{self, FromApp, Reader, ToApp, Touch};
 use crate::wayland::{Display, Event, Request, Words};
 use osmund_android_sandbox::sys;
@@ -27,7 +28,7 @@ const FREEZE_WAIT: Duration = Duration::from_secs(2);
 const CLOSE_WAIT: Duration = Duration::from_secs(3);
 
 enum Said {
-    Compositor(Result<Option<Event>>),
+    Compositor(Result<Option<Event>>, Vec<OwnedFd>),
     App(Result<Option<FromApp>>),
     /// The phone's session asks something, and waits on this socket.
     Phone(String, UnixStream),
@@ -44,6 +45,8 @@ enum Thing {
     Toplevel,
     Touch,
     Pointer,
+    Keyboard,
+    Writing,
     NextFrame,
     /// A buffer of the app's, by the app's number for it.
     Buffer(u32),
@@ -85,6 +88,15 @@ struct Window {
     pointer: (i32, i32),
     pressed: bool,
     busy: String,
+    seat: u32,
+    /// The compositor's part for typing, if it has one, and where text goes now.
+    typing: u32,
+    text: u32,
+    entered: bool,
+    wants_text: bool,
+    writing: bool,
+    keys: Keyboard,
+    fds: Vec<OwnedFd>,
     waiting: Vec<(Wait, UnixStream, Instant)>,
     closing: Option<Instant>,
 }
@@ -142,7 +154,8 @@ pub fn run(app: UnixStream) -> Result<()> {
     std::thread::spawn(move || loop {
         let e = events.next_event();
         let last = !matches!(e, Ok(Some(_)));
-        if t.send(Said::Compositor(e)).is_err() || last {
+        let fds = events.descriptors();
+        if t.send(Said::Compositor(e, fds)).is_err() || last {
             return;
         }
     });
@@ -155,10 +168,11 @@ pub fn run(app: UnixStream) -> Result<()> {
                 t.saturating_duration_since(Instant::now())
             });
             match said.recv_timeout(wait) {
-                Ok(Said::Compositor(e)) => match e? {
-                    Some(e) => w.heard(e)?,
-                    None => return Ok(()),
-                },
+                Ok(Said::Compositor(e, fds)) => {
+                    w.fds.extend(fds);
+                    let Some(e) = e? else { return Ok(()) };
+                    w.heard(e)?;
+                }
                 Ok(Said::App(m)) => match m? {
                     None | Some(FromApp::Closed) => return Ok(()),
                     Some(m) => w.app_said(m)?,
@@ -173,6 +187,7 @@ pub fn run(app: UnixStream) -> Result<()> {
             }
             if w.surface == 0 && w.ready() {
                 w.show(&package, &label);
+                w.write();
                 // The app is heard only from now on, when there is something to draw on
                 if let Some((mut r, t)) = reader.take() {
                     std::thread::spawn(move || loop {
@@ -218,6 +233,14 @@ impl Window {
             pointer: (0, 0),
             pressed: false,
             busy: String::new(),
+            seat: 0,
+            typing: 0,
+            text: 0,
+            entered: false,
+            wants_text: false,
+            writing: false,
+            keys: Keyboard::default(),
+            fds: vec![],
             waiting: vec![],
             closing: None,
         }
@@ -325,6 +348,8 @@ impl Window {
                 }
             }
             (Thing::Start, 0) => self.display.ask(Request::new(e.object, 0)),
+            (Thing::Keyboard, code) => self.keyed(code, f)?,
+            (Thing::Writing, code) => self.written(code, f)?,
             (Thing::Touch, code) => self.touched(code, f)?,
             (Thing::Pointer, code) => self.pointed(code, f)?,
             _ => {}
@@ -338,6 +363,7 @@ impl Window {
             "wl_shm" => (Some(Thing::Shm), 1),
             "xdg_wm_base" => (Some(Thing::Base), 1),
             "wl_seat" => (Some(Thing::Seat), 5),
+            "zwp_text_input_manager_v3" => (None, 1),
             _ => return,
         };
         let version = version.min(most);
@@ -356,6 +382,8 @@ impl Window {
             "wl_compositor" => self.compositor = id,
             "wl_shm" => self.shm = id,
             "xdg_wm_base" => self.base = id,
+            "wl_seat" => self.seat = id,
+            "zwp_text_input_manager_v3" => self.typing = id,
             _ => {}
         }
     }
@@ -363,7 +391,11 @@ impl Window {
     /// Fingers and mice come and go. When the last one goes, what we had is dead, and a new one has
     /// to be asked for when they return.
     fn seat(&mut self, seat: u32, can: u32) {
-        for (bit, thing, get, release) in [(1, Thing::Pointer, 0, 1), (4, Thing::Touch, 2, 0)] {
+        for (bit, thing, get, release) in [
+            (1, Thing::Pointer, 0, 1),
+            (2, Thing::Keyboard, 1, 0),
+            (4, Thing::Touch, 2, 0),
+        ] {
             let have = self
                 .things
                 .iter()
@@ -380,6 +412,79 @@ impl Window {
                 }
                 _ => {}
             }
+        }
+    }
+
+    fn keyed(&mut self, code: u16, mut f: Words) -> Result<()> {
+        match code {
+            0 => {
+                let (kind, size) = (f.u32()?, f.u32()?);
+                if self.fds.is_empty() {
+                    return Err(wrong("a keyboard without its description"));
+                }
+                let from = fs::File::from(self.fds.remove(0));
+                let mut b = vec![0; size.min(1 << 20) as usize];
+                if kind == 1 && from.read_exact_at(&mut b, 0).is_ok() {
+                    self.keys = Keyboard::read(&String::from_utf8_lossy(&b));
+                }
+            }
+            3 => {
+                f.u32()?;
+                f.u32()?;
+                if let Some(m) = self.keys.press(f.u32()?, f.u32()? != 0) {
+                    m.send(&self.app)?;
+                }
+            }
+            4 => {
+                f.u32()?;
+                let (pressed, latched, locked) = (f.u32()?, f.u32()?, f.u32()?);
+                self.keys.held(pressed | latched, locked);
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
+    /// From the phone's keyboard: whole pieces of text, or "remove so much before the cursor".
+    fn written(&mut self, code: u16, mut f: Words) -> Result<()> {
+        match code {
+            0 | 1 => {
+                self.entered = code == 0;
+                // Leaving switches it off by itself
+                self.writing &= self.entered;
+                self.write();
+            }
+            3 => {
+                let text = f.text()?;
+                if !text.is_empty() {
+                    ToApp::Text { text }.send(&self.app)?;
+                }
+            }
+            4 => {
+                for _ in 0..f.u32()?.min(1000) {
+                    for down in [true, false] {
+                        ToApp::Key { code: 67, down }.send(&self.app)?;
+                    }
+                }
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
+    /// Brings the phone's keyboard up or away, as the app wants.
+    fn write(&mut self) {
+        if self.text == 0 && self.typing != 0 && self.seat != 0 {
+            self.text = self.make(Thing::Writing);
+            let r = Request::new(self.typing, 1).u32(self.text).u32(self.seat);
+            self.display.ask(r);
+        }
+        let on = self.wants_text && self.entered;
+        if self.text != 0 && on != self.writing {
+            self.writing = on;
+            self.display
+                .ask(Request::new(self.text, if on { 1 } else { 2 }));
+            self.display.ask(Request::new(self.text, 7));
         }
     }
 
@@ -513,6 +618,10 @@ impl Window {
                     .filter(|c| c.is_alphanumeric())
                     .take(20)
                     .collect()
+            }
+            FromApp::Typing { on } => {
+                self.wants_text = on;
+                self.write();
             }
             FromApp::Closed => unreachable!("handled by the caller"),
         }

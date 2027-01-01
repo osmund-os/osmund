@@ -92,7 +92,10 @@ fn main() -> Result<()> {
                     }
                     ToApp::Touch {
                         what: Touch::Down, ..
-                    } => (pages, dirty) = (pages + 1, true),
+                    } => {
+                        (pages, dirty) = (pages + 1, true);
+                        FromApp::Typing { on: true }.send(&s)?;
+                    }
                     ToApp::Back if mode == "deaf" => {}
                     ToApp::Back => {
                         FromApp::BackDone { handled: pages > 0 }.send(&s)?;

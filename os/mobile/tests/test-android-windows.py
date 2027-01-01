@@ -121,6 +121,9 @@ with tempfile.TemporaryDirectory() as tmp:
         check("a touch arrives and is drawn", until(lambda: colour() == BLUE))
         check("in the right place", re.findall(r"Touch \{ what: (\w+), finger: 0, x: (\d+), y: (\d+)", log("Green")),
               [("Down", "200", "500"), ("Up", "200", "500")])
+        subprocess.run(["wtype", "-s", "300", "Hé 5!", "-k", "BackSpace"], env=env)
+        typed = lambda: "".join(re.findall(r'Text \{ text: "(.)" \}', log("Green"))) + str(log("Green").count("Key { code: 67, down: true }"))
+        check("typing arrives, with accents, signs and delete", until(lambda: typed() == "Hé 5!1") or typed())
         phone("back")
         check("Back goes back inside the app", until(lambda: colour() == GREEN) and front() == "Green")
         phone("back")

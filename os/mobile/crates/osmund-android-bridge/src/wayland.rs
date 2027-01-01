@@ -2,8 +2,8 @@
 //! pointer. Written from the public protocol description, with no library.
 
 use osmund_android_sandbox::sys;
-use std::io::{Error, ErrorKind, Read, Result};
-use std::os::fd::RawFd;
+use std::io::{Error, ErrorKind, Result};
+use std::os::fd::{OwnedFd, RawFd};
 use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
 
@@ -100,6 +100,7 @@ impl Display {
         Ok(Events {
             socket: self.socket.try_clone()?,
             bytes: vec![],
+            fds: vec![],
         })
     }
 
@@ -133,10 +134,11 @@ impl Display {
     }
 }
 
-/// The receiving half. Nothing we use sends descriptors.
+/// The receiving half. A descriptor comes with, or just before, the event it belongs to.
 pub struct Events {
     socket: UnixStream,
     bytes: Vec<u8>,
+    fds: Vec<OwnedFd>,
 }
 
 impl Events {
@@ -147,13 +149,16 @@ impl Events {
                 return Ok(Some(e));
             }
             let mut b = [0; 4096];
-            match self.socket.read(&mut b) {
-                Ok(0) => return Ok(None),
-                Ok(n) => self.bytes.extend(&b[..n]),
-                Err(e) if e.kind() == ErrorKind::Interrupted => {}
-                Err(e) => return Err(e),
+            match sys::receive_with(&self.socket, &mut b, &mut self.fds)? {
+                0 => return Ok(None),
+                n => self.bytes.extend(&b[..n]),
             }
         }
+    }
+
+    /// Descriptors that have come so far and were not taken yet.
+    pub fn descriptors(&mut self) -> Vec<OwnedFd> {
+        std::mem::take(&mut self.fds)
     }
 }
 
