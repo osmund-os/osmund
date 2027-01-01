@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 use serde_json::{json, Value};
 
 use crate::bus::{Bus, V};
+use crate::pilot::eyes::Awake;
 use crate::{one_line, said, Result};
 
 /// Where a control really is.
@@ -120,6 +121,8 @@ pub struct Where {
     pub busy: String,
     /// The assistant's own sheet is open
     pub sheet: bool,
+    /// Where the shell's own windows lie over the app: the keyboard, a message, the volume
+    pub covers: Vec<[i32; 4]>,
 }
 
 /// The shell's socket.
@@ -194,6 +197,10 @@ impl Shell {
 
     pub fn whereabouts(&self) -> Result<Where> {
         let v = self.json(&["CALL", "assistant", "whereabouts"])?;
+        // It always says what of its own lies over an app. Not being able to is not the same as nothing
+        if v.get("covers").is_some_and(|c| !c.is_array()) {
+            return said(NO_SHELL);
+        }
         let s = |k: &str| v[k].as_str().unwrap_or("").to_string();
         Ok(Where {
             locked: v["locked"] != false,
@@ -203,6 +210,12 @@ impl Shell {
             app_name: s("app_name"),
             busy: s("busy"),
             sheet: v["sheet"] == true,
+            covers: v["covers"].as_array().map_or_else(Vec::new, |all| {
+                let n = |r: &Value, i: usize| r[i].as_f64().map_or(0, |n| n as i32);
+                all.iter()
+                    .map(|r| [n(r, 0), n(r, 1), n(r, 2), n(r, 3)])
+                    .collect()
+            }),
         })
     }
 
@@ -227,7 +240,7 @@ fn private(w: &Where) -> bool {
 
 /// Whether a name says that what goes in the box is nobody else's business. GTK 4 doesn't mark password
 /// boxes, so there the name is all there is. What is in an app's box is never read, whatever it is called.
-fn is_secret(name: &str) -> bool {
+pub(crate) fn is_secret(name: &str) -> bool {
     let n = name.to_lowercase();
     [
         "password",
@@ -339,13 +352,13 @@ pub fn from_tree(tree: &Value, w: &Where) -> Reading {
 
 // ---- Apps
 
-const REGISTRY: &str = "org.a11y.atspi.Registry";
-const ROOT: &str = "/org/a11y/atspi/accessible/root";
-const ACC: &str = "org.a11y.atspi.Accessible";
+pub(crate) const REGISTRY: &str = "org.a11y.atspi.Registry";
+pub(crate) const ROOT: &str = "/org/a11y/atspi/accessible/root";
+pub(crate) const ACC: &str = "org.a11y.atspi.Accessible";
 const SENSITIVE: u32 = 24;
 const SHOWING: u32 = 25;
 
-fn app_bus() -> Result<Bus> {
+pub(crate) fn app_bus() -> Result<Bus> {
     let Ok(session) = std::env::var("DBUS_SESSION_BUS_ADDRESS") else {
         return said("The apps can't be reached");
     };
@@ -384,6 +397,8 @@ pub fn wake_apps(on: bool) {
 }
 
 fn read_app(w: &Where) -> Result<Reading> {
+    let _awake = Awake::new();
+    crate::pilot::wake(w.app);
     let mut b = app_bus()?;
     let mut out = Reading {
         place: w.app_name.clone(),
