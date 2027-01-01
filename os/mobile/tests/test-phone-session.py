@@ -142,6 +142,29 @@ def test_assistant_asks_and_shows_itself():
     assert not [f for f in src.glob("*.rs") if f.name != "gate.rs" and "Allowed(step" in f.read_text()]
 
 
+def test_notifications_are_other_peoples_words():
+    qml, src = REPO / "core/ui/quickshell", ROOT / "crates/osmund-notify/src"
+    session = (qml / "phone-session.qml").read_text()
+    for f in ("controls/PhoneNote.qml", "panels/PhoneLockNotes.qml", "panels/PhoneNoteSettings.qml"):
+        text = (qml / f).read_text()
+        for m in re.finditer(r"\btext: [^;\n]*(?:note\.(?:title|body|name)|modelData\.(?:title|line|name))", text):
+            if "PhoneChoice" not in text[max(0, m.start() - 200):m.start()].split("\n")[-1] and "hour." not in m.group():
+                assert "textFormat: Text.PlainText" in text[m.start():m.start() + 300], (f, m.group()[:80])
+    notes = (qml / "panels/PhoneNotes.qml").read_text()
+    assert set(re.findall(r"command: (\[.*?\])", notes)) == {'[notes.helper, "watch"]'} and "execDetached" not in notes
+    # Never over what matters more, and never on or through the lock screen
+    room = session[session.index("readonly property bool noteRoom"):].split("\n")[0]
+    for no in ("!root.locked", "!root.dark", '"incoming"', "!root.callShown", "!root.ringing", "!root.assistOpen", "!root.assistBusy", "root.sheet === null"):
+        assert no in room, no
+    assert "if (root.locked || !n) return;" in session[session.index("function noteOpen("):][:120]
+    lock = (qml / "panels/PhoneLockNotes.qml").read_text()
+    assert "act(" not in lock and "groups" not in lock, "the lock screen only has what the service made for it"
+    # What is said in the log
+    for f in src.glob("*.rs"):
+        for line in re.findall(r"e?println!\(.*", f.read_text()):
+            assert not re.search(r"title|body|name", line), (f.name, line)
+
+
 def test_labels_stay_out_of_the_process_list():
     panels = REPO / "core/ui/quickshell/panels"
     for name in ("PhoneAlarms", "PhoneClock", "PhoneAlarmEdit", "PhoneTimers", "PhoneStopwatch", "PhoneClockRing"):

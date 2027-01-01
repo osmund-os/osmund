@@ -112,6 +112,7 @@ export class Phone {
     // The telephone writes down what it was asked, and does nothing
     stub(p.lib, "telephony", `#!/bin/sh\n[ "$1" = watch ] && exec sleep 600\nread -r q; echo "$q" >> ${dir}/asked; echo '{"ok":true,"contacts":[],"threads":[],"groups":[],"country":"GB"}'\n`);
     stub(p.lib, "clock", "#!/bin/sh\nexec sleep 600\n");
+    stub(p.lib, "notify", "#!/bin/sh\n[ \"$1\" = watch ] && exec sleep 600\necho '{\"ok\":false,\"error\":\"\"}'\n");
     fs.mkdirSync(dir + "/.config/osmund", { recursive: true });
     fs.writeFileSync(dir + "/.config/osmund/mobile-layout.json", JSON.stringify({ layout: opts.style || "osmund" }));
     if (opts.safe !== undefined) fs.writeFileSync(p.safeFile = dir + "/.config/osmund/display-safe-areas.json", opts.safe);
@@ -183,7 +184,10 @@ export class Phone {
   tools() { this.ai("enable"); }
   press(id) { this.ai("click", id); }
   tree() {
-    const t = JSON.parse(this.ai("tree")), surfaces = t.surfaces.map(s => ({ ...s.rect, id: s.node_id })), nodes = [];
+    // On a busy machine the shell sometimes hangs up before it has read the question
+    let said = "";
+    for (let n = 0; n < 5 && !said; n++) said = this.ai("tree");
+    const t = JSON.parse(said), surfaces = t.surfaces.map(s => ({ ...s.rect, id: s.node_id })), nodes = [];
     const walk = n => { const r = n.rect; if (n.state && n.state.visible && r) nodes.push({ id: n.id, name: n.name, ...r, press: n.role === "button" || (n.actions || []).includes("click"), big: r.h > 200, node: n.node_id }); (n.children || []).forEach(walk); };
     walk(t.root);
     return { surfaces, nodes };

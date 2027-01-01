@@ -362,7 +362,7 @@ FocusScope {
                 Behavior on x { NumberAnimation { duration: Theme.fast; easing.type: Theme.easing } }
                 objectName: "home-dock-" + slot.modelData
                 Accessible.role: Accessible.Button
-                Accessible.name: slot.title + ((grid.badges[slot.modelData] || 0) > 0 ? ", " + grid.badges[slot.modelData] + " new" : "")
+                Accessible.name: slot.title + ((grid.badges[slot.modelData] || 0) > 0 ? ", " + grid.badges[slot.modelData] + " new" : grid.badges[slot.modelData] ? ", new" : "")
                 Accessible.onPressAction: if (slot.app) grid.opened(slot.app)
                 Rectangle {
                     visible: grid.byKeys && keysPlace.activeFocus && grid.selected === "dock:" + slot.modelData

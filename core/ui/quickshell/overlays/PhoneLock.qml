@@ -38,6 +38,8 @@ Item {
 
     property string after: ""          // an app asked for here, opened once the phone is unlocked
     property bool torch: false
+    property bool crowded: false       // notifications under the clock
+    readonly property bool smallClock: DisplaySafeArea.low && lockRoot.crowded
     signal unlocked()
     Process { id: torchProc; onExited: (code, status) => { if (code !== 0) lockRoot.torch = false; } }
     function flipTorch() {
@@ -155,8 +157,8 @@ Item {
     Column {
         visible: Theme.phoneAndroid && !lockRoot.pinOpen
         width: parent.width
-        y: DisplaySafeArea.low ? 136 : DisplaySafeArea.beside(232, height, 160, lockRoot.height)
-        spacing: DisplaySafeArea.low ? -34 : -60
+        y: lockRoot.smallClock ? 104 : DisplaySafeArea.low ? 136 : DisplaySafeArea.beside(232, height, 160, lockRoot.height)
+        spacing: lockRoot.smallClock ? -24 : DisplaySafeArea.low ? -34 : -60
         Repeater {
             model: 2
             delegate: Text {
@@ -166,7 +168,7 @@ Item {
                 text: lockRoot.timeText.split(":")[index] || ""
                 color: Theme.c.accent
                 font.family: Theme.font
-                font.pixelSize: DisplaySafeArea.low ? 100 : 190
+                font.pixelSize: lockRoot.smallClock ? 74 : DisplaySafeArea.low ? 100 : 190
                 font.weight: Font.Medium
             }
         }

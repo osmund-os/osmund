@@ -19,6 +19,7 @@ Rectangle {
     signal damageRequested()
 
     property var openApps: []
+    property var notes: null           // PhoneNotes
     readonly property var rows: rootRows.model     // for the menu's search, so there is one list
     property string page: "root" // root | wifi | display | privacy | developer
     property bool busy: false
@@ -362,6 +363,7 @@ Rectangle {
                         : settings.page === "join" ? "Join network"
                         : settings.page === "display" ? "Display"
                         : settings.page === "sounds" ? "Sounds"
+                        : settings.page === "notifications" ? "Notifications"
                         : settings.page === "buttons" ? "Buttons"
                         : settings.page === "links" ? "Maps & Email"
                         : settings.page === "keyboard" ? "Keyboard"
@@ -404,6 +406,7 @@ Rectangle {
                                 { id: "wifi", icon: "wifi", title: "Wi-Fi & Hotspot", sub: settings.wifiSubtitle },
                                 { id: "display", icon: "sun", title: "Display & Style", sub: (settings.mobileLayout === "ios" ? "iOS" : settings.mobileLayout === "android" ? "Android" : "OSmund") + " · " + (Theme.dark ? "Dark" : "Light") },
                                 { id: "sounds", icon: "sound", title: "Sounds", sub: settings.silent ? "Silent, except alarms" : "Ringer, media, call and alarm volume" },
+                                { id: "notifications", icon: "bell", title: "Notifications", sub: settings.notes && settings.notes.quiet.on ? "Do not disturb is on" : "Lock screen, quiet hours, and each app" },
                                 { id: "keyboard", icon: "keyboard", title: "Keyboard", sub: "Height, numbers, suggestions and layout" },
                                 { id: "buttons", icon: "power", title: "Buttons", sub: "What holding and double presses do" },
                                 { id: "assistant", icon: "mic", title: "Assistant", sub: "Voice, AI, and what leaves the phone" },
@@ -754,6 +757,7 @@ Rectangle {
                 }
             }
 
+            PhoneNoteSettings { visible: settings.page === "notifications"; width: parent.width; notes: settings.notes }
             PhoneKeyboardSettings { visible: settings.page === "keyboard"; width: parent.width; apps: settings.openApps; onTermKeysRequested: settings.page = "termkeys" }
             // Made when it is opened: it has some eighty keys, and every item there is makes every key press dearer
             Loader { active: settings.page === "termkeys"; visible: active; width: parent.width; height: item ? item.height : 0; sourceComponent: Component { PhoneTermKeysSettings { width: parent.width } } }

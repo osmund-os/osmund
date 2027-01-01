@@ -17,7 +17,7 @@ Jordan's list, in the order we work on it. Nothing is merged before it has run o
 | Camera | Software ready. The first try needs the phone on the laptop's cable |
 | Louder loudspeaker | The clearer sound is installed. Jordan said no loudness test (1 January 2027): do not run it
 | Emoji, ordering the terminal keys, swipe typing | Being built: `feat/mobile-keyboard` |
-| Notifications: pull-down and lock screen | Not started |
+| Notifications: cards, pull-down and lock screen | Built and tested in a nested session: `feat/mobile-notifications`. Still to be tried on the phone. A chat app out of sight is frozen and can't notify yet. How it works: NOTIFICATIONS.md |
 | Bluetooth page: pair, connect, call sound | Tile only |
 | Battery life: real sleep, freezing, fewer wake-ups | Not started |
 | Graphics chip | Not started; everything is drawn by the processor |

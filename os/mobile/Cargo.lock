@@ -732,6 +732,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "osmund-notify"
+version = "0.1.0"
+dependencies = [
+ "image",
+ "osmund-clock",
+ "osmund-text",
+ "rustix",
+ "serde",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "osmund-sound"
 version = "0.1.0"
 dependencies = [
