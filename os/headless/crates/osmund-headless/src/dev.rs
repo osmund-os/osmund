@@ -196,7 +196,7 @@ pub fn check_folder(folder: &Path, home: &Path, uid: u32) -> Result<PathBuf, Str
     if real.to_str().is_none_or(|p| p.contains(['\n', '\0'])) {
         return Err("the folder's name has letters a sandbox can't pass on".into());
     }
-    crate::runs::check_tree(&real, false)?;
+    crate::runs::check_tree(&real)?;
     Ok(real)
 }
 
