@@ -27,6 +27,17 @@ Item {
     property bool fixing: false        // a space puts the first word in place of what was typed
     property string typed: ""
 
+    // Voice typing. osmund-keys runs it, and ends it when the box goes or turns out to be private. `busy` is the
+    // session's: on a locked or dark phone, or in a call, nobody may be listened to
+    property bool talks: false         // it would work in this box
+    property var talk: null            // while it listens: { level, so_far, ending }
+    property string trouble: ""        // why it ended by itself
+    property bool busy: false
+    onBusyChanged: { if (link.busy) link.hush(); Theme.keysHeard(); }
+    function listen() { if (!link.busy) link.send({ op: "talk" }); }
+    function listened() { link.send({ op: "talk", on: false }); }
+    function hush() { if (link.talk) link.send({ op: "hush" }); }
+
     // Boards hear through Theme, which is there before any of them
     signal heard()
 
@@ -87,6 +98,9 @@ Item {
         link.fixing = s.fixing;
         link.feel = s.feel === true;
         link.typed = s.typed;
+        link.talks = s.talks === true;
+        link.talk = s.talk || null;
+        link.trouble = s.trouble || "";
         if (s.words.join("\n") !== link.words.join("\n")) link.words = s.words;
         link.asked = s.asked;
         link.on = s.on;
@@ -101,7 +115,7 @@ Item {
         running: true
         command: [link.helper]
         stdout: SplitParser { onRead: data => link.hear(data) }
-        onExited: (code, status) => { link.ready = false; link.on = false; link.waiting = []; if (link.tries < 20) again.restart(); }
+        onExited: (code, status) => { link.ready = false; link.on = false; link.talk = null; link.talks = false; link.waiting = []; if (link.tries < 20) again.restart(); }
     }
     property int tries: 0
     Timer { id: again; interval: 1000; onTriggered: { link.tries += 1; typist.running = true; } }
