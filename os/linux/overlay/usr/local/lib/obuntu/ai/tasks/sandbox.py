@@ -530,13 +530,18 @@ def _for_a_phone(ws: dict[str, Any], tree: str, patch: bytes) -> tuple[set[str],
         return set(), ""
     d = _hub_link("read", "--root", ws["root"], inp=patch)
     run, only = set(d["look_at"]), "so changes to it can be applied at the computer only, after a look"
+    at = "so these changes can be applied at the computer only, after a look"
     made = _makes_a_repository(ws, tree)
     if made is not None:
         return run, f"With these changes git would take {made or 'the project'} for a repository of its own, so they can't be applied."
+    if d.get("unseen"):
+        return run, f"The contents of {d['unseen'][:200]} can't be shown, {at}."
     if run:
-        return run, f"{sorted(run)[0][:200]} can run something on the computer, so these changes can be applied there only, after a look."
+        return run, f"{sorted(run)[0][:200]} can run something on the computer or tells an AI there what to do, so these changes can be applied there only, after a look."
     if d.get("by_itself"):
         return run, f"This project has {d['by_itself'][:200]}, which can have any of its files run or read by itself, {only}."
+    if d.get("named_by"):
+        return run, f"Your own settings name files of this project, or can't be worked out ({d['named_by'][:200]}), {only}."
     hooks = _git_runs(ws["root"])
     return run, f"This project's git has {hooks}, which can have any of its files run, {only}." if hooks else ""
 
@@ -546,21 +551,24 @@ def _git_runs(project: str) -> str:
     if git_top(project) is None:
         return ""
     where = git(["rev-parse", "--path-format=absolute", "--git-path", "hooks"], project, check=False).stdout.decode(errors="surrogateescape").strip()
-    # GIT_ID turns hooks off for us, so ask for the setting itself too
-    own = subprocess.run(["git", "-C", project, "config", "--null", "--list"], capture_output=True, stdin=subprocess.DEVNULL).stdout
-    keys = {k.split("\n", 1)[0].lower(): k.split("\n", 1)[-1] for k in own.decode(errors="replace").split("\0") if k}
+    # GIT_ID turns hooks off for us, so ask for the setting itself too. All of them at once: local ones, those of this
+    # worktree alone, and your own
+    r = subprocess.run(["git", "-C", project, "config", "--null", "--show-scope", "--list"], capture_output=True, stdin=subprocess.DEVNULL)
+    if r.returncode != 0:
+        return "settings that can't be read"
+    said = iter(r.stdout.decode(errors="replace").split("\0"))
+    keys = {(scope, pair.split("\n", 1)[0].lower()) for scope, pair in zip(said, said)}
     common = git(["rev-parse", "--path-format=absolute", "--git-common-dir"], project, check=False).stdout.decode(errors="surrogateescape").strip()
     for folder in {where, os.path.join(common, "hooks")} - {"/dev/null", ""}:
         with contextlib.suppress(OSError):
             if any(not n.endswith(".sample") for n in os.listdir(folder)):
                 return "hooks"
-    local = subprocess.run(["git", "-C", project, "config", "--local", "--null", "--list"], capture_output=True, stdin=subprocess.DEVNULL).stdout
-    here = {k.split("\n", 1)[0].lower() for k in local.decode(errors="replace").split("\0") if k}
-    if "core.hookspath" in keys:
+    if any(k == "core.hookspath" or re.match(r"hook\..*\.command$", k) for _, k in keys):
         return "hooks"
     runs = re.compile(r"^(core\.(fsmonitor|sshcommand|editor|pager|gitproxy|askpass)|filter\..*|diff\..*\.(command|textconv)|diff\.external|merge\..*\.driver|alias\..*"
-                      r"|credential\..*|pager\..*|gpg\..*program|include.*)$")
-    found = sorted(k for k in here if runs.match(k))
+                      r"|credential\..*|pager\..*|gpg\..*(program|command)|include.*|interactive\.difffilter|sequence\.editor|.*tool\..*\.cmd"
+                      r"|trailer\..*\.(command|cmd)|uploadpack\.packobjectshook|core\.alternaterefscommand|remote\..*\.(uploadpack|receivepack))$")
+    found = sorted(k for scope, k in keys if scope in ("local", "worktree") and runs.match(k))
     return f"the setting {found[0]}" if found else ""
 
 

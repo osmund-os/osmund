@@ -347,6 +347,7 @@ class Supervisor:
         if not t:
             return 1
         t["supervisor_pid"] = os.getpid()
+        t["helper"] = [os.getpid(), store.HELPER]
         t["_in_process"] = self.in_process
         force: str | None = t.pop("force_key", None)
         why_switch = t.pop("handoff_reason", "") or ""
@@ -553,6 +554,7 @@ class Supervisor:
                 store.add_event(t, "user", str(it["text"]), pending=True, queued=True, **orchestra.extras(it))
                 t["needs_user"] = None
                 store.set_status(t, "queued", "new message")
+                t["supervisor_pid"] = None
                 store.save(t)
                 if not self.in_process:
                     spawn(self.tid)

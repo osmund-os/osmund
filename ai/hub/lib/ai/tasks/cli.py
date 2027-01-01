@@ -332,6 +332,7 @@ def send(tid: str, text: str, spawn: bool = True, files: list | None = None,
                     **orchestra.extras({"attachments": attach.keep(t["id"], files or []), "client_id": client_id}))
     t["needs_user"] = None
     store.set_status(t, "queued", "new message")
+    t["supervisor_pid"] = None
     store.save(t)
     if spawn:
         runner.spawn(t["id"])
@@ -402,6 +403,7 @@ def switch(tid: str, provider: str | None = None, account: str | None = None,
         store.save(t)
         return t
     store.set_status(t, "queued", "switching", to=target or "auto")
+    t["supervisor_pid"] = None
     store.save(t)
     if spawn:
         runner.spawn(t["id"])

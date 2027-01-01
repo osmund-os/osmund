@@ -196,6 +196,18 @@ def pid_alive(pid: int | None, marker: str = "") -> bool:
     return True
 
 
+# What a helper knows about, so that one from before an update isn't taken for one of ours. 1: threads from a phone.
+# It is written with the helper's own number, because a later, older one would leave it as it is.
+HELPER = 1
+
+
+def old_helper(t: dict[str, Any]) -> bool:
+    """A helper is at work that doesn't know what a phone's thread is: it was started before an update."""
+    h = t.get("helper")
+    knows = isinstance(h, list) and len(h) == 2 and h[0] == t.get("supervisor_pid") and isinstance(h[1], int) and h[1] >= HELPER
+    return supervisor_alive(t) and not knows
+
+
 def supervisor_alive(t: dict[str, Any]) -> bool:
     if t.get("supervisor_pid") == os.getpid() and t.get("_in_process"):
         return True
@@ -225,7 +237,8 @@ def all_tasks() -> list[dict[str, Any]]:
 
 
 def reap(t: dict[str, Any]) -> dict[str, Any]:
-    """A thread marked active whose helper is gone (logout, crash) failed; it isn't running."""
+    """A thread marked active whose helper is gone (logout, crash) failed; it isn't running. One that waits for its next
+    helper names none: whoever queues it again clears that."""
     if t.get("status") in ACTIVE and t.get("supervisor_pid") and not supervisor_alive(t) \
             and t.get("supervisor_pid") != os.getpid():
         why = "stopped unexpectedly (session ended or the helper crashed)"

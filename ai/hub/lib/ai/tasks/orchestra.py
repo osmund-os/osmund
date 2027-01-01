@@ -211,6 +211,7 @@ def maybe_resume(tid: str) -> bool:
         t["auto_resumes"] = int(t.get("auto_resumes", 0)) + 1
         t["needs_user"] = None
         store.set_status(t, "queued", "sub-thread results are in")
+        t["supervisor_pid"] = None
         store.save(t)
     _spawn(tid)
     return True
@@ -243,6 +244,7 @@ def wall(tid: str) -> None:
         t: dict[str, Any] | None = _get(tid)
         while t and t["id"] not in [x["id"] for x in chain]:
             chain.append(t)
+            _knows_phones(t)
             if not store.walled(t["id"]) and t.get("workspace_mode") == "direct":
                 raise Error("this thread, or one above it, works in a folder itself and not in a copy, so a phone can't carry it on")
             t = store.load(t["parent"]) if t.get("parent") else None
@@ -252,6 +254,12 @@ def wall(tid: str) -> None:
             if not t.get("walled") and not _live(t):    # a live helper sees the file and says so itself
                 put_behind_wall(t)
                 store.save(t)
+
+
+def _knows_phones(t: dict[str, Any]) -> None:
+    """Before a phone's words are written: a helper from before an update would read them outside the sandbox."""
+    if store.old_helper(t):
+        raise Error(f"“{t.get('title')}” started before the AI Hub was updated, so a phone can't write to it yet. It has to end its turn first")
 
 
 def put_behind_wall(t: dict[str, Any]) -> None:
@@ -343,6 +351,7 @@ def escalate(tid: str, spawn: bool = True) -> dict[str, Any]:
     t["cancelled"] = False
     t["handoff_reason"] = f"retrying on a larger model ({t['tier']})"
     store.set_status(t, "queued", f"retrying on a larger model ({t['tier']})")
+    t["supervisor_pid"] = None
     store.save(t)
     if spawn:
         _spawn(t["id"])
@@ -379,6 +388,8 @@ def rename(tid: str, title: str, origin: str | None = None) -> dict[str, Any]:
     if not title:
         raise Error("write a title first")
     t = _get(tid)
+    if origin:
+        _knows_phones(t)            # it would hand the title on to other AIs
     if _live(t):
         store.inbox_push(t["id"], {"kind": "title", "text": title, "origin": origin})
     else:

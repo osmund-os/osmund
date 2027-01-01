@@ -22,6 +22,7 @@ import sys
 import threading
 import time
 import unittest
+from unittest import mock
 
 HERE = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parents[1]))
@@ -445,6 +446,35 @@ class GrokAndOpenAI(Base):
         self.assertEqual(au._grok_usage_parse("Plan usage: 37% used, resets in 2h"), 37.0)
         self.assertEqual(au._grok_usage_parse('{"usage": {"remaining_percent": 80}}'), 20.0)
         self.assertIsNone(au._grok_usage_parse("signed in as someone"))
+
+
+class Again(Base):
+    def test_a_thread_that_waits_for_its_next_helper_has_not_failed(self):
+        t = self.finish_in_process(self.new()["id"])
+        t["supervisor_pid"] = 999999            # the last one has gone
+        store.save(t)
+        at.send(t["id"], "more", spawn=False)
+        self.assertEqual(store.reap(store.load(t["id"]))["status"], "queued")
+
+
+class FromAPhone(Base):
+    def test_a_helper_from_before_an_update_gets_nothing_from_a_phone(self):
+        t = self.finish_in_process(self.new(workspace="sandbox")["id"])
+        self.assertEqual(t["helper"], [t["supervisor_pid"], store.HELPER])
+        alive = mock.patch.object(store, "supervisor_alive", lambda t: True)
+        for helper in (None, [t["supervisor_pid"] + 1, store.HELPER], [t["supervisor_pid"], store.HELPER - 1]):
+            store.save({**t, "status": "running", "helper": helper})
+            with alive:
+                with self.assertRaisesRegex(orchestra.Error, "end its turn"):
+                    orchestra.wall(t["id"])
+                with self.assertRaisesRegex(orchestra.Error, "end its turn"):
+                    orchestra.rename(t["id"], "other", "phone:x")
+            self.assertFalse(store.walled(t["id"]))
+            self.assertEqual(store.inbox_pop(t["id"]), [])
+        store.save({**t, "status": "running"})
+        with alive:
+            orchestra.wall(t["id"])
+        self.assertTrue(store.walled(t["id"]))
 
 
 if __name__ == "__main__":
