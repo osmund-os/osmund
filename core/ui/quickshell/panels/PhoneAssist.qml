@@ -21,8 +21,10 @@ Item {
     property var ready: null           // { id, title, computer }: an answer nobody has seen
     property bool away: false          // what was asked for is on the screen now
     property real level: 0             // how loud, 0 to 1
-    property var card: null            // { id, title, lines, yes, grave }
-    property var settings: ({ ai: "off", model: "", computer: "", computer_model: "", screen: false, speech: "off", speech_computer: "" })
+    property var card: null            // { id, title, lines, yes, grave, picture }
+    property bool using: false         // it is using an app
+    property string yours: ""          // why the person has the phone in the middle of that
+    property var settings: ({ ai: "off", model: "", computer: "", computer_model: "", screen: false, apps: "off", apps_model: "", speech: "off", speech_computer: "" })
     property var engines: []
     property var models: []
     property bool hasKey: false
@@ -54,6 +56,8 @@ Item {
         assist.hasKey = s.key;
         assist.hasClaude = s.claude;
         assist.working = s.working;
+        assist.yours = s.yours || "";
+        assist.using = s.using === true;
         assist.thread = s.thread === true;
         const ready = s.ai ? s.ai.ready : null;
         if ((assist.ready ? assist.ready.id : "") !== (ready ? ready.id : "")) assist.ready = ready;
@@ -76,6 +80,8 @@ Item {
     // `about` is text the person picked somewhere. It goes along as information and is never followed
     function say(text, about) { assist.ask(about ? { cmd: "say", text: text, about: about } : { cmd: "say", text: text }); }
     function stop() { urgent.ask({ cmd: "stop" }); }
+    function takeOver() { urgent.ask({ cmd: "take-over" }); }
+    function carryOn() { urgent.ask({ cmd: "carry-on" }); }
     function close() { urgent.ask({ cmd: "close" }); }
     function locked(on) { urgent.ask({ cmd: "locked", on: on }); }
     function answerCard(yes) { if (assist.card) assist.ask({ cmd: "confirm", id: assist.card.id, yes: yes }); }

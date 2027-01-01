@@ -213,6 +213,8 @@ ShellRoot {
             if (helper.thread && helper.busy) root.aiActing = true;
         }
         onWorkingChanged: root.assistWorking = helper.working
+        onUsingChanged: root.assistUsing = helper.using
+        onYoursChanged: root.assistYours = helper.yours !== ""
         onCardChanged: { root.assistCard = !!helper.card; if (helper.thread) root.assistOpen = root.assistCard; }
         onReadyChanged: root.aiReady(helper.ready)
         onSignChanged: root.assistSign = helper.sign
@@ -233,8 +235,14 @@ ShellRoot {
     property bool assistOpen: false
     property bool assistBusy: false
     property bool assistWorking: false
+    property bool assistUsing: false   // it is using an app: its bar and frame show
+    property bool assistYours: false   // and the person has the phone for a moment
     property bool assistCard: false
     property bool aiActing: false
+    // The AI app's page gets out of the way while its thread uses the screen. Then the app in front has everything,
+    // the keyboard and Back too, as if no page were open
+    readonly property bool aiAway: root.panel === "ai" && root.aiActing && root.assistWorking
+    readonly property string shownPanel: root.aiAway ? "" : root.panel
     property var aiWaiting: null       // an answer of the AI app that nobody has seen
     function aiReady(what) {
         root.aiWaiting = what;
@@ -246,7 +254,24 @@ ShellRoot {
     }
     property string assistSign: ""
     readonly property bool sheetShown: root.assistOpen && !root.dark && (!root.assistWorking || root.assistCard)
-    readonly property bool signShown: root.assistBusy && !root.sheetShown && !root.dark
+    readonly property bool signShown: root.assistBusy && !root.sheetShown && !root.dark && !root.assistUsing
+    readonly property bool usingShown: root.assistUsing && !root.sheetShown && !root.dark && !root.locked
+    // What of ours lies over an app now, on the whole screen. The assistant paints it over in pictures and doesn't tap
+    // there. So too with what is kept black of a broken screen
+    function covers() {
+        const w = DisplaySafeArea.partW, tall = DisplaySafeArea.partH, left = DisplaySafeArea.left, top = DisplaySafeArea.top, all = [];
+        for (const k of DisplaySafeArea.part.kept) all.push([k.x, k.y, k.width, k.height]);
+        const add = (x, y, wide, high) => all.push([left + x, top + y, wide, high]);
+        // The bar moves down for a broken spot, and is over the app then
+        const bar = DisplaySafeArea.clearOf(0, 0, w, Theme.phoneBarH);
+        if (root.usingShown && bar > 0) add(0, bar, w, Theme.phoneBarH);
+        if (root.keysShown) add(0, tall - Theme.phoneNavH - root.pageLift - keys.implicitHeight, w, keys.implicitHeight);
+        if (root.hudText !== "") add(0, DisplaySafeArea.clearOf(0, 56, w, 72), w, 72);
+        if (root.volumeBar !== "") add(w - 78, DisplaySafeArea.clearOf(w - 78, DisplaySafeArea.low ? Math.round((tall - 300) / 2) : 300, 64, 300), 64, 300);
+        if (root.ringCard) add(0, DisplaySafeArea.clearOf(0, 56, w, 136), w, 136);
+        if (root.sheet !== null || root.volumeAll) add(0, 0, w, tall);
+        return all;
+    }
     Timer { id: assistAway; interval: 8000; onTriggered: if (root.locked && !root.assistBusy) root.closeAssist() }
     function closeAssist() { answerPicker.end(); assistantSheet.about = ""; root.assistOpen = false; helper.close(); }
     // For the assistant only: where things are, and opening what it was asked to open. It answers "ok" or
@@ -256,8 +281,8 @@ ShellRoot {
         function whereabouts(): string {
             const a = root.openApps.find(a => a.front);
             return JSON.stringify({
-                locked: root.locked, panel: root.panel === "ai" && root.aiActing && root.assistWorking ? "" : root.panel, page: root.panel === "settings" ? settingsPanel.page : "",
-                app: a ? a.id : 0, app_name: a ? String(a.title || a.app) : "", sheet: root.sheetShown,
+                locked: root.locked, panel: root.shownPanel, page: root.panel === "settings" ? settingsPanel.page : "",
+                app: a ? a.id : 0, app_name: a ? String(a.title || a.app) : "", sheet: root.sheetShown, covers: root.covers(),
                 busy: root.callPhase === "incoming" ? "ringing" : root.callPhase !== "" ? "call" : root.ringing ? "ring" : ""
             });
         }
@@ -382,14 +407,16 @@ ShellRoot {
     property string keysEnter: ""
     property bool keysLines: false
     property bool keysSecret: false
-    readonly property bool keysShown: ((root.keysWanted && !root.keysPutAway) || root.keysCalled) && root.panel === "" && !root.locked && root.appInFront && root.sheet === null
+    readonly property bool keysShown: ((root.keysWanted && !root.keysPutAway) || root.keysCalled) && root.shownPanel === "" && !root.locked && root.appInFront && root.sheet === null && (!root.assistUsing || root.assistYours)
     onAppInFrontChanged: if (!root.appInFront) root.keysCalled = false
     // Our own pages have the keyboard for their boxes. When the last one closes, apps get it back: the page's keyboard
     // can't be relied on to say so, as it isn't told when the page around it goes
-    readonly property bool ownPage: root.panel !== "" || root.assistOpen
+    readonly property bool ownPage: root.shownPanel !== "" || root.assistOpen
     onOwnPageChanged: if (!root.ownPage) typist.send({ op: "away" })
+    onKeysShownChanged: if (!root.keysShown && !typist.local) typist.hush()
     KeyLink {
         id: typist
+        busy: root.locked || root.dark || root.callPhase !== ""
         onHeard: {
             root.keysTerminals = typist.set.terminals || [];
             if (typist.local) return;
@@ -433,7 +460,7 @@ ShellRoot {
     // The moment is for a tap outside the box, which ends the typing
     Timer { id: tapTimer; interval: 180; onTriggered: if (root.keysWanted) root.keysPutAway = false }
     // The bars lie over the wallpaper on home and take the page's colour everywhere else
-    readonly property color barColor: root.panel === "" ? (root.appInFront ? Theme.c.bg : "transparent")
+    readonly property color barColor: root.shownPanel === "" ? (root.appInFront ? Theme.c.bg : "transparent")
         : (Theme.phoneIos && ["menu", "apps", "recents", "shade"].indexOf(root.panel) >= 0) || (Theme.phoneAndroid && root.panel === "recents") ? Theme.phoneVeil : Theme.c.bg
     // Sideways along the gesture bar: the app before this one
     function otherApp(step) {
@@ -454,8 +481,8 @@ ShellRoot {
         else if (root.panel === "clock" && clockPanel.goBack()) return;
         else if (root.panel === "files" && filesPanel.goBack()) return;
         else if (root.panel === "assistant" && assistantPage.goBack()) return;
-        else if (root.panel === "ai" && aiPanel.goBack()) return;
-        else if (root.panel !== "") root.panel = "";
+        else if (root.shownPanel === "ai" && aiPanel.goBack()) return;
+        else if (root.shownPanel !== "") root.panel = "";
         else if (root.keysShown) root.putKeysAway();
         else if (!root.appInFront && home.cancel()) return;
         else root.apps(["back"]);
@@ -741,7 +768,7 @@ ShellRoot {
                     height: 52
                     Rectangle { anchors.centerIn: parent; width: 88; height: 44; radius: 22; color: navMa.pressed ? Theme.alpha(Theme.c.fg, 0.14) : "transparent" }
                     Glyph { anchors.centerIn: parent; name: "nav" + nav.modelData.id; size: 26; ink: Theme.c.fg }
-                    Timer { id: navHold; interval: 500; onTriggered: { nav.wasHeld = true; if (root.panel === "" && root.appInFront) { root.keysPutAway = false; root.keysCalled = true; } } }
+                    Timer { id: navHold; interval: 500; onTriggered: { nav.wasHeld = true; if (root.shownPanel === "" && root.appInFront) { root.keysPutAway = false; root.keysCalled = true; } } }
                     property bool wasHeld: false
                     MouseArea {
                         id: navMa
@@ -798,7 +825,7 @@ ShellRoot {
         model: ["left", "right"]
         PanelWindow {
             required property string modelData
-            visible: Theme.phoneGestures && !root.locked && !root.dark && (root.panel !== "" || root.appInFront) && (modelData === "left" || !Theme.phoneIos)
+            visible: Theme.phoneGestures && !root.locked && !root.dark && (!root.assistUsing || root.assistYours) && (root.shownPanel !== "" || root.appInFront) && (modelData === "left" || !Theme.phoneIos)
             anchors { top: true; bottom: true; left: modelData === "left"; right: modelData === "right" }
             margins { top: DisplaySafeArea.top + Theme.phoneBarH; bottom: DisplaySafeArea.bottom + Theme.phoneNavH; left: DisplaySafeArea.left; right: DisplaySafeArea.right }
             implicitWidth: 14
@@ -823,7 +850,7 @@ ShellRoot {
     // Panels: over the apps, between the bars, so Home always works
     PanelWindow {
         // Out of the way while a thread of the AI app reads or touches what is behind it
-        visible: root.panel !== "" && !root.locked && !(root.panel === "ai" && root.aiActing && root.assistWorking)
+        visible: root.shownPanel !== "" && !root.locked
         anchors { top: true; bottom: true; left: true; right: true }
         margins { top: DisplaySafeArea.top + Theme.phoneBarH + (root.panel === "shade" ? 0 : root.pageDrop); bottom: DisplaySafeArea.bottom + Theme.phoneNavH + root.pageLift; left: DisplaySafeArea.left; right: DisplaySafeArea.right }
         exclusionMode: ExclusionMode.Ignore
@@ -1113,6 +1140,37 @@ ShellRoot {
             Rectangle { x: 18; anchors.verticalCenter: parent.verticalCenter; width: 12; height: 12; radius: 6; color: Theme.c.accent }
             Text { x: 42; anchors.verticalCenter: parent.verticalCenter; width: parent.width - 150; elide: Text.ElideRight; text: "Assistant: " + root.assistSign; textFormat: Text.PlainText; color: Theme.c.fg; font.family: Theme.font; font.pixelSize: Theme.text; font.weight: Font.DemiBold }
             ObButton { semanticId: "assistant-sign-stop"; anchors.right: parent.right; anchors.rightMargin: 8; anchors.verticalCenter: parent.verticalCenter; width: 88; height: Theme.controlH; kind: "danger"; text: "Stop"; onClicked: helper.stop() }
+        }
+    }
+
+    // While it uses an app: a bar where the status bar was, and a frame around the app that touches go through. Both
+    // in the good part of the screen, as Stop has to be seen and pressed
+    PanelWindow {
+        id: usingWin
+        visible: root.usingShown
+        anchors { top: true; left: true; right: true }
+        margins { top: DisplaySafeArea.top + DisplaySafeArea.clearOf(0, 0, DisplaySafeArea.partW, Theme.phoneBarH); left: DisplaySafeArea.left; right: DisplaySafeArea.right }
+        implicitHeight: Theme.phoneBarH
+        exclusionMode: ExclusionMode.Ignore
+        WlrLayershell.namespace: "osmund-phone-assistant-bar"
+        WlrLayershell.layer: WlrLayer.Overlay
+        color: Theme.c.surface
+        PhoneAssistantBar { id: usingBar; anchors.fill: parent; assist: root.assist }
+    }
+    Variants {
+        model: ["top", "bottom", "left", "right"]
+        PanelWindow {
+            required property string modelData
+            visible: root.usingShown
+            anchors { top: modelData !== "bottom"; bottom: modelData !== "top"; left: modelData !== "right"; right: modelData !== "left" }
+            margins { top: DisplaySafeArea.top + Theme.phoneBarH; bottom: DisplaySafeArea.bottom + Theme.phoneNavH; left: DisplaySafeArea.left; right: DisplaySafeArea.right }
+            implicitWidth: 4
+            implicitHeight: 4
+            exclusionMode: ExclusionMode.Ignore
+            mask: Region {}
+            WlrLayershell.namespace: "osmund-phone-assistant-frame"
+            WlrLayershell.layer: WlrLayer.Overlay
+            color: root.assistYours ? Theme.c.green : Theme.c.cyan
         }
     }
 
