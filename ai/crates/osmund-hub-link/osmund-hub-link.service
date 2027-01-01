@@ -1,0 +1,27 @@
+[Unit]
+Description=OSmund: this computer's AI threads on a paired phone, over Tailscale (optional; Super+Space, Connect, Phone companion)
+Documentation=file:///usr/share/doc/osmund-hub-link/HUB-LINK.md
+# Off by default: only "AI Hub on your phone", or `osmund-hub-link on`, enables it. ExecCondition also stops it when it or
+# the phone companion is switched off, or organisation policy forbids it, without a failed unit.
+
+[Service]
+Type=simple
+ExecCondition=/usr/local/bin/osmund-hub-link allowed
+ExecStart=/usr/local/bin/osmund-hub-link serve
+Restart=on-failure
+RestartSec=10
+UMask=0077
+# The AI tools are often in ~/.local/bin
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+# Threads run in scopes of their own, outside these limits
+MemoryHigh=384M
+MemoryMax=768M
+TasksMax=256
+RuntimeDirectory=osmund-hub-link
+RuntimeDirectoryMode=0700
+# NO sandboxing directives, for the reason given in obuntu-phone.service: in a user unit each of them sets no_new_privs, and
+# then the login password check that pairing uses (pam_unix's setgid helper) always fails. The threads this starts would
+# inherit it as well.
+
+[Install]
+WantedBy=default.target

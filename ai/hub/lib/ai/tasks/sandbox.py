@@ -20,8 +20,10 @@ import contextlib
 import fcntl
 import functools
 import hashlib
+import json
 import os
 import pathlib
+import re
 import shutil
 import stat
 import subprocess
@@ -413,58 +415,66 @@ def cwd_of(ws: dict[str, Any]) -> str:
 _STATUS = {"A": "added", "M": "modified", "D": "deleted", "R": "renamed", "C": "copied", "T": "modified"}
 
 
-def diff(ws: dict[str, Any], max_patch: int = 150_000) -> dict[str, Any]:
-    """{sandbox, files:[{path, status, add, del, patch}], truncated, id}."""
+def diff(ws: dict[str, Any], max_patch: int = 150_000, marks: bool = False) -> dict[str, Any]:
+    """{sandbox, files:[{path, status, add, del, patch}], truncated, id}. `marks`: also which files can run something
+    (`runs`, `look_at`), and every name on its own, a moved file's old one too."""
     if not ws or ws.get("kind") not in ("worktree", "copy"):
         return {"sandbox": False, "files": [], "truncated": False}
     if not os.path.isdir(ws["path"]):
         return {"sandbox": True, "files": [], "truncated": False, "error": "the sandbox is gone"}
     with _alone(ws):
-        return _diff(ws, max_patch)
+        return _diff(ws, max_patch, marks)
 
 
-def _diff(ws: dict[str, Any], max_patch: int) -> dict[str, Any]:
+def _diff(ws: dict[str, Any], max_patch: int, marks: bool = False) -> dict[str, Any]:
     work = ws["path"]
     tree = _take_in(ws)
+    moved = "--no-renames" if marks else "-M"
+    run, at_desk = _for_a_phone(ws, tree, _between(ws, tree, *_ONE_FORM)) if marks else (set(), "")
     # With renames, both have the old and the new name as fields of their own
-    stats, out = {}, iter(_fields(_between(ws, tree, "--numstat", "-z", "-M")))
+    stats, out = {}, iter(_fields(_between(ws, tree, "--numstat", "-z", moved)))
     for row in out:
         a, d, path = row.split("\t", 2)
         if not path:
             _, path = next(out), next(out)
         stats[path] = (None if a == "-" else int(a), None if d == "-" else int(d))
-    files, out = [], iter(_fields(_between(ws, tree, "--name-status", "-z", "-M")))
+    files, out = [], iter(_fields(_between(ws, tree, "--name-status", "-z", moved)))
     for how in out:
         names = (next(out), next(out)) if how[:1] in "RC" else (next(out),)
         a, d = stats.get(names[-1], (None, None))
-        files.append({"path": names[-1], "status": _STATUS.get(how[:1], "modified"), "add": a, "del": d, "patch": "", "_names": names})
+        files.append({"path": names[-1], "status": _STATUS.get(how[:1], "modified"), "add": a, "del": d, "patch": "", "_names": names,
+                      **({"runs": names[-1] in run} if marks else {})})
     truncated, budget = False, max_patch
     for f in files:
         names = f.pop("_names")
         if budget <= 0:
             truncated = True
             continue
-        p = _between(ws, tree, "-M", paths=names).decode(errors="replace")
+        p = _between(ws, tree, moved, paths=names).decode(errors="replace")
         f["patch"] = p[:budget]
         truncated = truncated or len(p) > budget
         budget -= len(p)
     for f in files:
         f["path"] = f["path"].encode(errors="surrogateescape").decode(errors="replace")     # for people; it may be no text
-    return {"sandbox": True, "kind": ws["kind"], "path": work, "files": files, "truncated": truncated, "id": tree}
+    return {"sandbox": True, "kind": ws["kind"], "path": work, "files": files, "truncated": truncated, "id": tree,
+            **({"look_at": sorted(run), "at_desk": at_desk} if marks else {})}
 
 
-def apply(ws: dict[str, Any], seen: str | None = None) -> int:
+def apply(ws: dict[str, Any], seen: str | None = None, phone: bool = False, walled: bool = False) -> int:
     """Apply the sandbox changes to the real folder; atomically or not at all. Returns files. `seen`: the `id` of the
-    diff somebody looked at; anything else is refused."""
+    diff somebody looked at; anything else is refused. `phone`: asked for from one, which has to have looked, and
+    can't put in a file that can run something."""
     if not ws or ws.get("kind") not in ("worktree", "copy"):
         raise SandboxError("this thread works directly in the folder: nothing to apply")
     if not os.path.isdir(ws["path"]):
         raise SandboxError("the sandbox is gone")
     with _alone(ws):
-        return _apply(ws, seen)
+        return _apply(ws, seen, phone, walled)
 
 
-def _apply(ws: dict[str, Any], seen: str | None) -> int:
+def _apply(ws: dict[str, Any], seen: str | None, phone: bool = False, walled: bool = False) -> int:
+    if phone and not seen:
+        raise SandboxError("look at the changes first, then apply them")
     d = _diff(ws, 0)
     if not d["files"]:
         raise SandboxError("no changes to apply")
@@ -472,7 +482,16 @@ def _apply(ws: dict[str, Any], seen: str | None) -> int:
     if seen and seen != tree:
         raise SandboxError("the AI's files changed after you looked at them, so nothing was applied. Look again")
     _links_stay_inside(ws, tree)
-    patch = _between(ws, tree, "--binary", "--full-index")
+    patch = _between(ws, tree, *_ONE_FORM)
+    if phone or walled:
+        made = _makes_a_repository(ws, tree)
+        if made is not None:
+            raise SandboxError(f"with these changes git would take {made or 'the project'} for a repository of its own, so nothing was applied")
+    if phone:
+        check_project(ws["root"])
+        _, at_desk = _for_a_phone(ws, tree, patch)
+        if at_desk:
+            raise SandboxError(at_desk)
     chk = boxed(ws, ["apply", "--check", "--whitespace=nowarn", "-"], into_project=patch, check=False)
     if chk.returncode != 0:
         why = next((ln[7:] for ln in chk.stderr.decode(errors="replace").splitlines() if ln.startswith("error: ")), "")
@@ -486,6 +505,117 @@ def _apply(ws: dict[str, Any], seen: str | None) -> int:
     ws["base"] = boxed(ws, ["commit-tree", tree, "-m", "Obuntu AI: applied"]).stdout.decode().strip()
     boxed(ws, ["update-ref", "refs/heads/work", ws["base"]])
     return len(d["files"])
+
+
+# ---- threads from a phone (osmund-hub-link) ---------------------------------------------
+
+_ONE_FORM = ("--binary", "--full-index", "--no-renames")        # the one that osmund-hub-link reads
+
+
+def _hub_link(*args: str, inp: bytes = b"") -> dict[str, Any]:
+    try:
+        r = subprocess.run(["osmund-hub-link", "copy", *args], input=inp, capture_output=True, timeout=300)
+        d = json.loads(r.stdout)
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        raise SandboxError("osmund-hub-link isn't installed or didn't work, and a phone's thread needs it") from None
+    if r.returncode != 0 or d.get("error"):
+        raise SandboxError(str(d.get("error") or "osmund-hub-link gave no reason")[:600])
+    return d
+
+
+def _for_a_phone(ws: dict[str, Any], tree: str, patch: bytes) -> tuple[set[str], str]:
+    """(the changed files that can run something on the computer, why these changes can't be applied from a phone or "").
+    The patch is read a second time, by a program that refuses what it doesn't fully understand."""
+    if not patch:
+        return set(), ""
+    d = _hub_link("read", "--root", ws["root"], inp=patch)
+    run, only = set(d["look_at"]), "so changes to it can be applied at the computer only, after a look"
+    made = _makes_a_repository(ws, tree)
+    if made is not None:
+        return run, f"With these changes git would take {made or 'the project'} for a repository of its own, so they can't be applied."
+    if run:
+        return run, f"{sorted(run)[0][:200]} can run something on the computer, so these changes can be applied there only, after a look."
+    if d.get("by_itself"):
+        return run, f"This project has {d['by_itself'][:200]}, which can have any of its files run or read by itself, {only}."
+    hooks = _git_runs(ws["root"])
+    return run, f"This project's git has {hooks}, which can have any of its files run, {only}." if hooks else ""
+
+
+def _git_runs(project: str) -> str:
+    """What the person's own git has set for this project that runs programs; "" when nothing."""
+    if git_top(project) is None:
+        return ""
+    where = git(["rev-parse", "--path-format=absolute", "--git-path", "hooks"], project, check=False).stdout.decode(errors="surrogateescape").strip()
+    # GIT_ID turns hooks off for us, so ask for the setting itself too
+    own = subprocess.run(["git", "-C", project, "config", "--null", "--list"], capture_output=True, stdin=subprocess.DEVNULL).stdout
+    keys = {k.split("\n", 1)[0].lower(): k.split("\n", 1)[-1] for k in own.decode(errors="replace").split("\0") if k}
+    common = git(["rev-parse", "--path-format=absolute", "--git-common-dir"], project, check=False).stdout.decode(errors="surrogateescape").strip()
+    for folder in {where, os.path.join(common, "hooks")} - {"/dev/null", ""}:
+        with contextlib.suppress(OSError):
+            if any(not n.endswith(".sample") for n in os.listdir(folder)):
+                return "hooks"
+    local = subprocess.run(["git", "-C", project, "config", "--local", "--null", "--list"], capture_output=True, stdin=subprocess.DEVNULL).stdout
+    here = {k.split("\n", 1)[0].lower() for k in local.decode(errors="replace").split("\0") if k}
+    if "core.hookspath" in keys:
+        return "hooks"
+    runs = re.compile(r"^(core\.(fsmonitor|sshcommand|editor|pager|gitproxy|askpass)|filter\..*|diff\..*\.(command|textconv)|diff\.external|merge\..*\.driver|alias\..*"
+                      r"|credential\..*|pager\..*|gpg\..*program|include.*)$")
+    found = sorted(k for k in here if runs.match(k))
+    return f"the setting {found[0]}" if found else ""
+
+
+def _makes_a_repository(ws: dict[str, Any], tree: str) -> str | None:
+    """A folder that git, or a tool, would take for a repository once these changes are in: then what is in it counts as
+    settings. Only folders that something changes in."""
+    now = _new_modes(ws, tree)
+    there, gone = set(), set()
+    for mode, path in now:
+        low = path.lower()
+        if mode == "000000":
+            gone.add(low)
+            continue
+        there.add(low)
+        there.update(low[:i] for i, c in enumerate(low) if c == "/")
+    folders = {path[:i] for _, path in now for i, c in enumerate(path) if c == "/"} | {""}
+
+    def has(folder: str, name: str) -> bool:
+        path = f"{folder}/{name}" if folder else name
+        if path.lower() in there:
+            return True
+        try:
+            names = os.listdir(os.path.join(ws["root"], folder))
+        except OSError:
+            return False
+        return any(n.lower() == name and f"{folder}/{n}".lstrip("/").lower() not in gone for n in names)
+
+    for folder in sorted(folders):
+        if has(folder, "head") and (has(folder, "commondir") or (has(folder, "objects") and has(folder, "refs"))):
+            return folder
+    return None
+
+
+def check_project(folder: str) -> None:
+    """A project that can't be read throughout isn't one for a phone."""
+    _hub_link("check", "--folder", folder)
+
+
+def hide_git(ws: dict[str, Any]) -> None:
+    """A walled thread's copy has no .git of the project's: what it refers to isn't in that sandbox, and we don't need it."""
+    if ws.get("kind") not in ("worktree", "copy") or ws.get("no_git"):
+        return
+    with _alone(ws):
+        _adopt(ws)
+        dot = pathlib.Path(ws["path"]) / ".git"
+        if dot.is_dir() and not dot.is_symlink():
+            remove_all(dot)
+        elif os.path.lexists(dot):
+            dot.unlink()
+    ws["no_git"] = True
+
+
+def remove_all(path: str | pathlib.Path) -> None:
+    _open_up(str(path))
+    shutil.rmtree(path, ignore_errors=True)
 
 
 def _open_up(top: str) -> None:

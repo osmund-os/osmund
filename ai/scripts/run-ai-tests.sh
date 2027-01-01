@@ -69,6 +69,9 @@ while IFS= read -r f; do
   fi
 done < <(cd "$HUB_LIB" && find . -name '*_tests.py' -not -path '*/__pycache__/*' | sort)
 
+# The hub's thread code exists twice; the Linux packages ship the other copy
+run_one "hub/same-as-linux-copy" bash "$AI_ROOT/scripts/check-hub-copy.sh"
+
 # 3. Datasets, Gym, Benchmarks, OCR v2, S1/S2 Training, Router, Inferd, Longctx & Llama.cpp tools
 for t in \
   "$AI_ROOT"/tools/datasets/tests/test_*.py \

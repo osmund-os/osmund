@@ -30,6 +30,9 @@ use crate::seccomp;
 /// Where a program in the sandbox finds the proxy.
 const INSIDE_PORT: u16 = 3128;
 const INSIDE_SOCKET: &str = "/run/osmund/proxy.sock";
+/// A second way out, for one thing only: what [`ThreadBox::relay`] does with it.
+pub const INSIDE_RELAY_PORT: u16 = 3129;
+const INSIDE_RELAY: &str = "/run/osmund/relay.sock";
 const INSIDE_SELF: &str = "/run/osmund/osmund-headless";
 const INSIDE_HOME: &str = "/home/dev";
 const INSIDE_PATH: &str = "/home/dev/.local/bin:/run/osmund/tools:/usr/local/bin:/usr/bin:/bin";
@@ -63,24 +66,7 @@ pub const USUAL_SITES: [&str; 24] = [
     "chatgpt.com",
 ];
 
-/// What your own tools read and run without asking when you next open the project outside. Those that
-/// exist are read-only in the sandbox; new ones are named when it ends.
-pub const GUARDED: [&str; 14] = [
-    ".git/hooks",
-    ".git/config",
-    ".git/info/attributes",
-    ".claude/settings.json",
-    ".claude/settings.local.json",
-    ".claude/hooks",
-    ".mcp.json",
-    ".codex",
-    ".cursor",
-    ".vscode",
-    ".idea",
-    ".envrc",
-    ".husky",
-    ".cargo",
-];
+pub use crate::runs::GUARDED;
 
 /// Folders of the machine itself that are never a project.
 const NEVER: [&str; 14] = [
@@ -210,6 +196,7 @@ pub fn check_folder(folder: &Path, home: &Path, uid: u32) -> Result<PathBuf, Str
     if real.to_str().is_none_or(|p| p.contains(['\n', '\0'])) {
         return Err("the folder's name has letters a sandbox can't pass on".into());
     }
+    crate::runs::check_tree(&real)?;
     Ok(real)
 }
 
@@ -266,6 +253,14 @@ pub struct Place {
     pub toolchains: Vec<PathBuf>,
     pub terminal: bool,
     pub filtered: bool,
+    /// More to see and not change, at its own place
+    pub read: Vec<PathBuf>,
+    /// The project can be read and not changed
+    pub read_only: bool,
+    /// Where to start, if not at the top of the project
+    pub start_in: Option<PathBuf>,
+    pub relay: bool,
+    pub env: Vec<(String, String)>,
 }
 
 /// The words for `bwrap`.
@@ -332,8 +327,13 @@ pub fn plan(o: &DevOptions, p: &Place) -> Result<Vec<OsString>, String> {
     }
     add(&[&"--ro-bind", &p.own_program, &INSIDE_SELF]);
     // The project keeps its real place, so paths in build output are right outside too
-    add(&[&"--bind", &p.project, &p.project]);
+    for path in &p.read {
+        add(&[&"--ro-bind", path, path]);
+    }
+    let how = if p.read_only { "--ro-bind" } else { "--bind" };
+    add(&[&how, &p.project, &p.project]);
     for (read_only, path) in guards(&p.project)? {
+        let read_only = read_only || p.read_only;
         add(&[
             if read_only { &"--ro-bind" } else { &"--bind" },
             &path,
@@ -342,7 +342,7 @@ pub fn plan(o: &DevOptions, p: &Place) -> Result<Vec<OsString>, String> {
     }
     // Everywhere else a write fails, rather than going to a place that is thrown away
     add(&[&"--remount-ro", &"/"]);
-    add(&[&"--chdir", &p.project]);
+    add(&[&"--chdir", p.start_in.as_ref().unwrap_or(&p.project)]);
 
     let mut path = String::from(INSIDE_PATH);
     let mut set: Vec<(&str, String)> = Vec::new();
@@ -380,6 +380,10 @@ pub fn plan(o: &DevOptions, p: &Place) -> Result<Vec<OsString>, String> {
         }
         set.push(("NODE_USE_ENV_PROXY", "1".into()));
     }
+    if p.relay {
+        add(&[&"--ro-bind", &p.run.join("relay.sock"), &INSIDE_RELAY]);
+    }
+    set.extend(p.env.iter().map(|(k, v)| (k.as_str(), v.clone())));
     for (k, v) in &set {
         add(&[&"--setenv", k, v]);
     }
@@ -392,6 +396,21 @@ pub fn plan(o: &DevOptions, p: &Place) -> Result<Vec<OsString>, String> {
     Ok(a)
 }
 
+/// Carries a port in the sandbox to a socket of ours.
+fn carry(port: u16, socket: &'static str) -> Result<(), String> {
+    let port = TcpListener::bind(("127.0.0.1", port)).map_err(|e| format!("the way out: {e}"))?;
+    thread::spawn(move || {
+        for c in port.incoming().flatten() {
+            thread::spawn(move || {
+                if let (Ok(out), Ok(from)) = (UnixStream::connect(socket), c.try_clone()) {
+                    let _ = join_streams::<TcpStream, UnixStream>(from, &c, &out);
+                }
+            });
+        }
+    });
+    Ok(())
+}
+
 /// `dev-inside`: the first program in the sandbox. Carries the proxy's port to its socket, then runs the command.
 pub fn run_inside(words: &[String]) -> Result<ExitCode, String> {
     let split = words
@@ -401,19 +420,10 @@ pub fn run_inside(words: &[String]) -> Result<ExitCode, String> {
     let command = &words[split + 1..];
     let first = command.first().ok_or("no command")?;
     if !words[..split].iter().any(|w| w == "--offline") {
-        let port = TcpListener::bind(("127.0.0.1", INSIDE_PORT))
-            .map_err(|e| format!("the way to the proxy: {e}"))?;
-        thread::spawn(move || {
-            for c in port.incoming().flatten() {
-                thread::spawn(move || {
-                    if let (Ok(proxy), Ok(from)) =
-                        (UnixStream::connect(INSIDE_SOCKET), c.try_clone())
-                    {
-                        let _ = join_streams::<TcpStream, UnixStream>(from, &c, &proxy);
-                    }
-                });
-            }
-        });
+        carry(INSIDE_PORT, INSIDE_SOCKET)?;
+    }
+    if Path::new(INSIDE_RELAY).exists() {
+        carry(INSIDE_RELAY_PORT, INSIDE_RELAY)?;
     }
     let done = Command::new(first)
         .args(&command[1..])
@@ -470,6 +480,90 @@ pub fn run(words: &[String]) -> Result<ExitCode, String> {
     private_dir(&kept.join("home"))?;
     fs::write(kept.join("project"), format!("{}\n", project.display()))
         .map_err(|e| e.to_string())?;
+    let (tools, toolchains) = lent(&home);
+    start(o, project, &kept, uid, tools, toolchains, Extra::default())
+}
+
+type Relay = Arc<dyn Fn(UnixStream) + Send + Sync>;
+
+/// What only [`run_thread`] asks for.
+#[derive(Default)]
+struct Extra {
+    read: Vec<PathBuf>,
+    read_only: bool,
+    start_in: Option<PathBuf>,
+    env: Vec<(String, String)>,
+    relay: Option<Relay>,
+}
+
+/// One run of an AI thread on its own copy of a project: the same sandbox, started by a program of ours
+/// (`osmund-hub-link`) instead of by you at a terminal.
+pub struct ThreadBox {
+    /// The thread's copy. Unlike a folder you name yourself, it may lie in a hidden folder
+    pub folder: PathBuf,
+    pub start_in: Option<PathBuf>,
+    /// Kept between the thread's runs, and holds its home folder
+    pub kept: PathBuf,
+    pub read: Vec<PathBuf>,
+    pub read_only: bool,
+    /// Programs to lend: (outside, name inside)
+    pub tools: Vec<(PathBuf, String)>,
+    pub env: Vec<(String, String)>,
+    pub sites: Vec<String>,
+    /// Gets every connection made to [`INSIDE_RELAY_PORT`]
+    pub relay: Option<Relay>,
+    pub command: Vec<String>,
+}
+
+/// The caller's own program has to hand `dev-inside` on to [`run_inside`].
+pub fn run_thread(t: ThreadBox) -> Result<ExitCode, String> {
+    let home = PathBuf::from(std::env::var_os("HOME").ok_or("HOME is not set")?);
+    let home = fs::canonicalize(home).map_err(|e| e.to_string())?;
+    let uid = fs::metadata("/proc/self").map_err(|e| e.to_string())?.uid();
+    let real = |p: &Path| fs::canonicalize(p).map_err(|e| format!("{}: {e}", p.display()));
+    let project = real(&t.folder)?;
+    if uid == 0
+        || !project.is_dir()
+        || home.starts_with(&project)
+        || NEVER.iter().any(|n| project == Path::new(n))
+        || fs::metadata(&project).map_err(|e| e.to_string())?.uid() != uid
+    {
+        return Err(format!("{} can't be a thread's folder", project.display()));
+    }
+    private_dir(&t.kept.join("home"))?;
+    let extra = Extra {
+        read: t.read.iter().map(|p| real(p)).collect::<Result<_, _>>()?,
+        read_only: t.read_only,
+        start_in: t.start_in.as_deref().map(real).transpose()?,
+        env: t.env,
+        relay: t.relay,
+    };
+    if extra
+        .start_in
+        .as_ref()
+        .is_some_and(|d| !d.starts_with(&project))
+    {
+        return Err("the folder to start in lies outside the project".into());
+    }
+    let o = DevOptions {
+        folder: project.clone(),
+        sites: t.sites,
+        offline: false,
+        memory_mb: 8192,
+        command: t.command,
+    };
+    start(o, project, &t.kept, uid, t.tools, Vec::new(), extra)
+}
+
+fn start(
+    o: DevOptions,
+    project: PathBuf,
+    kept: &Path,
+    uid: u32,
+    tools: Vec<(PathBuf, String)>,
+    toolchains: Vec<PathBuf>,
+    extra: Extra,
+) -> Result<ExitCode, String> {
     // One at a time: a sandbox still running could swap a guarded file between our look and the mount
     let lock = fs::File::create(kept.join("lock")).map_err(|e| e.to_string())?;
     lock.try_lock()
@@ -515,12 +609,23 @@ pub fn run(words: &[String]) -> Result<ExitCode, String> {
         });
     }
 
+    if let Some(relay) = &extra.relay {
+        let door =
+            UnixListener::bind(run.0.join("relay.sock")).map_err(|e| format!("the relay: {e}"))?;
+        let relay = Arc::clone(relay);
+        thread::spawn(move || {
+            for c in door.incoming().flatten() {
+                let relay = Arc::clone(&relay);
+                thread::spawn(move || relay(c));
+            }
+        });
+    }
+
     let filter = seccomp::filter(std::env::consts::ARCH);
     let filter_file = run.0.join("calls.bpf");
     if let Some(f) = &filter {
         fs::write(&filter_file, f).map_err(|e| e.to_string())?;
     }
-    let (tools, toolchains) = lent(&home);
     let place = Place {
         project: project.clone(),
         home: kept.join("home"),
@@ -530,6 +635,11 @@ pub fn run(words: &[String]) -> Result<ExitCode, String> {
         toolchains,
         terminal: std::io::stdin().is_terminal(),
         filtered: filter.is_some(),
+        read: extra.read,
+        read_only: extra.read_only,
+        start_in: extra.start_in,
+        relay: extra.relay.is_some(),
+        env: extra.env,
     };
     let before = present(&project);
     let args = plan(&o, &place)?;

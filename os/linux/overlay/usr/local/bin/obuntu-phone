@@ -493,6 +493,15 @@ def main(argv: list[str]) -> int:
             print("Scan this with the phone's camera (valid for 2 minutes, one phone):\n  " + url)
             print(f"The phone will also ask for the login password of '{core.login_user()}' on this computer.")
         return 0
+    if cmd == "pair-relay":        # osmund-hub-link hands on a pairing that came over its own port: the same checks, the same list
+        if not (core.load_config()["enabled"] and core.policy_allows()[0]):
+            return 1
+        from companion import server
+        app = server.App()
+        raw = sys.stdin.buffer.read(core.MAX_BODY + 1)
+        status, headers, body = app._pair("hub-link", raw) if raw else app._pairkey()
+        print(json.dumps({"status": status, "body": body.decode(), "sig": headers.get("X-Srv-Sig", "")}))
+        return 0
     if cmd == "ca-qr":
         st = _status()
         url = st["ca_setup_url"]

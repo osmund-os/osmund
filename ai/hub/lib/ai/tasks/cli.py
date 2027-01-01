@@ -26,6 +26,11 @@ and exit 0; errors exit 1 with {"error": "..."}.
   obuntu-ai threads archive|unarchive|settle ID [--force]
   obuntu-ai threads import --from claude|codex|gemini|grok|opencode [--list] [--id ID …] [--project DIR]
   obuntu-ai threads diff ID --json
+  obuntu-ai threads rename ID TITLE
+  obuntu-ai threads rules [ID | --global | --group NAME] [--set TEXT|- | --clear] --json
+  obuntu-ai threads attachments ID --json   obuntu-ai threads attachment ID ATTACHMENT --out PATH|-
+  obuntu-ai threads models --json
+(on any message: --attach PATH, --selection TEXT, --client-id ID; on any route: --effort E)
   obuntu-ai threads watch --jsonl
   obuntu-ai threads providers --json      (provider x account readiness, for pickers)
   obuntu-ai threads open                  (AI Hub, Threads tab)
@@ -61,6 +66,8 @@ from ai.tasks import runner  # noqa: E402
 from ai.tasks import sandbox as sbx  # noqa: E402
 from ai.tasks import store  # noqa: E402
 from ai.tasks import orchestra  # noqa: E402
+from ai.tasks import attach  # noqa: E402
+from ai.tasks import rules as rl  # noqa: E402
 
 HUB_TRIGGER = pathlib.Path("/tmp/obuntu-qs-ai-hub.trigger")
 MAX_KEEP = 100
@@ -121,7 +128,7 @@ def _account_ref(pid: str | None, acct: str | None) -> str | None:
 # ---------------------------------------------------------------------------
 
 def public(t: dict[str, Any], full: bool = False, tail: int = 6,
-           idx: dict[str, list[dict[str, Any]]] | None = None) -> dict[str, Any]:
+           idx: dict[str, list[dict[str, Any]]] | None = None, after: int = 0) -> dict[str, Any]:
     t = store.reap(t)
     idx = idx if idx is not None else orchestra.child_index()
     ws = t.get("workspace") or {}
@@ -133,7 +140,7 @@ def public(t: dict[str, Any], full: bool = False, tail: int = 6,
     out = {
         "id": t["id"], "title": t.get("title"), "project": t.get("project"),
         "provider": t.get("provider"), "account": _account_ref(t.get("provider"), t.get("account")),
-        "model": t.get("model"), "status": t.get("status"), "updated_at": t.get("updated"),
+        "model": t.get("model"), "effort": t.get("effort"), "status": t.get("status"), "updated_at": t.get("updated"),
         "sandbox": kind in ("worktree", "copy", "sandbox"), "needs_user": t.get("needs_user") or None,
         # extras (not in the minimal contract)
         "created_at": t.get("created"), "key": t.get("key"), "provider_label": rt.provider_label(t.get("key")),
@@ -151,10 +158,12 @@ def public(t: dict[str, Any], full: bool = False, tail: int = 6,
         "tokens_total": orchestra.tokens_total(t, idx),
         "queued": sum(1 for e in evs if e["kind"] in ("user", "child") and e["data"].get("pending")),
         "imported": t.get("imported"), "cancelled": bool(t.get("cancelled")),
+        "walled": store.walled(t["id"]), "origin": t.get("origin"),
     }
     if full:
         out["prompt"] = t.get("prompt")
-        out["events"] = [{k: e.get(k) for k in ("seq", "ts", "kind", "text", "data")} for e in evs]
+        out["events"] = [{k: e.get(k) for k in ("seq", "ts", "kind", "text", "data")} for e in evs if e["seq"] > after]
+        out["rules"] = rl.effective(t)
         out["attempts"] = [{k: a.get(k) for k in ("key", "provider", "account", "model", "started", "ended",
                                                   "exit", "kind", "result", "resumed")}
                            for a in t.get("attempts") or []]
@@ -167,14 +176,17 @@ def list_threads(include_archived: bool = False) -> list[dict[str, Any]]:
     return [public(t, idx=idx) for t in tasks if include_archived or not t.get("archived")]
 
 
-def providers() -> list[dict[str, Any]]:
-    """Every provider x account with readiness, quota and free slots (for pickers)."""
-    inp = rt.gather()
+def providers(walled: bool = False) -> list[dict[str, Any]]:
+    """Every provider x account with readiness, quota and free slots (for pickers). `walled`: only those
+    that can run in the sandbox for phones."""
+    inp = rt.walled(rt.gather()) if walled else rt.gather()
     snap, c = inp["usage"], inp["cfg"]
     mode = str((inp.get("policy") or {}).get("mode", "local")).lower()
     by = {p["id"]: p for p in inp["providers_status"]}
     out = []
     for pid, h in HARNESS.items():
+        if walled and pid not in rt.WALLED:
+            continue
         p = by.get(pid, {})
         why = ""
         if not inp["installed"].get(pid):
@@ -183,6 +195,7 @@ def providers() -> list[dict[str, Any]]:
             why = "AI policy is local only"
         elif not p.get("ready"):
             why = "not signed in" if p.get("kind") == "subscription" else "not running"
+        models = rt.models(pid, p)
         for a in rt.accounts(pid):
             key = rt.make_key(pid, a["id"])
             u = rt.usage_entry(key, snap)
@@ -195,8 +208,19 @@ def providers() -> list[dict[str, Any]]:
                         "limited": bool(lim), "remaining_pct": u.get("remaining_pct"),
                         "plan": u.get("plan") or a.get("plan"), "capacity": rt.plan_capacity(key, snap, inp["account_info"]),
                         "running": inp["counts"].get(key, 0), "slots": rt.slot_limit(key, snap, c) if ready else 0,
-                        "model": p.get("model")})
+                        "model": p.get("model"), "kind": p.get("kind"), "resets_at": u.get("resets_at"),
+                        "models": models})
     return out
+
+
+def models(walled: bool = False) -> list[dict[str, Any]]:
+    """Every model of every provider once, this computer's own first."""
+    out: dict[tuple[str, str], dict[str, Any]] = {}
+    for p in providers(walled):
+        for m in p["models"]:
+            row = out.setdefault((p["provider"], m["id"]), {**m, "provider": p["provider"], "ready": False})
+            row["ready"] = row["ready"] or p["ready"]
+    return sorted(out.values(), key=lambda m: not m["local"])
 
 
 def accounts_json() -> list[dict[str, Any]]:
@@ -237,10 +261,14 @@ def _new_id(prompt: str) -> str:
 def new(prompt: str, project: str | None = None, provider: str | None = None, account: str | None = None,
         model: str | None = None, workspace: str | None = None, mode: str | None = None, pin: bool = False,
         job: str | None = None, title: str | None = None, spawn: bool = True,
-        extra: dict[str, Any] | None = None, group: str | None = None, tier: str | None = None) -> dict[str, Any]:
+        extra: dict[str, Any] | None = None, group: str | None = None, tier: str | None = None,
+        effort: str | None = None, files: list | None = None, client_id: str | None = None) -> dict[str, Any]:
     prompt = (prompt or "").strip()
     if not prompt:
         raise Error("describe the task first")
+    again = store.client_seen(client_id)
+    if again:
+        return again
     c = rt.cfg()
     target = _target(provider, account)
     tid = _new_id(prompt)
@@ -254,7 +282,8 @@ def new(prompt: str, project: str | None = None, provider: str | None = None, ac
     else:
         wd = au.HOME / "AI Threads" / tid
         wd.mkdir(parents=True, exist_ok=True)
-        ws_mode = "direct"            # a brand-new empty folder needs no sandbox
+        # A brand-new empty folder needs no sandbox, but what a phone's AI makes goes nowhere before somebody looked at it
+        ws_mode = "sandbox" if (extra or {}).get("walled") else "direct"
     if ws_mode not in ("sandbox", "direct"):
         raise Error("workspace is sandbox or direct")
     mode = mode or c["default_mode"]
@@ -269,14 +298,18 @@ def new(prompt: str, project: str | None = None, provider: str | None = None, ac
          "created": au.iso(time.time()), "attempts": [], "handoffs": 0, "sessions": {}, "needs_user": None,
          "seq": 0, "events": []}
     t["tier"] = tier or c["default_tier"]
+    t["effort"] = effort or None
     if group:
         t["group"] = group[:60]
     t.update(extra or {})
-    store.add_event(t, "user", prompt, pending=True)
-    store.add_event(t, "status", "queued", status="queued", job=t["job"], mode=mode, workspace=ws_mode,
-                    target=target, pinned=bool(pin and target))
     store.TASKS_DIR.mkdir(parents=True, exist_ok=True, mode=0o700)
     store.task_dir(tid).mkdir(mode=0o700)
+    if t.get("walled"):
+        store.set_walled(tid)
+    store.add_event(t, "user", prompt, pending=True,
+                    **orchestra.extras({"attachments": attach.keep(tid, files or []), "client_id": client_id}))
+    store.add_event(t, "status", "queued", status="queued", job=t["job"], mode=mode, workspace=ws_mode,
+                    target=target, pinned=bool(pin and target))
     store.save(t)
     store.append_private(store.task_dir(tid) / "output.log", "")
     prune()
@@ -285,14 +318,18 @@ def new(prompt: str, project: str | None = None, provider: str | None = None, ac
     return store.load(tid) or t
 
 
-def send(tid: str, text: str, spawn: bool = True) -> dict[str, Any]:
+def send(tid: str, text: str, spawn: bool = True, files: list | None = None,
+         client_id: str | None = None) -> dict[str, Any]:
     t = _get(tid)
     text = (text or "").strip()
     if not text:
         raise Error("write a message first")
+    if store.client_seen(client_id, t["id"]):
+        return t
     if t.get("status") in store.ACTIVE and store.supervisor_alive(t):
         raise Error("the thread is still working: wait for it, stop it, or queue the message (threads queue)")
-    store.add_event(t, "user", text, pending=True)
+    store.add_event(t, "user", text, pending=True,
+                    **orchestra.extras({"attachments": attach.keep(t["id"], files or []), "client_id": client_id}))
     t["needs_user"] = None
     store.set_status(t, "queued", "new message")
     store.save(t)
@@ -336,7 +373,7 @@ def stop(tid: str, cancel: bool = False) -> dict[str, Any]:
 
 
 def switch(tid: str, provider: str | None = None, account: str | None = None,
-           model: str | None = None, spawn: bool = True) -> dict[str, Any]:
+           model: str | None = None, spawn: bool = True, effort: str | None = None) -> dict[str, Any]:
     """Move a thread to another provider / account / model now. Running: the current CLI
     stops and the next one gets the context. Idle: it continues there right away."""
     t = _get(tid)
@@ -346,12 +383,17 @@ def switch(tid: str, provider: str | None = None, account: str | None = None,
         t["model_pref"] = {"provider": pid, "model": model or None}
         if not target and t.get("key"):
             target = t["key"]                # model only: same provider and account
+    if effort is not None or target:
+        t["effort"] = effort or None
+    if effort is not None and not target and t.get("key"):
+        target = t["key"]                    # effort only: the same everything else
     if t.get("pinned") and target and target != t["pinned"]:
         t["pinned"] = target                 # switching a pinned thread moves the pin with it
     t["needs_user"] = None
     if t.get("status") in store.RUNNING and store.supervisor_alive(t):
         store.save(t)
-        _send_control(t, {"action": "switch", "key": target, "model": model})
+        _send_control(t, {"action": "switch", "key": target, "model": model, "model_pref": t.get("model_pref"),
+                          "effort": t.get("effort")})
         return t
     t["force_key"] = target
     t["handoff_reason"] = (f"you switched it to {rt.provider_label(target)}" + (f" · {model}" if model else "")
@@ -389,24 +431,27 @@ def pin(tid: str, provider: str | None = None, account: str | None = None, model
     return t
 
 
-def diff(tid: str) -> dict[str, Any]:
+def diff(tid: str, marks: bool = False) -> dict[str, Any]:
     t = _get(tid)
+    if store.walled(t["id"]) and t.get("status") in store.ACTIVE and store.supervisor_alive(t):
+        raise Error("the thread is still working: its changes can be shown when it is done")
     try:
-        d = sbx.diff(t.get("workspace") or {})
+        d = sbx.diff(t.get("workspace") or {}, marks=marks or store.walled(t["id"]))
     except sbx.SandboxError as e:
         raise Error(str(e)) from None
     return {"sandbox": d.get("sandbox", False), "path": d.get("path"), "truncated": d.get("truncated", False),
             "files": [{"path": f["path"], "status": f["status"], "add": f["add"], "del": f["del"],
-                       "patch": f["patch"]} for f in d.get("files", [])], "id": d.get("id"), **({"error": d["error"]} if d.get("error") else {})}
+                       "patch": f["patch"],
+                       "runs": bool(f.get("runs"))} for f in d.get("files", [])], "look_at": d.get("look_at", []), "at_desk": d.get("at_desk", ""), "id": d.get("id"), **({"error": d["error"]} if d.get("error") else {})}
 
 
-def apply(tid: str, seen: str | None = None) -> dict[str, Any]:
+def apply(tid: str, seen: str | None = None, phone: bool = False) -> dict[str, Any]:
     with store.lock():          # no AI starts in the copy until this is done
         t = _get(tid)
         if t.get("status") in store.RUNNING and store.supervisor_alive(t):
             raise Error("wait for the thread to finish (or stop it) before applying")
         try:
-            n = sbx.apply(t.get("workspace") or {}, seen)
+            n = sbx.apply(t.get("workspace") or {}, seen, phone, store.walled(t["id"]))
         except sbx.SandboxError as e:
             raise Error(str(e)) from None
         store.add_event(t, "diff", f"Applied {n} changed file{'s' if n != 1 else ''} to {t['workspace']['root']}",
@@ -437,14 +482,13 @@ def delete(tid: str) -> None:
     for x in [t] + kids:
         if x.get("status") in store.ACTIVE and store.supervisor_alive(x):
             raise Error("stop the thread first" if x is t else "stop its sub-threads first")
-    import shutil
     for x in reversed(kids) if kids else []:
         with contextlib.suppress(Exception):
             sbx.drop(x.get("workspace") or {})
-        shutil.rmtree(store.task_dir(x["id"]), ignore_errors=True)
+        sbx.remove_all(store.task_dir(x["id"]))
     with contextlib.suppress(Exception):
         sbx.drop(t.get("workspace") or {})
-    shutil.rmtree(store.task_dir(t["id"]), ignore_errors=True)
+    sbx.remove_all(store.task_dir(t["id"]))
 
 
 def prune(keep: int = MAX_KEEP) -> None:
@@ -458,12 +502,23 @@ def prune(keep: int = MAX_KEEP) -> None:
             delete(t["id"])
 
 
-def watch(out=sys.stdout, interval: float = 0.3, once: bool = False) -> None:
+def watch(out=sys.stdout, interval: float = 0.3, once: bool = False, cursor: bool = False,
+          after: dict[str, int] | None = None) -> None:
     """One JSON line per new event: {thread_id, event}. Deleted threads get a status
-    event "deleted". Polls file mtimes (cheap), so it reacts within `interval`."""
-    seen: dict[str, int] = {}
+    event "deleted". Polls file mtimes (cheap), so it reacts within `interval`.
+    `after` ({thread: last seq}): first everything since then, new and deleted threads included.
+    `cursor`: the first line is where every thread stands, and each line names its project."""
+    seen: dict[str, int] = dict(after or {})
     mtimes: dict[str, float] = {}
-    first = True
+    first = after is None
+    where: dict[str, str | None] = {}
+    if cursor:
+        ts = store.all_tasks()
+        where = {t["id"]: t.get("project") for t in ts}
+        out.write(json.dumps({"cursor": {t["id"]: int(t.get("seq", 0)) for t in ts}, "projects": where}) + "\n")
+        if first:                               # nothing between that line and the first look is lost
+            seen, first = {t["id"]: int(t.get("seq", 0)) for t in ts}, False
+        out.flush()
     while True:
         try:
             dirs = {p.name: p for p in store.TASKS_DIR.iterdir() if p.is_dir()}
@@ -481,15 +536,18 @@ def watch(out=sys.stdout, interval: float = 0.3, once: bool = False) -> None:
             if not t:
                 continue
             last = seen.get(tid, -1)
+            where[tid] = t.get("project")
+            more = {"project": where[tid]} if cursor else {}
             if first:
                 seen[tid] = int(t.get("seq", 0))
                 continue
             for e in t.get("events", []):
                 if e["seq"] > last:
-                    out.write(json.dumps({"thread_id": tid, "event": e}) + "\n")
+                    out.write(json.dumps({"thread_id": tid, **more, "event": e}) + "\n")
             seen[tid] = int(t.get("seq", 0))
         for tid in [x for x in seen if x not in dirs]:
-            out.write(json.dumps({"thread_id": tid, "event": {"seq": seen[tid] + 1, "ts": au.iso(time.time()),
+            more = {"project": where.get(tid)} if cursor else {}
+            out.write(json.dumps({"thread_id": tid, **more, "event": {"seq": seen[tid] + 1, "ts": au.iso(time.time()),
                                                               "kind": "status", "text": "deleted",
                                                               "data": {"status": "deleted"}}}) + "\n")
             seen.pop(tid)
@@ -534,6 +592,7 @@ def main(argv: list[str] | None = None) -> int:
     ls.add_argument("--all", action="store_true", help="include archived threads")
     sh = sub.add_parser("show", help="One thread with its events")
     sh.add_argument("id")
+    sh.add_argument("--after", type=int, default=0, help="only events after this number")
     sh.add_argument("--json", action="store_true")
     nw = sub.add_parser("new", aliases=["start"], help="Start a thread")
     nw.add_argument("words", nargs="*", help=argparse.SUPPRESS)
@@ -576,6 +635,8 @@ def main(argv: list[str] | None = None) -> int:
         if name == "apply":
             x.add_argument("--seen", metavar="ID", help="the id of the diff you looked at: anything else is refused")
         x.add_argument("--json", action="store_true")
+        if name in ("apply", "discard"):
+            x.add_argument("--walled", action="store_true", help="asked for by a phone")
     dg = sub.add_parser("delegate", aliases=["spawn-child"], help="Start a sub-thread of a thread")
     dg.add_argument("id")
     dg.add_argument("words", nargs="*", help=argparse.SUPPRESS)
@@ -621,14 +682,52 @@ def main(argv: list[str] | None = None) -> int:
     im.add_argument("--limit", type=int, default=200)
     im.add_argument("--root", help="the CLI's own folder (default: its usual place in your home)")
     im.add_argument("--json", action="store_true")
+    for x in (nw, sd, dg, *[sub.choices[n] for n in ("queue", "steer")]):
+        x.add_argument("--attach", action="append", metavar="PATH", help="a picture, PDF or text file (repeatable)")
+        x.add_argument("--selection", action="append", metavar="TEXT", help="selected text (repeatable)")
+        x.add_argument("--selection-file", action="append", metavar="PATH", help="selected text from a file")
+        x.add_argument("--client-id", help="your own id for this message: sending it again does nothing")
+    for x in (nw, sd, dg, *[sub.choices[n] for n in ("queue", "steer", "switch", "retry")]):
+        x.add_argument("--walled", action="store_true", help="from now on only in the sandbox for phones; there is no way back")
+    for x in (nw, dg):
+        x.add_argument("--origin", help="who asked for it, e.g. phone:ID")
+    for x in (nw, dg, sub.choices["switch"]):
+        x.add_argument("--effort", choices=("low", "medium", "high", "xhigh", "max"))
+    rn = sub.add_parser("rename", help="Give a thread another title")
+    rn.add_argument("id")
+    rn.add_argument("title")
+    rn.add_argument("--origin", help="who asked for it, e.g. phone:ID")
+    rn.add_argument("--json", action="store_true")
+    ru = sub.add_parser("rules", help="Standing instructions: for a thread, a group or everything")
+    ru.add_argument("id", nargs="?")
+    ru.add_argument("--global", dest="everything", action="store_true")
+    ru.add_argument("--group")
+    ru.add_argument("--set", dest="text", help="text, or - to read stdin")
+    ru.add_argument("--clear", action="store_true")
+    ru.add_argument("--walled", action="store_true", help="as for send: these words come from a phone")
+    ru.add_argument("--json", action="store_true")
+    al = sub.add_parser("attachments", help="What is attached in a thread")
+    al.add_argument("id")
+    al.add_argument("--json", action="store_true")
+    ag = sub.add_parser("attachment", help="One attachment's contents")
+    ag.add_argument("id")
+    ag.add_argument("attachment")
+    ag.add_argument("--out", required=True, help="a new file, or - for standard output")
+    md = sub.add_parser("models", help="Every model a thread can run on")
+    md.add_argument("--json", action="store_true")
     df = sub.add_parser("diff", help="Changes in a thread's sandbox")
     df.add_argument("id")
+    df.add_argument("--marks", action="store_true", help="say which files can run something (phone threads always do)")
     df.add_argument("--json", action="store_true")
     w = sub.add_parser("watch", help="Stream events as JSON lines")
     w.add_argument("--jsonl", action="store_true")
     w.add_argument("--interval", type=float, default=0.3)
+    w.add_argument("--cursor", action="store_true", help="start with where every thread stands")
+    w.add_argument("--after", metavar="JSON", help="a cursor (or - for stdin): first everything since then")
     pv = sub.add_parser("providers", help="Providers x accounts that can take threads")
     pv.add_argument("--json", action="store_true")
+    for x in (pv, md):
+        x.add_argument("--walled", action="store_true", help="only what can run in the sandbox for phones")
     sub.add_parser("accounts", help="Accounts (same as obuntu-ai accounts --json)").add_argument("--json", action="store_true")
     sub.add_parser("open", help="Open the Threads tab in the AI Hub")
     sv = sub.add_parser("_supervise")
@@ -639,16 +738,22 @@ def main(argv: list[str] | None = None) -> int:
         cmd = a.cmd
         if cmd == "_supervise":
             return Supervisor(a.id).run()
+        msg = {}
+        if hasattr(a, "attach"):
+            msg = {"client_id": a.client_id, "files": attach.read_all(
+                a.attach, (a.selection or []) + [attach._read(p).decode("utf-8", "replace") for p in a.selection_file or []])}
+        if getattr(a, "walled", False) and cmd in ("send", "reply", "queue", "steer", "switch", "handoff", "retry", "escalate", "apply", "discard"):
+            orchestra.wall(a.id)            # before the words, so they are never read outside it
         if cmd in (None, "list"):
             ts = list_threads(include_archived=getattr(a, "all", False))
             emit(ts) if getattr(a, "json", False) else _human_list(ts)
         elif cmd == "show":
-            emit(public(_get(a.id), full=True, tail=20))
+            emit(public(_get(a.id), full=True, tail=20, after=a.after))
         elif cmd in ("new", "start"):
             prompt = _prompt_arg(a.prompt) or " ".join(a.words) or ("" if sys.stdin.isatty() else sys.stdin.read())
             t = new(prompt, a.project, a.provider, a.account, a.model, a.workspace, a.mode, a.pin, a.job, a.title,
                     spawn=not a.wait, group=a.group, tier=a.tier,
-                    extra={"orchestrate": True} if a.orchestrate else None)
+                    extra={**({"orchestrate": True} if a.orchestrate else {}), "walled": a.walled, "origin": a.origin}, effort=a.effort, **msg)
             if a.open:
                 open_hub()
             if a.wait:
@@ -659,12 +764,12 @@ def main(argv: list[str] | None = None) -> int:
             emit({"id": t["id"]})
         elif cmd in ("delegate", "spawn-child"):
             t = orchestra.delegate(a.id, _prompt_arg(a.prompt) or " ".join(a.words), a.provider, a.account, a.model,
-                                   a.tier, a.title, a.mode, a.group)
+                                   a.tier, a.title, a.mode, a.group, effort=a.effort, walled=a.walled, origin=a.origin, **msg)
             emit({"id": t["id"], "parent": a.id, "tier": t.get("tier")})
         elif cmd == "queue":
-            emit({"ok": True, **orchestra.queue(a.id, _prompt_arg(a.prompt) or " ".join(a.words))})
+            emit({"ok": True, **orchestra.queue(a.id, _prompt_arg(a.prompt) or " ".join(a.words), **msg)})
         elif cmd == "steer":
-            emit({"ok": True, **orchestra.steer(a.id, _prompt_arg(a.prompt) or " ".join(a.words))})
+            emit({"ok": True, **orchestra.steer(a.id, _prompt_arg(a.prompt) or " ".join(a.words), **msg)})
         elif cmd == "cancel":
             emit({"ok": True, **orchestra.cancel(_get(a.id)["id"], cascade=not a.no_children)})
         elif cmd in ("retry", "escalate"):
@@ -683,10 +788,10 @@ def main(argv: list[str] | None = None) -> int:
             emit(importers.run_cli(a.src, list_only=a.list, ids=a.ids, import_all=a.all, project=a.project,
                                    limit=a.limit, root=a.root))
         elif cmd in ("send", "reply"):
-            send(a.id, _prompt_arg(a.prompt) or " ".join(a.words))
+            send(a.id, _prompt_arg(a.prompt) or " ".join(a.words), **msg)
             emit({"ok": True})
         elif cmd in ("switch", "handoff"):
-            switch(a.id, a.provider, a.account, a.model)
+            switch(a.id, a.provider, a.account, a.model, effort=a.effort)
             emit({"ok": True})
         elif cmd == "pin":
             pin(a.id, a.provider, a.account, a.model, unpin=a.unpin)
@@ -694,25 +799,54 @@ def main(argv: list[str] | None = None) -> int:
         elif cmd == "stop":
             emit({"ok": True, "status": stop(a.id).get("status")})
         elif cmd == "apply":
-            emit({"ok": True, **apply(a.id, a.seen)})
+            emit({"ok": True, **apply(a.id, a.seen, a.walled)})
         elif cmd == "discard":
             emit({"ok": True, **discard(a.id)})
         elif cmd in ("delete", "remove"):
             delete(a.id)
             emit({"ok": True})
         elif cmd == "diff":
-            emit(diff(a.id))
+            emit(diff(a.id, a.marks))
+        elif cmd == "rename":
+            emit({"ok": True, **orchestra.rename(a.id, a.title, a.origin)})
+        elif cmd == "rules":
+            if bool(a.id) + a.everything + bool(a.group) != 1:
+                raise Error("say which rules: a thread, --group NAME or --global")
+            t = _get(a.id) if a.id else None
+            scope, target = ("thread", t["id"]) if t else ("group", a.group) if a.group else ("global", "")
+            if a.walled and t:
+                orchestra.wall(t["id"])
+            if a.clear or a.text is not None:
+                rl.put(scope, target, "" if a.clear else _prompt_arg(a.text))
+            emit(rl.effective(t) if t else rl.get(scope, target))
+        elif cmd == "attachments":
+            emit(attach.of(_get(a.id)))
+        elif cmd == "attachment":
+            p = attach.path_of(_get(a.id)["id"], a.attachment)
+            if not p:
+                raise Error("no such attachment")
+            if a.out == "-":
+                sys.stdout.buffer.write(p.read_bytes())
+            else:
+                with open(a.out, "xb") as f:
+                    f.write(p.read_bytes())
+                emit({"ok": True})
+        elif cmd == "models":
+            emit(models(a.walled))
         elif cmd == "watch":
-            watch(interval=max(0.1, a.interval))
+            after = None
+            if a.after is not None:
+                after = {str(k): int(v) for k, v in json.loads(_prompt_arg(a.after)).items()}
+            watch(interval=max(0.1, a.interval), cursor=a.cursor, after=after)
         elif cmd == "providers":
-            emit(providers())
+            emit(providers(a.walled))
         elif cmd == "accounts":
             emit(accounts_json())
         elif cmd == "open":
             open_hub()
             emit({"ok": True})
         return 0
-    except (Error, orchestra.Error, ValueError, RuntimeError) as e:
+    except (Error, orchestra.Error, ValueError, RuntimeError, FileExistsError) as e:
         emit({"error": str(e)})
         return 1
     except KeyboardInterrupt:

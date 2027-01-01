@@ -102,6 +102,9 @@ jobs:
       - name: Build osmund-linux .deb (${{ matrix.arch }})
         run: os/linux/scripts/build-osmund-linux-deb.sh
 
+      - name: Build osmund-hub-link .deb (${{ matrix.arch }})
+        run: os/linux/scripts/build-osmund-hub-link-deb.sh
+
       - name: Build obuntu-flea .deb (${{ matrix.arch }})
         run: os/linux/scripts/build-flea-deb.sh
 
@@ -116,6 +119,7 @@ jobs:
             os/linux/build/debs/quickshell_*.deb
             os/linux/build/debs/waypilot-core_*.deb
             os/linux/build/debs/osmund-linux_*.deb
+            os/linux/build/debs/osmund-hub-link_*.deb
             os/linux/build/debs/obuntu-flea_*.deb
             os/linux/build/debs/obuntu-gliff_*.deb
           if-no-files-found: error
