@@ -388,8 +388,10 @@ ShellRoot {
     // can't be relied on to say so, as it isn't told when the page around it goes
     readonly property bool ownPage: root.panel !== "" || root.assistOpen
     onOwnPageChanged: if (!root.ownPage) typist.send({ op: "away" })
+    onKeysShownChanged: if (!root.keysShown && !typist.local) typist.hush()
     KeyLink {
         id: typist
+        busy: root.locked || root.dark || root.callPhase !== ""
         onHeard: {
             root.keysTerminals = typist.set.terminals || [];
             if (typist.local) return;

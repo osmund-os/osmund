@@ -85,28 +85,22 @@ A guess that is spelling a likely name gets a little help, and loses it again if
 
 Measured with 237 names to expect, on 49 read sentences with names in them (Farringdon, Gaiman, Kayleigh, Seth Bolster): 22 names right without help, 40 with the help it gives (1.5 a piece), 44 with more (2.5). The names that were said were on the list, so this is the best case. The ordinary recordings got no clearer and no worse with the same list: 6.6, 15.5, 12.4 and 9.8 wrong words in a hundred, against 6.5, 15.0, 13.0 and 9.2 without.
 
-## Voice typing: what the keyboard would do
+## Voice typing
 
-`osmund type` records, types and ends by itself after 10 s without a voice. The microphone switch in quick settings is obeyed. It writes:
+The microphone key on the keyboard. It is there when the engine chosen for the assistant can do it (`<name>.live`), in boxes for text, names and searches. While it listens, the strip above the keys is red, moves with the voice and shows what it hears. Done keeps what was said, the cross throws it away. It ends by itself after 10 s without a voice.
 
-| Line | Meaning |
-| :-- | :-- |
-| `{"level": 0.04}` | how loud it is, for a moving sign |
-| `{"so_far": "see you"}` | to show in the strip. Not typed |
-| `{"put": "See you at six."}` | type this |
-| `{"problem": "..."}` or `{"over": true}` | the last line |
+**It belongs to one box.** `osmund-keys` starts it, reads it and types, because it is the one that knows which box that is and whether it is private.
 
-Write `finish` to its stdin to end and keep what was said. Kill it to cancel.
+- It is not offered, and can't be started, for a password, a PIN, a number, an address, a terminal, or a box marked private.
+- It ends at once, microphone and all, when the box changes, the keyboard goes, the phone locks or goes dark, or a call rings or runs. What wasn't typed yet is thrown away.
+- **Boxes that hide their text without saying so:** one letter is typed first. The rest follows when the box has shown that letter. If it shows dots, or nothing, the letter is taken back and voice typing ends. A program that never says what is in its boxes, and calls one ordinary, is believed.
+- "New line" works only where the box takes more than one line. Elsewhere Enter could send a message, so nothing is typed for it.
 
 Said, and typed as a mark: full stop, comma, question mark, exclamation mark, colon, semicolon, hyphen, open and close brackets, open and close quotes, new line, new paragraph. After "a", "the" and the like they stay words ("came to a full stop").
 
-**With `osmund-keys`, as it is today:** the shell runs it when the microphone key is pressed, and passes each `put` on as `{"op": "put", "text": ...}`.
+**What an engine has to do:** `<name> type [lines]` opens the microphone, if the switch in quick settings allows it, and writes lines of JSON: `level`, `so_far` (shown, not typed), `put` (typed), and last `over` or `problem`. The word `finish` on its stdin ends it and keeps what was said. Killing it cancels.
 
-1. The key is there only while the typist says `"private": false` and `"on"` or `"local"` is true. Never for a password or PIN.
-2. The moment `private` turns true or `asked` changes, the shell kills it. So words can't land in another box.
-3. `osmund type lines` only where the typist says `"lines": true`, and never in a terminal. Elsewhere "new line" types nothing, because Enter would send a message or run a command.
-
-Between a box changing and the shell hearing of it, one `put` could slip through. To close that gap `osmund-keys` should get its own request, `{"op": "say", "text": ..., "asked": N}`, which it refuses if its box is private or `asked` has moved on. That, the key and its sign are still to be built.
+The shell's requests are `talk`, `talk` with `"on": false`, and `hush` (see [`KEYBOARD.md`](./KEYBOARD.md)). Tests: `test-keyboard.py` types into real programs, `test-keyboard-voice.sh` presses the key in the real phone session. Both use a stand-in for the engine: no microphone, no sound.
 
 ## Speaking back
 
@@ -125,5 +119,5 @@ Suggested: Phonon 31M. It needs no dictionary, and its small transformer can use
 
 - On the phone: heat, battery, and its own microphone with this model.
 - Real noise: a car, a street, wind, music. Far away from the phone. Children.
-- Voice typing with the real keyboard.
+- Voice typing with a real voice on the phone.
 - More than English. Names from outside Britain were only tried in small numbers.

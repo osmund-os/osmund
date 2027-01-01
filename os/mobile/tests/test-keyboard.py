@@ -277,7 +277,8 @@ echo '{{"level":0.05}}'; echo '{{"so_far":"see"}}'
     def box(program="text", **field):
         keys.send("away")
         keys.send("local", field={"kind": program, **field}, before="Hello.", after="")
-        return keys.until(lambda s: s["local"] and s["kind"] == program)
+        keys.done()
+        return keys.until(lambda s: s["kind"] == program)
 
     def typed():
         return "".join(x["edit"]["text"] for x in keys.local if "edit" in x)
