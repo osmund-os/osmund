@@ -13,8 +13,8 @@ Settings, Display, "Damaged screen". You mark what is broken, and the phone live
 
 ## How it works
 
-- The file is `~/.config/osmund/display-safe-areas.json`, in its `displays` form. What is marked is `dead_zones`; `enabled` is the switch; `line_choice` is `clear` or `beside`; `touch_works` is the swipes. A file that can't be read, or that leaves less than 320 by 400 points, means the whole screen.
-- `GesturePhysics.js` finds the largest rectangle with nothing broken in it. `safe_area.rs` does the same, and both are tested with `tests/safe-area-cases.json`. Spots under 48 points and lines under 40 stay inside the rectangle, unless going round them costs less than a tenth of the screen.
+- The file is `~/.config/osmund/display-safe-areas.json`, in its `displays` form. What is marked is `dead_zones`; `enabled` is the switch; `choice` is `clear` or `beside`; `touch_works` is the swipes. A file that can't be read, or that leaves less than 320 by 400 points, means the whole screen.
+- The rules are the same on every device: [SCREEN-DAMAGE.md](../../../core/docs/SCREEN-DAMAGE.md). `GesturePhysics.js` and osmund-core follow them and are tested with the same cases. The phone's pages can't keep clear of a larger patch yet, so with one the phone uses the good part.
 - `theme/DisplaySafeArea.qml` holds the result. Every window in `phone-session.qml` has its margins (`top`, `bottom`, `left`, `right`). `low` says the part is too low for a usual layout, and `beside(y, height, least, most)` moves a block off a line. A new window needs the margins; `test-phone-session.py` checks that.
 - Apps are kept in by the bars. Sway adds a bar's margin to the room it keeps, and two windows behind everything keep the sides free.
 - Home has an arrangement of its own while only a part is used, so the usual one is never changed.
