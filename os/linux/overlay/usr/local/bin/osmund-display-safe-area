@@ -245,7 +245,9 @@ def query_live_monitors() -> list[dict[str, object]]:
     if not os.environ.get("HYPRLAND_INSTANCE_SIGNATURE") or not shutil.which("hyprctl"):
         return []
     try:
-        r = subprocess.run(["hyprctl", "-j", "monitors", "all"], capture_output=True, text=True, timeout=1.0)
+        # "all" has the ones that are switched off too, but osmund-wm doesn't know the word
+        which = [] if os.environ.get("HYPRLAND_INSTANCE_SIGNATURE", "").startswith("osmund_wm_") else ["all"]
+        r = subprocess.run(["hyprctl", "-j", "monitors", *which], capture_output=True, text=True, timeout=5.0)   # a busy computer is not one without screens
         data = json.loads(r.stdout or "[]")
         return data if isinstance(data, list) else []
     except Exception:
@@ -255,6 +257,9 @@ def query_live_monitors() -> list[dict[str, object]]:
 def live_dimensions_for(display: str) -> tuple[int | None, int | None]:
     for m in query_live_monitors():
         if m.get("name") == display:
+            panel = m.get("panel")      # osmund-wm: the monitor is as large as its good part, this is all of it
+            if isinstance(panel, dict):
+                return int(panel.get("width") or 0), int(panel.get("height") or 0)
             w = int(m.get("width") or 0)
             h = int(m.get("height") or 0)
             scale = float(m.get("scale") or 1.0) or 1.0
@@ -302,7 +307,7 @@ def hot_apply_live(display: str, top: int, bottom: int, left: int, right: int) -
             keywords = [first] if first else []
             keywords.append(f"{target},addreserved,{top},{bottom},{left},{right}")
             results = [
-                subprocess.run(["hyprctl", "keyword", "monitor", k], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=1.0, check=False)
+                subprocess.run(["hyprctl", "keyword", "monitor", k], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5.0, check=False)
                 for k in keywords
             ]
             applied["hyprland"] = all(r.returncode == 0 for r in results)
@@ -340,10 +345,10 @@ def hot_apply_live(display: str, top: int, bottom: int, left: int, right: int) -
         if sock_path.exists():
             try:
                 with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
-                    s.settimeout(0.2)
+                    s.settimeout(5.0)
                     s.connect(str(sock_path))
                     s.sendall(b"reload_safe_areas")
-                    if s.recv(64):
+                    if s.recv(64).strip() == b"ok":     # anything else says why not
                         wm_ok = True
             except Exception:
                 pass
@@ -679,6 +684,21 @@ def main(argv: list[str]) -> int:
     cmd, rest = argv[0], argv[1:]
     if cmd == "set":
         return cmd_set(rest)
+    if cmd == "sync" and not rest:
+        # For osmund-screen-damage, which has just written the file: Hyprland's settings and the older copy follow it
+        store = load_store()
+        save_store(store)
+        sync_monitors_conf(store["monitors"])  # type: ignore[arg-type]
+        return 0
+    if cmd == "apply" and len(rest) == 5:
+        # Only the screen as it is now, nothing kept
+        try:
+            display, px = validate_display_name(rest[0]), [max(0, int(v)) for v in rest[1:]]
+        except ValueError as exc:
+            print(f"osmund display safe-area: {exc}", file=sys.stderr)
+            return 2
+        done = hot_apply_live(display, *px)
+        return 0 if done["hyprland"] or done["osmund_wm"] else 1
     if cmd == "show":
         return cmd_show(rest)
     if cmd == "reset":
