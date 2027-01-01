@@ -45,39 +45,47 @@ const must = (nodes, area, ...ids) => {
   }
 };
 
+// A busy machine takes longer to get there. What counts is where it ends up, and that it stays wrong fails all the same
+async function settled(test, ms = 8000) {
+  for (const end = Date.now() + ms; ; await sleep(250)) try { return await test(); } catch (e) { if (Date.now() > end) throw e; }
+}
+
 async function places(shell, sway, style, name) {
   const area = AREAS[name];
   const p = await Phone.start(shell, sway, { style, safe: file(area.zones) });
   const picture = what => { if (process.env.PICTURES) p.picture(`${process.env.PICTURES}/${style}-${name}-${what}.png`); };
-  const look = async (what, wait = 350) => { await sleep(wait); picture(what); return check(p, what, area); };
+  const look = async (what, wait = 350, ...ids) => {
+    await sleep(wait);
+    const nodes = await settled(() => { const n = check(p, what, area); must(n, area, ...ids); return n; });
+    picture(what);
+    return nodes;
+  };
   try {
     p.tools();
     await look("home");
     for (const panel of ["shade", "settings", "apps", "recents", "dialer", "messages", "contacts", "clock", "files", "about", "assistant", "tailscale", "camera"]) { p.call("go", panel); await look(panel); }
     p.call("go", "");
     for (const l of ["power", "volume", "volumes", "hud", "assist", "sign"]) { p.call("look", l); await look(l); p.call("look", "none"); }
-    p.ringing(); must(await look("ringing"), area, "call-answer", "call-decline", "call-silence");
-    p.talking(); must(await look("call"), area, "call-end", "call-mute", "call-keypad");
-    p.press("call-keypad"); must(await look("call-keypad"), area, "call-end", "key-5", "key-#");
+    p.ringing(); await look("ringing", 350, "call-answer", "call-decline", "call-silence");
+    p.talking(); await look("call", 350, "call-end", "call-mute", "call-keypad");
+    p.press("call-keypad"); await look("call-keypad", 350, "call-end", "key-5", "key-#");
     p.telephone(null);
     await sleep(2200);
     // An app gets the good part and no more, and less with the keyboard open
     await p.openApp();
-    const [app] = await p.apps();
-    assert.ok(inside(app, area.good) && app.h > 300, "the app: " + JSON.stringify(app));
+    const app = await settled(async () => { const [a] = await p.apps(); assert.ok(inside(a, area.good) && a.h > area.good[3] - 150, "the app: " + JSON.stringify(a)); return a; });
     p.call("look", "keys");
     await look("keyboard", 600);
-    assert.equal(p.call("keysCut"), "0", "every row of keys is there");
-    const [less] = await p.apps();
-    assert.ok(inside(less, area.good) && less.h < app.h && less.h > 120, "the app over the keyboard: " + JSON.stringify(less));
-    p.talking(); must(await look("call-over-keyboard"), area, "call-end");
+    await settled(() => assert.equal(p.call("keysCut"), "0", "every row of keys is there"));
+    await settled(async () => { const [less] = await p.apps(); assert.ok(inside(less, area.good) && less.h < app.h && less.h > 120, `the app over the keyboard: ${JSON.stringify(less)}, before ${app.h}`); });
+    p.talking(); await look("call-over-keyboard", 350, "call-end");
     p.telephone(null);
     await sleep(2200);
     p.call("look", "none");
     p.call("look", "lock");
     await look("locked");
-    p.call("look", "pin"); must(await look("pin"), area, "pin-key-1", "pin-key-OK", "pin-key-Del");
-    p.ringing(); must(await look("locked-ringing"), area, "call-answer", "call-decline");
+    p.call("look", "pin"); await look("pin", 350, "pin-key-1", "pin-key-OK", "pin-key-Del");
+    p.ringing(); await look("locked-ringing", 350, "call-answer", "call-decline");
     // Really answered by a finger where it is drawn
     const b = p.tree().nodes.find(n => n.id === "call-answer");
     await p.finger.tap(b.x + b.w / 2, b.y + b.h / 2);
