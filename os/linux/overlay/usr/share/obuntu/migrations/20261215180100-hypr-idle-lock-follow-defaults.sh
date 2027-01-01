@@ -28,9 +28,9 @@ for name in hypridle hyprlock; do
   fi
   # Edited hypridle.conf: keep the person's timeouts, add only what's missing
   [[ "$name" == hypridle ]] || continue
-  grep -qF "$sys" "$usr" && continue     # already sources the default
+  grep -qE "/usr/share/(osmund|obuntu)/hypr/${name}\.conf" "$usr" && continue     # already sources the default
   add=""
-  grep -qF /etc/obuntu/managed/hypridle.conf "$usr" ||
+  grep -qE "/etc/(osmund|obuntu)/managed/hypridle\.conf" "$usr" ||
     add+=$'\n# Organisation policy (obuntu-policy) can add a managed screen-lock listener here\nsource = /etc/obuntu/managed/hypridle.conf\n'
   grep -q obuntu-screensaver "$usr" ||
     add+=$'\n# Optional screensaver just before the lock (off by default: obuntu-screensaver on)\nlistener {\n    timeout = 280\n    on-timeout = obuntu-screensaver start\n    on-resume = obuntu-screensaver stop\n}\n'

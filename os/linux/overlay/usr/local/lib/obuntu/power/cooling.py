@@ -58,7 +58,7 @@ RAPL_PL1_RATIO = 0.82           # sustained cap vs rated TDP when BIOS locks TCC
 LIMIT_C = 90                 # what people are promised, in every mode
 HW_LIMIT_C = 88              # where the CPU itself starts slowing down: a little room below the promise
 DEFAULT_MODE = "cool"        # until someone chooses, on a laptop that has a Cool profile
-STATE = "/etc/obuntu/cooling.json"
+STATE = "/etc/osmund/cooling.json"
 BOOT_ID = "/proc/sys/kernel/random/boot_id"
 
 # Dynamic CPU boost ceiling (intel_pstate/max_perf_pct) per cooling mode so sustained

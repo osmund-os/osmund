@@ -157,7 +157,7 @@ def run_vad_tests() -> list[str]:
     if hits:
         problems.append(f"VAD: {hits} segment(s) from pure noise")
     # Wake phrase gate (text level)
-    for utt, want in [("Hey Obuntu, open Firefox", True), ("Oh bunto, mute", True), ("a buntu what time is it", True),
+    for utt, want in [("Hey OSmund, open Firefox", True), ("Hey Obuntu, open Firefox", True), ("Oh bunto, mute", True), ("a buntu what time is it", True),
                       ("Hey Ubuntu", True), ("Computer, lock the screen", True), ("I love Ubuntu as a distro", False),
                       ("computer science homework", False), ("open firefox", False)]:
         got = vr.strip_wake(utt)[0]

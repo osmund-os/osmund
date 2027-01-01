@@ -46,8 +46,8 @@ def _resolve_dir(sys_path: str, rel_overlay: str) -> pathlib.Path:
     return p
 
 
-SYS_PROFILES_DIR = _resolve_dir("/etc/obuntu/llm-profiles", "etc/obuntu/llm-profiles")
-NATIVE_SRC_DIR = _resolve_dir("/usr/share/obuntu/llm-native", "usr/share/obuntu/llm-native")
+SYS_PROFILES_DIR = _resolve_dir("/etc/osmund/llm-profiles", "etc/obuntu/llm-profiles")
+NATIVE_SRC_DIR = _resolve_dir("/usr/share/osmund/llm-native", "usr/share/obuntu/llm-native")
 # Source patches for llama.cpp that a plain build lacks. Each is pinned to the release it was checked against;
 # its apply.sh refuses any other version of the files it touches.
 LLAMA_PATCH_SETS: dict[str, dict[str, str]] = {
@@ -594,7 +594,7 @@ def probe_hardware(
     vendor = _read_text(pathlib.Path("/sys/class/dmi/id/sys_vendor"), "Unknown")
     product = _read_text(pathlib.Path("/sys/class/dmi/id/product_name"), "Unknown")
     hw_env_profile = ""
-    hw_env = pathlib.Path("/etc/obuntu/hardware.env")
+    hw_env = pathlib.Path("/etc/osmund/hardware.env")
     if hw_env.is_file():
         m = re.search(r'HW_PROFILE="([^"]+)"', _read_text(hw_env))
         if m:

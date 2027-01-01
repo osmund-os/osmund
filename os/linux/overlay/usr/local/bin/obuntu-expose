@@ -27,7 +27,7 @@ import subprocess
 import sys
 
 _REPO_LIB = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "lib", "obuntu")
-for _p in ("/usr/local/lib/obuntu", _REPO_LIB):
+for _p in ("/usr/local/lib/osmund", _REPO_LIB):
     if os.path.isdir(_p) and _p not in sys.path:
         sys.path.insert(0, _p)
 
@@ -68,7 +68,7 @@ def cmd_settings() -> int:
         expose.apply_settings_form_values(resp.get("values") or {})
     except ValueError as e:
         print(f"obuntu-expose settings: {e}", file=sys.stderr)
-        subprocess.run(["notify-send", "-a", "Obuntu", "Exposé settings", str(e)], stderr=subprocess.DEVNULL, check=False)
+        subprocess.run(["notify-send", "-a", "OSmund", "Exposé settings", str(e)], stderr=subprocess.DEVNULL, check=False)
         return 2
 
     expose.reload_shell()

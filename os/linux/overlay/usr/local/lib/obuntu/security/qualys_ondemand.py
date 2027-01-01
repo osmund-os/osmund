@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Qualys Cloud Agent on-demand mode: 0 MB idle RAM between daily/manual check-ins.
 
-Modes stored in /etc/obuntu/qualys.conf:
+Modes stored in /etc/osmund/qualys.conf:
   always     - qualys-cloud-agent.service stays enabled and running continuously (default)
   on-demand  - qualys-cloud-agent.service stays stopped when idle; obuntu-qualys-ondemand.timer
                starts it once a day (or on demand via `obuntu-qualys run-now`) for a check-in
@@ -23,7 +23,7 @@ import time
 AGENT_PKG = "qualys-cloud-agent"
 AGENT_SVC = "qualys-cloud-agent.service"
 TIMER_UNIT = "obuntu-qualys-ondemand.timer"
-DEFAULT_CONF = "/etc/obuntu/qualys.conf"
+DEFAULT_CONF = "/etc/osmund/qualys.conf"
 DEFAULT_STATE_FILE = "/var/lib/obuntu/qualys-last-checkin"
 DEFAULT_WINDOW_MIN = 15
 FRESH_HOURS = 72

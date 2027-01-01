@@ -1,0 +1,6 @@
+[Unit]
+Description=No deep sleep while the modem is on
+# Sleeping with the modem's link up was never tried on this phone
+
+[Service]
+ExecStart=/usr/bin/systemd-inhibit --what=sleep --mode=block --who="OSmund modem" --why="The modem is on" /usr/bin/sleep infinity

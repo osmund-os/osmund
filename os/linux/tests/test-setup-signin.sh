@@ -20,7 +20,7 @@ bash -n "$ROOT/overlay/usr/local/bin/obuntu-setup"
 # 2) Mock GUI environment for obuntu-setup fido2 (first key + backup key append + cancel)
 BIN="$T/bin"
 mkdir -p "$BIN"
-sed "s|/usr/local/lib/obuntu/sh/common.sh|$ROOT/overlay/usr/local/lib/obuntu/sh/common.sh|" \
+sed "s|/usr/local/lib/osmund/sh/common.sh|$ROOT/overlay/usr/local/lib/obuntu/sh/common.sh|" \
   "$ROOT/overlay/usr/local/bin/obuntu-setup" > "$T/obuntu-setup"
 chmod +x "$T/obuntu-setup"
 

@@ -333,6 +333,10 @@ impl MorphGlassEngine {
         self.windows.get(&id)
     }
 
+    pub fn window_ids(&self) -> impl Iterator<Item = u64> + '_ {
+        self.windows.keys().copied()
+    }
+
     pub fn cluster(&self, cluster_id: u64) -> Option<&MorphCluster> {
         self.clusters.get(&cluster_id)
     }
@@ -515,6 +519,33 @@ impl MorphGlassEngine {
             id: dragged_id,
             rect: clamped_drop,
         })
+    }
+
+    /// Fuses registered, loose windows where they stand (e.g. a cluster that changed workspace).
+    pub fn fuse_windows(&mut self, ids: &[u64]) -> Option<u64> {
+        let loose = |id: &u64| self.windows.get(id).is_some_and(|w| w.cluster_id.is_none());
+        if ids.len() < 2 || !ids.iter().all(loose) {
+            return None;
+        }
+        let cid = self.next_cluster_id;
+        self.next_cluster_id += 1;
+        for id in ids {
+            if let Some(w) = self.windows.get_mut(id) {
+                w.cluster_id = Some(cid);
+            }
+        }
+        self.clusters.insert(
+            cid,
+            MorphCluster {
+                id: cid,
+                members: ids.to_vec(),
+                bounds: self.windows[&ids[0]].rect,
+                dividers: Vec::new(),
+                minimized: false,
+            },
+        );
+        self.recompute_cluster(cid);
+        Some(cid)
     }
 
     /// Moves all windows in a fused cluster together atomically, clamped inside `safe_bounds`.

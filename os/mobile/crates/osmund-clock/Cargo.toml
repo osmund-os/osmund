@@ -1,0 +1,17 @@
+[package]
+name = "osmund-clock"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+homepage.workspace = true
+repository.workspace = true
+description = "Alarms, timers, a stopwatch and world times for OSmund's phone: one private file, one command, and a watcher the shell reads."
+
+[dependencies]
+# Safe calls to the kernel's own timers. No C.
+rustix = { version = "1.1", features = ["event", "fs", "net", "process", "time"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[lints]
+workspace = true

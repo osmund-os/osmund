@@ -221,7 +221,7 @@ Item {
             anchors.verticalCenter: parent.verticalCenter
             spacing: 10
             Image {
-                source: "file:///usr/share/obuntu/branding/obuntu-mark-white-160.png"
+                source: "file:///usr/share/osmund/branding/obuntu-mark-white-160.png"
                 width: 22; height: 22
                 sourceSize.width: 44
                 anchors.verticalCenter: parent.verticalCenter
@@ -229,7 +229,7 @@ Item {
             }
             Text {
                 anchors.verticalCenter: parent.verticalCenter
-                text: (g.cfg.hostname || "obuntu") + "  ·  " + (g.cfg.greeting || "Obuntu")
+                text: (g.cfg.hostname || "osmund") + "  ·  " + (g.cfg.greeting || "OSmund")
                 color: g.fg
                 opacity: 0.75
                 font.family: "Inter"
@@ -243,7 +243,7 @@ Item {
             spacing: 8
             Pill {
                 g: screenRoot.g
-                label: g.currentSession ? g.currentSession.name : "Obuntu"
+                label: g.currentSession ? g.currentSession.name : "OSmund"
                 icon: "▣"
                 visible: (g.cfg.sessions || []).length > 1
                 onClicked: g.cycleSession()

@@ -372,8 +372,12 @@ pub fn execute_bwrap_plan(plan: &SandboxPlan, dry_run: bool) -> Result<SandboxEx
             stderr: String::new(),
         });
     }
+    // bwrap stays in the sandbox as process 1, and `--clearenv` leaves its own environment readable
+    // there in /proc/1/environ. So it gets none of ours.
     let output = Command::new(&plan.program)
         .args(&plan.args)
+        .env_clear()
+        .env("PATH", "/usr/local/bin:/usr/bin:/bin")
         .output()
         .map_err(|e| format!("failed to launch bwrap: {e}"))?;
     Ok(SandboxExecResult {

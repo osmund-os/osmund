@@ -30,7 +30,7 @@ import shutil
 import subprocess
 import sys
 
-sys.path.insert(0, "/usr/local/lib/obuntu")
+sys.path.insert(0, "/usr/local/lib/osmund")
 _here = os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "lib", "obuntu")
 if os.path.isfile(os.path.join(_here, "voice", "models.py")):
     sys.path.insert(0, os.path.realpath(_here))

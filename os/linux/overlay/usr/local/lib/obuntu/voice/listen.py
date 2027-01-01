@@ -196,7 +196,7 @@ class WakeModel:
         self.model = WhisperModel(self.name, device="cpu", compute_type="int8", cpu_threads=2)
         return self.model
 
-    def transcribe(self, pcm: bytes, prompt: str = "Hey Obuntu, Obuntu.") -> str:
+    def transcribe(self, pcm: bytes, prompt: str = "Hey OSmund, OSmund.") -> str:
         import numpy as np
         m = self.load()
         audio = np.frombuffer(pcm, dtype=np.int16).astype(np.float32) / 32768.0
@@ -228,7 +228,7 @@ def handle_segment(seg: bytes, wm: WakeModel, dry_run: bool, emit) -> None:
         emit(ev)
         return
     speaker = identify_speaker(seg)            # voice profiles: who woke Obuntu (None = not in use)
-    prompt = "Hey Obuntu, Obuntu."
+    prompt = "Hey OSmund, OSmund."
     if speaker and speaker.get("vocab"):
         prompt += " " + ", ".join(speaker["vocab"][:40]) + "."
     text = head_text if len(head) == len(seg) else wm.transcribe(seg, prompt)
@@ -372,7 +372,7 @@ def run(source: str | None, realtime: bool, dry_run: bool, as_json: bool) -> int
                     vad = EnergyVAD()
                 if not reason and proc is None:
                     from voice import store as vs
-                    proc = subprocess.Popen(vs.record_cmd(RATE)[:-1] + ["--media-name=Obuntu Voice (wake word)", "-"],
+                    proc = subprocess.Popen(vs.record_cmd(RATE)[:-1] + ["--media-name=OSmund Voice (wake word)", "-"],
                                             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
             if proc is None:
                 stop.wait(1.0)

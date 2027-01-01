@@ -1,54 +1,52 @@
 #!/usr/bin/python3
 # SPDX-License-Identifier: MIT
-"""OSmund Mobile layout switcher (osmund | ios | android) in Admiralty theme tokens.
+"""How the phone looks and is moved around in: OSmund's own way, or like iOS or Android.
 
-  mobile-layout status                 JSON {"ok": true, "layout": "osmund"|"ios"|"android", ...}
-  mobile-layout set osmund|ios|android Persist layout to ~/.config/osmund/mobile-layout.json (live reload)
+  mobile-layout status                      what is chosen, as JSON
+  mobile-layout set osmund|ios|android      the look; the way of moving around follows it
+  mobile-layout nav gestures|buttons|auto   swipes or three buttons, whatever the look
+
+Kept in ~/.config/osmund/mobile-layout.json. The phone shell follows it live (theme/PhoneStyle.qml).
 """
 import json
 import os
 import pathlib
 import sys
 
-VALID = ("osmund", "ios", "android")
-CFG_DIR = pathlib.Path(os.environ.get("XDG_CONFIG_HOME", os.path.expanduser("~/.config"))) / "osmund"
-CFG_PATH = CFG_DIR / "mobile-layout.json"
+LAYOUTS = ("osmund", "ios", "android")
+NAVS = ("gestures", "buttons")
+CFG = pathlib.Path(os.path.expanduser("~/.config/osmund/mobile-layout.json"))
 
 
-def read_layout() -> str:
+def read() -> dict:
     try:
-        data = json.loads(CFG_PATH.read_text())
-        val = str(data.get("layout", "osmund")).strip().lower()
-        if val in VALID:
-            return val
-    except (OSError, ValueError):
-        pass
-    return "osmund"
+        data = json.loads(CFG.read_text())
+        layout, nav = data.get("layout"), data.get("nav")
+    except (OSError, ValueError, AttributeError):
+        layout = nav = None
+    return {"layout": layout if layout in LAYOUTS else "osmund", "nav": nav if nav in NAVS else "auto"}
 
 
-def write_layout(layout: str) -> None:
-    CFG_DIR.mkdir(parents=True, exist_ok=True)
-    tmp = CFG_PATH.with_name(CFG_PATH.name + ".tmp")
-    tmp.write_text(json.dumps({"layout": layout}, indent=2) + "\n")
-    tmp.chmod(0o644)
-    os.replace(tmp, CFG_PATH)
+def write(state: dict) -> None:
+    CFG.parent.mkdir(parents=True, exist_ok=True)
+    tmp = CFG.with_name(CFG.name + ".tmp")
+    tmp.write_text(json.dumps({k: v for k, v in state.items() if v != "auto"}, indent=2) + "\n")
+    os.replace(tmp, CFG)
 
 
 def main() -> int:
-    cmd = sys.argv[1] if len(sys.argv) >= 2 else "status"
-    if cmd == "status":
-        print(json.dumps({"ok": True, "layout": read_layout(), "available": list(VALID)}))
-        return 0
-    if cmd == "set" and len(sys.argv) == 3:
-        target = sys.argv[2].strip().lower()
-        if target not in VALID:
-            print(json.dumps({"ok": False, "error": f"Unknown layout '{target}' (use osmund, ios, or android)"}))
-            return 2
-        write_layout(target)
-        print(json.dumps({"ok": True, "layout": target, "available": list(VALID)}))
-        return 0
-    print(json.dumps({"ok": False, "error": "usage: mobile-layout status | set osmund|ios|android"}))
-    return 2
+    args, state = sys.argv[1:] or ["status"], read()
+    if len(args) == 2 and args[0] == "set" and args[1] in LAYOUTS:
+        state = {"layout": args[1], "nav": "auto"}
+        write(state)
+    elif len(args) == 2 and args[0] == "nav" and args[1] in NAVS + ("auto",):
+        state["nav"] = args[1]
+        write(state)
+    elif args != ["status"]:
+        print(json.dumps({"ok": False, "error": "usage: mobile-layout status | set osmund|ios|android | nav gestures|buttons|auto"}))
+        return 2
+    print(json.dumps({"ok": True, **state, "available": list(LAYOUTS)}))
+    return 0
 
 
 if __name__ == "__main__":

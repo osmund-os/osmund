@@ -59,7 +59,7 @@ def extract_qml_function(src: str, fn_name: str) -> str:
 def sandbox_script(name: str, dest_dir: pathlib.Path) -> pathlib.Path:
     """Copy a bash script from overlay/usr/local/bin with common.sh pointed at the repo copy."""
     src = (BIN_DIR / name).read_text(encoding="utf-8")
-    src = src.replace("/usr/local/lib/obuntu/sh/common.sh", str(COMMON_SH))
+    src = src.replace("/usr/local/lib/osmund/sh/common.sh", str(COMMON_SH))
     dst = dest_dir / name
     dst.write_text(src, encoding="utf-8")
     dst.chmod(0o755)

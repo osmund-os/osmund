@@ -128,6 +128,7 @@ fn default_layout_name() -> String {
 fn default_floating_rules() -> Vec<String> {
     vec![
         "Obuntu".into(),
+        "OSmund".into(),
         "Properties".into(),
         "Dialog".into(),
         "Run".into(),

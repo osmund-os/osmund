@@ -258,7 +258,7 @@ set_llm_epp_mode() {
 # step is idempotent (files rewritten only when their content changes) and
 # logged to /var/log/obuntu/hardware-quirks.log.
 QUIRK_LOG=/var/log/obuntu/hardware-quirks.log
-QUIRK_ADVICE=/etc/obuntu/hardware-advice
+QUIRK_ADVICE=/etc/osmund/hardware-advice
 FAMILY="$(cat /sys/class/dmi/id/product_family 2>/dev/null || true)"
 QUIRKS=()
 ADVICE=()
@@ -352,7 +352,7 @@ options hid_apple fnmode=2"; then
     else
       rm -f "${QUIRK_ADVICE}.new"
     fi
-    echo "HW_QUIRKS=\"$(IFS=,; echo "${QUIRKS[*]}")\"" >> /etc/obuntu/hardware.env
+    echo "HW_QUIRKS=\"$(IFS=,; echo "${QUIRKS[*]}")\"" >> /etc/osmund/hardware.env
     (( ${#QUIRKS[@]} )) && echo "[obuntu-hw] quirks matched for ${VENDOR} ${MODEL}: ${QUIRKS[*]}"
   else
     echo "Machine:  ${VENDOR} ${MODEL}${FAMILY:+ (${FAMILY})}"
@@ -379,14 +379,14 @@ show_profile() {
   if [[ -r /sys/devices/system/cpu/cpu0/cpufreq/energy_performance_preference ]]; then
     echo "CPU EPP:      $(cat /sys/devices/system/cpu/cpu0/cpufreq/energy_performance_preference 2>/dev/null)"
   fi
-  if [[ -f /etc/obuntu/hardware.env ]]; then
+  if [[ -f /etc/osmund/hardware.env ]]; then
     # shellcheck disable=SC1091
-    source /etc/obuntu/hardware.env 2>/dev/null || true
+    source /etc/osmund/hardware.env 2>/dev/null || true
     [[ -n "${HW_PROFILE:-}" ]] && echo "HW Profile:   ${HW_PROFILE}"
     [[ -n "${HW_LLM_PROFILE:-}" ]] && echo "LLM Profile:  ${HW_LLM_PROFILE}"
   fi
-  if [[ -s /etc/obuntu/hardware-advice ]]; then
-    sed 's/^/Advice:       /' /etc/obuntu/hardware-advice
+  if [[ -s /etc/osmund/hardware-advice ]]; then
+    sed 's/^/Advice:       /' /etc/osmund/hardware-advice
   fi
   if ls /sys/class/power_supply/BAT*/charge_control_end_threshold >/dev/null 2>&1; then
     echo "Battery Cap:  $(cat /sys/class/power_supply/BAT*/charge_control_end_threshold 2>/dev/null | head -n1)%"
@@ -394,12 +394,12 @@ show_profile() {
 }
 
 apply_tuning() {
-  mkdir -p /etc/obuntu
+  mkdir -p /etc/osmund
   {
     echo "HW_VENDOR=\"${VENDOR}\""
     echo "HW_MODEL=\"${MODEL}\""
     echo "HW_ARCH=\"${ARCH}\""
-  } > /etc/obuntu/hardware.env
+  } > /etc/osmund/hardware.env
 
   # Cache lspci once for the whole apply pass instead of spawning it repeatedly
   OBUNTU_LSPCI_CACHE="$(lspci 2>/dev/null || true)"
@@ -443,12 +443,12 @@ EOF
 
   # Dell Precision 7680 dedicated profile marker (13850HX + RTX 2000 Ada + 1920x1200 eDP-1 + TB4)
   if [[ "$MODEL" == *"Precision 7680"* ]]; then
-    echo "HW_PROFILE=\"dell-precision-7680\"" >> /etc/obuntu/hardware.env
-    echo "HW_LLM_PROFILE=\"/etc/obuntu/llm-profiles/dell-precision-7680.toml\"" >> /etc/obuntu/hardware.env
+    echo "HW_PROFILE=\"dell-precision-7680\"" >> /etc/osmund/hardware.env
+    echo "HW_LLM_PROFILE=\"/etc/osmund/llm-profiles/dell-precision-7680.toml\"" >> /etc/osmund/hardware.env
     echo "[obuntu-hw] Profile: dell-precision-7680 (LLM profile dell-precision-7680.toml)."
   else
-    echo "HW_PROFILE=\"adaptive-generic\"" >> /etc/obuntu/hardware.env
-    echo "HW_LLM_PROFILE=\"/etc/obuntu/llm-profiles/adaptive-generic.toml\"" >> /etc/obuntu/hardware.env
+    echo "HW_PROFILE=\"adaptive-generic\"" >> /etc/osmund/hardware.env
+    echo "HW_LLM_PROFILE=\"/etc/osmund/llm-profiles/adaptive-generic.toml\"" >> /etc/osmund/hardware.env
     echo "[obuntu-hw] Profile: adaptive-generic for ${VENDOR} ${MODEL} (${ARCH})."
   fi
   apply_quirks apply

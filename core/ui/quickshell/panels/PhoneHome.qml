@@ -2,6 +2,7 @@ import Quickshell
 import Quickshell.Io
 import QtQuick
 import qs.controls
+import qs.home
 import qs.theme
 
 // Home: the clock in the OSmund ring, your apps, and the search box that opens the same menu as
@@ -12,35 +13,20 @@ Item {
     Accessible.role: Accessible.Pane
     Accessible.name: "Home"
     property var actions: null         // LauncherActions: favourites and recent apps
+    property var badges: ({})          // new things to see, by app
     signal search()
+    signal talk()
     signal allApps()
     signal pullDown()
     signal openApp(string id)
     signal appLaunched(string id, string command)
+    signal menuRequested(string id)    // an app held in the list of all apps
+    signal uninstallRequested(string id, string name)
 
     property string timeText: Qt.formatTime(new Date(), "HH:mm")
     property string dateText: Qt.formatDate(new Date(), "dddd d MMMM")
-    property string mobileLayout: "osmund" // osmund | ios | android (all in OSmund Admiralty theme)
-    readonly property bool isIosLayout: mobileLayout === "ios"
-    readonly property bool isAndroidLayout: mobileLayout === "android"
-    readonly property int gridCols: isAndroidLayout ? 5 : 4
-    readonly property int maxHomeApps: isAndroidLayout ? 15 : (isIosLayout ? 12 : 12)
-
-    FileView {
-        path: Quickshell.env("HOME") + "/.config/osmund/mobile-layout.json"
-        printErrors: false
-        watchChanges: true
-        onLoaded: home.applyLayoutJson(text())
-        onFileChanged: reload()
-    }
-    function applyLayoutJson(raw) {
-        try {
-            const p = JSON.parse(raw);
-            if (p && (p.layout === "osmund" || p.layout === "ios" || p.layout === "android")) {
-                home.mobileLayout = p.layout;
-            }
-        } catch (e) {}
-    }
+    property int barH: 0               // the status bar and the navigation bar lie over the wallpaper
+    property int navH: 0
 
     Timer {
         interval: 1000
@@ -53,12 +39,13 @@ Item {
     readonly property var builtIn: [
         { id: "dialer", name: "Phone", glyph: "phone" },
         { id: "messages", name: "Messages", glyph: "chat" },
+        { id: "contacts", name: "Contacts", glyph: "user" },
         { id: "camera", name: "Camera", glyph: "camera" },
+        { id: "clock", name: "Clock", glyph: "clock" },
         { id: "settings", name: "Settings", glyph: "settings" },
         { id: "terminal", name: "Terminal", glyph: "terminal" },
         { id: "files", name: "Files", glyph: "folder" },
-        { id: "tailscale", name: "Tailscale", glyph: "net" },
-        { id: "about", name: "About", glyph: "info" }
+        { id: "tailscale", name: "Tailscale", icon: "/usr/share/osmund/mobile/tailscale.png", own: true }
     ]
     // OSmund's own apps first, then every installed Linux app
     readonly property var allAppsList: {
@@ -67,12 +54,33 @@ Item {
         const favs = home.actions ? home.actions.favs : [], recent = home.actions ? home.actions.recent : ({});
         const first = ["firefox", "zen", "claude-code", "t3-code", "x"];
         const rank = a => first.indexOf(String(a.id)) >= 0 ? 2e6 - first.indexOf(String(a.id)) : favs.indexOf("app:" + a.id) >= 0 ? 1e6 - favs.indexOf("app:" + a.id) : recent[a.id] ? recent[a.id].n : 0;
-        return home.builtIn.concat(all.slice().sort((a, b) => rank(b) - rank(a) || a.name.localeCompare(b.name)));
+        return home.builtIn.concat(all.slice().sort((a, b) => rank(b) - rank(a) || a.name.localeCompare(b.name)), [{ id: "assistant", name: "Assistant", glyph: "mic" }]);
     }
-    readonly property var apps: home.allAppsList.slice(0, home.maxHomeApps)
+    // What is on home is the grid's to know (home/HomeGrid.qml)
+    function onHome(id) { return grid.isOnHome(id); }
+    function appNamed(id) { return home.allAppsList.find(a => String(a.id) === id) || null; }
+    function add(id) { return grid.addApp(id); }      // false when home is full
+    function remove(id) { grid.removeApp(id); }
+    function cancel() { return grid.cancel(); }       // Back and Home: a drag or menu under way
+    function describe() { return grid.describe() + "; menu " + grid.menu.describe(); }
+    readonly property var usualDock: Theme.phoneOsmund ? [] : home.builtIn.slice(0, Theme.phoneDockApps).map(a => a.id)
+    // Until someone changes it: iOS with its two cards on top, Android with the date there and the apps at the thumb
+    readonly property var usual: {
+        const ids = home.allAppsList.map(a => String(a.id)).filter(id => home.usualDock.indexOf(id) < 0).slice(0, Theme.phoneUsualApps - home.usualDock.length);
+        if (Theme.phoneIos) return [{ kind: "widget", id: "today", page: 0, x: 0, y: 0, w: 2, h: 2 }, { kind: "widget", id: "analog", page: 0, x: 2, y: 0, w: 2, h: 2 }].concat(ids);
+        if (Theme.phoneAndroid) return [{ kind: "widget", id: "date", page: 0, x: 0, y: 0, w: 3, h: 1 }].concat(ids.map((id, n) => ({ kind: "app", id: id, page: 0, x: n % 5, y: -1 })));
+        return ids;
+    }
+    // OSmund and Android: up for every app. iOS: down to search, left for the App Library.
+    function swiped(across, up) {
+        const flat = Math.abs(across) > Math.abs(up);
+        if (!Theme.phoneIos) { if (!flat && up > 60) home.allApps(); }
+        else if (flat && across < -60) home.allApps();
+        else if (!flat && up < -60) home.search();
+    }
     function launch(a) {
         if (!a) return;
-        if (a.glyph) { home.openApp(a.id); return; }
+        if (a.glyph || a.own) { home.openApp(a.id); return; }
         if (home.actions) home.actions.remember(a.id);
         // The command from the app's own file, without the marks that stand for files to open
         home.appLaunched(String(a.id), String(a.execString || "").replace(/%[a-zA-Z]/g, "").trim());
@@ -81,72 +89,52 @@ Item {
     PhoneBackdrop {
         id: back
         anchors.fill: parent
-        timeText: home.mobileLayout === "osmund" ? home.timeText : ""
-        dateText: home.mobileLayout === "osmund" ? home.dateText : ""
+        timeText: Theme.phoneOsmund ? home.timeText : ""
+        dateText: Theme.phoneOsmund ? home.dateText : ""
     }
 
-    // iOS-style top Admiralty Glass widget card (date + clock + OSmund crest)
-    Rectangle {
-        visible: home.isIosLayout
-        anchors.horizontalCenter: parent.horizontalCenter
-        anchors.top: parent.top
-        anchors.topMargin: 56
-        width: parent.width - 40
-        height: 112
-        radius: Theme.radiusLg
-        color: Theme.alpha(Theme.c.surface, 0.84)
-        border.width: 1
-        border.color: Theme.c.border
-        Column {
-            anchors.left: parent.left
-            anchors.leftMargin: 20
-            anchors.verticalCenter: parent.verticalCenter
-            spacing: 4
-            Text { text: home.dateText; color: Theme.c.muted; font.family: Theme.font; font.pixelSize: Theme.textSm; font.weight: Font.DemiBold }
-            Text { text: home.timeText; color: Theme.c.fg; font.family: Theme.font; font.pixelSize: 40; font.weight: Font.Bold }
-        }
-        OsmundMark { anchors.right: parent.right; anchors.rightMargin: 20; anchors.verticalCenter: parent.verticalCenter; size: 42 }
-    }
-
-    // Android-style "At a Glance" top-left date + clock header
-    Column {
-        visible: home.isAndroidLayout
-        x: 24
-        y: 56
-        width: parent.width - 48
-        spacing: 2
-        Text { text: home.dateText; color: Theme.c.fg; font.family: Theme.font; font.pixelSize: Theme.textLg; font.weight: Font.DemiBold }
-        Text { text: home.timeText + " · OSmund Mobile"; color: Theme.c.muted; font.family: Theme.font; font.pixelSize: Theme.textSm }
-    }
-
+    // Beside the grid: the wallpaper above it in the OSmund style
     MouseArea {
         anchors.fill: parent
         property real fromX: 0
         property real fromY: 0
-        onPressed: m => { fromX = m.x; fromY = m.y; }
-        onReleased: m => {
-            // Up anywhere on home for every app; the shade opens only from the status bar above
-            if (fromY - m.y > 60 && Math.abs(m.x - fromX) < fromY - m.y) home.allApps();
-        }
+        onPressed: m => { fromX = m.x; fromY = m.y; holdHome.restart(); }
+        onPositionChanged: m => { if (Math.abs(m.x - fromX) + Math.abs(m.y - fromY) > 20) holdHome.stop(); }
+        onCanceled: holdHome.stop()
+        onReleased: m => { holdHome.stop(); home.swiped(m.x - fromX, fromY - m.y); }
     }
+    Timer { id: holdHome; interval: 450; onTriggered: grid.menuFor("") }
 
-    Grid {
+    HomeGrid {
         id: grid
-        anchors.horizontalCenter: parent.horizontalCenter
-        anchors.bottom: searchBox.top
-        anchors.bottomMargin: home.isIosLayout ? 14 : 18
-        columns: home.gridCols
-        rowSpacing: home.isAndroidLayout ? 8 : 10
-        Repeater {
-            model: home.apps
-            delegate: PhoneAppIcon {
-                required property var modelData
-                app: modelData
-                width: Math.floor((home.width - 24) / home.gridCols)
-                onOpened: home.launch(modelData)
-                onSwipedUp: home.allApps()
-            }
-        }
+        z: grid.covers || grid.dragKey !== "" ? 2 : 0
+        form: "phone"
+        screenName: Theme.phoneId
+        apps: home.allAppsList
+        usual: home.usual
+        badges: home.badges
+        columns: Theme.phoneColumns
+        cellHeight: Theme.phoneCellH
+        face: Component { PhoneAppIcon { passive: true } }
+        dockMost: Theme.phoneDockApps
+        usualDock: home.usualDock
+        x: 12
+        width: parent.width - 24
+        // OSmund: three rows from the thumb up, under the clock. The others: all of it, down to the dock
+        y: Theme.phoneOsmund ? searchBox.y - 14 - height : home.barH + 8
+        height: Theme.phoneOsmund ? 3 * Theme.phoneCellH + Theme.space4 : (Theme.phoneIos ? parent.height - home.navH - 4 : searchBox.y - 16) - y
+        // iOS: on a glass shelf with the search button above it. Android: straight on the wallpaper
+        dockInset: 0
+        dockHeight: Theme.phoneIos ? 108 : Theme.phonePlate + 8
+        dockGap: Theme.phoneIos ? 48 : Theme.space2
+        dockRadius: Theme.phoneIos ? 36 : Theme.radiusLg
+        dockLine: false
+        dockColor: Theme.phoneIos ? (Theme.dark ? Qt.rgba(0.32, 0.33, 0.38, 0.55) : Qt.rgba(1, 1, 1, 0.5)) : "transparent"
+        emptyRows: [{ id: "settings", name: "Settings" }]
+        onEmptyChosen: id => home.openApp(id)
+        onOpened: app => home.launch(app)
+        onUninstallRequested: app => home.uninstallRequested(String(app.id), app.name)
+        onSwiped: (across, up) => home.swiped(across, up)
     }
 
     Rectangle {
@@ -156,23 +144,31 @@ Item {
         Accessible.name: "Search apps, files and settings"
         Accessible.onPressAction: home.search()
         anchors.horizontalCenter: parent.horizontalCenter
-        anchors.bottom: parent.bottom
-        anchors.bottomMargin: 72        // clear of the navigation bar
-        width: home.isIosLayout ? Math.min(240, parent.width - 72) : (parent.width - 40)
-        height: home.isIosLayout ? 48 : 56
-        radius: home.isIosLayout ? 18 : Theme.radiusLg
-        color: Theme.alpha(Theme.c.bg, 0.86)
-        border.width: 1
+        y: parent.height - home.navH - height - (Theme.phoneIos ? 122 : 20)
+        width: Theme.phoneIos ? 136 : parent.width - 40
+        height: Theme.phoneIos ? 34 : 56
+        radius: Theme.phoneOsmund ? Theme.radiusLg : height / 2
+        color: Theme.phoneIos ? (Theme.dark ? Qt.rgba(0.32, 0.33, 0.38, 0.55) : Qt.rgba(1, 1, 1, 0.5)) : Theme.phoneAndroid ? Theme.c.surface : Theme.alpha(Theme.c.bg, 0.86)
+        border.width: Theme.phoneOsmund ? 1 : 0
         border.color: searchMa.pressed ? Theme.c.accent : Theme.c.border
         Row {
-            anchors.verticalCenter: parent.verticalCenter
-            anchors.horizontalCenter: home.isIosLayout ? parent.horizontalCenter : undefined
-            x: home.isIosLayout ? 0 : 16
-            spacing: 10
-            Glyph { name: "search"; size: home.isIosLayout ? 16 : 20; ink: Theme.c.muted; anchors.verticalCenter: parent.verticalCenter }
-            Text { text: home.isIosLayout ? "Search" : "Search apps, files, settings…"; color: Theme.c.muted; font.family: Theme.font; font.pixelSize: home.isIosLayout ? Theme.textSm : Theme.text; anchors.verticalCenter: parent.verticalCenter }
+            y: Math.round((parent.height - height) / 2)
+            x: Theme.phoneIos ? 16 : 18
+            spacing: Theme.phoneIos ? 5 : 12
+            Glyph { name: "search"; size: Theme.phoneIos ? 15 : 22; ink: Theme.phoneOsmund ? Theme.c.muted : Theme.c.fg; anchors.verticalCenter: parent.verticalCenter }
+            Text { text: Theme.phoneIos ? "Search" : Theme.phoneAndroid ? "Search" : "Search apps…"; color: Theme.phoneIos ? Theme.c.fg : Theme.c.muted; font.family: Theme.font; font.pixelSize: Theme.phoneIos ? Theme.textSm : Theme.text; anchors.verticalCenter: parent.verticalCenter }
         }
-        // A tap searches and a swipe up lists every app: the same page
         MouseArea { id: searchMa; anchors.fill: parent; onReleased: home.search() }
+        Item {
+            objectName: "home-assistant"
+            Accessible.role: Accessible.Button
+            Accessible.name: "Assistant"
+            Accessible.onPressAction: home.talk()
+            anchors.right: parent.right
+            width: Theme.phoneIos ? 46 : 56
+            height: parent.height
+            Glyph { anchors.centerIn: parent; name: "mic"; size: Theme.phoneIos ? 16 : 20; ink: talkMa.pressed ? Theme.c.accent : Theme.c.fg }
+            MouseArea { id: talkMa; anchors.fill: parent; onClicked: home.talk() }
+        }
     }
 }

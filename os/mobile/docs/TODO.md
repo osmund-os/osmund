@@ -1,0 +1,23 @@
+# OSmund Mobile: what is left
+
+Jordan's list, in the order we work on it. Nothing is merged before it has run on the phone in the sealed test copy.
+
+| What | State on 31 December 2026 |
+| --- | --- |
+| Calls and texts | Outgoing calls work. Someone ringing the phone, a text each way and long calls are still to be tried |
+| OSmund AI app, computer use, voice | Being built: `feat/mobile-ai-app`, `feat/mobile-computer-use`, `feat/mobile-speech`. The assistant's overlay is on the phone |
+| AI Hub from the main OS on the phone: threads, sub-threads, attachments, rules, model picker, local models, subscriptions | Being built: phone side in `feat/mobile-ai-app`, desktop side in `feat/ai-hub-link` |
+| Damaged screen | Being built: `feat/mobile-safe-area`. Green line near the top, lower half sometimes dark |
+| Camera | Software ready. The first try needs the phone on the laptop's cable |
+| Louder loudspeaker | Test ready. Needs 40% battery |
+| Emoji, ordering the terminal keys, swipe typing | Being built: `feat/mobile-keyboard` |
+| Notifications: pull-down and lock screen | Not started |
+| Bluetooth page: pair, connect, call sound | Tile only |
+| Battery life: real sleep, freezing, fewer wake-ups | Not started |
+| Graphics chip | Not started; everything is drawn by the processor |
+| Android apps | Android begins to start in our sandbox. Needs CONFIG_USERFAULTFD and our own image |
+| Fingerprint | Offline work done. The last step can't be undone and needs Jordan's yes |
+| eSIM, 5G, 4G and Wi-Fi calling | Not started; Lebara's network refuses 4G calling on this SIM |
+| Updates, backup, app store | Not started |
+| Weather, calendar, notes, calculator, maps, photos | Not started |
+| Distance sensor, auto-rotate, GPS, NFC | Not started |

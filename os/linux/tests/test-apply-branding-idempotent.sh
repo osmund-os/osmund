@@ -12,7 +12,8 @@ bash -n "$SCRIPT"
 T="$(mktemp -d)"
 trap 'rm -rf "$T"' EXIT
 
-mkdir -p "$T/brand" "$T/ply" "$T/spinner" "$T/icons/hicolor" "$T/pixmaps" "$T/state" "$T/cursor-state" "$T/boot/grub" "$T/bin"
+mkdir -p "$T/brand" "$T/ply" "$T/spinner" "$T/icons/hicolor" "$T/pixmaps" "$T/state" "$T/cursor-state" "$T/boot/grub" "$T/bin" "$T/applications"
+printf '[Desktop Entry]\nType=Application\nName=Obuntu AI\nGenericName=AI coding threads\nExec=obuntu-ai-studio\n' > "$T/applications/obuntu-ai-studio.desktop"
 printf '<svg/>' > "$T/brand/obuntu-logo.svg"
 printf '<svg/>' > "$T/brand/obuntu-mark-white.svg"
 printf '<svg/>' > "$T/brand/obuntu-mark-dark.svg"
@@ -53,6 +54,7 @@ run_apply() {
   OSMUND_CURSOR_STATE_DIR="$T/cursor-state" \
   OSMUND_GRUB_SPLASH_CFG="$T/50-obuntu-splash.cfg" \
   OSMUND_BOOT_DIR="$T/boot" \
+  OSMUND_APPLICATIONS_DIR="$T/applications" \
   OSMUND_SKIP_ALTERNATIVES=1 \
     bash "$SCRIPT" "$@" >/dev/null
 }
@@ -75,5 +77,9 @@ run_apply
 [[ "$(grep -c '^update-initramfs$' "$LOG")" -eq 1 ]]
 [[ "$(grep -c '^cursor$' "$LOG")" -eq 0 ]]
 [[ "$(grep -c '^update-grub$' "$LOG")" -eq 0 ]]
+
+grep -qx 'Name=OSmund AI' "$T/applications/obuntu-ai-studio.desktop"
+grep -qx 'GenericName=OSmund AI coding threads' "$T/applications/obuntu-ai-studio.desktop"
+grep -qx 'Exec=obuntu-ai-studio' "$T/applications/obuntu-ai-studio.desktop"
 
 echo "ok: apply-branding.sh SHA-256 stamp fast-path verified"

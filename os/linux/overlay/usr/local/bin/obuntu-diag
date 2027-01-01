@@ -27,11 +27,11 @@ RUN_JSON = pathlib.Path("/run/obuntu/diagnostics.json")
 INSTALL_WARNINGS = pathlib.Path("/var/log/obuntu/install-warnings")
 QUALYS_CONF = pathlib.Path("/etc/qualys/cloud-agent/qualys-cloud-agent.conf")
 QUALYS_HOSTID = pathlib.Path("/etc/qualys/hostid")
-QUALYS_MODE_CONF = pathlib.Path("/etc/obuntu/qualys.conf")
+QUALYS_MODE_CONF = pathlib.Path("/etc/osmund/qualys.conf")
 QUALYS_LAST_CHECKIN = pathlib.Path("/var/lib/obuntu/qualys-last-checkin")
 # "Inst pkg [old] (new Origin:ver/suite[, Origin:ver/suite...] [arch])"
 APT_INST_RE = re.compile(r"^Inst\s+(\S+)(?:\s+\[[^\]]*\])?\s+\((\S+)\s+([^\[)]*)")
-AI_POLICY = pathlib.Path("/etc/obuntu/ai-policy.toml")
+AI_POLICY = pathlib.Path("/etc/osmund/ai-policy.toml")
 
 
 def run_cmd(cmd, timeout=8):
@@ -84,7 +84,7 @@ def vulnscan_checks():
     """Pro-only fixes, uncovered repos, held packages, old kernels, hand-installed debs (security/vulnscan.py)."""
     try:
         sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent / "lib/obuntu/security"))  # repo checkout
-        sys.path.insert(0, "/usr/local/lib/obuntu/security")
+        sys.path.insert(0, "/usr/local/lib/osmund/security")
         import vulnscan
         res = vulnscan.scan(offline=True)
         return res, vulnscan.findings(res)
@@ -275,7 +275,7 @@ def collect():
     gpus = [ln.split(": ", 1)[-1] for ln in out_gpu.splitlines() if re.search(r"VGA|3D|Display", ln)] if rc_gpu == 0 else []
 
     try:
-        with open("/etc/obuntu/edition", encoding="utf-8") as fp:
+        with open("/etc/osmund/edition", encoding="utf-8") as fp:
             has_desktop = fp.read().strip() != "server"
     except OSError:
         has_desktop = True
@@ -348,7 +348,7 @@ def collect():
     report = {
         "timestamp": datetime.datetime.now(datetime.timezone.utc).isoformat(),
         "hostname": socket.gethostname(),
-        "profile": pathlib.Path("/etc/obuntu/profile").read_text().strip() if pathlib.Path("/etc/obuntu/profile").is_file() else "enterprise",
+        "profile": pathlib.Path("/etc/osmund/profile").read_text().strip() if pathlib.Path("/etc/osmund/profile").is_file() else "enterprise",
         "os_pretty": osr.get("PRETTY_NAME", "Unknown"),
         "kernel": os.uname().release,
         "ce_status": ce_status,
@@ -552,7 +552,7 @@ def main():
         if shutil.which("obuntu-task"):
             # Run the check, then show the report in a window (no terminal).
             if shutil.which("notify-send"):
-                subprocess.run(["notify-send", "-a", "Obuntu", "System check-up",
+                subprocess.run(["notify-send", "-a", "OSmund", "System check-up",
                                 "Checking your system. The report opens when it's ready."], check=False)
             os.execvp("obuntu-task", ["obuntu-task", "--show", "System check-up", "obuntu-diag --ai"])
         if shutil.which("obuntu-launch"):

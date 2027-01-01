@@ -37,6 +37,11 @@ jobs:
       - name: Test osmund-linux shared-trait adapter, CLI & cross-contract tests (zero unsafe)
         run: cargo test --manifest-path os/linux/Cargo.toml --all-targets
 
+      - name: Build and check the osmund-linux .deb
+        run: |
+          os/linux/scripts/build-osmund-linux-deb.sh "$RUNNER_TEMP/debs"
+          dpkg-deb -c "$RUNNER_TEMP"/debs/osmund-linux_*.deb | grep -q './usr/local/bin/osmund-linux$'
+
       - name: Unit-test and self-test waypilot-core (zero unsafe, locked)
         run: |
           cargo test --manifest-path os/linux/rust/waypilot-core/Cargo.toml --locked
@@ -86,6 +91,7 @@ jobs:
           node os/linux/tests/test-battery-helper.mjs
           node os/linux/tests/test-spotlight-helpers.mjs
           node os/linux/tests/test-qml-rich-render.mjs
+          node os/linux/tests/test-home-grid.mjs
 
       - name: Verify package lists, system tuning, lockscreen & fast-login handoff
         run: |
@@ -94,6 +100,7 @@ jobs:
           python3 os/linux/tests/test-safe-remove.py
           python3 os/linux/tests/test-hyprlock-layout.py -v
           bash os/linux/tests/test-fast-login.sh
+          bash os/linux/tests/test-apply-branding-idempotent.sh
           bash os/linux/tests/test-greeter-exit-and-shutdown.sh
           bash os/linux/tests/test-needrestart-scans.sh
           bash os/linux/tests/test-security-backports.sh

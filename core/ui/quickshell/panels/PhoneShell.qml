@@ -33,7 +33,7 @@ Scope {
     }
 
     onLockedChanged: ph.lockState()
-    Component.onCompleted: ph.lockState()
+    Component.onCompleted: { ph.comms = link; ph.lockState(); }
     function lockState() {
         if (ph.locked) { ph.shade = false; ph.keyboard = false; }
         FocusGuard.setLocked(ph.locked);
@@ -336,13 +336,16 @@ Scope {
         exclusionMode: ExclusionMode.Ignore
         WlrLayershell.layer: WlrLayer.Overlay
         WlrLayershell.namespace: "osmund-dialer"
-        color: Theme.scrim
+        color: Theme.c.bg
         MouseArea { anchors.fill: parent; onClicked: ph.dialerOpen = false }
         PhoneDialer {
             x: ph.safeViewport.x + 8
             y: ph.safeViewport.y + 16
             width: ph.safeViewport.width - 16
+            height: ph.safeViewport.height - 32
+            comms: ph.comms
             onCloseRequested: ph.dialerOpen = false
+            onMessageRequested: number => { ph.dialerOpen = false; ph.messagesOpen = true; shellMessages.open(number); }
         }
     }
 
@@ -353,14 +356,33 @@ Scope {
         exclusionMode: ExclusionMode.Ignore
         WlrLayershell.layer: WlrLayer.Overlay
         WlrLayershell.namespace: "osmund-messages"
-        color: Theme.scrim
+        color: Theme.c.bg
         MouseArea { anchors.fill: parent; onClicked: ph.messagesOpen = false }
         PhoneMessages {
+            id: shellMessages
             x: ph.safeViewport.x + 8
             y: ph.safeViewport.y + 16
             width: ph.safeViewport.width - 16
+            height: ph.safeViewport.height - 32
+            comms: ph.comms
             onCloseRequested: ph.messagesOpen = false
         }
+    }
+
+    // Calls, texts and contacts, and the call itself over everything, locked or not
+    PhoneComms { id: link; onPhaseChanged: ph.callPhase = link.phase; onHiddenChanged: ph.callHidden = link.hidden }
+    property var comms: null
+    property string callPhase: ""
+    property bool callHidden: false
+    PanelWindow {
+        visible: ph.callPhase !== "" && !ph.callHidden
+        screen: ph.screen
+        anchors { top: true; bottom: true; left: true; right: true }
+        exclusionMode: ExclusionMode.Ignore
+        WlrLayershell.layer: WlrLayer.Overlay
+        WlrLayershell.namespace: "osmund-call"
+        color: Theme.c.bg
+        PhoneCall { x: ph.safeViewport.x; y: ph.safeViewport.y; width: ph.safeViewport.width; height: ph.safeViewport.height; comms: ph.comms }
     }
 
     PanelWindow {

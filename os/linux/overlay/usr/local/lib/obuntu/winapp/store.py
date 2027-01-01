@@ -88,11 +88,11 @@ def _version_sort_key(ver: str) -> tuple:
 # --------------------------------------------------------------------------- featured catalog
 
 def _featured_files() -> list[pathlib.Path]:
-    files = [core.sysp("/usr/share/obuntu/winapp/store-featured.json")]
+    files = [core.sysp("/usr/share/osmund/winapp/store-featured.json")]
     repo_fallback = pathlib.Path(__file__).resolve().parents[4] / "share" / "obuntu" / "winapp" / "store-featured.json"
     if not files[0].exists() and repo_fallback.exists():
         files = [repo_fallback]
-    extra_dir = core.sysp("/etc/obuntu/winapps/store.d")
+    extra_dir = core.sysp("/etc/osmund/winapps/store.d")
     if extra_dir.is_dir():
         files += sorted(extra_dir.glob("*.json"))
     return files

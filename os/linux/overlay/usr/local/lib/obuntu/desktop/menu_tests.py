@@ -79,7 +79,7 @@ obuntu-restart input|obuntu-restart nightlight|obuntu-install-item steam|obuntu-
 obuntu-install-item retroarch|obuntu-install-item moonlight|obuntu-install-item sunshine|obuntu-install-item geforce-now
 obuntu-install-item xbox-cloud|obuntu-install-item minecraft|obuntu-pkg interactive-remove|obuntu-appimage pick-remove
 obuntu-tailscale remove|obuntu-webapp remove|obuntu-security purge-gnome|obuntu-remove-apps|obuntu-update --interactive
-obuntu-setup firmware|hyprctl reload|/usr/local/lib/obuntu/sh/init-user.sh|obuntu-setup ntp|obuntu-kernel
+obuntu-setup firmware|hyprctl reload|/usr/local/lib/osmund/sh/init-user.sh|obuntu-setup ntp|obuntu-kernel
 obuntu-setup docs-ceplus|xdg-open https://osmund.uk/|xdg-open https://osmund.uk/share/|xdg-open https://wiki.hypr.land/
 xdg-open https://github.com/osmund-os/osmund|obuntu-menu about|hyprlock|systemctl suspend|hyprctl dispatch exit
 obuntu-setup disk-space|obuntu-recovery menu|systemctl reboot|systemctl reboot --firmware-setup|systemctl poweroff
@@ -170,7 +170,7 @@ class MenuTests(unittest.TestCase):
         import shlex
         bin_dir = SHARE.parents[1] / "local" / "bin"
         rust_dir = SHARE.parents[3] / "rust"
-        sys_cmds = {"hyprctl", "hyprlock", "systemctl", "xdg-open", "jq", "pgrep", "[", "/usr/local/lib/obuntu/sh/init-user.sh", "obuntu-doctor", "osmund-doctor"}
+        sys_cmds = {"hyprctl", "hyprlock", "systemctl", "xdg-open", "jq", "pgrep", "[", "/usr/local/lib/osmund/sh/init-user.sh", "obuntu-doctor", "osmund-doctor"}
         choice_items = 0
         for mid, it in items(self.data):
             if "choices" in it:

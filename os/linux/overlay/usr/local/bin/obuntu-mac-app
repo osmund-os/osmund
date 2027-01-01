@@ -7,7 +7,7 @@ obuntu-mac-app: install, run and remove the Mac apps Obuntu supports (Experiment
   obuntu-mac-app open <id> [args...]       # what the Apps launcher runs
   obuntu-mac-app remove <id>
 
-Apps come from /usr/share/obuntu/mac-apps.json. Each is downloaded from the vendor's
+Apps come from /usr/share/osmund/mac-apps.json. Each is downloaded from the vendor's
 official HTTPS URL, unpacked with obuntu-mac's own .dmg/.pkg readers (no third-party
 tools), installed per user into ~/Applications/Mac/ and added to Apps with its real icon.
 The app then runs natively through `obuntu-mac open` (no VM, no Wine). Its output goes to
@@ -30,7 +30,7 @@ XDG_STATE = pathlib.Path(os.environ.get("XDG_STATE_HOME", str(HOME / ".local/sta
 MANIFESTS = [
     pathlib.Path(os.environ.get("OBUNTU_MAC_APPS_JSON", "/nonexistent")),
     XDG_DATA / "obuntu/mac-apps.json",
-    pathlib.Path("/usr/share/obuntu/mac-apps.json"),
+    pathlib.Path("/usr/share/osmund/mac-apps.json"),
 ]
 APPS_DIR = HOME / "Applications/Mac"
 DESKTOP_DIR = XDG_DATA / "applications"
@@ -47,7 +47,7 @@ def die(msg: str, code: int = 1):
 
 def notify(title: str, body: str):
     if shutil.which("notify-send"):
-        subprocess.run(["notify-send", "-a", "Obuntu", "-i", "application-x-apple-diskimage", title, body],
+        subprocess.run(["notify-send", "-a", "OSmund", "-i", "application-x-apple-diskimage", title, body],
                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 

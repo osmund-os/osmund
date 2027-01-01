@@ -85,7 +85,7 @@ def build_plan(diag: dict, trivy_crit_high: int = 0) -> tuple[list[dict], list[d
         steps.append({
             "id": "CE-05",
             "label": "Enable AppArmor confinement",
-            "cmd": ["bash", "-lc", "systemctl enable --now apparmor && ([ -x /usr/local/lib/obuntu/sh/obuntu-confine ] && /usr/local/lib/obuntu/sh/obuntu-confine apply || true)"],
+            "cmd": ["bash", "-lc", "systemctl enable --now apparmor && ([ -x /usr/local/lib/osmund/sh/obuntu-confine ] && /usr/local/lib/osmund/sh/obuntu-confine apply || true)"],
         })
 
     if "SY-01" in failing:

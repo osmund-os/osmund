@@ -34,31 +34,35 @@ jobs:
         with:
           components: rustfmt, clippy
 
-      - name: Verify unsafe code is only in the Android launcher's three named files
+      # Kernel calls for the modem, its loop devices, the sound card, the cameras and the keys, the C face of the
+      # limiter, and the Android launcher with its two test programs. Nowhere else.
+      - name: Verify unsafe code stays in the eight named files
         run: |
-          # src/sys.rs asks the kernel for namespaces and filters; the other two are its test programs.
-          allowed='os/mobile/crates/osmund-android-sandbox/(src/sys\.rs|examples/probe\.rs|examples/vm_test\.rs)'
-          if grep -rnE '(^|[^[:alnum:]_])unsafe[[:space:]]*(\{|fn\b|impl\b|trait\b)' os/mobile/crates/ | grep -vE "^${allowed}:"; then
-            echo "ERROR: unsafe code is forbidden in os/mobile/crates outside the three named files" >&2
+          if grep -rnE '(^|[^[:alnum:]_])unsafe[[:space:]]*(\{|fn\b|impl\b|trait\b|extern\b)|allow\(unsafe_code\)' os/mobile/crates/ \
+              | grep -vE '^os/mobile/crates/((osmund-modemd|osmund-sound|osmund-camera|osmund-keys|osmund-android-sandbox)/src/sys|osmund-limiter/src/plugin|osmund-android-sandbox/examples/(probe|vm_test))\.rs:'; then
+            echo "ERROR: unsafe code is forbidden in os/mobile/crates outside the eight named files" >&2
             exit 1
           fi
 
-      - name: Check formatting (osmund-mobile)
-        run: cargo fmt --manifest-path os/mobile/Cargo.toml -- --check
+      - name: Check formatting
+        run: cargo fmt --manifest-path os/mobile/Cargo.toml -p osmund-mobile -p osmund-telephony -p osmund-modemd -p osmund-sound -p osmund-limiter -p osmund-clock -p osmund-camera -p osmund-assistant -p osmund-text -p osmund-keys -p osmund-files -- --check
 
       - name: Run Clippy (-D warnings)
-        run: cargo clippy --manifest-path os/mobile/Cargo.toml --all-targets -- -D warnings
+        run: cargo clippy --manifest-path os/mobile/Cargo.toml --workspace --all-targets -- -D warnings
 
-      - name: Run osmund-mobile unit & integration tests
-        run: cargo test --manifest-path os/mobile/Cargo.toml --all-targets
+      - name: Run unit & integration tests (the modem service against a pretend modem)
+        run: cargo test --manifest-path os/mobile/Cargo.toml --workspace --all-targets
 
       - name: Validate device manifests, canonical theme parity, Liquid Glass QML, WebUSB, helpers & Wallet specs
         run: |
           python3 core/scripts/generate-themes.py --check
           python3 os/mobile/tests/test-mobile-helpers.py
           python3 os/mobile/tests/test-phone-session.py
+          python3 os/mobile/tests/test-phone-styles.py
           python3 os/mobile/tests/test-mobile-profiles.py
           node os/mobile/tests/test-gesture-physics.mjs
+          node os/mobile/tests/test-text-places.mjs
+          node os/mobile/tests/test-keyboard-letters.mjs
           node os/mobile/tests/test-webusb-fastboot.mjs
 
       - name: Lint and smoke-test scripts, CLI & benchmarks
@@ -74,6 +78,9 @@ jobs:
                   os/mobile/scripts/package-mobile-release.sh \
                   os/mobile/image/build-osmund-mobile-os.sh \
                   os/mobile/image/gs101-kernel-bringup.sh
+          for f in os/mobile/scripts/{modem-switch,speaker-level}/*.sh os/mobile/tests/test-{modem-switch,speaker-level}.sh; do bash -n "$f"; done
+          sudo bash os/mobile/tests/test-modem-switch.sh
+          sudo bash os/mobile/tests/test-speaker-level.sh
           shellcheck os/mobile/scripts/build-mobile-image.sh \
                      os/mobile/scripts/flash-mobile-device.sh \
                      os/mobile/scripts/bench-mobile.sh \

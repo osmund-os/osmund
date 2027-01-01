@@ -10,9 +10,9 @@
 #   obuntu-sync menu                              Back up / restore window (terminal menu as fallback)
 set -euo pipefail
 
-if [[ -f /usr/local/lib/obuntu/sh/common.sh ]]; then
+if [[ -f /usr/local/lib/osmund/sh/common.sh ]]; then
   # shellcheck source=/dev/null
-  source /usr/local/lib/obuntu/sh/common.sh
+  source /usr/local/lib/osmund/sh/common.sh
 fi
 
 PASS_ARGS() {
@@ -56,7 +56,7 @@ cmd_export() {
 
   # System policy snapshots (for reference/re-apply)
   for f in ai-policy.toml dictation.toml privacy.conf profile release; do
-    [[ -f "/etc/obuntu/${f}" ]] && cp -a "/etc/obuntu/${f}" "${work}/etc-obuntu/${f}"
+    [[ -f "/etc/osmund/${f}" ]] && cp -a "/etc/osmund/${f}" "${work}/etc-obuntu/${f}"
   done
 
   # Lightweight manifests (AppImages, Ollama models, ~/dev git remotes)

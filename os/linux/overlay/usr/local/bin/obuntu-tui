@@ -8,7 +8,7 @@
 #   obuntu-launch terminal --class dev.obuntu.tui-<name> ~/.local/share/obuntu/tui/<name>.sh
 # (Obuntu's terminal, Ghostty; the dotted class is what Ghostty needs for the dock to match it)
 set -euo pipefail
-source /usr/local/lib/obuntu/sh/common.sh
+source /usr/local/lib/osmund/sh/common.sh
 
 APP_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
 gui() { [[ -n "${WAYLAND_DISPLAY:-}" && ( ! -t 0 || "$(readlink /proc/self/fd/0)" == /dev/tty[0-9]* ) ]]; }

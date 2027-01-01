@@ -1,5 +1,0 @@
-#!/bin/sh
-# SPDX-License-Identifier: MIT
-# The Files app: a real file manager, in OSmund's dark look.
-export GTK_THEME="${GTK_THEME:-Adwaita:dark}"
-exec thunar "$HOME"

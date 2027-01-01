@@ -2,9 +2,11 @@
 sway
 swaybg
 foot
-wvkbd
+wl-clipboard
+fontconfig
 grim
-thunar
+shared-mime-info
+udisks2
 adwaita-icon-theme
 librsvg2-common
 locales
@@ -19,3 +21,7 @@ pipewire-pulse
 wireplumber
 alsa-utils
 alsa-ucm-conf
+iputils-ping
+socat
+at-spi2-core
+curl

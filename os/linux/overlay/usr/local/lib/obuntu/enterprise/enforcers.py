@@ -7,7 +7,7 @@ engine then performs the actions, skipping any whose result already exists
 can be rolled back.
 
 Enforcement points are system-level where one exists (logind, usbguard or
-modprobe.d, ufw, apt sources, root-owned files). Files under /etc/obuntu/managed/
+modprobe.d, ufw, apt sources, root-owned files). Files under /etc/osmund/managed/
 are only as strong as the tools that read them: see docs/ENTERPRISE.md.
 """
 from __future__ import annotations
@@ -76,7 +76,7 @@ def _rm(path: str, why: str = "") -> Action:
 # --------------------------------------------------------------------------- screen lock
 
 LOGIND_DROPIN = "/etc/systemd/logind.conf.d/50-obuntu-policy.conf"
-HYPRIDLE_MANAGED = "/etc/obuntu/managed/hypridle.conf"
+HYPRIDLE_MANAGED = "/etc/osmund/managed/hypridle.conf"
 
 
 def plan_screen(settings: dict, ctx: Context):
@@ -245,7 +245,7 @@ def plan_apt(settings: dict, ctx: Context):
 
 # --------------------------------------------------------------------------- AI / voice
 
-AI_MANAGED = "/etc/obuntu/managed/ai.json"
+AI_MANAGED = "/etc/osmund/managed/ai.json"
 
 
 def plan_ai(settings: dict, ctx: Context):
@@ -350,7 +350,7 @@ def plan_browser(settings: dict, ctx: Context):
 
 NM_DIR = "/etc/NetworkManager/system-connections"
 WIFI_KEYFILE = NM_DIR + "/obuntu-policy-wifi.nmconnection"
-WIFI_CA = "/etc/obuntu/managed/8021x-ca.pem"
+WIFI_CA = "/etc/osmund/managed/8021x-ca.pem"
 
 
 def plan_wifi_8021x(settings: dict, ctx: Context):
@@ -389,8 +389,8 @@ def plan_wifi_8021x(settings: dict, ctx: Context):
 
 FLATPAK_POLKIT = "/etc/polkit-1/rules.d/50-obuntu-policy-flatpak.rules"
 SNAP_POLKIT = "/etc/polkit-1/rules.d/50-obuntu-policy-snap.rules"
-SNAP_MANAGED = "/etc/obuntu/managed/snap.json"
-FLATPAK_MANAGED = "/etc/obuntu/managed/flatpak.json"
+SNAP_MANAGED = "/etc/osmund/managed/snap.json"
+FLATPAK_MANAGED = "/etc/osmund/managed/flatpak.json"
 FLATPAK_ACTIONS = ("org.freedesktop.Flatpak.app-install", "org.freedesktop.Flatpak.runtime-install",
                    "org.freedesktop.Flatpak.app-update", "org.freedesktop.Flatpak.runtime-update",
                    "org.freedesktop.Flatpak.install-bundle", "org.freedesktop.Flatpak.configure-remote",
@@ -524,7 +524,7 @@ def plan_permissions(settings: dict, ctx: Context):
     return permissions.plan(settings, ctx)
 
 
-LAPS_CONF = "/etc/obuntu/enterprise/laps.json"
+LAPS_CONF = "/etc/osmund/enterprise/laps.json"
 LAPS_TIMER = "obuntu-laps.timer"
 
 

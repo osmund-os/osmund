@@ -192,5 +192,5 @@ quants are level with each other (p = 0.86 on both suites).
 - **Live check:** groundcua-dev through the installed engine (obuntu-inferd behind `pilot-model serve`, Balanced, 60 W)
   scored 65.99% against 65.86% on llama-server (1 / 0), and +2.56 against shipped (40 / 21, p = 0.020). This covers
   pointing only. Multi-step Pilot tasks were not rerun with v7.
-- **Release:** [`obuntu-os/obuntu-actor-pro-4b-GGUF`](https://huggingface.co/obuntu-os/obuntu-actor-pro-4b-GGUF) (GRPO v1
+- **Release:** [`osmund-os/obuntu-actor-pro-4b-GGUF`](https://huggingface.co/osmund-os/obuntu-actor-pro-4b-GGUF) (GRPO v1
   is the tag `grpo-v1`). There is no GitHub Release copy: the file is over GitHub's 2 GiB limit.

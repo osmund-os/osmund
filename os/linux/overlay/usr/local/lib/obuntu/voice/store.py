@@ -45,7 +45,7 @@ PRESETS = {
 
 # key: (type, default, allowed values or None, description)
 SCHEMA = {
-    "always_on": ("bool", None, None, "Hands-free: listen for \"Hey Obuntu\" (default: on once voice models are set up)"),
+    "always_on": ("bool", None, None, "Hands-free: listen for \"Hey OSmund\" (default: on once voice models are set up)"),
     "on_battery": ("enum", "pause-low", ["run", "pause", "pause-low"], "Hands-free on battery: keep running, pause, or pause below 30% / in power saver"),
     "cleanup_enabled": ("bool", True, None, "Clean up dictation (filler words, grammar) before typing"),
     "cleanup_preset": ("enum", "default", list(PRESETS), "How dictation is cleaned up"),

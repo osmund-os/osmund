@@ -5,6 +5,6 @@ After=samba-ad-dc.service
 
 [Service]
 Type=oneshot
-ExecStart=/usr/local/lib/obuntu/directory/directory-admin maintain
+ExecStart=/usr/local/lib/osmund/directory/directory-admin maintain
 Nice=15
 IOSchedulingClass=idle

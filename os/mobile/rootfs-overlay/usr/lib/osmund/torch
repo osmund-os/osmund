@@ -1,0 +1,17 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT
+# torch get | on | off | toggle: the camera's light. At half power, which is plenty and stays cool.
+set -eu
+led=
+for d in /sys/class/leds/*torch*; do [ -e "$d/brightness" ] && led="$d" && break; done
+[ -n "$led" ] || { echo "torch: this phone has no light we can switch" >&2; exit 1; }
+now="$(cat "$led/brightness")"
+case "${1:-get}" in
+  get) if [ "$now" -gt 0 ]; then echo on; else echo off; fi; exit 0 ;;
+  on) want=on ;;
+  off) want=off ;;
+  toggle) if [ "$now" -gt 0 ]; then want=off; else want=on; fi ;;
+  *) echo "torch: get | on | off | toggle" >&2; exit 2 ;;
+esac
+if [ "$want" = on ]; then echo $((($(cat "$led/max_brightness") + 1) / 2)) > "$led/brightness"; else echo 0 > "$led/brightness"; fi
+echo "$want"

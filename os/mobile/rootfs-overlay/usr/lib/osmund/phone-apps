@@ -33,6 +33,32 @@ BUTTONS = pathlib.Path("/run/osmund/buttons.json")
 SHELLS = {"bash", "sh", "dash", "zsh", "fish", "login"}
 
 
+# Terminals whose desktop file may not be there or not say so
+TERMINALS = {"foot", "footclient", "org.codeberg.dnkl.foot", "kitty", "alacritty", "org.wezfurlong.wezterm", "wezterm",
+             "com.mitchellh.ghostty", "ghostty", "org.kde.konsole", "konsole", "gnome-terminal", "org.gnome.terminal",
+             "org.gnome.console", "kgx", "org.gnome.ptyxis", "ptyxis", "app.devsuite.ptyxis", "xterm", "uxterm", "urxvt", "st", "st-256color",
+             "rio", "blackbox", "com.raggesilver.blackbox", "xfce4-terminal", "lxterminal", "qterminal", "terminator", "tilix",
+             "com.gexperts.tilix", "terminology", "contour", "termius", "warp", "dev.warp.warp", "tabby", "hyper", "mate-terminal", "deepin-terminal"}
+_terminals = {}
+
+
+def is_terminal(app):
+    """A terminal by name, or by the category in its desktop file. Looked up once for each app."""
+    if app not in _terminals:
+        found = app.lower() in TERMINALS
+        for folder in [] if found or not app or "/" in app else [
+                os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share"),
+                *(os.environ.get("XDG_DATA_DIRS") or "/usr/local/share:/usr/share").split(":")]:
+            try:
+                text = (pathlib.Path(folder) / "applications" / f"{app}.desktop").read_text(errors="replace")
+            except OSError:
+                continue
+            found = any(line.startswith("Categories=") and "TerminalEmulator" in line[11:].split(";") for line in text.splitlines())
+            break
+        _terminals[app] = found
+    return _terminals[app]
+
+
 class Sway:
     def __init__(self):
         self.sock = socket.socket(socket.AF_UNIX)
@@ -75,16 +101,19 @@ def windows(node, workspace=None):
 
 
 def children(pid):
+    """Everything started by it, and by those. Read from each process's parent: this kernel has no children list."""
+    kids = {}
+    for stat in pathlib.Path("/proc").glob("[0-9]*/stat"):
+        try:
+            # The name, in brackets, may hold anything: the parent is the second field after the last one
+            kids.setdefault(int(stat.read_text().rpartition(")")[2].split()[1]), []).append(int(stat.parent.name))
+        except (OSError, ValueError, IndexError):
+            continue
     found, todo = [], [pid]
     while todo:
-        p = todo.pop()
-        try:
-            kids = [int(k) for t in pathlib.Path(f"/proc/{p}/task").iterdir()
-                    for k in (t / "children").read_text().split()]
-        except (OSError, ValueError):
-            continue
-        found += kids
-        todo += kids
+        new = kids.get(todo.pop(), [])
+        found += new
+        todo += new
     return found
 
 
@@ -105,6 +134,20 @@ def android(pid, what):
             return s.makefile().readline().strip()
     except OSError:
         return ""
+
+
+def called(pid, title):
+    """Claude Code renames its window as it works. One opened by its own icon stays "Claude" to the phone."""
+    try:
+        args = pathlib.Path(f"/proc/{pid}/cmdline").read_bytes().split(b"\0")
+    except OSError:
+        return title
+    return "Claude" if args[0].endswith(b"foot") and b"-T" in args and args[args.index(b"-T") + 1:][:1] == [b"Claude"] else title
+
+
+def runs_claude(pid, app):
+    """Claude Code in any terminal gets its keys."""
+    return is_terminal(app) and any(name_of(p) == "claude" for p in children(pid))
 
 
 def busy(pid, app_id):
@@ -210,7 +253,7 @@ class Apps:
                     if ws != place:
                         self.sway.do(f'[con_id={w["id"]}] move container to workspace "{place}"')
             main = wins[0][0]
-            self.apps[pid].update(app=main.get("app_id") or "", title=main.get("name") or "", win=main["id"])
+            self.apps[pid].update(app=main.get("app_id") or "", title=called(pid, main.get("name") or ""), win=main["id"])
         self.freezer.tidy(set(self.apps))
         for ws in self.sway.ask(1):
             if ws.get("focused"):
@@ -250,6 +293,7 @@ class Apps:
 
     def tell(self):
         rows = [{"id": pid, "app": a.get("app", ""), "title": a.get("title", ""), "frozen": a["frozen"], "busy": a["why"],
+                 "terminal": is_terminal(a.get("app", "")), "claude": runs_claude(pid, a.get("app", "")),
                  "front": self.current == f"app-{pid}", "shot": str(SHOTS / f"{pid}.png") if (SHOTS / f"{pid}.png").exists() else ""}
                 for pid, a in sorted(self.apps.items(), key=lambda kv: -kv[1]["order"])]
         text = json.dumps({"apps": rows, "at": int(time.time() * 1000)}) + "\n"
@@ -323,7 +367,7 @@ def main():
         return 0
     if what == "back":
         focus = next((w for w, _ in windows(sway.ask(4)) if w.get("focused")), None)
-        if focus and focus.get("app_id") in ("firefox", "thunar", "Thunar", "org.mozilla.firefox"):
+        if focus and focus.get("app_id") in ("firefox", "org.mozilla.firefox"):
             subprocess.run(["wtype", "-M", "alt", "-k", "Left", "-m", "alt"], check=False)
         elif focus and android(focus["pid"], "back") == "handled":
             pass
