@@ -242,6 +242,7 @@ PanelWindow {
                     Repeater {
                         model: [
                             { id: "freedom", label: "Freedom" },
+                            { id: "morphglass", label: "MorphGlass" },
                             { id: "stacked", label: "Stacked" },
                             { id: "tiling",  label: "Tiling" },
                             { id: "master",  label: "Master" }
