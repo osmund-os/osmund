@@ -19,9 +19,10 @@ Item {
     MouseArea { anchors.fill: parent; onClicked: sheet.close() }
     Rectangle {
         id: bar
-        anchors.horizontalCenter: parent.horizontalCenter
-        anchors.bottom: parent.bottom
-        anchors.bottomMargin: sheet.home.overBottom + Theme.space2
+        // As low as it goes, clear of dead patches
+        readonly property var spot: Rules.clearSpot(bar.width, bar.height, (sheet.width - bar.width) / 2, sheet.height, sheet.home.pageHoles, sheet.home.pageArea)
+        x: bar.spot.x
+        y: bar.spot.y
         width: Math.min(parent.width - Theme.space4, Theme.panelWide)
         height: inside.height + 2 * Theme.space3
         radius: Theme.panelRadius(Theme.radiusLg)
