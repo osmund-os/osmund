@@ -310,7 +310,8 @@ Others report trouble with shared memory on kernels without Android's patches [1
 Everything is our own Rust. The only outside code is the standard `libc` crate, for the kernel's numbers.
 
 **The container:** `tests/test-android-sandbox-vm.sh KERNEL` runs the launcher as real root on a phone kernel, in an
-emulator. VMSTATE They cover the walls listed above, two containers with their own binder at once, the true sender of a
+emulator. All checks pass on the new kernel for the phone (`ANDROID-KERNEL.md`), 93 of them,
+and 15 more when it is also given that kernel's modules. They cover the walls listed above, two containers with their own binder at once, the true sender of a
 message, freezing, limits, and what happens when the launcher is killed. The same probe runs outside first, to show the
 checks can fail.
 

@@ -5,7 +5,9 @@
 # MAKER can be set to a folder with a phone maker's own power service and its libraries, from the
 # owner's factory image. It is tested in a driver box too, and is never part of this repository.
 # ONLY=drivers leaves out everything but the driver boxes.
-# QEMU can be set to another command, for example one that runs it in a container.
+# MODULES can be set to a folder with lib/modules/VERSION made for this kernel. Those that Android and the
+# graphics chip need are then loaded too.
+# QEMU can be set to another command, for example one that runs it in a container. SECONDS_MAX (300) is its time limit.
 set -euo pipefail
 kernel="$(realpath "${1:?usage: $0 KERNEL_IMAGE}")"
 here="$(cd "$(dirname "$0")/.." && pwd)"
@@ -35,10 +37,20 @@ if [[ -n "${MAKER:-}" ]]; then
   box "$work/root/drivers/maker"
   cp "$here/profiles/drivers/google-raven.profile" "$work/root/drivers/maker/osmund/profile"
 fi
+if [[ -n "${MODULES:-}" ]]; then
+  mkdir "$work/root/modules"
+  version="$(basename "$MODULES"/lib/modules/*)"
+  for m in veth nf_tables nft_ct nft_masq nft_chain_nat nft_reject_inet inet_diag panfrost; do
+    /sbin/modprobe -d "$MODULES" -S "$version" --show-depends "$m" | awk '$1 == "insmod" { print $2 }'
+  done | awk '!seen[$0]++' | while read -r file; do
+    cp "$file" "$work/root/modules/"
+    basename "$file" >> "$work/root/modules/order"
+  done
+fi
 [[ "${ONLY:-}" != drivers ]] || touch "$work/root/drivers/only"
 (cd "$work/root" && find . | cpio --quiet -o -H newc -R 0:0) > "$work/initrd"
 # shellcheck disable=SC2086
-timeout 300 ${QEMU:-qemu-system-aarch64} -M virt -cpu cortex-a76 -smp 4 -m 2G -nic none -accel tcg,thread=multi \
+timeout "${SECONDS_MAX:-300}" ${QEMU:-qemu-system-aarch64} -M virt -cpu cortex-a76 -smp 4 -m 2G -nic none -accel tcg,thread=multi \
   -nographic -no-reboot -kernel "$kernel" -initrd "$work/initrd" \
   -append "console=ttyAMA0 quiet panic=-1 rdinit=/init" < /dev/null | tee "$work/log"
 grep -aq "^RESULT ALL PASS" "$work/log"

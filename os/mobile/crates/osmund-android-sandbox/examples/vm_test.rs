@@ -6,6 +6,7 @@ use osmund_android_sandbox::sys::mount;
 use std::collections::BTreeMap;
 use std::fs;
 use std::io::Read;
+use std::os::fd::AsRawFd;
 use std::os::unix::fs::{chown, MetadataExt, PermissionsExt};
 use std::os::unix::net::UnixListener;
 use std::path::Path;
@@ -134,6 +135,9 @@ fn set_up() {
     for f in ["osmund-android-sandbox", "probe"] {
         fs::copy(format!("/{f}"), new.join("bin").join(f)).unwrap();
     }
+    if Path::new("/modules").exists() {
+        copy_all(Path::new("/modules"), &new.join("modules"));
+    }
     if Path::new("/drivers").exists() {
         fs::copy("/osmund-driver-host", new.join("bin/osmund-driver-host")).unwrap();
         copy_all(Path::new("/drivers"), &new.join("drivers"));
@@ -204,6 +208,7 @@ fn tests() -> (u32, u32) {
         drivers(&mut t);
         return (t.0, t.1);
     }
+    load_modules(&mut t);
     println!("-- control: the same probe outside the sandbox");
     fs::create_dir_all("/data").unwrap();
     fs::create_dir_all("/system").unwrap();
@@ -511,6 +516,27 @@ fn tests() -> (u32, u32) {
 
 /// The box for a phone maker's hardware services: a stand-in for one, and the real one if the owner's
 /// files were given.
+/// The kernel's own modules, when the test was given some: each must load.
+fn load_modules(t: &mut Checks) {
+    let Ok(list) = fs::read_to_string("/modules/order") else {
+        return;
+    };
+    println!("-- modules made for this kernel");
+    for name in list.lines() {
+        let file = fs::File::open(format!("/modules/{name}")).unwrap();
+        // SAFETY: an open file and an empty text that ends with a zero; the kernel checks the module.
+        let r = unsafe { libc::syscall(libc::SYS_finit_module, file.as_raw_fd(), c"".as_ptr(), 0) };
+        let why = std::io::Error::last_os_error();
+        let there = r == 0 || why.raw_os_error() == Some(libc::EEXIST);
+        let got = if there {
+            "loaded".into()
+        } else {
+            why.to_string()
+        };
+        t.is(name, got, "loaded");
+    }
+}
+
 fn drivers(t: &mut Checks) {
     println!("-- a box for a stand-in driver");
     let (text, said) = driver_box("/drivers/fake", "version\ncan launch\ncan idle\nmode launch on\nboost touch 80\nboost touch 9999\nversion\n");

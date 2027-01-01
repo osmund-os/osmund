@@ -76,4 +76,13 @@ Somebody has to be at the phone, with the cable in. **Not during a call.** The m
 
 ## What was tested
 
-TESTED
+In an emulator with an ARM processor (not a Pixel), with the exact kernel that is inside `boot-apps2.img`:
+
+- It starts, and all checks of `os/mobile/tests/test-android-sandbox-vm.sh` pass: our container, binder, freezing, limits, its network and the
+  driver box.
+- Fifteen of its modules load: the network ones for apps, and the graphics driver. The emulator has no such chip, so the driver only loads.
+
+Not tested: anything that needs the phone, so screen, touch, modem, Wi-Fi, sound, camera, battery and the graphics chip's wait. Android itself
+has not been started on this kernel: an ARM Android in the emulator is too slow to be useful here.
+
+An earlier build, `kernel-apps1`, lacks the graphics change. Use `apps2`.
