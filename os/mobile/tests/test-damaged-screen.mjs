@@ -129,7 +129,7 @@ async function patchBelow(shell, sway) {
     p.tools();
     await p.openApp();
     await sleep(500);
-    assert.equal(p.call("good"), "0,0,480,1040", "an app has the whole screen");
+    await settled(() => assert.equal(p.call("good"), "0,0,480,1040", "an app has the whole screen"));
     p.call("look", "keys"); await sleep(700); moved("the keyboard"); p.call("look", "none");
     await show(p, () => p.ringing(), "call-answer"); must(p.tree().nodes, calm, "call-answer", "call-decline");
     await show(p, () => p.talking(), "call-end"); must(p.tree().nodes, calm, "call-end", "call-mute", "call-keypad");
@@ -145,6 +145,15 @@ async function patched(shell, sway, style) {
   const look = async (what, wait = 400) => { await sleep(wait); if (process.env.PICTURES) p.picture(`${process.env.PICTURES}/${style}-patch-${what}.png`); return p.tree().nodes; };
   try {
     p.tools();
+    // Home has the whole screen too, and none of its tiles lies on the patch
+    await settled(() => {
+      assert.equal(p.call("good"), whole, "home has the whole screen");
+      const tiles = p.tree().nodes.filter(n => /^home-(app|widget|folder|dock|search)/.test(n.id) && n.x >= 0 && n.x < 480);
+      assert.ok(tiles.length >= 6, "home shows its tiles: " + tiles.length);
+      if (style === "osmund") assert.ok(tiles.some(n => n.id === "home-widget-bigclock"), "the clock is on the first page");
+      assert.deepEqual(tiles.filter(over).map(n => `${n.id} ${n.x},${n.y} ${n.w}x${n.h}`), [], "home");
+    });
+    if (process.env.PICTURES) p.picture(`${process.env.PICTURES}/${style}-patch-home.png`);
     for (const panel of ["settings", "apps", "recents", "messages", "contacts", "clock", "files", "about", "tailscale"]) {
       p.call("go", panel);
       const nodes = await look(panel);
@@ -164,7 +173,7 @@ async function patched(shell, sway, style) {
     p.call("go", "");
     await p.openApp();
     await sleep(500);
-    assert.equal(p.call("good"), whole, "an app has the whole screen");
+    await settled(() => assert.equal(p.call("good"), whole, "an app has the whole screen"));
     const [app] = await p.apps();
     assert.ok(app.h > 850, "the app: " + JSON.stringify(app));
     // Nowhere near their buttons, so nothing is given up
@@ -234,7 +243,7 @@ async function shape(shell, sway) {
 // One dead pixel, an upright line and a fine stroke: put down with a finger, then to the point with the buttons
 async function fine(shell, sway) {
   const p = await Phone.start(shell, sway, {});
-  const press = async id => { const n = p.tree().nodes.find(n => n.id === id); assert.ok(n, id + " is there"); await p.finger.tap(n.x + n.w / 2, n.y + n.h / 2); await sleep(120); };
+  const press = async id => { const n = await settled(() => { const n = p.tree().nodes.find(n => n.id === id); assert.ok(n, id + " is there"); return n; }); await p.finger.tap(n.x + n.w / 2, n.y + n.h / 2); await sleep(120); };
   const zones = want => settled(() => assert.equal(p.call("zones"), want));
   const picture = what => { if (process.env.PICTURES) p.picture(`${process.env.PICTURES}/fine-${what}.png`); };
   try {
@@ -279,7 +288,7 @@ async function fine(shell, sway) {
 
 async function marking(shell, sway) {
   const p = await Phone.start(shell, sway, {});
-  const press = async id => { const n = p.tree().nodes.find(n => n.id === id); assert.ok(n, id + " is there"); await p.finger.tap(n.x + n.w / 2, n.y + n.h / 2); await sleep(150); };
+  const press = async id => { const n = await settled(() => { const n = p.tree().nodes.find(n => n.id === id); assert.ok(n, id + " is there"); return n; }); await p.finger.tap(n.x + n.w / 2, n.y + n.h / 2); await sleep(150); };
   const kept = () => { try { return JSON.parse(fs.readFileSync(p.safeFile, "utf8")).displays[0]; } catch { return null; } };
   const good = () => p.call("good");
   const picture = what => { if (process.env.PICTURES) p.picture(`${process.env.PICTURES}/marking-${what}.png`); };
@@ -288,29 +297,30 @@ async function marking(shell, sway) {
     p.tools();
     // ---- Painting with a finger: the bottom third
     p.call("mark");
+    await settled(() => assert.ok(p.tree().nodes.some(n => n.id === "damage-try"), "the page is there"));
     await sleep(400);
     picture("start");
     for (let y = 725; y < 1040; y += 45) await p.finger.swipe(5, y, 475, y);
     await sleep(200);
     picture("painted");
     await press("damage-try");
-    assert.equal(good(), "0,0,480,700", "what was painted is tried");
+    await settled(() => assert.equal(good(), "0,0,480,700", "what was painted is tried"));
     assert.equal(kept(), null, "and not kept yet");
     picture("ask");
     assert.ok(JSON.parse(fs.readFileSync(p.dir + "/ask.json", "utf8")).until > Date.now(), "the side buttons are asked for");
     await press("damage-yes");
     await p.until(() => kept() && kept().enabled === true, "the file has it");
-    assert.equal(good(), "0,0,480,700");
-    assert.equal(JSON.parse(fs.readFileSync(p.dir + "/ask.json", "utf8")).until, 0, "the power button has its own job back");
+    await settled(() => assert.equal(good(), "0,0,480,700"));
+    await settled(() => assert.equal(JSON.parse(fs.readFileSync(p.dir + "/ask.json", "utf8")).until, 0, "the power button has its own job back"));
     // ---- Controls go where the good part is, and Undo and Clear work
     p.call("mark");
     await sleep(300);
     await press("damage-clear");
     await press("damage-top");
     picture("top-half");
-    assert.ok(p.tree().nodes.find(n => n.id === "damage-try").y >= 520, "the controls moved to the lower half");
+    await settled(() => assert.ok(p.tree().nodes.find(n => n.id === "damage-try").y >= 520, "the controls moved to the lower half"));
     await press("damage-undo");
-    assert.ok(p.tree().nodes.find(n => n.id === "damage-try").y < 200, "and back");
+    await settled(() => assert.ok(p.tree().nodes.find(n => n.id === "damage-try").y < 200, "and back"));
     await press("damage-colour-white");
     picture("white");
     // ---- A line, to the point; the volume button tries, the power button takes back
@@ -323,8 +333,8 @@ async function marking(shell, sway) {
     await p.until(() => p.call("asking") === "true", "volume up tries it");
     buttons("power");
     await p.until(() => p.call("asking") === "false", "the power button takes it back");
-    assert.equal(good(), "0,0,480,700");
-    assert.equal(kept().dead_zones.length, 1);
+    await settled(() => assert.equal(good(), "0,0,480,700"));
+    await settled(() => assert.equal(kept().dead_zones.length, 1));
     p.call("mark");
     await sleep(300);
     await press("damage-clear");
@@ -337,7 +347,7 @@ async function marking(shell, sway) {
     buttons("down");
     await p.until(() => p.call("asking") === "false", "either volume button keeps it");
     await p.until(() => kept().dead_zones[0].height === 8, "the file has it");
-    assert.deepEqual(kept().dead_zones, [{ x: 0, y: 635, width: 480, height: 8 }]);
+    await settled(() => assert.deepEqual(kept().dead_zones, [{ x: 0, y: 635, width: 480, height: 8 }]));
     // ---- Too little left is not even tried
     p.call("mark");
     await sleep(300);
@@ -347,10 +357,10 @@ async function marking(shell, sway) {
     for (const y of [935, 985, 1030]) await p.finger.swipe(5, y, 475, y);
     await sleep(200);
     picture("too-little");
-    assert.equal(p.call("usable"), "false");
+    await settled(() => assert.equal(p.call("usable"), "false"));
     buttons("up");
     await sleep(300);
-    assert.equal(p.call("asking"), "false");
+    await settled(() => assert.equal(p.call("asking"), "false"));
     buttons("power");
     await sleep(200);
     // ---- Nobody says yes: after 15 seconds it is as it was
@@ -361,12 +371,12 @@ async function marking(shell, sway) {
     await press("damage-onehand");
     const from = Date.now();
     await press("damage-try");
-    assert.equal(good(), "0,520,480,520");
+    await settled(() => assert.equal(good(), "0,520,480,520"));
     await sleep(13000 - (Date.now() - from));
     assert.equal(good(), "0,520,480,520", "still there after 13 seconds");
     await p.until(() => p.call("asking") === "false", "it ends", 5000);
     assert.ok(Date.now() - from < 17000);
-    assert.equal(good(), "0,0,480,1040");
+    await settled(() => assert.equal(good(), "0,0,480,1040"));
     assert.equal(kept().dead_zones[0].y, 635, "the file never knew");
     // ---- One press, even while locked, with the side button; and the area is remembered
     p.call("look", "lock");
@@ -375,13 +385,13 @@ async function marking(shell, sway) {
     const half = () => p.write("buttons.json", { seq: Date.now(), screen_off: false, event: "action", name: "half" });
     half();
     await p.until(() => good() === "0,0,480,520", "the button turns it on");
-    assert.equal(p.call("at"), "locked");
+    await settled(() => assert.equal(p.call("at"), "locked"));
     await p.until(() => kept().enabled === true, "and it is kept");
     await sleep(30);
     half();
     await p.until(() => good() === "0,0,480,1040", "and off");
     await p.until(() => kept().enabled === false, "that too");
-    assert.equal(kept().dead_zones.length, 1, "the area is remembered");
+    await settled(() => assert.equal(kept().dead_zones.length, 1, "the area is remembered"));
   } finally { p.stop(); }
 }
 
@@ -393,7 +403,7 @@ async function broken(shell, sway) {
     for (const text of files.filter((f, i) => i % 3 === k)) {
       const p = await Phone.start(shell, sway, { safe: text });
       try {
-        assert.equal(p.call("good"), "0,0,480,1040", text);
+        await settled(() => assert.equal(p.call("good"), "0,0,480,1040", text));
         if (text === "{") { p.call("flip"); assert.equal(p.call("good"), "0,0,480,520", "nothing marked: the top half"); }
       } finally { p.stop(); }
     }

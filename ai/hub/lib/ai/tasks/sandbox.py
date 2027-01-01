@@ -16,12 +16,14 @@ Needs git and bubblewrap.
 """
 from __future__ import annotations
 
+import collections
 import contextlib
 import fcntl
 import functools
 import hashlib
 import os
 import pathlib
+import re
 import shutil
 import stat
 import subprocess
@@ -237,61 +239,180 @@ def _links_stay_inside(ws: dict[str, Any], tree: str) -> None:
             to = os.fsdecode(boxed(ws, ["cat-file", "blob", f"{tree}:{path}"], only_data=True).stdout)
             steps = [x for x in to.split("/") if x not in ("", ".")]
             up = next((i for i, x in enumerate(steps) if x != ".."), len(steps))
-            if to.startswith("/") or ".." in steps[up:] or up > path.count("/"):
-                raise SandboxError(f"the AI made a link to something outside the project ({path[:200]}), so nothing was applied")
+            if to.startswith("/") or ".." in steps[up:] or up > path.count("/") or ".git" in (x.lower() for x in steps):
+                raise SandboxError(f"the AI made a link to something outside the project or in its .git ({path[:200]}), so nothing was applied")
 
 
 # ---- what AI tools run by themselves ----------------------------------------------------
 
 # Read by one of the tools when it starts in a folder: hooks, servers, plugins, commands
-_STARTS = (".claude", ".mcp.json", ".codex", ".gemini", ".cursor", ".grok", ".agents", ".agent", ".antigravity", ".opencode", "opencode.json", "opencode.jsonc")
+_STARTS = (".claude", ".mcp.json", ".codex", ".gemini", ".cursor", ".grok", ".agents", ".agent", ".antigravity", ".opencode", "opencode.json", "opencode.jsonc",
+           ".env", ".env.local", ".lsp.json", ".claude-plugin", ".gemini-plugin", ".antigravity-plugin")
 # The tools run git there too. Its settings, not its data
 _GIT_STARTS = (".git/config", ".git/config.worktree", ".git/commondir", ".git/info/attributes", ".git/hooks")
 
 
-def _print_of(p: str) -> str:
-    st = os.lstat(p)
-    if stat.S_ISLNK(st.st_mode):
-        return "link " + os.readlink(p)
+STARTS_VERSION = 2      # raise it when `starts` looks at more: what an older list doesn't have isn't a change
+_LARGE = 20_000_000
+
+
+def _print_of(p: str, st: os.stat_result) -> str:
     if not stat.S_ISREG(st.st_mode):
         return "special"
+    if st.st_size > _LARGE:         # not read through: it may be endless. The time of its last change can't be set by hand
+        return f"large {st.st_size} {st.st_ctime_ns}"
     with open(p, "rb") as f:
         return hashlib.file_digest(f, "sha256").hexdigest()
+
+
+# Of those, the ones that name programs to run
+_NAMES_PROGRAMS = re.compile(r"(^|/)(settings[^/]*\.json|\.mcp\.json|mcp\.json|\.lsp\.json|hooks\.json|config\.toml|opencode\.jsonc?|hooks/.*)$")
+_BY_TOOL = ((re.compile(r"\b(npm|npx|pnpm|yarn|bun)\b"), ("package.json",)), (re.compile(r"\bmake\b"), ("Makefile", "makefile", "GNUmakefile")),
+            (re.compile(r"\bjust\b"), ("justfile", "Justfile", ".justfile")))
+
+
+# Every run of characters is looked at once: an AI may have written a very long one
+_NAME = re.compile(r"(?<![\w.@+-])[\w.@+-]*+(?:/[\w.@+-]++)++|(?<![\w@+-])[\w@+-]++\.\w{1,5}")
+
+
+def _inside(top: str, p: str) -> bool:
+    real_top = os.path.realpath(top)
+    return os.path.commonpath([real_top, os.path.realpath(p)]) == real_top
+
+
+LIMIT = "more scripts than are looked through"
+
+
+def _called(top: str, here: str, settings: list[str]) -> tuple[list[str], bool]:
+    """Files of the project that those settings run, and files those name in turn. By name, so far from every one.
+    Always in the same order and with the same limits, so the same files give the same answer. Also: was there more?"""
+    seen: dict[str, None] = {}
+    # The settings before the scripts next to them, of which there can be many
+    todo = collections.deque((p, 0) for p in sorted(settings, key=lambda p: ("hooks" in p.split("/")[:-1], p)))
+    to_read, to_try, more = 5_000_000, 20_000, False
+    while todo:
+        if len(seen) >= 500:
+            more = True
+            break
+        rel, depth = todo.popleft()
+        p = os.path.join(top, rel)
+        try:
+            st = os.stat(p)
+            if not stat.S_ISREG(st.st_mode) or not _inside(top, p) or st.st_size > 1_000_000:
+                continue
+            if st.st_size > to_read:
+                more = True
+                continue
+            with open(p, errors="replace") as f:
+                text = f.read(1_000_000)
+        except OSError:
+            continue
+        to_read -= len(text)
+        # "$CLAUDE_PROJECT_DIR/tools/x.sh" and "${PWD}/tools/x.sh" are then "/tools/x.sh"
+        names = set(_NAME.findall(re.sub(r"\$(\w+|\{\w+\})", "", text)))
+        for tool, files in _BY_TOOL:
+            if tool.search(text):
+                names.update(files)
+        some = sorted(names)[:min(5000, to_try)]
+        to_try -= len(some)
+        more = more or len(some) < len(names)
+        for w in some:
+            for base in dict.fromkeys((top, here, os.path.dirname(p))):
+                q = os.path.normpath(os.path.join(base, w.lstrip("/") or "."))
+                r = os.path.relpath(q, top)
+                if r in seen or r.startswith("..") or r.split("/")[0] == ".git" or not os.path.lexists(q) or os.path.isdir(q):
+                    continue
+                seen[r] = None
+                if depth < 3:
+                    todo.append((r, depth + 1))
+    return list(seen), more
+
+
+def _link(top: str, p: str) -> str:
+    """Where a link says it goes, and where that ends up, which another link on the way can change."""
+    end = os.path.realpath(p)
+    return f"link {os.readlink(p)}\0{os.path.relpath(end, os.path.realpath(top)) if _inside(top, p) else end}"
 
 
 def starts(ws: dict[str, Any]) -> dict[str, str]:
     """Every file that decides what a tool runs when it starts in this copy, and what is in it."""
     found: dict[str, str] = {}
     top = ws["path"]
+    been: set[str] = set()
+
+    def unread(e: OSError) -> None:
+        found[os.path.relpath(str(e.filename), top)] = "can't be read"
 
     def note(p: str) -> None:
+        """A file, or everything in a folder. Behind a link too, but only inside the copy: the AI can't write elsewhere,
+        and a link may lead to the whole disk."""
         rel = os.path.relpath(p, top)
         try:
-            found[rel] = _print_of(p)
+            st = os.lstat(p)
+            link = ""
+            if stat.S_ISLNK(st.st_mode):
+                found[rel] = link = _link(top, p)
+                if not os.path.exists(p):
+                    return
+                st = os.stat(p)
+            if not _inside(top, p):
+                found.setdefault(rel, "outside the copy")
+                return
+            if stat.S_ISDIR(st.st_mode):
+                real = os.path.realpath(p)
+                if real not in been:
+                    been.add(real)
+                    for name in sorted(os.listdir(p)):
+                        note(os.path.join(p, name))
+            else:
+                found[rel] = (link + "\n" if link else "") + _print_of(p, st)
         except (FileNotFoundError, NotADirectoryError):
             pass
-        except OSError:
+        except (OSError, RecursionError):
             found[rel] = "can't be read"
 
     here = pathlib.Path(cwd_of(ws))
     for folder in [here, *here.parents]:
         if not folder.is_relative_to(top):
             break
+        rel = os.path.relpath(folder, top)
+        if os.path.islink(folder):
+            found[rel] = _link(top, str(folder))
+        elif rel != ".":
+            found[rel] = "a folder" if os.path.isdir(folder) else "no folder"
+        names = {n for n in ("HEAD", "objects", "refs", "commondir") if os.path.lexists(os.path.join(folder, n))}
+        if "HEAD" in names and ("commondir" in names or {"objects", "refs"} <= names):
+            for name in ("HEAD", "config", "commondir", "config.worktree"):
+                note(os.path.join(folder, name))
         for name in (*_STARTS, *_GIT_STARTS):
-            p = os.path.join(folder, name)
-            if os.path.isdir(p) and not os.path.islink(p):
-                def unread(e: OSError) -> None:
-                    found[os.path.relpath(str(e.filename), top)] = "can't be read"
-                for root, dirs, files in os.walk(p, onerror=unread):
-                    for f in files + [d for d in dirs if os.path.islink(os.path.join(root, d))]:
-                        note(os.path.join(root, f))
-            else:
-                note(p)
-        if not os.path.isdir(os.path.join(folder, ".git")):
-            note(os.path.join(folder, ".git"))          # a file that says where the repository is
-        if all(os.path.lexists(os.path.join(folder, n)) for n in ("HEAD", "objects", "refs")):
-            note(os.path.join(folder, "HEAD"))          # git takes such a folder for a repository, settings and all
-            note(os.path.join(folder, "config"))
+            note(os.path.join(folder, name))
+        dot = os.path.join(folder, ".git")
+        if os.path.islink(dot):
+            found[os.path.relpath(dot, top)] = _link(top, dot)
+        elif not os.path.isdir(dot):
+            note(dot)                                   # a file that says where the repository is
+
+    # A repository further down has settings too, and git goes into one it knows about. git also takes a folder with
+    # these files for one, whatever it is called
+    for root, dirs, files in os.walk(top, onerror=unread):
+        names = {*dirs, *files}
+        if root != top and ".git" in names:
+            dot = os.path.join(root, ".git")
+            found[os.path.relpath(dot, top)] = _link(top, dot) if os.path.islink(dot) else "a repository"
+            for name in (".git", ".git/config", ".git/commondir", ".git/config.worktree"):
+                if name != ".git" or (".git" in files and not os.path.islink(dot)):
+                    note(os.path.join(root, name))
+        if "HEAD" in names and ("commondir" in names or {"objects", "refs"} <= names):
+            for name in ("HEAD", "config", "commondir", "config.worktree"):
+                note(os.path.join(root, name))
+        if ".git" in dirs:
+            dirs.remove(".git")
+    called, more = _called(top, str(here), [p for p in found if _NAMES_PROGRAMS.search(p)])
+    for rel in [*called, *(ws.get("starts") or {})]:        # once on the list, always looked at
+        if rel not in found and rel != LIMIT:
+            note(os.path.join(top, rel))
+    if more:
+        found[LIMIT] = "yes"
     return found
 
 
@@ -301,10 +422,11 @@ def new_starts(ws: dict[str, Any]) -> list[str]:
     if not ws or ws.get("kind") not in ("worktree", "copy"):
         return []
     known = ws.get("starts")
+    if known is None or ws.get("starts_version") != STARTS_VERSION:
+        return ["an older thread"]
     now = starts(ws)
-    if known is None:       # from before this was noted
-        return sorted(now)
-    return sorted(p for p, what in now.items() if known.get(p) != what or what == "can't be read")
+    gone = {p for p in known if p not in now and p != LIMIT and not os.path.lexists(os.path.join(ws["path"], p))}
+    return sorted(gone | {p for p, what in now.items() if known.get(p) != what or what == "can't be read"})
 
 
 def git_top(path: str) -> str | None:
@@ -397,7 +519,7 @@ def prepare(project: str, work: pathlib.Path, max_mb: float) -> dict[str, Any]:
             boxed(ws, args, change_copy=True, for_the_ai=True)
     boxed(ws, ["add", "-A"])
     _commit(ws, "Obuntu AI: starting point")
-    ws["starts"] = starts(ws)
+    ws["starts"], ws["starts_version"] = starts(ws), STARTS_VERSION
     return ws
 
 
@@ -478,14 +600,42 @@ def _apply(ws: dict[str, Any], seen: str | None) -> int:
         why = next((ln[7:] for ln in chk.stderr.decode(errors="replace").splitlines() if ln.startswith("error: ")), "")
         raise SandboxError("nothing was applied, because files in your folder aren't as they were when the thread started: you changed "
                            f"them, or git converts them (git-crypt, line ends). Copy what you need from {ws['path']} ({why[:200]})")
+    # Everything that can take long or go wrong comes before your folder is changed
+    known = ws.get("starts") or {}
+    now = starts(ws)
+    fine = {p: what for p, what in now.items() if known.get(p) != what and (p == LIMIT or _as_shown(ws, tree, p, what))}
+    # Shown as deleted: it was in the project's files, and isn't in what is applied
+    gone = [p for p in known if p not in now and _blob(ws, ws["base"], p) is not None and _blob(ws, tree, p) is None]
+    base = boxed(ws, ["commit-tree", tree, "-m", "Obuntu AI: applied"]).stdout.decode().strip()
     boxed(ws, ["apply", "--whitespace=nowarn", "-"], into_project=patch)
-    for p, what in starts(ws).items():          # approved, if it is what was shown. What git ignores was not
-        was = boxed(ws, ["cat-file", "blob", f"{tree}:{p}"], only_data=True, check=False)
-        if was.returncode == 0 and what == hashlib.sha256(was.stdout).hexdigest():
-            ws.setdefault("starts", {})[p] = what
-    ws["base"] = boxed(ws, ["commit-tree", tree, "-m", "Obuntu AI: applied"]).stdout.decode().strip()
+    ws["base"] = base
+    ws["starts"] = {**{p: what for p, what in known.items() if p not in gone}, **fine}
     boxed(ws, ["update-ref", "refs/heads/work", ws["base"]])
     return len(d["files"])
+
+
+def _blob(ws: dict[str, Any], tree: str, path: str) -> bytes | None:
+    r = boxed(ws, ["cat-file", "blob", f"{tree}:{path}"], only_data=True, check=False)
+    return r.stdout if r.returncode == 0 else None
+
+
+def _as_shown(ws: dict[str, Any], tree: str, path: str, what: str) -> bool:
+    """Is this what the person saw and approves by pressing Apply? What git ignores was not shown."""
+    content = what
+    if what.startswith("link "):
+        to, _, rest = what[5:].partition("\0")
+        end, _, content = rest.partition("\n")
+        # The link itself, and what is behind it under its own name
+        if end.startswith("/") or _blob(ws, tree, path) != os.fsencode(to):
+            return False
+        if not content:
+            return True
+    real = os.path.relpath(os.path.realpath(os.path.join(ws["path"], path)), os.path.realpath(ws["path"]))
+    if content.startswith("large "):
+        there = boxed(ws, ["rev-parse", "--verify", "-q", f"{tree}:{real}"], only_data=True, check=False).stdout.strip()
+        return bool(there) and there == boxed(ws, ["hash-object", "--no-filters", "--", real], check=False).stdout.strip()
+    was = _blob(ws, tree, real)
+    return was is not None and content == hashlib.sha256(was).hexdigest()
 
 
 def _open_up(top: str) -> None:
@@ -515,6 +665,11 @@ def discard(ws: dict[str, Any]) -> None:
         _start_over(ws)
         boxed(ws, ["reset", "-q", "--hard", ws["base"]], change_copy=True)
         boxed(ws, ["clean", "-q", "-ffd"], change_copy=True)
+        known = ws.get("starts") or {}
+        if any("large " in what for what in known.values()):        # written again, so with another time
+            for p, what in starts(ws).items():
+                if "large " in what and known.get(p) != what and _as_shown(ws, ws["base"], p, what):
+                    known[p] = what
 
 
 def has_changes(ws: dict[str, Any]) -> bool:
