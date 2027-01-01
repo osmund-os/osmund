@@ -1,5 +1,7 @@
 # The assistant on the phone
 
+Threads, attachments and the model picker are the [OSmund AI app](AI-APP.md), in the same program. This page is about the assistant and the gate they share.
+
 One program, `osmund-assistant`, started by the shell. It hears a request (spoken or typed), works out what is wanted, asks where it must, does it, and writes down what it did.
 
 ## What it can do
@@ -41,7 +43,7 @@ A message or a web page can say anything. It reaches the AI only as JSON inside 
 
 The names and words on the screen go too, but only if "Let it read the screen when I ask" is on. Contacts are looked up on the phone: an AI says "Mum" and never learns the number.
 
-The default model is `claude-opus-5-6`, which Anthropic suggests for most work. It needs 30-day data retention, so it is not available to accounts with zero retention. Sonnet 5.6 and Haiku 5.5 are the faster, cheaper choices.
+The default model is `claude-opus-5-6`, which Anthropic suggests for most work. It needs 30-day data retention, so it is not available to accounts with zero retention. Sonnet 5.6 and Haiku 5.5 are the faster, cheaper choices, and Fable 5.2 is for the hardest questions.
 
 **Before OSmund is given to other people:** Anthropic's [terms for Claude Code](https://code.claude.com/docs/en/legal-and-compliance) let someone sign in to the unmodified program with their own plan. They also say that developers of other products should use API keys, and may not route requests through a plan's sign-in on behalf of their users. Shipping this choice as a feature needs Anthropic's answer first.
 

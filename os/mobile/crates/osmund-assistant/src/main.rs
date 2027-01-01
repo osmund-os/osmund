@@ -5,6 +5,7 @@ use std::process::ExitCode;
 
 use osmund_assistant::service::{send, serve};
 use osmund_assistant::store::{lines, Places};
+use osmund_assistant::threads::follow;
 use serde_json::{json, Value};
 
 const HELP: &str = "The assistant on OSmund's phone.
@@ -15,6 +16,7 @@ const HELP: &str = "The assistant on OSmund's phone.
   assistant say <words>      the same as speaking them
   assistant stop             stop listening, thinking or acting, at once
   assistant status           everything, as the shell sees it
+  assistant ai-watch         what the AI app shows, a line for each change, until it is ended
   assistant log              what it heard, asked, did and sent, newest first
   assistant ask              one request as JSON on stdin: {\"cmd\": \"say\", ...}. The shell uses this,
                              so that words stay out of the process list";
@@ -34,6 +36,13 @@ fn main() -> ExitCode {
                     eprintln!("assistant: {e}");
                     ExitCode::FAILURE
                 }
+            }
+        }
+        "ai-watch" => {
+            return if follow(&p) {
+                ExitCode::SUCCESS
+            } else {
+                ExitCode::FAILURE
             }
         }
         "log" => {

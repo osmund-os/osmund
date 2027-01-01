@@ -1,3 +1,4 @@
+#![cfg(feature = "cli")]
 use std::io::Cursor;
 
 use osmund_ai_core::cli::{error_text, parse_output, BackendError};
@@ -144,7 +145,7 @@ fn usage_paid_chips_one_per_account() {
 fn route_flags() {
     assert_eq!(Route::auto().flags(true), vec!["--provider", "auto"]);
     assert!(Route::auto().flags(false).is_empty());
-    let r = Route { provider: Some("claude".into()), account: Some("claude@work".into()), model: Some(" ".into()) };
+    let r = Route { provider: Some("claude".into()), account: Some("claude@work".into()), model: Some(" ".into()), effort: None };
     assert_eq!(r.flags(false), vec!["--provider", "claude", "--account", "claude@work"]);
 }
 

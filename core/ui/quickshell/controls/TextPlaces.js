@@ -54,7 +54,7 @@ function back(t, at) {
 function fit(t, room) { return t.length <= room ? t : room <= 0 ? "" : t.slice(0, snap(t, room)); }
 
 // Lines of a text, broken where the engine breaks them (FontEngine.break_lines): { from, to, ats, xs }.
-// `em` gives how wide a letter is for its size. ats and xs are every place on the line and how far along it is,
+// `em` gives how wide a letter is for its size, and is told where it is: words can have more than one face. ats and xs are every place on the line and how far along it is,
 // the end too. Spaces a line was broken at belong to no line; a place among them is the end of the line before.
 function lines(t, px, width, em) {
     const all = letters(t), out = [];
@@ -65,7 +65,7 @@ function lines(t, px, width, em) {
         while (k < all.length && all[k].cs[0] !== "\n") {
             const l = all[k];
             let w = 0;
-            for (let n = 0; n < l.cs.length; n++) w += em(l.cs[n]) * px;
+            for (let n = 0; n < l.cs.length; n++) w += em(l.cs[n], l.at) * px;
             // A line is as wide as its letters, rounded up to a whole point
             if (width > 0 && k > i && Math.floor(x + w + 0.999) > width) { broke = true; break; }
             if (k > i && (l.cs[0] === " " || l.cs[0] === "\t")) space = k;

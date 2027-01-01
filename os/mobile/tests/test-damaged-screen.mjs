@@ -18,7 +18,7 @@ const AREAS = {
 };
 const file = (zones, more = {}) => JSON.stringify({ schema_version: "1.0.0", displays: [{ output: "DSI-1", enabled: true, insets: {}, dead_zones: zones.map(([x, y, width, height]) => ({ x, y, width, height })), ...more }] });
 const inside = (r, [x, y, w, h]) => r.x >= x && r.y >= y && r.x + r.w <= x + w && r.y + r.h <= y + h;
-const LISTS = ["settings", "apps", "assistant", "about", "clock", "files", "tailscale"];
+const LISTS = ["menu", "settings", "apps", "assistant", "about", "clock", "files", "tailscale"];
 const STYLES = ["osmund", "ios", "android"];
 
 // Every window, and every button on it
@@ -63,7 +63,7 @@ async function places(shell, sway, style, name) {
   try {
     p.tools();
     await look("home");
-    for (const panel of ["shade", "settings", "apps", "recents", "dialer", "messages", "contacts", "clock", "files", "about", "assistant", "tailscale", "camera"]) { p.call("go", panel); await look(panel); }
+    for (const panel of ["menu", "shade", "settings", "apps", "recents", "dialer", "messages", "contacts", "clock", "files", "about", "assistant", "tailscale", "camera"]) { p.call("go", panel); await look(panel); }
     p.call("go", "");
     for (const l of ["power", "volume", "volumes", "hud", "assist", "sign"]) { p.call("look", l); await look(l); p.call("look", "none"); }
     p.ringing(); await look("ringing", 350, "call-answer", "call-decline", "call-silence");

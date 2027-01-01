@@ -19,6 +19,7 @@ Rectangle {
     signal damageRequested()
 
     property var openApps: []
+    readonly property var rows: rootRows.model     // for the menu's search, so there is one list
     property string page: "root" // root | wifi | display | privacy | developer
     property bool busy: false
     property string statusNote: ""
@@ -64,6 +65,15 @@ Rectangle {
         devStatusProc.running = true;
     }
 
+    // A row of the first page, tapped here or found by the menu
+    function openRow(id) {
+        if (id === "about") { settings.closeRequested(); settings.openAboutRequested(); }
+        else if (id === "assistant") settings.openAssistantRequested();
+        else {
+            settings.page = id;
+            if (id === "wifi") { settings.refreshWifi(); settings.scanNetworks(true); }
+        }
+    }
     function setMobileLayout(id) {
         Theme.phoneId = id;
         layoutSetProc.command = ["/usr/lib/osmund/mobile-layout", "set", id];
@@ -100,6 +110,7 @@ Rectangle {
     readonly property var buttonActions: [
         { id: "volume", name: "Keep changing the volume", icon: "sound" },
         { id: "assistant", name: "Assistant", icon: "mic" },
+        { id: "search", name: "Menu and search", icon: "search" },
         { id: "menu", name: "Power menu", icon: "power" },
         { id: "torch", name: "Torch", icon: "torch" },
         { id: "camera", name: "Camera", icon: "camera" },
@@ -388,6 +399,7 @@ Rectangle {
                         id: rootGroup
                         width: parent.width
                         Repeater {
+                            id: rootRows
                             model: [
                                 { id: "wifi", icon: "wifi", title: "Wi-Fi & Hotspot", sub: settings.wifiSubtitle },
                                 { id: "display", icon: "sun", title: "Display & Style", sub: (settings.mobileLayout === "ios" ? "iOS" : settings.mobileLayout === "android" ? "Android" : "OSmund") + " · " + (Theme.dark ? "Dark" : "Light") },
@@ -430,20 +442,7 @@ Rectangle {
                                 MouseArea {
                                     id: rowMa
                                     anchors.fill: parent
-                                    onClicked: {
-                                        if (rowItem.modelData.id === "about") {
-                                            settings.closeRequested();
-                                            settings.openAboutRequested();
-                                        } else if (rowItem.modelData.id === "assistant") {
-                                            settings.openAssistantRequested();
-                                        } else {
-                                            settings.page = rowItem.modelData.id;
-                                            if (rowItem.modelData.id === "wifi") {
-                                                settings.refreshWifi();
-                                                settings.scanNetworks(true);
-                                            }
-                                        }
-                                    }
+                                    onClicked: settings.openRow(rowItem.modelData.id)
                                 }
                             }
                         }

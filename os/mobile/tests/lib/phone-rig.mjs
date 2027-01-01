@@ -85,7 +85,8 @@ class Finger {
 }
 
 export class Phone {
-  /** opts: style, view ("home" or "locked"), safe (what is in display-safe-areas.json, as text) */
+  /** opts: style, view ("home" or "locked"), safe (what is in display-safe-areas.json, as text), probe (more to ask the
+   *  session), files (by name in its folder; @DIR@ is that folder), env, entry (another page than the session) */
   static async start(shell, sway, opts) {
     const p = new Phone(), dir = p.dir = fs.mkdtempSync("/tmp/odmg-");
     fs.chmodSync(dir, 0o700);
@@ -100,8 +101,8 @@ export class Phone {
       const file = path.join(qs, f);
       fs.writeFileSync(file, fs.readFileSync(file, "utf8").replaceAll("/usr/lib/osmund/", p.lib + "/").replaceAll("/run/osmund/", dir + "/"));
     }
-    p.main = path.join(qs, "phone-session.qml");
-    fs.writeFileSync(p.main, fs.readFileSync(p.main, "utf8").replace("    id: root\n", "    id: root\n" + PROBE));
+    p.main = path.join(qs, opts.entry || "phone-session.qml");
+    fs.writeFileSync(p.main, fs.readFileSync(p.main, "utf8").replace("    id: root\n", "    id: root\n" + (opts.entry ? "" : PROBE) + (opts.probe || "")));
     const stub = (d, name, text) => { fs.mkdirSync(d, { recursive: true }); fs.writeFileSync(path.join(d, name), text, { mode: 0o755 }); };
     for (const name of ["swaymsg", "systemctl", "sudo", "pkill", "fprintd-list", "fprintd-verify", "nmcli", "tailscale", "pactl", "wpctl", "firefox", "notify-send"]) stub(dir + "/bin", name, "#!/bin/sh\nexit 1\n");
     // The telephone writes down what it was asked, and does nothing
@@ -112,10 +113,12 @@ export class Phone {
     if (opts.safe !== undefined) fs.writeFileSync(p.safeFile = dir + "/.config/osmund/display-safe-areas.json", opts.safe);
     p.safeFile = dir + "/.config/osmund/display-safe-areas.json";
     p.write("buttons.json", { seq: 1, screen_off: false, event: "start" });
+    for (const [name, text] of Object.entries(opts.files || {})) { const f = path.join(dir, name); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, text.replaceAll("@DIR@", dir), { mode: 0o755 }); }
     p.env = { HOME: dir, USER: "nobody", PATH: `${dir}/bin:/usr/bin:/bin`, XDG_RUNTIME_DIR: dir, LANG: "en_GB.UTF-8", OSMUND_FORM: "phone",
       OSMUND_PHONE_VIEW: opts.view || "home", OSMUND_SHELL_DISPLAY: "direct", OSMUND_BRAND_DIR: REPO + "/core/brand",
       OSMUND_TELEPHONY_HELPER: p.lib + "/telephony", OSMUND_CLOCK_HELPER: p.lib + "/clock",
-      WLR_BACKENDS: "headless", WLR_LIBINPUT_NO_DEVICES: "1", WLR_RENDERER: "pixman", DBUS_SESSION_BUS_ADDRESS: "unix:path=/nonexistent" };
+      WLR_BACKENDS: "headless", WLR_LIBINPUT_NO_DEVICES: "1", WLR_RENDERER: "pixman", DBUS_SESSION_BUS_ADDRESS: "unix:path=/nonexistent", ...opts.env };
+    for (const k of Object.keys(p.env)) p.env[k] = p.env[k].replaceAll("@DIR@", dir);
     fs.writeFileSync(dir + "/sway.conf", `output HEADLESS-1 mode ${W * 3}x${H * 3} scale 3\noutput HEADLESS-1 bg #305030 solid_color\nxwayland disable\ndefault_border none\n`);
     p.run(sway, ["-c", dir + "/sway.conf"], "sway.log");
     const found = re => fs.readdirSync(dir).find(f => re.test(f));
@@ -123,7 +126,7 @@ export class Phone {
     p.env.WAYLAND_DISPLAY = found(/^wayland-\d+$/);
     p.ipcFile = path.join(dir, found(/^sway-ipc/));
     p.run(shell, ["--enable-processes", "-p", p.main], "shell.log");
-    await p.until(() => /home|locked/.test(p.call("at")), "the session starts");
+    await p.until(() => (opts.ready || /home|locked/).test(p.call("at")), "the session starts", 40000);
     await sleep(700);                                                // the first frames
     p.finger = await Finger.on(path.join(dir, p.env.WAYLAND_DISPLAY));
     return p;
@@ -131,6 +134,8 @@ export class Phone {
   run(cmd, args, log) { const out = fs.openSync(path.join(this.dir, log), "w"), c = spawn(cmd, args, { env: this.env, stdio: ["ignore", out, out] }); this.up.push(c); return c; }
   log(name) { try { return fs.readFileSync(path.join(this.dir, name), "utf8").slice(-3000); } catch { return ""; } }
   call(...args) { return spawnSync(this.shell, ["-p", this.main, "ipc", "call", "t", ...args], { env: this.env, encoding: "utf8", timeout: 20000 }).stdout.trim(); }
+  /** The functions of another IpcHandler, one a test brought along. */
+  target(name) { return (...a) => spawnSync(this.shell, ["-p", this.main, "ipc", "call", name, ...a], { env: this.env, encoding: "utf8", timeout: 20000 }).stdout.trim(); }
   async until(test, what, ms = 8000) {
     for (const end = Date.now() + ms; Date.now() < end; await sleep(40)) if (await test()) return;
     throw new Error("waited in vain: " + what + "\n" + this.log("shell.log"));

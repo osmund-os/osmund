@@ -72,6 +72,11 @@ Rectangle {
         return true;
     }
     function open(path) { files.stack = []; files.show("folder", path, 0); }
+    // One that the menu found: a file is shown over the folder it is in
+    function openFound(path, folder) {
+        files.open(folder ? path : path.slice(0, path.lastIndexOf("/")) || "/");
+        if (!folder) link.ask({ cmd: "open", path: path });
+    }
 
     // Back undoes one thing at a time
     function goBack() {

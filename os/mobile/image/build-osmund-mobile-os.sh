@@ -160,6 +160,8 @@ fi
 # ALL brand wallpapers, and ALL 33 desktop themes + theme switcher into `/usr/share/osmund/themes/`.
 mkdir -p "${ROOTFS_DIR}/usr/share/osmund/themes" "${ROOTFS_DIR}/usr/local/bin"
 cp -a "${REPO_ROOT}/core/ui/quickshell/." "${ROOTFS_DIR}/usr/share/osmund/mobile/quickshell/"
+# The menu is the desktop's own file: it says which entries a phone has (docs/MENU.md)
+install -Dm 0644 "${REPO_ROOT}/os/linux/overlay/usr/share/obuntu/menu/obuntu-menu.json" "${ROOTFS_DIR}/usr/share/obuntu/menu/obuntu-menu.json"
 cp "${REPO_ROOT}/core/brand/wallpapers/"*.png \
    "${ROOTFS_DIR}/usr/share/osmund/brand/wallpapers/"
 if [[ -d "${REPO_ROOT}/core/themes/linux" ]]; then

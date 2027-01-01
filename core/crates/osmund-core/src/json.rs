@@ -53,7 +53,7 @@ pub fn encode_json_string(input: &str) -> String {
 /// A parsed JSON value. Objects keep their order and numbers their text, so a settings file can be changed in one
 /// place and written back with everything another program put in it.
 #[derive(Debug, Clone, PartialEq)]
-pub enum Json {
+pub(crate) enum Json {
     Null,
     Bool(bool),
     Num(String),
@@ -66,7 +66,7 @@ pub enum Json {
 const MAX_DEPTH: u8 = 32;
 
 impl Json {
-    pub fn parse(raw: &str) -> Result<Self, String> {
+    pub(crate) fn parse(raw: &str) -> Result<Self, String> {
         let mut r = Reader { raw, at: 0 };
         let value = r.value(0)?;
         r.space();
@@ -77,11 +77,11 @@ impl Json {
         }
     }
 
-    pub fn num(n: u32) -> Self {
+    pub(crate) fn num(n: u32) -> Self {
         Self::Num(n.to_string())
     }
 
-    pub fn get(&self, key: &str) -> Option<&Json> {
+    pub(crate) fn get(&self, key: &str) -> Option<&Json> {
         match self {
             Self::Obj(fields) => fields.iter().find(|(k, _)| k == key).map(|(_, v)| v),
             _ => None,
@@ -89,7 +89,7 @@ impl Json {
     }
 
     /// Sets `key`, in its old place if it was there. Anything but an object becomes one.
-    pub fn set(&mut self, key: &str, value: Json) {
+    pub(crate) fn set(&mut self, key: &str, value: Json) {
         if !matches!(self, Self::Obj(_)) {
             *self = Self::Obj(Vec::new());
         }
@@ -101,48 +101,48 @@ impl Json {
         }
     }
 
-    pub fn remove(&mut self, key: &str) {
+    pub(crate) fn remove(&mut self, key: &str) {
         if let Self::Obj(fields) = self {
             fields.retain(|(k, _)| k != key);
         }
     }
 
-    pub fn as_bool(&self) -> Option<bool> {
+    pub(crate) fn as_bool(&self) -> Option<bool> {
         match self {
             Self::Bool(b) => Some(*b),
             _ => None,
         }
     }
 
-    pub fn as_str(&self) -> Option<&str> {
+    pub(crate) fn as_str(&self) -> Option<&str> {
         match self {
             Self::Str(s) => Some(s),
             _ => None,
         }
     }
 
-    pub fn as_f64(&self) -> Option<f64> {
+    pub(crate) fn as_f64(&self) -> Option<f64> {
         match self {
             Self::Num(n) => n.parse().ok().filter(|v: &f64| v.is_finite()),
             _ => None,
         }
     }
 
-    pub fn items(&self) -> &[Json] {
+    pub(crate) fn items(&self) -> &[Json] {
         match self {
             Self::Arr(items) => items,
             _ => &[],
         }
     }
 
-    pub fn fields(&self) -> &[(String, Json)] {
+    pub(crate) fn fields(&self) -> &[(String, Json)] {
         match self {
             Self::Obj(fields) => fields,
             _ => &[],
         }
     }
 
-    pub fn write(&self, out: &mut String) {
+    pub(crate) fn write(&self, out: &mut String) {
         match self {
             Self::Null => out.push_str("null"),
             Self::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
