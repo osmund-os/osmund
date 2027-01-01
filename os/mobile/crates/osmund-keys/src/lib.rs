@@ -13,6 +13,7 @@ pub mod method;
 pub mod run;
 pub mod swipe;
 mod sys;
+pub mod talk;
 pub mod typist;
 pub mod wire;
 pub mod words;

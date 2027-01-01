@@ -57,6 +57,7 @@ FocusScope {
     readonly property string blockedKey: JSON.stringify(grid.blocked) + (grid.dockSlots ? grid.dockSlots.join() : "")
     onBlockedKeyChanged: grid.load()
     signal opened(var app)
+    signal appAsked(string id, string what)   // a widget opens one of our own apps
     signal uninstallRequested(var app)
     signal swiped(real across, real up)   // a swipe that turned no page
     signal emptyChosen(string id)

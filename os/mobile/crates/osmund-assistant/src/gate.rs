@@ -168,19 +168,20 @@ const GRAVE: [&str; 42] = [
     "unlock",
 ];
 
+pub(crate) fn has_grave_word(s: &str) -> bool {
+    s.to_lowercase()
+        .split(|c: char| !c.is_alphanumeric())
+        .any(|w| {
+            GRAVE.contains(&w)
+                || GRAVE.iter().any(|g| {
+                    w.strip_prefix(g)
+                        .is_some_and(|r| ["s", "d", "ed", "ing"].contains(&r))
+                })
+        })
+}
+
 fn is_grave(c: &Control) -> bool {
-    let words = |s: &str| {
-        s.to_lowercase()
-            .split(|c: char| !c.is_alphanumeric())
-            .any(|w| {
-                GRAVE.contains(&w)
-                    || GRAVE.iter().any(|g| {
-                        w.strip_prefix(g)
-                            .is_some_and(|r| ["s", "d", "ed", "ing"].contains(&r))
-                    })
-            })
-    };
-    words(&c.name) || words(&c.id)
+    has_grave_word(&c.name) || has_grave_word(&c.id)
 }
 
 /// Controls of OSmund's own shell that only show something else. By the shell's own names for them, never
@@ -247,12 +248,10 @@ pub fn judge(step: &Step, now: Now) -> Verdict {
                     "I don't press the keys in Phone. Tell me who to call instead".into(),
                 );
             }
-            if c.panel == "assistant" {
-                return Verdict::Never("I can't change my own settings".into());
+            if c.panel == "assistant" || c.panel == "ai" {
+                return Verdict::Never("I don't touch my own pages".into());
             }
-            if c.name
-                .split(|c: char| !c.is_ascii_digit() && c != '+')
-                .any(|w| w.len() >= 3 && is_emergency(w))
+            if calls_emergency(&c.name)
                 && (is_grave(c) || c.name.chars().all(|c| !c.is_alphabetic()))
             {
                 return Verdict::Never(NOT_EMERGENCY.into());
@@ -316,7 +315,7 @@ pub fn judge(step: &Step, now: Now) -> Verdict {
         if !looks {
             return ask(
                 format!("{}?", describe(step)),
-                vec!["It chose this after reading the screen".into()],
+                vec!["It chose this after reading what others wrote".into()],
                 "Do it",
                 false,
             );
@@ -332,18 +331,35 @@ pub fn pass(
     now: &mut dyn FnMut() -> Now,
     ask: &mut dyn FnMut(&Card) -> Answer,
 ) -> Result<Allowed> {
-    match judge(&step, now()) {
-        Verdict::Free => Ok(Allowed(step)),
+    clear(&mut |_| judge(&step, now()), ask)?;
+    Ok(Allowed(step))
+}
+
+/// The one way past a card, for the assistant, for a thread of the AI app and for using apps: judged, asked where
+/// the judge says so, and judged again after a yes, as the phone may be another one by then. `judge` is told
+/// whether it is the second time.
+pub(crate) fn clear(
+    judge: &mut dyn FnMut(bool) -> Verdict,
+    ask: &mut dyn FnMut(&Card) -> Answer,
+) -> Result<()> {
+    match judge(false) {
+        Verdict::Free => Ok(()),
         Verdict::Never(why) => said(why),
         Verdict::Ask(card) => match ask(&card) {
-            Answer::Yes => match judge(&step, now()) {
+            Answer::Yes => match judge(true) {
                 Verdict::Never(why) => said(why),
-                _ => Ok(Allowed(step)),
+                _ => Ok(()),
             },
             Answer::No => Err(refused()),
             Answer::Gone => said("Nothing was done. There was no answer"),
         },
     }
+}
+
+/// A name on a control that would reach the emergency services.
+pub(crate) fn calls_emergency(name: &str) -> bool {
+    name.split(|c: char| !c.is_ascii_digit() && c != '+')
+        .any(|w| w.len() >= 3 && is_emergency(w))
 }
 
 pub fn refused() -> Problem {
@@ -385,6 +401,7 @@ pub fn describe(step: &Step) -> String {
             A::Home => "Go home".into(),
             A::Back => "Go back".into(),
             A::ReadScreen => "Read the screen".into(),
+            A::UseApps(_) => "Use your apps".into(),
             A::Tap(n) => format!("Tap {n}"),
             A::Type { into, .. } => format!("Type in {into}"),
             A::Scroll { down } => format!("Scroll {}", if *down { "down" } else { "up" }),

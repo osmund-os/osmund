@@ -4,7 +4,8 @@ import qs.theme
 // A long list of people, calls or messages for a finger. Only the rows on screen exist, so ten
 // thousand scroll like ten.
 //   { head: "A" }                                     a heading
-//   { key, title, sub, side, badge, warn, letter, glyph, action }   a row; `action` is the icon of its button
+//   { key, title, sub, side, badge, warn, letter, glyph, picture, more, action }   a row; `action` is the icon of its button;
+//     `more` is an arrow: it opens a page of its own
 Item {
     id: list
     property var rows: []
@@ -62,6 +63,7 @@ Item {
                     required property var modelData
                     readonly property var row: modelData.row
                     readonly property bool head: !!row.head
+                    readonly property bool picture: !!row.picture && pic.status === Image.Ready
                     y: modelData.top
                     width: flick.width
                     height: modelData.high
@@ -96,14 +98,15 @@ Item {
                         border.color: slot.row.warn ? Theme.redText : Theme.c.border
                         Text {
                             anchors.centerIn: parent
-                            visible: !slot.row.glyph
+                            visible: !slot.row.glyph && !slot.picture
                             text: slot.row.letter || ""
                             color: Theme.c.fg
                             font.family: Theme.font
                             font.pixelSize: Theme.textLg
                             font.weight: Font.DemiBold
                         }
-                        Glyph { anchors.centerIn: parent; visible: !!slot.row.glyph; name: slot.row.glyph || ""; size: Theme.iconLg; ink: slot.row.warn ? Theme.redText : Theme.c.fg }
+                        Glyph { anchors.centerIn: parent; visible: !!slot.row.glyph && !slot.picture; name: slot.row.glyph || ""; size: Theme.iconLg; ink: slot.row.warn ? Theme.redText : Theme.c.fg }
+                        Image { id: pic; anchors.centerIn: parent; width: 30; height: 30; visible: slot.picture; source: slot.row.picture || ""; sourceSize.width: 90; sourceSize.height: 90; fillMode: Image.PreserveAspectFit }
                     }
                     Text {
                         visible: !slot.head
@@ -152,6 +155,7 @@ Item {
                         color: Theme.c.accent
                         Text { id: count; anchors.centerIn: parent; text: slot.row.badge > 99 ? "99+" : String(slot.row.badge || ""); color: Theme.onAccent; font.family: Theme.font; font.pixelSize: Theme.textXs; font.weight: Font.Bold }
                     }
+                    Glyph { visible: !slot.head && slot.row.more === true; anchors.right: parent.right; anchors.rightMargin: Theme.space4; anchors.verticalCenter: parent.verticalCenter; name: "next"; size: 18; ink: Theme.c.muted }
                     MouseArea {
                         id: rowMa
                         property bool wasHeld: false

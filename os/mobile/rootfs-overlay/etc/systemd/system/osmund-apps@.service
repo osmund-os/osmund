@@ -1,5 +1,5 @@
 [Unit]
-Description=Uninstall an app
+Description=Install or uninstall an app
 
 [Service]
 ExecStart=/usr/lib/osmund/apps-root

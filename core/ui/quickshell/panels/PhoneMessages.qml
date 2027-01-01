@@ -36,10 +36,14 @@ Item {
         msgs.picked = null;
         msgs.typing = false;
         msgs.page = "thread";
-        box.text = msgs.drafts[msgs.thread.key] || "";
+        box.text = msgs.carried || msgs.drafts[msgs.thread.key] || "";
+        msgs.carried = "";
         msgs.load();
         toEnd.restart();
     }
+    // Words from elsewhere, for whoever is picked next. They are filled in and not sent
+    property string carried: ""
+    function startWith(words) { msgs.carried = words; to.text = ""; msgs.note = ""; msgs.page = "new"; msgs.typing = true; }
     function leaveDraft() {
         if (msgs.page !== "thread" || !msgs.thread) return;
         const d = Object.assign({}, msgs.drafts);

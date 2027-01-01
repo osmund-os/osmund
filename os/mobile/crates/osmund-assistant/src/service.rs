@@ -1,6 +1,8 @@
 //! The service: one at a time, it hears a request, understands it, asks where it must, does it, and keeps
 //! the state file the shell shows. The shell and the buttons talk to it over a socket only its owner can open.
 
+mod using;
+
 use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::os::unix::fs::PermissionsExt;
@@ -18,15 +20,20 @@ use crate::gate::{self, describe, Answer, Card, Now, Step};
 use crate::grammar::{self, Heard, Here};
 use crate::hands::{date, minute, Hands};
 use crate::mind::{self, Talk};
+use crate::pilot::Task;
 use crate::run::{Stops, Work, STOPPED};
 use crate::screen::{self, Reading};
 use crate::store::{self, clear_log, lines, note, replace, set_key, Places, Settings, MODELS};
 use crate::{one_line, said, Problem, Result};
 
+#[path = "hand.rs"]
+pub(crate) mod hand;
+
 /// How long a card waits for an answer. No answer is a no.
 const CARD: Duration = Duration::from_secs(60);
 /// A yes sooner than this was meant for what was there before the card
 const TOO_SOON: Duration = Duration::from_millis(400);
+const TURNING: &str = "Turning it into words";
 /// What one request may take an AI
 const MOST_STEPS: usize = 14;
 
@@ -49,6 +56,9 @@ struct Shown {
     cards: u64,
     locked: bool,
     settings: Settings,
+    using: using::Using,
+    /// A thread of the AI app is acting, and shows the rest itself
+    thread: bool,
 }
 
 pub struct Service {
@@ -58,12 +68,20 @@ pub struct Service {
     shown: Mutex<Shown>,
     changed: Condvar,
     finish: AtomicBool,
+    pub(crate) ai: crate::threads::Hub,
 }
 
 /// How a request ended.
 struct End {
     words: String,
     away: bool,
+}
+
+impl From<crate::pilot::End> for End {
+    /// What it says matters more here than what is on the screen
+    fn from(e: crate::pilot::End) -> Self {
+        Self::say(e.words)
+    }
 }
 
 impl End {
@@ -107,6 +125,7 @@ impl Service {
             ..Shown::default()
         };
         Arc::new(Self {
+            ai: crate::threads::Hub::new(&p),
             hands: Hands::new(&p),
             p,
             stops: Stops::default(),
@@ -120,15 +139,22 @@ impl Service {
         self.shown.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
+    fn note(&self, kind: &str, words: &str) {
+        note(&self.p, kind, words);
+    }
+
     fn picture(&self, s: &Shown) -> Value {
-        json!({
+        let mut v = json!({
             "phase": s.phase, "words": s.words, "answer": s.answer, "sign": s.sign, "problem": s.problem,
             "working": s.working, "away": s.away, "level": (s.level * 100.0).round() / 100.0,
             "card": s.card.as_ref().map(|(id, c, _)| { let mut v = c.picture(); v["id"] = json!(id); v }),
             "settings": s.settings, "engines": ears::engines(&self.p),
             "key": store::key(&self.p).is_some(), "claude": mind::claude(&self.p).is_some(),
+            "thread": s.thread, "ai": self.ai.brief(),
             "models": MODELS.iter().map(|m| json!({"id": m.0, "name": m.1})).collect::<Vec<_>>(),
-        })
+        });
+        s.using.tell(&mut v);
+        v
     }
 
     fn tell(&self, s: &Shown) {
@@ -164,6 +190,7 @@ impl Service {
         s.working = false;
         s.away = false;
         s.sign.clear();
+        s.using = using::Using::default();
         s.level = 0.0;
         if !matches!(was, "idle" | "done") {
             note(&self.p, "stop", words);
@@ -176,6 +203,10 @@ impl Service {
     }
 
     fn begin(&self, phase: &'static str, words: &str) -> Work {
+        self.begin_as(phase, words, false)
+    }
+
+    fn begin_as(&self, phase: &'static str, words: &str, thread: bool) -> Work {
         self.stops.stop();
         let mut s = self.lock();
         let work = self.stops.begin();
@@ -185,6 +216,7 @@ impl Service {
             locked: s.locked,
             settings: s.settings.clone(),
             cards: s.cards,
+            thread,
             ..Shown::default()
         };
         self.tell(&s);
@@ -413,6 +445,18 @@ impl Service {
                         r.say
                     }))
                 }
+                Ok(Some(Action::UseApps(_))) if s.apps == "off" => {
+                    json!({"problem": "The user has not allowed apps to be used. It is a choice in Settings, Assistant"})
+                }
+                // With the person's own words, not the AI's
+                Ok(Some(Action::UseApps(about))) => {
+                    let task = Task {
+                        words: text,
+                        about: &about,
+                        has_read,
+                    };
+                    return self.use_apps(work, &task, None).map(End::from);
+                }
                 Ok(Some(Action::ReadScreen)) if !s.screen => {
                     json!({"problem": "The user has not allowed the screen to be read. It is a switch in Settings, Assistant"})
                 }
@@ -504,19 +548,24 @@ impl Service {
             return said("I don't listen during a call");
         }
         note(&self.p, "listen", "The microphone was on");
-        let pcm = ears::record(work, &self.finish, &mut |l| {
-            self.show(work, |s| s.level = (l * 6.0).min(1.0))
-        })?;
-        self.act_sign(
-            work,
-            "hearing",
-            if s.speech == "computer" {
-                "Your computer is turning it into words".into()
+        let text = if ears::is_live(&s, &self.p) {
+            ears::live(&s, &self.p, work, &self.finish, &mut |now| match now {
+                ears::Now::Level(l) => self.show(work, |s| s.level = (l * 6.0).min(1.0)),
+                ears::Now::SoFar(t) => self.show(work, |s| s.words = t),
+                ears::Now::Closed => self.act_sign(work, "hearing", TURNING.into()),
+            })?
+        } else {
+            let pcm = ears::record(work, &self.finish, &mut |l| {
+                self.show(work, |s| s.level = (l * 6.0).min(1.0))
+            })?;
+            let sign = if s.speech == "computer" {
+                "Your computer is turning it into words"
             } else {
-                "Turning it into words".into()
-            },
-        );
-        let text = ears::words(&s, &self.p, &pcm, work)?;
+                TURNING
+            };
+            self.act_sign(work, "hearing", sign.into());
+            ears::words(&s, &self.p, &pcm, work)?
+        };
         self.show(work, |s| {
             s.words.clone_from(&text);
             s.phase = "acting";
@@ -548,15 +597,39 @@ impl Service {
         Ok(())
     }
 
+    fn use_now(self: &Arc<Self>, text: &str) -> Result<()> {
+        let text = one_line(text, 1000);
+        if text.is_empty() {
+            return said("Say or type something first");
+        }
+        let work = self.begin("acting", &text);
+        let me = self.clone();
+        thread::spawn(move || {
+            note(&me.p, "heard", &text);
+            let task = Task {
+                words: &text,
+                ..Task::default()
+            };
+            let r = me.use_apps(&work, &task, None).map(End::from);
+            me.end(&work, r);
+        });
+        Ok(())
+    }
+
     // ---- Requests
 
     fn request(self: &Arc<Self>, q: &Value) -> Result<Value> {
+        if let Some(r) = self.request_apps(q) {
+            return r;
+        }
         match q["cmd"].as_str().unwrap_or("") {
             "status" => return Ok(self.picture(&self.lock())),
             "say" => self.say(
                 q["text"].as_str().unwrap_or(""),
                 q["about"].as_str().unwrap_or(""),
             )?,
+            // Straight to using apps, for whoever knows already that this is what is wanted
+            "use" => self.use_now(q["text"].as_str().unwrap_or(""))?,
             "listen" => self.listen()?,
             "listen-end" => self.finish.store(true, Ordering::SeqCst),
             "stop" => self.stop(STOPPED),
@@ -587,10 +660,6 @@ impl Service {
                     "setting",
                     &format!("{name}: {}", q["value"].to_string().trim_matches('"')),
                 );
-                if name == "screen" {
-                    let on = s.settings.screen;
-                    thread::spawn(move || screen::wake_apps(on));
-                }
             }
             "key" => {
                 self.stop("A setting changed, so I stopped");
@@ -607,6 +676,11 @@ impl Service {
                 );
                 self.tell(&self.lock());
             }
+            "ai" => {
+                let r = crate::threads::request(self, q);
+                self.retell();
+                return r;
+            }
             "log" => return Ok(json!({"lines": lines(&self.p, 200)})),
             "log-clear" => clear_log(&self.p)?,
             _ => return said("That is not something the assistant does. See assistant --help"),
@@ -619,13 +693,19 @@ impl Service {
         let _ = s.set_write_timeout(Some(Duration::from_secs(5)));
         let mut line = String::new();
         let Ok(from) = s.try_clone() else { return };
-        if BufReader::new(from.take(20_000))
+        // A long question, or a page of text that was picked
+        if BufReader::new(from.take(400_000))
             .read_line(&mut line)
             .is_err()
         {
             return;
         }
         let q: Value = serde_json::from_str(&line).unwrap_or(Value::Null);
+        // The page stays on the line and is told of everything as it happens
+        if q["cmd"] == "ai-watch" {
+            crate::threads::watch(self, s);
+            return;
+        }
         let reply = match self.request(&q) {
             Ok(mut v) => {
                 v["ok"] = json!(true);
@@ -690,15 +770,19 @@ pub fn serve(p: Places) -> Result<()> {
         return said("The assistant's socket can't be made");
     };
     let _ = fs::set_permissions(&socket, fs::Permissions::from_mode(0o600));
-    // A recording that a crash left behind
-    let _ = fs::remove_file(p.runtime.join("assistant-speech.wav"));
+    // What a crash left behind: a recording, a request
+    for name in [
+        "assistant-speech.wav",
+        "assistant-request.json",
+        "assistant-terminal",
+    ] {
+        let _ = fs::remove_file(p.runtime.join(name));
+    }
+    crate::keep::sweep(&p);
     let me = Service::new(p);
     {
         let s = me.lock();
         me.tell(&s);
-        if s.settings.screen {
-            thread::spawn(|| screen::wake_apps(true));
-        }
     }
     for s in l.incoming().flatten() {
         let me = me.clone();

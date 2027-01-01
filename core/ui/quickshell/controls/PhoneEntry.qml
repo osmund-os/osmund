@@ -44,7 +44,7 @@ Rectangle {
         if (add !== "") entry.change(entry.text.slice(0, at) + add + entry.text.slice(at), at + add.length);
     }
     // What this box can hold
-    function clean(t) { return entry.numbers ? t.replace(/[^0-9+*#() -]/g, "") : entry.lines > 1 ? t.replace(/\r/g, "") : t.replace(/[\r\n\t]+/g, " "); }
+    function clean(t) { return entry.numbers ? t.replace(/[^0-9+*#() -]+/g, "") : entry.lines > 1 ? t.replace(/\r/g, "") : t.replace(/[\r\n\t]+/g, " "); }
     function erase() {
         if (entry.markB > entry.markA) { entry.put(entry.markA, entry.markB, ""); return; }
         const at = Places.snap(entry.text, entry.cursor);

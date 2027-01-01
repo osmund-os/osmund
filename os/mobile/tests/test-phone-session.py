@@ -179,6 +179,14 @@ def test_picked_text_does_nothing_by_itself():
         assert "execDetached" not in text and set(re.findall(r"command: (\[.*?\])", text)) <= {'["wl-copy", "--type", "text/plain;charset=utf-8"]', '["wl-paste", "--no-newline", "--type", "text"]'}, name
 
 
+def test_no_pattern_that_stops_our_engine():
+    """osmund-shell stops the whole shell when /[^...]/g without a + meets half a letter, such as the first byte of an e with an accent."""
+    qml = REPO / "core/ui/quickshell"
+    for f in [*qml.glob("panels/Phone*"), *qml.glob("panels/*.js"), *qml.glob("controls/*"), *qml.glob("home/*"), *qml.glob("installer/Phone*"), qml / "phone-session.qml", qml / "overlays/SpotlightHelpers.js"]:
+        if f.is_file():
+            assert not re.search(r"\[\^[^\]]*\]/[imu]*g", f.read_text()), f.name
+
+
 def test_files():
     panels = REPO / "core/ui/quickshell/panels"
     # File names go in on stdin, never into the process list, and names from anywhere are plain text
@@ -218,6 +226,10 @@ def test_taps():
     assert run(tap(900)[0], (0.1, (down, 1400), done), (0.2, (finger, -1), done))[-1] is False, "a swipe is no tap"
     assert run(*tap(1500), (1, (finger, 6), done), (1.1, (finger, -1), done))[-1] is True, "the same place is not said again"
     assert not any(run(tap(900)[0], (0.05, (slot, 1), (finger, 6), done), (0.1, (finger, -1), done), (0.15, (slot, 0), (finger, -1), done))), "two fingers are no tap"
+    # Every finger that lands counts, tap or not: the assistant stops for any of them
+    taps = keys.Taps()
+    taps.feed(b"".join(struct.pack(keys.EVENT_FMT, 0, 0, 3, *e) for e in ((finger, 5), (slot, 1), (finger, 6), (finger, -1))), 0)
+    assert taps.landed == 2
 
 
 

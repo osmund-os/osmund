@@ -22,6 +22,7 @@ Item {
     signal allApps()
     signal pullDown()
     signal openApp(string id)
+    signal appAsked(string id, string what)
     signal appLaunched(string id, string command)
     signal menuRequested(string id)    // an app held in the list of all apps
     signal uninstallRequested(string id, string name)
@@ -34,6 +35,7 @@ Item {
         { id: "dialer", name: "Phone", glyph: "phone" },
         { id: "messages", name: "Messages", glyph: "chat" },
         { id: "contacts", name: "Contacts", glyph: "user" },
+        { id: "ai", name: "OSmund AI", glyph: "spark" },
         { id: "camera", name: "Camera", glyph: "camera" },
         { id: "clock", name: "Clock", glyph: "clock" },
         { id: "settings", name: "Settings", glyph: "settings" },
@@ -48,7 +50,7 @@ Item {
         const favs = home.actions ? home.actions.favs : [], recent = home.actions ? home.actions.recent : ({});
         const first = ["firefox", "zen", "claude-code", "t3-code", "x"];
         const rank = a => first.indexOf(String(a.id)) >= 0 ? 2e6 - first.indexOf(String(a.id)) : favs.indexOf("app:" + a.id) >= 0 ? 1e6 - favs.indexOf("app:" + a.id) : recent[a.id] ? recent[a.id].n : 0;
-        return home.builtIn.concat(all.slice().sort((a, b) => rank(b) - rank(a) || a.name.localeCompare(b.name)), [{ id: "assistant", name: "Assistant", glyph: "mic" }]);
+        return home.builtIn.concat(all.slice().sort((a, b) => rank(b) - rank(a) || a.name.localeCompare(b.name)));
     }
     // What is on home is the grid's to know (home/HomeGrid.qml)
     function onHome(id) { return grid.isOnHome(id); }
@@ -56,9 +58,32 @@ Item {
     function add(id) { return grid.addApp(id); }      // false when home is full
     function remove(id) { grid.removeApp(id); }
     readonly property alias grid: grid
+    // An app of ours that came after someone had arranged home is put there once. Taken off, it stays off
+    FileView {
+        id: came
+        path: (Quickshell.env("XDG_CONFIG_HOME") || (Quickshell.env("HOME") + "/.config")) + "/osmund/home-came.json"
+        printErrors: false
+        atomicWrites: true
+        onLoaded: home.cameRead = true
+        onLoadFailed: home.cameRead = true
+    }
+    property bool cameRead: false
+    Timer {
+        interval: 400
+        running: home.cameRead && grid.ready && !home.cameDone
+        onTriggered: {
+            home.cameDone = true;
+            let had = [];
+            try { had = JSON.parse(came.text()); } catch (e) {}
+            if (had.indexOf("ai") >= 0) return;
+            if (grid.changed && !grid.isOnHome("ai")) grid.addApp("ai");
+            came.setText(JSON.stringify(had.concat(["ai"])));
+        }
+    }
+    property bool cameDone: false
     function cancel() { return grid.cancel(); }       // Back and Home: a drag or menu under way
     function describe() { return grid.describe() + "; menu " + grid.menu.describe(); }
-    readonly property var usualDock: Theme.phoneOsmund ? [] : home.builtIn.slice(0, Theme.phoneDockApps).map(a => a.id)
+    readonly property var usualDock: Theme.phoneOsmund ? [] : home.builtIn.filter(a => a.id !== "ai").slice(0, Theme.phoneDockApps).map(a => a.id)
     // Until someone changes it: iOS with its two cards on top, Android with the date there and the apps at the thumb
     readonly property var usual: {
         const ids = home.allAppsList.map(a => String(a.id)).filter(id => home.usualDock.indexOf(id) < 0).slice(0, Theme.phoneUsualApps - home.usualDock.length);
@@ -149,6 +174,7 @@ Item {
         emptyRows: [{ id: "settings", name: "Settings" }]
         onEmptyChosen: id => home.openApp(id)
         onOpened: app => home.launch(app)
+        onAppAsked: (id, what) => home.appAsked(id, what)
         onUninstallRequested: app => home.uninstallRequested(String(app.id), app.name)
         onSwiped: (across, up) => home.swiped(across, up)
     }
@@ -157,7 +183,7 @@ Item {
         id: searchBox
         objectName: "home-search"
         Accessible.role: Accessible.Button
-        Accessible.name: "Search apps, files and settings"
+        Accessible.name: "Search everything"
         Accessible.onPressAction: home.search()
         anchors.horizontalCenter: parent.horizontalCenter
         y: parent.height - home.navH - height - (Theme.phoneIos ? 122 : 20)
@@ -172,7 +198,7 @@ Item {
             x: Theme.phoneIos ? 16 : 18
             spacing: Theme.phoneIos ? 5 : 12
             Glyph { name: "search"; size: Theme.phoneIos ? 15 : 22; ink: Theme.phoneOsmund ? Theme.c.muted : Theme.c.fg; anchors.verticalCenter: parent.verticalCenter }
-            Text { text: Theme.phoneIos ? "Search" : Theme.phoneAndroid ? "Search" : "Search apps…"; color: Theme.phoneIos ? Theme.c.fg : Theme.c.muted; font.family: Theme.font; font.pixelSize: Theme.phoneIos ? Theme.textSm : Theme.text; anchors.verticalCenter: parent.verticalCenter }
+            Text { text: Theme.phoneIos ? "Search" : Theme.phoneAndroid ? "Search" : "Search everything"; color: Theme.phoneIos ? Theme.c.fg : Theme.c.muted; font.family: Theme.font; font.pixelSize: Theme.phoneIos ? Theme.textSm : Theme.text; anchors.verticalCenter: parent.verticalCenter }
         }
         MouseArea { id: searchMa; anchors.fill: parent; onReleased: home.search() }
         Item {

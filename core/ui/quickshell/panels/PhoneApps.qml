@@ -2,33 +2,29 @@ import QtQuick
 import qs.controls
 import qs.theme
 
-// Every app on the phone, with a search box. OSmund: most used first. Android: A to Z. iOS: the App
-// Library, in groups, and one list while searching.
+// Every app on the phone: the Apps page of the menu. Its box is the menu's search. OSmund: most used first.
+// Android: A to Z. iOS: the App Library, in groups.
 Item {
     id: all
     objectName: "all-apps"
     Accessible.role: Accessible.Pane
     Accessible.name: "Apps"
     property var home: null            // PhoneHome: the app list and how to open one
-    property bool typing: false
     property string group: ""          // one opened group of the App Library
     signal closeRequested()
-    onVisibleChanged: if (!visible) { picker.end(); all.typing = false; all.group = ""; find.text = ""; }
-    function search() { all.typing = true; }
-    // Back: the keyboard first, then what was looked for
+    signal searchRequested()
+    signal menuRequested()
+    onVisibleChanged: if (!visible) all.group = ""
     function goBack() {
-        if (picker.box) { picker.end(); return true; }
-        if (all.typing) { all.typing = false; return true; }
-        if (find.text !== "" || all.group !== "") { find.text = ""; all.group = ""; return true; }
-        return false;
+        if (all.group === "") return false;
+        all.group = "";
+        return true;
     }
 
-    readonly property string wanted: find.text.trim().toLowerCase()
     readonly property var byName: (all.home ? all.home.allAppsList : []).slice().sort((a, b) => a.name.localeCompare(b.name))
-    readonly property var shown: all.wanted !== "" ? all.byName.filter(a => a.name.toLowerCase().indexOf(all.wanted) >= 0)
-        : all.group !== "" ? (all.groups.find(g => g.name === all.group) || { apps: [] }).apps
+    readonly property var shown: all.group !== "" ? (all.groups.find(g => g.name === all.group) || { apps: [] }).apps
         : Theme.phoneOsmund ? (all.home ? all.home.allAppsList : []) : all.byName
-    readonly property bool library: Theme.phoneIos && all.wanted === "" && !all.typing && all.group === ""
+    readonly property bool library: Theme.phoneIos && all.group === ""
 
     readonly property var kinds: [
         { name: "Social", ids: ["dialer", "messages", "contacts"], words: ["InstantMessaging", "Chat", "Telephony", "ContactManagement", "Email"] },
@@ -56,23 +52,21 @@ Item {
         id: find
         x: 16
         y: 10
-        width: parent.width - 32 - (cancel.visible ? cancel.width + 10 : 0)
+        width: parent.width - 32 - cancel.width - 10
         radius: Theme.phoneIos ? 14 : height / 2
         icon: "search"
-        placeholder: Theme.phoneIos ? "App Library" : "Search apps"
-        active: all.typing
-        marks: picker
-        onTapped: all.typing = true
+        placeholder: Theme.phoneIos ? "App Library" : "Search everything"
+        onTapped: all.searchRequested()
     }
     ObButton {
         id: cancel
-        visible: Theme.phoneOsmund || all.typing || all.wanted !== "" || all.group !== ""
+        semanticId: "apps-menu"
         anchors.right: parent.right
         anchors.rightMargin: 16
         y: 10
         height: Theme.controlH
-        text: Theme.phoneOsmund ? "Done" : "Cancel"
-        onClicked: { if (Theme.phoneOsmund || !all.goBack()) all.closeRequested(); else { all.typing = false; find.text = ""; all.group = ""; } }
+        text: all.group !== "" ? "Back" : "Menu"
+        onClicked: if (!all.goBack()) all.menuRequested()
     }
     Text { id: title; visible: all.group !== ""; x: 22; y: 74; text: all.group; color: Theme.c.fg; font.family: Theme.font; font.pixelSize: Theme.textXl; font.weight: Font.Bold }
 
@@ -80,7 +74,7 @@ Item {
         x: 8
         y: title.visible ? 116 : 76
         width: parent.width - 16
-        height: parent.height - y - (all.typing ? keys.height : 0)
+        height: parent.height - y
         contentHeight: all.library ? pods.height + 16 : grid.height + 16
         clip: true
         Grid {
@@ -161,28 +155,4 @@ Item {
             }
         }
     }
-    Text {
-        visible: all.wanted !== "" && all.shown.length === 0
-        anchors.horizontalCenter: parent.horizontalCenter
-        y: 150
-        text: "No app called that"
-        color: Theme.c.muted
-        font.family: Theme.font
-        font.pixelSize: Theme.text
-    }
-    TouchKeyboard {
-        id: keys
-        visible: all.typing
-        anchors.left: parent.left
-        anchors.right: parent.right
-        anchors.bottom: parent.bottom
-        into: find
-        kind: "search"
-        onKeyPressed: t => find.type(t)
-        onBackspacePressed: find.erase()
-        // Enter opens the first one found
-        onEnterPressed: { if (all.wanted !== "" && all.shown.length > 0) all.home.launch(all.shown[0]); else all.typing = false; }
-        onHideRequested: all.typing = false
-    }
-    PhoneSelect { id: picker; keysH: keys.visible ? keys.height : 0 }
 }
