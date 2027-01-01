@@ -36,8 +36,9 @@ Item {
     MouseArea { anchors.fill: parent; onClicked: sheet.close() }
     Rectangle {
         id: card
-        anchors.horizontalCenter: parent.horizontalCenter
-        y: sheet.home.overTop + Math.round((sheet.height - sheet.home.overTop - sheet.home.overBottom - height) / 2)
+        readonly property var spot: Rules.clearSpot(card.width, card.height, (sheet.width - card.width) / 2, sheet.home.overTop + Math.round((sheet.height - sheet.home.overTop - sheet.home.overBottom - card.height) / 2), sheet.home.pageHoles, sheet.home.pageArea)
+        x: card.spot.x
+        y: card.spot.y
         width: Math.min(parent.width - Theme.space5, Theme.panelWide)
         height: row.height + foot.height + Theme.space3 + 2 * Theme.pad
         radius: Theme.panelRadius(Theme.radiusLg)
