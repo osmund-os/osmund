@@ -218,17 +218,21 @@ impl Link {
         json!({"e": "head", "id": id, "place": "computer", "title": s.display_title(), "state": s.state, "status": s.status, "said": s.state_label(), "sign": if working { "Working on your computer" } else { "" },
             "way": {"provider": s.provider, "account": s.account, "model": s.model, "effort": s.effort}, "way_label": s.provider_label, "model_label": self.model_label(&s.model),
             "local": self.is_local(&s.provider), "group": s.group, "parent": name(&s.parent), "kids": kids, "rules": rules, "tokens": s.tokens.label(), "archived": s.archived, "kept": true,
-            "active": working, "project": osmund_ai_core::project_name(&s.project), "mode": s.mode, "blocked": self.blocked(&s), "needs": s.needs_user.reason, "loaded": self.thread(id).is_some(), "can_again": !working, "old": self.state != "on"})
+            "active": working, "project": osmund_ai_core::project_name(&s.project), "mode": s.mode, "blocked": self.blocked(&s), "ours": self.ours(&s), "needs": s.needs_user.reason, "loaded": self.thread(id).is_some(), "can_again": !working, "old": self.state != "on"})
+    }
+
+    /// This phone started it: then it may go on with it, and give it rules
+    fn ours(&self, s: &ThreadSummary) -> bool {
+        self.client
+            .as_ref()
+            .is_some_and(|c| s.origin == format!("phone:{}", c.pairing().device))
     }
 
     /// Why nothing can be written in a thread from here: it waits for a yes that this phone may not give. One that
     /// this phone started and that is done can go on all the same; only its changes wait for the desk
     fn blocked(&self, s: &ThreadSummary) -> String {
         let may = self.hello.as_ref().is_none_or(|h| h.permissions.answer);
-        let ours = self
-            .client
-            .as_ref()
-            .is_some_and(|c| s.origin == format!("phone:{}", c.pairing().device));
+        let ours = self.ours(s);
         if may || !s.needs_user.on || (ours && s.status == "done") {
             return String::new();
         }
