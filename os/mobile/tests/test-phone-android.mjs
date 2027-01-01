@@ -25,7 +25,7 @@ function check() {
         plain: clean("  Signal \\n Beta\\t2 ", 40), rtl: clean("تطبيق الصور", 40), turned: clean("Bank\\u202egnp.apk", 40), nothing: clean("\\u200b\\u2066\\u0000", 40),
         long: clean(many, 10), emoji: clean("😀😀😀😀", 2), zalgo: clean(zalgo, 40) === "a\\u0301\\u0301b", none: clean(null, 5) + clean(undefined, 5),
         name: nameOf({ name: "\\u200b", package: "org.a.b" }), nobody: nameOf({}), letter: [letterOf("elan"), letterOf("😀x"), letterOf("")],
-        html: clean("<b>Hi</b>", 40), picture: [pictureOf("/a/b.png"), pictureOf("http://x/a.png"), pictureOf("/a/../b.png"), pictureOf("/a/b.svg")],
+        html: clean("<b>Hi</b>", 40), gaps: words("x".repeat(65) + " y", 90), once: wants([{ id: "a" }, { id: "a" }, { id: "b" }]).length, picture: [pictureOf("/a/b.png"), pictureOf("http://x/a.png"), pictureOf("/a/../b.png"), pictureOf("/a/b.svg")],
         apk: ["a.APK", "b.xapk", "c.apks", "d.apkm", "e.apk.part", "apk"].map(isApk), marked: [isMarked("/a/b"), isMarked("/a/b\\ue000ff")],
         size: [size(0), size(900), size(10485760), size(734e6), size(2.1e9)], signer: [signerName({ name: "OU=x, CN=Example Ltd, O=y" }), signerName({ name: "plain" }), signerName(null)],
         finger: fingerprint({ sha256: "9F86d081884c7d65aa" }), file: [fileName("../../.ssh/x"), fileName(""), fileName("a/b.pdf")], kinds: [kindsOf(["image/*", "image/png"]), kindsOf(["image/*", "x/y"]), kindsOf([])],
@@ -35,7 +35,7 @@ function check() {
 }`;
 const want = {
     plain: "Signal Beta 2", rtl: "تطبيق الصور", turned: "Bankgnp.apk", nothing: "", long: "xxxxxxxxxx…", emoji: "😀😀…", zalgo: true, none: "",
-    name: "org.a.b", nobody: "This app", letter: ["E", "😀", "?"], html: "<b>Hi</b>", picture: ["/a/b.png", "", "", ""],
+    name: "org.a.b", nobody: "This app", letter: ["E", "😀", "?"], html: "<b>Hi</b>", gaps: "x".repeat(30) + " " + "x".repeat(30) + " xxxxx y", once: 2, picture: ["/a/b.png", "", "", ""],
     apk: [true, true, true, true, false, false], marked: [false, true], size: ["0 kB", "1 kB", "10 MB", "734 MB", "2.1 GB"], signer: ["Example Ltd", "plain", ""],
     finger: "9f86 d081 884c 7d65", file: ["ssh x", "New file", "a b.pdf"], kinds: [["picture", "photo"], [], []], when: ["Never used", "Just now"],
     answers: "while-using,once,no", notify: "always,once,no", strange: "<i>x", wrong: ["There isn't enough room on the phone.", "a b", "The part"], missing: true
@@ -376,8 +376,6 @@ const parts = {
     async question(p) {
         p.put("org.example.app", "Example");
         // The app has the whole screen, and wants to hide the question
-        const app = join(p.t, "app.qml");
-        writeFileSync(app, `//@ pragma AppId android.org.example.app\nimport Quickshell\nimport QtQuick\nShellRoot { FloatingWindow { implicitWidth: 480; implicitHeight: 1040; color: "#c8102e"; Text { anchors.centerIn: parent; text: "An app"; font.pixelSize: 40; color: "white" } } }\n`);
         p.openApps(["android.org.example.app"]);
         p.ask("q1"); await p.is({ question: "q1" });
         await p.finger.tap(240, 780); await sleep(100);
@@ -415,7 +413,7 @@ const parts = {
         // One that runs out is simply gone
         p.ask("q6"); await p.is({ question: "q6" }); p.world.questions = []; p.write(); await p.is({ question: "" });
         // Real pixels: over a full screen app
-        p.run(p.shell, ["-p", app], p.env); await sleep(2500);
+        p.run("foot", ["-a", "android.org.example.app", "-o", "colors.background=c8102e", "sleep", "60"], p.env); await sleep(1800); await p.picture("full-screen-app");
         p.ask("q7"); await p.is({ question: "q7", awake: true }); await sleep(900); await p.picture("over-full-screen");
         await p.tap("answer-no"); await p.is({ question: "" });
         await p.until("the finger reaches it over a full screen app", () => p.said("answer").at(-1).id === "q7" && p.said("answer").at(-1).choice === "no");

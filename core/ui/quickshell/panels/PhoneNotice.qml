@@ -5,6 +5,7 @@ import qs.theme
 // Something to know before going on. kind: "plain" | "careful" | "stop"
 Rectangle {
     id: notice
+    clip: true
     property string kind: "plain"
     property string title: ""
     property string text: ""

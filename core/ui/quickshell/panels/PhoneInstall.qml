@@ -34,7 +34,7 @@ Rectangle {
     readonly property bool older: page.had !== null && page.info.version_code < page.had.version_code
     readonly property bool update: page.had !== null
     readonly property bool can: page.info !== null && page.info.fits !== false && !page.otherMaker && !page.older && page.droid !== null && page.droid.here
-    readonly property var wants: page.info ? page.info.permissions || [] : []
+    readonly property var wants: page.info ? Words.wants(page.info.permissions) : []
     readonly property var warnings: page.info ? (page.info.warnings || []).slice(0, 4) : []
 
     // ---- What was chosen here, done once it is installed
@@ -223,11 +223,11 @@ Rectangle {
                 width: parent.width
                 spacing: Theme.space3
                 PhoneNotice { visible: page.otherMaker; objectName: "install-other-maker"; kind: "stop"; title: "This is not from the same maker"; text: "You have an app with this name, signed by someone else. This file may be a fake that is after what the app keeps. It can't be installed over the one you have." }
-                PhoneNotice { visible: page.info !== null && page.info.fits === false; kind: "stop"; title: "It won't run on this phone"; text: page.info ? Words.clean(page.info.why_not, 240) || "It was made for another kind of phone." : "" }
+                PhoneNotice { visible: page.info !== null && page.info.fits === false; kind: "stop"; title: "It won't run on this phone"; text: page.info ? Words.words(page.info.why_not, 240) || "It was made for another kind of phone." : "" }
                 PhoneNotice { visible: page.older && !page.otherMaker; kind: "stop"; title: "You have a newer one"; text: page.had ? "Version " + Words.clean(page.had.version, 24) + " is on this phone. An older one could bring back faults that were put right." : "" }
                 PhoneNotice { visible: page.info !== null && page.info.needs_google === "probably"; kind: "careful"; title: "It will probably not work"; text: "It looks made for phones with Google's services, which this phone doesn't have." }
                 PhoneNotice { visible: page.info !== null && page.info.needs_google === "some"; kind: "careful"; title: "Parts of it may not work"; text: "It uses some of Google's services, such as maps or notifications, which this phone doesn't have." }
-                Repeater { model: page.warnings; delegate: PhoneNotice { required property var modelData; kind: "careful"; text: Words.clean(modelData, 240) } }
+                Repeater { model: page.warnings; delegate: PhoneNotice { required property var modelData; kind: "careful"; text: Words.words(modelData, 240) } }
 
                 // ---- Who signed it
                 Text { text: "Who made it"; color: Theme.c.muted; font.family: Theme.font; font.pixelSize: Theme.textSm; font.weight: Font.DemiBold }

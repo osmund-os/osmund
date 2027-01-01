@@ -34,7 +34,7 @@ Item {
         line.ask({ cmd: "status" }, r => {
             if (r.ok) droid.system = r.android.state;
             else if (!droid.known) droid.system = r.message || r.error === "not-yet" ? "missing" : "none";
-            droid.systemText = r.ok ? Words.clean(r.android.message, 240) : "";
+            droid.systemText = r.ok ? Words.words(r.android.message, 240) : "";
             droid.lost = !r.ok && !r.message;
         });
     }
@@ -66,7 +66,7 @@ Item {
         droid.lost = false;
         droid.beat = Date.now();
         droid.system = s.android.state;
-        droid.systemText = Words.clean(s.android.message, 240);
+        droid.systemText = Words.words(s.android.message, 240);
         droid.running = s.running || [];
         droid.badges = s.badges || {};
         droid.jobs = s.jobs || [];

@@ -24,6 +24,21 @@ function hidden(n) {
 // Marks that stand on the letter before them. Hundreds of them would paint over the lines around
 function stacked(n) { return (n >= 0x300 && n < 0x370) || (n >= 0x483 && n < 0x48a) || (n >= 0x1ab0 && n < 0x1b00) || (n >= 0x1dc0 && n < 0x1e00) || (n >= 0x20d0 && n < 0x2100) || (n >= 0xfe20 && n < 0xfe30); }
 
+// A long text for a page. One word as long as the screen would run off it, so it gets gaps
+function words(text, most) {
+    const t = clean(text, most);
+    let out = "", run = 0;
+    for (let i = 0; i < t.length;) {
+        const c = sign(t, i);
+        i += Math.max(1, c.length);
+        run = c === " " ? 0 : run + 1;
+        out += run > 0 && run % 30 === 0 ? c + " " : c;
+    }
+    return out;
+}
+// Each permission once, and not more than a page can hold
+function wants(all) { const out = []; for (const p of all || []) if (out.length < 16 && !out.some(x => x.id === p.id)) out.push(p); return out; }
+
 // One line of at most so many letters, without anything that disguises it. Right-to-left letters stay
 function clean(text, most) {
     const t = text === undefined || text === null ? "" : String(text);
@@ -123,7 +138,7 @@ function fileName(text) { const n = clean(String(text || "").replace(/[\/\\]/g, 
 
 // What to say when a request did not work. An answer without `error` never came from the helper
 function wrong(reply) {
-    if (reply.message) return clean(reply.message, 240);
+    if (reply.message) return words(reply.message, 240);
     const e = { "not-yet": "This part isn't ready on this phone yet.", "bad-apk": "This file is damaged, or it isn't an Android app.", "no-space": "There isn't enough room on the phone.", "not-found": "It isn't there any more.",
         "not-for-this-phone": "This app can't run on this phone.", "other-signer": "This file isn't from the maker of the app you have.", "older": "The app you have is newer.", "android-not-ready": "Android isn't ready on this phone.", "refused": "The phone's rules don't allow that." }[reply.error];
     return e || "The part that looks after Android apps did not answer. Try again.";
