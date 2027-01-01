@@ -147,7 +147,7 @@ Scope {
             screenW: DisplaySafeArea.panelW
             screenH: DisplaySafeArea.panelH
             topFree: Theme.phoneBarH
-            measure: (area, reach) => DisplaySafeArea.measure(area, reach, 0)
+            measure: (area, reach) => DisplaySafeArea.onPanel(area, reach, 0)
             onTryRequested: area => damage.tryOut(area)
             onSaid: words => damage.said(words)
             onCloseRequested: damage.open = false

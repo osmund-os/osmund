@@ -319,6 +319,9 @@ async function cut(shell, sway) {
     // Off and on again: the file keeps talking about the whole panel
     p.call("flip"); p.call("flip");
     await settled(() => { assert.equal(saved().displays[0].enabled, true); assert.deepEqual([saved().monitors["HEADLESS-1"].top, saved().displays[0].marked_on.height], [520, 1040]); });
+    // Switched off with the blind shortcut: osmund-wm gives the whole panel, and the shell may not cut it again
+    fs.appendFileSync(p.dir + "/cut", JSON.stringify({ "HEADLESS-1": { goodPart: { x: 0, y: 0, width: 480, height: 1040 }, panel: { width: 480, height: 1040 } } }) + "\n");
+    await settled(() => assert.equal(p.call("good"), "0,0,480,1040", "the compositor says all of it"));
     p.call("mark");
     await settled(() => assert.ok(fs.readFileSync(p.dir + "/wm-asked", "utf8").includes("safe-area whole HEADLESS-1"), "marking asks for the whole panel"));
   } finally { p.stop(); }
@@ -413,7 +416,7 @@ async function marking(shell, sway) {
     await sleep(13000 - (Date.now() - from));
     assert.equal(good(), "0,520,480,520", "still there after 13 seconds");
     await p.until(() => p.call("asking") === "false", "it ends", 5000);
-    assert.ok(Date.now() - from < 17000);
+    assert.ok(Date.now() - from < 17000, "it took " + (Date.now() - from) + " ms");
     await settled(() => assert.equal(good(), "0,0,480,1040"));
     assert.equal(kept().dead_zones[0].y, 635, "the file never knew");
     // ---- One press, even while locked, with the side button; and the area is remembered
