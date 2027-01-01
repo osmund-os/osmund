@@ -266,6 +266,10 @@ ShellRoot {
     property bool keysSecret: false
     readonly property bool keysShown: ((root.keysWanted && !root.keysPutAway) || root.keysCalled) && root.panel === "" && !root.locked && root.appInFront && root.sheet === null
     onAppInFrontChanged: if (!root.appInFront) root.keysCalled = false
+    // Our own pages have the keyboard for their boxes. When the last one closes, apps get it back: the page's keyboard
+    // can't be relied on to say so, as it isn't told when the page around it goes
+    readonly property bool ownPage: root.panel !== "" || root.assistOpen
+    onOwnPageChanged: if (!root.ownPage) typist.send({ op: "away" })
     KeyLink {
         id: typist
         onHeard: {
