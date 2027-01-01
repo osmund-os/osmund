@@ -15,6 +15,8 @@ Item {
     property var actions: null         // LauncherActions: favourites and recent apps
     property var badges: ({})          // new things to see, by app
     property bool awake: true          // on the screen, with nothing over it
+    // From the search box down everything has to work, and it can't go round a patch: how tall that is
+    readonly property int buttonsTall: Math.round(home.height - searchBox.y) + 8
     signal search()
     signal talk()
     signal allApps()
@@ -107,7 +109,13 @@ Item {
         over: home
         overTop: home.barH
         overBottom: home.navH
-        screenName: Theme.phoneId + (DisplaySafeArea.partH < DisplaySafeArea.screenH || DisplaySafeArea.skipTop + DisplaySafeArea.skipBottom > 0 ? "@part" : "")
+        // A dead patch of the screen: no tile lies on it, and what is arranged then is apart from the usual
+        holes: {
+            const out = [], all = DisplaySafeArea.pieces;
+            for (let i = 0; i < all.length; i++) if (all[i].kind === "patch") for (let k = 0; k < all[i].rects.length; k++) { const r = all[i].rects[k]; out.push({ x: r.x - DisplaySafeArea.left - grid.x, y: r.y - DisplaySafeArea.top - grid.y, width: r.width, height: r.height }); }
+            return out;
+        }
+        screenName: Theme.phoneId + (DisplaySafeArea.patched ? "@patch" : DisplaySafeArea.partH < DisplaySafeArea.screenH || DisplaySafeArea.skipTop + DisplaySafeArea.skipBottom > 0 ? "@part" : "")
         apps: home.allAppsList
         usual: home.usual
         badges: home.badges

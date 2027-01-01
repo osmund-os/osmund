@@ -264,7 +264,7 @@ ShellRoot {
     }
     // Where every button has to be reachable, what is broken is kept out, and the page lives in a part without it. Only
     // where the buttons are: a patch above the keyboard is no reason to give up half the screen. Lists scroll and apps
-    // can't be helped, so they always have the whole screen. Home keeps clear until its tiles can go round a patch
+    // can't be helped, so they always have the whole screen. Home's tiles go round a patch (HomeGrid.holes)
     readonly property bool buttonPage: root.panel === "shade" || root.panel === "camera" || root.panel === "dialer" || root.panel === "assistant"
     readonly property bool pinOpen: root.locked && lockPanel.pinOpen
     readonly property bool helpOpen: root.locked && lockPanel.helpOpen
@@ -281,7 +281,7 @@ ShellRoot {
         [root.assistOpen, "patch", 0],
         [root.keysShown, "patch", Theme.phoneNavH + keys.implicitHeight],
         [root.pageTyping, "patch", Theme.phoneNavH + 340],
-        [root.panel === "" && !root.appInFront && !root.locked && !root.dark, "patch", 0]
+        [root.panel === "" && !root.appInFront && !root.locked && !root.dark, "patch", home.buttonsTall]
     ]
     readonly property var reachNow: root.reaches.find(r => r[0]) || [false, "", 0]
     readonly property string reach: root.reachNow[1]

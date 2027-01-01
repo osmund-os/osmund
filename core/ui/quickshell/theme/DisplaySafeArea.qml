@@ -157,6 +157,7 @@ Singleton {
         }
         return out;
     }
+    readonly property bool patched: sa.pieces.some(p => p.kind === "patch")
     // Lines and patches as bands across the part, with some room round them: { from, to }
     readonly property var bands: sa.pieces.filter(p => p.kind === "line" || p.kind === "patch").map(p => ({ from: p.round.y - sa.top - sa.lineRoom, to: p.round.y + p.round.height - sa.top + sa.lineRoom }))
     // Where something `tall` high that wants to be at `y` goes, from `least` to `most`: there, or just past a line or

@@ -125,6 +125,14 @@ async function patched(shell, sway, style) {
   const look = async (what, wait = 400) => { await sleep(wait); if (process.env.PICTURES) p.picture(`${process.env.PICTURES}/${style}-patch-${what}.png`); return p.tree().nodes; };
   try {
     p.tools();
+    // Home has the whole screen too, and none of its tiles lies on the patch
+    await settled(() => {
+      assert.equal(p.call("good"), whole, "home has the whole screen");
+      const tiles = p.tree().nodes.filter(n => /^home-(app|widget|folder|dock|search)/.test(n.id) && n.x >= 0 && n.x < 480);
+      assert.ok(tiles.length >= 6, "home shows its tiles: " + tiles.length);
+      assert.deepEqual(tiles.filter(over).map(n => `${n.id} ${n.x},${n.y} ${n.w}x${n.h}`), [], "home");
+    });
+    if (process.env.PICTURES) p.picture(`${process.env.PICTURES}/${style}-patch-home.png`);
     for (const panel of ["settings", "apps", "recents", "messages", "contacts", "clock", "files", "about", "tailscale"]) {
       p.call("go", panel);
       const nodes = await look(panel);
