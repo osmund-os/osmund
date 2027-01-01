@@ -36,6 +36,10 @@ pub fn to_blood_command(cmd: &WmCommand) -> Option<String> {
         WmCommand::ResizeActive { dx, dy } => format!("dispatch resizeactive {dx} {dy}"),
         WmCommand::ToggleSplit => "dispatch togglesplit".into(),
         WmCommand::ReloadConfig => "reload".into(),
+        // While a new shortcut is recorded, the keys have to reach Settings.
+        WmCommand::SetKeyCapture { enabled, timeout_secs } => {
+            format!("keypause {}", if *enabled { (*timeout_secs).min(60) } else { 0 })
+        }
         _ => return None,
     })
 }
@@ -87,7 +91,13 @@ pub fn send(cmd: &WmCommand) -> Option<WmResponse> {
             };
             reply(&request(&format!("keyword general:layout {next}"))?)
         }
-        _ => reply(&request(&to_blood_command(cmd)?)?),
+        _ => {
+            if *cmd == WmCommand::ReloadConfig {
+                // A changed shortcut ends in a reload. Without a new list the old shortcuts stay.
+                let _ = crate::wm_keys::write_wm_keys();
+            }
+            reply(&request(&to_blood_command(cmd)?)?)
+        }
     }
 }
 
@@ -221,6 +231,8 @@ mod tests {
         assert_eq!(m(WmCommand::SnapWindow { hwnd: None, zone: "top-left".into() }).as_deref(), Some("dispatch aerosnap top-left"));
         assert_eq!(m(WmCommand::MoveFocus { direction: "Left".into() }).as_deref(), Some("dispatch movefocus l"));
         assert_eq!(m(WmCommand::ReloadConfig).as_deref(), Some("reload"));
+        assert_eq!(m(WmCommand::SetKeyCapture { enabled: true, timeout_secs: 10 }).as_deref(), Some("keypause 10"));
+        assert_eq!(m(WmCommand::SetKeyCapture { enabled: false, timeout_secs: 10 }).as_deref(), Some("keypause 0"));
         // Another window, or an argument carrying a second command, is refused.
         assert_eq!(m(WmCommand::SnapWindow { hwnd: Some(7), zone: "left".into() }), None);
         assert_eq!(m(WmCommand::CloseWindow { hwnd: 7 }), None);
