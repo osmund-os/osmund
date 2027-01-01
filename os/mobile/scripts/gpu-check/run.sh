@@ -24,7 +24,10 @@ stop() { echo "STOPPED: $*" >&2; exit 1; }
 no_call() {
   local f="$R/run/osmund-modem/state.json"
   [ -r "$f" ] || ! systemctl -q is-active osmund-modemd || stop "the modem service does not say whether a call is on"
-  if [ -r "$f" ] && tr '{' '\n' < "$f" | grep '"direction"' | grep -qv terminated; then stop "a call is in progress"; fi
+  # Not grep -q: it ends early, and with pipefail a call could then go unseen
+  if [ -r "$f" ] && tr '{' '\n' < "$f" | grep '"direction"' | grep -v terminated > /dev/null; then
+    stop "a call is in progress"
+  fi
 }
 
 case "${1:-}" in
@@ -56,7 +59,7 @@ no_call
 
 # On this chip the very first power-up can fail when the phone starts. Then every reset fails too, until the phone
 # has been off: https://github.com/TheNoswad/pixel6-mainline-nura (kernel patch 0012)
-bad='panfrost.*(error powering|timeout|timed out|fault|stuck|failed)'
+bad='panfrost.*(error powering|timeout|timed out|js fault|gpu fault|page fault|AS_ACTIVE|soft-stop failed|fatal error)'
 old="$({ journalctl -k -b --no-pager 2>/dev/null || true; dmesg; } | grep -iE "$bad" | tail -3 || true)"
 [ -z "$old" ] || stop "the chip had trouble before this test. Switch the phone off and on, do not just restart it:
 $old"

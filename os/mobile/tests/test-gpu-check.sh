@@ -40,7 +40,11 @@ S
 printf '#!/bin/sh\nexit 0\n' > "$work/fake/systemctl"
 printf '#!/bin/sh\ncat "$SWITCH_ROOT/dmesg"\n' > "$work/fake/dmesg"
 printf '#!/bin/sh\nexit 1\n' > "$work/fake/journalctl"
-echo "panfrost 1c500000.gpu: [drm] Initialized panfrost 1.6.0" > "$r/dmesg"
+{
+  echo "panfrost 1c500000.gpu: [drm] Failed to register cooling device"
+  echo "panfrost 1c500000.gpu: default coherency"
+  echo "panfrost 1c500000.gpu: [drm] Initialized panfrost 1.6.0"
+} > "$r/dmesg" # harmless
 chmod +x "$work/fake/"*
 export PATH="$work/fake:$PATH"
 t="$work/kit/run.sh"
