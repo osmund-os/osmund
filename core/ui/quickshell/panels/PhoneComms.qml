@@ -160,13 +160,13 @@ Item {
     function search(typed) {
         const words = String(typed).toLowerCase().split(" ").filter(w => w !== "");
         if (words.length === 0) return comms.contacts;
-        const digits = String(typed).replace(/[^0-9]/g, "");
+        const digits = String(typed).replace(/[^0-9]+/g, "");
         const number = digits.length > 2 && /^[0-9+() -]+$/.test(String(typed));
         return comms.contacts.filter(c => number ? c.find.indexOf(digits.replace(/^0+/, "")) >= 0 : words.every(w => c.find.indexOf(" " + w) >= 0));
     }
     // Contacts whose number starts with what is on the keypad, or whose name its letters spell
     function onKeypad(typed) {
-        const digits = String(typed).replace(/[^0-9+]/g, "");
+        const digits = String(typed).replace(/[^0-9+]+/g, "");
         if (digits.length < 2) return [];
         const out = [];
         for (let i = 0; i < comms.contacts.length && out.length < 3; i++) {

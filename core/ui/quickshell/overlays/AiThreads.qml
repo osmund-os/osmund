@@ -1353,7 +1353,7 @@ RowLayout {
                         }
                         RowLayout {
                             spacing: 6
-                            ObButton { kind: "primary"; icon: "󰄬"; text: "Apply to my folder"; implicitHeight: 28; onClicked: hub.threadAct(["apply", hub.threadSel, "--json"].concat(hub.threadDiff && hub.threadDiff.id ? ["--seen=" + hub.threadDiff.id] : []), "Applied") }
+                            ObButton { kind: "primary"; icon: "󰄬"; text: "Apply to my folder"; implicitHeight: 28; onClicked: hub.threadAct(["apply", hub.threadSel, "--json"].concat(hub.threadDiff && hub.threadDiff.id ? ["--seen", hub.threadDiff.id] : []), "Applied") }
                             ObButton { icon: "󰜺"; text: "Discard"; implicitHeight: 28; onClicked: hub.threadAct(["discard", hub.threadSel, "--json"], "Changes discarded") }
                             ObButton { kind: "ghost"; icon: "󰉋"; text: "Open sandbox"; implicitHeight: 28; onClicked: Quickshell.execDetached(["xdg-open", (hub.threadDiff && hub.threadDiff.path) || tab.cur.sandbox_path || ""]) }
                         }

@@ -14,7 +14,7 @@ ShellRoot {
     id: root
     property bool locked: Quickshell.env("OSMUND_PHONE_VIEW") !== "home"
     property bool screenOff: false
-    property string panel: ""          // apps | recents | shade | settings | dialer | messages | contacts | camera | clock | files | tailscale | about
+    property string panel: ""          // menu | apps | recents | shade | settings | dialer | messages | contacts | ai | camera | clock | files | tailscale | about
     property string timeText: Qt.formatTime(new Date(), "HH:mm")
     property string wifiText: "Offline"
     property int buttonSeq: -1
@@ -83,7 +83,7 @@ ShellRoot {
         else if (what === "lock") root.locked = true;
         else if (what === "follow") root.openLink(s.url);
         else if (what.indexOf("use-") === 0) reader.ask({ cmd: "choose", kind: s.id, id: what.slice(4), value: s.value }, (r, asked) => { if (r.ok) root.openPlace(asked.kind, asked.value); else root.say(r.error); });
-        else if (what === "poweroff" || what === "reboot") Quickshell.execDetached(["systemctl", what]);
+        else if (s.kind === "power" && (what === "poweroff" || what === "reboot")) Quickshell.execDetached(["systemctl", what]);
     }
     // Uninstalling: first whether it may go, then the question, then the deed
     property var going: null
@@ -107,9 +107,72 @@ ShellRoot {
             else root.say(g.name + " is still here. " + (r.why || "It could not be uninstalled"));
         }
     }
+    // ---- The menu, as Super+Space opens it on a computer. It says what was chosen; where that is, is known here
+    function openMenu(typing) { menuPanel.show(typing); root.panel = "menu"; }
+    // Pages that are still being built, for entries that wait for theirs
+    readonly property var menuHas: ({ ai: typeof aiPanel !== "undefined", install: typeof installPanel !== "undefined", appsettings: typeof appsSettings !== "undefined", tasks: assistantPage.showTasks !== undefined })
+    function menuAct(act) {
+        if (root.locked || !act) return;
+        const to = act.to;
+        if (act.kind === "web") { root.openLink(to); return; }
+        if (act.kind === "page") { root.panel = "settings"; settingsPanel.openRow(to); return; }
+        if (act.kind === "open") {
+            if (to === "damage") { root.panel = ""; damage.start(); }
+            else if (to === "share") { root.openApp("files"); root.say("Hold a file, then Share"); }
+            else if (to === "downloads") { root.openApp("files"); filesPanel.open(Quickshell.env("HOME") + "/Downloads"); }
+            else if (to === "remove") menuPanel.go("remove");
+            else root.openApp(to);
+            return;
+        }
+        if (to === "ask") { root.panel = ""; root.assistOpen = true; }
+        else if (to === "talk") { root.panel = ""; root.buttonAction("assistant"); }
+        else if (to === "lock") root.locked = true;
+        else if (to === "screenshot") { root.panel = ""; root.hudText = ""; shotTimer.restart(); }
+        else if (to === "reboot" || to === "poweroff") root.sheet = { kind: "power", id: "", title: to === "reboot" ? "Restart the phone?" : "Turn the phone off?", items: [ { id: to, name: to === "reboot" ? "Restart" : "Power off", icon: to === "reboot" ? "restart" : "power", danger: true }, { id: "no", name: "Cancel", icon: "close" } ] };
+    }
+    // Once the menu is off the screen
+    Timer { id: shotTimer; interval: 500; onTriggered: shotProc.running = true }
+    Process {
+        id: shotProc
+        command: ["sh", "-c", "mkdir -p \"$HOME/Pictures/Screenshots\" && grim \"$HOME/Pictures/Screenshots/osmund-$(date +%Y%m%d-%H%M%S).png\""]
+        onExited: (code, status) => root.say(code === 0 ? "Screenshot saved in Pictures" : "Screenshot failed")
+    }
+    PhoneGetter {
+        id: getting
+        onFinished: (id, name, what, reply) => {
+            if (reply.ok === true && what === "drop" && getting.known[id]) home.remove(getting.known[id].file);
+            // The page that started it says so itself
+            if (root.panel === "menu" && menuPanel.getting && menuPanel.at.get === id) return;
+            root.say(reply.ok === true ? name + (what === "get" ? " is installed" : " is removed") : reply.wrong === "stopped" ? name + " was not installed" : name + ": " + (reply.why || "it did not work"));
+        }
+    }
+    property var getter: null
+    // What was chosen in first-time setup and waits for the first unlock: apps to install, and AI to set up. Once
+    property var setupNext: null
+    FileView {
+        id: nextFile
+        path: Quickshell.env("HOME") + "/.config/osmund/setup-next.json"
+        printErrors: false
+        onLoaded: { try { const n = JSON.parse(text()); if (n && (n.ai === true || (Array.isArray(n.apps) && n.apps.length > 0))) root.setupNext = n; } catch (e) {} }
+    }
+    Timer {
+        interval: 1500
+        running: root.setupNext !== null && !root.locked && menuPanel.entries.length > 0
+        onTriggered: {
+            const n = root.setupNext, apps = Array.isArray(n.apps) ? n.apps : [];
+            root.setupNext = null;
+            nextFile.setText("{}\n");
+            let many = 0;
+            for (const e of menuPanel.entries) if (e.act.kind === "get" && apps.indexOf(e.act.to) >= 0) { getting.get(e.act.to, e.label); many += 1; }
+            if (n.ai === true) root.panel = "assistant";
+            if (many > 0) root.say(many === 1 ? "Installing the app you chose" : "Installing the " + many + " apps you chose");
+        }
+    }
+
     // What a button was set to do, in Settings
     function buttonAction(what) {
         if (what === "menu") root.sheet = { kind: "power", id: "", title: "Power", items: root.powerItems };
+        else if (what === "search") { if (root.locked) root.say("Unlock to use the menu"); else root.openMenu(true); }
         else if (what === "silent") sounds.flipSilent();
         else if (what === "camera") { if (root.locked) root.say("Unlock to use the camera"); else root.openApp("camera"); }
         else if (what === "half") damage.flip();
@@ -117,7 +180,7 @@ ShellRoot {
     }
     // Bindings go through this: set once the object is whole, or they would never see it change
     property var comms: null
-    Component.onCompleted: { Theme.keys = typist; Theme.words = reader; root.comms = link; root.alarms = bells; root.assist = helper; root.hearBells(); }
+    Component.onCompleted: { Theme.keys = typist; Theme.words = reader; root.comms = link; root.alarms = bells; root.assist = helper; root.getter = getting; root.hearBells(); }
 
     // Alarms and timers. One that rings has the whole screen, on the lock screen too, and lights a dark
     // one. During a call it is a small card, so the call can still be ended.
@@ -144,15 +207,20 @@ ShellRoot {
         id: helper
         onPhaseChanged: {
             root.assistBusy = helper.busy;
-            if (helper.busy && !root.assistOpen) root.assistOpen = true;
+            if (helper.busy && !helper.thread && !root.assistOpen) root.assistOpen = true;
+            // A thread of the AI app only needs the sheet for its card
+            if (helper.thread && !helper.busy) { root.assistOpen = false; root.aiActing = false; }
+            if (helper.thread && helper.busy) root.aiActing = true;
         }
         onWorkingChanged: root.assistWorking = helper.working
-        onCardChanged: root.assistCard = !!helper.card
+        onCardChanged: { root.assistCard = !!helper.card; if (helper.thread) root.assistOpen = root.assistCard; }
+        onReadyChanged: root.aiReady(helper.ready)
         onSignChanged: root.assistSign = helper.sign
         onLoadedChanged: helper.locked(root.locked)
         onFinished: {
             if (root.locked) { assistAway.restart(); return; }
             if (!helper.away) return;
+            if (helper.thread) { root.say(helper.answer); return; }
             // What was asked for is there to see
             root.closeAssist();
             root.hudLevel = -1;
@@ -166,6 +234,16 @@ ShellRoot {
     property bool assistBusy: false
     property bool assistWorking: false
     property bool assistCard: false
+    property bool aiActing: false
+    property var aiWaiting: null       // an answer of the AI app that nobody has seen
+    function aiReady(what) {
+        root.aiWaiting = what;
+        if (!what || (root.panel === "ai" && !root.locked)) return;
+        root.hudLevel = -1;
+        root.hudText = root.locked ? "OSmund AI has answered" : "OSmund AI: " + what.title;
+        root.hudOpens = "ai";
+        hudTimer.restart();
+    }
     property string assistSign: ""
     readonly property bool sheetShown: root.assistOpen && !root.dark && (!root.assistWorking || root.assistCard)
     readonly property bool signShown: root.assistBusy && !root.sheetShown && !root.dark
@@ -178,7 +256,7 @@ ShellRoot {
         function whereabouts(): string {
             const a = root.openApps.find(a => a.front);
             return JSON.stringify({
-                locked: root.locked, panel: root.panel, page: root.panel === "settings" ? settingsPanel.page : "",
+                locked: root.locked, panel: root.panel === "ai" && root.aiActing && root.assistWorking ? "" : root.panel, page: root.panel === "settings" ? settingsPanel.page : "",
                 app: a ? a.id : 0, app_name: a ? String(a.title || a.app) : "", sheet: root.sheetShown,
                 busy: root.callPhase === "incoming" ? "ringing" : root.callPhase !== "" ? "call" : root.ringing ? "ring" : ""
             });
@@ -232,7 +310,7 @@ ShellRoot {
         else if (act.id === "contact") root.addPerson(v);
         else if (act.id === "alarm") { root.panel = "clock"; clockPanel.alarmAt(act.hour, act.minute); }
         else if (act.id === "timer") { root.panel = "clock"; clockPanel.timerFor(act.seconds); }
-        else if (act.id === "ask") { root.assistOpen = true; assistantSheet.about = v; }
+        else if (act.id === "ask") { root.panel = "ai"; aiPanel.about(v); }
     }
     // The host is shown whole, as its end says whose it is
     function follow(act) {
@@ -265,7 +343,7 @@ ShellRoot {
     // Where every button has to be reachable, what is broken is kept out, and the page lives in a part without it. Only
     // where the buttons are: a patch above the keyboard is no reason to give up half the screen. Lists scroll and apps
     // can't be helped, so they always have the whole screen. Home keeps clear until its tiles can go round a patch
-    readonly property bool buttonPage: root.panel === "shade" || root.panel === "camera" || root.panel === "dialer" || root.panel === "assistant"
+    readonly property bool buttonPage: (root.panel === "menu" && menuPanel.getting) || root.panel === "shade" || root.panel === "camera" || root.panel === "dialer" || root.panel === "assistant"
     readonly property bool pinOpen: root.locked && lockPanel.pinOpen
     readonly property bool helpOpen: root.locked && lockPanel.helpOpen
     readonly property bool pageTyping: Theme.keysUp > 0
@@ -356,7 +434,7 @@ ShellRoot {
     Timer { id: tapTimer; interval: 180; onTriggered: if (root.keysWanted) root.keysPutAway = false }
     // The bars lie over the wallpaper on home and take the page's colour everywhere else
     readonly property color barColor: root.panel === "" ? (root.appInFront ? Theme.c.bg : "transparent")
-        : (Theme.phoneIos && ["apps", "recents", "shade"].indexOf(root.panel) >= 0) || (Theme.phoneAndroid && root.panel === "recents") ? Theme.phoneVeil : Theme.c.bg
+        : (Theme.phoneIos && ["menu", "apps", "recents", "shade"].indexOf(root.panel) >= 0) || (Theme.phoneAndroid && root.panel === "recents") ? Theme.phoneVeil : Theme.c.bg
     // Sideways along the gesture bar: the app before this one
     function otherApp(step) {
         const list = root.openApps, at = list.findIndex(a => a.front), next = list[at < 0 ? 0 : (at + step + list.length) % list.length];
@@ -368,6 +446,7 @@ ShellRoot {
         if (root.sheet) { root.sheet = null; return; }
         if (root.sheetShown) { if (!assistantSheet.goBack()) root.closeAssist(); return; }
         if (root.panel === "apps" && appsPanel.goBack()) return;
+        if (root.panel === "menu" && menuPanel.goBack()) return;
         if (root.panel === "settings" && settingsPanel.page !== "root") settingsPanel.goBack();
         else if (root.panel === "dialer" && dialerPanel.goBack()) return;
         else if (root.panel === "messages" && messagesPanel.goBack()) return;
@@ -375,6 +454,7 @@ ShellRoot {
         else if (root.panel === "clock" && clockPanel.goBack()) return;
         else if (root.panel === "files" && filesPanel.goBack()) return;
         else if (root.panel === "assistant" && assistantPage.goBack()) return;
+        else if (root.panel === "ai" && aiPanel.goBack()) return;
         else if (root.panel !== "") root.panel = "";
         else if (root.keysShown) root.putKeysAway();
         else if (!root.appInFront && home.cancel()) return;
@@ -523,13 +603,15 @@ ShellRoot {
             anchors.fill: parent
             barH: Theme.phoneBarH + root.pageDrop
             navH: Theme.phoneNavH + root.pageLift
-            onSearch: { root.panel = "apps"; appsPanel.search(); }
+            onSearch: root.openMenu(true)
             onTalk: root.assistOpen = true
+            awake: !root.screenOff && !root.locked && !root.appInFront && root.panel === ""
             Accessible.ignored: root.appInFront
             onAllApps: root.panel = "apps"
             onMenuRequested: id => root.appMenu(id)
             onUninstallRequested: (id, name) => root.askApps("can-remove", { id: id, title: name })
-            badges: ({ dialer: root.missed, messages: root.unread, clock: root.missedAlarms })
+            badges: ({ dialer: root.missed, messages: root.unread, clock: root.missedAlarms, ai: root.aiWaiting ? 1 : 0 })
+            onAppAsked: (id, what) => { root.openApp(id); if (id === "ai" && what === "new") aiPanel.start(""); }
             onOpenApp: id => { if (id === "assistant") root.assistOpen = true; else root.openApp(id); }
             onAppLaunched: (id, command) => { root.panel = ""; if (command !== "") root.openOne(id, command); }
         }
@@ -740,7 +822,8 @@ ShellRoot {
 
     // Panels: over the apps, between the bars, so Home always works
     PanelWindow {
-        visible: root.panel !== "" && !root.locked
+        // Out of the way while a thread of the AI app reads or touches what is behind it
+        visible: root.panel !== "" && !root.locked && !(root.panel === "ai" && root.aiActing && root.assistWorking)
         anchors { top: true; bottom: true; left: true; right: true }
         margins { top: DisplaySafeArea.top + Theme.phoneBarH + (root.panel === "shade" ? 0 : root.pageDrop); bottom: DisplaySafeArea.bottom + Theme.phoneNavH + root.pageLift; left: DisplaySafeArea.left; right: DisplaySafeArea.right }
         exclusionMode: ExclusionMode.Ignore
@@ -754,6 +837,27 @@ ShellRoot {
             anchors.fill: parent
             anchors.bottomMargin: 0
             home: home
+            onCloseRequested: root.panel = ""
+            onSearchRequested: root.openMenu(true)
+            onMenuRequested: root.openMenu(false)
+        }
+        PhoneMenu {
+            id: menuPanel
+            visible: root.panel === "menu"
+            anchors.fill: parent
+            anchors.bottomMargin: 0
+            home: home
+            comms: root.comms
+            settings: settingsPanel.rows
+            getter: root.getter
+            has: root.menuHas
+            onActed: act => root.menuAct(act)
+            onSettingRequested: id => { root.panel = "settings"; settingsPanel.openRow(id); }
+            onPersonRequested: id => root.showPerson(id)
+            onFileRequested: (path, folder) => { root.openApp("files"); filesPanel.openFound(path, folder); }
+            onSearchRequested: words => root.searchWeb(words)
+            onAskRequested: words => { root.panel = ""; root.assistOpen = true; assistantSheet.about = words; }
+            onSaid: words => root.say(words)
             onCloseRequested: root.panel = ""
         }
         PhoneRecents {
@@ -833,6 +937,20 @@ ShellRoot {
         PhoneFiles { id: filesPanel; visible: root.panel === "files"; anchors.fill: parent; anchors.bottomMargin: 0; onCloseRequested: root.panel = ""; onOpenLink: url => root.openLink(url); onAppOpened: root.panel = "" }
         PhoneCamera { visible: root.panel === "camera"; anchors.fill: parent; anchors.bottomMargin: 0; onCloseRequested: root.panel = "" }
         PhoneAssistantSettings { id: assistantPage; visible: root.panel === "assistant"; anchors.fill: parent; anchors.bottomMargin: 0; assist: root.assist }
+        PhoneAi {
+            id: aiPanel
+            visible: root.panel === "ai"
+            shown: root.panel === "ai" && !root.locked && !root.screenOff
+            anchors.fill: parent
+            anchors.bottomMargin: 0
+            onCloseRequested: root.panel = ""
+            onOpenLink: url => root.openLink(url)
+            onSaid: words => root.say(words)
+            onAssistantSettings: root.panel = "assistant"
+            onTextRequested: words => { root.panel = "messages"; messagesPanel.startWith(words); }
+            // Anthropic's own sign-in, in a terminal. Nothing of it passes through here
+            onSignIn: command => { root.panel = ""; root.sway("exec foot -c /etc/osmund/mobile/foot.ini -T Claude " + command); }
+        }
         PhoneTailscale { visible: root.panel === "tailscale"; anchors.fill: parent; anchors.bottomMargin: 0; onCloseRequested: root.panel = ""; onOpenLink: url => root.openLink(url)
             onSendFile: { root.panel = "files"; root.say("Hold a file, then Share"); }
             onOpenProject: (computer, project) => root.openProject(computer, project) }
@@ -853,7 +971,7 @@ ShellRoot {
             x: 24
             // Above the line itself, not on it
             y: Math.round((DisplaySafeArea.lineTop - Theme.phoneBarH - height) / 2)
-            text: ({ apps: "All apps", recents: "Open apps", dialer: "Phone" })[root.panel] || root.panel.charAt(0).toUpperCase() + root.panel.slice(1)
+            text: ({ menu: "Menu", apps: "All apps", recents: "Open apps", dialer: "Phone" })[root.panel] || root.panel.charAt(0).toUpperCase() + root.panel.slice(1)
             color: Theme.c.fg
             font.family: Theme.font
             font.pixelSize: Theme.textDisplay
@@ -906,10 +1024,10 @@ ShellRoot {
         }
         // How many, never who or what
         Text {
-            visible: root.locked && !root.dark && !lockPanel.pinOpen && !lockPanel.helpOpen && root.missed + root.unread + root.missedAlarms > 0
+            visible: root.locked && !root.dark && !lockPanel.pinOpen && !lockPanel.helpOpen && root.missed + root.unread + root.missedAlarms + (root.aiWaiting ? 1 : 0) > 0
             anchors.horizontalCenter: parent.horizontalCenter
             y: DisplaySafeArea.beside(parent.height - 112 - height, height, 0, parent.height)
-            text: [root.missed > 0 ? root.missed + (root.missed === 1 ? " missed call" : " missed calls") : "", root.unread > 0 ? root.unread + (root.unread === 1 ? " new message" : " new messages") : "", root.missedAlarms > 0 ? root.missedAlarms + (root.missedAlarms === 1 ? " missed alarm" : " missed alarms") : ""].filter(t => t !== "").join(" · ")
+            text: [root.missed > 0 ? root.missed + (root.missed === 1 ? " missed call" : " missed calls") : "", root.unread > 0 ? root.unread + (root.unread === 1 ? " new message" : " new messages") : "", root.missedAlarms > 0 ? root.missedAlarms + (root.missedAlarms === 1 ? " missed alarm" : " missed alarms") : "", root.aiWaiting ? "1 answer from OSmund AI" : ""].filter(t => t !== "").join(" · ")
             color: Theme.c.fg
             font.family: Theme.font
             font.pixelSize: Theme.text

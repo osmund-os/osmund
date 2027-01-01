@@ -393,7 +393,7 @@ impl Ask<'_> {
             }
             Request::Diff { id } => {
                 self.head(id)?;
-                out(hub::typed::<Diff>(self.verb("diff", id, vec![])?)?)
+                out(hub::typed::<Diff>(self.verb("diff", id, vec!["--marks".into()])?)?)
             }
             Request::Apply { id, seen } => {
                 self.answerer()?;

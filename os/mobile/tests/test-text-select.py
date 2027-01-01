@@ -311,7 +311,7 @@ def links(ph):
     ph.picture("link")
     ph.tap("More")
     p = ph.until(ph.picked, lambda p: p["open"])
-    assert "Message options" in p["menu"] and "Ask the assistant" in p["menu"], p
+    assert "Message options" in p["menu"] and "Ask OSmund AI" in p["menu"], p
     ph.fits(p)
     ph.picture("more")
     ph.outside()
@@ -417,8 +417,8 @@ def reading(ph):
     ph.hold(*ph.where("questions")["a"])
     ph.until(ph.picked, lambda p: p.get("menu"))
     ph.tap("More")
-    ph.tap("Ask the assistant")
-    ph.until(lambda: ph.ask("state"), lambda s: s["assist"] and s["about"] == "questions")
+    ph.tap("Ask OSmund AI")
+    ph.until(lambda: ph.ask("state"), lambda s: s["panel"] == "ai" and not s["assist"])
     ph.picture("ask")
 
 

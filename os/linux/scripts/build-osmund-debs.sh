@@ -580,7 +580,7 @@ exit 0
     },
     "osmund-ai": {
         "legacy": "obuntu-ai",
-        "depends": f"osmund-core (= {version}), waypilot-core, python3, python3-cryptography",
+        "depends": f"osmund-core (= {version}), waypilot-core, python3, python3-cryptography, git, bubblewrap",
         "recommends": "python3-gi, gir1.2-atspi-2.0, acl, python3-onnxruntime, python3-numpy, systemd-coredump",
         "provides": f"obuntu-ai (= {version})",
         "breaks": f"obuntu-ai (<< {version})",

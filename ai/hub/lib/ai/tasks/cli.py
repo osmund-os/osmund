@@ -428,34 +428,27 @@ def pin(tid: str, provider: str | None = None, account: str | None = None, model
     return t
 
 
-def diff(tid: str) -> dict[str, Any]:
+def diff(tid: str, marks: bool = False) -> dict[str, Any]:
     t = _get(tid)
     if t.get("walled") and t.get("status") in store.ACTIVE and store.supervisor_alive(t):
         raise Error("the thread is still working: its changes can be shown when it is done")
     try:
-        d = sbx.diff(orchestra.workspace(t))
+        d = sbx.diff(t.get("workspace") or {}, marks=marks or bool(t.get("walled")))
     except sbx.SandboxError as e:
         raise Error(str(e)) from None
     return {"sandbox": d.get("sandbox", False), "path": d.get("path"), "truncated": d.get("truncated", False),
             "files": [{"path": f["path"], "status": f["status"], "add": f["add"], "del": f["del"],
                        "patch": f["patch"],
-                       "runs": bool(f.get("runs"))} for f in d.get("files", [])], "look_at": d.get("look_at", []), "id": d.get("id", ""), **({"error": d["error"]} if d.get("error") else {})}
-
-
-def _idle(tid: str, what: str) -> dict[str, Any]:
-    """A thread whose sandbox may be taken from or changed. Ask with the store's lock held, and keep it until that is
-    done: the helper takes the same lock before it starts an AI."""
-    t = _get(tid)
-    if t.get("status") in store.ACTIVE and store.supervisor_alive(t):
-        raise Error(f"wait for the thread to finish (or stop it) before {what}")
-    return t
+                       "runs": bool(f.get("runs"))} for f in d.get("files", [])], "look_at": d.get("look_at", []), "id": d.get("id"), **({"error": d["error"]} if d.get("error") else {})}
 
 
 def apply(tid: str, seen: str | None = None, phone: bool = False) -> dict[str, Any]:
-    with store.lock():
-        t = _idle(tid, "applying")
+    with store.lock():          # no AI starts in the copy until this is done
+        t = _get(tid)
+        if t.get("status") in store.RUNNING and store.supervisor_alive(t):
+            raise Error("wait for the thread to finish (or stop it) before applying")
         try:
-            n = sbx.apply(orchestra.workspace(t), seen, phone)
+            n = sbx.apply(t.get("workspace") or {}, seen, phone)
         except sbx.SandboxError as e:
             raise Error(str(e)) from None
         store.add_event(t, "diff", f"Applied {n} changed file{'s' if n != 1 else ''} to {t['workspace']['root']}",
@@ -467,9 +460,11 @@ def apply(tid: str, seen: str | None = None, phone: bool = False) -> dict[str, A
 
 def discard(tid: str) -> dict[str, Any]:
     with store.lock():
-        t = _idle(tid, "discarding its changes")
+        t = _get(tid)
+        if t.get("status") in store.RUNNING and store.supervisor_alive(t):
+            raise Error("stop the thread before discarding its changes")
         try:
-            sbx.discard(orchestra.workspace(t))
+            sbx.discard(t.get("workspace") or {})
         except sbx.SandboxError as e:
             raise Error(str(e)) from None
         store.add_event(t, "diff", "Discarded the sandbox changes", discarded=True)
@@ -487,10 +482,10 @@ def delete(tid: str) -> None:
     for x in reversed(kids) if kids else []:
         with contextlib.suppress(Exception):
             sbx.drop(x.get("workspace") or {})
-        sbx.remove_tree(store.task_dir(x["id"]))
+        sbx.remove_all(store.task_dir(x["id"]))
     with contextlib.suppress(Exception):
         sbx.drop(t.get("workspace") or {})
-    sbx.remove_tree(store.task_dir(t["id"]))
+    sbx.remove_all(store.task_dir(t["id"]))
 
 
 def prune(keep: int = MAX_KEEP) -> None:
@@ -498,11 +493,8 @@ def prune(keep: int = MAX_KEEP) -> None:
     for t in store.all_tasks()[keep:]:
         if t.get("status") in store.ACTIVE or any(orchestra.is_active(k) for k in idx.get(t["id"], [])):
             continue
-        try:
-            if sbx.diff(orchestra.workspace(t), max_patch=0).get("files"):
-                continue                     # never throw away unapplied work
-        except Exception:  # noqa: BLE001
-            continue                         # nor what can't be looked at
+        if sbx.has_changes(t.get("workspace") or {}):
+            continue                         # never throw away unapplied work
         with contextlib.suppress(Exception):
             delete(t["id"])
 
@@ -637,9 +629,9 @@ def main(argv: list[str] | None = None) -> int:
     for name in ("stop", "apply", "discard", "delete"):
         x = sub.add_parser(name, aliases=["remove"] if name == "delete" else [])
         x.add_argument("id")
-        x.add_argument("--json", action="store_true")
         if name == "apply":
             x.add_argument("--seen", metavar="ID", help="the id of the diff you looked at: anything else is refused")
+        x.add_argument("--json", action="store_true")
         if name in ("apply", "discard"):
             x.add_argument("--walled", action="store_true", help="asked for by a phone")
     dg = sub.add_parser("delegate", aliases=["spawn-child"], help="Start a sub-thread of a thread")
@@ -721,6 +713,7 @@ def main(argv: list[str] | None = None) -> int:
     md.add_argument("--json", action="store_true")
     df = sub.add_parser("diff", help="Changes in a thread's sandbox")
     df.add_argument("id")
+    df.add_argument("--marks", action="store_true", help="say which files can run something (phone threads always do)")
     df.add_argument("--json", action="store_true")
     w = sub.add_parser("watch", help="Stream events as JSON lines")
     w.add_argument("--jsonl", action="store_true")
@@ -809,7 +802,7 @@ def main(argv: list[str] | None = None) -> int:
             delete(a.id)
             emit({"ok": True})
         elif cmd == "diff":
-            emit(diff(a.id))
+            emit(diff(a.id, a.marks))
         elif cmd == "rename":
             emit({"ok": True, **orchestra.rename(a.id, a.title)})
         elif cmd == "rules":

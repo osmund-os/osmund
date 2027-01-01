@@ -312,7 +312,7 @@ class Supervisor:
         if t.get("walled"):
             sbx.check_project(t["project"])
         ws = sbx.prepare(t["project"], store.task_dir(self.tid) / "work", float(rt.cfg()["sandbox_max_mb"]))
-        ws["ready"] = ws["new"] = True          # new: no AI has been in it yet
+        ws["ready"] = True
         t["workspace"] = ws
         t["cwd"] = sbx.cwd_of(ws)
         kind = "a git worktree" if ws["kind"] == "worktree" else "a private copy"
@@ -326,7 +326,7 @@ class Supervisor:
             raise RuntimeError("osmund-hub-link or bubblewrap isn't installed")
         if ws.get("kind") == "direct" and not store.own_folder(t):
             raise RuntimeError("this thread works in the project folder itself")
-        sbx.wall(ws, store.task_dir(self.tid) / "work.git", fresh=bool(ws.pop("new", False)))
+        sbx.hide_git(ws)
         t["workspace"] = ws
         store.save(t)
 
@@ -400,7 +400,12 @@ class Supervisor:
                     self._wall(t)
                 except Exception as e:  # noqa: BLE001
                     return self.finish("failed", f"The sandbox didn't start, so neither did the AI: {e}", needs=True)
-            (t.get("workspace") or {}).pop("new", None)
+            # A walled thread's tool starts in the sandbox too, whatever it is told to run
+            new = [] if t.get("walled") else sbx.new_starts(t.get("workspace") or {})
+            if new:
+                return self.finish("failed", "It changed " + ", ".join(new[:5]) + (f" and {len(new) - 5} more" if len(new) > 5 else "")
+                                   + ", which an AI tool uses to run things when it starts. So it doesn't carry on yet. Look at the changes: Apply "
+                                   "them if they are right, or Discard them. If they aren't shown there, start a new thread.", needs=True)
             sessions = t.setdefault("sessions", {})
             prev = next((a for a in reversed(t.get("attempts", [])) if a.get("kind")), None)
             native = bool(uses_claude_cli(pid) and sessions.get(key))
@@ -507,16 +512,18 @@ class Supervisor:
         store.set_status(t, status, reason)
         title = t.get("title", "AI thread")
         if status == "done":
-            d = {}
-            bad = ""
+            d, unseen = {}, ""
             try:
-                d = sbx.diff(t.get("workspace") or {}, max_patch=0)
+                d = sbx.diff(t.get("workspace") or {}, max_patch=0, marks=bool(t.get("walled")))
+            except sbx.SandboxError as e:
+                unseen = str(e)
             except Exception as e:  # noqa: BLE001
-                bad = str(e) if t.get("walled") else ""
+                unseen = f"{type(e).__name__}: {e}"
             n = len(d.get("files") or [])
-            if bad:
-                t["needs_user"] = f"Its changes can't be shown, and so not applied: {bad}"
-                store.add_event(t, "needs_user", "Something needs you: " + t["needs_user"])
+            if unseen:
+                t["needs_user"] = f"It finished, but what it changed can't be shown: {unseen}"[:600]
+                store.add_event(t, "needs_user", t["needs_user"])
+                notify(t, f"Something needs you: {title}", t["needs_user"])
             elif n:
                 msg = f"{n} file{'s' if n != 1 else ''} changed in the sandbox: review, then Apply or Discard"
                 if d.get("look_at") and t.get("walled"):

@@ -685,7 +685,7 @@ pub struct Diff {
     /// any of these, changes can be applied at the desk only. No such list is complete: show every name.
     #[serde(deserialize_with = "de_string_list")]
     pub look_at: Vec<String>,
-    /// These changes exactly. [`crate::link::Request::Apply`] wants it back.
+    /// Stands for these changes exactly; what it is made of may change. [`crate::link::Request::Apply`] wants it back.
     #[serde(deserialize_with = "de_stringish")]
     pub id: String,
 }

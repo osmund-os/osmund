@@ -254,17 +254,6 @@ def wall(tid: str) -> None:
             store.save(t)
 
 
-def workspace(t: dict[str, Any]) -> dict[str, Any]:
-    """A thread's sandbox, fit to be looked at: one that was walled since its last run is made so first."""
-    from ai.tasks import sandbox as sbx
-    ws = t.get("workspace") or {}
-    if t.get("walled") and ws.get("kind") in ("worktree", "copy") and not ws.get("git"):
-        sbx.wall(ws, store.task_dir(t["id"]) / "work.git", fresh=False)
-        t["workspace"] = ws
-        store.save(t)
-    return ws
-
-
 def put_behind_wall(t: dict[str, Any]) -> None:
     if not t.get("walled"):
         t["walled"] = True
@@ -424,13 +413,7 @@ def settle(tid: str, force: bool = False) -> dict[str, Any]:
         raise Error("stop the thread (and its sub-threads) before settling")
     if not force:
         for v in victims:
-            d: dict[str, Any] = {}
-            try:
-                d = sbx.diff(workspace(v), max_patch=0)
-            except Exception:  # noqa: BLE001
-                if v.get("walled"):
-                    raise Error(f"“{v.get('title')}” has changes that can't be looked at: discard them first") from None
-            if d.get("files"):
+            if sbx.has_changes(v.get("workspace") or {}):
                 raise Error(f"“{v.get('title')}” has changes you haven't applied: apply or discard them first")
     freed = 0
     for v in victims:
@@ -438,7 +421,7 @@ def settle(tid: str, force: bool = False) -> dict[str, Any]:
         if (v.get("workspace") or {}).get("kind") in ("worktree", "copy"):
             with contextlib.suppress(Exception):
                 sbx.drop(v["workspace"])
-                sbx.remove_tree(v["workspace"].get("path") or "/nonexistent")
+                sbx.remove_all(v["workspace"].get("path") or "/nonexistent")
                 v["workspace"] = {"kind": "settled", "ready": False}
                 freed += 1
         v["archived"] = au.iso(time.time())

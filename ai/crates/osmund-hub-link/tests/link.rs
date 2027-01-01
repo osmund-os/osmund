@@ -871,7 +871,7 @@ fn changes_that_cant_be_read_are_refused() {
     let c = d.pixel();
     d.set(&["phone", PIXEL, "answer", "on"]);
     let shop = d.project("shop");
-    let id = c.new_thread(new("RUN: echo more >> app.py; mkfifo pipe; echo SET", &shop)).unwrap().id;
+    let id = c.new_thread(new("RUN: echo more >> app.py; mkdir shut; echo x > shut/x; chmod 000 shut; echo SET", &shop)).unwrap().id;
     assert!(d.answer(&c, &id).contains("SET"));
     let t = c.show(&id, 0).unwrap();
     assert!(t.summary.needs_user.reason.contains("can't be shown"), "{}", t.summary.needs_user.reason);
