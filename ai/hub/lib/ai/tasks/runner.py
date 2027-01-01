@@ -369,6 +369,10 @@ class Supervisor:
                                 "systemd user session", status=t.get("status"))
             ws = t.get("workspace") or {}
             new = sbx.new_starts(ws)
+            if sbx.LIMIT in (ws.get("starts") or {}) and not t.get("limit_said"):
+                t["limit_said"] = True
+                store.add_event(t, "status", "This project's settings name more scripts than the hub looks through before each turn, so it may "
+                                "not notice when one of them was changed", status=t.get("status"))
             if new and ws.get("starts_version") != sbx.STARTS_VERSION:
                 return self.finish("failed", "This thread is from before a safety update, so it can't carry on. Its changes are safe: Apply or "
                                    "Discard them, and start a new thread.", needs=True)

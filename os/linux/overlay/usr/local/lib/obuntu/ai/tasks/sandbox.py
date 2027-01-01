@@ -280,18 +280,28 @@ def _inside(top: str, p: str) -> bool:
     return os.path.commonpath([real_top, os.path.realpath(p)]) == real_top
 
 
-def _called(top: str, here: str, settings: list[str]) -> list[str]:
+LIMIT = "more scripts than are looked through"
+
+
+def _called(top: str, here: str, settings: list[str]) -> tuple[list[str], bool]:
     """Files of the project that those settings run, and files those name in turn. By name, so far from every one.
-    Always in the same order and with the same limits, so the same files give the same answer."""
+    Always in the same order and with the same limits, so the same files give the same answer. Also: was there more?"""
     seen: dict[str, None] = {}
-    todo = collections.deque((p, 0) for p in sorted(settings))
-    to_read, to_try = 5_000_000, 20_000
-    while todo and len(seen) < 500:
+    # The settings before the scripts next to them, of which there can be many
+    todo = collections.deque((p, 0) for p in sorted(settings, key=lambda p: ("hooks" in p.split("/")[:-1], p)))
+    to_read, to_try, more = 5_000_000, 20_000, False
+    while todo:
+        if len(seen) >= 500:
+            more = True
+            break
         rel, depth = todo.popleft()
         p = os.path.join(top, rel)
         try:
             st = os.stat(p)
-            if not stat.S_ISREG(st.st_mode) or not _inside(top, p) or st.st_size > min(1_000_000, to_read):
+            if not stat.S_ISREG(st.st_mode) or not _inside(top, p) or st.st_size > 1_000_000:
+                continue
+            if st.st_size > to_read:
+                more = True
                 continue
             with open(p, errors="replace") as f:
                 text = f.read(1_000_000)
@@ -305,6 +315,7 @@ def _called(top: str, here: str, settings: list[str]) -> list[str]:
                 names.update(files)
         some = sorted(names)[:min(5000, to_try)]
         to_try -= len(some)
+        more = more or len(some) < len(names)
         for w in some:
             for base in dict.fromkeys((top, here, os.path.dirname(p))):
                 q = os.path.normpath(os.path.join(base, w.lstrip("/") or "."))
@@ -314,7 +325,7 @@ def _called(top: str, here: str, settings: list[str]) -> list[str]:
                 seen[r] = None
                 if depth < 3:
                     todo.append((r, depth + 1))
-    return list(seen)
+    return list(seen), more
 
 
 def _link(top: str, p: str) -> str:
@@ -364,6 +375,15 @@ def starts(ws: dict[str, Any]) -> dict[str, str]:
     for folder in [here, *here.parents]:
         if not folder.is_relative_to(top):
             break
+        rel = os.path.relpath(folder, top)
+        if os.path.islink(folder):
+            found[rel] = _link(top, str(folder))
+        elif rel != ".":
+            found[rel] = "a folder" if os.path.isdir(folder) else "no folder"
+        names = {n for n in ("HEAD", "objects", "refs", "commondir") if os.path.lexists(os.path.join(folder, n))}
+        if "HEAD" in names and ("commondir" in names or {"objects", "refs"} <= names):
+            for name in ("HEAD", "config", "commondir", "config.worktree"):
+                note(os.path.join(folder, name))
         for name in (*_STARTS, *_GIT_STARTS):
             note(os.path.join(folder, name))
         dot = os.path.join(folder, ".git")
@@ -387,9 +407,12 @@ def starts(ws: dict[str, Any]) -> dict[str, str]:
                 note(os.path.join(root, name))
         if ".git" in dirs:
             dirs.remove(".git")
-    for rel in _called(top, str(here), [p for p in found if _NAMES_PROGRAMS.search(p)]):
-        if rel not in found:
+    called, more = _called(top, str(here), [p for p in found if _NAMES_PROGRAMS.search(p)])
+    for rel in [*called, *(ws.get("starts") or {})]:        # once on the list, always looked at
+        if rel not in found and rel != LIMIT:
             note(os.path.join(top, rel))
+    if more:
+        found[LIMIT] = "yes"
     return found
 
 
@@ -402,7 +425,7 @@ def new_starts(ws: dict[str, Any]) -> list[str]:
     if known is None or ws.get("starts_version") != STARTS_VERSION:
         return ["an older thread"]
     now = starts(ws)
-    gone = {p for p in known if p not in now and not os.path.lexists(os.path.join(ws["path"], p))}
+    gone = {p for p in known if p not in now and p != LIMIT and not os.path.lexists(os.path.join(ws["path"], p))}
     return sorted(gone | {p for p, what in now.items() if known.get(p) != what or what == "can't be read"})
 
 
@@ -580,7 +603,7 @@ def _apply(ws: dict[str, Any], seen: str | None) -> int:
     # Everything that can take long or go wrong comes before your folder is changed
     known = ws.get("starts") or {}
     now = starts(ws)
-    fine = {p: what for p, what in now.items() if known.get(p) != what and _as_shown(ws, tree, p, what)}
+    fine = {p: what for p, what in now.items() if known.get(p) != what and (p == LIMIT or _as_shown(ws, tree, p, what))}
     # Shown as deleted: it was in the project's files, and isn't in what is applied
     gone = [p for p in known if p not in now and _blob(ws, ws["base"], p) is not None and _blob(ws, tree, p) is None]
     base = boxed(ws, ["commit-tree", tree, "-m", "Obuntu AI: applied"]).stdout.decode().strip()
