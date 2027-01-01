@@ -12,5 +12,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
     let mut g = Glass::open()?;
     let screen = g.front()?.map_or((480, 1040), |f| f.screen);
-    Ok(g.tap(x, y, screen)?)
+    // Programs have to see that there is a pointer before it does something, and the end of that before it goes
+    let moment = std::time::Duration::from_millis(600);
+    std::thread::sleep(moment);
+    g.tap(x, y, screen)?;
+    std::thread::sleep(moment);
+    Ok(())
 }

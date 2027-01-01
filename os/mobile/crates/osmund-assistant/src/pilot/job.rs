@@ -75,8 +75,21 @@ fn broken(e: &std::io::Error) -> Problem {
     Problem(format!("The screen can't be used: {e}"))
 }
 
+/// Where things are. A shell that is busy drawing is asked again; until it answers nothing is done.
+fn patiently(t: &Tools) -> Result<Where> {
+    for _ in 0..3 {
+        if let Ok(w) = t.shell.whereabouts() {
+            return Ok(w);
+        }
+        if t.work.stopped() {
+            return said(STOPPED);
+        }
+    }
+    t.shell.whereabouts()
+}
+
 pub(super) fn run(request: &str, t: &Tools) -> Result<End> {
-    let w = t.shell.whereabouts()?;
+    let w = patiently(t)?;
     if w.locked {
         return said(UNLOCK_FIRST);
     }
@@ -279,7 +292,7 @@ impl Job<'_> {
             if self.t.work.stopped() {
                 return said(STOPPED);
             }
-            let w = self.t.shell.whereabouts()?;
+            let w = patiently(self.t)?;
             if w.locked {
                 return said(UNLOCK_FIRST);
             }

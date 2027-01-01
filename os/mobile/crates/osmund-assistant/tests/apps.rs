@@ -668,6 +668,68 @@ impl Phone {
             .unwrap_or(Value::Null)
     }
 
+    /// The phone's real shell in place of the stand-in, with nothing behind it: every helper is missing but the
+    /// assistant. `OSMUND_SHELL_BIN` names it.
+    fn real_shell(&mut self, set: &Value) {
+        let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../..");
+        let at = self.root.join("core");
+        assert!(Command::new("cp").args(["-r", "--"]).arg(repo.join("core")).arg(&at).status().unwrap().success());
+        let mut todo = vec![at.join("ui/quickshell")];
+        while let Some(d) = todo.pop() {
+            for e in fs::read_dir(d).unwrap().flatten() {
+                let f = e.path();
+                if f.is_dir() {
+                    todo.push(f);
+                } else if f.extension().is_some_and(|x| x == "qml") {
+                    let t = fs::read_to_string(&f).unwrap();
+                    fs::write(&f, t.replace("/usr/lib/osmund/", "/nonexistent/")).unwrap();
+                }
+            }
+        }
+        let mut s = json!({"ai": "claude-api", "apps": "pictures", "screen": true});
+        for (k, v) in set.as_object().unwrap() {
+            s[k] = v.clone();
+        }
+        fs::write(self.root.join("home/.config/osmund/assistant.json"), s.to_string()).unwrap();
+        fs::write(self.root.join("home/.config/osmund/assistant.key"), "sk-ant-test\n").unwrap();
+        let _ = fs::remove_file(self.root.join("run/osmund-shell/default.path"));
+        // What phone-apps tells the shell
+        let (sock, list) = (self.sock(), self.root.join("run/apps.json"));
+        thread::spawn(move || loop {
+            let (pid, title) = tree_front(&sock);
+            let apps = if pid == 0 { json!([]) } else { json!([{"id": pid, "app": "firefox", "title": title, "front": true, "terminal": false, "frozen": false, "busy": "", "shot": ""}]) };
+            let new = list.with_extension("new");
+            if fs::write(&new, json!({"apps": apps}).to_string()).and_then(|()| fs::rename(&new, &list)).is_err() {
+                return;
+            }
+            sleep(Duration::from_millis(200));
+        });
+        let fixed = [
+            ("OSMUND_FORM", "phone".to_string()),
+            ("OSMUND_PHONE_VIEW", "home".into()),
+            ("OSMUND_SHELL_DISPLAY", "direct".into()),
+            ("OSMUND_BRAND_DIR", repo.join("core/brand").display().to_string()),
+            ("OSMUND_TELEPHONY_HELPER", "/bin/false".into()),
+            ("OSMUND_CLOCK_HELPER", "/bin/false".into()),
+            ("OSMUND_TEXT_HELPER", "/bin/false".into()),
+            ("OSMUND_KEYBOARD_HELPER", "/bin/false".into()),
+            ("OSMUND_ASSISTANT_HELPER", env!("CARGO_BIN_EXE_osmund-assistant").into()),
+        ];
+        self.env.extend(fixed.map(|(k, v)| (k.into(), v)));
+        let qml = at.join("ui/quickshell/phone-session.qml").display().to_string();
+        let shell = std::env::var("OSMUND_SHELL_BIN").unwrap();
+        self.start(&shell, &["--enable-processes", "-p", &qml]);
+        self.wait("the shell's assistant", 20, |p| p.state()["phase"] == "idle");
+        sleep(Duration::from_millis(1500));
+    }
+
+    fn picture(&self, name: &str) {
+        if let Ok(d) = std::env::var("PICTURES") {
+            sleep(Duration::from_millis(350));
+            let _ = self.command("grim").args(["-s", "2", &format!("{d}/shell-{name}.png")]).status();
+        }
+    }
+
     fn ask(&self, q: &Value) -> Value {
         let mut c = self
             .command(env!("CARGO_BIN_EXE_osmund-assistant"))
@@ -1454,4 +1516,64 @@ fn off_is_off() {
     p.does("x", vec![]);
     assert!(p.end()["answer"].as_str().unwrap().contains("not allowed"));
     assert!(p.world.lock().unwrap().asked.is_empty());
+}
+
+/// The whole of it, with the shell people will see and a finger on its own buttons.
+#[test]
+fn with_the_real_shell() {
+    let _turn = Turn::wait();
+    if std::env::var_os("OSMUND_SHELL_BIN").is_none() {
+        return eprintln!("SKIP: OSMUND_SHELL_BIN is not set");
+    }
+    let mut p = phone!("shell", &["firefox", "grim"]);
+    p.real_shell(&json!({}));
+    p.firefox("form");
+    sleep(Duration::from_millis(500));
+    let shell = std::env::var("OSMUND_SHELL_BIN").unwrap();
+    let qml = p.root.join("core/ui/quickshell/phone-session.qml").display().to_string();
+    let call = |args: &[&str]| {
+        let out = p.command(&shell).args(["-p", &qml, "ipc", "call", "assistant"]).args(args).output().unwrap();
+        String::from_utf8_lossy(&out.stdout).into_owned()
+    };
+    let look = S::Tool("read_screen", json!({}));
+    p.does(
+        "book a table for Jordan, 2 people at 8",
+        vec![
+            look.clone(),
+            S::Tap("8 pm"),
+            S::Fill(vec![("Your name", "Jordan"), ("Guests", "2")]),
+            S::Tap("Book table"),
+            S::Slow,
+        ],
+    );
+    let c = p.card();
+    // It is a picture only once the shell has drawn it, which takes a moment on a busy computer
+    let shown = |p: &Phone, yes: bool| p.wait("the sheet", 10, |_| call(&["whereabouts"]).contains("\"sheet\":true") == yes);
+    shown(&p, true);
+    sleep(Duration::from_millis(900));
+    p.picture("card");
+    // Yes, where it is on the sheet
+    sleep(Duration::from_millis(450));
+    p.touch(350, 972);
+    p.wait("the next card", 15, |p| p.state()["card"]["id"] != c["id"] && p.state()["card"].is_object());
+    sleep(Duration::from_millis(1200));
+    p.picture("card-send");
+    sleep(Duration::from_millis(450));
+    p.touch(350, 972);
+    p.wait("the booking", 15, |p| !p.posts("/booked").is_empty());
+    assert_eq!(p.posts("/booked"), ["Jordan|2|old words|8"]);
+    p.wait("it to think", 10, |p| p.state()["sign"] == "Asking Anthropic");
+    shown(&p, false);
+    sleep(Duration::from_millis(900));
+    p.picture("working");
+    p.touch(320, 22);
+    p.wait("the person's turn", 5, |p| p.state()["phase"] == "yours");
+    sleep(Duration::from_millis(900));
+    p.picture("yours");
+    p.touch(428, 22);
+    p.wait("the stop", 5, |p| p.state()["phase"] == "done");
+    p.ask(&json!({"cmd": "close"}));
+    call(&["page", "assistant"]);
+    sleep(Duration::from_millis(900));
+    p.picture("settings");
 }
