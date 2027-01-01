@@ -608,6 +608,7 @@ impl Job<'_> {
         let words = describe(cleared.deed());
         let shot = self.keepsake(cleared.deed());
         let before = self.now.seen.for_ai();
+        let page = (self.now.seen.address.clone(), self.now.seen.title.clone());
         let r = self.act(&cleared, &a);
         let noted = match &r {
             Ok(()) => words.clone(),
@@ -625,6 +626,18 @@ impl Job<'_> {
             shot.as_ref(),
         );
         self.settle(false)?;
+        // A page takes a moment to come, and until then the old one looks finished. Its address and title say when.
+        // A link that only changes something in the page costs these seconds
+        let link = matches!(cleared.deed(), Deed::Tap(t) if t.kind == "link");
+        let end = Instant::now() + Duration::from_secs(4);
+        while link
+            && (&self.now.seen.address, &self.now.seen.title) == (&page.0, &page.1)
+            && Instant::now() < end
+            && !self.t.work.stopped()
+        {
+            self.wait(1);
+            self.settle(false)?;
+        }
         Ok((
             if self.now.seen.for_ai() == before && !matches!(cleared.deed(), Deed::Look(_)) {
                 "Done, but nothing new shows on the screen".into()
