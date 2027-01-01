@@ -2,7 +2,7 @@
 # Every `source =` file in the shipped hypridle.conf must exist in the overlay: hypridle exits on
 # a missing one, and then idle locking silently does nothing. Also verify managed screen-lock
 # policy integration: direct hyprlock (no loginctl lock-session), Hyprland wrapper launch, and
-# non-bypassable /etc/obuntu/managed/hypridle.conf loading when a user edits ~/.config/hypr/hypridle.conf.
+# non-bypassable /etc/osmund/managed/hypridle.conf loading when a user edits ~/.config/hypr/hypridle.conf.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 conf="$ROOT/overlay/usr/share/obuntu/hypr/hypridle.conf"
@@ -11,10 +11,11 @@ idle_lock="$ROOT/overlay/usr/local/bin/obuntu-idle-lock"
 rc=0
 while read -r _ _ path; do
   [[ "$path" == /* ]] || continue
-  if [[ ! -f "$ROOT/overlay$path" ]]; then echo "hypridle.conf sources $path but the overlay doesn't ship it" >&2; rc=1; fi
+  shipped="${path/\/osmund\//\/obuntu\/}"   # the packages link the osmund folder to this one
+  if [[ ! -f "$ROOT/overlay$shipped" ]]; then echo "hypridle.conf sources $path but the overlay doesn't ship it" >&2; rc=1; fi
 done < <(grep -E '^[[:space:]]*source[[:space:]]*=' "$conf" | sed 's/^[[:space:]]*//')
-if ! grep -Eq '^[[:space:]]*source[[:space:]]*=[[:space:]]*/etc/obuntu/managed/hypridle\.conf([[:space:]]|$|#)' "$conf"; then
-  echo "hypridle.conf must actively source /etc/obuntu/managed/hypridle.conf" >&2; rc=1
+if ! grep -Eq '^[[:space:]]*source[[:space:]]*=[[:space:]]*/etc/osmund/managed/hypridle\.conf([[:space:]]|$|#)' "$conf"; then
+  echo "hypridle.conf must actively source /etc/osmund/managed/hypridle.conf" >&2; rc=1
 fi
 # `loginctl lock-session` needs $XDG_SESSION_ID (hypridle has none: exits 0, locks nothing) and `lock-sessions` is refused for a
 # normal user (polkit interactive authentication): lock with hyprlock directly instead.

@@ -31,7 +31,7 @@ SAMBA_PRIVATE = "/var/lib/samba/private"
 SAM_LDB = SAMBA_PRIVATE + "/sam.ldb"
 SYSVOL = "/var/lib/samba/sysvol"
 TLS_DIR = SAMBA_PRIVATE + "/tls"
-CLIENT_DIR = "/etc/obuntu/directory"
+CLIENT_DIR = "/etc/osmund/directory"
 PUBLIC_JSON = CLIENT_DIR + "/server.json"      # world-readable: lets the UI know this PC is a directory server
 
 SERVER_PACKAGES = ["samba", "samba-ad-dc", "samba-ad-provision", "samba-dsdb-modules", "smbclient", "krb5-user",

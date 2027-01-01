@@ -126,7 +126,7 @@ class _HermeticGuiTestCase(unittest.TestCase):
 
     def _sandbox_bash_script(self, name: str) -> pathlib.Path:
         src = (BIN_DIR / name).read_text(encoding="utf-8")
-        src = src.replace("/usr/local/lib/obuntu/sh/common.sh", str(COMMON_SH))
+        src = src.replace("/usr/local/lib/osmund/sh/common.sh", str(COMMON_SH))
         dst = self.scripts_dir / name
         dst.write_text(src, encoding="utf-8")
         dst.chmod(0o755)

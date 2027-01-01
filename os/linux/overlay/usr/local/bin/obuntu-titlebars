@@ -291,7 +291,7 @@ case "${1:-get}" in
           case "$2" in title|size|mode) redraw ;; esac ;;
   get)    shift || true; get "$@" ;;
   write)  write ;;
-  panel)  _c="${OBUNTU_COMMON_SH:-/usr/local/lib/obuntu/sh/common.sh}"
+  panel)  _c="${OBUNTU_COMMON_SH:-/usr/local/lib/osmund/sh/common.sh}"
           [[ -f "$_c" ]] || _c="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/lib/obuntu/sh/common.sh"
           # shellcheck disable=SC1090
           source "$_c"; obuntu_panel titlebars || get ;;

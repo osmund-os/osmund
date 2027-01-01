@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "_comment": "Windows apps Obuntu can fetch for you. Every entry is an official download pinned by SHA-256: Obuntu refuses the file if the hash differs. Nothing here is a Windows image, a key or a cracked program. 'verified_by' says where the pinned hash was cross-checked (none = pinned when the entry was added; the file was not checked against a hash the maker publishes). Organisations can add entries in /etc/obuntu/winapps/catalog.d/*.json (same fields).",
+  "_comment": "Windows apps Obuntu can fetch for you. Every entry is an official download pinned by SHA-256: Obuntu refuses the file if the hash differs. Nothing here is a Windows image, a key or a cracked program. 'verified_by' says where the pinned hash was cross-checked (none = pinned when the entry was added; the file was not checked against a hash the maker publishes). Organisations can add entries in /etc/osmund/winapps/catalog.d/*.json (same fields).",
   "apps": [
     {
       "id": "7zip",

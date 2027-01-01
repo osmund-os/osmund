@@ -189,13 +189,13 @@ class EnterprisePolicyTests(Fresh):
         self.assertTrue(core.check_policy(pol, action="setup")[0])
 
     def test_ai_json_without_android_key_does_not_block(self):
-        self.write_root("/etc/obuntu/managed/ai.json", {"org": "Acme", "keys": {"cloud_ai": False}})
+        self.write_root("/etc/osmund/managed/ai.json", {"org": "Acme", "keys": {"cloud_ai": False}})
         pol = core.load_policy()
         self.assertTrue(pol["enabled"])
         self.assertTrue(pol["allow_android_apps"])
 
     def test_ai_json_allow_android_apps_false_blocks_setup_and_install(self):
-        self.write_root("/etc/obuntu/managed/ai.json", {"org": "Acme Corp", "allow_android_apps": False})
+        self.write_root("/etc/osmund/managed/ai.json", {"org": "Acme Corp", "allow_android_apps": False})
         apk = make_apk(self.work / "app.apk")
 
         err = io.StringIO()
@@ -212,7 +212,7 @@ class EnterprisePolicyTests(Fresh):
 
     def test_policy_json_and_gapps_and_app_blocklist(self):
         self.write_root(
-            "/etc/obuntu/managed/policy.json",
+            "/etc/osmund/managed/policy.json",
             {
                 "org": "Contoso",
                 "settings": {
@@ -238,7 +238,7 @@ class EnterprisePolicyTests(Fresh):
         self.assertFalse(core.check_policy(pol, action="launch", package="org.other.app")[0])
 
     def test_corrupt_managed_policy_fails_closed(self):
-        self.write_root("/etc/obuntu/managed/android-apps.json", "{corrupt json")
+        self.write_root("/etc/osmund/managed/android-apps.json", "{corrupt json")
         pol = core.load_policy()
         self.assertFalse(pol["enabled"])
         self.assertFalse(pol["allow_android_apps"])
@@ -497,7 +497,7 @@ class DesktopAndFleaIntegrationTests(Fresh):
         self.assertTrue(plan["multi_windows"])
 
     def test_install_file_refused_by_policy_and_bad_apk(self):
-        self.write_root("/etc/obuntu/managed/ai.json", {"org": "SecureOrg", "allow_android_apps": False})
+        self.write_root("/etc/osmund/managed/ai.json", {"org": "SecureOrg", "allow_android_apps": False})
         apk = make_apk(self.work / "test.apk")
         err = io.StringIO()
         with redirect_stderr(err):
@@ -616,7 +616,7 @@ class OptionalAndroidStoresTest(Fresh):
 
         # Enterprise policy disabling optional Android stores blocks store install cleanly.
         self.write_root(
-            "/etc/obuntu/managed/android-apps.json",
+            "/etc/osmund/managed/android-apps.json",
             {"org": "Acme", "android_apps": {"enabled": True, "allow_android_stores": False}},
         )
         buf = io.StringIO()

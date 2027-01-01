@@ -9,7 +9,7 @@ Turn the whole layer on or off with obuntu-agent-layer. Docs: docs/agent-layer.m
 import pathlib
 import sys
 
-for _lib in (pathlib.Path(__file__).resolve().parent.parent / "lib/obuntu", pathlib.Path("/usr/local/lib/obuntu")):
+for _lib in (pathlib.Path(__file__).resolve().parent.parent / "lib/obuntu", pathlib.Path("/usr/local/lib/osmund")):
     if (_lib / "computer/agentd.py").is_file() and str(_lib) not in sys.path:
         sys.path.append(str(_lib))
 

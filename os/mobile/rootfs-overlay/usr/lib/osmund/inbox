@@ -7,6 +7,12 @@ set -u
 dir="${INBOX_DIR:-$HOME/Downloads}"
 umask 077
 mkdir -p "$dir" || exit 1
+# One at a time, and the newest: the screen starts another when it is updated, and only hears that one
+mine="${XDG_RUNTIME_DIR:-/tmp}/inbox.pid"
+for p in $(cat "$mine" 2>/dev/null); do
+  case "$(tr '\0' ' ' < "/proc/$p/cmdline" 2>/dev/null)" in *"${0##*/}"*) pkill -P "$p" 2>/dev/null; kill "$p" 2>/dev/null ;; esac
+done
+echo $$ > "$mine"
 while :; do
   before="$(mktemp)" || exit 1
   if ! tailscale file get --wait --conflict=rename "$dir" >&2; then rm -f "$before"; sleep 60; [ -z "${INBOX_ONCE:-}" ] && continue || exit 1; fi

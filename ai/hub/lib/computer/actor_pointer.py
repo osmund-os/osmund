@@ -51,7 +51,7 @@ def model_dirs() -> list[pathlib.Path]:
         home / ".local/share/osmund/models/actor-pointer",
         home / ".local/share/obuntu/models/actor-pointer",
         sys_dir / "actor-pointer",
-        pathlib.Path("/usr/share/obuntu/models/actor-pointer"),
+        pathlib.Path("/usr/share/osmund/models/actor-pointer"),
         home / "osmund-models/release/osmund-actor-pointer",
         home / "obuntu-models/release/obuntu-actor-pointer",
     ):

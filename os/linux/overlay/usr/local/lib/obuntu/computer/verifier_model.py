@@ -5,7 +5,7 @@ Two heads, both from the same features (`featurize`): `goal_done` (is the whole 
 they leave "unknown" and only with a calibrated probability past a threshold chosen on a dev split of the training
 families (never on held-out data). Pure Python inference (a few hundred multiplications, well under 1 ms), no numpy.
 
-    m = load()                         # None when /usr/share/obuntu/models/verifier/verifier-v1.json is missing
+    m = load()                         # None when /usr/share/osmund/models/verifier/verifier-v1.json is missing
     p = m.predict("goal_done", featurize(goal, start_view, cur_view, action, cur_view, result_ok=True))
 
 Views are `verifier.view()` dicts. Training code: tools/training/verifier/. Weights are never in git.
@@ -21,7 +21,7 @@ from typing import Any
 
 MODEL_SCHEMA = "obuntu-verifier-model/1"
 MODEL_PATHS = (os.environ.get("OBUNTU_VERIFIER_MODEL", ""), str(Path.home() / ".local/share/obuntu/models/verifier/verifier-v1.json"),
-               "/usr/share/obuntu/models/verifier/verifier-v1.json")
+               "/usr/share/osmund/models/verifier/verifier-v1.json")
 
 # parts of the shell that tick by themselves (clock, CPU, Pilot step counter, alerts): never evidence that a step did something
 _VOLATILE = re.compile(r"^(?:performance|processor\b|clock and calendar|security alert|stop computer pilot\b|\d+\s+ai tasks? running)", re.I)

@@ -14,7 +14,7 @@ JAIL=/etc/fail2ban/jail.d/zz-obuntu-sshd.local
 if [ -x /usr/sbin/sshd ]; then enabled=true; else enabled=false; fi
 # The header still names the old flat path on purpose: the file is compared byte for byte, so
 # keeping it identical means upgrades do not rewrite the jail and restart fail2ban.
-want="# Managed by /usr/local/lib/obuntu/fail2ban-sshd-jail.sh (regenerated on fail2ban start)
+want="# Managed by /usr/local/lib/osmund/fail2ban-sshd-jail.sh (regenerated on fail2ban start)
 [sshd]
 enabled = ${enabled}
 "

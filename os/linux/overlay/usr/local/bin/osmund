@@ -80,7 +80,7 @@ cmd_status() {
   mem_total="$(awk '/^MemTotal:/{printf "%d", $2/1024}' /proc/meminfo 2>/dev/null || echo 0)"
   mem_avail="$(awk '/^MemAvailable:/{printf "%d", $2/1024}' /proc/meminfo 2>/dev/null || echo 0)"
   theme="$(cat "${HOME}/.local/state/obuntu/current-theme" 2>/dev/null || echo osmund-admiralty)"
-  release_ver="$(awk -F= '/^OSMUND_VERSION=/{gsub(/"/,"",$2); print $2}' /etc/obuntu/release 2>/dev/null || echo 1.8.0)"
+  release_ver="$(awk -F= '/^OSMUND_VERSION=/{gsub(/"/,"",$2); print $2}' /etc/osmund/release 2>/dev/null || echo 1.8.0)"
   if [[ "${1:-}" == "--json" ]]; then
     printf '{"os":"linux","version":"%s","hostname":"%s","base_os":"%s","ram_total_mb":%s,"ram_available_mb":%s,"active_theme_id":"%s","apt_origin":"https://osmund.uk"}\n' \
       "$release_ver" "$host" "$pretty" "$mem_total" "$mem_avail" "$theme"
@@ -101,7 +101,7 @@ case "$cmd" in
     print_help
     ;;
   -V|--version|version)
-    ver="$(awk -F= '/^OSMUND_VERSION=/{gsub(/"/,"",$2); print $2}' /etc/obuntu/release 2>/dev/null || echo 1.8.0)"
+    ver="$(awk -F= '/^OSMUND_VERSION=/{gsub(/"/,"",$2); print $2}' /etc/osmund/release 2>/dev/null || echo 1.8.0)"
     printf 'osmund %s (Linux / Ubuntu 26.04 LTS)\n' "$ver"
     ;;
   status)
@@ -251,14 +251,14 @@ case "$cmd" in
       exec_tool obuntu-menu about
     fi
     # shellcheck disable=SC1091
-    [[ -f /etc/obuntu/release ]] && source /etc/obuntu/release
+    [[ -f /etc/osmund/release ]] && source /etc/osmund/release
     echo "${OSMUND_NAME:-${OBUNTU_NAME:-OSmund}} ${OSMUND_VERSION:-${OBUNTU_VERSION:-1.8.0}}"
     echo "Based on:   $(grep '^PRETTY_NAME=' /etc/os-release 2>/dev/null | cut -d= -f2- | tr -d '"')"
     echo "Kernel:     $(uname -r)"
-    [[ "$(cat /etc/obuntu/edition 2>/dev/null)" == server ]] && echo "Edition:    No desktop"
-    if [[ -f /usr/local/lib/obuntu/sh/common.sh ]]; then
+    [[ "$(cat /etc/osmund/edition 2>/dev/null)" == server ]] && echo "Edition:    No desktop"
+    if [[ -f /usr/local/lib/osmund/sh/common.sh ]]; then
       # shellcheck disable=SC1091
-      source /usr/local/lib/obuntu/sh/common.sh
+      source /usr/local/lib/osmund/sh/common.sh
       echo "Profile:    $(obuntu_profile)"
     fi
     # Nested osmund-wm / osmund-shell used for screenshot checks must not change
@@ -357,20 +357,20 @@ PY
   pkg)           exec_tool obuntu-pkg "$@" ;;
   hotkeys)       exec_tool obuntu-hotkeys "$@" ;;
   profile)
-    if [[ -f /usr/local/lib/obuntu/sh/common.sh ]]; then
+    if [[ -f /usr/local/lib/osmund/sh/common.sh ]]; then
       # shellcheck disable=SC1091
-      source /usr/local/lib/obuntu/sh/common.sh
+      source /usr/local/lib/osmund/sh/common.sh
     fi
     if [[ $# -eq 0 ]]; then
       if declare -F obuntu_profile >/dev/null 2>&1; then
         obuntu_profile
       else
-        cat /etc/obuntu/profile 2>/dev/null || echo standard
+        cat /etc/osmund/profile 2>/dev/null || echo standard
       fi
     else
       case "$1" in
         standard|developer|enterprise)
-          echo "$1" | sudo tee /etc/obuntu/profile >/dev/null
+          echo "$1" | sudo tee /etc/osmund/profile >/dev/null
           echo "Profile set to: $1"
           ;;
         *) echo "Invalid profile: $1 (use standard, developer, enterprise)" >&2; exit 1 ;;
@@ -378,7 +378,7 @@ PY
     fi
     ;;
   init-user)
-    exec /usr/local/lib/obuntu/sh/init-user.sh "$@"
+    exec /usr/local/lib/osmund/sh/init-user.sh "$@"
     ;;
   *)
     echo "osmund: unknown command '${cmd}' (run 'osmund --help')" >&2

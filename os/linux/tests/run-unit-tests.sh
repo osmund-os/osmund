@@ -68,6 +68,7 @@ run "test-qml-design-tokens.py" python3 "$ROOT/tests/test-qml-design-tokens.py"
 
 # Package lists that install the desktop name every runtime tool (night light needs wlsunset)
 run "test-osmund-packaging.py" python3 "$ROOT/tests/test-osmund-packaging.py"
+run "test-osmund-system-paths.py" python3 "$ROOT/tests/test-osmund-system-paths.py"
 run "test-osmund-cli.sh" bash "$ROOT/tests/test-osmund-cli.sh"
 run "test-osmund-layout.py" python3 "$ROOT/tests/test-osmund-layout.py"
 run "test-osmund-cleanup.py" python3 "$ROOT/tests/test-osmund-cleanup.py"

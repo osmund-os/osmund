@@ -2,7 +2,7 @@
 # First-login & upgrade-safe user configuration initialiser (preserves user overrides)
 set -euo pipefail
 # shellcheck source=/dev/null
-source "${OSMUND_COMMON_SH:-/usr/local/lib/obuntu/sh/common.sh}"
+source "${OSMUND_COMMON_SH:-/usr/local/lib/osmund/sh/common.sh}"
 
 FORCE=0
 [[ "${1:-}" == "--force" ]] && FORCE=1
@@ -13,7 +13,7 @@ CFG="${XDG_CONFIG_HOME:-$HOME/.config}"
 # Fast-path stamp: skip expensive idempotent xdg-mime/systemctl/flea setup when already
 # initialised for the current release & keyboard layout (cuts repeat login cost from ~2.1s -> <15ms).
 _sig_files=()
-for _sf in "${OSMUND_RELEASE_FILE:-/etc/obuntu/release}" "${OSMUND_KEYBOARD_FILE:-/etc/default/keyboard}"; do
+for _sf in "${OSMUND_RELEASE_FILE:-/etc/osmund/release}" "${OSMUND_KEYBOARD_FILE:-/etc/default/keyboard}"; do
   [[ -r "$_sf" ]] && _sig_files+=("$_sf")
 done
 if (( ${#_sig_files[@]} > 0 )); then
@@ -39,10 +39,10 @@ link_or_copy_default() {
 }
 
 # Hyprland config entrypoints (user overrides live in ~/.config/hypr/user.conf)
-link_or_copy_default "/usr/share/obuntu/hypr/hyprland.conf" "${CFG}/hypr/hyprland.conf"
-link_or_copy_default "/usr/share/obuntu/hypr/hypridle.conf" "${CFG}/hypr/hypridle.conf"
-link_or_copy_default "/usr/share/obuntu/hypr/hyprlock.conf" "${CFG}/hypr/hyprlock.conf"
-link_or_copy_default "/usr/share/obuntu/hypr/hyprpaper.conf" "${CFG}/hypr/hyprpaper.conf"
+link_or_copy_default "/usr/share/osmund/hypr/hyprland.conf" "${CFG}/hypr/hyprland.conf"
+link_or_copy_default "/usr/share/osmund/hypr/hypridle.conf" "${CFG}/hypr/hypridle.conf"
+link_or_copy_default "/usr/share/osmund/hypr/hyprlock.conf" "${CFG}/hypr/hyprlock.conf"
+link_or_copy_default "/usr/share/osmund/hypr/hyprpaper.conf" "${CFG}/hypr/hyprpaper.conf"
 if [[ ! -f "${CFG}/hypr/user.conf" ]]; then
   cat > "${CFG}/hypr/user.conf" <<'EOF'
 # Obuntu user overrides — preserved across package upgrades.
@@ -102,15 +102,15 @@ EOF
 fi
 
 # Foot, Starship, Tmux, Btop, Fuzzel, Mako, Waybar defaults
-link_or_copy_default "/usr/share/obuntu/foot/foot.ini" "${CFG}/foot/foot.ini"
-link_or_copy_default "/usr/share/obuntu/starship/starship.toml" "${CFG}/starship.toml"
-link_or_copy_default "/usr/share/obuntu/tmux/tmux.conf" "${CFG}/tmux/tmux.conf"
-link_or_copy_default "/usr/share/obuntu/btop/btop.conf" "${CFG}/btop/btop.conf"
-link_or_copy_default "/usr/share/obuntu/waybar/config.jsonc" "${CFG}/waybar/config.jsonc"
-link_or_copy_default "/usr/share/obuntu/waybar/style.css" "${CFG}/waybar/style.css"
-link_or_copy_default "/usr/share/obuntu/mako/config" "${CFG}/mako/config"
-link_or_copy_default "/usr/share/obuntu/fuzzel/fuzzel.ini" "${CFG}/fuzzel/fuzzel.ini"
-link_or_copy_default "/usr/share/obuntu/thunar/uca.xml" "${CFG}/Thunar/uca.xml"
+link_or_copy_default "/usr/share/osmund/foot/foot.ini" "${CFG}/foot/foot.ini"
+link_or_copy_default "/usr/share/osmund/starship/starship.toml" "${CFG}/starship.toml"
+link_or_copy_default "/usr/share/osmund/tmux/tmux.conf" "${CFG}/tmux/tmux.conf"
+link_or_copy_default "/usr/share/osmund/btop/btop.conf" "${CFG}/btop/btop.conf"
+link_or_copy_default "/usr/share/osmund/waybar/config.jsonc" "${CFG}/waybar/config.jsonc"
+link_or_copy_default "/usr/share/osmund/waybar/style.css" "${CFG}/waybar/style.css"
+link_or_copy_default "/usr/share/osmund/mako/config" "${CFG}/mako/config"
+link_or_copy_default "/usr/share/osmund/fuzzel/fuzzel.ini" "${CFG}/fuzzel/fuzzel.ini"
+link_or_copy_default "/usr/share/osmund/thunar/uca.xml" "${CFG}/Thunar/uca.xml"
 
 # Flea file manager: install/enable Obuntu plugins (AppImage + Tailscale shares), set default & picker
 if command -v obuntu-flea-setup >/dev/null 2>&1; then
@@ -164,8 +164,8 @@ if [[ -d /var/lib/obuntu/greeter && ! -f "/var/lib/obuntu/greeter/$(id -u).json"
 fi
 
 # Ensure bashrc sources Obuntu shell integration
-if [[ -f "${HOME}/.bashrc" ]] && ! grep -q "obuntu/shell/bashrc.sh" "${HOME}/.bashrc"; then
-  printf '\n# Obuntu shell environment\n[ -f /usr/share/obuntu/shell/bashrc.sh ] && source /usr/share/obuntu/shell/bashrc.sh\n' >> "${HOME}/.bashrc"
+if [[ -f "${HOME}/.bashrc" ]] && ! grep -qE "(osmund|obuntu)/shell/bashrc\.sh" "${HOME}/.bashrc"; then
+  printf '\n# Obuntu shell environment\n[ -f /usr/share/osmund/shell/bashrc.sh ] && source /usr/share/osmund/shell/bashrc.sh\n' >> "${HOME}/.bashrc"
 fi
 
 # Default browser + Ghostty terminal from the install-time choices (retried each login

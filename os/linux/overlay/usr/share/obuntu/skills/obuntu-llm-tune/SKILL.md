@@ -10,14 +10,14 @@ Use this skill whenever tuning local LLM performance on an Obuntu machine (this 
 ## Architecture Overview
 
 1. **Two-Tier Hardware Profiles** (lowest -> highest precedence):
-   - System generic baseline: `/etc/obuntu/llm-profiles/adaptive-generic.toml`
-   - System machine-specific profile (e.g. `/etc/obuntu/llm-profiles/dell-precision-7680.toml`)
+   - System generic baseline: `/etc/osmund/llm-profiles/adaptive-generic.toml`
+   - System machine-specific profile (e.g. `/etc/osmund/llm-profiles/dell-precision-7680.toml`)
    - User / AI-tuned override: `~/.config/obuntu/llm-profiles/<machine-slug>.toml`
-   - **Never overwrite `/etc/obuntu/llm-profiles/` during live tuning** — always apply overrides via `obuntu-llm profile apply <file.toml>` so they land cleanly in `~/.config/obuntu/llm-profiles/`.
+   - **Never overwrite `/etc/osmund/llm-profiles/` during live tuning** — always apply overrides via `obuntu-llm profile apply <file.toml>` so they land cleanly in `~/.config/obuntu/llm-profiles/`.
 2. **Model-Agnostic 4-Tier Splitter (`obuntu-llm inspect` + `obuntu-llm plan`)**:
    - Classifies every tensor in ANY local or remote HuggingFace GGUF into `dense_attn`, `dense_ffn` (including shared experts), `embed_io`, `routed_moe`, `sparse_lookup` (Engram/PLE), and `norms_misc`.
    - Places weights across **Tier 0 VRAM -> Tier 1 RAM -> Tier 2 NVMe -> Tier 3 LAN/Tailscale RPC**.
-3. **Native C/C++ Roofline Tools (`/usr/share/obuntu/llm-native/`)**:
+3. **Native C/C++ Roofline Tools (`/usr/share/osmund/llm-native/`)**:
    - `obuntu-hw-bench.c`: measures real DDR read BW, SIMD INT8 GOPS (`avx512_vnni`/`avx_vnni`/`avx2`/`neon`), and parallel `O_DIRECT` disk scaling (exposing exFAT serialization and LUKS penalties).
    - `patches/cache_aware_moe_prune.hpp`: drops cold SSD-miss tail experts below `OBUNTU_MOE_MISS_TAU` while always keeping RAM/VRAM hits and guaranteeing `OBUNTU_MOE_MIN_K`.
    - `patches/hybrid_pe_scheduler.hpp`: weighted dynamic work-stealing for hybrid P-core / E-core CPUs.

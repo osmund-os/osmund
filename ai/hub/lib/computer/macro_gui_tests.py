@@ -23,7 +23,7 @@ os.environ["XDG_CONFIG_HOME"] = os.path.join(_HOME, "config")
 os.environ["XDG_STATE_HOME"] = os.path.join(_HOME, "state")
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
-for _p in (os.path.dirname(_HERE), "/usr/local/lib/obuntu"):
+for _p in (os.path.dirname(_HERE), "/usr/local/lib/osmund"):
     if _p not in sys.path:
         sys.path.append(_p)
 

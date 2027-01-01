@@ -13,7 +13,7 @@
 # apt works offline too: the install media's package pool carries these (see "ondemand" in
 # scripts/install-obuntu-overlay.sh).
 set -uo pipefail
-source /usr/local/lib/obuntu/sh/common.sh
+source /usr/local/lib/osmund/sh/common.sh
 
 if [[ "${1:-}" == "-h" || "${1:-}" == "--help" ]]; then
   sed -n '2,9p' "$0" | sed 's/^# \{0,1\}//'
