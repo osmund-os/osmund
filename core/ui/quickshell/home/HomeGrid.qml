@@ -46,6 +46,13 @@ FocusScope {
     property int dockRadius: Theme.radiusLg
     property color dockColor: Theme.alpha(Theme.c.surface, 0.6)
     property bool dockLine: true
+    // Dead patches of the screen, in this grid's own points: { x, y, width, height }. Nothing is put in a cell one
+    // touches, on any page or in the dock. What would lie there shows in the nearest free place, and only a change
+    // by hand saves that. Give a grid with holes a screenName of its own, or that change is the one without holes too.
+    property var holes: []
+    readonly property var blocked: grid.holes.length > 0 ? Rules.cellsUnder(grid.holes, grid.across, grid.rows, grid.cellWidth, grid.cellHigh) : []
+    readonly property string blockedKey: JSON.stringify(grid.blocked) + (grid.dockSlots ? grid.dockSlots.join() : "")
+    onBlockedKeyChanged: grid.load()
     signal opened(var app)
     signal uninstallRequested(var app)
     signal swiped(real across, real up)   // a swipe that turned no page
@@ -91,6 +98,9 @@ FocusScope {
         const was = grid.form === "phone" ? older.text() || "" : "";
         const wasDock = row === null && grid.dockMost > 0 ? Rules.olderDock(was, grid.dockMost) : null;
         grid.dock = row !== null ? row.slice(0, grid.dockMost) : wasDock !== null ? wasDock : grid.dockMost > 0 ? grid.usualDock.slice(0, grid.dockMost) : [];
+        // A hole in the dock leaves fewer places: the last ones show as tiles
+        const room = grid.dockSlots ? grid.dockSlots.length : grid.dockMost, pushed = grid.dock.slice(room);
+        if (pushed.length > 0) grid.dock = grid.dock.slice(0, room);
         const saved = Rules.readSaved(HomeStore.said, was, grid.form, grid.screenName);
         const size = Rules.readSize(HomeStore.said, grid.form, grid.screenName);
         grid.loading = true;
@@ -99,15 +109,16 @@ FocusScope {
         if (saved !== null) {
             grid.saved = wasDock !== null ? Rules.without(saved, wasDock) : saved;
             if (size.cells === null && grid.lowRows > 0) grid.saved = grid.raised(grid.saved);
-            grid.items = Rules.fit(grid.saved, grid.across, grid.rows);
+            grid.items = Rules.fit(grid.saved, grid.across, grid.rows, grid.blocked);
             grid.changed = true;
         }
         else {
             const list = [];
             for (let i = 0; i < grid.usual.length; i++) { const u = grid.usual[i]; list.push(typeof u === "string" ? { kind: "app", id: u } : u); }
-            grid.items = Rules.tidy(Rules.fromBottom(list, grid.rows), grid.across, grid.rows);
+            grid.items = Rules.tidy(Rules.fromBottom(list, grid.rows), grid.across, grid.rows, grid.blocked);
             grid.changed = false;
         }
+        for (let i = 0; i < pushed.length; i++) grid.items = Rules.add(grid.items, { kind: "app", id: pushed[i], w: 1, h: 1 }, grid.across, grid.rows, 0, grid.blocked) || grid.items;
         grid.page = Math.min(grid.page, Rules.pageCount(grid.items) - (grid.spare ? 0 : 1));
         grid.ready = true;
     }
@@ -130,7 +141,7 @@ FocusScope {
         const list = [];
         for (let i = 0; i < grid.usual.length; i++) { const u = grid.usual[i]; list.push(typeof u === "string" ? { kind: "app", id: u } : u); }
         grid.page = 0;
-        const all = Rules.tidy(Rules.fromBottom(list, grid.rows), grid.across, grid.rows);
+        const all = Rules.tidy(Rules.fromBottom(list, grid.rows), grid.across, grid.rows, grid.blocked);
         grid.keep(all, grid.usualDock.slice(0, grid.dockMost), all);
     }
     // Back and Home: stops what is under way. False when there was nothing.
@@ -164,7 +175,7 @@ FocusScope {
         return true;
     }
     // A tile to another place and size at once; what is in the way makes room
-    function place(key, b) { return grid.keep(Rules.settle(grid.items, key, grid.page, b.x, b.y, b.w, b.h, grid.across, grid.rows)); }
+    function place(key, b) { return grid.keep(Rules.settle(grid.items, key, grid.page, b.x, b.y, b.w, b.h, grid.across, grid.rows, grid.blocked)); }
     function addScreen() { grid.spare = true; grid.page = Rules.pageCount(grid.items); }
     function trySize(size) { grid.trial = size; }
     // Keeps the size being tried, with everything where it found room in it
@@ -175,7 +186,7 @@ FocusScope {
         grid.chosen = size.columns === usual.columns && size.rows === usual.rows ? null : size;
         grid.trial = null;
         grid.loading = false;
-        grid.keep(Rules.fit(grid.saved, grid.across, grid.rows), undefined, Rules.fit(grid.saved, grid.across, grid.rows));
+        grid.keep(Rules.fit(grid.saved, grid.across, grid.rows, grid.blocked), undefined, Rules.fit(grid.saved, grid.across, grid.rows, grid.blocked));
     }
     function appNamed(id) {
         for (let i = 0; i < grid.apps.length; i++) if (String(grid.apps[i].id) === id) return grid.apps[i];
@@ -197,10 +208,10 @@ FocusScope {
         }
         return false;
     }
-    function addApp(id) { return grid.isOnHome(id) || grid.keep(Rules.add(grid.items, { kind: "app", id: id, w: 1, h: 1 }, grid.across, grid.rows, grid.page)); }
+    function addApp(id) { return grid.isOnHome(id) || grid.keep(Rules.add(grid.items, { kind: "app", id: id, w: 1, h: 1 }, grid.across, grid.rows, grid.page, grid.blocked)); }
     function addWidget(id) {
         const size = Widgets.sizeOf(id);
-        const done = grid.keep(Rules.add(grid.items, { kind: "widget", id: id, w: size.w, h: size.h }, grid.across, grid.rows, grid.page));
+        const done = grid.keep(Rules.add(grid.items, { kind: "widget", id: id, w: size.w, h: size.h }, grid.across, grid.rows, grid.page, grid.blocked));
         if (done) grid.page = grid.items[grid.items.length - 1].page;
         return done;
     }
@@ -265,6 +276,7 @@ FocusScope {
                 model: grid.dragKey !== "" || grid.movingKey !== "" || handles.to ? grid.across * grid.rows : 0
                 delegate: Rectangle {
                     required property int index
+                    visible: !Rules.isBlocked(grid.blocked, index % grid.across, Math.floor(index / grid.across), 1, 1)
                     x: grid.page * sheet.width + (index % grid.across) * grid.cellWidth + Theme.space1
                     y: Math.floor(index / grid.across) * grid.cellHigh + Theme.space1
                     width: grid.cellWidth - Theme.space2
@@ -354,9 +366,9 @@ FocusScope {
                 required property int index
                 readonly property var app: grid.appNamed(slot.modelData)
                 readonly property string title: slot.app ? slot.app.name : slot.modelData
-                width: dockBar.width / grid.dockMost
+                width: grid.slotW
                 height: dockBar.height
-                x: slot.index * width + (dockBar.width - grid.dock.length * width) / 2
+                x: grid.dockX(slot.index)
                 visible: grid.dragKey !== "dock:" + slot.modelData
                 Behavior on x { NumberAnimation { duration: Theme.fast; easing.type: Theme.easing } }
                 objectName: "home-dock-" + slot.modelData
@@ -399,7 +411,25 @@ FocusScope {
     property int dropH: 1
     property bool joining: false
     property bool overDock: false
-    function dockPlace(x) { return Math.round((x - dockBar.x - (dockBar.width - grid.dock.length * dockBar.width / grid.dockMost) / 2) / (dockBar.width / grid.dockMost) - 0.5); }
+    readonly property real slotW: dockBar.width / Math.max(1, grid.dockMost)
+    // The places a hole leaves in the dock, counted from the left; null when it is whole
+    readonly property var dockSlots: {
+        const near = grid.dockMost > 0 ? grid.holes.filter(o => o.width > 0 && o.y < dockBar.y + dockBar.height && o.y + o.height > dockBar.y && o.x < dockBar.x + dockBar.width && o.x + o.width > dockBar.x) : [];
+        if (near.length === 0) return null;
+        const out = [];
+        for (let i = 0; i < grid.dockMost; i++) { const x = dockBar.x + i * grid.slotW; if (!near.some(o => o.x < x + grid.slotW && o.x + o.width > x)) out.push(i); }
+        return out;
+    }
+    readonly property int dockRoom: grid.dockSlots ? grid.dockSlots.length : grid.dockMost
+    // Whole: in the middle, side by side. With a hole: each in a place that is left
+    function dockX(i) { return grid.dockSlots ? (grid.dockSlots[i] || 0) * grid.slotW : i * grid.slotW + (dockBar.width - grid.dock.length * grid.slotW) / 2; }
+    function dockPlace(x) {
+        if (!grid.dockSlots) return Math.round((x - dockBar.x - (dockBar.width - grid.dock.length * grid.slotW) / 2) / grid.slotW - 0.5);
+        const at = Math.floor((x - dockBar.x) / grid.slotW);
+        let n = 0;
+        while (n < grid.dockSlots.length && grid.dockSlots[n] < at) n++;
+        return n;
+    }
     function inDock(y) { return grid.dockMost > 0 && y >= dockBar.y - Theme.space2; }
     function aim(x, y) {
         const fromDock = grid.dragKey.indexOf("dock:") === 0;
@@ -418,6 +448,8 @@ FocusScope {
         grid.dropH = grid.joining ? under.h : it.h;
         grid.dropX = grid.joining ? under.x : Math.max(0, Math.min(grid.across - it.w, fromDock ? cx : Math.round(grid.dragX / grid.cellWidth)));
         grid.dropY = grid.joining ? under.y : Math.max(0, Math.min(grid.rows - it.h, fromDock ? cy : Math.round(grid.dragY / grid.cellHigh)));
+        // Nowhere to put it down: it goes back to where it was
+        if (!grid.joining && Rules.isBlocked(grid.blocked, grid.dropX, grid.dropY, grid.dropW, grid.dropH)) grid.dropX = -1;
         const edge = x < grid.cellWidth * 0.25 ? -1 : x > grid.width - grid.cellWidth * 0.25 ? 1 : 0;
         if (edge !== turn.way) { turn.way = edge; if (edge === 0) turn.stop(); else turn.restart(); }
     }
@@ -430,24 +462,24 @@ FocusScope {
         if (key.indexOf("dock:") === 0) { grid.dropFromDock(key.slice(5), x, into); grid.joining = false; grid.dropX = -1; return; }
         const it = grid.tileNamed(key);
         if (!it) return;
-        if (into) { grid.keep(Rules.remove(grid.items, key), Rules.dockPut(grid.dock, it.id, grid.dockPlace(x), grid.dockMost)); return; }
+        if (into) { grid.keep(Rules.remove(grid.items, key), Rules.dockPut(grid.dock, it.id, grid.dockPlace(x), grid.dockRoom)); return; }
         if (grid.joining) {
             const onto = Rules.at(grid.items, grid.page, grid.dropX, grid.dropY);
             if (onto) grid.keep(Rules.join(grid.items, key, onto.key, "Folder"));
-        } else grid.keep(Rules.settle(grid.items, key, grid.page, grid.dropX, grid.dropY, it.w, it.h, grid.across, grid.rows));
+        } else grid.keep(Rules.settle(grid.items, key, grid.page, grid.dropX, grid.dropY, it.w, it.h, grid.across, grid.rows, grid.blocked));
         grid.joining = false;
         grid.dropX = -1;
     }
     function dropFromDock(id, x, into) {
         const left = Rules.dockTake(grid.dock, id);
-        if (into) { grid.keep(grid.items, Rules.dockPut(grid.dock, id, grid.dockPlace(x), grid.dockMost)); return; }
+        if (into) { grid.keep(grid.items, Rules.dockPut(grid.dock, id, grid.dockPlace(x), grid.dockRoom)); return; }
         if (grid.dropX < 0) return;
         // First a tile somewhere, then to where it was let go
-        const added = Rules.add(grid.items, { kind: "app", id: id, w: 1, h: 1 }, grid.across, grid.rows, grid.page);
+        const added = Rules.add(grid.items, { kind: "app", id: id, w: 1, h: 1 }, grid.across, grid.rows, grid.page, grid.blocked);
         if (added === null) return;
         const key = added[added.length - 1].key;
         const onto = grid.joining ? Rules.at(grid.items, grid.page, grid.dropX, grid.dropY) : null;
-        grid.keep(onto ? Rules.join(added, key, onto.key, "Folder") : Rules.settle(added, key, grid.page, grid.dropX, grid.dropY, 1, 1, grid.across, grid.rows), left);
+        grid.keep(onto ? Rules.join(added, key, onto.key, "Folder") : Rules.settle(added, key, grid.page, grid.dropX, grid.dropY, 1, 1, grid.across, grid.rows, grid.blocked), left);
     }
     Timer {
         id: turn
@@ -585,7 +617,7 @@ FocusScope {
         const dy = ev.key === Qt.Key_Up ? -1 : ev.key === Qt.Key_Down ? 1 : 0;
         if (grid.movingKey !== "") {
             if (dx || dy) {
-                if (grid.keep(Rules.step(grid.items, grid.movingKey, dx, dy, grid.across, grid.rows))) grid.page = grid.tileNamed(grid.movingKey).page;
+                if (grid.keep(Rules.step(grid.items, grid.movingKey, dx, dy, grid.across, grid.rows, grid.blocked))) grid.page = grid.tileNamed(grid.movingKey).page;
             } else if (Theme.isActivate(ev)) grid.finishMoving(true);
             else if (ev.key === Qt.Key_Escape) grid.finishMoving(false);
             else return;

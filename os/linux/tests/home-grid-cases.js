@@ -121,6 +121,26 @@ function check(G) {
     is("and they stay where they fit", spots(G.fit(G.fit(many, 5, 7), 4, 7)), spots(many));
     is("three rows at the bottom", spots(G.lower([app("t1", "a", 0, 0, 0), app("t2", "b", 1, 3, 2), { key: "t3", y: -1, page: -1, x: -1, w: 1, h: 1 }], 4)), "t1@0,0,4 1x1 t2@1,3,6 1x1 t3@-1,-1,-1 1x1");
 
+    // Holes: a dead patch nothing may lie under
+    const hole = G.cellsUnder([{ x: 130, y: 120, width: 150, height: 60 }], 4, 7, 114, 112);
+    is("cells under a patch", hole, [{ x: 1, y: 1 }, { x: 2, y: 1 }]);
+    is("only what it touches", [G.cellsUnder([{ x: 114, y: 112, width: 114, height: 112 }], 4, 7, 114, 112), G.cellsUnder([{ x: 5, y: 5, width: 0, height: 9 }], 4, 7, 114, 112), G.cellsUnder([], 4, 7, 114, 112)], [[{ x: 1, y: 1 }], [], []]);
+    const clear = (what, list) => { sound(what, list, 4, 7); is(what + ": nothing under it", list.filter(t => G.isBlocked(hole, t.x, t.y, t.w, t.h)).length, 0); };
+    const patched = G.fit(many, 4, 7, hole);
+    clear("around a patch", patched);
+    is("and none lost", patched.length, 40);
+    const near = G.fit([app("t1", "a", 0, 1, 1), app("t2", "b", 0, 0, 0)], 4, 7, hole);
+    is("the nearest free place", spots(near), "t2@0,0,0 1x1 t1@0,1,0 1x1");
+    is("not dropped on it", G.settle(near, "t2", 0, 2, 1, 1, 1, 4, 7, hole), null);
+    is("nor grown over it", G.resize(near, "t2", 2, 2, 4, 7, hole), null);
+    is("a step goes over it", spots(G.step(near, "t1", 0, 1, 4, 7, hole)), "t2@0,0,0 1x1 t1@0,1,2 1x1");
+    is("nor is a new one put there", G.isBlocked(hole, 1, 1, 1, 1) && !G.add(G.fit(Array.from({ length: 5 }, (_, n) => app("t" + (n + 1), "y" + n, 0, n % 4, Math.floor(n / 4))), 4, 7, hole), { kind: "app", id: "n" }, 4, 7, 0, hole).some(t => G.isBlocked(hole, t.x, t.y, 1, 1)), true);
+    const middle = G.cellsUnder([{ x: 200, y: 300, width: 60, height: 300 }], 4, 7, 114, 112);
+    const wideOne = G.fit([{ key: "t1", kind: "widget", id: "bigclock", page: 0, x: 0, y: 0, w: 4, h: 7 }], 4, 7, middle);
+    is("too large for what is left: smaller, not gone", [wideOne.length, G.isBlocked(middle, wideOne[0].x, wideOne[0].y, wideOne[0].w, wideOne[0].h), wideOne[0].w * wideOne[0].h > 1], [1, false, true]);
+    is("and as it was without the patch", spots(G.fit(many, 4, 7)), spots(many));
+    is("all dead: nothing to show, nothing lost", [G.fit(many, 4, 7, G.cellsUnder([{ x: 0, y: 0, width: 999, height: 999 }], 4, 7, 114, 112)).length, G.carry(many, [], []).length], [0, 40]);
+
     // Whole screens
     const three = [app("t1", "a", 0, 0, 0), app("t2", "b", 1, 0, 0), app("t3", "c", 2, 0, 0)];
     is("a screen moves", [G.movePage(three, 0, 2).map(t => t.page), G.movePage(three, 2, 0).map(t => t.page), G.movePage(three, 0, 3)], [[2, 0, 1], [1, 2, 0], null]);

@@ -36,7 +36,7 @@ Item {
         else {
             out.push({ id: "move", name: "Move" });
             if (Rules.partners(menu.home.items, menu.key).length > 0) out.push({ id: "partners", name: "Put in a folder" });
-            if (it.kind === "app" && menu.home.dock.length < menu.home.dockMost) out.push({ id: "dock", name: "Move to the dock" });
+            if (it.kind === "app" && menu.home.dock.length < menu.home.dockRoom) out.push({ id: "dock", name: "Move to the dock" });
         }
         out.push({ id: "remove", name: "Remove from home" });
         if (it.kind === "app" && menu.home.canUninstall && menu.home.appNamed(it.id) && !menu.home.appNamed(it.id).glyph && !menu.home.appNamed(it.id).own) out.push({ id: "uninstall", name: "Uninstall…", danger: true });
@@ -67,14 +67,14 @@ Item {
         else if (id.indexOf("join-") === 0) { if (home.keep(Rules.join(home.items, key, id.slice(5), "Folder"))) home.selected = id.slice(5); }
         else if (id === "open") home.openKey(key);
         else if (id === "move") home.startMoving(key);
-        else if (id === "dock") home.keep(Rules.remove(home.items, key), Rules.dockPut(home.dock, it.id, 99, home.dockMost));
-        else if (id === "undock") home.keep(Rules.add(home.items, { kind: "app", id: it.id, w: 1, h: 1 }, home.across, home.rows, home.page), Rules.dockTake(home.dock, it.id));
+        else if (id === "dock") home.keep(Rules.remove(home.items, key), Rules.dockPut(home.dock, it.id, 99, home.dockRoom));
+        else if (id === "undock") home.keep(Rules.add(home.items, { kind: "app", id: it.id, w: 1, h: 1 }, home.across, home.rows, home.page, home.blocked), Rules.dockTake(home.dock, it.id));
         else if (id === "remove" && inDock) home.keep(home.items, Rules.dockTake(home.dock, it.id));
         else if (id === "remove") home.removeTile(key);
         else if (id === "uninstall") home.uninstallRequested(home.appNamed(it.id));
         else for (let i = 0; i < Rules.SIZES.length; i++) {
             const s = Rules.SIZES[i];
-            if (id === "size-" + s.id) home.keep(Rules.resize(home.items, key, s.w, s.h, home.across, home.rows));
+            if (id === "size-" + s.id) home.keep(Rules.resize(home.items, key, s.w, s.h, home.across, home.rows, home.blocked));
         }
     }
     function describe(): string {
