@@ -696,6 +696,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "osmund-gpu"
+version = "0.1.0"
+dependencies = [
+ "nix",
+]
+
+[[package]]
 name = "osmund-keys"
 version = "0.1.0"
 dependencies = [
