@@ -186,7 +186,7 @@ Scope {
     // A screen that is broken in part. Windows has no osmund-screen-damage yet, so it keeps the page for straight strips
     readonly property bool strips: (Quickshell.env("OS") || "") === "Windows_NT"
     SafeAreaCalibrationOverlay { id: safeAreaOverlay }
-    ScreenDamage { id: screenDamage }
+    ScreenDamage { id: screenDamage; on: !late.strips }
     Connections { target: DisplaySafeArea; function onPageAsked(screenName) { late.markScreen(screenName); } }
     function markScreen(name) {
         if (late.strips) { safeAreaOverlay.openForCurrentScreen(); return; }

@@ -11,6 +11,7 @@ import qs.theme
 // and goes back by itself after 15 seconds, even if this shell is gone by then. The phone has PhoneDamage instead.
 Scope {
     id: sd
+    property bool on: true             // false where another page does this
     property var screen: null
     property bool open: false
     property bool asking: false
@@ -32,7 +33,7 @@ Scope {
 
     // ---- Black, on every screen
     Variants {
-        model: Quickshell.screens
+        model: sd.on ? Quickshell.screens : []
         Scope {
             id: one
             required property var modelData

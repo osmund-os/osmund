@@ -3408,6 +3408,7 @@ Scope {
                         // A screen that is broken in part: mark it, and use the rest
                         RowLayout {
                             id: dead
+                            visible: (Quickshell.env("OS") || "") !== "Windows_NT"   // no osmund-screen-damage there yet
                             Layout.fillWidth: true
                             readonly property string on: dispCol.m ? dispCol.m.name : ""
                             readonly property var marked: DisplaySafeArea.displays[dead.on] || null
