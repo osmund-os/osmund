@@ -1,0 +1,3 @@
+#!/bin/sh
+# Stand-in for wl-paste in the offscreen QML smoke test: some made-up selected text.
+printf "def login(user, password): return user.check(password)"
