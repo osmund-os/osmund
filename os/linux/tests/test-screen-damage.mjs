@@ -18,6 +18,16 @@ for (const c of cases) {
 const stroke = gp.computeHealthyViewport(1920, 1080, { insets: {}, dead_zones: [{ x: 500, y: 300, width: 60, height: 40 }, { x: 540, y: 340, width: 60, height: 40 }] }, desktop);
 assert.equal(stroke.kept.length, 2);
 assert.deepEqual(stroke.kept[0].round, { x: 500, y: 300, width: 100, height: 80 });
+// Very many marks: all of them stay covered, by no more than 256 rectangles
+for (const [count, size] of [[257, 3], [2000, 9], [20000, 2]]) {
+  let seed = count;
+  const next = below => (seed = (Math.imul(seed, 1103515245) + 12345) >>> 0, (seed >>> 8) % below);
+  const marks = Array.from({ length: count }, () => ({ x: next(600), y: next(1070), width: size, height: size }));
+  const out = gp.merged(marks.map(m => ({ x0: m.x, y0: m.y, x1: m.x + size, y1: m.y + size })), 1920, 1080);
+  assert.ok(out.length > 0 && out.length <= 256, `${count}: ${out.length}`);
+  for (const m of marks) assert.ok([[m.x, m.y], [m.x + size - 1, m.y + size - 1]].every(([x, y]) => out.some(o => x >= o.x0 && x < o.x1 && y >= o.y0 && y < o.y1)), `${count}: ${m.x},${m.y}`);
+  assert.ok(gp.computeHealthyViewport(1920, 1080, { insets: {}, dead_zones: marks }, desktop).kept.length <= 256);
+}
 const marked = { enabled: true, insets: {}, dead_zones: [{ x: 0, y: 0, width: 301, height: 960 }], marked_on: { width: 1536, height: 960 } };
 assert.equal(gp.fittedTo(1536, 960, marked), marked);
 assert.deepEqual(gp.fittedTo(1920, 1200, marked).dead_zones, [{ x: 0, y: 0, width: 377, height: 1200 }]);
