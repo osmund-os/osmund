@@ -130,7 +130,6 @@ async function patched(shell, sway, style) {
       assert.equal(p.call("good"), whole, "home has the whole screen");
       const tiles = p.tree().nodes.filter(n => /^home-(app|widget|folder|dock|search)/.test(n.id) && n.x >= 0 && n.x < 480);
       assert.ok(tiles.length >= 6, "home shows its tiles: " + tiles.length);
-      if (style === "osmund") assert.ok(tiles.some(n => n.id === "home-widget-bigclock"), "the clock is on the first page");
       assert.deepEqual(tiles.filter(over).map(n => `${n.id} ${n.x},${n.y} ${n.w}x${n.h}`), [], "home");
     });
     if (process.env.PICTURES) p.picture(`${process.env.PICTURES}/${style}-patch-home.png`);

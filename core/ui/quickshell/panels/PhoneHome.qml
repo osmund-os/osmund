@@ -15,8 +15,6 @@ Item {
     property var actions: null         // LauncherActions: favourites and recent apps
     property var badges: ({})          // new things to see, by app
     property bool awake: true          // on the screen, with nothing over it
-    // Rows from the top of the grid down to a dead patch: the large clock takes no more, or it would go to another page
-    readonly property int clearRows: grid.holes.length === 0 ? 99 : Math.max(0, Math.floor(grid.holes.reduce((least, o) => Math.min(least, o.y), 9999) / grid.cellHigh))
     // From the search box down everything has to work, and it can't go round a patch: how tall that is
     readonly property int buttonsTall: Math.round(home.height - searchBox.y) + 8
     signal search()
@@ -69,7 +67,7 @@ Item {
         // OSmund: the clock in the ring, and the apps in three rows at the thumb
         const above = grid.usualSize.rows - 3;
         const apps = ids.map((id, n) => ({ kind: "app", id: id, page: 0, x: n % 4, y: Math.floor(n / 4) - Math.min(3, grid.usualSize.rows) }));
-        return Math.min(above, home.clearRows) < 1 ? apps : [{ kind: "widget", id: "bigclock", page: 0, x: 0, y: 0, w: 4, h: Math.min(3, above, home.clearRows) }].concat(apps);
+        return above < 1 ? apps : [{ kind: "widget", id: "bigclock", page: 0, x: 0, y: 0, w: 4, h: Math.min(3, above) }].concat(apps);
     }
     // OSmund and Android: up for every app. iOS: down to search, left for the App Library.
     function swiped(across, up) {
