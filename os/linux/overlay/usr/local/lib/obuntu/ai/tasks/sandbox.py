@@ -285,7 +285,7 @@ def _called(top: str, here: str, settings: list[str]) -> list[str]:
     Always in the same order and with the same limits, so the same files give the same answer."""
     seen: dict[str, None] = {}
     todo = collections.deque((p, 0) for p in sorted(settings))
-    to_read = 5_000_000
+    to_read, to_try = 5_000_000, 20_000
     while todo and len(seen) < 500:
         rel, depth = todo.popleft()
         p = os.path.join(top, rel)
@@ -303,7 +303,9 @@ def _called(top: str, here: str, settings: list[str]) -> list[str]:
         for tool, files in _BY_TOOL:
             if tool.search(text):
                 names.update(files)
-        for w in sorted(names)[:5000]:
+        some = sorted(names)[:min(5000, to_try)]
+        to_try -= len(some)
+        for w in some:
             for base in dict.fromkeys((top, here, os.path.dirname(p))):
                 q = os.path.normpath(os.path.join(base, w.lstrip("/") or "."))
                 r = os.path.relpath(q, top)
@@ -313,6 +315,12 @@ def _called(top: str, here: str, settings: list[str]) -> list[str]:
                 if depth < 3:
                     todo.append((r, depth + 1))
     return list(seen)
+
+
+def _link(top: str, p: str) -> str:
+    """Where a link says it goes, and where that ends up, which another link on the way can change."""
+    end = os.path.realpath(p)
+    return f"link {os.readlink(p)}\0{os.path.relpath(end, os.path.realpath(top)) if _inside(top, p) else end}"
 
 
 def starts(ws: dict[str, Any]) -> dict[str, str]:
@@ -332,11 +340,12 @@ def starts(ws: dict[str, Any]) -> dict[str, str]:
             st = os.lstat(p)
             link = ""
             if stat.S_ISLNK(st.st_mode):
-                found[rel] = link = "link " + os.readlink(p)
+                found[rel] = link = _link(top, p)
                 if not os.path.exists(p):
                     return
                 st = os.stat(p)
             if not _inside(top, p):
+                found.setdefault(rel, "outside the copy")
                 return
             if stat.S_ISDIR(st.st_mode):
                 real = os.path.realpath(p)
@@ -357,17 +366,21 @@ def starts(ws: dict[str, Any]) -> dict[str, str]:
             break
         for name in (*_STARTS, *_GIT_STARTS):
             note(os.path.join(folder, name))
-        if not os.path.isdir(os.path.join(folder, ".git")):
-            note(os.path.join(folder, ".git"))          # a file that says where the repository is
+        dot = os.path.join(folder, ".git")
+        if os.path.islink(dot):
+            found[os.path.relpath(dot, top)] = _link(top, dot)
+        elif not os.path.isdir(dot):
+            note(dot)                                   # a file that says where the repository is
 
     # A repository further down has settings too, and git goes into one it knows about. git also takes a folder with
     # these files for one, whatever it is called
     for root, dirs, files in os.walk(top, onerror=unread):
         names = {*dirs, *files}
         if root != top and ".git" in names:
-            found[os.path.relpath(os.path.join(root, ".git"), top)] = "a repository"
+            dot = os.path.join(root, ".git")
+            found[os.path.relpath(dot, top)] = _link(top, dot) if os.path.islink(dot) else "a repository"
             for name in (".git", ".git/config", ".git/commondir", ".git/config.worktree"):
-                if name != ".git" or ".git" in files:
+                if name != ".git" or (".git" in files and not os.path.islink(dot)):
                     note(os.path.join(root, name))
         if "HEAD" in names and ("commondir" in names or {"objects", "refs"} <= names):
             for name in ("HEAD", "config", "commondir", "config.worktree"):
@@ -389,7 +402,8 @@ def new_starts(ws: dict[str, Any]) -> list[str]:
     if known is None or ws.get("starts_version") != STARTS_VERSION:
         return ["an older thread"]
     now = starts(ws)
-    return sorted(p for p, what in now.items() if known.get(p) != what or what == "can't be read")
+    gone = {p for p in known if p not in now and not os.path.lexists(os.path.join(ws["path"], p))}
+    return sorted(gone | {p for p, what in now.items() if known.get(p) != what or what == "can't be read"})
 
 
 def git_top(path: str) -> str | None:
@@ -565,30 +579,39 @@ def _apply(ws: dict[str, Any], seen: str | None) -> int:
                            f"them, or git converts them (git-crypt, line ends). Copy what you need from {ws['path']} ({why[:200]})")
     # Everything that can take long or go wrong comes before your folder is changed
     known = ws.get("starts") or {}
-    fine = {p: what for p, what in starts(ws).items() if known.get(p) != what and _as_shown(ws, tree, p, what)}
+    now = starts(ws)
+    fine = {p: what for p, what in now.items() if known.get(p) != what and _as_shown(ws, tree, p, what)}
+    # Shown as deleted: it was in the project's files, and isn't in what is applied
+    gone = [p for p in known if p not in now and _blob(ws, ws["base"], p) is not None and _blob(ws, tree, p) is None]
     base = boxed(ws, ["commit-tree", tree, "-m", "Obuntu AI: applied"]).stdout.decode().strip()
     boxed(ws, ["apply", "--whitespace=nowarn", "-"], into_project=patch)
     ws["base"] = base
-    ws.setdefault("starts", {}).update(fine)
+    ws["starts"] = {**{p: what for p, what in known.items() if p not in gone}, **fine}
     boxed(ws, ["update-ref", "refs/heads/work", ws["base"]])
     return len(d["files"])
 
 
+def _blob(ws: dict[str, Any], tree: str, path: str) -> bytes | None:
+    r = boxed(ws, ["cat-file", "blob", f"{tree}:{path}"], only_data=True, check=False)
+    return r.stdout if r.returncode == 0 else None
+
+
 def _as_shown(ws: dict[str, Any], tree: str, path: str, what: str) -> bool:
     """Is this what the person saw and approves by pressing Apply? What git ignores was not shown."""
-    def blob(p: str) -> bytes | None:
-        r = boxed(ws, ["cat-file", "blob", f"{tree}:{p}"], only_data=True, check=False)
-        return r.stdout if r.returncode == 0 else None
-    link, _, content = what.rpartition("\n")
-    if what.startswith("link ") and not link:
-        link, content = what, ""
-    # The link itself, and what is behind it under its own name
-    if link and blob(path) != os.fsencode(link[5:]):
-        return False
-    if not content:
-        return bool(link)
+    content = what
+    if what.startswith("link "):
+        to, _, rest = what[5:].partition("\0")
+        end, _, content = rest.partition("\n")
+        # The link itself, and what is behind it under its own name
+        if end.startswith("/") or _blob(ws, tree, path) != os.fsencode(to):
+            return False
+        if not content:
+            return True
     real = os.path.relpath(os.path.realpath(os.path.join(ws["path"], path)), os.path.realpath(ws["path"]))
-    was = blob(real)
+    if content.startswith("large "):
+        there = boxed(ws, ["rev-parse", "--verify", "-q", f"{tree}:{real}"], only_data=True, check=False).stdout.strip()
+        return bool(there) and there == boxed(ws, ["hash-object", "--no-filters", "--", real], check=False).stdout.strip()
+    was = _blob(ws, tree, real)
     return was is not None and content == hashlib.sha256(was).hexdigest()
 
 
@@ -619,6 +642,11 @@ def discard(ws: dict[str, Any]) -> None:
         _start_over(ws)
         boxed(ws, ["reset", "-q", "--hard", ws["base"]], change_copy=True)
         boxed(ws, ["clean", "-q", "-ffd"], change_copy=True)
+        known = ws.get("starts") or {}
+        if any("large " in what for what in known.values()):        # written again, so with another time
+            for p, what in starts(ws).items():
+                if "large " in what and known.get(p) != what and _as_shown(ws, ws["base"], p, what):
+                    known[p] = what
 
 
 def has_changes(ws: dict[str, Any]) -> bool:

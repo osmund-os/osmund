@@ -25,6 +25,7 @@ import tempfile
 import threading
 import time
 import unittest
+from unittest import mock
 
 _TMP = tempfile.mkdtemp(prefix="obuntu-threads-tests-")
 STUBS = pathlib.Path(_TMP) / "stubs"
@@ -591,17 +592,29 @@ class Sandbox(Base):
         def kill(p, sig):
             gone.append(p)
             shutil.rmtree(proc / str(p))
-        self.assertTrue(runner.end_leftovers("abc", None, str(proc), kill))
+        self.assertTrue(runner.end_leftovers("abc", str(proc), kill))
         self.assertEqual(sorted(gone), [11, 14])
-        # One that can't be ended is said, and the helper of the turn before gets time to finish
         (proc / "15").mkdir()
         (proc / "15/cgroup").write_text("0::/app.slice/obuntu-ai-thread-abc-0f0f.scope\n")
         (proc / "15/stat").write_text("15 (a) S 1")
-        self.assertFalse(runner.end_leftovers("abc", None, str(proc), lambda p, sig: None))
-        threading.Timer(0.5, lambda: shutil.rmtree(proc / "15")).start()
-        gone.clear()
-        self.assertTrue(runner.end_leftovers("abc", 15, str(proc), kill))
-        self.assertEqual(gone, [])
+        self.assertFalse(runner.end_leftovers("abc", str(proc), lambda p, sig: None))      # can't be ended: said
+
+    def test_what_the_last_helper_still_writes_is_not_lost(self):
+        from ai.tasks import runner
+        t = self.new(provider="claude-sub", workspace="sandbox")
+        t["supervisor_pid"] = 424242
+        store.save(t)
+
+        def old_helper_finishes(pid, tid):
+            self.assertEqual(store.load(tid)["supervisor_pid"], os.getpid())        # ours is known at once
+            o = store.load(tid)
+            store.add_event(o, "user", "a second message", pending=True)
+            o["supervisor_pid"] = pid
+            store.save(o)
+        with mock.patch.object(runner.store, "pid_alive", lambda pid, tid="": pid == 424242), mock.patch.object(runner, "wait_for_helper", old_helper_finishes):
+            t = self.run_fg(t)
+        self.assertEqual(t["status"], "done", t["reason"])
+        self.assertIn("a second message", calls("claude")[0]["prompt"])
 
     def test_next_turn_does_not_start_what_the_last_one_left(self):
         t = self.run_fg(self.new(provider="claude-sub", workspace="sandbox"))

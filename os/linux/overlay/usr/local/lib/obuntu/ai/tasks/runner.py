@@ -241,7 +241,6 @@ class Supervisor:
         self.stop_flag = False
         self.cancel = False
         self.child: subprocess.Popen | None = None
-        self.helper_before: int | None = None
 
     def control(self) -> dict[str, Any] | None:
         p = store.task_dir(self.tid) / "control.json"
@@ -306,8 +305,14 @@ class Supervisor:
         t = store.load(self.tid)
         if not t:
             return 1
-        self.helper_before = t.get("supervisor_pid")
+        before = t.get("supervisor_pid")
         t["supervisor_pid"] = os.getpid()
+        if before and before != os.getpid() and store.pid_alive(before, self.tid):
+            # Our helper of the turn before is still writing things down. Ours is known already; then take what it wrote
+            store.save(t)
+            wait_for_helper(before, self.tid)
+            t = store.load(self.tid) or t
+            t["supervisor_pid"] = os.getpid()
         t["_in_process"] = self.in_process
         force: str | None = t.pop("force_key", None)
         why_switch = t.pop("handoff_reason", "") or ""
@@ -355,10 +360,9 @@ class Supervisor:
                 time.sleep(float(os.environ.get("OBUNTU_AI_TASKS_POLL", "3")))
             key, pid, acct, model = r["pick"], r["provider"], r["account"], r["model"]
             # So that nothing changes the copy between this look and the start
-            if not end_leftovers(self.tid, self.helper_before):
+            if not end_leftovers(self.tid):
                 return self.finish("failed", "Something the last turn started is still running and can't be ended, so it doesn't carry on. "
                                    "Log out and in again, then retry.", needs=True)
-            self.helper_before = None
             if t.get("attempts") and not self.in_process and not in_own_scope(self.tid) and not t.get("no_scope"):
                 t["no_scope"] = True
                 store.add_event(t, "status", "Programs an AI leaves running can't be ended between turns on this computer, because it has no "
@@ -682,11 +686,16 @@ def in_own_scope(tid: str) -> bool:
         return False
 
 
-def end_leftovers(tid: str, helper: int | None = None, proc: str = "/proc", kill: Any = os.kill, patience: float = 15.0) -> bool:
+def wait_for_helper(pid: int, tid: str, patience: float = 15.0) -> None:
+    end = time.monotonic() + patience
+    while time.monotonic() < end and store.pid_alive(pid, tid):
+        time.sleep(0.1)
+
+
+def end_leftovers(tid: str, proc: str = "/proc", kill: Any = os.kill) -> bool:
     """Ends what an AI tool of this thread left running: everything in the thread's own scopes. That is nothing of a
     sub-thread, which has a scope of its own, but it can be a service for more than this thread that its tool was the
-    first to start. `helper`: our helper of the turn before, which may still be writing things down; it ends by itself.
-    False when something is still there. Without systemd scopes there is no safe way to tell what belongs to it."""
+    first to start. False when something is still there. Without systemd scopes there is no safe way to tell what belongs to it."""
     mine = re.compile("/" + re.escape(_scope_name(tid)) + r"[0-9a-f]+\.scope(/|$)")
 
     def left() -> list[int]:
@@ -702,9 +711,6 @@ def end_leftovers(tid: str, helper: int | None = None, proc: str = "/proc", kill
                 if there and state not in "ZX":
                     out.append(int(d))
         return out
-    end = time.monotonic() + patience
-    while time.monotonic() < end and helper in left():
-        time.sleep(0.1)
     for _ in range(100):        # until no new one appears
         pids = left()
         if not pids:
