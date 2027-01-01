@@ -30,6 +30,7 @@ pub(crate) mod hand;
 const CARD: Duration = Duration::from_secs(60);
 /// A yes sooner than this was meant for what was there before the card
 const TOO_SOON: Duration = Duration::from_millis(400);
+const TURNING: &str = "Turning it into words";
 /// What one request may take an AI
 const MOST_STEPS: usize = 14;
 
@@ -517,19 +518,24 @@ impl Service {
             return said("I don't listen during a call");
         }
         note(&self.p, "listen", "The microphone was on");
-        let pcm = ears::record(work, &self.finish, &mut |l| {
-            self.show(work, |s| s.level = (l * 6.0).min(1.0))
-        })?;
-        self.act_sign(
-            work,
-            "hearing",
-            if s.speech == "computer" {
-                "Your computer is turning it into words".into()
+        let text = if ears::is_live(&s, &self.p) {
+            ears::live(&s, &self.p, work, &self.finish, &mut |now| match now {
+                ears::Now::Level(l) => self.show(work, |s| s.level = (l * 6.0).min(1.0)),
+                ears::Now::SoFar(t) => self.show(work, |s| s.words = t),
+                ears::Now::Closed => self.act_sign(work, "hearing", TURNING.into()),
+            })?
+        } else {
+            let pcm = ears::record(work, &self.finish, &mut |l| {
+                self.show(work, |s| s.level = (l * 6.0).min(1.0))
+            })?;
+            let sign = if s.speech == "computer" {
+                "Your computer is turning it into words"
             } else {
-                "Turning it into words".into()
-            },
-        );
-        let text = ears::words(&s, &self.p, &pcm, work)?;
+                TURNING
+            };
+            self.act_sign(work, "hearing", sign.into());
+            ears::words(&s, &self.p, &pcm, work)?
+        };
         self.show(work, |s| {
             s.words.clone_from(&text);
             s.phase = "acting";

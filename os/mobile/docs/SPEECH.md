@@ -2,13 +2,14 @@
 
 `crates/osmund-speech` turns speech into words on the phone's own processor. The program is ours, in Rust, with no `unsafe`, no C and no other runtime. Only the weights (the numbers a model learned) are someone else's. Nothing it hears is written down or sent.
 
-**Not yet timed or tried on the phone.** Accuracy is measured; speed there is only worked out.
+On a Pixel 6 Pro it keeps up with live speech on 8.5% of one core.
 
 ## For the one who installs it
 
 | File | Where it goes |
 | :-- | :-- |
 | the program, 1 MB | `/usr/lib/osmund/speech/osmund`. The assistant then lists it as `osmund` |
+| `osmund.live`, empty | beside it. It tells the assistant that this engine gives words while someone speaks |
 | `model`, 69 MB, with its licence and notice | `/usr/share/osmund/speech/` |
 
 How fast it is on the phone, from a file, with no microphone and no sound played:
@@ -58,18 +59,29 @@ In 8 bits, one best choice in 155 changed, and the mistakes stayed the same (the
 | each guess kept open, for a second of sound (4 for the final words) | 14 million |
 | each piece of a word | 2.6 million |
 
-The inner loop is two `sdot` for 32 of them, written by the compiler from plain Rust. If a large core manages 20 to 40 thousand million a second, as its data sheet allows, a second of sound takes 20 to 45 ms. `unsafe` code could at most halve that, so there is none. It works on one thread, kept off the four small cores by the rule the camera measured.
+Measured on the phone with a recording of 7.3 s (Pixel 6 Pro, nice 5, 4 cores allowed):
+
+| | |
+| :-- | --: |
+| reading the model | 58 ms |
+| hearing it whole | 746 ms |
+| the words, with 4 guesses | 105 ms |
+| live | 8.5% of one core; the slowest step took 37 of the 320 ms it has |
+| the final words, begun 0.3 s after the last one | 908 ms |
+| most memory | 98 MB |
+
+The inner loop is two `sdot` for 32 products, written by the compiler from plain Rust. `unsafe` code could at most halve that, so there is none. It works on one thread, kept off the four small cores by the rule the camera measured.
 
 ## How it is used
 
 - **The assistant:** a WAV file on stdin, the words on stdout. Nothing in the assistant had to change.
-- **Live:** `osmund listen` takes 16-bit sound at 16 kHz on stdin and writes lines of JSON: `{"so_far": "..."}` while someone speaks, then `{"words": "..."}` when they have finished (0.8 s of quiet, or no new words for 1.8 s where it is never quiet). The final words are worked out after 0.3 s of quiet, so they are ready by then. The assistant doesn't use this yet; it would save the second of waiting it has now.
+- **Live:** `osmund listen` takes 16-bit sound at 16 kHz on stdin and writes lines of JSON: `{"so_far": "..."}` while someone speaks, then `{"words": "..."}` when they have finished (0.8 s of quiet, or no new words for 1.8 s where it is never quiet). The final words are worked out after 0.3 s of quiet, so they are ready by then. The assistant uses it for an engine with a file called `<name>.live` beside it, and shows the words in its sheet as they come.
 - **Cancel:** kill the program that asked. All work for it stops.
 - **Memory:** the first request starts `osmund serve`, which reads the model (about 110 MB in all) and answers over `$XDG_RUNTIME_DIR/speech.sock`, for its owner only. A minute after the last request it ends, and everything it held is gone. It asks the kernel for no crash dumps.
 
 ### Names
 
-A guess that is spelling a likely name gets a little help, and loses it again if the name isn't finished. The names are, in this order and 600 at most: `$XDG_RUNTIME_DIR/speech-names` (one to a line; whoever knows the contacts writes it there, in memory, and deletes it), the installed apps, and 150 places in the UK (`data/places`). **Nothing writes the contacts there yet.**
+A guess that is spelling a likely name gets a little help, and loses it again if the name isn't finished. The names are, in this order and 600 at most: everyone in Contacts by their whole and first names, the installed apps, and 150 places in the UK (`data/places`). The engine asks `telephony` for the contacts itself when listening starts, and waits 0.7 s at most. They stay in memory, and no file or log gets them.
 
 Measured with 237 names to expect, on 49 read sentences with names in them (Farringdon, Gaiman, Kayleigh, Seth Bolster): 22 names right without help, 40 with the help it gives (1.5 a piece), 44 with more (2.5). The names that were said were on the list, so this is the best case. The ordinary recordings got no clearer and no worse with the same list: 6.6, 15.5, 12.4 and 9.8 wrong words in a hundred, against 6.5, 15.0, 13.0 and 9.2 without.
 
@@ -111,7 +123,7 @@ Suggested: Phonon 31M. It needs no dictionary, and its small transformer can use
 
 ## Not tested
 
-- Anything on the phone: speed, heat, battery, and its own microphone with this model.
+- On the phone: heat, battery, and its own microphone with this model.
 - Real noise: a car, a street, wind, music. Far away from the phone. Children.
 - Voice typing with the real keyboard.
 - More than English. Names from outside Britain were only tried in small numbers.

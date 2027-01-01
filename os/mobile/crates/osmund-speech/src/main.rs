@@ -23,8 +23,8 @@ const HELP: &str = "osmund-speech: words from speech, on this phone. Nothing is 
   osmund-speech read FILE...    the words in several files, one line each (no names, for measuring)
   osmund-speech bench [FILE]    how fast it is here
 
-Model: /usr/share/osmund/speech/model, or OSMUND_SPEECH_MODEL. Names to expect, one to a line:
-$XDG_RUNTIME_DIR/speech-names";
+Model: /usr/share/osmund/speech/model, or OSMUND_SPEECH_MODEL. It asks
+Contacts for names to expect.";
 
 fn main() -> ExitCode {
     let args: Vec<String> = env::args().skip(1).collect();

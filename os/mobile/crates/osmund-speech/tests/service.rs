@@ -32,6 +32,7 @@ impl Home {
             .env("OSMUND_PRIVACY_STATE_DIR", &self.0)
             .env("OSMUND_SPEECH_MODEL", self.0.join("model"))
             .env("OSMUND_SPEECH_IDLE", "2")
+            .env("OSMUND_HELPERS", &self.0)
             .env("PATH", self.0.join("bin"))
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())

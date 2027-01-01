@@ -70,9 +70,9 @@ The default model is `claude-opus-5-6`, which Anthropic suggests for most work. 
 
 ## Speech to text
 
-Our own engine, `osmund-speech`, does it on the phone. Which model it runs, how it compares with the others, and how to install and time it: [`SPEECH.md`](./SPEECH.md). It has not been tried on the phone yet, so speech is still off until its owner chooses an engine.
+Our own engine, `osmund-speech`, does it on the phone. Which model it runs, how it compares with the others, and how to install and time it: [`SPEECH.md`](./SPEECH.md). Speech is off until the phone's owner chooses an engine.
 
-An engine is any program in `/usr/lib/osmund/speech/`: a WAV file (16 kHz, one channel) on its stdin, the words on its stdout. It shows up in Settings by its file name.
+An engine is any program in `/usr/lib/osmund/speech/`: a WAV file (16 kHz, one channel) on its stdin, the words on its stdout. It shows up in Settings by its file name. If it can also give words while someone speaks, an empty file called `<name>.live` beside it says so.
 
 The other choice is your computer, over Tailscale: a server that speaks `/v1/audio/transcriptions`, awake and reachable. Nothing is then needed on the phone.
 
