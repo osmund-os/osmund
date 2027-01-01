@@ -86,7 +86,7 @@ Singleton {
         const whole = { x: 0, y: 0, width: w, height: h, insets: { top: 0, bottom: 0, left: 0, right: 0 }, kept: [], clamped: false };
         if (!marked.enabled) return whole;
         const area = GesturePhysics.fittedTo(w, h, marked);
-        const p = area ? GesturePhysics.computeHealthyViewport(w, h, area, { width: sa.minUsableW, height: sa.minUsableH }) : null;
+        const p = area ? GesturePhysics.computeHealthyViewport(w, h, area, h > w ? undefined : { width: sa.minUsableW, height: sa.minUsableH }) : null;
         return !p || p.clamped ? Object.assign(whole, { clamped: true }) : p;
     }
 
@@ -209,7 +209,7 @@ Singleton {
             output: String(e.output || ""),
             enabled: e.enabled !== false,
             insets: { top: sa._number(i.top), bottom: sa._number(i.bottom), left: sa._number(i.left), right: sa._number(i.right) },
-            dead_zones: (Array.isArray(e.dead_zones) ? e.dead_zones : []).filter(z => z && typeof z === "object").slice(0, 400)
+            dead_zones: (Array.isArray(e.dead_zones) ? e.dead_zones : []).filter(z => z && typeof z === "object")
                 .map(z => ({ x: sa._number(z.x), y: sa._number(z.y), width: sa._number(z.width !== undefined ? z.width : z.w), height: sa._number(z.height !== undefined ? z.height : z.h) })).filter(z => z.width > 0 && z.height > 0),
             choice: (e.choice || e.line_choice) === "beside" ? "beside" : "clear",
             touch_works: e.touch_works === true,
@@ -238,7 +238,17 @@ Singleton {
             if (Theme.phone && parsed && typeof parsed === "object" && !Array.isArray(parsed)) sa._applyPhone(parsed);
             if (!Theme.phone && parsed && typeof parsed === "object") {
                 const found = {}, listed = Array.isArray(parsed.displays) ? parsed.displays : [];
-                for (let i = 0; i < listed.length; i++) if (listed[i] && typeof listed[i].output === "string") found[listed[i].output] = sa._entry(listed[i]);
+                let ends = 0;
+                for (let i = 0; i < listed.length; i++) {
+                    const e = listed[i];
+                    if (!e || typeof e.output !== "string") continue;
+                    // Tried out for some seconds (osmund-screen-damage): it counts now, and not a moment longer, even if
+                    // nobody takes it out of the file. An entry that is only there for that has nothing kept yet
+                    const t = e.trying && typeof e.trying === "object" && Number(e.trying.until) * 1000 > Date.now() ? e.trying : null;
+                    if (t) { found[e.output] = Object.assign(sa._entry(t), { output: e.output, applied_by: e.applied_by === "system" ? "system" : "shell" }); ends = ends === 0 ? Number(t.until) * 1000 : Math.min(ends, Number(t.until) * 1000); }
+                    else if (e.only_trying !== true) found[e.output] = sa._entry(e);
+                }
+                if (ends > 0) { trial.interval = Math.max(50, ends - Date.now() + 50); trial.restart(); } else trial.stop();
                 sa.displays = found;
                 sa.revision += 1;
             }
@@ -257,6 +267,7 @@ Singleton {
         onLoaded: if (!sa._hasPrimary) sa._applyRaw(text())
     }
 
+    Timer { id: trial; onTriggered: if (sa._hasPrimary) sa._applyRaw(primary.text()) }
     // The shell writes files when it next looks at one. This makes it look now
     FileView { id: nudge; path: Theme.phone ? "/dev/null" : ""; printErrors: false }
     FileView {
