@@ -411,6 +411,18 @@ fn run_cli(args: &[String]) -> Result<ExitCode, String> {
             }
             Ok(ExitCode::SUCCESS)
         }
+        "screen-damage" => {
+            let [_, output, w, h] = rest.get(..4).unwrap_or_default() else {
+                return Err("usage: osmund-linux screen-damage part OUTPUT WIDTH HEIGHT < display-safe-areas.json".into());
+            };
+            if rest[0] != "part" {
+                return Err(format!("unknown screen-damage command '{}'", rest[0]));
+            }
+            let size = |s: &String| s.parse::<u32>().map_err(|_| format!("invalid size '{s}'"));
+            let raw = io::read_to_string(io::stdin()).map_err(|e| format!("read: {e}"))?;
+            println!("{}", osmund_linux::screen_damage::part_json(&raw, output, size(w)?, size(h)?)?);
+            Ok(ExitCode::SUCCESS)
+        }
         "morphglass" => {
             let sub = rest.first().map(String::as_str).unwrap_or("status");
             let cfg_path = osmund_linux::morphglass::config_path();
@@ -507,6 +519,7 @@ USAGE:\n\
   osmund-linux theme [list | current | dark | light | <id>] [--json] [--root <dir>]\n\
   osmund-linux layout [list | current | set <id>] [--json] [--root <dir>]\n\
   osmund-linux morphglass [status | config [--enabled true|false] | serve | preview-drag | commit-drop | clear]\n\
+  osmund-linux screen-damage part OUTPUT WIDTH HEIGHT   (display-safe-areas.json on standard input)\n\
   osmund-linux snapshot [list | create --description <desc>] [--json] [--root <dir>]\n\
   osmund-linux package-migration [--json]\n\
   osmund-linux mcp-stdio [--ui | --semantic | --computer] [--synthetic | --root <dir>]",

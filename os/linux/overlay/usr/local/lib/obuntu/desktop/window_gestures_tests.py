@@ -1202,6 +1202,36 @@ class MorphGlassTests(unittest.TestCase):
         overlay.close()
         self.assertEqual(json.loads(path.read_text()), {"enabled": False})
 
+    def test_full_screen_stays_in_the_good_part_and_ends_either_way(self):
+        ctrl = self._ctrl(FakeEngine())
+        self.hypr.monitors[0]["name"] = "eDP-1"
+        win = self.hypr.active
+        damaged = (0, 0, 150, 0)
+        with mock.patch.object(wg, "_display_safe_area_insets", lambda name: damaged if name == "eDP-1" else (0, 0, 0, 0)):
+            def enter():
+                win.update(fullscreen=2, fullscreenClient=2)
+                ctrl.handle_hypr_event("fullscreen>>1")
+                self.assertEqual(self.hypr.dispatches[-1], ("fullscreenstate", "1 2"))
+                win.update(fullscreen=1)
+                self.assertEqual(ctrl.poll_once(), wg.HELD_POLL_S)
+                self.assertEqual(self.hypr.dispatches[-1], ("fullscreenstate", "1 2"))      # and it is left alone
+            enter()
+            win.update(fullscreenClient=0)                              # the app leaves by itself
+            ctrl.poll_once()
+            self.assertEqual(self.hypr.dispatches[-1], ("fullscreenstate", "0 0"))
+            enter()
+            win.update(fullscreen=2)                                    # the full-screen key again
+            ctrl.handle_hypr_event("fullscreen>>1")
+            self.assertEqual(self.hypr.dispatches[-1], ("fullscreenstate", "0 0"))
+            enter()
+            ctrl.handle_hypr_event("closewindow>>b")
+            self.assertEqual(ctrl._held_full_screen, set())
+            damaged = (0, 0, 0, 0)
+            self.hypr.dispatches.clear()
+            win.update(fullscreen=2, fullscreenClient=2)
+            ctrl.handle_hypr_event("fullscreen>>1")
+            self.assertEqual(self.hypr.dispatches, [])                  # a whole screen is not touched
+
     def test_osmund_wm_snaps_and_fuses_itself_so_only_the_shake_is_left(self):
         state = self.tmp / "osmund-morphglass.json"
         env = {"XDG_RUNTIME_DIR": str(self.tmp), "XDG_CONFIG_HOME": str(self.tmp / "config")}
