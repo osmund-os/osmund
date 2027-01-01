@@ -30,6 +30,7 @@ The user marks what is broken, and only that is lost: the marked shape is black,
 - `displays` is what the user marked, one entry for each screen, in logical pixels from the top left of that screen.
 - `monitors` is worked out from it: the margins of the good part. It is there for programs that only know margins. Never edit it on its own when `displays` has the same screen: `displays` wins.
 - `marked_on` is the screen size at the time. Marks are scaled from it when the scale or resolution changes. If the screen has been turned, the whole screen is used until it is marked again.
+- `trying` inside an entry is a trial: the same fields, plus `until` in unix seconds. It counts until then and not longer, even if it is still in the file, and it never changes `monitors`. An entry with `"only_trying": true` has nothing kept yet: ignore the rest of it.
 - `enabled: false` keeps the marks and uses the whole screen.
 - A file with only `monitors` still works. Fields a program doesn't know must be kept when it writes.
 - Write to a temporary file and rename it.
@@ -42,7 +43,8 @@ The user marks what is broken, and only that is lost: the marked shape is black,
 - What stays inside is in `kept`: one entry for each rectangle, with its `kind`, the number of its `piece`, and the box `round` the whole piece. Draw the rectangles black, above everything, and let no input through. Lay things out clear of them.
 - Draw every kept piece black, but block input and the pointer only on a `patch`. A `spot` or a line lets a tap through, or one dead pixel would swallow it. Only a press that starts on a patch is dropped: a drag goes on across it and may end on it. The pointer jumps across in the direction it moves. Screenshots and recordings leave the pieces out.
 - Something that must be reachable, such as Answer, Call 999, a PIN key or Stop, never lies under a piece, not even a spot of 10 or more. If it would, that page uses a part without it. A piece that is nowhere near the buttons is no reason to give anything up. On the phone: `reaches` in `phone-session.qml`.
-- If less than 320 by 240 (320 by 400 on a phone) would be left, the whole screen is used.
+- If less than 320 by 240 would be left, the whole screen is used. On a screen taller than wide, a phone or a turned monitor, it is 320 by 400.
+- More than 256 marks are merged outwards, so that every one stays covered by at most 256 rectangles. Which ones is free: an implementation is checked for covering, not for the same rectangles.
 - `line_choice` is the old name of `choice` and is still read.
 
 ## Using it

@@ -4,6 +4,7 @@ function check(G) {
     const bad = [];
     function is(what, got, want) { const a = JSON.stringify(got), b = JSON.stringify(want); if (a !== b) bad.push(what + ": " + a + ", not " + b); }
     function app(key, id, page, x, y) { return { key: key, kind: "app", id: id, page: page, x: x, y: y, w: 1, h: 1 }; }
+    function three0() { return [app("t1", "a", 0, 0, 0), app("t2", "b", 1, 0, 0), app("t3", "c", 2, 0, 0)]; }
     function spots(items) { const out = []; for (let i = 0; i < items.length; i++) { const t = items[i]; out.push(t.key + "@" + t.page + "," + t.x + "," + t.y + " " + t.w + "x" + t.h); } return out.join(" "); }
     // No two tiles share a cell and none hangs over the edge
     function sound(what, items, columns, rows) {
@@ -106,6 +107,23 @@ function check(G) {
     const pushed = G.step(low, "t3", 1, 0, 4, 1);
     is("a move is", spots(G.carry(saved, low, pushed)), spots(pushed));
     is("and back on the large one", spots(G.fit(G.carry(saved, low, noted), 8, 4)), spots(wide));
+    // Only to another page, in the same cell: that is a move as well
+    const pair = [app("t1", "a", 0, 0, 0), app("t2", "b", 1, 1, 0)];
+    is("to the page before, same cell", spots(G.carry(pair, pair, G.settle(pair, "t2", 0, 1, 0, 1, 1, 4, 3))), "t1@0,0,0 1x1 t2@0,1,0 1x1");
+    const both = [app("t1", "a", 0, 0, 0), app("t2", "b", 1, 0, 0)];
+    is("two pages swapped", spots(G.carry(both, both, [app("t1", "a", 1, 0, 0), app("t2", "b", 0, 0, 0)])), "t1@1,0,0 1x1 t2@0,0,0 1x1");
+    is("a page that closes is no move", spots(G.carry(three0(), three0(), G.remove(three0(), "t2"))), "t1@0,0,0 1x1 t3@2,0,0 1x1");
+    // More than there is room for: what doesn't show is neither lost nor taken for something new
+    const crowd = G.clean(Array.from({ length: 22 }, (_, n) => app("t" + (n + 1), "app" + (n + 1), 0, n % 8, Math.floor(n / 8))));
+    const few = G.fit(crowd, 1, 1);
+    is("twenty pages of one", few.length, 20);
+    const swapped = G.rekey(crowd, few, G.add(G.remove(few, "t3"), { kind: "app", id: "new", w: 1, h: 1 }, 1, 1, 0));
+    const left = G.carry(crowd, few, swapped).map(t => t.id);
+    is("a new one takes nobody's place", [left.length, left.indexOf("app21") >= 0, left.indexOf("app22") >= 0, left.indexOf("new") >= 0, left.indexOf("app3")], [22, true, true, true, -1]);
+    const crowd2 = G.clean(Array.from({ length: 42 }, (_, n) => app("t" + (n + 1), "app" + (n + 1), 0, n % 8, Math.floor(n / 8))));
+    const few2 = G.fit(crowd2, 2, 1), turned = G.carry(crowd2, few2, G.settle(few2, "t1", 0, 1, 0, 1, 1, 2, 1)).map(t => t.id);
+    is("and a move keeps those that don't show", [few2.length, turned.length, turned.indexOf("app41") >= 0, turned.indexOf("app42") >= 0], [40, 42, true, true]);
+
     const full = G.clean([app("t1", "a", 0, 0, 0)].concat(Array.from({ length: 30 }, (_, n) => app("t" + (n + 2), "x" + n, 0, n % 8, 1 + Math.floor(n / 8)))));
     is("one without room here stays in the list", G.carry(full, G.fit(full, 1, 1), G.fit(full, 1, 1)).length, 31);
 

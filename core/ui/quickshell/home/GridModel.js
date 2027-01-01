@@ -260,17 +260,34 @@ function fit(list, columns, rows) {
 }
 function tidy(list, columns, rows) { return fit(clean(list), columns, rows); }
 
+// A new tile gets its key from what shows here; one that had no room here may have that key already.
+function rekey(saved, shown, after) {
+    const out = copyAll(after);
+    for (let i = 0; i < out.length; i++)
+        if (!find(shown, out[i].key) && find(saved, out[i].key)) out[i].key = nextKey(saved.concat(out));
+    return out;
+}
+
 // What to save after a change. `saved` is how it was arranged, `shown` how that looked here, `after` what it is now.
 // A smaller screen shows a fitted copy; as long as nobody moved or resized a tile on it, the places of old are kept.
 function carry(saved, shown, after) {
     const was = closeGaps(shown), now = closeGaps(after);
-    // Pages move up when one empties: only the order of the pages that are left counts
-    const page = {};
+    // What had no room here isn't in `after` at all
+    const unseen = saved.filter(t => !find(shown, t.key) && !find(after, t.key));
+    // Pages move up when one empties. So each old page must have become one page of its own, in the same order;
+    // anything else is somebody moving a tile, if only to the same cell of another page
+    const page = [];
     for (let i = 0; i < now.length; i++) {
         const a = now[i], b = find(was, a.key);
         if (!b) continue;
-        if (a.x !== b.x || a.y !== b.y || a.w !== b.w || a.h !== b.h || (page[b.page] !== undefined && page[b.page] !== a.page)) return after;
+        if (a.x !== b.x || a.y !== b.y || a.w !== b.w || a.h !== b.h || (page[b.page] !== undefined && page[b.page] !== a.page)) return after.concat(copyAll(unseen));
         page[b.page] = a.page;
+    }
+    let last = -1;
+    for (let p = 0; p < page.length; p++) {
+        if (page[p] === undefined) continue;
+        if (page[p] <= last) return after.concat(copyAll(unseen));
+        last = page[p];
     }
     const out = [];
     for (let i = 0; i < saved.length; i++) {

@@ -30,13 +30,22 @@ impl PartLimits {
         min_w: 320,
         min_h: 400,
     };
+
+    /// For a screen that may be either: a phone, or a monitor that was turned.
+    pub const fn for_screen(w: u32, h: u32) -> Self {
+        if h > w {
+            Self::PHONE
+        } else {
+            Self::DESKTOP
+        }
+    }
 }
 
 /// Smaller than this each way is a spot; thinner than `LINE` right across the screen is a line.
 const SPOT: u32 = 48;
 const LINE: u32 = 40;
-/// Marks beyond this are ignored: no screen needs them, and the search grows with the number.
-const MAX_ZONES: usize = 400;
+/// More marks than this are merged, outwards, so that all of them stay covered: see `merged`.
+pub const MAX_ZONES: usize = 256;
 const MAX_PX: f64 = 32_767.0;
 const FALLBACK_OUTPUTS: [&str; 3] = ["primary", "default", "*"];
 
@@ -92,6 +101,30 @@ impl DisplayDamage {
         self.insets.is_zero() && self.zones.is_empty()
     }
 
+    fn merged_zones(&self, w: u32, h: u32) -> Vec<DamagedZone> {
+        let (w, h) = self.marked_on.unwrap_or((w, h));
+        let areas = self
+            .zones
+            .iter()
+            .map(|z| Area {
+                x0: z.x.min(w),
+                y0: z.y.min(h),
+                x1: z.x.saturating_add(z.w).min(w),
+                y1: z.y.saturating_add(z.h).min(h),
+            })
+            .filter(|z| z.x1 > z.x0 && z.y1 > z.y0)
+            .collect();
+        merged(areas, w, h)
+            .into_iter()
+            .map(|a| DamagedZone {
+                x: a.x0,
+                y: a.y0,
+                w: a.w(),
+                h: a.h(),
+            })
+            .collect()
+    }
+
     /// The part of a `w` by `h` screen to live in, and what is broken inside it.
     ///
     /// Only what is marked should be lost. So a piece is cut off when that gives up less than a tenth of the screen
@@ -134,7 +167,6 @@ impl DisplayDamage {
         let zones: Vec<Area> = self
             .zones
             .iter()
-            .take(MAX_ZONES)
             .map(|z| Area {
                 x0: low(z.x, mw, w),
                 y0: low(z.y, mh, h),
@@ -143,6 +175,7 @@ impl DisplayDamage {
             })
             .filter(|z| z.x1 > z.x0 && z.y1 > z.y0)
             .collect();
+        let zones = merged(zones, w, h);
         let Some((best, kept)) = go_round(base, &zones, (w, h), self.choice, limits) else {
             return too_little;
         };
@@ -254,6 +287,72 @@ impl Area {
     fn rect(self) -> ScreenRect {
         let at = |v: u32| i32::try_from(v).unwrap_or(i32::MAX);
         ScreenRect::new(at(self.x0), at(self.y0), self.w(), self.h())
+    }
+}
+
+/// At most `MAX_ZONES` rectangles that cover everything in `zones`. A few stay exactly as they are; many are put on a
+/// grid, a coarser one until they fit, and a cell with anything broken in it counts as broken.
+fn merged(zones: Vec<Area>, w: u32, h: u32) -> Vec<Area> {
+    if zones.len() <= MAX_ZONES {
+        return zones;
+    }
+    let mut cell = 8;
+    loop {
+        let (across, down) = (w.div_ceil(cell) as usize, h.div_ceil(cell) as usize);
+        // Each zone is noted at its corners only, and summed up once: the time doesn't grow with their size
+        let mut marks = vec![0i32; (across + 1) * (down + 1)];
+        for z in &zones {
+            let (x0, y0) = ((z.x0 / cell) as usize, (z.y0 / cell) as usize);
+            let (x1, y1) = (z.x1.div_ceil(cell) as usize, z.y1.div_ceil(cell) as usize);
+            for (x, y, n) in [(x0, y0, 1), (x1, y0, -1), (x0, y1, -1), (x1, y1, 1)] {
+                marks[y * (across + 1) + x] += n;
+            }
+        }
+        for y in 0..=down {
+            for x in 0..=across {
+                let at = y * (across + 1) + x;
+                let left = if x > 0 { marks[at - 1] } else { 0 };
+                let above = if y > 0 { marks[at - across - 1] } else { 0 };
+                let both = if x > 0 && y > 0 { marks[at - across - 2] } else { 0 };
+                marks[at] += left + above - both;
+            }
+        }
+        let mut out: Vec<Area> = Vec::new();
+        let mut row_before: Vec<(usize, usize)> = Vec::new();
+        for y in 0..down {
+            let row = &marks[y * (across + 1)..][..across];
+            let mut runs = Vec::new();
+            let mut x = 0;
+            while x < across {
+                let from = x;
+                while x < across && row[x] > 0 {
+                    x += 1;
+                }
+                if x > from {
+                    runs.push((from, x));
+                }
+                x += 1;
+            }
+            let bottom = ((y as u32 + 1) * cell).min(h);
+            if !runs.is_empty() && runs == row_before {
+                let n = out.len();
+                for z in &mut out[n - runs.len()..] {
+                    z.y1 = bottom;
+                }
+            } else {
+                out.extend(runs.iter().map(|&(a, b)| Area {
+                    x0: a as u32 * cell,
+                    y0: y as u32 * cell,
+                    x1: (b as u32 * cell).min(w),
+                    y1: bottom,
+                }));
+            }
+            row_before = runs;
+        }
+        if out.len() <= MAX_ZONES {
+            return out;
+        }
+        cell *= 2;
     }
 }
 
@@ -499,7 +598,12 @@ impl ScreenDamageFile {
         let listed = root.get("displays").map_or(&[][..], Json::items);
         for entry in listed {
             if let Some(name) = entry.get("output").and_then(Json::as_str) {
-                if is_output(name) && !displays.iter().any(|d| d.output == name) {
+                // Only there for a trial: nothing is kept for this screen yet, and older margins still count
+                let only_trying = entry.get("only_trying").and_then(Json::as_bool) == Some(true);
+                if is_output(name)
+                    && !only_trying
+                    && !displays.iter().any(|d| d.output == name)
+                {
                     displays.push(read_display(name, entry));
                 }
             }
@@ -548,7 +652,9 @@ impl ScreenDamageFile {
         if !is_output(&damage.output) {
             return Err(format!("invalid display name: {}", damage.output));
         }
-        damage.zones.truncate(MAX_ZONES);
+        if damage.zones.len() > MAX_ZONES {
+            damage.zones = damage.merged_zones(w, h);
+        }
         damage.marked_on = damage.marked_on.or(Some((w, h)));
         let part = damage.good_part(w, h, limits);
         self.root.set("version", Json::num(2));
@@ -654,7 +760,6 @@ fn read_display(output: &str, entry: &Json) -> DisplayDamage {
         })
         // Also drops the `{"edge": "left", "px": 150}` form, which repeats the margins
         .filter(|z| z.w > 0 && z.h > 0)
-        .take(MAX_ZONES)
         .collect();
     let size = entry.get("marked_on");
     let (mw, mh) = (
@@ -915,6 +1020,46 @@ mod tests {
         assert!(file.set(DisplayDamage::new("../x"), 800, 600, PartLimits::DESKTOP).is_err());
     }
 
+    /// Every mark stays covered however many there are, and no more than `MAX_ZONES` rectangles come out.
+    #[test]
+    fn very_many_marks_are_merged_outwards() {
+        let screen = (1920, 1080);
+        for (count, size) in [(257u32, 3u32), (2_000, 9), (20_000, 2)] {
+            let mut seed = count;
+            let mut next = |below: u32| {
+                seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+                (seed >> 8) % below
+            };
+            // In the left third, so that there is a good part
+            let marks: Vec<[u32; 4]> = (0..count).map(|_| [next(600), next(1070), size, size]).collect();
+            let d = damage(&marks);
+            let out = merged(d.zones.iter().map(|z| Area { x0: z.x, y0: z.y, x1: z.x + z.w, y1: z.y + z.h }).collect(), screen.0, screen.1);
+            assert!(!out.is_empty() && out.len() <= MAX_ZONES, "{count}: {}", out.len());
+            // Corners and middle of each mark
+            for m in &marks {
+                for (x, y) in [(m[0], m[1]), (m[0] + size - 1, m[1] + size - 1), (m[0] + size / 2, m[1])] {
+                    assert!(out.iter().any(|o| x >= o.x0 && x < o.x1 && y >= o.y0 && y < o.y1), "{count}: {x},{y}");
+                }
+            }
+            let part = d.good_part(screen.0, screen.1, PartLimits::DESKTOP);
+            assert!(part.kept.len() <= MAX_ZONES && part.rect.w >= 320);
+            let mut file = ScreenDamageFile::default();
+            file.set(d, screen.0, screen.1, PartLimits::DESKTOP).unwrap();
+            assert!(file.displays()[0].zones.len() <= MAX_ZONES);
+        }
+    }
+
+    #[test]
+    fn a_trial_alone_keeps_older_margins() {
+        let raw = r#"{"displays":[{"output":"eDP-1","only_trying":true,"trying":{"until":9,"dead_zones":[]}}],
+            "monitors":{"eDP-1":{"left":150}}}"#;
+        let file = ScreenDamageFile::from_json(raw).unwrap();
+        assert_eq!(file.good_part("eDP-1", 1536, 960, PartLimits::DESKTOP).insets.left, 150);
+        assert!(file.to_json().contains("only_trying"));
+        assert_eq!(PartLimits::for_screen(1080, 1920), PartLimits::PHONE);
+        assert_eq!(PartLimits::for_screen(1920, 1080), PartLimits::DESKTOP);
+    }
+
     #[test]
     fn windows_names_are_kept() {
         let raw = r#"{"monitors":{"\\\\.\\DISPLAY1":{"left":150},"\\\\.\\..\\x":{"left":9}}}"#;
@@ -936,8 +1081,5 @@ mod tests {
         let file = ScreenDamageFile::from_json(raw).unwrap();
         assert!(file.good_part("a", 1920, 1080, PartLimits::DESKTOP).clamped);
         assert!(!file.good_part("a", 0, 0, PartLimits::DESKTOP).clamped);
-        let many: Vec<[u32; 4]> = (0..2000).map(|i| [(i % 50) * 30, (i / 50) * 20, 9, 9]).collect();
-        let part = damage(&many).good_part(1920, 1080, PartLimits::DESKTOP);
-        assert!(part.rect.w >= 320 && part.rect.h >= 240);
     }
 }

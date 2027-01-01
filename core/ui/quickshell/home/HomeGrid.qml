@@ -151,7 +151,7 @@ FocusScope {
     // `saved` says what goes into the file, where that isn't worked out from the change
     function keep(list, dock, saved) {
         if (list === null || dock === null) return false;
-        const now = Rules.closeGaps(list);
+        const now = Rules.rekey(grid.saved, grid.items, Rules.closeGaps(list));
         grid.saved = saved !== undefined ? saved : grid.changed ? Rules.carry(grid.saved, grid.items, now) : now;
         grid.items = now;
         if (dock !== undefined) grid.dock = dock;
