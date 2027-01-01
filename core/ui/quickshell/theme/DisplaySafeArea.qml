@@ -64,13 +64,13 @@ Singleton {
     readonly property bool compositorPlacesBars: sa.session !== ""
     function enforced(screenName) {
         const _rev = sa.revision, key = String(screenName || ""), marked = sa.displays[key];
-        return (!!marked && marked.applied_by === "system") || (!!cut.item && cut.item.names.indexOf(key) >= 0);
+        return (!!marked && marked.applied_by === "system") || (!!cut.item && cut.item.names.indexOf(key) >= 0) || (Theme.phone && sa.cutOff !== null);
     }
     function barInsetsFor(screenName, screenW, screenH) {
         const i = sa.insetsFor(screenName, screenW, screenH);
         return sa.compositorPlacesBars ? { top: 0, bottom: 0, left: 0, right: 0, blackout_mask: i.blackout_mask } : i;
     }
-    LazyLoader { id: cut; active: sa.session.indexOf("osmund_wm_") === 0; source: "CutScreens.qml" }
+    LazyLoader { id: cut; active: sa.onOsmundWm && !Theme.phone; source: "CutScreens.qml" }
 
     // What is black inside a monitor, and the margins that are. Nothing where the compositor does it, or where only an
     // older program's margins are known
@@ -117,6 +117,25 @@ Singleton {
     // leaves too little to use, means the whole screen.
     readonly property int screenW: Quickshell.screens.length ? Quickshell.screens[0].width : 480
     readonly property int screenH: Quickshell.screens.length ? Quickshell.screens[0].height : 1040
+    // osmund-wm made the screen only the good part of the panel: { goodPart, panel }. Marks are always on the panel
+    property var cutOff: null
+    readonly property int panelW: sa.cutOff ? sa.cutOff.panel.width : sa.screenW
+    readonly property int panelH: sa.cutOff ? sa.cutOff.panel.height : sa.screenH
+    readonly property bool onOsmundWm: sa.session.indexOf("osmund_wm_") === 0
+    function _cutIs(line) {
+        try {
+            const all = JSON.parse(line), c = all[sa.screenName], r = c && c.goodPart, p = c && c.panel;
+            sa.cutOff = r && p && r.width > 0 && r.height > 0 && p.width > 0 && p.height > 0 ? c : null;
+        } catch (e) {}
+    }
+    Process {
+        id: watchCut
+        running: Theme.phone && sa.onOsmundWm
+        command: ["osmund-mobile", "safe-area", "cut", "--watch"]
+        stdout: SplitParser { onRead: line => sa._cutIs(line) }
+        onExited: again.restart()
+    }
+    Timer { id: again; interval: 2000; onTriggered: if (Theme.phone && sa.onOsmundWm) watchCut.running = true }
     property var _root: ({})           // the file, so what others keep in it stays
     property var saved: ({ enabled: false, insets: {}, dead_zones: [], choice: "clear", touch_works: false })
     property var trying: null          // being tried out, not kept yet
@@ -141,20 +160,23 @@ Singleton {
 
     // What is broken inside a clear area is black (`patches`), and everything else of the screen stays in use. With
     // `reach`, or when a patch lies where pages have their header or their buttons, it is a part without it
-    function measure(area, reach, tall) {
-        const whole = { x: 0, y: 0, width: sa.screenW, height: sa.screenH, insets: { top: 0, bottom: 0, left: 0, right: 0 }, kept: [], clamped: false };
+    function measure(area, reach, tall) { const p = sa._onPanel(area, reach, tall); return sa.cutOff ? GesturePhysics.withinCut(p, sa.cutOff.goodPart) : p; }
+    function _onPanel(area, reach, tall) {
+        const whole = { x: 0, y: 0, width: sa.panelW, height: sa.panelH, insets: { top: 0, bottom: 0, left: 0, right: 0 }, kept: [], clamped: false };
         if (!area.enabled) return whole;
-        const fitted = GesturePhysics.fittedTo(sa.screenW, sa.screenH, area);
-        let p = fitted ? GesturePhysics.computeHealthyViewport(sa.screenW, sa.screenH, fitted) : { clamped: true };
+        const fitted = GesturePhysics.fittedTo(sa.panelW, sa.panelH, area);
+        let p = fitted ? GesturePhysics.computeHealthyViewport(sa.panelW, sa.panelH, fitted) : { clamped: true };
         const onBars = k => k.round.y < p.y + Theme.phoneBarH + 64 || k.round.y + k.round.height > p.y + p.height - Theme.phoneNavH - 72;
         // In a low part pages are laid out another way, with buttons at the top too
         const from = tall > 0 && p.height >= 760 ? p.y + p.height - tall : 0, near = k => k.round.y + k.round.height > from;
         const asks = reach && p.kept.some(k => near(k) && (k.kind === "patch" || (reach === "spot" && k.kind === "spot"))) ? reach : "";
         const want = asks || (!p.clamped && p.kept.some(k => k.kind === "patch" && onBars(k)) ? "patch" : "");
         if (!p.clamped && want !== "" && p.kept.some(k => k.kind === "patch" || k.kind === "spot")) {
-            const q = GesturePhysics.computeHealthyViewport(sa.screenW, sa.screenH, Object.assign({}, fitted, { reach: want }));
-            const less = q.clamped && want === "spot" ? GesturePhysics.computeHealthyViewport(sa.screenW, sa.screenH, Object.assign({}, fitted, { reach: "patch" })) : q;
+            const q = GesturePhysics.computeHealthyViewport(sa.panelW, sa.panelH, Object.assign({}, fitted, { reach: want }));
+            const less = q.clamped && want === "spot" ? GesturePhysics.computeHealthyViewport(sa.panelW, sa.panelH, Object.assign({}, fitted, { reach: "patch" })) : q;
             if (!less.clamped) p = less;
+            // No part without it: a button may lie under it, and has to work all the same
+            else if (asks !== "") p = Object.assign({}, p, { through: true });
         }
         return p.clamped ? Object.assign(whole, { clamped: true }) : p;
     }
@@ -204,19 +226,19 @@ Singleton {
     function flip() {
         sa.trying = null;
         const n = Object.assign({}, sa.saved, { enabled: !sa.saved.enabled });
-        if (n.enabled && n.dead_zones.length === 0 && !sa._some(n.insets)) n.dead_zones = [{ x: 0, y: Math.round(sa.screenH / 2), width: sa.screenW, height: sa.screenH - Math.round(sa.screenH / 2) }];
+        if (n.enabled && n.dead_zones.length === 0 && !sa._some(n.insets)) n.dead_zones = [{ x: 0, y: Math.round(sa.panelH / 2), width: sa.panelW, height: sa.panelH - Math.round(sa.panelH / 2) }];
         sa.keep(n);
     }
     function _some(insets) { return insets.top > 0 || insets.bottom > 0 || insets.left > 0 || insets.right > 0; }
     function keep(area) {
-        area = Object.assign({}, area, { applied_by: undefined, line_choice: undefined, output: sa.screenName || "DSI-1", marked_on: area.marked_on || { width: sa.screenW, height: sa.screenH } });
+        area = Object.assign({}, area, { applied_by: undefined, line_choice: undefined, output: sa.screenName || "DSI-1", marked_on: area.marked_on || { width: sa.panelW, height: sa.panelH } });
         sa.saved = area;
         const root = Object.assign({}, sa._root, { version: 2 }), all = Array.isArray(root.displays) ? root.displays.slice() : [], at = sa._mine(all);
         const kept = Object.assign({ mask_oled_black: true }, at >= 0 ? all[at] : {}, area);
         if (at >= 0) all[at] = kept; else all.push(kept);
         root.displays = all;
         // The margins that follow from it, for programs that know nothing else
-        const i = sa.measure(area).insets, margins = Object.assign({}, root.monitors && typeof root.monitors === "object" ? root.monitors : {});
+        const i = sa._onPanel(area).insets, margins = Object.assign({}, root.monitors && typeof root.monitors === "object" ? root.monitors : {});
         if (sa._some(i)) margins[area.output] = { top: i.top, bottom: i.bottom, left: i.left, right: i.right, blackout_mask: kept.mask_oled_black };
         else delete margins[area.output];
         root.monitors = margins;
