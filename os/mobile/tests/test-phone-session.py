@@ -218,6 +218,10 @@ def test_taps():
     assert run(tap(900)[0], (0.1, (down, 1400), done), (0.2, (finger, -1), done))[-1] is False, "a swipe is no tap"
     assert run(*tap(1500), (1, (finger, 6), done), (1.1, (finger, -1), done))[-1] is True, "the same place is not said again"
     assert not any(run(tap(900)[0], (0.05, (slot, 1), (finger, 6), done), (0.1, (finger, -1), done), (0.15, (slot, 0), (finger, -1), done))), "two fingers are no tap"
+    # Every finger that lands counts, tap or not: the assistant stops for any of them
+    taps = keys.Taps()
+    taps.feed(b"".join(struct.pack(keys.EVENT_FMT, 0, 0, 3, *e) for e in ((finger, 5), (slot, 1), (finger, 6), (finger, -1))), 0)
+    assert taps.landed == 2
 
 
 

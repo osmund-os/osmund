@@ -11,10 +11,12 @@ Rectangle {
     color: Theme.c.surface
     Accessible.ignored: true
     Rectangle { x: 14; anchors.verticalCenter: parent.verticalCenter; width: 10; height: 10; radius: 5; color: bar.yours ? Theme.c.green : Theme.c.cyan }
-    // Left of the camera hole
+    readonly property int takeW: bar.width < 420 ? 96 : 118
+    readonly property int stopW: bar.width < 420 ? 68 : 90
+    // Left of the camera hole, which only a whole screen has
     Text {
         x: 32
-        width: 186
+        width: DisplaySafeArea.top === 0 && bar.width > 420 ? Math.round(bar.width / 2) - 54 : take.x - 40
         anchors.verticalCenter: parent.verticalCenter
         text: !bar.assist ? "" : bar.yours ? bar.assist.yours : bar.assist.sign
         textFormat: Text.PlainText
@@ -43,6 +45,6 @@ Rectangle {
         Text { anchors.centerIn: parent; text: press.text; color: Theme.onColor(press.fill); font.family: Theme.font; font.pixelSize: Theme.textMd; font.weight: Font.Bold }
         MouseArea { id: ma; anchors.fill: parent; onPressed: press.pressed() }
     }
-    Press { key: "assistant-take"; x: 262; width: 118; text: bar.yours ? "Carry on" : "Take over"; fill: bar.yours ? Theme.c.green : Theme.c.cyan; onPressed: if (bar.yours) bar.assist.carryOn(); else bar.assist.takeOver() }
-    Press { key: "assistant-bar-stop"; x: 384; width: 90; text: "Stop"; fill: Theme.c.red; onPressed: bar.assist.stop() }
+    Press { id: take; key: "assistant-take"; x: stop.x - width - 4; width: bar.takeW; text: bar.yours ? "Carry on" : "Take over"; fill: bar.yours ? Theme.c.green : Theme.c.cyan; onPressed: if (bar.yours) bar.assist.carryOn(); else bar.assist.takeOver() }
+    Press { id: stop; key: "assistant-bar-stop"; x: bar.width - width - 6; width: bar.stopW; text: "Stop"; fill: Theme.c.red; onPressed: bar.assist.stop() }
 }

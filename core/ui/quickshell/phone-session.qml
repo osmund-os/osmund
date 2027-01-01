@@ -174,14 +174,16 @@ ShellRoot {
     readonly property bool sheetShown: root.assistOpen && !root.dark && (!root.assistWorking || root.assistCard)
     readonly property bool signShown: root.assistBusy && !root.sheetShown && !root.dark && !root.assistUsing
     readonly property bool usingShown: root.assistUsing && !root.sheetShown && !root.dark && !root.locked
-    // What of ours lies over an app now. The assistant paints it over in pictures and doesn't tap there
-    function covers(w, h) {
-        const all = [];
-        if (root.keysShown) all.push([0, h - keys.implicitHeight, w, keys.implicitHeight]);
-        if (root.hudText !== "") all.push([(w - 400) / 2, 56, 400, 72]);
-        if (root.volumeBar !== "") all.push([w - 78, 300, 64, 300]);
-        if (root.ringCard) all.push([(w - 456) / 2, 56, 456, 136]);
-        if (root.sheet !== null || root.volumeAll) all.push([0, 0, w, h]);
+    // What of ours lies over an app now, on the whole screen. The assistant paints it over in pictures and doesn't tap
+    // there. So too with what is kept black of a broken screen
+    function covers() {
+        const a = DisplaySafeArea, w = a.partW, all = a.part.kept.map(k => [k.x, k.y, k.width, k.height]);
+        const add = (x, y, wide, tall) => all.push([a.left + x, a.top + y, wide, tall]);
+        if (root.keysShown) add(0, a.partH - Theme.phoneNavH - root.pageLift - keys.implicitHeight, w, keys.implicitHeight);
+        if (root.hudText !== "") add(0, a.clearOf(0, 56, w, 72), w, 72);
+        if (root.volumeBar !== "") add(w - 78, a.clearOf(w - 78, a.low ? Math.round((a.partH - 300) / 2) : 300, 64, 300), 64, 300);
+        if (root.ringCard) add(0, a.clearOf(0, 56, w, 136), w, 136);
+        if (root.sheet !== null || root.volumeAll) add(0, 0, w, a.partH);
         return all;
     }
     Timer { id: assistAway; interval: 8000; onTriggered: if (root.locked && !root.assistBusy) root.closeAssist() }
@@ -194,7 +196,7 @@ ShellRoot {
             const a = root.openApps.find(a => a.front);
             return JSON.stringify({
                 locked: root.locked, panel: root.panel, page: root.panel === "settings" ? settingsPanel.page : "",
-                app: a ? a.id : 0, app_name: a ? String(a.title || a.app) : "", sheet: root.sheetShown, covers: root.covers(home.width, home.height),
+                app: a ? a.id : 0, app_name: a ? String(a.title || a.app) : "", sheet: root.sheetShown, covers: root.covers(),
                 busy: root.callPhase === "incoming" ? "ringing" : root.callPhase !== "" ? "call" : root.ringing ? "ring" : ""
             });
         }
@@ -705,7 +707,7 @@ ShellRoot {
         model: ["left", "right"]
         PanelWindow {
             required property string modelData
-            visible: Theme.phoneGestures && !root.locked && !root.dark && (root.panel !== "" || root.appInFront) && (modelData === "left" || !Theme.phoneIos)
+            visible: Theme.phoneGestures && !root.locked && !root.dark && (!root.assistUsing || root.assistYours) && (root.panel !== "" || root.appInFront) && (modelData === "left" || !Theme.phoneIos)
             anchors { top: true; bottom: true; left: modelData === "left"; right: modelData === "right" }
             margins { top: DisplaySafeArea.top + Theme.phoneBarH; bottom: DisplaySafeArea.bottom + Theme.phoneNavH; left: DisplaySafeArea.left; right: DisplaySafeArea.right }
             implicitWidth: 14
@@ -984,10 +986,12 @@ ShellRoot {
         }
     }
 
-    // While it uses an app: a bar where the status bar was, and a frame around the app that touches go through
+    // While it uses an app: a bar where the status bar was, and a frame around the app that touches go through. Both
+    // in the good part of the screen, as Stop has to be seen and pressed
     PanelWindow {
         visible: root.usingShown
         anchors { top: true; left: true; right: true }
+        margins { top: DisplaySafeArea.top + DisplaySafeArea.clearOf(0, 0, DisplaySafeArea.partW, Theme.phoneBarH); left: DisplaySafeArea.left; right: DisplaySafeArea.right }
         implicitHeight: Theme.phoneBarH
         exclusionMode: ExclusionMode.Ignore
         WlrLayershell.namespace: "osmund-phone-assistant-bar"
@@ -999,10 +1003,14 @@ ShellRoot {
         model: ["top", "bottom", "left", "right"]
         PanelWindow {
             required property string modelData
-            readonly property bool flat: modelData === "top" || modelData === "bottom"
             visible: root.usingShown
             anchors { top: modelData !== "bottom"; bottom: modelData !== "top"; left: modelData !== "right"; right: modelData !== "left" }
-            margins { top: modelData === "bottom" ? 0 : Theme.phoneBarH; bottom: modelData === "top" ? 0 : Theme.phoneNavH }
+            margins {
+                top: modelData === "bottom" ? 0 : DisplaySafeArea.top + Theme.phoneBarH
+                bottom: modelData === "top" ? 0 : DisplaySafeArea.bottom + Theme.phoneNavH
+                left: modelData === "right" ? 0 : DisplaySafeArea.left
+                right: modelData === "left" ? 0 : DisplaySafeArea.right
+            }
             implicitWidth: 4
             implicitHeight: 4
             exclusionMode: ExclusionMode.Ignore

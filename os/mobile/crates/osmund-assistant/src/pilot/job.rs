@@ -52,6 +52,9 @@ struct Job<'a> {
     cards: u32,
     /// Time that was the person's and not ours
     theirs: Duration,
+    /// Where the touchscreen's reader says that a finger landed, and what it said last
+    finger: PathBuf,
+    fingers: Vec<u8>,
 }
 
 /// Why the rest of what was wanted is left.
@@ -115,7 +118,11 @@ pub(super) fn run(request: &str, t: &Tools) -> Result<End> {
         deeds: 0,
         cards: 0,
         theirs: Duration::ZERO,
+        finger: std::env::var_os("OSMUND_TOUCHED")
+            .map_or_else(|| "/run/osmund/touched".into(), PathBuf::from),
+        fingers: Vec::new(),
     };
+    job.felt();
     let began = Instant::now();
     let r = job.go(brain.as_mut(), pictures, began);
     let s = brain.spent();
@@ -266,7 +273,7 @@ impl Job<'_> {
                         if !back {
                             return Err(Problem(STOPPED.into()));
                         }
-                        let _ = self.glass.touched();
+                        let _ = (self.glass.touched(), self.felt());
                         o.words = "The user had the phone for a moment and gave it back. The screen is as it is now".into();
                         // What they did there is not ours to show or to count on
                         self.searching = false;
@@ -667,13 +674,24 @@ impl Job<'_> {
         if self.t.host.wants_it() {
             return Err(Halt::Theirs("You have the phone".into()));
         }
-        if self.glass.touched().map_err(|e| Halt::Over(broken(&e)))? {
+        // Two ways to know of a finger: the compositor, which tells of every use, and the program that reads the
+        // touchscreen itself
+        let felt = self.felt();
+        if self.glass.touched().map_err(|e| Halt::Over(broken(&e)))? || felt {
             return Err(Halt::Theirs("You touched the screen, so I stopped".into()));
         }
         match self.whereabouts() {
             Ok(_) => Ok(()),
             Err(e) => Err(Halt::Over(e)),
         }
+    }
+
+    /// Whether the touchscreen's own reader told of a finger since this was last asked.
+    fn felt(&mut self) -> bool {
+        let now = std::fs::read(&self.finger).unwrap_or_default();
+        let new = now != self.fingers && !now.is_empty();
+        self.fingers = now;
+        new
     }
 
     fn clear(&mut self, deed: Deed) -> Go<Cleared> {
@@ -720,7 +738,7 @@ impl Job<'_> {
         if asked {
             self.theirs += since.elapsed();
             // Answering was a touch too
-            let _ = self.glass.touched();
+            let _ = (self.glass.touched(), self.felt());
         }
         match r {
             Err(_) if self.t.work.stopped() => Err(Halt::Over(Problem(STOPPED.into()))),

@@ -474,6 +474,10 @@ impl Phone {
             ("GDK_BACKEND", "wayland".into()),
             ("GSETTINGS_BACKEND", "memory".into()),
             ("MOZ_ENABLE_WAYLAND", "1".into()),
+            (
+                "OSMUND_TOUCHED",
+                root.join("run/touched").display().to_string(),
+            ),
             ("OSMUND_HELPERS", root.join("lib").display().to_string()),
             ("OSMUND_ASSISTANT_API", format!("http://127.0.0.1:{api}")),
         ]
@@ -673,7 +677,13 @@ impl Phone {
     fn real_shell(&mut self, set: &Value) {
         let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../..");
         let at = self.root.join("core");
-        assert!(Command::new("cp").args(["-r", "--"]).arg(repo.join("core")).arg(&at).status().unwrap().success());
+        assert!(Command::new("cp")
+            .args(["-r", "--"])
+            .arg(repo.join("core"))
+            .arg(&at)
+            .status()
+            .unwrap()
+            .success());
         let mut todo = vec![at.join("ui/quickshell")];
         while let Some(d) = todo.pop() {
             for e in fs::read_dir(d).unwrap().flatten() {
@@ -690,16 +700,31 @@ impl Phone {
         for (k, v) in set.as_object().unwrap() {
             s[k] = v.clone();
         }
-        fs::write(self.root.join("home/.config/osmund/assistant.json"), s.to_string()).unwrap();
-        fs::write(self.root.join("home/.config/osmund/assistant.key"), "sk-ant-test\n").unwrap();
+        fs::write(
+            self.root.join("home/.config/osmund/assistant.json"),
+            s.to_string(),
+        )
+        .unwrap();
+        fs::write(
+            self.root.join("home/.config/osmund/assistant.key"),
+            "sk-ant-test\n",
+        )
+        .unwrap();
         let _ = fs::remove_file(self.root.join("run/osmund-shell/default.path"));
         // What phone-apps tells the shell
         let (sock, list) = (self.sock(), self.root.join("run/apps.json"));
         thread::spawn(move || loop {
             let (pid, title) = tree_front(&sock);
-            let apps = if pid == 0 { json!([]) } else { json!([{"id": pid, "app": "firefox", "title": title, "front": true, "terminal": false, "frozen": false, "busy": "", "shot": ""}]) };
+            let apps = if pid == 0 {
+                json!([])
+            } else {
+                json!([{"id": pid, "app": "firefox", "title": title, "front": true, "terminal": false, "frozen": false, "busy": "", "shot": ""}])
+            };
             let new = list.with_extension("new");
-            if fs::write(&new, json!({"apps": apps}).to_string()).and_then(|()| fs::rename(&new, &list)).is_err() {
+            if fs::write(&new, json!({"apps": apps}).to_string())
+                .and_then(|()| fs::rename(&new, &list))
+                .is_err()
+            {
                 return;
             }
             sleep(Duration::from_millis(200));
@@ -708,25 +733,39 @@ impl Phone {
             ("OSMUND_FORM", "phone".to_string()),
             ("OSMUND_PHONE_VIEW", "home".into()),
             ("OSMUND_SHELL_DISPLAY", "direct".into()),
-            ("OSMUND_BRAND_DIR", repo.join("core/brand").display().to_string()),
+            (
+                "OSMUND_BRAND_DIR",
+                repo.join("core/brand").display().to_string(),
+            ),
             ("OSMUND_TELEPHONY_HELPER", "/bin/false".into()),
             ("OSMUND_CLOCK_HELPER", "/bin/false".into()),
             ("OSMUND_TEXT_HELPER", "/bin/false".into()),
             ("OSMUND_KEYBOARD_HELPER", "/bin/false".into()),
-            ("OSMUND_ASSISTANT_HELPER", env!("CARGO_BIN_EXE_osmund-assistant").into()),
+            (
+                "OSMUND_ASSISTANT_HELPER",
+                env!("CARGO_BIN_EXE_osmund-assistant").into(),
+            ),
         ];
         self.env.extend(fixed.map(|(k, v)| (k.into(), v)));
-        let qml = at.join("ui/quickshell/phone-session.qml").display().to_string();
+        let qml = at
+            .join("ui/quickshell/phone-session.qml")
+            .display()
+            .to_string();
         let shell = std::env::var("OSMUND_SHELL_BIN").unwrap();
         self.start(&shell, &["--enable-processes", "-p", &qml]);
-        self.wait("the shell's assistant", 20, |p| p.state()["phase"] == "idle");
+        self.wait("the shell's assistant", 20, |p| {
+            p.state()["phase"] == "idle"
+        });
         sleep(Duration::from_millis(1500));
     }
 
     fn picture(&self, name: &str) {
         if let Ok(d) = std::env::var("PICTURES") {
             sleep(Duration::from_millis(350));
-            let _ = self.command("grim").args(["-s", "2", &format!("{d}/shell-{name}.png")]).status();
+            let _ = self
+                .command("grim")
+                .args(["-s", "2", &format!("{d}/shell-{name}.png")])
+                .status();
         }
     }
 
@@ -1267,6 +1306,11 @@ fn the_person_takes_over() {
     p.wait("it to go on", 10, |p| {
         p.world.lock().unwrap().asked.len() >= n + 2
     });
+    // The touchscreen's own reader tells of a finger the compositor says nothing about
+    fs::write(p.root.join("run/touched"), "1\n").unwrap();
+    p.wait("it to stop", 5, |p| p.state()["phase"] == "yours");
+    assert_eq!(p.ask(&json!({"cmd": "carry-on"}))["ok"], true);
+    p.wait("it to go on", 10, |p| p.state()["phase"] == "acting");
     // By the button, and then Stop
     assert_eq!(p.ask(&json!({"cmd": "take-over"}))["ok"], true);
     assert_eq!(p.state()["phase"], "yours");
@@ -1530,9 +1574,18 @@ fn with_the_real_shell() {
     p.firefox("form");
     sleep(Duration::from_millis(500));
     let shell = std::env::var("OSMUND_SHELL_BIN").unwrap();
-    let qml = p.root.join("core/ui/quickshell/phone-session.qml").display().to_string();
+    let qml = p
+        .root
+        .join("core/ui/quickshell/phone-session.qml")
+        .display()
+        .to_string();
     let call = |args: &[&str]| {
-        let out = p.command(&shell).args(["-p", &qml, "ipc", "call", "assistant"]).args(args).output().unwrap();
+        let out = p
+            .command(&shell)
+            .args(["-p", &qml, "ipc", "call", "assistant"])
+            .args(args)
+            .output()
+            .unwrap();
         String::from_utf8_lossy(&out.stdout).into_owned()
     };
     let look = S::Tool("read_screen", json!({}));
@@ -1548,21 +1601,29 @@ fn with_the_real_shell() {
     );
     let c = p.card();
     // It is a picture only once the shell has drawn it, which takes a moment on a busy computer
-    let shown = |p: &Phone, yes: bool| p.wait("the sheet", 10, |_| call(&["whereabouts"]).contains("\"sheet\":true") == yes);
+    let shown = |p: &Phone, yes: bool| {
+        p.wait("the sheet", 10, |_| {
+            call(&["whereabouts"]).contains("\"sheet\":true") == yes
+        })
+    };
     shown(&p, true);
     sleep(Duration::from_millis(900));
     p.picture("card");
     // Yes, where it is on the sheet
     sleep(Duration::from_millis(450));
     p.touch(350, 972);
-    p.wait("the next card", 15, |p| p.state()["card"]["id"] != c["id"] && p.state()["card"].is_object());
+    p.wait("the next card", 15, |p| {
+        p.state()["card"]["id"] != c["id"] && p.state()["card"].is_object()
+    });
     sleep(Duration::from_millis(1200));
     p.picture("card-send");
     sleep(Duration::from_millis(450));
     p.touch(350, 972);
     p.wait("the booking", 15, |p| !p.posts("/booked").is_empty());
     assert_eq!(p.posts("/booked"), ["Jordan|2|old words|8"]);
-    p.wait("it to think", 10, |p| p.state()["sign"] == "Asking Anthropic");
+    p.wait("it to think", 10, |p| {
+        p.state()["sign"] == "Asking Anthropic"
+    });
     shown(&p, false);
     sleep(Duration::from_millis(900));
     p.picture("working");
