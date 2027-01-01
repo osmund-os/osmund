@@ -623,8 +623,9 @@ impl ScreenDamageFile {
     }
 }
 
+/// Windows calls its screens `\\.\DISPLAY1`. A name is only ever looked up, never used as a path.
 fn is_output(name: &str) -> bool {
-    name == "*" || is_valid_display_name(name)
+    name == "*" || is_valid_display_name(name.strip_prefix(r"\\.\").unwrap_or(name))
 }
 
 fn pixels(v: Option<&Json>) -> u32 {
@@ -912,6 +913,20 @@ mod tests {
         let empty = ScreenDamageFile::from_json(&file.to_json()).unwrap();
         assert!(empty.displays().is_empty());
         assert!(file.set(DisplayDamage::new("../x"), 800, 600, PartLimits::DESKTOP).is_err());
+    }
+
+    #[test]
+    fn windows_names_are_kept() {
+        let raw = r#"{"monitors":{"\\\\.\\DISPLAY1":{"left":150},"\\\\.\\..\\x":{"left":9}}}"#;
+        let mut file = ScreenDamageFile::from_json(raw).unwrap();
+        assert_eq!(file.displays().len(), 1);
+        let name = r"\\.\DISPLAY1";
+        assert_eq!(file.good_part(name, 1920, 1080, PartLimits::DESKTOP).insets.left, 150);
+        let mut d = damage(&[[0, 0, 200, 1080]]);
+        d.output = name.into();
+        file.set(d, 1920, 1080, PartLimits::DESKTOP).unwrap();
+        let again = ScreenDamageFile::from_json(&file.to_json()).unwrap();
+        assert_eq!(again.for_output(name).unwrap().zones.len(), 1);
     }
 
     #[test]

@@ -40,7 +40,8 @@ The user marks what is broken, and only that is lost: the marked shape is black,
 - `choice: "clear"`, the default: the screen keeps its size. A piece is cut off only when that gives up less than a tenth of the screen that still works. So a dead strip along an edge or a dead half goes, and a blot in the middle stays. All pieces that go share that tenth.
 - `choice: "beside"`: only the largest rectangle with nothing broken in it is used. Spots still stay inside, unless they are cheap to cut. For a large area, and for apps, which can't be laid out round a hole. Offer it from about a quarter of the screen.
 - What stays inside is in `kept`: one entry for each rectangle, with its `kind`, the number of its `piece`, and the box `round` the whole piece. Draw the rectangles black, above everything, and let no input through. Lay things out clear of them.
-- Something that must be reachable, such as Answer, a PIN key or Stop, never lies under a piece. A page that can't place it clear uses the good part.
+- Draw every kept piece black, but block input and the pointer only on a `patch`. A `spot` or a line lets a tap through, or one dead pixel would swallow it. Only a press that starts on a patch is dropped: a drag goes on across it and may end on it. The pointer jumps across in the direction it moves. Screenshots and recordings leave the pieces out.
+- Something that must be reachable, such as Answer, Call 999, a PIN key or Stop, never lies under a piece, not even a spot of 10 or more. If it would, that page uses a part without it. A piece that is nowhere near the buttons is no reason to give anything up. On the phone: `reaches` in `phone-session.qml`.
 - If less than 320 by 240 (320 by 400 on a phone) would be left, the whole screen is used.
 - `line_choice` is the old name of `choice` and is still read.
 
