@@ -1,7 +1,11 @@
 # One new kernel: for Android apps, and a safer start of the graphics chip
 
-Built 1 January 2027 from the same source and configuration as the phone's 7.3.0-rc6-osmund. **Tested in an emulator
-only. It has never run on the phone.** The files are not in this repository; see "Files".
+Built 1 January 2027. **Tested in an emulator only. It has never run on the phone.** The files are not in this repository; see
+"Files".
+
+**Built from:** the phone's kernel source on the laptop, `~/.cache/osmund-raven/oma/raven`, branch `omamobile-gs101-int-power`, commit
+`e1e6adb69`, with our amplifier change, our two camera patches and our graphics patch on top (`source-changes.diff`). The configuration
+is the phone's own, with the changes below (`config.diff`). The result calls itself `7.3.0-rc6-osmund-apps2`.
 
 ## What changes
 
@@ -25,7 +29,8 @@ program on the phone, not only Android.
 **Why the graphics chip waits.** One small processor in the phone sets the clocks and voltages of both the main processor and the
 graphics chip. Others with a Pixel 6 saw the chip fail to start in most boots when it came up first, until the phone had been switched
 off completely (`GPU.md`, source 6). Now it waits until every processor core has its clock control. If that never comes, it
-starts anyway, after the kernel's usual 10 seconds for late drivers. Whether our phone has the fault at all isn't known. The
+starts anyway, after the kernel's usual 10 seconds for late drivers. `feat/mobile-gpu` (b97c2fff) recommends the wait but has
+no code for it, so this is our own. Whether our phone has the fault at all isn't known. The
 emulator has no such chip, so the wait has been compiled but **not tried**.
 
 **Why it has a name of its own.** `USERFAULTFD` changes how the kernel lays out its memory records. A driver built for the old
