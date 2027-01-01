@@ -30,7 +30,7 @@ Wrong words in a hundred (fewer is better), all measured here on the same 324 re
 | :-- | :-- | --: | --: | --: | --: | --: |
 | Parakeet 110M (NVIDIA) | CC BY 4.0 | 110 M | 5.1 | 15.9 | 9.9 | 8.2 |
 | **TinyASR English** | Apache-2.0 | 61 M | 6.6 | 17.7 | 12.3 | 10.7 |
-| **the same, our engine, 8 bits** | | | OURS |
+| **the same, our engine, 8 bits** | | | 6.6 | 15.5 | 12.4 | 9.8 |
 | Moonshine v2 Small | MIT | 123 M | 6.4 | 19.2 | 26.0 | 13.6 |
 | Whisper base.en | Apache-2.0 | 73 M | 6.6 | 23.3 | 16.2 | 13.2 |
 | Moonshine v2 Tiny | MIT | 34 M | 9.3 | 27.5 | 47.8 | 22.7 |
@@ -69,9 +69,9 @@ The inner loop is two `sdot` for 32 of them, written by the compiler from plain 
 
 ### Names
 
-A guess that is spelling a likely name gets a little help, and loses it again if the name isn't finished. The names are, in this order and 600 at most: `$XDG_RUNTIME_DIR/speech-names` (one to a line; whoever knows the contacts writes it there, in memory, and deletes it), the installed apps, and 130 places in the UK (`data/places`). **Nothing writes the contacts there yet.**
+A guess that is spelling a likely name gets a little help, and loses it again if the name isn't finished. The names are, in this order and 600 at most: `$XDG_RUNTIME_DIR/speech-names` (one to a line; whoever knows the contacts writes it there, in memory, and deletes it), the installed apps, and 150 places in the UK (`data/places`). **Nothing writes the contacts there yet.**
 
-NAMES
+Measured with 237 names to expect, on 49 read sentences with names in them (Farringdon, Gaiman, Kayleigh, Seth Bolster): 22 names right without help, 40 with the help it gives (1.5 a piece), 44 with more (2.5). The names that were said were on the list, so this is the best case. The ordinary recordings got no clearer and no worse with the same list: 6.6, 15.5, 12.4 and 9.8 wrong words in a hundred, against 6.5, 15.0, 13.0 and 9.2 without.
 
 ## Voice typing: what the keyboard would do
 
