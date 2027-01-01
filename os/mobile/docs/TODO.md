@@ -2,15 +2,15 @@
 
 Jordan's list, in the order we work on it. Nothing is merged before it has run on the phone in the sealed test copy.
 
-| What | State on 31 December 2026 |
+| What | State on 1 January 2027 |
 | --- | --- |
 | Emergency calls from the locked phone | The button is there (999, 112, 111, 101). Never dialled for a test: it stays unproven |
 | Calls and texts | Outgoing calls work. Someone ringing the phone, a text each way and long calls are still to be tried |
-| OSmund AI app, computer use, voice | The AI app and the voice engine are on the phone. Computer use and live words: `feat/mobile-computer-use`, `feat/mobile-speech` |
+| OSmund AI app, computer use, voice | All three are on the phone (1 January 2027). Using apps was tried in a sealed copy there with a pretend AI: a form was filled in and sent after two questions. Still to do: a real AI, live words (`feat/mobile-speech`), and a card that also shows boxes the page had filled in itself, as those are sent too |
 | AI Hub from the main OS on the phone: threads, sub-threads, attachments, rules, model picker, local models, subscriptions | Being built: phone side in `feat/mobile-ai-app`, desktop side in `feat/ai-hub-link` |
 | Damaged screen | On the phone: Settings, Display, Damaged screen. Jordan still has to mark the line and try it |
 | Damaged screen on every device, drawn the same way | Core leads the rules (#180). Proposed: the compositor keeps everything out of the broken part on Linux and Windows, the shell has the drawing page |
-| The OSmund menu, installer and first-time setup, same flow as the desktop | Built in `feat/mobile-menu`, not yet on the phone. How it works and what was left out: MENU.md |
+| The OSmund menu, installer and first-time setup, same flow as the desktop | On the phone. Installing a real app is still to be tried. How it works and what was left out: MENU.md |
 | Home: apps anywhere, resizing, grid sizes, adding and removing screens | With the Shell thread |
 | Flea, fast and made for touch, instead of our Files page | With the Flea thread |
 | Our own compositor (osmund-wm) instead of Sway on the phone | Draws our screens in a sealed test. Before the switch: the lock screen through ext_session_lock, `goodPart` in DisplaySafeArea, and phone-apps without swaymsg |
