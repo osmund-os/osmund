@@ -1306,6 +1306,27 @@ fn the_person_takes_over() {
     p.wait("it to go on", 10, |p| {
         p.world.lock().unwrap().asked.len() >= n + 2
     });
+    // At any moment: while it taps, takes a picture, reads or asks the AI
+    for n in 0..8 {
+        let was = p.world.lock().unwrap().asked.len();
+        p.wait("it to be at work", 20, |p| {
+            p.world.lock().unwrap().asked.len() > was
+        });
+        sleep(Duration::from_millis(70 * n));
+        p.touch(240, 500);
+        p.wait("it to stop", 10, |p| p.state()["phase"] == "yours");
+        assert_eq!(p.ask(&json!({"cmd": "carry-on"}))["ok"], true);
+        p.world
+            .lock()
+            .unwrap()
+            .script
+            .extend(vec![down.clone(); 10]);
+    }
+    p.wait("it to go on", 20, |p| p.state()["phase"] == "acting");
+    let was = p.world.lock().unwrap().asked.len();
+    p.wait("it to be at work", 20, |p| {
+        p.world.lock().unwrap().asked.len() > was
+    });
     // The touchscreen's own reader tells of a finger the compositor says nothing about
     fs::write(p.root.join("run/touched"), "1\n").unwrap();
     p.wait("it to stop", 5, |p| p.state()["phase"] == "yours");

@@ -81,9 +81,9 @@ pub struct Glass {
     waiting: u32,
     synced: bool,
     shot: Shot,
-    /// Uses of the screen that the compositor told us of, ours included
-    moves: u64,
-    /// Those that weren't ours
+    /// We are using the screen ourselves now
+    acting: bool,
+    /// Uses of the screen that the compositor told us of while we weren't: the person's
     theirs: u64,
     /// Dots to a point, once known
     dots: i32,
@@ -104,7 +104,7 @@ impl Glass {
             waiting: LISTED,
             synced: false,
             shot: Shot::default(),
-            moves: 0,
+            acting: false,
             theirs: 0,
             dots: 0,
         };
@@ -135,7 +135,7 @@ impl Glass {
             1,
             &[Arg::Uint(ACTIVITY), Arg::Uint(0), Arg::Uint(SEAT)],
         )?;
-        g.settle()?;
+        g.sync()?;
         g.theirs = 0;
         Ok(g)
     }
@@ -166,7 +166,7 @@ impl Glass {
             }
             (REGISTRY, 0) => self.names.push((e.text(4).0, e.uint(0))),
             // Somebody used the screen
-            (ACTIVITY, 1) => self.moves += 1,
+            (ACTIVITY, 1) => self.theirs += u64::from(!self.acting),
             (f, code) if f == self.shot.frame && f != 0 => match code {
                 0 => self.shot.shape = Some([0, 4, 8, 12].map(|at| e.uint(at))),
                 1 => self.shot.upside_down = e.uint(0) & 1 == 1,
@@ -193,24 +193,19 @@ impl Glass {
         Ok(())
     }
 
-    /// What happened before now and wasn't ours.
-    fn settle(&mut self) -> io::Result<()> {
-        self.moves = 0;
-        self.sync()?;
-        self.theirs += self.moves;
-        Ok(())
-    }
-
-    /// Something we do. The compositor tells of it before it says that it is done, so those tellings are ours.
+    /// Something we do. The compositor tells of it before it says that it is done, so those tellings are ours. What
+    /// it tells at any other time, while a picture is taken too, is the person's.
     fn ours(&mut self, what: impl FnOnce(&mut Self) -> io::Result<()>) -> io::Result<()> {
-        self.settle()?;
-        what(self)?;
-        self.sync()
+        self.sync()?;
+        self.acting = true;
+        let r = what(self).and_then(|()| self.sync());
+        self.acting = false;
+        r
     }
 
     /// Whether the person used the screen since this was last asked.
     pub fn touched(&mut self) -> io::Result<bool> {
-        self.settle()?;
+        self.sync()?;
         Ok(std::mem::take(&mut self.theirs) > 0)
     }
 
