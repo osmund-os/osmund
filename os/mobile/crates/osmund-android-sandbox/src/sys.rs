@@ -152,6 +152,18 @@ pub fn unshare(flags: i32) -> Result<()> {
     check(unsafe { libc::unshare(flags) } as _).map(drop)
 }
 
+/// Goes into the namespaces of another process. Only the next program started is in its process list.
+/// Only possible with one thread.
+pub fn join(pid: i32) -> Result<()> {
+    // The user range comes first: it gives the right to enter the others
+    let all = ["user", "mnt", "net", "ipc", "uts", "cgroup", "pid"];
+    let open = |n: &&str| std::fs::File::open(format!("/proc/{pid}/ns/{n}"));
+    let all: Vec<std::fs::File> = all.iter().map(open).collect::<Result<_>>()?;
+    // SAFETY: valid descriptors and a number.
+    all.iter()
+        .try_for_each(|f| check(unsafe { libc::setns(f.as_raw_fd(), 0) } as _).map(drop))
+}
+
 pub fn hostname(name: &str) -> Result<()> {
     // SAFETY: pointer and length describe the same string.
     check(unsafe { libc::sethostname(name.as_ptr().cast(), name.len()) } as _).map(drop)
@@ -431,6 +443,39 @@ pub fn new_folder() -> Result<OwnedFd> {
             0,
         ))?;
         let m = check(libc::syscall(libc::SYS_fsmount, fs.as_raw_fd(), 1, 0))?;
+        Ok(OwnedFd::from_raw_fd(m as RawFd))
+    }
+}
+
+/// A file system that is answered through `fuse`, which is /dev/fuse, not attached anywhere yet. Every user
+/// may ask, and whoever answers decides. Nothing in it can be run or be a device.
+pub fn mount_files(fuse: &std::fs::File) -> Result<OwnedFd> {
+    let fd = c(fuse.as_raw_fd().to_string())?;
+    // SAFETY: as in new_folder.
+    unsafe {
+        let fs = check(libc::syscall(libc::SYS_fsopen, c"fuse".as_ptr(), 1))?;
+        let fs = OwnedFd::from_raw_fd(fs as RawFd);
+        let none = std::ptr::null::<libc::c_char>();
+        let set = |kind: libc::c_int, k: *const libc::c_char, v: *const libc::c_char| {
+            check(libc::syscall(
+                libc::SYS_fsconfig,
+                fs.as_raw_fd(),
+                kind,
+                k,
+                v,
+                0,
+            ))
+            .map(drop)
+        };
+        set(1, c"source".as_ptr(), c"osmund".as_ptr())?;
+        set(1, c"fd".as_ptr(), fd.as_ptr())?;
+        set(1, c"rootmode".as_ptr(), c"40000".as_ptr())?;
+        set(1, c"user_id".as_ptr(), c"0".as_ptr())?;
+        set(1, c"group_id".as_ptr(), c"0".as_ptr())?;
+        set(0, c"allow_other".as_ptr(), none)?;
+        set(6, none, none)?;
+        let safe = (ATTR_NOSUID | ATTR_NODEV | ATTR_NOEXEC) as libc::c_ulong;
+        let m = check(libc::syscall(libc::SYS_fsmount, fs.as_raw_fd(), 1, safe))?;
         Ok(OwnedFd::from_raw_fd(m as RawFd))
     }
 }

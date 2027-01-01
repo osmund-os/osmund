@@ -4,6 +4,8 @@
 pub mod apk;
 pub mod bytes;
 pub mod res;
+pub mod serve_files;
+pub mod share;
 pub mod sign;
 pub mod zip;
 

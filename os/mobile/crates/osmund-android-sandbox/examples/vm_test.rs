@@ -380,6 +380,23 @@ fn tests() -> (u32, u32) {
     t.is("state", tool(&["state", "one"]), "frozen");
     t.is("thaw", tool(&["thaw", "one"]), "");
     t.is("goes on where it was", until(|| tick() > held), true);
+    let again = answers(Command::new(TOOL).args([
+        "enter",
+        "one",
+        "10001",
+        "--",
+        "/system/bin/probe",
+        "look",
+    ]));
+    for (k, want) in [
+        ("uid", "10001"),
+        ("host_secret", "false"),
+        ("Seccomp", "2"),
+        ("NoNewPrivs", "1"),
+        ("io_uring", "no(1)"),
+    ] {
+        t.is(&format!("a second program, {k}"), get(&again, k), want);
+    }
     tool(&["freeze", "one"]);
     t.is(
         "a frozen one can be stopped",

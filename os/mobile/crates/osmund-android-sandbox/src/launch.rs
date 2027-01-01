@@ -361,14 +361,42 @@ fn inside(
     err("no new rights", sys::no_new_rights())?;
     err("close files", sys::close_rest())?;
     err("filter", sys::install_filter(&filter::program()))?;
-    let e = Command::new(&command[0])
-        .args(&command[1..])
-        .env_clear()
+    let mut c = Command::new(&command[0]);
+    let e = environment(c.args(&command[1..])).exec();
+    Err(format!("{}: {e}", command[0]))
+}
+
+/// Runs one more program in a sandbox that is up, as `user` inside, behind the same walls. Its input and
+/// output are ours. Returns its exit code.
+pub fn enter(name: &str, user: u32, command: &[String]) -> Done<i32> {
+    if user >= ID_COUNT || command.is_empty() {
+        return Err("no such user, or nothing to run".into());
+    }
+    let group = Group::named(name)?;
+    let first = group.first()?;
+    group.add(std::process::id() as i32)?;
+    err("enter", sys::join(first))?;
+    err("enter", std::env::set_current_dir("/"))?;
+    err("become root of the sandbox", sys::become_id(0))?;
+    err("capabilities", sys::drop_caps(LOST_CAPS))?;
+    err("no new rights", sys::no_new_rights())?;
+    err("close files", sys::close_rest())?;
+    err("filter", sys::install_filter(&filter::program()))?;
+    err("user", sys::become_id(user))?;
+    let mut c = Command::new(&command[0]);
+    environment(c.args(&command[1..]));
+    let end = err(&command[0], c.status())?;
+    Ok(end.code().unwrap_or(255))
+}
+
+fn environment(c: &mut Command) -> &mut Command {
+    c.env_clear()
         .env("PATH", "/system/bin:/system/xbin:/vendor/bin")
         .env("ANDROID_ROOT", "/system")
         .env("ANDROID_DATA", "/data")
-        .exec();
-    Err(format!("{}: {e}", command[0]))
+        .env("ANDROID_ART_ROOT", "/apex/com.android.art")
+        .env("ANDROID_I18N_ROOT", "/apex/com.android.i18n")
+        .env("ANDROID_TZDATA_ROOT", "/apex/com.android.tzdata")
 }
 
 /// Used by tests and by the shell to see whether a sandbox is up.

@@ -67,6 +67,27 @@ impl Group {
         self.set("cgroup.procs", &pid.to_string())
     }
 
+    /// The sandbox's first process, as the phone numbers it.
+    pub fn first(&self) -> Result<i32, String> {
+        let is_first = |pid: &i32| {
+            let status = fs::read_to_string(format!("/proc/{pid}/status")).unwrap_or_default();
+            let inside = status.lines().find_map(|l| l.strip_prefix("NSpid:"));
+            inside.is_some_and(|l| l.split_whitespace().nth(1) == Some("1"))
+        };
+        let (mut todo, mut out) = (vec![self.0.clone()], None);
+        while let Some(dir) = todo.pop() {
+            let all = fs::read_to_string(dir.join("cgroup.procs")).unwrap_or_default();
+            out = out.or(all.lines().filter_map(|l| l.parse().ok()).find(is_first));
+            let below = fs::read_dir(&dir).into_iter().flatten().flatten();
+            todo.extend(
+                below
+                    .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
+                    .map(|e| e.path()),
+            );
+        }
+        out.ok_or_else(|| "the sandbox is not running".into())
+    }
+
     /// Stops or continues everything in the sandbox, and waits until the kernel says it is done.
     pub fn freeze(&self, frozen: bool) -> Result<(), String> {
         self.set("cgroup.freeze", if frozen { "1" } else { "0" })?;
