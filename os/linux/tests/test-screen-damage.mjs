@@ -15,6 +15,17 @@ for (const c of cases) {
   if (!p.clamped) assert.deepEqual([p.x, p.y, p.width, p.height], c.want, c.name);
   if (!p.clamped) assert.deepEqual(p.kept.filter((k, i) => i === 0 || p.kept[i - 1].piece !== k.piece).map(k => k.kind), c.kept, c.name);
 }
+// A compositor that made the screen the good part itself: nothing is added again, and what is black stays where it is
+for (const c of cases) {
+  const [w, h] = c.screen ?? [480, 1040];
+  const p = gp.computeHealthyViewport(w, h, { enabled: true, insets: {}, dead_zones: c.zones.map(([x, y, width, height]) => ({ x, y, width, height })), choice: c.beside ? "beside" : "clear" }, c.screen ? desktop : undefined);
+  if (p.clamped) continue;
+  const on = gp.withinCut(p, p);
+  assert.deepEqual([on.insets, on.x, on.y, on.width, on.height], [{ top: 0, bottom: 0, left: 0, right: 0 }, 0, 0, p.width, p.height], c.name);
+  assert.deepEqual(on.kept.map(k => [k.x + p.x, k.y + p.y, k.width, k.height, k.round.x + p.x]), p.kept.map(k => [k.x, k.y, k.width, k.height, k.round.x]), c.name);
+}
+// A page that needs a smaller part than that gets the rest as a margin
+assert.deepEqual(gp.withinCut({ x: 0, y: 520, width: 480, height: 300, kept: [] }, { x: 0, y: 500, width: 480, height: 540 }).insets, { top: 20, bottom: 220, left: 0, right: 0 });
 const stroke = gp.computeHealthyViewport(1920, 1080, { insets: {}, dead_zones: [{ x: 500, y: 300, width: 60, height: 40 }, { x: 540, y: 340, width: 60, height: 40 }] }, desktop);
 assert.equal(stroke.kept.length, 2);
 assert.deepEqual(stroke.kept[0].round, { x: 500, y: 300, width: 100, height: 80 });

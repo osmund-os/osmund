@@ -421,21 +421,31 @@ fn go_round(
         .flat_map(|p| p.parts.iter().copied())
         .collect();
     let mut best = largest_clear(base, &gone, limits)?;
-    if choice == DamageChoice::Clear {
-        // Is anything left at all, apart from specks?
-        let large: Vec<Area> = all
-            .iter()
-            .filter(|p| p.kind == KeptKind::Patch)
-            .flat_map(|p| p.parts.iter().copied())
-            .collect();
-        largest_clear(base, &large, limits)?;
-    }
-
     // Working screen given up by living in `part` instead of in `from`
     let broken = without_overlaps(zones);
     let working = |part: Area| {
         part.size() - broken.iter().map(|z| z.within(part).size()).sum::<u64>()
     };
+    if choice == DamageChoice::Clear {
+        // Is anything left worth using? A part with no patch in it, or one that is for a quarter broken at most, with
+        // nothing right across it: leave out the smallest patches until there is a part
+        let mut large: Vec<&Piece> = all.iter().filter(|p| p.kind == KeptKind::Patch).collect();
+        large.sort_by_key(|p| std::cmp::Reverse(p.round.size()));
+        let (n, part) = (0..=large.len()).rev().find_map(|n| {
+            let zones: Vec<Area> = large[..n].iter().flat_map(|p| p.parts.iter().copied()).collect();
+            largest_clear(base, &zones, limits).map(|part| (n, part))
+        })?;
+        let splits = |p: &&Piece| {
+            let z = p.round.within(part);
+            z.size() > 0 && (across(z.w(), part.w()) || across(z.h(), part.h()))
+        };
+        if large[n..].iter().any(splits)
+            || (n < large.len() && (part.size() - working(part)) * 4 > part.size())
+        {
+            return None;
+        }
+    }
+
     let from = working(best);
     let loss = |part: Area| from.saturating_sub(working(part));
     let mut order: Vec<(u64, usize)> = all

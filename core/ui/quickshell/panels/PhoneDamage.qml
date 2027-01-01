@@ -76,6 +76,9 @@ Scope {
         else marking.atBottom = !marking.atBottom;
     }
 
+    // Marking needs the whole panel, and so does trying: until it is kept, only this shell knows the new marks
+    Timer { interval: 2000; repeat: true; triggeredOnStart: true; running: (damage.open || damage.asking) && DisplaySafeArea.onOsmundWm; onTriggered: Quickshell.execDetached(["osmund-mobile", "safe-area", "whole", DisplaySafeArea.screenName]) }
+
     // ---- The bad part, in black
     Variants {
         model: ["top", "bottom", "left", "right"]
@@ -111,7 +114,7 @@ Scope {
         }
     }
 
-    DeadPatches { pieces: DisplaySafeArea.pieces }
+    DeadPatches { pieces: DisplaySafeArea.pieces; block: !DisplaySafeArea.part.through }
 
     // The bars keep apps out of the top and the bottom. This does it for the sides, behind everything, where it is no
     // concern of the bars
@@ -141,8 +144,8 @@ Scope {
             id: marking
             anchors.fill: parent
             open: damage.open
-            screenW: DisplaySafeArea.screenW
-            screenH: DisplaySafeArea.screenH
+            screenW: DisplaySafeArea.panelW
+            screenH: DisplaySafeArea.panelH
             topFree: Theme.phoneBarH
             measure: (area, reach) => DisplaySafeArea.measure(area, reach, 0)
             onTryRequested: area => damage.tryOut(area)
