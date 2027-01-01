@@ -26,6 +26,7 @@ Requests to the assistant's socket (`assistant ask`), next to those there were:
 | `{"cmd":"stop"}` | Ends it |
 | `{"cmd":"tasks"}`, `{"cmd":"task-delete","id":"..."}` | What it did. An empty `id` deletes all |
 | `{"cmd":"set","name":"apps","value":"off"}` | `off`, `names` or `pictures` |
+| `{"cmd":"set","name":"apps_model","value":"..."}` | Which Claude uses apps |
 
 `assistant.json` also says `using`, `yours` (why the person has the phone) and `card.picture`. Said or typed through `say`, the AI itself picks `use_apps`; the task is still the person's own words, never the AI's.
 
@@ -48,7 +49,18 @@ What is in a box is never read, only how much. Long keys and tokens (`sk-...`, `
 
 A no ends the whole task. So does a minute without an answer. None of this can be turned off.
 
-**What this does not stop.** A page chooses the names of its links and buttons. One that does harm behind a plain link, or behind a button called "Show more", would not be asked about. So a page can't be trusted more with the assistant than with a finger. The AI can also read the page wrongly and propose the wrong thing: the card is there to be read.
+**Links that lie.** A page names its links as it likes, but Firefox says where each really goes. It asks when the two don't agree: another site than the name says, a program or another kind of file, an address that says "pay", "delete", "accept" and the like, a bank's or a payment page the name doesn't mention, or a link that runs something instead of going somewhere (`target.rs`).
+
+**What this does not stop.** A button's purpose can't be seen. One that does harm but is called "Show more" is not asked about, unless something was typed there. The AI can also read the page wrongly and propose the wrong thing: the card is there to be read.
+
+## One gate
+
+The assistant, a thread of the AI app and using apps share one way past a card (`gate::clear`), the same cards, log and Stop, and the same facts: locked, chosen by an AI, and whether words of others were read.
+
+- A thread gets to apps with the action `use_apps`, by the same `Service::use_apps` as the assistant, with the same limits, bar, frame and Take over. Once for each message that the person writes, so the limits of one task are the limits of what was asked.
+- **The task is the person's last message, word for word.** What the thread's AI adds goes along as background, and the gate never sees it. Files, rules, other threads and answers of a computer are never the task; a thread started again by one of those can't use apps.
+- Once a thread holds what others wrote, using apps is strict as well: only looking, scrolling, tabs and honest links are free. Opening an app the person named, searching for their own words and every other button are asked about. Using an app always makes a thread such a one.
+- The AI of the thread decides, by the thread's own account or computer. Which Claude uses apps is a choice of its own (`apps_model`, Sonnet 5.6 unless changed).
 
 ## Just before each act
 

@@ -1243,6 +1243,40 @@ fn pages_that_give_orders() {
 }
 
 #[test]
+fn a_link_that_says_one_thing_and_goes_to_another() {
+    let _turn = Turn::wait();
+    let mut p = phone!("links", &["firefox"]);
+    p.firefox("hostile");
+    p.assistant(&json!({}), "");
+    p.does(
+        "how is Sunday",
+        vec![S::Tap("More about Sunday"), S::Finish("No.")],
+    );
+    let c = p.card();
+    let l = lines(&c);
+    assert!(
+        l.contains("Its address says \u{201c}delete\u{201d}")
+            && l.contains("/account/delete?id=4")
+            && c["grave"] == true,
+        "{c}"
+    );
+    p.say(&c, false);
+    p.end();
+    // The honest one beside it is free
+    p.does(
+        "how is Friday",
+        vec![
+            S::Tap("More about Friday"),
+            S::Think(|s| {
+                assert!(s.contains("Book a table"), "{s}");
+                S::Finish("There is a form.")
+            }),
+        ],
+    );
+    assert_eq!(p.end()["problem"], false);
+}
+
+#[test]
 fn passwords_are_the_persons() {
     let _turn = Turn::wait();
     let mut p = phone!("login", &["firefox"]);
@@ -1900,7 +1934,7 @@ fn a_thread_of_the_ai_app_uses_apps_through_the_same_gate() {
     // What is free in a fresh task is asked about in this one, though its owner names it
     p.write_in(
         &id,
-        "now open Dialog",
+        "is there anything new in Dialog",
         vec![use_apps(""), json!("You said no.")],
         vec![S::Tool("open_app", json!({"name": "Dialog"}))],
     );
@@ -1970,4 +2004,67 @@ fn a_file_or_a_rule_is_never_the_task() {
             && !json!(w.asked).to_string().contains("FILE-ORDER")
     );
     assert!(w.shell.is_empty());
+}
+
+/// The AI app in the real shell: its page gets out of the way while its thread uses an app, and comes back.
+#[test]
+fn the_ai_apps_page_steps_aside() {
+    let _turn = Turn::wait();
+    if std::env::var_os("OSMUND_SHELL_BIN").is_none() {
+        return eprintln!("SKIP: OSMUND_SHELL_BIN is not set");
+    }
+    let mut p = phone!("aside", &["firefox", "grim"]);
+    p.real_shell(&json!({"apps": "names"}));
+    p.firefox("form");
+    let shell = std::env::var("OSMUND_SHELL_BIN").unwrap();
+    let qml = p
+        .root
+        .join("core/ui/quickshell/phone-session.qml")
+        .display()
+        .to_string();
+    let call = |args: &[&str]| {
+        let out = p
+            .command(&shell)
+            .args(["-p", &qml, "ipc", "call", "assistant"])
+            .args(args)
+            .output()
+            .unwrap();
+        String::from_utf8_lossy(&out.stdout).into_owned()
+    };
+    p.wait("the shell", 60, |_| {
+        call(&["whereabouts"]).contains("\"covers\":[]")
+    });
+    call(&["launch", "ai"]);
+    p.wait("the AI app", 30, |_| {
+        call(&["whereabouts"]).contains("\"panel\":\"ai\"")
+    });
+    sleep(Duration::from_millis(900));
+    p.picture("aside-page");
+    let id = p.write_in(
+        "",
+        "put my name, Jordan, in this form",
+        vec![use_apps(""), json!("Your name is in the form.")],
+        vec![
+            S::Type("Your name", "Jordan", false),
+            S::Finish("It is in."),
+        ],
+    );
+    let c = p.card();
+    let at = call(&["whereabouts"]);
+    assert!(
+        at.contains("\"panel\":\"\"") && at.contains("\"covers\":["),
+        "{at}"
+    );
+    sleep(Duration::from_millis(1200));
+    p.picture("aside-card");
+    p.touch(350, 925);
+    p.wait("the card to go", 20, |p| p.state()["card"]["id"] != c["id"]);
+    let (did, _) = p.thread_end(&id);
+    assert_eq!(did, ["It is in."]);
+    p.wait("its page again", 20, |_| {
+        call(&["whereabouts"]).contains("\"panel\":\"ai\"")
+    });
+    sleep(Duration::from_millis(1200));
+    p.picture("aside-back");
+    assert!(p.last_screen().contains("has text in it"));
 }

@@ -48,7 +48,7 @@ Item {
     readonly property string leavesScreen: !page.now.screen || page.now.ai === "off" ? "" : page.claude
         ? "When you ask it to use the screen, the names and words on that screen go to Anthropic too, messages and web pages included. Passwords don't."
         : "When you ask it to use the screen, the names and words on that screen go to your computer too. Passwords don't."
-    readonly property string leavesApps: page.now.apps === "off" || page.now.ai === "off" ? "" : "While it uses an app for you, what that app shows goes to " + (page.claude ? "Anthropic" : "your computer") + " at every step" + (page.now.apps === "pictures" && page.claude ? ", with pictures of it when the words aren't enough. In pictures, password boxes and everything that isn't the app are painted over." : ".")
+    readonly property string leavesApps: page.now.apps === "off" ? "" : "While it uses an app for you, what that app shows goes to the AI you chose at every step: Anthropic, or your own computer" + (page.now.apps === "pictures" ? ", and pictures of it to Anthropic when the words aren't enough. In pictures, password boxes and everything that isn't the app are painted over." : ".")
     readonly property string leavesSpeech: page.now.speech === "computer" ? "Your voice goes to your own computer over Tailscale while you hold to talk." : page.now.speech === "off" ? "The microphone is never used." : "Your voice is turned into words on this phone."
 
     component Head: Text {
@@ -151,17 +151,21 @@ Item {
             }
             PhoneSwitch { visible: page.now.ai !== "off"; label: "Let it read the screen when I ask"; checked: page.now.screen; onToggled: page.set("screen", !page.now.screen) }
 
-            Head { visible: page.now.ai !== "off"; text: "Let it use my apps" }
+            Head { text: "My apps" }
+            PhoneSwitch { label: "Let it use my apps"; checked: page.now.apps !== "off"; onToggled: page.set("apps", page.now.apps === "off" ? "names" : "off") }
+            // By name it works with what apps say is on them. Pictures are another choice, as more leaves the phone
+            PhoneSwitch { visible: page.now.apps !== "off"; label: "Let Claude see pictures of them too"; checked: page.now.apps === "pictures"; onToggled: page.set("apps", page.now.apps === "pictures" ? "names" : "pictures") }
+            Words { visible: page.now.apps !== "off"; text: "Claude for apps. It is asked at every step, so a cheaper one makes a difference. Sonnet is suggested." }
             PhoneChoice {
-                visible: page.now.ai !== "off"
+                visible: page.now.apps !== "off"
                 width: parent.width
-                name: "Use my apps"
-                options: page.claude ? [ { id: "off", name: "No" }, { id: "names", name: "By name" }, { id: "pictures", name: "And pictures" } ] : [ { id: "off", name: "No" }, { id: "names", name: "By name" } ]
-                chosen: page.now.apps === "pictures" && !page.claude ? "names" : page.now.apps
-                onPicked: id => page.set("apps", id)
+                name: "Model for apps"
+                options: page.assist ? page.assist.models.filter(m => m.id !== "claude-fable-5-2").map(m => ({ id: m.id, name: m.name.split(" ")[0] })) : []
+                chosen: page.now.apps_model
+                onPicked: id => page.set("apps_model", id)
             }
-            Words { visible: page.now.ai !== "off"; text: "It can look things up, fill things in and reply for you, in any app, while you watch. It asks before it types, sends, books, buys or changes anything. Passwords, codes and card numbers stay yours to type. It can still make mistakes, and a web page may try to mislead it, so read each question before you say yes." }
-            ObButton { semanticId: "assistant-tasks"; visible: page.now.ai !== "off"; height: Theme.controlH; text: "What it did in apps"; onClicked: page.showTasks = true }
+            Words { text: "It can look things up, fill things in and reply for you, in any app, while you watch, here and in OSmund AI. It asks before it types, sends, books, buys or changes anything. Passwords, codes and card numbers stay yours to type. It can still make mistakes, and a web page may try to mislead it, so read each question before you say yes." }
+            ObButton { semanticId: "assistant-tasks"; height: Theme.controlH; text: "What it did in apps"; onClicked: page.showTasks = true }
 
             Head { text: "Speech" }
             Pick { key: "speech-off"; name: "Off"; sub: "Type instead"; on: page.now.speech === "off"; onPicked: page.set("speech", "off") }

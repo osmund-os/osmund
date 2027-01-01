@@ -24,7 +24,7 @@ Item {
     property var card: null            // { id, title, lines, yes, grave, picture }
     property bool using: false         // it is using an app
     property string yours: ""          // why the person has the phone in the middle of that
-    property var settings: ({ ai: "off", model: "", computer: "", computer_model: "", screen: false, apps: "off", speech: "off", speech_computer: "" })
+    property var settings: ({ ai: "off", model: "", computer: "", computer_model: "", screen: false, apps: "off", apps_model: "", speech: "off", speech_computer: "" })
     property var engines: []
     property var models: []
     property bool hasKey: false
