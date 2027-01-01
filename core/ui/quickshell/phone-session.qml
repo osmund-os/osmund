@@ -314,6 +314,28 @@ ShellRoot {
     property bool callHidden: false
     property bool litForCall: false
     property string hudOpens: ""
+    // A dark screen: nothing of ours blinks or counts, and phone-apps freezes the app in front as well
+    onDarkChanged: {
+        Theme.awake = !root.dark;
+        if (root.dark) { root.apps(["dark"]); if (root.realOff) offTimer.restart(); return; }
+        offTimer.stop();
+        if (root.realOff) { root.sway("output * power on"); onAgain.restart(); }
+        root.apps(["light"]);
+        root.tellTime();
+        wifiProc.running = true;
+        batteryProc.running = true;
+    }
+    // Black is not off: the display goes on being fed. With "screen = off" in battery.conf it is really switched
+    // off, once the black picture is on the glass
+    property bool realOff: false
+    // Said twice: "off" and "on" are two programs, and a quick press must never let "off" arrive last
+    Timer { id: onAgain; interval: 600; onTriggered: if (!root.dark) root.sway("output * power on") }
+    Timer { id: offTimer; interval: 1500; onTriggered: if (root.dark) root.sway("output * power off") }
+    FileView {
+        path: "/etc/osmund/mobile/battery.conf"
+        printErrors: false
+        onLoaded: root.realOff = /^screen *= *off *$/m.test(text())
+    }
     readonly property bool dark: root.screenOff && !root.litForCall && !root.litForRing && !root.assistBusy
     readonly property bool callShown: root.callPhase !== "" && !root.callHidden && !root.dark
     function writeTo(number) { root.panel = "messages"; messagesPanel.open(number); }
@@ -352,9 +374,9 @@ ShellRoot {
                 items: r.choices.map(c => ({ id: "use-" + c.id, name: c.name, icon: asked.kind === "maps" ? "pin" : "send" })) };
         });
     }
-    // Firefox's own choice of search engine
-    function searchWeb(words) { root.panel = ""; root.sway("exec firefox --search \"" + words.replace(/["\\$`;\n]/g, " ") + "\""); }
-    function openLink(url) { root.panel = ""; root.sway("exec firefox \"" + url.replace(/["\\$`;]/g, "") + "\""); }
+    // Firefox's own choice of search engine. It may be frozen, and then it couldn't answer the one that asks it
+    function searchWeb(words) { root.panel = ""; root.apps(["wake", "firefox"]); root.sway("exec firefox --search \"" + words.replace(/["\\$`;\n]/g, " ") + "\""); }
+    function openLink(url) { root.panel = ""; root.apps(["wake", "firefox"]); root.sway("exec firefox \"" + url.replace(/["\\$`;]/g, "") + "\""); }
 
     // A screen that is broken in part: DisplaySafeArea knows the good part, and every window here has its margins.
     // Apps follow the bars: what a bar keeps for itself starts at the edge of the screen, margin and all
@@ -579,8 +601,9 @@ ShellRoot {
         }
     }
     Timer { id: hudTimer; interval: 3000; onTriggered: root.hudText = "" }
-    Timer { interval: 1000; running: !root.screenOff; repeat: true; onTriggered: root.timeText = Qt.formatTime(new Date(), "HH:mm") }
-    Timer { interval: 15000; running: !root.screenOff; repeat: true; onTriggered: { wifiProc.running = true; batteryProc.running = true; } }
+    function tellTime() { root.timeText = Qt.formatTime(new Date(), "HH:mm"); }
+    Timer { id: beat; interval: 1000; running: !root.dark; repeat: true; onTriggered: { root.tellTime(); beat.interval = Theme.untilMinute(); } }
+    Timer { interval: 15000; running: !root.dark; repeat: true; onTriggered: { wifiProc.running = true; batteryProc.running = true; } }
     // What people call each kind of network
     readonly property string radioName: {
         const t = root.modem.short;

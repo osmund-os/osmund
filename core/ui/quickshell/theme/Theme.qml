@@ -52,6 +52,9 @@ Singleton {
         bg: "#f7f5f0", surface: "#efece4", fg: "#0d1b2a", muted: "#4b5b6b", accent: "#c8102e", accent2: "#012169",
         border: "#d8d2c5", red: "#c8102e", green: "#2e5e4e", yellow: "#9a6b20", cyan: "#2b5f75"
     })
+    property bool awake: true          // false while a phone's screen is dark: nothing blinks or counts then
+    // Milliseconds until just after the next minute begins, at most 20 s, for clocks that show minutes
+    function untilMinute() { return Math.min(20000, 60050 - Date.now() % 60000); }
     property var keys: null            // the on-screen keyboard's program (KeyLink), when the session has one
     // ---- Letters in text. Our engine counts a string's bytes, and will count as JavaScript does; an emoji has two or
     // more of either. These only trust a place that cuts the text cleanly, so they are right both ways.

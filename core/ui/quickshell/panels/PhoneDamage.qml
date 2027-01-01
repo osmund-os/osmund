@@ -66,7 +66,8 @@ Scope {
     // at this file; it only counts for a few seconds, so a shell that ends never leaves the power button without its job
     function tellButtons() { askFile.setText(JSON.stringify({ until: damage.open || damage.asking ? Date.now() + 5000 : 0 }) + "\n"); nudgeFile.reload(); }
     FileView { id: askFile; path: Quickshell.env("XDG_RUNTIME_DIR") + "/ask.json"; printErrors: false }
-    FileView { id: nudgeFile; path: "/dev/null"; printErrors: false }
+    // A path whose changes our engine doesn't follow: on /dev/null it would wake for every program that throws words away
+    FileView { id: nudgeFile; path: "/proc/self/comm"; printErrors: false }
     Timer { interval: 2000; running: damage.open || damage.asking; repeat: true; onTriggered: damage.tellButtons() }
     function button(name) {
         if (damage.asking) { if (name === "power") damage.no(); else damage.yes(); }

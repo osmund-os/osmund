@@ -1098,17 +1098,17 @@ fn cmd_daemon(args: &[String]) -> Result<(), String> {
     let track = track_override.unwrap_or(device.default_track);
     loop {
         let live = run_daemon_once(&device, track, &state_out)?;
-        println!(
-            "osmund-mobiled: arch={} kernel={} mem={}/{}MiB batt={}% temp={}C state={}",
-            live.arch,
-            live.kernel_release,
-            live.mem_used_mb,
-            live.mem_total_mb,
-            live.battery_pct,
-            live.skin_temp_c,
-            state_out
-        );
         if once {
+            println!(
+                "osmund-mobiled: arch={} kernel={} mem={}/{}MiB batt={}% temp={}C state={}",
+                live.arch,
+                live.kernel_release,
+                live.mem_used_mb,
+                live.mem_total_mb,
+                live.battery_pct,
+                live.skin_temp_c,
+                state_out
+            );
             break;
         }
         thread::sleep(Duration::from_secs(interval_secs));
