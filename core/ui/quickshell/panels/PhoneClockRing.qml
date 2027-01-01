@@ -29,11 +29,11 @@ Rectangle {
     // ---- The whole screen
     Column {
         visible: !screen.small
-        y: Math.round(screen.height * 0.12)
+        y: DisplaySafeArea.low ? Theme.space4 : DisplaySafeArea.beside(Math.round(screen.height * 0.12), height, 0, screen.height)
         width: parent.width
         spacing: Theme.space2
-        Glyph { anchors.horizontalCenter: parent.horizontalCenter; name: screen.timer ? "timer" : "bell"; size: 44; ink: Theme.redText }
-        Text { anchors.horizontalCenter: parent.horizontalCenter; text: screen.timeText; color: Theme.c.fg; font.family: Theme.font; font.pixelSize: 112; font.weight: Font.Light }
+        Glyph { visible: !DisplaySafeArea.low; anchors.horizontalCenter: parent.horizontalCenter; name: screen.timer ? "timer" : "bell"; size: 44; ink: Theme.redText }
+        Text { anchors.horizontalCenter: parent.horizontalCenter; text: screen.timeText; color: Theme.c.fg; font.family: Theme.font; font.pixelSize: DisplaySafeArea.low ? 64 : 112; font.weight: Font.Light }
         Text { anchors.horizontalCenter: parent.horizontalCenter; text: screen.title; color: Theme.c.fg; font.family: Theme.font; font.pixelSize: Theme.textXl; font.weight: Font.DemiBold }
         Text {
             visible: screen.label !== ""
@@ -56,9 +56,8 @@ Rectangle {
         visible: !screen.small && screen.canSnooze
         x: Theme.space5
         width: parent.width - 2 * Theme.space5
-        height: 176
-        anchors.bottom: stop.top
-        anchors.bottomMargin: 56
+        height: DisplaySafeArea.low ? 96 : 176
+        y: DisplaySafeArea.beside(stop.y - height - (DisplaySafeArea.low ? Theme.space4 : 56), height, 0, screen.height)
         radius: 44
         color: snoozeMa.pressed ? Theme.alpha(Theme.c.accent, Theme.pressAlpha) : Theme.c.surface
         border.width: 2
@@ -76,8 +75,7 @@ Rectangle {
         name: "Stop"
         x: Theme.space5
         width: parent.width - 2 * Theme.space5
-        anchors.bottom: parent.bottom
-        anchors.bottomMargin: 72
+        y: DisplaySafeArea.beside(parent.height - height - (DisplaySafeArea.low ? Theme.space5 : 72), height, 0, parent.height)
         onDone: screen.alarms.stop()
     }
 

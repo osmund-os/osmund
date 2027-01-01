@@ -5,14 +5,22 @@ const EDGE_THRESHOLD_DP = 24;
 const SWIPE_COMMIT_DP = 56;
 const QUICK_FLING_VELOCITY_DP_S = 650;
 const HOLD_OVERVIEW_MS = 280;
-const MIN_HEALTHY_WIDTH_DP = 240;
-const MIN_HEALTHY_HEIGHT_DP = 320;
+const MIN_HEALTHY_WIDTH_DP = 320;
+const MIN_HEALTHY_HEIGHT_DP = 400;
+// Smaller than this each way is a spot; lower than LINE_DP right across the screen is a line. Both are kept, and
+// kept clear of, unless going round them costs less than a tenth of the screen.
+const SPOT_DP = 48;
+const LINE_DP = 40;
+const WORTH_KEEPING = 0.9;
 
 /**
  * Computes the largest unobstructed healthy viewport rectangle from a shared
  * `~/.config/osmund/display-safe-areas.json` DisplaySafeArea object
  * (`{ enabled, insets: { top, bottom, left, right }, dead_zones: [{ x, y, width, height, mask_black }] }`).
- * Guarantees at least 240x320dp usable area so broken-screen masks can never brick touch control.
+ * Guarantees at least 320x400dp usable area so broken-screen masks can never brick touch control.
+ * Small spots and thin lines stay inside the rectangle and come back in `kept`, for the layout to keep clear of;
+ * `line_choice: "beside"` gives up one side of a line instead. The same as safe_area.rs, and tested with the same cases
+ * (os/mobile/tests/safe-area-cases.json).
  */
 function computeHealthyViewport(screenWidthDp, screenHeightDp, safeArea) {
     const w = Math.max(MIN_HEALTHY_WIDTH_DP, Number(screenWidthDp || 480));
@@ -26,6 +34,7 @@ function computeHealthyViewport(screenWidthDp, screenHeightDp, safeArea) {
             height: h,
             insets: { top: 0, bottom: 0, left: 0, right: 0 },
             clamped: false,
+            kept: [],
         };
     }
 
@@ -57,48 +66,18 @@ function computeHealthyViewport(screenWidthDp, screenHeightDp, safeArea) {
     let rx1 = w - rightInset;
     let ry1 = h - bottomInset;
 
-    const autoCollapse = safeArea.auto_collapse_dead_zones !== false;
-    const deadZones = Array.isArray(safeArea.dead_zones) ? safeArea.dead_zones : [];
-    if (autoCollapse) {
-        for (let i = 0; i < deadZones.length; i++) {
-            const dz = deadZones[i];
-            if (!dz) continue;
-            const dzW = Math.max(0, Number(dz.width !== undefined ? dz.width : dz.w || 0));
-            const dzH = Math.max(0, Number(dz.height !== undefined ? dz.height : dz.h || 0));
-            if (dzW <= 0 || dzH <= 0) continue;
-            const dzX0 = Math.max(0, Number(dz.x || 0));
-            const dzY0 = Math.max(0, Number(dz.y || 0));
-            const dzX1 = Math.min(w, dzX0 + dzW);
-            const dzY1 = Math.min(h, dzY0 + dzH);
-
-            if (dzX1 <= rx0 || dzX0 >= rx1 || dzY1 <= ry0 || dzY0 >= ry1) continue;
-
-            const candidates = [
-                [rx0, ry0, Math.min(dzX0, rx1), ry1],
-                [Math.max(dzX1, rx0), ry0, rx1, ry1],
-                [rx0, ry0, rx1, Math.min(dzY0, ry1)],
-                [rx0, Math.max(dzY1, ry0), rx1, ry1],
-            ];
-            let best = null;
-            for (let c = 0; c < candidates.length; c++) {
-                const cand = candidates[c];
-                const cw = cand[2] - cand[0];
-                const ch = cand[3] - cand[1];
-                if (cw >= MIN_HEALTHY_WIDTH_DP && ch >= MIN_HEALTHY_HEIGHT_DP) {
-                    const area = cw * ch;
-                    if (!best || area > best.area) {
-                        best = { x0: cand[0], y0: cand[1], x1: cand[2], y1: cand[3], area: area };
-                    }
-                }
-            }
-            if (best) {
-                rx0 = best.x0;
-                ry0 = best.y0;
-                rx1 = best.x1;
-                ry1 = best.y1;
-            } else {
-                clamped = true;
-            }
+    const kept = [];
+    if (safeArea.auto_collapse_dead_zones !== false) {
+        const found = roundDeadZones({ x0: rx0, y0: ry0, x1: rx1, y1: ry1 }, w, h, safeArea);
+        if (found.best) {
+            rx0 = found.best.x0;
+            ry0 = found.best.y0;
+            rx1 = found.best.x1;
+            ry1 = found.best.y1;
+        } else clamped = true;
+        for (let i = 0; i < found.kept.length; i++) {
+            const k = found.kept[i];
+            if (k.x1 > rx0 && k.x0 < rx1 && k.y1 > ry0 && k.y0 < ry1) kept.push({ kind: k.kind, x: k.x0, y: k.y0, width: k.x1 - k.x0, height: k.y1 - k.y0 });
         }
     }
 
@@ -114,7 +93,100 @@ function computeHealthyViewport(screenWidthDp, screenHeightDp, safeArea) {
             right: Math.max(0, w - rx1),
         },
         clamped: clamped,
+        kept: kept,
     };
+}
+
+// The dead zones as { x0, y0, x1, y1 }, on the screen
+function deadZoneList(safeArea, w, h) {
+    const out = [], from = Array.isArray(safeArea.dead_zones) ? safeArea.dead_zones : [];
+    for (let i = 0; i < from.length; i++) {
+        const dz = from[i];
+        if (!dz) continue;
+        const x = Math.max(0, Math.round(Number(dz.x || 0))), y = Math.max(0, Math.round(Number(dz.y || 0)));
+        const x1 = Math.min(w, x + Math.round(Number(dz.width !== undefined ? dz.width : dz.w || 0)));
+        const y1 = Math.min(h, y + Math.round(Number(dz.height !== undefined ? dz.height : dz.h || 0)));
+        if (x1 > x && y1 > y) out.push({ x0: x, y0: y, x1: x1, y1: y1 });
+    }
+    return out;
+}
+
+// Zones that touch are one piece: { x0, y0, x1, y1, zones }
+function deadPieces(zones) {
+    let pieces = [];
+    for (let i = 0; i < zones.length; i++) {
+        const z = zones[i], one = { x0: z.x0, y0: z.y0, x1: z.x1, y1: z.y1, zones: [z] }, rest = [];
+        for (let p = 0; p < pieces.length; p++) {
+            const q = pieces[p];
+            if (!q.zones.some(o => o.x0 <= z.x1 && o.x1 >= z.x0 && o.y0 <= z.y1 && o.y1 >= z.y0)) { rest.push(q); continue; }
+            one.x0 = Math.min(one.x0, q.x0);
+            one.y0 = Math.min(one.y0, q.y0);
+            one.x1 = Math.max(one.x1, q.x1);
+            one.y1 = Math.max(one.y1, q.y1);
+            one.zones = one.zones.concat(q.zones);
+        }
+        rest.push(one);
+        pieces = rest;
+    }
+    return pieces;
+}
+
+function edges(from, to, zones, a, b) {
+    const all = [from, to];
+    for (let i = 0; i < zones.length; i++) {
+        if (zones[i][a] > from && zones[i][a] < to) all.push(zones[i][a]);
+        if (zones[i][b] > from && zones[i][b] < to) all.push(zones[i][b]);
+    }
+    all.sort((m, n) => m - n);
+    return all.filter((v, i) => i === 0 || v !== all[i - 1]);
+}
+
+// The largest rectangle in `base` with none of the zones in it, or null when none is big enough to use
+function largestClear(base, zones) {
+    const xs = edges(base.x0, base.x1, zones, "x0", "x1"), ys = edges(base.y0, base.y1, zones, "y0", "y1");
+    const since = [];                  // for each column: where the clear run that reaches this row began
+    for (let c = 0; c < xs.length - 1; c++) since.push(base.y0);
+    let best = null;
+    for (let r = 0; r < ys.length - 1; r++) {
+        const top = ys[r], bottom = ys[r + 1];
+        for (let i = 0; i < zones.length; i++) {
+            const z = zones[i];
+            if (z.y0 >= bottom || z.y1 <= top) continue;
+            for (let c = 0; c < since.length; c++) if (z.x0 < xs[c + 1] && z.x1 > xs[c]) since[c] = bottom;
+        }
+        // Every rectangle that ends at this row and can't grow sideways
+        const open = [];
+        for (let c = 0; c <= since.length; c++) {
+            const now = c < since.length ? since[c] : bottom;
+            let from = xs[c];
+            while (open.length > 0 && open[open.length - 1].since < now) {
+                const o = open.pop(), cw = xs[c] - o.from, ch = bottom - o.since;
+                from = o.from;
+                if (cw >= MIN_HEALTHY_WIDTH_DP && ch >= MIN_HEALTHY_HEIGHT_DP && (!best || cw * ch > best.area)) best = { x0: o.from, y0: o.since, x1: xs[c], y1: bottom, area: cw * ch };
+            }
+            if (now < bottom && (open.length === 0 || open[open.length - 1].since > now)) open.push({ from: from, since: now });
+        }
+    }
+    return best;
+}
+
+function roundDeadZones(base, w, h, safeArea) {
+    const zones = deadZoneList(safeArea, w, h), pieces = deadPieces(zones), kept = [];
+    let must = [], small = [];
+    for (let i = 0; i < pieces.length; i++) {
+        const p = pieces[i], pw = p.x1 - p.x0, ph = p.y1 - p.y0;
+        p.kind = pw >= w * 0.9 && ph <= LINE_DP ? "line" : ph >= h * 0.9 && pw <= LINE_DP ? "upright" : pw <= SPOT_DP && ph <= SPOT_DP ? "spot" : "";
+        if (p.kind === "" || (p.kind !== "spot" && safeArea.line_choice === "beside")) must = must.concat(p.zones);
+        else small.push(p);
+    }
+    let best = largestClear(base, must);
+    if (!best) return { best: null, kept: small };
+    for (let i = 0; i < small.length; i++) {
+        const round = largestClear(base, must.concat(small[i].zones));
+        if (round && round.area >= best.area * WORTH_KEEPING) { best = round; must = must.concat(small[i].zones); }
+        else kept.push(small[i]);
+    }
+    return { best: best, kept: kept };
 }
 
 /**

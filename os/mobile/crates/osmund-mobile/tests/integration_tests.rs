@@ -887,7 +887,7 @@ fn display_safe_area_and_broken_screen_dead_zone_masking_shift_wm_and_mcp_cleanl
     assert!(cx < (hv.x + hv.width) as i32);
     assert!(cy < (hv.y + hv.height) as i32);
 
-    // 2. Extreme/corrupt insets must clamp to >= 240x320dp so user is never locked out of phone
+    // 2. Extreme/corrupt insets must clamp to >= 320x400dp so user is never locked out of phone
     let extreme = DisplaySafeArea {
         insets: EdgeInsets::new(900, 900, 400, 400),
         ..Default::default()

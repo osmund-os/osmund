@@ -40,6 +40,34 @@ def test_buttons():
         assert keys.STATE.stat().st_ino == inode, "the shell watches this file, so it must not be replaced"
 
 
+def test_buttons_answer_a_question():
+    keys = load("osmund-mobile-keys")
+    with tempfile.TemporaryDirectory() as tmp:
+        keys.PHONE_RUNTIME = tmp
+        ask = pathlib.Path(tmp) / "ask.json"
+        assert not keys.asked(), "no question"
+        for text, yes in ((json.dumps({"until": (time.time() + 5) * 1000}), True), (json.dumps({"until": 0}), False), ("{", False), ("[]", False), ('{"until": "x"}', False),
+                          (json.dumps({"until": (time.time() + 3600) * 1000}), False)):
+            ask.write_text(text)
+            assert keys.asked() == yes, text
+        ask.write_text(json.dumps({"until": (time.time() + 5) * 1000}))
+        keys.state["screen_off"] = True
+        assert not keys.asked(), "a dark screen asks nothing: the power button lights it"
+        keys.state["screen_off"] = False
+
+
+def test_every_window_is_in_the_good_part():
+    session = (REPO / "core/ui/quickshell/phone-session.qml").read_text()
+    windows = session.split("PanelWindow {")[1:]
+    assert len(windows) > 15
+    for w in windows:
+        name = re.search(r'namespace: "([\w-]+)"', w).group(1)
+        margins = re.search(r"margins \{(.*)\}", w[:w.index("namespace")])
+        assert margins, f"{name} has no margins, so it could lie on a broken part"
+        sides = set(re.findall(r"(top|bottom|left|right): (?:DisplaySafeArea|root\.pageLift)", margins.group(1)))
+        assert len(sides) >= 2, name
+
+
 def test_joined_network_is_marked():
     wifi = load("mobile-wifi")
     rows = "no:Home:90:WPA2:2437 MHz\nyes:Home:80:WPA2:5540 MHz\nno:Other:70::2437 MHz\n"
