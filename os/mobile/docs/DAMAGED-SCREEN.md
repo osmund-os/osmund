@@ -8,7 +8,7 @@ Settings, Display, "Damaged screen". You mark what is broken, and the phone live
 - **A thin line** has its own tool: touch where it is, then use Up, Down and Thicker until it is covered. "Keep clear of it" uses the whole screen and moves the clock, buttons and pages off the line. "Only below it" (or above) gives up the other side.
 - **Try it** shows the result for 15 seconds. Without "Keep it", everything goes back.
 - On the page, volume up is Try it, volume down moves the controls to the other end, and the power button cancels. In the 15 seconds, either volume button keeps it and the power button takes it back.
-- **On and off** in one press: "Damaged screen" in the pull-down, or a side button set to "Use the good half" in Settings, Buttons. That works on the lock screen. With nothing marked yet it uses the top half.
+- **On and off** in one press: "Damaged screen" in the pull-down, or a side button set to "Use the good half" in Settings, Buttons. Holding both volume buttons for a second does the same, without having to see anything. All of these work on the lock screen. With nothing marked yet it uses the top half.
 - The black part takes no taps. "Swipe on the black part" lets swipes there work: up for home, sideways for back. Never while the phone is locked.
 
 ## How it works
