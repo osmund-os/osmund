@@ -2,6 +2,7 @@
 //! the lists in `data/` and what this phone's owner typed before.
 
 use crate::learned::Learned;
+use crate::swipe::{Drawn, Keys};
 
 /// One word of the list
 struct Entry {
@@ -225,6 +226,67 @@ impl Words {
             words,
             fix: fix.map(|w| in_case_of(typed, &w)).filter(|w| w != typed),
         }
+    }
+
+    /// What a finger drew by sliding from letter to letter, the likeliest first
+    pub fn swiped(
+        &self,
+        said: &[String],
+        points: &[(f32, f32)],
+        keys: &[(char, f32, f32)],
+        wide: f32,
+        mine: &Learned,
+    ) -> Vec<String> {
+        let keys = Keys::new(keys, wide);
+        let Some(drawn) = Drawn::new(points, wide) else {
+            return Vec::new();
+        };
+        let one = said.last().map_or("", String::as_str);
+        let two = said
+            .len()
+            .checked_sub(2)
+            .map(|i| format!("{} {one}", said[i]));
+        let likely: Vec<&str> = two
+            .iter()
+            .flat_map(|t| self.after(t))
+            .chain(self.after(one))
+            .collect();
+        let ends = keys.near(drawn.last, 1.1);
+        let starts: Vec<(char, String)> = keys
+            .near(drawn.first, 1.1)
+            .into_iter()
+            .map(|c| (c, c.to_string()))
+            .collect();
+        let mut best = Best::default();
+        for (first, start) in &starts {
+            let first = *first;
+            let from = self.all.partition_point(|e| e.key < start.as_str());
+            let listed = self.all[from..]
+                .iter()
+                .take_while(|e| e.key.starts_with(first))
+                .map(|e| (e.key, e.shown, e.common));
+            let own = mine
+                .starting(start)
+                .filter(|(w, _)| !self.knows(w))
+                .map(|(w, n)| (w, mine.shown(w), 80 + n.min(60) as u8));
+            for (key, shown, common) in listed.chain(own) {
+                if common < 12
+                    || !key.ends_with(|c| ends.contains(&c))
+                    || key.len() < 2
+                    || !self.offered(key)
+                {
+                    continue;
+                }
+                let Some(way) = keys.way(key) else { continue };
+                let follows = if likely.contains(&key) { 0.18 } else { 0.0 };
+                let used = 0.04 * (1.0 + mine.times(key) as f32).log2();
+                let score = f32::from(common) / 330.0 + follows + used - drawn.unlike(&way);
+                if score > -1.6 {
+                    best.put(shown, score);
+                }
+            }
+        }
+        best.top(3)
     }
 
     fn shown<'a>(&self, key: &'a str, mine: &'a Learned) -> &'a str {

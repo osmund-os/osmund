@@ -16,12 +16,18 @@ One keyboard everywhere, all of it ours. `core/ui/quickshell/controls/TouchKeybo
 - **Words** are guessed on the phone from `data/` and from `~/.local/share/osmund/keyboard/learned.json` (0600). Nothing is
   guessed or learned in private boxes, addresses, numbers and terminals. Only letters typed since the cursor last moved are
   ever corrected. `osmund-keys forget` forgets it all.
-- **Hidden boxes that don't say so**: Firefox calls a password box that a page opens with plain text, and corrects itself only
-  when the box is tapped again. So a box is trusted only after it has shown what was typed; until then nothing typed is guessed
-  at or learned, and one that answers with dots is private from then on. Its first letter may still be offered as a capital.
+- **Only boxes known to be ordinary** get suggestions, corrections and learning: one that has shown what was typed, or had text
+  of its own. A program that never says what its box holds is typed into and nothing more. Firefox calls a password box that a page opens with plain text, and corrects itself only
+  when the box is tapped again. One that answers with dots is private from then on. Its first letter may still be offered as a capital.
 - **One-time codes**: `telephony` answers `{"cmd":"code","unlocked":true}` with the code and its age while the newest text is under
   five minutes old and has exactly one number that is plainly a code. The strip offers it in number and PIN boxes of apps. It is
   typed, never learned, kept or logged.
+- **Emoji**: Unicode's list and words (`data/emoji`), searched by `osmund-keys`; recent ones are kept with the learned words, by
+  the same rules. The emoji key shows once our engine can draw them (it measures one); `OSMUND_KEYBOARD_EMOJI=on` shows it anyway.
+- **Swiping** (`src/swipe.rs`, off by default): the finger's way is compared with the way through each word's keys.
+  `cargo run --release -p osmund-keys --example how-right` compares it with tapping, for a pretend finger.
+- **Terminal keys** can be chosen and put in order in Settings (`terminal_keys` and `claude_keys`: two rows of names from
+  `TermKeys.qml`, at most 11 each).
 - **Vibration and sound**: `src/feel.rs`. Requests `down` (a key, as Settings says) and `buzz` (`ms`, `strength` in percent; from
   QML `Theme.keys.buzz(ms, strength)`), never more than 60 ms or 60 percent, and never two run together. `src/sys.rs` has the one
   kernel call. The click is as loud as the ringer, and Silent silences it.
@@ -30,7 +36,8 @@ One keyboard everywhere, all of it ours. `core/ui/quickshell/controls/TouchKeybo
   calls itself a terminal, or an app switched on in Settings. A window titled "Claude" gets Claude Code's keys.
 
 Settings are in `~/.config/osmund/keyboard.json`: `size`, `hand`, `layout`, `digits`, `suggestions`, `correction`, `capitals`,
-`full_stop`, `learning`, `terminals`, `vibration`, `strength`, `sound`.
+`full_stop`, `learning`, `terminals`, `vibration`, `strength`, `sound`, `swipe`, `terminal_keys`,
+`claude_keys`.
 
     cargo build --release -p osmund-keys                       # in os/mobile
     python3 os/mobile/tests/test-keyboard.py                   # needs sway, foot, zenity, wl-clipboard; OSMUND_FIREFOX=… adds Firefox

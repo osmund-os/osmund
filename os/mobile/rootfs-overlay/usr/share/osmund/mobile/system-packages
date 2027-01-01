@@ -7,6 +7,7 @@ dbus-daemon
 firefox
 fontconfig
 fonts-inter
+fonts-noto-color-emoji
 foot
 grim
 iputils-ping

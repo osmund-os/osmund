@@ -13,6 +13,7 @@ locales
 procps
 mesa-vulkan-drivers
 fonts-inter
+fonts-noto-color-emoji
 tailscale
 firefox
 dbus-daemon

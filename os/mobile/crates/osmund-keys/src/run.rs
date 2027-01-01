@@ -11,9 +11,10 @@ use rustix::event::{poll, PollFd, PollFlags, Timespec};
 use rustix::fs::inotify;
 
 use crate::clip::Clip;
+use crate::emoji::Emoji;
 use crate::feel::Feel;
 use crate::learned::Learned;
-use crate::link::{newer, Clips, Edit, Local, Op, Places, Press, State};
+use crate::link::{newer, Clips, Edit, Found, Local, Op, Page, Places, Press, State};
 use crate::method::Method;
 use crate::typist::{last_letter, Act, Field, Kind, Typist};
 use crate::words::Words;
@@ -27,6 +28,7 @@ struct Desk {
     typist: Typist,
     method: Method,
     feel: Feel,
+    emoji: Emoji,
     places: Places,
     /// One of the shell's own boxes has the keyboard
     local: bool,
@@ -80,6 +82,35 @@ impl Desk {
             Op::Pick { text } => self.typist.pick(&text),
             Op::Swap { text } => self.typist.swap(&text),
             Op::Put { text } => self.typist.put(&text),
+            Op::Emoji { text } if self.emoji.known(&text) => self.typist.emoji(&text),
+            Op::Emoji { .. } => return Ok(()),
+            Op::Emojis => {
+                let (emoji, groups) = self.emoji.list();
+                return say(&Page {
+                    emoji,
+                    groups,
+                    recent: self.typist.mine.emoji(),
+                });
+            }
+            Op::Find { text } => {
+                let found = self
+                    .emoji
+                    .find(&text, 12)
+                    .into_iter()
+                    .map(String::from)
+                    .collect();
+                return say(&Found { found, asked: text });
+            }
+            Op::Tones { text } => {
+                return say(&Found {
+                    found: self.emoji.tones(&text),
+                    asked: text,
+                })
+            }
+            Op::Swipe { points, keys, wide } if self.typist.set.swipe && wide > 1.0 => {
+                self.typist.swipe(&points, &keys, wide)
+            }
+            Op::Swipe { .. } => return Ok(()),
             Op::Press {
                 key,
                 ctrl,
@@ -151,7 +182,9 @@ impl Desk {
                 return Ok(());
             }
             Op::Moved => {
-                self.typist.moved();
+                if !self.local {
+                    self.typist.tapped();
+                }
                 return Ok(());
             }
             Op::Away => {
@@ -312,6 +345,7 @@ pub fn run(places: Places) -> io::Result<()> {
     let mut desk = Desk {
         typist,
         method: Method::open()?,
+        emoji: Emoji::new(),
         feel: Feel::new(
             private_dir(&places.queue)?.to_path_buf(),
             places.volume.clone(),

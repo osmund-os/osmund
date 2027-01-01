@@ -98,6 +98,8 @@ Singleton {
     signal keysHeard()                 // it has news
     signal keysEdited(int erase, string text)   // it changes the box in a panel: letters away, then text in
     signal keysPressed(string key)
+    signal keysEmoji()                 // the emoji, or the recent ones
+    signal keysFound(string asked, var found)   // emoji that fit some words, or the skin tones of one
     signal keysClips()                 // the clipboard, or the recent copies, changed
     property var words: null           // picking text: letter widths, the clipboard, what a text is (PhoneWords)
     signal wordsMeasured()             // letters that were asked about have their width
