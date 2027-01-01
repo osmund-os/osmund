@@ -665,8 +665,10 @@ version = "0.1.0"
 dependencies = [
  "image",
  "osmund-ai-core",
+ "osmund-camera",
  "osmund-clock",
  "osmund-files",
+ "osmund-keys",
  "p256",
  "rustix",
  "serde",
@@ -773,6 +775,14 @@ dependencies = [
  "serde_json",
  "sha2",
  "tempfile",
+]
+
+[[package]]
+name = "osmund-speech"
+version = "0.1.0"
+dependencies = [
+ "rustix",
+ "serde_json",
 ]
 
 [[package]]

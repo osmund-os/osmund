@@ -172,8 +172,9 @@ Item {
         const shut = app.remote && !!t.needs && link.pc.answer === false;
         const items = [{ id: "rename", name: "Rename", icon: "edit" }, { id: "group", name: t.group ? "Group: " + t.group : "Put in a group", icon: "folder" }];
         if (!shut) items.push({ id: "sub", name: "Start a sub-thread", icon: "branch" });
-        items.push({ id: "rules", name: "Rules for this thread", icon: "words" });
-        if (t.group) items.push({ id: "grouprules", name: "Rules for " + t.group, icon: "words" });
+        // On the computer a phone only sets the rules of threads it started. The rest can be read in the thread
+        if (!app.remote || t.ours === true) items.push({ id: "rules", name: "Rules for this thread", icon: "words" });
+        if (t.group && !app.remote) items.push({ id: "grouprules", name: "Rules for " + t.group, icon: "words" });
         if (!shut) { items.push(t.archived ? { id: "unsettle", name: "Back to the list", icon: "undo" } : { id: "settle", name: "Settle: done with it", icon: "check" }); items.push({ id: "delete", name: "Delete", icon: "trash", danger: true }); }
         app.sheet = { title: t.title, what: "thread", thread: t, items: items, note: shut ? "Its changes wait for you at your computer. Apply or discard them there; then it can be settled or deleted." : "" };
     }
@@ -562,8 +563,9 @@ Item {
                     }
                 }
                 Text { visible: (link.head.rules || []).length === 0; width: parent.width; wrapMode: Text.WordWrap; text: "None. Rules are a few lines that go along with every message, such as how long answers should be."; color: Theme.c.muted; font.family: Theme.font; font.pixelSize: Theme.text }
-                ObButton { semanticId: "ai-rules-thread"; width: parent.width; height: Theme.controlH; text: "Rules for this thread"; onClicked: { rules.open = false; app.rulesFor("thread", link.head.id, link.head.title); } }
-                ObButton { visible: !!link.head.group; semanticId: "ai-rules-group"; width: parent.width; height: Theme.controlH; text: "Rules for the group " + (link.head.group || ""); onClicked: { rules.open = false; app.rulesFor("group", link.head.group, link.head.group); } }
+                Text { visible: app.remote; width: parent.width; wrapMode: Text.WordWrap; text: link.head.ours === true ? "Rules for groups and for every thread are set on your computer." : "These rules are set on your computer."; color: Theme.c.muted; font.family: Theme.font; font.pixelSize: Theme.textMd }
+                ObButton { visible: !app.remote || link.head.ours === true; semanticId: "ai-rules-thread"; width: parent.width; height: Theme.controlH; text: "Rules for this thread"; onClicked: { rules.open = false; app.rulesFor("thread", link.head.id, link.head.title); } }
+                ObButton { visible: !app.remote && !!link.head.group; semanticId: "ai-rules-group"; width: parent.width; height: Theme.controlH; text: "Rules for the group " + (link.head.group || ""); onClicked: { rules.open = false; app.rulesFor("group", link.head.group, link.head.group); } }
                 ObButton { visible: !app.remote; semanticId: "ai-rules-all"; width: parent.width; height: Theme.controlH; text: "Rules for every thread"; onClicked: { rules.open = false; app.rulesFor("global", "", ""); } }
             }
         }

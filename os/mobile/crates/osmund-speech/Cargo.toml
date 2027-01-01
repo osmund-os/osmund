@@ -1,0 +1,17 @@
+[package]
+name = "osmund-speech"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+homepage.workspace = true
+repository.workspace = true
+description = "Speech to words on OSmund's phone, on its own processor: nothing is kept and nothing is sent."
+default-run = "osmund-speech"
+
+[dependencies]
+# Safe calls to the kernel: which cores to run on, a lock, waiting. No C.
+rustix = { version = "1.1", features = ["event", "fs", "process", "thread"] }
+serde_json = "1"
+
+[lints]
+workspace = true

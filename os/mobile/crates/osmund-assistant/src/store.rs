@@ -91,6 +91,10 @@ pub struct Settings {
     pub computer_model: String,
     /// The AI may be told what is on the screen
     pub screen: bool,
+    /// It may use other apps: off, names (it is told what they say), or pictures (and may see them)
+    pub apps: String,
+    /// The Claude that uses apps. Its own choice, as it is asked at every step
+    pub apps_model: String,
     /// off, computer, or the name of an engine in /usr/lib/osmund/speech
     pub speech: String,
     pub speech_computer: String,
@@ -98,6 +102,8 @@ pub struct Settings {
 
 /// The latest Opus: what Anthropic suggests for most work.
 pub const MODEL: &str = "claude-opus-5-6";
+/// Suggested for using apps: half the price of Opus, and asked many times for one task.
+pub const APPS_MODEL: &str = "claude-sonnet-5-6";
 pub const MODELS: [(&str, &str); 4] = [
     (MODEL, "Opus 5.6"),
     ("claude-sonnet-5-6", "Sonnet 5.6"),
@@ -113,6 +119,8 @@ impl Default for Settings {
             computer: String::new(),
             computer_model: String::new(),
             screen: false,
+            apps: "off".into(),
+            apps_model: APPS_MODEL.into(),
             speech: "off".into(),
             speech_computer: String::new(),
         }
@@ -136,6 +144,7 @@ impl Settings {
             "ai" if ["off", "claude-code", "claude-api", "computer"].contains(&v.as_str()) => {
                 self.ai = v
             }
+            "apps_model" if MODELS.iter().any(|m| m.0 == v) => self.apps_model = v,
             "model" if MODELS.iter().any(|m| m.0 == v) => self.model = v,
             "computer" => self.computer = if v.is_empty() { v } else { own_computer(&v)? },
             "speech_computer" => {
@@ -145,6 +154,7 @@ impl Settings {
                 self.computer_model = v
             }
             "screen" => self.screen = value == true,
+            "apps" if ["off", "names", "pictures"].contains(&v.as_str()) => self.apps = v,
             "speech" if v == "off" || v == "computer" || engines.contains(&v) => self.speech = v,
             _ => return said("That is not a choice there is"),
         }

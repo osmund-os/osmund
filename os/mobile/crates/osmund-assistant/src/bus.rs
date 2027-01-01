@@ -35,6 +35,13 @@ impl V {
             _ => &[],
         }
     }
+    pub fn i32(&self) -> i32 {
+        match self {
+            Self::I32(n) => *n,
+            Self::Var(_, v) => v.i32(),
+            _ => 0,
+        }
+    }
     pub fn u32(&self) -> u32 {
         match self {
             Self::U32(n) => *n,
@@ -206,6 +213,15 @@ pub struct Bus {
 
 const BROKEN: &str = "The app did not answer";
 
+/// One question in [`Bus::many`]
+pub struct Ask<'a> {
+    pub path: &'a str,
+    pub face: &'a str,
+    pub what: &'a str,
+    pub sig: &'a str,
+    pub args: &'a [V],
+}
+
 impl Bus {
     /// Connects to an address like `unix:path=/run/user/1000/bus,guid=...`.
     pub fn open(address: &str) -> Result<Self> {
@@ -267,6 +283,55 @@ impl Bus {
         sig: &str,
         args: &[V],
     ) -> Result<Vec<V>> {
+        self.send(to, path, face, what, sig, args)?;
+        for _ in 0..200 {
+            if let Some((serial, answer)) = self.next()? {
+                if serial == self.serial {
+                    return answer;
+                }
+            }
+        }
+        said(BROKEN)
+    }
+
+    /// Many questions to one program at once, and the answers in the same order. Asking one at a time would
+    /// wait for the program again and again.
+    pub fn many(&mut self, to: &str, asks: &[Ask]) -> Result<Vec<Result<Vec<V>>>> {
+        let first = self.serial.wrapping_add(1);
+        for a in asks {
+            self.send(to, a.path, a.face, a.what, a.sig, a.args)?;
+        }
+        let mut out: Vec<Option<Result<Vec<V>>>> = asks.iter().map(|_| None).collect();
+        let mut left = asks.len();
+        let mut others = 0;
+        while left > 0 {
+            match self.next()? {
+                Some((serial, answer)) => {
+                    let place = out.get_mut(serial.wrapping_sub(first) as usize);
+                    if let Some(p @ None) = place {
+                        *p = Some(answer);
+                        left -= 1;
+                    }
+                }
+                None if others < 2000 => others += 1,
+                None => return said(BROKEN),
+            }
+        }
+        Ok(out
+            .into_iter()
+            .map(|a| a.unwrap_or_else(|| said(BROKEN)))
+            .collect())
+    }
+
+    fn send(
+        &mut self,
+        to: &str,
+        path: &str,
+        face: &str,
+        what: &str,
+        sig: &str,
+        args: &[V],
+    ) -> Result<()> {
         self.serial += 1;
         let mut body = Vec::new();
         for a in args {
@@ -301,18 +366,12 @@ impl Bus {
         m.extend(fields);
         pad(&mut m, 8);
         m.extend(body);
-        self.s.write_all(&m).or_else(|_| said(BROKEN))?;
-        for _ in 0..200 {
-            if let Some(answer) = self.next()? {
-                return answer;
-            }
-        }
-        said(BROKEN)
+        self.s.write_all(&m).or_else(|_| said(BROKEN))
     }
 
-    /// The next message, if it answers the last call.
-    #[allow(clippy::option_option)]
-    fn next(&mut self) -> Result<Option<Result<Vec<V>>>> {
+    /// The next message, if it answers a call: which one, and the answer.
+    #[allow(clippy::type_complexity)]
+    fn next(&mut self) -> Result<Option<(u32, Result<Vec<V>>)>> {
         let mut head = [0; 16];
         self.s.read_exact(&mut head).or_else(|_| said(BROKEN))?;
         let long = |i: usize| {
@@ -342,11 +401,11 @@ impl Bus {
                 .find(|f| f.list().first().is_some_and(|c| c.u32() == n))
                 .and_then(|f| f.list().get(1))
         };
-        if !matches!(head[1], 2 | 3) || field(5).map(V::u32) != Some(self.serial) {
+        let (2 | 3, Some(to)) = (head[1], field(5).map(V::u32)) else {
             return Ok(None);
-        }
+        };
         if head[1] == 3 {
-            return Ok(Some(said(BROKEN)));
+            return Ok(Some((to, said(BROKEN))));
         }
         let mut sig = field(8).map_or("", V::str);
         let mut r = Read_ {
@@ -362,7 +421,7 @@ impl Bus {
             out.push(v);
             sig = rest;
         }
-        Ok(Some(Ok(out)))
+        Ok(Some((to, Ok(out))))
     }
 
     pub fn property(&mut self, to: &str, path: &str, face: &str, name: &str) -> Result<V> {

@@ -2,15 +2,17 @@
 //! and is deleted. No engine comes with OSmund.
 //!
 //! An engine is a program in `/usr/lib/osmund/speech`: a WAV file (16 kHz, one channel) on its stdin, the
-//! words on its stdout. The owner's own computer is the other way, over Tailscale.
+//! words on its stdout. One with a file called `<name>.live` beside it can also give words while they are said:
+//! `<name> listen` takes the plain sound and answers in lines of JSON, `so_far` and then `words`. The owner's own
+//! computer is the other way, over Tailscale.
 
 use std::fs;
-use std::io::Read;
+use std::io::{BufRead, BufReader, Read, Write};
 use std::os::unix::process::CommandExt;
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{channel, RecvTimeoutError};
+use std::sync::mpsc::{channel, sync_channel, Receiver, RecvTimeoutError, TryRecvError};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -140,8 +142,8 @@ pub fn ready(s: &Settings, p: &Places) -> Result<()> {
     }
 }
 
-/// Records until the words end, `finish` is set, or Stop. `hear` gets the loudness a few times a second.
-pub fn record(work: &Work, finish: &AtomicBool, hear: &mut dyn FnMut(f32)) -> Result<Vec<u8>> {
+/// The microphone, and its sound in pieces of 20 ms
+fn microphone() -> Result<(Child, Receiver<Vec<u8>>)> {
     let mut c = Command::new("pw-record");
     c.args([
         "--raw",
@@ -167,11 +169,17 @@ pub fn record(work: &Work, finish: &AtomicBool, hear: &mut dyn FnMut(f32)) -> Re
     let Some(mut from) = child.stdout.take() else {
         return said("The phone can't record sound yet");
     };
-    let (tell, frames) = channel();
+    let (tell, frames) = sync_channel(100);
     thread::spawn(move || {
         let mut b = vec![0; FRAME * 2];
         while from.read_exact(&mut b).is_ok() && tell.send(b.clone()).is_ok() {}
     });
+    Ok((child, frames))
+}
+
+/// Records until the words end, `finish` is set, or Stop. `hear` gets the loudness a few times a second.
+pub fn record(work: &Work, finish: &AtomicBool, hear: &mut dyn FnMut(f32)) -> Result<Vec<u8>> {
+    let (mut child, frames) = microphone()?;
     let (mut pcm, mut end, began) = (Vec::new(), Ending::default(), Instant::now());
     let mut n = 0_u32;
     let problem = loop {
@@ -211,6 +219,134 @@ pub fn record(work: &Work, finish: &AtomicBool, hear: &mut dyn FnMut(f32)) -> Re
     }
 }
 
+/// Whether this engine gives words while they are said
+pub fn is_live(s: &Settings, p: &Places) -> bool {
+    s.speech != "computer"
+        && p.helpers
+            .join("speech")
+            .join(format!("{}.live", s.speech))
+            .is_file()
+}
+
+/// What there is to show while someone speaks
+pub enum Now {
+    Level(f32),
+    SoFar(String),
+    /// The microphone is closed, and the last words are on their way
+    Closed,
+}
+
+/// Ends a program when it goes out of sight, whatever happened
+struct Ends(Child);
+
+impl Drop for Ends {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+/// Listens, shows the words as they come, and gives the final ones. The engine says when they are over.
+pub fn live(
+    s: &Settings,
+    p: &Places,
+    work: &Work,
+    finish: &AtomicBool,
+    show: &mut dyn FnMut(Now),
+) -> Result<String> {
+    let engine = Command::new(p.helpers.join("speech").join(&s.speech))
+        .arg("listen")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .process_group(0)
+        .spawn();
+    let Ok(mut engine) = engine.map(Ends) else {
+        return said("The speech engine you chose is not installed");
+    };
+    let (Some(mut to), Some(from)) = (engine.0.stdin.take(), engine.0.stdout.take()) else {
+        return said(FAILED);
+    };
+    let (sound, more) = channel::<Vec<u8>>();
+    thread::spawn(move || while more.recv().is_ok_and(|b| to.write_all(&b).is_ok()) {});
+    let (tell, lines) = channel();
+    thread::spawn(move || {
+        for l in BufReader::new(from.take(1_000_000))
+            .lines()
+            .map_while(std::result::Result::ok)
+        {
+            if tell
+                .send(serde_json::from_str::<Value>(&l).unwrap_or(Value::Null))
+                .is_err()
+            {
+                break;
+            }
+        }
+    });
+    let (mic, frames) = microphone()?;
+    let mut mic = Some((Ends(mic), sound));
+    let (mut end, began, mut n) = (Ending::default(), Instant::now(), 0_u32);
+    let mut any = false;
+    let mut closed = began;
+    loop {
+        if work.stopped() {
+            return said(STOPPED);
+        }
+        match lines.recv_timeout(Duration::from_millis(20)) {
+            Ok(v) => {
+                if let Some(t) = v["words"].as_str() {
+                    return clean(t);
+                }
+                if let Some(t) = v["so_far"].as_str().filter(|t| !t.is_empty()) {
+                    end.spoke = true;
+                    show(Now::SoFar(one_line(t, 600)));
+                }
+            }
+            Err(RecvTimeoutError::Timeout) => {}
+            Err(RecvTimeoutError::Disconnected) => return said(FAILED),
+        }
+        let Some((_, sound)) = &mic else {
+            if closed.elapsed() > Duration::from_secs(10) {
+                return said("It took too long");
+            }
+            continue;
+        };
+        let mut over = finish.load(Ordering::SeqCst) || began.elapsed() > LONGEST;
+        // A second of it at most, and then the engine is looked at again
+        for _ in 0..50 {
+            match frames.try_recv() {
+                Ok(f) => {
+                    any = true;
+                    let l = level(&f);
+                    n += 1;
+                    if n.is_multiple_of(6) {
+                        show(Now::Level(l));
+                    }
+                    end.hear(l);
+                    let _ = sound.send(f);
+                }
+                Err(TryRecvError::Empty) => break,
+                Err(TryRecvError::Disconnected) if any => {
+                    over = true;
+                    break;
+                }
+                Err(TryRecvError::Disconnected) => return said("The microphone gave no sound"),
+            }
+        }
+        if !end.spoke && began.elapsed() > WAIT {
+            return said("I didn't hear anything");
+        }
+        if over {
+            // Both go: the microphone, and the way to the engine, which tells it there is no more
+            mic = None;
+            closed = Instant::now();
+            show(Now::Closed);
+        }
+    }
+}
+
+const FAILED: &str = "The speech engine failed. You can type instead";
+
 /// The words in a recording.
 pub fn words(s: &Settings, p: &Places, pcm: &[u8], work: &Work) -> Result<String> {
     let sound = wav(pcm);
@@ -231,11 +367,15 @@ pub fn words(s: &Settings, p: &Places, pcm: &[u8], work: &Work) -> Result<String
             20_000,
         )?;
         if !r.ok {
-            return said("The speech engine failed. You can type instead");
+            return said(FAILED);
         }
         String::from_utf8_lossy(&r.out).into_owned()
     };
-    let text = one_line(&text, 600);
+    clean(&text)
+}
+
+fn clean(text: &str) -> Result<String> {
+    let text = one_line(text, 600);
     // What engines write when there was only noise
     let bare = text
         .trim_matches(|c: char| !c.is_alphanumeric())
@@ -252,7 +392,6 @@ pub fn words(s: &Settings, p: &Places, pcm: &[u8], work: &Work) -> Result<String
 }
 
 fn send(at: &str, file: &Path, sound: &[u8], work: &Work) -> Result<String> {
-    use std::io::Write;
     use std::os::unix::fs::OpenOptionsExt;
     let _ = fs::remove_file(file);
     let wrote = fs::OpenOptions::new()
