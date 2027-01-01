@@ -362,17 +362,19 @@ fn tell(svc: &Service) {
 
 // ---- Asking the computer
 
-/// Takes over what the computer says, if the page still looks at that thread. Gives the id of the changes.
+/// Takes over what the computer says, if the page still looks at that thread. `seen` are the changes that it just
+/// didn't apply.
 fn take(
     svc: &Service,
     thread: &str,
     r: std::result::Result<Value, LinkError>,
     note: &str,
-) -> Option<String> {
+    seen: Option<&str>,
+) {
     let mut i = svc.ai.lock();
     let l = &mut i.link.looked;
     if l.thread != thread {
-        return None;
+        return;
     }
     l.file = None;
     l.lines.clear();
@@ -382,6 +384,10 @@ fn take(
             .map_err(|_| LinkError::new(Code::Other, "The computer's answer wasn't understood"))
     }) {
         Ok(d) => {
+            // Other changes than those that were shown: said plainly, and asked about again
+            if seen.is_some_and(|s| s != d.id) {
+                l.note = "The changes are different now, so nothing was applied. Look at these, then apply.".into();
+            }
             l.diff = d;
             l.step = "ready";
         }
@@ -400,14 +406,12 @@ fn take(
             };
         }
     }
-    Some(l.diff.id.clone())
 }
 
-fn look(svc: &Arc<Service>, c: &Client, thread: &str, note: &str) -> Option<String> {
+fn look(svc: &Service, c: &Client, thread: &str, note: &str, seen: Option<&str>) {
     let r = c.call(&Request::Diff { id: thread.into() });
-    let id = take(svc, thread, r, note);
+    take(svc, thread, r, note, seen);
     tell(svc);
-    id
 }
 
 /// Applies or throws away, and then shows how it is. Nothing is taken for done that the computer didn't say.
@@ -457,15 +461,7 @@ fn act(svc: &Arc<Service>, c: &Client, thread: &str, apply: bool, seen: &str) {
         }
         Err(e) => {
             let words = one_line(&e.message, 400);
-            look(svc, c, thread, &words);
-            let mut i = svc.ai.lock();
-            let l = &mut i.link.looked;
-            // Other changes than those that were shown: said plainly, and asked about again
-            if l.thread == thread && l.step == "ready" && apply && l.diff.id != seen {
-                l.note = "The changes are different now, so nothing was applied. Look at these, then apply.".into();
-            }
-            drop(i);
-            tell(svc);
+            look(svc, c, thread, &words, apply.then_some(seen));
         }
     }
 }
@@ -496,7 +492,7 @@ pub fn request(svc: &Arc<Service>, q: &Value) -> Result<Value> {
         drop(i);
         tell(svc);
         let svc = svc.clone();
-        thread::spawn(move || look(&svc, &c, &id, ""));
+        thread::spawn(move || look(&svc, &c, &id, "", None));
         return Ok(json!({}));
     }
     if i.link.looked.thread != id || id.is_empty() {
