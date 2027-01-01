@@ -32,6 +32,18 @@ Item {
 
     // The clipboard. Recent copies, the newest first, are only in memory, for an hour; what is copied in a private box
     // isn't among them. Theme.keysClips() says when any of it changed
+    // Whether our engine can draw emoji: a face is about 1.2 times as wide as its size, the sign for a missing letter is not.
+    // Looked at once and thrown away, as the engine measures such a thing again with every change
+    property bool drawsEmoji: Quickshell.env("OSMUND_KEYBOARD_EMOJI") === "on"
+    Loader {
+        id: probe
+        active: true
+        sourceComponent: Component { TextMetrics { text: "😀"; font.family: "Noto Color Emoji"; font.pixelSize: 40 } }
+    }
+    Timer { running: true; interval: 500; onTriggered: { const w = probe.item ? probe.item.width : 0; if (w > 38 && w < 60) link.drawsEmoji = true; probe.active = false; link.heard(); Theme.keysHeard(); } }
+    property var emoji: []
+    property var emojiGroups: []
+    property var emojiRecent: []
     property var clips: []
     property string clip: ""
     // A pulse of the vibrator for any touch: at most 60 ms and 60 percent, and nothing on a phone without one
@@ -61,6 +73,8 @@ Item {
         let s = null;
         try { s = JSON.parse(line); } catch (e) { return; }
         if (s.edit) { Theme.keysEdited(s.edit.erase, s.edit.text); return; }
+        if (s.emoji) { link.emoji = s.emoji; link.emojiGroups = s.groups; link.emojiRecent = s.recent; Theme.keysEmoji(); return; }
+        if (s.found) { Theme.keysFound(s.asked, s.found); return; }
         if (s.clips) { link.clips = s.clips; link.clip = s.clip; Theme.keysClips(); return; }
         if (s.press) { for (let i = 0; i < s.press.times; i++) Theme.keysPressed(s.press.key); return; }
         if (!link.ready) { link.last = 0; link.waiting = []; link.ready = true; }

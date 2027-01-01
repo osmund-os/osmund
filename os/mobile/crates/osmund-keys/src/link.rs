@@ -48,6 +48,25 @@ pub enum Op {
         #[serde(default)]
         after: String,
     },
+    /// From the emoji page
+    Emoji {
+        text: String,
+    },
+    /// Every emoji, once; and the recent ones
+    Emojis,
+    /// Those that fit some words, or the skin tones of one
+    Find {
+        text: String,
+    },
+    Tones {
+        text: String,
+    },
+    /// A finger slid over the letters: where it was, where they are, and how wide one is
+    Swipe {
+        points: Vec<(f32, f32)>,
+        keys: Vec<(char, f32, f32)>,
+        wide: f32,
+    },
     /// The text or the cursor in it changed without the keyboard
     Here {
         before: String,
@@ -140,6 +159,20 @@ pub struct State {
 pub struct Clips<'a> {
     pub clips: Vec<&'a str>,
     pub clip: &'a str,
+}
+
+/// For the emoji page
+#[derive(Serialize)]
+pub struct Page<'a> {
+    pub emoji: Vec<&'a str>,
+    pub groups: Vec<usize>,
+    pub recent: &'a [String],
+}
+
+#[derive(Serialize)]
+pub struct Found {
+    pub found: Vec<String>,
+    pub asked: String,
 }
 
 /// Something to do in the shell's own box

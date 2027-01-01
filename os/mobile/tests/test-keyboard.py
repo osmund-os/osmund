@@ -9,6 +9,7 @@ everything has its own runtime folder, home and session bus."""
 import concurrent.futures
 import contextlib
 import http.server
+import importlib.util
 import json
 import os
 import pathlib
@@ -31,6 +32,7 @@ class Keys:
 
     def __init__(self, env):
         self.queue = pathlib.Path(env["XDG_RUNTIME_DIR"]) / "keyboard-queue.json"
+        self.page = {}
         self.state, self.clips, self.local, self.n, self.waiting = {}, {}, [], 0, []
         self.news = threading.Condition()
         self.proc = subprocess.Popen([BIN], env=env, stdout=subprocess.PIPE, text=True)
@@ -44,6 +46,8 @@ class Keys:
                 if "on" in said:
                     self.state = said
                     self.waiting = [w for w in self.waiting if w["n"] > said["done"]]
+                elif "found" in said or "emoji" in said:
+                    self.page.update(said)
                 elif "clips" in said:
                     self.clips = said
                 else:
@@ -185,6 +189,54 @@ def test_goes_and_returns(env, keys):
     keys.until(lambda s: not s["on"])
 
 
+def test_a_tap_moves_the_cursor(env, keys):
+    """After a tap in the program nothing at the old place may be offered or changed."""
+    spec = importlib.util.spec_from_file_location("styles", ROOT / "tests/test-phone-styles.py")
+    styles = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(styles)
+    finger = styles.Finger(str(pathlib.Path(env["XDG_RUNTIME_DIR"]) / env["WAYLAND_DISPLAY"]))
+    firefox = os.environ.get("OSMUND_FIREFOX")
+    if not firefox:
+        return print("SKIP: Firefox (OSMUND_FIREFOX is not set)")
+    got = [""]
+
+    class Web(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html")
+            self.end_headers()
+            self.wfile.write(b"""<body style="margin:0"><input id=a autofocus style="position:absolute;left:0;top:0;width:470px;height:60px;font:30px monospace">
+<script>a.oninput = () => fetch("/", { method: "POST", body: a.value })</script>""")
+
+        def do_POST(self):
+            got[0] = self.rfile.read(int(self.headers["Content-Length"])).decode()
+            self.send_response(204)
+            self.end_headers()
+
+        def log_message(self, *a):
+            pass
+
+    web = http.server.HTTPServer(("127.0.0.1", 0), Web)
+    threading.Thread(target=web.serve_forever, daemon=True).start()
+    fox = open_firefox(env, firefox, f"http://127.0.0.1:{web.server_port}/", "--kiosk")
+    try:
+        keys.until(lambda s: s["on"], within=40)
+        time.sleep(1.5)
+        keys.types("Well one two teh")
+        time.sleep(0.5)
+        finger.tap(2, 30)                   # in front of all of it
+        keys.send("moved")                  # the shell's word may be there before Firefox has noticed
+        keys.done()
+        assert not keys.state["words"] and not keys.state["fixing"], keys.state
+        time.sleep(1)
+        keys.types("so teh ")
+        time.sleep(1)
+        assert got[0].endswith("Well one two teh") and got[0].startswith("so t"), got
+    finally:
+        fox.terminate()
+        fox.wait(20)
+
+
 def test_the_shells_own_boxes(env, keys):
     keys.send("local", field={"kind": "text", "lines": True}, before="", after="")
     keys.until(lambda s: s["local"] and s["caps"])
@@ -199,6 +251,53 @@ def test_the_shells_own_boxes(env, keys):
     keys.until(lambda s: s["words"] and s["words"][0] == "you")
     keys.send("away")
     keys.until(lambda s: not s["local"] and s["private"])
+
+
+def test_emoji(env, keys):
+    box = zenity(env, "--entry", "--text", "x")
+    keys.until(lambda s: s["on"])
+    keys.send("find", text="pizza")
+    keys.until(lambda s: keys.page.get("asked") == "pizza")
+    assert keys.page["found"][0] == "\U0001f355"
+    # A flag, a skin tone and a joined one each arrive whole, and Backspace takes a whole one away
+    typed = ["\U0001f355", "\U0001f1ec\U0001f1e7", "\U0001f44d\U0001f3fd", "\U0001f469\u200d\U0001f4bb"]
+    for e in typed:
+        keys.send("emoji", text=e)
+        time.sleep(PACE)
+    keys.send("emoji", text="not one")
+    keys.done()
+    time.sleep(0.4)
+    keys.send("emojis")
+    keys.until(lambda s: "recent" in keys.page)
+    assert keys.page["recent"] == typed[::-1] and len(keys.page["emoji"]) > 1800
+    keys.press("enter")
+    assert said_by(box) == "".join(typed)
+    # In a password box they are typed, and forgotten
+    box = zenity(env, "--password")
+    keys.until(lambda s: s["on"] and s["private"])
+    keys.send("emoji", text="\U0001f511")
+    keys.page.pop("recent")
+    keys.send("emojis")
+    keys.until(lambda s: "recent" in keys.page)
+    assert "\U0001f511" not in keys.page["recent"]
+    box.terminate()
+
+
+def test_swipe(env, keys):
+    config = pathlib.Path(env["HOME"]) / ".config/osmund/keyboard.json"
+    config.write_text('{"swipe": true}')
+    where = [(c, 24 + shift + 48 * i, y) for row, shift, y in (("qwertyuiop", 0, 0), ("asdfghjkl", 24, 56), ("zxcvbnm", 72, 112)) for i, c in enumerate(row)]
+    at = {c: (x, y) for c, x, y in where}
+    box = zenity(env, "--entry", "--text", "x")
+    keys.until(lambda s: s["on"])
+    for n, word in enumerate("good morning everyone".split()):
+        keys.send("text", text=word[0].upper() if n == 0 else word[0])
+        way = [at[c] for c in word]
+        keys.send("swipe", wide=48, keys=where, points=[(a[0] + (b[0] - a[0]) * i / 6, a[1] + (b[1] - a[1]) * i / 6) for a, b in zip(way, way[1:]) for i in range(7)])
+        time.sleep(0.2)
+    keys.done()
+    keys.press("enter")
+    assert said_by(box) == "Good morning everyone"
 
 
 def test_clipboard(env, keys):
@@ -305,7 +404,11 @@ def test_firefox(env, keys):
         keys.types(text)
         stop.set()
         busy.join()
-        time.sleep(1)
+        # On a busy machine it takes its time; what counts is that all of it comes, and in order
+        for _ in range(100):
+            if got.get("text", "").endswith(text[-1]):
+                break
+            time.sleep(0.2)
         assert got["text"] == "Well, I don't know the answer " + text, got
         kinds = {}
         for name in ("email", "url", "tel", "number", "password", "search", "area"):
