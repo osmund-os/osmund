@@ -679,6 +679,21 @@ def main(argv: list[str]) -> int:
     cmd, rest = argv[0], argv[1:]
     if cmd == "set":
         return cmd_set(rest)
+    if cmd == "sync" and not rest:
+        # For osmund-screen-damage, which has just written the file: Hyprland's settings and the older copy follow it
+        store = load_store()
+        save_store(store)
+        sync_monitors_conf(store["monitors"])  # type: ignore[arg-type]
+        return 0
+    if cmd == "apply" and len(rest) == 5:
+        # Only the screen as it is now, nothing kept
+        try:
+            display, px = validate_display_name(rest[0]), [max(0, int(v)) for v in rest[1:]]
+        except ValueError as exc:
+            print(f"osmund display safe-area: {exc}", file=sys.stderr)
+            return 2
+        done = hot_apply_live(display, *px)
+        return 0 if done["hyprland"] or done["osmund_wm"] else 1
     if cmd == "show":
         return cmd_show(rest)
     if cmd == "reset":
