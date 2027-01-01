@@ -233,17 +233,17 @@ it to run.** If the sandbox can't start, the thread fails and the AI isn't start
 
 ### Taking changes out
 
-An AI wrote the copy, so nothing in it is trusted. There are three walls (`changes.rs`, `patch.rs`):
+An AI wrote the copy, so nothing in it is trusted:
 
-1. **git works on the copy only in a box**: showing, applying and starting again each run in a `bubblewrap` of their own, with no network, no
-   home folder, and the copy and our git data to read only. To apply, the project folder is the one thing it can change, and the copy isn't there.
-2. **Before that, the copy is looked through**, and refused when something in it can't be read or isn't a file, folder or link. The project itself
-   has to be readable throughout: that is checked when it is added, when a thread starts and before changes go in.
-3. **Only a patch comes out, as data, and we read it ourselves.** Every name has to lie in the project, no link may lead out, and no line may pass
-   for a heading. What isn't understood is refused. What you are shown and what is applied are the same bytes: `diff` gives their SHA-256 as `id`,
-   and `apply` works them out again and wants that `id` back. The store is locked from the check that no AI is at work until it is done.
+1. **git works on the copy only in a box of its own**, with no network and no home folder. That is so for every thread, also those at the desk
+   (`sandbox.py`). What can't be read is refused. A phone's thread has no `.git` of the project's in its copy either.
+2. **The project has to be readable throughout**: checked when it is added, when a thread starts and before changes from a phone go in.
+3. **The changes are read a second time**, by a program of ours that refuses what it doesn't fully understand (`patch.rs`): every name has to lie in
+   the project and be one that can be shown, no link may lead out, and no line may pass for a heading.
+4. **What is shown is what is applied.** `diff` gives an `id` that stands for exactly these changes, and a phone has to give it back to `apply`.
+   The store is locked from the check that no AI is at work until it is done.
 
-If any of these says no, the thread says why, and *Discard* makes a new copy without looking into the old one.
+If any of these says no, the thread says why, and *Discard* puts the copy back to where it started.
 
 **Files that can run something** are marked (`runs`, `look_at`): editor and AI settings, build files, package lists, workflows, programs, links, and
 the files that tell an AI at the desk what to do (`CLAUDE.md`, `AGENTS.md` ...). The list is `runs.rs`, the same one `dev` uses. From a phone,
