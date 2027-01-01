@@ -131,6 +131,31 @@ fn serve() -> std::result::Result<(), String> {
     )
     .map_err(|e| e.message)?;
 
+    // Which windows are open is for the phone's session to say, and it writes it down
+    let (me, list) = (
+        s.clone(),
+        setting("XDG_RUNTIME_DIR", "/run/osmund-phone").join("apps.json"),
+    );
+    let mut beat = 0u64;
+    std::thread::spawn(move || loop {
+        let open: Value = std::fs::read(&list)
+            .ok()
+            .and_then(|b| serde_json::from_slice(&b).ok())
+            .unwrap_or_default();
+        let all = open["apps"].as_array().into_iter().flatten();
+        let ours = all.filter_map(|a| {
+            Some((
+                a["app"].as_str()?.strip_prefix("android.")?.to_string(),
+                a["id"].as_u64()? as u32,
+            ))
+        });
+        me.windows(ours.collect());
+        beat += 1;
+        if beat.is_multiple_of(10) {
+            me.look_after();
+        }
+        std::thread::sleep(std::time::Duration::from_secs(1));
+    });
     let _ = std::fs::remove_file(DOOR);
     let l = UnixListener::bind(DOOR).map_err(words)?;
     std::fs::set_permissions(DOOR, std::os::unix::fs::PermissionsExt::from_mode(0o666))

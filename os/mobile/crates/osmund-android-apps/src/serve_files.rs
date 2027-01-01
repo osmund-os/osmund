@@ -167,7 +167,7 @@ impl Server {
             s.rules = Arc::new(rules);
             s.nodes
                 .iter()
-                .filter(|(_, n)| n.path.first().is_some_and(|f| f == PHONE))
+                .filter(|(_, n)| n.path.iter().take(2).any(|f| f == PHONE))
                 .map(|(id, _)| *id)
                 .collect()
         };
@@ -292,7 +292,7 @@ impl Server {
 
     fn open_at(&self, user: u32, path: &[OsString], flags: OFlags, mode: Mode) -> R<(File, bool)> {
         match self.find(user, path)? {
-            Real::Phone => Err(Errno::ISDIR),
+            Real::Phone | Real::People => Err(Errno::ISDIR),
             Real::At {
                 from,
                 inside,
@@ -331,15 +331,14 @@ impl Server {
             return Err(Errno::ACCESS);
         }
         // A file or folder that was shared by itself cannot be removed or renamed, only what is in it
-        if !own
-            && path.len() == 2
-            && self
-                .state()
-                .rules
+        let rules = self.state().rules.clone();
+        let shared = |n: &OsString| {
+            rules
                 .apps
                 .get(&user)
-                .is_some_and(|a| a.storage.shared.iter().any(|s| s.name == path[1]))
-        {
+                .is_some_and(|a| a.storage.shared.iter().any(|s| s.name == *n))
+        };
+        if !own && matches!(rules.inner(path), Some([_, name]) if shared(name)) {
             return Err(Errno::ACCESS);
         }
         let _ = own && std::fs::create_dir_all(&from).is_ok();
@@ -356,7 +355,7 @@ impl Server {
     /// Every file looks as if it belonged to whoever asks.
     fn about(&self, who: &Asker, id: u64, path: &[OsString]) -> R<Put> {
         let (s, write) = match self.find(who.user, path)? {
-            Real::Phone => (None, false),
+            Real::Phone | Real::People => (None, false),
             Real::At { write, .. } => {
                 let (f, _) = self.open_at(who.user, path, OFlags::PATH, Mode::empty())?;
                 let s = rustix::fs::fstat(&f)?;
@@ -431,7 +430,7 @@ impl Server {
         };
         // Open files stay tied to the app that opened them, also when it hands one to another
         match rules.find(o.user, &o.path) {
-            Some(Real::Phone) if !o.own && o.list.is_some() => Ok(o),
+            Some(Real::Phone | Real::People) if !o.own && o.list.is_some() => Ok(o),
             Some(Real::At {
                 write: may, own, ..
             }) if own == o.own && (may || !write) => Ok(o),
@@ -678,9 +677,13 @@ impl Server {
     fn list(&self, who: &Asker, path: &[OsString]) -> R<Listed> {
         let rules = self.state().rules.clone();
         let real = rules.find(who.user, path).ok_or(Errno::NOENT)?;
+        if real == Real::People {
+            let only = vec![("0".into(), kind(FileType::Directory))];
+            return Ok((File::open("/dev/null").map_err(|_| Errno::IO)?, only, false));
+        }
         let Real::At { .. } = &real else {
             let names = rules.phone(who.user).into_iter().filter_map(|n| {
-                let p = [OsString::from(PHONE), n.clone()];
+                let p: Vec<OsString> = path.iter().cloned().chain([n.clone()]).collect();
                 let (f, _) = self
                     .open_at(who.user, &p, OFlags::PATH, Mode::empty())
                     .ok()?;
@@ -717,11 +720,9 @@ impl Server {
             }
         }
         // Its own storage has one more folder when something is shared
-        if path.is_empty()
-            && !matches!(
-                rules.find(who.user, &[PHONE.into()]),
-                Some(Real::At { .. }) | None
-            )
+        let phone: Vec<OsString> = path.iter().cloned().chain([PHONE.into()]).collect();
+        if rules.inner(path).is_some_and(<[_]>::is_empty)
+            && rules.find(who.user, &phone) == Some(Real::Phone)
         {
             out.retain(|(n, _)| n != PHONE);
             out.push((PHONE.into(), kind(FileType::Directory)));

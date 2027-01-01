@@ -21,6 +21,7 @@ const NEW_TASK: i32 = 0x1000_0000;
 const TOUCHSCREEN: i32 = 0x1002;
 const KEYBOARD: i32 = 0x101;
 const BACK: i32 = 4;
+const PASTE: i32 = 279;
 
 enum Said {
     Phone(ToApp),
@@ -378,8 +379,11 @@ impl App {
 
     fn write(&self, text: &str) -> Result<()> {
         let env = self.env;
+        // What has no key, such as £ or é, goes in by pasting
+        let mut rest = String::new();
         for c in text.chars() {
             if c == '\n' {
+                self.paste(&mut rest)?;
                 self.key(66, 0)?;
                 self.key(66, 1)?;
                 continue;
@@ -389,16 +393,35 @@ impl App {
             let s = env.get(s, "toCharArray", "()[C", &[])?;
             let events = env.get(map, "getEvents", "([C)[Landroid/view/KeyEvent;", &[s.into()])?;
             if events.is_null() {
-                say(format!("no key for U+{:04X}", c as u32));
+                rest.push(c);
                 continue;
             }
+            self.paste(&mut rest)?;
             let all = env.of("java/util/Arrays", "asList", "([Ljava/lang/Object;)Ljava/util/List;", &[events.into()])?;
             for i in 0..env.int(all, "size", "()I", &[])? {
                 let e = env.get(all, "get", "(I)Ljava/lang/Object;", &[i.into()])?;
                 self.inject(e, false)?;
             }
         }
-        Ok(())
+        self.paste(&mut rest)
+    }
+
+    fn paste(&self, text: &mut String) -> Result<()> {
+        if text.is_empty() {
+            return Ok(());
+        }
+        let env = self.env;
+        let board = self.service("clipboard")?;
+        let t = env.string(text).into();
+        text.clear();
+        let shape = "(Ljava/lang/CharSequence;Ljava/lang/CharSequence;)Landroid/content/ClipData;";
+        let clip = env.of("android/content/ClipData", "newPlainText", shape, &[t, t])?;
+        env.act(board, "setPrimaryClip", "(Landroid/content/ClipData;)V", &[clip.into()])?;
+        self.key(PASTE, 0)?;
+        self.key(PASTE, 1)?;
+        // It is the app's to read for just that moment
+        std::thread::sleep(Duration::from_millis(120));
+        env.act(board, "clearPrimaryClip", "()V", &[])
     }
 
     fn tasks(&self) -> Result<i32> {

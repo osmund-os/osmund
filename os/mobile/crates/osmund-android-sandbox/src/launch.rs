@@ -367,20 +367,44 @@ fn inside(
     Err(format!("{}: {e}", command[0]))
 }
 
+/// What is mounted at a place now, by its source, if anything is.
+fn on_top(mounts: &str, at: &str) -> Option<String> {
+    let line = mounts.lines().rfind(|l| l.split(' ').nth(4) == Some(at))?;
+    line.split(" - ").nth(1)?.split(' ').nth(1).map(Into::into)
+}
+
 /// Puts a folder of the phone, such as the file server's, over places in a sandbox that is up. Programs in it
 /// see it from then on, also those that run already. Nothing in it can be run or be a device there.
+///
+/// It only covers what is mounted there: before that, the sandbox would put its own over ours. Where ours is on
+/// top already, nothing happens, so this can be asked again at any time.
 pub fn place(name: &str, from: &Path, at: &[String]) -> Done {
     let first = Group::named(name)?.first()?;
-    let safe = sys::ATTR_NOSUID | sys::ATTR_NODEV | sys::ATTR_NOEXEC;
-    let trees: Vec<_> = at
-        .iter()
-        .map(|_| sys::open_tree(from, false).and_then(|t| sys::restrict(&t, safe, None).map(|_| t)))
-        .collect();
-    err("enter", sys::join_files(first))?;
-    for (tree, at) in trees.into_iter().zip(at) {
-        err(at, sys::attach(&err("folder", tree)?, Path::new(at)))?;
+    let read = |p: &str| err(p, fs::read_to_string(p));
+    let here = from.display().to_string();
+    let ours = on_top(&read("/proc/self/mountinfo")?, &here)
+        .ok_or_else(|| format!("{here} is not mounted"))?;
+    let theirs = read(&format!("/proc/{first}/mountinfo"))?;
+    let mut todo = vec![];
+    for at in at {
+        match on_top(&theirs, at) {
+            None => return Err(format!("{at} is not mounted yet")),
+            Some(s) if s == ours => {}
+            Some(_) => {
+                let tree = err("folder", sys::open_tree(from, false))?;
+                let safe = sys::ATTR_NOSUID | sys::ATTR_NODEV | sys::ATTR_NOEXEC;
+                err("folder", sys::restrict(&tree, safe, None))?;
+                todo.push((tree, at));
+            }
+        }
     }
-    Ok(())
+    if todo.is_empty() {
+        return Ok(());
+    }
+    err("enter", sys::join_files(first))?;
+    err("become root of the sandbox", sys::become_id(0))?;
+    todo.iter()
+        .try_for_each(|(tree, at)| err(at, sys::attach(tree, Path::new(at))))
 }
 
 /// Runs one more program in a sandbox that is up, as `user` inside, behind the same walls. Its input and
@@ -427,4 +451,17 @@ pub fn state(name: &str) -> Done<String> {
         Ok(_) => "stopped",
     }
     .into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::on_top;
+
+    #[test]
+    fn the_last_mount_counts() {
+        let all = "1 0 0:1 / / rw - ext4 /dev/vda rw\n2 1 0:2 / /mnt/a rw shared:3 - fuse /dev/fuse rw\n3 2 0:3 / /mnt/a rw - fuse osmund rw\n";
+        assert_eq!(on_top(all, "/mnt/a").as_deref(), Some("osmund"));
+        assert_eq!(on_top(all, "/").as_deref(), Some("/dev/vda"));
+        assert_eq!(on_top(all, "/mnt"), None);
+    }
 }

@@ -152,18 +152,19 @@ pub fn unshare(flags: i32) -> Result<()> {
     check(unsafe { libc::unshare(flags) } as _).map(drop)
 }
 
-/// Goes into another process's view of files, and nothing else of it.
-pub fn join_files(pid: i32) -> Result<()> {
-    let f = std::fs::File::open(format!("/proc/{pid}/ns/mnt"))?;
-    // SAFETY: a valid descriptor and a number.
-    check(unsafe { libc::setns(f.as_raw_fd(), libc::CLONE_NEWNS) } as _).map(drop)
-}
-
 /// Goes into the namespaces of another process. Only the next program started is in its process list.
 /// Only possible with one thread.
 pub fn join(pid: i32) -> Result<()> {
     // The user range comes first: it gives the right to enter the others
-    let all = ["user", "mnt", "net", "ipc", "uts", "cgroup", "pid"];
+    join_some(pid, &["user", "mnt", "net", "ipc", "uts", "cgroup", "pid"])
+}
+
+/// Goes only into another process's user range and its view of files.
+pub fn join_files(pid: i32) -> Result<()> {
+    join_some(pid, &["user", "mnt"])
+}
+
+fn join_some(pid: i32, all: &[&str]) -> Result<()> {
     let open = |n: &&str| std::fs::File::open(format!("/proc/{pid}/ns/{n}"));
     let all: Vec<std::fs::File> = all.iter().map(open).collect::<Result<_>>()?;
     // SAFETY: valid descriptors and a number.

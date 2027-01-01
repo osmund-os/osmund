@@ -228,6 +228,7 @@ impl Rules {
             home: home.canonicalize().unwrap_or(home),
             own: path("own"),
             apps,
+            in_android: false,
         }
     }
 }
@@ -239,11 +240,16 @@ pub struct Rules {
     /// Each app's own storage is a folder in here.
     pub own: PathBuf,
     pub apps: HashMap<u32, Who>,
+    /// Everything is one folder further in, called "0": Android keeps a storage for each person, and that is
+    /// the first.
+    pub in_android: bool,
 }
 
 /// Where a path in an app's view really is.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Real {
+    /// The folder that only holds "0".
+    People,
     /// The folder "Phone", which is not on any disk.
     Phone,
     /// A path that starts at `from` and may not leave it.
@@ -265,8 +271,22 @@ impl Rules {
         )
     }
 
+    /// A path in an app's own storage, past the folder "0". None for that folder's parent, and for others
+    /// beside it.
+    pub fn inner<'a>(&self, path: &'a [OsString]) -> Option<&'a [OsString]> {
+        match path.split_first() {
+            _ if !self.in_android => Some(path),
+            Some((person, rest)) if person == "0" => Some(rest),
+            _ => None,
+        }
+    }
+
     /// None if there is nothing there for this user.
     pub fn find(&self, user: u32, path: &[OsString]) -> Option<Real> {
+        if self.in_android && path.is_empty() {
+            return Some(Real::People);
+        }
+        let path = self.inner(path)?;
         let own = || {
             Some(Real::At {
                 from: self.own_of(user),
@@ -419,6 +439,7 @@ mod tests {
             home: t.into(),
             own: t.join(".own"),
             apps: [(10001, who)].into(),
+            in_android: false,
         }
     }
 
@@ -434,7 +455,7 @@ mod tests {
             Some(Real::At { from, inside, .. }) => {
                 open_below(&from, &inside, OFlags::RDONLY, Mode::empty()).is_ok()
             }
-            Some(Real::Phone) => true,
+            Some(Real::Phone | Real::People) => true,
             None => false,
         }
     }
@@ -559,6 +580,23 @@ mod tests {
             r.find(10001, &path("Phone/Documents/a.jpg")),
             Some(Real::At { write: false, .. })
         ));
+    }
+
+    #[test]
+    fn in_android_everything_is_in_folder_0() {
+        let t = home();
+        let mut s = Storage::default();
+        s.share(t.path(), &t.path().join("Pictures"), false, "person")
+            .unwrap();
+        let r = Rules {
+            in_android: true,
+            ..rules(t.path(), s)
+        };
+        assert_eq!(r.find(10001, &[]), Some(Real::People));
+        assert!(can_open(&r, 10001, "0/Phone/Pictures/a.jpg"));
+        for bad in ["Phone/Pictures/a.jpg", "1", "10/Phone", "0/Phone/Documents"] {
+            assert!(r.find(10001, &path(bad)).is_none(), "{bad}");
+        }
     }
 
     #[test]

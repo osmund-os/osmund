@@ -25,6 +25,8 @@ pub trait Android: Send + Sync {
     fn open(&self, package: &str) -> Result<()>;
     fn end(&self, package: &str) -> Result<()>;
     fn clear(&self, package: &str) -> Result<()>;
+    /// Done now and then while it is up: keeps our file server on top, should Android start its own anew.
+    fn look_after(&self) {}
     /// Whether any of its programs runs.
     fn runs(&self, package: &str) -> bool;
 }
@@ -46,10 +48,10 @@ pub struct Boxed {
 const NAME: &str = "android";
 /// Where the different kinds of Android programs find the storage of the first user.
 const STORAGE: [&str; 4] = [
-    "/mnt/user/0/emulated/0",
-    "/mnt/installer/0/emulated/0",
-    "/mnt/androidwritable/0/emulated/0",
-    "/mnt/pass_through/0/emulated/0",
+    "/mnt/user/0/emulated",
+    "/mnt/installer/0/emulated",
+    "/mnt/androidwritable/0/emulated",
+    "/mnt/pass_through/0/emulated",
 ];
 const LONGEST_START: Duration = Duration::from_secs(300);
 
@@ -69,29 +71,36 @@ impl Boxed {
         c
     }
 
+    fn cover(&self) -> std::result::Result<(), String> {
+        let mut c = Command::new(&self.tool);
+        let o = c
+            .args(["place", NAME])
+            .arg(&self.files)
+            .args(STORAGE)
+            .output()
+            .map_err(|e| e.to_string())?;
+        if o.status.success() {
+            Ok(())
+        } else {
+            Err(String::from_utf8_lossy(&o.stderr).trim().into())
+        }
+    }
+
     /// Puts our file server where Android shows apps their storage. No app is opened before this.
     fn our_files(&self) -> Result<()> {
-        let end = Instant::now() + Duration::from_secs(60);
-        loop {
-            let mut c = Command::new(&self.tool);
-            c.args(["place", NAME]).arg(&self.files).args(STORAGE);
-            let o = c.output().map_err(failed)?;
-            if o.status.success() {
-                return Ok(());
-            }
+        let end = Instant::now() + Duration::from_secs(90);
+        while let Err(e) = self.cover() {
             if Instant::now() > end {
                 let _ = self.stop();
                 return problem(
                     "android-not-ready",
-                    format!(
-                        "The storage for apps did not start: {}",
-                        String::from_utf8_lossy(&o.stderr).trim()
-                    ),
+                    format!("The storage for apps did not start: {e}"),
                 );
             }
-            // Android makes the places itself, a moment after it says that it is ready
+            // Android mounts its own a moment after it says that it is ready, and ours has to be on top
             std::thread::sleep(Duration::from_millis(500));
         }
+        Ok(())
     }
 
     /// Runs one of Android's commands and gives back what it said.
@@ -371,6 +380,17 @@ impl Android for Boxed {
     fn clear(&self, package: &str) -> Result<()> {
         self.ask(SHELL, &["/system/bin/cmd", "package", "clear", package])
             .map(drop)
+    }
+
+    fn look_after(&self) {
+        if self
+            .running
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .is_some()
+        {
+            let _ = self.cover();
+        }
     }
 
     fn runs(&self, package: &str) -> bool {

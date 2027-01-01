@@ -208,6 +208,7 @@ impl Service {
             home,
             own: self.places.state.join("own"),
             apps,
+            in_android: true,
         });
     }
 
@@ -843,6 +844,10 @@ impl Service {
                 .map(|s| Path::new(share::PHONE).join(&s.name))
                 .unwrap_or_default())
         })
+    }
+
+    pub fn look_after(&self) {
+        self.android.look_after();
     }
 
     pub fn windows(&self, running: BTreeMap<String, u32>) {
