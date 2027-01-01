@@ -20,6 +20,7 @@ import pathlib
 import stat
 import subprocess
 import sys
+import shutil
 import tempfile
 import threading
 import time
@@ -574,6 +575,24 @@ class Sandbox(Base):
         at.discard(t["id"])
         self.assertEqual(at.diff(t["id"])["files"], [])
         self.assertEqual((self.wd / "app.py").read_text(), "print('hi')\n")
+
+    def test_leftovers_are_ended_only_in_the_threads_own_scope(self):
+        from ai.tasks import runner
+        proc = pathlib.Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, proc)
+        rows = {"11": "obuntu-ai-thread-abc-0f0f.scope", "12": "obuntu-ai-thread-abcd-0f0f.scope", "13": "session-2.scope",
+                "14": "obuntu-ai-thread-abc-1a1a.scope", str(os.getpid()): "obuntu-ai-thread-abc-0f0f.scope"}
+        for n, scope in rows.items():
+            (proc / n).mkdir()
+            (proc / n / "cgroup").write_text(f"0::/user.slice/app.slice/{scope}\n")
+            (proc / n / "stat").write_text(f"{n} (a b) S 1")
+        gone = []
+
+        def kill(p, sig):
+            gone.append(p)
+            shutil.rmtree(proc / str(p))
+        self.assertEqual(runner.end_leftovers("abc", str(proc), kill), 2)
+        self.assertEqual(sorted(gone), [11, 14])
 
     def test_next_turn_does_not_start_what_the_last_one_left(self):
         t = self.run_fg(self.new(provider="claude-sub", workspace="sandbox"))

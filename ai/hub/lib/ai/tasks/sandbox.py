@@ -22,6 +22,7 @@ import functools
 import hashlib
 import os
 import pathlib
+import re
 import shutil
 import stat
 import subprocess
@@ -237,14 +238,15 @@ def _links_stay_inside(ws: dict[str, Any], tree: str) -> None:
             to = os.fsdecode(boxed(ws, ["cat-file", "blob", f"{tree}:{path}"], only_data=True).stdout)
             steps = [x for x in to.split("/") if x not in ("", ".")]
             up = next((i for i, x in enumerate(steps) if x != ".."), len(steps))
-            if to.startswith("/") or ".." in steps[up:] or up > path.count("/"):
-                raise SandboxError(f"the AI made a link to something outside the project ({path[:200]}), so nothing was applied")
+            if to.startswith("/") or ".." in steps[up:] or up > path.count("/") or ".git" in (x.lower() for x in steps):
+                raise SandboxError(f"the AI made a link to something outside the project or in its .git ({path[:200]}), so nothing was applied")
 
 
 # ---- what AI tools run by themselves ----------------------------------------------------
 
 # Read by one of the tools when it starts in a folder: hooks, servers, plugins, commands
-_STARTS = (".claude", ".mcp.json", ".codex", ".gemini", ".cursor", ".grok", ".agents", ".agent", ".antigravity", ".opencode", "opencode.json", "opencode.jsonc")
+_STARTS = (".claude", ".mcp.json", ".codex", ".gemini", ".cursor", ".grok", ".agents", ".agent", ".antigravity", ".opencode", "opencode.json", "opencode.jsonc",
+           ".env", ".env.local", ".lsp.json", ".claude-plugin", ".gemini-plugin", ".antigravity-plugin")
 # The tools run git there too. Its settings, not its data
 _GIT_STARTS = (".git/config", ".git/config.worktree", ".git/commondir", ".git/info/attributes", ".git/hooks")
 
@@ -257,6 +259,44 @@ def _print_of(p: str) -> str:
         return "special"
     with open(p, "rb") as f:
         return hashlib.file_digest(f, "sha256").hexdigest()
+
+
+# Of those, the ones that name programs to run
+_NAMES_PROGRAMS = re.compile(r"(^|/)(settings[^/]*\.json|\.mcp\.json|mcp\.json|\.lsp\.json|hooks\.json|config\.toml|opencode\.jsonc?|hooks/.*)$")
+_BY_TOOL = ((re.compile(r"\b(npm|npx|pnpm|yarn|bun)\b"), ("package.json",)), (re.compile(r"\bmake\b"), ("Makefile", "makefile", "GNUmakefile")),
+            (re.compile(r"\bjust\b"), ("justfile", "Justfile", ".justfile")))
+
+
+def _called(top: str, here: str, settings: list[str]) -> set[str]:
+    """Files of the project that those settings run, and files those name in turn. By name, so not every one: a script
+    can put a name together."""
+    seen: set[str] = set()
+    todo = [(p, 0) for p in settings]
+    while todo and len(seen) < 500:
+        rel, depth = todo.pop()
+        p = os.path.join(top, rel)
+        try:
+            if not stat.S_ISREG(os.lstat(p).st_mode) or os.path.getsize(p) > 1_000_000:
+                continue
+            with open(p, errors="replace") as f:
+                text = f.read()
+        except OSError:
+            continue
+        # "$CLAUDE_PROJECT_DIR/tools/x.sh" and "${PWD}/tools/x.sh" are then "/tools/x.sh"
+        names = set(re.findall(r"[\w.@+-]*(?:/[\w.@+-]+)+|[\w@+-]+\.\w{1,5}", re.sub(r"\$(\w+|\{\w+\})", "", text)))
+        for tool, files in _BY_TOOL:
+            if tool.search(text):
+                names.update(files)
+        for w in names:
+            for base in {top, here, os.path.dirname(p)}:
+                q = os.path.normpath(os.path.join(base, w.lstrip("/") or "."))
+                r = os.path.relpath(q, top)
+                if r in seen or r.startswith("..") or r.split("/")[0] == ".git" or not os.path.lexists(q) or os.path.isdir(q):
+                    continue
+                seen.add(r)
+                if depth < 3:
+                    todo.append((r, depth + 1))
+    return seen
 
 
 def starts(ws: dict[str, Any]) -> dict[str, str]:
@@ -292,6 +332,24 @@ def starts(ws: dict[str, Any]) -> dict[str, str]:
         if all(os.path.lexists(os.path.join(folder, n)) for n in ("HEAD", "objects", "refs")):
             note(os.path.join(folder, "HEAD"))          # git takes such a folder for a repository, settings and all
             note(os.path.join(folder, "config"))
+
+    # A repository further down has settings too, and git goes into one it knows about
+    def closed(e: OSError) -> None:
+        found[os.path.relpath(str(e.filename), top)] = "can't be read"
+    for root, dirs, files in os.walk(top, onerror=closed):
+        if root != top:
+            names = {*dirs, *files}
+            if ".git" in names:
+                found[os.path.relpath(os.path.join(root, ".git"), top)] = "a repository"
+                note(os.path.join(root, ".git/config"))
+            if {"HEAD", "objects", "refs"} <= names:
+                found[os.path.relpath(os.path.join(root, "HEAD"), top)] = "a repository"
+                note(os.path.join(root, "config"))
+        if ".git" in dirs:
+            dirs.remove(".git")
+    for rel in _called(top, str(here), [p for p in found if _NAMES_PROGRAMS.search(p)]):
+        if rel not in found:
+            note(os.path.join(top, rel))
     return found
 
 

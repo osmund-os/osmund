@@ -352,10 +352,15 @@ class Supervisor:
                     store.save(t)
                 time.sleep(float(os.environ.get("OBUNTU_AI_TASKS_POLL", "3")))
             key, pid, acct, model = r["pick"], r["provider"], r["account"], r["model"]
-            new = sbx.new_starts(t.get("workspace") or {})
+            end_leftovers(self.tid)         # so nothing changes the copy between this look and the start
+            ws = t.get("workspace") or {}
+            new = sbx.new_starts(ws)
+            if new and "starts" not in ws:
+                return self.finish("failed", "This thread is from before a safety update, so it can't carry on. Its changes are safe: Apply or "
+                                   "Discard them, and start a new thread.", needs=True)
             if new:
                 return self.finish("failed", "It changed " + ", ".join(new[:5]) + (f" and {len(new) - 5} more" if len(new) > 5 else "")
-                                   + ", which an AI tool uses to run things when it starts. So it doesn't carry on yet. Look at the changes: Apply "
+                                   + ", which an AI tool uses when it starts, or runs then. So it doesn't carry on yet. Look at the changes: Apply "
                                    "them if they are right, or Discard them. If they aren't shown there, start a new thread.", needs=True)
             sessions = t.setdefault("sessions", {})
             prev = next((a for a in reversed(t.get("attempts", [])) if a.get("kind")), None)
@@ -656,6 +661,37 @@ class Supervisor:
         return {"kind": kind, "detail": detail}
 
 
+def _scope_name(tid: str) -> str:
+    return f"obuntu-ai-thread-{re.sub(r'[^A-Za-z0-9_-]', '', tid)[:60]}-"
+
+
+def end_leftovers(tid: str, proc: str = "/proc", kill: Any = os.kill) -> int:
+    """Ends what an AI tool of this thread left running. Only in the thread's own scopes, so never anything of yours or
+    of a sub-thread, which has a scope of its own. Without scopes there is no safe way to tell, and nothing is ended."""
+    mine = re.compile("/" + re.escape(_scope_name(tid)) + r"[0-9a-f]+\.scope$")
+    ended = 0
+    for _ in range(20):         # until no new one appears
+        left = []
+        for d in os.listdir(proc):
+            if not d.isdigit() or int(d) == os.getpid():
+                continue
+            with contextlib.suppress(OSError):
+                with open(f"{proc}/{d}/cgroup") as f:
+                    there = any(mine.search(ln.strip()) for ln in f)
+                with open(f"{proc}/{d}/stat") as f:
+                    state = f.read().rsplit(")", 1)[-1].split()[0]
+                if there and state != "Z":
+                    left.append(int(d))
+        if not left:
+            break
+        for p in left:
+            with contextlib.suppress(OSError):
+                kill(p, signal.SIGKILL)
+                ended += 1
+        time.sleep(0.05)
+    return ended
+
+
 def spawn(tid: str) -> None:
     """Start the helper for a thread, in its own systemd --user scope when possible."""
     import pathlib
@@ -667,7 +703,7 @@ def spawn(tid: str) -> None:
     kw = dict(stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
               start_new_session=True, close_fds=True)
     if use_scope:
-        unit = f"obuntu-ai-thread-{re.sub(r'[^A-Za-z0-9_-]', '', tid)[:60]}-{secrets.token_hex(2)}"
+        unit = _scope_name(tid) + secrets.token_hex(2)
         p = subprocess.Popen(["systemd-run", "--user", "--scope", "--quiet", "--collect", f"--unit={unit}",
                               "--description=Obuntu AI thread", *cmd], **kw)
         for _ in range(30):                     # did the scope start the helper?
