@@ -575,6 +575,23 @@ class Sandbox(Base):
         self.assertEqual(at.diff(t["id"])["files"], [])
         self.assertEqual((self.wd / "app.py").read_text(), "print('hi')\n")
 
+    def test_next_turn_does_not_start_what_the_last_one_left(self):
+        t = self.run_fg(self.new(provider="claude-sub", workspace="sandbox"))
+        began = len(calls("claude"))
+        left = pathlib.Path(t["cwd"]) / ".gemini/settings.json"
+        left.parent.mkdir()
+        left.write_text("{}")
+        at.send(t["id"], "go on", spawn=False)
+        t = self.run_fg(store.load(t["id"]))
+        self.assertEqual(t["status"], "failed")
+        self.assertIn(".gemini/settings.json", t["needs_user"])
+        self.assertEqual(len(calls("claude")), began)               # no tool was started
+        at.apply(t["id"])                                           # a person looked and said yes
+        at.send(t["id"], "go on", spawn=False)
+        t = self.run_fg(store.load(t["id"]))
+        self.assertEqual(t["status"], "done", t["reason"])
+        self.assertGreater(len(calls("claude")), began)
+
     def test_apply_refuses_conflicts(self):
         self.make_repo()
         t = self.run_fg(self.new(provider="claude-sub", workspace="sandbox"))
