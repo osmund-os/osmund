@@ -146,6 +146,8 @@ ShellRoot {
             if (helper.busy && !root.assistOpen) root.assistOpen = true;
         }
         onWorkingChanged: root.assistWorking = helper.working
+        onUsingChanged: root.assistUsing = helper.using
+        onYoursChanged: root.assistYours = helper.yours !== ""
         onCardChanged: root.assistCard = !!helper.card
         onSignChanged: root.assistSign = helper.sign
         onLoadedChanged: helper.locked(root.locked)
@@ -164,10 +166,23 @@ ShellRoot {
     property bool assistOpen: false
     property bool assistBusy: false
     property bool assistWorking: false
+    property bool assistUsing: false   // it is using an app: its bar and frame show
+    property bool assistYours: false   // and the person has the phone for a moment
     property bool assistCard: false
     property string assistSign: ""
     readonly property bool sheetShown: root.assistOpen && !root.dark && (!root.assistWorking || root.assistCard)
-    readonly property bool signShown: root.assistBusy && !root.sheetShown && !root.dark
+    readonly property bool signShown: root.assistBusy && !root.sheetShown && !root.dark && !root.assistUsing
+    readonly property bool usingShown: root.assistUsing && !root.sheetShown && !root.dark && !root.locked
+    // What of ours lies over an app now. The assistant paints it over in pictures and doesn't tap there
+    function covers(w, h) {
+        const all = [];
+        if (root.keysShown) all.push([0, h - keys.implicitHeight, w, keys.implicitHeight]);
+        if (root.hudText !== "") all.push([(w - 400) / 2, 56, 400, 72]);
+        if (root.volumeBar !== "") all.push([w - 78, 300, 64, 300]);
+        if (root.ringCard) all.push([(w - 456) / 2, 56, 456, 136]);
+        if (root.sheet !== null || root.volumeAll) all.push([0, 0, w, h]);
+        return all;
+    }
     Timer { id: assistAway; interval: 8000; onTriggered: if (root.locked && !root.assistBusy) root.closeAssist() }
     function closeAssist() { answerPicker.end(); assistantSheet.about = ""; root.assistOpen = false; helper.close(); }
     // For the assistant only: where things are, and opening what it was asked to open. It answers "ok" or
@@ -178,7 +193,7 @@ ShellRoot {
             const a = root.openApps.find(a => a.front);
             return JSON.stringify({
                 locked: root.locked, panel: root.panel, page: root.panel === "settings" ? settingsPanel.page : "",
-                app: a ? a.id : 0, app_name: a ? String(a.title || a.app) : "", sheet: root.sheetShown,
+                app: a ? a.id : 0, app_name: a ? String(a.title || a.app) : "", sheet: root.sheetShown, covers: root.covers(home.width, home.height),
                 busy: root.callPhase === "incoming" ? "ringing" : root.callPhase !== "" ? "call" : root.ringing ? "ring" : ""
             });
         }
@@ -264,7 +279,7 @@ ShellRoot {
     property string keysEnter: ""
     property bool keysLines: false
     property bool keysSecret: false
-    readonly property bool keysShown: ((root.keysWanted && !root.keysPutAway) || root.keysCalled) && root.panel === "" && !root.locked && root.appInFront && root.sheet === null
+    readonly property bool keysShown: ((root.keysWanted && !root.keysPutAway) || root.keysCalled) && root.panel === "" && !root.locked && root.appInFront && root.sheet === null && (!root.assistUsing || root.assistYours)
     onAppInFrontChanged: if (!root.appInFront) root.keysCalled = false
     KeyLink {
         id: typist
@@ -886,6 +901,35 @@ ShellRoot {
             Rectangle { x: 18; anchors.verticalCenter: parent.verticalCenter; width: 12; height: 12; radius: 6; color: Theme.c.accent }
             Text { x: 42; anchors.verticalCenter: parent.verticalCenter; width: parent.width - 150; elide: Text.ElideRight; text: "Assistant: " + root.assistSign; textFormat: Text.PlainText; color: Theme.c.fg; font.family: Theme.font; font.pixelSize: Theme.text; font.weight: Font.DemiBold }
             ObButton { semanticId: "assistant-sign-stop"; anchors.right: parent.right; anchors.rightMargin: 8; anchors.verticalCenter: parent.verticalCenter; width: 88; height: Theme.controlH; kind: "danger"; text: "Stop"; onClicked: helper.stop() }
+        }
+    }
+
+    // While it uses an app: a bar where the status bar was, and a frame around the app that touches go through
+    PanelWindow {
+        visible: root.usingShown
+        anchors { top: true; left: true; right: true }
+        implicitHeight: Theme.phoneBarH
+        exclusionMode: ExclusionMode.Ignore
+        WlrLayershell.namespace: "osmund-phone-assistant-bar"
+        WlrLayershell.layer: WlrLayer.Overlay
+        color: Theme.c.surface
+        PhoneAssistantBar { anchors.fill: parent; assist: root.assist }
+    }
+    Variants {
+        model: ["top", "bottom", "left", "right"]
+        PanelWindow {
+            required property string modelData
+            readonly property bool flat: modelData === "top" || modelData === "bottom"
+            visible: root.usingShown
+            anchors { top: modelData !== "bottom"; bottom: modelData !== "top"; left: modelData !== "right"; right: modelData !== "left" }
+            margins { top: modelData === "bottom" ? 0 : Theme.phoneBarH; bottom: modelData === "top" ? 0 : Theme.phoneNavH }
+            implicitWidth: 4
+            implicitHeight: 4
+            exclusionMode: ExclusionMode.Ignore
+            mask: Region {}
+            WlrLayershell.namespace: "osmund-phone-assistant-frame"
+            WlrLayershell.layer: WlrLayer.Overlay
+            color: root.assistYours ? Theme.c.green : Theme.c.cyan
         }
     }
 

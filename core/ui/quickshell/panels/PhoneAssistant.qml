@@ -176,6 +176,8 @@ Rectangle {
                         id: details
                         width: parent.width
                         spacing: Theme.space2
+                        // What is meant, with a ring around it
+                        Image { visible: !!sheet.card && !!sheet.card.picture; width: parent.width; height: visible && implicitWidth > 0 ? Math.min(150, width * implicitHeight / implicitWidth) : 0; fillMode: Image.PreserveAspectFit; source: visible ? "file://" + sheet.card.picture : "" }
                         Repeater {
                             model: sheet.card ? sheet.card.lines : []
                             delegate: Text {

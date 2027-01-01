@@ -1,0 +1,48 @@
+import QtQuick
+import qs.controls
+import qs.theme
+
+// In place of the status bar while the assistant uses an app: what it is doing, and the two ways to end that.
+// It lies over the bar and not over the app, so it hides nothing that the person or the assistant looks at.
+Rectangle {
+    id: bar
+    property var assist: null          // PhoneAssist
+    readonly property bool yours: !!bar.assist && bar.assist.yours !== ""
+    color: Theme.c.surface
+    Accessible.ignored: true
+    Rectangle { x: 14; anchors.verticalCenter: parent.verticalCenter; width: 10; height: 10; radius: 5; color: bar.yours ? Theme.c.green : Theme.c.cyan }
+    // Left of the camera hole
+    Text {
+        x: 32
+        width: 186
+        anchors.verticalCenter: parent.verticalCenter
+        text: !bar.assist ? "" : bar.yours ? bar.assist.yours : bar.assist.sign
+        textFormat: Text.PlainText
+        wrapMode: Text.Wrap
+        maximumLineCount: 2
+        elide: Text.ElideRight
+        lineHeight: 0.95
+        color: Theme.c.fg
+        font.family: Theme.font
+        font.pixelSize: Theme.textSm
+        font.weight: Font.DemiBold
+    }
+    // As tall as the bar, so a hurried thumb hits them
+    component Press: Item {
+        id: press
+        property string key: ""
+        property string text: ""
+        property color fill: Theme.c.border
+        signal pressed()
+        height: bar.height
+        objectName: press.key
+        Accessible.role: Accessible.Button
+        Accessible.name: press.text
+        Accessible.onPressAction: press.pressed()
+        Rectangle { anchors.fill: parent; anchors.margins: 4; radius: height / 2; color: ma.pressed ? Qt.darker(press.fill, 1.2) : press.fill }
+        Text { anchors.centerIn: parent; text: press.text; color: Theme.onColor(press.fill); font.family: Theme.font; font.pixelSize: Theme.textMd; font.weight: Font.Bold }
+        MouseArea { id: ma; anchors.fill: parent; onPressed: press.pressed() }
+    }
+    Press { key: "assistant-take"; x: 262; width: 118; text: bar.yours ? "Carry on" : "Take over"; fill: bar.yours ? Theme.c.green : Theme.c.cyan; onPressed: if (bar.yours) bar.assist.carryOn(); else bar.assist.takeOver() }
+    Press { key: "assistant-bar-stop"; x: 384; width: 90; text: "Stop"; fill: Theme.c.red; onPressed: bar.assist.stop() }
+}

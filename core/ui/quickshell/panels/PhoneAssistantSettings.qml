@@ -10,17 +10,19 @@ Item {
     Accessible.role: Accessible.Pane
     Accessible.name: "Assistant settings"
     property var assist: null          // PhoneAssist
-    readonly property var now: page.assist ? page.assist.settings : ({ ai: "off", model: "", computer: "", computer_model: "", screen: false, speech: "off", speech_computer: "" })
+    readonly property var now: page.assist ? page.assist.settings : ({ ai: "off", model: "", computer: "", computer_model: "", screen: false, apps: "off", speech: "off", speech_computer: "" })
     property string note: ""
     property string typing: ""         // key | computer | computer_model | speech_computer
     property var log: []
     property bool clearing: false
+    property bool showTasks: false
 
-    onVisibleChanged: { picker.end(); page.note = ""; page.typing = ""; field.clear(); if (visible) page.readLog(); }
+    onVisibleChanged: { picker.end(); page.note = ""; page.typing = ""; page.showTasks = false; field.clear(); if (visible) page.readLog(); }
     function readLog() { if (page.assist) page.assist.ask({ cmd: "log" }, r => { if (r.ok) page.log = r.lines.slice(0, 40); }); }
     function set(name, value) { page.note = ""; page.assist.set(name, value, r => { page.note = r.ok ? "" : r.error; page.readLog(); }); }
     function goBack() {
         if (picker.box) { picker.end(); return true; }
+        if (page.showTasks) return tasks.goBack();
         if (page.clearing) { page.clearing = false; return true; }
         if (page.typing !== "") { page.typing = ""; field.clear(); page.note = ""; return true; }
         return false;
@@ -46,6 +48,7 @@ Item {
     readonly property string leavesScreen: !page.now.screen || page.now.ai === "off" ? "" : page.claude
         ? "When you ask it to use the screen, the names and words on that screen go to Anthropic too, messages and web pages included. Passwords don't."
         : "When you ask it to use the screen, the names and words on that screen go to your computer too. Passwords don't."
+    readonly property string leavesApps: page.now.apps === "off" || page.now.ai === "off" ? "" : "While it uses an app for you, what that app shows goes to " + (page.claude ? "Anthropic" : "your computer") + " at every step" + (page.now.apps === "pictures" && page.claude ? ", with pictures of it when the words aren't enough. In pictures, password boxes and everything that isn't the app are painted over." : ".")
     readonly property string leavesSpeech: page.now.speech === "computer" ? "Your voice goes to your own computer over Tailscale while you hold to talk." : page.now.speech === "off" ? "The microphone is never used." : "Your voice is turned into words on this phone."
 
     component Head: Text {
@@ -90,7 +93,7 @@ Item {
     }
 
     Flickable {
-        visible: page.typing === ""
+        visible: page.typing === "" && !page.showTasks
         x: Theme.space4
         width: parent.width - 2 * Theme.space4
         height: parent.height
@@ -118,6 +121,7 @@ Item {
                     Text { text: "What leaves this phone"; color: Theme.c.fg; font.family: Theme.font; font.pixelSize: Theme.text; font.weight: Font.Bold }
                     Words { text: page.leaves; color: Theme.c.fg }
                     Words { visible: text !== ""; text: page.leavesScreen; color: Theme.c.fg }
+                    Words { visible: text !== ""; text: page.leavesApps; color: Theme.c.fg }
                     Words { text: page.leavesSpeech; color: Theme.c.fg }
                 }
             }
@@ -146,7 +150,18 @@ Item {
                 ObButton { semanticId: "assistant-computer-model"; visible: page.now.ai === "computer"; height: Theme.controlH; text: page.now.computer_model === "" ? "Model name" : page.now.computer_model; onClicked: page.edit("computer_model") }
             }
             PhoneSwitch { visible: page.now.ai !== "off"; label: "Let it read the screen when I ask"; checked: page.now.screen; onToggled: page.set("screen", !page.now.screen) }
-            Words { visible: page.now.ai !== "off" && page.now.screen; text: "Apps that are open now may need opening again before it can read them." }
+
+            Head { visible: page.now.ai !== "off"; text: "Let it use my apps" }
+            PhoneChoice {
+                visible: page.now.ai !== "off"
+                width: parent.width
+                name: "Use my apps"
+                options: page.claude ? [ { id: "off", name: "No" }, { id: "names", name: "By name" }, { id: "pictures", name: "And pictures" } ] : [ { id: "off", name: "No" }, { id: "names", name: "By name" } ]
+                chosen: page.now.apps === "pictures" && !page.claude ? "names" : page.now.apps
+                onPicked: id => page.set("apps", id)
+            }
+            Words { visible: page.now.ai !== "off"; text: "It can look things up, fill things in and reply for you, in any app, while you watch. It asks before it types, sends, books, buys or changes anything. Passwords, codes and card numbers stay yours to type. It can still make mistakes, and a web page may try to mislead it, so read each question before you say yes." }
+            ObButton { semanticId: "assistant-tasks"; visible: page.now.ai !== "off"; height: Theme.controlH; text: "What it did in apps"; onClicked: page.showTasks = true }
 
             Head { text: "Speech" }
             Pick { key: "speech-off"; name: "Off"; sub: "Type instead"; on: page.now.speech === "off"; onPicked: page.set("speech", "off") }
@@ -176,7 +191,7 @@ Item {
                         x: 100
                         width: parent.width - 100
                         wrapMode: Text.Wrap
-                        text: ({ heard: "You: ", said: "Said: ", did: "Did: ", asked: "Asked: ", answered: "You tapped: ", sent: "Sent: ", stop: "Stop: ", problem: "Problem: ", setting: "Setting: ", listen: "" }[entry.modelData.kind] || "") + entry.modelData.text
+                        text: ({ heard: "You: ", said: "Said: ", did: "Did: ", asked: "Asked: ", answered: "You tapped: ", sent: "Sent: ", stop: "Stop: ", problem: "Problem: ", setting: "Setting: ", yours: "Yours: ", listen: "" }[entry.modelData.kind] || "") + entry.modelData.text
                         textFormat: Text.PlainText
                         color: Theme.c.fg
                         font.family: Theme.font
@@ -194,6 +209,8 @@ Item {
         onConfirmed: { page.clearing = false; page.assist.ask({ cmd: "log-clear" }, r => page.readLog()); }
         onCancelled: page.clearing = false
     }
+
+    PhoneAssistantTasks { id: tasks; visible: page.showTasks && page.visible; anchors.fill: parent; assist: page.assist; onCloseRequested: page.showTasks = false }
 
     // One line to fill in
     Column {
