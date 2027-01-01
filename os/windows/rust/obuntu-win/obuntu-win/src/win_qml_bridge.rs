@@ -380,7 +380,7 @@ pub fn handle_terminal_cli(args: &[String], as_json: bool) -> Result<(), String>
                     ghostty
                         .as_ref()
                         .map(|p| p.display().to_string())
-                        .unwrap_or_else(|| "not installed (optional: `obuntu-win terminal install ghostty`)".into())
+                        .unwrap_or_else(|| "not installed (optional: `osmund-win terminal install ghostty`)".into())
                 );
                 println!(
                     "  WinTerm:   {}",
@@ -418,7 +418,7 @@ pub fn handle_terminal_cli(args: &[String], as_json: bool) -> Result<(), String>
                 }
                 if find_ghostty_exe().is_none() {
                     println!("[terminal] Preference saved as '{choice}', but no Ghostty/Noctty binary was detected yet.");
-                    println!("[terminal] Install optional Noctty (native libghostty-vt for Windows): obuntu-win terminal install ghostty");
+                    println!("[terminal] Install optional Noctty (native libghostty-vt for Windows): osmund-win terminal install ghostty");
                     return Ok(());
                 }
             }
@@ -432,7 +432,7 @@ pub fn handle_terminal_cli(args: &[String], as_json: bool) -> Result<(), String>
                 .unwrap_or_else(|| "ghostty".into());
             if !matches!(target.as_str(), "ghostty" | "noctty" | "ghostwin") {
                 return Err(format!(
-                    "unsupported optional terminal '{target}' (use: obuntu-win terminal install ghostty)"
+                    "unsupported optional terminal '{target}' (use: osmund-win terminal install ghostty)"
                 ));
             }
             println!("[terminal] Installing optional Ghostty-compatible terminal ({target})...");
@@ -521,7 +521,7 @@ fn try_qs_ipc(target: &str, func: &str, args: &[&str]) -> bool {
 
 /// Scans top-level windows belonging to `target_exe` (e.g. `zen.exe`) and rescues any
 /// hidden (`SW_HIDE`) or minimized (`IsIconic`) browser window by uncloaking, showing,
-/// restoring, focusing, and registering it with `obuntu-win-wm`.
+/// restoring, focusing, and registering it with `osmund-win-wm`.
 fn rescue_and_focus_running_browser(target_exe: &str) -> bool {
     use windows_sys::Win32::Foundation::{BOOL, CloseHandle, HWND, LPARAM};
     use windows_sys::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_CLOAK};
@@ -1246,7 +1246,7 @@ fn parse_hwnd_arg(raw: &str) -> Option<u64> {
         .or_else(|| cleaned.parse::<u64>().ok())
 }
 
-/// The layout in use, by its menu name. `obuntu-win-wm` has no MorphGlass mode of its own (it is
+/// The layout in use, by its menu name. `osmund-win-wm` has no MorphGlass mode of its own (it is
 /// Freedom with fusion on), so there the saved choice tells the two apart.
 fn current_window_layout() -> &'static str {
     use obuntu_win_core::{blood_ipc, layout::LayoutMode};
@@ -1696,11 +1696,11 @@ fn handle_pkill(args: &[String]) -> Result<(), String> {
 
 fn obuntu_shell_exe() -> std::path::PathBuf {
     let bin = obuntu_win_core::theme::default_state_root().join("bin");
-    let cand = bin.join("obuntu-win-shell.exe");
+    let cand = bin.join("osmund-win-shell.exe");
     if cand.is_file() {
         cand
     } else {
-        std::path::PathBuf::from("obuntu-win-shell.exe")
+        std::path::PathBuf::from("osmund-win-shell.exe")
     }
 }
 
@@ -2368,7 +2368,7 @@ fn handle_obuntu_ai(args: &[String]) -> Result<(), String> {
                 "{}",
                 serde_json::json!({
                     "backend": "local",
-                    "response": format!("PII-redacted query received: \"{}\". Install Ollama (`obuntu-win apt install ollama`) or connect a provider in AI Hub (Super+Ctrl+X).", safe_prompt),
+                    "response": format!("PII-redacted query received: \"{}\". Install Ollama (`osmund-win apt install ollama`) or connect a provider in AI Hub (Super+Ctrl+X).", safe_prompt),
                     "command": ""
                 })
             );
@@ -2713,7 +2713,7 @@ pub fn handle_obuntu_awake(args: &[String]) -> Result<(), String> {
                 );
                 println!("Rules ({}):", st.apps_file);
                 if st.rules.is_empty() {
-                    println!("  (none — add with `obuntu-win awake add \"T3 Code\"`)");
+                    println!("  (none — add with `osmund-win awake add \"T3 Code\"`)");
                 } else {
                     for r in &st.rules {
                         println!("  - {r}");
@@ -3733,7 +3733,7 @@ fn ensure_windowsapps_in_user_path() {
     }
 }
 
-/// Unified native Windows CLI installer (`obuntu-win install <app|winget-id|owner/repo>`):
+/// Unified native Windows CLI installer (`osmund-win install <app|winget-id|owner/repo>`):
 /// 1. Handles built-in Windows/Obuntu features & Python/Node CLI tools cleanly
 /// 2. Prefers resolved `winget.exe` full path with exact `--source` (`winget` vs `msstore`)
 ///    and already-installed exit-code recognition (auto-bootstrapping AppInstaller if missing)
@@ -3742,7 +3742,7 @@ fn ensure_windowsapps_in_user_path() {
 pub fn install_native_app_cli(raw_item: &str) -> Result<(), String> {
     let item = raw_item.trim();
     if item.is_empty() {
-        return Err("usage: obuntu-win install <app|winget-id|github-owner/repo>".into());
+        return Err("usage: osmund-win install <app|winget-id|github-owner/repo>".into());
     }
     ensure_windowsapps_in_user_path();
     if item.eq_ignore_ascii_case("--bootstrap-winget") {
@@ -3767,11 +3767,11 @@ pub fn install_native_app_cli(raw_item: &str) -> Result<(), String> {
             return Ok(());
         }
         "hyprscrolling" => {
-            println!("[install] Window tiling, layouts, and scrolling workspaces are already built into `obuntu-win-wm`.");
+            println!("[install] Window tiling, layouts, and scrolling workspaces are already built into `osmund-win-wm`.");
             return Ok(());
         }
         "obuntu-console" | "obuntu-gliff" => {
-            println!("[install] '{item}' is already built into OSmund for Windows (`osmund-win terminal` / `obuntu-win-shell`).");
+            println!("[install] '{item}' is already built into OSmund for Windows (`osmund-win terminal` / `osmund-win-shell`).");
             return Ok(());
         }
         "aider" | "ansible" => {
@@ -3802,7 +3802,7 @@ pub fn install_native_app_cli(raw_item: &str) -> Result<(), String> {
             }
             println!("[install] uv/pip not found yet — installing uv first...");
             let _ = install_native_app_cli("python-uv");
-            return Err(format!("uv was installed; re-run `obuntu-win install {low}` in a new terminal to finish installing {pkg}."));
+            return Err(format!("uv was installed; re-run `osmund-win install {low}` in a new terminal to finish installing {pkg}."));
         }
         "pi-agent" => {
             println!("[install] Installing Pi Agent (@mariozechner/pi-coding-agent) via npm...");
@@ -3817,12 +3817,12 @@ pub fn install_native_app_cli(raw_item: &str) -> Result<(), String> {
             }
             println!("[install] Node.js/npm not found yet — installing Node.js LTS first...");
             let _ = install_native_app_cli("node");
-            return Err("Node.js LTS was installed; re-run `obuntu-win install pi-agent` in a new terminal.".into());
+            return Err("Node.js LTS was installed; re-run `osmund-win install pi-agent` in a new terminal.".into());
         }
         _ => {}
     }
 
-    // Direct GitHub owner/repo shorthand (e.g. `obuntu-win install amanthanvi/noctty`)
+    // Direct GitHub owner/repo shorthand (e.g. `osmund-win install amanthanvi/noctty`)
     if item.contains('/') && !item.contains(' ') && !item.starts_with("http") {
         return install_from_github_release(item);
     }
@@ -3906,7 +3906,7 @@ pub fn install_native_app_cli(raw_item: &str) -> Result<(), String> {
     }
 
     Err(format!(
-        "no native Windows installer found for '{item}'. Try `obuntu-win install <winget-id>` or `obuntu-win install <github-owner/repo>`."
+        "no native Windows installer found for '{item}'. Try `osmund-win install <winget-id>` or `osmund-win install <github-owner/repo>`."
     ))
 }
 
@@ -3921,7 +3921,7 @@ fn handle_obuntu_install_item(args: &[String]) -> Result<(), String> {
         NotifyUrgency::Normal,
     );
     let self_exe = std::env::current_exe()
-        .unwrap_or_else(|_| obuntu_win_core::theme::default_bin_dir().join("obuntu-win.exe"));
+        .unwrap_or_else(|_| obuntu_win_core::theme::default_bin_dir().join("osmund-win.exe"));
     spawn_terminal_argv(&format!("Install {item}"), &self_exe, &["install", item, "--pause"]);
     Ok(())
 }
@@ -3932,11 +3932,11 @@ fn handle_obuntu_pkg(args: &[String]) -> Result<(), String> {
         "interactive-install" | "store" => {
             let ps = "Write-Host 'Obuntu Native App Installer (winget + direct GitHub/vendor fallback)' -ForegroundColor Cyan; \
                       Write-Host 'Examples:'; \
-                      Write-Host '  obuntu-win install brave'; \
-                      Write-Host '  obuntu-win install teams'; \
-                      Write-Host '  obuntu-win install notion'; \
-                      Write-Host '  obuntu-win install ghostty'; \
-                      Write-Host '  obuntu-win install owner/repo'";
+                      Write-Host '  osmund-win install brave'; \
+                      Write-Host '  osmund-win install teams'; \
+                      Write-Host '  osmund-win install notion'; \
+                      Write-Host '  osmund-win install ghostty'; \
+                      Write-Host '  osmund-win install owner/repo'";
             spawn_terminal_cmd("Obuntu App Store", ps);
             Ok(())
         }
@@ -3947,7 +3947,7 @@ fn handle_obuntu_pkg(args: &[String]) -> Result<(), String> {
                     .args(["search", q, "--accept-source-agreements"])
                     .status();
             } else {
-                println!("winget.exe not installed yet — run `obuntu-win install --bootstrap-winget` or `obuntu-win install {q}`");
+                println!("winget.exe not installed yet — run `osmund-win install --bootstrap-winget` or `osmund-win install {q}`");
             }
             Ok(())
         }
@@ -3969,13 +3969,13 @@ fn handle_obuntu_apps_setup() -> Result<(), String> {
 
 fn handle_obuntu_deb_install(args: &[String]) -> Result<(), String> {
     let self_exe = std::env::current_exe()
-        .unwrap_or_else(|_| obuntu_win_core::theme::default_bin_dir().join("obuntu-win.exe"));
+        .unwrap_or_else(|_| obuntu_win_core::theme::default_bin_dir().join("osmund-win.exe"));
     if let Some(deb) = args.first().filter(|s| !s.is_empty()) {
         spawn_terminal_argv("Install .deb Package", &self_exe, &["dpkg", "-i", deb]);
     } else {
         spawn_terminal_cmd(
             "Install .deb Package (Zero-WSL)",
-            "Write-Host 'Install a .deb package natively via Obuntu zero-VM dpkg:' -ForegroundColor Cyan; Write-Host '  obuntu-win dpkg -i C:\\path\\to\\package.deb'",
+            "Write-Host 'Install a .deb package natively via Obuntu zero-VM dpkg:' -ForegroundColor Cyan; Write-Host '  osmund-win dpkg -i C:\\path\\to\\package.deb'",
         );
     }
     Ok(())
@@ -4108,13 +4108,13 @@ fn handle_obuntu_webapp(args: &[String]) -> Result<(), String> {
             spawn_terminal_cmd(
                 "Install Native Windows Apps",
                 "Write-Host 'OSmund for Windows installs native Windows apps (winget + direct fallback):' -ForegroundColor Cyan; \
-                 Write-Host '  obuntu-win install brave'; \
-                 Write-Host '  obuntu-win install teams'; \
-                 Write-Host '  obuntu-win install notion'; \
-                 Write-Host '  obuntu-win install slack'; \
-                 Write-Host '  obuntu-win install discord'; \
-                 Write-Host '  obuntu-win install spotify'; \
-                 Write-Host '  obuntu-win install ghostty'",
+                 Write-Host '  osmund-win install brave'; \
+                 Write-Host '  osmund-win install teams'; \
+                 Write-Host '  osmund-win install notion'; \
+                 Write-Host '  osmund-win install slack'; \
+                 Write-Host '  osmund-win install discord'; \
+                 Write-Host '  osmund-win install spotify'; \
+                 Write-Host '  osmund-win install ghostty'",
             );
             return Ok(());
         }

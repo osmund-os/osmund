@@ -3209,6 +3209,7 @@ Scope {
                         label: "Window layout"
                         options: [
                             { value: "freedom", label: "Freedom" },
+                            { value: "morphglass", label: "MorphGlass" },
                             { value: "stacked", label: "Stacked" },
                             { value: "tiling",  label: "Tiling" },
                             { value: "master",  label: "Master" }
@@ -3221,6 +3222,8 @@ Scope {
                         wrapMode: Text.WordWrap
                         text: qp.winLayout === "freedom"
                             ? "Floating overlays like macOS, Windows & ChromeOS. Snap with Super+Ctrl+arrows."
+                            : qp.winLayout === "morphglass"
+                            ? "Floating windows that fuse when dragged together, then move and resize as one. Pull one away to split it."
                             : qp.winLayout === "stacked"
                             ? "Tabbed full-area stack. Switch tabs with Super+Alt+Tab; Super+G toggles grouping."
                             : qp.winLayout === "master"
@@ -3887,6 +3890,7 @@ Scope {
                             label: "Window layout"
                             options: [
                                 { value: "freedom", label: "Freedom" },
+                                { value: "morphglass", label: "MorphGlass" },
                                 { value: "stacked", label: "Stacked" },
                                 { value: "tiling",  label: "Tiling" },
                                 { value: "master",  label: "Master" }

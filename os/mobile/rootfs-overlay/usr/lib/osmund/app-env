@@ -1,0 +1,8 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT
+# Starts an app or helper from the compositor. The compositor may draw with the graphics chip through our own Mesa;
+# what it starts must not inherit that, as not every app can: they draw by processor.
+#   app-env PROGRAM [ARGUMENTS]
+unset LD_LIBRARY_PATH LIBGL_DRIVERS_PATH GBM_BACKENDS_PATH __EGL_VENDOR_LIBRARY_FILENAMES WLR_RENDERER
+export LIBGL_ALWAYS_SOFTWARE=1 GSK_RENDERER=cairo VK_DRIVER_FILES=/usr/share/vulkan/icd.d/lvp_icd.json
+exec "$@"

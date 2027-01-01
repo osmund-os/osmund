@@ -46,7 +46,7 @@ fn to_wide(s: &str) -> Vec<u16> {
 }
 
 // ============================================================================
-// 1. Native Startup / Autorun Manager (`obuntu-win startup ...`)
+// 1. Native Startup / Autorun Manager (`osmund-win startup ...`)
 // ============================================================================
 
 fn read_approved_state(hive: HKEY, approved_subkey: &str, name: &str) -> bool {
@@ -256,7 +256,7 @@ pub fn startup_cli(args: &[String], dry_run: bool, as_json: bool) -> Result<(), 
             let name = args
                 .get(2)
                 .filter(|a| !a.starts_with('-'))
-                .ok_or("usage: obuntu-win startup disable|enable <name>")?;
+                .ok_or("usage: osmund-win startup disable|enable <name>")?;
             let n = toggle_startup_entry(name, sub == "enable", dry_run)?;
             println!("[startup] Updated {n} entry/entries for '{name}' -> {sub}d.");
             Ok(())
@@ -303,7 +303,7 @@ pub fn startup_cli(args: &[String], dry_run: bool, as_json: bool) -> Result<(), 
 }
 
 // ============================================================================
-// 2. Fast Structured Event Log Reader (`obuntu-win logs ...`)
+// 2. Fast Structured Event Log Reader (`osmund-win logs ...`)
 // ============================================================================
 
 pub fn logs_cli(args: &[String], as_json: bool) -> Result<(), String> {
@@ -362,7 +362,7 @@ pub fn logs_cli(args: &[String], as_json: bool) -> Result<(), String> {
 }
 
 // ============================================================================
-// 3. Native Display / Brightness / Night Light (`obuntu-win display ...`)
+// 3. Native Display / Brightness / Night Light (`osmund-win display ...`)
 // ============================================================================
 
 #[link(name = "gdi32")]
@@ -618,7 +618,7 @@ pub fn display_cli(args: &[String], as_json: bool) -> Result<(), String> {
 }
 
 // ============================================================================
-// 4. Direct Win32 TCP Connection & Listening Port Inspector (`obuntu-win netstat`)
+// 4. Direct Win32 TCP Connection & Listening Port Inspector (`osmund-win netstat`)
 //    Replaces `resmon.exe` Network/Ports tab in <2 ms via `iphlpapi.dll`!
 // ============================================================================
 
@@ -759,7 +759,7 @@ pub fn netstat_cli(args: &[String], as_json: bool) -> Result<(), String> {
 }
 
 // ============================================================================
-// 5. Native Storage Overview & SSE4.2 Duplicate Hunter (`obuntu-win storage`)
+// 5. Native Storage Overview & SSE4.2 Duplicate Hunter (`osmund-win storage`)
 //    Replaces `cleanmgr.exe` & Windows Storage Sense!
 // ============================================================================
 
@@ -894,7 +894,7 @@ pub fn storage_cli(args: &[String], dry_run: bool, as_json: bool) -> Result<(), 
                         d.drive, d.used_gb, d.total_gb, d.free_gb
                     );
                 }
-                println!("  Reclaimable caches: {cache_files} files (~{cache_mb} MB) — run `obuntu-win storage clean`");
+                println!("  Reclaimable caches: {cache_files} files (~{cache_mb} MB) — run `osmund-win storage clean`");
             }
             Ok(())
         }
@@ -902,7 +902,7 @@ pub fn storage_cli(args: &[String], dry_run: bool, as_json: bool) -> Result<(), 
 }
 
 // ============================================================================
-// 6. Guarded Native Service Manager (`obuntu-win service ...`)
+// 6. Guarded Native Service Manager (`osmund-win service ...`)
 //    Replaces `services.msc` / MMC.exe while enforcing `protected_never_touch`!
 // ============================================================================
 
@@ -914,7 +914,7 @@ pub fn service_cli(args: &[String], dry_run: bool, as_json: bool) -> Result<(), 
             let name = args
                 .get(2)
                 .filter(|a| !a.starts_with('-'))
-                .ok_or("usage: obuntu-win service start|stop|disable|demand <ServiceName>")?;
+                .ok_or("usage: osmund-win service start|stop|disable|demand <ServiceName>")?;
             if sub != "start" && svcs.is_protected(name) {
                 return Err(format!(
                     "[security-guard] REFUSED to {sub} protected Windows service '{name}'"

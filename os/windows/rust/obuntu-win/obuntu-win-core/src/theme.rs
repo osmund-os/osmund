@@ -461,6 +461,11 @@ pub fn default_bin_dir() -> PathBuf {
         {
             return osmund_bin;
         }
+        // A per-user OSmund install is newer than anything left under the previous name.
+        let user_bin = canonical_state_root().join("bin");
+        if user_bin.join("osmund-win.exe").is_file() {
+            return user_bin;
+        }
         let legacy_bin = PathBuf::from(&pf).join("Obuntu").join("bin");
         if legacy_bin.join("osmund-win.exe").is_file()
             || legacy_bin.join("obuntu-win.exe").is_file()
@@ -554,16 +559,16 @@ pub fn find_flea_gui_exe() -> Option<PathBuf> {
 
 /// Resolves the best available file manager executable for interactive GUI launches:
 /// always prefers the real GPUI `flea-gui.exe` via [`find_flea_gui_exe()`], falling back
-/// to `obuntu-win-files.exe` ONLY if `flea-gui.exe` does not exist anywhere.
+/// to `osmund-win-files.exe` ONLY if `flea-gui.exe` does not exist anywhere.
 pub fn resolve_files_gui_exe() -> PathBuf {
     if let Some(flea) = find_flea_gui_exe() {
         return flea;
     }
-    let local_stub = canonical_state_root().join("bin").join("obuntu-win-files.exe");
+    let local_stub = canonical_state_root().join("bin").join("osmund-win-files.exe");
     if local_stub.is_file() {
         return local_stub;
     }
-    resolve_sibling_exe("obuntu-win-files.exe", "obuntu-win-files.exe")
+    resolve_sibling_exe("osmund-win-files.exe", "obuntu-win-files.exe")
 }
 
 #[cfg(test)]

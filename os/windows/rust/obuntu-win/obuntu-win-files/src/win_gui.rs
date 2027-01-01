@@ -1,4 +1,4 @@
-//! Native Win32 GUI for Obuntu Flea (`obuntu-win-files.exe`).
+//! Native Win32 GUI for Obuntu Flea (`osmund-win-files.exe`).
 //!
 //! Full Obuntu / Flea 0.6.0 parity:
 //! - Reads `~/.config/flea/colors.toml` (hot-reloaded), `config.toml`, `tags.json`, and `plugins/`
@@ -516,7 +516,7 @@ fn open_selected(app: &mut GuiApp, hwnd: HWND) {
                 let _ = Command::new(cur).arg("--view").arg(&entry.path).spawn();
             }
         } else if is_text_ext(&entry.path) {
-            let _ = Command::new(sibling_exe("obuntu-win-shell.exe"))
+            let _ = Command::new(sibling_exe("osmund-win-shell.exe"))
                 .arg("--notes")
                 .arg(&entry.path)
                 .spawn();
@@ -2195,7 +2195,7 @@ fn run_inner(start_dir: PathBuf, picker: Option<PickerSession>) -> Result<(), St
         )
     };
     if hwnd.is_null() {
-        return Err("CreateWindowExW for obuntu-win-files failed".into());
+        return Err("CreateWindowExW for osmund-win-files failed".into());
     }
 
     let dark: BOOL = if theme.is_light() { 0 } else { 1 };
