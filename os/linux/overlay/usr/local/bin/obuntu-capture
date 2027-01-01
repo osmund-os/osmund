@@ -18,7 +18,7 @@
 #   AUTO_EDIT=0     1 = always open the editor straight after a region screenshot
 # Every run, cancel and failure is logged to the journal: journalctl --user -t obuntu-capture
 set -euo pipefail
-_COMMON="${OBUNTU_COMMON_SH:-/usr/local/lib/obuntu/sh/common.sh}"
+_COMMON="${OBUNTU_COMMON_SH:-/usr/local/lib/osmund/sh/common.sh}"
 [[ -f "$_COMMON" ]] || _COMMON="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/lib/obuntu/sh/common.sh"
 # shellcheck disable=SC1090
 source "$_COMMON"

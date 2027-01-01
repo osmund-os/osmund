@@ -844,7 +844,7 @@ def daemon_up_and_send(cmd: str) -> str | None:
         if not started:
             py = pathlib.Path.home() / ".local/share/obuntu/dictate-venv/bin/python3"
             RUNTIME.mkdir(parents=True, exist_ok=True)
-            subprocess.Popen([str(py) if py.exists() else sys.executable, "/usr/local/lib/obuntu/voice/dictate_daemon.py"],
+            subprocess.Popen([str(py) if py.exists() else sys.executable, "/usr/local/lib/osmund/voice/dictate_daemon.py"],
                              stdout=open(RUNTIME / "dictate-daemon.log", "ab"), stderr=subprocess.STDOUT,
                              start_new_session=True)
         for _ in range(40):

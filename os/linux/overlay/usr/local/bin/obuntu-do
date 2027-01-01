@@ -21,7 +21,7 @@ import pathlib
 import sys
 
 # PYTHONPATH first, then the lib next to this script (source checkout), then the installed one.
-for _lib in (pathlib.Path(__file__).resolve().parent.parent / "lib/obuntu", pathlib.Path("/usr/local/lib/obuntu")):
+for _lib in (pathlib.Path(__file__).resolve().parent.parent / "lib/obuntu", pathlib.Path("/usr/local/lib/osmund")):
     if (_lib / "system/agent_api.py").is_file() and str(_lib) not in sys.path:
         sys.path.append(str(_lib))
 

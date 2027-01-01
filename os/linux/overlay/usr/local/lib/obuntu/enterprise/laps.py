@@ -2,10 +2,10 @@
 
 Layout (all paths can be moved under a test root with OBUNTU_LAPS_ROOT):
 
-  /etc/obuntu/enterprise/laps.json   config (no secrets), mode 0600
+  /etc/osmund/enterprise/laps.json   config (no secrets), mode 0600
   /var/lib/obuntu/laps/state.json    METADATA ONLY (account, times, backend, rotation_id, last_status), mode 0600
   /var/lib/obuntu/laps/vault.json    the `vault` backend's store (root-only, 0600)
-  /etc/obuntu/enterprise/laps.token  bearer token for the `directory` backend (root-only, 0600)
+  /etc/osmund/enterprise/laps.token  bearer token for the `directory` backend (root-only, 0600)
 
 Rotation order (so a failed escrow never locks anyone out):
   1. generate a password
@@ -63,9 +63,9 @@ class Paths:
         return self.root / str(path).lstrip("/")
 
     @property
-    def config(self): return self.p("/etc/obuntu/enterprise/laps.json")
+    def config(self): return self.p("/etc/osmund/enterprise/laps.json")
     @property
-    def token(self): return self.p("/etc/obuntu/enterprise/laps.token")
+    def token(self): return self.p("/etc/osmund/enterprise/laps.token")
     @property
     def var(self): return self.p("/var/lib/obuntu/laps")
     @property

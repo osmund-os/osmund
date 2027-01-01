@@ -13,7 +13,7 @@ import shutil
 import subprocess
 import sys
 
-MENU_FILE = pathlib.Path("/usr/share/obuntu/menu/obuntu-menu.json")
+MENU_FILE = pathlib.Path("/usr/share/osmund/menu/obuntu-menu.json")
 QS_TRIGGER = pathlib.Path("/tmp/obuntu-qs-menu.trigger")
 
 

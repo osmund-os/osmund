@@ -113,7 +113,7 @@ class EndToEnd(unittest.TestCase):
         key = self.root.p(oc.KEY)
         self.assertEqual(key.stat().st_mode & 0o777, 0o600)
         self.assertIn(b"PRIVATE KEY", key.read_bytes())
-        for f in (oc.CFG, "/etc/obuntu/enterprise/policy-source.json", oc.JOIN_STATE):
+        for f in (oc.CFG, "/etc/osmund/enterprise/policy-source.json", oc.JOIN_STATE):
             self.assertNotIn("PRIVATE", self.root.p(f).read_text(), f)
         self.assertEqual(op.read_json(self.root.paths.source_cfg)["pubkeys"], [self.svc.info["tenant_pub"]])
         self.assertEqual(op.read_json(self.root.p(oc.JOIN_STATE))["kind"], "cloud")

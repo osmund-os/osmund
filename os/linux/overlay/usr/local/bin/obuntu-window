@@ -39,7 +39,7 @@ import sys
 import time
 
 _REPO_LIB = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "lib", "obuntu")
-for _p in (_REPO_LIB, "/usr/local/lib/obuntu"):
+for _p in (_REPO_LIB, "/usr/local/lib/osmund"):
     if os.path.isdir(_p) and _p not in sys.path:
         sys.path.insert(0, _p)
 
@@ -288,7 +288,7 @@ def close_window(addr: str | None) -> int:
     disp("closewindow", f"address:{addr}")
     if close_setting() != "app":
         return 0
-    sys.path.insert(0, "/usr/local/lib/obuntu")
+    sys.path.insert(0, "/usr/local/lib/osmund")
     try:
         from system import perf_snapshot as ps
     except Exception:
@@ -532,7 +532,7 @@ def gestures_cmd(args: list[str]) -> int:
                 started_via_systemd = True
         if wg.running_pid() is None and not started_via_systemd:
             env = os.environ.copy()
-            lib_dir = _REPO_LIB if os.path.isdir(_REPO_LIB) else "/usr/local/lib/obuntu"
+            lib_dir = _REPO_LIB if os.path.isdir(_REPO_LIB) else "/usr/local/lib/osmund"
             prev_pp = env.get("PYTHONPATH", "")
             env["PYTHONPATH"] = f"{lib_dir}:{prev_pp}" if prev_pp else lib_dir
             subprocess.Popen(

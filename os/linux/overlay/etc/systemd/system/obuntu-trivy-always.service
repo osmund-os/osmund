@@ -7,4 +7,4 @@ Wants=network-online.target
 Type=oneshot
 Nice=19
 IOSchedulingClass=idle
-ExecStart=/bin/bash -lc 'mode="$(cat /etc/obuntu/trivy-mode 2>/dev/null || echo on-demand)"; [[ "$mode" == always* ]] || exit 0; command -v trivy >/dev/null 2>&1 || exit 0; if [[ "$mode" == always-autopatch ]]; then exec /usr/local/bin/obuntu-trivy scan --autopatch; else exec /usr/local/bin/obuntu-trivy scan; fi'
+ExecStart=/bin/bash -lc 'mode="$(cat /etc/osmund/trivy-mode 2>/dev/null || echo on-demand)"; [[ "$mode" == always* ]] || exit 0; command -v trivy >/dev/null 2>&1 || exit 0; if [[ "$mode" == always-autopatch ]]; then exec /usr/local/bin/obuntu-trivy scan --autopatch; else exec /usr/local/bin/obuntu-trivy scan; fi'

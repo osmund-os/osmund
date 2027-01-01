@@ -16,7 +16,7 @@ import pathlib
 import subprocess
 import sys
 
-sys.path.insert(0, "/usr/local/lib/obuntu")
+sys.path.insert(0, "/usr/local/lib/osmund")
 from desktop import appearance as ap  # noqa: E402
 
 DIRS = [ap.HOME / ".icons",

@@ -69,7 +69,7 @@ fi
 
 # Smart GPU topology + VM fallbacks (shared with the obuntu-greeter login screen)
 # shellcheck source=/dev/null
-source "${OSMUND_SESSION_ENV:-/usr/local/lib/obuntu/sh/session-env.sh}"
+source "${OSMUND_SESSION_ENV:-/usr/local/lib/osmund/sh/session-env.sh}"
 
 # Start headless secret service (org.freedesktop.secrets) unlocked via greetd PAM — zero GNOME desktop bloat
 if command -v gnome-keyring-daemon >/dev/null 2>&1; then
@@ -79,7 +79,7 @@ fi
 
 # First-ever login runs init-user synchronously so dotfiles & default theme exist before Hyprland starts;
 # subsequent logins launch init-user asynchronously so the desktop appears immediately with zero VT1 delay.
-_init_user="${OSMUND_INIT_USER:-/usr/local/lib/obuntu/sh/init-user.sh}"
+_init_user="${OSMUND_INIT_USER:-/usr/local/lib/osmund/sh/init-user.sh}"
 if [[ ! -f "${STATE}/initialized-version" ]]; then
   "$_init_user" || true
 else

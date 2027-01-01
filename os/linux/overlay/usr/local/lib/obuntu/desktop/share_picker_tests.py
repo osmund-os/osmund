@@ -2,7 +2,7 @@
 They load the script as a module and replace everything that would reach a session (journal,
 D-Bus, hyprctl, the shell, a menu program), so nothing here needs a display.
 
-    python3 -m unittest desktop.share_picker_tests     (from /usr/local/lib/obuntu)
+    python3 -m unittest desktop.share_picker_tests     (from /usr/local/lib/osmund)
 """
 from __future__ import annotations
 import pathlib as _pl  # noqa: E402  test sandbox first: temp HOME/XDG_*, never the live session

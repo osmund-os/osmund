@@ -23,9 +23,9 @@ Optional v0.2.0 hooks (all dormant until this computer has joined a cloud servic
 
 Files (all under a test root with OBUNTU_ENTERPRISE_ROOT / OBUNTU_POLICY_ROOT):
 
-  /etc/obuntu/enterprise/cloud.json         url, org, device id, key fingerprint, ring, last sync (0644, no secret)
-  /etc/obuntu/enterprise/cloud-device.key   device private key (0600, root only, never printed or sent)
-  /etc/obuntu/enterprise/policy-source.json trust config shared with obuntu-policy (pubkeys = the tenant key)
+  /etc/osmund/enterprise/cloud.json         url, org, device id, key fingerprint, ring, last sync (0644, no secret)
+  /etc/osmund/enterprise/cloud-device.key   device private key (0600, root only, never printed or sent)
+  /etc/osmund/enterprise/policy-source.json trust config shared with obuntu-policy (pubkeys = the tenant key)
 
 Every request after enrolment is signed with the device key (see signing_string) so the service
 can tell a real device from anyone who learned a device id; nothing secret travels in a header.
@@ -50,12 +50,12 @@ import urllib.request
 
 from enterprise import policy as op
 
-CFG = "/etc/obuntu/enterprise/cloud.json"
-KEY = "/etc/obuntu/enterprise/cloud-device.key"
-JOIN_STATE = "/etc/obuntu/enterprise/state.json"
+CFG = "/etc/osmund/enterprise/cloud.json"
+KEY = "/etc/osmund/enterprise/cloud-device.key"
+JOIN_STATE = "/etc/osmund/enterprise/state.json"
 WIPE = "/var/lib/obuntu/enterprise/wipe-request.json"
 CLIENT_VERSION = "0.2.0"
-TPM_DIR = "/etc/obuntu/enterprise/cloud-tpm"
+TPM_DIR = "/etc/osmund/enterprise/cloud-tpm"
 DIRECTORY_KINDS = ("ad", "ipa", "ldap", "obuntu")
 REALM_RE = re.compile(r"^[A-Za-z0-9]([A-Za-z0-9.-]{0,124}[A-Za-z0-9])?$")
 REPORT_STATES = ("approved_locally", "declined_locally", "completed")

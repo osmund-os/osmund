@@ -101,7 +101,7 @@ class Policy(Fresh):
         self.assertTrue(core.app_allowed(p, "anything", own_installer=True)[0])
 
     def test_dedicated_file_and_policy_json_section(self):
-        self.write("/etc/obuntu/managed/windows-apps.json", {"org": "Acme", "windows_apps": {"allow_vm": False, "allowed_apps": ["7zip", "note*"]}})
+        self.write("/etc/osmund/managed/windows-apps.json", {"org": "Acme", "windows_apps": {"allow_vm": False, "allowed_apps": ["7zip", "note*"]}})
         p = core.load_policy()
         self.assertTrue(p["managed"] and not p["allow_vm"] and p["org"] == "Acme")
         self.assertTrue(core.app_allowed(p, "7zip")[0])
@@ -109,26 +109,26 @@ class Policy(Fresh):
         ok, why = core.app_allowed(p, "putty")
         self.assertFalse(ok)
         self.assertIn("Acme", why)
-        self.write("/etc/obuntu/managed/policy.json", {"settings": {"windows_apps": {"blocked_apps": ["7zip"], "allow_own_installers": False}}})
+        self.write("/etc/osmund/managed/policy.json", {"settings": {"windows_apps": {"blocked_apps": ["7zip"], "allow_own_installers": False}}})
         p = core.load_policy()
         self.assertFalse(core.app_allowed(p, "7zip")[0])                  # blocked beats allowed
         self.assertFalse(core.app_allowed(p, "notepadpp", own_installer=True)[0])
 
     def test_unreadable_policy_fails_closed(self):
-        self.write("/etc/obuntu/managed/windows-apps.json", "{not json")
+        self.write("/etc/osmund/managed/windows-apps.json", "{not json")
         p = core.load_policy()
         self.assertFalse(p["enabled"])
         self.assertFalse(core.app_allowed(p, "7zip")[0])
 
     def test_wrong_types_are_ignored(self):
-        self.write("/etc/obuntu/managed/windows-apps.json", {"windows_apps": {"enabled": "no", "allowed_apps": "7zip", "backends": {"a": "bogus", "b": "vm"}}})
+        self.write("/etc/osmund/managed/windows-apps.json", {"windows_apps": {"enabled": "no", "allowed_apps": "7zip", "backends": {"a": "bogus", "b": "vm"}}})
         p = core.load_policy()
         self.assertTrue(p["enabled"])
         self.assertEqual(p["allowed_apps"], [])
         self.assertEqual(p["backends"], {"b": "vm"})
 
     def test_policy_off_blocks_install_and_run(self):
-        self.write("/etc/obuntu/managed/windows-apps.json", {"windows_apps": {"enabled": False}})
+        self.write("/etc/osmund/managed/windows-apps.json", {"windows_apps": {"enabled": False}})
         with mock.patch("sys.stderr", new=io.StringIO()):
             self.assertEqual(cli.install("7zip"), 3)
 
@@ -183,7 +183,7 @@ class Catalog(Fresh):
             core.fetch_verified(e, opener=self.fake_opener(b"also bad"))
 
     def test_organisation_catalog_extends_and_overrides(self):
-        d = core.sysp("/etc/obuntu/winapps/catalog.d")
+        d = core.sysp("/etc/osmund/winapps/catalog.d")
         d.mkdir(parents=True)
         mine = dict(core.load_catalog()["7zip"], id="inhouse", name="In-house tool")
         (d / "acme.json").write_text(json.dumps({"apps": [mine, {"id": "broken"}]}))
@@ -357,8 +357,8 @@ class VmPlumbing(Fresh):
         root = core.sysp("/var/lib/obuntu/winvm")
         root.mkdir(parents=True)
         (root / "ready").touch()
-        core.sysp("/etc/obuntu/winapps").mkdir(parents=True)
-        core.sysp("/etc/obuntu/winapps/vm.json").write_text(json.dumps(c))
+        core.sysp("/etc/osmund/winapps").mkdir(parents=True)
+        core.sysp("/etc/osmund/winapps/vm.json").write_text(json.dumps(c))
         clock = [10_000.0]
         sleeps = []
 
@@ -420,11 +420,11 @@ class VmPlumbing(Fresh):
         self.assertNotIn("PASSWORD", p["cfg"].read_text())
 
     def test_policy_can_turn_the_vm_off(self):
-        core.sysp("/etc/obuntu/managed").mkdir(parents=True)
-        core.sysp("/etc/obuntu/winapps").mkdir(parents=True)
-        core.sysp("/etc/obuntu/winapps/vm.json").write_text("{}")
+        core.sysp("/etc/osmund/managed").mkdir(parents=True)
+        core.sysp("/etc/osmund/winapps").mkdir(parents=True)
+        core.sysp("/etc/osmund/winapps/vm.json").write_text("{}")
         self.assertEqual(cli.root_vm_allowed(), 0)
-        core.sysp("/etc/obuntu/managed/windows-apps.json").write_text(json.dumps({"windows_apps": {"allow_vm": False}}))
+        core.sysp("/etc/osmund/managed/windows-apps.json").write_text(json.dumps({"windows_apps": {"allow_vm": False}}))
         self.assertEqual(cli.root_vm_allowed(), 1)
 
 
@@ -484,7 +484,7 @@ esac
         self.assertEqual(core.load_apps(), {})
 
     def test_blocked_app_never_installs_or_runs(self):
-        p = core.sysp("/etc/obuntu/managed/windows-apps.json")
+        p = core.sysp("/etc/osmund/managed/windows-apps.json")
         p.parent.mkdir(parents=True)
         p.write_text(json.dumps({"windows_apps": {"blocked_apps": ["7zip"]}}))
         with mock.patch("sys.stderr", new=io.StringIO()):
@@ -492,7 +492,7 @@ esac
         self.assertFalse(core.prefix_dir("7zip").exists())
 
     def test_wine_off_and_no_vm_gives_a_clear_answer(self):
-        p = core.sysp("/etc/obuntu/managed/windows-apps.json")
+        p = core.sysp("/etc/osmund/managed/windows-apps.json")
         p.parent.mkdir(parents=True)
         p.write_text(json.dumps({"windows_apps": {"allow_wine": False}}))
         with mock.patch("sys.stderr", new=io.StringIO()) as e:
@@ -646,7 +646,7 @@ Installers:
         self.assertEqual(json.loads(o.getvalue())["command"], "explorer.exe ms-windows-store:")
 
         # Policy disabling optional Windows Store blocks store commands cleanly.
-        p = core.sysp("/etc/obuntu/managed/windows-apps.json")
+        p = core.sysp("/etc/osmund/managed/windows-apps.json")
         p.parent.mkdir(parents=True)
         p.write_text(json.dumps({"org": "Acme", "windows_apps": {"allow_windows_store": False}}))
         with mock.patch("sys.stdout", new=io.StringIO()) as o:
@@ -729,7 +729,7 @@ Installers:
             },
         }
         # Issue 6: allowed_apps with winget ID allows BOTH store browse AND install/choose_backend.
-        p = core.sysp("/etc/obuntu/managed/windows-apps.json")
+        p = core.sysp("/etc/osmund/managed/windows-apps.json")
         p.parent.mkdir(parents=True)
         p.write_text(json.dumps({"windows_apps": {"allowed_apps": ["VideoLAN.VLC"]}}))
 
@@ -765,7 +765,7 @@ Installers:
         self.assertIn("LockedOrg", json.loads(o.getvalue())["error"])
 
         # Explicit allow_windows_store=true in policy.json survives a later windows-apps.json with allowed_apps only.
-        p_main = core.sysp("/etc/obuntu/managed/policy.json")
+        p_main = core.sysp("/etc/osmund/managed/policy.json")
         p_main.write_text(json.dumps({"org": "LockedOrg", "settings": {"windows_apps": {"allow_own_installers": False, "allow_windows_store": True}}}))
         p.write_text(json.dumps({"windows_apps": {"allowed_apps": ["VideoLAN.VLC"]}}))
         merged = core.load_policy()

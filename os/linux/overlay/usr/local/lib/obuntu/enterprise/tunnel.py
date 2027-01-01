@@ -4,7 +4,7 @@ Nothing here runs unless an administrator picks it. It sets up `cloudflared` on 
 the server makes an outbound connection to Cloudflare and no inbound port is opened to the internet:
 
   plan                    show exactly what would change
-  setup                   token on stdin -> /etc/obuntu/cloudflared/tunnel.env (0600) + obuntu-cloudflared.service
+  setup                   token on stdin -> /etc/osmund/cloudflared/tunnel.env (0600) + obuntu-cloudflared.service
   status / remove
 
 The tunnel itself (its public host names or private-network routes) is configured in Cloudflare's
@@ -26,7 +26,7 @@ import subprocess
 
 from enterprise import policy as op
 
-ENV_FILE = "/etc/obuntu/cloudflared/tunnel.env"
+ENV_FILE = "/etc/osmund/cloudflared/tunnel.env"
 UNIT = "/etc/systemd/system/obuntu-cloudflared.service"
 TOKEN_RE = re.compile(r"^[A-Za-z0-9+/=_-]{40,2048}$")
 

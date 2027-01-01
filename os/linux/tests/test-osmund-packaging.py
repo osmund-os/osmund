@@ -76,6 +76,16 @@ class OsmundPackagingTests(unittest.TestCase):
     def tearDownClass(cls) -> None:
         cls._tmp.cleanup()
 
+    def test_core_comes_first_and_every_shared_folder_has_an_osmund_name(self) -> None:
+        """An upgrade that stops half-way must not leave scripts that name files core has not brought yet."""
+        for suffix in SUFFIXES:
+            deb = next(self.out_dir.glob(f"osmund-{suffix}_*.deb"))
+            pre = deb_field(deb, "Pre-Depends")
+            self.assertEqual(pre, "" if suffix == "core" else f"osmund-core (= {deb_field(deb, 'Version')})", suffix)
+            files = deb_files(deb)
+            for name in {f.split("/")[4] for f in files if f.startswith("./usr/share/obuntu/")}:
+                self.assertIn(f"./usr/share/osmund/{name}", files)
+
     def test_zero_duplication_of_shared_core_assets(self) -> None:
         self.assertFalse(
             (OVERLAY_DIR / "usr/share/obuntu/quickshell").exists(),

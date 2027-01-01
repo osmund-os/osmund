@@ -7,7 +7,7 @@ words and the category: a live bind is matched to its config line by mods + key 
 it does).
 
 Changes made in the panel go to ~/.config/hypr/obuntu-keys.conf, which hyprland.conf
-sources AFTER /usr/share/obuntu/hypr/bindings.conf and BEFORE ~/.config/hypr/user.conf
+sources AFTER /usr/share/osmund/hypr/bindings.conf and BEFORE ~/.config/hypr/user.conf
 (so hand edits in user.conf still win). The file is generated from a small JSON state
 (~/.config/obuntu/keys.json):
 
@@ -40,8 +40,8 @@ from pathlib import Path
 
 # ---------------------------------------------------------------- paths
 
-SYSTEM_DIR = os.environ.get("OBUNTU_HYPR_SYSTEM_DIR") or "/usr/share/obuntu/hypr"
-MENU_JSON = "/usr/share/obuntu/menu/obuntu-menu.json"
+SYSTEM_DIR = os.environ.get("OBUNTU_HYPR_SYSTEM_DIR") or "/usr/share/osmund/hypr"
+MENU_JSON = "/usr/share/osmund/menu/obuntu-menu.json"
 CAPTURE_SUBMAP = "obuntu-keycapture"
 LAYER_NAMESPACE = "obuntu-shortcuts"
 

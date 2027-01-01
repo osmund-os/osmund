@@ -11,7 +11,7 @@ Obuntu Universal AI Provider, Subscription, Keyring & Smart Routing Library
        OpenCode, GitHub Copilot CLI
 - Smart task-based routing ("best model for the job"):
     roles: default, fast, smart, code, vision, computer, grounder
-- Strict data-boundary enforcement via /etc/obuntu/ai-policy.toml + automatic PII redaction + audit log.
+- Strict data-boundary enforcement via /etc/osmund/ai-policy.toml + automatic PII redaction + audit log.
 """
 from __future__ import annotations
 
@@ -53,7 +53,7 @@ def _ensure_user_bin_on_path() -> None:
 
 _ensure_user_bin_on_path()
 
-POLICY_PATH = pathlib.Path("/etc/obuntu/ai-policy.toml")
+POLICY_PATH = pathlib.Path("/etc/osmund/ai-policy.toml")
 USER_CFG_DIR = pathlib.Path(os.environ.get("XDG_CONFIG_HOME", pathlib.Path.home() / ".config")) / "obuntu"
 USER_STATE_DIR = pathlib.Path(os.environ.get("XDG_STATE_HOME", pathlib.Path.home() / ".local/state")) / "obuntu"
 PROVIDERS_CFG_PATH = USER_CFG_DIR / "ai-providers.toml"
@@ -362,7 +362,7 @@ PROVIDER_CATALOG: dict[str, dict[str, Any]] = {
 # Policy, Redaction & Audit Helpers
 # ---------------------------------------------------------------------------
 
-MANAGED_AI_PATH = pathlib.Path("/etc/obuntu/managed/ai.json")   # written by obuntu-policy (enterprise/enforcers.py)
+MANAGED_AI_PATH = pathlib.Path("/etc/osmund/managed/ai.json")   # written by obuntu-policy (enterprise/enforcers.py)
 
 # managed key -> (section, key) in the effective policy
 _MANAGED_MAP = {
@@ -402,7 +402,7 @@ def load_managed() -> dict[str, Any] | None:
 
 
 def apply_managed(pol: dict[str, Any], managed: dict[str, Any] | None) -> dict[str, Any]:
-    """Organisation settings win over /etc/obuntu/ai-policy.toml and anything the user picked.
+    """Organisation settings win over /etc/osmund/ai-policy.toml and anything the user picked.
     pol["managed"] = {"org": ..., "keys": ["ai.mode", ...]} so panels can say who set what."""
     pol.setdefault("voice", {"cloud_allowed": True})
     if not managed:
@@ -887,7 +887,7 @@ def policy_allows(provider_id: str, cfg: dict[str, Any], custom_url: str = "") -
     mode = str(cfg.get("mode", "local")).lower()
     if mode == "local":
         return False, (
-            f"Blocked by /etc/obuntu/ai-policy.toml (mode=local). "
+            f"Blocked by /etc/osmund/ai-policy.toml (mode=local). "
             f"Enable hybrid mode with: sudo obuntu-ai policy hybrid"
         )
 
@@ -1711,7 +1711,7 @@ def chat_complete(
 ) -> tuple[str, str]:
     """
     Universal inference across local Ollama, local OpenAI-compat, all major direct APIs,
-    and subscription CLIs. Respects /etc/obuntu/ai-policy.toml and automatically falls back.
+    and subscription CLIs. Respects /etc/osmund/ai-policy.toml and automatically falls back.
     Returns (response_text, backend_label).
     """
     cfg = cfg or load_policy()

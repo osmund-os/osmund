@@ -25,12 +25,12 @@ import subprocess
 import sys
 import time
 
-for _lib in (pathlib.Path("/usr/local/lib/obuntu"), pathlib.Path(__file__).resolve().parent.parent / "lib/obuntu"):
+for _lib in (pathlib.Path("/usr/local/lib/osmund"), pathlib.Path(__file__).resolve().parent.parent / "lib/obuntu"):
     if _lib.is_dir() and str(_lib) not in sys.path:
         sys.path.insert(0, str(_lib))
 
-DEFAULT_CONF = pathlib.Path("/usr/share/obuntu/hypr/hypridle.conf")
-MANAGED = pathlib.Path("/etc/obuntu/managed/hypridle.conf")
+DEFAULT_CONF = pathlib.Path("/usr/share/osmund/hypr/hypridle.conf")
+MANAGED = pathlib.Path("/etc/osmund/managed/hypridle.conf")
 LOGIND_DROPIN = pathlib.Path("/etc/systemd/logind.conf.d/50-obuntu-policy.conf")
 _SOURCE_RE = re.compile(r"^\s*source\s*=\s*(.+)$")
 
@@ -112,7 +112,7 @@ def effective_config(
     """Return the hypridle config path to pass to `hypridle -c`.
 
     Preserves the user's own `~/.config/hypr/hypridle.conf` overrides, and guarantees that
-    `/etc/obuntu/managed/hypridle.conf` (when present) is always loaded even if the user edited
+    `/etc/osmund/managed/hypridle.conf` (when present) is always loaded even if the user edited
     their local config and removed or commented out its `source =` line.
     """
     cfg_home = pathlib.Path(os.environ.get("XDG_CONFIG_HOME") or (pathlib.Path.home() / ".config"))

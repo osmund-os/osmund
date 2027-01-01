@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Offline tests for the Pilot native loop (computer.pilot_loop).
 
-Run:  python3 /usr/local/lib/obuntu/computer/pilot_loop_tests.py
+Run:  python3 /usr/local/lib/osmund/computer/pilot_loop_tests.py
 Fake HUD, fake actuator, synthetic screen state, recorded provider replies. No network, no
 screen capture, no input injection, no Hyprland calls.
 """
