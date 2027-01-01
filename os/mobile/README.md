@@ -99,7 +99,7 @@ Apps pick text their own way. Firefox and web apps have handles and a menu, whic
 
 ## The assistant
 
-`crates/osmund-assistant` understands simple commands by itself, and asks an AI only if the owner turned one on. How it works, what is shared with the desktop, the speech engines there are to choose from, and what a wake word would cost: [`docs/ASSISTANT.md`](./docs/ASSISTANT.md).
+`crates/osmund-assistant` understands simple commands by itself, and asks an AI only if the owner turned one on. How it works, what is shared with the desktop, the speech engines there are to choose from, and what a wake word would cost: [`docs/ASSISTANT.md`](./docs/ASSISTANT.md). The OSmund AI app, with threads on the phone and on your computer, is in the same program: [`docs/AI-APP.md`](./docs/AI-APP.md).
 
 ```bash
 CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER=rust-lld \

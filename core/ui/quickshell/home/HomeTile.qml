@@ -116,6 +116,7 @@ Item {
             target: widget.item
             ignoreUnknownSignals: true
             function onSave(settings) { tile.home.saveSettings(tile.item.key, settings); }
+            function onOpenRequested(app, what) { tile.home.appAsked(app, what); }
         }
     }
     // From a newer version, or a widget that has gone: it keeps its place

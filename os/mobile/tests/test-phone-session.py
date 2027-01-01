@@ -179,6 +179,14 @@ def test_picked_text_does_nothing_by_itself():
         assert "execDetached" not in text and set(re.findall(r"command: (\[.*?\])", text)) <= {'["wl-copy", "--type", "text/plain;charset=utf-8"]', '["wl-paste", "--no-newline", "--type", "text"]'}, name
 
 
+def test_no_pattern_that_stops_our_engine():
+    """osmund-shell stops the whole shell when /[^...]/g without a + meets half a letter, such as the first byte of an e with an accent."""
+    qml = REPO / "core/ui/quickshell"
+    for f in [*qml.glob("panels/Phone*"), *qml.glob("panels/*.js"), *qml.glob("controls/*"), *qml.glob("home/*"), *qml.glob("installer/Phone*"), qml / "phone-session.qml", qml / "overlays/SpotlightHelpers.js"]:
+        if f.is_file():
+            assert not re.search(r"\[\^[^\]]*\]/[imu]*g", f.read_text()), f.name
+
+
 def test_files():
     panels = REPO / "core/ui/quickshell/panels"
     # File names go in on stdin, never into the process list, and names from anywhere are plain text

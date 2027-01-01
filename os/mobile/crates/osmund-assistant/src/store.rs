@@ -60,6 +60,10 @@ impl Places {
 
 /// A new file in place of the old one, whole or not at all.
 pub fn replace(path: &Path, text: &str) -> std::io::Result<()> {
+    replace_bytes(path, text.as_bytes())
+}
+
+pub fn replace_bytes(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     if let Some(dir) = path.parent() {
         DirBuilder::new().recursive(true).mode(0o700).create(dir)?;
     }
@@ -70,7 +74,7 @@ pub fn replace(path: &Path, text: &str) -> std::io::Result<()> {
         .create_new(true)
         .mode(0o600)
         .open(&fresh)?
-        .write_all(text.as_bytes())?;
+        .write_all(bytes)?;
     fs::rename(&fresh, path)
 }
 
@@ -94,10 +98,11 @@ pub struct Settings {
 
 /// The latest Opus: what Anthropic suggests for most work.
 pub const MODEL: &str = "claude-opus-5-6";
-pub const MODELS: [(&str, &str); 3] = [
+pub const MODELS: [(&str, &str); 4] = [
     (MODEL, "Opus 5.6"),
     ("claude-sonnet-5-6", "Sonnet 5.6"),
     ("claude-haiku-5-5", "Haiku 5.5"),
+    ("claude-fable-5-2", "Fable 5.2"),
 ];
 
 impl Default for Settings {
