@@ -160,8 +160,22 @@ Singleton {
 
     // What is broken inside a clear area is black (`patches`), and everything else of the screen stays in use. With
     // `reach`, or when a patch lies where pages have their header or their buttons, it is a part without it
-    function measure(area, reach, tall) { const p = sa._onPanel(area, reach, tall); return sa.cutOff ? GesturePhysics.withinCut(p, sa.cutOff.goodPart) : p; }
-    function _onPanel(area, reach, tall) {
+    // Where osmund-wm gives another part than these marks do, it was told to: switched off blind, or a page needs all of
+    // the panel. Then nothing is added. Only what is being tried is not known to it yet
+    function measure(area, reach, tall) {
+        if (!sa.cutOff) return sa.onPanel(area, reach, tall);
+        const g = sa.cutOff.goodPart;
+        if (!sa.trying) {
+            const fitted = area.enabled ? GesturePhysics.fittedTo(sa.panelW, sa.panelH, area) : null;
+            const p = fitted ? GesturePhysics.computeHealthyViewport(sa.panelW, sa.panelH, fitted) : { x: 0, y: 0, width: sa.panelW, height: sa.panelH };
+            // It rounds to whole pixels of the panel
+            const near = (a, b) => Math.abs(a - b) <= 2;
+            if (!near(p.x, g.x) || !near(p.y, g.y) || !near(p.width, g.width) || !near(p.height, g.height))
+                return { x: 0, y: 0, width: g.width, height: g.height, insets: { top: 0, bottom: 0, left: 0, right: 0 }, kept: [], clamped: false };
+        }
+        return GesturePhysics.withinCut(sa.onPanel(area, reach, tall), g);
+    }
+    function onPanel(area, reach, tall) {
         const whole = { x: 0, y: 0, width: sa.panelW, height: sa.panelH, insets: { top: 0, bottom: 0, left: 0, right: 0 }, kept: [], clamped: false };
         if (!area.enabled) return whole;
         const fitted = GesturePhysics.fittedTo(sa.panelW, sa.panelH, area);
@@ -238,7 +252,7 @@ Singleton {
         if (at >= 0) all[at] = kept; else all.push(kept);
         root.displays = all;
         // The margins that follow from it, for programs that know nothing else
-        const i = sa._onPanel(area).insets, margins = Object.assign({}, root.monitors && typeof root.monitors === "object" ? root.monitors : {});
+        const i = sa.onPanel(area).insets, margins = Object.assign({}, root.monitors && typeof root.monitors === "object" ? root.monitors : {});
         if (sa._some(i)) margins[area.output] = { top: i.top, bottom: i.bottom, left: i.left, right: i.right, blackout_mask: kept.mask_oled_black };
         else delete margins[area.output];
         root.monitors = margins;
