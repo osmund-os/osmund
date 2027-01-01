@@ -38,22 +38,33 @@ jobs:
 
       # Kernel calls for the modem, its loop devices, the sound card, the cameras and the keys, the C face of the
       # limiter, and the Android launcher with its two test programs. Nowhere else.
-      - name: Verify unsafe code stays in the eight named files
+      - name: Verify unsafe code stays in the named files
         run: |
           if grep -rnE '(^|[^[:alnum:]_])unsafe[[:space:]]*(\{|fn\b|impl\b|trait\b|extern\b)|allow\(unsafe_code\)' os/mobile/crates/ \
               | grep -vE '^os/mobile/crates/((osmund-modemd|osmund-sound|osmund-camera|osmund-keys|osmund-android-sandbox)/src/sys|osmund-limiter/src/plugin|osmund-android-sandbox/examples/(probe|vm_test))\.rs:'; then
             echo "ERROR: unsafe code is forbidden in os/mobile/crates outside the eight named files" >&2
             exit 1
           fi
+          # The parts that run inside Android talk to its C libraries, so they have five more.
+          if grep -rnE '(^|[^[:alnum:]_])unsafe[[:space:]]*(\{|fn\b|impl\b|trait\b|extern\b)|allow\(unsafe_code\)' os/mobile/android-guest/ --include='*.rs' \
+              | grep -vE '^os/mobile/android-guest/(src/ashmem|tool/src/main|agent/src/(lib|java|ndk))\.rs:'; then
+            echo "ERROR: unsafe code is forbidden in os/mobile/android-guest outside the five named files" >&2
+            exit 1
+          fi
 
       - name: Check formatting
-        run: cargo fmt --manifest-path os/mobile/Cargo.toml -p osmund-mobile -p osmund-telephony -p osmund-modemd -p osmund-sound -p osmund-limiter -p osmund-clock -p osmund-camera -p osmund-assistant -p osmund-text -p osmund-keys -p osmund-files -- --check
+        run: cargo fmt --manifest-path os/mobile/Cargo.toml -p osmund-mobile -p osmund-telephony -p osmund-modemd -p osmund-sound -p osmund-limiter -p osmund-clock -p osmund-camera -p osmund-assistant -p osmund-text -p osmund-keys -p osmund-files -p osmund-android-sandbox -p osmund-android-bridge -p osmund-driver-host -p osmund-android-apps -- --check
 
       - name: Run Clippy (-D warnings)
         run: cargo clippy --manifest-path os/mobile/Cargo.toml --workspace --all-targets -- -D warnings
 
       - name: Run unit & integration tests (the modem service against a pretend modem)
         run: cargo test --manifest-path os/mobile/Cargo.toml --workspace --all-targets
+
+      - name: The file server for Android apps, against apps that try to get past it
+        run: |
+          cargo build --manifest-path os/mobile/Cargo.toml -p osmund-android-apps
+          sudo python3 os/mobile/tests/test-android-files.py os/mobile/target/debug/osmund-android-apps
 
       - name: Validate device manifests, canonical theme parity, Liquid Glass QML, WebUSB, helpers & Wallet specs
         run: |

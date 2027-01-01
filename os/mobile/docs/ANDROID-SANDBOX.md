@@ -15,10 +15,14 @@ Each number says whether it was **measured** by us, **reported** by a source, or
    The x.com web app already on the phone is the dependable way to use X.
 
 **Settled on 31 December 2026:** AOSP (framework, ART, WebView) is accepted as the part that is not ours. `unsafe`
-Rust is allowed in the launcher's `src/sys.rs` and its two test programs, and CI names exactly those three files.
+Rust is allowed in a few files only, and CI names each of them.
 
-**State today:** real Android 16 starts inside our container on the phone's own kernel, in an emulator, but does not
-finish starting. The window bridge works with a stand-in for Android. No APK and no real Android window has been run.
+**State today (1 January 2027):** in a virtual machine on a PC, real Android 16 starts in our container. An ordinary APK is
+installed by our own service, opens in a window of its own, draws, and takes touch and typing. Back, home,
+shared folders and uninstalling work. The Android used there is a published PC image, as a throwaway test. **On the phone nothing has run
+yet**: it needs the new kernel (`ANDROID-KERNEL.md`) and our own image (`ANDROID-IMAGE.md`).
+
+More: `ANDROID-APPS-API.md` for the install service and permissions, `ANDROID-DRIVERS.md` for the phone's hardware.
 
 ## What can be ours and what cannot
 
@@ -44,8 +48,11 @@ download carrying AOSP's licence notices.
 | Part | How it should work | State |
 | :--- | :--- | :--- |
 | Container launcher | Separate users, files, processes, network and binder for Android | **Built and tested**, see below |
-| Window bridge | Each app gets its own virtual display in Android. One host process per app shows it as one Wayland window | **Host side built and tested** with a stand-in for Android. Android's side is not written |
-| Install flow | Read the APK's name, icon and signer, show the permissions, install, write a `.desktop` file | Design |
+| Window bridge | Each app gets its own virtual display in Android. One host process per app shows it as one Wayland window | **Works with real Android** on the PC |
+| Android's side of the bridge | A small program of ours inside Android opens the displays and passes on touches, keys and Back | **Works** on the PC |
+| Install flow | Read the APK's name, icon and signer, show the permissions, install, write a `.desktop` file | **Works** on the PC; hostile APKs are in its tests |
+| Files | A file server of ours decides for each app: its own folder, chosen folders, or all | **Works** on the PC. Android's own file picker isn't connected |
+| Internet | Each app's switch is a firewall rule outside Android | NETSTATE |
 | Broker | Decides what an app's request may do: calls, texts, contacts, shares, notifications, clipboard. Camera, microphone, location and files come later | **Rules built and tested**. Not yet connected to our apps |
 | Back gesture | `phone-apps back` asks the app first, and goes home only if it has nothing to go back to, or does not answer within a second | **Built and tested** with the stand-in |
 | Freezer | See below | **Built and tested** with the stand-in |
@@ -73,8 +80,7 @@ One virtual display per app is known to work: scrcpy opens a single app in its o
    that could shrink later is refused, because it could crash the compositor.
 4. The bridge sends touches, size and scale, "draw the next frame", Back, freeze and close.
 
-Not done: typing (it needs the phone keyboard's text protocol), GPU buffers, turning the phone, pop-up windows, and
-sizes that are not whole multiples.
+Typing works from the phone's keyboard. Not done: GPU buffers, turning the phone, and sizes that are not whole multiples.
 
 ## Phone, Messages, Contacts and the modem stay ours
 
@@ -241,7 +247,7 @@ day at a time, and again for each monthly security update.
 | No setuid: the launcher is started by a system service, and setuid files do nothing inside | Yes |
 | Own binder for each container | Yes |
 | System call filter over everything, on top of Android's own filter for each app | Yes |
-| Network off unless given | Yes, off. Giving it is not built |
+| Network off unless given | Yes. With it, each app has its own rule outside Android |
 | Memory and process limits | Yes |
 
 What this does **not** give:
@@ -255,18 +261,15 @@ What this does **not** give:
 - Android's root keeps most capabilities, because its services stop without them. They count only inside its own user
   range. Loading modules, raw hardware, making devices, tracing and BPF are taken away.
 
-### Kernel changes to make
+### Kernel changes
 
-| Option | Now | Why |
-| :--- | :--- | :--- |
-| `CONFIG_USERFAULTFD` | off | **Needed, confirmed by test.** Without it Android rejects all its ready-made code and runs far too slowly |
-| `CONFIG_EROFS_FS` | off | Usual format for Android images |
-| `CONFIG_DM_VERITY` | off | Lets us check the image has not been changed |
-| `CONFIG_LSM` | no `apparmor` | A second wall around the launcher |
-
-Already there: binder with binderfs, all namespaces, seccomp, Landlock, memfd, dma-buf heaps, 4K pages and the freezer.
+`ANDROID-KERNEL.md` lists them, with the files and the steps. AppArmor (`CONFIG_LSM`) is left for a decision, because it
+affects the whole phone.
 
 ## What broke when real Android started
+
+This was the first try, in December. All of it has since been worked round from outside, without changing Android's files
+(`os/mobile/android-guest`), and Android starts completely.
 
 A published Android 16 image (redroid, 734 MB, built June 2025) was started under our launcher as a throwaway test, on
 the phone's exact kernel in an emulator. **It never finished starting.** It got as far as about 150 processes, with
@@ -300,35 +303,40 @@ The image and everything made from it were deleted.
 refused its ready-made code ("read barrier state mismatch"). With only that option turned on in a private copy of the
 same kernel, the refusal was gone.
 
-The last three rows of the middle table were worked round or left broken in the test, so more faults will come after
-them. Others report trouble with shared memory on kernels without Android's patches [15]; we did not get that far.
+Others report trouble with shared memory on kernels without Android's patches [15]. We answer those calls with ordinary shared memory.
 
 ## What was proved
 
 Everything is our own Rust. The only outside code is the standard `libc` crate, for the kernel's numbers.
 
-**The container:** `tests/test-android-sandbox-vm.sh KERNEL` runs the launcher as real root on the phone's exact kernel
-image, in an emulator. **85 of 85 checks pass**, 11 of them for the driver host (see `ANDROID-DRIVERS.md`). They cover the
-walls listed above, two containers with their own binder at once, the true sender of a message, freezing, limits, and
-what happens when the launcher is killed. The same probe runs outside first, to show the checks can fail.
+**The container:** `tests/test-android-sandbox-vm.sh KERNEL` runs the launcher as real root on a phone kernel, in an
+emulator. VMSTATE They cover the walls listed above, two containers with their own binder at once, the true sender of a
+message, freezing, limits, and what happens when the launcher is killed. The same probe runs outside first, to show the
+checks can fail.
 
 **The windows:** `tests/test-android-windows.py` uses a real Sway and the phone's real `phone-apps`, with a stand-in for
-Android. **All 26 checks pass.** They cover separate windows and recents entries, colours, touch, Back, freezing and
-waking, an app that plays sound, one that ignores everything, closing, crashing, and broken or hostile messages.
+Android. All 27 checks pass.
+
+**Files:** `tests/test-android-files.py` tries to get past the file server as different apps. All checks pass.
+
+**The install service:** unit and service tests, with broken and hostile APKs.
+
+**Real Android, on a PC:** started in 54 to 79 s when the PC was not busy (the first start takes longer). Installed a notes app through the service,
+its window appeared in about 0.6 s, and it drew, took touch and typing, and was uninstalled.
 
 **The broker:** unit tests for every rule in the table above.
 
-Not proved: any APK, a real Android window, graphics, network, sound, typing, real speed or memory, or anything on the
-phone. The changed `phone-apps` has not run on the phone either.
+Not proved: anything on the phone, an APK on the phone's kind of processor, graphics by the GPU, sound, real speed, memory or battery use.
+
+**Missing:** camera, microphone, location, contacts, notifications, sensors and the clipboard have a switch and a question in
+our service, but nothing inside Android is connected to them. Apps get none of these. The service says `works: false`.
 
 ## Next steps
 
-1. Turn on `CONFIG_USERFAULTFD` in the phone's kernel.
-2. Rent the build machine and build the first image with the changes listed under "What broke".
-3. Write Android's side: the window service first, then the link app.
-4. Connect the broker to Phone and Messages when that branch lands.
-
-The current `android-apps` helper still installs Waydroid and should be replaced once an image starts.
+1. Put the new kernel on the phone (`ANDROID-KERNEL.md`).
+2. Build our own image on a rented machine (`ANDROID-IMAGE.md`). Nobody can use Android apps on the phone before that.
+3. Connect notifications and the file picker, then camera, microphone and location.
+4. Connect the broker to Phone and Messages.
 
 ## Sources
 
