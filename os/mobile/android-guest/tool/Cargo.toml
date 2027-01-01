@@ -1,0 +1,20 @@
+# The first steps inside Android's container: unpacked modules in place, and the log passed on.
+[package]
+name = "osmund-guest"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+publish = false
+
+[dependencies]
+libc = "0.2"
+# Binder, written for the driver host
+osmund-driver-host = { path = "../../crates/osmund-driver-host" }
+
+[profile.release]
+panic = "abort"
+opt-level = "s"
+lto = true
+strip = true
+
+[workspace]

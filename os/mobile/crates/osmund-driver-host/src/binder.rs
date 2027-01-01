@@ -6,6 +6,8 @@ use osmund_android_sandbox::sys::{self, Heard, Letter};
 use std::path::Path;
 
 pub const PING: u32 = 0x5f50_4e47;
+/// "Which interface are you?", answered with its name and nothing else.
+pub const WHAT: u32 = 0x5f4e_5446;
 /// Every stable interface answers these, whatever else it does.
 pub const VERSION: u32 = 0x00ff_ffff;
 const NO_SUCH_CALL: i32 = -74;

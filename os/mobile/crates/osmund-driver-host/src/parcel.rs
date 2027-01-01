@@ -4,6 +4,8 @@ const OURS: u32 = 0x7362_2a85;
 const THEIRS: u32 = 0x7368_2a85;
 /// Marks a call from Android's system side, which phone makers' services expect.
 const SYSTEM: i32 = 0x5359_5354;
+/// "Part of this Android system": the promise of its own services to each other.
+const LOCAL: i32 = 0b1100;
 /// "Will stay the same between versions": what services across that line must promise.
 const STABLE: i32 = 0b11_1111;
 
@@ -25,6 +27,19 @@ impl Parcel {
     pub fn i32(mut self, n: i32) -> Self {
         self.data.extend(n.to_le_bytes());
         self
+    }
+    pub fn i64(mut self, n: i64) -> Self {
+        self.data.extend(n.to_le_bytes());
+        self
+    }
+    /// Several fields that belong together, with their size in front.
+    pub fn group(self, fields: impl FnOnce(Self) -> Self) -> Self {
+        let mut p = self.i32(1);
+        let at = p.data.len();
+        p = fields(p.i32(0));
+        let size = (p.data.len() - at) as i32;
+        p.data[at..at + 4].copy_from_slice(&size.to_le_bytes());
+        p
     }
     pub fn flag(self, b: bool) -> Self {
         self.i32(b as i32)
@@ -50,6 +65,13 @@ impl Parcel {
     /// One of our own objects, by the number we know it by.
     pub fn our_object(self, id: u64) -> Self {
         self.object(OURS, id)
+    }
+    /// The same, for a service that is part of this Android and of no published interface.
+    pub fn our_local_object(self, id: u64) -> Self {
+        let mut p = self.object(OURS, id);
+        let at = p.data.len() - 4;
+        p.data[at..].copy_from_slice(&LOCAL.to_le_bytes());
+        p
     }
     /// Somebody else's, by the handle we hold.
     pub fn their_object(self, handle: u32) -> Self {

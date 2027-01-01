@@ -41,11 +41,13 @@ Requests marked **(soon)** are agreed but answer `"error": "not-yet"` until they
                "state": "working", "error": "", "message": ""}],
   "questions": [{"id": "q1", "kind": "permission", "package": "org.example.app", "name": "Example",
                  "icon": "/var/.../icon.png", "permission": "camera"}],
-  "running": [{"package": "org.example.app", "pid": 1234}]
+  "running": [{"package": "org.example.app", "pid": 1234}],
+  "badges":  {"org.example.app": 3}
 }
 ```
 
 - `android.state`: `missing` (no Android system on the phone), `off`, `starting`, `on`, `frozen`, `failed`.
+- `badges`: how many notifications an app shows. Apps with none are not in it.
 - `jobs[].state`: `working`, `done`, `failed`. Finished jobs stay for a minute.
 
 ### Questions: when Android needs the person
@@ -56,7 +58,7 @@ Show the newest one over everything. Answer once. One that is not answered withi
 | :--- | :--- | :--- |
 | `permission` | `permission`, one of the names below | `{"cmd": "answer", "id": "q1", "choice": "always" \| "while-using" \| "once" \| "no"}` |
 | `pick-files` | `many` (bool), `write` (bool), `types` (such as `["image/*"]`), `folder` (bool: wants a folder) | `{"cmd": "answer", "id": "q1", "paths": ["/home/me/Pictures/a.jpg"]}`, or `"paths": []` for cancel |
-| `save-file` | `suggested` (a file name), `types` | `{"cmd": "answer", "id": "q1", "paths": ["/home/me/Documents/new.pdf"]}` |
+| `save-file` (a file that exists is never written over: the answer is `refused`) | `suggested` (a file name), `types` | `{"cmd": "answer", "id": "q1", "paths": ["/home/me/Documents/new.pdf"]}` |
 | `pick-contact` | `want`: `phone`, `email` or `address` | `{"cmd": "answer", "id": "q1", "value": "+44..."}`, or no `value` for cancel |
 
 ## Before installing
@@ -77,10 +79,11 @@ Show the newest one over everything. Answer once. One that is not answered withi
    {"id": "files", "state": "own", "android": ["android.permission.READ_MEDIA_IMAGES"]}],
  "other_permissions": ["android.permission.VIBRATE"],
  "installed": {"version": "1.2.0", "version_code": 120, "same_signer": true, "newer": true},
+ "network": "on",
  "warnings": ["This app was made for a much older Android."]}
 ```
 
-- `icon` is a PNG, or `""` if the app has none we can show. Then draw the first letter of the name.
+- `icon` is a PNG of at most 192 by 192 that we decoded and wrote anew, or `""` if the app has none we can show. Then draw the first letter of the name.
 - `needs_google`: `no`, `some` (parts will not work) or `probably` (likely will not work). It is a guess from the file.
 - `installed` is `null` if the app is not installed.
 - `permissions` are only those the app asks for. `other_permissions` need no switch.
@@ -110,7 +113,7 @@ the app id `android.<package>`.
 
 | Request | Reply |
 | :--- | :--- |
-| `{"cmd": "app", "package": "..."}` | `{"ok": true, "app": {...}, "permissions": [...], "storage": {...}}`: one app with everything for its settings page |
+| `{"cmd": "app", "package": "..."}` | `{"ok": true, "app": {...}, "permissions": [...], "storage": {...}, "log": [{"id": "camera", "at": 1798761600}]}`: one app with everything for its settings page. `log` is what it used, newest first, at most 50 |
 | `{"cmd": "start", "package": "..."}` | `{"ok": true}`. Android is started first if it is off, which can take a while: see `android.state` |
 | `{"cmd": "stop", "package": "..."}` | `{"ok": true}`. Also stops what it does in the background |
 | `{"cmd": "clear-data", "package": "..."}` | `{"ok": true}`. As new. Its permissions and shared files go too |
@@ -121,7 +124,7 @@ the app id `android.<package>`.
 
 ```json
 {"ok": true, "permissions": [
-  {"id": "network", "state": "off", "choices": ["off", "on"], "asked_for": true, "last_used": 0},
+  {"id": "network", "state": "on", "choices": ["off", "on"], "asked_for": true, "last_used": 0},
   {"id": "camera", "state": "ask", "choices": ["no", "ask", "while-using", "always"], "asked_for": true, "last_used": 0}]}
 ```
 
@@ -129,7 +132,7 @@ the app id `android.<package>`.
 
 | `id` | Choices | At first |
 | :--- | :--- | :--- |
-| `network` | `off`, `on` | `off`. Ask for it on the install page |
+| `network` | `off`, `on` | `on`, with the switch on the install page. Everything else waits to be asked for |
 | `camera`, `microphone`, `location` | `no`, `ask`, `while-using`, `always` | `ask` |
 | `contacts` | `none`, `chosen` | `none` |
 | `notifications` | `ask`, `no`, `on` | `ask` |
@@ -160,7 +163,8 @@ the app id `android.<package>`.
 | `{"cmd": "storage-share", "package": "...", "path": "...", "write": false}` | Adds a file or folder, or changes one that is there. The mode becomes `chosen` if it was `own` |
 | `{"cmd": "storage-unshare", "package": "...", "path": "..."}` | Takes one back |
 
-All three give the new `storage` back.
+All three give the new `storage` back, and `"restart": true` if the running app will only see the change after it is
+started again.
 
 - **`own`** (at first): the app has storage of its own and sees nothing of the person's. It believes this is all there is.
 - **`chosen`**: that, and what was picked.

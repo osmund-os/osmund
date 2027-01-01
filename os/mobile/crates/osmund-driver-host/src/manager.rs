@@ -94,13 +94,21 @@ pub fn find(b: &Binder, name: &str) -> Result<Option<u32>> {
     Ok(r.their_object())
 }
 
-/// Adds one of our own, for stand-ins.
+/// Adds one of our own that speaks a published interface, such as a stand-in for a HAL.
 pub fn add(b: &Binder, name: &str, object: u64) -> Result<()> {
-    let p = Parcel::call(INTERFACE)
-        .text(name)
-        .our_object(object)
-        .flag(false)
-        .i32(8);
+    put(b, Parcel::call(INTERFACE).text(name).our_object(object))
+}
+
+/// Adds one of our own to a full Android.
+pub fn add_local(b: &Binder, name: &str, object: u64) -> Result<()> {
+    put(
+        b,
+        Parcel::call(INTERFACE).text(name).our_local_object(object),
+    )
+}
+
+fn put(b: &Binder, p: Parcel) -> Result<()> {
+    let p = p.flag(false).i32(8);
     Reader::new(&b.call(0, calls::ADD, false, &p)?).answered()
 }
 
