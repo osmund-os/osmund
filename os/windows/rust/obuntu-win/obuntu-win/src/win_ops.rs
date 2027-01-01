@@ -4198,7 +4198,8 @@ pub fn send_wm_ipc(cmd: &WmCommand) -> Option<WmResponse> {
         if unsafe { GetLastError() } == ERROR_PIPE_BUSY {
             unsafe { WaitNamedPipeW(pipe_w.as_ptr(), 40) };
         } else {
-            return None;
+            // No pipe: the Bloodlang manager may be the one running.
+            return obuntu_win_core::blood_ipc::send(cmd);
         }
     }
     if handle.is_null() || handle == INVALID_HANDLE_VALUE {
@@ -4234,7 +4235,7 @@ pub fn send_wm_ipc(cmd: &WmCommand) -> Option<WmResponse> {
         }
     }
     unsafe { CloseHandle(handle) };
-    resp
+    obuntu_win_core::blood_ipc::or_send(resp, cmd)
 }
 
 /// Automated end-to-end proof harness meant to run inside a Windows VM before touching a real laptop.

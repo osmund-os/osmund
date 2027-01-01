@@ -1246,6 +1246,61 @@ fn parse_hwnd_arg(raw: &str) -> Option<u64> {
         .or_else(|| cleaned.parse::<u64>().ok())
 }
 
+/// The layout in use, by its menu name. `obuntu-win-wm` has no MorphGlass mode of its own (it is
+/// Freedom with fusion on), so there the saved choice tells the two apart.
+fn current_window_layout() -> &'static str {
+    use obuntu_win_core::{blood_ipc, layout::LayoutMode};
+    if let Some(mode) = blood_ipc::current_layout() {
+        if let Some((name, _, _)) = blood_ipc::MENU_LAYOUTS.iter().find(|(_, b, _)| *b == mode) {
+            return name;
+        }
+    }
+    let saved = std::fs::read_to_string(obuntu_config_dir().join("window-layout.conf"))
+        .ok()
+        .and_then(|t| blood_ipc::saved_menu_layout(&t));
+    match win_ops::send_wm_ipc(&WmCommand::GetState) {
+        Some(WmResponse::Ok { state: Some(st) }) => match st.layout {
+            LayoutMode::Dwindle => "tiling",
+            LayoutMode::Master => "master",
+            LayoutMode::Floating => saved.filter(|n| *n == "morphglass").unwrap_or("freedom"),
+        },
+        _ => saved.unwrap_or("tiling"),
+    }
+}
+
+/// Saves a layout picked in the menu, then applies it to whichever window manager is running.
+fn set_window_layout(name: &str) -> Result<(), String> {
+    use obuntu_win_core::{blood_ipc, morphglass_win};
+    let (_, blood_mode, mode) = blood_ipc::MENU_LAYOUTS
+        .iter()
+        .find(|(n, _, _)| *n == name)
+        .ok_or_else(|| format!("unknown window layout: {name}"))?;
+    let conf = blood_ipc::menu_layout_conf(name).unwrap_or_default();
+    for dir in [obuntu_win_core::obuntu_config::osmund_config_dir(), obuntu_config_dir()] {
+        std::fs::create_dir_all(&dir).map_err(|e| format!("create {}: {e}", dir.display()))?;
+        std::fs::write(dir.join("window-layout.conf"), &conf)
+            .map_err(|e| format!("save window layout: {e}"))?;
+    }
+    if name == "morphglass" {
+        let mut mg = morphglass_win::load_morphglass_config();
+        if !mg.enabled {
+            mg.enabled = true;
+            morphglass_win::save_morphglass_config(&mg)?;
+        }
+    }
+    let applied = match blood_ipc::request("reload_morphglass") {
+        Some(_) => blood_ipc::request(&format!("keyword general:layout {blood_mode}")).as_deref() == Some("ok"),
+        None => {
+            let _ = win_ops::send_wm_ipc(&WmCommand::ReloadConfig);
+            win_ops::send_wm_ipc(&WmCommand::SetLayout { mode: *mode }).is_some()
+        }
+    };
+    if !applied {
+        return Err("Saved, but the window manager did not answer. It will apply when it next starts.".into());
+    }
+    Ok(())
+}
+
 fn handle_obuntu_window(args: &[String]) -> Result<(), String> {
     let sub = args.first().map(String::as_str).unwrap_or("layout");
     match sub {
@@ -1253,40 +1308,17 @@ fn handle_obuntu_window(args: &[String]) -> Result<(), String> {
             let arg1 = args.get(1).map(String::as_str).unwrap_or("");
             match arg1 {
                 "status" => {
-                    let lay = match win_ops::send_wm_ipc(&WmCommand::GetState) {
-                        Some(WmResponse::Ok { state: Some(st) }) => match st.layout {
-                            obuntu_win_core::layout::LayoutMode::Dwindle => "tiling",
-                            obuntu_win_core::layout::LayoutMode::Master => "master",
-                            _ => "floating",
-                        },
-                        _ => "tiling",
-                    };
-                    println!("{}", serde_json::json!({ "layout": lay }));
+                    let lay = current_window_layout();
+                    if args.iter().any(|a| a == "--json") {
+                        println!("{}", serde_json::json!({ "layout": lay }));
+                    } else {
+                        println!("{lay}");
+                    }
                 }
-                "tiling" | "dwindle" => {
-                    let _ = win_ops::send_wm_ipc(&WmCommand::SetLayout {
-                        mode: obuntu_win_core::layout::LayoutMode::Dwindle,
-                    });
-                    let _ = std::fs::create_dir_all(obuntu_config_dir());
-                    let _ = std::fs::write(obuntu_config_dir().join("window-layout.conf"), "# obuntu-layout: tiling\n");
-                }
-                "master" | "stacked" => {
-                    let _ = win_ops::send_wm_ipc(&WmCommand::SetLayout {
-                        mode: obuntu_win_core::layout::LayoutMode::Master,
-                    });
-                    let _ = std::fs::create_dir_all(obuntu_config_dir());
-                    let _ = std::fs::write(
-                        obuntu_config_dir().join("window-layout.conf"),
-                        format!("# obuntu-layout: {arg1}\n"),
-                    );
-                }
-                "floating" | "float" | "freedom" => {
-                    let _ = win_ops::send_wm_ipc(&WmCommand::SetLayout {
-                        mode: obuntu_win_core::layout::LayoutMode::Floating,
-                    });
-                    let _ = std::fs::create_dir_all(obuntu_config_dir());
-                    let _ = std::fs::write(obuntu_config_dir().join("window-layout.conf"), "# obuntu-layout: freedom\n");
-                }
+                "tiling" | "dwindle" => set_window_layout("tiling")?,
+                "master" | "stacked" => set_window_layout("master")?,
+                "floating" | "float" | "freedom" => set_window_layout("freedom")?,
+                "morphglass" => set_window_layout("morphglass")?,
                 _ => {
                     let _ = win_ops::send_wm_ipc(&WmCommand::CycleLayout);
                 }
@@ -1890,6 +1922,11 @@ fn handle_obuntu_morphglass(args: &[String]) -> Result<(), String> {
             if !cfg.enabled {
                 let _ = try_qs_ipc("morphglass", "clear", &[]);
             }
+        }
+        // For the menu row: prints just on / off.
+        "state" => {
+            println!("{}", if cfg.enabled { "on" } else { "off" });
+            return Ok(());
         }
         _ => {}
     }

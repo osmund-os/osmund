@@ -724,7 +724,8 @@ fn send_wm_ipc(cmd: &WmCommand) -> Option<WmResponse> {
         if unsafe { GetLastError() } == ERROR_PIPE_BUSY {
             unsafe { WaitNamedPipeW(pipe_w.as_ptr(), 40) };
         } else {
-            return None;
+            // No pipe: the Bloodlang manager may be the one running.
+            return obuntu_win_core::blood_ipc::send(cmd);
         }
     }
     if handle.is_null() || handle == INVALID_HANDLE_VALUE {
@@ -760,7 +761,7 @@ fn send_wm_ipc(cmd: &WmCommand) -> Option<WmResponse> {
         }
     }
     unsafe { CloseHandle(handle) };
-    resp
+    obuntu_win_core::blood_ipc::or_send(resp, cmd)
 }
 
 fn query_memory_mb() -> (u64, u64, u32) {
@@ -3139,7 +3140,7 @@ pub fn run_supervisor() -> Result<(), String> {
     let bin_dir = shell_exe
         .parent()
         .map(Path::to_path_buf)
-        .unwrap_or_else(|| obuntu_win_core::theme::default_bin_dir());
+        .unwrap_or_else(obuntu_win_core::theme::default_bin_dir);
     let engine_cfg = obuntu_win_core::obuntu_config::DesktopEngineConfig::load();
 
     // Primary WM: Bloodlang `osmund-wm-win.exe` (default when present), with automatic fallback to `obuntu-win-wm.exe`.
@@ -3293,7 +3294,14 @@ pub fn run_supervisor() -> Result<(), String> {
             .and_then(|n| n.to_str())
             .is_some_and(|n| n.eq_ignore_ascii_case("osmund-wm-win.exe"))
         {
-            wm_cmd.args(["--config", "auto", "--port", "49200"]);
+            // The shell asks for open windows on this pipe, whichever window manager runs.
+            let shell_pipe = WM_PIPE_NAME.trim_start_matches(r"\\.\pipe\");
+            wm_cmd
+                .args(["--config", "auto", "--port"])
+                .arg(obuntu_win_core::blood_ipc::BLOOD_WM_PORT.to_string())
+                .args(["--shell-pipe", shell_pipe])
+                // The Quickshell build on Windows still serves this pipe name.
+                .args(["--overlay-pipe", "obuntu-qs-ipc"]);
         }
         let mut wm_child = match wm_cmd.creation_flags(CREATE_NO_WINDOW).spawn() {
             Ok(c) => c,
