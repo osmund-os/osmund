@@ -247,8 +247,8 @@ pub fn judge(step: &Step, now: Now) -> Verdict {
                     "I don't press the keys in Phone. Tell me who to call instead".into(),
                 );
             }
-            if c.panel == "assistant" {
-                return Verdict::Never("I can't change my own settings".into());
+            if c.panel == "assistant" || c.panel == "ai" {
+                return Verdict::Never("I don't touch my own pages".into());
             }
             if c.name
                 .split(|c: char| !c.is_ascii_digit() && c != '+')
@@ -316,7 +316,7 @@ pub fn judge(step: &Step, now: Now) -> Verdict {
         if !looks {
             return ask(
                 format!("{}?", describe(step)),
-                vec!["It chose this after reading the screen".into()],
+                vec!["It chose this after reading what others wrote".into()],
                 "Do it",
                 false,
             );

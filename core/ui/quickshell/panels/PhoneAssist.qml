@@ -17,6 +17,8 @@ Item {
     property string sign: ""           // what it is doing
     property bool problem: false
     property bool working: false       // it is using the screen
+    property bool thread: false        // a thread of the AI app is acting: it shows the rest itself
+    property var ready: null           // { id, title, computer }: an answer nobody has seen
     property bool away: false          // what was asked for is on the screen now
     property real level: 0             // how loud, 0 to 1
     property var card: null            // { id, title, lines, yes, grave }
@@ -52,6 +54,9 @@ Item {
         assist.hasKey = s.key;
         assist.hasClaude = s.claude;
         assist.working = s.working;
+        assist.thread = s.thread === true;
+        const ready = s.ai ? s.ai.ready : null;
+        if ((assist.ready ? assist.ready.id : "") !== (ready ? ready.id : "")) assist.ready = ready;
         // The same card again is not a new one
         if ((assist.card ? assist.card.id : 0) !== (s.card ? s.card.id : 0)) assist.card = s.card;
         assist.phase = s.phase;

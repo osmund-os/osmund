@@ -53,6 +53,18 @@ CATALOG = {
         "install_cmd": ["npm", "install", "-g", "--prefix", str(pathlib.Path.home() / ".local"), "opencode-ai"],
         "summary": "Open-source multi-provider terminal coding agent.",
     },
+    "copilot": {
+        "name": "GitHub Copilot CLI",
+        "binary": "copilot",
+        "install_cmd": ["npm", "install", "-g", "--prefix", str(pathlib.Path.home() / ".local"), "@github/copilot"],
+        "summary": "GitHub Copilot in the terminal (works with a Copilot subscription).",
+    },
+    "pi": {
+        "name": "Pi coding agent",
+        "binary": "pi",
+        "install_cmd": ["npm", "install", "-g", "--prefix", str(pathlib.Path.home() / ".local"), "@earendil-works/pi-coding-agent"],
+        "summary": "Small open-source coding agent for many providers.",
+    },
     "gh": {
         "name": "GitHub CLI",
         "binary": "gh",
