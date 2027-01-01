@@ -8,6 +8,7 @@ pub mod ai_control;
 pub mod awake;
 pub mod blood_ipc;
 pub mod boot_greeter;
+pub mod brand_migrate;
 pub mod browsers;
 pub mod display_safe_area;
 pub mod driver_prune;

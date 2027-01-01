@@ -316,7 +316,7 @@ pub fn sync_modular_layout_packages(
     })
 }
 
-/// Maps declarative `osmund_core::WindowLayoutMode` onto `obuntu-win-wm`'s `LayoutMode`.
+/// Maps declarative `osmund_core::WindowLayoutMode` onto `osmund-win-wm`'s `LayoutMode`.
 #[inline]
 pub const fn wm_layout_mode_for_spec(spec: &LayoutSpec) -> LayoutMode {
     match spec.window_layout {
@@ -423,7 +423,7 @@ fn write_layout_config_files(root: &Path, spec: &LayoutSpec, layout_json: &[u8])
         serde_json::to_vec_pretty(&dock).map_err(|e| format!("dock-settings.json: {e}"))?;
     write_file_atomic_windows_safe(&root.join("dock-settings.json"), &dock_bytes)?;
 
-    // 4. window-layout.conf (Hyprland-parity config consumed by obuntu-win-wm)
+    // 4. window-layout.conf (Hyprland-parity config consumed by osmund-win-wm)
     let wm_layout = match wm_layout_mode_for_spec(spec) {
         LayoutMode::Floating => "floating",
         LayoutMode::Master => "master",

@@ -1,6 +1,6 @@
 //! Fast fuzzy launcher scoring, comprehensive Windows app indexing models,
 //! launch frecency, built-in OSmund actions, and safe expression calculator
-//! (`= 12 * 34 + 5`) for `obuntu-win-shell.exe`'s native `Alt+Space` command palette
+//! (`= 12 * 34 + 5`) for `osmund-win-shell.exe`'s native `Alt+Space` command palette
 //! and shared Quickshell `MenuOverlay.qml`.
 
 use crate::theme::ThemeCatalog;
@@ -906,7 +906,7 @@ pub fn builtin_palette_items() -> Vec<PaletteItem> {
         },
         PaletteItem {
             title: "Audit: RAM Footprint & CE+ Security".into(),
-            subtitle: "Run obuntu-win audit in terminal".into(),
+            subtitle: "Run osmund-win audit in terminal".into(),
             category: "Security".into(),
             action: PaletteAction::BuiltIn("audit".into()),
         },

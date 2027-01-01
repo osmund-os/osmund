@@ -903,7 +903,7 @@ pub fn handle_obuntu_lockwatch(args: &[String]) -> Result<(), String> {
 pub fn handle_obuntu_desktop(_args: &[String]) -> Result<(), String> {
     let fp = win_ops::collect_footprint();
     let ls = crate::win_greeter::collect_lockscreen_status();
-    let wm_up = win_native::count_processes_by_exe("obuntu-win-wm.exe") > 0;
+    let wm_up = win_native::count_wm_processes() > 0;
     let qs_up = win_native::count_processes_by_exe("quickshell.exe") > 0;
     println!(
         "{}",

@@ -1,4 +1,4 @@
-//! Flat-arena, SIMD-accelerated NTFS file index (`obuntu-win search` / `obuntu-win index`).
+//! Flat-arena, SIMD-accelerated NTFS file index (`osmund-win search` / `osmund-win index`).
 //!
 //! Replaces Windows Search (`WSearch` / `SearchIndexer.exe` / `Windows.edb`, 150-400 MB RAM + 1-4 GB disk)
 //! with a compact contiguous byte-arena index (~35-50 bytes/entry, zero per-file heap allocations),

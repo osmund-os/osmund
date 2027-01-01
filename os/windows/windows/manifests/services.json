@@ -451,7 +451,7 @@
       "stop_now": true,
       "category": "performance",
       "optional": false,
-      "reason": "Eliminates 150-350 MB SearchIndexer/SearchHost RAM waste; obuntu-win-files + ripgrep provide instant search"
+      "reason": "Eliminates 150-350 MB SearchIndexer/SearchHost RAM waste; osmund-win-files + ripgrep provide instant search"
     },
     {
       "name": "SEMgrSvc",

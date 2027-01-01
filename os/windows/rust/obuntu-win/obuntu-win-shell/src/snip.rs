@@ -1,4 +1,4 @@
-//! Native Win32/GDI Fullscreen Region Snipping Overlay (`obuntu-win-shell.exe --snip`).
+//! Native Win32/GDI Fullscreen Region Snipping Overlay (`osmund-win-shell.exe --snip`).
 //! Matches Obuntu Linux's `Print` (`obuntu-capture region`):
 //! - Freezes the full virtual screen immediately before showing the overlay
 //! - Click & drag to select a region (100% brightness inside selection, dimmed outside, obsidian accent border + WxH pill)

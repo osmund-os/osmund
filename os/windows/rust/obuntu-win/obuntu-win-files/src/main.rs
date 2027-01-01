@@ -132,7 +132,7 @@ fn handle_plugin_cli(args: &[String]) -> i32 {
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     if args.iter().any(|a| a == "--version" || a == "-V") {
-        println!("obuntu-win-files {} (Flea 0.6.0 protocol v1)", env!("CARGO_PKG_VERSION"));
+        println!("osmund-win-files {} (Flea 0.6.0 protocol v1)", env!("CARGO_PKG_VERSION"));
         return;
     }
 
@@ -168,7 +168,7 @@ fn main() {
         #[cfg(windows)]
         {
             if let Err(e) = win_gui::run_picker(start_dir, title, result_file) {
-                eprintln!("obuntu-win-files --pick error: {e}");
+                eprintln!("osmund-win-files --pick error: {e}");
                 std::process::exit(1);
             }
         }
@@ -176,7 +176,7 @@ fn main() {
         {
             let _ = (title, result_file);
             println!(
-                "obuntu-win-files --pick {} (Windows native Flea file picker)",
+                "osmund-win-files --pick {} (Windows native Flea file picker)",
                 start_dir.display()
             );
         }
@@ -186,24 +186,24 @@ fn main() {
     // Native lightweight Win32/GDI+ image viewer mode (replaces Windows Photos & Paint)
     if let Some(pos) = args.iter().position(|a| a == "--view") {
         let Some(img) = args.get(pos + 1).map(PathBuf::from) else {
-            eprintln!("usage: obuntu-win-files --view <image-path>");
+            eprintln!("usage: osmund-win-files --view <image-path>");
             std::process::exit(2);
         };
         #[cfg(windows)]
         {
             if let Err(e) = win_gui::run_image_viewer(img) {
-                eprintln!("obuntu-win-files --view error: {e}");
+                eprintln!("osmund-win-files --view error: {e}");
                 std::process::exit(1);
             }
         }
         #[cfg(not(windows))]
         {
-            println!("obuntu-win-files --view {} (Windows native GDI+ image viewer)", img.display());
+            println!("osmund-win-files --view {} (Windows native GDI+ image viewer)", img.display());
         }
         return;
     }
 
-    // CLI inspection mode (also used by `obuntu-win vm-verify` to smoke-test Flea!)
+    // CLI inspection mode (also used by `osmund-win vm-verify` to smoke-test Flea!)
     if let Some(pos) = args.iter().position(|a| a == "--list") {
         let dir = args
             .get(pos + 1)
@@ -235,7 +235,7 @@ fn main() {
     #[cfg(windows)]
     {
         if let Err(e) = win_gui::run(start_dir) {
-            eprintln!("obuntu-win-files error: {e}");
+            eprintln!("osmund-win-files error: {e}");
             std::process::exit(1);
         }
     }
@@ -244,7 +244,7 @@ fn main() {
     {
         let entries = list_directory(&start_dir, false);
         println!(
-            "obuntu-win-files {} — {} ({} visible items; cross-compile to Windows for native GUI)",
+            "osmund-win-files {} — {} ({} visible items; cross-compile to Windows for native GUI)",
             env!("CARGO_PKG_VERSION"),
             start_dir.display(),
             entries.len()

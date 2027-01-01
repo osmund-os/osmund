@@ -104,7 +104,7 @@ impl AwakePaths {
 # Obuntu Keep-Awake Apps (one app name, process name, window title, or Linux app ID per line, case-insensitive)
 # Whenever any app listed here is open (on AC power by default), Obuntu blocks Windows system sleep
 # while STILL letting the screen turn off & lock (Cyber Essentials Plus compliant).
-# Add apps anytime via: obuntu-awake add \"T3 Code\"  (or obuntu-win awake add \"T3 Chat\")
+# Add apps anytime via: obuntu-awake add \"T3 Code\"  (or osmund-win awake add \"T3 Chat\")
 ";
             std::fs::write(&self.apps_file, header)
                 .map_err(|e| format!("write {}: {e}", self.apps_file.display()))?;
