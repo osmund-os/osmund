@@ -112,7 +112,9 @@ impl Words {
             let p = self.pieces.row(w, *p as usize);
             for (c, out) in out.iter_mut().enumerate() {
                 let group = &p[c / GROUP * GROUP..][..GROUP];
-                let by = self.near[(c * GROUP * LAST)..][..GROUP * LAST].chunks_exact(LAST);
+                let by = self.near[(c * GROUP * LAST)..][..GROUP * LAST]
+                    .as_chunks::<LAST>()
+                    .0;
                 *out += group.iter().zip(by).map(|(p, by)| p * by[k]).sum::<f32>();
             }
         }
