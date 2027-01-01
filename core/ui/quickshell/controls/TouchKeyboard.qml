@@ -139,13 +139,16 @@ Rectangle {
 
     // ---- Measures
     readonly property bool pad: kbd.page === 3
-    readonly property bool numbered: kbd.digits && !kbd.pad
-    readonly property int digitH: kbd.digits ? Math.round(46 * kbd.size) : 0
-    readonly property int keysH: kbd.digitH + 4 * Math.round((kbd.digits ? 56 : 60) * kbd.size)
+    // In the good part of a broken screen: no row of numbers, one row of tools, and keys just big enough for a finger
+    readonly property bool low: DisplaySafeArea.low
+    readonly property bool digitRow: kbd.digits && !kbd.low
+    readonly property bool numbered: kbd.digitRow && !kbd.pad
+    readonly property int digitH: kbd.digitRow ? Math.round(46 * kbd.size) : 0
+    readonly property int keysH: kbd.low ? 4 * 50 : kbd.digitH + 4 * Math.round((kbd.digits ? 56 : 60) * kbd.size)
     readonly property int pitch: (kbd.keysH - (kbd.numbered ? kbd.digitH : 0)) / 4
     readonly property bool tools: kbd.terminal || kbd.termOn || kbd.kind === "terminal"
     property bool termOn: false            // asked for in another program, such as a terminal on a web page
-    readonly property int stripH: kbd.tools ? 84 : 46
+    readonly property int stripH: kbd.tools && !kbd.low ? 84 : 46
     property bool toolsOpen: false
     property string sheet: ""              // clips or edit, in place of the keys
     property bool marking: false           // moving the cursor marks text
@@ -192,14 +195,14 @@ Rectangle {
     })
     function rowsNow() {
         if (kbd.page === 3) return (kbd.pads[kbd.kind] || kbd.pads.number).map(r => r.map(k => ({ id: k, share: 2.5 })));
-        const from = (kbd.page === 0 ? (kbd.letters[kbd.layout] || kbd.letters.gb) : (kbd.digits ? kbd.moreSymbols : kbd.symbols)[kbd.page - 1]).map(r => r.split(" "));
+        const from = (kbd.page === 0 ? (kbd.letters[kbd.layout] || kbd.letters.gb) : (kbd.digitRow ? kbd.moreSymbols : kbd.symbols)[kbd.page - 1]).map(r => r.split(" "));
         const most = Math.max(10, from[0].length, from[1].length);
         const one = row => row.map(k => ({ id: k, share: 10 / most }));
         const edge = (10 - from[2].length * 10 / most) / 2;
         const foot = kbd.kind === "email" ? [["mode", 1.5], ["@", 1], ["space", 4], [".", 1], [".com", 1], ["enter", 1.5]]
             : kbd.kind === "url" ? [["mode", 1.5], ["/", 1], ["space", 2.7], [".", 1], [".co.uk", 1.3], [".com", 1], ["enter", 1.5]]
             : kbd.linked && kbd.drawsEmoji && !kbd.finding ? [["mode", 1.5], [",", 1], ["emoji", 1], ["space", 4], [".", 1], ["enter", 1.5]] : [["mode", 1.5], [",", 1], ["space", 5], [".", 1], ["enter", 1.5]];
-        const top = kbd.digits ? [["1", "2", "3", "4", "5", "6", "7", "8", "9", "0"].map(k => ({ id: k, share: 1 }))] : [];
+        const top = kbd.digitRow ? [["1", "2", "3", "4", "5", "6", "7", "8", "9", "0"].map(k => ({ id: k, share: 1 }))] : [];
         return top.concat([one(from[0]), one(from[1]), [{ id: kbd.page === 0 ? "shift" : "more", share: edge }].concat(one(from[2]), [{ id: "erase", share: edge }]), foot.map(f => ({ id: f[0], share: f[1] }))]);
     }
     // Where every key is, worked out once for a page. `x` and `w` are what is drawn; a finger may land anywhere up
@@ -213,7 +216,7 @@ Rectangle {
             for (const k of rows[r]) {
                 const w = k.share * unit;
                 if (k.id !== "") out.push({ id: k.id, row: r, x: Math.round(x + kbd.gapX / 2), w: Math.round(w - kbd.gapX), y: kbd.stripH + kbd.rowTop(r) + kbd.gapY / 2, h: kbd.rowTop(r + 1) - kbd.rowTop(r) - kbd.gapY, to: x + w,
-                    hint: r === 0 && kbd.page === 0 && !kbd.digits && out.length < 10 ? String((out.length + 1) % 10) : "", pic: ["shift", "erase", "enter", "emoji"].indexOf(k.id) >= 0 });
+                    hint: r === 0 && kbd.page === 0 && !kbd.digitRow && out.length < 10 ? String((out.length + 1) % 10) : "", pic: ["shift", "erase", "enter", "emoji"].indexOf(k.id) >= 0 });
                 x += w;
             }
         }
@@ -631,7 +634,7 @@ Rectangle {
         x: kbd.x0 + 2
         y: 3
         Repeater {
-            model: kbd.tools ? kbd.toolRows : []
+            model: !kbd.tools ? [] : kbd.low ? kbd.toolRows.slice(0, 1) : kbd.toolRows
             delegate: Row {
                 id: toolRow
                 required property var modelData

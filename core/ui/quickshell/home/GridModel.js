@@ -227,12 +227,19 @@ function tidy(list, columns, rows) {
 
 // Reads what is saved for a form ("phone" or "desktop") and screen. Null when nothing is, so the usual
 // apps can be shown. A phone's "screens" are its styles: each is arranged on its own. `older` is the list the phone's home kept before there was a grid.
+// "android@part" is the Android style in the good part of a broken screen: arranged on its own, and like the whole one until then.
+function ownPart(part, form, screen) {
+    if (part.screens && part.screens[screen]) return part.screens[screen];
+    const whole = String(screen || "").split("@")[0];
+    if (whole !== screen && part.screens && part.screens[whole]) return part.screens[whole];
+    return form === "phone" && screen ? {} : part;
+}
 function read(text, older, form, screen, columns, rows) {
     let doc = null;
     try { doc = JSON.parse(text); } catch (e) { doc = null; }
     if (doc && doc.schema === SCHEMA && doc[form]) {
         const part = doc[form];
-        const own = part.screens && part.screens[screen] ? part.screens[screen] : form === "phone" && screen ? {} : part;
+        const own = ownPart(part, form, screen);
         if (Array.isArray(own.items)) return tidy(own.items, columns, rows);
     }
     if (form !== "phone") return null;
@@ -281,7 +288,7 @@ function readDock(text, form, screen) {
     try { doc = JSON.parse(text); } catch (e) { doc = null; }
     if (!doc || doc.schema !== SCHEMA || !doc[form]) return null;
     const part = doc[form];
-    const own = part.screens && part.screens[screen] ? part.screens[screen] : form === "phone" && screen ? {} : part;
+    const own = ownPart(part, form, screen);
     if (!Array.isArray(own.dock)) return null;
     const out = [];
     for (let i = 0; i < own.dock.length && out.length < 12; i++) if (typeof own.dock[i] === "string" && own.dock[i] !== "" && out.indexOf(own.dock[i]) < 0) out.push(own.dock[i]);
