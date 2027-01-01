@@ -173,7 +173,7 @@ const gp = require("../shell/GesturePhysics.js");
   assert.equal(remappedBack.action, "back");
   assert.equal(remappedBack.committed, true);
 
-  // Extreme insets clamp cleanly to >= 240x320dp
+  // Extreme insets clamp cleanly to >= 320x400dp
   const extreme = gp.computeHealthyViewport(480, 1040, {
     enabled: true,
     insets: { top: 900, bottom: 900, left: 400, right: 400 },
@@ -184,3 +184,26 @@ const gp = require("../shell/GesturePhysics.js");
 }
 
 console.log("OK: GesturePhysics.js touch, edge gestures, safe-area dead-zone masking, LTPO VRR, and convergent layout tests passed.");
+
+// 8. The largest good rectangle, spots and lines: the same cases as safe_area.rs
+{
+  const cases = require("./safe-area-cases.json");
+  for (const c of cases) {
+    const got = gp.computeHealthyViewport(480, 1040, { line_choice: c.beside ? "beside" : "clear", insets: {}, dead_zones: c.zones.map(([x, y, width, height]) => ({ x, y, width, height })) });
+    assert.deepEqual([got.x, got.y, got.width, got.height], c.want, c.name);
+    assert.deepEqual(got.kept.map(k => k.kind), c.kept, c.name);
+    assert.equal(got.clamped, c.clamped === true, c.name);
+  }
+  // Against every rectangle there is, on a coarse screen
+  let seed = 7;
+  const rnd = n => (seed = (seed * 1103515245 + 12345) & 0x7fffffff) % n;
+  for (let t = 0; t < 60; t++) {
+    const zones = Array.from({ length: 1 + rnd(6) }, () => ({ x: 40 * rnd(12), y: 80 * rnd(13), width: 80 + 40 * rnd(4), height: 80 + 80 * rnd(3) }));
+    let most = 0;
+    for (let x0 = 0; x0 < 480; x0 += 40) for (let x1 = x0 + 320; x1 <= 480; x1 += 40) for (let y0 = 0; y0 < 1040; y0 += 80) for (let y1 = y0 + 400; y1 <= 1040; y1 += 80)
+      if (zones.every(z => z.x >= x1 || z.x + z.width <= x0 || z.y >= y1 || z.y + z.height <= y0)) most = Math.max(most, (x1 - x0) * (y1 - y0));
+    const got = gp.computeHealthyViewport(480, 1040, { insets: {}, dead_zones: zones });
+    assert.equal(got.clamped ? 0 : got.width * got.height, most, JSON.stringify(zones));
+  }
+}
+console.log("OK: the largest good rectangle");

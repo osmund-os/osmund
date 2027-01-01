@@ -15,6 +15,7 @@ Item {
 
     readonly property var paths: ({
         back: "M15 18l-6-6 6-6",
+        half: "M7 3h10v18H7z M7 12h10 M7 16l4-4 M7 20l8-8 M11 21l6-6",
         next: "M9 6l6 6-6 6",
         down: "M6 9l6 6 6-6",
         check: "M5 12.5l4.5 4.5L19 7.5",

@@ -109,7 +109,7 @@ Item {
         id: grid
         z: grid.covers || grid.dragKey !== "" ? 2 : 0
         form: "phone"
-        screenName: Theme.phoneId
+        screenName: Theme.phoneId + (DisplaySafeArea.partH < DisplaySafeArea.screenH || DisplaySafeArea.skipTop + DisplaySafeArea.skipBottom > 0 ? "@part" : "")
         apps: home.allAppsList
         usual: home.usual
         badges: home.badges
@@ -122,7 +122,7 @@ Item {
         width: parent.width - 24
         // OSmund: three rows from the thumb up, under the clock. The others: all of it, down to the dock
         y: Theme.phoneOsmund ? searchBox.y - 14 - height : home.barH + 8
-        height: Theme.phoneOsmund ? 3 * Theme.phoneCellH + Theme.space4 : (Theme.phoneIos ? parent.height - home.navH - 4 : searchBox.y - 16) - y
+        height: Theme.phoneOsmund ? (DisplaySafeArea.low ? Math.max(1, Math.floor((searchBox.y - 162) / Theme.phoneCellH)) : 3) * Theme.phoneCellH + Theme.space4 : (Theme.phoneIos ? parent.height - home.navH - 4 : searchBox.y - 16) - y
         // iOS: on a glass shelf with the search button above it. Android: straight on the wallpaper
         dockInset: 0
         dockHeight: Theme.phoneIos ? 108 : Theme.phonePlate + 8

@@ -10,7 +10,11 @@ Item {
     property var shade: null           // PhoneShade: what is on, and what a tap does
     readonly property int side: Math.floor((width - 56 - 16) / 2)
     readonly property color card: Theme.dark ? Qt.rgba(0.2, 0.2, 0.24, 0.72) : Qt.rgba(1, 1, 1, 0.62)
-    readonly property int gridY: 76
+    readonly property bool low: DisplaySafeArea.low
+    readonly property int gridY: view.low ? 8 : Math.max(76, DisplaySafeArea.skipTop - Theme.phoneBarH + 8)
+    readonly property int small: Math.min(72, Math.floor((side - 42) / 2))          // the four in the first card
+    readonly property int big: Math.min(view.low ? 76 : 84, Math.floor((width - 80) / 4))
+    readonly property int gap: view.low ? 14 : 20
 
     PhoneBackdrop { x: 0; y: -Theme.phoneBarH; width: parent.width; height: parent.height + Theme.phoneBarH + Theme.phoneNavH }
     Rectangle { anchors.fill: parent; color: Theme.phoneVeil }
@@ -34,10 +38,10 @@ Item {
             anchors.centerIn: parent
             columns: 2
             spacing: 18
-            PhoneRound { key: "network"; name: "Wi-Fi"; icon: "wifi"; width: 72; on: view.shade.isOn("network"); onPressed: view.shade.go("network") }
-            PhoneRound { key: "priv-mic"; name: "Microphone"; icon: "mic"; width: 72; lit: Theme.c.green; on: view.shade.isOn("priv-mic"); onPressed: view.shade.go("priv-mic") }
-            PhoneRound { key: "priv-cam"; name: "Camera"; icon: "camera"; width: 72; lit: Theme.c.green; on: view.shade.isOn("priv-cam"); onPressed: view.shade.go("priv-cam") }
-            PhoneRound { key: "priv-loc"; name: "Location"; icon: "pin"; width: 72; on: view.shade.isOn("priv-loc"); onPressed: view.shade.go("priv-loc") }
+            PhoneRound { key: "network"; name: "Wi-Fi"; icon: "wifi"; width: view.small; on: view.shade.isOn("network"); onPressed: view.shade.go("network") }
+            PhoneRound { key: "priv-mic"; name: "Microphone"; icon: "mic"; width: view.small; lit: Theme.c.green; on: view.shade.isOn("priv-mic"); onPressed: view.shade.go("priv-mic") }
+            PhoneRound { key: "priv-cam"; name: "Camera"; icon: "camera"; width: view.small; lit: Theme.c.green; on: view.shade.isOn("priv-cam"); onPressed: view.shade.go("priv-cam") }
+            PhoneRound { key: "priv-loc"; name: "Location"; icon: "pin"; width: view.small; on: view.shade.isOn("priv-loc"); onPressed: view.shade.go("priv-loc") }
         }
     }
     // Brightness and volume
@@ -50,14 +54,14 @@ Item {
     }
     Row {
         x: 28
-        y: view.gridY + view.side + 20
-        spacing: Math.floor((view.width - 56 - 4 * 84) / 3)
+        y: view.gridY + view.side + view.gap
+        spacing: Math.floor((view.width - 56 - 4 * view.big) / 3)
         Repeater {
             model: [ { key: "torch", icon: "torch", name: "Torch" }, { key: "look", icon: "dark", name: "Dark look" }, { key: "sun", icon: "light", name: "Extra bright" }, { key: "lock", icon: "lock", name: "Lock" } ]
             delegate: PhoneRound {
                 required property var modelData
                 key: modelData.key; name: modelData.name; icon: modelData.icon
-                width: 84
+                width: view.big
                 unlit: view.card
                 lit: "white"
                 on: view.shade.isOn(modelData.key)
@@ -67,16 +71,18 @@ Item {
     }
     Row {
         x: 28
-        y: view.gridY + view.side + 124
-        spacing: Math.floor((view.width - 56 - 4 * 84) / 3)
-        PhoneRound { key: "bluetooth"; name: "Bluetooth"; icon: "bluetooth"; width: 84; unlit: view.card; on: view.shade.isOn("bluetooth"); onPressed: view.shade.go("bluetooth") }
-        PhoneRound { key: "settings"; name: "Settings"; icon: "settings"; width: 84; unlit: view.card; onPressed: view.shade.go("settings") }
-        PhoneRound { key: "about"; name: "About this phone"; icon: "info"; width: 84; unlit: view.card; onPressed: view.shade.go("about") }
+        y: view.gridY + view.side + view.big + 2 * view.gap
+        spacing: Math.floor((view.width - 56 - 4 * view.big) / 3)
+        PhoneRound { key: "bluetooth"; name: "Bluetooth"; icon: "bluetooth"; width: view.big; unlit: view.card; on: view.shade.isOn("bluetooth"); onPressed: view.shade.go("bluetooth") }
+        PhoneRound { key: "settings"; name: "Settings"; icon: "settings"; width: view.big; unlit: view.card; onPressed: view.shade.go("settings") }
+        PhoneRound { key: "half"; name: "Damaged screen"; icon: "half"; width: view.big; unlit: view.card; lit: "white"; on: view.shade.isOn("half"); onPressed: view.shade.go("half") }
+        PhoneRound { key: "about"; name: "About this phone"; icon: "info"; width: view.big; unlit: view.card; onPressed: view.shade.go("about") }
     }
     // In words: what it is connected to, and the battery
     Column {
         x: 28
-        y: view.gridY + view.side + 228
+        y: view.gridY + view.side + 2 * view.big + 3 * view.gap
+        visible: !view.low
         width: view.width - 56
         spacing: 12
         Rectangle {

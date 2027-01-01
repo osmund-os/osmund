@@ -31,6 +31,12 @@ Rectangle {
     function stir() { screen.asleep = false; screen.tapped = 0; if (screen.atEar && screen.visible) nap.restart(); else nap.stop(); }
     Timer { id: nap; interval: 6000; onTriggered: screen.asleep = screen.atEar && screen.visible }
 
+    // In the good part of a broken screen it is all closer together, and a dead line never crosses a button. The part
+    // counts from its own top, and this may start under the status bar
+    readonly property bool low: DisplaySafeArea.low
+    readonly property int roof: DisplaySafeArea.partH - screen.height
+    function beside(y, tall) { return DisplaySafeArea.beside(y + screen.roof, tall, screen.roof, DisplaySafeArea.partH) - screen.roof; }
+
     color: Theme.c.bg
     MouseArea { anchors.fill: parent; onPressed: m => screen.stir() }     // nothing behind it can be pressed
 
@@ -53,9 +59,10 @@ Rectangle {
     }
 
     Column {
-        y: screen.pad ? 72 : 120
+        visible: !(screen.low && screen.pad)
+        y: screen.low ? (waitingCard.visible ? 84 : Theme.space5) : screen.beside(screen.pad ? 72 : 120, height)
         width: parent.width
-        spacing: Theme.space3
+        spacing: screen.low ? Theme.space1 : Theme.space3
         Text {
             anchors.horizontalCenter: parent.horizontalCenter
             text: screen.ringing ? "Incoming call" : screen.phase === "dialling" ? (screen.front && screen.front.state === "calling" ? "Ringing" : "Calling")
@@ -65,7 +72,7 @@ Rectangle {
             font.pixelSize: Theme.textLg
         }
         Rectangle {
-            visible: !screen.pad
+            visible: !screen.pad && !screen.low
             anchors.horizontalCenter: parent.horizontalCenter
             width: 132
             height: 132
@@ -108,6 +115,7 @@ Rectangle {
 
     // ---- Someone else rings
     Rectangle {
+        id: waitingCard
         visible: screen.comms !== null && screen.comms.waiting !== null && screen.comms.waiting.ringing && !screen.ringing
         x: Theme.space3
         y: Theme.space3
@@ -127,19 +135,20 @@ Rectangle {
         id: tones
         visible: screen.pad
         anchors.horizontalCenter: parent.horizontalCenter
-        anchors.bottom: row.top
-        anchors.bottomMargin: Theme.space5
+        keyH: screen.low ? 48 : 70
+        rowSpacing: screen.low ? 4 : Theme.space2
+        anchors.bottom: screen.low ? parent.bottom : row.top
+        anchors.bottomMargin: screen.low ? 152 : Theme.space5
         onPressed: k => { screen.sent += k; screen.comms.tones(k); }
     }
 
     // ---- Mute, keypad, speaker
     Row {
         id: row
-        visible: screen.controls.length > 0
+        visible: screen.controls.length > 0 && !(screen.low && screen.pad)
         anchors.horizontalCenter: parent.horizontalCenter
-        anchors.bottom: parent.bottom
-        anchors.bottomMargin: 200
-        spacing: screen.controls.length > 3 ? 12 : 28
+        y: screen.beside(parent.height - 100 - (screen.low ? 140 : 200), 100)
+        spacing: screen.controls.length > 3 ? Math.min(12, Math.floor((screen.width - 4 * 92) / 5)) : 28
         Repeater {
             model: screen.controls
             delegate: Item {
@@ -184,7 +193,7 @@ Rectangle {
             width: 120
             height: 128
             x: modelData.id === "decline" ? 56 : modelData.id === "answer" ? screen.width - 56 - width : Math.round((screen.width - width) / 2)
-            y: screen.height - height - 48
+            y: screen.beside(screen.height - height - (screen.low ? 4 : 48), height)
             objectName: "call-" + modelData.id
             Accessible.role: Accessible.Button
             Accessible.name: modelData.name
@@ -201,7 +210,9 @@ Rectangle {
             MouseArea { id: bigMa; anchors.fill: parent; onClicked: big.go() }
         }
     }
-    ObButton { visible: screen.ringing; semanticId: "call-silence"; anchors.horizontalCenter: parent.horizontalCenter; y: screen.height - 250; text: "Silence"; onClicked: screen.comms.silence() }
+    ObButton { visible: screen.ringing; semanticId: "call-silence"; anchors.horizontalCenter: parent.horizontalCenter; y: screen.beside(screen.height - (screen.low ? 196 : 250), Theme.controlH); text: "Silence"; onClicked: screen.comms.silence() }
+    // No room for the row above while the keypad is open
+    ObButton { visible: screen.low && screen.pad; semanticId: "call-keypad-close"; x: Theme.space3; y: screen.height - 84; height: Theme.controlH; text: "Close keypad"; onClicked: screen.pad = false }
     // The call goes on; the phone can be used
     ObButton { visible: screen.talking || screen.phase === "dialling" || screen.phase === "held"; semanticId: "call-hide"; x: Theme.space3; y: Theme.space3; kind: "ghost"; text: "Hide"; onClicked: screen.comms.hidden = true }
 

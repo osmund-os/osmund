@@ -16,6 +16,7 @@ Rectangle {
     signal closeRequested()
     signal openAboutRequested()
     signal openAssistantRequested()
+    signal damageRequested()
 
     property var openApps: []
     property string page: "root" // root | wifi | display | privacy | developer
@@ -104,6 +105,7 @@ Rectangle {
         { id: "camera", name: "Camera", icon: "camera" },
         { id: "silent", name: "Silent on or off", icon: "mute-bell" },
         { id: "screenshot", name: "Screenshot", icon: "image" },
+        { id: "half", name: "Use the good half", icon: "half" },
         { id: "none", name: "Nothing", icon: "close" }
     ]
     function actionName(id) { const a = settings.buttonActions.find(x => x.id === id); return a ? a.name : "Nothing"; }
@@ -710,6 +712,18 @@ Rectangle {
                     label: "Dark look"
                     checked: Theme.dark
                     onToggled: Theme.saveLook(!Theme.dark)
+                }
+                Text { width: parent.width; text: "Damaged screen"; color: Theme.c.muted; font.family: Theme.font; font.pixelSize: Theme.textSm; font.weight: Font.DemiBold }
+                PhoneSwitch { label: "Use only the good part"; checked: DisplaySafeArea.on; onToggled: DisplaySafeArea.flip() }
+                ObButton { semanticId: "damage-mark"; width: parent.width; height: Theme.controlH; text: DisplaySafeArea.marked ? "Change the damaged part" : "Mark the damaged part"; onClicked: settings.damageRequested() }
+                PhoneSwitch { label: "Swipe on the black part"; checked: DisplaySafeArea.saved.touch_works; onToggled: DisplaySafeArea.keep(Object.assign({}, DisplaySafeArea.saved, { touch_works: !DisplaySafeArea.saved.touch_works })) }
+                Text {
+                    width: parent.width
+                    text: "The black part takes no taps. If touch still works there, swipes can: up for home, sideways for back. The pull-down and Settings, Buttons can turn the good part on in one press."
+                    color: Theme.c.muted
+                    font.family: Theme.font
+                    font.pixelSize: Theme.textSm
+                    wrapMode: Text.WordWrap
                 }
             }
 

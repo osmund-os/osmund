@@ -27,6 +27,11 @@ anything is touched, and the camera app then says honestly that there is no came
 button held for about 10 seconds unless a watchdog fires (step 6 arms one). The undo for steps 3 to 9 is a restart:
 no camera driver loads by itself. Jordan's go is needed for step 2 and before step 8.
 
+Rescue, checked on 1 January 2027: the Windows laptop has fastboot (`C:\Users\Jordan\osmund-raven\platform-tools`), its driver, and
+has flashed this phone before. Exact copies of what the phone runs (boot_b, vendor_boot_b, dtbo_b) are on jhlinux in
+`~/.cache/osmund-raven/private/boot-2027-01-01`. Put them on the Windows laptop and compare checksums first, and keep it awake:
+it sleeps after 15 minutes. Battery at 50% or more. Somebody must be at the phone to hold Power and Volume Down.
+
 **Kit** on the laptop: `~/.cache/osmund-raven/camera-kit`. **Private files**: `~/.cache/osmund-raven/private/camera`.
 
 ## 0. Look (read only; can be done now)
