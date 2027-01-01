@@ -267,13 +267,15 @@ ShellRoot {
     // can't be helped, so they always have the whole screen. Home keeps clear until its tiles can go round a patch
     readonly property bool buttonPage: root.panel === "shade" || root.panel === "camera" || root.panel === "dialer" || root.panel === "assistant"
     readonly property bool pinOpen: root.locked && lockPanel.pinOpen
+    readonly property bool helpOpen: root.locked && lockPanel.helpOpen
     readonly property bool pageTyping: Theme.keysUp > 0
     // [is it up, what must not be in its way, how tall it is from the bottom], the first that is up counts
     readonly property var reaches: [
         [damage.asking, "spot", 0],
         [root.callShown, "spot", root.comms !== null && root.comms.waiting !== null ? 0 : callPage.pad || lockCall.pad ? 690 : 340],
         [root.ringShown, "spot", 480],
-        [root.pinOpen, "spot", 640],
+        [root.helpOpen, "spot", 0],
+        [root.pinOpen, "spot", 720],
         [root.sheet !== null || root.volumeAll, "patch", 0],
         [root.buttonPage, "patch", 0],
         [root.assistOpen, "patch", 0],

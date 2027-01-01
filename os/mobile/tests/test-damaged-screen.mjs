@@ -91,7 +91,7 @@ async function places(shell, sway, style, name) {
 
 // Only what is marked is lost: a patch in the middle is black and takes no tap, and the rest of the screen is in use.
 // What has to be reached, a call or the PIN, still keeps to the good part
-const show = async (p, how, id) => { how(); await p.until(() => p.tree().nodes.some(n => n.id === id), id + " shows"); await sleep(400); };
+const show = async (p, how, id) => { await how(); await p.until(() => p.tree().nodes.some(n => n.id === id), id + " shows"); await sleep(400); };
 // And one right where the buttons are: then they all go elsewhere
 async function patchBelow(shell, sway) {
   const at = [180, 760, 120, 120], calm = { good: [0, 0, 480, 760] };
@@ -153,28 +153,33 @@ async function patched(shell, sway, style) {
   } finally { p.stop(); }
 }
 
-// A small dead spot right where a button is: on a call, the PIN pad and an alarm the button goes elsewhere
-async function underButton(shell, sway) {
-  let p = await Phone.start(shell, sway, { style: "osmund", safe: file([]) });
-  const spots = {};
-  const middle = id => { const n = p.tree().nodes.find(n => n.id === id); assert.ok(n, id + " is there"); return [Math.round(n.x + n.w / 2) - 20, Math.round(n.y + n.h / 2) - 20, 40, 40]; };
-  const there = async id => { await p.until(() => p.tree().nodes.some(n => n.id === id), id + " shows"); await sleep(500); };
-  const shows = {
-    "call-decline": async () => { p.ringing(); await there("call-decline"); },
-    "call-end": async () => { p.talking(); await there("call-end"); },
-    "pin-key-5": async () => { p.telephone(null); await sleep(2200); p.call("look", "lock"); p.call("look", "pin"); await there("pin-key-5"); },
-  };
-  try { p.tools(); for (const id in shows) { await shows[id](); spots[id] = middle(id); } } finally { p.stop(); }
-  for (const id in shows) {
-    p = await Phone.start(shell, sway, { style: "osmund", safe: file([spots[id]]) });
+// A small dead spot right where a button is: on a call, the PIN pad, the emergency page and an alarm it goes elsewhere.
+// First to see where the button is, then again with the spot there. No number is ever pressed, and the telephone is a
+// stand-in anyway
+const BUTTONS = {
+  "call-decline": p => p.ringing(),
+  "call-answer": p => p.ringing(),
+  "call-end": p => p.talking(),
+  "pin-key-5": p => { p.call("look", "lock"); p.call("look", "pin"); },
+  "lock-emergency": p => BUTTONS["pin-key-5"](p),
+  "emergency-999": async p => { await show(p, () => BUTTONS["lock-emergency"](p), "lock-emergency"); p.press("lock-emergency"); },
+  "emergency-112": p => BUTTONS["emergency-999"](p),
+  "slide-stop": p => p.write("clock.json", { offset: 0, city: "", alarms: [], next: null, timers: [], stopwatch: {}, cities: [], sounds: [], missed: [], rings: [{ kind: "alarm", id: 1, label: "", time: "07:00", snooze: 10, quiet: false }] }),
+};
+async function underButton(shell, sway, id) {
+  const find = async zones => {
+    const p = await Phone.start(shell, sway, { style: "osmund", safe: file(zones) });
     try {
       p.tools();
-      await shows[id]();
-      const n = p.tree().nodes.find(n => n.id === id), [x, y, w, h] = spots[id];
-      assert.ok(n, id + " is there");
-      assert.ok(n.x >= x + w || n.x + n.w <= x || n.y >= y + h || n.y + n.h <= y, `${id} at ${n.x},${n.y} ${n.w}x${n.h} is clear of the spot at ${x},${y}`);
+      await show(p, () => BUTTONS[id](p), id);
+      if (process.env.PICTURES) p.picture(`${process.env.PICTURES}/spot-${id}-${zones.length}.png`);
+      assert.equal(/"999"|"112"/.test(p.asked()), false, "nothing was dialled");
+      return p.tree().nodes.find(n => n.id === id);
     } finally { p.stop(); }
-  }
+  };
+  const was = await find([]), [x, y, w, h] = [Math.round(was.x + was.w / 2) - 20, Math.round(was.y + was.h / 2) - 20, 40, 40];
+  const n = await find([[x, y, w, h]]);
+  assert.ok(n.x >= x + w || n.x + n.w <= x || n.y >= y + h || n.y + n.h <= y, `${id} at ${n.x},${n.y} ${n.w}x${n.h} is clear of the spot at ${x},${y}`);
 }
 
 async function marking(shell, sway) {
@@ -305,10 +310,10 @@ if (!shell || !sway || !which("grim") || !which("foot")) {
   console.log("SKIP: the damaged screen needs sway, grim, foot and osmund-shell");
 } else if (process.env.PART) {
   const [style, name] = process.env.PART.split("/");
-  await (style === "below" ? patchBelow(shell, sway) : style === "button" ? underButton(shell, sway) : name === "patch" ? patched(shell, sway, style) : style === "marking" ? marking(shell, sway) : style === "broken" ? broken(shell, sway) : places(shell, sway, style, name));
+  await (style === "below" ? patchBelow(shell, sway) : style === "button" ? underButton(shell, sway, name) : name === "patch" ? patched(shell, sway, style) : style === "marking" ? marking(shell, sway) : style === "broken" ? broken(shell, sway) : places(shell, sway, style, name));
   console.log("OK: " + process.env.PART);
 } else {
-  const parts = ["marking/", "broken/", "button/", "below/", ...STYLES.flatMap(s => [...Object.keys(AREAS), "patch"].map(a => s + "/" + a))].filter(p => !process.env.ONLY || p.startsWith(process.env.ONLY));
+  const parts = ["marking/", "broken/", "below/", ...Object.keys(BUTTONS).map(id => "button/" + id), ...STYLES.flatMap(s => [...Object.keys(AREAS), "patch"].map(a => s + "/" + a))].filter(p => !process.env.ONLY || p.startsWith(process.env.ONLY));
   let failed = 0;
   // Each has its own compositor and home, so a few run side by side
   const up = new Set();

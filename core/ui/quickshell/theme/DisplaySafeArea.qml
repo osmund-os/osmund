@@ -126,7 +126,8 @@ Singleton {
         const fitted = GesturePhysics.fittedTo(sa.screenW, sa.screenH, area);
         let p = fitted ? GesturePhysics.computeHealthyViewport(sa.screenW, sa.screenH, fitted) : { clamped: true };
         const onBars = k => k.round.y < p.y + Theme.phoneBarH + 64 || k.round.y + k.round.height > p.y + p.height - Theme.phoneNavH - 72;
-        const from = tall > 0 ? p.y + p.height - tall : 0, near = k => k.round.y + k.round.height > from;
+        // In a low part pages are laid out another way, with buttons at the top too
+        const from = tall > 0 && p.height >= 760 ? p.y + p.height - tall : 0, near = k => k.round.y + k.round.height > from;
         const asks = reach && p.kept.some(k => near(k) && (k.kind === "patch" || (reach === "spot" && k.kind === "spot"))) ? reach : "";
         const want = asks || (!p.clamped && p.kept.some(k => k.kind === "patch" && onBars(k)) ? "patch" : "");
         if (!p.clamped && want !== "" && p.kept.some(k => k.kind === "patch" || k.kind === "spot")) {
