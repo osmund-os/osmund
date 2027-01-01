@@ -241,6 +241,7 @@ class Supervisor:
         self.stop_flag = False
         self.cancel = False
         self.child: subprocess.Popen | None = None
+        self.helper_before: int | None = None
 
     def control(self) -> dict[str, Any] | None:
         p = store.task_dir(self.tid) / "control.json"
@@ -305,6 +306,7 @@ class Supervisor:
         t = store.load(self.tid)
         if not t:
             return 1
+        self.helper_before = t.get("supervisor_pid")
         t["supervisor_pid"] = os.getpid()
         t["_in_process"] = self.in_process
         force: str | None = t.pop("force_key", None)
@@ -352,10 +354,18 @@ class Supervisor:
                     store.save(t)
                 time.sleep(float(os.environ.get("OBUNTU_AI_TASKS_POLL", "3")))
             key, pid, acct, model = r["pick"], r["provider"], r["account"], r["model"]
-            end_leftovers(self.tid)         # so nothing changes the copy between this look and the start
+            # So that nothing changes the copy between this look and the start
+            if not end_leftovers(self.tid, self.helper_before):
+                return self.finish("failed", "Something the last turn started is still running and can't be ended, so it doesn't carry on. "
+                                   "Log out and in again, then retry.", needs=True)
+            self.helper_before = None
+            if t.get("attempts") and not self.in_process and not in_own_scope(self.tid) and not t.get("no_scope"):
+                t["no_scope"] = True
+                store.add_event(t, "status", "Programs an AI leaves running can't be ended between turns on this computer, because it has no "
+                                "systemd user session", status=t.get("status"))
             ws = t.get("workspace") or {}
             new = sbx.new_starts(ws)
-            if new and "starts" not in ws:
+            if new and ws.get("starts_version") != sbx.STARTS_VERSION:
                 return self.finish("failed", "This thread is from before a safety update, so it can't carry on. Its changes are safe: Apply or "
                                    "Discard them, and start a new thread.", needs=True)
             if new:
@@ -665,13 +675,22 @@ def _scope_name(tid: str) -> str:
     return f"obuntu-ai-thread-{re.sub(r'[^A-Za-z0-9_-]', '', tid)[:60]}-"
 
 
-def end_leftovers(tid: str, proc: str = "/proc", kill: Any = os.kill) -> int:
-    """Ends what an AI tool of this thread left running. Only in the thread's own scopes, so never anything of yours or
-    of a sub-thread, which has a scope of its own. Without scopes there is no safe way to tell, and nothing is ended."""
-    mine = re.compile("/" + re.escape(_scope_name(tid)) + r"[0-9a-f]+\.scope$")
-    ended = 0
-    for _ in range(20):         # until no new one appears
-        left = []
+def in_own_scope(tid: str) -> bool:
+    try:
+        return f"/{_scope_name(tid)}" in pathlib.Path("/proc/self/cgroup").read_text()
+    except OSError:
+        return False
+
+
+def end_leftovers(tid: str, helper: int | None = None, proc: str = "/proc", kill: Any = os.kill, patience: float = 15.0) -> bool:
+    """Ends what an AI tool of this thread left running: everything in the thread's own scopes. That is nothing of a
+    sub-thread, which has a scope of its own, but it can be a service for more than this thread that its tool was the
+    first to start. `helper`: our helper of the turn before, which may still be writing things down; it ends by itself.
+    False when something is still there. Without systemd scopes there is no safe way to tell what belongs to it."""
+    mine = re.compile("/" + re.escape(_scope_name(tid)) + r"[0-9a-f]+\.scope(/|$)")
+
+    def left() -> list[int]:
+        out = []
         for d in os.listdir(proc):
             if not d.isdigit() or int(d) == os.getpid():
                 continue
@@ -680,16 +699,21 @@ def end_leftovers(tid: str, proc: str = "/proc", kill: Any = os.kill) -> int:
                     there = any(mine.search(ln.strip()) for ln in f)
                 with open(f"{proc}/{d}/stat") as f:
                     state = f.read().rsplit(")", 1)[-1].split()[0]
-                if there and state != "Z":
-                    left.append(int(d))
-        if not left:
-            break
-        for p in left:
+                if there and state not in "ZX":
+                    out.append(int(d))
+        return out
+    end = time.monotonic() + patience
+    while time.monotonic() < end and helper in left():
+        time.sleep(0.1)
+    for _ in range(100):        # until no new one appears
+        pids = left()
+        if not pids:
+            return True
+        for p in pids:
             with contextlib.suppress(OSError):
                 kill(p, signal.SIGKILL)
-                ended += 1
         time.sleep(0.05)
-    return ended
+    return False
 
 
 def spawn(tid: str) -> None:

@@ -581,7 +581,7 @@ class Sandbox(Base):
         proc = pathlib.Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, proc)
         rows = {"11": "obuntu-ai-thread-abc-0f0f.scope", "12": "obuntu-ai-thread-abcd-0f0f.scope", "13": "session-2.scope",
-                "14": "obuntu-ai-thread-abc-1a1a.scope", str(os.getpid()): "obuntu-ai-thread-abc-0f0f.scope"}
+                "14": "obuntu-ai-thread-abc-1a1a.scope/below", str(os.getpid()): "obuntu-ai-thread-abc-0f0f.scope"}
         for n, scope in rows.items():
             (proc / n).mkdir()
             (proc / n / "cgroup").write_text(f"0::/user.slice/app.slice/{scope}\n")
@@ -591,8 +591,17 @@ class Sandbox(Base):
         def kill(p, sig):
             gone.append(p)
             shutil.rmtree(proc / str(p))
-        self.assertEqual(runner.end_leftovers("abc", str(proc), kill), 2)
+        self.assertTrue(runner.end_leftovers("abc", None, str(proc), kill))
         self.assertEqual(sorted(gone), [11, 14])
+        # One that can't be ended is said, and the helper of the turn before gets time to finish
+        (proc / "15").mkdir()
+        (proc / "15/cgroup").write_text("0::/app.slice/obuntu-ai-thread-abc-0f0f.scope\n")
+        (proc / "15/stat").write_text("15 (a) S 1")
+        self.assertFalse(runner.end_leftovers("abc", None, str(proc), lambda p, sig: None))
+        threading.Timer(0.5, lambda: shutil.rmtree(proc / "15")).start()
+        gone.clear()
+        self.assertTrue(runner.end_leftovers("abc", 15, str(proc), kill))
+        self.assertEqual(gone, [])
 
     def test_next_turn_does_not_start_what_the_last_one_left(self):
         t = self.run_fg(self.new(provider="claude-sub", workspace="sandbox"))
