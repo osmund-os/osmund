@@ -8,6 +8,7 @@ Jordan's list, in the order we work on it. Nothing is merged before it has run o
 | OSmund AI app, computer use, voice | Being built: `feat/mobile-ai-app`, `feat/mobile-computer-use`, `feat/mobile-speech`. The assistant's overlay is on the phone |
 | AI Hub from the main OS on the phone: threads, sub-threads, attachments, rules, model picker, local models, subscriptions | Being built: phone side in `feat/mobile-ai-app`, desktop side in `feat/ai-hub-link` |
 | Damaged screen | On the phone: Settings, Display, Damaged screen. Jordan still has to mark the line and try it |
+| Damaged screen on every device, drawn the same way | Asked for on 1 January 2027. The Core thread was asked to lead; Linux and Windows fit it in |
 | Camera | Software ready. The first try needs the phone on the laptop's cable |
 | Louder loudspeaker | The clearer sound is installed. Jordan said no loudness test (1 January 2027): do not run it
 | Emoji, ordering the terminal keys, swipe typing | Being built: `feat/mobile-keyboard` |
