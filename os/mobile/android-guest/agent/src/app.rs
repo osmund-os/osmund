@@ -209,7 +209,7 @@ impl App {
             let mut left = 40;
             while let Err(e) = self.start() {
                 left -= 1;
-                if left == 0 || !e.contains("SecurityException") {
+                if left == 0 || !e.contains("did not open") {
                     return Err(e);
                 }
                 std::thread::sleep(Duration::from_millis(150));
@@ -282,7 +282,17 @@ impl App {
         let o = env.of("android/app/ActivityOptions", "makeBasic", "()Landroid/app/ActivityOptions;", &[])?;
         env.get(o, "setLaunchDisplayId", "(I)Landroid/app/ActivityOptions;", &[self.number.into()])?;
         let o = env.get(o, "toBundle", "()Landroid/os/Bundle;", &[])?;
-        env.act(self.a.context, "startActivity", "(Landroid/content/Intent;Landroid/os/Bundle;)V", &[intent.into(), o.into()])
+        // Asked of the service itself, as Android's own tools do: we are no app that it knows
+        let service = env.of("android/app/ActivityTaskManager", "getService", "()Landroid/app/IActivityTaskManager;", &[])?;
+        let none = Value::from(null_mut());
+        let shape = "(Landroid/app/IApplicationThread;Ljava/lang/String;Ljava/lang/String;Landroid/content/Intent;Ljava/lang/String;\
+            Landroid/os/IBinder;Ljava/lang/String;IILandroid/app/ProfilerInfo;Landroid/os/Bundle;I)I";
+        let us = env.string("android").into();
+        let a = [none, us, none, intent.into(), none, none, none, 0.into(), 0.into(), none, o.into(), 0.into()];
+        match env.int(service, "startActivityAsUser", shape, &a)? {
+            0..100 => Ok(()),
+            n => Err(format!("Android did not open it ({n})")),
+        }
     }
 
     fn touch(&mut self, what: Touch, finger: i32, x: f32, y: f32) -> Result<()> {
