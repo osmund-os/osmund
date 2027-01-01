@@ -3405,6 +3405,17 @@ Scope {
                             }
                         }
 
+                        // A screen that is broken in part: mark it, and use the rest
+                        RowLayout {
+                            id: dead
+                            visible: (Quickshell.env("OS") || "") !== "Windows_NT"   // no osmund-screen-damage there yet
+                            Layout.fillWidth: true
+                            readonly property string on: dispCol.m ? dispCol.m.name : ""
+                            readonly property var marked: DisplaySafeArea.displays[dead.on] || null
+                            Label { text: "Damaged screen"; Layout.fillWidth: true }
+                            ObButton { visible: dead.marked !== null && dead.marked.dead_zones.length > 0; semanticId: "display-damage-toggle"; text: dead.marked && dead.marked.enabled ? "Turn off" : "Turn on"; onClicked: Quickshell.execDetached(["osmund-screen-damage", "toggle", dead.on]) }
+                            ObButton { semanticId: "display-damage-mark"; text: "Mark it"; accessibleName: "Mark the damaged part of this screen"; onClicked: { qp.close(); DisplaySafeArea.pageAsked(dead.on); } }
+                        }
                         Label { text: "Scale" }
                         Choice {
                             options: (dispCol.m ? dispCol.m.scales : []).filter(s => [1, 1.25, 1.5, 1.6, 1.75, 2, 2.5, 3].indexOf(s) >= 0).slice(0, 5)

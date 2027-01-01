@@ -53,6 +53,14 @@ Rust: `osmund_core::ScreenDamageFile` reads and writes the file, and `good_part`
 
 Any other implementation has to pass `core/crates/osmund-core/tests/screen-damage-cases.json`. A case without `screen` is a phone of 480 by 1040.
 
+## Marking it
+
+The same page everywhere (`panels/DamagePage.qml`): paint what is broken, try it, and say whether to keep it. Without an answer it goes back by itself after 15 seconds.
+
+- Phone: "Damaged screen" in the quick settings; the side buttons answer when the screen can't be touched.
+- Linux: "Damaged screen" in the quick panel, under the display. The shell draws the page (`overlays/ScreenDamage.qml`), and `osmund-screen-damage try | keep | back` does the rest, so the way back works without the shell. Enter tries and keeps, Escape closes and takes back, the arrow keys nudge the last mark.
+- Windows: still the older page for the edges only, until it has `osmund-screen-damage`.
+
 ## Count the margins once
 
 | Compositor | Bars and docks | Windows over the whole screen (`ExclusionMode.Ignore`) |
