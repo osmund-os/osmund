@@ -1005,12 +1005,7 @@ ShellRoot {
             required property string modelData
             visible: root.usingShown
             anchors { top: modelData !== "bottom"; bottom: modelData !== "top"; left: modelData !== "right"; right: modelData !== "left" }
-            margins {
-                top: modelData === "bottom" ? 0 : DisplaySafeArea.top + Theme.phoneBarH
-                bottom: modelData === "top" ? 0 : DisplaySafeArea.bottom + Theme.phoneNavH
-                left: modelData === "right" ? 0 : DisplaySafeArea.left
-                right: modelData === "left" ? 0 : DisplaySafeArea.right
-            }
+            margins { top: DisplaySafeArea.top + Theme.phoneBarH; bottom: DisplaySafeArea.bottom + Theme.phoneNavH; left: DisplaySafeArea.left; right: DisplaySafeArea.right }
             implicitWidth: 4
             implicitHeight: 4
             exclusionMode: ExclusionMode.Ignore

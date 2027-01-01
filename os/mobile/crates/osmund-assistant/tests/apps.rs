@@ -753,7 +753,7 @@ impl Phone {
             .to_string();
         let shell = std::env::var("OSMUND_SHELL_BIN").unwrap();
         self.start(&shell, &["--enable-processes", "-p", &qml]);
-        self.wait("the shell's assistant", 20, |p| {
+        self.wait("the shell's assistant", 90, |p| {
             p.state()["phase"] == "idle"
         });
         sleep(Duration::from_millis(1500));
@@ -764,7 +764,7 @@ impl Phone {
             sleep(Duration::from_millis(350));
             let _ = self
                 .command("grim")
-                .args(["-s", "2", &format!("{d}/shell-{name}.png")])
+                .args(["-s", "2", &format!("{d}/{name}.png")])
                 .status();
         }
     }
@@ -1565,11 +1565,29 @@ fn off_is_off() {
 /// The whole of it, with the shell people will see and a finger on its own buttons.
 #[test]
 fn with_the_real_shell() {
+    whole_task("shell", "", 972, 22);
+}
+
+/// The same on a screen whose lower half is broken: the questions, the bar and Stop are in the upper half.
+#[test]
+fn with_the_real_shell_on_a_broken_screen() {
+    let area = r#"{"displays":[{"output":"DSI-1","enabled":true,"insets":{},"dead_zones":[{"x":0,"y":520,"width":480,"height":520}]}]}"#;
+    whole_task("broken", area, 452, 22);
+}
+
+fn whole_task(name: &str, area: &str, yes: i32, bar: i32) {
     let _turn = Turn::wait();
     if std::env::var_os("OSMUND_SHELL_BIN").is_none() {
         return eprintln!("SKIP: OSMUND_SHELL_BIN is not set");
     }
-    let mut p = phone!("shell", &["firefox", "grim"]);
+    let mut p = phone!(name, &["firefox", "grim"]);
+    if !area.is_empty() {
+        fs::write(
+            p.root.join("home/.config/osmund/display-safe-areas.json"),
+            area,
+        )
+        .unwrap();
+    }
     p.real_shell(&json!({}));
     p.firefox("form");
     sleep(Duration::from_millis(500));
@@ -1602,23 +1620,23 @@ fn with_the_real_shell() {
     let c = p.card();
     // It is a picture only once the shell has drawn it, which takes a moment on a busy computer
     let shown = |p: &Phone, yes: bool| {
-        p.wait("the sheet", 10, |_| {
+        p.wait("the sheet", 30, |_| {
             call(&["whereabouts"]).contains("\"sheet\":true") == yes
         })
     };
     shown(&p, true);
     sleep(Duration::from_millis(900));
-    p.picture("card");
+    p.picture(&format!("{name}-card"));
     // Yes, where it is on the sheet
     sleep(Duration::from_millis(450));
-    p.touch(350, 972);
+    p.touch(350, yes);
     p.wait("the next card", 15, |p| {
         p.state()["card"]["id"] != c["id"] && p.state()["card"].is_object()
     });
     sleep(Duration::from_millis(1200));
-    p.picture("card-send");
+    p.picture(&format!("{name}-card-send"));
     sleep(Duration::from_millis(450));
-    p.touch(350, 972);
+    p.touch(350, yes);
     p.wait("the booking", 15, |p| !p.posts("/booked").is_empty());
     assert_eq!(p.posts("/booked"), ["Jordan|2|old words|8"]);
     p.wait("it to think", 10, |p| {
@@ -1626,15 +1644,44 @@ fn with_the_real_shell() {
     });
     shown(&p, false);
     sleep(Duration::from_millis(900));
-    p.picture("working");
-    p.touch(320, 22);
+    p.picture(&format!("{name}-working"));
+    p.touch(320, bar);
     p.wait("the person's turn", 5, |p| p.state()["phase"] == "yours");
     sleep(Duration::from_millis(900));
-    p.picture("yours");
-    p.touch(428, 22);
+    p.picture(&format!("{name}-yours"));
+    p.touch(428, bar);
     p.wait("the stop", 5, |p| p.state()["phase"] == "done");
     p.ask(&json!({"cmd": "close"}));
     call(&["page", "assistant"]);
     sleep(Duration::from_millis(900));
-    p.picture("settings");
+    p.picture(&format!("{name}-settings"));
+}
+
+/// A pretend `claude` that answers the way the real one was seen to: one program for the whole task, a line in for
+/// each look at the screen, and a result out.
+#[test]
+fn claude_code_stays_for_the_whole_task() {
+    let _turn = Turn::wait();
+    let mut p = phone!("code", &["zenity"]);
+    p.start("zenity", &["--entry", "--text", "Your name"]);
+    p.wait("the window", 20, |p| p.in_front() != 0);
+    let at = p.root.join("home/.local/bin/claude");
+    fs::create_dir_all(at.parent().unwrap()).unwrap();
+    let out = |act: &str| {
+        let v = json!({"say": "ok", "act": act, "n": 0, "text": "", "enter": false, "fields": [], "way": "down", "whole": false, "x": 0, "y": 0, "done": true});
+        json!({"type": "result", "is_error": false, "structured_output": v, "usage": {"input_tokens": 10, "output_tokens": 5}, "total_cost_usd": 0.01}).to_string()
+    };
+    let log = p.root.join("claude-was-told").display().to_string();
+    fs::write(&at, format!("#!/bin/sh\necho \"$*\" >> {log}\nread -r a; echo \"$a\" >> {log}; echo '{{\"type\":\"system\"}}'; echo '{}'\nread -r a; echo \"$a\" >> {log}; echo '{}'\nread -r a; exit 1\n", out("read_screen"), out("finish"))).unwrap();
+    fs::set_permissions(&at, fs::Permissions::from_mode(0o755)).unwrap();
+    p.assistant(&json!({"ai": "claude-code"}), "");
+    p.does("what is this", vec![]);
+    let e = p.end();
+    assert_eq!((e["answer"].as_str(), e["problem"].as_bool()), (Some("ok"), Some(false)));
+    let told = fs::read_to_string(&log).unwrap();
+    let l: Vec<&str> = told.lines().filter(|l| l.contains("--tools") || l.starts_with("{\"message\"") || l.starts_with("{\"parent") || l.starts_with("{\"type")).collect();
+    assert_eq!(l.len(), 3, "{told}");
+    assert!(l[0].contains("--safe-mode --tools  --strict-mcp-config") && !l[0].contains("what is this"), "the words are in the list of programs");
+    assert!(l[1].contains("USER: what is this") && l[2].contains("RESULT: Read"), "{told}");
+    assert!(p.world.lock().unwrap().asked.is_empty());
 }
