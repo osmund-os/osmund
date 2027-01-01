@@ -317,7 +317,7 @@ def links(ph):
     ph.outside()
     assert ph.opened.read_text() == ""
     f.tap(*w["a"])
-    ph.until(ph.opened.read_text, lambda t: 'exec firefox "https://www.osmund.uk/menu?table=4"' in t)
+    ph.until(ph.opened.read_text, lambda t: 'exec /usr/lib/osmund/app-env firefox "https://www.osmund.uk/menu?table=4"' in t)
     ph.opened.write_text("")
     ph.thread()
     f.tap(*ph.where("paypa1")["a"])
