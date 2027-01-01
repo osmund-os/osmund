@@ -170,7 +170,16 @@ fn look() {
         0
     );
     call!("setns", libc::SYS_setns, -1, 0); // allowed through the filter: 9, bad descriptor
-                                            // SAFETY: only the child changes, and it leaves at once.
+    say("change_network", {
+        // Brings "lo" up: flags up and running
+        let mut r = [0u8; 40];
+        r[..2].copy_from_slice(b"lo");
+        r[16..18].copy_from_slice(&0x41u16.to_ne_bytes());
+        let s = std::net::UdpSocket::bind("0.0.0.0:0").unwrap();
+        // SAFETY: a struct ifreq, by its size.
+        result(unsafe { libc::ioctl(s.as_raw_fd(), libc::SIOCSIFFLAGS as _, r.as_ptr()) } as i64)
+    });
+    // SAFETY: only the child changes, and it leaves at once.
     let child = unsafe { libc::fork() };
     if child == 0 {
         call!("new_user_namespace", libc::SYS_unshare, libc::CLONE_NEWUSER);

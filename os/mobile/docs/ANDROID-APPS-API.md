@@ -1,7 +1,8 @@
 # Android apps: what the screens can ask for
 
 Version 1, 1 January 2027. For whoever builds the screens. Fields may be added; those here keep their meaning.
-Requests marked **(soon)** are agreed but answer `"error": "not-yet"` until they work.
+**What works today:** everything about installing, starting, files and the internet. Questions of the kinds `permission`,
+`pick-files`, `save-file` and `pick-contact` are built and tested on this side, but Android does not send any yet.
 
 ## How to ask
 
@@ -124,8 +125,8 @@ the app id `android.<package>`.
 
 ```json
 {"ok": true, "permissions": [
-  {"id": "network", "state": "on", "choices": ["off", "on"], "asked_for": true, "last_used": 0},
-  {"id": "camera", "state": "ask", "choices": ["no", "ask", "while-using", "always"], "asked_for": true, "last_used": 0}]}
+  {"id": "network", "state": "on", "choices": ["off", "on"], "asked_for": true, "last_used": 0, "works": true},
+  {"id": "camera", "state": "ask", "choices": ["no", "ask", "while-using"], "asked_for": true, "last_used": 0, "works": false}]}
 ```
 
 `{"cmd": "permission-set", "package": "...", "id": "camera", "state": "while-using"}` gives the same list back.
@@ -139,6 +140,9 @@ the app id `android.<package>`.
 | `sensors` | `off`, `on` | `off`. The app reads zeros |
 | `clipboard` | `off`, `on` | `off`. `on` is still only while it is on screen |
 
+- `works` says whether the phone can give this to an app at all yet. Today only `network` is `true`. For the others the
+  choice is kept, but **Android has no camera, microphone, location, contacts, sensors or notifications of the phone**, so an
+  app gets nothing whatever is chosen. Please show such a switch greyed, with "Not available yet".
 - "Only this time" (`once`) is an answer to a question, not a state. It ends when the app leaves the screen for a minute
   or is stopped, and the state is `ask` again.
 - `always` is not offered for an app that did not ask to work in the background.

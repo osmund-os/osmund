@@ -198,6 +198,14 @@ impl Service {
                 },
             )
         };
+        // Only apps that ask Android for the internet, and are not switched off
+        let online = |k: &&Kept| {
+            k.user > 0
+                && k.permissions.state("network") == "on"
+                && k.asks.contains("android.permission.INTERNET")
+        };
+        self.android
+            .internet(s.apps.values().filter(online).map(|k| k.user).collect());
         let apps = s.apps.iter().filter(|(_, k)| k.user > 0).map(who).collect();
         let home = self
             .places
@@ -342,6 +350,7 @@ impl Service {
                     let asks = k.asks.clone();
                     k.permissions.set(id, state, &asks)
                 })?;
+                self.rules();
                 self.keep(p)?;
                 self.permit(p);
                 self.with(p, |k| {

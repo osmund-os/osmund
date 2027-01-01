@@ -1,6 +1,8 @@
 //! Android itself, as far as the installer needs it. The real one is the sandbox; tests have a stand-in.
 
+use crate::network::{self, Allowed};
 use crate::{problem, Problem, Result};
+use std::collections::BTreeSet;
 use std::fs::File;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -21,6 +23,8 @@ pub trait Android: Send + Sync {
     /// The user number Android gave it, if it is installed.
     fn user(&self, package: &str) -> Option<u32>;
     fn permit(&self, package: &str, permission: &str, yes: bool);
+    /// Who may use the internet from now on, by user number.
+    fn internet(&self, _allowed: BTreeSet<u32>) {}
     /// Opens it in a window of its own.
     fn open(&self, package: &str) -> Result<()>;
     fn end(&self, package: &str) -> Result<()>;
@@ -43,6 +47,8 @@ pub struct Boxed {
     /// What the first program in it is, with its arguments. It depends on the image.
     pub first: Vec<String>,
     pub running: Mutex<Option<Child>>,
+    pub base: u32,
+    pub allowed: Allowed,
 }
 
 const NAME: &str = "android";
@@ -69,6 +75,24 @@ impl Boxed {
             .args(args)
             .stdin(Stdio::null());
         c
+    }
+
+    fn first(&self) -> Result<i32> {
+        let o = Command::new(&self.tool)
+            .args(["first", NAME])
+            .output()
+            .map_err(failed)?;
+        String::from_utf8_lossy(&o.stdout)
+            .trim()
+            .parse()
+            .map_err(|_| failed("Android is not running"))
+    }
+
+    fn now_allowed(&self) -> BTreeSet<u32> {
+        self.allowed
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
     }
 
     fn cover(&self) -> std::result::Result<(), String> {
@@ -198,7 +222,7 @@ impl Android for Boxed {
                     .arg(&self.data);
                 c.arg("--window")
                     .arg(&self.window)
-                    .args(["--device", "/dev/fuse:0", "--"])
+                    .args(["--device", "/dev/fuse:0", "--network", "phone", "--"])
                     .args(&self.first);
                 *running = Some(c.stdin(Stdio::null()).spawn().map_err(failed)?);
             }
@@ -217,7 +241,15 @@ impl Android for Boxed {
             }
             std::thread::sleep(Duration::from_millis(500));
         }
-        self.our_files()
+        self.our_files()?;
+        // An app without internet is better than no app
+        if let Err(e) = self
+            .first()
+            .and_then(|pid| network::connect(pid, self.base, &self.now_allowed()))
+        {
+            eprintln!("android-apps: {}", e.message);
+        }
+        Ok(())
     }
 
     fn stop(&self) -> Result<()> {
@@ -362,6 +394,16 @@ impl Android for Boxed {
                 permission,
             ],
         );
+    }
+
+    fn internet(&self, allowed: BTreeSet<u32>) {
+        *self.allowed.lock().unwrap_or_else(|e| e.into_inner()) = allowed.clone();
+        if let Err(e) = self
+            .first()
+            .and_then(|pid| network::rules(pid, self.base, &allowed))
+        {
+            eprintln!("android-apps: {}", e.message);
+        }
     }
 
     fn open(&self, package: &str) -> Result<()> {

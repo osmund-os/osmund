@@ -27,5 +27,6 @@ name = "osmund-guest"
 version = "0.1.0"
 dependencies = [
  "libc",
+ "osmund-android-sandbox",
  "osmund-driver-host",
 ]

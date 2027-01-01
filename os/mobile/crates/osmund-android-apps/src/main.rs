@@ -1,6 +1,7 @@
 //! osmund-android-apps, which the shell knows as /usr/lib/osmund/android-apps.
 
 use osmund_android_apps::android::Boxed;
+use osmund_android_apps::network::{self, Allowed};
 use osmund_android_apps::serve_files::Server;
 use osmund_android_apps::service::{Places, Service};
 use osmund_android_apps::share::Rules;
@@ -97,6 +98,9 @@ fn serve() -> std::result::Result<(), String> {
         let f = files.clone();
         std::thread::spawn(move || f.run());
     }
+    let allowed = Allowed::default();
+    let a = allowed.clone();
+    std::thread::spawn(move || network::names(a));
     let first = setting(
         "OSMUND_ANDROID_FIRST",
         "/osmund/osmund-guest init second_stage",
@@ -116,6 +120,8 @@ fn serve() -> std::result::Result<(), String> {
             .map(Into::into)
             .collect(),
         running: Mutex::default(),
+        base,
+        allowed: allowed.clone(),
     };
     let told = setting("XDG_RUNTIME_DIR", "/run/osmund-phone").join("osmund-android.json");
     let places = Places {

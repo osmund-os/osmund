@@ -4,6 +4,7 @@
 pub mod android;
 pub mod apk;
 pub mod bytes;
+pub mod network;
 pub mod permissions;
 pub mod res;
 pub mod serve_files;

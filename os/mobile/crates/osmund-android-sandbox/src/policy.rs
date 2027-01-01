@@ -25,6 +25,9 @@ pub struct Policy {
     pub id_base: u32,
     pub memory_max_mb: u64,
     pub pids_max: u32,
+    /// Its network is made and kept by the phone, and not even root inside can change it. Nothing is in it
+    /// until the phone adds something. Otherwise it is its own, and as empty.
+    pub network: bool,
     /// One Wayland socket, made by the window bridge. Never the compositor's own.
     pub window_socket: Option<PathBuf>,
     /// Devices of the phone it may use, each for one user inside. Android's apps get none; a box for
@@ -78,6 +81,7 @@ impl Policy {
             id_base: DEFAULT_ID_BASE,
             memory_max_mb: 4096,
             pids_max: 4096,
+            network: false,
             window_socket: None,
             devices: vec![],
         }

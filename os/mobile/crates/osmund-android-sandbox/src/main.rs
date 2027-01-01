@@ -8,11 +8,11 @@ use osmund_android_sandbox::{
 use std::path::Path;
 
 const USAGE: &str = "Usage:
-  osmund-android-sandbox run NAME --image DIR --data DIR [--memory MB] [--window SOCKET]
+  osmund-android-sandbox run NAME --image DIR --data DIR [--memory MB] [--window SOCKET] [--network phone]
       [--device /dev/NAME:USER ...] -- PROGRAM [ARGS]
   osmund-android-sandbox enter NAME USER -- PROGRAM [ARGS]
   osmund-android-sandbox place NAME FOLDER AT...
-  osmund-android-sandbox freeze|thaw|stop|state NAME";
+  osmund-android-sandbox freeze|thaw|stop|state|first NAME";
 
 fn run(args: &[String]) -> Result<i32, String> {
     let (what, name) = match args {
@@ -32,6 +32,10 @@ fn run(args: &[String]) -> Result<i32, String> {
             launch::enter(name, user, &args[4..])
         }
         ("place", 4..) => launch::place(name, Path::new(&args[2]), &args[3..]).map(|_| 0),
+        ("first", 2) => launch::first(name).map(|pid| {
+            println!("{pid}");
+            0
+        }),
         ("run", _) => {
             let split = args.iter().position(|a| a == "--").ok_or(USAGE)?;
             let mut p = Policy::new(name, Path::new(""), Path::new(""));
@@ -52,6 +56,7 @@ fn run(args: &[String]) -> Result<i32, String> {
                             user,
                         });
                     }
+                    "--network" if value == "phone" => p.network = true,
                     "--window" => p.window_socket = Some(value.into()),
                     "--memory" => {
                         p.memory_max_mb = value.parse().map_err(|_| "--memory takes a number")?

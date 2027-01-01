@@ -291,6 +291,20 @@ fn tests() -> (u32, u32) {
     let kept = fs::metadata(format!("{VAR}/one/x")).unwrap();
     t.is("file on the host belongs to", kept.uid(), BASE);
 
+    let kept = answers(&mut sandbox("one", &["--network", "phone"], "look"));
+    for (k, want) in [("interfaces", "lo"), ("change_network", "no(1)")] {
+        t.is(
+            &format!("a network of the phone's, {k}"),
+            get(&kept, k),
+            want,
+        );
+    }
+    t.is(
+        "its own network it may change",
+        get(&i, "change_network"),
+        "yes",
+    );
+
     println!("-- apps inside, from each other");
     let a = answers(&mut sandbox("one", &[], "apps"));
     for (k, want) in [

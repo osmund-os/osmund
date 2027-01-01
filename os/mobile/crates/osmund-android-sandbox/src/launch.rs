@@ -85,7 +85,13 @@ pub fn run(p: &Policy, command: &[String]) -> Done<i32> {
     err("run folder", fs::create_dir_all(&left.root))?;
 
     let (mut ours, theirs) = err("socket pair", UnixStream::pair())?;
-    let pid = err("new namespaces", sys::fork_into(NAMESPACES))?;
+    let mut own = NAMESPACES;
+    if p.network {
+        // Made before the user range, so it belongs to the phone's root and not to the sandbox's
+        err("network", sys::unshare(libc::CLONE_NEWNET))?;
+        own &= !libc::CLONE_NEWNET;
+    }
+    let pid = err("new namespaces", sys::fork_into(own))?;
     if pid == 0 {
         drop(ours);
         let e = inside(p, &left.root, theirs, command).unwrap_err();
@@ -365,6 +371,11 @@ fn inside(
     let mut c = Command::new(&command[0]);
     let e = environment(c.args(&command[1..])).exec();
     Err(format!("{}: {e}", command[0]))
+}
+
+/// The sandbox's first process, as the phone numbers it.
+pub fn first(name: &str) -> Done<i32> {
+    Group::named(name)?.first()
 }
 
 /// What is mounted at a place now, by its source, if anything is.

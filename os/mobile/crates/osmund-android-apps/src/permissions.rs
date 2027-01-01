@@ -141,11 +141,13 @@ impl Permissions {
         self.log.truncate(50);
     }
 
+    /// `works` is whether the phone can give this to an app at all yet. Until the camera and the others are
+    /// connected to Android, an app gets nothing from them, whatever is chosen.
     pub fn list(&self, asks: &BTreeSet<String>) -> Value {
         let one = |k: &Kind| {
             let last = self.log.iter().find(|l| l.0 == k.id).map_or(0, |l| l.1);
             json!({"id": k.id, "state": self.state(k.id), "choices": self.choices(k, asks),
-                "asked_for": asked_for(k, asks) || k.id == "clipboard", "last_used": last})
+                "asked_for": asked_for(k, asks) || k.id == "clipboard", "last_used": last, "works": k.id == "network"})
         };
         KINDS.iter().map(one).collect()
     }
