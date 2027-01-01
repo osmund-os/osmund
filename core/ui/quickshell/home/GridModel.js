@@ -97,7 +97,20 @@ function nearPlace(items, it, columns, rows, blocked) {
             const far = Math.abs(x - it.x) + Math.abs(y - it.y);
             if (far < least && isFree(items, it.page, x, y, it.w, it.h, columns, rows, it.key, blocked)) { least = far; best = { page: it.page, x: x, y: y }; }
         }
-    return best || freePlace(items, it.w, it.h, columns, rows, Math.max(0, it.page), it.key, blocked);
+    if (best) return best;
+    // A hole took its place: rather smaller here than as large on another page
+    if (it.page >= 0 && it.w * it.h > 1 && isBlocked(blocked, it.x, it.y, it.w, it.h)) {
+        let size = 0;
+        for (let h = it.h; h > 0; h--) for (let w = it.w; w > 0; w--) {
+            if (w * h <= size) continue;
+            for (let y = 0; y + h <= rows; y++) for (let x = 0; x + w <= columns; x++) {
+                const far = Math.abs(x - it.x) + Math.abs(y - it.y);
+                if ((w * h > size || far < least) && isFree(items, it.page, x, y, w, h, columns, rows, it.key, blocked)) { size = w * h; least = far; best = { page: it.page, x: x, y: y, w: w, h: h }; }
+            }
+        }
+        if (size > 1) return best;
+    }
+    return freePlace(items, it.w, it.h, columns, rows, Math.max(0, it.page), it.key, blocked);
 }
 // A whole page to another place among them; the others keep their order
 function movePage(items, from, to) {
@@ -296,6 +309,7 @@ function fit(list, columns, rows, blocked) {
         const place = nearPlace(out, it, columns, rows, blocked);
         if (!place) continue;
         it.page = place.page; it.x = place.x; it.y = place.y;
+        if (place.w) { it.w = place.w; it.h = place.h; }
         out.push(it);
     }
     return closeGaps(out);

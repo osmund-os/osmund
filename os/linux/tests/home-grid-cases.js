@@ -159,6 +159,14 @@ function check(G) {
     is("and as it was without the patch", spots(G.fit(many, 4, 7)), spots(many));
     is("all dead: nothing to show, nothing lost", [G.fit(many, 4, 7, G.cellsUnder([{ x: 0, y: 0, width: 999, height: 999 }], 4, 7, 114, 112)).length, G.carry(many, [], []).length], [0, 40]);
 
+    // A dead line across the top, through the clock: it gets smaller and stays on its page, and nothing else moves
+    const usual = G.tidy([{ kind: "widget", id: "bigclock", page: 0, x: 0, y: 0, w: 4, h: 3 }].concat(Array.from({ length: 12 }, (_, n) => ({ kind: "app", id: "a" + n, page: 0, x: n % 4, y: 4 + Math.floor(n / 4) }))), 4, 7);
+    const line = G.cellsUnder([{ x: -12, y: 108, width: 480, height: 16 }], 4, 7, 114, 112);
+    const lined = G.fit(usual, 4, 7, line), clock = G.find(lined, "t1");
+    is("under the line", [clock.page, clock.x, clock.y, clock.w, clock.h], [0, 0, 2, 4, 2]);
+    is("the apps stay", spots(lined.filter(t => t.key !== "t1")), spots(usual.filter(t => t.key !== "t1")));
+    is("one page", G.pageCount(lined), 1);
+
     // What opens over the page keeps clear of them too
     const page = { x: 0, y: 40, width: 480, height: 940 }, spot = [{ x: 150, y: 400, width: 180, height: 120 }];
     const over = (r, w, holes) => holes.some(o => o.x < r.x + w && r.x < o.x + o.width && o.y < r.y + r.height && r.y < o.y + o.height);
