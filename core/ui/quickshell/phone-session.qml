@@ -14,7 +14,7 @@ ShellRoot {
     id: root
     property bool locked: Quickshell.env("OSMUND_PHONE_VIEW") !== "home"
     property bool screenOff: false
-    property string panel: ""          // menu | apps | recents | shade | settings | dialer | messages | contacts | ai | camera | clock | files | tailscale | about
+    property string panel: ""          // menu | apps | recents | shade | settings | dialer | messages | contacts | ai | camera | clock | files | tailscale | about | calculator
     property string timeText: Qt.formatTime(new Date(), "HH:mm")
     property string wifiText: "Offline"
     property int buttonSeq: -1
@@ -368,7 +368,7 @@ ShellRoot {
     // Where every button has to be reachable, what is broken is kept out, and the page lives in a part without it. Only
     // where the buttons are: a patch above the keyboard is no reason to give up half the screen. Lists scroll and apps
     // can't be helped, so they always have the whole screen. Home keeps clear until its tiles can go round a patch
-    readonly property bool buttonPage: (root.panel === "menu" && menuPanel.getting) || root.panel === "shade" || root.panel === "camera" || root.panel === "dialer" || root.panel === "assistant"
+    readonly property bool buttonPage: (root.panel === "menu" && menuPanel.getting) || root.panel === "shade" || root.panel === "camera" || root.panel === "dialer" || root.panel === "calculator" || root.panel === "assistant"
     readonly property bool pinOpen: root.locked && lockPanel.pinOpen
     readonly property bool helpOpen: root.locked && lockPanel.helpOpen
     readonly property bool pageTyping: Theme.keysUp > 0
@@ -480,6 +480,7 @@ ShellRoot {
         else if (root.panel === "contacts" && contactsPanel.goBack()) return;
         else if (root.panel === "clock" && clockPanel.goBack()) return;
         else if (root.panel === "files" && filesPanel.goBack()) return;
+        else if (root.panel === "calculator" && calculatorPanel.goBack()) return;
         else if (root.panel === "assistant" && assistantPage.goBack()) return;
         else if (root.shownPanel === "ai" && aiPanel.goBack()) return;
         else if (root.shownPanel !== "") root.panel = "";
@@ -962,6 +963,7 @@ ShellRoot {
         }
         PhoneClock { id: clockPanel; visible: root.panel === "clock"; anchors.fill: parent; anchors.bottomMargin: 0; alarms: root.alarms }
         PhoneFiles { id: filesPanel; visible: root.panel === "files"; anchors.fill: parent; anchors.bottomMargin: 0; onCloseRequested: root.panel = ""; onOpenLink: url => root.openLink(url); onAppOpened: root.panel = "" }
+        PhoneCalculator { id: calculatorPanel; visible: root.panel === "calculator"; anchors.fill: parent; anchors.bottomMargin: 0 }
         PhoneCamera { visible: root.panel === "camera"; anchors.fill: parent; anchors.bottomMargin: 0; onCloseRequested: root.panel = "" }
         PhoneAssistantSettings { id: assistantPage; visible: root.panel === "assistant"; anchors.fill: parent; anchors.bottomMargin: 0; assist: root.assist }
         PhoneAi {

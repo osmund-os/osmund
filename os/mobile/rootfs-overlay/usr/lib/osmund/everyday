@@ -1,0 +1,4 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT
+# Behind Calculator, Notes, Calendar and Weather: os/mobile/crates/osmund-everyday. "everyday --help" lists what it does.
+exec "${OSMUND_EVERYDAY_BIN:-/usr/local/bin/osmund-everyday}" "$@"

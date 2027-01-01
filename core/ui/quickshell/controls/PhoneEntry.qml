@@ -14,6 +14,7 @@ Rectangle {
     property int most: 200
     property int lines: 1              // grows up to this many
     property bool centred: false       // one line, in the middle
+    property bool atEnd: false         // one line, against the right edge, as sums are written
     signal tapped()
     objectName: "entry-" + entry.placeholder
     Accessible.role: Accessible.EditableText
@@ -104,6 +105,7 @@ Rectangle {
             entry.slideX = 0;
             entry.slideY = Math.min(0, Math.max(high - tall, entry.slideY + y < 0 ? -y : entry.slideY + y + entry.rowH > high ? high - y - entry.rowH : entry.slideY));
         } else if (entry.centred && wide <= entry.room - 2) entry.slideX = Math.round((entry.room - wide) / 2);
+        else if (entry.atEnd && wide <= entry.room - 2) entry.slideX = Math.round(entry.room - 2 - wide);
         else entry.slideX = Math.min(0, Math.max(entry.room - 2 - wide, entry.slideX + s.x < 0 ? -s.x : entry.slideX + s.x > entry.room - 2 ? entry.room - 2 - s.x : entry.slideX));
     }
     onWidthChanged: entry.follow(entry.cursor)
