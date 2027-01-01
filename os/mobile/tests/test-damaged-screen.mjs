@@ -89,6 +89,94 @@ async function places(shell, sway, style, name) {
   } finally { p.stop(); }
 }
 
+// Only what is marked is lost: a patch in the middle is black and takes no tap, and the rest of the screen is in use.
+// What has to be reached, a call or the PIN, still keeps to the good part
+const show = async (p, how, id) => { how(); await p.until(() => p.tree().nodes.some(n => n.id === id), id + " shows"); await sleep(400); };
+// And one right where the buttons are: then they all go elsewhere
+async function patchBelow(shell, sway) {
+  const at = [180, 760, 120, 120], calm = { good: [0, 0, 480, 760] };
+  const p = await Phone.start(shell, sway, { style: "osmund", safe: file([at]) });
+  const moved = what => assert.equal(p.call("good"), calm.good.join(","), what + " goes elsewhere");
+  try {
+    p.tools();
+    await p.openApp();
+    await sleep(500);
+    assert.equal(p.call("good"), "0,0,480,1040", "an app has the whole screen");
+    p.call("look", "keys"); await sleep(700); moved("the keyboard"); p.call("look", "none");
+    await show(p, () => p.ringing(), "call-answer"); must(p.tree().nodes, calm, "call-answer", "call-decline");
+    await show(p, () => p.talking(), "call-end"); must(p.tree().nodes, calm, "call-end", "call-mute", "call-keypad");
+    p.telephone(null);
+    await sleep(2200);
+    await show(p, () => { p.call("look", "lock"); p.call("look", "pin"); }, "pin-key-5"); must(p.tree().nodes, calm, "pin-key-1", "pin-key-5", "pin-key-OK");
+  } finally { p.stop(); }
+}
+async function patched(shell, sway, style) {
+  const at = [180, 400, 120, 120], calm = { good: [0, 520, 480, 520] }, whole = "0,0,480,1040";
+  const p = await Phone.start(shell, sway, { style, safe: file([at]) });
+  const over = n => n.x < at[0] + at[2] && n.x + n.w > at[0] && n.y < at[1] + at[3] && n.y + n.h > at[1];
+  const look = async (what, wait = 400) => { await sleep(wait); if (process.env.PICTURES) p.picture(`${process.env.PICTURES}/${style}-patch-${what}.png`); return p.tree().nodes; };
+  try {
+    p.tools();
+    for (const panel of ["settings", "apps", "recents", "messages", "contacts", "clock", "files", "about", "tailscale"]) {
+      p.call("go", panel);
+      const nodes = await look(panel);
+      assert.equal(p.call("good"), whole, panel + " has the whole screen");
+      assert.ok(nodes.some(n => n.id === "dead-patch-patch" && n.x === at[0] && n.y === at[1] && n.w === at[2] && n.h === at[3]), panel + ": the patch is there");
+      // Lists scroll; anything that stays put has to be clear of it
+      if (!LISTS.includes(panel) && panel !== "messages" && panel !== "contacts" && panel !== "recents") assert.deepEqual(nodes.filter(n => n.press && !n.big && !n.id.startsWith("dead-") && over(n)).map(n => n.id + " " + n.name), [], panel);
+    }
+    for (const panel of ["shade", "dialer", "camera", "assistant"]) { p.call("go", panel); await look(panel); assert.equal(p.call("good"), calm.good.join(","), panel + " has a button everywhere"); }
+    p.call("go", "settings");
+    await look("settings-again");
+    assert.equal(p.lit(at), 0, "the patch is black");
+    const was = p.call("at");
+    await p.finger.tap(240, 460);
+    await sleep(200);
+    assert.equal(p.call("at"), was, "a tap on it does nothing");
+    p.call("go", "");
+    await p.openApp();
+    await sleep(500);
+    assert.equal(p.call("good"), whole, "an app has the whole screen");
+    const [app] = await p.apps();
+    assert.ok(app.h > 850, "the app: " + JSON.stringify(app));
+    // Nowhere near their buttons, so nothing is given up
+    const clear = { good: [0, 0, 480, 1040], line: [at[1], at[1] + at[3]] };
+    const keepsAll = what => assert.equal(p.call("good"), whole, what + " keeps the whole screen");
+    await show(p, () => p.ringing(), "call-answer"); must(await look("ringing"), clear, "call-answer", "call-decline"); keepsAll("a ringing call");
+    await show(p, () => p.talking(), "call-end"); must(await look("call"), clear, "call-end", "call-mute", "call-keypad"); keepsAll("a call");
+    p.telephone(null);
+    await sleep(2200);
+    p.call("look", "keys"); await look("keyboard", 700); keepsAll("the keyboard");
+    p.call("look", "none");
+    await show(p, () => { p.call("look", "lock"); p.call("look", "pin"); }, "pin-key-5"); await look("pin");
+    must(p.tree().nodes, calm, "pin-key-1", "pin-key-5", "pin-key-OK");
+  } finally { p.stop(); }
+}
+
+// A small dead spot right where a button is: on a call, the PIN pad and an alarm the button goes elsewhere
+async function underButton(shell, sway) {
+  let p = await Phone.start(shell, sway, { style: "osmund", safe: file([]) });
+  const spots = {};
+  const middle = id => { const n = p.tree().nodes.find(n => n.id === id); assert.ok(n, id + " is there"); return [Math.round(n.x + n.w / 2) - 20, Math.round(n.y + n.h / 2) - 20, 40, 40]; };
+  const there = async id => { await p.until(() => p.tree().nodes.some(n => n.id === id), id + " shows"); await sleep(500); };
+  const shows = {
+    "call-decline": async () => { p.ringing(); await there("call-decline"); },
+    "call-end": async () => { p.talking(); await there("call-end"); },
+    "pin-key-5": async () => { p.telephone(null); await sleep(2200); p.call("look", "lock"); p.call("look", "pin"); await there("pin-key-5"); },
+  };
+  try { p.tools(); for (const id in shows) { await shows[id](); spots[id] = middle(id); } } finally { p.stop(); }
+  for (const id in shows) {
+    p = await Phone.start(shell, sway, { style: "osmund", safe: file([spots[id]]) });
+    try {
+      p.tools();
+      await shows[id]();
+      const n = p.tree().nodes.find(n => n.id === id), [x, y, w, h] = spots[id];
+      assert.ok(n, id + " is there");
+      assert.ok(n.x >= x + w || n.x + n.w <= x || n.y >= y + h || n.y + n.h <= y, `${id} at ${n.x},${n.y} ${n.w}x${n.h} is clear of the spot at ${x},${y}`);
+    } finally { p.stop(); }
+  }
+}
+
 async function marking(shell, sway) {
   const p = await Phone.start(shell, sway, {});
   const press = async id => { const n = p.tree().nodes.find(n => n.id === id); assert.ok(n, id + " is there"); await p.finger.tap(n.x + n.w / 2, n.y + n.h / 2); await sleep(150); };
@@ -217,10 +305,10 @@ if (!shell || !sway || !which("grim") || !which("foot")) {
   console.log("SKIP: the damaged screen needs sway, grim, foot and osmund-shell");
 } else if (process.env.PART) {
   const [style, name] = process.env.PART.split("/");
-  await (style === "marking" ? marking(shell, sway) : style === "broken" ? broken(shell, sway) : places(shell, sway, style, name));
+  await (style === "below" ? patchBelow(shell, sway) : style === "button" ? underButton(shell, sway) : name === "patch" ? patched(shell, sway, style) : style === "marking" ? marking(shell, sway) : style === "broken" ? broken(shell, sway) : places(shell, sway, style, name));
   console.log("OK: " + process.env.PART);
 } else {
-  const parts = ["marking/", "broken/", ...STYLES.flatMap(s => Object.keys(AREAS).map(a => s + "/" + a))].filter(p => !process.env.ONLY || p.startsWith(process.env.ONLY));
+  const parts = ["marking/", "broken/", "button/", "below/", ...STYLES.flatMap(s => [...Object.keys(AREAS), "patch"].map(a => s + "/" + a))].filter(p => !process.env.ONLY || p.startsWith(process.env.ONLY));
   let failed = 0;
   // Each has its own compositor and home, so a few run side by side
   const up = new Set();

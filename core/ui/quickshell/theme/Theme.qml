@@ -104,6 +104,7 @@ Singleton {
     property var words: null           // picking text: letter widths, the clipboard, what a text is (PhoneWords)
     signal wordsMeasured()             // letters that were asked about have their width
     signal wordsLinked()               // texts that were asked about have their links
+    property int keysUp: 0             // keyboards in our own pages: every key has to be clear of a broken part
     signal fieldTapped()               // a text box was tapped: the phone shows its keyboard
     function setLook(isDark) {
         t.dark = isDark;
