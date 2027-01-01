@@ -16,6 +16,7 @@ Rectangle {
     signal closeRequested()
     signal openAboutRequested()
     signal openAssistantRequested()
+    signal openAppsRequested()
 
     property var openApps: []
     property string page: "root" // root | wifi | display | privacy | developer
@@ -394,6 +395,7 @@ Rectangle {
                                 { id: "buttons", icon: "power", title: "Buttons", sub: "What holding and double presses do" },
                                 { id: "assistant", icon: "mic", title: "Assistant", sub: "Voice, AI, and what leaves the phone" },
                                 { id: "links", icon: "pin", title: "Maps & Email", sub: "Where addresses and email open" },
+                                { id: "apps", icon: "apps", title: "Apps", sub: "Storage, permissions and uninstalling" },
                                 { id: "privacy", icon: "shield", title: "Privacy & Security", sub: "Randomised MAC · CE+ v3.3.1" },
                                 { id: "developer", icon: "terminal", title: "Developer Options", sub: "USB & Wireless Debugging · Sideload" },
                                 { id: "about", icon: "info", title: "About This Phone", sub: "OSmund Mobile 26.04 LTS · OTA" }
@@ -434,6 +436,8 @@ Rectangle {
                                             settings.openAboutRequested();
                                         } else if (rowItem.modelData.id === "assistant") {
                                             settings.openAssistantRequested();
+                                        } else if (rowItem.modelData.id === "apps") {
+                                            settings.openAppsRequested();
                                         } else {
                                             settings.page = rowItem.modelData.id;
                                             if (rowItem.modelData.id === "wifi") {

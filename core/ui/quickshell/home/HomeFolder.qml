@@ -63,7 +63,7 @@ Item {
                         Accessible.name: one.app ? one.app.name : one.modelData
                         Accessible.onPressAction: open.clicked(null)
                         HomeIcon { id: pic; anchors.horizontalCenter: parent.horizontalCenter; y: Theme.space2; app: one.app; size: 48 }
-                        Text { anchors.top: pic.bottom; anchors.topMargin: Theme.space1; width: parent.width - Theme.space1; horizontalAlignment: Text.AlignHCenter; elide: Text.ElideRight; text: one.app ? one.app.name : one.modelData; color: Theme.c.fg; font.family: Theme.font; font.pixelSize: Theme.textSm }
+                        Text { anchors.top: pic.bottom; anchors.topMargin: Theme.space1; width: parent.width - Theme.space1; horizontalAlignment: Text.AlignHCenter; elide: Text.ElideRight; text: one.app ? one.app.name : one.modelData; textFormat: Text.PlainText; color: Theme.c.fg; font.family: Theme.font; font.pixelSize: Theme.textSm }
                         MouseArea { id: open; anchors.fill: parent; onClicked: { sheet.close(); if (one.app) sheet.home.opened(one.app); } }
                         ObButton { anchors.bottom: parent.bottom; anchors.horizontalCenter: parent.horizontalCenter; kind: "ghost"; text: "Take out"; accessibleName: "Take " + (one.app ? one.app.name : one.modelData) + " out of the folder"; onClicked: sheet.home.keep(Rules.takeOut(sheet.home.items, sheet.key, one.modelData, sheet.home.columns, sheet.home.rows)) }
                     }

@@ -77,7 +77,7 @@ Item {
                         Accessible.onPressAction: sheet.add(row.modelData)
                         FocusRing { gap: -Theme.focusWidth }
                         HomeIcon { id: pic; x: Theme.space2; anchors.verticalCenter: parent.verticalCenter; app: row.modelData; size: Theme.phone ? 34 : 24 }
-                        Text { anchors.left: pic.right; anchors.leftMargin: Theme.space3; anchors.right: note.left; anchors.verticalCenter: parent.verticalCenter; elide: Text.ElideRight; text: row.modelData.name; color: Theme.c.fg; font.family: Theme.font; font.pixelSize: Theme.text }
+                        Text { anchors.left: pic.right; anchors.leftMargin: Theme.space3; anchors.right: note.left; anchors.verticalCenter: parent.verticalCenter; elide: Text.ElideRight; text: row.modelData.name; textFormat: Text.PlainText; color: Theme.c.fg; font.family: Theme.font; font.pixelSize: Theme.text }
                         Text { id: note; anchors.right: parent.right; anchors.rightMargin: Theme.space2; anchors.verticalCenter: parent.verticalCenter; text: row.modelData.note; color: Theme.c.muted; font.family: Theme.font; font.pixelSize: Theme.textSm }
                         MouseArea { id: ma; anchors.fill: parent; hoverEnabled: true; onClicked: sheet.add(row.modelData) }
                     }

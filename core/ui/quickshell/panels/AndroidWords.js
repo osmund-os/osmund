@@ -78,7 +78,7 @@ function fingerprint(signer) {
 }
 
 // ---- What an app can ask for. `wants` follows "wants to", `means` is why it matters
-const ASKS = {
+var ASKS = {
     network: { name: "Internet", icon: "globe", wants: "use the internet", means: "It could send what it knows to anyone, and fetch things." },
     camera: { name: "Camera", icon: "camera", wants: "use the camera", means: "It could take pictures and video of what is in front of the phone." },
     microphone: { name: "Microphone", icon: "mic", wants: "use the microphone", means: "It could hear and record what is said around you." },
@@ -91,7 +91,7 @@ const ASKS = {
 };
 function ask(id) { return ASKS[id] || { name: clean(id, 30) || "Something else", icon: "info", wants: "use “" + (clean(id, 30) || "something") + "”", means: "This phone doesn't know what that is, so it is safer to say no." }; }
 
-const STATES = { no: "Never", off: "Off", none: "None", ask: "Ask each time", "while-using": "Only while using it", always: "Always", on: "On", chosen: "Only people you choose", own: "Its own storage", all: "All your files", once: "Only this time" };
+var STATES = { no: "Never", off: "Off", none: "None", ask: "Ask each time", "while-using": "Only while using it", always: "Always", on: "On", chosen: "Only people you choose", own: "Its own storage", all: "All your files", once: "Only this time" };
 function stateName(s) { return STATES[s] || clean(s, 30); }
 // A switch, or a list to choose from
 function isSwitch(p) { const c = p.choices || []; return c.length === 2 && c.indexOf("on") >= 0 && c.indexOf("off") >= 0; }
@@ -121,5 +121,5 @@ function wrong(reply) {
         "not-for-this-phone": "This app can't run on this phone.", "other-signer": "This file isn't from the maker of the app you have.", "older": "The app you have is newer.", "android-not-ready": "Android isn't ready on this phone.", "refused": "The phone's rules don't allow that." }[reply.error];
     return e || "The part that looks after Android apps did not answer. Try again.";
 }
-const MISSING = "Android isn't on this phone yet.";
-const NEEDED = "Apps from an APK need OSmund's Android part, a download of 2 to 3 GB that comes with a system update. Until then you can look at an app file here, but not install it.";
+var MISSING = "Android isn't on this phone yet.";
+var NEEDED = "Apps from an APK need OSmund's Android part, a download of 2 to 3 GB that comes with a system update. Until then you can look at an app file here, but not install it.";

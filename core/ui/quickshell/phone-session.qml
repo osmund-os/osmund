@@ -14,7 +14,7 @@ ShellRoot {
     id: root
     property bool locked: Quickshell.env("OSMUND_PHONE_VIEW") !== "home"
     property bool screenOff: false
-    property string panel: ""          // apps | recents | shade | settings | dialer | messages | contacts | camera | clock | files | tailscale | about
+    property string panel: ""          // apps | recents | shade | settings | dialer | messages | contacts | camera | clock | files | tailscale | about | install | appsettings | starting
     property string timeText: Qt.formatTime(new Date(), "HH:mm")
     property string wifiText: "Offline"
     property int buttonSeq: -1
@@ -68,6 +68,7 @@ ShellRoot {
         if (!app) return;
         // Our own apps stay
         const gone = app.glyph || app.own ? [] : [ { id: "uninstall", name: "Uninstall", icon: "trash", danger: true } ];
+        if (app.android) gone.unshift({ id: "details", name: "App settings", icon: "settings" });
         root.sheet = { kind: "app", id: id, title: app.name, items: there ? [ { id: "open", name: "Open", icon: "apps" }, { id: "remove", name: "Remove from home", icon: "minus" } ] : [ { id: "open", name: "Open", icon: "apps" }, { id: "addone", name: "Add to home", icon: "plus" } ] };
         root.sheet = Object.assign({}, root.sheet, { items: root.sheet.items.concat(gone) });
     }
@@ -79,6 +80,8 @@ ShellRoot {
         else if (what === "remove") { home.remove(s.id); root.say(s.title + " is still in all apps"); }
         else if (what === "addone") root.say(home.add(s.id) ? s.title + " is on home" : "Home is full. Remove an app first");
         else if (what === "uninstall") root.askApps("can-remove", s);
+        else if (what === "details") root.showAndroid(s.id.slice(8));
+        else if (s.kind === "android") { if (what !== "no") android.ask({ cmd: "uninstall", package: s.id.slice(8), keep_data: what === "keep" }, r => root.say(r.ok ? "Uninstalling" : android.words(r))); }
         else if (what === "really") { root.say("Uninstalling " + s.app); root.askApps("remove", s); }
         else if (what === "lock") root.locked = true;
         else if (what === "follow") root.openLink(s.url);
@@ -88,6 +91,10 @@ ShellRoot {
     // Uninstalling: first whether it may go, then the question, then the deed
     property var going: null
     function askApps(what, s) {
+        if (String(s.id).indexOf("android.") === 0) {
+            root.sheet = { kind: "android", id: s.id, title: "Uninstall " + s.title + "?", items: [ { id: "all", name: "Uninstall", icon: "trash", danger: true }, { id: "keep", name: "Uninstall, keep its files", icon: "folder" }, { id: "no", name: "Keep it", icon: "close" } ] };
+            return;
+        }
         if (appsProc.running) { root.say("Still busy with the last one"); return; }
         root.going = { what: what, id: s.id, name: s.app || s.title };
         appsProc.command = ["/usr/lib/osmund/apps", what, s.id];
@@ -116,7 +123,36 @@ ShellRoot {
     }
     // Bindings go through this: set once the object is whole, or they would never see it change
     property var comms: null
-    Component.onCompleted: { Theme.keys = typist; Theme.words = reader; root.comms = link; root.alarms = bells; root.assist = helper; root.hearBells(); }
+    Component.onCompleted: { Theme.keys = typist; Theme.words = reader; root.comms = link; root.droid = android; root.question = android.question; root.alarms = bells; root.assist = helper; root.hearBells(); }
+
+    // ---- Android apps: installing, opening and what they ask (docs/ANDROID-APPS-API.md)
+    PhoneAndroid {
+        id: android
+        onSaid: text => root.say(text)
+        onQuestionChanged: root.question = android.question
+        onArrived: (path, name) => { root.say(name + " has arrived. Tap to look at it"); root.hudOpens = "install"; root.apkPath = path; }
+        onFinished: job => {
+            if (job.what === "uninstall" && job.state === "done") home.remove("android." + job.package);
+            // The page that started it says so itself
+            if (root.panel === "install" && job.what !== "uninstall") return;
+            root.say(android.ending(job));
+        }
+    }
+    property var droid: null
+    property var question: null
+    property string apkPath: ""
+    readonly property var androidBadges: { const n = {}, b = root.droid ? root.droid.badges : {}; for (const k of Object.keys(b)) n["android." + k] = Number(b[k]) || 0; return n; }
+    // Never over the lock screen, a call or an alarm. It waits, and the app gets nothing meanwhile
+    readonly property bool questionShown: root.question !== null && !root.locked && !root.dark && root.callPhase === "" && !root.ringing
+    function install(path) { root.panel = "install"; installPanel.open(path); }
+    function showAndroid(pkg) { root.panel = "appsettings"; appsSettings.show(pkg, true); }
+    function openAndroid(app) {
+        const had = root.openApps.find(a => a.app === String(app.id));
+        if (had) { root.panel = ""; root.apps(["show", String(had.id)]); return; }
+        android.open(app);
+        root.panel = "starting";
+    }
+    onOpenAppsChanged: if (android.seen(root.openApps) && root.panel === "starting") root.panel = ""
 
     // Alarms and timers. One that rings has the whole screen, on the lock screen too, and lights a dark
     // one. During a call it is a small card, so the call can still be ended.
@@ -179,7 +215,7 @@ ShellRoot {
             return JSON.stringify({
                 locked: root.locked, panel: root.panel, page: root.panel === "settings" ? settingsPanel.page : "",
                 app: a ? a.id : 0, app_name: a ? String(a.title || a.app) : "", sheet: root.sheetShown,
-                busy: root.callPhase === "incoming" ? "ringing" : root.callPhase !== "" ? "call" : root.ringing ? "ring" : ""
+                busy: root.callPhase === "incoming" ? "ringing" : root.callPhase !== "" ? "call" : root.ringing ? "ring" : root.questionShown ? "question" : ""
             });
         }
         function apps(): string { return JSON.stringify(home.allAppsList.map(a => ({ id: String(a.id), name: String(a.name) }))); }
@@ -325,6 +361,7 @@ ShellRoot {
     function goHome() { home.cancel(); if (root.assistOpen && !root.assistBusy) root.closeAssist(); panel = ""; root.sheet = null; root.apps(["home"]); }
     // Back undoes one thing at a time, the way Android does
     function goBack() {
+        if (root.questionShown) { questionPage.goBack(); return; }
         if (root.sheet) { root.sheet = null; return; }
         if (root.sheetShown) { if (!assistantSheet.goBack()) root.closeAssist(); return; }
         if (root.panel === "apps" && appsPanel.goBack()) return;
@@ -335,6 +372,9 @@ ShellRoot {
         else if (root.panel === "clock" && clockPanel.goBack()) return;
         else if (root.panel === "files" && filesPanel.goBack()) return;
         else if (root.panel === "assistant" && assistantPage.goBack()) return;
+        else if (root.panel === "install" && installPanel.goBack()) return;
+        else if (root.panel === "appsettings") { if (!appsSettings.goBack()) root.panel = ""; }
+        else if (root.panel === "starting") { android.stopOpening(); root.panel = ""; }
         else if (root.panel !== "") root.panel = "";
         else if (root.keysShown) root.putKeysAway();
         else if (!root.appInFront && home.cancel()) return;
@@ -389,7 +429,8 @@ ShellRoot {
         root.sway("exec foot -c /etc/osmund/mobile/foot.ini -T " + project + " /usr/local/bin/osmund-headless dev join " + computer + " " + project);
     }
     function openApp(id) {
-        if (id === "terminal") { panel = ""; root.openOne("foot", "foot -c /etc/osmund/mobile/foot.ini"); }
+        if (id === "install") root.install(root.apkPath);
+        else if (id === "terminal") { panel = ""; root.openOne("foot", "foot -c /etc/osmund/mobile/foot.ini"); }
         else panel = id;
     }
 
@@ -486,9 +527,9 @@ ShellRoot {
             onAllApps: root.panel = "apps"
             onMenuRequested: id => root.appMenu(id)
             onUninstallRequested: (id, name) => root.askApps("can-remove", { id: id, title: name })
-            badges: ({ dialer: root.missed, messages: root.unread, clock: root.missedAlarms })
+            badges: Object.assign({ dialer: root.missed, messages: root.unread, clock: root.missedAlarms }, root.androidBadges)
             onOpenApp: id => { if (id === "assistant") root.assistOpen = true; else root.openApp(id); }
-            onAppLaunched: (id, command) => { root.panel = ""; if (command !== "") root.openOne(id, command); }
+            onAppLaunched: (id, command) => { if (id.indexOf("android.") === 0) { root.openAndroid(home.appNamed(id)); return; } root.panel = ""; if (command !== "") root.openOne(id, command); }
         }
     }
 
@@ -713,6 +754,7 @@ ShellRoot {
             anchors.fill: parent
             anchors.bottomMargin: 0
             apps: root.openApps
+            called: id => { const a = home.appNamed(String(id)); return a ? a.name : ""; }
             onShow: id => { root.panel = ""; root.apps(["show", String(id)]); }
             onClose: id => root.apps(["close", String(id)])
         }
@@ -750,6 +792,7 @@ ShellRoot {
             onCloseRequested: root.panel = ""
             onOpenAboutRequested: root.panel = "about"
             onOpenAssistantRequested: root.panel = "assistant"
+            onOpenAppsRequested: { root.panel = "appsettings"; appsSettings.pkg = ""; }
         }
         PhoneDialer {
             id: dialerPanel
@@ -779,13 +822,34 @@ ShellRoot {
             onMessageRequested: number => root.writeTo(number)
         }
         PhoneClock { id: clockPanel; visible: root.panel === "clock"; anchors.fill: parent; anchors.bottomMargin: 0; alarms: root.alarms }
-        PhoneFiles { id: filesPanel; visible: root.panel === "files"; anchors.fill: parent; anchors.bottomMargin: 0; onCloseRequested: root.panel = ""; onOpenLink: url => root.openLink(url); onAppOpened: root.panel = "" }
+        PhoneFiles { id: filesPanel; visible: root.panel === "files"; anchors.fill: parent; anchors.bottomMargin: 0; onCloseRequested: root.panel = ""; onOpenLink: url => root.openLink(url); onAppOpened: root.panel = ""; onInstallRequested: path => root.install(path) }
+        PhoneInstall { id: installPanel; visible: root.panel === "install"; anchors.fill: parent; droid: root.droid; isHome: id => home.onHome(id)
+            onCloseRequested: root.panel = ""
+            onOpenRequested: app => root.openAndroid(app)
+            onHomeRequested: id => { if (!home.add(id)) root.say("Home is full. Remove an app first"); }
+            onAppRequested: pkg => root.showAndroid(pkg) }
+        PhoneAppsSettings { id: appsSettings; visible: root.panel === "appsettings"; anchors.fill: parent; droid: root.droid; comms: root.comms; apps: home.allAppsList
+            onCloseRequested: root.panel = "settings"
+            onOpenRequested: app => root.openAndroid(app)
+            onMenuRequested: id => root.appMenu(id) }
+        PhoneAndroidStart { visible: root.panel === "starting"; anchors.fill: parent; droid: root.droid; onCloseRequested: root.goBack() }
         PhoneCamera { visible: root.panel === "camera"; anchors.fill: parent; anchors.bottomMargin: 0; onCloseRequested: root.panel = "" }
         PhoneAssistantSettings { id: assistantPage; visible: root.panel === "assistant"; anchors.fill: parent; anchors.bottomMargin: 0; assist: root.assist }
         PhoneTailscale { visible: root.panel === "tailscale"; anchors.fill: parent; anchors.bottomMargin: 0; onCloseRequested: root.panel = ""; onOpenLink: url => root.openLink(url)
             onSendFile: { root.panel = "files"; root.say("Hold a file, then Share"); }
             onOpenProject: (computer, project) => root.openProject(computer, project) }
         PhoneAboutSection { visible: root.panel === "about"; anchors.fill: parent; anchors.margins: 8; anchors.bottomMargin: 8; onCloseRequested: root.panel = "" }
+    }
+
+    // What an Android app asks. Over every app and both bars, where no app can draw
+    PanelWindow {
+        visible: root.questionShown
+        anchors { top: true; bottom: true; left: true; right: true }
+        exclusionMode: ExclusionMode.Ignore
+        WlrLayershell.namespace: "osmund-phone-question"
+        WlrLayershell.layer: WlrLayer.Overlay
+        color: Theme.alpha(Theme.c.bg, 0.8)
+        PhoneQuestion { id: questionPage; anchors.fill: parent; droid: root.droid; comms: root.comms; question: root.question; shown: root.questionShown }
     }
 
     // A call, over everything while the phone is in use
