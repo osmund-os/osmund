@@ -7,7 +7,7 @@
 #   obuntu-hotkeys list --json | conflicts | set | disable | reset | add | actions ...
 #                                  backend used by the panel (see desktop/hotkeys.py --help)
 set -euo pipefail
-LIB="${OBUNTU_LIB:-/usr/local/lib/obuntu}/desktop/hotkeys.py"
+LIB="${OBUNTU_LIB:-/usr/local/lib/osmund}/desktop/hotkeys.py"
 SHELL_QML=/usr/share/obuntu/quickshell/shell.qml
 
 case "${1:-}" in

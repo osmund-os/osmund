@@ -1,6 +1,6 @@
 [Unit]
 Description=Obuntu Cloud check-in and policy fetch, hourly (Experimental)
-ConditionPathExists=/etc/obuntu/enterprise/cloud.json
+ConditionPathExists=/etc/osmund/enterprise/cloud.json
 
 [Timer]
 OnBootSec=3min

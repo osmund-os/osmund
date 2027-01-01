@@ -2,7 +2,7 @@
 history, ...). They load the scripts as modules and replace the calls that would talk
 to mako or Hyprland, so nothing here needs a session.
 
-    python3 -m unittest desktop.shell_tools_tests     (from /usr/local/lib/obuntu)
+    python3 -m unittest desktop.shell_tools_tests     (from /usr/local/lib/osmund)
 """
 from __future__ import annotations
 import pathlib as _pl  # noqa: E402  test sandbox first: temp HOME/XDG_*, never the live session

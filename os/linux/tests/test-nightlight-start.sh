@@ -20,7 +20,7 @@ trap cleanup EXIT
 mkdir -p "$T/bin" "$T/real" "$T/home" "$T/state" "$T/run"
 chmod 700 "$T/run"
 cp -L /bin/sh "$T/real/wlsunset"                      # a long-running process that is named wlsunset (dash)
-sed "s|/usr/local/lib/obuntu/sh/common.sh|$ROOT/overlay/usr/local/lib/obuntu/sh/common.sh|" "$B/obuntu-toggle" > "$T/obuntu-toggle"
+sed "s|/usr/local/lib/osmund/sh/common.sh|$ROOT/overlay/usr/local/lib/obuntu/sh/common.sh|" "$B/obuntu-toggle" > "$T/obuntu-toggle"
 printf '#!/bin/sh\necho "$*" >> "%s/notified"\n' "$T" > "$T/bin/notify-send"
 # The fake wlsunset waits $DELAY seconds (as a python3 process, so nothing is named wlsunset yet),
 # then execs the long-running copy (a dash named wlsunset; coreutils picks its applet by file name), which is.

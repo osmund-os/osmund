@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "_comment": "Featured Windows apps for Obuntu's optional winget-backed Windows Store. Every entry points to an official Microsoft winget-pkgs PackageIdentifier; installer URLs and SHA-256 hashes are always fetched directly from github.com/microsoft/winget-pkgs and verified before anything runs. Organisations can add or override entries in /etc/obuntu/winapps/store.d/*.json.",
+  "_comment": "Featured Windows apps for Obuntu's optional winget-backed Windows Store. Every entry points to an official Microsoft winget-pkgs PackageIdentifier; installer URLs and SHA-256 hashes are always fetched directly from github.com/microsoft/winget-pkgs and verified before anything runs. Organisations can add or override entries in /etc/osmund/winapps/store.d/*.json.",
   "apps": [
     {
       "id": "7zip.7zip",

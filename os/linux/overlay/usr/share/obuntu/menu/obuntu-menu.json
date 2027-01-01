@@ -2943,7 +2943,7 @@
           "id": "upd_sync",
           "icon": "󰕌",
           "label": "Re-apply OSmund's default settings (safe)",
-          "action": "/usr/local/lib/obuntu/sh/init-user.sh"
+          "action": "/usr/local/lib/osmund/sh/init-user.sh"
         }
       ]
     },

@@ -339,7 +339,7 @@ class Kernel7HardeningConfigTests(unittest.TestCase):
 
         # Verify strict mode support is wired in the script
         cfg_text = cfg.read_text(encoding="utf-8")
-        self.assertIn("/etc/obuntu/kernel-hardening.mode", cfg_text)
+        self.assertIn("/etc/osmund/kernel-hardening.mode", cfg_text)
         self.assertIn("init_on_free=1", cfg_text)
 
 

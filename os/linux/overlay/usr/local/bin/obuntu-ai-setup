@@ -11,7 +11,7 @@
 #    and the panel finishes by itself. No terminal window.
 # 3. Marks the subscription as connected in the AI Hub and links Obuntu's MCP tools.
 set -uo pipefail
-source /usr/local/lib/obuntu/sh/common.sh
+source /usr/local/lib/osmund/sh/common.sh
 export PATH="$HOME/.local/bin:$PATH"
 
 # id | label | install item | cli | login command | hub provider
@@ -95,7 +95,7 @@ is_signed_in() {   # the default account, or the extra account being signed in t
 }
 
 # Subscriptions are cloud AI: make sure policy allows them (asks for the password once).
-mode="$(sed -n 's/^mode *= *"\{0,1\}\([a-z-]*\).*/\1/p' /etc/obuntu/ai-policy.toml 2>/dev/null | head -1)"
+mode="$(sed -n 's/^mode *= *"\{0,1\}\([a-z-]*\).*/\1/p' /etc/osmund/ai-policy.toml 2>/dev/null | head -1)"
 if [[ "$mode" == "local" ]]; then
   obuntu_confirm "Allow cloud AI?" "Your AI policy is local-only. $label signs in to an online service, so the policy needs to switch to hybrid." "Allow" || exit 0
   pkexec /usr/local/bin/obuntu-ai policy hybrid >/dev/null 2>&1 || { obuntu_info "$label" "The AI policy was not changed, so $label can't be connected."; exit 1; }
@@ -145,7 +145,7 @@ fi
 # 3. Connect in the AI Hub + MCP tools
 python3 - "$hub" <<'PY' 2>/dev/null || true
 import sys
-sys.path.insert(0, "/usr/local/lib/obuntu")
+sys.path.insert(0, "/usr/local/lib/osmund")
 from ai import providers as ap
 pid = sys.argv[1]
 if pid in ap.PROVIDER_CATALOG:

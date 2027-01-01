@@ -1,4 +1,4 @@
-"""Organisation-managed AI / voice settings (/etc/obuntu/managed/ai.json) win over user settings.
+"""Organisation-managed AI / voice settings (/etc/osmund/managed/ai.json) win over user settings.
 
     cd overlay/usr/local/lib/obuntu && python3 -m unittest -q ai.managed_tests
 """

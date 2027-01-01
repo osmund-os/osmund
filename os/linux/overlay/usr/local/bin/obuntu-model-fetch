@@ -15,7 +15,7 @@
 #   obuntu-model-fetch <model> --remove           remove an installed model
 #   obuntu-model-fetch list                       report installation status and sizes for all models
 #
-# As root it installs for everyone (/usr/share/obuntu/models), otherwise just for you
+# As root it installs for everyone (/usr/share/osmund/models), otherwise just for you
 # (~/.local/share/obuntu/models). Every network download is checked against a pinned SHA-256
 # before anything is unpacked.
 set -euo pipefail
@@ -48,7 +48,7 @@ Training data and its licences are listed in the model card at the address above
 
 die() { echo "obuntu-model-fetch: $*" >&2; exit 1; }
 
-sys_root() { echo "${OBUNTU_SYSTEM_MODELS_DIR:-/usr/share/obuntu/models}"; }
+sys_root() { echo "${OBUNTU_SYSTEM_MODELS_DIR:-/usr/share/osmund/models}"; }
 user_root() { echo "${XDG_DATA_HOME:-$HOME/.local/share}/obuntu/models"; }
 
 dest_root() {

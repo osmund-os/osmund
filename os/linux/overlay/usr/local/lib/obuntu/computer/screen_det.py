@@ -10,7 +10,7 @@ Pillow) are installed, and OBUNTU_SCREEN_DET is not "off". Anything missing or f
 [] and Pilot carries on exactly as before. The screenshot never leaves the computer.
 
 Model lookup: $OBUNTU_SCREEN_DET (a .onnx path), ~/.local/share/obuntu/models/screen/,
-/usr/share/obuntu/models/screen/, ~/obuntu-models/screen/ (where a local training run exports it).
+/usr/share/osmund/models/screen/, ~/obuntu-models/screen/ (where a local training run exports it).
 """
 from __future__ import annotations
 
@@ -53,7 +53,7 @@ def model_paths() -> list[pathlib.Path]:
         p_xdg = pathlib.Path(xdg).expanduser() / "obuntu/models/screen" / MODEL_NAME
         if p_xdg not in out:
             out.append(p_xdg)
-    sys_dir = pathlib.Path(os.environ.get("OBUNTU_SYSTEM_MODELS_DIR", "/usr/share/obuntu/models"))
+    sys_dir = pathlib.Path(os.environ.get("OBUNTU_SYSTEM_MODELS_DIR", "/usr/share/osmund/models"))
     for p in (home / ".local/share/obuntu/models/screen" / MODEL_NAME,
               sys_dir / "screen" / MODEL_NAME,
               home / "obuntu-models/screen" / MODEL_NAME):

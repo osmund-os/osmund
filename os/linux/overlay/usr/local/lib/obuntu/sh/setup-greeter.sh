@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 # Configure greetd for the OSmund graphical login (obuntu-greeter, tuigreet fallback)
 # and optional straight-to-desktop auto-login for LUKS2-encrypted single-user machines.
-#   setup-greeter.sh                    install /usr/share/obuntu/greetd/config.toml
+#   setup-greeter.sh                    install /usr/share/osmund/greetd/config.toml
 #   setup-greeter.sh --upgrade          only replace a config that Obuntu/OSmund itself wrote
 #   setup-greeter.sh --autologin <user> enable straight-to-desktop initial_session for <user>
 #   setup-greeter.sh --no-autologin     disable initial_session auto-login (restore greeter prompt)
 set -uo pipefail
 MODE="${1:-install}"
-SRC="${OSMUND_GREETD_SRC:-/usr/share/obuntu/greetd/config.toml}"
+SRC="${OSMUND_GREETD_SRC:-/usr/share/osmund/greetd/config.toml}"
 DST="${OSMUND_GREETD_DST:-/etc/greetd/config.toml}"
 
 mkdir -p "$(dirname "$DST")"
