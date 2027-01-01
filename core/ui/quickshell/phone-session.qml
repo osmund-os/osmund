@@ -283,7 +283,8 @@ ShellRoot {
             return JSON.stringify({
                 locked: root.locked, panel: root.shownPanel, page: root.panel === "settings" ? settingsPanel.page : "",
                 app: a ? a.id : 0, app_name: a ? String(a.title || a.app) : "", sheet: root.sheetShown, covers: root.covers(),
-                busy: root.callPhase === "incoming" ? "ringing" : root.callPhase !== "" ? "call" : root.ringing ? "ring" : ""
+                busy: root.callPhase === "incoming" ? "ringing" : root.callPhase !== "" ? "call" : root.ringing ? "ring" : "",
+                listens: typist.talk !== null
             });
         }
         function apps(): string { return JSON.stringify(home.allAppsList.map(a => ({ id: String(a.id), name: String(a.name) }))); }
@@ -414,6 +415,9 @@ ShellRoot {
     readonly property bool ownPage: root.shownPanel !== "" || root.assistOpen
     onOwnPageChanged: if (!root.ownPage) typist.send({ op: "away" })
     onKeysShownChanged: if (!root.keysShown && !typist.local) typist.hush()
+    // The assistant looks for itself too, but this is sooner
+    readonly property bool noVoice: root.callPhase !== "" || root.ringing || typist.talk !== null
+    onNoVoiceChanged: if (root.noVoice) helper.hush()
     KeyLink {
         id: typist
         busy: root.locked || root.dark || root.callPhase !== ""
@@ -556,7 +560,10 @@ ShellRoot {
                 root.screenOff = b.screen_off === true;
                 if (first) return;
                 // The power button while it rings: quiet. After that it darkens the screen as always
-                if (b.event === "power") { if (link.phase === "incoming") link.silence(); else { root.litForCall = false; if (root.ringing) bells.hush(); } }
+                if (b.event === "power") {
+                    helper.hush();
+                    if (link.phase === "incoming") link.silence(); else { root.litForCall = false; if (root.ringing) bells.hush(); }
+                }
                 root.hudOpens = "";
                 if (b.event === "volume") {
                     if (b.name === "ringing") return;

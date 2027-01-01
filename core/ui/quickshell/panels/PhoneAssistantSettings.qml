@@ -177,6 +177,14 @@ Item {
             ObButton { semanticId: "assistant-speech-computer"; visible: page.now.speech === "computer"; height: Theme.controlH; text: "Address"; onClicked: page.edit("speech_computer") }
             Words { visible: !page.assist || page.assist.engines.length === 0; text: "No engine is installed on this phone." }
 
+            Head { visible: page.assist && page.assist.voices.length > 0; text: "Spoken answers" }
+            PhoneSwitch { objectName: "assistant-aloud"; visible: page.assist && page.assist.voices.length > 0; label: "Say short answers aloud"; checked: page.now.aloud === true; onToggled: page.set("aloud", page.now.aloud !== true) }
+            Repeater {
+                model: page.assist && page.now.aloud === true ? page.assist.voices : []
+                delegate: Pick { required property string modelData; required property int index; key: "voice-" + modelData; name: modelData.charAt(0).toUpperCase() + modelData.slice(1); sub: "Made on this phone, with no network"; on: page.now.voice === modelData || page.now.voice === "" && index === 0; onPicked: page.set("voice", modelData) }
+            }
+            Words { visible: page.now.aloud === true; text: "Anyone near you can hear it. It stays quiet in Silent, in a call, while something rings and while the microphone listens. Touch the screen anywhere to stop it. Of a long answer only the beginning is said." }
+
             Head { text: "Always" }
             Words { text: "It asks before it calls, texts, types, or taps anything that could change something. It never calls emergency numbers, never reads what is in a password box, and never types in one that is marked as such. While the phone is locked it only silences the phone and sets alarms and timers. It listens only while you ask it to." }
 
