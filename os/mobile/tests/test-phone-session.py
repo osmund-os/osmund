@@ -84,9 +84,16 @@ def test_joined_network_is_marked():
 def test_session_files():
     qml = (REPO / "core/ui/quickshell/phone-session.qml").read_text()
     conf = (OVERLAY / "etc/osmund/mobile/compositor.conf").read_text()
+    wm_conf = (OVERLAY / "etc/osmund/mobile/osmund-wm.conf").read_text()
+    session_sh = (OVERLAY / "usr/lib/osmund/mobile-phone-session").read_text()
     assert "phone-session.qml" in conf
+    assert "phone-session.qml" in wm_conf
+    assert "osmund-wm ctl dispatch exit" in wm_conf
+    assert "/usr/local/bin/osmund-wm" in session_sh and "--run-exec-once" in session_sh
+    assert '["osmund-wm", "ctl", "dispatch", "dpms", "on"]' in qml
+    assert '["osmund-wm", "ctl", "dispatch", "dpms", "off"]' in qml
     assert 'property bool locked: Quickshell.env("OSMUND_PHONE_VIEW") !== "home"' in qml, "must start locked"
-    for helper in set(re.findall(r"/usr/lib/osmund/([a-z-]+)", qml + conf)):
+    for helper in set(re.findall(r"/usr/lib/osmund/([a-z-]+)", qml + conf + wm_conf)):
         f = OVERLAY / "usr/lib/osmund" / helper
         assert f.is_file() and f.stat().st_mode & 0o111, f"{helper} is missing or not executable"
     unit = (OVERLAY / "etc/systemd/system/osmund-phone.service").read_text()

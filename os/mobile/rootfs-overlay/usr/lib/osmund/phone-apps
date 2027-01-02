@@ -30,6 +30,8 @@ RUNTIME = pathlib.Path(os.environ.get("XDG_RUNTIME_DIR", "/run/osmund-phone"))
 LIST = RUNTIME / "apps.json"
 SHOTS = RUNTIME / "shots"
 HOME_WS = "home"
+HYPR_HOME_WS = "1"
+HYPR_APP_SLOTS = [str(i) for i in range(2, 11)]
 GRACE = 8.0           # seconds an app has to finish up after it leaves the screen
 DARK_GRACE = 30.0     # the same for the app in front when the screen goes dark: it is often lit again at once
 ALWAYS_GRACE = 2.0    # and for one that is always frozen: time to save what was typed
@@ -67,6 +69,81 @@ def is_terminal(app):
             break
         _terminals[app] = found
     return _terminals[app]
+
+
+def find_hypr_dir():
+    """Directory holding osmund-wm's .socket.sock and .socket2.sock, or None."""
+    sig = os.environ.get("HYPRLAND_INSTANCE_SIGNATURE", "").strip()
+    if sig:
+        p = RUNTIME / "hypr" / sig
+        if (p / ".socket.sock").exists():
+            return p
+    hypr_root = RUNTIME / "hypr"
+    if hypr_root.is_dir():
+        dirs = sorted(
+            (d for d in hypr_root.iterdir() if (d / ".socket.sock").exists()),
+            key=lambda d: d.stat().st_mtime,
+            reverse=True,
+        )
+        if dirs:
+            return dirs[0]
+    return None
+
+
+def use_osmund_wm():
+    """Prefer osmund-wm whenever HYPRLAND_INSTANCE_SIGNATURE is set or its socket exists without SWAYSOCK."""
+    if os.environ.get("HYPRLAND_INSTANCE_SIGNATURE"):
+        return True
+    if os.environ.get("SWAYSOCK"):
+        return False
+    return find_hypr_dir() is not None
+
+
+class OsmundWm:
+    """IPC client for osmund-wm (.socket.sock and .socket2.sock)."""
+
+    def __init__(self):
+        base = find_hypr_dir()
+        if base is None:
+            raise ConnectionError("osmund-wm socket not found")
+        self.sock1 = str(base / ".socket.sock")
+        self.sock2 = str(base / ".socket2.sock")
+
+    def raw(self, command):
+        with socket.socket(socket.AF_UNIX) as s:
+            s.connect(self.sock1)
+            s.sendall(command.encode())
+            chunks = []
+            while True:
+                part = s.recv(65536)
+                if not part:
+                    break
+                chunks.append(part)
+            return b"".join(chunks).decode(errors="replace")
+
+    def ask_json(self, command):
+        text = self.raw(command).strip()
+        return json.loads(text) if text else {}
+
+    def do(self, command):
+        return self.raw(f"dispatch {command}")
+
+    def clients(self):
+        data = self.ask_json("j/clients")
+        return data if isinstance(data, list) else []
+
+    def active_window(self):
+        data = self.ask_json("j/activewindow")
+        return data if isinstance(data, dict) else {}
+
+    def active_workspace(self):
+        data = self.ask_json("j/activeworkspace")
+        return data if isinstance(data, dict) else {}
+
+    def open_events(self):
+        s = socket.socket(socket.AF_UNIX)
+        s.connect(self.sock2)
+        return s
 
 
 class Sway:
@@ -263,16 +340,37 @@ class Freezer:
 
 class Apps:
     def __init__(self):
-        self.sway = Sway()
+        self.hypr = OsmundWm() if use_osmund_wm() else None
+        self.sway = None if self.hypr else Sway()
         self.freezer = Freezer()
         self.apps = {}          # pid -> what is known about it
-        self.current = HOME_WS
+        self.current = HYPR_HOME_WS if self.hypr else HOME_WS
+        self.active_pid = None
         self.dark = False
         self.leftover = None    # when to look again for the group of a closed app
         SHOTS.mkdir(exist_ok=True)
 
+    def _alloc_ws(self):
+        used = {a.get("ws") for a in self.apps.values()}
+        for slot in HYPR_APP_SLOTS:
+            if slot not in used:
+                return slot
+        return HYPR_APP_SLOTS[-1]
+
+    def _is_front(self, pid, a):
+        if self.hypr:
+            if self.current != a.get("ws"):
+                return False
+            if self.active_pid is not None and sum(1 for x in self.apps.values() if x.get("ws") == self.current) > 1:
+                return pid == self.active_pid
+            return True
+        return self.current == f"app-{pid}"
+
     def look(self):
         """Match the list to what is really open."""
+        if self.hypr:
+            self._look_hypr()
+            return
         open_now = {}
         for w, ws in windows(self.sway.ask(4)):
             open_now.setdefault(w["pid"], []).append((w, ws))
@@ -283,7 +381,7 @@ class Apps:
             place = f"app-{pid}"
             if pid not in self.apps:
                 self.freezer.adopt(pid)
-                self.apps[pid] = {"frozen": False, "left": None, "why": "", "order": time.time()}
+                self.apps[pid] = {"frozen": False, "left": None, "why": "", "order": time.time(), "ws": place}
                 for w, _ in wins:
                     self.sway.do(f'[con_id={w["id"]}] move container to workspace "{place}"')
                 self.sway.do(f'workspace "{place}"')
@@ -301,16 +399,54 @@ class Apps:
                 self.enter(ws["name"])
         self.tell()
 
+    def _look_hypr(self):
+        open_now = {}
+        for w in self.hypr.clients():
+            pid = w.get("pid")
+            if not pid:
+                continue
+            ws_id = str((w.get("workspace") or {}).get("id", 1))
+            open_now.setdefault(pid, []).append((w, ws_id))
+        for pid in set(self.apps) - set(open_now):
+            (SHOTS / f"{pid}.png").unlink(missing_ok=True)
+            del self.apps[pid]
+        for pid, wins in open_now.items():
+            if pid not in self.apps:
+                place = self._alloc_ws()
+                self.freezer.adopt(pid)
+                self.apps[pid] = {"frozen": False, "left": None, "why": "", "order": time.time(), "ws": place}
+                for w, ws_id in wins:
+                    if ws_id != place:
+                        self.hypr.do(f"focuswindow address:{w['address']}")
+                        self.hypr.do(f"movetoworkspace {place}")
+                self.hypr.do(f"workspace {place}")
+            else:
+                place = self.apps[pid]["ws"]
+                for w, ws_id in wins:
+                    if ws_id != place:
+                        self.hypr.do(f"focuswindow address:{w['address']}")
+                        self.hypr.do(f"movetoworkspacesilent {place}")
+            main = wins[0][0]
+            app_id = main.get("class") or main.get("initialClass") or ""
+            self.freezer.names[pid] = app_id
+            self.apps[pid].update(app=app_id, title=called(pid, main.get("title") or ""), win=main.get("address") or main.get("id"))
+        self.leftover = time.time() + 3 if self.freezer.tidy(set(self.apps)) else None
+        aw = self.hypr.active_window()
+        self.active_pid = aw.get("pid") or None
+        aws = self.hypr.active_workspace()
+        self.enter(str(aws.get("id", HYPR_HOME_WS)))
+        self.tell()
+
     def enter(self, name):
+        self.current = name
         for pid, a in self.apps.items():
-            if f"app-{pid}" == name and not self.dark:
+            if self._is_front(pid, a) and not self.dark:
                 a.update(left=None, order=time.time(), why="", wait=None, seen=None)
                 if a["frozen"]:
                     self.freezer.set(pid, False)
                     a["frozen"] = False
             elif a["left"] is None and not a["frozen"]:
                 a.update(left=time.time(), wait=None, seen=None)
-        self.current = name
 
     def rest(self):
         """Freeze what has been out of sight long enough and isn't busy."""
@@ -337,7 +473,7 @@ class Apps:
             return a["wait"]
         if choice(a.get("app", "")) == "frozen":
             return ALWAYS_GRACE
-        return DARK_GRACE if self.current == f"app-{pid}" else GRACE
+        return DARK_GRACE if self._is_front(pid, a) else GRACE
 
     def reason(self, pid, a, now):
         """Why it goes on running, or ''."""
@@ -366,7 +502,7 @@ class Apps:
         a = self.apps[pid]
         if a["frozen"]:
             self.freezer.set(pid, False)
-        seen = self.current == f"app-{pid}" and not self.dark
+        seen = self._is_front(pid, a) and not self.dark
         a.update(frozen=False, why="", wait=None, seen=None, left=None if seen else time.time())
 
     def hear(self, words):
@@ -391,7 +527,7 @@ class Apps:
     def tell(self):
         rows = [{"id": pid, "app": a.get("app", ""), "title": a.get("title", ""), "frozen": a["frozen"], "busy": a["why"],
                  "terminal": is_terminal(a.get("app", "")), "claude": runs_claude(pid, a.get("app", "")),
-                 "front": self.current == f"app-{pid}", "shot": str(SHOTS / f"{pid}.png") if (SHOTS / f"{pid}.png").exists() else ""}
+                 "front": self._is_front(pid, a), "shot": str(SHOTS / f"{pid}.png") if (SHOTS / f"{pid}.png").exists() else ""}
                 for pid, a in sorted(self.apps.items(), key=lambda kv: -kv[1]["order"])]
         text = json.dumps({"apps": rows, "at": int(time.time() * 1000)}) + "\n"
         # Swapped in whole, so the shell never reads half a list
@@ -400,12 +536,15 @@ class Apps:
         os.replace(tmp, LIST)
 
     def run(self):
-        events = Sway()
-        events.ask(2, json.dumps(["window", "workspace"]))
         LINE.unlink(missing_ok=True)
         line = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
         line.bind(str(LINE))
         signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+        if self.hypr:
+            self._run_hypr(line)
+            return
+        events = Sway()
+        events.ask(2, json.dumps(["window", "workspace"]))
         self.look()
         try:
             while True:
@@ -429,6 +568,45 @@ class Apps:
             for pid in self.apps:
                 self.freezer.set(pid, False)
 
+    def _run_hypr(self, line):
+        ev_sock = self.hypr.open_events()
+        buf = b""
+        self.look()
+        try:
+            while True:
+                wait = self.next_look()
+                ready, _, _ = select.select([ev_sock, line], [], [], wait)
+                if line in ready:
+                    self.hear(line.recv(200).decode(errors="replace").strip())
+                if ev_sock in ready:
+                    chunk = ev_sock.recv(4096)
+                    if not chunk:
+                        raise EOFError
+                    buf += chunk
+                    need_look = False
+                    need_ws = False
+                    while b"\n" in buf:
+                        raw_line, buf = buf.split(b"\n", 1)
+                        text = raw_line.decode(errors="replace").strip()
+                        evt, _, _data = text.partition(">>")
+                        if evt in ("openwindow", "closewindow", "windowtitle", "windowtitlev2", "movewindow", "movewindowv2"):
+                            need_look = True
+                        elif evt in ("workspace", "workspacev2", "activewindow", "activewindowv2"):
+                            need_ws = True
+                    if need_look:
+                        self.look()
+                    elif need_ws:
+                        aw = self.hypr.active_window()
+                        self.active_pid = aw.get("pid") or None
+                        aws = self.hypr.active_workspace()
+                        self.enter(str(aws.get("id", HYPR_HOME_WS)))
+                        self.tell()
+                self.rest()
+        finally:
+            ev_sock.close()
+            for pid in self.apps:
+                self.freezer.set(pid, False)
+
 
 def thaw(pid):
     Freezer().set(pid, False)
@@ -443,16 +621,29 @@ def say(words):
         pass
 
 
+def _save_picture(pid):
+    SHOTS.mkdir(exist_ok=True)
+    out = SHOTS / f"{pid}.png"
+    tmp = out.with_suffix(".new")
+    r = subprocess.run(["grim", "-t", "png", "-l", "1", "-s", "0.5", "-g", "0,44 480x944", str(tmp)], capture_output=True)
+    if r.returncode == 0:
+        os.replace(tmp, out)
+
+
 def keep_picture(sway):
     """A small picture of the app being left, for the switcher."""
     for ws in sway.ask(1):
         if ws.get("focused") and ws["name"].startswith("app-"):
-            SHOTS.mkdir(exist_ok=True)
-            out = SHOTS / f"{ws['name'][4:]}.png"
-            tmp = out.with_suffix(".new")
-            r = subprocess.run(["grim", "-t", "png", "-l", "1", "-s", "0.5", "-g", "0,44 480x944", str(tmp)], capture_output=True)
-            if r.returncode == 0:
-                os.replace(tmp, out)
+            _save_picture(ws["name"][4:])
+
+
+def keep_picture_hypr(wm):
+    """A small picture of the active app under osmund-wm, for the switcher."""
+    aw = wm.active_window()
+    pid = aw.get("pid")
+    ws_id = str((aw.get("workspace") or {}).get("id", HYPR_HOME_WS))
+    if pid and ws_id != HYPR_HOME_WS:
+        _save_picture(pid)
 
 
 def main():
@@ -463,6 +654,33 @@ def main():
     if what in ("dark", "light", "choices") or (what == "wake" and len(sys.argv) == 3):
         say(" ".join(sys.argv[1:]))
         return 0
+    if use_osmund_wm():
+        wm = OsmundWm()
+        if what in ("show", "close") and len(sys.argv) == 3 and sys.argv[2].isdigit():
+            pid = int(sys.argv[2])
+            thaw(pid)              # a frozen app can neither draw nor close
+            if what == "show":
+                wm.do(f"focuswindow pid:{pid}")
+            else:
+                wm.do(f"closewindow pid:{pid}")
+            return 0
+        if what == "home":
+            keep_picture_hypr(wm)
+            wm.do(f"workspace {HYPR_HOME_WS}")
+            return 0
+        if what == "picture":
+            keep_picture_hypr(wm)
+            return 0
+        if what == "back":
+            aw = wm.active_window()
+            if aw.get("class") in ("firefox", "org.mozilla.firefox"):
+                subprocess.run(["wtype", "-M", "alt", "-k", "Left", "-m", "alt"], check=False)
+            else:
+                keep_picture_hypr(wm)
+                wm.do(f"workspace {HYPR_HOME_WS}")
+            return 0
+        print(__doc__.split("\n\n")[1], file=sys.stderr)
+        return 2
     sway = Sway()
     if what in ("show", "close") and len(sys.argv) == 3 and sys.argv[2].isdigit():
         pid = int(sys.argv[2])

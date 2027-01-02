@@ -72,13 +72,36 @@ export LIBSEAT_BACKEND=seatd MOZ_ENABLE_WAYLAND=1 QT_QPA_PLATFORM=wayland
 case "$W" in ""|*[!0-9]*) W=1440 ;; esac
 SCALE="${OSMUND_FB_SCALE:-$(( (W + 240) / 480 ))}"
 [ "$SCALE" -ge 1 ] || SCALE=1
-CONF="$XDG_RUNTIME_DIR/compositor.conf"
-{ echo "output * scale $SCALE"; sed 's#^exec #exec /usr/lib/osmund/app-env #' /etc/osmund/mobile/compositor.conf; } > "$CONF"
 
 cd "$HOME"
 # Drawing and touch stay on the faster cores: the small ones make every tap feel late
 FAST="$(cat /sys/devices/system/cpu/cpufreq/policy*/related_cpus 2>/dev/null | sed 1d | tr '\n ' ',,' | sed 's/,,*/,/g; s/,$//')"
 [ -n "$FAST" ] && taskset -pc "$FAST" $$ >/dev/null 2>&1 || true
+
+# Prefer osmund-wm when installed; keep sway only as a fallback when osmund-wm is absent.
+OSMUND_WM="${OSMUND_WM:-}"
+if [ -z "$OSMUND_WM" ]; then
+  if [ -x /usr/local/bin/osmund-wm ]; then
+    OSMUND_WM=/usr/local/bin/osmund-wm
+  elif command -v osmund-wm >/dev/null 2>&1; then
+    OSMUND_WM="$(command -v osmund-wm)"
+  fi
+fi
+
 # Apps, sound and notifications find each other over a session bus
+if [ -n "$OSMUND_WM" ] && [ -r /etc/osmund/mobile/osmund-wm.conf ]; then
+  CONF="$XDG_RUNTIME_DIR/osmund-wm.conf"
+  {
+    echo "monitor = , preferred, 0x0, $SCALE"
+    sed 's#^exec-once = #exec-once = /usr/lib/osmund/app-env #' /etc/osmund/mobile/osmund-wm.conf
+  } > "$CONF"
+  if [ -n "$GPU" ]; then
+    exec dbus-run-session -- "$GPU" "$OSMUND_WM" --backend drm --config "$CONF" --scale "$SCALE" --renderer auto --run-exec-once
+  fi
+  exec dbus-run-session -- "$OSMUND_WM" --backend drm --config "$CONF" --scale "$SCALE" --renderer software --run-exec-once
+fi
+
+CONF="$XDG_RUNTIME_DIR/compositor.conf"
+{ echo "output * scale $SCALE"; sed 's#^exec #exec /usr/lib/osmund/app-env #' /etc/osmund/mobile/compositor.conf; } > "$CONF"
 if [ -n "$GPU" ]; then exec dbus-run-session -- "$GPU" sway -c "$CONF"; fi
 exec dbus-run-session -- sway -c "$CONF"

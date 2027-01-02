@@ -422,7 +422,19 @@ ShellRoot {
     readonly property int pageLift: Math.max(0, DisplaySafeArea.skipBottom - Theme.phoneNavH)
 
     // app-env: the compositor may draw with the graphics chip, which apps mustn't inherit
-    function sway(cmd) { Quickshell.execDetached(["swaymsg", cmd.indexOf("exec ") === 0 ? "exec /usr/lib/osmund/app-env " + cmd.slice(5) : cmd]); }
+    readonly property bool usingOsmundWm: Quickshell.env("HYPRLAND_INSTANCE_SIGNATURE") !== ""
+    function sway(cmd) {
+        if (root.usingOsmundWm) {
+            if (cmd.indexOf("exec ") === 0)
+                Quickshell.execDetached(["osmund-wm", "ctl", "dispatch", "exec", "/usr/lib/osmund/app-env " + cmd.slice(5)]);
+            else if (cmd === "output * power on")
+                Quickshell.execDetached(["osmund-wm", "ctl", "dispatch", "dpms", "on"]);
+            else if (cmd === "output * power off")
+                Quickshell.execDetached(["osmund-wm", "ctl", "dispatch", "dpms", "off"]);
+            return;
+        }
+        Quickshell.execDetached(["swaymsg", cmd.indexOf("exec ") === 0 ? "exec /usr/lib/osmund/app-env " + cmd.slice(5) : cmd]);
+    }
     function apps(what) { Quickshell.execDetached(["/usr/lib/osmund/phone-apps"].concat(what)); }
     // ---- The keyboard under apps. It comes when a program asks for typing, and goes when it stops
     property bool keysWanted: false
