@@ -388,6 +388,8 @@ def classify(rel: str) -> str | None:
         "usr/local/lib/obuntu/sh/session-env.sh",
         "usr/local/lib/obuntu/sh/setup-greeter.sh",
         "usr/lib/tmpfiles.d/obuntu-greeter.conf",
+        "etc/pam.d/obuntu-lock",
+        "usr/lib/tmpfiles.d/obuntu-lock.conf",
         "usr/local/lib/obuntu/sh/network-handover.sh",
         "usr/share/applications/obuntu-appimage-handler.desktop",
         "usr/share/applications/obuntu-deb-install.desktop",
@@ -403,6 +405,7 @@ def classify(rel: str) -> str | None:
         "usr/local/bin/obuntu-dock",
         "usr/local/bin/obuntu-spacedock",
         "usr/local/bin/obuntu-window",
+        "usr/local/bin/obuntu-close",
         "etc/systemd/user/obuntu-window-gestures.service",
         "usr/local/bin/obuntu-expose",
         "etc/systemd/user/obuntu-tailscale-places.service",
@@ -492,7 +495,14 @@ if [ "$1" = "configure" ]; then
   if [ -x /usr/local/lib/obuntu/sh/migrate-apt-domain.sh ]; then
     /usr/local/lib/obuntu/sh/migrate-apt-domain.sh || true
   fi
-""" + enable_units_sh("obuntu-hardware-tune.service", "obuntu-monitor.timer", "obuntu-cooling.service", "obuntu-fail2ban-ssh.path", "osmund-cleanup.timer") + """  if command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ]; then
+  # /tmp lives here from the next start (tmp.mount.d/obuntu.conf)
+  mkdir -p /var/obuntu-tmp && chmod 1777 /var/obuntu-tmp
+  # Without a network disk, open-iscsi only holds up the sign-in screen (obuntu-iscsi.path brings it back when needed)
+  if [ -z "$(ls -A /var/lib/iscsi/nodes 2>/dev/null)" ] && [ -z "$(ls -A /sys/class/iscsi_session 2>/dev/null)" ]; then
+    systemctl disable open-iscsi.service >/dev/null 2>&1 || true
+  fi
+""" + enable_units_sh("obuntu-hardware-tune.service", "obuntu-monitor.timer", "obuntu-cooling.service", "obuntu-fail2ban-ssh.path", "osmund-cleanup.timer", "obuntu-iscsi.path") + """  if command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ]; then
+    systemctl start obuntu-iscsi.path 2>/dev/null || true
     if systemctl is-active --quiet power-profiles-daemon.service && [ "$(tr '\\0' ' ' < "/proc/$(systemctl show -p MainPID --value power-profiles-daemon.service)/cmdline" 2>/dev/null)" = "/usr/libexec/power-profiles-daemon " ]; then
       systemctl daemon-reload 2>/dev/null || true
       systemctl restart power-profiles-daemon.service 2>/dev/null || true
@@ -523,6 +533,7 @@ exit 0
         "postinst": """#!/bin/sh
 set -e
 if [ "$1" = "configure" ]; then
+  systemd-tmpfiles --create /usr/lib/tmpfiles.d/obuntu-lock.conf 2>/dev/null || true
   fc-cache -f /usr/local/share/fonts 2>/dev/null || true
   update-mime-database /usr/share/mime 2>/dev/null || true
   update-desktop-database /usr/share/applications 2>/dev/null || true
