@@ -36,6 +36,7 @@ const XDG_TOPLEVEL_SET_TITLE: u16 = 2;
 const XDG_TOPLEVEL_SET_APP_ID: u16 = 3;
 const WL_SEAT_GET_POINTER: u16 = 0;
 const WL_SEAT_GET_KEYBOARD: u16 = 1;
+const WL_SEAT_GET_TOUCH: u16 = 2;
 const WP_VIEWPORTER_DESTROY: u16 = 0;
 const WP_VIEWPORTER_GET_VIEWPORT: u16 = 1;
 const WP_VIEWPORT_DESTROY: u16 = 0;
@@ -281,6 +282,14 @@ pub fn wayland_socket_path() -> Option<PathBuf> {
     Some(PathBuf::from(runtime_dir).join(display))
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TouchPhase {
+    Down,
+    Move,
+    Up,
+    Cancel,
+}
+
 #[derive(Debug, Clone)]
 pub enum NativeWindowEvent {
     Configure { width: u32, height: u32 },
@@ -292,6 +301,8 @@ pub enum NativeWindowEvent {
     Key { keycode: u32, pressed: bool },
     /// XKB modifier masks (`depressed`: bit 0 = Shift, bit 2 = Ctrl, bit 3 = Alt; `locked`: bit 1 = CapsLock).
     KeyModifiers { depressed: u32, latched: u32, locked: u32 },
+    /// Mobile / touchscreen `wl_touch` event in surface-local physical pixels.
+    Touch { id: i32, x: i32, y: i32, phase: TouchPhase },
 }
 
 /// Wire protocol message encoder.
@@ -514,6 +525,7 @@ pub struct NativeWaylandWindow {
     xdg_toplevel_id: u32,
     pointer_id: u32,
     keyboard_id: u32,
+    touch_id: u32,
     shm_pool_id: u32,
     buffer_id: u32,
     shm: Option<ShmBuffer>,
@@ -550,6 +562,7 @@ impl NativeWaylandWindow {
             xdg_toplevel_id: 0,
             pointer_id: 0,
             keyboard_id: 0,
+            touch_id: 0,
             shm_pool_id: 0,
             buffer_id: 0,
             shm: None,
@@ -896,6 +909,69 @@ impl NativeWaylandWindow {
                     latched,
                     locked,
                 });
+            } else if obj == self.seat_id && op == 0 && payload.len() >= 4 {
+                // wl_seat::capabilities(caps): bit 2 (4) = WL_SEAT_CAPABILITY_TOUCH
+                let caps = u32::from_le_bytes(payload[0..4].try_into().unwrap());
+                if (caps & 4) != 0 && self.touch_id == 0 {
+                    let tid = self.alloc_id();
+                    let mut gt = WireEnc::new(self.seat_id, WL_SEAT_GET_TOUCH);
+                    gt.u32(tid);
+                    if self.send(&gt.finish()).is_ok() {
+                        self.touch_id = tid;
+                    }
+                }
+            } else if self.touch_id != 0 && obj == self.touch_id {
+                let scale = self.scale_milli.max(1000) as i64;
+                match op {
+                    0 if payload.len() >= 24 => {
+                        // wl_touch::down(serial, time, surface, id, x_fixed, y_fixed)
+                        let id = i32::from_le_bytes(payload[12..16].try_into().unwrap());
+                        let fx = i32::from_le_bytes(payload[16..20].try_into().unwrap());
+                        let fy = i32::from_le_bytes(payload[20..24].try_into().unwrap());
+                        let sx = (((fx as i64) * scale) / (256 * 1000)) as i32;
+                        let sy = (((fy as i64) * scale) / (256 * 1000)) as i32;
+                        self.events.push_back(NativeWindowEvent::Touch {
+                            id,
+                            x: sx,
+                            y: sy,
+                            phase: TouchPhase::Down,
+                        });
+                    }
+                    1 if payload.len() >= 12 => {
+                        // wl_touch::up(serial, time, id)
+                        let id = i32::from_le_bytes(payload[8..12].try_into().unwrap());
+                        self.events.push_back(NativeWindowEvent::Touch {
+                            id,
+                            x: 0,
+                            y: 0,
+                            phase: TouchPhase::Up,
+                        });
+                    }
+                    2 if payload.len() >= 16 => {
+                        // wl_touch::motion(time, id, x_fixed, y_fixed)
+                        let id = i32::from_le_bytes(payload[4..8].try_into().unwrap());
+                        let fx = i32::from_le_bytes(payload[8..12].try_into().unwrap());
+                        let fy = i32::from_le_bytes(payload[12..16].try_into().unwrap());
+                        let sx = (((fx as i64) * scale) / (256 * 1000)) as i32;
+                        let sy = (((fy as i64) * scale) / (256 * 1000)) as i32;
+                        self.events.push_back(NativeWindowEvent::Touch {
+                            id,
+                            x: sx,
+                            y: sy,
+                            phase: TouchPhase::Move,
+                        });
+                    }
+                    4 => {
+                        // wl_touch::cancel()
+                        self.events.push_back(NativeWindowEvent::Touch {
+                            id: -1,
+                            x: 0,
+                            y: 0,
+                            phase: TouchPhase::Cancel,
+                        });
+                    }
+                    _ => {}
+                }
             }
         }
     }

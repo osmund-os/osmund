@@ -12,7 +12,9 @@ pub mod winrt;
 mod __win_abi_impl {
 use crate::{gui_ext, osmund_theme, winrt};
 use obuntu_win_ntdll::{RtlAllocateHeap, RtlFreeHeap, RtlReAllocateHeap};
-use obuntu_win_platform::host_window::{rasterize_text, NativeWaylandWindow, NativeWindowEvent};
+use obuntu_win_platform::host_window::{
+    rasterize_text, NativeWaylandWindow, NativeWindowEvent, TouchPhase,
+};
 use obuntu_win_runtime::apiset::SymbolRegistry;
 use obuntu_win_runtime::vfs::{read_cstr, read_utf16z, write_utf16z};
 use obuntu_win_runtime::WinRuntime;
@@ -3014,6 +3016,71 @@ fn translate_native_event(g: &mut GuiState, hwnd: usize, ev: NativeWindowEvent, 
                 }
             }
         }
+        NativeWindowEvent::Touch { id, x, y, phase } => {
+            const WM_POINTERUPDATE: u32 = 0x0245;
+            const WM_POINTERDOWN: u32 = 0x0246;
+            const WM_POINTERUP: u32 = 0x0247;
+            let (px, py) = if matches!(phase, TouchPhase::Up | TouchPhase::Cancel) {
+                g.cursor_pos
+            } else {
+                g.cursor_pos = (x, y);
+                (x, y)
+            };
+            let (target, lx, ly) = hit_test_descendant(g, hwnd, px, py);
+            let lp_screen = (((py as u16) as usize) << 16 | ((px as u16) as usize)) as isize;
+            let lp_local = (((ly as u16) as usize) << 16 | ((lx as u16) as usize)) as isize;
+            let pointer_id = ((id.max(0) as u16).wrapping_add(1)) as usize;
+            let ptr_msg = match phase {
+                TouchPhase::Down => WM_POINTERDOWN,
+                TouchPhase::Move => WM_POINTERUPDATE,
+                TouchPhase::Up | TouchPhase::Cancel => WM_POINTERUP,
+            };
+            out.push(Msg {
+                hwnd: target,
+                message: ptr_msg,
+                wparam: pointer_id,
+                lparam: lp_screen,
+                pt: Point { x: px, y: py },
+                ..Default::default()
+            });
+            // Synthesize legacy mouse events for primary finger (id == 0) so all Win32 apps work on Mobile touch!
+            if id <= 0 {
+                match phase {
+                    TouchPhase::Down => {
+                        g.active_hwnd = hwnd;
+                        g.focused_hwnd = target;
+                        out.push(Msg {
+                            hwnd: target,
+                            message: WM_LBUTTONDOWN,
+                            wparam: 0x0001, // MK_LBUTTON
+                            lparam: lp_local,
+                            pt: Point { x: px, y: py },
+                            ..Default::default()
+                        });
+                    }
+                    TouchPhase::Move => {
+                        out.push(Msg {
+                            hwnd: target,
+                            message: WM_MOUSEMOVE,
+                            wparam: 0x0001,
+                            lparam: lp_local,
+                            pt: Point { x: px, y: py },
+                            ..Default::default()
+                        });
+                    }
+                    TouchPhase::Up | TouchPhase::Cancel => {
+                        out.push(Msg {
+                            hwnd: target,
+                            message: WM_LBUTTONUP,
+                            wparam: 0,
+                            lparam: lp_local,
+                            pt: Point { x: px, y: py },
+                            ..Default::default()
+                        });
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -5560,6 +5627,7 @@ mod tests {
 
     #[test]
     fn damage_region_coalesces_partial_invalidate_rect_and_flea_comdlg_returns_win_path() {
+        let _guard = GUI_TEST_LOCK.lock().unwrap();
         let cls: Vec<u16> = "OsmundDamageTest\0".encode_utf16().collect();
         let wc = WndClassW {
             style: 0,
@@ -5624,6 +5692,21 @@ mod tests {
         assert_eq!(ofn.n_file_offset, 19); // points to "report.pdf"
         assert_eq!(ofn.n_file_extension, 26); // points to "pdf"
         std::env::remove_var("OSMUND_WIN_DIALOG_FILE");
+
+        // Verify Mobile wl_touch -> WM_POINTERDOWN/WM_LBUTTONDOWN + WM_POINTERUP/WM_LBUTTONUP dispatch.
+        inject_native_event(top, NativeWindowEvent::Touch { id: 0, x: 42, y: 84, phase: TouchPhase::Down });
+        inject_native_event(top, NativeWindowEvent::Touch { id: 0, x: 50, y: 90, phase: TouchPhase::Move });
+        inject_native_event(top, NativeWindowEvent::Touch { id: 0, x: 0, y: 0, phase: TouchPhase::Up });
+        let mut saw_pdown = false;
+        let mut saw_ldown = false;
+        let mut saw_pup = false;
+        let mut m = Msg::default();
+        while PeekMessageW(&mut m, 0, 0, 0, 1) != 0 {
+            if m.message == 0x0246 { saw_pdown = true; }
+            if m.message == WM_LBUTTONDOWN { saw_ldown = true; }
+            if m.message == 0x0247 { saw_pup = true; }
+        }
+        assert!(saw_pdown && saw_ldown && saw_pup, "expected Mobile touch to emit WM_POINTER* and legacy WM_LBUTTON*");
 
         DestroyWindow(top);
     }
