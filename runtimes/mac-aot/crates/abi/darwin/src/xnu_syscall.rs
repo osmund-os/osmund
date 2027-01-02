@@ -14,7 +14,9 @@ use crate::sysctl::linux_to_darwin_errno;
 use obuntu_aot_arm64::context::{Arm64Context, NZCV_C};
 use obuntu_telemetry::global as telemetry;
 use std::ffi::{c_char, c_int, c_void};
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+#[cfg(target_arch = "x86_64")]
+use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicU32, Ordering};
 
 const DARWIN_ENOSYS: i64 = 78;
 const DARWIN_EIO: i64 = 5;
@@ -117,7 +119,7 @@ extern "C" {
     fn __errno_location() -> *mut c_int;
     #[cfg(target_arch = "x86_64")]
     fn prctl(option: c_int, a2: u64, a3: u64, a4: u64, a5: u64) -> c_int;
-    #[cfg(unix)]
+    #[cfg(any(unix, target_arch = "x86_64"))]
     pub(crate) fn sigaction(signum: c_int, act: *const LinuxSigaction, oldact: *mut LinuxSigaction) -> c_int;
     fn syscall(num: i64, ...) -> i64;
 }
@@ -1038,7 +1040,7 @@ pub(crate) fn darwin_to_linux_open_flags(df: c_int) -> c_int {
 
 // --- 7-instruction Linux seccomp-bpf filter + SIGSYS handler for raw x86_64 XNU syscalls ---
 
-#[cfg(unix)]
+#[cfg(any(unix, target_arch = "x86_64"))]
 #[repr(C)]
 pub(crate) struct LinuxSigaction {
     pub(crate) sa_handler: usize,
@@ -1048,7 +1050,7 @@ pub(crate) struct LinuxSigaction {
     pub(crate) sa_restorer: usize,
 }
 
-#[cfg(unix)]
+#[cfg(any(unix, target_arch = "x86_64"))]
 const _: () = assert!(std::mem::size_of::<LinuxSigaction>() == 152);
 
 #[cfg(target_arch = "x86_64")]
@@ -1068,6 +1070,7 @@ struct SockFprog {
     filter: *const SockFilter,
 }
 
+#[cfg(target_arch = "x86_64")]
 static SECCOMP_INSTALLED: AtomicBool = AtomicBool::new(false);
 
 #[cfg(target_arch = "x86_64")]
