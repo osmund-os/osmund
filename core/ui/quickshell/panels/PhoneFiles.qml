@@ -15,8 +15,26 @@ Rectangle {
     id: files
     objectName: "phone-files"
     Accessible.role: Accessible.Pane
-    Accessible.name: files.choosing ? files.choosing.title : "Files"
+    Accessible.name: files.choosing ? files.choosing.title : files.defaultTitle
     color: Theme.c.bg
+
+    // ---- Layout mode (osmund | finder | explorer | files | commander)
+    readonly property string layoutMode: Theme.fleaLayout || "osmund"
+    readonly property bool isFinder: files.layoutMode === "finder"
+    readonly property bool isExplorer: files.layoutMode === "explorer"
+    readonly property bool isFiles: files.layoutMode === "files"
+    readonly property bool isCommander: files.layoutMode === "commander"
+    readonly property string defaultTitle: files.isFinder ? "Finder"
+        : files.isExplorer ? "Explorer"
+        : files.isCommander ? "Commander"
+        : "Files"
+    readonly property string displayTitle: files.picking
+        ? (files.pickedCount === 0 ? "Select items" : files.pickedCount + " selected")
+        : (files.where.kind === "start" && !files.choosing ? files.defaultTitle : files.title)
+    readonly property string searchPlaceholder: files.isFinder ? "Search Finder"
+        : files.isExplorer ? "Search Explorer"
+        : files.isCommander ? "Filter or search files"
+        : "Search files"
     property string service: "files"   // a chooser needs one of its own, such as "chooser"
     property var choosing: null
     signal chosen(var paths)
@@ -58,7 +76,7 @@ Rectangle {
         files.clear();
         files.backTo = at || 0;
         list.put(0);
-        files.title = { start: files.choosing ? files.choosing.title : "Files", settings: "Settings of Files", recent: "Recent", trash: "Trash" }[kind] || "";
+        files.title = { start: files.choosing ? files.choosing.title : files.defaultTitle, settings: "Settings of Files", recent: "Recent", trash: "Trash" }[kind] || "";
         files.loading = files.listing;
         if (kind === "folder") link.ask({ cmd: "go", page: files.page, path: path });
         else if (kind === "recent" || kind === "trash") link.ask({ cmd: kind, page: files.page });
@@ -430,7 +448,8 @@ Rectangle {
 
     // ================ What it looks like
     readonly property int barH: 64
-    readonly property int trailH: files.where.kind === "folder" && files.crumbs.length > 1 ? 38 : 0
+    readonly property int trailH: files.where.kind === "folder" && (files.isExplorer ? files.crumbs.length > 0 : files.crumbs.length > 1) ? (files.isExplorer ? 40 : 38) : 0
+    readonly property int hintH: files.isCommander && files.listing && !files.searching && !files.picking ? 26 : 0
     Item {
         id: top
         width: parent.width
@@ -446,20 +465,21 @@ Rectangle {
             Accessible.name: files.picking ? "Stop selecting" : "Back"
             Accessible.onPressAction: backButton.go()
             function go() { if (!files.goBack()) files.closeRequested(); }
-            Glyph { anchors.centerIn: parent; name: files.picking || files.stack.length === 0 ? "close" : "back"; size: 26; ink: Theme.phoneIos ? Theme.c.accent : Theme.c.fg }
+            Glyph { anchors.centerIn: parent; name: files.picking || files.stack.length === 0 ? "close" : "back"; size: 26; ink: files.isFinder || Theme.phoneIos ? Theme.c.accent : Theme.c.fg }
             MouseArea { anchors.fill: parent; onClicked: backButton.go() }
         }
         Text {
             x: backButton.visible ? 54 : 20
             anchors.verticalCenter: parent.verticalCenter
             width: parent.width - x - 116
+            horizontalAlignment: files.isFinder && files.stack.length > 0 && !files.picking ? Text.AlignHCenter : Text.AlignLeft
             elide: Text.ElideRight
-            text: files.picking ? (files.pickedCount === 0 ? "Select items" : files.pickedCount + " selected") : files.title
+            text: files.displayTitle
             textFormat: Text.PlainText
             color: Theme.c.fg
             font.family: Theme.font
-            font.pixelSize: files.stack.length === 0 && !files.picking ? (Theme.phoneIos ? Theme.textDisplay : Theme.textXl) : Theme.textLg
-            font.weight: Theme.phoneAndroid ? Font.Medium : Font.Bold
+            font.pixelSize: files.stack.length === 0 && !files.picking ? (files.isFinder || Theme.phoneIos ? Theme.textDisplay : Theme.textXl) : Theme.textLg
+            font.weight: files.isFiles || Theme.phoneAndroid ? Font.Medium : Font.Bold
         }
         Row {
             anchors.right: parent.right
@@ -478,7 +498,7 @@ Rectangle {
                     Accessible.onPressAction: tool.go()
                     function go() { if (tool.modelData.id === "search") files.search(); else if (tool.modelData.id === "all") files.pickAll(); else files.menu(); }
                     Rectangle { anchors.centerIn: parent; width: 46; height: 46; radius: 23; color: toolMa.pressed ? Theme.alpha(Theme.c.fg, 0.14) : "transparent" }
-                    Glyph { anchors.centerIn: parent; name: tool.modelData.icon; size: Theme.iconLg; stroke: tool.modelData.icon === "dots" ? 3 : 1.75; ink: Theme.phoneIos ? Theme.c.accent : Theme.c.fg }
+                    Glyph { anchors.centerIn: parent; name: tool.modelData.icon; size: Theme.iconLg; stroke: tool.modelData.icon === "dots" ? 3 : 1.75; ink: files.isFinder || Theme.phoneIos ? Theme.c.accent : Theme.c.fg }
                     MouseArea { id: toolMa; anchors.fill: parent; onClicked: tool.go() }
                 }
             }
@@ -493,8 +513,8 @@ Rectangle {
             x: Theme.space3
             y: 8
             width: parent.width - 2 * Theme.space3 - 84
-            radius: Theme.phoneAndroid ? height / 2 : Theme.radius
-            placeholder: "Search files"
+            radius: files.isFiles || Theme.phoneAndroid ? height / 2 : Theme.radius
+            placeholder: files.searchPlaceholder
             icon: "search"
             active: files.typing
             marks: picker
@@ -512,9 +532,21 @@ Rectangle {
         width: parent.width
         height: files.trailH
         clip: true
+        Rectangle {
+            visible: files.isExplorer
+            anchors.fill: parent
+            anchors.leftMargin: Theme.space3
+            anchors.rightMargin: Theme.space3
+            anchors.topMargin: 2
+            anchors.bottomMargin: 4
+            radius: Theme.radius
+            color: Theme.c.surface
+            border.width: 1
+            border.color: Theme.c.border
+        }
         Row {
             id: way
-            x: Math.min(Theme.space3, trail.width - way.width - Theme.space3)
+            x: Math.min(files.isExplorer ? Theme.space4 : Theme.space3, trail.width - way.width - Theme.space3)
             Repeater {
                 model: files.crumbs
                 delegate: Item {
@@ -523,17 +555,39 @@ Rectangle {
                     required property int index
                     readonly property bool here: index === files.crumbs.length - 1
                     width: part.x + part.width + 8
-                    height: 38
+                    height: files.trailH
                     objectName: "crumb-" + index
                     Accessible.role: Accessible.Link
                     Accessible.name: modelData.name
                     Accessible.onPressAction: crumb.go()
                     function go() { if (!crumb.here && !files.picking) files.visit("folder", crumb.modelData.path); }
                     Glyph { visible: crumb.index > 0; x: 0; y: 12; name: "next"; size: 14; ink: Theme.c.muted }
-                    Text { id: part; x: crumb.index > 0 ? 20 : 8; y: 9; width: Math.min(implicitWidth, 180); elide: Text.ElideRight; text: crumb.modelData.name; textFormat: Text.PlainText; color: crumb.here ? Theme.c.fg : Theme.phoneIos ? Theme.c.accent : Theme.c.muted; font.family: Theme.font; font.pixelSize: Theme.textMd; font.weight: crumb.here ? Font.DemiBold : Font.Normal }
+                    Text { id: part; x: crumb.index > 0 ? 20 : 8; y: 9; width: Math.min(implicitWidth, 180); elide: Text.ElideRight; text: crumb.modelData.name; textFormat: Text.PlainText; color: crumb.here ? Theme.c.fg : (files.isFinder || Theme.phoneIos ? Theme.c.accent : Theme.c.muted); font.family: files.isExplorer || files.isCommander ? Theme.mono : Theme.font; font.pixelSize: Theme.textMd; font.weight: crumb.here || files.isFinder ? Font.DemiBold : Font.Normal }
                     MouseArea { anchors.fill: parent; onClicked: crumb.go() }
                 }
             }
+        }
+    }
+
+    // Commander keyboard and dual-pane hint strip
+    Rectangle {
+        id: commanderHint
+        visible: files.hintH > 0
+        y: files.barH + files.trailH
+        width: parent.width
+        height: files.hintH
+        color: Theme.c.surface
+        Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 1; color: Theme.c.border }
+        Text {
+            x: Theme.space3
+            anchors.verticalCenter: parent.verticalCenter
+            width: parent.width - 2 * Theme.space3
+            elide: Text.ElideRight
+            text: "Tab pane · / search · F7 new folder"
+            textFormat: Text.PlainText
+            color: Theme.c.muted
+            font.family: Theme.mono
+            font.pixelSize: Theme.textSm
         }
     }
 
@@ -554,7 +608,7 @@ Rectangle {
     PhoneFileList {
         id: list
         visible: files.listing
-        y: files.barH + files.trailH
+        y: files.barH + files.trailH + files.hintH
         width: parent.width
         height: parent.height - y - (files.typing && files.searching ? keys.height : 0)
         count: files.count

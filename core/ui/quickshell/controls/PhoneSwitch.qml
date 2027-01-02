@@ -8,20 +8,28 @@ Item {
     property bool checked: false
     signal toggled()
     width: parent ? parent.width : 0
-    height: Theme.controlH + 8
-    Accessible.role: Accessible.CheckBox
+    implicitHeight: Math.max(Theme.controlH, toggle.implicitHeight) + Theme.space2
+    height: implicitHeight
+    Accessible.role: Accessible.Grouping
     Accessible.name: row.label
-    Accessible.checked: row.checked
-    Accessible.onPressAction: row.toggled()
+    MouseArea { anchors.fill: parent; onClicked: row.toggled() }
     Text {
+        anchors.left: parent.left
+        anchors.right: toggle.left
+        anchors.rightMargin: Theme.space3
         anchors.verticalCenter: parent.verticalCenter
-        width: parent.width - Theme.phoneSwitchW - 24
         text: row.label
         color: Theme.c.fg
         font.family: Theme.font
         font.pixelSize: Theme.text
         elide: Text.ElideRight
     }
-    ObToggle { anchors.right: parent.right; anchors.verticalCenter: parent.verticalCenter; width: Theme.phoneSwitchW; height: Theme.phoneSwitchH; checked: row.checked }
-    MouseArea { anchors.fill: parent; onClicked: row.toggled() }
+    ObToggle {
+        id: toggle
+        anchors.right: parent.right
+        anchors.verticalCenter: parent.verticalCenter
+        label: row.label
+        checked: row.checked
+        onToggled: row.toggled()
+    }
 }
