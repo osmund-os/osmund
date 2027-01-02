@@ -1,0 +1,25 @@
+[package]
+name = "osmund-update"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+homepage.workspace = true
+repository.workspace = true
+description = "Signed updates for OSmund's phone: checked before anything is unpacked, put in place with one switch, tried, and taken back if they don't work."
+
+[dependencies]
+# Ed25519, checked strictly. Keys are ordinary PKCS #8 files, as openssl makes them
+ed25519-dalek = { version = "2", features = ["pem", "pkcs8"] }
+sha2 = "0.10"
+# Pure Rust here: no C on the phone
+flate2 = "1"
+# Safe calls to the kernel: changing two names over at once, and having it all on the disk. No C.
+rustix = { version = "1.1", features = ["fs", "process"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[dev-dependencies]
+tempfile = "3"
+
+[lints]
+workspace = true

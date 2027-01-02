@@ -31,7 +31,8 @@ def main():
     user = USER.read_text().strip() if USER.exists() else ""
     run(["systemctl", "stop", "osmund-phone.service"])
     run(["systemctl", "stop", "osmund-wm-mobile.service"])
-    run(["systemctl", "disable", "osmund-phone.service"])
+    # Not "disable": after an update the service is a link, and that would take the service itself away. Without
+    # the finished-setup mark it doesn't start
     DROPIN.unlink(missing_ok=True)
     DONE.unlink(missing_ok=True)
     USER.unlink(missing_ok=True)

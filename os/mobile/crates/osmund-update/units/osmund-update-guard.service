@@ -1,0 +1,19 @@
+# Written by osmund-update, which keeps this and the program it starts out of every update (docs/UPDATES.md)
+[Unit]
+Description=Take back an update that the phone did not start with
+DefaultDependencies=no
+Conflicts=shutdown.target
+Before=shutdown.target
+After=local-fs.target
+Before=sysinit.target systemd-udevd.service osmund-hardware.service osmund-touch.service
+ConditionPathExists=/usr/lib/osmund-system/keeper
+ConditionPathExists=/var/lib/osmund/updates/state.json
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/lib/osmund-system/keeper guard
+TimeoutStartSec=60
+
+[Install]
+WantedBy=sysinit.target

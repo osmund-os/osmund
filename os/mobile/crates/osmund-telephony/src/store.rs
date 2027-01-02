@@ -72,6 +72,14 @@ impl Places {
             runtime,
         }
     }
+    #[cfg(test)]
+    pub fn in_folder(dir: &Path) -> Self {
+        Self {
+            home: dir.into(),
+            data: dir.into(),
+            runtime: dir.into(),
+        }
+    }
     pub fn state(&self) -> PathBuf {
         self.runtime.join("telephony.json")
     }

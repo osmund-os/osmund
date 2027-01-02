@@ -2,12 +2,13 @@
 //! `osmund-telephony`, which the shell knows as /usr/lib/osmund/telephony.
 
 use std::env;
+use std::io::Write;
 use std::process::ExitCode;
 
 use osmund_telephony::commands::{arguments, deliver, run, HELP};
 use osmund_telephony::socket_modem::SocketModem;
 use osmund_telephony::store::{Places, Store};
-use osmund_telephony::watch;
+use osmund_telephony::{copy, watch};
 use serde_json::{json, Value};
 
 fn answer(reply: &Value, code: u8) -> ExitCode {
@@ -59,6 +60,31 @@ fn main() -> ExitCode {
                 ExitCode::SUCCESS
             } else {
                 ExitCode::FAILURE
+            };
+        }
+        what @ ("copy" | "put-back") => {
+            let kinds: Vec<String> = args[1..].to_vec();
+            let done = Store::open(&places).and_then(|s| {
+                if what == "put-back" {
+                    return copy::take(&s, &kinds, &mut std::io::stdin().lock());
+                }
+                let mut out = std::io::BufWriter::new(std::io::stdout().lock());
+                copy::give(&s, &kinds, &mut out)?;
+                out.flush().map_err(|_| {
+                    osmund_telephony::Problem::Said("It could not be written".into())
+                })?;
+                Ok(Value::Null)
+            });
+            return match done {
+                Ok(Value::Null) => ExitCode::SUCCESS,
+                Ok(mut v) => {
+                    v["ok"] = json!(true);
+                    answer(&v, 0)
+                }
+                Err(e) => {
+                    eprintln!("telephony: {e}");
+                    ExitCode::FAILURE
+                }
             };
         }
         "ask" => {
