@@ -320,6 +320,37 @@ class DaemonSelectionAndCliTests(unittest.TestCase):
             "/custom/idle",
         )
 
+    def test_lock_prefers_own_shell_in_own_session_and_falls_back_on_error(self) -> None:
+        mod = _load_idle_lock()
+        with tempfile.TemporaryDirectory() as td:
+            qml = pathlib.Path(td) / "lock.qml"
+            qml.write_text("// lock\n", encoding="utf-8")
+            calls: list[list[str]] = []
+
+            def run_ok(argv, **_kw):
+                calls.append(list(argv))
+                rc = 1 if argv[0] == "pidof" else 0
+                return subprocess.CompletedProcess(argv, rc)
+
+            # Normal Hyprland session -> hyprlock only
+            mod._lock(env={}, lock_qml=qml, runner=run_ok, which=lambda n: f"/usr/bin/{n}")
+            self.assertEqual(calls, [["pidof", "hyprlock"], ["hyprlock"]])
+            calls.clear()
+
+            # Own session with lock.qml succeeding -> osmund-shell only, no hyprlock
+            mod._lock(env={"OSMUND_OWN_SESSION": "1"}, lock_qml=qml, runner=run_ok, which=lambda n: f"/usr/bin/{n}")
+            self.assertEqual(calls, [["osmund-shell", "-p", str(qml)]])
+            calls.clear()
+
+            # Own session when lock.qml fails closed (rc=1) -> falls back to hyprlock
+            def run_fail_own(argv, **_kw):
+                calls.append(list(argv))
+                rc = 1 if argv[0] in ("osmund-shell", "pidof") else 0
+                return subprocess.CompletedProcess(argv, rc)
+
+            mod._lock(env={"OSMUND_OWN_SESSION": "1"}, lock_qml=qml, runner=run_fail_own, which=lambda n: f"/usr/bin/{n}")
+            self.assertEqual(calls, [["osmund-shell", "-p", str(qml)], ["pidof", "hyprlock"], ["hyprlock"]])
+
     def test_cli_check_config(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             conf = pathlib.Path(td) / "idle.conf"

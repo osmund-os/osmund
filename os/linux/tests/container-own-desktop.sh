@@ -31,7 +31,25 @@ osmund-wm --backend headless --width 1920 --height 1200 --scale 1.25 --config au
 for _ in $(seq 100); do W="$(find /run/test -maxdepth 1 -name 'wayland-?' -printf '%f\n' -quit)"; [ -n "$W" ] && break; sleep 0.2; done
 [ -n "${W:-}" ] || { echo "osmund-wm did not start:"; tail -n 5 /tmp/wm.log; exit 1; }
 export WAYLAND_DISPLAY="$W" HYPRLAND_INSTANCE_SIGNATURE="$(ls /run/test/hypr | head -n 1)"
-hyprctl monitors -j | jq -e 'length >= 1' >/dev/null || { echo "own-session hyprctl shim failed"; exit 1; }
+hyprctl monitors -j | jq -e 'length >= 1' >/dev/null || { echo "own-session hyprctl monitors failed"; exit 1; }
+hyprctl workspaces -j | jq -e 'type == "array"' >/dev/null || { echo "own-session hyprctl workspaces failed"; exit 1; }
+hyprctl clients -j | jq -e 'type == "array"' >/dev/null || { echo "own-session hyprctl clients failed"; exit 1; }
+hyprctl activeworkspace -j | jq -e '.id >= 1' >/dev/null || { echo "own-session hyprctl activeworkspace failed"; exit 1; }
+
+# Verify osmund-idle fires cleanly via osmund-wm's ext_idle_notifier_v1
+cat > /tmp/test-idle.conf <<'IDLECFG'
+listener {
+    timeout = 1
+    on-timeout = touch /tmp/osmund-idle.fired
+}
+IDLECFG
+PYTHONPATH=/src/os/linux/overlay/usr/local/lib/obuntu python3 /src/os/linux/overlay/usr/local/bin/osmund-idle -c /tmp/test-idle.conf >/tmp/idle.log 2>&1 &
+ipid=$!
+for _ in $(seq 40); do [ -f /tmp/osmund-idle.fired ] && break; sleep 0.1; done
+kill "$ipid" 2>/dev/null || true
+[ -f /tmp/osmund-idle.fired ] || { echo "osmund-idle did not fire on osmund-wm:"; cat /tmp/idle.log; exit 1; }
+echo "osmund-idle fired cleanly on osmund-wm"
+
 qml="$HOME/core/ui/quickshell/shell.qml"
 osmund-shell -p "$qml" >/tmp/shell.log 2>&1 & pid=$!
 for _ in $(seq 120); do

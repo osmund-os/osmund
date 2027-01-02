@@ -113,6 +113,10 @@ jobs:
         continue-on-error: true
         run: os/linux/scripts/build-own-desktop-debs.sh
 
+      - name: Build xdg-desktop-portal-osmund .deb (${{ matrix.arch }})
+        continue-on-error: true
+        run: os/linux/scripts/build-portal-deb.sh
+
       - name: Upload native (${{ matrix.arch }}) .debs
         uses: actions/upload-artifact@v4
         with:
@@ -125,6 +129,7 @@ jobs:
             os/linux/build/debs/obuntu-gliff_*.deb
             os/linux/build/debs/osmund-wm_*.deb
             os/linux/build/debs/osmund-shell_*.deb
+            os/linux/build/debs/xdg-desktop-portal-osmund_*.deb
           if-no-files-found: error
           retention-days: 7
 
