@@ -198,14 +198,18 @@ pub struct DispatcherContext {
     pub _pad: u32,
 }
 
-pub type LanguageHandlerFn = extern "win64" fn(
-    *mut ExceptionRecord,
-    u64,
-    *mut Win64Context,
-    *mut DispatcherContext,
-) -> i32;
+crate::win_fn_alias!(
+    pub type LanguageHandlerFn = fn(
+        *mut ExceptionRecord,
+        u64,
+        *mut Win64Context,
+        *mut DispatcherContext,
+    ) -> i32;
+);
 
-pub type VectoredHandlerFn = extern "win64" fn(*mut ExceptionPointers) -> i32;
+crate::win_fn_alias!(
+    pub type VectoredHandlerFn = fn(*mut ExceptionPointers) -> i32;
+);
 
 struct RegisteredModulePdata {
     image_base: u64,
@@ -941,102 +945,104 @@ pub fn unwind_ex_walk(
     invoked
 }
 
-/// Authentic MSVC x64 `__C_specific_handler` implementation for `__try`/`__except`/`__finally`
-/// `SCOPE_TABLE` records embedded directly after `UNWIND_INFO`.
-pub extern "win64" fn c_specific_handler(
-    exception_record: *mut ExceptionRecord,
-    establisher_frame: u64,
-    context_record: *mut Win64Context,
-    dispatcher_ctx: *mut DispatcherContext,
-) -> i32 {
-    if exception_record.is_null() || dispatcher_ctx.is_null() {
-        return DISPOSITION_CONTINUE_SEARCH;
-    }
-    let rec = unsafe { &*exception_record };
-    let disp = unsafe { &mut *dispatcher_ctx };
-    if disp.handler_data.is_null() {
-        return DISPOSITION_CONTINUE_SEARCH;
-    }
-    let image_base = disp.image_base;
-    let control_rva = disp.control_pc.saturating_sub(image_base) as u32;
-    let scope_ptr = disp.handler_data as *const u32;
-    let scope_count = unsafe { scope_ptr.read_unaligned() }.min(1024);
+crate::win_abi_fn! {
+    /// Authentic MSVC x64 `__C_specific_handler` implementation for `__try`/`__except`/`__finally`
+    /// `SCOPE_TABLE` records embedded directly after `UNWIND_INFO`.
+    pub fn c_specific_handler(
+        exception_record: *mut ExceptionRecord,
+        establisher_frame: u64,
+        context_record: *mut Win64Context,
+        dispatcher_ctx: *mut DispatcherContext,
+    ) -> i32 {
+        if exception_record.is_null() || dispatcher_ctx.is_null() {
+            return DISPOSITION_CONTINUE_SEARCH;
+        }
+        let rec = unsafe { &*exception_record };
+        let disp = unsafe { &mut *dispatcher_ctx };
+        if disp.handler_data.is_null() {
+            return DISPOSITION_CONTINUE_SEARCH;
+        }
+        let image_base = disp.image_base;
+        let control_rva = disp.control_pc.saturating_sub(image_base) as u32;
+        let scope_ptr = disp.handler_data as *const u32;
+        let scope_count = unsafe { scope_ptr.read_unaligned() }.min(1024);
 
-    if (rec.exception_flags & EXCEPTION_UNWIND_MASK) == 0 {
-        // Phase 1: Exception search (evaluate __except filters)
-        let mut idx = disp.scope_index;
-        while idx < scope_count {
-            let base = unsafe { scope_ptr.add(1 + (idx as usize) * 4) };
-            let begin = unsafe { base.read_unaligned() };
-            let end = unsafe { base.add(1).read_unaligned() };
-            let handler = unsafe { base.add(2).read_unaligned() };
-            let jump_target = unsafe { base.add(3).read_unaligned() };
-            if control_rva >= begin && control_rva < end && jump_target != 0 {
-                let eval = if handler == 1 {
-                    1i32 // EXCEPTION_EXECUTE_HANDLER constant filter
-                } else if handler != 0 {
-                    let mut ptrs = ExceptionPointers {
-                        exception_record,
-                        context_record,
-                    };
-                    let filter_va = image_base.wrapping_add(handler as u64) as usize;
-                    type FilterFn = extern "win64" fn(*mut ExceptionPointers, u64) -> i32;
-                    let f: FilterFn = unsafe { std::mem::transmute(filter_va) };
-                    f(&mut ptrs, establisher_frame)
-                } else {
-                    0
-                };
-                if eval < 0 {
-                    return DISPOSITION_CONTINUE_EXECUTION;
-                }
-                if eval > 0 {
-                    // Found matching __except block: unwind all inner __finally handlers and redirect to jump_target!
-                    let target_ip = image_base.wrapping_add(jump_target as u64);
-                    if !context_record.is_null() {
-                        let ctx = unsafe { &mut *context_record };
-                        unwind_ex_walk(
-                            establisher_frame,
-                            target_ip,
+        if (rec.exception_flags & EXCEPTION_UNWIND_MASK) == 0 {
+            // Phase 1: Exception search (evaluate __except filters)
+            let mut idx = disp.scope_index;
+            while idx < scope_count {
+                let base = unsafe { scope_ptr.add(1 + (idx as usize) * 4) };
+                let begin = unsafe { base.read_unaligned() };
+                let end = unsafe { base.add(1).read_unaligned() };
+                let handler = unsafe { base.add(2).read_unaligned() };
+                let jump_target = unsafe { base.add(3).read_unaligned() };
+                if control_rva >= begin && control_rva < end && jump_target != 0 {
+                    let eval = if handler == 1 {
+                        1i32 // EXCEPTION_EXECUTE_HANDLER constant filter
+                    } else if handler != 0 {
+                        let mut ptrs = ExceptionPointers {
                             exception_record,
-                            rec.exception_code as u64,
-                            ctx,
-                            disp.history_table,
-                        );
+                            context_record,
+                        };
+                        let filter_va = image_base.wrapping_add(handler as u64) as usize;
+                        crate::win_fn_alias!(type FilterFn = fn(*mut ExceptionPointers, u64) -> i32;);
+                        let f: FilterFn = unsafe { std::mem::transmute(filter_va) };
+                        f(&mut ptrs, establisher_frame)
+                    } else {
+                        0
+                    };
+                    if eval < 0 {
                         return DISPOSITION_CONTINUE_EXECUTION;
                     }
+                    if eval > 0 {
+                        // Found matching __except block: unwind all inner __finally handlers and redirect to jump_target!
+                        let target_ip = image_base.wrapping_add(jump_target as u64);
+                        if !context_record.is_null() {
+                            let ctx = unsafe { &mut *context_record };
+                            unwind_ex_walk(
+                                establisher_frame,
+                                target_ip,
+                                exception_record,
+                                rec.exception_code as u64,
+                                ctx,
+                                disp.history_table,
+                            );
+                            return DISPOSITION_CONTINUE_EXECUTION;
+                        }
+                    }
                 }
+                idx += 1;
+                disp.scope_index = idx;
             }
-            idx += 1;
-            disp.scope_index = idx;
-        }
-    } else {
-        // Phase 2: Unwind (invoke __finally termination handlers whose scope exits)
-        let target_rva = disp.target_ip.saturating_sub(image_base) as u32;
-        let is_target_frame = (rec.exception_flags & EXCEPTION_TARGET_UNWIND) != 0;
-        let mut idx = disp.scope_index;
-        while idx < scope_count {
-            let base = unsafe { scope_ptr.add(1 + (idx as usize) * 4) };
-            let begin = unsafe { base.read_unaligned() };
-            let end = unsafe { base.add(1).read_unaligned() };
-            let handler = unsafe { base.add(2).read_unaligned() };
-            let jump_target = unsafe { base.add(3).read_unaligned() };
-            if control_rva >= begin && control_rva < end && jump_target == 0 && handler != 0 {
-                // If target_ip lies inside the same __finally scope, do not terminate it
-                if is_target_frame && target_rva >= begin && target_rva < end {
-                    break;
+        } else {
+            // Phase 2: Unwind (invoke __finally termination handlers whose scope exits)
+            let target_rva = disp.target_ip.saturating_sub(image_base) as u32;
+            let is_target_frame = (rec.exception_flags & EXCEPTION_TARGET_UNWIND) != 0;
+            let mut idx = disp.scope_index;
+            while idx < scope_count {
+                let base = unsafe { scope_ptr.add(1 + (idx as usize) * 4) };
+                let begin = unsafe { base.read_unaligned() };
+                let end = unsafe { base.add(1).read_unaligned() };
+                let handler = unsafe { base.add(2).read_unaligned() };
+                let jump_target = unsafe { base.add(3).read_unaligned() };
+                if control_rva >= begin && control_rva < end && jump_target == 0 && handler != 0 {
+                    // If target_ip lies inside the same __finally scope, do not terminate it
+                    if is_target_frame && target_rva >= begin && target_rva < end {
+                        break;
+                    }
+                    disp.scope_index = idx + 1;
+                    let term_va = image_base.wrapping_add(handler as u64) as usize;
+                    crate::win_fn_alias!(type FinallyFn = fn(u8, u64););
+                    let f: FinallyFn = unsafe { std::mem::transmute(term_va) };
+                    f(1 /* abnormal_termination */, establisher_frame);
                 }
-                disp.scope_index = idx + 1;
-                let term_va = image_base.wrapping_add(handler as u64) as usize;
-                type FinallyFn = extern "win64" fn(u8, u64);
-                let f: FinallyFn = unsafe { std::mem::transmute(term_va) };
-                f(1 /* abnormal_termination */, establisher_frame);
+                idx += 1;
+                disp.scope_index = idx;
             }
-            idx += 1;
-            disp.scope_index = idx;
         }
-    }
 
-    DISPOSITION_CONTINUE_SEARCH
+        DISPOSITION_CONTINUE_SEARCH
+    }
 }
 
 /// Dispatches a software or hardware Windows exception through VEH -> `.pdata` frame-based SEH -> unhandled filter.
@@ -1246,9 +1252,9 @@ extern "C" fn linux_fault_handler(sig: c_int, info: *const LinuxSigInfo, uctx_ra
 
     #[repr(C)]
     struct DlInfo {
-        dli_fname: *const i8,
+        dli_fname: *const std::ffi::c_char,
         dli_fbase: *mut c_void,
-        dli_sname: *const i8,
+        dli_sname: *const std::ffi::c_char,
         dli_saddr: *mut c_void,
     }
     extern "C" {

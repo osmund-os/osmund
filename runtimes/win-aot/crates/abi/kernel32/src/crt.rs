@@ -959,7 +959,7 @@ pub extern "win64" fn crt_setlocale(_cat: i32, _loc: *const u8) -> *const u8 {
 pub extern "win64" fn crt_rand_s(out: *mut u32) -> i32 {
     if out.is_null() { return 22; }
     let mut buf = [0u8; 4];
-    if let Some(o) = obuntu_win_platform::linux_security::OpenSsl3::global() {
+    if let Some(o) = obuntu_win_platform::host_security::OpenSsl3::global() {
         let _ = o.random_bytes(&mut buf);
     }
     unsafe { *out = u32::from_le_bytes(buf) };

@@ -2,7 +2,7 @@
 //! (`libcrypto.so.3`) and Obuntu DPAPI encryption.
 
 use obuntu_win_ntdll::{RtlAllocateHeap, STATUS_INVALID_PARAMETER, STATUS_SUCCESS};
-use obuntu_win_platform::linux_security::OpenSsl3;
+use obuntu_win_platform::host_security::OpenSsl3;
 use obuntu_win_runtime::apiset::SymbolRegistry;
 use obuntu_win_runtime::vfs::read_utf16z;
 use std::collections::HashMap;

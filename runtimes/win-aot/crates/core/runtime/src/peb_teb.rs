@@ -1,8 +1,7 @@
 //! Authentic Windows x64 PEB, TEB, PEB_LDR_DATA, and hardware `gs:` installation
 //! via `arch_prctl(ARCH_SET_GS)`.
 
-use obuntu_win_platform::linux_exec::LinuxPlatform;
-use obuntu_win_platform::{ExecPlatform, OsPlatform};
+use obuntu_win_platform::{ExecPlatform, OsPlatform, HOST_PLATFORM};
 use std::cell::{Cell, RefCell};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Mutex, OnceLock};
@@ -119,7 +118,7 @@ impl Peb64 {
         peb.write_u64(0x18, ldr_ptr);
         peb.write_u64(0x20, params_ptr);
         peb.write_u64(0x30, process_heap);
-        peb.write_u32(0xA4, LinuxPlatform.cpu_count());
+        peb.write_u32(0xA4, HOST_PLATFORM.cpu_count());
         peb.write_u32(0x118, 10); // OSMajorVersion = 10
         peb.write_u32(0x11C, 0);  // OSMinorVersion = 0
         peb.write_u16(0x120, 22631); // OSBuildNumber = Windows 11 23H2
@@ -243,7 +242,7 @@ pub fn refresh_kuser_shared_data() {
 pub fn init_kuser_shared_data() {
     static INIT: OnceLock<()> = OnceLock::new();
     INIT.get_or_init(|| {
-        let Ok(ptr) = LinuxPlatform.map_memory(KUSD_ADDR, 4096, obuntu_win_platform::MemProt::ReadWrite) else {
+        let Ok(ptr) = HOST_PLATFORM.map_memory(KUSD_ADDR, 4096, obuntu_win_platform::MemProt::ReadWrite) else {
             return;
         };
         if (ptr as usize) != KUSD_ADDR {
@@ -258,7 +257,7 @@ pub fn init_kuser_shared_data() {
             ((base + 0x268) as *mut u8).write_volatile(1);
             ((base + 0x26C) as *mut u32).write_volatile(10);
             ((base + 0x270) as *mut u32).write_volatile(0);
-            ((base + 0x2E8) as *mut u32).write_volatile(LinuxPlatform.cpu_count());
+            ((base + 0x2E8) as *mut u32).write_volatile(HOST_PLATFORM.cpu_count());
             ((base + 0x368) as *mut i64).write_volatile(10_000_000);
         }
         update_kusd_clocks(base);
@@ -287,8 +286,8 @@ pub fn ensure_kusd_ticker_started() {
 }
 
 fn update_kusd_clocks(base: usize) {
-    let mono_100ns = LinuxPlatform.monotonic_nanos() / 100;
-    let wall_100ns = LinuxPlatform.wall_windows_filetime();
+    let mono_100ns = HOST_PLATFORM.monotonic_nanos() / 100;
+    let wall_100ns = HOST_PLATFORM.wall_windows_filetime();
     let ticks_ms = mono_100ns / 10_000;
     // KSYSTEM_TIME layout (12 bytes): LowPart (u32), High1Time (i32), High2Time (i32)
     // Go reads High1Time, LowPart, High2Time in a lock-free loop until High1 == High2!
@@ -331,7 +330,7 @@ pub fn init_thread_teb(peb_addr: u64, pid: u32) -> Result<u32, String> {
     teb.write_u64(0x58, arr_ptr);
 
     let teb_addr = (&*teb as *const Teb64) as usize;
-    LinuxPlatform.install_teb_gs(teb_addr)?;
+    HOST_PLATFORM.install_teb_gs(teb_addr)?;
     CURRENT_TEB_PTR.with(|p| p.set(teb_addr as *mut Teb64));
     CURRENT_TEB.with(|cell| {
         *cell.borrow_mut() = Some(teb);

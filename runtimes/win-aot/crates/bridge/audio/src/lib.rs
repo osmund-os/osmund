@@ -6,8 +6,8 @@
 #![allow(non_snake_case, non_camel_case_types)]
 
 use obuntu_win_gui::{register_com_factory, Guid};
-use obuntu_win_platform::linux_audio::PipeWireBackend;
-use obuntu_win_platform::linux_exec::LinuxPlatform;
+use obuntu_win_platform::host_audio::PipeWireBackend;
+use obuntu_win_platform::HOST_PLATFORM;
 use obuntu_win_platform::OsPlatform;
 use obuntu_win_runtime::apiset::SymbolRegistry;
 use obuntu_win_runtime::vfs::write_utf16z;
@@ -456,7 +456,7 @@ pub extern "win64" fn waveOutClose(hwo: usize) -> u32 {
 }
 
 pub extern "win64" fn waveOutReset(_hwo: usize) -> u32 { 0 }
-pub extern "win64" fn timeGetTime() -> u32 { (LinuxPlatform.monotonic_nanos() / 1_000_000) as u32 }
+pub extern "win64" fn timeGetTime() -> u32 { (HOST_PLATFORM.monotonic_nanos() / 1_000_000) as u32 }
 pub extern "win64" fn timeBeginPeriod(_ms: u32) -> u32 { 0 }
 pub extern "win64" fn timeEndPeriod(_ms: u32) -> u32 { 0 }
 

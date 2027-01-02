@@ -152,7 +152,11 @@ impl VulkanLoader {
     pub fn global() -> Option<&'static Self> {
         VK_LOADER
             .get_or_init(|| {
-                DynLib::open(&["libvulkan.so.1", "libvulkan.so"]).map(|lib| VulkanLoader { lib })
+                #[cfg(target_os = "windows")]
+                let names = ["vulkan-1.dll"];
+                #[cfg(not(target_os = "windows"))]
+                let names = ["libvulkan.so.1", "libvulkan.so"];
+                DynLib::open(&names).map(|lib| VulkanLoader { lib })
             })
             .as_ref()
     }
