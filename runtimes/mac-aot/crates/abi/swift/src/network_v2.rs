@@ -222,24 +222,24 @@ fn types() -> &'static NetV2Types {
 
 // --- Metadata accessors ---
 
-extern "sysv64" fn ma_port(_req: usize) -> MetadataResponse {
+crate::swift_abi_fn! { fn ma_port(_req: usize) -> MetadataResponse {
     MetadataResponse { value: types().port_meta as *const c_void, state: 0 }
-}
-extern "sysv64" fn ma_host(_req: usize) -> MetadataResponse {
+} }
+crate::swift_abi_fn! { fn ma_host(_req: usize) -> MetadataResponse {
     MetadataResponse { value: types().host_meta as *const c_void, state: 0 }
-}
-extern "sysv64" fn ma_endpoint(_req: usize) -> MetadataResponse {
+} }
+crate::swift_abi_fn! { fn ma_endpoint(_req: usize) -> MetadataResponse {
     MetadataResponse { value: types().endpoint_meta as *const c_void, state: 0 }
-}
-extern "sysv64" fn ma_nw_error(_req: usize) -> MetadataResponse {
+} }
+crate::swift_abi_fn! { fn ma_nw_error(_req: usize) -> MetadataResponse {
     MetadataResponse { value: types().nw_error_meta as *const c_void, state: 0 }
-}
-extern "sysv64" fn ma_tcp(_req: usize) -> MetadataResponse {
+} }
+crate::swift_abi_fn! { fn ma_tcp(_req: usize) -> MetadataResponse {
     MetadataResponse { value: types().tcp_meta as *const c_void, state: 0 }
-}
-extern "sysv64" fn ma_tcp_meta(_req: usize) -> MetadataResponse {
+} }
+crate::swift_abi_fn! { fn ma_tcp_meta(_req: usize) -> MetadataResponse {
     MetadataResponse { value: types().tcp_meta_meta as *const c_void, state: 0 }
-}
+} }
 
 // --- Entry points ---
 

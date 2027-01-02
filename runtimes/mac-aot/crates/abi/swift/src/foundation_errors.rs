@@ -143,27 +143,27 @@ fn error_types() -> &'static ErrorTypes {
     })
 }
 
-extern "sysv64" fn ma_mach_error(_: usize) -> MetadataResponse {
+crate::swift_abi_fn! { fn ma_mach_error(_: usize) -> MetadataResponse {
     MetadataResponse { value: error_types().mach_error.meta, state: 0 }
-}
-extern "sysv64" fn ma_posix_error(_: usize) -> MetadataResponse {
+} }
+crate::swift_abi_fn! { fn ma_posix_error(_: usize) -> MetadataResponse {
     MetadataResponse { value: error_types().posix_error.meta, state: 0 }
-}
-extern "sysv64" fn ma_cocoa_error(_: usize) -> MetadataResponse {
+} }
+crate::swift_abi_fn! { fn ma_cocoa_error(_: usize) -> MetadataResponse {
     MetadataResponse { value: error_types().cocoa_error.meta, state: 0 }
-}
-extern "sysv64" fn ma_cocoa_code(_: usize) -> MetadataResponse {
+} }
+crate::swift_abi_fn! { fn ma_cocoa_code(_: usize) -> MetadataResponse {
     MetadataResponse { value: error_types().cocoa_code.meta, state: 0 }
-}
-extern "sysv64" fn ma_url_error(_: usize) -> MetadataResponse {
+} }
+crate::swift_abi_fn! { fn ma_url_error(_: usize) -> MetadataResponse {
     MetadataResponse { value: error_types().url_error.meta, state: 0 }
-}
-extern "sysv64" fn ma_url_code(_: usize) -> MetadataResponse {
+} }
+crate::swift_abi_fn! { fn ma_url_code(_: usize) -> MetadataResponse {
     MetadataResponse { value: error_types().url_code.meta, state: 0 }
-}
-extern "sysv64" fn ma_net_unavail_reason(_: usize) -> MetadataResponse {
+} }
+crate::swift_abi_fn! { fn ma_net_unavail_reason(_: usize) -> MetadataResponse {
     MetadataResponse { value: error_types().net_unavail_reason.meta, state: 0 }
-}
+} }
 
 // The error types of Foundation and their codes may grow, so apps pass and are given them by
 // their address, never in a register.

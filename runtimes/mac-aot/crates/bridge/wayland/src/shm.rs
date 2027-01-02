@@ -158,6 +158,21 @@ pub fn swizzle_rgba_to_bgra(src: &[u8], dst: &mut [u8]) {
             }
         }
     }
+    #[cfg(target_arch = "aarch64")]
+    {
+        if n >= 16 {
+            unsafe {
+                use std::arch::aarch64::{vld1q_u8, vqtbl1q_u8, vst1q_u8};
+                const IDX: [u8; 16] = [2, 1, 0, 3, 6, 5, 4, 7, 10, 9, 8, 11, 14, 13, 12, 15];
+                let tbl = vld1q_u8(IDX.as_ptr());
+                while off + 16 <= n {
+                    let v = vld1q_u8(src.as_ptr().add(off));
+                    vst1q_u8(dst.as_mut_ptr().add(off), vqtbl1q_u8(v, tbl));
+                    off += 16;
+                }
+            }
+        }
+    }
     swizzle_scalar(&src[off..n], &mut dst[off..n]);
 }
 

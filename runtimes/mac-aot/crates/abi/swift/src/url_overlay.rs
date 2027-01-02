@@ -49,9 +49,9 @@ fn hint() -> u64 {
         enums::define(descriptor_of(url()), "DirectoryHint", "10Foundation3URLV13DirectoryHintO", &[], 4)
     })
 }
-extern "sysv64" fn m_hint(_request: usize) -> MetadataResponse {
+crate::swift_abi_fn! { fn m_hint(_request: usize) -> MetadataResponse {
     MetadataResponse { value: hint() as *const c_void, state: 0 }
-}
+} }
 static CASES: [u32; 4] = [0, 1, 2, 3];
 /// Whether a path is a folder, given a hint; `None` to ask the disk.
 fn is_folder(hint_at: u64, path: &str) -> Option<bool> {

@@ -536,7 +536,7 @@ extern "C" fn body_ra_indices(f: &mut SwiftFrame) {
     }
 }
 
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 mod entries {
     use super::*;
     crate::swift_entry!(obuntu_aot_col_is_empty, body_col_is_empty);
@@ -562,7 +562,7 @@ mod entries {
 }
 
 pub fn register_symbols(syms: &mut HashMap<&'static str, usize>) {
-    #[cfg(target_arch = "x86_64")]
+    #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
     {
         syms.extend([
             ("_$sSlsE7isEmptySbvg", crate::swift_entry_addr!(obuntu_aot_col_is_empty)),

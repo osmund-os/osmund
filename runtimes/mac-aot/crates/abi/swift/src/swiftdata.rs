@@ -875,44 +875,44 @@ fn write_default_for_type(ty: u64, dst: u64) {
 // SwiftData metadata accessors
 // ============================================================================
 
-extern "sysv64" fn ma_model_container(_req: usize) -> MetadataResponse {
+crate::swift_abi_fn! { fn ma_model_container(_req: usize) -> MetadataResponse {
     MetadataResponse { value: sd_types().container_box.md as *const c_void, state: 0 }
-}
-extern "sysv64" fn ma_model_config(_req: usize) -> MetadataResponse {
+} }
+crate::swift_abi_fn! { fn ma_model_config(_req: usize) -> MetadataResponse {
     MetadataResponse { value: sd_types().model_config_meta as *const c_void, state: 0 }
-}
-extern "sysv64" fn ma_cloudkit_db(_req: usize) -> MetadataResponse {
+} }
+crate::swift_abi_fn! { fn ma_cloudkit_db(_req: usize) -> MetadataResponse {
     MetadataResponse { value: sd_types().cloudkit_db_meta as *const c_void, state: 0 }
-}
-extern "sysv64" fn ma_persistent_id(_req: usize) -> MetadataResponse {
+} }
+crate::swift_abi_fn! { fn ma_persistent_id(_req: usize) -> MetadataResponse {
     MetadataResponse { value: sd_types().persistent_id_meta as *const c_void, state: 0 }
-}
-extern "sysv64" fn ma_schema_prop_meta(_req: usize) -> MetadataResponse {
+} }
+crate::swift_abi_fn! { fn ma_schema_prop_meta(_req: usize) -> MetadataResponse {
     MetadataResponse { value: sd_types().schema_prop_meta_meta as *const c_void, state: 0 }
-}
-extern "sysv64" fn ma_schema_rel(_req: usize) -> MetadataResponse {
+} }
+crate::swift_abi_fn! { fn ma_schema_rel(_req: usize) -> MetadataResponse {
     MetadataResponse { value: sd_types().schema_rel_meta as *const c_void, state: 0 }
-}
-extern "sysv64" fn ma_delete_rule(_req: usize) -> MetadataResponse {
+} }
+crate::swift_abi_fn! { fn ma_delete_rule(_req: usize) -> MetadataResponse {
     MetadataResponse { value: sd_types().delete_rule_meta as *const c_void, state: 0 }
-}
-extern "sysv64" fn ma_attr_str(_req: usize) -> MetadataResponse {
+} }
+crate::swift_abi_fn! { fn ma_attr_str(_req: usize) -> MetadataResponse {
     MetadataResponse { value: sd_types().attr_str_meta as *const c_void, state: 0 }
-}
-extern "sysv64" fn ma_attr_idx(_req: usize) -> MetadataResponse {
+} }
+crate::swift_abi_fn! { fn ma_attr_idx(_req: usize) -> MetadataResponse {
     MetadataResponse { value: sd_types().attr_idx_meta as *const c_void, state: 0 }
-}
-extern "sysv64" fn ma_attr_container(_req: usize) -> MetadataResponse {
+} }
+crate::swift_abi_fn! { fn ma_attr_container(_req: usize) -> MetadataResponse {
     MetadataResponse { value: sd_types().attr_container_meta as *const c_void, state: 0 }
-}
+} }
 
-extern "sysv64" fn ma_attr_fmt_opts(_req: usize) -> MetadataResponse {
+crate::swift_abi_fn! { fn ma_attr_fmt_opts(_req: usize) -> MetadataResponse {
     MetadataResponse { value: sd_types().attr_fmt_opts_meta as *const c_void, state: 0 }
-}
+} }
 
-extern "sysv64" fn ma_attr_sub(_req: usize) -> MetadataResponse {
+crate::swift_abi_fn! { fn ma_attr_sub(_req: usize) -> MetadataResponse {
     MetadataResponse { value: sd_types().attr_sub_meta as *const c_void, state: 0 }
-}
+} }
 
 // ============================================================================
 // SwiftData runtime entry points

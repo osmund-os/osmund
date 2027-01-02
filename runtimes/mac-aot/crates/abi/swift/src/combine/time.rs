@@ -1031,11 +1031,11 @@ fn define_conformances(k: usize) -> [u64; 4] {
 
 // ---------------------------------------------------------------- symbols
 
-extern "sysv64" fn type_accessor<const K: usize, const T: usize>(_request: usize) -> MetadataResponse {
+crate::swift_abi_fn! { fn type_accessor<const K: usize, const T: usize>(_request: usize) -> MetadataResponse {
     let n = &natives()[K];
     let md = [n.time, n.stride, n.options][T].1;
     MetadataResponse { value: md as *const c_void, state: 0 }
-}
+} }
 
 pub fn register_symbols(syms: &mut HashMap<&'static str, usize>) {
     let mut add = |name: String, v: usize| {

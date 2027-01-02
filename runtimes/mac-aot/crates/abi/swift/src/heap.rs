@@ -156,7 +156,7 @@ pub extern "C" fn swift_allocObject(
 ) -> *mut SwiftHeapObject {
     let ext = crate::stdlib::external_stdlib().alloc_object;
     if ext != 0 {
-        #[cfg(target_arch = "x86_64")]
+        #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
         {
             let f: extern "C" fn(*const c_void, usize, usize) -> *mut SwiftHeapObject =
                 unsafe { std::mem::transmute(ext as usize) };
@@ -257,7 +257,7 @@ pub extern "C" fn swift_retain(obj: *mut SwiftHeapObject) -> *mut SwiftHeapObjec
     }
     let ext = crate::stdlib::external_stdlib().retain;
     if ext != 0 {
-        #[cfg(target_arch = "x86_64")]
+        #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
         {
             let f: extern "C" fn(*mut SwiftHeapObject) -> *mut SwiftHeapObject =
                 unsafe { std::mem::transmute(ext as usize) };
@@ -400,7 +400,7 @@ pub extern "C" fn swift_release(obj: *mut SwiftHeapObject) {
     }
     let ext = crate::stdlib::external_stdlib().release;
     if ext != 0 {
-        #[cfg(target_arch = "x86_64")]
+        #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
         {
             let f: extern "C" fn(*mut SwiftHeapObject) =
                 unsafe { std::mem::transmute(ext as usize) };
@@ -654,7 +654,7 @@ pub extern "C" fn swift_weakLoadStrong(ref_ptr: *mut *mut c_void) -> *mut SwiftH
     }
     let ext = crate::stdlib::external_stdlib().retain;
     if ext != 0 {
-        #[cfg(target_arch = "x86_64")]
+        #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
         {
             let f: extern "C" fn(*mut SwiftHeapObject) -> *mut SwiftHeapObject =
                 unsafe { std::mem::transmute(ext as usize) };
@@ -861,7 +861,7 @@ pub extern "C" fn swift_bridgeObjectRetain(p: *mut c_void) -> *mut c_void {
     }
     let ext = crate::stdlib::external_stdlib().bridge_retain;
     if ext != 0 {
-        #[cfg(target_arch = "x86_64")]
+        #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
         {
             let f: extern "C" fn(*mut c_void) -> *mut c_void =
                 unsafe { std::mem::transmute(ext as usize) };
@@ -902,7 +902,7 @@ pub extern "C" fn swift_bridgeObjectRelease(p: *mut c_void) {
     }
     let ext = crate::stdlib::external_stdlib().bridge_release;
     if ext != 0 {
-        #[cfg(target_arch = "x86_64")]
+        #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
         {
             let f: extern "C" fn(*mut c_void) =
                 unsafe { std::mem::transmute(ext as usize) };
@@ -966,7 +966,7 @@ pub extern "C" fn swift_unknownObjectRetain(p: *mut c_void) -> *mut c_void {
     }
     let ext = crate::stdlib::external_stdlib().unknown_retain;
     if ext != 0 {
-        #[cfg(target_arch = "x86_64")]
+        #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
         {
             let f: extern "C" fn(*mut c_void) -> *mut c_void =
                 unsafe { std::mem::transmute(ext as usize) };
@@ -994,7 +994,7 @@ pub extern "C" fn swift_unknownObjectRelease(p: *mut c_void) {
     }
     let ext = crate::stdlib::external_stdlib().unknown_release;
     if ext != 0 {
-        #[cfg(target_arch = "x86_64")]
+        #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
         {
             let f: extern "C" fn(*mut c_void) =
                 unsafe { std::mem::transmute(ext as usize) };
