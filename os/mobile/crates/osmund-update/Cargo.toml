@@ -10,6 +10,8 @@ description = "Signed updates for OSmund's phone: checked before anything is unp
 [dependencies]
 # Ed25519, checked strictly. Keys are ordinary PKCS #8 files, as openssl makes them
 ed25519-dalek = { version = "2", features = ["pem", "pkcs8"] }
+# NIST FIPS 204 ML-DSA-65 post-quantum signatures (pure Rust, zero C, #![forbid(unsafe_code)])
+fips204 = "0.5"
 sha2 = "0.10"
 # Pure Rust here: no C on the phone
 flate2 = "1"

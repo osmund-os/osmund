@@ -65,6 +65,63 @@ Rectangle {
     readonly property string mobileLayout: Theme.phoneId
     function setNav(how) { layoutSetProc.command = ["/usr/lib/osmund/mobile-layout", "nav", how]; layoutSetProc.running = true; }
     property bool macRandomised: true
+    property string locationMode: "block"   // block | coarse | precise
+    property int wifiIdleMins: 5            // 0 (off) | 5 | 15 | 30
+    property int btIdleMins: 5              // 0 (off) | 5 | 15 | 30
+    property var appPrivacy: ({})
+    property string selectedPrivacyApp: "org.mozilla.firefox"
+    readonly property var privacyAppIds: {
+        const seen = {};
+        const list = [];
+        function add(id) {
+            const s = String(id || "").trim();
+            if (s !== "" && !seen[s] && /^[A-Za-z0-9._-]+$/.test(s)) {
+                seen[s] = true;
+                list.push(s);
+            }
+        }
+        if (settings.openApps && settings.openApps.length) {
+            for (let i = 0; i < settings.openApps.length; i++) {
+                const a = settings.openApps[i];
+                add(typeof a === "string" ? a : (a.id || a.app_id || a.appId || ""));
+            }
+        }
+        if (settings.appPrivacy) {
+            const ks = Object.keys(settings.appPrivacy).sort();
+            for (let i = 0; i < ks.length; i++) add(ks[i]);
+        }
+        add("org.mozilla.firefox");
+        add("org.gnome.Maps");
+        return list;
+    }
+    function currentAppPolicy() {
+        const p = settings.appPrivacy && settings.appPrivacy[settings.selectedPrivacyApp];
+        return p || { app_id: settings.selectedPrivacyApp, network: false, camera: false, microphone: false, sensors: false, location: false, clipboard: false };
+    }
+    function setLocationPrivacyMode(mode) {
+        settings.locationMode = mode;
+        privacyActionProc.command = ["sudo", "-n", "/usr/lib/osmund/privacy-switches", "location-mode", mode];
+        privacyActionProc.running = true;
+    }
+    function setIdleRadioMinutes(radio, mins) {
+        if (radio === "wifi") settings.wifiIdleMins = mins;
+        else settings.btIdleMins = mins;
+        privacyActionProc.command = ["sudo", "-n", "/usr/lib/osmund/privacy-switches", "idle-radio", radio, String(mins)];
+        privacyActionProc.running = true;
+    }
+    function toggleAppKillSwitch(perm) {
+        const appId = settings.selectedPrivacyApp;
+        if (!appId) return;
+        const cur = settings.currentAppPolicy();
+        const nextAllowed = !Boolean(cur[perm]);
+        const updated = Object.assign({}, settings.appPrivacy);
+        const nextPol = Object.assign({}, cur);
+        nextPol[perm] = nextAllowed;
+        updated[appId] = nextPol;
+        settings.appPrivacy = updated;
+        privacyActionProc.command = ["sudo", "-n", "/usr/lib/osmund/privacy-switches", "app-set", appId, perm, nextAllowed ? "on" : "off"];
+        privacyActionProc.running = true;
+    }
     property bool usbDebugging: true
     property bool wirelessDebugging: false
     property bool sideloadingEnabled: true
@@ -87,6 +144,7 @@ Rectangle {
         settings.refreshWifi();
         devStatusProc.running = true;
         fpListProc.running = true;
+        privacyStatusProc.running = true;
     }
 
     function startFpFlow(action) {
@@ -323,6 +381,27 @@ Rectangle {
         id: devActionProc
         command: ["/usr/lib/osmund/mobile-dev", "status"]
         onExited: (code, status) => { devStatusProc.running = true; }
+    }
+    Process {
+        id: privacyStatusProc
+        command: ["/usr/lib/osmund/privacy-switches", "status"]
+        stdout: StdioCollector { id: privOut }
+        onExited: (code, status) => {
+            try {
+                const j = JSON.parse(privOut.text);
+                if (j && j.ok) {
+                    if (typeof j.location_mode === "string") settings.locationMode = j.location_mode;
+                    if (typeof j.wifi_idle_minutes === "number") settings.wifiIdleMins = j.wifi_idle_minutes;
+                    if (typeof j.bluetooth_idle_minutes === "number") settings.btIdleMins = j.bluetooth_idle_minutes;
+                    if (j.apps && typeof j.apps === "object") settings.appPrivacy = j.apps;
+                }
+            } catch (e) {}
+        }
+    }
+    Process {
+        id: privacyActionProc
+        command: ["/usr/lib/osmund/privacy-switches", "status"]
+        onExited: (code, status) => { privacyStatusProc.running = true; }
     }
 
     Process {
@@ -1021,9 +1100,146 @@ Rectangle {
                         }
                     }
                 }
+
+                // OS-level Location Privacy (Block / Coarse / Precise)
+                Rectangle {
+                    width: parent.width
+                    height: locPrivacyCol.height + 24
+                    radius: Theme.radiusLg
+                    color: Theme.c.surface
+                    border.width: 1
+                    border.color: Theme.c.border
+                    GlassRim { radius: parent.radius }
+                    Column {
+                        id: locPrivacyCol
+                        x: 14; y: 12
+                        width: parent.width - 28
+                        spacing: 8
+                        Text { text: "Location Privacy"; color: Theme.c.fg; font.family: Theme.font; font.pixelSize: Theme.text; font.weight: Font.DemiBold }
+                        Row {
+                            width: parent.width
+                            spacing: 8
+                            Repeater {
+                                model: [ { id: "block", label: "Block" }, { id: "coarse", label: "Coarse" }, { id: "precise", label: "Precise" } ]
+                                delegate: ObButton {
+                                    required property var modelData
+                                    objectName: "privacy-location-" + modelData.id
+                                    width: Math.floor((parent.width - 16) / 3)
+                                    kind: settings.locationMode === modelData.id ? "primary" : "secondary"
+                                    text: modelData.label
+                                    onClicked: settings.setLocationPrivacyMode(modelData.id)
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Auto-disable idle Wi-Fi & Bluetooth timeouts
+                Rectangle {
+                    width: parent.width
+                    height: idleRadioCol.height + 24
+                    radius: Theme.radiusLg
+                    color: Theme.c.surface
+                    border.width: 1
+                    border.color: Theme.c.border
+                    GlassRim { radius: parent.radius }
+                    Column {
+                        id: idleRadioCol
+                        x: 14; y: 12
+                        width: parent.width - 28
+                        spacing: 8
+                        Text { text: "Auto-Disable Idle Wi-Fi"; color: Theme.c.fg; font.family: Theme.font; font.pixelSize: Theme.text; font.weight: Font.DemiBold }
+                        Row {
+                            width: parent.width
+                            spacing: 8
+                            Repeater {
+                                model: [ { m: 0, t: "Off" }, { m: 5, t: "5 min" }, { m: 15, t: "15 min" }, { m: 30, t: "30 min" } ]
+                                delegate: ObButton {
+                                    required property var modelData
+                                    objectName: "privacy-wifi-idle-" + modelData.m
+                                    width: Math.floor((parent.width - 24) / 4)
+                                    kind: settings.wifiIdleMins === modelData.m ? "primary" : "secondary"
+                                    text: modelData.t
+                                    onClicked: settings.setIdleRadioMinutes("wifi", modelData.m)
+                                }
+                            }
+                        }
+                        Text { text: "Auto-Disable Idle Bluetooth"; color: Theme.c.fg; font.family: Theme.font; font.pixelSize: Theme.text; font.weight: Font.DemiBold }
+                        Row {
+                            width: parent.width
+                            spacing: 8
+                            Repeater {
+                                model: [ { m: 0, t: "Off" }, { m: 5, t: "5 min" }, { m: 15, t: "15 min" }, { m: 30, t: "30 min" } ]
+                                delegate: ObButton {
+                                    required property var modelData
+                                    objectName: "privacy-bt-idle-" + modelData.m
+                                    width: Math.floor((parent.width - 24) / 4)
+                                    kind: settings.btIdleMins === modelData.m ? "primary" : "secondary"
+                                    text: modelData.t
+                                    onClicked: settings.setIdleRadioMinutes("bluetooth", modelData.m)
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Per-App Privacy Kill-Switches (Network, Camera, Microphone, Sensors)
+                Rectangle {
+                    width: parent.width
+                    height: appKillCol.height + 24
+                    radius: Theme.radiusLg
+                    color: Theme.c.surface
+                    border.width: 1
+                    border.color: Theme.c.border
+                    GlassRim { radius: parent.radius }
+                    Column {
+                        id: appKillCol
+                        x: 14; y: 12
+                        width: parent.width - 28
+                        spacing: 8
+                        Text { text: "Per-App Kill-Switches"; color: Theme.c.fg; font.family: Theme.font; font.pixelSize: Theme.text; font.weight: Font.DemiBold }
+                        Flow {
+                            width: parent.width
+                            spacing: 6
+                            Repeater {
+                                model: settings.privacyAppIds
+                                delegate: ObButton {
+                                    required property string modelData
+                                    kind: settings.selectedPrivacyApp === modelData ? "primary" : "secondary"
+                                    text: modelData
+                                    onClicked: settings.selectedPrivacyApp = modelData
+                                }
+                            }
+                        }
+                        PhoneSwitch {
+                            objectName: "privacy-app-network"
+                            label: "Allow Network"
+                            checked: Boolean(settings.currentAppPolicy().network)
+                            onToggled: settings.toggleAppKillSwitch("network")
+                        }
+                        PhoneSwitch {
+                            objectName: "privacy-app-camera"
+                            label: "Allow Camera"
+                            checked: Boolean(settings.currentAppPolicy().camera)
+                            onToggled: settings.toggleAppKillSwitch("camera")
+                        }
+                        PhoneSwitch {
+                            objectName: "privacy-app-microphone"
+                            label: "Allow Microphone"
+                            checked: Boolean(settings.currentAppPolicy().microphone)
+                            onToggled: settings.toggleAppKillSwitch("microphone")
+                        }
+                        PhoneSwitch {
+                            objectName: "privacy-app-sensors"
+                            label: "Allow Sensors"
+                            checked: Boolean(settings.currentAppPolicy().sensors)
+                            onToggled: settings.toggleAppKillSwitch("sensors")
+                        }
+                    }
+                }
                 Text {
                     width: parent.width
-                    text: "Cyber Essentials Plus v3.3.1 · Default-deny nftables · Zero telemetry · Wi-Fi uses a random hardware address. Camera, microphone and location switches are in quick settings."
+                    text: "Cyber Essentials Plus v3.3.1 · Default-deny nftables · Zero telemetry · Wi-Fi uses a random hardware address. Per-app kill-switches fail closed until explicitly allowed."
                     color: Theme.c.muted
                     font.family: Theme.font
                     font.pixelSize: Theme.textSm

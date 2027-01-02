@@ -257,7 +257,10 @@ def handoff(user):
     # Only what the owner's own Settings and quick settings switch; everything else needs the PIN
     lib = "/usr/lib/osmund"
     allowed = [f"{lib}/mobile-dev {c} {v}" for c in ("usb-debug", "wireless-debug", "sideload-policy") for v in ("on", "off")]
-    allowed += [f"{lib}/privacy-switches set {c} {v}" for c in ("camera", "microphone", "location") for v in ("on", "off")]
+    allowed += [f"{lib}/privacy-switches set {c} {v}" for c in ("camera", "microphone", "sensors", "location") for v in ("on", "off")]
+    allowed += [f"{lib}/privacy-switches location-mode {m}" for m in ("block", "coarse", "precise")]
+    allowed += [f"{lib}/privacy-switches idle-radio {r} {m}" for r in ("wifi", "bluetooth") for m in (0, 5, 15, 30)]
+    allowed += [f"{lib}/privacy-switches app-set *"]
     write(ROOT / "etc/sudoers.d/osmund-owner", f"{user} ALL=(root) NOPASSWD: {', '.join(allowed)}\n", 0o440)
     run(["systemctl", "daemon-reload"])
     run(["systemctl", "enable", "osmund-phone.service"])

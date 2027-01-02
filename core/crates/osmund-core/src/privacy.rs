@@ -107,6 +107,12 @@ impl AppPermissionPolicy {
         }
     }
 
+    /// Returns `true` when the kill-switch for `perm` is active (access blocked).
+    #[inline(always)]
+    pub const fn is_kill_switched(&self, perm: AppPermission) -> bool {
+        !self.allows(perm)
+    }
+
     #[inline(always)]
     pub fn set(&mut self, perm: AppPermission, allowed: bool) {
         match perm {
@@ -151,6 +157,59 @@ pub fn enforce_app_policy<E: AppPermissionEnforcer>(
     enforcer.apply_app_policy(policy)
 }
 
+/// OS-level location privacy posture (GrapheneOS / OSmund privacy model).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum LocationPrivacyMode {
+    /// Block all GPS/GNSS hardware and network location providers (privacy-first default).
+    #[default]
+    Block,
+    /// Allow coarse / approximate location only; fine GNSS coordinates remain blocked.
+    Coarse,
+    /// Allow precise GNSS/GPS location for explicitly permitted apps.
+    Precise,
+}
+
+impl LocationPrivacyMode {
+    pub const ALL: [Self; 3] = [Self::Block, Self::Coarse, Self::Precise];
+
+    #[inline(always)]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Block => "block",
+            Self::Coarse => "coarse",
+            Self::Precise => "precise",
+        }
+    }
+
+    #[inline(always)]
+    pub const fn allows_any_location(self) -> bool {
+        !matches!(self, Self::Block)
+    }
+
+    #[inline(always)]
+    pub const fn allows_fine_gps(self) -> bool {
+        matches!(self, Self::Precise)
+    }
+}
+
+impl fmt::Display for LocationPrivacyMode {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+impl FromStr for LocationPrivacyMode {
+    type Err = String;
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "block" | "off" | "disabled" | "none" => Ok(Self::Block),
+            "coarse" | "approximate" => Ok(Self::Coarse),
+            "precise" | "on" | "fine" | "gps" => Ok(Self::Precise),
+            other => Err(format!("invalid location privacy mode: {other}")),
+        }
+    }
+}
+
 /// Auto-disable idle Wi-Fi and Bluetooth policy (GrapheneOS radio hygiene).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct IdleRadioPolicy {
@@ -161,6 +220,9 @@ pub struct IdleRadioPolicy {
 }
 
 impl IdleRadioPolicy {
+    /// Standard user-selectable idle radio timeout presets in minutes (`0` = off).
+    pub const PRESET_MINUTES: [u32; 4] = [0, 5, 15, 30];
+
     /// Privacy-first default: disable disconnected Wi-Fi after 5 min and Bluetooth after 5 min.
     #[inline(always)]
     pub const fn privacy_default() -> Self {
@@ -168,6 +230,34 @@ impl IdleRadioPolicy {
             wifi_idle_timeout_secs: 300,
             bluetooth_idle_timeout_secs: 300,
         }
+    }
+
+    /// Idle auto-disable turned off for both radios.
+    #[inline(always)]
+    pub const fn disabled() -> Self {
+        Self {
+            wifi_idle_timeout_secs: 0,
+            bluetooth_idle_timeout_secs: 0,
+        }
+    }
+
+    /// Constructs a policy from timeout values expressed in minutes (`0` = off).
+    #[inline(always)]
+    pub const fn from_minutes(wifi_mins: u32, bluetooth_mins: u32) -> Self {
+        Self {
+            wifi_idle_timeout_secs: wifi_mins.saturating_mul(60),
+            bluetooth_idle_timeout_secs: bluetooth_mins.saturating_mul(60),
+        }
+    }
+
+    #[inline(always)]
+    pub const fn wifi_idle_minutes(self) -> u32 {
+        self.wifi_idle_timeout_secs / 60
+    }
+
+    #[inline(always)]
+    pub const fn bluetooth_idle_minutes(self) -> u32 {
+        self.bluetooth_idle_timeout_secs / 60
     }
 
     #[inline(always)]
@@ -180,6 +270,104 @@ impl IdleRadioPolicy {
         self.bluetooth_idle_timeout_secs > 0
             && disconnected_secs >= self.bluetooth_idle_timeout_secs
     }
+
+    /// Serialises a deterministic JSON representation for shell and daemon sync.
+    pub fn to_json(self) -> String {
+        format!(
+            "{{\"wifi_idle_timeout_secs\":{},\"bluetooth_idle_timeout_secs\":{},\"wifi_idle_minutes\":{},\"bluetooth_idle_minutes\":{}}}",
+            self.wifi_idle_timeout_secs,
+            self.bluetooth_idle_timeout_secs,
+            self.wifi_idle_minutes(),
+            self.bluetooth_idle_minutes()
+        )
+    }
+}
+
+/// System-wide OS privacy posture shared across Linux, Windows, and Mobile.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SystemPrivacyPolicy {
+    pub camera_allowed: bool,
+    pub microphone_allowed: bool,
+    pub sensors_allowed: bool,
+    pub location_mode: LocationPrivacyMode,
+    pub idle_radio: IdleRadioPolicy,
+    pub mac_randomisation: bool,
+}
+
+impl SystemPrivacyPolicy {
+    /// Privacy-first default: location blocked, idle radios off after 5 min, MAC randomisation on.
+    #[inline(always)]
+    pub const fn privacy_default() -> Self {
+        Self {
+            camera_allowed: true,
+            microphone_allowed: true,
+            sensors_allowed: true,
+            location_mode: LocationPrivacyMode::Block,
+            idle_radio: IdleRadioPolicy::privacy_default(),
+            mac_randomisation: true,
+        }
+    }
+
+    /// Computes the effective per-app policy after applying profile ceilings and global kill-switches.
+    pub fn effective_app_policy(
+        &self,
+        profile: ProfileKind,
+        requested: &AppPermissionPolicy,
+    ) -> AppPermissionPolicy {
+        let mut out = profile.clamp_app_policy(requested);
+        if !self.camera_allowed {
+            out.camera = false;
+        }
+        if !self.microphone_allowed {
+            out.microphone = false;
+        }
+        if !self.sensors_allowed {
+            out.sensors = false;
+        }
+        if !self.location_mode.allows_any_location() {
+            out.location = false;
+        }
+        out
+    }
+
+    /// Serialises a deterministic JSON representation for cross-OS privacy dashboards.
+    pub fn to_json(&self) -> String {
+        let mut out = String::with_capacity(240);
+        out.push_str(&format!(
+            "{{\"camera_allowed\":{},\"microphone_allowed\":{},\"sensors_allowed\":{},\"location_mode\":",
+            self.camera_allowed, self.microphone_allowed, self.sensors_allowed
+        ));
+        push_json_string(&mut out, self.location_mode.as_str());
+        out.push_str(",\"idle_radio\":");
+        out.push_str(&self.idle_radio.to_json());
+        out.push_str(&format!(
+            ",\"mac_randomisation\":{}}}",
+            self.mac_randomisation
+        ));
+        out
+    }
+}
+
+impl Default for SystemPrivacyPolicy {
+    fn default() -> Self {
+        Self::privacy_default()
+    }
+}
+
+/// Native per-OS enforcer for system-wide privacy controls (hardware kill-switches,
+/// idle Wi-Fi/Bluetooth auto-disable, and OS-level location privacy).
+pub trait SystemPrivacyEnforcer {
+    fn apply_system_policy(&self, policy: &SystemPrivacyPolicy) -> Result<(), String>;
+    fn active_system_policy(&self) -> Result<SystemPrivacyPolicy, String>;
+}
+
+/// Zero-`dyn` helper that enforces a `SystemPrivacyPolicy` statically.
+#[inline]
+pub fn enforce_system_privacy_policy<E: SystemPrivacyEnforcer>(
+    enforcer: &E,
+    policy: &SystemPrivacyPolicy,
+) -> Result<(), String> {
+    enforcer.apply_system_policy(policy)
 }
 
 /// Sandboxed user / session profile classes (matching "Omarchy Kids", Guest, and Agent desktops).
@@ -325,5 +513,71 @@ mod tests {
         assert!(!agent_clamped.microphone);
         assert!(!agent_clamped.location);
         assert!(agent_clamped.network);
+    }
+
+    #[test]
+    fn location_privacy_idle_presets_and_system_policy_enforcement() {
+        assert_eq!(LocationPrivacyMode::default(), LocationPrivacyMode::Block);
+        assert!(!LocationPrivacyMode::Block.allows_any_location());
+        assert!(LocationPrivacyMode::Coarse.allows_any_location());
+        assert!(!LocationPrivacyMode::Coarse.allows_fine_gps());
+        assert!(LocationPrivacyMode::Precise.allows_fine_gps());
+        assert_eq!(
+            "off".parse::<LocationPrivacyMode>().unwrap(),
+            LocationPrivacyMode::Block
+        );
+        assert_eq!(
+            "coarse".parse::<LocationPrivacyMode>().unwrap(),
+            LocationPrivacyMode::Coarse
+        );
+        assert_eq!(
+            "precise".parse::<LocationPrivacyMode>().unwrap(),
+            LocationPrivacyMode::Precise
+        );
+        assert!("bogus".parse::<LocationPrivacyMode>().is_err());
+
+        let radio = IdleRadioPolicy::from_minutes(15, 30);
+        assert_eq!(radio.wifi_idle_timeout_secs, 900);
+        assert_eq!(radio.bluetooth_idle_timeout_secs, 1800);
+        assert_eq!(radio.wifi_idle_minutes(), 15);
+        assert_eq!(radio.bluetooth_idle_minutes(), 30);
+        assert!(radio.to_json().contains("\"wifi_idle_minutes\":15"));
+
+        let off = IdleRadioPolicy::disabled();
+        assert!(!off.should_disable_wifi(999_999));
+        assert!(!off.should_disable_bluetooth(999_999));
+
+        let mut sys = SystemPrivacyPolicy::privacy_default();
+        sys.camera_allowed = false;
+        sys.sensors_allowed = false;
+
+        let mut app = AppPermissionPolicy::deny_all("org.example.map").unwrap();
+        app.network = true;
+        app.camera = true;
+        app.microphone = true;
+        app.sensors = true;
+        app.location = true;
+
+        let eff = sys.effective_app_policy(ProfileKind::Standard, &app);
+        assert!(eff.network);
+        assert!(eff.is_kill_switched(AppPermission::Camera));
+        assert!(!eff.is_kill_switched(AppPermission::Microphone));
+        assert!(eff.is_kill_switched(AppPermission::Sensors));
+        assert!(eff.is_kill_switched(AppPermission::Location));
+        assert!(sys.to_json().contains("\"location_mode\":\"block\""));
+
+        struct MockSysEnforcer(RefCell<SystemPrivacyPolicy>);
+        impl SystemPrivacyEnforcer for MockSysEnforcer {
+            fn apply_system_policy(&self, policy: &SystemPrivacyPolicy) -> Result<(), String> {
+                *self.0.borrow_mut() = *policy;
+                Ok(())
+            }
+            fn active_system_policy(&self) -> Result<SystemPrivacyPolicy, String> {
+                Ok(*self.0.borrow())
+            }
+        }
+        let enforcer = MockSysEnforcer(RefCell::new(SystemPrivacyPolicy::privacy_default()));
+        enforce_system_privacy_policy(&enforcer, &sys).unwrap();
+        assert_eq!(enforcer.active_system_policy().unwrap(), sys);
     }
 }

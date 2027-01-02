@@ -126,6 +126,26 @@ def test_privacy_switches_and_camera_helpers() -> None:
         loc_off = json.loads(subprocess.check_output([str(PRIVACY_SWITCHES), "set", "location", "off"], text=True, env=env))
         assert loc_off["ok"] is True and loc_off["location"] is False
 
+        # OS-level location privacy mode (coarse / block / precise)
+        loc_coarse = json.loads(subprocess.check_output([str(PRIVACY_SWITCHES), "location-mode", "coarse"], text=True, env=env))
+        assert loc_coarse["ok"] is True and loc_coarse["location_mode"] == "coarse" and loc_coarse["location"] is True
+        loc_block = json.loads(subprocess.check_output([str(PRIVACY_SWITCHES), "location-mode", "block"], text=True, env=env))
+        assert loc_block["ok"] is True and loc_block["location_mode"] == "block" and loc_block["location"] is False
+
+        # Auto-disable idle Wi-Fi / Bluetooth timeouts
+        wifi_idle = json.loads(subprocess.check_output([str(PRIVACY_SWITCHES), "idle-radio", "wifi", "15"], text=True, env=env))
+        assert wifi_idle["ok"] is True and wifi_idle["wifi_idle_minutes"] == 15
+        bt_idle = json.loads(subprocess.check_output([str(PRIVACY_SWITCHES), "idle-radio", "bluetooth", "30"], text=True, env=env))
+        assert bt_idle["ok"] is True and bt_idle["bluetooth_idle_minutes"] == 30
+
+        # Per-app Network / Camera / Microphone / Sensors kill-switches (fail-closed by default)
+        app_init = json.loads(subprocess.check_output([str(PRIVACY_SWITCHES), "app-get", "org.mozilla.firefox"], text=True, env=env))
+        assert app_init["ok"] is True and app_init["policy"]["network"] is False and app_init["policy"]["camera"] is False
+        app_net = json.loads(subprocess.check_output([str(PRIVACY_SWITCHES), "app-set", "org.mozilla.firefox", "network", "on"], text=True, env=env))
+        assert app_net["ok"] is True and app_net["policy"]["network"] is True and app_net["policy"]["sensors"] is False
+        bad_app = subprocess.run([str(PRIVACY_SWITCHES), "app-set", "../escape", "network", "on"], text=True, capture_output=True, env=env)
+        assert bad_app.returncode != 0
+
 
 def test_ai_clis_helper() -> None:
     assert AI_CLIS.is_file() and os.access(AI_CLIS, os.X_OK)

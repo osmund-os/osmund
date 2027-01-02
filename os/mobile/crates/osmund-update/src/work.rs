@@ -123,6 +123,7 @@ pub struct Worker {
     pub p: Places,
     pub state: State,
     pub keys: Vec<VerifyingKey>,
+    pub pqc_keys: Vec<bundle::PqcPublicKey>,
     /// The version being tried has the screen
     shown: bool,
     _lock: File,
@@ -136,6 +137,12 @@ fn patience(usual: u64) -> Duration {
 pub fn keys(p: &Places) -> Vec<VerifyingKey> {
     fs::read_to_string(p.at("usr/lib/osmund/update-keys"))
         .map(|t| bundle::keys(&t))
+        .unwrap_or_default()
+}
+
+pub fn pqc_keys(p: &Places) -> Vec<bundle::PqcPublicKey> {
+    fs::read_to_string(p.at("usr/lib/osmund/update-keys"))
+        .map(|t| bundle::pqc_keys(&t))
         .unwrap_or_default()
 }
 
@@ -156,6 +163,7 @@ impl Worker {
             p: p.clone(),
             state: State::load(p),
             keys: keys(p),
+            pqc_keys: pqc_keys(p),
             shown: true,
             _lock: lock,
         };
@@ -231,7 +239,7 @@ impl Worker {
     /// A file that came from somewhere: checked as a whole, and then it waits for a yes.
     pub fn accept(&mut self, got: &Path, from_file: bool) -> Result<()> {
         self.busy("check", 0.0);
-        let checked = bundle::check(got, &self.keys);
+        let checked = bundle::check_hybrid(got, &self.keys, &self.pqc_keys);
         let result = checked.and_then(|c| Ok((self.suits(&c.manifest)?, c.manifest)));
         let (newer, m) = match result {
             Ok(r) => r,
@@ -266,7 +274,7 @@ impl Worker {
             return Err(Problem("There is no update on the phone to install".into()).into());
         };
         self.busy("check", 0.0);
-        let mut b = bundle::check(&self.bundle(), &self.keys)?;
+        let mut b = bundle::check_hybrid(&self.bundle(), &self.keys, &self.pqc_keys)?;
         let newer = self.suits(&b.manifest)?;
         if !newer && !yes.older {
             return Err(Problem(format!(

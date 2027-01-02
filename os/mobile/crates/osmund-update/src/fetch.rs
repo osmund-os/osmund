@@ -57,7 +57,7 @@ fn small(w: &Worker, url: &str, most: u64) -> Result<Vec<u8>> {
 
 /// Looks for the newest update for this phone, and reads its signed list. Nothing else is fetched.
 pub fn look(w: &mut Worker) -> Result<()> {
-    if w.keys.is_empty() {
+    if w.keys.is_empty() && w.pqc_keys.is_empty() {
         return said("This phone has no key to check updates with yet, so it can't take any");
     }
     w.busy("search", 0.0);
@@ -89,7 +89,7 @@ pub fn look(w: &mut Worker) -> Result<()> {
             continue;
         }
         let bytes = small(w, &head, LONGEST_HEAD)?;
-        let Ok(h) = bundle::read_head(&mut Cursor::new(&bytes), &w.keys) else {
+        let Ok(h) = bundle::read_head_hybrid(&mut Cursor::new(&bytes), &w.keys, &w.pqc_keys) else {
             continue;
         };
         let m = h.manifest;

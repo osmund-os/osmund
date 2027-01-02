@@ -65,8 +65,9 @@ pub use pqc::{
     PqcSigAlgorithm, CE_PQC_CONTROL_ID, CE_PQC_CONTROL_TITLE,
 };
 pub use privacy::{
-    enforce_app_policy, AppPermission, AppPermissionEnforcer, AppPermissionPolicy,
-    IdleRadioPolicy, ProfileKind,
+    enforce_app_policy, enforce_system_privacy_policy, AppPermission, AppPermissionEnforcer,
+    AppPermissionPolicy, IdleRadioPolicy, LocationPrivacyMode, ProfileKind, SystemPrivacyEnforcer,
+    SystemPrivacyPolicy,
 };
 pub use safe_area::{
     is_valid_display_name, DeadZoneRect, DisplaySafeAreaConfig, EdgeInsets, MonitorSafeArea,

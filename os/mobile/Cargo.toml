@@ -53,4 +53,5 @@ sha2 = { opt-level = 3 }
 argon2 = { opt-level = 3 }
 blake2 = { opt-level = 3 }
 curve25519-dalek = { opt-level = 3 }
+fips204 = { opt-level = 3 }
 miniz_oxide = { opt-level = 3 }

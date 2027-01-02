@@ -156,14 +156,16 @@ fn run(args: &[String]) -> Result<()> {
             }
         }
         "read" => {
-            let keys = args
+            let keys_path = args
                 .iter()
                 .position(|a| a == "--keys")
                 .and_then(|i| args.get(i + 1))
                 .ok_or_else(|| Problem("--keys is missing".into()))?;
-            let keys = bundle::keys(&std::fs::read_to_string(keys)?);
+            let keys_text = std::fs::read_to_string(keys_path)?;
+            let ed_keys = bundle::keys(&keys_text);
+            let pqc_keys = bundle::pqc_keys(&keys_text);
             let file = args.get(1).ok_or_else(|| Problem("Which file?".into()))?;
-            let mut b = bundle::check(Path::new(file), &keys)?;
+            let mut b = bundle::check_hybrid(Path::new(file), &ed_keys, &pqc_keys)?;
             b.unpack(pack::through)?;
             tell(&b.manifest);
             for n in &b.manifest.notes {
