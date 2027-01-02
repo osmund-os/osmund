@@ -13,6 +13,7 @@
 //! What a thread wants done on the phone goes through the same gate.
 
 pub mod action;
+pub mod aloud;
 pub mod apps;
 pub mod attach;
 pub mod blocks;
