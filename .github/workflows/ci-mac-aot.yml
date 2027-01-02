@@ -142,6 +142,39 @@ jobs:
           rustup target add aarch64-unknown-linux-gnu
           cargo check --workspace --target aarch64-unknown-linux-gnu
 
+      - name: End-to-end Universal macOS .app & iOS Metal .ipa build + execution (x86_64 & arm64)
+        shell: bash
+        run: |
+          set -euo pipefail
+          rustup target add x86_64-apple-darwin aarch64-apple-darwin
+          cargo build -p obuntu-mac-cli
+          CLI=./target/debug/obuntu-mac-aot
+          TMP_E2E=$(mktemp -d)
+          trap 'rm -rf "$TMP_E2E"' EXIT
+          "$CLI" sdk generate --out "$TMP_E2E/sdk"
+          # 1. Build & execute Universal macOS .app (rust_mac) on both x86_64 and arm64
+          "$CLI" build samples/apps/rust_mac/main.rs \
+            --name OsmundCiMacApp \
+            --sdk "$TMP_E2E/sdk" \
+            --framework AppKit --framework Foundation --framework CoreGraphics \
+            --arch universal --debug --out "$TMP_E2E/out"
+          OBUNTU_MAC_AUTO_CLOSE_MS=200 OBUNTU_MAC_SCREENSHOT="$TMP_E2E/mac-x64.png" \
+            "$CLI" exec "$TMP_E2E/out/OsmundCiMacApp.app" --arch x86_64
+          OBUNTU_MAC_AUTO_CLOSE_MS=200 OBUNTU_MAC_SCREENSHOT="$TMP_E2E/mac-arm64.png" \
+            "$CLI" exec "$TMP_E2E/out/OsmundCiMacApp.app" --arch arm64
+          test -s "$TMP_E2E/mac-x64.png" && test -s "$TMP_E2E/mac-arm64.png"
+          # 2. Build & execute Universal iOS 13+ UISceneDelegate Metal->Vulkan .ipa on both x86_64 and arm64
+          "$CLI" build samples/apps/ios_metal/main.rs \
+            --name OsmundCiIosMetal \
+            --sdk "$TMP_E2E/sdk" \
+            --framework UIKit --framework Foundation --framework CoreGraphics --framework QuartzCore --framework Metal \
+            --arch universal --debug --ipa --out "$TMP_E2E/out"
+          OBUNTU_MAC_AUTO_CLOSE_MS=200 OBUNTU_MAC_SCREENSHOT="$TMP_E2E/ios-x64.png" \
+            "$CLI" exec "$TMP_E2E/out/OsmundCiIosMetal.ipa" --arch x86_64
+          OBUNTU_MAC_AUTO_CLOSE_MS=200 OBUNTU_MAC_SCREENSHOT="$TMP_E2E/ios-arm64.png" \
+            "$CLI" exec "$TMP_E2E/out/OsmundCiIosMetal.ipa" --arch arm64
+          test -s "$TMP_E2E/ios-x64.png" && test -s "$TMP_E2E/ios-arm64.png"
+
   windows-x86_64:
     name: Windows x86_64 Build & Test (MSVC)
     runs-on: windows-latest
