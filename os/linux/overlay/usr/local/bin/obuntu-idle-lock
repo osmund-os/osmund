@@ -137,9 +137,34 @@ def effective_config(
     return out
 
 
+def idle_daemon(
+    *,
+    env: dict[str, str] | None = None,
+    which=None,
+) -> str:
+    """Choose which idle daemon `start` launches.
+
+    Existing Hyprland sessions keep `hypridle` unchanged until the switch; our own session
+    (`OSMUND_OWN_SESSION=1`) and systems without `hypridle` use `osmund-idle`.
+    """
+    import shutil
+    env_map = os.environ if env is None else env
+    finder = shutil.which if which is None else which
+
+    forced = env_map.get("OSMUND_IDLE_DAEMON", "").strip()
+    if forced:
+        return forced
+    if env_map.get("OSMUND_OWN_SESSION") and finder("osmund-idle"):
+        return "osmund-idle"
+    if not finder("hypridle") and finder("osmund-idle"):
+        return "osmund-idle"
+    return "hypridle"
+
+
 def start() -> int:
     cfg = effective_config()
-    os.execvp("hypridle", ["hypridle", "-c", str(cfg)])
+    daemon = idle_daemon()
+    os.execvp(daemon, [daemon, "-c", str(cfg)])
     return 0
 
 

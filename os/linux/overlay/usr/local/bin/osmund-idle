@@ -1,0 +1,15 @@
+#!/usr/bin/env python3
+"""osmund-idle: OSmund's Wayland idle service (ext_idle_notifier_v1 + systemd-logind)."""
+from __future__ import annotations
+
+import pathlib
+import sys
+
+for _lib in (pathlib.Path("/usr/local/lib/osmund"), pathlib.Path(__file__).resolve().parent.parent / "lib/obuntu"):
+    if _lib.is_dir() and str(_lib) not in sys.path:
+        sys.path.insert(0, str(_lib))
+
+from desktop.idle import main
+
+if __name__ == "__main__":
+    sys.exit(main())
