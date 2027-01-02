@@ -77,6 +77,10 @@ An engine is any program in `/usr/lib/osmund/speech/`: a WAV file (16 kHz, one c
 
 The other choice is your computer, over Tailscale: a server that speaks `/v1/audio/transcriptions`, awake and reachable. Nothing is then needed on the phone.
 
+## Spoken answers
+
+Off until its owner turns them on. When they are quiet, the voice and its licence: [`SPEECH.md`](./SPEECH.md#spoken-answers).
+
 ## A wake word: what it would cost
 
 There is none. To hear a name, the microphone would have to be open all day. Nothing here has been measured.

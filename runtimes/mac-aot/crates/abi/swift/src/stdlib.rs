@@ -262,7 +262,7 @@ pub extern "C" fn swift_allocError(
     initial_val: *mut c_void,
     is_take: bool,
 ) -> ErrorPair {
-    #[cfg(target_arch = "x86_64")]
+    #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
     {
         let ext = external_stdlib().alloc_error;
         if ext != 0 {
@@ -305,7 +305,7 @@ pub extern "C" fn swift_deallocError(err: *mut SwiftHeapObject, _type_meta: *con
 }
 
 pub extern "C" fn swift_errorRetain(err: *mut SwiftHeapObject) -> *mut SwiftHeapObject {
-    #[cfg(target_arch = "x86_64")]
+    #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
     {
         let ext = external_stdlib().error_retain;
         if ext != 0 {
@@ -322,7 +322,7 @@ pub extern "C" fn swift_errorRetain(err: *mut SwiftHeapObject) -> *mut SwiftHeap
 }
 
 pub extern "C" fn swift_errorRelease(err: *mut SwiftHeapObject) {
-    #[cfg(target_arch = "x86_64")]
+    #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
     {
         let ext = external_stdlib().error_release;
         if ext != 0 {
@@ -354,7 +354,7 @@ pub extern "C" fn swift_getErrorValue(
     if err.is_null() || out.is_null() {
         return;
     }
-    #[cfg(target_arch = "x86_64")]
+    #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
     {
         let ext = external_stdlib().get_error_value;
         if ext != 0 && !is_native_error_box(err) {
@@ -585,7 +585,7 @@ impl SwiftString {
                 let mut nul = Vec::with_capacity(bytes.len() + 1);
                 nul.extend_from_slice(bytes);
                 nul.push(0);
-                #[cfg(target_arch = "x86_64")]
+                #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
                 {
                     let f: extern "C" fn(*const u8) -> SwiftString = unsafe { std::mem::transmute(ext_cstr as usize) };
                     return f(nul.as_ptr());
@@ -760,7 +760,7 @@ pub extern "C" fn swift_allocate_uninitialized_array(
 ) -> SwiftArrayAllocResult {
     let ext_alloc = external_stdlib().alloc_uninit_array;
     if ext_alloc != 0 {
-        #[cfg(target_arch = "x86_64")]
+        #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
         {
             let f: extern "C" fn(usize, *const c_void) -> SwiftArrayAllocResult =
                 unsafe { std::mem::transmute(ext_alloc as usize) };
@@ -1038,7 +1038,7 @@ pub extern "C" fn swift_convert_error_to_nserror(err: *mut c_void) -> *mut c_voi
             return std::ptr::null_mut();
         }
         let kept = objc_retain(err);
-        #[cfg(target_arch = "x86_64")]
+        #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
         {
             let fill = external_stdlib().bridge_error;
             if fill != 0 {
@@ -1560,12 +1560,12 @@ pub fn stdlib_types() -> &'static StdlibTypes {
 
 macro_rules! def_stdlib_accessor {
     ($fn_name:ident, $field:ident) => {
-        pub extern "sysv64" fn $fn_name(_request: usize) -> MetadataResponse {
+        $crate::swift_abi_fn! { pub fn $fn_name(_request: usize) -> MetadataResponse {
             MetadataResponse {
                 value: stdlib_types().$field.meta,
                 state: 0,
             }
-        }
+        } }
     };
 }
 
@@ -1585,12 +1585,12 @@ def_stdlib_accessor!(ma_int8, t_int8);
 def_stdlib_accessor!(ma_selector, t_selector);
 def_stdlib_accessor!(ma_objc_bool, t_objc_bool);
 
-pub extern "sysv64" fn ma_array(request: usize, elem: *const c_void) -> MetadataResponse {
-    #[cfg(target_arch = "x86_64")]
+crate::swift_abi_fn! { pub fn ma_array(request: usize, elem: *const c_void) -> MetadataResponse {
+    #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
     {
         let ext = external_stdlib().ma_array;
         if ext != 0 {
-            let f: extern "sysv64" fn(usize, *const c_void) -> MetadataResponse =
+            let f: crate::swift_abi_ty!(fn(usize, *const c_void) -> MetadataResponse )=
                 unsafe { std::mem::transmute(ext as usize) };
             return f(request, elem);
         }
@@ -1601,39 +1601,41 @@ pub extern "sysv64" fn ma_array(request: usize, elem: *const c_void) -> Metadata
         args.as_ptr(),
         stdlib_types().t_array.desc as *const c_void,
     )
-}
+} }
 
+crate::swift_abi_fn! {
 /// `Dictionary<Key, Value>`; `hashable` is `Key: Hashable`.
-pub extern "sysv64" fn ma_dict(request: usize, key: *const c_void, val: *const c_void, hashable: usize) -> MetadataResponse {
-    #[cfg(target_arch = "x86_64")]
+pub fn ma_dict(request: usize, key: *const c_void, val: *const c_void, hashable: usize) -> MetadataResponse {
+    #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
     {
         let ext = external_stdlib().ma_dict;
         if ext != 0 {
-            let f: extern "sysv64" fn(usize, *const c_void, *const c_void, usize) -> MetadataResponse =
+            let f: crate::swift_abi_ty!(fn(usize, *const c_void, *const c_void, usize) -> MetadataResponse )=
                 unsafe { std::mem::transmute(ext as usize) };
             return f(request, key, val, hashable);
         }
     }
     crate::gtype::access(stdlib_types().t_dict.desc as u64, [key as usize, val as usize, hashable])
-}
+} }
 
+crate::swift_abi_fn! {
 /// `Set<Element>`; `hashable` is `Element: Hashable`.
-pub extern "sysv64" fn ma_set(request: usize, elem: *const c_void, hashable: usize) -> MetadataResponse {
-    #[cfg(target_arch = "x86_64")]
+pub fn ma_set(request: usize, elem: *const c_void, hashable: usize) -> MetadataResponse {
+    #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
     {
         let ext = external_stdlib().ma_set;
         if ext != 0 {
-            let f: extern "sysv64" fn(usize, *const c_void, usize) -> MetadataResponse =
+            let f: crate::swift_abi_ty!(fn(usize, *const c_void, usize) -> MetadataResponse )=
                 unsafe { std::mem::transmute(ext as usize) };
             return f(request, elem, hashable);
         }
     }
     crate::gtype::access(stdlib_types().t_set.desc as u64, [elem as usize, hashable, 0])
-}
+} }
 
-pub extern "sysv64" fn ma_optional(_request: usize, wrapped: *const c_void) -> MetadataResponse {
+crate::swift_abi_fn! { pub fn ma_optional(_request: usize, wrapped: *const c_void) -> MetadataResponse {
     crate::metadata::found(crate::metadata::make_optional_metadata(wrapped))
-}
+} }
 
 /// Address of a full metadata record (its value-witness-table slot), one word before `meta`.
 fn full_metadata_addr(meta: *const c_void) -> usize {
@@ -1780,9 +1782,9 @@ pub extern "C" fn swift_type_name(ty: usize, qualified: bool) -> SwiftString {
     let name = if qualified { crate::type_names::qualified_name(ty) } else { crate::type_names::metadata_name(ty) };
     SwiftString::from_bytes(name.as_bytes())
 }
-extern "sysv64" fn result_accessor(_request: usize, a: usize, b: usize, c: usize) -> crate::metadata::MetadataResponse {
+crate::swift_abi_fn! { fn result_accessor(_request: usize, a: usize, b: usize, c: usize) -> crate::metadata::MetadataResponse {
     crate::gtype::access(result_descriptor() as u64, [a, b, c])
-}
+} }
 pub(crate) fn result_descriptor() -> usize {
     static D: OnceLock<usize> = OnceLock::new();
     *D.get_or_init(|| {

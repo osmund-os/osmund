@@ -1,6 +1,6 @@
 //! Where frames come from: a real lens, or a saved raw frame when there is no camera.
 
-use crate::develop::Meter;
+use crate::develop::Look;
 use crate::exposure::{self, Exposure, Limits};
 use crate::lens::{Found, Lens};
 use crate::media;
@@ -8,19 +8,54 @@ use crate::raw::{self, Bayer, Packing, Raw};
 use crate::sys::Device;
 use crate::v4l2::{self, Control, Shape, Stream};
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 const WAIT: Duration = Duration::from_secs(3);
+/// Lamps on the UK's mains flicker a hundred times a second
+const FLICKER: f32 = 0.01;
 
 pub trait Source {
     fn frame(&mut self) -> Result<Raw, String>;
     /// Gives a frame back whose memory can be used for the next one.
     fn done(&mut self, _: Raw) {}
-    /// Sets the exposure for the frames to come from what the last one looked like. True when
-    /// it changed something.
-    fn adjust(&mut self, m: &Meter, ev: f32) -> Result<bool, String>;
+    /// What the light is set to, and how far it can go. None for a camera that looks after itself.
+    fn light(&self) -> Option<(Exposure, Limits)> {
+        None
+    }
+    /// Sets the light for the frames to come.
+    fn expose(&mut self, _: Exposure) -> Result<(), String> {
+        Ok(())
+    }
     /// Seconds of light and amplification now
     fn now(&self) -> (f32, f32);
+}
+
+/// What the camera is started for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    /// Half the size, thirty times a second
+    Live,
+    /// All the sensor has
+    Photo,
+}
+
+/// Something that can be started again and again: a lens, or a saved frame that stands in for one.
+pub trait Eye {
+    fn name(&self) -> &str;
+    fn look(&self) -> Look {
+        Look::default()
+    }
+    /// It faces you
+    fn mirror(&self) -> bool {
+        false
+    }
+    /// Starts it with a light setting carried over from before. `longest` is the longest a frame may take.
+    fn start(
+        &self,
+        kind: Kind,
+        light: Option<(f32, f32)>,
+        longest: f32,
+    ) -> Result<Box<dyn Source + '_>, String>;
 }
 
 /// The open parts of a lens.
@@ -62,7 +97,7 @@ impl Camera {
 
     /// Starts it at one of the sensor's sizes, with a light setting carried over from before.
     /// `longest` is the longest a frame may take, in seconds.
-    pub fn start(
+    pub fn begin(
         &self,
         size: (usize, usize),
         carry: Option<(f32, f32)>,
@@ -104,6 +139,34 @@ impl Camera {
             bytes: Vec::new(),
             old: Vec::new(),
         })
+    }
+}
+
+impl Eye for Camera {
+    fn name(&self) -> &str {
+        self.lens.name
+    }
+    fn look(&self) -> Look {
+        Look {
+            black: self.lens.black,
+            turns: self.lens.turns,
+            ..Look::default()
+        }
+    }
+    fn mirror(&self) -> bool {
+        self.lens.mirror
+    }
+    fn start(
+        &self,
+        kind: Kind,
+        light: Option<(f32, f32)>,
+        longest: f32,
+    ) -> Result<Box<dyn Source + '_>, String> {
+        let size = match kind {
+            Kind::Live => self.lens.live,
+            Kind::Photo => self.lens.photo,
+        };
+        Ok(Box::new(self.begin(size, light, longest)?))
     }
 }
 
@@ -154,14 +217,11 @@ impl<'a> Light<'a> {
         let limits = Limits {
             max_lines: lines.max as f32,
             max_gain: exposure::sony_gain(codes.max),
+            flicker: FLICKER / line,
         };
         let (seconds, gain) = carry.unwrap_or((0.01, 2.0));
         let total = seconds / line * gain;
-        let first = total.clamp(lines.min.max(1) as f32, limits.max_lines);
-        let now = Exposure {
-            lines: first,
-            gain: (total / first).clamp(1.0, limits.max_gain),
-        };
+        let now = exposure::split(total.max(lines.min.max(1) as f32), limits);
         let mut light = Self {
             sensor,
             line,
@@ -212,16 +272,12 @@ impl Source for Live<'_> {
         self.old = raw.data;
     }
 
-    fn adjust(&mut self, m: &Meter, ev: f32) -> Result<bool, String> {
-        let Some(light) = &mut self.light else {
-            return Ok(false);
-        };
-        let next = exposure::next(light.now, m, ev, light.limits);
-        if next == light.now {
-            return Ok(false);
-        }
-        light.apply(next)?;
-        Ok(true)
+    fn light(&self) -> Option<(Exposure, Limits)> {
+        self.light.as_ref().map(|l| (l.now, l.limits))
+    }
+
+    fn expose(&mut self, e: Exposure) -> Result<(), String> {
+        self.light.as_mut().map_or(Ok(()), |l| l.apply(e))
     }
 
     fn now(&self) -> (f32, f32) {
@@ -231,36 +287,144 @@ impl Source for Live<'_> {
     }
 }
 
-/// Shows one saved raw frame again and again.
+/// One saved raw frame that stands in for a lens. A large one is made half the size for the live picture, as the
+/// sensor does.
+///
+/// With `real`, it is as slow as the phone's sensor and answers like it: time to start, a few frames until a new light
+/// setting shows, pictures that get brighter and darker. So the program's waits can be measured without the phone.
 pub struct Saved {
-    pub raw: Raw,
-    pub pause: Duration,
+    full: Raw,
+    live: Raw,
+    pause: Duration,
+    real: bool,
 }
 
+/// The phone's sensor: the time to start it, and frames until a new setting shows
+const STARTING: Duration = Duration::from_millis(135);
+const LAG: usize = 3;
+/// The light the saved frame was taken with, and the time a line takes, as far as a pretended sensor needs them
+const TAKEN: f32 = 0.02 * 4.0;
+const LINE: f32 = 10e-6;
+
 impl Saved {
+    pub fn new(full: Raw, pause: Duration, real: bool) -> Self {
+        let live = if full.width > 2016 {
+            full.half()
+        } else {
+            full.clone()
+        };
+        Self {
+            full,
+            live,
+            pause,
+            real,
+        }
+    }
+
     pub fn read(
-        path: &std::path::Path,
+        path: &Path,
         size: (usize, usize),
         stride: usize,
         bayer: Bayer,
+        real: bool,
     ) -> Result<Self, String> {
         let bytes = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
-        Ok(Self {
-            raw: raw::unpack10(&bytes, size.0, size.1, stride, bayer)?,
-            pause: Duration::from_millis(33),
-        })
+        let raw = raw::unpack10(&bytes, size.0, size.1, stride, bayer)?;
+        Ok(Self::new(raw, Duration::from_micros(33_333), real))
     }
 }
 
-impl Source for Saved {
-    fn frame(&mut self) -> Result<Raw, String> {
-        std::thread::sleep(self.pause);
-        Ok(self.raw.clone())
+impl Eye for Saved {
+    fn name(&self) -> &str {
+        "0.7x"
     }
-    fn adjust(&mut self, _: &Meter, _: f32) -> Result<bool, String> {
-        Ok(false)
+    fn start(
+        &self,
+        kind: Kind,
+        light: Option<(f32, f32)>,
+        longest: f32,
+    ) -> Result<Box<dyn Source + '_>, String> {
+        let raw = match kind {
+            Kind::Live => &self.live,
+            Kind::Photo => &self.full,
+        };
+        let limits = Limits {
+            max_lines: longest / LINE,
+            max_gain: 16.0,
+            flicker: FLICKER / LINE,
+        };
+        let (seconds, gain) = light.unwrap_or((0.01, 2.0));
+        let now = exposure::split(seconds * gain / LINE, limits);
+        if self.real {
+            std::thread::sleep(STARTING);
+        }
+        Ok(Box::new(Replay {
+            raw,
+            pause: if self.real {
+                self.pause.max(Duration::from_secs_f32(longest))
+            } else {
+                self.pause
+            },
+            due: Instant::now(),
+            real: self.real,
+            now,
+            limits,
+            shown: vec![now.total(); LAG],
+            old: Vec::new(),
+        }))
+    }
+}
+
+struct Replay<'a> {
+    raw: &'a Raw,
+    pause: Duration,
+    due: Instant,
+    real: bool,
+    now: Exposure,
+    limits: Limits,
+    /// Settings on their way into the picture
+    shown: Vec<f32>,
+    old: Vec<u16>,
+}
+
+impl Source for Replay<'_> {
+    fn frame(&mut self) -> Result<Raw, String> {
+        // At the sensor's own pace: whoever is too slow misses frames
+        self.due += self.pause;
+        while self.due < Instant::now() && !self.pause.is_zero() {
+            self.due += self.pause;
+        }
+        std::thread::sleep(self.due.saturating_duration_since(Instant::now()));
+        let mut data = std::mem::take(&mut self.old);
+        data.clear();
+        if self.real {
+            self.shown.push(self.now.total());
+            let light = (self.shown.remove(0) * LINE / TAKEN * 256.0) as u32;
+            let table: Vec<u16> = (0..1024u32)
+                .map(|v| (64 + ((v.saturating_sub(64) * light) >> 8)).min(1023) as u16)
+                .collect();
+            data.extend(self.raw.data.iter().map(|v| table[usize::from(v & 1023)]));
+        } else {
+            data.extend_from_slice(&self.raw.data);
+        }
+        Ok(Raw {
+            data,
+            width: self.raw.width,
+            height: self.raw.height,
+            bayer: self.raw.bayer,
+        })
+    }
+    fn done(&mut self, raw: Raw) {
+        self.old = raw.data;
+    }
+    fn light(&self) -> Option<(Exposure, Limits)> {
+        self.real.then_some((self.now, self.limits))
+    }
+    fn expose(&mut self, e: Exposure) -> Result<(), String> {
+        self.now = e;
+        Ok(())
     }
     fn now(&self) -> (f32, f32) {
-        (0.01, 1.0)
+        (self.now.lines * LINE, self.now.gain)
     }
 }

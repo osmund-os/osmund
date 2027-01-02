@@ -1,0 +1,4 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT
+# What used the battery, and the choice for each app: os/mobile/crates/osmund-battery. "battery-use --help" lists what it does.
+exec "${OSMUND_BATTERY_BIN:-/usr/local/bin/osmund-battery}" "$@"

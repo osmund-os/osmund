@@ -2,6 +2,7 @@ import Quickshell
 import Quickshell.Io
 import QtQuick
 import qs.panels
+import qs.theme
 
 // What Clock, the lock screen and the ringing view share: the state that `clock watch` keeps, asking
 // /usr/lib/osmund/clock to do things, and words for times. It shows nothing itself.
@@ -69,7 +70,8 @@ Item {
         alarms.minute = Math.floor(s / 60);
         alarms.nextShort = alarms.next ? alarms.brief(alarms.next, alarms.today, alarms.minute) : "";
     }
-    Timer { interval: 1000; repeat: true; running: alarms.awake; onTriggered: alarms.look() }
+    // Minutes are all that is shown: it wakes as the next one begins, and within 20 s of the clock being set
+    Timer { id: beat; interval: 1000; repeat: true; running: alarms.awake; onTriggered: { alarms.look(); beat.interval = Theme.untilMinute(); } }
     function two(n) { return String(n).padStart(2, "0"); }
     readonly property var dayNames: ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
     function weekday(day) { return alarms.dayNames[(day + 3) % 7]; }

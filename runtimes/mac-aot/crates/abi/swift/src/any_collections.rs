@@ -85,7 +85,7 @@ fn any_coll_box_meta() -> *const c_void {
     *M.get_or_init(|| {
         let mut words = vec![0usize; 28];
         words[0] = crate::metadata::metadata_vwt(stdlib_types().t_any_object_meta) as usize;
-        #[cfg(target_arch = "x86_64")]
+        #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
         {
             words[1 + 9] = crate::swift_entry_addr!(obuntu_aot_anycoll_box_make_iter);
             words[1 + 10] = crate::swift_entry_addr!(obuntu_aot_anycoll_box_count);
@@ -103,7 +103,7 @@ fn any_array_iter_box_meta() -> *const c_void {
     *M.get_or_init(|| {
         let mut words = vec![0usize; 16];
         words[0] = crate::metadata::metadata_vwt(stdlib_types().t_any_object_meta) as usize;
-        #[cfg(target_arch = "x86_64")]
+        #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
         {
             words[1 + 9] = crate::swift_entry_addr!(obuntu_aot_anyarrayiter_box_next);
         }
@@ -239,9 +239,9 @@ pub fn any_index_meta() -> *const c_void {
     }) as *const c_void
 }
 
-extern "sysv64" fn any_index_accessor(_req: usize) -> MetadataResponse {
+crate::swift_abi_fn! { fn any_index_accessor(_req: usize) -> MetadataResponse {
     MetadataResponse { value: any_index_meta(), state: 0 }
-}
+} }
 
 extern "C" fn body_any_index_type_id(f: &mut SwiftFrame) {
     f.ret1(any_index_meta() as u64);
@@ -436,7 +436,7 @@ fn any_seq_box_meta() -> *const c_void {
         //   +0x48 = words[1 + 9] = _makeIterator
         //   +0x50 = words[1 + 10] = _underestimatedCount
         //   +0x78 = words[1 + 15] = __copyToContiguousArray
-        #[cfg(target_arch = "x86_64")]
+        #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
         {
             words[1 + 9] = crate::swift_entry_addr!(obuntu_aot_anyseq_box_make_iter);
             words[1 + 10] = crate::swift_entry_addr!(obuntu_aot_anyseq_box_underestimated);
@@ -455,7 +455,7 @@ fn any_iter_box_meta() -> *const c_void {
     *M.get_or_init(|| {
         let mut words = vec![0usize; 16];
         words[0] = crate::metadata::metadata_vwt(stdlib_types().t_any_object_meta) as usize;
-        #[cfg(target_arch = "x86_64")]
+        #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
         {
             words[1 + 9] = crate::swift_entry_addr!(obuntu_aot_anyiter_box_next);
         }
@@ -619,18 +619,18 @@ pub fn descriptors() -> [u64; 4] {
     })
 }
 
-extern "sysv64" fn any_seq_accessor(_req: usize, elem: usize) -> MetadataResponse {
+crate::swift_abi_fn! { fn any_seq_accessor(_req: usize, elem: usize) -> MetadataResponse {
     gtype::access(descriptors()[0], [elem, 0, 0])
-}
-extern "sysv64" fn any_iter_accessor(_req: usize, elem: usize) -> MetadataResponse {
+} }
+crate::swift_abi_fn! { fn any_iter_accessor(_req: usize, elem: usize) -> MetadataResponse {
     gtype::access(descriptors()[1], [elem, 0, 0])
-}
-extern "sysv64" fn any_coll_accessor(_req: usize, elem: usize) -> MetadataResponse {
+} }
+crate::swift_abi_fn! { fn any_coll_accessor(_req: usize, elem: usize) -> MetadataResponse {
     gtype::access(descriptors()[2], [elem, 0, 0])
-}
-extern "sysv64" fn any_rac_accessor(_req: usize, elem: usize) -> MetadataResponse {
+} }
+crate::swift_abi_fn! { fn any_rac_accessor(_req: usize, elem: usize) -> MetadataResponse {
     gtype::access(descriptors()[3], [elem, 0, 0])
-}
+} }
 
 // --- Swift entrypoints ---
 
@@ -757,89 +757,89 @@ extern "C" fn body_zero(f: &mut SwiftFrame) {
     f.ret1(0);
 }
 
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_any_seq_init, body_any_seq_init);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_any_iter_init, body_any_iter_init);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_any_seq_make_iter_direct, body_any_seq_make_iter_direct);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_any_seq_wt_make_iter, body_any_seq_wt_make_iter);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_any_seq_wt_underestimated, body_any_seq_wt_underestimated);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_anyseq_box_make_iter, body_anyseq_box_make_iter);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_anyseq_box_underestimated, body_anyseq_box_underestimated);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_anyseq_box_copy_contiguous, body_anyseq_box_copy_contiguous);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_anyiter_box_next, body_anyiter_box_next);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_any_iter_wt_next, body_any_iter_wt_next);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_any_iter_wt_make_iter, body_any_iter_wt_make_iter);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_any_zero, body_zero);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_anycoll_box_make_iter, body_anycoll_box_make_iter);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_anycoll_box_count, body_anycoll_box_count);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_anycoll_box_copy_contiguous, body_anycoll_box_copy_contiguous);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_anycoll_box_subscript, body_anycoll_box_subscript);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_anyarrayiter_box_next, body_anyarrayiter_box_next);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_any_index_type_id, body_any_index_type_id);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_any_index_is_equal, body_any_index_is_equal);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_any_index_eq, body_any_index_eq);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_any_index_lt, body_any_index_lt);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_any_index_le, body_any_index_le);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_any_index_ge, body_any_index_ge);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_any_index_gt, body_any_index_gt);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_anycoll_wt_make_iter, body_anycoll_wt_make_iter);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_anycoll_wt_count, body_anycoll_wt_count);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_anycoll_wt_is_empty, body_anycoll_wt_is_empty);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_anycoll_wt_start, body_anycoll_wt_start);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_anycoll_wt_end, body_anycoll_wt_end);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_anycoll_wt_read, body_anycoll_wt_read);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_anycoll_wt_after, body_anycoll_wt_after);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_anycoll_wt_form_after, body_anycoll_wt_form_after);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_anycoll_wt_before, body_anycoll_wt_before);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_anycoll_wt_form_before, body_anycoll_wt_form_before);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_anycoll_wt_distance, body_anycoll_wt_distance);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_anycoll_wt_offset, body_anycoll_wt_offset);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_anycoll_wt_offset_limited, body_anycoll_wt_offset_limited);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_any_coll_init, body_any_coll_init);
 
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 fn any_index_eq_wt() -> usize {
     build_wt("SQ", any_index_meta() as usize, &[("_$sSQ2eeoiySbx_xtFZTq", crate::swift_entry_addr!(obuntu_aot_any_index_eq))])
 }
 
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 fn any_index_cmp_wt() -> usize {
     build_wt(
         "SL",
@@ -854,7 +854,7 @@ fn any_index_cmp_wt() -> usize {
     )
 }
 
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 fn any_coll_wt(key: &'static str, coll_meta: usize) -> usize {
     let t = elem_of(coll_meta);
     let _ = int_comparable_wt();
@@ -918,7 +918,7 @@ fn elem_of(meta: usize) -> usize {
     unsafe { *((meta + 16) as *const usize) }
 }
 
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 fn any_iter_st_wt(iter_meta: usize) -> usize {
     let t = elem_of(iter_meta);
     build_wt(
@@ -931,7 +931,7 @@ fn any_iter_st_wt(iter_meta: usize) -> usize {
     )
 }
 
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 fn any_iter_seq_wt(iter_meta: usize) -> usize {
     let t = elem_of(iter_meta);
     build_wt(
@@ -947,7 +947,7 @@ fn any_iter_seq_wt(iter_meta: usize) -> usize {
     )
 }
 
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 fn any_seq_wt(seq_meta: usize) -> usize {
     let t = elem_of(seq_meta);
     let iter_meta = gtype::instantiate(descriptors()[1], &[t as u64]) as usize;
@@ -977,7 +977,7 @@ fn conf_map() -> &'static Mutex<HashMap<usize, AnyConf>> {
     M.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 fn provide_conformance(conf: usize, meta: usize) -> Option<usize> {
     let kind = *conf_map().lock().unwrap().get(&conf)?;
     Some(match kind {
@@ -988,7 +988,7 @@ fn provide_conformance(conf: usize, meta: usize) -> Option<usize> {
     })
 }
 
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 fn lookup(meta: usize, proto: usize) -> Option<usize> {
     if meta == any_index_meta() as usize {
         if proto == protocol("SQ") as usize {
@@ -1040,7 +1040,7 @@ pub fn register_symbols(syms: &mut HashMap<&'static str, usize>) {
         ("_$ss8AnyIndexVMa", any_index_accessor as *const () as usize),
         ("_$ss8AnyIndexVN", idx_meta - 8),
     ]);
-    #[cfg(target_arch = "x86_64")]
+    #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
     {
         use crate::swift_entry_addr as addr;
         syms.extend([

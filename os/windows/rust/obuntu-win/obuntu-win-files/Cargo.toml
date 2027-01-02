@@ -6,7 +6,7 @@ edition.workspace = true
 license.workspace = true
 
 [[bin]]
-name = "obuntu-win-files"
+name = "osmund-win-files"
 path = "src/main.rs"
 
 [dependencies]

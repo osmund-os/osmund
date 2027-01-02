@@ -133,7 +133,7 @@ step 4 "Desktop packages"
 UBUNTU_PKGS=(
   linux-firmware ubuntu-drivers-common mesa-vulkan-drivers libva-drm2 va-driver-all bolt tpm2-tools
   network-manager wpasupplicant pipewire pipewire-pulse wireplumber libspa-0.2-bluetooth bluez
-  hyprland hyprlock hypridle hyprpaper hyprpicker hyprpolkitagent wlsunset pulseaudio-utils x11-xserver-utils
+  hyprland hyprlock hypridle hyprpaper hyprpicker wlsunset pulseaudio-utils x11-xserver-utils
   xdg-desktop-portal xdg-desktop-portal-hyprland xdg-desktop-portal-gtk xdg-user-dirs xwayland
   greetd tuigreet qt6-wayland qt6-svg-plugins adwaita-icon-theme-legacy waybar mako-notifier fuzzel foot ghostty neovim
   bash-completion starship tmux zoxide fzf ripgrep fd-find bat eza btop fastfetch direnv jq
@@ -148,7 +148,7 @@ UBUNTU_PKGS=(
   gnome-keyring libpam-gnome-keyring bubblewrap libfuse2t64 squashfs-tools
   git python3 python3-yaml python3-venv curl ca-certificates gnupg cpio desktop-file-utils plymouth plymouth-theme-spinner
 )
-OBUNTU_PKGS=(osmund-core osmund-desktop osmund-security osmund-ai osmund-workstation osmund-shell waypilot-core obuntu-doctor obuntu-flea)
+OBUNTU_PKGS=(osmund-core osmund-desktop osmund-security osmund-ai osmund-workstation quickshell waypilot-core obuntu-doctor obuntu-flea)
 installed() { dpkg-query -W -f='${Status}' "$1" 2>/dev/null | grep -q 'install ok installed'; }
 
 MISSING=(); for p in "${UBUNTU_PKGS[@]}"; do installed "$p" || MISSING+=("$p"); done

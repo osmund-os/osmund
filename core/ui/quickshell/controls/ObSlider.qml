@@ -14,7 +14,7 @@ Item {
     objectName: s.semanticId !== "" ? s.semanticId : s.label
     Layout.fillWidth: true
     implicitWidth: 200
-    implicitHeight: 22
+    implicitHeight: Theme.phone ? Theme.controlH : 22
     readonly property real v: Math.max(0, Math.min(1, value))
     readonly property real radius: height / 2         // for the focus ring
 
@@ -43,13 +43,13 @@ Item {
     Rectangle {
         anchors.verticalCenter: parent.verticalCenter
         width: parent.width
-        height: 6
-        radius: 3
+        height: Theme.phone ? 8 : 6
+        radius: height / 2
         color: Theme.alpha(Theme.c.muted, 0.35)      // visible on light and dark, unlike the card colour
-        Rectangle { width: parent.width * s.v; height: parent.height; radius: 3; color: Theme.c.accent }
+        Rectangle { width: parent.width * s.v; height: parent.height; radius: parent.radius; color: Theme.c.accent }
     }
     Rectangle {
-        width: 16; height: 16; radius: width / 2
+        width: Theme.phone ? 24 : 16; height: width; radius: width / 2
         anchors.verticalCenter: parent.verticalCenter
         x: (s.width - width) * s.v
         color: Theme.c.fg                            // the text colour always contrasts the panel

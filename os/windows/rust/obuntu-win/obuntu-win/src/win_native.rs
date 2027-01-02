@@ -1137,6 +1137,20 @@ pub fn capture_exe_paths_native(pids: &[u32]) -> Vec<String> {
     out
 }
 
+/// Shell processes under the current or the previous program name. During an upgrade the old one
+/// may still be running, and starting a second supervisor beside it would fight over the desktop.
+pub fn count_shell_processes() -> usize {
+    count_processes_by_exe("osmund-win-shell.exe") + count_processes_by_exe("obuntu-win-shell.exe")
+}
+
+/// Window manager processes: the Bloodlang one, or the fallback under either name.
+pub fn count_wm_processes() -> usize {
+    ["osmund-wm-win.exe", "osmund-win-wm.exe", "obuntu-win-wm.exe"]
+        .iter()
+        .map(|n| count_processes_by_exe(n))
+        .sum()
+}
+
 pub fn count_processes_by_exe(exe_name: &str) -> usize {
     let target = exe_name.to_ascii_lowercase();
     let snap = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) };

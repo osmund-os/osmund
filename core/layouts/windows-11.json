@@ -12,6 +12,7 @@
   "gaps_in_px": 0,
   "gaps_out_px": 0,
   "border_px": 1,
+  "flea_layout": "explorer",
   "package_id": "osmund-layout-windows",
   "addon_id": "osmund-layout-windows-11"
 }

@@ -11,7 +11,8 @@ use std::fmt::Write as _;
 use std::sync::Mutex;
 
 use osmund_core::{
-    AuditReport, CePlusControl, ControlStatus, OsAdapter, OsKind, SecurityAuditor, CE_PLUS_STANDARD,
+    audit_pqc_posture, AuditReport, CePlusControl, ControlStatus, OsAdapter, OsKind,
+    SecurityAuditor, CE_PLUS_STANDARD,
 };
 use osmund_doctor_core::json::{parse_json, JsonObject, JsonValue};
 use osmund_doctor_core::RedactedCrashReport;
@@ -21,6 +22,7 @@ use osmund_mcp::{
     SUPPORTED_PROTOCOL_VERSIONS,
 };
 
+use crate::agent_desktop::{build_dev_desktop_plan, DevDesktopConfig};
 use crate::browser::{extract_web_page, BrowserContextPool, DEFAULT_BROWSER_POOL_CAPACITY};
 use crate::btrfs::{evaluate_boot_health, BootRollbackDecision};
 use crate::doctor::propose_headless_playbooks;
@@ -544,6 +546,20 @@ impl HeadlessMcpServer {
                     _ => Ok(pool.to_status_json()),
                 }
             }
+            "headless_pqc_posture" => Ok(audit_pqc_posture(&self.node)?.to_json()),
+            "headless_dev_desktop" => {
+                let agent_id = args.get_str("agent_id").unwrap_or("agent-dev-01");
+                let workspace = args
+                    .get_str("workspace_dir")
+                    .unwrap_or("/var/lib/osmund-agents/agent-dev-01/workspace");
+                let cmd_str = args.get_str("command").unwrap_or("bash -l");
+                let cmd: Vec<String> = cmd_str.split_whitespace().map(str::to_string).collect();
+                let mut cfg = DevDesktopConfig::minimal(agent_id, workspace, cmd);
+                if let Some(domain) = args.get_str("allow_domain") {
+                    cfg.allow_domains.push(domain.to_string());
+                }
+                Ok(build_dev_desktop_plan(&cfg)?.to_json())
+            }
             other => Err(format!("unknown headless MCP tool: '{other}'")),
         }
     }
@@ -573,6 +589,8 @@ impl McpToolProvider for HeadlessMcpServer {
             "headless_web_extract",
             "headless_egress_check",
             "headless_browser_pool",
+            "headless_pqc_posture",
+            "headless_dev_desktop",
             // Drop-in `osmund-local` / `obuntu-local` compatibility aliases
             "obuntu_state",
             "obuntu_system_health",
@@ -662,6 +680,12 @@ fn tool_description(name: &str) -> &'static str {
         }
         "headless_browser_pool" => {
             "Inspect, acquire, or release isolated incognito BrowserContext leases inside the shared headless browser pool."
+        }
+        "headless_pqc_posture" => {
+            "Report ML-KEM SSH/TLS 1.3, ML-DSA artifact signing, and base console hardening posture."
+        }
+        "headless_dev_desktop" => {
+            "Render a daemon-free Bubblewrap, zero-Docker, PQC-secured isolated agent desktop workspace plan."
         }
         "ui_observe" => {
             "Observe per-agent headless virtual Wayland/GPUI/browser semantic tree (0 vision tokens, PII-redacted)."

@@ -28,8 +28,9 @@ AI_ROOT = pathlib.Path(__file__).resolve().parents[1]
 HUB_LIB = AI_ROOT / "hub/lib"
 ROUTER_DIR = AI_ROOT / "tools/router"
 OSWORLD_DIR = AI_ROOT / "tools/bench/osworld"
+STT_DIR = AI_ROOT / "tools/training/stt"
 
-for p in (HUB_LIB, ROUTER_DIR, OSWORLD_DIR):
+for p in (HUB_LIB, ROUTER_DIR, OSWORLD_DIR, STT_DIR):
     if str(p) not in sys.path:
         sys.path.insert(0, str(p))
 
@@ -37,9 +38,11 @@ from ai import llm_engine as le  # noqa: E402
 from computer import screen_det as sd  # noqa: E402
 from computer import screen_ocr as so  # noqa: E402
 from computer import semantic_mcp as sm  # noqa: E402
+from computer import verifier as ver  # noqa: E402
 from computer.takeover_gate import SafetyPolicy, TakeoverGate  # noqa: E402
 import dual_pilot as dp  # noqa: E402
 import osmund_router as rt  # noqa: E402
+import train_stt_tiny as stt_tiny  # noqa: E402
 
 
 def bench_ocr(iters: int) -> dict[str, Any]:
@@ -355,6 +358,71 @@ def bench_zero_vision_semantic_mcp(iters: int) -> dict[str, Any]:
     }
 
 
+def bench_stt_tiny(iters: int) -> dict[str, Any]:
+    """Benchmark pure-NumPy OSmund-STT-Tiny streaming log-mel front-end + TDT frame-skipping decoder."""
+    rng = np.random.default_rng(7)
+    pcm = rng.standard_normal(16000 * 2).astype(np.float32) * 0.2
+    n_mel = max(5, iters * 2)
+    t0 = time.perf_counter()
+    for _ in range(n_mel):
+        stream = stt_tiny.StreamingLogMel()
+        for pos in range(0, pcm.size, 3200):
+            stream.push(pcm[pos : pos + 3200])
+    mel_ms = (time.perf_counter() - t0) * 1000.0 / n_mel
+
+    t_logits = rng.normal(-2.0, 0.5, (50, 1025)).astype(np.float32)
+    t_logits[:, 0] = 3.0
+    for idx in (4, 12, 21, 35, 44):
+        t_logits[idx, 0] = -3.0
+        t_logits[idx, (idx * 7) % 1000 + 1] = 5.0
+    d_logits = np.full((50, 3), -2.0, dtype=np.float32)
+    d_logits[:, 1] = 3.0  # skip=2 on blanks
+    for idx in (4, 12, 21, 35, 44):
+        d_logits[idx, 0] = 4.0  # skip=1 on speech tokens
+        d_logits[idx, 1] = -2.0
+
+    n_dec = max(200, iters * 200)
+    t1 = time.perf_counter()
+    steps = 50
+    for _ in range(n_dec):
+        _, steps = stt_tiny.tdt_greedy_decode(t_logits, d_logits, durations=(1, 2, 4))
+    dec_us = (time.perf_counter() - t1) * 1e6 / n_dec
+    fp = stt_tiny.estimate_model_footprint(stt_tiny.STT_PRESETS["tiny"])
+    return {
+        "preset": "tiny",
+        "params": fp["total_params"],
+        "int4_packed_mib": fp["int4_packed_mib"],
+        "int8_qdq_mib": fp["int8_qdq_mib"],
+        "streaming_log_mel_2s_ms": round(mel_ms, 2),
+        "tdt_decode_50f_us": round(dec_us, 2),
+        "tdt_steps_vs_50": steps,
+    }
+
+
+def bench_verifier_v3(iters: int) -> dict[str, Any]:
+    """Benchmark zero-vision `osmund-verifier/3` semantic-delta step verification."""
+    delta = {
+        "mode": "delta",
+        "added": [{"id": "toast-ok", "role": "label", "label": "Saved"}],
+        "changed": [{"id": "btn-1", "role": "button", "label": "Apply", "value": "done"}],
+        "removed": [],
+        "unchanged_count": 46,
+        "vision_tokens": 0,
+    }
+    n = max(400, iters * 400)
+    t0 = time.perf_counter()
+    last: dict[str, Any] = {}
+    for _ in range(n):
+        last = ver.verdict_from_semantic_delta(delta, {"type": "ui_click", "target": "btn-1"}, True)
+    us = (time.perf_counter() - t0) * 1e6 / n
+    return {
+        "schema": ver.SCHEMA,
+        "verdict_us": round(us, 2),
+        "vision_tokens": last["signals"]["semantic_vision_tokens"],
+        "compression_x": last["signals"]["semantic_compression_x"],
+    }
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--quick", action="store_true", help="Fast CI/smoke iteration counts")
@@ -367,6 +435,8 @@ def main(argv: list[str] | None = None) -> int:
     report = {
         "ocr_v2": ocr_rep,
         "zero_vision_semantic_mcp": sem_rep,
+        "verifier_v3": bench_verifier_v3(iters),
+        "stt_tiny": bench_stt_tiny(iters),
         "dual_pilot_v2": bench_dual_pilot(iters),
         "router_and_gate": bench_router_and_gate(iters),
         "llm_tune": bench_llm_tune(),

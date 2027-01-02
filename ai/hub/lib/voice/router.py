@@ -31,7 +31,7 @@ from typing import Callable
 # Whisper spells "Obuntu" many ways; "computer" is a wake word only when it is
 # clearly addressed ("Computer, ..." or "Computer open ...").
 _OBUNTU = r"(?:o|oh|a|uh)[\s-]?bunt(?:u|o|oo|ou)|obuntu|ubuntu|abuntu|obunto|o'buntu"
-_OSMUND = r"o[\s-]?s[\s-]?mund|osmund|ozmund|ossmund|o\.s\.mund"
+_OSMUND = r"o[\s-]?s[\s-]?m[uo]nd|osmund|osmond|ozmund|ozmond|ossmund|ossmond|osmand|osmon|o\.s\.m[uo]nd"
 WAKE_RE = re.compile(
     rf"^\s*(?:(?:hey|hi|hello|okay|ok|yo)[\s,]+)?(?P<name>{_OSMUND}|{_OBUNTU})\b[\s,.!:;-]*(?P<rest>.*)$",
     re.IGNORECASE | re.DOTALL,

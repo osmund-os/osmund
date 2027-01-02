@@ -397,40 +397,40 @@ pub extern "C" fn swift_data_bridge_from_objc(nsdata: *const c_void) -> SwiftDat
 
 // --- Metadata accessors ---
 
-extern "sysv64" fn ma_data_storage(_req: usize) -> MetadataResponse {
+crate::swift_abi_fn! { fn ma_data_storage(_req: usize) -> MetadataResponse {
     MetadataResponse {
         value: data_overlay_types().storage_meta,
         state: 0,
     }
-}
+} }
 
-extern "sysv64" fn ma_data_range_ref(_req: usize) -> MetadataResponse {
+crate::swift_abi_fn! { fn ma_data_range_ref(_req: usize) -> MetadataResponse {
     MetadataResponse {
         value: data_overlay_types().range_ref_meta,
         state: 0,
     }
-}
+} }
 
-extern "sysv64" fn ma_data_repr(_req: usize) -> MetadataResponse {
+crate::swift_abi_fn! { fn ma_data_repr(_req: usize) -> MetadataResponse {
     MetadataResponse {
         value: data_overlay_types().repr_meta,
         state: 0,
     }
-}
+} }
 
-extern "sysv64" fn ma_data_deallocator(_req: usize) -> MetadataResponse {
+crate::swift_abi_fn! { fn ma_data_deallocator(_req: usize) -> MetadataResponse {
     MetadataResponse {
         value: data_overlay_types().dealloc_meta,
         state: 0,
     }
-}
+} }
 
-extern "sysv64" fn ma_data_iterator(_req: usize) -> MetadataResponse {
+crate::swift_abi_fn! { fn ma_data_iterator(_req: usize) -> MetadataResponse {
     MetadataResponse {
         value: data_overlay_types().iter_meta,
         state: 0,
     }
-}
+} }
 
 // --- Base64 helpers (zero external deps) ---
 
@@ -498,7 +498,7 @@ pub(crate) fn base64_decode(s: &str) -> Option<Vec<u8>> {
 
 // --- `swiftcc` bodies for `__DataStorage` and `Data` ---
 
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 extern "C" fn body_ds_init_bytes_len(f: &mut SwiftFrame) {
     let storage = f.self_ as *mut SwiftDataStorage;
     let src = f.arg(0) as *const u8;
@@ -507,7 +507,7 @@ extern "C" fn body_ds_init_bytes_len(f: &mut SwiftFrame) {
     f.ret1(res as u64);
 }
 
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 extern "C" fn body_ds_init_full(f: &mut SwiftFrame) {
     // init(bytes: UnsafeMutableRawPointer?, length: Int, copy: Bool, deallocator: ((UnsafeMutableRawPointer, Int) -> Void)?, offset: Int)
     let storage = f.self_ as *mut SwiftDataStorage;
@@ -536,7 +536,7 @@ extern "C" fn body_ds_init_full(f: &mut SwiftFrame) {
     f.ret1(storage as u64);
 }
 
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 extern "C" fn body_ds_init_length(f: &mut SwiftFrame) {
     let storage = f.self_ as *mut SwiftDataStorage;
     let len = f.arg(0) as usize;
@@ -544,7 +544,7 @@ extern "C" fn body_ds_init_length(f: &mut SwiftFrame) {
     f.ret1(res as u64);
 }
 
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 extern "C" fn body_ds_init_capacity(f: &mut SwiftFrame) {
     let storage = f.self_ as *mut SwiftDataStorage;
     let cap = (f.arg(0) as usize).max(1);
@@ -562,7 +562,7 @@ extern "C" fn body_ds_init_capacity(f: &mut SwiftFrame) {
     f.ret1(storage as u64);
 }
 
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 extern "C" fn body_ds_get_bytes(f: &mut SwiftFrame) {
     let bytes = if valid_ptr(f.self_) {
         unsafe { (*(f.self_ as *const SwiftDataStorage)).bytes as u64 }
@@ -572,7 +572,7 @@ extern "C" fn body_ds_get_bytes(f: &mut SwiftFrame) {
     f.ret1(bytes);
 }
 
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 extern "C" fn body_ds_get_length(f: &mut SwiftFrame) {
     let len = if valid_ptr(f.self_) {
         unsafe { (*(f.self_ as *const SwiftDataStorage)).length as u64 }
@@ -582,7 +582,7 @@ extern "C" fn body_ds_get_length(f: &mut SwiftFrame) {
     f.ret1(len);
 }
 
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 extern "C" fn body_ds_get_offset(f: &mut SwiftFrame) {
     let off = if valid_ptr(f.self_) {
         unsafe { (*(f.self_ as *const SwiftDataStorage)).offset as u64 }
@@ -592,10 +592,10 @@ extern "C" fn body_ds_get_offset(f: &mut SwiftFrame) {
     f.ret1(off);
 }
 
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 extern "C" fn data_coro_resume_noop(_buf: *mut c_void, _abort: bool) {}
 
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 extern "C" fn body_ds_modify_capacity(f: &mut SwiftFrame) {
     let cap_ptr = if valid_ptr(f.self_) {
         unsafe { std::ptr::addr_of_mut!((*(f.self_ as *mut SwiftDataStorage)).capacity) as u64 }
@@ -605,7 +605,7 @@ extern "C" fn body_ds_modify_capacity(f: &mut SwiftFrame) {
     f.ret2(data_coro_resume_noop as *const () as u64, cap_ptr);
 }
 
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 extern "C" fn body_data_slice_ensure_unique(f: &mut SwiftFrame) {
     // Mutating InlineSlice / LargeSlice: self_ points to (w0, w1) or (range, storage)
     if !valid_ptr(f.self_) {
@@ -630,7 +630,7 @@ extern "C" fn body_data_slice_ensure_unique(f: &mut SwiftFrame) {
     }
 }
 
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 extern "C" fn body_data_repr_init_buf(f: &mut SwiftFrame) {
     // Data._Representation.init(_ buffer: UnsafeRawBufferPointer): arg0/1 = its start and end
     let base = f.arg(0);
@@ -643,7 +643,7 @@ extern "C" fn body_data_repr_init_buf(f: &mut SwiftFrame) {
     f.ret2(d.w0, d.w1);
 }
 
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 extern "C" fn body_data_repr_append_buf(f: &mut SwiftFrame) {
     // append(contentsOf: UnsafeRawBufferPointer): arg0/1 = its start and end
     if !valid_ptr(f.self_) {
@@ -667,7 +667,7 @@ extern "C" fn body_data_repr_append_buf(f: &mut SwiftFrame) {
     }
 }
 
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 extern "C" fn body_data_append_data(f: &mut SwiftFrame) {
     if !valid_ptr(f.self_) {
         return;
@@ -693,7 +693,7 @@ extern "C" fn body_data_append_data(f: &mut SwiftFrame) {
     }
 }
 
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 extern "C" fn body_data_repr_subscript_byte(f: &mut SwiftFrame) {
     // arg0 = index, arg1 = w0, arg2 = w1
     let idx = f.arg(0) as usize;
@@ -705,7 +705,7 @@ extern "C" fn body_data_repr_subscript_byte(f: &mut SwiftFrame) {
     f.ret1(bytes.get(idx).copied().unwrap_or(0) as u64);
 }
 
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 extern "C" fn body_data_subdata(f: &mut SwiftFrame) {
     // arg0 = lower, arg1 = upper, arg2 = w0, arg3 = w1
     let lo = f.arg(0) as usize;
@@ -721,7 +721,7 @@ extern "C" fn body_data_subdata(f: &mut SwiftFrame) {
     f.ret2(sub.w0, sub.w1);
 }
 
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 extern "C" fn body_data_repr_set_count(f: &mut SwiftFrame) {
     if !valid_ptr(f.self_) {
         return;
@@ -740,7 +740,7 @@ extern "C" fn body_data_repr_set_count(f: &mut SwiftFrame) {
     }
 }
 
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 extern "C" fn body_data_repr_reserve(f: &mut SwiftFrame) {
     if !valid_ptr(f.self_) {
         return;
@@ -765,7 +765,7 @@ extern "C" fn body_data_repr_reserve(f: &mut SwiftFrame) {
     }
 }
 
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 extern "C" fn body_data_repr_reset_bytes(f: &mut SwiftFrame) {
     if !valid_ptr(f.self_) {
         return;
@@ -792,7 +792,7 @@ extern "C" fn body_data_repr_reset_bytes(f: &mut SwiftFrame) {
     }
 }
 
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 extern "C" fn body_data_repr_replace_subrange(f: &mut SwiftFrame) {
     if !valid_ptr(f.self_) {
         return;
@@ -821,7 +821,7 @@ extern "C" fn body_data_repr_replace_subrange(f: &mut SwiftFrame) {
     }
 }
 
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 extern "C" fn body_data_copy_bytes(f: &mut SwiftFrame) {
     // copyBytes(to pointer: UnsafeMutablePointer<UInt8>, count: Int)
     // arg0 = dst, arg1 = count, arg2 = w0, arg3 = w1
@@ -843,7 +843,7 @@ extern "C" fn body_data_copy_bytes(f: &mut SwiftFrame) {
 }
 
 /// `_copyBytesHelper(to: UnsafeMutableRawPointer, from: Range<Int>)`, of the data in the last two.
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 extern "C" fn body_data_copy_range(f: &mut SwiftFrame) {
     let (to, from, end) = (f.arg(0) as *mut u8, f.arg(1) as usize, f.arg(2) as usize);
     let d = SwiftData { w0: f.arg(3), w1: f.arg(4) };
@@ -856,10 +856,10 @@ extern "C" fn body_data_copy_range(f: &mut SwiftFrame) {
     // SAFETY: the caller's room for as many bytes.
     unsafe { std::ptr::copy_nonoverlapping(part.as_ptr(), to, part.len()) };
 }
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_data_copy_range, body_data_copy_range);
 
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 extern "C" fn body_data_base64_encode(f: &mut SwiftFrame) {
     // base64EncodedString(options: arg0) with self = (arg1, arg2)
     let d = SwiftData {
@@ -871,7 +871,7 @@ extern "C" fn body_data_base64_encode(f: &mut SwiftFrame) {
     f.ret2(sw.count_and_flags, sw.object);
 }
 
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 extern "C" fn body_data_base64_decode(f: &mut SwiftFrame) {
     // init?(base64Encoded: String (arg0, arg1), options: arg2) -> Data?
     let s = SwiftString {
@@ -888,7 +888,7 @@ extern "C" fn body_data_base64_decode(f: &mut SwiftFrame) {
     }
 }
 
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 extern "C" fn body_data_contents_of_url(f: &mut SwiftFrame) {
     // init(contentsOf url: URL, options:) throws -> Data
     match obuntu_abi_foundation::files::read_url(&crate::url_overlay::at(f.arg(0))) {
@@ -900,7 +900,7 @@ extern "C" fn body_data_contents_of_url(f: &mut SwiftFrame) {
     }
 }
 
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 extern "C" fn body_data_write_to_url(f: &mut SwiftFrame) {
     // write(to url: URL (arg0), options: arg1), self = (arg2, arg3)
     let d = SwiftData { w0: f.arg(2), w1: f.arg(3) };
@@ -911,7 +911,7 @@ extern "C" fn body_data_write_to_url(f: &mut SwiftFrame) {
 
 
 
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 extern "C" fn body_data_iter_init(f: &mut SwiftFrame) {
     // Iterator.init(_ data: Data (arg0, arg1), at index: Int (arg2)) -> (w0, w1, idx)
     let d = SwiftData {
@@ -933,7 +933,7 @@ extern "C" fn body_data_iter_init(f: &mut SwiftFrame) {
     f.ret4(d.w0, d.w1, idx, 0);
 }
 
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 extern "C" fn body_data_iter_next(f: &mut SwiftFrame) {
     if !valid_ptr(f.self_) {
         f.ret1(0x100); // Optional<UInt8>.none
@@ -953,7 +953,7 @@ extern "C" fn body_data_iter_next(f: &mut SwiftFrame) {
     }
 }
 
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 extern "C" fn body_data_copy_contents(f: &mut SwiftFrame) {
     // `_copyContents(initializing ptr: UnsafeMutableBufferPointer<UInt8>) -> (Data.Iterator, Int)`:
     // `Data.Iterator` is resilient so it is returned indirectly via explicit `arg(0)`,
@@ -992,7 +992,7 @@ extern "C" {
     fn munmap(addr: *mut c_void, len: usize) -> i32;
 }
 
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 extern "C" fn body_dealloc_free(f: &mut SwiftFrame) {
     let ptr = f.arg(0);
     if valid_byte_ptr(ptr) {
@@ -1000,7 +1000,7 @@ extern "C" fn body_dealloc_free(f: &mut SwiftFrame) {
     }
 }
 
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 extern "C" fn body_dealloc_munmap(f: &mut SwiftFrame) {
     let ptr = f.arg(0);
     let len = f.arg(1) as usize;
@@ -1009,11 +1009,11 @@ extern "C" fn body_dealloc_munmap(f: &mut SwiftFrame) {
     }
 }
 
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 extern "C" fn body_dealloc_noop(_f: &mut SwiftFrame) {}
 
 /// `Data.Deallocator._deallocator: (UnsafeMutableRawPointer, Int) -> Void`
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 extern "C" fn body_data_deallocator_fn(f: &mut SwiftFrame) {
     if valid_ptr(f.self_) {
         let p = f.self_ as *const u64;
@@ -1040,7 +1040,7 @@ extern "C" fn body_data_deallocator_fn(f: &mut SwiftFrame) {
 }
 
 /// `Data.withUnsafeBytes<R>(_ body: (UnsafeRawBufferPointer) throws -> R) rethrows -> R`
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 extern "C" fn body_data_with_unsafe_bytes(f: &mut SwiftFrame) {
     let closure_fn = f.arg(0);
     let closure_ctx = f.arg(1);
@@ -1053,7 +1053,7 @@ extern "C" fn body_data_with_unsafe_bytes(f: &mut SwiftFrame) {
 }
 
 /// `Data.withUnsafeMutableBytes<R>(_ body: (UnsafeMutableRawBufferPointer) throws -> R) rethrows -> R`
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 extern "C" fn body_data_with_unsafe_mut_bytes(f: &mut SwiftFrame) {
     let closure_fn = f.arg(0);
     let closure_ctx = f.arg(1);
@@ -1078,7 +1078,7 @@ extern "C" fn body_data_with_unsafe_mut_bytes(f: &mut SwiftFrame) {
 }
 
 /// `Data.range(of dataToFind: Data, options: SearchOptions, in searchRange: Range<Int>?) -> Range<Int>?`
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 extern "C" fn body_data_range_of(f: &mut SwiftFrame) {
     let needle = SwiftData { w0: f.arg(0), w1: f.arg(1) }.to_vec();
     let opts = f.arg(2);
@@ -1166,72 +1166,72 @@ crate::swift_entry!(obuntu_aot_data_iter_next_wt, body_data_iter_next_wt);
 crate::swift_entry!(obuntu_aot_data_make_iter_wt, body_data_make_iter_wt);
 crate::swift_entry!(obuntu_aot_data_underestimated_wt, body_data_underestimated_wt);
 
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_dealloc_free, body_dealloc_free);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_dealloc_munmap, body_dealloc_munmap);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_dealloc_noop, body_dealloc_noop);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_data_deallocator_fn, body_data_deallocator_fn);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_data_with_unsafe_bytes, body_data_with_unsafe_bytes);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_data_with_unsafe_mut_bytes, body_data_with_unsafe_mut_bytes);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_data_range_of, body_data_range_of);
 
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_ds_init_bytes_len, body_ds_init_bytes_len);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_ds_init_full, body_ds_init_full);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_ds_init_length, body_ds_init_length);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_ds_init_capacity, body_ds_init_capacity);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_ds_get_bytes, body_ds_get_bytes);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_ds_get_length, body_ds_get_length);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_ds_get_offset, body_ds_get_offset);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_ds_modify_cap, body_ds_modify_capacity);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_data_ensure_unique, body_data_slice_ensure_unique);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_data_repr_init_buf, body_data_repr_init_buf);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_data_repr_append_buf, body_data_repr_append_buf);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_data_append_data, body_data_append_data);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_data_repr_sub_byte, body_data_repr_subscript_byte);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_data_subdata, body_data_subdata);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_data_repr_set_count, body_data_repr_set_count);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_data_repr_reserve, body_data_repr_reserve);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_data_repr_reset, body_data_repr_reset_bytes);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_data_repr_replace, body_data_repr_replace_subrange);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_data_copy_bytes, body_data_copy_bytes);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_data_b64_enc, body_data_base64_encode);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_data_b64_dec, body_data_base64_decode);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_data_contents_url, body_data_contents_of_url);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_data_write_url, body_data_write_to_url);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_data_iter_init, body_data_iter_init);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_data_iter_next, body_data_iter_next);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_data_copy_contents, body_data_copy_contents);
 
 static DEALLOC_TAG_FREE: u32 = 2;
@@ -1298,7 +1298,7 @@ pub fn register_data_overlay_symbols(syms: &mut HashMap<&'static str, usize>) {
     );
     syms.insert("_$s10Foundation4DataVSTAAMc", data_st as usize);
 
-    #[cfg(target_arch = "x86_64")]
+    #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
     {
         let entries: &[(&'static str, usize)] = &[
             ("_$s10Foundation13__DataStorageC5bytes6lengthACSVSg_Sitcfc", crate::swift_entry_addr!(obuntu_aot_ds_init_bytes_len)),

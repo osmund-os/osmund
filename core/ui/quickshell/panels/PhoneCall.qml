@@ -139,7 +139,7 @@ Rectangle {
         rowSpacing: screen.low ? 4 : Theme.space2
         anchors.bottom: screen.low ? parent.bottom : row.top
         anchors.bottomMargin: screen.low ? 152 : Theme.space5
-        onPressed: k => { screen.sent += k; screen.comms.tones(k); }
+        onPressed: k => { screen.stir(); screen.sent += k; screen.comms.tones(k); }
     }
 
     // ---- Mute, keypad, speaker

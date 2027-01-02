@@ -2,6 +2,60 @@
 //! Thin Swift 5/6 ABI runtime (`libswiftCore` + `libswift_Concurrency` +
 //! `libswiftFoundation` + `Combine` + `SwiftUI` overlays).
 
+/// Defines a Swift metadata/ABI function using `extern "sysv64"` on `x86_64` (so Windows MSVC
+/// matches the SysV64 calling convention expected by Darwin Swift callers and ARM64 AOT stubs)
+/// and `extern "C"` on non-`x86_64` targets (e.g. `aarch64` AAPCS64).
+#[cfg(target_arch = "x86_64")]
+#[macro_export]
+macro_rules! swift_abi_fn {
+    ($(#[$meta:meta])* $vis:vis fn $name:ident ($($arg:tt)*) $(-> $ret:ty)? $body:block) => {
+        $(#[$meta])*
+        $vis extern "sysv64" fn $name($($arg)*) $(-> $ret)? $body
+    };
+    ($(#[$meta:meta])* $vis:vis fn $name:ident < $(const $gname:ident : $gty:ty),+ > ($($arg:tt)*) $(-> $ret:ty)? $body:block) => {
+        $(#[$meta])*
+        $vis extern "sysv64" fn $name<$(const $gname: $gty),+>($($arg)*) $(-> $ret)? $body
+    };
+    ($(#[$meta:meta])* $vis:vis unsafe fn $name:ident ($($arg:tt)*) $(-> $ret:ty)? $body:block) => {
+        $(#[$meta])*
+        $vis unsafe extern "sysv64" fn $name($($arg)*) $(-> $ret)? $body
+    };
+}
+
+/// Non-`x86_64` definition of `swift_abi_fn!` using the target's native `extern "C"` ABI.
+#[cfg(not(target_arch = "x86_64"))]
+#[macro_export]
+macro_rules! swift_abi_fn {
+    ($(#[$meta:meta])* $vis:vis fn $name:ident ($($arg:tt)*) $(-> $ret:ty)? $body:block) => {
+        $(#[$meta])*
+        $vis extern "C" fn $name($($arg)*) $(-> $ret)? $body
+    };
+    ($(#[$meta:meta])* $vis:vis fn $name:ident < $(const $gname:ident : $gty:ty),+ > ($($arg:tt)*) $(-> $ret:ty)? $body:block) => {
+        $(#[$meta])*
+        $vis extern "C" fn $name<$(const $gname: $gty),+>($($arg)*) $(-> $ret)? $body
+    };
+    ($(#[$meta:meta])* $vis:vis unsafe fn $name:ident ($($arg:tt)*) $(-> $ret:ty)? $body:block) => {
+        $(#[$meta])*
+        $vis unsafe extern "C" fn $name($($arg)*) $(-> $ret)? $body
+    };
+}
+
+/// Expands to an `extern "sysv64" fn(...)` type on `x86_64` and `extern "C" fn(...)` elsewhere.
+#[cfg(target_arch = "x86_64")]
+#[macro_export]
+macro_rules! swift_abi_ty {
+    (fn ($($arg:tt)*) $(-> $ret:ty)?) => { extern "sysv64" fn($($arg)*) $(-> $ret)? };
+    (unsafe fn ($($arg:tt)*) $(-> $ret:ty)?) => { unsafe extern "sysv64" fn($($arg)*) $(-> $ret)? };
+}
+
+/// Non-`x86_64` definition of `swift_abi_ty!`.
+#[cfg(not(target_arch = "x86_64"))]
+#[macro_export]
+macro_rules! swift_abi_ty {
+    (fn ($($arg:tt)*) $(-> $ret:ty)?) => { extern "C" fn($($arg)*) $(-> $ret)? };
+    (unsafe fn ($($arg:tt)*) $(-> $ret:ty)?) => { unsafe extern "C" fn($($arg)*) $(-> $ret)? };
+}
+
 pub mod any_hashable;
 pub mod appintents;
 pub mod arena;
@@ -2234,15 +2288,15 @@ mod tests {
         }
 
         static COMPLETION_CALLS: AtomicUsize = AtomicUsize::new(0);
-        extern "sysv64" fn test_inst_fn(
+        crate::swift_abi_fn! { fn test_inst_fn(
             desc: *const c_void,
             args: *const *const c_void,
             pat: *const c_void,
         ) -> metadata::MetadataResponse {
             let m = metadata::swift_allocateGenericValueMetadata(desc, args, pat, 0x18);
             metadata::MetadataResponse { value: m, state: 0 }
-        }
-        extern "sysv64" fn test_comp_fn(
+        } }
+        crate::swift_abi_fn! { fn test_comp_fn(
             meta: *mut c_void,
             _ctx: *mut c_void,
             _pat: *const c_void,
@@ -2261,7 +2315,7 @@ mod tests {
             let offsets_out = unsafe { (meta as *mut u8).add(0x18) as *mut u32 };
             concurrency::swift_initStructMetadata(meta, 0, 3, ftypes.as_ptr(), offsets_out);
             metadata::MetadataResponse { value: std::ptr::null(), state: 0 }
-        }
+        } }
 
         static mut STATIC_GENERIC_BLOCK: TestGenericStaticBlock = TestGenericStaticBlock {
             desc: TestGenericStructDesc {
@@ -2790,7 +2844,7 @@ mod tests {
         extern "C" fn custom_noop(_v: *mut c_void, _m: *const c_void) {}
         extern "C" fn custom_noop_tag(_v: *mut c_void, _t: u32, _m: *const c_void) {}
 
-        extern "sysv64" fn singleton_completion_fn(
+        crate::swift_abi_fn! { fn singleton_completion_fn(
             meta: *mut c_void,
             _ctx: *mut c_void,
             desc: *const c_void,
@@ -2813,7 +2867,7 @@ mod tests {
             let offsets_out = unsafe { (meta as *mut u8).add(0x10) as *mut u32 };
             metadata::swift_initStructMetadata(meta, 0, 3, fields.as_ptr(), offsets_out);
             metadata::MetadataResponse { value: std::ptr::null(), state: 0 }
-        }
+        } }
 
         #[repr(C, align(8))]
         struct MockSingletonBundle {
@@ -2944,7 +2998,7 @@ mod tests {
             sub_ivar_global: usize, // simulates __DATA,__common direct field offset global (pre-slid to bogus 8!)
         }
 
-        extern "sysv64" fn base_completion_fn(
+        crate::swift_abi_fn! { fn base_completion_fn(
             meta: *mut c_void,
             _ctx: *mut c_void,
             _desc: *const c_void,
@@ -2953,7 +3007,7 @@ mod tests {
             let fields = [&uuid_layout as *const MockTypeLayout as *const c_void];
             let offsets_out = unsafe { (meta as *mut u8).add(0x50) as *mut usize };
             metadata::swift_updateClassMetadata2(meta, 0x100, 1, fields.as_ptr(), offsets_out)
-        }
+        } }
 
         static mut HIER: MockResilientHierarchy = MockResilientHierarchy {
             base_desc: [0; 14],
@@ -3105,7 +3159,7 @@ mod tests {
 
         // 1. Exact ChatGPT.framework 0x175b2c..0x175b68 path:
         //    __DataStorageCMa -> read +0x30/+0x34 -> swift_allocObject -> init(bytes:length:) -> InlineSlice
-        let ma_fn: extern "sysv64" fn(usize) -> metadata::MetadataResponse =
+        let ma_fn: crate::swift_abi_ty!(fn(usize) -> metadata::MetadataResponse )=
             unsafe { std::mem::transmute(syms["_$s10Foundation13__DataStorageCMa"]) };
         let resp = ma_fn(0);
         assert!(!resp.value.is_null());

@@ -26,6 +26,7 @@ Item {
     property string yours: ""          // why the person has the phone in the middle of that
     property var settings: ({ ai: "off", model: "", computer: "", computer_model: "", screen: false, apps: "off", apps_model: "", speech: "off", speech_computer: "" })
     property var engines: []
+    property var voices: []            // who can say answers, or nobody
     property var models: []
     property bool hasKey: false
     property bool hasClaude: false
@@ -52,6 +53,7 @@ Item {
         assist.level = s.level;
         assist.settings = s.settings;
         assist.engines = s.engines;
+        assist.voices = s.voices || [];
         assist.models = s.models;
         assist.hasKey = s.key;
         assist.hasClaude = s.claude;
@@ -82,6 +84,8 @@ Item {
     function stop() { urgent.ask({ cmd: "stop" }); }
     function takeOver() { urgent.ask({ cmd: "take-over" }); }
     function carryOn() { urgent.ask({ cmd: "carry-on" }); }
+    // Ends what is being said aloud, and nothing else
+    function hush() { if (assist.settings.aloud) urgent.ask({ cmd: "hush" }); }
     function close() { urgent.ask({ cmd: "close" }); }
     function locked(on) { urgent.ask({ cmd: "locked", on: on }); }
     function answerCard(yes) { if (assist.card) assist.ask({ cmd: "confirm", id: assist.card.id, yes: yes }); }

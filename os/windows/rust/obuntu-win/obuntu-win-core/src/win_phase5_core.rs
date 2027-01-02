@@ -1,15 +1,15 @@
 //! Phase 5 Native Rust Windows System Utility & MMC Snap-In Replacements (Cross-Platform Core):
-//! - Hardware & System Profiler (`obuntu-win hw`, replaces `msinfo32.exe` / `dxdiag.exe` / Settings > About)
-//! - PnP / USB / Bluetooth Device Parser (`obuntu-win devices`, replaces `devmgmt.msc` + `HotPlug.dll` safe eject)
-//! - Deduplicated Windows `PATH` & Env Var logic (`obuntu-win env`, replaces `sysdm.cpl`)
-//! - Guarded Scheduled Task CSV Parser (`obuntu-win tasks`, replaces `taskschd.msc` with Update/Defender guards)
-//! - Windows Defender Firewall Profile & Rule Parser (`obuntu-win firewall`, replaces `wf.msc`, read-only/harden-only)
-//! - Installed Apps Classifier (`obuntu-win apps`, replaces Settings > Installed Apps)
+//! - Hardware & System Profiler (`osmund-win hw`, replaces `msinfo32.exe` / `dxdiag.exe` / Settings > About)
+//! - PnP / USB / Bluetooth Device Parser (`osmund-win devices`, replaces `devmgmt.msc` + `HotPlug.dll` safe eject)
+//! - Deduplicated Windows `PATH` & Env Var logic (`osmund-win env`, replaces `sysdm.cpl`)
+//! - Guarded Scheduled Task CSV Parser (`osmund-win tasks`, replaces `taskschd.msc` with Update/Defender guards)
+//! - Windows Defender Firewall Profile & Rule Parser (`osmund-win firewall`, replaces `wf.msc`, read-only/harden-only)
+//! - Installed Apps Classifier (`osmund-win apps`, replaces Settings > Installed Apps)
 
 use serde::{Deserialize, Serialize};
 
 // ============================================================================
-// 1. Hardware & System Summary (`obuntu-win hw`)
+// 1. Hardware & System Summary (`osmund-win hw`)
 // ============================================================================
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -30,7 +30,7 @@ pub struct HardwareSummary {
 }
 
 // ============================================================================
-// 2. PnP / USB / Bluetooth Device Parser (`obuntu-win devices`)
+// 2. PnP / USB / Bluetooth Device Parser (`osmund-win devices`)
 // ============================================================================
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -111,7 +111,7 @@ pub fn parse_pnputil_devices(stdout: &str) -> Vec<PnpDeviceInfo> {
 }
 
 // ============================================================================
-// 3. Deduplicated Windows PATH Helper (`obuntu-win env`)
+// 3. Deduplicated Windows PATH Helper (`osmund-win env`)
 // ============================================================================
 
 fn normalize_path_seg(s: &str) -> String {
@@ -159,7 +159,7 @@ pub fn remove_path_entry(existing: &str, remove_dir: &str) -> String {
 }
 
 // ============================================================================
-// 4. Guarded Scheduled Task Parser (`obuntu-win tasks`)
+// 4. Guarded Scheduled Task Parser (`osmund-win tasks`)
 // ============================================================================
 
 /// Security, update, SSD TRIM, AppX servicing, and Obuntu watchdog tasks that MUST NEVER be disabled.
@@ -173,6 +173,7 @@ pub const PROTECTED_TASK_PREFIXES: &[&str] = &[
     r"\microsoft\windows\installservice\",
     r"\microsoft\windows\helloface\",
     r"\microsoft\windows\bitlocker\",
+    r"\osmund",
     r"\obuntu",
 ];
 
@@ -233,7 +234,7 @@ pub fn parse_schtasks_csv(csv: &str) -> Vec<ScheduledTaskEntry> {
 }
 
 // ============================================================================
-// 5. Windows Defender Firewall Profile & Rule Parsers (`obuntu-win firewall`)
+// 5. Windows Defender Firewall Profile & Rule Parsers (`osmund-win firewall`)
 // ============================================================================
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -367,7 +368,7 @@ pub fn parse_netsh_firewall_rules(stdout: &str) -> Vec<FirewallRuleSummary> {
 }
 
 // ============================================================================
-// 6. Installed Apps Inventory Classifier (`obuntu-win apps`)
+// 6. Installed Apps Inventory Classifier (`osmund-win apps`)
 // ============================================================================
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]

@@ -76,6 +76,25 @@ hyprland_after() {  # compositor, exit code -> prints yes/no
 [[ "$(hyprland_after "$BIN1/not-installed" 0)" == yes ]] || { echo "FAIL: no fallback for a missing compositor"; exit 1; }
 [[ "$(hyprland_after "$BIN1/failing-compositor" 0)" == no ]] || { echo "FAIL: clean exit started Hyprland"; exit 1; }
 [[ "$(hyprland_after "$BIN1/failing-compositor" 143)" == no ]] || { echo "FAIL: logout started Hyprland"; exit 1; }
+
+# --- 1c. our own session: our shell and our `qs` in it, and nothing of that in the desktop it falls back to ---
+mkdir -p "$TMP/own"
+printf '#!/usr/bin/env bash\necho "OWN:$*:$OSMUND_SHELL_ENGINE:$(command -v qs)" >> "%s"\nexit "${MOCK_RC:-0}"\n' "$LOG1" > "$BIN1/own-wm"
+printf '#!/usr/bin/env bash\necho "HYPRLAND_STARTED:$*:${OSMUND_SHELL_ENGINE:-none}:${OSMUND_OWN_SESSION:-none}:$(command -v qs)" >> "%s"\n' "$LOG1" > "$BIN1/Hyprland"
+for f in "$BIN1/qs" "$BIN1/osmund-shell" "$TMP/own/qs"; do printf '#!/bin/sh\n' > "$f"; chmod +x "$f"; done
+chmod +x "$BIN1/own-wm"
+own_login() {  # window manager, exit code
+  : > "$LOG1"
+  HOME="$HOME1" XDG_CONFIG_HOME="$HOME1/.config" XDG_STATE_HOME="$HOME1/.local/state" XDG_RUNTIME_DIR="$TMP" PATH="$BIN1:/usr/bin:/bin" MOCK_RC="$2" \
+    OSMUND_SESSION_ENV="$TMP/mock-session-env.sh" OSMUND_INIT_USER="$BIN1/mock-init-user.sh" OSMUND_OWN_BIN="$TMP/own" \
+    OSMUND_SESSION="$OVERLAY/usr/local/bin/obuntu-session" OSMUND_WM="$1" bash "$OVERLAY/usr/local/bin/osmund-own-session" 2>/dev/null || true
+  grep -E '^(OWN|HYPRLAND)' "$LOG1" | tr '\n' ' '
+}
+args="--backend drm --config auto --run-exec-once"
+fallback="HYPRLAND_STARTED::none:none:$BIN1/qs "
+[[ "$(own_login "$BIN1/own-wm" 0)" == "OWN:$args:osmund-shell:$TMP/own/qs " ]] || { echo "FAIL: own session: $(own_login "$BIN1/own-wm" 0)"; exit 1; }
+[[ "$(own_login "$BIN1/own-wm" 1)" == "OWN:$args:osmund-shell:$TMP/own/qs $fallback" ]] || { echo "FAIL: own session's fallback: $(own_login "$BIN1/own-wm" 1)"; exit 1; }
+[[ "$(own_login "$BIN1/gone" 0)" == "$fallback" ]] || { echo "FAIL: own session without its window manager: $(own_login "$BIN1/gone" 0)"; exit 1; }
 echo "ok: obuntu-session fast-path (${elapsed_ms}ms, 0 sync generators)"
 
 # --- 2. init-user.sh fast-path stamp & --force ---

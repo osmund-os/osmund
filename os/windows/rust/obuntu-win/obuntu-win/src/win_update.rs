@@ -283,7 +283,7 @@ pub fn hot_swap_binary(src: &Path, dst: &Path) -> Result<bool, String> {
     Ok(true)
 }
 
-/// Signals `Local\ObuntuWinHotSwapReload` if an active `obuntu-win-shell.exe --supervisor` is listening.
+/// Signals `Local\ObuntuWinHotSwapReload` if an active `osmund-win-shell.exe --supervisor` is listening.
 pub fn signal_shell_hotswap_event() {
     let ev_w = to_wide(HOT_SWAP_EVENT_NAME);
     unsafe {
@@ -310,9 +310,9 @@ pub fn hot_swap_obuntu_suite(src_dir: Option<&Path>, dry_run: bool) -> Result<(u
         "osmund-win.exe",
         "osmund.exe",
         "obuntu-win.exe",
-        "obuntu-win-wm.exe",
-        "obuntu-win-shell.exe",
-        "obuntu-win-files.exe",
+        "osmund-win-wm.exe",
+        "osmund-win-shell.exe",
+        "osmund-win-files.exe",
         "flea.exe",
         "flea-gui.exe",
     ];
@@ -346,10 +346,10 @@ pub fn hot_swap_obuntu_suite(src_dir: Option<&Path>, dry_run: bool) -> Result<(u
     }
 
     if !dry_run && !swapped.is_empty() {
-        if swapped.iter().any(|b| b == "obuntu-win-wm.exe") {
+        if swapped.iter().any(|b| b == "osmund-win-wm.exe") {
             let _ = send_wm_ipc(&WmCommand::HotReload);
         }
-        if swapped.iter().any(|b| b == "obuntu-win-shell.exe") {
+        if swapped.iter().any(|b| b == "osmund-win-shell.exe") {
             signal_shell_hotswap_event();
         }
     }
@@ -651,7 +651,7 @@ fn trigger_msix_store_scan(dry_run: bool) -> bool {
 }
 
 fn query_wua_pending_kbs() -> Vec<PendingKb> {
-    // On-demand WUA COM query (0 MB idle RAM when obuntu-win is not running)
+    // On-demand WUA COM query (0 MB idle RAM when osmund-win is not running)
     let ps = r#"
 $ErrorActionPreference='SilentlyContinue'
 $s = New-Object -ComObject Microsoft.Update.Session
@@ -1286,10 +1286,10 @@ pub fn hot_swap_app_junction(
     Ok(current)
 }
 
-/// Registers a zero-idle-RAM Windows Scheduled Task (`ObuntuWinLivePatchTask`, every 4 hours)
+/// Registers a zero-idle-RAM Windows Scheduled Task (`OSmundLivePatchTask`, every 4 hours)
 /// to refresh `update-state.json`, sync Defender intelligence live, and auto-apply closed staged apps.
 pub fn install_live_patch_task(dry_run: bool) -> Result<(), String> {
-    let exe = default_state_root().join("bin").join("obuntu-win.exe");
+    let exe = default_state_root().join("bin").join("osmund-win.exe");
     let exe_path = if exe.is_file() {
         exe
     } else {
@@ -1297,7 +1297,7 @@ pub fn install_live_patch_task(dry_run: bool) -> Result<(), String> {
     };
     if dry_run {
         println!(
-            "[dry-run] Would register Scheduled Task 'ObuntuWinLivePatchTask' (every 4h): {} update --check --apply-staged",
+            "[dry-run] Would register Scheduled Task 'OSmundLivePatchTask' (every 4h): {} update --check --apply-staged",
             exe_path.display()
         );
         return Ok(());
@@ -1309,21 +1309,21 @@ pub fn install_live_patch_task(dry_run: bool) -> Result<(), String> {
         &exe_path.display().to_string(),
         "update --check --apply-staged",
     );
-    let ok = crate::win_native::register_scheduled_task_xml("ObuntuWinLivePatchTask", &xml);
+    let ok = crate::win_native::register_scheduled_task_xml("OSmundLivePatchTask", &xml);
     if !ok {
-        return Err("schtasks /Create ObuntuWinLivePatchTask failed".into());
+        return Err("schtasks /Create OSmundLivePatchTask failed".into());
     }
-    println!("[update] Registered zero-idle-RAM background task 'ObuntuWinLivePatchTask' (PT3M logon delay + every 4h, zero PowerShell).");
+    println!("[update] Registered zero-idle-RAM background task 'OSmundLivePatchTask' (PT3M logon delay + every 4h, zero PowerShell).");
     Ok(())
 }
 
 pub fn uninstall_live_patch_task(dry_run: bool) -> Result<(), String> {
     if dry_run {
-        println!("[dry-run] Would remove Scheduled Task 'ObuntuWinLivePatchTask'");
+        println!("[dry-run] Would remove Scheduled Task 'OSmundLivePatchTask'");
         return Ok(());
     }
-    let _ = crate::win_native::delete_scheduled_task_native("ObuntuWinLivePatchTask");
-    println!("[update] Removed Scheduled Task 'ObuntuWinLivePatchTask'.");
+    let _ = crate::win_native::delete_scheduled_task_native("OSmundLivePatchTask");
+    println!("[update] Removed Scheduled Task 'OSmundLivePatchTask'.");
     Ok(())
 }
 
@@ -1386,7 +1386,7 @@ pub fn restart_safe_user_service(service_name: &str, dry_run: bool) -> Result<()
 }
 
 // ============================================================================
-// 6. Unified `obuntu-win update` / `obuntu-win patch` Entrypoint
+// 6. Unified `osmund-win update` / `osmund-win patch` Entrypoint
 // ============================================================================
 
 pub fn run_update_cli(opts: UpdateOptions) -> Result<UpdateStateSnapshot, String> {

@@ -75,7 +75,7 @@ Item {
         else fingerReady = false;
         if (fingerOn) fingerRetry.restart();
     }
-    onVisibleChanged: { lockRoot.helpOpen = false; if (visible && !pinNeeded) readerCheck.running = true; }
+    onVisibleChanged: { lockRoot.helpOpen = false; if (visible) lockRoot.tellTime(); if (visible && !pinNeeded) readerCheck.running = true; }
 
     Process {
         id: readerCheck
@@ -127,14 +127,21 @@ Item {
     }
 
     Timer {
+        id: beat
         interval: 1000
-        running: true
+        // In the dark only a wait after wrong PINs goes on counting
+        running: lockRoot.visible || lockRoot.waitSeconds > 0
         repeat: true
         onTriggered: {
-            lockRoot.timeText = Qt.formatTime(new Date(), "HH:mm");
-            lockRoot.dateText = Qt.formatDate(new Date(), "dddd d MMMM");
+            lockRoot.tellTime();
             if (lockRoot.waitSeconds > 0) lockRoot.waitSeconds -= 1;
+            beat.interval = lockRoot.waitSeconds > 0 ? 1000 : Theme.untilMinute();
         }
+    }
+    onWaitSecondsChanged: if (waitSeconds > 0) beat.interval = 1000
+    function tellTime() {
+        lockRoot.timeText = Qt.formatTime(new Date(), "HH:mm");
+        lockRoot.dateText = Qt.formatDate(new Date(), "dddd d MMMM");
     }
 
     PhoneBackdrop {
@@ -228,21 +235,11 @@ Item {
             font.pixelSize: Theme.textLg
             font.weight: lockRoot.message !== "" || lockRoot.waitSeconds > 0 || lockRoot.lockdownActive ? Font.DemiBold : Font.Normal
         }
-        Rectangle {
+        FingerprintIndicator {
             visible: lockRoot.fingerOn && !DisplaySafeArea.low
             anchors.horizontalCenter: parent.horizontalCenter
-            width: 64
-            height: 64
-            radius: 32
-            color: Theme.alpha(Theme.c.accent, Theme.selectedAlpha)
-            border.width: 2
-            border.color: Theme.c.accent
-            Glyph {
-                anchors.centerIn: parent
-                name: "finger"
-                size: 34
-                ink: Theme.c.fg
-            }
+            opticalSensor: true
+            state: lockRoot.message === "Finger not recognised" ? "error" : "scanning"
         }
         PinPad {
             anchors.horizontalCenter: parent.horizontalCenter

@@ -1,0 +1,15 @@
+[package]
+name = "osmund-gpu"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+homepage.workspace = true
+repository.workspace = true
+description = "Tries the phone's graphics chip step by step, off-screen, and stops at the first fault."
+
+[dependencies]
+nix = { version = "0.31", features = ["ioctl"] }
+
+# The kernel's and the graphics libraries' calls live in src/sys.rs, the only file here that may use unsafe.
+[lints.rust]
+unsafe_code = "deny"

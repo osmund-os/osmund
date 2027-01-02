@@ -540,16 +540,16 @@ fn make_crypto_error(tag: u8) -> u64 {
     bx.object as u64
 }
 
-extern "sysv64" fn ma_error(_r: usize) -> MetadataResponse { MetadataResponse { value: crypto_types().error_meta, state: 0 } }
-extern "sysv64" fn ma_sym_key(_r: usize) -> MetadataResponse { MetadataResponse { value: crypto_types().sym_key_meta, state: 0 } }
-extern "sysv64" fn ma_sym_key_size(_r: usize) -> MetadataResponse { MetadataResponse { value: crypto_types().sym_key_size_meta, state: 0 } }
-extern "sysv64" fn ma_sha256(_r: usize) -> MetadataResponse { MetadataResponse { value: crypto_types().sha256_meta, state: 0 } }
-extern "sysv64" fn ma_sha256_digest(_r: usize) -> MetadataResponse { MetadataResponse { value: crypto_types().sha256_digest_meta, state: 0 } }
-extern "sysv64" fn ma_nonce(_r: usize) -> MetadataResponse { MetadataResponse { value: crypto_types().nonce_meta, state: 0 } }
-extern "sysv64" fn ma_sealed_box(_r: usize) -> MetadataResponse { MetadataResponse { value: crypto_types().sealed_box_meta, state: 0 } }
-extern "sysv64" fn ma_p256_priv(_r: usize) -> MetadataResponse { MetadataResponse { value: crypto_types().p256_priv_meta, state: 0 } }
-extern "sysv64" fn ma_p256_pub(_r: usize) -> MetadataResponse { MetadataResponse { value: crypto_types().p256_pub_meta, state: 0 } }
-extern "sysv64" fn ma_p256_sig(_r: usize) -> MetadataResponse { MetadataResponse { value: crypto_types().p256_sig_meta, state: 0 } }
+crate::swift_abi_fn! { fn ma_error(_r: usize) -> MetadataResponse { MetadataResponse { value: crypto_types().error_meta, state: 0 } } }
+crate::swift_abi_fn! { fn ma_sym_key(_r: usize) -> MetadataResponse { MetadataResponse { value: crypto_types().sym_key_meta, state: 0 } } }
+crate::swift_abi_fn! { fn ma_sym_key_size(_r: usize) -> MetadataResponse { MetadataResponse { value: crypto_types().sym_key_size_meta, state: 0 } } }
+crate::swift_abi_fn! { fn ma_sha256(_r: usize) -> MetadataResponse { MetadataResponse { value: crypto_types().sha256_meta, state: 0 } } }
+crate::swift_abi_fn! { fn ma_sha256_digest(_r: usize) -> MetadataResponse { MetadataResponse { value: crypto_types().sha256_digest_meta, state: 0 } } }
+crate::swift_abi_fn! { fn ma_nonce(_r: usize) -> MetadataResponse { MetadataResponse { value: crypto_types().nonce_meta, state: 0 } } }
+crate::swift_abi_fn! { fn ma_sealed_box(_r: usize) -> MetadataResponse { MetadataResponse { value: crypto_types().sealed_box_meta, state: 0 } } }
+crate::swift_abi_fn! { fn ma_p256_priv(_r: usize) -> MetadataResponse { MetadataResponse { value: crypto_types().p256_priv_meta, state: 0 } } }
+crate::swift_abi_fn! { fn ma_p256_pub(_r: usize) -> MetadataResponse { MetadataResponse { value: crypto_types().p256_pub_meta, state: 0 } } }
+crate::swift_abi_fn! { fn ma_p256_sig(_r: usize) -> MetadataResponse { MetadataResponse { value: crypto_types().p256_sig_meta, state: 0 } } }
 
 // --- Entrypoints ---
 
@@ -820,48 +820,48 @@ extern "C" fn body_digest_underestimated(f: &mut SwiftFrame) {
     f.ret1(32);
 }
 
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_ck_sym_size_256, body_sym_key_size_256);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_ck_sym_init_size, body_sym_key_init_size);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_ck_sym_init_data, body_sym_key_init_data);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_ck_sym_with_bytes, body_sym_key_with_unsafe_bytes);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_ck_sha256_init, body_sha256_init);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_ck_sha256_update, body_sha256_update);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_ck_sha256_finalize, body_sha256_finalize);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_ck_digest_make_iter, body_digest_make_iterator);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_ck_digest_underestimated, body_digest_underestimated);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_ck_hmac_auth, body_hmac_auth_code);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_ck_sealed_init_combined, body_sealed_box_init_combined);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_ck_sealed_combined, body_sealed_box_combined);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_ck_aes_seal, body_aes_gcm_seal);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_ck_aes_open, body_aes_gcm_open);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_ck_p256_init_gen, body_p256_priv_init_gen);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_ck_p256_init_raw, body_p256_priv_init_raw);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_ck_p256_pub, body_p256_priv_public_key);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_ck_p256_x963, body_p256_pub_x963);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_ck_p256_sign, body_p256_priv_signature);
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 crate::swift_entry!(obuntu_aot_ck_p256_sig_raw, body_p256_sig_raw);
 
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 fn digest_seq_wt(meta: usize) -> usize {
     let u8_ty = lookup_known_mangled_type("s5UInt8V").map(|p| p as usize).unwrap_or(0);
     let arr_u8 = crate::stdlib::ma_array(0, u8_ty as *const c_void).value as usize;
@@ -893,7 +893,7 @@ fn ck_confs() -> &'static Mutex<HashMap<usize, CkConf>> {
     M.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 fn provide_ck_conf(conf: usize, meta: usize) -> Option<usize> {
     let kind = *ck_confs().lock().unwrap().get(&conf)?;
     Some(match kind {
@@ -903,7 +903,7 @@ fn provide_ck_conf(conf: usize, meta: usize) -> Option<usize> {
     })
 }
 
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 fn lookup_ck(meta: usize, proto: usize) -> Option<usize> {
     let ct = crypto_types();
     if meta == ct.error_meta as usize && crate::metadata::lookup_known_protocol("s5ErrorP") == Some(proto) {
@@ -948,7 +948,7 @@ pub fn register_symbols(syms: &mut HashMap<&'static str, usize>) {
         ("_$s9CryptoKit4P256O7SigningO14ECDSASignatureVMa", ma_p256_sig as *const () as usize),
         ("_$s9CryptoKit4P256O7SigningO14ECDSASignatureVMn", ct.p256_sig_desc as usize),
     ]);
-    #[cfg(target_arch = "x86_64")]
+    #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
     {
         use crate::swift_entry_addr as addr;
         syms.extend([

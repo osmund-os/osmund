@@ -1,8 +1,8 @@
 //! Zero-Injection Global Flea File Picker Redirector — Pure Core Logic.
 //!
-//! Classifies Windows `#32770` Open/Upload dialogs cleanly so `obuntu-win-wm`
+//! Classifies Windows `#32770` Open/Upload dialogs cleanly so `osmund-win-wm`
 //! can intercept file-upload dialogs with zero DLL injection and hand them to
-//! `obuntu-win-files.exe --pick`, while never touching MessageBoxes, Properties,
+//! `osmund-win-files.exe --pick`, while never touching MessageBoxes, Properties,
 //! Print, Run, or Credential prompts.
 
 #![forbid(unsafe_code)]
@@ -24,9 +24,13 @@ pub struct FleaPickerConfig {
 
 fn default_excluded_processes() -> Vec<String> {
     vec![
-        "obuntu-win-files.exe".into(),
+        "osmund-win-files.exe".into(),
         "flea-gui.exe".into(),
         "osmund-win.exe".into(),
+        "osmund-win-shell.exe".into(),
+        "osmund-win-wm.exe".into(),
+        // Still running, or installed, on a PC that has not finished the rename.
+        "obuntu-win-files.exe".into(),
         "obuntu-win.exe".into(),
         "obuntu-win-shell.exe".into(),
         "obuntu-win-wm.exe".into(),
@@ -243,7 +247,7 @@ mod tests {
         };
         let s = serde_json::to_string(&res).unwrap();
         assert_eq!(serde_json::from_str::<FleaPickerResult>(&s).unwrap(), res);
-        assert!(FleaPickerConfig::default().is_process_excluded("obuntu-win-files.exe"));
+        assert!(FleaPickerConfig::default().is_process_excluded("osmund-win-files.exe"));
         assert!(!FleaPickerConfig::default().is_process_excluded("zen.exe"));
     }
 }

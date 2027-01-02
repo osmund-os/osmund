@@ -599,9 +599,9 @@ fn keyed_descriptor() -> u64 {
         d
     })
 }
-extern "sysv64" fn keyed_accessor(_request: usize, key: usize, table: usize) -> MetadataResponse {
+crate::swift_abi_fn! { fn keyed_accessor(_request: usize, key: usize, table: usize) -> MetadataResponse {
     crate::gtype::access(keyed_descriptor(), [key, table, 0])
-}
+} }
 fn keyed_self(f: &SwiftFrame) -> &'static Keyed {
     keyed_class().get(rd64(f.self_)).unwrap_or_else(|| fatal("a keyed container lost its contents"))
 }

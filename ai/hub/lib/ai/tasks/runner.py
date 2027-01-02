@@ -739,7 +739,7 @@ def spawn(tid: str) -> None:
     if use_scope:
         unit = _scope_name(tid) + secrets.token_hex(2)
         p = subprocess.Popen(["systemd-run", "--user", "--scope", "--quiet", "--collect", f"--unit={unit}",
-                              "--description=Obuntu AI thread", *cmd], **kw)
+                              "--description=OSmund AI thread", *cmd], **kw)
         for _ in range(30):                     # did the scope start the helper?
             time.sleep(0.1)
             t = store.load(tid) or {}

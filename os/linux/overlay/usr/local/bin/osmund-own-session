@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+# The session on our own window manager and shell (package osmund-wm). Everything around it is the usual session's:
+# keyboard, language, keyring, settings files. If it can't start, the usual desktop starts instead.
+set -euo pipefail
+export OSMUND_COMPOSITOR="${OSMUND_WM:-/usr/bin/osmund-wm}"
+export OSMUND_OWN_SESSION=1
+exec "${OSMUND_SESSION:-/usr/local/bin/obuntu-session}" --backend "${OSMUND_WM_BACKEND:-drm}" --config auto --run-exec-once "$@"

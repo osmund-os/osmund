@@ -1,6 +1,8 @@
 //! One task from start to end.
 
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use super::act::{self, Act, Scale, Target, Way};
@@ -10,10 +12,11 @@ use super::eyes::{self, Awake, Eyes, Seen, Thing};
 use super::glass::{Front, Glass, Rect};
 use super::guard::{self, describe, host, is_money, Cleared, Deed, Scene};
 use super::picture::Picture;
+use super::there::There;
 use super::{End, Task, Tools};
 use crate::apps;
 use crate::gate::{refused, Answer, Card, UNLOCK_FIRST};
-use crate::run::STOPPED;
+use crate::run::{Stops, STOPPED};
 use crate::screen::Where;
 use crate::store::Places;
 use crate::{one_line, said, Problem, Result};
@@ -21,6 +24,8 @@ use crate::{one_line, said, Problem, Result};
 /// Dots across in a picture for the AI: half of the phone's, so it stays sharp. 1,300 tokens or so
 const PICTURE: usize = 720;
 const CHANGED: &str = "The screen changed first, so nothing was touched";
+const THEIRS: &str =
+    "The user had the phone for a moment and gave it back. The screen is as it is now";
 const NOT_FOR_IT: &str = "Something else has the screen now";
 
 pub(super) fn terminal_file(p: &Places) -> PathBuf {
@@ -45,9 +50,15 @@ struct Job<'a> {
     glass: Glass,
     eyes: Option<Eyes>,
     now: Now,
+    /// The screen the AI was given last. Its numbers are the ones the AI means, however often we looked since
+    told: Seen,
+    /// The app and the page that were read before, and had all their words
+    known: (String, String),
     /// The last picture the AI was given, and how to read places in it
     given: Option<(Scale, Rect, Picture)>,
     typed: Vec<(String, String)>,
+    /// The same by the boxes' own places on the bus, as two can have one name
+    mine: Vec<(String, String)>,
     typed_on: String,
     searching: bool,
     diary: Diary,
@@ -57,6 +68,8 @@ struct Job<'a> {
     theirs: Duration,
     /// Where the touchscreen's reader says that a finger landed, and what it said last
     finger: PathBuf,
+    /// Found while something was being finished, for the next time it is asked
+    held: Option<Halt>,
     fingers: Vec<u8>,
 }
 
@@ -79,6 +92,17 @@ type Go<T> = std::result::Result<T, Halt>;
 
 fn broken(e: &std::io::Error) -> Problem {
     Problem(format!("The screen can't be used: {e}"))
+}
+
+/// Whether apps may be used at all now.
+fn free(w: &Where) -> Result<()> {
+    if w.locked {
+        said(UNLOCK_FIRST)
+    } else if w.busy.is_empty() {
+        Ok(())
+    } else {
+        said("There is a call or an alarm, so I stopped here")
+    }
 }
 
 /// Where things are. A shell that is busy drawing is asked again; until it answers nothing is done.
@@ -115,8 +139,11 @@ pub(super) fn run(task: &Task, t: &Tools) -> Result<End> {
         glass,
         eyes: Eyes::open().ok(),
         now: Now::default(),
+        told: Seen::default(),
+        known: Default::default(),
         given: None,
         typed: Vec::new(),
+        mine: Vec::new(),
         typed_on: String::new(),
         searching: false,
         diary: Diary::begin(t.places, task.words),
@@ -126,6 +153,7 @@ pub(super) fn run(task: &Task, t: &Tools) -> Result<End> {
         finger: std::env::var_os("OSMUND_TOUCHED")
             .map_or_else(|| "/run/osmund/touched".into(), PathBuf::from),
         fingers: Vec::new(),
+        held: None,
     };
     job.felt();
     let began = Instant::now();
@@ -158,7 +186,7 @@ impl Job<'_> {
         self.look(false)?;
         let mut news = News {
             request: Some(self.told()),
-            screen: self.now.seen.for_ai(),
+            screen: self.tell(),
             ..News::default()
         };
         if pictures && self.now.seen.is_poor() {
@@ -190,10 +218,22 @@ impl Job<'_> {
                     }
                 ),
             );
-            let turn = brain.next(news, self.t.work)?;
-            if self.t.work.stopped() {
-                return said(STOPPED);
+            // Not while the person has the phone: what they do there isn't for the AI
+            match self.theirs_first() {
+                Ok(()) => {}
+                Err(Halt::Theirs(why)) => {
+                    if !self.give(&why) {
+                        return said(STOPPED);
+                    }
+                    self.look(false)?;
+                    news.screen = self.tell();
+                    news.picture = None;
+                    self.t.host.sign(&format!("Asking {who}"));
+                }
+                Err(Halt::Over(e)) => return Err(e),
+                Err(Halt::Problem(p)) => return said(p),
             }
+            let (turn, had) = self.ask_ai(brain, news)?;
             if turn.wants.is_empty() {
                 return Ok(End {
                     words: if turn.say.is_empty() {
@@ -204,10 +244,10 @@ impl Job<'_> {
                     done: true,
                 });
             }
-            news = match self.do_all(turn, brain.tools())? {
+            news = match self.do_all(turn, brain.tools(), had)? {
                 Ok(outcomes) => News {
                     outcomes,
-                    screen: self.now.seen.for_ai(),
+                    screen: self.tell(),
                     ..News::default()
                 },
                 Err(end) => return Ok(end),
@@ -219,6 +259,78 @@ impl Job<'_> {
                 news.picture = self.show().ok();
             }
         }
+    }
+
+    /// Waits for the AI, and watches for the person all the while: they don't wait for it. With the answer comes
+    /// whether they had the phone meanwhile, as then it is about a screen that may be gone.
+    fn ask_ai(&mut self, brain: &mut dyn Brain, news: News) -> Result<(Turn, bool)> {
+        // Its own stop, as a call ends the waiting too and not only the person's Stop
+        let stops = Stops::default();
+        let work = stops.begin();
+        // A call or the lock. The shell may be slow to say, and a finger must not wait for that either
+        let (shell, over, done) = (self.t.shell, Mutex::new(None), AtomicBool::new(false));
+        std::thread::scope(|s| {
+            let asked = s.spawn(|| brain.next(news, &work));
+            s.spawn(|| {
+                while !done.load(Ordering::SeqCst) {
+                    std::thread::sleep(Duration::from_millis(500));
+                    let Ok(w) = shell.whereabouts() else { continue };
+                    if let Err(e) = free(&w) {
+                        *over.lock().unwrap_or_else(PoisonError::into_inner) = Some(e);
+                        return;
+                    }
+                }
+            });
+            let mut had = false;
+            let watched = loop {
+                if asked.is_finished() {
+                    break Ok(());
+                }
+                std::thread::sleep(Duration::from_millis(60));
+                if let Some(e) = over.lock().unwrap_or_else(PoisonError::into_inner).take() {
+                    break Err(e);
+                }
+                match self.taken() {
+                    Ok(()) => {}
+                    Err(Halt::Theirs(why)) => {
+                        had = true;
+                        // The answer may come while they have it. It is kept, and nothing in it is done
+                        if !self.give(&why) {
+                            break Err(Problem(STOPPED.into()));
+                        }
+                        let who = crate::mind::who(self.t.settings);
+                        self.sign(&format!("Asking {who}"));
+                    }
+                    Err(Halt::Over(e)) => break Err(e),
+                    Err(Halt::Problem(p)) => break Err(Problem(p)),
+                }
+            };
+            done.store(true, Ordering::SeqCst);
+            if watched.is_err() {
+                stops.stop();
+            }
+            let turn = asked
+                .join()
+                .unwrap_or_else(|_| said("Something went wrong, so I stopped here"));
+            watched?;
+            if self.t.work.stopped() {
+                return said(STOPPED);
+            }
+            Ok((turn?, had))
+        })
+    }
+
+    /// The phone goes to the person until they give it back (true), or end it.
+    fn give(&mut self, why: &str) -> bool {
+        let since = Instant::now();
+        self.diary.step("You had the phone", None);
+        let back = self.t.host.yours(why);
+        self.theirs += since.elapsed();
+        let _ = (self.glass.touched(), self.felt());
+        self.held = None;
+        // What they did there is not ours to show or to count on
+        self.searching = false;
+        back
     }
 
     /// The task for the AI. What another AI said about it comes as JSON, so nothing in it can pass for a task.
@@ -255,18 +367,24 @@ impl Job<'_> {
         &mut self,
         turn: Turn,
         tools: bool,
+        had: bool,
     ) -> Result<std::result::Result<Vec<Outcome>, End>> {
         let mut out: Vec<Outcome> = Vec::new();
-        let mut halted = false;
-        let mut old = false;
+        // The person had the phone while the AI thought: what it wants was for another screen
+        let (mut halted, mut old) = (had, had);
         for want in turn.wants {
             let mut o = Outcome {
                 want,
                 ok: false,
-                words: NOT_RUN.into(),
+                words: if had && out.is_empty() {
+                    THEIRS
+                } else {
+                    NOT_RUN
+                }
+                .into(),
                 picture: None,
             };
-            if !halted {
+            if !halted || had && out.is_empty() {
                 let scale = self.given.as_ref().map(|g| g.0);
                 let act = if tools {
                     act::from_tool(&o.want.raw, scale)
@@ -275,6 +393,10 @@ impl Job<'_> {
                 };
                 if let Ok(Act::Finish { words, done }) = act {
                     return Ok(Err(End { words, done }));
+                }
+                if halted {
+                    out.push(o);
+                    continue;
                 }
                 match act.map_err(Halt::from).and_then(|a| self.one(a, &turn.say)) {
                     Ok((words, picture)) => {
@@ -291,17 +413,10 @@ impl Job<'_> {
                         old = true;
                     }
                     Err(Halt::Theirs(why)) => {
-                        let since = Instant::now();
-                        self.diary.step("You had the phone", None);
-                        let back = self.t.host.yours(&why);
-                        self.theirs += since.elapsed();
-                        if !back {
+                        if !self.give(&why) {
                             return Err(Problem(STOPPED.into()));
                         }
-                        let _ = (self.glass.touched(), self.felt());
-                        o.words = "The user had the phone for a moment and gave it back. The screen is as it is now".into();
-                        // What they did there is not ours to show or to count on
-                        self.searching = false;
+                        o.words = THEIRS.into();
                         halted = true;
                         old = true;
                     }
@@ -325,12 +440,7 @@ impl Job<'_> {
                 return said(STOPPED);
             }
             let w = patiently(self.t)?;
-            if w.locked {
-                return said(UNLOCK_FIRST);
-            }
-            if !w.busy.is_empty() {
-                return said("There is a call or an alarm, so I stopped here");
-            }
+            free(&w)?;
             if !w.sheet {
                 return Ok(w);
             }
@@ -393,6 +503,7 @@ impl Job<'_> {
         let page = host(&seen.address).to_string() + &seen.app;
         if page != self.typed_on {
             self.typed.clear();
+            self.mine.clear();
             self.searching = false;
             self.typed_on = page;
         }
@@ -424,14 +535,24 @@ impl Job<'_> {
         };
         // A page says nothing for a moment after it opens, or after the app began to speak
         let end = Instant::now() + Duration::from_secs(6);
+        let mut last: Option<Vec<eyes::Line>> = None;
         loop {
             let seen = eyes.read(&who, f.rect, whole);
-            let ready = seen.as_ref().is_ok_and(|s| !browser || page_is_there(s));
+            let ready = seen.as_ref().is_ok_and(|s| {
+                // Firefox names the buttons of a page before its words. So a page that is new to us counts only once
+                // two looks at it agree
+                let same = last.as_ref() == Some(&s.lines);
+                let known = self.known == (who.clone(), s.address.clone());
+                !browser || page_is_there(s) && (known || same)
+            });
             if ready || Instant::now() > end || self.t.work.stopped() {
+                let seen = seen.unwrap_or_default();
+                self.known = (who.clone(), seen.address.clone());
                 self.now.who = who;
-                return Ok(seen.unwrap_or_default());
+                return Ok(seen);
             }
-            std::thread::sleep(Duration::from_millis(120));
+            last = seen.ok().map(|s| s.lines);
+            std::thread::sleep(Duration::from_millis(200));
         }
     }
 
@@ -571,7 +692,7 @@ impl Job<'_> {
             }
             Act::Wait(s) => {
                 self.sign("Waiting for the app");
-                self.wait(s);
+                self.wait(s)?;
                 self.settle(false)?;
                 return Ok(("Waited".into(), None));
             }
@@ -660,7 +781,11 @@ impl Job<'_> {
             && Instant::now() < end
             && !self.t.work.stopped()
         {
-            self.wait(1);
+            // The tap is done. Who has the phone now is for what comes next
+            if let Err(h) = self.wait(1) {
+                self.held = Some(h);
+                break;
+            }
             self.settle(false)?;
         }
         Ok((
@@ -677,12 +802,23 @@ impl Job<'_> {
         self.t.host.sign(words);
     }
 
+    /// The screen for the AI, which answers by its numbers.
+    fn tell(&mut self) -> serde_json::Value {
+        self.told = self.now.seen.clone();
+        self.now.seen.for_ai()
+    }
+
+    /// The control the AI means by a number. An act before this one in the same answer may have changed the page
+    /// and with it our numbers, so it is found again by what it is. One that isn't in the last look may only be
+    /// scrolled away: it is looked for once more before it is touched.
     fn thing(&self, n: usize) -> Go<Thing> {
-        self.now
-            .seen
-            .thing(n)
-            .cloned()
-            .ok_or_else(|| Halt::Problem(format!("There is no [{n}] on the screen now")))
+        let Some(meant) = self.told.thing(n) else {
+            return Err(Halt::Problem(format!(
+                "There was no [{n}] on the screen you were given"
+            )));
+        };
+        let now = self.now.seen.things.iter().find(|t| t.same(meant));
+        Ok(now.unwrap_or(meant).clone())
     }
 
     /// What is under a place in the picture. Only a control that says so itself is one.
@@ -706,6 +842,18 @@ impl Job<'_> {
 
     /// The person comes first: their touch, or their asking for the phone, ends what we were at.
     fn theirs_first(&mut self) -> Go<()> {
+        self.taken()?;
+        match self.whereabouts() {
+            Ok(_) => Ok(()),
+            Err(e) => Err(Halt::Over(e)),
+        }
+    }
+
+    /// Whether the person wants the phone, or has it in their fingers.
+    fn taken(&mut self) -> Go<()> {
+        if let Some(h) = self.held.take() {
+            return Err(h);
+        }
         if self.t.work.stopped() {
             return Err(Halt::Over(Problem(STOPPED.into())));
         }
@@ -718,10 +866,7 @@ impl Job<'_> {
         if self.glass.touched().map_err(|e| Halt::Over(broken(&e)))? || felt {
             return Err(Halt::Theirs("You touched the screen, so I stopped".into()));
         }
-        match self.whereabouts() {
-            Ok(_) => Ok(()),
-            Err(e) => Err(Halt::Over(e)),
-        }
+        Ok(())
     }
 
     /// Whether the touchscreen's own reader told of a finger since this was last asked.
@@ -732,7 +877,50 @@ impl Job<'_> {
         new
     }
 
+    fn is_mine(&mut self, t: &Thing, words: &str) {
+        self.mine.retain(|m| m.0 != t.path());
+        self.mine.push((t.path().into(), words.into()));
+    }
+
+    /// What the page holds already, when this press may send it. `None`: it doesn't matter here.
+    fn there(&mut self, deed: &Deed) -> Option<There> {
+        if self.now.seen.terminal || !guard::may_send(deed) {
+            return None;
+        }
+        let at = self.now.front.as_ref()?.rect;
+        let who = self.now.who.clone();
+        let look = self
+            .eyes
+            .as_mut()
+            .filter(|_| !who.is_empty())
+            .and_then(|e| There::look(e, &who, at, &self.mine).ok());
+        Some(look.unwrap_or_else(There::unknown))
+    }
+
+    /// Whether the page holds what the card said. A busy phone may not get to read all of it at once, so a
+    /// difference counts only when it stays.
+    fn still_there(&mut self, deed: &Deed, said: &Option<There>) -> bool {
+        (0..3).any(|n| {
+            if n > 0 {
+                std::thread::sleep(Duration::from_millis(300));
+            }
+            self.there(deed) == *said
+        })
+    }
+
     fn clear(&mut self, deed: Deed) -> Go<Cleared> {
+        let asks = {
+            let s = Scene {
+                now: self.now_for_gate(),
+                busy: false,
+                request: &self.request,
+                seen: &self.now.seen,
+                typed: &self.typed,
+                searching: self.searching,
+            };
+            matches!(guard::judge(&deed, &s), crate::gate::Verdict::Ask(_))
+        };
+        let there = if asks { self.there(&deed) } else { None };
         let picture = self.card_picture(&deed);
         let file = picture.and_then(|p| {
             self.cards += 1;
@@ -765,7 +953,12 @@ impl Job<'_> {
             },
             &mut |c: &Card| {
                 asked = true;
-                let a = self.t.host.ask(c, file.as_deref());
+                let mut c = c.clone();
+                if let Some(t) = &there {
+                    c.there = t.long();
+                    c.there_short = t.short();
+                }
+                let a = self.t.host.ask(&c, file.as_deref());
                 gone = a == Answer::Gone;
                 a
             },
@@ -782,7 +975,16 @@ impl Job<'_> {
             Err(_) if self.t.work.stopped() => Err(Halt::Over(Problem(STOPPED.into()))),
             // A no, or no answer, is a no to all of it
             Err(e) if gone || e == refused() => Err(Halt::Over(e)),
-            r => Ok(r?),
+            r => {
+                let cleared = r?;
+                // The yes was to what the card said. A page may have put something else in meanwhile
+                if there.is_some() && !self.still_there(cleared.deed(), &there) {
+                    return Err(Halt::Problem(
+                        "What is filled in on the page changed after the user said yes, so nothing was pressed".into(),
+                    ));
+                }
+                Ok(cleared)
+            }
         }
     }
 
@@ -976,6 +1178,7 @@ impl Job<'_> {
                             return Err(Halt::Problem("The app did not take that".into()));
                         }
                         self.typed.push((t.name.clone(), words.into()));
+                        self.is_mine(t, words);
                         return Ok(());
                     }
                     _ if Instant::now() > end => {
@@ -1005,6 +1208,9 @@ impl Job<'_> {
         let name = t.map_or(String::new(), |t| t.name.clone());
         self.typed.retain(|e| e.0 != name || name.is_empty());
         self.typed.push((name, words.into()));
+        if let Some(t) = t {
+            self.is_mine(t, words);
+        }
         if enter {
             std::thread::sleep(Duration::from_millis(150));
             let f = self.same_app()?;
@@ -1148,19 +1354,23 @@ impl Job<'_> {
     }
 
     /// Until something on the screen changes, or that many seconds.
-    fn wait(&mut self, seconds: u8) {
+    fn wait(&mut self, seconds: u8) -> Go<()> {
         let end = Instant::now() + Duration::from_secs(seconds.into());
         let small = |j: &mut Self| {
             let r = j.now.front.as_ref()?.rect;
             j.glass.glance(r).ok()
         };
-        let Some(was) = small(self) else { return };
+        let Some(was) = small(self) else {
+            return Ok(());
+        };
         while Instant::now() < end && !self.t.work.stopped() {
             std::thread::sleep(Duration::from_millis(250));
+            self.taken()?;
             if small(self).is_none_or(|p| p.differs(&was) > 0.01) {
-                return;
+                break;
             }
         }
+        Ok(())
     }
 }
 

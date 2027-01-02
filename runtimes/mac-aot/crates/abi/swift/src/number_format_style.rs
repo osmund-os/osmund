@@ -263,27 +263,27 @@ fn config_types() -> &'static ConfigTypes {
     })
 }
 
-extern "sysv64" fn ma_grouping(_: usize) -> MetadataResponse {
+crate::swift_abi_fn! { fn ma_grouping(_: usize) -> MetadataResponse {
     MetadataResponse { value: config_types().grouping as *const c_void, state: 0 }
-}
-extern "sysv64" fn ma_notation(_: usize) -> MetadataResponse {
+} }
+crate::swift_abi_fn! { fn ma_notation(_: usize) -> MetadataResponse {
     MetadataResponse { value: config_types().notation as *const c_void, state: 0 }
-}
-extern "sysv64" fn ma_precision(_: usize) -> MetadataResponse {
+} }
+crate::swift_abi_fn! { fn ma_precision(_: usize) -> MetadataResponse {
     MetadataResponse { value: config_types().precision as *const c_void, state: 0 }
-}
-extern "sysv64" fn ma_int_style(_: usize, val: usize, wt: usize) -> MetadataResponse {
+} }
+crate::swift_abi_fn! { fn ma_int_style(_: usize, val: usize, wt: usize) -> MetadataResponse {
     gtype::access(config_types().int_style_desc, [val, wt, 0])
-}
-extern "sysv64" fn ma_fp_style(_: usize, val: usize, wt: usize) -> MetadataResponse {
+} }
+crate::swift_abi_fn! { fn ma_fp_style(_: usize, val: usize, wt: usize) -> MetadataResponse {
     gtype::access(config_types().fp_style_desc, [val, wt, 0])
-}
-extern "sysv64" fn ma_fp_percent(_: usize, val: usize, wt: usize) -> MetadataResponse {
+} }
+crate::swift_abi_fn! { fn ma_fp_percent(_: usize, val: usize, wt: usize) -> MetadataResponse {
     gtype::access(config_types().fp_percent_desc, [val, wt, 0])
-}
-extern "sysv64" fn ma_fp_currency(_: usize, val: usize, wt: usize) -> MetadataResponse {
+} }
+crate::swift_abi_fn! { fn ma_fp_currency(_: usize, val: usize, wt: usize) -> MetadataResponse {
     gtype::access(config_types().fp_currency_desc, [val, wt, 0])
-}
+} }
 
 // ---------------------------------------------------------------- Configuration builders
 

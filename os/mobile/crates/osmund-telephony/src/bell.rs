@@ -179,6 +179,10 @@ fn wav(name: &str) -> Vec<u8> {
         note(&mut sound, 0.16, &[1174.7]);
     }
     let size = sound.len() as u32 * 2;
+    wrap_wav(&sound, size)
+}
+
+fn wrap_wav(sound: &[i16], size: u32) -> Vec<u8> {
     let mut out = Vec::with_capacity(44 + size as usize);
     out.extend(b"RIFF");
     out.extend((36 + size).to_le_bytes());
@@ -192,4 +196,89 @@ fn wav(name: &str) -> Vec<u8> {
     out.extend(size.to_le_bytes());
     out.extend(sound.iter().flat_map(|s| s.to_le_bytes()));
     out
+}
+
+/// ITU-T Q.23 dual-tone frequencies (low, high) in Hz for a telephone keypad key.
+pub fn dtmf_frequencies(key: char) -> Option<(f64, f64)> {
+    Some(match key {
+        '1' => (697.0, 1209.0),
+        '2' => (697.0, 1336.0),
+        '3' => (697.0, 1477.0),
+        '4' => (770.0, 1209.0),
+        '5' => (770.0, 1336.0),
+        '6' => (770.0, 1477.0),
+        '7' => (852.0, 1209.0),
+        '8' => (852.0, 1336.0),
+        '9' => (852.0, 1477.0),
+        '*' => (941.0, 1209.0),
+        '0' => (941.0, 1336.0),
+        '#' => (941.0, 1477.0),
+        _ => return None,
+    })
+}
+
+/// Synthesises a short 120 ms local feedback WAV for one DTMF key.
+pub fn dtmf_wav(key: char) -> Option<Vec<u8>> {
+    let (low, high) = dtmf_frequencies(key)?;
+    let mut sound = Vec::new();
+    louder(&mut sound, 0.12, &[low, high], 3500.0);
+    let size = sound.len() as u32 * 2;
+    Some(wrap_wav(&sound, size))
+}
+
+/// Plays a crisp local audible DTMF feedback tone for the last key in `keys`, non-blocking.
+pub fn play_dtmf(folder: &Path, keys: &str) {
+    let Some(key) = keys.chars().last() else {
+        return;
+    };
+    let Some(raw) = dtmf_wav(key) else {
+        return;
+    };
+    let tag = match key {
+        '*' => "star".to_string(),
+        '#' => "hash".to_string(),
+        c => c.to_string(),
+    };
+    let path = folder.join(format!("telephony-dtmf-{tag}.wav"));
+    if !path.exists() && fs::write(&path, raw).is_err() {
+        return;
+    }
+    let chosen = env::var("OSMUND_TELEPHONY_PLAYER").ok();
+    let players: Vec<&str> = match &chosen {
+        Some(p) => vec![p],
+        None => vec!["pw-play", "paplay", "aplay"],
+    };
+    for p in players {
+        let mut player = Command::new(p);
+        if p == "pw-play" {
+            player.arg(format!("--volume={:.3}", loudness("dial")));
+        }
+        if player
+            .arg(&path)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .is_ok()
+        {
+            break;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dtmf_wav_covers_all_keypad_keys_with_valid_riff_header() {
+        for key in "0123456789*#".chars() {
+            let wav = dtmf_wav(key).expect("valid DTMF key");
+            assert_eq!(&wav[0..4], b"RIFF");
+            assert_eq!(&wav[8..12], b"WAVE");
+            assert_eq!(wav.len(), 44 + (RATE as usize * 12 / 100) * 2);
+        }
+        assert!(dtmf_wav('A').is_none());
+        assert!(dtmf_wav(';').is_none());
+    }
 }

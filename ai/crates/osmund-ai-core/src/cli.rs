@@ -28,7 +28,7 @@ impl std::fmt::Display for BackendError {
         match self {
             BackendError::NotInstalled(cmd) => write!(
                 f,
-                "The Obuntu AI backend ({cmd}) isn't installed. Add AI tools in Setup > Apps, or install the obuntu-ai package."
+                "The OSmund AI backend ({cmd}) isn't installed. Add AI tools in Setup > Apps, or install the obuntu-ai package."
             ),
             BackendError::Failed(m) => write!(f, "{m}"),
             BackendError::BadOutput(m) => write!(f, "The AI backend sent something unexpected: {m}"),

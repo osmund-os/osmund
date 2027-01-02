@@ -197,30 +197,30 @@ fn appkit_types() -> &'static AppKitSwiftTypes {
     })
 }
 
-extern "sysv64" fn ma_special_key(_req: usize) -> MetadataResponse {
+crate::swift_abi_fn! { fn ma_special_key(_req: usize) -> MetadataResponse {
     MetadataResponse { value: appkit_types().special_key_meta as *const c_void, state: 0 }
-}
+} }
 // `NSView.Invalidating<Value: Equatable, InvalidationType: NSViewInvalidating>` has 4
 // generic arguments (2 type params + 2 witness tables), so Swift passes a pointer to the
 // 4-word argument buffer in `args`.
-extern "sysv64" fn ma_invalidating(req: usize, args: *const *const c_void) -> MetadataResponse {
+crate::swift_abi_fn! { fn ma_invalidating(req: usize, args: *const *const c_void) -> MetadataResponse {
     if (args as usize) < 0x1000 {
         return MetadataResponse { value: std::ptr::null(), state: 0 };
     }
     crate::metadata::swift_getGenericMetadata(req, args, appkit_types().invalidating_desc as *const c_void)
-}
-extern "sysv64" fn ma_inv_display(_req: usize) -> MetadataResponse {
+} }
+crate::swift_abi_fn! { fn ma_inv_display(_req: usize) -> MetadataResponse {
     MetadataResponse { value: appkit_types().inv_display_meta as *const c_void, state: 0 }
-}
-extern "sysv64" fn ma_view_loading(_req: usize, val: *const c_void) -> MetadataResponse {
+} }
+crate::swift_abi_fn! { fn ma_view_loading(_req: usize, val: *const c_void) -> MetadataResponse {
     gtype::access(appkit_types().view_loading_desc, [val as usize, 0, 0])
-}
-extern "sysv64" fn ma_layout_region(_req: usize) -> MetadataResponse {
+} }
+crate::swift_abi_fn! { fn ma_layout_region(_req: usize) -> MetadataResponse {
     MetadataResponse { value: appkit_types().layout_region_meta as *const c_void, state: 0 }
-}
-extern "sysv64" fn ma_adapt_axis(_req: usize) -> MetadataResponse {
+} }
+crate::swift_abi_fn! { fn ma_adapt_axis(_req: usize) -> MetadataResponse {
     MetadataResponse { value: appkit_types().adapt_axis_meta as *const c_void, state: 0 }
-}
+} }
 
 // --- NSEvent.SpecialKey methods & constants ---
 

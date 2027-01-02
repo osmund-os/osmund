@@ -108,6 +108,31 @@ pub fn swoosh_r(x: f32) -> f32 {
     soft(x - 1.0) - 0.08 * x - 0.313_261_7
 }
 
+/// x · Φ(x), with the error function from Abramowitz and Stegun, 7.1.26 (off by at most 0.00000015)
+#[inline]
+pub fn gelu(x: f32) -> f32 {
+    let z = x.abs() * std::f32::consts::FRAC_1_SQRT_2;
+    let t = 1.0 / (1.0 + 0.327_591_1 * z);
+    let p = t
+        * (0.254_829_6
+            + t * (-0.284_496_72 + t * (1.421_413_8 + t * (-1.453_152_1 + t * 1.061_405_4))));
+    0.5 * x + 0.5 * x.abs() * (1.0 - p * exp(-z * z))
+}
+
+#[inline]
+pub fn silu(x: f32) -> f32 {
+    x * sigmoid(x)
+}
+
+#[inline]
+pub fn elu(x: f32) -> f32 {
+    if x > 0.0 {
+        x
+    } else {
+        exp(x) - 1.0
+    }
+}
+
 #[inline]
 pub fn sigmoid(x: f32) -> f32 {
     1.0 / (1.0 + exp(-x))
@@ -179,7 +204,18 @@ mod tests {
             );
             near(tanh(x), d.tanh());
             near(sigmoid(x), 1.0 / (1.0 + (-d).exp()));
+            near(silu(x), d / (1.0 + (-d).exp()));
+            near(elu(x), if d > 0.0 { d } else { d.exp_m1() });
             x += 0.013;
+        }
+        // From tables
+        for (x, y) in [
+            (-1.0, -0.158_655_25),
+            (0.0, 0.0),
+            (0.5, 0.345_731_23),
+            (2.0, 1.954_499_7),
+        ] {
+            assert!((gelu(x) - y).abs() < 1e-6, "gelu {x}: {}", gelu(x));
         }
     }
 

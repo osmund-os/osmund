@@ -648,6 +648,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "osmund-battery"
+version = "0.1.0"
+dependencies = [
+ "rustix",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "osmund-camera"
 version = "0.1.0"
 dependencies = [
@@ -684,6 +693,13 @@ dependencies = [
  "rustix",
  "serde_json",
  "tempfile",
+]
+
+[[package]]
+name = "osmund-gpu"
+version = "0.1.0"
+dependencies = [
+ "nix",
 ]
 
 [[package]]

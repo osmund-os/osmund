@@ -449,10 +449,10 @@ pub fn register_symbols(syms: &mut HashMap<&'static str, usize>) {
 }
 macro_rules! accessors {
     ($($name:ident => |$t:ident| $e:expr;)*) => {$(
-        extern "sysv64" fn $name(_request: usize) -> metadata::MetadataResponse {
+        $crate::swift_abi_fn! { fn $name(_request: usize) -> metadata::MetadataResponse {
             let $t = types();
             metadata::MetadataResponse { value: $e as *const _, state: 0 }
-        }
+        } }
     )*};
 }
 accessors! {
