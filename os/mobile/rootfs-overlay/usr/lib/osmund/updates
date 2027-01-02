@@ -1,0 +1,4 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT
+# What Settings asks about updates: os/mobile/crates/osmund-update. "updates --help" lists what it does.
+exec "${OSMUND_UPDATE_BIN:-/usr/local/bin/osmund-update}" "$@"

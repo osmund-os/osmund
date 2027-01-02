@@ -1,0 +1,6 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT
+# Keeps the phone's shell running, and changes it for a new one without closing apps or showing the phone
+# unlocked. The compositor starts this. It ends when the shell ends by itself.
+if [ -x /usr/local/bin/osmund-update ]; then exec /usr/local/bin/osmund-update shell; fi
+exec osmund-shell --enable-processes -p /usr/share/osmund/mobile/quickshell/phone-session.qml

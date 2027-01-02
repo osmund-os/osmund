@@ -109,7 +109,8 @@ def test_fingerprint_never_starts_by_itself():
 def test_session_files():
     qml = (REPO / "core/ui/quickshell/phone-session.qml").read_text()
     conf = (OVERLAY / "etc/osmund/mobile/compositor.conf").read_text()
-    assert "phone-session.qml" in conf
+    shell = (OVERLAY / "usr/lib/osmund/phone-shell").read_text()
+    assert "phone-session.qml" in shell and "phone-shell; swaymsg exit" in conf, "when the shell ends by itself, so does the session"
     assert 'property bool locked: Quickshell.env("OSMUND_PHONE_VIEW") !== "home"' in qml, "must start locked"
     for helper in set(re.findall(r"/usr/lib/osmund/([a-z-]+)", qml + conf)):
         f = OVERLAY / "usr/lib/osmund" / helper
@@ -233,6 +234,33 @@ def test_no_pattern_that_stops_our_engine():
     for f in [*qml.glob("panels/Phone*"), *qml.glob("panels/*.js"), *qml.glob("controls/*"), *qml.glob("home/*"), *qml.glob("installer/Phone*"), qml / "phone-session.qml", qml / "overlays/SpotlightHelpers.js"]:
         if f.is_file():
             assert not re.search(r"\[\^[^\]]*\]/[imu]*g", f.read_text()), f.name
+
+
+def test_updates_and_backup():
+    qml = REPO / "core/ui/quickshell"
+    updates, backup = (qml / "panels/PhoneUpdates.qml").read_text(), (qml / "panels/PhoneBackup.qml").read_text()
+    session = (qml / "phone-session.qml").read_text()
+    # A passphrase goes in on stdin, and nothing here starts a program with one
+    assert set(re.findall(r"command: (\[.*?\])", backup)) == {'["tailscale", "status", "--json"]'} and "execDetached" not in backup
+    assert re.findall(r"execDetached\((.*?)\)", updates) == ['["systemctl", "reboot"]']
+    # A new shell is locked whatever the old one was, and only says where it is when it was asked to
+    assert 'Quickshell.env("OSMUND_SHELL_MARK")' in session and "locked" not in session[session.index('target: "keeper"'):].split("\n")[0]
+    # No key is in here but those somebody made for us: 64 digits on a line
+    keys = [l.split("#")[0].strip() for l in (OVERLAY / "usr/lib/osmund/update-keys").read_text().splitlines()]
+    assert all(re.fullmatch(r"[0-9a-f]{64}", k) for k in keys if k)
+    rules = json.loads((ROOT / "image/update-rules.json").read_text())
+    boot = (ROOT / "image/osmund-generic-init.sh").read_text()
+    # What the boot image writes into the phone at each start can't be an update's
+    for path in re.findall(r"cp \S+ /newroot/(\S+) ", boot):
+        if path.startswith(("usr/lib/osmund", "etc/systemd")):
+            assert path in rules["leave"], path
+    for name, target in (s.split(" ") for s in rules["start"]):
+        assert (OVERLAY / "etc/systemd/system" / name).is_file() and f"WantedBy={target}" in (OVERLAY / "etc/systemd/system" / name).read_text(), name
+    for path, _ in rules["needs"]:
+        known = path.startswith(("usr/local/bin/", "usr/share/osmund/", "usr/share/obuntu/", "opt/", "usr/lib/modules/", "usr/lib/osmund/flea", "usr/lib/osmund/ladspa", "etc/udev", "usr/lib/osmund/camera-start", "etc/systemd/system/osmund-camera", "etc/systemd/system/osmund-battery-use"))
+        assert known or list(OVERLAY.glob(path.rstrip("/") + "*")), f"{path} is nowhere in the phone's files"
+    # A service that is a link loses its name when it is disabled
+    assert '"disable"' not in re.sub(r"#.*", "", (OVERLAY / "usr/lib/osmund/mobile-factory-reset").read_text())
 
 
 def test_files():

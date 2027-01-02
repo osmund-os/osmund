@@ -8,6 +8,7 @@
 pub mod bell;
 mod code;
 pub mod commands;
+pub mod copy;
 pub mod modem;
 pub mod numbers;
 pub mod socket_modem;

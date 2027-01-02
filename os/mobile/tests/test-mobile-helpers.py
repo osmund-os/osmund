@@ -2,23 +2,18 @@
 """Unit tests for /usr/lib/osmund/android-apps and /usr/lib/osmund/bootloader helpers."""
 from __future__ import annotations
 
-import hashlib
-import http.server
 import json
 import os
 import pathlib
 import subprocess
 import sys
-import tarfile
 import tempfile
-import threading
 
 MOBILE_ROOT = pathlib.Path(__file__).resolve().parents[1]
 ANDROID_APPS = MOBILE_ROOT / "rootfs-overlay/usr/lib/osmund/android-apps"
 APK_LAUNCH = MOBILE_ROOT / "rootfs-overlay/usr/local/bin/osmund-apk-launch"
 TRACKER_BLOCKLIST = MOBILE_ROOT / "rootfs-overlay/etc/osmund/mobile/sandbox-tracker-blocklist.conf"
 BOOTLOADER = MOBILE_ROOT / "rootfs-overlay/usr/lib/osmund/bootloader"
-OTA_UPDATE = MOBILE_ROOT / "rootfs-overlay/usr/lib/osmund/ota-update"
 NETFILES = MOBILE_ROOT / "rootfs-overlay/usr/lib/osmund/network-files"
 PRIVACY_SWITCHES = MOBILE_ROOT / "rootfs-overlay/usr/lib/osmund/privacy-switches"
 CAMERA = MOBILE_ROOT / "rootfs-overlay/usr/lib/osmund/camera"
@@ -128,119 +123,6 @@ def test_bootloader_helper() -> None:
         assert rb["ok"] is True and rb["dry_run"] is True
 
 
-def test_ota_update_helper() -> None:
-    assert OTA_UPDATE.is_file(), "missing ota-update helper"
-    assert os.access(OTA_UPDATE, os.X_OK), "ota-update helper must be executable"
-
-    with tempfile.TemporaryDirectory() as tmp:
-        root = pathlib.Path(tmp)
-        state_dir = root / "state"
-        live_dir = root / "live"
-        live_dir.mkdir(parents=True)
-        (live_dir / "shell.qml").write_text("// old\n")
-
-        env = os.environ.copy()
-        env["OSMUND_OTA_STATE_DIR"] = str(state_dir)
-        env["OSMUND_OTA_LIVE_DIR"] = str(live_dir)
-
-        st = json.loads(subprocess.check_output([str(OTA_UPDATE), "status"], text=True, env=env))
-        assert st["ok"] is True
-        assert st["live_ota_zero_reboot"] is True
-        assert st["forced_reboots"] is False
-
-        # Build a valid live OTA bundle and apply it with ZERO reboot
-        src_bundle = root / "bundle-src"
-        src_bundle.mkdir()
-        (src_bundle / "shell.qml").write_text("// live-updated-v0.2.0\n")
-        tar_path = root / "live-ota.tar"
-        with tarfile.open(tar_path, "w") as tf:
-            tf.add(src_bundle / "shell.qml", arcname="shell.qml")
-        digest = hashlib.sha256(tar_path.read_bytes()).hexdigest()
-
-        # Fail-closed on mismatched SHA-256
-        bad = subprocess.run(
-            [str(OTA_UPDATE), "apply-live", str(tar_path), "0" * 64, "0.2.0"],
-            text=True, capture_output=True, env=env
-        )
-        assert bad.returncode != 0
-        assert "SHA-256 mismatch" in bad.stdout
-
-        # Valid SHA-256 swaps atomically without reboot
-        ok = json.loads(
-            subprocess.check_output(
-                [str(OTA_UPDATE), "apply-live", str(tar_path), digest, "0.2.0"],
-                text=True, env=env
-            )
-        )
-        assert ok["ok"] is True
-        assert ok["reboot_required"] is False
-        assert (live_dir / "shell.qml").read_text() == "// live-updated-v0.2.0\n"
-
-        # An older bundle, without a screen the phone runs on, changes nothing
-        (live_dir / "phone-session.qml").write_text("// new\n")
-        old = subprocess.run([str(OTA_UPDATE), "apply-live", str(tar_path), digest, "0.1.0"],
-                             text=True, capture_output=True, env=env)
-        assert old.returncode != 0 and "older than" in old.stdout, old.stdout
-        assert (live_dir / "phone-session.qml").read_text() == "// new\n"
-        (live_dir / "phone-session.qml").unlink()
-
-        # Seamless A/B slot staging also requires zero immediate reboot
-        img = root / "boot.img"
-        img.write_bytes(b"ANDROID!" + b"\x00" * 128)
-        img_sha = hashlib.sha256(img.read_bytes()).hexdigest()
-        staged = json.loads(
-            subprocess.check_output(
-                [str(OTA_UPDATE), "stage-slot", str(img), img_sha],
-                text=True, env=env
-            )
-        )
-        assert staged["ok"] is True
-        assert staged["reboot_required"] is False
-        assert staged["activates_on_next_natural_reboot"] is True
-
-        # Live HTTPS OTA check + pull-live against a local hermetic HTTP server (0 reboots!)
-        srv_dir = root / "ota-server"
-        srv_dir.mkdir()
-        live_name = "osmund-mobile-ota-live-mobile-v0.3.0.tar.gz"
-        live_tar = srv_dir / live_name
-        (src_bundle / "shell.qml").write_text("// live-pulled-v0.3.0\n")
-        with tarfile.open(live_tar, "w:gz") as tf:
-            tf.add(src_bundle / "shell.qml", arcname="shell.qml")
-        live_sha = hashlib.sha256(live_tar.read_bytes()).hexdigest()
-        (srv_dir / "SHA256SUMS").write_text(f"{live_sha}  {live_name}\n", encoding="utf-8")
-
-        class QuietHandler(http.server.SimpleHTTPRequestHandler):
-            def __init__(self, *a, **kw):
-                super().__init__(*a, directory=str(srv_dir), **kw)
-            def log_message(self, *a):
-                pass
-
-        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), QuietHandler)
-        port = server.server_address[1]
-        base = f"http://127.0.0.1:{port}"
-        (srv_dir / "releases.json").write_text(json.dumps([{
-            "tag_name": "mobile-v0.3.0",
-            "prerelease": True,
-            "assets": [
-                {"name": live_name, "browser_download_url": f"{base}/{live_name}"},
-                {"name": "SHA256SUMS", "browser_download_url": f"{base}/SHA256SUMS"},
-            ],
-        }]), encoding="utf-8")
-        t = threading.Thread(target=server.serve_forever, daemon=True)
-        t.start()
-        try:
-            env_ota = dict(env, OSMUND_OTA_FEED_URL=f"{base}/releases.json")
-            chk = json.loads(subprocess.check_output([str(OTA_UPDATE), "check"], text=True, env=env_ota))
-            assert chk["ok"] is True and chk["update_available"] is True and chk["reboot_required"] is False
-            pulled = json.loads(subprocess.check_output([str(OTA_UPDATE), "pull-live"], text=True, env=env_ota))
-            assert pulled["ok"] is True and pulled["version"] == "mobile-v0.3.0" and pulled["reboot_required"] is False
-            assert (live_dir / "shell.qml").read_text() == "// live-pulled-v0.3.0\n"
-            again = json.loads(subprocess.check_output([str(OTA_UPDATE), "pull-live"], text=True, env=env_ota))
-            assert again["ok"] is True and again["updated"] is False
-        finally:
-            server.shutdown()
-
-
 def test_network_files_helper() -> None:
     assert NETFILES.is_file(), "missing network-files helper"
     assert os.access(NETFILES, os.X_OK), "network-files helper must be executable"
@@ -330,11 +212,10 @@ def test_ai_clis_helper() -> None:
 def main() -> int:
     test_android_apps_helper()
     test_bootloader_helper()
-    test_ota_update_helper()
     test_network_files_helper()
     test_privacy_switches_and_camera_helpers()
     test_ai_clis_helper()
-    print("OK: OSmund Mobile helpers (android-apps, bootloader, OTA, Tailscale/netfiles, privacy, camera, ai-clis) verified.")
+    print("OK: OSmund Mobile helpers (android-apps, bootloader, Tailscale/netfiles, privacy, camera, ai-clis) verified.")
     return 0
 
 
