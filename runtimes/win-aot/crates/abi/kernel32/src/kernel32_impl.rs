@@ -1,5 +1,7 @@
 //! Native `extern "win64"` `kernel32.dll` & `kernelbase.dll` implementation.
 
+#[obuntu_win_abi_macro::win_abi_mod]
+mod __win_abi_impl {
 use obuntu_win_ntdll::{
     NtAllocateVirtualMemory, NtClose, NtFreeVirtualMemory, NtProtectVirtualMemory,
     NtQueryPerformanceCounter, NtQueryVirtualMemory, RtlAcquireSRWLockExclusive,
@@ -1927,3 +1929,6 @@ pub fn register_symbols(reg: &SymbolRegistry) {
     reg.register_many("kernel32.dll", syms);
     reg.register_many("kernelbase.dll", syms);
 }
+
+}
+pub use __win_abi_impl::*;

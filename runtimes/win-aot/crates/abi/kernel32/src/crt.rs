@@ -1,5 +1,7 @@
 //! Native `extern "win64"` `ucrtbase.dll` / `msvcrt.dll` / `vcruntime140.dll` CRT implementation.
 
+#[obuntu_win_abi_macro::win_abi_mod]
+mod __win_abi_impl {
 use obuntu_win_ntdll::{RtlAllocateHeap, RtlFreeHeap, RtlReAllocateHeap, RtlSizeHeap};
 use obuntu_win_runtime::apiset::SymbolRegistry;
 use obuntu_win_runtime::vfs::read_cstr;
@@ -2036,3 +2038,6 @@ pub fn register_symbols(reg: &SymbolRegistry) {
     reg.register_many("msvcrt.dll", syms);
     reg.register_many("vcruntime140.dll", syms);
 }
+
+}
+pub use __win_abi_impl::*;

@@ -46,8 +46,8 @@ jobs:
         working-directory: runtimes/win-aot
         run: cargo test --workspace --all-targets
 
-      - name: Verify cross-platform compilation (OSmund Mobile ARM64 core & full Windows x86_64 workspace)
+      - name: Verify full-workspace cross-platform compilation (OSmund Mobile ARM64 & Windows x86_64)
         working-directory: runtimes/win-aot
         run: |
-          cargo check -p obuntu-win-pe -p obuntu-win-pkg -p obuntu-win-aot-compiler -p obuntu-win-platform -p obuntu-win-runtime --target aarch64-unknown-linux-gnu
+          cargo check --workspace --target aarch64-unknown-linux-gnu
           cargo check --workspace --target x86_64-pc-windows-gnu

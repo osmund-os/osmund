@@ -1,5 +1,7 @@
 //! Native `extern "win64"` `advapi32.dll` (Registry APIs, `GetUserName`, `CryptGenRandom`, `RtlGenRandom`).
 
+#[obuntu_win_abi_macro::win_abi_mod]
+mod __win_abi_impl {
 use obuntu_win_platform::host_security::OpenSsl3;
 use obuntu_win_runtime::apiset::SymbolRegistry;
 use obuntu_win_runtime::registry::RegValue;
@@ -459,3 +461,6 @@ pub fn register_symbols(reg: &SymbolRegistry) {
         ],
     );
 }
+
+}
+pub use __win_abi_impl::*;

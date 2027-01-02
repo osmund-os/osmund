@@ -2,6 +2,8 @@
 //! ordinals), `LoadStringW` from PE `.rsrc` (`RT_STRING`), `MoveWindow`/`SetWindowPos`,
 //! `SystemParametersInfoW`, `UxTheme`, `DwmApi`, and `Gdi32` metrics/blitting.
 
+#[obuntu_win_abi_macro::win_abi_mod]
+mod __win_abi_impl {
 use crate::{DefWindowProcW, InitCommonControlsEx, Rect};
 use obuntu_win_runtime::apiset::SymbolRegistry;
 use obuntu_win_runtime::vfs::write_utf16z;
@@ -2406,3 +2408,6 @@ pub extern "win64" fn ChooseColorA(_cc: *mut c_void) -> i32 {
     LAST_COMMDLG_ERR.store(0, Ordering::Relaxed);
     0
 }
+
+}
+pub use __win_abi_impl::*;

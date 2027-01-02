@@ -2,6 +2,8 @@
 //! and `oleaut32.dll` implementations needed by real-world Rust MSVC, C++ MSVC, and
 //! MinGW Windows binaries (`7z`, `rg`, `fd`, `jq`, `sqlite3`, `putty`, `notepad++`, `SumatraPDF`).
 
+#[obuntu_win_abi_macro::win_abi_mod]
+mod __win_abi_impl {
 use crate::kernel32_impl::{FileTime, SystemTime};
 use obuntu_win_ntdll::{RtlAllocateHeap, RtlFreeHeap};
 use obuntu_win_platform::host_security::OpenSsl3;
@@ -1970,3 +1972,6 @@ pub fn register_symbols(reg: &SymbolRegistry) {
     );
     let _ = WAIT_OBJECT_0;
 }
+
+}
+pub use __win_abi_impl::*;

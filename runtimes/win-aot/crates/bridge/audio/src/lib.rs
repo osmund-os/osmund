@@ -5,6 +5,8 @@
 
 #![allow(non_snake_case, non_camel_case_types)]
 
+#[obuntu_win_abi_macro::win_abi_mod]
+mod __win_abi_impl {
 use obuntu_win_gui::{register_com_factory, Guid};
 use obuntu_win_platform::host_audio::PipeWireBackend;
 use obuntu_win_platform::HOST_PLATFORM;
@@ -523,3 +525,6 @@ mod tests {
         assert_eq!(waveOutClose(hwo), 0);
     }
 }
+
+}
+pub use __win_abi_impl::*;
