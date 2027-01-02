@@ -323,7 +323,7 @@ pub fn render_sshd_config(policy: &NetworkPolicy, admin_user: &str) -> Result<St
     }
 
     Ok(format!(
-        "# Managed by OSmund Headless — Tailscale-only, key-only hardened SSH.\n\
+        "# Managed by OSmund Headless — Tailscale-only, key-only, PQC ML-KEM hardened SSH.\n\
 Port {port}\n\
 {listen_lines}\
 PermitRootLogin no\n\
@@ -340,10 +340,14 @@ PermitTunnel no\n\
 MaxAuthTries 3\n\
 LoginGraceTime 20\n\
 ClientAliveInterval 300\n\
-ClientAliveCountMax 2\n",
+ClientAliveCountMax 2\n\
+KexAlgorithms {mlkem_kex},sntrup761x25519-sha512@openssh.com\n\
+Ciphers aes256-gcm@openssh.com,chacha20-poly1305@openssh.com\n\
+MACs hmac-sha2-512-etm@openssh.com,hmac-sha2-256-etm@openssh.com\n",
         port = policy.ssh_port,
         listen_lines = listen_lines,
         admin_user = admin_user,
+        mlkem_kex = osmund_core::PqcKemAlgorithm::MlKem768X25519.ssh_kex_name(),
     ))
 }
 

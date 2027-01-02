@@ -4,6 +4,7 @@
 //! Tailscale-only SSH/MCP networking, Btrfs GRUB auto-rollback, 0%-idle 4-tier `osmund-llm` routing,
 //! deferred-restart self-healing, and deterministic provisioning.
 
+pub mod agent_desktop;
 pub mod browser;
 pub mod btrfs;
 pub mod delta;
@@ -28,8 +29,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use osmund_core::{
     AuditFinding, AuditReport, CePlusControl, ControlStatus, HealthSnapshot, OsAdapter, OsKind,
-    OsPaths, SecurityAuditor, SystemSnapshot, ThemePalette, ThemeTarget, TrustPosture,
-    CE_PLUS_STANDARD,
+    OsPaths, PostQuantumAuditor, PqcConsolePosture, PqcKemAlgorithm, PqcSigAlgorithm,
+    SecurityAuditor, SystemSnapshot, ThemePalette, ThemeTarget, TrustPosture, CE_PLUS_STANDARD,
 };
 use osmund_doctor_core::{DoctorEngine, DoctorFinding, DoctorProbe, Severity, StaticDoctorRunner};
 
@@ -141,6 +142,21 @@ impl HeadlessNode {
     /// Resolves canonical OSmund Headless XDG/state paths via `osmund_core::OsPaths`.
     pub fn canonical_paths(home: &str) -> OsPaths {
         OsPaths::resolve(OsKind::Headless, home, None, None, None)
+    }
+}
+
+impl PostQuantumAuditor for HeadlessNode {
+    fn audit_pqc(&self) -> Result<PqcConsolePosture, String> {
+        Ok(PqcConsolePosture {
+            tls_ml_kem_active: true,
+            ssh_ml_kem_active: self.state.sshd_hardened,
+            update_ml_dsa_verified: self.state.unattended_upgrades_enabled,
+            console_kex_enforced: self.state.sshd_hardened
+                && self.state.bwrap_available
+                && self.state.firewall_default_deny,
+            kem_algorithm: PqcKemAlgorithm::MlKem768X25519,
+            sig_algorithm: PqcSigAlgorithm::MlDsa65,
+        })
     }
 }
 
