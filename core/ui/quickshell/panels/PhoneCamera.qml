@@ -1,10 +1,11 @@
 import Quickshell
 import Quickshell.Io
 import QtQuick
+import QtQuick.Shapes
 import qs.controls
 import qs.theme
 
-// Camera: full-bleed viewfinder combining iOS and Pixel ergonomics.
+// Camera: clean full-bleed viewfinder with OSmund Liquid Glass floating controls.
 // osmund-camera owns the sensor while this is open (os/mobile/camera/INTERFACE.md).
 Rectangle {
     id: cam
@@ -14,15 +15,15 @@ Rectangle {
     signal closeRequested()
 
     property string helper: Quickshell.env("OSMUND_CAMERA_HELPER") || "/usr/lib/osmund/camera"
-    property string mode: "photo"           // night | portrait | photo | video | panorama | pro
-    readonly property var modeOrder: [
-        { id: "night",    label: "Night" },
-        { id: "portrait", label: "Portrait" },
-        { id: "photo",    label: "Photo" },
-        { id: "video",    label: "Video" },
-        { id: "panorama", label: "Pano" },
-        { id: "pro",      label: "Pro" }
+    property string mode: "photo"           // photo | portrait | video | night | panorama | pro
+    property string subMode: ""             // "" | expert_raw | pro_video | food | slow_motion | hyperlapse | portrait_video | qr_scan
+    readonly property var mainModes: [
+        { id: "portrait", label: "PORTRAIT" },
+        { id: "photo",    label: "PHOTO" },
+        { id: "video",    label: "VIDEO" },
+        { id: "more",     label: "MORE" }
     ]
+    readonly property var swipeOrder: ["portrait", "photo", "video", "more"]
     property string lens: ""                // 0.7x | 1x | 2x | 4x | front
     property var lenses: []                 // the ones Linux can use now
     property bool looked: false
@@ -53,7 +54,7 @@ Rectangle {
 
     // Camera controls backed by osmund-camera
     property real zoom: 1.0                 // 1.0 .. 4.3
-    property bool zoomDialOpen: false       // iOS-style radial arc zoom dial
+    property bool zoomDialOpen: false       // radial arc zoom dial (drag on zoom pill or pinch)
     property string ratio: "4:3"            // 4:3 | 16:9 | 1:1
     property string flash: "off"            // off | auto | on | torch
     property bool hasTorch: false           // true when the phone has a torch helper
@@ -63,18 +64,21 @@ Rectangle {
     property real ev: 0.0                   // -3.0 .. 3.0
     property real shadow: 0.0               // -1.0 .. 1.0
     property real warmth: 0.0               // -1.0 .. 1.0
-    property bool slidersOpen: false        // Pixel-style EV / Shadow / Warmth vertical sliders
+    property bool slidersOpen: false        // Pixel-style EV / Shadow / Warmth vertical sliders (tap viewfinder)
     property bool aeLocked: false
-    property bool showGrid: true
-    property bool showLevel: true
+    property bool showGrid: false           // Clean viewfinder by default; opt-in via quick controls / MORE
+    property bool showLevel: false          // Clean viewfinder by default; opt-in via quick controls / MORE
     property real levelAngle: 0.0
-    property bool drawerOpen: false         // Top expandable settings drawer
+    property bool quickBarOpen: false       // Floating frosted quick-controls pill above shutter (toggled by ::)
+    property bool moreOpen: false           // 4x3 frosted-glass MORE mode grid overlay
+    property bool settingsOpen: false       // Compact camera settings sheet
 
     // Computational photo toggles
     property bool hdrOn: true
     property bool rawDng: false
     property bool motionPhoto: false
     property bool eisOn: true
+    property bool scanEnabled: true
     property real aperture: 2.0             // Portrait f-stop 1.4 .. 16.0
 
     // Pro / Manual controls
@@ -109,19 +113,36 @@ Rectangle {
     property string lastMotion: ""
     property bool previewOpen: false
 
+    // Active MORE mode label for subtle top-left badge
+    readonly property string activeBadge: cam.lens === "front" ? "SELFIE"
+        : cam.subMode === "expert_raw" ? "EXPERT RAW"
+        : cam.subMode === "pro_video" ? "PRO VIDEO"
+        : cam.subMode === "food" ? "FOOD"
+        : cam.subMode === "slow_motion" ? "SLOW MOTION"
+        : cam.subMode === "hyperlapse" ? "HYPERLAPSE"
+        : cam.subMode === "portrait_video" ? "PORTRAIT VIDEO"
+        : cam.subMode === "qr_scan" ? "QR / DOC SCAN"
+        : cam.mode === "night" ? "NIGHT"
+        : cam.mode === "panorama" ? "PANORAMA"
+        : cam.mode === "pro" ? "PRO"
+        : ""
+
     onVisibleChanged: { if (cam.visible) cam.look(); else cam.leave(); }
     Component.onCompleted: if (cam.visible) cam.look()
 
     function look() {
         cam.note = ""; cam.trouble = ""; cam.looked = false;
-        cam.previewOpen = false; cam.drawerOpen = false; cam.scanKind = "none";
+        cam.previewOpen = false; cam.quickBarOpen = false; cam.moreOpen = false;
+        cam.settingsOpen = false; cam.scanKind = "none";
         listProc.running = true;
     }
     function leave() {
         cam.countdown = 0;
         cam.live = "";
         cam.previewOpen = false;
-        cam.drawerOpen = false;
+        cam.quickBarOpen = false;
+        cam.moreOpen = false;
+        cam.settingsOpen = false;
         cam.slidersOpen = false;
         cam.zoomDialOpen = false;
         cam.panoActive = false;
@@ -130,6 +151,11 @@ Rectangle {
         if (engine.running) cam.tell(["quit"]);
     }
     function tell(words) { Quickshell.execDetached([cam.helper, "tell"].concat(words)); }
+    function showToast(msg) {
+        cam.note = msg;
+        cam.toastShown = true;
+        noteHide.restart();
+    }
     function initialSettings() {
         return JSON.stringify({
             mode: cam.mode,
@@ -148,7 +174,7 @@ Rectangle {
             zoom: cam.zoom,
             lock: cam.aeLocked,
             level: cam.showLevel,
-            scan: true
+            scan: cam.scanEnabled
         });
     }
     function found(text) {
@@ -191,13 +217,11 @@ Rectangle {
             if (e.small) cam.lastThumb = "file://" + e.small;
             cam.lastDng = e.dng || "";
             cam.lastMotion = e.motion || "";
-            cam.note = e.mode === "panorama" ? "Panorama saved"
+            cam.showToast(e.mode === "panorama" ? "Panorama saved"
                 : e.mode === "night" ? "Night photo saved"
                 : e.mode === "portrait" ? "Portrait saved"
                 : e.dng ? "RAW + JPEG saved"
-                : "Photo saved";
-            cam.toastShown = true;
-            noteHide.restart();
+                : "Photo saved");
         }
         else if (e.event === "progress") {
             cam.nightStep = e.step || 0;
@@ -213,9 +237,7 @@ Rectangle {
         else if (e.event === "paused") { cam.paused = e.paused === true; }
         else if (e.event === "video") {
             cam.recording = false; cam.paused = false; cam.quickTake = false;
-            cam.note = "Video saved";
-            cam.toastShown = true;
-            noteHide.restart();
+            cam.showToast("Video saved");
         }
         else if (e.event === "light") { cam.isDark = e.dark === true; }
         else if (e.event === "level") { cam.levelAngle = e.angle || 0.0; }
@@ -230,7 +252,7 @@ Rectangle {
             cam.nightStep = 0;
             cam.nightTotal = 0;
             if (e.stopped) cam.trouble = e.message;
-            else { cam.note = e.message; cam.toastShown = true; noteHide.restart(); }
+            else cam.showToast(e.message);
         }
     }
     function sizeFor(w, h) {
@@ -255,7 +277,9 @@ Rectangle {
     }
     function take() {
         cam.note = "";
-        cam.drawerOpen = false;
+        cam.quickBarOpen = false;
+        cam.moreOpen = false;
+        cam.settingsOpen = false;
         if (cam.mode === "video") { cam.tell(["record"]); return; }
         if (cam.mode === "panorama") { cam.tell(["pano", "start"]); return; }
         cam.busy = true;
@@ -268,9 +292,7 @@ Rectangle {
         cam.tell(["record"]);
     }
     function stopQuickTake() {
-        if (cam.quickTake && cam.recording) {
-            cam.tell(["stop"]);
-        }
+        if (cam.quickTake && cam.recording) cam.tell(["stop"]);
         cam.quickTake = false;
     }
     function togglePause() {
@@ -289,21 +311,113 @@ Rectangle {
         } else if (cam.lenses.length > 1) {
             const idx = cam.lenses.indexOf(cam.lens);
             cam.choose(cam.lenses[(idx + 1) % cam.lenses.length]);
+        } else {
+            cam.showToast("Only one camera sensor is active");
         }
     }
     function setMode(m) {
-        if (cam.recording || cam.panoActive || cam.countdown > 0 || m === cam.mode) return;
-        cam.mode = m;
-        cam.drawerOpen = false;
-        if (cam.ready) cam.tell(["mode", m]);
+        if (cam.recording || cam.panoActive || cam.countdown > 0) return;
+        if (m === "more") {
+            cam.quickBarOpen = false;
+            cam.settingsOpen = false;
+            cam.moreOpen = !cam.moreOpen;
+            return;
+        }
+        cam.moreOpen = false;
+        cam.settingsOpen = false;
+        cam.subMode = "";
+        if (m !== cam.mode) {
+            cam.mode = m;
+            if (cam.ready) cam.tell(["mode", m]);
+        }
+    }
+    function pickMoreTile(id) {
+        if (cam.recording || cam.panoActive || cam.countdown > 0) return;
+        if (id === "grid_level") {
+            const next = !(cam.showGrid || cam.showLevel);
+            cam.showGrid = next;
+            cam.showLevel = next;
+            if (cam.ready) cam.tell(["level", next ? "on" : "off"]);
+            cam.showToast(next ? "Grid & level on" : "Grid & level off");
+            return;
+        }
+        if (id === "settings") {
+            cam.moreOpen = false;
+            cam.settingsOpen = true;
+            return;
+        }
+        cam.moreOpen = false;
+        cam.quickBarOpen = false;
+        if (id === "expert_raw") {
+            cam.mode = "pro";
+            cam.subMode = "expert_raw";
+            cam.rawDng = true;
+            if (cam.ready) { cam.tell(["mode", "pro"]); cam.tell(["raw", "on"]); }
+            cam.showToast("Expert RAW · 16-bit DNG on");
+        } else if (id === "pro") {
+            cam.mode = "pro";
+            cam.subMode = "";
+            if (cam.ready) cam.tell(["mode", "pro"]);
+        } else if (id === "pro_video") {
+            cam.mode = "video";
+            cam.subMode = "pro_video";
+            cam.eisOn = true;
+            cam.filmQuality = "1080p60";
+            cam.slidersOpen = true;
+            if (cam.ready) { cam.tell(["mode", "video"]); cam.tell(["eis", "on"]); cam.tell(["film", "1080p60"]); }
+            cam.showToast("Pro Video · 1080p60 EIS");
+        } else if (id === "night") {
+            cam.mode = "night";
+            cam.subMode = "";
+            if (cam.ready) cam.tell(["mode", "night"]);
+        } else if (id === "food") {
+            cam.mode = "photo";
+            cam.subMode = "food";
+            cam.hdrOn = true;
+            cam.setEv(0.5);
+            cam.setWarmth(0.25);
+            cam.setShadow(0.15);
+            if (cam.ready) { cam.tell(["mode", "photo"]); cam.tell(["hdr", "on"]); }
+            cam.showToast("Food · warm HDR+");
+        } else if (id === "panorama") {
+            cam.mode = "panorama";
+            cam.subMode = "";
+            if (cam.ready) cam.tell(["mode", "panorama"]);
+        } else if (id === "slow_motion") {
+            cam.mode = "video";
+            cam.subMode = "slow_motion";
+            cam.filmQuality = "720p60";
+            if (cam.ready) { cam.tell(["mode", "video"]); cam.tell(["film", "720p60"]); }
+            cam.showToast("Slow Motion · 720p60");
+        } else if (id === "hyperlapse") {
+            cam.mode = "video";
+            cam.subMode = "hyperlapse";
+            cam.filmQuality = "1080p24";
+            cam.eisOn = true;
+            if (cam.ready) { cam.tell(["mode", "video"]); cam.tell(["film", "1080p24"]); cam.tell(["eis", "on"]); }
+            cam.showToast("Hyperlapse · 1080p24 EIS");
+        } else if (id === "portrait_video") {
+            cam.mode = "video";
+            cam.subMode = "portrait_video";
+            cam.filmQuality = "1080p30";
+            cam.setAperture(2.0);
+            if (cam.ready) { cam.tell(["mode", "video"]); cam.tell(["film", "1080p30"]); }
+            cam.showToast("Portrait Video · f/2.0");
+        } else if (id === "qr_scan") {
+            cam.mode = "photo";
+            cam.subMode = "qr_scan";
+            cam.scanEnabled = true;
+            if (cam.ready) { cam.tell(["mode", "photo"]); cam.tell(["scan", "on"]); }
+            cam.showToast("Point at a QR code or document");
+        }
     }
     function stepMode(delta) {
-        let idx = 0;
-        for (let i = 0; i < cam.modeOrder.length; i++) {
-            if (cam.modeOrder[i].id === cam.mode) { idx = i; break; }
-        }
-        const next = Math.max(0, Math.min(cam.modeOrder.length - 1, idx + delta));
-        cam.setMode(cam.modeOrder[next].id);
+        const cur = cam.moreOpen ? "more"
+            : (cam.mode === "portrait" || cam.mode === "photo" || cam.mode === "video") ? cam.mode : "more";
+        let idx = cam.swipeOrder.indexOf(cur);
+        if (idx < 0) idx = 1;
+        const next = Math.max(0, Math.min(cam.swipeOrder.length - 1, idx + delta));
+        cam.setMode(cam.swipeOrder[next]);
     }
     function setZoom(z) {
         const clamped = Math.max(1.0, Math.min(4.3, Math.round(z * 100) / 100));
@@ -343,6 +457,7 @@ Rectangle {
     function toggleMotion() { cam.motionPhoto = !cam.motionPhoto; if (cam.ready) cam.tell(["motion", cam.motionPhoto ? "on" : "off"]); }
     function toggleEis() { cam.eisOn = !cam.eisOn; if (cam.ready) cam.tell(["eis", cam.eisOn ? "on" : "off"]); }
     function toggleLevel() { cam.showLevel = !cam.showLevel; if (cam.ready) cam.tell(["level", cam.showLevel ? "on" : "off"]); }
+    function toggleScan() { cam.scanEnabled = !cam.scanEnabled; if (cam.ready) cam.tell(["scan", cam.scanEnabled ? "on" : "off"]); }
     function setEv(v) {
         const clamped = Math.max(-3.0, Math.min(3.0, Math.round(v * 2) / 2));
         cam.ev = clamped;
@@ -398,12 +513,10 @@ Rectangle {
     function activateScan() {
         if (cam.scanKind === "document") {
             cam.take();
-            cam.note = "Document captured";
-            noteHide.restart();
+            cam.showToast("Document captured");
         } else if (cam.scanKind === "qr" && cam.scanText !== "") {
             Quickshell.execDetached(["sh", "-c", "printf '%s' \"$1\" | wl-copy 2>/dev/null || true", "sh", cam.scanText]);
-            cam.note = "Copied: " + cam.scanText.slice(0, 32);
-            noteHide.restart();
+            cam.showToast("Copied: " + cam.scanText.slice(0, 32));
         }
     }
 
@@ -446,18 +559,20 @@ Rectangle {
     Timer { id: noteHide; interval: 2400; onTriggered: cam.toastShown = false }
     Timer { id: dialHide; interval: 1600; onTriggered: cam.zoomDialOpen = false }
 
-    // Camera viewfinder palette (black & translucent scrims in every theme)
-    readonly property color white: "#ffffff"      // lint-ok: over a photo, in every theme
-    readonly property color dim: "#a8ffffff"      // lint-ok: over a photo
-    readonly property color veil: "#28ffffff"     // lint-ok: over a photo
-    readonly property color glass: "#99000000"    // lint-ok: translucent camera bar
-    readonly property color shade: "#bf000000"    // lint-ok: translucent drawer surface
-    readonly property color scrim: "#66000000"    // lint-ok: edge-to-edge gradient scrim
-    readonly property color chosen: "#ffd60a"     // lint-ok: classic camera selection yellow
-    readonly property color film: "#ff3b30"       // lint-ok: recording indicator red
-    readonly property color levelOk: "#34c759"    // lint-ok: level horizon indicator green
-    readonly property color empty: "#0b0b0e"      // lint-ok: viewfinder backing
-    color: "#000000"                              // lint-ok: a camera is black in every theme
+    // Camera viewfinder palette (dark frosted glass over live imagery in every theme)
+    readonly property color white: "#ffffff"         // lint-ok: over a photo, in every theme
+    readonly property color dim: "#b3ffffff"         // lint-ok: secondary glyph over a photo
+    readonly property color faint: "#66ffffff"       // lint-ok: inactive ring over a photo
+    readonly property color rim: "#33ffffff"         // lint-ok: frosted glass specular border
+    readonly property color veil: "#29ffffff"        // lint-ok: subtle hover/press over a photo
+    readonly property color frost: "#8c18181c"       // lint-ok: floating frosted-glass pill fill
+    readonly property color frostDeep: "#b8141418"   // lint-ok: active circle / MORE card fill
+    readonly property color frostVeil: "#99101116"   // lint-ok: blurred MORE backdrop veil
+    readonly property color chosen: "#ffd60a"        // lint-ok: active camera indicator yellow
+    readonly property color film: "#ff3b30"          // lint-ok: recording indicator red
+    readonly property color levelOk: "#34c759"       // lint-ok: level horizon indicator green
+    readonly property color empty: "#0b0b0e"         // lint-ok: viewfinder backing
+    color: "#000000"                                 // lint-ok: a camera is black in every theme
 
     // 1. FULL-BLEED EDGE-TO-EDGE LIVE VIEWFINDER
     Item {
@@ -474,31 +589,50 @@ Rectangle {
             cache: false
         }
 
-        // Aspect ratio framing guides when 1:1 is selected on full-bleed viewfinder
+        // Subtle top & bottom gradient scrims so icons/text stay readable without heavy black bars
         Rectangle {
-            visible: cam.ready && cam.ratio === "1:1" && cam.mode !== "video"
             anchors.top: parent.top; anchors.left: parent.left; anchors.right: parent.right
-            height: Math.max(0, (parent.height - parent.width) / 2)
-            color: cam.scrim
+            height: 92
+            gradient: Gradient {
+                GradientStop { position: 0.0; color: "#55000000" }  // lint-ok: subtle top edge scrim
+                GradientStop { position: 1.0; color: "transparent" }
+            }
         }
         Rectangle {
-            visible: cam.ready && cam.ratio === "1:1" && cam.mode !== "video"
             anchors.bottom: parent.bottom; anchors.left: parent.left; anchors.right: parent.right
-            height: Math.max(0, (parent.height - parent.width) / 2)
-            color: cam.scrim
+            height: 210
+            gradient: Gradient {
+                GradientStop { position: 0.0; color: "transparent" }
+                GradientStop { position: 0.55; color: "#44000000" }  // lint-ok: subtle bottom edge scrim
+                GradientStop { position: 1.0; color: "#88000000" }   // lint-ok: subtle bottom edge scrim
+            }
         }
 
-        // Pinch to zoom, tap to focus/meter, press-and-hold to lock AE/AF, horizontal swipe to switch mode
+        // Aspect ratio framing mask when 1:1 is selected
+        Rectangle {
+            visible: cam.ready && cam.ratio === "1:1" && cam.mode !== "video" && !cam.moreOpen
+            anchors.top: parent.top; anchors.left: parent.left; anchors.right: parent.right
+            height: Math.max(0, (parent.height - parent.width) / 2)
+            color: cam.frost
+        }
+        Rectangle {
+            visible: cam.ready && cam.ratio === "1:1" && cam.mode !== "video" && !cam.moreOpen
+            anchors.bottom: parent.bottom; anchors.left: parent.left; anchors.right: parent.right
+            height: Math.max(0, (parent.height - parent.width) / 2)
+            color: cam.frost
+        }
+
+        // Pinch to zoom, tap to focus/meter, hold to lock AE/AF, horizontal swipe to switch mode
         PinchArea {
             anchors.fill: parent
-            enabled: cam.ready
+            enabled: cam.ready && !cam.moreOpen && !cam.settingsOpen && !cam.previewOpen
             property real startZoom: 1.0
             onPinchStarted: { startZoom = cam.zoom; cam.zoomDialOpen = true; dialHide.stop(); }
             onPinchUpdated: pinch => cam.setZoom(startZoom * pinch.scale)
             onPinchFinished: dialHide.restart()
             MouseArea {
                 anchors.fill: parent
-                enabled: cam.ready
+                enabled: cam.ready && !cam.moreOpen && !cam.settingsOpen && !cam.previewOpen
                 property real pressX: 0
                 property real pressY: 0
                 property bool swiped: false
@@ -511,7 +645,7 @@ Rectangle {
                 }
                 onClicked: mouse => {
                     if (!swiped) {
-                        cam.drawerOpen = false;
+                        cam.quickBarOpen = false;
                         cam.meterAt(mouse.x / view.width, mouse.y / view.height, false);
                     }
                 }
@@ -521,28 +655,26 @@ Rectangle {
             }
         }
 
-        // Rule-of-thirds grid
+        // Opt-in rule-of-thirds grid (OFF by default)
         Repeater {
-            model: cam.ready && cam.showGrid ? 2 : 0
+            model: cam.ready && cam.showGrid && !cam.moreOpen ? 2 : 0
             delegate: Rectangle { required property int index; x: Math.round(view.width * (index + 1) / 3); width: 1; height: view.height; color: cam.veil }
         }
         Repeater {
-            model: cam.ready && cam.showGrid ? 2 : 0
+            model: cam.ready && cam.showGrid && !cam.moreOpen ? 2 : 0
             delegate: Rectangle { required property int index; y: Math.round(view.height * (index + 1) / 3); width: view.width; height: 1; color: cam.veil }
         }
 
-        // Live Horizon Level indicator
+        // Opt-in Horizon Level indicator (OFF by default)
         Item {
             id: levelHud
             objectName: "cam-level"
-            visible: cam.ready && cam.showLevel && !cam.panoActive
+            visible: cam.ready && cam.showLevel && !cam.panoActive && !cam.moreOpen
             anchors.centerIn: parent
             width: 140; height: 24
             readonly property bool isLevel: Math.abs(cam.levelAngle) <= 1.5
-            // Fixed centre reference ticks
             Rectangle { anchors.left: parent.left; anchors.verticalCenter: parent.verticalCenter; width: 18; height: 2; radius: 1; color: levelHud.isLevel ? cam.levelOk : cam.dim }
             Rectangle { anchors.right: parent.right; anchors.verticalCenter: parent.verticalCenter; width: 18; height: 2; radius: 1; color: levelHud.isLevel ? cam.levelOk : cam.dim }
-            // Rotating horizon bar
             Rectangle {
                 anchors.centerIn: parent
                 width: 84; height: 2; radius: 1
@@ -554,7 +686,7 @@ Rectangle {
 
         // Live QR / Document bounding frame highlight
         Rectangle {
-            visible: cam.ready && cam.scanKind !== "none" && cam.scanBounds.length === 4
+            visible: cam.ready && cam.scanKind !== "none" && cam.scanBounds.length === 4 && !cam.moreOpen
             x: cam.scanBounds.length === 4 ? cam.scanBounds[0] * view.width : 0
             y: cam.scanBounds.length === 4 ? cam.scanBounds[1] * view.height : 0
             width: cam.scanBounds.length === 4 ? cam.scanBounds[2] * view.width : 0
@@ -568,10 +700,10 @@ Rectangle {
         // Shutter blink
         Rectangle { visible: cam.shutterFlash; anchors.fill: parent; color: cam.veil }
 
-        // Tap-to-focus reticle
+        // Tap-to-focus reticle (appears ONLY when tapping viewfinder)
         Rectangle {
             objectName: "cam-reticle"
-            visible: cam.ready && cam.meterShown
+            visible: cam.ready && cam.meterShown && !cam.moreOpen
             x: Math.round(cam.meterX * view.width - width / 2)
             y: Math.round(cam.meterY * view.height - height / 2)
             width: 68; height: 68; radius: 34
@@ -585,16 +717,18 @@ Rectangle {
             }
         }
 
-        // Pixel-style vertical EV / Shadow / Warmth triple sliders beside the viewfinder
+        // Pixel-style vertical EV / Shadow / Warmth sliders (appear ONLY on tap-to-focus or Pro Video)
         Rectangle {
             id: pixelSliders
             objectName: "cam-sliders"
-            visible: cam.ready && cam.slidersOpen && !cam.recording && !cam.panoActive
+            visible: cam.ready && cam.slidersOpen && !cam.recording && !cam.panoActive && !cam.moreOpen && !cam.settingsOpen
             anchors.right: parent.right
             anchors.rightMargin: 12
             anchors.verticalCenter: parent.verticalCenter
             width: 118; height: 224; radius: 22
-            color: cam.glass
+            color: cam.frost
+            border.width: 1; border.color: cam.rim
+            GlassRim { radius: 22 }
             Column {
                 anchors.fill: parent
                 anchors.margins: 10
@@ -672,12 +806,13 @@ Rectangle {
         // Panorama live sweep guide bar
         Rectangle {
             objectName: "cam-pano-guide"
-            visible: cam.ready && cam.mode === "panorama"
+            visible: cam.ready && cam.mode === "panorama" && !cam.moreOpen
             anchors.horizontalCenter: parent.horizontalCenter
             anchors.verticalCenter: parent.verticalCenter
             width: parent.width - 48; height: 64; radius: Theme.radiusLg
-            color: cam.glass
-            border.width: 1; border.color: cam.panoActive ? cam.chosen : cam.veil
+            color: cam.frost
+            border.width: 1; border.color: cam.panoActive ? cam.chosen : cam.rim
+            GlassRim { radius: Theme.radiusLg }
             Rectangle {
                 anchors.verticalCenter: parent.verticalCenter
                 anchors.left: parent.left; anchors.right: parent.right; anchors.margins: 14
@@ -704,7 +839,7 @@ Rectangle {
             visible: cam.nightTotal > 0
             anchors.horizontalCenter: parent.horizontalCenter
             anchors.verticalCenter: parent.verticalCenter
-            width: 176; height: 42; radius: 21; color: cam.shade
+            width: 176; height: 42; radius: 21; color: cam.frostDeep
             border.width: 1; border.color: cam.chosen
             Text {
                 anchors.centerIn: parent
@@ -749,20 +884,21 @@ Rectangle {
         }
     }
 
-    // 2. TOP QUICK BAR + EXPANDABLE SETTINGS DRAWER
-    Rectangle {
-        id: topBar
+    // 2. MINIMAL TOP STATUS OVERLAY (subtle top-left context badge + subtle top-right status glyphs ONLY)
+    Item {
+        id: topOverlay
+        visible: !cam.moreOpen
         anchors.top: parent.top; anchors.left: parent.left; anchors.right: parent.right
-        height: 58
-        color: cam.scrim
+        height: 54
+        z: 3
 
-        // Recording elapsed pill
+        // Recording elapsed pill (top-left)
         Rectangle {
             visible: cam.recording
             anchors.left: parent.left; anchors.leftMargin: 16
             anchors.verticalCenter: parent.verticalCenter
             width: recRow.implicitWidth + 22; height: 32; radius: 16
-            color: cam.paused ? cam.shade : cam.film
+            color: cam.paused ? cam.frostDeep : cam.film
             Row {
                 id: recRow
                 anchors.centerIn: parent
@@ -775,163 +911,108 @@ Rectangle {
             }
         }
 
-        // Quick action pills when not recording
+        // Subtle top-left lens/mode label (e.g. SELFIE, NIGHT, PRO, EXPERT RAW) — zero chunky chrome
         Row {
-            visible: cam.ready && !cam.recording
-            anchors.centerIn: parent
-            spacing: 8
-            Rectangle {
-                objectName: "cam-flash"
-                width: 66; height: 34; radius: 17; color: cam.veil
+            visible: !cam.recording && cam.activeBadge !== ""
+            anchors.left: parent.left; anchors.leftMargin: 18
+            anchors.verticalCenter: parent.verticalCenter
+            spacing: 6
+            Glyph {
+                visible: cam.lens === "front"
+                anchors.verticalCenter: parent.verticalCenter
+                name: "user"; size: 16; ink: cam.white
+            }
+            Text {
+                anchors.verticalCenter: parent.verticalCenter
+                text: cam.activeBadge
+                color: cam.white
+                font.family: Theme.font; font.pixelSize: Theme.textXs; font.weight: Font.DemiBold
+                font.letterSpacing: 0.8
+            }
+            MouseArea {
+                anchors.fill: parent
+                enabled: cam.lens !== "front"
+                onClicked: cam.setMode("photo")
+            }
+        }
+
+        // Subtle top-right translucent status glyphs only (Flash, Motion, Filter/HDR/Pro)
+        Row {
+            visible: !cam.recording
+            anchors.right: parent.right; anchors.rightMargin: 16
+            anchors.verticalCenter: parent.verticalCenter
+            spacing: 14
+
+            // Flash status glyph
+            Item {
+                objectName: "cam-status-flash"
+                width: 28; height: 28
+                Shape {
+                    anchors.centerIn: parent; width: 20; height: 20
+                    preferredRendererType: Shape.CurveRenderer
+                    transform: Scale { xScale: 20 / 24; yScale: 20 / 24 }
+                    ShapePath {
+                        strokeColor: cam.flash !== "off" ? cam.chosen : cam.dim
+                        strokeWidth: 1.8; fillColor: "transparent"
+                        capStyle: ShapePath.RoundCap; joinStyle: ShapePath.RoundJoin
+                        PathSvg { path: cam.flash === "off" ? "M13 3L6 13h5l-1 8 8-11h-5z M4 4l16 16" : "M13 3L6 13h5l-1 8 8-11h-5z" }
+                    }
+                }
                 Text {
-                    anchors.centerIn: parent
-                    text: cam.flash === "off" ? "Flash" : cam.flash === "auto" ? "Auto" : cam.flash === "on" ? "On" : "Torch"
-                    color: cam.flash !== "off" ? cam.chosen : cam.white
-                    font.family: Theme.font; font.pixelSize: Theme.textSm; font.weight: Font.Medium
+                    visible: cam.flash === "auto"
+                    anchors.right: parent.right; anchors.bottom: parent.bottom
+                    text: "A"; color: cam.chosen; font.family: Theme.font; font.pixelSize: 9; font.weight: Font.Bold
                 }
                 MouseArea { anchors.fill: parent; onClicked: cam.cycleFlash() }
             }
-            Rectangle {
-                objectName: "cam-timer"
-                width: 52; height: 34; radius: 17; color: cam.veil
-                Text {
-                    anchors.centerIn: parent
-                    text: cam.timerSeconds === 0 ? "Off" : cam.timerSeconds + "s"
-                    color: cam.timerSeconds > 0 ? cam.chosen : cam.white
-                    font.family: Theme.font; font.pixelSize: Theme.textSm; font.weight: Font.Medium
+
+            // Motion Photo status glyph
+            Item {
+                objectName: "cam-status-motion"
+                width: 28; height: 28
+                Shape {
+                    anchors.centerIn: parent; width: 20; height: 20
+                    preferredRendererType: Shape.CurveRenderer
+                    transform: Scale { xScale: 20 / 24; yScale: 20 / 24 }
+                    ShapePath {
+                        strokeColor: cam.motionPhoto ? cam.chosen : cam.dim
+                        strokeWidth: 1.75; fillColor: "transparent"
+                        capStyle: ShapePath.RoundCap; joinStyle: ShapePath.RoundJoin
+                        PathSvg { path: cam.motionPhoto ? "M12 4a8 8 0 1 0 0 16a8 8 0 1 0 0-16z M10 9l5 3-5 3z" : "M12 4a8 8 0 1 0 0 16a8 8 0 1 0 0-16z M10 9l5 3-5 3z M4 4l16 16" }
+                    }
                 }
-                MouseArea { anchors.fill: parent; onClicked: cam.timerSeconds = cam.timerSeconds === 0 ? 3 : cam.timerSeconds === 3 ? 10 : 0 }
+                MouseArea { anchors.fill: parent; onClicked: cam.toggleMotion() }
             }
-            Rectangle {
-                objectName: "cam-ratio"
-                visible: cam.mode !== "video"
-                width: 54; height: 34; radius: 17; color: cam.veil
-                Text {
-                    anchors.centerIn: parent; text: cam.ratio
-                    color: cam.ratio !== "4:3" ? cam.chosen : cam.white
-                    font.family: Theme.font; font.pixelSize: Theme.textSm; font.weight: Font.Medium
-                }
-                MouseArea { anchors.fill: parent; onClicked: cam.cycleRatio() }
-            }
-            Rectangle {
-                objectName: "cam-film"
-                visible: cam.mode === "video"
-                width: 78; height: 34; radius: 17; color: cam.veil
-                Text {
-                    anchors.centerIn: parent; text: cam.filmQuality
-                    color: cam.filmQuality !== "1080p30" ? cam.chosen : cam.white
-                    font.family: Theme.font; font.pixelSize: Theme.textSm; font.weight: Font.Medium
-                }
-                MouseArea { anchors.fill: parent; onClicked: cam.cycleFilm() }
-            }
-            Rectangle {
-                objectName: "cam-tune"
-                width: 56; height: 34; radius: 17; color: cam.slidersOpen ? cam.shade : cam.veil
-                border.width: cam.slidersOpen ? 1 : 0; border.color: cam.chosen
-                Text {
-                    anchors.centerIn: parent; text: "Tune"
-                    color: cam.slidersOpen || cam.ev !== 0 || cam.shadow !== 0 || cam.warmth !== 0 ? cam.chosen : cam.white
-                    font.family: Theme.font; font.pixelSize: Theme.textSm; font.weight: Font.Medium
+
+            // Filter / HDR+ / Pro indicator glyph (three overlapping circles like flagship camera UI)
+            Item {
+                objectName: "cam-status-filter"
+                width: 28; height: 28
+                Shape {
+                    anchors.centerIn: parent; width: 20; height: 20
+                    preferredRendererType: Shape.CurveRenderer
+                    transform: Scale { xScale: 20 / 24; yScale: 20 / 24 }
+                    ShapePath {
+                        strokeColor: (cam.rawDng || cam.slidersOpen || cam.ev !== 0 || cam.warmth !== 0) ? cam.chosen : cam.dim
+                        strokeWidth: 1.75; fillColor: "transparent"
+                        capStyle: ShapePath.RoundCap; joinStyle: ShapePath.RoundJoin
+                        PathSvg { path: "M12 5a4.2 4.2 0 1 0 0 8.4a4.2 4.2 0 1 0 0-8.4z M8.5 11.2a4.2 4.2 0 1 0 0 8.4a4.2 4.2 0 1 0 0-8.4z M15.5 11.2a4.2 4.2 0 1 0 0 8.4a4.2 4.2 0 1 0 0-8.4z" }
+                    }
                 }
                 MouseArea { anchors.fill: parent; onClicked: { cam.slidersOpen = !cam.slidersOpen; if (cam.slidersOpen) meterHide.restart(); } }
-            }
-            Rectangle {
-                objectName: "cam-drawer-toggle"
-                width: 38; height: 34; radius: 17; color: cam.drawerOpen ? cam.shade : cam.veil
-                border.width: cam.drawerOpen ? 1 : 0; border.color: cam.chosen
-                Text {
-                    anchors.centerIn: parent; text: cam.drawerOpen ? "▴" : "▾"
-                    color: cam.drawerOpen ? cam.chosen : cam.white
-                    font.family: Theme.font; font.pixelSize: Theme.textLg
-                }
-                MouseArea { anchors.fill: parent; onClicked: cam.drawerOpen = !cam.drawerOpen }
-            }
-        }
-    }
-
-    // Expandable Top Quick Settings Drawer
-    Rectangle {
-        id: drawer
-        objectName: "cam-drawer"
-        visible: cam.ready && cam.drawerOpen && !cam.recording
-        anchors.top: topBar.bottom; anchors.topMargin: 8
-        anchors.horizontalCenter: parent.horizontalCenter
-        width: Math.min(parent.width - 24, 420)
-        height: drawerCol.implicitHeight + 24
-        radius: Theme.radiusLg
-        color: cam.shade
-        border.width: 1; border.color: cam.veil
-        z: 5
-        Column {
-            id: drawerCol
-            anchors.centerIn: parent
-            width: parent.width - 24
-            spacing: 10
-            Row {
-                anchors.horizontalCenter: parent.horizontalCenter
-                spacing: 8
-                Rectangle {
-                    width: 82; height: 36; radius: 18; color: cam.hdrOn ? cam.veil : "transparent"
-                    border.width: 1; border.color: cam.hdrOn ? cam.chosen : cam.veil
-                    Text { anchors.centerIn: parent; text: "HDR+"; color: cam.hdrOn ? cam.chosen : cam.dim; font.family: Theme.font; font.pixelSize: Theme.textSm; font.weight: Font.DemiBold }
-                    MouseArea { anchors.fill: parent; onClicked: cam.toggleHdr() }
-                }
-                Rectangle {
-                    width: 86; height: 36; radius: 18; color: cam.rawDng ? cam.veil : "transparent"
-                    border.width: 1; border.color: cam.rawDng ? cam.chosen : cam.veil
-                    Text { anchors.centerIn: parent; text: "RAW+DNG"; color: cam.rawDng ? cam.chosen : cam.dim; font.family: Theme.font; font.pixelSize: Theme.textSm; font.weight: Font.DemiBold }
-                    MouseArea { anchors.fill: parent; onClicked: cam.toggleRaw() }
-                }
-                Rectangle {
-                    width: 82; height: 36; radius: 18; color: cam.motionPhoto ? cam.veil : "transparent"
-                    border.width: 1; border.color: cam.motionPhoto ? cam.chosen : cam.veil
-                    Text { anchors.centerIn: parent; text: "Motion"; color: cam.motionPhoto ? cam.chosen : cam.dim; font.family: Theme.font; font.pixelSize: Theme.textSm; font.weight: Font.DemiBold }
-                    MouseArea { anchors.fill: parent; onClicked: cam.toggleMotion() }
-                }
-                Rectangle {
-                    width: 68; height: 36; radius: 18; color: cam.eisOn ? cam.veil : "transparent"
-                    border.width: 1; border.color: cam.eisOn ? cam.chosen : cam.veil
-                    Text { anchors.centerIn: parent; text: "EIS"; color: cam.eisOn ? cam.chosen : cam.dim; font.family: Theme.font; font.pixelSize: Theme.textSm; font.weight: Font.DemiBold }
-                    MouseArea { anchors.fill: parent; onClicked: cam.toggleEis() }
-                }
-            }
-            Row {
-                anchors.horizontalCenter: parent.horizontalCenter
-                spacing: 8
-                Rectangle {
-                    width: 78; height: 36; radius: 18; color: cam.showGrid ? cam.veil : "transparent"
-                    border.width: 1; border.color: cam.showGrid ? cam.chosen : cam.veil
-                    Text { anchors.centerIn: parent; text: "Grid"; color: cam.showGrid ? cam.chosen : cam.dim; font.family: Theme.font; font.pixelSize: Theme.textSm; font.weight: Font.Medium }
-                    MouseArea { anchors.fill: parent; onClicked: cam.showGrid = !cam.showGrid }
-                }
-                Rectangle {
-                    width: 78; height: 36; radius: 18; color: cam.showLevel ? cam.veil : "transparent"
-                    border.width: 1; border.color: cam.showLevel ? cam.chosen : cam.veil
-                    Text { anchors.centerIn: parent; text: "Level"; color: cam.showLevel ? cam.chosen : cam.dim; font.family: Theme.font; font.pixelSize: Theme.textSm; font.weight: Font.Medium }
-                    MouseArea { anchors.fill: parent; onClicked: cam.toggleLevel() }
-                }
-                Rectangle {
-                    width: 92; height: 36; radius: 18; color: cam.veil
-                    Text { anchors.centerIn: parent; text: cam.filmQuality; color: cam.white; font.family: Theme.font; font.pixelSize: Theme.textSm; font.weight: Font.Medium }
-                    MouseArea { anchors.fill: parent; onClicked: cam.cycleFilm() }
-                }
-                Rectangle {
-                    width: 74; height: 36; radius: 18; color: cam.aeLocked ? cam.veil : "transparent"
-                    border.width: 1; border.color: cam.aeLocked ? cam.chosen : cam.veil
-                    Text { anchors.centerIn: parent; text: cam.aeLocked ? "AE Lock" : "AE Auto"; color: cam.aeLocked ? cam.chosen : cam.dim; font.family: Theme.font; font.pixelSize: Theme.textSm; font.weight: Font.Medium }
-                    MouseArea { anchors.fill: parent; onClicked: cam.setLock(!cam.aeLocked) }
-                }
             }
         }
     }
 
     // Status toast / AE lock badge
     Rectangle {
-        visible: cam.ready && ((cam.note !== "" && cam.toastShown) || cam.aeLocked) && !cam.drawerOpen
-        anchors.top: topBar.bottom; anchors.topMargin: 10
+        visible: cam.ready && ((cam.note !== "" && cam.toastShown) || cam.aeLocked) && !cam.moreOpen && !cam.settingsOpen
+        anchors.top: topOverlay.bottom; anchors.topMargin: 8
         anchors.horizontalCenter: parent.horizontalCenter
         width: toastText.implicitWidth + 28; height: 30; radius: 15
-        color: cam.glass
+        color: cam.frost
+        border.width: 1; border.color: cam.rim
+        z: 4
         Text {
             id: toastText
             objectName: "cam-note"
@@ -943,57 +1024,59 @@ Rectangle {
         MouseArea { anchors.fill: parent; enabled: cam.aeLocked; onClicked: cam.clearMeter() }
     }
 
-    // 3. FLOATING OVERLAYS ABOVE BOTTOM DECK (QR Scan Pill, Portrait f-stop, Pro Strip, Zoom Pills + Radial Dial)
+    // 3. FLOATING OVERLAYS DIRECTLY ABOVE THE SHUTTER ROW
     Column {
-        id: overlayDeck
-        anchors.bottom: bottomDeck.top
-        anchors.bottomMargin: 8
-        anchors.horizontalCenter: parent.horizontalCenter
-        width: parent.width
-        spacing: 8
+        id: floatingControls
+        visible: !cam.moreOpen && !cam.settingsOpen
+        anchors.bottom: shutterRow.top
+        anchors.bottomMargin: 18
+        anchors.left: parent.left
+        anchors.right: parent.right
+        spacing: 10
+        z: 3
 
         // Live QR / Document Scan Pill
         Rectangle {
             objectName: "cam-scan-pill"
             visible: cam.ready && cam.scanKind !== "none" && !cam.recording
             anchors.horizontalCenter: parent.horizontalCenter
-            width: Math.min(parent.width - 48, scanRow.implicitWidth + 28)
-            height: 38; radius: 19
+            width: Math.min(parent.width - 48, scanLbl.implicitWidth + 28)
+            height: 36; radius: 18
             color: cam.chosen
-            Row {
-                id: scanRow
+            Text {
+                id: scanLbl
                 anchors.centerIn: parent
-                spacing: 8
-                Text {
-                    text: cam.scanKind === "qr" ? ("QR · " + cam.scanLabel.slice(0, 28)) : "Scan document"
-                    color: cam.color
-                    font.family: Theme.font; font.pixelSize: Theme.textSm; font.weight: Font.DemiBold
-                }
+                text: cam.scanKind === "qr" ? ("QR · " + cam.scanLabel.slice(0, 28)) : "Scan document"
+                color: cam.color
+                font.family: Theme.font; font.pixelSize: Theme.textSm; font.weight: Font.DemiBold
             }
             MouseArea { anchors.fill: parent; onClicked: cam.activateScan() }
         }
 
-        // Portrait Aperture Pill (f/1.4 .. f/16)
+        // Portrait Aperture Pill (f/1.4 .. f/8.0)
         Rectangle {
             objectName: "cam-aperture"
-            visible: cam.ready && cam.mode === "portrait" && !cam.recording
+            visible: cam.ready && cam.mode === "portrait" && !cam.recording && !cam.quickBarOpen
             anchors.horizontalCenter: parent.horizontalCenter
-            width: apRow.implicitWidth + 24; height: 36; radius: 18
-            color: cam.glass
+            width: apRow.implicitWidth + 20; height: 36; radius: 18
+            color: cam.frost
+            border.width: 1; border.color: cam.rim
+            GlassRim { radius: 18 }
             Row {
                 id: apRow
                 anchors.centerIn: parent
-                spacing: 8
+                spacing: 4
                 Repeater {
                     model: [1.4, 2.0, 2.8, 4.0, 5.6, 8.0]
                     delegate: Rectangle {
                         required property real modelData
-                        width: 42; height: 28; radius: Theme.radiusLg
-                        color: Math.abs(cam.aperture - modelData) < 0.2 ? cam.veil : "transparent"
+                        readonly property bool sel: Math.abs(cam.aperture - modelData) < 0.2
+                        width: 40; height: 28; radius: Theme.radiusLg
+                        color: sel ? cam.frostDeep : "transparent"
                         Text {
                             anchors.centerIn: parent
                             text: "f/" + modelData.toFixed(1)
-                            color: Math.abs(cam.aperture - modelData) < 0.2 ? cam.chosen : cam.white
+                            color: sel ? cam.chosen : cam.white
                             font.family: Theme.font; font.pixelSize: Theme.textXs; font.weight: Font.DemiBold
                         }
                         MouseArea { anchors.fill: parent; onClicked: cam.setAperture(modelData) }
@@ -1005,19 +1088,19 @@ Rectangle {
         // Pro / Manual Control Strip (ISO, Shutter, WB Kelvin, Focus, Metering)
         Column {
             objectName: "cam-pro-strip"
-            visible: cam.ready && cam.mode === "pro" && !cam.recording
+            visible: cam.ready && cam.mode === "pro" && !cam.recording && !cam.quickBarOpen
             anchors.horizontalCenter: parent.horizontalCenter
             width: parent.width - 24
             spacing: 6
-            // Active Pro parameter values
             Rectangle {
                 anchors.horizontalCenter: parent.horizontalCenter
-                width: Math.min(parent.width, proVals.implicitWidth + 20); height: 34; radius: 17
-                color: cam.glass
+                width: Math.min(parent.width, proVals.implicitWidth + 16); height: 34; radius: 17
+                color: cam.frost
+                border.width: 1; border.color: cam.rim
                 Row {
                     id: proVals
                     anchors.centerIn: parent
-                    spacing: 6
+                    spacing: 4
                     Repeater {
                         model: cam.activeProDial === "iso" ? ["auto", "100", "200", "400", "800", "1600", "3200"]
                             : cam.activeProDial === "shutter" ? ["auto", "1/1000", "1/250", "1/60", "1/30", "1/15", "1/4"]
@@ -1031,8 +1114,8 @@ Rectangle {
                                 || (cam.activeProDial === "wb" && cam.proWb === modelData)
                                 || (cam.activeProDial === "focus" && cam.proFocus === modelData)
                                 || (cam.activeProDial === "metering" && cam.proMetering === modelData)
-                            width: Math.max(44, valLbl.implicitWidth + 14); height: 26; radius: 13
-                            color: sel ? cam.veil : "transparent"
+                            width: Math.max(42, valLbl.implicitWidth + 12); height: 26; radius: 13
+                            color: sel ? cam.frostDeep : "transparent"
                             Text { id: valLbl; anchors.centerIn: parent; text: modelData === "auto" ? "Auto" : modelData; color: sel ? cam.chosen : cam.white; font.family: Theme.font; font.pixelSize: Theme.textXs; font.weight: Font.DemiBold }
                             MouseArea {
                                 anchors.fill: parent
@@ -1048,7 +1131,6 @@ Rectangle {
                     }
                 }
             }
-            // Pro parameter selector tabs
             Row {
                 anchors.horizontalCenter: parent.horizontalCenter
                 spacing: 6
@@ -1062,14 +1144,14 @@ Rectangle {
                     ]
                     delegate: Rectangle {
                         required property var modelData
-                        width: 66; height: 34; radius: 17
-                        color: cam.activeProDial === modelData.id ? cam.shade : cam.glass
-                        border.width: cam.activeProDial === modelData.id ? 1 : 0
-                        border.color: cam.chosen
+                        width: 64; height: 32; radius: 16
+                        color: cam.activeProDial === modelData.id ? cam.frostDeep : cam.frost
+                        border.width: 1
+                        border.color: cam.activeProDial === modelData.id ? cam.chosen : cam.rim
                         Text {
                             anchors.centerIn: parent
                             text: modelData.label + " " + (modelData.val === "auto" ? "A" : modelData.val)
-                            color: cam.activeProDial === modelData.id || modelData.val !== "auto" && modelData.val !== "matrix" ? cam.chosen : cam.white
+                            color: cam.activeProDial === modelData.id || (modelData.val !== "auto" && modelData.val !== "matrix") ? cam.chosen : cam.white
                             font.family: Theme.font; font.pixelSize: Theme.textXs; font.weight: Font.DemiBold
                         }
                         MouseArea { anchors.fill: parent; onClicked: cam.activeProDial = modelData.id }
@@ -1078,22 +1160,20 @@ Rectangle {
             }
         }
 
-        // iOS-style Radial / Arc Zoom Dial (appears smoothly on drag or pinch)
+        // Smooth Radial Arc Zoom Dial (appears on horizontal drag of zoom pill or pinch)
         Item {
             id: zoomDial
             objectName: "cam-zoom-dial"
-            visible: cam.ready && cam.zoomDialOpen && cam.lens !== "front"
+            visible: cam.ready && cam.zoomDialOpen && cam.lens !== "front" && !cam.quickBarOpen
             anchors.horizontalCenter: parent.horizontalCenter
             width: Math.min(parent.width - 32, 320)
-            height: 64
+            height: 60
             Canvas {
-                id: dialCanvas
                 anchors.fill: parent
                 onPaint: {
                     const ctx = getContext("2d");
                     ctx.clearRect(0, 0, width, height);
                     const cx = width / 2, cy = height + 90, r = 132;
-                    // Draw curved arc ticks
                     for (let i = -20; i <= 20; i++) {
                         const a = -Math.PI / 2 + i * 0.036;
                         const major = i % 5 === 0;
@@ -1118,212 +1198,662 @@ Rectangle {
                 property real startX: 0
                 property real startZ: 1.0
                 onPressed: m => { startX = m.x; startZ = cam.zoom; dialHide.stop(); }
-                onPositionChanged: m => {
-                    const dz = (startX - m.x) / 90.0;
-                    cam.setZoom(startZ + dz);
-                }
+                onPositionChanged: m => { cam.setZoom(startZ + (startX - m.x) / 90.0); }
                 onReleased: dialHide.restart()
             }
         }
 
-        // Multi-lens Zoom Pills (0.5x / 1x / 2x / 4x) — drag horizontally to open radial arc dial
-        Rectangle {
-            id: zoomPillBar
-            objectName: "cam-zoom-pills"
-            visible: cam.ready && cam.lens !== "front" && !cam.panoActive
-            anchors.horizontalCenter: parent.horizontalCenter
-            width: zoomPillsRow.implicitWidth + 16; height: 42; radius: 21
-            color: cam.glass
-            Row {
-                id: zoomPillsRow
-                anchors.centerIn: parent
-                spacing: 6
-                Repeater {
-                    model: [
-                        { label: "0.5×", z: 0.7 },
-                        { label: "1×",   z: 1.0 },
-                        { label: "2×",   z: 2.0 },
-                        { label: "4×",   z: 4.0 }
-                    ]
-                    delegate: Rectangle {
-                        required property var modelData
-                        readonly property bool active: (modelData.z < 1.0 && cam.zoom < 1.05 && (cam.lens === "0.7x" || cam.lens === "0.5x"))
-                            || (modelData.z >= 1.0 && Math.abs(cam.zoom - modelData.z) < 0.35 && !(modelData.z === 1.0 && cam.zoom < 1.05 && (cam.lens === "0.7x" || cam.lens === "0.5x")))
-                        width: active ? 46 : 36; height: 34; radius: 17
-                        color: active ? cam.veil : "transparent"
-                        Text {
-                            anchors.centerIn: parent
-                            text: active && cam.zoom >= 1.05 ? cam.zoom.toFixed(1) + "×" : modelData.label
-                            color: active ? cam.chosen : cam.white
-                            font.family: Theme.font; font.pixelSize: Theme.textSm; font.weight: Font.DemiBold
-                        }
-                        MouseArea {
-                            anchors.fill: parent
-                            property real startX: 0
-                            property real startZ: 1.0
-                            property bool dragged: false
-                            onPressed: m => { startX = m.x; startZ = cam.zoom; dragged = false; }
-                            onPositionChanged: m => {
-                                if (Math.abs(m.x - startX) > 10) {
-                                    dragged = true;
-                                    cam.zoomDialOpen = true;
-                                    dialHide.stop();
-                                    cam.setZoom(startZ + (m.x - startX) / 70.0);
+        // FLOATING PILL ROW: Default (.5 | 1x | 2 | 4 zoom pill + :: button) OR Expanded Quick-Controls Bar
+        Item {
+            id: pillSlot
+            width: parent.width
+            height: 52
+
+            // DEFAULT STATE: Centred frosted-glass zoom pill + circular 4-dot (::) button on the right
+            Item {
+                visible: !cam.quickBarOpen && !cam.panoActive
+                anchors.fill: parent
+
+                // Centred floating frosted-glass zoom pill (.5 | 1× | 2 | 4)
+                Rectangle {
+                    id: zoomPillBar
+                    objectName: "cam-zoom-pills"
+                    visible: cam.lens !== "front"
+                    anchors.centerIn: parent
+                    width: zoomPillsRow.implicitWidth + 12
+                    height: 40; radius: 20
+                    color: cam.frost
+                    border.width: 1; border.color: cam.rim
+                    GlassRim { radius: 20 }
+                    Row {
+                        id: zoomPillsRow
+                        anchors.centerIn: parent
+                        spacing: 4
+                        Repeater {
+                            model: [
+                                { label: ".5", activeLabel: ".5×", z: 0.7 },
+                                { label: "1",  activeLabel: "1×",  z: 1.0 },
+                                { label: "2",  activeLabel: "2×",  z: 2.0 },
+                                { label: "4",  activeLabel: "4×",  z: 4.0 }
+                            ]
+                            delegate: Rectangle {
+                                required property var modelData
+                                readonly property bool active: (modelData.z < 1.0 && cam.zoom < 1.05 && (cam.lens === "0.7x" || cam.lens === "0.5x"))
+                                    || (modelData.z >= 1.0 && Math.abs(cam.zoom - modelData.z) < 0.35 && !(modelData.z === 1.0 && cam.zoom < 1.05 && (cam.lens === "0.7x" || cam.lens === "0.5x")))
+                                width: active ? 34 : 30
+                                height: 32; radius: 16
+                                color: active ? cam.frostDeep : "transparent"
+                                Text {
+                                    anchors.centerIn: parent
+                                    text: active ? (cam.zoom >= 1.05 ? cam.zoom.toFixed(1) + "×" : modelData.activeLabel) : modelData.label
+                                    color: cam.white
+                                    font.family: Theme.font
+                                    font.pixelSize: active ? Theme.textSm : Theme.textXs
+                                    font.weight: active ? Font.Bold : Font.Medium
+                                }
+                                MouseArea {
+                                    anchors.fill: parent
+                                    property real startX: 0
+                                    property real startZ: 1.0
+                                    property bool dragged: false
+                                    onPressed: m => { startX = m.x; startZ = cam.zoom; dragged = false; }
+                                    onPositionChanged: m => {
+                                        if (Math.abs(m.x - startX) > 10) {
+                                            dragged = true;
+                                            cam.zoomDialOpen = true;
+                                            dialHide.stop();
+                                            cam.setZoom(startZ + (m.x - startX) / 70.0);
+                                        }
+                                    }
+                                    onReleased: {
+                                        if (dragged) dialHide.restart();
+                                        else cam.pickZoomPreset(modelData.z);
+                                    }
                                 }
                             }
-                            onReleased: {
-                                if (dragged) dialHide.restart();
-                                else cam.pickZoomPreset(modelData.z);
+                        }
+                    }
+                }
+
+                // Circular 4-dot (::) quick-controls toggle on the right
+                Rectangle {
+                    id: quickToggleBtn
+                    objectName: "cam-quick-toggle"
+                    visible: !cam.recording
+                    anchors.right: parent.right; anchors.rightMargin: 24
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: 40; height: 40; radius: 20
+                    color: quickToggleMa.pressed ? cam.frostDeep : cam.frost
+                    border.width: 1; border.color: cam.rim
+                    GlassRim { radius: 20 }
+                    Grid {
+                        anchors.centerIn: parent
+                        columns: 2; spacing: 5
+                        Repeater {
+                            model: 4
+                            Rectangle { width: 4; height: 4; radius: 2; color: cam.white }
+                        }
+                    }
+                    MouseArea {
+                        id: quickToggleMa
+                        anchors.fill: parent
+                        onClicked: { cam.zoomDialOpen = false; cam.quickBarOpen = true; }
+                    }
+                }
+            }
+
+            // EXPANDED STATE: Sleek full-width floating frosted-glass quick-controls bar right above the shutter
+            Rectangle {
+                id: quickBar
+                objectName: "cam-quick-bar"
+                visible: cam.quickBarOpen && !cam.recording
+                anchors.left: parent.left; anchors.leftMargin: 14
+                anchors.right: parent.right; anchors.rightMargin: 14
+                anchors.verticalCenter: parent.verticalCenter
+                height: 52; radius: 26
+                color: cam.frost
+                border.width: 1; border.color: cam.rim
+                GlassRim { radius: 26 }
+
+                Row {
+                    anchors.fill: parent
+                    anchors.leftMargin: 8; anchors.rightMargin: 8
+
+                    // 1. Settings gear
+                    Item {
+                        objectName: "cam-qb-settings"
+                        width: (parent.width - 38) / 6; height: parent.height
+                        Glyph { anchors.centerIn: parent; name: "settings"; size: 22; ink: cam.white }
+                        MouseArea { anchors.fill: parent; onClicked: { cam.quickBarOpen = false; cam.settingsOpen = true; } }
+                    }
+
+                    // 2. Flash (Off / Auto / On / Torch)
+                    Item {
+                        objectName: "cam-flash"
+                        width: (parent.width - 38) / 6; height: parent.height
+                        Shape {
+                            anchors.centerIn: parent; width: 22; height: 22
+                            preferredRendererType: Shape.CurveRenderer
+                            transform: Scale { xScale: 22 / 24; yScale: 22 / 24 }
+                            ShapePath {
+                                strokeColor: cam.flash !== "off" ? cam.chosen : cam.white
+                                strokeWidth: 1.8; fillColor: "transparent"
+                                capStyle: ShapePath.RoundCap; joinStyle: ShapePath.RoundJoin
+                                PathSvg { path: cam.flash === "off" ? "M13 3L6 13h5l-1 8 8-11h-5z M4 4l16 16" : "M13 3L6 13h5l-1 8 8-11h-5z" }
+                            }
+                        }
+                        Text {
+                            visible: cam.flash === "auto" || cam.flash === "torch"
+                            anchors.right: parent.right; anchors.rightMargin: 6
+                            anchors.bottom: parent.bottom; anchors.bottomMargin: 8
+                            text: cam.flash === "auto" ? "A" : "T"
+                            color: cam.chosen; font.family: Theme.font; font.pixelSize: 9; font.weight: Font.Bold
+                        }
+                        MouseArea { anchors.fill: parent; onClicked: cam.cycleFlash() }
+                    }
+
+                    // 3. Timer (Off / 3s / 10s)
+                    Item {
+                        objectName: "cam-timer"
+                        width: (parent.width - 38) / 6; height: parent.height
+                        Glyph {
+                            visible: cam.timerSeconds === 0
+                            anchors.centerIn: parent
+                            name: "stopwatch"; size: 22; ink: cam.white
+                        }
+                        Text {
+                            visible: cam.timerSeconds > 0
+                            anchors.centerIn: parent
+                            text: cam.timerSeconds + "s"
+                            color: cam.chosen; font.family: Theme.font; font.pixelSize: Theme.textMd; font.weight: Font.Bold
+                        }
+                        MouseArea { anchors.fill: parent; onClicked: cam.timerSeconds = cam.timerSeconds === 0 ? 3 : cam.timerSeconds === 3 ? 10 : 0 }
+                    }
+
+                    // 4. Aspect Ratio (4:3 / Full / 1:1) or Video Quality in Video mode
+                    Item {
+                        objectName: "cam-ratio"
+                        width: (parent.width - 38) / 6; height: parent.height
+                        Text {
+                            anchors.centerIn: parent
+                            text: cam.mode === "video" ? cam.filmQuality.replace("1080p", "FHD ").replace("720p", "HD ")
+                                : cam.ratio === "16:9" ? "Full" : cam.ratio
+                            color: (cam.mode === "video" ? cam.filmQuality !== "1080p30" : cam.ratio !== "4:3") ? cam.chosen : cam.white
+                            font.family: Theme.font; font.pixelSize: Theme.textMd; font.weight: Font.DemiBold
+                        }
+                        MouseArea { anchors.fill: parent; onClicked: { if (cam.mode === "video") cam.cycleFilm(); else cam.cycleRatio(); } }
+                    }
+
+                    // 5. Motion Photo
+                    Item {
+                        objectName: "cam-qb-motion"
+                        width: (parent.width - 38) / 6; height: parent.height
+                        Shape {
+                            anchors.centerIn: parent; width: 22; height: 22
+                            preferredRendererType: Shape.CurveRenderer
+                            transform: Scale { xScale: 22 / 24; yScale: 22 / 24 }
+                            ShapePath {
+                                strokeColor: cam.motionPhoto ? cam.chosen : cam.white
+                                strokeWidth: 1.75; fillColor: "transparent"
+                                capStyle: ShapePath.RoundCap; joinStyle: ShapePath.RoundJoin
+                                PathSvg { path: cam.motionPhoto ? "M12 4a8 8 0 1 0 0 16a8 8 0 1 0 0-16z M10 9l5 3-5 3z" : "M12 4a8 8 0 1 0 0 16a8 8 0 1 0 0-16z M10 9l5 3-5 3z M4 4l16 16" }
+                            }
+                        }
+                        MouseArea { anchors.fill: parent; onClicked: cam.toggleMotion() }
+                    }
+
+                    // 6. Night / HDR+ toggle
+                    Item {
+                        objectName: "cam-qb-night"
+                        width: (parent.width - 38) / 6; height: parent.height
+                        Glyph {
+                            anchors.centerIn: parent
+                            name: "dark"; size: 22
+                            ink: (cam.mode === "night" || cam.hdrOn) ? cam.chosen : cam.white
+                        }
+                        MouseArea { anchors.fill: parent; onClicked: { cam.toggleHdr(); cam.showToast(cam.hdrOn ? "HDR+ Night Enhance on" : "HDR+ off"); } }
+                    }
+
+                    // 7. Close (×) circular button on the right
+                    Item {
+                        width: 38; height: parent.height
+                        Rectangle {
+                            anchors.centerIn: parent
+                            width: 34; height: 34; radius: 17
+                            color: cam.frostDeep
+                            Glyph { anchors.centerIn: parent; name: "close"; size: 16; ink: cam.white }
+                            MouseArea { anchors.fill: parent; onClicked: cam.quickBarOpen = false }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // 4. BOTTOM SHUTTER ROW (ALWAYS PRESENT AND CRISP)
+    Item {
+        id: shutterRow
+        visible: !cam.moreOpen && !cam.settingsOpen
+        anchors.bottom: modeStrip.top
+        anchors.bottomMargin: 12
+        anchors.left: parent.left; anchors.right: parent.right
+        height: 82
+        z: 3
+
+        // Left: 52dp circular live gallery thumbnail (or Pause/Resume while recording)
+        Rectangle {
+            objectName: "cam-last"
+            visible: !cam.recording
+            anchors.left: parent.left; anchors.leftMargin: 36
+            anchors.verticalCenter: parent.verticalCenter
+            width: 52; height: 52; radius: 26
+            color: cam.frost
+            border.width: 1.5; border.color: cam.rim
+            clip: true
+            Image {
+                visible: cam.lastThumb !== ""
+                anchors.fill: parent
+                source: cam.lastThumb
+                fillMode: Image.PreserveAspectCrop
+                cache: false
+            }
+            Glyph {
+                visible: cam.lastThumb === ""
+                anchors.centerIn: parent
+                name: "photos"; size: 22; ink: cam.dim
+            }
+            MouseArea {
+                anchors.fill: parent
+                onClicked: {
+                    if (cam.lastThumb !== "") cam.previewOpen = true;
+                    else cam.showToast("No photos captured yet");
+                }
+            }
+        }
+        Rectangle {
+            objectName: "cam-pause"
+            visible: cam.recording
+            anchors.left: parent.left; anchors.leftMargin: 36
+            anchors.verticalCenter: parent.verticalCenter
+            width: 52; height: 52; radius: 26
+            color: cam.paused ? cam.chosen : cam.frost
+            border.width: 1.5; border.color: cam.white
+            Glyph {
+                anchors.centerIn: parent
+                name: cam.paused ? "play" : "pause"
+                size: 22; ink: cam.paused ? cam.color : cam.white
+            }
+            MouseArea { anchors.fill: parent; onClicked: cam.togglePause() }
+        }
+
+        // Centre: Crisp solid white 74dp shutter circle (tap = photo, press-and-hold = QuickTake video, morphs to red stop square)
+        Item {
+            objectName: "cam-shutter"
+            Accessible.role: Accessible.Button
+            Accessible.name: cam.recording ? "Stop recording" : cam.panoActive ? "Finish panorama" : cam.mode === "video" ? "Record a video" : "Take photo"
+            anchors.centerIn: parent
+            width: 78; height: 78
+
+            // Outer ring visible during Video / Recording / QuickTake / Panorama
+            Rectangle {
+                anchors.centerIn: parent
+                width: 76; height: 76; radius: 38
+                color: "transparent"
+                border.width: (cam.recording || cam.panoActive || cam.mode === "video" || cam.quickTake) ? 3 : 0
+                border.color: cam.quickTake ? cam.film : cam.white
+            }
+
+            // Main solid white 74dp shutter disc (morphs to red stop square when recording)
+            Rectangle {
+                anchors.centerIn: parent
+                width: (cam.recording || cam.panoActive) ? 30
+                    : (cam.mode === "video" && !cam.recording) ? (shutterMa.pressed ? 54 : 60)
+                    : (shutterMa.pressed || cam.busy) ? 66 : 74
+                height: width
+                radius: (cam.recording || cam.panoActive) ? Theme.radiusMd : width / 2
+                color: (cam.mode === "video" || cam.quickTake || cam.recording) ? cam.film
+                    : cam.busy ? cam.dim : cam.white
+                Behavior on width { NumberAnimation { duration: Theme.fast; easing.type: Theme.easing } }
+                Behavior on radius { NumberAnimation { duration: Theme.fast; easing.type: Theme.easing } }
+            }
+
+            MouseArea {
+                id: shutterMa
+                anchors.fill: parent
+                pressAndHoldInterval: 350
+                onClicked: { if (!cam.quickTake) cam.shoot(); }
+                onPressAndHold: { if (cam.mode === "photo" && !cam.recording) cam.startQuickTake(); }
+                onReleased: { if (cam.quickTake) cam.stopQuickTake(); }
+            }
+        }
+
+        // Right: Snap Still during recording, OR 52dp circular frosted front/rear camera flip button
+        Rectangle {
+            objectName: "cam-snap"
+            visible: cam.recording
+            anchors.right: parent.right; anchors.rightMargin: 36
+            anchors.verticalCenter: parent.verticalCenter
+            width: 52; height: 52; radius: 26
+            color: snapMa.pressed ? cam.frostDeep : cam.frost
+            border.width: 1.5; border.color: cam.white
+            Rectangle { anchors.centerIn: parent; width: 28; height: 28; radius: Theme.radiusLg; color: cam.white }
+            MouseArea { id: snapMa; anchors.fill: parent; onClicked: cam.snapWhileRecording() }
+        }
+        Rectangle {
+            objectName: "cam-flip"
+            visible: !cam.recording
+            anchors.right: parent.right; anchors.rightMargin: 36
+            anchors.verticalCenter: parent.verticalCenter
+            width: 52; height: 52; radius: 26
+            color: flipMa.pressed ? cam.frostDeep : cam.frost
+            border.width: 1; border.color: cam.rim
+            GlassRim { radius: 26 }
+            Glyph { anchors.centerIn: parent; name: "flip"; size: 24; ink: cam.white }
+            MouseArea { id: flipMa; anchors.fill: parent; onClicked: cam.flipCamera() }
+        }
+    }
+
+    // 5. CLEAN 4-ITEM BOTTOM MODE BAR: PORTRAIT | PHOTO | VIDEO | MORE
+    Item {
+        id: modeStrip
+        objectName: "cam-modes"
+        visible: !cam.settingsOpen && !cam.previewOpen
+        anchors.bottom: parent.bottom
+        anchors.bottomMargin: 18
+        anchors.left: parent.left; anchors.right: parent.right
+        height: 40
+        z: 6
+
+        Row {
+            anchors.centerIn: parent
+            spacing: 24
+            Repeater {
+                model: cam.mainModes
+                delegate: Item {
+                    required property var modelData
+                    readonly property bool active: (modelData.id === "more" && (cam.moreOpen || (cam.mode !== "portrait" && cam.mode !== "photo" && cam.mode !== "video")))
+                        || (!cam.moreOpen && cam.mode === modelData.id)
+                    width: modeLbl.implicitWidth + 8
+                    height: 36
+                    Text {
+                        id: modeLbl
+                        anchors.centerIn: parent
+                        text: modelData.label
+                        color: active ? cam.white : cam.dim
+                        font.family: Theme.font
+                        font.pixelSize: Theme.textSm
+                        font.weight: active ? Font.Bold : Font.Medium
+                        font.letterSpacing: 0.7
+                    }
+                    MouseArea {
+                        anchors.fill: parent
+                        enabled: !cam.recording && !cam.panoActive && cam.countdown === 0
+                        onClicked: cam.setMode(modelData.id)
+                    }
+                }
+            }
+        }
+    }
+
+    // 6. FROSTED-GLASS `MORE` MODE GRID OVERLAY (4x3 over dimmed/blurred viewfinder + Edit button)
+    Rectangle {
+        id: moreOverlay
+        objectName: "cam-more-overlay"
+        visible: cam.moreOpen
+        anchors.fill: parent
+        color: cam.frostVeil
+        z: 5
+
+        // Tap outside the card to close MORE
+        MouseArea { anchors.fill: parent; onClicked: cam.moreOpen = false }
+
+        // Action row directly above the 4x3 card: Eye/Scan button left + Edit button right
+        Item {
+            anchors.bottom: moreCard.top
+            anchors.bottomMargin: 14
+            anchors.left: moreCard.left
+            anchors.right: moreCard.right
+            height: 40
+
+            Rectangle {
+                anchors.left: parent.left
+                anchors.verticalCenter: parent.verticalCenter
+                width: 40; height: 40; radius: 20
+                color: cam.frostDeep
+                border.width: 1; border.color: cam.scanEnabled ? cam.chosen : cam.rim
+                GlassRim { radius: 20 }
+                Glyph { anchors.centerIn: parent; name: "eye"; size: 20; ink: cam.scanEnabled ? cam.chosen : cam.white }
+                MouseArea { anchors.fill: parent; onClicked: { cam.toggleScan(); cam.showToast(cam.scanEnabled ? "Live QR & Doc scan on" : "Live scan off"); } }
+            }
+
+            Rectangle {
+                anchors.right: parent.right
+                anchors.verticalCenter: parent.verticalCenter
+                width: 72; height: 36; radius: 18
+                color: cam.frostDeep
+                border.width: 1; border.color: cam.rim
+                GlassRim { radius: 18 }
+                Text {
+                    anchors.centerIn: parent
+                    text: "Edit"
+                    color: cam.white; font.family: Theme.font; font.pixelSize: Theme.textSm; font.weight: Font.DemiBold
+                }
+                MouseArea { anchors.fill: parent; onClicked: { cam.moreOpen = false; cam.settingsOpen = true; } }
+            }
+        }
+
+        // 4x3 Rounded Frosted-Glass Mode Grid Card
+        Rectangle {
+            id: moreCard
+            anchors.bottom: parent.bottom
+            anchors.bottomMargin: 74
+            anchors.left: parent.left; anchors.leftMargin: 14
+            anchors.right: parent.right; anchors.rightMargin: 14
+            height: moreGrid.implicitHeight + 36
+            radius: 28
+            color: cam.frostDeep
+            border.width: 1; border.color: cam.rim
+            GlassRim { radius: 28; shadow: true }
+
+            // Block taps on card from dismissing overlay
+            MouseArea { anchors.fill: parent }
+
+            Grid {
+                id: moreGrid
+                anchors.centerIn: parent
+                width: parent.width - 24
+                columns: 4
+                rowSpacing: 18
+                columnSpacing: 0
+
+                Repeater {
+                    model: [
+                        { id: "expert_raw",     label: "EXPERT\nRAW",       glyph: "raw",       active: cam.subMode === "expert_raw" || cam.rawDng },
+                        { id: "pro",            label: "PRO",               glyph: "settings",  active: cam.mode === "pro" && cam.subMode === "" },
+                        { id: "pro_video",      label: "PRO VIDEO",         glyph: "film",      active: cam.subMode === "pro_video" },
+                        { id: "night",          label: "NIGHT",             glyph: "dark",      active: cam.mode === "night" },
+                        { id: "food",           label: "FOOD",              glyph: "sun",       active: cam.subMode === "food" },
+                        { id: "panorama",       label: "PANORAMA",          glyph: "crop",      active: cam.mode === "panorama" },
+                        { id: "slow_motion",    label: "SLOW\nMOTION",      glyph: "stopwatch", active: cam.subMode === "slow_motion" },
+                        { id: "hyperlapse",     label: "HYPER-\nLAPSE",     glyph: "timer",     active: cam.subMode === "hyperlapse" },
+                        { id: "portrait_video", label: "PORTRAIT\nVIDEO",   glyph: "user",      active: cam.subMode === "portrait_video" },
+                        { id: "qr_scan",        label: "QR / DOC\nSCAN",    glyph: "search",    active: cam.subMode === "qr_scan" },
+                        { id: "grid_level",     label: "GRID &\nLEVEL",     glyph: "apps",      active: cam.showGrid || cam.showLevel },
+                        { id: "settings",       label: "SETTINGS",          glyph: "settings",  active: false }
+                    ]
+                    delegate: Item {
+                        required property var modelData
+                        width: moreGrid.width / 4
+                        height: 88
+
+                        Column {
+                            anchors.horizontalCenter: parent.horizontalCenter
+                            anchors.top: parent.top
+                            spacing: 7
+
+                            Rectangle {
+                                anchors.horizontalCenter: parent.horizontalCenter
+                                width: 44; height: 44; radius: 22
+                                color: modelData.active ? cam.veil : "transparent"
+                                border.width: 1.5
+                                border.color: modelData.active ? cam.chosen : cam.faint
+
+                                Text {
+                                    visible: modelData.glyph === "raw"
+                                    anchors.centerIn: parent
+                                    text: "RAW"
+                                    color: modelData.active ? cam.chosen : cam.white
+                                    font.family: Theme.font; font.pixelSize: 10; font.weight: Font.Bold  // lint-ok: inside 44dp circular badge
+                                }
+                                Glyph {
+                                    visible: modelData.glyph !== "raw"
+                                    anchors.centerIn: parent
+                                    name: modelData.glyph
+                                    size: 20
+                                    ink: modelData.active ? cam.chosen : cam.white
+                                }
+                            }
+
+                            Text {
+                                anchors.horizontalCenter: parent.horizontalCenter
+                                width: moreGrid.width / 4 - 6
+                                horizontalAlignment: Text.AlignHCenter
+                                text: modelData.label
+                                color: modelData.active ? cam.chosen : cam.white
+                                font.family: Theme.font
+                                font.pixelSize: Theme.textXs
+                                font.weight: modelData.active ? Font.Bold : Font.Medium
+                                lineHeight: 1.1
+                            }
+                        }
+
+                        MouseArea {
+                            anchors.fill: parent
+                            onClicked: cam.pickMoreTile(modelData.id)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // 7. COMPACT FROSTED CAMERA SETTINGS SHEET
+    Rectangle {
+        id: settingsSheet
+        objectName: "cam-settings"
+        visible: cam.settingsOpen
+        anchors.fill: parent
+        color: cam.frostVeil
+        z: 7
+
+        MouseArea { anchors.fill: parent; onClicked: cam.settingsOpen = false }
+
+        Rectangle {
+            anchors.centerIn: parent
+            width: Math.min(parent.width - 28, 420)
+            height: settingsCol.implicitHeight + 36
+            radius: 24
+            color: cam.frostDeep
+            border.width: 1; border.color: cam.rim
+            GlassRim { radius: 24; shadow: true }
+            MouseArea { anchors.fill: parent }
+
+            Column {
+                id: settingsCol
+                anchors.centerIn: parent
+                width: parent.width - 32
+                spacing: 12
+
+                Item {
+                    width: parent.width; height: 32
+                    Text {
+                        anchors.left: parent.left; anchors.verticalCenter: parent.verticalCenter
+                        text: "Camera Settings"
+                        color: cam.white; font.family: Theme.font; font.pixelSize: Theme.textLg; font.weight: Font.DemiBold
+                    }
+                    Rectangle {
+                        anchors.right: parent.right; anchors.verticalCenter: parent.verticalCenter
+                        width: 32; height: 32; radius: 16; color: cam.veil
+                        Glyph { anchors.centerIn: parent; name: "close"; size: 16; ink: cam.white }
+                        MouseArea { anchors.fill: parent; onClicked: cam.settingsOpen = false }
+                    }
+                }
+
+                // Toggle grid (2 columns)
+                Grid {
+                    width: parent.width
+                    columns: 2
+                    spacing: 8
+                    Repeater {
+                        model: [
+                            { id: "hdr",    label: "HDR+ Enhance",   on: cam.hdrOn },
+                            { id: "raw",    label: "RAW + DNG",      on: cam.rawDng },
+                            { id: "motion", label: "Motion Photo",   on: cam.motionPhoto },
+                            { id: "eis",    label: "Video EIS",      on: cam.eisOn },
+                            { id: "grid",   label: "Rule of Thirds", on: cam.showGrid },
+                            { id: "level",  label: "Horizon Level",  on: cam.showLevel },
+                            { id: "scan",   label: "QR & Doc Scan",  on: cam.scanEnabled },
+                            { id: "lock",   label: "AE / AF Lock",   on: cam.aeLocked }
+                        ]
+                        delegate: Rectangle {
+                            required property var modelData
+                            width: (settingsCol.width - 8) / 2
+                            height: 44; radius: Theme.radiusLg
+                            color: modelData.on ? cam.veil : "transparent"
+                            border.width: 1; border.color: modelData.on ? cam.chosen : cam.rim
+                            Text {
+                                anchors.centerIn: parent
+                                text: modelData.label
+                                color: modelData.on ? cam.chosen : cam.white
+                                font.family: Theme.font; font.pixelSize: Theme.textSm; font.weight: Font.Medium
+                            }
+                            MouseArea {
+                                anchors.fill: parent
+                                onClicked: {
+                                    if (modelData.id === "hdr") cam.toggleHdr();
+                                    else if (modelData.id === "raw") cam.toggleRaw();
+                                    else if (modelData.id === "motion") cam.toggleMotion();
+                                    else if (modelData.id === "eis") cam.toggleEis();
+                                    else if (modelData.id === "grid") cam.showGrid = !cam.showGrid;
+                                    else if (modelData.id === "level") cam.toggleLevel();
+                                    else if (modelData.id === "scan") cam.toggleScan();
+                                    else if (modelData.id === "lock") cam.setLock(!cam.aeLocked);
+                                }
                             }
                         }
                     }
                 }
-            }
-        }
-    }
 
-    // 4. BOTTOM DECK: SWIPEABLE MODE CAROUSEL + SHUTTER / GALLERY / FLIP BAR
-    Rectangle {
-        id: bottomDeck
-        anchors.bottom: parent.bottom; anchors.left: parent.left; anchors.right: parent.right
-        height: 162
-        color: cam.scrim
-
-        // Swipeable bottom mode carousel
-        Item {
-            id: modeCarousel
-            objectName: "cam-modes"
-            anchors.top: parent.top; anchors.topMargin: 8
-            width: parent.width; height: 40
-            opacity: cam.ready ? 1.0 : 0.45
-            Row {
-                anchors.centerIn: parent
-                spacing: 4
-                Repeater {
-                    model: cam.modeOrder
-                    delegate: Rectangle {
-                        required property var modelData
-                        readonly property bool active: cam.mode === modelData.id
-                        width: Math.max(58, modeLbl.implicitWidth + 18)
-                        height: 32; radius: 16
-                        color: active ? cam.veil : "transparent"
+                // Video quality & Aspect ratio row
+                Row {
+                    width: parent.width
+                    spacing: 8
+                    Rectangle {
+                        width: (parent.width - 8) / 2; height: 42; radius: Theme.radiusLg
+                        color: cam.veil; border.width: 1; border.color: cam.rim
                         Text {
-                            id: modeLbl
                             anchors.centerIn: parent
-                            text: modelData.label
-                            color: active ? cam.chosen : cam.white
-                            font.family: Theme.font; font.pixelSize: Theme.textSm
-                            font.weight: active ? Font.Bold : Font.Medium
+                            text: "Video: " + cam.filmQuality
+                            color: cam.white; font.family: Theme.font; font.pixelSize: Theme.textSm; font.weight: Font.Medium
                         }
-                        MouseArea {
-                            anchors.fill: parent
-                            enabled: !cam.recording && !cam.panoActive && cam.countdown === 0
-                            onClicked: cam.setMode(modelData.id)
+                        MouseArea { anchors.fill: parent; onClicked: cam.cycleFilm() }
+                    }
+                    Rectangle {
+                        width: (parent.width - 8) / 2; height: 42; radius: Theme.radiusLg
+                        color: cam.veil; border.width: 1; border.color: cam.rim
+                        Text {
+                            anchors.centerIn: parent
+                            text: "Aspect: " + (cam.ratio === "16:9" ? "Full (16:9)" : cam.ratio)
+                            color: cam.white; font.family: Theme.font; font.pixelSize: Theme.textSm; font.weight: Font.Medium
                         }
+                        MouseArea { anchors.fill: parent; onClicked: cam.cycleRatio() }
                     }
                 }
-            }
-        }
-
-        // Bottom Action Bar: Gallery/Pause (left), Shutter/QuickTake (centre), Flip/Snap (right)
-        Item {
-            anchors.top: modeCarousel.bottom; anchors.topMargin: 8
-            width: parent.width; height: 96
-            opacity: cam.ready ? 1.0 : 0.45
-
-            // Left: Last-photo gallery thumbnail (or Pause/Resume while recording)
-            Rectangle {
-                objectName: "cam-last"
-                visible: cam.lastThumb !== "" && !cam.recording
-                anchors.left: parent.left; anchors.leftMargin: 32
-                anchors.verticalCenter: parent.verticalCenter
-                width: 56; height: 56; radius: Theme.radiusLg
-                color: cam.empty
-                border.width: 2; border.color: cam.veil
-                clip: true
-                Image { anchors.fill: parent; source: cam.lastThumb; fillMode: Image.PreserveAspectCrop; cache: false }
-                MouseArea { anchors.fill: parent; onClicked: cam.previewOpen = true }
-            }
-            Rectangle {
-                objectName: "cam-pause"
-                visible: cam.recording
-                anchors.left: parent.left; anchors.leftMargin: 32
-                anchors.verticalCenter: parent.verticalCenter
-                width: 56; height: 56; radius: 28
-                color: cam.paused ? cam.chosen : cam.veil
-                border.width: 2; border.color: cam.white
-                Text {
-                    anchors.centerIn: parent
-                    text: cam.paused ? "▶" : "❚❚"
-                    color: cam.paused ? cam.color : cam.white
-                    font.family: Theme.font; font.pixelSize: Theme.textLg; font.weight: Font.Bold
-                }
-                MouseArea { anchors.fill: parent; onClicked: cam.togglePause() }
-            }
-
-            // Centre: Animated Shutter Button (tap = photo/video/pano, press-and-hold in Photo = QuickTake video)
-            Rectangle {
-                objectName: "cam-shutter"
-                Accessible.role: Accessible.Button
-                Accessible.name: cam.recording ? "Stop recording" : cam.panoActive ? "Finish panorama" : cam.mode === "video" ? "Record a video" : "Take photo"
-                anchors.centerIn: parent
-                width: 82; height: 82; radius: 41
-                color: "transparent"
-                border.width: 4
-                border.color: cam.quickTake ? cam.film : cam.busy ? cam.dim : cam.white
-                Rectangle {
-                    anchors.centerIn: parent
-                    width: (cam.recording || cam.panoActive) ? 34 : (shutterMa.pressed || cam.busy) ? 58 : 66
-                    height: width
-                    radius: (cam.recording || cam.panoActive) ? Theme.radiusMd : width / 2
-                    color: (cam.mode === "video" || cam.quickTake || cam.recording) ? cam.film
-                        : cam.mode === "night" ? cam.chosen
-                        : cam.busy ? cam.dim : cam.white
-                    Behavior on width { NumberAnimation { duration: Theme.fast; easing.type: Theme.easing } }
-                    Behavior on radius { NumberAnimation { duration: Theme.fast; easing.type: Theme.easing } }
-                }
-                MouseArea {
-                    id: shutterMa
-                    anchors.fill: parent
-                    pressAndHoldInterval: 350
-                    onClicked: {
-                        if (!cam.quickTake) cam.shoot();
-                    }
-                    onPressAndHold: {
-                        if (cam.mode === "photo" && !cam.recording) cam.startQuickTake();
-                    }
-                    onReleased: {
-                        if (cam.quickTake) cam.stopQuickTake();
-                    }
-                }
-            }
-
-            // Right: Snap Still during recording, or Camera Flip / Lens Switch
-            Rectangle {
-                objectName: "cam-snap"
-                visible: cam.recording
-                anchors.right: parent.right; anchors.rightMargin: 32
-                anchors.verticalCenter: parent.verticalCenter
-                width: 56; height: 56; radius: 28
-                color: snapMa.pressed ? cam.dim : cam.veil
-                border.width: 2; border.color: cam.white
-                Rectangle { anchors.centerIn: parent; width: 34; height: 34; radius: 17; color: cam.white }
-                MouseArea { id: snapMa; anchors.fill: parent; onClicked: cam.snapWhileRecording() }
-            }
-            Rectangle {
-                objectName: "cam-flip"
-                visible: !cam.recording && (cam.lenses.indexOf("front") >= 0 || cam.lenses.length > 1)
-                anchors.right: parent.right; anchors.rightMargin: 32
-                anchors.verticalCenter: parent.verticalCenter
-                width: 56; height: 56; radius: 28
-                color: flipMa.pressed ? cam.dim : cam.veil
-                Glyph { anchors.centerIn: parent; name: "flip"; size: 28; ink: cam.white }
-                MouseArea { id: flipMa; anchors.fill: parent; onClicked: cam.flipCamera() }
             }
         }
     }
 
-    // 5. FULL-SCREEN QUICK GALLERY PREVIEW
+    // 8. FULL-SCREEN QUICK GALLERY PREVIEW
     Rectangle {
         visible: cam.previewOpen && cam.lastThumb !== ""
         anchors.fill: parent
@@ -1356,7 +1886,8 @@ Rectangle {
             anchors.right: parent.right; anchors.rightMargin: 16
             y: 12
             width: 76; height: 40; radius: 20
-            color: cam.veil
+            color: cam.frost
+            border.width: 1; border.color: cam.rim
             Text { anchors.centerIn: parent; text: "Close"; color: cam.white; font.family: Theme.font; font.pixelSize: Theme.text; font.weight: Font.Medium }
             MouseArea { anchors.fill: parent; onClicked: cam.previewOpen = false }
         }
