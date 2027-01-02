@@ -31,6 +31,8 @@ for required in (
     'config: "obuntu-lock"',
     'configDirectory: "/etc/pam.d"',
     "PamResult.Success",
+    "fprintd-list",
+    "fprintd-verify",
     "Qt.exit(1)",
 ):
     assert required in src, f"lock.qml missing required contract: {required}"

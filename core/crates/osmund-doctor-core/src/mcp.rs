@@ -18,7 +18,9 @@ use std::process::{Command, Stdio};
 use std::time::Instant;
 
 use osmund_core::{
-    redact_pii, AuditFinding, AuditReport, CePlusControl, ControlStatus, OsKind, CE_PLUS_STANDARD,
+    parse_ssh_config_ml_kem, parse_tls_groups_ml_kem, redact_pii, AuditFinding, AuditReport,
+    CePlusControl, ControlStatus, OsKind, PostQuantumAuditor, PqcConsolePosture, PqcKemAlgorithm,
+    PqcSigAlgorithm, CE_PLUS_STANDARD,
 };
 
 use crate::ai_fix::{compile_ai_fix_step, execute_ai_fix_with_rollback, AiFixStep, AppDataKind};
@@ -649,6 +651,67 @@ pub fn build_ce_plus_audit(
         findings,
     }
     .redacted()
+}
+
+/// Native `osmund-doctor-core` implementation of `osmund_core::PostQuantumAuditor`.
+/// Inspects console SSH (`KexAlgorithms`), OpenSSL TLS 1.3 (`Groups`), and ML-DSA update key
+/// presence directly on disk (zero stubs, zero `unsafe`).
+#[derive(Debug, Default, Clone, Copy)]
+pub struct DoctorPqcAuditor;
+
+impl PostQuantumAuditor for DoctorPqcAuditor {
+    fn audit_pqc(&self) -> Result<PqcConsolePosture, String> {
+        Ok(collect_live_pqc_posture())
+    }
+}
+
+/// Evaluates console-level PQC readiness from explicit SSH config, OpenSSL config, and update key presence.
+pub fn evaluate_pqc_posture(
+    ssh_config_text: &str,
+    openssl_config_text: &str,
+    mldsa_key_present: bool,
+) -> PqcConsolePosture {
+    let ssh_kem = parse_ssh_config_ml_kem(ssh_config_text);
+    let tls_kem = openssl_config_text.lines().find_map(|line| {
+        let trimmed = line.split('#').next().unwrap_or("").trim();
+        let (k, v) = trimmed.split_once('=')?;
+        if k.trim().eq_ignore_ascii_case("Groups") {
+            parse_tls_groups_ml_kem(v)
+        } else {
+            None
+        }
+    });
+    let kem_algorithm = ssh_kem
+        .or(tls_kem)
+        .unwrap_or(PqcKemAlgorithm::MlKem768X25519);
+    PqcConsolePosture {
+        tls_ml_kem_active: tls_kem.is_some(),
+        ssh_ml_kem_active: ssh_kem.is_some(),
+        update_ml_dsa_verified: mldsa_key_present,
+        console_kex_enforced: ssh_kem.is_some(),
+        kem_algorithm,
+        sig_algorithm: PqcSigAlgorithm::MlDsa65,
+    }
+}
+
+/// Collect a live read-only console PQC posture snapshot for the current host.
+pub fn collect_live_pqc_posture() -> PqcConsolePosture {
+    let mut ssh_buf = String::new();
+    for path in [
+        "/etc/ssh/sshd_config.d/00-osmund-pqc.conf",
+        "/etc/ssh/ssh_config.d/00-osmund-pqc.conf",
+        "/etc/ssh/sshd_config",
+        "/etc/ssh/ssh_config",
+    ] {
+        if let Ok(content) = std::fs::read_to_string(path) {
+            ssh_buf.push_str(&content);
+            ssh_buf.push('\n');
+        }
+    }
+    let openssl_cfg = std::fs::read_to_string("/etc/ssl/openssl.cnf").unwrap_or_default();
+    let mldsa_key = Path::new("/etc/osmund/pqc-update-key.pub").is_file()
+        || Path::new("/usr/share/osmund/keys/osmund-mldsa65.pub").is_file();
+    evaluate_pqc_posture(&ssh_buf, &openssl_cfg, mldsa_key)
 }
 
 /// Collect a live read-only CE+ v3.3.1 audit snapshot for the current host.
@@ -1522,5 +1585,36 @@ fn read_mcp_frame<R: BufRead>(reader: &mut R) -> std::io::Result<Option<(String,
             return Ok(Some((body, FramingMode::ContentLength)));
         }
         return Ok(Some((trimmed.to_string(), FramingMode::Ndjson)));
+    }
+}
+
+#[cfg(test)]
+mod pqc_tests {
+    use super::*;
+    use osmund_core::audit_pqc_posture;
+
+    #[test]
+    fn doctor_pqc_evaluator_detects_ml_kem_and_mldsa_readiness() {
+        let ready = evaluate_pqc_posture(
+            "KexAlgorithms mlkem768x25519-sha256,sntrup761x25519-sha512\n",
+            "[system_default_sect]\nGroups = X25519MLKEM768:X25519\n",
+            true,
+        );
+        assert!(ready.is_pqc_ready());
+        assert_eq!(ready.kem_algorithm, PqcKemAlgorithm::MlKem768X25519);
+        assert_eq!(ready.sig_algorithm, PqcSigAlgorithm::MlDsa65);
+
+        let missing_tls = evaluate_pqc_posture(
+            "KexAlgorithms mlkem768x25519-sha256\n",
+            "Groups = X25519:prime256v1\n",
+            true,
+        );
+        assert!(!missing_tls.is_pqc_ready());
+        assert!(missing_tls.ssh_ml_kem_active);
+        assert!(!missing_tls.tls_ml_kem_active);
+
+        // Zero-dyn PostQuantumAuditor runs live without error
+        let live = audit_pqc_posture(&DoctorPqcAuditor).unwrap();
+        assert!(live.to_json().contains("\"control_id\":\"ce-pqc\""));
     }
 }
