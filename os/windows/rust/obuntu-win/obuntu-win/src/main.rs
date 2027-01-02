@@ -516,7 +516,6 @@ fn main() {
             if !posture.is_pqc_ready() {
                 std::process::exit(2);
             }
-            return;
         }
         "audit" => {
             if has_flag(&args, "--pqc") {
