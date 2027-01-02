@@ -22,6 +22,7 @@ pub struct Film {
     pub path: PathBuf,
     pub size: (usize, usize),
     since: Instant,
+    paused_at: Option<Instant>,
     rate: f64,
     given: u64,
     missed: u64,
@@ -85,6 +86,7 @@ impl Film {
             path: path.to_owned(),
             size,
             since: Instant::now(),
+            paused_at: None,
             rate,
             given: 0,
             missed: 0,
@@ -102,9 +104,28 @@ impl Film {
         room
     }
 
+    pub fn is_paused(&self) -> bool {
+        self.paused_at.is_some()
+    }
+
+    pub fn pause(&mut self) {
+        if self.paused_at.is_none() {
+            self.paused_at = Some(Instant::now());
+        }
+    }
+
+    pub fn resume(&mut self) {
+        if let Some(at) = self.paused_at.take() {
+            self.since += at.elapsed();
+        }
+    }
+
     /// The next picture, now. One that comes late leaves a gap, which the one before it fills, so the video never
     /// runs fast.
     pub fn add(&mut self, picture: Pixels) -> Result<(), String> {
+        if self.paused_at.is_some() {
+            return Ok(());
+        }
         let at = (self.since.elapsed().as_secs_f64() * self.rate) as u64;
         if self.given == 0 {
             self.since = Instant::now();

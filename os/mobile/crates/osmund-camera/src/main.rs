@@ -32,10 +32,17 @@ const HELP: &str = "osmund-camera: photos, video and a live picture from raw sen
       not into a new PNG in DIR each time; --live-size crops and scales it to exactly that, up to 1440x1920;
       --with takes what tell can set, all at once: '{\"ratio\":\"16:9\",\"flash\":\"auto\"}';
       --timing says every two seconds how well it keeps up
-  osmund-camera tell photo | record | stop | quit | lens NAME | size WxH [--live DIR]
-      | ev -3..3 | zoom 1..4.3 | ratio 4:3 | 16:9 | 1:1 | flash off | on | auto | torch on | off
-      | mode photo | video | film 1080p30 | 1080p24 | 720p30 | 720p24 | lock on | off
-      | meter X Y (0 to 1 across and down the picture) | meter auto
+  osmund-camera tell photo | record | pause | resume | stop | quit | lens NAME | size WxH [--live DIR]
+      | pano start | pano stop
+      | ev -3..3 | shadow -1..1 | warmth -1..1 | aperture 1.4..16 | zoom 1..4.3
+      | ratio 4:3 | 16:9 | 1:1 | flash off | on | auto | torch | torch on | off
+      | mode photo | portrait | night | video | panorama | pro
+      | film 1080p60 | 1080p30 | 1080p24 | 720p60 | 720p30 | 720p24
+      | wb auto | daylight | cloudy | tungsten | fluorescent | shade | 2500..10000
+      | iso auto | 100..3200 | shutter auto | 1/4000..1/2 | focus auto | near | mid | far | 0..1
+      | metering matrix | centre | spot
+      | hdr on | off | raw on | off | motion on | off | eis on | off | scan on | off | level on | off
+      | lock on | off | meter X Y (0 to 1 across and down the picture) | meter auto
   osmund-camera check [--lens 0.7x] [--pattern 2] [--seconds 5] [--raw FILE]
       for bringing a camera up: counts the pictures that arrive and keeps the last one raw
   osmund-camera develop RAW --size WxH [--stride N] [--bayer rggb] [--frame N]
@@ -273,6 +280,7 @@ fn develop_file(args: &Args) -> Result<Value, String> {
         gain: args.number("--gain")?,
         corners: args.number("--corners")?.unwrap_or(0.0),
         turns: args.number("--turn")?.unwrap_or(0),
+        ..Look::default()
     };
     let m = develop::meter(&frame, look.black);
     let out = args
@@ -311,7 +319,9 @@ fn tell(args: &Args) -> Result<Value, String> {
             .map_err(|_| format!("{v} isn't a number it can use"))
     };
     let command = match *words.as_slice() {
-        [c @ ("photo" | "record" | "stop" | "quit")] => json!({"do": c}),
+        [c @ ("photo" | "record" | "pause" | "resume" | "stop" | "quit")] => json!({"do": c}),
+        ["pano", "start"] => json!({"do": "pano_start"}),
+        ["pano", "stop"] => json!({"do": "pano_stop"}),
         ["lens", name] => json!({"do": "lens", "lens": name}),
         ["size", v] => {
             fit::parse(v)?;
@@ -319,9 +329,15 @@ fn tell(args: &Args) -> Result<Value, String> {
         }
         ["meter", "auto"] => json!({"do": "meter"}),
         ["meter", x, y] => json!({"do": "meter", "x": number(x)?, "y": number(y)?}),
-        [c @ ("ev" | "zoom"), v] => json!({"do": c, "value": number(v)?}),
-        [c @ ("torch" | "lock"), v @ ("on" | "off")] => json!({"do": c, "value": v == "on"}),
-        [c @ ("ratio" | "flash" | "mode" | "film"), v] => {
+        [c @ ("ev" | "shadow" | "warmth" | "aperture" | "zoom"), v] => {
+            json!({"do": c, "value": number(v)?})
+        }
+        [c @ ("torch" | "lock" | "hdr" | "raw" | "dng" | "motion" | "eis" | "scan" | "level"), v @ ("on" | "off")] =>
+        {
+            json!({"do": c, "value": v == "on"})
+        }
+        [c @ ("ratio" | "flash" | "mode" | "film" | "wb" | "iso" | "shutter" | "focus"
+        | "metering"), v] => {
             let command = json!({"do": c, "value": v});
             Wish::default().hear(&command)?;
             command

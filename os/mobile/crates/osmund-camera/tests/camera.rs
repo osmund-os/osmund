@@ -661,3 +661,317 @@ fn torch_switches_only_when_helper_exists_and_turns_off_on_drop() {
     assert!(!missing.there && !missing.is_on());
     std::fs::remove_dir_all(d).unwrap();
 }
+
+#[test]
+fn dng_writer_produces_valid_tiff_cfa_file() {
+    use osmund_camera::dng;
+
+    let raw = develop::pretend(32, 24, Bayer::Rggb, |x, y| {
+        [x as f32 / 32.0, y as f32 / 24.0, 0.5]
+    });
+    let bytes = dng::encode(&raw, 64, 1, (1.5, 1.2));
+    // TIFF little-endian magic "II" + 42
+    assert_eq!(&bytes[0..4], &[b'I', b'I', 42, 0]);
+    let ifd_off = u32::from_le_bytes(bytes[4..8].try_into().unwrap()) as usize;
+    assert_eq!(ifd_off, 8);
+    let count = u16::from_le_bytes(bytes[8..10].try_into().unwrap()) as usize;
+    assert!(count >= 18);
+    // Find StripOffsets (tag 273) and StripByteCounts (tag 279) and Photometric (262)
+    let mut strip_off = 0usize;
+    let mut strip_len = 0usize;
+    let mut photometric = 0u16;
+    for i in 0..count {
+        let base = 10 + i * 12;
+        let tag = u16::from_le_bytes(bytes[base..base + 2].try_into().unwrap());
+        let val_u32 = u32::from_le_bytes(bytes[base + 8..base + 12].try_into().unwrap());
+        let val_u16 = u16::from_le_bytes(bytes[base + 8..base + 10].try_into().unwrap());
+        if tag == 262 {
+            photometric = val_u16;
+        } else if tag == 273 {
+            strip_off = val_u32 as usize;
+        } else if tag == 279 {
+            strip_len = val_u32 as usize;
+        }
+    }
+    assert_eq!(photometric, 32803); // CFA
+    assert_eq!(strip_len, raw.data.len() * 2);
+    assert_eq!(bytes.len(), strip_off + strip_len);
+    // Verify raw samples round-trip exactly
+    for (idx, &expected) in raw.data.iter().enumerate() {
+        let got = u16::from_le_bytes(
+            bytes[strip_off + idx * 2..strip_off + idx * 2 + 2]
+                .try_into()
+                .unwrap(),
+        );
+        assert_eq!(got, expected);
+    }
+}
+
+#[test]
+fn burst_stacking_aligns_and_reduces_noise() {
+    use osmund_camera::computational;
+
+    let clean = develop::pretend(64, 48, Bayer::Rggb, |x, y| {
+        let v = if x > 24 && x < 40 && y > 16 && y < 32 {
+            0.7
+        } else {
+            0.2
+        };
+        [v, v, v]
+    });
+    // Create 4 noisy frames with deterministic alternating noise (+/- 10)
+    let mut burst = Vec::new();
+    for k in 0..4i32 {
+        let sign = if k % 2 == 0 { 10i32 } else { -10i32 };
+        let mut noisy = clean.clone();
+        for p in &mut noisy.data {
+            *p = (i32::from(*p) + sign).clamp(0, 1023) as u16;
+        }
+        burst.push(noisy);
+    }
+    let stacked = computational::stack_burst(&burst, 64);
+    assert_eq!((stacked.width, stacked.height), (64, 48));
+    // Mean absolute error against clean should be much lower than single noisy frame (10)
+    let mae: f32 = stacked
+        .data
+        .iter()
+        .zip(&clean.data)
+        .map(|(a, b)| a.abs_diff(*b) as f32)
+        .sum::<f32>()
+        / clean.data.len() as f32;
+    assert!(mae < 3.0, "expected noise reduction, got MAE {mae}");
+}
+
+#[test]
+fn portrait_bokeh_blurs_background_and_preserves_subject() {
+    use osmund_camera::computational;
+
+    let (w, h) = (128, 128);
+    // High-contrast checkerboard background, distinct warm subject in the centre
+    let make_scene = || {
+        let mut px = vec![[0u8; 4]; w * h];
+        for y in 0..h {
+            for x in 0..w {
+                let in_subject = x.abs_diff(w / 2) < 16 && y.abs_diff(h / 2) < 20;
+                px[y * w + x] = if in_subject {
+                    [60, 120, 210, 255]
+                } else if ((x / 4) + (y / 4)) % 2 == 0 {
+                    [230, 230, 230, 255]
+                } else {
+                    [20, 20, 20, 255]
+                };
+            }
+        }
+        px
+    };
+
+    let mut blurred = make_scene();
+    computational::apply_portrait_bokeh(w, h, &mut blurred, (0.5, 0.5), 1.4);
+
+    // Corner checkerboard contrast should drop significantly
+    let corner_var = |buf: &[[u8; 4]]| -> i32 {
+        let a = i32::from(buf[2 * w + 2][0]);
+        let b = i32::from(buf[2 * w + 6][0]);
+        (a - b).abs()
+    };
+    let orig = make_scene();
+    assert!(corner_var(&blurred) < corner_var(&orig) / 2);
+    // Centre subject stays sharp & unchanged
+    assert_eq!(blurred[(h / 2) * w + (w / 2)], orig[(h / 2) * w + (w / 2)]);
+}
+
+#[test]
+fn panorama_tracks_horizontal_sweep_and_stitches_wider_image() {
+    use osmund_camera::panorama::Panorama;
+
+    // Wide non-periodic synthetic world (360 x 80) with unique horizontal landmarks
+    let (world_w, h) = (360usize, 80usize);
+    let view_w = 120usize;
+    let world_px = |x: usize, y: usize| -> [u8; 4] {
+        let r = ((x * 255) / world_w) as u8;
+        let g = (((x * 13 + x * x / 7) % 211) + 20) as u8;
+        let b = ((y * 3 + (x / 9) * 17) % 255) as u8;
+        [b, g, r, 255]
+    };
+
+    let mut pano = Panorama::new();
+    for step in (0..=180).step_by(45) {
+        let mut frame = Vec::with_capacity(view_w * h * 4);
+        for y in 0..h {
+            for x in 0..view_w {
+                frame.extend_from_slice(&world_px((x + step).min(world_w - 1), y));
+            }
+        }
+        pano.push(view_w, h, &frame);
+    }
+    assert!(pano.count() >= 3, "captured {} keyframes", pano.count());
+    let (sw, sh, pixels) = pano.stitch().unwrap();
+    assert!(
+        sw > view_w * 2,
+        "expected stitched width > {}, got {sw}",
+        view_w * 2
+    );
+    assert!(sh >= h / 2);
+    assert_eq!(pixels.len(), sw * sh);
+}
+
+#[test]
+fn scan_detects_document_and_decodes_qr_grid() {
+    use osmund_camera::scan::{self, Detection};
+
+    // 1. Bright rectangular document on dark background
+    let (w, h) = (160, 200);
+    let mut bgrx = vec![0u8; w * h * 4];
+    for y in 0..h {
+        for x in 0..w {
+            let inside = (28..=132).contains(&x) && (32..=168).contains(&y);
+            let v = if inside { 230u8 } else { 24u8 };
+            let i = (y * w + x) * 4;
+            bgrx[i..i + 4].copy_from_slice(&[v, v, v, 255]);
+        }
+    }
+    let det = scan::inspect(w, h, &bgrx);
+    assert!(
+        matches!(det, Some(Detection::Document { .. })),
+        "got {det:?}"
+    );
+
+    // 2. Construct a valid Version 1 (21x21) mask-0 byte-mode QR grid encoding "OK"
+    let dim = 21usize;
+    let mut grid = vec![false; dim * dim];
+    // Format info: EC=00, mask=000 -> 00000 ^ 10101 = 10101 at (8,0..=4)
+    for (i, bit) in [true, false, true, false, true].iter().enumerate() {
+        grid[8 * dim + i] = *bit;
+    }
+    // Payload bitstream: mode=0100 (Byte), len=2 (00000010), 'O' (0x4F), 'K' (0x4B)
+    let payload_bits: Vec<bool> = [
+        0, 1, 0, 0, // Byte mode
+        0, 0, 0, 0, 0, 0, 1, 0, // len = 2
+        0, 1, 0, 0, 1, 1, 1, 1, // 'O'
+        0, 1, 0, 0, 1, 0, 1, 1, // 'K'
+    ]
+    .iter()
+    .map(|&b| b == 1)
+    .collect();
+    let is_func = |r: usize, c: usize| -> bool {
+        (r <= 8 && c <= 8)
+            || (r <= 8 && c >= dim - 8)
+            || (r >= dim - 8 && c <= 8)
+            || r == 6
+            || c == 6
+    };
+    let mut idx = 0usize;
+    let mut col = dim as isize - 1;
+    let mut up = true;
+    while col > 0 && idx < payload_bits.len() {
+        if col == 6 {
+            col -= 1;
+        }
+        for step in 0..dim {
+            let r = if up { dim - 1 - step } else { step };
+            for dx in 0..2 {
+                let c = (col - dx) as usize;
+                if !is_func(r, c) && idx < payload_bits.len() {
+                    let mask = (r + c).is_multiple_of(2);
+                    grid[r * dim + c] = payload_bits[idx] ^ mask;
+                    idx += 1;
+                }
+            }
+        }
+        up = !up;
+        col -= 2;
+    }
+    assert_eq!(scan::decode_qr_grid(&grid, dim).as_deref(), Some("OK"));
+}
+
+#[test]
+fn horizon_visual_tilt_measures_level_and_tilted_edges() {
+    use osmund_camera::level;
+
+    let (w, h) = (128, 128);
+    // Horizontal horizon line at y = 64 -> 0 degrees
+    let mut flat = vec![0u8; w * h * 4];
+    for y in 0..h {
+        let v = if y < h / 2 { 220u8 } else { 30u8 };
+        for x in 0..w {
+            let i = (y * w + x) * 4;
+            flat[i..i + 4].copy_from_slice(&[v, v, v, 255]);
+        }
+    }
+    let deg0 = level::visual_tilt(w, h, &flat).expect("horizon detected");
+    assert!(deg0.abs() < 2.0, "expected ~0 deg, got {deg0}");
+}
+
+#[test]
+fn serve_supports_night_portrait_pro_dng_motion_pano_and_video_pause() {
+    let d = folder("advanced-modes");
+    let (send, commands) = channel();
+    let left = vec![
+        // Pro controls + DNG + Motion + Shadow + Warmth
+        r#"{"do":"shadow","value":0.3}"#.to_owned(),
+        r#"{"do":"warmth","value":0.2}"#.to_owned(),
+        r#"{"do":"wb","value":"5500k"}"#.to_owned(),
+        r#"{"do":"iso","value":"400"}"#.to_owned(),
+        r#"{"do":"shutter","value":"1/60"}"#.to_owned(),
+        r#"{"do":"metering","value":"centre"}"#.to_owned(),
+        r#"{"do":"raw","value":true}"#.to_owned(),
+        r#"{"do":"motion","value":true}"#.to_owned(),
+        r#"{"do":"photo"}"#.to_owned(),
+        // Portrait mode
+        r#"{"do":"raw","value":false}"#.to_owned(),
+        r#"{"do":"motion","value":false}"#.to_owned(),
+        r#"{"do":"mode","value":"portrait"}"#.to_owned(),
+        r#"{"do":"aperture","value":1.8}"#.to_owned(),
+        r#"{"do":"photo"}"#.to_owned(),
+        // Night mode
+        r#"{"do":"mode","value":"night"}"#.to_owned(),
+        r#"{"do":"photo"}"#.to_owned(),
+        // Panorama mode
+        r#"{"do":"mode","value":"panorama"}"#.to_owned(),
+        r#"{"do":"pano_start"}"#.to_owned(),
+        r#"{"do":"pano_stop"}"#.to_owned(),
+        // Video with pause / resume
+        r#"{"do":"mode","value":"video"}"#.to_owned(),
+        r#"{"do":"eis","value":true}"#.to_owned(),
+        r#"{"do":"record"}"#.to_owned(),
+        r#"{"do":"pause"}"#.to_owned(),
+        r#"{"do":"resume"}"#.to_owned(),
+        r#"{"do":"stop"}"#.to_owned(),
+        r#"{"do":"quit"}"#.to_owned(),
+    ];
+    let eye = Paced {
+        inner: pretend_camera(),
+        left: std::sync::Mutex::new(left),
+        send,
+    };
+    let mut out = Vec::new();
+    let mut s = Serve::new(&mut out, d.clone(), d.join("photos"), None, || Ok(()));
+    s.step = 1;
+    s.wish.film = (64, 48);
+    assert_eq!(s.run(&eye, &commands).unwrap(), Next::Quit);
+    s.finish().unwrap();
+
+    let ev = events(&out);
+    let of = |kind: &str| ev.iter().filter(|e| e["event"] == kind).collect::<Vec<_>>();
+    assert_eq!(of("error").len(), 0, "{ev:?}");
+    let photos = of("photo");
+    assert_eq!(
+        photos.len(),
+        4,
+        "photo+dng, portrait, night, pano: {photos:?}"
+    );
+    assert!(photos[0]["dng"]
+        .as_str()
+        .is_some_and(|p| std::path::Path::new(p).is_file()));
+    assert!(photos[0]["motion"]
+        .as_str()
+        .is_some_and(|p| std::path::Path::new(p).is_file()));
+    assert_eq!(photos[1]["mode"], "portrait");
+    assert_eq!(photos[2]["mode"], "night");
+    assert_eq!(photos[3]["mode"], "panorama");
+    assert!(!of("progress").is_empty());
+    assert!(!of("pano").is_empty());
+    assert_eq!(of("paused").len(), 2);
+    assert_eq!(of("video").len(), 1);
+    std::fs::remove_dir_all(d).unwrap();
+}

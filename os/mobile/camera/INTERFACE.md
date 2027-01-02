@@ -7,11 +7,14 @@
 | `camera list` | Which lenses work now, whether the Camera switch is on, and why not: `{"lenses":[{"lens":"0.7x","ready":true}],"camera_allowed":true,"error":null}` |
 | `camera serve --control --lens 0.7x [--with SETTINGS] [--timing]` | Owns the camera while the app is open. One event a line. `--with` sets any `tell` settings at start; `--timing` logs frame pacing every two seconds |
 | the same with `--live-file $XDG_RUNTIME_DIR/osmund-camera.frame` | The live picture goes into that one file: see below |
-| `camera tell photo` | A full-size JPEG, developed in the background so the live picture never waits. During video, snaps a still without stopping the recording |
-| `camera tell record`, `tell stop` | Video: 1080p or 720p at 30 or 24 fps, AVI with JPEG frames packed on worker threads, no sound yet |
-| `camera tell lens 1x`, `tell ev 0.7`, `tell zoom 2.0` | Another lens; brighter or darker (-3 to 3); digital zoom (1 to 4.3) |
-| `camera tell ratio 4:3 \| 16:9 \| 1:1`, `tell mode photo \| video`, `tell film 1080p30 \| 1080p24 \| 720p30 \| 720p24` | Photo aspect ratio, camera mode, and video size/frame rate |
-| `camera tell flash off \| on \| auto`, `tell torch on \| off`, `tell lock on \| off`, `tell meter X Y \| auto` | Flash, video light, AE/AWB lock, and tap-to-meter (0 to 1 across and down) |
+| `camera tell photo` | A full-size JPEG (with HDR+ burst stacking in Photo, multi-frame stacking in Night, software bokeh in Portrait, or optional RAW+DNG and Motion Photo clip), developed in the background so the live picture never waits. During video, snaps a still without stopping the recording |
+| `camera tell record`, `tell pause`, `tell resume`, `tell stop` | Video: 1080p or 720p at 60, 30 or 24 fps, AVI with JPEG frames packed on worker threads, electronic stabilisation (EIS), and pause/resume |
+| `camera tell pano start`, `tell pano stop` | Panorama sweep: tracks horizontal/vertical displacement and stitches keyframes with feathered seams into `PANO_*.jpg` |
+| `camera tell lens 1x`, `tell ev 0.7`, `tell shadow 0.4`, `tell warmth 0.2`, `tell aperture 2.0`, `tell zoom 2.0` | Another lens; EV (-3 to 3); shadow lift (-1 to 1); warmth (-1 to 1); Portrait f-stop (1.4 to 16); digital zoom (1 to 4.3) |
+| `camera tell ratio 4:3 \| 16:9 \| 1:1`, `tell mode photo \| portrait \| night \| video \| panorama \| pro`, `tell film 1080p60 \| 1080p30 \| 1080p24 \| 720p60 \| 720p30 \| 720p24` | Photo aspect ratio, camera mode, and video size/frame rate |
+| `camera tell wb auto \| daylight \| cloudy \| tungsten \| fluorescent \| shade \| 2500..10000`, `tell iso auto \| 100..3200`, `tell shutter auto \| 1/4000..1/2`, `tell focus auto \| near \| mid \| far \| 0..1`, `tell metering matrix \| centre \| spot` | Pro / Manual controls |
+| `camera tell hdr on \| off`, `tell raw on \| off`, `tell motion on \| off`, `tell eis on \| off`, `tell scan on \| off`, `tell level on \| off` | Computational photography, DNG raw, Motion Photo, EIS, live QR/document scanning, and horizon level toggles |
+| `camera tell flash off \| on \| auto \| torch`, `tell torch on \| off`, `tell lock on \| off`, `tell meter X Y \| auto` | Flash/torch, AE/AWB lock, and tap-to-meter (0 to 1 across and down) |
 | `camera tell size 1440x1920` | The live picture in exactly this size, from the next one on. Only with `--live-file` |
 | `camera tell quit` | Ends it. A running video is saved first, and pending photos finish developing |
 
@@ -27,9 +30,14 @@ program it has started. Without `--control`, `serve` takes the same commands as 
 | `{"event":"live","path":...,"after_ms":...}` | With `--live-file`, instead of all the `frame` events: the first picture is in the file. Again after each photo or change of lens |
 | `{"event":"shutter","photo":1,...}` | Sensor caught the photo; live view resumes immediately while it develops in the background |
 | `{"event":"caught","photo":1,"small":...}` | Quick small PNG preview ready for the corner thumbnail |
-| `{"event":"photo","photo":1,"path":...,"small":...}` | Full-size JPEG saved |
+| `{"event":"photo","photo":1,"mode":"photo","path":...,"small":...,"dng":...,"motion":...}` | Full-size JPEG saved (with optional Adobe DNG and Motion Photo sidecar paths) |
+| `{"event":"progress","mode":"night","step":2,"total":5}` | Multi-frame Night capture progress |
+| `{"event":"pano","active":true,"frames":3,"progress":0.25,"shift_x":0.6,"drift_y":0.0}` | Live Panorama sweep alignment progress |
 | `{"event":"recording","path":...,"width":...,"height":...}` | The video really started |
+| `{"event":"paused","paused":true}` | Video recording paused or resumed |
 | `{"event":"video","path":...,"seconds":...,"frames":...,"missed":...}` | Saved |
+| `{"event":"scan","kind":"qr"\|"document"\|"none","text":...,"label":...,"bounds":[x,y,w,h]}` | Live QR code or document edge detection |
+| `{"event":"level","angle":0.5,"source":"sensor"\|"visual"}` | Live horizon tilt angle in degrees |
 | `{"event":"light","dark":true}` | Scene crossed the auto-flash threshold |
 | `{"event":"pace",...}` | Frame pacing summary every two seconds when `--timing` is set |
 | `{"event":"error","message":...}` | Plain words to show. With `"stopped":true` it has ended |
@@ -99,5 +107,4 @@ four threads.
 
 ## Not there
 
-Night mode, portrait and sound are not in the app, because nothing behind them exists. The old helper's `qr-scan`
-command is gone with it; nothing used it (`mobile-wifi` has its own).
+Video audio recording is not yet wired into the AVI muxer.

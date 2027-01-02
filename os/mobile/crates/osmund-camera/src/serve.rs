@@ -4,22 +4,27 @@
 //! The loop here only does what the next live picture needs. Photos are developed by `shots`, videos packed by
 //! `film`, each on threads of their own.
 
+use crate::computational::Stabiliser;
 use crate::cores;
 use crate::develop::{self, Look, Meter, Picture};
-use crate::exposure::{self, Auto, Step};
+use crate::exposure::{self, Auto, Exposure, Step};
 use crate::film::Film;
 use crate::fine;
 use crate::fit;
 use crate::frame::FrameFile;
+use crate::level::Horizon;
 use crate::live;
+use crate::panorama::Panorama;
 use crate::png;
 use crate::raw::{Part, Raw};
-use crate::shots::{Darkroom, Places, Shot};
+use crate::scan::{self, Detection};
+use crate::shots::{Darkroom, Extras, Places, Shot};
 use crate::source::{Eye, Kind, Source};
 use crate::sys;
 use crate::torch::Torch;
-use crate::wish::{Ask, Mode, Wish};
+use crate::wish::{Ask, Metering, Mode, Wish};
 use serde_json::{json, Value};
+use std::collections::VecDeque;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, TryRecvError};
@@ -39,6 +44,14 @@ const DARK: f32 = 0.27;
 const ROOM: (u64, u64) = (300 << 20, 120 << 20);
 /// A video's picture is a little nearer than the whole width of the sensor's, so that its pixels are the sensor's own
 const FILM_ZOOM: f32 = 1.05;
+/// Extra crop margin when Electronic Image Stabilisation (EIS) is active
+const EIS_ZOOM: f32 = 1.12;
+/// Ring buffer depth for Motion / Live Photo frames
+const MOTION_KEEP: usize = 12;
+/// Frames stacked in Night mode
+const NIGHT_FRAMES: usize = 5;
+/// Frames stacked in HDR+ mode
+const HDR_FRAMES: usize = 3;
 
 /// What the camera keeps from one frame to the next, and from one start to the next.
 struct Studio {
@@ -57,6 +70,16 @@ struct Studio {
     /// A photo that waits for the flash
     wanted: Option<Option<PathBuf>>,
     pace: Pace,
+    stabiliser: Stabiliser,
+    horizon: Horizon,
+    last_angle: Option<f32>,
+    last_scan: Option<Detection>,
+    scan_misses: u8,
+    /// Recent upright live frames for Motion Photo
+    motion_ring: VecDeque<(usize, usize, Vec<[u8; 4]>)>,
+    /// Scratch upright BGRX buffer for live analysis (QR/document scan, horizon, panorama)
+    live_bgrx: Vec<u8>,
+    live_dim: (usize, usize),
 }
 
 /// How well it keeps up, for whoever asks with --timing.
@@ -126,6 +149,7 @@ pub struct Serve<'a, W: Write> {
     shots: Darkroom,
     taken: u64,
     film: Option<Film>,
+    pano: Option<Panorama>,
     studio: Studio,
 }
 
@@ -233,7 +257,7 @@ pub fn single(eye: &dyn Eye, wish: &Wish) -> Result<(Raw, Meter, (f32, f32)), St
     drop(source);
     let need = last.map_or(1.0, |m| needs(&m, wish.ev));
     let (raw, m, light) = catch(
-        &mut *start_photo(eye, light.0 * light.1 * need)?,
+        &mut *start_photo(eye, light.0 * light.1 * need, wish)?,
         black,
         wish.ev,
         2,
@@ -251,8 +275,23 @@ fn needs(m: &Meter, ev: f32) -> f32 {
     }
 }
 
-fn start_photo<'e>(eye: &'e dyn Eye, total: f32) -> Result<Box<dyn Source + 'e>, String> {
-    let (time, gain) = exposure::by_hand(total);
+fn start_photo<'e>(
+    eye: &'e dyn Eye,
+    total: f32,
+    wish: &Wish,
+) -> Result<Box<dyn Source + 'e>, String> {
+    let (mut time, mut gain) = exposure::by_hand(total);
+    if wish.mode == Mode::Night {
+        // Night mode allows longer handheld exposure up to 1/6s before boosting gain
+        time = (total / 3.0).clamp(1.0 / 30.0, 1.0 / 6.0);
+        gain = (total / time).max(1.0);
+    }
+    if let Some(s) = wish.shutter {
+        time = s;
+    }
+    if let Some(iso) = wish.iso {
+        gain = (iso as f32 / 100.0).max(1.0);
+    }
     eye.start(Kind::Photo, Some((time, gain)), time.max(1.0 / 30.0))
 }
 
@@ -315,6 +354,7 @@ impl<'a, W: Write> Serve<'a, W> {
             shots: Darkroom::open(places),
             taken: 0,
             film: None,
+            pano: None,
             studio: Studio {
                 auto: Auto::default(),
                 balance: None,
@@ -329,6 +369,14 @@ impl<'a, W: Write> Serve<'a, W> {
                 flash: None,
                 wanted: None,
                 pace: Pace::new(),
+                stabiliser: Stabiliser::default(),
+                horizon: Horizon::new(),
+                last_angle: None,
+                last_scan: None,
+                scan_misses: 0,
+                motion_ring: VecDeque::with_capacity(MOTION_KEEP + 1),
+                live_bgrx: Vec::new(),
+                live_dim: (0, 0),
             },
         }
     }
@@ -348,6 +396,7 @@ impl<'a, W: Write> Serve<'a, W> {
         self.studio.auto.look_again();
         self.studio.balance = None;
         self.studio.zoom = self.wish.zoom;
+        self.studio.stabiliser.reset();
         let mut light = None;
         let end = loop {
             let mut source = match eye.start(Kind::Live, light, 1.0 / self.wish.rate() as f32) {
@@ -372,6 +421,7 @@ impl<'a, W: Write> Serve<'a, W> {
         // However it ended, a recording is closed properly and no light stays on
         self.torch.set(false);
         self.studio.flash = None;
+        self.pano = None;
         let closed = self.close_film();
         end.and_then(|n| closed.map(|()| n))
     }
@@ -407,8 +457,31 @@ impl<'a, W: Write> Serve<'a, W> {
             return self.complain("There is too little space left for a video");
         }
         let path = fresh_name(&self.photos, "VID", "avi", SystemTime::now())?;
+        self.studio.stabiliser.reset();
         self.film = Some(Film::start(&path, self.wish.film, self.wish.rate())?);
         self.say(&json!({"event": "recording", "path": path, "width": self.wish.film.0, "height": self.wish.film.1}))
+    }
+
+    fn start_pano(&mut self) -> Result<(), String> {
+        self.pano = Some(Panorama::new());
+        self.say(&json!({"event": "pano", "active": true, "frames": 0, "progress": 0.0, "shift_x": 0.0, "drift_y": 0.0}))
+    }
+
+    fn stop_pano(&mut self) -> Result<(), String> {
+        let Some(pano) = self.pano.take() else {
+            return Ok(());
+        };
+        self.say(&json!({"event": "pano", "active": false, "frames": pano.count()}))?;
+        if pano.is_empty() {
+            return self.complain("Nothing was captured for the panorama");
+        }
+        let since = Instant::now();
+        let (w, h, pixels) = pano.stitch()?;
+        self.taken += 1;
+        let id = self.taken;
+        self.shots
+            .add_panorama(id, w, h, pixels, SystemTime::now(), since)?;
+        self.say(&json!({"event": "shutter", "photo": id, "mode": "panorama", "took_ms": since.elapsed().as_millis() as u64}))
     }
 
     /// Everything that was asked since the last frame. What is only a setting is done here.
@@ -442,18 +515,54 @@ impl<'a, W: Write> Serve<'a, W> {
     /// The part of the sensor's picture that is wanted.
     fn part(&self, size: (usize, usize), turns: u8, zoom: f32) -> Part {
         if self.wish.mode == Mode::Video {
-            return Part::middle(size, turns, (9, 16), zoom * FILM_ZOOM);
+            let base_zoom = if self.wish.eis { EIS_ZOOM } else { FILM_ZOOM };
+            return Part::middle(size, turns, (9, 16), zoom * base_zoom);
         }
         Part::middle(size, turns, self.wish.shape, zoom)
     }
 
     /// The chosen spot, as a place in that part.
     fn spot(&self, part: Part, size: (usize, usize)) -> Option<(f32, f32)> {
+        if self.wish.metering == Metering::Centre && self.wish.spot.is_none() {
+            return Some((0.5, 0.5));
+        }
         let (x, y) = self.wish.spot?;
         Some((
             (x * size.0 as f32 - part.x as f32) / part.width as f32,
             (y * size.1 as f32 - part.y as f32) / part.height as f32,
         ))
+    }
+
+    /// Effective look with user shadow, warmth, HDR+, and manual WB applied.
+    /// `capture` is true for full-resolution photos (where HDR+ tone mapping applies) and false
+    /// for live/video frames so viewfinder pacing stays allocation-free.
+    fn styled_look(
+        &self,
+        base: Look,
+        balance: Option<(f32, f32)>,
+        gain: Option<f32>,
+        capture: bool,
+    ) -> Look {
+        let manual_wb = self.wish.wb.map(develop::kelvin_gains);
+        let hdr = capture
+            && match self.wish.mode {
+                Mode::Photo => self.wish.hdr,
+                Mode::Night => true,
+                _ => false,
+            };
+        let shadow = if self.wish.mode == Mode::Night {
+            (self.wish.shadow + 0.35).clamp(-1.0, 1.0)
+        } else {
+            self.wish.shadow
+        };
+        Look {
+            balance: manual_wb.or(balance),
+            gain,
+            shadow,
+            warmth: self.wish.warmth,
+            hdr,
+            ..base
+        }
     }
 
     /// Takes photos in the sensor's full size: one, and every other one that is asked for before it is back.
@@ -472,44 +581,99 @@ impl<'a, W: Write> Serve<'a, W> {
             Some(m) if !self.wish.locked => needs(&m, ev),
             _ => 1.0,
         };
-        let mut full = start_photo(eye, now.0 * now.1 * need)?;
+        let mut full = start_photo(eye, now.0 * now.1 * need, &self.wish)?;
         let (mut path, mut nth) = (path, 2);
+        let burst_target = match self.wish.mode {
+            Mode::Night => NIGHT_FRAMES,
+            Mode::Photo if self.wish.hdr && self.studio.flash.is_none() => HDR_FRAMES,
+            _ => 1,
+        };
+        let mode_name = match self.wish.mode {
+            Mode::Photo => "photo",
+            Mode::Portrait => "portrait",
+            Mode::Night => "night",
+            Mode::Video => "video",
+            Mode::Panorama => "panorama",
+            Mode::Pro => "pro",
+        };
         loop {
             let since = Instant::now();
             let (raw, _, light) = catch(&mut *full, look.black, ev, nth)?;
             let size = (raw.width, raw.height);
             let part = self.part(size, look.turns, self.studio.zoom);
             let spot = self.spot(part, size);
-            let raw = if (part.width, part.height) == size {
-                raw
-            } else {
-                raw.part(part, Vec::new())
+            let crop = |r: Raw| {
+                if (part.width, part.height) == size {
+                    r
+                } else {
+                    r.part(part, Vec::new())
+                }
             };
+            let raw = crop(raw);
+
+            // Capture additional burst frames for Night mode or HDR+ stacking
+            let mut burst = Vec::new();
+            if burst_target > 1 {
+                if self.wish.mode == Mode::Night {
+                    self.say(&json!({"event": "progress", "mode": "night", "step": 1, "total": burst_target}))?;
+                }
+                for step in 2..=burst_target {
+                    if let Ok(extra) = full.frame() {
+                        burst.push(crop(extra));
+                    }
+                    if self.wish.mode == Mode::Night {
+                        self.say(&json!({"event": "progress", "mode": "night", "step": step, "total": burst_target}))?;
+                    }
+                }
+            }
+
             let m = develop::meter_at(&raw, look.black, spot);
             let lift = match seen {
                 // As bright as it was on the screen
                 Some(live) if self.wish.locked => {
                     (self.studio.lift * live.mean / m.mean.max(0.002)).clamp(1.0, 6.0)
                 }
-                _ => develop::lift(&m, ev, spot.is_some()),
+                _ => {
+                    let base_lift = develop::lift(&m, ev, spot.is_some());
+                    if self.wish.mode == Mode::Night {
+                        (base_lift * 1.35).clamp(1.0, 6.0)
+                    } else {
+                        base_lift
+                    }
+                }
             };
+            let portrait = if self.wish.mode == Mode::Portrait {
+                let focus = spot.unwrap_or((0.5, 0.45));
+                Some((focus, self.wish.aperture))
+            } else {
+                None
+            };
+            let motion = if self.wish.motion && self.wish.mode == Mode::Photo {
+                self.studio.motion_ring.iter().cloned().collect()
+            } else {
+                Vec::new()
+            };
+
             self.taken += 1;
             let id = self.taken;
             self.shots.add(Shot {
                 id,
                 raw,
-                look: Look {
-                    balance: self.studio.balance,
-                    gain: Some(lift),
-                    ..look
-                },
+                look: self.styled_look(look, self.studio.balance, Some(lift), true),
                 meter: m,
                 path: path.take(),
                 when: SystemTime::now(),
                 since,
+                extras: Extras {
+                    mode: mode_name,
+                    burst,
+                    portrait,
+                    save_dng: self.wish.raw_dng,
+                    motion,
+                },
             })?;
             self.say(
-                &json!({"event": "shutter", "photo": id, "seconds_of_light": light.0,
+                &json!({"event": "shutter", "photo": id, "mode": mode_name, "seconds_of_light": light.0,
                              "amplification": light.1, "took_ms": since.elapsed().as_millis() as u64}),
             )?;
             // Pressed again meanwhile: the sensor is still at full size
@@ -520,7 +684,7 @@ impl<'a, W: Write> Serve<'a, W> {
                     other => self.wish.later.push(other),
                 }
             }
-            if !more || self.studio.flash.is_some() {
+            if !more || self.studio.flash.is_some() || burst_target > 1 {
                 break;
             }
             while self.shots.is_full() {
@@ -561,7 +725,29 @@ impl<'a, W: Write> Serve<'a, W> {
     ) -> Result<Look, String> {
         let s = &mut self.studio;
         let flash = s.flash.is_some();
-        if !self.wish.locked || flash {
+        let manual_exp = self.wish.iso.is_some() || self.wish.shutter.is_some();
+        if manual_exp {
+            if let Some((now, limits)) = source.light() {
+                let lines = self
+                    .wish
+                    .shutter
+                    .map(|secs| {
+                        let line_time = (source.now().0 / now.lines.max(1.0)).max(1e-6);
+                        (secs / line_time).clamp(1.0, limits.max_lines)
+                    })
+                    .unwrap_or(now.lines);
+                let gain = self
+                    .wish
+                    .iso
+                    .map(|iso| (iso as f32 / 100.0).clamp(1.0, limits.max_gain))
+                    .unwrap_or(now.gain);
+                let target = Exposure { lines, gain };
+                if (target.lines - now.lines).abs() > 1.0 || (target.gain - now.gain).abs() > 0.05 {
+                    source.expose(target)?;
+                }
+            }
+            s.lift = 1.0;
+        } else if !self.wish.locked || flash {
             let mut known = 1.0;
             if let Some((now, limits)) = source.light() {
                 match s.auto.step(now, &m, self.wish.ev, limits) {
@@ -578,6 +764,8 @@ impl<'a, W: Write> Serve<'a, W> {
                 let was = (s.lift / known).clamp(1.0, 6.0);
                 was + (want - was) * 0.22
             };
+        }
+        if !self.wish.locked || flash {
             // Colours drift to the new balance instead of jumping
             let part = if flash { 0.5 } else { 0.12 };
             let ease = |was: f32, new: f32| was + (new - was) * part;
@@ -587,11 +775,8 @@ impl<'a, W: Write> Serve<'a, W> {
             });
         }
         s.meter = Some(m);
-        Ok(Look {
-            balance: s.balance,
-            gain: Some(s.lift),
-            ..look
-        })
+        let (bal, lift) = (s.balance, s.lift);
+        Ok(self.styled_look(look, bal, Some(lift), false))
     }
 
     /// Makes the live picture and, with a video running, the video's.
@@ -607,24 +792,31 @@ impl<'a, W: Write> Serve<'a, W> {
         // The video's own pixels first: the live picture is made from them
         let mut reel = None;
         if let Some(film) = &self.film {
-            let mut room = film.room();
-            if sharp == film.size {
-                fine::develop(raw, look, m, &mut s.room, &mut room, threads);
-            } else {
-                s.whole.resize(sharp.0 * sharp.1, [0; 4]);
-                fine::develop(raw, look, m, &mut s.room, &mut s.whole, threads);
-                fit::fill(
-                    sharp,
-                    s.whole.as_flattened(),
-                    film.size,
-                    room.as_flattened_mut(),
-                    threads,
-                );
+            if !film.is_paused() {
+                let mut room = film.room();
+                if sharp == film.size {
+                    fine::develop(raw, look, m, &mut s.room, &mut room, threads);
+                } else {
+                    s.whole.resize(sharp.0 * sharp.1, [0; 4]);
+                    fine::develop(raw, look, m, &mut s.room, &mut s.whole, threads);
+                    fit::fill(
+                        sharp,
+                        s.whole.as_flattened(),
+                        film.size,
+                        room.as_flattened_mut(),
+                        threads,
+                    );
+                }
+                reel = Some((film.size, room));
             }
-            reel = Some((film.size, room));
         }
         let (w, h) = live::size(raw, look.turns);
         let new = self.fit.unwrap_or((w, h));
+        let need_analysis = self.pano.is_some()
+            || self.wish.motion
+            || (self.wish.scan && self.count.is_multiple_of(6))
+            || (self.wish.level && self.count.is_multiple_of(4));
+
         if let Some(file) = &mut self.frame {
             file.write(new.0, new.1, |pixels| {
                 if let Some((size, reel)) = &reel {
@@ -643,14 +835,46 @@ impl<'a, W: Write> Serve<'a, W> {
                     }
                     fit::fill(from, s.whole.as_flattened(), new, pixels, threads);
                 }
+                if need_analysis {
+                    s.live_bgrx.clear();
+                    s.live_bgrx.extend_from_slice(pixels);
+                    s.live_dim = new;
+                }
                 if mirror {
                     live::mirror(new.0, pixels);
                 }
             })?;
         } else {
             let p = develop::develop_metered(raw, look, m, self.step);
+            if need_analysis {
+                s.live_bgrx.clear();
+                s.live_bgrx.reserve(p.width * p.height * 4);
+                for rgb in p.rgb.as_chunks::<3>().0 {
+                    s.live_bgrx
+                        .extend_from_slice(&[rgb[2], rgb[1], rgb[0], 255]);
+                }
+                s.live_dim = (p.width, p.height);
+            }
             self.show(&p)?;
         }
+
+        // Motion Photo ring buffer (store compact upright frames when enabled)
+        if self.wish.motion && self.wish.mode == Mode::Photo && !self.studio.live_bgrx.is_empty() {
+            let (lw, lh) = self.studio.live_dim;
+            let pix: Vec<[u8; 4]> = self
+                .studio
+                .live_bgrx
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .map(|c| [c[0], c[1], c[2], 255])
+                .collect();
+            if self.studio.motion_ring.len() >= MOTION_KEEP {
+                self.studio.motion_ring.pop_front();
+            }
+            self.studio.motion_ring.push_back((lw, lh, pix));
+        }
+
         let took = since.elapsed();
         if took > LATE {
             self.studio.late = self.studio.late.saturating_add(1);
@@ -659,6 +883,84 @@ impl<'a, W: Write> Serve<'a, W> {
             film.add(room)?;
         }
         self.count += 1;
+        Ok(())
+    }
+
+    /// Runs live panorama sweep, QR/document scan, and horizon level telemetry on the latest frame.
+    fn analyse_live(&mut self) -> Result<(), String> {
+        let (lw, lh) = self.studio.live_dim;
+        if lw == 0 || lh == 0 || self.studio.live_bgrx.len() < lw * lh * 4 {
+            return Ok(());
+        }
+
+        // 1. Active Panorama sweep tracking
+        if let Some(pano) = &mut self.pano {
+            let prog = pano.push(lw, lh, &self.studio.live_bgrx);
+            self.say(&json!({
+                "event": "pano",
+                "active": true,
+                "frames": prog.frames,
+                "progress": (prog.progress * 100.0).round() / 100.0,
+                "shift_x": (prog.shift_x * 100.0).round() / 100.0,
+                "drift_y": (prog.drift_y * 100.0).round() / 100.0
+            }))?;
+            if prog.full {
+                self.stop_pano()?;
+            }
+            return Ok(());
+        }
+
+        // 2. Live horizon level reading every 4 frames
+        if self.wish.level && self.count.is_multiple_of(4) {
+            let r = self.studio.horizon.update(lw, lh, &self.studio.live_bgrx);
+            let changed = self
+                .studio
+                .last_angle
+                .is_none_or(|prev| (prev - r.angle).abs() >= 0.4);
+            if changed {
+                self.studio.last_angle = Some(r.angle);
+                self.say(&json!({"event": "level", "angle": r.angle, "source": r.source}))?;
+            }
+        }
+
+        // 3. Live QR / Document scanner every 6 frames (not during video recording)
+        if self.wish.scan && self.film.is_none() && self.count.is_multiple_of(6) {
+            let found = scan::inspect(lw, lh, &self.studio.live_bgrx);
+            match found {
+                Some(det) => {
+                    self.studio.scan_misses = 0;
+                    if self.studio.last_scan.as_ref() != Some(&det) {
+                        let ev = match &det {
+                            Detection::Qr { text, bounds } => json!({
+                                "event": "scan",
+                                "kind": "qr",
+                                "text": text,
+                                "label": text,
+                                "bounds": bounds
+                            }),
+                            Detection::Document { bounds } => json!({
+                                "event": "scan",
+                                "kind": "document",
+                                "label": "Document detected",
+                                "bounds": bounds
+                            }),
+                        };
+                        self.studio.last_scan = Some(det);
+                        self.say(&ev)?;
+                    }
+                }
+                None => {
+                    if self.studio.last_scan.is_some() {
+                        self.studio.scan_misses = self.studio.scan_misses.saturating_add(1);
+                        if self.studio.scan_misses >= 3 {
+                            self.studio.last_scan = None;
+                            self.studio.scan_misses = 0;
+                            self.say(&json!({"event": "scan", "kind": "none"}))?;
+                        }
+                    }
+                }
+            }
+        }
         Ok(())
     }
 
@@ -681,16 +983,57 @@ impl<'a, W: Write> Serve<'a, W> {
                     (Ask::Quit, _) => return Ok(Stop::End(Next::Quit)),
                     (Ask::Lens(name), false) => return Ok(Stop::End(Next::Lens(name))),
                     (Ask::Lens(_), true) => self.complain("Stop the video first")?,
-                    (Ask::Photo(path), _) => photo = photo.or(Some(path)),
+                    (Ask::PanoStart, false) => {
+                        if self.pano.is_none() {
+                            self.start_pano()?;
+                        }
+                    }
+                    (Ask::PanoStop, false) => {
+                        if self.pano.is_some() {
+                            self.stop_pano()?;
+                        }
+                    }
+                    (Ask::Photo(path), _) => {
+                        if self.wish.mode == Mode::Panorama && self.film.is_none() {
+                            if self.pano.is_some() {
+                                self.stop_pano()?;
+                            } else {
+                                self.start_pano()?;
+                            }
+                        } else {
+                            photo = photo.or(Some(path));
+                        }
+                    }
                     (Ask::Record, false) => self.open_film()?,
+                    (Ask::Pause, true) => {
+                        if let Some(film) = &mut self.film {
+                            film.pause();
+                            self.say(&json!({"event": "paused", "paused": true}))?;
+                        }
+                    }
+                    (Ask::Resume, true) => {
+                        if let Some(film) = &mut self.film {
+                            film.resume();
+                            self.say(&json!({"event": "paused", "paused": false}))?;
+                        }
+                    }
                     (Ask::Stop, true) => self.close_film()?,
-                    (Ask::Record, true) | (Ask::Stop, false) => {}
+                    (Ask::Stop, false) => {
+                        if self.pano.is_some() {
+                            self.stop_pano()?;
+                        }
+                    }
+                    (Ask::Record, true)
+                    | (Ask::Pause, false)
+                    | (Ask::Resume, false)
+                    | (Ask::PanoStart, true)
+                    | (Ask::PanoStop, true) => {}
                 }
             }
             while let Some(v) = self.shots.news() {
                 self.say(&v)?;
             }
-            if self.film.is_none() {
+            if self.film.is_none() && self.pano.is_none() {
                 if let Some(path) = photo.take() {
                     if !self.wish.wants_flash(self.studio.dark) || !self.torch.there {
                         return Ok(Stop::Photo(path));
@@ -707,7 +1050,7 @@ impl<'a, W: Write> Serve<'a, W> {
                 }
             }
             if self.studio.flash.is_none() {
-                let on = self.wish.torch && self.wish.mode == Mode::Video;
+                let on = self.wish.wants_torch();
                 if on != self.torch.is_on() {
                     self.torch.set(on);
                 }
@@ -726,7 +1069,11 @@ impl<'a, W: Write> Serve<'a, W> {
             } else {
                 was * (want / was).powf(0.4)
             };
-            let part = self.part(size, look.turns, self.studio.zoom);
+            let mut part = self.part(size, look.turns, self.studio.zoom);
+            // Real-time Electronic Image Stabilisation (EIS) during video mode
+            if self.wish.mode == Mode::Video && self.wish.eis {
+                part = self.studio.stabiliser.stabilise(&raw, look.black, part);
+            }
             if let Some(at) = self.wish.touched.take() {
                 let (x, y) = on_sensor(at, look.turns, mirror);
                 self.wish.spot = Some((
@@ -750,6 +1097,7 @@ impl<'a, W: Write> Serve<'a, W> {
                     self.say(&json!({"event": "live", "path": path, "after_ms": ms}))?;
                 }
             }
+            self.analyse_live()?;
 
             if let (Some(path), true) = (photo, self.film.is_some()) {
                 // A photo out of a running video has the video's pixels: the video goes on
@@ -765,6 +1113,10 @@ impl<'a, W: Write> Serve<'a, W> {
                         path,
                         when: SystemTime::now(),
                         since,
+                        extras: Extras {
+                            mode: "video",
+                            ..Extras::default()
+                        },
                     })?;
                     self.say(&json!({"event": "shutter", "photo": self.taken, "took_ms": 0}))?;
                 }

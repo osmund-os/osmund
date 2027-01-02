@@ -2,6 +2,7 @@
 
 use crate::cores;
 use crate::raw::{Bayer, Raw};
+use std::borrow::Cow;
 
 /// Interleaved 8-bit RGB.
 #[derive(Clone, Debug)]
@@ -23,6 +24,12 @@ pub struct Look {
     pub corners: f32,
     /// Clockwise quarter turns
     pub turns: u8,
+    /// Shadow lift/crush (-1.0 ..= 1.0, 0.0 neutral)
+    pub shadow: f32,
+    /// Warmth/white-balance tint (-1.0 cool ..= 1.0 warm, 0.0 neutral)
+    pub warmth: f32,
+    /// HDR+ highlight roll-off and local shadow recovery
+    pub hdr: bool,
 }
 
 impl Default for Look {
@@ -33,8 +40,39 @@ impl Default for Look {
             gain: None,
             corners: 0.0,
             turns: 0,
+            shadow: 0.0,
+            warmth: 0.0,
+            hdr: false,
         }
     }
+}
+
+/// Converts a colour temperature in Kelvin (2500 ..= 10000) to approximate `(red_gain, blue_gain)`
+/// multipliers relative to green (1.0), centred around neutral daylight (~5500K).
+pub fn kelvin_gains(kelvin: f32) -> (f32, f32) {
+    let t = kelvin.clamp(2500.0, 10000.0) / 100.0;
+    let r = if t <= 66.0 {
+        1.0
+    } else {
+        (1.292_936 * (t - 60.0).powf(-0.133_205)).clamp(0.4, 2.5)
+    };
+    let g = if t <= 66.0 {
+        (0.390_081 * t.ln() - 0.631_841).clamp(0.3, 2.5)
+    } else {
+        (1.129_891 * (t - 60.0).powf(-0.075_515)).clamp(0.3, 2.5)
+    };
+    let b = if t >= 66.0 {
+        1.0
+    } else if t <= 19.0 {
+        0.25
+    } else {
+        (0.543_207 * (t - 10.0).ln() - 1.196_254).clamp(0.25, 2.5)
+    };
+    // Invert illuminant colour so a warm tungsten scene (3200K) gets cooler gains and a cool shade
+    // scene (7500K) gets warmer gains, normalised to green = 1.0.
+    let rg = (g / r.max(0.1)).clamp(0.5, 4.0);
+    let bg = (g / b.max(0.1)).clamp(0.5, 4.0);
+    (rg, bg)
 }
 
 /// What a frame looks like, for the exposure and the balance.
@@ -158,7 +196,7 @@ pub(crate) struct Recipe {
     pub scale: f32,
     pub gains: [f32; 3],
     pub corners: f32,
-    pub tone: &'static [u8; 4096],
+    pub tone: Cow<'static, [u8; 4096]>,
 }
 
 /// From straight-line light to what a screen wants.
@@ -179,18 +217,52 @@ fn tone() -> &'static [u8; 4096] {
     })
 }
 
+/// Builds a tone LUT with shadow adjustment (`-1.0 ..= 1.0`) and/or HDR+ highlight compression.
+fn custom_tone(shadow: f32, hdr: bool) -> [u8; 4096] {
+    std::array::from_fn(|i| {
+        let mut v = i as f32 / 4095.0;
+        if hdr {
+            // Filmic highlight roll-off + gentle deep-shadow lift for wider perceived dynamic range
+            v = (v * (1.0 + 0.35 * (1.0 - v).powi(2))) / (1.0 + 0.25 * v);
+        }
+        let mut s = if v <= 0.003_130_8 {
+            v * 12.92
+        } else {
+            1.055 * v.powf(1.0 / 2.4) - 0.055
+        };
+        if shadow.abs() > 0.005 {
+            // Smooth shadow-only lift/crush (peaks around dark midtones, leaves highlights untouched)
+            let mask = (1.0 - s).powi(2) * (1.0 - (1.0 - s).powi(3));
+            s = (s + shadow * 0.42 * mask).clamp(0.0, 1.0);
+        }
+        let contrast = if hdr { 0.13 } else { 0.10 };
+        let s = (s + contrast * (s - 0.5) * (1.0 - (2.0 * s - 1.0).powi(2))).clamp(0.0, 1.0);
+        (s * 255.0 + 0.5) as u8
+    })
+}
+
 impl Recipe {
     pub fn new(m: &Meter, look: &Look) -> Self {
-        let (r, b) = look.balance.unwrap_or((m.red_gain, m.blue_gain));
+        let (mut r, mut b) = look.balance.unwrap_or((m.red_gain, m.blue_gain));
+        if look.warmth.abs() > 0.005 {
+            let w = look.warmth.clamp(-1.0, 1.0);
+            r = (r * (1.0 + 0.22 * w)).clamp(0.4, 4.5);
+            b = (b * (1.0 - 0.22 * w)).clamp(0.4, 4.5);
+        }
         // Every gain at least 1, so a sample at the top of its range comes out white, not tinted
         let low = r.min(b).min(1.0);
         let lift = look.gain.unwrap_or_else(|| lift(m, 0.0, false));
+        let lut = if look.shadow.abs() > 0.005 || look.hdr {
+            Cow::Owned(custom_tone(look.shadow.clamp(-1.0, 1.0), look.hdr))
+        } else {
+            Cow::Borrowed(tone())
+        };
         Self {
             black: f32::from(look.black),
             scale: 1.0 / (WHITE - f32::from(look.black)),
             gains: [r / low * lift, lift / low, b / low * lift],
             corners: look.corners,
-            tone: tone(),
+            tone: lut,
         }
     }
 
