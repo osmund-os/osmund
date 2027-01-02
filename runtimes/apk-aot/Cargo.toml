@@ -4,6 +4,7 @@ members = [
     "crates/pkg",
     "crates/dex",
     "crates/jni",
+    "crates/host",
     "crates/ui",
     "crates/cli",
 ]

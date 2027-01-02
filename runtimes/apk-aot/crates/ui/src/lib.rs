@@ -10,8 +10,8 @@
 use osmund_abi_core::{
     request_validated_file_dialog, AppPackageKind, BgraImage, DamageRect, DamageRegion,
     FileDialogRequest, FileDialogResponse, FileFilter, FleaDialogBackend, FramePresentation,
-    InputEvent, PointerButton, PresentationBackend, SandboxBackend, SandboxProfile,
-    SurfaceBackend, SurfaceSpec, TouchPhase, VulkanSurfaceBridge,
+    InputEvent, KeyState, PointerButton, PresentationBackend, SandboxBackend, SandboxProfile,
+    SoftKeyboardBackend, SurfaceBackend, SurfaceSpec, TouchPhase, VulkanSurfaceBridge,
 };
 use osmund_apk_pkg::{AxmlAttrValue, AxmlNode, ResourceTable};
 
@@ -119,6 +119,26 @@ fn inflate_axml_node(node: &AxmlNode, resources: &ResourceTable, next_id: &mut u
             btn.bg_color = resolve_bg(node.attr("background"), btn.bg_color);
             btn
         }
+        "EditText" => {
+            let hint = resolve_text(node.attr("hint"));
+            let text = resolve_text(node.attr("text"));
+            let mut et = ViewNode::edit_text(id, hint, 44);
+            if !text.is_empty() {
+                if let ViewKind::EditText { text: ref mut t, .. } = et.kind {
+                    *t = text;
+                }
+            }
+            et
+        }
+        "CheckBox" => {
+            let label = resolve_text(node.attr("text"));
+            let checked = matches!(node.attr("checked"), Some(AxmlAttrValue::Int(v)) if *v != 0);
+            ViewNode::checkbox(id, label, checked, 36)
+        }
+        "ScrollView" => ViewNode::scroll_view(
+            id,
+            resolve_bg(node.attr("background"), BgraColor::rgba(1, 33, 105, 255)),
+        ),
         "SurfaceView" => ViewNode::surface_view(id, 240, None),
         _ => ViewNode::linear_layout(
             id,
@@ -153,8 +173,11 @@ impl Rect {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ViewKind {
     LinearLayout { orientation: Orientation, gap_px: u32 },
+    ScrollView { scroll_y_px: i32 },
     TextView { text: String },
     Button { label: String, pressed: bool },
+    EditText { text: String, hint: String, focused: bool },
+    CheckBox { label: String, checked: bool },
     SurfaceView { vk_surface_handle: Option<u64> },
 }
 
@@ -259,6 +282,73 @@ impl ViewNode {
         }
     }
 
+    pub fn edit_text(id: u32, hint: impl Into<String>, height: u32) -> Self {
+        Self {
+            id,
+            tag: "EditText".into(),
+            kind: ViewKind::EditText {
+                text: String::new(),
+                hint: hint.into(),
+                focused: false,
+            },
+            bg_color: BgraColor::rgba(18, 42, 88, 255),
+            fg_color: BgraColor::rgba(255, 255, 255, 255),
+            padding_px: 10,
+            preferred_width: 240,
+            preferred_height: height,
+            bounds: Rect {
+                x: 0,
+                y: 0,
+                width: 0,
+                height: 0,
+            },
+            children: Vec::new(),
+        }
+    }
+
+    pub fn checkbox(id: u32, label: impl Into<String>, checked: bool, height: u32) -> Self {
+        Self {
+            id,
+            tag: "CheckBox".into(),
+            kind: ViewKind::CheckBox {
+                label: label.into(),
+                checked,
+            },
+            bg_color: BgraColor::rgba(12, 30, 66, 255),
+            fg_color: BgraColor::rgba(245, 247, 250, 255),
+            padding_px: 8,
+            preferred_width: 220,
+            preferred_height: height,
+            bounds: Rect {
+                x: 0,
+                y: 0,
+                width: 0,
+                height: 0,
+            },
+            children: Vec::new(),
+        }
+    }
+
+    pub fn scroll_view(id: u32, bg_color: BgraColor) -> Self {
+        Self {
+            id,
+            tag: "ScrollView".into(),
+            kind: ViewKind::ScrollView { scroll_y_px: 0 },
+            bg_color,
+            fg_color: BgraColor::rgba(245, 247, 250, 255),
+            padding_px: 0,
+            preferred_width: 0,
+            preferred_height: 0,
+            bounds: Rect {
+                x: 0,
+                y: 0,
+                width: 0,
+                height: 0,
+            },
+            children: Vec::new(),
+        }
+    }
+
     /// Looks up a child (or self) by Android view ID (`findViewById`).
     pub fn find_view_by_id_mut(&mut self, target_id: u32) -> Option<&mut ViewNode> {
         if self.id == target_id {
@@ -275,51 +365,70 @@ impl ViewNode {
     /// Recursively measures and lays out this node and all children within `bounds`.
     pub fn layout(&mut self, bounds: Rect) {
         self.bounds = bounds;
-        if let ViewKind::LinearLayout {
-            orientation,
-            gap_px,
-        } = self.kind
-        {
-            let pad = self.padding_px as i32;
-            let inner_x = bounds.x + pad;
-            let inner_y = bounds.y + pad;
-            let inner_w = bounds.width.saturating_sub(self.padding_px * 2);
-            let inner_h = bounds.height.saturating_sub(self.padding_px * 2);
-            let mut cursor_x = inner_x;
-            let mut cursor_y = inner_y;
+        match self.kind {
+            ViewKind::LinearLayout {
+                orientation,
+                gap_px,
+            } => {
+                let pad = self.padding_px as i32;
+                let inner_x = bounds.x + pad;
+                let inner_y = bounds.y + pad;
+                let inner_w = bounds.width.saturating_sub(self.padding_px * 2);
+                let inner_h = bounds.height.saturating_sub(self.padding_px * 2);
+                let mut cursor_x = inner_x;
+                let mut cursor_y = inner_y;
 
-            for child in &mut self.children {
-                match orientation {
-                    Orientation::Vertical => {
-                        let ch = if child.preferred_height > 0 {
-                            child.preferred_height
-                        } else {
-                            48
-                        };
-                        child.layout(Rect {
-                            x: inner_x,
-                            y: cursor_y,
-                            width: inner_w,
-                            height: ch,
-                        });
-                        cursor_y += (ch + gap_px) as i32;
-                    }
-                    Orientation::Horizontal => {
-                        let cw = if child.preferred_width > 0 {
-                            child.preferred_width
-                        } else {
-                            120
-                        };
-                        child.layout(Rect {
-                            x: cursor_x,
-                            y: inner_y,
-                            width: cw,
-                            height: inner_h,
-                        });
-                        cursor_x += (cw + gap_px) as i32;
+                for child in &mut self.children {
+                    match orientation {
+                        Orientation::Vertical => {
+                            let ch = if child.preferred_height > 0 {
+                                child.preferred_height
+                            } else {
+                                48
+                            };
+                            child.layout(Rect {
+                                x: inner_x,
+                                y: cursor_y,
+                                width: inner_w,
+                                height: ch,
+                            });
+                            cursor_y += (ch + gap_px) as i32;
+                        }
+                        Orientation::Horizontal => {
+                            let cw = if child.preferred_width > 0 {
+                                child.preferred_width
+                            } else {
+                                120
+                            };
+                            child.layout(Rect {
+                                x: cursor_x,
+                                y: inner_y,
+                                width: cw,
+                                height: inner_h,
+                            });
+                            cursor_x += (cw + gap_px) as i32;
+                        }
                     }
                 }
             }
+            ViewKind::ScrollView { scroll_y_px } => {
+                let mut cursor_y = bounds.y - scroll_y_px;
+                for child in &mut self.children {
+                    let ch = if child.preferred_height > 0 {
+                        child.preferred_height
+                    } else {
+                        bounds.height
+                    };
+                    child.layout(Rect {
+                        x: bounds.x,
+                        y: cursor_y,
+                        width: bounds.width,
+                        height: ch,
+                    });
+                    cursor_y += ch as i32;
+                }
+            }
+            _ => {}
         }
     }
 }
@@ -328,6 +437,10 @@ impl ViewNode {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AndroidUiAction {
     ButtonClicked { view_id: u32, tag: String },
+    CheckBoxToggled { view_id: u32, checked: bool },
+    EditTextFocused { view_id: u32 },
+    EditTextChanged { view_id: u32, text: String },
+    EditTextSubmitted { view_id: u32, text: String },
     KeyPressed { scancode: u32 },
     CloseRequested,
 }
@@ -416,7 +529,23 @@ impl AndroidActivitySurface {
         self.root = root;
     }
 
-    /// Dispatches a unified `osmund-abi-core::InputEvent` (touch, pointer, key, resize).
+    /// Dispatches a unified `osmund-abi-core::InputEvent` (touch, pointer, scroll, key, resize),
+    /// coordinating soft-keyboard visibility when `EditText` focus changes.
+    pub fn dispatch_input_with_keyboard<K: SoftKeyboardBackend>(
+        &mut self,
+        event: InputEvent,
+        keyboard: &mut K,
+    ) -> Option<AndroidUiAction> {
+        let action = self.dispatch_input(event);
+        if matches!(action, Some(AndroidUiAction::EditTextFocused { .. })) {
+            let _ = keyboard.show_keyboard(self.surface_handle);
+        } else if matches!(action, Some(AndroidUiAction::EditTextSubmitted { .. })) {
+            let _ = keyboard.hide_keyboard();
+        }
+        action
+    }
+
+    /// Dispatches a unified `osmund-abi-core::InputEvent` (touch, pointer, scroll, key, resize).
     pub fn dispatch_input(&mut self, event: InputEvent) -> Option<AndroidUiAction> {
         match event {
             InputEvent::PointerMove { x_px, y_px } => {
@@ -428,19 +557,44 @@ impl AndroidActivitySurface {
                 pressed,
             } => {
                 let (x, y) = self.last_pointer;
-                hit_test_button(&mut self.root, x, y, pressed)
+                if !pressed {
+                    clear_edit_focus(&mut self.root);
+                }
+                hit_test_interactive(&mut self.root, x, y, pressed)
             }
             InputEvent::Touch(t) => {
                 let x = t.x_milli / 1000;
                 let y = t.y_milli / 1000;
                 self.last_pointer = (x, y);
                 match t.phase {
-                    TouchPhase::Began => hit_test_button(&mut self.root, x, y, true),
-                    TouchPhase::Ended => hit_test_button(&mut self.root, x, y, false),
+                    TouchPhase::Began => hit_test_interactive(&mut self.root, x, y, true),
+                    TouchPhase::Ended => {
+                        clear_edit_focus(&mut self.root);
+                        hit_test_interactive(&mut self.root, x, y, false)
+                    }
                     TouchPhase::Moved | TouchPhase::Cancelled => None,
                 }
             }
-            InputEvent::Key { scancode, .. } => Some(AndroidUiAction::KeyPressed { scancode }),
+            InputEvent::Scroll { dy_milli, .. } => {
+                apply_scroll(&mut self.root, dy_milli / 1000);
+                self.root.layout(Rect {
+                    x: 0,
+                    y: 0,
+                    width: self.spec.width,
+                    height: self.spec.height,
+                });
+                None
+            }
+            InputEvent::Key {
+                scancode,
+                state: KeyState::Pressed | KeyState::Repeat,
+            } => {
+                if let Some(action) = dispatch_key_to_focused_edit(&mut self.root, scancode) {
+                    return Some(action);
+                }
+                Some(AndroidUiAction::KeyPressed { scancode })
+            }
+            InputEvent::Key { .. } => None,
             InputEvent::Resize { width, height } if width > 0 && height > 0 => {
                 self.spec.width = width;
                 self.spec.height = height;
@@ -515,31 +669,101 @@ impl AndroidActivitySurface {
     }
 }
 
-fn hit_test_button(
+fn clear_edit_focus(node: &mut ViewNode) {
+    if let ViewKind::EditText { focused, .. } = &mut node.kind {
+        *focused = false;
+    }
+    for child in &mut node.children {
+        clear_edit_focus(child);
+    }
+}
+
+fn apply_scroll(node: &mut ViewNode, delta_y: i32) {
+    if let ViewKind::ScrollView { scroll_y_px } = &mut node.kind {
+        *scroll_y_px = (*scroll_y_px + delta_y).max(0);
+    }
+    for child in &mut node.children {
+        apply_scroll(child, delta_y);
+    }
+}
+
+fn dispatch_key_to_focused_edit(node: &mut ViewNode, scancode: u32) -> Option<AndroidUiAction> {
+    if let ViewKind::EditText {
+        text,
+        focused: true,
+        ..
+    } = &mut node.kind
+    {
+        match scancode {
+            14 => {
+                text.pop();
+                return Some(AndroidUiAction::EditTextChanged {
+                    view_id: node.id,
+                    text: text.clone(),
+                });
+            }
+            28 => {
+                return Some(AndroidUiAction::EditTextSubmitted {
+                    view_id: node.id,
+                    text: text.clone(),
+                });
+            }
+            32..=126 => {
+                text.push((scancode as u8) as char);
+                return Some(AndroidUiAction::EditTextChanged {
+                    view_id: node.id,
+                    text: text.clone(),
+                });
+            }
+            _ => {}
+        }
+    }
+    for child in &mut node.children {
+        if let Some(action) = dispatch_key_to_focused_edit(child, scancode) {
+            return Some(action);
+        }
+    }
+    None
+}
+
+fn hit_test_interactive(
     node: &mut ViewNode,
     x: i32,
     y: i32,
     pressed: bool,
 ) -> Option<AndroidUiAction> {
     for child in node.children.iter_mut().rev() {
-        if let Some(action) = hit_test_button(child, x, y, pressed) {
+        if let Some(action) = hit_test_interactive(child, x, y, pressed) {
             return Some(action);
         }
     }
     if node.bounds.contains(x, y) {
-        if let ViewKind::Button {
-            pressed: ref mut state,
-            ..
-        } = node.kind
-        {
-            let was_pressed = *state;
-            *state = pressed;
-            if was_pressed && !pressed {
-                return Some(AndroidUiAction::ButtonClicked {
+        match &mut node.kind {
+            ViewKind::Button {
+                pressed: ref mut state,
+                ..
+            } => {
+                let was_pressed = *state;
+                *state = pressed;
+                if was_pressed && !pressed {
+                    return Some(AndroidUiAction::ButtonClicked {
+                        view_id: node.id,
+                        tag: node.tag.clone(),
+                    });
+                }
+            }
+            ViewKind::CheckBox { checked, .. } if !pressed => {
+                *checked = !*checked;
+                return Some(AndroidUiAction::CheckBoxToggled {
                     view_id: node.id,
-                    tag: node.tag.clone(),
+                    checked: *checked,
                 });
             }
+            ViewKind::EditText { focused, .. } if !pressed => {
+                *focused = true;
+                return Some(AndroidUiAction::EditTextFocused { view_id: node.id });
+            }
+            _ => {}
         }
     }
     None
@@ -577,7 +801,60 @@ fn rasterize_view(node: &ViewNode, pixels: &mut [u8], fb_w: u32, fb_h: u32) {
                 node.fg_color,
             );
         }
-        ViewKind::LinearLayout { .. } | ViewKind::SurfaceView { .. } => {}
+        ViewKind::EditText { text, hint, focused } => {
+            let border_color = if *focused {
+                BgraColor::rgba(200, 16, 46, 255)
+            } else {
+                BgraColor::rgba(120, 140, 170, 255)
+            };
+            // Bottom accent bar
+            fill_rect(
+                pixels,
+                fb_w,
+                fb_h,
+                Rect {
+                    x: node.bounds.x,
+                    y: node.bounds.y + node.bounds.height.saturating_sub(2) as i32,
+                    width: node.bounds.width,
+                    height: 2,
+                },
+                border_color,
+            );
+            let shown = if text.is_empty() { hint } else { text };
+            draw_text_5x7(
+                pixels,
+                fb_w,
+                fb_h,
+                node.bounds.x + node.padding_px as i32,
+                node.bounds.y + node.padding_px as i32,
+                shown,
+                node.fg_color,
+            );
+        }
+        ViewKind::CheckBox { label, checked } => {
+            let box_rect = Rect {
+                x: node.bounds.x + node.padding_px as i32,
+                y: node.bounds.y + node.padding_px as i32,
+                width: 16,
+                height: 16,
+            };
+            let box_color = if *checked {
+                BgraColor::rgba(200, 16, 46, 255)
+            } else {
+                BgraColor::rgba(60, 80, 120, 255)
+            };
+            fill_rect(pixels, fb_w, fb_h, box_rect, box_color);
+            draw_text_5x7(
+                pixels,
+                fb_w,
+                fb_h,
+                box_rect.x + 24,
+                box_rect.y + 4,
+                label,
+                node.fg_color,
+            );
+        }
+        ViewKind::LinearLayout { .. } | ViewKind::ScrollView { .. } | ViewKind::SurfaceView { .. } => {}
     }
 
     for child in &node.children {

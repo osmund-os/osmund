@@ -6,15 +6,18 @@ use std::env;
 use std::fs;
 use std::process::ExitCode;
 
-use osmund_abi_core::{AppPackageKind, GuestArch, HostPlatform};
+use osmund_abi_core::{AppPackageKind, GuestArch, HostPlatform, SurfaceSpec};
 use osmund_apk_dex::{build_dex_v039, DexClassLoader, DexFile, DexValue, DexVm};
+use osmund_apk_host::{encode_bgra_as_bmp, OsmundApkHost};
 use osmund_apk_jni::JniEnv;
 use osmund_apk_pkg::{
     build_minimal_elf64_so, build_stored_zip, build_synthetic_arsc, encode_axml_tree,
     encode_synthetic_axml_manifest, extract_all_dex, inspect_apk, parse_axml_tree, AxmlAttrValue,
     AxmlNode, Elf64SharedLib, ResourceTable, ZipArchive,
 };
-use osmund_apk_ui::{inflate_axml_layout, Rect, ViewKind};
+use osmund_apk_ui::{
+    inflate_axml_layout, ActivityLifecycleState, AndroidActivitySurface, Rect, ViewKind,
+};
 
 fn main() -> ExitCode {
     let args: Vec<String> = env::args().collect();
@@ -70,6 +73,22 @@ fn main() -> ExitCode {
                 }
             }
         }
+        Some("render-bmp") => {
+            let (Some(apk_path), Some(out_bmp)) = (args.get(2), args.get(3)) else {
+                eprintln!("usage: osmund-apk-aot render-bmp <app.apk> <out.bmp>");
+                return ExitCode::from(2);
+            };
+            match render_apk_to_bmp(apk_path, out_bmp) {
+                Ok((w, h, bytes)) => {
+                    println!("osmund-apk-aot render-bmp OK: {w}x{h} ({bytes} bytes) -> {out_bmp}");
+                    ExitCode::SUCCESS
+                }
+                Err(e) => {
+                    eprintln!("render-bmp failed: {e}");
+                    ExitCode::FAILURE
+                }
+            }
+        }
         Some("self-test") => match run_end_to_end_self_test() {
             Ok(result) => {
                 println!("osmund-apk-aot self-test OK: dex_result={result}");
@@ -85,6 +104,44 @@ fn main() -> ExitCode {
             ExitCode::from(2)
         }
     }
+}
+
+fn render_apk_to_bmp(apk_path: &str, out_bmp: &str) -> Result<(u32, u32, usize), String> {
+    let apk_bytes = fs::read(apk_path).map_err(|e| format!("failed to read '{apk_path}': {e}"))?;
+    let info = inspect_apk(&apk_bytes)?;
+    let archive = ZipArchive::parse(&apk_bytes)?;
+    let res_table = match archive.read_entry("resources.arsc", 16 * 1024 * 1024) {
+        Ok(b) => ResourceTable::parse(&b)?,
+        Err(_) => ResourceTable::empty(),
+    };
+    let layout_bytes = archive.read_entry("res/layout/activity_main.xml", 4 * 1024 * 1024)?;
+    let layout_tree = parse_axml_tree(&layout_bytes)?;
+    let root = inflate_axml_layout(&layout_tree, &res_table);
+
+    let mut host = OsmundApkHost::new();
+    let spec = SurfaceSpec {
+        width: 360,
+        height: 640,
+        hidpi_scale_milli: 2000,
+    };
+    let storage = std::env::temp_dir()
+        .join("osmund-apk-render")
+        .to_string_lossy()
+        .into_owned();
+    let mut activity = AndroidActivitySurface::open(
+        info.manifest.package_name,
+        storage,
+        spec,
+        root,
+        &host,
+        &host,
+        &host,
+    )?;
+    activity.transition_lifecycle(ActivityLifecycleState::Resumed);
+    let img = activity.render_and_present(&mut host)?;
+    let bmp = encode_bgra_as_bmp(&img);
+    fs::write(out_bmp, &bmp).map_err(|e| format!("failed to write '{out_bmp}': {e}"))?;
+    Ok((img.width, img.height, bmp.len()))
 }
 
 fn run_apk_method(path: &str, class_desc: &str, method_name: &str) -> Result<DexValue, String> {
