@@ -1068,7 +1068,7 @@ ShellRoot {
         PhoneClockRing { anchors.fill: parent; alarms: root.alarms; timeText: root.timeText }
     }
 
-    // Lock screen, and the dark screen the power button leaves. Black pixels on OLED are off.
+    // Lock screen, and the OLED-black Always-On Display (AOD) when the screen is off.
     PanelWindow {
         visible: root.locked || root.dark
         anchors { top: true; bottom: true; left: true; right: true }
@@ -1077,10 +1077,11 @@ ShellRoot {
         WlrLayershell.namespace: "osmund-phone-lock"
         WlrLayershell.layer: WlrLayer.Overlay
         WlrLayershell.keyboardFocus: WlrKeyboardFocus.Exclusive
+        // lint-ok: OLED black keeps off pixels unlit on Always-On Display
         color: "#000000"
         PhoneLock {
-            anchors.fill: parent
             id: lockPanel
+            anchors.fill: parent
             visible: root.locked && !root.dark
             onUnlocked: { root.locked = false; if (lockPanel.after !== "") { root.openApp(lockPanel.after); lockPanel.after = ""; } }
             nextAlarm: root.nextAlarm
@@ -1110,7 +1111,35 @@ ShellRoot {
         PhoneCall { id: lockCall; anchors.fill: parent; visible: root.locked && root.callShown; comms: root.comms }
         // An alarm too: it can be snoozed or stopped here, and nothing else
         PhoneClockRing { anchors.fill: parent; visible: root.locked && root.ringShown; alarms: root.alarms; timeText: root.timeText }
-        MouseArea { anchors.fill: parent; visible: root.dark; enabled: root.dark }
+        // Always-On Display (AOD): dimmed time + under-display fingerprint target on pure black
+        Item {
+            id: aodLayer
+            objectName: "aod-layer"
+            anchors.fill: parent
+            visible: root.dark && root.locked
+            Text {
+                anchors.horizontalCenter: parent.horizontalCenter
+                y: Math.round(parent.height * 0.20)
+                text: root.timeText
+                color: Theme.alpha(Theme.c.fg, 0.55)
+                font.family: Theme.font
+                font.pixelSize: 64
+                font.weight: Font.Light
+            }
+            FingerprintIcon {
+                objectName: "aod-finger-target"
+                readonly property var s: lockPanel.sensor
+                readonly property real across: s ? aodLayer.width / s.w : 1
+                readonly property real down: s ? aodLayer.height / s.h : 1
+                visible: lockPanel.aodFingerReady
+                stateMode: "aod"
+                sensorRadius: s ? Math.round(s.r * across) : 34
+                x: s ? Math.round(s.x * across) - sensorRadius : (aodLayer.width - width) / 2
+                y: s ? Math.round(s.y * down) - sensorRadius : aodLayer.height - 200
+            }
+            MouseArea { anchors.fill: parent; enabled: aodLayer.visible }
+        }
+        MouseArea { anchors.fill: parent; visible: root.dark && !root.locked; enabled: root.dark && !root.locked }
     }
 
     // In-call proximity blanking: darkens the screen and swallows all cheek/ear touches while held to the ear.

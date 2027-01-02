@@ -1,0 +1,27 @@
+# The two programs that run beside Google's fingerprint service on the Pixel 6 Pro. They are Android
+# programs, so they speak C to Android's libraries and need unsafe code. That is why they are kept apart
+# from os/mobile/crates, where it is forbidden. build.sh builds them.
+[package]
+name = "osmund-fingerprint-android"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+publish = false
+
+[lib]
+name = "standins"
+path = "src/standins.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[bin]]
+name = "fp-bridge"
+path = "src/bridge.rs"
+test = false
+
+[profile.release]
+panic = "abort"
+opt-level = "s"
+lto = true
+
+[workspace]

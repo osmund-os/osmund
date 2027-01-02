@@ -81,6 +81,31 @@ def test_joined_network_is_marked():
     assert [(n["ssid"], n["active"]) for n in nets] == [("Home", True), ("Other", False)], nets
 
 
+def test_haptics_helper():
+    haptics = load("phone-haptics")
+    eff = haptics.pack_rumble_effect(30, 0x6000, 0x8000)
+    assert len(eff) == 48, f"expected 48-byte ff_effect, got {len(eff)}"
+    ev = haptics.pack_play_event(0, 1)
+    assert len(ev) == 24, f"expected 24-byte input_event, got {len(ev)}"
+    with tempfile.TemporaryDirectory() as tmp:
+        assert haptics.find_vibrator(pathlib.Path(tmp), pathlib.Path(tmp)) is None
+        assert haptics.play_pattern("reject", dev_path=pathlib.Path(tmp) / "missing") is False
+
+
+def test_fingerprint_never_starts_by_itself():
+    """Its first start writes storage that can never be put back, so only the owner turns it on."""
+    units = OVERLAY / "etc/systemd/system"
+    assert not [p for p in units.rglob("*.wants/*") if "finger" in p.name]
+    assert "ConditionPathExists=/var/lib/osmund/fingerprint/record\n" in (units / "osmund-fingerprint.service").read_text()
+    image = (ROOT / "image/build-osmund-mobile-os.sh").read_text()
+    assert "osmund-fingerprint.service" not in image and "osmund-finger.service" not in image
+    blocked = (OVERLAY / "etc/modprobe.d/osmund-raven.conf").read_text().splitlines()
+    assert {"blacklist sg", "blacklist goodix_fp"} <= set(blocked)
+    published = subprocess.run(["git", "ls-files", str(ROOT)], cwd=REPO, text=True, capture_output=True).stdout.split("\n")
+    for f in map(pathlib.Path, published):
+        assert f.suffix != ".app" and f.name not in ("fp-bridge", "standins.so"), f"{f} must not be published"
+
+
 def test_session_files():
     qml = (REPO / "core/ui/quickshell/phone-session.qml").read_text()
     conf = (OVERLAY / "etc/osmund/mobile/compositor.conf").read_text()

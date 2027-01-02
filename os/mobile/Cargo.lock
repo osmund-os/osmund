@@ -696,6 +696,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "osmund-fingerprint"
+version = "0.1.0"
+dependencies = [
+ "flate2",
+ "osmund-doctor-core",
+ "rustix",
+]
+
+[[package]]
 name = "osmund-gpu"
 version = "0.1.0"
 dependencies = [

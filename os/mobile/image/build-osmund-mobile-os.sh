@@ -218,6 +218,12 @@ elif [[ "${ARCH}" == "$(uname -m)" ]]; then
   chmod 0755 "${ROOTFS_DIR}/usr/local/bin/osmund-mobile"
 fi
 
+# The fingerprint reader's program, built beside it. Off on the phone until its owner turns it on
+fingerprint_bin="$(dirname "${OSMUND_BIN:-${HOST_CLI}}")/osmund-fingerprint"
+if [[ -x "${fingerprint_bin}" && ( -n "${OSMUND_BIN}" || "${ARCH}" == "$(uname -m)" ) ]]; then
+  install -m 0755 "${fingerprint_bin}" "${ROOTFS_DIR}/usr/local/bin/osmund-fingerprint"
+fi
+
 # Calls, texts and contacts. /usr/lib/osmund/telephony starts it.
 if [[ -n "${TELEPHONY_BIN}" ]]; then
   install -m 0755 "${TELEPHONY_BIN}" "${ROOTFS_DIR}/usr/local/bin/osmund-telephony"
