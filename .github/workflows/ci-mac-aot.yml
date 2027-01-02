@@ -210,7 +210,7 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Build full 29-crate Windows workspace (zero warnings)
+      - name: Build full 30-crate Windows workspace (zero warnings)
         run: cargo build --workspace --all-targets
 
       - name: Run Windows workspace unit tests (zero warnings)
@@ -221,6 +221,7 @@ jobs:
           $env:VK_ICD_FILENAMES = $env:MAC_AOT_WIN_VK_ICD
           $env:VK_DRIVER_FILES = $env:MAC_AOT_WIN_VK_ICD
           $probeOut = (.\target\debug\obuntu-mac-aot.exe probe | Out-String)
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Write-Host $probeOut
           if ($probeOut -notmatch "llvmpipe") {
             Write-Host "=== Retrying probe with VK_LOADER_DEBUG=error,warn,info ==="
@@ -229,3 +230,6 @@ jobs:
             throw "Vulkan Lavapipe ICD (llvmpipe) was not enumerated by vulkan-1.dll"
           }
           cargo test --workspace --lib --no-fail-fast -- -q
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test -p obuntu-mac-cli -- -q
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
