@@ -78,5 +78,19 @@ mod tests {
         assert_eq!(advapi32::DuplicateToken(0x7001, 2, &mut dup), 1);
         assert_ne!(dup, 0);
         assert_ne!(kernel32_ext::GetProcessId(usize::MAX), 0);
+
+        // 4. advapi32!GetSecurityInfo + EqualSid + IsValidSid + GetLengthSid
+        let mut owner_sid: *mut u8 = std::ptr::null_mut();
+        let mut sd: *mut u8 = std::ptr::null_mut();
+        assert_eq!(
+            advapi32::GetSecurityInfo(0, 1, 1, &mut owner_sid, std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null_mut(), &mut sd),
+            0
+        );
+        assert!(!owner_sid.is_null() && !sd.is_null());
+        assert_eq!(advapi32::IsValidSid(owner_sid), 1);
+        assert_eq!(advapi32::GetLengthSid(owner_sid), 28);
+        let tok_sid = unsafe { *(tok_buf.as_ptr() as *const *const u8) };
+        assert_eq!(advapi32::EqualSid(owner_sid, tok_sid), 1);
+        obuntu_win_ntdll::RtlFreeHeap(0, 0, sd);
     }
 }

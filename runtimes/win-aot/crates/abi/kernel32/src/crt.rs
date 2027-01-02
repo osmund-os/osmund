@@ -389,20 +389,83 @@ pub extern "win64" fn crt_open_osfhandle(osfhandle: usize, _flags: i32) -> i32 {
     fd
 }
 
+pub extern "win64" fn crt_dup(fd: i32) -> i32 {
+    let h = fd_map().lock().unwrap().get(&fd).copied();
+    let Some(old_h) = h else {
+        if (0..=2).contains(&fd) {
+            return crt_open_osfhandle(0x10 + (fd as usize) * 4, 0);
+        }
+        return -1;
+    };
+    let rt = WinRuntime::global();
+    let new_h = if let Some(obuntu_win_runtime::handles::KernelObject::File(fh)) = rt.handles.get(old_h) {
+        if let Ok(cloned) = fh.file.lock().unwrap().try_clone() {
+            rt.handles.insert(obuntu_win_runtime::handles::KernelObject::File(std::sync::Arc::new(
+                obuntu_win_runtime::handles::FileHandleData {
+                    file: std::sync::Mutex::new(cloned),
+                    host_path: fh.host_path.clone(),
+                    writable: fh.writable,
+                    executable: fh.executable,
+                },
+            )))
+        } else {
+            old_h
+        }
+    } else {
+        old_h
+    };
+    crt_open_osfhandle(new_h, 0)
+}
+
+pub extern "win64" fn crt_dup2(old_fd: i32, new_fd: i32) -> i32 {
+    if old_fd == new_fd {
+        return new_fd;
+    }
+    let old_h = fd_map().lock().unwrap().get(&old_fd).copied().unwrap_or_else(|| {
+        if (0..=2).contains(&old_fd) { 0x10 + (old_fd as usize) * 4 } else { 0 }
+    });
+    if old_h == 0 {
+        return -1;
+    }
+    let rt = WinRuntime::global();
+    let dup_h = if let Some(obuntu_win_runtime::handles::KernelObject::File(fh)) = rt.handles.get(old_h) {
+        if let Ok(cloned) = fh.file.lock().unwrap().try_clone() {
+            rt.handles.insert(obuntu_win_runtime::handles::KernelObject::File(std::sync::Arc::new(
+                obuntu_win_runtime::handles::FileHandleData {
+                    file: std::sync::Mutex::new(cloned),
+                    host_path: fh.host_path.clone(),
+                    writable: fh.writable,
+                    executable: fh.executable,
+                },
+            )))
+        } else {
+            old_h
+        }
+    } else {
+        old_h
+    };
+    if let Some(prev) = fd_map().lock().unwrap().insert(new_fd, dup_h) {
+        if prev != dup_h && prev != 0x10 && prev != 0x14 && prev != 0x18 {
+            let _ = crate::kernel32_impl::CloseHandle(prev);
+        }
+    }
+    new_fd
+}
+
 pub extern "win64" fn crt_close_fd(fd: i32) -> i32 {
     if let Some(h) = fd_map().lock().unwrap().remove(&fd) {
-        let _ = crate::kernel32_impl::CloseHandle(h);
+        if h != 0x10 && h != 0x14 && h != 0x18 {
+            let _ = crate::kernel32_impl::CloseHandle(h);
+        }
     }
     0
 }
 
 pub extern "win64" fn crt_read_fd(fd: i32, buf: *mut u8, count: u32) -> i32 {
-    let h = match fd {
-        0 => 0x10,
-        other => match fd_map().lock().unwrap().get(&other).copied() {
-            Some(h) => h,
-            None => return -1,
-        },
+    let h = match fd_map().lock().unwrap().get(&fd).copied() {
+        Some(h) => h,
+        None if fd == 0 => 0x10,
+        None => return -1,
     };
     let mut n = 0u32;
     if crate::kernel32_impl::ReadFile(h, buf, count, &mut n, std::ptr::null_mut()) != 0 {
@@ -468,20 +531,24 @@ pub extern "win64" fn crt_get_osfhandle(fd: i32) -> usize {
     }
 }
 pub extern "win64" fn crt_write_fd(fd: i32, buf: *const u8, count: u32) -> i32 {
+    if let Some(h) = fd_map().lock().unwrap().get(&fd).copied() {
+        if h == 0x14 {
+            return crt_fwrite(buf, 1, count as usize, __acrt_iob_func(1)) as i32;
+        }
+        if h == 0x18 {
+            return crt_fwrite(buf, 1, count as usize, __acrt_iob_func(2)) as i32;
+        }
+        let mut n = 0u32;
+        return if crate::kernel32_impl::WriteFile(h, buf, count, &mut n, std::ptr::null_mut()) != 0 {
+            n as i32
+        } else {
+            -1
+        };
+    }
     match fd {
         1 => crt_fwrite(buf, 1, count as usize, __acrt_iob_func(1)) as i32,
         2 => crt_fwrite(buf, 1, count as usize, __acrt_iob_func(2)) as i32,
-        other => {
-            let Some(h) = fd_map().lock().unwrap().get(&other).copied() else {
-                return -1;
-            };
-            let mut n = 0u32;
-            if crate::kernel32_impl::WriteFile(h, buf, count, &mut n, std::ptr::null_mut()) != 0 {
-                n as i32
-            } else {
-                -1
-            }
-        }
+        _ => -1,
     }
 }
 pub extern "win64" fn crt_wfopen(path: *const u16, mode: *const u16) -> *mut c_void {
@@ -1522,6 +1589,19 @@ pub extern "win64" fn crt_spawnve(
     } else {
         std::process::Command::new(&host_path)
     };
+    // Inherit redirected CRT fds 0/1/2 (e.g. from _pipe + _dup2 in shell pipelines & subshells).
+    let rt = WinRuntime::global();
+    let stdio_for_fd = |fd: i32| -> Option<std::process::Stdio> {
+        let h = fd_map().lock().unwrap().get(&fd).copied()?;
+        if let Some(obuntu_win_runtime::handles::KernelObject::File(fh)) = rt.handles.get(h) {
+            fh.file.lock().unwrap().try_clone().ok().map(std::process::Stdio::from)
+        } else {
+            None
+        }
+    };
+    if let Some(s) = stdio_for_fd(0) { cmd.stdin(s); }
+    if let Some(s) = stdio_for_fd(1) { cmd.stdout(s); }
+    if let Some(s) = stdio_for_fd(2) { cmd.stderr(s); }
     cmd.args(&args);
     if !envp.is_null() {
         let mut idx = 0usize;
@@ -1975,6 +2055,8 @@ pub fn register_symbols(reg: &SymbolRegistry) {
         ("_unlock_file", crt_unlock_file as *const () as usize),
         ("_get_osfhandle", crt_get_osfhandle as *const () as usize),
         ("_open_osfhandle", crt_open_osfhandle as *const () as usize),
+        ("_dup", crt_dup as *const () as usize),
+        ("_dup2", crt_dup2 as *const () as usize),
         ("_pipe", crt_pipe as *const () as usize),
         ("_spawnve", crt_spawnve as *const () as usize),
         ("_spawnv", crt_spawnv as *const () as usize),

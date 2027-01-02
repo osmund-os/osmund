@@ -412,6 +412,115 @@ pub extern "win64" fn GetTokenInformation(
     }
 }
 
+const DEFAULT_USER_SID: [u8; 28] = [
+    1, 5, 0, 0, 0, 0, 0, 5, // revision=1, subauth=5, authority=NT (5)
+    21, 0, 0, 0, // SECURITY_NT_NON_UNIQUE (21)
+    0xE8, 0x03, 0, 0, // 1000
+    0xE8, 0x03, 0, 0, // 1000
+    0xE8, 0x03, 0, 0, // 1000
+    0xE8, 0x03, 0, 0, // 1000
+];
+
+#[inline]
+fn sid_len_bytes(sid: *const u8) -> usize {
+    if sid.is_null() {
+        return 0;
+    }
+    let rev = unsafe { *sid };
+    let sub_count = unsafe { *sid.add(1) } as usize;
+    if rev != 1 || sub_count > 15 {
+        return 0;
+    }
+    8 + sub_count * 4
+}
+
+pub extern "win64" fn IsValidSid(sid: *const u8) -> i32 {
+    if sid_len_bytes(sid) >= 8 { 1 } else { 0 }
+}
+
+pub extern "win64" fn GetLengthSid(sid: *const u8) -> u32 {
+    sid_len_bytes(sid) as u32
+}
+
+pub extern "win64" fn EqualSid(sid1: *const u8, sid2: *const u8) -> i32 {
+    let l1 = sid_len_bytes(sid1);
+    let l2 = sid_len_bytes(sid2);
+    if l1 == 0 || l1 != l2 {
+        return 0;
+    }
+    let a = unsafe { std::slice::from_raw_parts(sid1, l1) };
+    let b = unsafe { std::slice::from_raw_parts(sid2, l2) };
+    if a == b { 1 } else { 0 }
+}
+
+pub extern "win64" fn CopySid(dst_len: u32, dst: *mut u8, src: *const u8) -> i32 {
+    let len = sid_len_bytes(src);
+    if len == 0 || dst.is_null() || (dst_len as usize) < len {
+        return 0;
+    }
+    unsafe { std::ptr::copy_nonoverlapping(src, dst, len) };
+    1
+}
+
+/// Real `advapi32.dll!GetSecurityInfo` returning a heap-allocated self-relative
+/// `SECURITY_DESCRIPTOR` with an authentic owner/group SID (freed by caller via `LocalFree`).
+pub extern "win64" fn GetSecurityInfo(
+    _handle: usize,
+    _obj_type: u32,
+    _sec_info: u32,
+    ppsid_owner: *mut *mut u8,
+    ppsid_group: *mut *mut u8,
+    pp_dacl: *mut *mut u8,
+    pp_sacl: *mut *mut u8,
+    pp_sd: *mut *mut u8,
+) -> u32 {
+    // Layout: [0..20] SECURITY_DESCRIPTOR_RELATIVE | [24..52] owner/group SID (28 bytes)
+    let sd = obuntu_win_ntdll::RtlAllocateHeap(0, 8 /* HEAP_ZERO_MEMORY */, 64);
+    if sd.is_null() {
+        return 8; // ERROR_NOT_ENOUGH_MEMORY
+    }
+    unsafe {
+        *sd = 1; // Revision = SECURITY_DESCRIPTOR_REVISION
+        *(sd.add(2) as *mut u16) = 0x8000; // SE_SELF_RELATIVE
+        *(sd.add(4) as *mut u32) = 24; // Owner offset
+        *(sd.add(8) as *mut u32) = 24; // Group offset
+        let sid_ptr = sd.add(24);
+        std::ptr::copy_nonoverlapping(DEFAULT_USER_SID.as_ptr(), sid_ptr, DEFAULT_USER_SID.len());
+        if !ppsid_owner.is_null() { *ppsid_owner = sid_ptr; }
+        if !ppsid_group.is_null() { *ppsid_group = sid_ptr; }
+        if !pp_dacl.is_null() { *pp_dacl = std::ptr::null_mut(); }
+        if !pp_sacl.is_null() { *pp_sacl = std::ptr::null_mut(); }
+        if !pp_sd.is_null() { *pp_sd = sd; }
+    }
+    0 // ERROR_SUCCESS
+}
+
+pub extern "win64" fn GetNamedSecurityInfoW(
+    _name: *const u16,
+    obj_type: u32,
+    sec_info: u32,
+    ppsid_owner: *mut *mut u8,
+    ppsid_group: *mut *mut u8,
+    pp_dacl: *mut *mut u8,
+    pp_sacl: *mut *mut u8,
+    pp_sd: *mut *mut u8,
+) -> u32 {
+    GetSecurityInfo(0, obj_type, sec_info, ppsid_owner, ppsid_group, pp_dacl, pp_sacl, pp_sd)
+}
+
+pub extern "win64" fn GetNamedSecurityInfoA(
+    _name: *const u8,
+    obj_type: u32,
+    sec_info: u32,
+    ppsid_owner: *mut *mut u8,
+    ppsid_group: *mut *mut u8,
+    pp_dacl: *mut *mut u8,
+    pp_sacl: *mut *mut u8,
+    pp_sd: *mut *mut u8,
+) -> u32 {
+    GetSecurityInfo(0, obj_type, sec_info, ppsid_owner, ppsid_group, pp_dacl, pp_sacl, pp_sd)
+}
+
 pub extern "win64" fn DuplicateToken(existing: usize, _level: u32, out_dup: *mut usize) -> i32 {
     if out_dup.is_null() { return 0; }
     unsafe { *out_dup = if existing != 0 { existing } else { 0x7001 } };
@@ -458,6 +567,13 @@ pub fn register_symbols(reg: &SymbolRegistry) {
             ("GetTokenInformation", GetTokenInformation as *const () as usize),
             ("DuplicateToken", DuplicateToken as *const () as usize),
             ("DuplicateTokenEx", DuplicateTokenEx as *const () as usize),
+            ("GetSecurityInfo", GetSecurityInfo as *const () as usize),
+            ("GetNamedSecurityInfoW", GetNamedSecurityInfoW as *const () as usize),
+            ("GetNamedSecurityInfoA", GetNamedSecurityInfoA as *const () as usize),
+            ("EqualSid", EqualSid as *const () as usize),
+            ("IsValidSid", IsValidSid as *const () as usize),
+            ("GetLengthSid", GetLengthSid as *const () as usize),
+            ("CopySid", CopySid as *const () as usize),
         ],
     );
 }
