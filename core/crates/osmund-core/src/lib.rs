@@ -14,6 +14,7 @@ pub mod layout;
 pub mod morphglass;
 pub mod paths;
 pub mod pqc;
+pub mod privacy;
 pub mod safe_area;
 pub mod screen_damage;
 pub mod sha256;
@@ -62,6 +63,10 @@ pub use pqc::{
     audit_pqc_posture, parse_ssh_config_ml_kem, parse_tls_groups_ml_kem,
     validate_pqc_update_manifest, PostQuantumAuditor, PqcConsolePosture, PqcKemAlgorithm,
     PqcSigAlgorithm, CE_PQC_CONTROL_ID, CE_PQC_CONTROL_TITLE,
+};
+pub use privacy::{
+    enforce_app_policy, AppPermission, AppPermissionEnforcer, AppPermissionPolicy,
+    IdleRadioPolicy, ProfileKind,
 };
 pub use safe_area::{
     is_valid_display_name, DeadZoneRect, DisplaySafeAreaConfig, EdgeInsets, MonitorSafeArea,
