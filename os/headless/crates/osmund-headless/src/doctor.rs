@@ -470,6 +470,26 @@ fn eval_pqc_posture(state: &SystemState, out: &mut Vec<DoctorFinding>) {
             auto_fixable: true,
         });
     }
+    if state.ssh_client_pqc_kem.is_none() {
+        out.push(DoctorFinding {
+            code: "headless-pqc-ssh-client-missing".into(),
+            severity: Severity::Warn,
+            summary:
+                "Outbound OpenSSH client KexAlgorithms does not prioritize mlkem768x25519-sha256 in /etc/ssh/ssh_config.d/99-osmund-pqc.conf"
+                    .into(),
+            auto_fixable: true,
+        });
+    }
+    if !state.pam_faillock_enabled {
+        out.push(DoctorFinding {
+            code: "headless-pam-lockout-missing".into(),
+            severity: Severity::Warn,
+            summary:
+                "PAM brute-force lockout (deny <= 5, unlock_time >= 600) is not configured in /etc/security/faillock.conf"
+                    .into(),
+            auto_fixable: true,
+        });
+    }
 }
 
 impl DoctorProbe for HeadlessStaticProbe {
@@ -587,6 +607,11 @@ impl DoctorFixer for HeadlessDoctorFixer {
                 | "headless-oomd-memory-low"
                 | "headless-firewall-not-enforced"
                 | "headless-telemetry-installed"
+                | "headless-pqc-tls-missing"
+                | "headless-pqc-ssh-missing"
+                | "headless-pqc-ssh-client-missing"
+                | "headless-pqc-console-hardening-missing"
+                | "headless-pam-lockout-missing"
         ) || code.starts_with("headless-stale-file:")
     }
 
@@ -625,6 +650,36 @@ impl DoctorFixer for HeadlessDoctorFixer {
                 true,
                 format!(
                     "[{mode}] purge telemetry packages (ubuntu-report, popularity-contest, whoopsie, apport)"
+                ),
+            ),
+            "headless-pqc-tls-missing" => (
+                true,
+                format!(
+                    "[{mode}] install OpenSSL TLS 1.3 ML-KEM profile (/etc/ssl/osmund-pqc.cnf)"
+                ),
+            ),
+            "headless-pqc-ssh-missing" => (
+                true,
+                format!(
+                    "[{mode}] install hardened sshd PQC KEX drop-in (/etc/ssh/sshd_config.d/99-osmund-headless.conf)"
+                ),
+            ),
+            "headless-pqc-ssh-client-missing" => (
+                true,
+                format!(
+                    "[{mode}] install outbound SSH client PQC KEX drop-in (/etc/ssh/ssh_config.d/99-osmund-pqc.conf)"
+                ),
+            ),
+            "headless-pqc-console-hardening-missing" => (
+                true,
+                format!(
+                    "[{mode}] install console hardening profile (/etc/profile.d/99-osmund-console-hardening.sh)"
+                ),
+            ),
+            "headless-pam-lockout-missing" => (
+                true,
+                format!(
+                    "[{mode}] install PAM brute-force lockout policy (/etc/security/faillock.conf)"
                 ),
             ),
             other if other.starts_with("headless-stale-file:") => (
@@ -679,6 +734,7 @@ pub fn build_headless_doctor_engine(
     )));
     engine.add_probe(Box::new(SystemHealthProbe::new(state.clone(), now_unix)));
     engine.add_probe(Box::new(AgentTuningProbe::new(state.clone())));
+    engine.add_probe(Box::new(PqcPostureProbe::new(state)));
     engine.add_fixer(Box::new(HeadlessDoctorFixer::new(dry_run)));
     engine
 }
@@ -873,11 +929,13 @@ mod tests {
         let mut degraded = SystemState::compliant_default("agent-pqc-bad", 260);
         degraded.tls_pqc_kem = None;
         degraded.ssh_pqc_kem = None;
+        degraded.ssh_client_pqc_kem = None;
         degraded.update_pqc_sig = None;
         degraded.console_hardening_active = false;
+        degraded.pam_faillock_enabled = false;
 
         let findings = PqcPostureProbe::new(degraded).run();
-        assert_eq!(findings.len(), 4);
+        assert_eq!(findings.len(), 6);
         assert!(findings
             .iter()
             .any(|f| f.code == "headless-pqc-tls-missing"));
@@ -886,9 +944,27 @@ mod tests {
             .any(|f| f.code == "headless-pqc-ssh-missing" && f.severity == Severity::Critical));
         assert!(findings
             .iter()
+            .any(|f| f.code == "headless-pqc-ssh-client-missing"));
+        assert!(findings
+            .iter()
             .any(|f| f.code == "headless-pqc-mldsa-unverified"));
         assert!(findings
             .iter()
             .any(|f| f.code == "headless-pqc-console-hardening-missing"));
+        assert!(findings
+            .iter()
+            .any(|f| f.code == "headless-pam-lockout-missing"));
+
+        let fixer = HeadlessDoctorFixer::new(true);
+        for code in [
+            "headless-pqc-tls-missing",
+            "headless-pqc-ssh-missing",
+            "headless-pqc-ssh-client-missing",
+            "headless-pqc-console-hardening-missing",
+            "headless-pam-lockout-missing",
+        ] {
+            assert!(fixer.can_fix(code), "expected fixer to support {code}");
+            assert!(fixer.fix(code).fixed, "expected dry-run fix for {code}");
+        }
     }
 }

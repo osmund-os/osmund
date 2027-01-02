@@ -510,7 +510,11 @@ fn cli_render_config_writes_complete_bare_metal_and_llm_bundle() {
     let bundle = render_provision_bundle(&vps_cfg).unwrap();
     let vps_dir = unique_temp_dir("render-vps");
     let written = write_provision_bundle(&bundle, &vps_dir).unwrap();
-    assert_eq!(written.len(), 19);
+    assert_eq!(written.len(), 21);
+    assert!(vps_dir.join("etc/security/faillock.conf").exists());
+    assert!(vps_dir
+        .join("etc/ssh/ssh_config.d/99-osmund-pqc.conf")
+        .exists());
 
     let _ = fs::remove_dir_all(&out_dir);
     let _ = fs::remove_dir_all(&vps_dir);

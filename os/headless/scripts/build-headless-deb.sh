@@ -106,6 +106,8 @@ for rel in \
   "etc/sysctl.d/99-osmund-headless.conf" \
   "etc/ssl/osmund-pqc.cnf" \
   "etc/profile.d/99-osmund-console-hardening.sh" \
+  "etc/security/faillock.conf" \
+  "etc/ssh/ssh_config.d/99-osmund-pqc.conf" \
   "etc/apt/preferences.d/99-osmund-no-telemetry" \
   "etc/apt/apt.conf.d/51osmund-unattended-upgrades" \
   "etc/apt/apt.conf.d/99-osmund-headless-slim" \
