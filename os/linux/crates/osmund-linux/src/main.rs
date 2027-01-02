@@ -10,7 +10,9 @@ use std::process::ExitCode;
 
 use osmund_core::{
     apply_builtin_layout, apply_builtin_theme, audit_pqc_posture, builtin_osmund_themes,
-    health_snapshot_redacted, OsAdapter, SecurityAuditor, ShellLayoutAdapter, ThemeTarget,
+    enforce_app_policy, enforce_system_privacy_policy, health_snapshot_redacted, AppPermission,
+    AppPermissionEnforcer, IdleRadioPolicy, LocationPrivacyMode, OsAdapter, ProfileKind,
+    SecurityAuditor, ShellLayoutAdapter, SystemPrivacyEnforcer, ThemeTarget,
 };
 use osmund_linux::mcp::json_escape;
 use osmund_linux::{
@@ -502,6 +504,184 @@ fn run_cli(args: &[String]) -> Result<ExitCode, String> {
             }
             Ok(ExitCode::SUCCESS)
         }
+        "privacy" => {
+            let sub = rest.first().map(String::as_str).unwrap_or("status");
+            match sub {
+                "status" => {
+                    let sys = adapter.active_system_policy()?;
+                    let apps = adapter.list_app_policy_ids();
+                    if as_json {
+                        let apps_json: Vec<String> = apps
+                            .iter()
+                            .filter_map(|id| adapter.active_policy(id).ok().map(|p| p.to_json()))
+                            .collect();
+                        println!(
+                            "{{\"system\":{},\"apps\":[{}]}}",
+                            sys.to_json(),
+                            apps_json.join(",")
+                        );
+                    } else {
+                        println!(
+                            "System privacy: camera={} mic={} sensors={} location={} wifi_idle={}m bt_idle={}m mac_rand={}",
+                            sys.camera_allowed,
+                            sys.microphone_allowed,
+                            sys.sensors_allowed,
+                            sys.location_mode,
+                            sys.idle_radio.wifi_idle_minutes(),
+                            sys.idle_radio.bluetooth_idle_minutes(),
+                            sys.mac_randomisation
+                        );
+                        println!("Configured app policies: {}", apps.len());
+                    }
+                    Ok(ExitCode::SUCCESS)
+                }
+                "system" => {
+                    let mut sys = adapter.active_system_policy()?;
+                    if let Some(v) = get_opt(rest, "--camera") {
+                        sys.camera_allowed = matches!(v.as_str(), "1" | "true" | "on" | "allow");
+                    }
+                    if let Some(v) = get_opt(rest, "--mic") {
+                        sys.microphone_allowed = matches!(v.as_str(), "1" | "true" | "on" | "allow");
+                    }
+                    if let Some(v) = get_opt(rest, "--sensors") {
+                        sys.sensors_allowed = matches!(v.as_str(), "1" | "true" | "on" | "allow");
+                    }
+                    if let Some(v) = get_opt(rest, "--location") {
+                        sys.location_mode = v.parse::<LocationPrivacyMode>()?;
+                    }
+                    if let Some(v) = get_opt(rest, "--wifi-idle") {
+                        let mins: u32 = v.parse().map_err(|_| format!("invalid --wifi-idle: {v}"))?;
+                        sys.idle_radio =
+                            IdleRadioPolicy::from_minutes(mins, sys.idle_radio.bluetooth_idle_minutes());
+                    }
+                    if let Some(v) = get_opt(rest, "--bt-idle") {
+                        let mins: u32 = v.parse().map_err(|_| format!("invalid --bt-idle: {v}"))?;
+                        sys.idle_radio =
+                            IdleRadioPolicy::from_minutes(sys.idle_radio.wifi_idle_minutes(), mins);
+                    }
+                    if let Some(v) = get_opt(rest, "--mac-rand") {
+                        sys.mac_randomisation = matches!(v.as_str(), "1" | "true" | "on" | "allow");
+                    }
+                    enforce_system_privacy_policy(&adapter, &sys)?;
+                    println!("{}", sys.to_json());
+                    Ok(ExitCode::SUCCESS)
+                }
+                "app" => {
+                    let action = rest.get(1).map(String::as_str).unwrap_or("list");
+                    match action {
+                        "list" => {
+                            let apps = adapter.list_app_policy_ids();
+                            if as_json {
+                                let items: Vec<String> = apps
+                                    .iter()
+                                    .filter_map(|id| adapter.active_policy(id).ok().map(|p| p.to_json()))
+                                    .collect();
+                                println!("[{}]", items.join(","));
+                            } else {
+                                for id in apps {
+                                    println!("{id}");
+                                }
+                            }
+                            Ok(ExitCode::SUCCESS)
+                        }
+                        "get" => {
+                            let app_id = rest
+                                .get(2)
+                                .ok_or_else(|| "privacy app get requires <app_id>".to_string())?;
+                            let profile = get_opt(rest, "--profile")
+                                .map(|s| osmund_linux::privacy::parse_profile_kind(&s))
+                                .transpose()?
+                                .unwrap_or(ProfileKind::Standard);
+                            let eff = adapter.effective_app_policy(app_id, profile)?;
+                            println!("{}", eff.to_json());
+                            Ok(ExitCode::SUCCESS)
+                        }
+                        "set" => {
+                            let app_id = rest
+                                .get(2)
+                                .ok_or_else(|| "privacy app set requires <app_id> <perm> <allow|deny>".to_string())?;
+                            let perm: AppPermission = rest
+                                .get(3)
+                                .ok_or_else(|| "privacy app set requires <perm>".to_string())?
+                                .parse()?;
+                            let val_raw = rest
+                                .get(4)
+                                .ok_or_else(|| "privacy app set requires <allow|deny>".to_string())?;
+                            let allowed = match val_raw.to_ascii_lowercase().as_str() {
+                                "allow" | "on" | "true" | "1" => true,
+                                "deny" | "off" | "false" | "0" => false,
+                                other => return Err(format!("invalid decision '{other}' (expected allow|deny)")),
+                            };
+                            let mut pol = adapter.active_policy(app_id)?;
+                            pol.set(perm, allowed);
+                            enforce_app_policy(&adapter, &pol)?;
+                            println!("{}", pol.to_json());
+                            Ok(ExitCode::SUCCESS)
+                        }
+                        other => Err(format!(
+                            "unknown privacy app subcommand '{other}' (expected list|get|set)"
+                        )),
+                    }
+                }
+                "bwrap-args" | "run" => {
+                    let app_id = rest
+                        .get(1)
+                        .ok_or_else(|| format!("privacy {sub} requires <app_id> -- <cmd...>"))?;
+                    let profile = get_opt(rest, "--profile")
+                        .map(|s| osmund_linux::privacy::parse_profile_kind(&s))
+                        .transpose()?
+                        .unwrap_or(ProfileKind::Standard);
+                    let sep = rest
+                        .iter()
+                        .position(|a| a == "--")
+                        .ok_or_else(|| format!("privacy {sub} requires '-- <cmd...>'"))?;
+                    let cmd_slice = &rest[sep + 1..];
+                    let eff = adapter.effective_app_policy(app_id, profile)?;
+                    let rt = env::var("XDG_RUNTIME_DIR").ok();
+                    let home = env::var("HOME").ok();
+                    if sub == "bwrap-args" {
+                        let args = osmund_linux::privacy::build_bwrap_args(
+                            &eff,
+                            profile,
+                            rt.as_deref(),
+                            home.as_deref(),
+                            cmd_slice,
+                        )?;
+                        println!("{}", args.join(" "));
+                        Ok(ExitCode::SUCCESS)
+                    } else {
+                        let code = osmund_linux::privacy::exec_in_bwrap(
+                            &eff,
+                            profile,
+                            rt.as_deref(),
+                            home.as_deref(),
+                            cmd_slice,
+                        )?;
+                        Ok(ExitCode::from(code as u8))
+                    }
+                }
+                other => Err(format!(
+                    "unknown privacy subcommand '{other}' (expected status|system|app|bwrap-args|run)"
+                )),
+            }
+        }
+        "profile" => {
+            let sub = rest.first().map(String::as_str).unwrap_or("polkit-rules");
+            match sub {
+                "polkit-rules" => {
+                    if has_flag(rest, "--apply") {
+                        let path = adapter.write_profile_polkit_rules()?;
+                        println!("Wrote Polkit profile boundaries: {}", path.display());
+                    } else {
+                        print!("{}", osmund_linux::privacy::render_polkit_profile_rules());
+                    }
+                    Ok(ExitCode::SUCCESS)
+                }
+                other => Err(format!(
+                    "unknown profile subcommand '{other}' (expected polkit-rules)"
+                )),
+            }
+        }
         "sched" => {
             let sub = rest.first().map(String::as_str).unwrap_or("apply");
             match sub {
@@ -560,6 +740,9 @@ USAGE:\n\
   osmund-linux screen-damage try | keep | back | toggle | reset | show | part   (also: osmund-screen-damage --help)\n\
   osmund-linux snapshot [list | create --description <desc>] [--json] [--root <dir>]\n\
   osmund-linux package-migration [--json]\n\
+  osmund-linux privacy [status | system [--camera on|off] [--location block|coarse|precise] | app list|get|set | bwrap-args|run <app_id> -- <cmd...>]
+  osmund-linux profile polkit-rules [--apply] [--root <dir>]
+  osmund-linux sched [apply | daemon [--interval-ms <ms>]] [--json]
   osmund-linux mcp-stdio [--ui | --semantic | --computer] [--synthetic | --root <dir>]",
         env!("CARGO_PKG_VERSION")
     );
