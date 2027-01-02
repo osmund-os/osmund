@@ -547,6 +547,22 @@ impl HeadlessMcpServer {
                 }
             }
             "headless_pqc_posture" => Ok(audit_pqc_posture(&self.node)?.to_json()),
+            "headless_pqc_verify_manifest" => {
+                let manifest = args
+                    .get_str("manifest")
+                    .ok_or_else(|| "missing required string field 'manifest'".to_string())?;
+                match osmund_core::validate_pqc_update_manifest(manifest) {
+                    Ok(alg) => Ok(format!(
+                        "{{\"valid\":true,\"algorithm\":\"{}\",\"fips_standard\":\"{}\"}}",
+                        alg.as_str(),
+                        alg.fips_standard()
+                    )),
+                    Err(reason) => Ok(format!(
+                        "{{\"valid\":false,\"error\":\"{}\"}}",
+                        json_escape(&reason)
+                    )),
+                }
+            }
             "headless_dev_desktop" => {
                 let agent_id = args.get_str("agent_id").unwrap_or("agent-dev-01");
                 let workspace = args
@@ -590,6 +606,7 @@ impl McpToolProvider for HeadlessMcpServer {
             "headless_egress_check",
             "headless_browser_pool",
             "headless_pqc_posture",
+            "headless_pqc_verify_manifest",
             "headless_dev_desktop",
             // Drop-in `osmund-local` / `obuntu-local` compatibility aliases
             "obuntu_state",
@@ -683,6 +700,9 @@ fn tool_description(name: &str) -> &'static str {
         }
         "headless_pqc_posture" => {
             "Report ML-KEM SSH/TLS 1.3, ML-DSA artifact signing, and base console hardening posture."
+        }
+        "headless_pqc_verify_manifest" => {
+            "Validate a FIPS-204/205 (ML-DSA / SLH-DSA) signed update manifest via osmund-core."
         }
         "headless_dev_desktop" => {
             "Render a daemon-free Bubblewrap, zero-Docker, PQC-secured isolated agent desktop workspace plan."

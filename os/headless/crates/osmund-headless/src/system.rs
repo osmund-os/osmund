@@ -8,7 +8,10 @@ use std::fs;
 use std::path::Path;
 use std::process::Command;
 
-use osmund_core::SystemSnapshot;
+use osmund_core::{
+    parse_ssh_config_ml_kem, parse_tls_groups_ml_kem, validate_pqc_update_manifest,
+    PqcKemAlgorithm, PqcSigAlgorithm, SystemSnapshot,
+};
 
 use crate::btrfs::{BootHealthState, FileManifestSnapshotBackend, SnapshotBackend};
 use crate::delta::{
@@ -52,6 +55,14 @@ pub struct SystemState {
     pub boot_health: BootHealthState,
     pub hardware_profile: HardwareProfile,
     pub snapshots: Vec<SystemSnapshot>,
+    /// Active TLS 1.3 ML-KEM group parsed from `/etc/ssl/osmund-pqc.cnf` via `osmund_core::pqc`.
+    pub tls_pqc_kem: Option<PqcKemAlgorithm>,
+    /// Active OpenSSH ML-KEM KEX parsed from `/etc/ssh/sshd_config.d/99-osmund-headless.conf`.
+    pub ssh_pqc_kem: Option<PqcKemAlgorithm>,
+    /// Verified FIPS 204/205 update-manifest signature algorithm parsed via `osmund_core::pqc`.
+    pub update_pqc_sig: Option<PqcSigAlgorithm>,
+    /// Whether `/etc/profile.d/99-osmund-console-hardening.sh` enforces umask 027 + PQC env.
+    pub console_hardening_active: bool,
 }
 
 impl SystemState {
@@ -112,6 +123,10 @@ impl SystemState {
                 tailscale_rpc_peers: Vec::new(),
             },
             snapshots: Vec::new(),
+            tls_pqc_kem: Some(PqcKemAlgorithm::MlKem768X25519),
+            ssh_pqc_kem: Some(PqcKemAlgorithm::MlKem768X25519),
+            update_pqc_sig: Some(PqcSigAlgorithm::MlDsa65),
+            console_hardening_active: true,
         }
     }
 }
@@ -195,7 +210,21 @@ impl LinuxSystemInspector {
             Path::new("/etc/apt/apt.conf.d/51osmund-unattended-upgrades").exists()
                 || Path::new("/etc/apt/apt.conf.d/20auto-upgrades").exists();
 
+        let sshd_conf_text = fs::read_to_string("/etc/ssh/sshd_config.d/99-osmund-headless.conf")
+            .ok()
+            .or_else(|| fs::read_to_string("/etc/ssh/sshd_config").ok());
         let sshd_hardened = Path::new("/etc/ssh/sshd_config.d/99-osmund-headless.conf").exists();
+        let ssh_pqc_kem = sshd_conf_text.as_deref().and_then(parse_ssh_config_ml_kem);
+
+        let tls_pqc_kem = fs::read_to_string("/etc/ssl/osmund-pqc.cnf")
+            .ok()
+            .and_then(|c| parse_openssl_pqc_cnf(&c));
+
+        let console_hardening_active =
+            fs::read_to_string("/etc/profile.d/99-osmund-console-hardening.sh")
+                .ok()
+                .map(|c| inspect_console_hardening_profile(&c))
+                .unwrap_or(false);
 
         let firewall_default_deny = Path::new("/etc/nftables.d/99-osmund-headless.nft").exists()
             || Path::new("/etc/ufw/ufw.conf").exists();
@@ -245,6 +274,10 @@ impl LinuxSystemInspector {
 
         let state_dir = std::env::var("OSMUND_HEADLESS_STATE_DIR")
             .unwrap_or_else(|_| "/var/lib/osmund-headless".into());
+        let update_pqc_sig = fs::read_to_string("/etc/osmund/update-manifest.pqc")
+            .ok()
+            .or_else(|| fs::read_to_string(Path::new(&state_dir).join("update-manifest.pqc")).ok())
+            .and_then(|m| validate_pqc_update_manifest(&m).ok());
         let now_unix = crate::current_unix_secs();
         let active_leases = LeaseStore::new(&state_dir)
             .list_active(now_unix)
@@ -297,8 +330,59 @@ impl LinuxSystemInspector {
                 tailscale_rpc_peers: Vec::new(),
             },
             snapshots,
+            tls_pqc_kem,
+            ssh_pqc_kem,
+            update_pqc_sig,
+            console_hardening_active,
         }
     }
+}
+
+/// Extracts the OpenSSL `Groups = ...` directive from `/etc/ssl/osmund-pqc.cnf` (ignoring `#`
+/// comments) and delegates PQC priority verification to `osmund_core::parse_tls_groups_ml_kem`.
+pub fn parse_openssl_pqc_cnf(content: &str) -> Option<PqcKemAlgorithm> {
+    for raw_line in content.lines() {
+        let line = raw_line.split('#').next().unwrap_or("").trim();
+        if line.is_empty() {
+            continue;
+        }
+        let Some((key, val)) = line.split_once('=') else {
+            continue;
+        };
+        if key.trim().eq_ignore_ascii_case("Groups") {
+            if let Some(kem) = parse_tls_groups_ml_kem(val.trim()) {
+                return Some(kem);
+            }
+        }
+    }
+    None
+}
+
+/// Verifies that a console hardening profile script sets restrictive `umask 027` and exports
+/// `OSMUND_PQC_TLS_GROUPS` with an ML-KEM-first TLS group list.
+pub fn inspect_console_hardening_profile(content: &str) -> bool {
+    let mut has_umask_027 = false;
+    let mut has_pqc_groups = false;
+    for raw_line in content.lines() {
+        let line = raw_line.split('#').next().unwrap_or("").trim();
+        if line.is_empty() {
+            continue;
+        }
+        if line == "umask 027" {
+            has_umask_027 = true;
+        }
+        if let Some(rest) = line.strip_prefix("export OSMUND_PQC_TLS_GROUPS=") {
+            let unquoted = rest.trim().trim_matches('"').trim_matches('\'');
+            let groups = unquoted
+                .strip_prefix("${OSMUND_PQC_TLS_GROUPS:-")
+                .and_then(|s| s.strip_suffix('}'))
+                .unwrap_or(unquoted);
+            if parse_tls_groups_ml_kem(groups).is_some() {
+                has_pqc_groups = true;
+            }
+        }
+    }
+    has_umask_027 && has_pqc_groups
 }
 
 impl SystemInspector for LinuxSystemInspector {
@@ -433,5 +517,33 @@ tailscaled.service          loaded failed failed Tailscale node agent
             parse_failed_units(failed),
             vec!["osmund-headless-mcp.service", "tailscaled.service"]
         );
+    }
+
+    #[test]
+    fn parses_openssl_pqc_cnf_and_console_hardening_profile() {
+        let good_cnf = "\
+[system_default_sect]
+MinProtocol = TLSv1.3
+Groups = X25519MLKEM768:SecP256r1MLKEM768:X25519:P-256
+";
+        assert_eq!(
+            parse_openssl_pqc_cnf(good_cnf),
+            Some(PqcKemAlgorithm::MlKem768X25519)
+        );
+
+        let classical_cnf = "\
+[system_default_sect]
+Groups = X25519:X25519MLKEM768
+";
+        assert_eq!(parse_openssl_pqc_cnf(classical_cnf), None);
+
+        let good_profile = "\
+umask 027
+export OSMUND_PQC_TLS_GROUPS=\"${OSMUND_PQC_TLS_GROUPS:-X25519MLKEM768:X25519}\"
+";
+        assert!(inspect_console_hardening_profile(good_profile));
+
+        let missing_umask = "export OSMUND_PQC_TLS_GROUPS=\"X25519MLKEM768:X25519\"\n";
+        assert!(!inspect_console_hardening_profile(missing_umask));
     }
 }

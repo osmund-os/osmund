@@ -744,5 +744,153 @@ fn cli_agentic_web_extract_egress_ssrf_and_browser_pool_work_end_to_end() {
     assert!(desk_out.contains("\"docker_required\":false"));
     assert!(desk_out.contains("X25519MLKEM768"));
 
+    // 6. PQC ML-DSA manifest verification CLI (valid + rejected classical)
+    let valid_manifest = dir.join("valid.pqc");
+    fs::write(
+        &valid_manifest,
+        format!(
+            "Algorithm: ML-DSA-65\nSHA256: {}\nSignature: {}\n",
+            "a".repeat(64),
+            "B".repeat(128)
+        ),
+    )
+    .unwrap();
+    let v_ok = Command::new(bin_path())
+        .args(["pqc-verify", valid_manifest.to_str().unwrap(), "--json"])
+        .output()
+        .expect("run pqc-verify valid");
+    assert!(v_ok.status.success());
+    let v_ok_out = String::from_utf8_lossy(&v_ok.stdout);
+    assert!(v_ok_out.contains("\"valid\":true"));
+    assert!(v_ok_out.contains("\"algorithm\":\"ML-DSA-65\""));
+    assert!(v_ok_out.contains("\"fips_standard\":\"FIPS-204\""));
+
+    let bad_manifest = dir.join("classical.pqc");
+    fs::write(
+        &bad_manifest,
+        format!(
+            "Algorithm: Ed25519\nSHA256: {}\nSignature: {}\n",
+            "a".repeat(64),
+            "B".repeat(128)
+        ),
+    )
+    .unwrap();
+    let v_bad = Command::new(bin_path())
+        .args(["pqc-verify", bad_manifest.to_str().unwrap(), "--json"])
+        .output()
+        .expect("run pqc-verify classical");
+    assert!(!v_bad.status.success());
+    assert!(String::from_utf8_lossy(&v_bad.stdout).contains("\"valid\":false"));
+
     let _ = fs::remove_dir_all(&dir);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn live_bwrap_dev_desktop_enforces_pqc_host_isolation_and_live_semantic_mcp_socket() {
+    use std::path::Path;
+    if !Path::new("/usr/bin/bwrap").exists() {
+        return;
+    }
+    // Skip cleanly in restricted container CI where unprivileged userns is blocked.
+    let probe = Command::new("/usr/bin/bwrap")
+        .args([
+            "--unshare-user",
+            "--ro-bind",
+            "/usr",
+            "/usr",
+            "--symlink",
+            "usr/bin",
+            "/bin",
+            "--",
+            "/bin/true",
+        ])
+        .output();
+    if !matches!(probe, Ok(ref o) if o.status.success()) {
+        return;
+    }
+
+    let proj = unique_temp_dir("live-bwrap-desktop");
+    fs::write(proj.join("README.md"), "sandbox-project\n").unwrap();
+
+    // Run inside the real daemon-free Bubblewrap `--desktop --offline` sandbox:
+    // 1. Verify PQC + desktop env vars
+    // 2. Verify live AF_UNIX Zero-Vision Semantic MCP socket responds to `ui_observe`
+    // 3. Verify strict host isolation (`/etc/shadow` absent, `/` read-only)
+    let script = r#"
+set -eu
+echo "DESKTOP=$OSMUND_AGENT_DESKTOP"
+echo "DOCKER_FREE=$OSMUND_DOCKER_FREE"
+echo "TLS=$OSMUND_PQC_TLS_GROUPS"
+echo "SSH=$OSMUND_PQC_SSH_KEX"
+echo "SOCK=$OSMUND_DESKTOP_MCP_SOCK"
+test -S "$OSMUND_DESKTOP_MCP_SOCK"
+test ! -r /etc/shadow
+if touch /should-fail 2>/dev/null; then
+  echo "RO_FAIL"
+  exit 1
+fi
+echo "RO_OK=1"
+if command -v python3 >/dev/null 2>&1; then
+  python3 - "$OSMUND_DESKTOP_MCP_SOCK" <<'PY'
+import socket, sys
+s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+s.settimeout(2.0)
+s.connect(sys.argv[1])
+s.sendall(b'{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"ui_observe","arguments":{}}}\n')
+data = b""
+while not data.endswith(b"\n"):
+    chunk = s.recv(4096)
+    if not chunk:
+        break
+    data += chunk
+print("MCP_RESP=" + data.decode("utf-8", "replace").strip())
+PY
+fi
+"#;
+
+    let out = Command::new(bin_path())
+        .current_dir(&proj)
+        .args([
+            "dev",
+            "--desktop",
+            "--offline",
+            "--",
+            "/bin/sh",
+            "-c",
+            script,
+        ])
+        .output()
+        .expect("run live bwrap dev --desktop");
+
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    let _ = fs::remove_dir_all(&proj);
+
+    assert!(
+        out.status.success(),
+        "live bwrap dev --desktop failed:\nstdout:\n{stdout}\nstderr:\n{stderr}"
+    );
+    assert!(stdout.contains("DESKTOP=1"), "stdout:\n{stdout}");
+    assert!(stdout.contains("DOCKER_FREE=1"), "stdout:\n{stdout}");
+    assert!(stdout.contains("TLS=X25519MLKEM768:"), "stdout:\n{stdout}");
+    assert!(
+        stdout.contains("SSH=mlkem768x25519-sha256,"),
+        "stdout:\n{stdout}"
+    );
+    assert!(
+        stdout.contains("SOCK=/run/osmund/osmund-desktop-mcp.sock"),
+        "stdout:\n{stdout}"
+    );
+    assert!(stdout.contains("RO_OK=1"), "stdout:\n{stdout}");
+    if stdout.contains("MCP_RESP=") {
+        assert!(
+            stdout.contains("wayland-osmund-dev-desktop"),
+            "expected live semantic MCP tree from inside sandbox, got:\n{stdout}"
+        );
+        assert!(
+            stdout.contains("browser-url"),
+            "expected browser-url node from inside sandbox, got:\n{stdout}"
+        );
+    }
 }

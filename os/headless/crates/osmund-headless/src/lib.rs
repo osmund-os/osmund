@@ -147,15 +147,30 @@ impl HeadlessNode {
 
 impl PostQuantumAuditor for HeadlessNode {
     fn audit_pqc(&self) -> Result<PqcConsolePosture, String> {
+        let tls_ml_kem_active = self.state.tls_pqc_kem.is_some();
+        let ssh_ml_kem_active = self.state.ssh_pqc_kem.is_some() && self.state.sshd_hardened;
+        let update_ml_dsa_verified =
+            self.state.update_pqc_sig.is_some() && self.state.unattended_upgrades_enabled;
+        let console_kex_enforced = ssh_ml_kem_active
+            && self.state.console_hardening_active
+            && self.state.bwrap_available
+            && self.state.firewall_default_deny;
+        let kem_algorithm = self
+            .state
+            .ssh_pqc_kem
+            .or(self.state.tls_pqc_kem)
+            .unwrap_or(PqcKemAlgorithm::MlKem768X25519);
+        let sig_algorithm = self
+            .state
+            .update_pqc_sig
+            .unwrap_or(PqcSigAlgorithm::MlDsa65);
         Ok(PqcConsolePosture {
-            tls_ml_kem_active: true,
-            ssh_ml_kem_active: self.state.sshd_hardened,
-            update_ml_dsa_verified: self.state.unattended_upgrades_enabled,
-            console_kex_enforced: self.state.sshd_hardened
-                && self.state.bwrap_available
-                && self.state.firewall_default_deny,
-            kem_algorithm: PqcKemAlgorithm::MlKem768X25519,
-            sig_algorithm: PqcSigAlgorithm::MlDsa65,
+            tls_ml_kem_active,
+            ssh_ml_kem_active,
+            update_ml_dsa_verified,
+            console_kex_enforced,
+            kem_algorithm,
+            sig_algorithm,
         })
     }
 }
