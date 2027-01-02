@@ -76,9 +76,10 @@ Item {
 
     function contact(id) { return comms.contacts.find(c => c.id === id) || null; }
 
-    // ---- Calls. Dialling has a line of its own, so End is never behind it.
+    // ---- Calls. Dialling and DTMF each have a line of their own, so End and keypad tones never wait behind other controls.
     PhoneAsk { id: dialLine; helper: comms.helper }
     PhoneAsk { id: callLine; helper: comms.helper }
+    PhoneAsk { id: dtmfLine; helper: comms.helper }
     property var pending: null         // the call just asked for, until the modem shows it
     property bool ended_: false        // End was pressed before the modem showed the call
     property var over: null            // the call that just ended, for a moment
@@ -133,7 +134,7 @@ Item {
     function answer() { if (comms.call) callLine.ask({ cmd: "accept", id: comms.call.id }, comms.noted); }
     function decline(id) { callLine.ask({ cmd: "hangup", id: id }, comms.noted); }
     function silence() { callLine.ask({ cmd: "silence" }); }
-    function tones(keys) { callLine.ask({ cmd: "dtmf", keys: keys }, comms.noted); }
+    function tones(keys) { dtmfLine.ask({ cmd: "dtmf", id: comms.call ? comms.call.id : "", keys: keys }, comms.noted); }
     function mute(on) { callLine.ask({ cmd: "mute", value: on ? "on" : "off" }, comms.noted); }
     function speaker(on) { callLine.ask({ cmd: "speaker", value: on ? "on" : "off" }, comms.noted); }
     function record(on) { callLine.ask({ cmd: "record", value: on ? "on" : "off" }, comms.noted); }

@@ -144,7 +144,9 @@ Rectangle {
     }
     FileView {
         path: Quickshell.env("HOME") + "/.config/osmund/screen-off-after"
+        watchChanges: true
         printErrors: false
+        onFileChanged: reload()
         onLoaded: { const n = parseInt(text()); if (!isNaN(n)) settings.screenOffAfter = n; }
     }
     function goBack() {

@@ -14,6 +14,7 @@ ShellRoot {
     id: root
     property bool locked: Quickshell.env("OSMUND_PHONE_VIEW") !== "home"
     property bool screenOff: false
+    property bool proxNear: false
     property string panel: ""          // menu | apps | recents | shade | settings | dialer | messages | contacts | ai | camera | clock | files | tailscale | about
     property string timeText: Qt.formatTime(new Date(), "HH:mm")
     property string wifiText: "Offline"
@@ -180,7 +181,7 @@ ShellRoot {
     }
     // Bindings go through this: set once the object is whole, or they would never see it change
     property var comms: null
-    Component.onCompleted: { Theme.keys = typist; Theme.words = reader; root.comms = link; root.alarms = bells; root.assist = helper; root.getter = getting; root.hearBells(); }
+    Component.onCompleted: { Theme.keys = typist; Theme.words = reader; Theme.awake = !root.dark && !root.proxBlank; root.comms = link; root.alarms = bells; root.assist = helper; root.getter = getting; root.hearBells(); }
 
     // Alarms and timers. One that rings has the whole screen, on the lock screen too, and lights a dark
     // one. During a call it is a small card, so the call can still be ended.
@@ -316,7 +317,7 @@ ShellRoot {
     property string hudOpens: ""
     // A dark screen: nothing of ours blinks or counts, and phone-apps freezes the app in front as well
     onDarkChanged: {
-        Theme.awake = !root.dark;
+        Theme.awake = !root.dark && !root.proxBlank;
         if (root.dark) { root.apps(["dark"]); if (root.realOff) offTimer.restart(); return; }
         offTimer.stop();
         if (root.realOff) { root.sway("output * power on"); onAgain.restart(); }
@@ -325,6 +326,7 @@ ShellRoot {
         wifiProc.running = true;
         batteryProc.running = true;
     }
+    onProxBlankChanged: Theme.awake = !root.dark && !root.proxBlank
     // Black is not off: the display goes on being fed. With "screen = off" in battery.conf it is really switched
     // off, once the black picture is on the glass
     property bool realOff: false
@@ -337,6 +339,8 @@ ShellRoot {
         onLoaded: root.realOff = /^screen *= *off *$/m.test(text())
     }
     readonly property bool dark: root.screenOff && !root.litForCall && !root.litForRing && !root.assistBusy
+    readonly property bool callEarpiece: (root.callPhase === "active" || root.callPhase === "dialling") && root.comms !== null && root.comms.audio && root.comms.audio.speaker !== true && root.comms.audio.bluetooth !== true && root.comms.audio.headset !== true
+    readonly property bool proxBlank: root.proxNear && root.callEarpiece && !root.dark
     readonly property bool callShown: root.callPhase !== "" && !root.callHidden && !root.dark
     function writeTo(number) { root.panel = "messages"; messagesPanel.open(number); }
     function showPerson(id) { root.panel = "contacts"; contactsPanel.open(id); }
@@ -578,6 +582,7 @@ ShellRoot {
                 root.buttonSeq = b.seq;
                 if (b.screen_off) root.locked = true;
                 root.screenOff = b.screen_off === true;
+                root.proxNear = b.prox_near === true;
                 if (first) return;
                 // The power button while it rings: quiet. After that it darkens the screen as always
                 if (b.event === "power") { if (link.phase === "incoming") link.silence(); else { root.litForCall = false; if (root.ringing) bells.hush(); } }
@@ -1099,6 +1104,25 @@ ShellRoot {
         // An alarm too: it can be snoozed or stopped here, and nothing else
         PhoneClockRing { anchors.fill: parent; visible: root.locked && root.ringShown; alarms: root.alarms; timeText: root.timeText }
         MouseArea { anchors.fill: parent; visible: root.dark; enabled: root.dark }
+    }
+
+    // In-call proximity blanking: darkens the screen and swallows all cheek/ear touches while held to the ear.
+    PanelWindow {
+        visible: root.proxBlank
+        anchors { top: true; bottom: true; left: true; right: true }
+        margins { top: DisplaySafeArea.top; bottom: DisplaySafeArea.bottom; left: DisplaySafeArea.left; right: DisplaySafeArea.right }
+        exclusionMode: ExclusionMode.Ignore
+        WlrLayershell.namespace: "osmund-phone-proximity"
+        WlrLayershell.layer: WlrLayer.Overlay
+        WlrLayershell.keyboardFocus: WlrKeyboardFocus.Exclusive
+        color: "#000000"
+        MouseArea {
+            objectName: "proximity-guard"
+            anchors.fill: parent
+            enabled: root.proxBlank
+            hoverEnabled: true
+            preventStealing: true
+        }
     }
 
     // An alarm during a call
