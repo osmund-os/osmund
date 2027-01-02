@@ -3314,6 +3314,8 @@ pub fn run_supervisor() -> Result<(), String> {
                 }
                 Err(e) => eprintln!("[shell] wm ipc token unavailable: {e}"),
             }
+            // Start zero-CPU #32770 Flea file-dialog redirector when running Bloodlang WM.
+            crate::flea_dialog_watcher::ensure_started();
         }
         let mut wm_child = match wm_cmd.creation_flags(CREATE_NO_WINDOW).spawn() {
             Ok(c) => c,
