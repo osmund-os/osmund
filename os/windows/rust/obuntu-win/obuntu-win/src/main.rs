@@ -485,6 +485,33 @@ fn main() {
             }
         }
         "audit" => {
+            if has_flag(&args, "--pqc") {
+                use obuntu_win_core::osmund_adapter::WindowsOsAdapter;
+                use osmund_core::audit_pqc_posture;
+                let adapter = WindowsOsAdapter::for_live_system();
+                let posture = audit_pqc_posture(&adapter).unwrap_or_else(|e| {
+                    eprintln!("pqc audit error: {e}");
+                    std::process::exit(1);
+                });
+                if as_json {
+                    println!("{}", posture.to_json());
+                } else {
+                    println!(
+                        "OSmund Windows PQC Console Posture — ready={} (KEM={}, SIG={})",
+                        posture.is_pqc_ready(),
+                        posture.kem_algorithm,
+                        posture.sig_algorithm
+                    );
+                    println!("  TLS ML-KEM:    {}", posture.tls_ml_kem_active);
+                    println!("  SSH ML-KEM:    {}", posture.ssh_ml_kem_active);
+                    println!("  Console KEX:   {}", posture.console_kex_enforced);
+                    println!("  ML-DSA Update: {}", posture.update_ml_dsa_verified);
+                }
+                if !posture.is_pqc_ready() {
+                    std::process::exit(2);
+                }
+                return;
+            }
             if has_flag(&args, "--ce-plus") {
                 use obuntu_win_core::osmund_adapter::WindowsOsAdapter;
                 use osmund_core::SecurityAuditor;
