@@ -7,7 +7,7 @@ Each number says whether it was **measured** by us, **reported** by a source, or
 
 1. Run a real Android system (AOSP) in our own container. Nothing smaller runs apps like X.
 2. Write everything around it ourselves in Rust: launcher, window bridge, permission broker, installer.
-3. Build our own small AOSP image on a rented machine. This laptop cannot do it.
+3. Build our own small AOSP image, leaving out what we don't use so it fits on this laptop (`ANDROID-IMAGE.md`), with a rented machine as a fallback if the build output exceeds our estimate.
 4. **Phone, Messages, Contacts and the modem stay outside Android**, as OSmund's own apps. Android has no modem, no
    dialler and no text app.
 5. Offer Google's apps as an optional download, as ordinary apps with no special rights. Never ship them.
@@ -218,12 +218,13 @@ measurement behind it and should not be used. To be light, Android starts on the
 
 ## Building AOSP
 
-Google asks for 400 GB of free disk and 64 GB of memory. A full build takes about 40 minutes on 72 cores or 6 hours on
-6 cores [14].
+Google asks for 400 GB of free disk and 64 GB of memory for the full tree with history. A full build takes about
+40 minutes on 72 cores or 6 hours on 6 cores [14].
 
-**It cannot be done on this laptop.** It has 241 GB free and 62 GB of memory, and the disk is already 87% full, which
-is over the 85% limit before we start. Rent a machine with 32 or more cores, 128 GB of memory and 600 GB of SSD for a
-day at a time, and again for each monthly security update.
+**Leaving out what we don't use, it fits on this laptop.** Measuring every file of `android-16.0.0_r4` (newest version
+only) brings the source from 107.5 GB down to 42.7 GB (`image/android/leave-out.txt`), putting the estimated peak
+without git's copies at 95 to 120 GB against 130 GB of headroom before the 83% stop; see `ANDROID-IMAGE.md` for the
+breakdown and the rented-machine fallback if the build output exceeds that estimate.
 
 ## Graphics
 
@@ -348,7 +349,7 @@ our service, but nothing inside Android is connected to them. Apps get none of t
 ## Next steps
 
 1. Put the new kernel on the phone (`ANDROID-KERNEL.md`).
-2. Build our own image on a rented machine (`ANDROID-IMAGE.md`). Nobody can use Android apps on the phone before that.
+2. Build our own image (`ANDROID-IMAGE.md`). Nobody can use Android apps on the phone before that.
 3. Connect notifications and the file picker, then camera, microphone and location.
 4. Connect the broker to Phone and Messages.
 
