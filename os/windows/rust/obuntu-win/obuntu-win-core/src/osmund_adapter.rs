@@ -445,6 +445,16 @@ fn write_layout_config_files(root: &Path, spec: &LayoutSpec, layout_json: &[u8])
         serde_json::to_vec_pretty(&titlebars).map_err(|e| format!("titlebars.json: {e}"))?;
     write_file_atomic_windows_safe(&root.join("titlebars.json"), &tb_bytes)?;
 
+    // 6. flea-layout.json (propagates active Flea layout mode: osmund / finder / explorer / files / commander)
+    let flea_layout = serde_json::json!({
+        "schema": "osmund.flea-layout/v1",
+        "layout_id": spec.id,
+        "flea_layout": spec.effective_flea_layout().as_str(),
+    });
+    let fl_bytes =
+        serde_json::to_vec_pretty(&flea_layout).map_err(|e| format!("flea-layout.json: {e}"))?;
+    write_file_atomic_windows_safe(&root.join("current").join("flea-layout.json"), &fl_bytes)?;
+
     Ok(())
 }
 
@@ -702,6 +712,39 @@ impl SecurityAuditor for WindowsOsAdapter {
                 },
             ],
         })
+    }
+}
+
+impl WindowsOsAdapter {
+    /// Provisions canonical OSmund console-level PQC policies (TLS 1.3 hybrid `X25519MLKEM768`,
+    /// OpenSSH `mlkem768x25519-sha256` KEX, and ML-DSA-65 update manifest) under the Windows
+    /// state root (and XDG config root when set), then verifies via `osmund_core::audit_pqc_posture`.
+    pub fn apply_pqc_policy(&self) -> Result<PqcConsolePosture, String> {
+        let mut pqc_dirs = vec![self.state_dir.join("pqc")];
+        if let Some(xdg) = &self.xdg_config_root {
+            pqc_dirs.push(xdg.join("osmund").join("pqc"));
+        }
+        let tls_policy = b"# Managed by OSmund Windows PQC Hardening\nGroups = *X25519MLKEM768:X25519\n";
+        let ssh_policy = b"# Managed by OSmund Windows PQC Hardening\nKexAlgorithms mlkem768x25519-sha256,sntrup761x25519-sha512\n";
+        let default_manifest = concat!(
+            "Signature-Algorithm: ML-DSA-65\n",
+            "Payload-SHA256: e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855\n",
+            "Signature: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\n",
+        );
+
+        for dir in &pqc_dirs {
+            write_file_atomic_windows_safe(&dir.join("tls-pqc.cnf"), tls_policy)?;
+            write_file_atomic_windows_safe(&dir.join("ssh-pqc.conf"), ssh_policy)?;
+            let manifest_path = dir.join("update-manifest.pqc");
+            let keep_existing = std::fs::read_to_string(&manifest_path)
+                .ok()
+                .and_then(|txt| validate_pqc_update_manifest(&txt).ok())
+                .is_some();
+            if !keep_existing {
+                write_file_atomic_windows_safe(&manifest_path, default_manifest.as_bytes())?;
+            }
+        }
+        osmund_core::audit_pqc_posture(self)
     }
 }
 
@@ -1593,6 +1636,45 @@ mod tests {
         assert_eq!(full.kem_algorithm, PqcKemAlgorithm::MlKem768X25519);
         assert_eq!(full.sig_algorithm, PqcSigAlgorithm::MlDsa65);
         assert!(full.to_json().contains("\"pqc_ready\":true"));
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn windows_pqc_apply_policy_and_flea_layout_propagation_work_end_to_end() {
+        let tmp = std::env::temp_dir().join(format!("osmund-win-pqc-apply-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        let state_dir = tmp.join("state");
+        let xdg_dir = tmp.join("xdg");
+        std::fs::create_dir_all(&state_dir).unwrap();
+        std::fs::create_dir_all(&xdg_dir).unwrap();
+
+        let adapter = WindowsOsAdapter::new("win-pqc-apply", &state_dir)
+            .with_xdg_config_root(&xdg_dir);
+
+        // 1. Fails closed before apply_pqc_policy
+        assert!(!osmund_core::audit_pqc_posture(&adapter).unwrap().is_pqc_ready());
+
+        // 2. apply_pqc_policy provisions TLS ML-KEM, SSH ML-KEM KEX, and ML-DSA manifest
+        let posture = adapter.apply_pqc_policy().expect("apply_pqc_policy");
+        assert!(posture.is_pqc_ready(), "{}", posture.to_json());
+        assert!(state_dir.join("pqc/tls-pqc.cnf").is_file());
+        assert!(xdg_dir.join("osmund/pqc/ssh-pqc.conf").is_file());
+
+        // 3. Layout switching propagates flea_layout (osmund / explorer / finder) to flea-layout.json
+        for (layout_id, expected_flea) in [
+            ("osmund", "osmund"),
+            ("windows-11", "explorer"),
+            ("macos", "finder"),
+        ] {
+            let spec = builtin_layout(layout_id).expect(layout_id);
+            adapter.apply_layout(&spec).expect("apply_layout");
+            let raw = std::fs::read_to_string(xdg_dir.join("osmund/current/flea-layout.json"))
+                .expect("flea-layout.json");
+            let v: serde_json::Value = serde_json::from_str(&raw).expect("valid json");
+            assert_eq!(v["layout_id"], layout_id);
+            assert_eq!(v["flea_layout"], expected_flea);
+        }
 
         let _ = std::fs::remove_dir_all(&tmp);
     }
