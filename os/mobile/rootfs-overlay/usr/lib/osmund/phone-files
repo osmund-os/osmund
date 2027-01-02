@@ -3,6 +3,7 @@
 # Flea is OSmund Mobile's only file manager. Launch flea-gui directly, using Mali-G78 Panfrost GPU when enabled.
 set -eu
 target="${1:-$HOME}"
+export OSMUND_FORM="${OSMUND_FORM:-phone}"
 if [ -r /etc/osmund/mobile/use-gpu ] && [ -x /opt/osmund-mesa/with-gpu ]; then
   exec /opt/osmund-mesa/with-gpu env FLEA_GPUI_BACKEND=gl /usr/lib/osmund/flea-gui "$target"
 fi
